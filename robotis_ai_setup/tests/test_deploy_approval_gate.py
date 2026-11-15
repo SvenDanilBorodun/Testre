@@ -31,6 +31,13 @@ about a release, runs only by hand (launch item E6, owner decision
 release.yml free of any job that sets the update variables or starts W6, and
 the W6 job's order (every check before the Railway CLI is installed, the five
 variables in their order, GUI_VERSION last and the only one that redeploys).
+
+Since 2026-11-15 the evaluator refuses a context name it cannot know, a job's
+`needs` are evaluated (a skipped need skips the job: VD-03), W2 may never
+follow a W1 that failed, and `softening_problems` holds every production write
+free of `continue-on-error`, of a checkout of another ref, of a step-level
+`if:` on the writing step and of a cancellable concurrency group — each edit a
+review's mutations had left green (docs/CLAUDE-CHANGELOG.md, 2026-11-15).
 """
 
 import json
@@ -146,11 +153,18 @@ def _truthy(value) -> bool:
     return True
 
 
-def evaluate(expr: str, context: dict):
+def evaluate(expr: str, context: dict, known=None):
     """A small evaluator for the subset of GitHub's expression language the
     gated `if:` lines use: `||`, `&&`, `!`, `==`, `!=`, parentheses, string
-    literals, `null`/`true`/`false`, `startsWith(…)` and dotted context names
-    (an unknown name is null, like an input the caller never passed)."""
+    literals, `null`/`true`/`false`, `startsWith(…)`, `fromJSON(…)`, the status
+    functions `always()`/`success()`/`failure()`/`cancelled()` (the needs'
+    outcome is `__success__` in the context) and dotted context names.
+
+    With `known` (a set of names), a name that is neither in the context nor
+    in `known` is an ERROR, never null (2026-11-15): lenient, a release's
+    `if:` that compared `needs.version-preflight.outputs.version == ''` read
+    null == '' as true and reported a W1 the release really skipped. Declared
+    inputs go in `known`: one the caller never passed is null, as on GitHub."""
     toks = _tokens(expr)
     pos = [0]
 
@@ -184,18 +198,29 @@ def evaluate(expr: str, context: dict):
                 return value == 'true'
             if peek() == ('op', '('):
                 take()
-                args = [or_()]
-                while peek() == ('op', ','):
-                    take()
+                args = []
+                if peek() != ('op', ')'):
                     args.append(or_())
+                    while peek() == ('op', ','):
+                        take()
+                        args.append(or_())
                 take('op', ')')
+                if value == 'always':
+                    return True
+                if value in ('success', 'failure', 'cancelled'):
+                    ok = context.get('__success__', True)
+                    return {'success': ok, 'failure': not ok, 'cancelled': False}[value]
                 if value == 'startsWith':
                     hay, needle = (str(a if a is not None else '') for a in args)
                     return hay.lower().startswith(needle.lower())
                 if value == 'fromJSON':
                     return json.loads(args[0])
                 raise ValueError(f'unknown function {value}')
-            return context.get(value)
+            if value in context:
+                return context[value]
+            if known is not None and value not in known:
+                raise ValueError(f'unknown context name {value!r}')
+            return None
         raise ValueError(f'unexpected token {peek()}')
 
     # GitHub's precedence, tightest first: ( ), !, == and !=, &&, || (VC-11:
@@ -237,8 +262,12 @@ def evaluate(expr: str, context: dict):
     return _truthy(value)
 
 
-def _job_if(block: str) -> str:
-    """The `if:` of one job block, folded or plain, without `${{ }}`."""
+_NO_IF = object()
+
+
+def _job_if(block: str, default=_NO_IF) -> str:
+    """The `if:` of one job block, folded or plain, without `${{ }}`;
+    `default` (when given) for a job without one."""
     m = re.search(r'^    if: >-\n((?:      .*\n)+)', block, re.M)
     if m:
         text = ' '.join(line.strip() for line in m.group(1).splitlines())
@@ -249,6 +278,8 @@ def _job_if(block: str) -> str:
         else:
             m = re.search(r'^    if: (.+)$', block, re.M)
             if not m:
+                if default is not _NO_IF:
+                    return default
                 raise AssertionError('job has no if:')
             text = m.group(1)
     text = text.strip()
@@ -285,6 +316,54 @@ def _call_input_defaults(migrate_text: str) -> dict:
     return defaults
 
 
+def _declared_inputs(text: str) -> set:
+    """`inputs.<name>` of every input the workflow declares (dispatch or call)."""
+    on = _on_block(text)
+    return {f'inputs.{n}' for n in re.findall(r'(?m)^      ([A-Za-z0-9_-]+):\s*$', on)}
+
+
+def _needs(block: str) -> list:
+    m = re.search(r'(?m)^    needs: \[(.*)\]\s*$', block)
+    if m:
+        return [n.strip() for n in m.group(1).split(',') if n.strip()]
+    m = re.search(r'(?m)^    needs: ([A-Za-z0-9_-]+)\s*$', block)
+    return [m.group(1)] if m else []
+
+
+_STATUS_FN = re.compile(r'\b(always|success|failure|cancelled)\s*\(')
+
+
+def _if_runs(expr, context: dict, known: set) -> bool:
+    """GitHub's rule for a job `if:`: without a status function it is ANDed
+    with success() (every need succeeded); `None` is no `if:` at all."""
+    if expr is None:
+        return context.get('__success__', True)
+    if _STATUS_FN.search(expr):
+        return evaluate(expr, context, known=known)
+    return context.get('__success__', True) and evaluate(expr, context, known=known)
+
+
+def job_runs(jobs: dict, name: str, context: dict, known: set, _memo=None) -> bool:
+    """Whether job `name` runs on the good path (every job that runs succeeds),
+    its `needs` evaluated first: a need that is skipped skips it too unless its
+    `if:` uses a status function (VD-03: `needs: [validate,
+    refuse-unsupported-target]` skipped every release's W1)."""
+    memo = {} if _memo is None else _memo
+    if name not in memo:
+        results = {}
+        for need in _needs(jobs[name]):
+            if need not in jobs:
+                raise ValueError(f'{name} needs an unknown job {need!r}')
+            results[need] = 'success' if job_runs(jobs, need, context, known, memo) else 'skipped'
+        ctx = dict(context)
+        ctx['__success__'] = all(r == 'success' for r in results.values())
+        names = set(known)
+        for need, result in results.items():
+            ctx[f'needs.{need}.result'] = result
+        memo[name] = _if_runs(_job_if(jobs[name], default=None), ctx, names)
+    return memo[name]
+
+
 def release_call_problems(release_text: str, migrate_text: str) -> list:
     """Why a release would NOT apply its migrations to production, or [].
 
@@ -319,22 +398,39 @@ def release_call_problems(release_text: str, migrate_text: str) -> list:
         problems.append(f'release.yml passes inputs the callee does not declare: {unknown}')
     inputs = {**defaults, **passed}
     migrate_jobs = _jobs(migrate_text)
-    apply_if = _job_if(migrate_jobs['apply-production'])
-    refuse_if = _job_if(migrate_jobs['refuse-unsupported-target'])
-    release_if = _job_if(block)
     arrivals = {
         'a release tag': {'github.event_name': 'push', 'github.ref': 'refs/tags/v2.99.0'},
         'a dispatched release': {'github.event_name': 'workflow_dispatch', 'github.ref': 'refs/heads/main'},
     }
+    release_known = _declared_inputs(release_text)
+    callee_known = _declared_inputs(migrate_text)
     for label, github in arrivals.items():
-        if not evaluate(release_if, dict(github)):  # release.yml's own inputs: skip_supabase unset
-            problems.append(f'{label}: release.yml skips its `supabase` job')
+        try:
+            # release.yml's own inputs: skip_supabase unset; its needs evaluated
+            if not job_runs(jobs, 'supabase', dict(github), release_known):
+                problems.append(f'{label}: release.yml skips its `supabase` job')
+        except ValueError as exc:
+            problems.append(f'{label}: release.yml\'s `supabase` job cannot be evaluated: {exc}')
         callee = {**github, **{f'inputs.{k}': v for k, v in inputs.items()}}
-        if not evaluate(apply_if, callee):
-            problems.append(f'{label}: apply-production would be skipped')
-        if evaluate(refuse_if, callee):
-            problems.append(f'{label}: the call would be refused')
+        try:
+            if not job_runs(migrate_jobs, 'apply-production', callee, callee_known):
+                problems.append(f'{label}: apply-production would be skipped')
+            if job_runs(migrate_jobs, 'refuse-unsupported-target', callee, callee_known):
+                problems.append(f'{label}: the call would be refused')
+        except ValueError as exc:
+            problems.append(f'{label}: supabase-migrate.yml cannot be evaluated: {exc}')
     return problems
+
+
+def _with_supabase_inputs(release_text: str, lines) -> str:
+    """release.yml with its `supabase` job's `with:` block replaced by `lines`
+    (None: no `with:` at all) — one block, never a second `with:` key."""
+    uses = '    uses: ./.github/workflows/supabase-migrate.yml\n'
+    start = release_text.index('\n  supabase:\n')
+    end = release_text.index(uses, start) + len(uses)
+    rest = re.sub(r'\A    with:\n(?:      .*\n)+', '', release_text[end:])
+    block = '' if lines is None else '    with:\n' + ''.join(f'      {line}\n' for line in lines)
+    return release_text[:end] + block + rest
 
 # (what happens, the github/inputs context, does apply-production run?, does rollback run?)
 _CASES = [
@@ -409,11 +505,13 @@ class MigrationsAreManual(unittest.TestCase):
         release = (_WF / 'release.yml').read_text(encoding='utf-8')
         uses = '    uses: ./.github/workflows/supabase-migrate.yml\n'
         mutations = {
-            'passes target branch': release.replace(uses, uses + '    with:\n      target: branch\n'),
-            'passes target as an expression': release.replace(
-                uses, uses + '    with:\n      target: ${{ inputs.where }}\n'),
-            'passes an input the callee does not know': release.replace(
-                uses, uses + '    with:\n      skip: true\n'),
+            'passes target branch': _with_supabase_inputs(release, ['target: branch']),
+            'passes target as an expression': _with_supabase_inputs(release, ['target: ${{ inputs.where }}']),
+            'passes an input the callee does not know': _with_supabase_inputs(release, ['skip: true']),
+            # 2026-11-15: an unknown name used to read as null and pass
+            'skips W1 through a name it cannot know': release.replace(
+                "        !fromJSON(inputs.skip_supabase || 'false')\n",
+                "        !fromJSON(inputs.skip_supabase || 'false') && needs.version-preflight.outputs.version == ''\n", 1),
             'stops calling it': release.replace(uses, uses.replace('supabase-migrate', 'trainer-image')),
             'skips the job on a tag': release.replace(
                 "github.event_name != 'workflow_dispatch' ||", "github.event_name == 'never' &&", 1),
@@ -422,11 +520,30 @@ class MigrationsAreManual(unittest.TestCase):
             with self.subTest(label):
                 self.assertNotEqual(text, release, label)
                 self.assertNotEqual(release_call_problems(text, self.text), [], label)
-        # ...and on the callee's side: a default other than production.
+        # ...and on the callee's side: a default other than production, judged
+        # for a release that relies on the default (VD-03: with an explicit
+        # `target: production` the default is never read).
         callee = self.text.replace('        default: "production"\n        type: string',
                                    '        default: "branch"\n        type: string', 1)
         self.assertNotEqual(callee, self.text)
-        self.assertNotEqual(release_call_problems(release, callee), [])
+        self.assertNotEqual(release_call_problems(_with_supabase_inputs(release, None), callee), [])
+        # ...and on the callee's job graph (VD-03 and the 2026-11-15 review):
+        for label, old, new in (
+                ('apply-production needs a job that is skipped on the good path',
+                 '    needs: [validate]\n    # SA-13', '    needs: [validate, refuse-unsupported-target]\n    # SA-13'),
+                ('validate is skipped for a release',
+                 '  validate:\n', "  validate:\n    if: github.event_name == 'pull_request'\n")):
+            with self.subTest(label):
+                mutated = self.text.replace(old, new, 1)
+                self.assertNotEqual(mutated, self.text, label)
+                self.assertNotEqual(release_call_problems(release, mutated), [], label)
+
+    def test_an_explicit_target_production_is_accepted(self):
+        # VD-03: the correct call spelled out must not read as a problem.
+        release = (_WF / 'release.yml').read_text(encoding='utf-8')
+        explicit = _with_supabase_inputs(release, ['target: production'])
+        self.assertIn('    with:\n      target: production\n', explicit)
+        self.assertEqual(release_call_problems(explicit, self.text), [])
 
     def test_any_other_target_fails_the_run_loudly(self):
         expr = _job_if(self.jobs['refuse-unsupported-target'])
@@ -628,6 +745,172 @@ class W6IsManual(unittest.TestCase):
                     'docs/deploy/PRIVATE-REPOSITORY.md', 'CLAUDE.md'):
             with self.subTest(doc=rel):
                 self.assertIn('publish-gui-version.yml', (root / rel).read_text(encoding='utf-8'))
+
+
+# ── Nothing softens a production write (2026-11-15) ─────────────────────────
+#
+# A review of 2.38.0 mutated the workflows: each edit below left this file
+# green while it made a production write skip, report success after failing,
+# or act on another commit. `w2_after_w1_problems` and `softening_problems`
+# hold them.
+
+def w2_after_w1_problems(release_text: str) -> list:
+    """Why release.yml's W2 (`cloud-api`) could run after a W1 that did not
+    succeed, or after any other need that did not: a skipped W1 is the owner's
+    `skip_supabase` lever (VD-04) and allowed, a failed or cancelled one never."""
+    jobs = _jobs(release_text)
+    block = jobs['cloud-api']
+    needs = _needs(block)
+    if 'supabase' not in needs:
+        return ['W2 does not wait for W1 (`supabase` is not in its needs)']
+    known = _declared_inputs(release_text)
+    expr = _job_if(block, default=None)
+    problems = []
+
+    def runs(results):
+        ctx = {'github.event_name': 'push', 'github.ref': 'refs/tags/v2.99.0',
+               '__success__': all(r == 'success' for r in results.values())}
+        ctx.update({f'needs.{n}.result': r for n, r in results.items()})
+        return _if_runs(expr, ctx, known)
+
+    good = {n: 'success' for n in needs}
+    for result, expected in (('success', True), ('skipped', True), ('failure', False), ('cancelled', False)):
+        try:
+            got = runs({**good, 'supabase': result})
+        except ValueError as exc:
+            return [f"W2's if: cannot be evaluated: {exc}"]
+        if got is not expected:
+            problems.append(f'W2 {"runs" if got else "is skipped"} after a W1 that ended {result}')
+    for need in needs:
+        if need == 'supabase':
+            continue
+        for result in ('failure', 'cancelled', 'skipped'):
+            if runs({**good, need: result}):
+                problems.append(f'W2 runs after `{need}` ended {result}')
+    return problems
+
+
+_PRODUCTION_FILES = ('supabase-migrate.yml', 'railway-deploy-cloud-api.yml',
+                     'railway-deploy-teacher-web.yml', 'publish-gui-version.yml', 'release.yml')
+# The W1 jobs whose steps may carry no `if:` at all.
+_W1_PLAIN_JOBS = ('validate', 'apply-production', 'rollback', 'refuse-unsupported-target')
+_WRITES = re.compile(r'supabase db push|\bpsql\b|\brailway (?:up|variable set)\b|railway-deploy\.sh')
+
+
+def _all_steps(block: str) -> list:
+    """The text of every step (`- name:` or `- uses:`) of one job block."""
+    if '\n    steps:\n' not in block:
+        return []
+    return re.split(r'(?m)^      - ', block[block.index('\n    steps:\n'):])[1:]
+
+
+def softening_problems(texts: dict) -> list:
+    """Why a production write could quietly not happen, report success after
+    failing, or act on another commit, in the workflows that write production."""
+    problems = []
+    for fname in _PRODUCTION_FILES:
+        text = texts[fname]
+        if re.search(r'(?m)^\s*continue-on-error:', _code(text)):
+            problems.append(f'{fname}: continue-on-error lets a failed production write report success')
+        for job, block in _jobs(text).items():
+            gated = (fname, job) in GATED
+            for step in _all_steps(block):
+                code = _code(step)
+                if 'actions/checkout@' in code and re.search(r'(?m)^          ref:', code):
+                    problems.append(f"{fname}::{job} checks out another ref than the run's own commit")
+                if re.search(r'(?m)^        if:', code):
+                    if fname == 'supabase-migrate.yml' and job in _W1_PLAIN_JOBS:
+                        problems.append(f'{fname}::{job} has a step-level if: (a step that can be skipped)')
+                    elif gated and _WRITES.search(code):
+                        problems.append(f'{fname}::{job}: the step that writes production has an if:')
+    for fname in _PRODUCTION_FILES[:4]:
+        m = re.search(r'(?m)^concurrency:\n((?:(?:  .*|\s*#.*)\n)+)', texts[fname])
+        if not m or not re.search(r'(?m)^  cancel-in-progress: false\s*$', m.group(1)):
+            problems.append(f'{fname}: a newer run could cancel a production write halfway')
+    if not re.search(r'(?m)^  group: supabase-migrate-production\s*$', texts['supabase-migrate.yml']):
+        problems.append('supabase-migrate.yml: W1 lost its one project-scoped group')
+    return problems
+
+
+class NothingSoftensAProductionWrite(unittest.TestCase):
+    def setUp(self):
+        self.texts = {name: (_WF / name).read_text(encoding='utf-8') for name in _PRODUCTION_FILES}
+
+    def test_w2_never_follows_a_w1_that_did_not_succeed(self):
+        self.assertEqual(w2_after_w1_problems(self.texts['release.yml']), [])
+
+    def test_no_production_write_is_softened(self):
+        self.assertEqual(softening_problems(self.texts), [])
+
+    def test_the_checks_have_teeth(self):
+        """Every edit the 2026-11-15 review found unflagged (VD-03 among them)."""
+        def edit(name, old, new):
+            texts = dict(self.texts)
+            texts[name] = texts[name].replace(old, new, 1)
+            self.assertNotEqual(texts[name], self.texts[name], (name, old))
+            return texts
+
+        def first_checkout(name, job):
+            text = self.texts[name]
+            i = text.index(f'\n  {job}:\n')
+            j = text.index('persist-credentials: false\n', i) + len('persist-credentials: false\n')
+            texts = dict(self.texts)
+            texts[name] = text[:j] + '          ref: refs/heads/main\n' + text[j:]
+            return texts
+
+        release = self.texts['release.yml']
+        release_mutations = {
+            'W2 tolerates a failed W1': release.replace(
+                "needs.supabase.result == 'skipped')",
+                "needs.supabase.result == 'skipped' || needs.supabase.result == 'failure')", 1),
+            'W2 ignores the trainer image': release.replace(
+                "      && needs.trainer-image.result == 'success'\n", '', 1),
+        }
+        for label, text in release_mutations.items():
+            with self.subTest(label):
+                self.assertNotEqual(text, release, label)
+                self.assertNotEqual(w2_after_w1_problems(text), [], label)
+
+        migrate = 'supabase-migrate.yml'
+        softenings = {
+            'continue-on-error on the refuse step': edit(
+                migrate, '      - name: Refuse\n', '      - name: Refuse\n        continue-on-error: true\n'),
+            'continue-on-error on apply-production': edit(
+                migrate, '    needs: [validate]\n    # SA-13', '    needs: [validate]\n    continue-on-error: true\n    # SA-13'),
+            'a step-level if on the push step': edit(
+                migrate, '      - name: Apply pending migrations\n',
+                "      - name: Apply pending migrations\n        if: github.event_name == 'workflow_dispatch'\n"),
+            'apply-production checks out another ref': first_checkout(migrate, 'apply-production'),
+            'W1 cancels in progress': edit(
+                migrate, '  group: supabase-migrate-production\n  cancel-in-progress: false\n',
+                '  group: supabase-migrate-production\n  cancel-in-progress: true\n'),
+            'W1 loses its project-scoped group': edit(
+                migrate, '  group: supabase-migrate-production\n', '  group: supabase-migrate-${{ github.ref }}\n'),
+            'continue-on-error on the W2 deploy job': edit(
+                'railway-deploy-cloud-api.yml', '    needs: [schema-probe]\n',
+                '    needs: [schema-probe]\n    continue-on-error: true\n'),
+            'a step-level if on the W2 deploy step': edit(
+                'railway-deploy-cloud-api.yml', '      - name: Deploy\n',
+                "      - name: Deploy\n        if: github.event_name == 'workflow_dispatch'\n"),
+            'W3 deploy checks out another ref': first_checkout('railway-deploy-teacher-web.yml', 'deploy'),
+            'W2 cancels in progress': edit(
+                'railway-deploy-cloud-api.yml', '  cancel-in-progress: false\n', '  cancel-in-progress: true\n'),
+            'continue-on-error in the release': edit(
+                'release.yml', '    uses: ./.github/workflows/supabase-migrate.yml\n',
+                '    uses: ./.github/workflows/supabase-migrate.yml\n    continue-on-error: true\n'),
+        }
+        for label, texts in softenings.items():
+            with self.subTest(label):
+                self.assertNotEqual(softening_problems(texts), [], label)
+
+    def test_the_evaluator_refuses_a_name_it_cannot_know(self):
+        with self.assertRaises(ValueError):
+            evaluate("needs.x.outputs.y == ''", {}, known=set())
+        self.assertTrue(evaluate("inputs.declared == ''", {}, known={'inputs.declared'}))
+        self.assertTrue(evaluate('always()', {'__success__': False}))
+        self.assertFalse(evaluate('success()', {'__success__': False}))
+        self.assertTrue(evaluate('failure()', {'__success__': False}))
+
 
 if __name__ == '__main__':
     unittest.main()

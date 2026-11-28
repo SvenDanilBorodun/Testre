@@ -730,6 +730,7 @@ def shutdown_child(name):
     from rclpy.callback_groups import MutuallyExclusiveCallbackGroup
     from rclpy.executors import MultiThreadedExecutor
 
+    from physical_ai_server import ros_shutdown
     from physical_ai_server.data_processing import recording_shutdown
 
     signal.signal(signal.SIGINT, signal.SIG_DFL)       # exactly the node's main()
@@ -757,6 +758,13 @@ def shutdown_child(name):
         executor.spin()          # returns once rclpy's handler shut the context down
     except KeyboardInterrupt:
         outcome['keyboard_interrupt'] = True        # must not happen (SIG_DFL)
+    except Exception as error:  # noqa: BLE001 — re-raised unless it is the stop
+        # Exactly the node's main(): the stop can land between spin()'s
+        # context.ok() check and its next wait set, and rclpy then raises
+        # RCLError instead of returning (2.41.2's opi run). Anything else fails.
+        if not ros_shutdown.ended_by_shutdown(error, rclpy.ok):
+            raise
+        outcome['spin_ended_by'] = type(error).__name__
     finally:
         state['owned'] = False
         outcome.update(recording_shutdown.finalize_for_shutdown(

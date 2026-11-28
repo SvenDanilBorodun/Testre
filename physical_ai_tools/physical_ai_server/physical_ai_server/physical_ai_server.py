@@ -122,6 +122,7 @@ from physical_ai_interfaces.srv import (
 )
 
 from physical_ai_server import robot_profiles
+from physical_ai_server import ros_shutdown
 from physical_ai_server import signal_status
 from physical_ai_server.communication.capture_timeline import SlotSampler, TakeIntegrity
 from physical_ai_server.communication.communicator import Communicator
@@ -946,7 +947,10 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
             except (ExternalShutdownException, KeyboardInterrupt):
                 return
             except Exception as e:  # noqa: BLE001 — counted, then os._exit
-                if self._sensor_stop:
+                # The context shut down between rclpy.ok() and the wait set
+                # (RCLError „context is not valid"): the environment stop,
+                # never a failure (ros_shutdown).
+                if self._sensor_stop or ros_shutdown.ended_by_shutdown(e, rclpy.ok):
                     return
                 self._note_sensor_failure(e)
 
@@ -8516,6 +8520,20 @@ def main(args=None):
         executor.spin()
     except KeyboardInterrupt:
         pass
+    except Exception as error:  # noqa: BLE001 — re-raised unless it is the stop
+        # The environment stop can land between spin()'s context.ok() check and
+        # its next wait set, and rclpy then raises RCLError („the given context
+        # is not valid") instead of returning (2.41.2's opi smoke test). That is
+        # the stop, not a crash: without this the finalize below still ran but
+        # the node ended with a traceback and exit code 1. Anything else, or
+        # either error while the context is still ok, is re-raised.
+        if not ros_shutdown.ended_by_shutdown(error, rclpy.ok):
+            raise
+        try:
+            node.get_logger().info(
+                f'spin ended by the context shutdown ({type(error).__name__})')
+        except Exception:  # noqa: BLE001 — logging must not stop the finally
+            pass
     finally:
         # A live Cloud-Inferenz run first: its bye tells the cloud the robot stopped.
         node._shutdown_cloud_client()

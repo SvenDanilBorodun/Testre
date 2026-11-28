@@ -40,7 +40,7 @@ import threading
 import time
 import types
 
-from physical_ai_server import scene_provenance
+from physical_ai_server import ros_shutdown, scene_provenance
 
 NODE_NAME = 'physical_ai_server_studio'
 # The camera name Roboter Studio asks the node for; the ingest node stamps it
@@ -66,6 +66,7 @@ _UNKNOWN = {'profile': None, 'profile_id': None, 'platform': None}
 def _ros_interfaces():
     """The message types, QoS profiles and shutdown exception, imported only
     when a camera starts (this module imports no ROS package at load)."""
+    import rclpy
     from rclpy.executors import ExternalShutdownException
     from rclpy.qos import DurabilityPolicy, HistoryPolicy, QoSProfile, ReliabilityPolicy
     from sensor_msgs.msg import CompressedImage
@@ -73,6 +74,7 @@ def _ros_interfaces():
     return types.SimpleNamespace(
         CompressedImage=CompressedImage, String=String,
         ExternalShutdownException=ExternalShutdownException,
+        context_ok=rclpy.ok,
         # Only the newest picture matters; BEST_EFFORT also matches the
         # publishers' RELIABLE.
         image_qos=QoSProfile(depth=1, history=HistoryPolicy.KEEP_LAST,
@@ -217,7 +219,11 @@ class StudioCamera:
             except self._ros.ExternalShutdownException:
                 return
             except Exception as e:  # noqa: BLE001 — logged once, then retried
-                if self._stopping:
+                # Once the context is down every spin_once raises RCLError
+                # („context is not valid"): the environment stop, never an
+                # error to log and retry (ros_shutdown).
+                if self._stopping or ros_shutdown.ended_by_shutdown(
+                        e, getattr(self._ros, 'context_ok', lambda: True)):
                     return
                 if not logged:
                     logged = True

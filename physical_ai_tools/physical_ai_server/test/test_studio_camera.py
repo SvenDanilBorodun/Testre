@@ -58,6 +58,10 @@ FAKE_ROS = types.SimpleNamespace(
     ExternalShutdownException=FakeShutdown)
 
 
+class FakeRCLError(RuntimeError):
+    """rclpy's RCLError: what every spin_once raises once the context is down."""
+
+
 class FakeClock:
     def __init__(self, t=1000.0):
         self.t = t
@@ -544,6 +548,40 @@ def test_the_spin_loop_survives_a_failing_spin_and_ends_on_the_stop_flag(kit):
     assert kit.sleep.calls == [SC.SPIN_TIMEOUT_S, SC.SPIN_TIMEOUT_S]
 
 
+def test_the_spin_loop_ends_quietly_once_the_context_is_shut_down(kit, monkeypatch):
+    """The environment stop: the context goes down before the camera is
+    stopped, and from then on every spin_once raises RCLError („the given
+    context is not valid"). The loop ends without logging an error and
+    without retrying until the stop flag (ros_shutdown)."""
+    from physical_ai_server import ros_shutdown
+    monkeypatch.setattr(ros_shutdown, 'shutdown_error_types', lambda: (FakeShutdown, FakeRCLError))
+    context = {'up': True}
+    monkeypatch.setattr(kit.cam, '_ros', types.SimpleNamespace(
+        **vars(FAKE_ROS), context_ok=lambda: context['up']), raising=False)
+    executor = kit.executors[0]
+
+    def stop_and_race():
+        context['up'] = False
+        raise FakeRCLError('failed to initialize wait set: the given context is not valid')
+    executor.script = [None, stop_and_race, RuntimeError('never reached')]
+    kit.cam._spin_loop()
+    assert executor.spins == 2
+    assert not any('executor failed' in line for line in kit.nodes[0].log.lines)
+    assert kit.sleep.calls == []
+
+
+def test_an_rclerror_while_the_context_is_up_is_logged_and_retried(kit, monkeypatch):
+    from physical_ai_server import ros_shutdown
+    monkeypatch.setattr(ros_shutdown, 'shutdown_error_types', lambda: (FakeShutdown, FakeRCLError))
+    monkeypatch.setattr(kit.cam, '_ros', types.SimpleNamespace(
+        **vars(FAKE_ROS), context_ok=lambda: True), raising=False)
+    executor = kit.executors[0]
+    executor.script = [FakeRCLError('x'), kit.cam.shutdown]
+    kit.cam._spin_loop()
+    assert executor.spins == 2
+    assert sum('executor failed' in line for line in kit.nodes[0].log.lines) == 1
+
+
 # ── the camera state ─────────────────────────────────────────────────────────
 
 def test_the_latest_camera_state_is_kept_and_malformed_ones_are_ignored(kit):
@@ -582,7 +620,9 @@ def test_the_default_interfaces_are_best_effort_keep_last_1_and_latched_depth_1(
     sensor_msg.CompressedImage = 'CompressedImage'
     std_msg = types.ModuleType('std_msgs.msg')
     std_msg.String = 'String'
-    for name, module in (('rclpy', types.ModuleType('rclpy')), ('rclpy.qos', qos),
+    rclpy = types.ModuleType('rclpy')
+    rclpy.ok = lambda: True
+    for name, module in (('rclpy', rclpy), ('rclpy.qos', qos),
                          ('rclpy.executors', executors),
                          ('sensor_msgs', types.ModuleType('sensor_msgs')),
                          ('sensor_msgs.msg', sensor_msg),
@@ -591,6 +631,7 @@ def test_the_default_interfaces_are_best_effort_keep_last_1_and_latched_depth_1(
     ros = SC._ros_interfaces()
     assert (ros.CompressedImage, ros.String) == ('CompressedImage', 'String')
     assert ros.ExternalShutdownException is FakeShutdown
+    assert ros.context_ok is rclpy.ok           # the loop asks it after a failed spin
     assert ros.image_qos.kwargs == {'depth': 1, 'history': 'KEEP_LAST',
                                     'reliability': 'BEST_EFFORT'}
     assert ros.latched_qos.kwargs == {'depth': 1, 'reliability': 'RELIABLE',

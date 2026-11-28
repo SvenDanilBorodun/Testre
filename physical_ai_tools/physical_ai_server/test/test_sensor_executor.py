@@ -29,6 +29,8 @@ from pathlib import Path
 
 import pytest
 
+from physical_ai_server import ros_shutdown
+
 _PKG = Path(__file__).resolve().parents[1] / 'physical_ai_server'
 _SERVER_PY = _PKG / 'physical_ai_server.py'
 _COMM_PY = _PKG / 'communication' / 'communicator.py'
@@ -93,6 +95,15 @@ class _ExternalShutdownException(Exception):
     pass
 
 
+class _RCLError(RuntimeError):
+    """rclpy's RCLError: what WaitSet raises once the context is shut down."""
+
+
+class _ShutdownRace(Exception):
+    """A script step: the signal handler shuts the context down, then the
+    executor's next wait set raises RCLError („the given context is not valid")."""
+
+
 class _ScriptedExecutor:
     """spin_once runs a script: 'ok' returns, an Exception instance raises,
     'stop' sets the host's stop flag (the end of the test)."""
@@ -117,6 +128,9 @@ class _ScriptedExecutor:
         if step == 'stop':
             self.host._sensor_stop = True
             return
+        if isinstance(step, _ShutdownRace):
+            _Rclpy.is_ok = False
+            raise _RCLError('failed to initialize wait set: the given context is not valid')
         if isinstance(step, BaseException):
             raise step
 
@@ -181,6 +195,7 @@ def _load(names):
         'os': _Os,
         'threading': types.SimpleNamespace(Thread=_NoStartThread, Lock=threading.Lock),
         'collections': collections,
+        'ros_shutdown': ros_shutdown,
     }
     for stmt in _CLASS.body:
         if isinstance(stmt, ast.FunctionDef) and stmt.name in names:
@@ -211,7 +226,9 @@ class _Host:
 
 
 @pytest.fixture(autouse=True)
-def _reset():
+def _reset(monkeypatch):
+    monkeypatch.setattr(ros_shutdown, 'shutdown_error_types',
+                        lambda: (_ExternalShutdownException, _RCLError))
     _Clock.t = 1000.0
     _Os.exits = []
     _Rclpy.created = []
@@ -340,6 +357,24 @@ def test_a_shutdown_ends_the_loop_quietly():
     host._sensor_loop()
     assert _Os.exits == []
     assert host._sensor_executor.calls == 1
+
+
+def test_the_context_shutdown_race_ends_the_loop_quietly():
+    """2.41.2's opi smoke run: the stop lands between rclpy.ok() and the wait
+    set, and spin_once raises RCLError. That is the stop: no failure counted,
+    no „sensor executor failure" line, no exit."""
+    host = _host_with_executor([_ShutdownRace(), RuntimeError('never')])
+    host._sensor_loop()
+    assert _Os.exits == []
+    assert host._sensor_executor.calls == 1
+    assert [m for level, m in host.logger.lines if level == 'error'] == []
+
+
+def test_an_rclerror_while_rclpy_is_still_ok_is_counted():
+    host = _host_with_executor([_RCLError('a'), _RCLError('b'), _RCLError('c')])
+    with pytest.raises(_Exited):
+        host._sensor_loop()
+    assert _Os.exits == [70]
 
 
 def test_the_loop_stops_when_rclpy_is_shut_down():

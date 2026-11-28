@@ -6,6 +6,14 @@ For future sessions: do not stack new dated release narratives into `CLAUDE.md` 
 
 ## Dated stories (post-rewrite, newest-first)
 
+### 2026-11-28, after 2.41.2: the executor's shutdown race is the stop, not a crash
+
+**What happened.** Release 2.41.2's W4 `Smoke-test (opi)` failed in `record_fsm_smoke.py`'s `shutdown_sigint_after_two_episodes`: the child's `executor.spin()` raised `RCLError: failed to initialize wait set: the given context is not valid … wait.c:130` instead of returning, so after a correct finalize (2 episodes on disk, the marker gone, the resume fine) no result line was printed and the child exited 1. The SIGTERM twin passed; the server code was unchanged since 2.41.1, where the scenario passed.
+
+**Why.** rclpy Jazzy's `Executor.spin()` checks `context.ok()`, then builds the next wait set with `_rclpy.WaitSet(..., context.handle)`. A shutdown in between makes that constructor raise `RCLError`, and `MultiThreadedExecutor._spin_once_impl` catches only `ExternalShutdownException` (raised when the shutdown lands during a wait). Once the context is down, every `SingleThreadedExecutor.spin_once` raises `RCLError` too. Reproduced deterministically with the real rclpy in the opi server image (`Context.ok` made to answer True once after `rclpy.shutdown()`): `spin()` raised exactly the CI's error, `spin_once` raised `RCLError: failed to create timer …`. The same race hit the node: `main()` ran its whole `finally` (the finalize first) and then died with exit code 1 and a traceback, the line the step-8 rig check reads; the sensor supervisor logged one spurious „sensor executor failure“; the studio camera's loop logged an error and retried every 0.1 s until it was stopped.
+
+**The fix.** `physical_ai_server/ros_shutdown.py::ended_by_shutdown`: exactly `ExternalShutdownException` or rclpy's `RCLError`, and only while `context_ok()` answers False; anything else, and either type while the context is up, is still a failure. `main()`, `_sensor_loop`, `StudioCamera._spin_loop` and the smoke child use it; the smoke child records `spin_ended_by`. Tests: `test/test_ros_shutdown.py` (the rule, and the race reproduced in `main()` on stubs; the mutant without the handling fails 2), plus race rows in `test_sensor_executor.py` and `test_studio_camera.py`.
+
 ### 2026-11-28, release 2.41.2: the „Turm-Kamera" box refused a working camera
 
 **What happened.** The first rig gate RG-1 attempt (an Innomaker U20CAM-1080P, the kit's camera, on a Windows PC running 2.41.1) ended at the setup's „Turm-Kamera (Turm-Kit)" box: „Diese Kamera liefert kein Bild mit 1920 × 1080 Bildpunkten. Die Turm-Kamera wurde nicht aktiviert." The camera does 1080p MJPEG at 30 fps. `camera_bridge.probe_scene_camera` gave that one sentence for every verifier fault and logged nothing else, so the cause was not recorded.

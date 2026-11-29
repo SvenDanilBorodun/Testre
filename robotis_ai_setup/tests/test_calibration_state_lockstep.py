@@ -10,11 +10,14 @@ The calibration service (``workflow/autocal/service.py``, spec 40 S4) publishes
 …}`` — and answers ``/calibration/start``'s five steps. Roboter Studio's
 calibration panel (``components/Workshop/calibration/``) chooses its view from
 the state, its buttons from the code, and shows a sentence for every code even
-when a message is missing. If either side renamed a state, a code, a step or
+when a message is missing. Step ``skip_arm_check`` (owner request 2026-11-29)
+measures the camera alone; the state's ``skip`` key says whether a measured
+lens is ready and whether the robot runs without an arm check, and the page
+shows the robot's warning for that byte for byte. If either side renamed a state, a code, a step or
 the topic alone, the panel would silently show the wrong view (or none), and a
 sentence edited on one side only would tell the student two different things.
 
-So, byte for byte: the topic and the version; the five steps; the seven
+So, byte for byte: the topic and the version; the six steps; the seven
 states; every code the robot can put into the state (``texts_de.BY_CODE`` and
 the service's own) with its German sentence, the format fields included; the
 target-removed button; the way-home button's label as the robot's refusal
@@ -123,10 +126,11 @@ class TheTopicTheVersionAndTheSteps(unittest.TestCase):
         match = re.findall(r"export const CALIBRATION_STATE_VERSION = (\d+);", _js_text(MODEL_JS))
         self.assertEqual(match, [str(_service_const(_service(), "STATE_VERSION"))])
 
-    def test_the_five_steps(self):
+    def test_the_six_steps(self):
         # 'home' (X-TARGETSTART): the panel's way to the Grundstellung, where the arm check starts.
+        # 'skip_arm_check' (owner request 2026-11-29): the camera measured alone, the arm not.
         steps = _service_const(_service(), "STEPS")
-        self.assertEqual(steps, ("mat_check", "arm_check", "target_removed", "handheld", "home"))
+        self.assertEqual(steps, ("mat_check", "arm_check", "target_removed", "handheld", "home", "skip_arm_check"))
         js = _js_frozen_object(MODEL_JS, "CALIBRATION_STEPS")
         self.assertEqual(sorted(js.values()), sorted(steps))
 
@@ -182,6 +186,16 @@ class TheCodesAndTheirSentences(unittest.TestCase):
         labels = re.findall(r"^\s*ARM_CHECK_HOME: '([^'\\]*)',$", _js_text(COPY_JS), re.M)
         self.assertEqual(labels, ["Arm in die Grundstellung fahren"])
         self.assertIn(f"„{labels[0]}“", texts.ARM_CHECK_NEEDS_HOME_DE)
+
+    def test_the_skip_warning_and_the_skip_key(self):
+        texts = _texts()
+        self.assertEqual(_js_const_string(COPY_JS, "ARM_CHECK_SKIPPED_DE"), texts.ARM_CHECK_SKIPPED_DE)
+        source = SERVICE_PY.read_text(encoding="utf-8")
+        self.assertIn("out['skip'] = {'lens_ready': ", source)
+        self.assertIn("'active': self._skipped()}", source)
+        model = _js_text(MODEL_JS)
+        self.assertIn("skip: skipOf(raw.skip),", model)
+        self.assertIn("return { lens_ready: raw.lens_ready === true, active: raw.active === true };", model)
 
     def test_the_sentences_keep_their_literal_umlauts(self):
         js = _js_frozen_object(COPY_JS, "CALIBRATION_SENTENCES_DE")

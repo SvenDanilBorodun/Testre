@@ -13,7 +13,9 @@
 // names — „Erneut prüfen" (the mat check), „Arm-Check starten" with „Arm in die
 // Grundstellung fahren" beside it (ArmCheckView; the arm check starts only at
 // the Grundstellung, X-TARGETSTART), „Kalibrier-Ziel ist abgenommen", „Kamera
-// von Hand vermessen" (HandheldView). The view and the sentence are
+// von Hand vermessen" (HandheldView), „Ohne Arm-Check fortfahren …"
+// (SkipArmCheckView: the camera measured alone, the arm not; while the robot
+// runs that way the panel says so in amber). The view and the sentence are
 // calibrationModel's; every string is calibrationCopy's. A refusal of a press
 // reads the robot's own answer, and so does the way home when it moves or need
 // not (the calibration state does not change on that glide).
@@ -33,7 +35,8 @@ import {
 import Icon from '../../icons/Icon';
 import ArmCheckView from './ArmCheckView';
 import HandheldView from './HandheldView';
-import { CALIBRATION_DE, TARGET_REMOVED_BUTTON_DE } from './calibrationCopy';
+import SkipArmCheckView from './SkipArmCheckView';
+import { ARM_CHECK_SKIPPED_DE, CALIBRATION_DE, TARGET_REMOVED_BUTTON_DE } from './calibrationCopy';
 import { CALIBRATION_STEPS, VIEWS, calibrationView } from './calibrationModel';
 
 // The camera StartCalibration names; the tower calibration has only the scene camera.
@@ -131,6 +134,11 @@ function CalibrationPanel({ onClose = null }) {
     () => call(CALIBRATION_STEPS.HOME, () => startCalibration(CAMERA, CALIBRATION_STEPS.HOME), { showSuccess: true }),
     [call, startCalibration],
   );
+  const skipArmCheck = useCallback(
+    () => call(CALIBRATION_STEPS.SKIP_ARM_CHECK, () => startCalibration(CAMERA, CALIBRATION_STEPS.SKIP_ARM_CHECK),
+      { showSuccess: true }),
+    [call, startCalibration],
+  );
   const stopArmCheck = useCallback(() => call('stop', () => stopWorkflow()), [call, stopWorkflow]);
   const cancelHandheld = useCallback(() => call('cancel', () => cancelCalibration('')), [call, cancelCalibration]);
 
@@ -152,6 +160,12 @@ function CalibrationPanel({ onClose = null }) {
           <Icon name={icon.name} className={`mt-0.5 shrink-0 ${icon.className}`} />
           <p className="text-sm text-[var(--ink)]" aria-live="polite">{view.sentence}</p>
         </div>
+
+        {view.skipped && (
+          <p className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900" role="status">
+            {ARM_CHECK_SKIPPED_DE}
+          </p>
+        )}
 
         {view.droop && (
           <p className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900" role="status">
@@ -195,6 +209,16 @@ function CalibrationPanel({ onClose = null }) {
           onHome={goHome}
           programRunning={programRunning}
           onStopProgram={stopArmCheck}
+        />
+
+        <SkipArmCheckView
+          view={view}
+          blockedReason={moveBlocked
+            || (counting || (pending !== null && pending !== CALIBRATION_STEPS.SKIP_ARM_CHECK)
+              ? CALIBRATION_DE.CHECKING : null)}
+          pending={pending === CALIBRATION_STEPS.SKIP_ARM_CHECK}
+          onSkip={skipArmCheck}
+          onHandheld={() => runStep(CALIBRATION_STEPS.HANDHELD)}
         />
 
         {(view.canConfirmTargetRemoved || view.canStartHandheld || view.canRecheck

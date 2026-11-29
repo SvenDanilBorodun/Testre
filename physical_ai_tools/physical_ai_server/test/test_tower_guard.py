@@ -521,12 +521,14 @@ def test_only_the_wiring_imports_the_guard():
     # modules on no motion path. WP-11's arm model (lift, mat, fingertip, joint-1 window) and the node's
     # calibration dict (the mat's plane) read its constants; neither calls the guard. WP-13's calibration
     # service reads the arm-check poses, the zone and the outside window; its guard_margin gate gets the guard
-    # from the node. WP-15's handheld step reads the target plate and the lens band; it moves nothing.
+    # from the node. WP-15's handheld step reads the target plate and the lens band; it moves nothing. The skipped
+    # arm check's camera-only calibration (2026-11-29) reads the contract's camera, fixture layout and bounds; it
+    # moves nothing and never reaches the guard.
     assert importers.get('scene_fixture', set()) == {
         'workflow/fixture_guard.py', 'workflow/object_catalog.py', 'workflow/autocal/arm_check.py',
         'workflow/autocal/mat_check.py', 'workflow/autocal/store.py', 'workflow/autocal/tags.py',
-        'workflow/autocal/service.py', 'workflow/autocal/handheld.py', 'workflow/arm_model.py',
-        'physical_ai_server.py'}
+        'workflow/autocal/service.py', 'workflow/autocal/handheld.py', 'workflow/autocal/camera_only.py',
+        'workflow/arm_model.py', 'physical_ai_server.py'}
 
 
 def test_the_guard_imports_only_numpy_arm_geometry_arm_cells_and_scene_fixture():
@@ -1162,6 +1164,29 @@ def test_wiring_both_managers_ask_the_node_for_their_guard(tmp_path, monkeypatch
         assert [p for p in sim_guard.parts if p.name == 'column'][0].centre == pytest.approx(contract, abs=1e-12)
     legacy = _GuardNode('v1', 'legacy', tmp_path)
     assert legacy._fixture_guard() is None and legacy._fixture_guard(simulated=True) is None
+
+
+@pytest.mark.parametrize('arm', ['v1', 'omx'])
+def test_wiring_a_skipped_arm_check_keeps_the_uncalibrated_guard(arm, tmp_path, monkeypatch):
+    """FAILS FIRST (owner request 2026-11-29): a valid arm check with a measured tower pose, then a SKIP (the
+    camera-only record written, the arm check retired, the store's version moved): the node's guard drops the arm
+    check and judges with the UNCALIBRATED residual at the contract place, never with the record's tower pose."""
+    monkeypatch.setenv('EDUBOTICS_CALIB_DIR', str(tmp_path))
+    pid = H.PROFILE[arm]
+    store = STORE.Store(str(tmp_path))
+    store.write(_arm_check_record(pid, (math.radians(1.5), 0.004, -0.003)))
+    node = _GuardNode(arm, 'tower_v1', tmp_path)
+    assert node._fixture_guard().calibrated
+    record = {k: v for k, v in _arm_check_record(pid, (math.radians(1.5), 0.004, -0.003)).items()
+              if k in STORE.CAMERA_ONLY_REQUIRED_KEYS}
+    record.update(kind=STORE.CAMERA_ONLY_KIND, lens_source='handheld', target_removed=True)
+    store.write_camera_only(record)
+    assert store.retire_arm_check()
+    g = node._fixture_guard()
+    assert isinstance(g, fg().TowerGuard) and not g.calibrated
+    assert g.residual_m == SF.TOWER_RESIDUAL_UNCALIBRATED_M[arm]
+    contract = [c for n, c, _r, _h in SF.tower_obbs_w(H.BASE_X[arm]) if n == 'column'][0]
+    assert [p for p in g.parts if p.name == 'column'][0].centre == pytest.approx(contract, abs=1e-12)
 
 
 def test_wiring_a_stored_tower_pose_moves_the_jog_refusal_by_the_columns_arc(tmp_path, monkeypatch):

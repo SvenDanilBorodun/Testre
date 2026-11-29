@@ -212,6 +212,21 @@ def test_home_to_the_observation_pose_passes(arm, want):
     assert mm(min(v.margin_m for v in vs)) == pytest.approx(want, abs=0.5)
 
 
+@pytest.mark.parametrize('arm,want', [('v1', 0.1), ('omx', 29.5)])
+def test_home_to_the_observation_pose_passes_the_uncalibrated_guard(arm, want):
+    """A robot whose arm check was SKIPPED (owner request 2026-11-29: the camera measured alone, the arm not) runs
+    every program under the uncalibrated residual at the contract place: HOME <-> OBS, which every looking block
+    takes, must still pass. It does — the V1 with the claw open with no reserve beyond that residual (0.1 mm at the
+    column), so a residual or a pose that grows makes every skipped V1's looking programs refuse: re-judge the skip
+    then."""
+    g = guard(arm, calibrated=False)
+    vs = [g.smallest_margin(HOME[arm], OBS[arm], s, s) for s in GR[arm].values()]
+    assert not any(v.refused for v in vs)
+    assert not any(g.judge_leg(HOME[arm], OBS[arm], s, s).refused for s in GR[arm].values())
+    assert not any(g.dense_leg(HOME[arm], OBS[arm], s, s).refused for s in GR[arm].values())
+    assert mm(min(v.margin_m for v in vs)) == pytest.approx(want, abs=0.5)
+
+
 # (r, az) of the hovers whose DIRECT line from OBS is refused (p14), with their margins in mm
 OBS_REFUSED = {
     ('v1', 0.0): {(0.11, -90.0): -15.6, (0.11, -75.0): -14.1, (0.11, -60.0): -11.4, (0.11, -45.0): -4.5,

@@ -27,13 +27,16 @@ export const CALIBRATION_STATES = Object.freeze(['ok', 'blocked', 'needs_arm_che
   'confirm_target_removed', 'handheld_running', 'unknown']);
 
 // /calibration/start's steps (StartCalibration.step). HOME is the way to the
-// Grundstellung, where the arm check starts (X-TARGETSTART).
+// Grundstellung, where the arm check starts (X-TARGETSTART). SKIP_ARM_CHECK
+// measures only the camera, at the mat, with a measured lens: the arm does
+// not move and is not measured (owner request 2026-11-29).
 export const CALIBRATION_STEPS = Object.freeze({
   MAT_CHECK: 'mat_check',
   ARM_CHECK: 'arm_check',
   TARGET_REMOVED: 'target_removed',
   HANDHELD: 'handheld',
   HOME: 'home',
+  SKIP_ARM_CHECK: 'skip_arm_check',
 });
 
 export const VIEWS = Object.freeze({
@@ -65,6 +68,14 @@ const CODES_OFFERING_HANDHELD = new Set(['lens', 'rms', 'handheld_failed']);
 const isObject = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 const finite = (v) => typeof v === 'number' && Number.isFinite(v);
 
+// The skip's two facts (the robot's state key `skip`): a measured lens a skip
+// could hold fixed exists; the robot measures against a camera-only record, so
+// it runs without an arm check. A robot from before the skip sends no key.
+function skipOf(raw) {
+  if (!isObject(raw)) return null;
+  return { lens_ready: raw.lens_ready === true, active: raw.active === true };
+}
+
 /**
  * One state payload (std_msgs/String data) → a normalised object, or null for
  * anything this page cannot trust: a malformed message leaves the panel on
@@ -93,6 +104,7 @@ export function parseCalibrationState(data) {
     fixture: isObject(raw.fixture) ? raw.fixture : null,
     droop_warning: isObject(raw.droop_warning) ? raw.droop_warning : null,
     mat_check: isObject(raw.mat_check) ? raw.mat_check : null,
+    skip: skipOf(raw.skip),
   };
 }
 
@@ -178,22 +190,30 @@ function detailsOf(state) {
  * The panel's view of a state (null = nothing heard yet): `view` (VIEWS), the
  * `sentence`, what it offers (`canRecheck`, `canStartArmCheck`,
  * `canStartHandheld`, `canConfirmTargetRemoved`, `canStop`,
- * `canCancelHandheld`), the arm check's `progress`, the `handheld` capture,
- * the `notes` and the `droop` warning as sentences, and the `details` rows.
+ * `canCancelHandheld`, `canSkipArmCheck` — wherever the arm check is offered
+ * but the robot is not `ok`, and only from a robot that knows the skip), the
+ * skip's facts (`skipLensReady`, `skipped`: the robot runs without an arm
+ * check), the arm check's `progress`, the `handheld` capture, the `notes` and
+ * the `droop` warning as sentences, and the `details` rows.
  */
 export function calibrationView(state) {
   const view = state ? VIEW_OF_STATE[state.state] || VIEWS.CHECKING : VIEWS.CHECKING;
   const code = state ? state.code : '';
   const settled = view === VIEWS.OK || view === VIEWS.BLOCKED || view === VIEWS.NEEDS_ARM_CHECK;
   const droop = state && state.droop_warning;
+  const skip = state ? state.skip : null;
+  const armCheckOffered = view === VIEWS.NEEDS_ARM_CHECK
+    || (view === VIEWS.BLOCKED && BLOCKED_CODES_OFFERING_ARM_CHECK.has(code));
   return {
     view,
     state: state ? state.state : null,
     code,
     sentence: sentenceOf(state),
     canRecheck: settled || view === VIEWS.CHECKING,
-    canStartArmCheck: view === VIEWS.OK || view === VIEWS.NEEDS_ARM_CHECK
-      || (view === VIEWS.BLOCKED && BLOCKED_CODES_OFFERING_ARM_CHECK.has(code)),
+    canStartArmCheck: view === VIEWS.OK || armCheckOffered,
+    canSkipArmCheck: armCheckOffered && !!skip,
+    skipLensReady: !!skip && skip.lens_ready,
+    skipped: !!skip && skip.active,
     canStartHandheld: view === VIEWS.NEEDS_ARM_CHECK && CODES_OFFERING_HANDHELD.has(code),
     canConfirmTargetRemoved: view === VIEWS.CONFIRM_TARGET_REMOVED,
     canStop: view === VIEWS.ARM_CHECK_RUNNING,

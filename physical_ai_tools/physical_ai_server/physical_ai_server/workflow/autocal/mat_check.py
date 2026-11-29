@@ -291,6 +291,8 @@ class Measurement:
     lens_drift_m: float
     turn_rad: float
     per_tag_px: dict
+    fixture_xy_m: np.ndarray | None = None   # (8, 2) the fixture corners back-projected into the current M
+    fixture_px: np.ndarray | None = None     # (8, 2) their image corners, in the model's order
 
 
 def measure(field_medians: dict, fixture_medians: dict, calibration: dict, arm_key: str) -> Measurement:
@@ -375,7 +377,7 @@ def measure(field_medians: dict, fixture_medians: dict, calibration: dict, arm_k
         code=code, notes=notes, R_cm=R, t_cm=t, rms_px=rms, worst_tag_px=worst, tags_used=int(use.sum()),
         G=G, fixture_fit_m=g_rms, mat_shift_m=shift, mat_turn_rad=turn, T_w_m0=T_w_m0, T_cam_to_w=T_cam_to_w,
         lens_w=lens, lens_across_m=across, lens_along_m=along, lens_drift_m=drift, turn_rad=cam_turn,
-        per_tag_px={tid: float(per[i]) for i, tid in enumerate(ids)})
+        per_tag_px={tid: float(per[i]) for i, tid in enumerate(ids)}, fixture_xy_m=F1, fixture_px=fx_obs)
 
 
 # ── step 1 and the whole check ───────────────────────────────────────────────
@@ -383,15 +385,23 @@ def _seen(frames, tid) -> int:
     return sum(1 for fr in frames if tid in fr.tags)
 
 
-def run(frames, store, arm_spec, *, profile_id: str, profile, camera_streaming: bool, now=None) -> MatCheckResult:
-    """The mat check on (usually three) :class:`tags.Frame` looks.
+@dataclass
+class Screened:
+    """What step 1 found in the looks: the tag groups seen in a majority of them, their median
+    corners (detector order, every look matched to the first), the sharpness and the fixture jitter."""
 
-    ``store`` answers ``read(profile_id, image_size)`` (``store.Store``);
-    ``profile`` is ``StudioCamera.profile()`` (``None`` before the arm
-    container's statement), ``camera_streaming`` whether a camera state
-    ``streaming`` arrived."""
-    stamp = time.time() if now is None else float(now)
-    arm_key = next((k for k, v in _sf.ARMS.items() if v is arm_spec), None) or _sf.arm_key(profile_id)
+    groups: dict
+    field_med: dict
+    fixture_med: dict
+    sharpness: float | None
+    fixture_jitter_px: float
+
+
+def screen(frames, arm_key: str, *, profile, camera_streaming: bool, stamp: float):
+    """Step 1 on the looks, before anything is measured: a refusal :class:`MatCheckResult`
+    (``profile_unknown``, ``camera_not_tower``, ``camera_missing``, ``image_size``, ``too_dark``,
+    ``wrong_mat``, ``target_attached``, ``fixture_hidden``, ``tags_hidden`` — in that order), or
+    the :class:`Screened` looks. Shared by :func:`run` and the camera-only calibration."""
     if profile is None:
         return _refuse('profile_unknown', stamp=stamp)
     if profile == 'legacy' or profile != _sf.FIXTURE_ID:
@@ -419,14 +429,6 @@ def run(frames, store, arm_spec, *, profile_id: str, profile, camera_streaming: 
         return _refuse('fixture_hidden', stamp=stamp)
     if len(groups['field']) < MIN_FIELD_TAGS:
         return _refuse('tags_hidden', stamp=stamp, tags_seen=len(groups['field']))
-    read = store.read(profile_id, size)
-    if read.status == 'none':
-        return _refuse('needs_arm_check/none', stamp=stamp)
-    if read.status != 'ok':
-        return _refuse('needs_arm_check/contract_changed', stamp=stamp)
-    cal = read.data
-    if not cal.get('target_removed'):
-        return _refuse('target_not_confirmed', stamp=stamp)
 
     looks = [{tid: fr.tags[tid].corners for tid in fr.tags if tid in seen} for fr in frames]
     # One corner order per tag before the median: match every look to the first.
@@ -436,21 +438,46 @@ def run(frames, store, arm_spec, *, profile_id: str, profile, camera_streaming: 
             ref.setdefault(tid, np.asarray(c, dtype=np.float64).reshape(4, 2))
     aligned = [{tid: _tags.match_corners(c, ref[tid]) for tid, c in lk.items()} for lk in looks]
     med = _tags.median_corners(aligned)
-    field_med = {tid: med[tid][0] for tid in groups['field']}
-    fixture_med = {tid: med[tid][0] for tid in groups['fixture']}
     margins = [fr.tags[tid].margin for fr in frames for tid in groups['field']
                if tid in fr.tags and fr.tags[tid].margin is not None]
-    sharp = float(np.median(margins)) if margins else None
     jitter = 0.0
     for tid in groups['fixture']:
         for lk in aligned:
             if tid in lk:
                 jitter = max(jitter, float(np.abs(lk[tid] - med[tid][0]).max()))
+    return Screened(groups=groups, field_med={tid: med[tid][0] for tid in groups['field']},
+                    fixture_med={tid: med[tid][0] for tid in groups['fixture']},
+                    sharpness=float(np.median(margins)) if margins else None, fixture_jitter_px=jitter)
 
-    m = measure(field_med, fixture_med, cal, arm_key)
+
+def run(frames, store, arm_spec, *, profile_id: str, profile, camera_streaming: bool, now=None) -> MatCheckResult:
+    """The mat check on (usually three) :class:`tags.Frame` looks.
+
+    ``store`` answers ``read(profile_id, image_size)`` (``store.Store``, or its
+    ``baseline()``: a valid arm check, else a skipped arm check's camera-only
+    record); ``profile`` is ``StudioCamera.profile()`` (``None`` before the arm
+    container's statement), ``camera_streaming`` whether a camera state
+    ``streaming`` arrived."""
+    stamp = time.time() if now is None else float(now)
+    arm_key = next((k for k, v in _sf.ARMS.items() if v is arm_spec), None) or _sf.arm_key(profile_id)
+    found = screen(frames, arm_key, profile=profile, camera_streaming=camera_streaming, stamp=stamp)
+    if isinstance(found, MatCheckResult):
+        return found
+    size = (int(_sf.CAPTURE['width']), int(_sf.CAPTURE['height']))
+    read = store.read(profile_id, size)
+    if read.status == 'none':
+        return _refuse('needs_arm_check/none', stamp=stamp)
+    if read.status != 'ok':
+        return _refuse('needs_arm_check/contract_changed', stamp=stamp)
+    cal = read.data
+    if not cal.get('target_removed'):
+        return _refuse('target_not_confirmed', stamp=stamp)
+
+    m = measure(found.field_med, found.fixture_med, cal, arm_key)
     common = dict(
-        notes=tuple(m.notes), stamp=stamp, rms_px=m.rms_px, tags_seen=len(groups['field']), sharpness=sharp,
-        fixture_jitter_px=jitter, fixture_fit_mm=m.fixture_fit_m * 1000.0, mat_shift_mm=m.mat_shift_m * 1000.0,
+        notes=tuple(m.notes), stamp=stamp, rms_px=m.rms_px, tags_seen=len(found.groups['field']),
+        sharpness=found.sharpness, fixture_jitter_px=found.fixture_jitter_px,
+        fixture_fit_mm=m.fixture_fit_m * 1000.0, mat_shift_mm=m.mat_shift_m * 1000.0,
         mat_turn_deg=math.degrees(m.mat_turn_rad), lens_offset_mm=m.lens_across_m * 1000.0,
         lens_along_mm=m.lens_along_m * 1000.0, lens_drift_mm=m.lens_drift_m * 1000.0,
         camera_turn_deg=math.degrees(m.turn_rad), worst_tag_px=m.worst_tag_px,

@@ -117,6 +117,13 @@ export const DROOP_WARNING_DE = 'Achtung: Der Arm erreicht seine Posen nicht gen
 // texts_de.TARGET_REMOVED_BUTTON_DE.
 export const TARGET_REMOVED_BUTTON_DE = 'Kalibrier-Ziel ist abgenommen';
 
+// texts_de.ARM_CHECK_SKIPPED_DE: shown while the robot runs without an arm
+// check (the robot's state `skip.active`); the Protokoll repeats it at every
+// real program start.
+export const ARM_CHECK_SKIPPED_DE = 'Ohne Arm-Check: Der Arm ist nicht eingemessen. Greifen geht meist bis 1 cm, im '
+  + 'ungünstigen Fall bis etwa 2 cm daneben (auch in der Höhe), und der Abstand zum Kameraturm ist weniger gut '
+  + 'abgesichert. Bitte den Arm-Check nachholen, sobald es geht.';
+
 export const CALIBRATION_DE = Object.freeze({
   TITLE: 'Kalibrierung',
   CHECKING: 'Die Kalibrierung wird geprüft …',
@@ -163,6 +170,31 @@ export const CALIBRATION_DE = Object.freeze({
   NO_ANSWER: 'Der Roboter hat nicht geantwortet. Bitte noch einmal versuchen.',
   TOOLBAR: 'Kalibrierung',
   TOOLBAR_TITLE: 'Kalibrierung prüfen oder den Arm-Check neu starten',
+  // Skipping the arm check (owner request 2026-11-29): the camera is measured
+  // at the mat, the arm is not. The risks are the simulation's (60 kits per
+  // arm): grasps p95 per kit median 6.5–7.6 mm, worst 17.7 mm, the fingertip up
+  // to 16 mm too low; the tower guard on its uncalibrated distance.
+  SKIP_OPEN: 'Ohne Arm-Check fortfahren …',
+  SKIP_TITLE: 'Ohne Arm-Check fortfahren?',
+  SKIP_INTRO: 'Dabei bewegt sich der Arm nicht: Nur die Kamera wird an der Matte eingemessen, der Arm selbst bleibt '
+    + 'unvermessen. Das hat Folgen:',
+  SKIP_RISKS: Object.freeze([
+    'Greifen ist ungenauer: meist bis 1 cm daneben, im ungünstigen Fall bis etwa 2 cm – auch in der Höhe. Beim '
+      + 'Greifen oder Absenken kann der Greifer dann auf die Matte drücken.',
+    'Der Abstand zum Kameraturm ist schwächer abgesichert: Die Schutzprüfung rechnet mit der Bauform des Arms statt '
+      + 'mit seinen gemessenen Maßen. Ein Arm, der stärker davon abweicht, kann den Turm berühren.',
+    'Ein Arm, der stark durchhängt, wird nicht erkannt, und die Feinkorrektur beim Greifen entfällt.',
+    'Direkt neben dem Kameraturm lehnt der Roboter einige Bewegungen ab, die mit Arm-Check gingen.',
+  ]),
+  SKIP_LATER: 'Den Arm-Check kannst du jederzeit nachholen – hier unter „Kalibrierung“.',
+  SKIP_NEEDS_LENS: 'Zuerst muss die Kamera von Hand vermessen werden – der Arm bewegt sich dabei nicht. Halte dazu '
+    + 'das Kalibrier-Ziel in der Hand vor die Kamera.',
+  SKIP_NEEDS_LENS_BELOW: 'Zuerst muss die Kamera von Hand vermessen werden – der Arm bewegt sich dabei nicht '
+    + '(„Kamera von Hand vermessen“ unten).',
+  SKIP_CONFIRM: 'Ich habe die Risiken verstanden.',
+  SKIP_GO: 'Ohne Arm-Check fortfahren',
+  SKIP_CANCEL: 'Abbrechen',
+  SKIP_PENDING: 'Kamera wird eingemessen …',
 });
 
 /** `{name}` → fields[name], formatted German; an unknown field reads „–". */

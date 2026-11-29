@@ -83,6 +83,7 @@ function state(stateName, code, extra = {}) {
     fixture: { id: 'tower_v1', lift_m: 0.0072 },
     droop_warning: null,
     mat_check: null,
+    skip: null,
     ...extra,
   };
 }
@@ -239,10 +240,44 @@ describe('calibrationModel — the wire', () => {
     expect(isCapturing(null)).toBe(false);
   });
 
-  it('names the five steps of /calibration/start (home: the way to the Grundstellung, X-TARGETSTART)', () => {
+  it('names the six steps of /calibration/start (home: the way to the Grundstellung, X-TARGETSTART; '
+    + 'skip_arm_check: the camera alone, owner request 2026-11-29)', () => {
     expect(CALIBRATION_STEPS).toEqual({
       MAT_CHECK: 'mat_check', ARM_CHECK: 'arm_check', TARGET_REMOVED: 'target_removed', HANDHELD: 'handheld',
-      HOME: 'home',
+      HOME: 'home', SKIP_ARM_CHECK: 'skip_arm_check',
     });
+  });
+
+  it('reads the skip\'s two facts strictly and drops anything else', () => {
+    const at = (skip) => parseCalibrationState(JSON.stringify(state('ok', 'ok', { skip }))).skip;
+    expect(at({ lens_ready: true, active: true })).toEqual({ lens_ready: true, active: true });
+    expect(at({ lens_ready: 'yes', active: 1 })).toEqual({ lens_ready: false, active: false });
+    expect(at(undefined)).toBeNull();
+    expect(at([true])).toBeNull();
+  });
+});
+
+describe('calibrationModel — skipping the arm check (owner request 2026-11-29)', () => {
+  const SKIP = { lens_ready: false, active: false };
+
+  it('is offered exactly where the arm check is, except ok — and only by a robot that knows it', () => {
+    for (const [stateName, code, , offers] of ROWS) {
+      const v = calibrationView(state(stateName, code, { skip: SKIP }));
+      expect([stateName, code, v.canSkipArmCheck]).toEqual([stateName, code, !!offers.armCheck && stateName !== 'ok']);
+      // a robot from before the skip sends no `skip` key: never offered there
+      expect(calibrationView(state(stateName, code)).canSkipArmCheck).toBe(false);
+    }
+  });
+
+  it('carries whether a measured lens is ready and whether the robot runs without an arm check', () => {
+    const before = calibrationView(state('needs_arm_check', 'needs_arm_check/none', { skip: SKIP }));
+    expect([before.skipLensReady, before.skipped]).toEqual([false, false]);
+    const ready = calibrationView(state('needs_arm_check', 'handheld_done', {
+      skip: { lens_ready: true, active: false },
+    }));
+    expect([ready.canSkipArmCheck, ready.skipLensReady]).toEqual([true, true]);
+    const after = calibrationView(state('ok', 'ok', { skip: { lens_ready: true, active: true } }));
+    expect([after.canSkipArmCheck, after.skipped, after.canStartArmCheck]).toEqual([false, true, true]);
+    expect(calibrationView(null).skipped).toBe(false);
   });
 });

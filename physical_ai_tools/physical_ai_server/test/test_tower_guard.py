@@ -521,12 +521,14 @@ def test_only_the_wiring_imports_the_guard():
     # modules on no motion path. WP-11's arm model (lift, mat, fingertip, joint-1 window) and the node's
     # calibration dict (the mat's plane) read its constants; neither calls the guard. WP-13's calibration
     # service reads the arm-check poses, the zone and the outside window; its guard_margin gate gets the guard
-    # from the node. WP-15's handheld step reads the target plate and the lens band; it moves nothing.
+    # from the node. WP-15's handheld step reads the target plate and the lens band; it moves nothing. The skipped
+    # arm check's camera-only calibration (2026-11-29) reads the contract's camera, fixture layout and bounds; it
+    # moves nothing and never reaches the guard.
     assert importers.get('scene_fixture', set()) == {
         'workflow/fixture_guard.py', 'workflow/object_catalog.py', 'workflow/autocal/arm_check.py',
         'workflow/autocal/mat_check.py', 'workflow/autocal/store.py', 'workflow/autocal/tags.py',
-        'workflow/autocal/service.py', 'workflow/autocal/handheld.py', 'workflow/arm_model.py',
-        'physical_ai_server.py'}
+        'workflow/autocal/service.py', 'workflow/autocal/handheld.py', 'workflow/autocal/camera_only.py',
+        'workflow/arm_model.py', 'physical_ai_server.py'}
 
 
 def test_the_guard_imports_only_numpy_arm_geometry_arm_cells_and_scene_fixture():

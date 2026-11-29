@@ -322,4 +322,5 @@ def test_the_grasp_error_stays_within_the_panel_s_warning(kind):
 def test_the_skip_looks_more_often_than_a_mat_check():
     """The record is the baseline every later mat check is held to: five looks, a mat check's three."""
     from physical_ai_server.workflow.autocal import service
-    assert CO.SKIP_FRAMES == 5 > service.MAT_CHECK_FRAMES
+    assert CO.SKIP_FRAMES == 5
+    assert CO.SKIP_FRAMES > service.MAT_CHECK_FRAMES

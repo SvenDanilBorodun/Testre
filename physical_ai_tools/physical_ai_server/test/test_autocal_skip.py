@@ -227,6 +227,10 @@ def test_the_state_carries_the_skip_key(tmp_path):
     assert json.loads(env.svc.state_json()) == state
 
 
+def test_the_handheld_file_format_this_file_writes_is_version_1():
+    assert HH.FORMAT_VERSION == 1
+
+
 def test_skip_arm_check_is_the_sixth_step():
     assert SV.STEPS == ('mat_check', 'arm_check', 'target_removed', 'handheld', 'home', 'skip_arm_check')
 

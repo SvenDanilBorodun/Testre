@@ -146,6 +146,12 @@ if ($distroListed) {
     # WSL did not answer; "not found" would be a claim this script cannot make.
     Write-FAIL "WSL is not responding - cannot tell whether $DistroName is registered"
     $allOk = $false
+} elseif ($distroState -eq "Absent") {
+    # Since 2.41.4 the GUI sets the environment up for each Windows account at
+    # its first start (un-elevated, into that account's own folder), so an
+    # account without a distro is not yet set up — not a failed install. The
+    # installer's Step 4 imports only for the account that ran Setup.
+    Write-WARN "Für dieses Windows-Konto ist noch keine EduBotics-Umgebung eingerichtet — EduBotics richtet sie beim ersten Start ein."
 } else {
     Write-FAIL "$DistroName distro not found"
     $allOk = $false

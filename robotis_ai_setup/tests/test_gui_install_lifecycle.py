@@ -291,10 +291,12 @@ class RootfsRebuildRequiredTest(unittest.TestCase):
 
 
 class PromptFinalizeInstallTest(unittest.TestCase):
-    """_prompt_finalize_install + _run_elevated: dialog routing, the
-    flag/exit-code success discrimination, and the rootfs destructive consent."""
+    """_prompt_finalize_install + _run_elevated: dialog routing and the
+    flag/exit-code success discrimination. Since 2.41.4 (Phase 0) the GUI
+    always passes -SkipDistroWork: finalize does only the elevated part, and
+    the GUI imports for its own account itself (test_gui_distro_import.py)."""
 
-    def _make(self, *, reason=None, consent=True, elevate=(0, False, None),
+    def _make(self, *, consent=True, elevate=(0, False, None),
               reboot_pending=False, distro_registered=True, script="finalize.ps1",
               marker=None, marker_encoding="utf-8-sig", marker_as_dir=False,
               transcript=None, diag_dir=None):
@@ -378,7 +380,8 @@ class PromptFinalizeInstallTest(unittest.TestCase):
         exec(compile(_module_fn_src("_transcript_excerpt"), _GUI_SRC, "exec"), ns)
         exec(compile(_module_fn_src("_read_failed_marker"), _GUI_SRC, "exec"), ns)
         ns.update(_gui_str_constants("VIRT_SERVICE_PROBLEM_DE", "VIRT_SERVICE_NEXTSTEP_DE",
-                                     "VM_START_DIALOG_TITLE_DE", "VM_START_STATUS_DE"))
+                                     "VM_START_DIALOG_TITLE_DE", "VM_START_STATUS_DE",
+                                     "ACCOUNT_INFO_DE"))
         method = _load_method("_prompt_finalize_install", ns)
         owner = types.SimpleNamespace(
             _resolve_finalize_script=lambda: script,
@@ -392,17 +395,19 @@ class PromptFinalizeInstallTest(unittest.TestCase):
             _set_status=calls["status"].append,
             _run_prerequisite_checks=lambda: calls.__setitem__(
                 "prereq", calls["prereq"] + 1),
+            _prompt_rebuild_distro=lambda: calls.__setitem__(
+                "rebuild_prompt", calls.get("rebuild_prompt", 0) + 1),
             # Run after-callbacks synchronously so showinfo / prereq-checks fire.
             root=types.SimpleNamespace(
                 after=lambda _ms, fn=None: fn() if fn is not None else None),
         )
         return method, owner, calls
 
-    def _run(self, method, owner, reason=None):
+    def _run(self, method, owner):
         # Isolate the marker/transcript temp writes _run_elevated performs.
         with tempfile.TemporaryDirectory() as tmp, \
                 patch("tempfile.gettempdir", return_value=tmp):
-            method(owner, reason=reason)
+            method(owner)
 
     def test_missing_script_shows_error_no_elevation(self):
         method, owner, calls = self._make(script=None)
@@ -420,17 +425,10 @@ class PromptFinalizeInstallTest(unittest.TestCase):
         self._run(method, owner)
         self.assertEqual(calls["askyesno"], [], "no dialog on the default path")
         self.assertEqual(len(calls["elevate"]), 1)
-
-    def test_rootfs_mismatch_decline_logs_verschoben_and_clears_guard(self):
-        # The ONE remaining dialog: destructive rootfs re-import. Decline must
-        # not elevate, must log the German deferral, and must clear the
-        # re-entrancy guard so a later attempt is not locked out.
-        method, owner, calls = self._make(reason="rootfs_mismatch",
-                                          consent=False)
-        self._run(method, owner, reason="rootfs_mismatch")
-        self.assertEqual(calls["elevate"], [])
-        self.assertTrue(any("verschoben" in m for m in calls["log"]))
-        self.assertFalse(owner._finalize_in_progress)
+        args = calls["elevate"][0]
+        self.assertTrue(args.endswith(" -SkipDistroWork"),
+                        f"finalize never imports for the GUI any more: {args}")
+        self.assertNotIn("-AllowDestructiveReimport", args)
 
     # ── The five finalize outcomes ──────────────────────────────────────
     # Outcome 1/5: done.
@@ -477,6 +475,9 @@ class PromptFinalizeInstallTest(unittest.TestCase):
     # re-running the installer, so it must not collapse into either the reboot
     # branch or a generic failure.
     def test_exit12_with_flag_set_reports_consent_remedy(self):
+        """An older finalize (skip mode never imports) may still answer 12. The
+        GUI asks for the rebuild consent itself now — never „Installer erneut
+        ausführen", which run by another account imports for THAT account."""
         method, owner, calls = self._make(
             elevate=(12, False, None), reboot_pending=True,
             distro_registered=True)
@@ -484,9 +485,8 @@ class PromptFinalizeInstallTest(unittest.TestCase):
         self.assertEqual(calls["prereq"], 0)
         self.assertFalse(any("Neustart erforderlich" in m for m in calls["log"]))
         self.assertEqual(calls["showinfo"], [])
-        self.assertTrue(any("Installer erneut" in m for m in calls["log"]),
-                        f"expected the re-run-the-installer remedy: {calls['log']}")
-        self.assertTrue(calls["showwarning"], "student needs a modal, not just a log line")
+        self.assertEqual(calls.get("rebuild_prompt"), 1, "the GUI's own consent dialog is scheduled")
+        self.assertFalse(any("Installer" in m for m in calls["log"]), calls["log"])
         self.assertTrue(any("Neuaufbau" in s for s in calls["status"]))
 
     # The previous attempt's transcript must SURVIVE the next launch. Before
@@ -697,6 +697,18 @@ class PromptFinalizeInstallTest(unittest.TestCase):
         self._run(method, owner)
         self.assertEqual(calls["prereq"], 0)
         self.assertTrue(any("fehlgeschlagen" in m for m in calls["log"]))
+        # With a FAILED marker, finalize's own words are shown and kept.
+        marker = ("FAILED 2026-11-29T10:00:00.0000000+01:00\n"
+                  "Voraussetzungen konnten nicht installiert werden (exit 1).\n"
+                  "Internetverbindung prüfen und EduBotics erneut öffnen.\n")
+        method, owner, calls = self._make(elevate=(1, False, None), marker=marker)
+        self._run(method, owner)
+        self.assertTrue(any("fehlgeschlagen" in m for m in calls["log"]))
+        self.assertIn("[FEHLER] Voraussetzungen konnten nicht installiert werden (exit 1). "
+                      "Internetverbindung prüfen und EduBotics erneut öffnen.", calls["log"])
+        self.assertEqual(owner._last_setup_detail,
+                         ("Voraussetzungen konnten nicht installiert werden (exit 1).",
+                          "Internetverbindung prüfen und EduBotics erneut öffnen."))
 
     # The flag is NOT a reboot discriminator: an exit code finalize never emits
     # for a reboot must not produce a reboot notice just because the flag is set.
@@ -729,38 +741,31 @@ class PromptFinalizeInstallTest(unittest.TestCase):
                 self._run(method, owner)
                 self.assertFalse(owner._finalize_completed)
 
-    # Outcome 6/6: exit 0 but the distro is STILL absent. is_distro_registered()
-    # alone must NOT be trusted as success (the W2 upgrade wrinkle), so this is
-    # NOT a success — but it must not fall through to the generic else either,
-    # which printed the self-contradicting "Einrichtung fehlgeschlagen (exit 0)".
-    def test_exit0_but_distro_missing_reports_the_contradiction_honestly(self):
-        method, owner, calls = self._make(
-            elevate=(0, False, None), distro_registered=False)
-        self._run(method, owner)
-        self.assertEqual(calls["prereq"], 0)
-        self.assertFalse(owner._finalize_completed)
-        self.assertTrue(
-            any("meldet Erfolg" in m and "fehlt weiterhin" in m
-                for m in calls["log"]),
-            f"expected the honest 'reports success but the environment is still "
-            f"missing' message: {calls['log']}")
-        # The old wording is a contradiction the student cannot act on.
-        self.assertFalse(
-            any("(exit 0)" in m for m in calls["log"]),
-            f"'fehlgeschlagen (exit 0)' is self-contradictory: {calls['log']}")
-        # ... and it must carry a concrete next step, not just a diagnosis.
-        self.assertTrue(any("neu starten" in m for m in calls["log"]))
-        self.assertTrue(any("Installer erneut" in m for m in calls["log"]))
+    def test_exit0_continues_into_the_accounts_own_import(self):
+        """Skip mode: exit 0 means „the elevated part is done; the distro is the
+        GUI's" — so the checks run again whether or not a distro is registered,
+        and the absent one is imported for this account there. The old
+        contradiction branch („meldet Erfolg, aber … fehlt weiterhin" + „Installer
+        erneut ausführen") is gone."""
+        for registered in (True, False):
+            with self.subTest(distro_registered=registered):
+                method, owner, calls = self._make(elevate=(0, False, None),
+                                                  distro_registered=registered)
+                self._run(method, owner)
+                self.assertEqual(calls["prereq"], 1)
+                self.assertTrue(owner._finalize_completed)
+                self.assertEqual(owner._last_setup_outcome, "done")
+                self.assertFalse(any("fehlt weiterhin" in m for m in calls["log"]), calls["log"])
+                self.assertFalse(any("Installer" in m for m in calls["log"]), calls["log"])
 
-    # ── exit 0 + distro invisible: WHICH of the two causes? ─────────────
-    # WSL2 registers distros PER WINDOWS USER (HKCU\...\Lxss) and the installer
-    # is PrivilegesRequired=admin, so on a managed school PC where a DIFFERENT
-    # admin elevates, the import lands in the admin's hive and the student's
-    # un-elevated GUI cannot see it. FINALIZE_EXIT_DONE proves finalize's own
-    # registration check said Registered (every other outcome exits through
-    # Fail-WithNextAction), so exit 0 + invisible + a different `user=` in the
-    # marker IS the per-account split — and rebooting, which the generic message
-    # advises, can never fix it. Same user / no marker keeps the old message.
+    # ── exit 0: AS WHOM did the elevated part run? ─────────────────────
+    # On a managed school PC a DIFFERENT admin may type the UAC credentials.
+    # Since 2.41.4 that is no fault: finalize did only the admin part, and the
+    # GUI sets the environment up for the logged-in account itself. A differing
+    # `user=` in the marker is therefore an [INFO] line naming both accounts;
+    # the same account, an unparseable or a missing marker say nothing about
+    # accounts. The PARSE's properties (case, spaces, umlauts, encoding,
+    # garbage, an unreadable file) are pinned exactly as before.
     _SUCCESS_MARKER = "SUCCESS 2026-08-02T10:00:00.0000000+02:00 user={0} distro=EduBotics"
 
     def _run_exit0_invisible(self, *, marker, username,
@@ -770,16 +775,19 @@ class PromptFinalizeInstallTest(unittest.TestCase):
             marker_encoding=marker_encoding)
         with _env(USERNAME=username):
             self._run(method, owner)
+        self.assertEqual(calls["prereq"], 1, "exit 0 always continues into the account's own setup")
         return calls
 
     @staticmethod
     def _said_wrong_account(calls):
-        return any("Windows-Konto" in m for m in calls["log"])
+        """The [INFO] account line — ACCOUNT_INFO_DE, filled."""
+        return any(m.startswith("[INFO] Der Administrator-Teil der Einrichtung lief unter dem Windows-Konto")
+                   for m in calls["log"])
 
     @staticmethod
     def _said_generic(calls):
-        return any("meldet Erfolg" in m and "fehlt weiterhin" in m
-                   for m in calls["log"])
+        """No account line at all (the same account, or nothing parseable)."""
+        return not any("Windows-Konto" in m for m in calls["log"])
 
     def test_marker_user_matching_current_user_keeps_the_old_message(self):
         calls = self._run_exit0_invisible(
@@ -792,15 +800,14 @@ class PromptFinalizeInstallTest(unittest.TestCase):
             marker=self._SUCCESS_MARKER.format("schuladmin"), username="student")
         self.assertFalse(self._said_generic(calls), calls["log"])
         self.assertTrue(self._said_wrong_account(calls), calls["log"])
-        # It must NAME both accounts — "wrong account" without saying WHICH one
-        # is not actionable on a PC the student did not set up.
-        self.assertTrue(any("schuladmin" in m and "student" in m
-                            for m in calls["log"]), calls["log"])
-        # ... and must not repeat the reboot advice, which cannot help here.
+        # It must NAME both accounts.
+        info = _gui_str_constants("ACCOUNT_INFO_DE")["ACCOUNT_INFO_DE"]
+        self.assertIn("[INFO] " + info.replace("{admin}", "schuladmin").replace("{konto}", "student"),
+                      calls["log"])
+        # ... and must not advise a restart or the installer: nothing is wrong.
         self.assertFalse(any("neu starten" in m for m in calls["log"]),
                          calls["log"])
-        self.assertTrue(any("Windows-Konto" in s for s in calls["status"]),
-                        calls["status"])
+        self.assertFalse(any("Installer" in m for m in calls["log"]), calls["log"])
 
     def test_account_names_are_compared_case_insensitively(self):
         # Windows account names are case-insensitive; a case difference is the
@@ -927,17 +934,18 @@ class PromptFinalizeInstallTest(unittest.TestCase):
         self.assertTrue(self._said_generic(calls), calls["log"])
         self.assertFalse(self._said_wrong_account(calls), calls["log"])
 
-    def test_the_per_account_branch_never_fires_on_the_success_path(self):
-        # exit 0 AND the distro visible is a plain success. A differing marker
-        # user there is ordinary (the admin ran finalize once, correctly), so it
-        # must not produce a warning.
+    def test_the_account_line_on_the_success_path_is_information_only(self):
+        # exit 0 with a distro visible: a differing marker user is ordinary (the
+        # admin did the elevated part), so it is said as [INFO], never as a
+        # warning or a failure, and the checks continue.
         method, owner, calls = self._make(
             elevate=(0, False, None), distro_registered=True,
             marker=self._SUCCESS_MARKER.format("schuladmin"))
         with _env(USERNAME="student"):
             self._run(method, owner)
         self.assertEqual(calls["prereq"], 1)
-        self.assertFalse(self._said_wrong_account(calls), calls["log"])
+        self.assertTrue(self._said_wrong_account(calls), calls["log"])
+        self.assertFalse(any(m.startswith(("[FEHLER]", "[WARNUNG]")) for m in calls["log"]), calls["log"])
 
     def test_finalize_stamps_the_success_marker_it_is_parsed_from(self):
         """The GUI half above is useless if the .ps1 stops writing the field.
@@ -953,26 +961,64 @@ class PromptFinalizeInstallTest(unittest.TestCase):
         self.assertLess(src.index("SUCCESS {0} user={1} distro={2}"),
                         src.rindex("exit $EXIT_DONE"))
 
-    def test_rootfs_mismatch_consent_threads_destructive_flag(self):
-        method, owner, calls = self._make(
-            reason="rootfs_mismatch", consent=True, elevate=(0, False, None),
-            distro_registered=True)
-        self._run(method, owner, reason="rootfs_mismatch")
-        self.assertEqual(len(calls["elevate"]), 1)
-        self.assertIn("-AllowDestructiveReimport", calls["elevate"][0])
-
-    def test_rootfs_mismatch_decline_does_not_elevate(self):
-        method, owner, calls = self._make(reason="rootfs_mismatch", consent=False)
-        self._run(method, owner, reason="rootfs_mismatch")
-        self.assertEqual(calls["elevate"], [])
-
     def test_non_rootfs_success_omits_destructive_flag(self):
         method, owner, calls = self._make(
-            reason=None, consent=True, elevate=(0, False, None),
+            consent=True, elevate=(0, False, None),
             distro_registered=True)
         self._run(method, owner)
         self.assertEqual(len(calls["elevate"]), 1)
         self.assertNotIn("-AllowDestructiveReimport", calls["elevate"][0])
+
+
+class RebuildPromptTest(unittest.TestCase):
+    """_prompt_rebuild_distro: the GUI's own consent to a destructive rootfs
+    rebuild (it used to live in _prompt_finalize_install). „Ja" runs the
+    ACCOUNT'S import with -AllowDestructiveReimport — no UAC; „Nein" changes
+    nothing. Default Nein: a stray Enter must not wipe a student's datasets."""
+
+    def _make(self, *, consent, importing=False):
+        calls = {"askyesno": [], "import": [], "log": [], "status": []}
+
+        def _ask(title, body, **kw):
+            calls["askyesno"].append((title, body, kw))
+            return consent
+
+        ns = {"messagebox": types.SimpleNamespace(askyesno=_ask, NO="no"), "__package__": "gui.app"}
+        ns.update(_gui_str_constants("REBUILD_PROMPT_DE"))
+        method = _load_method("_prompt_rebuild_distro", ns)
+        owner = types.SimpleNamespace(
+            _import_in_progress=importing, _last_setup_outcome=None,
+            _import_distro_for_this_account=lambda **kw: calls["import"].append(kw),
+            _log=calls["log"].append, _set_status=calls["status"].append)
+        return method, owner, calls, ns
+
+    def test_yes_runs_the_accounts_import_with_consent(self):
+        method, owner, calls, ns = self._make(consent=True)
+        method(owner)
+        self.assertEqual(calls["import"], [{"allow_destructive": True}])
+        title, body, kw = calls["askyesno"][0]
+        self.assertEqual(title, "EduBotics-Umgebung neu aufbauen")
+        self.assertEqual(body, ns["REBUILD_PROMPT_DE"])
+        self.assertEqual(kw.get("default"), "no")
+
+    def test_no_runs_nothing_and_says_postponed(self):
+        method, owner, calls, _ns = self._make(consent=False)
+        method(owner)
+        self.assertEqual(calls["import"], [])
+        self.assertEqual(owner._last_setup_outcome, "consent")
+        self.assertIn("Einrichtung vom Benutzer verschoben.", calls["log"])
+        self.assertIn("EduBotics-Umgebung nicht eingerichtet", calls["status"])
+
+    def test_a_running_import_is_never_asked_over(self):
+        method, owner, calls, _ns = self._make(consent=True, importing=True)
+        method(owner)
+        self.assertEqual((calls["askyesno"], calls["import"]), ([], []))
+
+    def test_the_prompt_names_this_account_and_needs_no_admin(self):
+        body = _gui_str_constants("REBUILD_PROMPT_DE")["REBUILD_PROMPT_DE"]
+        self.assertIn("dieses Windows-Kontos", body)
+        self.assertNotIn("Administrator", body)
+        self.assertTrue(body.endswith("Jetzt neu aufbauen?"))
 
 
 class PrerequisiteLifecycleTeardownTest(unittest.TestCase):
@@ -1032,8 +1078,8 @@ class PrerequisiteLifecycleTeardownTest(unittest.TestCase):
             _set_status=lambda _m: None,
             _reboot_required_pending=lambda: False,
             _finalize_completed=False,
-            _prompt_finalize_install=lambda reason=None: events.append(
-                f"finalize({reason})"),
+            _prompt_finalize_install=lambda: events.append("finalize"),
+            _prompt_rebuild_distro=lambda: events.append("rebuild_prompt"),
             _rootfs_rebuild_required=_rootfs_gate,
             _prerequisites_done=False,
             _update_start_button=lambda: None,
@@ -1052,7 +1098,8 @@ class PrerequisiteLifecycleTeardownTest(unittest.TestCase):
                       "the rootfs gate returned without ever tearing the stack "
                       "down — a resurrected follower is left driving")
         self.assertLess(events.index("teardown"), events.index("rootfs_gate"))
-        self.assertEqual(events[-1], "finalize(rootfs_mismatch)")
+        self.assertEqual(events[-1], "rebuild_prompt",
+                         "a rootfs mismatch opens the GUI's own rebuild consent")
 
     def test_teardown_still_runs_on_the_happy_path(self):
         method, owner, events = self._make(rootfs_mismatch=False)
@@ -1086,7 +1133,8 @@ class PrerequisiteRegistrationRoutingTest(unittest.TestCase):
     listed again minutes later. And the flag-pending entry says only what the
     flag proves: setup is unfinished, not that a restart is pending."""
 
-    def _make(self, *, registration="registered", reboot_pending=False):
+    def _make(self, *, registration="registered", reboot_pending=False, wsl_available=True,
+              import_completed=False):
         events, logs, statuses, calls = [], [], [], {}
 
         def _registration(attempts=1, delay_s=5.0):
@@ -1113,12 +1161,17 @@ class PrerequisiteRegistrationRoutingTest(unittest.TestCase):
                                                     usbipd_path=lambda: r"C:\usbipd.exe"),
             "docker_manager": fake_dm, "IMAGE_TAG": "2.21.0", "__package__": "gui.app",
             "webview_window": types.SimpleNamespace(destroy_all=lambda: None),
+            "wsl_bridge": types.SimpleNamespace(is_wsl_available=lambda: wsl_available),
         }
+        ns.update(_gui_str_constants("IMPORT_SUCCESS_BUT_MISSING_DE"))
         method = _load_method("_run_prerequisite_checks_body", ns)
         owner = types.SimpleNamespace(
             _log=logs.append, _set_status=statuses.append,
             _reboot_required_pending=lambda: reboot_pending, _finalize_completed=False,
-            _prompt_finalize_install=lambda reason=None: events.append("finalize"),
+            _import_completed=import_completed,
+            _import_distro_for_this_account=lambda **kw: events.append("import"),
+            _prompt_rebuild_distro=lambda: events.append("rebuild_prompt"),
+            _prompt_finalize_install=lambda: events.append("finalize"),
             _rootfs_rebuild_required=lambda: False, _prerequisites_done=False,
             _last_setup_outcome=None, _update_start_button=lambda: None,
             _try_rehydrate_arms=lambda: None,
@@ -1141,10 +1194,27 @@ class PrerequisiteRegistrationRoutingTest(unittest.TestCase):
         self.assertNotIn("Installer", joined)
         self.assertFalse(owner._prerequisites_done)
 
-    def test_an_absent_distro_still_routes_into_finalize(self):
+    def test_an_absent_distro_is_imported_for_this_account_without_elevation(self):
+        """Phase 0 (spec A D-A6): a WSL registration belongs to one Windows
+        account, so the GUI imports for the account it runs as — un-elevated —
+        instead of an elevated finalize that imports for whoever typed the admin
+        credentials."""
         method, owner, events, logs, _s, _c = self._make(registration="absent")
         method(owner)
+        self.assertEqual(events, ["import"])
+
+    def test_an_absent_distro_without_a_working_wsl_still_routes_into_finalize(self):
+        """No WSL at all: installing it needs admin, which is finalize's part."""
+        method, owner, events, logs, _s, _c = self._make(registration="absent", wsl_available=False)
+        method(owner)
         self.assertEqual(events, ["finalize"])
+
+    def test_an_absent_distro_after_a_reported_import_success_does_not_loop(self):
+        method, owner, events, logs, statuses, _c = self._make(registration="absent", import_completed=True)
+        method(owner)
+        self.assertEqual(events, [])
+        sentence = _gui_str_constants("IMPORT_SUCCESS_BUT_MISSING_DE")["IMPORT_SUCCESS_BUT_MISSING_DE"]
+        self.assertTrue(any(sentence in m for m in logs), logs)
 
     def test_a_registered_distro_continues(self):
         method, owner, events, _l, _s, _c = self._make(registration="registered")
@@ -1301,7 +1371,7 @@ class ScanRefusalAndSetupContextTest(unittest.TestCase):
         blocked = _load_method("_scan_blocked_reason", ns)
         base = dict(_finalize_in_progress=False, _prerequisites_done=True,
                     _prereq_in_progress=False, _last_setup_outcome=None,
-                    _last_setup_detail=None)
+                    _last_setup_detail=None, _import_in_progress=False)
         base.update(attrs)
         owner = types.SimpleNamespace(**base)
         owner._setup_unfinished_de = lambda: unfinished(owner)
@@ -1315,6 +1385,10 @@ class ScanRefusalAndSetupContextTest(unittest.TestCase):
         reason = self._owner(_finalize_in_progress=True)._scan_blocked_reason()
         self.assertIn("Einrichtung läuft gerade", reason)
 
+    def test_a_running_import_blocks(self):
+        reason = self._owner(_import_in_progress=True)._scan_blocked_reason()
+        self.assertIn("Einrichtung läuft gerade", reason)
+
     def test_a_running_prerequisite_scan_blocks(self):
         reason = self._owner(_prerequisites_done=False, _prereq_in_progress=True)._scan_blocked_reason()
         self.assertIn("Systemprüfung läuft noch", reason)
@@ -1323,7 +1397,7 @@ class ScanRefusalAndSetupContextTest(unittest.TestCase):
         cases = {
             "reboot": ("nicht Herunterfahren", "Installer"),
             "wsl_unresponsive": ("WSL antwortet gerade nicht", "Installer"),
-            "consent": ("Installer erneut ausführen", "Neustart"),
+            "consent": ("dem Neuaufbau zustimmen", "Installer"),
             None: ("noch nicht abgeschlossen", "Installer"),
             "failed": ("noch nicht abgeschlossen", "Installer"),
         }
@@ -1333,6 +1407,14 @@ class ScanRefusalAndSetupContextTest(unittest.TestCase):
                                      _last_setup_outcome=outcome)._scan_blocked_reason()
                 self.assertIn(must, reason)
                 self.assertNotIn(must_not, reason)
+
+    def test_every_import_outcome_with_a_detail_repeats_it(self):
+        for outcome in ("virt", "disk_blocked", "disk_missing", "failed"):
+            with self.subTest(outcome=outcome):
+                owner = self._owner(_prerequisites_done=False, _last_setup_outcome=outcome,
+                                    _last_setup_detail=("Im Ordner X liegt …", "Bitte die IT …"))
+                self.assertEqual(owner._scan_blocked_reason(),
+                                 "Die Einrichtung ist nicht abgeschlossen: Im Ordner X liegt … Bitte die IT …")
 
     def test_the_virt_outcome_repeats_the_proven_remedy(self):
         owner = self._owner(_prerequisites_done=False, _last_setup_outcome="virt",
@@ -1402,13 +1484,15 @@ class ScanRefusalAndSetupContextTest(unittest.TestCase):
             wsl_distro_missing=True,
             message_de="Die EduBotics-WSL-Umgebung ist nicht registriert. Bitte den Installer erneut ausführen.",
             details="wsl --list --quiet does not contain 'EduBotics'")
-        owner = self._owner(_last_setup_outcome="virt",
-                            _last_setup_detail=("Problem aus dem Marker.", "Nächster Schritt aus dem Marker."))
-        rec = self._drive_scan(owner, diag=diag)
-        joined = "\n".join(rec.logs)
-        self.assertIn("Problem aus dem Marker.", joined)
-        self.assertNotIn("Installer erneut ausführen", joined)
-        self.assertIn(diag.details, joined, "support still gets the technical detail")
+        for outcome in ("virt", "disk_blocked", "disk_missing"):
+            with self.subTest(outcome=outcome):
+                owner = self._owner(_last_setup_outcome=outcome,
+                                    _last_setup_detail=("Problem aus dem Marker.", "Nächster Schritt aus dem Marker."))
+                rec = self._drive_scan(owner, diag=diag)
+                joined = "\n".join(rec.logs)
+                self.assertIn("Problem aus dem Marker.", joined)
+                self.assertNotIn("Installer erneut ausführen", joined)
+                self.assertIn(diag.details, joined, "support still gets the technical detail")
 
     def test_the_plain_missing_distro_diagnosis_is_unchanged(self):
         diag = device_manager.UsbDiagnosis(
@@ -1985,6 +2069,122 @@ class DiskDeletionFenceTest(unittest.TestCase):
                         hits.append(f"{name}:{node.lineno}")
         self.assertGreater(scanned, 10, "zero-file floor")
         self.assertEqual(hits, [])
+
+
+class ImportRemedyTwinTest(unittest.TestCase):
+    """The import's disk words, twice: import_edubotics_wsl.ps1 prints them (and
+    hands them to finalize), gui_app.py shows them after its own import. The GUI
+    never parses the import's German; it picks its twin from the report lines,
+    so the two must say the same thing byte for byte."""
+
+    _NAMES = ("DISK_OTHER_PROBLEM_DE", "DISK_OWN_PROBLEM_DE", "DISK_UNKNOWN_PROBLEM_DE",
+              "DISK_IN_THE_WAY_NEXTSTEP_DE", "REBUILD_NOT_OURS_PROBLEM_DE",
+              "REBUILD_NOT_OURS_NEXTSTEP_DE", "UNKNOWN_PATH_DE")
+
+    def test_every_twin_is_byte_equal(self):
+        imp = _read(_IMPORT_PS1, encoding="utf-8-sig")
+        gui = _gui_str_constants(*self._NAMES)
+        for name in self._NAMES:
+            with self.subTest(constant=name):
+                m = re.search(r'(?m)^\$%s\s*=\s*"([^"]*)"' % name, imp)
+                self.assertIsNotNone(m, f"${name} is gone from import_edubotics_wsl.ps1")
+                self.assertEqual(gui[name], m.group(1), f"{name}: GUI and import disagree")
+
+
+class ImportExitContractTest(unittest.TestCase):
+    """gui_app.py's IMPORT_EXIT_* mirror import_edubotics_wsl.ps1's exits."""
+
+    def _codes(self):
+        return {m.group(1): int(m.group(2))
+                for m in re.finditer(r"^(IMPORT_EXIT_[A-Z_]+)\s*=\s*(\d+)", _read(_GUI_SRC), re.M)}
+
+    def test_the_values_are_pinned_and_each_is_a_real_exit(self):
+        codes = self._codes()
+        self.assertEqual(codes, {"IMPORT_EXIT_DONE": 0, "IMPORT_EXIT_VIRT": 11, "IMPORT_EXIT_CONSENT": 12,
+                                 "IMPORT_EXIT_DISK_NOT_OURS": 13, "IMPORT_EXIT_DISK_MISSING": 14})
+        imp = _read(_IMPORT_PS1, encoding="utf-8-sig")
+        self.assertRegex(imp, r'if \(\$failClass -eq "hypervisor"\) \{ exit 11 \}')
+        for code in (12, 13, 14):
+            self.assertRegex(imp, rf"(?m)^\s*exit {code}\s*$", f"import never exits {code}")
+        self.assertEqual(imp.rstrip().splitlines()[-1].strip(), "exit 0")
+
+    def test_the_outcome_routes_on_the_mirrored_names(self):
+        import ast
+        fn = next(n for n in ast.parse(_read(_GUI_SRC)).body
+                  if isinstance(n, ast.FunctionDef) and n.name == "_import_outcome")
+        names = {n.id for n in ast.walk(fn) if isinstance(n, ast.Name)}
+        for name in self._codes():
+            self.assertIn(name, names, f"_import_outcome routes on a literal instead of {name}")
+
+
+class GuiNeverElevatesAnImportTest(unittest.TestCase):
+    """Phase 0 (spec A D-A6, §8): every distro change happens in the account that
+    owns it. The GUI's import runs as a plain child process — never through the
+    UAC helpers — and the elevated finalize is always asked for its elevated
+    part only."""
+
+    def _fn(self, name):
+        import ast
+        for node in ast.walk(ast.parse(_read(_GUI_SRC))):
+            if isinstance(node, ast.FunctionDef) and node.name == name:
+                return node
+        raise AssertionError(f"{name} not found in gui_app.py")
+
+    def test_the_import_runner_calls_no_elevation_helper(self):
+        import ast
+        for name in ("_import_distro_for_this_account", "_prompt_rebuild_distro"):
+            with self.subTest(method=name):
+                called = {getattr(n.func, "id", getattr(n.func, "attr", ""))
+                          for n in ast.walk(self._fn(name)) if isinstance(n, ast.Call)}
+                self.assertFalse(called & {"_run_privileged", "_elevate_and_wait", "_elevation_prewarn"},
+                                 called)
+
+    def test_finalize_is_always_asked_for_the_elevated_part_only(self):
+        import ast
+        strings = [n.value for n in ast.walk(self._fn("_prompt_finalize_install"))
+                   if isinstance(n, ast.Constant) and isinstance(n.value, str)]
+        self.assertTrue(any("-SkipDistroWork" in s for s in strings))
+        self.assertFalse(any("-AllowDestructiveReimport" in s for s in strings),
+                         "a rebuild consent goes to the account's own import, never to finalize")
+        args = [a.arg for a in self._fn("_prompt_finalize_install").args.args]
+        self.assertEqual(args, ["self"], "the rootfs_mismatch reason is gone")
+
+
+class DeviceManagerMissingDistroSentenceTest(unittest.TestCase):
+    """The scan diagnosis for a missing distro tells the student what happens
+    next — the GUI sets it up at its next start — and never to re-run the
+    installer, which run by another account imports for THAT account."""
+
+    def test_the_sentence(self):
+        import ast
+        src = _read(os.path.join(os.path.dirname(_GUI_SRC), "device_manager.py"))
+        fn = next(n for n in ast.walk(ast.parse(src))
+                  if isinstance(n, ast.FunctionDef) and n.name == "diagnose_usb_environment")
+        strings = [n.value for n in ast.walk(fn) if isinstance(n, ast.Constant) and isinstance(n.value, str)]
+        self.assertIn("Die EduBotics-Umgebung ist für dieses Windows-Konto nicht eingerichtet. Bitte EduBotics "
+                      "schließen und erneut öffnen — die Einrichtung startet dann automatisch.", strings)
+        branch = src[src.index("diag.wsl_distro_missing = True"):]
+        branch = branch[:branch.index("return diag")]
+        code = "\n".join(ln for ln in branch.splitlines() if not ln.lstrip().startswith("#"))
+        self.assertNotIn("Installer", code, "no string of the branch sends the student to the installer")
+
+
+class ArmRepairButtonTest(unittest.TestCase):
+    """The scan's repair button for a missing distro runs the account's own
+    import, which needs no admin, so it says nothing about an administrator."""
+
+    def test_the_missing_distro_button(self):
+        import ast
+        src = _method_src("_show_arm_repair")
+        tree = ast.parse(src)
+        branch = next(n for n in ast.walk(tree) if isinstance(n, ast.If)
+                      and ast.unparse(n.test) == "diag.wsl_distro_missing")
+        commands = [kw.value for n in ast.walk(branch) if isinstance(n, ast.Call)
+                    for kw in n.keywords if kw.arg == "command"]
+        self.assertEqual([ast.unparse(c) for c in commands], ["self._import_distro_for_this_account"])
+        strings = [n.value for n in ast.walk(branch) if isinstance(n, ast.Constant) and isinstance(n.value, str)]
+        self.assertIn("EduBotics-Umgebung einrichten", strings)
+        self.assertFalse(any("Administrator" in s for s in strings), strings)
 
 
 class PreflightAccountScopeTest(unittest.TestCase):
@@ -2923,7 +3123,7 @@ class OneRebootPredicateTest(unittest.TestCase):
             1)
         self.assertNotIn('Fail-WithNextAction "Die Virtualisierung', code)
 
-    _GUI_REMEDY_PAIRS = ("SERVICE", "FEATURE", "DISK", "UNCLASSIFIED")
+    _GUI_REMEDY_PAIRS = ("SERVICE", "FEATURE", "DISK", "UNCLASSIFIED", "FIRMWARE")
 
     def test_the_gui_remedies_are_finalizes_words(self):
         """gui_app.py shows the marker's remedy; when that cannot be read it
@@ -3103,15 +3303,16 @@ class TranscriptExcerptTest(unittest.TestCase):
                       "each attempt ran is the question being asked")
 
     def test_all_three_call_sites_use_the_shared_excerpt(self):
-        """One implementation, three transcripts.
+        """One implementation, four transcripts.
 
         The repair transcript is the one that carried
         install_prerequisites.ps1's virtualization and feature output, so leaving
-        any call site on a bare tail keeps the evidence loss alive."""
+        any call site on a bare tail keeps the evidence loss alive. The fourth
+        is the account's own import (Phase 0)."""
         src = _read(_GUI_SRC)
         self.assertEqual(
-            src.count("_transcript_excerpt(log_file"), 3,
-            "Setup-, Reparatur- and Freigabe-Protokoll must all use it")
+            src.count("_transcript_excerpt(log_file"), 4,
+            "Setup-, Reparatur-, Freigabe- and Einrichtungs-Protokoll must all use it")
         self.assertNotRegex(
             src, r"tail = lines\[-\d+:\]",
             "no bare tail slice may remain")

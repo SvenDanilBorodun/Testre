@@ -3,12 +3,13 @@
 The finalize marker's account field is parsed TWICE, in two languages, by two
 readers that must reach the SAME verdict about the same file:
 
-  * ``gui_app.py::_prompt_finalize_install::_marker_user`` (Python) — decides
-    whether the exit-0-but-distro-invisible report names a different Windows
-    account or falls back to the generic reboot advice;
+  * ``gui_app.py::_prompt_finalize_install::_marker_user`` (Python) — decides,
+    on finalize's exit 0, whether an [INFO] line names the Windows account the
+    elevated part ran under (it differs from the logged-in one) or no account is
+    named at all;
   * ``installer/scripts/preflight_system.ps1`` check 5 (PowerShell) — decides
-    whether disk-yes/registered-no earns a FEHLER naming one cause or the
-    ambiguous WARNUNG naming both.
+    whether disk-yes/registered-no is reported naming that account or naming
+    both possible origins (both are INFO lines since 2.41.4).
 
 Neither can import the other: one is a nested closure inside a tkinter app, the
 other is PowerShell and there is no interpreter for it on any runner here. So a

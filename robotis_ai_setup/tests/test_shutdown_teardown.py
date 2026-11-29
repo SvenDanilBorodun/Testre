@@ -1370,7 +1370,7 @@ class TheScanAsksFirstWhenThereIsASessionToLose(unittest.TestCase):
             self.assertNotIn(bad, message)
 
     def test_the_dialog_defaults_to_NOT_scanning(self):
-        """Same choice `_prompt_finalize_install`'s data-loss dialog makes.
+        """Same choice `_prompt_rebuild_distro`'s data-loss dialog makes.
 
         A stray Enter must not be the thing that ends the lesson.
         """

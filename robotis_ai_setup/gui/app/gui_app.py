@@ -548,8 +548,9 @@ FINALIZE_EXIT_VIRT = 11     # WSL2 could not start a VM -> the remedy in the mar
 # classifies wsl's output itself (wsl_bridge.classify_wsl_failure, the twin of
 # the .ps1 classifier) and picks the pair with _distro_start_remedy. Every pair
 # is byte-equal to finalize_install.ps1's $VIRT_<KIND>_PROBLEM_DE /
-# $VIRT_<KIND>_NEXTSTEP_DE (pinned by a test). The GUI has no Firmware pair on
-# purpose: that wording needs CIM proof, which only finalize reads.
+# $VIRT_<KIND>_NEXTSTEP_DE (pinned by a test). The Firmware pair needs CIM
+# proof, which the GUI never reads itself: it is shown only when the account's
+# own import (which reads CIM) reports the kind Firmware (_import_outcome).
 VIRT_SERVICE_PROBLEM_DE = (
     "WSL2 konnte seine virtuelle Maschine nicht starten."
 )
@@ -591,6 +592,112 @@ VIRT_UNCLASSIFIED_NEXTSTEP_DE = (
     "EduBotics danach erneut öffnen. Hilft das nicht, bitte die "
     "IT-Betreuung informieren und ihr das Protokoll zeigen."
 )
+VIRT_FIRMWARE_PROBLEM_DE = (
+    "Laut Windows ist die Virtualisierung (VT-x/AMD-V) im BIOS/UEFI dieses "
+    "PCs ausgeschaltet — ohne sie kann WSL2 nicht starten."
+)
+VIRT_FIRMWARE_NEXTSTEP_DE = (
+    "Bitte die IT-Betreuung der Schule bitten, die Virtualisierung im "
+    "BIOS/UEFI einzuschalten, und EduBotics danach erneut öffnen."
+)
+
+# ── import_edubotics_wsl.ps1, run by the GUI for ITS OWN account ─────────────
+# A WSL registration belongs to ONE Windows account (HKCU\...\Lxss), and an
+# elevated import runs as whoever typed the admin credentials — on a school PC
+# often not the student. So the GUI imports an absent distro itself, as the
+# logged-in account, un-elevated (no admin is needed to import into a folder
+# one owns); finalize is elevated only for what needs admin and is always passed
+# -SkipDistroWork (Phase 0, release 2.41.4). The import's exit codes, mirrored
+# (tests pin each to a literal `exit N` line of the script):
+IMPORT_EXIT_DONE = 0             # imported, or the distro is current
+IMPORT_EXIT_VIRT = 11            # WSL2 cannot start -> the remedy kind it reports
+IMPORT_EXIT_CONSENT = 12         # a rebuild needs consent -> _prompt_rebuild_distro
+IMPORT_EXIT_DISK_NOT_OURS = 13   # a disk file it cannot prove free is in the way
+IMPORT_EXIT_DISK_MISSING = 14    # the registration's disk file is proven missing
+# The import's machine-readable lines (EDUBOTICS_REPORT_<KEY>=<value>), which
+# pick the German words below — the GUI never parses the import's German.
+IMPORT_REPORT_PREFIX = "EDUBOTICS_REPORT_"
+
+# The import's disk words — byte-equal twins of import_edubotics_wsl.ps1's
+# $DISK_* / $REBUILD_NOT_OURS_* (ImportRemedyTwinTest). {ordner}, {konto} and
+# {datei} are filled with str.replace.
+DISK_OTHER_PROBLEM_DE = (
+    "Im Ordner {ordner} liegt bereits eine EduBotics-Festplattendatei (ext4.vhdx) "
+    "des Windows-Kontos ({konto}). EduBotics verwendet sie nicht, überschreibt sie "
+    "nicht und löscht sie nicht."
+)
+DISK_OWN_PROBLEM_DE = (
+    "Im Ordner {ordner} liegt eine EduBotics-Festplattendatei (ext4.vhdx) dieses "
+    "Windows-Kontos, die zu keiner eingerichteten EduBotics-Umgebung gehört — "
+    "vermutlich der Rest eines abgebrochenen Einrichtungsversuchs. Sie kann Daten "
+    "enthalten; EduBotics überschreibt sie nicht und löscht sie nicht."
+)
+DISK_UNKNOWN_PROBLEM_DE = (
+    "Im Ordner {ordner} liegt bereits eine EduBotics-Festplattendatei (ext4.vhdx), "
+    "die zu keiner eingerichteten EduBotics-Umgebung dieses Windows-Kontos gehört. "
+    "Wem sie gehört, lässt sich nicht feststellen; EduBotics überschreibt sie nicht "
+    "und löscht sie nicht."
+)
+DISK_IN_THE_WAY_NEXTSTEP_DE = (
+    "Bitte die IT-Betreuung informieren und ihr das Protokoll zeigen. Die Datei "
+    "bitte nur dann umbenennen oder entfernen, wenn sicher ist, dass niemand ihre "
+    "Daten mehr braucht; danach EduBotics erneut öffnen."
+)
+REBUILD_NOT_OURS_PROBLEM_DE = (
+    "Die EduBotics-Umgebung dieses Windows-Kontos verweist auf die "
+    "Festplattendatei {datei}, die nicht nachweislich zu diesem Konto gehört. Sie "
+    "wird deshalb weder neu aufgebaut noch gelöscht."
+)
+REBUILD_NOT_OURS_NEXTSTEP_DE = (
+    "Bitte die IT-Betreuung informieren und ihr das Protokoll zeigen."
+)
+# Filled into {datei} / {ordner} when the report names no path.
+UNKNOWN_PATH_DE = "(unbekannt)"
+
+# The GUI's own words around the import.
+IMPORT_STARTED_DE = (
+    "Die EduBotics-Umgebung wird jetzt für dieses Windows-Konto eingerichtet (das "
+    "dauert einige Minuten; danach werden die Docker-Images geladen) …"
+)
+LEGACY_DISK_INFO_DE = (
+    "[INFO] Unter ProgramData liegt bereits eine EduBotics-Umgebung eines anderen "
+    "Windows-Kontos oder einer früheren Einrichtung. Sie bleibt unverändert; dieses "
+    "Windows-Konto bekommt eine eigene Umgebung (mehrere GB zusätzlicher "
+    "Speicherplatz)."
+)
+ACCOUNT_INFO_DE = (
+    "Der Administrator-Teil der Einrichtung lief unter dem Windows-Konto „{admin}“. "
+    "Die EduBotics-Umgebung wird jetzt für dieses Windows-Konto („{konto}“) "
+    "eingerichtet."
+)
+DISTRO_SETUP_DIALOG_TITLE_DE = "EduBotics-Umgebung kann nicht eingerichtet werden"
+DISTRO_SETUP_STATUS_DE = "EduBotics-Umgebung nicht eingerichtet — Hinweis im Protokoll beachten"
+IMPORT_FAILED_PROBLEM_DE = "Die EduBotics-Umgebung wurde nicht eingerichtet."
+IMPORT_FAILED_NEXTSTEP_DE = (
+    "Bitte das Protokoll prüfen (häufige Ursachen: zu wenig freier Speicherplatz, "
+    "ein komprimierter oder verschlüsselter Ordner, ein beschädigter Download). "
+    "Danach EduBotics erneut öffnen."
+)
+IMPORT_NOT_STARTED_PROBLEM_DE = "Die Einrichtung der EduBotics-Umgebung konnte nicht gestartet werden."
+IMPORT_NOT_STARTED_NEXTSTEP_DE = (
+    "Bitte EduBotics neu starten. Hilft das nicht, bitte die IT-Betreuung "
+    "informieren und ihr das Protokoll zeigen."
+)
+IMPORT_SUCCESS_BUT_MISSING_DE = (
+    "Die Einrichtung meldet Erfolg, aber die EduBotics-Umgebung fehlt weiterhin. "
+    "Bitte den PC neu starten (Neu starten, nicht Herunterfahren) und EduBotics "
+    "danach erneut öffnen."
+)
+REBUILD_PROMPT_DE = (
+    "Die EduBotics-Umgebung dieses Windows-Kontos muss neu aufgebaut werden "
+    "(System-Update).\n\n"
+    "Dabei werden alle lokal gespeicherten Daten dieses Kontos gelöscht:\n"
+    "  - aufgenommene Datensätze (falls nicht zu Hugging Face hochgeladen)\n"
+    "  - heruntergeladene Modelle\n"
+    "  - die Roboter-Studio-Kalibrierung\n\n"
+    "Tipp: Datensätze vorher in der Web-Oberfläche zu Hugging Face hochladen.\n\n"
+    "Jetzt neu aufbauen?"
+)
 
 # The dialog title and status line for every „WSL2 cannot start" remedy — the
 # exit-11 branch and the start probe alike. „Virtualisierung nicht verfügbar"
@@ -625,6 +732,104 @@ def _distro_start_remedy(failure_class: str, code: str) -> tuple:
     if code:
         problem = f"{problem.rstrip('.')} (Fehlercode: {code})."
     return problem, next_step
+
+
+def _import_command(script: str, *, allow_destructive: bool = False,
+                    replace_missing: bool = False) -> list:
+    """The command line that runs import_edubotics_wsl.ps1 for THIS account.
+
+    Windows PowerShell by its absolute path (an Inno-launched GUI inherits a
+    stale PATH), un-elevated, through ``-Command`` so the console speaks UTF-8
+    (5.1 otherwise writes redirected output in the OEM codepage) and the
+    script's own exit code becomes the process's: ``$LASTEXITCODE`` is preset
+    to 1 so a script that cannot even start never reads as success."""
+    root = os.environ.get("SystemRoot") or ""
+    if root:
+        exe = root.rstrip("\\/") + "\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"
+    else:
+        exe = "powershell.exe"
+    switches = ""
+    if allow_destructive:
+        switches += " -AllowDestructiveReimport"
+    if replace_missing:
+        switches += " -ReplaceMissingDisk"
+    wrapper = (
+        "try { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8 } catch { }; "
+        "$global:LASTEXITCODE = 1; "
+        f"try {{ & '{_ps_single_quote(script)}'{switches} }} catch {{ $global:LASTEXITCODE = 1 }}; "
+        "exit $LASTEXITCODE"
+    )
+    return [exe, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+            "-Command", wrapper]
+
+
+def _parse_import_report(text) -> dict:
+    """The import's ``EDUBOTICS_REPORT_<KEY>=<value>`` lines as a dict with
+    lower-case keys (a later line wins). Everything else is ignored — the GUI
+    never reads the import's German."""
+    report = {}
+    for line in (text or "").splitlines():
+        line = line.strip()
+        if not line.startswith(IMPORT_REPORT_PREFIX):
+            continue
+        key, sep, value = line[len(IMPORT_REPORT_PREFIX):].partition("=")
+        if sep and key:
+            report[key.lower()] = value.strip()
+    return report
+
+
+def _import_outcome(rc, report: dict, output: str) -> tuple:
+    """``(kind, problem, next_step, title)`` for one import run, from its exit
+    code and report lines. ``kind`` is "done", "consent", "virt",
+    "disk_blocked", "disk_missing" or "failed"; the words are the import's own
+    (twins pinned by tests) or the GUI's for a failed / never started run."""
+    if rc == IMPORT_EXIT_DONE:
+        return "done", None, None, None
+    if rc == IMPORT_EXIT_CONSENT:
+        return "consent", None, None, None
+    if rc == IMPORT_EXIT_VIRT:
+        pairs = {
+            "Disk": (VIRT_DISK_PROBLEM_DE, VIRT_DISK_NEXTSTEP_DE),
+            "Firmware": (VIRT_FIRMWARE_PROBLEM_DE, VIRT_FIRMWARE_NEXTSTEP_DE),
+            "Feature": (VIRT_FEATURE_PROBLEM_DE, VIRT_FEATURE_NEXTSTEP_DE),
+            "Service": (VIRT_SERVICE_PROBLEM_DE, VIRT_SERVICE_NEXTSTEP_DE),
+            "Unclassified": (VIRT_UNCLASSIFIED_PROBLEM_DE, VIRT_UNCLASSIFIED_NEXTSTEP_DE),
+        }
+        failure_class, classified_code = wsl_bridge.classify_wsl_failure(output)
+        kind = report.get("remedy_kind", "")
+        if kind not in pairs:
+            kind = _distro_start_remedy_kind(failure_class, classified_code)
+        code = report.get("wsl_code") or classified_code
+        problem, next_step = pairs[kind]
+        if code:
+            problem = f"{problem.rstrip('.')} (Fehlercode: {code})."
+        return "virt", problem, next_step, VM_START_DIALOG_TITLE_DE
+    if rc == IMPORT_EXIT_DISK_NOT_OURS:
+        path = report.get("disk_path", "")
+        if report.get("disk_role") == "registered":
+            return ("disk_blocked",
+                    REBUILD_NOT_OURS_PROBLEM_DE.replace("{datei}", path or UNKNOWN_PATH_DE),
+                    REBUILD_NOT_OURS_NEXTSTEP_DE, DISTRO_SETUP_DIALOG_TITLE_DE)
+        cut = max(path.rfind("\\"), path.rfind("/"))
+        folder = path[:cut] if cut > 0 else (path or UNKNOWN_PATH_DE)
+        owner_kind = report.get("disk_owner_kind", "")
+        owner = report.get("disk_owner", "")
+        if owner_kind == "own":
+            problem = DISK_OWN_PROBLEM_DE
+        elif owner_kind == "other" and owner:
+            problem = DISK_OTHER_PROBLEM_DE.replace("{konto}", owner)
+        else:
+            problem = DISK_UNKNOWN_PROBLEM_DE
+        return ("disk_blocked", problem.replace("{ordner}", folder),
+                DISK_IN_THE_WAY_NEXTSTEP_DE, DISTRO_SETUP_DIALOG_TITLE_DE)
+    if rc == IMPORT_EXIT_DISK_MISSING:
+        return ("disk_missing", IMPORT_FAILED_PROBLEM_DE, IMPORT_FAILED_NEXTSTEP_DE,
+                DISTRO_SETUP_DIALOG_TITLE_DE)
+    if rc is None:
+        return ("failed", IMPORT_NOT_STARTED_PROBLEM_DE, IMPORT_NOT_STARTED_NEXTSTEP_DE,
+                DISTRO_SETUP_DIALOG_TITLE_DE)
+    return ("failed", IMPORT_FAILED_PROBLEM_DE, IMPORT_FAILED_NEXTSTEP_DE,
+            DISTRO_SETUP_DIALOG_TITLE_DE)
 
 # Crossing arm families invalidates a scan (see _hardware_ready). Two sentences
 # because the two surfaces differ: the status bar carries one short line, the
@@ -725,10 +930,18 @@ class EduBoticsApp:
         # session back into finalize. Session-scoped on purpose: a next launch
         # retries the (idempotent) finalize once, which retries the delete.
         self._finalize_completed = False
+        # The account's own, un-elevated import (_import_distro_for_this_account):
+        # running now, and reported success once this session — the second
+        # stops a loop when the import says done and the distro still is not
+        # listed.
+        self._import_in_progress = False
+        self._import_completed = False
+        self._rebuild_prompt_open = False
         # What the setup chain last concluded THIS SESSION — "reboot", "virt",
-        # "consent", "failed", "done" (from finalize's exit code) or
-        # "wsl_unresponsive" (from the prerequisite scan) — plus, for "virt",
-        # the (problem, next step) finalize wrote. In-process on purpose, NOT in
+        # "consent", "failed", "done" (from finalize's or the import's exit
+        # code), "disk_blocked" / "disk_missing" (the import's) or
+        # "wsl_unresponsive" (from the prerequisite scan) — plus the (problem,
+        # next step) that was shown. In-process on purpose, NOT in
         # .reboot_required: finalize's Phase 0 may legitimately delete a stale
         # flag, and the arm-scan refusal / diagnosis must keep saying why setup
         # is not finished after that. None = nothing concluded yet.
@@ -1756,8 +1969,8 @@ class EduBoticsApp:
         """Re-entrancy guard around the prerequisite scan.
 
         Four call sites re-run the scan on a worker thread — the update-dialog
-        skip, the usbipd repair, the finalize success path, and the "Einrichtung
-        abschließen (Administrator)" button. The last two were moved onto worker
+        skip, the usbipd repair, the finalize success path, and the account's
+        own import (its success path). The finalize path was moved onto worker
         threads to fix a UI freeze, which made a SECOND scan reachable while the
         first is still inside pull_images: pressing the finalize button again
         once _finalize_in_progress clears starts two concurrent 15-30 min image
@@ -1841,11 +2054,24 @@ class EduBoticsApp:
             self.root.after(0, lambda: self.progress.stop())
             return
         if registration != "registered":
-            self._log("EduBotics-Umgebung ist noch nicht eingerichtet.")
             self.root.after(0, lambda: self.progress.stop())
-            # Auto-run finalize (finalize_install.ps1) — direct when already
-            # elevated, else via one UAC prompt; re-entrancy-guarded inside.
-            self.root.after(0, self._prompt_finalize_install)
+            if getattr(self, "_import_completed", False):
+                # The import said done this session and the distro is still not
+                # listed: importing again would loop.
+                self._log(f"[FEHLER] {IMPORT_SUCCESS_BUT_MISSING_DE}")
+                self._set_status("EduBotics-Umgebung fehlt trotz erfolgreicher Einrichtung — PC neu starten")
+                return
+            self._log("EduBotics-Umgebung ist noch nicht eingerichtet.")
+            if not wsl_bridge.is_wsl_available():
+                # No working WSL: installing it needs admin, which is the
+                # elevated finalize's part (UAC; re-entrancy-guarded inside).
+                self.root.after(0, self._prompt_finalize_install)
+                return
+            # A WSL registration belongs to ONE Windows account, so this
+            # account's environment is imported by THIS account — un-elevated,
+            # no UAC (Phase 0). Scheduled on the Tk thread: this body runs on a
+            # worker and raises no dialog itself.
+            self.root.after(0, self._import_distro_for_this_account)
             return
         # Pin the distro awake for the lifetime of this GUI session BEFORE the
         # rest of the prerequisite scan runs. Without this, WSL2's vmIdleTimeout
@@ -1941,8 +2167,10 @@ class EduBoticsApp:
         # version-skew CLAUDE.md warns about ("new images on old rootfs with no
         # handshake"). Compare the distro's baked /etc/edubotics-rootfs-version
         # to the shipped wsl_rootfs/ROOTFS_VERSION and, on a POSITIVE mismatch,
-        # refuse to proceed: route to the CONSENTED re-import instead. Fails OPEN
-        # on any unreadable/absent stamp so a hiccup never bricks a classroom.
+        # refuse to proceed: route to the CONSENTED re-import instead — the
+        # account's own import after the GUI's own consent dialog, no UAC.
+        # Fails OPEN on any unreadable/absent stamp so a hiccup never bricks a
+        # classroom.
         if self._rootfs_rebuild_required():
             self._log(
                 "[WARNUNG] Die EduBotics-Umgebung muss neu aufgebaut werden — "
@@ -1950,9 +2178,7 @@ class EduBoticsApp:
                 "Es werden KEINE neuen Images auf die alte Umgebung geladen."
             )
             self.root.after(0, lambda: self.progress.stop())
-            self.root.after(
-                0, lambda: self._prompt_finalize_install(reason="rootfs_mismatch")
-            )
+            self.root.after(0, self._prompt_rebuild_distro)
             return
 
         # A FROZEN (.exe) build should always resolve IMAGE_TAG from the baked
@@ -2431,6 +2657,162 @@ class EduBoticsApp:
                 return p
         return None
 
+    def _resolve_import_script(self):
+        """Find import_edubotics_wsl.ps1. Supports both production and dev layouts."""
+        from .constants import INSTALL_DIR
+        candidates = [
+            os.path.join(INSTALL_DIR, "scripts", "import_edubotics_wsl.ps1"),            # production install
+            os.path.join(INSTALL_DIR, "installer", "scripts", "import_edubotics_wsl.ps1"),  # dev tree
+        ]
+        for p in candidates:
+            if os.path.isfile(p):
+                return p
+        return None
+
+    def _import_distro_for_this_account(self, *, allow_destructive=False, replace_missing=False):
+        """Set up THIS Windows account's environment — un-elevated, no UAC.
+
+        A WSL registration belongs to ONE Windows account (HKCU\\...\\Lxss), and
+        an elevated import runs as whoever typed the admin credentials, so the
+        account's own import is the only one that lands where this GUI looks
+        (Phase 0, release 2.41.4). import_edubotics_wsl.ps1 imports into
+        %LOCALAPPDATA%\\EduBotics\\wsl, never deletes a disk and refuses one it
+        cannot prove free. ``allow_destructive`` is the consented rootfs rebuild
+        (_prompt_rebuild_distro), ``replace_missing`` the consented re-setup of a
+        registration whose disk file is proven missing.
+
+        Called on the Tk thread; the import runs on a daemon thread with NO
+        timeout (killing `wsl --import` mid-copy can leave a corrupt disk) and
+        never elevates. Its output goes to diagnostics_dir()\\edubotics_import.log
+        (the previous run's rotated to .prev.log) and, head + tail, into the
+        Protokoll; the German words come from the import's report lines
+        (_import_outcome), never from its German console text."""
+        if getattr(self, "_import_in_progress", False):
+            return
+        script = self._resolve_import_script()
+        if script is None:
+            messagebox.showerror(
+                "EduBotics-Umgebung fehlt",
+                "Das Einrichtungsskript wurde nicht gefunden. Bitte den "
+                "EduBotics-Installer erneut ausführen.",
+            )
+            self._set_status("EduBotics-Umgebung fehlt")
+            return
+        self._import_in_progress = True
+        self._log(IMPORT_STARTED_DE)
+        self._set_status("EduBotics-Umgebung wird eingerichtet...")
+        # Every release before 2.41.4 put the disk into the shared ProgramData
+        # folder; a disk there belongs to another account or an earlier setup
+        # and stays untouched. Said once, so nobody wonders about the space.
+        programdata = os.environ.get("PROGRAMDATA", "")
+        if programdata:
+            try:
+                os.stat(os.path.join(programdata, "EduBotics", "wsl", "ext4.vhdx"))
+                self._log(LEGACY_DISK_INFO_DE)
+            except OSError:
+                pass
+
+        def _import_worker():
+            # A rebuild or a repair unregisters the distro first; the keepalive
+            # would hold it awake (and its VM busy) across that.
+            if allow_destructive or replace_missing:
+                try:
+                    docker_manager.stop_keepalive()
+                except Exception:
+                    pass
+            diag = _edubotics_diag_dir()
+            log_file = os.path.join(diag, "edubotics_import.log")
+            if os.path.isfile(log_file):
+                try:
+                    os.replace(log_file, os.path.splitext(log_file)[0] + ".prev.log")
+                except OSError:
+                    try:
+                        os.remove(log_file)
+                    except OSError:
+                        pass
+            try:
+                proc = subprocess.run(
+                    _import_command(script, allow_destructive=allow_destructive,
+                                    replace_missing=replace_missing),
+                    capture_output=True, encoding="utf-8", errors="replace",
+                    creationflags=0x08000000,
+                )
+                rc = proc.returncode
+                output = (proc.stdout or "") + (proc.stderr or "")
+            except (FileNotFoundError, OSError, ValueError):
+                rc, output = None, ""
+            try:
+                with open(log_file, "w", encoding="utf-8") as fh:
+                    fh.write(output)
+            except OSError:
+                pass
+            try:
+                if os.path.isfile(log_file) and os.path.getsize(log_file) > 0:
+                    tail = _transcript_excerpt(log_file, head=12, tail=30)
+                    if tail:
+                        self._log("── Einrichtungs-Protokoll ──")
+                        for line in tail:
+                            self._log(f"  {line}")
+            except OSError:
+                pass
+
+            kind, problem, next_step, title = _import_outcome(
+                rc, _parse_import_report(output), output)
+            if kind == "done":
+                self._import_completed = True
+                self._last_setup_outcome = "done"
+                self._log("[OK] EduBotics-Umgebung für dieses Windows-Konto eingerichtet. "
+                          "Systemprüfung wird fortgesetzt...")
+                return lambda: threading.Thread(
+                    target=self._run_prerequisite_checks, daemon=True).start()
+            if kind == "consent":
+                self._set_status("Neuaufbau erforderlich")
+                return self._prompt_rebuild_distro
+            self._last_setup_outcome = kind
+            self._last_setup_detail = (problem, next_step)
+            self._log(f"[FEHLER] {problem} {next_step}")
+            self._set_status(VM_START_STATUS_DE if kind == "virt" else DISTRO_SETUP_STATUS_DE)
+            return lambda p=problem, n=next_step, t=title: messagebox.showwarning(
+                t, f"{p}\n\n{n}")
+
+        def _run_import():
+            # The flag is cleared only after ALL post-processing; the follow-up
+            # (a dialog, the rebuild consent, the re-check) is scheduled only
+            # after that, so it never finds the runner still busy.
+            follow_up = None
+            try:
+                follow_up = _import_worker()
+            finally:
+                self._import_in_progress = False
+            if follow_up is not None:
+                self.root.after(0, follow_up)
+
+        threading.Thread(target=_run_import, daemon=True).start()
+
+    def _prompt_rebuild_distro(self):
+        """The account's consent to a destructive rootfs rebuild (Tk thread).
+
+        A rebuild unregisters the distro and re-imports it, which DESTROYS its
+        Docker volumes (datasets, HF cache, calibration). „Ja" runs the account's
+        own import with -AllowDestructiveReimport — no UAC: the rebuild acts on
+        this account's own distro only. „Nein" (the default: a stray Enter must
+        not wipe anything) leaves the stack down rather than pulling new images
+        onto the stale rootfs."""
+        if getattr(self, "_import_in_progress", False) or getattr(self, "_rebuild_prompt_open", False):
+            return
+        self._rebuild_prompt_open = True
+        try:
+            wants = messagebox.askyesno("EduBotics-Umgebung neu aufbauen", REBUILD_PROMPT_DE,
+                                        default=messagebox.NO)
+        finally:
+            self._rebuild_prompt_open = False
+        if wants:
+            self._import_distro_for_this_account(allow_destructive=True)
+            return
+        self._last_setup_outcome = "consent"
+        self._set_status("EduBotics-Umgebung nicht eingerichtet")
+        self._log("Einrichtung vom Benutzer verschoben.")
+
     def _resolve_preflight_script(self):
         """Find preflight_system.ps1. Supports both production and dev layouts."""
         from .constants import INSTALL_DIR
@@ -2508,27 +2890,23 @@ class EduBoticsApp:
             # Diagnostics are best-effort — never let them raise into startup.
             pass
 
-    def _prompt_finalize_install(self, reason=None):
-        """Finish setup AUTOMATICALLY after a post-reboot continuation.
+    def _prompt_finalize_install(self):
+        """Run the ELEVATED part of the setup automatically (finalize_install.ps1
+        -SkipDistroWork).
 
-        When WSL2 was installed fresh, the installer defers the rootfs import
-        until after reboot. On first GUI launch the distro is missing, so we run
-        finalize_install.ps1 elevated WITHOUT asking — the student never clicks a
-        "finish setup" button or opens a terminal. On an admin-capable account the
-        only OS-level interaction is the standard UAC consent; the setup itself
-        (import + image pull) then runs unattended and is idempotent/resumable.
+        finalize installs what needs admin — the WSL2/VM-platform features,
+        usbipd — asks the reboot verdict and clears .reboot_required. It never
+        touches a distro for the GUI any more (Phase 0, release 2.41.4): a WSL
+        registration belongs to ONE Windows account, and an elevated import runs
+        as whoever typed the admin credentials, so the GUI imports for its own
+        account itself, un-elevated (_import_distro_for_this_account), right
+        after finalize's exit 0. There is therefore nothing destructive to
+        consent to here; the rebuild consent lives in _prompt_rebuild_distro.
 
-        ``reason="rootfs_mismatch"`` is the ONE exception to the no-dialog rule:
-        the runtime rootfs↔image handshake found that the distro EXISTS but its
-        rootfs is older than this release ships, so completing the upgrade
-        re-imports the distro (DESTROYING its Docker volumes). We take the same
-        German data-loss consent the .iss shows and thread
-        ``-AllowDestructiveReimport`` into finalize so import proceeds (finalize
-        forwards it to import_edubotics_wsl.ps1); a decline leaves the stack
-        down rather than pulling new images onto the stale rootfs.
-
-        Re-entrancy is guarded so a repeated prerequisite scan can't stack a
-        second elevated launch on top of one already in flight.
+        On an admin-capable account the only OS-level interaction is the
+        standard UAC consent. Re-entrancy is guarded so a repeated prerequisite
+        scan can't stack a second elevated launch on top of one already in
+        flight.
         """
         if getattr(self, "_finalize_in_progress", False):
             return
@@ -2546,36 +2924,6 @@ class EduBoticsApp:
 
         self._finalize_in_progress = True
         self._log(f"Setup-Skript: {script}")
-        # A rootfs rebuild re-imports the distro and DESTROYS its Docker
-        # volumes, so it is the ONE path that still asks: explicit data-loss
-        # consent gates the destructive-import flag. Every other path runs
-        # automatically (see the docstring). The re-entrancy flag is already
-        # set — askyesno pumps the Tk event loop, so a concurrent prerequisite
-        # rescan during the modal must not stack a second finalize — which is
-        # why the decline path clears it explicitly.
-        allow_destructive = False
-        if reason == "rootfs_mismatch":
-            wants_run = messagebox.askyesno(
-                "EduBotics-Umgebung neu aufbauen",
-                "Die EduBotics-Umgebung muss neu aufgebaut werden (System-"
-                "Update).\n\n"
-                "Dabei werden alle lokal gespeicherten Daten gelöscht:\n"
-                "  - aufgenommene Datensätze (falls nicht zu Hugging Face "
-                "hochgeladen)\n"
-                "  - heruntergeladene Modelle\n"
-                "  - die Roboter-Studio-Kalibrierung\n\n"
-                "Tipp: Datensätze vorher in der Web-Oberfläche zu Hugging Face "
-                "hochladen.\n\n"
-                "Jetzt neu aufbauen? Dies erfordert einmalig Administrator-"
-                "Rechte.",
-                default=messagebox.NO,
-            )
-            if not wants_run:
-                self._finalize_in_progress = False
-                self._set_status("EduBotics-Umgebung nicht eingerichtet")
-                self._log("Einrichtung vom Benutzer verschoben.")
-                return
-            allow_destructive = True
 
         # When we already hold an admin token there is NO UAC prompt (UAC off or
         # "Never notify"), so word the status/log for the actual path taken.
@@ -2636,14 +2984,9 @@ class EduBoticsApp:
 
             ps_args = (
                 f'-NoProfile -ExecutionPolicy Bypass -File "{script}" '
-                f'-LogPath "{log_file}" -MarkerPath "{marker_file}"'
+                f'-LogPath "{log_file}" -MarkerPath "{marker_file}" -SkipDistroWork'
             )
             self._elevation_prewarn()
-            # Only the rootfs-mismatch path consents to the destructive
-            # re-import; finalize forwards the switch to import_edubotics_wsl.ps1,
-            # whose guard otherwise REFUSES to wipe an existing distro's volumes.
-            if allow_destructive:
-                ps_args += " -AllowDestructiveReimport"
             exit_code, cancelled, err = _run_privileged(
                 exe="powershell.exe",
                 args=ps_args,
@@ -2672,7 +3015,7 @@ class EduBoticsApp:
                 contain spaces, so the value runs to the end of the line —
                 except in the SUCCESS shape, where " distro=" follows it; cut
                 there. Never raises and never guesses: a missing, truncated or
-                garbage marker yields "", which routes to the generic message.
+                garbage marker yields "", and then no account is named.
 
                 ENCODING IS LOAD-BEARING, and this cost a wrong accusation.
                 finalize_install.ps1 writes the marker ``-Encoding UTF8`` (PS
@@ -2683,9 +3026,9 @@ class EduBoticsApp:
                 per-account branch below then fired on the SAME account and
                 replaced correct reboot advice with advice that cannot help.
                 A U+FFFD ANYWHERE in the parsed name is therefore treated as
-                unparseable rather than as a different account — accusing the
-                student of the wrong Windows login is worse than the generic
-                message, so a mojibake marker must fall back, not route.
+                unparseable rather than as a different account — naming the
+                wrong Windows login is worse than naming none, so a mojibake
+                marker says nothing.
                 """
                 try:
                     with open(marker_file, "r", encoding="utf-8-sig",
@@ -2717,13 +3060,9 @@ class EduBoticsApp:
             # Route on finalize's EXIT CODE — it is the authority (see the
             # FINALIZE_EXIT_* block at module scope). Do NOT route on
             # .reboot_required: finalize keeps that flag set on EVERY unfinished
-            # outcome (failed pull, failed import, refused consent), so reading
-            # it first collapsed all of them into "Neustart erforderlich" and
-            # looped the student through reboots that could never help.
-            #
-            # exit 0 + is_distro_registered() is still the success gate: on an
-            # UPGRADE the old distro survives, so the registration check alone
-            # would call a mid-pull failure a success.
+            # outcome, so reading it first collapsed all of them into
+            # "Neustart erforderlich" and looped the student through reboots
+            # that could never help.
             if cancelled:
                 self._log("Einrichtung abgebrochen (UAC-Zustimmung verweigert).")
                 self._set_status("Einrichtung abgebrochen — erneut versuchen")
@@ -2756,24 +3095,15 @@ class EduBoticsApp:
                     "Herunterfahren) und öffnen Sie EduBotics danach erneut.",
                 ))
             elif exit_code == FINALIZE_EXIT_CONSENT:
-                # The rootfs must be rebuilt and nobody consented. Rebooting can
-                # never fix this; the installer is the only path that asks.
+                # An older finalize (skip mode never imports) may still answer
+                # 12. The rebuild needs consent; the GUI asks for it itself and
+                # rebuilds with the account's own import — never "run the
+                # installer again", which run by another account imports for
+                # THAT account.
                 self._last_setup_outcome = "consent"
-                self._log(
-                    "Die EduBotics-Umgebung muss neu aufgebaut werden. Bitte "
-                    "den Installer erneut ausführen — er fragt vorher nach "
-                    "Ihrer Zustimmung."
-                )
-                self._set_status("Neuaufbau erforderlich — bitte den Installer erneut ausführen")
-                self.root.after(0, lambda: messagebox.showwarning(
-                    "Neuaufbau erforderlich",
-                    "Die EduBotics-Umgebung muss neu aufgebaut werden "
-                    "(System-Update).\n\n"
-                    "Bitte führen Sie den EduBotics-Installer erneut aus. Er "
-                    "fragt vor dem Neuaufbau nach Ihrer Zustimmung.\n\n"
-                    "Tipp: Laden Sie Ihre Datensätze vorher in der "
-                    "Web-Oberfläche zu Hugging Face hoch.",
-                ))
+                self._log("Die EduBotics-Umgebung muss neu aufgebaut werden.")
+                self._set_status("Neuaufbau erforderlich")
+                self.root.after(0, self._prompt_rebuild_distro)
             elif exit_code == FINALIZE_EXIT_VIRT:
                 # WSL2 cannot start and a restart is not (or no longer) the fix.
                 # WHICH remedy fits was decided by finalize from proof (the CIM
@@ -2792,70 +3122,30 @@ class EduBoticsApp:
                 self._set_status(VM_START_STATUS_DE)
                 self.root.after(0, lambda p=problem, n=next_step: messagebox.showwarning(
                     VM_START_DIALOG_TITLE_DE, f"{p}\n\n{n}"))
-            elif exit_code == FINALIZE_EXIT_DONE and docker_manager.is_distro_registered():
-                # Latch it: finalize said done, so a .reboot_required it could
-                # not delete (it warns and still exits 0) must not send
-                # _run_prerequisite_checks straight back here — that would loop
-                # the student through UAC prompts for the rest of the session.
+            elif exit_code == FINALIZE_EXIT_DONE:
+                # The elevated part is done. Latch it: a .reboot_required
+                # finalize could not delete (it warns and still exits 0) must
+                # not send _run_prerequisite_checks straight back here — that
+                # would loop the student through UAC prompts for the rest of the
+                # session. Then continue — whether or not a distro is registered:
+                # an absent one is imported for THIS account there.
                 self._finalize_completed = True
                 self._last_setup_outcome = "done"
-                self._log("Einrichtung abgeschlossen. Systemprüfung wird fortgesetzt...")
-                self.root.after(0, lambda: threading.Thread(
-                    target=self._run_prerequisite_checks, daemon=True).start())
-            elif exit_code == FINALIZE_EXIT_DONE:
-                # exit 0 but is_distro_registered() is False. Without this branch
-                # the chain fell through to the generic else and printed
-                # "Einrichtung fehlgeschlagen (exit 0)" — a self-contradiction
-                # that tells the student nothing and reads like a GUI bug.
-                #
-                # There are TWO causes and they need different remedies, so
-                # discriminate before reporting. FINALIZE_EXIT_DONE implies
-                # finalize's registration check PASSED — every other
-                # outcome leaves through Fail-WithNextAction — so "the elevated
-                # side saw the distro, we cannot" plus "it ran as a DIFFERENT
-                # Windows account" is an inference from the contract, not a
-                # guess. WSL2 registers distros PER WINDOWS USER
-                # (HKCU\...\Lxss) while the installer is
-                # PrivilegesRequired=admin: on a managed school PC where a
-                # different admin elevates, `wsl --import` lands the
-                # registration in the ADMIN's hive and the student's
-                # un-elevated GUI cannot see it. Rebooting can never fix that,
-                # which is exactly what the generic message below advises.
-                #
-                # Same account, or no readable marker -> fall through to that
-                # generic message BYTE-FOR-BYTE: its stated causes (a wsl.exe
-                # that reported success while the import silently didn't land —
-                # a stale WSL-service state, or an unregister racing the import)
-                # remain correct for the same-account case.
+                self._log("Der Administrator-Teil der Einrichtung ist abgeschlossen. "
+                          "Systemprüfung wird fortgesetzt...")
+                # On a managed PC a DIFFERENT admin may have typed the UAC
+                # credentials. That is no fault any more — say it as
+                # information, naming both accounts. Windows account names are
+                # case-insensitive, so compare casefolded; an unparseable marker
+                # (see _marker_user) says nothing.
                 elevated_user = _marker_user()
                 current_user = (os.environ.get("USERNAME") or "").strip()
                 if (elevated_user and current_user
                         and elevated_user.casefold() != current_user.casefold()):
-                    # Windows account names are case-insensitive, so compare
-                    # casefolded — a case difference is the same account.
-                    self._log(
-                        f"Die Einrichtung wurde mit dem Windows-Konto "
-                        f"„{elevated_user}“ abgeschlossen, angemeldet sind Sie "
-                        f"aber als „{current_user}“. Eine WSL-Umgebung gehört "
-                        f"immer genau dem Windows-Konto, unter dem sie "
-                        f"eingerichtet wurde — deshalb ist sie hier nicht "
-                        f"sichtbar. Bitte EduBotics mit dem Konto "
-                        f"„{elevated_user}“ starten, oder den EduBotics-"
-                        f"Installer erneut ausführen, während Sie mit Ihrem "
-                        f"eigenen Konto angemeldet sind."
-                    )
-                    self._set_status(
-                        "Umgebung gehört einem anderen Windows-Konto — mit "
-                        "diesem Konto anmelden")
-                else:
-                    self._log(
-                        "Die Einrichtung meldet Erfolg, aber die EduBotics-Umgebung "
-                        "fehlt weiterhin. Bitte den PC neu starten und EduBotics "
-                        "erneut öffnen — hilft das nicht, bitte den EduBotics-"
-                        "Installer erneut ausführen."
-                    )
-                    self._set_status(
-                        "Umgebung fehlt trotz erfolgreicher Einrichtung — PC neu starten")
+                    self._log("[INFO] " + ACCOUNT_INFO_DE.replace("{admin}", elevated_user)
+                              .replace("{konto}", current_user))
+                self.root.after(0, lambda: threading.Thread(
+                    target=self._run_prerequisite_checks, daemon=True).start())
             elif exit_code is None:
                 # Launch failure (never ran) — distinct from a numeric
                 # non-zero exit. The missing marker corroborates it. Offer
@@ -2875,6 +3165,11 @@ class EduBoticsApp:
                     f"Einrichtung fehlgeschlagen (exit {exit_code}). "
                     "Siehe Protokoll oben."
                 )
+                # finalize's own words, when its FAILED marker carries them.
+                remedy = _read_failed_marker(marker_file)
+                if remedy:
+                    self._last_setup_detail = remedy
+                    self._log(f"[FEHLER] {remedy[0]} {remedy[1]}")
                 self._set_status("Einrichtung fehlgeschlagen")
 
         threading.Thread(target=_run_elevated, daemon=True).start()
@@ -3107,10 +3402,10 @@ class EduBoticsApp:
             return ("Die Einrichtung wartet auf einen Neustart. Bitte den PC neu "
                     "starten (Neu starten, nicht Herunterfahren) und EduBotics "
                     "danach erneut öffnen.")
+        detail = getattr(self, "_last_setup_detail", None)
+        if outcome in ("virt", "disk_blocked", "disk_missing", "failed") and detail:
+            return f"Die Einrichtung ist nicht abgeschlossen: {detail[0]} {detail[1]}"
         if outcome == "virt":
-            detail = getattr(self, "_last_setup_detail", None)
-            if detail:
-                return f"Die Einrichtung ist nicht abgeschlossen: {detail[0]} {detail[1]}"
             return ("Die Einrichtung ist nicht abgeschlossen: "
                     f"{VIRT_SERVICE_PROBLEM_DE} {VIRT_SERVICE_NEXTSTEP_DE}")
         if outcome == "wsl_unresponsive":
@@ -3118,9 +3413,10 @@ class EduBoticsApp:
                     "starten, nicht Herunterfahren) und EduBotics danach erneut "
                     "öffnen.")
         if outcome == "consent":
-            return ("Die EduBotics-Umgebung muss neu aufgebaut werden. Bitte den "
-                    "EduBotics-Installer erneut ausführen — er fragt vorher nach "
-                    "Ihrer Zustimmung.")
+            return ("Die EduBotics-Umgebung muss neu aufgebaut werden. Bitte "
+                    "EduBotics erneut öffnen und dem Neuaufbau zustimmen — "
+                    "Datensätze vorher in der Web-Oberfläche zu Hugging Face "
+                    "hochladen.")
         return ("Die EduBotics-Einrichtung ist noch nicht abgeschlossen. Bitte die "
                 "Meldungen oben im Protokoll beachten und EduBotics danach erneut "
                 "öffnen. Hilft das nicht, bitte den PC neu starten.")
@@ -3133,7 +3429,7 @@ class EduBoticsApp:
         was still importing, and before prerequisites were done it could only
         end in a diagnosis blaming the distro. Refused with a sentence instead —
         no teardown, no confirm dialog, no ``_scanning`` change."""
-        if getattr(self, "_finalize_in_progress", False):
+        if getattr(self, "_finalize_in_progress", False) or getattr(self, "_import_in_progress", False):
             return ("Die Einrichtung läuft gerade — „Arme scannen“ ist erst "
                     "danach möglich.")
         if not getattr(self, "_prerequisites_done", False):
@@ -3330,7 +3626,8 @@ class EduBoticsApp:
             message_de = diag.message_de
             if getattr(diag, "wsl_distro_missing", False):
                 if getattr(self, "_last_setup_outcome", None) in (
-                        "reboot", "virt", "consent", "wsl_unresponsive", "failed"):
+                        "reboot", "virt", "consent", "wsl_unresponsive", "failed",
+                        "disk_blocked", "disk_missing"):
                     message_de = self._setup_unfinished_de()
                 elif self._reboot_required_pending():
                     message_de = (
@@ -3408,7 +3705,7 @@ class EduBoticsApp:
         Maps each UsbDiagnosis flag to the cheapest fix the student can do
         themselves:
           - usbipd_missing       → re-run prereq + policy elevated
-          - wsl_distro_missing   → finalize install elevated
+          - wsl_distro_missing   → the account's own import, un-elevated
           - attach_failed /
             no_serial_after_attach → one elevated `usbipd bind` of the arms
           - everything else      → just a "scan again" button (cable/power
@@ -3427,8 +3724,8 @@ class EduBoticsApp:
         if diag.wsl_distro_missing:
             ttk.Button(
                 self.arm_repair_frame,
-                text="Einrichtung abschließen (Administrator)",
-                command=self._prompt_finalize_install,
+                text="EduBotics-Umgebung einrichten",
+                command=self._import_distro_for_this_account,
             ).pack(anchor=tk.W, pady=(2, 0))
             return
 

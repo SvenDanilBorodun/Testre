@@ -1359,9 +1359,13 @@ def diagnose_usb_environment(image: Optional[str] = None,
         return diag
     if registration != wsl_bridge.DISTRO_REGISTERED:
         diag.wsl_distro_missing = True
+        # The GUI sets the environment up for the logged-in account at its next
+        # start (Phase 0, 2.41.4). Never „Installer erneut ausführen": run by
+        # another account, the installer imports for THAT account.
         diag.message_de = (
-            "Die EduBotics-WSL-Umgebung ist nicht registriert. "
-            "Bitte den Installer erneut ausführen."
+            "Die EduBotics-Umgebung ist für dieses Windows-Konto nicht "
+            "eingerichtet. Bitte EduBotics schließen und erneut öffnen — die "
+            "Einrichtung startet dann automatisch."
         )
         diag.details = f"wsl --list --quiet does not contain {WSL_DISTRO_NAME!r}"
         return diag

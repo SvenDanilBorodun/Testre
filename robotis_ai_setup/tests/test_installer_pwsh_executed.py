@@ -2109,6 +2109,42 @@ class PrerequisitesExecutedTest(_InstallerSandbox):
         self.assertNotIn("A REBOOT IS REQUIRED", out)
 
 
+class VerifyExecutedTest(_InstallerSandbox):
+    """verify_system.ps1 („Installation prüfen" / Setup's Step 6). Since 2.41.4
+    the GUI sets the environment up for each Windows account at its first
+    start, so an account without a distro is not yet set up — not a failed
+    install."""
+
+    _SENTENCE = ("Für dieses Windows-Konto ist noch keine EduBotics-Umgebung eingerichtet "
+                 "— EduBotics richtet sie beim ersten Start ein.")
+
+    def _app_files(self, sb):
+        app = os.path.dirname(sb["scripts"])
+        for rel in ("docker/docker-compose.yml", "docker/docker-compose.gpu.yml",
+                    "docker/physical_ai_server/.s6-keep"):
+            self._put(os.path.join(app, rel), b"")
+
+    def _verify(self, sb):
+        r = self._ps("wrapper.ps1", _WRAPPER_PS, "-Script",
+                     os.path.join(sb["scripts"], "verify_system.ps1"), env=sb["env"])
+        return r.returncode, r.stdout.decode("utf-8", "replace")
+
+    def test_an_account_without_a_distro_is_not_a_failed_install(self):
+        sb = self._sandbox(flag=None, boot_age=600, hv="true", vfe="true")
+        self._app_files(sb)
+        rc, out = self._verify(sb)
+        self.assertEqual(rc, 0, out[-3000:])
+        self.assertIn(self._SENTENCE, out)
+        self.assertNotIn("distro not found", out)
+
+    def test_a_wsl_that_does_not_answer_still_fails(self):
+        sb = self._sandbox(flag=None, boot_age=600, hv="true", vfe="true", list_mode="fail", lxss="EduBotics")
+        self._app_files(sb)
+        rc, out = self._verify(sb)
+        self.assertEqual(rc, 1, out[-3000:])
+        self.assertIn("WSL is not responding", out)
+
+
 class PreflightExecutedTest(_InstallerSandbox):
     """preflight_system.ps1's WSL2 line asks the verdict finalize asks."""
 

@@ -89,7 +89,9 @@ tests hand it fakes.
   trim take their no-arm-check paths; the mat check and the start gate read
   ``Store.read_baseline``, and every real start under it logs the same
   ``[WARNUNG]``. Refused while the arm check, the handheld step or a real
-  run is under way. A real arm check written later removes the record.
+  run (this service's own way home included) is under way, and over a
+  stored arm check the mat check still accepts (only where the panel offers
+  the skip). A real arm check written later removes the record.
 * THE STATE (:meth:`state`): ``STATE_TOPIC``'s JSON, ``{"v":1, "state",
   "code", "message_de", "notes", "camera", "arm_check", "handheld",
   "quality", "fixture"}`` as S4 gives it, plus ``"droop_warning"``
@@ -186,6 +188,9 @@ HANDHELD_BUSY_DE = _t.HANDHELD_BUSY_DE
 HANDHELD_STOPPED_DE = _t.HANDHELD_STOPPED_DE
 
 _FIXTURE_STATE = {'id': _sf.FIXTURE_ID, 'lift_m': _sf.LIFT_M}
+# Beside every needs_arm_check code, the mat-check refusals whose sentence ends in „… den Arm-Check starten": with a
+# stored arm check a skip is accepted only after one of them (the panel's BLOCKED_CODES_OFFERING_ARM_CHECK).
+SKIP_OFFERED_CODES = ('mat_not_flat', 'inconsistent', 'tower_displaced')
 _CAPTURE_SIZE = (int(_sf.CAPTURE['width']), int(_sf.CAPTURE['height']))
 
 
@@ -493,6 +498,7 @@ class SceneCalibration:
         self._run: Optional[_Run] = None
         self._handheld: Optional[_HandheldRun] = None
         self._internal = None        # (workflow_id, digest) of the program this service is starting
+        self._internal_running = set()   # workflow ids of this service's own programs not yet ended
         self._approved = None        # the calibration the gate approved for the real run starting now
         self._gate_hold = None       # the workflow id of the real run holding the studio picture
         self._last_ok = None         # the last ok mat check of this boot
@@ -793,14 +799,23 @@ class SceneCalibration:
 
     # ── the arm check ────────────────────────────────────────────────────────
     def _start_internal(self, payload, workflow_id):
+        """Start one of this service's own programs; it counts as running (``_internal_running``,
+        what a skip waits for) from before the start until :meth:`on_program_end` names it or the
+        start fails."""
         text = json.dumps(payload, separators=(',', ':'))
         with self._lock:
             self._internal = (workflow_id, _digest(text))
+            self._internal_running.add(workflow_id)
+        started = False
         try:
-            return self._start_program(text, workflow_id)
+            result = self._start_program(text, workflow_id)
+            started = bool(result and result[0])
+            return result
         finally:
             with self._lock:
                 self._internal = None
+                if not started:
+                    self._internal_running.discard(workflow_id)
 
     def _home_deviation(self):
         """The largest ``|measured − HOME|`` over the arm joints (radians), or
@@ -912,7 +927,8 @@ class SceneCalibration:
     def skip_arm_check(self):
         """Step ``skip_arm_check``: ``(ok, sentence)`` — the camera-only calibration (see the
         module docstring). Nothing moves; refused while the arm check, the handheld step or a
-        real run is under way, and without a measured lens of this camera."""
+        real run (this service's own way home included) is under way, over a stored arm check the
+        mat check still accepts, and without a measured lens of this camera."""
         profile = self._camera.profile()
         if profile is None:
             return False, _t.PROFILE_UNKNOWN_DE
@@ -922,13 +938,21 @@ class SceneCalibration:
         if busy is not None:
             return False, busy
         with self._lock:
-            program = self._gate_hold
-        if program is not None:
-            # A real run measures with the calibration it was approved with and moves with the arm model: a
-            # retired arm check would change that arm model under its feet.
+            program = self._gate_hold is not None or bool(self._internal_running)
+        if program:
+            # A real run (a student's, or this service's own way home) moves with the arm model: a retired arm check
+            # would change that arm model under its feet.
             return False, _t.PROGRAM_RUNNING_DE
         if not self._streaming():
             return False, _t.CAMERA_MISSING_DE
+        if self._read().status == 'ok':
+            # A stored arm check is given up only where the panel offers the skip: when the mat check asks for a new
+            # arm check (or the camera's sentence ends in it); never over an arm check still in force.
+            check = self.run_mat_check()
+            if check.ok:
+                return False, _t.SKIP_NOT_NEEDED_DE
+            if not (check.code.startswith('needs_arm_check') or check.code in SKIP_OFFERED_CODES):
+                return False, check.message_de
         try:
             camera_profile_id = (self._camera.camera_state() or {}).get('profile_id')
         except Exception:  # noqa: BLE001
@@ -1020,6 +1044,7 @@ class SceneCalibration:
         stopped sentence, or the identity check's way home."""
         release = False
         with self._lock:
+            self._internal_running.discard(workflow_id)
             self._approved = None        # an approval is the run's, never the next caller's
             if self._gate_hold is not None and self._gate_hold == workflow_id:
                 self._gate_hold = None

@@ -11,10 +11,13 @@
 // (calibrationModel's `canSkipArmCheck`). Collapsed it is one quiet button;
 // open it names the risks, asks for „Ich habe die Risiken verstanden" and only
 // then sends step `skip_arm_check`. The robot needs a MEASURED lens for it:
-// until it reports one (`skipLensReady`), the box offers „Kamera von Hand
-// vermessen" (the handheld step — the arm does not move there either), or
-// points at that button when the panel already shows it. The robot judges
-// everything again; a refusal reads its own sentence (the panel's `answer`).
+// until it reports one (`skipLensReady`) the box says so. „Kamera von Hand
+// vermessen" (the handheld step — the arm does not move there either) is
+// always in reach from the box — beside the press, or, when the panel already
+// shows that button, named instead of shown twice — since a refused skip can
+// ask for it with a lens ready too (a camera swapped for another unit). The
+// robot judges everything again; a refusal reads its own sentence (the
+// panel's `answer`).
 
 import React, { useEffect, useState } from 'react';
 import Icon from '../../icons/Icon';
@@ -79,25 +82,9 @@ function SkipArmCheckView({ view, blockedReason = null, pending = false, onSkip,
       </ul>
       <p>{CALIBRATION_DE.SKIP_LATER}</p>
       {!lensReady && (
-        <div className="flex flex-col gap-2">
-          <p className="font-medium">
-            {view.canStartHandheld ? CALIBRATION_DE.SKIP_NEEDS_LENS_BELOW : CALIBRATION_DE.SKIP_NEEDS_LENS}
-          </p>
-          {!view.canStartHandheld && (
-            <div>
-              <button
-                type="button"
-                className={SECONDARY}
-                disabled={!!blockedReason || pending}
-                title={blockedReason || undefined}
-                onClick={onHandheld}
-              >
-                <Icon name="camera" />
-                {CALIBRATION_DE.HANDHELD_START}
-              </button>
-            </div>
-          )}
-        </div>
+        <p className="font-medium">
+          {view.canStartHandheld ? CALIBRATION_DE.SKIP_NEEDS_LENS_BELOW : CALIBRATION_DE.SKIP_NEEDS_LENS}
+        </p>
       )}
       <label className="flex items-center gap-2">
         <input
@@ -119,6 +106,18 @@ function SkipArmCheckView({ view, blockedReason = null, pending = false, onSkip,
           <Icon name="skipForward" />
           {pending ? CALIBRATION_DE.SKIP_PENDING : CALIBRATION_DE.SKIP_GO}
         </button>
+        {!view.canStartHandheld && (
+          <button
+            type="button"
+            className={SECONDARY}
+            disabled={!!blockedReason || pending}
+            title={blockedReason || undefined}
+            onClick={onHandheld}
+          >
+            <Icon name="camera" />
+            {CALIBRATION_DE.HANDHELD_START}
+          </button>
+        )}
         <button
           type="button"
           className={SECONDARY}

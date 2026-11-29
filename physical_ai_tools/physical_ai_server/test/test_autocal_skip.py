@@ -50,6 +50,19 @@ def _ready(kind, tmp_path):
     return env
 
 
+def _refused_arm_check(kind, tmp_path):
+    """A stored arm check the mat check no longer accepts: its fixture layout moved by 3 mm against today's tags
+    (``needs_arm_check/fixture_changed``), while the tags themselves sit at their contract place."""
+    env = _calibrated(kind, tmp_path)
+    store = ST.Store(str(tmp_path))
+    cal = store.read(PROFILE[kind]).data
+    layout = np.asarray(cal['fixture_xy_mat'], dtype=np.float64)
+    layout[4:, 0] += 0.003
+    store.write(dict(cal, fixture_xy_mat=layout.tolist()))
+    assert env.svc.start('mat_check') == (False, T.NEEDS_ARM_CHECK_FIXTURE_CHANGED_DE)
+    return env
+
+
 def _camera_only(env):
     return ST.Store(env.svc.calib_dir).read_camera_only(PROFILE[env.kind], (1920, 1080))
 
@@ -97,9 +110,9 @@ def test_the_skip_writes_the_record_and_real_starts_pass_with_the_warning(kind, 
 
 @pytest.mark.parametrize('kind', KINDS)
 def test_a_skip_retires_a_stored_arm_check_and_moves_the_version(kind, tmp_path):
-    """A stored arm check the mat check no longer accepts (here: still valid): the skip moves it aside, never
-    deletes it, and bumps the store's version, so the arm model re-reads and finds nothing calibrated."""
-    env = _calibrated(kind, tmp_path)
+    """A stored arm check the mat check no longer accepts: the skip moves it aside, never deletes it, and bumps the
+    store's version, so the arm model re-reads and finds nothing calibrated."""
+    env = _refused_arm_check(kind, tmp_path)
     store = ST.Store(str(tmp_path))
     stored = store.read(PROFILE[kind]).data
     _handheld(env)
@@ -137,7 +150,7 @@ def test_a_stored_lens_of_the_same_camera_serves_the_next_skip_and_another_camer
 def test_an_arm_check_s_lens_serves_a_skip(kind, tmp_path):
     """A stored arm check (made under this camera) whose camera the student cannot re-measure by the arm: its lens
     serves the skip, and the arm check is moved aside."""
-    env = _calibrated(kind, tmp_path)
+    env = _refused_arm_check(kind, tmp_path)
     store = ST.Store(str(tmp_path))
     cal = store.read(PROFILE[kind]).data
     store.write(dict(cal, camera_profile_id=CAM_ID))
@@ -157,12 +170,58 @@ def test_the_skip_waits_for_the_arm_check_the_handheld_step_and_a_real_run(kind,
     assert env.svc.start('handheld')[0]
     assert env.svc.start('skip_arm_check') == (False, SV.HANDHELD_BUSY_DE)
     env.svc.cancel()
-    calibrated = _calibrated(kind, tmp_path / 'b')
-    _handheld(calibrated)
-    assert calibrated.svc.program_start_gate('{}', 'student-1') is None
-    assert calibrated.svc.start('skip_arm_check') == (False, T.PROGRAM_RUNNING_DE)
-    calibrated.svc.on_program_end('student-1', 'finished')
-    assert calibrated.svc.start('skip_arm_check') == (True, T.SKIP_DONE_DE)
+    assert env.svc.start('skip_arm_check') == (True, T.SKIP_DONE_DE)
+    assert env.svc.program_start_gate('{}', 'student-1') is None
+    assert env.svc.start('skip_arm_check') == (False, T.PROGRAM_RUNNING_DE)
+    env.svc.on_program_end('student-1', 'finished')
+    assert env.svc.start('skip_arm_check') == (True, T.SKIP_DONE_DE)
+
+
+@pytest.mark.parametrize('kind', KINDS)
+def test_the_skip_waits_for_the_panel_s_own_way_home(kind, tmp_path):
+    """FAILS FIRST (verification 2026-11-29, finding 1): the step home starts this service's own program, which no
+    start gate holds; a skip meanwhile would retire an arm check under the glide's feet. Refused until the program's
+    end is reported; a start that fails holds nothing."""
+    env = _refused_arm_check(kind, tmp_path)
+    _handheld(env)
+    env.rest([float(v) + 0.3 for v in env.profile.home_joints_rad])
+    assert env.svc.start('home') == (True, T.ARM_GOING_HOME_DE)
+    home_id = env.wid
+    assert env.svc.start('skip_arm_check') == (False, T.PROGRAM_RUNNING_DE)
+    assert _stored(env).status == 'ok'
+    env.svc.on_program_end(home_id, 'finished')
+    env.home()
+    assert env.svc.start('skip_arm_check') == (True, T.SKIP_DONE_DE)
+    refusing = _ready(kind, tmp_path / 'b')
+    refusing.start_program = lambda _text, _wid: (False, 'nein')
+    refusing.svc._start_program = refusing.start_program
+    refusing.rest([float(v) + 0.3 for v in refusing.profile.home_joints_rad])
+    assert refusing.svc.start('home') == (False, 'nein')
+    _handheld(refusing)
+    refusing.home()
+    assert refusing.svc.start('skip_arm_check') == (True, T.SKIP_DONE_DE)
+
+
+@pytest.mark.parametrize('kind', KINDS)
+def test_an_arm_check_still_in_force_is_never_skipped(kind, tmp_path):
+    """FAILS FIRST (verification 2026-11-29, finding 2): over a stored arm check the mat check accepts the skip is
+    refused (nothing to skip), and over one that waits for the target's removal it reads that sentence; the arm
+    check stays. A stale arm check of another contract is given up without asking the mat."""
+    env = _calibrated(kind, tmp_path)
+    _handheld(env)
+    assert env.svc.start('skip_arm_check') == (False, T.SKIP_NOT_NEEDED_DE)
+    store = ST.Store(str(tmp_path))
+    assert store.read(PROFILE[kind]).status == 'ok' and _camera_only(env).status == 'none'
+    store.set_target_removed(PROFILE[kind], False)
+    assert env.svc.start('skip_arm_check') == (False, T.TARGET_NOT_CONFIRMED_DE)
+    assert store.read(PROFILE[kind]).status == 'ok'
+    store.write(dict(store.read(PROFILE[kind]).data, target_removed=True))
+    path = tmp_path / ST.SUBDIR / ST.ARM_CHECK_FILE
+    stale = json.loads(path.read_text(encoding='utf-8'))
+    path.write_text(json.dumps(dict(stale, contract_hash='0' * 64)), encoding='utf-8')
+    env.detects.clear()
+    assert env.svc.start('skip_arm_check') == (True, T.SKIP_DONE_DE)
+    assert env.detects == [None] * (5 + SV.MAT_CHECK_FRAMES)       # no mat check before the skip
 
 
 @pytest.mark.parametrize('kind', KINDS)

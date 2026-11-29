@@ -122,6 +122,7 @@ SKIP_FIXTURE_LAYOUT_DE = ('Die beiden Marker neben dem Kameraturm liegen nicht w
 SKIP_TOWER_DE = ('Die Kamera sitzt nicht an ihrem Platz am Turm oder schaut in die falsche Richtung. Bitte prüfen, ob '
                  'der Turm gerade steht und alle Teile ganz zusammengesteckt sind, und noch einmal versuchen.')
 PROGRAM_RUNNING_DE = 'Stoppe zuerst dein Programm.'
+SKIP_NOT_NEEDED_DE = 'Dieser Roboter ist eingemessen – ohne Arm-Check fortzufahren ist nicht nötig.'
 
 # Result code (mat check refusal, arm-check gate, note) -> its sentence.
 BY_CODE = {

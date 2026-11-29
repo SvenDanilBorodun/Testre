@@ -411,11 +411,53 @@ describe('CalibrationPanel — skipping the arm check (owner request 2026-11-29)
     expect(screen.getAllByRole('button', { name: CALIBRATION_DE.HANDHELD_START })).toHaveLength(1);
   });
 
-  it('offline or while a program runs the press is blocked and says why', () => {
+  it('offline the press is blocked and says why', () => {
     renderPanel(calib('needs_arm_check', 'needs_arm_check/none', { skip: READY }),
       { store: makeStore({ heartbeatStatus: 'disconnected' }) });
     fireEvent.click(screen.getByRole('button', { name: CALIBRATION_DE.SKIP_OPEN }));
     fireEvent.click(screen.getByRole('checkbox', { name: CALIBRATION_DE.SKIP_CONFIRM }));
+    expect(screen.getByRole('button', { name: CALIBRATION_DE.SKIP_GO })).toBeDisabled();
+    const box = screen.getByRole('region', { name: CALIBRATION_DE.SKIP_TITLE });
+    expect(within(box).getByText(CALIBRATION_DE.OFFLINE)).toBeInTheDocument();
+  });
+
+  it('while a program runs (the glide home among them) the press is blocked and says why', () => {
+    const store = makeStore();
+    store.dispatch(setWorkflowStatus({ phase: 'running', current_block_id: 'armcheck-home', progress: 0 }));
+    store.dispatch(setRunState('running'));
+    renderPanel(calib('needs_arm_check', 'needs_arm_check/none', { skip: READY }), { store });
+    fireEvent.click(screen.getByRole('button', { name: CALIBRATION_DE.SKIP_OPEN }));
+    fireEvent.click(screen.getByRole('checkbox', { name: CALIBRATION_DE.SKIP_CONFIRM }));
+    expect(screen.getByRole('button', { name: CALIBRATION_DE.SKIP_GO })).toBeDisabled();
+    const box = screen.getByRole('region', { name: CALIBRATION_DE.SKIP_TITLE });
+    expect(within(box).getByText(CALIBRATION_DE.PROGRAM_RUNNING)).toBeInTheDocument();
+  });
+
+  it('with a lens ready, the handheld step stays in reach for a refusal that asks for it', async () => {
+    mockRos.startCalibration
+      .mockResolvedValueOnce({
+        success: false,
+        message: 'Die Kamera konnte nicht genau genug vermessen werden. Bitte „Kamera von Hand vermessen“ starten.',
+      })
+      .mockResolvedValueOnce({ success: true, message: '' });
+    renderPanel(calib('needs_arm_check', 'needs_arm_check/camera_moved', { skip: READY }));
+    fireEvent.click(screen.getByRole('button', { name: CALIBRATION_DE.SKIP_OPEN }));
+    fireEvent.click(screen.getByRole('checkbox', { name: CALIBRATION_DE.SKIP_CONFIRM }));
+    fireEvent.click(screen.getByRole('button', { name: CALIBRATION_DE.SKIP_GO }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Kamera von Hand vermessen');
+    const box = screen.getByRole('region', { name: CALIBRATION_DE.SKIP_TITLE });
+    fireEvent.click(within(box).getByRole('button', { name: CALIBRATION_DE.HANDHELD_START }));
+    await waitFor(() => expect(mockRos.startCalibration).toHaveBeenLastCalledWith('scene', 'handheld'));
+  });
+
+  it('a new offer starts unticked: the confirmation never outlives the state it was given in', () => {
+    const { store } = renderPanel(calib('needs_arm_check', 'needs_arm_check/none', { skip: READY }));
+    fireEvent.click(screen.getByRole('button', { name: CALIBRATION_DE.SKIP_OPEN }));
+    fireEvent.click(screen.getByRole('checkbox', { name: CALIBRATION_DE.SKIP_CONFIRM }));
+    act(() => { store.dispatch(setCalibrationState(calib('handheld_running', 'handheld_running', { skip: READY }))); });
+    expect(screen.queryByRole('region', { name: CALIBRATION_DE.SKIP_TITLE })).toBeNull();
+    act(() => { store.dispatch(setCalibrationState(calib('needs_arm_check', 'handheld_done', { skip: READY }))); });
+    expect(screen.getByRole('checkbox', { name: CALIBRATION_DE.SKIP_CONFIRM })).not.toBeChecked();
     expect(screen.getByRole('button', { name: CALIBRATION_DE.SKIP_GO })).toBeDisabled();
   });
 

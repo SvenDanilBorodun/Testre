@@ -7,7 +7,7 @@ The specs fold these answers in; where a spec and this file disagree, this file 
 Specs: `SPEC-A-phase0-wsl-field-fix.md`, `SPEC-B-proofs-firmware-armlink.md` (+ appendices `protocol`, `proofs`), `SPEC-C-native-app.md` (+ six appendices).
 Architects: A and B on Opus 5.5, C on Fable 5.2, all at effort xhigh. Spec C was written now, ahead of PLAN.md §8's "after spec B's Phase 1 results" (owner, 2026-11-25). Every B-dependent decision in C carries an `externalGates` entry.
 
-## Spec A — Phase 0, release 2.41.3 (was 2.41.1, then 2.41.2; see Q1-A, Q1-B)
+## Spec A — Phase 0, release 2.41.4 (was 2.41.1, 2.41.2, then 2.41.3; see Q1-A, Q1-B, Q1-C)
 
 | # | Question | Answer | By |
 |---|---|---|---|
@@ -17,6 +17,7 @@ Architects: A and B on Opus 5.5, C on Fable 5.2, all at effort xhigh. Spec C was
 | Q4 | W6 also force-updates every Pi (same source, ~6 GB) | Accept; W6 unchanged. | owner |
 | Q1-A | Amends Q1 (2026-11-26): ship the arm-check fix first? | **Yes, alone.** 2.41.1 = the arm-check stillness fix and the version bump only, through the normal `main` pipeline. Phase 0 follows as **2.41.2**; WP-A8 must be on `main` before the `v2.41.2` tag, and `release/2.41` is cut from `v2.41.2`. In `PLAN.md`, `VERIFICATION.md` and specs A–C every „2.41.1" that names Phase 0's release or the cut reads „2.41.2", and every „2.41.0" that names the release before Phase 0 reads „2.41.1". Cost accepted: a second hardware test round and a second ~6 GB pull on every Pi. | owner |
 | Q1-B | Amends Q1-A (2026-11-28): a field fix before Phase 0? | **Yes, alone.** The first RG-1 attempt found the „Turm-Kamera“ probe refusing a working camera; 2.41.2 = that fix (the verifier's start-up allowance, the MSMF format read-back with the decoded fallback, the probe's precise reasons) and the version bump only, through the normal `main` pipeline. Phase 0 follows as **2.41.3**: every „2.41.2“ Q1-A gave Phase 0 reads „2.41.3“, and every release Q1-A names before Phase 0 reads „2.41.2“. | owner |
+| Q1-C | Amends Q1-B (2026-11-29): another release before Phase 0? | **Yes, alone.** 2.41.3 = the skippable arm check (the camera measured alone when the arm check is skipped) and the version bump only, through the normal `main` pipeline (PR #72). Phase 0 follows as **2.41.4**: every „2.41.3“ Q1-B gave Phase 0 reads „2.41.4“, and every release Q1-B names before Phase 0 reads „2.41.3“. Spec C's tower-kit inventory must carry the new camera-only record. | owner |
 
 ## Spec B — proofs, firmware, arm link
 

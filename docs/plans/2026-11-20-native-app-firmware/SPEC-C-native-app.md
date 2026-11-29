@@ -24,6 +24,8 @@ and `release/2.41` is cut from `v2.41.3`**; `A-BRANCH-CUT` and `A-WP-A8` mean th
 4 every number in this spec and its appendices is written as it is — nothing has to be "read as"
 another.
 
+**Release numbers amended a third time 2026-11-29 (owner: „do a new release“, `SPEC-DECISIONS.md` Q1-C):** the skippable arm check (the camera measured alone) shipped alone as **2.41.3** (PR #72); Phase 0 ships as **2.41.4**, and `release/2.41` is cut from `v2.41.4`. In the notes and text below, read every „2.41.3“ that names Phase 0's release, its tag or the cut as „2.41.4“, and every release they name before Phase 0 as „2.41.3“. Release 2.41.3 also added the camera-only record for a skipped arm check (`workflow/autocal/camera_only.py`, PR #72); spec C's tower-kit inventory (C4-11, Appendix 2) must carry it like every other kit piece — revision 4 named it as in flight; the next revision folds it.
+
 **Timing override (owner, 2026-11-25).** PLAN §8 wanted this spec written after spec B's Phase-1
 results. It is written now. So every decision that depends on a spec-B result has a DEFAULT (the
 expected result), an ALTERNATIVE (if it fails) and an `externalGates` entry on the affected packages

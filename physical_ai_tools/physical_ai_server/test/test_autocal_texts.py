@@ -100,7 +100,14 @@ def _rendered():
     out['arm_check_running_de'] = t.arm_check_running_de(3, 20)
     out['droop_warning_de'] = t.droop_warning_de(2, 6.88)
     out['refinement_warning_de'] = t.refinement_warning_de('Ablage', 3.4)
-    out['handheld_running_de'] = t.handheld_running_de(7)
+    out['handheld_running_de'] = t.handheld_running_de(7, 15)
+    for quality in t.HANDHELD_QUALITY_DE:
+        out[f'handheld_done_de_{quality}'] = t.handheld_done_de(quality)
+    for reason, text in t.HANDHELD_FAILED_BY_REASON_DE.items():
+        out[f'HANDHELD_FAILED_{reason.upper()}_DE'] = text
+    fields = {'area': (3, 1), 'edge': 'bottom', 'k': 4, 'n': 15, 'next': ('need_tilt', {'edge': 'left'})}
+    for code in t.HANDHELD_HINTS_DE:
+        out[f'handheld_hint_de_{code}'] = t.handheld_hint_de(code, **fields)
     return out
 
 
@@ -128,12 +135,18 @@ def test_the_sentences_with_fields_and_the_rest_of_the_table():
         'des Arms prüfen, den Platz um den Arm frei räumen und den Arm-Check wiederholen.')
     assert t.refinement_warning_de('Ablage', 3.4) == (
         'Achtung: „Ablage“ liegt am Rand des Arbeitsbereichs – der Arm trifft es nur auf etwa 3 mm genau.')
-    assert t.handheld_running_de(7) == (
-        'Kamera von Hand vermessen: 7 von 18 Ansichten. Bitte das Kalibrier-Ziel langsam durch das ganze Bild '
-        'bewegen.')
-    assert t.HANDHELD_DONE_DE == 'Kamera vermessen. Bitte jetzt den Arm-Check starten.'
-    assert t.HANDHELD_FAILED_DE == ('Die Kamera konnte nicht vermessen werden. Bitte das Kalibrier-Ziel näher und '
-                                    'weiter weg zeigen und wiederholen.')
+    assert t.handheld_running_de(7, 15) == (
+        'Kamera von Hand vermessen: Foto 7 von 15. Halte die Kamera-Tafel bitte ruhig – die Fotos macht der '
+        'Roboter selbst.')
+    assert t.handheld_done_de('very_good') == 'Kamera vermessen (Qualität: sehr gut). Bitte jetzt den Arm-Check starten.'
+    assert t.handheld_done_de('sufficient') == (
+        'Kamera vermessen (Qualität: ausreichend). Bitte jetzt den Arm-Check starten.')
+    assert t.HANDHELD_FAILED_DE == ('Die Kamera konnte nicht vermessen werden. Bitte „Kamera von Hand vermessen“ '
+                                    'noch einmal starten.')
+    assert t.HANDHELD_FAILED_BY_REASON_DE['not_flat'] == (
+        'Die Kamera-Tafel ist nicht flach genug. Bitte flach auf feste Pappe kleben, nur am weißen Rand halten und '
+        'wiederholen.')
+    assert t.HANDHELD_NEEDS_MORE_DE == 'Ein paar Fotos passten nicht zu den anderen – bitte noch ein paar Fotos machen.'
     assert t.LAST_RESULT_WARNING_DE == '[WARNUNG] Die Marker der Matte sind verdeckt – es gilt die letzte Prüfung.'
     assert t.TRIM_SKIPPED_WARNING_DE == ('[WARNUNG] Der Arm ist nicht genau angekommen – die Feinkorrektur wurde '
                                          'ausgelassen.')

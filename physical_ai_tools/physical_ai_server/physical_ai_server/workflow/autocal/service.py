@@ -67,15 +67,21 @@ tests hand it fakes.
   looks first and refuses while any target tag of either arm is seen; at HOME
   already it moves nothing; otherwise :func:`home_program` through the same
   internal start as the identity check's way home.
-* THE HANDHELD STEP (:meth:`start_handheld`, decision D9's fallback): the
-  node's calibration mode claimed (``claim_mode``: nothing else moves the arm
-  or starts while the student holds the target in front of the camera), the
-  studio picture held, a capture thread at 10 Hz (:meth:`handheld_tick`)
-  hands every full-frame look to ``handheld.Capture`` with the arm check's
-  stillness rule; 18 views in at least 9 cells -> ``handheld.solve`` on a
-  worker thread -> ``intrinsics_handheld.json`` and the state
-  ``needs_arm_check`` (code ``handheld_done`` / ``handheld_failed``).
-  ``/calibration/cancel`` ends it: nothing written, the state the one before.
+* THE HANDHELD STEP (:meth:`start_handheld`, decision D9's fallback; the
+  Kamera-Tafel, 2.41.4): the node's calibration mode claimed (``claim_mode``:
+  nothing else moves the arm or starts while the student holds the board in
+  front of the camera), the studio picture held, a capture thread at up to
+  10 Hz (:meth:`handheld_tick`) hands every full-frame look, timed by its
+  frame, to ``handheld.Capture`` (a hand's steadiness, not the arm check's
+  stillness rule) and the look's frame with ITS tags to the node's ``preview``
+  sink (the live picture, at most ``PREVIEW_MAX_HZ``); the guided set complete
+  -> ``handheld.solve`` on a worker thread -> ``intrinsics_handheld.json`` and
+  the state ``needs_arm_check`` (code ``handheld_done`` with the quality word,
+  or ``handheld_failed`` with the reason's sentence). A solve that drops
+  photos the set needs (``needs_more``) resumes the capture, at most
+  ``handheld.MAX_RESUMES`` times. No new frame for ``HANDHELD_NO_FRAME_S`` or a
+  frame of another size is the camera's own hint. ``/calibration/cancel`` ends
+  it: nothing written, the state the one before. Nothing moves.
 * SKIPPING THE ARM CHECK (:meth:`skip_arm_check`, step ``skip_arm_check``;
   owner request 2026-11-29): nothing moves. With a MEASURED lens of this
   camera (the pending handheld lens, else a stored camera-only record's or
@@ -103,8 +109,12 @@ tests hand it fakes.
   ``unknown`` (nothing checked yet), ``arm_check_running``,
   ``confirm_target_removed`` (an arm check just stored), ``check_failed``,
   ``handheld_running``, ``handheld_done``, ``handheld_failed``; ``"handheld"``
-  is ``handheld.Capture.progress()`` while that step runs, with the solve's
-  ``rms_px`` after it.
+  is ``handheld.Capture.progress(now)`` while that step runs (photos, the
+  areas the corners reached, the tilts, near and far, the next need, the
+  ``hint`` ``{code, message_de}`` and, when the node publishes the live
+  picture, ``preview`` ``{topic, width, height}``; plus the plate-era keys
+  ``views``/``cells``/``filled`` a page before 2.41.4 draws), with the solve's
+  ``rms_px`` and ``quality`` or ``failure`` after it.
 
 A click on the outside stream (:meth:`SceneCalibration.click`) is mapped to
 its studio pixel (:func:`studio_pixel`, A17); a detection of a run on the
@@ -174,6 +184,18 @@ LOOK_MAX_AGE_S = 0.5
 # after the picture's first frame the mat check waits this long for three distinct frames, then takes what it has
 MAT_FRAMES_WAIT_S = 0.5
 _FRAME_POLL_S = 0.01
+
+# ── the handheld step's live picture and camera hint (2.41.4) ────────────────
+# The node publishes ``<PREVIEW_TOPIC>/compressed`` (sensor_msgs/CompressedImage, JPEG): the whole capture frame
+# reduced to PREVIEW_SIZE with the tags of THAT look drawn in (``calibration_preview.render``), at most
+# PREVIEW_MAX_HZ and only while the step runs; the page streams it through web_video_server (``/video/stream``,
+# ``type=ros_compressed``: the bytes go through unchanged). Not one of the studio camera's topics: nothing the
+# isolation guards fence (G2) names it.
+PREVIEW_TOPIC = '/edubotics/calibration_preview'
+PREVIEW_SIZE = (960, 540)
+PREVIEW_MAX_HZ = 5.0
+# No new frame for this long during the step: the hint says the camera delivers no picture.
+HANDHELD_NO_FRAME_S = 2.0
 
 # ── guard_margin (S4 revision 4) ─────────────────────────────────────────────
 GUARD_HOVER_RADII = 6
@@ -431,12 +453,19 @@ class _Run:
 class _HandheldRun:
     """What the capture thread, the solve and a cancel share about one handheld step."""
 
-    def __init__(self, capture, previous, camera_profile_id):
+    def __init__(self, capture, previous, camera_profile_id, started):
         self.capture = capture
         self.previous = previous     # the state before the step: a cancel returns to it
         self.camera_profile_id = camera_profile_id
+        self.started = started
         self.last_frame = None
+        self.last_frame_at = started     # when the last new frame arrived (no frame for long: the camera's hint)
+        self.fault = None            # 'no_picture' | 'image_size': the camera's own hint, before the capture's
+        self.published = None        # the progress last published (a look republishes only a change)
+        self.last_preview = -math.inf
+        self.preview_failed = False
         self.solving = False         # the capture ended; the solve is on its way
+        self.resumes = 0             # solves that sent the student back for more photos
         self.cancelled = False
         self.closed = False
 
@@ -465,15 +494,17 @@ class SceneCalibration:
                  guard_parts: Callable, start_program: Callable, stop_program: Callable,
                  claim_mode: Optional[Callable] = None, release_mode: Optional[Callable] = None,
                  log: Optional[Callable] = None, log_internal: Optional[Callable] = None,
-                 on_state: Optional[Callable] = None, clock=time.monotonic, wall=time.time, sleep=time.sleep,
-                 start_thread=_start_daemon) -> None:
+                 on_state: Optional[Callable] = None, preview: Optional[Callable] = None, clock=time.monotonic,
+                 wall=time.time, sleep=time.sleep, start_thread=_start_daemon) -> None:
         """``fk(q)`` -> ``(R, t)``: the real arm model's end effector (the
         program's Positions); ``guard_parts(calibration)`` -> ``(model,
         guard)``: :func:`guard_margin`'s; ``claim_mode()`` -> ``(ok,
         sentence)`` / ``release_mode()``: the node's calibration mode, which
         the handheld step owns while it runs; ``log``: a German Protokoll
         line; ``log_internal``: an English line for the server log only;
-        ``on_state``: the state, at every change."""
+        ``on_state``: the state, at every change; ``preview(frame, tags)``:
+        the handheld step's live picture (the node draws and publishes it;
+        ``None``: no picture, and the state names none)."""
         self.profile = profile
         self.kind = _sf.arm_key(getattr(profile, 'profile_id', None))
         self.calib_dir = str(calib_dir)
@@ -490,6 +521,7 @@ class SceneCalibration:
         self._log = log or (lambda _text: None)
         self._log_internal = log_internal or (lambda _text: None)
         self._on_state = on_state or (lambda _state: None)
+        self._preview = preview
         self._clock = clock
         self._wall = wall
         self._sleep = sleep
@@ -1306,7 +1338,7 @@ class SceneCalibration:
         except OSError as e:
             self._log_internal(f'{_hh.FILE_NAME} not removed: {type(e).__name__}')
 
-    # ── the handheld step (decision D9's fallback) ───────────────────────────
+    # ── the handheld step (decision D9's fallback; the Kamera-Tafel, 2.41.4) ──
     def start_handheld(self):
         """``(ok, sentence)``: claim the calibration mode, hold the studio
         camera and start the capture thread (see the module docstring)."""
@@ -1321,12 +1353,12 @@ class SceneCalibration:
             camera_profile_id = (self._camera.camera_state() or {}).get('profile_id')
         except Exception:  # noqa: BLE001
             camera_profile_id = None
-        capture = _hh.Capture(self.kind, looks=CAPTURE_LOOKS, stable_px=LOOK_STABLE_PX, image_size=_CAPTURE_SIZE)
+        capture = _hh.Capture(self.kind, image_size=_CAPTURE_SIZE)
         with self._lock:
             busy = self._busy_message()
             if busy is not None:
                 return False, busy
-            run = _HandheldRun(capture, self._state, camera_profile_id)
+            run = _HandheldRun(capture, self._state, camera_profile_id, self._clock())
             self._handheld = run         # from here on a second start is busy
         try:
             ok, message = self._claim_mode()
@@ -1341,13 +1373,33 @@ class SceneCalibration:
         self._camera.hold()
         self._set_handheld_running(run)
         self._start_thread(lambda: self._handheld_loop(run), CAPTURE_THREAD)
-        return True, _t.handheld_running_de(0)
+        return True, _t.handheld_running_de(0, _hh.PHOTOS_REQUIRED)
 
-    def _set_handheld_running(self, run):
+    def _handheld_progress(self, run, now):
+        """The state's ``handheld`` object: the capture's progress and hint (a camera fault's own hint first),
+        plus the live picture's topic and size when the node publishes one (a page reads its absence as a robot
+        without the picture)."""
         with self._lock:
-            progress = run.capture.progress()
-        self._set_state('handheld_running', 'handheld_running', _t.handheld_running_de(progress['views']),
-                        handheld=progress)
+            progress = run.capture.progress(now)
+            fault = run.fault
+        if fault is not None:
+            progress['hint'] = {'code': fault, 'message_de': _t.handheld_hint_de(fault)}
+        if self._preview is not None:
+            progress['preview'] = {'topic': PREVIEW_TOPIC, 'width': PREVIEW_SIZE[0], 'height': PREVIEW_SIZE[1]}
+        return progress
+
+    def _set_handheld_running(self, run, force=True):
+        """The state ``handheld_running`` with the progress now; published only when it changed (a look comes
+        several times a second, the hint and the counts change far less often) unless ``force``."""
+        progress = self._handheld_progress(run, self._clock())
+        key = json.dumps(progress, sort_keys=True)
+        with self._lock:
+            if run.closed or (not force and key == run.published):
+                return
+            run.published = key
+        photos = progress['photos']
+        self._set_state('handheld_running', 'handheld_running',
+                        _t.handheld_running_de(photos, max(_hh.PHOTOS_REQUIRED, photos)), handheld=progress)
 
     def _handheld_loop(self, run):
         logged = False
@@ -1365,48 +1417,117 @@ class SceneCalibration:
 
     def handheld_tick(self):
         """One full-frame look of the handheld capture (the capture thread calls
-        it at 10 Hz); the capture complete, the solve on a worker thread."""
+        it at up to 10 Hz): the look is timed by its frame (``latest_frame``'s
+        age), the live picture of that frame with its tags goes to the node (at
+        most ``PREVIEW_MAX_HZ``), the state follows the capture; the set
+        complete, the solve runs on a worker thread."""
         with self._lock:
             run = self._handheld
             if run is None or run.closed or run.solving:
                 return
-        seen = self._look(run, None)
-        if seen is None:
+        now = self._clock()
+        got = self._camera.latest_frame(LOOK_MAX_AGE_S, 0.0)
+        if got is None:
+            with self._lock:
+                if now - run.last_frame_at > HANDHELD_NO_FRAME_S:
+                    run.fault = 'no_picture'
+            self._set_handheld_running(run, force=False)
             return
+        frame, age = got
+        if frame is run.last_frame:
+            return
+        run.last_frame = frame
+        seen = self._detect(frame, None)
         with self._lock:
-            if run.closed or run.solving:
-                return
-            captured = run.capture.offer(seen.tags)
-            run.solving = solving = run.capture.finished
-        if captured:
-            self._set_handheld_running(run)
+            run.last_frame_at = now
+            run.fault = None if (int(seen.width), int(seen.height)) == _CAPTURE_SIZE else 'image_size'
+            if run.fault is not None or run.closed or run.solving:
+                taken = None
+            else:
+                taken = run.capture.offer(seen.tags, now - float(age))
+            outlines = dict(run.capture.last_tags) if run.fault is None else {}
+            run.solving = solving = run.fault is None and not run.closed and run.capture.finished
+            photo = run.capture.photos[-1] if taken == 'photo' else None
+            n_photos = len(run.capture.photos)
+        if photo is not None:
+            self._log_internal(
+                f'handheld photo {n_photos}: {photo.target}, {len(photo.ids)} tags, rms {photo.rms_px:.3f} px, '
+                f'tilt {photo.tilt_deg:.0f} deg ({photo.tilt_edge}), distance {photo.distance_m:.2f} m, '
+                f'dropped tags {list(photo.dropped)}')
+        elif taken in ('blurred', 'same', 'unneeded'):
+            self._log_internal(f'handheld look refused: {taken}')
+        if run.fault is None:
+            self._send_preview(run, frame, outlines, now)
+        self._set_handheld_running(run, force=False)
         if solving:
             self._start_thread(lambda: self._handheld_solve(run), WORK_THREAD)
 
+    def _send_preview(self, run, frame, outlines, now):
+        """The live picture of this look (the frame and ITS tags: one frame by construction), at most
+        ``PREVIEW_MAX_HZ``; never raises into the capture."""
+        if self._preview is None or now - run.last_preview < 1.0 / PREVIEW_MAX_HZ - 1e-9:
+            return
+        run.last_preview = now
+        try:
+            self._preview(frame, outlines)
+        except Exception as e:  # noqa: BLE001 — the picture is a courtesy; the capture goes on
+            if not run.preview_failed:
+                run.preview_failed = True
+                self._log_internal(f'calibration preview failed: {type(e).__name__}: {e}')
+
     def _handheld_solve(self, run):
+        resumed = False
         try:
             with self._lock:
-                views = list(run.capture.views)
-            result = _hh.solve(views)
+                photos = list(run.capture.photos)
+                looks, rejected = run.capture.looks, dict(run.capture.rejected)
+            started = self._clock()
+            result = _hh.solve(photos, allow_more=run.resumes < _hh.MAX_RESUMES)
             with self._lock:
                 cancelled = run.cancelled
-                handheld = dict(run.capture.progress(), rms_px=_finite_or_none(float(result.rms_px)))
             if cancelled:
                 return
+            kb = {k: round(v, 4) for k, v in result.kb.items()}
+            self._log_internal(
+                f'handheld solve {result.code}: {len(photos)} photos '
+                f'({sum(1 for p in photos if p.target == "board")} board), {looks} looks in '
+                f'{started - run.started:.0f} s, refused {rejected}, rms {result.rms_px:.3f} px, per photo '
+                f'{[round(v, 3) for v in result.per_photo_rms]}, dropped {list(result.dropped)}, bow '
+                f'{result.bow_m * 1000.0:.2f} mm, anisotropy {result.anisotropy:.4f}, kb {kb}, solve '
+                f'{self._clock() - started:.1f} s')
+            if result.code == 'needs_more':
+                with self._lock:
+                    if run.cancelled or run.closed:
+                        return
+                    run.capture.drop(result.dropped)
+                    run.capture.note('needs_more', self._clock())
+                    run.solving = False
+                    run.resumes += 1
+                    resumed = True
+                self._set_handheld_running(run)
+                self._start_thread(lambda: self._handheld_loop(run), CAPTURE_THREAD)
+                return
+            handheld = self._handheld_progress(run, self._clock())
+            handheld.pop('hint', None)
+            handheld.pop('preview', None)
+            handheld['rms_px'] = _finite_or_none(float(result.rms_px))
             if result.ok:
+                handheld['quality'] = result.quality
                 _hh.write(self.calib_dir, _hh.result_dict(
-                    result, run.capture, camera_profile_id=run.camera_profile_id, image_size=_CAPTURE_SIZE,
+                    result, photos, camera_profile_id=run.camera_profile_id, image_size=_CAPTURE_SIZE,
                     created_utc=time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(self._wall()))))
-                self._set_state('needs_arm_check', 'handheld_done', _t.HANDHELD_DONE_DE, handheld=handheld)
+                self._set_state('needs_arm_check', 'handheld_done', result.message_de, handheld=handheld)
             else:
-                self._log(_t.HANDHELD_FAILED_DE)
-                self._set_state('needs_arm_check', 'handheld_failed', _t.HANDHELD_FAILED_DE, handheld=handheld)
+                handheld['failure'] = result.code
+                self._log(result.message_de)
+                self._set_state('needs_arm_check', 'handheld_failed', result.message_de, handheld=handheld)
         except Exception as e:  # noqa: BLE001 — a solve that raised writes nothing
             self._log_internal(f'handheld solve failed: {type(e).__name__}: {e}')
             self._log(_t.HANDHELD_FAILED_DE)
             self._set_state('needs_arm_check', 'handheld_failed', _t.HANDHELD_FAILED_DE)
         finally:
-            self._close_handheld(run)
+            if not resumed:
+                self._close_handheld(run)
 
     def _close_handheld(self, run):
         with self._lock:

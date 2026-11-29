@@ -4320,7 +4320,8 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
             release_mode=lambda: self._set_calibration_active(False),
             log=self._calibration_log,
             log_internal=lambda text: self.get_logger().warning(str(text)),
-            on_state=self._publish_calibration_state)
+            on_state=self._publish_calibration_state,
+            preview=self._publish_calibration_preview)
 
     def _calibration_guard_parts(self, calibration):
         """The arm check's last gate (``guard_margin``, spec 40 S4): the solved
@@ -4358,6 +4359,12 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
         self._calibration_state_timer = self.create_timer(
             1.0, self._publish_calibration_state, callback_group=MutuallyExclusiveCallbackGroup())
         self._publish_calibration_state()
+        # The handheld step's live picture (2.41.4): published only while that step runs, latest only, best effort
+        # (web_video_server subscribes while a page streams it).
+        from sensor_msgs.msg import CompressedImage
+        self._calibration_preview_publisher = self.create_publisher(
+            CompressedImage, calibration_service.PREVIEW_TOPIC + '/compressed',
+            QoSProfile(depth=1, history=HistoryPolicy.KEEP_LAST, reliability=ReliabilityPolicy.BEST_EFFORT))
 
     def _publish_calibration_state(self, _state=None):
         service = getattr(self, 'scene_calibration', None)
@@ -4370,6 +4377,24 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
             publisher.publish(msg)
         except Exception as e:  # noqa: BLE001 — a state publish never breaks its caller
             self.get_logger().warning(f'calibration state not published: {type(e).__name__}: {e}')
+
+    def _publish_calibration_preview(self, frame, tags):
+        """The handheld step's live picture of one look (the calibration service calls it from its capture
+        thread, at most ``PREVIEW_MAX_HZ``): the whole frame reduced, ITS tags drawn in
+        (``calibration_preview.render``), as a JPEG ``CompressedImage``. Raises on failure (the service logs it
+        once and goes on)."""
+        publisher = getattr(self, '_calibration_preview_publisher', None)
+        if publisher is None:
+            return
+        from sensor_msgs.msg import CompressedImage
+        from physical_ai_server.workflow import calibration_preview
+        from physical_ai_server.workflow.autocal import service as calibration_service
+        msg = CompressedImage()
+        msg.header.stamp = self.get_clock().now().to_msg()
+        msg.header.frame_id = 'calibration_preview'
+        msg.format = 'jpeg'
+        msg.data = calibration_preview.render(frame, tags, calibration_service.PREVIEW_SIZE)
+        publisher.publish(msg)
 
     def _calibration_log(self, text):
         """A German line of the calibration service in the Protokoll."""

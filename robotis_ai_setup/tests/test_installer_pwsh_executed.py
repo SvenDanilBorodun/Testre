@@ -898,7 +898,7 @@ sys.exit(0)
 _WRAPPER_PS = r'''
 param([string]$Script, [string]$LogPath = "", [string]$MarkerPath = "", [switch]$Destructive,
       [switch]$Preserve, [switch]$PostReboot, [switch]$ReplaceMissing, [switch]$ForceReimport,
-      [string]$InstallRoot = "")
+      [string]$InstallRoot = "", [switch]$Skip)
 ''' + _MOCKS_PS + r'''
 $ErrorActionPreference = "Continue"
 $splat = @{}
@@ -910,6 +910,7 @@ if ($PostReboot) { $splat["PostReboot"] = $true }
 if ($ReplaceMissing) { $splat["ReplaceMissingDisk"] = $true }
 if ($ForceReimport) { $splat["Force"] = $true }
 if ($InstallRoot) { $splat["InstallRoot"] = $InstallRoot }
+if ($Skip) { $splat["SkipDistroWork"] = $true }
 $global:LASTEXITCODE = 0
 & $Script @splat
 exit $LASTEXITCODE
@@ -1476,6 +1477,63 @@ class FinalizeEndToEndTest(_InstallerSandbox):
         rc, transcript, _ = self._finalize(sb)
         self.assertEqual(rc, 1, transcript[-3000:])
         self.assertIn("Prüfen Sie: Antivirus-Ausnahme, genug Speicherplatz", transcript)
+
+    # ── Skip mode (Phase 0, spec A D-A7): the elevated part only ───────────
+    # The GUI imports for its own account, un-elevated; finalize only does what
+    # needs admin (prerequisites, the reboot verdict, the restart record, the
+    # flag). Default mode — every test above — is unchanged.
+    _SKIP_LINE = "Die EduBotics-Umgebung richtet EduBotics anschließend für das angemeldete Windows-Konto ein."
+
+    def test_skip_mode_never_touches_a_distro(self):
+        sb = self._sandbox(flag="1", flag_age=7200, boot_age=600, hv="true", vfe="true",
+                           import_mode="ok", images=True)
+        rc, transcript, marker = self._finalize(sb, "-Skip")
+        self.assertEqual(rc, 0, transcript[-3000:])
+        self.assertLessEqual(set(self._calls(sb)), {"--status", "--version"},
+                             "no --list, --import, --unregister or -d in skip mode")
+        self.assertFalse(os.path.exists(sb["flag"]), "the elevated part is done: the flag is cleared")
+        self.assertTrue(marker.startswith("SUCCESS "), marker)
+        self.assertIn(" user=", marker)
+        self.assertIn(" distro=", marker)
+        self.assertIn(self._SKIP_LINE, transcript)
+
+    def test_skip_mode_still_asks_for_the_reboot_first(self):
+        sb = self._sandbox(flag="1", flag_age=7, boot_age=1800, hv="false", vfe="true")
+        rc, transcript, _ = self._finalize(sb, "-Skip")
+        self.assertEqual(rc, 10, transcript[-3000:])
+        self.assertEqual(set(self._calls(sb)), {"--status", "--version"})
+        with open(sb["flag"], "rb") as fh:
+            self.assertEqual(fh.read(), b"1\r\n", "the flag's reason is untouched")
+        self.assertAlmostEqual(os.path.getmtime(sb["flag"]), sb["flag_mtime"], delta=1.0)
+        self.assertNotIn(self._SKIP_LINE, transcript)
+
+    def test_skip_mode_keeps_custody_of_a_pending_docker_desktop_removal(self):
+        sb = self._sandbox(flag="dd-uninstall", flag_age=60, boot_age=1800, status="1\n0",
+                           hv="true", vfe="true", import_mode="ok", images=True)
+        rc, transcript, _ = self._finalize(sb, "-Skip")
+        self.assertEqual(rc, 10, transcript[-3000:])
+        with open(sb["flag"], "rb") as fh:
+            self.assertEqual(fh.read(), b"dd-uninstall\r\n")
+        self.assertAlmostEqual(os.path.getmtime(sb["flag"]), sb["flag_mtime"], delta=1.0)
+
+    def test_skip_mode_says_when_a_restart_did_not_help(self):
+        sb = self._sandbox(flag="1", flag_age=7200, boot_age=600, status="1", hv="false", vfe="true")
+        rc, _t, _m = self._finalize(sb, "-Skip")
+        self.assertEqual(rc, 10)
+        sb["env"]["MOCK_BOOT"] = dt.datetime.fromtimestamp(time.time() - 60).isoformat(timespec="seconds")
+        rc, transcript, marker = self._finalize(sb, "-Skip")
+        self.assertEqual(rc, 11, transcript[-3000:])
+        lines = marker.splitlines()
+        self.assertEqual(lines[1:3], [_finalize_const("RESTART_DID_NOT_HELP_PROBLEM_DE"),
+                                      _finalize_const("RESTART_DID_NOT_HELP_NEXTSTEP_DE")])
+
+    def test_skip_mode_ignores_a_rebuild_consent(self):
+        sb = self._sandbox(flag=None, boot_age=600, hv="true", vfe="true", import_mode="ok",
+                           images=True, registered=True, stamp="6")
+        rc, transcript, marker = self._finalize(sb, "-Skip", "-Destructive")
+        self.assertEqual(rc, 0, transcript[-3000:])
+        self.assertFalse(any(c.startswith(("--unregister", "--import", "--list")) for c in self._calls(sb)))
+        self.assertTrue(marker.startswith("SUCCESS "), marker)
 
     def test_import_without_its_helpers_keeps_the_old_wording(self):
         """Step 4 of a partially-copied {app}\\scripts must degrade, never

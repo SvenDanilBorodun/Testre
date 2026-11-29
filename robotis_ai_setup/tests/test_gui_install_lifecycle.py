@@ -1841,6 +1841,44 @@ class FinalizeExitContractTest(unittest.TestCase):
             "failure the student cannot act on")
 
 
+class FinalizeSkipModeStaticTest(unittest.TestCase):
+    """finalize_install.ps1 -SkipDistroWork (Phase 0, spec A D-A7): the GUI
+    imports for its own account, so finalize does only the elevated part. Its
+    behaviour is executed in test_installer_pwsh_executed.FinalizeEndToEndTest;
+    what execution cannot see is where the branch sits and that the success
+    path still has ONE marker writer and ONE flag clear."""
+
+    def _code(self):
+        return RootCauseGuardTest._code("finalize_install.ps1")
+
+    def test_the_skip_branch_sits_after_the_verdict_and_before_any_distro_call(self):
+        code = self._code()
+        body = code[code.index("try {\n    Write-Step"):]
+        verdict = body.index("$virtVerdict = Get-VirtualizationVerdict")
+        skip = body.index("if ($SkipDistroWork) {")
+        first_registration = body.index("Get-EduBoticsDistroRegistration")
+        self.assertLess(verdict, skip)
+        self.assertLess(skip, first_registration)
+        branch = body[skip:body.index("\n    }", skip)]
+        self.assertIn("Clear-RebootFlag", branch)
+        self.assertIn("Write-SuccessMarker", branch)
+        self.assertIn("exit $EXIT_DONE", branch)
+        for forbidden in ("import_edubotics_wsl.ps1", "pull_images.ps1", "wsl "):
+            self.assertNotIn(forbidden, branch)
+        self.assertIn("[switch]$SkipDistroWork", code)
+
+    def test_one_success_marker_writer_and_one_flag_clear(self):
+        code = self._code()
+        self.assertEqual(code.count('Value ("SUCCESS {0}'), 1)
+        self.assertEqual(code.count("function Write-SuccessMarker"), 1)
+        self.assertEqual(code.count("function Clear-RebootFlag"), 1)
+        self.assertEqual(len(re.findall(r"Remove-Item \$flagPath", code)), 1,
+                         "the flag is removed in ONE place, shared by both modes")
+        # Both modes end through the same two functions.
+        self.assertEqual(code.count("    Write-SuccessMarker\n"), 2)
+        self.assertEqual(len(re.findall(r"(?m)^\s+Clear-RebootFlag\s*$", code)), 2)
+
+
 class ScriptTerminalExitTest(unittest.TestCase):
     """The chained installer scripts must end with an explicit `exit 0`.
 

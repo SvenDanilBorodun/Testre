@@ -6,8 +6,18 @@
 #   2. Pull the 3 Docker images into the distro
 #   3. Verify everything
 #
-# Called either from the GUI (with UAC elevation via ShellExecuteEx) or
-# manually by re-running the Inno Setup installer.
+# TWO MODES (Phase 0, release 2.41.4):
+#   * default — Phase 0 (prerequisites), the reboot verdict, then the import
+#     and the image pull for the account this runs as. Kept for manual runs.
+#   * -SkipDistroWork — ONLY the elevated part: Phase 0, the reboot verdict
+#     and its restart record, then the flag cleared and exit 0 = „the elevated
+#     part is done; the distro is the GUI's". No registration check, no import,
+#     no pull. The GUI ALWAYS passes it: a WSL registration belongs to one
+#     Windows account, and an elevated import runs as whoever typed the admin
+#     credentials, so the GUI imports for its own account, un-elevated, itself.
+#
+# Called either from the GUI (with UAC elevation via ShellExecuteEx, always
+# -SkipDistroWork) or manually.
 #
 # Exit codes — THE contract with the GUI. Our exit code is the AUTHORITY on what
 # happened here; it is the ONLY thing the GUI branches on (gui_app.py
@@ -66,18 +76,15 @@
 #
 # The MARKER file is a second, NARROWER channel. The EXIT CODE still decides
 # WHAT happened — the marker never overrides it and never picks a branch of the
-# chain above. In exactly ONE cell it disambiguates WHICH German remedy to show:
-# exit 0 (so finalize's own registration check passed) while the un-elevated
-# GUI still cannot see the distro. It is written "started <iso> pid=<n>
-# user=<name>" the moment this script executes any code (proof it launched), and
-# BOTH terminal paths overwrite it: Fail-WithNextAction with "FAILED
-# <iso>\n<problem>\n<next step>", and the success path at the bottom with
-# "SUCCESS <iso> user=<name> distro=<name>". The success stamp exists because
-# that path used to leave the marker reading "started ...", so the GUI could not
-# tell what the elevated side had observed — nor, on a managed PC where a
-# DIFFERENT admin account elevates, AS WHOM. gui_app.py compares that `user=`
-# against %USERNAME% to tell a per-Windows-account WSL registration split from a
-# genuine stale-WSL-state failure.
+# chain above. It carries the German remedy of a FAILED outcome, and on exit 0
+# AS WHOM this script ran. It is written "started <iso> pid=<n> user=<name>"
+# the moment this script executes any code (proof it launched), and BOTH
+# terminal paths overwrite it: Fail-WithNextAction with "FAILED
+# <iso>\n<problem>\n<next step>", and Write-SuccessMarker (both modes) with
+# "SUCCESS <iso> user=<name> distro=<name>". On a managed PC a DIFFERENT admin
+# account may elevate: gui_app.py compares that `user=` against %USERNAME% and
+# then says, as information, that the admin part ran under that account while
+# the environment is set up for the logged-in one.
 #
 # EVERY marker write carries -Encoding UTF8, and gui_app.py reads it back as
 # utf-8-sig. PS 5.1's Set-Content default is the system ANSI codepage: on a
@@ -94,8 +101,11 @@ param(
     # The GUI passes this ONLY after showing its own German data-loss dialog on
     # a positively-detected rootfs mismatch; we merely FORWARD it to
     # import_edubotics_wsl.ps1. Never synthesize it here — without it import
-    # refuses the wipe, which is exactly the intended safety default.
-    [switch]$AllowDestructiveReimport
+    # refuses the wipe, which is exactly the intended safety default. Ignored
+    # (with one transcript line) under -SkipDistroWork.
+    [switch]$AllowDestructiveReimport,
+    # The elevated part only (see the header): no distro is touched.
+    [switch]$SkipDistroWork
 )
 
 $ErrorActionPreference = "Continue"
@@ -248,6 +258,19 @@ function Fail-WithNextAction {
     exit $ExitCode
 }
 
+# The ONE writer of the SUCCESS marker, used by both modes right before their
+# exit $EXIT_DONE (see the marker paragraph in the header). `user=` is not last
+# on the line, so a reader must cut at " distro=" — %USERNAME% can contain
+# spaces. -Encoding UTF8 because the GUI decodes UTF-8 and a German name written
+# in the ANSI codepage comes back with a replacement character. try/catch like
+# every other marker write: the marker is diagnostic, and failing to stamp it
+# must never turn a finished install into a failed one.
+function Write-SuccessMarker {
+    try {
+        Set-Content -LiteralPath $MarkerPath -Value ("SUCCESS {0} user={1} distro={2}" -f (Get-Date).ToString("o"), $env:USERNAME, $DistroName) -Encoding UTF8 -Force
+    } catch { }
+}
+
 # ── Shared dockerd-readiness helper (dot-sourced; caller must keep EAP=Continue).
 # Test-Path FIRST, mirroring preflight_system.ps1's guard: install_prerequisites
 # .ps1 warns that Controlled Folder Access "may silently fail to write some files"
@@ -284,7 +307,27 @@ if (-not (Test-Path $readyHelper)) {
 # "Einrichtung fehlgeschlagen" with the reboot guidance permanently gated off.
 # The premature clear ALSO defeated import_edubotics_wsl.ps1's own reboot guard,
 # which is why the import proceeds here via an explicit -PostReboot switch.
+#
+# Under -SkipDistroWork the flag is cleared after the verdict instead: the work
+# it guards that needs admin (prerequisites, the reboot) is done, and the GUI
+# routes an absent or outdated distro by itself.
 $flagPath = Join-Path $PSScriptRoot ".reboot_required"
+
+# The ONE place the flag is removed, shared by both modes.
+function Clear-RebootFlag {
+    if (Test-Path $flagPath) {
+        Remove-Item $flagPath -Force -ErrorAction SilentlyContinue
+        if (Test-Path $flagPath) {
+            # We still exit 0 — the install IS done, and the exit code is what
+            # the GUI reports. But the flag is the GUI's ENTRY check, so a stuck
+            # flag would re-route the next launch back into finalize (which
+            # re-runs idempotent steps and retries this delete). The GUI latches
+            # our EXIT_DONE for the session so it cannot loop on it in-session;
+            # name it here so the transcript explains the re-prompt.
+            Write-WARN "Die Markierung '.reboot_required' konnte nicht entfernt werden — bitte EduBotics erneut öffnen."
+        }
+    }
+}
 
 # ── The reboot / virtualization verdict lives in ONE place ─────────────────
 # virtualization_ready.ps1 owns Get-RebootState (the only reader of the flag,
@@ -570,6 +613,19 @@ try {
         Write-Warn "Virtualisierung ist nicht eindeutig bestätigt — die Einrichtung wird trotzdem fortgesetzt."
     }
 
+    # -SkipDistroWork: the elevated part is done. No registration check, no
+    # import, no pull — the GUI sets the environment up for its own account,
+    # un-elevated, right after this exit (Phase 0, spec A D-A7).
+    if ($SkipDistroWork) {
+        if ($AllowDestructiveReimport) {
+            Write-Host "   Die Zustimmung zum Neuaufbau wird hier nicht verwendet — den Neuaufbau übernimmt EduBotics für das angemeldete Windows-Konto."
+        }
+        Write-Step "Die EduBotics-Umgebung richtet EduBotics anschließend für das angemeldete Windows-Konto ein."
+        Clear-RebootFlag
+        Write-SuccessMarker
+        exit $EXIT_DONE
+    }
+
     # Phase 1: Import the distro.
     # -PostReboot: the flag above is still set on purpose (we clear it only on
     # full success), and the verdict gate above has just ruled out an outstanding
@@ -692,32 +748,13 @@ try {
 
     # Both deferred jobs are done — NOW the flag may go. Anything that clears it
     # earlier strands the student (see the lifecycle comment above).
-    if (Test-Path $flagPath) {
-        Remove-Item $flagPath -Force -ErrorAction SilentlyContinue
-        if (Test-Path $flagPath) {
-            # We still exit 0 — the install IS done, and the exit code is what
-            # the GUI reports. But the flag is the GUI's ENTRY check, so a stuck
-            # flag would re-route the next launch back into finalize (which
-            # re-runs two idempotent steps and retries this delete). The GUI
-            # latches our EXIT_DONE for the session so it cannot loop on it
-            # in-session; name it here so the transcript explains the re-prompt.
-            Write-WARN "Die Markierung '.reboot_required' konnte nicht entfernt werden — bitte EduBotics erneut öffnen."
-        }
-    }
+    Clear-RebootFlag
 
     Write-Step "Fertig! Sie können EduBotics jetzt nutzen."
-    # Stamp the OUTCOME, mirroring Fail-WithNextAction's FAILED shape (see the
-    # marker paragraph in the header). Deliberately the LAST thing before the
-    # exit, so it can only ever be written on a genuinely complete run. `user=`
-    # is not last on the line, so a reader must cut at " distro=" — %USERNAME%
-    # can contain spaces. -Encoding UTF8 because the GUI decodes UTF-8 and a
-    # German name written in the ANSI codepage comes back with a replacement
-    # character (see the marker paragraph in the header). try/catch like every
-    # other marker write: the marker is diagnostic, and failing to stamp it must
-    # never turn a finished install into a failed one.
-    try {
-        Set-Content -LiteralPath $MarkerPath -Value ("SUCCESS {0} user={1} distro={2}" -f (Get-Date).ToString("o"), $env:USERNAME, $DistroName) -Encoding UTF8 -Force
-    } catch { }
+    # Stamp the OUTCOME, mirroring Fail-WithNextAction's FAILED shape.
+    # Deliberately the LAST thing before the exit, so it can only ever be
+    # written on a genuinely complete run.
+    Write-SuccessMarker
     exit $EXIT_DONE
 } finally {
     if ($transcriptActive) {

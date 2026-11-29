@@ -4,6 +4,7 @@ Every `wsl` invocation targets the EduBotics distro explicitly so the GUI
 behaves the same way regardless of what other distros the user has installed.
 """
 
+import os
 import re
 import subprocess
 import sys
@@ -133,6 +134,113 @@ def _lxss_distro_names() -> tuple[bool, list[str]]:
     finally:
         winreg.CloseKey(root)
     return True, names
+
+
+def _lxss_distro_entry(distro: str = WSL_DISTRO_NAME) -> tuple[bool, str, str]:
+    """(readable, BasePath, VhdFileName) of ``distro``'s registration in the
+    per-user WSL store. Twin of wsl_distro_state.ps1::Get-LxssDistroEntry:
+    the same enumeration as :func:`_lxss_distro_names`, the name compared
+    case-insensitively. Not registered (or no Lxss key) -> (True, "", "");
+    anything unreadable, or not on Windows -> (False, "", "")."""
+    try:
+        import winreg  # noqa: PLC0415 — Windows-only module
+    except ImportError:
+        return False, "", ""
+    try:
+        root = winreg.OpenKey(winreg.HKEY_CURRENT_USER, _LXSS_KEY)
+    except FileNotFoundError:
+        return True, "", ""
+    except OSError:
+        return False, "", ""
+    wanted = distro.casefold()
+    try:
+        index = 0
+        while True:
+            try:
+                sub_name = winreg.EnumKey(root, index)
+            except OSError:
+                break
+            index += 1
+            try:
+                with winreg.OpenKey(root, sub_name) as sub:
+                    name, _kind = winreg.QueryValueEx(sub, "DistributionName")
+                    if not name or str(name).casefold() != wanted:
+                        continue
+                    values = []
+                    for value_name in ("BasePath", "VhdFileName"):
+                        try:
+                            value, _kind = winreg.QueryValueEx(sub, value_name)
+                        except OSError:
+                            value = ""
+                        values.append(str(value or ""))
+                    return True, values[0], values[1]
+            except OSError:
+                continue
+    finally:
+        winreg.CloseKey(root)
+    return True, "", ""
+
+
+def lxss_disk_path(base_path: str, vhd_file_name: str) -> str:
+    """Pure: BasePath (as WSL stores it, ``\\\\?\\C:\\…``,
+    ``\\\\?\\UNC\\srv\\…`` or plain) + VhdFileName -> the disk's path;
+    "" when either is blank. Twin of wsl_distro_state.ps1::Resolve-LxssDiskPath,
+    compared over one table by test_installer_pwsh_executed.py::DiskPathTwinExecutedTest."""
+    base = str(base_path or "")
+    vhd = str(vhd_file_name or "")
+    if not base.strip() or not vhd.strip():
+        return ""
+    if base[:8].casefold() == "\\\\?\\unc\\":
+        base = "\\\\" + base[8:]
+    elif base.startswith("\\\\?\\"):
+        base = base[4:]
+    return base.rstrip("\\/") + "\\" + vhd
+
+
+def distro_disk_path(distro: str = WSL_DISTRO_NAME) -> str:
+    """The registered distro's disk path, or "" when it cannot be told."""
+    readable, base, vhd = _lxss_distro_entry(distro)
+    if not readable:
+        return ""
+    return lxss_disk_path(base, vhd)
+
+
+DISK_PRESENT = "present"
+DISK_MISSING = "missing"
+DISK_UNKNOWN = "unknown"
+
+
+def disk_state(path: str) -> str:
+    """"present" / "missing" / "unknown" for one disk path, on PROOF only.
+
+    Only a stat that answers "the file or its folder does not exist" is
+    missing; access denied, a drive that is not there, a blank path or any
+    other error is unknown, and unknown is never treated as missing (the twin
+    rule of wsl_distro_state.ps1::Get-EduBoticsDistroDisk). A drive or share
+    that does not answer is unknown too: Windows reports a path on a missing
+    drive as not found, the PowerShell twin (DriveNotFound) does not."""
+    if not path:
+        return DISK_UNKNOWN
+    try:
+        os.stat(path)
+    except FileNotFoundError:
+        drive, _rest = os.path.splitdrive(path)
+        if drive:
+            try:
+                os.stat(drive + os.sep)
+            except OSError:
+                return DISK_UNKNOWN
+        return DISK_MISSING
+    except OSError:
+        return DISK_UNKNOWN
+    return DISK_PRESENT
+
+
+def distro_disk_state(distro: str = WSL_DISTRO_NAME) -> tuple[str, str]:
+    """(state, path) of the registered distro's disk; ("unknown", "") when the
+    registration names no disk or cannot be read (always off Windows)."""
+    path = distro_disk_path(distro)
+    return disk_state(path), path
 
 
 def resolve_distro_registration(list_ran: bool, list_returncode: int,

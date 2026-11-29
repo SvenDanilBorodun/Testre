@@ -24,6 +24,7 @@ import tempfile
 import textwrap
 import types
 import unittest
+from unittest import mock
 
 _REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 if _REPO_ROOT not in sys.path:
@@ -221,8 +222,13 @@ class ImportOutcomeTest(unittest.TestCase):
         self.assertEqual(got, ("disk_blocked", self.c("REBUILD_NOT_OURS_PROBLEM_DE").replace("{datei}", path),
                                self.c("REBUILD_NOT_OURS_NEXTSTEP_DE"), self.c("DISTRO_SETUP_DIALOG_TITLE_DE")))
 
-    def test_exit_14_none_and_other_codes(self):
-        self.assertEqual(self.outcome(14, {"disk_role": "registered", "disk_path": "x"}, "")[0], "disk_missing")
+    def test_exit_14_names_the_missing_file(self):
+        path = r"C:\Users\S\AppData\Local\old\ext4.vhdx"
+        self.assertEqual(self.outcome(14, {"disk_role": "registered", "disk_path": path}, ""),
+                         ("disk_missing", self.c("DISK_MISSING_PROBLEM_DE").replace("{datei}", path),
+                          self.c("DISK_MISSING_NEXTSTEP_DE"), self.c("DISK_MISSING_DIALOG_TITLE_DE")))
+
+    def test_exit_none_and_other_codes(self):
         self.assertEqual(self.outcome(None, {}, ""),
                          ("failed", self.c("IMPORT_NOT_STARTED_PROBLEM_DE"), self.c("IMPORT_NOT_STARTED_NEXTSTEP_DE"),
                           self.c("DISTRO_SETUP_DIALOG_TITLE_DE")))
@@ -334,6 +340,15 @@ class ImportRunnerTest(unittest.TestCase):
         self.assertEqual(rec.reruns, 0)
         self.assertFalse(owner._import_completed)
 
+    def test_exit_14_goes_to_the_missing_disk_dialog(self):
+        path = r"C:\Users\S\AppData\Local\old\ext4.vhdx"
+        out = f"EDUBOTICS_REPORT_DISK_ROLE=registered\r\nEDUBOTICS_REPORT_DISK_PATH={path}\r\n"
+        method, owner, rec, *_ = self._make(rc=14, stdout=out)
+        method(owner, allow_destructive=True)
+        self.assertEqual(rec.disk_missing, [path])
+        self.assertEqual(rec.warnings, [], "the missing-disk dialog asks; it is not a plain warning")
+        self.assertFalse(owner._import_in_progress, "the re-setup it offers must find the runner idle")
+
     def test_exit_12_opens_the_rebuild_consent(self):
         method, owner, rec, *_ = self._make(rc=12)
         method(owner)
@@ -395,6 +410,56 @@ class ImportRunnerTest(unittest.TestCase):
             else:
                 os.environ["PROGRAMDATA"] = old
         self.assertEqual(rec.logs.count(ns["LEGACY_DISK_INFO_DE"]), 1)
+
+
+class WslDistroDiskTest(unittest.TestCase):
+    """wsl_bridge's disk read (Phase 0 WP-A4): proof-only. Only a file that is
+    NOT FOUND is "missing"; a permission or path error is "unknown" — never
+    os.path.exists, which hides PermissionError as "not there"."""
+
+    def test_disk_state(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        present = os.path.join(d, "ext4.vhdx")
+        open(present, "wb").close()
+        self.assertEqual(wsl_bridge.disk_state(present), "present")
+        self.assertEqual(wsl_bridge.disk_state(os.path.join(d, "fehlt.vhdx")), "missing")
+        self.assertEqual(wsl_bridge.disk_state(os.path.join(d, "nodir", "ext4.vhdx")), "missing")
+        self.assertEqual(wsl_bridge.disk_state(""), "unknown")
+        if os.name != "nt":
+            # Below a regular file: ENOTDIR, which proves nothing about a disk.
+            self.assertEqual(wsl_bridge.disk_state(os.path.join(present, "x")), "unknown")
+
+    def test_a_drive_that_does_not_answer_is_unknown(self):
+        # The PowerShell twin's Get-Item raises DriveNotFound for a missing drive
+        # (Unknown); Windows' own stat reports such a path as not found.
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        target = os.path.join(d, "fehlt", "ext4.vhdx")
+        for drive, want in ((os.path.join(d, "kein-laufwerk"), "unknown"), (d, "missing")):
+            with self.subTest(drive=drive), \
+                    mock.patch.object(wsl_bridge.os.path, "splitdrive", return_value=(drive, "x")):
+                self.assertEqual(wsl_bridge.disk_state(target), want)
+
+    def test_no_exists_call_decides(self):
+        src = _read(os.path.join(_REPO_ROOT, "gui", "app", "wsl_bridge.py"))
+        tree = ast.parse(src)
+        fn = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "disk_state")
+        self.assertNotIn("exists", ast.unparse(fn))
+
+    def test_the_disk_path(self):
+        p = wsl_bridge.lxss_disk_path
+        self.assertEqual(p("\\\\?\\C:\\ProgramData\\EduBotics\\wsl", "ext4.vhdx"),
+                         "C:\\ProgramData\\EduBotics\\wsl\\ext4.vhdx")
+        self.assertEqual(p("\\\\?\\UNC\\srv\\sh\\a", "ext4.vhdx"), "\\\\srv\\sh\\a\\ext4.vhdx")
+        self.assertEqual(p("C:\\a\\b\\", "ext4.vhdx"), "C:\\a\\b\\ext4.vhdx")
+        self.assertEqual(p("", "ext4.vhdx"), "")
+        self.assertEqual(p("C:\\a", ""), "")
+
+    def test_off_windows_the_store_is_unreadable_and_the_state_unknown(self):
+        if os.name == "nt":
+            self.skipTest("reads the real registry on Windows")
+        self.assertEqual(wsl_bridge.distro_disk_state(), ("unknown", ""))
 
 
 if __name__ == "__main__":

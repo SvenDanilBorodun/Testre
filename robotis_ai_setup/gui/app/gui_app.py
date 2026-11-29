@@ -578,11 +578,12 @@ VIRT_DISK_PROBLEM_DE = (
 VIRT_DISK_NEXTSTEP_DE = (
     "Bitte den PC neu starten (Neu starten, nicht Herunterfahren) und "
     "EduBotics danach erneut öffnen. Hilft das nicht, bitte die "
-    "IT-Betreuung informieren: prüfen, ob die Datei ext4.vhdx im Ordner "
-    "EduBotics\\wsl unter ProgramData vorhanden ist und nicht von einem "
-    "Virenschutz- oder Backup-Programm gesperrt wird, ob der Ordner "
-    "komprimiert oder verschlüsselt ist und ob genug Speicherplatz frei "
-    "ist; danach WSL mit wsl --update aktualisieren."
+    "IT-Betreuung informieren: prüfen, ob die Festplattendatei ext4.vhdx der "
+    "EduBotics-Umgebung vorhanden ist (im Benutzerordner unter "
+    "AppData\\Local\\EduBotics\\wsl oder unter ProgramData\\EduBotics\\wsl) "
+    "und nicht von einem Virenschutz- oder Backup-Programm gesperrt wird, ob "
+    "der Ordner komprimiert oder verschlüsselt ist und ob genug Speicherplatz "
+    "frei ist; danach WSL mit wsl --update aktualisieren."
 )
 VIRT_UNCLASSIFIED_PROBLEM_DE = (
     "Die EduBotics-Umgebung ließ sich nicht starten."
@@ -653,6 +654,33 @@ REBUILD_NOT_OURS_NEXTSTEP_DE = (
 )
 # Filled into {datei} / {ordner} when the report names no path.
 UNKNOWN_PATH_DE = "(unbekannt)"
+# A registered environment whose disk file is PROVEN missing — the import's
+# exit 14 and the GUI's own start probe (_report_distro_disk_missing) say the
+# same words; twins of import_edubotics_wsl.ps1's $DISK_MISSING_* .
+DISK_MISSING_PROBLEM_DE = (
+    "Die Festplattendatei der EduBotics-Umgebung dieses Windows-Kontos fehlt: "
+    "{datei}. Was darin gespeichert war (Datensätze, die nicht zu Hugging Face "
+    "hochgeladen wurden, heruntergeladene Modelle, die Roboter-Studio-Kalibrierung), "
+    "ist dort nicht mehr vorhanden."
+)
+DISK_MISSING_NEXTSTEP_DE = (
+    "EduBotics kann die Umgebung für dieses Windows-Konto neu einrichten. Dabei "
+    "wird nur der Eintrag der fehlenden Umgebung entfernt; es wird keine Datei "
+    "gelöscht."
+)
+DISK_MISSING_DIALOG_TITLE_DE = "EduBotics-Umgebung neu einrichten"
+DISK_MISSING_QUESTION_DE = "Jetzt neu einrichten?"
+# WSL's OWN system disk (C:\Program Files\WSL\system.vhd) failed to mount —
+# not the student's data disk, so not the Disk remedy's ext4.vhdx words.
+WSL_SYSTEM_DISK_PROBLEM_DE = (
+    "WSL2 konnte seine eigene Systemdatei (system.vhd) nicht einbinden. Die Daten "
+    "der EduBotics-Umgebung sind davon nicht betroffen."
+)
+WSL_SYSTEM_DISK_NEXTSTEP_DE = (
+    "Bitte die IT-Betreuung bitten, WSL zu reparieren: als Administrator wsl "
+    "--update ausführen, danach den PC neu starten (Neu starten, nicht "
+    "Herunterfahren) und EduBotics erneut öffnen."
+)
 
 # The GUI's own words around the import.
 IMPORT_STARTED_DE = (
@@ -823,8 +851,10 @@ def _import_outcome(rc, report: dict, output: str) -> tuple:
         return ("disk_blocked", problem.replace("{ordner}", folder),
                 DISK_IN_THE_WAY_NEXTSTEP_DE, DISTRO_SETUP_DIALOG_TITLE_DE)
     if rc == IMPORT_EXIT_DISK_MISSING:
-        return ("disk_missing", IMPORT_FAILED_PROBLEM_DE, IMPORT_FAILED_NEXTSTEP_DE,
-                DISTRO_SETUP_DIALOG_TITLE_DE)
+        path = report.get("disk_path", "")
+        return ("disk_missing",
+                DISK_MISSING_PROBLEM_DE.replace("{datei}", path or UNKNOWN_PATH_DE),
+                DISK_MISSING_NEXTSTEP_DE, DISK_MISSING_DIALOG_TITLE_DE)
     if rc is None:
         return ("failed", IMPORT_NOT_STARTED_PROBLEM_DE, IMPORT_NOT_STARTED_NEXTSTEP_DE,
                 DISTRO_SETUP_DIALOG_TITLE_DE)
@@ -2092,9 +2122,16 @@ class EduBoticsApp:
             # wait. When wsl NAMED a VM-start or disk failure, report it at once;
             # an unclassified miss (a slow first boot can outlast the probe)
             # still gets the dockerd wait, and a second probe after it.
+            # A registration whose disk file is PROVEN missing (stat: not found,
+            # on a drive that answers) is named and offered a re-setup instead
+            # of the Disk remedy, at both places below (Phase 0 WP-A4).
             started, start_output = docker_manager.probe_distro_start()
             if not started and wsl_bridge.classify_wsl_failure(start_output)[0]:
-                self._report_distro_cannot_start(start_output)
+                disk_state, disk_path = wsl_bridge.distro_disk_state()
+                if disk_state == "missing":
+                    self._report_distro_disk_missing(disk_path)
+                else:
+                    self._report_distro_cannot_start(start_output)
                 self.root.after(0, lambda: self.progress.stop())
                 return
             if not docker_manager.wait_for_docker(
@@ -2103,7 +2140,11 @@ class EduBoticsApp:
                 if not started:
                     started, start_output = docker_manager.probe_distro_start()
                 if not started:
-                    self._report_distro_cannot_start(start_output)
+                    disk_state, disk_path = wsl_bridge.distro_disk_state()
+                    if disk_state == "missing":
+                        self._report_distro_disk_missing(disk_path)
+                    else:
+                        self._report_distro_cannot_start(start_output)
                 else:
                     # The VM runs; dockerd inside it does not answer.
                     self._log("[FEHLER] EduBotics-Umgebung konnte nicht gestartet werden.")
@@ -2290,16 +2331,63 @@ class EduBoticsApp:
         purpose and harmlessly: dockerd never answered, so no container can be
         running and a teardown could not reach one anyway."""
         failure_class, code = wsl_bridge.classify_wsl_failure(wsl_output)
-        lines = [ln.strip() for ln in (wsl_output or "").replace("\x00", "").splitlines() if ln.strip()]
+        text = (wsl_output or "").replace("\x00", "")
+        lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
         for line in lines[:10]:
             self._log(f"  wsl: {line}")
-        problem, next_step = _distro_start_remedy(failure_class, code)
+        # WSL's OWN system disk (24H2: C:\Program Files\WSL\system.vhd,
+        # MountVhd/HCS/0x80070032) is not the student's ext4.vhdx. A file NAME is
+        # not localized, so matching it is safe in every Windows language: a
+        # backslash, the name system.vhd, no word character after it, any case
+        # (no `re`: this method is also exec'd into a test namespace).
+        lowered = text.lower()
+        needle = "\\system.vhd"
+        names_system_disk = False
+        at = lowered.find(needle)
+        while at >= 0:
+            after = lowered[at + len(needle):at + len(needle) + 1]
+            if not (after.isalnum() or after == "_"):
+                names_system_disk = True
+                break
+            at = lowered.find(needle, at + 1)
+        if names_system_disk:
+            problem, next_step = WSL_SYSTEM_DISK_PROBLEM_DE, WSL_SYSTEM_DISK_NEXTSTEP_DE
+            if code:
+                problem = f"{problem.rstrip('.')} (Fehlercode: {code})."
+        else:
+            problem, next_step = _distro_start_remedy(failure_class, code)
         self._last_setup_outcome = "virt"
         self._last_setup_detail = (problem, next_step)
         self._log(f"[FEHLER] {problem} {next_step}")
         self._set_status(VM_START_STATUS_DE)
         self.root.after(0, lambda p=problem, n=next_step: messagebox.showwarning(
             VM_START_DIALOG_TITLE_DE, f"{p}\n\n{n}"))
+
+    def _report_distro_disk_missing(self, path):
+        """The registered environment's disk file is PROVEN missing: name it,
+        keep it as THIS session's setup outcome, and offer to set the
+        environment up again for this account.
+
+        Only „Ja" acts: the account's own import with -ReplaceMissingDisk, which
+        removes the dead registration (never a file; its unregister is guarded
+        by wsl_distro_state.ps1::Resolve-UnregisterPermission) and imports a
+        fresh disk. „Nein" (the default) changes nothing. Called on the worker
+        thread (the start probe) or the Tk thread (the import's exit 14); the
+        question always runs on the Tk thread."""
+        problem = DISK_MISSING_PROBLEM_DE.replace("{datei}", path or UNKNOWN_PATH_DE)
+        next_step = DISK_MISSING_NEXTSTEP_DE
+        self._last_setup_outcome = "disk_missing"
+        self._last_setup_detail = (problem, next_step)
+        self._log(f"[FEHLER] {problem} {next_step}")
+        self._set_status("EduBotics-Umgebung fehlt — neu einrichten")
+
+        def _ask(p=problem, n=next_step):
+            if messagebox.askyesno(DISK_MISSING_DIALOG_TITLE_DE,
+                                   f"{p}\n\n{n}\n\n{DISK_MISSING_QUESTION_DE}",
+                                   default=messagebox.NO):
+                self._import_distro_for_this_account(replace_missing=True)
+
+        self.root.after(0, _ask)
 
     # ── Repair: usbipd missing (driver-level prerequisite) ──────────
 
@@ -2756,8 +2844,8 @@ class EduBoticsApp:
             except OSError:
                 pass
 
-            kind, problem, next_step, title = _import_outcome(
-                rc, _parse_import_report(output), output)
+            report = _parse_import_report(output)
+            kind, problem, next_step, title = _import_outcome(rc, report, output)
             if kind == "done":
                 self._import_completed = True
                 self._last_setup_outcome = "done"
@@ -2768,6 +2856,9 @@ class EduBoticsApp:
             if kind == "consent":
                 self._set_status("Neuaufbau erforderlich")
                 return self._prompt_rebuild_distro
+            if kind == "disk_missing":
+                # Names the file and asks before any re-setup (default Nein).
+                return lambda p=report.get("disk_path", ""): self._report_distro_disk_missing(p)
             self._last_setup_outcome = kind
             self._last_setup_detail = (problem, next_step)
             self._log(f"[FEHLER] {problem} {next_step}")

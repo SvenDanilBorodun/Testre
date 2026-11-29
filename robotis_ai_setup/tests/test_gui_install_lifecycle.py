@@ -1244,11 +1244,23 @@ class DistroStartProbeTest(unittest.TestCase):
             "Fehlercode: Wsl/Service/CreateInstance/CreateVm/HCS/HCS_E_SERVICE_NOT_AVAILABLE\r\n")
     _MOUNTVHD = "Fehlercode: Wsl/Service/CreateInstance/CreateVm/MountVhd/HCS/0x80070032\r\n"
 
-    def _make(self, *, probes, wait_ok=False):
+    _FIELD_PATH = "C:\\Users\\S\\AppData\\Local\\EduBotics\\wsl\\ext4.vhdx"
+    _FIELD = ("Fehler beim Anfügen des Datenträgers \"C:\\Users\\S\\AppData\\Local\\EduBotics\\wsl\\ext4.vhdx\" "
+              "an WSL2: Das System kann die angegebene Datei nicht finden.\r\n"
+              "Fehlercode: Wsl/Service/CreateInstance/MountDisk/HCS/ERROR_FILE_NOT_FOUND\r\n")
+
+    def _make(self, *, probes, wait_ok=False, disk_state=("unknown", ""), answer=False):
         import importlib
         sys.path.insert(0, os.path.normpath(os.path.join(os.path.dirname(__file__), "..")))
-        wsl_bridge = importlib.import_module("gui.app.wsl_bridge")
+        real_bridge = importlib.import_module("gui.app.wsl_bridge")
+        # The classifier is the real one; only the disk read is the scenario's.
+        wsl_bridge = types.SimpleNamespace(
+            classify_wsl_failure=real_bridge.classify_wsl_failure,
+            WSL_CLASS_DISK=real_bridge.WSL_CLASS_DISK,
+            WSL_CLASS_HYPERVISOR=real_bridge.WSL_CLASS_HYPERVISOR,
+            distro_disk_state=lambda: disk_state)
         events, logs, statuses, dialogs = [], [], [], []
+        asked, imports = [], []
         probe_results = list(probes)
 
         def _probe():
@@ -1278,12 +1290,17 @@ class DistroStartProbeTest(unittest.TestCase):
                                                     usbipd_path=lambda: r"C:\usbipd.exe"),
             "docker_manager": fake_dm, "wsl_bridge": wsl_bridge, "IMAGE_TAG": "2.21.0",
             "webview_window": types.SimpleNamespace(destroy_all=lambda: None),
-            "messagebox": types.SimpleNamespace(showwarning=lambda *a, **k: dialogs.append(a)),
+            "messagebox": types.SimpleNamespace(
+                showwarning=lambda *a, **k: dialogs.append(a),
+                askyesno=lambda *a, **k: asked.append((a, k)) or answer, NO="no"),
             "__package__": "gui.app",
         }
         names = [f"VIRT_{k}_{part}_DE" for k in ("SERVICE", "FEATURE", "DISK", "UNCLASSIFIED")
                  for part in ("PROBLEM", "NEXTSTEP")]
-        ns.update(_gui_str_constants(*names, "VM_START_DIALOG_TITLE_DE", "VM_START_STATUS_DE"))
+        ns.update(_gui_str_constants(*names, "VM_START_DIALOG_TITLE_DE", "VM_START_STATUS_DE",
+                                     "DISK_MISSING_PROBLEM_DE", "DISK_MISSING_NEXTSTEP_DE",
+                                     "DISK_MISSING_DIALOG_TITLE_DE", "DISK_MISSING_QUESTION_DE",
+                                     "WSL_SYSTEM_DISK_PROBLEM_DE", "WSL_SYSTEM_DISK_NEXTSTEP_DE"))
         # The two module-level functions, exactly as gui_app.py defines them
         # (ast, not a text slice: the next top-level `def` is past the class).
         import ast
@@ -1294,6 +1311,7 @@ class DistroStartProbeTest(unittest.TestCase):
         exec(compile(ast.Module(body=wanted, type_ignores=[]), _GUI_SRC, "exec"), ns)
         body = _load_method("_run_prerequisite_checks_body", ns)
         report = _load_method("_report_distro_cannot_start", ns)
+        missing = _load_method("_report_distro_disk_missing", ns)
         owner = types.SimpleNamespace(
             _log=logs.append, _set_status=statuses.append,
             _reboot_required_pending=lambda: False, _finalize_completed=False,
@@ -1304,13 +1322,17 @@ class DistroStartProbeTest(unittest.TestCase):
             progress=types.SimpleNamespace(start=lambda *_a: None, stop=lambda *_a: None),
             root=types.SimpleNamespace(after=lambda _ms, fn=None: fn() if fn is not None else None),
         )
-        owner._report_distro_cannot_start = lambda out: report(owner, out)
+        owner._report_distro_cannot_start = lambda out: events.append("cannot_start") or report(owner, out)
+        owner._report_distro_disk_missing = lambda path: events.append(("disk_missing", path)) or missing(owner, path)
+        owner._import_distro_for_this_account = lambda **kw: imports.append(kw)
+        ns["_asked"], ns["_imports"] = asked, imports
         return body, owner, events, logs, statuses, dialogs, ns
 
     def test_a_named_vm_failure_is_reported_at_once(self):
         body, owner, events, logs, statuses, dialogs, ns = self._make(probes=[(False, self._HCS)])
         body(owner)
-        self.assertEqual(events, ["keepalive", "probe"], "no two-minute dockerd wait over a VM wsl says is dead")
+        self.assertEqual(events, ["keepalive", "probe", "cannot_start"],
+                         "no two-minute dockerd wait over a VM wsl says is dead")
         self.assertEqual(owner._last_setup_outcome, "virt")
         problem, next_step = owner._last_setup_detail
         self.assertEqual(problem, "WSL2 konnte seine virtuelle Maschine nicht starten "
@@ -1338,11 +1360,80 @@ class DistroStartProbeTest(unittest.TestCase):
         body, owner, events, logs, _s, dialogs, ns = self._make(
             probes=[(False, ""), (False, "Fehlercode: Wsl/Service/E_UNEXPECTED\r\n")])
         body(owner)
-        self.assertEqual(events, ["keepalive", "probe", "wait", "probe"])
+        self.assertEqual(events, ["keepalive", "probe", "wait", "probe", "cannot_start"])
         self.assertEqual(owner._last_setup_detail,
                          (ns["VIRT_UNCLASSIFIED_PROBLEM_DE"].rstrip(".") + " (Fehlercode: E_UNEXPECTED).",
                           ns["VIRT_UNCLASSIFIED_NEXTSTEP_DE"]))
         self.assertEqual(len(dialogs), 1)
+
+    # ── Phase 0 (spec A WP-A4): a disk proven missing, and WSL's own disk ──
+    def test_a_missing_disk_is_named_and_offers_the_rebuild(self):
+        """The 2026-11-20 field state: registered, its ext4.vhdx gone. The Disk
+        remedy named no file and offered no way back; now the file is named and
+        the account can set the environment up again (with consent)."""
+        for probes in ([(False, self._FIELD)], [(False, ""), (False, self._FIELD)]):
+            with self.subTest(immediate=len(probes) == 1):
+                body, owner, events, logs, statuses, dialogs, ns = self._make(
+                    probes=probes, disk_state=("missing", self._FIELD_PATH))
+                body(owner)
+                self.assertIn(("disk_missing", self._FIELD_PATH), events)
+                self.assertNotIn("cannot_start", events)
+                self.assertEqual(owner._last_setup_outcome, "disk_missing")
+                problem, next_step = owner._last_setup_detail
+                self.assertEqual(problem, ns["DISK_MISSING_PROBLEM_DE"].replace("{datei}", self._FIELD_PATH))
+                self.assertIn("fehlt", problem)
+                self.assertEqual(next_step, ns["DISK_MISSING_NEXTSTEP_DE"])
+                self.assertIn(f"[FEHLER] {problem} {next_step}", logs)
+                (title, text), kw = ns["_asked"][0]
+                self.assertEqual(title, ns["DISK_MISSING_DIALOG_TITLE_DE"])
+                self.assertEqual(text, f"{problem}\n\n{next_step}\n\n{ns['DISK_MISSING_QUESTION_DE']}")
+                self.assertEqual(kw.get("default"), "no")
+                self.assertEqual(ns["_imports"], [], '„Nein“ (the default) changes nothing')
+                self.assertEqual(dialogs, [])
+
+    def test_yes_re_sets_up_the_missing_disk_for_this_account(self):
+        body, owner, events, logs, statuses, dialogs, ns = self._make(
+            probes=[(False, self._FIELD)], disk_state=("missing", self._FIELD_PATH), answer=True)
+        body(owner)
+        self.assertEqual(ns["_imports"], [{"replace_missing": True}])
+
+    def test_a_present_disk_keeps_the_disk_words(self):
+        body, owner, events, *_rest, ns = self._make(probes=[(False, self._FIELD)],
+                                                       disk_state=("present", self._FIELD_PATH))
+        body(owner)
+        self.assertIn("cannot_start", events)
+        self.assertEqual(owner._last_setup_detail,
+                         (ns["VIRT_DISK_PROBLEM_DE"].rstrip(".") + " (Fehlercode: ERROR_FILE_NOT_FOUND).",
+                          ns["VIRT_DISK_NEXTSTEP_DE"]))
+        self.assertEqual(ns["_asked"], [], "a present disk is never offered for a re-setup")
+
+    def test_an_unknown_disk_state_keeps_the_disk_words(self):
+        body, owner, events, *_rest, ns = self._make(probes=[(False, self._FIELD)],
+                                                       disk_state=("unknown", ""))
+        body(owner)
+        self.assertEqual(owner._last_setup_outcome, "virt")
+        self.assertEqual(ns["_asked"], [])
+
+    def test_wsl_system_disk_failure_is_named(self):
+        """24H2: WSL's OWN system.vhd fails to mount (MountVhd/HCS/0x80070032).
+        That is not the student's data disk, and the words say so."""
+        text = ("Fehler beim Anfügen des Datenträgers \"C:\\Program Files\\WSL\\system.vhd\" an WSL2: "
+                "Die Anforderung wird nicht unterstützt.\r\n"
+                "Fehlercode: Wsl/Service/CreateInstance/CreateVm/MountVhd/HCS/0x80070032\r\n")
+        body, owner, events, logs, statuses, dialogs, ns = self._make(probes=[(False, text)])
+        body(owner)
+        self.assertEqual(owner._last_setup_detail,
+                         (ns["WSL_SYSTEM_DISK_PROBLEM_DE"].rstrip(".") + " (Fehlercode: 0x80070032).",
+                          ns["WSL_SYSTEM_DISK_NEXTSTEP_DE"]))
+        self.assertEqual(owner._last_setup_outcome, "virt")
+        self.assertEqual(len(dialogs), 1)
+
+    def test_the_disk_remedy_names_both_disk_folders(self):
+        """Since 2.41.4 a disk lives in the account's own folder; the disk remedy
+        used to send IT to ProgramData only (spec A §13 #8)."""
+        gui = _gui_str_constants("VIRT_DISK_NEXTSTEP_DE")["VIRT_DISK_NEXTSTEP_DE"]
+        self.assertIn("AppData\\Local\\EduBotics\\wsl", gui)
+        self.assertIn("ProgramData\\EduBotics\\wsl", gui)
 
     def test_a_started_vm_with_a_dead_dockerd_keeps_its_old_message(self):
         body, owner, events, logs, statuses, dialogs, _ns = self._make(probes=[(True, "EDUBOTICS_VM_UP\n")])
@@ -2079,7 +2170,8 @@ class ImportRemedyTwinTest(unittest.TestCase):
 
     _NAMES = ("DISK_OTHER_PROBLEM_DE", "DISK_OWN_PROBLEM_DE", "DISK_UNKNOWN_PROBLEM_DE",
               "DISK_IN_THE_WAY_NEXTSTEP_DE", "REBUILD_NOT_OURS_PROBLEM_DE",
-              "REBUILD_NOT_OURS_NEXTSTEP_DE", "UNKNOWN_PATH_DE")
+              "REBUILD_NOT_OURS_NEXTSTEP_DE", "UNKNOWN_PATH_DE",
+              "DISK_MISSING_PROBLEM_DE", "DISK_MISSING_NEXTSTEP_DE")
 
     def test_every_twin_is_byte_equal(self):
         imp = _read(_IMPORT_PS1, encoding="utf-8-sig")

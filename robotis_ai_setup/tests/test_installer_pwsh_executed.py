@@ -1910,6 +1910,44 @@ foreach ($line in [System.IO.File]::ReadAllLines($Cases)) {
         self.assertEqual(got["own|S-1-5-21-1-2-3-1001|True|S-1-5-32-544"], "Unknown")
 
 
+class DiskPathTwinExecutedTest(_PwshCase):
+    """Resolve-LxssDiskPath (wsl_distro_state.ps1) and wsl_bridge.lxss_disk_path
+    (the GUI) turn one registration into one disk path: the GUI names the file
+    the import would act on."""
+
+    _PS = r'''
+param([string]$Helper, [string]$Cases)
+$ErrorActionPreference = "Continue"
+. $Helper
+foreach ($line in [System.IO.File]::ReadAllLines($Cases)) {
+    $c = $line | ConvertFrom-Json
+    "{0}`t{1}" -f $c.id, (Resolve-LxssDiskPath -BasePath ([string]$c.base) -VhdFileName ([string]$c.vhd))
+}
+'''
+
+    def test_the_twins_agree(self):
+        sys.path.insert(0, os.path.normpath(os.path.join(_TESTS, "..")))
+        from gui.app import wsl_bridge
+        cases = []
+        for i, (base, vhd) in enumerate((
+                ("C:\\a\\b", "ext4.vhdx"), ("C:\\a\\b\\", "ext4.vhdx"),
+                ("\\\\?\\C:\\a\\b", "ext4.vhdx"), ("\\\\?\\UNC\\srv\\sh\\a", "ext4.vhdx"),
+                ("C:\\a", ""), ("", "ext4.vhdx"), ("C:\\Benutzer\\Jürgen\\wsl", "ext4.vhdx"),
+                ("   ", "ext4.vhdx"), ("C:\\", "ext4.vhdx"))):
+            cases.append(dict(id=f"c{i}", base=base, vhd=vhd))
+        d = tempfile.mkdtemp(dir=self.tmp)
+        cf = os.path.join(d, "cases.jsonl")
+        with open(cf, "w", encoding="utf-8") as fh:
+            for c in cases:
+                fh.write(json.dumps(c) + "\n")
+        r = self._ps("twin.ps1", self._PS, "-Helper", _DISTRO_PS1, "-Cases", cf)
+        got = dict(ln.split("\t", 1) for ln in r.stdout.decode("utf-8").splitlines() if "\t" in ln)
+        self.assertEqual(len(got), len(cases), r.stderr.decode("utf-8", "replace")[-800:])
+        for c in cases:
+            with self.subTest(base=c["base"], vhd=c["vhd"]):
+                self.assertEqual(got[c["id"]], wsl_bridge.lxss_disk_path(c["base"], c["vhd"]))
+
+
 class RestartRecordExecutedTest(_InstallerSandbox):
     """Review item 4: one restart per reason, not one per launch.
 

@@ -1,0 +1,5 @@
+stall 0.3 s  today min/max spacing ms = 10.000/10.000   rev2 = 10.000/10.000
+stall 0.8 s  today min/max spacing ms = 0.005/10.000   rev2 = 10.000/10.000
+stall 1.5 s  today min/max spacing ms = 0.005/10.000   rev2 = 10.000/10.000
+stall 3.0 s  today min/max spacing ms = 0.005/0.005   rev2 = 9.998/10.003
+_backdated on a STAMPED leader with jitter: 32 of 400 samples moved, worst 8.50 ms

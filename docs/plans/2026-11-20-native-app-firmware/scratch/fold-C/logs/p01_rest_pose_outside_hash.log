@@ -1,0 +1,9 @@
+block sha256 base    9ea025fa8b05f202ce6763dcc64bdaded264f0b0464d1422384d1d19821d5105
+block sha256 variant 8be0a6f89d6dabb35beb1e71f172316a4e9db2a9b3b68f67960f0ae6edb28d53
+contract_hash base    0087eb45f8e74b0c831d11123ea3c48ed5e9c2a6a39c30ac6d8ff0fa0c8ce79c
+contract_hash variant 0087eb45f8e74b0c831d11123ea3c48ed5e9c2a6a39c30ac6d8ff0fa0c8ce79c
+contract_hash equal   True
+first 8 hex (printed on every kit sheet) 0087eb45 0087eb45
+today's test predicate  tuple(assigned) == CONTRACT_NAMES : False
+fold's predicate        tuple(assigned) == CONTRACT_NAMES + ('REST_POSE',) : True
+REST_POSE in contract_values(): False

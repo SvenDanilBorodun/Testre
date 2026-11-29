@@ -1,0 +1,9 @@
+packages in the index: 44
+unknown dependsOn ids: []
+cycles: []
+ancestors of C7-01 (29): C4-00 C4-01 C4-02 C4-03 C4-04 C4-05 C4-05b C4-05c C4-06 C4-07 C4-08a C4-08b C4-09 C4-0R C4-10 C4-11 C4-12 C5-01 C5-02 C5-03 C5-04 C5-05 C5-06 C5-07 C5-08 C6-01 C6-02 C6-03 C6-04
+NOT ancestors of C7-01 (14): C4-13 C5-09 C5-10 C6-05 C7-02 C7-03 C7-04 C7-05 C7-06 C7-07 C7-08 C7-09 C7-10 C7-11
+stated exclusion list: ['C4-13', 'C5-09', 'C5-10', 'C6-05', 'C7-02', 'C7-03', 'C7-04', 'C7-05', 'C7-06', 'C7-07', 'C7-08', 'C7-09', 'C7-10', 'C7-11']
+appendix packages with dependsOn that are not in the index: []
+index vs appendix dependsOn mismatches: []
+F-4 RULE HOLDS

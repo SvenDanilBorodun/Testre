@@ -1,0 +1,56 @@
+The following exception was never retrieved: cannot use Destroyable because destruction was requested
+{
+ "overlap_same_me_group": {
+  "max_concurrency": 1,
+  "calls": 44
+ },
+ "overlap_two_me_groups": {
+  "max_concurrency": 2,
+  "calls": 92
+ },
+ "overlap_reentrant_group": {
+  "max_concurrency": 8,
+  "calls": 367
+ },
+ "default_group_timer_plus_service": {
+  "max_concurrency": 1,
+  "service_calls_done": 1
+ },
+ "own_group_ticker_during_1s_block": {
+  "ticks": 19,
+  "max_gap_ms": 100,
+  "min_gap_ms": 99
+ },
+ "timer_after_250ms_block": {
+  "calls_in_600ms": 18,
+  "first_gaps_ms": [
+   251.9,
+   7.1,
+   20.3,
+   19.7,
+   19.9,
+   20.4
+  ],
+  "gaps_under_5ms": 0
+ },
+ "timer_self_cancel_destroy": {
+  "after_300ms": {
+   "cancel": 1,
+   "destroy": 1
+  },
+  "cancel_hits_after_reset": 2,
+  "is_canceled_after_selfcancel": true
+ },
+ "guard_condition": {
+  "callbacks": 1,
+  "ran_on_executor_thread": true
+ },
+ "late_subscriber": {
+  "latched": 1,
+  "volatile": 0
+ },
+ "callback_exception": "propagates out of spin: callback failed"
+}
+The following exception was never retrieved: cannot use Destroyable because destruction was requested
+The following exception was never retrieved: cannot use Destroyable because destruction was requested
+The following exception was never retrieved: cannot use Destroyable because destruction was requested

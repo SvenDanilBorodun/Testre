@@ -1,0 +1,12 @@
+lerobot==0.5.1
+torch==2.7.0
+torchvision==0.22.0
+av==15.1.0
+pyarrow==25.0.0
+huggingface_hub==1.23.0
+aiohttp==3.14.1
+cryptography==49.0.0
+pupil-apriltags==1.0.4.post11
+pywebview==6.2.1
+pythonnet==3.2.1
+pyserial==3.5

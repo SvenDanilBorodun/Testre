@@ -1,0 +1,17 @@
+build_exit=0
+merge_exit=0
+REVB wrong_way=a74cf697 edge=d8708429 clamp=fc67559b char_min=0 sizeof_long=4 sizeof_int=4
+driver  wrong_way=a74cf697 edge=d8708429 clamp=fc67559b
+xtensa  wrong_way=a74cf697 edge=d8708429 clamp=fc67559b  (QEMU esp32, pinned image, xtensa-esp32-elf-gcc)
+equal: True
+host: char signed = (8, 'bytes long')
+/Users/svenborodun/Desktop/eduboticscode/Testre/docs/plans/2026-11-20-native-app-firmware/scratch/review-B/qemu_vectors_main.c:9:1: error: 'main' must return 'int'
+    9 | void app_main(void){
+      | ^~~~
+host cc : 
+/Users/svenborodun/Desktop/eduboticscode/Testre/docs/plans/2026-11-20-native-app-firmware/scratch/review-B/qemu_vectors_main.c:9:1: error: 'main' must return 'int'
+    9 | void app_main(void){
+      | ^~~~
+host cc -funsigned-char: 
+host cc default: REVB wrong_way=a74cf697 edge=d8708429 clamp=fc67559b char_min=-128 sizeof_long=8 sizeof_int=4
+host cc -funsigned-char: REVB wrong_way=a74cf697 edge=d8708429 clamp=fc67559b char_min=0 sizeof_long=8 sizeof_int=4

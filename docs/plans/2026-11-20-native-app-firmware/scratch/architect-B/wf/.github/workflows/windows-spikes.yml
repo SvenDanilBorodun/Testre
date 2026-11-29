@@ -1,0 +1,43 @@
+# Architect-B draft: Windows spike runs on spike/** branches only (never on main).
+name: windows-spikes
+
+on:
+  push:
+    branches: ["spike/**"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-spikes-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  spikes:
+    name: spike group ${{ matrix.group }}
+    runs-on: windows-2025
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [platform, sandbox, stack]
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405  # v6.2.0
+        with:
+          python-version: "3.13"
+      - name: Run the spike group as a freshly created standard user
+        shell: pwsh
+        env:
+          SPIKE_GROUP: ${{ matrix.group }}
+        run: ./native/spikes/windows/run_as_standard_user.ps1 -Group "$env:SPIKE_GROUP"
+      - name: Upload the spike records
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
+        with:
+          name: spike-records-${{ matrix.group }}
+          path: spike-records/
+          retention-days: 3
+          if-no-files-found: error

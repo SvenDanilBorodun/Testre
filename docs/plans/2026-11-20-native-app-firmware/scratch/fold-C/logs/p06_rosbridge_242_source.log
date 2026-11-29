@@ -1,0 +1,21 @@
+56:        "default_call_service_timeout",
+61:    default_call_service_timeout: float = 5.0
+73:                "call_service", lambda msg: Thread(target=self.call_service, args=(msg,)).start()
+92:        timeout: float = message.get("timeout", self.default_call_service_timeout)
+127:            timeout,
+59:        Exception.__init__(self, f"Service {service_name} does not exist")
+135:    server_ready_timeout: float = 1.0,
+162:    if not client.wait_for_service(server_ready_timeout):
+177:        msg = "Timeout exceeded while waiting for service response"
+250:        return {"sec": inst.sec, "nanosec": inst.nanosec}
+279:        if math.isnan(inst) or math.isinf(inst):
+427:    for field in ["nanosec", "nsecs"]:
+429:            inst.nanosec = msg[field]
+38:from rosbridge_library.capabilities.fragmentation import Fragmentation
+83:    # fragment_size can be set per client (each client has its own instance of protocol)
+85:    fragment_size = None
+96:    max_message_size: int = 1000000
+97:    # if this is too low, ("simple")clients network stacks will get flooded (when sending fragments of a huge message..)
+126:            for param_name in ("max_message_size", "delay_between_messages", "bson_only_mode"):
+134:        self.fragment_size = self.max_message_size
+163:                # fragmented messages (broken or invalid messages might still be sent tough)

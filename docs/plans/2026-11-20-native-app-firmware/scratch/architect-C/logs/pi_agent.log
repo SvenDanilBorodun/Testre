@@ -1,0 +1,59 @@
+....../Users/svenborodun/Desktop/eduboticscode/Testre/robotis_ai_setup/pi_agent/tests/test_agent_api.py:2975: DeprecationWarning: Python 3.14 will, by default, filter extracted tar archives and reject files or modify their metadata. Use the filter argument to control this behavior.
+  return orig(tf_self, *args, **kwargs)
+...................cannot list the formats of /dev/video0: FileNotFoundError
+/Users/svenborodun/Desktop/eduboticscode/Testre/robotis_ai_setup/pi_agent/tests/test_agent_api.py:3512: ResourceWarning: unclosed file <_io.TextIOWrapper name='/var/folders/6y/yfrbkh391yg68n71rj3kmp6h0000gn/T/tmpldt4ptdg/.env' mode='r' encoding='utf-8'>
+  raw = open(self.env, encoding="utf-8").read()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+..cannot list the formats of /dev/video0: FileNotFoundError
+/Users/svenborodun/Desktop/eduboticscode/Testre/robotis_ai_setup/pi_agent/tests/test_agent_api.py:3534: ResourceWarning: unclosed file <_io.TextIOWrapper name='/var/folders/6y/yfrbkh391yg68n71rj3kmp6h0000gn/T/tmphhb_gfkv/.env' mode='r' encoding='utf-8'>
+  raw = open(self.env, encoding="utf-8").read()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+..................../Users/svenborodun/Desktop/eduboticscode/Testre/robotis_ai_setup/pi_agent/tests/test_agent_api.py:3494: ResourceWarning: unclosed file <_io.TextIOWrapper name='/var/folders/6y/yfrbkh391yg68n71rj3kmp6h0000gn/T/tmplgqkjyym/.env' mode='r' encoding='utf-8'>
+  raw = open(self.env, encoding="utf-8").read()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+./Users/svenborodun/Desktop/eduboticscode/Testre/robotis_ai_setup/pi_agent/tests/test_agent_api.py:3470: ResourceWarning: unclosed file <_io.TextIOWrapper name='/var/folders/6y/yfrbkh391yg68n71rj3kmp6h0000gn/T/tmpljh5jfds/.env' mode='r' encoding='utf-8'>
+  open(self.env, encoding="utf-8").read())
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+./Users/svenborodun/Desktop/eduboticscode/Testre/robotis_ai_setup/pi_agent/tests/test_agent_api.py:3483: ResourceWarning: unclosed file <_io.TextIOWrapper name='/var/folders/6y/yfrbkh391yg68n71rj3kmp6h0000gn/T/tmpmy99o0mb/.env' mode='r' encoding='utf-8'>
+  raw = open(self.env, encoding="utf-8").read()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+................./Users/svenborodun/Desktop/eduboticscode/Testre/robotis_ai_setup/pi_agent/tests/test_agent_api.py:3304: ResourceWarning: unclosed file <_io.TextIOWrapper name='/var/folders/6y/yfrbkh391yg68n71rj3kmp6h0000gn/T/tmpl1uwzxnm/.env' mode='r' encoding='utf-8'>
+  raw = open(self.env, encoding="utf-8").read()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+......./Users/svenborodun/Desktop/eduboticscode/Testre/robotis_ai_setup/pi_agent/tests/test_agent_api.py:3312: ResourceWarning: unclosed file <_io.TextIOWrapper name='/var/folders/6y/yfrbkh391yg68n71rj3kmp6h0000gn/T/tmp9pgyb83i/.env' mode='r' encoding='utf-8'>
+  open(self.env, encoding="utf-8").read())
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Users/svenborodun/Desktop/eduboticscode/Testre/robotis_ai_setup/pi_agent/tests/test_agent_api.py:3314: ResourceWarning: unclosed file <_io.TextIOWrapper name='/var/folders/6y/yfrbkh391yg68n71rj3kmp6h0000gn/T/tmp9pgyb83i/.env' mode='r' encoding='utf-8'>
+  raw = open(self.env, encoding="utf-8").read()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+./Users/svenborodun/Desktop/eduboticscode/Testre/robotis_ai_setup/pi_agent/tests/test_agent_api.py:3283: ResourceWarning: unclosed file <_io.TextIOWrapper name='/var/folders/6y/yfrbkh391yg68n71rj3kmp6h0000gn/T/tmp57l5nz7q/.env' mode='r' encoding='utf-8'>
+  raw = open(self.env, encoding="utf-8").read()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+.......................................................................................................bash not found — cannot enumerate cameras
+...camera enumeration timed out after 1s
+.............................................................................................................................................................................................no omx arm serial ports found under /dev/serial/by-id
+.no omx arm serial ports found under /dev/serial/by-id
+.no omx arm serial ports found under /dev/serial/by-id
+..no omx arm serial ports found under /dev/serial/by-id
+.no v1 arm serial ports found under /dev/serial/by-id
+.no omx arm serial ports found under /dev/serial/by-id
+.no v1 arm serial ports found under /dev/serial/by-id
+no v1 arm serial ports found under /dev/serial/by-id
+no v1 arm serial ports found under /dev/serial/by-id
+.no omx arm serial ports found under /dev/serial/by-id
+.v1: no arm matched; serial devices present: ['/dev/serial/by-id/usb-ROBOTIS_OpenRB-150_LEAD11-if00']
+no v1 arm serial ports found under /dev/serial/by-id
+....................................no omx arm serial ports found under /dev/serial/by-id
+......................................................................................................................................................................................................cannot list the formats of /dev/video0: FileNotFoundError
+.......................................................................................s..........cannot list the formats of /dev/video2: FileNotFoundError
+cannot list the formats of /dev/video2: TimeoutExpired
+cannot list the formats of /dev/video2: PermissionError
+v4l2-ctl --list-formats-ext /dev/video2 exited 1
+.........cannot list the formats of /dev/v4l/by-id/usb-Innomaker_U20CAM-1080P-S1_SN0002-video-index0: FileNotFoundError
+.........cannot list the formats of /dev/v4l/by-id/usb-Innomaker_U20CAM-1080P-S1_SN0002-video-index0: FileNotFoundError
+.........................................
+----------------------------------------------------------------------
+Ran 769 tests in 63.528s
+
+OK (skipped=1)
+exit=0

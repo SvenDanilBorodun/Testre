@@ -1,0 +1,2055 @@
+........................................................................ [  1%]
+........................................................................ [  3%]
+........................................................................ [  5%]
+.................................s...................................... [  6%]
+........................................................................ [  8%]
+........................................................................ [ 10%]
+.......................................FFFFFFFFFFFFFFFFFFFF............. [ 11%]
+..................s..................................................... [ 13%]
+........................................................................ [ 15%]
+........................................................................ [ 16%]
+.....................................................FFFFFFFFFF......... [ 18%]
+........................................................................ [ 20%]
+........................................................................ [ 21%]
+........................................................................ [ 23%]
+........................................................................ [ 25%]
+...........................FF........................................... [ 26%]
+........................................................................ [ 28%]
+........................................................................ [ 30%]
+........................................................................ [ 31%]
+........................................................................ [ 33%]
+........................................................................ [ 35%]
+........................................................................ [ 36%]
+........................................................................ [ 38%]
+..........F.FFFFFFFFFFFFF.FFFFFF........................................ [ 40%]
+........................................................................ [ 41%]
+......................................s................................. [ 43%]
+........................................................................ [ 45%]
+........................................................................ [ 46%]
+........................................................................ [ 48%]
+........................................................................ [ 50%]
+........................................................................ [ 51%]
+........................................................................ [ 53%]
+........................................................................ [ 55%]
+........................................................................ [ 57%]
+........................................................................ [ 58%]
+.......................................................................s [ 60%]
+sss..................................................................... [ 62%]
+........................................................................ [ 63%]
+.............sss........................................................ [ 65%]
+........................................................................ [ 67%]
+........................................................................ [ 68%]
+........................................................................ [ 70%]
+........................................................................ [ 72%]
+........................................................................ [ 73%]
+........................................................................ [ 75%]
+........................................................................ [ 77%]
+........................................................................ [ 78%]
+........................................................................ [ 80%]
+........................................................................ [ 82%]
+........................................................................ [ 83%]
+........................................................................ [ 85%]
+........................................................................ [ 87%]
+........................................................................ [ 88%]
+........................................................................ [ 90%]
+........................................................................ [ 92%]
+........................................................................ [ 93%]
+...........................EEEEEEEEEEEEE........................F....... [ 95%]
+........................................................................ [ 97%]
+........................................................................ [ 98%]
+.............................................                            [100%]
+==================================== ERRORS ====================================
+______________ ERROR collecting test/test_chunk_engine_parity.py _______________
+ImportError while importing test module '/Users/svenborodun/Desktop/eduboticscode/Testre/physical_ai_tools/physical_ai_server/test/test_chunk_engine_parity.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/opt/miniconda3/envs/lerobot/lib/python3.12/importlib/__init__.py:90: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+test/test_chunk_engine_parity.py:32: in <module>
+    from physical_ai_server.inference.inference_manager import InferenceManager  # noqa: E402
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+physical_ai_server/inference/inference_manager.py:26: in <module>
+    from lerobot.utils.control_utils import predict_action
+E   ModuleNotFoundError: No module named 'lerobot.utils.control_utils'
+_______________ ERROR at setup of test_a_clean_assembly_verifies _______________
+
+tmp_path_factory = TempPathFactory(_given_basetemp=None, _trace=<pluggy._tracing.TagTracerSub object at 0x103e89fd0>, _basetemp=PosixPath...rs/6y/yfrbkh391yg68n71rj3kmp6h0000gn/T/pytest-of-svenborodun/pytest-182'), _retention_count=3, _retention_policy='all')
+
+    @pytest.fixture(scope='module')
+    def real(tmp_path_factory):
+        if not HAS_LEROBOT:
+            pytest.skip('LeRobot only in the server image')
+        base = tmp_path_factory.mktemp('real')
+>       return build_real_dataset(base / 'lena' / 'omx_f_real', sessions=((12, 13, 12), (11, 14)))
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+test/test_v3_surgery_compat_verify.py:284: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+root = PosixPath('/private/var/folders/6y/yfrbkh391yg68n71rj3kmp6h0000gn/T/pytest-of-svenborodun/pytest-182/real0/lena/omx_f_real')
+
+    def build_real_dataset(root, *, sessions=((20, 21, 22),), cameras=('gripper', 'scene'), seed=0,
+                           motion=None, video_mb=None, h=48, w=64, tasks=None):
+        """A dataset written by the RECORDER's writer (LeRobotDatasetWrapper, h264,
+        streaming encoding). Each session is a resumed writer (a new video file and
+        a new meta/episodes file, P4/P15). Requires LeRobot."""
+        pytest.importorskip('lerobot')
+>       from lerobot.datasets.utils import DEFAULT_FEATURES
+E       ImportError: cannot import name 'DEFAULT_FEATURES' from 'lerobot.datasets.utils' (/Users/svenborodun/lerobot/src/lerobot/datasets/utils.py)
+
+test/test_v3_surgery_layout.py:228: ImportError
+_ ERROR at setup of test_two_swapped_episodes_inside_a_data_file_are_row_order _
+
+tmp_path_factory = TempPathFactory(_given_basetemp=None, _trace=<pluggy._tracing.TagTracerSub object at 0x103e89fd0>, _basetemp=PosixPath...rs/6y/yfrbkh391yg68n71rj3kmp6h0000gn/T/pytest-of-svenborodun/pytest-182'), _retention_count=3, _retention_policy='all')
+
+    @pytest.fixture(scope='module')
+    def real(tmp_path_factory):
+        if not HAS_LEROBOT:
+            pytest.skip('LeRobot only in the server image')
+        base = tmp_path_factory.mktemp('real')
+>       return build_real_dataset(base / 'lena' / 'omx_f_real', sessions=((12, 13, 12), (11, 14)))
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+test/test_v3_surgery_compat_verify.py:284: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+root = PosixPath('/private/var/folders/6y/yfrbkh391yg68n71rj3kmp6h0000gn/T/pytest-of-svenborodun/pytest-182/real0/lena/omx_f_real')
+
+    def build_real_dataset(root, *, sessions=((20, 21, 22),), cameras=('gripper', 'scene'), seed=0,
+                           motion=None, video_mb=None, h=48, w=64, tasks=None):
+        """A dataset written by the RECORDER's writer (LeRobotDatasetWrapper, h264,
+        streaming encoding). Each session is a resumed writer (a new video file and
+        a new meta/episodes file, P4/P15). Requires LeRobot."""
+        pytest.importorskip('lerobot')
+>       from lerobot.datasets.utils import DEFAULT_FEATURES
+E       ImportError: cannot import name 'DEFAULT_FEATURES' from 'lerobot.datasets.utils' (/Users/svenborodun/lerobot/src/lerobot/datasets/utils.py)
+
+test/test_v3_surgery_layout.py:228: ImportError
+____________ ERROR at setup of test_one_changed_state_value_is_data ____________
+
+tmp_path_factory = TempPathFactory(_given_basetemp=None, _trace=<pluggy._tracing.TagTracerSub object at 0x103e89fd0>, _basetemp=PosixPath...rs/6y/yfrbkh391yg68n71rj3kmp6h0000gn/T/pytest-of-svenborodun/pytest-182'), _retention_count=3, _retention_policy='all')
+
+    @pytest.fixture(scope='module')
+    def real(tmp_path_factory):
+        if not HAS_LEROBOT:
+            pytest.skip('LeRobot only in the server image')
+        base = tmp_path_factory.mktemp('real')
+>       return build_real_dataset(base / 'lena' / 'omx_f_real', sessions=((12, 13, 12), (11, 14)))
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+test/test_v3_surgery_compat_verify.py:284: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+root = PosixPath('/private/var/folders/6y/yfrbkh391yg68n71rj3kmp6h0000gn/T/pytest-of-svenborodun/pytest-182/real0/lena/omx_f_real')
+
+    def build_real_dataset(root, *, sessions=((20, 21, 22),), cameras=('gripper', 'scene'), seed=0,
+                           motion=None, video_mb=None, h=48, w=64, tasks=None):
+        """A dataset written by the RECORDER's writer (LeRobotDatasetWrapper, h264,
+        streaming encoding). Each session is a resumed writer (a new video file and
+        a new meta/episodes file, P4/P15). Requires LeRobot."""
+        pytest.importorskip('lerobot')
+>       from lerobot.datasets.utils import DEFAULT_FEATURES
+E       ImportError: cannot import name 'DEFAULT_FEATURES' from 'lerobot.datasets.utils' (/Users/svenborodun/lerobot/src/lerobot/datasets/utils.py)
+
+test/test_v3_surgery_layout.py:228: ImportError
+______ ERROR at setup of test_one_changed_per_episode_statistic_is_stats _______
+
+tmp_path_factory = TempPathFactory(_given_basetemp=None, _trace=<pluggy._tracing.TagTracerSub object at 0x103e89fd0>, _basetemp=PosixPath...rs/6y/yfrbkh391yg68n71rj3kmp6h0000gn/T/pytest-of-svenborodun/pytest-182'), _retention_count=3, _retention_policy='all')
+
+    @pytest.fixture(scope='module')
+    def real(tmp_path_factory):
+        if not HAS_LEROBOT:
+            pytest.skip('LeRobot only in the server image')
+        base = tmp_path_factory.mktemp('real')
+>       return build_real_dataset(base / 'lena' / 'omx_f_real', sessions=((12, 13, 12), (11, 14)))
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+test/test_v3_surgery_compat_verify.py:284: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+root = PosixPath('/private/var/folders/6y/yfrbkh391yg68n71rj3kmp6h0000gn/T/pytest-of-svenborodun/pytest-182/real0/lena/omx_f_real')
+
+    def build_real_dataset(root, *, sessions=((20, 21, 22),), cameras=('gripper', 'scene'), seed=0,
+                           motion=None, video_mb=None, h=48, w=64, tasks=None):
+        """A dataset written by the RECORDER's writer (LeRobotDatasetWrapper, h264,
+        streaming encoding). Each session is a resumed writer (a new video file and
+        a new meta/episodes file, P4/P15). Requires LeRobot."""
+        pytest.importorskip('lerobot')
+>       from lerobot.datasets.utils import DEFAULT_FEATURES
+E       ImportError: cannot import name 'DEFAULT_FEATURES' from 'lerobot.datasets.utils' (/Users/svenborodun/lerobot/src/lerobot/datasets/utils.py)
+
+test/test_v3_surgery_layout.py:228: ImportError
+_ ERROR at setup of test_a_truncated_output_video_is_a_problem_never_an_exception _
+
+tmp_path_factory = TempPathFactory(_given_basetemp=None, _trace=<pluggy._tracing.TagTracerSub object at 0x103e89fd0>, _basetemp=PosixPath...rs/6y/yfrbkh391yg68n71rj3kmp6h0000gn/T/pytest-of-svenborodun/pytest-182'), _retention_count=3, _retention_policy='all')
+
+    @pytest.fixture(scope='module')
+    def real(tmp_path_factory):
+        if not HAS_LEROBOT:
+            pytest.skip('LeRobot only in the server image')
+        base = tmp_path_factory.mktemp('real')
+>       return build_real_dataset(base / 'lena' / 'omx_f_real', sessions=((12, 13, 12), (11, 14)))
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+test/test_v3_surgery_compat_verify.py:284: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+root = PosixPath('/private/var/folders/6y/yfrbkh391yg68n71rj3kmp6h0000gn/T/pytest-of-svenborodun/pytest-182/real0/lena/omx_f_real')
+
+    def build_real_dataset(root, *, sessions=((20, 21, 22),), cameras=('gripper', 'scene'), seed=0,
+                           motion=None, video_mb=None, h=48, w=64, tasks=None):
+        """A dataset written by the RECORDER's writer (LeRobotDatasetWrapper, h264,
+        streaming encoding). Each session is a resumed writer (a new video file and
+        a new meta/episodes file, P4/P15). Requires LeRobot."""
+        pytest.importorskip('lerobot')
+>       from lerobot.datasets.utils import DEFAULT_FEATURES
+E       ImportError: cannot import name 'DEFAULT_FEATURES' from 'lerobot.datasets.utils' (/Users/svenborodun/lerobot/src/lerobot/datasets/utils.py)
+
+test/test_v3_surgery_layout.py:228: ImportError
+_ ERROR at setup of test_a_source_with_another_column_order_assembles_and_verifies _
+
+tmp_path_factory = TempPathFactory(_given_basetemp=None, _trace=<pluggy._tracing.TagTracerSub object at 0x103e89fd0>, _basetemp=PosixPath...rs/6y/yfrbkh391yg68n71rj3kmp6h0000gn/T/pytest-of-svenborodun/pytest-182'), _retention_count=3, _retention_policy='all')
+
+    @pytest.fixture(scope='module')
+    def real(tmp_path_factory):
+        if not HAS_LEROBOT:
+            pytest.skip('LeRobot only in the server image')
+        base = tmp_path_factory.mktemp('real')
+>       return build_real_dataset(base / 'lena' / 'omx_f_real', sessions=((12, 13, 12), (11, 14)))
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+test/test_v3_surgery_compat_verify.py:284: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+root = PosixPath('/private/var/folders/6y/yfrbkh391yg68n71rj3kmp6h0000gn/T/pytest-of-svenborodun/pytest-182/real0/lena/omx_f_real')
+
+    def build_real_dataset(root, *, sessions=((20, 21, 22),), cameras=('gripper', 'scene'), seed=0,
+                           motion=None, video_mb=None, h=48, w=64, tasks=None):
+        """A dataset written by the RECORDER's writer (LeRobotDatasetWrapper, h264,
+        streaming encoding). Each session is a resumed writer (a new video file and
+        a new meta/episodes file, P4/P15). Requires LeRobot."""
+        pytest.importorskip('lerobot')
+>       from lerobot.datasets.utils import DEFAULT_FEATURES
+E       ImportError: cannot import name 'DEFAULT_FEATURES' from 'lerobot.datasets.utils' (/Users/svenborodun/lerobot/src/lerobot/datasets/utils.py)
+
+test/test_v3_surgery_layout.py:228: ImportError
+__________ ERROR at setup of test_the_data_file_roll_over[0.001-None] __________
+
+tmp_path_factory = TempPathFactory(_given_basetemp=None, _trace=<pluggy._tracing.TagTracerSub object at 0x103e89fd0>, _basetemp=PosixPath...rs/6y/yfrbkh391yg68n71rj3kmp6h0000gn/T/pytest-of-svenborodun/pytest-182'), _retention_count=3, _retention_policy='all')
+
+    @pytest.fixture(scope='module')
+    def real(tmp_path_factory):
+        if not HAS_LEROBOT:
+            pytest.skip('LeRobot only in the server image')
+        base = tmp_path_factory.mktemp('real')
+>       return build_real_dataset(base / 'lena' / 'omx_f_real', sessions=((12, 13, 12), (11, 14)))
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+test/test_v3_surgery_compat_verify.py:284: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+root = PosixPath('/private/var/folders/6y/yfrbkh391yg68n71rj3kmp6h0000gn/T/pytest-of-svenborodun/pytest-182/real0/lena/omx_f_real')
+
+    def build_real_dataset(root, *, sessions=((20, 21, 22),), cameras=('gripper', 'scene'), seed=0,
+                           motion=None, video_mb=None, h=48, w=64, tasks=None):
+        """A dataset written by the RECORDER's writer (LeRobotDatasetWrapper, h264,
+        streaming encoding). Each session is a resumed writer (a new video file and
+        a new meta/episodes file, P4/P15). Requires LeRobot."""
+        pytest.importorskip('lerobot')
+>       from lerobot.datasets.utils import DEFAULT_FEATURES
+E       ImportError: cannot import name 'DEFAULT_FEATURES' from 'lerobot.datasets.utils' (/Users/svenborodun/lerobot/src/lerobot/datasets/utils.py)
+
+test/test_v3_surgery_layout.py:228: ImportError
+___________ ERROR at setup of test_the_data_file_roll_over[0.001-2] ____________
+
+tmp_path_factory = TempPathFactory(_given_basetemp=None, _trace=<pluggy._tracing.TagTracerSub object at 0x103e89fd0>, _basetemp=PosixPath...rs/6y/yfrbkh391yg68n71rj3kmp6h0000gn/T/pytest-of-svenborodun/pytest-182'), _retention_count=3, _retention_policy='all')
+
+    @pytest.fixture(scope='module')
+    def real(tmp_path_factory):
+        if not HAS_LEROBOT:
+            pytest.skip('LeRobot only in the server image')
+        base = tmp_path_factory.mktemp('real')
+>       return build_real_dataset(base / 'lena' / 'omx_f_real', sessions=((12, 13, 12), (11, 14)))
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+test/test_v3_surgery_compat_verify.py:284: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+root = PosixPath('/private/var/folders/6y/yfrbkh391yg68n71rj3kmp6h0000gn/T/pytest-of-svenborodun/pytest-182/real0/lena/omx_f_real')
+
+    def build_real_dataset(root, *, sessions=((20, 21, 22),), cameras=('gripper', 'scene'), seed=0,
+                           motion=None, video_mb=None, h=48, w=64, tasks=None):
+        """A dataset written by the RECORDER's writer (LeRobotDatasetWrapper, h264,
+        streaming encoding). Each session is a resumed writer (a new video file and
+        a new meta/episodes file, P4/P15). Requires LeRobot."""
+        pytest.importorskip('lerobot')
+>       from lerobot.datasets.utils import DEFAULT_FEATURES
+E       ImportError: cannot import name 'DEFAULT_FEATURES' from 'lerobot.datasets.utils' (/Users/svenborodun/lerobot/src/lerobot/datasets/utils.py)
+
+test/test_v3_surgery_layout.py:228: ImportError
+___________ ERROR at setup of test_the_data_file_roll_over[0.0001-1] ___________
+
+tmp_path_factory = TempPathFactory(_given_basetemp=None, _trace=<pluggy._tracing.TagTracerSub object at 0x103e89fd0>, _basetemp=PosixPath...rs/6y/yfrbkh391yg68n71rj3kmp6h0000gn/T/pytest-of-svenborodun/pytest-182'), _retention_count=3, _retention_policy='all')
+
+    @pytest.fixture(scope='module')
+    def real(tmp_path_factory):
+        if not HAS_LEROBOT:
+            pytest.skip('LeRobot only in the server image')
+        base = tmp_path_factory.mktemp('real')
+>       return build_real_dataset(base / 'lena' / 'omx_f_real', sessions=((12, 13, 12), (11, 14)))
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+test/test_v3_surgery_compat_verify.py:284: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+root = PosixPath('/private/var/folders/6y/yfrbkh391yg68n71rj3kmp6h0000gn/T/pytest-of-svenborodun/pytest-182/real0/lena/omx_f_real')
+
+    def build_real_dataset(root, *, sessions=((20, 21, 22),), cameras=('gripper', 'scene'), seed=0,
+                           motion=None, video_mb=None, h=48, w=64, tasks=None):
+        """A dataset written by the RECORDER's writer (LeRobotDatasetWrapper, h264,
+        streaming encoding). Each session is a resumed writer (a new video file and
+        a new meta/episodes file, P4/P15). Requires LeRobot."""
+        pytest.importorskip('lerobot')
+>       from lerobot.datasets.utils import DEFAULT_FEATURES
+E       ImportError: cannot import name 'DEFAULT_FEATURES' from 'lerobot.datasets.utils' (/Users/svenborodun/lerobot/src/lerobot/datasets/utils.py)
+
+test/test_v3_surgery_layout.py:228: ImportError
+__ ERROR at setup of test_the_same_take_keeps_its_identity_through_the_engine __
+
+tmp_path_factory = TempPathFactory(_given_basetemp=None, _trace=<pluggy._tracing.TagTracerSub object at 0x103e89fd0>, _basetemp=PosixPath...rs/6y/yfrbkh391yg68n71rj3kmp6h0000gn/T/pytest-of-svenborodun/pytest-182'), _retention_count=3, _retention_policy='all')
+
+    @pytest.fixture(scope='module')
+    def real(tmp_path_factory):
+        if not HAS_LEROBOT:
+            pytest.skip('LeRobot only in the server image')
+        base = tmp_path_factory.mktemp('real')
+>       return build_real_dataset(base / 'lena' / 'omx_f_real', sessions=((12, 13, 12), (11, 14)))
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+test/test_v3_surgery_compat_verify.py:284: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+root = PosixPath('/private/var/folders/6y/yfrbkh391yg68n71rj3kmp6h0000gn/T/pytest-of-svenborodun/pytest-182/real0/lena/omx_f_real')
+
+    def build_real_dataset(root, *, sessions=((20, 21, 22),), cameras=('gripper', 'scene'), seed=0,
+                           motion=None, video_mb=None, h=48, w=64, tasks=None):
+        """A dataset written by the RECORDER's writer (LeRobotDatasetWrapper, h264,
+        streaming encoding). Each session is a resumed writer (a new video file and
+        a new meta/episodes file, P4/P15). Requires LeRobot."""
+        pytest.importorskip('lerobot')
+>       from lerobot.datasets.utils import DEFAULT_FEATURES
+E       ImportError: cannot import name 'DEFAULT_FEATURES' from 'lerobot.datasets.utils' (/Users/svenborodun/lerobot/src/lerobot/datasets/utils.py)
+
+test/test_v3_surgery_layout.py:228: ImportError
+____________ ERROR at setup of test_integrity_with_the_real_loader _____________
+
+tmp_path_factory = TempPathFactory(_given_basetemp=None, _trace=<pluggy._tracing.TagTracerSub object at 0x103e89fd0>, _basetemp=PosixPath...rs/6y/yfrbkh391yg68n71rj3kmp6h0000gn/T/pytest-of-svenborodun/pytest-182'), _retention_count=3, _retention_policy='all')
+
+    @pytest.fixture(scope='module')
+    def real(tmp_path_factory):
+        if not HAS_LEROBOT:
+            pytest.skip('LeRobot only in the server image')
+        base = tmp_path_factory.mktemp('real')
+>       return build_real_dataset(base / 'lena' / 'omx_f_real', sessions=((12, 13, 12), (11, 14)))
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+test/test_v3_surgery_compat_verify.py:284: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+root = PosixPath('/private/var/folders/6y/yfrbkh391yg68n71rj3kmp6h0000gn/T/pytest-of-svenborodun/pytest-182/real0/lena/omx_f_real')
+
+    def build_real_dataset(root, *, sessions=((20, 21, 22),), cameras=('gripper', 'scene'), seed=0,
+                           motion=None, video_mb=None, h=48, w=64, tasks=None):
+        """A dataset written by the RECORDER's writer (LeRobotDatasetWrapper, h264,
+        streaming encoding). Each session is a resumed writer (a new video file and
+        a new meta/episodes file, P4/P15). Requires LeRobot."""
+        pytest.importorskip('lerobot')
+>       from lerobot.datasets.utils import DEFAULT_FEATURES
+E       ImportError: cannot import name 'DEFAULT_FEATURES' from 'lerobot.datasets.utils' (/Users/svenborodun/lerobot/src/lerobot/datasets/utils.py)
+
+test/test_v3_surgery_layout.py:228: ImportError
+_ ERROR at setup of test_integrity_and_verify_refuse_what_only_lerobots_loader_refuses _
+
+tmp_path_factory = TempPathFactory(_given_basetemp=None, _trace=<pluggy._tracing.TagTracerSub object at 0x103e89fd0>, _basetemp=PosixPath...rs/6y/yfrbkh391yg68n71rj3kmp6h0000gn/T/pytest-of-svenborodun/pytest-182'), _retention_count=3, _retention_policy='all')
+
+    @pytest.fixture(scope='module')
+    def real(tmp_path_factory):
+        if not HAS_LEROBOT:
+            pytest.skip('LeRobot only in the server image')
+        base = tmp_path_factory.mktemp('real')
+>       return build_real_dataset(base / 'lena' / 'omx_f_real', sessions=((12, 13, 12), (11, 14)))
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+test/test_v3_surgery_compat_verify.py:284: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+root = PosixPath('/private/var/folders/6y/yfrbkh391yg68n71rj3kmp6h0000gn/T/pytest-of-svenborodun/pytest-182/real0/lena/omx_f_real')
+
+    def build_real_dataset(root, *, sessions=((20, 21, 22),), cameras=('gripper', 'scene'), seed=0,
+                           motion=None, video_mb=None, h=48, w=64, tasks=None):
+        """A dataset written by the RECORDER's writer (LeRobotDatasetWrapper, h264,
+        streaming encoding). Each session is a resumed writer (a new video file and
+        a new meta/episodes file, P4/P15). Requires LeRobot."""
+        pytest.importorskip('lerobot')
+>       from lerobot.datasets.utils import DEFAULT_FEATURES
+E       ImportError: cannot import name 'DEFAULT_FEATURES' from 'lerobot.datasets.utils' (/Users/svenborodun/lerobot/src/lerobot/datasets/utils.py)
+
+test/test_v3_surgery_layout.py:228: ImportError
+_________ ERROR at setup of test_verify_decodes_with_lerobots_decoder __________
+
+tmp_path_factory = TempPathFactory(_given_basetemp=None, _trace=<pluggy._tracing.TagTracerSub object at 0x103e89fd0>, _basetemp=PosixPath...rs/6y/yfrbkh391yg68n71rj3kmp6h0000gn/T/pytest-of-svenborodun/pytest-182'), _retention_count=3, _retention_policy='all')
+
+    @pytest.fixture(scope='module')
+    def real(tmp_path_factory):
+        if not HAS_LEROBOT:
+            pytest.skip('LeRobot only in the server image')
+        base = tmp_path_factory.mktemp('real')
+>       return build_real_dataset(base / 'lena' / 'omx_f_real', sessions=((12, 13, 12), (11, 14)))
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+test/test_v3_surgery_compat_verify.py:284: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+root = PosixPath('/private/var/folders/6y/yfrbkh391yg68n71rj3kmp6h0000gn/T/pytest-of-svenborodun/pytest-182/real0/lena/omx_f_real')
+
+    def build_real_dataset(root, *, sessions=((20, 21, 22),), cameras=('gripper', 'scene'), seed=0,
+                           motion=None, video_mb=None, h=48, w=64, tasks=None):
+        """A dataset written by the RECORDER's writer (LeRobotDatasetWrapper, h264,
+        streaming encoding). Each session is a resumed writer (a new video file and
+        a new meta/episodes file, P4/P15). Requires LeRobot."""
+        pytest.importorskip('lerobot')
+>       from lerobot.datasets.utils import DEFAULT_FEATURES
+E       ImportError: cannot import name 'DEFAULT_FEATURES' from 'lerobot.datasets.utils' (/Users/svenborodun/lerobot/src/lerobot/datasets/utils.py)
+
+test/test_v3_surgery_layout.py:228: ImportError
+=================================== FAILURES ===================================
+_ test_every_pose_is_captured_with_ticks_a_little_more_than_a_period_apart[v1-1e-06] _
+
+kind = 'v1', extra_s = 1e-06
+tmp_path = PosixPath('/private/var/folders/6y/yfrbkh391yg68n71rj3kmp6h0000gn/T/pytest-of-svenborodun/pytest-182/test_every_pose_is_captured_wi0')
+
+    @pytest.mark.parametrize('extra_s', (1e-6, 3e-4, 0.03))
+    @pytest.mark.parametrize('kind', KINDS)
+    def test_every_pose_is_captured_with_ticks_a_little_more_than_a_period_apart(kind, extra_s, tmp_path):
+        """FAILS FIRST (review 2026-11-24): with every tick ``extra_s`` (the tick's own work: a microsecond, a
+        look, a slow look) more than CAPTURE_PERIOD_S after the last, as in production, every pose is captured within
+        its dwell and the run writes the arm check. Before the fix not one pose came to rest."""
+        env = _Env(kind, calib_dir=tmp_path)
+        assert env.svc.start('arm_check')[0]
+        run = env.svc._run
+>       assert env.play(spacing=lambda: SV.CAPTURE_PERIOD_S + extra_s) == 'finished'
+                      ^^^^^^^^^^^^^^^^^^^^^
+E       AttributeError: 'NoneType' object has no attribute 'captured'
+
+test/test_autocal_service.py:690: AttributeError
+_ test_every_pose_is_captured_with_ticks_a_little_more_than_a_period_apart[v1-0.0003] _
+
+kind = 'v1', extra_s = 0.0003
+tmp_path = PosixPath('/private/var/folders/6y/yfrbkh391yg68n71rj3kmp6h0000gn/T/pytest-of-svenborodun/pytest-182/test_every_pose_is_captured_wi1')
+
+    @pytest.mark.parametrize('extra_s', (1e-6, 3e-4, 0.03))
+    @pytest.mark.parametrize('kind', KINDS)
+    def test_every_pose_is_captured_with_ticks_a_little_more_than_a_period_apart(kind, extra_s, tmp_path):
+        """FAILS FIRST (review 2026-11-24): with every tick ``extra_s`` (the tick's own work: a microsecond, a
+        look, a slow look) more than CAPTURE_PERIOD_S after the last, as in production, every pose is captured within
+        its dwell and the run writes the arm check. Before the fix not one pose came to rest."""
+        env = _Env(kind, calib_dir=tmp_path)
+        assert env.svc.start('arm_check')[0]
+        run = env.svc._run
+>       assert env.play(spacing=lambda: SV.CAPTURE_PERIOD_S + extra_s) == 'finished'
+                      ^^^^^^^^^^^^^^^^^^^^^
+E       AttributeError: 'NoneType' object has no attribute 'captured'
+
+test/test_autocal_service.py:690: AttributeError
+_ test_every_pose_is_captured_with_ticks_a_little_more_than_a_period_apart[v1-0.03] _
+
+kind = 'v1', extra_s = 0.03
+tmp_path = PosixPath('/private/var/folders/6y/yfrbkh391yg68n71rj3kmp6h0000gn/T/pytest-of-svenborodun/pytest-182/test_every_pose_is_captured_wi2')
+
+    @pytest.mark.parametrize('extra_s', (1e-6, 3e-4, 0.03))
+    @pytest.mark.parametrize('kind', KINDS)
+    def test_every_pose_is_captured_with_ticks_a_little_more_than_a_period_apart(kind, extra_s, tmp_path):
+        """FAILS FIRST (review 2026-11-24): with every tick ``extra_s`` (the tick's own work: a microsecond, a
+        look, a slow look) more than CAPTURE_PERIOD_S after the last, as in production, every pose is captured within
+        its dwell and the run writes the arm check. Before the fix not one pose came to rest."""
+        env = _Env(kind, calib_dir=tmp_path)
+        assert env.svc.start('arm_check')[0]
+        run = env.svc._run
+>       assert env.play(spacing=lambda: SV.CAPTURE_PERIOD_S + extra_s) == 'finished'
+                      ^^^^^^^^^^^^^^^^^^^^^
+E       AttributeError: 'NoneType' object has no attribute 'captured'
+
+test/test_autocal_service.py:690: AttributeError
+_ test_every_pose_is_captured_with_ticks_a_little_more_than_a_period_apart[omx-1e-06] _
+
+kind = 'omx', extra_s = 1e-06
+tmp_path = PosixPath('/private/var/folders/6y/yfrbkh391yg68n71rj3kmp6h0000gn/T/pytest-of-svenborodun/pytest-182/test_every_pose_is_captured_wi3')
+
+    @pytest.mark.parametrize('extra_s', (1e-6, 3e-4, 0.03))
+    @pytest.mark.parametrize('kind', KINDS)
+    def test_every_pose_is_captured_with_ticks_a_little_more_than_a_period_apart(kind, extra_s, tmp_path):
+        """FAILS FIRST (review 2026-11-24): with every tick ``extra_s`` (the tick's own work: a microsecond, a
+        look, a slow look) more than CAPTURE_PERIOD_S after the last, as in production, every pose is captured within
+        its dwell and the run writes the arm check. Before the fix not one pose came to rest."""
+        env = _Env(kind, calib_dir=tmp_path)
+        assert env.svc.start('arm_check')[0]
+        run = env.svc._run
+>       assert env.play(spacing=lambda: SV.CAPTURE_PERIOD_S + extra_s) == 'finished'
+                      ^^^^^^^^^^^^^^^^^^^^^
+E       AttributeError: 'NoneType' object has no attribute 'captured'
+
+test/test_autocal_service.py:690: AttributeError
+_ test_every_pose_is_captured_with_ticks_a_little_more_than_a_period_apart[omx-0.0003] _
+
+kind = 'omx', extra_s = 0.0003
+tmp_path = PosixPath('/private/var/folders/6y/yfrbkh391yg68n71rj3kmp6h0000gn/T/pytest-of-svenborodun/pytest-182/test_every_pose_is_captured_wi4')
+
+    @pytest.mark.parametrize('extra_s', (1e-6, 3e-4, 0.03))
+    @pytest.mark.parametrize('kind', KINDS)
+    def test_every_pose_is_captured_with_ticks_a_little_more_than_a_period_apart(kind, extra_s, tmp_path):
+        """FAILS FIRST (review 2026-11-24): with every tick ``extra_s`` (the tick's own work: a microsecond, a
+        look, a slow look) more than CAPTURE_PERIOD_S after the last, as in production, every pose is captured within
+        its dwell and the run writes the arm check. Before the fix not one pose came to rest."""
+        env = _Env(kind, calib_dir=tmp_path)
+        assert env.svc.start('arm_check')[0]
+        run = env.svc._run
+>       assert env.play(spacing=lambda: SV.CAPTURE_PERIOD_S + extra_s) == 'finished'
+                      ^^^^^^^^^^^^^^^^^^^^^
+E       AttributeError: 'NoneType' object has no attribute 'captured'
+
+test/test_autocal_service.py:690: AttributeError
+_ test_every_pose_is_captured_with_ticks_a_little_more_than_a_period_apart[omx-0.03] _
+
+kind = 'omx', extra_s = 0.03
+tmp_path = PosixPath('/private/var/folders/6y/yfrbkh391yg68n71rj3kmp6h0000gn/T/pytest-of-svenborodun/pytest-182/test_every_pose_is_captured_wi5')
+
+    @pytest.mark.parametrize('extra_s', (1e-6, 3e-4, 0.03))
+    @pytest.mark.parametrize('kind', KINDS)
+    def test_every_pose_is_captured_with_ticks_a_little_more_than_a_period_apart(kind, extra_s, tmp_path):
+        """FAILS FIRST (review 2026-11-24): with every tick ``extra_s`` (the tick's own work: a microsecond, a
+        look, a slow look) more than CAPTURE_PERIOD_S after the last, as in production, every pose is captured within
+        its dwell and the run writes the arm check. Before the fix not one pose came to rest."""
+        env = _Env(kind, calib_dir=tmp_path)
+        assert env.svc.start('arm_check')[0]
+        run = env.svc._run
+>       assert env.play(spacing=lambda: SV.CAPTURE_PERIOD_S + extra_s) == 'finished'
+                      ^^^^^^^^^^^^^^^^^^^^^
+E       AttributeError: 'NoneType' object has no attribute 'captured'
+
+test/test_autocal_service.py:690: AttributeError
+_____________ test_every_pose_is_captured_with_jittered_ticks[v1] ______________
+
+kind = 'v1'
+tmp_path = PosixPath('/private/var/folders/6y/yfrbkh391yg68n71rj3kmp6h0000gn/T/pytest-of-svenborodun/pytest-182/test_every_pose_is_captured_wi6')
+
+    
+    @pytest.mark.parametrize('kind', KINDS)
+    def test_every_pose_is_captured_with_jittered_ticks(kind, tmp_path):
+        """FAILS FIRST: ticks 0.1001 to 0.16 s apart at random (a busy machine) capture every pose in each of five
+        seeded runs, without the pose-1 check ever stopping the program."""
+        for seed in range(5):
+            env = _Env(kind, seed=seed, calib_dir=tmp_path / str(seed))
+            rng = np.random.default_rng([seed, 11])
+            assert env.svc.start('arm_check')[0]
+>           assert env.play(finish=False, spacing=lambda: rng.uniform(0.1001, 0.16)) == 'finished', seed
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E           AssertionError: 0
+E           assert [] == [0, 1, 2, 3, 4, 5, ...]
+E             
+E             Right contains 20 more items, first extra item: 0
+E             Use -v to get more diff
+
+test/test_autocal_service.py:705: AssertionError
+_____________ test_every_pose_is_captured_with_jittered_ticks[omx] _____________
+
+kind = 'omx'
+tmp_path = PosixPath('/private/var/folders/6y/yfrbkh391yg68n71rj3kmp6h0000gn/T/pytest-of-svenborodun/pytest-182/test_every_pose_is_captured_wi7')
+
+    
+    @pytest.mark.parametrize('kind', KINDS)
+    def test_every_pose_is_captured_with_jittered_ticks(kind, tmp_path):
+        """FAILS FIRST: ticks 0.1001 to 0.16 s apart at random (a busy machine) capture every pose in each of five
+        seeded runs, without the pose-1 check ever stopping the program."""
+        for seed in range(5):
+            env = _Env(kind, seed=seed, calib_dir=tmp_path / str(seed))
+            rng = np.random.default_rng([seed, 11])
+            assert env.svc.start('arm_check')[0]
+>           assert env.play(finish=False, spacing=lambda: rng.uniform(0.1001, 0.16)) == 'finished', seed
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E           AssertionError: 0
+E           assert [] == [0, 1, 2, 3, 4, 5, ...]
+E             
+E             Right contains 20 more items, first extra item: 0
+E             Use -v to get more diff
+
+test/test_autocal_service.py:705: AssertionError
+____________ test_slow_ticks_prove_rest_from_the_second_reading[v1] ____________
+
+kind = 'v1'
+tmp_path = PosixPath('/private/var/folders/6y/yfrbkh391yg68n71rj3kmp6h0000gn/T/pytest-of-svenborodun/pytest-182/test_slow_ticks_prove_rest_fro0')
+
+    
+    @pytest.mark.parametrize('kind', KINDS)
+    def test_slow_ticks_prove_rest_from_the_second_reading(kind, tmp_path):
+        """FAILS FIRST: ticks 0.7 s apart (a slow machine's look between them): the first reading alone proves
+        nothing, the second one 0.7 s later proves rest; the rest counts from STILL_WINDOW_S before that tick."""
+        env = _Env(kind, calib_dir=tmp_path)
+        run = _start_at_pose_1(env)
+        env.clock.advance(0.7)
+        env.svc.capture_tick()
+        assert run.still_since is None and 0 not in run.rested
+        env.clock.advance(0.7)
+>       env.svc.capture_tick()
+E       assert 0 in {}
+E        +  where {} = <physical_ai_server.workflow.autocal.service._Run object at 0x70699f4290>.rested
+
+test/test_autocal_service.py:719: AssertionError
+___________ test_slow_ticks_prove_rest_from_the_second_reading[omx] ____________
+
+kind = 'omx'
+tmp_path = PosixPath('/private/var/folders/6y/yfrbkh391yg68n71rj3kmp6h0000gn/T/pytest-of-svenborodun/pytest-182/test_slow_ticks_prove_rest_fro1')
+
+    
+    @pytest.mark.parametrize('kind', KINDS)
+    def test_slow_ticks_prove_rest_from_the_second_reading(kind, tmp_path):
+        """FAILS FIRST: ticks 0.7 s apart (a slow machine's look between them): the first reading alone proves
+        nothing, the second one 0.7 s later proves rest; the rest counts from STILL_WINDOW_S before that tick."""
+        env = _Env(kind, calib_dir=tmp_path)
+        run = _start_at_pose_1(env)
+        env.clock.advance(0.7)
+        env.svc.capture_tick()
+        assert run.still_since is None and 0 not in run.rested
+        env.clock.advance(0.7)
+>       env.svc.capture_tick()
+E       assert 0 in {}
+E        +  where {} = <physical_ai_server.workflow.autocal.service._Run object at 0x7069af30b0>.rested
+
+test/test_autocal_service.py:719: AssertionError
+________________ test_rest_needs_a_full_window_of_readings[v1] _________________
+
+kind = 'v1'
+tmp_path = PosixPath('/private/var/folders/6y/yfrbkh391yg68n71rj3kmp6h0000gn/T/pytest-of-svenborodun/pytest-182/test_rest_needs_a_full_window_0')
+
+    
+    @pytest.mark.parametrize('kind', KINDS)
+    def test_rest_needs_a_full_window_of_readings(kind, tmp_path):
+        """The rule keeps its length: readings 0.1003 s apart prove rest only once one of them is at least
+        STILL_WINDOW_S old (the fourth), never on the third (0.2006 s)."""
+        env = _Env(kind, calib_dir=tmp_path)
+        run = _start_at_pose_1(env)
+        for _ in range(3):
+            env.clock.advance(0.1003)
+            env.svc.capture_tick()
+            assert run.still_since is None
+        env.clock.advance(0.1003)
+>       env.svc.capture_tick()
+E       assert (None is not None)
+E        +  where None = <physical_ai_server.workflow.autocal.service._Run object at 0x7069af3020>.still_since
+
+test/test_autocal_service.py:735: AssertionError
+________________ test_rest_needs_a_full_window_of_readings[omx] ________________
+
+kind = 'omx'
+tmp_path = PosixPath('/private/var/folders/6y/yfrbkh391yg68n71rj3kmp6h0000gn/T/pytest-of-svenborodun/pytest-182/test_rest_needs_a_full_window_1')
+
+    
+    @pytest.mark.parametrize('kind', KINDS)
+    def test_rest_needs_a_full_window_of_readings(kind, tmp_path):
+        """The rule keeps its length: readings 0.1003 s apart prove rest only once one of them is at least
+        STILL_WINDOW_S old (the fourth), never on the third (0.2006 s)."""
+        env = _Env(kind, calib_dir=tmp_path)
+        run = _start_at_pose_1(env)
+        for _ in range(3):
+            env.clock.advance(0.1003)
+            env.svc.capture_tick()
+            assert run.still_since is None
+        env.clock.advance(0.1003)
+>       env.svc.capture_tick()
+E       assert (None is not None)
+E        +  where None = <physical_ai_server.workflow.autocal.service._Run object at 0x7069a5eab0>.still_since
+
+test/test_autocal_service.py:735: AssertionError
+________________ test_a_reading_that_fails_breaks_the_rest[v1] _________________
+
+kind = 'v1'
+tmp_path = PosixPath('/private/var/folders/6y/yfrbkh391yg68n71rj3kmp6h0000gn/T/pytest-of-svenborodun/pytest-182/test_a_reading_that_fails_brea0')
+
+    
+    @pytest.mark.parametrize('kind', KINDS)
+    def test_a_reading_that_fails_breaks_the_rest(kind, tmp_path):
+        """FAILS FIRST: a tick whose joints cannot be read (``None``) breaks the rest and its look streak: no window
+        bridges a reading that was never taken, and rest is proven again only by a full window after it."""
+        env = _Env(kind, calib_dir=tmp_path)
+        run = _start_at_pose_1(env)
+        for _ in range(5):
+            env.clock.advance(0.1003)
+>           env.svc.capture_tick()
+E           assert None is not None
+E            +  where None = <physical_ai_server.workflow.autocal.service._Run object at 0x706672ab40>.still_since
+
+test/test_autocal_service.py:747: AssertionError
+________________ test_a_reading_that_fails_breaks_the_rest[omx] ________________
+
+kind = 'omx'
+tmp_path = PosixPath('/private/var/folders/6y/yfrbkh391yg68n71rj3kmp6h0000gn/T/pytest-of-svenborodun/pytest-182/test_a_reading_that_fails_brea1')
+
+    
+    @pytest.mark.parametrize('kind', KINDS)
+    def test_a_reading_that_fails_breaks_the_rest(kind, tmp_path):
+        """FAILS FIRST: a tick whose joints cannot be read (``None``) breaks the rest and its look streak: no window
+        bridges a reading that was never taken, and rest is proven again only by a full window after it."""
+        env = _Env(kind, calib_dir=tmp_path)
+        run = _start_at_pose_1(env)
+        for _ in range(5):
+            env.clock.advance(0.1003)
+>           env.svc.capture_tick()
+E           assert None is not None
+E            +  where None = <physical_ai_server.workflow.autocal.service._Run object at 0x706672b440>.still_since
+
+test/test_autocal_service.py:747: AssertionError
+_____________ test_a_long_gap_never_counts_as_seconds_of_rest[v1] ______________
+
+kind = 'v1'
+tmp_path = PosixPath('/private/var/folders/6y/yfrbkh391yg68n71rj3kmp6h0000gn/T/pytest-of-svenborodun/pytest-182/test_a_long_gap_never_counts_a0')
+
+    
+    @pytest.mark.parametrize('kind', KINDS)
+    def test_a_long_gap_never_counts_as_seconds_of_rest(kind, tmp_path):
+        """FAILS FIRST: two readings 5 s apart (a stalled thread) prove rest, but the pose-1 check counts it from
+        STILL_WINDOW_S before the tick that proved it, never from the old reading: with no target on the gripper the
+        program is stopped only once POSE1_CHECK_S of ticks have followed."""
+        env = _Env(kind, calib_dir=tmp_path)
+        env.target_attached = False
+        run = _start_at_pose_1(env)
+        wid = env.wid
+        env.clock.advance(0.1)
+        env.svc.capture_tick()
+        env.clock.advance(5.0)
+>       env.svc.capture_tick()
+E       assert None == 1004.8000000000001 ± 0.0010048
+E         
+E         comparison failed
+E         Obtained: None
+E         Expected: 1004.8000000000001 ± 0.0010048
+
+test/test_autocal_service.py:776: AssertionError
+_____________ test_a_long_gap_never_counts_as_seconds_of_rest[omx] _____________
+
+kind = 'omx'
+tmp_path = PosixPath('/private/var/folders/6y/yfrbkh391yg68n71rj3kmp6h0000gn/T/pytest-of-svenborodun/pytest-182/test_a_long_gap_never_counts_a1')
+
+    
+    @pytest.mark.parametrize('kind', KINDS)
+    def test_a_long_gap_never_counts_as_seconds_of_rest(kind, tmp_path):
+        """FAILS FIRST: two readings 5 s apart (a stalled thread) prove rest, but the pose-1 check counts it from
+        STILL_WINDOW_S before the tick that proved it, never from the old reading: with no target on the gripper the
+        program is stopped only once POSE1_CHECK_S of ticks have followed."""
+        env = _Env(kind, calib_dir=tmp_path)
+        env.target_attached = False
+        run = _start_at_pose_1(env)
+        wid = env.wid
+        env.clock.advance(0.1)
+        env.svc.capture_tick()
+        env.clock.advance(5.0)
+>       env.svc.capture_tick()
+E       assert None == 1004.8000000000001 ± 0.0010048
+E         
+E         comparison failed
+E         Obtained: None
+E         Expected: 1004.8000000000001 ± 0.0010048
+
+test/test_autocal_service.py:776: AssertionError
+___________________ test_the_readings_kept_stay_bounded[v1] ____________________
+
+kind = 'v1'
+tmp_path = PosixPath('/private/var/folders/6y/yfrbkh391yg68n71rj3kmp6h0000gn/T/pytest-of-svenborodun/pytest-182/test_the_readings_kept_stay_bo0')
+
+    
+    
+    @pytest.mark.parametrize('kind', KINDS)
+    def test_the_readings_kept_stay_bounded(kind, tmp_path):
+        """The window keeps only the readings that can still open or fill one: over 300 ticks at rest never more
+        than a window's worth plus the one that opens it."""
+        env = _Env(kind, calib_dir=tmp_path)
+        run = _start_at_pose_1(env)
+        bound = int(SV.STILL_WINDOW_S / SV.CAPTURE_PERIOD_S) + 2
+        for k in range(300):
+>           env.clock.advance(SV.CAPTURE_PERIOD_S if k % 2 else 0.1003)
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E           assert 5 <= 4
+E            +  where 5 = len([(1000.1003, array([ 1.0461749 ,  1.3330293 ,  1.23945648, -1.09526228,  0.43565054])), (1000.2003, array([ 1.0461749 ...526228,  0.43565054])), (1000.5008999999999, array([ 1.0461749 ,  1.3330293 ,  1.23945648, -1.09526228,  0.43565054]))])
+E            +    where [(1000.1003, array([ 1.0461749 ,  1.3330293 ,  1.23945648, -1.09526228,  0.43565054])), (1000.2003, array([ 1.0461749 ...526228,  0.43565054])), (1000.5008999999999, array([ 1.0461749 ,  1.3330293 ,  1.23945648, -1.09526228,  0.43565054]))] = <physical_ai_server.workflow.autocal.service._Run object at 0x70699f60c0>.samples
+
+test/test_autocal_service.py:798: AssertionError
+___________________ test_the_readings_kept_stay_bounded[omx] ___________________
+
+kind = 'omx'
+tmp_path = PosixPath('/private/var/folders/6y/yfrbkh391yg68n71rj3kmp6h0000gn/T/pytest-of-svenborodun/pytest-182/test_the_readings_kept_stay_bo1')
+
+    
+    
+    @pytest.mark.parametrize('kind', KINDS)
+    def test_the_readings_kept_stay_bounded(kind, tmp_path):
+        """The window keeps only the readings that can still open or fill one: over 300 ticks at rest never more
+        than a window's worth plus the one that opens it."""
+        env = _Env(kind, calib_dir=tmp_path)
+        run = _start_at_pose_1(env)
+        bound = int(SV.STILL_WINDOW_S / SV.CAPTURE_PERIOD_S) + 2
+        for k in range(300):
+>           env.clock.advance(SV.CAPTURE_PERIOD_S if k % 2 else 0.1003)
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E           assert 5 <= 4
+E            +  where 5 = len([(1000.1003, array([ 0.34821364, -0.69796126,  0.70409718,  1.19190307,  0.43565054])), (1000.2003, array([ 0.34821364...190307,  0.43565054])), (1000.5008999999999, array([ 0.34821364, -0.69796126,  0.70409718,  1.19190307,  0.43565054]))])
+E            +    where [(1000.1003, array([ 0.34821364, -0.69796126,  0.70409718,  1.19190307,  0.43565054])), (1000.2003, array([ 0.34821364...190307,  0.43565054])), (1000.5008999999999, array([ 0.34821364, -0.69796126,  0.70409718,  1.19190307,  0.43565054]))] = <physical_ai_server.workflow.autocal.service._Run object at 0x7069a00680>.samples
+
+test/test_autocal_service.py:798: AssertionError
+__________ test_the_capture_loop_comes_to_rest_on_the_real_clock[v1] ___________
+
+kind = 'v1'
+tmp_path = PosixPath('/private/var/folders/6y/yfrbkh391yg68n71rj3kmp6h0000gn/T/pytest-of-svenborodun/pytest-182/test_the_capture_loop_comes_to0')
+
+    
+    
+    @pytest.mark.parametrize('kind', KINDS)
+    def test_the_capture_loop_comes_to_rest_on_the_real_clock(kind, tmp_path):
+        """FAILS FIRST: the production loop itself (``_capture_loop``: one tick's work, then time.sleep) on
+        time.monotonic: the arm resting at AC01 is a rested record within two seconds."""
+        env = _Env(kind, calib_dir=tmp_path)
+        env.svc._clock = time.monotonic
+        env.svc._sleep = time.sleep
+        run = _start_at_pose_1(env)
+        thread = threading.Thread(target=env.svc._capture_loop, args=(run,), daemon=True)
+        thread.start()
+        deadline = time.monotonic() + 2.0
+        while time.monotonic() < deadline and 0 not in run.rested:
+            time.sleep(0.02)
+        env.svc.on_program_end(env.wid, 'stopped')
+>       thread.join(2.0)
+E       assert (0 in {})
+E        +  where {} = <physical_ai_server.workflow.autocal.service._Run object at 0x706993d8b0>.rested
+
+test/test_autocal_service.py:817: AssertionError
+__________ test_the_capture_loop_comes_to_rest_on_the_real_clock[omx] __________
+
+kind = 'omx'
+tmp_path = PosixPath('/private/var/folders/6y/yfrbkh391yg68n71rj3kmp6h0000gn/T/pytest-of-svenborodun/pytest-182/test_the_capture_loop_comes_to1')
+
+    
+    
+    @pytest.mark.parametrize('kind', KINDS)
+    def test_the_capture_loop_comes_to_rest_on_the_real_clock(kind, tmp_path):
+        """FAILS FIRST: the production loop itself (``_capture_loop``: one tick's work, then time.sleep) on
+        time.monotonic: the arm resting at AC01 is a rested record within two seconds."""
+        env = _Env(kind, calib_dir=tmp_path)
+        env.svc._clock = time.monotonic
+        env.svc._sleep = time.sleep
+        run = _start_at_pose_1(env)
+        thread = threading.Thread(target=env.svc._capture_loop, args=(run,), daemon=True)
+        thread.start()
+        deadline = time.monotonic() + 2.0
+        while time.monotonic() < deadline and 0 not in run.rested:
+            time.sleep(0.02)
+        env.svc.on_program_end(env.wid, 'stopped')
+>       thread.join(2.0)
+E       assert (0 in {})
+E        +  where {} = <physical_ai_server.workflow.autocal.service._Run object at 0x7065435460>.rested
+
+test/test_autocal_service.py:817: AssertionError
+___________ test_an_encrypted_start_opens_both_tokens_for_the_client ___________
+
+    def test_an_encrypted_start_opens_both_tokens_for_the_client():
+>       node = _keyed()
+               ^^^^^^^^
+
+test/test_cloud_inference_node.py:556: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+test/test_cloud_inference_node.py:541: in _keyed
+    node._hf_token_key = hf_token_crypto.RobotKey.generate()
+                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+cls = <class 'physical_ai_server.data_processing.hf_token_crypto.RobotKey'>
+
+    @classmethod
+    def generate(cls) -> 'RobotKey':
+>       from cryptography.hazmat.primitives.asymmetric import ec
+E       ModuleNotFoundError: No module named 'cryptography'
+
+physical_ai_server/data_processing/hf_token_crypto.py:204: ModuleNotFoundError
+____________ test_the_plain_tokens_of_the_windows_page_still_start _____________
+
+    def test_the_plain_tokens_of_the_windows_page_still_start():
+>       node = _keyed()
+               ^^^^^^^^
+
+test/test_cloud_inference_node.py:564: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+test/test_cloud_inference_node.py:541: in _keyed
+    node._hf_token_key = hf_token_crypto.RobotKey.generate()
+                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+cls = <class 'physical_ai_server.data_processing.hf_token_crypto.RobotKey'>
+
+    @classmethod
+    def generate(cls) -> 'RobotKey':
+>       from cryptography.hazmat.primitives.asymmetric import ec
+E       ModuleNotFoundError: No module named 'cryptography'
+
+physical_ai_server/data_processing/hf_token_crypto.py:204: ModuleNotFoundError
+__________ test_a_replayed_start_is_refused_without_starting_anything __________
+
+    def test_a_replayed_start_is_refused_without_starting_anything():
+>       node = _keyed()
+               ^^^^^^^^
+
+test/test_cloud_inference_node.py:570: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+test/test_cloud_inference_node.py:541: in _keyed
+    node._hf_token_key = hf_token_crypto.RobotKey.generate()
+                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+cls = <class 'physical_ai_server.data_processing.hf_token_crypto.RobotKey'>
+
+    @classmethod
+    def generate(cls) -> 'RobotKey':
+>       from cryptography.hazmat.primitives.asymmetric import ec
+E       ModuleNotFoundError: No module named 'cryptography'
+
+physical_ai_server/data_processing/hf_token_crypto.py:204: ModuleNotFoundError
+________________ test_an_envelope_for_another_kind_never_opens _________________
+
+    def test_an_envelope_for_another_kind_never_opens():
+>       node = _keyed()
+               ^^^^^^^^
+
+test/test_cloud_inference_node.py:581: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+test/test_cloud_inference_node.py:541: in _keyed
+    node._hf_token_key = hf_token_crypto.RobotKey.generate()
+                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+cls = <class 'physical_ai_server.data_processing.hf_token_crypto.RobotKey'>
+
+    @classmethod
+    def generate(cls) -> 'RobotKey':
+>       from cryptography.hazmat.primitives.asymmetric import ec
+E       ModuleNotFoundError: No module named 'cryptography'
+
+physical_ai_server/data_processing/hf_token_crypto.py:204: ModuleNotFoundError
+____________ test_an_envelope_for_the_key_before_a_restart_is_stale ____________
+
+    def test_an_envelope_for_the_key_before_a_restart_is_stale():
+>       node = _keyed()
+               ^^^^^^^^
+
+test/test_cloud_inference_node.py:592: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+test/test_cloud_inference_node.py:541: in _keyed
+    node._hf_token_key = hf_token_crypto.RobotKey.generate()
+                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+cls = <class 'physical_ai_server.data_processing.hf_token_crypto.RobotKey'>
+
+    @classmethod
+    def generate(cls) -> 'RobotKey':
+>       from cryptography.hazmat.primitives.asymmetric import ec
+E       ModuleNotFoundError: No module named 'cryptography'
+
+physical_ai_server/data_processing/hf_token_crypto.py:204: ModuleNotFoundError
+________________ test_a_node_without_a_key_refuses_an_envelope _________________
+
+    def test_a_node_without_a_key_refuses_an_envelope():
+        node = Node()
+>       key = hf_token_crypto.RobotKey.generate()
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+test/test_cloud_inference_node.py:601: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+cls = <class 'physical_ai_server.data_processing.hf_token_crypto.RobotKey'>
+
+    @classmethod
+    def generate(cls) -> 'RobotKey':
+>       from cryptography.hazmat.primitives.asymmetric import ec
+E       ModuleNotFoundError: No module named 'cryptography'
+
+physical_ai_server/data_processing/hf_token_crypto.py:204: ModuleNotFoundError
+________ test_a_decrypted_token_of_the_wrong_shape_is_the_usual_refusal ________
+
+    def test_a_decrypted_token_of_the_wrong_shape_is_the_usual_refusal():
+>       node = _keyed()
+               ^^^^^^^^
+
+test/test_cloud_inference_node.py:608: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+test/test_cloud_inference_node.py:541: in _keyed
+    node._hf_token_key = hf_token_crypto.RobotKey.generate()
+                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+cls = <class 'physical_ai_server.data_processing.hf_token_crypto.RobotKey'>
+
+    @classmethod
+    def generate(cls) -> 'RobotKey':
+>       from cryptography.hazmat.primitives.asymmetric import ec
+E       ModuleNotFoundError: No module named 'cryptography'
+
+physical_ai_server/data_processing/hf_token_crypto.py:204: ModuleNotFoundError
+__________ test_no_envelope_or_token_reaches_a_message_or_a_log_line ___________
+
+    def test_no_envelope_or_token_reaches_a_message_or_a_log_line():
+>       node = _keyed()
+               ^^^^^^^^
+
+test/test_cloud_inference_node.py:615: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+test/test_cloud_inference_node.py:541: in _keyed
+    node._hf_token_key = hf_token_crypto.RobotKey.generate()
+                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+cls = <class 'physical_ai_server.data_processing.hf_token_crypto.RobotKey'>
+
+    @classmethod
+    def generate(cls) -> 'RobotKey':
+>       from cryptography.hazmat.primitives.asymmetric import ec
+E       ModuleNotFoundError: No module named 'cryptography'
+
+physical_ai_server/data_processing/hf_token_crypto.py:204: ModuleNotFoundError
+_______________ test_an_old_robot_refuses_an_envelope_in_german ________________
+
+    def test_an_old_robot_refuses_an_envelope_in_german():
+        """A robot from before VC-06 validated the raw strings: an `enc1:` connect
+        token fails TOKEN_RE, so it refused with BAD_SESSION_DE and started nothing."""
+>       node = _keyed()
+               ^^^^^^^^
+
+test/test_cloud_inference_node.py:627: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+test/test_cloud_inference_node.py:541: in _keyed
+    node._hf_token_key = hf_token_crypto.RobotKey.generate()
+                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+cls = <class 'physical_ai_server.data_processing.hf_token_crypto.RobotKey'>
+
+    @classmethod
+    def generate(cls) -> 'RobotKey':
+>       from cryptography.hazmat.primitives.asymmetric import ec
+E       ModuleNotFoundError: No module named 'cryptography'
+
+physical_ai_server/data_processing/hf_token_crypto.py:204: ModuleNotFoundError
+__________________ test_a_full_record_rotates_the_shared_key ___________________
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7066625d90>
+
+    def test_a_full_record_rotates_the_shared_key(monkeypatch):
+        monkeypatch.setattr(hf_token_crypto, 'MAX_SEEN_WIRES', 2)
+        monkeypatch.setattr(hf_token_crypto, 'KEY_FILE_DIR', '/nonexistent-edubotics-key-dir')
+>       node = _keyed()
+               ^^^^^^^^
+
+test/test_cloud_inference_node.py:636: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+test/test_cloud_inference_node.py:541: in _keyed
+    node._hf_token_key = hf_token_crypto.RobotKey.generate()
+                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+cls = <class 'physical_ai_server.data_processing.hf_token_crypto.RobotKey'>
+
+    @classmethod
+    def generate(cls) -> 'RobotKey':
+>       from cryptography.hazmat.primitives.asymmetric import ec
+E       ModuleNotFoundError: No module named 'cryptography'
+
+physical_ai_server/data_processing/hf_token_crypto.py:204: ModuleNotFoundError
+_______________ test_the_real_card_has_valid_front_matter[True] ________________
+
+public = True
+tmp_path = PosixPath('/private/var/folders/6y/yfrbkh391yg68n71rj3kmp6h0000gn/T/pytest-of-svenborodun/pytest-182/test_the_real_card_has_valid_f0')
+
+    @pytest.mark.parametrize('public', [True, False])
+    def test_the_real_card_has_valid_front_matter(public, tmp_path):
+        pytest.importorskip('lerobot.datasets.utils')
+        repocard = pytest.importorskip('huggingface_hub.repocard')
+>       text = dc.build_dataset_card('alice/wuerfel', _INFO, ['robotis', 'omx_f'], public=public)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+test/test_dataset_card.py:95: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+physical_ai_server/data_processing/dataset_card.py:45: in build_dataset_card
+    card = create_lerobot_dataset_card(
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+tags = ['robotis', 'omx_f']
+dataset_info = {'codebase_version': 'v3.0', 'features': {'observation.state': {'dtype': 'float32', 'shape': [6]}}, 'fps': 30, 'robot_type': 'omx_f', ...}
+kwargs = {'license': 'apache-2.0', 'repo_id': 'alice/wuerfel'}
+card_tags = ['LeRobot', 'robotis', 'omx_f']
+dataset_structure = '[meta/info.json](meta/info.json):\n'
+
+    def create_lerobot_dataset_card(
+        tags: list | None = None,
+        dataset_info: DatasetInfo | None = None,
+        **kwargs,
+    ) -> DatasetCard:
+        """Create a `DatasetCard` for a LeRobot dataset.
+    
+        Keyword arguments are used to replace values in the card template.
+        Note: If specified, `license` must be a valid license identifier from
+        https://huggingface.co/docs/hub/repositories-licenses.
+    
+        Args:
+            tags (list | None): A list of tags to add to the dataset card.
+            dataset_info (DatasetInfo | None): The dataset's info object, which will
+                be displayed on the card.
+            **kwargs: Additional keyword arguments to populate the card template.
+    
+        Returns:
+            DatasetCard: The generated dataset card object.
+        """
+        card_tags = ["LeRobot"]
+    
+        if tags:
+            card_tags += tags
+        if dataset_info:
+            dataset_structure = "[meta/info.json](meta/info.json):\n"
+>           dataset_structure += f"```json\n{json.dumps(dataset_info.to_dict(), indent=4)}\n```\n"
+                                                        ^^^^^^^^^^^^^^^^^^^^
+E           AttributeError: 'dict' object has no attribute 'to_dict'
+
+../../../../../lerobot/src/lerobot/datasets/utils.py:449: AttributeError
+_______________ test_the_real_card_has_valid_front_matter[False] _______________
+
+public = False
+tmp_path = PosixPath('/private/var/folders/6y/yfrbkh391yg68n71rj3kmp6h0000gn/T/pytest-of-svenborodun/pytest-182/test_the_real_card_has_valid_f1')
+
+    @pytest.mark.parametrize('public', [True, False])
+    def test_the_real_card_has_valid_front_matter(public, tmp_path):
+        pytest.importorskip('lerobot.datasets.utils')
+        repocard = pytest.importorskip('huggingface_hub.repocard')
+>       text = dc.build_dataset_card('alice/wuerfel', _INFO, ['robotis', 'omx_f'], public=public)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+test/test_dataset_card.py:95: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+physical_ai_server/data_processing/dataset_card.py:45: in build_dataset_card
+    card = create_lerobot_dataset_card(
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+tags = ['robotis', 'omx_f']
+dataset_info = {'codebase_version': 'v3.0', 'features': {'observation.state': {'dtype': 'float32', 'shape': [6]}}, 'fps': 30, 'robot_type': 'omx_f', ...}
+kwargs = {'repo_id': 'alice/wuerfel'}
+card_tags = ['LeRobot', 'robotis', 'omx_f']
+dataset_structure = '[meta/info.json](meta/info.json):\n'
+
+    def create_lerobot_dataset_card(
+        tags: list | None = None,
+        dataset_info: DatasetInfo | None = None,
+        **kwargs,
+    ) -> DatasetCard:
+        """Create a `DatasetCard` for a LeRobot dataset.
+    
+        Keyword arguments are used to replace values in the card template.
+        Note: If specified, `license` must be a valid license identifier from
+        https://huggingface.co/docs/hub/repositories-licenses.
+    
+        Args:
+            tags (list | None): A list of tags to add to the dataset card.
+            dataset_info (DatasetInfo | None): The dataset's info object, which will
+                be displayed on the card.
+            **kwargs: Additional keyword arguments to populate the card template.
+    
+        Returns:
+            DatasetCard: The generated dataset card object.
+        """
+        card_tags = ["LeRobot"]
+    
+        if tags:
+            card_tags += tags
+        if dataset_info:
+            dataset_structure = "[meta/info.json](meta/info.json):\n"
+>           dataset_structure += f"```json\n{json.dumps(dataset_info.to_dict(), indent=4)}\n```\n"
+                                                        ^^^^^^^^^^^^^^^^^^^^
+E           AttributeError: 'dict' object has no attribute 'to_dict'
+
+../../../../../lerobot/src/lerobot/datasets/utils.py:449: AttributeError
+_ TestEncryptedToken.test_a_decrypted_bad_shape_is_refused_by_the_normal_rule __
+
+self = <test_hf_token_node_wiring.TestEncryptedToken testMethod=test_a_decrypted_bad_shape_is_refused_by_the_normal_rule>
+
+    def test_a_decrypted_bad_shape_is_refused_by_the_normal_rule(self):
+>       node = self.keyed_node()
+               ^^^^^^^^^^^^^^^^^
+
+test/test_hf_token_node_wiring.py:708: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+test/test_hf_token_node_wiring.py:657: in keyed_node
+    node._hf_token_key = crypto.RobotKey.generate()
+                         ^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+cls = <class 'physical_ai_server.data_processing.hf_token_crypto.RobotKey'>
+
+    @classmethod
+    def generate(cls) -> 'RobotKey':
+>       from cryptography.hazmat.primitives.asymmetric import ec
+E       ModuleNotFoundError: No module named 'cryptography'
+
+physical_ai_server/data_processing/hf_token_crypto.py:204: ModuleNotFoundError
+_ TestEncryptedToken.test_a_forged_register_hf_user_gains_nothing_from_what_the_pi_page_sends _
+
+self = <test_hf_token_node_wiring.TestEncryptedToken testMethod=test_a_forged_register_hf_user_gains_nothing_from_what_the_pi_page_sends>
+
+    def test_a_forged_register_hf_user_gains_nothing_from_what_the_pi_page_sends(self):
+        """A classmate who advertises their own /register_hf_user (ROS 2 hands a
+        request to every server of the name) receives only what the Pi page sends:
+        a ciphertext for the key the AGENT serves, this node's key. Their own key
+        cannot open it, not as sent and not relabelled with their own key id."""
+>       node = self.keyed_node()
+               ^^^^^^^^^^^^^^^^^
+
+test/test_hf_token_node_wiring.py:813: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+test/test_hf_token_node_wiring.py:657: in keyed_node
+    node._hf_token_key = crypto.RobotKey.generate()
+                         ^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+cls = <class 'physical_ai_server.data_processing.hf_token_crypto.RobotKey'>
+
+    @classmethod
+    def generate(cls) -> 'RobotKey':
+>       from cryptography.hazmat.primitives.asymmetric import ec
+E       ModuleNotFoundError: No module named 'cryptography'
+
+physical_ai_server/data_processing/hf_token_crypto.py:204: ModuleNotFoundError
+___ TestEncryptedToken.test_a_node_without_a_key_refuses_an_encrypted_value ____
+
+self = <test_hf_token_node_wiring.TestEncryptedToken testMethod=test_a_node_without_a_key_refuses_an_encrypted_value>
+
+    def test_a_node_without_a_key_refuses_an_encrypted_value(self):
+        node = self.node()
+>       key = crypto.RobotKey.generate()
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+test/test_hf_token_node_wiring.py:723: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+cls = <class 'physical_ai_server.data_processing.hf_token_crypto.RobotKey'>
+
+    @classmethod
+    def generate(cls) -> 'RobotKey':
+>       from cryptography.hazmat.primitives.asymmetric import ec
+E       ModuleNotFoundError: No module named 'cryptography'
+
+physical_ai_server/data_processing/hf_token_crypto.py:204: ModuleNotFoundError
+___________ TestEncryptedToken.test_a_tampered_ciphertext_is_refused ___________
+
+self = <test_hf_token_node_wiring.TestEncryptedToken testMethod=test_a_tampered_ciphertext_is_refused>
+
+    def test_a_tampered_ciphertext_is_refused(self):
+>       node = self.keyed_node()
+               ^^^^^^^^^^^^^^^^^
+
+test/test_hf_token_node_wiring.py:696: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+test/test_hf_token_node_wiring.py:657: in keyed_node
+    node._hf_token_key = crypto.RobotKey.generate()
+                         ^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+cls = <class 'physical_ai_server.data_processing.hf_token_crypto.RobotKey'>
+
+    @classmethod
+    def generate(cls) -> 'RobotKey':
+>       from cryptography.hazmat.primitives.asymmetric import ec
+E       ModuleNotFoundError: No module named 'cryptography'
+
+physical_ai_server/data_processing/hf_token_crypto.py:204: ModuleNotFoundError
+______ TestEncryptedToken.test_an_encrypted_token_is_decrypted_and_stored ______
+
+self = <test_hf_token_node_wiring.TestEncryptedToken testMethod=test_an_encrypted_token_is_decrypted_and_stored>
+
+    def test_an_encrypted_token_is_decrypted_and_stored(self):
+>       node = self.keyed_node()
+               ^^^^^^^^^^^^^^^^^
+
+test/test_hf_token_node_wiring.py:665: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+test/test_hf_token_node_wiring.py:657: in keyed_node
+    node._hf_token_key = crypto.RobotKey.generate()
+                         ^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+cls = <class 'physical_ai_server.data_processing.hf_token_crypto.RobotKey'>
+
+    @classmethod
+    def generate(cls) -> 'RobotKey':
+>       from cryptography.hazmat.primitives.asymmetric import ec
+E       ModuleNotFoundError: No module named 'cryptography'
+
+physical_ai_server/data_processing/hf_token_crypto.py:204: ModuleNotFoundError
+______ TestEncryptedToken.test_an_image_without_a_slot_advertises_no_key _______
+
+self = <test_hf_token_node_wiring.TestEncryptedToken testMethod=test_an_image_without_a_slot_advertises_no_key>
+
+    def test_an_image_without_a_slot_advertises_no_key(self):
+        os.environ.pop(store.PATH_ENV)
+>       node = self.keyed_node()
+               ^^^^^^^^^^^^^^^^^
+
+test/test_hf_token_node_wiring.py:682: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+test/test_hf_token_node_wiring.py:657: in keyed_node
+    node._hf_token_key = crypto.RobotKey.generate()
+                         ^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+cls = <class 'physical_ai_server.data_processing.hf_token_crypto.RobotKey'>
+
+    @classmethod
+    def generate(cls) -> 'RobotKey':
+>       from cryptography.hazmat.primitives.asymmetric import ec
+E       ModuleNotFoundError: No module named 'cryptography'
+
+physical_ai_server/data_processing/hf_token_crypto.py:204: ModuleNotFoundError
+_ TestEncryptedToken.test_an_old_robot_refuses_an_encrypted_value_as_a_malformed_token _
+
+self = <test_hf_token_node_wiring.TestEncryptedToken testMethod=test_an_old_robot_refuses_an_encrypted_value_as_a_malformed_token>
+
+    def test_an_old_robot_refuses_an_encrypted_value_as_a_malformed_token(self):
+        """The robot before 2026-11-13 ran `_apply_hf_token_request` on the raw
+        string: the `enc1:` value is not `hf_…`, so it is refused and nothing is
+        written (the SPA never sends one to such a robot: it advertises no key)."""
+        node = self.node()
+>       key = crypto.RobotKey.generate()
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+test/test_hf_token_node_wiring.py:740: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+cls = <class 'physical_ai_server.data_processing.hf_token_crypto.RobotKey'>
+
+    @classmethod
+    def generate(cls) -> 'RobotKey':
+>       from cryptography.hazmat.primitives.asymmetric import ec
+E       ModuleNotFoundError: No module named 'cryptography'
+
+physical_ai_server/data_processing/hf_token_crypto.py:204: ModuleNotFoundError
+_ TestEncryptedToken.test_another_key_id_is_refused_in_german_and_writes_nothing _
+
+self = <test_hf_token_node_wiring.TestEncryptedToken testMethod=test_another_key_id_is_refused_in_german_and_writes_nothing>
+
+    def test_another_key_id_is_refused_in_german_and_writes_nothing(self):
+>       node = self.keyed_node()
+               ^^^^^^^^^^^^^^^^^
+
+test/test_hf_token_node_wiring.py:688: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+test/test_hf_token_node_wiring.py:657: in keyed_node
+    node._hf_token_key = crypto.RobotKey.generate()
+                         ^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+cls = <class 'physical_ai_server.data_processing.hf_token_crypto.RobotKey'>
+
+    @classmethod
+    def generate(cls) -> 'RobotKey':
+>       from cryptography.hazmat.primitives.asymmetric import ec
+E       ModuleNotFoundError: No module named 'cryptography'
+
+physical_ai_server/data_processing/hf_token_crypto.py:204: ModuleNotFoundError
+_ TestEncryptedToken.test_clearing_stays_the_empty_string_and_a_plain_token_still_works _
+
+self = <test_hf_token_node_wiring.TestEncryptedToken testMethod=test_clearing_stays_the_empty_string_and_a_plain_token_still_works>
+
+    def test_clearing_stays_the_empty_string_and_a_plain_token_still_works(self):
+>       node = self.keyed_node()
+               ^^^^^^^^^^^^^^^^^
+
+test/test_hf_token_node_wiring.py:730: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+test/test_hf_token_node_wiring.py:657: in keyed_node
+    node._hf_token_key = crypto.RobotKey.generate()
+                         ^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+cls = <class 'physical_ai_server.data_processing.hf_token_crypto.RobotKey'>
+
+    @classmethod
+    def generate(cls) -> 'RobotKey':
+>       from cryptography.hazmat.primitives.asymmetric import ec
+E       ModuleNotFoundError: No module named 'cryptography'
+
+physical_ai_server/data_processing/hf_token_crypto.py:204: ModuleNotFoundError
+________ TestEncryptedToken.test_the_init_makes_a_fresh_key_each_start _________
+
+self = <test_hf_token_node_wiring.TestEncryptedToken testMethod=test_the_init_makes_a_fresh_key_each_start>
+
+    def test_the_init_makes_a_fresh_key_each_start(self):
+        first, second = self.node(), self.node()
+        for n in (first, second):
+            n._init_hf_token_state()
+>       self.assertIsNotNone(first._hf_token_key)
+E       AssertionError: unexpectedly None
+
+test/test_hf_token_node_wiring.py:753: AssertionError
+___ TestEncryptedToken.test_the_init_writes_the_key_file_before_any_publish ____
+
+self = <test_hf_token_node_wiring.TestEncryptedToken testMethod=test_the_init_writes_the_key_file_before_any_publish>
+
+    def test_the_init_writes_the_key_file_before_any_publish(self):
+        keydir = os.path.join(self._tmp.name, 'robot-key')
+        os.makedirs(keydir)
+        node = self.node()
+        with patch.object(crypto, 'KEY_FILE_DIR', keydir):
+            node._init_hf_token_state()
+        self.assertEqual(node._hf_token_state_pub.sent, [])  # nothing published yet
+        path = os.path.join(keydir, crypto.KEY_FILE_NAME)
+>       written = json.loads(open(path, encoding='ascii').read())
+                             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       FileNotFoundError: [Errno 2] No such file or directory: '/var/folders/6y/yfrbkh391yg68n71rj3kmp6h0000gn/T/tmpvgue5xlt/robot-key/hf_token_key.json'
+
+test/test_hf_token_node_wiring.py:777: FileNotFoundError
+__ TestEncryptedToken.test_the_same_token_while_busy_is_still_a_no_op_success __
+
+self = <test_hf_token_node_wiring.TestEncryptedToken testMethod=test_the_same_token_while_busy_is_still_a_no_op_success>
+
+    def test_the_same_token_while_busy_is_still_a_no_op_success(self):
+>       node = self.keyed_node()
+               ^^^^^^^^^^^^^^^^^
+
+test/test_hf_token_node_wiring.py:714: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+test/test_hf_token_node_wiring.py:657: in keyed_node
+    node._hf_token_key = crypto.RobotKey.generate()
+                         ^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+cls = <class 'physical_ai_server.data_processing.hf_token_crypto.RobotKey'>
+
+    @classmethod
+    def generate(cls) -> 'RobotKey':
+>       from cryptography.hazmat.primitives.asymmetric import ec
+E       ModuleNotFoundError: No module named 'cryptography'
+
+physical_ai_server/data_processing/hf_token_crypto.py:204: ModuleNotFoundError
+_______ TestEncryptedToken.test_the_state_advertises_the_key_additively ________
+
+self = <test_hf_token_node_wiring.TestEncryptedToken testMethod=test_the_state_advertises_the_key_additively>
+
+    def test_the_state_advertises_the_key_additively(self):
+>       node = self.keyed_node()
+               ^^^^^^^^^^^^^^^^^
+
+test/test_hf_token_node_wiring.py:672: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+test/test_hf_token_node_wiring.py:657: in keyed_node
+    node._hf_token_key = crypto.RobotKey.generate()
+                         ^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+cls = <class 'physical_ai_server.data_processing.hf_token_crypto.RobotKey'>
+
+    @classmethod
+    def generate(cls) -> 'RobotKey':
+>       from cryptography.hazmat.primitives.asymmetric import ec
+E       ModuleNotFoundError: No module named 'cryptography'
+
+physical_ai_server/data_processing/hf_token_crypto.py:204: ModuleNotFoundError
+_______ TestEncryptedToken.test_the_wire_value_never_reaches_a_log_line ________
+
+self = <test_hf_token_node_wiring.TestEncryptedToken testMethod=test_the_wire_value_never_reaches_a_log_line>
+
+    def test_the_wire_value_never_reaches_a_log_line(self):
+>       node = self.keyed_node()
+               ^^^^^^^^^^^^^^^^^
+
+test/test_hf_token_node_wiring.py:757: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+test/test_hf_token_node_wiring.py:657: in keyed_node
+    node._hf_token_key = crypto.RobotKey.generate()
+                         ^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+cls = <class 'physical_ai_server.data_processing.hf_token_crypto.RobotKey'>
+
+    @classmethod
+    def generate(cls) -> 'RobotKey':
+>       from cryptography.hazmat.primitives.asymmetric import ec
+E       ModuleNotFoundError: No module named 'cryptography'
+
+physical_ai_server/data_processing/hf_token_crypto.py:204: ModuleNotFoundError
+_ TestReplayedValues.test_a_full_record_rotates_the_key_and_kills_every_older_envelope _
+
+self = <test_hf_token_node_wiring.TestReplayedValues testMethod=test_a_full_record_rotates_the_key_and_kills_every_older_envelope>
+
+    def test_a_full_record_rotates_the_key_and_kills_every_older_envelope(self):
+        keydir = os.path.join(self._tmp.name, 'robot-key')
+        os.makedirs(keydir)
+>       node = self.keyed_node()
+               ^^^^^^^^^^^^^^^^^
+
+test/test_hf_token_node_wiring.py:893: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+test/test_hf_token_node_wiring.py:845: in keyed_node
+    node._hf_token_key = crypto.RobotKey.generate()
+                         ^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+cls = <class 'physical_ai_server.data_processing.hf_token_crypto.RobotKey'>
+
+    @classmethod
+    def generate(cls) -> 'RobotKey':
+>       from cryptography.hazmat.primitives.asymmetric import ec
+E       ModuleNotFoundError: No module named 'cryptography'
+
+physical_ai_server/data_processing/hf_token_crypto.py:204: ModuleNotFoundError
+_ TestReplayedValues.test_a_genuine_second_push_of_the_same_token_is_fresh_and_accepted _
+
+self = <test_hf_token_node_wiring.TestReplayedValues testMethod=test_a_genuine_second_push_of_the_same_token_is_fresh_and_accepted>
+
+    def test_a_genuine_second_push_of_the_same_token_is_fresh_and_accepted(self):
+>       node = self.keyed_node()
+               ^^^^^^^^^^^^^^^^^
+
+test/test_hf_token_node_wiring.py:874: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+test/test_hf_token_node_wiring.py:845: in keyed_node
+    node._hf_token_key = crypto.RobotKey.generate()
+                         ^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+cls = <class 'physical_ai_server.data_processing.hf_token_crypto.RobotKey'>
+
+    @classmethod
+    def generate(cls) -> 'RobotKey':
+>       from cryptography.hazmat.primitives.asymmetric import ec
+E       ModuleNotFoundError: No module named 'cryptography'
+
+physical_ai_server/data_processing/hf_token_crypto.py:204: ModuleNotFoundError
+_ TestReplayedValues.test_a_replay_after_the_victims_sign_out_is_refused_and_the_slot_stays_empty _
+
+self = <test_hf_token_node_wiring.TestReplayedValues testMethod=test_a_replay_after_the_victims_sign_out_is_refused_and_the_slot_stays_empty>
+
+    def test_a_replay_after_the_victims_sign_out_is_refused_and_the_slot_stays_empty(self):
+>       node = self.keyed_node()
+               ^^^^^^^^^^^^^^^^^
+
+test/test_hf_token_node_wiring.py:852: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+test/test_hf_token_node_wiring.py:845: in keyed_node
+    node._hf_token_key = crypto.RobotKey.generate()
+                         ^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+cls = <class 'physical_ai_server.data_processing.hf_token_crypto.RobotKey'>
+
+    @classmethod
+    def generate(cls) -> 'RobotKey':
+>       from cryptography.hazmat.primitives.asymmetric import ec
+E       ModuleNotFoundError: No module named 'cryptography'
+
+physical_ai_server/data_processing/hf_token_crypto.py:204: ModuleNotFoundError
+___ TestReplayedValues.test_a_replayed_clear_is_only_a_clear_anyone_may_send ___
+
+self = <test_hf_token_node_wiring.TestReplayedValues testMethod=test_a_replayed_clear_is_only_a_clear_anyone_may_send>
+
+    def test_a_replayed_clear_is_only_a_clear_anyone_may_send(self):
+        """Clearing is the empty string in the clear, never an envelope: any
+        session holder can send it, so replaying one adds nothing (no change)."""
+>       node = self.keyed_node()
+               ^^^^^^^^^^^^^^^^^
+
+test/test_hf_token_node_wiring.py:883: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+test/test_hf_token_node_wiring.py:845: in keyed_node
+    node._hf_token_key = crypto.RobotKey.generate()
+                         ^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+cls = <class 'physical_ai_server.data_processing.hf_token_crypto.RobotKey'>
+
+    @classmethod
+    def generate(cls) -> 'RobotKey':
+>       from cryptography.hazmat.primitives.asymmetric import ec
+E       ModuleNotFoundError: No module named 'cryptography'
+
+physical_ai_server/data_processing/hf_token_crypto.py:204: ModuleNotFoundError
+_ TestReplayedValues.test_a_value_refused_while_busy_still_cannot_be_replayed_later _
+
+self = <test_hf_token_node_wiring.TestReplayedValues testMethod=test_a_value_refused_while_busy_still_cannot_be_replayed_later>
+
+    def test_a_value_refused_while_busy_still_cannot_be_replayed_later(self):
+>       node = self.keyed_node()
+               ^^^^^^^^^^^^^^^^^
+
+test/test_hf_token_node_wiring.py:863: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+test/test_hf_token_node_wiring.py:845: in keyed_node
+    node._hf_token_key = crypto.RobotKey.generate()
+                         ^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+cls = <class 'physical_ai_server.data_processing.hf_token_crypto.RobotKey'>
+
+    @classmethod
+    def generate(cls) -> 'RobotKey':
+>       from cryptography.hazmat.primitives.asymmetric import ec
+E       ModuleNotFoundError: No module named 'cryptography'
+
+physical_ai_server/data_processing/hf_token_crypto.py:204: ModuleNotFoundError
+________ TestReplayedValues.test_the_refusal_names_nothing_of_the_value ________
+
+self = <test_hf_token_node_wiring.TestReplayedValues testMethod=test_the_refusal_names_nothing_of_the_value>
+
+    def test_the_refusal_names_nothing_of_the_value(self):
+>       node = self.keyed_node()
+               ^^^^^^^^^^^^^^^^^
+
+test/test_hf_token_node_wiring.py:914: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+test/test_hf_token_node_wiring.py:845: in keyed_node
+    node._hf_token_key = crypto.RobotKey.generate()
+                         ^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+cls = <class 'physical_ai_server.data_processing.hf_token_crypto.RobotKey'>
+
+    @classmethod
+    def generate(cls) -> 'RobotKey':
+>       from cryptography.hazmat.primitives.asymmetric import ec
+E       ModuleNotFoundError: No module named 'cryptography'
+
+physical_ai_server/data_processing/hf_token_crypto.py:204: ModuleNotFoundError
+____________________ test_outputs_use_the_default_templates ____________________
+
+tmp_path = PosixPath('/private/var/folders/6y/yfrbkh391yg68n71rj3kmp6h0000gn/T/pytest-of-svenborodun/pytest-182/test_outputs_use_the_default_t0')
+
+    def test_outputs_use_the_default_templates(tmp_path):
+>       src_root = build_real_dataset(tmp_path / 'ds' / 'lena-schmidt' / 'omx_f_real', sessions=((12, 13, 12),))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+test/test_v3_surgery_layout.py:430: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+root = PosixPath('/private/var/folders/6y/yfrbkh391yg68n71rj3kmp6h0000gn/T/pytest-of-svenborodun/pytest-182/test_outputs_use_the_default_t0/ds/lena-schmidt/omx_f_real')
+
+    def build_real_dataset(root, *, sessions=((20, 21, 22),), cameras=('gripper', 'scene'), seed=0,
+                           motion=None, video_mb=None, h=48, w=64, tasks=None):
+        """A dataset written by the RECORDER's writer (LeRobotDatasetWrapper, h264,
+        streaming encoding). Each session is a resumed writer (a new video file and
+        a new meta/episodes file, P4/P15). Requires LeRobot."""
+        pytest.importorskip('lerobot')
+>       from lerobot.datasets.utils import DEFAULT_FEATURES
+E       ImportError: cannot import name 'DEFAULT_FEATURES' from 'lerobot.datasets.utils' (/Users/svenborodun/lerobot/src/lerobot/datasets/utils.py)
+
+test/test_v3_surgery_layout.py:228: ImportError
+=============================== warnings summary ===============================
+test/test_arm_check_target_fence.py::test_the_route_from_home_keeps_the_target_clear[v1]
+test/test_arm_check_target_fence.py::test_the_route_from_home_keeps_the_target_clear[omx]
+test/test_arm_check_target_fence.py::test_every_start_inside_the_home_tolerance_keeps_the_target_clear[v1]
+test/test_arm_check_target_fence.py::test_every_start_inside_the_home_tolerance_keeps_the_target_clear[omx]
+test/test_arm_check_target_fence.py::test_the_fence_fails_from_the_observation_pose[v1]
+test/test_arm_check_target_fence.py::test_the_fence_fails_from_the_observation_pose[omx]
+  /Users/svenborodun/Desktop/eduboticscode/Testre/physical_ai_tools/physical_ai_server/test/test_arm_check_target_fence.py:131: RuntimeWarning: divide by zero encountered in matmul
+    pb = (Xb @ u.T).T
+
+test/test_arm_check_target_fence.py::test_the_route_from_home_keeps_the_target_clear[v1]
+test/test_arm_check_target_fence.py::test_the_route_from_home_keeps_the_target_clear[omx]
+test/test_arm_check_target_fence.py::test_every_start_inside_the_home_tolerance_keeps_the_target_clear[v1]
+test/test_arm_check_target_fence.py::test_every_start_inside_the_home_tolerance_keeps_the_target_clear[omx]
+test/test_arm_check_target_fence.py::test_the_fence_fails_from_the_observation_pose[v1]
+test/test_arm_check_target_fence.py::test_the_fence_fails_from_the_observation_pose[omx]
+  /Users/svenborodun/Desktop/eduboticscode/Testre/physical_ai_tools/physical_ai_server/test/test_arm_check_target_fence.py:131: RuntimeWarning: overflow encountered in matmul
+    pb = (Xb @ u.T).T
+
+test/test_arm_check_target_fence.py::test_the_route_from_home_keeps_the_target_clear[v1]
+test/test_arm_check_target_fence.py::test_the_route_from_home_keeps_the_target_clear[omx]
+test/test_arm_check_target_fence.py::test_every_start_inside_the_home_tolerance_keeps_the_target_clear[v1]
+test/test_arm_check_target_fence.py::test_every_start_inside_the_home_tolerance_keeps_the_target_clear[omx]
+test/test_arm_check_target_fence.py::test_the_fence_fails_from_the_observation_pose[v1]
+test/test_arm_check_target_fence.py::test_the_fence_fails_from_the_observation_pose[omx]
+  /Users/svenborodun/Desktop/eduboticscode/Testre/physical_ai_tools/physical_ai_server/test/test_arm_check_target_fence.py:131: RuntimeWarning: invalid value encountered in matmul
+    pb = (Xb @ u.T).T
+
+test/test_arm_geometry_v1.py::test_boxes_contain_every_mesh_vertex
+  /Users/svenborodun/Desktop/eduboticscode/Testre/physical_ai_tools/physical_ai_server/test/test_arm_geometry_v1.py:172: RuntimeWarning: divide by zero encountered in matmul
+    world = (urdf.vertices(child) @ frames[child][:3, :3].T
+
+test/test_arm_geometry_v1.py::test_boxes_contain_every_mesh_vertex
+  /Users/svenborodun/Desktop/eduboticscode/Testre/physical_ai_tools/physical_ai_server/test/test_arm_geometry_v1.py:172: RuntimeWarning: overflow encountered in matmul
+    world = (urdf.vertices(child) @ frames[child][:3, :3].T
+
+test/test_arm_geometry_v1.py::test_boxes_contain_every_mesh_vertex
+  /Users/svenborodun/Desktop/eduboticscode/Testre/physical_ai_tools/physical_ai_server/test/test_arm_geometry_v1.py:172: RuntimeWarning: invalid value encountered in matmul
+    world = (urdf.vertices(child) @ frames[child][:3, :3].T
+
+test/test_arm_geometry_v1.py::test_boxes_contain_every_mesh_vertex
+  /Users/svenborodun/Desktop/eduboticscode/Testre/physical_ai_tools/physical_ai_server/test/test_arm_geometry_v1.py:174: RuntimeWarning: divide by zero encountered in matmul
+    local = (world - t5[:3, 3]) @ t5[:3, :3]
+
+test/test_arm_geometry_v1.py::test_boxes_contain_every_mesh_vertex
+  /Users/svenborodun/Desktop/eduboticscode/Testre/physical_ai_tools/physical_ai_server/test/test_arm_geometry_v1.py:174: RuntimeWarning: overflow encountered in matmul
+    local = (world - t5[:3, 3]) @ t5[:3, :3]
+
+test/test_arm_geometry_v1.py::test_boxes_contain_every_mesh_vertex
+  /Users/svenborodun/Desktop/eduboticscode/Testre/physical_ai_tools/physical_ai_server/test/test_arm_geometry_v1.py:174: RuntimeWarning: invalid value encountered in matmul
+    local = (world - t5[:3, 3]) @ t5[:3, :3]
+
+test/test_arm_geometry_v1.py::test_the_full_resolution_extents_belong_to_the_shipped_meshes
+  /Users/svenborodun/Desktop/eduboticscode/Testre/physical_ai_tools/physical_ai_server/test/test_arm_geometry_v1.py:187: RuntimeWarning: divide by zero encountered in matmul
+    world = np.concatenate([urdf.vertices(c) @ frames[c][:3, :3].T + frames[c][:3, 3]
+
+test/test_arm_geometry_v1.py::test_the_full_resolution_extents_belong_to_the_shipped_meshes
+  /Users/svenborodun/Desktop/eduboticscode/Testre/physical_ai_tools/physical_ai_server/test/test_arm_geometry_v1.py:187: RuntimeWarning: overflow encountered in matmul
+    world = np.concatenate([urdf.vertices(c) @ frames[c][:3, :3].T + frames[c][:3, 3]
+
+test/test_arm_geometry_v1.py::test_the_full_resolution_extents_belong_to_the_shipped_meshes
+  /Users/svenborodun/Desktop/eduboticscode/Testre/physical_ai_tools/physical_ai_server/test/test_arm_geometry_v1.py:187: RuntimeWarning: invalid value encountered in matmul
+    world = np.concatenate([urdf.vertices(c) @ frames[c][:3, :3].T + frames[c][:3, 3]
+
+test/test_arm_geometry_v1.py::test_the_full_resolution_extents_belong_to_the_shipped_meshes
+  /Users/svenborodun/Desktop/eduboticscode/Testre/physical_ai_tools/physical_ai_server/test/test_arm_geometry_v1.py:189: RuntimeWarning: divide by zero encountered in matmul
+    return (world - t5[:3, 3]) @ t5[:3, :3]
+
+test/test_arm_geometry_v1.py::test_the_full_resolution_extents_belong_to_the_shipped_meshes
+  /Users/svenborodun/Desktop/eduboticscode/Testre/physical_ai_tools/physical_ai_server/test/test_arm_geometry_v1.py:189: RuntimeWarning: overflow encountered in matmul
+    return (world - t5[:3, 3]) @ t5[:3, :3]
+
+test/test_arm_geometry_v1.py::test_the_full_resolution_extents_belong_to_the_shipped_meshes
+  /Users/svenborodun/Desktop/eduboticscode/Testre/physical_ai_tools/physical_ai_server/test/test_arm_geometry_v1.py:189: RuntimeWarning: invalid value encountered in matmul
+    return (world - t5[:3, 3]) @ t5[:3, :3]
+
+test/test_arm_geometry_v1.py::test_floor_clearance_is_exact_at_home
+test/test_arm_geometry_v1.py::test_the_profile_home_is_exact_and_clear_at_every_claw_opening
+test/test_arm_geometry_v1.py::test_floor_clearance_is_a_sound_lower_bound_on_the_real_meshes
+test/test_arm_geometry_v1.py::test_the_position_floor_check_never_refuses_a_pose_the_meshes_clear
+test/test_arm_geometry_v1.py::test_the_position_floor_check_never_refuses_a_hand_opened_claw_the_meshes_clear
+test/test_arm_geometry_v1.py::test_the_replay_floor_credit_never_refuses_a_pose_touching_its_table
+  /Users/svenborodun/Desktop/eduboticscode/Testre/physical_ai_tools/physical_ai_server/test/test_arm_geometry_v1.py:306: RuntimeWarning: divide by zero encountered in matmul
+    return min(float((v @ frames[link][2, :3]).min() + frames[link][2, 3])
+
+test/test_arm_geometry_v1.py::test_floor_clearance_is_exact_at_home
+test/test_arm_geometry_v1.py::test_the_profile_home_is_exact_and_clear_at_every_claw_opening
+test/test_arm_geometry_v1.py::test_floor_clearance_is_a_sound_lower_bound_on_the_real_meshes
+test/test_arm_geometry_v1.py::test_the_position_floor_check_never_refuses_a_pose_the_meshes_clear
+test/test_arm_geometry_v1.py::test_the_position_floor_check_never_refuses_a_hand_opened_claw_the_meshes_clear
+test/test_arm_geometry_v1.py::test_the_replay_floor_credit_never_refuses_a_pose_touching_its_table
+  /Users/svenborodun/Desktop/eduboticscode/Testre/physical_ai_tools/physical_ai_server/test/test_arm_geometry_v1.py:306: RuntimeWarning: overflow encountered in matmul
+    return min(float((v @ frames[link][2, :3]).min() + frames[link][2, 3])
+
+test/test_arm_geometry_v1.py::test_floor_clearance_is_exact_at_home
+test/test_arm_geometry_v1.py::test_the_profile_home_is_exact_and_clear_at_every_claw_opening
+test/test_arm_geometry_v1.py::test_floor_clearance_is_a_sound_lower_bound_on_the_real_meshes
+test/test_arm_geometry_v1.py::test_the_position_floor_check_never_refuses_a_pose_the_meshes_clear
+test/test_arm_geometry_v1.py::test_the_position_floor_check_never_refuses_a_hand_opened_claw_the_meshes_clear
+test/test_arm_geometry_v1.py::test_the_replay_floor_credit_never_refuses_a_pose_touching_its_table
+  /Users/svenborodun/Desktop/eduboticscode/Testre/physical_ai_tools/physical_ai_server/test/test_arm_geometry_v1.py:306: RuntimeWarning: invalid value encountered in matmul
+    return min(float((v @ frames[link][2, :3]).min() + frames[link][2, 3])
+
+test/test_arrival_trim.py::test_no_free_arm_arrival_of_an_arm_without_the_droop_warning_exceeds_the_skip_bound[omx-15]
+test/test_arrival_trim.py::test_no_free_arm_arrival_of_an_arm_without_the_droop_warning_exceeds_the_skip_bound[v1-35]
+test/test_arrival_trim.py::test_an_omx_built_to_sag_0_18_rad_at_the_arm_check_poses_exceeds_the_cap_at_a_far_edge_grasp
+  /Users/svenborodun/Desktop/eduboticscode/Testre/physical_ai_tools/physical_ai_server/test/autocal_sim.py:207: RuntimeWarning: divide by zero encountered in matmul
+    U += G * m * (F[:, fi, 2, 3] + F[:, fi, 2, :3] @ np.asarray(c))
+
+test/test_arrival_trim.py::test_no_free_arm_arrival_of_an_arm_without_the_droop_warning_exceeds_the_skip_bound[omx-15]
+test/test_arrival_trim.py::test_no_free_arm_arrival_of_an_arm_without_the_droop_warning_exceeds_the_skip_bound[v1-35]
+test/test_arrival_trim.py::test_an_omx_built_to_sag_0_18_rad_at_the_arm_check_poses_exceeds_the_cap_at_a_far_edge_grasp
+  /Users/svenborodun/Desktop/eduboticscode/Testre/physical_ai_tools/physical_ai_server/test/autocal_sim.py:207: RuntimeWarning: overflow encountered in matmul
+    U += G * m * (F[:, fi, 2, 3] + F[:, fi, 2, :3] @ np.asarray(c))
+
+test/test_arrival_trim.py::test_no_free_arm_arrival_of_an_arm_without_the_droop_warning_exceeds_the_skip_bound[omx-15]
+test/test_arrival_trim.py::test_no_free_arm_arrival_of_an_arm_without_the_droop_warning_exceeds_the_skip_bound[v1-35]
+test/test_arrival_trim.py::test_an_omx_built_to_sag_0_18_rad_at_the_arm_check_poses_exceeds_the_cap_at_a_far_edge_grasp
+  /Users/svenborodun/Desktop/eduboticscode/Testre/physical_ai_tools/physical_ai_server/test/autocal_sim.py:207: RuntimeWarning: invalid value encountered in matmul
+    U += G * m * (F[:, fi, 2, 3] + F[:, fi, 2, :3] @ np.asarray(c))
+
+test/test_autocal_arm_check.py: 36 warnings
+test/test_autocal_handheld.py: 43 warnings
+test/test_autocal_montecarlo.py: 2 warnings
+test/test_autocal_service.py: 10 warnings
+test/test_autocal_tower_pose.py: 18 warnings
+  /Users/svenborodun/Desktop/eduboticscode/Testre/physical_ai_tools/physical_ai_server/physical_ai_server/workflow/autocal/lm.py:138: RuntimeWarning: divide by zero encountered in matmul
+    cost = float(r @ r)
+
+test/test_autocal_arm_check.py: 36 warnings
+test/test_autocal_handheld.py: 43 warnings
+test/test_autocal_montecarlo.py: 2 warnings
+test/test_autocal_service.py: 10 warnings
+test/test_autocal_tower_pose.py: 18 warnings
+  /Users/svenborodun/Desktop/eduboticscode/Testre/physical_ai_tools/physical_ai_server/physical_ai_server/workflow/autocal/lm.py:138: RuntimeWarning: overflow encountered in matmul
+    cost = float(r @ r)
+
+test/test_autocal_arm_check.py: 36 warnings
+test/test_autocal_handheld.py: 43 warnings
+test/test_autocal_montecarlo.py: 2 warnings
+test/test_autocal_service.py: 10 warnings
+test/test_autocal_tower_pose.py: 18 warnings
+  /Users/svenborodun/Desktop/eduboticscode/Testre/physical_ai_tools/physical_ai_server/physical_ai_server/workflow/autocal/lm.py:138: RuntimeWarning: invalid value encountered in matmul
+    cost = float(r @ r)
+
+test/test_autocal_arm_check.py: 36 warnings
+test/test_autocal_handheld.py: 43 warnings
+test/test_autocal_montecarlo.py: 2 warnings
+test/test_autocal_service.py: 10 warnings
+test/test_autocal_tower_pose.py: 18 warnings
+  /Users/svenborodun/Desktop/eduboticscode/Testre/physical_ai_tools/physical_ai_server/physical_ai_server/workflow/autocal/lm.py:160: RuntimeWarning: divide by zero encountered in matmul
+    cn = float(rn @ rn)
+
+test/test_autocal_arm_check.py: 36 warnings
+test/test_autocal_handheld.py: 43 warnings
+test/test_autocal_montecarlo.py: 2 warnings
+test/test_autocal_service.py: 10 warnings
+test/test_autocal_tower_pose.py: 18 warnings
+  /Users/svenborodun/Desktop/eduboticscode/Testre/physical_ai_tools/physical_ai_server/physical_ai_server/workflow/autocal/lm.py:160: RuntimeWarning: overflow encountered in matmul
+    cn = float(rn @ rn)
+
+test/test_autocal_arm_check.py: 36 warnings
+test/test_autocal_handheld.py: 43 warnings
+test/test_autocal_montecarlo.py: 2 warnings
+test/test_autocal_service.py: 10 warnings
+test/test_autocal_tower_pose.py: 18 warnings
+  /Users/svenborodun/Desktop/eduboticscode/Testre/physical_ai_tools/physical_ai_server/physical_ai_server/workflow/autocal/lm.py:160: RuntimeWarning: invalid value encountered in matmul
+    cn = float(rn @ rn)
+
+test/test_autocal_arm_check.py: 36 warnings
+test/test_autocal_handheld.py: 43 warnings
+test/test_autocal_montecarlo.py: 2 warnings
+test/test_autocal_service.py: 10 warnings
+test/test_autocal_tower_pose.py: 18 warnings
+  /Users/svenborodun/Desktop/eduboticscode/Testre/physical_ai_tools/physical_ai_server/physical_ai_server/workflow/autocal/lm.py:172: RuntimeWarning: divide by zero encountered in matmul
+    return Result(p=p, cost=cost, data_cost=float(rd @ rd), iterations=it,
+
+test/test_autocal_arm_check.py: 36 warnings
+test/test_autocal_handheld.py: 43 warnings
+test/test_autocal_montecarlo.py: 2 warnings
+test/test_autocal_service.py: 10 warnings
+test/test_autocal_tower_pose.py: 18 warnings
+  /Users/svenborodun/Desktop/eduboticscode/Testre/physical_ai_tools/physical_ai_server/physical_ai_server/workflow/autocal/lm.py:172: RuntimeWarning: overflow encountered in matmul
+    return Result(p=p, cost=cost, data_cost=float(rd @ rd), iterations=it,
+
+test/test_autocal_arm_check.py: 36 warnings
+test/test_autocal_handheld.py: 43 warnings
+test/test_autocal_montecarlo.py: 2 warnings
+test/test_autocal_service.py: 10 warnings
+test/test_autocal_tower_pose.py: 18 warnings
+  /Users/svenborodun/Desktop/eduboticscode/Testre/physical_ai_tools/physical_ai_server/physical_ai_server/workflow/autocal/lm.py:172: RuntimeWarning: invalid value encountered in matmul
+    return Result(p=p, cost=cost, data_cost=float(rd @ rd), iterations=it,
+
+test/test_autocal_arm_check.py::test_every_point_unprojected_on_purpose_lies_inside_the_lens_gate_s_field[v1]
+test/test_autocal_arm_check.py::test_every_point_unprojected_on_purpose_lies_inside_the_lens_gate_s_field[omx]
+  /Users/svenborodun/Desktop/eduboticscode/Testre/physical_ai_tools/physical_ai_server/test/test_autocal_arm_check.py:425: RuntimeWarning: divide by zero encountered in matmul
+    Xc = np.asarray(X, dtype=np.float64).reshape(-1, 3) @ R.T + t
+
+test/test_autocal_arm_check.py::test_every_point_unprojected_on_purpose_lies_inside_the_lens_gate_s_field[v1]
+test/test_autocal_arm_check.py::test_every_point_unprojected_on_purpose_lies_inside_the_lens_gate_s_field[omx]
+  /Users/svenborodun/Desktop/eduboticscode/Testre/physical_ai_tools/physical_ai_server/test/test_autocal_arm_check.py:425: RuntimeWarning: overflow encountered in matmul
+    Xc = np.asarray(X, dtype=np.float64).reshape(-1, 3) @ R.T + t
+
+test/test_autocal_arm_check.py::test_every_point_unprojected_on_purpose_lies_inside_the_lens_gate_s_field[v1]
+test/test_autocal_arm_check.py::test_every_point_unprojected_on_purpose_lies_inside_the_lens_gate_s_field[omx]
+  /Users/svenborodun/Desktop/eduboticscode/Testre/physical_ai_tools/physical_ai_server/test/test_autocal_arm_check.py:425: RuntimeWarning: invalid value encountered in matmul
+    Xc = np.asarray(X, dtype=np.float64).reshape(-1, 3) @ R.T + t
+
+test/test_autocal_lm.py::test_the_step_solve_is_the_cholesky_solve_of_lapack_at_every_size
+  /Users/svenborodun/Desktop/eduboticscode/Testre/physical_ai_tools/physical_ai_server/test/test_autocal_lm.py:89: RuntimeWarning: divide by zero encountered in matmul
+    return J.T @ J + np.diag(rng.uniform(1e-6, 1.0, n)), rng.normal(size=n)
+
+test/test_autocal_lm.py::test_the_step_solve_is_the_cholesky_solve_of_lapack_at_every_size
+  /Users/svenborodun/Desktop/eduboticscode/Testre/physical_ai_tools/physical_ai_server/test/test_autocal_lm.py:89: RuntimeWarning: overflow encountered in matmul
+    return J.T @ J + np.diag(rng.uniform(1e-6, 1.0, n)), rng.normal(size=n)
+
+test/test_autocal_lm.py::test_the_step_solve_is_the_cholesky_solve_of_lapack_at_every_size
+  /Users/svenborodun/Desktop/eduboticscode/Testre/physical_ai_tools/physical_ai_server/test/test_autocal_lm.py:89: RuntimeWarning: invalid value encountered in matmul
+    return J.T @ J + np.diag(rng.uniform(1e-6, 1.0, n)), rng.normal(size=n)
+
+test/test_fixture_guard.py: 19 warnings
+test/test_observation_route_ladder.py: 2 warnings
+test/test_tower_guard.py: 4 warnings
+  /Users/svenborodun/Desktop/eduboticscode/Testre/physical_ai_tools/physical_ai_server/test/test_fixture_guard.py:83: RuntimeWarning: divide by zero encountered in matmul
+    out[:, i, :3, 3] = pos @ world.T
+
+test/test_fixture_guard.py: 19 warnings
+test/test_observation_route_ladder.py: 2 warnings
+test/test_tower_guard.py: 4 warnings
+  /Users/svenborodun/Desktop/eduboticscode/Testre/physical_ai_tools/physical_ai_server/test/test_fixture_guard.py:83: RuntimeWarning: overflow encountered in matmul
+    out[:, i, :3, 3] = pos @ world.T
+
+test/test_fixture_guard.py: 19 warnings
+test/test_observation_route_ladder.py: 2 warnings
+test/test_tower_guard.py: 4 warnings
+  /Users/svenborodun/Desktop/eduboticscode/Testre/physical_ai_tools/physical_ai_server/test/test_fixture_guard.py:83: RuntimeWarning: invalid value encountered in matmul
+    out[:, i, :3, 3] = pos @ world.T
+
+test/test_fixture_guard.py::test_every_r_j_is_a_proven_upper_bound[v1]
+test/test_fixture_guard.py::test_every_r_j_is_a_proven_upper_bound[omx]
+  /Users/svenborodun/Desktop/eduboticscode/Testre/physical_ai_tools/physical_ai_server/test/test_fixture_guard.py:371: RuntimeWarning: divide by zero encountered in matmul
+    w = local[k] @ f0[k, :3, :3].T + o[k] - o[j]
+
+test/test_fixture_guard.py::test_every_r_j_is_a_proven_upper_bound[v1]
+test/test_fixture_guard.py::test_every_r_j_is_a_proven_upper_bound[omx]
+  /Users/svenborodun/Desktop/eduboticscode/Testre/physical_ai_tools/physical_ai_server/test/test_fixture_guard.py:371: RuntimeWarning: overflow encountered in matmul
+    w = local[k] @ f0[k, :3, :3].T + o[k] - o[j]
+
+test/test_fixture_guard.py::test_every_r_j_is_a_proven_upper_bound[v1]
+test/test_fixture_guard.py::test_every_r_j_is_a_proven_upper_bound[omx]
+  /Users/svenborodun/Desktop/eduboticscode/Testre/physical_ai_tools/physical_ai_server/test/test_fixture_guard.py:371: RuntimeWarning: invalid value encountered in matmul
+    w = local[k] @ f0[k, :3, :3].T + o[k] - o[j]
+
+test/test_fixture_guard.py::test_every_r_j_is_a_proven_upper_bound[v1]
+test/test_fixture_guard.py::test_every_r_j_is_a_proven_upper_bound[omx]
+  /Users/svenborodun/Desktop/eduboticscode/Testre/physical_ai_tools/physical_ai_server/test/test_fixture_guard.py:372: RuntimeWarning: divide by zero encountered in matmul
+    d = float(np.linalg.norm(w - np.outer(w @ u, u), axis=1).max())
+
+test/test_fixture_guard.py::test_every_r_j_is_a_proven_upper_bound[v1]
+test/test_fixture_guard.py::test_every_r_j_is_a_proven_upper_bound[omx]
+  /Users/svenborodun/Desktop/eduboticscode/Testre/physical_ai_tools/physical_ai_server/test/test_fixture_guard.py:372: RuntimeWarning: overflow encountered in matmul
+    d = float(np.linalg.norm(w - np.outer(w @ u, u), axis=1).max())
+
+test/test_fixture_guard.py::test_every_r_j_is_a_proven_upper_bound[v1]
+test/test_fixture_guard.py::test_every_r_j_is_a_proven_upper_bound[omx]
+  /Users/svenborodun/Desktop/eduboticscode/Testre/physical_ai_tools/physical_ai_server/test/test_fixture_guard.py:372: RuntimeWarning: invalid value encountered in matmul
+    d = float(np.linalg.norm(w - np.outer(w @ u, u), axis=1).max())
+
+test/test_manual_relock_home_glide.py::test_v1_claw_tip_rise_never_over_credits_the_mesh_derived_truth
+  /Users/svenborodun/Desktop/eduboticscode/Testre/physical_ai_tools/physical_ai_server/test/test_manual_relock_home_glide.py:1149: RuntimeWarning: divide by zero encountered in matmul
+    ((cache['R0'] @ _rotz(angle) @ cache[key].T).T + np.array(origin))[:, 2].max()
+
+test/test_manual_relock_home_glide.py::test_v1_claw_tip_rise_never_over_credits_the_mesh_derived_truth
+  /Users/svenborodun/Desktop/eduboticscode/Testre/physical_ai_tools/physical_ai_server/test/test_manual_relock_home_glide.py:1149: RuntimeWarning: overflow encountered in matmul
+    ((cache['R0'] @ _rotz(angle) @ cache[key].T).T + np.array(origin))[:, 2].max()
+
+test/test_manual_relock_home_glide.py::test_v1_claw_tip_rise_never_over_credits_the_mesh_derived_truth
+  /Users/svenborodun/Desktop/eduboticscode/Testre/physical_ai_tools/physical_ai_server/test/test_manual_relock_home_glide.py:1149: RuntimeWarning: invalid value encountered in matmul
+    ((cache['R0'] @ _rotz(angle) @ cache[key].T).T + np.array(origin))[:, 2].max()
+
+test/test_tower_guard.py::test_arm_cells_is_a_fresh_render_of_the_shipped_meshes
+  /Users/svenborodun/Desktop/eduboticscode/Testre/tools/export_arm_cells.py:140: RuntimeWarning: divide by zero encountered in matmul
+    out.append((v @ t[:3, :3].T + t[:3, 3]).reshape(-1, 3, 3))
+
+test/test_tower_guard.py::test_arm_cells_is_a_fresh_render_of_the_shipped_meshes
+  /Users/svenborodun/Desktop/eduboticscode/Testre/tools/export_arm_cells.py:140: RuntimeWarning: overflow encountered in matmul
+    out.append((v @ t[:3, :3].T + t[:3, 3]).reshape(-1, 3, 3))
+
+test/test_tower_guard.py::test_arm_cells_is_a_fresh_render_of_the_shipped_meshes
+  /Users/svenborodun/Desktop/eduboticscode/Testre/tools/export_arm_cells.py:140: RuntimeWarning: invalid value encountered in matmul
+    out.append((v @ t[:3, :3].T + t[:3, 3]).reshape(-1, 3, 3))
+
+test/test_tower_guard.py::test_arm_cells_is_a_fresh_render_of_the_shipped_meshes
+  /Users/svenborodun/Desktop/eduboticscode/Testre/tools/export_arm_cells.py:207: RuntimeWarning: divide by zero encountered in matmul
+    hous.append((v @ t[:3, :3].T + t[:3, 3]).reshape(-1, 3, 3))
+
+test/test_tower_guard.py::test_arm_cells_is_a_fresh_render_of_the_shipped_meshes
+  /Users/svenborodun/Desktop/eduboticscode/Testre/tools/export_arm_cells.py:207: RuntimeWarning: overflow encountered in matmul
+    hous.append((v @ t[:3, :3].T + t[:3, 3]).reshape(-1, 3, 3))
+
+test/test_tower_guard.py::test_arm_cells_is_a_fresh_render_of_the_shipped_meshes
+  /Users/svenborodun/Desktop/eduboticscode/Testre/tools/export_arm_cells.py:207: RuntimeWarning: invalid value encountered in matmul
+    hous.append((v @ t[:3, :3].T + t[:3, 3]).reshape(-1, 3, 3))
+
+test/test_tower_guard.py::test_box_gap_is_a_lower_bound_of_the_mesh_gap[v1]
+test/test_tower_guard.py::test_box_gap_is_a_lower_bound_of_the_mesh_gap[omx]
+  /Users/svenborodun/Desktop/eduboticscode/Testre/physical_ai_tools/physical_ai_server/test/test_tower_guard.py:174: RuntimeWarning: divide by zero encountered in matmul
+    tri = (_stl(self.dir / mesh.get('filename')) * scale).reshape(-1, 3) @ t[:3, :3].T + t[:3, 3]
+
+test/test_tower_guard.py::test_box_gap_is_a_lower_bound_of_the_mesh_gap[v1]
+test/test_tower_guard.py::test_box_gap_is_a_lower_bound_of_the_mesh_gap[omx]
+  /Users/svenborodun/Desktop/eduboticscode/Testre/physical_ai_tools/physical_ai_server/test/test_tower_guard.py:174: RuntimeWarning: overflow encountered in matmul
+    tri = (_stl(self.dir / mesh.get('filename')) * scale).reshape(-1, 3) @ t[:3, :3].T + t[:3, 3]
+
+test/test_tower_guard.py::test_box_gap_is_a_lower_bound_of_the_mesh_gap[v1]
+test/test_tower_guard.py::test_box_gap_is_a_lower_bound_of_the_mesh_gap[omx]
+  /Users/svenborodun/Desktop/eduboticscode/Testre/physical_ai_tools/physical_ai_server/test/test_tower_guard.py:174: RuntimeWarning: invalid value encountered in matmul
+    tri = (_stl(self.dir / mesh.get('filename')) * scale).reshape(-1, 3) @ t[:3, :3].T + t[:3, 3]
+
+test/test_v1_ik.py::test_tool_length_matches_the_shipped_claw_mesh
+  /Users/svenborodun/Desktop/eduboticscode/Testre/physical_ai_tools/physical_ai_server/test/test_v1_ik.py:164: RuntimeWarning: divide by zero encountered in matmul
+    in_ee = (pivot[:3, :3] @ verts.T).T + pivot[:3, 3]
+
+test/test_v1_ik.py::test_tool_length_matches_the_shipped_claw_mesh
+  /Users/svenborodun/Desktop/eduboticscode/Testre/physical_ai_tools/physical_ai_server/test/test_v1_ik.py:164: RuntimeWarning: overflow encountered in matmul
+    in_ee = (pivot[:3, :3] @ verts.T).T + pivot[:3, 3]
+
+test/test_v1_ik.py::test_tool_length_matches_the_shipped_claw_mesh
+  /Users/svenborodun/Desktop/eduboticscode/Testre/physical_ai_tools/physical_ai_server/test/test_v1_ik.py:164: RuntimeWarning: invalid value encountered in matmul
+    in_ee = (pivot[:3, :3] @ verts.T).T + pivot[:3, 3]
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ============================
+FAILED test/test_autocal_service.py::test_every_pose_is_captured_with_ticks_a_little_more_than_a_period_apart[v1-1e-06]
+FAILED test/test_autocal_service.py::test_every_pose_is_captured_with_ticks_a_little_more_than_a_period_apart[v1-0.0003]
+FAILED test/test_autocal_service.py::test_every_pose_is_captured_with_ticks_a_little_more_than_a_period_apart[v1-0.03]
+FAILED test/test_autocal_service.py::test_every_pose_is_captured_with_ticks_a_little_more_than_a_period_apart[omx-1e-06]
+FAILED test/test_autocal_service.py::test_every_pose_is_captured_with_ticks_a_little_more_than_a_period_apart[omx-0.0003]
+FAILED test/test_autocal_service.py::test_every_pose_is_captured_with_ticks_a_little_more_than_a_period_apart[omx-0.03]
+FAILED test/test_autocal_service.py::test_every_pose_is_captured_with_jittered_ticks[v1]
+FAILED test/test_autocal_service.py::test_every_pose_is_captured_with_jittered_ticks[omx]
+FAILED test/test_autocal_service.py::test_slow_ticks_prove_rest_from_the_second_reading[v1]
+FAILED test/test_autocal_service.py::test_slow_ticks_prove_rest_from_the_second_reading[omx]
+FAILED test/test_autocal_service.py::test_rest_needs_a_full_window_of_readings[v1]
+FAILED test/test_autocal_service.py::test_rest_needs_a_full_window_of_readings[omx]
+FAILED test/test_autocal_service.py::test_a_reading_that_fails_breaks_the_rest[v1]
+FAILED test/test_autocal_service.py::test_a_reading_that_fails_breaks_the_rest[omx]
+FAILED test/test_autocal_service.py::test_a_long_gap_never_counts_as_seconds_of_rest[v1]
+FAILED test/test_autocal_service.py::test_a_long_gap_never_counts_as_seconds_of_rest[omx]
+FAILED test/test_autocal_service.py::test_the_readings_kept_stay_bounded[v1]
+FAILED test/test_autocal_service.py::test_the_readings_kept_stay_bounded[omx]
+FAILED test/test_autocal_service.py::test_the_capture_loop_comes_to_rest_on_the_real_clock[v1]
+FAILED test/test_autocal_service.py::test_the_capture_loop_comes_to_rest_on_the_real_clock[omx]
+FAILED test/test_cloud_inference_node.py::test_an_encrypted_start_opens_both_tokens_for_the_client
+FAILED test/test_cloud_inference_node.py::test_the_plain_tokens_of_the_windows_page_still_start
+FAILED test/test_cloud_inference_node.py::test_a_replayed_start_is_refused_without_starting_anything
+FAILED test/test_cloud_inference_node.py::test_an_envelope_for_another_kind_never_opens
+FAILED test/test_cloud_inference_node.py::test_an_envelope_for_the_key_before_a_restart_is_stale
+FAILED test/test_cloud_inference_node.py::test_a_node_without_a_key_refuses_an_envelope
+FAILED test/test_cloud_inference_node.py::test_a_decrypted_token_of_the_wrong_shape_is_the_usual_refusal
+FAILED test/test_cloud_inference_node.py::test_no_envelope_or_token_reaches_a_message_or_a_log_line
+FAILED test/test_cloud_inference_node.py::test_an_old_robot_refuses_an_envelope_in_german
+FAILED test/test_cloud_inference_node.py::test_a_full_record_rotates_the_shared_key
+FAILED test/test_dataset_card.py::test_the_real_card_has_valid_front_matter[True]
+FAILED test/test_dataset_card.py::test_the_real_card_has_valid_front_matter[False]
+FAILED test/test_hf_token_node_wiring.py::TestEncryptedToken::test_a_decrypted_bad_shape_is_refused_by_the_normal_rule
+FAILED test/test_hf_token_node_wiring.py::TestEncryptedToken::test_a_forged_register_hf_user_gains_nothing_from_what_the_pi_page_sends
+FAILED test/test_hf_token_node_wiring.py::TestEncryptedToken::test_a_node_without_a_key_refuses_an_encrypted_value
+FAILED test/test_hf_token_node_wiring.py::TestEncryptedToken::test_a_tampered_ciphertext_is_refused
+FAILED test/test_hf_token_node_wiring.py::TestEncryptedToken::test_an_encrypted_token_is_decrypted_and_stored
+FAILED test/test_hf_token_node_wiring.py::TestEncryptedToken::test_an_image_without_a_slot_advertises_no_key
+FAILED test/test_hf_token_node_wiring.py::TestEncryptedToken::test_an_old_robot_refuses_an_encrypted_value_as_a_malformed_token
+FAILED test/test_hf_token_node_wiring.py::TestEncryptedToken::test_another_key_id_is_refused_in_german_and_writes_nothing
+FAILED test/test_hf_token_node_wiring.py::TestEncryptedToken::test_clearing_stays_the_empty_string_and_a_plain_token_still_works
+FAILED test/test_hf_token_node_wiring.py::TestEncryptedToken::test_the_init_makes_a_fresh_key_each_start
+FAILED test/test_hf_token_node_wiring.py::TestEncryptedToken::test_the_init_writes_the_key_file_before_any_publish
+FAILED test/test_hf_token_node_wiring.py::TestEncryptedToken::test_the_same_token_while_busy_is_still_a_no_op_success
+FAILED test/test_hf_token_node_wiring.py::TestEncryptedToken::test_the_state_advertises_the_key_additively
+FAILED test/test_hf_token_node_wiring.py::TestEncryptedToken::test_the_wire_value_never_reaches_a_log_line
+FAILED test/test_hf_token_node_wiring.py::TestReplayedValues::test_a_full_record_rotates_the_key_and_kills_every_older_envelope
+FAILED test/test_hf_token_node_wiring.py::TestReplayedValues::test_a_genuine_second_push_of_the_same_token_is_fresh_and_accepted
+FAILED test/test_hf_token_node_wiring.py::TestReplayedValues::test_a_replay_after_the_victims_sign_out_is_refused_and_the_slot_stays_empty
+FAILED test/test_hf_token_node_wiring.py::TestReplayedValues::test_a_replayed_clear_is_only_a_clear_anyone_may_send
+FAILED test/test_hf_token_node_wiring.py::TestReplayedValues::test_a_value_refused_while_busy_still_cannot_be_replayed_later
+FAILED test/test_hf_token_node_wiring.py::TestReplayedValues::test_the_refusal_names_nothing_of_the_value
+FAILED test/test_v3_surgery_layout.py::test_outputs_use_the_default_templates
+ERROR test/test_chunk_engine_parity.py
+ERROR test/test_v3_surgery_compat_verify.py::test_a_clean_assembly_verifies
+ERROR test/test_v3_surgery_compat_verify.py::test_two_swapped_episodes_inside_a_data_file_are_row_order
+ERROR test/test_v3_surgery_compat_verify.py::test_one_changed_state_value_is_data
+ERROR test/test_v3_surgery_compat_verify.py::test_one_changed_per_episode_statistic_is_stats
+ERROR test/test_v3_surgery_compat_verify.py::test_a_truncated_output_video_is_a_problem_never_an_exception
+ERROR test/test_v3_surgery_compat_verify.py::test_a_source_with_another_column_order_assembles_and_verifies
+ERROR test/test_v3_surgery_compat_verify.py::test_the_data_file_roll_over[0.001-None]
+ERROR test/test_v3_surgery_compat_verify.py::test_the_data_file_roll_over[0.001-2]
+ERROR test/test_v3_surgery_compat_verify.py::test_the_data_file_roll_over[0.0001-1]
+ERROR test/test_v3_surgery_compat_verify.py::test_the_same_take_keeps_its_identity_through_the_engine
+ERROR test/test_v3_surgery_compat_verify.py::test_integrity_with_the_real_loader
+ERROR test/test_v3_surgery_compat_verify.py::test_integrity_and_verify_refuse_what_only_lerobots_loader_refuses
+ERROR test/test_v3_surgery_compat_verify.py::test_verify_decodes_with_lerobots_decoder
+53 failed, 4217 passed, 13 skipped, 1152 warnings, 14 errors in 1372.64s (0:22:52)
+exit=1

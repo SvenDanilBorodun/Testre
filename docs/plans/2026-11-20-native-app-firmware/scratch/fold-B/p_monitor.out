@@ -1,0 +1,7 @@
+healthy 100 Hz loop, 5 s                                                    -> no reset
+boot probe, silent bus: 16 pings x 12 ms each, then re-probe every 1 s      -> no reset
+NVS commit in idle HOLD: one 400 ms sector erase at t=1000                  -> no reset
+DFU: 64 sector erases of 400 ms, 512 programs of 3 ms, 5 ms apart           -> no reset
+bus task hung (no flash) at t=1000                                          -> reset at 1200.0 ms
+bus task hung right after a flash op                                        -> reset at 1600.0 ms
+TWDT (1 s, bus task) vs the longest single flash operation (400 ms sector erase; NVS and sequential OTA never erase a 64 KB block): margin 600 ms

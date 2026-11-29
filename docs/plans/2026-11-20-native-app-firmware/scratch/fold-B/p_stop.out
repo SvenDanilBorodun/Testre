@@ -1,0 +1,15 @@
+{'v': 0, 'vmeas': 0, 't_stop_us': 0, 'cycles': 0, 'dist': 0.0, 'bound': 0.0} | rev 3 literal divides by zero: True
+{'v': 1, 'vmeas': 0, 't_stop_us': 0, 'cycles': 0, 'dist': 0.0, 'bound': 0.0} | rev 3 literal divides by zero: False
+{'v': 50, 'vmeas': 0, 't_stop_us': 0, 'cycles': 0, 'dist': 0.0, 'bound': 0.0} | rev 3 literal divides by zero: False
+{'v': 99, 'vmeas': 0, 't_stop_us': 0, 'cycles': 0, 'dist': 0.0, 'bound': 0.0} | rev 3 literal divides by zero: False
+{'v': 100, 'vmeas': 100, 't_stop_us': 20000, 'cycles': 2, 'dist': 1.0, 'bound': 2.0} | rev 3 literal divides by zero: False
+{'v': 101, 'vmeas': 100, 't_stop_us': 20000, 'cycles': 2, 'dist': 1.01, 'bound': 2.03} | rev 3 literal divides by zero: False
+{'v': 250, 'vmeas': 200, 't_stop_us': 40000, 'cycles': 4, 'dist': 5.0, 'bound': 8.75} | rev 3 literal divides by zero: False
+{'v': 1000, 'vmeas': 1000, 't_stop_us': 200000, 'cycles': 20, 'dist': 99.98, 'bound': 110.0} | rev 3 literal divides by zero: False
+{'v': 2000, 'vmeas': 2000, 't_stop_us': 400000, 'cycles': 40, 'dist': 399.82, 'bound': 420.0} | rev 3 literal divides by zero: False
+{'v': 2840, 'vmeas': 2800, 't_stop_us': 560000, 'cycles': 56, 'dist': 794.64, 'bound': 834.96} | rev 3 literal divides by zero: False
+{'v': 5000, 'vmeas': 5000, 't_stop_us': 1000000, 'cycles': 100, 'dist': 2497.32, 'bound': 2550.0} | rev 3 literal divides by zero: False
+{'v': 20000, 'vmeas': 20000, 't_stop_us': 2000000, 'cycles': 200, 'dist': 19978.5, 'bound': 40200.0} | rev 3 literal divides by zero: False
+{'v': 204800, 'vmeas': 204800, 't_stop_us': 2000000, 'cycles': 200, 'dist': 204579.84, 'bound': 4196352.0} | rev 3 literal divides by zero: False
+largest (distance - bound) over every integer speed 0..2840 ticks/s: (0.0, 99)
+rev 3 read in seconds: ceil(2840/5000) = 1 s (spec said 0.568 s)

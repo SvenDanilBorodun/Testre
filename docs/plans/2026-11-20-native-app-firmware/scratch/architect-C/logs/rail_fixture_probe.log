@@ -1,0 +1,6 @@
+workflow_chunk [(30, 0.033333333, 1.0), (30, 0.033333333, 1.0)]
+replay_chunk [(25, 0.04, 1.0), (15, 0.04, 0.6)]
+inference_point [(1, 0.05, 0.05)]
+activation_home [(150, 0.02, 3.0)]
+entries 6 min step ns 19999999
+keys ['joint_names', 'measured_q_at_receipt', 'points', 'producer', 'torque_on'] bytes 62966

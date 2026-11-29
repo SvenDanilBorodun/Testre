@@ -1,0 +1,585 @@
+F...............................................training 101 attempt 2: no checkpoint beyond step 0 for 1200 s, lost (checkpoint_overdue)
+....training 101 attempt 2: no checkpoint beyond step 2500 for 1200 s, lost (checkpoint_overdue)
+.training 101 attempt 2: no checkpoint beyond step 0 for 1200 s, lost (checkpoint_overdue)
+....training 101 attempt 2: no checkpoint beyond step 12500 for 1200 s, lost (checkpoint_overdue)
+.training 101 attempt 3: checkpoint 2500 (attempt 1) refused by ckpt-bad train_config
+...training 101 attempt 2: checkpoint 2500 (attempt 1) refused by ckpt-bad train_config
+...training 101 attempt 2: kept copy 2500 refused (train_config)
+.........training 101 attempt 2: checkpoint 7500 refused (train_config: policy.type, content rule)
+.training 101 attempt 2: checkpoint 7500 refused (train_config: policy.type, content rule)
+.training 101 attempt 2: checkpoint 7500 refused (train_config: policy.type, content rule)
+.training 101 attempt 1: checkpoint 7500 refused (train_config: policy.type, content rule)
+...credit_admin_compensate failed: PgError (P0067)
+...EDUBOTICS_ADMIN_SESSION user=a
+.credit_admin_grant for teacher 11111111-1111-4111-8111-111111111111 failed: PgError
+............record_training_refusal(start, role) failed: RuntimeError
+....User profile not found: u-1
+..........credit history (teacher) failed: RuntimeError
+...credit_assign for student 44444444-4444-4444-8444-444444444444 failed: PgError
+........credit_set_member_limit failed: PgError
+........sync_datasets: proven name lookup failed for user=u1: RuntimeError
+................deletion-request withdrawal failed for user=anna: RuntimeError
+.........HF_TOKEN not set; skipping HF artifact cleanup for anna
+Student anna deleted but 1 HF repo(s) NOT erased: ['*']
+...deletion-request list failed for teacher=teacher-1: RuntimeError
+.....F........Student stu1 deleted but 6 HF repo(s) NOT erased: ['EduBotics-Solutions/private-org-data', 'alice/x', 'EduBotics-Solutions/org-ds', 'EduBotics-Solutions/act-sibling', 'EduBotics-Solutions/act-registered', 'bob/foreign-model']
+.Dataset registry query failed during HF cleanup: RuntimeError
+Model cross-reference query failed during HF cleanup: RuntimeError
+.Dataset registry query failed during HF cleanup: RuntimeError
+Model cross-reference query failed during HF cleanup: RuntimeError
+.Dataset registry query failed during HF cleanup: RuntimeError
+.Dataset registry query failed during HF cleanup: RuntimeError
+.Dataset registry query failed during HF cleanup: RuntimeError
+.Dataset registry query failed during HF cleanup: RuntimeError
+.Dataset registry query failed during HF cleanup: RuntimeError
+..HF delete model EduBotics-Solutions/forbidden failed: 403 Forbidden
+..HF delete model EduBotics-Solutions/act-stu1 failed: 403 Forbidden: you do not have permission on EduBotics-Solutions/act-stu1
+.Dataset registry query failed during HF cleanup: RuntimeError
+Model cross-reference query failed during HF cleanup: RuntimeError
+..HF_TOKEN not set; skipping HF artifact cleanup for stu1
+.......Student stu1 deleted but 1 HF repo(s) NOT erased: ['alice/x']
+.Student stu1 deleted but 1 HF repo(s) NOT erased: ['alice/x']
+......HF delete model EduBotics-Solutions/act-stu1 failed: 403 Forbidden: you do not have permission on EduBotics-Solutions/act-stu1
+.HF_TOKEN not set; skipping HF artifact cleanup for stu1
+...HF delete model EduBotics-Solutions/a failed: 403 Forbidden: you do not have permission on EduBotics-Solutions/a
+........HF delete model EduBotics-Solutions/act-stu1 failed: 403 Forbidden: you do not have permission on EduBotics-Solutions/act-stu1
+Student stu1 deleted but 1 HF repo(s) NOT erased: ['EduBotics-Solutions/act-stu1']
+..Dataset registry query failed during HF cleanup: RuntimeError
+Model cross-reference query failed during HF cleanup: RuntimeError
+Refusing to delete student stu1: dataset registry unreadable, so the workgroup-shared skip list is unknown
+...delete_user failed: foreign key violation 23503 trainings_user_id_fkey
+.Student stu1 deleted but 1 HF repo(s) NOT erased: ['alice/omx_f_pick']
+.Dataset registry query failed during HF cleanup: RuntimeError
+Refusing to delete student stu1: dataset registry unreadable, so the workgroup-shared skip list is unknown
+..Student stu1 deleted but 1 HF repo(s) NOT erased: ['alice/omx_f_pick']
+..Dataset registry query failed during HF cleanup: RuntimeError
+Refusing to delete student stu1: dataset registry unreadable, so the workgroup-shared skip list is unknown
+.delete_user failed: foreign key violation 23503 trainings_user_id_fkey
+.......................................hf whoami timed out after 0 s
+......hf whoami failed: status=401
+hf whoami failed: status=403
+.hf whoami failed: status=429
+hf whoami failed: status=500
+hf whoami failed: status=503
+hf whoami failed: status=404
+hf whoami failed: status=302
+hf whoami failed: ConnectionError status=None
+hf whoami failed: OSError status=None
+hf whoami failed: TimeoutError status=None
+............./Users/svenborodun/Desktop/eduboticscode/Testre/robotis_ai_setup/cloud_training_api/app/tests/test_hf_identity.py:119: ResourceWarning: unclosed file <_io.TextIOWrapper name='/Users/svenborodun/Desktop/eduboticscode/Testre/robotis_ai_setup/cloud_training_api/app/services/training_dispatch.py' mode='r' encoding='utf-8'>
+  tree = ast.parse(open(path, encoding="utf-8").read())
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+.........training 101: publish will be retried (keep copy RuntimeError)
+.training 101: publish will be retried (kept copy missing pretrained_model/config.json)
+.training 101: publish will be retried (kept head RuntimeError)
+.training 101: publish will be retried (hf RuntimeError)
+training 101: publish will be retried (kept head RuntimeError)
+.training 101: publish will be retried (capped checkpoint missing)
+.training 101: publish will be retried (hf RuntimeError)
+.......mirror for training 1 failed: AttributeError
+publish for training 1 failed: AttributeError
+publish for training 2 failed: AttributeError
+..log for training 101 failed: RuntimeError
+log for training 101 failed: RuntimeError
+log for training 101 failed: RuntimeError
+...training 101: mirror of step 10000 failed (preprocessor: a step names a class)
+.training 101: mirror of step 10000 failed (hf RuntimeError)
+....training 101: model refused (size/sha256 mismatch pretrained_model/model.safetensors)
+.training 101: model refused (preprocessor: a step names a class)
+.training 101: publish lease lost; stopped
+.training 101: publish lease lost; stopped
+..training 101: publish will be retried (read-back: model.safetensors blob mismatch)
+training 101: publish will be retried (read-back: config.json blob mismatch)
+..training 101: publish will be retried (hf RuntimeError)
+........ssssss...hf-token read failed user=11111111-2222-3333-4444-555555555555: RuntimeError
+hf-token read failed user=11111111-2222-3333-4444-555555555555: RuntimeError
+hf-token read failed user=11111111-2222-3333-4444-555555555555: RuntimeError
+......................................................training 101 attempt 1: checkpoint 2500 refused (train_config: policy.type, content rule)
+training 101 attempt 2: checkpoint 2500 refused (train_config: policy.type, content rule)
+training 101 attempt 3: checkpoint 2500 refused (train_config: policy.type, content rule)
+..........training 101: model refused (preprocessor: a step names a class)
+..............inference start presumed hung, not joined: user=u1
+....inference terminate pass failed: RuntimeError
+inference terminate pass failed: RuntimeError
+inference terminate pass failed: RuntimeError
+inference terminate pass failed: RuntimeError
+inference terminate pass failed: RuntimeError
+....inference late start failed: RuntimeError user=u1
+.......inference edge mark failed: 00000000-0000-4000-8000-000000000001 RuntimeError
+.....inference terminate_now failed: RuntimeError
+...inference get_url: unexpected answer str
+.....inference get_url timed out
+inference get_url timed out
+.inference get_url failed: RuntimeError
+..............inference arm: edge envelope does not open, session=2271e265-fb66-4f94-a249-661d200e6516
+...inference rpc heartbeat_inference_session_client failed: RuntimeError code=None
+....inference rpc inference_usage failed: RuntimeError code=None
+.........Finference rpc attach_inference_edge failed: RuntimeError code=None
+inference attach failed: SessionStoreError session=b6331eee-f05a-4f3d-b2f0-cb22db107979
+.....inference reserve failed: _PgError code=XX000 user=11111111-1111-4111-8111-111111111111
+....inference start: credentials of an unexpected shape, session=2a9b63f5-2ee2-4bb6-83c3-ba491eb97ffd
+inference start: credentials of an unexpected shape, session=7d5b1328-4aa6-4abe-b159-67f44bb5bef8
+inference start: credentials of an unexpected shape, session=090c7f83-316e-4e49-bcbe-7ce3ca35c36e
+inference start: credentials of an unexpected shape, session=e3b22fd5-7afd-4d3d-a400-97d541447a35
+...inference start failed: RuntimeError session=241211db-8ea7-43d5-9b5f-06cacedd05da user=11111111-1111-4111-8111-111111111111
+..inference start timed out (running): session=a41c032b-38fa-4a8f-ab62-33041da56850 user=11111111-1111-4111-8111-111111111111
+...inference start timed out (running): session=649680c4-8139-403e-998b-4f9dcb7047f4 user=11111111-1111-4111-8111-111111111111
+inference start failed: RuntimeError session=4e40a463-7d8c-423e-92a3-f0e56aa7bb52 user=11111111-1111-4111-8111-111111111111
+inference start: credentials of an unexpected shape, session=6d048c6a-5984-4093-9731-82c98d9e890e
+inference reserve failed: _PgError code=XX000 user=11111111-1111-4111-8111-111111111111
+.inference start timed out (running): session=be1ebf54-02e8-4744-b89c-b6129fabd2c7 user=11111111-1111-4111-8111-111111111111
+inference start failed: RuntimeError session=8ac78719-2897-458c-abd7-316c1a115614 user=11111111-1111-4111-8111-111111111111
+.inference start timed out (running): session=8d2cd8fb-4d65-41dd-9eba-2d4d55c96e20 user=11111111-1111-4111-8111-111111111111
+.inference start timed out (running): session=34756150-54e4-427c-8755-6398ed90708f user=11111111-1111-4111-8111-111111111111
+inference start timed out (running): session=af7cabf7-c549-4ae2-8182-795b1ab0fc69 user=11111111-1111-4111-8111-111111111111
+inference start timed out (running): session=205c7c0b-8bc7-4cff-950a-4f4a978fd041 user=11111111-1111-4111-8111-111111111111
+..inference start timed out (running): session=4bb0f4de-ec3c-46a4-8ec5-68d7c41df25e user=11111111-1111-4111-8111-111111111111
+.....inference scene lookup failed: RuntimeError
+inference scene lookup failed: RuntimeError
+inference scene lookup failed: RuntimeError
+inference scene lookup failed: RuntimeError
+inference scene lookup failed: RuntimeError
+inference scene lookup failed: RuntimeError
+inference scene lookup failed: RuntimeError
+inference reserve failed: _PgError code=XX000 user=11111111-1111-4111-8111-111111111111
+inference scene lookup failed: RuntimeError
+inference scene lookup failed: RuntimeError
+inference start timed out (running): session=63f9768e-a726-4e03-a54f-2dc457de78c2 user=11111111-1111-4111-8111-111111111111
+inference scene lookup failed: RuntimeError
+inference scene lookup failed: RuntimeError
+inference start failed: RuntimeError session=9e8ccc3b-6902-4d99-88e8-479d200bf3e7 user=11111111-1111-4111-8111-111111111111
+inference scene lookup failed: RuntimeError
+inference start: credentials of an unexpected shape, session=b0d32f5e-acd9-473f-a49e-decd49deb859
+inference scene lookup failed: RuntimeError
+inference rpc attach_inference_edge failed: RuntimeError code=None
+inference attach failed: SessionStoreError session=0c3c67cf-077c-495d-a70c-cfedcddd307c
+inference scene lookup failed: RuntimeError
+inference scene lookup failed: RuntimeError
+inference scene lookup failed: RuntimeError
+inference scene lookup failed: RuntimeError
+.....................inference scene lookup failed: RuntimeError
+inference scene lookup failed: MemoryError
+...........inference model resolve failed: OSError repo=EduBotics-Solutions/vfbdfveg-act-omx_f_kjkkj-bfs6egcrlv
+....inference model resolve failed: OSError repo=EduBotics-Solutions/vfbdfveg-act-omx_f_kjkkj-bfs6egcrlv
+inference model info: status=503 repo=EduBotics-Solutions/vfbdfveg-act-omx_f_kjkkj-bfs6egcrlv
+inference model info: status=429 repo=EduBotics-Solutions/vfbdfveg-act-omx_f_kjkkj-bfs6egcrlv
+inference model config: status=500 repo=EduBotics-Solutions/vfbdfveg-act-omx_f_kjkkj-bfs6egcrlv
+..inference rpc arm_inference_session failed: RuntimeError code=None
+inference rpc end_inference_session failed: RuntimeError code=None
+inference rpc heartbeat_inference_session_client failed: RuntimeError code=None
+.inference reserve failed: _ApiError code=22023 user=u-me
+inference reserve failed: _ApiError code=XX000 user=u-me
+inference reserve failed: RuntimeError code=None user=u-me
+..........................profile read for user=09baec80-398b-44c8-925f-6657fc860679 failed: RuntimeError
+..JWKS fetch failed: RuntimeError; keeping 0 cached key(s)
+no signing key cached and the JWKS is unreachable: answering 503
+........Supabase auth.get_user failed: RuntimeError
+..JWKS fetch failed: RuntimeError; keeping 1 cached key(s)
+.JWKS fetch failed: RuntimeError; keeping 0 cached key(s)
+..access token refused: algorithm HS256 is not one of ['ES256', 'RS256'] (is the project's CURRENT signing key asymmetric? rollback: AUTH_VERIFY_MODE=remote)
+.JWKS lists no usable ES256/RS256 key; keeping 1 cached key(s)
+....................RunPod DELETE of pod pod9 answered 500
+RunPod DELETE of pod pod9 answered 500
+cancel of training 101 exhausted 5 attempts, marked failed
+.....Modal cancel failed for training 102 (attempt 5, sweep will retry): RuntimeError
+cancel of training 102 exhausted 5 attempts, marked failed
+....continuation dataset check transient error for u/ds: RuntimeError
+..................Stalled worker detected: training 101, no progress for 0:30:00.000166
+..HF dataset check transient error for u/ds: TimeoutError
+...HF dataset check transient error for u/ds: RuntimeError
+........dataset 'u/ds': the v3.0 commit parses as a version string; the training runs unpinned
+dataset 'u/ds': the v3.0 commit parses as a version string; the training runs unpinned
+dataset 'u/ds': the v3.0 commit parses as a version string; the training runs unpinned
+...............export: auth account read failed for user=u-1: RuntimeError
+...group-members lookup failed for user=u-lena group=wg-a: RuntimeError
+...........Modal cancel failed for call fc-X: RuntimeError('modal exploded')
+...........Modal get(timeout=0) raised unrecognized exception: ValueError('weird')
+...............F.........platform identity: reserved namespaces not readable (RuntimeError)
+platform identity: could not record the platform account (RuntimeError)
+......platform identity: whoami of HF_TOKEN failed (unreachable); retrying later
+.....Student stu1 deleted but 5 HF repo(s) NOT erased: ['EduBotics-Solutions/private-org-data', 'anna/rec', 'EduBotics-Solutions/org-ds', 'anna/legacy-model', 'EduBotics-Solutions/act-sibling']
+.........................................ssssssss.....ssssssssssssss........................training 101 attempt 2: lerobot_error without a provable fresh start (stepped), requeued, never waived
+..training 101 attempt 2: lerobot_error without a provable fresh start (not_running), requeued, never waived
+training 101 attempt 2: lerobot_error without a provable fresh start (continuation), requeued, never waived
+training 101 attempt 2: lerobot_error without a provable fresh start (trained_seconds), requeued, never waived
+training 101 attempt 2: lerobot_error without a provable fresh start (ready_checkpoint), requeued, never waived
+training 101 attempt 2: lerobot_error without a provable fresh start (stepped), requeued, never waived
+.training 101 attempt 2: lerobot_error without a provable fresh start (no_start,not_running), requeued, never waived
+.training 101 attempt 2: lerobot_error without a provable fresh start (no_start,not_running,trained_seconds,ready_checkpoint), requeued, never waived
+.worker finish for training 101 attempt 2 failed: PgError
+worker finish for training 101 attempt 2 failed: PgError
+worker finish for training 101 attempt 2 failed: PgError
+worker finish for training 101 attempt 2 failed: PgError
+worker finish for training 101 attempt 2 failed: RuntimeError
+....................................................HF dataset check transient error for u/ds: ValueError
+.dataset preflight 'u/ds': LocalEntryNotFoundError <- HfHubHTTPError at stage info (HTTP 503) -> transient
+HF dataset check transient error for u/ds: HubUnavailable
+.dataset preflight 'u/ds': HfHubHTTPError at stage info (HTTP 401) -> no_repo
+dataset preflight 'u/ds': LocalEntryNotFoundError <- HfHubHTTPError at stage info (HTTP 403) -> no_repo
+dataset preflight 'u/ds': RemoteEntryNotFoundError at stage info (HTTP 404) -> no_file
+dataset preflight 'u/ds': JSONDecodeError at stage info_json (HTTP None) -> malformed
+dataset preflight 'u/ds': RemoteEntryNotFoundError at stage stats (HTTP 404) -> no_file
+dataset preflight 'u/ds': JSONDecodeError <- StopIteration at stage stats (HTTP None) -> malformed
+dataset preflight 'u/ds': HfHubHTTPError at stage files (HTTP 400) -> refused
+dataset preflight 'u/ds': RepositoryNotFoundError at stage files (HTTP 404) -> no_repo
+dataset preflight 'u/ds': AttributeError in the content checks -> refused
+dataset preflight 'u/ds': TypeError in the content checks -> refused
+..dataset preflight 'u/ds': LocalEntryNotFoundError <- HfHubHTTPError at stage info (HTTP 503) -> transient
+HF dataset check transient error for u/ds: HubUnavailable
+dataset preflight 'u/ds': LocalEntryNotFoundError <- HfHubHTTPError at stage info (HTTP 429) -> transient
+HF dataset check transient error for u/ds: HubUnavailable
+dataset preflight 'u/ds': LocalEntryNotFoundError <- ConnectionError at stage info (HTTP None) -> transient
+HF dataset check transient error for u/ds: HubUnavailable
+dataset preflight 'u/ds': HfHubHTTPError at stage info (HTTP 500) -> transient
+HF dataset check transient error for u/ds: HubUnavailable
+dataset preflight 'u/ds': RuntimeError at stage info (HTTP None) -> transient
+HF dataset check transient error for u/ds: HubUnavailable
+dataset preflight 'u/ds': LocalEntryNotFoundError <- HfHubHTTPError at stage stats (HTTP 502) -> transient
+HF dataset check transient error for u/ds: HubUnavailable
+dataset preflight 'u/ds': LocalEntryNotFoundError <- ConnectionError at stage stats (HTTP None) -> transient
+HF dataset check transient error for u/ds: HubUnavailable
+dataset preflight 'u/ds': HfHubHTTPError at stage files (HTTP 503) -> transient
+HF dataset check transient error for u/ds: HubUnavailable
+dataset preflight 'u/ds': TimeoutError at stage files (HTTP None) -> transient
+HF dataset check transient error for u/ds: HubUnavailable
+dataset preflight 'u/ds': TimeoutError at stage files (HTTP None) -> transient
+HF dataset check transient error for u/ds: HubUnavailable
+dataset preflight 'u/ds': ConnectionResetError at stage files (HTTP None) -> transient
+HF dataset check transient error for u/ds: HubUnavailable
+dataset preflight 'u/ds': LocalEntryNotFoundError <- HfHubHTTPError at stage info (HTTP 408) -> transient
+HF dataset check transient error for u/ds: HubUnavailable
+dataset preflight 'u/ds': HfHubHTTPError at stage files (HTTP 408) -> transient
+HF dataset check transient error for u/ds: HubUnavailable
+dataset preflight 'u/ds': HfHubHTTPError at stage files (HTTP 425) -> transient
+HF dataset check transient error for u/ds: HubUnavailable
+dataset preflight 'u/ds': JSONDecodeError at stage files (HTTP None) -> transient
+HF dataset check transient error for u/ds: HubUnavailable
+.HF dataset check transient error for u/ds: ValueError
+..dataset preflight 'u/ds': LocalEntryNotFoundError <- HfHubHTTPError at stage info (HTTP 503) -> transient
+HF dataset check transient error for u/ds: HubUnavailable
+dataset preflight 'u/ds': LocalEntryNotFoundError <- HfHubHTTPError at stage info (HTTP 429) -> transient
+HF dataset check transient error for u/ds: HubUnavailable
+dataset preflight 'u/ds': LocalEntryNotFoundError <- ConnectionError at stage info (HTTP None) -> transient
+HF dataset check transient error for u/ds: HubUnavailable
+dataset preflight 'u/ds': HfHubHTTPError at stage info (HTTP 500) -> transient
+HF dataset check transient error for u/ds: HubUnavailable
+dataset preflight 'u/ds': RuntimeError at stage info (HTTP None) -> transient
+HF dataset check transient error for u/ds: HubUnavailable
+dataset preflight 'u/ds': LocalEntryNotFoundError <- HfHubHTTPError at stage stats (HTTP 502) -> transient
+HF dataset check transient error for u/ds: HubUnavailable
+dataset preflight 'u/ds': LocalEntryNotFoundError <- ConnectionError at stage stats (HTTP None) -> transient
+HF dataset check transient error for u/ds: HubUnavailable
+dataset preflight 'u/ds': HfHubHTTPError at stage files (HTTP 503) -> transient
+HF dataset check transient error for u/ds: HubUnavailable
+dataset preflight 'u/ds': TimeoutError at stage files (HTTP None) -> transient
+HF dataset check transient error for u/ds: HubUnavailable
+dataset preflight 'u/ds': TimeoutError at stage files (HTTP None) -> transient
+HF dataset check transient error for u/ds: HubUnavailable
+dataset preflight 'u/ds': ConnectionResetError at stage files (HTTP None) -> transient
+HF dataset check transient error for u/ds: HubUnavailable
+dataset preflight 'u/ds': LocalEntryNotFoundError <- HfHubHTTPError at stage info (HTTP 408) -> transient
+HF dataset check transient error for u/ds: HubUnavailable
+dataset preflight 'u/ds': HfHubHTTPError at stage files (HTTP 408) -> transient
+HF dataset check transient error for u/ds: HubUnavailable
+dataset preflight 'u/ds': HfHubHTTPError at stage files (HTTP 425) -> transient
+HF dataset check transient error for u/ds: HubUnavailable
+dataset preflight 'u/ds': JSONDecodeError at stage files (HTTP None) -> transient
+HF dataset check transient error for u/ds: HubUnavailable
+dataset preflight 'u/ds': HfHubHTTPError at stage info (HTTP 401) -> no_repo
+dataset preflight 'u/ds': LocalEntryNotFoundError <- HfHubHTTPError at stage info (HTTP 403) -> no_repo
+dataset preflight 'u/ds': RemoteEntryNotFoundError at stage info (HTTP 404) -> no_file
+dataset preflight 'u/ds': JSONDecodeError at stage info_json (HTTP None) -> malformed
+dataset preflight 'u/ds': RemoteEntryNotFoundError at stage stats (HTTP 404) -> no_file
+dataset preflight 'u/ds': JSONDecodeError <- StopIteration at stage stats (HTTP None) -> malformed
+dataset preflight 'u/ds': HfHubHTTPError at stage files (HTTP 400) -> refused
+dataset preflight 'u/ds': RepositoryNotFoundError at stage files (HTTP 404) -> no_repo
+dataset preflight 'u/ds': AttributeError in the content checks -> refused
+dataset preflight 'u/ds': TypeError in the content checks -> refused
+..dataset preflight 'u/ds': TimeoutError at stage info (HTTP None) -> transient
+HF dataset check transient error for u/ds: HubUnavailable
+................training_sweep: training 7 exhausted 5 cancel attempts, marked failed (last error: modal down)
+.training_sweep: cancel retry 1/5 for training 9 failed: modal down
+...training_sweep: training 8 exhausted 5 cancel attempts, marked failed (last error: modal down)
+.....training_sweep: managed training 21 exhausted 5 cancel attempts, marked failed
+.......................RunPod placed no candidate this tick: every create answered 400 (no capacity for the request, or a wrong request): There are no longer any instances available with the requested specifications.
+..RunPod boot probe answered 403: no RunPod placement until a later probe succeeds
+...RunPod boot probe answered 403: no RunPod placement until a later probe succeeds
+.attach of pod pod1 to training 101 failed (conflict): deleting it
+.attach of pod pod1 to training 101 failed (RuntimeError): deleting it
+........RunPod boot probe answered 403: no RunPod placement until a later probe succeeds
+......./Users/svenborodun/Desktop/eduboticscode/Testre/robotis_ai_setup/cloud_training_api/app/tests/test_training_dispatch.py:579: ResourceWarning: unclosed file <_io.TextIOWrapper name='/Users/svenborodun/Desktop/eduboticscode/Testre/robotis_ai_setup/cloud_training_api/app/services/modal_client.py' mode='r' encoding='utf-8'>
+  tree = ast.parse(open(path, encoding="utf-8").read())
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+.F.Modal spawn for training 101 failed: RuntimeError
+...attach of Modal call to training 101 failed (conflict): cancelling it
+............managed training: HF_TOKEN cannot write to EduBotics-Solutions; placement is blocked
+managed training: the Hub rejected HF_TOKEN; placement is blocked
+managed training: HF write check unreachable; placement proceeds
+managed training: HF write check bad_reply; placement proceeds
+managed training: HF_TOKEN is not set; placement is blocked
+....kept-copy delete failed for training 101: RuntimeError
+..........training 101 attempt 1 refused by the placement guard (dc=US-KS-2 cuda=12.4)
+.training 101 attempt 1: unparseable cudaVersion 'cuda'
+..reaper: database read failed, round skipped: RuntimeError
+...RunPod DELETE of pod S401 answered 401 (key without pods:write?)
+RunPod DELETE of pod S401 answered 401 (key without pods:write?)
+RunPod DELETE of pod S401 answered 401 (key without pods:write?)
+RunPod DELETE of pod S401 answered 401 (key without pods:write?)
+RunPod DELETE of pod S403 answered 403 (key without pods:write?)
+RunPod DELETE of pod S403 answered 403 (key without pods:write?)
+RunPod DELETE of pod S403 answered 403 (key without pods:write?)
+RunPod DELETE of pod S403 answered 403 (key without pods:write?)
+..........sweep: database read failed, round skipped: RuntimeError
+sweep: database read failed, round skipped: RuntimeError
+sweep: database read failed, round skipped: RuntimeError
+sweep: database read failed, round skipped: RuntimeError
+sweep: database read failed, round skipped: RuntimeError
+sweep: database read failed, round skipped: RuntimeError
+sweep: database read failed, round skipped: RuntimeError
+sweep: database read failed, round skipped: RuntimeError
+sweep: database read failed, round skipped: RuntimeError
+sweep: database read failed, round skipped: RuntimeError
+sweep: database read failed, round skipped: RuntimeError
+sweep: database read failed, round skipped: RuntimeError
+.......sweep: RunPod pod list failed: RunpodListError
+sweep: RunPod pod list failed: RunpodListError
+sweep: RunPod pod list failed: RunpodListError
+......sweep: RunPod pod list failed: RunpodListError
+......attempt metadata write failed: RuntimeError
+training 101 attempt 1 refused by the placement guard (dc=EU-RO-1 cuda=12.2)
+....RunPod answered 402 (balance): no RunPod placement for 60 s
+.....RunPod answered 403 to every create this tick: the key probably lacks pods:write
+.................sweep: database read failed, round skipped: RuntimeError
+sweep: database read failed, round skipped: RuntimeError
+sweep: database read failed, round skipped: RuntimeError
+sweep: database read failed, round skipped: RuntimeError
+sweep: database read failed, round skipped: RuntimeError
+sweep: database read failed, round skipped: RuntimeError
+sweep: database read failed, round skipped: RuntimeError
+sweep: database read failed, round skipped: RuntimeError
+sweep: database read failed, round skipped: RuntimeError
+sweep: database read failed, round skipped: RuntimeError
+sweep: database read failed, round skipped: RuntimeError
+sweep: database read failed, round skipped: RuntimeError
+......sweep: RunPod pod list failed: RunpodListError
+sweep: RunPod pod list failed: RunpodListError
+sweep: RunPod pod list failed: RunpodListError
+......sweep: RunPod pod list failed: RunpodListError
+......attempt metadata write failed: RuntimeError
+training 101 attempt 1 refused by the placement guard (dc=EU-RO-1 cuda=12.2)
+...worker auth read failed: RuntimeError
+.....training 101 attempt 2: checkpoint 2500 (attempt 1) refused by ckpt-bad sha256
+training 101 attempt 2: checkpoint 2500 (attempt 1) refused by ckpt-bad sha256
+..worker ckpt-bad for training 101 attempt 2 failed: RuntimeError
+worker ckpt-bad for training 101 attempt 2 failed: RuntimeError
+F.training 101 attempt 3: checkpoint 2500 (attempt 1) refused by ckpt-bad sha256
+..training 101 attempt 2: checkpoint 2500 (attempt 1) refused by ckpt-bad file_list
+training 101 attempt 2: checkpoint 2500 (attempt 1) refused by ckpt-bad steps
+training 101 attempt 2: checkpoint 2500 (attempt 1) refused by ckpt-bad training_step
+training 101 attempt 2: checkpoint 2500 (attempt 1) refused by ckpt-bad train_config
+..training 101 attempt 2: checkpoint 2500 (attempt 1) refused by ckpt-bad sha256
+.F.training 101 attempt 2: checkpoint 2500 refused (training_state/training_step.json: not JSON, content rule)
+.training 101 attempt 1: checkpoint 2500 refused (train_config: policy.type, content rule)
+.training 101 attempt 1: checkpoint 2500 refused (checksum pretrained_model/model.safetensors)
+.training 101 attempt 1: checkpoint 2500 refused (training_state/training_step.json: not JSON, content rule)
+...ckpt-done: R2 holds no SHA-256 for train/t101/a1/s0005000/pretrained_model/model.safetensors; stream-hashing it
+training 101 attempt 1: checkpoint 5000 refused (checksum pretrained_model/model.safetensors)
+.worker ckpt-done for training 101 attempt 1 failed: RuntimeError
+...training 101 attempt 1: checkpoint 2500 refused (size pretrained_model/model.safetensors)
+training 101 attempt 1: checkpoint 2500 refused (missing training_state/rng_state.safetensors)
+training 101 attempt 1: checkpoint 2500 refused (checksum pretrained_model/config.json)
+....training 103 attempt 1: kept copy 42500 refused (sha256)
+.training 103 attempt 2: kept copy 42500 refused (train_config)
+......training 101 attempt 1: time_cap with 10800 s of budget left, requeued
+........../Users/svenborodun/Desktop/eduboticscode/Testre/robotis_ai_setup/cloud_training_api/app/tests/test_training_worker_routes.py:1019: ResourceWarning: unclosed file <_io.TextIOWrapper name='/Users/svenborodun/Desktop/eduboticscode/Testre/robotis_ai_setup/cloud_training_api/app/main.py' mode='r' encoding='utf-8'>
+  src = open(main_py, encoding="utf-8").read()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+..........training lock or handler hash unavailable: ImportError
+.training lock or handler hash unavailable: ImportError
+...............GUI_DOWNLOAD_URL is not a release asset of GUI_RELEASE_REPO; ignored
+...../Users/svenborodun/Desktop/eduboticscode/Testre/robotis_ai_setup/cloud_training_api/app/tests/test_version.py:192: ResourceWarning: unclosed file <_io.TextIOWrapper name='/Users/svenborodun/Desktop/eduboticscode/Testre/.github/workflows/publish-gui-version.yml' mode='r' encoding='utf-8'>
+  wf = open(os.path.join(root, ".github", "workflows", "publish-gui-version.yml"), encoding="utf-8").read()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+.GUI_DOWNLOAD_URL is not a release asset of GUI_RELEASE_REPO; ignored
+GUI_RELEASE_REPO is not a GitHub owner/repo name; no update URL is served
+................................................................................................................./Users/svenborodun/Desktop/eduboticscode/Testre/robotis_ai_setup/cloud_training_api/app/tests/test_workflow_trajectories.py:1167: ResourceWarning: unclosed file <_io.TextIOWrapper name='/Users/svenborodun/Desktop/eduboticscode/Testre/robotis_ai_setup/cloud_training_api/app/tests/../../../supabase/rollback/20260905120000_039_trajectory_robot_profile_edu1_rollback.sql' mode='r' encoding='utf-8'>
+  return open(hits[0], encoding="utf-8").read()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+./Users/svenborodun/Desktop/eduboticscode/Testre/robotis_ai_setup/cloud_training_api/app/tests/test_workflow_trajectories.py:1167: ResourceWarning: unclosed file <_io.TextIOWrapper name='/Users/svenborodun/Desktop/eduboticscode/Testre/robotis_ai_setup/cloud_training_api/app/tests/../../../supabase/migrations/20261025120000_051_trajectory_robot_profile_v1.sql' mode='r' encoding='utf-8'>
+  return open(hits[0], encoding="utf-8").read()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+./Users/svenborodun/Desktop/eduboticscode/Testre/robotis_ai_setup/cloud_training_api/app/tests/test_workflow_trajectories.py:1167: ResourceWarning: unclosed file <_io.TextIOWrapper name='/Users/svenborodun/Desktop/eduboticscode/Testre/robotis_ai_setup/cloud_training_api/app/tests/../../../supabase/rollback/20261025120000_051_trajectory_robot_profile_v1_rollback.sql' mode='r' encoding='utf-8'>
+  return open(hits[0], encoding="utf-8").read()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+../Users/svenborodun/Desktop/eduboticscode/Testre/robotis_ai_setup/cloud_training_api/app/tests/test_workflow_trajectories.py:1167: ResourceWarning: unclosed file <_io.TextIOWrapper name='/Users/svenborodun/Desktop/eduboticscode/Testre/robotis_ai_setup/cloud_training_api/app/tests/../../../supabase/migrations/20260905120000_039_trajectory_robot_profile_edu1.sql' mode='r' encoding='utf-8'>
+  return open(hits[0], encoding="utf-8").read()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+.....................................................................................................................dataset_sweep: users hf_username scan failed: column hf_username does not exist
+.
+======================================================================
+FAIL: test_any_origin_cors_cases (test_any_origin_cors.AnyOriginCorsInAFreshInterpreter.test_any_origin_cors_cases)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/svenborodun/Desktop/eduboticscode/Testre/robotis_ai_setup/cloud_training_api/app/tests/test_any_origin_cors.py", line 28, in test_any_origin_cors_cases
+    self.assertEqual(proc.returncode, 0, out[-6000:])
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 1 != 0 : any_origin_cors_cases (unittest.loader._FailedTest.any_origin_cors_cases) ... ERROR
+
+======================================================================
+ERROR: any_origin_cors_cases (unittest.loader._FailedTest.any_origin_cors_cases)
+----------------------------------------------------------------------
+ImportError: Failed to import test module: any_origin_cors_cases
+Traceback (most recent call last):
+  File "/opt/miniconda3/lib/python3.13/unittest/loader.py", line 137, in loadTestsFromName
+    module = __import__(module_name)
+  File "/Users/svenborodun/Desktop/eduboticscode/Testre/robotis_ai_setup/cloud_training_api/app/tests/any_origin_cors_cases.py", line 53, in <module>
+    from fastapi import FastAPI, Request
+ModuleNotFoundError: No module named 'fastapi'
+
+
+----------------------------------------------------------------------
+Ran 1 test in 0.000s
+
+FAILED (errors=1)
+
+
+======================================================================
+FAIL: test_edge_cases (test_edge.EdgeInAFreshInterpreter.test_edge_cases)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/svenborodun/Desktop/eduboticscode/Testre/robotis_ai_setup/cloud_training_api/app/tests/test_edge.py", line 27, in test_edge_cases
+    self.assertEqual(proc.returncode, 0, out[-6000:])
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 1 != 0 : edge_cases (unittest.loader._FailedTest.edge_cases) ... ERROR
+
+======================================================================
+ERROR: edge_cases (unittest.loader._FailedTest.edge_cases)
+----------------------------------------------------------------------
+ImportError: Failed to import test module: edge_cases
+Traceback (most recent call last):
+  File "/opt/miniconda3/lib/python3.13/unittest/loader.py", line 137, in loadTestsFromName
+    module = __import__(module_name)
+  File "/Users/svenborodun/Desktop/eduboticscode/Testre/robotis_ai_setup/cloud_training_api/app/tests/edge_cases.py", line 29, in <module>
+    from fastapi import FastAPI, Request
+ModuleNotFoundError: No module named 'fastapi'
+
+
+----------------------------------------------------------------------
+Ran 1 test in 0.000s
+
+FAILED (errors=1)
+
+
+======================================================================
+FAIL: test_real_fastapi_answers (test_inference_routes.TestRealFastApiBodies.test_real_fastapi_answers)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/svenborodun/Desktop/eduboticscode/Testre/robotis_ai_setup/cloud_training_api/app/tests/test_inference_routes.py", line 919, in test_real_fastapi_answers
+    self.assertEqual(proc.returncode, 0, proc.stderr[-2000:])
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 1 != 0 : Traceback (most recent call last):
+  File "<string>", line 31, in <module>
+    from fastapi import FastAPI
+ModuleNotFoundError: No module named 'fastapi'
+
+
+======================================================================
+FAIL: test_pi_tickets_cases (test_pi_tickets.RoutesInAFreshInterpreter.test_pi_tickets_cases)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/svenborodun/Desktop/eduboticscode/Testre/robotis_ai_setup/cloud_training_api/app/tests/test_pi_tickets.py", line 128, in test_pi_tickets_cases
+    self.assertEqual(proc.returncode, 0, out[-6000:])
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 1 != 0 : pi_tickets_cases (unittest.loader._FailedTest.pi_tickets_cases) ... ERROR
+
+======================================================================
+ERROR: pi_tickets_cases (unittest.loader._FailedTest.pi_tickets_cases)
+----------------------------------------------------------------------
+ImportError: Failed to import test module: pi_tickets_cases
+Traceback (most recent call last):
+  File "/opt/miniconda3/lib/python3.13/unittest/loader.py", line 137, in loadTestsFromName
+    module = __import__(module_name)
+  File "/Users/svenborodun/Desktop/eduboticscode/Testre/robotis_ai_setup/cloud_training_api/app/tests/pi_tickets_cases.py", line 24, in <module>
+    from fastapi import FastAPI
+ModuleNotFoundError: No module named 'fastapi'
+
+
+----------------------------------------------------------------------
+Ran 1 test in 0.000s
+
+FAILED (errors=1)
+
+
+======================================================================
+FAIL: test_two_instances_claim_one_row_once (test_training_dispatch.DispatcherPlacement.test_two_instances_claim_one_row_once)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/opt/miniconda3/lib/python3.13/asyncio/runners.py", line 118, in run
+    return self._loop.run_until_complete(task)
+           ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^
+  File "/opt/miniconda3/lib/python3.13/asyncio/base_events.py", line 725, in run_until_complete
+    return future.result()
+           ~~~~~~~~~~~~~^^
+  File "/Users/svenborodun/Desktop/eduboticscode/Testre/robotis_ai_setup/cloud_training_api/app/tests/test_training_dispatch.py", line 612, in test_two_instances_claim_one_row_once
+    self.assertEqual(len(self.db.calls("claim_training_attempt")), 2)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 1 != 2
+
+======================================================================
+FAIL: test_a_transport_fault_is_503_and_never_remembered (test_training_worker_routes.CkptBad.test_a_transport_fault_is_503_and_never_remembered)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/opt/miniconda3/lib/python3.13/asyncio/runners.py", line 118, in run
+    return self._loop.run_until_complete(task)
+           ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^
+  File "/opt/miniconda3/lib/python3.13/asyncio/base_events.py", line 725, in run_until_complete
+    return future.result()
+           ~~~~~~~~~~~~~^^
+  File "/Users/svenborodun/Desktop/eduboticscode/Testre/robotis_ai_setup/cloud_training_api/app/tests/test_training_worker_routes.py", line 675, in test_a_transport_fault_is_503_and_never_remembered
+    self.assertEqual(await self.bad(2500, "sha256"), (200, {"state": "kept"}), "the next ask hashes again")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: Tuples differ: (503, {'detail': 'Der Trainingsdienst ist [76 chars]le'}) != (200, {'state': 'kept'})
+
+First differing element 0:
+503
+200
+
++ (200, {'state': 'kept'})
+- (503,
+-  {'code': 'unavailable',
+-   'detail': 'Der Trainingsdienst ist gerade nicht erreichbar. Bitte gleich '
+-             'erneut versuchen.'}) : the next ask hashes again
+
+======================================================================
+FAIL: test_the_remembered_verdicts_are_bounded_oldest_first (test_training_worker_routes.CkptBad.test_the_remembered_verdicts_are_bounded_oldest_first)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/opt/miniconda3/lib/python3.13/asyncio/runners.py", line 118, in run
+    return self._loop.run_until_complete(task)
+           ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^
+  File "/opt/miniconda3/lib/python3.13/asyncio/base_events.py", line 725, in run_until_complete
+    return future.result()
+           ~~~~~~~~~~~~~^^
+  File "/Users/svenborodun/Desktop/eduboticscode/Testre/robotis_ai_setup/cloud_training_api/app/tests/test_training_worker_routes.py", line 682, in test_the_remembered_verdicts_are_bounded_oldest_first
+    self.assertEqual(list(route._HASH_VERDICTS),
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+                     [(self.tid, 2, 1, 2), (self.tid, 2, 1, 3), (self.tid, 2, 1, 2500)])
+                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: Lists differ: [(101, 2, 1, 1), (101, 2, 1, 2), (101, 2, 1, 3)] != [(101, 2, 1, 2), (101, 2, 1, 3), (101, 2, 1, 2500)]
+
+First differing element 0:
+(101, 2, 1, 1)
+(101, 2, 1, 2)
+
+- [(101, 2, 1, 1), (101, 2, 1, 2), (101, 2, 1, 3)]
+?              ^               ^               ^
+
++ [(101, 2, 1, 2), (101, 2, 1, 3), (101, 2, 1, 2500)]
+?              ^               ^               ^^^^
+
+
+----------------------------------------------------------------------
+Ran 1374 tests in 21.220s
+
+FAILED (failures=7, skipped=28)
+exit=1

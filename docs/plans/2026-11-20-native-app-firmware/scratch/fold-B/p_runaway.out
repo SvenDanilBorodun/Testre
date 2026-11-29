@@ -1,0 +1,78 @@
+windows [(1024, 3072), (2048, 4095), (2048, 4095), (796, 3300), (1024, 3072), (2048, 3072)] widths [2048, 2047, 2047, 2504, 2048, 1024] boot band 400
+(a) in-window pairs 24111060: OLD trips 208392 {4: 208392}; REV2 0; NEW 0; inline-vs-driver mismatches 0
+(b) band pull-in states 1341600: NEW trips 0; OLD trips 167086
+(b2) j2 at tick 40 (driver edge guard allows it): outside band = True -> NEW unarmed until entry: no trip
+(c) seam crossings: (sid, side, rad/s, NEW first trip sample, crossing sample, REV2 legal goals NOT tripped at the first sample past the seam, of window size)
+    (1, 'hi', 0.5, 125, 316, 1025, 2049) NEW trips no later than one cycle after the crossing
+    (1, 'hi', 2.0, 32, 79, 1025, 2049) NEW trips no later than one cycle after the crossing
+    (1, 'hi', 5.0, 13, 32, 1039, 2049) NEW trips no later than one cycle after the crossing
+    (1, 'hi', 10.0, 7, 16, 1039, 2049) NEW trips no later than one cycle after the crossing
+    (1, 'hi', 20.0, 4, 8, 1039, 2049) NEW trips no later than one cycle after the crossing
+    (1, 'hi', 44.5, 2, 4, 1156, 2049) NEW trips no later than one cycle after the crossing
+    (1, 'lo', 0.5, 125, 316, 1026, 2049) NEW trips no later than one cycle after the crossing
+    (1, 'lo', 2.0, 32, 79, 1026, 2049) NEW trips no later than one cycle after the crossing
+    (1, 'lo', 5.0, 13, 32, 1040, 2049) NEW trips no later than one cycle after the crossing
+    (1, 'lo', 10.0, 7, 16, 1040, 2049) NEW trips no later than one cycle after the crossing
+    (1, 'lo', 20.0, 4, 8, 1040, 2049) NEW trips no later than one cycle after the crossing
+    (1, 'lo', 44.5, 2, 4, 1157, 2049) NEW trips no later than one cycle after the crossing
+    (2, 'hi', 0.5, 2, 2, 1, 2048) NEW trips no later than one cycle after the crossing
+    (2, 'hi', 2.0, 1, 1, 8, 2048) NEW trips no later than one cycle after the crossing
+    (2, 'hi', 5.0, 1, 1, 27, 2048) NEW trips no later than one cycle after the crossing
+    (2, 'hi', 10.0, 1, 1, 60, 2048) NEW trips no later than one cycle after the crossing
+    (2, 'hi', 20.0, 1, 1, 125, 2048) NEW trips no later than one cycle after the crossing
+    (2, 'hi', 44.5, 1, 1, 285, 2048) NEW trips no later than one cycle after the crossing
+    (2, 'lo', 2.0, 32, 158, 2048, 2048) NEW trips no later than one cycle after the crossing
+    (2, 'lo', 5.0, 13, 63, 2048, 2048) NEW trips no later than one cycle after the crossing
+    (2, 'lo', 10.0, 7, 32, 2048, 2048) NEW trips no later than one cycle after the crossing
+    (2, 'lo', 20.0, 4, 16, 2048, 2048) NEW trips no later than one cycle after the crossing
+    (2, 'lo', 44.5, 2, 8, 2048, 2048) NEW trips no later than one cycle after the crossing
+    (3, 'hi', 0.5, 2, 2, 1, 2048) NEW trips no later than one cycle after the crossing
+    (3, 'hi', 2.0, 1, 1, 8, 2048) NEW trips no later than one cycle after the crossing
+    (3, 'hi', 5.0, 1, 1, 27, 2048) NEW trips no later than one cycle after the crossing
+    (3, 'hi', 10.0, 1, 1, 60, 2048) NEW trips no later than one cycle after the crossing
+    (3, 'hi', 20.0, 1, 1, 125, 2048) NEW trips no later than one cycle after the crossing
+    (3, 'hi', 44.5, 1, 1, 285, 2048) NEW trips no later than one cycle after the crossing
+    (3, 'lo', 2.0, 32, 158, 2048, 2048) NEW trips no later than one cycle after the crossing
+    (3, 'lo', 5.0, 13, 63, 2048, 2048) NEW trips no later than one cycle after the crossing
+    (3, 'lo', 10.0, 7, 32, 2048, 2048) NEW trips no later than one cycle after the crossing
+    (3, 'lo', 20.0, 4, 16, 2048, 2048) NEW trips no later than one cycle after the crossing
+    (3, 'lo', 44.5, 2, 8, 2048, 2048) NEW trips no later than one cycle after the crossing
+    (4, 'hi', 0.5, 125, 246, 1253, 2505) NEW trips no later than one cycle after the crossing
+    (4, 'hi', 2.0, 32, 62, 1260, 2505) NEW trips no later than one cycle after the crossing
+    (4, 'hi', 5.0, 13, 25, 1266, 2505) NEW trips no later than one cycle after the crossing
+    (4, 'hi', 10.0, 7, 13, 1299, 2505) NEW trips no later than one cycle after the crossing
+    (4, 'hi', 20.0, 4, 7, 1364, 2505) NEW trips no later than one cycle after the crossing
+    (4, 'hi', 44.5, 2, 3, 1322, 2505) NEW trips no later than one cycle after the crossing
+    (4, 'lo', 0.5, 125, 246, 1254, 2505) NEW trips no later than one cycle after the crossing
+    (4, 'lo', 2.0, 32, 62, 1261, 2505) NEW trips no later than one cycle after the crossing
+    (4, 'lo', 5.0, 13, 25, 1267, 2505) NEW trips no later than one cycle after the crossing
+    (4, 'lo', 10.0, 7, 13, 1300, 2505) NEW trips no later than one cycle after the crossing
+    (4, 'lo', 20.0, 4, 7, 1365, 2505) NEW trips no later than one cycle after the crossing
+    (4, 'lo', 44.5, 2, 3, 1323, 2505) NEW trips no later than one cycle after the crossing
+    (5, 'hi', 0.5, 125, 316, 1025, 2049) NEW trips no later than one cycle after the crossing
+    (5, 'hi', 2.0, 32, 79, 1025, 2049) NEW trips no later than one cycle after the crossing
+    (5, 'hi', 5.0, 13, 32, 1039, 2049) NEW trips no later than one cycle after the crossing
+    (5, 'hi', 10.0, 7, 16, 1039, 2049) NEW trips no later than one cycle after the crossing
+    (5, 'hi', 20.0, 4, 8, 1039, 2049) NEW trips no later than one cycle after the crossing
+    (5, 'hi', 44.5, 2, 4, 1156, 2049) NEW trips no later than one cycle after the crossing
+    (5, 'lo', 0.5, 125, 316, 1026, 2049) NEW trips no later than one cycle after the crossing
+    (5, 'lo', 2.0, 32, 79, 1026, 2049) NEW trips no later than one cycle after the crossing
+    (5, 'lo', 5.0, 13, 32, 1040, 2049) NEW trips no later than one cycle after the crossing
+    (5, 'lo', 10.0, 7, 16, 1040, 2049) NEW trips no later than one cycle after the crossing
+    (5, 'lo', 20.0, 4, 8, 1040, 2049) NEW trips no later than one cycle after the crossing
+    (5, 'lo', 44.5, 2, 4, 1157, 2049) NEW trips no later than one cycle after the crossing
+    (6, 'hi', 0.5, 125, 316, 1, 1025) NEW trips no later than one cycle after the crossing
+    (6, 'hi', 2.0, 32, 79, 1, 1025) NEW trips no later than one cycle after the crossing
+    (6, 'hi', 5.0, 13, 32, 15, 1025) NEW trips no later than one cycle after the crossing
+    (6, 'hi', 10.0, 7, 16, 15, 1025) NEW trips no later than one cycle after the crossing
+    (6, 'hi', 20.0, 4, 8, 15, 1025) NEW trips no later than one cycle after the crossing
+    (6, 'hi', 44.5, 2, 4, 132, 1025) NEW trips no later than one cycle after the crossing
+    (6, 'lo', 2.0, 32, 158, 1025, 1025) NEW trips no later than one cycle after the crossing
+    (6, 'lo', 5.0, 13, 63, 1025, 1025) NEW trips no later than one cycle after the crossing
+    (6, 'lo', 10.0, 7, 32, 1025, 1025) NEW trips no later than one cycle after the crossing
+    (6, 'lo', 20.0, 4, 16, 1025, 1025) NEW trips no later than one cycle after the crossing
+    (6, 'lo', 44.5, 2, 8, 1025, 1025) NEW trips no later than one cycle after the crossing
+(c) NEW late or missing on 0 crossings
+(d) j4 legal sweep 796->3300 in 139 cycles: OLD runaway trips True; NEW trips False; tracking with the wrapped error e' (rev 3): longest run of "no progress" cycles 42 (N_TRACK 50); with the naive error e = goal - present (rev 4): 0
+(e) out-of-register presents [-32767, -1, 4096, 32767] -> NEW trips [True, True, False, True]
+band-to-seam gaps (above hi, below lo) in ticks: [(624, 624), (0, 1648), (0, 1648), (396, 396), (624, 624), (624, 1648)] -> smallest non-zero gap 396 ticks = 60.7 rad/s in one cycle

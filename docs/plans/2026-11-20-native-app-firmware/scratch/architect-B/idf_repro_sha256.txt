@@ -1,0 +1,4 @@
+9a0130eac6ffbfd419191b1e24e95e9b82b767da795999d5603facb9b2628495  build_a/build/bp_probe.bin
+9a0130eac6ffbfd419191b1e24e95e9b82b767da795999d5603facb9b2628495  build_b/build/bp_probe.bin
+3e66aa39b24cee1be05d48d63115f81178f37b5e5385e516e1c1e549d804f64f  build_a/build/bootloader/bootloader.bin
+3e66aa39b24cee1be05d48d63115f81178f37b5e5385e516e1c1e549d804f64f  build_b/build/bootloader/bootloader.bin

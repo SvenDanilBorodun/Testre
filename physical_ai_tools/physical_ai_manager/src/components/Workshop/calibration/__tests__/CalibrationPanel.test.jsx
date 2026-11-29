@@ -21,7 +21,9 @@ import workshopReducer, {
   setCalibrationState, setRunState, setWorkflowStatus,
 } from '../../../../features/workshop/workshopSlice';
 import CalibrationPanel from '../CalibrationPanel';
-import { CALIBRATION_DE, CALIBRATION_NOTES_DE, TARGET_REMOVED_BUTTON_DE } from '../calibrationCopy';
+import {
+  ARM_CHECK_SKIPPED_DE, CALIBRATION_DE, CALIBRATION_NOTES_DE, TARGET_REMOVED_BUTTON_DE,
+} from '../calibrationCopy';
 import { ARM_CHECK_COUNTDOWN_S } from '../ArmCheckView';
 
 const mockRos = vi.hoisted(() => ({
@@ -349,5 +351,101 @@ describe('CalibrationPanel — the handheld lens step', () => {
     expect(grid.querySelectorAll('[data-filled="true"]')).toHaveLength(2);
     fireEvent.click(screen.getByRole('button', { name: CALIBRATION_DE.HANDHELD_CANCEL }));
     await waitFor(() => expect(mockRos.cancelCalibration).toHaveBeenCalledTimes(1));
+  });
+});
+
+describe('CalibrationPanel — skipping the arm check (owner request 2026-11-29)', () => {
+  const NONE = { lens_ready: false, active: false };
+  const READY = { lens_ready: true, active: false };
+
+  it('offers „Ohne Arm-Check fortfahren …", which opens the risks and sends nothing', () => {
+    renderPanel(calib('needs_arm_check', 'needs_arm_check/none', { skip: READY }));
+    fireEvent.click(screen.getByRole('button', { name: CALIBRATION_DE.SKIP_OPEN }));
+    const box = screen.getByRole('region', { name: CALIBRATION_DE.SKIP_TITLE });
+    for (const line of CALIBRATION_DE.SKIP_RISKS) expect(within(box).getByText(line)).toBeInTheDocument();
+    expect(within(box).getByText(CALIBRATION_DE.SKIP_LATER)).toBeInTheDocument();
+    expect(mockRos.startCalibration).not.toHaveBeenCalled();
+  });
+
+  it('the press waits for „Ich habe die Risiken verstanden" and then sends step skip_arm_check', async () => {
+    mockRos.startCalibration.mockResolvedValue({
+      success: true, message: 'Kamera eingemessen – Roboter Studio läuft jetzt ohne Arm-Check.',
+    });
+    renderPanel(calib('needs_arm_check', 'needs_arm_check/none', { skip: READY }));
+    fireEvent.click(screen.getByRole('button', { name: CALIBRATION_DE.SKIP_OPEN }));
+    const go = screen.getByRole('button', { name: CALIBRATION_DE.SKIP_GO });
+    expect(go).toBeDisabled();
+    fireEvent.click(screen.getByRole('checkbox', { name: CALIBRATION_DE.SKIP_CONFIRM }));
+    expect(go).toBeEnabled();
+    fireEvent.click(go);
+    await waitFor(() => expect(mockRos.startCalibration).toHaveBeenCalledWith('scene', 'skip_arm_check'));
+    expect(await screen.findByText('Kamera eingemessen – Roboter Studio läuft jetzt ohne Arm-Check.'))
+      .toBeInTheDocument();
+  });
+
+  it('a refusal reads the robot\'s own sentence', async () => {
+    mockRos.startCalibration.mockResolvedValue({ success: false, message: 'Die Matte liegt nicht flach.' });
+    renderPanel(calib('needs_arm_check', 'needs_arm_check/none', { skip: READY }));
+    fireEvent.click(screen.getByRole('button', { name: CALIBRATION_DE.SKIP_OPEN }));
+    fireEvent.click(screen.getByRole('checkbox', { name: CALIBRATION_DE.SKIP_CONFIRM }));
+    fireEvent.click(screen.getByRole('button', { name: CALIBRATION_DE.SKIP_GO }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Die Matte liegt nicht flach.');
+  });
+
+  it('without a measured lens it offers the handheld step first and cannot be confirmed', async () => {
+    renderPanel(calib('needs_arm_check', 'needs_arm_check/none', { skip: NONE }));
+    fireEvent.click(screen.getByRole('button', { name: CALIBRATION_DE.SKIP_OPEN }));
+    const box = screen.getByRole('region', { name: CALIBRATION_DE.SKIP_TITLE });
+    expect(within(box).getByText(CALIBRATION_DE.SKIP_NEEDS_LENS)).toBeInTheDocument();
+    expect(screen.getByRole('checkbox', { name: CALIBRATION_DE.SKIP_CONFIRM })).toBeDisabled();
+    expect(screen.getByRole('button', { name: CALIBRATION_DE.SKIP_GO })).toBeDisabled();
+    fireEvent.click(within(box).getByRole('button', { name: CALIBRATION_DE.HANDHELD_START }));
+    await waitFor(() => expect(mockRos.startCalibration).toHaveBeenCalledWith('scene', 'handheld'));
+  });
+
+  it('beside the panel\'s own handheld button it points at that one instead of a second', () => {
+    renderPanel(calib('needs_arm_check', 'lens', { skip: NONE }));
+    fireEvent.click(screen.getByRole('button', { name: CALIBRATION_DE.SKIP_OPEN }));
+    const box = screen.getByRole('region', { name: CALIBRATION_DE.SKIP_TITLE });
+    expect(within(box).getByText(CALIBRATION_DE.SKIP_NEEDS_LENS_BELOW)).toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: CALIBRATION_DE.HANDHELD_START })).toHaveLength(1);
+  });
+
+  it('offline or while a program runs the press is blocked and says why', () => {
+    renderPanel(calib('needs_arm_check', 'needs_arm_check/none', { skip: READY }),
+      { store: makeStore({ heartbeatStatus: 'disconnected' }) });
+    fireEvent.click(screen.getByRole('button', { name: CALIBRATION_DE.SKIP_OPEN }));
+    fireEvent.click(screen.getByRole('checkbox', { name: CALIBRATION_DE.SKIP_CONFIRM }));
+    expect(screen.getByRole('button', { name: CALIBRATION_DE.SKIP_GO })).toBeDisabled();
+  });
+
+  it('is not offered at ok, nor by a robot from before the skip', () => {
+    renderPanel(calib('ok', 'ok', { skip: READY }));
+    expect(screen.queryByRole('button', { name: CALIBRATION_DE.SKIP_OPEN })).toBeNull();
+  });
+
+  it('a robot from before the skip (no skip key) offers no skip', () => {
+    renderPanel(calib('needs_arm_check', 'needs_arm_check/none'));
+    expect(screen.queryByRole('button', { name: CALIBRATION_DE.SKIP_OPEN })).toBeNull();
+  });
+
+  it('while the robot runs without an arm check the panel says so in amber and still offers the arm check', () => {
+    renderPanel(calib('ok', 'ok', { skip: { lens_ready: true, active: true } }));
+    expect(screen.getByText(ARM_CHECK_SKIPPED_DE)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Arm-Check starten' })).toBeInTheDocument();
+  });
+
+  it('„Abbrechen" closes the box and unticks the confirmation', () => {
+    renderPanel(calib('needs_arm_check', 'needs_arm_check/none', { skip: READY }));
+    fireEvent.click(screen.getByRole('button', { name: CALIBRATION_DE.SKIP_OPEN }));
+    fireEvent.click(screen.getByRole('checkbox', { name: CALIBRATION_DE.SKIP_CONFIRM }));
+    fireEvent.click(screen.getByRole('button', { name: CALIBRATION_DE.SKIP_CANCEL }));
+    expect(screen.queryByRole('region', { name: CALIBRATION_DE.SKIP_TITLE })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: CALIBRATION_DE.SKIP_OPEN }));
+    expect(screen.getByRole('checkbox', { name: CALIBRATION_DE.SKIP_CONFIRM })).not.toBeChecked();
+  });
+
+  it('the robot\'s warning is texts_de\'s byte for byte', () => {
+    expect(ARM_CHECK_SKIPPED_DE).toBe(pyConstant('workflow/autocal/texts_de.py', 'ARM_CHECK_SKIPPED_DE'));
   });
 });

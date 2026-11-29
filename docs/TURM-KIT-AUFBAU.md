@@ -98,6 +98,34 @@ dass die Kamera nicht mehr an ihrem Platz sitzt, zuerst den Turm wieder richtig
 hinstellen: Solange er verschoben ist, bewegt Roboter Studio den echten Arm
 nicht.
 
+## Ohne Arm-Check fortfahren (Notlösung, ab Version 2.41.3)
+
+Lässt sich der Arm-Check gerade nicht fahren, bietet die Kalibrierung
+**„Ohne Arm-Check fortfahren …"** an. Dabei bewegt sich der Arm nicht: Nur die
+Kamera wird an der Matte eingemessen. Dafür muss zuerst die Kamera von Hand
+vermessen sein (**„Kamera von Hand vermessen"**: das Kalibrier-Ziel in der Hand
+langsam durch das ganze Bild bewegen, einmal nah und einmal weiter weg – der
+Arm bewegt sich dabei nicht). Dann die Risiken lesen, „Ich habe die Risiken
+verstanden" ankreuzen und **„Ohne Arm-Check fortfahren"** drücken.
+
+Was das kostet, weil der Arm selbst nicht vermessen ist:
+
+- **Greifen ist ungenauer:** meist bis 1 cm daneben, im ungünstigen Fall bis
+  etwa 2 cm – auch in der Höhe; der Greifer kann dabei auf die Matte drücken
+  (mit Arm-Check etwa 2 mm).
+- **Der Abstand zum Kameraturm ist schwächer abgesichert:** Die Schutzprüfung
+  rechnet mit der Bauform des Arms statt mit seinen gemessenen Maßen. Ein Arm,
+  der stärker davon abweicht, kann den Turm berühren.
+- **Ein Arm, der stark durchhängt, wird nicht erkannt**, und die Feinkorrektur
+  beim Greifen entfällt.
+- Direkt neben dem Kameraturm lehnt der Roboter einige Bewegungen ab, die mit
+  Arm-Check gingen.
+
+Solange der Roboter ohne Arm-Check läuft, zeigt die Kalibrierung das gelb an,
+und das Protokoll nennt es bei jedem Programmstart. Den Arm-Check jederzeit
+nachholen: Er ersetzt die Notlösung. Die Startseite zeigt bei „Kalibrierung"
+weiter „0 von 3", weil der Arm nicht eingemessen ist.
+
 ## Die Arbeitsfläche
 
 - **Objekte nur in die markierte Greifzone der Matte legen.** Die Ecke neben

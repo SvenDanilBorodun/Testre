@@ -1164,6 +1164,29 @@ def test_wiring_both_managers_ask_the_node_for_their_guard(tmp_path, monkeypatch
     assert legacy._fixture_guard() is None and legacy._fixture_guard(simulated=True) is None
 
 
+@pytest.mark.parametrize('arm', ['v1', 'omx'])
+def test_wiring_a_skipped_arm_check_keeps_the_uncalibrated_guard(arm, tmp_path, monkeypatch):
+    """FAILS FIRST (owner request 2026-11-29): a valid arm check with a measured tower pose, then a SKIP (the
+    camera-only record written, the arm check retired, the store's version moved): the node's guard drops the arm
+    check and judges with the UNCALIBRATED residual at the contract place, never with the record's tower pose."""
+    monkeypatch.setenv('EDUBOTICS_CALIB_DIR', str(tmp_path))
+    pid = H.PROFILE[arm]
+    store = STORE.Store(str(tmp_path))
+    store.write(_arm_check_record(pid, (math.radians(1.5), 0.004, -0.003)))
+    node = _GuardNode(arm, 'tower_v1', tmp_path)
+    assert node._fixture_guard().calibrated
+    record = {k: v for k, v in _arm_check_record(pid, (math.radians(1.5), 0.004, -0.003)).items()
+              if k in STORE.CAMERA_ONLY_REQUIRED_KEYS}
+    record.update(kind=STORE.CAMERA_ONLY_KIND, lens_source='handheld', target_removed=True)
+    store.write_camera_only(record)
+    assert store.retire_arm_check()
+    g = node._fixture_guard()
+    assert isinstance(g, fg().TowerGuard) and not g.calibrated
+    assert g.residual_m == SF.TOWER_RESIDUAL_UNCALIBRATED_M[arm]
+    contract = [c for n, c, _r, _h in SF.tower_obbs_w(H.BASE_X[arm]) if n == 'column'][0]
+    assert [p for p in g.parts if p.name == 'column'][0].centre == pytest.approx(contract, abs=1e-12)
+
+
 def test_wiring_a_stored_tower_pose_moves_the_jog_refusal_by_the_columns_arc(tmp_path, monkeypatch):
     """FAILS FIRST (R4, D65 (1)): with a valid arm check the provider places the tower by its tower_pose: turned by
     psi = 1.5 deg about the joint-1 axis, the joint-1 angle at which a jog toward the column is first refused moves by

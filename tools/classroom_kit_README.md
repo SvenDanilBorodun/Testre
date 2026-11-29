@@ -48,6 +48,11 @@ steht in [`docs/TURM-KIT-AUFBAU.md`](../docs/TURM-KIT-AUFBAU.md). Kurz:
   frei räumen, 30 cm hinter dem Roboter frei lassen und Abstand halten — der Arm
   fährt seine Posen selbst an. Danach das Kalibrier-Ziel abnehmen und bestätigen.
 - Wurde die Kamera verdreht, verlangt diese Prüfung einen neuen Arm-Check.
+- Notlösung, wenn der Arm-Check gerade nicht geht: **„Ohne Arm-Check fortfahren …“**.
+  Der Arm bewegt sich nicht; nur die Kamera wird eingemessen (vorher „Kamera von
+  Hand vermessen“). Greifen geht dann meist bis 1 cm, im ungünstigen Fall bis etwa
+  2 cm daneben, und der Abstand zum Kameraturm ist weniger gut abgesichert. Den
+  Arm-Check bald nachholen (`docs/TURM-KIT-AUFBAU.md`, „Ohne Arm-Check fortfahren“).
 - Die Ecke der Greifzone neben dem Kameraturm ist auf der Matte ausgespart:
   dort keine Objekte hinlegen.
 - **Nach dem Umbau neue Datensätze aufnehmen und neu trainieren:** Die

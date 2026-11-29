@@ -101,6 +101,28 @@ ARM_CHECK_NEEDS_HOME_DE = ('Der Arm-Check startet nur aus der Grundstellung. Ste
 ARM_AT_HOME_DE = 'Der Arm steht bereits in der Grundstellung.'
 ARM_GOING_HOME_DE = 'Der Arm fährt in die Grundstellung.'
 
+# Skipping the arm check (owner request 2026-11-29, ``camera_only.py``): only the camera is measured, at the mat,
+# with a measured lens; the arm is not. The warning while that is so (the panel's, and the Protokoll's at every
+# real start; the numbers are the 2026-11-29 simulation's: grasp error p95 per kit median 6.5-7.6 mm, p90 about
+# 10.5 mm, worst 17.7 mm, the fingertip up to 16 mm too low), the answer to the press, the refusal without a
+# measured lens, the refusals worded for the skip where the arm check's own sentence would send the student to the
+# arm check, and the refusal while a program runs.
+ARM_CHECK_SKIPPED_DE = ('Ohne Arm-Check: Der Arm ist nicht eingemessen. Greifen geht meist bis 1 cm, im ungünstigen '
+                        'Fall bis etwa 2 cm daneben (auch in der Höhe), und der Abstand zum Kameraturm ist weniger '
+                        'gut abgesichert. Bitte den Arm-Check nachholen, sobald es geht.')
+SKIP_DONE_DE = 'Kamera eingemessen – Roboter Studio läuft jetzt ohne Arm-Check.'
+SKIP_NEEDS_LENS_DE = ('Ohne Arm-Check muss zuerst die Kamera von Hand vermessen werden – der Arm bewegt sich dabei '
+                      'nicht. Bitte „Kamera von Hand vermessen“ starten.')
+SKIP_MAT_NOT_FLAT_DE = ('Die Matte liegt nicht flach. Bitte glatt auflegen, an den Ecken fixieren und noch einmal '
+                        'versuchen.')
+SKIP_INCONSISTENT_DE = ('Das Kamerabild passt nicht zur Vermessung der Kamera. Bitte prüfen, ob die Matte flach '
+                        'liegt; sonst „Kamera von Hand vermessen“ wiederholen.')
+SKIP_FIXTURE_LAYOUT_DE = ('Die beiden Marker neben dem Kameraturm liegen nicht wie vorgesehen. Bitte prüfen, ob die '
+                          'Marker-Aufkleber in ihren Mulden kleben, und noch einmal versuchen.')
+SKIP_TOWER_DE = ('Die Kamera sitzt nicht an ihrem Platz am Turm oder schaut in die falsche Richtung. Bitte prüfen, ob '
+                 'der Turm gerade steht und alle Teile ganz zusammengesteckt sind, und noch einmal versuchen.')
+PROGRAM_RUNNING_DE = 'Stoppe zuerst dein Programm.'
+
 # Result code (mat check refusal, arm-check gate, note) -> its sentence.
 BY_CODE = {
     'ok': OK_DE,
@@ -140,6 +162,17 @@ BY_CODE = {
     'stopped': STOPPED_DE,
 }
 
+# The camera-only calibration's refusals (``camera_only.run``): its own sentence where the code's is the arm
+# check's, else ``BY_CODE``'s.
+SKIP_BY_CODE = {
+    'mat_not_flat': SKIP_MAT_NOT_FLAT_DE,
+    'inconsistent': SKIP_INCONSISTENT_DE,
+    'fixture_layout': SKIP_FIXTURE_LAYOUT_DE,
+    'tower': SKIP_TOWER_DE,
+    'lens': GATE_LENS_DE,
+    'no_lens': SKIP_NEEDS_LENS_DE,
+}
+
 
 def tower_displaced_de(mm: float) -> str:
     """:data:`TOWER_DISPLACED_DE` with the larger reading, one decimal with a
@@ -167,6 +200,11 @@ def refinement_warning_de(ziel: str, mm: float) -> str:
 
 def handheld_running_de(k: int) -> str:
     return HANDHELD_RUNNING_DE.format(k=int(k))
+
+
+def skip_sentence_for(code: str) -> str:
+    """The sentence of a camera-only refusal (:data:`SKIP_BY_CODE`, else :data:`BY_CODE`)."""
+    return SKIP_BY_CODE.get(code) or BY_CODE[code]
 
 
 def sentence_for(code: str, **fields) -> str:

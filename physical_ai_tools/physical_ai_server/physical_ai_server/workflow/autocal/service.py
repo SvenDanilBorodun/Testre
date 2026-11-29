@@ -76,11 +76,27 @@ tests hand it fakes.
   worker thread -> ``intrinsics_handheld.json`` and the state
   ``needs_arm_check`` (code ``handheld_done`` / ``handheld_failed``).
   ``/calibration/cancel`` ends it: nothing written, the state the one before.
+* SKIPPING THE ARM CHECK (:meth:`skip_arm_check`, step ``skip_arm_check``;
+  owner request 2026-11-29): nothing moves. With a MEASURED lens of this
+  camera (the pending handheld lens, else a stored camera-only record's or
+  arm check's under the camera state's ``profile_id``; none -> refused,
+  ``SKIP_NEEDS_LENS_DE``) ``camera_only.run`` measures the camera at the mat
+  (five looks) and, on success, its record is written
+  (``camera_only.json``), a stored arm check is moved aside
+  (``Store.retire_arm_check``), a handheld lens it used is used up, one
+  ``[WARNUNG]`` names the risks and the mat check runs. ``Store.read`` never
+  answers that record, so the arm model, the tower guard and the arrival
+  trim take their no-arm-check paths; the mat check and the start gate read
+  ``Store.read_baseline``, and every real start under it logs the same
+  ``[WARNUNG]``. Refused while the arm check, the handheld step or a real
+  run is under way. A real arm check written later removes the record.
 * THE STATE (:meth:`state`): ``STATE_TOPIC``'s JSON, ``{"v":1, "state",
   "code", "message_de", "notes", "camera", "arm_check", "handheld",
   "quality", "fixture"}`` as S4 gives it, plus ``"droop_warning"``
-  (``{joint, deg, message_de}`` or ``null``) and ``"mat_check"`` (the last
-  mat check's readings for the panel's „Details", or ``null``). Its codes:
+  (``{joint, deg, message_de}`` or ``null``), ``"mat_check"`` (the last
+  mat check's readings for the panel's „Details", or ``null``) and
+  ``"skip"`` (``{"lens_ready", "active"}``: a measured lens a skip could use
+  exists; the mat check measures against a camera-only record). Its codes:
   the mat check's and the arm check's (``texts_de.BY_CODE``), and
   ``unknown`` (nothing checked yet), ``arm_check_running``,
   ``confirm_target_removed`` (an arm check just stored), ``check_failed``,
@@ -107,6 +123,7 @@ import numpy as np
 
 from physical_ai_server.workflow import scene_fixture as _sf
 from physical_ai_server.workflow.autocal import arm_check as _ac
+from physical_ai_server.workflow.autocal import camera_only as _co
 from physical_ai_server.workflow.autocal import chain as _chain
 from physical_ai_server.workflow.autocal import handheld as _hh
 from physical_ai_server.workflow.autocal import mat_check as _mc
@@ -118,7 +135,8 @@ from physical_ai_server.workflow.autocal.camera_model import KB
 STATE_TOPIC = '/edubotics/calibration_state'
 STATE_VERSION = 1
 # /calibration/start's steps; the node refuses every other step (the legacy wizard is gone, decision D15).
-STEPS = ('mat_check', 'arm_check', 'target_removed', 'handheld', 'home')
+# 'skip_arm_check': the camera-only calibration a skipped arm check leaves (owner request 2026-11-29).
+STEPS = ('mat_check', 'arm_check', 'target_removed', 'handheld', 'home', 'skip_arm_check')
 PROGRAM_PREFIX = 'armcheck-'
 HOME_PROGRAM_PREFIX = 'armcheck-home-'
 CAPTURE_THREAD = 'calibration-capture'
@@ -485,7 +503,7 @@ class SceneCalibration:
                     mat=None, handheld=None):
         return {'v': STATE_VERSION, 'state': state, 'code': code, 'message_de': message, 'notes': list(notes),
                 'camera': None, 'arm_check': arm_check, 'handheld': handheld, 'quality': quality,
-                'fixture': dict(_FIXTURE_STATE), 'droop_warning': droop, 'mat_check': mat}
+                'fixture': dict(_FIXTURE_STATE), 'droop_warning': droop, 'mat_check': mat, 'skip': None}
 
     def _set_state(self, state, code, message, **kw):
         with self._lock:
@@ -493,13 +511,19 @@ class SceneCalibration:
         self._on_state(self.state())
 
     def state(self) -> dict:
-        """The state topic's object (a copy; the camera's latest state filled in now)."""
+        """The state topic's object (a copy; the camera's latest state and the skip's facts filled in now)."""
         with self._lock:
             out = json.loads(json.dumps(self._state))
         try:
             out['camera'] = self._camera.camera_state()
         except Exception:  # noqa: BLE001 — an unreadable camera state is no state
             out['camera'] = None
+        camera_profile_id = out['camera'].get('profile_id') if isinstance(out['camera'], dict) else None
+        try:
+            out['skip'] = {'lens_ready': self._measured_lens(camera_profile_id) is not None,
+                           'active': self._skipped()}
+        except Exception:  # noqa: BLE001 — unreadable files are no facts
+            out['skip'] = None
         return out
 
     def state_json(self) -> str:
@@ -518,6 +542,31 @@ class SceneCalibration:
     # ── what is stored ───────────────────────────────────────────────────────
     def _read(self):
         return self._store.read(self.profile.profile_id, _CAPTURE_SIZE)
+
+    def _read_baseline(self):
+        """What the mat check measures against: a valid arm check, else a skip's camera-only record."""
+        return self._store.read_baseline(self.profile.profile_id, _CAPTURE_SIZE)
+
+    def _skipped(self) -> bool:
+        """The mat check measures against a camera-only record: this robot runs without an arm check."""
+        got = self._read_baseline()
+        return got.status == 'ok' and _store.is_camera_only(got.data)
+
+    def _measured_lens(self, camera_profile_id):
+        """``(source, kb)`` of a measured lens of the streaming camera a skip may hold fixed — the
+        pending handheld lens, else a stored camera-only record's, else a stored arm check's, each
+        only under the same ``camera_profile_id`` (unknown on either side: none) — or ``None``."""
+        hand = _hh.read(self.calib_dir, _CAPTURE_SIZE, camera_profile_id=camera_profile_id)
+        if hand is not None:
+            return 'handheld', dict(hand['kb'])
+        if type(camera_profile_id) is not str:
+            return None
+        pid = self.profile.profile_id
+        for source, got in (('camera_only', self._store.read_camera_only(pid, _CAPTURE_SIZE)),
+                            ('arm_check', self._store.read(pid, _CAPTURE_SIZE))):
+            if got.status == 'ok' and got.data.get('camera_profile_id') == camera_profile_id:
+                return source, dict(got.data['kb'])
+        return None
 
     def status(self):
         """``(a valid arm check exists, the state's sentence)`` for ``/calibration/status``."""
@@ -554,6 +603,8 @@ class SceneCalibration:
                 return self.start_handheld()
             if step == 'home':
                 return self.go_home()
+            if step == 'skip_arm_check':
+                return self.skip_arm_check()
         except Exception as e:  # noqa: BLE001 — logged; the student gets the sentence
             self._log_internal(f'calibration step {step!r} failed: {type(e).__name__}: {e}')
             return False, CHECK_FAILED_DE
@@ -601,8 +652,9 @@ class SceneCalibration:
         streaming = self._streaming()
         try:
             frames = self._frames(MAT_CHECK_FRAMES) if (profile == _sf.FIXTURE_ID and streaming) else []
-            result = _mc.run(frames, self._store, _sf.ARMS[self.kind], profile_id=self.profile.profile_id,
-                             profile=profile, camera_streaming=streaming, now=self._wall())
+            result = _mc.run(frames, self._store.baseline(), _sf.ARMS[self.kind],
+                             profile_id=self.profile.profile_id, profile=profile, camera_streaming=streaming,
+                             now=self._wall())
         except Exception as e:  # noqa: BLE001 — never into the caller (a ROS callback, a program start)
             self._log_internal(f'mat check failed: {type(e).__name__}: {e}')
             result = _mc.MatCheckResult(ok=False, code='check_failed', message_de=CHECK_FAILED_DE,
@@ -631,11 +683,12 @@ class SceneCalibration:
             state = 'confirm_target_removed'
         else:
             state = 'blocked'
-        got = self._read()
+        got = self._read_baseline()
         droop = quality = None
         if got.status == 'ok':
             quality = got.data.get('quality')
-            droop = self._droop_state(got.data.get('droop_warning'))
+            if not _store.is_camera_only(got.data):
+                droop = self._droop_state(got.data.get('droop_warning'))
         mat = {k: _finite_or_none(v) for k, v in result.to_json().items()
                if k not in ('T_cam_to_w', 'message_de', 'code', 'ok')}
         self._set_state(state, result.code, result.message_de, notes=result.notes, quality=quality, droop=droop,
@@ -661,14 +714,18 @@ class SceneCalibration:
                 return None, [], result.message_de
             result = last
             warnings.append(_t.LAST_RESULT_WARNING_DE)
-        got = self._read()
+        got = self._read_baseline()
         if got.status != 'ok':
             return None, [], _t.NEEDS_ARM_CHECK_NONE_DE
         kb = got.data['kb']
         lens = KB(kb['f'], kb['aspect'], kb['cx'], kb['cy'], kb['k1'], kb['k2'])
-        droop = self._droop_state(got.data.get('droop_warning'))
-        if droop is not None:
-            warnings.append('[WARNUNG] ' + droop['message_de'])
+        if _store.is_camera_only(got.data):
+            # A skipped arm check: the real run is allowed, the risks are named in the Protokoll every time.
+            warnings.append('[WARNUNG] ' + _t.ARM_CHECK_SKIPPED_DE)
+        else:
+            droop = self._droop_state(got.data.get('droop_warning'))
+            if droop is not None:
+                warnings.append('[WARNUNG] ' + droop['message_de'])
         calibration = {'intrinsics': lens.to_intrinsics_dict(), 'T_cam_to_w': np.asarray(result.T_cam_to_w),
                        'image_size': _CAPTURE_SIZE}
         return calibration, warnings, None
@@ -850,6 +907,55 @@ class SceneCalibration:
             return True, _t.ARM_AT_HOME_DE
         ok, message = self._start_internal(home_program(), f'{HOME_PROGRAM_PREFIX}{int(self._wall())}')
         return (True, _t.ARM_GOING_HOME_DE) if ok else (False, message)
+
+    # ── skipping the arm check (owner request 2026-11-29) ────────────────────
+    def skip_arm_check(self):
+        """Step ``skip_arm_check``: ``(ok, sentence)`` — the camera-only calibration (see the
+        module docstring). Nothing moves; refused while the arm check, the handheld step or a
+        real run is under way, and without a measured lens of this camera."""
+        profile = self._camera.profile()
+        if profile is None:
+            return False, _t.PROFILE_UNKNOWN_DE
+        if profile != _sf.FIXTURE_ID or self.kind is None:
+            return False, _t.CAMERA_NOT_TOWER_DE
+        busy = self._busy_message()
+        if busy is not None:
+            return False, busy
+        with self._lock:
+            program = self._gate_hold
+        if program is not None:
+            # A real run measures with the calibration it was approved with and moves with the arm model: a
+            # retired arm check would change that arm model under its feet.
+            return False, _t.PROGRAM_RUNNING_DE
+        if not self._streaming():
+            return False, _t.CAMERA_MISSING_DE
+        try:
+            camera_profile_id = (self._camera.camera_state() or {}).get('profile_id')
+        except Exception:  # noqa: BLE001
+            camera_profile_id = None
+        lens = self._measured_lens(camera_profile_id)
+        if lens is None:
+            return False, _t.SKIP_NEEDS_LENS_DE
+        source, kb = lens
+        frames = self._frames(_co.SKIP_FRAMES)
+        result = _co.run(frames, kb, profile_id=self.profile.profile_id, profile=profile, camera_streaming=True,
+                         camera_profile_id=camera_profile_id, lens_source=source, image_size=_CAPTURE_SIZE,
+                         created_utc=time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(self._wall())))
+        readings = {k: (round(v, 3) if isinstance(v, float) else v) for k, v in result.readings.items()}
+        if not result.ok:
+            self._log_internal(f'arm check skip refused: {result.code} {readings}')
+            return False, result.message_de
+        self._store.write_camera_only(result.record)
+        retired = self._store.retire_arm_check()
+        if source == 'handheld':
+            self._use_up_handheld()
+        with self._lock:
+            self._last_ok = None
+        self._log_internal(f'arm check skipped: camera-only record written (lens {source}, an arm check retired: '
+                           f'{retired}) {readings}')
+        self._log('[WARNUNG] ' + _t.ARM_CHECK_SKIPPED_DE)
+        mat = self.run_mat_check()
+        return (True, _t.SKIP_DONE_DE) if mat.ok else (False, mat.message_de)
 
     def cancel(self):
         """``/calibration/cancel`` while an arm check is under way: stop its
@@ -1153,6 +1259,8 @@ class SceneCalibration:
                 self._set_state('needs_arm_check', refusal[0], refusal[1], notes=result.notes, droop=droop)
             else:
                 self._store.write(result.calibration)
+                # A real arm check replaces a skip's camera-only record.
+                self._store.discard_camera_only()
                 if handheld is not None:
                     self._use_up_handheld()
                 with self._lock:

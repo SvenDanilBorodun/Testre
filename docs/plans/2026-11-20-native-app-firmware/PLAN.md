@@ -6,6 +6,8 @@ technical claim is in `FINDINGS.md`, the four reports under `research/` and `VER
 corrects some of them); this file does not repeat it. Where this plan and `BRIEF.md`, `FINDINGS.md` or a
 report disagree, this plan wins. **[owner]** marks an owner decision.
 
+**Review-round decisions 2026-11-28 (owner, `SPEC-DECISIONS.md` R1–R15):** they amend §2.1 („Provisioning": new followers through the HAT's USB socket before SW1 is glued; „Stop button": the BOOT key stops and holds), §2.2 (unsigned pilot with a per-PC Smart App Control / AppLocker check), §2.3 (iPad mode: pairing secret, maintenance only on the PC), §2.4 („Link loss in a program": torque off after 5 minutes without a heartbeat instead of a damped release; a V1 without a leader activates to HOME only) and §2.5 (kit state per PC; no rosbridge call timeout). Where they differ from this plan, they win.
+
 **Release numbers amended again 2026-11-28 (owner: „do the release so students get the fix“, `SPEC-DECISIONS.md` Q1-B):** the tower-camera probe fix shipped alone as **2.41.2**; Phase 0 ships as **2.41.3**, and `release/2.41` is cut from `v2.41.3`. In the note below, read every „2.41.2“ as „2.41.3“, and every release it names before Phase 0 as „2.41.2“.
 
 **Release numbers amended 2026-11-26 (owner, `SPEC-DECISIONS.md` Q1-A):** the arm-check stillness fix shipped alone as **2.41.1**; Phase 0 ships as **2.41.2**, and `release/2.41` is cut from `v2.41.2`. Every „2.41.1" below that names Phase 0's release or the cut reads „2.41.2".

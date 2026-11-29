@@ -1854,7 +1854,8 @@ class ScriptTerminalExitTest(unittest.TestCase):
 
     def test_scripts_end_with_explicit_exit_zero(self):
         for name in ("import_edubotics_wsl.ps1", "install_prerequisites.ps1",
-                     "pull_images.ps1", "migrate_from_docker_desktop.ps1"):
+                     "pull_images.ps1", "migrate_from_docker_desktop.ps1",
+                     "uninstall_unregister_distro.ps1"):
             with self.subTest(script=name):
                 src = _read(os.path.join(_SCRIPTS, name), encoding="utf-8-sig")
                 lines = [ln.strip() for ln in src.splitlines() if ln.strip()]
@@ -1862,6 +1863,82 @@ class ScriptTerminalExitTest(unittest.TestCase):
                     lines and lines[-1] == "exit 0",
                     f"{name} must end with an explicit `exit 0`; last statement "
                     f"is {lines[-1]!r}")
+
+
+class UninstallGuardIssTest(unittest.TestCase):
+    """Phase 0 (spec A WP-A5, D-A4, D-A8): the uninstaller never runs `wsl.exe
+    --unregister` itself. It runs elevated, and WSL deletes a registration's
+    disk under the caller's token, so the old direct entry could delete
+    another account's disk; the guarded script decides instead. The two
+    consent boxes name the Windows account they act on."""
+
+    _ISS = os.path.join(_SCRIPTS, "..", "robotis_ai_setup.iss")
+    _SCRIPT = os.path.join(_SCRIPTS, "uninstall_unregister_distro.ps1")
+
+    def _section(self, name):
+        src = _read(self._ISS, encoding="utf-8-sig")
+        m = re.search(r"(?ms)^\[%s\][ \t]*$(.*?)^\[" % re.escape(name), src)
+        self.assertIsNotNone(m, f"[{name}] is gone from the .iss")
+        entries, cur = [], ""
+        for ln in m.group(1).splitlines():
+            line = ln.strip()
+            if not line or line.startswith(";"):
+                continue
+            if line.endswith("\\"):
+                cur += line[:-1] + " "
+                continue
+            entries.append(cur + line)
+            cur = ""
+        return entries
+
+    @staticmethod
+    def _fields(entry):
+        return {k: v.strip() for k, v in re.findall(r'(\w+):\s*("(?:[^"]|"")*"|[^;]+)', entry)}
+
+    def _pascal_function(self, name):
+        src = _read(self._ISS, encoding="utf-8-sig")
+        start = src.index(f"function {name}(")
+        return src[start:src.index("\nend;", start)]
+
+    def test_the_uninstaller_never_runs_wsl_unregister_directly(self):
+        entries = [self._fields(e) for e in self._section("UninstallRun")]
+        self.assertGreaterEqual(len(entries), 2, "the stop-containers entry and the guarded one")
+        for e in entries:
+            self.assertNotIn("--unregister", e.get("Parameters", ""))
+            self.assertNotEqual(e.get("Filename", "").strip('"').lower(), "wsl.exe")
+        guarded = [e for e in entries if "uninstall_unregister_distro.ps1" in e.get("Parameters", "")]
+        self.assertEqual(len(guarded), 1)
+        e = guarded[0]
+        self.assertEqual(e.get("Filename"), '"powershell.exe"')
+        self.assertIn('-File ""{app}\\scripts\\uninstall_unregister_distro.ps1""', e["Parameters"])
+        self.assertIn("-NoProfile", e["Parameters"])
+        self.assertIn("-ExecutionPolicy Bypass", e["Parameters"])
+        self.assertEqual(e.get("Check"), "ConfirmDistroWipe")
+        self.assertEqual(e.get("RunOnceId"), '"UnregisterDistro"')
+        self.assertIn("runhidden", e.get("Flags", ""))
+
+    def test_both_consent_boxes_name_the_account(self):
+        wipe = self._pascal_function("ConfirmDistroWipe")
+        self.assertIn("'Sollen auch alle EduBotics-Daten des Windows-Kontos ' + "
+                      "ExpandConstant('{username}') + ' gelöscht werden?'", wipe)
+        self.assertIn("'Die EduBotics-Umgebungen anderer Windows-Konten bleiben unverändert.',", wipe,
+                      "the last line of the box")
+        self.assertIn("MB_YESNO or MB_DEFBUTTON2", wipe, "„Nein“ stays the default")
+        rebuild = self._pascal_function("ShouldImportDistro")
+        self.assertIn("'Die EduBotics-Umgebung des Windows-Kontos ' + ExpandConstant('{username}') + "
+                      "' muss neu aufgebaut werden (System-Update).'", rebuild)
+        self.assertIn("MB_YESNO or MB_DEFBUTTON2", rebuild)
+
+    def test_the_script_is_a_well_formed_installer_script(self):
+        with open(self._SCRIPT, "rb") as fh:
+            raw = fh.read()
+        self.assertEqual(raw[:3], b"\xef\xbb\xbf", "UTF-8 with BOM, like every shipped .ps1")
+        self.assertEqual(raw.count(b"\n"), raw.count(b"\r\n"), "CRLF line endings")
+        src = raw.decode("utf-8-sig")
+        self.assertIn('$ErrorActionPreference = "Continue"', src)
+        self.assertNotIn('$ErrorActionPreference = "Stop"', src)
+        self.assertIn("Copyright 2026 Sven Danil Borodun (EduBotics). All rights reserved.", src)
+        self.assertIn("Test-EduBoticsElevated", src, "the rule is applied with the real elevation")
 
 
 class DiskDeletionFenceTest(unittest.TestCase):
@@ -1928,8 +2005,17 @@ class DiskDeletionFenceTest(unittest.TestCase):
         mig = _read(os.path.join(_SCRIPTS, "migrate_from_docker_desktop.ps1"), encoding="utf-8-sig")
         self.assertIn('$distros = @("docker-desktop", "docker-desktop-data")', mig)
         self.assertIn("foreach ($d in $distros) {", mig)
-        # The uninstaller's direct `wsl.exe --unregister EduBotics` — removed by WP-A5.
-        self.assertEqual(len(found.pop("robotis_ai_setup.iss", [])), 1)
+        # The uninstaller: exactly once, inside the ONE guarded function, after
+        # the permission rule and behind its refusal (WP-A5; the .iss no longer
+        # runs `wsl.exe --unregister` itself).
+        self.assertEqual(len(found.pop("uninstall_unregister_distro.ps1", [])), 1)
+        uni = "\n".join(ln for _, ln in self._code_lines(os.path.join(_SCRIPTS, "uninstall_unregister_distro.ps1")))
+        body = _ps1_function_body(uni, "Remove-OwnEnvironment")
+        self.assertEqual(body.count("--unregister"), 1)
+        rule = body.index("Resolve-UnregisterPermission")
+        refusal = body.index('if ($permission -ne "Allow")')
+        self.assertLess(rule, refusal)
+        self.assertLess(refusal, body.index("--unregister"))
         self.assertEqual(found, {}, f"an `--unregister` outside the allow-list: {found}")
 
     def test_the_gui_never_spells_unregister(self):

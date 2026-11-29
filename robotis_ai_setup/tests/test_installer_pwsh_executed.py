@@ -1766,6 +1766,117 @@ class DiskSafetyExecutedTest(_InstallerSandbox):
         self.assertIn("Verknüpfung (Junction)", out)
 
 
+def _uninstall_const(name):
+    """A German $CONSTANT from uninstall_unregister_distro.ps1, read from the real file."""
+    import re
+    src = open(os.path.join(_SCRIPTS, "uninstall_unregister_distro.ps1"), encoding="utf-8-sig").read()
+    m = re.search(r'(?m)^\$%s\s*=\s*"([^"]*)"' % re.escape(name), src)
+    assert m, f"${name} is no longer a one-line assignment in uninstall_unregister_distro.ps1"
+    return m.group(1)
+
+
+class UninstallGuardExecutedTest(_InstallerSandbox):
+    """Phase 0 (spec A WP-A5, D-A4): the uninstaller's „Ja" removes THIS
+    account's environment only when its disk is proven missing or proven this
+    account's. WSL deletes a registration's disk on `--unregister` under the
+    caller's token, and the uninstaller runs elevated: an unregister of a
+    registration that points at another account's disk would delete that
+    account's datasets. It always exits 0 (an uninstall never fails over it)."""
+
+    def _uninstall(self, sb):
+        r = self._ps("wrapper.ps1", _WRAPPER_PS, "-Script",
+                     os.path.join(sb["scripts"], "uninstall_unregister_distro.ps1"), env=sb["env"])
+        return r.returncode, r.stdout.decode("utf-8", "replace")
+
+    def _unregisters(self, sb):
+        return [c for c in self._calls(sb) if c.startswith("--unregister")]
+
+    def _diag_log(self, sb):
+        return os.path.join(sb["programdata"], "EduBotics", "logs", "install_diagnostics.log")
+
+    def test_an_own_disk_is_removed(self):
+        sb = self._sandbox(registered=True)
+        os.makedirs(os.path.dirname(self._diag_log(sb)))
+        path = self._own_disk(sb)
+        rc, out = self._uninstall(sb)
+        self.assertEqual(rc, 0, out[-3000:])
+        self.assertEqual(self._unregisters(sb), ["--unregister EduBotics"])
+        self.assertIn(_uninstall_const("REMOVED_DE"), out)
+        log = open(self._diag_log(sb), encoding="utf-8-sig").read()
+        self.assertIn(_uninstall_const("REMOVED_DE"), log, "the reason reaches the diagnostics log")
+        self.assertIn(path, log)
+
+    def test_a_disk_not_proven_this_accounts_is_kept(self):
+        for label, acl in (("other", _OTHER_ACL), ("unknown", "throws"), ("group", _GROUP_ACL)):
+            with self.subTest(owner=label):
+                sb = self._sandbox(registered=True)
+                os.makedirs(os.path.dirname(self._diag_log(sb)))
+                path = self._own_disk(sb, acl=acl)
+                rc, out = self._uninstall(sb)
+                self.assertEqual(rc, 0, out[-3000:])
+                self.assertEqual(self._unregisters(sb), [], "elevated, a foreign disk would be deleted")
+                self.assertEqual(self._bytes(self._target(sb)), b"OWN-DATASETS")
+                line = _uninstall_const("KEPT_NOT_OURS_DE").replace("{datei}", path)
+                self.assertIn(line, out)
+                self.assertIn(line, open(self._diag_log(sb), encoding="utf-8-sig").read())
+
+    def test_un_elevated_an_unknown_owner_is_removed(self):
+        # Resolve-UnregisterPermission's un-elevated clause: WSL's DACL keeps a
+        # foreign disk safe there. The uninstaller itself always runs elevated.
+        sb = self._sandbox(registered=True, elevated="0")
+        self._own_disk(sb, acl="throws")
+        rc, out = self._uninstall(sb)
+        self.assertEqual(rc, 0, out[-3000:])
+        self.assertEqual(self._unregisters(sb), ["--unregister EduBotics"])
+
+    def test_a_missing_disk_is_removed(self):
+        sb = self._sandbox(registered=True)
+        base_path = os.path.join(sb["localappdata"], "EduBotics", "wsl")
+        sb["env"]["MOCK_LXSS"] = f"EduBotics|{base_path}|ext4.vhdx"
+        rc, out = self._uninstall(sb)
+        self.assertEqual(rc, 0, out[-3000:])
+        self.assertEqual(self._unregisters(sb), ["--unregister EduBotics"], "a missing disk deletes nothing")
+        self.assertIn(_uninstall_const("REMOVED_DE"), out)
+
+    def test_nothing_registered_is_nothing_to_do(self):
+        sb = self._sandbox(registered=False)
+        rc, out = self._uninstall(sb)
+        self.assertEqual(rc, 0, out[-3000:])
+        self.assertEqual(self._unregisters(sb), [])
+        self.assertIn(_uninstall_const("NOTHING_TO_REMOVE_DE"), out)
+
+    def test_a_wsl_that_does_not_answer_is_never_unregistered(self):
+        sb = self._sandbox(registered=True, list_mode="fail")
+        self._own_disk(sb)
+        rc, out = self._uninstall(sb)
+        self.assertEqual(rc, 0, out[-3000:])
+        self.assertEqual(self._unregisters(sb), [])
+        self.assertIn(_uninstall_const("WSL_UNRESPONSIVE_DE"), out)
+
+    def test_a_missing_helper_unregisters_nothing(self):
+        sb = self._sandbox(registered=True)
+        self._own_disk(sb)
+        os.remove(os.path.join(sb["scripts"], "wsl_distro_state.ps1"))
+        rc, out = self._uninstall(sb)
+        self.assertEqual(rc, 0, out[-3000:])
+        self.assertEqual(self._unregisters(sb), [])
+        self.assertEqual(self._bytes(self._target(sb)), b"OWN-DATASETS")
+        self.assertIn(_uninstall_const("HELPER_MISSING_DE"), out)
+
+    def test_a_failed_unregister_still_exits_zero(self):
+        sb = self._sandbox(registered=True)
+        self._own_disk(sb)
+        # The fake's --unregister cannot fail; a wsl that only lists can.
+        fake = os.path.join(sb["base"], "bin", "wsl")
+        src = open(fake).read().replace('if args[:1] == ["--unregister"]:',
+                                        'if args[:1] == ["--unregister"]:\n    sys.exit(5)\nif False:', 1)
+        with open(fake, "w") as fh:
+            fh.write(src)
+        rc, out = self._uninstall(sb)
+        self.assertEqual(rc, 0, out[-3000:])
+        self.assertIn(_uninstall_const("REMOVE_FAILED_DE").replace("{code}", "5"), out)
+
+
 class DistroDiskHelperExecutedTest(_PwshCase):
     """wsl_distro_state.ps1's pure disk helpers over literal tables, cell by cell
     against a Python oracle written here (spec A §7)."""

@@ -1296,6 +1296,8 @@ class per test module (`…RealProcess…`) with loose bounds (± 200 ms, p99 on
   `Runaway::test_unarmed_crossing_trips` (red under the band rule without the `wrong_way` term) and
   `Runaway::test_forced_seam_crossing_torques_off_only_that_joint`.
 - **risk** high (new Rule §2 guards). **lenses** correctness, delivery, regression.
+- **open idea (owner, 2026-11-29): §15 IDEA-B1 item 3** — a servo-response tracking stop in place of the fixed
+  300-tick / 0.5 s rule. Recorded, not folded; decided with the owner before this package is built.
 
 #### B16 — Gravity-compensated collision stop on the follower board (scope configurable, O10 open)
 - **summary.** `gravity.{h,c}` (float32 port of `feetech_geometry.limp_gravity_torques` with the chain constants
@@ -1329,6 +1331,10 @@ class per test module (`…RealProcess…`) with loose bounds (± 200 ms, p99 on
   `Names::test_latch_and_event_names_match_spec_c` (`COLLISION`, `collision`; FX-C12).
 - **failing test** `GravityModel::test_c_matches_driver_limp_gravity_torques`.
 - **risk** high (collision gating — ask-first). **lenses** correctness, delivery, regression.
+- **open idea (owner, 2026-11-29): §15 IDEA-B1** — six upgrades of this detector (current as the signal, an inertia
+  term, a servo-response tracking stop, lower torque caps, programs in scope, a per-kit fit). Recorded, not folded;
+  each is decided with the owner, with the B6 data it names, before this package is built and before B18 freezes
+  protocol 1.
 
 #### B17 — V1 teleop lag, Windows soak, the O8 decision; the conditional on-board-teleop branch
 - **summary.** `native/bench/b12_teleop_lag_v1.py` (records the arm link's leader samples and follower STATE on the
@@ -2433,3 +2439,38 @@ B14/B15/B16, §6.1, §7, §8.1–§8.4, §12 P41/P47, R2's row; the seam file `s
 terms at its top (old → new). Both
 appendices carry the matching changes (appendix protocol: §2, §3.1–§3.8, §4.1–§4.3, §5.1–§5.6, §6.2–§6.5, §7, §8,
 §9.2–§9.3, §10; appendix proofs: RG-H1, B4, B8, HIL, P7, S5, S11, KIT-ASSEMBLY and the new PILOT-FW-1).
+
+---
+
+## 15. Ideas to take up when B is built (recorded 2026-11-29, not folded)
+
+Owner, 2026-11-29: „Include this as a idea in B which will be taken care of when we are at B." Nothing in this
+section changes a work package, a gate or a number of revision 4. Each idea is decided when its package comes up: the
+build conductor brings it to the owner with the bench data the idea names; a yes is a Rule §2 change (ask-first) and is
+folded into the package at that point. Every idea is decided before B18 freezes protocol 1.
+
+### IDEA-B1 — Collision detection beyond the stall residual
+
+**Why.** B16's detector (appendix protocol §7.4) has the right architecture — on the board, 100 Hz, gravity-compensated,
+a latched hold in place, proven with a force gauge and a zero-false-trip soak — but it is the least capable model-based
+detector. Its limits: the 0.05 rad/s gate fires only once the arm has stalled, never on an impact while moving; its
+signal is `Present_Load`, the servo's PWM duty, which also climbs with speed and supply voltage, not its current; the
+compiled scope is teleop only, so programs, jog, home glides, replay and Cloud-Inferenz have no collision stop; the
+claw is excluded; the parameters are fitted once per design, not per kit. Background: Haddadin, De Luca, Albu-Schäffer,
+*Robot Collisions* (IEEE T-RO 2017) — model-based residuals and the momentum observer; Mamedov & Mikhel (Frontiers in
+Robotics and AI, 2020) — on a UR10e the accuracy of the identified model mattered more than the observer chosen.
+
+| # | Idea | What it changes | Evidence needed before deciding | Lands in |
+|---|---|---|---|---|
+| 1 | Current as the signal | The per-cycle `SYNC_READ(56, 6 B)` becomes `SYNC_READ(56, 15 B)`, so `Present_Current` (69) of every servo is read every cycle (ESTIMATE ≈ +0.5 ms of the 10 ms cycle: 54 more bytes at 1 Mbaud, no extra turnaround); the residual is fitted on current, with load as a cross-check | B6 already logs current beside load; B1's bus timing with the longer read | B16, appendix protocol §5.2/§7.4, B03/B09 cycle budget |
+| 2 | Inertia term and a speed-dependent threshold | A momentum-observer-style inertia term (the 5-joint M(q) is cheap in float32) lets the hard 0.05 rad/s gate become a threshold that grows with speed, so an impact while moving is caught. The gate is never dropped without the inertia term (every acceleration would trip) | B6 gains moving-impact runs (spring-gauge contacts at 3 speeds) and the 30-min soak repeated with the gate replaced | B16, appendix protocol §7.4, appendix proofs B6 |
+| 3 | Servo-response tracking stop | B15's fixed rule (300 ticks ≈ 26° of lag for 0.5 s) is replaced by a model of the servo's own position loop (goal, `Goal_Speed` 2840, `Acceleration` 50, its lag) that trips on a speed-dependent deviation within ≈ 100 ms; it covers programs and inference, where the collision stop is off by default | B5/VR12 records; the model fitted per servo model (777, 2825) | B15, appendix protocol §7.2 |
+| 4 | Lower torque caps where gravity allows | Inherent force limiting in every mode, without any detection: a per-joint `Max_Torque_Limit` below 800 on joint 1 (base) and joint 5 (wrist roll), possibly joint 4; the claw's value finished by VR5 | Per-joint torque budgets (peak current in fast teleop and in programs) from B6 and RG-H1. The provisioning tool, `arm_spec.py` and §6.2's exact-equality fingerprint move together | B11, B07a, `arm_spec.py` |
+| 5 | Programs in scope | The compiled scope becomes {TELEOP, PROGRAM}; SETPOINT (Cloud-Inferenz) stays off, because a policy presses objects on purpose and Rule §2 runs inference raw | B6's soak run with typical Roboter Studio programs (grasps; a Position taught touching the table): 0 false trips | O10 (owner), B16, spec C C5-03's mode table |
+| 6 | A fit per kit | A short fit run at kit assembly re-fits each kit's offsets d and friction b (gears differ from servo to servo) and stores them on the board | The spread of a, b, c, d across at least two arms in B6; where the per-kit values live (NVS, signed record) | B11 (`KIT-ASSEMBLY.md`), B16 |
+
+**Not proposed:** a learning-based detector (not verifiable as a safety function today); external sensing such as a
+sensor skin (new hardware).
+
+**Constraint.** Ideas 1, 2 and 6 can change what STATE, HEALTH or CONFIG carry, so they are decided before B18;
+after the freeze each costs a protocol version (N / N−1).

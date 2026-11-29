@@ -86,6 +86,12 @@ Both review rounds' fix lists (`FIXES.md`; detail in `REVIEW-B2.md` §5 and `REV
 
 Left at their gates (not asked now): a carrier board before any sale (B FX-F3); the content of the `OWNER-FW-CI` job (B FX-F4).
 
+## Ideas recorded for later (not decisions)
+
+| # | Idea | Where it is | When it is decided | By |
+|---|---|---|---|---|
+| IDEA-B1 | Six upgrades of the V1 collision stop: current as the signal, an inertia term with a speed-dependent threshold, a servo-response tracking stop, lower torque caps where gravity allows, programs in scope (Cloud-Inferenz stays off), a fit per kit | spec B §15, pointers in B15 and B16 | when B15/B16 come up, with the B6 data each item names, before B18 freezes protocol 1; each yes is a Rule §2 sign-off | owner recorded it (2026-11-29) |
+
 ## Facts found while specifying (not decisions)
 
 - A concurrent session's uncommitted fix (2026-11-25) shows that 2.41.0's arm check can never prove rest on a real clock, so no kit can be calibrated on 2.41.0. Hence Q1.

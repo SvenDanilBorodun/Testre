@@ -123,12 +123,13 @@ describe('calibrationModel — every state and code of S4', () => {
     const hand = s === 'handheld_running';
     const v = calibrationView(state(s, code, {
       arm_check: arm ? { pose: 7, poses: 20, captured: 6 } : null,
-      handheld: hand ? { views: 4, views_needed: 18, cells: 3, cells_needed: 9, grid: [4, 3], filled: [] } : null,
+      handheld: hand ? { photos: 4, photos_needed: 15, views: 4, grid: [4, 3], filled: [] } : null,
     }));
     // The fields a state carries are filled; one it does not carry reads „–".
     const expected = code === 'unknown'
       ? CALIBRATION_DE.CHECKING
-      : fillDe(CALIBRATION_SENTENCES_DE[code], { i: arm ? 7 : null, n: arm ? 20 : null, k: hand ? 4 : null });
+      : fillDe(CALIBRATION_SENTENCES_DE[code], { i: arm ? 7 : null, n: arm ? 20 : (hand ? 15 : null),
+        k: hand ? 4 : null });
     expect(v.sentence).toBe(expected);
     expect(v.sentence).not.toMatch(/[{}]/);
   });
@@ -138,8 +139,11 @@ describe('calibrationModel — every state and code of S4', () => {
       arm_check: { pose: 7, poses: 20, captured: 6 },
     })).sentence).toBe('Arm-Check läuft: Pose 7 von 20.');
     expect(calibrationView(state('handheld_running', 'handheld_running', {
-      handheld: { views: 4, views_needed: 18 },
-    })).sentence).toContain('4 von 18 Ansichten');
+      handheld: { photos: 4, photos_needed: 15, views: 4 },
+    })).sentence).toContain('Foto 4 von 15.');
+    expect(calibrationView(state('needs_arm_check', 'handheld_done', {
+      handheld: { photos: 15, views: 15, quality: 'good' },
+    })).sentence).toBe('Kamera vermessen (Qualität: gut). Bitte jetzt den Arm-Check starten.');
     expect(calibrationView(state('blocked', 'tower_displaced', {
       mat_check: { lens_offset_mm: 11.24, lens_drift_mm: 4.0 },
     })).sentence).toContain('(Abweichung 11,2 mm)');
@@ -160,13 +164,54 @@ describe('calibrationModel — every state and code of S4', () => {
     expect(v.progress).toEqual({ pose: 7, poses: 20, captured: 6 });
   });
 
-  it('the handheld capture carries its views and cells', () => {
+  it('a robot before 2.41.4: the handheld capture carries its views and cells, no picture', () => {
     const v = calibrationView(state('handheld_running', 'handheld_running', {
       handheld: { views: 2, views_needed: 18, cells: 2, cells_needed: 9, grid: [4, 3], filled: [[0, 0, 0], [3, 2, 1]] },
     }));
     expect(v.handheld).toEqual({
       views: 2, viewsNeeded: 18, cells: 2, cellsNeeded: 9, cols: 4, rows: 3, filled: [[0, 0, 0], [3, 2, 1]],
+      preview: null, hint: null,
     });
+  });
+
+  it('the Kamera-Tafel: photos, areas, tilts, near and far, the next need, the hint and the live picture', () => {
+    const v = calibrationView(state('handheld_running', 'handheld_running', {
+      handheld: {
+        photos: 6, photos_needed: 15, grid: [4, 3], areas_done: [[0, 0], [1, 0], 'x', [2]],
+        areas: [[0, 0, 40]], area_min_corners: 16, tilts: { left: 1, right: 0, top: 2, bottom: 'x' },
+        tilt_photos: 1, near: 1, far: 0, distance_photos: 2, next: { kind: 'area', area: [3, 2] },
+        hint: { code: 'need_area', message_de: 'Der Satz des Roboters.' },
+        preview: { topic: '/edubotics/calibration_preview', width: 960, height: 540 },
+        views: 6, views_needed: 15, cells: 2, cells_needed: 12, filled: [[0, 0, 1], [1, 0, 1]],
+      },
+    }));
+    expect(v.handheld).toMatchObject({
+      photos: 6, photosNeeded: 15, areasDone: [[0, 0], [1, 0]], tilts: { left: 1, right: 0, top: 2, bottom: 0 },
+      tiltPhotos: 1, near: 1, far: 0, distancePhotos: 2, next: { kind: 'area', area: [3, 2] },
+      hint: { code: 'need_area', message: 'Der Satz des Roboters.' },
+      preview: { topic: '/edubotics/calibration_preview', width: 960, height: 540 }, cols: 4, rows: 3,
+    });
+  });
+
+  it('streams only the calibration preview topic, whatever the state names', () => {
+    for (const topic of ['/scene/image_raw', '/studio/tower', '', 42, '/edubotics/calibration_preview/../x']) {
+      const v = calibrationView(state('handheld_running', 'handheld_running', {
+        handheld: { photos: 1, preview: { topic, width: 960, height: 540 } },
+      }));
+      expect(v.handheld.preview).toBeNull();
+    }
+  });
+
+  it('a next need it does not know is none', () => {
+    const next = (raw) => calibrationView(state('handheld_running', 'handheld_running', {
+      handheld: { photos: 1, next: raw },
+    })).handheld.next;
+    expect(next({ kind: 'tilt', edge: 'left' })).toEqual({ kind: 'tilt', edge: 'left' });
+    expect(next({ kind: 'tilt', edge: 'sideways' })).toBeNull();
+    expect(next({ kind: 'area', area: [1] })).toBeNull();
+    expect(next({ kind: 'near' })).toEqual({ kind: 'near' });
+    expect(next({ kind: 'jump' })).toBeNull();
+    expect(next(null)).toBeNull();
   });
 
   it('the notes become their sentences — the droop_above_design note of the arm check among them', () => {

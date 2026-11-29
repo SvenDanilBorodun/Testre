@@ -93,13 +93,63 @@ export const CALIBRATION_SENTENCES_DE = Object.freeze({
   confirm_target_removed: 'Bitte das Kalibrier-Ziel jetzt vom Greifer abnehmen.',
   check_failed: 'Die Kalibrierung konnte gerade nicht geprüft werden. Bitte noch einmal versuchen.',
   handheld_running:
-    'Kamera von Hand vermessen: {k} von 18 Ansichten. Bitte das Kalibrier-Ziel langsam durch das '
-    + 'ganze Bild bewegen.',
-  handheld_done: 'Kamera vermessen. Bitte jetzt den Arm-Check starten.',
+    'Kamera von Hand vermessen: Foto {k} von {n}. Halte die Kamera-Tafel bitte ruhig – die Fotos macht '
+    + 'der Roboter selbst.',
+  handheld_done: 'Kamera vermessen (Qualität: {quality}). Bitte jetzt den Arm-Check starten.',
   handheld_failed:
-    'Die Kamera konnte nicht vermessen werden. Bitte das Kalibrier-Ziel näher und weiter weg '
-    + 'zeigen und wiederholen.',
+    'Die Kamera konnte nicht vermessen werden. Bitte „Kamera von Hand vermessen“ noch einmal starten.',
 });
+
+// The hand-held lens step with the Kamera-Tafel (2.41.4): texts_de.HANDHELD_* byte for byte. The robot sends its
+// hint line (`handheld.hint.message_de`) and its sentence with every state; these are the page's copy for a state
+// that arrives without one, and the names the picture's areas carry.
+export const HANDHELD_QUALITY_DE = Object.freeze({
+  very_good: 'sehr gut',
+  good: 'gut',
+  sufficient: 'ausreichend',
+});
+export const HANDHELD_FAILED_BY_REASON_DE = Object.freeze({
+  rms:
+    'Die Fotos waren zu unscharf. Bitte bei gutem Licht wiederholen und die Kamera-Tafel jeweils ruhig '
+    + 'halten, bis das Foto gemacht ist.',
+  not_flat:
+    'Die Kamera-Tafel ist nicht flach genug. Bitte flach auf feste Pappe kleben, nur am weißen Rand '
+    + 'halten und wiederholen.',
+  lens:
+    'Die gemessenen Werte passen nicht zur Turm-Kamera. Bitte prüfen, ob die Turm-Kamera angeschlossen '
+    + 'ist, und „Kamera von Hand vermessen“ wiederholen.',
+});
+export const HANDHELD_NEEDS_MORE_DE = 'Ein paar Fotos passten nicht zu den anderen – bitte noch ein paar Fotos '
+  + 'machen.';
+export const HANDHELD_AREA_ROWS_DE = Object.freeze(['oben', 'Mitte', 'unten']);
+export const HANDHELD_AREA_COLS_DE = Object.freeze(['ganz links', 'links', 'rechts', 'ganz rechts']);
+export const HANDHELD_EDGES_DE = Object.freeze({
+  left: 'linke',
+  right: 'rechte',
+  top: 'obere',
+  bottom: 'untere',
+});
+export const HANDHELD_HINTS_DE = Object.freeze({
+  show_board: 'Halte die Kamera-Tafel ins Bild – bitte nur am weißen Rand.',
+  partial: 'Halte die ganze Tafel ins Bild und verdecke keine Marker mit den Fingern.',
+  hold_still: 'Bitte ruhig halten …',
+  blurred: 'Verwackelt – bitte noch einmal ruhig halten.',
+  same: 'Dieses Foto gibt es schon – halte die Tafel an eine andere Stelle oder schräger.',
+  unneeded: 'Dieses Foto hilft nicht mehr weiter – bitte dem nächsten Hinweis folgen.',
+  need_area: 'Schiebe die Tafel ins markierte Feld ({area}), bis ihre Marker es berühren.',
+  need_tilt: 'Halte die Tafel schräg: die im Bild {edge} Kante deutlich tiefer.',
+  need_near: 'Näher ran: Halte die Tafel höher, näher an die Kamera.',
+  need_far: 'Weiter weg: Halte die Tafel tiefer, näher zum Tisch.',
+  need_more: 'Noch {k} Fotos: Halte die Tafel an andere Stellen, auch schräg.',
+  complete: 'Fertig fotografiert – die Kamera wird jetzt vermessen, bitte kurz warten …',
+  photo: 'Foto {k} von {n} – gut! {next}',
+  needs_more: 'Ein paar Fotos passten nicht zu den anderen – bitte noch ein paar Fotos machen.',
+  no_picture: 'Die Turm-Kamera liefert kein Bild. Bitte das USB-Kabel der Kamera prüfen.',
+  image_size: 'Das Kamerabild passt nicht zur Kalibrierung (Bildgröße). Bitte die Umgebung neu starten.',
+});
+
+// The live picture's topic (autocal/service.py PREVIEW_TOPIC): the page streams only this one.
+export const CALIBRATION_PREVIEW_TOPIC = '/edubotics/calibration_preview';
 
 // The codes the robot sends as NOTES beside a state (never a state's own code).
 export const CALIBRATION_NOTE_CODES = Object.freeze(['mat_moved', 'camera_followed', 'tag_dropped',
@@ -148,10 +198,25 @@ export const CALIBRATION_DE = Object.freeze({
   CAPTURED: '{k} Posen erfasst',
   HANDHELD_START: 'Kamera von Hand vermessen',
   HANDHELD_CANCEL: 'Abbrechen',
+  // A robot from before 2.41.4 (no live picture): its step still uses the clip-on target.
   HANDHELD_HINT: 'Halte das Kalibrier-Ziel ruhig in jeden Bildbereich – einmal nah und einmal weiter weg.',
   HANDHELD_GRID: 'Erfasste Bildbereiche',
   HANDHELD_CELL_NEAR: 'nah',
   HANDHELD_CELL_FAR: 'weiter weg',
+  // The Kamera-Tafel (2.41.4): the live picture, its areas, the progress.
+  HANDHELD_INTRO: 'Halte die Kamera-Tafel vor die Kamera, nur am weißen Rand. Der Arm bewegt sich nicht. Der '
+    + 'Roboter macht die Fotos selbst, sobald du die Tafel kurz ruhig hältst, und sagt dir, wohin als Nächstes.',
+  HANDHELD_PICTURE: 'Was die Turm-Kamera sieht',
+  HANDHELD_PICTURE_MISSING: 'Das Kamerabild kommt gerade nicht an.',
+  HANDHELD_AREA_DONE: 'Feld {area}: fertig',
+  HANDHELD_AREA_NEXT: 'Feld {area}: als Nächstes',
+  HANDHELD_AREA_OPEN: 'Feld {area}: noch offen',
+  HANDHELD_PHOTOS: 'Fotos: {k} von {n}',
+  HANDHELD_TILTS: 'Schräg gehalten',
+  HANDHELD_TILT_EDGES: Object.freeze({ left: 'links tiefer', right: 'rechts tiefer', top: 'oben tiefer',
+    bottom: 'unten tiefer' }),
+  HANDHELD_NEAR: 'Nah: {k} von {n}',
+  HANDHELD_FAR: 'Weit: {k} von {n}',
   DETAILS: 'Details',
   DETAIL_POSES: 'Ausgewertete Posen',
   DETAIL_RMS: 'Bildfehler',
@@ -188,7 +253,7 @@ export const CALIBRATION_DE = Object.freeze({
   ]),
   SKIP_LATER: 'Den Arm-Check kannst du jederzeit nachholen – hier unter „Kalibrierung“.',
   SKIP_NEEDS_LENS: 'Zuerst muss die Kamera von Hand vermessen werden – der Arm bewegt sich dabei nicht. Halte dazu '
-    + 'das Kalibrier-Ziel in der Hand vor die Kamera.',
+    + 'die Kamera-Tafel (oder das Kalibrier-Ziel) in der Hand vor die Kamera.',
   SKIP_NEEDS_LENS_BELOW: 'Zuerst muss die Kamera von Hand vermessen werden – der Arm bewegt sich dabei nicht '
     + '(„Kamera von Hand vermessen“ unten).',
   SKIP_CONFIRM: 'Ich habe die Risiken verstanden.',

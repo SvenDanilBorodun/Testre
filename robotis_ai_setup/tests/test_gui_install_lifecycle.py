@@ -1713,11 +1713,49 @@ class FinalizeExitContractTest(unittest.TestCase):
     def test_failed_code_is_distinct_from_the_routed_ones(self):
         ps1 = _ps1_exit_codes(_FINALIZE_PS1)
         self.assertIn("FAILED", ps1)
+        disk = self._finalize_disk_codes()
         # EXIT_FAILED has no GUI mirror on purpose — it is the else branch. It
         # must not collide with a code that routes somewhere specific.
-        self.assertNotIn(ps1["FAILED"],
-                         [ps1["DONE"], ps1["REBOOT"], ps1["CONSENT"],
-                          ps1["VIRT"]])
+        routed = [ps1["DONE"], ps1["REBOOT"], ps1["CONSENT"], ps1["VIRT"],
+                  disk["DISK_NOT_OURS"], disk["DISK_MISSING"]]
+        self.assertNotIn(ps1["FAILED"], routed)
+        self.assertEqual(len(routed), len(set(routed)), f"two outcomes share a code: {routed}")
+
+    @staticmethod
+    def _finalize_disk_codes():
+        """finalize's `$EXIT_DISK_*` names (Phase 0). _ps1_exit_codes reads one
+        upper-case word after EXIT_, so these underscored names get their own
+        read rather than a wider pattern every other test would inherit."""
+        src = _read(_FINALIZE_PS1, encoding="utf-8-sig")
+        return {m.group(1): int(m.group(2))
+                for m in re.finditer(r"(?m)^\$EXIT_(DISK_[A-Z_]+)\s*=\s*(\d+)", src)}
+
+    def test_import_disk_refusal_codes_pass_through_finalize(self):
+        """Phase 0 (spec A D-A2/D-A5): import refuses a disk file it cannot prove
+        free (13) and names a registration whose disk is proven missing (14).
+        finalize's default mode passes both through with import's own words,
+        never flattened into the generic „nicht eingerichtet" failure — that
+        flattening is what showed the disk/antivirus triad over a disk the
+        script had just deleted."""
+        imp = _read(_IMPORT_PS1, encoding="utf-8-sig")
+        for code in (13, 14):
+            self.assertRegex(imp, rf"(?m)^\s*exit {code}\s*$",
+                             f"import_edubotics_wsl.ps1 has no literal `exit {code}` line")
+        disk = self._finalize_disk_codes()
+        self.assertEqual(disk, {"DISK_NOT_OURS": 13, "DISK_MISSING": 14})
+        fin = _read(_FINALIZE_PS1, encoding="utf-8-sig")
+        head = "if (($importRc -eq $EXIT_DISK_NOT_OURS) -or ($importRc -eq $EXIT_DISK_MISSING)) {"
+        self.assertIn(head, fin)
+        self.assertLess(fin.index("if ($importRc -eq $EXIT_VIRT) {"), fin.index(head),
+                        "the disk pass-through sits after the virt one, below the consent one")
+        body = fin[fin.index(head):]
+        body = body[:body.index("\n    }")]
+        self.assertIn("$global:EDUBOTICS_REMEDY_PROBLEM_DE", body)
+        self.assertIn("$global:EDUBOTICS_REMEDY_NEXTSTEP_DE", body)
+        self.assertRegex(body, r"Fail-WithNextAction \S+ \S+ \$importRc",
+                         "the pass-through exits import's own code through the one marker writer")
+        for name in ("EDUBOTICS_REMEDY_PROBLEM_DE", "EDUBOTICS_REMEDY_NEXTSTEP_DE"):
+            self.assertIn(f'$global:{name} = ""', fin, f"{name} is reset before the import runs")
 
     def test_import_consent_refusal_code_matches_finalize(self):
         # import_edubotics_wsl.ps1 emits the bare literal `exit 12`; finalize
@@ -1826,18 +1864,103 @@ class ScriptTerminalExitTest(unittest.TestCase):
                     f"is {lines[-1]!r}")
 
 
-class PreflightAccountScopeTest(unittest.TestCase):
-    """preflight_system.ps1 check 5: the distro IMAGE is on disk but the distro
-    is not registered for THIS Windows account.
+class DiskDeletionFenceTest(unittest.TestCase):
+    """Phase 0 (spec A D-A1, D-A4): nothing in the installer or the GUI deletes a
+    WSL disk, and every `--unregister` is one of the allow-listed, guarded sites.
 
-    WSL2 registers distros per Windows user (HKCU\\...\\Lxss) while the installer
-    is PrivilegesRequired=admin, so on a managed school PC a different admin's
-    `wsl --import` is invisible to the student. Disk-yes / list-no is the
-    SYMPTOM of that split — but not proof of it: the importer's post-failure
-    `Remove-Item ext4.vhdx` runs -ErrorAction SilentlyContinue and commonly
-    fails while the WSL service or an AV scanner holds the handle, leaving the
-    identical signature with no account problem at all. So the check must
-    DISCRIMINATE before it accuses, and these pin that it still does.
+    `import_edubotics_wsl.ps1` used to delete `<InstallRoot>\\ext4.vhdx` after any
+    failed `wsl --import`. WSL deletes the disks it creates itself, so that line
+    only ever deleted a disk WSL had refused because it was already there —
+    another Windows account's datasets in the shared ProgramData folder. And WSL
+    deletes a registration's disk on `--unregister` under the CALLER's token, so
+    an elevated unregister is a disk deletion too."""
+
+    _ISS = os.path.join(_SCRIPTS, "..", "robotis_ai_setup.iss")
+    _GUI_DIR = os.path.join(os.path.dirname(_GUI_SRC))
+
+    def _files(self):
+        gui_scripts = os.path.join(self._GUI_DIR, "scripts")
+        files = sorted(
+            [os.path.join(_SCRIPTS, n) for n in os.listdir(_SCRIPTS) if n.endswith(".ps1")]
+            + [os.path.join(gui_scripts, n) for n in os.listdir(gui_scripts) if n.endswith(".ps1")])
+        self.assertGreaterEqual(len(files), 14, "zero-file floor: the scan found almost no scripts")
+        return files + [self._ISS]
+
+    @staticmethod
+    def _code_lines(path):
+        """(line number, text) of every non-comment line (`#` for PowerShell,
+        `;` and `//` for the .iss), the same stance as RootCauseGuardTest._code:
+        a fix's rationale necessarily names what it guards against."""
+        enc = "utf-8-sig"
+        out = []
+        for i, ln in enumerate(_read(path, encoding=enc).splitlines(), 1):
+            s = ln.lstrip()
+            if path.endswith(".iss") and (s.startswith(";") or s.startswith("//")):
+                continue
+            if s.startswith("#"):
+                continue
+            out.append((i, ln))
+        return out
+
+    def test_no_script_deletes_a_vhdx(self):
+        verb = re.compile(r"Remove-Item|DeleteFile|\bdel |\berase ", re.I)
+        offenders = []
+        for path in self._files():
+            for i, ln in self._code_lines(path):
+                if "vhdx" in ln.lower() and verb.search(ln):
+                    offenders.append(f"{os.path.basename(path)}:{i}: {ln.strip()}")
+        self.assertEqual(offenders, [], "a WSL disk is deleted here:\n" + "\n".join(offenders))
+
+    def test_every_unregister_is_an_allow_listed_guarded_site(self):
+        found = {}
+        for path in self._files():
+            for i, ln in self._code_lines(path):
+                if "--unregister" in ln:
+                    found.setdefault(os.path.basename(path), []).append(i)
+        # import: exactly once, inside the ONE guarded function.
+        self.assertEqual(len(found.pop("import_edubotics_wsl.ps1", [])), 1)
+        imp = "\n".join(ln for _, ln in self._code_lines(_IMPORT_PS1))
+        body = _ps1_function_body(imp, "Invoke-GuardedUnregister")
+        self.assertEqual(body.count("--unregister"), 1,
+                         "the import's only `wsl --unregister` is inside Invoke-GuardedUnregister")
+        # Docker Desktop's two distros, by exact name — cannot match EduBotics.
+        self.assertEqual(len(found.pop("migrate_from_docker_desktop.ps1", [])), 1)
+        mig = _read(os.path.join(_SCRIPTS, "migrate_from_docker_desktop.ps1"), encoding="utf-8-sig")
+        self.assertIn('$distros = @("docker-desktop", "docker-desktop-data")', mig)
+        self.assertIn("foreach ($d in $distros) {", mig)
+        # The uninstaller's direct `wsl.exe --unregister EduBotics` — removed by WP-A5.
+        self.assertEqual(len(found.pop("robotis_ai_setup.iss", [])), 1)
+        self.assertEqual(found, {}, f"an `--unregister` outside the allow-list: {found}")
+
+    def test_the_gui_never_spells_unregister(self):
+        import ast
+        hits = []
+        scanned = 0
+        for root, _dirs, names in os.walk(self._GUI_DIR):
+            for name in names:
+                if not name.endswith(".py"):
+                    continue
+                path = os.path.join(root, name)
+                scanned += 1
+                for node in ast.walk(ast.parse(_read(path))):
+                    if isinstance(node, ast.Constant) and node.value == "--unregister":
+                        hits.append(f"{name}:{node.lineno}")
+        self.assertGreater(scanned, 10, "zero-file floor")
+        self.assertEqual(hits, [])
+
+
+class PreflightAccountScopeTest(unittest.TestCase):
+    """preflight_system.ps1 check 5: the distro IMAGE is on disk under the shared
+    %ProgramData%\\EduBotics\\wsl but no distro is registered for THIS account.
+
+    WSL2 registers distros per Windows user (HKCU\\...\\Lxss). Until 2.41.4 the
+    importer's default disk folder was that shared ProgramData leaf, so on a
+    managed school PC a different admin's `wsl --import` left a disk there that
+    is invisible to the student. Since 2.41.4 every account imports into its own
+    %LOCALAPPDATA%\\EduBotics\\wsl, and a disk in the shared folder is left
+    untouched — so check 5 only INFORMS, naming the account the finalize marker
+    recorded when it differs, and never advises re-running the installer (run by
+    another account, that was exactly the sequence that deleted the disk).
 
     Source-level checks because the file is PowerShell: the tests that can RUN
     it live on a Windows rig, and what rots silently is the cross-file wiring."""
@@ -1887,29 +2010,32 @@ class PreflightAccountScopeTest(unittest.TestCase):
     def test_the_vhdx_path_matches_the_importers_default_install_root(self):
         """THE cross-file contract, and the one that can rot silently.
 
-        The check's signal is only a signal while it looks at the file
-        `import_edubotics_wsl.ps1` actually writes. Change -InstallRoot's default
-        and this probe starts answering "no image on disk" on every rig — the
-        check would go quiet rather than wrong, which is worse."""
-        importer = _read(_IMPORT_PS1, encoding="utf-8-sig")
-        m = re.search(r'\$InstallRoot\s*=\s*"([^"]+)"', importer)
-        self.assertIsNotNone(m, "import_edubotics_wsl.ps1 has no -InstallRoot default")
-        # PowerShell path, e.g. "$env:ProgramData\EduBotics\wsl" -> the leaf the
-        # preflight Join-Path reproduces.
-        leaf = m.group(1).split("ProgramData", 1)[-1].lstrip("\\")
-        self.assertTrue(leaf, f"unexpected -InstallRoot shape: {m.group(1)!r}")
+        Since 2.41.4 the importer's default folder is per account
+        (`Join-Path $env:LOCALAPPDATA 'EduBotics\\wsl'`), and check 5 looks at the
+        SAME leaf under the shared ProgramData — where every earlier release put
+        its disk. A leaf that moves on one side only makes check 5 go quiet
+        rather than wrong, which is worse."""
+        importer = "\n".join(ln for ln in _read(_IMPORT_PS1, encoding="utf-8-sig").splitlines()
+                             if not ln.lstrip().startswith("#"))
+        m = re.search(r"\$InstallRoot = Join-Path \$env:LOCALAPPDATA '([^']+)'", importer)
+        self.assertIsNotNone(m, "import_edubotics_wsl.ps1 no longer defaults to %LOCALAPPDATA%\\<leaf>")
+        leaf = m.group(1)
+        self.assertEqual(leaf, "EduBotics\\wsl")
+        self.assertRegex(importer, r'\[string\]\$InstallRoot\s*=\s*""',
+                         "the parameter default is empty, resolved per account at run time")
         src = self._src()
         self.assertIn(f'Join-Path $env:ProgramData "{leaf}\\ext4.vhdx"', src,
-                      f"check 5 probes a different path than the importer "
-                      f"writes ({m.group(1)}\\ext4.vhdx)")
+                      "check 5 probes a different leaf under ProgramData than the importer writes")
+        self.assertIn(f'Join-Path $env:LOCALAPPDATA "{leaf}\\ext4.vhdx"', src,
+                      "the account's own disk is recorded in the diagnostics log")
 
     # ── the discriminator ────────────────────────────────────────────────
     def test_the_per_account_verdict_requires_a_differing_marker_user(self):
-        """Only a marker `user=` that DIFFERS from %USERNAME% may produce the
-        FEHLER. Without that gate the leftover-VHDX case (a failed import whose
-        cleanup could not delete the file) tells a student on a managed PC to
-        log in as somebody else — advice they cannot act on and that would not
-        help if they could."""
+        """Only a marker `user=` that DIFFERS from %USERNAME% may name an
+        account. Both branches only INFORM: the shared disk stays as it is, and
+        this account gets its own environment — so neither may send the student
+        back to the installer (run by another account, the installer's import
+        was exactly the sequence that deleted the shared disk, spec A §13 #2)."""
         src = self._src()
         self.assertIn('$accountSplit = ($markerUser -ne "") -and '
                       '($env:USERNAME) -and ($markerUser -ine $env:USERNAME)',
@@ -1917,17 +2043,19 @@ class PreflightAccountScopeTest(unittest.TestCase):
                       "the split predicate must require a marker user, a "
                       "current user, and that the two DIFFER (case-insensitively "
                       "— Windows account names are)")
-        # The FEHLER is inside the $accountSplit branch; the ambiguous case gets
-        # a WARNUNG naming both causes.
         m = re.search(r"if \(\$accountSplit\) \{\n(.*?)\n    \} else \{\n(.*?)\n    \}",
                       src, re.S)
         self.assertIsNotNone(m, "the accountSplit if/else moved or vanished")
-        self.assertIn("Emit FEHLER", m.group(1))
-        self.assertIn("Emit WARNUNG", m.group(2),
-                      "the ambiguous case must WARN, not accuse")
-        for cause in ("anderen Windows-Konto", "abgebrochen"):
-            self.assertIn(cause, m.group(2),
-                          "the WARNUNG must name BOTH possible causes")
+        split, other = m.group(1), m.group(2)
+        self.assertIn("Emit INFO", split)
+        self.assertIn("Emit INFO", other)
+        self.assertIn("($markerUser)", split, "the split names the account the marker recorded")
+        for cause in ("anderen Windows-Konto", "früheren Einrichtung"):
+            self.assertIn(cause, other, "the ambiguous case names both possible origins")
+        for branch in (split, other):
+            self.assertIn("bleibt unverändert", branch)
+            self.assertNotIn("Installer", branch)
+            self.assertNotIn("erneut ausführen", branch)
 
     # ── the two properties of the READ itself ────────────────────────────
     # Both are asserted in this script's own comments and in CLAUDE.md, and
@@ -2091,10 +2219,15 @@ class PreflightAccountScopeTest(unittest.TestCase):
             f"means one resolution, i.e. no fallback, at ANY indentation")
         self.assertEqual(
             sorted({m for m in re.findall(r"\$env:(\w+)", code)}),
-            ["ProgramData", "USERNAME"],
+            ["LOCALAPPDATA", "ProgramData", "USERNAME"],
             "the preflight may read only %ProgramData% (the machine-wide sink "
-            "and the VHDX probe) and %USERNAME% (the account discriminator). A "
-            "third environment variable is a fallback base by any other name")
+            "and the shared VHDX probe), %USERNAME% (the account discriminator) "
+            "and %LOCALAPPDATA% (the account's own disk, for the log). A fourth "
+            "environment variable is a fallback base by any other name")
+        local = [ln for ln in code.splitlines() if "$env:LOCALAPPDATA" in ln]
+        self.assertEqual(len(local), 1, local)
+        self.assertNotIn("$DiagDir", local[0],
+                         "%LOCALAPPDATA% may name the account's disk, never the sink")
         consts = _read(os.path.join(
             os.path.dirname(__file__), "..", "gui", "app", "constants.py"))
         self.assertIn('_DIAGNOSTICS_SUBDIR = ("EduBotics", "logs")', consts)
@@ -2111,10 +2244,10 @@ class PreflightAccountScopeTest(unittest.TestCase):
         single file with a literal tag, and it is a comment)."""
         src = self._src()
         emits = [ln for ln in src.splitlines()
-                 if re.search(r"Emit (FEHLER|WARNUNG)\b", ln)
+                 if re.search(r"Emit (FEHLER|WARNUNG|INFO)\b", ln)
                  and "Windows-Konto" in ln]
         self.assertEqual(len(emits), 2,
-                         "expected check 5's FEHLER + WARNUNG lines")
+                         "expected check 5's two INFO lines")
         for line in emits:
             for bad in ("fuer", "gehoert", "waehrend", "ausfuehren",
                         "durchgefuehrt", "pruefen", "zurueck", "Faelle",

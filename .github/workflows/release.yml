@@ -54,6 +54,21 @@ name: release
 # and announces nothing; tests/test_deploy_approval_gate.py fails if any job
 # here sets GUI_VERSION or calls that workflow.
 #
+# TWO RELEASE MODES, decided by version-preflight from git ancestry (Phase 0,
+# spec A WP-A8, D-A12):
+#   - a commit contained in origin/main → maintenance=false: a normal release,
+#     every job above exactly as before;
+#   - a commit not on main but contained in an origin/release/* branch →
+#     maintenance=true: a maintenance release (e.g. release/2.41). W1, W2a,
+#     W2b, W2 and W3 are SKIPPED — the database, the trainer image variable,
+#     the cloud API and the teacher web stay as main left them — and W4, W5,
+#     W5b and next-step still build the images, the installer and the Pi
+#     tarball for the release's own commit.
+# A commit on neither, an unknown commit, or a checkout without origin/main
+# fails the preflight, so nothing runs. The production gates test
+# `maintenance != 'true'`, so an output that is somehow empty still deploys a
+# main release; only the maintenance build path needs `== 'true'` exactly.
+#
 # Modal deploys are MANUAL (operator runs `modal deploy modal_app.py`
 # from their workstation). Modal's image build occurs in Modal's
 # infrastructure, not on GH runners, and the auth / image-build feedback
@@ -145,10 +160,18 @@ jobs:
     outputs:
       # The VERSION file, for W2a (the trainer image is tagged with it) and W2b.
       version: ${{ steps.version.outputs.version }}
+      # The release mode: always exactly 'true' (a maintenance release from a
+      # release/* branch) or 'false' (a release from main); the step fails the
+      # job on anything else.
+      maintenance: ${{ steps.mode.outputs.maintenance }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
         with:
           persist-credentials: false
+          # Full history with every remote branch, so the mode step can ask
+          # git whether this commit is on origin/main or an origin/release/*
+          # (no later fetch: that would need credentials on a private repo).
+          fetch-depth: 0
       - name: Read the VERSION file
         id: version
         run: |
@@ -204,6 +227,38 @@ jobs:
               echo "Not a tag push (ref=${GITHUB_REF}) — skipping the tag/VERSION equality assertion (nothing to compare)."
               ;;
           esac
+      - name: Decide the release mode (main or maintenance)
+        id: mode
+        run: |
+          set -uo pipefail
+          on_branch() {  # 0 = the commit is in $1, 1 = it is not, 2 = git could not tell
+            git merge-base --is-ancestor "$GITHUB_SHA" "$1"; rc=$?
+            case "$rc" in 0) return 0 ;; 1) return 1 ;; *) return 2 ;; esac
+          }
+          if ! git rev-parse --verify --quiet "refs/remotes/origin/main^{commit}" >/dev/null; then
+            echo "::error::origin/main is not in this checkout (fetch-depth: 0 is required): the release mode cannot be decided."
+            exit 1
+          fi
+          on_branch refs/remotes/origin/main; rc=$?
+          if [ "$rc" = 0 ]; then
+            mode=false
+          elif [ "$rc" = 2 ]; then
+            echo "::error::git could not tell whether ${GITHUB_SHA} is on main."
+            exit 1
+          else
+            mode=""
+            for ref in $(git for-each-ref --format='%(refname)' refs/remotes/origin/release/); do
+              on_branch "$ref"; rc=$?
+              if [ "$rc" = 0 ]; then mode=true; break; fi
+              if [ "$rc" = 2 ]; then echo "::error::git could not tell whether ${GITHUB_SHA} is on ${ref}."; exit 1; fi
+            done
+            if [ -z "$mode" ]; then
+              echo "::error::${GITHUB_SHA} is on neither main nor a release/* branch: no release is built from it."
+              exit 1
+            fi
+          fi
+          echo "maintenance=${mode}" >> "$GITHUB_OUTPUT"
+          echo "Release mode: maintenance=${mode}"
       - name: Assert the public release channel is usable (tag pushes only)
         # Runs BEFORE W1, so a release whose downloads could not reach the
         # fleet stops before any migration or deploy, instead of at W5 with
@@ -292,11 +347,15 @@ jobs:
     # tag), so on both the tag-push and workflow_dispatch paths this needs is
     # satisfied — EXCEPT when the tag/VERSION assertion FAILS, which skips W1
     # (no always() here) so no migrations run against a mismatched release.
+    # A maintenance release (release/*) applies no migration: the database
+    # stays as main left it.
     needs: [version-preflight]
     if: >-
       ${{
+        needs.version-preflight.outputs.maintenance != 'true' && (
         github.event_name != 'workflow_dispatch' ||
         !fromJSON(inputs.skip_supabase || 'false')
+        )
       }}
     permissions:
       contents: read
@@ -312,6 +371,8 @@ jobs:
   trainer-image:
     name: W2a. Build + push the RunPod trainer image
     needs: [version-preflight]
+    # Not in a maintenance release: its image would be pinned on production.
+    if: needs.version-preflight.outputs.maintenance != 'true'
     permissions:
       contents: read
       packages: write  # trainer-image.yml pushes to GHCR (caller-superset rule)
@@ -327,6 +388,8 @@ jobs:
   trainer-image-var:
     name: W2b. Pin RUNPOD_TRAINER_IMAGE (no deploy)
     needs: [version-preflight, trainer-image]
+    # Not in a maintenance release: it writes a production Railway variable.
+    if: needs.version-preflight.outputs.maintenance != 'true'
     # SA-13 (2026-11-13): the production environment's required reviewers
     # approve this job before it runs (docs/deploy/DEPLOY.md, section 0).
     environment: production
@@ -390,6 +453,7 @@ jobs:
     if: >-
       always()
       && needs.version-preflight.result == 'success'
+      && needs.version-preflight.outputs.maintenance != 'true'
       && (needs.supabase.result == 'success' || needs.supabase.result == 'skipped')
       && needs.trainer-image.result == 'success'
       && needs.trainer-image-var.result == 'success'
@@ -411,8 +475,15 @@ jobs:
   # ── W4: Docker images (student installs pull these) ──
   docker:
     name: W4. Build + publish Docker images
-    needs: [teacher-web]
-    if: always() && needs.teacher-web.result == 'success'
+    # A main release: after W3. A maintenance release skips W1–W3 and builds
+    # its images straight after a successful preflight.
+    needs: [version-preflight, teacher-web]
+    if: >-
+      always()
+      && needs.version-preflight.result == 'success'
+      && (needs.teacher-web.result == 'success'
+          || (needs.version-preflight.outputs.maintenance == 'true'
+              && needs.teacher-web.result == 'skipped'))
     permissions:
       contents: read
       packages: write  # docker-publish.yml's retag job pushes to GHCR (zizmor superset rule)
@@ -824,7 +895,7 @@ jobs:
   # for an advertised one.
   next-step:
     name: Next. Test the .exe and Pi tarball, then run W6 by hand
-    needs: [installer, pi-agent-tarball]
+    needs: [version-preflight, installer, pi-agent-tarball]
     if: always() && needs.installer.result == 'success' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     timeout-minutes: 2
@@ -835,12 +906,17 @@ jobs:
           GIT_REF_NAME: ${{ github.ref_name }}
           PI_RESULT: ${{ needs.pi-agent-tarball.result }}
           CHANNEL: ${{ vars.RELEASES_REPO || github.repository }}
+          MAINTENANCE: ${{ needs.version-preflight.outputs.maintenance }}
         run: |
           set -euo pipefail
           VERSION="${GIT_REF_NAME#v}"
           {
             echo "### ${GIT_REF_NAME} is uploaded to \`${CHANNEL}\`, and NOT advertised"
             echo ""
+            if [ "${MAINTENANCE}" = "true" ]; then
+              echo "Maintenance release (release/*): W1, W2a, W2b, W2 and W3 were skipped — the database, the cloud API, the trainer image variable and the teacher web were not touched."
+              echo ""
+            fi
             echo "No PC and no Pi sees this release yet. Next:"
             echo ""
             echo "1. Install \`EduBotics_Setup.exe\` from the ${GIT_REF_NAME} release on a real Windows PC, and \`edubotics-pi-agent.tar.gz\` on a real Pi."

@@ -9,9 +9,9 @@ name: CI
 # `robotis_ai_setup/docker/build-images.sh`, but CI catches drift early.
 on:
   push:
-    branches: [main]
+    branches: [main, "release/**"]
   pull_request:
-    branches: [main]
+    branches: [main, "release/**"]
 
 concurrency:
   # PR force-pushes should cancel the in-flight run for that PR; main

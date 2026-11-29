@@ -41,11 +41,24 @@ skipped, when a deploy still runs after a job it needs failed, on any
 switch to another ref inside a production job, and on `cancel-in-progress`
 for a workflow that writes production (release.yml's newer-tag-wins rule is
 the one exception). Its negative controls are the review's mutations.
+
+Phase 0 (spec A WP-A8, D-A12): release.yml has two modes, decided from git
+ancestry by version-preflight. A tag on main is a normal release (every job
+as before); a tag on a release/* branch is a maintenance release, which skips
+every job that writes the database, the cloud API, the trainer image variable
+or the teacher web, and still builds the images, the installer and the Pi
+tarball. The job-graph simulation proves both modes, `ReleaseModeIsDecidedByAncestry`
+runs the mode step against a real git history, and `CiRunsOnReleaseBranches`
+holds ci.yml to main and release/**.
 """
 
 import json
+import os
 import pathlib
 import re
+import shutil
+import subprocess
+import tempfile
 import unittest
 
 import yaml
@@ -366,10 +379,22 @@ def inputs_context(text: str, given: dict | None = None) -> dict:
 # How a release arrives in release.yml: the caller's github values and
 # release.yml's own inputs (skip_supabase at its default on a dispatch).
 RELEASE_ARRIVALS = {
-    'a release tag': ({'github.event_name': 'push', 'github.ref': 'refs/tags/v2.99.0'}, {}),
-    'a dispatched release': ({'github.event_name': 'workflow_dispatch', 'github.ref': 'refs/heads/main'},
+    'a release tag': ({'github.event_name': 'push', 'github.ref': 'refs/tags/v2.99.0',
+                       'needs.version-preflight.outputs.maintenance': 'false'}, {}),
+    'a dispatched release': ({'github.event_name': 'workflow_dispatch', 'github.ref': 'refs/heads/main',
+                              'needs.version-preflight.outputs.maintenance': 'false'},
                              {'reason': 'x', 'skip_supabase': False}),
 }
+# A tag on a release/* branch (Phase 0, WP-A8): version-preflight decides
+# maintenance=true from git ancestry, and nothing in production may change.
+MAINTENANCE_ARRIVAL = {'github.event_name': 'push', 'github.ref': 'refs/tags/v2.41.5',
+                       'needs.version-preflight.outputs.maintenance': 'true'}
+# What a maintenance release runs, and what it must skip.
+MAINTENANCE_RUNS = {'version-preflight', 'docker', 'installer', 'pi-agent-tarball', 'next-step'}
+MAINTENANCE_SKIPS = {'supabase', 'trainer-image', 'trainer-image-var', 'cloud-api', 'teacher-web'}
+# The skipped jobs whose OWN `if:` must refuse a maintenance release, not only
+# a skipped need (teacher-web needs cloud-api to have succeeded).
+MAINTENANCE_SELF_GATED = ('supabase', 'trainer-image', 'trainer-image-var', 'cloud-api')
 
 
 def _call_input_defaults(migrate_text: str) -> dict:
@@ -442,6 +467,11 @@ def release_call_problems(release_text: str, migrate_text: str) -> list:
                 problems.append(f'{label}: the call would be refused')
         except (UnknownName, ValueError) as exc:
             problems.append(f'{label}: cannot evaluate ({type(exc).__name__}: {exc})')
+    try:
+        if evaluate(release_if, {**MAINTENANCE_ARRIVAL, **inputs_context(release_text, {})}, ALL_SUCCEEDED):
+            problems.append('a maintenance tag: release.yml would run its `supabase` job')
+    except (UnknownName, ValueError) as exc:
+        problems.append(f'a maintenance tag: cannot evaluate ({type(exc).__name__}: {exc})')
     return problems
 
 # (what happens, the github/inputs context, does apply-production run?, does rollback run?)
@@ -734,40 +764,46 @@ def _call_inputs(release_text: str, migrate_text: str) -> dict:
 
 
 def _arrivals(texts: dict) -> dict:
-    """file → [(label, context, jobs that must run)]: every way a production
-    run of that workflow arrives, with every value its expressions may read."""
+    """file → [(label, context, jobs that must run, jobs that must be skipped)]:
+    every way a production run of that workflow arrives, with every value its
+    expressions may read."""
     tag = {'github.event_name': 'push', 'github.ref': 'refs/tags/v2.99.0'}
     button = {'github.event_name': 'workflow_dispatch', 'github.ref': 'refs/heads/main'}
     merge = {'github.event_name': 'push', 'github.ref': 'refs/heads/main'}
+    main_release = {'needs.version-preflight.outputs.maintenance': 'false'}
     mig, rel = texts['supabase-migrate.yml'], texts['release.yml']
     call = {k: v for k, v in _call_inputs(rel, mig).items() if k in _declared_input_names(mig)}
     release_jobs = set(_load(rel)['jobs'])
     out = {
         'supabase-migrate.yml': [
-            ('a release tag', {**tag, **inputs_context(mig, call)}, {'apply-production'}),
-            ('a dispatched release', {**button, **inputs_context(mig, call)}, {'apply-production'}),
+            ('a release tag', {**tag, **inputs_context(mig, call)}, {'apply-production'}, set()),
+            ('a dispatched release', {**button, **inputs_context(mig, call)}, {'apply-production'}, set()),
             ('the button', {**button, **inputs_context(mig, {'target': 'production', 'rollback_to': '',
-                                                              'reason': 'x'})}, {'apply-production'}),
+                                                              'reason': 'x'})}, {'apply-production'}, set()),
             ('the button, a rollback', {**button, **inputs_context(mig, {
                 'target': 'production', 'reason': 'x',
-                'rollback_to': '20261113140000_059_hf_reserved_namespaces_rollback'})}, {'rollback'}),
+                'rollback_to': '20261113140000_059_hf_reserved_namespaces_rollback'})}, {'rollback'}, set()),
         ],
         'release.yml': [
-            ('a release tag', {**tag, **inputs_context(rel, {})}, release_jobs),
-            ('a dispatched release', {**button, **inputs_context(rel, {'reason': 'x', 'skip_supabase': False})},
-             release_jobs - {'pi-agent-tarball', 'next-step'}),
+            ('a release tag', {**tag, **main_release, **inputs_context(rel, {})}, release_jobs, set()),
+            ('a dispatched release', {**button, **main_release,
+                                      **inputs_context(rel, {'reason': 'x', 'skip_supabase': False})},
+             release_jobs - {'pi-agent-tarball', 'next-step'}, set()),
+            ('a maintenance tag', {**MAINTENANCE_ARRIVAL, **inputs_context(rel, {})},
+             set(MAINTENANCE_RUNS), set(MAINTENANCE_SKIPS)),
         ],
         'publish-gui-version.yml': [
             ('the button', {**button, **inputs_context(texts['publish-gui-version.yml'], {
-                'version': '2.99.0', 'installer_sha256': '', 'pi_agent_sha256': ''})}, {'publish-gui-version'}),
+                'version': '2.99.0', 'installer_sha256': '', 'pi_agent_sha256': ''})},
+             {'publish-gui-version'}, set()),
         ],
     }
     for name in ('railway-deploy-cloud-api.yml', 'railway-deploy-teacher-web.yml'):
         text = texts[name]
         out[name] = [
-            ('a merge to main', {**merge, **inputs_context(text, {})}, {'deploy'}),
-            ('a release tag (release.yml calls it)', {**tag, **inputs_context(text, {})}, {'deploy'}),
-            ('the button', {**button, **inputs_context(text, {'reason': 'x'})}, {'deploy'}),
+            ('a merge to main', {**merge, **inputs_context(text, {})}, {'deploy'}, set()),
+            ('a release tag (release.yml calls it)', {**tag, **inputs_context(text, {})}, {'deploy'}, set()),
+            ('the button', {**button, **inputs_context(text, {'reason': 'x'})}, {'deploy'}, set()),
         ]
     return out
 
@@ -820,18 +856,26 @@ def workflow_problems(overrides: dict | None = None) -> list:
 
     for f, arrivals in _arrivals(texts).items():
         jobs = docs[f]['jobs']
-        for label, context, must_run in arrivals:
+        for label, context, must_run, must_skip in arrivals:
             try:
                 results = simulate(docs[f], context)
                 for j in sorted(must_run):
                     if results.get(j) != 'success':
                         problems.append(f'{f}, {label}: {j} would be {results.get(j, "missing")}')
+                for j in sorted(must_skip):
+                    if results.get(j) != 'skipped':
+                        problems.append(f'{f}, {label}: {j} would be {results.get(j, "missing")}, not skipped')
+                    if j in MAINTENANCE_SELF_GATED and _runs(_expr(jobs[j].get('if')), context, {
+                            n: 'success' for n in _as_list(jobs[j].get('needs'))}):
+                        problems.append(f'{f}, {label}: {j} would run if its needs ran — '
+                                        'its own if: must refuse a maintenance release')
                 for g, j in sorted(gated | {('release.yml', c) for c in _RELEASE_CALLERS}):
                     if g != f or results.get(j) != 'success':
                         continue
                     if (g, j) in gated:
                         problems += [f'{f}, {label}: {p}' for p in _step_problems(j, jobs[j], context)]
-                    for upstream in sorted(_upstream(jobs, j)):
+                    # A job that did not run in this arrival cannot fail in it.
+                    for upstream in sorted(u for u in _upstream(jobs, j) if results.get(u) == 'success'):
                         if simulate(docs[f], context, fail={upstream})[j] != 'skipped':
                             problems.append(f'{f}, {label}: {j} still runs after {upstream} failed')
             except (UnknownName, ValueError) as exc:
@@ -842,6 +886,29 @@ def workflow_problems(overrides: dict | None = None) -> list:
 class ProductionJobsCannotBeSkippedSilently(unittest.TestCase):
     def test_no_production_run_is_skipped_softened_or_redirected(self):
         self.assertEqual(workflow_problems(), [])
+
+    def test_a_maintenance_tag_deploys_nothing_and_still_ships(self):
+        """A tag on release/2.41: no migration, no Railway variable, no Railway
+        deploy — and still the images, the installer and the Pi tarball."""
+        rel = (_WF / 'release.yml').read_text(encoding='utf-8')
+        results = simulate(_load(rel), {**MAINTENANCE_ARRIVAL, **inputs_context(rel, {})})
+        self.assertEqual({j for j, r in results.items() if r == 'success'}, MAINTENANCE_RUNS)
+        self.assertEqual({j for j, r in results.items() if r == 'skipped'}, MAINTENANCE_SKIPS)
+
+    def test_a_main_release_runs_every_job(self):
+        rel = (_WF / 'release.yml').read_text(encoding='utf-8')
+        github, own = RELEASE_ARRIVALS['a release tag']
+        results = simulate(_load(rel), {**github, **inputs_context(rel, own)})
+        self.assertEqual(set(results.values()), {'success'}, results)
+
+    def test_every_cloud_job_names_the_maintenance_gate(self):
+        """Belt and braces: each cloud job refuses a maintenance release in its
+        own `if:`, not only because a job it needs was skipped."""
+        jobs = _load((_WF / 'release.yml').read_text(encoding='utf-8'))['jobs']
+        for j in MAINTENANCE_SELF_GATED:
+            with self.subTest(job=j):
+                self.assertIn("needs.version-preflight.outputs.maintenance != 'true'", str(jobs[j].get('if')))
+                self.assertIn('version-preflight', _as_list(jobs[j].get('needs')))
 
     def test_the_simulation_reads_github_rules(self):
         doc = {'jobs': {
@@ -929,6 +996,18 @@ class ProductionJobsCannotBeSkippedSilently(unittest.TestCase):
                                                  '    needs: [schema-probe]\n    if: always()\n'),
             'W3: deploy only from the button': ('railway-deploy-teacher-web.yml', '    needs: [prebuild-validate]\n',
                                                 "    needs: [prebuild-validate]\n    if: github.event_name == 'workflow_dispatch'\n"),
+            # Phase 0, WP-A8: the maintenance mode
+            'W1 runs in maintenance': ('release.yml', "        needs.version-preflight.outputs.maintenance != 'true' && (\n"
+                                       + supabase_whole + '        )\n', supabase_whole),
+            'W2a runs in maintenance': ('release.yml', "    # Not in a maintenance release: its image would be pinned on production.\n"
+                                        "    if: needs.version-preflight.outputs.maintenance != 'true'\n", ''),
+            'W2b runs in maintenance': ('release.yml', "    # Not in a maintenance release: it writes a production Railway variable.\n"
+                                        "    if: needs.version-preflight.outputs.maintenance != 'true'\n", ''),
+            'W2 runs in maintenance': ('release.yml', "      && needs.version-preflight.outputs.maintenance != 'true'\n"
+                                       "      && (needs.supabase.result", "      && (needs.supabase.result"),
+            'no images in maintenance': ('release.yml', _DOCKER_IF, "    if: always() && needs.teacher-web.result == 'success'\n"),
+            'docker after a failed preflight': ('release.yml', "      && needs.version-preflight.result == 'success'\n"
+                                                "      && (needs.teacher-web.result", "      && (needs.teacher-web.result"),
         }
         for label, (name, old, new) in mutations.items():
             with self.subTest(label):
@@ -936,6 +1015,146 @@ class ProductionJobsCannotBeSkippedSilently(unittest.TestCase):
                 mutated = read[name].replace(old, new, 1)
                 _load(mutated)  # still valid YAML
                 self.assertNotEqual(workflow_problems({name: mutated}), [], label)
+
+_DOCKER_IF = ("    if: >-\n"
+              "      always()\n"
+              "      && needs.version-preflight.result == 'success'\n"
+              "      && (needs.teacher-web.result == 'success'\n"
+              "          || (needs.version-preflight.outputs.maintenance == 'true'\n"
+              "              && needs.teacher-web.result == 'skipped'))\n")
+
+
+# ── The release mode is decided by git ancestry (Phase 0, WP-A8) ────────────
+
+_MODE_STEP = 'Decide the release mode (main or maintenance)'
+
+
+def _git(cwd, *args):
+    env = {**os.environ, 'GIT_AUTHOR_NAME': 't', 'GIT_AUTHOR_EMAIL': 't@example.invalid',
+           'GIT_COMMITTER_NAME': 't', 'GIT_COMMITTER_EMAIL': 't@example.invalid',
+           'GIT_CONFIG_GLOBAL': os.devnull, 'GIT_CONFIG_NOSYSTEM': '1'}
+    return subprocess.run(['git', *args], cwd=cwd, env=env, check=True,
+                          capture_output=True, text=True).stdout.strip()
+
+
+class ReleaseModeIsDecidedByAncestry(unittest.TestCase):
+    """version-preflight's mode step, run under bash against a real history:
+    main A - B - C; release/2.41 from B with D; feature from A with E. A clone,
+    so the refs are refs/remotes/origin/* like a fetch-depth: 0 checkout's."""
+
+    @classmethod
+    def setUpClass(cls):
+        doc = _load((_WF / 'release.yml').read_text(encoding='utf-8'))
+        cls.job = doc['jobs']['version-preflight']
+        names = [s.get('name') for s in cls.job['steps']]
+        cls.names = names
+        cls.step = cls.job['steps'][names.index(_MODE_STEP)] if _MODE_STEP in names else None
+        if not (shutil.which('git') and shutil.which('bash')):
+            return
+        cls.root = tempfile.mkdtemp(prefix='release-mode-')
+        origin = os.path.join(cls.root, 'origin')
+        os.makedirs(origin)
+        _git(origin, 'init', '-q', '-b', 'main')
+        cls.sha = {}
+        for name in ('A', 'B', 'C'):
+            _git(origin, 'commit', '-q', '--allow-empty', '-m', name)
+            cls.sha[name] = _git(origin, 'rev-parse', 'HEAD')
+        _git(origin, 'checkout', '-q', '-b', 'release/2.41', cls.sha['B'])
+        _git(origin, 'commit', '-q', '--allow-empty', '-m', 'D')
+        cls.sha['D'] = _git(origin, 'rev-parse', 'HEAD')
+        _git(origin, 'checkout', '-q', '-b', 'feature', cls.sha['A'])
+        _git(origin, 'commit', '-q', '--allow-empty', '-m', 'E')
+        cls.sha['E'] = _git(origin, 'rev-parse', 'HEAD')
+        _git(origin, 'checkout', '-q', 'main')
+        cls.origin = origin
+
+    @classmethod
+    def tearDownClass(cls):
+        if getattr(cls, 'root', None):
+            shutil.rmtree(cls.root, ignore_errors=True)
+
+    def _clone(self):
+        d = tempfile.mkdtemp(dir=self.root)
+        _git(self.root, 'clone', '-q', self.origin, d)
+        return d
+
+    def _run(self, checkout, sha):
+        self.assertIsNotNone(self.step, f'version-preflight has no step {_MODE_STEP!r}')
+        out = os.path.join(tempfile.mkdtemp(dir=self.root), 'github_output')
+        open(out, 'w').close()
+        env = {**os.environ, 'GITHUB_SHA': sha, 'GITHUB_OUTPUT': out,
+               'GIT_CONFIG_GLOBAL': os.devnull, 'GIT_CONFIG_NOSYSTEM': '1'}
+        proc = subprocess.run(['bash', '-c', self.step['run']], cwd=checkout, env=env,
+                              capture_output=True, text=True)
+        with open(out) as fh:
+            return proc.returncode, proc.stdout + proc.stderr, fh.read()
+
+    def _needs_tools(self):
+        if not (shutil.which('git') and shutil.which('bash')):
+            self.skipTest('needs git and bash')
+
+    def test_a_commit_on_main_is_a_normal_release(self):
+        self._needs_tools()
+        clone = self._clone()
+        for name in ('C', 'B', 'A'):
+            with self.subTest(commit=name):
+                rc, log, output = self._run(clone, self.sha[name])
+                self.assertEqual(rc, 0, log)
+                self.assertEqual(output, 'maintenance=false\n')
+                self.assertIn('Release mode: maintenance=false', log)
+
+    def test_a_commit_only_on_a_release_branch_is_a_maintenance_release(self):
+        self._needs_tools()
+        rc, log, output = self._run(self._clone(), self.sha['D'])
+        self.assertEqual(rc, 0, log)
+        self.assertEqual(output, 'maintenance=true\n')
+
+    def test_a_commit_on_neither_builds_nothing(self):
+        self._needs_tools()
+        for label, sha in (('a feature branch', self.sha['E']), ('an unknown commit', 'ab' * 20)):
+            with self.subTest(label):
+                rc, log, output = self._run(self._clone(), sha)
+                self.assertEqual(rc, 1, log)
+                self.assertIn('::error::', log)
+                self.assertEqual(output, '', 'no mode is written when none was decided')
+
+    def test_a_checkout_without_origin_main_builds_nothing(self):
+        self._needs_tools()
+        clone = self._clone()
+        _git(clone, 'update-ref', '-d', 'refs/remotes/origin/main')
+        rc, log, output = self._run(clone, self.sha['C'])
+        self.assertEqual(rc, 1, log)
+        self.assertIn('::error::', log)
+        self.assertEqual(output, '')
+
+    def test_the_step_and_its_job_have_the_shape_the_decision_needs(self):
+        self.assertIsNotNone(self.step, f'version-preflight has no step {_MODE_STEP!r}')
+        self.assertEqual(self.step.get('id'), 'mode')
+        self.assertNotIn('if', self.step)
+        self.assertNotIn('continue-on-error', self.step)
+        self.assertNotIn('${{', self.step['run'], 'no expression inside run (zizmor)')
+        order = self.names
+        self.assertLess(order.index('Assert the pushed tag matches the VERSION file'), order.index(_MODE_STEP))
+        self.assertLess(order.index(_MODE_STEP),
+                        order.index('Assert the public release channel is usable (tag pushes only)'))
+        checkout = next(s for s in self.job['steps'] if str(s.get('uses', '')).startswith('actions/checkout@'))
+        self.assertEqual(checkout.get('with', {}).get('fetch-depth'), 0)
+        self.assertIs(checkout.get('with', {}).get('persist-credentials'), False)
+        self.assertEqual(self.job['outputs'].get('maintenance'), '${{ steps.mode.outputs.maintenance }}')
+
+
+class CiRunsOnReleaseBranches(unittest.TestCase):
+    """ci.yml validates a release/* branch exactly like main, so a fix on
+    release/2.41 is tested before its maintenance tag."""
+
+    def test_push_and_pull_request_cover_main_and_release_branches(self):
+        on = _triggers(_load((_WF / 'ci.yml').read_text(encoding='utf-8')))
+        for event in ('push', 'pull_request'):
+            with self.subTest(event=event):
+                self.assertEqual(on[event].get('branches'), ['main', 'release/**'])
+                self.assertNotIn('paths', on[event])
+                self.assertNotIn('paths-ignore', on[event])
+
 
 # ── W6 is manual (launch item E6, owner decision 2026-11-15) ────────────────
 #

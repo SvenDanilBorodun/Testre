@@ -9,6 +9,7 @@ Roboter-Studio-Modul vorzubereiten. Aufbauzeit: ~15 Minuten.
 |---|---|---|
 | **Turm-Kit** (Kameraturm mit Turm-Kamera, Szenen-Matte, Kalibrier-Ziel, Turm-Marker) | fertig geliefert (Druckdateien: Abschnitt „Turm-Kit“ unten) | 1 |
 | AprilTag-Bogen (tag36h11, **exakt die Katalog-IDs**, 24 mm) | `tools/generate_apriltags.py` → PDF (liest den festen Objekt-Katalog) | 1 |
+| Kamera-Tafel (A4 quer, 24 Marker, für „Kamera von Hand vermessen“, beide Roboter) | `classroom_kit/kamera_tafel.pdf` selbst drucken, beliebige Druckgröße, flach auf feste Pappe kleben | 1 pro Schule |
 | Katalog-Objekte (aktuell: Würfel ~30 mm, je 1 Tag oben aufgeklebt) | Bastelladen oder 3D-Druck | je Tag-ID 1 |
 | Eimer/Schüsseln zum Sortieren | Klassenraum | 2–3 |
 
@@ -50,7 +51,8 @@ steht in [`docs/TURM-KIT-AUFBAU.md`](../docs/TURM-KIT-AUFBAU.md). Kurz:
 - Wurde die Kamera verdreht, verlangt diese Prüfung einen neuen Arm-Check.
 - Notlösung, wenn der Arm-Check gerade nicht geht: **„Ohne Arm-Check fortfahren …“**.
   Der Arm bewegt sich nicht; nur die Kamera wird eingemessen (vorher „Kamera von
-  Hand vermessen“). Greifen geht dann meist bis 1 cm, im ungünstigen Fall bis etwa
+  Hand vermessen“ mit der Kamera-Tafel: die Tafel am weißen Rand unter die Kamera
+  halten und den Hinweisen folgen, die Fotos macht der Roboter selbst). Greifen geht dann meist bis 1 cm, im ungünstigen Fall bis etwa
   2 cm daneben, und der Abstand zum Kameraturm ist weniger gut abgesichert. Den
   Arm-Check bald nachholen (`docs/TURM-KIT-AUFBAU.md`, „Ohne Arm-Check fortfahren“).
 - Die Ecke der Greifzone neben dem Kameraturm ist auf der Matte ausgespart:
@@ -143,7 +145,16 @@ liegen in `classroom_kit/`:
 Jedes Blatt nennt die Kit-Kennung `tower_v1` und die ersten 8 Zeichen der
 Prüfsumme des Vertrags. Ändert sich der Vertrag (zum Beispiel, wenn der
 gemessene OMX-Fingerspitzen-Versatz eingetragen wird), alle fünf Dateien neu
-erzeugen. Die Matten werden erst nach der Freigabe der Probedrucke (Rig-Gate
+erzeugen.
+
+Nicht für die Druckerei: die **Kamera-Tafel** `kamera_tafel.pdf` (A4 quer,
+6 × 4 Marker 540–563 zu 30 mm, eine Tafel für beide Arme; erzeugt mit
+`python3 tools/generate_kamera_tafel.py`). Die Schule druckt sie selbst auf
+jedem Drucker und in jeder Größe – die Vermessung misst den Maßstab nicht und
+braucht ihn nicht – und klebt sie flach auf feste Pappe. Sie steht nicht im
+Vertrag (ihre Maße liegen in `scene_fixture.HANDHELD_BOARD` unterhalb davon),
+trägt deshalb keine Prüfsumme und muss nach einer Vertragsänderung nicht neu
+gedruckt werden. Die Matten werden erst nach der Freigabe der Probedrucke (Rig-Gate
 RG-MAT) in Auftrag gegeben: Der ausgesparte Turm-Bereich der Arbeitsfläche darf
 bis dahin nur noch wachsen.
 

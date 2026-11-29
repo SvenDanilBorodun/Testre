@@ -1238,3 +1238,49 @@ values or rules; §14.4 lists where each is applied.
 | | **How sure:** the ACL design is PLAUSIBLE — it rests on Microsoft's documentation, quoted in P54, and nothing ran on Windows. It is proven by `test_kit_acl_two_accounts.py` on the Windows leg (two real local standard accounts against `apply_installer_acl`), again against the installed kit root (C7-01 acceptance 15), and on `SCHOOL-PC` with the school's account types (domain, Entra, roaming) | C4-08a, C7-01, `docs/NATIVE-SCHOOL-PC.md` |
 | | **Details that are mine inside the decision** (listed for overruling in §12.3 item 15): the copy-with-marker mechanism, „newest" by last-write time with a 300 s future limit, the superseded own original moved aside, the squatted-name suffix, the tighter ACL on `kit\` itself, `kit.json` staying one shared file | §12.3 |
 | **R18** — every latch the board sets during a cloud run ends it at once through the one `_end_inference` with the latch's German sentence | Marked owner-confirmed wherever it was flagged as awaiting sign-off; `idle_torque_off` joins the list (the owner's wording); no other change | C4-09 (summary, acceptance 4b), §3.2 R-15, §6, §7, K20, M18, §12.3 item 12, Appendix 3 |
+
+---
+
+## 15. Ideas to take up when C is built (recorded 2026-11-29, not folded)
+
+Owner, 2026-11-29: „Include it as idea in the spec." Nothing in this section changes a work package, a gate or a
+decision of revision 4. Each idea is decided with the owner when its package comes up, after the probe it names.
+
+### IDEA-C1 — Reuse rclpy's own scheduler instead of writing one (risk K1)
+
+**Why.** K1 is the risk that the runtime reproduces one of R1–R22 "almost" and behaves differently under load.
+Most of R1–R11 (which callback may run when, callback-group locking, the multi-threaded executor's hand-out of work,
+the order in which ready entities are served, futures) is decided by rclpy's scheduler, and C4-04 writes that
+scheduler anew; Appendix 1 A4 even marks the ready-entity order an ASSUMPTION, not probed. **CONFIRMED on
+2026-11-29 in `ros:jazzy-ros-base`** (`/opt/ros/jazzy/lib/python3.12/site-packages/rclpy/`): that scheduler is
+plain Python — `executors.py` (1 083 lines), `callback_groups.py` (117, no `_rclpy` use), `task.py` (343, no
+`_rclpy` use). What `executors.py` needs from the C layer below it is small: the handle methods `call_timer`,
+`is_timer_ready`, `take_message`, `take_response`, `service_take_request` and `pointer` (each handle also a context
+manager); the `WaitSet` methods `clear_entities`, `add_subscription`, `add_client`, `add_service`, `add_timer`,
+`add_guard_condition`, `wait`, `get_ready_entities`; and the node collections `subscriptions`, `timers`, `clients`,
+`services`, `guards`, `waitables`, `executor`.
+
+**The idea.**
+1. Vendor those three files byte for byte from Jazzy's rclpy (Apache-2.0; they keep their own notice and gain no
+   modification line while unchanged), pinned to one rclpy release with its sha256 checked by a test.
+2. Write only the thin layer beneath them in `edubotics_runtime` (wait set, timer handle, subscription and service
+   queues, guard condition, context), porting rcl's timer rules (`rcl/src/rcl/timer.c`: period, next call time,
+   catch-up and skipped periods) and the rmw queue rules (KEEP_LAST depth, latched replay) line by line.
+3. Prove the thin layer directly against real rcl in the reference image with injected delays (the same call
+   sequence, the same catch-ups and skips), in addition to the R1–R22 scenarios.
+4. Run the differential scenarios under the same artificial load on both sides (a CPU hog, two 30 fps camera
+   streams, a deliberately slow callback, a GIL-holding thread) and compare distributions (latency, frame counts,
+   timer classes), not only order; repeat on `SCHOOL-PC`.
+
+**What it fixes and what it does not.** It makes the scheduling itself the same code as real ROS: callback-group
+locking, two commands running at once, status tickers surviving a blocked callback, the ready order (R1–R7, R10,
+R11). It does not change the timer backend on Windows (K2), the GIL load of a slow laptop (K3, K14), shutdown and
+signals (R13, R14), the clock (R17), the rosbridge subset (R15) or the message classes (R20): those keep their own
+tests. A command queued before „Stopp" can still run after it, exactly as on today's ROS; closing that needs a
+separate refuse-only stop fence (a new Rule §2 rule, owner sign-off), which this idea does not include.
+
+**Probe before deciding.** Run the vendored `executors.py` over a stand-in layer with the scenarios r01–r11 of
+Appendix 1 A3 and compare with the recorded reference. Until that probe has run, the idea is PLAUSIBLE.
+
+**Cost.** C4-04 writes less code (no executors or callback groups of its own) plus the thin layer, its tests
+against rcl and the load runs. A later rclpy bump is a deliberate re-vendor, never automatic.

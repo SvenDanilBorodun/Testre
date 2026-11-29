@@ -91,6 +91,7 @@ Left at their gates (not asked now): a carrier board before any sale (B FX-F3); 
 | # | Idea | Where it is | When it is decided | By |
 |---|---|---|---|---|
 | IDEA-B1 | Six upgrades of the V1 collision stop: current as the signal, an inertia term with a speed-dependent threshold, a servo-response tracking stop, lower torque caps where gravity allows, programs in scope (Cloud-Inferenz stays off), a fit per kit | spec B §15, pointers in B15 and B16 | when B15/B16 come up, with the B6 data each item names, before B18 freezes protocol 1; each yes is a Rule §2 sign-off | owner recorded it (2026-11-29) |
+| IDEA-C1 | Reuse rclpy's own scheduler (`executors.py`, `callback_groups.py`, `task.py`, unchanged) over a thin layer of our own, instead of writing one; prove the thin layer against real rcl and the scenarios under load (risk K1) | spec C §15, pointer in C4-04 (Appendix 5) | when C4-04 comes up, after its probe (r01–r11 over a stand-in layer) | owner recorded it (2026-11-29) |
 
 ## Facts found while specifying (not decisions)
 

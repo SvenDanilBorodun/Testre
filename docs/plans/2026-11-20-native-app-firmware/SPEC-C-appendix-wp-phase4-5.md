@@ -636,6 +636,10 @@ hold equal; `OWNER-CI-REASK` is gone. The id is kept here only so that older ref
 - **risk** medium · **lenses** correctness, regression
 
 ## C4-04 — The compatibility runtime and its differential proof
+- **Open idea (owner, 2026-11-29): main file §15 IDEA-C1** — reuse rclpy's own scheduler (`executors.py`,
+  `callback_groups.py`, `task.py`, unchanged) over a thin layer of our own, instead of writing the executors and
+  callback groups below. Recorded, not folded; decided with the owner, after the probe it names, before this
+  package is built.
 - **Summary.** Write `native/engine/edubotics_runtime/` (context, node, callback groups, single- and
   multi-threaded executors, timer, guard condition, publisher/subscription bus with QoS depth and
   latching, service/client with futures, clock, logger, parameters, the shutdown control channel) and

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import cv2
 import numpy as np
+import pytest
 
 from physical_ai_server.workflow import calibration_preview as CP
 from physical_ai_server.workflow.autocal import service as SV
@@ -24,10 +25,18 @@ def _frame():
     return frame
 
 
-def test_the_numbers():
-    assert (CP.JPEG_QUALITY, CP.OUTLINE_BGR, CP.OUTLINE_PX) == (70, (60, 200, 60), 2)
-    assert (SV.PREVIEW_TOPIC, SV.PREVIEW_SIZE, SV.PREVIEW_MAX_HZ) == ('/edubotics/calibration_preview', (960, 540), 5.0)
-    assert SV.HANDHELD_NO_FRAME_S == 2.0
+_SHIPPED_NUMBERS = (('JPEG_QUALITY', CP, 70), ('OUTLINE_PX', CP, 2), ('PREVIEW_MAX_HZ', SV, 5.0),
+                    ('HANDHELD_NO_FRAME_S', SV, 2.0))
+
+
+@pytest.mark.parametrize('name,module,value', _SHIPPED_NUMBERS)
+def test_the_numbers(name, module, value):
+    assert getattr(module, name) == value
+
+
+def test_the_names():
+    assert CP.OUTLINE_BGR == (60, 200, 60)
+    assert (SV.PREVIEW_TOPIC, SV.PREVIEW_SIZE) == ('/edubotics/calibration_preview', (960, 540))
 
 
 def test_the_whole_frame_reduced_with_its_tags_outlined_where_they_are():

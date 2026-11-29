@@ -31,7 +31,11 @@ text of its content stream.
   sheet 480/481 at 25 mm, every tag's top toward +x of its frame;
 * the five PDFs in ``classroom_kit/`` are the generators' output at 300 dpi (page,
   tags, cut and the printed hash: a contract change regenerates all five,
-  ``tools/classroom_kit_README.md``).
+  ``tools/classroom_kit_README.md``);
+* the Kamera-Tafel (release 2.41.4, ``tools/generate_kamera_tafel.py``), a sixth
+  sheet the school prints itself at any size: A4 landscape, the 24 board ids of
+  ``scene_fixture.HANDHELD_BOARD`` (below the contract block, so it carries no
+  hash) at their places, its German words, a white edge to hold it by.
 
 The 600-dpi zone check renders small windows through the same renderer the PDF
 is written from (a whole V1 sheet at 600 dpi is 218 million pixels); the same

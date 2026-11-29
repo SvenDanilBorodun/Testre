@@ -12,8 +12,8 @@
 // and for a robot before 2.41.4 (no picture) the grid of filled cells it drew.
 
 import React from 'react';
-import { fireEvent, render, screen, within } from '@testing-library/react';
-import HandheldView from '../HandheldView';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import HandheldView, { PICTURE_RETRY_MS } from '../HandheldView';
 import { CALIBRATION_DE } from '../calibrationCopy';
 import { calibrationView } from '../calibrationModel';
 
@@ -37,7 +37,7 @@ describe('HandheldView — the Kamera-Tafel', () => {
   it('streams the robot\'s picture through web_video_server, the bytes passed through', () => {
     render(<HandheldView handheld={view(TAFEL)} onCancel={() => {}} />);
     const src = screen.getByRole('img', { name: CALIBRATION_DE.HANDHELD_PICTURE }).getAttribute('src');
-    expect(src).toMatch(/^\/video\/stream\?type=ros_compressed&default_transport=compressed&topic=\/edubotics\/calibration_preview&t=\d+$/);
+    expect(src).toMatch(/^\/video\/stream\?type=ros_compressed&default_transport=compressed&topic=\/edubotics\/calibration_preview&t=\d+-0$/);
   });
 
   it('draws the twelve areas: a tick where the corners reached, the next one marked', () => {
@@ -82,6 +82,25 @@ describe('HandheldView — the Kamera-Tafel', () => {
     expect(screen.getByText(CALIBRATION_DE.HANDHELD_PICTURE_MISSING)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: CALIBRATION_DE.HANDHELD_CANCEL }));
     expect(onCancel).toHaveBeenCalledTimes(1);
+  });
+
+  it('a picture that did not come is asked for again after a moment, with a new stream', () => {
+    vi.useFakeTimers();
+    try {
+      render(<HandheldView handheld={view(TAFEL)} onCancel={() => {}} />);
+      const first = screen.getByRole('img', { name: CALIBRATION_DE.HANDHELD_PICTURE }).getAttribute('src');
+      fireEvent.error(screen.getByRole('img', { name: CALIBRATION_DE.HANDHELD_PICTURE }));
+      expect(screen.queryByRole('img', { name: CALIBRATION_DE.HANDHELD_PICTURE })).toBeNull();
+      act(() => { vi.advanceTimersByTime(PICTURE_RETRY_MS - 1); });
+      expect(screen.getByText(CALIBRATION_DE.HANDHELD_PICTURE_MISSING)).toBeInTheDocument();
+      act(() => { vi.advanceTimersByTime(1); });
+      const again = screen.getByRole('img', { name: CALIBRATION_DE.HANDHELD_PICTURE }).getAttribute('src');
+      expect(again).not.toBe(first);
+      expect(again).toContain('topic=/edubotics/calibration_preview&');
+      expect(PICTURE_RETRY_MS).toBe(3000);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('the next area\'s motion stops under reduced motion (motion-safe only)', () => {

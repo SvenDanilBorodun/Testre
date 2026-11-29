@@ -29,6 +29,7 @@ import json
 import math
 import os
 from pathlib import Path
+import sys
 import textwrap
 import threading
 import time
@@ -1446,7 +1447,8 @@ def test_the_arm_check_never_reads_a_frozen_joint_stream(tmp_path, monkeypatch):
         'os': os, '_FOLLOWER_JOINT_MAX_AGE_S': 1.0, 'calibration_service': calibration_service})
     for name in ('_calibration_guard_parts', '_start_calibration_program', '_stop_calibration_program',
                  '_claim_calibration_mode', '_set_calibration_active', '_calibration_log',
-                 '_publish_calibration_state', '_build_perception', '_build_ik_solver'):
+                 '_publish_calibration_state', '_publish_calibration_preview', '_build_perception',
+                 '_build_ik_solver'):
         setattr(node, name, lambda *a, **k: None)
     node.studio_camera = _Camera()
     joints = [0.0, 0.64, 0.64, 0.0, 0.0, 0.9]
@@ -1740,31 +1742,53 @@ def test_the_calibration_services_route_the_tower_steps_to_the_service():
     assert (res.success, res.message) == (False, 'Diesen Kalibrier-Schritt gibt es für diesen Roboter nicht.')
 
 
-def test_the_state_topic_is_latched_republished_and_published_on_change():
+def test_the_state_topic_is_latched_republished_and_published_on_change(monkeypatch):
     """/edubotics/calibration_state: RELIABLE + TRANSIENT_LOCAL depth 1, a 1 Hz timer on its own callback group,
-    and the service's state JSON on every publish."""
-    made = {}
+    and the service's state JSON on every publish; beside it the handheld step's live picture, best effort, latest
+    only (2.41.4), and a failure to create that one never takes the state topic with it."""
+    made, topics = {}, {}
+    monkeypatch.setitem(sys.modules, 'sensor_msgs', types.ModuleType('sensor_msgs'))
+    monkeypatch.setitem(sys.modules, 'sensor_msgs.msg', types.SimpleNamespace(CompressedImage=object))
 
     class _QoS(types.SimpleNamespace):
         pass
     ns = {'QoSProfile': _QoS, 'HistoryPolicy': types.SimpleNamespace(KEEP_LAST='keep_last'),
-          'ReliabilityPolicy': types.SimpleNamespace(RELIABLE='reliable'),
+          'ReliabilityPolicy': types.SimpleNamespace(RELIABLE='reliable', BEST_EFFORT='best_effort'),
           'DurabilityPolicy': types.SimpleNamespace(TRANSIENT_LOCAL='transient_local'),
           'String': _Msg, 'MutuallyExclusiveCallbackGroup': lambda: 'own-group'}
     node = _StubNode('_init_calibration_state', '_publish_calibration_state', extra=ns)
     published = []
     node.scene_calibration = types.SimpleNamespace(state_json=lambda: '{"v":1}')
-    node.create_publisher = lambda typ, topic, qos: made.update(topic=topic, qos=qos) or types.SimpleNamespace(
+    node.create_publisher = lambda typ, topic, qos: topics.update({topic: qos}) or types.SimpleNamespace(
         publish=published.append)
     node.create_timer = lambda period, cb, callback_group=None: made.update(period=period, cb=cb,
                                                                               group=callback_group)
     node._init_calibration_state()
-    assert made['topic'] == SV.STATE_TOPIC
-    assert (made['qos'].depth, made['qos'].reliability, made['qos'].durability) == (1, 'reliable', 'transient_local')
+    assert set(topics) == {SV.STATE_TOPIC, SV.PREVIEW_TOPIC + '/compressed'}
+    qos = topics[SV.STATE_TOPIC]
+    assert (qos.depth, qos.reliability, qos.durability) == (1, 'reliable', 'transient_local')
+    preview = topics[SV.PREVIEW_TOPIC + '/compressed']
+    assert (preview.depth, preview.reliability, getattr(preview, 'durability', None)) == (1, 'best_effort', None)
     assert made['period'] == 1.0 and made['group'] == 'own-group'
     assert [m.data for m in published] == ['{"v":1}']
     made['cb']()
     assert len(published) == 2
+    # A preview publisher that cannot be made leaves the state topic running, and the node without a picture.
+    logged = []
+    node2 = _StubNode('_init_calibration_state', '_publish_calibration_state', extra=ns)
+    node2.scene_calibration = node.scene_calibration
+    node2.get_logger = lambda: types.SimpleNamespace(warning=logged.append, error=logged.append)
+
+    def create(typ, topic, qos):
+        if topic != SV.STATE_TOPIC:
+            raise RuntimeError('no')
+        return types.SimpleNamespace(publish=published.append)
+    node2.create_publisher = create
+    node2.create_timer = lambda period, cb, callback_group=None: None
+    node2._init_calibration_state()
+    assert node2._calibration_state_publisher is not None
+    assert getattr(node2, '_calibration_preview_publisher', None) is None
+    assert logged and 'preview' in logged[0]
 
 
 def test_the_internal_program_takes_the_ordinary_start_and_only_its_own_run_is_stopped():

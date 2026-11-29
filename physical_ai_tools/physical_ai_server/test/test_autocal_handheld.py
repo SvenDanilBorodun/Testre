@@ -242,18 +242,31 @@ def test_a_tag_at_the_image_border_is_left_out():
 # the photo: steady, checked on its own, new
 # ══════════════════════════════════════════════════════════════════════════
 
-def test_the_numbers():
-    assert (HH.STEADY_S, HH.STEADY_LOOKS, HH.STEADY_PX_S) == (0.5, 3, 50.0)
-    assert (HH.BOARD_MIN_TAGS, HH.PLATE_MIN_TAGS, HH.EDGE_MARGIN_PX) == (8, 6, 8.0)
-    assert (HH.TAG_DROP_PX, HH.MAX_TAG_DROPS, HH.PHOTO_RMS_MAX_PX) == (1.0, 3, 0.5)
-    assert (HH.NEW_MOVE_PX, HH.NEW_TILT_DEG, HH.NEW_DISTANCE_FRAC) == (120.0, 10.0, 0.2)
-    assert (HH.PHOTOS_REQUIRED, HH.PHOTOS_MAX) == (15, 40)
-    assert (HH.GRID_COLS, HH.GRID_ROWS, HH.AREA_MIN_CORNERS) == (4, 3, 16)
-    assert (HH.TILT_MIN_DEG, HH.TILT_PHOTOS, HH.TILT_EDGES) == (20.0, 1, ('left', 'right', 'top', 'bottom'))
-    assert (HH.NEAR_MAX_M, HH.FAR_MIN_M, HH.DISTANCE_PHOTOS, HH.HINT_EVENT_S) == (0.35, 0.45, 2, 1.5)
-    assert (HH.RMS_MAX_PX, HH.VIEW_DROP_FACTOR, HH.VIEW_DROP_MIN_PX, HH.MAX_VIEW_DROPS) == (0.5, 2.0, 0.35, 3)
-    assert (HH.BOW_MAX_M, HH.QUALITY_VERY_GOOD_PX, HH.QUALITY_GOOD_PX) == (0.008, 0.25, 0.35)
-    assert (HH.FILE_NAME, HH.FORMAT_VERSION) == ('intrinsics_handheld.json', 1)
+# Every number the step chooses, pinned against a LITERAL (test_constant_pins reads this table's shape).
+_SHIPPED_NUMBERS = (
+    ('STEADY_S', 0.5), ('STEADY_LOOKS', 3), ('STEADY_PX_S', 50.0),
+    ('BOARD_MIN_TAGS', 8), ('PLATE_MIN_TAGS', 6), ('EDGE_MARGIN_PX', 8.0),
+    ('TAG_DROP_PX', 1.0), ('MAX_TAG_DROPS', 3), ('PHOTO_RMS_MAX_PX', 0.5),
+    ('NEW_MOVE_PX', 120.0), ('NEW_TILT_DEG', 10.0), ('NEW_DISTANCE_FRAC', 0.2),
+    ('PHOTOS_REQUIRED', 15), ('PHOTOS_MAX', 40),
+    ('GRID_COLS', 4), ('GRID_ROWS', 3), ('AREA_MIN_CORNERS', 16),
+    ('TILT_MIN_DEG', 20.0), ('TILT_PHOTOS', 1),
+    ('NEAR_MAX_M', 0.35), ('FAR_MIN_M', 0.45), ('DISTANCE_PHOTOS', 2), ('HINT_EVENT_S', 1.5),
+    ('RMS_MAX_PX', 0.5), ('VIEW_DROP_FACTOR', 2.0), ('VIEW_DROP_MIN_PX', 0.35), ('MAX_VIEW_DROPS', 3),
+    ('MAX_RESUMES', 2),
+    ('BOW_MAX_M', 0.008), ('QUALITY_VERY_GOOD_PX', 0.25), ('QUALITY_GOOD_PX', 0.35),
+    ('FORMAT_VERSION', 1),
+)
+
+
+@pytest.mark.parametrize('name,value', _SHIPPED_NUMBERS)
+def test_the_numbers(name, value):
+    assert getattr(HH, name) == value
+
+
+def test_the_names():
+    assert HH.TILT_EDGES == ('left', 'right', 'top', 'bottom')
+    assert HH.FILE_NAME == 'intrinsics_handheld.json'
 
 
 def test_a_photo_needs_half_a_second_over_three_looks():
@@ -660,6 +673,37 @@ def test_a_board_that_bends_differently_in_every_photo_is_refused_as_not_flat():
     assert last.message_de == T.HANDHELD_FAILED_BY_REASON_DE['not_flat']
 
 
+def test_plate_photos_that_do_not_fit_together_never_blame_the_board():
+    """The rigid clip-on plate alone: photos that each passed their own check but do not fit one lens (here every
+    second photo seen through a lens whose distortion changed — what a camera whose focus moved between photos
+    would show) read „unscharf“, never „Kamera-Tafel nicht flach“: there is no board in the set. The same photos
+    on the Kamera-Tafel read „nicht flach“ (the board is the likelier cause there)."""
+    rng = np.random.default_rng(30)
+    capture = HH.Capture('omx')
+    t = 0.0
+    for _ in range(80):
+        if capture.finished:
+            break
+        pose = answer(capture.next_need(), rng)
+        for k in range(4):
+            capture.offer(plate_look(pose, rng, 'omx'), t + k * LOOK_S)
+        t += 10.0
+    assert capture.finished and {p.target for p in capture.photos} == {'plate'}
+    centre = np.array([959.5, 539.5])
+
+    def warped(photo):
+        d = photo.pixels - centre
+        return photo._replace(pixels=centre + d * (1.0 + 0.04 * np.sum((d / 1000.0) ** 2, axis=1))[:, None])
+    photos = [warped(p) if k % 2 else p for k, p in enumerate(capture.photos)]
+    assert all(p.rms_px <= HH.PHOTO_RMS_MAX_PX for p in photos)
+    last = HH.solve(photos, allow_more=False)
+    assert not last.ok and last.code == 'rms', (last.code, last.rms_px)
+    assert last.message_de == T.HANDHELD_FAILED_BY_REASON_DE['rms']
+    board = [warped(p) if k % 2 else p for k, p in enumerate(guided_photos(32))]
+    got = HH.solve(board, allow_more=False)
+    assert not got.ok and got.code == 'not_flat', (got.code, got.rms_px)
+
+
 def test_a_photo_out_of_line_is_dropped_and_the_rest_solves():
     photos = guided_photos(27)
     bad = photos[3]
@@ -952,6 +996,33 @@ def test_the_handheld_step_claims_the_mode_holds_the_camera_and_shows_the_live_p
     assert len(env.previews) - n == 2
 
 
+def test_the_live_picture_pairs_every_frame_with_the_tags_of_that_same_frame(tmp_path):
+    """FAILS FIRST (mutation check: the outlines of the PREVIOUS look sent with this frame survived the test
+    above, whose board stood still): the board moves between looks, and every picture the node gets carries
+    exactly the corners detected in THAT frame — never a look's tags with another look's frame."""
+    env = _handheld_env('v1', tmp_path)
+    per_frame = {}
+    detect = env.svc._detect
+
+    def remembering(frame, roi=None):
+        seen = detect(frame, roi)
+        per_frame[id(frame)] = {tid: np.asarray(o.corners, dtype=float) for tid, o in seen.tags.items()}
+        return seen
+    env.svc._detect = remembering
+    assert env.svc.start('handheld')[0]
+    for i, u in enumerate((500, 820, 1140, 1460)):
+        env.hand = HS.facing(env.lens, u, 400 + 60 * i, 0.4)
+        env.clock.advance(0.25)                    # > 1 / PREVIEW_MAX_HZ: every look sends its picture
+        env.svc.handheld_tick()
+    assert len(env.previews) == 4
+    for frame, tags in env.previews:
+        mine = per_frame[id(frame)]
+        assert set(tags) == set(mine) and len(tags) >= HH.BOARD_MIN_TAGS
+        assert all(np.array_equal(np.asarray(tags[t]), mine[t]) for t in tags)
+    centres = [np.mean(np.concatenate(list(t.values())), axis=0)[0] for _f, t in env.previews]
+    assert centres == sorted(centres) and centres[-1] - centres[0] > 600     # it really moved
+
+
 def test_without_a_preview_sink_the_state_names_no_picture(tmp_path):
     env = _handheld_env('v1', tmp_path, preview=False)
     assert env.svc.start('handheld')[0]
@@ -1064,6 +1135,30 @@ def test_cancel_stops_the_handheld_step_writes_nothing_and_releases_everything(k
     env.hand = HS.facing(env.lens, 900, 800, 0.5)
     env.svc.handheld_tick()                                         # a late tick of the stopped thread does nothing
     assert env.svc.state()['state'] == before['state'] and len(env.detects) == n
+
+
+def test_after_a_failure_or_a_cancel_the_step_starts_again_from_nothing(tmp_path):
+    """„noch einmal starten“: a failed run and a cancelled one leave nothing behind — the next start is a fresh
+    capture (no photo, no area, the claim and the camera taken again) and completes to a written lens."""
+    env = _handheld_env('v1', tmp_path)
+    good = env.lens
+    env.lens = HS.Lens(1180.0, 1.0, 959.5, 539.5, 0.03, -0.05)        # outside the band: the first run fails
+    assert env.svc.start('handheld')[0]
+    _complete(env, np.random.default_rng(24))
+    assert env.svc.state()['code'] == 'handheld_failed'
+    env.lens = good
+    assert env.svc.start('handheld') == (True, T.handheld_running_de(0, 15))
+    hand = env.svc.state()['handheld']
+    assert hand['photos'] == 0 and hand['areas_done'] == [] and env.camera.holds == 1
+    _hold(env, HS.facing(env.lens, 600, 800, 0.5))
+    assert env.svc.state()['handheld']['photos'] == 1
+    assert env.svc.cancel() == (True, SV.HANDHELD_STOPPED_DE)
+    assert env.svc.start('handheld') == (True, T.handheld_running_de(0, 15))
+    assert env.svc.state()['handheld']['photos'] == 0
+    _complete(env, np.random.default_rng(37))
+    assert env.svc.state()['code'] == 'handheld_done'
+    assert HH.read(str(tmp_path), (W, H), camera_profile_id=CAM_ID) is not None
+    assert env.mode.calls == ['claim', 'release'] * 3 and env.camera.holds == 0
 
 
 def test_cancel_during_the_solve_writes_nothing(tmp_path, monkeypatch):

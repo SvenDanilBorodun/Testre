@@ -46,9 +46,10 @@ arm never moves.
   RMS exceeds both :data:`VIEW_DROP_FACTOR` × the median and :data:`VIEW_DROP_MIN_PX` it is dropped (at most
   :data:`MAX_VIEW_DROPS`) and the rest solved again; when the rest no longer completes the set the answer is
   ``needs_more`` (the service resumes the capture, at most :data:`MAX_RESUMES` times; after that ``not_flat``:
-  every photo passed its own check, so photos out of line with the others show a board that changed its shape).
-  Gates: RMS ≤ :data:`RMS_MAX_PX`, the bow at the grid's corners ≤ :data:`BOW_MAX_M` (else the board is not
-  flat), and the arm check's lens gates (focal length, principal point, aspect, ``k``, valid field).
+  every photo passed its own check, so photos out of line with the others show a board that changed its shape;
+  a set of the rigid plate alone answers ``rms`` instead). Gates: RMS ≤ :data:`RMS_MAX_PX`, the bow at the grid's
+  corners ≤ :data:`BOW_MAX_M` (else the board is not flat), and the arm check's lens gates (focal length,
+  principal point, aspect, ``k``, valid field).
 
 WHY THESE NUMBERS (the 2.41.4 simulation: kits of ``autocal_sim``, a hand model, the print rendered pixel by
 pixel and read by the production detector; ``docs/CLAUDE-CHANGELOG.md`` has the measurements). A hand trying to
@@ -747,7 +748,8 @@ def solve(photos, max_iter: int = 60, *, allow_more: bool = True) -> Result:
     """The lens of the photos (see the module docstring). ``allow_more``: dropped photos that leave the set
     incomplete answer ``needs_more`` (the capture goes on); without it (the service's last try, after
     :data:`MAX_RESUMES`) they answer ``not_flat`` — every photo passed its own check, so photos that do not fit
-    the others show a board whose shape changed between them."""
+    the others show a board whose shape changed between them. A set of the rigid clip-on plate alone has no
+    board to blame: it answers ``rms`` there („unscharf“), never „Kamera-Tafel nicht flach“."""
     photos = list(photos)
     index = list(range(len(photos)))
     dropped = []
@@ -760,17 +762,18 @@ def solve(photos, max_iter: int = 60, *, allow_more: bool = True) -> Result:
         photos.pop(k)
         p, rms, per, bow = _solve_once(photos, max_iter)
     kb = {k: float(v) for k, v in zip(_KB_KEYS, p[:6])}
+    misfit = 'not_flat' if any(ph.target == 'board' for ph in photos) else 'rms'
     common = dict(dropped=tuple(dropped), bow_m=bow, anisotropy=float(p[9]), per_photo_rms=tuple(float(v) for v in per))
     if dropped and not complete(photos):
         if allow_more:
             return Result(False, 'needs_more', _t.HANDHELD_NEEDS_MORE_DE, kb, rms, {}, **common)
-        return Result(False, 'not_flat', _t.HANDHELD_FAILED_BY_REASON_DE['not_flat'], kb, rms, {}, **common)
+        return Result(False, misfit, _t.HANDHELD_FAILED_BY_REASON_DE[misfit], kb, rms, {}, **common)
     gates = _gates(kb, rms, bow)
     code = 'ok'
     if not gates['bow']:
         code = 'not_flat'
     elif not gates['rms']:
-        code = 'not_flat' if bool(np.all(np.asarray([ph.rms_px for ph in photos]) <= PHOTO_RMS_MAX_PX)) else 'rms'
+        code = misfit if bool(np.all(np.asarray([ph.rms_px for ph in photos]) <= PHOTO_RMS_MAX_PX)) else 'rms'
     elif not all(gates.values()):
         code = 'lens'
     if code == 'ok':

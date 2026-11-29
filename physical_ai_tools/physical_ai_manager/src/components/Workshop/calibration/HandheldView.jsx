@@ -20,7 +20,7 @@
 // A robot from before 2.41.4 sends no picture: the view draws its grid of
 // filled cells as before (its step still uses the clip-on target).
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import Icon from '../../icons/Icon';
 import { videoStreamBase } from '../../../utils/piMode';
 import {
@@ -96,15 +96,25 @@ function PlateGrid({ handheld, onCancel, disabled }) {
   );
 }
 
+// A picture that did not come is asked for again after this long (a stream that broke while the step runs:
+// web_video_server restarted, the link dropped for a moment); the message stands meanwhile.
+export const PICTURE_RETRY_MS = 3000;
+
 // ── the Kamera-Tafel: the live picture ───────────────────────────────────────
 function LivePicture({ handheld }) {
   const { preview, cols, rows } = handheld;
   const [broken, setBroken] = useState(false);
-  // One stream per mount (the step); the timestamp keeps a browser from reusing an ended stream.
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    if (!broken) return undefined;
+    const timer = setTimeout(() => { setAttempt((a) => a + 1); setBroken(false); }, PICTURE_RETRY_MS);
+    return () => clearTimeout(timer);
+  }, [broken]);
+  // One stream per attempt; the timestamp keeps a browser from reusing an ended stream.
   const src = useMemo(
     () => `${videoStreamBase()}/stream?type=ros_compressed&default_transport=compressed`
-      + `&topic=${preview.topic}&t=${Date.now()}`,
-    [preview.topic],
+      + `&topic=${preview.topic}&t=${Date.now()}-${attempt}`,
+    [preview.topic, attempt],
   );
   const done = new Set((handheld.areasDone || []).map(([c, r]) => `${c}:${r}`));
   const next = handheld.next && handheld.next.kind === 'area' ? `${handheld.next.area[0]}:${handheld.next.area[1]}` : null;

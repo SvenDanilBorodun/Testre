@@ -14,3 +14,14 @@ rules:
     # gain (no third-party callee is ever invoked).
     ignore:
       - release.yml
+
+  cache-poisoning:
+    # ci.yml runs on pushes to release/** since 2.41.5 (Phase 0, spec A WP-A8),
+    # which zizmor's heuristic reads as a publishing workflow (a push to a
+    # branch named release…). ci.yml publishes nothing: it runs validators,
+    # and its npm cache only speeds up react-tests and the build validation.
+    # Everything a release ships is built by release.yml's callees on a TAG
+    # ref, and a tag run restores caches of its own ref and the default branch
+    # only, never a release/** branch's.
+    ignore:
+      - ci.yml

@@ -161,13 +161,20 @@ function Get-LxssDistroEntry {
 }
 
 # Pure: BasePath (as WSL stores it, `\\?\C:\…` or `\\?\UNC\srv\…` or plain) +
-# VhdFileName -> the disk's path; "" when either is blank.
+# VhdFileName -> the disk's path; "" when BasePath is blank. A blank or absent
+# VhdFileName is WSL's own default, ext4.vhdx: WSL reads the value with that
+# default and writes it only when a name was given (DistributionRegistration),
+# so an older registration may lack it. Read as an unknown path instead, an
+# un-elevated rebuild passed the unregister gate with the owner unknown, and
+# WSL then deleted BasePath\ext4.vhdx whoever owned it.
 function Resolve-LxssDiskPath {
     param(
         [string]$BasePath,
         [string]$VhdFileName
     )
-    if ([string]::IsNullOrWhiteSpace($BasePath) -or [string]::IsNullOrWhiteSpace($VhdFileName)) { return "" }
+    if ([string]::IsNullOrWhiteSpace($BasePath)) { return "" }
+    $vhd = [string]$VhdFileName
+    if ([string]::IsNullOrWhiteSpace($vhd)) { $vhd = 'ext4.vhdx' }
     $b = [string]$BasePath
     if ($b.StartsWith('\\?\UNC\', [System.StringComparison]::OrdinalIgnoreCase)) {
         $b = '\\' + $b.Substring(8)
@@ -175,7 +182,7 @@ function Resolve-LxssDiskPath {
         $b = $b.Substring(4)
     }
     $b = $b.TrimEnd([char[]]@('\', '/'))
-    return ($b + '\' + $VhdFileName)
+    return ($b + '\' + $vhd)
 }
 
 # @{ Path; State; BasePath }, State = "Present" | "Missing" | "Unknown".

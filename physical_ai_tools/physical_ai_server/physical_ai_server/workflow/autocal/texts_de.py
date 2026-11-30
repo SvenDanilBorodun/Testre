@@ -82,6 +82,10 @@ HANDHELD_RUNNING_DE = ('Kamera von Hand vermessen: Foto {k} von {n}. Halte die K
 HANDHELD_DONE_DE = 'Kamera vermessen (Qualität: {quality}). Bitte jetzt den Arm-Check starten.'
 HANDHELD_FAILED_DE = ('Die Kamera konnte nicht vermessen werden. Bitte „Kamera von Hand vermessen“ noch einmal '
                       'starten.')
+# A Protokoll line, not a refusal: the arm check with the hand-measured lens held did not pass, the same photos
+# solved with the lens free did, and that arm check was written (service._solve).
+ARM_CHECK_LENS_FREED_DE = ('Die von Hand vermessene Kamera passte nicht ganz zu diesem Arm-Check – er hat die '
+                           'Kamera deshalb selbst vermessen. Das Ergebnis ist gültig.')
 LAST_RESULT_WARNING_DE = '[WARNUNG] Die Marker der Matte sind verdeckt – es gilt die letzte Prüfung.'
 TRIM_SKIPPED_WARNING_DE = '[WARNUNG] Der Arm ist nicht genau angekommen – die Feinkorrektur wurde ausgelassen.'
 

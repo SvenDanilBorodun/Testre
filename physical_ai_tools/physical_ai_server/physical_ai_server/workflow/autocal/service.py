@@ -213,6 +213,9 @@ _FIXTURE_STATE = {'id': _sf.FIXTURE_ID, 'lift_m': _sf.LIFT_M}
 # Beside every needs_arm_check code, the mat-check refusals whose sentence ends in „… den Arm-Check starten": with a
 # stored arm check a skip is accepted only after one of them (the panel's BLOCKED_CODES_OFFERING_ARM_CHECK).
 SKIP_OFFERED_CODES = ('mat_not_flat', 'inconsistent', 'tower_displaced')
+# The arm check's refusals judged BEFORE its solve (``arm_check.run``): the lens plays no part in them, so a
+# refusal with the handheld lens held is never solved again with the lens free.
+PRE_SOLVE_CODES = ('too_few_poses', 'tags_hidden', 'fixture_hidden')
 _CAPTURE_SIZE = (int(_sf.CAPTURE['width']), int(_sf.CAPTURE['height']))
 
 
@@ -1292,18 +1295,38 @@ class SceneCalibration:
             looks = [run.looks[i] for i in sorted(run.looks)]
         return records, looks
 
+    def _judged(self, run, records, looks, lens_prior):
+        """``(result, refusal)`` of one solve of the captured data: ``arm_check.run`` with ``lens_prior``, then
+        ``guard_margin`` on a solve that passed; ``refusal`` is ``(code, sentence)`` or ``None``."""
+        result = _ac.run(records, looks, profile_id=self.profile.profile_id, image_size=_CAPTURE_SIZE,
+                         camera_profile_id=run.camera_profile_id, lens_prior=lens_prior)
+        refusal = None if result.ok else (result.code, result.message_de)
+        if refusal is None:
+            ok, detail = guard_margin(result.calibration, self.profile, self._guard_parts)
+            if not ok:
+                self._log_internal(f'arm check refused by guard_margin: {detail}')
+                refusal = ('guard_margin', _t.GUARD_MARGIN_DE)
+        return result, refusal
+
     def _solve(self, run):
         try:
             records, looks = self._records(run)
             handheld = _hh.read(self.calib_dir, _CAPTURE_SIZE, camera_profile_id=run.camera_profile_id)
-            result = _ac.run(records, looks, profile_id=self.profile.profile_id, image_size=_CAPTURE_SIZE,
-                             camera_profile_id=run.camera_profile_id, lens_prior=handheld)
-            refusal = None if result.ok else (result.code, result.message_de)
-            if refusal is None:
-                ok, detail = guard_margin(result.calibration, self.profile, self._guard_parts)
-                if not ok:
-                    self._log_internal(f'arm check refused by guard_margin: {detail}')
-                    refusal = ('guard_margin', _t.GUARD_MARGIN_DE)
+            result, refusal = self._judged(run, records, looks, handheld)
+            if handheld is not None and refusal is not None and refusal[0] not in PRE_SOLVE_CODES:
+                # The held handheld lens did not fit this arm check (its model cannot carry every camera's
+                # decentering, or the hand photos were off): the SAME captured data is solved once more with the
+                # lens free, as an arm check without a handheld lens does. Nothing moves again; a pass is written
+                # and uses the handheld lens up, so the camera never loops between the arm check and the hand step.
+                free, free_refusal = self._judged(run, records, looks, None)
+                if free_refusal is None:
+                    self._log_internal(f'arm check with the handheld lens refused ({refusal[0]}); '
+                                       'the free-lens solve of the same data passes')
+                    self._log(_t.ARM_CHECK_LENS_FREED_DE)
+                    result, refusal = free, None
+                else:
+                    self._log_internal(f'arm check with the handheld lens refused ({refusal[0]}); '
+                                       f'the free-lens solve too ({free_refusal[0]})')
             with self._lock:
                 cancelled = run.cancelled
             droop = self._droop_state(result.droop_warning)

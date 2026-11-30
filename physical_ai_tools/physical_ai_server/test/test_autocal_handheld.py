@@ -1293,6 +1293,108 @@ def test_a_refused_arm_check_keeps_the_handheld_lens_for_the_next_one(kind, tmp_
     assert seen == [data, data] and HH.read(str(tmp_path), (W, H), camera_profile_id=CAM_ID) is None
 
 
+# ── the arm check never loops on a held lens that does not fit (owner decision 2026-11-30) ───────────────────
+
+def _spy_solves(monkeypatch, refuse_free=None):
+    """Every ``arm_check.run`` call as ``(lens held?, records, looks, code)``; ``refuse_free`` = a code the free
+    solve is made to answer instead of its own result (the 'both fail' case)."""
+    calls = []
+    real = AC.run
+
+    def spy(records, looks, **kwargs):
+        held = kwargs.get('lens_prior') is not None
+        r = real(records, looks, **kwargs)
+        if not held and refuse_free is not None:
+            r = AC._refusal(refuse_free, r.warnings_de, r.notes, r.droop_warning)
+        calls.append((held, records, looks, r.code))
+        return r
+    monkeypatch.setattr(AC, 'run', spy)
+    return calls
+
+
+def _off_lens(env, f_factor):
+    lens = _kb_lens(env)
+    return _result_file(KB(lens.f * f_factor, lens.aspect, lens.cx, lens.cy, lens.k1, lens.k2))
+
+
+@pytest.mark.parametrize('kind', KINDS)
+def test_an_arm_check_refused_with_the_held_lens_is_solved_again_with_the_lens_free(kind, tmp_path, monkeypatch):
+    """A handheld lens 8 % off the camera's fails the arm check's post-solve gates when held fixed; the SAME
+    captured data (one program, no second motion) is solved once more with the lens free, passes, is written
+    with the arm check's own lens, uses the handheld lens up and says so in the Protokoll — so the camera never
+    loops between the arm check and „Kamera von Hand vermessen"."""
+    env = _Env(kind, calib_dir=tmp_path)
+    HH.write(str(tmp_path), _off_lens(env, 1.08))
+    calls = _spy_solves(monkeypatch)
+    assert env.svc.start('arm_check')[0]
+    assert env.play() == 'finished'
+    assert [held for held, *_ in calls] == [True, False]
+    held_code, free_code = calls[0][3], calls[1][3]
+    assert held_code != 'ok' and held_code not in SV.PRE_SOLVE_CODES, held_code
+    assert free_code == 'ok'
+    assert calls[0][1] is calls[1][1] and calls[0][2] is calls[1][2]       # the same photos, solved twice
+    assert len(env.programs) == 1                                          # the arm moved once
+    got = _stored(env)
+    assert got.status == 'ok', env.svc.state()
+    assert abs(got.data['kb']['f'] / _kb_lens(env).f - 1.0) <= 0.01
+    assert HH.read(str(tmp_path), (W, H), camera_profile_id=CAM_ID) is None
+    assert T.ARM_CHECK_LENS_FREED_DE in env.logs
+    assert env.svc.state()['state'] == 'confirm_target_removed'
+
+
+@pytest.mark.parametrize('kind', KINDS)
+def test_when_the_free_solve_fails_too_the_held_refusal_stands_and_the_lens_is_kept(kind, tmp_path, monkeypatch):
+    env = _Env(kind, calib_dir=tmp_path)
+    data = _off_lens(env, 1.08)
+    HH.write(str(tmp_path), data)
+    calls = _spy_solves(monkeypatch, refuse_free='lens')
+    assert env.svc.start('arm_check')[0]
+    assert env.play() == 'finished'
+    assert [(held, code) for held, _r, _l, code in calls] == [(True, calls[0][3]), (False, 'lens')]
+    state = env.svc.state()
+    assert state['state'] == 'needs_arm_check' and state['code'] == calls[0][3]
+    assert _stored(env).status != 'ok'
+    assert HH.read(str(tmp_path), (W, H), camera_profile_id=CAM_ID) == data
+    assert T.ARM_CHECK_LENS_FREED_DE not in env.logs
+
+
+@pytest.mark.parametrize('kind', KINDS)
+def test_a_guard_margin_refusal_with_the_held_lens_is_solved_again_with_the_lens_free(kind, tmp_path, monkeypatch):
+    """guard_margin judges the solved arm model, which a wrong held lens distorts too: its refusal is retried
+    like a gate's."""
+    env = _Env(kind, calib_dir=tmp_path)
+    data = _result_file(_kb_lens(env))
+    HH.write(str(tmp_path), data)
+    held_f = data['kb']['f']
+    real = SV.guard_margin
+
+    def guard(calibration, profile, parts):
+        if calibration['kb']['f'] == held_f:
+            return False, 'held lens (test)'
+        return real(calibration, profile, parts)
+    monkeypatch.setattr(SV, 'guard_margin', guard)
+    calls = _spy_solves(monkeypatch)
+    assert env.svc.start('arm_check')[0]
+    assert env.play() == 'finished'
+    assert [(held, code) for held, _r, _l, code in calls] == [(True, 'ok'), (False, 'ok')]
+    assert _stored(env).status == 'ok', env.svc.state()
+    assert _stored(env).data['kb']['f'] != held_f
+    assert HH.read(str(tmp_path), (W, H), camera_profile_id=CAM_ID) is None
+
+
+@pytest.mark.parametrize('kind', KINDS)
+def test_a_pre_solve_refusal_with_the_held_lens_is_not_solved_again(kind, tmp_path, monkeypatch):
+    env = _Env(kind, calib_dir=tmp_path)
+    data = _result_file(_kb_lens(env))
+    HH.write(str(tmp_path), data)
+    calls = _spy_solves(monkeypatch)
+    env.target_hidden_at = set(range(13, 20))
+    assert env.svc.start('arm_check')[0]
+    assert env.play() == 'finished'
+    assert [(held, code) for held, _r, _l, code in calls] == [(True, 'too_few_poses')]
+    assert SV.PRE_SOLVE_CODES == ('too_few_poses', 'tags_hidden', 'fixture_hidden')
+
+
 @pytest.mark.parametrize('kind', KINDS)
 def test_a_handheld_lens_of_the_kamera_tafel_lets_the_arm_check_be_skipped(kind, tmp_path):
     """The skip consumes the new file unchanged: after the handheld step the skip finds the lens, measures the

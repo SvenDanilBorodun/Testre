@@ -12,6 +12,23 @@ everything they wrote is under
 `/private/tmp/claude-501/-Users-svenborodun-Desktop-eduboticscode-Testre/1b35773c-86bf-4bdf-b0cc-737fdf101a3a/scratchpad/dataset-fidelity/`
 (`SCR` below).
 
+## Revision 3 (2026-11-30): owner decisions D2–D8 folded in
+
+Source: `DECISIONS.md` D2–D8. **Where this section and anything below differ (revision 2's section
+included), this section wins.** It closes revision 2's four open items; nothing is open for the owner.
+
+| Decision | What it settles here |
+|---|---|
+| D2 — the leader stays the newest reading | §6 O2 stands as written: unstamped → newest back-dated `t ≤ g` (today's `_newest_le_backdated`); stamped (native C5-01) → newest `t ≤ g`. A research conclusion the owner brought proposed interpolating the leader at `g` from its readings before and after; **not taken**. The recorded action stays a real leader reading (§6 A unchanged), and §10's "arm-data interpolation" entry stands |
+| D3 — resume across rules refused | WP-3 acceptance 10: resuming a dataset recorded under the other rule is **refused** in German like D58, one stamp per dataset (revision 2's open item 4) |
+| D4 — `grid` is the default, after the no-rig test | WP-3's compose default is `${EDUBOTICS_RECORD_RULE:-grid}`, and acceptance 5's "decided default" is `grid`. **Gate:** WP-3 does not merge before §9's no-rig sensitivity test has run and its result is recorded in this folder. `EDUBOTICS_RECORD_RULE=phase` stays the one-variable rollback (revision 2's open item 1) |
+| D5 — WP-2 and WP-3 in one release | §12 items 1 and 2 are approved: WP-2 reverses C3 (the pair picker goes), WP-3 amends R5-1. Both ship in the same release; WP-2 gets no switch of its own (an image rollback undoes both, §14) |
+| D6 — hold the cut, ship 2.41.6 | §7: this work merges on `main` and ships as **2.41.6** through the normal pipeline, after Phase 0 (2.41.5). `release/2.41` is cut from **`v2.41.6`**, not from Phase 0's tag (`SPEC-DECISIONS.md` Q1-D). No landing on a maintenance branch (revision 2's open item 2) |
+| D7 — WP-1 stays; critic first | WP-1 (the Windows camera clock) is in this round. A critic re-checks this revision before any code is written. The research conclusion's figures (20–67 ms today, 1–3 ms after, ≤ 7 ms) are not reproduced; §4.1 stands |
+| D8 — two items out | §10 gains: WP-4 (`time_from_start = 0`) as its own safety-reviewed spec later (revision 2's open item 3: moved out, not dropped), and the "de-jittered variant" with its trigger. §10's "Stamping the record rule into a dataset" entry is obsolete: revision 2 moved the stamp into WP-3 (acceptance 10) |
+
+**Next:** the critic re-check of this revision, then the build, as 2.41.6.
+
 ## Revision 2 (2026-11-30): owner decision D1 and the critic's review folded in
 
 Sources: `DECISIONS.md` (D1) and `REVIEW-CRITIC.md` in this folder. **Where this section and the text below
@@ -339,6 +356,10 @@ leader (`docs/source/so101.mdx` l.35, l.359; CONFIRMED). In detail:
 | V (CRF) | the paused 0.6.1 port (`docs/plans/2026-11-15-lerobot-061-av1/`) | same |
 | O4 | — | SPEC-B `mapping.py` O4 table slot: identity in calibrated joint space |
 
+**Revision 3 (D6) supersedes the note below:** the cut waits for this work; WP-1, WP-2 and WP-3 merge on
+`main` and ship as 2.41.6, then `release/2.41` is cut from `v2.41.6`. Nothing lands on a maintenance
+branch.
+
 **Revision 2:** "`main` → next tag" holds only until `release/2.41` is cut from `v2.41.4`. Each package
 for today's product is either merged before that cut (and ships in 2.41.4), or landed on both
 `release/2.41` and `main` (a later 2.41.x from the branch). After the cut `main` builds no WSL client.
@@ -422,8 +443,8 @@ Order: WP-1 → WP-2 → WP-3 → WP-4 → WP-5 (docs). Paths: `PKG = physical_a
     `GridSampler` unless `EDUBOTICS_RECORD_RULE` normalises to `phase`. Value table: blanks and
     quotes stripped, lower-cased; `phase` = today; anything else = `grid`.
   - Forward `EDUBOTICS_RECORD_RULE` on `physical_ai_server` in the student, opi and twin compose
-    (`${EDUBOTICS_RECORD_RULE:-<default>}`; revision 2: the default — `grid`, or `phase` until the evidence
-    is in, as the critic requires — is open owner item 1).
+    (`${EDUBOTICS_RECORD_RULE:-grid}`; revision 3, D4: `grid` is the default, and WP-3 merges only after
+    §9's no-rig sensitivity test has run and its result is recorded).
   - Add a `grid_rule_take` scenario to `record_fsm_smoke.py`. `slot_sampler_take` stays and is run
     with `phase`, so neither invariant is weakened.
 - **dependsOn**: WP-2 (its acceptance compares against WP-2's inference rule) · **layers**: 5, 4
@@ -473,7 +494,7 @@ Order: WP-1 → WP-2 → WP-3 → WP-4 → WP-5 (docs). Paths: `PKG = physical_a
      test, never against `observation_at` itself.
   10. (Revision 2.) The rule that recorded each episode is stored in the dataset: a stamp file beside
       `meta/edubotics_scene_camera.json`, with the same writer rules. Resuming a dataset recorded under
-      the other rule is refused in German like D58 (proposed; warn instead is open owner item 4).
+      the other rule is refused in German like D58 (revision 3, D3).
 - **failing tests**:
   - `SRV/test/test_grid_sampler.py::test_every_slot_is_the_inference_observation_at_its_instant` —
     fails today: no `GridSampler`; `SlotSampler`'s follower is at `R` ≠ `g`.
@@ -614,16 +635,22 @@ images).
 - **100 Hz action upsampling** (E's later half). Trigger: G-EXEC's residual with `tfs 0` > 10 mrad rms,
   or visible staircase motion.
 - **Video CRF 21 `tune=psnr`.** Trigger: the 0.6.1 port resumes (OD-4 is already decided there).
-- **Stamping the record rule into a dataset** (resuming a `phase` dataset under `grid` mixes two
-  relations, a ~18 ms mean shift). Trigger: the A/B shows a measurable gap between D_phase and D_grid
-  policies.
+- ~~**Stamping the record rule into a dataset**~~ — obsolete: revision 2 moved the stamp into WP-3
+  (acceptance 10), and D3 refuses a resume across rules.
+- **WP-4, inference commanding each action like teleop (`time_from_start = 0`)** (revision 3, D8). Its
+  own safety-reviewed spec later (Rule §2, ask-first), with the redo listed under WP-4. Trigger: the
+  owner starts that spec.
+- **The "de-jittered variant"** named by the research conclusion the owner brought on 2026-11-30 (not
+  specified here). Trigger: teachers find the Daten player's stutter from repeated or skipped frames
+  disturbing.
 - **Pi camera stamps** (realtime clock, NTP steps at boot on a board without an RTC; PLAUSIBLE).
   Trigger: G3+ on a Pi shows a step, or a teacher reports misaligned frames.
 - **ClockMap backward-step detection** (KNOWN-ISSUES m3). Trigger: as above; WP-1 removes the Windows
   source.
 - **LeRobot's own `record_loop` / rollout** (option A). Trigger: none foreseen. Revisit only if the
   native engine drops the physical_ai_server recorder.
-- **Arm-data interpolation** (claim 4's fix). Not needed under the one rule.
+- **Arm-data interpolation** (claim 4's fix). Not needed under the one rule. Revision 3, D2: this
+  includes interpolating the leader at the slot instant.
 - **Cloud-Inferenz cadence, blend or chunk length.** They match LeRobot's async defaults. Trigger: the
   A/B shows the policy degrading with re-plan frequency.
 
@@ -644,13 +671,14 @@ images).
 
 1. **WP-2 reverses owner decision C3** ("inference still sees stale camera pairs", KNOWN-ISSUES). Its
    own trigger ("the inference round — then give inference the slot decision too") is met by this
-   evidence. **Owner decision needed.**
+   evidence. **Decided: D1 + D5 (2026-11-30).**
 2. **WP-3 amends R5-1** (the per-slot choice rule; the slot grid stays) and **replaces** the smoke
    invariant "only honest repeats/skips" with "every frame = `observation_at(g)`", keeping the old one
-   under `phase`. **Owner decision needed.**
+   under `phase`. **Decided: D1 + D4 + D5 (2026-11-30).**
 3. **WP-4 changes how the arm moves under Cloud-Inferenz.** This is Rule §2-adjacent; `CLAUDE.md`'s
    ask-first list names "the Cloud-Inferenz … hold / stall / end rules", and execution timing is
-   treated here as the same class. **Owner sign-off needed, after G-EXEC.**
+   treated here as the same class. **Owner sign-off needed, after G-EXEC.** Revision 3, D8: out of this
+   round, its own safety-reviewed spec later.
 4. New `EDUBOTICS_*` variables on compose `environment:` lists (WP-3, WP-4) are high-risk but not
    ask-first.
 

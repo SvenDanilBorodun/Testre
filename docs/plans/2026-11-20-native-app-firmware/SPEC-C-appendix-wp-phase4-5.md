@@ -870,10 +870,13 @@ hold equal; `OWNER-CI-REASK` is gone. The id is kept here only so that older ref
   answered within 100 ms). (3) `task_status_is_not_replayed`. (4) A client `publish` on
   `/leader/joint_trajectory` reaches no subscriber (asserted on the bus) and logs one WARNING. (5) A
   request without the internal secret is closed before the WebSocket upgrade. (6)
-  `test_mjpeg_source.py::test_reacts_three_url_shapes`: with frames published on
+  `test_mjpeg_source.py::test_reacts_four_url_shapes`: with frames published on
   `/scene/image_raw/compressed`, each of the three URLs React builds (the Aufnahme tile's raw topic
   with `&t=`, the Studio overlay's, the Startseite hero's percent-encoded topic without `t` —
-  CONFIRMED shapes, P34) streams those frames byte for byte; `topic=/scene/image_raw/compressed`
+  CONFIRMED shapes, P34) streams those frames byte for byte, and so does the fourth (since 2.41.4,
+  Appendix 2 T25: `HandheldView.jsx`'s `topic=/edubotics/calibration_preview` with
+  `default_transport=compressed&t=…`, frames published on `/edubotics/calibration_preview/compressed`,
+  a stream opened before the first frame waiting for it); `topic=/scene/image_raw/compressed`
   streams nothing (the reference would subscribe the phantom `…/compressed/compressed`); any `type`
   but `ros_compressed` is 404. (7) `test_exclusive_listener.py`: `listen_exclusive` sets
   `SO_EXCLUSIVEADDRUSE` before `bind` and never `SO_REUSEADDR` on Windows (a recording socket in the
@@ -1679,10 +1682,11 @@ hold equal; `OWNER-CI-REASK` is gone. The id is kept here only so that older ref
 # Phase 5 — recording, Daten, Cloud-Inferenz on the V1
 
 ## C5-01 — The V1 records: profile flags, the wrist camera role, the recorded action, source-stamped arm data
-- **Open idea (owner decision D1, 2026-11-30): main file §15 IDEA-C2** — recording and inference pick
-  observations by ONE rule, LeRobot's (`observation_at`). When it lands, this package builds the recorder on
-  `GridSampler` instead of `SlotSampler`, `leader_stamped` goes into both paths, and acceptance 3's wording
-  changes. Recorded, not folded.
+- **Decided idea (owner decisions D1–D8, 2026-11-30): main file §15 IDEA-C2** — recording and inference
+  pick observations by ONE rule, LeRobot's (`observation_at`); it ships in today's product as 2.41.6 (D6).
+  This package builds the recorder on `GridSampler` (default `grid`, rollback `phase`), the leader stays the
+  newest reading at or before `g` (D2), `leader_stamped` goes into both paths, a resume across rules is
+  refused (D3), and acceptance 3's wording changes. Recorded, not folded into the package text.
 - **Summary.** `_V1_STUDIO`: `recordable`, `editable`, `trainable`, `inferable`, `has_leader` true,
   `follower_only` false, `display_name_de` „V1", a `help_de` without „Nur für Roboter Studio";
   `camera_roles=('scene','gripper')`. **These are the PROFILE's flags: the V1 family can have a

@@ -111,8 +111,8 @@ class ImportCommandTest(unittest.TestCase):
         self.assertEqual(len(cmd), 7)
         w = cmd[6]
         self.assertTrue(w.startswith("try { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8 } catch { }; "))
-        self.assertIn("$global:LASTEXITCODE = 1; try { & 'C:\\Program Files\\EduBotics\\scripts\\import_edubotics_wsl.ps1' }"
-                      " catch { $global:LASTEXITCODE = 1 }", w)
+        self.assertIn("$global:LASTEXITCODE = 1; try { & 'C:\\Program Files\\EduBotics\\scripts\\import_edubotics_wsl.ps1'"
+                      " -PostReboot } catch { $global:LASTEXITCODE = 1 }", w)
         self.assertTrue(w.endswith("; exit $LASTEXITCODE"))
         self.assertNotIn("-AllowDestructiveReimport", w)
         self.assertNotIn("-ReplaceMissingDisk", w)
@@ -131,12 +131,24 @@ class ImportCommandTest(unittest.TestCase):
 
     def test_the_two_switches(self):
         w = self._cmd("x.ps1", allow_destructive=True)[6]
-        self.assertIn("& 'x.ps1' -AllowDestructiveReimport }", w)
+        self.assertIn("& 'x.ps1' -PostReboot -AllowDestructiveReimport }", w)
         w = self._cmd("x.ps1", replace_missing=True)[6]
-        self.assertIn("& 'x.ps1' -ReplaceMissingDisk }", w)
+        self.assertIn("& 'x.ps1' -PostReboot -ReplaceMissingDisk }", w)
         w = self._cmd("x.ps1", allow_destructive=True, replace_missing=True)[6]
         self.assertIn("-AllowDestructiveReimport", w)
         self.assertIn("-ReplaceMissingDisk", w)
+
+    def test_the_import_never_defers_on_the_reboot_flag(self):
+        """import_edubotics_wsl.ps1 exits 0 WITHOUT importing while
+        .reboot_required exists and -PostReboot is absent. The GUI reaches its
+        import only past its own flag branch — no flag, or finalize reported done
+        this session (its verdict ruled a pending reboot out) and merely could
+        not delete the flag. Deferring there read as a successful import and
+        ended in „meldet Erfolg, aber … fehlt weiterhin“."""
+        for kw in ({}, {"allow_destructive": True}, {"replace_missing": True},
+                   {"allow_destructive": True, "replace_missing": True}):
+            with self.subTest(**kw):
+                self.assertIn("& 'x.ps1' -PostReboot", self._cmd("x.ps1", **kw)[6])
 
 
 class ParseImportReportTest(unittest.TestCase):

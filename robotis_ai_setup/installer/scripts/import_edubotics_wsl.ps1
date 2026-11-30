@@ -74,8 +74,10 @@ param(
     # passes this AFTER virtualization_ready.ps1's verdict came back Ready or
     # Unknown (never RebootRequired / VirtualizationDisabled) — so the flag,
     # which finalize clears only after a FULL success, must not defer the import
-    # here. The installer's Step 4 does NOT pass it (its ShouldImportDistro
-    # Check already gates on IsRebootRequired).
+    # here. The GUI passes it on every run: it reaches the import only past its
+    # own flag branch (no flag, or finalize reported done this session and could
+    # not delete it). The installer's Step 4 does NOT pass it (its
+    # ShouldImportDistro Check already gates on IsRebootRequired).
     [switch]$PostReboot,
     # Consent to re-set up a registration whose disk file is PROVEN missing
     # (exit 14 without it). Unregistering such a registration deletes nothing.

@@ -770,13 +770,19 @@ def _import_command(script: str, *, allow_destructive: bool = False,
     stale PATH), un-elevated, through ``-Command`` so the console speaks UTF-8
     (5.1 otherwise writes redirected output in the OEM codepage) and the
     script's own exit code becomes the process's: ``$LASTEXITCODE`` is preset
-    to 1 so a script that cannot even start never reads as success."""
+    to 1 so a script that cannot even start never reads as success.
+
+    ``-PostReboot`` always: without it the import exits 0 and imports nothing
+    while ``.reboot_required`` exists. The GUI runs it only past its own flag
+    branch in _run_prerequisite_checks_body — no flag, or finalize reported
+    done this session (its verdict ruled a pending reboot out) and merely
+    could not delete the flag — so a deferral here would read as success."""
     root = os.environ.get("SystemRoot") or ""
     if root:
         exe = root.rstrip("\\/") + "\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"
     else:
         exe = "powershell.exe"
-    switches = ""
+    switches = " -PostReboot"
     if allow_destructive:
         switches += " -AllowDestructiveReimport"
     if replace_missing:

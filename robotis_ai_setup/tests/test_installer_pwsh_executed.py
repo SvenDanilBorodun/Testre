@@ -1824,6 +1824,43 @@ class DiskSafetyExecutedTest(_InstallerSandbox):
         self.assertIn("Verknüpfung (Junction)", out)
 
 
+class GuiImportCommandExecutedTest(_InstallerSandbox):
+    """The GUI's OWN import command line (gui_app._import_command), executed.
+
+    The importer defers — exits 0 and imports nothing — while .reboot_required
+    exists and -PostReboot is absent. The GUI reaches its import only past its
+    own flag branch, so a flag still on disk there is one finalize reported
+    done for and could not delete; deferring then read as a successful import.
+    The command text is gui_app.py's, not a copy, so the test cannot drift from
+    what the GUI runs."""
+
+    @staticmethod
+    def _gui_import_command(script, **kw):
+        import ast
+        src = os.path.normpath(os.path.join(_TESTS, "..", "gui", "app", "gui_app.py"))
+        with open(src, encoding="utf-8") as fh:
+            tree = ast.parse(fh.read())
+        names = ("_ps_single_quote", "_import_command")
+        fns = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in names]
+        assert len(fns) == len(names), "gui_app.py no longer defines both functions"
+        ns = {"os": os}
+        exec(compile(ast.Module(body=fns, type_ignores=[]), src, "exec"), ns)
+        return ns["_import_command"](script, **kw)
+
+    def test_a_leftover_reboot_flag_never_defers_the_guis_import(self):
+        sb = self._sandbox(flag="1", flag_age=7200, boot_age=600, hv="true", vfe="true",
+                           import_mode="ok", elevated="0")
+        cmd = self._gui_import_command(os.path.join(sb["scripts"], "import_edubotics_wsl.ps1"))
+        self.assertEqual(cmd[-2], "-Command")
+        r = self._ps("gui_import.ps1", _MOCKS_PS + "\n" + cmd[-1] + "\n", env=sb["env"])
+        out = r.stdout.decode("utf-8", "replace") + r.stderr.decode("utf-8", "replace")
+        self.assertNotIn("deferring EduBotics import", out)
+        imports = [c for c in self._calls(sb) if c.startswith("--import")]
+        self.assertEqual(len(imports), 1, out[-3000:])
+        self.assertEqual(r.returncode, 0, out[-3000:])
+        self.assertTrue(os.path.exists(sb["flag"]), "the import never clears the flag; finalize does")
+
+
 def _uninstall_const(name):
     """A German $CONSTANT from uninstall_unregister_distro.ps1, read from the real file."""
     import re

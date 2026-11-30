@@ -1,0 +1,5 @@
+30 Hz clean                        arm-dt SD ms: today   4.9 | A interp@R   2.3 | B uniform grid   0.0   dup% today  0.0   img-state skew SD: today   3.3 | A   1.6 | B   0.3
+30 Hz, 4 ms arrival jitter         arm-dt SD ms: today   6.9 | A interp@R   5.6 | B uniform grid   0.0   dup% today  0.0   img-state skew SD: today   4.9 | A   4.0 | B   0.3
+30 Hz, 6 ms stamp+arrival jitter   arm-dt SD ms: today  10.0 | A interp@R   9.0 | B uniform grid   0.0   dup% today  0.8   img-state skew SD: today   6.7 | A   5.9 | B   2.9
+25 Hz camera (slow, honest repeats) arm-dt SD ms: today  15.4 | A interp@R  15.1 | B uniform grid   0.0   dup% today 16.7   img-state skew SD: today   2.4 | A   1.6 | B  11.7
+15 Hz camera                       arm-dt SD ms: today  33.5 | A interp@R  33.4 | B uniform grid   0.0   dup% today 50.0   img-state skew SD: today   3.3 | A   1.6 | B  16.8

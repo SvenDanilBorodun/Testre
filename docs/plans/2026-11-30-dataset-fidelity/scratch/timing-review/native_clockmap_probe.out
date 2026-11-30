@@ -1,0 +1,15 @@
+steady 100 Hz                                              max|err|=   0.07 ms  sd=  0.02 ms  spacing min/max=  9.96/  10.07 ms
+board crystal 50 ppm fast vs PC                            max|err|=   0.08 ms  sd=  0.03 ms  spacing min/max=  9.92/  10.01 ms
+board crystal 200 ppm fast vs PC                           max|err|=   0.12 ms  sd=  0.05 ms  spacing min/max=  9.79/  10.00 ms
+board crystal 1000 ppm fast vs PC                          max|err|=   0.21 ms  sd=  0.08 ms  spacing min/max=  9.66/  10.01 ms
+USB/decode jitter 3 ms + 2 ms tail                         max|err|=   0.39 ms  sd=  0.12 ms  spacing min/max=  9.74/  10.34 ms
+ARM-LINK stall 0.3 s (its own decode time bunches)         max|err|=   0.07 ms  sd=  0.02 ms  spacing min/max=  9.96/  10.07 ms
+ARM-LINK stall 1.0 s (its own decode time bunches)         max|err|= 498.46 ms  sd= 46.87 ms  spacing min/max=  0.02/ 508.47 ms
+ARM-LINK stall 3.0 s (its own decode time bunches)         max|err|=2998.45 ms  sd=647.69 ms  spacing min/max=  0.00/3008.47 ms
+ENGINE stall 0.3 s (arrival_mono unchanged)                max|err|=   0.07 ms  sd=  0.02 ms  spacing min/max=  9.96/  10.07 ms
+ENGINE stall 3.0 s (arrival_mono unchanged)                max|err|=   0.07 ms  sd=  0.02 ms  spacing min/max=  9.96/  10.07 ms
+board restart, ClockMap NOT reset                          max|err|= 499.93 ms  sd=140.33 ms  spacing min/max=  0.00/ 509.29 ms
+board restart, ClockMap reset on board_us decrease         max|err|=   1.40 ms  sd=  0.06 ms  spacing min/max=  9.33/  11.42 ms
+board_us jumps forward 40 s                                max|err|=   1.40 ms  sd=  0.06 ms  spacing min/max=  9.33/  11.42 ms
+board_us steps back 0.3 s, ClockMap NOT reset              max|err|= 300.00 ms  sd= 87.46 ms  spacing min/max=  0.00/ 309.79 ms
+board_us steps back 0.3 s, reset on decrease               max|err|=   1.40 ms  sd=  0.06 ms  spacing min/max=  9.33/  11.42 ms

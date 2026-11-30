@@ -1,0 +1,25 @@
+extracted: ['_CAMERA_SYNC_SLOP_NS', '_CAMERA_SYNC_HISTORY', '_pick_synced_camera_msgs'] 15000000 8
+
+(A) the architect's trial; base phase fixed (as run: `rng.random() * 0`) vs really random
+  offset  13.5 ms jitter 2.0 q  0.000 base fixed : not newest  29.6 %  mean walk-back   12.5 ms max  233 ms
+  offset  13.5 ms jitter 2.0 q  0.000 base random: not newest  29.6 %  mean walk-back   12.9 ms max  233 ms
+  offset  16.5 ms jitter 2.0 q  0.000 base fixed : not newest  69.9 %  mean walk-back   38.6 ms max  233 ms
+  offset  16.5 ms jitter 2.0 q  0.000 base random: not newest  69.7 %  mean walk-back   38.0 ms max  233 ms
+  offset   7.0 ms jitter 0.5 q 15.625 base fixed : not newest  97.8 %  mean walk-back  106.9 ms max  133 ms
+  offset   7.0 ms jitter 0.5 q 15.625 base random: not newest  44.5 %  mean walk-back   32.6 ms max  166 ms
+  offset  12.0 ms jitter 0.5 q 15.625 base fixed : not newest  97.8 %  mean walk-back  190.8 ms max  233 ms
+  offset  12.0 ms jitter 0.5 q 15.625 base random: not newest  76.5 %  mean walk-back   86.2 ms max  233 ms
+  offset   7.0 ms jitter 0.5 q  1.000 base fixed : not newest   0.0 %  mean walk-back    0.0 ms max    0 ms
+  offset   7.0 ms jitter 0.5 q  1.000 base random: not newest   0.0 %  mean walk-back    0.0 ms max    0 ms
+
+(A2) the offset averaged over a uniform phase (two free-running cameras), base random
+  jitter 2.0 q  0.000: not newest  55.0 %  mean walk-back   21.3 ms max  166 ms
+  jitter 0.5 q 15.625: not newest  64.7 %  mean walk-back   53.5 ms max  233 ms
+  jitter 0.5 q  1.000: not newest  52.0 %  mean walk-back   22.5 ms max  233 ms
+  jitter 0.5 q  0.500: not newest  51.0 %  mean walk-back   21.1 ms max  233 ms
+
+(B) time-continuous, 2 cams 30/29.97 Hz (+-0.2 %), 60 s x 12 seeds, ticks 30 Hz
+  exact stamps        : not newest  30.4 % (seed min 27.0 max 36.1)  mean walk-back  14.7 ms  max  233 ms
+  stamps q 1 ms       : not newest  31.1 % (seed min 27.5 max 37.4)  mean walk-back  15.6 ms  max  233 ms
+  stamps q 15.625 ms  : not newest  49.6 % (seed min 45.2 max 58.2)  mean walk-back  44.8 ms  max  233 ms
+  stamp noise 2 ms    : not newest  32.0 % (seed min 29.2 max 38.8)  mean walk-back  13.0 ms  max  233 ms

@@ -1,0 +1,2 @@
+step = 1 (PROPOSAL §6 R)      : (frames, repeats, skips, excess, C5 warning) per seed: [(300, 35, 238, 0.0, False), (300, 27, 257, 0.0, False), (300, 24, 251, 0.0, False), (300, 29, 248, 0.0, False), (300, 29, 260, 0.0, False), (300, 59, 218, 0.0, False)]
+step = round(rate / fps) = 2  : (frames, repeats, skips, excess, C5 warning) per seed: [(300, 35, 0, 35.0, True), (300, 27, 24, 3.0, False), (300, 24, 0, 24.0, True), (300, 29, 29, 0.0, False), (300, 29, 0, 29.0, True), (300, 59, 0, 59.0, True)]

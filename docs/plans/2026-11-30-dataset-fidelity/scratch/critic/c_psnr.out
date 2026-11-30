@@ -1,0 +1,4 @@
+av 15.1.0 codecs h264 -> libx264
+frames 3000+450 noise sigma 0: crf30 0.075 MB/s PSNR-Y 39.45 dB (vs clean 39.45) | crf21 tune=psnr 0.131 MB/s 42.88 dB (vs clean 42.88) | bytes x1.75
+frames 800+300 noise sigma 0: crf30 0.076 MB/s PSNR-Y 39.47 dB (vs clean 39.47) | crf21 tune=psnr 0.131 MB/s 42.86 dB (vs clean 42.86) | bytes x1.73
+frames 3000+300 noise sigma 3.0: crf30 0.061 MB/s PSNR-Y 37.45 dB (vs clean 38.40) | crf21 tune=psnr 0.132 MB/s 39.29 dB (vs clean 40.68) | bytes x2.15

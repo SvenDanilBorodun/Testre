@@ -1,0 +1,5 @@
+dropout 0.0 s: excess repeat+skip frames AFTER it (per take, mean of 12): sampler   0.06   one rule  25.39
+dropout 0.1 s: excess repeat+skip frames AFTER it (per take, mean of 12): sampler   4.65   one rule  25.40
+dropout 0.2 s: excess repeat+skip frames AFTER it (per take, mean of 12): sampler   8.07   one rule  25.40
+dropout 0.3 s: excess repeat+skip frames AFTER it (per take, mean of 12): sampler   5.90   one rule  25.40
+dropout 0.5 s: excess repeat+skip frames AFTER it (per take, mean of 12): sampler   0.07   one rule  25.41

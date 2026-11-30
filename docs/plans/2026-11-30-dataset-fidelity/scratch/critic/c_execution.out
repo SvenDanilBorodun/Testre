@@ -1,0 +1,35 @@
+
+### servo model: V  velocity-based 1.2 rad/s (architect)
+ demo peak 0.5 rad/s tau 10 ms | teleop a-s rms   13.3 acc-rms    1.5 | tfs: vs-rec rms   23.4 max   47.6 acc-rms    7.2 | tfs0: vs-rec rms    4.2 max    8.8 acc-rms    3.8 | up100: vs-rec rms    1.0 max    2.3 acc-rms    2.2
+ demo peak 0.5 rad/s tau 25 ms | teleop a-s rms   17.4 acc-rms    0.9 | tfs: vs-rec rms   40.8 max   78.5 acc-rms    4.7 | tfs0: vs-rec rms    4.2 max    7.9 acc-rms    1.9 | up100: vs-rec rms    1.0 max    2.0 acc-rms    1.3
+ demo peak 0.9 rad/s tau 10 ms | teleop a-s rms   28.2 acc-rms    2.1 | tfs: vs-rec rms   35.8 max   82.2 acc-rms    5.6 | tfs0: vs-rec rms    6.7 max   14.3 acc-rms    3.8 | up100: vs-rec rms    1.6 max    3.6 acc-rms    2.6
+ demo peak 0.9 rad/s tau 25 ms | teleop a-s rms   34.7 acc-rms    1.8 | tfs: vs-rec rms   51.7 max  105.6 acc-rms    4.5 | tfs0: vs-rec rms    6.7 max   14.1 acc-rms    2.4 | up100: vs-rec rms    1.6 max    3.3 acc-rms    2.0
+ demo peak 2.0 rad/s tau 10 ms | teleop a-s rms   93.3 acc-rms    4.2 | tfs: vs-rec rms   51.5 max  108.2 acc-rms    6.9 | tfs0: vs-rec rms   13.7 max   44.1 acc-rms    4.5 | up100: vs-rec rms    2.3 max    7.7 acc-rms    4.4
+ demo peak 2.0 rad/s tau 25 ms | teleop a-s rms  102.6 acc-rms    3.9 | tfs: vs-rec rms   64.8 max  135.8 acc-rms    5.4 | tfs0: vs-rec rms   13.6 max   44.0 acc-rms    4.0 | up100: vs-rec rms    2.3 max    7.7 acc-rms    3.9
+
+### servo model: T-chg time-based 50/25 ms, re-plan on change
+ demo peak 0.5 rad/s tau 10 ms | teleop a-s rms   15.6 acc-rms    0.8 | tfs: vs-rec rms   22.9 max   42.5 acc-rms    4.9 | tfs0: vs-rec rms    0.6 max    1.7 acc-rms    4.0 | up100: vs-rec rms    1.4 max    3.2 acc-rms    1.5
+ demo peak 0.5 rad/s tau 25 ms | teleop a-s rms   19.8 acc-rms    0.8 | tfs: vs-rec rms   27.8 max   51.7 acc-rms    3.4 | tfs0: vs-rec rms    0.3 max    1.0 acc-rms    2.1 | up100: vs-rec rms    1.4 max    3.0 acc-rms    1.1
+ demo peak 0.9 rad/s tau 10 ms | teleop a-s rms   24.8 acc-rms    1.9 | tfs: vs-rec rms   35.4 max   75.4 acc-rms    7.7 | tfs0: vs-rec rms    1.0 max    3.2 acc-rms    6.5 | up100: vs-rec rms    2.3 max    5.8 acc-rms    2.8
+ demo peak 0.9 rad/s tau 25 ms | teleop a-s rms   31.4 acc-rms    1.8 | tfs: vs-rec rms   42.5 max   90.7 acc-rms    5.2 | tfs0: vs-rec rms    0.5 max    1.8 acc-rms    3.7 | up100: vs-rec rms    2.3 max    5.4 acc-rms    2.2
+ demo peak 2.0 rad/s tau 10 ms | teleop a-s rms   45.0 acc-rms    6.1 | tfs: vs-rec rms   59.4 max  156.0 acc-rms   13.4 | tfs0: vs-rec rms    1.8 max    7.1 acc-rms   13.0 | up100: vs-rec rms    4.2 max   12.9 acc-rms    7.0
+ demo peak 2.0 rad/s tau 25 ms | teleop a-s rms   56.5 acc-rms    5.8 | tfs: vs-rec rms   69.0 max  181.3 acc-rms    9.0 | tfs0: vs-rec rms    1.0 max    4.1 acc-rms    8.2 | up100: vs-rec rms    4.1 max   12.0 acc-rms    6.1
+
+### servo model: T-rw  time-based 50/25 ms, re-plan every write
+ demo peak 0.5 rad/s tau 10 ms | teleop a-s rms   15.6 acc-rms    0.8 | tfs: vs-rec rms   22.9 max   42.5 acc-rms    4.9 | tfs0: vs-rec rms    2.3 max    4.6 acc-rms    2.9 | up100: vs-rec rms    1.1 max    2.4 acc-rms    1.5
+ demo peak 0.5 rad/s tau 25 ms | teleop a-s rms   19.8 acc-rms    0.8 | tfs: vs-rec rms   27.8 max   51.7 acc-rms    3.4 | tfs0: vs-rec rms    2.3 max    4.6 acc-rms    1.6 | up100: vs-rec rms    1.1 max    2.2 acc-rms    1.1
+ demo peak 0.9 rad/s tau 10 ms | teleop a-s rms   24.8 acc-rms    1.9 | tfs: vs-rec rms   35.4 max   75.4 acc-rms    7.7 | tfs0: vs-rec rms    3.7 max    8.2 acc-rms    4.8 | up100: vs-rec rms    1.8 max    4.4 acc-rms    2.8
+ demo peak 0.9 rad/s tau 25 ms | teleop a-s rms   31.4 acc-rms    1.8 | tfs: vs-rec rms   42.5 max   90.7 acc-rms    5.2 | tfs0: vs-rec rms    3.7 max    8.2 acc-rms    2.8 | up100: vs-rec rms    1.8 max    4.0 acc-rms    2.2
+ demo peak 2.0 rad/s tau 10 ms | teleop a-s rms   45.0 acc-rms    6.1 | tfs: vs-rec rms   59.4 max  156.0 acc-rms   13.4 | tfs0: vs-rec rms    6.6 max   18.2 acc-rms   10.0 | up100: vs-rec rms    3.3 max    9.8 acc-rms    7.0
+ demo peak 2.0 rad/s tau 25 ms | teleop a-s rms   56.5 acc-rms    5.7 | tfs: vs-rec rms   69.0 max  181.3 acc-rms    9.0 | tfs0: vs-rec rms    6.6 max   18.1 acc-rms    6.9 | up100: vs-rec rms    3.2 max    9.0 acc-rms    6.0
+
+### 0.5 rad step in the action at t = 1 s: peak follower speed (rad/s), time to 90 %
+   V  (architect) teleop  peak speed   1.20 rad/s  t90    460 ms
+   V  (architect) tfs     peak speed   1.19 rad/s  t90    505 ms
+   V  (architect) tfs0    peak speed   1.20 rad/s  t90    460 ms
+   T-chg          teleop  peak speed  15.01 rad/s  t90     61 ms
+   T-chg          tfs     peak speed   4.37 rad/s  t90    253 ms
+   T-chg          tfs0    peak speed  15.01 rad/s  t90     61 ms
+   T-rw           teleop  peak speed   9.39 rad/s  t90     81 ms
+   T-rw           tfs     peak speed   4.37 rad/s  t90    253 ms
+   T-rw           tfs0    peak speed   9.39 rad/s  t90     81 ms

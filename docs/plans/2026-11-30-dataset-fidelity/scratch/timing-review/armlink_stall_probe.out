@@ -1,0 +1,4 @@
+follower reader stall 0.3s: frames with state >40ms off=  3  max_state_age=  124ms gap_source=None warning=YES Episode 1: Die Armdaten kamen zeitweise verspätet an (bis 12
+follower reader stall 0.6s: frames with state >40ms off= 17  max_state_age=  423ms gap_source=('follower', None) warning=YES Episode 1: Die Armdaten kamen zeitweise verspätet an (bis 42
+follower reader stall 1.0s: frames with state >40ms off= 29  max_state_age=  827ms gap_source=('follower', None) warning=YES Episode 1: Die Armdaten kamen zeitweise verspätet an (bis 82
+follower reader stall 2.0s: frames with state >40ms off= 59  max_state_age= 1993ms gap_source=('follower', None) warning=YES Episode 1: Die Armdaten kamen zeitweise verspätet an (bis 19

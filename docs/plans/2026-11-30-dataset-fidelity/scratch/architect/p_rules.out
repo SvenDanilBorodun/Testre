@@ -1,0 +1,192 @@
+
+=== 1 cam 30 Hz, exact stamps (Pi-like)  (12 seeds x 40 s, fps 30)
+  REC today: slot sampler    img-age   66.6 sd   3.3 p95   71.9 max   77.0 | excess rep+skip c0: 0.04%(max  0.17) | state dup  0.01% | act dup  0.01% grid-err sd  6.71 max   24.7 ms | act-state  -0.6 ms
+  REC one rule (t)           img-age   83.0 sd  10.3 p95   99.5 max  108.7 | excess rep+skip c0: 4.94%(max 15.36) | state dup  0.00% | act dup  0.00% grid-err sd  2.87 max    8.0 ms | act-state  -0.7 ms
+  REC one rule (arrival)     img-age   86.0 sd  11.0 p95  103.6 max  123.6 | excess rep+skip c0:11.43%(max 26.18) | state dup  0.00% | act dup  0.00% grid-err sd  2.87 max    8.0 ms | act-state  -0.7 ms
+  REC one rule (t+median d)  img-age   85.1 sd  10.5 p95  101.9 max  110.3 | excess rep+skip c0: 5.41%(max 12.27) | state dup  0.00% | act dup  0.00% grid-err sd  2.87 max    8.0 ms | act-state  -0.7 ms
+  REC one fn min(arr,t+d)    img-age   84.5 sd  10.5 p95  101.3 max  109.2 | excess rep+skip c0: 5.96%(max 16.22) | state dup  0.00% | act dup  0.00% grid-err sd  2.87 max    8.0 ms | act-state  -0.7 ms
+  INF today: F65 + latest    img-age   85.9 sd  11.5 p95  103.4 max  126.3 | excess rep+skip c0:15.62%(max 44.90) | state dup  0.00%
+  INF one rule               img-age   85.9 sd  11.5 p95  103.4 max  126.3 | excess rep+skip c0:15.62%(max 44.90) | state dup  0.00%
+  INF state@image time       img-age   66.5 sd   3.3 p95   71.8 max   77.0 | excess rep+skip c0:15.62%(max 44.90) | state dup  7.79%
+  mismatch TODAY     (S  vs It): mean shift  +19.4 ms   W1  19.4 ms
+  mismatch ONE RULE t (Ut vs Io): mean shift   +2.9 ms   W1   3.0 ms
+  mismatch ONE RULE a (Ua vs Io): mean shift   -0.1 ms   W1   0.9 ms
+  mismatch ONE RULE m (Um vs Io): mean shift   +0.8 ms   W1   1.5 ms
+  mismatch ONE FN  min(Un vs Io): mean shift   +1.5 ms   W1   1.8 ms
+  mismatch ALT-B     (S  vs Ii): mean shift   -0.1 ms   W1   0.1 ms
+
+=== 1 cam 29.97 Hz  (12 seeds x 40 s, fps 30)
+  REC today: slot sampler    img-age   66.6 sd   3.3 p95   71.9 max   76.5 | excess rep+skip c0:-0.03%(max  0.16) | state dup  0.06% | act dup  0.06% grid-err sd  9.19 max   31.3 ms | act-state  -0.5 ms
+  REC one rule (t)           img-age   82.1 sd  10.4 p95   99.6 max  108.9 | excess rep+skip c0: 6.99%(max 21.53) | state dup  0.00% | act dup  0.00% grid-err sd  2.87 max    6.6 ms | act-state  -0.6 ms
+  REC one rule (arrival)     img-age   86.0 sd  11.2 p95  104.4 max  126.2 | excess rep+skip c0:13.78%(max 44.62) | state dup  0.00% | act dup  0.00% grid-err sd  2.87 max    6.6 ms | act-state  -0.6 ms
+  REC one rule (t+median d)  img-age   85.1 sd  10.9 p95  103.1 max  109.3 | excess rep+skip c0: 8.71%(max 34.15) | state dup  0.00% | act dup  0.00% grid-err sd  2.87 max    6.6 ms | act-state  -0.6 ms
+  REC one fn min(arr,t+d)    img-age   84.2 sd  10.8 p95  102.3 max  109.3 | excess rep+skip c0: 9.23%(max 35.87) | state dup  0.00% | act dup  0.00% grid-err sd  2.87 max    6.6 ms | act-state  -0.6 ms
+  INF today: F65 + latest    img-age   87.0 sd  11.3 p95  103.1 max  120.6 | excess rep+skip c0:15.04%(max 46.39) | state dup  0.00%
+  INF one rule               img-age   87.0 sd  11.3 p95  103.1 max  120.6 | excess rep+skip c0:15.04%(max 46.39) | state dup  0.00%
+  INF state@image time       img-age   66.5 sd   3.3 p95   71.8 max   76.5 | excess rep+skip c0:15.04%(max 46.39) | state dup  7.60%
+  mismatch TODAY     (S  vs It): mean shift  +20.4 ms   W1  20.4 ms
+  mismatch ONE RULE t (Ut vs Io): mean shift   +4.9 ms   W1   4.9 ms
+  mismatch ONE RULE a (Ua vs Io): mean shift   +1.0 ms   W1   1.6 ms
+  mismatch ONE RULE m (Um vs Io): mean shift   +1.9 ms   W1   2.1 ms
+  mismatch ONE FN  min(Un vs Io): mean shift   +2.8 ms   W1   2.8 ms
+  mismatch ALT-B     (S  vs Ii): mean shift   -0.1 ms   W1   0.1 ms
+
+=== 2 cams 30 / 29.97 Hz  (12 seeds x 40 s, fps 30)
+  REC today: slot sampler    img-age   79.3 sd  12.6 p95  100.9 max  121.7 | excess rep+skip c0: 0.04%(max  0.17) c1:-0.01%(max  0.16) | state dup  0.07% | act dup  0.06% grid-err sd  7.36 max   25.9 ms | act-state  -0.5 ms | spread mean  14.4 p95  27.2 max   49.2
+  REC one rule (t)           img-age   82.2 sd  10.2 p95   98.3 max  106.7 | excess rep+skip c0: 4.94%(max 15.36) c1: 5.09%(max 11.99) | state dup  0.00% | act dup  0.00% grid-err sd  2.80 max    6.7 ms | act-state   0.2 ms | spread mean  10.0 p95  24.1 max   35.7
+  REC one rule (arrival)     img-age   85.2 sd  10.8 p95  102.4 max  123.6 | excess rep+skip c0:11.43%(max 26.12) c1: 9.41%(max 22.11) | state dup  0.00% | act dup  0.00% grid-err sd  2.80 max    6.7 ms | act-state   0.2 ms | spread mean  10.3 p95  23.6 max   52.4
+  REC one rule (t+median d)  img-age   84.3 sd  10.3 p95  100.7 max  108.5 | excess rep+skip c0: 5.41%(max 12.27) c1: 4.78%(max 11.99) | state dup  0.00% | act dup  0.00% grid-err sd  2.80 max    6.7 ms | act-state   0.2 ms | spread mean   9.8 p95  22.6 max   38.0
+  REC one fn min(arr,t+d)    img-age   83.6 sd  10.3 p95  100.0 max  108.5 | excess rep+skip c0: 5.97%(max 16.22) c1: 5.19%(max 13.02) | state dup  0.00% | act dup  0.00% grid-err sd  2.80 max    6.7 ms | act-state   0.2 ms | spread mean   9.8 p95  22.5 max   38.0
+  INF today: F65 + latest    img-age   93.4 sd  20.5 p95  127.1 max  330.6 | excess rep+skip c0:26.36%(max 48.15) c1:26.05%(max 47.70) | state dup  0.00% | spread mean   7.3 p95  13.1 max   24.1
+  INF one rule               img-age   86.0 sd  11.4 p95  103.4 max  124.1 | excess rep+skip c0:15.62%(max 44.90) c1: 9.11%(max 16.42) | state dup  0.00% | spread mean  11.1 p95  26.4 max   52.4
+  INF state@image time       img-age   72.1 sd   9.5 p95   93.6 max  114.8 | excess rep+skip c0:15.62%(max 44.90) c1: 9.11%(max 16.42) | state dup  1.41% | spread mean  11.1 p95  26.4 max   52.4
+  mismatch TODAY     (S  vs It): mean shift  +14.0 ms   W1  14.3 ms
+  mismatch ONE RULE t (Ut vs Io): mean shift   +3.8 ms   W1   3.8 ms
+  mismatch ONE RULE a (Ua vs Io): mean shift   +0.8 ms   W1   1.2 ms
+  mismatch ONE RULE m (Um vs Io): mean shift   +1.7 ms   W1   1.9 ms
+  mismatch ONE FN  min(Un vs Io): mean shift   +2.4 ms   W1   2.4 ms
+  mismatch ALT-B     (S  vs Ii): mean shift   -7.2 ms   W1   7.2 ms
+
+=== 1 cam 30 Hz, stamps quantised 1 ms (Win, timeBeginPeriod honoured)  (12 seeds x 40 s, fps 30)
+  REC today: slot sampler    img-age   66.3 sd   3.3 p95   71.7 max   76.1 | excess rep+skip c0: 0.04%(max  0.17) | state dup  0.01% | act dup  0.01% grid-err sd  6.76 max   25.6 ms | act-state  -0.5 ms
+  REC one rule (t)           img-age   82.7 sd  10.3 p95   99.0 max  108.7 | excess rep+skip c0: 4.77%(max 15.02) | state dup  0.00% | act dup  0.00% grid-err sd  2.87 max    8.0 ms | act-state  -0.7 ms
+  REC one rule (arrival)     img-age   86.0 sd  11.0 p95  103.6 max  123.6 | excess rep+skip c0:11.43%(max 26.18) | state dup  0.00% | act dup  0.00% grid-err sd  2.87 max    8.0 ms | act-state  -0.7 ms
+  REC one rule (t+median d)  img-age   85.1 sd  10.5 p95  102.0 max  110.3 | excess rep+skip c0: 5.81%(max 12.79) | state dup  0.00% | act dup  0.00% grid-err sd  2.87 max    8.0 ms | act-state  -0.7 ms
+  REC one fn min(arr,t+d)    img-age   84.5 sd  10.5 p95  101.3 max  109.2 | excess rep+skip c0: 6.02%(max 16.39) | state dup  0.00% | act dup  0.00% grid-err sd  2.87 max    8.0 ms | act-state  -0.7 ms
+  INF today: F65 + latest    img-age   85.9 sd  11.5 p95  103.4 max  126.3 | excess rep+skip c0:15.62%(max 44.90) | state dup  0.00%
+  INF one rule               img-age   85.9 sd  11.5 p95  103.4 max  126.3 | excess rep+skip c0:15.62%(max 44.90) | state dup  0.00%
+  INF state@image time       img-age   66.2 sd   3.3 p95   71.6 max   76.1 | excess rep+skip c0:15.62%(max 44.90) | state dup  7.80%
+  mismatch TODAY     (S  vs It): mean shift  +19.7 ms   W1  19.7 ms
+  mismatch ONE RULE t (Ut vs Io): mean shift   +3.3 ms   W1   3.3 ms
+  mismatch ONE RULE a (Ua vs Io): mean shift   -0.1 ms   W1   0.9 ms
+  mismatch ONE RULE m (Um vs Io): mean shift   +0.8 ms   W1   1.5 ms
+  mismatch ONE FN  min(Un vs Io): mean shift   +1.5 ms   W1   1.8 ms
+  mismatch ALT-B     (S  vs Ii): mean shift   -0.1 ms   W1   0.1 ms
+
+=== 1 cam 30 Hz, stamps quantised 15.625 ms (Win, default tick)  (12 seeds x 40 s, fps 30)
+  REC today: slot sampler    img-age   59.9 sd   5.7 p95   69.2 max   76.4 | excess rep+skip c0: 0.07%(max  0.34) | state dup  0.02% | act dup  0.02% grid-err sd  9.03 max   42.0 ms | act-state  -0.5 ms
+  REC one rule (t)           img-age   76.6 sd  11.0 p95   95.5 max  106.3 | excess rep+skip c0:11.46%(max 29.44) | state dup  0.00% | act dup  0.00% grid-err sd  2.87 max    8.0 ms | act-state  -0.7 ms
+  REC one rule (arrival)     img-age   86.0 sd  11.0 p95  103.6 max  123.6 | excess rep+skip c0:11.43%(max 26.18) | state dup  0.00% | act dup  0.00% grid-err sd  2.87 max    8.0 ms | act-state  -0.7 ms
+  REC one rule (t+median d)  img-age   86.3 sd  11.5 p95  104.9 max  117.8 | excess rep+skip c0:12.33%(max 28.67) | state dup  0.00% | act dup  0.00% grid-err sd  2.87 max    8.0 ms | act-state  -0.7 ms
+  REC one fn min(arr,t+d)    img-age   83.8 sd  10.8 p95  101.1 max  114.1 | excess rep+skip c0: 9.39%(max 22.40) | state dup  0.00% | act dup  0.00% grid-err sd  2.87 max    8.0 ms | act-state  -0.7 ms
+  INF today: F65 + latest    img-age   85.9 sd  11.5 p95  103.4 max  126.3 | excess rep+skip c0:15.62%(max 44.90) | state dup  0.00%
+  INF one rule               img-age   85.9 sd  11.5 p95  103.4 max  126.3 | excess rep+skip c0:15.62%(max 44.90) | state dup  0.00%
+  INF state@image time       img-age   59.8 sd   5.6 p95   69.1 max   76.4 | excess rep+skip c0:15.62%(max 44.90) | state dup  7.81%
+  mismatch TODAY     (S  vs It): mean shift  +26.0 ms   W1  26.0 ms
+  mismatch ONE RULE t (Ut vs Io): mean shift   +9.3 ms   W1   9.3 ms
+  mismatch ONE RULE a (Ua vs Io): mean shift   -0.1 ms   W1   0.9 ms
+  mismatch ONE RULE m (Um vs Io): mean shift   -0.4 ms   W1   1.0 ms
+  mismatch ONE FN  min(Un vs Io): mean shift   +2.1 ms   W1   2.2 ms
+  mismatch ALT-B     (S  vs Ii): mean shift   -0.1 ms   W1   0.1 ms
+
+=== 2 cams 30/29.97, stamps quantised 15.625 ms  (12 seeds x 40 s, fps 30)
+  REC today: slot sampler    img-age   70.1 sd  13.5 p95   96.5 max  119.2 | excess rep+skip c0: 0.07%(max  0.34) c1:-0.01%(max  0.24) | state dup  0.04% | act dup  0.04% grid-err sd  7.84 max   32.6 ms | act-state  -0.5 ms | spread mean  13.3 p95  25.5 max   45.7
+  REC one rule (t)           img-age   75.8 sd  11.1 p95   94.4 max  106.0 | excess rep+skip c0:11.46%(max 29.38) c1:15.21%(max 26.70) | state dup  0.00% | act dup  0.00% grid-err sd  2.80 max    6.7 ms | act-state   0.2 ms | spread mean  11.0 p95  26.7 max   48.3
+  REC one rule (arrival)     img-age   85.2 sd  10.8 p95  102.4 max  123.6 | excess rep+skip c0:11.43%(max 26.12) c1: 9.41%(max 22.11) | state dup  0.00% | act dup  0.00% grid-err sd  2.80 max    6.7 ms | act-state   0.2 ms | spread mean  10.3 p95  23.6 max   52.4
+  REC one rule (t+median d)  img-age   85.5 sd  11.3 p95  104.1 max  115.0 | excess rep+skip c0:12.34%(max 28.69) c1:11.60%(max 24.00) | state dup  0.00% | act dup  0.00% grid-err sd  2.80 max    6.7 ms | act-state   0.2 ms | spread mean  10.6 p95  25.9 max   45.6
+  REC one fn min(arr,t+d)    img-age   83.0 sd  10.6 p95   99.9 max  110.9 | excess rep+skip c0: 9.41%(max 22.40) c1: 9.79%(max 24.13) | state dup  0.00% | act dup  0.00% grid-err sd  2.80 max    6.7 ms | act-state   0.2 ms | spread mean  10.4 p95  25.1 max   45.6
+  INF today: F65 + latest    img-age  123.1 sd  55.6 p95  245.3 max  342.1 | excess rep+skip c0:87.12%(max 109.67) c1:85.88%(max 104.65) | state dup  0.00% | spread mean   7.3 p95  13.5 max   52.4
+  INF one rule               img-age   86.0 sd  11.4 p95  103.4 max  124.1 | excess rep+skip c0:15.62%(max 44.90) c1: 9.11%(max 16.42) | state dup  0.00% | spread mean  11.1 p95  26.4 max   52.4
+  INF state@image time       img-age   65.6 sd  10.4 p95   87.4 max  114.8 | excess rep+skip c0:15.62%(max 44.90) c1: 9.11%(max 16.42) | state dup  2.28% | spread mean  11.1 p95  26.4 max   52.4
+  mismatch TODAY     (S  vs It): mean shift  +53.0 ms   W1  53.2 ms
+  mismatch ONE RULE t (Ut vs Io): mean shift  +10.2 ms   W1  10.2 ms
+  mismatch ONE RULE a (Ua vs Io): mean shift   +0.8 ms   W1   1.2 ms
+  mismatch ONE RULE m (Um vs Io): mean shift   +0.5 ms   W1   0.9 ms
+  mismatch ONE FN  min(Un vs Io): mean shift   +3.0 ms   W1   3.0 ms
+  mismatch ALT-B     (S  vs Ii): mean shift   -4.5 ms   W1   4.5 ms
+
+=== 2 cams 30/29.97, stamps quantised 1 ms  (12 seeds x 40 s, fps 30)
+  REC today: slot sampler    img-age   79.0 sd  12.6 p95  100.8 max  121.7 | excess rep+skip c0: 0.04%(max  0.17) c1:-0.01%(max  0.16) | state dup  0.07% | act dup  0.07% grid-err sd  7.35 max   25.7 ms | act-state  -0.4 ms | spread mean  14.4 p95  27.3 max   49.2
+  REC one rule (t)           img-age   81.8 sd  10.2 p95   97.8 max  105.9 | excess rep+skip c0: 4.77%(max 15.02) c1: 5.74%(max 16.04) | state dup  0.00% | act dup  0.00% grid-err sd  2.80 max    6.7 ms | act-state   0.2 ms | spread mean  10.0 p95  24.1 max   36.5
+  REC one rule (arrival)     img-age   85.2 sd  10.8 p95  102.4 max  123.6 | excess rep+skip c0:11.43%(max 26.12) c1: 9.41%(max 22.11) | state dup  0.00% | act dup  0.00% grid-err sd  2.80 max    6.7 ms | act-state   0.2 ms | spread mean  10.3 p95  23.6 max   52.4
+  REC one rule (t+median d)  img-age   84.3 sd  10.4 p95  100.8 max  108.9 | excess rep+skip c0: 5.81%(max 12.79) c1: 4.81%(max 11.31) | state dup  0.00% | act dup  0.00% grid-err sd  2.80 max    6.7 ms | act-state   0.2 ms | spread mean   9.8 p95  22.6 max   38.0
+  REC one fn min(arr,t+d)    img-age   83.6 sd  10.3 p95  100.0 max  108.9 | excess rep+skip c0: 6.02%(max 16.39) c1: 5.28%(max 13.54) | state dup  0.00% | act dup  0.00% grid-err sd  2.80 max    6.7 ms | act-state   0.2 ms | spread mean   9.8 p95  22.8 max   38.0
+  INF today: F65 + latest    img-age   93.5 sd  21.0 p95  128.0 max  337.7 | excess rep+skip c0:26.82%(max 47.01) c1:26.55%(max 47.00) | state dup  0.00% | spread mean   7.3 p95  13.0 max   24.1
+  INF one rule               img-age   86.0 sd  11.4 p95  103.4 max  124.1 | excess rep+skip c0:15.62%(max 44.90) c1: 9.11%(max 16.42) | state dup  0.00% | spread mean  11.1 p95  26.4 max   52.4
+  INF state@image time       img-age   71.8 sd   9.5 p95   93.1 max  114.8 | excess rep+skip c0:15.62%(max 44.90) c1: 9.11%(max 16.42) | state dup  1.43% | spread mean  11.1 p95  26.4 max   52.4
+  mismatch TODAY     (S  vs It): mean shift  +14.5 ms   W1  14.8 ms
+  mismatch ONE RULE t (Ut vs Io): mean shift   +4.2 ms   W1   4.2 ms
+  mismatch ONE RULE a (Ua vs Io): mean shift   +0.8 ms   W1   1.2 ms
+  mismatch ONE RULE m (Um vs Io): mean shift   +1.7 ms   W1   1.8 ms
+  mismatch ONE FN  min(Un vs Io): mean shift   +2.4 ms   W1   2.4 ms
+  mismatch ALT-B     (S  vs Ii): mean shift   -7.2 ms   W1   7.2 ms
+
+=== 1 cam 30 Hz, stamp noise SD 8 ms  (12 seeds x 40 s, fps 30)
+  REC today: slot sampler    img-age   48.7 sd   9.5 p95   63.7 max   75.8 | excess rep+skip c0:12.48%(max 14.95) | state dup  6.38% | act dup  6.41% grid-err sd 13.87 max   68.6 ms | act-state  -0.5 ms
+  REC one rule (t)           img-age   66.6 sd  13.3 p95   88.2 max  105.9 | excess rep+skip c0:26.64%(max 46.48) | state dup  0.00% | act dup  0.00% grid-err sd  2.79 max    9.5 ms | act-state  -0.7 ms
+  REC one rule (arrival)     img-age   85.9 sd  10.8 p95  103.1 max  121.7 | excess rep+skip c0:11.00%(max 26.46) | state dup  0.00% | act dup  0.00% grid-err sd  2.79 max    9.5 ms | act-state  -0.7 ms
+  REC one rule (t+median d)  img-age   86.2 sd  13.4 p95  107.8 max  128.6 | excess rep+skip c0:27.43%(max 42.30) | state dup  0.00% | act dup  0.00% grid-err sd  2.79 max    9.5 ms | act-state  -0.7 ms
+  REC one fn min(arr,t+d)    img-age   82.3 sd  11.4 p95  100.5 max  113.6 | excess rep+skip c0:16.35%(max 33.76) | state dup  0.00% | act dup  0.00% grid-err sd  2.79 max    9.5 ms | act-state  -0.7 ms
+  INF today: F65 + latest    img-age   85.9 sd  11.5 p95  104.0 max  125.2 | excess rep+skip c0:15.33%(max 47.19) | state dup  0.00%
+  INF one rule               img-age   85.9 sd  11.5 p95  104.0 max  125.2 | excess rep+skip c0:15.33%(max 47.19) | state dup  0.00%
+  INF state@image time       img-age   49.6 sd   9.3 p95   64.8 max   78.2 | excess rep+skip c0:15.33%(max 47.19) | state dup  8.38%
+  mismatch TODAY     (S  vs It): mean shift  +37.2 ms   W1  37.2 ms
+  mismatch ONE RULE t (Ut vs Io): mean shift  +19.3 ms   W1  19.3 ms
+  mismatch ONE RULE a (Ua vs Io): mean shift   +0.1 ms   W1   0.9 ms
+  mismatch ONE RULE m (Um vs Io): mean shift   -0.2 ms   W1   1.6 ms
+  mismatch ONE FN  min(Un vs Io): mean shift   +3.6 ms   W1   3.7 ms
+  mismatch ALT-B     (S  vs Ii): mean shift   +0.9 ms   W1   0.9 ms
+
+=== 1 cam 25 Hz at 30 fps (slow camera)  (12 seeds x 40 s, fps 30)
+  REC today: slot sampler    img-age   66.4 sd   3.1 p95   71.7 max   76.6 | excess rep+skip c0: 0.01%(max  0.17) | state dup 16.67% | act dup 16.67% grid-err sd 11.98 max   31.7 ms | act-state  -0.4 ms
+  REC one rule (t)           img-age   86.8 sd  12.1 p95  106.2 max  113.5 | excess rep+skip c0: 0.01%(max  0.09) | state dup  0.00% | act dup  0.00% grid-err sd  2.86 max    9.1 ms | act-state  -0.9 ms
+  REC one rule (arrival)     img-age   89.8 sd  12.4 p95  108.9 max  134.9 | excess rep+skip c0: 0.92%(max  1.79) | state dup  0.00% | act dup  0.00% grid-err sd  2.86 max    9.1 ms | act-state  -0.9 ms
+  REC one rule (t+median d)  img-age   88.8 sd  12.0 p95  107.4 max  116.7 | excess rep+skip c0:-0.01%(max  0.09) | state dup  0.00% | act dup  0.00% grid-err sd  2.86 max    9.1 ms | act-state  -0.9 ms
+  REC one fn min(arr,t+d)    img-age   88.3 sd  12.1 p95  107.0 max  116.7 | excess rep+skip c0: 0.02%(max  0.16) | state dup  0.00% | act dup  0.00% grid-err sd  2.86 max    9.1 ms | act-state  -0.9 ms
+  INF today: F65 + latest    img-age   89.1 sd  12.4 p95  108.0 max  130.0 | excess rep+skip c0: 1.10%(max  1.79) | state dup  0.00%
+  INF one rule               img-age   89.1 sd  12.4 p95  108.0 max  130.0 | excess rep+skip c0: 1.10%(max  1.79) | state dup  0.00%
+  INF state@image time       img-age   66.5 sd   3.1 p95   71.7 max   76.6 | excess rep+skip c0: 1.10%(max  1.79) | state dup 17.19%
+  mismatch TODAY     (S  vs It): mean shift  +22.7 ms   W1  22.7 ms
+  mismatch ONE RULE t (Ut vs Io): mean shift   +2.3 ms   W1   2.3 ms
+  mismatch ONE RULE a (Ua vs Io): mean shift   -0.6 ms   W1   0.7 ms
+  mismatch ONE RULE m (Um vs Io): mean shift   +0.4 ms   W1   0.4 ms
+  mismatch ONE FN  min(Un vs Io): mean shift   +0.8 ms   W1   0.9 ms
+  mismatch ALT-B     (S  vs Ii): mean shift   +0.0 ms   W1   0.0 ms
+
+=== 1 cam 15 Hz at 30 fps (dark room)  (12 seeds x 40 s, fps 30)
+  REC today: slot sampler    img-age   66.6 sd   3.3 p95   71.9 max   76.4 | excess rep+skip c0: 0.02%(max  0.09) | state dup 50.02% | act dup 50.02% grid-err sd 18.31 max   51.5 ms | act-state  -0.5 ms
+  REC one rule (t)           img-age   99.3 sd  19.9 p95  131.4 max  140.4 | excess rep+skip c0: 0.04%(max  0.13) | state dup  0.00% | act dup  0.00% grid-err sd  2.81 max    6.6 ms | act-state  -0.6 ms
+  REC one rule (arrival)     img-age  103.2 sd  20.2 p95  135.2 max  152.6 | excess rep+skip c0: 0.03%(max  0.13) | state dup  0.00% | act dup  0.00% grid-err sd  2.81 max    6.6 ms | act-state  -0.6 ms
+  REC one rule (t+median d)  img-age  102.3 sd  20.0 p95  134.0 max  143.6 | excess rep+skip c0: 0.04%(max  0.13) | state dup  0.00% | act dup  0.00% grid-err sd  2.81 max    6.6 ms | act-state  -0.6 ms
+  REC one fn min(arr,t+d)    img-age  101.5 sd  20.0 p95  133.4 max  143.0 | excess rep+skip c0: 0.04%(max  0.13) | state dup  0.00% | act dup  0.00% grid-err sd  2.81 max    6.6 ms | act-state  -0.6 ms
+  INF today: F65 + latest    img-age   99.5 sd  19.9 p95  132.6 max  153.5 | excess rep+skip c0:-0.01%(max  0.09) | state dup  0.00%
+  INF one rule               img-age   99.5 sd  19.9 p95  132.6 max  153.5 | excess rep+skip c0:-0.01%(max  0.09) | state dup  0.00%
+  INF state@image time       img-age   66.6 sd   3.3 p95   71.9 max   76.4 | excess rep+skip c0:-0.01%(max  0.09) | state dup 49.99%
+  mismatch TODAY     (S  vs It): mean shift  +32.8 ms   W1  32.8 ms
+  mismatch ONE RULE t (Ut vs Io): mean shift   +0.2 ms   W1   1.2 ms
+  mismatch ONE RULE a (Ua vs Io): mean shift   -3.7 ms   W1   3.7 ms
+  mismatch ONE RULE m (Um vs Io): mean shift   -2.8 ms   W1   2.9 ms
+  mismatch ONE FN  min(Un vs Io): mean shift   -2.0 ms   W1   2.2 ms
+  mismatch ALT-B     (S  vs Ii): mean shift   -0.0 ms   W1   0.0 ms
+
+=== 1 cam 30 Hz, 300 ms server stall at 20 s  (12 seeds x 40 s, fps 30)
+  REC today: slot sampler    img-age   66.6 sd   3.3 p95   71.9 max   77.0 | excess rep+skip c0: 0.67%(max  0.86) | state dup  0.32% | act dup  0.32% grid-err sd  8.98 max  162.0 ms | act-state  -0.6 ms
+  REC one rule (t)           img-age   82.9 sd  10.4 p95   99.4 max  108.7 | excess rep+skip c0: 5.63%(max 15.88) | state dup  0.43% | act dup  0.44% grid-err sd 10.43 max  200.7 ms | act-state  -0.8 ms
+  REC one rule (arrival)     img-age   86.7 sd  16.9 p95  103.8 max  393.3 | excess rep+skip c0:12.76%(max 27.32) | state dup  0.43% | act dup  0.44% grid-err sd 10.43 max  200.7 ms | act-state  -0.8 ms
+  REC one rule (t+median d)  img-age   85.1 sd  10.6 p95  101.9 max  110.3 | excess rep+skip c0: 5.98%(max 12.96) | state dup  0.43% | act dup  0.44% grid-err sd 10.43 max  200.7 ms | act-state  -0.8 ms
+  REC one fn min(arr,t+d)    img-age   84.4 sd  10.6 p95  101.2 max  109.2 | excess rep+skip c0: 6.64%(max 16.91) | state dup  0.43% | act dup  0.44% grid-err sd 10.43 max  200.7 ms | act-state  -0.8 ms
+  INF today: F65 + latest    img-age   85.9 sd  11.5 p95  103.4 max  126.3 | excess rep+skip c0:16.38%(max 45.58) | state dup  0.00%
+  INF one rule               img-age   85.9 sd  11.5 p95  103.4 max  126.3 | excess rep+skip c0:16.38%(max 45.58) | state dup  0.00%
+  INF state@image time       img-age   66.5 sd   3.3 p95   71.8 max   77.0 | excess rep+skip c0:16.38%(max 45.58) | state dup  7.82%
+  mismatch TODAY     (S  vs It): mean shift  +19.4 ms   W1  19.4 ms
+  mismatch ONE RULE t (Ut vs Io): mean shift   +3.0 ms   W1   3.0 ms
+  mismatch ONE RULE a (Ua vs Io): mean shift   -0.8 ms   W1   2.1 ms
+  mismatch ONE RULE m (Um vs Io): mean shift   +0.9 ms   W1   1.5 ms
+  mismatch ONE FN  min(Un vs Io): mean shift   +1.6 ms   W1   1.8 ms
+  mismatch ALT-B     (S  vs Ii): mean shift   -0.1 ms   W1   0.1 ms
+
+=== 1 cam 30 Hz, camera clock steps -0.2 s at 20 s  (12 seeds x 40 s, fps 30)
+  REC today: slot sampler    img-age   56.2 sd  44.3 p95   71.9 max   77.0 | excess rep+skip c0: 2.42%(max  3.95) | state dup  1.30% | act dup  1.30% grid-err sd 17.37 max  225.0 ms | act-state  -0.6 ms
+  REC one rule (t)           img-age   77.5 sd  26.3 p95   99.2 max  108.7 | excess rep+skip c0: 6.97%(max 17.77) | state dup  0.00% | act dup  0.00% grid-err sd  2.87 max    8.0 ms | act-state  -0.7 ms
+  REC one rule (arrival)     img-age   86.0 sd  11.0 p95  103.6 max  123.6 | excess rep+skip c0:11.43%(max 26.18) | state dup  0.00% | act dup  0.00% grid-err sd  2.87 max    8.0 ms | act-state  -0.7 ms
+  REC one rule (t+median d)  img-age   86.8 sd  36.7 p95  103.6 max  306.3 | excess rep+skip c0: 7.54%(max 15.19) | state dup  0.00% | act dup  0.00% grid-err sd  2.87 max    8.0 ms | act-state  -0.7 ms
+  REC one fn min(arr,t+d)    img-age   81.6 sd  20.6 p95  101.1 max  113.9 | excess rep+skip c0: 7.11%(max 18.11) | state dup  0.00% | act dup  0.00% grid-err sd  2.87 max    8.0 ms | act-state  -0.7 ms
+  INF today: F65 + latest    img-age   85.9 sd  11.5 p95  103.4 max  126.3 | excess rep+skip c0:15.62%(max 44.90) | state dup  0.00%
+  INF one rule               img-age   85.9 sd  11.5 p95  103.4 max  126.3 | excess rep+skip c0:15.62%(max 44.90) | state dup  0.00%
+  INF state@image time       img-age   56.4 sd  43.3 p95   71.8 max   77.0 | excess rep+skip c0:15.62%(max 44.90) | state dup  8.28%
+  mismatch TODAY     (S  vs It): mean shift  +29.7 ms   W1  29.9 ms
+  mismatch ONE RULE t (Ut vs Io): mean shift   +8.4 ms   W1   8.6 ms
+  mismatch ONE RULE a (Ua vs Io): mean shift   -0.1 ms   W1   0.9 ms
+  mismatch ONE RULE m (Um vs Io): mean shift   -0.8 ms   W1   8.0 ms
+  mismatch ONE FN  min(Un vs Io): mean shift   +4.4 ms   W1   4.6 ms
+  mismatch ALT-B     (S  vs Ii): mean shift   +0.2 ms   W1   0.3 ms

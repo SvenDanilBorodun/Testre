@@ -1,0 +1,7 @@
+offset   5.0 ms jitter 2.0 ms q  0.000 ms: not newest   0.0 %  max walk-back 0 frames (0 ms)  mean   0.0 ms
+offset  13.5 ms jitter 2.0 ms q  0.000 ms: not newest  29.0 %  max walk-back 5 frames (166 ms)  mean  12.3 ms
+offset  16.5 ms jitter 2.0 ms q  0.000 ms: not newest  68.2 %  max walk-back 7 frames (233 ms)  mean  37.0 ms
+offset  16.0 ms jitter 4.0 ms q  0.000 ms: not newest  57.6 %  max walk-back 4 frames (133 ms)  mean  24.6 ms
+offset   7.0 ms jitter 0.5 ms q 15.625 ms: not newest  98.4 %  max walk-back 4 frames (133 ms)  mean 107.7 ms
+offset  12.0 ms jitter 0.5 ms q 15.625 ms: not newest  98.2 %  max walk-back 6 frames (200 ms)  mean 191.3 ms
+offset   7.0 ms jitter 0.5 ms q  1.000 ms: not newest   0.0 %  max walk-back 0 frames (0 ms)  mean   0.0 ms

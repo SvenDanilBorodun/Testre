@@ -1,0 +1,13 @@
+(i) stamp noise SD (ms), delivery: return SD 1.5 ms, transport tail 3 ms
+   0.0: S: alias  0.06 % (1 s win>=20 %:  0.0 %) W1 18.8 ms  G: alias  5.11 % (1 s win>=20 %: 10.5 %) W1  0.8 ms  B3: alias  0.09 % (1 s win>=20 %:  0.0 %) W1  6.7 ms
+   2.0: S: alias  0.07 % (1 s win>=20 %:  0.0 %) W1 22.4 ms  G: alias  6.68 % (1 s win>=20 %: 16.2 %) W1  1.4 ms  B3: alias  0.07 % (1 s win>=20 %:  0.0 %) W1  6.8 ms
+   4.0: S: alias  0.33 % (1 s win>=20 %:  0.9 %) W1 26.6 ms  G: alias  9.31 % (1 s win>=20 %: 22.4 %) W1  2.0 ms  B3: alias  0.30 % (1 s win>=20 %:  0.9 %) W1 12.8 ms
+   6.0: S: alias  2.39 % (1 s win>=20 %:  2.6 %) W1 31.2 ms  G: alias 12.26 % (1 s win>=20 %: 28.5 %) W1  2.7 ms  B3: alias  2.35 % (1 s win>=20 %:  2.6 %) W1 14.1 ms
+   8.0: S: alias 12.44 % (1 s win>=20 %: 25.9 %) W1 36.5 ms  G: alias 15.04 % (1 s win>=20 %: 35.5 %) W1  3.3 ms  B3: alias 12.06 % (1 s win>=20 %: 25.0 %) W1 17.9 ms
+  12.0: S: alias 37.55 % (1 s win>=20 %: 94.3 %) W1 48.5 ms  G: alias 20.54 % (1 s win>=20 %: 46.1 %) W1  4.7 ms  B3: alias 39.85 % (1 s win>=20 %: 97.4 %) W1 30.5 ms
+(ii) delivery jitter: transport tail mean (ms), stamps exact
+   0.5: S: alias  0.07 % (1 s win>=20 %:  0.0 %) W1 17.0 ms  G: alias  4.59 % (1 s win>=20 %: 11.4 %) W1  0.6 ms  B3: alias  0.09 % (1 s win>=20 %:  0.0 %) W1  5.2 ms
+   1.5: S: alias  0.07 % (1 s win>=20 %:  0.0 %) W1 17.7 ms  G: alias  4.56 % (1 s win>=20 %: 11.4 %) W1  0.6 ms  B3: alias  0.09 % (1 s win>=20 %:  0.0 %) W1  5.8 ms
+   3.0: S: alias  0.06 % (1 s win>=20 %:  0.0 %) W1 18.8 ms  G: alias  5.11 % (1 s win>=20 %: 10.5 %) W1  0.8 ms  B3: alias  0.09 % (1 s win>=20 %:  0.0 %) W1  6.7 ms
+   6.0: S: alias  0.06 % (1 s win>=20 %:  0.0 %) W1 21.3 ms  G: alias  5.99 % (1 s win>=20 %: 14.0 %) W1  2.1 ms  B3: alias  0.09 % (1 s win>=20 %:  0.0 %) W1  9.3 ms
+  12.0: S: alias  0.10 % (1 s win>=20 %:  0.0 %) W1 27.9 ms  G: alias 11.43 % (1 s win>=20 %: 27.2 %) W1  5.5 ms  B3: alias  0.11 % (1 s win>=20 %:  0.0 %) W1 13.7 ms

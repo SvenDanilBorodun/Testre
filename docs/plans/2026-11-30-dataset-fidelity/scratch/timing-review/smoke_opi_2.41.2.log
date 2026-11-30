@@ -1,0 +1,747 @@
+/root/ros2_ws/install/physical_ai_server/lib/python3.12/site-packages/physical_ai_server/communication/capture_timeline.py 5b312e6570b4fa4cd2755869927c7048e62884a2bf986d66b1bee17fceff4ef8
+Daten lease not consulted (LookupError: no Daten lease injected); recording proceeds
+Scene camera unknown: smoke/omx_f_smoke-finish-warmup-1 is created without a stamp
+[OK] finish_in_warmup: completed=True count=0 fed=0 disk={'episodes': 0, 'frames': 0, 'mp4_sizes': []}
+Daten lease not consulted (LookupError: no Daten lease injected); recording proceeds
+Scene camera unknown: smoke/omx_f_smoke-finish-short-1 is created without a stamp
+[libx264 @ 0xfffeec0015f0] frame I:4     Avg QP:40.87  size:  4348
+[libx264 @ 0xfffeec0015f0] frame P:1     Avg QP:41.00  size:  4125
+[libx264 @ 0xfffeec0015f0] mb I  I16..4:  0.0% 40.6% 59.4%
+[libx264 @ 0xfffeec0015f0] mb P  I16..4: 36.2% 46.2% 12.5%  P16..4:  2.5%  2.5%  0.0%  0.0%  0.0%    skip: 0.0%
+[libx264 @ 0xfffeec0015f0] 8x8 transform intra:42.2% inter:75.0%
+[libx264 @ 0xfffeec0015f0] coded y,uvDC,uvAC intra: 99.7% 100.0% 100.0% inter: 100.0% 100.0% 75.0%
+[libx264 @ 0xfffeec0015f0] i16 v,h,dc,p:  0%  0% 100%  0%
+[libx264 @ 0xfffeec0015f0] i8 v,h,dc,ddl,ddr,vr,hd,vl,hu:  7%  3% 66%  5%  3%  4%  3%  3%  5%
+[libx264 @ 0xfffeec0015f0] i4 v,h,dc,ddl,ddr,vr,hd,vl,hu: 10%  3% 46%  9%  6%  6%  6%  6%  7%
+[libx264 @ 0xfffeec0015f0] i8c dc,h,v,p: 94%  1%  3%  2%
+[libx264 @ 0xfffeec0015f0] Weighted P-Frames: Y:0.0% UV:0.0%
+[libx264 @ 0xfffeec0015f0] kb/s:1032.91
+[libx264 @ 0xfffef40015f0] frame I:4     Avg QP:41.00  size:  4283
+[libx264 @ 0xfffef40015f0] frame P:1     Avg QP:41.00  size:  4137
+[libx264 @ 0xfffef40015f0] mb I  I16..4:  0.0% 42.8% 57.2%
+[libx264 @ 0xfffef40015f0] mb P  I16..4: 37.5% 48.8% 12.5%  P16..4:  0.0%  1.2%  0.0%  0.0%  0.0%    skip: 0.0%
+[libx264 @ 0xfffef40015f0] 8x8 transform intra:44.1% inter:100.0%
+[libx264 @ 0xfffef40015f0] coded y,uvDC,uvAC intra: 99.7% 100.0% 100.0% inter: 100.0% 100.0% 100.0%
+[libx264 @ 0xfffef40015f0] i16 v,h,dc,p:  0%  0% 97%  3%
+[libx264 @ 0xfffef40015f0] i8 v,h,dc,ddl,ddr,vr,hd,vl,hu: 10%  3% 66%  5%  4%  3%  2%  4%  4%
+[libx264 @ 0xfffef40015f0] i4 v,h,dc,ddl,ddr,vr,hd,vl,hu:  8%  4% 46%  9%  7%  7%  7%  6%  6%
+[libx264 @ 0xfffef40015f0] i8c dc,h,v,p: 94%  1%  3%  2%
+[libx264 @ 0xfffef40015f0] Weighted P-Frames: Y:0.0% UV:0.0%
+[libx264 @ 0xfffef40015f0] kb/s:1020.96
+[OK] finish_under_1s: completed=True fed_in_dropped_run=5 run_age=0.200s count=0 disk={'episodes': 0, 'frames': 0, 'mp4_sizes': []}
+Daten lease not consulted (LookupError: no Daten lease injected); recording proceeds
+Scene camera unknown: smoke/omx_f_smoke-skip-1 is created without a stamp
+[libx264 @ 0xfffef44ac4c0] using cpu capabilities: ARMv8 NEON DotProd I8MM
+[libx264 @ 0xfffef44ac4c0] profile High, level 1.1, 4:2:0, 8-bit
+[libx264 @ 0xfffef44ac4c0] 264 - core 165 - H.264/MPEG-4 AVC codec - Copyleft 2003-2025 - http://www.videolan.org/x264.html - options: cabac=1 ref=3 deblock=1:0:0 analyse=0x3:0x113 me=hex subme=7 psy=1 psy_rd=1.00:0.00 mixed_ref=1 me_range=16 chroma_me=1 trellis=1 8x8dct=1 cqm=0 deadzone=21,11 fast_pskip=1 chroma_qp_offset=-2 threads=2 lookahead_threads=2 sliced_threads=1 slices=2 nr=0 decimate=1 interlaced=0 bluray_compat=0 constrained_intra=0 bframes=1 b_pyramid=0 b_adapt=1 b_bias=0 direct=1 weightb=1 open_gop=0 weightp=2 keyint=2 keyint_min=1 scenecut=40 intra_refresh=0 rc_lookahead=2 rc=crf mbtree=1 crf=30.0 qcomp=0.60 qpmin=0 qpmax=69 qpstep=4 ip_ratio=1.40 aq=1:1.00
+[libx264 @ 0xfffeec4a2180] using cpu capabilities: ARMv8 NEON DotProd I8MM
+[libx264 @ 0xfffeec4a2180] profile High, level 1.1, 4:2:0, 8-bit
+[libx264 @ 0xfffeec4a2180] 264 - core 165 - H.264/MPEG-4 AVC codec - Copyleft 2003-2025 - http://www.videolan.org/x264.html - options: cabac=1 ref=3 deblock=1:0:0 analyse=0x3:0x113 me=hex subme=7 psy=1 psy_rd=1.00:0.00 mixed_ref=1 me_range=16 chroma_me=1 trellis=1 8x8dct=1 cqm=0 deadzone=21,11 fast_pskip=1 chroma_qp_offset=-2 threads=2 lookahead_threads=2 sliced_threads=1 slices=2 nr=0 decimate=1 interlaced=0 bluray_compat=0 constrained_intra=0 bframes=1 b_pyramid=0 b_adapt=1 b_bias=0 direct=1 weightb=1 open_gop=0 weightp=2 keyint=2 keyint_min=1 scenecut=40 intra_refresh=0 rc_lookahead=2 rc=crf mbtree=1 crf=30.0 qcomp=0.60 qpmin=0 qpmax=69 qpstep=4 ip_ratio=1.40 aq=1:1.00
+Map:   0%|          | 0/45 [00:00<?, ? examples/s]Map: 100%|██████████| 45/45 [00:00<00:00, 3414.51 examples/s]
+[libx264 @ 0xfffef44ac4c0] frame I:44    Avg QP:40.97  size:  4264
+[libx264 @ 0xfffef44ac4c0] frame P:1     Avg QP:41.00  size:  4021
+[libx264 @ 0xfffef44ac4c0] mb I  I16..4:  6.2% 36.6% 57.2%
+[libx264 @ 0xfffef44ac4c0] mb P  I16..4: 86.2%  1.2% 11.2%  P16..4:  0.0%  1.2%  0.0%  0.0%  0.0%    skip: 0.0%
+[libx264 @ 0xfffef44ac4c0] 8x8 transform intra:35.9% inter:0.0%
+[libx264 @ 0xfffef44ac4c0] coded y,uvDC,uvAC intra: 99.4% 100.0% 100.0% inter: 100.0% 100.0% 0.0%
+[libx264 @ 0xfffef44ac4c0] i16 v,h,dc,p:  0%  0% 98%  2%
+[libx264 @ 0xfffef44ac4c0] i8 v,h,dc,ddl,ddr,vr,hd,vl,hu: 10%  2% 68%  4%  3%  3%  3%  3%  4%
+[libx264 @ 0xfffef44ac4c0] i4 v,h,dc,ddl,ddr,vr,hd,vl,hu: 10%  4% 46%  9%  7%  7%  7%  6%  6%
+[libx264 @ 0xfffef44ac4c0] i8c dc,h,v,p: 91%  1%  5%  3%
+[libx264 @ 0xfffef44ac4c0] Weighted P-Frames: Y:0.0% UV:0.0%
+[libx264 @ 0xfffef44ac4c0] kb/s:1022.10
+[libx264 @ 0xfffeec4a2180] frame I:44    Avg QP:40.98  size:  4274
+[libx264 @ 0xfffeec4a2180] frame P:1     Avg QP:41.00  size:  4026
+[libx264 @ 0xfffeec4a2180] mb I  I16..4:  3.6% 33.1% 63.3%
+[libx264 @ 0xfffeec4a2180] mb P  I16..4: 91.2%  3.8%  3.8%  P16..4:  0.0%  1.2%  0.0%  0.0%  0.0%    skip: 0.0%
+[libx264 @ 0xfffeec4a2180] 8x8 transform intra:32.4% inter:100.0%
+[libx264 @ 0xfffeec4a2180] coded y,uvDC,uvAC intra: 99.3% 100.0% 100.0% inter: 100.0% 100.0% 100.0%
+[libx264 @ 0xfffeec4a2180] i16 v,h,dc,p:  0%  0% 98%  2%
+[libx264 @ 0xfffeec4a2180] i8 v,h,dc,ddl,ddr,vr,hd,vl,hu:  8%  2% 69%  4%  3%  3%  3%  3%  4%
+[libx264 @ 0xfffeec4a2180] i4 v,h,dc,ddl,ddr,vr,hd,vl,hu: 10%  4% 45%  9%  7%  7%  7%  6%  6%
+[libx264 @ 0xfffeec4a2180] i8c dc,h,v,p: 92%  1%  4%  3%
+[libx264 @ 0xfffeec4a2180] Weighted P-Frames: Y:0.0% UV:0.0%
+[libx264 @ 0xfffeec4a2180] kb/s:1024.49
+[OK] skip_then_keep: outcome=run completed=True fed=45 run_age=1.500s count=1 disk={'episodes': 1, 'frames': 45, 'mp4_sizes': [193587, 194035]}
+Daten lease not consulted (LookupError: no Daten lease injected); recording proceeds
+Scene camera unknown: smoke/omx_f_smoke-discard-finish-1 is created without a stamp
+[libx264 @ 0xfffef451f290] using cpu capabilities: ARMv8 NEON DotProd I8MM
+[libx264 @ 0xfffef451f290] profile High, level 1.1, 4:2:0, 8-bit
+[libx264 @ 0xfffef451f290] 264 - core 165 - H.264/MPEG-4 AVC codec - Copyleft 2003-2025 - http://www.videolan.org/x264.html - options: cabac=1 ref=3 deblock=1:0:0 analyse=0x3:0x113 me=hex subme=7 psy=1 psy_rd=1.00:0.00 mixed_ref=1 me_range=16 chroma_me=1 trellis=1 8x8dct=1 cqm=0 deadzone=21,11 fast_pskip=1 chroma_qp_offset=-2 threads=2 lookahead_threads=2 sliced_threads=1 slices=2 nr=0 decimate=1 interlaced=0 bluray_compat=0 constrained_intra=0 bframes=1 b_pyramid=0 b_adapt=1 b_bias=0 direct=1 weightb=1 open_gop=0 weightp=2 keyint=2 keyint_min=1 scenecut=40 intra_refresh=0 rc_lookahead=2 rc=crf mbtree=1 crf=30.0 qcomp=0.60 qpmin=0 qpmax=69 qpstep=4 ip_ratio=1.40 aq=1:1.00
+[libx264 @ 0xfffeec4276f0] using cpu capabilities: ARMv8 NEON DotProd I8MM
+[libx264 @ 0xfffeec4276f0] profile High, level 1.1, 4:2:0, 8-bit
+[libx264 @ 0xfffeec4276f0] 264 - core 165 - H.264/MPEG-4 AVC codec - Copyleft 2003-2025 - http://www.videolan.org/x264.html - options: cabac=1 ref=3 deblock=1:0:0 analyse=0x3:0x113 me=hex subme=7 psy=1 psy_rd=1.00:0.00 mixed_ref=1 me_range=16 chroma_me=1 trellis=1 8x8dct=1 cqm=0 deadzone=21,11 fast_pskip=1 chroma_qp_offset=-2 threads=2 lookahead_threads=2 sliced_threads=1 slices=2 nr=0 decimate=1 interlaced=0 bluray_compat=0 constrained_intra=0 bframes=1 b_pyramid=0 b_adapt=1 b_bias=0 direct=1 weightb=1 open_gop=0 weightp=2 keyint=2 keyint_min=1 scenecut=40 intra_refresh=0 rc_lookahead=2 rc=crf mbtree=1 crf=30.0 qcomp=0.60 qpmin=0 qpmax=69 qpstep=4 ip_ratio=1.40 aq=1:1.00
+[libx264 @ 0xfffeec4276f0] frame I:29    Avg QP:40.97  size:  4276
+[libx264 @ 0xfffeec4276f0] frame P:1     Avg QP:41.00  size:  4159
+[libx264 @ 0xfffeec4276f0] mb I  I16..4:  3.2% 42.5% 54.3%
+[libx264 @ 0xfffeec4276f0] mb P  I16..4: 50.0% 47.5%  0.0%  P16..4:  0.0%  1.2%  1.2%  0.0%  0.0%    skip: 0.0%
+[libx264 @ 0xfffeec4276f0] 8x8 transform intra:42.7% inter:100.0%
+[libx264 @ 0xfffeec4276f0] coded y,uvDC,uvAC intra: 99.5% 100.0% 100.0% inter: 100.0% 100.0% 50.0%
+[libx264 @ 0xfffeec4276f0] i16 v,h,dc,p:  0%  0% 99%  1%
+[libx264 @ 0xfffeec4276f0] i8 v,h,dc,ddl,ddr,vr,hd,vl,hu: 10%  2% 69%  4%  3%  3%  3%  3%  4%
+[libx264 @ 0xfffeec4276f0] i4 v,h,dc,ddl,ddr,vr,hd,vl,hu:  9%  4% 46%  9%  7%  7%  7%  6%  6%
+[libx264 @ 0xfffeec4276f0] i8c dc,h,v,p: 91%  1%  5%  3%
+[libx264 @ 0xfffeec4276f0] Weighted P-Frames: Y:0.0% UV:0.0%
+[libx264 @ 0xfffeec4276f0] kb/s:1025.31
+[libx264 @ 0xfffef451f290] frame I:29    Avg QP:40.97  size:  4285
+[libx264 @ 0xfffef451f290] frame P:1     Avg QP:41.00  size:  4161
+[libx264 @ 0xfffef451f290] mb I  I16..4:  5.3% 30.5% 64.2%
+[libx264 @ 0xfffef451f290] mb P  I16..4: 37.5% 61.2%  0.0%  P16..4:  1.2%  0.0%  0.0%  0.0%  0.0%    skip: 0.0%
+[libx264 @ 0xfffef451f290] 8x8 transform intra:31.5% inter:0.0%
+[libx264 @ 0xfffef451f290] coded y,uvDC,uvAC intra: 99.4% 100.0% 100.0% inter: 100.0% 100.0% 100.0%
+[libx264 @ 0xfffef451f290] i16 v,h,dc,p:  0%  0% 97%  3%
+[libx264 @ 0xfffef451f290] i8 v,h,dc,ddl,ddr,vr,hd,vl,hu: 10%  2% 68%  4%  3%  3%  3%  3%  4%
+[libx264 @ 0xfffef451f290] i4 v,h,dc,ddl,ddr,vr,hd,vl,hu:  9%  4% 46%  8%  7%  7%  7%  6%  6%
+[libx264 @ 0xfffef451f290] i8c dc,h,v,p: 92%  1%  4%  2%
+[libx264 @ 0xfffef451f290] Weighted P-Frames: Y:0.0% UV:0.0%
+[libx264 @ 0xfffef451f290] kb/s:1027.38
+[libx264 @ 0xfffef451f290] using cpu capabilities: ARMv8 NEON DotProd I8MM
+[libx264 @ 0xfffef451f290] profile High, level 1.1, 4:2:0, 8-bit
+[libx264 @ 0xfffef451f290] 264 - core 165 - H.264/MPEG-4 AVC codec - Copyleft 2003-2025 - http://www.videolan.org/x264.html - options: cabac=1 ref=3 deblock=1:0:0 analyse=0x3:0x113 me=hex subme=7 psy=1 psy_rd=1.00:0.00 mixed_ref=1 me_range=16 chroma_me=1 trellis=1 8x8dct=1 cqm=0 deadzone=21,11 fast_pskip=1 chroma_qp_offset=-2 threads=2 lookahead_threads=2 sliced_threads=1 slices=2 nr=0 decimate=1 interlaced=0 bluray_compat=0 constrained_intra=0 bframes=1 b_pyramid=0 b_adapt=1 b_bias=0 direct=1 weightb=1 open_gop=0 weightp=2 keyint=2 keyint_min=1 scenecut=40 intra_refresh=0 rc_lookahead=2 rc=crf mbtree=1 crf=30.0 qcomp=0.60 qpmin=0 qpmax=69 qpstep=4 ip_ratio=1.40 aq=1:1.00
+[libx264 @ 0xfffeec024a00] using cpu capabilities: ARMv8 NEON DotProd I8MM
+[libx264 @ 0xfffeec024a00] profile High, level 1.1, 4:2:0, 8-bit
+[libx264 @ 0xfffeec024a00] 264 - core 165 - H.264/MPEG-4 AVC codec - Copyleft 2003-2025 - http://www.videolan.org/x264.html - options: cabac=1 ref=3 deblock=1:0:0 analyse=0x3:0x113 me=hex subme=7 psy=1 psy_rd=1.00:0.00 mixed_ref=1 me_range=16 chroma_me=1 trellis=1 8x8dct=1 cqm=0 deadzone=21,11 fast_pskip=1 chroma_qp_offset=-2 threads=2 lookahead_threads=2 sliced_threads=1 slices=2 nr=0 decimate=1 interlaced=0 bluray_compat=0 constrained_intra=0 bframes=1 b_pyramid=0 b_adapt=1 b_bias=0 direct=1 weightb=1 open_gop=0 weightp=2 keyint=2 keyint_min=1 scenecut=40 intra_refresh=0 rc_lookahead=2 rc=crf mbtree=1 crf=30.0 qcomp=0.60 qpmin=0 qpmax=69 qpstep=4 ip_ratio=1.40 aq=1:1.00
+[libx264 @ 0xfffeec024a00] frame I:35    Avg QP:40.96  size:  4278
+[libx264 @ 0xfffeec024a00] frame P:1     Avg QP:41.00  size:  4268
+[libx264 @ 0xfffeec024a00] mb I  I16..4:  3.0% 35.4% 61.6%
+[libx264 @ 0xfffeec024a00] mb P  I16..4:  0.0% 95.0%  0.0%  P16..4:  1.2%  1.2%  2.5%  0.0%  0.0%    skip: 0.0%
+[libx264 @ 0xfffeec024a00] 8x8 transform intra:37.1% inter:100.0%
+[libx264 @ 0xfffeec024a00] coded y,uvDC,uvAC intra: 99.3% 100.0% 100.0% inter: 100.0% 100.0% 100.0%
+[libx264 @ 0xfffeec024a00] i16 v,h,dc,p:  0%  0% 98%  2%
+[libx264 @ 0xfffeec024a00] i8 v,h,dc,ddl,ddr,vr,hd,vl,hu:  8%  2% 69%  4%  3%  3%  3%  4%  4%
+[libx264 @ 0xfffeec024a00] i4 v,h,dc,ddl,ddr,vr,hd,vl,hu: 10%  3% 46%  9%  7%  7%  6%  6%  6%
+[libx264 @ 0xfffeec024a00] i8c dc,h,v,p: 93%  1%  4%  3%
+[libx264 @ 0xfffeec024a00] Weighted P-Frames: Y:0.0% UV:0.0%
+[libx264 @ 0xfffeec024a00] kb/s:1026.55
+[libx264 @ 0xfffef451f290] frame I:35    Avg QP:40.99  size:  4251
+[libx264 @ 0xfffef451f290] frame P:1     Avg QP:41.00  size:  4143
+[libx264 @ 0xfffef451f290] mb I  I16..4:  5.2% 40.6% 54.1%
+[libx264 @ 0xfffef451f290] mb P  I16..4: 50.0% 48.8%  0.0%  P16..4:  1.2%  0.0%  0.0%  0.0%  0.0%    skip: 0.0%
+[libx264 @ 0xfffef451f290] 8x8 transform intra:40.9% inter:100.0%
+[libx264 @ 0xfffef451f290] coded y,uvDC,uvAC intra: 99.5% 100.0% 100.0% inter: 100.0% 100.0% 100.0%
+[libx264 @ 0xfffef451f290] i16 v,h,dc,p:  0%  0% 98%  2%
+[libx264 @ 0xfffef451f290] i8 v,h,dc,ddl,ddr,vr,hd,vl,hu:  9%  3% 67%  4%  3%  3%  3%  3%  4%
+[libx264 @ 0xfffef451f290] i4 v,h,dc,ddl,ddr,vr,hd,vl,hu: 10%  4% 45%  9%  7%  7%  7%  6%  6%
+[libx264 @ 0xfffef451f290] i8c dc,h,v,p: 92%  1%  4%  2%
+[libx264 @ 0xfffef451f290] Weighted P-Frames: Y:0.0% UV:0.0%
+[libx264 @ 0xfffef451f290] kb/s:1019.61
+[OK] discard_then_finish: accepted=True completed=True run_age=1.202s since_rerecord=2.187s new_run_fed=36 count=0 disk={'episodes': 0, 'frames': 0, 'mp4_sizes': []}
+Daten lease not consulted (LookupError: no Daten lease injected); recording proceeds
+Scene camera unknown: smoke/omx_f_smoke-redo-keep-1 is created without a stamp
+[libx264 @ 0xfffeec024940] using cpu capabilities: ARMv8 NEON DotProd I8MM
+[libx264 @ 0xfffeec024940] profile High, level 1.1, 4:2:0, 8-bit
+[libx264 @ 0xfffeec024940] 264 - core 165 - H.264/MPEG-4 AVC codec - Copyleft 2003-2025 - http://www.videolan.org/x264.html - options: cabac=1 ref=3 deblock=1:0:0 analyse=0x3:0x113 me=hex subme=7 psy=1 psy_rd=1.00:0.00 mixed_ref=1 me_range=16 chroma_me=1 trellis=1 8x8dct=1 cqm=0 deadzone=21,11 fast_pskip=1 chroma_qp_offset=-2 threads=2 lookahead_threads=2 sliced_threads=1 slices=2 nr=0 decimate=1 interlaced=0 bluray_compat=0 constrained_intra=0 bframes=1 b_pyramid=0 b_adapt=1 b_bias=0 direct=1 weightb=1 open_gop=0 weightp=2 keyint=2 keyint_min=1 scenecut=40 intra_refresh=0 rc_lookahead=2 rc=crf mbtree=1 crf=30.0 qcomp=0.60 qpmin=0 qpmax=69 qpstep=4 ip_ratio=1.40 aq=1:1.00
+[libx264 @ 0xfffef44a5cc0] using cpu capabilities: ARMv8 NEON DotProd I8MM
+[libx264 @ 0xfffef44a5cc0] profile High, level 1.1, 4:2:0, 8-bit
+[libx264 @ 0xfffef44a5cc0] 264 - core 165 - H.264/MPEG-4 AVC codec - Copyleft 2003-2025 - http://www.videolan.org/x264.html - options: cabac=1 ref=3 deblock=1:0:0 analyse=0x3:0x113 me=hex subme=7 psy=1 psy_rd=1.00:0.00 mixed_ref=1 me_range=16 chroma_me=1 trellis=1 8x8dct=1 cqm=0 deadzone=21,11 fast_pskip=1 chroma_qp_offset=-2 threads=2 lookahead_threads=2 sliced_threads=1 slices=2 nr=0 decimate=1 interlaced=0 bluray_compat=0 constrained_intra=0 bframes=1 b_pyramid=0 b_adapt=1 b_bias=0 direct=1 weightb=1 open_gop=0 weightp=2 keyint=2 keyint_min=1 scenecut=40 intra_refresh=0 rc_lookahead=2 rc=crf mbtree=1 crf=30.0 qcomp=0.60 qpmin=0 qpmax=69 qpstep=4 ip_ratio=1.40 aq=1:1.00
+[libx264 @ 0xfffeec024940] frame I:29    Avg QP:40.97  size:  4285
+[libx264 @ 0xfffeec024940] frame P:1     Avg QP:41.00  size:  4161
+[libx264 @ 0xfffeec024940] mb I  I16..4:  5.3% 30.5% 64.2%
+[libx264 @ 0xfffeec024940] mb P  I16..4: 37.5% 61.2%  0.0%  P16..4:  1.2%  0.0%  0.0%  0.0%  0.0%    skip: 0.0%
+[libx264 @ 0xfffeec024940] 8x8 transform intra:31.5% inter:0.0%
+[libx264 @ 0xfffeec024940] coded y,uvDC,uvAC intra: 99.4% 100.0% 100.0% inter: 100.0% 100.0% 100.0%
+[libx264 @ 0xfffeec024940] i16 v,h,dc,p:  0%  0% 97%  3%
+[libx264 @ 0xfffeec024940] i8 v,h,dc,ddl,ddr,vr,hd,vl,hu: 10%  2% 68%  4%  3%  3%  3%  3%  4%
+[libx264 @ 0xfffeec024940] i4 v,h,dc,ddl,ddr,vr,hd,vl,hu:  9%  4% 46%  8%  7%  7%  7%  6%  6%
+[libx264 @ 0xfffeec024940] i8c dc,h,v,p: 92%  1%  4%  2%
+[libx264 @ 0xfffeec024940] Weighted P-Frames: Y:0.0% UV:0.0%
+[libx264 @ 0xfffeec024940] kb/s:1027.38
+[libx264 @ 0xfffef44a5cc0] frame I:29    Avg QP:40.97  size:  4276
+[libx264 @ 0xfffef44a5cc0] frame P:1     Avg QP:41.00  size:  4159
+[libx264 @ 0xfffef44a5cc0] mb I  I16..4:  3.2% 42.5% 54.3%
+[libx264 @ 0xfffef44a5cc0] mb P  I16..4: 50.0% 47.5%  0.0%  P16..4:  0.0%  1.2%  1.2%  0.0%  0.0%    skip: 0.0%
+[libx264 @ 0xfffef44a5cc0] 8x8 transform intra:42.7% inter:100.0%
+[libx264 @ 0xfffef44a5cc0] coded y,uvDC,uvAC intra: 99.5% 100.0% 100.0% inter: 100.0% 100.0% 50.0%
+[libx264 @ 0xfffef44a5cc0] i16 v,h,dc,p:  0%  0% 99%  1%
+[libx264 @ 0xfffef44a5cc0] i8 v,h,dc,ddl,ddr,vr,hd,vl,hu: 10%  2% 69%  4%  3%  3%  3%  3%  4%
+[libx264 @ 0xfffef44a5cc0] i4 v,h,dc,ddl,ddr,vr,hd,vl,hu:  9%  4% 46%  9%  7%  7%  7%  6%  6%
+[libx264 @ 0xfffef44a5cc0] i8c dc,h,v,p: 91%  1%  5%  3%
+[libx264 @ 0xfffef44a5cc0] Weighted P-Frames: Y:0.0% UV:0.0%
+[libx264 @ 0xfffef44a5cc0] kb/s:1025.31
+[libx264 @ 0xfffef44a5cc0] using cpu capabilities: ARMv8 NEON DotProd I8MM
+[libx264 @ 0xfffef44a5cc0] profile High, level 1.1, 4:2:0, 8-bit
+[libx264 @ 0xfffef44a5cc0] 264 - core 165 - H.264/MPEG-4 AVC codec - Copyleft 2003-2025 - http://www.videolan.org/x264.html - options: cabac=1 ref=3 deblock=1:0:0 analyse=0x3:0x113 me=hex subme=7 psy=1 psy_rd=1.00:0.00 mixed_ref=1 me_range=16 chroma_me=1 trellis=1 8x8dct=1 cqm=0 deadzone=21,11 fast_pskip=1 chroma_qp_offset=-2 threads=2 lookahead_threads=2 sliced_threads=1 slices=2 nr=0 decimate=1 interlaced=0 bluray_compat=0 constrained_intra=0 bframes=1 b_pyramid=0 b_adapt=1 b_bias=0 direct=1 weightb=1 open_gop=0 weightp=2 keyint=2 keyint_min=1 scenecut=40 intra_refresh=0 rc_lookahead=2 rc=crf mbtree=1 crf=30.0 qcomp=0.60 qpmin=0 qpmax=69 qpstep=4 ip_ratio=1.40 aq=1:1.00
+[libx264 @ 0xfffeec554290] using cpu capabilities: ARMv8 NEON DotProd I8MM
+[libx264 @ 0xfffeec554290] profile High, level 1.1, 4:2:0, 8-bit
+[libx264 @ 0xfffeec554290] 264 - core 165 - H.264/MPEG-4 AVC codec - Copyleft 2003-2025 - http://www.videolan.org/x264.html - options: cabac=1 ref=3 deblock=1:0:0 analyse=0x3:0x113 me=hex subme=7 psy=1 psy_rd=1.00:0.00 mixed_ref=1 me_range=16 chroma_me=1 trellis=1 8x8dct=1 cqm=0 deadzone=21,11 fast_pskip=1 chroma_qp_offset=-2 threads=2 lookahead_threads=2 sliced_threads=1 slices=2 nr=0 decimate=1 interlaced=0 bluray_compat=0 constrained_intra=0 bframes=1 b_pyramid=0 b_adapt=1 b_bias=0 direct=1 weightb=1 open_gop=0 weightp=2 keyint=2 keyint_min=1 scenecut=40 intra_refresh=0 rc_lookahead=2 rc=crf mbtree=1 crf=30.0 qcomp=0.60 qpmin=0 qpmax=69 qpstep=4 ip_ratio=1.40 aq=1:1.00
+Map:   0%|          | 0/45 [00:00<?, ? examples/s]Map: 100%|██████████| 45/45 [00:00<00:00, 5906.73 examples/s]
+[libx264 @ 0xfffeec554290] frame I:44    Avg QP:40.97  size:  4272
+[libx264 @ 0xfffeec554290] frame P:1     Avg QP:41.00  size:  4186
+[libx264 @ 0xfffeec554290] mb I  I16..4:  2.4% 37.7% 59.9%
+[libx264 @ 0xfffeec554290] mb P  I16..4:  0.0% 95.0%  1.2%  P16..4:  2.5%  1.2%  0.0%  0.0%  0.0%    skip: 0.0%
+[libx264 @ 0xfffeec554290] 8x8 transform intra:39.0% inter:66.7%
+[libx264 @ 0xfffeec554290] coded y,uvDC,uvAC intra: 99.3% 100.0% 100.0% inter: 100.0% 100.0% 66.7%
+[libx264 @ 0xfffeec554290] i16 v,h,dc,p:  0%  0% 98%  2%
+[libx264 @ 0xfffeec554290] i8 v,h,dc,ddl,ddr,vr,hd,vl,hu:  8%  2% 69%  4%  3%  3%  3%  4%  4%
+[libx264 @ 0xfffeec554290] i4 v,h,dc,ddl,ddr,vr,hd,vl,hu: 10%  4% 46%  8%  7%  7%  7%  6%  6%
+[libx264 @ 0xfffeec554290] i8c dc,h,v,p: 92%  1%  4%  3%
+[libx264 @ 0xfffeec554290] Weighted P-Frames: Y:0.0% UV:0.0%
+[libx264 @ 0xfffeec554290] kb/s:1024.79
+[libx264 @ 0xfffef44a5cc0] frame I:44    Avg QP:40.98  size:  4260
+[libx264 @ 0xfffef44a5cc0] frame P:1     Avg QP:41.00  size:  4157
+[libx264 @ 0xfffef44a5cc0] mb I  I16..4:  5.3% 40.1% 54.6%
+[libx264 @ 0xfffef44a5cc0] mb P  I16..4: 38.8% 57.5%  0.0%  P16..4:  1.2%  2.5%  0.0%  0.0%  0.0%    skip: 0.0%
+[libx264 @ 0xfffef44a5cc0] 8x8 transform intra:40.5% inter:33.3%
+[libx264 @ 0xfffef44a5cc0] coded y,uvDC,uvAC intra: 99.5% 100.0% 100.0% inter: 100.0% 100.0% 100.0%
+[libx264 @ 0xfffef44a5cc0] i16 v,h,dc,p:  0%  0% 98%  2%
+[libx264 @ 0xfffef44a5cc0] i8 v,h,dc,ddl,ddr,vr,hd,vl,hu: 10%  3% 67%  4%  3%  3%  3%  3%  4%
+[libx264 @ 0xfffef44a5cc0] i4 v,h,dc,ddl,ddr,vr,hd,vl,hu:  9%  4% 45%  9%  7%  7%  7%  6%  6%
+[libx264 @ 0xfffef44a5cc0] i8c dc,h,v,p: 92%  1%  4%  2%
+[libx264 @ 0xfffef44a5cc0] Weighted P-Frames: Y:0.0% UV:0.0%
+[libx264 @ 0xfffef44a5cc0] kb/s:1021.79
+[libx264 @ 0xfffef44a5cc0] using cpu capabilities: ARMv8 NEON DotProd I8MM
+[libx264 @ 0xfffef44a5cc0] profile High, level 1.1, 4:2:0, 8-bit
+[libx264 @ 0xfffef44a5cc0] 264 - core 165 - H.264/MPEG-4 AVC codec - Copyleft 2003-2025 - http://www.videolan.org/x264.html - options: cabac=1 ref=3 deblock=1:0:0 analyse=0x3:0x113 me=hex subme=7 psy=1 psy_rd=1.00:0.00 mixed_ref=1 me_range=16 chroma_me=1 trellis=1 8x8dct=1 cqm=0 deadzone=21,11 fast_pskip=1 chroma_qp_offset=-2 threads=2 lookahead_threads=2 sliced_threads=1 slices=2 nr=0 decimate=1 interlaced=0 bluray_compat=0 constrained_intra=0 bframes=1 b_pyramid=0 b_adapt=1 b_bias=0 direct=1 weightb=1 open_gop=0 weightp=2 keyint=2 keyint_min=1 scenecut=40 intra_refresh=0 rc_lookahead=2 rc=crf mbtree=1 crf=30.0 qcomp=0.60 qpmin=0 qpmax=69 qpstep=4 ip_ratio=1.40 aq=1:1.00
+[libx264 @ 0xfffeec554290] using cpu capabilities: ARMv8 NEON DotProd I8MM
+[libx264 @ 0xfffeec554290] profile High, level 1.1, 4:2:0, 8-bit
+[libx264 @ 0xfffeec554290] 264 - core 165 - H.264/MPEG-4 AVC codec - Copyleft 2003-2025 - http://www.videolan.org/x264.html - options: cabac=1 ref=3 deblock=1:0:0 analyse=0x3:0x113 me=hex subme=7 psy=1 psy_rd=1.00:0.00 mixed_ref=1 me_range=16 chroma_me=1 trellis=1 8x8dct=1 cqm=0 deadzone=21,11 fast_pskip=1 chroma_qp_offset=-2 threads=2 lookahead_threads=2 sliced_threads=1 slices=2 nr=0 decimate=1 interlaced=0 bluray_compat=0 constrained_intra=0 bframes=1 b_pyramid=0 b_adapt=1 b_bias=0 direct=1 weightb=1 open_gop=0 weightp=2 keyint=2 keyint_min=1 scenecut=40 intra_refresh=0 rc_lookahead=2 rc=crf mbtree=1 crf=30.0 qcomp=0.60 qpmin=0 qpmax=69 qpstep=4 ip_ratio=1.40 aq=1:1.00
+[libx264 @ 0xfffeec554290] frame I:29    Avg QP:40.95  size:  4273
+[libx264 @ 0xfffeec554290] frame P:1     Avg QP:41.00  size:  4178
+[libx264 @ 0xfffeec554290] mb I  I16..4:  6.1% 35.0% 58.9%
+[libx264 @ 0xfffeec554290] mb P  I16..4:  0.0% 92.5%  0.0%  P16..4:  0.0%  5.0%  2.5%  0.0%  0.0%    skip: 0.0%
+[libx264 @ 0xfffeec554290] 8x8 transform intra:37.0% inter:66.7%
+[libx264 @ 0xfffeec554290] coded y,uvDC,uvAC intra: 99.4% 100.0% 100.0% inter: 100.0% 83.3% 83.3%
+[libx264 @ 0xfffeec554290] i16 v,h,dc,p:  0%  0% 96%  4%
+[libx264 @ 0xfffeec554290] i8 v,h,dc,ddl,ddr,vr,hd,vl,hu: 10%  2% 66%  5%  3%  3%  3%  4%  4%
+[libx264 @ 0xfffeec554290] i4 v,h,dc,ddl,ddr,vr,hd,vl,hu:  9%  4% 47%  9%  7%  7%  6%  6%  6%
+[libx264 @ 0xfffeec554290] i8c dc,h,v,p: 92%  1%  4%  2%
+[libx264 @ 0xfffeec554290] Weighted P-Frames: Y:0.0% UV:0.0%
+[libx264 @ 0xfffeec554290] kb/s:1024.86
+[libx264 @ 0xfffef44a5cc0] frame I:29    Avg QP:40.98  size:  4276
+[libx264 @ 0xfffef44a5cc0] frame P:1     Avg QP:41.00  size:  4071
+[libx264 @ 0xfffef44a5cc0] mb I  I16..4:  2.7% 30.7% 66.6%
+[libx264 @ 0xfffef44a5cc0] mb P  I16..4: 53.8% 42.5%  0.0%  P16..4:  2.5%  0.0%  1.2%  0.0%  0.0%    skip: 0.0%
+[libx264 @ 0xfffef44a5cc0] 8x8 transform intra:31.1% inter:100.0%
+[libx264 @ 0xfffef44a5cc0] coded y,uvDC,uvAC intra: 99.4% 100.0% 100.0% inter: 100.0% 100.0% 66.7%
+[libx264 @ 0xfffef44a5cc0] i16 v,h,dc,p:  0%  0% 96%  4%
+[libx264 @ 0xfffef44a5cc0] i8 v,h,dc,ddl,ddr,vr,hd,vl,hu: 10%  3% 67%  4%  3%  3%  3%  3%  5%
+[libx264 @ 0xfffef44a5cc0] i4 v,h,dc,ddl,ddr,vr,hd,vl,hu:  9%  4% 45%  9%  7%  7%  7%  6%  6%
+[libx264 @ 0xfffef44a5cc0] i8c dc,h,v,p: 93%  1%  4%  2%
+[libx264 @ 0xfffef44a5cc0] Weighted P-Frames: Y:0.0% UV:0.0%
+[libx264 @ 0xfffef44a5cc0] kb/s:1024.62
+[libx264 @ 0xfffeec554290] using cpu capabilities: ARMv8 NEON DotProd I8MM
+[libx264 @ 0xfffeec554290] profile High, level 1.1, 4:2:0, 8-bit
+[libx264 @ 0xfffeec554290] 264 - core 165 - H.264/MPEG-4 AVC codec - Copyleft 2003-2025 - http://www.videolan.org/x264.html - options: cabac=1 ref=3 deblock=1:0:0 analyse=0x3:0x113 me=hex subme=7 psy=1 psy_rd=1.00:0.00 mixed_ref=1 me_range=16 chroma_me=1 trellis=1 8x8dct=1 cqm=0 deadzone=21,11 fast_pskip=1 chroma_qp_offset=-2 threads=2 lookahead_threads=2 sliced_threads=1 slices=2 nr=0 decimate=1 interlaced=0 bluray_compat=0 constrained_intra=0 bframes=1 b_pyramid=0 b_adapt=1 b_bias=0 direct=1 weightb=1 open_gop=0 weightp=2 keyint=2 keyint_min=1 scenecut=40 intra_refresh=0 rc_lookahead=2 rc=crf mbtree=1 crf=30.0 qcomp=0.60 qpmin=0 qpmax=69 qpstep=4 ip_ratio=1.40 aq=1:1.00
+[libx264 @ 0xfffef44a5cc0] using cpu capabilities: ARMv8 NEON DotProd I8MM
+[libx264 @ 0xfffef44a5cc0] profile High, level 1.1, 4:2:0, 8-bit
+[libx264 @ 0xfffef44a5cc0] 264 - core 165 - H.264/MPEG-4 AVC codec - Copyleft 2003-2025 - http://www.videolan.org/x264.html - options: cabac=1 ref=3 deblock=1:0:0 analyse=0x3:0x113 me=hex subme=7 psy=1 psy_rd=1.00:0.00 mixed_ref=1 me_range=16 chroma_me=1 trellis=1 8x8dct=1 cqm=0 deadzone=21,11 fast_pskip=1 chroma_qp_offset=-2 threads=2 lookahead_threads=2 sliced_threads=1 slices=2 nr=0 decimate=1 interlaced=0 bluray_compat=0 constrained_intra=0 bframes=1 b_pyramid=0 b_adapt=1 b_bias=0 direct=1 weightb=1 open_gop=0 weightp=2 keyint=2 keyint_min=1 scenecut=40 intra_refresh=0 rc_lookahead=2 rc=crf mbtree=1 crf=30.0 qcomp=0.60 qpmin=0 qpmax=69 qpstep=4 ip_ratio=1.40 aq=1:1.00
+Map:   0%|          | 0/45 [00:00<?, ? examples/s]Map: 100%|██████████| 45/45 [00:00<00:00, 6589.29 examples/s]
+[libx264 @ 0xfffeec554290] frame I:44    Avg QP:40.95  size:  4285
+[libx264 @ 0xfffeec554290] frame P:1     Avg QP:41.00  size:  4085
+[libx264 @ 0xfffeec554290] mb I  I16..4:  1.8% 41.4% 56.9%
+[libx264 @ 0xfffeec554290] mb P  I16..4:  8.8% 16.2% 45.0%  P16..4:  2.5% 23.8%  3.8%  0.0%  0.0%    skip: 0.0%
+[libx264 @ 0xfffeec554290] 8x8 transform intra:41.1% inter:4.2%
+[libx264 @ 0xfffeec554290] coded y,uvDC,uvAC intra: 99.2% 100.0% 100.0% inter: 100.0% 100.0% 87.5%
+[libx264 @ 0xfffeec554290] i16 v,h,dc,p:  0%  0% 100%  0%
+[libx264 @ 0xfffeec554290] i8 v,h,dc,ddl,ddr,vr,hd,vl,hu: 10%  2% 67%  4%  4%  3%  3%  4%  4%
+[libx264 @ 0xfffeec554290] i4 v,h,dc,ddl,ddr,vr,hd,vl,hu:  9%  4% 46%  9%  7%  7%  7%  6%  6%
+[libx264 @ 0xfffeec554290] i8c dc,h,v,p: 91%  1%  4%  3%
+[libx264 @ 0xfffeec554290] Weighted P-Frames: Y:0.0% UV:0.0%
+[libx264 @ 0xfffeec554290] kb/s:1027.43
+[libx264 @ 0xfffef44a5cc0] frame I:44    Avg QP:40.98  size:  4267
+[libx264 @ 0xfffef44a5cc0] frame P:1     Avg QP:41.00  size:  4263
+[libx264 @ 0xfffef44a5cc0] mb I  I16..4:  3.8% 38.8% 57.4%
+[libx264 @ 0xfffef44a5cc0] mb P  I16..4:  1.2% 96.2%  0.0%  P16..4:  0.0%  2.5%  0.0%  0.0%  0.0%    skip: 0.0%
+[libx264 @ 0xfffef44a5cc0] 8x8 transform intra:40.1% inter:100.0%
+[libx264 @ 0xfffef44a5cc0] coded y,uvDC,uvAC intra: 99.4% 100.0% 100.0% inter: 100.0% 100.0% 50.0%
+[libx264 @ 0xfffef44a5cc0] i16 v,h,dc,p:  0%  0% 94%  6%
+[libx264 @ 0xfffef44a5cc0] i8 v,h,dc,ddl,ddr,vr,hd,vl,hu:  8%  2% 68%  4%  3%  3%  3%  3%  4%
+[libx264 @ 0xfffef44a5cc0] i4 v,h,dc,ddl,ddr,vr,hd,vl,hu: 10%  4% 46%  9%  7%  7%  7%  6%  6%
+[libx264 @ 0xfffef44a5cc0] i8c dc,h,v,p: 91%  2%  4%  3%
+[libx264 @ 0xfffef44a5cc0] Weighted P-Frames: Y:0.0% UV:0.0%
+[libx264 @ 0xfffef44a5cc0] kb/s:1024.02
+[mov,mp4,m4a,3gp,3g2,mj2 @ 0x2188ce60] Auto-inserting h264_mp4toannexb bitstream filter
+[mov,mp4,m4a,3gp,3g2,mj2 @ 0x2188ce60] Auto-inserting h264_mp4toannexb bitstream filter
+[mp4 @ 0x2188d790] Starting second pass: moving the moov atom to the beginning of the file
+[mov,mp4,m4a,3gp,3g2,mj2 @ 0x218a8aa0] Auto-inserting h264_mp4toannexb bitstream filter
+[mov,mp4,m4a,3gp,3g2,mj2 @ 0x218a8aa0] Auto-inserting h264_mp4toannexb bitstream filter
+[mp4 @ 0x217df310] Starting second pass: moving the moov atom to the beginning of the file
+[OK] redo_then_keep: accepted=True outcomes=['save', 'save'] kept=[45, 45] completed=True count=2 disk={'episodes': 2, 'frames': 90, 'mp4_sizes': [389958, 391161]} baseline_gap=0.037s | redo1: first_fed_delay=0.001s frame0_tick=0.001s gap01=0.036s later_gap=0.037s later_tick=0.001s cancel_tick=0.981s | redo2: first_fed_delay=0.002s frame0_tick=0.002s gap01=0.036s later_gap=0.038s later_tick=0.001s cancel_tick=0.990s
+Daten lease not consulted (LookupError: no Daten lease injected); recording proceeds
+Scene camera unknown: smoke/omx_f_smoke-normal-1 is created without a stamp
+[libx264 @ 0xfffeec554290] using cpu capabilities: ARMv8 NEON DotProd I8MM
+[libx264 @ 0xfffeec554290] profile High, level 1.1, 4:2:0, 8-bit
+[libx264 @ 0xfffeec554290] 264 - core 165 - H.264/MPEG-4 AVC codec - Copyleft 2003-2025 - http://www.videolan.org/x264.html - options: cabac=1 ref=3 deblock=1:0:0 analyse=0x3:0x113 me=hex subme=7 psy=1 psy_rd=1.00:0.00 mixed_ref=1 me_range=16 chroma_me=1 trellis=1 8x8dct=1 cqm=0 deadzone=21,11 fast_pskip=1 chroma_qp_offset=-2 threads=2 lookahead_threads=2 sliced_threads=1 slices=2 nr=0 decimate=1 interlaced=0 bluray_compat=0 constrained_intra=0 bframes=1 b_pyramid=0 b_adapt=1 b_bias=0 direct=1 weightb=1 open_gop=0 weightp=2 keyint=2 keyint_min=1 scenecut=40 intra_refresh=0 rc_lookahead=2 rc=crf mbtree=1 crf=30.0 qcomp=0.60 qpmin=0 qpmax=69 qpstep=4 ip_ratio=1.40 aq=1:1.00
+[libx264 @ 0xfffef44a5cc0] using cpu capabilities: ARMv8 NEON DotProd I8MM
+[libx264 @ 0xfffef44a5cc0] profile High, level 1.1, 4:2:0, 8-bit
+[libx264 @ 0xfffef44a5cc0] 264 - core 165 - H.264/MPEG-4 AVC codec - Copyleft 2003-2025 - http://www.videolan.org/x264.html - options: cabac=1 ref=3 deblock=1:0:0 analyse=0x3:0x113 me=hex subme=7 psy=1 psy_rd=1.00:0.00 mixed_ref=1 me_range=16 chroma_me=1 trellis=1 8x8dct=1 cqm=0 deadzone=21,11 fast_pskip=1 chroma_qp_offset=-2 threads=2 lookahead_threads=2 sliced_threads=1 slices=2 nr=0 decimate=1 interlaced=0 bluray_compat=0 constrained_intra=0 bframes=1 b_pyramid=0 b_adapt=1 b_bias=0 direct=1 weightb=1 open_gop=0 weightp=2 keyint=2 keyint_min=1 scenecut=40 intra_refresh=0 rc_lookahead=2 rc=crf mbtree=1 crf=30.0 qcomp=0.60 qpmin=0 qpmax=69 qpstep=4 ip_ratio=1.40 aq=1:1.00
+Map:   0%|          | 0/60 [00:00<?, ? examples/s]Map: 100%|██████████| 60/60 [00:00<00:00, 6534.03 examples/s]
+[libx264 @ 0xfffeec554290] frame I:59    Avg QP:40.97  size:  4273
+[libx264 @ 0xfffeec554290] frame P:1     Avg QP:41.00  size:  4178
+[libx264 @ 0xfffeec554290] mb I  I16..4:  4.4% 34.2% 61.5%
+[libx264 @ 0xfffeec554290] mb P  I16..4: 30.0% 67.5%  0.0%  P16..4:  0.0%  2.5%  0.0%  0.0%  0.0%    skip: 0.0%
+[libx264 @ 0xfffeec554290] 8x8 transform intra:34.7% inter:50.0%
+[libx264 @ 0xfffeec554290] coded y,uvDC,uvAC intra: 99.3% 100.0% 100.0% inter: 87.5% 100.0% 100.0%
+[libx264 @ 0xfffeec554290] i16 v,h,dc,p:  0%  0% 98%  2%
+[libx264 @ 0xfffeec554290] i8 v,h,dc,ddl,ddr,vr,hd,vl,hu:  9%  3% 68%  4%  3%  3%  3%  3%  4%
+[libx264 @ 0xfffeec554290] i4 v,h,dc,ddl,ddr,vr,hd,vl,hu: 10%  4% 46%  8%  7%  7%  7%  6%  6%
+[libx264 @ 0xfffeec554290] i8c dc,h,v,p: 92%  1%  4%  2%
+[libx264 @ 0xfffeec554290] Weighted P-Frames: Y:0.0% UV:0.0%
+[libx264 @ 0xfffeec554290] kb/s:1025.26
+[libx264 @ 0xfffef44a5cc0] frame I:59    Avg QP:40.97  size:  4268
+[libx264 @ 0xfffef44a5cc0] frame P:1     Avg QP:41.00  size:  4255
+[libx264 @ 0xfffef44a5cc0] mb I  I16..4:  4.7% 41.0% 54.3%
+[libx264 @ 0xfffef44a5cc0] mb P  I16..4:  0.0% 96.2%  0.0%  P16..4:  1.2%  2.5%  0.0%  0.0%  0.0%    skip: 0.0%
+[libx264 @ 0xfffef44a5cc0] 8x8 transform intra:41.9% inter:100.0%
+[libx264 @ 0xfffef44a5cc0] coded y,uvDC,uvAC intra: 99.5% 100.0% 100.0% inter: 100.0% 100.0% 100.0%
+[libx264 @ 0xfffef44a5cc0] i16 v,h,dc,p:  0%  0% 98%  2%
+[libx264 @ 0xfffef44a5cc0] i8 v,h,dc,ddl,ddr,vr,hd,vl,hu:  9%  2% 68%  4%  3%  3%  3%  3%  4%
+[libx264 @ 0xfffef44a5cc0] i4 v,h,dc,ddl,ddr,vr,hd,vl,hu:  9%  4% 46%  9%  7%  7%  7%  6%  6%
+[libx264 @ 0xfffef44a5cc0] i8c dc,h,v,p: 92%  1%  4%  3%
+[libx264 @ 0xfffef44a5cc0] Weighted P-Frames: Y:0.0% UV:0.0%
+[libx264 @ 0xfffef44a5cc0] kb/s:1024.30
+[OK] normal_episode: completed=True count=1 fed=60 disk={'episodes': 1, 'frames': 60, 'mp4_sizes': [258154, 258392]}
+Daten lease not consulted (LookupError: no Daten lease injected); recording proceeds
+Scene camera unknown: smoke/omx_f_smoke-slot-take-1 is created without a stamp
+[libx264 @ 0xfffef43e2310] using cpu capabilities: ARMv8 NEON DotProd I8MM
+[libx264 @ 0xfffef43e2310] profile High, level 1.1, 4:2:0, 8-bit
+[libx264 @ 0xfffef43e2310] 264 - core 165 - H.264/MPEG-4 AVC codec - Copyleft 2003-2025 - http://www.videolan.org/x264.html - options: cabac=1 ref=3 deblock=1:0:0 analyse=0x3:0x113 me=hex subme=7 psy=1 psy_rd=1.00:0.00 mixed_ref=1 me_range=16 chroma_me=1 trellis=1 8x8dct=1 cqm=0 deadzone=21,11 fast_pskip=1 chroma_qp_offset=-2 threads=2 lookahead_threads=2 sliced_threads=1 slices=2 nr=0 decimate=1 interlaced=0 bluray_compat=0 constrained_intra=0 bframes=1 b_pyramid=0 b_adapt=1 b_bias=0 direct=1 weightb=1 open_gop=0 weightp=2 keyint=2 keyint_min=1 scenecut=40 intra_refresh=0 rc_lookahead=2 rc=crf mbtree=1 crf=30.0 qcomp=0.60 qpmin=0 qpmax=69 qpstep=4 ip_ratio=1.40 aq=1:1.00
+[libx264 @ 0xfffeec554290] using cpu capabilities: ARMv8 NEON DotProd I8MM
+[libx264 @ 0xfffeec554290] profile High, level 1.1, 4:2:0, 8-bit
+[libx264 @ 0xfffeec554290] 264 - core 165 - H.264/MPEG-4 AVC codec - Copyleft 2003-2025 - http://www.videolan.org/x264.html - options: cabac=1 ref=3 deblock=1:0:0 analyse=0x3:0x113 me=hex subme=7 psy=1 psy_rd=1.00:0.00 mixed_ref=1 me_range=16 chroma_me=1 trellis=1 8x8dct=1 cqm=0 deadzone=21,11 fast_pskip=1 chroma_qp_offset=-2 threads=2 lookahead_threads=2 sliced_threads=1 slices=2 nr=0 decimate=1 interlaced=0 bluray_compat=0 constrained_intra=0 bframes=1 b_pyramid=0 b_adapt=1 b_bias=0 direct=1 weightb=1 open_gop=0 weightp=2 keyint=2 keyint_min=1 scenecut=40 intra_refresh=0 rc_lookahead=2 rc=crf mbtree=1 crf=30.0 qcomp=0.60 qpmin=0 qpmax=69 qpstep=4 ip_ratio=1.40 aq=1:1.00
+Map:   0%|          | 0/300 [00:00<?, ? examples/s]Map: 100%|██████████| 300/300 [00:00<00:00, 7678.41 examples/s]
+[libx264 @ 0xfffeec554290] frame I:299   Avg QP:41.00  size:  4255
+[libx264 @ 0xfffeec554290] frame P:1     Avg QP:41.00  size:  4236
+[libx264 @ 0xfffeec554290] mb I  I16..4:  0.0% 35.4% 64.6%
+[libx264 @ 0xfffeec554290] mb P  I16..4:  0.0% 97.5%  0.0%  P16..4:  0.0%  1.2%  1.2%  0.0%  0.0%    skip: 0.0%
+[libx264 @ 0xfffeec554290] 8x8 transform intra:35.6% inter:100.0%
+[libx264 @ 0xfffeec554290] coded y,uvDC,uvAC intra: 98.9% 100.0% 100.0% inter: 100.0% 100.0% 50.0%
+[libx264 @ 0xfffeec554290] i8 v,h,dc,ddl,ddr,vr,hd,vl,hu:  5%  2% 71%  4%  2%  3%  4%  3%  6%
+[libx264 @ 0xfffeec554290] i4 v,h,dc,ddl,ddr,vr,hd,vl,hu: 11%  3% 48%  8%  6%  6%  6%  6%  6%
+[libx264 @ 0xfffeec554290] i8c dc,h,v,p: 94%  0%  3%  3%
+[libx264 @ 0xfffeec554290] Weighted P-Frames: Y:0.0% UV:0.0%
+[libx264 @ 0xfffeec554290] kb/s:1021.15
+[libx264 @ 0xfffef43e2310] frame I:299   Avg QP:41.00  size:  4269
+[libx264 @ 0xfffef43e2310] frame P:1     Avg QP:41.00  size:  4255
+[libx264 @ 0xfffef43e2310] mb I  I16..4:  0.0% 41.2% 58.8%
+[libx264 @ 0xfffef43e2310] mb P  I16..4:  1.2% 93.8%  0.0%  P16..4:  0.0%  3.8%  1.2%  0.0%  0.0%    skip: 0.0%
+[libx264 @ 0xfffef43e2310] 8x8 transform intra:41.3% inter:50.0%
+[libx264 @ 0xfffef43e2310] coded y,uvDC,uvAC intra: 99.8% 100.0% 100.0% inter: 100.0% 100.0% 50.0%
+[libx264 @ 0xfffef43e2310] i16 v,h,dc,p:  0%  0% 100%  0%
+[libx264 @ 0xfffef43e2310] i8 v,h,dc,ddl,ddr,vr,hd,vl,hu: 12%  3% 62%  6%  3%  3%  3%  4%  3%
+[libx264 @ 0xfffef43e2310] i4 v,h,dc,ddl,ddr,vr,hd,vl,hu:  6%  4% 49%  9%  7%  7%  7%  6%  6%
+[libx264 @ 0xfffef43e2310] i8c dc,h,v,p: 92%  1%  5%  2%
+[libx264 @ 0xfffef43e2310] Weighted P-Frames: Y:0.0% UV:0.0%
+[libx264 @ 0xfffef43e2310] kb/s:1024.49
+[OK] slot_sampler_take: completed=True recorded=300 disk={'episodes': 1, 'frames': 300, 'mp4_sizes': [1280693, 1284871]} lost=0 repeats={'gripper': 0, 'scene': 0} skips={'gripper': 0, 'scene': 0} odd_steps={'gripper': [], 'scene': []} warning=''
+Daten lease not consulted (LookupError: no Daten lease injected); recording proceeds
+Scene camera unknown: smoke/omx_f_smoke-multitask-1 is created without a stamp
+[libx264 @ 0xfffed00015f0] using cpu capabilities: ARMv8 NEON DotProd I8MM
+[libx264 @ 0xfffed00015f0] profile High, level 1.1, 4:2:0, 8-bit
+[libx264 @ 0xfffed00015f0] 264 - core 165 - H.264/MPEG-4 AVC codec - Copyleft 2003-2025 - http://www.videolan.org/x264.html - options: cabac=1 ref=3 deblock=1:0:0 analyse=0x3:0x113 me=hex subme=7 psy=1 psy_rd=1.00:0.00 mixed_ref=1 me_range=16 chroma_me=1 trellis=1 8x8dct=1 cqm=0 deadzone=21,11 fast_pskip=1 chroma_qp_offset=-2 threads=2 lookahead_threads=2 sliced_threads=1 slices=2 nr=0 decimate=1 interlaced=0 bluray_compat=0 constrained_intra=0 bframes=1 b_pyramid=0 b_adapt=1 b_bias=0 direct=1 weightb=1 open_gop=0 weightp=2 keyint=2 keyint_min=1 scenecut=40 intra_refresh=0 rc_lookahead=2 rc=crf mbtree=1 crf=30.0 qcomp=0.60 qpmin=0 qpmax=69 qpstep=4 ip_ratio=1.40 aq=1:1.00
+[libx264 @ 0xfffecc0015f0] using cpu capabilities: ARMv8 NEON DotProd I8MM
+[libx264 @ 0xfffecc0015f0] profile High, level 1.1, 4:2:0, 8-bit
+[libx264 @ 0xfffecc0015f0] 264 - core 165 - H.264/MPEG-4 AVC codec - Copyleft 2003-2025 - http://www.videolan.org/x264.html - options: cabac=1 ref=3 deblock=1:0:0 analyse=0x3:0x113 me=hex subme=7 psy=1 psy_rd=1.00:0.00 mixed_ref=1 me_range=16 chroma_me=1 trellis=1 8x8dct=1 cqm=0 deadzone=21,11 fast_pskip=1 chroma_qp_offset=-2 threads=2 lookahead_threads=2 sliced_threads=1 slices=2 nr=0 decimate=1 interlaced=0 bluray_compat=0 constrained_intra=0 bframes=1 b_pyramid=0 b_adapt=1 b_bias=0 direct=1 weightb=1 open_gop=0 weightp=2 keyint=2 keyint_min=1 scenecut=40 intra_refresh=0 rc_lookahead=2 rc=crf mbtree=1 crf=30.0 qcomp=0.60 qpmin=0 qpmax=69 qpstep=4 ip_ratio=1.40 aq=1:1.00
+Map:   0%|          | 0/30 [00:00<?, ? examples/s]Map: 100%|██████████| 30/30 [00:00<00:00, 5928.62 examples/s]
+[libx264 @ 0xfffed00015f0] frame I:29    Avg QP:40.98  size:  4269
+[libx264 @ 0xfffed00015f0] frame P:1     Avg QP:41.00  size:  4212
+[libx264 @ 0xfffed00015f0] mb I  I16..4:  5.5% 33.3% 61.2%
+[libx264 @ 0xfffed00015f0] mb P  I16..4: 16.2% 80.0%  0.0%  P16..4:  0.0%  3.8%  0.0%  0.0%  0.0%    skip: 0.0%
+[libx264 @ 0xfffed00015f0] 8x8 transform intra:34.9% inter:100.0%
+[libx264 @ 0xfffed00015f0] coded y,uvDC,uvAC intra: 99.3% 100.0% 100.0% inter: 100.0% 100.0% 100.0%
+[libx264 @ 0xfffed00015f0] i16 v,h,dc,p:  0%  0% 99%  1%
+[libx264 @ 0xfffed00015f0] i8 v,h,dc,ddl,ddr,vr,hd,vl,hu:  8%  2% 68%  4%  3%  3%  3%  4%  5%
+[libx264 @ 0xfffed00015f0] i4 v,h,dc,ddl,ddr,vr,hd,vl,hu: 10%  4% 45%  8%  7%  7%  7%  6%  6%
+[libx264 @ 0xfffed00015f0] i8c dc,h,v,p: 92%  1%  4%  3%
+[libx264 @ 0xfffed00015f0] Weighted P-Frames: Y:0.0% UV:0.0%
+[libx264 @ 0xfffed00015f0] kb/s:1024.13
+[libx264 @ 0xfffecc0015f0] frame I:29    Avg QP:40.97  size:  4270
+[libx264 @ 0xfffecc0015f0] frame P:1     Avg QP:41.00  size:  4139
+[libx264 @ 0xfffecc0015f0] mb I  I16..4:  2.9% 42.6% 54.4%
+[libx264 @ 0xfffecc0015f0] mb P  I16..4: 18.8% 66.2%  3.8%  P16..4:  5.0%  5.0%  1.2%  0.0%  0.0%    skip: 0.0%
+[libx264 @ 0xfffecc0015f0] 8x8 transform intra:43.6% inter:11.1%
+[libx264 @ 0xfffecc0015f0] coded y,uvDC,uvAC intra: 99.5% 100.0% 100.0% inter: 100.0% 100.0% 88.9%
+[libx264 @ 0xfffecc0015f0] i16 v,h,dc,p:  0%  0% 100%  0%
+[libx264 @ 0xfffecc0015f0] i8 v,h,dc,ddl,ddr,vr,hd,vl,hu: 10%  2% 69%  3%  3%  3%  3%  3%  4%
+[libx264 @ 0xfffecc0015f0] i4 v,h,dc,ddl,ddr,vr,hd,vl,hu:  9%  4% 46%  9%  7%  7%  7%  6%  6%
+[libx264 @ 0xfffecc0015f0] i8c dc,h,v,p: 91%  1%  5%  3%
+[libx264 @ 0xfffecc0015f0] Weighted P-Frames: Y:0.0% UV:0.0%
+[libx264 @ 0xfffecc0015f0] kb/s:1023.66
+[OK] multitask_next_first_warmup: completed=True count_after_empty_save=0 count=1 disk={'episodes': 1, 'frames': 30, 'mp4_sizes': [129766, 129824]}
+Daten lease not consulted (LookupError: no Daten lease injected); recording proceeds
+Scene camera unknown: smoke/omx_f_smoke-source-gap-1 is created without a stamp
+[libx264 @ 0xfffed04a0440] using cpu capabilities: ARMv8 NEON DotProd I8MM
+[libx264 @ 0xfffed04a0440] profile High, level 1.1, 4:2:0, 8-bit
+[libx264 @ 0xfffed04a0440] 264 - core 165 - H.264/MPEG-4 AVC codec - Copyleft 2003-2025 - http://www.videolan.org/x264.html - options: cabac=1 ref=3 deblock=1:0:0 analyse=0x3:0x113 me=hex subme=7 psy=1 psy_rd=1.00:0.00 mixed_ref=1 me_range=16 chroma_me=1 trellis=1 8x8dct=1 cqm=0 deadzone=21,11 fast_pskip=1 chroma_qp_offset=-2 threads=2 lookahead_threads=2 sliced_threads=1 slices=2 nr=0 decimate=1 interlaced=0 bluray_compat=0 constrained_intra=0 bframes=1 b_pyramid=0 b_adapt=1 b_bias=0 direct=1 weightb=1 open_gop=0 weightp=2 keyint=2 keyint_min=1 scenecut=40 intra_refresh=0 rc_lookahead=2 rc=crf mbtree=1 crf=30.0 qcomp=0.60 qpmin=0 qpmax=69 qpstep=4 ip_ratio=1.40 aq=1:1.00
+[libx264 @ 0xfffecc4a09e0] using cpu capabilities: ARMv8 NEON DotProd I8MM
+[libx264 @ 0xfffecc4a09e0] profile High, level 1.1, 4:2:0, 8-bit
+[libx264 @ 0xfffecc4a09e0] 264 - core 165 - H.264/MPEG-4 AVC codec - Copyleft 2003-2025 - http://www.videolan.org/x264.html - options: cabac=1 ref=3 deblock=1:0:0 analyse=0x3:0x113 me=hex subme=7 psy=1 psy_rd=1.00:0.00 mixed_ref=1 me_range=16 chroma_me=1 trellis=1 8x8dct=1 cqm=0 deadzone=21,11 fast_pskip=1 chroma_qp_offset=-2 threads=2 lookahead_threads=2 sliced_threads=1 slices=2 nr=0 decimate=1 interlaced=0 bluray_compat=0 constrained_intra=0 bframes=1 b_pyramid=0 b_adapt=1 b_bias=0 direct=1 weightb=1 open_gop=0 weightp=2 keyint=2 keyint_min=1 scenecut=40 intra_refresh=0 rc_lookahead=2 rc=crf mbtree=1 crf=30.0 qcomp=0.60 qpmin=0 qpmax=69 qpstep=4 ip_ratio=1.40 aq=1:1.00
+[WARNUNG] Signalaussetzer: Der Leader-Arm hat in Episode 1 kurz keine Daten geliefert. Die Episode wird neu aufgenommen.
+[libx264 @ 0xfffecc4a09e0] frame I:44    Avg QP:40.97  size:  4276
+[libx264 @ 0xfffecc4a09e0] frame P:1     Avg QP:41.00  size:  4062
+[libx264 @ 0xfffecc4a09e0] mb I  I16..4:  3.1% 41.6% 55.3%
+[libx264 @ 0xfffecc4a09e0] mb P  I16..4: 48.8%  0.0% 40.0%  P16..4:  0.0%  7.5%  3.8%  0.0%  0.0%    skip: 0.0%
+[libx264 @ 0xfffecc4a09e0] 8x8 transform intra:40.8% inter:0.0%
+[libx264 @ 0xfffecc4a09e0] coded y,uvDC,uvAC intra: 99.5% 100.0% 100.0% inter: 100.0% 100.0% 77.8%
+[libx264 @ 0xfffecc4a09e0] i16 v,h,dc,p:  0%  0% 97%  3%
+[libx264 @ 0xfffecc4a09e0] i8 v,h,dc,ddl,ddr,vr,hd,vl,hu:  9%  2% 68%  4%  3%  3%  3%  3%  4%
+[libx264 @ 0xfffecc4a09e0] i4 v,h,dc,ddl,ddr,vr,hd,vl,hu:  9%  4% 46%  9%  7%  7%  7%  6%  6%
+[libx264 @ 0xfffecc4a09e0] i8c dc,h,v,p: 92%  1%  5%  3%
+[libx264 @ 0xfffecc4a09e0] Weighted P-Frames: Y:0.0% UV:0.0%
+[libx264 @ 0xfffecc4a09e0] kb/s:1025.11
+[libx264 @ 0xfffed04a0440] frame I:44    Avg QP:40.98  size:  4283
+[libx264 @ 0xfffed04a0440] frame P:1     Avg QP:41.00  size:  4253
+[libx264 @ 0xfffed04a0440] mb I  I16..4:  3.6% 32.5% 63.9%
+[libx264 @ 0xfffed04a0440] mb P  I16..4:  6.2% 91.2%  0.0%  P16..4:  0.0%  2.5%  0.0%  0.0%  0.0%    skip: 0.0%
+[libx264 @ 0xfffed04a0440] 8x8 transform intra:33.8% inter:100.0%
+[libx264 @ 0xfffed04a0440] coded y,uvDC,uvAC intra: 99.4% 100.0% 100.0% inter: 100.0% 100.0% 100.0%
+[libx264 @ 0xfffed04a0440] i16 v,h,dc,p:  0%  0% 98%  2%
+[libx264 @ 0xfffed04a0440] i8 v,h,dc,ddl,ddr,vr,hd,vl,hu:  9%  2% 68%  4%  3%  3%  3%  3%  4%
+[libx264 @ 0xfffed04a0440] i4 v,h,dc,ddl,ddr,vr,hd,vl,hu:  9%  4% 46%  8%  7%  7%  7%  6%  6%
+[libx264 @ 0xfffed04a0440] i8c dc,h,v,p: 92%  1%  4%  2%
+[libx264 @ 0xfffed04a0440] Weighted P-Frames: Y:0.0% UV:0.0%
+[libx264 @ 0xfffed04a0440] kb/s:1027.86
+[libx264 @ 0xfffed051d630] using cpu capabilities: ARMv8 NEON DotProd I8MM
+[libx264 @ 0xfffed051d630] profile High, level 1.1, 4:2:0, 8-bit
+[libx264 @ 0xfffed051d630] 264 - core 165 - H.264/MPEG-4 AVC codec - Copyleft 2003-2025 - http://www.videolan.org/x264.html - options: cabac=1 ref=3 deblock=1:0:0 analyse=0x3:0x113 me=hex subme=7 psy=1 psy_rd=1.00:0.00 mixed_ref=1 me_range=16 chroma_me=1 trellis=1 8x8dct=1 cqm=0 deadzone=21,11 fast_pskip=1 chroma_qp_offset=-2 threads=2 lookahead_threads=2 sliced_threads=1 slices=2 nr=0 decimate=1 interlaced=0 bluray_compat=0 constrained_intra=0 bframes=1 b_pyramid=0 b_adapt=1 b_bias=0 direct=1 weightb=1 open_gop=0 weightp=2 keyint=2 keyint_min=1 scenecut=40 intra_refresh=0 rc_lookahead=2 rc=crf mbtree=1 crf=30.0 qcomp=0.60 qpmin=0 qpmax=69 qpstep=4 ip_ratio=1.40 aq=1:1.00
+[libx264 @ 0xfffecc4991d0] using cpu capabilities: ARMv8 NEON DotProd I8MM
+[libx264 @ 0xfffecc4991d0] profile High, level 1.1, 4:2:0, 8-bit
+[libx264 @ 0xfffecc4991d0] 264 - core 165 - H.264/MPEG-4 AVC codec - Copyleft 2003-2025 - http://www.videolan.org/x264.html - options: cabac=1 ref=3 deblock=1:0:0 analyse=0x3:0x113 me=hex subme=7 psy=1 psy_rd=1.00:0.00 mixed_ref=1 me_range=16 chroma_me=1 trellis=1 8x8dct=1 cqm=0 deadzone=21,11 fast_pskip=1 chroma_qp_offset=-2 threads=2 lookahead_threads=2 sliced_threads=1 slices=2 nr=0 decimate=1 interlaced=0 bluray_compat=0 constrained_intra=0 bframes=1 b_pyramid=0 b_adapt=1 b_bias=0 direct=1 weightb=1 open_gop=0 weightp=2 keyint=2 keyint_min=1 scenecut=40 intra_refresh=0 rc_lookahead=2 rc=crf mbtree=1 crf=30.0 qcomp=0.60 qpmin=0 qpmax=69 qpstep=4 ip_ratio=1.40 aq=1:1.00
+[WARNUNG] Signalaussetzer: Der Leader-Arm hat in Episode 1 kurz keine Daten geliefert. Die Episode wird neu aufgenommen.
+[libx264 @ 0xfffecc4991d0] frame I:44    Avg QP:40.95  size:  4271
+[libx264 @ 0xfffecc4991d0] frame P:1     Avg QP:40.50  size:  4419
+[libx264 @ 0xfffecc4991d0] mb I  I16..4:  3.2% 41.8% 55.0%
+[libx264 @ 0xfffecc4991d0] mb P  I16..4:  5.0% 92.5%  0.0%  P16..4:  1.2%  1.2%  0.0%  0.0%  0.0%    skip: 0.0%
+[libx264 @ 0xfffecc4991d0] 8x8 transform intra:42.9% inter:100.0%
+[libx264 @ 0xfffecc4991d0] coded y,uvDC,uvAC intra: 99.4% 100.0% 100.0% inter: 100.0% 100.0% 50.0%
+[libx264 @ 0xfffecc4991d0] i16 v,h,dc,p:  0%  0% 98%  2%
+[libx264 @ 0xfffecc4991d0] i8 v,h,dc,ddl,ddr,vr,hd,vl,hu:  9%  2% 68%  4%  3%  3%  3%  4%  4%
+[libx264 @ 0xfffecc4991d0] i4 v,h,dc,ddl,ddr,vr,hd,vl,hu: 10%  4% 46%  9%  7%  7%  7%  6%  6%
+[libx264 @ 0xfffecc4991d0] i8c dc,h,v,p: 92%  1%  4%  3%
+[libx264 @ 0xfffecc4991d0] Weighted P-Frames: Y:0.0% UV:0.0%
+[libx264 @ 0xfffecc4991d0] kb/s:1025.90
+[libx264 @ 0xfffed051d630] frame I:44    Avg QP:40.98  size:  4253
+[libx264 @ 0xfffed051d630] frame P:1     Avg QP:41.00  size:  4184
+[libx264 @ 0xfffed051d630] mb I  I16..4:  6.1% 38.1% 55.8%
+[libx264 @ 0xfffed051d630] mb P  I16..4:  0.0% 90.0%  1.2%  P16..4:  0.0%  7.5%  1.2%  0.0%  0.0%    skip: 0.0%
+[libx264 @ 0xfffed051d630] 8x8 transform intra:39.4% inter:28.6%
+[libx264 @ 0xfffed051d630] coded y,uvDC,uvAC intra: 99.5% 100.0% 100.0% inter: 100.0% 100.0% 71.4%
+[libx264 @ 0xfffed051d630] i16 v,h,dc,p:  0%  0% 97%  3%
+[libx264 @ 0xfffed051d630] i8 v,h,dc,ddl,ddr,vr,hd,vl,hu: 10%  3% 66%  4%  3%  3%  3%  3%  4%
+[libx264 @ 0xfffed051d630] i4 v,h,dc,ddl,ddr,vr,hd,vl,hu:  9%  4% 46%  9%  7%  7%  7%  6%  6%
+[libx264 @ 0xfffed051d630] i8c dc,h,v,p: 92%  1%  4%  2%
+[libx264 @ 0xfffed051d630] Weighted P-Frames: Y:0.0% UV:0.0%
+[libx264 @ 0xfffed051d630] kb/s:1020.37
+[libx264 @ 0xfffed0419e20] using cpu capabilities: ARMv8 NEON DotProd I8MM
+[libx264 @ 0xfffed0419e20] profile High, level 1.1, 4:2:0, 8-bit
+[libx264 @ 0xfffed0419e20] 264 - core 165 - H.264/MPEG-4 AVC codec - Copyleft 2003-2025 - http://www.videolan.org/x264.html - options: cabac=1 ref=3 deblock=1:0:0 analyse=0x3:0x113 me=hex subme=7 psy=1 psy_rd=1.00:0.00 mixed_ref=1 me_range=16 chroma_me=1 trellis=1 8x8dct=1 cqm=0 deadzone=21,11 fast_pskip=1 chroma_qp_offset=-2 threads=2 lookahead_threads=2 sliced_threads=1 slices=2 nr=0 decimate=1 interlaced=0 bluray_compat=0 constrained_intra=0 bframes=1 b_pyramid=0 b_adapt=1 b_bias=0 direct=1 weightb=1 open_gop=0 weightp=2 keyint=2 keyint_min=1 scenecut=40 intra_refresh=0 rc_lookahead=2 rc=crf mbtree=1 crf=30.0 qcomp=0.60 qpmin=0 qpmax=69 qpstep=4 ip_ratio=1.40 aq=1:1.00
+[libx264 @ 0xfffecc49f110] using cpu capabilities: ARMv8 NEON DotProd I8MM
+[libx264 @ 0xfffecc49f110] profile High, level 1.1, 4:2:0, 8-bit
+[libx264 @ 0xfffecc49f110] 264 - core 165 - H.264/MPEG-4 AVC codec - Copyleft 2003-2025 - http://www.videolan.org/x264.html - options: cabac=1 ref=3 deblock=1:0:0 analyse=0x3:0x113 me=hex subme=7 psy=1 psy_rd=1.00:0.00 mixed_ref=1 me_range=16 chroma_me=1 trellis=1 8x8dct=1 cqm=0 deadzone=21,11 fast_pskip=1 chroma_qp_offset=-2 threads=2 lookahead_threads=2 sliced_threads=1 slices=2 nr=0 decimate=1 interlaced=0 bluray_compat=0 constrained_intra=0 bframes=1 b_pyramid=0 b_adapt=1 b_bias=0 direct=1 weightb=1 open_gop=0 weightp=2 keyint=2 keyint_min=1 scenecut=40 intra_refresh=0 rc_lookahead=2 rc=crf mbtree=1 crf=30.0 qcomp=0.60 qpmin=0 qpmax=69 qpstep=4 ip_ratio=1.40 aq=1:1.00
+[WARNUNG] Signalaussetzer: Der Leader-Arm hat in Episode 1 kurz keine Daten geliefert. Die Episode konnte auch nach zwei Wiederholungen nicht ohne Signal- oder Bildverlust aufgenommen werden und wurde trotzdem gespeichert; nimm sie neu auf, wenn sie wichtig ist.
+Map:   0%|          | 0/45 [00:00<?, ? examples/s]Map: 100%|██████████| 45/45 [00:00<00:00, 6792.76 examples/s]
+[libx264 @ 0xfffecc49f110] frame I:44    Avg QP:40.94  size:  4297
+[libx264 @ 0xfffecc49f110] frame P:1     Avg QP:41.00  size:  4162
+[libx264 @ 0xfffecc49f110] mb I  I16..4:  3.7% 27.6% 68.7%
+[libx264 @ 0xfffecc49f110] mb P  I16..4:  0.0% 91.2%  1.2%  P16..4:  1.2%  3.8%  2.5%  0.0%  0.0%    skip: 0.0%
+[libx264 @ 0xfffecc49f110] 8x8 transform intra:29.0% inter:33.3%
+[libx264 @ 0xfffecc49f110] coded y,uvDC,uvAC intra: 99.2% 100.0% 100.0% inter: 100.0% 100.0% 83.3%
+[libx264 @ 0xfffecc49f110] i16 v,h,dc,p:  0%  0% 99%  1%
+[libx264 @ 0xfffecc49f110] i8 v,h,dc,ddl,ddr,vr,hd,vl,hu: 10%  2% 67%  4%  4%  3%  3%  4%  3%
+[libx264 @ 0xfffecc49f110] i4 v,h,dc,ddl,ddr,vr,hd,vl,hu:  9%  4% 46%  9%  7%  7%  7%  6%  6%
+[libx264 @ 0xfffecc49f110] i8c dc,h,v,p: 92%  1%  4%  3%
+[libx264 @ 0xfffecc49f110] Weighted P-Frames: Y:0.0% UV:0.0%
+[libx264 @ 0xfffecc49f110] kb/s:1030.55
+[libx264 @ 0xfffed0419e20] frame I:44    Avg QP:40.98  size:  4279
+[libx264 @ 0xfffed0419e20] frame P:1     Avg QP:41.00  size:  4034
+[libx264 @ 0xfffed0419e20] mb I  I16..4:  1.2% 38.1% 60.7%
+[libx264 @ 0xfffed0419e20] mb P  I16..4: 50.0% 26.2% 16.2%  P16..4:  0.0%  6.2%  1.2%  0.0%  0.0%    skip: 0.0%
+[libx264 @ 0xfffed0419e20] 8x8 transform intra:37.9% inter:0.0%
+[libx264 @ 0xfffed0419e20] coded y,uvDC,uvAC intra: 99.4% 100.0% 100.0% inter: 100.0% 100.0% 83.3%
+[libx264 @ 0xfffed0419e20] i16 v,h,dc,p:  0%  0% 95%  5%
+[libx264 @ 0xfffed0419e20] i8 v,h,dc,ddl,ddr,vr,hd,vl,hu:  9%  2% 68%  4%  3%  3%  3%  3%  4%
+[libx264 @ 0xfffed0419e20] i4 v,h,dc,ddl,ddr,vr,hd,vl,hu:  9%  4% 46%  9%  7%  7%  7%  6%  6%
+[libx264 @ 0xfffed0419e20] i8c dc,h,v,p: 92%  2%  4%  2%
+[libx264 @ 0xfffed0419e20] Weighted P-Frames: Y:0.0% UV:0.0%
+[libx264 @ 0xfffed0419e20] kb/s:1025.62
+[OK] source_gap_redo: completed=True takes=[45, 45, 45] count=1 disk={'episodes': 1, 'frames': 45, 'mp4_sizes': [194247, 195172]} warnings=['[WARNUNG] Signalaussetzer: Der Leader-Arm hat in E', '[WARNUNG] Signalaussetzer: Der Leader-Arm hat in E', '[WARNUNG] Signalaussetzer: Der Leader-Arm hat in E']
+Daten lease not consulted (LookupError: no Daten lease injected); recording proceeds
+Scene camera unknown: smoke/omx_f_smoke-discard-timing-1 is created without a stamp
+[libx264 @ 0xfffed049a0f0] using cpu capabilities: ARMv8 NEON DotProd I8MM
+[libx264 @ 0xfffed049a0f0] profile High, level 1.1, 4:2:0, 8-bit
+[libx264 @ 0xfffed049a0f0] 264 - core 165 - H.264/MPEG-4 AVC codec - Copyleft 2003-2025 - http://www.videolan.org/x264.html - options: cabac=1 ref=3 deblock=1:0:0 analyse=0x3:0x113 me=hex subme=7 psy=1 psy_rd=1.00:0.00 mixed_ref=1 me_range=16 chroma_me=1 trellis=1 8x8dct=1 cqm=0 deadzone=21,11 fast_pskip=1 chroma_qp_offset=-2 threads=2 lookahead_threads=2 sliced_threads=1 slices=2 nr=0 decimate=1 interlaced=0 bluray_compat=0 constrained_intra=0 bframes=1 b_pyramid=0 b_adapt=1 b_bias=0 direct=1 weightb=1 open_gop=0 weightp=2 keyint=2 keyint_min=1 scenecut=40 intra_refresh=0 rc_lookahead=2 rc=crf mbtree=1 crf=30.0 qcomp=0.60 qpmin=0 qpmax=69 qpstep=4 ip_ratio=1.40 aq=1:1.00
+[libx264 @ 0xfffecc4c6310] using cpu capabilities: ARMv8 NEON DotProd I8MM
+[libx264 @ 0xfffecc4c6310] profile High, level 1.1, 4:2:0, 8-bit
+[libx264 @ 0xfffecc4c6310] 264 - core 165 - H.264/MPEG-4 AVC codec - Copyleft 2003-2025 - http://www.videolan.org/x264.html - options: cabac=1 ref=3 deblock=1:0:0 analyse=0x3:0x113 me=hex subme=7 psy=1 psy_rd=1.00:0.00 mixed_ref=1 me_range=16 chroma_me=1 trellis=1 8x8dct=1 cqm=0 deadzone=21,11 fast_pskip=1 chroma_qp_offset=-2 threads=2 lookahead_threads=2 sliced_threads=1 slices=2 nr=0 decimate=1 interlaced=0 bluray_compat=0 constrained_intra=0 bframes=1 b_pyramid=0 b_adapt=1 b_bias=0 direct=1 weightb=1 open_gop=0 weightp=2 keyint=2 keyint_min=1 scenecut=40 intra_refresh=0 rc_lookahead=2 rc=crf mbtree=1 crf=30.0 qcomp=0.60 qpmin=0 qpmax=69 qpstep=4 ip_ratio=1.40 aq=1:1.00
+[libx264 @ 0xfffecc4c6310] frame I:29    Avg QP:40.97  size:  4285
+[libx264 @ 0xfffecc4c6310] frame P:1     Avg QP:41.00  size:  4161
+[libx264 @ 0xfffecc4c6310] mb I  I16..4:  5.3% 30.5% 64.2%
+[libx264 @ 0xfffecc4c6310] mb P  I16..4: 37.5% 61.2%  0.0%  P16..4:  1.2%  0.0%  0.0%  0.0%  0.0%    skip: 0.0%
+[libx264 @ 0xfffecc4c6310] 8x8 transform intra:31.5% inter:0.0%
+[libx264 @ 0xfffecc4c6310] coded y,uvDC,uvAC intra: 99.4% 100.0% 100.0% inter: 100.0% 100.0% 100.0%
+[libx264 @ 0xfffecc4c6310] i16 v,h,dc,p:  0%  0% 97%  3%
+[libx264 @ 0xfffecc4c6310] i8 v,h,dc,ddl,ddr,vr,hd,vl,hu: 10%  2% 68%  4%  3%  3%  3%  3%  4%
+[libx264 @ 0xfffecc4c6310] i4 v,h,dc,ddl,ddr,vr,hd,vl,hu:  9%  4% 46%  8%  7%  7%  7%  6%  6%
+[libx264 @ 0xfffecc4c6310] i8c dc,h,v,p: 92%  1%  4%  2%
+[libx264 @ 0xfffecc4c6310] Weighted P-Frames: Y:0.0% UV:0.0%
+[libx264 @ 0xfffecc4c6310] kb/s:1027.38
+[libx264 @ 0xfffed049a0f0] frame I:29    Avg QP:40.97  size:  4276
+[libx264 @ 0xfffed049a0f0] frame P:1     Avg QP:41.00  size:  4159
+[libx264 @ 0xfffed049a0f0] mb I  I16..4:  3.2% 42.5% 54.3%
+[libx264 @ 0xfffed049a0f0] mb P  I16..4: 50.0% 47.5%  0.0%  P16..4:  0.0%  1.2%  1.2%  0.0%  0.0%    skip: 0.0%
+[libx264 @ 0xfffed049a0f0] 8x8 transform intra:42.7% inter:100.0%
+[libx264 @ 0xfffed049a0f0] coded y,uvDC,uvAC intra: 99.5% 100.0% 100.0% inter: 100.0% 100.0% 50.0%
+[libx264 @ 0xfffed049a0f0] i16 v,h,dc,p:  0%  0% 99%  1%
+[libx264 @ 0xfffed049a0f0] i8 v,h,dc,ddl,ddr,vr,hd,vl,hu: 10%  2% 69%  4%  3%  3%  3%  3%  4%
+[libx264 @ 0xfffed049a0f0] i4 v,h,dc,ddl,ddr,vr,hd,vl,hu:  9%  4% 46%  9%  7%  7%  7%  6%  6%
+[libx264 @ 0xfffed049a0f0] i8c dc,h,v,p: 91%  1%  5%  3%
+[libx264 @ 0xfffed049a0f0] Weighted P-Frames: Y:0.0% UV:0.0%
+[libx264 @ 0xfffed049a0f0] kb/s:1025.31
+[OK] official_discard_timing: discard step took 0.985s (limit 1.5s) no_frame_in_it=True
+Daten lease not consulted (LookupError: no Daten lease injected); recording proceeds
+Scene camera unknown: smoke/omx_f_smoke-queued-finish-1 is created without a stamp
+[libx264 @ 0xfffecc01bd20] using cpu capabilities: ARMv8 NEON DotProd I8MM
+[libx264 @ 0xfffecc01bd20] profile High, level 1.1, 4:2:0, 8-bit
+[libx264 @ 0xfffecc01bd20] 264 - core 165 - H.264/MPEG-4 AVC codec - Copyleft 2003-2025 - http://www.videolan.org/x264.html - options: cabac=1 ref=3 deblock=1:0:0 analyse=0x3:0x113 me=hex subme=7 psy=1 psy_rd=1.00:0.00 mixed_ref=1 me_range=16 chroma_me=1 trellis=1 8x8dct=1 cqm=0 deadzone=21,11 fast_pskip=1 chroma_qp_offset=-2 threads=2 lookahead_threads=2 sliced_threads=1 slices=2 nr=0 decimate=1 interlaced=0 bluray_compat=0 constrained_intra=0 bframes=1 b_pyramid=0 b_adapt=1 b_bias=0 direct=1 weightb=1 open_gop=0 weightp=2 keyint=2 keyint_min=1 scenecut=40 intra_refresh=0 rc_lookahead=2 rc=crf mbtree=1 crf=30.0 qcomp=0.60 qpmin=0 qpmax=69 qpstep=4 ip_ratio=1.40 aq=1:1.00
+[libx264 @ 0xfffed03d8060] using cpu capabilities: ARMv8 NEON DotProd I8MM
+[libx264 @ 0xfffed03d8060] profile High, level 1.1, 4:2:0, 8-bit
+[libx264 @ 0xfffed03d8060] 264 - core 165 - H.264/MPEG-4 AVC codec - Copyleft 2003-2025 - http://www.videolan.org/x264.html - options: cabac=1 ref=3 deblock=1:0:0 analyse=0x3:0x113 me=hex subme=7 psy=1 psy_rd=1.00:0.00 mixed_ref=1 me_range=16 chroma_me=1 trellis=1 8x8dct=1 cqm=0 deadzone=21,11 fast_pskip=1 chroma_qp_offset=-2 threads=2 lookahead_threads=2 sliced_threads=1 slices=2 nr=0 decimate=1 interlaced=0 bluray_compat=0 constrained_intra=0 bframes=1 b_pyramid=0 b_adapt=1 b_bias=0 direct=1 weightb=1 open_gop=0 weightp=2 keyint=2 keyint_min=1 scenecut=40 intra_refresh=0 rc_lookahead=2 rc=crf mbtree=1 crf=30.0 qcomp=0.60 qpmin=0 qpmax=69 qpstep=4 ip_ratio=1.40 aq=1:1.00
+Map:   0%|          | 0/45 [00:00<?, ? examples/s]Map: 100%|██████████| 45/45 [00:00<00:00, 6377.12 examples/s]
+[libx264 @ 0xfffecc01bd20] frame I:44    Avg QP:40.98  size:  4283
+[libx264 @ 0xfffecc01bd20] frame P:1     Avg QP:41.00  size:  4253
+[libx264 @ 0xfffecc01bd20] mb I  I16..4:  3.6% 32.5% 63.9%
+[libx264 @ 0xfffecc01bd20] mb P  I16..4:  6.2% 91.2%  0.0%  P16..4:  0.0%  2.5%  0.0%  0.0%  0.0%    skip: 0.0%
+[libx264 @ 0xfffecc01bd20] 8x8 transform intra:33.8% inter:100.0%
+[libx264 @ 0xfffecc01bd20] coded y,uvDC,uvAC intra: 99.4% 100.0% 100.0% inter: 100.0% 100.0% 100.0%
+[libx264 @ 0xfffecc01bd20] i16 v,h,dc,p:  0%  0% 98%  2%
+[libx264 @ 0xfffecc01bd20] i8 v,h,dc,ddl,ddr,vr,hd,vl,hu:  9%  2% 68%  4%  3%  3%  3%  3%  4%
+[libx264 @ 0xfffecc01bd20] i4 v,h,dc,ddl,ddr,vr,hd,vl,hu:  9%  4% 46%  8%  7%  7%  7%  6%  6%
+[libx264 @ 0xfffecc01bd20] i8c dc,h,v,p: 92%  1%  4%  2%
+[libx264 @ 0xfffecc01bd20] Weighted P-Frames: Y:0.0% UV:0.0%
+[libx264 @ 0xfffecc01bd20] kb/s:1027.86
+[libx264 @ 0xfffed03d8060] frame I:44    Avg QP:40.97  size:  4276
+[libx264 @ 0xfffed03d8060] frame P:1     Avg QP:41.00  size:  4062
+[libx264 @ 0xfffed03d8060] mb I  I16..4:  3.1% 41.6% 55.3%
+[libx264 @ 0xfffed03d8060] mb P  I16..4: 48.8%  0.0% 40.0%  P16..4:  0.0%  7.5%  3.8%  0.0%  0.0%    skip: 0.0%
+[libx264 @ 0xfffed03d8060] 8x8 transform intra:40.8% inter:0.0%
+[libx264 @ 0xfffed03d8060] coded y,uvDC,uvAC intra: 99.5% 100.0% 100.0% inter: 100.0% 100.0% 77.8%
+[libx264 @ 0xfffed03d8060] i16 v,h,dc,p:  0%  0% 97%  3%
+[libx264 @ 0xfffed03d8060] i8 v,h,dc,ddl,ddr,vr,hd,vl,hu:  9%  2% 68%  4%  3%  3%  3%  3%  4%
+[libx264 @ 0xfffed03d8060] i4 v,h,dc,ddl,ddr,vr,hd,vl,hu:  9%  4% 46%  9%  7%  7%  7%  6%  6%
+[libx264 @ 0xfffed03d8060] i8c dc,h,v,p: 92%  1%  5%  3%
+[libx264 @ 0xfffed03d8060] Weighted P-Frames: Y:0.0% UV:0.0%
+[libx264 @ 0xfffed03d8060] kb/s:1025.11
+[libx264 @ 0xfffed04a08a0] using cpu capabilities: ARMv8 NEON DotProd I8MM
+[libx264 @ 0xfffed04a08a0] profile High, level 1.1, 4:2:0, 8-bit
+[libx264 @ 0xfffed04a08a0] 264 - core 165 - H.264/MPEG-4 AVC codec - Copyleft 2003-2025 - http://www.videolan.org/x264.html - options: cabac=1 ref=3 deblock=1:0:0 analyse=0x3:0x113 me=hex subme=7 psy=1 psy_rd=1.00:0.00 mixed_ref=1 me_range=16 chroma_me=1 trellis=1 8x8dct=1 cqm=0 deadzone=21,11 fast_pskip=1 chroma_qp_offset=-2 threads=2 lookahead_threads=2 sliced_threads=1 slices=2 nr=0 decimate=1 interlaced=0 bluray_compat=0 constrained_intra=0 bframes=1 b_pyramid=0 b_adapt=1 b_bias=0 direct=1 weightb=1 open_gop=0 weightp=2 keyint=2 keyint_min=1 scenecut=40 intra_refresh=0 rc_lookahead=2 rc=crf mbtree=1 crf=30.0 qcomp=0.60 qpmin=0 qpmax=69 qpstep=4 ip_ratio=1.40 aq=1:1.00
+[libx264 @ 0xfffecc48b970] using cpu capabilities: ARMv8 NEON DotProd I8MM
+[libx264 @ 0xfffecc48b970] profile High, level 1.1, 4:2:0, 8-bit
+[libx264 @ 0xfffecc48b970] 264 - core 165 - H.264/MPEG-4 AVC codec - Copyleft 2003-2025 - http://www.videolan.org/x264.html - options: cabac=1 ref=3 deblock=1:0:0 analyse=0x3:0x113 me=hex subme=7 psy=1 psy_rd=1.00:0.00 mixed_ref=1 me_range=16 chroma_me=1 trellis=1 8x8dct=1 cqm=0 deadzone=21,11 fast_pskip=1 chroma_qp_offset=-2 threads=2 lookahead_threads=2 sliced_threads=1 slices=2 nr=0 decimate=1 interlaced=0 bluray_compat=0 constrained_intra=0 bframes=1 b_pyramid=0 b_adapt=1 b_bias=0 direct=1 weightb=1 open_gop=0 weightp=2 keyint=2 keyint_min=1 scenecut=40 intra_refresh=0 rc_lookahead=2 rc=crf mbtree=1 crf=30.0 qcomp=0.60 qpmin=0 qpmax=69 qpstep=4 ip_ratio=1.40 aq=1:1.00
+[libx264 @ 0xfffed04a08a0] frame I:29    Avg QP:40.98  size:  4244
+[libx264 @ 0xfffed04a08a0] frame P:1     Avg QP:41.00  size:  4163
+[libx264 @ 0xfffed04a08a0] mb I  I16..4:  6.6% 40.7% 52.7%
+[libx264 @ 0xfffed04a08a0] mb P  I16..4:  0.0% 48.8% 35.0%  P16..4:  3.8% 11.2%  1.2%  0.0%  0.0%    skip: 0.0%
+[libx264 @ 0xfffed04a08a0] 8x8 transform intra:41.2% inter:7.7%
+[libx264 @ 0xfffed04a08a0] coded y,uvDC,uvAC intra: 99.6% 100.0% 100.0% inter: 100.0% 100.0% 76.9%
+[libx264 @ 0xfffed04a08a0] i16 v,h,dc,p:  0%  0% 97%  3%
+[libx264 @ 0xfffed04a08a0] i8 v,h,dc,ddl,ddr,vr,hd,vl,hu: 10%  3% 67%  4%  3%  3%  3%  4%  4%
+[libx264 @ 0xfffed04a08a0] i4 v,h,dc,ddl,ddr,vr,hd,vl,hu:  9%  4% 46%  9%  7%  7%  7%  6%  6%
+[libx264 @ 0xfffed04a08a0] i8c dc,h,v,p: 93%  1%  4%  2%
+[libx264 @ 0xfffed04a08a0] Weighted P-Frames: Y:0.0% UV:0.0%
+[libx264 @ 0xfffed04a08a0] kb/s:1017.99
+[libx264 @ 0xfffecc48b970] frame I:29    Avg QP:40.95  size:  4270
+[libx264 @ 0xfffecc48b970] frame P:1     Avg QP:41.00  size:  4005
+[libx264 @ 0xfffecc48b970] mb I  I16..4:  3.5% 38.8% 57.7%
+[libx264 @ 0xfffecc48b970] mb P  I16..4: 65.0%  8.8% 17.5%  P16..4:  2.5%  3.8%  2.5%  0.0%  0.0%    skip: 0.0%
+[libx264 @ 0xfffecc48b970] 8x8 transform intra:37.9% inter:14.3%
+[libx264 @ 0xfffecc48b970] coded y,uvDC,uvAC intra: 99.3% 100.0% 100.0% inter: 100.0% 85.7% 57.1%
+[libx264 @ 0xfffecc48b970] i16 v,h,dc,p:  0%  0% 96%  4%
+[libx264 @ 0xfffecc48b970] i8 v,h,dc,ddl,ddr,vr,hd,vl,hu:  8%  2% 69%  4%  3%  3%  3%  4%  4%
+[libx264 @ 0xfffecc48b970] i4 v,h,dc,ddl,ddr,vr,hd,vl,hu: 10%  3% 46%  9%  6%  6%  7%  6%  6%
+[libx264 @ 0xfffecc48b970] i8c dc,h,v,p: 92%  1%  4%  2%
+[libx264 @ 0xfffecc48b970] Weighted P-Frames: Y:0.0% UV:0.0%
+[libx264 @ 0xfffecc48b970] kb/s:1022.65
+[OK] queued_finish_during_discard: completed=True queued_in=0.0ms count=1 first_take=45 disk={'episodes': 1, 'frames': 45, 'mp4_sizes': [194151, 194667]}
+x265 [info]: HEVC encoder version 4.1+1-1d117be
+x265 [info]: build info [Linux][GCC 14.2.1][64 bit] 8bit+10bit+12bit
+x265 [info]: using cpu capabilities: NEON Neon_DotProd Neon_I8MM
+x265 [info]: Main profile, Level-4 (Main tier)
+x265 [info]: Thread pool created using 18 threads
+x265 [info]: Slices                              : 1
+x265 [info]: frame threads / pool features       : 4 / wpp(17 rows)
+x265 [info]: Coding QT: max CU size, min CU size : 64 / 8
+x265 [info]: Residual QT: max TU size, max depth : 32 / 1 inter / 1 intra
+x265 [info]: ME / range / subpel / merge         : hex / 57 / 2 / 3
+x265 [info]: Keyframe min / max / scenecut / bias  : 1 / 2 / 40 / 5.00 
+x265 [info]: Lookahead / bframes / badapt        : 20 / 4 / 2
+x265 [info]: b-pyramid / weightp / weightb       : 1 / 1 / 0
+x265 [info]: References / ref-limit  cu / depth  : 3 / off / on
+x265 [info]: AQ: mode / str / qg-size / cu-tree  : 2 / 1.0 / 32 / 1
+x265 [info]: Rate Control / qCompress            : CRF-30.0 / 0.60
+x265 [info]: tools: rd=3 psy-rd=2.00 early-skip rskip mode=1 signhide tmvp
+x265 [info]: tools: b-intra strong-intra-smoothing lslices=6 deblock sao
+x265 [info]: HEVC encoder version 4.1+1-1d117be
+x265 [info]: build info [Linux][GCC 14.2.1][64 bit] 8bit+10bit+12bit
+x265 [info]: using cpu capabilities: NEON Neon_DotProd Neon_I8MM
+x265 [info]: Main profile, Level-4 (Main tier)
+x265 [info]: Thread pool created using 18 threads
+x265 [info]: Slices                              : 1
+x265 [info]: frame threads / pool features       : 4 / wpp(17 rows)
+x265 [info]: Coding QT: max CU size, min CU size : 64 / 8
+x265 [info]: Residual QT: max TU size, max depth : 32 / 1 inter / 1 intra
+x265 [info]: ME / range / subpel / merge         : hex / 57 / 2 / 3
+x265 [info]: Keyframe min / max / scenecut / bias  : 1 / 2 / 40 / 5.00 
+x265 [info]: Lookahead / bframes / badapt        : 20 / 4 / 2
+x265 [info]: b-pyramid / weightp / weightb       : 1 / 1 / 0
+x265 [info]: References / ref-limit  cu / depth  : 3 / off / on
+x265 [info]: AQ: mode / str / qg-size / cu-tree  : 2 / 1.0 / 32 / 1
+x265 [info]: Rate Control / qCompress            : CRF-30.0 / 0.60
+x265 [info]: tools: rd=3 psy-rd=2.00 early-skip rskip mode=1 signhide tmvp
+x265 [info]: tools: b-intra strong-intra-smoothing lslices=6 deblock sao
+[WARNUNG] Episode 1: Kamera-Bilder gingen beim Speichern verloren (der Rechner war überlastet). Die Episode wird automatisch neu aufgenommen. (30+ dropped)
+x265 [info]: frame I:     36, Avg QP:37.00  kb/s: 147296.03
+x265 [info]: frame B:     34, Avg QP:42.96  kb/s: 50759.63
+
+encoded 70 frames in 13.42s (5.22 fps), 100406.93 kb/s, Avg QP:39.89
+x265 [info]: frame I:     37, Avg QP:37.00  kb/s: 147314.64
+x265 [info]: frame B:     35, Avg QP:42.96  kb/s: 50770.02
+
+encoded 72 frames in 13.49s (5.34 fps), 100383.23 kb/s, Avg QP:39.90
+x265 [info]: HEVC encoder version 4.1+1-1d117be
+x265 [info]: build info [Linux][GCC 14.2.1][64 bit] 8bit+10bit+12bit
+x265 [info]: using cpu capabilities: NEON Neon_DotProd Neon_I8MM
+x265 [info]: Main profile, Level-4 (Main tier)
+x265 [info]: Thread pool created using 18 threads
+x265 [info]: Slices                              : 1
+x265 [info]: frame threads / pool features       : 4 / wpp(17 rows)
+x265 [info]: Coding QT: max CU size, min CU size : 64 / 8
+x265 [info]: Residual QT: max TU size, max depth : 32 / 1 inter / 1 intra
+x265 [info]: ME / range / subpel / merge         : hex / 57 / 2 / 3
+x265 [info]: Keyframe min / max / scenecut / bias  : 1 / 2 / 40 / 5.00 
+x265 [info]: Lookahead / bframes / badapt        : 20 / 4 / 2
+x265 [info]: b-pyramid / weightp / weightb       : 1 / 1 / 0
+x265 [info]: References / ref-limit  cu / depth  : 3 / off / on
+x265 [info]: AQ: mode / str / qg-size / cu-tree  : 2 / 1.0 / 32 / 1
+x265 [info]: Rate Control / qCompress            : CRF-30.0 / 0.60
+x265 [info]: tools: rd=3 psy-rd=2.00 early-skip rskip mode=1 signhide tmvp
+x265 [info]: tools: b-intra strong-intra-smoothing lslices=6 deblock sao
+x265 [info]: HEVC encoder version 4.1+1-1d117be
+x265 [info]: build info [Linux][GCC 14.2.1][64 bit] 8bit+10bit+12bit
+x265 [info]: using cpu capabilities: NEON Neon_DotProd Neon_I8MM
+x265 [info]: Main profile, Level-4 (Main tier)
+x265 [info]: Thread pool created using 18 threads
+x265 [info]: Slices                              : 1
+x265 [info]: frame threads / pool features       : 4 / wpp(17 rows)
+x265 [info]: Coding QT: max CU size, min CU size : 64 / 8
+x265 [info]: Residual QT: max TU size, max depth : 32 / 1 inter / 1 intra
+x265 [info]: ME / range / subpel / merge         : hex / 57 / 2 / 3
+x265 [info]: Keyframe min / max / scenecut / bias  : 1 / 2 / 40 / 5.00 
+x265 [info]: Lookahead / bframes / badapt        : 20 / 4 / 2
+x265 [info]: b-pyramid / weightp / weightb       : 1 / 1 / 0
+x265 [info]: References / ref-limit  cu / depth  : 3 / off / on
+x265 [info]: AQ: mode / str / qg-size / cu-tree  : 2 / 1.0 / 32 / 1
+x265 [info]: Rate Control / qCompress            : CRF-30.0 / 0.60
+x265 [info]: tools: rd=3 psy-rd=2.00 early-skip rskip mode=1 signhide tmvp
+x265 [info]: tools: b-intra strong-intra-smoothing lslices=6 deblock sao
+[WARNUNG] Episode 1: Kamera-Bilder gingen beim Speichern verloren (der Rechner war überlastet). Die Episode wird automatisch neu aufgenommen. (20+ dropped)
+x265 [info]: frame I:     37, Avg QP:37.00  kb/s: 147285.22
+x265 [info]: frame B:     35, Avg QP:42.96  kb/s: 50835.78
+
+encoded 72 frames in 11.58s (6.22 fps), 100400.08 kb/s, Avg QP:39.90
+x265 [info]: frame I:     37, Avg QP:37.00  kb/s: 147300.64
+x265 [info]: frame B:     35, Avg QP:42.96  kb/s: 50780.99
+
+encoded 72 frames in 11.73s (6.14 fps), 100381.37 kb/s, Avg QP:39.90
+x265 [info]: HEVC encoder version 4.1+1-1d117be
+x265 [info]: build info [Linux][GCC 14.2.1][64 bit] 8bit+10bit+12bit
+x265 [info]: using cpu capabilities: NEON Neon_DotProd Neon_I8MM
+x265 [info]: Main profile, Level-4 (Main tier)
+x265 [info]: Thread pool created using 18 threads
+x265 [info]: Slices                              : 1
+x265 [info]: frame threads / pool features       : 4 / wpp(17 rows)
+x265 [info]: Coding QT: max CU size, min CU size : 64 / 8
+x265 [info]: Residual QT: max TU size, max depth : 32 / 1 inter / 1 intra
+x265 [info]: ME / range / subpel / merge         : hex / 57 / 2 / 3
+x265 [info]: Keyframe min / max / scenecut / bias  : 1 / 2 / 40 / 5.00 
+x265 [info]: Lookahead / bframes / badapt        : 20 / 4 / 2
+x265 [info]: b-pyramid / weightp / weightb       : 1 / 1 / 0
+x265 [info]: References / ref-limit  cu / depth  : 3 / off / on
+x265 [info]: AQ: mode / str / qg-size / cu-tree  : 2 / 1.0 / 32 / 1
+x265 [info]: Rate Control / qCompress            : CRF-30.0 / 0.60
+x265 [info]: tools: rd=3 psy-rd=2.00 early-skip rskip mode=1 signhide tmvp
+x265 [info]: tools: b-intra strong-intra-smoothing lslices=6 deblock sao
+x265 [info]: HEVC encoder version 4.1+1-1d117be
+x265 [info]: build info [Linux][GCC 14.2.1][64 bit] 8bit+10bit+12bit
+x265 [info]: using cpu capabilities: NEON Neon_DotProd Neon_I8MM
+x265 [info]: Main profile, Level-4 (Main tier)
+x265 [info]: Thread pool created using 18 threads
+x265 [info]: Slices                              : 1
+x265 [info]: frame threads / pool features       : 4 / wpp(17 rows)
+x265 [info]: Coding QT: max CU size, min CU size : 64 / 8
+x265 [info]: Residual QT: max TU size, max depth : 32 / 1 inter / 1 intra
+x265 [info]: ME / range / subpel / merge         : hex / 57 / 2 / 3
+x265 [info]: Keyframe min / max / scenecut / bias  : 1 / 2 / 40 / 5.00 
+x265 [info]: Lookahead / bframes / badapt        : 20 / 4 / 2
+x265 [info]: b-pyramid / weightp / weightb       : 1 / 1 / 0
+x265 [info]: References / ref-limit  cu / depth  : 3 / off / on
+x265 [info]: AQ: mode / str / qg-size / cu-tree  : 2 / 1.0 / 32 / 1
+x265 [info]: Rate Control / qCompress            : CRF-30.0 / 0.60
+x265 [info]: tools: rd=3 psy-rd=2.00 early-skip rskip mode=1 signhide tmvp
+x265 [info]: tools: b-intra strong-intra-smoothing lslices=6 deblock sao
+[WARNUNG] Aufnahme beendet: Episode 1 konnte auch nach zwei Wiederholungen nicht ohne Bildverlust gespeichert werden (der Rechner ist überlastet). Gespeicherte Episoden bleiben erhalten.
+x265 [info]: frame I:     36, Avg QP:37.00  kb/s: 147314.57
+x265 [info]: frame P:      1, Avg QP:37.01  kb/s: 129285.60
+x265 [info]: frame B:     34, Avg QP:42.96  kb/s: 50801.00
+x265 [info]: Weighted P-Frames: Y:0.0% UV:0.0%
+
+encoded 71 frames in 11.25s (6.31 fps), 100842.88 kb/s, Avg QP:39.85
+[OK] frame_drop_rerecord: completed=True redos=2 ends=1 count=0 disk={'episodes': 0, 'frames': 0, 'mp4_sizes': []} warnings=['[WARNUNG] Episode 1: Kamera-Bilder gingen beim Speichern ver', '[WARNUNG] Episode 1: Kamera-Bilder gingen beim Speichern ver', '[WARNUNG] Aufnahme beendet: Episode 1 konnte auch nach zwei ']
+x265 [info]: frame I:     37, Avg QP:37.00  kb/s: 147283.84
+x265 [info]: frame B:     35, Avg QP:42.96  kb/s: 50815.14
+
+encoded 72 frames in 11.54s (6.24 fps), 100389.34 kb/s, Avg QP:39.90
+Traceback (most recent call last):
+  File "/tmp/record_fsm_smoke.py", line 907, in <module>
+    sys.exit(shutdown_child(sys.argv[2]))
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/tmp/record_fsm_smoke.py", line 733, in shutdown_child
+    from physical_ai_server import ros_shutdown
+ImportError: cannot import name 'ros_shutdown' from 'physical_ai_server' (/root/ros2_ws/install/physical_ai_server/lib/python3.12/site-packages/physical_ai_server/__init__.py)
+[RETRY] shutdown_sigint_after_two_episodes: precondition not met (the child never got 2 episodes saved (exit 1))
+Traceback (most recent call last):
+  File "/tmp/record_fsm_smoke.py", line 907, in <module>
+    sys.exit(shutdown_child(sys.argv[2]))
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/tmp/record_fsm_smoke.py", line 733, in shutdown_child
+    from physical_ai_server import ros_shutdown
+ImportError: cannot import name 'ros_shutdown' from 'physical_ai_server' (/root/ros2_ws/install/physical_ai_server/lib/python3.12/site-packages/physical_ai_server/__init__.py)
+[RETRY] shutdown_sigint_after_two_episodes: precondition not met (the child never got 2 episodes saved (exit 1))
+Traceback (most recent call last):
+  File "/tmp/record_fsm_smoke.py", line 907, in <module>
+    sys.exit(shutdown_child(sys.argv[2]))
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/tmp/record_fsm_smoke.py", line 733, in shutdown_child
+    from physical_ai_server import ros_shutdown
+ImportError: cannot import name 'ros_shutdown' from 'physical_ai_server' (/root/ros2_ws/install/physical_ai_server/lib/python3.12/site-packages/physical_ai_server/__init__.py)
+[RETRY] shutdown_sigint_after_two_episodes: precondition not met (the child never got 2 episodes saved (exit 1))
+[FAIL] shutdown_sigint_after_two_episodes: precondition not met in 3 attempts: the child never got 2 episodes saved (exit 1)
+Traceback (most recent call last):
+  File "/tmp/record_fsm_smoke.py", line 907, in <module>
+    sys.exit(shutdown_child(sys.argv[2]))
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/tmp/record_fsm_smoke.py", line 733, in shutdown_child
+    from physical_ai_server import ros_shutdown
+ImportError: cannot import name 'ros_shutdown' from 'physical_ai_server' (/root/ros2_ws/install/physical_ai_server/lib/python3.12/site-packages/physical_ai_server/__init__.py)
+[RETRY] shutdown_sigterm_after_two_episodes: precondition not met (the child never got 2 episodes saved (exit 1))
+Traceback (most recent call last):
+  File "/tmp/record_fsm_smoke.py", line 907, in <module>
+    sys.exit(shutdown_child(sys.argv[2]))
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/tmp/record_fsm_smoke.py", line 733, in shutdown_child
+    from physical_ai_server import ros_shutdown
+ImportError: cannot import name 'ros_shutdown' from 'physical_ai_server' (/root/ros2_ws/install/physical_ai_server/lib/python3.12/site-packages/physical_ai_server/__init__.py)
+[RETRY] shutdown_sigterm_after_two_episodes: precondition not met (the child never got 2 episodes saved (exit 1))
+Traceback (most recent call last):
+  File "/tmp/record_fsm_smoke.py", line 907, in <module>
+    sys.exit(shutdown_child(sys.argv[2]))
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/tmp/record_fsm_smoke.py", line 733, in shutdown_child
+    from physical_ai_server import ros_shutdown
+ImportError: cannot import name 'ros_shutdown' from 'physical_ai_server' (/root/ros2_ws/install/physical_ai_server/lib/python3.12/site-packages/physical_ai_server/__init__.py)
+[RETRY] shutdown_sigterm_after_two_episodes: precondition not met (the child never got 2 episodes saved (exit 1))
+[FAIL] shutdown_sigterm_after_two_episodes: precondition not met in 3 attempts: the child never got 2 episodes saved (exit 1)
+SMOKE RESULT: FAIL ['shutdown_sigint_after_two_episodes', 'shutdown_sigterm_after_two_episodes']
+
+real	10m24.163s
+user	9m46.777s
+sys	0m13.718s

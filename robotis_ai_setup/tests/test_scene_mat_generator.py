@@ -31,7 +31,11 @@ text of its content stream.
   sheet 480/481 at 25 mm, every tag's top toward +x of its frame;
 * the five PDFs in ``classroom_kit/`` are the generators' output at 300 dpi (page,
   tags, cut and the printed hash: a contract change regenerates all five,
-  ``tools/classroom_kit_README.md``).
+  ``tools/classroom_kit_README.md``);
+* the Kamera-Tafel (release 2.41.4, ``tools/generate_kamera_tafel.py``), a sixth
+  sheet the school prints itself at any size: A4 landscape, the 24 board ids of
+  ``scene_fixture.HANDHELD_BOARD`` (below the contract block, so it carries no
+  hash) at their places, its German words, a white edge to hold it by.
 
 The 600-dpi zone check renders small windows through the same renderer the PDF
 is written from (a whole V1 sheet at 600 dpi is 218 million pixels); the same
@@ -619,6 +623,98 @@ class TheKitFiles(unittest.TestCase):
             with self.subTest(file=name):
                 printed = [t for t in read_pdf(KIT / f'{name}.pdf')['texts'] if 'Prüfsumme' in t]
                 self.assertEqual(printed, [want])
+
+
+@unittest.skipUnless(_HAVE_CV2, 'numpy / cv2 (contrib, aruco) not available')
+class TheKameraTafel(unittest.TestCase):
+    """The hand-held lens step's board (release 2.41.4): ONE A4 sheet in landscape for both arms, every number
+    from ``scene_fixture.HANDHELD_BOARD`` (below the contract block, so ``contract_hash()`` does not know it).
+    Judged from the PDF the generator writes (100 dpi) and from the kit file at 300 dpi."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tafel = _load_tool('generate_kamera_tafel')
+        cls.tmp = tempfile.TemporaryDirectory()
+        out = Path(cls.tmp.name) / 'kamera_tafel.pdf'
+        assert _run_quietly(cls.tafel.main, ['--dpi', '100', '--out', str(out)]) == 0
+        cls.pdf = read_pdf(out)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def _tags_in_board_frame(self, pdf):
+        """``{id: (centre (mm, board frame), top direction, edge mm)}``."""
+        sx, sy = _mm_per_px(pdf)
+        frame = self.tafel.BOARD_FRAME
+        out = {}
+        for tid, quad in _aruco_read(_gray(pdf)):
+            centre = quad.mean(axis=0)
+            u, v = (centre[0] + 0.5) * sx, (centre[1] + 0.5) * sy
+            top = (quad[0] + quad[1]) / 2.0 - centre
+            self.assertNotIn(tid, out, f'tag {tid} twice')
+            edge = float(np.mean(np.linalg.norm(np.roll(quad, -1, axis=0) - quad, axis=1))) * sx
+            out[tid] = (frame.frame_of_page(u, v), frame.frame_direction_of_page(top[0], top[1]), edge)
+        return out
+
+    def test_the_page_is_a4_landscape(self):
+        self.assertEqual(self.pdf['pages'], 1)
+        self.assertAlmostEqual(self.pdf['media_mm'][0], 297.0, delta=0.01)
+        self.assertAlmostEqual(self.pdf['media_mm'][1], 210.0, delta=0.01)
+        self.assertEqual(sf.HANDHELD_BOARD['page_mm'], (297.0, 210.0))
+
+    def test_exactly_the_24_ids_row_major_at_their_place_top_toward_the_sheet_s_top(self):
+        seen = self._tags_in_board_frame(self.pdf)
+        expected = {tid: corners for tid, corners in sf.handheld_board_tag_corners()}
+        self.assertEqual(sorted(seen), list(range(540, 564)))
+        self.assertEqual(sorted(expected), list(range(540, 564)))
+        for tid, ((x, y), (dx, dy), edge) in seen.items():
+            corners = expected[tid]
+            cx = sum(c[0] for c in corners) / 4.0 * 1000.0
+            cy = sum(c[1] for c in corners) / 4.0 * 1000.0
+            self.assertLessEqual(math.hypot(x - cx, y - cy), 0.3, f'tag {tid}')
+            self.assertLess(abs(math.degrees(math.atan2(dy, dx))), 2.0, f'tag {tid}')
+            self.assertAlmostEqual(edge, 30.0, delta=0.5)
+        # row-major from the top-left: 540 top left, 545 top right, 558 bottom left, 563 bottom right (page)
+        page = {tid: self.tafel.BOARD_FRAME.page_of(*seen[tid][0]) for tid in (540, 545, 558, 563)}
+        self.assertLess(page[540][0], page[545][0])
+        self.assertLess(page[540][1], page[558][1])
+        self.assertLess(page[558][0], page[563][0])
+
+    def test_the_white_edge_and_the_printed_words(self):
+        texts = self.pdf['texts']
+        self.assertIn('EduBotics Kamera-Tafel', texts)
+        self.assertIn('Flach auf Pappe kleben · nur am weißen Rand halten · Druckgröße egal', texts)
+        self.assertTrue(any('Marker 540–563' in t for t in texts), texts)
+        self.assertEqual(self.tafel.page_conflicts(self.tafel.layout()), [])
+        u0, v0, u1, v1 = self.tafel.tag_area_box()
+        # at least 2 cm of white around the grid's quiet zone for the thumbs, on every side
+        self.assertGreaterEqual(u0, 20.0)
+        self.assertGreaterEqual(v0, 20.0)
+        self.assertGreaterEqual(297.0 - u1, 20.0)
+        self.assertGreaterEqual(210.0 - v1, 20.0)
+
+    def test_the_generator_reads_the_board_only_through_scene_fixture(self):
+        source = (TOOLS / 'generate_kamera_tafel.py').read_text(encoding='utf-8')
+        tree = ast.parse(source)
+        numbers = {n.value for n in ast.walk(tree) if isinstance(n, ast.Constant)
+                   and isinstance(n.value, (int, float)) and not isinstance(n.value, bool)}
+        self.assertFalse(numbers & {540, 563, 24, 0.03, 0.04, 30, 40}, numbers)
+        self.assertIn('sf.HANDHELD_BOARD', source)
+        self.assertIn('sf.handheld_board_tag_corners()', source)
+
+    def test_the_options_are_dpi_and_out(self):
+        options = {s for action in self.tafel.build_parser()._actions for s in action.option_strings}
+        self.assertEqual(options, {'-h', '--help', '--dpi', '--out'})
+
+    def test_the_kit_file_is_the_generator_s_output_at_300_dpi(self):
+        pdf = read_pdf(KIT / 'kamera_tafel.pdf')
+        self.assertAlmostEqual(pdf['media_mm'][0], 297.0, delta=0.01)
+        self.assertAlmostEqual(pdf['media_mm'][1], 210.0, delta=0.01)
+        self.assertAlmostEqual(_mm_per_px(pdf)[0], 25.4 / 300, delta=1e-9)
+        found = _aruco_read(np.ascontiguousarray(_gray(pdf)[::3, ::3]))     # read at 100 dpi
+        self.assertEqual(sorted(t for t, _q in found), list(range(540, 564)))
+        self.assertEqual(pdf['texts'], self.pdf['texts'])
 
 
 class GenerateApriltagsRefusesReservedIds(unittest.TestCase):

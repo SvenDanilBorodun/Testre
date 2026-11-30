@@ -326,6 +326,9 @@ def test_the_reserved_range_holds_every_calibration_id_and_no_object_id():
         ids |= set(spec['mat_tags_f']) | set(spec['target_tag_ids'])
     assert len(ids) == 2 + 14 + 14 + 9 + 9
     assert all(lo <= t <= hi for t in ids)
+    # the Kamera-Tafel (2.41.4, below the contract block): 24 more reserved ids, none of them used above
+    board = set(sf.handheld_board_ids())
+    assert len(board) == 24 and not board & ids and all(lo <= t <= hi for t in board)
     for pid in (None, 'omx_full', 'omx_follower', 'v1_studio'):
         assert not any(lo <= t <= hi for t in fixed_catalog(pid).all_tag_ids()), pid
     assert sf.is_reserved_tag_id(400) and sf.is_reserved_tag_id(586)

@@ -340,7 +340,26 @@ describe('CalibrationPanel — the mat check', () => {
 });
 
 describe('CalibrationPanel — the handheld lens step', () => {
-  it('shows the views, the filled image cells and „Abbrechen" (→ /calibration/cancel)', async () => {
+  it('the Kamera-Tafel: the live picture, the robot\'s hint as a live region and „Abbrechen"', async () => {
+    renderPanel(calib('handheld_running', 'handheld_running', {
+      message_de: 'Kamera von Hand vermessen: Foto 3 von 15. Halte die Kamera-Tafel bitte ruhig – die Fotos macht der Roboter selbst.',
+      handheld: {
+        photos: 3, photos_needed: 15, grid: [4, 3], areas_done: [[1, 1]], tilts: { left: 1, right: 0, top: 0, bottom: 0 },
+        tilt_photos: 1, near: 0, far: 1, distance_photos: 2, next: { kind: 'area', area: [0, 0] },
+        hint: { code: 'need_area', message_de: 'Schiebe die Tafel ins markierte Feld (oben, ganz links), bis ihre Marker es berühren.' },
+        preview: { topic: '/edubotics/calibration_preview', width: 960, height: 540 },
+        views: 3, views_needed: 15, cells: 1, cells_needed: 12, filled: [[1, 1, 1]],
+      },
+    }));
+    const picture = screen.getByRole('img', { name: CALIBRATION_DE.HANDHELD_PICTURE });
+    expect(picture.getAttribute('src')).toContain('topic=/edubotics/calibration_preview');
+    const hint = screen.getByText(/ins markierte Feld \(oben, ganz links\)/);
+    expect(hint).toHaveAttribute('aria-live', 'polite');
+    fireEvent.click(screen.getByRole('button', { name: CALIBRATION_DE.HANDHELD_CANCEL }));
+    await waitFor(() => expect(mockRos.cancelCalibration).toHaveBeenCalledTimes(1));
+  });
+
+  it('a robot before 2.41.4: the views, the filled image cells and „Abbrechen" (→ /calibration/cancel)', async () => {
     renderPanel(calib('handheld_running', 'handheld_running', {
       message_de: 'Kamera von Hand vermessen: 2 von 18 Ansichten. Bitte das Kalibrier-Ziel langsam durch das ganze Bild bewegen.',
       handheld: { views: 2, views_needed: 18, cells: 2, cells_needed: 9, grid: [4, 3], filled: [[0, 0, 0], [3, 2, 1]] },

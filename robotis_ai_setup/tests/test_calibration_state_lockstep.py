@@ -175,6 +175,8 @@ class TheCodesAndTheirSentences(unittest.TestCase):
         self.assertIn("{n}", js["too_few_poses"])
         self.assertIn("{i}", js["arm_check_running"])
         self.assertIn("{k}", js["handheld_running"])
+        self.assertIn("{n}", js["handheld_running"])
+        self.assertIn("{quality}", js["handheld_done"])
 
     def test_the_droop_warning_and_the_target_button(self):
         texts = _texts()
@@ -202,6 +204,49 @@ class TheCodesAndTheirSentences(unittest.TestCase):
         joined = " ".join(js.values())
         for letter in ("ä", "ö", "ü", "„", "“"):
             self.assertIn(letter, joined, letter)
+
+class TheKameraTafelHandheldStep(unittest.TestCase):
+    """The hand-held lens step with the Kamera-Tafel (2.41.4): the robot's hint line, its failure reasons, its
+    quality words, the area and edge names the hints use, and the live picture's topic — byte for byte on both
+    sides; and the state keys the robot puts into ``handheld`` are the ones the page reads."""
+
+    def test_the_hints_byte_for_byte(self):
+        texts = _texts()
+        self.assertEqual(_js_frozen_object(COPY_JS, "HANDHELD_HINTS_DE"), texts.HANDHELD_HINTS_DE)
+        self.assertEqual(set(texts.HANDHELD_HINTS_DE), {
+            "show_board", "partial", "hold_still", "blurred", "same", "unneeded", "need_area", "need_tilt",
+            "need_near", "need_far", "need_more", "complete", "photo", "needs_more", "no_picture", "image_size"})
+
+    def test_the_failure_reasons_the_quality_words_and_needs_more(self):
+        texts = _texts()
+        self.assertEqual(_js_frozen_object(COPY_JS, "HANDHELD_FAILED_BY_REASON_DE"), texts.HANDHELD_FAILED_BY_REASON_DE)
+        self.assertEqual(set(texts.HANDHELD_FAILED_BY_REASON_DE), {"rms", "not_flat", "lens"})
+        self.assertEqual(_js_frozen_object(COPY_JS, "HANDHELD_QUALITY_DE"), texts.HANDHELD_QUALITY_DE)
+        self.assertEqual(texts.HANDHELD_QUALITY_DE, {"very_good": "sehr gut", "good": "gut", "sufficient": "ausreichend"})
+        self.assertEqual(_js_const_string(COPY_JS, "HANDHELD_NEEDS_MORE_DE"), texts.HANDHELD_NEEDS_MORE_DE)
+
+    def test_the_area_and_edge_names(self):
+        texts = _texts()
+        self.assertEqual(_js_frozen_list(COPY_JS, "HANDHELD_AREA_ROWS_DE"), list(texts.HANDHELD_AREA_ROWS_DE))
+        self.assertEqual(_js_frozen_list(COPY_JS, "HANDHELD_AREA_COLS_DE"), list(texts.HANDHELD_AREA_COLS_DE))
+        self.assertEqual(_js_frozen_object(COPY_JS, "HANDHELD_EDGES_DE"), texts.HANDHELD_EDGES_DE)
+
+    def test_the_live_picture_topic(self):
+        self.assertEqual(_js_const_string(COPY_JS, "CALIBRATION_PREVIEW_TOPIC"),
+                         _service_const(_service(), "PREVIEW_TOPIC"))
+        self.assertEqual(_service_const(_service(), "PREVIEW_TOPIC"), "/edubotics/calibration_preview")
+
+    def test_the_handheld_keys_the_robot_sends_are_the_ones_the_page_reads(self):
+        handheld = (AUTOCAL / "handheld.py").read_text(encoding="utf-8")
+        model = _js_text(MODEL_JS)
+        for key in ("photos", "photos_needed", "areas_done", "tilts", "tilt_photos", "near", "far",
+                    "distance_photos", "next", "hint", "views", "views_needed", "cells", "cells_needed", "filled"):
+            self.assertIn(f"'{key}'", handheld, key)
+            self.assertIn(f"h.{key}", model, key)
+        self.assertIn("progress['preview'] = {'topic': PREVIEW_TOPIC", SERVICE_PY.read_text(encoding="utf-8"))
+        self.assertIn("h.preview", model)
+        self.assertIn("raw.topic !== CALIBRATION_PREVIEW_TOPIC", model)
+
 
 if __name__ == "__main__":
     unittest.main()

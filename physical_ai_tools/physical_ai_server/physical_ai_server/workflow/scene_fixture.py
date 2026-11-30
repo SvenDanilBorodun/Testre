@@ -244,6 +244,43 @@ def target_tag_corners(spec):
     return tuple((ids[TARGET['grid'] * i + j], corners) for i, j, corners in TARGET_CORNERS)
 
 
+# ── the Kamera-Tafel (2.41.4): the hand-held lens step's printed board ──────
+# NOT part of the contract block above and not in CONTRACT_NAMES: contract_hash() and every stored calibration
+# are unchanged by it, and a reprint never invalidates an arm check. ONE board for both arms, printed on any
+# printer at any size: the lens step gives every view its own pose, so a uniform print scale is unobservable
+# and the lens is the same for every scale (test_autocal_handheld_board.py proves it); an anisotropic print and
+# a bent board are parameters of the solve (handheld.py). Board frame B: origin at the centre of the tag grid,
+# x toward the sheet's top edge (the A4 sheet read in landscape), y toward its left edge, z out of the printed
+# side; tag (row r, column c), r = 0 the top row, c = 0 the left column, has the id first_id + cols·r + c and
+# its centre at ((rows−1)/2 − r, (cols−1)/2 − c) · pitch, upright with its top toward +x (tag_corners_xy).
+# Its ids lie in RESERVED_TAG_IDS (no object can use them) and in no group of the mats, the fixture or the
+# targets (autocal/tags.classify leaves them out, so a board in view never refuses a mat check).
+HANDHELD_BOARD = {
+    "first_id": 540, "cols": 6, "rows": 4, "tag_size_m": 0.030, "pitch_m": 0.040,
+    "page_mm": (297.0, 210.0),   # A4 landscape: (width, height)
+}
+
+
+def handheld_board_ids():
+    """The Kamera-Tafel's 24 tag ids, row-major (top-left first)."""
+    b = HANDHELD_BOARD
+    return tuple(b['first_id'] + b['cols'] * r + c for r in range(b['rows']) for c in range(b['cols']))
+
+
+def handheld_board_tag_corners():
+    """``((tag_id, corners), …)`` of the Kamera-Tafel in its frame B (metres), row-major, each tag's corners in
+    ``tag_corners_xy`` order."""
+    b = HANDHELD_BOARD
+    pitch, size = b['pitch_m'], b['tag_size_m']
+    out = []
+    for r in range(b['rows']):
+        for c in range(b['cols']):
+            cx = ((b['rows'] - 1) / 2.0 - r) * pitch
+            cy = ((b['cols'] - 1) / 2.0 - c) * pitch
+            out.append((b['first_id'] + b['cols'] * r + c, tag_corners_xy(cx, cy, size)))
+    return tuple(out)
+
+
 def fixture_corners_w(base_axis_x):
     """The 8 nominal fixture-tag corners in W, tag 480 then 481, each in ``tag_corners_xy`` order."""
     out = ()

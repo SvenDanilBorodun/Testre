@@ -17,7 +17,9 @@
 import {
   CALIBRATION_DE,
   CALIBRATION_NOTES_DE,
+  CALIBRATION_PREVIEW_TOPIC,
   CALIBRATION_SENTENCES_DE,
+  HANDHELD_QUALITY_DE,
   fillDe,
 } from './calibrationCopy';
 
@@ -134,11 +136,14 @@ function sentenceOf(state) {
   const hand = state.handheld || {};
   const mat = state.mat_check || {};
   const readings = [mat.lens_offset_mm, mat.lens_drift_mm].filter(finite);
+  let n = finite(arm.poses) ? arm.poses : null;
+  if (state.code === 'handheld_running') n = finite(hand.photos_needed) ? hand.photos_needed : null;
   return fillDe(template, {
     i: finite(arm.pose) ? arm.pose : null,
-    n: finite(arm.poses) ? arm.poses : null,
-    k: finite(hand.views) ? hand.views : null,
+    n,
+    k: finite(hand.photos) ? hand.photos : (finite(hand.views) ? hand.views : null),
     mm: readings.length ? deNumber(Math.max(...readings), 1) : null,
+    quality: HANDHELD_QUALITY_DE[hand.quality] || null,
   });
 }
 
@@ -148,12 +153,33 @@ function progressOf(state) {
   return { pose: arm.pose, poses: arm.poses, captured: finite(arm.captured) ? arm.captured : 0 };
 }
 
+const TILT_EDGES = ['left', 'right', 'top', 'bottom'];
+const isPair = (s) => Array.isArray(s) && s.length === 2 && s.every(finite);
+
+// The next need the robot names: an area [col, row], a tilt edge, near, far or more photos.
+function nextOf(raw) {
+  if (!isObject(raw) || typeof raw.kind !== 'string') return null;
+  if (raw.kind === 'area') return isPair(raw.area) ? { kind: 'area', area: raw.area } : null;
+  if (raw.kind === 'tilt') return TILT_EDGES.includes(raw.edge) ? { kind: 'tilt', edge: raw.edge } : null;
+  if (['near', 'far', 'more'].includes(raw.kind)) return { kind: raw.kind };
+  return null;
+}
+
+// The live picture: streamed only for the one topic the calibration service publishes.
+function previewOf(raw) {
+  if (!isObject(raw) || raw.topic !== CALIBRATION_PREVIEW_TOPIC) return null;
+  return { topic: raw.topic, width: finite(raw.width) ? raw.width : 960, height: finite(raw.height) ? raw.height : 540 };
+}
+
+// The Kamera-Tafel's progress (2.41.4): photos, the areas the corners reached, the tilts, near and far, the next
+// need, the robot's hint line and the live picture. A robot from before it sends only the plate's views and cells
+// (`views`, `filled`), which the page still draws as its grid.
 function handheldOf(state) {
   const h = state && state.handheld;
-  if (!h || !finite(h.views)) return null;
+  if (!h || !(finite(h.views) || finite(h.photos))) return null;
   const grid = Array.isArray(h.grid) && h.grid.length === 2 && h.grid.every(finite) ? h.grid : [4, 3];
-  return {
-    views: h.views,
+  const out = {
+    views: finite(h.views) ? h.views : h.photos,
     viewsNeeded: finite(h.views_needed) ? h.views_needed : 18,
     cells: finite(h.cells) ? h.cells : 0,
     cellsNeeded: finite(h.cells_needed) ? h.cells_needed : 9,
@@ -162,7 +188,25 @@ function handheldOf(state) {
     filled: Array.isArray(h.filled)
       ? h.filled.filter((s) => Array.isArray(s) && s.length === 3 && s.every(finite))
       : [],
+    preview: previewOf(h.preview),
+    hint: isObject(h.hint) && typeof h.hint.message_de === 'string' && h.hint.message_de
+      ? { code: typeof h.hint.code === 'string' ? h.hint.code : '', message: h.hint.message_de } : null,
   };
+  if (finite(h.photos)) {
+    const tilts = isObject(h.tilts) ? h.tilts : {};
+    Object.assign(out, {
+      photos: h.photos,
+      photosNeeded: finite(h.photos_needed) ? h.photos_needed : 15,
+      areasDone: Array.isArray(h.areas_done) ? h.areas_done.filter(isPair) : [],
+      tilts: Object.fromEntries(TILT_EDGES.map((e) => [e, finite(tilts[e]) ? tilts[e] : 0])),
+      tiltPhotos: finite(h.tilt_photos) ? h.tilt_photos : 1,
+      near: finite(h.near) ? h.near : 0,
+      far: finite(h.far) ? h.far : 0,
+      distancePhotos: finite(h.distance_photos) ? h.distance_photos : 2,
+      next: nextOf(h.next),
+    });
+  }
+  return out;
 }
 
 function detailsOf(state) {

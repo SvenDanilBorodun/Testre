@@ -808,11 +808,13 @@ _EXISTS_TEXT = ("Die Datei ist bereits vorhanden.\r\n"
                 "Fehlercode: Wsl/Service/RegisterDistro/ERROR_FILE_EXISTS\r\n")
 def registered_disk(name):
     # Like WSL: a registration's disk is BasePath + VhdFileName (the mocked
-    # HKCU store, "Name|BasePath|VhdFileName" in MOCK_LXSS).
+    # HKCU store, "Name|BasePath|VhdFileName" in MOCK_LXSS), and an absent
+    # VhdFileName reads as WSL's default ext4.vhdx (DistributionRegistration.h).
     for entry in os.environ.get("MOCK_LXSS", "").split(";"):
         f = entry.split("|")
-        if len(f) >= 3 and f[0].lower() == name.lower() and f[1] and f[2]:
-            return (f[1].rstrip("/\\") + "/" + f[2]).replace("\\", "/")
+        if len(f) >= 2 and f[0].lower() == name.lower() and f[1]:
+            vhd = f[2] if len(f) >= 3 and f[2].strip() else "ext4.vhdx"
+            return (f[1].rstrip("/\\") + "/" + vhd).replace("\\", "/")
     return ""
 if args[:1] == ["--unregister"]:
     # WSL deletes the registration's disk with it (LxssUserSession.cpp,
@@ -1681,6 +1683,50 @@ class DiskSafetyExecutedTest(_InstallerSandbox):
             self.assertEqual(rc, 13, out[-3000:])
             self.assertNotIn("--unregister EduBotics", self._calls(sb), "-Force goes through the same gate")
 
+    def test_a_registration_without_a_vhd_file_name_is_judged_by_wsls_default_disk(self):
+        """WSL reads VhdFileName with the default ext4.vhdx and writes it only
+        when a name was given (DistributionRegistration.h / .cpp), so an older
+        registration may lack it; its disk is then BasePath\\ext4.vhdx. Read as
+        an unknown path, an UN-elevated rebuild passed the gate (owner unknown)
+        and WSL deleted BasePath\\ext4.vhdx whoever owned it; an elevated one was
+        refused naming the folder. Now that disk is judged like any named one."""
+        for owner, elevated in (("own", "1"), ("own", "0"), ("other", "1"), ("other", "0")):
+            with self.subTest(owner=owner, elevated=elevated):
+                sb = self._sandbox(flag=None, boot_age=600, hv="true", vfe="true", import_mode="ok",
+                                   registered=True, stamp="6", images=True, elevated=elevated)
+                if owner == "own":
+                    base_path = os.path.join(sb["localappdata"], "EduBotics", "wsl")
+                    self._put(self._target(sb), b"OWN-DATASETS")
+                    sb["env"]["MOCK_ACL"] = f"{_OWN_SID}|PC01\\Schueler"
+                else:
+                    base_path = os.path.join(sb["programdata"], "EduBotics", "wsl")
+                    self._shared_disk(sb)
+                    sb["env"]["MOCK_ACL"] = _OTHER_ACL
+                sb["env"]["MOCK_LXSS"] = f"EduBotics|{base_path}|"
+                disk = base_path + "\\ext4.vhdx"
+                rc, out = self._import_directly(sb, True)
+                unregistered = "--unregister EduBotics" in self._calls(sb)
+                if owner == "own":
+                    self.assertTrue(unregistered, out[-2000:])
+                    self.assertEqual(rc, 0, out[-3000:])
+                else:
+                    self.assertFalse(unregistered, out[-2000:])
+                    self.assertEqual(rc, 13, out[-3000:])
+                    self.assertEqual(self._bytes(disk.replace("\\", "/")), self._FOREIGN)
+                    self.assertEqual(_report(out).get("DISK_PATH"), disk)
+                    self.assertIn(_import_const("REBUILD_NOT_OURS_PROBLEM_DE").replace("{datei}", disk), out)
+        with self.subTest(disk="missing"):
+            vm_dead = ("Fehler beim Anfügen des Datenträgers an WSL2: Das System kann die angegebene Datei "
+                       "nicht finden.\r\nFehlercode: Wsl/Service/CreateInstance/MountDisk/HCS/ERROR_FILE_NOT_FOUND\r\n")
+            sb = self._sandbox(flag=None, boot_age=600, hv="true", vfe="true", import_mode="ok",
+                               registered=True, vm_dead=vm_dead, images=True)
+            base_path = os.path.join(sb["localappdata"], "old")
+            sb["env"]["MOCK_LXSS"] = f"EduBotics|{base_path}|"
+            rc, out = self._import_directly(sb, True)
+            self.assertEqual(rc, 14, out[-3000:])
+            self.assertEqual(_report(out).get("DISK_PATH"), base_path + "\\ext4.vhdx")
+            self.assertFalse(any(c.startswith(("--unregister", "--import")) for c in self._calls(sb)))
+
     def test_a_missing_disk_is_named_and_rebuilt_only_with_consent(self):
         """S14–S16: the 2026-11-20 field state — registered, its ext4.vhdx gone.
         Named without consent (14, nothing changed); re-set up with
@@ -1901,8 +1947,10 @@ foreach ($line in [System.IO.File]::ReadAllLines($Cases)) {
 
     @staticmethod
     def _path(base, vhd):
-        if not base.strip() or not vhd.strip():
+        if not base.strip():
             return ""
+        if not vhd.strip():
+            vhd = "ext4.vhdx"       # WSL's own default for an absent VhdFileName
         b = base
         if b[:8].upper() == "\\\\?\\UNC\\":
             b = "\\\\" + b[8:]
@@ -1961,6 +2009,9 @@ foreach ($line in [System.IO.File]::ReadAllLines($Cases)) {
         self.assertEqual(got["perm|Unknown|Unknown|True"], "Refuse", "elevated + unknown owner refuses")
         self.assertEqual(got["perm|Missing|Other|True"], "Allow", "a missing disk deletes nothing")
         self.assertEqual(got["own|S-1-5-21-1-2-3-1001|True|S-1-5-32-544"], "Unknown")
+        self.assertEqual(got["path|C:\\a\\b|"], "C:\\a\\b\\ext4.vhdx", "WSL's default disk name")
+        self.assertEqual(got["path|\\\\?\\C:\\a\\b| "], "C:\\a\\b\\ext4.vhdx")
+        self.assertEqual(got["path||ext4.vhdx"], "", "no BasePath, no path")
 
 
 class RestartRecordExecutedTest(_InstallerSandbox):

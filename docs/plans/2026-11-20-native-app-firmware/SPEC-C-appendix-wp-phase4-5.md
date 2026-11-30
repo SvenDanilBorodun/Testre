@@ -1679,6 +1679,10 @@ hold equal; `OWNER-CI-REASK` is gone. The id is kept here only so that older ref
 # Phase 5 — recording, Daten, Cloud-Inferenz on the V1
 
 ## C5-01 — The V1 records: profile flags, the wrist camera role, the recorded action, source-stamped arm data
+- **Open idea (owner decision D1, 2026-11-30): main file §15 IDEA-C2** — recording and inference pick
+  observations by ONE rule, LeRobot's (`observation_at`). When it lands, this package builds the recorder on
+  `GridSampler` instead of `SlotSampler`, `leader_stamped` goes into both paths, and acceptance 3's wording
+  changes. Recorded, not folded.
 - **Summary.** `_V1_STUDIO`: `recordable`, `editable`, `trainable`, `inferable`, `has_leader` true,
   `follower_only` false, `display_name_de` „V1", a `help_de` without „Nur für Roboter Studio";
   `camera_roles=('scene','gripper')`. **These are the PROFILE's flags: the V1 family can have a

@@ -1284,3 +1284,24 @@ Appendix 1 A3 and compare with the recorded reference. Until that probe has run,
 
 **Cost.** C4-04 writes less code (no executors or callback groups of its own) plus the thin layer, its tests
 against rcl and the load runs. A later rclpy bump is a deliberate re-vendor, never automatic.
+
+### IDEA-C2 — One observation rule for recording and inference (owner decision D1, 2026-11-30)
+
+**What the owner decided.** Recording and inference pick observations by one rule, LeRobot's: at each
+decision instant, the newest sample of every source at or before it. Today's product records with the
+phase-locked `SlotSampler` and infers with `get_latest_data()`; the two differ by about 20 ms of image
+age relative to the arm. The design, its review and the decision are outside this spec, in
+`docs/plans/2026-11-30-dataset-fidelity/` (`PROPOSAL.md` revision 2, `REVIEW-CRITIC.md`, `DECISIONS.md`
+D1; local, gitignored).
+
+**What it changes here.**
+- C5-01 builds the native recorder on `GridSampler` (`observation_at`) rather than `SlotSampler`, unless
+  the owner keeps `phase` as the default (the proposal's open item 1).
+- `leader_stamped` and the engine-stamped arm sources go into the recorder and the inference path alike.
+- C5-01's acceptance 3 wording changes from the "observation instant" to the slot instant `g`.
+- The native inference path (C4-09's rail, Cloud-Inferenz's observation) uses the same function.
+- The rule that recorded each episode is stored in the dataset.
+
+**When it is decided.** When the dataset-fidelity work lands on `main`, after its critic re-check. If it
+lands before C5-01 is built, C5-01 starts from it.
+

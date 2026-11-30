@@ -27,6 +27,19 @@ included), this section wins.** It closes revision 2's four open items; nothing 
 | D7 — WP-1 stays; critic first | WP-1 (the Windows camera clock) is in this round. A critic re-checks this revision before any code is written. The research conclusion's figures (20–67 ms today, 1–3 ms after, ≤ 7 ms) are not reproduced; §4.1 stands |
 | D8 — two items out | §10 gains: WP-4 (`time_from_start = 0`) as its own safety-reviewed spec later (revision 2's open item 3: moved out, not dropped), and the "de-jittered variant" with its trigger. §10's "Stamping the record rule into a dataset" entry is obsolete: revision 2 moved the stamp into WP-3 (acceptance 10) |
 
+**Gaps closed in this revision (2026-11-30, owner: „Yes, close them now"):**
+- **WP-0** (new, §8): the no-rig sensitivity test written out — model, dataset, inputs, metric, output, reading.
+  Per D4 it must have RUN and its result be recorded before WP-3 merges; its outcome informs, it does not pass or
+  fail the round.
+- **WP-6** (new, §8): the camera tiles show the whole recorded picture (owner, 2026-11-30: „4:3 tiles";
+  `docs/KNOWN-ISSUES.md` „The camera picture looks zoomed in"). Display only; it ships in 2.41.6 with the rule.
+- **Order** (§8): WP-0 → WP-1 → WP-2 → WP-3 → WP-6 → WP-5. WP-4 is out (D8).
+
+**Open for the critic (not yet for the owner):** §9 still says the rig measurements G3+ (Windows clock steps, camera
+latency and jitter) come „before WP-3 merges", while D4 names only the no-rig test as WP-3's gate. The critic
+judges whether G3+ must gate the merge (WP-3 is unsafe without them) or only informs the release note and the
+later A/B, and states it; a gate the owner has not decided goes back to the owner.
+
 **Next:** the critic re-check of this revision, then the build, as 2.41.6.
 
 ## Revision 2 (2026-11-30): owner decision D1 and the critic's review folded in
@@ -367,8 +380,42 @@ WP-3 on the maintenance branch is a behaviour change: owner call (open item 2).
 
 ## 8. Work packages
 
-Order: WP-1 → WP-2 → WP-3 → WP-4 → WP-5 (docs). Paths: `PKG = physical_ai_tools/physical_ai_server/physical_ai_server`,
-`SRV = physical_ai_tools/physical_ai_server`, `RAS = robotis_ai_setup`.
+Order (revision 3): WP-0 → WP-1 → WP-2 → WP-3 → WP-6 → WP-5 (docs); WP-4 is out (D8). Paths:
+`PKG = physical_ai_tools/physical_ai_server/physical_ai_server`, `SRV = physical_ai_tools/physical_ai_server`,
+`RAS = robotis_ai_setup`, `MGR = physical_ai_tools/physical_ai_manager/src`.
+
+### WP-0 — The no-rig sensitivity test (revision 3; run first, D4)
+- **question**: how much does one existing ACT model's predicted chunk move when its camera pictures are one
+  frame older, compared with how much two training seeds of the same model disagree? It prices the timing gap
+  this round closes before anything is built.
+- **model**: one ACT model published by the managed pipeline under `EduBotics-Solutions/`, trained on an
+  `omx_full` dataset with two cameras (gripper + scene) and at least 20 episodes; the newest such model unless the
+  owner names one. Its dataset at the commit its `train_config.json` pins (`dataset.revision`).
+- **second seed**: a model trained on the same dataset revision with the same configuration and only the seed
+  changed (1000 → 1001). Use an existing pair when one exists; otherwise one managed training is needed — it costs
+  hours from the owner's pool, so it is **ask-first** (state the hours before starting it). Without a second seed
+  the test still runs and reports Δ_age against Δ_next only (below), marked as weaker.
+- **frames**: 200 frames, evenly spaced over 10 episodes, never the first frame of an episode; validation
+  episodes when the dataset has a split, else training episodes (said in the report, since in-distribution frames
+  understate the effect).
+- **inputs**: A = (both cameras' image k, state k); B = (both cameras' image k−1, state k). One frame (33 ms at
+  30 fps) is larger than today's 14–20 ms gap (§4.1), so B is an upper bound on what this round changes.
+- **how it runs**: a script under `SCR/sensitivity/` (scratch, never shipped) in the released amd64 server image
+  (LeRobot 0.5.1, CPU torch), loading the policy and its processors exactly as `InferenceManager.load_policy` does
+  (`validate_processor_steps` first), `eval()`, `torch.manual_seed(0)`; frames decoded with PyAV like the
+  training loader. No robot, no GPU, no network beyond the two Hub downloads.
+- **metric**: per frame, the mean absolute difference per joint (rad; the gripper reported separately) over the
+  first 15 rows (`n_action_steps`) and over all 100 rows of the chunk: Δ_age = |π(A) − π(B)|,
+  Δ_seed = |π₁₀₀₀(A) − π₁₀₀₁(A)|, and as a scale Δ_next = |π(A_k) − π(A_k+1)| (the chunk's natural change from one
+  frame to the next). Report median and p95 of each.
+- **output**: `SENSITIVITY.md` in this folder (model and dataset ids with revisions, the three statistics, the
+  reading) plus the raw JSON under `SCR/sensitivity/`.
+- **reading (information, not a gate)**: Δ_age well below Δ_seed → the timing gap hardly moves this model; expect
+  the modest gain the decision record already states. Δ_age near or above Δ_seed → timing matters for this model;
+  the A/B (§9) becomes worth its training cost after 2.41.6. Either way WP-3 merges with `grid` as its default
+  (D4) once the result is recorded; a result that surprises the owner goes back to the owner.
+- **risk**: low (no product code) · **cost**: CPU minutes, plus at most one managed training if no seed pair exists.
+
 
 ### WP-1 — Windows camera stamps from one monotonic high-resolution clock
 - **summary**:
@@ -544,6 +591,43 @@ Order: WP-1 → WP-2 → WP-3 → WP-4 → WP-5 (docs). Paths: `PKG = physical_a
 - **failing test**: `SRV/test/test_inference_action_exec.py::test_an_inference_action_executes_like_teleop`
   — fails today: 0.050 s vs teleop's 0 (probe FT4 in the shipped image, CONFIRMED).
 - **risk**: high (arm motion under Cloud-Inferenz; ask-first; compose lists) · **lenses**: `["correctness", "delivery", "regression"]`
+
+### WP-6 — The camera tiles show the whole recorded picture (revision 3; owner: „4:3 tiles")
+- **why**: the Aufnahme tiles and the Inferenz cells draw the stream with `object-cover` in boxes whose shape
+  follows the window, so they hide up to two thirds (Aufnahme) or a quarter (Inferenz) of what is recorded or what
+  the model sees (`docs/KNOWN-ISSUES.md`, investigated 2026-11-29). Display only: no robot image, recording or
+  dataset changes.
+- **summary**:
+  - Aufnahme (`MGR/components/Record/record.css`, and `CameraTiles.jsx` only if the markup must change): each
+    camera tile becomes the largest box of the PICTURE's aspect that fits its grid cell, centred; the stream keeps
+    `object-cover`, which then equals `contain`, and the corner marks `.rec-tile::after` frame the picture. The
+    aspect is the stream's natural size once the first frame has loaded (`naturalWidth / naturalHeight`), 4:3 until
+    then; every camera the robot records today is 640 × 480, so the tiles are 4:3.
+  - Inferenz (`MGR/components/ImageGrid.js::layout`): the cells' `aspect` becomes the picture's (4:3 until known)
+    instead of `16/9`; `ImageGridCell.js::CLASS_IMG` keeps `object-cover`.
+  - `ImageGridCell.js` reports the loaded frame's natural size to its parent through one optional callback; nothing
+    else in it changes.
+- **files.may**: `MGR/components/Record/record.css`, `MGR/components/Record/CameraTiles.jsx`,
+  `MGR/components/ImageGrid.js`, `MGR/components/ImageGridCell.js`, `MGR/components/__tests__/ImageGridCell.test.js`,
+  `MGR/components/Record/__tests__/` (new `cameraTileAspect.test.jsx`)
+- **files.mustNot**: every stream URL builder (invariant: the page sends the bare topic in its known shapes),
+  `MGR/components/Workshop/CameraFeedOverlay.jsx` (already `contain`; its click-to-mark mapping must not move),
+  `MGR/components/Home/RobotHero.jsx`, the Daten player's CSS, anything outside `MGR`
+- **testCommands**: `cd physical_ai_tools/physical_ai_manager && npm test` (the whole suite) and
+  `npx eslint --ext .js,.jsx --max-warnings 0 src/`
+- **acceptance**:
+  1. In Chromium with the real `record.css` (the KNOWN-ISSUES measurement's set-up: page chrome 71 px header and
+     80 px action bar), at 1920×1040, 1536×820, 1366×700 and 1093×550, views „Kameras" and „Beides", with and
+     without a problem banner: the visible share of a 640×480 test picture is 100 % and the drawn picture's aspect
+     is 4:3 within 1 px.
+  2. The Inferenz cells show 100 % of a 640×480 picture at the same four sizes.
+  3. `components/Record/__tests__/renderCount.test.jsx` stays green unedited: a frame load causes no render of
+     the page (the natural size is read once per stream, not per frame).
+  4. A picture of another aspect (a phone camera) is shown whole in a tile of its own aspect.
+- **failing test**: `MGR/components/Record/__tests__/cameraTileAspect.test.jsx::the_tile_takes_the_pictures_aspect`
+  (today the tile has no aspect of its own).
+- **dependsOn**: — · **layers**: 6 (React; reaches robots through the manager image, W4)
+- **risk**: low (display only) · **lenses**: `["correctness", "regression"]`
 
 ### WP-5 — Documentation (always last)
 - **summary**:

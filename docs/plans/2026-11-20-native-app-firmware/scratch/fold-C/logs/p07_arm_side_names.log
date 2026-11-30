@@ -1,0 +1,7 @@
+names created or named in the arm-container files: 15
+of those, named by React (non-test src): 5
+   /edubotics/activate
+   /edubotics/activation_state
+   /edubotics/scene_camera_profile
+   /edubotics/tower_state
+   /joint_states

@@ -1,0 +1,5 @@
+FT3 cameras 16.7 ms apart, 8-deep rings: {'gripper': (7, 'newest'), 'scene': (7, 'newest')}
+FT3 cameras 14.5 ms apart: {'gripper': 7, 'scene': 7}
+FT3 cameras 15.5 ms apart: {'gripper': 7, 'scene': 7}
+FT3 true 7 ms apart, stamps quantised 15.625 ms: {'gripper': 7, 'scene': 7}
+FT4 inference time_from_start at 30 fps: 0.050000000 s (teleop broadcaster: 0.000000000 s)

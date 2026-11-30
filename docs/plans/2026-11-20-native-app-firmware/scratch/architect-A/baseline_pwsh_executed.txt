@@ -1,0 +1,25 @@
+  open(fin, "w", encoding="utf-8-sig").write(src.replace(_ELEVATED_NEEDLE, "$true"))
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/repo/robotis_ai_setup/tests/test_installer_pwsh_executed.py:870: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/edubotics-pwsh-4k7fusn_/tmp9dh7wk8m/app/scripts/install_prerequisites.ps1' mode='r' encoding='utf-8-sig'>
+  src = open(pre, encoding="utf-8-sig").read()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/repo/robotis_ai_setup/tests/test_installer_pwsh_executed.py:872: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/edubotics-pwsh-4k7fusn_/tmp9dh7wk8m/app/scripts/install_prerequisites.ps1' mode='w' encoding='utf-8-sig'>
+  open(pre, "w", encoding="utf-8-sig").write(src.replace(_BUILD_GATE_NEEDLE, "if ($false) {"))
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/repo/robotis_ai_setup/tests/test_installer_pwsh_executed.py:951: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/edubotics-pwsh-4k7fusn_/tmp9dh7wk8m/ProgramData/edubotics_finalize.log' mode='r' encoding='utf-8'>
+  transcript = open(log, encoding="utf-8", errors="replace").read() if os.path.exists(log) else ""
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/repo/robotis_ai_setup/tests/test_installer_pwsh_executed.py:952: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/edubotics-pwsh-4k7fusn_/tmp9dh7wk8m/ProgramData/edubotics_finalize.marker' mode='r' encoding='utf-8-sig'>
+  mark = open(marker, encoding="utf-8-sig").read() if os.path.exists(marker) else ""
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/repo/robotis_ai_setup/tests/test_installer_pwsh_executed.py:1382: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/edubotics-pwsh-4k7fusn_/tmp9dh7wk8m/app/scripts/.restart_requested' mode='r' encoding='ascii'>
+  return open(path, encoding="ascii").read() if os.path.exists(path) else None
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/repo/robotis_ai_setup/tests/test_installer_pwsh_executed.py:924: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/edubotics-pwsh-4k7fusn_/tmp9dh7wk8m/wslstate/calls.log' mode='r' encoding='utf-8'>
+  return open(path).read().splitlines() if os.path.exists(path) else []
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+....
+----------------------------------------------------------------------
+Ran 57 tests in 45.667s
+
+OK

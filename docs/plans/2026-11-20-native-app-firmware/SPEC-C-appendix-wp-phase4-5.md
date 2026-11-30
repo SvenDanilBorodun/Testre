@@ -17,6 +17,23 @@ gets a CLOUD-ONLY release mode instead of a refusal. Spec B's §8.6 (fixture sha
 (`heartbeat()` and `setpoint()` never block) and §8.10 (SETPOINT has no stream watchdog) are folded
 into C4-0R and C4-09; a `setpoint_lost` latch now ENDS a cloud run (conductor's decision).
 
+**Revision 4 (2026-11-28/29, review fold; the main file's §14 has one row per fix).** New: C4-05c (the
+Daten sidecar's owner, F-1). Merged: C4-01b into C4-01 (owner R13: the proof runs on `main` from C4-01).
+Rewritten: C4-01, C4-06 (acceptance), C4-08a, C4-10, C4-12, C5-04, C5-05 (default), C5-06, C5-07.
+Touched: C4-00, C4-02, C4-03, C4-04, C4-05, C4-05b, C4-07, C4-08b, C4-09, C4-11, C5-01, C5-02, C5-03,
+C5-08, C5-09, C5-10. Release numbers are written as they now are (`SPEC-DECISIONS.md` Q1-B): Phase 0 is
+2.41.3 and `release/2.41` is cut from `v2.41.3`. Seam terms are spec B's revision 4
+(`scratch/fold-seam.md`, status FINAL after spec B's own check: its seven changed values and rules are
+applied — the main file's §14.4). **After the independent check of the fold (main file §14.4):** the
+proof workflow is written once in C4-01 and no later package edits it; C5-05 is re-scoped (logical
+path, physical directory, the entry points, the generation-mode run on Linux); C4-08b and C4-11 are
+risk `high`; C4-08a names the four stop budgets and their test; C4-09 gains the board-restart
+sentence, the leaderless row rule, the ten `clear_latch` keys and „every latch in SETPOINT ends the
+cloud run". **Owner decisions of 2026-11-29:** R17 (answers OQ-1) — one calibration folder per Windows
+account inside the kit root, the newest admitted arm check of any account is used (C4-08a, C4-11,
+C4-12, C4-01's one administrator step); R18 — every board latch during a cloud run ends it, now
+owner-confirmed (C4-09).
+
 ---
 
 # Phase 4 — engine step 1
@@ -111,9 +128,9 @@ into C4-0R and C4-09; a `setpoint_lost` latch now ENDS a cloud run (conductor's 
   Rule §3's coupling, unchanged).
 - **The edits — beside WP-A8's lines, never inside them.**
   1. `.github/workflows/docker-publish.yml`: remove the whole `push:` trigger (today `branches:
-     [main]` with the paths `robotis_ai_setup/docker/**`, `open_manipulator/**`,
-     `physical_ai_tools/**`, `tools/**` — CONFIRMED); keep `workflow_call` and `workflow_dispatch`.
-     WP-A8 does not touch this file.
+     [main]` with FIVE path globs: `robotis_ai_setup/docker/**`, `open_manipulator/**`,
+     `physical_ai_tools/**`, `tools/**` and the workflow file itself — CONFIRMED, P42); keep
+     `workflow_call` and `workflow_dispatch`. WP-A8 does not touch this file.
   2. New file `.github/release-mode`, one line: `cloud-only`. This committed marker is the ONLY
      thing that says what a release from `main` builds. C7-01 changes it to `native`.
   3. `VERSION` on `main` becomes `3.0.0`, with the three fallback literals (the four-site rule,
@@ -175,6 +192,52 @@ into C4-0R and C4-09; a `setpoint_lost` latch now ENDS a cloud run (conductor's 
      PC or Pi, and `publish-gui-version` (W6) must NOT be run for it.
   Nothing else in `release.yml` changes. The cloud jobs need no edit at all: WP-A8's gates
   (`maintenance != 'true'`) already let them run for a commit on `main`.
+  7. **`.github/dependabot.yml` (F-10; owner R15 pre-approves exactly this edit).** Dependabot is read
+     from the default branch only, so `main`'s file serves both products:
+     - the WSL product's entries get `target-branch: release/2.41` and keep their `ignore` lists —
+       pip `/robotis_ai_setup/gui` and `/robotis_ai_setup/pi_agent`; docker
+       `/physical_ai_tools/physical_ai_manager`, `/physical_ai_tools/physical_ai_server`,
+       `/robotis_ai_setup/docker/code_runner`, `/robotis_ai_setup/docker/open_manipulator`,
+       `/robotis_ai_setup/docker/physical_ai_server`, `/robotis_ai_setup/wsl_rootfs` — and those
+       directories leave the entries that target `main` (frozen files are never bumped there);
+     - on `main` stay: github-actions `/`, npm `/physical_ai_tools/physical_ai_manager` (also a second
+       entry with `target-branch: release/2.41`), pip `/robotis_ai_setup/cloud_training_api`, docker
+       `/robotis_ai_setup/cloud_training_api` and `/robotis_ai_setup/runpod_training`;
+     - C4-01 adds pip `/native/packaging` (same `ignore` list as the Rule §5 pins, plus
+       `opencv-python`, `pupil-apriltags`, `pywebview`); C7-06 removes every entry of a deleted directory.
+     Stated limit (PLAUSIBLE, GitHub's documentation): Dependabot SECURITY updates are raised for the
+     default branch only; `release/2.41` gets the monthly version-update pull requests, and a security
+     fix there is a hand-made PR (`docs/KNOWN-ISSUES.md` says so).
+  8. **The version-drift guard (F-10).** `RAS/cloud_training_api/app/main.py::_warn_optional_secrets`
+     warns when Railway's `GUI_VERSION` differs from the in-tree `VERSION` (CONFIRMED; the file is
+     staged into the image by W2). With `VERSION = 3.0.0` on `main` and `GUI_VERSION = 2.41.x` it would
+     fire at every boot and hide a real one. Re-keyed: when the in-tree major is 3 or higher (the cloud's
+     own line), the guard instead warns only when `GUI_VERSION` is not a WSL client version
+     (`^2\.\d+\.\d+$`); below 3 it behaves as today. It deploys with this commit (W2 fires on the path).
+  9. **The fence that keeps 2.41.x clients working lands HERE** (F-9; revision 3 had it in C7-06, after
+     C5-07 and C7-02 had already changed two cloud answers). From this commit on every merge to `main`
+     deploys the cloud while robots and Pis stay on `release/2.41`; `main`'s own lockstep tests compare
+     `main`'s robot code with `main`'s cloud only. The fixtures are RECORDED FROM THE TAG the branch is
+     cut from (`v2.41.3`) by `RAS/tests/tools/record_legacy_client_contract.py --tag v2.41.3`, which
+     reads that tag's files with `git show <tag>:<path>` (no checkout, nothing written outside
+     `RAS/tests/fixtures/legacy_client_241/`):
+     - `cloud_api.json` — every cloud route a 2.41.x GUI, Pi agent and student build calls: method,
+       path template (the tag's `_ANY_ORIGIN_BEARER_ROUTES`, `/version`, `/pi/tickets`,
+       `/pi/tickets/redeem`), the request-body keys the client sends, and the RESPONSE keys with their
+       JSON types as the tag's API answered them (its response models and literal answers, by AST);
+       the OMX trajectory tag;
+     - `cloud_inference.json` — one hello, one infer and one bye frame built by the tag's
+       `cloud_protocol.py` (bytes as hex, with the decoded fields), the answer keys the tag's robot
+       client reads, and the four anon `inference_session_*` RPCs with their argument names;
+     - `supabase_reads.json` — the tag's `useSupabaseTrainings::LIVE_COLUMNS` and the columns of its
+       Realtime channels.
+     `RAS/tests/test_legacy_client_contract.py` (deps-free; today's `python-tests` runs it) holds
+     `main` to them: every route is still declared and still on the any-origin list; no recorded
+     response key is gone or changed its type (AST over `main`'s routes); `main`'s `cloud_protocol`
+     decodes the three recorded frames to the recorded fields and `SERVER_ACCEPTS` holds their
+     version; every recorded RPC name and argument exists in `main`'s migrations; the recorded column
+     set is a subset of `supabase/request_role_allowlist.json`. `/version`'s recorded keys are also
+     checked on the EXECUTED handler in `app/tests/test_legacy_version_keys.py`.
 - **How the mode is decided and switched off.** Decided by the committed marker, read by the step
   above; never by a missing value: a missing or unknown marker, or a `maintenance` output that is
   neither `true` nor `false`, FAILS the preflight and nothing runs. Fail closed twice over: the
@@ -213,18 +276,23 @@ into C4-0R and C4-09; a `setpoint_lost` latch now ENDS a cloud run (conductor's 
   a cloud-only release needs a usable release channel although it uploads nothing.
   Unchanged: W2 and W3 on a merge by path, W1 by the owner's button, W6 dispatched from `main` for
   2.41.x releases.
-- **dependsOn** — · **externalGates** `A-BRANCH-CUT` (2.41.1 shipped, `release/2.41` exists), `A-WP-A8`
-  (WP-A8 is merged on `main`, hence in `v2.41.1` and on the branch). The CI edit is approved: owner
-  Q-C1 (stop building the WSL product) and Q-C13 = (b) (the cloud-only mode), for exactly the edits
-  above; anything more is a new ask.
+- **dependsOn** — · **externalGates** `A-BRANCH-CUT` (2.41.3 shipped, `release/2.41` cut from
+  `v2.41.3`), `A-WP-A8` (WP-A8 is merged on `main`, hence in `v2.41.3` and on the branch),
+  `OWNER-MERGE-CLOUD` (edit 8 changes one function of the cloud API: the merge deploys W2). The CI
+  edits are approved: owner Q-C1 (stop building the WSL product), Q-C13 = (b) (the cloud-only mode)
+  and R15 (the Dependabot file), for exactly the edits above; anything more is a new ask.
 - **layers** CI/CD, docs (the runbook)
 - **files.may** `.github/workflows/docker-publish.yml`, `.github/workflows/release.yml` (the output
   line, the step, the appended line, the new job), `.github/release-mode` (new), `VERSION`,
   `RAS/installer/robotis_ai_setup.iss` (`AppVersion` only), `RAS/gui/app/constants.py` and
   `RAS/pi_agent/constants.py` (the fallback literal only), `RAS/tests/test_deploy_approval_gate.py`,
   `RAS/tests/test_main_cloud_only_release.py` (new), `RAS/tests/test_ci_supply_chain_pins.py` only
-  where a shape it pins moves, `docs/deploy/DEPLOY.md` (one section: „A cloud-only release from
-  main"), `CLAUDE.md` (Rule §6: one paragraph)
+  where a shape it pins moves, `.github/dependabot.yml`, `RAS/cloud_training_api/app/main.py` (the
+  drift guard only), `RAS/cloud_training_api/app/tests/test_version_drift_guard.py` (new),
+  `RAS/cloud_training_api/app/tests/test_legacy_version_keys.py` (new), `RAS/tests/test_legacy_client_contract.py` (new),
+  `RAS/tests/tools/record_legacy_client_contract.py` (new), `RAS/tests/fixtures/legacy_client_241/**`
+  (new, recorded), `docs/deploy/DEPLOY.md` (one section: „A cloud-only release from main"),
+  `docs/KNOWN-ISSUES.md` (the Dependabot limit), `CLAUDE.md` (Rule §6: one paragraph)
 - **files.mustNot** `supabase-migrate.yml`, `railway-deploy-*.yml`, `publish-gui-version.yml`,
   `trainer-image.yml`, `release-installer.yml`, `ci.yml`, `.github/scripts/refuse_rollback.sh`,
   `.github/zizmor.yml`, every line of `release.yml` that WP-A8 wrote, the steps „Read the VERSION
@@ -267,7 +335,9 @@ into C4-0R and C4-09; a `setpoint_lost` latch now ENDS a cloud run (conductor's 
     no `if:` and no `continue-on-error`, and `outputs.client_build` is
     `${{ steps.product.outputs.client_build }}`.
 - **testCommands** T-DEPSFREE (`-p "test_deploy_approval_gate.py"`, `-p "test_main_cloud_only_release.py"`,
-  `-p "test_ci_supply_chain_pins.py"`, `-p "test_publish_gui_version.py"`, `-p "test_refuse_rollback.py"`),
+  `-p "test_ci_supply_chain_pins.py"`, `-p "test_publish_gui_version.py"`, `-p "test_refuse_rollback.py"`,
+  `-p "test_legacy_client_contract.py"`), T-CLOUD (`test_version_drift_guard.py`, `test_legacy_version_keys.py`),
+  `python RAS/tests/tools/record_legacy_client_contract.py --tag v2.41.3 --check`,
   `zizmor --offline --no-progress --min-severity low .github/workflows/`,
   `python3 -c "import yaml,sys; [yaml.safe_load(open(f)) for f in sys.argv[1:]]" .github/workflows/release.yml .github/workflows/docker-publish.yml`
 - **acceptance** (1) `docker-publish.yml` has no `push` key under `on:`. (2) In the simulation a tag
@@ -283,84 +353,203 @@ into C4-0R and C4-09; a `setpoint_lost` latch now ENDS a cloud run (conductor's 
   `softprops/action-gh-release`; `docs/deploy/DEPLOY.md` says that W6 is not run
   for a cloud-only tag and that a trainer handler or lock edit ships with such a tag. (5)
   `git diff` of `release.yml` against WP-A8's state shows only added lines. (6) zizmor reports no
-  finding.
+  finding. (7) `test_legacy_client_contract.py` is green on this commit and RED on a branch that renames
+  one `/version` key, drops one response key of a recorded route, removes a route from the any-origin
+  list, changes one field of the recorded hello frame's decoding, or revokes one `LIVE_COLUMNS` grant
+  (each mutation is a test of its own that patches a copy of the source). `--check` re-reads the tag
+  and finds the fixtures equal. (8) `test_ci_supply_chain_pins.py`: every Dependabot entry of a
+  WSL-only directory names `target-branch: release/2.41`; no entry that targets `main` names one of
+  them; the `ignore` lists are unchanged. (9) With `VERSION = 3.0.0` and `GUI_VERSION = 2.41.3` the API
+  boots without the drift WARNING; with `GUI_VERSION = 3.0.0` it warns; with `VERSION = 2.41.3` the
+  guard behaves as today (three cases in `test_version_drift_guard.py`).
 - **Failing tests** `ProductionJobsCannotBeSkippedSilently.test_no_production_run_is_skipped_softened_or_redirected`
   with the cloud-only arrivals (red on WP-A8's `release.yml`: `docker`, `installer` and
   `pi-agent-tarball` run for a `main` tag — that is today's behaviour, CONFIRMED by reading the
   job `if:`s), `test_a_cloud_only_release_cannot_run_w4_w5_w5b`,
-  `ReleaseProductIsDecidedByTheMarker` (no such step), and
-  `test_main_cloud_only_release.py::test_docker_publish_has_no_push_trigger` (CONFIRMED red today).
+  `ReleaseProductIsDecidedByTheMarker` (no such step),
+  `test_main_cloud_only_release.py::test_docker_publish_has_no_push_trigger` (CONFIRMED red today), and
+  `test_legacy_client_contract.py::test_every_recorded_route_is_still_served` (red: no fixture).
 - **risk** high (the pipeline that writes production; a third release mode) · **lenses** correctness, delivery, regression
 
-## C4-01 — The native Python stack: one hash lock, the proof workflow, and the server suite green on it
-- **Summary.** Add the engine's dependency set as `native/packaging/requirements-engine.in` and its
-  hash locks (`requirements-engine.win.lock` for cp313 `x86_64-pc-windows-msvc`,
-  `requirements-engine.linux.lock` for CI), written by `.github/scripts/python_locks.sh write`. Start
-  from the versions of spec B's S7 spike lock (`native/spikes/windows/stack/spike-lock-cp313-win.txt`,
-  spike-only) when its record exists; the product lock is this package's. Write the proof workflow as
-  a FILE THAT IS NOT A WORKFLOW ON `main`: `native/ci/native-proof.yml` (trigger exactly
-  `push: branches: ["spike/c-**"]`; jobs `native-linux` on ubuntu and `native-windows` on
-  `windows-2025`, each installing ONLY the lock with `--require-hashes --only-binary :all:` on Python
-  3.13 and running `SRV/test` and `native/tests`; the Windows job runs the tests as a standard user
-  through spec B's `native/spikes/windows/run_as_standard_user.ps1`). Add the bridge test
-  `RAS/tests/test_native_c_suite.py`, which runs `python -m pytest native/tests -m depsfree` in a
-  child process, so today's `python-tests` job proves the dependency-free part of every later package
-  with NO edit of `ci.yml`. Add the registry `native/tests/platform_skips.json` (test id → reason →
-  the package that closes it) and make `SRV/test/conftest.py` fail the run when the set of tests
-  skipped for the platform differs from the registry. Run
-  `test_tower_guard.py::test_runtime_budget_here` on Windows report-only.
-- **dependsOn** C4-00 · **externalGates** `B-S7`, `B-S8` (informs, does not block), `B-STDUSER-HARNESS`, `SPIKE-RUN`
-- **layers** native-packaging, 5 (recording stack pins), tests
-- **files.may** `native/packaging/requirements-engine.in`, `native/packaging/requirements-engine.*.lock`,
-  `.github/scripts/python_locks.sh`, `native/ci/native-proof.yml`, `native/ci/README.md`,
+## C4-01 — The native Python stack: hash locks, the interpreter pin, the proof workflow on `main`, and the server suite green on it
+- **Summary.**
+  **The locks.** `native/packaging/requirements-engine.in` and its hash locks
+  (`requirements-engine.win.lock` for cp313 `x86_64-pc-windows-msvc`, `requirements-engine.linux.lock`
+  for CI), written by `.github/scripts/python_locks.sh write` (which gains the CPU torch index for the
+  Linux lock). It is a CURATED `--no-deps` set — LeRobot 0.5.1's recorder, Daten and cloud-client
+  closure and nothing else. Start from the versions of spec B's S7 spike lock
+  (`native/spikes/windows/stack/spike-lock-cp313-win.txt`, spike-only) when its record exists; the
+  product lock is this package's. Named in the `.in` file with their reason:
+  - `pupil-apriltags==1.0.4.post11` in BOTH locks: `1.0.4` (CI's and the server image's pin) has no
+    cp313 Windows wheel, `1.0.4.post11` has cp313 wheels for `win_amd64` and manylinux x86-64
+    (CONFIRMED, P35). The Linux leg runs the real-detector tests (`EDUBOTICS_REQUIRE_PUPIL=1`) on that
+    SAME version, so the product never ships a detector build CI did not test;
+  - `opencv-python-headless` (the engine's only OpenCV; LeRobot 0.5.1 requires it `<4.14`);
+  - EXCLUDED: `rerun-sdk`, `wandb`, `cmake`, `imageio-ffmpeg`, and `pynput` with its Linux build
+    dependencies `evdev` and `python-xlib` (LeRobot requires `pynput`; nothing on the recorder, Daten
+    or cloud-client import path imports it, and on Linux it would build `evdev` from source, which
+    `--only-binary :all:` forbids).
+
+  `native/packaging/requirements-capture.in` + `requirements-capture.win.lock` (the capture process's
+  own site directory, installed by C4-10): exactly the WSL GUI's `opencv-python` and `numpy` pins at
+  the cut — `5.0.0.93` and `2.4.6` today (CONFIRMED in `RAS/gui/requirements.lock`; a cp37-abi3
+  `win_amd64` wheel exists, P35) — held equal to that file by a lockstep test while it exists.
+  `native/packaging/requirements-test.in` + `requirements-test.lock` (hashed, both platforms): pytest,
+  pytest-xdist, execnet, PyYAML, `pefile` (C7-01's import walk). **A proof job installs the engine
+  lock and the test lock with `--require-hashes --only-binary :all:` and nothing else.**
+  `native/packaging/make_dev_venv.sh`: the one command that builds a development venv with LeRobot
+  0.5.1 on a workstation (`.venv-native`, Python 3.13, the `.in` files' pins for the host platform,
+  `--no-deps`, unhashed) — what every "a venv with LeRobot 0.5.1" in this spec means; never used by CI
+  or by a build.
+
+  **The interpreter (F-7, staged by owner R10).** `native/packaging/python.pin` names TWO bases, each
+  with its source, version, file name, sha256 and the rule that verifies it:
+
+  | stage | Used by | Source |
+  |---|---|---|
+  | `pilot` | every UNSIGNED build, i.e. the pilot | python.org's embeddable `python-3.13.17-embed-amd64.zip`: its executables and DLLs are Authenticode-signed by the Python Software Foundation, which is what an unsigned pilot has for reputation (R10). The build checks the zip's sha256 and each PE's signer |
+  | `signed` | the first SIGNED release and every one after it | python-build-standalone, `cpython-3.13.<n>+<date>-x86_64-pc-windows-msvc-install_only_stripped`, at the 3.13 security level current then; unsigned upstream, signed by us with every other PE (C7-01) |
+
+  Both run isolated the same way (`-I`, and a `python313._pth` beside the executable). The coupling is a
+  rule, not a habit: **signing off ⇔ stage `pilot`, signing on ⇔ stage `signed`** (`test_packaging_shape.py`,
+  C7-01). **python.org's last 3.13 Windows binary is 3.13.17** — `ftp/python/3.13.18/` holds source
+  archives only (CONFIRMED, P40) and 3.13 is security-only until 2029 — so the pilot base can never take
+  a CPython security fix. That is handled, not ignored:
+  (a) `python.pin` states it (`patch_policy`), and the main file lists it as risk K21;
+  (b) the release checklist (`docs/deploy/NATIVE-RELEASE.md`, C7-02; and monthly while a pilot runs)
+  lists every CPython 3.13 security release newer than the pinned one and rates each advisory against
+  what the app reaches on a network path (`ssl` / the bundled OpenSSL, `http`, `urllib`, `email`,
+  `zipfile` / `tarfile` on downloaded data, `asyncio`, `socket`); the rating is written into
+  `docs/KNOWN-ISSUES.md`;
+  (c) the `signed` base is kept green by this package's proof from day one, so the switch is a signature
+  and one line (`active_stage`), never a layout migration inside a shipped product;
+  (d) if an advisory is rated exploitable in the pilot's deployment before signing exists, the owner is
+  asked: ship the `signed`-stage base unsigned for that release (reversing R10 once), or switch the lan
+  zone off by policy on the pilot PCs. No agent decides it.
+  CPython 3.14 is closed by the stack (numpy 2.2.x and torch 2.7.0 stop at cp313; LeRobot caps
+  `numpy<2.3`) — the upgrade path is a LeRobot bump and is tracked in `docs/KNOWN-ISSUES.md`.
+
+  **The proof workflow runs on `main` from this package (owner R13, which reverses Q-C8 and
+  pre-approves exactly this CI edit).** ONE file, `.github/workflows/native-proof.yml` — no source
+  file under `native/ci/` and no copy to hold equal:
+  - `on:` `workflow_call` (from `ci.yml`), `workflow_dispatch` (input `bases: pilot | both`) and
+    `push: branches: ["spike/c-**"]` (a proof run before a pull request exists; the file is on `main`,
+    so a spike branch needs no extra commit);
+  - `ci.yml` gains ONE job, `native-proof`, that calls it for every pull request and push `ci.yml`
+    already runs for;
+  - job `changes` (ubuntu, plain `git diff --name-only` against the merge base, no third-party action):
+    outputs `windows`, `packaging`, `differential`;
+  - job `native-linux` (ubuntu, **every** pull request): the engine and test locks on Python 3.13,
+    then exactly two test roots, `SRV/test` and `native/tests` (the real-detector tests among them).
+    When `changes.differential` is true, and on a dispatch, the job sets
+    `EDUBOTICS_REFERENCE_CHECK=1`: C4-04's reference re-check, which pulls the pinned reference image,
+    is a test under `native/tests` that runs only then;
+  - job `native-windows` (`windows-2025`; **only** when the pull request or push touches `native/**`
+    or `physical_ai_tools/physical_ai_server/**` — R13's two paths and nothing more —, and always on
+    a dispatch and on a spike push): ONE administrator step first, `native/ci/prepare_windows_leg.ps1`
+    (here it only creates the scratch directories; like every script it may be EXTENDED by later
+    packages for what needs administrator rights before the standard-user run — C4-08a adds the
+    two-account kit probe of owner R17 — and it writes its evidence as JSON that a test under
+    `native/tests` reads); then `native/packaging/stage_base.ps1 -Base pilot` stages the base
+    exactly as C7-01 will (the embeddable zip verified against `python.pin`, the site directories
+    filled with `pip --target` from the locks), and the same two test roots run with THAT
+    interpreter, as a standard user through spec B's
+    `native/spikes/windows/run_as_standard_user.ps1`; when `packaging` is true or `bases: both` it
+    runs a second time on the `signed` base.
+
+  **The file is written ONCE, here, and keeps exactly these three jobs** (R13 pre-approves exactly
+  this edit; the independent check of revision 4 found that „later packages add their jobs" went
+  beyond it). Later packages add TESTS and extend SCRIPTS, never the workflow: the smokes on the
+  native stack (C4-05b, C5-08), the code end-to-end smoke (C6-04) and the reference re-check (C4-04)
+  are tests under `native/tests/` that the two roots already collect (a marker selects the leg and
+  the standard-user run); the capture and host site directories (C4-10, C4-12) are staged by
+  `stage_base.ps1`. `test_native_proof_workflow.py` pins the job list, every job's step names, the
+  path condition and the timeouts, so a later edit of the file cannot happen by accident — and it
+  needs the owner (`OWNER-CI-EDIT`). A pull request that changes only `physical_ai_interfaces/**`, a
+  smoke script or the workflow file does not start the Windows leg; the Linux leg, which collects the
+  same tests, runs for every pull request.
+
+  **Budget, named (R13).** `timeout-minutes`: `changes` 5, `native-linux` 60, `native-windows` 90 per
+  base. Expected per run on the 2-vCPU runners of a private repository — ESTIMATES until measured:
+  Linux about 30 runner-minutes, Windows about 50 (billed at GitHub's 2× Windows rate, so about 100
+  billed minutes). A pull request that touches neither `native/**` nor the server therefore costs about
+  30 billed minutes more than today; one that does, about 130. The first three runs' measured durations
+  replace these numbers in `native/ci/README.md`. **What the legs will hold by the end of Phase 6, so
+  that the owner sees the whole cost now** (ESTIMATES): the recorder and Daten smokes on the native
+  stack, about 6 minutes on each leg (C4-05b, C5-08); the code end-to-end smoke as a standard user,
+  about 4 on the Windows leg (C6-04); the reference re-check, about 10 on the Linux leg and only when
+  the runtime, the rosbridge subset or the differential files changed (C4-04; most of it is the image
+  pull). Each of those packages writes its measured minutes into `native/ci/README.md`. A leg that
+  comes within 15 minutes of its timeout is a finding for the owner: splitting it into shards is a
+  workflow edit (`OWNER-CI-EDIT`), not something a package does.
+
+  Also here: the bridge test `RAS/tests/test_native_c_suite.py` (runs `python -m pytest native/tests -m
+  depsfree` in a child process, so today's `python-tests` job proves the dependency-free part too);
+  the registry `native/tests/platform_skips.json` (test id → reason → the package that closes it) and
+  `SRV/test/conftest.py` failing the run when the set of tests skipped for the platform differs from
+  the registry; `test_tower_guard.py::test_runtime_budget_here` on Windows report-only; and the
+  Dependabot entry for `/native/packaging` (R15).
+- **dependsOn** C4-00 · **externalGates** `B-S7`, `B-S8` (inform, do not block), `B-STDUSER-HARNESS`,
+  `PROOF-RUN`. The CI edit needs no further approval: owner R13, for exactly the new workflow file and
+  the one job in `ci.yml`.
+- **layers** native-packaging, CI/CD, 5 (recording stack pins), tests
+- **files.may** `native/packaging/requirements-engine.in`, `requirements-capture.in`,
+  `requirements-test.in`, `native/packaging/requirements-*.lock`, `native/packaging/python.pin`,
+  `native/packaging/make_dev_venv.sh`, `native/ci/prepare_windows_leg.ps1` (new: the Windows leg's
+  one administrator step), `native/packaging/stage_base.ps1` (new: the base interpreter
+  and the engine's site directory; C4-10 and C4-12 add their site directories, C7-01's `build.ps1`
+  calls it), `.github/scripts/python_locks.sh`,
+  `.github/workflows/native-proof.yml` (new), `.github/workflows/ci.yml` (the ONE job `native-proof`),
+  `.github/dependabot.yml` (the `/native/packaging` entry), `native/ci/README.md`,
   `native/ci/results/**`, `native/tests/conftest.py`, `native/tests/test_stack_lock.py`,
-  `native/tests/test_native_proof_workflow.py`, `native/tests/platform_skips.json`,
-  `SRV/test/conftest.py`, `RAS/tests/test_native_c_suite.py`, `RAS/tests/test_lerobot_pin_lockstep.py`,
+  `native/tests/platform_skips.json`, `SRV/test/conftest.py`, `RAS/tests/test_native_c_suite.py`,
+  `RAS/tests/test_native_proof_workflow.py`, `RAS/tests/test_lerobot_pin_lockstep.py`,
   `RAS/tests/test_python_hash_locks.py`, `RAS/tests/test_ci_supply_chain_pins.py`
-- **files.mustNot** `.github/workflows/**` (nothing under it), `PKG/**` (no source change here),
-  `RAS/cloud_training_api/**`, `RAS/modal_*/**`, `native/spikes/**` (spec B's)
-- **testCommands** T-NATIVE (`tests/test_stack_lock.py tests/test_native_proof_workflow.py`), T-SERVER on
-  the native lock, T-DEPSFREE (`-p "test_native_c_suite.py"`, `-p "test_lerobot_pin_lockstep.py"`,
-  `-p "test_python_hash_locks.py"`), `bash .github/scripts/python_locks.sh check`, T-WIN
-- **acceptance** (1) The lock pins `lerobot==0.5.1` (no extras), a numpy 2.x inside LeRobot's
-  `>=2.0,<2.3`, `torch==2.7.0` (CPU), no `torchcodec`, no `rerun-sdk`, `wandb`, `cmake`,
-  `imageio-ffmpeg`. (2) `test_lerobot_pin_lockstep.py` reads the new site. (3) On ubuntu the server
-  suite on the lock has 0 failures; every skip is in the registry or is an existing `importorskip`.
-  (4) On `windows-2025` every failure is a registry entry with `closes_by` (expected today:
-  `data_processing/hub_sync` and its importers → C5-05, AF_UNIX code-RPC tests → C6-02). (5) No test
-  file is edited to skip. (6) `test_native_proof_workflow.py` holds the workflow file to the rules
-  spec B set for its spike workflow: trigger exactly the spike branches, `permissions: {contents: read}`,
-  every `uses:` pinned to the SHA the repo already pins, `persist-credentials: false`, no `secrets.`,
-  no `${{` inside `run:`, a timeout on every job. (7) The run's summary JSON is copied to
-  `native/ci/results/C4-01/` by the build session.
-- **Failing test** `native/tests/test_stack_lock.py::test_every_entry_is_hashed_and_the_recorder_closure_imports`
+- **files.mustNot** every other workflow and every other job of `ci.yml`; `PKG/**` (no source change
+  here), `RAS/cloud_training_api/**`, `RAS/modal_*/**`, `native/spikes/**` (spec B's)
+- **testCommands** T-NATIVE (`tests/test_stack_lock.py`), T-SERVER on the native lock, T-DEPSFREE
+  (`-p "test_native_c_suite.py"`, `-p "test_native_proof_workflow.py"`, `-p "test_lerobot_pin_lockstep.py"`,
+  `-p "test_python_hash_locks.py"`, `-p "test_ci_supply_chain_pins.py"`),
+  `bash .github/scripts/python_locks.sh check`, `zizmor --offline --no-progress --min-severity low .github/workflows/`, T-WIN
+- **acceptance** (1) The engine lock pins `lerobot==0.5.1` (no extras), a numpy 2.x inside LeRobot's
+  `>=2.0,<2.3`, `torch==2.7.0` (CPU), `pupil-apriltags==1.0.4.post11`, no `torchcodec`, and none of the
+  excluded names; `test_stack_lock.py::test_the_recorder_closure_never_imports_an_excluded_package`
+  imports the closure in a child interpreter and finds none of them in `sys.modules`. (2)
+  `test_lerobot_pin_lockstep.py` reads the new site; the capture lock's two pins equal the WSL GUI
+  lock's. (3) On ubuntu the server suite on the lock has 0 failures; every skip is in the registry or
+  is an existing `importorskip`; the real-detector tests ran (a skip fails) and report
+  `pupil_apriltags` 1.0.4.post11. (4) On `windows-2025`, on the `pilot` base, every failure is a
+  registry entry with `closes_by` (expected today: `data_processing/hub_sync` and its importers and the
+  Daten sidecar → C5-05, AF_UNIX code-RPC tests → C6-02); a packaging pull request also ran the
+  `signed` base and the recorder closure imports on both. (5) No test file is edited to skip. (6)
+  `test_native_proof_workflow.py`: the workflow's triggers are exactly `workflow_call`,
+  `workflow_dispatch` and `push` to `spike/c-**`; `permissions: {contents: read}`; every `uses:` pinned
+  to the SHA the repo already pins; `persist-credentials: false`; no `secrets.`; no `${{` inside
+  `run:`; a timeout on every job; the file has exactly the three jobs `changes`, `native-linux` and
+  `native-windows`, each with exactly the pinned list of step names; `native-linux` has no path
+  condition and `native-windows` has exactly the one above (`native/**`, the server package);
+  `ci.yml` gained exactly one job, which only calls this file. (7)
+  `test_deploy_approval_gate.py` is green unchanged (the proof is no production workflow) and zizmor
+  reports no finding. (8) `python.pin` holds exactly the two stages; `pilot` names a `python.org` URL
+  ending `-embed-amd64.zip`; each stage has a sha256. (9) The run's summary JSON (durations per job
+  included) is copied to `native/ci/results/C4-01/` and the three measured durations are in
+  `native/ci/README.md`.
+- **Failing tests** `native/tests/test_stack_lock.py::test_every_entry_is_hashed_and_the_recorder_closure_imports`
   (imports `torch`, `av`, `pyarrow`, `cv2`, `pupil_apriltags`, `lerobot.datasets.lerobot_dataset`,
-  `aiohttp`, `cryptography`; asserts `av.codec.Codec('libx264','w')`). Red today: the file and lock do
-  not exist.
+  `aiohttp`, `cryptography`; asserts `av.codec.Codec('libx264','w')`; red today: no lock) and
+  `RAS/tests/test_native_proof_workflow.py::test_ci_calls_the_one_proof_workflow` (red: no file).
 - **Evidence I have.** On this host the server suite on Python 3.12.13 / numpy 2.2.6 / OpenCV 4.13.0
   ran 4 217 passed, 53 failed, 13 skipped, 14 errors; **none of the failures is a numpy-2 or OpenCV
   result** (28 × missing `cryptography`, 15 × the host's LeRobot is 0.5.2 not 0.5.1, 20 × the owner's
-  uncommitted `test_autocal_service.py` work) — CONFIRMED, so numpy 2 is PLAUSIBLY clean; the proof
-  run on the real lock decides.
+  then uncommitted `test_autocal_service.py` work) — CONFIRMED, so numpy 2 is PLAUSIBLY clean; the
+  proof run on the real lock decides. Wheels for every pin named above exist for cp313 `win_amd64`
+  (CONFIRMED, P35).
 - **risk** high · **lenses** correctness, delivery, regression
 
-## C4-01b — The proof workflow runs on `main`
-- **Summary.** Not now: Q-C8 is decided (conductor, 2026-11-25, the same as spec B's Q-B1) as "no
-  `ci.yml` change now, proof runs on `spike/c-*` branches"; the owner is asked again before C4-12
-  (gate `OWNER-CI-REASK` there). Only after a yes: add `.github/workflows/native-proof.yml`
-  (`on: workflow_call`, otherwise a byte-equal copy of `native/ci/native-proof.yml`'s jobs) and ONE
-  job in `ci.yml`, `native-proof`, that calls it. From then on every package that changes
-  `native/ci/native-proof.yml` changes the copy in the same commit (a test compares them).
-- **dependsOn** C4-01 · **externalGates** `OWNER-CI-EDIT`
-- **layers** CI/CD
-- **files.may** `.github/workflows/native-proof.yml`, `.github/workflows/ci.yml` (the one job),
-  `RAS/tests/test_native_proof_copy.py`, `RAS/tests/test_ci_supply_chain_pins.py`
-- **files.mustNot** every other workflow; every other job of `ci.yml`
-- **testCommands** T-DEPSFREE (`-p "test_native_proof_copy.py"`), `zizmor --min-severity low .github/workflows`
-- **acceptance** The two files' `jobs:` blocks are byte-equal; `ci.yml` gained exactly one job; a pull
-  request to `main` runs `native-linux` and `native-windows`; no secret is referenced.
-- **Failing test** `RAS/tests/test_native_proof_copy.py::test_the_workflow_on_main_equals_its_source`.
-- **risk** high · **lenses** correctness, delivery, regression
+## C4-01b — (merged into C4-01 in revision 4)
+Owner R13 (2026-11-28) reversed Q-C8: the proof workflow is on `main` from C4-01, as ONE workflow file
+that `ci.yml` calls. There is no separate package, no source file under `native/ci/` and no copy to
+hold equal; `OWNER-CI-REASK` is gone. The id is kept here only so that older references resolve.
 
 ## C4-02 — Remove what the owner removed
 - **Summary.** Delete, in the server package, the interfaces and React: rosbag recording
@@ -372,7 +561,9 @@ into C4-0R and C4-09; a `setpoint_lost` latch now ENDS a cloud run (conductor's 
   `/get_saved_policies`, `/get_policy_list`, the old `/dataset/edit` and the topic `/training/status`;
   the seven unserved calibration `.srv` files plus the `.srv`/`.msg` files only those services used; the
   `download` mode of `/huggingface/control` (it answers one German refusal) and MyModels' robot
-  download (RC-11); the OMX joystick subscription and `handle_joystick_trigger`. Keep, untouched: the
+  download with its banner and toast, the dead `start_inference` case of `useRosServiceCaller.js`, and
+  a guard around the one unguarded `navigator.clipboard` call (RC-11 as revision 4 completed it,
+  F-15); the OMX joystick subscription and `handle_joystick_trigger`. Keep, untouched: the
   `'inference'` timer name, `operation_mode`, `on_inference`, `_preflight_contract`,
   `PHASE_INFERENCE_LOADING`, `set_action_duration_from_fps`, `TaskInfo.record_rosbag2`, the Training
   page's four robot-side list services, `chunk_engine.py` (it also ships to Modal).
@@ -393,9 +584,19 @@ into C4-0R and C4-09; a `setpoint_lost` latch now ENDS a cloud run (conductor's 
   T-NATIVE (`tests/test_wire_inventory.py`)
 - **acceptance** (1) `test_wire_inventory.py`: the set of service and topic names the package serves
   (AST over `_init_ros_service`, `Communicator.init_services`, `DatenService._wire_ros`, every
-  `create_publisher`) equals the set React names (resolved from `MGR/src`, non-test) plus the arm-side
-  six plus an allowlist that holds exactly `/huggingface/control` (kept, refuses download) and
-  `/leader/joint_trajectory`. (2) `grep -rn "rosbag\|InferenceManager" PKG` finds only the comment that
+  `create_publisher`) equals the set React names (resolved from `MGR/src`, non-test), with these
+  NAMED exceptions (F-17; without them the equality cannot hold on the real tree): **relative names are
+  resolved first** (`create_publisher(Empty, 'heartbeat', …)` is `/heartbeat`, Appendix 1 A1 rule 6);
+  **config-made topics** (the camera and joint topics `Communicator` creates from the profile's YAML)
+  are read from `SRV/config/*.yaml`, not from literals; **SEVEN names React uses are served by the arm
+  and camera side, not by the package** (`/edubotics/activate`, `/edubotics/activation_state`,
+  `/edubotics/scene_camera_profile`, `/edubotics/tower_state`, `/joint_states`,
+  `/scene/image_raw/compressed`, `/gripper/image_raw/compressed` — CONFIRMED, P43; the test derives
+  them from the files of `edubotics_sources.py` and fails when the set changes); and an allowlist that
+  holds exactly `/huggingface/control` (kept, refuses download), `/leader/joint_trajectory`, and
+  `/collision_flag` (published by the OMX collision monitor, named by React nowhere; it leaves the
+  list with C7-07). The test passes on the real tree after this package's removals — a statement the
+  coder proves by running it, not by narrowing it. (2) `grep -rn "rosbag\|InferenceManager" PKG` finds only the comment that
   explains `record_rosbag2`. (3) `import physical_ai_server.physical_ai_server` no longer imports
   `torch` or `lerobot.policies` at module scope (asserted with `sys.modules` in a child interpreter).
   (4) The server test count is reported before and after; every removed test is listed with the
@@ -428,30 +629,50 @@ into C4-0R and C4-09; a `setpoint_lost` latch now ENDS a cloud run (conductor's 
   (`JointState.position/velocity/effort`, `CompressedImage.data`, `JointTrajectoryPoint.positions`),
   the Python type after assignment from a list, a tuple, a numpy array and `bytes` equals what real
   rclpy stores (scenario r20, recorded in the reference image). (5) JSON → message refuses a wrong
-  type and an unknown field with the two texts of Appendix 1 A5 rows 3 and 4.
+  type and an unknown field with the two texts of Appendix 1 A5 rows 3 and 4. (6) Assigning an
+  attribute a message type does not have raises `AttributeError`, as rclpy's `__slots__` classes do
+  (a misspelt field must fail in the engine as it fails under ROS); scenario r20 records it.
 - **Failing test** `native/tests/test_idl.py::test_every_type_builds_from_empty` (red: no package).
 - **risk** medium · **lenses** correctness, regression
 
 ## C4-04 — The compatibility runtime and its differential proof
+- **Open idea (owner, 2026-11-29): main file §15 IDEA-C1** — reuse rclpy's own scheduler (`executors.py`,
+  `callback_groups.py`, `task.py`, unchanged) over a thin layer of our own, instead of writing the executors and
+  callback groups below. Recorded, not folded; decided with the owner, after the probe it names, before this
+  package is built.
 - **Summary.** Write `native/engine/edubotics_runtime/` (context, node, callback groups, single- and
   multi-threaded executors, timer, guard condition, publisher/subscription bus with QoS depth and
   latching, service/client with futures, clock, logger, parameters, the shutdown control channel) and
   the shim `native/engine/compat_ros/rclpy/`. Write the scenario scripts r01 … r19 of Appendix 1 A3, the
   recorder `native/tests/differential/record_reference.sh`, the checked-in reference fixtures, and the
-  job `compat-differential` in `native/ci/native-proof.yml`.
-- **dependsOn** C4-03 · **externalGates** `B-S11` (Windows timer primitive), `SPIKE-RUN`
+  reference re-check `native/tests/test_reference_drift.py` (Appendix 1 A6: it runs only with
+  `EDUBOTICS_REFERENCE_CHECK=1`, which the Linux leg of C4-01's workflow sets when the pull request
+  touched the runtime, the rosbridge subset or the differential files; the workflow is not edited).
+  New in revision 4 (Appendix 1 A1
+  rules 3, 5 and 6, A3 R14 and R22): the logger and its sink rule, relative-name resolution with
+  scenario `r22_name_resolution`, the surface scan over the server package AND every file of
+  `edubotics_sources.py`, `rclpy.impl.implementation_singleton` for `ros_shutdown.py`, the corrected
+  shutdown scenario `r14_spin_ends_on_shutdown`, and `edubotics_proc/win_timing.py`.
+- **dependsOn** C4-03 · **externalGates** `B-S11` (Windows timer primitive), `PROOF-RUN`
 - **layers** native-engine, CI/CD
 - **files.may** `native/engine/edubotics_runtime/**`, `native/engine/compat_ros/rclpy/**`,
   `native/tests/differential/**`, `native/tests/fixtures/rclpy_reference/**`,
   `native/tests/test_differential.py`, `native/tests/test_runtime_surface.py`,
   `native/tests/test_compat_isolated.py`, `native/tests/test_node_file_is_where_tests_expect.py`,
-  `native/ci/native-proof.yml` (job `compat-differential`; plus its copy if C4-01b has landed)
+  `native/tests/fixtures/shim_callers.json`, `native/engine/edubotics_proc/__init__.py` and
+  `win_timing.py`, `native/tests/test_win_timing.py`, `native/tests/test_reference_drift.py`,
+  `native/ci/README.md` (the measured minutes)
 - **files.mustNot** `PKG/**`, `SRV/test/**`, `RAS/docker/**` (`build-images.sh` and
   `image_source_parity.sh` are only READ by `test_compat_isolated.py`)
 - **testCommands** T-DIFF, T-NATIVE (`tests/test_differential.py tests/test_runtime_surface.py tests/test_compat_isolated.py`), T-WIN
 - **acceptance** Every row of Appendix 1 A3 marked "differential" passes on ubuntu, `windows-2025` and
-  macOS; the reference fixtures carry the image digest; `test_runtime_surface.py` finds no attribute
-  call on a shimmed name that the runtime lacks; the Windows leg records the timer-grid jitter (p50,
+  macOS, r22 and the corrected r14 included (r14's reference side is judged by the package's own
+  `ros_shutdown.ended_by_shutdown`: real rclpy may raise `RCLError` on a shutdown, the runtime must
+  RETURN); the reference fixtures carry the image digest and the reference's rosbridge version;
+  `test_runtime_surface.py` finds no attribute call on a shimmed name that the runtime lacks, over the
+  server package and every file of `edubotics_sources.py`, and writes `shim_callers.json`; a logger call
+  with a keyword option raises `TypeError`, a DEBUG record is dropped, 3 000 records logged while
+  `stderr` is not read block nobody and are reported as one overflow line; the Windows leg records the timer-grid jitter (p50,
   p99) of scenario `r11_timer_grid` into the job summary — the pass bar on Windows is spec B's S11
   result, **not a number of this spec**. Three runtime-only extension points for C4-09 (Appendix 1
   A1 rule 4; not on the shim surface, unit-tested in `test_runtime_surface.py`):
@@ -460,10 +681,20 @@ into C4-0R and C4-09; a `setpoint_lost` latch now ENDS a cloud run (conductor's 
   And `Publisher.publish` is safe and never blocks when called from a thread that is not an executor
   worker (`::test_publish_from_a_foreign_thread`: 10 000 publishes from a plain thread while a
   subscriber's executor is blocked return within 1 s in total and arrive in order).
-- **Default / alternative.** Default timer wait: one scheduler thread per executor, `time.monotonic()`
-  deadlines, `time.sleep` slices, `timeBeginPeriod(1)` and the power-throttling opt-out set by the
-  robot tier at start. If S11 shows the bar is missed: a high-resolution waitable timer through
-  `ctypes` behind the same `runtime/timer.py::_wait_until`.
+- **Default / alternative (rewritten, F-16).** Default timer wait: one scheduler thread per executor,
+  `time.monotonic()` deadlines, and `time.sleep` as the ONLY pacing wait — on CPython 3.13 it already
+  is a high-resolution waitable timer on Windows (PLAUSIBLE, CPython's documentation), so revision 3's
+  "alternative" was the default. `timeBeginPeriod(1)` is NOT redundant: every wait that is not
+  `time.sleep` (`Condition.wait(timeout)`, lock and socket timeouts — what an executor is made of)
+  still follows the PROCESS's timer resolution. It and the power-throttling opt-out are per process,
+  so `edubotics_proc/win_timing.py::apply()` is called at the start of the robot tier and of the
+  capture process (the arm link sets its own, SPEC-B §8.2), and `test_win_timing.py` reads the
+  effective state back (`GetProcessInformation(ProcessPowerThrottling)`, the timer resolution) on the
+  Windows leg. Windows 11 does not honour a raised resolution for a window-owning process that is
+  minimised or occluded (PLAUSIBLE, Microsoft): none of the three processes owns a window, and
+  `SCHOOL-PC` measures the tick jitter with the app's window minimised and the laptop on battery.
+  If S11 shows the bar is missed: a dedicated deadline thread per periodic lane that only sleeps, plus
+  a raised priority class for the robot tier, behind the same `runtime/timer.py::_wait_until`.
 - **Failing test** `native/tests/test_differential.py::test_r11_timer_grid` (red: no runtime). The
   reference half is CONFIRMED obtainable: my probe produced Appendix 1 A2 on real rclpy.
 - **risk** high · **lenses** correctness, delivery, regression
@@ -471,17 +702,22 @@ into C4-0R and C4-09; a `setpoint_lost` latch now ENDS a cloud run (conductor's 
 ## C4-05 — The robot tier boots: today's node on the runtime, no arm, no camera
 - **Summary.** Write `native/engine/edubotics_robot/` (`__main__.py`, `bootstrap.py::install` — the one place
   that adds `native/engine/compat_ros` and the source table's paths to `sys.path` — and `control.py`, the
-  reader of the parent's control pipe). `python -m edubotics_robot` sets the forwarded environment,
-  `HF_HUB_DISABLE_TELEMETRY=1`, the calibration and data directories, then calls the node file's
-  UNCHANGED `main()`. Replace `cv_bridge` in `PKG/data_processing/data_converter.py` by the decode
+  robot tier's end of the duplex control channel, Appendix 4 B1.3) and the process helpers every later
+  package uses, `native/engine/edubotics_proc/` (`spawn.py::spawn_child`, `channel.py` — JSON lines over
+  an inherited pipe —, `jobs.py` — the kill-on-close Job Object; stdlib only). `python -I -m
+  edubotics_robot --control <n>` runs in the environment its PARENT handed it — the forwarded
+  `EDUBOTICS_*` names, `HF_HUB_DISABLE_TELEMETRY=1`, the calibration and data directories; it sets none
+  of them itself after an import (F-20) and refuses to start, in English, when one is missing — applies
+  `win_timing`, then calls the node file's UNCHANGED `main()`. Replace `cv_bridge` in `PKG/data_processing/data_converter.py` by the decode
   `inference/chunk_engine.py` already uses for the cloud path. Add `native/engine/edubotics_sources.py` (the
   table of repo paths the native packages import from) and dump today's callback-group table
   (`native/tests/tools/dump_lane_table.py` → `native/tests/fixtures/lane_table_step1.json`: every
   `create_service` / `create_timer` / `create_subscription` / guard condition of the package with its
   group, by AST), the snapshot C7-09 is held to.
-- **dependsOn** C4-04 · **externalGates** `SPIKE-RUN`
+- **dependsOn** C4-04 · **externalGates** `PROOF-RUN`
 - **layers** native-engine, 5
 - **files.may** `native/engine/edubotics_robot/__init__.py`, `__main__.py`, `bootstrap.py`, `control.py`,
+  `native/engine/edubotics_proc/spawn.py`, `channel.py`, `jobs.py`, `native/tests/test_spawn_child.py`,
   `native/engine/edubotics_sources.py`, `PKG/data_processing/data_converter.py`,
   `native/tests/test_robot_tier_boot.py`, `native/tests/test_bootstrap_order.py`,
   `native/tests/tools/dump_lane_table.py`, `native/tests/fixtures/lane_table_step1.json`,
@@ -491,19 +727,26 @@ into C4-0R and C4-09; a `setpoint_lost` latch now ENDS a cloud run (conductor's 
 - **files.mustNot** `PKG/physical_ai_server.py` (not one byte: `git diff --stat` must not list it),
   `PKG/communication/**`, `PKG/safety/**`, `PKG/timer/**`, `PKG/workflow/**`
 - **testCommands** T-NATIVE (`tests/test_robot_tier_boot.py tests/test_bootstrap_order.py tests/test_decode_parity.py`), T-SERVER, T-DEPSFREE, T-DIFF (r14, r16, r21), T-WIN
-- **acceptance** (1) The child answers `READY` on stdout within its start budget and its bus shows the
-  three node names of R12. (2) `/heartbeat` at 1 Hz ± 0.15 s for 10 s; an idle `/task/status` tick
+- **acceptance** (1) The child sends the control event `ready` within its start budget (its two ports
+  are `null` until C4-06 and C4-10 fill them) and its bus shows the three node names of R12. (2) `/heartbeat` at 1 Hz ± 0.15 s for 10 s; an idle `/task/status` tick
   carries `robot_type 'v1_studio'`, `robot_profile`, `capabilities_json`; `/edubotics/signal_status`
   is latched. (3) A boot whose `init_ros_params` raises (the test points the parameter loader at
   an unreadable YAML) leaves the node alive and degraded exactly as today (`communicator is None`, the
   German `[FEHLER]`, the 3 × 30 s retry), and the heartbeat still ticks. (4) `shutdown` on the control
-  pipe, and closing the pipe, both make `spin()` return and the `finally` block run once; the process
-  exits 0 within 5 s when no recording is open. (5) Decode: bit-equal to the reference image's
+  channel, and closing it (EOF: the parent is gone), both make `spin()` return and the `finally` block
+  run once; the process exits 0 within 5 s when no recording is open. (5) Decode: bit-equal to the reference image's
   `cv_bridge` result where both sides run the same OpenCV build, else every pixel within 1 level and
   the channel order exact (fixture JPEGs: `RAS/tests/fixtures/scene_split_1080p.jpg` and two 640 × 480
   frames). (6) `test_lane_snapshot.py`: the dumped table equals the checked-in snapshot, and it
   names the default group for the cloud start and stop services, `/task/command`, the inference
-  timer, the two 25 Hz samplers and the collision one-shots (R1–R3).
+  timer, the two 25 Hz samplers and the collision one-shots (R1–R3). (7) `test_spawn_child.py`
+  (F-14): a child started by `spawn_child` has a non-`None` `sys.stdout` and `sys.stderr` under a
+  `pythonw` parent, its secret (first stdin line) is in neither its `argv` nor its environment, the
+  control handle is the only inherited handle beyond the three standard ones, and on the Windows leg
+  no visible console window exists for it (`EnumWindows` over the child's process id) and killing the
+  parent ends it (the Job). An AST fence over `native/engine`, `native/capture`, `native/host` and
+  `native/sandbox` finds no `subprocess.Popen(`, `subprocess.run(` or `multiprocessing.Process(` start
+  site outside `edubotics_proc/spawn.py`.
 - **Failing test** `native/tests/test_robot_tier_boot.py::test_heartbeat_and_identity`. Red today:
   `import physical_ai_server.physical_ai_server` fails without ROS (CONFIRMED:
   `ModuleNotFoundError: No module named 'physical_ai_interfaces'` in my import probe).
@@ -520,12 +763,17 @@ into C4-0R and C4-09; a `setpoint_lost` latch now ENDS a cloud run (conductor's 
   set-up and the same on-disk assertions. Without the variable the script behaves exactly as today
   (the ROS images on `release/2.41` keep their SIGINT and SIGTERM scenarios; the script needs rclpy
   only in that child — CONFIRMED by reading). `.github/scripts/daten_smoke.py` imports LeRobot and
-  the server package only (CONFIRMED) and runs unchanged. Add the job `native-smokes-linux` to
-  `native/ci/native-proof.yml` (ubuntu, the native lock, `HF_HUB_OFFLINE=1`).
-- **dependsOn** C4-05 · **externalGates** `SPIKE-RUN` (a `spike/c-…` run until C4-01b has landed)
+  the server package only (CONFIRMED) and runs unchanged. Both run in CI as a TEST,
+  `native/tests/smokes/test_recorder_and_daten_smokes.py` (it starts each script in a child
+  interpreter with `HF_HUB_OFFLINE=1` and asserts exit code 0 and the scenario list in the JSON line):
+  it is under `native/tests`, so the Linux leg of C4-01's workflow collects it on every pull request
+  and the workflow is not edited. The smoke's shutdown child already judges its spin's end with
+  `ros_shutdown.ended_by_shutdown` (on `main` since `c34c142e`); the native scenarios keep that call —
+  under the runtime it simply never sees an error.
+- **dependsOn** C4-05 · **externalGates** `PROOF-RUN`
 - **layers** CI/CD, 5
-- **files.may** `.github/scripts/record_fsm_smoke.py`, `native/ci/native-proof.yml` (plus its copy if
-  C4-01b has landed), `native/tests/test_smoke_modes.py`
+- **files.may** `.github/scripts/record_fsm_smoke.py`, `native/tests/smokes/test_recorder_and_daten_smokes.py`,
+  `native/tests/test_smoke_modes.py`, `native/ci/README.md` (the measured minutes)
 - **files.mustNot** `.github/scripts/daten_smoke.py` (it must pass as it is; a needed edit is a
   finding to report, not to make here), every existing scenario's assertions, `PKG/**`
 - **testCommands** on the native lock: `EDUBOTICS_SMOKE_RUNTIME=native python .github/scripts/record_fsm_smoke.py`,
@@ -536,27 +784,103 @@ into C4-0R and C4-09; a `setpoint_lost` latch now ENDS a cloud run (conductor's 
   changed. (3) The two control scenarios load exactly the two saved episodes, leave no crash marker
   and no streaming temp file, and the next session resumes the dataset.
 - **Failing test** `native/tests/test_smoke_modes.py::test_native_mode_swaps_exactly_the_two_shutdown_scenarios`.
-- **risk** medium (tests and a CI definition; no product code) · **lenses** correctness, regression, delivery
+- **risk** medium (tests; no product code, no workflow edit) · **lenses** correctness, regression, delivery
+
+## C4-05c — The Daten sidecar under the robot tier (new in revision 4, F-1)
+- **Summary.** Give the Daten sidecar an owner (Appendix 4 B1.1). Today the ROS launch file starts,
+  niced, respawns and stops `python -m physical_ai_server.daten.http_server`, and that module binds
+  `0.0.0.0:8095` with no argument to change it (CONFIRMED, P33); the native app has no launch file.
+  (a) `PKG/daten/http_server.py`, four small, additive edits: `main()` parses `--host` (default
+  `0.0.0.0`), `--port` (default `contract.HTTP_PORT`) and `--native` (read ONE line from stdin as the
+  internal secret, print `READY <port>` as the first stdout line instead of today's line);
+  `make_server(…, internal_secret=None)` — a NEW keyword beside the existing `secret=`, which stays
+  the link-token HMAC secret and is untouched; `Sidecar.handle` compares the header
+  `X-EduBotics-Internal` constant-time as its FIRST statement when a secret is set and answers 404
+  JSON without it; and `Server` no longer sets `SO_REUSEADDR` on Windows, where that option lets
+  another process bind the same address and port (`allow_reuse_address = True` today, CONFIRMED line
+  408 — my finding N11) but `SO_EXCLUSIVEADDRUSE`. Without `--native` every byte of today's behaviour
+  stays: `release/2.41`, the nginx blocks and the lockstep test are untouched.
+  (b) `native/engine/edubotics_robot/sidecar.py::SidecarSupervisor`: started by `bootstrap` before the
+  node's `main()`, a low-priority `spawn_child` with `--host 127.0.0.1 --port 0 --native`; it reads
+  `READY <port>`, sends the control event `port {name: "daten", port}` to the station, respawns 2.0 s
+  after an exit with the back-off (three exits inside 60 s → a 30 s pause and one German `[FEHLER]`
+  line through the Protokoll), reports `port {…, port: null}` while none runs, and terminates the child
+  (3 s, then kill) before the robot tier exits.
+- **dependsOn** C4-05 · **externalGates** `PROOF-RUN`
+- **layers** native-engine, 5 (Daten)
+- **files.may** `PKG/daten/http_server.py` (ONLY the four edits above), `native/engine/edubotics_robot/sidecar.py`,
+  `bootstrap.py` (the start and stop hook), `texts_de.py`, `native/tests/test_sidecar_lifecycle.py`,
+  `SRV/test/test_daten_http_server_native.py`, `native/tests/platform_skips.json`
+- **files.mustNot** `PKG/daten/contract.py` (`HTTP_PORT` stays 8095), `link_tokens.py`, `library.py`,
+  `hub_reads.py`, `MGR/nginx*`, `RAS/tests/test_daten_contract_lockstep.py` and
+  `RAS/tests/test_daten_sidecar_no_ros.py` (both must pass UNEDITED)
+- **testCommands** T-NATIVE (`tests/test_sidecar_lifecycle.py`), T-SERVER
+  (`test/test_daten_http_server_native.py test/test_daten_*.py`), T-DEPSFREE
+  (`-p "test_daten_contract_lockstep.py"`, `-p "test_daten_sidecar_no_ros.py"`), T-WIN
+- **acceptance** (1) Without `--native`, `main()` builds the server with host `0.0.0.0` and port 8095 and
+  prints today's line byte for byte (asserted with an injected server class). (2) With `--host 127.0.0.1
+  --port 0 --native`: the bound address is loopback, the port is not 8095, `READY <port>` is the first
+  stdout line. (3) A request without the header, or with a wrong one, is answered 404 JSON and the
+  link-token verifier was never called (a spy); with the header every existing sidecar route test
+  passes unchanged. (4) On Windows (patched platform in the unit test, the real one on the Windows
+  leg) the listening socket has `SO_EXCLUSIVEADDRUSE` and never `SO_REUSEADDR`; on POSIX it is as
+  today. (5) Lifecycle on the real robot tier: the station's stand-in receives `port {daten, n}`;
+  killing the sidecar gives `port {daten, null}` and, within 3 s, a new port; three kills inside 60 s
+  give the pause and exactly one `[FEHLER]` line; `shutdown` of the tier leaves no sidecar process.
+  (6) The sidecar inherits the three `HF_*` variables: a child interpreter started the same way reports
+  `huggingface_hub.constants.HF_HUB_DISABLE_TELEMETRY is True`. (7) No listener of the robot tier or of
+  the sidecar is bound to anything but `127.0.0.1` (the test connects through the machine's LAN address
+  where the host has one and is refused). (8) Windows before C5-05: the sidecar cannot import
+  (`daten.library` → `hub_sync` → `fcntl`); the supervisor then reports `port {daten, null, code:
+  "sidecar_unavailable"}`, waits 30 s between tries instead of 2 s, and the gap is one
+  `platform_skips.json` entry with `closes_by: C5-05`.
+- **Failing test** `native/tests/test_sidecar_lifecycle.py::test_a_killed_sidecar_is_back_within_three_seconds`
+  and `SRV/test/test_daten_http_server_native.py::test_no_header_is_refused_before_any_token_is_parsed`.
+- **risk** high (a network listener of the server package; a new supervised child) · **lenses** correctness, delivery, regression
 
 ## C4-06 — The rosbridge subset and the MJPEG source inside the robot tier
 - **Summary.** Write `native/engine/edubotics_robot/rosbridge.py` (Appendix 1 A5: `subscribe`,
-  `unsubscribe`, `call_service`; per-client min/min merge; latched replay; concurrent calls; default
-  filling; base64; every publishing op refused), `mjpeg.py` (`multipart/x-mixed-replace` passthrough
-  of the newest JPEG of a topic) and `internal_http.py` (aiohttp on `127.0.0.1:0`, the internal secret
-  header on every request). Write the transcript harness and the cases t01, t02 of Appendix 1 A7.
-- **dependsOn** C4-05 · **externalGates** `SPIKE-RUN`
+  `unsubscribe`, `call_service`; per-client min/min merge; latched replay; every call awaited as a task
+  with no pool bound and **no time limit — owner R14, an INTENTIONAL difference from the reference's
+  5.0 s cut-off**; default filling; base64; NaN as `null`; both type spellings; every publishing op
+  refused), `mjpeg.py` (`multipart/x-mixed-replace` passthrough of the newest JPEG; **`type=ros_compressed`
+  serves the bus topic `<topic>/compressed`**, Appendix 4 B3 — React sends the bare topic) and
+  `internal_http.py` (aiohttp served from OUR exclusive socket on `127.0.0.1:0` —
+  `edubotics_proc/net.py::listen_exclusive`, created here —, the internal secret header on every
+  request; the port goes into the tier's `ready` event as `internal_port`). Write the transcript
+  harness and the cases t01, t02 of Appendix 1 A7. **The reference is the amd64 image's rosbridge
+  2.4.2 / web_video_server 2.1.1** (Appendix 1 A5, A6): the nine new rows 15–23 are RECORDED from it
+  before they are asserted.
+- **dependsOn** C4-05 · **externalGates** `PROOF-RUN`
 - **layers** native-engine
 - **files.may** `native/engine/edubotics_robot/rosbridge.py`, `mjpeg.py`, `internal_http.py`,
-  `native/tests/test_rosbridge_subset.py`, `native/tests/differential/rosbridge_transcript.py`,
+  `__main__.py` (the `ready` event's `internal_port`), `native/engine/edubotics_proc/net.py`,
+  `native/tests/test_rosbridge_subset.py`, `native/tests/test_mjpeg_source.py`,
+  `native/tests/test_exclusive_listener.py`, `native/tests/differential/rosbridge_transcript.py`,
   `native/tests/fixtures/rosbridge_reference/**`, `native/tests/characterisation/**`
 - **files.mustNot** `PKG/**`, `MGR/**`
 - **testCommands** T-NATIVE (`tests/test_rosbridge_subset.py`), T-DIFF (rosbridge + t01, t02), and the
   roslib check `node native/tests/js/roslib_client.mjs` (the app's own `roslib` 1.4.1 from
   `MGR/node_modules` against the adapter: subscribe, call, unsubscribe)
-- **acceptance** All 14 rows of Appendix 1 A5; `task_status_is_not_replayed`; a client `publish` on
-  `/leader/joint_trajectory` reaches no subscriber (asserted on the bus) and logs one WARNING; a
-  request without the internal secret is closed before the WebSocket upgrade; t01 and t02 differ from
-  the reference only by `INTENTIONAL` entries.
+- **acceptance** (1) All 23 rows of Appendix 1 A5; the five differences from the reference are
+  `INTENTIONAL` entries with their reason, row 15's naming owner R14 and its user-visible change.
+  (2) `::test_a_six_second_call_answers_its_real_result` (the reference transcript holds the 5.0 s
+  failure; the subset answers the handler's result at 6 s) and
+  `::test_a_ninth_slow_call_does_not_delay_a_stop` (eight calls of 3 s in flight, a ninth call is
+  answered within 100 ms). (3) `task_status_is_not_replayed`. (4) A client `publish` on
+  `/leader/joint_trajectory` reaches no subscriber (asserted on the bus) and logs one WARNING. (5) A
+  request without the internal secret is closed before the WebSocket upgrade. (6)
+  `test_mjpeg_source.py::test_reacts_three_url_shapes`: with frames published on
+  `/scene/image_raw/compressed`, each of the three URLs React builds (the Aufnahme tile's raw topic
+  with `&t=`, the Studio overlay's, the Startseite hero's percent-encoded topic without `t` —
+  CONFIRMED shapes, P34) streams those frames byte for byte; `topic=/scene/image_raw/compressed`
+  streams nothing (the reference would subscribe the phantom `…/compressed/compressed`); any `type`
+  but `ros_compressed` is 404. (7) `test_exclusive_listener.py`: `listen_exclusive` sets
+  `SO_EXCLUSIVEADDRUSE` before `bind` and never `SO_REUSEADDR` on Windows (a recording socket in the
+  unit test; on the Windows leg a second bind of the same port from the same account FAILS, also with
+  `SO_REUSEADDR`); an AST fence over `native/engine` finds no `.bind(`, `create_server(`, `TCPSite(` or
+  `start_server(` outside `net.py`. (8) t01 and t02 differ from the reference only by `INTENTIONAL`
+  entries.
 - **Failing test** `native/tests/test_rosbridge_subset.py::test_missing_service_answer_is_byte_equal`
   with the expected value CONFIRMED on real rosbridge:
   `{"op":"service_response","service":"/nope/service","values":"Service /nope/service does not exist","result":false,"id":"c1"}`.
@@ -565,57 +889,180 @@ into C4-0R and C4-09; a `setpoint_lost` latch now ENDS a cloud run (conductor's 
 ## C4-07 — The station front: zones, sessions, static files, proxies
 - **Summary.** Write `native/engine/edubotics_station/` front (`__main__.py`, `front.py`, `zones.py`,
   `session.py`, `ports.py`, `static.py`, `proxy.py`, `logging_redact.py`): Appendix 4 B2 and B3 for the
-  LOCAL zone and the internal hop. The lan zone's listener is NOT bound in this package (C7-03).
-- **dependsOn** C4-06 · **externalGates** `B-S12` (a second Windows account gets nothing), `SPIKE-RUN`
+  LOCAL zone and the internal hops (the robot tier's port and the Daten sidecar's port, both reported
+  on the control channel, both with the internal header). Revision 4 (F-11): the listener is our own
+  exclusive socket on `127.0.0.1` only; the station REPORTS its bound port to its parent (`port`,
+  then `ready`) and a stored port that cannot be bound is answered `bind_failed`, never left silently;
+  `Host` must be exactly `127.0.0.1:<P>`; `PORT_BASE` / `PORT_SPAN` lie below 49152; `/__session`
+  answers `no-referrer` and `no-store` and takes an encoded `next`. Static files are served from the
+  build's `web-manifest.json` only (F-15). The lan zone's listener is NOT bound in this package (C7-03).
+- **dependsOn** C4-06, C4-05c · **externalGates** `B-S12` (a second Windows account gets nothing —
+  extended in the main file's §3.1 by "another account binds `0.0.0.0:P` and `[::]:P`, before and
+  after the station"), `PROOF-RUN`
 - **layers** native-engine
 - **files.may** the eight files above, `native/tests/test_front_local_zone.py`,
   `native/tests/test_front_rebinding.py`, `native/tests/test_front_proxy.py`,
   `native/tests/test_front_no_token_in_logs.py`, `native/tests/test_stable_port.py`
 - **files.mustNot** `MGR/nginx*.conf*` (they are the reference, read by the tests), `PKG/**`
 - **testCommands** T-NATIVE (the five files), T-WIN
-- **acceptance** (1) `Host: evil.example` → connection closed, on every path (the cases of
-  `RAS/tests/test_student_nginx_rebinding.py`, ported). (2) No cookie → 401 on `/`, `/rosbridge`,
+- **acceptance** (1) `Host: evil.example` and `Host: localhost:<P>` → connection closed, on every path
+  (the cases of `RAS/tests/test_student_nginx_rebinding.py`, ported; only `127.0.0.1:<P>` is served). (2) No cookie → 401 on `/`, `/rosbridge`,
   `/video/stream`, `/daten-api/x`, `/api/system/status`; `/__session` with a used or wrong key → 403.
   (3) WebSocket upgrade with a foreign or absent `Origin` → 403 before the relay opens. (4) The four
   security headers on every response; the cache rules of B2. (5) A request whose path or `Referer`
   contains `/daten-api/` produces no log record that contains the token (35 request shapes, the
-  T1-1 list of `datenNginx.test.js`). (6) `stable_port(sid)` returns the same port on a second call
-  and the next free one when the first is taken; the chosen port is persisted. (7) The relay keeps a
-  `/rosbridge` connection open across a robot-tier restart attempt only until the tier's socket
-  closes, then closes the browser side with code 1012 so `rosConnectionManager` reconnects.
+  T1-1 list of `datenNginx.test.js`). (6) `test_stable_port.py`: `stable_port(sid)` answers the same port on a second call; on an
+  account's FIRST start (nothing stored) a taken port is skipped upwards and the result is stored;
+  with a STORED port held by a foreign socket the station sends `bind_failed {port}`, binds nothing,
+  stores nothing and serves nothing; only `rebind {new_port: true}` makes it take the next free port,
+  store it and write one German Protokoll line; every port it can choose lies in `[1024, 49152)`.
+  (7) The relay keeps a `/rosbridge` connection open across a robot-tier restart attempt only until
+  the tier's socket closes, then closes the browser side with code 1012 so `rosConnectionManager`
+  reconnects. (8) The station's first control events are `port {port}` and then `ready`, and the port
+  it reports is the one its socket is bound to (`getsockname`). (9) `/__session`: the 303 carries
+  `Referrer-Policy: no-referrer` and `Cache-Control: no-store`; `next` is percent-decoded once and
+  must be a same-origin relative path (`//evil.example`, `http://evil.example/`, a backslash form and
+  a missing `next` are 400). (10) `/daten-api/…` is relayed to the sidecar's reported port with the
+  internal header and without the cookie; while no port is known the answer is 502
+  `{"error":"sidecar_down"}`; a new `port` event moves the hop without a restart. (11) A path that is
+  not in `web-manifest.json` is answered by the SPA fallback and never read from disk (`/../x`,
+  `/static/..%2f..%2fsecret`). (12) The listener is created by `listen_exclusive` (C4-06's fence
+  covers this package).
 - **Failing test** `native/tests/test_front_local_zone.py::test_every_path_needs_the_host_cookie`.
 - **risk** high · **lenses** correctness, delivery, regression
 
-## C4-08a — The station's `/api/system`, settings, and ownership of the robot tier
-- **Summary.** Write `native/engine/edubotics_station/system_api.py`, `settings.py`, `policy.py`,
-  `supervisor.py` (start order arm link → capture → robot tier; stop order robot tier → arm link →
-  capture; robot-tier respawn after 2.0 s, R13), `robot_env.py` (`FORWARDED`, `RETIRED`),
-  `protokoll.py`, `netcheck.py`, `texts_de.py`; record the contract fixture from the Pi agent
-  (Appendix 4 B4). The arm link and the capture process are started through two small adapters that
-  this package gives FAKE implementations for tests; the real ones arrive with C4-09 and C4-10.
-- **dependsOn** C4-07 · **externalGates** —
+## C4-08a — The station's `/api/system`, the kit and user state, policy, and ownership of every child
+- **Summary.** Write `native/engine/edubotics_station/system_api.py`, `settings.py` (the USER root's
+  `settings.json`), `kit_state.py` (the KIT root: `kit.json`, `owner.lock`, the channel rule and the
+  kit-root trust check — Appendix 4 B6, owner R8), `native/engine/edubotics_proc/kit_calib.py` (owner
+  R17, below), `policy.py` (`LanMode`, `UpdateMode`, the
+  `DataRoot` template and its refusals), `supervisor.py`, `robot_env.py` (`FORWARDED`, `RETIRED`, and
+  the values the station computes for a child: the three `HF_*` variables, `EDUBOTICS_CALIB_DIR` =
+  this account's own calibration folder `<kit root>\calib\<sid>` (owner R17), `EDUBOTICS_DATA_ROOT`, `EDUBOTICS_SCENE_CAMERA_PROFILE` and
+  `EDUBOTICS_WRIST_CAMERA` from the kit state), `protokoll.py` (the ring, `MARKERS`, the pumps of
+  every child's `stdout` / `stderr` into ring and rotating log), `netcheck.py`, `texts_de.py`; record
+  the contract fixture from the Pi agent (Appendix 4 B4).
+  **The supervisor owns every child** (Appendix 4 B1): the capture process for the whole app session;
+  the arm link and the robot tier as a PAIR per „Umgebung starten" (one fresh pre-connected pipe, the
+  arm link first, the station's own copies closed — seam §1); the start order arm link → robot tier →
+  on its `ready` the capture `bridge_start`, sent again after every robot-tier respawn; the stop order
+  robot tier → capture `bridge_stop` → arm link; the robot-tier respawn after 2.0 s (R13 of
+  Appendix 1) with the pair rule and the back-off; ONE kill-on-close Job Object for its children;
+  `<user root>\run\station.lock` (pid, creation time, image path), which this package WRITES at
+  start and removes at exit, so that the next HOST can find and end a station that survived a killed
+  host (C4-12 owns that: one owner, one test — the station never ends another process); EOF on the
+  host's control channel = an orderly stop of everything. **The budget chain is four named constants
+  of `supervisor.py`, held in order by `native/tests/test_stop_budget.py`** (created here): the
+  node's finalize 30 s (`recording_shutdown.SHUTDOWN_FINALIZE_WAIT_S`, imported, never copied) <
+  `ROBOT_TIER_STOP_BUDGET_S` = 40 s (then the tier is killed) < `STATION_STOP_BUDGET_S` = 120 s (the
+  station's whole orderly stop: tier, capture bridge, arm link) < `STATION_PARENT_GONE_BUDGET_S` =
+  130 s (after EOF from the host the station must be gone; 10 s over its own stop). `session_end` =
+  no glide, a 4 s finalize budget, no torque change. The arm link and the capture process are started through two
+  small adapters that this package gives FAKE implementations for tests; the real ones arrive with
+  C4-09 and C4-10.
+  **One calibration folder per Windows account (owner R17, 2026-11-29; Appendix 4 B6 has the whole
+  rule).** `edubotics_proc/kit_calib.py` (stdlib and `ctypes` only; a small seam for the three things
+  it asks the file system — owner SID, DACL, reparse point — with a POSIX twin for tests) holds:
+  the two SDDL constants `KIT_ROOT_SDDL` and `KIT_CALIB_SDDL` and `apply_installer_acl(kit_root)`
+  (also as `python -I -m edubotics_proc.kit_calib --apply-installer-acl <kit root>`, which the
+  per-machine installer runs elevated, C7-01; this package's tests call it on a temp root);
+  `ensure_own_folder(kit_root)` — creates `calib\<sid>\` for the running account with its owner set
+  explicitly to the token's USER SID, re-judges it, repairs its own folder's loosened ACL, and falls
+  back to `<sid>.2` … `<sid>.9` when the name is held by a folder it does not own; and
+  `folder_verdict(path)` — `ok`, or the reason a folder is not trusted: `name`, `reparse`,
+  `owner_unreadable`, `owner_mismatch`, `dacl` (any ACE that grants a right to create, write, delete
+  or change permissions or the owner to a SID other than the folder's owner, Administrators or SYSTEM;
+  the inherit-only CREATOR OWNER entry is the one generic entry it accepts; a NULL DACL or an ACE
+  type it does not know is `dacl` too). **The station creates the folder at the account's first
+  „Umgebung starten" that holds the kit** — not at app start, and never the host — and hands it to
+  the robot tier as `EDUBOTICS_CALIB_DIR`; when no own folder can be had it refuses the start with
+  `KIT_CALIB_FOLDER_BLOCKED_DE`. In the per-user install the same code runs under
+  `%LOCALAPPDATA%\EduBoticsStation\kit\`. Which arm check the kit then USES is C4-11's.
+  **`hardware_ready` and `arms_identified`** are defined as in Appendix 4 B4 (owner R6: a follower
+  that is found, provisioned and compatible, and the kit lock held — never a leader); in this package
+  they come from the fake adapter's verdict.
+- **dependsOn** C4-07 · **externalGates** `PROOF-RUN` and `SCHOOL-PC` (owner R17: the two-account ACL probe on the Windows leg; the school's account types)
 - **layers** native-engine
 - **files.may** the files above, `native/tests/tools/record_system_contract.py`,
   `native/tests/fixtures/system_api_contract.json`, `native/tests/system_contract_intentional.py`,
   `native/tests/test_system_api_contract.py`, `native/tests/test_station_lifecycle.py`,
-  `native/tests/test_robot_env.py`, `native/tests/test_policy.py`, `native/tests/test_texts_de.py`,
-  `.github/scripts/german_detail_lint.py` (one scope), `RAS/tests/test_scene_profile_value_table.py`
-- **files.mustNot** `RAS/pi_agent/**` (read only), `MGR/**`
-- **testCommands** T-NATIVE (the five test files), T-DEPSFREE (`-p "test_scene_profile_value_table.py"`),
+  `native/tests/test_supervisor.py`, `native/tests/test_session_end.py`,
+  `native/tests/test_kit_state.py`, `native/tests/test_robot_env.py`, `native/tests/test_policy.py`,
+  `native/tests/test_stop_budget.py`, `native/engine/edubotics_proc/kit_calib.py`,
+  `native/tests/test_kit_calib_folders.py`, `native/tests/test_kit_acl_two_accounts.py`,
+  `native/ci/prepare_windows_leg.ps1` (the two-account probe only),
+  `native/tests/test_texts_de.py`, `.github/scripts/german_detail_lint.py` (one scope),
+  `RAS/tests/test_scene_profile_value_table.py`
+- **files.mustNot** `RAS/pi_agent/**` (read only), `MGR/**`, `PKG/**`
+- **testCommands** T-NATIVE (the eleven test files), T-WIN (the two-account probe), T-DEPSFREE (`-p "test_scene_profile_value_table.py"`),
   `python .github/scripts/german_detail_lint.py`
 - **acceptance** (1) Key-set and type equality with the fixture for every route of B4, differences
-  only in `system_contract_intentional.py`. (2) The station stops a robot tier it finds running at its
-  own start and nothing but `POST /environment/start` starts one. (3) `environment/start` while
-  `hardware_ready` is false → 409 with a German `message`; while a start is in flight → 503 within
-  the bounded wait (the Pi's `_LIFECYCLE_LOCK_WAIT_S` rule), never a blocked request. (4)
-  `test_robot_env.py`: every `EDUBOTICS_*` name the server package reads is in `FORWARDED` or
-  `RETIRED`; `RETIRED` names the compose-only keys with the reason. (5) Three robot-tier exits inside
-  60 s stop the respawn and put a German `[FEHLER]` line into the Protokoll.
-- **Failing test** `native/tests/test_system_api_contract.py::test_status_keys_and_types`.
+  only in `system_contract_intentional.py`. (2) Nothing but `POST /environment/start` starts a robot
+  tier; the station writes `station.lock` (pid, creation time, image path) before it binds its port
+  and removes it at an orderly exit, and it never ends another process (ending a stale station is
+  the HOST's, C4-12); `test_stop_budget.py` holds the four budgets in order. (3) **`test_hardware_ready_needs_no_leader`**:
+  with the verdict `follower='ok', leader='absent'` (`leader_absent`) `hardware_ready` is true and
+  `arms_identified` is `{follower: <label>, leader: null, both: false}`; a follower that is not
+  provisioned, `app_too_old`, or a kit lock held by another account make it false, each with its
+  German sentence; `environment/start` while it is false → 409 with that `message`; while a start is
+  in flight → 503 within the bounded wait (the Pi's `_LIFECYCLE_LOCK_WAIT_S` rule), never a blocked
+  request. (4) `test_robot_env.py`: every `EDUBOTICS_*` name the server package reads is in
+  `FORWARDED` or `RETIRED`; `RETIRED` names the compose-only keys with the reason; the three `HF_*`
+  variables, the calibration directory and the data root are in the environment of the robot tier,
+  the sidecar and the capture process, and no module under `native/engine/edubotics_robot` assigns
+  one of them. (5) Three robot-tier exits inside 60 s stop the respawn and put a German `[FEHLER]` line
+  into the Protokoll. (6) `test_station_lifecycle.py`: the start and stop orders above;
+  **`test_capture_follows_a_respawned_robot_tier`** (the second `bridge_start` carries the NEW ingest
+  port and preamble); the arm link and the robot tier are restarted as a pair with a new pipe, and
+  after the station closed its copies a fake peer's death is seen by the survivor within 1 s.
+  (7) `test_kit_state.py`: the kit root is `%ProgramData%\EduBoticsStation\kit` when the app runs from
+  under `%ProgramFiles%` and `%LOCALAPPDATA%\EduBoticsStation\kit` otherwise (both injected); a machine
+  kit root that is a reparse point, or whose owner is neither Administrators nor SYSTEM, is refused in
+  German and never created; **`test_a_second_account_sees_the_kit_s_arm_check`** (two user roots, one
+  kit root, two accounts through the security seam: the second account's station reads the first
+  one's `kit.json`, hands ITS OWN folder `calib\<sid B>` to its robot tier, and — with C4-11's
+  selection — that folder then holds a marked copy of the first account's arm check, attributed to
+  the first account); **`test_a_second_account_is_told_who_holds_the_kit`**
+  (`owner.lock` held → `KIT_IN_USE_DE` naming the account, `hardware_ready` false, `/status` still
+  answers). (7b) **`test_kit_calib_folders.py`** (owner R17; every platform, through the seam):
+  `ensure_own_folder` creates `calib\<sid>\` only at the first `environment/start`, owned by the
+  account; a folder of that name owned by another account is `owner_mismatch`, is never read or
+  written, and the station uses `<sid>.2`; with `.2` … `.9` taken too the start answers 409
+  `KIT_CALIB_FOLDER_BLOCKED_DE`; each verdict of `folder_verdict` has a case (a non-SID name, a
+  reparse point, an unreadable owner, an owner that is not the name's SID, an ACE granting Users
+  write, a NULL DACL); an own folder with a loosened ACL is repaired and then `ok`; a folder whose
+  owner SID resolves to no name is `ok`. **`test_kit_acl_two_accounts.py`** (the Windows leg; it
+  reads the JSON `prepare_windows_leg.ps1` wrote as administrator: a temp kit root with
+  `apply_installer_acl`, two local standard users A and B, each action tried as that user): A creates
+  its folder and an arm check in it; B reads A's file; B can NOT create a file in A's folder, nor
+  overwrite, rename or delete A's file or folder, nor create a file directly in `calib\`, nor change
+  the DACL or the owner of A's folder, nor delete or rename `kit\` or `calib\`; B CAN create its own
+  folder; both folders read back with their creator as owner and `folder_verdict` `ok`; after A
+  grants Users write on its own folder the verdict is `dacl`. Skipped off the Windows leg with one
+  `platform_skips.json` entry; `SCHOOL-PC` repeats it with the school's account types.
+  (8) `test_policy.py`: a `DataRoot` without `%USERNAME%` or `%USERSID%`, on a network share,
+  on a volume that is not NTFS (the volume query is injected), or under one of the WSL product's
+  folders is refused in German at start; the WebView profile path ignores `DataRoot`; an install under
+  `%ProgramFiles%` reads `update_mode: "managed"` even with the key absent; no code path opens the
+  policy key for writing (AST). (9) `test_supervisor.py`: every child is started through
+  `spawn_child`; on the Windows leg killing the station ends its children within 2 s (the Job); a host
+  channel that reaches EOF makes the station stop its children in the stop order and exit within the
+  budget, and a fake robot tier that holds a recording open receives `shutdown` and is given its 40 s.
+  (10) `test_session_end.py`: `shutdown {reason: session_end}` sends the tier `session_end {budget_s:
+  4}`, calls nothing on the fake arm link and exits within 6 s. (11) The Protokoll ring holds marker
+  lines only, the log files everything; a line that names a `/daten-api/` or `/pair/` path reaches
+  neither. (12) `POST /scan-arms` while the robot tier is up → 409 `SCAN_WHILE_RUNNING_DE`; `force`
+  keeps the Pi's meaning. (13) `POST /factory-reset` is refused from a lan session (`local_only`),
+  and in the local zone deletes the user root's `datasets`, `hf`, `run`, `settings.json` and the kit
+  state, and answers no `setup_code`.
+- **Failing tests** `native/tests/test_system_api_contract.py::test_status_keys_and_types` and
+  `::test_hardware_ready_needs_no_leader`.
 - **risk** high · **lenses** correctness, delivery, regression
 
 ## C4-08b — React: station mode (RC-1 … RC-6)
-- **Summary.** The six named React changes of Appendix 4 B5, rows RC-1 to RC-6, and nothing else.
+- **Summary.** The six named React changes of Appendix 4 B5, rows RC-1 to RC-6 as revision 4 completed
+  them (F-15: the startup-gate ROUTER, the marker retry, the System page's `pi`-only texts, the
+  leaderless arm pill of owner R6), and nothing else.
 - **dependsOn** C4-08a · **externalGates** —
 - **layers** 6
 - **files.may** exactly the files named in RC-1 … RC-6 and their test files
@@ -627,14 +1074,23 @@ into C4-0R and C4-09; a `setpoint_lost` latch now ENDS a cloud run (conductor's 
   non-loopback host: today's Pi behaviour, byte for byte (the existing Pi tests are untouched and
   green). (3) Without a marker on a loopback page: today's Windows behaviour (existing tests green).
   (4) The teacher web build's snapshot tests are unchanged. (5) `SystemPage` snapshot for
-  `host_kind: 'pi'` equals today's.
+  `host_kind: 'pi'` equals today's. (6) **Station marker, loopback page, robot tier down: no
+  full-screen gate** — the System tab is reachable and „Umgebung starten" clickable
+  (`stationWording.test.jsx`; red today: `StartupGateRouter` routes on `piMode`, so a station page gets
+  `StartupGateImpl`, CONFIRMED). (7) A marker fetch that times out on `http://127.0.0.1:5173/` retries
+  and never selects `http://localhost:8769`; a 404 there resolves at once as today. (8) For
+  `host_kind: 'windows'` the page shows neither the „Etikett am Gerät" card, nor the `dialout` /
+  `video` help, nor the „Einrichtungscode" sentence. (9) With `arms_identified.leader` null and
+  `hardware_ready` true the pill reads „Follower erkannt, kein Leader" with its line, and „Umgebung
+  starten" is enabled.
 - **Failing test** `MGR/src/utils/__tests__/piMode.station.test.js::a station marker on a loopback page shows the System tab and starts no robot login`.
   Red today: `fetchPiMarker` returns a boolean and the nav filter is `piMode || !n.piOnly` (CONFIRMED).
-- **risk** medium · **lenses** correctness, regression
+- **risk** high (RC-1 changes how Pi mode is decided and RC-3 the login gate) · **lenses** correctness, delivery, regression
 
 ## C4-09 — The arm bridge: the arm link in place of the arm container
-- **Summary.** Write `native/engine/edubotics_robot/arm_bridge/` against spec B's seam contract as
-  revised on 2026-11-25 (SPEC-B §8.2–§8.8; `edubotics_armlink.client.ArmLinkClient`).
+- **Summary.** Write `native/engine/edubotics_robot/arm_bridge/` against spec B's seam contract as its
+  revision 4 states it (SPEC-B §8.2–§8.11; the terms used below are `scratch/fold-seam.md`'s, status
+  FINAL; `edubotics_armlink.client.ArmLinkClient`).
   - `link_iface.py` (the interface the bridge uses, frozen here), `link_adapter.py` (the ONLY module
     that imports `edubotics_armlink`), `fake_link.py` (an in-process fake of the interface).
   - **Hosting.** The bridge is one runtime node of its own, `edubotics_arm_bridge`, created by
@@ -658,9 +1114,17 @@ into C4-0R and C4-09; a `setpoint_lost` latch now ENDS a cloud run (conductor's 
     its own and only counts the `False` answers.
   - `state.py` — `on_follower` runs on the client's reader thread and only maps, builds and
     publishes (the runtime's `publish` is a non-blocking enqueue): `t = clock.map(arrival_mono_ns /
-    1e9, board_us / 1e6)` with ONE unchanged `capture_timeline.ClockMap` instance (SPEC-B §8.7),
-    replaced by a fresh instance when `on_event` reports `boot` or `on_link_state` reports a
-    reconnect (the same thread). It publishes `/joint_states` (names `joint1 … joint5, RL_joint`,
+    1e9, board_us / 1e6)` with ONE unchanged `capture_timeline.ClockMap` instance (SPEC-B §8.7).
+    **It is replaced by a fresh instance exactly by spec B's rule (seam §2):** (a) a sample whose
+    `boot_id` (random per board boot, in every `FollowerSample`) differs from the previous sample's,
+    (b) a sample whose `board_us` is lower than the previous sample's, (c) `on_link_state` reporting
+    the follower leave `ok` and return. The arm link delivers `on_event(boot)` before the first sample
+    of a new `boot_id`; the bridge does not key the reset on the event. **A read in which a servo did
+    not answer never arrives** (seam §3: a sample with a non-zero `missed_mask` is not delivered as
+    `on_follower`, so no frozen angle reaches the engine; the recorder simply sees a follower gap); the
+    bridge reads the arm link's count (`Health.partial_samples`, `client.stats()['partial_samples']`)
+    and puts it into the station's `/status.arm.partial_samples` and, when it rose, into one English
+    log line per 10 s. It publishes `/joint_states` (names `joint1 … joint5, RL_joint`,
     position, velocity, `load_frac` as effort) with `header.stamp = t`: seconds of the ENGINE's
     `time.monotonic()`, not wall time. (The only reader of that stamp in the server package is
     `Communicator`; React's `jointStateInterpolator.js` absorbs any constant offset — both CONFIRMED.)
@@ -671,14 +1135,21 @@ into C4-0R and C4-09; a `setpoint_lost` latch now ENDS a cloud run (conductor's 
     filling from the measured pose, clamping and the board mapping are the arm link's (§8.6).
     Inference (the server node's `on_inference` is true): the FIRST message of a run switches the
     board to `mode('setpoint')`, every message's last point is one `setpoint(q)` (which never blocks,
-    §8.9), and the board STAYS in `setpoint` for the whole run: SETPOINT has no stream watchdog
+    §8.9). **`q` is built BY NAME (F-18):** `setpoint(q_rad)` takes the six values in the follower
+    order `joint1 … joint5, RL_joint`, so the bridge maps `positions` through the message's own
+    `joint_names`; a message that does not name exactly those six joints, or carries a non-finite
+    value, sends nothing and ends the run through the same one-shot as `setpoint_lost` (below) with
+    `CLOUD_BAD_ACTION_DE` („Die Cloud-Inferenz wurde beendet, weil eine Aktion nicht zu diesem Roboter
+    passt. Bitte starte die Inferenz neu.") — never a positional guess. The board STAYS in `setpoint`
+    for the whole run: SETPOINT has no stream watchdog
     (SPEC-B §8.10) — while heartbeats arrive it holds the last goal through any gap, so
     Cloud-Inferenz's empty-queue holds of up to 15 s (`stall_end_s`) need nothing from the bridge.
     `on_inference` turning false calls `mode('hold')` at the next 20 Hz watch tick. There is no idle
     timer and no mode dance. One bridge-internal lock serialises the two mode changes and the
     setpoints; it is held only around link calls, is no node lock and takes none.
-    **A `setpoint_lost` latch ENDS the cloud run** (conductor's decision on SPEC-B §8.10's open
-    point; the board latched because heartbeats stopped for 1.0 s, so the engine was blind): the
+    **A `setpoint_lost` latch ENDS the cloud run** (decided by the conductor on SPEC-B §8.10's open
+    point and confirmed by the owner on 2026-11-25, `SPEC-DECISIONS.md` M18; the board latched
+    because heartbeats stopped for 1.0 s, so the engine was blind): the
     event, and likewise `armlink_gone` (code 69) during a run, makes the bridge create ONE one-shot
     timer on the server node WITHOUT a callback group — the default group, so the end is serialised
     with the cloud tick and `/task/command` (R1, R2) — whose callback calls the node's one idempotent
@@ -691,26 +1162,72 @@ into C4-0R and C4-09; a `setpoint_lost` latch now ENDS a cloud run (conductor's 
     the latch is cleared only inside a new `/edubotics/activate` (and C5-02's `leader-enable`), i.e.
     by a student's press. A cloud start before that meets the board's `latched` refusal at its first
     `mode('setpoint')`, and the bridge ends that run the same way with the refusal's `sentence_de`.
+    **Every other latch the board sets during a run ends it the same way** (spec B's revision 4,
+    final: a latch set in SETPOINT — `collision`, `tracking_stop`, `runaway`, `servo_torque_lost`,
+    `bus_fault`, `stop_key` — puts the board into HOLD in that cycle and refuses every later setpoint
+    `latched`): the same one-shot, the same `_end_inference(…, end_reason='robot_error')`, with spec
+    B's sentence for THAT code in place of `CLOUD_ARM_LINK_LOST_DE`. A run never goes on feeding
+    setpoints to a board that refuses them. **Confirmed by the owner on 2026-11-29 (`SPEC-DECISIONS.md`
+    R18):** every latch the board sets during a cloud run — `setpoint_lost`, `collision`,
+    `tracking_stop`, `runaway`, `servo_torque_lost`, `bus_fault`, `stop_key`, `idle_torque_off` —
+    ends it at once through the one `_end_inference` with the latch's German sentence; the student
+    activates again.
     A rail message has no reply channel, so a refusal is handled by its code: `torque_off` → one
     English log line at most every 5 s (the driver's rate), nothing shown; `empty_trajectory` →
     nothing; `non_finite`, `unknown_joints`, `time_range`, `bus_fault`, `latched`, `bad_mode` → one
     entry on the latched `/edubotics/arm_events` and the code's `sentence_de` as a `/task/status`
-    notice, at most one per code per 5 s.
+    notice, at most one per code per 5 s. The same holds for the refusals spec B's revision 4 added:
+    `link_stale` (a rail message before the session's first heartbeat or 1.0 s after the last) and
+    `traj_too_large` (a rail message over 1 MiB of IPC payload: refused before it is sent, the running
+    trajectory continues).
   - `torque.py` (`/v1/set_torque` + the legacy alias: `True` → `energise()`, `False` →
     `torque_off()`; the answer's `message` is the result's `sentence_de`), `home.py` (`/v1/home` +
     `/edubotics/home_arm`; Appendix 2 T13; the glide it plans is sent as `traj(…, purpose='home')`),
     `tower_state.py` (T14), `activation.py` (`/edubotics/activate`, `/edubotics/activation_state`,
     the profile statement T6; in this package the sequence is `home` only, and nothing starts it but
     the student's press: the `EDUBOTICS_REQUIRE_ACTIVATION=0` rollback does not exist in the native
-    app, owner Q-C6), `events.py` (`on_event`, `on_link_state`, `on_teleop_state`: every code spec B
+    app, owner Q-C6. **A kit without a leader is an ordinary kit (owner R6):** the arm link's verdict
+    `follower='ok', leader='absent'` (`leader_absent`) is no error, activation ends `active` after
+    `home`, and `has_leader` — in the station's `/roboter-studio/status` and `/status.arm.leader` —
+    is that verdict, kept current by `leader_ok` / `leader_lost`), `events.py` (`on_event`, `on_link_state`, `on_teleop_state`: every code spec B
     marks as displayed reaches the page with spec B's `sentence_de`, unchanged, through ONE generic
     path — a `/task/status` notice, the latched `/edubotics/arm_events`, and for link and leader
     verdicts the arm rows of the station's `/status`; the bridge holds no per-code table and no
-    sentence for a code of spec B).
-  The STATION starts the arm-link process (`python -I -m edubotics_armlink --ipc <address> …`, the
-  authkey on its first stdin line) and hands address and key to the robot tier on the robot tier's
-  stdin; a scan with the robot tier down uses a short-lived arm-link process of its own (`connect`,
-  `firmware_info`, `shutdown`), because the arm link serves one client at a time.
+    sentence for a code of spec B. Two things are the bridge's own: the link verdict
+    `leader='absent'` is shown as a state WITHOUT a sentence (owner R6: a kit without a leader is
+    not a fault; acceptance 10), and the non-displayed event `boot` sets the activation state to
+    `failed` with C's own `ARM_BOARD_RESTARTED_DE`, acceptance 9).
+  **The boot energise and its retry (F-18; seam §9).** The bridge energises by itself — motionless,
+  the board seeds `Goal = Present` — once at robot-tier start, from its first `tick` after the executor
+  spins, and once more each time the board's probe heals (`kernel_state` leaves `PROVISION_FAULT` or
+  `BUS_SILENT` into `LIMP`) until the student's first activation. A refusal follows the driver's rule:
+  the retryable codes `read`, `read_after_energise`, `not_probed` and `busy` are tried
+  `BOOT_ENERGISE_ATTEMPTS` = 3 times `BOOT_ENERGISE_RETRY_S` = 1.0 s apart (the driver's
+  `BOOT_TORQUE_ON_ATTEMPTS` / `…_RETRY_S`); the physical codes `edge` and `wrongway` are shown at once
+  and never retried (their sentence asks to move the joint); `provision_fault` (with its sub-code's
+  sentence) and `bad_mode` wait for the probe. A refusal that stands is shown where the student looks:
+  the follower row of the System page (`/status.arm.follower`) and the activation state's `reason`,
+  with spec B's sentence unchanged; **`/edubotics/activate` is refused with that sentence until an
+  energise has succeeded** (it tries one itself first). After an `idle_torque_off` latch the bridge
+  does NOT energise by itself: the student's activation does.
+  **The arm link's process and pipe are the station's (seam §1).** The station creates one
+  pre-connected duplex pipe, starts the arm link first (`python -I -m edubotics_armlink --ipc-handle
+  <int> …`), then the robot tier with the other end (its number in the tier's `argv`:
+  `ArmLinkClient.from_handle(<int>)`), and closes its own copies; there is no pipe name and no authkey.
+  **`bootstrap` calls `connect()` when it creates the bridge, BEFORE it imports the node file**: the
+  arm link waits `IPC_HELLO_WAIT_S` = 120 s for the FIRST `I_HELLO`, counted from its own start
+  (spec B's final value; a frame once begun has 2 s), and the node's imports (torch, LeRobot) can
+  take tens of seconds on a slow school PC. An arm link that exits with code 4 (no first hello in
+  time, or a begun frame not completed) is a failed start of the PAIR: the station restarts both with
+  the supervisor's back-off and one German line; `connect(timeout_s=5.0)` bounds only the tier's own
+  wait for the answer.
+  One client per arm-link process. `native/engine/edubotics_station/arm_fallback.py` is the station's
+  OWN short-lived client (`ArmLinkClient.from_connection`, a NEW arm-link process each time), used
+  only while no robot tier holds the arm: for discovery — `connect`, the link verdict,
+  `firmware_info`, `shutdown` — and for owner R7's end with a dead or hung tier — the station first
+  ends the running arm-link process (it holds both COM ports), then: `connect`, ONE follower sample,
+  `feetech_geometry.limp_fall_direction` on it, and, after the page's answer, `torque_off()`,
+  `shutdown()` (the flow around it is C5-04's).
 - **Thread budget (SPEC-B §8.5: the heartbeat group must never be starved for 0.95 s).** The main
   executor keeps the node's 8 workers. No worker is reserved and the heartbeat has no priority: a
   heartbeat that flowed while every other worker is stuck would prove nothing. The budget is fenced
@@ -745,14 +1262,16 @@ into C4-0R and C4-09; a `setpoint_lost` latch now ENDS a cloud run (conductor's 
   laptop's number is `SCHOOL-PC`'s (no bar is invented for it).
   In the product the heartbeat callback measures its own lateness: a gap above 0.5 s writes ONE
   English WARN line with `executor.busy_workers()`.
-- **dependsOn** C4-05, C4-08a · **externalGates** `B-ARMLINK-API` (spec B's B14 merged: dev IPC),
+- **dependsOn** C4-0R (acceptance 3 reads its fixture), C4-05, C4-08a · **externalGates** `B-ARMLINK-API` (spec B's B14 merged: dev IPC),
   `B-SOFTBOARD` (B08), `OWNER-SIGNOFF-BOOT` (PLAN §2.4 "Boot", "Energise": given in principle, signed
   after the rig run), `RIG-V1-HAT` (real proof). The frozen protocol (`B-PROTOCOL-FREEZE`, B18) is
   needed before C7-01, not before this package.
 - **layers** native-engine, 3 (arm bring-up)
 - **files.may** `native/engine/edubotics_robot/arm_bridge/**`, `native/engine/edubotics_robot/bootstrap.py`,
   `thread_budget.py`, `texts_de.py`, `native/engine/edubotics_station/armlink_adapter.py`,
-  `supervisor.py`, `system_api.py` (the arm rows of `/status` and `POST /scan-arms` only),
+  `arm_fallback.py`, `supervisor.py`, `system_api.py` (the arm rows of `/status`, `hardware_ready` /
+  `arms_identified` from the real verdict, `POST /scan-arms` and `/roboter-studio/status` only),
+  `native/tests/test_arm_fallback.py`, `native/tests/test_clock_jump.py`,
   `native/tests/test_arm_bridge_*.py`, `native/tests/test_heartbeat_budget.py`,
   `native/tests/test_activation_bridge.py`, `native/tests/test_tower_state_bridge.py`,
   `native/tests/test_no_devboard_import.py`
@@ -762,14 +1281,27 @@ into C4-0R and C4-09; a `setpoint_lost` latch now ENDS a cloud run (conductor's 
 - **testCommands** T-NATIVE (`tests/test_arm_bridge_*.py tests/test_heartbeat_budget.py tests/test_activation_bridge.py tests/test_tower_state_bridge.py tests/test_no_devboard_import.py`),
   T-DEPSFREE (`-p "test_feetech_*.py"`, `-p "test_tower_state_topic.py"`, `-p "test_activation_agent.py"`,
   `-p "test_native_armlink_*.py"`)
-- **acceptance** (1) Before `/edubotics/activate` the link sees `connect`, heartbeats and one
-  `energise()` and nothing else; `energise()` is sent from the bridge's first `tick` after the
-  executor spins (a heartbeat already flows), never from `bootstrap`. (2) A home glide the floor or
+- **acceptance** (1) `test_activation_bridge.py::test_nothing_is_sent_before_activate`: before
+  `/edubotics/activate` the link sees `connect`, heartbeats and the boot
+  energise and nothing else — and `::test_no_setting_starts_a_motion_at_start`: that holds for every
+  key of `settings.json`, of `kit.json` and of the policy, and for every `EDUBOTICS_*` name
+  (`EDUBOTICS_REQUIRE_ACTIVATION=0` among them), each varied in turn; `connect` is seen BEFORE the
+  node module is imported (an import hook
+  records the order: the 120 s the arm link waits for the first hello must never depend on the
+  node's imports); `energise()` is sent from the bridge's first `tick` after the executor
+  spins (a heartbeat already flows), never from `bootstrap`.
+  **`test_activation_bridge.py::test_a_refused_boot_energise_retries_three_times_and_is_shown`**: a
+  fake link that answers `read` three times sees exactly three calls 1.0 s apart and then none until
+  the probe heals; `/status.arm.follower.message` and the activation state's `reason` carry spec B's
+  sentence; `/edubotics/activate` is refused with it; `edge` and `wrongway` are called ONCE and shown
+  at once; a healed probe (`kernel_state` → `LIMP`) triggers exactly one more energise; after an
+  `idle_torque_off` latch no energise is sent until `/edubotics/activate`. (2) A home glide the floor or
   tower decision refuses calls no link method, leaves torque on and answers the driver's German
   sentence unchanged. (3) For EVERY entry of `native/tests/fixtures/rail_messages_v1.json` published
   on the rail outside inference, the fake link records exactly one `traj` whose `joint_names` equal
   the entry's and whose points equal `(sec + nanosec·1e-9, positions)` of the entry: nothing added,
-  dropped or reordered. (4) During inference each message is exactly one `setpoint`; a 15 s gap
+  dropped or reordered. (4) During inference each message is exactly one `setpoint`
+  (`test_arm_bridge_rail.py::test_one_point_is_one_setpoint`); a 15 s gap
   between two messages produces, against spec B's soft board with heartbeats flowing, no
   `setpoint_lost` event, unchanged goal registers during the gap, and NO `mode` call between the
   run's `mode('setpoint')` and its closing `mode('hold')`. (4b) With a cloud run open (a node whose
@@ -778,34 +1310,76 @@ into C4-0R and C4-09; a `setpoint_lost` latch now ENDS a cloud run (conductor's 
   default-group callback of the server node, with `CLOUD_ARM_LINK_LOST_DE` and `end_reason=
   'robot_error'`; `/task/status` READY carries the sentence; the link saw no `clear_latch`, no
   `setpoint` and no `mode` after the event; a second event ends nothing (idempotent); the
-  activation state is `failed`. A cloud start while the latch stands ends at once with the board's
+  activation state is `failed`. The same case, parametrised over the events `stop_key`,
+  `tracking_stop`, `runaway`, `servo_torque_lost`, `bus_fault`, `collision` and `idle_torque_off`
+  (owner R18's list), ends the run once
+  with spec B's sentence for that code (`test_arm_bridge_rail.py::test_any_latch_in_setpoint_ends_the_cloud_run_once`).
+  A cloud start while the latch stands ends at once with the board's
   `latched` sentence and sends no setpoint; a following `/edubotics/activate` sends `clear_latch` for
   the set latches before its home glide, and a cloud run after it works. (4c)
   Killing the arm-link process: `heartbeat()` answers `False`, the bridge calls no further link
   method, `/status` shows spec B's sentence for `armlink_gone`, and the station restarts the arm
-  link and the robot tier as a pair (a new process needs a new client and a new authkey, §8.9),
-  with the supervisor's back-off. (5) A refused `energise()` answers `success
+  link and the robot tier as a pair (a new arm-link process needs a new pipe pair and a new client,
+  seam §1), with the supervisor's back-off. (4d) **`test_arm_bridge_rail.py::test_a_setpoint_is_built_by_name`**:
+  a one-point message whose `joint_names` are in another order gives the setpoint in follower order;
+  a message naming five joints, a seventh name or an OMX name sends no setpoint and ends the run once
+  with `CLOUD_BAD_ACTION_DE`. (5) A refused `energise()` answers `success
   False` with the result's `sentence_de`, byte for byte, and `_last_torque_reason()` carries it.
   (6) `test_arm_bridge_heartbeat.py`, the fake link recording thread and time: no heartbeat before
   the server node exists, none while `_sensor_alive_mono` is `None` or 0.25 s old or older, 20 ± 2
   per second otherwise, each from an executor worker, each carrying `sensor_age_s`; and an AST check
   that `PhysicalAIServer._sensor_loop` still assigns `self._sensor_alive_mono` before `spin_once`
   (the private name this bridge reads). (7) `/joint_states` stamps are the mapped engine-monotonic
-  time: non-decreasing, never later than `time.monotonic()` at publish, and after a simulated `boot`
-  event the next stamp comes from a fresh `ClockMap`. (8) `/edubotics/tower_state` is never re-judged
+  time: non-decreasing, never later than `time.monotonic()` at publish; the `ClockMap` is replaced on
+  a changed `boot_id`, on a `board_us` that went back and on the follower leaving `ok` and returning —
+  one case each — and on nothing else (a `boot` EVENT alone replaces nothing). A link that withholds
+  samples (the arm link never delivers one with a non-zero `missed_mask`) shows as a gap, and the
+  count it reports reaches `/status.arm.partial_samples`. (8) `/edubotics/tower_state` is never re-judged
   while the follower sample's mode says a trajectory executes. (9) `on_link_state` reporting the
-  board lost or `armlink_gone`, the event `boot`, or a latched `link_lost` / `setpoint_lost` sets the
-  activation state to `failed` with the code's sentence and requires a new activate, which is the
-  only place (with C5-02's `leader-enable`) that calls `clear_latch`. (10) `test_arm_bridge_events.py` iterates EVERY code of
+  board lost or `armlink_gone`, or any latch in STATE's `latch_mask` other than `COLLISION` —
+  `link_lost`, `teleop_lost`, `setpoint_lost`, `tracking_stop`, `runaway`, `servo_torque_lost`,
+  **`restart_hold`** (a board that restarted and adopted a held arm, seam §2), **`stop_key`** (the
+  HAT's BOOT key was pressed: stop and hold, owner R4) and **`idle_torque_off`** (five minutes
+  without a heartbeat: the board switched torque off, owner R5) — sets the activation state to
+  `failed` with the code's sentence and requires a new activate, which is the only place (with
+  C5-02's `leader-enable`) that calls `clear_latch` — with exactly the keys of the latches that are
+  set, out of spec B's ten (`collision`, `link_lost`, `teleop_lost`, `setpoint_lost`,
+  `tracking_stop`, `runaway`, `servo_torque_lost`, `restart_hold`, `stop_key`, `idle_torque_off`),
+  never `collision`, which is C5-03's; `bus_fault` has no key and clears itself. A `clear_latch`
+  refused `stop_key_held` (the key is still pressed) fails that activation with spec B's sentence
+  and nothing moves. **The event `boot` is not displayed and has no sentence of spec B's**: a board
+  that restarted while the app runs sets the activation state to `failed` with C's OWN
+  `texts_de.ARM_BOARD_RESTARTED_DE` („Die Steuerplatine des Roboterarms wurde neu gestartet. Bitte
+  aktiviere den Roboter erneut."); when that boot adopted a held arm, the `restart_hold` latch that
+  follows replaces the reason with spec B's sentence
+  (`test_arm_bridge_events.py::test_boot_alone_shows_only_our_sentence`). (10) `test_arm_bridge_events.py` iterates EVERY code of
   `edubotics_boardproto.codes` that spec B marks as displayed, the `fp_code` sub-codes 200–219
   included (218 `torque_limit_ram` among them): the sentence the page receives equals
   `texts_de.sentence(code, **params)` byte for byte on each surface (notice, `/edubotics/arm_events`,
-  the `/status` arm rows), and `empty_trajectory` reaches no surface. (11) `app_too_old` →
+  the `/status` arm rows), and none of the codes spec B marks as NOT displayed (`empty_trajectory`,
+  `traj_done`, `stop_done`, `probe_result`, `boot`, `leader_ok`, `ipc_overflow`, the probe sub-code
+  `ok`) reaches a surface. ONE exception, owner R6: `leader_absent` as a LINK VERDICT
+  (`on_link_state(leader='absent')`) is a state, not a fault — the leader row reads `{state:
+  "absent", code: "leader_absent", message: ""}` and no notice is published; as the ANSWER of
+  `teleop_prepare()`, `teleop_on()` or `leader-enable` it is shown with spec B's sentence like any
+  refusal. (11) `app_too_old` →
   `hardware_ready: false` with the code's sentence; `firmware_too_old` → the update offer of C7-02;
   nothing ever downgrades. (12) `test_no_devboard_import.py`: no module under `native/engine`,
   `native/capture`, `native/host`, `native/sandbox` imports `edubotics_devboard` or `native/bench`
   outside `native/tests`. (13) One end-to-end test runs the bridge against spec B's soft board
   (`edubotics_devboard.softboard`) on the Linux and macOS legs. (14) The three budget tests above.
+  (15) **A kit without a leader (owner R6):**
+  `test_activation_bridge.py::test_a_kit_without_a_leader_activates_to_home` — with `leader='absent'`
+  the activation runs `home` and ends `active`; `/status.arm.leader` reads `{state: "absent", code:
+  "leader_absent", message: ""}`, `hardware_ready` is true and `/roboter-studio/status.has_leader` is
+  false; a later `leader_ok` flips `has_leader` to true without a restart. (16)
+  `test_arm_fallback.py`: the station's short-lived client gets its own arm-link process and pipe
+  pair, never shares one with a robot tier (starting it while a tier holds the arm is refused in
+  code), reads one sample and answers `limp_fall_direction`'s `forward` / `back` / `unknown`, calls
+  `torque_off()` only on the explicit second call, and always ends with `shutdown()`. (17)
+  `test_clock_jump.py` (this package's half): the monotonic clock jumps 60 s between two heartbeat
+  ticks → exactly ONE heartbeat is sent for the late tick, none for the missed ones, and the latch the
+  board reports afterwards makes the activation state `failed`.
 - **Failing tests** `native/tests/test_arm_bridge_home.py::test_a_refused_glide_calls_no_link_method_and_keeps_torque`
   (input: joints from `RAS/tests/fixtures/v1_limp_starts_b.json` that the driver's check refuses),
   `native/tests/test_arm_bridge_heartbeat.py::test_no_heartbeat_once_the_sensor_stamp_is_a_quarter_second_old`,
@@ -813,41 +1387,85 @@ into C4-0R and C4-09; a `setpoint_lost` latch now ENDS a cloud run (conductor's 
   (input: the fake link raises the event `setpoint_lost` 0.2 s into an open cloud run; asserts
   acceptance 4b; red until the bridge exists — and a bridge that only logs the event, or that clears
   the latch and goes on, fails it).
-- **Default / alternative.** Default: spec B's client is SPEC-B §8.3 and §8.9–§8.10 as settled on
-  2026-11-25. If a method changes before B18, only `link_adapter.py` changes; `link_iface.py` is
-  this package's. Nothing of this package waits for an answer of spec B any more (M18 and M19 are
-  settled, main file §12.2). The node's `_end_inference` is a private name this bridge calls: an
+- **Default / alternative.** Default: spec B's client is SPEC-B §8.2–§8.11 as its revision 4 states
+  them (the seam terms of `scratch/fold-seam.md`, FINAL, 2026-11-28). If a method changes before B18,
+  only `link_adapter.py` changes; `link_iface.py` is this package's. Nothing of this package waits
+  for an answer of spec B (main file §12.2). The node's `_end_inference` is a private name this bridge calls: an
   AST check in `test_arm_bridge_rail.py` holds its signature (`reason_de`, `end_reason`, `publish`).
 - **risk** high · **lenses** correctness, delivery, regression
 
-## C4-10 — The capture process and its ingest
-- **Summary.** Write `native/capture/edubotics_capture/` (`__main__.py`: builds `camera_bridge.CameraBridge`
-  from the roles the station passes, runs `scene_split.selftest()` first, serves the station's
-  enumeration, preview and probe requests on its control pipe) and
-  `native/engine/edubotics_robot/capture_ingest.py::NativeCameraIngest` (Appendix 2 T4). Add the
-  `CONNECT_PREAMBLE` constant to `camera_bridge._ConnectMixin._connect`. Replace C4-08a's fake capture
-  adapter by the real one.
-- **dependsOn** C4-08a · **externalGates** `B-S16` (MSMF in `opencv-python-headless`), `SPIKE-RUN`,
-  `O5` (wrist camera hardware; software path does not wait)
+## C4-10 — The capture process (the whole app session) and its ingest
+- **Summary.** Write `native/capture/edubotics_capture/` (`__main__.py`, `ops.py` — the control
+  channel's `scan`, `preview_start/stop`, `probe`, `bridge_start`, `bridge_stop` —, `previews.py`,
+  `bridge.py`) and `native/engine/edubotics_robot/capture_ingest.py::NativeCameraIngest`
+  (Appendix 2 T4). Add the `CONNECT_PREAMBLE` constant to `camera_bridge._ConnectMixin._connect`.
+  Replace C4-08a's fake capture adapter by the real one. What revision 4 fixed (F-2, Appendix 4 B1.2):
+  (a) **The capture process has its own site directory with the FULL `opencv-python`**
+  (`requirements-capture.win.lock`: the WSL GUI's `opencv-python` and `numpy` pins at the cut, today
+  `5.0.0.93` / `2.4.6`). `opencv-python-headless` is built with `-DWITH_MSMF=OFF` and
+  `win_camera.open_scene_capture` opens `cv2.CAP_MSMF`, so revision 3's default (one headless OpenCV
+  for every process) could not capture one frame. The engine keeps the headless wheel; no process
+  imports both.
+  (b) **It lives for the whole app session**, because scan, preview and the tower probe run before
+  „Umgebung starten" and a camera opens for one process only. Its BRIDGE runs between `bridge_start
+  {ingest_port, preamble, roles, profile}` — sent by the station AFTER the robot tier's `ready`, and
+  again after every robot-tier respawn — and `bridge_stop`. Previews stop before a probe and before
+  the bridge claims a device; a probe restarts the previews it stopped.
+  (c) **The probe is release 2.41.2's, passed through** (Appendix 2 T3): the station answers
+  `probe_scene_camera`'s returned reason unchanged and puts its `log` line into the Protokoll.
+  (d) An `ImportError` of `cv2` (a Windows N edition without the Media Feature Pack) is caught: the
+  process stays up, reports `state {ok: false, code: "media_feature_pack"}`, and the station shows
+  `CAPTURE_NO_MEDIA_DE` („Auf diesem PC können keine Kameras geöffnet werden: Windows fehlt das
+  „Media Feature Pack“. Bitte die IT bitten, es zu installieren.") in `/status.capture` and as the
+  503 of the camera routes; simulator and cloud pages keep working. The IT sheet names it (C7-03).
+- **dependsOn** C4-08a · **externalGates** `B-S16` (now a CONFIRMATION, not a decision: Media
+  Foundation is in the full wheel on a standard-user Windows 11), `PROOF-RUN`, `O5` (wrist camera
+  hardware; the software path does not wait), `SCHOOL-PC` (a real tower camera streams on the capture
+  site's OpenCV; the N-edition sentence)
 - **layers** native-capture, native-engine, 2 (one constant in the old GUI's bridge)
 - **files.may** `native/capture/edubotics_capture/**`, `native/engine/edubotics_robot/capture_ingest.py`,
-  `native/engine/edubotics_station/capture_adapter.py`, `RAS/gui/app/camera_bridge.py` (the preamble only),
+  `__main__.py` (the `ready` event's `ingest_port`), `native/engine/edubotics_station/capture_adapter.py`,
+  `system_api.py` (the camera routes and `POST /scene-camera-profile`), `texts_de.py`,
+  `RAS/gui/app/camera_bridge.py` (the preamble only),
   `native/tests/test_capture_*.py`, `native/tests/test_system_scene_profile.py`,
-  `RAS/tests/test_scene_capture_owner_guard.py` (scan root)
+  `RAS/tests/test_scene_capture_owner_guard.py` (scan root),
+  `native/tests/test_station_lifecycle.py` (ONLY the case
+  `test_capture_follows_a_respawned_robot_tier`, re-pointed from C4-08a's fake to the real process),
+  `native/packaging/stage_base.ps1` (the capture site directory; the workflow is not edited)
 - **files.mustNot** `RAS/gui/app/scene_split.py`, `RAS/docker/open_manipulator/scene_split.py`,
-  `RAS/docker/open_manipulator/camera_ingest_node.py`, `RAS/gui/app/win_camera.py`
+  `RAS/docker/open_manipulator/camera_ingest_node.py`, `RAS/gui/app/win_camera.py`; any copy of a probe
+  sentence anywhere under `native/`
 - **testCommands** T-NATIVE (`tests/test_capture_*.py tests/test_system_scene_profile.py`), T-DEPSFREE
   (`-p "test_camera_*.py"`, `-p "test_scene_*.py"`), T-WIN
 - **acceptance** (1) With `CONNECT_PREAMBLE == b''` the old bridge sends byte-identical streams
   (`test_camera_bridge_d21.py` unchanged and green). (2) The ingest publishes nothing for a connection
-  without the preamble and binds only `127.0.0.1`. (3) Under `tower_v1` an id-1 frame that is not
-  640 × 480 is dropped (G7b) and ids 16/17 appear on their topics. (4) Ticking the tower box runs the
-  probe; a refusal stores `legacy` and answers `SCENE_PROBE_REFUSED_DE`. (5) Killing the capture
-  process makes the station restart it, and the recorder sees a source stop, not a crash.
-- **Default / alternative.** Default: one OpenCV provider (`opencv-python-headless`) for every
-  process. If S16 shows the headless wheel has no MSMF backend: the capture process alone gets
-  `opencv-python` in its own site directory (`{app}\site-capture`); no process ever imports both.
-- **Failing test** `native/tests/test_capture_ingest.py::test_a_connection_without_the_preamble_publishes_nothing`.
+  without the preamble, binds only `127.0.0.1` through `listen_exclusive` (it never runs the base
+  class's `SO_REUSEADDR` line, `camera_ingest_node.py` line 182 — CONFIRMED there, my finding N11),
+  and its port is the `ingest_port` of the tier's `ready` event. (3) Under `tower_v1` an id-1 frame
+  that is not 640 × 480 is dropped (G7b) and ids 16/17 appear on their topics. (4)
+  `test_system_scene_profile.py::test_every_probe_reason_reaches_the_page_unchanged` (Appendix 2 T3:
+  every reason, the two with a rate, a probe that raises); a refusal stores `legacy`; the report line
+  is in the Protokoll ring; ticking the box while the robot tier is up is refused 409 („Bitte zuerst
+  die Umgebung stoppen.") because the bridge holds the camera; unticking is stored for the next start.
+  (5) `test_capture_handover.py`, with fake devices that fail a second open: a preview is stopped
+  before the probe opens its device and started again afterwards; every preview is stopped before the
+  bridge opens a device; no device is ever open twice. (6) Killing the capture process makes the
+  station restart it and, while the robot tier is up, send `bridge_start` again; the recorder sees a
+  source stop, not a crash. (7) `test_station_lifecycle.py::test_capture_follows_a_respawned_robot_tier`
+  now with the real process: after a robot-tier respawn the bridge connects to the NEW ingest port
+  with the NEW preamble. (8) `test_capture_sites.py`, on the Windows leg, run with the staged
+  interpreter and each site: in the capture site `cv2.videoio_registry.getBackends()` contains
+  `cv2.CAP_MSMF` and `cv2.__version__` is the lock's; each site directory holds exactly one
+  distribution that provides `cv2` (`importlib.metadata`), `opencv-python` there,
+  `opencv-python-headless` in the engine's; `tests/test_scene_split.py`, `test_camera_bridge*.py` and
+  `test_scene_capture_worker.py` are green in the capture site. (9) With `cv2` made unimportable the
+  process stays up and every camera route answers 503 with `CAPTURE_NO_MEDIA_DE`.
+- **Decided, no alternative left.** Two OpenCV providers in two site directories. If `B-S16`'s
+  confirmation fails on the runner or on `SCHOOL-PC`, that is a finding for the owner; `win_camera`'s
+  existing `EDUBOTICS_CAMERA_BACKEND=dshow` (forwarded to the capture process) stays the diagnostic
+  rollback it is today, never a silent fallback.
+- **Failing tests** `native/tests/test_capture_ingest.py::test_a_connection_without_the_preamble_publishes_nothing`
+  and `native/tests/test_capture_handover.py::test_the_previews_stop_before_the_bridge_claims_a_device`.
 - **risk** high · **lenses** correctness, delivery, regression
 
 ## C4-11 — The tower kit is whole: inventory gate
@@ -859,57 +1477,198 @@ into C4-0R and C4-09; a `setpoint_lost` latch now ENDS a cloud run (conductor's 
   `tower_v1` → `/calibration/start mat_check` → state `needs_arm_check/none`, then with a stored arm
   check → `ok`, then a real `/workflow/start` passes `program_start_gate`, and under `legacy` is
   refused with `camera_not_tower`. Adds transcript case t06.
+  **Glue this package adds: which arm check the kit uses (Appendix 4 B6; my finding N6; owner R17,
+  2026-11-29, which answers OQ-1).**
+  `native/engine/edubotics_robot/kit_state.py::admit_arm_check(own_dir, kit_calib_root)`, called by
+  `bootstrap` before the node's `main()`, and three functions it adds to
+  `edubotics_proc/kit_calib.py` (`fingerprint`, `originals`, `select`). `autocal/store.py::read`
+  checks schema, fixture id, contract hash, profile and image size but NO parameter (CONFIRMED, P41),
+  and the stored arm check is the arm model's and the tower guard's input. The rule:
+  1. **Candidates** are the `calibration\arm_check.json` of every TRUSTED folder under
+     `kit\calib\` (`folder_verdict == ok`, C4-08a), each a regular file of at most 256 KiB that is no
+     reparse point, is owned by its folder's owner and whose DACL lets nobody else write. A file whose
+     `fingerprint` — the sha256 of the canonical JSON without the one volatile key `target_removed` —
+     equals the `fingerprint` in the same folder's `calibration\arm_check.adopted.json` is a COPY and
+     is never a candidate.
+  2. **Admission:** the arm check's own bounds on the stored parameters — `OFFSET_MAX_RAD`,
+     `TILT_MAX_RAD`, `MOUNT_MAX_M`, `MOUNT_MAX_RAD`, `DROOP_ENVELOPE_MAX_RAD`, every number finite,
+     the constants imported from `workflow/autocal/arm_check.py` — and a last-write time at most
+     `KIT_FUTURE_SLACK_S` = 300 s ahead of the PC's clock (a date in the future would win for ever).
+  3. **The newest admitted original of ANY account wins** (last-write time; a tie → the smaller SID
+     string). The own one: nothing is copied and a stale marker is removed. Another account's: an
+     own ORIGINAL is first moved aside (`arm_check.superseded-<utc>.json`), then the winner is copied
+     into the own folder (temp file, replace) and the marker `arm_check.adopted.json` =
+     `{"v": 1, "from_sid": …, "fingerprint": …}` is written. None: an own copy is removed, an own
+     original that fails admission is moved aside (`arm_check.rejected-<utc>.json`); the node then
+     reads no arm check and refuses real programs until a new one. Every such step is one German
+     `[WARNUNG]` line; another account's file is never touched (it cannot be).
+  4. **Attribution** for `/status.kit.arm_check`: the owner of the ORIGINAL as the file system
+     records it — for a copy the source folder's owner —, resolved to an account name where one
+     exists. While a robot tier runs, the station reports the tier's own result (it rides the
+     `ready` control event); while none runs, the station calls the same `select` READ-ONLY
+     (`dry_run=True`: nothing is copied, moved or written), so the System page shows whose arm check
+     the next start will use.
+  A new arm check of this account is written by the unchanged store into the own folder, so it IS an
+  original the moment it exists (its fingerprint no longer equals the marker's), and the next
+  account's start adopts it; `Store.set_target_removed` changes only the volatile key, so a copy
+  stays a copy. `admit_arm_check` only ever withholds, retires or copies a file; it edits nothing
+  under `PKG`. **A change in flight, seen in the working tree on 2026-11-29 and not committed:** a
+  concurrent session adds a camera-only record (`camera_only.json`, a skipped arm check) to
+  `store.py`. `Store.read` never answers it and the tower guard never reads it, so it is outside this
+  rule; when it lands, the coder states here whether it is carried between accounts — it is NOT
+  copied by this package.
 - **dependsOn** C4-09, C4-10 · **externalGates** `RIG-V1-HAT` + the kit (the arm check itself)
 - **layers** native-engine, 9
 - **files.may** `native/tests/test_tower_kit_inventory.py`, `native/tests/test_tower_kit_e2e.py`,
   `native/tests/test_stop_flow.py`, `native/tests/characterisation/t06_*`,
-  `native/engine/edubotics_station/system_api.py` (only `GET /status`'s running-tier keys if the e2e shows a gap)
+  `native/engine/edubotics_robot/kit_state.py`, `bootstrap.py` (the one call),
+  `native/engine/edubotics_proc/kit_calib.py` (ONLY the three added functions `fingerprint`,
+  `originals`, `select`), `native/tests/test_kit_admit.py`,
+  `native/engine/edubotics_station/system_api.py` (`GET /status`'s `kit` key, and its running-tier keys if the e2e shows a gap)
 - **files.mustNot** `PKG/workflow/**`, `PKG/scene_provenance.py`
 - **testCommands** T-NATIVE (the three files), T-SERVER (`test/test_autocal_*.py test/test_tower_guard.py test/test_scene_*.py test/test_studio_camera*.py`)
 - **acceptance** 23 inventory rows pass or are marked `carried_by: <later package>` exactly as
   Appendix 2 says (T18 → C5-05, T19 → C5-05, T8's rest pose → C5-04, T23 → C6-02); no row is absent.
+  `test_kit_admit.py` (through C4-08a's security seam, two and three accounts): an arm check written
+  by the real `arm_check.run` on the synthetic kit into account A's folder is admitted and A's file
+  is byte-identical afterwards; account B's start then holds a byte-identical copy plus the marker,
+  the node reads `ok`, and `/status.kit.arm_check` names A with `own: false`; a newer arm check by B
+  makes B's the winner at A's next start (A's older original is moved aside, never deleted); a copy
+  is never a candidate (C's start with only B's COPY of A's deleted original present finds none); a
+  marker a forger writes beside their own file takes exactly that file out of the race; a file with
+  one joint offset of 0.2 rad, one tilt of 0.1 rad, a NaN, a droop envelope above the cap, or a
+  last-write time 10 minutes ahead is not admitted — another account's is skipped with its line, an
+  own one is moved aside — and with no admitted original the node answers `needs_arm_check/none`;
+  a file in an untrusted folder, a file owned by someone other than its folder's owner and a file
+  over 256 KiB are never read; the fingerprint is unchanged by the REAL `Store.set_target_removed`
+  and changed by a new `Store.write`; `kit_calib.py` and `kit_state.py` contain no numeric literal of
+  a bound (AST: every bound is an imported name). `/status.kit.arm_check` is `{present, created_utc,
+  account, own}` and `/status.kit.untrusted_folders` an integer: `account` is the owner of the
+  ORIGINAL as the file system records it (`null`, with `sid_tail`, where the SID resolves to no
+  name), and the System page's kit line names it (RC-6).
 - **Failing test** `native/tests/test_tower_kit_inventory.py::test_every_piece_is_live` (red until
   C4-09 and C4-10 are in).
-- **risk** medium · **lenses** correctness, regression
+- **risk** high (revision 4, independent check: `admit_arm_check` decides which stored calibration the arm model and the tower guard are given — main file K22) · **lenses** correctness, delivery, regression
 
 ## C4-12 — The host: window, session bootstrap, supervision, close guard; the Phase 4 end-to-end run
-- **Summary.** Write `native/host/edubotics_host/` (`__main__.py`, `window.py` — pywebview `edgechromium`,
-  persistent non-roaming profile under `<data root>\webview` (`<data root>` is
-  `%LOCALAPPDATA%\EduBoticsStation`, Appendix 4 B6 — not the WSL product's folder), `private_mode=False`; `supervisor.py` —
-  starts the station, restarts it with back-off, shows the German crash page from a local file while
-  it is down; `session.py` — mints the one-time key, navigates to `/__session?k=…&next=/?_v=<version>&fresh=<nonce>`;
-  `single_instance.py` — a `Local\` mutex named for the station (`EduBoticsStation-…`, never a name
-  the WSL product's GUI uses), focus the existing window; `close_guard.py` — cancels the
-  window's close, raises `edubotics:close-requested`, falls back to a native German message box when
-  the page does not answer within 5 s; `texts_de.py`) and RC-8. Add the Playwright run
-  `native/tests/e2e/phase4.spec.mjs`.
-- **dependsOn** C4-08b, C4-11 · **externalGates** `SPIKE-RUN`, `SCHOOL-PC` (WebView2 on a locked-down PC),
-  `RIG-V1-HAT` (the gate's real half), `OWNER-CI-REASK` (Q-C8: the conductor puts the CI question to
-  the owner again before this package starts; either answer lets it proceed — yes: C4-01b lands
-  first and T-WIN runs on `main`; no: spike runs as before)
-- **layers** native-host, 6
-- **files.may** `native/host/edubotics_host/**`, `MGR/src/components/StationCloseGuard.jsx` + its test,
-  `MGR/src/StudentApp.js` (the mount only), `native/tests/test_host_*.py`, `native/tests/e2e/**`
+- **Summary.** Write `native/host/edubotics_host/` and RC-8, and the Playwright run
+  `native/tests/e2e/phase4.spec.mjs`. Revision 4 names the host's channel and its failure modes
+  (F-14), the port rule (F-11) and the ends of a session (F-13):
+  - `__main__.py`, `supervisor.py` — starts the station through `spawn_child`, reads its control events
+    (`port`, `bind_failed`, `ready`, `close`, `update`; Appendix 4 B1.3), restarts it with back-off.
+    **It navigates only to `http://127.0.0.1:<the port the station reported>`** — never to `localhost`,
+    never to a stored or computed port. On `bind_failed` it shows `PORT_TAKEN_DE` (Appendix 4 B2) with
+    „Erneut versuchen" and „Mit neuem Anschluss starten" and sends `rebind {new_port: true}` only for
+    the second. The host holds NO kill-on-close job for the station; it ends, at start, a station that
+    `<user root>\run\station.lock` names (pid, creation time and image path must all match).
+  - `window.py` — pywebview with `gui='edgechromium'`, `private_mode=False`, the persistent non-roaming
+    profile `%LOCALAPPDATA%\EduBoticsStation\webview` (never under a `DataRoot`, Appendix 4 B6;
+    per account as before — owner R17 changes nothing here). The host creates and writes NOTHING
+    under the kit root: the account's calibration folder `kit\calib\<sid>\` is the station's to
+    create, at the first „Umgebung starten" (C4-08a).
+    **After start `webview.renderer` must be `edgechromium`; otherwise the app refuses with
+    `WEBVIEW2_MISSING_DE`** („EduBotics braucht die „Microsoft Edge WebView2 Runtime“. Sie fehlt auf
+    diesem PC oder ist gesperrt. Bitte die IT bitten, sie zu installieren.") — pywebview would fall back
+    to MSHTML with a warning (PLAUSIBLE, pywebview 6.2.1's source). Set explicitly:
+    `ALLOW_FILE_URLS = False` (the default `True` passes `--allow-file-access-from-files`),
+    `ALLOW_DOWNLOADS = True` (Blockly's „Exportieren" saves a file), `OPEN_EXTERNAL_LINKS_IN_BROWSER =
+    False`, `REMOTE_DEBUGGING_PORT = None`, `debug=False`; **no `js_api`**. The crash page and the
+    port page are HTML strings (`load_html`), never file URLs.
+  - `webview2_native.py` — the ONE module that touches pywebview's internals to reach `CoreWebView2`:
+    a navigation lock (every top-level navigation whose origin is not the station's is cancelled; the
+    two host links `edubotics-host:retry` / `edubotics-host:new-port` of the port page are handled
+    here), `NewWindowRequested` (handled, never opened as a window: the URL goes to
+    `external_links.open_if_safe`), and `ProcessFailed` (a dead RENDERER reloads the page; a dead
+    station is the supervisor's business). A test fails loudly when the attribute path it uses moves,
+    and at run time the module fails CLOSED: when the navigation lock or the new-window hook cannot
+    be attached, `install()` returns `False` and the host ends with `texts_de.HOST_SHELL_UNLOCKED_DE`
+    („EduBotics kann das Fenster auf diesem PC nicht sicher öffnen. Bitte EduBotics neu installieren
+    oder die IT ansprechen.") and exit code 3 BEFORE the first navigation — the page is never shown in
+    a window that could leave the station's origin.
+  - `external_links.py` — the one way a link leaves the app: `https://` only, a host, no credentials,
+    printable ASCII, ≤ 2048 characters (the rules of the cloud's `legal_links`), then the default
+    browser. No page content can make the shell open another kind of URI.
+  - `session.py` — mints the one-time key per station start and hands it to the station on stdin;
+    **mints the `fresh` nonce ONCE per app start** and reuses it when it navigates again after a
+    station restart (a new nonce would make `bootScrub` sign the student out); navigates to
+    `/__session?k=<key>&next=%2F%3F_v%3D<version>%26fresh%3D<nonce>` (encoded).
+  - `single_instance.py` — a `Local\` mutex named for the station (`EduBoticsStation-…`, never a name
+    the WSL product's GUI uses): a second launch focuses the existing window. AND
+    `<user root>\run\host.lock`, opened without sharing: a second launch from ANOTHER Windows session
+    of the same account (RDP beside the console) passes the mutex, fails the lock, says so in German
+    and exits.
+  - `close_guard.py` — cancels the window's close, raises `edubotics:close-requested`, falls back to a
+    native German message box when the page does not answer within 5 s; exits when the station sends
+    `close`. `session_end.py` — on Windows' session-ending event: `shutdown {reason: session_end}`,
+    waits at most 5 s for the station, then exits (Appendix 4 B1.4).
+  - `texts_de.py`.
+  - `native/packaging/requirements-host.in` + `requirements-host.win.lock` (F-7): pywebview 6.2.1,
+    pythonnet 3.2.1, clr-loader, cffi, pycparser, bottle, typing-extensions, `proxy-tools` — the WSL
+    GUI's pins. `proxy-tools` exists only as an sdist (CONFIRMED, P35), so the host site is staged with
+    W5's proven exception, written into `python_locks.sh` and the proof leg: the hash-locked
+    `wheel` first, then `--no-binary proxy-tools --no-build-isolation`, everything else
+    `--only-binary :all:`.
+- **dependsOn** C4-08b, C4-11 · **externalGates** `PROOF-RUN`, `SCHOOL-PC` (WebView2 on a locked-down
+  PC; the VC++ runtime and the window on a clean Windows 11), `RIG-V1-HAT` (the gate's real half)
+- **layers** native-host, native-packaging, 6
+- **files.may** `native/host/edubotics_host/**`, `native/packaging/requirements-host.in`,
+  `requirements-host.win.lock`, `.github/scripts/python_locks.sh`, `.github/dependabot.yml` (nothing new:
+  the `/native/packaging` entry covers it), `native/packaging/stage_base.ps1` (the host site
+  directory; the workflow is not edited), `MGR/src/components/StationCloseGuard.jsx` + its test, `MGR/src/StudentApp.js`
+  (the mount only), `native/tests/test_host_*.py`, `native/tests/e2e/**`,
+  `RAS/tests/test_python_hash_locks.py`
 - **files.mustNot** `RAS/gui/**`, `native/engine/edubotics_station/**` except `system_api.py`'s `POST /host/close`
-- **testCommands** T-NATIVE (`tests/test_host_*.py`), T-REACT, `npx playwright test native/tests/e2e/phase4.spec.mjs` (Chromium, against the station with the fake link and synthetic cameras), T-WIN
-- **acceptance** (1) A second launch focuses the first window and exits. (2) Killing the station shows
-  the crash page within 3 s and the app is usable again after the restart without a manual reload.
-  (3) The one-time key is never in a log, never in `argv` of any process (asserted by listing the
-  children's command lines). (4) Playwright: login (against a stub cloud), System page → „Umgebung
-  starten", the Startseite twin moves with the fake link's joints, both camera tiles show frames,
-  „Roboter aktivieren" reaches `active`, the calibration panel reaches `ok` with the synthetic kit.
-  (5) Closing the window with a running recording finalizes it (the saved episodes load) before the
-  processes exit.
-- **Failing test** `native/tests/test_host_session.py::test_the_key_is_single_use_and_never_on_a_command_line`.
+- **testCommands** T-NATIVE (`tests/test_host_*.py`), T-REACT, `npx playwright test native/tests/e2e/phase4.spec.mjs`
+  (Chromium, against the station with the fake link and synthetic cameras), T-WIN
+- **acceptance** (1) A second launch focuses the first window and exits; with the mutex bypassed in the
+  test, the lock file refuses it. (2) Killing the station shows the crash page within 3 s and the app
+  is usable again after the restart without a manual reload, **with the same `fresh` nonce** (the
+  student is still signed in). (3) The one-time key is never in a log, never in `argv` of any process
+  (asserted by listing the children's command lines).
+  (4) **`test_host_session.py::test_the_host_navigates_only_to_the_reported_port`**: with a stored port
+  of 47001 and a station that reports 47002, the only URL the window is given starts
+  `http://127.0.0.1:47002/`; no URL contains `localhost`; on `bind_failed` no navigation happens until
+  a button is pressed, and only „Mit neuem Anschluss starten" sends `rebind`. (5)
+  `test_host_window.py`: the settings above are set before `webview.start`; a renderer other than
+  `edgechromium` ends in `WEBVIEW2_MISSING_DE` and exit code 3; the window exposes no `pywebview.api`
+  callable to the page; a navigation to `https://example.org/` in the top frame is cancelled; a
+  `window.open('https://example.org/')` reaches `open_if_safe` and opens no window;
+  `open_if_safe` refuses `file:`, `ms-settings:`, `http:`, a URL with credentials and one of 3 000
+  characters; a simulated `ProcessFailed` reloads; with the hook attachment made to fail,
+  `install()` is `False`, no URL is ever given to the window and the host exits 3 with
+  `HOST_SHELL_UNLOCKED_DE`. (6) `test_host_supervisor.py`: every child of the
+  tree was started by `spawn_child`; on the Windows leg **no visible console window** exists for any
+  process of the tree, and
+  **`::test_killing_the_host_leaves_no_process_and_frees_the_port`** — with a recording running on the
+  fake link, the host is killed; within `STATION_PARENT_GONE_BUDGET_S` no process of the tree is
+  alive, port `P` can be bound again, and the saved episodes load. A station made to ignore EOF is
+  ended by the next start through `station.lock`. (7) `test_host_session_end.py`: the session-ending
+  event sends `shutdown {reason: session_end}` and the host is gone within 6 s whether or not the
+  station answers. (8) Playwright: login (against a stub cloud), System page → „Umgebung starten", the
+  Startseite twin moves with the fake link's joints, both camera tiles show frames (the three stream
+  URLs of Appendix 4 B3), „Roboter aktivieren" reaches `active`, the calibration panel reaches `ok`
+  with the synthetic kit. (9) Closing the window with a running recording finalizes it (the saved
+  episodes load) before the processes exit. (10) The host lock is hashed; `test_python_hash_locks.py`
+  holds its one exception to exactly `proxy-tools`.
+- **Failing tests** `native/tests/test_host_session.py::test_the_key_is_single_use_and_never_on_a_command_line`
+  and `::test_the_host_navigates_only_to_the_reported_port`.
 - **risk** high · **lenses** correctness, delivery, regression
 
 ## C4-13 — Phase 4 documentation
 - **Summary.** Add the section „Native app (in progress)" to CLAUDE.md (Appendix 3 C5's interim rule),
   `docs/NATIVE-ARCHITECTURE.md` (process tree, zones, how to run the station from a checkout), the
   dated narrative in `docs/CLAUDE-CHANGELOG.md`, and in `docs/KNOWN-ISSUES.md` the open gates
-  (`RIG-V1-HAT`, `SCHOOL-PC`, the Windows budget of the tower guard, S11's bar).
+  (`RIG-V1-HAT`, `SCHOOL-PC`, the Windows budget of the tower guard, S11's bar). New in revision 4:
+  **`docs/NATIVE-SCHOOL-PC.md`, the ONE record sheet of the gate `SCHOOL-PC`** — per PC: Windows
+  edition (N or not), the Smart App Control state and the application-control state (owner R10:
+  recorded BEFORE the install), WebView2, the window and `--selftest` on a clean image without the
+  VC++ redistributable, the tower camera on the capture site's OpenCV, the tick jitter with the window
+  minimised and on battery, a dataset swap under the school's own scanner, the sandbox self-test, and
+  **the heartbeat soak**: the number of `link_lost` latches during a 45-minute lesson script, against
+  a bar the OWNER writes into the sheet before the run (F-32; no number is set by this spec). Later
+  packages add their rows to it.
 - **dependsOn** C4-12 · **externalGates** —
-- **layers** docs · **files.may** `CLAUDE.md`, `docs/NATIVE-ARCHITECTURE.md`, `docs/CLAUDE-CHANGELOG.md`, `docs/KNOWN-ISSUES.md` · **files.mustNot** everything else
+- **layers** docs · **files.may** `CLAUDE.md`, `docs/NATIVE-ARCHITECTURE.md`, `docs/NATIVE-SCHOOL-PC.md`, `docs/CLAUDE-CHANGELOG.md`, `docs/KNOWN-ISSUES.md` · **files.mustNot** everything else
 - **testCommands** T-DEPSFREE (`-p "test_no_icon_glyphs.py"`), `python .github/scripts/german_detail_lint.py`
 - **acceptance** Every sentence of CLAUDE.md that Phase 4 made false for `main` is named in the new
   section with the branch it still holds on; symbols, not line numbers.
@@ -920,9 +1679,16 @@ into C4-0R and C4-09; a `setpoint_lost` latch now ENDS a cloud run (conductor's 
 # Phase 5 — recording, Daten, Cloud-Inferenz on the V1
 
 ## C5-01 — The V1 records: profile flags, the wrist camera role, the recorded action, source-stamped arm data
+- **Open idea (owner decision D1, 2026-11-30): main file §15 IDEA-C2** — recording and inference pick
+  observations by ONE rule, LeRobot's (`observation_at`). When it lands, this package builds the recorder on
+  `GridSampler` instead of `SlotSampler`, `leader_stamped` goes into both paths, and acceptance 3's wording
+  changes. Recorded, not folded.
 - **Summary.** `_V1_STUDIO`: `recordable`, `editable`, `trainable`, `inferable`, `has_leader` true,
   `follower_only` false, `display_name_de` „V1", a `help_de` without „Nur für Roboter Studio";
-  `camera_roles=('scene','gripper')`. `config/v1_studio_config.yaml`: the `gripper` camera and
+  `camera_roles=('scene','gripper')`. **These are the PROFILE's flags: the V1 family can have a
+  leader. Whether THIS kit has one is the arm link's verdict** (owner R6; C4-09, C5-02) — a kit
+  without a leader starts, activates, runs programs and Cloud-Inferenz, and is refused only where a
+  leader is needed. `config/v1_studio_config.yaml`: the `gripper` camera and
   observation, and two new list parameters: `leader_action_topic: [/leader/action]` and
   `engine_stamped_sources: [follower, leader]` (read by `init_ros_params` like the existing ones;
   absent in the OMX config = today's behaviour).
@@ -953,8 +1719,14 @@ into C4-0R and C4-09; a `setpoint_lost` latch now ENDS a cloud run (conductor's 
   B's `LeaderSample.action_rad` — the mapped leader reading BEFORE any clamp — and `header.stamp =
   (request_mono_ns + arrival_mono_ns) // 2` nanoseconds as `sec` / `nanosec`; only while
   `on_teleop_state` says `ON`, never in `PREPARED`, where samples already flow.
-  `init_ros_params` drops the `gripper` camera when `EDUBOTICS_WRIST_CAMERA != '1'`. START_RECORD is
-  refused with `record_texts_de.TELEOP_OFF_START_DE` while teleop is off.
+  `init_ros_params` drops the `gripper` camera when `EDUBOTICS_WRIST_CAMERA != '1'`. **The station's
+  side of that setting (F-25):** `POST /api/system/wrist-camera {"enabled": bool}` (the PC's own window
+  only; refused while the robot tier is up) stores `wrist_camera` in the kit state, and the station's
+  `robot_profiles[].camera_roles` row is the profile's roles MINUS `gripper` while the setting is off —
+  so the System page never offers a role the robot tier will not subscribe (RC-6's checkbox).
+  START_RECORD is refused with `record_texts_de.TELEOP_OFF_START_DE` while teleop is off, and with
+  `record_texts_de.LEADER_MISSING_START_DE` („Zum Aufnehmen brauchst du einen Leader-Arm. An diesem
+  Roboter ist keiner angeschlossen.") while the teleop state says the kit has no leader (owner R6).
 - **dependsOn** C4-11 · **externalGates** `B-BENCH-TELEOPLAG` (O8; its bar is set against the OMX
   teleop-lag baseline, which still exists), `B-S11-XPROC` (spec B's S11 proves on Windows that two
   processes' `time.monotonic_ns()` are one clock — the premise of every stamp above), `B-S11`, `O4`
@@ -966,6 +1738,9 @@ into C4-0R and C4-09; a `setpoint_lost` latch now ENDS a cloud run (conductor's 
   (`init_ros_params`' parameter list, the two constructor calls, the START_RECORD refusal),
   `PKG/data_processing/record_texts_de.py`, `native/engine/edubotics_robot/arm_bridge/leader_action.py`,
   `RAS/gui/app/constants.py` and `RAS/pi_agent/constants.py` (the `v1_studio` rows, kept in lockstep),
+  `native/engine/edubotics_station/system_api.py` (the `wrist-camera` route and the profile row),
+  `kit_state.py`, `MGR/src/pages/SystemPage.js` (RC-6's „Handgelenk-Kamera" checkbox only),
+  `native/tests/test_clock_jump.py` (the recorder's half), `native/tests/characterisation/t04_*`,
   `MGR/src/components/Record/model/recordCopy.js` only if the sentence is shown from the page, the
   tests of all of them, `SRV/test/test_board_stamps_keep_spacing.py`,
   `SRV/test/test_recorded_action_is_the_leader_reading.py`, `native/tests/test_leader_action.py`,
@@ -989,10 +1764,17 @@ into C4-0R and C4-09; a `setpoint_lost` latch now ENDS a cloud run (conductor's 
   sample) re-records the take, also while follower samples are missing for 0.15 s at the same time.
   (5) A stamped leader sample is never moved: with jittered stamps (two samples 1.5 ms apart) the
   chosen action's time equals the sample's stamp. (6) A stamp 20 ms in the future is not used and
-  is counted. (7) Teleop off → START answers `TELEOP_OFF_START_DE`; teleop turning off during a take
-  ends the session by the existing source-stop rule naming the leader. (8) Two processes'
-  `time.monotonic()` readings taken around one pipe round trip differ by less than the round trip,
-  on every CI leg.
+  is counted. (7) Teleop off → START answers `TELEOP_OFF_START_DE`; a kit without a leader →
+  `LEADER_MISSING_START_DE`; in both cases nothing is claimed and no dataset is created; teleop
+  turning off during a take ends the session by the existing source-stop rule naming the leader. (8)
+  Two processes' `time.monotonic()` readings taken around one pipe round trip differ by less than the
+  round trip, on every CI leg. (9) `test_system_api_contract.py`: with `wrist_camera` off the station's
+  profile row is `camera_roles: ["scene"]` and `POST /cameras/roles` refuses `gripper` in German; with
+  it on, both roles; the route is refused from a lan session and while the robot tier is up. (10)
+  `test_clock_jump.py` (this package's half): the monotonic clock jumps 60 s between two record ticks
+  → the session ends like a stopped source (the saved episodes finalized, one German sentence), the
+  sampler decides at most `MAX_SLOTS_PER_TICK` slots and gives the overdue ones up — no burst of
+  frames, no burst of encoder work.
 - **Failing tests** `SRV/test/test_board_stamps_keep_spacing.py::test_a_three_second_engine_stall_keeps_the_spacing`
   — CONFIRMED red on today's path by my probe with the real `SourceHistory`: after stalls of 0.8,
   1.5 and 3.0 s the burst's smallest spacing is 0.005 ms, and it stays 9.998–10.003 ms when the
@@ -1012,7 +1794,14 @@ into C4-0R and C4-09; a `setpoint_lost` latch now ENDS a cloud run (conductor's 
 
 ## C5-02 — Teleop is a state: activation `home → sync → teleop`, the gates re-keyed, link loss
 - **Summary.** The arm bridge publishes the latched `/edubotics/teleop_state`
-  (`{"v":1,"teleop":bool,"reason":…,"seq":n}`), subscribed on the sensor node.
+  (`{"v":1,"teleop":bool,"leader":"ok"|"absent"|"lost","reason":…,"seq":n}`), subscribed on the sensor
+  node (the ONE added subscription is created in `CollisionMonitorMixin._init_collision_monitor`,
+  before that method's `collision_enabled` early return — CONFIRMED there, line 307 — and only for a
+  profile whose config names `leader_action_topic`). **A kit without a leader (owner R6, Rule §2; seam §8):** `teleop_prepare()` answers
+  `leader_absent` at once — activation is then `home` only and ends `active` with teleop OFF (never
+  `failed`); programs, jog, hand-guide and Cloud-Inferenz work as on any V1 with teleop off;
+  `leader-enable` answers 409 with spec B's sentence for `leader_absent`; recording is refused
+  (C5-01); a leader plugged in later (`leader_ok`) makes `leader-enable` available without a restart.
   `CollisionMonitorMixin.leader_appears_active()` answers that state for a profile whose config names
   `leader_action_topic`, and today's freshness rule otherwise — so the five node call sites and the
   trip gate change by ONE predicate. Activation becomes `home → sync → teleop`. The sync glide is a
@@ -1028,25 +1817,37 @@ into C4-0R and C4-09; a `setpoint_lost` latch now ENDS a cloud run (conductor's 
   PREPARE is at most 10 s old. After the glide it prepares again; a leader that moved meanwhile gets
   ONE more glide, then activation fails with „Bitte den Leader-Arm ruhig halten und erneut aktivieren."
   Only then `teleop_on()`. `/api/system/roboter-studio/leader-disable` calls `teleop_off()` at once;
-  `leader-enable` is the student's action that runs sync + start. `on_teleop_state(LOST)` (the board's `teleop_lost` / `link_lost` latch) publishes one German notice;
+  `leader-enable` is the student's action that runs sync + start. `on_teleop_state(LOST, code)` —
+  whatever latch ended the mode: the board's `teleop_lost` / `link_lost`, a collision trip
+  (`collision`, C5-03's flow), the HAT's BOOT key (`stop_key`, owner R4), or `tracking_stop`,
+  `runaway`, `servo_torque_lost`, `bus_fault` (spec B's revision 4, final: EVERY latch set in TELEOP
+  ends it and is reported as `LOST` with that code) — publishes one German notice with the code's
+  sentence;
   the bridge calls `clear_latch` only inside `leader-enable` or a new activate, never on its own.
+  **The page side (RC-13, F-22):** `leader-enable` MOVES the follower (the sync glide) where today's
+  click moves nothing, so `LeaderToggle.jsx` gets station wording that announces the glide with a
+  countdown, drops the „Aktiviere den Roboter auf der Startseite …" toast and keys its overlay to the
+  bridge's `busy` and the teleop state; **RC-15:** the Aufnahme page names a missing leader instead of
+  telling the student to switch on a toggle that is hidden.
 - **dependsOn** C5-01 · **externalGates** `B-BENCH-LINKLOSS`, `OWNER-SIGNOFF-TELEOP-GATES`
   (PLAN §2.4: link loss in teleop, resume rule, sync glide guarded — each in principle, conditional on
   its bench), `RIG-V1-HAT`
 - **layers** native-engine, 5, 8, 9 (the gates' consumers)
-- **files.may** `PKG/safety/collision_monitor.py` (`leader_appears_active` only),
+- **files.may** `PKG/safety/collision_monitor.py` (`leader_appears_active`, and the one subscription in `_init_collision_monitor`; nothing else),
   `PKG/guarded_glide.py` (new), `PKG/physical_ai_server.py` (ONLY: the mixin in the class bases, and
   `_plan_manual_home_legs` gaining an optional `target` whose default reproduces today's call),
   `native/engine/edubotics_robot/arm_bridge/teleop.py`, `activation.py`, `sync_glide.py`,
   `native/engine/edubotics_station/system_api.py` (the three roboter-studio routes),
   `native/engine/edubotics_robot/texts_de.py`, `native/tests/test_teleop_gates.py`,
   `native/tests/test_sync_glide.py`, `native/tests/test_link_loss_flow.py`,
-  `SRV/test/test_collision_workflow_gate_c1_high6.py`
+  `SRV/test/test_collision_workflow_gate_c1_high6.py`, and exactly the React files of RC-13 and RC-15
+  with their tests (`MGR/src/components/Workshop/LeaderToggle.jsx`,
+  `MGR/src/components/Record/model/problems.js`, `recordCopy.js`)
 - **files.mustNot** the five leader-gate call sites in `PKG/physical_ai_server.py` (`_cloud_leader_active`,
   `_manual_leader_blocks`, `workshop_record_callback`'s `start_leader`, `_leader_teach_sample`,
   `_launch_workflow`; a test asserts their text is unchanged), `PKG/workflow/home_planner.py`,
-  `PKG/workflow/fixture_guard.py`, `MGR/**`
-- **testCommands** T-NATIVE (the three files), T-SERVER, T-REACT
+  `PKG/workflow/fixture_guard.py`, every other file under `MGR/**`
+- **testCommands** T-NATIVE (the three files), T-SERVER, T-REACT, T-ESLINT
 - **acceptance** With teleop on, each of these answers its existing German refusal and sends nothing
   to the link: a real `/workflow/start`; `/edubotics/cloud_inference/start` (a RUNNING cloud run is
   ended within 1 s of teleop turning on); `/workshop/jog` (incl. mode `home`); `/workshop/hand_guide`
@@ -1054,8 +1855,20 @@ into C4-0R and C4-09; a `setpoint_lost` latch now ENDS a cloud run (conductor's 
   each asserted: a simulator `/workflow/start`, `hand_guide` off, `/workshop/capture_pose`,
   `/workshop/mark_destination`. A sync glide the tower guard or the floor refuses moves nothing, and
   activation ends `failed` with the planner's German sentence. `teleop_on()` is never called without a
-  PREPARE of the same attempt; a `teleop_not_synced` answer ends the attempt with the code's sentence;
+  PREPARE of the same attempt; a `teleop_not_synced`, `teleop_prepare_stale` or `leader_out_of_range`
+  answer ends the attempt with the code's sentence;
   teleop state `LOST` is never left except through `leader-enable` or a new activate.
+  **`test_teleop_gates.py::test_a_kit_without_a_leader_activates_to_home_and_runs_a_program`** (owner
+  R6): with `leader_absent` the activation sends exactly the home glide and ends `active`, the teleop
+  state reads `teleop: false, leader: "absent"`, a real `/workflow/start`, a jog, hand-guide on and a
+  Cloud-Inferenz start are NOT refused by the leader gates and reach the link, `leader-enable` answers
+  409 with spec B's sentence and calls no `teleop_on`, START_RECORD answers
+  `LEADER_MISSING_START_DE`; a later `leader_ok` makes `leader-enable` run sync + start.
+  `LeaderToggle.station.test.jsx` (RC-13): in station mode the reconnect dialog names the glide and
+  counts down, „Abbrechen" sends nothing, no Startseite toast is shown, the overlay clears when the
+  bridge stops answering `busy` and shows a refusal's `message`; the Pi and Windows renders are
+  byte-equal to today's (snapshot). `problems.test.js` (RC-15): `bridge.hasLeader === false` →
+  `leaderMissing`; `followerOnly` with a leader → today's `leaderOff`.
   **A leader that is not limp is shown, never repaired** (SPEC-B §8.4; the leader is provisioned
   with `Max_Torque_Limit = 0`, owner Q-B2, and the arm link checks it before every PREPARE): a
   `teleop_prepare()` refused with `leader_fingerprint` (`fp_code` 209 `max_torque` or 218
@@ -1075,12 +1888,24 @@ into C4-0R and C4-09; a `setpoint_lost` latch now ENDS a cloud run (conductor's 
 ## C5-03 — The V1 collision stop's engine half: the two-step recovery
 - **Summary.** For a profile with `collision_source='board'` (new `ArmProfile` field; `v1_studio`
   only), `CollisionMonitorMixin` arms no detector and no `/collision_flag`; instead the arm bridge's
-  collision event (spec B: the `COLLISION_HOLD` latch, the board already froze the source and relaxed
-  in place) enters the EXISTING flow at `_trigger_collision_stop`'s consequences: discard
+  collision event (spec B's names, seam §5: the event `collision`, code 110, and the latch
+  `COLLISION`; the board already froze the source and relaxed in place, went to HOLD with no second
+  latch, and the arm link reports `on_teleop_state(LOST, 'collision')`) enters the EXISTING flow at `_trigger_collision_stop`'s consequences: discard
   the running episode, bump the record generation, `COLLISION(7)`, the CollisionModal; `HOME_FOLLOWER`
   calls `clear_latch({'collision'})` and glides to the V1 HOME (`safe_home_arm_rad` = HOME, owner Q16) through the floor-and-tower ladder;
   `RESUME_TELEOP` runs C5-02's sync + start; `FORCE_RESUME_TELEOP` keeps its meaning. Joint names,
   the safe home and the tolerance come from the profile, never from the OMX constants.
+  **When the recovery glide is REFUSED (F-24).** On the V1 step 1 is planned through the
+  floor-and-tower ladder (the OMX glide was unguarded), so an arm that stopped beside the tower can be
+  refused. Then: `HOME_FOLLOWER` answers `success False` with the planner's own German sentence
+  (`home_planner`'s `TowerRefusal` / `FloorRefusal` text), nothing moves, torque stays on, the latch
+  stays, the stage stays `stopped` — the modal shows a refused call's `message` as its hint and, after
+  the second refused attempt, offers „Trotzdem fortsetzen (Notentriegelung)" (both CONFIRMED in
+  `CollisionModal.js`, which is NOT edited). `FORCE_RESUME_TELEOP` is unchanged in meaning: it clears
+  the `collision` latch and resumes teleop from the follower's CURRENT pose — the student first brings
+  the limp leader to the follower's pose (the modal's own instruction); within 0.30 rad on all six
+  joints `teleop_on()` needs no glide, and the student drives the follower clear by teleop; farther
+  away the sync glide is planned and, if refused too, answers its sentence and the modal stays.
 - **dependsOn** C5-02 · **externalGates** `B-BENCH-COLLISION`, `O10`, `OWNER-SIGNOFF-COLLISION`
 - **layers** native-engine, 5 (safety path)
 - **files.may** `PKG/safety/collision_monitor.py`, `PKG/robot_profiles.py` (the one field),
@@ -1093,47 +1918,99 @@ into C4-0R and C4-09; a `setpoint_lost` latch now ENDS a cloud run (conductor's 
 - **acceptance** (1) A board stop during a recording take discards exactly that take and the session
   resumes on the same dataset after recovery (the existing seamless-resume assertions, on the V1
   path). (2) The one-shot timers of the recovery are created with no `callback_group=` (R2). (3) With
-  O10 = "teleop and recording only" (the default this package builds): a board `collision_stop` event
+  O10 = "teleop and recording only" (the default this package builds): a board `collision` event
   that arrives while a program, a manual drive or a cloud run owns the arm is treated as an arm fault
   (C4-09's `events.py`: the run ends in German), never as the modal flow. (4) Nothing here changes a
-  sample (the trip discards).
+  sample (the trip discards). (5) `test_board_collision_fsm.py::test_a_refused_recovery_glide_keeps_the_modal_and_force_resume_syncs_from_the_current_pose`
+  (F-24): with a start pose the tower rung refuses, `HOME_FOLLOWER` answers the planner's sentence
+  and the link sees no `traj`, no `torque_off` and no `clear_latch`; `FORCE_RESUME_TELEOP` with the
+  leader within 0.30 rad sends `clear_latch({'collision'})` and `teleop_on()` and no `traj`; with the
+  leader far and the sync glide refused it answers that sentence and clears nothing.
 - **Default / alternative.** Default scope: the board's compiled `{TELEOP}`. If the owner widens O10:
-  the bridge sends `config_tighten('collision_scope_add', …)` at robot-tier start, the same event
+  the bridge sends `config_tighten('collision_scope_add', …)` ONCE per `ArmLinkClient`, at robot-tier
+  start — the arm link itself re-applies every CONFIG the client set after every board boot, before it
+  forwards the next sample (seam §4), so the bridge does not send it again on `boot` —, the same event
   enters the modal flow in the widened modes and step 2 becomes „Fortsetzen" without teleop; the
   change is confined to `collision.py`'s mode table and needs a new sign-off.
 - **Failing test** `SRV/test/test_board_collision_fsm.py::test_a_board_stop_discards_the_take_and_opens_the_modal`.
 - **risk** high · **lenses** correctness, delivery, regression
 
-## C5-04 — The orderly end: glide to the rest pose, then torque off
-- **Summary.** Add `REST_POSE` per arm to the fixture contract block (`scene_fixture.py`), update its
-  sha256 pin, re-export `sceneFixture.json`, mirror it in `feetech_geometry.py`. `POST
-  /environment/stop` and `POST /host/close` ask the robot tier for the orderly end: end what runs
-  (recording finalized without upload, cloud bye, program stop), then, when the arm is torqued and
-  activated, call C5-02's `run_guarded_glide(REST_POSE, …)` (the floor-checked ladder with the tower
-  rung), verify arrival, torque off. When the plan is refused: answer 409 `rest_glide_refused` with the fall
-  direction; the page shows the existing tower question and re-sends with `force: true`, which torques
-  off without the glide. A limp arm is never glided.
+## C5-04 — The orderly end: glide to the rest pose, then torque off; and the end with a dead robot tier
+- **Summary.**
+  **The rest pose (owner R9, F-23).** Add `REST_POSE = {'v1': (…)}` as the LAST assignment of the
+  fixture contract BLOCK in `scene_fixture.py` and add `CONTRACT_UNHASHED_NAMES = ('REST_POSE',)`
+  directly below `CONTRACT_NAMES`, **which is not changed**: the block's text pin
+  (`CONTRACT_BLOCK_SHA256`) changes once and is updated; `contract_hash()` — computed from
+  `CONTRACT_NAMES` only — does NOT change (CONFIRMED by running it on an in-memory variant, P39). So
+  every stored arm check stays valid, the 8-hex line on every printed sheet stays true, and nothing is
+  re-exported: `export_scene_fixture.py` renders `contract_values()`, so `sceneFixture.json` is
+  untouched, and the driver mirror in `feetech_geometry.py` gets nothing (no native path reads a rest
+  pose there). A rest pose is a planner TARGET, not calibration geometry. Two existing tests encode
+  "every assignment of the block is a contract name" and are rewritten here, not weakened:
+  `test_contract_names_are_every_assignment_of_the_block_in_order` → the block's assignments in order
+  equal `CONTRACT_NAMES + CONTRACT_UNHASHED_NAMES`; `test_the_module_carries_exactly_the_blocks_values`
+  → the same union; a new `test_the_rest_pose_does_not_move_the_contract_hash` pins `contract_hash()`
+  to today's value.
+  **The healthy end.** `POST /environment/stop` and `POST /host/close` ask the robot tier for the
+  orderly end (`orderly_end {force}` on the control channel): end what runs (recording finalized
+  without upload, cloud bye, program stop), then, when the arm is torqued and activated, call C5-02's
+  `run_guarded_glide(REST_POSE, …)` (the floor-checked ladder with the tower rung), verify arrival,
+  torque off. When the plan is refused: answer 409 `rest_glide_refused` with the fall direction; the
+  page shows the existing tower question and re-sends with `force: true`, which torques off without
+  the glide. A limp arm is never glided.
+  **The end with a dead or hung robot tier (owner R7, Rule §2; F-13; Appendix 4 B1.4).** The orderly
+  end above is a NODE operation, and the robot tier is the arm link's one client — so when the tier is
+  gone or does not answer inside `ROBOT_TIER_STOP_BUDGET_S` (40 s), nothing could switch the torque
+  off and the arm stayed energised with the app closed. Now the STATION ends it: it kills the tier,
+  ends the running arm-link process (the board holds), and through C4-09's `arm_fallback` — a
+  short-lived arm-link process paired with the station itself — reads one follower sample and
+  computes `limp_fall_direction`. `forward` → `torque_off()` at once (today's rule: a forward fall
+  asks nothing); `back` or `unknown`, and a sample that cannot be read → 409 `tier_dead` with `fall`;
+  the page shows the same tower question and re-sends `force: true`; only then `torque_off()`. Nothing
+  is glided (no planner without the node). The same path answers `POST /environment/stop` when no tier
+  runs and the arm is still torqued. Not acted on by the app: an arm left torqued with NO „Stoppen"
+  at all (a killed app, a logoff) — the board holds it and switches torque off by itself 300 s after
+  the last heartbeat (owner R5, spec B); the user guide says so.
 - **dependsOn** C5-02 · **externalGates** `O7/RG-H1` (HOME decides the pose), `OWNER-SIGNOFF-REST-POSE`
-  (the value and the contract change), `RIG-V1-HAT`
-- **layers** 9 (fixture contract), native-engine, 6 (`sceneFixture.json`, RC-8's refusal branch)
-- **files.may** `PKG/workflow/scene_fixture.py`, `SRV/test/test_scene_fixture.py`,
-  `MGR/src/components/Workshop/fixture/sceneFixture.json`, `RAS/docker/open_manipulator/feetech_geometry.py`
-  (the mirror literal), `native/engine/edubotics_robot/orderly_end.py`, `native/engine/edubotics_station/system_api.py`,
-  `MGR/src/components/StationCloseGuard.jsx`, `MGR/src/pages/SystemPage.js` (the 409 branch),
-  `classroom_kit/*.pdf` (regenerated: the hash line), `native/tests/test_orderly_end.py`,
-  `SRV/test/test_rest_pose_route.py`
-- **files.mustNot** `PKG/workflow/fixture_guard.py`, `home_planner.py`, `arm_cells.py`, any `TOWER_*`
-  constant
-- **testCommands** T-SERVER, T-DEPSFREE (`-p "test_scene_fixture_lockstep.py"`), T-NATIVE (`tests/test_orderly_end.py`), T-REACT
+  (the VALUE; that it sits outside the hash is decided, R9), `RIG-V1-HAT` (the glide, and R7's end on
+  a real board: RG-H1's long-hold extension records how the V1 falls)
+- **layers** 9 (fixture contract), native-engine, 6 (RC-6's two 409 branches, RC-8's)
+- **files.may** `PKG/workflow/scene_fixture.py` (the block's last assignment, `CONTRACT_UNHASHED_NAMES`),
+  `SRV/test/test_scene_fixture.py` (the block pin and the three tests named above),
+  `native/engine/edubotics_robot/orderly_end.py`, `native/engine/edubotics_station/system_api.py`,
+  `supervisor.py` (the dead-tier path), `texts_de.py`, `MGR/src/components/StationCloseGuard.jsx`,
+  `MGR/src/pages/SystemPage.js` (the two 409 branches), their tests, `native/tests/test_orderly_end.py`,
+  `native/tests/test_stop_flow.py`, `native/tests/test_stop_budget.py` (C4-08a's file: the orderly
+  end's order and its place inside `STATION_STOP_BUDGET_S` are added), `SRV/test/test_rest_pose_route.py`
+- **files.mustNot** `CONTRACT_NAMES` and every value it names, `PKG/workflow/fixture_guard.py`,
+  `home_planner.py`, `arm_cells.py`, any `TOWER_*` constant,
+  `MGR/src/components/Workshop/fixture/sceneFixture.json`, `classroom_kit/**`,
+  `RAS/docker/open_manipulator/feetech_geometry.py`, `tools/export_scene_fixture.py`
+- **testCommands** T-SERVER, T-DEPSFREE (`-p "test_scene_fixture_lockstep.py"`, `-p "test_scene_mat_generator.py"`),
+  T-NATIVE (`tests/test_orderly_end.py tests/test_stop_flow.py`), T-REACT
 - **acceptance** (1) `test_rest_pose_route.py`: from HOME, from the observation pose and from every
   corner of the printed zone at hover height the ladder finds a route to `REST_POSE` that the tower
   guard passes with the uncalibrated residual, and at `REST_POSE` `limp_fall_direction` is not `back`.
-  (2) A refused plan moves nothing and changes no torque until `force`. (3) `contract_hash()` changed
-  exactly once; a stored arm check from before answers `needs_arm_check/contract_changed`. (4) Stop
-  order and budgets hold (`native/tests/test_stop_budget.py`).
+  (2) A refused plan moves nothing and changes no torque until `force`. (3) **`contract_hash()` is
+  unchanged** — equal to the value pinned before this package (`0087eb45…` today) —, the block's
+  sha256 changed exactly once, `sceneFixture.json` and every file under `classroom_kit/` are
+  byte-identical, `tests/test_scene_fixture_lockstep.py` passes unedited, and an arm check stored
+  before this package still reads `ok`. (4) Stop order and budgets hold
+  (`native/tests/test_stop_budget.py`).
+  (5) **`test_stop_flow.py::test_a_dead_tier_still_ends_with_torque_off_or_the_question`**: with a
+  robot tier that ignores `orderly_end` and `shutdown`, `POST /environment/stop` kills it after the
+  budget, the running arm-link process is ended BEFORE the short-lived one starts, and the answer is —
+  for a sample that falls `forward` — 200 after exactly one `torque_off()`; for `back` and `unknown`
+  409 `tier_dead` with no torque call, then 200 and one `torque_off()` after `force: true`; the
+  short-lived client always ends with `shutdown()`; a tier that already exited takes the same path
+  without the wait. (6) `POST /host/close` takes the same paths and the station sends `close` only
+  after the torque is off or the user declined (the app then closes with the arm held, and the page
+  said so: `ARM_STAYS_HELD_DE`, „Der Arm bleibt unter Spannung und hält seine Stellung. Nach fünf
+  Minuten ohne die App schaltet er sich von selbst ab und sinkt dann ab.").
 - **The value is NOT in this spec.** It is derived in this package by search under the constraints of
   acceptance (1) and confirmed on the rig; the owner signs the number.
-- **Failing test** `SRV/test/test_rest_pose_route.py::test_every_start_reaches_the_rest_pose_clear_of_the_tower`.
+- **Failing tests** `SRV/test/test_rest_pose_route.py::test_every_start_reaches_the_rest_pose_clear_of_the_tower`
+  and `native/tests/test_stop_flow.py::test_a_dead_tier_still_ends_with_torque_off_or_the_question`.
 - **risk** high · **lenses** correctness, delivery, regression
 
 ## C5-05 — Daten and the recorder on Windows: the portability layer
@@ -1148,13 +2025,71 @@ into C4-0R and C4-09; a `setpoint_lost` latch now ENDS a cloud run (conductor's 
   `scene_provenance.py` (the unguarded directory open; `O_NOFOLLOW`), `dataset_paths.py` (the three
   roots honour `EDUBOTICS_DATA_ROOT`), `inference/cloud_contract.py::ACTIVE_MARKER_PATH`,
   `physical_ai_server.py::_init_code_rpc`'s directory and the four `EDUBOTICS_CALIB_DIR` defaults.
-  The sidecar closes its readers of a dataset before a swap of that dataset (a lease notice on its
-  control line) and the swap retries with back-off.
-- **dependsOn** C4-11 · **externalGates** `B-S10`, `B-S9` (long paths), `SPIKE-RUN`
+  **Two Windows traps named (F-19, both CONFIRMED in the code, P45):** `daten/download_worker.py`
+  line 90 probes its parent with `os.kill(pid, 0)` — on Windows signal 0 is `CTRL_C_EVENT`, so that
+  call does not ask, it SENDS (PLAUSIBLE, Python's documentation): `parent_alive` opens the process and
+  waits on its handle instead; `daten/node_service.py` line 915 moves a dataset to the trash with
+  `os.rename`, which fails onto an existing name on Windows: unique trash names through
+  `rename_dir_with_retry`.
+  **How a dataset is swapped on Windows (F-19: revision 3's default and alternative are exchanged).**
+  NTFS refuses to rename a DIRECTORY while any file inside it is open, whatever the share flags, and
+  `hub_sync.swap_in` is a two-step directory swap (`target.rename(bak)`, `tmp.rename(target)` —
+  CONFIRMED); our own readers can be quiesced by protocol, a virus scanner's, the indexer's and
+  Explorer's cannot (PLAUSIBLE, Microsoft's file-system documents as read by the reviewer's agent),
+  and between the two renames the dataset's name does not exist. So on Windows there is NO directory
+  rename: a dataset `<name>` is a pointer file `<name>.current` (one line: the generation number) and
+  generation directories `<name>.gen-<n>`; an edit or a download builds its output DIRECTLY in
+  `<name>.gen-<n+1>` and then replaces the pointer file atomically (`replace_with_retry`); readers
+  that hold the old generation open keep it; `recover` shrinks to "an unreferenced generation is
+  removed, best effort, rename-free, finished at the next start".
+  **Two kinds of path, and where each is made (revision 4, independent check: revision 4's first
+  text named the rule and not its reach).** The LOGICAL path `<root>/<ns>/<name>` is a dataset's
+  identity: the library's id, the lease key, and the stem of every sibling file. The PHYSICAL
+  directory is `dataset_paths.dataset_dir(logical)` — on POSIX the logical path itself, byte for
+  byte; on Windows `<name>.gen-<n>` as the pointer names it (for a name without a pointer: the
+  generation a new dataset will be created in). A dataset id or name becomes a directory at exactly
+  these ENTRY POINTS, found in the code (CONFIRMED, main file P51), and each calls `dataset_dir`:
+  `daten/library.py` (`safe_child(safe_child(root, ns), name)`, the Daten sidecar's and the
+  library's one resolver), `daten/node_service.py` (the same expression, every Daten job's path),
+  `data_processing/data_manager.py` (the recorder's `_save_path`, and the old download's
+  `save_dir`), `communication/communicator.py` (`GetDatasetInfo`'s confined wire path). Everything
+  downstream of an entry point is handed the physical directory and opens files in it as today
+  (LeRobot, `v3_surgery`, the upload, the hints: unchanged). The reverse direction has ONE function
+  too, `dataset_paths.logical_path(directory)` (it strips a generation suffix; POSIX: identity),
+  used by the six sibling helpers of `dataset_sync` (`folder_id`, `record_path`, `record_next_path`,
+  `session_marker_path`, `lock_path`, `journal_path`) and by the lease registry's key — so
+  `<name>.sync.json`, `.session.json`, the lock and the journal keep exactly their names.
+  `dataset_sync.listed_names` lists logical names and hides generations and pointers; an edit's
+  output directory (`data_editor_v3`, `hub_sync.swap_in`, the split's journal) is the next
+  generation instead of `<name>.tmp_edit` plus a swap. That these are ALL the entry points is
+  PLAUSIBLE from the grep, not proven by it; the proof is behavioural (acceptance 6): **the
+  generation layout can be switched on for POSIX by a test seam** — the module attribute
+  `platform_compat.DATASET_GENERATIONS` (`os.name == 'nt'` by default; set by tests and by the two
+  smokes' `--generations` flag, never by an environment variable) — and the server suite's Daten
+  tests and both smokes run a second time with it on the LINUX leg, where a reader that still
+  joins `<root>/<name>` itself finds nothing and fails. The sidecar needs no "lease notice"
+  (revision 3 named a control line that does not exist): it resolves the pointer per request.
+  `replace_with_retry` / `rename_dir_with_retry` retry exactly the Windows errors 5
+  (`ERROR_ACCESS_DENIED`), 32 (`ERROR_SHARING_VIOLATION`) and 33 (`ERROR_LOCK_VIOLATION`), for at most
+  `REPLACE_RETRY_S` = 5.0 s, never inside the record tick, and then fail with
+  `record_texts_de.DATASET_FILE_BUSY_DE` („Eine Datei des Datensatzes wird gerade von einem anderen
+  Programm benutzt, zum Beispiel vom Virenscanner. Bitte in ein paar Sekunden erneut versuchen.").
+- **dependsOn** C4-11 · **externalGates** `B-S10` (as the main file's §3.1 now requires it: real-time
+  protection ON, a foreign process holding one mp4 and one parquet open, at least 200 swaps),
+  `B-S9` (long paths), `PROOF-RUN`, `SCHOOL-PC` (the same swap test under the school's own scanner)
 - **layers** 5 (Daten, recorder), native-engine
 - **files.may** `PKG/utils/platform_compat.py` and the files named above, their tests,
   `SRV/test/test_platform_compat.py`, `native/tests/platform_skips.json` (entries removed),
-  `RAS/tests/test_daten_contract_lockstep.py`
+  `RAS/tests/test_daten_contract_lockstep.py`; and, ONLY for the dataset-directory resolution
+  described above (each changed line named in the commit message): `PKG/daten/library.py` (the two
+  path sites and the listing), `PKG/data_processing/data_manager.py` (`_save_path` and the
+  download's `save_dir`; no line of the recording FSM), `PKG/communication/communicator.py` (the
+  one `GetDatasetInfo` site), `PKG/data_processing/dataset_sync.py` (the six sibling helpers and
+  `listed_names`), `PKG/data_processing/data_editor_v3.py` (where an edit's output directory is
+  made and promoted); `SRV/test/test_dataset_generations.py` (new),
+  `.github/scripts/record_fsm_smoke.py` and `daten_smoke.py` (the `--generations` flag only),
+  `native/tests/smokes/test_recorder_and_daten_smokes.py` (the second, generation-mode run),
+  `native/tests/characterisation/t05_*`
 - **files.mustNot** `PKG/data_processing/v3_surgery.py`'s engine, `dataset_sync.decide`, the upload's
   gate order in `hub_sync.upload`
 - **testCommands** T-SERVER (ubuntu AND windows legs), T-DEPSFREE, `python .github/scripts/daten_smoke.py` on both legs
@@ -1163,11 +2098,45 @@ into C4-0R and C4-09; a `setpoint_lost` latch now ENDS a cloud run (conductor's 
   physical_ai_server.daten.library` works; `write_stamp` writes the stamp; a download and an edit
   start (no `FileNotFoundError: 'nice'`); `kill_tree` ends a worker and its children;
   `daten_smoke.py` passes with a second process holding one mp4 of the dataset open during the swap.
-  (3) The data root is `<data root>\datasets`, never under a roaming folder, and a dataset name whose
-  longest file path would exceed 240 characters is refused at START in German.
-- **Default / alternative.** Default: quiesce the sidecar's readers + retry. If S10 shows a swap still
-  fails under a real-time scanner: generation directories (`<name>.gen-<n>` plus an atomically
-  replaced pointer file), confined to `hub_sync.swap_in` / `recover` and `dataset_paths`.
+  (3) The data root is `<user root>\datasets`, never under a roaming folder, on a local NTFS volume
+  (C4-08a's policy check; the robot tier refuses to start on another one), and a dataset name whose
+  longest file path would exceed 240 characters is refused at START in German. (4) The Daten smoke
+  on Windows, with a second PROCESS holding one mp4 AND one parquet of the dataset open without
+  delete sharing for the whole run: delete, split, merge, „Beide behalten" and a sync download each
+  finish, the reader keeps reading its generation, the pointer names the new one, and after the
+  reader exits the old generation is gone at the next start. (5) `test_platform_compat.py`:
+  `replace_with_retry` retries 5, 32 and 33 and nothing else, gives up after `REPLACE_RETRY_S` with
+  the German sentence, and is called from no function on the record tick's path (AST);
+  `parent_alive` never calls `os.kill` on Windows; a trash name that exists does not fail the delete;
+  `listed_names` lists a generation-stored dataset once, under its logical name. (6) **The reach is
+  proven by behaviour, on Linux:** `SRV/test/test_dataset_generations.py` starts a child interpreter
+  that sets `platform_compat.DATASET_GENERATIONS = True` before anything else is imported and runs
+  the server suite's Daten files in it (`SRV/test/test_daten_*.py`, `test_v3_surgery_*.py`,
+  unedited); and `record_fsm_smoke.py --generations` and `daten_smoke.py --generations` exit 0 with
+  the real writer — the recorder
+  resumes a dataset across two sessions, the sidecar serves a clip, an edit, a sync download and a
+  „Beide behalten" each leave exactly one referenced generation, and the sibling files carry the
+  LOGICAL name (`test_dataset_generations.py` asserts no file named `*.gen-*.sync.json`,
+  `*.gen-*.session.json` or `.*.gen-*.lock` ever exists). Beside it an AST fence: in the package no
+  dataset directory is built by joining the dataset root and a name outside `dataset_paths.py` and
+  the entry points named above. (7) With the seam OFF (every POSIX product run) the on-disk layout of
+  a recorded, edited and synced dataset is byte-identical to today's (the existing smokes, unedited
+  flags).
+- **Size.** This is the largest package of Phase 5 (it changes how a dataset is addressed on one
+  platform); if the generation-mode run on Linux is not green within the package, the coder stops
+  and reports — no partial switch ships.
+- **Default / alternative.** Default on Windows: generation directories and the pointer file. The
+  CI proof cannot decide it — GitHub's Windows image runs with real-time protection DISABLED
+  (PLAUSIBLE: its `Configure-WindowsDefender.ps1`, fetched by the round-2 reviewer) — so a green
+  `windows-2025` run is necessary, not sufficient: the proof is S10 as extended plus the `SCHOOL-PC`
+  row. Alternative, only if generations turn out to break a LeRobot assumption the smokes expose:
+  the two-step swap with our readers quiesced and the bounded retry, with its residual (a foreign
+  open handle fails the edit with the sentence) written into `docs/KNOWN-ISSUES.md` — an owner
+  information, not a silent switch. A third shape is named so that spike S10 can judge it (it would
+  need NO entry-point change): the dataset's name stays a directory JUNCTION that points at the
+  current generation and is re-pointed on a swap. It is not the default because nothing here proves
+  that a junction can be re-pointed while files of its old target are open, and because the code's
+  posture towards reparse points inside the data root is refusal; S10 records what Windows does.
 - **Failing test** `SRV/test/test_platform_compat.py::test_hub_sync_imports_without_fcntl` — CONFIRMED
   red today: with `fcntl` unimportable, `hub_sync`, `daten.hub_reads`, `daten.library` and
   `daten.node_service` fail to import (my simulation); and
@@ -1176,76 +2145,149 @@ into C4-0R and C4-09; a `setpoint_lost` latch now ENDS a cloud run (conductor's 
 
 ## C5-06 — The Hugging Face token lives in memory
 - **Summary.** `hf_token_store` gets backends: the file slot (today, kept for POSIX test runs) and a
-  memory slot owned by the robot-tier process, selected by `EDUBOTICS_HF_TOKEN_SLOT=memory`. Children
-  (the HF worker, the download worker, the sidecar) read through `hf_token_store.read()`, which in a
-  child asks the robot tier over a `multiprocessing.connection` channel with an `authkey` handed to
-  the child at spawn. One factory, `hf_token_store.hub_api()`, builds every `HfApi`; the robot tier
-  sets `HF_HUB_DISABLE_IMPLICIT_TOKEN=1` and `HF_HOME=<data root>\hf`. The public token key file goes
-  to `<data root>\run\robot-key\`.
+  memory slot owned by the robot-tier process, selected by `EDUBOTICS_HF_TOKEN_SLOT=memory`. The public
+  token key file goes to `<user root>\run\robot-key\` (`hf_token_crypto.KEY_FILE_DIR` resolves through
+  `platform_compat.runtime_dir`). What revision 4 adds (F-20):
+  **The guard variable changes what a call without a token does.** With
+  `HF_HUB_DISABLE_IMPLICIT_TOKEN` set, `token=None` sends NO token (PLAUSIBLE: `huggingface_hub`
+  1.23.0 `utils/_headers.py`, fetched by the round-2 reviewer) — and the package has module-level hub
+  calls that pass none: `snapshot_download(` in `hub_sync.py` (the D14 sync download and „Beide
+  behalten"'s base) and in `data_manager.py`, `upload_large_folder(` in `data_manager.py` (the model
+  upload), and bare `HfApi()` sites — 13 call sites in `data_manager.py`, 5 in `hub_sync.py`, 2 in
+  `daten/hub_reads.py`, 1 in `daten/download_worker.py` (CONFIRMED by grep, P44). A fence that only
+  forbids `HfApi(` would stay green while a PRIVATE dataset's sync answers 401/404 and the recorder
+  reports the dataset missing. So:
+  (a) **every hub call passes an explicit token** — the string from `hf_token_store.current()`, or
+  `token=False` where it must be anonymous. One factory builds every client
+  (`hf_token_store.hub_api()`), one helper wraps the module-level functions
+  (`hf_token_store.hub_call(fn, …)` adds `token=`);
+  (b) **the three variables are in the environment the STATION hands the robot tier** (C4-08a), never
+  assigned after an import — `huggingface_hub.constants` reads them once;
+  (c) **the token is PUSHED over channels that already exist**, not pulled over a new listener: the
+  robot tier sends the current value at spawn and on every change — to the HF worker as a message on
+  its request queue, to the download worker and the sidecar as a line on their stdin (the download
+  worker keeps its rule: it requires the request's fingerprint and ends itself with `token_changed`);
+  no `authkey`, no new socket or pipe name;
+  (d) **LeRobot's own tokenless call sites are proven unreachable** (PLAUSIBLE that there are four —
+  `get_safe_version`, `LeRobotDatasetMetadata`, `LeRobotDataset.__init__`, `push_to_hub` —, read in the
+  wheel by the reviewer's agent): on the recorder, resume and Daten paths, with the hub unreachable
+  and the variable set, the count of `list_repo_refs` and `snapshot_download` calls made THROUGH
+  LeRobot is zero.
 - **dependsOn** C5-05 · **externalGates** —
 - **layers** 5, native-engine
-- **files.may** `PKG/data_processing/hf_token_store.py`, `hf_api_worker.py`, `hub_sync.py` (the
-  `HfApi()` line), `data_manager.py` (its `HfApi()` lines), `PKG/daten/hub_reads.py`,
-  `download_worker.py`, `PKG/data_processing/hf_token_crypto.py` (`KEY_FILE_DIR` resolution),
-  `native/engine/edubotics_robot/bootstrap.py`, `SRV/test/test_hf_token_memory.py`, transcript t03
-- **files.mustNot** the wire (`SetHFUser.srv`, the state topic's keys), `hf_token_crypto`'s envelope
-- **testCommands** T-SERVER, T-DEPSFREE (`-p "test_hf_*.py"`), T-NATIVE (t03)
-- **acceptance** (1) With the memory slot no file anywhere under the data root or `%TEMP%` contains
-  the token after a set, an upload and a download (the test greps the tree). (2) A child that holds no
-  `authkey` gets no token. (3) AST fence: no `HfApi(` call in the package outside `hub_api()` and the
-  two that pass an explicit `token=`. (4) The file slot's behaviour is unchanged
-  (`test_hf_token_node_wiring.py` passes unedited). (5) After the robot tier exits the token is gone
-  (a new tier reports `stored: false`).
-- **Failing test** `SRV/test/test_hf_token_memory.py::test_no_file_holds_the_token`.
+- **files.may** `PKG/data_processing/hf_token_store.py`, `hf_api_worker.py`, `hub_sync.py` and
+  `data_manager.py` (their hub call sites only), `PKG/daten/hub_reads.py`, `download_worker.py`,
+  `http_server.py` (the token lines on stdin, `--native` only), `PKG/data_processing/hf_token_crypto.py`
+  (`KEY_FILE_DIR` resolution), `native/engine/edubotics_robot/bootstrap.py`, `sidecar.py`,
+  `SRV/test/test_hf_token_memory.py`, `SRV/test/test_hub_calls_carry_a_token.py`,
+  `.github/scripts/daten_smoke.py` (ONE added scenario), transcript t03
+- **files.mustNot** the wire (`SetHFUser.srv`, the state topic's keys), `hf_token_crypto`'s envelope,
+  every other scenario of the Daten smoke
+- **testCommands** T-SERVER, T-DEPSFREE (`-p "test_hf_*.py"`), T-NATIVE (t03),
+  `python .github/scripts/daten_smoke.py` (both legs)
+- **acceptance** (1) With the memory slot no file anywhere under the user root, the kit root or
+  `%TEMP%` contains the token after a set, an upload and a download (the test greps the trees). (2) A
+  child that was not pushed a token has none: its hub calls pass `token=False` and never fall back.
+  (3) `test_hub_calls_carry_a_token.py` (AST over the package): every call of `HfApi(`,
+  `snapshot_download(`, `hf_hub_download(`, `upload_large_folder(`, `upload_folder(`, `create_repo(`
+  and `whoami(` passes `token=` explicitly; no call anywhere passes `token=True`; `HfApi(` appears
+  only inside `hub_api()`. (4) In the node, the HF worker, the download worker and the sidecar
+  `huggingface_hub.constants.HF_HUB_DISABLE_IMPLICIT_TOKEN is True` (each reports it; a child
+  interpreter test), and no module under `native/engine/edubotics_robot` assigns the variable. (5)
+  The Daten smoke's new scenario „sync a PRIVATE dataset with the memory slot", against a fake hub
+  that answers 401 to every request without the right `Authorization`: the sync download and the
+  following upload succeed, and the fake hub saw no anonymous request for that repository. (6) The
+  LeRobot count of (d) is zero on the record, resume, edit and download paths. (7) The file slot's
+  behaviour is unchanged (`test_hf_token_node_wiring.py` passes unedited). (8) After the robot tier
+  exits the token is gone (a new tier reports `stored: false`); a token change reaches a running HF
+  worker and sidecar within 1 s and ends a running download with `token_changed`, as today.
+- **Failing tests** `SRV/test/test_hf_token_memory.py::test_no_file_holds_the_token` and
+  `SRV/test/test_hub_calls_carry_a_token.py::test_every_hub_entry_point_passes_a_token` (CONFIRMED red
+  today: the sites above pass none).
 - **risk** high · **lenses** correctness, delivery, regression
 
 ## C5-07 — A model from another robot is refused
-- **Summary.** Cloud API: `POST /inference/sessions` answers two additive keys, `dataset_robot_type`
-  and `dataset_joint_names`, read anonymously from the training dataset's `meta/info.json` at its
-  pinned revision by the pattern of `inference_sessions.dataset_scene_profile` (capped body, bounded
-  wait, definite answers cached, never fails a reserve; `null` when unknown).
-  `StartCloudInference.srv` gains `string model_robot_type` and `string[] model_joint_names`. The page
-  keeps and sends them and disables Start with the reason (RC-10). The node refuses the start, before
-  the mode claim, when both are known and `model_robot_type != data_robot_type` or the joint name
-  lists differ, with `cloud_texts_de.OTHER_ROBOT_DE`.
+- **Summary.** A V1 model and an OMX model are both six wide and, with the wrist camera, name the same
+  cameras, so `_preflight_contract` cannot tell them apart; only the training DATASET's robot type and
+  joint names can. Revision 3 read them from Hugging Face at reserve time and started "as today" when
+  the read failed — exactly when the dataset was deleted or made private after training, and for every
+  training made before this change, all of which are OMX (F-21). Now **the cloud stores the answer
+  when it has it, and the V1 refuses what it cannot know**:
+  - `POST /trainings/start`: `dataset_preflight` already downloads and parses `meta/info.json` at the
+    pinned revision (CONFIRMED: `preflight_dataset` returns the parsed dict with `features`); the route
+    stores `dataset_robot_type` (`info["robot_type"]`) and `dataset_joint_names`
+    (`features["action"]["names"]`) in `training_params` — JSON, no migration.
+  - The publish (`hf_publish.py`, which writes `edubotics_model_meta.json` itself — today
+    `dataset_repo_id`, `dataset_fps`, `policy_type`, CONFIRMED) adds the two as additive keys.
+  - `POST /inference/sessions` answers two additive keys, `dataset_robot_type` and
+    `dataset_joint_names`, **from the training's ROW** — no network, no cache, a private or deleted
+    dataset included. Only for a row created before this change it falls back to the anonymous read of
+    `meta/info.json` at the pinned revision (the pattern of `inference_sessions.dataset_scene_profile`:
+    capped body, bounded wait, never fails a reserve) and answers `null` when that read gives nothing.
+  - `StartCloudInference.srv` gains `string model_robot_type` and `string[] model_joint_names`; the
+    page keeps and sends them (RC-10).
+  - The node, before the mode claim: on `v1_studio` a start is refused unless `model_robot_type`
+    equals the robot's `data_robot_type` AND the joint-name lists are equal — so an UNKNOWN model is
+    refused there too, with `cloud_texts_de.OTHER_ROBOT_UNKNOWN_DE` („Für dieses Modell ist nicht
+    bekannt, mit welchem Roboter es trainiert wurde. Es kann nur ein älteres OMX-Modell sein und läuft
+    auf diesem Roboter nicht."), a known other robot with `cloud_texts_de.OTHER_ROBOT_DE`. On any other
+    profile the old rule holds (refuse on proof only); after C7-07 there is none. The page disables
+    Start with the same reasons.
 - **dependsOn** C5-01 · **externalGates** `OWNER-MERGE-CLOUD` (a merge to `main` deploys W2)
 - **layers** 7, 8, 6, interfaces
-- **files.may** `RAS/cloud_training_api/app/services/inference_sessions.py`, `app/routes/inference.py`,
-  `app/tests/test_inference_dataset_robot.py`, `app/tests/test_platform_token_scope.py`,
+- **files.may** `RAS/cloud_training_api/app/routes/training.py` (the two keys into `training_params`),
+  `app/services/hf_publish.py` (the two meta keys), `app/services/inference_sessions.py`,
+  `app/routes/inference.py`, `app/tests/test_inference_dataset_robot.py`,
+  `app/tests/test_platform_token_scope.py`, `app/tests/test_hf_publish*.py` (the meta's key set),
   `physical_ai_tools/physical_ai_interfaces/srv/StartCloudInference.srv`,
   `PKG/physical_ai_server.py` (`start_cloud_inference_callback`), `PKG/inference/cloud_texts_de.py`,
   `PKG/inference/cloud_contract.py`, the files of RC-10, `RAS/tests/test_cloud_inference_lockstep.py`,
+  `RAS/tests/test_managed_training_lockstep.py` (only if it pins the meta's key set),
   `SRV/test/test_cloud_inference_node.py`
-- **files.mustNot** `RAS/modal_inference/**` (no Modal deploy), any migration, `cloud_protocol.py`
-- **testCommands** T-CLOUD, T-SERVER, T-DEPSFREE (`-p "test_cloud_inference_lockstep.py"`), T-REACT
+- **files.mustNot** `RAS/modal_inference/**` (no Modal deploy), `RAS/modal_training/**` and the trainer
+  image (the worker is untouched: the API writes the meta), any migration, `cloud_protocol.py`
+- **testCommands** T-CLOUD, T-SERVER, T-DEPSFREE (`-p "test_cloud_inference_lockstep.py"`,
+  `-p "test_legacy_client_contract.py"`), T-REACT
 - **acceptance** (1) An OMX-trained model (`robot_type omx_f`, names ending `gripper_joint_1`) on a V1
   is refused in German at the page and at the node; nothing is claimed, no client is started. (2)
-  Unknown on either side starts as today (refuse on proof). (3) An older page (no fields) and an older
-  API (no keys) both keep working. (4) The lookup sends no `Authorization` header and never delays the
-  reserve beyond the existing scene lookup's bound.
-- **Failing test** `SRV/test/test_cloud_inference_node.py::test_a_model_of_another_robot_is_refused_before_the_claim`.
+  `test_inference_dataset_robot.py`: a row with stored values is answered WITHOUT any HTTP call (the
+  transport is a stub that fails the test when used); a row from before the change whose dataset is
+  unreadable answers `null`, sends no `Authorization` header and never delays the reserve beyond the
+  scene lookup's bound; a start with that `null` is REFUSED on `v1_studio` with
+  `OTHER_ROBOT_UNKNOWN_DE`. (3) A new training's row carries both values and its published
+  `edubotics_model_meta.json` both keys; the three old keys are byte-identical. (4) The reserve's two
+  keys and the start's two keys are additive: `test_legacy_client_contract.py` (C4-00) stays green —
+  a 2.41.x page ignores them and a 2.41.x node is never sent them.
+- **Failing tests** `SRV/test/test_cloud_inference_node.py::test_a_model_of_another_robot_is_refused_before_the_claim`
+  and `::test_an_unknown_model_is_refused_on_the_v1`.
 - **risk** high · **lenses** correctness, delivery, regression
 
 ## C5-08 — The recorder and Daten smokes on Windows, as a standard user
-- **Summary.** The native modes of both smokes exist since C4-05b (Linux). Add the job
-  `native-smokes-windows` to `native/ci/native-proof.yml`: it runs `record_fsm_smoke.py`
-  (`EDUBOTICS_SMOKE_RUNTIME=native`) and `daten_smoke.py` as a local standard user through spec B's
-  `native/spikes/windows/run_as_standard_user.ps1`, now that the portability layer (C5-05) and the
-  memory token (C5-06) make them runnable there. Add the stop-budget test.
-- **dependsOn** C4-05b, C5-05, C5-06 · **externalGates** `B-STDUSER-HARNESS`, `SPIKE-RUN`
+- **Summary.** The native modes of both smokes exist since C4-05b (Linux), as the test
+  `native/tests/smokes/test_recorder_and_daten_smokes.py`. This package removes that test's Windows
+  entry from `platform_skips.json`, so the Windows leg of C4-01's workflow — which already runs
+  `native/tests` as a local standard user through spec B's
+  `native/spikes/windows/run_as_standard_user.ps1` — runs `record_fsm_smoke.py`
+  (`EDUBOTICS_SMOKE_RUNTIME=native`) and `daten_smoke.py` there, now that the portability layer
+  (C5-05) and the memory token (C5-06) make them runnable. The workflow is not edited. It also runs
+  the stop-budget test (created by C4-08a) on Windows.
+- **dependsOn** C4-05b, C5-05, C5-06 · **externalGates** `B-STDUSER-HARNESS`, `PROOF-RUN`
 - **layers** CI/CD, 5
 - **files.may** `native/ci/run_as_standard_user.ps1` (only if spec B delivers none),
-  `native/ci/native-proof.yml` (plus its copy if C4-01b has landed), `native/tests/test_stop_budget.py`;
+  `native/tests/smokes/test_recorder_and_daten_smokes.py`, `native/tests/platform_skips.json`,
+  `native/tests/test_stop_budget.py`, `native/ci/README.md` (the measured minutes);
   `.github/scripts/record_fsm_smoke.py` and `daten_smoke.py` ONLY for a Windows path or process
   primitive the run proves necessary (each such line named in the commit message)
 - **files.mustNot** the scenarios' assertions (none is loosened; a scenario may only gain a platform
   twin), `PKG/**`
-- **testCommands** T-WIN (`native-smokes-windows`); on ubuntu the two commands of C4-05b
-- **acceptance** Both smokes exit 0 as a non-admin user on `windows-2025`; the job fails when the
+- **testCommands** T-WIN; on ubuntu the two commands of C4-05b
+- **acceptance** Both smokes exit 0 as a non-admin user on `windows-2025`; the test fails when the
   process token is elevated (it asserts `IsUserAnAdmin() == False` first); the shutdown twins load
-  exactly the two saved episodes and leave no crash marker; `test_stop_budget.py` holds node 30 s <
-  robot-tier kill 40 s < station stop 120 s.
-- **Failing test** the job itself (red until C5-05).
+  exactly the two saved episodes and leave no crash marker; `test_stop_budget.py` holds the chain of
+  C4-08a on Windows too (node 30 s < `ROBOT_TIER_STOP_BUDGET_S` 40 s < `STATION_STOP_BUDGET_S` 120 s
+  < `STATION_PARENT_GONE_BUDGET_S` 130 s).
+- **Failing test** `native/tests/smokes/test_recorder_and_daten_smokes.py` on the Windows leg (red
+  until C5-05; its `platform_skips.json` entry names this package).
 - **risk** medium · **lenses** correctness, delivery, regression
 
 ## C5-09 — V1 pictures for the Aufnahme page and the collision modal (RC-9)
@@ -1259,6 +2301,10 @@ into C4-0R and C4-09; a `setpoint_lost` latch now ENDS a cloud run (conductor's 
 - **testCommands** T-REACT, T-ESLINT
 - **acceptance** `phasePicture('v1_studio', 'warmup'|'reset'|'collision')` answer strips whose files
   are pinned by size and sha256; an unknown profile still draws none.
+- **A named release condition, not a build dependency (F-4).** The app runs without these pictures
+  (the Aufnahme overlays and the collision modal then draw no robot for the V1), so C7-01 does not
+  depend on this package; `docs/deploy/NATIVE-RELEASE.md` (C7-02) lists "C5-09 merged, or waived by the
+  owner in writing" among the conditions of the first pilot release.
 - **Failing test** `icons/__tests__/robotAssets.test.js::the V1 has its three phase pictures`.
 - **risk** low · **lenses** combined
 
@@ -1275,7 +2321,7 @@ into C4-0R and C4-09; a `setpoint_lost` latch now ENDS a cloud run (conductor's 
   his reasons in his words. The one comparison that still has a baseline is teleop lag (spec B's OMX
   teleop-lag baseline); the document cites that record and does not restate its number.
 - **dependsOn** C5-08 · **externalGates** —
-- **layers** docs · **files.may** `CLAUDE.md`, `docs/CLAUDE-CHANGELOG.md`, `docs/KNOWN-ISSUES.md`, `docs/NATIVE-TRIAL.md`
+- **layers** docs · **files.may** `CLAUDE.md`, `docs/CLAUDE-CHANGELOG.md`, `docs/KNOWN-ISSUES.md`, `docs/NATIVE-TRIAL.md`, `docs/NATIVE-SCHOOL-PC.md` (Phase 5's rows: the dataset swap under the school's scanner, the heartbeat soak)
 - **testCommands** `python .github/scripts/german_detail_lint.py`
 - **acceptance** The trial document contains no pass number and no reference to an OMX success rate;
   it says in one sentence that the bar is the owner's judgement (`SPEC-DECISIONS.md`, Q-B4) and that

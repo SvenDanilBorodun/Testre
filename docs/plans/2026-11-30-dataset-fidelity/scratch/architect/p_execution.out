@@ -1,0 +1,25 @@
+servo profile: vmax 1.199 rad/s, amax 9.363 rad/s^2
+
+ demo peak speed 0.5 rad/s, motor lag tau 10 ms (6 demos x 28 s, 5040 frames)
+   recorded (teleop)   action - state: mean    0.8 rms   13.1 mrad
+   today: tfs 1.5/fps     action - state: mean    3.5 rms   56.4 mrad | follower vs recorded: rms   44.1 mrad, max |  87.7| mrad
+   tfs 0 at fps           action - state: mean    1.1 rms   17.2 mrad | follower vs recorded: rms    4.2 mrad, max |   7.7| mrad
+   100 Hz upsampled, tfs 0 action - state: mean    0.7 rms   12.1 mrad | follower vs recorded: rms    1.0 mrad, max |   2.3| mrad
+
+ demo peak speed 0.5 rad/s, motor lag tau 25 ms (6 demos x 28 s, 5040 frames)
+   recorded (teleop)   action - state: mean    1.1 rms   17.2 mrad
+   today: tfs 1.5/fps     action - state: mean    4.5 rms   72.4 mrad | follower vs recorded: rms   56.6 mrad, max | 112.5| mrad
+   tfs 0 at fps           action - state: mean    1.3 rms   21.4 mrad | follower vs recorded: rms    4.2 mrad, max |   7.6| mrad
+   100 Hz upsampled, tfs 0 action - state: mean    1.0 rms   16.3 mrad | follower vs recorded: rms    1.0 mrad, max |   2.0| mrad
+
+ demo peak speed 0.9 rad/s, motor lag tau 10 ms (6 demos x 28 s, 5040 frames)
+   recorded (teleop)   action - state: mean    1.4 rms   27.5 mrad
+   today: tfs 1.5/fps     action - state: mean    5.2 rms   99.3 mrad | follower vs recorded: rms   75.6 mrad, max | 182.2| mrad
+   tfs 0 at fps           action - state: mean    1.7 rms   34.0 mrad | follower vs recorded: rms    6.5 mrad, max |  13.6| mrad
+   100 Hz upsampled, tfs 0 action - state: mean    1.3 rms   26.0 mrad | follower vs recorded: rms    1.6 mrad, max |   3.6| mrad
+
+ demo peak speed 0.9 rad/s, motor lag tau 25 ms (6 demos x 28 s, 5040 frames)
+   recorded (teleop)   action - state: mean    1.7 rms   33.9 mrad
+   today: tfs 1.5/fps     action - state: mean    6.8 rms  118.8 mrad | follower vs recorded: rms   90.6 mrad, max | 212.9| mrad
+   tfs 0 at fps           action - state: mean    2.1 rms   40.3 mrad | follower vs recorded: rms    6.5 mrad, max |  13.3| mrad
+   100 Hz upsampled, tfs 0 action - state: mean    1.6 rms   32.4 mrad | follower vs recorded: rms    1.5 mrad, max |   3.3| mrad

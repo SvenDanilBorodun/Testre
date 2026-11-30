@@ -1,0 +1,302 @@
+Resolved 97 packages in 779ms
+accelerate==1.16.0
+    # via lerobot
+aiohappyeyeballs==2.7.1
+    # via aiohttp
+aiohttp==3.14.1
+    # via
+    #   -r engine-probe.in
+    #   fsspec
+aiosignal==1.4.0
+    # via aiohttp
+annotated-types==0.8.0
+    # via pydantic
+anyio==4.16.0
+    # via httpx
+attrs==26.1.0
+    # via
+    #   aiohttp
+    #   jsonlines
+    #   rerun-sdk
+av==15.1.0
+    # via
+    #   -r engine-probe.in
+    #   lerobot
+bottle==0.13.4
+    # via pywebview
+certifi==2026.11.20
+    # via
+    #   httpcore
+    #   httpx
+    #   requests
+    #   sentry-sdk
+cffi==2.1.1
+    # via
+    #   clr-loader
+    #   cryptography
+charset-normalizer==3.5.3
+    # via requests
+click==8.5.1
+    # via
+    #   huggingface-hub
+    #   wandb
+cloudpickle==3.1.3
+    # via gymnasium
+clr-loader==0.3.1
+    # via pythonnet
+cmake==4.1.3
+    # via lerobot
+colorama==0.4.6
+    # via tqdm
+cryptography==49.0.0
+    # via -r engine-probe.in
+datasets==4.8.5
+    # via lerobot
+deepdiff==8.6.2
+    # via lerobot
+diffusers==0.35.2
+    # via lerobot
+dill==0.4.1
+    # via
+    #   datasets
+    #   multiprocess
+draccus==0.10.0
+    # via lerobot
+einops==0.8.2
+    # via lerobot
+farama-notifications==0.0.6
+    # via gymnasium
+filelock==4.3.1
+    # via
+    #   datasets
+    #   diffusers
+    #   huggingface-hub
+    #   torch
+frozenlist==1.8.0
+    # via
+    #   aiohttp
+    #   aiosignal
+fsspec==2026.2.0
+    # via
+    #   datasets
+    #   huggingface-hub
+    #   torch
+gitdb==4.0.12
+    # via gitpython
+gitpython==3.2.1
+    # via wandb
+gymnasium==1.4.0
+    # via lerobot
+h11==0.16.0
+    # via httpcore
+hf-xet==1.8.0
+    # via huggingface-hub
+httpcore==1.0.9
+    # via httpx
+httpx==0.28.1
+    # via
+    #   datasets
+    #   huggingface-hub
+huggingface-hub==1.23.0
+    # via
+    #   -r engine-probe.in
+    #   accelerate
+    #   datasets
+    #   diffusers
+    #   lerobot
+idna==3.20
+    # via
+    #   anyio
+    #   httpx
+    #   requests
+    #   yarl
+imageio==2.38.2
+    # via lerobot
+imageio-ffmpeg==0.8.1
+    # via imageio
+importlib-metadata==10.2.0
+    # via diffusers
+jinja2==3.1.6
+    # via torch
+jsonlines==4.0.0
+    # via lerobot
+lazy-importer==0.1.0
+    # via importlib-metadata
+lerobot==0.5.1
+    # via -r engine-probe.in
+markupsafe==3.0.4
+    # via jinja2
+mergedeep==1.3.4
+    # via draccus
+mpmath==1.3.0
+    # via sympy
+multidict==6.9.1
+    # via
+    #   aiohttp
+    #   yarl
+multiprocess==0.70.19
+    # via datasets
+mypy-extensions==1.2.0
+    # via typing-inspect
+networkx==3.7
+    # via torch
+numpy==2.2.6
+    # via
+    #   accelerate
+    #   datasets
+    #   diffusers
+    #   gymnasium
+    #   imageio
+    #   lerobot
+    #   opencv-python-headless
+    #   pandas
+    #   pupil-apriltags
+    #   rerun-sdk
+    #   torchvision
+opencv-python-headless==4.13.0.92
+    # via lerobot
+orderly-set==5.5.0
+    # via deepdiff
+packaging==25.0
+    # via
+    #   accelerate
+    #   datasets
+    #   huggingface-hub
+    #   lerobot
+    #   wandb
+pandas==3.1.1
+    # via datasets
+pillow==13.0.0
+    # via
+    #   diffusers
+    #   imageio
+    #   rerun-sdk
+    #   torchvision
+platformdirs==4.14.8
+    # via wandb
+propcache==0.5.4
+    # via
+    #   aiohttp
+    #   yarl
+protobuf==6.33.6
+    # via wandb
+proxy-tools==0.1.0
+    # via pywebview
+psutil==7.2.2
+    # via
+    #   accelerate
+    #   imageio
+pupil-apriltags==1.0.4.post11
+    # via -r engine-probe.in
+pyarrow==25.0.0
+    # via
+    #   -r engine-probe.in
+    #   datasets
+    #   rerun-sdk
+pycparser==3.12
+    # via cffi
+pydantic==2.14.4
+    # via wandb
+pydantic-core==2.50.5
+    # via pydantic
+pynput==1.8.2
+    # via lerobot
+pyserial==3.5
+    # via
+    #   -r engine-probe.in
+    #   lerobot
+python-dateutil==4.0.0
+    # via pandas
+pythonnet==3.2.1
+    # via
+    #   -r engine-probe.in
+    #   pywebview
+pywebview==6.2.1
+    # via -r engine-probe.in
+pyyaml==6.0.4
+    # via
+    #   accelerate
+    #   datasets
+    #   draccus
+    #   huggingface-hub
+    #   pyyaml-include
+    #   wandb
+pyyaml-include==1.4.1
+    # via draccus
+regex==2026.11.24
+    # via diffusers
+requests==2.34.2
+    # via
+    #   datasets
+    #   diffusers
+    #   wandb
+rerun-sdk==0.26.2
+    # via lerobot
+safetensors==0.8.0
+    # via
+    #   accelerate
+    #   diffusers
+sentry-sdk==3.0.0
+    # via wandb
+setuptools==80.10.2
+    # via
+    #   lerobot
+    #   torch
+six==1.17.0
+    # via pynput
+smmap==5.0.3
+    # via gitdb
+sympy==1.14.0
+    # via torch
+termcolor==3.3.0
+    # via lerobot
+toml==0.10.2
+    # via draccus
+torch==2.7.0
+    # via
+    #   -r engine-probe.in
+    #   accelerate
+    #   lerobot
+    #   torchvision
+torchvision==0.22.0
+    # via
+    #   -r engine-probe.in
+    #   lerobot
+tqdm==4.70.1
+    # via
+    #   datasets
+    #   huggingface-hub
+typing-extensions==4.16.0
+    # via
+    #   anyio
+    #   gymnasium
+    #   huggingface-hub
+    #   pydantic
+    #   pydantic-core
+    #   pywebview
+    #   rerun-sdk
+    #   torch
+    #   typing-inspect
+    #   typing-inspection
+    #   wandb
+typing-inspect==0.9.0
+    # via draccus
+typing-inspection==0.4.5
+    # via pydantic
+tzdata==2026.6
+    # via
+    #   pandas
+    #   python-dateutil
+urllib3==2.8.0
+    # via
+    #   requests
+    #   sentry-sdk
+wandb==0.24.2
+    # via lerobot
+xxhash==4.1.0
+    # via datasets
+yarl==1.25.1
+    # via aiohttp
+zipp==4.1.2
+    # via importlib-metadata
+exit=0

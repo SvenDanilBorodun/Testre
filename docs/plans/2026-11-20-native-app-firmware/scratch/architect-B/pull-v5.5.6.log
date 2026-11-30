@@ -1,0 +1,28 @@
+v5.5.6: Pulling from espressif/idf
+4f4fb700ef54: Pulling fs layer
+0aaf94e9c3c4: Pulling fs layer
+2ffc3bb37d87: Pulling fs layer
+21c8419ede63: Pulling fs layer
+eaff2ee44f2b: Pulling fs layer
+269d782cccc3: Pulling fs layer
+73b2d48d6ee1: Pulling fs layer
+4f4fb700ef54: Already exists
+4f4fb700ef54: Pull complete
+73b2d48d6ee1: Download complete
+44136fa355b3: Already exists
+269d782cccc3: Download complete
+c49fb5db4bd9: Download complete
+2ffc3bb37d87: Download complete
+0aaf94e9c3c4: Download complete
+0aaf94e9c3c4: Pull complete
+2ffc3bb37d87: Pull complete
+eaff2ee44f2b: Download complete
+21c8419ede63: Download complete
+21c8419ede63: Pull complete
+73b2d48d6ee1: Pull complete
+269d782cccc3: Pull complete
+eaff2ee44f2b: Pull complete
+Digest: sha256:bf72fe7a15c22849a9a94147301165a545fb8905d97c176cf748e3e4614cac84
+Status: Downloaded newer image for espressif/idf:v5.5.6
+docker.io/espressif/idf:v5.5.6
+exit=0

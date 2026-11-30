@@ -1,0 +1,6 @@
+1. talk: ENGINE_GOT I_HELLO_ACK:v1 | ARMLINK_EOF | arm link saw EOF 1.5 ms after the engine exited | exit codes 0 0
+2. silent peer: arm link -> HANDSHAKE_TIMEOUT after 2.00 s exit 4 after 2.05 s
+3. no address: getsockname of an end ->  (anonymous socketpair)
+4a. station kept its copies: arm link still blocked 1.5 s after the engine exited (no EOF)
+4b. engine SIGKILLed: arm link -> ARMLINK_EOF after 8.6 ms
+5. a peer that never reads: the raw sender stopped after 40 frames of 200 B (still 40 after 0.5 s more) = 0.40 s of 100 Hz follower samples

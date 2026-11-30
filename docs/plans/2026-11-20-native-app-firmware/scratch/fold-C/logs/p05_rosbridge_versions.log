@@ -1,0 +1,14 @@
+== amd64 2.38.0
+ros-jazzy-rosbridge-library	2.4.2-1noble.20260126.182733
+ros-jazzy-rosbridge-server	2.4.2-1noble.20260126.202430
+ros-jazzy-web-video-server	2.1.1-1noble.20260126.190945
+== opi 2.41.2
+ros-jazzy-rosbridge-library	2.7.0-1noble.20260612.100821
+ros-jazzy-rosbridge-server	2.7.0-1noble.20260612.162521
+ros-jazzy-web-video-server	3.1.0-1noble.20260614.054332
+== base pin
+65:        PAS_BASE_IMAGE="robotis/physical-ai-server:amd64-0.8.2"
+107:        PAS_BASE_IMAGE="${REGISTRY}/physical-ai-server-opi-base:0.8.2-opi2"
+434:    echo ">> Building physical_ai_server opi CPU base ${PAS_BASE_IMAGE} from upstream sources..."
+443:        -t "${PAS_BASE_IMAGE}" \
+446:    echo "   OK: ${PAS_BASE_IMAGE} built + pushed"

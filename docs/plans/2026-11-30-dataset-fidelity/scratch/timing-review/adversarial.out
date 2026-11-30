@@ -1,0 +1,55 @@
+Baseline
+  clean 30 Hz                                    frames=300 lost= 1 rep%= 0.00 skip%= 0.00 timeline_dev_max=   0.9ms skew_mean=  66.9 skew_sd=  3.4 misaligned>40ms=  0.0%  violations=none
+Stamp-domain steps on camera 0 (a host clock step / NTP step) -- documented gap m3
+  stamp step +0.20s at t=7.0                     frames=300 lost= 1 rep%= 0.00 skip%= 0.00 timeline_dev_max=   0.9ms skew_mean=  67.0 skew_sd=  3.6 misaligned>40ms=  0.0%  violations=none
+  stamp step -0.05s at t=7.0                     frames=300 lost= 1 rep%= 2.68 skip%= 2.68 timeline_dev_max=  66.8ms skew_mean=  56.7 skew_sd= 20.6 misaligned>40ms= 20.3%  violations=none
+  stamp step -0.10s at t=7.0                     frames=300 lost= 1 rep%= 3.01 skip%= 3.01 timeline_dev_max= 100.5ms skew_mean=  46.6 skew_sd= 40.6 misaligned>40ms= 20.3%  violations=none
+  stamp step -0.20s at t=7.0                     frames=300 lost= 1 rep%= 3.01 skip%= 3.01 timeline_dev_max= 133.8ms skew_mean=  26.6 skew_sd= 80.3 misaligned>40ms= 20.3%  violations=none
+  stamp step -0.45s at t=7.0                     frames=300 lost= 1 rep%= 2.34 skip%= 2.34 timeline_dev_max= 133.8ms skew_mean= -17.8 skew_sd=172.4 misaligned>40ms= 20.0%  violations=none
+  stamp step -1.00s at t=7.0                     frames=300 lost= 1 rep%= 1.34 skip%= 1.34 timeline_dev_max= 133.8ms skew_mean= -25.5 skew_sd=189.0 misaligned>40ms= 20.0%  violations=none
+  stamp step +5.00s at t=7.0                     frames=300 lost= 1 rep%= 0.00 skip%= 0.00 timeline_dev_max=   0.9ms skew_mean=  67.0 skew_sd=  3.6 misaligned>40ms=  0.0%  violations=none
+  stamp step -5.00s at t=7.0                     frames=300 lost= 1 rep%= 1.34 skip%= 1.34 timeline_dev_max= 133.8ms skew_mean= -25.5 skew_sd=189.0 misaligned>40ms= 20.0%  violations=none
+Stamp clock RATE offset vs the server clock (ppm)
+  stamp clock 100 ppm fast                       frames=300 lost= 1 rep%= 0.00 skip%= 0.00 timeline_dev_max=   0.9ms skew_mean=  66.9 skew_sd=  3.4 misaligned>40ms=  0.0%  violations=none
+  stamp clock 500 ppm fast                       frames=300 lost= 1 rep%= 0.00 skip%= 0.00 timeline_dev_max=   0.9ms skew_mean=  67.2 skew_sd=  3.4 misaligned>40ms=  0.0%  violations=none
+  stamp clock 2000 ppm fast                      frames=300 lost= 1 rep%= 0.00 skip%= 0.00 timeline_dev_max=   0.9ms skew_mean=  67.5 skew_sd=  3.3 misaligned>40ms=  0.0%  violations=none
+  stamp clock 10000 ppm fast                     frames=300 lost= 1 rep%= 0.00 skip%= 0.00 timeline_dev_max=   0.9ms skew_mean=  68.3 skew_sd=  3.3 misaligned>40ms=  0.0%  violations=none
+Stamps quantised (Windows time_ns() at the default 15.6 ms tick, if timeBeginPeriod ever lapses)
+  stamp quantised to 1.0 ms                      frames=300 lost= 1 rep%= 0.00 skip%= 0.00 timeline_dev_max=   0.9ms skew_mean=  66.7 skew_sd=  3.4 misaligned>40ms=  0.0%  violations=none
+  stamp quantised to 15.6 ms                     frames=300 lost= 1 rep%= 0.00 skip%= 0.00 timeline_dev_max=   0.9ms skew_mean=  60.4 skew_sd=  5.4 misaligned>40ms=  0.0%  violations=none
+Stamp-less camera among stamped, and intermittent stamp loss
+  2% of frames have stamp 0                      frames=300 lost= 1 rep%= 0.00 skip%= 0.00 timeline_dev_max=   0.9ms skew_mean=  66.9 skew_sd=  3.4 misaligned>40ms=  0.0%  violations=none
+  20% of frames have stamp 0                     frames=300 lost= 1 rep%= 0.00 skip%= 0.00 timeline_dev_max=   0.9ms skew_mean=  67.6 skew_sd=  3.9 misaligned>40ms=  0.0%  violations=none
+  100% of frames have stamp 0                    frames=300 lost= 1 rep%= 0.67 skip%= 0.67 timeline_dev_max=  33.5ms skew_mean=  70.0 skew_sd=  4.3 misaligned>40ms=  0.0%  violations=none
+Pathological stamps
+  5% frames stamp=nan                            frames=300 lost= 1 rep%= 0.00 skip%= 0.00 timeline_dev_max=   0.9ms skew_mean=  67.3 skew_sd=  3.7 misaligned>40ms=  0.0%  violations=none
+  5% frames stamp=inf                            frames=300 lost= 1 rep%= 0.00 skip%= 0.00 timeline_dev_max=   0.9ms skew_mean=  67.3 skew_sd=  3.7 misaligned>40ms=  0.0%  violations=none
+  5% frames stamp=neg                            frames=300 lost= 1 rep%= 6.02 skip%= 6.02 timeline_dev_max=  66.7ms skew_mean=  62.3 skew_sd= 14.4 misaligned>40ms=  3.0%  violations=none
+  5% frames stamp=huge                           frames=300 lost= 1 rep%= 0.00 skip%= 0.33 timeline_dev_max=  33.4ms skew_mean=-429.9 skew_sd=  4.4 misaligned>40ms=  0.0%  violations=none
+Stalls (every callback of the process bunches at the end)
+  process stall 0.1s at t=7                      frames=300 lost= 2 rep%= 0.00 skip%= 0.00 timeline_dev_max=   0.9ms skew_mean=  67.5 skew_sd=  3.3 misaligned>40ms=  0.0%  violations=none
+  process stall 0.3s at t=7                      frames=300 lost= 2 rep%= 0.00 skip%= 0.00 timeline_dev_max=   0.9ms skew_mean=  67.5 skew_sd=  3.3 misaligned>40ms=  0.0%  violations=none
+  process stall 0.6s at t=7                      frames=300 lost=11 rep%= 0.00 skip%= 3.01 timeline_dev_max= 300.2ms skew_mean=  67.6 skew_sd=  3.3 misaligned>40ms=  0.0%  violations=none
+  process stall 1.0s at t=7                      frames=300 lost=23 rep%= 1.67 skip%= 8.70 timeline_dev_max= 667.3ms skew_mean=  68.3 skew_sd=  5.6 misaligned>40ms=  0.0%  violations=none
+  process stall 2.0s at t=7                      frames=300 lost=56 rep%= 4.35 skip%=22.41 timeline_dev_max=1800.4ms skew_mean=  68.2 skew_sd=  4.3 misaligned>40ms=  0.0%  violations=none
+  process stall 3.0s at t=7                      frames=266 lost=94 rep%= 1.89 skip%=36.60 timeline_dev_max=3067.2ms skew_mean=  67.9 skew_sd=  5.5 misaligned>40ms=  0.0%  violations=none
+A camera dies for a while and comes back in a NEW stamp domain
+  camera dark 0.2s then +3.0s stamp domain       frames=300 lost= 1 rep%= 3.68 skip%= 3.68 timeline_dev_max= 199.3ms skew_mean=  66.8 skew_sd=  3.6 misaligned>40ms=  0.0%  violations=none
+  camera dark 0.2s same domain                   frames=300 lost= 1 rep%= 3.68 skip%= 3.68 timeline_dev_max= 199.3ms skew_mean=  66.7 skew_sd=  3.5 misaligned>40ms=  0.0%  violations=none
+  camera dark 0.4s then +3.0s stamp domain       frames=300 lost= 1 rep%= 6.02 skip%= 6.02 timeline_dev_max= 399.3ms skew_mean=  66.6 skew_sd=  3.6 misaligned>40ms=  0.0%  violations=none
+  camera dark 0.4s same domain                   frames=300 lost= 1 rep%= 5.69 skip%= 5.69 timeline_dev_max= 399.3ms skew_mean=  66.6 skew_sd=  3.6 misaligned>40ms=  0.0%  violations=none
+  camera dark 0.8s then +3.0s stamp domain       frames=300 lost= 1 rep%= 8.03 skip%= 8.03 timeline_dev_max= 799.3ms skew_mean=  66.5 skew_sd=  3.9 misaligned>40ms=  0.0%  violations=none
+  camera dark 0.8s same domain                   frames=300 lost= 1 rep%= 8.03 skip%= 8.03 timeline_dev_max= 799.3ms skew_mean=  66.4 skew_sd=  3.8 misaligned>40ms=  0.0%  violations=none
+Arm stream problems
+  follower silent 0.12s                          frames=300 lost= 1 rep%= 0.00 skip%= 0.00 timeline_dev_max=   0.9ms skew_mean=  66.0 skew_sd=  9.7 misaligned>40ms=  1.0%  violations=none
+  leader silent 0.12s                            frames=300 lost= 1 rep%= 0.00 skip%= 0.00 timeline_dev_max=   0.9ms skew_mean=  66.9 skew_sd=  3.4 misaligned>40ms=  0.0%  violations=none
+  follower silent 0.30s                          frames=300 lost= 1 rep%= 0.00 skip%= 0.00 timeline_dev_max=   0.9ms skew_mean=  62.3 skew_sd= 30.2 misaligned>40ms=  2.7%  violations=none
+  leader silent 0.30s                            frames=300 lost= 1 rep%= 0.00 skip%= 0.00 timeline_dev_max=   0.9ms skew_mean=  66.9 skew_sd=  3.4 misaligned>40ms=  0.0%  violations=none
+Rate changes inside a take (auto exposure drops fps in low light)
+  camera 30 -> 15 Hz at t=7                      frames=300 lost= 1 rep%=24.75 skip%= 0.00 timeline_dev_max=  66.7ms skew_mean=  67.2 skew_sd=  3.5 misaligned>40ms=  0.0%  violations=none
+  camera 30 -> 20 Hz at t=7                      frames=300 lost= 1 rep%=16.39 skip%= 0.00 timeline_dev_max=  50.1ms skew_mean=  67.7 skew_sd=  4.0 misaligned>40ms=  0.0%  violations=none
+  camera 30 -> 22 Hz at t=7                      frames=300 lost= 1 rep%=13.38 skip%= 0.00 timeline_dev_max=  45.3ms skew_mean=  67.1 skew_sd=  3.4 misaligned>40ms=  0.0%  violations=none
+Other fps
+  fps=  15 camera   30 Hz: decisions in take window=178 (expected 178), lost=0, violations=['I3b chosen t beyond g+1.25T']
+  fps=  60 camera   60 Hz: decisions in take window=718 (expected 718), lost=4, violations=none
+  fps=  25 camera   30 Hz: decisions in take window=298 (expected 298), lost=1, violations=none

@@ -1,0 +1,8 @@
+cams [30.0] @ 30 fps: image repeats per cam=[0] of 299; frames whose STATE sample == previous: 0 (0.0%), ACTION == previous: 0; arm sample jumps >=50ms: 0
+cams [29.0] @ 30 fps: image repeats per cam=[10] of 299; frames whose STATE sample == previous: 10 (3.3%), ACTION == previous: 10; arm sample jumps >=50ms: 0
+cams [27.0] @ 30 fps: image repeats per cam=[30] of 299; frames whose STATE sample == previous: 30 (10.0%), ACTION == previous: 30; arm sample jumps >=50ms: 3
+cams [25.0] @ 30 fps: image repeats per cam=[50] of 299; frames whose STATE sample == previous: 50 (16.7%), ACTION == previous: 50; arm sample jumps >=50ms: 12
+cams [20.0] @ 30 fps: image repeats per cam=[100] of 299; frames whose STATE sample == previous: 100 (33.4%), ACTION == previous: 100; arm sample jumps >=50ms: 199
+cams [15.0] @ 30 fps: image repeats per cam=[149] of 299; frames whose STATE sample == previous: 149 (49.8%), ACTION == previous: 149; arm sample jumps >=50ms: 150
+cams [30.0, 25.0] @ 30 fps: image repeats per cam=[0, 50] of 299; frames whose STATE sample == previous: 0 (0.0%), ACTION == previous: 0; arm sample jumps >=50ms: 0
+cams [30.0, 15.0] @ 30 fps: image repeats per cam=[0, 150] of 299; frames whose STATE sample == previous: 0 (0.0%), ACTION == previous: 0; arm sample jumps >=50ms: 0

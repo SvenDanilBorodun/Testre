@@ -1,7 +1,11 @@
 # SPEC B — Proofs, firmware and the arm link (PLAN Phases 1–3)
 
-Date 2026-11-25. Architect B. Base `main` @ `66382d27`. Proposed build branch `feat/native-b-firmware-armlink`
-(from `66382d27`); Windows proof runs on `spike/*` branches (§3.4). Read with its two appendices:
+Date 2026-11-25; **revision 4 of 2026-11-28/29** (the review fold: all 58 fixes of `REVIEW-B2.md` §5 and the owner's
+R1–R5 of `SPEC-DECISIONS.md`, then the fold's own independent check; what changed and where is §14). Architect B. Base `main` @ `2fe3c4c8` (release 2.41.2;
+nothing spec B reads changed since `66382d27`, the base of revisions 1–3 — the driver, bus, geometry, activation agent,
+provisioning tool and `capture_timeline.py` are byte-identical, FX-G2). Proposed build branch
+`feat/native-b-firmware-armlink` (from the then-current `main`); Windows proof runs on `spike/*` branches (§3.4).
+**21 work packages** (B01–B19 plus B07a and B13a, FX-B6). Read with its two appendices:
 
 - `SPEC-B-appendix-protocol.md` — the board protocol, the kernel state machine, the executor, every guard
   with its vector family, the codes and their German sentences.
@@ -22,13 +26,16 @@ Claim labels: **CONFIRMED** = observed by a probe listed in §12; **PLAUSIBLE** 
 ## 0. What this spec delivers, in one paragraph
 
 A frozen, generated board protocol (one schema → C structs + Python codec + shared vectors); a firmware kernel
-for the Waveshare Bus Servo Driver HAT (A) that boots read-only, adopts a held arm, runs a 100 Hz loop with a
-time-stamped waypoint executor and a stop generator, and carries **every guard of today's V1 driver**, proven
-equal to the Python driver by full-domain vectors plus mutants; a signed update path with rollback and no eFuses;
-a gated provisioning passthrough; a Python bus simulator and a soft board (the C kernel through `ctypes`) so most
-of it is proven in CI; the **arm-link process** (both COM ports, the read-only leader reader, the ~100 Hz teleop
-relay, the sync-glide hook, the engine-liveness gate) with a typed IPC; the new firmware guards (runaway,
-tracking, gravity-compensated collision stop, bench-only damping); and all Phase-1 proofs — the bench scripts with
+for the Waveshare Bus Servo Driver HAT (A) that boots read-only, adopts a held arm (and latches, so nothing in flight
+moves it), runs a 100 Hz loop with a time-stamped waypoint executor and a stop generator, and carries **every guard of
+today's V1 driver**, proven equal to the Python driver by full-domain vectors plus mutants on the host and on the
+board's own CPU (QEMU); a signed update path (verified on update, R2) with rollback and no eFuses, updatable from any
+older firmware; a gated provisioning passthrough for servo swaps (new kits are provisioned over USB before SW1 is glued,
+R1); the BOOT key as a stop-and-hold input (R4) and a torque-off after five minutes without the PC (R5); a Python bus
+simulator and a soft board (the C kernel through `ctypes`) so most of it is proven in CI; the **arm-link process**
+(both COM ports, the read-only leader reader, the ~100 Hz teleop relay, the sync-glide hook, the engine-liveness gate)
+with a typed IPC over one pre-connected pipe; the new firmware guards (runaway, tracking, gravity-compensated
+collision stop); and all Phase-1 proofs — the bench scripts with
 records and proposed bars, the OMX teleop-lag baseline, and the 14 Windows spikes with a harness that runs as a
 standard user on GitHub and on the owner's locked-down PC. There is no OMX train-and-run baseline: the V1's
 train-and-run success bar is the owner's judgement at the trial gate (Q-B4). Spec C consumes the **seam contract** in §8.
@@ -41,34 +48,47 @@ train-and-run success bar is the owner's judgement at the trial gate (Q-B4). Spe
 |---|---|---|
 | D-B1 | All new code under one new top-level `native/` (`protocol/`, `firmware/`, `armlink/`, `devboard/`, `bench/`, `spikes/`). | Additive, no existing path filter of W2/W3/W4 matches it (§12 P17), and Phase 7 can tell the native product from the WSL product at a glance. Spec C adds its own siblings (`native/engine/`, …). |
 | D-B2 | Every test of `native/` lives in `robotis_ai_setup/tests/test_native_*.py` (sys.path insertion, like `test_feetech_bus.py`). C is compiled by those tests with `cc`. | `ci.yml::python-tests` already discovers that folder, so CI proves `native/` **without editing `ci.yml`** (an ask-first item, §9). Settled by Q-B1 (2026-11-25): no `ci.yml` edit now; firmware container builds and long fuzz runs stay local or on `spike/*` branches; the owner is asked again at gate `OWNER-FW-CI` (D-B18). |
-| D-B3 | ESP-IDF **v5.5.6**, image `espressif/idf@sha256:bf72fe7a15c22849a9a94147301165a545fb8905d97c176cf748e3e4614cac84` (index; amd64 `sha256:851f136a…cfb3`, arm64 `sha256:26776964…c112`). | Probed here: builds for `esp32`, signed-apps-without-secure-boot (ECDSA scheme) + rollback resolve, `CONFIG_ESP32_REV_MIN=0`, the image is bit-identical across two build paths, no radio code linked (§12 P14). v6.x moves to mbedTLS 4/PSA and Picolibc (§12 P15) — unprobed; migrate before v5.5's end of support (PLAUSIBLE ≈ 2028-01 by Espressif's 30-month rule). |
-| D-B4 | Host link 2 000 000 baud 8N1 on ESP32 UART0 (CH343P "C2"); servo bus 1 000 000 baud on UART1, GPIO19 TX / GPIO18 RX. | 80 MHz APB / 2 Mbaud is an exact divisor; STATE (≈ 92 B framed × 100 Hz) uses < 5 % of it; S13c measures latency and may lower it. |
-| D-B5 | Loop 100 Hz (driver: 50 Hz). Follower read every cycle = SYNC_READ(56, 6 B) of ids 1–6; health round-robin one servo per cycle (READ 62..70 + READ 40); write the 7-byte block at 41 only while executing/teleop/setpoint/relaxing. | Re-derived bus cost 1.58–2.06 ms (+ the health reads: 23 B + 15 B on the wire ≈ 0.46–0.62 ms with t_turn 20–100 µs) of a 10 ms cycle (§12 P6). The 50 Hz cap was a usbipd/WSL artefact (`feetech_arm_node.py` docstring). |
+| D-B3 | ESP-IDF **v6.1.1** (owner R3, FX-B3: the newest in-service line), image `espressif/idf@sha256:2b4f966c37eaedc19542b0637a5f850b2eff9478d8e858192aa0073d92c2dc91` (index; amd64 `sha256:e5b767c64fdfdf427aa14cc7aaa15d24caf2f22c78241c5a3ed18150cfa7f05c`, arm64 `sha256:4cdef32c405221e80ef70e7b00f2ae38231f9c269aec2fb96dc56de7acbe3a9d`). | v6.1 was released 2026-08-27, so it is in Espressif's Service period ("recommended for new projects") until ≈ 2027-08 and supported until ≈ 2029-02 (30-month policy, `SUPPORT_POLICY.md`, read 2026-11-29); v5.5 (2025-07-21) left Service on 2026-07-21. Every probe that depends on the line was re-run on this digest (§12 P42–P44): builds for `esp32`, signed apps without secure boot (ECDSA, verified on update only) + rollback resolve, `CONFIG_ESP32_REV_MIN=0`, app and bootloader bit-identical across two build paths, 0 radio sections, the key in the app only, the custom app description at offset 288, PSA ECDSA (mbedTLS 4 removed `mbedtls/ecdsa.h`), `bootloader_random_enable`, `OTA_WITH_SEQUENTIAL_WRITES`, the guard vectors under QEMU, esptool 5.6.0's external-signature path. Move to the next in-service line before v6.1's end of support (a WP of its own, trigger: Espressif's EOL date or a security fix that skips v6.1). The v5.5.6 results of revisions 1–3 (P14, P23, P29, P30, P36) are kept for history. |
+| D-B4 | Host link 2 000 000 baud 8N1 on ESP32 UART0 (CH343P "C2"); servo bus 1 000 000 baud on UART1, GPIO19 TX / GPIO18 RX. | 80 MHz APB / 2 Mbaud is an exact divisor; STATE (95 B on the wire × 100 Hz, ≈ 4.75 %) and HEARTBEAT (16 B × 20 Hz = 320 B/s) leave the link nearly idle (FX-A9, §12 P45); S13c measures latency and may lower it. |
+| D-B5 | Loop 100 Hz (driver: 50 Hz). Follower read every cycle = SYNC_READ(56, 6 B) of ids 1–6; health round-robin one servo per cycle (READ 62..70 + READ 40); write the 7-byte block at 41 only while executing/teleop/setpoint/relaxing. | Re-derived bus cost 1.58–2.06 ms (+ the health reads: 23 B + 15 B on the wire ≈ 0.46–0.62 ms with t_turn 20–100 µs) of a 10 ms cycle (§12 P6). The 50 Hz cap was a usbipd/WSL artefact (`feetech_arm_node.py` docstring). The one per-id READ retry of missing servos is spec B's own (LeRobot #4207 retries the whole sync-read, FX-G2). |
 | D-B6 | The board's TRAJ default is **today's replace semantics** (`JUMP`: the whole queue replaced, the first point applied at once, clock restarted at receipt), with `FROM_CURRENT` splice and `APPEND` as opt-in flags. | Phase 4 (engine step 1) must reproduce today's motion; the chunk-boundary-bump fix is a measured opt-in (VR12), not a silent behaviour change. |
-| D-B7 | The command clamp `[m, 4095−m]` is applied **per cycle to the interpolated goal**, and the arm link **subdivides** a segment at the radian-limit crossing before converting. | Clamping only the waypoints differs from today's per-sample clamp by up to **157 ticks** on band-crossing segments; in-band the integer interpolation differs by ≤ **1 tick** (§12 P10, CONFIRMED). |
+| D-B7 | The command clamp `[m, 4095−m]` is applied **per cycle to the interpolated goal**, and the arm link **subdivides** a segment at the radian-limit crossing before converting. | Clamping only the waypoints differs from today's per-sample clamp on band-crossing segments — by 157 ticks in the architect's sample and 297 in round 1's (a sample, not a bound: the design, subdivision plus the per-cycle clamp, is what removes it, FX-G1); in-band the integer interpolation differs by ≤ **1 tick** (§12 P10, CONFIRMED). |
 | D-B8 | No per-cycle step-cap refusal of TRAJ chunks on the board (research 02 proposed one). `Goal_Speed` 2840 + `Acceleration` 50 stay the hardware second limit, written with every goal, exactly as today. | Parity: today's driver refuses no fast trajectory. A new refusal is a new Rule §2 guard nobody asked for. Trigger to revisit: VR12/B5 shows the registers insufficient. |
 | D-B9 | No per-rig joint-sign override in the native stack. The V1 design's signs (all +1 until VR3 says otherwise) are compiled into `native/protocol/arm_spec.py`; a different direction convention is a new arm spec plus re-provisioning. | Today's env knob already "requires re-provisioning" (`feetech_arm_node._parse_signs` comment); there is no `.env` in the native product. |
-| D-B10 | No wire switch disables a guard. Today's one-variable rollbacks (`EDUBOTICS_FEETECH_*` = 0) become build-variant constants; the shipped `prod` variant has every guard on. `CONFIG` is tighten-only. | A wire-disableable guard is a guard a bug can disable. The app never downgrades firmware (owner Q25), so a guard that false-refuses is fixed by a roll-forward release. |
-| D-B11 | Three build variants: `prod` (pilot/school), `bench` (diagnostics, register-40 value 2 for B8, never shipped), `diag` (Phase-1 read-only diagnostics). HELLO_ACK reports the variant; the arm link refuses to operate `bench`/`diag` firmware outside `--bench` mode (`bench_firmware`). | Bench capabilities must never reach a classroom. |
-| D-B12 | Board signature scheme = ESP-IDF "signed apps without secure boot", ECDSA P-256 (the V1 scheme, any chip revision), verified on update **and** at boot; app rollback on; **no** anti-rollback/secure-boot/flash-encryption option (they burn eFuses). Never-downgrade is a soft NVS counter. The verification key is compiled into the **bootloader and the app** (§12 P30), so every image that boots on a HAT — `diag` and `bench` included — carries the owner's signature, and the release key cannot be rotated over the air (a rotation is a USB re-flash, §10). | Owner Q4 (no eFuses); scheme resolves for ESP32 rev ≥ 0 (§12 P14). |
-| D-B13 | Provisioning passthrough is unlocked by an ECDSA P-256 signature over a board challenge, verified against a compiled **provisioning-authority public key**; the student app has no code path to it (AST fence). The private key is the owner's, offline (Q-B3). | Owner Q6 ("only an EduBotics tool"), enforceable without trusting the app. |
-| D-B14 | The arm link never synthesises a board HEARTBEAT; it relays one per engine heartbeat (20 Hz, sent by the engine only while its executor dispatches and its sensor loop is fresh, §8.5), and **only HEARTBEATs feed the board's link watchdog** (appendix protocol §2, §5.5). When the engine is silent ≥ 1.0 s the arm link stops the teleop relay, drops engine setpoints and reports `engine_silent`; it sends no STOP of its own — the board's heartbeat watchdog latches, once and deterministically. | Otherwise a dead or blind engine behind a live arm link — or an executor that still streams chunks or queued actions with a dead sensor loop — would keep the board's watchdog fed (§12 P34). |
-| D-B15 | Shared vectors cover each guard's **full input domain** and every legal threshold boundary, and each guard WP compiles listed mutants that must fail. | A 1/16-grid vector set **missed** a `>=`-for-`>` mutant of the wrong-way rule; the full-domain set catches it (§12 P8–P9). |
+| D-B10 | No wire switch disables a guard. Today's one-variable rollbacks (`EDUBOTICS_FEETECH_*` = 0) become build-variant constants; the shipped `prod` variant has every guard on. `CONFIG` is tighten-only. | A wire-disableable guard is a guard a bug can disable. The app never downgrades firmware (owner Q25), so a guard that false-refuses is fixed by a roll-forward release — which is installable from every state a false refusal can leave the board in, PROVISION_FAULT, BUS_SILENT and MIXED_TORQUE included, and from a firmware two protocol versions behind (FX-C2, FX-A2). |
+| D-B11 | Three build variants: `prod` (pilot/school), `bench` (diagnostics and the BLE experiment, never shipped), `diag` (Phase-1 read-only diagnostics). HELLO_ACK and the image's own description report the variant; the arm link refuses to operate `bench`/`diag` firmware outside `--bench` mode (`bench_firmware`); DFU refuses an image of another variant unless the session is a bench session, and the never-downgrade counter is kept per variant (FX-B2); `bench` images carry a bench key, never the release key (appendix protocol §8). Register 40 takes only {0, 1} in all three (the bench damping release is dropped, R5). | Bench capabilities must never reach a classroom, also not over DFU; a HAT that once ran a high-numbered bench image must still accept the next pilot build. |
+| D-B12 | Board signature scheme = ESP-IDF "signed apps without secure boot", ECDSA P-256 (the V1 scheme, any chip revision), **verified on update only** (`SECURE_SIGNED_ON_UPDATE_NO_SECURE_BOOT`, no `…_ON_BOOT_…`: owner R2, FX-B1); app rollback on; **no** anti-rollback/secure-boot/flash-encryption option (they burn eFuses). Never-downgrade is a soft NVS counter per variant. The verification key lives in the **app only** (§12 P42: 1 hit in the app, 0 in the bootloader), so a signed update can rotate it; `diag` and `bench` images are flashed unsigned by esptool; the owner's release key is first needed at B10 (gate `OWNER-KEYS`), not B03. | Owner Q4 (no eFuses); Espressif: boot verification without secure boot "doesn't add significant security by itself" while it would pin the key into the bootloader (no rotation over the air) and make every bench flash need the owner's key (REVIEW-B2 N11). Scheme resolves for ESP32 rev ≥ 0 (§12 P42). |
+| D-B13 | Provisioning passthrough is unlocked by an ECDSA P-256 signature (raw r‖s, verified with PSA) over a true-random, single-use, expiring board challenge, verified against a compiled **provisioning-authority public key**; the student app has no code path to it (AST fence). The private key is the owner's, offline (Q-B3). It serves **servo swaps on assembled kits only**: new followers are provisioned over the HAT's own USB socket before SW1 is glued (owner R1). | Owner Q6 ("only an EduBotics tool"), enforceable without trusting the app; R1 removes the passthrough from every new kit's path, so the authority key is needed only for a swap. |
+| D-B14 | The arm link never synthesises a board HEARTBEAT; it relays one per engine heartbeat (20 Hz, sent by the engine only while its executor dispatches and its sensor loop is fresh, §8.5), and **only HEARTBEATs feed the board's link watchdog** (appendix protocol §2, §5.5) — and the idle torque-off clock (R5). When the engine is silent ≥ 1.0 s the arm link stops the teleop relay, drops engine setpoints and reports `engine_silent`; it sends no STOP of its own — the board's heartbeat watchdog latches, once and deterministically. | Otherwise a dead or blind engine behind a live arm link — or an executor that still streams chunks or queued actions with a dead sensor loop — would keep the board's watchdog fed (§12 P34). |
+| D-B15 | Shared vectors cover each guard's **full input domain** — every value the decoder can produce (−32767…32767 for a decoded position, FX-C8), every legal threshold boundary, and for the new continuous guards every in-window (goal, present) pair of every joint plus the seam crossings (FX-C1) — and each guard WP compiles listed mutants that must fail. The vectors run on the host (also with `-funsigned-char`) and on the board's own CPU under the pinned image's QEMU (FX-B4). | A 1/16-grid vector set **missed** a `>=`-for-`>` mutant of the wrong-way rule; the full-domain set catches it (§12 P8–P9); an error-only domain missed rev 3's joint-4 runaway false trip (P37); host and Xtensa differ in `char` signedness and `long` width (P44). |
 | D-B16 | The German sentences for every board and arm-link code live in `native/protocol/edubotics_boardproto/texts_de.py` (spec B owns them); sentences whose meaning is unchanged are byte-equal to today's driver strings (lockstep test). | PLAN: German stays on the PC; one table next to the codes. |
-| D-B17 | The leader's read-only bus class has no write method at all (PING/READ/SYNC_READ only), AST-fenced. | Owner: "The PC never writes to the leader bus." Structural, not a convention. |
-| D-B18 | The CI question of Q-B1 is a **script refusal**, not a note: `sign_release.sh --channel pilot` (the one way a `prod` image becomes a pilot firmware, the artefact spec C embeds) exits 3 until `native/bench/signoffs/OWNER-FW-CI-<n>.json` records the owner's answer (any answer), and unless the image's `BUILD-MANIFEST.json` shows the two checks CI does not run: two identical builds and a passed radio map check. | Q-B1: "before the first pilot firmware the owner is asked again"; a gate that the release step itself enforces cannot be skipped by forgetting it, and the same step is the one place the unfenced release checks (§6.2) are enforced. |
-| D-B19 | Signing never moves a secret: `sign_release.sh` signs with the **host's** `openssl dgst -sha256 -sign <key on the medium>` (the owner's passphrase prompt), converts DER → raw r‖s with a stdlib script, and only the public key and the raw signature enter the pinned container, where `espsecure.py sign_data --version 1 --pub-key … --signature …` assembles and `verify_signature` checks the result. The provisioning tool signs the passthrough challenge the same way (host `openssl`). | Q-B3 (owner-held offline, signed locally, no CI secret). `espsecure`'s own `--keyfile` refuses a passphrase-protected PEM, while its pre-calculated-signature path accepts an external signature that then verifies (§12 P29); so the key file may stay passphrase-protected inside the encrypted medium and never enters Docker's file sharing. |
+| D-B17 | The leader's read-only bus class has no write method at all (PING/READ/SYNC_READ only), AST-fenced, and its one send function refuses at run time every instruction byte other than 0x01/0x02/0x82 (FX-E5). | Owner: "The PC never writes to the leader bus." Structural, not a convention: a numeric literal would pass a name fence. |
+| D-B18 | The CI question of Q-B1 is a **script refusal**, not a note: `sign_release.sh --channel pilot` (the one way a `prod` image becomes a pilot firmware, the artefact spec C embeds) exits 3 until `native/bench/signoffs/OWNER-FW-CI-<n>.json` records the owner's answer (any answer), and unless the image's `BUILD-MANIFEST.json` shows the three checks CI does not run: two identical builds, a passed radio map check, and the guard vectors passed under QEMU (FX-B4). The question put to the owner names the job's content (FX-F4): a container build `--check-repro --map-check --check-key --qemu-vectors` of `prod`, `diag` and `bench`, and 10⁷ fuzz executions per run. | Q-B1: "before the first pilot firmware the owner is asked again"; a gate that the release step itself enforces cannot be skipped by forgetting it, and the same step is the one place the unfenced release checks (§6.2) are enforced. |
+| D-B19 | Signing never moves a secret: `sign_release.sh` signs with the **host's** `openssl dgst -sha256 -sign <key on the medium>` (the owner's passphrase prompt), converts DER → raw r‖s with a stdlib script, and only the public key and the raw signature enter the pinned container, where espsecure (esptool 5.6.0 in the v6.1.1 image; `espsecure.py` is a deprecated alias of `espsecure`) `sign_data --version 1 --pub-key … --signature …` assembles and `verify_signature` checks the result. The provisioning tool signs the passthrough challenge the same way (host `openssl`, raw r‖s sent). Host ECDSA signatures are randomised, so a signed file is kept until its upload is confirmed (FX-D3). | Q-B3 (owner-held offline, signed locally, no CI secret). `espsecure`'s own `--keyfile` refuses a passphrase-protected PEM, while its pre-calculated-signature path accepts an external signature that then verifies (§12 P29 on v5.5.6, P43 on v6.1.1); so the key file may stay passphrase-protected inside the encrypted medium and never enters Docker's file sharing. |
 | D-B20 | The leader is **structurally limp**: provisioned `Max_Torque_Limit = LEADER_MAX_TORQUE = 0` on ids 11–16 (claw included), a compile-time literal like the follower's `ARM_MAX_TORQUE`, never a command-line value; the arm link checks registers 16 = 0, 48 (RAM `Torque_Limit`) = 0 and 40 = 0 read-only before every PREPARE. | Q-B2 = (a). Register 16 is copied into RAM register 48 at power-on (`feetech_bus.py` comment, marked "R2-verify": ASSUMPTION until the LEADER-LIMP bench, appendix proofs §2). |
+| D-B21 | The engine ⇄ arm-link IPC is **one pre-connected duplex pipe** the station creates (`multiprocessing.Pipe()`) and hands to its two children by handle inheritance (FX-E1); no pipe name, no listener, no authkey. | CPython's `Listener` creates a named pipe with the default security descriptor and an `accept()` that a silent peer blocks forever (REVIEW-B2 N10, p04); a connected single-instance pipe has nothing to connect to (§12 P41: a silent peer costs the arm link its handshake deadline — 120 s for the first `I_HELLO`, 2 s for a begun frame — and nothing more). Simpler than a locked-down named pipe (no SDDL, no handshake server) and the same on Windows and POSIX. |
+| D-B22 | A board restart that adopts a torqued arm latches `RESTART_HOLD` (cleared only by CLEAR_LATCH), not `LINK_LOST` with a cause byte (FX-C3b, folded with a deviation). | Its own sentence and its own clear key: "the board restarted" is not "the link was lost", and the latch mask had to grow anyway for R4/R5 (u16). |
 
 ### 1.1 Owner answers folded in (2026-11-25, `SPEC-DECISIONS.md`)
 
 | # | Answer | Folded into |
 |---|---|---|
 | Q-B1 (conductor) | No `ci.yml` edit now; `native/` tests run in today's `python-tests` through `robotis_ai_setup/tests`; firmware builds and long fuzz runs stay local / spike-only; the owner is asked again before the first pilot firmware | D-B2, D-B18, release gate `OWNER-FW-CI` (asked when B18 merges; B10's script refusal enforces it), §5, §6.2, §7, §8.1, §8.4, §9 |
-| Q-B2 = (a) (owner) | Leader servos provisioned with `Max_Torque_Limit = 0`: structurally limp | D-B20, B07 acceptance 3, B11, B13 acceptance 6, §6.1, §6.2, §8.4, §9, appendix protocol §4, §6.2, §6.5, §9, appendix proofs LEADER-LIMP and §4.1 |
-| Q-B3 = (a) (owner) | The owner holds the firmware release-signing key and the provisioning-authority key offline on an encrypted medium and signs and provisions locally; no CI secret. The app's update-manifest key (spec C, C7-02, Q-C4) is held the same way | D-B12, D-B13, D-B19, gate `OWNER-KEYS` (B03), B03/B10/B11 (`native/KEYS.md`, `sign_release.sh`, `--authority-key`), §5, §6.1, §7, §8.1, §8.4, §9, §10, appendix protocol §3.5, §8, appendix proofs HIL, P7 |
+| Q-B2 = (a) (owner) | Leader servos provisioned with `Max_Torque_Limit = 0`: structurally limp | D-B20, B07a acceptance 3, B11, B13 acceptance 6, §6.1, §6.2, §8.4, §9, appendix protocol §4, §6.2, §6.5, §9, appendix proofs LEADER-LIMP and §4.1 |
+| Q-B3 = (a) (owner) | The owner holds the firmware release-signing key and the provisioning-authority key offline on an encrypted medium and signs and provisions locally; no CI secret. The app's update-manifest key (spec C, C7-02, Q-C4) is held the same way | D-B12, D-B13, D-B19, gate `OWNER-KEYS` (B10 since R2; was B03), B03/B10/B11 (`native/KEYS.md`, `sign_release.sh`, `--authority-key`), §5, §6.1, §7, §8.1, §8.4, §9, §10, appendix protocol §3.5, §8, appendix proofs HIL, P7 |
 | Q-B4 = skip (owner) | No OMX train-and-run baseline (no paid training, no Cloud-Inferenz trials); the V1's train-and-run success bar is the owner's judgement at the trial gate. The OMX teleop-lag baseline stays | §0, B02, B17, §5, §7, §9, appendix proofs §2 |
 | Q-C3 (owner, spec C) | No data import from WSL | the S14 spike is dropped from B04 and appendix proofs §3.3 |
+
+**Review-round decisions (2026-11-28, `SPEC-DECISIONS.md` R1–R5; R6 is spec C's but reaches the seam):**
+
+| # | Answer | Folded into |
+|---|---|---|
+| R1 (owner, FX-D5) | New followers are provisioned **through the HAT's own USB socket before SW1 is glued**; the board passthrough stays only for later servo swaps on assembled kits | D-B13, B10 (passthrough scope), B11 (kit runbook `native/bench/KIT-ASSEMBLY.md`), §8.4, appendix protocol §3.5 |
+| R2 (owner, FX-B1) | Firmware signature checked **on update only** (no ON_BOOT); the key lives in the app and is rotatable by a signed update; `diag`/`bench` flashed unsigned; the owner's release key is first needed at B10 (its public half) and first signs at gate `PILOT-FW-1` | D-B12, B03 (no key needed), B10 (`OWNER-KEYS`), §4 (`PILOT-FW-1`), §9, §10, `native/KEYS.md`, appendix protocol §3.6, §8 |
+| R3 (owner, FX-B3) | The newest in-service ESP-IDF line; every probe re-run on the chosen digest | D-B3 (v6.1.1 pinned), §12 P42–P44, appendix protocol §8 |
+| R4 (owner, FX-F2) | The HAT's BOOT key (IO0) is read at runtime as "stop and hold" | B08/B09, §8.3, §8.5, appendix protocol §5.2, §5.5, latch `STOP_KEY`, event `stop_key` |
+| R5 (owner, FX-F1, Rule §2) | **Torque off after 5 minutes** without a heartbeat while holding; the arm falls limp where it is (the owner accepts that a limp V1 may fall back toward the tower); replaces the damped release; RG-H1 extended to a long hold | B08/B09, B15 (damping dropped), §6.2, §8.4, §8.5, appendix protocol §5.5, §7.3, appendix proofs RG-H1/HIL |
+| R6 (owner, spec C F-3) | A V1 without a leader activates to HOME only; programs, jog, hand-guide and Cloud-Inferenz work; recording and „Leader an" are refused | B13/B14 (leader optional, re-scan), §8.3 `teleop_prepare`, appendix protocol §4.2 |
 
 ---
 
@@ -98,16 +118,20 @@ native/
       collision.{h,c} gravity.{h,c} dfu.{h,c} passthrough.{h,c} bp_hal.h
     host/                        host build: vector runner, unit tests, trace replay, libbpkernel (for ctypes),
                                  fuzz targets + run_fuzz_container.sh
-    hat_a/                       ESP-IDF v5.5.6 project: main/, hal_esp32.c, partitions.csv, sdkconfig.defaults.<variant>,
+    hat_a/                       ESP-IDF v6.1.1 project: main/, hal_esp32.c, partitions.csv, sdkconfig.defaults.<variant>,
                                  build.sh (digest-pinned container, --check-repro, --map-check, --check-key,
-                                 writes BUILD-MANIFEST.json), sign_release.sh (owner-run on the host, D-B19),
-                                 sig_der_to_raw.py (stdlib)
-    keys/                        release_pub.pem, provision_authority_pub.pem (PUBLIC only, handed over by the owner)
-  devboard/edubotics_devboard/   dev/CI only, never shipped: feetech_sim.py, softboard.py (ctypes), fakes
+                                 --qemu-vectors, writes BUILD-MANIFEST.json), sign_release.sh (owner-run on the host,
+                                 D-B19), sig_der_to_raw.py (stdlib)
+    keys/                        release_pub.pem, provision_authority_pub.pem (PUBLIC only, handed over by the owner;
+                                 the bench key is a session key and never committed)
+    releases/<n>/SIGNED-MANIFEST.json   one per pilot firmware (§8.11)
+  devboard/edubotics_devboard/   dev/CI only, never shipped: feetech_sim.py, softboard.py (ctypes), fakes,
+                                 arm_cases.py (the 12 enumerated arms of B02/B08, FX-G2)
   armlink/edubotics_armlink/     shipped in the app: transport, discovery, board_client, rail (§8.6), leader_bus,
                                  leader, mapping, teleop, ipc, client (engine-side API), dfu, __main__
   bench/                         bench-only: lib/ (bench_arm, bench_bus, record), scripts B1–B13, RG-H1, VR, OMX-LAG,
-                                 leader_limp_check, schema/, records/, signoffs/ (incl. OWNER-FW-CI), README.md (runbook)
+                                 leader_limp_check, schema/, records/, signoffs/ (incl. OWNER-FW-CI), README.md (runbook),
+                                 KIT-ASSEMBLY.md (provision before SW1 is glued, R1)
   spikes/                        windows/ harness + spike scripts, github/windows-spikes.yml (NOT a workflow on main),
                                  schoolpc/, results/, DECISIONS.md
   KEYS.md                        key custody runbook: the three owner-held keys (firmware release, provisioning
@@ -118,7 +142,8 @@ native/
 Process view (Windows product; spec C owns the host/engine boxes):
 
 ```
-engine (spec C) ──IPC v1 (multiprocessing.connection, AF_PIPE/AF_UNIX, authkey)──► arm-link process (spec B)
+station (spec C) creates ONE pre-connected pipe, hands one end to each child, closes its copies (D-B21)
+engine (spec C) ──IPC v1 (multiprocessing.connection over the inherited end)──► arm-link process (spec B)
                                                                                      ├─ follower COM: board protocol ─► HAT (A) firmware ─► ids 1–6
                                                                                      └─ leader COM: Feetech, READ-ONLY ─► plain adapter ─► ids 11–16
 ```
@@ -137,6 +162,13 @@ No WP edits `CLAUDE.md` except B19. **`files.mustNot` common to every WP** (`COM
 `robotis_ai_setup/cloud_training_api/**`, `robotis_ai_setup/supabase/**`, `robotis_ai_setup/modal_*/**`,
 `robotis_ai_setup/runpod_training/**`, `classroom_kit/**`, `VERSION`, `CLAUDE.md`, `docs/**` (B19 excepted).
 `tools/**` is in `COMMON_MUSTNOT` except for B11.
+**Python floor (FX-G4):** every module under `native/` runs on **Python 3.12** (CI's `python-tests`) and 3.13 (what the
+app ships): no 3.13-only syntax or API. **Time in tests (FX-E3):** logic tests of the kernel, the arm link and the
+client run on an injectable clock and an in-process transport (`edubotics_armlink.clock.FakeClock`,
+`InProcessTransport`; the soft board's injected time) — no `sleep`, no wall-clock bound; at most one real-process
+class per test module (`…RealProcess…`) with loose bounds (± 200 ms, p99 only, never a max); the tight numbers (1.0 s
+± 10 ms, 100 µs) are proven by spike S11 and the benches. Budget: the whole `test_native_*` set ≤ 6 minutes on CI's
+2-vCPU runner, measured and recorded at B18.
 
 ### Phase 1 — proofs
 
@@ -156,6 +188,13 @@ No WP edits `CLAUDE.md` except B19. **`files.mustNot` common to every WP** (`COM
   `native/protocol/reference_paths.py` (§8.8): the one place that names today's reference files (`DRIVER_NODE`,
   `DRIVER_BUS`, `DRIVER_GEOMETRY`, `PROVISION_TOOL`, `CAPTURE_TIMELINE`, repo-relative); every later B test, generator
   and bench tool imports it.
+  **What B01 freezes, and what it only defines (revision 4, Group A):** the framing and PROBE, PROBE_ACK, HELLO (with
+  `host_kind 4` = update-only, FX-A2), HELLO_ACK (with `boot_id` and `schema_hash`, FX-A6/FX-A8), HEARTBEAT, ERROR and
+  ACK are frozen here (FX-A4); DFU_* in their 512-byte form (FX-A1) and DFU_CONFIRM (FX-C16) are defined here and frozen
+  after the P7 bench (B10); everything else at B18. `bp_schema.py` also carries, per type, its ACK deadline and re-send
+  budget (FX-A3, appendix protocol §3.4) and the `displayed` flag of every code (FX-G5); `render.py` writes the
+  `schema_hash` of each protocol version into both codecs and the IPC header with its `len u32` and
+  `IPC_MAX_PAYLOAD` (FX-A7). The first frozen firmware announces `proto_min = 1`.
 - **dependsOn** []. **externalGates** [].
 - **layers** native-protocol (new), native-firmware/core (new), tests, repo-config (.gitignore).
 - **files.may** `native/README.md`, `native/protocol/**`, `native/firmware/core/bp_frame.*`,
@@ -195,6 +234,21 @@ No WP edits `CLAUDE.md` except B19. **`files.mustNot` common to every WP** (`COM
      `robotis_ai_setup/tests/test_native_*.py` contains the string `feetech_arm_node.py`, `feetech_bus.py`,
      `feetech_geometry.py`, `feetech_provision.py` or `capture_timeline.py` outside an import of `reference_paths` (AST
      string-constant scan), so spec C's later move of the driver (C7-06) is one edit.
+  9. `test_native_protocol_frozen.py::FrozenAtB01::test_bootstrap_layouts_and_framing` (FX-A4): the rendered layouts
+     of PROBE, PROBE_ACK, HELLO, HELLO_ACK, HEARTBEAT, ERROR, ACK and the framing constants equal
+     `native/protocol/FROZEN-BOOTSTRAP.json` (written by this WP; a change fails unless a new protocol version is
+     added beside it); `FrozenAfterP7` and `FrozenAtB18` are present and skipped with their milestone named until
+     B10 and B18 add their files. There is no "v0" test.
+  10. `test_native_protocol_codec.py::Dfu512::test_resume_detail_is_exact` (FX-A1): the codec vectors include a
+     DFU_DATA of 512 B, a last shorter chunk, and `dfu_offset` ACKs whose `detail · 512` equals `bytes_written` at every
+     drop point 1…3 999 (P39); a DFU_DATA of 513 B or at an offset not divisible by 512 is refused by the decoder.
+  11. `test_native_protocol_codec.py::Deadlines::test_every_command_type_has_a_deadline` (FX-A3): every H→B type with
+     a `cmd_id` has an ACK deadline and a re-send budget in `bp_schema.py`, the flash class ≥ 1 s, DFU_BEGIN/END ≥ 5 s,
+     PASSTHROUGH = its `timeout_ms` + 100 ms.
+  12. `test_native_protocol_codec.py::SchemaHash::test_changes_with_any_layout` (FX-A8): changing one field type or
+     order of any message of a version changes its `schema_hash`; whitespace and comments in `bp_schema.py` do not.
+  13. `test_native_protocol_codec.py::IpcHeader` (FX-A7): an IPC frame of 1 048 576 payload bytes round-trips; one of
+     1 048 577 is refused by both codecs; the serial decoder still refuses a payload > 1024.
 - **failing test** `robotis_ai_setup/tests/test_native_protocol_frame.py::ProbeFrame::test_probe_is_not_a_feetech_packet`
   — input: the `PROBE` message of the schema; asserts the golden bytes above and the Feetech parser's refusal. Fails
   today: `native/protocol/edubotics_boardproto` does not exist. The golden bytes were computed for the pinned layout
@@ -211,10 +265,20 @@ No WP edits `CLAUDE.md` except B19. **`files.mustNot` common to every WP** (`COM
   (built by binding the extracted methods onto a stub, the `_TorqueStubNode` pattern, never re-typed); `glide_home()`
   = `build_boot_home` + `interpolate_trajectory` + `rad_to_command_tick` at 50 Hz, preceded by
   `boot_home_floor_decision`; `hold()`; `health()` (READ 62..70 + READ 40 per servo); `torque_off()`.
-  `lib/bench_bus.py` subclasses `FeetechBus` and allows register-40 value 2 only when constructed with
-  `allow_damping=True` and only through `write_damping(sid, torque_limit)`; value 128 stays refused. `lib/record.py`
+  `lib/bench_bus.py` subclasses `FeetechBus` for the bench's extra reads (the LEADER-LIMP one-servo enable included);
+  its register-40 rule is the driver's {0, 1} (value 2 and 128 refused: the damping bench is dropped, owner R5).
+  **The 12 arms** of acceptance 1 (and of B08's choke-point test) are one enumerated, shared module,
+  `native/devboard/edubotics_devboard/arm_cases.py` (pure data plus a fake-serial reply builder; written by B06, which
+  has no external gate, so B08 can use it without waiting for B02's bench records — FX-G2, FX-B6): (1) all six at HOME ticks; (2) joint 3 at tick 4060 (edge); (3) joint 2 at tick 2047, one below its window
+  (pull-in); (4) servo 4 silent on the seed read; (5) servo 2 silent on both post-energise reads; (6) joint 3 wrapped
+  4090 → 5 after the enable (wrong way); (7) joint 1 at tick 39 (edge, far outside its window); (8) joint 3 at tick
+  4055 (one below the refused band, allowed); (9) the claw at tick 1748, 300 below its window (pull-in); (10) servo 5
+  missing on the first post-energise read and present on the second (energised); (11) a redundant energise of a
+  torqued arm with joint 3 at 4060 and no bus fault (transition gate false: re-seeded, not refused); (12) the same
+  with the bus-fault latch up (`edge`: the latch widens the gate). `lib/record.py`
   writes and validates the record schema `native/bench/schema/bench-record-1.json` (appendix proofs §1). Scripts per
-  appendix proofs §2: `rg_h1_hold_home.py`, `b2_power.py`, `b7_goal_write_autotorque.py`, `b9_register_dump.py`,
+  appendix proofs §2: `rg_h1_hold_home.py` (incl. R5's long hold and limp-fall record), `b2_power.py`,
+  `b7_goal_write_autotorque.py`, `b9_register_dump.py`,
   `vr_checks.py`, `teleop_lag.py` (the analyzer shared with B17), `omx/record_teleop_pair.py` (rclpy, run inside the
   WSL product's `physical_ai_server` container). Owner runbook `native/bench/README.md` (German-free; English bench
   instructions with safety notes: hand near the 12 V switch, never under the arm). **No OMX train-and-run baseline is
@@ -222,24 +286,26 @@ No WP edits `CLAUDE.md` except B19. **`files.mustNot` common to every WP** (`COM
   gate for it in this spec. The V1's train-and-run success bar is **set by the owner's judgement at the trial gate**
   (spec C's `TRIAL-PASSED`), not derived from a measured OMX rate; this amends PLAN §5's "Pass bars" for that gate
   only. The OMX teleop-lag baseline (no spend) stays.
-- **dependsOn** []. **externalGates** owner bench sessions with the pilot V1 on its plain adapter: RG-H1, B2a–d, B7
+- **dependsOn** [B06] (the shared `arm_cases.py` only). **externalGates** owner bench sessions with the pilot V1 on its plain adapter: RG-H1 (with its
+  long hold and the limp-fall record of R5), B2a–d, B7
   (single loose servo), B9 (incl. esptool chip info), VR1/VR3/VR4/VR9/VR11/VR16 records, VR5–VR8/VR10/VR12–VR15 under
   today's WSL product; the OMX teleop-lag baseline (OMX-LAG); owner approval of every proposed bar (appendix proofs §2).
 - **layers** native-bench (new, bench only), tests.
 - **files.may** `native/bench/**`, `robotis_ai_setup/tests/test_native_bench_*.py`, `native/README.md`.
-  **files.mustNot** `COMMON_MUSTNOT`, `tools/**`, `native/armlink/**`, `native/protocol/edubotics_boardproto/**`.
+  **inputs (read-only)** `native/devboard/edubotics_devboard/arm_cases.py` (B06's).
+  **files.mustNot** `COMMON_MUSTNOT`, `tools/**`, `native/armlink/**`, `native/protocol/edubotics_boardproto/**`,
+  `native/devboard/**`.
 - **testCommands**
   - `cd robotis_ai_setup && python3 -m unittest discover -s tests -p 'test_native_bench_*.py' -v`
   - `cd robotis_ai_setup && python3 -m unittest discover -s tests -p 'test_feetech_*.py'` (driver untouched: today
     `Ran 324 … OK`, §12 P2)
   - full regression.
 - **acceptance**
-  1. `test_native_bench_arm.py::EnergiseMatchesDriver::test_same_bytes_as_driver_set_torque`: for 12 simulated arms
-     (fake serial replies: all in-window; joint 3 at tick 4060 (edge); joint 2 at 2047 outside window; a servo silent
-     on the post-energise read; a wrong-way present), the packet list `bench_arm.energise()` writes equals byte for
-     byte the list the driver's extracted `set_torque(True)` writes on the same replies, and the refusal kind equals.
-  2. `test_native_bench_bus.py`: value 2 refused without `allow_damping`; 128 refused always; `write_damping` exists
-     only on `BenchBus`.
+  1. `test_native_bench_arm.py::EnergiseMatchesDriver::test_same_bytes_as_driver_set_torque`: for the 12 enumerated
+     arms of `arm_cases.py` (above), the packet list `bench_arm.energise()` writes equals byte for byte the list the
+     driver's extracted `set_torque(True)` writes on the same replies, and the refusal kind equals;
+     `test_native_bench_arm_cases.py::TwelveArms` fails if the module holds any other number or an unnamed case.
+  2. `test_native_bench_bus.py`: register-40 values 2 and 128 refused always (no damping method exists).
   3. `test_native_bench_fences.py::ProductNeverImportsBench`: no module under `native/armlink`, `native/protocol`,
      `native/firmware` imports `native.bench`/`bench` (AST).
   4. `teleop_lag.py` recovers a synthetic 37 ms lag within ±1 ms on 5 joints with noise (seeded) and reports per-joint
@@ -253,94 +319,113 @@ No WP edits `CLAUDE.md` except B19. **`files.mustNot` common to every WP** (`COM
 - **risk** high (bench code energises and moves a real arm). **lenses** correctness, delivery, regression.
 
 #### B03 — HAT (A) firmware skeleton and the diagnostic build; B1 bus timing, B3 port-open reset
-- **summary.** ESP-IDF project `native/firmware/hat_a/` on the pinned image (D-B3): `CMakeLists.txt` with
-  `idf_build_set_property(MINIMAL_BUILD ON)`, `partitions.csv` (nvs 0x6000, otadata 0x2000, phy_init 0x1000,
-  ota_0 0x20000 + 0x1E0000, ota_1 0x1E0000; partition table at 0x10000, 4 MB flash ASSUMPTION until B9 reads the
-  flash ID), `sdkconfig.defaults` + `sdkconfig.defaults.{prod,bench,diag}` (appendix protocol §8),
-  `build.sh --variant {prod|bench|diag} [--check-repro] [--map-check]` (runs `idf.py build` twice in two different
-  container paths and compares sha256 with `--check-repro`; with `--map-check` greps the map file and fails on any
-  linked section from `libnet80211|libpp|libcoexist|libbtdm|libwpa|libphy` for `prod`/`diag`). HAL `hal_esp32.c`
-  (UART0 host 2 Mbaud, UART1 bus 1 Mbaud pins 19/18, `esp_timer` 100 Hz ISR notify, bus task pinned core 1 at
-  `configMAX_PRIORITIES-2`, link task core 0, RTC_NOINIT boot counter, `esp_reset_reason`, chip revision, MAC). The
-  bootstrap subset of the protocol (PROBE/PROBE_ACK, HELLO/HELLO_ACK, HEARTBEAT, ERROR, LOG) and the read-only boot
-  probe report in HELLO_ACK (pings 1–16, model, fingerprint registers, Torque_Enable). Diag-only commands
-  `DIAG_BUS_TIMING` (shapes: SR(56,6)×{6}, SR(56,15), READ(62,9)+READ(40,1), SW(41,1 B) of the value just read back),
-  `DIAG_ECHO`. Bench host scripts `native/bench/b1_bus_timing.py`, `b3_port_open_reset.py` (also spike S13b),
-  `native/bench/s13c_echo_latency.py`. Flashing runbook in `native/bench/README.md` (owner; host `esptool==4.12.0`,
-  the version in the pinned image, §12 P14; every image is signed with `sign_release.sh` before it is flashed; that an
-  unsigned one is not booted is PLAUSIBLE from §12 P30 and proven by the HIL checklist).
-  **Signing and key custody (Q-B3; every image that boots on a HAT needs the owner's signature, D-B12, §12 P30).**
-  `build.sh` compiles `native/firmware/keys/release_pub.pem` as `CONFIG_SECURE_BOOT_VERIFICATION_KEY` (and fails with
-  a clear message while that file is absent), `--check-key` finds that PEM's text in both `bootloader.bin` and the app,
-  and every build writes `build/<variant>/BUILD-MANIFEST.json` (variant, app/bootloader sha256, `build_number`, commit,
-  `repro` = both builds identical or `not_checked`, `map_check` = `pass`/`fail`/`not_checked`, `key` = sha256 of the
-  compiled public key, `scratch_key` true/false). Until the owner's public key is committed, proof builds use
-  `--scratch-key` (a throwaway public key in a temp directory outside the repo, its private half never written; such
-  an image is never flashed and `sign_release.sh` refuses it). `native/firmware/hat_a/sign_release.sh --channel bench
-  --image <unsigned.bin> --key <path>` (D-B19; `bench` covers `diag` and `bench` images and the P7 update images):
-  run by the owner on the host with the encrypted medium mounted; exits 2 before reading anything when `CI` or
-  `GITHUB_ACTIONS` is set, when the key path resolves (symlinks followed) inside the git work tree, or when it is
-  missing; signs with `openssl dgst -sha256 -sign "$KEY"` (the PEM may be passphrase-protected: openssl prompts),
-  converts with `sig_der_to_raw.py` (stdlib DER parser → 64-byte r‖s), assembles and verifies in the pinned container
-  with the committed public key only (`espsecure.py sign_data --version 1 --pub-key keys/release_pub.pem --signature
-  sig.raw`, then `verify_signature`), and writes `SIGNED-MANIFEST.json` beside the output (unsigned and signed sha256,
-  `build_number`, variant, channel, commit, key fingerprint). It logs "key: (outside the repository)", never the
-  path, copies nothing, and its temp files (`umask 077`) hold only the digest and the signature.
+- **summary.** ESP-IDF project `native/firmware/hat_a/` on the pinned image (D-B3, **v6.1.1**): `CMakeLists.txt` with
+  `idf_build_set_property(MINIMAL_BUILD ON)` and `PROJECT_VER "b<n>-<variant>"`, `main/CMakeLists.txt` linking with
+  `-u bp_image_desc` (the custom image description at offset 288, appendix protocol §3.6; without the flag the linker
+  drops it, §12 P42), `partitions.csv` (nvs 0x6000, otadata 0x2000, phy_init 0x1000, ota_0 0x20000 + 0x1E0000, ota_1
+  0x1E0000; partition table at 0x10000, 4 MB flash ASSUMPTION until B9 reads the flash ID), `sdkconfig.defaults` +
+  `sdkconfig.defaults.{prod,bench,diag}` (appendix protocol §8: signatures **checked on update only**, owner R2),
+  `build.sh --variant {prod|bench|diag} [--check-repro] [--map-check] [--check-key] [--qemu-vectors]
+  [--scratch-key|--bench-key <pub>]` (runs `idf.py build` twice in two different container paths and compares sha256
+  with `--check-repro`; with `--map-check` greps the map file and fails on any linked section from
+  `libnet80211|libpp|libcoexist|libbtdm|libwpa|libphy` for `prod`/`diag`; with `--qemu-vectors` builds B07a/B07's
+  guard-vector runner for esp32 and runs it under the image's `qemu-system-xtensa`, comparing every family's hash with
+  the driver's, FX-B4 — the families exist from B07 on, so B03 runs the harness on B07a's families and B07 adds the
+  rest). HAL `hal_esp32.c` (UART0 host 2 Mbaud, UART1 bus 1 Mbaud pins 19/18, `esp_timer` 100 Hz ISR notify, bus task
+  pinned core 1 at `configMAX_PRIORITIES-2`, link task core 0, RTC_NOINIT boot counter (diagnostic only),
+  `esp_reset_reason`, chip revision, MAC, the random `boot_id` drawn inside `bootloader_random_enable()`/`disable()`,
+  IO0 as an input with pull-up for the BOOT key, R4). The bootstrap subset of the protocol (PROBE/PROBE_ACK,
+  HELLO/HELLO_ACK incl. the update-only session, HEARTBEAT, ERROR, LOG) and the read-only boot probe report in
+  HELLO_ACK (pings 1–16, model, fingerprint registers through B07a's `fingerprint_check`, Torque_Enable, register 42 of
+  torqued servos). Diag-only commands `DIAG_BUS_TIMING` (shapes: SR(56,6)×{6}, SR(56,15), READ(62,9)+READ(40,1),
+  SW(41,1 B) of the value just read back), `DIAG_ECHO`; the read-only `DIAG_STATE_RING` (every variant, FX-D4). Bench
+  host scripts `native/bench/b1_bus_timing.py`, `b3_port_open_reset.py` (also spike S13b; counts resets by `boot_id`
+  and `uptime_ms`, never by `boot_count` or the reset reason — an EN-pin reset reads `ESP_RST_POWERON` on the ESP32 and
+  RTC_NOINIT survives only software restarts, FX-A6), `native/bench/s13c_echo_latency.py`. Flashing runbook in
+  `native/bench/README.md` (owner; host esptool `5.6.0`, the version in the pinned image, §12 P42; `diag` and `bench`
+  images are flashed **unsigned** by esptool, R2, so B03 needs no owner key at all).
+  **Keys and signing (Q-B3, R2; the release key's public half is first needed at B10, its private half first signs at
+  gate `PILOT-FW-1`).** `build.sh` compiles the variant's public
+  key as `CONFIG_SECURE_BOOT_VERIFICATION_KEY` (appendix protocol §8): `prod`/`diag` → `native/firmware/keys/
+  release_pub.pem`, or, until the owner's public key is committed, `--scratch-key` (a throwaway public key in a temp
+  directory outside the repo, its private half never written; `sign_release.sh` refuses such an image, and a
+  scratch-key `diag` image is fine on the bench because it is never signed); `bench` → `--bench-key <pub>` (the bench
+  session's own key, never committed). `--check-key` finds the compiled PEM's text **in the app and not in
+  `bootloader.bin`** (the proof that boot verification is off, §12 P42), and every build writes
+  `build/<variant>/BUILD-MANIFEST.json` (variant, app/bootloader sha256, `build_number`, commit, `repro` = both builds
+  identical or `not_checked`, `map_check` = `pass`/`fail`/`not_checked`, `qemu_vectors` = `pass`/`fail`/`not_checked`,
+  `key` = sha256 of the compiled public key, `key_kind` = `release`/`scratch`/`bench`).
+  `native/firmware/hat_a/sign_release.sh --channel bench --image <unsigned.bin> --key <path>` (D-B19; `bench` signs
+  `bench` images with the bench key, for P7's update images): run on the host with the key's medium mounted; exits 2
+  before reading anything when `CI` or `GITHUB_ACTIONS` is set, when the key path resolves (symlinks followed) inside
+  the git work tree, or when it is missing; signs with `openssl dgst -sha256 -sign "$KEY"` (the PEM may be
+  passphrase-protected: openssl prompts), converts with `sig_der_to_raw.py` (stdlib DER parser → 64-byte r‖s),
+  assembles and verifies in the pinned container with the public key only (`espsecure sign_data --version 1 --pub-key
+  <pub> --signature sig.raw`, then `verify_signature`), and writes `SIGNED-MANIFEST.json` beside the output (unsigned
+  and signed sha256, `build_number`, variant, channel, commit, key fingerprint). It logs "key: (outside the
+  repository)", never the path, copies nothing, and its temp files (`umask 077`) hold only the digest and the
+  signature. The signature is randomised (host ECDSA, §12 P43), so the script never claims two signings are equal.
   `native/KEYS.md` (the custody runbook, English): the three owner-held keys — the firmware release key and the
   provisioning-authority key (ECDSA P-256, this spec) and the app update-manifest key (Ed25519, spec C C7-02, gate
-  `OWNER-UPDATE-KEY`; one section reserved for spec C's signing procedure); generated by the owner on his own machine
-  with the network off (`openssl ecparam -name prime256v1 -genkey -noout | openssl ec -aes256 -out
-  <medium>/<name>.pem`), kept on an encrypted medium that is mounted only while signing or provisioning (a second
-  encrypted copy stored apart is recommended; the owner decides); never in the repository, a CI secret, a cloud drive,
-  a container, the build session's machine or a log; only the public halves (`openssl ec -pubout`) are handed over
-  and committed under `native/firmware/keys/`.
-- **dependsOn** [B01]. **externalGates** `OWNER-KEYS`: the owner has generated the release key and the
-  provisioning-authority key per `native/KEYS.md` and handed over the two public PEMs (Q-B3 = (a)); the owner signs
-  the `diag` image with `sign_release.sh --channel bench`, flashes it onto HAT (A) #1 with the V1 follower bus
-  connected and SW1 in the ESP32 position; runs B1 and B3 (Windows, standard user) and S13c; owner approves B1/B3 bars.
+  `OWNER-UPDATE-KEY`; one section reserved for spec C's signing procedure) — plus the bench key (a session key, made
+  and discarded at the bench, never a release key); generated by the owner on his own machine with the network off
+  (`openssl ecparam -name prime256v1 -genkey -noout | openssl ec -aes256 -out <medium>/<name>.pem`), kept on an
+  encrypted medium that is mounted only while signing or provisioning (a second encrypted copy stored apart is
+  recommended; the owner decides); never in the repository, a CI secret, a cloud drive, a container, the build
+  session's machine or a log; only the public halves (`openssl ec -pubout`) are handed over and committed under
+  `native/firmware/keys/`. Rotation: a signed update carries the new public key (§10).
+- **dependsOn** [B01, B07a] (B07a's bus codec, register-40 rule and fingerprint, FX-B6). **externalGates** the owner
+  flashes the unsigned `diag` image onto HAT (A) #1 with esptool, the V1 follower bus connected and SW1 in the ESP32
+  position; runs B1 and B3 (Windows, standard user) and S13c; owner approves B1/B3 bars. (`OWNER-KEYS` moved to B10,
+  owner R2.)
 - **layers** native-firmware (new), native-bench, tests.
-- **files.may** `native/firmware/hat_a/**`, `native/firmware/core/**` (bootstrap handlers, `bp_hal.h`),
-  `native/firmware/host/**`, `native/firmware/keys/release_pub.pem`, `native/firmware/keys/provision_authority_pub.pem`
-  (public files from the owner, committed verbatim), `native/KEYS.md`, `native/bench/b1_*.py`, `native/bench/b3_*.py`,
-  `native/bench/s13c_*.py`, `native/bench/README.md`, `robotis_ai_setup/tests/test_native_hat_a_*.py`,
+- **files.may** `native/firmware/hat_a/**`, `native/firmware/core/**` (bootstrap handlers, `bp_hal.h`; not B07a's
+  files), `native/firmware/host/**`, `native/firmware/keys/release_pub.pem`,
+  `native/firmware/keys/provision_authority_pub.pem` (public files from the owner, committed verbatim when they
+  arrive), `native/KEYS.md`, `native/bench/b1_*.py`, `native/bench/b3_*.py`, `native/bench/s13c_*.py`,
+  `native/bench/README.md`, `robotis_ai_setup/tests/test_native_hat_a_*.py`,
   `robotis_ai_setup/tests/test_native_core_*.py`, `robotis_ai_setup/tests/test_native_keys.py`.
   **files.mustNot** `COMMON_MUSTNOT`, `tools/**`, `native/armlink/**`, any private key anywhere.
 - **testCommands**
   - `cd robotis_ai_setup && python3 -m unittest discover -s tests -p 'test_native_hat_a_*.py' -v`
   - `cd robotis_ai_setup && python3 -m unittest discover -s tests -p 'test_native_core_*.py' -v`
   - `cd robotis_ai_setup && python3 -m unittest discover -s tests -p 'test_native_keys.py' -v`
-  - `native/firmware/hat_a/build.sh --variant diag --check-repro --map-check --check-key` (local Docker; `--scratch-key`
-    until `OWNER-KEYS`)
-  - `native/firmware/hat_a/build.sh --variant prod --check-repro --map-check --check-key` (local Docker; same)
+  - `native/firmware/hat_a/build.sh --variant diag --check-repro --map-check --check-key --qemu-vectors` (local
+    Docker; `--scratch-key` until the owner's public key is committed)
+  - `native/firmware/hat_a/build.sh --variant prod --check-repro --map-check --check-key --qemu-vectors` (local
+    Docker; same)
   - `native/firmware/hat_a/sign_release.sh --self-test` (local, Docker): generates a throwaway passphrase-protected
     key pair in a temp directory outside the repo, runs the same openssl → `sig_der_to_raw.py` → espsecure assemble →
-    verify path over a random 4 KiB file, expects "Signature is valid" and, with a second throwaway public key, "Signature
-    is not valid", then deletes both (the replay of §12 P29); it never reads `native/firmware/keys/`
+    verify path over a random 4 KiB file, expects "Signature is valid" and, with a second throwaway public key,
+    "Signature is not valid", then deletes both (the replay of §12 P29/P43); it never reads `native/firmware/keys/`
 - **acceptance**
   1. `test_native_hat_a_config.py::NoEfuseBurningConfig::test_no_option_that_burns_efuses`: none of
      `CONFIG_SECURE_BOOT=y`, `CONFIG_SECURE_FLASH_ENC_ENABLED=y`, `CONFIG_BOOTLOADER_APP_ANTI_ROLLBACK=y`,
-     `CONFIG_SECURE_BOOT_V2_ENABLED=y`, `CONFIG_SECURE_UART_ROM_DL_MODE_*=y`, `CONFIG_ESP32_DISABLE_BASIC_ROM_CONSOLE=y`
-     appears in any `sdkconfig.defaults*`; `CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y`,
-     `CONFIG_SECURE_SIGNED_APPS_NO_SECURE_BOOT=y`, `CONFIG_SECURE_SIGNED_APPS_ECDSA_SCHEME=y`,
-     `CONFIG_SECURE_SIGNED_ON_UPDATE_NO_SECURE_BOOT=y`, `CONFIG_SECURE_SIGNED_ON_BOOT_NO_SECURE_BOOT=y`,
-     `CONFIG_ESP_CONSOLE_NONE=y`, `CONFIG_APP_REPRODUCIBLE_BUILD=y` do.
+     `CONFIG_SECURE_BOOT_V2_ENABLED=y`, `CONFIG_SECURE_UART_ROM_DL_MODE_*=y`, `CONFIG_ESP32_DISABLE_BASIC_ROM_CONSOLE=y`,
+     **`CONFIG_SECURE_SIGNED_ON_BOOT_NO_SECURE_BOOT=y`** (R2) appears in any `sdkconfig.defaults*`;
+     `CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y`, `CONFIG_SECURE_SIGNED_APPS_NO_SECURE_BOOT=y`,
+     `CONFIG_SECURE_SIGNED_APPS_ECDSA_SCHEME=y`, `CONFIG_SECURE_SIGNED_ON_UPDATE_NO_SECURE_BOOT=y`,
+     `CONFIG_ESP_CONSOLE_NONE=y`, `CONFIG_APP_REPRODUCIBLE_BUILD=y` do; the `Dockerfile`/`build.sh` image reference
+     equals D-B3's digest.
   2. `test_native_core_diag.py::DiagIsReadOnly::test_diag_never_writes_goal_or_torque`: the host-built core with a
      recording HAL answers PROBE, HELLO and `DIAG_BUS_TIMING` for every shape; the recorded bus writes contain no
      WRITE/SYNC_WRITE whose span reaches registers 40 or 42–47, and the only write at all is the 1-byte SYNC_WRITE at 41.
   3. `test_native_core_includes.py::CoreHasNoIdfIncludes`: no file under `native/firmware/core/` includes an
      `esp_*`, `freertos/*`, `driver/*` or `hal/*` header.
   4. Locally: `build.sh --check-repro` prints two identical sha256 for app and bootloader; `--map-check` prints 0
-     linked radio sections (probe evidence: §12 P14); `--check-key` finds the compiled public key's PEM text in both
-     `bootloader.bin` and the app (§12 P30); `BUILD-MANIFEST.json` records all three outcomes.
+     linked radio sections; `--check-key` finds the compiled public key's PEM text in the app and not in
+     `bootloader.bin`; `--qemu-vectors` reports equal hashes; `BUILD-MANIFEST.json` records all four outcomes (probe
+     evidence: §12 P42, P44).
   5. External: B1 record shows the proposed bars met (appendix proofs B1) or a decided fix chosen; B3 record shows
-     0 resets in 1 000 open/close cycles with DTR/RTS deasserted before open, and the count with pyserial defaults.
+     0 resets in 1 000 open/close cycles with DTR/RTS deasserted before open, and the count with pyserial defaults —
+     resets counted by a changed `boot_id`.
   6. `test_native_hat_a_signing.py::Custody` (runs `sign_release.sh` under `bash` with a stub `openssl` and a stub
      `docker` on `PATH` that record their argv): exit 2 and no stub called when `CI=true` or `GITHUB_ACTIONS=true`;
      exit 2 for a key path inside the work tree, also through a symlink placed outside it; exit 2 for a missing key;
      stdout and stderr never contain the key path; the key path appears in exactly one stub call, the host `openssl
-     dgst -sha256 -sign` (never in a `docker` argv, never in a `cp`/`mv`/`cat`); the container sees only
-     `native/firmware/keys/release_pub.pem`, the unsigned image and the raw signature; a `scratch_key: true` manifest
-     is refused (exit 3).
+     dgst -sha256 -sign` (never in a `docker` argv, never in a `cp`/`mv`/`cat`); the container sees only the public
+     key, the unsigned image and the raw signature; a `key_kind: scratch` manifest is refused (exit 3); `--channel
+     bench` refuses a `prod` image and the release key's fingerprint (exit 3: the release key signs only pilots).
   7. `test_native_hat_a_signing.py::DerToRaw`: `sig_der_to_raw.py` turns 1 000 DER ECDSA-P256-SHA256 signatures made
      with `cryptography` (a key generated in memory by the test, never written) into 64-byte r‖s that verify with the
      same public key; truncated, over-long and non-INTEGER DER are refused. Under `GITHUB_ACTIONS` a missing
@@ -349,9 +434,13 @@ No WP edits `CLAUDE.md` except B19. **`files.mustNot` common to every WP** (`COM
      `robotis_ai_setup/tests/test_native_*.py` contains a PEM private-key header (the needle is assembled at run time,
      so the test never matches itself; `robotis_ai_setup/tests/` as a whole is NOT scanned: today's
      `test_phone_camera.py` carries a dummy RSA PEM marked `gitleaks:allow`, §12 P32); `native/firmware/keys/` holds
-     only `*_pub.pem`, each a `PUBLIC KEY` PEM of curve P-256; no file under `.github/` names `sign_release.sh` or
-     `--authority-key` (no CI run ever signs or provisions, Q-B3).
+     only `release_pub.pem` and `provision_authority_pub.pem` (when present), each a `PUBLIC KEY` PEM of curve P-256;
+     no file under `.github/` names `sign_release.sh` or `--authority-key` (no CI run ever signs or provisions, Q-B3).
   9. Locally: `sign_release.sh --self-test` passes (testCommands).
+  10. `test_native_core_boot.py::BootIdAndKey` (host core, recording HAL): HELLO_ACK carries a `boot_id` that changes on
+     every injected reset and the `schema_hash` of the accepted version; an update-only HELLO (`host_kind 4`) at the
+     firmware's `proto_max` is accepted while a normal HELLO outside the range is refused `firmware_too_old`, and in it
+     an ENERGISE is answered `update_only_session` (FX-A2, FX-A6, FX-A8).
 - **failing test** `test_native_hat_a_config.py::NoEfuseBurningConfig::test_no_option_that_burns_efuses` (input: every
   `sdkconfig.defaults*` file; fails today: files absent), `DiagIsReadOnly` above, and
   `test_native_hat_a_signing.py::Custody::test_refuses_under_ci_before_touching_anything` (input: `CI=true`, an existing
@@ -369,7 +458,10 @@ No WP edits `CLAUDE.md` except B19. **`files.mustNot` common to every WP** (`COM
   `s12_session_cookie.py`, `s13_serial.py` (PC-only parts), `s16_msmf.py` (no S14: the WSL-export spike was dropped
   with the data import, owner Q-C3; `s11_timers.py`
   also proves that two processes' `time.monotonic_ns()` are one clock — the premise of the seam's clock mapping, §8.7 —
-  by the bracket test of §12 P26, 10 000 round trips); the S7 lock
+  by the bracket test of §12 P26, 10 000 round trips — and the Windows leg of the IPC (FX-E1): a
+  `multiprocessing.Pipe()` end handed to a child through `STARTUPINFO.lpAttributeList['handle_list']`, the child
+  wrapping the number, a silent child costing only the 2 s handshake, EOF within 100 ms after the peer dies once the
+  parent closed its copies, and a third process (also `ebspike2`) finding nothing to connect to); the S7 lock
   `native/spikes/windows/stack/spike-lock-cp313-win.txt` compiled with the pinned uv of `.github/scripts/uv-requirements.lock`
   (`uv pip compile --python-platform x86_64-pc-windows-msvc --python-version 3.13 --generate-hashes`; spike-only, not
   the product lock). The workflow definition `native/spikes/github/windows-spikes.yml` (draft linted clean, §12 P16;
@@ -377,7 +469,8 @@ No WP edits `CLAUDE.md` except B19. **`files.mustNot` common to every WP** (`COM
   startsWith(github.ref_name, 'spike/all')`). School-PC kit `native/spikes/windows/schoolpc/run_all.ps1` + README.
   Results land in `native/spikes/results/<github|schoolpc>/<spike>.json`; `native/spikes/DECISIONS.md` carries the
   decided fix for every failure (appendix proofs §3.3).
-- **dependsOn** [B03] (S13c/S13b need the `diag` firmware). **externalGates** the build session pushes
+- **dependsOn** [] (FX-B6: S13b/S13c, the two spikes that need the `diag` firmware, are B03's scripts and run in B03's
+  bench session; nothing else here waits for firmware). **externalGates** the build session pushes
   `spike/platform-<yyyymmdd>-<n>` and `spike/stack-<yyyymmdd>-<n>` (pre-approved, §3.4); the owner runs the school-PC
   kit as a standard user; results reviewed; decided fixes recorded.
 - **layers** native-spikes (new), tests.
@@ -421,7 +514,9 @@ No WP edits `CLAUDE.md` except B19. **`files.mustNot` common to every WP** (`COM
 - **acceptance**
   1. `test_native_spikes_sandbox.py::EscapeMatrixIsComplete::test_every_s5_attempt_listed`: the S5 attempt table
      equals exactly {`open_broker_process`, `open_engine_process`, `write_outside_run_dir`, `create_global_object`,
-     `enumerate_pipes`, `dpapi_unprotect_user_blob`, `shellexecute_runas`, `breakaway_from_job`}; S1's must-fail set
+     `enumerate_pipes`, `dpapi_unprotect_user_blob`, `shellexecute_runas`, `breakaway_from_job`}, each with a
+     `severity` of `escape` or `information`, and `enumerate_pipes` is `information` (listing names grants no access;
+     its result is recorded, never escalated to O11, FX-E9); S1's must-fail set
      equals {`connect_loopback_engine_port`, `connect_internet`, `read_user_documents`, `open_engine_process`} and
      must-work {`open_run_pipe`, `import_socket_ctypes_subprocess`, `sys_monitoring_present`}.
   2. External: records for S1–S5, S-J (GitHub + school PC) with every check's expected/observed; failures carry a
@@ -442,9 +537,12 @@ No WP edits `CLAUDE.md` except B19. **`files.mustNot` common to every WP** (`COM
   ±1000, sign bit 10), status byte, Return_Delay turnaround, power-on `Torque_Enable 0`, the F3 switch
   (`goal_write_auto_torque`: off|out_of_window|always; default from B7, else `out_of_window`), fault injection (drop or
   corrupt a reply, silent servo, brown-out = RAM reset, overload bit, all-silent bus (SW1), extra devices at 7 and
-  11–16, a forced position offset to cross the seam). `SimBus` serves byte-level half-duplex transactions (PING, READ,
-  WRITE, SYNC_READ in list order, SYNC_WRITE broadcast) with a write log; `FakeSerial` is pyserial-shaped
-  (`read/write/reset_input_buffer/in_waiting/timeout`); deterministic injected time.
+  11–16, a forced position offset to cross the seam, an EEPROM commit delay while `Lock = 0` — the status reply of an
+  EEPROM WRITE delayed by `eeprom_commit_ms`, FX-D1, appendix protocol §9.2). `SimBus` serves byte-level half-duplex
+  transactions (PING, READ, WRITE, SYNC_READ in list order, SYNC_WRITE broadcast) with a write log; `FakeSerial` is
+  pyserial-shaped (`read/write/reset_input_buffer/in_waiting/timeout`); deterministic injected time.
+  `arm_cases.py`: the 12 enumerated arms of B02 and B08 (listed in B02's summary), as data plus a reply builder for
+  `FakeSerial` and a loader for `SimBus` (FX-G2, FX-B6).
 - **dependsOn** []. **externalGates** [] (B7/B9 values refine defaults later).
 - **layers** native-devboard (new), tests. **files.may** `native/devboard/**`,
   `robotis_ai_setup/tests/test_native_feetech_sim*.py`. **files.mustNot** `COMMON_MUSTNOT`, `tools/**`.
@@ -460,88 +558,142 @@ No WP edits `CLAUDE.md` except B19. **`files.mustNot` common to every WP** (`COM
   3. Brown-out injection makes `Torque_Enable` read 0 and RAM registers return to defaults.
   4. A `SYNC_READ` with servo 4 silent returns replies 1–3 only (the tail-break behaviour `FeetechBus.sync_read` relies
      on), and the driver's read-fail latch timeline (1.0 s wall clock) reproduces against the sim.
+  5. With `eeprom_commit_ms = 200` the real `tools/feetech_provision.provision` on a plain-adapter `FeetechBus(timeout_s
+     =0.2)` over the sim still succeeds, and with a 20 ms reply budget it fails (the delay is real; FX-D1).
+  6. `test_native_feetech_sim.py::ArmCases::test_twelve_named_cases` — exactly 12, each named, each loadable.
 - **failing test** `test_native_feetech_sim.py::DriverAgainstSim::test_probe_refuses_unprovisioned_sim_arm` (input: a
   factory-default sim arm; asserts the driver's own refusal text). Fails today: module absent.
 - **risk** medium (never shipped; but it is the oracle of the kernel tests). **lenses** correctness, regression.
 
-#### B07 — Firmware core I: servo-bus codec and the ported pure guards, proven by vectors from today's driver
-- **summary.** `native/firmware/core/fbus.{h,c}` (packet build/parse, checksum, LE16, sign-magnitude,
-  `bp_torque_enable_byte_in_span` + `bp_check_safe_torque_enable` returning an error code, applied to WRITE and to
-  every per-servo block of SYNC_WRITE before framing; allowlist `{0,1}` in `prod`/`diag`, `{0,1,2}` in `bench`),
-  `guards.{h,c}` (`edge_parked`, `wrong_way`, `cmd_clamp`, `seed_effective_goal`, `boot_band_ok`, `fingerprint_check`
-  with the extended register set of appendix protocol §6.2, `describe_status_bits` → code list), `arm_spec.py` →
-  `generated/bp_arm_spec.h` + `edubotics_boardproto/arm_spec_gen.py`. Vector generator
-  `native/protocol/vectors/gen_guard_vectors.py` (loads the driver read-only like `test_feetech_bus.py`; domains per
-  appendix protocol §6.3), host runner, and `test_native_guard_mutants.py` (compiles each listed mutant of `guards.c` /
-  `fbus.c` with a `-D` switch and asserts ≥ 1 vector fails).
-- **dependsOn** [B01]. **externalGates** owner sign-off per ported guard is collected at B09 (vectors here + HIL there).
-- **layers** native-firmware/core, native-protocol, tests. **files.may** `native/firmware/core/{fbus,guards}.*`,
-  `native/firmware/core/generated/**`, `native/firmware/host/**`, `native/protocol/arm_spec.py`,
-  `native/protocol/render.py`, `native/protocol/vectors/**`, `native/protocol/edubotics_boardproto/arm_spec_gen.py`,
-  `robotis_ai_setup/tests/test_native_guard_*.py`, `robotis_ai_setup/tests/test_native_arm_spec_*.py`.
-  **files.mustNot** `COMMON_MUSTNOT`, `tools/**`, `native/armlink/**`.
+#### B07a — Firmware core I-a: servo-bus codec, the register-40 rule, the EEPROM fingerprint (split out, FX-B6)
+- **summary.** The pieces B03's boot probe and HELLO_ACK need, so B03 no longer depends on all of B07:
+  `native/firmware/core/fbus.{h,c}` (packet build/parse, checksum, LE16, sign-magnitude decode over the full
+  −32767…32767 range, `bp_torque_enable_byte_in_span` + `bp_check_safe_torque_enable` returning an error code, applied to
+  WRITE and to every per-servo block of SYNC_WRITE before framing; allowlist `{0,1}` in **every** variant — the bench
+  damping value 2 is gone with owner R5), `guards.{h,c}`' `fingerprint_check` (the extended register set of appendix
+  protocol §6.2 without `Lock`, with `Return_Delay` compiled out until B9 and the per-model Phase byte only once B9
+  recorded it, FX-C9) and `describe_status_bits` → code list; `arm_spec.py` → `generated/bp_arm_spec.h` +
+  `edubotics_boardproto/arm_spec_gen.py`. Vector families `reg40_span`, `probe`, `status_bits` (appendix protocol §6.3),
+  their generator part, the host runner (built twice: default and `-funsigned-char`, FX-B4) and the mutants of these
+  families.
+- **dependsOn** [B01]. **externalGates** [].
+- **layers** native-firmware/core, native-protocol, tests. **files.may** `native/firmware/core/{fbus,guards}.*`
+  (fingerprint and status bits only), `native/firmware/core/generated/**`, `native/firmware/host/**`,
+  `native/protocol/arm_spec.py`, `native/protocol/render.py`, `native/protocol/vectors/**`,
+  `native/protocol/edubotics_boardproto/arm_spec_gen.py`, `robotis_ai_setup/tests/test_native_guard_*.py`,
+  `robotis_ai_setup/tests/test_native_arm_spec_*.py`. **files.mustNot** `COMMON_MUSTNOT`, `tools/**`,
+  `native/armlink/**`.
 - **testCommands** `cd robotis_ai_setup && python3 -m unittest discover -s tests -p 'test_native_guard_*.py' -v`;
   `… -p 'test_native_arm_spec_*.py' -v`; `python3 native/protocol/render.py --check`; full regression.
 - **acceptance**
-  1. Every vector family of appendix protocol §6.3 reports 0 mismatches in the sanitised C runner.
-  2. Each mutant of appendix protocol §6.4 (≥ 10, incl. `naive >= th`, `d <= m`, `4096 - m`, edge guard ignoring the
-     transition gate, span test `index <= len`, fingerprint window tolerance 2) fails ≥ 1 vector.
-  3. `test_native_arm_spec_lockstep.py`: `SERVO_IDS`, `JOINT_NAMES`, `JOINT_LIMITS_RAD`, `HOME_JOINTS_RAD`,
-     `GRIPPER_OPEN_RAD`, `_DEFAULT_SIGNS`, `WRITE_ACCELERATION`, `GOAL_SPEED_CAP_STEPS`, `SEED_SPEED_STEPS`,
-     `_DEFAULT_*` guard values, `_GOAL_EDGE_MARGIN_MAX_TICKS`, `POST_ENERGISE_READ_ATTEMPTS`, `READ_FAIL_STOP_S` equal the
+  1. The families `reg40_span`, `probe`, `status_bits` report 0 mismatches in the sanitised C runner, also with
+     `-funsigned-char`.
+  2. Mutants 7, 8, 9 of appendix protocol §6.4 fail ≥ 1 vector each.
+  3. `test_native_arm_spec_lockstep.py` (the arm-spec half): `SERVO_IDS`, `JOINT_NAMES`, `JOINT_LIMITS_RAD`,
+     `HOME_JOINTS_RAD`, `GRIPPER_OPEN_RAD`, `_DEFAULT_SIGNS`, `WRITE_ACCELERATION`, `GOAL_SPEED_CAP_STEPS`,
+     `SEED_SPEED_STEPS`, `_DEFAULT_*` guard values, `_GOAL_EDGE_MARGIN_MAX_TICKS`, `POST_ENERGISE_READ_ATTEMPTS`,
+     `READ_FAIL_STOP_S`, `BOOT_TORQUE_ON_ATTEMPTS`, `BOOT_TORQUE_ON_RETRY_S`, `PHYSICAL_TORQUE_REFUSALS` equal the
      driver's literals (AST); `ARM_MAX_TORQUE`, `GRIPPER_MAX_TORQUE`, `PROTECTION_CURRENT`, `OVERLOAD_TORQUE`,
      `RETURN_DELAY` equal `tools/feetech_provision.py`; `position_limit_window` equals `feetech_bus.position_limit_window`
      on every limit/sign pair; `LOOP_HZ` is the one deliberate difference (100 vs 50) and is listed in the test;
      `arm_spec.LEADER_MAX_TORQUE` is the literal 0 (owner Q-B2; its lockstep with the tool's own literal lands with B11)
      and the `probe` family includes `Max_Torque_Limit` 0 on every follower id, refused `max_torque` (appendix
-     protocol §6.2–§6.3).
+     protocol §6.2–§6.3); the passthrough register allowlist of appendix protocol §3.5 equals the set of registers
+     `tools/feetech_provision.provision` writes (AST of its `_write_verify_*`/`bus.write` calls, FX-C17).
+- **failing test** `test_native_guard_vectors.py::Reg40::test_c_matches_driver_span_rule` (input: the `reg40_span`
+  domain; fails today: no `fbus.c`).
+- **risk** high (the register-40 rule and the provisioning fingerprint — ask-first, §9). **lenses** correctness,
+  delivery, regression.
+
+#### B07 — Firmware core I-b: the ported pure guards, proven by vectors from today's driver
+- **summary.** `guards.{h,c}` (`edge_parked`, `wrong_way`, `cmd_clamp`, `seed_effective_goal`, `boot_band_ok`).
+  Vector generator `native/protocol/vectors/gen_guard_vectors.py` (loads the driver read-only like
+  `test_feetech_bus.py`; domains per appendix protocol §6.3, now over every decoded value −32767…32767 for `edge`,
+  `wrong_way` and `band`, FX-C8), host runner (default and `-funsigned-char`), the QEMU runner of `build.sh
+  --qemu-vectors` extended to these families (FX-B4), and `test_native_guard_mutants.py` (compiles each listed mutant
+  of `guards.c` with a `-D` switch and asserts ≥ 1 vector fails).
+- **dependsOn** [B07a]. **externalGates** owner sign-off per ported guard is collected at B09 (vectors here + HIL
+  there).
+- **layers** native-firmware/core, native-protocol, tests. **files.may** `native/firmware/core/guards.*`,
+  `native/firmware/core/generated/**`, `native/firmware/host/**`, `native/firmware/hat_a/build.sh` (the
+  `--qemu-vectors` family list only), `native/protocol/vectors/**`, `native/protocol/render.py`,
+  `robotis_ai_setup/tests/test_native_guard_*.py`. **files.mustNot** `COMMON_MUSTNOT`, `tools/**`, `native/armlink/**`.
+- **testCommands** `cd robotis_ai_setup && python3 -m unittest discover -s tests -p 'test_native_guard_*.py' -v`;
+  `python3 native/protocol/render.py --check`; `native/firmware/hat_a/build.sh --variant prod --qemu-vectors` (local
+  Docker); full regression.
+- **acceptance**
+  1. **B07's own families** — `edge`, `edge_gate`, `wrong_way`, `clamp`, `seed`, `band` (FX-B6: `choke_point`,
+     `read_fail`, `write_block` and `stop` are B08's; `convert`, `traj_accept` and `fw_notes` are B13's; `runaway` is
+     B15's) — report 0 mismatches in the sanitised C runner, also with `-funsigned-char`, and their QEMU hashes equal
+     the driver's (§12 P44 shows the harness on v6.1.1).
+  2. Mutants 1–6, 10, 12, 13 of appendix protocol §6.4 each fail ≥ 1 vector.
 - **failing test** `test_native_guard_vectors.py::WrongWay::test_c_matches_driver_over_full_error_domain` — input:
-  73 719 cases (error ∈ [−4095, 4095] × thresholds {0,1,401,2047,2048,2049,3000,4094,4095}); and
+  663 525 cases (error ∈ [−36862, 36862] × thresholds {0,1,401,2047,2048,2049,3000,4094,4095}); and
   `test_native_guard_mutants.py::test_ge_instead_of_gt_is_caught`. The probe (§12 P8–P9) showed a 1/16-grid set passes
   this mutant with 0 mismatches and the full-domain set catches it with 8.
 - **risk** high (Feetech torque-on guards and edge ceilings — ask-first, §9). **lenses** correctness, delivery, regression.
 
 #### B08 — Firmware core II: kernel, executor, watchdogs; the soft board
-- **summary.** `kernel.{h,c}` (state machine of appendix protocol §5; command handling; the torque choke point as one
-  synchronous sequence inside a bus cycle; read-only boot + adopt; read-fail latch; brown-out detection from the
-  round-robin READ 40), `executor.{h,c}` (512-waypoint ring, JUMP/FROM_CURRENT/APPEND, integer interpolation with
-  `div_round_half_away`, per-cycle command clamp, PATH_DECEL stop generator, HOLD_COMMANDED, HOLD_MEASURED),
-  `watchdog.{h,c}` (the heartbeat-fed link watchdog in MOVING/STOPPING/TELEOP/SETPOINT, the TELEOP stream watchdog;
-  appendix protocol §5.5), `health.{h,c}`. Python reference
-  `edubotics_boardproto/reference/{executor,stop,watchdog}.py` + generated vectors. Host library
-  `libbpkernel.{so,dylib}` (plain `-O1 -g`) and `native/devboard/edubotics_devboard/softboard.py` (ctypes; HAL over
-  `SimBus` or over a real plain adapter via pyserial; serves the board protocol on an in-process `FakeSerial` pair or
-  `socket://127.0.0.1:<port>`). Every soft-board scenario can dump a trace (`*.bptrace`: HAL inputs/outputs); the
-  sanitised host runner replays the traces and must produce identical outputs.
-- **dependsOn** [B06, B07]. **externalGates** [].
+- **summary.** `kernel.{h,c}` (state machine of appendix protocol §5 with every cell of the acceptance table of §5.1;
+  command handling; the torque choke point as one synchronous sequence inside a bus cycle, with the same-cycle
+  register-40 read-back and the one repeat of a torque-off, FX-C7; read-only boot + adopt — register 42 of every torqued
+  servo read and clamped into the window as the held goal, FX-C3a — and the `RESTART_HOLD` latch of a boot that
+  adopted, FX-C3b; read-fail latch; brown-out detection from the round-robin READ 40 and from the read-back; the BOOT
+  key's debounce, stop and `STOP_KEY` latch, R4; the update-only session and `link_stale`, FX-A2/FX-C5; the flash-write
+  rule and `flash_epoch`, FX-A3/FX-B5), `executor.{h,c}` (512-waypoint ring, JUMP/FROM_CURRENT/APPEND with APPEND
+  relative to the queue base, FX-C10, integer interpolation with `div_round_half_away`, per-cycle command clamp,
+  PATH_DECEL stop generator in integer µs with the `v = 0` branch, FX-C4, HOLD_COMMANDED, HOLD_MEASURED),
+  `watchdog.{h,c}` (the heartbeat-fed link watchdog in MOVING/STOPPING/TELEOP/SETPOINT, the TELEOP stream watchdog, and
+  the **idle torque-off 300 s after the last heartbeat of any session**, owner R5; appendix protocol §5.5),
+  `health.{h,c}`, the state ring (§3.7). Python reference `edubotics_boardproto/reference/{executor,stop,watchdog}.py` +
+  generated vectors. Host library `libbpkernel.{so,dylib}` (plain `-O1 -g`) and
+  `native/devboard/edubotics_devboard/softboard.py` (ctypes; HAL over `SimBus` or over a real plain adapter via
+  pyserial; serves the board protocol on an in-process `FakeSerial` pair or `socket://127.0.0.1:<port>`; injects time,
+  flash durations, the IO0 level and resets with a fresh `boot_id`, appendix protocol §9.3). Every soft-board scenario
+  can dump a trace (`*.bptrace`: HAL inputs/outputs); the sanitised host runner replays the traces and must produce
+  identical outputs. Every scenario below runs on the injected clock — no wall-clock wait (FX-E3).
+- **dependsOn** [B06, B07a, B07]. **externalGates** [].
 - **layers** native-firmware/core, native-devboard, native-protocol, tests. **files.may** `native/firmware/core/**`,
-  `native/firmware/host/**`, `native/devboard/**`, `native/protocol/edubotics_boardproto/reference/**`,
-  `native/protocol/vectors/**`, `native/protocol/bp_schema.py` (no layout change of bootstrap messages),
+  `native/firmware/host/**`, `native/devboard/**` (not `arm_cases.py`, B06's), `native/protocol/edubotics_boardproto/reference/**`,
+  `native/protocol/vectors/**`, `native/protocol/bp_schema.py` (no layout change of the B01-frozen messages),
   `native/protocol/render.py`, `robotis_ai_setup/tests/test_native_kernel_*.py`,
   `robotis_ai_setup/tests/test_native_executor_*.py`. **files.mustNot** `COMMON_MUSTNOT`, `tools/**`, `native/armlink/**`.
 - **testCommands** `cd robotis_ai_setup && python3 -m unittest discover -s tests -p 'test_native_kernel_*.py' -v`;
   `… -p 'test_native_executor_*.py' -v`; full regression.
 - **acceptance** (each a named test in `test_native_kernel_scenarios.py` against `SimBus` unless noted)
   1. `BootIsReadOnly::test_no_write_before_energise`: all-torqued sim arm and all-limp sim arm, 200 cycles after boot
-     + PROBE + HELLO: the sim write log is empty; HELLO_ACK `torque_mask` 0x3F (adopted) / 0x00 (limp).
-  2. `TorqueChokePoint::test_energise_bytes_equal_driver`: for the 12 arms of B02 acceptance 1, the bus writes of
-     ENERGISE equal the driver's `set_torque(True)` writes and the refusal codes map `edge→edge`, `wrongway→wrongway`,
-     `read→read`.
-  3. `NoGoalToLimp::test_no_goal_write_to_a_limp_servo`: after TORQUE_OFF(mask 0x04) and any command mix, no SYNC_WRITE
-     block for id 3 reaches registers 41–47 (P6).
-  4. `LinkLoss::test_stop_within_bound_and_no_motion_after`: executing a 3 s TRAJ, host silent from t=0.5 s → at
+     + PROBE + HELLO: the sim write log is empty; HELLO_ACK `torque_mask` 0x3F (adopted) / 0x00 (limp); the adopted
+     arm has `RESTART_HOLD` set and a TRAJ before CLEAR_LATCH is refused `latched` (FX-C3b); the limp arm has no latch.
+  2. `Adopt::test_reset_mid_trajectory_holds_and_guards_stay_silent` (FX-C3a): a reset injected while a TRAJ runs
+     (one joint's register 42 holding a seed outside its window) → the held goal equals `clamp(reg42, window)` per joint,
+     STATE `goal` shows it, MODE SETPOINT after CLEAR_LATCH writes exactly that goal, and B15's continuous guards (once
+     present) stay silent for 5 s.
+  3. `TorqueChokePoint::test_energise_bytes_equal_driver`: for the 12 arms of `arm_cases.py`, the bus writes of
+     ENERGISE equal the driver's `set_torque(True)` writes and the refusal codes map the driver's kinds `edge` → `edge`,
+     `wrongway` → `wrongway`, the driver's `read` on the **seed** read → `read` and on the **post-energise** read →
+     `read_after_energise` (FX-C12); the same-cycle register-40 read-back follows every `Torque_Enable` write and is the
+     only extra bus traffic.
+  4. `NoGoalToLimp::test_no_goal_write_to_a_limp_servo`: after TORQUE_OFF(mask 0x04) and any command mix, no SYNC_WRITE
+     block for id 3 reaches registers 41–47 (P6) — **except ENERGISE's seed** (`Goal = Present` before `Torque_Enable`,
+     the driver's rule and PLAN §2.4's one exception), which the test lists and checks byte for byte (FX-C11).
+  5. `LinkLoss::test_stop_within_bound_and_no_motion_after`: executing a 3 s TRAJ, host silent from t=0.5 s → at
      t = 0.5 + 1.0 s the kernel enters PATH_DECEL, reaches HOLD within the stop bound of appendix protocol §5.4, latches
      `link_lost`; 5 s of further silence and of HEARTBEATs produce no new goal (P4).
-  5. `ReadFailLatch::test_timeline_matches_driver`: servo 4 silent from t0: latch at t0 + 1.0 s (± one cycle), queue
-     cleared, writes silenced; cleared only by the first full read after recovery, `bus_ok` event after STATE.
-  6. `test_native_executor_vectors.py`: JUMP equals the driver's `interpolate_trajectory` + `rad_to_command_tick` at
-     every 10 ms sample within ≤ 1 tick for 2 000 seeded trajectories with in-band waypoints; PATH_DECEL and the stop
-     vectors equal the Python reference exactly.
-  7. `TeleopWatchdog::test_latches_after_one_second_without_setpoint`, `Session::test_new_hello_keeps_latches`,
-     `Commands::test_duplicate_cmd_id_reacked_not_reapplied`, `Config::test_loosening_refused`.
-  8. `TraceReplay::test_sanitised_replay_identical`: every scenario's trace replays in the ASan/UBSan runner with
+  6. `ReadFailLatch::test_timeline_matches_driver`: servo 4 silent from t0: latch at t0 + 1.0 s (± one cycle), queue
+     cleared, writes silenced; cleared only by the first full read after recovery, `bus_ok` event after STATE; every
+     STATE in between carries the missing bit in `missed_mask`.
+  7. `test_native_executor_vectors.py`: JUMP equals the driver's `interpolate_trajectory` + `rad_to_command_tick` at
+     every 10 ms sample within ≤ 1 tick for 2 000 seeded trajectories with in-band waypoints; PATH_DECEL and the `stop`
+     family (every integer speed 0…2840 ticks/s, v = 0 and 1 tick/cycle included, the JUMP step) equal the Python
+     reference exactly with no sanitizer report (FX-C4, §12 P38); `Append::test_relative_to_queue_base` — an APPEND
+     with `start_at_us ≠ 0` or a time not after the last point is refused `time_order`, and two back-to-back messages of
+     > 512 points stream without a gap or a jump (FX-C10).
+  8. `TeleopWatchdog::test_latches_after_one_second_without_setpoint`, `Session::test_new_hello_keeps_latches`,
+     `Commands::test_duplicate_cmd_id_reacked_not_reapplied`, `Config::test_loosening_refused`,
+     `Session::test_update_only_session_accepts_only_bootstrap_dfu_reboot` (FX-A2).
+  9. `TraceReplay::test_sanitised_replay_identical`: every scenario's trace replays in the ASan/UBSan runner with
      identical outputs and no sanitizer report.
-  9. The watchdog and mode rules settled for M18 (appendix protocol §2, §5.4, §5.5; §8.10):
+  10. The watchdog and mode rules settled for M18 (appendix protocol §2, §5.4, §5.5; §8.10), on the injected clock:
      `LinkWatchdog::test_only_heartbeats_feed_it` — a 3 s TRAJ; from t = 0.5 s the host sends a TRAJ APPEND every 0.2 s
      and no HEARTBEAT → PATH_DECEL and `link_lost` at t = 1.5 s (± 1 cycle), the later APPENDs ACKed `latched`;
      `SetpointMode::test_heartbeats_alone_hold_setpoint_for_15_s` — SETPOINT, 2 s of setpoints at 30 Hz, then 15 s of
@@ -554,129 +706,226 @@ No WP edits `CLAUDE.md` except B19. **`files.mustNot` common to every WP** (`COM
      unchanged across both MODE frames, the new setpoint is the goal in its cycle; `TeleopWatchdog::
      test_heartbeats_do_not_feed_teleop` — TELEOP with heartbeats and no setpoint for 1.0 s → `teleop_lost`
      (`data[0]` = 2).
+  11. `LinkStale` (FX-C5): a TRAJ or MODE SETPOINT right after HELLO with no HEARTBEAT of the session yet → `link_stale`;
+     the first HEARTBEAT makes it accepted; a HEARTBEAT 1.0 s old → `link_stale` again; a re-HELLO during MOVING does
+     not move the link watchdog's clock (the stop still comes 1.0 s after the last HEARTBEAT).
+  12. `StopKey` (R4): an IO0 low for 2 cycles does nothing; for 3 cycles → in MOVING PATH_DECEL then HOLD, in TELEOP and
+     SETPOINT HOLD at the commanded goal with mode HOLD and no other latch, in LIMP/HOLD the latch only; event
+     `stop_key` once per press; `STOP_KEY` refuses TRAJ and MODE T/S with `latched`, allows ENERGISE and TORQUE_OFF;
+     CLEAR_LATCH while IO0 still reads low → `stop_key_held`, after release → ok; nothing happens in PASSTHROUGH and
+     UPDATE except STATE `flags` bit 5. `test_native_kernel_scenarios.py::LatchEndsMode::test_every_latch_ends_teleop_and_setpoint` (appendix protocol
+     §5.5; independent check of revision 4): for each latch this WP's kernel can set in TELEOP or SETPOINT
+     (`SERVO_TORQUE_LOST`, `BUS_FAULT`, `STOP_KEY`) the mode is HOLD in the same cycle with that latch's hold, no second
+     latch is set, and the next SETPOINT is refused `latched` and changes no goal; B15 (`RUNAWAY`, `TRACKING_STOP`) and
+     B16 (`COLLISION`) add their latches to the same test.
+  13. `IdleTorqueOff` (R5): HOLD with heartbeats for 1 h (injected clock) → never torques off; heartbeats stop at t →
+     no torque change until t + 300 s, then at t + 300 s (± 1 cycle) `SYNC_WRITE(40, 0)` to all six from the prebuilt
+     payload, the read-back, belief off, state LIMP, latch `IDLE_TORQUE_OFF`, event `idle_torque_off` with the old mask;
+     a HELLO without heartbeats does not restart the 300 s; a board booted with a torqued arm and no host torques off at
+     boot + 300 s; the next successful ENERGISE clears the latch; a sim servo that ignores the first torque-off write
+     gets exactly one repeat, and if it still reads 1 the event `torque_off_failed` follows.
+  14. `TorqueReadBack` (FX-C7): a sim that drops one SYNC_WRITE(40, 0) → the read-back sees 1, the write is repeated
+     once, the ACK is ok; dropping both → ACK `torque_off_failed` with the mask; a servo that reads 0 after ENERGISE's
+     enable → `SERVO_TORQUE_LOST` in the same cycle, HOLD for the rest, never a re-write.
+  15. `FlashRule` (FX-A3, FX-B5): with `flash_erase_ms = 400` injected, an NVS commit in idle HOLD and a 64-sector DFU
+     do not trip the monitor rule, a hung bus task without a flash operation does at 200 ms — the rule is the pure
+     `core/monitor.{h,c}` (`monitor_should_restart(bus_progress, flash_epoch, now, mode)`) that B09's link task calls,
+     tested here with injected time over the cases of §12 P40; a flash write requested while MOVING/TELEOP/SETPOINT is
+     deferred, never executed there.
 - **failing test** `BootIsReadOnly::test_no_write_before_energise` (input above) and
   `SetpointMode::test_heartbeats_alone_hold_setpoint_for_15_s` (fails today: no kernel; under the appendix's first rule
-  it would latch at +1.0 s into the gap, §12 P34).
+  it would latch at +1.0 s into the gap, §12 P34), and `IdleTorqueOff::test_torque_off_300_s_after_the_last_heartbeat`
+  (fails today: no kernel).
 - **risk** high. **lenses** correctness, delivery, regression.
 
 #### B09 — The kernel on the HAT; the HIL safety benches (B4, B5, B10, VR12/VR14 through the firmware)
 - **summary.** Integrate `core/` into `hat_a/`: link task (core 0) decodes/validates and pushes commands into a
   static lock-free SPSC queue; bus task (core 1) runs the cycle and publishes a double-buffered snapshot; TX "drop,
-  never block"; no allocation, logging or flash access in bus-task translation units; TWDT 1 s on the bus task plus a
-  bus-cycle monitor in the link task (no progress for 200 ms outside UPDATE → `esp_restart` → adopt-and-hold);
-  variants `prod` and `bench`. HIL scripts `native/bench/b4_link_loss.py`, `b5_stall_smoothness.py`, `b10_seam.py`,
-  `hil_checklist.py` (appendix proofs §2).
+  never block"; no allocation, logging or flash access in bus-task translation units; flash writes only from the link
+  task in the states appendix protocol §3.6 allows, each bracketed by `flash_epoch`; TWDT 1 s on the bus task plus the
+  bus-cycle monitor in the link task, deciding with B08's pure `core/monitor.c` (bus progress per transaction, relaxed in
+  PASSTHROUGH, UPDATE and across every flash operation; FX-B5) → `esp_restart` → adopt, hold, `RESTART_HOLD`; IO0 read
+  in the bus task for the BOOT key (R4); the random `boot_id`; variants `prod`, `bench` and `diag`. HIL scripts
+  `native/bench/b4_link_loss.py`, `b5_stall_smoothness.py`, `b10_seam.py`, `hil_checklist.py` (appendix proofs §2).
 - **dependsOn** [B03, B08]. **externalGates** Phase-1 gate closed (RG-H1, B1, B2, B3, B7, B9 recorded and bars
-  approved); owner bench: HIL checklist, B4, B5, B10 on HAT #1 with the V1 follower; **owner sign-off per ported guard**
-  (edge refusal, seed, post-energise abort, command clamp + ceiling, register-40 rule, read-fail latch, extended EEPROM
-  check, boot plausibility band, limp/fault refusals) and of the link-loss behaviour (stop and hold, ≈ 1 s).
+  approved); owner bench: HIL checklist, B4 (on the `prod` image, reading `DIAG_STATE_RING`, FX-D4), B5, B10 on HAT #1
+  with the V1 follower; **owner sign-off per ported guard** (edge refusal, seed, post-energise abort, command clamp +
+  ceiling, register-40 rule, read-fail latch, extended EEPROM check, boot plausibility band, limp/fault refusals), of
+  the link-loss behaviour (stop and hold, ≈ 1 s), of the BOOT-key stop (R4) and of the idle torque-off with the
+  recorded limp fall (R5: RG-H1's long hold + the HIL item).
 - **layers** native-firmware (HAT), native-bench, tests. **files.may** `native/firmware/**`, `native/bench/b4_*`,
   `b5_*`, `b10_*`, `hil_checklist.py`, `robotis_ai_setup/tests/test_native_hat_a_*.py`. **files.mustNot**
   `COMMON_MUSTNOT`, `tools/**`, `native/armlink/**`.
 - **testCommands** `cd robotis_ai_setup && python3 -m unittest discover -s tests -p 'test_native_hat_a_*.py' -v`;
-  `native/firmware/hat_a/build.sh --variant prod --check-repro --map-check`; `… --variant bench --check-repro`.
+  `native/firmware/hat_a/build.sh --variant prod --check-repro --map-check --qemu-vectors`; `… --variant bench
+  --check-repro --bench-key <throwaway pub>`.
 - **acceptance**
-  1. `test_native_hat_a_static.py::BusTaskDoesNotAllocate`: the bus-task translation-unit list (declared in
-     `hat_a/main/BUS_TASK_UNITS`) contains no `malloc|calloc|realloc|free(|printf|ESP_LOG|nvs_|esp_flash|spi_flash|
-     esp_partition_write|vTaskDelay(`.
+  1. `test_native_hat_a_static.py::BusTaskDoesNotAllocate` (FX-C15): the bus-task translation-unit list is **derived
+     from the build** (every `core/*.c` from the component's source list, plus the HAL's bus file), never written by
+     hand; a `core/*.c` that is not in the derived list fails the test; none of the units contains
+     `malloc|calloc|realloc|free(|printf|ESP_LOG|nvs_|esp_flash|spi_flash|esp_partition_write|esp_ota_|vTaskDelay(`.
   2. The same core passes every B08 scenario in the host build (no `#ifdef ESP_PLATFORM` in `core/`).
-  3. External (records): HIL checklist all pass; B4 stop latency and distance within the approved bar; B5
-     joint-error histogram under injected 500 ms stalls within the approved bar; B10 seam cases (VR6/VR14) behave as
-     the driver; reset-during-motion holds (servos keep the last goal, HELLO_ACK reports the reset reason).
-- **failing test** `BusTaskDoesNotAllocate` (input: the unit list; fails today: absent).
+  3. `test_native_hat_a_static.py::FlashOnlyFromTheLinkTask`: every call of `nvs_`, `esp_ota_`, `esp_partition_write`
+     in `hat_a/main/` lies in the link task's units and between `flash_epoch_begin()`/`flash_epoch_end()`.
+  4. External (records): HIL checklist all pass (incl. "unlock, idle 5 s, still unlocked" — the monitor does not fire
+     in PASSTHROUGH, FX-B5; the BOOT key in each mode; DTR alone asserted by a test program → hold and latch, never
+     motion; the idle torque-off after 300 s; an unsigned `diag` image boots and a DFU of an unsigned or foreign-signed
+     image is refused, R2); B4 stop latency and distance within the approved bar, read from the `prod` image's state
+     ring; B5 joint-error histogram under injected 500 ms stalls within the approved bar; B10 seam cases (VR6/VR14)
+     behave as the driver; reset-during-motion holds (servos keep the last goal, `RESTART_HOLD` set, HELLO_ACK
+     reports a new `boot_id`).
+- **failing test** `BusTaskDoesNotAllocate` (input: the derived unit list; fails today: absent).
 - **risk** high. **lenses** correctness, delivery, regression.
 
-#### B10 — Signed update with rollback (no eFuses); the gated provisioning passthrough
-- **summary.** Firmware: `dfu.{h,c}` (DFU_BEGIN/DATA/END/REBOOT of appendix protocol §3.6; allowed only in LIMP or
-  idle HOLD; `build_number` read from the image's app description must exceed the NVS `max_valid_build`; OTA to the
-  inactive slot; signature verified by IDF on `esp_ota_end`; PENDING_VERIFY → self-test → marked valid on the first
-  HELLO after the self-test; `max_valid_build` written only then), `passthrough.{h,c}` (PROV_CHALLENGE/UNLOCK with
-  ECDSA P-256 over `nonce‖mac‖"EDUBOTICS-PROVISION-V1"` against `keys/provision_authority_pub.pem`; only from LIMP with
-  every servo reading `Torque_Enable 0`; PASSTHROUGH forwards one Feetech packet and returns the replies; refuses any
-  write whose span reaches register 40 with a value ≠ 0, any write to register 5 (ID), SYNC_WRITE; 10 min idle → reboot;
-  PASSTHROUGH_END → reboot). Host: `native/armlink/edubotics_armlink/dfu.py` (image streaming, offset acks, resume),
-  `edubotics_boardproto/passthrough_client.py` (`BoardPassthroughBus` with `FeetechBus`'s method set: `ping`, `read`,
-  `read_u16`, `write`, `sync_read` (emulated by per-id READ), `close`; the unlock signature comes from an injected
-  `sign_challenge(bytes) -> DER` callable, so the client never sees a key: the provisioning tool passes the host
-  `openssl` one (B11), tests an in-memory `cryptography` one).
+#### B10 — Signed update with rollback (no eFuses); the gated provisioning passthrough for servo swaps
+- **summary.** Firmware: `dfu.{h,c}` (DFU_BEGIN/DATA/END/CONFIRM/REBOOT of appendix protocol §3.6: 512-byte chunks and a
+  resume `detail` in 512-byte units, FX-A1; accepted only with **torque mask 0**, in LIMP, HOLD, PROVISION_FAULT,
+  BUS_SILENT or MIXED_TORQUE — FX-C2, made stricter by revision 4's check: never under a held arm, an idle HOLD
+  included; `OTA_WITH_SEQUENTIAL_WRITES`, FX-A3; chunk 0's `bp_image_desc_t` checked for
+  magic, board, build number, variant (FX-A5, FX-B2) against the per-variant NVS `max_valid_build` and the NVS record of
+  rolled-back builds (`dfu_rejected`, FX-C13); signature verified on `esp_ota_end` by the running app's own key (R2);
+  PENDING_VERIFY → self-test → marked valid only on DFU_CONFIRM, FX-C16; UPDATE aborted after 30 s without a DFU frame
+  or on a new HELLO, FX-C13; every flash write bracketed by `flash_epoch`), the update-only session of FX-A2,
+  `passthrough.{h,c}` (PROV_CHALLENGE/UNLOCK accepted in LIMP **and** PROVISION_FAULT with every answering servo off,
+  FX-C2; a true-random, counter-mixed, single-use, expiring nonce, FX-D2; raw r‖s ECDSA P-256 verified with PSA over
+  `nonce‖mac‖counter‖"EDUBOTICS-PROVISION-V1"` against `keys/provision_authority_pub.pem`; PASSTHROUGH forwards one
+  Feetech packet and returns the replies, with `timeout_ms` ≤ 500, FX-D1, and the register allowlist of the registers
+  `provision()` writes, FX-C17; 10 min idle → reboot; PASSTHROUGH_END → reboot). **Scope (owner R1):** the passthrough
+  serves a servo swap on an assembled kit; a new follower is provisioned over the HAT's own USB socket before SW1 is
+  glued (B11's `KIT-ASSEMBLY.md`), with no firmware involved. Host: `native/armlink/edubotics_armlink/dfu.py` (image
+  streaming with progress, per-type ACK deadlines and its own overall timeout `FW_UPDATE_TIMEOUT_S` = 120 s — never the
+  2.0 s request timeout, FX-A3; offset resume; an update-only session whenever the firmware's protocol range no longer
+  overlaps the app's, FX-A2; DFU_CONFIRM after it has checked the new build number, one STATE and a probe result no
+  worse than before, FX-C16), `edubotics_boardproto/passthrough_client.py` (`BoardPassthroughBus` with `FeetechBus`'s
+  method set: `ping`, `read`, `read_u16`, `write`, `sync_read` (emulated by per-id READ), `close`; the unlock signature
+  comes from an injected `sign_challenge(bytes) -> DER` callable, which the client converts to raw r‖s with
+  `sig_der_to_raw`, so the client never sees a key: the provisioning tool passes the host `openssl` one (B11), tests an
+  in-memory `cryptography` one). Both host modules run over B13a's transport and board client. **The arm link's update
+  surface** is added here too: the IPC ops `fw_update_begin`/`_data`/`_end`/`_confirm` (appendix protocol §3.8) in
+  B14's `ipc.py` and `ArmLinkClient.firmware_update(image, sha256, build_number, progress_cb)` in B14's `client.py`
+  (streamed, §8.3), both calling `dfu.py`; that is why this WP follows B14 (independent check of revision 4: as rev 3
+  drew it, B13 and B14 could also write `dfu.py` and B14's `firmware_update` had nothing to call).
   **The pilot channel and the custody runbook (Q-B1, Q-B3).** `sign_release.sh` gains `--channel pilot`, the only
   way a `prod` image becomes a pilot firmware (the artefact spec C embeds, `B-FIRMWARE-ARTIFACT`): on top of B03's
   custody refusals it exits 3 **(a)** while no `native/bench/signoffs/OWNER-FW-CI-<n>.json` exists that parses with
   the sign-off schema (appendix proofs §1.3) and carries the owner's verbatim answer to "add a `native-firmware` job
   to `ci.yml` before the first pilot firmware?" (any decision satisfies the gate: it is asked, not presumed; D-B18),
   naming the gate in its message; **(b)** unless the image's `BUILD-MANIFEST.json` says variant `prod`, `repro:
-  identical`, `map_check: pass`, `scratch_key: false`, and its `key` equals the fingerprint of the committed
-  `release_pub.pem`, and the image's sha256 equals the manifest's; **(c)** unless `build_number` exceeds every
-  `build_number` already in `native/firmware/releases/` (never downgrade, before any signing). It then writes
-  `native/firmware/releases/<build_number>/SIGNED-MANIFEST.json` with exactly the keys of §8.11 (incl. `release_tag`
-  `hat-a-fw-b<n>`, `asset_name` `edubotics-hat_a-prod-b<n>.bin`, `signed_size`, `key_sha256`) — the file spec C's
-  `firmware.pin`, fetch check and allowlist are derived from — writes the signed binary as
+  identical`, `map_check: pass`, `qemu_vectors: pass` (FX-B4), `key_kind: release`, and its `key` equals the fingerprint
+  of the committed `release_pub.pem`, and the image's sha256 equals the manifest's; **(c)** unless `build_number`
+  exceeds every `build_number` already in `native/firmware/releases/` (never downgrade, before any signing). It then
+  writes `native/firmware/releases/<build_number>/SIGNED-MANIFEST.json` with exactly the keys of §8.11 (incl.
+  `release_tag` `hat-a-fw-b<n>`, `asset_name` `edubotics-hat_a-prod-b<n>.bin`, `signed_size`, `key_sha256`) — the file
+  spec C's `firmware.pin`, fetch check and allowlist are derived from — writes the signed binary as
   `native/firmware/hat_a/build/release/<asset_name>` (never committed) and prints the owner's one `gh release create`
-  upload command for the public release channel (§8.11). `native/KEYS.md` gains: signing a release (`--channel pilot` step by step: mount
-  the medium, run, unmount), provisioning through the board (`tools/feetech_provision.py --transport board
-  --authority-key <medium path>`, B11), rotation, loss and compromise (§10), and what the keys protect: the
-  update path of our own tools and the passthrough gate — never a USB attacker, who can re-flash any ESP32 without
-  secure boot (owner Q4, accepted).
-- **dependsOn** [B09]. **externalGates** `OWNER-KEYS` (met at B03); bench P7 with images the owner signs with
-  `--channel bench`: 50 random power cuts during OTA never brick, a failing self-test rolls back; owner sign-off of
-  the update path. `OWNER-FW-CI` is **not** a gate of this WP (it is asked at B18, before the first `--channel pilot`
-  signing); this WP builds the refusal that enforces it.
+  upload command for the public release channel (§8.11). Because host ECDSA signatures are randomised (§12 P43), the
+  signed file is **kept** there until the owner confirms the upload (`sign_release.sh --upload-done <n>` deletes it;
+  `--print-upload <n>` prints the command again; a second signing of the same build number stays refused by (c)), and
+  `SIGNED-MANIFEST.json` names the one file that was uploaded (FX-D3). `native/KEYS.md` gains: signing a release
+  (`--channel pilot` step by step: mount the medium, run, unmount), the bench key (made and discarded per bench
+  session), provisioning through the board for a servo swap (`tools/feetech_provision.py --transport board
+  --authority-key <medium path>`, B11), rotation by a signed update (§10), loss and compromise (§10), and what the keys
+  protect: the update path of our own tools and the passthrough gate — never a USB attacker, who can re-flash any ESP32
+  without secure boot (owner Q4, accepted).
+- **dependsOn** [B09, B14] (FX-B6: the host modules need B13a's transport and board client, which B14 brings; the
+  update surface lives in B14's `ipc.py` and `client.py`). **externalGates**
+  `OWNER-KEYS` (moved here from B03, owner R2): the owner has generated the release key and the provisioning-authority
+  key per `native/KEYS.md` and handed over the two public PEMs (Q-B3 = (a)); bench P7 with `bench` images signed with
+  a bench key: 50 random power cuts during OTA never brick, a failing self-test rolls back, a rolled-back build is then
+  refused; owner sign-off of the update path. `OWNER-FW-CI` is **not** a gate of this WP (it is asked at B18, before
+  the first `--channel pilot` signing); this WP builds the refusal that enforces it. **The first release-signed update
+  is not a gate of this WP either** (independent check of revision 4): a release signature exists only through
+  `--channel pilot`, which this WP's own refusal holds until `OWNER-FW-CI`, so it is release gate `PILOT-FW-1` (§4,
+  appendix proofs §2): the first pilot signing, one `prod` → `prod` update on the HAT with that signed image, its
+  `SIGNED-MANIFEST.json` recorded with the unsigned reproducible hash, and the owner's upload.
 - **layers** native-firmware, native-armlink (dfu helper), native-protocol (passthrough client), tests.
   **files.may** `native/firmware/**`, `native/KEYS.md`, `native/armlink/edubotics_armlink/dfu.py`,
+  `native/armlink/edubotics_armlink/{ipc,client}.py` (the update ops and `firmware_update` only),
   `native/protocol/edubotics_boardproto/passthrough_client.py`, `native/protocol/edubotics_boardproto/fwcheck.py`,
-  `native/devboard/**`, `native/bench/p7_ota_power_cut.py`,
+  `native/devboard/**` (not `arm_cases.py`), `native/bench/p7_ota_power_cut.py`,
   `robotis_ai_setup/tests/test_native_dfu*.py`, `robotis_ai_setup/tests/test_native_passthrough*.py`,
   `robotis_ai_setup/tests/test_native_keys.py`, `robotis_ai_setup/tests/test_native_hat_a_signing.py`,
-  `robotis_ai_setup/tests/test_native_fwcheck.py`.
+  `robotis_ai_setup/tests/test_native_fwcheck.py`, `robotis_ai_setup/tests/test_native_protocol_frozen.py` (the
+  `FrozenAfterP7` part, once P7 is recorded), `native/protocol/FROZEN-DFU.json`.
   **files.mustNot** `COMMON_MUSTNOT`, `tools/**`, any private key anywhere, `native/bench/signoffs/**` (the build
   session writes a sign-off only from an explicit owner message, appendix proofs §1.3; this WP only reads them).
 - **testCommands** `cd robotis_ai_setup && python3 -m unittest discover -s tests -p 'test_native_dfu*.py' -v`;
   `… -p 'test_native_passthrough*.py' -v`; `… -p 'test_native_keys.py' -v`; `… -p 'test_native_hat_a_signing.py' -v`;
   `… -p 'test_native_fwcheck.py' -v`;
-  `build.sh --variant prod --check-repro --map-check --check-key`; `sign_release.sh --self-test`.
-- **acceptance**
-  1. `test_native_dfu.py::NeverDowngrade::test_lower_build_number_refused` (DFU_BEGIN with `build_number =
-     current − 1` → ACK `downgrade`); `States::test_refused_while_moving_or_teleop`; `Transfer::test_offset_acks_and_resume`;
-     `Transfer::test_sha_mismatch_refused`; `Valid::test_marked_valid_only_after_hello`.
-  2. `test_native_passthrough.py::Gate::test_refused_without_valid_signature`, `…_not_limp`,
-     `Rules::test_torque_enable_one_refused`, `Rules::test_id_write_refused`, `Rules::test_sync_write_refused`; the
-     soft board, built by the test with an authority public key the test generated in memory (never the committed
-     one), runs `tools/feetech_provision.provision(BoardPassthroughBus(...), …)` end to end on a sim arm.
+  `build.sh --variant prod --check-repro --map-check --check-key --qemu-vectors`; `sign_release.sh --self-test`.
+- **acceptance** (soft board with `flash_erase_ms = 400` injected, the datasheet maximum, FX-A3)
+  1. `test_native_dfu.py`: `NeverDowngrade::test_lower_build_number_refused` (DFU_BEGIN with `build_number =
+     current − 1` → ACK `downgrade`); `NeverDowngrade::test_dfu_from_provision_fault` (a PROVISION_FAULT board after
+     TORQUE_OFF takes a newer image, FX-C2), the same from BUS_SILENT and MIXED_TORQUE; `States::test_refused_while_
+     moving_or_teleop` (and in a HOLD with any servo torqued: `dfu_state`); `Transfer::test_offset_acks_and_resume` (drops after 1, 7, 13 and 511 chunks resume at exactly
+     `512·k`; a chunk at a wrong offset gets `dfu_offset` with the exact `detail`, FX-A1); `Transfer::test_sha_mismatch_
+     refused`; `Valid::test_marked_valid_only_after_confirm` (no DFU_CONFIRM → the next reset rolls back; DFU_CONFIRM
+     before the self-test → `dfu_state`, FX-C16); `Rejected::test_rolled_back_build_is_refused_later` (FX-C13);
+     `Variant::test_other_variant_refused_outside_bench` and the per-variant counter (a high bench build does not block
+     the next prod build, FX-B2); `Abort::test_thirty_seconds_without_a_frame_and_new_hello_abort` (FX-C13);
+     `Timing::test_update_completes_with_400_ms_erases` (the whole update through `dfu.py` finishes within
+     `FW_UPDATE_TIMEOUT_S`, no ACK is late against its per-type deadline, the monitor never fires, FX-A3);
+     `Session::firmware_two_behind_is_updated` (firmware speaking only N−2: `dfu.py` opens an update-only session at the
+     firmware's `proto_max` and installs N, FX-A2); `test_native_dfu_client.py::Client::test_firmware_update_is_
+     streamed` (through B14's client and IPC: progress callbacks in order, its own 120 s timeout, never
+     `REQUEST_TIMEOUT_S`, and DFU_CONFIRM sent by the arm link only after the checks of the summary).
+  2. `test_native_passthrough.py`: `Gate::test_refused_without_valid_signature`, `Gate::test_unlock_from_provision_fault`
+     (FX-C2), `Gate::test_refused_with_a_torqued_servo` (`not_limp`), `Gate::test_challenge_single_use_and_expiry`
+     (FX-D2), `Rules::test_torque_enable_one_refused`, `Rules::test_id_write_refused`, `Rules::test_sync_write_refused`,
+     `Rules::test_baud_rate_and_goal_writes_refused` (FX-C17); the soft board, built by the test with an authority public
+     key the test generated in memory (never the committed one), runs `tools/feetech_provision.provision(
+     BoardPassthroughBus(...), …)` end to end on a **jigged sim arm with one factory-default servo swapped in** (the R1
+     use) and on a factory-default jigged arm: the write log is non-empty, every write lies in the allowlist, the arm
+     then passes the boot probe, and with `eeprom_commit_ms = 200` no passthrough times out at `timeout_ms` 500 (FX-D1);
+     `Nonce::test_no_repeat_over_1000_challenges_and_20_resets` on the soft board (the real RNG is the HIL item).
   3. `test_native_keys.py` (B03's, extended): additionally `passthrough_client.py` and `dfu.py` contain no key
      loading (`load_pem_private_key`, `-sign`, `PRIVATE`), and no file under `native/firmware/releases/` is a binary.
   4. `test_native_hat_a_signing.py::PilotGate` (stubbed `openssl`/`docker` as in B03, the script run on a temporary
      copy of the tree): `test_pilot_refused_without_owner_fw_ci` — no `OWNER-FW-CI-*.json` → exit 3, the message names
      `OWNER-FW-CI`, no stub called; a well-formed sign-off with `decision` `rejected` → the gate passes (asked, not
-     presumed); a malformed one → exit 3. `test_pilot_refused_unless_repro_and_map_passed` — each of `repro:
-     not_checked`, `map_check: fail`, `map_check: not_checked`, variant `bench`, `scratch_key: true`, a foreign key
-     fingerprint, an image sha256 differing from the manifest → exit 3, no stub called. `test_pilot_refused_on_a_lower_build`
-     — `build_number` ≤ one already released → exit 3. `--channel bench` needs none of the three.
-     `test_pilot_writes_the_manifest_C_reads` — on a passing input the script writes a manifest with exactly the
-     §8.11 key set, `release_tag`/`asset_name` derived from `build_number`, `signed_size` = unsigned + 68, and the
-     signed file under `build/release/<asset_name>`; `ReleasesLayout::test_every_committed_manifest` — every
+     presumed); a malformed one → exit 3. `test_pilot_refused_unless_repro_map_and_qemu_passed` — each of `repro:
+     not_checked`, `map_check: fail`, `map_check: not_checked`, `qemu_vectors: not_checked`, `qemu_vectors: fail`,
+     variant `bench`, `key_kind: scratch` or `bench`, a foreign key fingerprint, an image sha256 differing from the
+     manifest → exit 3, no stub called. `test_pilot_refused_on_a_lower_build` — `build_number` ≤ one already released →
+     exit 3. `--channel bench` needs none of the three. `test_pilot_writes_the_manifest_C_reads` — on a passing input the
+     script writes a manifest with exactly the §8.11 key set, `release_tag`/`asset_name` derived from `build_number`,
+     `signed_size` = unsigned + 68, and the signed file under `build/release/<asset_name>`, which stays until
+     `--upload-done` (FX-D3); `ReleasesLayout::test_every_committed_manifest` — every
      `native/firmware/releases/*/SIGNED-MANIFEST.json` has exactly that key set, its `build_number` equals its directory
      name, `key_sha256` equals the committed `release_pub.pem`'s, and nothing else lives under `releases/`;
      `test_native_fwcheck.py::Verify` — `edubotics_boardproto/fwcheck.py::verify_signed_image(data, manifest,
      release_pub_pem)` (stdlib + `cryptography`; the one implementation of §8.11's checks, which C7-01's build calls
      instead of writing its own) accepts an image the test signs with an in-memory key in the §8.11 layout and refuses
      each single deviation (one flipped image byte, one flipped signature byte, version word ≠ 0, a foreign key,
-     `signed_size`/`signed_sha256`/`unsigned_sha256`/`key_sha256`/`board`/`variant`/`channel`/`protocol` mismatches);
-     `sign_release.sh --self-test` additionally runs it on espsecure's real output (the replay of §12 P36).
-  5. External: P7 record; the first signed `prod` image's `SIGNED-MANIFEST.json` recorded with the unsigned
-     reproducible hash.
-- **failing test** `NeverDowngrade::test_lower_build_number_refused` (fails today: no DFU) and
+     `signed_size`/`signed_sha256`/`unsigned_sha256`/`key_sha256`/`board`/`variant`/`channel`/`protocol` mismatches, an
+     image whose `bp_image_desc_t` build number differs from the manifest's);
+     `sign_release.sh --self-test` additionally runs it on espsecure's real output (the replay of §12 P36/P43).
+  5. External: P7 record (bench key); after P7, `FROZEN-DFU.json` written and `FrozenAfterP7` active (FX-A4). (The
+     first owner-signed `prod` image and its `SIGNED-MANIFEST.json` are release gate `PILOT-FW-1`, after B18.)
+- **failing test** `NeverDowngrade::test_lower_build_number_refused` (fails today: no DFU),
+  `Gate::test_unlock_from_provision_fault` (fails under rev 3's LIMP-only rule), and
   `test_native_hat_a_signing.py::PilotGate::test_pilot_refused_without_owner_fw_ci` (input: a manifest that passes every
   other check, no sign-off file; asserts exit 3, the message names `OWNER-FW-CI`, the stub-call log is empty; fails
   today: no `--channel pilot`).
 - **risk** high (update path, provisioning, secrets). **lenses** correctness, delivery, regression.
 
 #### B11 — Provisioning tool: the board transport and the leader role
-- **summary.** Extend `tools/feetech_provision.py` without changing the follower/adapter byte stream:
+- **summary.** **How a kit is set up (owner R1).** A new follower is provisioned with today's adapter transport over
+  the HAT's own servo USB-C socket, with SW1 still in the set-up ("USB → bus") position; then the firmware is flashed
+  through the ESP32 socket by esptool — the current pilot release asset once one exists (`PILOT-FW-1`, after B18),
+  before that the `prod` build of the current tree whose `BUILD-MANIFEST.json` says `repro: identical` and `map_check:
+  pass` (B03's build; it carries the release public key of `OWNER-KEYS`, so every later update it takes is verified
+  against the release key; the kit record names its build number, and every pilot must exceed it, or that kit refuses
+  the pilot `downgrade`) — then SW1 is switched to the ESP32 position and glued, and the arm link's discovery must
+  then report the board with a healthy probe. That procedure is `native/bench/KIT-ASSEMBLY.md` (English, run by EduBotics
+  per kit; no key needed). `--transport board` is only for a **servo swap on an assembled kit**.
+  Extend `tools/feetech_provision.py` without changing the follower/adapter byte stream:
   `--transport adapter|board` (board = `BoardPassthroughBus`; `--authority-key PATH` per Q-B3 / D-B19: the path must
   resolve, symlinks followed, outside the git work tree, the run is refused when `CI` or `GITHUB_ACTIONS` is set, and
   the path is used only as the argument of the host `openssl dgst -sha256 -sign` that signs the board's challenge
   (`sign_challenge` for `BoardPassthroughBus`; openssl prompts for the passphrase on the terminal) — never logged,
-  copied or passed to a container); `--role follower|leader`. **The leader role (Q-B2 = (a), structurally limp):**
+  copied or passed to a container; the DER it returns is converted to the raw r‖s that PROV_UNLOCK carries);
+  `--role follower|leader`. **The leader role (Q-B2 = (a), structurally limp):**
   `servo_ids` 11–16, the leader spec of `native/protocol/arm_spec.py` (interim = the follower windows and jig), and
   **the same provisioning sequence as the follower with exactly one value changed**: `Max_Torque_Limit` (register 16)
   = `LEADER_MAX_TORQUE = 0` on all six servos, the claw included, where the follower writes `ARM_MAX_TORQUE` 800 /
@@ -698,13 +947,15 @@ No WP edits `CLAUDE.md` except B19. **`files.mustNot` common to every WP** (`COM
   record checksum differs from a follower's of the same arm, §12 P28); fix the comment at `PROTECTION_CURRENT`
   (registers 34/35 untouched; 36 `Overload_Torque` IS written 80) and docstring step 7 (§11 C2–C3).
   `native/bench/leader_limp_check.py` (bench only, B02's `BenchBus`): the LEADER-LIMP bench of appendix proofs §2.
-- **dependsOn** [B02, B06, B10]. **externalGates** `OWNER-KEYS` (for `--transport board`); the owner provisions the
+- **dependsOn** [B02, B06, B10]. **externalGates** `OWNER-KEYS` (for `--transport board` only); one kit set up per
+  `KIT-ASSEMBLY.md` (record: the probe after gluing is `ok`); the owner provisions the
   interim leader (a second V1 on its own plain adapter) at the bench and power-cycles it; the LEADER-LIMP record
   (registers 16 and 48 read 0 on all six after the power cycle; each joint moves freely by hand with `Torque_Enable 1`)
   and its sign-off. (Q-B2 itself is answered: (a), owner, 2026-11-25.)
 - **layers** tools (provisioning), native-protocol, native-bench, tests. **files.may** `tools/feetech_provision.py`,
   `native/protocol/arm_spec.py`, `native/protocol/render.py`, generated files, `native/bench/leader_limp_check.py`,
-  `native/bench/README.md` (its LEADER-LIMP section), `robotis_ai_setup/tests/test_native_provision_*.py`.
+  `native/bench/README.md` (its LEADER-LIMP section), `native/bench/KIT-ASSEMBLY.md`,
+  `robotis_ai_setup/tests/test_native_provision_*.py`.
   **files.mustNot** `COMMON_MUSTNOT` (minus `tools/feetech_provision.py`), `robotis_ai_setup/tests/test_feetech_bus.py`.
 - **testCommands** `cd robotis_ai_setup && python3 -m unittest discover -s tests -p 'test_feetech_*.py'` (must stay
   `Ran 324+ … OK` with today's provision tests unchanged); `… -p 'test_native_provision_*.py' -v`; full regression.
@@ -730,7 +981,13 @@ No WP edits `CLAUDE.md` except B19. **`files.mustNot` common to every WP** (`COM
   6. `AuthorityKey`: with `CI=true`, or a key path inside the work tree (also via a symlink), `--transport board` exits
      before any bus I/O; the key path appears in no output and in exactly one subprocess argv, the host `openssl dgst
      -sha256 -sign` (subprocess stubbed); the challenge DER it returns is what `PROV_UNLOCK` carries.
-  7. `AssignId::test_refuses_with_zero_or_two_responders`; `BoardTransport::test_provision_via_softboard_passthrough`.
+  7. `AssignId::test_refuses_with_zero_or_two_responders`; `BoardTransport::test_provision_via_softboard_passthrough`
+     (a jigged sim arm with one factory servo swapped in, the simulator's EEPROM commit delay at 200 ms, the soft
+     board's passthrough at `timeout_ms` 500: the swap provisions, the write log equals the adapter transport's for the
+     same arm, FX-D1); `KitAssembly::test_runbook_names_every_step` (the runbook names SW1's two positions, the
+     provisioning command, the esptool flash — of the current pilot release asset, the owner-signed `prod` binary of
+     §8.11, once `PILOT-FW-1` has passed (a kit set up then runs exactly the released bytes), and until then of the
+     reproducible `prod` build named by its `BUILD-MANIFEST.json` —, the gluing and the final discovery check).
   8. Delivery note: a merge of this WP to `main` fires `docker-publish.yml` (its `paths` include `tools/**`, §12 P18):
      the images rebuild and push `:latest` with unchanged content; the owner merges knowingly.
 - **failing test** `LeaderRole::test_leader_is_provisioned_limp_with_ids_11_to_16` (input: 6 `feetech_sim` servos with
@@ -749,7 +1006,7 @@ No WP edits `CLAUDE.md` except B19. **`files.mustNot` common to every WP** (`COM
 - **layers** native-firmware (bench variant), native-bench, tests. **files.may** `native/firmware/**`,
   `native/bench/b11_*`, `robotis_ai_setup/tests/test_native_hat_a_*.py`. **files.mustNot** `COMMON_MUSTNOT`, `tools/**`, `native/armlink/**`.
 - **testCommands** `cd robotis_ai_setup && python3 -m unittest discover -s tests -p 'test_native_hat_a_*.py' -v`;
-  `build.sh --variant prod --map-check`; `build.sh --variant bench --check-repro`.
+  `build.sh --variant prod --map-check`; `build.sh --variant bench --check-repro --bench-key <throwaway pub>`.
 - **acceptance** `test_native_hat_a_config.py::ProdHasNoRadio::test_prod_config_has_bt_disabled` (`CONFIG_BT_ENABLED`
   unset in `prod`, set only in `sdkconfig.defaults.bench`); `--map-check` on `prod` reports 0 radio sections; the bench
   firmware refuses every command arriving over BLE (`not_in_variant`); B11 record with p99 cycle-start jitter and
@@ -759,29 +1016,70 @@ No WP edits `CLAUDE.md` except B19. **`files.mustNot` common to every WP** (`COM
 
 ### Phase 3 — leader, teleop, new guards
 
-#### B13 — Arm link I: transport, port discovery, board client, the read-only leader bus, codes → German
-- **summary.** `native/armlink/edubotics_armlink/`: `transport.py` (pyserial: `Serial()` → `dtr=False`, `rts=False`
-  → `port=` → `open()`; exclusive; reader thread; `socket://` URLs for dev; no pyserial import at module top),
+#### B13a — Arm link I-a: serial transport and the board client (split out, FX-B6)
+- **summary.** What B10's host `dfu.py` and `passthrough_client.py` need, so B10 no longer waits for all of B13:
+  `native/armlink/edubotics_armlink/transport.py` (pyserial: `Serial()` → `dtr=False`, `rts=False` → `port=` →
+  `open()`; exclusive; per-step baud (2 000 000 for the board, 1 000 000 for a Feetech bus); the one EN pulse of
+  appendix protocol §4.2; reader thread; `socket://` URLs for dev; no pyserial import at module top) and
+  `board_client.py`: HELLO with a fresh random nonce, version choice N/N−1, the update-only session (`host_kind 4`,
+  FX-A2), the `schema_hash` check (`schema_mismatch`, FX-A8), `cmd_id` allocation, the **per-type ACK deadlines and
+  re-send budgets** of `bp_schema.py` (FX-A3), a command whose ACK never came reported `busy` and never re-sent after a
+  re-HELLO (FX-C14), STATE/HEALTH/EVENT decode with `arrival_mono_ns = time.monotonic_ns()` taken first in the reader,
+  `boot_id` tracking (a new `boot_id` → the `boot` event is delivered before the first sample of the new epoch,
+  FX-A6), the **re-application of the client's CONFIG** after every new board session before anything else is
+  forwarded (FX-E8, main spec §8.3), and board LOG text sanitised (bytes < 0x20 and 0x7F → `?`, FX-G3). Everything
+  runs against an injectable clock (FX-E3).
+- **dependsOn** [B08] (the soft board). **externalGates** S13 results (driver binding, open behaviour) before Windows
+  use.
+- **layers** native-armlink (new), native-protocol, tests. **files.may** `native/armlink/edubotics_armlink/
+  {__init__,transport,board_client,clock}.py`, `native/protocol/bp_schema.py`, `native/protocol/render.py`, generated
+  files, `native/devboard/**` (not `arm_cases.py`), `robotis_ai_setup/tests/test_native_armlink_board_*.py`.
+  **files.mustNot** `COMMON_MUSTNOT`, `tools/**`, `native/tests/**`, `native/firmware/**`.
+- **testCommands** `cd robotis_ai_setup && python3 -m unittest discover -s tests -p 'test_native_armlink_board_*.py'
+  -v`; full regression.
+- **acceptance** (against the soft board, injected clock)
+  1. `test_native_armlink_board_versions.py`: app N with firmware N−1 negotiates N−1; firmware N+1 (min N+1) →
+     `app_too_old`; firmware N−2 → `firmware_too_old`, and an update-only session to it is still accepted (FX-A2); a
+     HELLO_ACK whose `schema_hash` differs → `schema_mismatch`, no session (FX-A8).
+  2. `test_native_armlink_board_acks.py`: a DFU_DATA ACKed after 900 ms is on time (1 s class); a CONFIG the soft board
+     answers 150 ms late is re-sent once at 100 ms and accepted on that late ACK (an ACK matches its `cmd_id`, whichever
+     send it answers; the duplicate is re-ACKed, never re-applied); a CONFIG the soft board never answers is sent three
+     times 100 ms apart (the original and two re-sends) and then reported `busy`; after a forced re-HELLO the unacknowledged TRAJ is reported `busy` and the
+     soft board's log shows it was never sent again (FX-A3, FX-C14).
+  3. `test_native_armlink_board_session.py`: a soft-board reset with a fresh `boot_id` → the client delivers `boot`
+     before the first sample of the new epoch; CONFIG `collision_scope_add('setpoint')` set once before the reset is in
+     force again after it before the first new sample (FX-A6, FX-E8); a board LOG with `\x1b[2J` and `\n` reaches the
+     log file as one line with `?` (FX-G3).
+- **failing test** `test_native_armlink_board_versions.py::UpdateOnly::test_firmware_two_behind_accepts_update_session`
+  (fails today: no client).
+- **risk** high (the board session is every later WP's contract). **lenses** correctness, delivery, regression.
+
+#### B13 — Arm link I-b: port discovery, the read-only leader bus, the rail, codes → German
+- **summary.** `native/armlink/edubotics_armlink/` on B13a's transport and board client:
   `discovery.py` (candidates = USB serial ports whose VID:PID ∈ `ARMLINK_USB_IDS` (initially `1A86:55D3`, B9/S13 may
-  add); per port: send `0x00` + PROBE, wait 150 ms for PROBE_ACK → follower board; else Feetech PING 11..16 → leader
-  adapter (all six + accepted model → leader); PING 1..6 on an adapter → `unconverted_follower`; codes of appendix
-  protocol §4.2), `board_client.py` (HELLO with a fresh random nonce, version choice N/N−1, `cmd_id` allocation, ACK
-  timeouts and duplicate-safe retry, STATE/HEALTH/EVENT decode with `arrival_mono_ns = time.monotonic_ns()` taken
-  first in the reader), `edubotics_boardproto/convert.py` (rad↔tick with the arm spec's signs; the radian clamp to
-  `JOINT_LIMITS_RAD` with subdivision at limit crossings; chunking into ≤ 60-point TRAJ frames with APPEND),
-  `leader_bus.py` (read-only: `ping`, `read`, `read_u16`, `sync_read`; no write path), `leader.py` (leader fingerprint
-  per appendix protocol §6.5; sampling), `mapping.py` (interim identity map leader tick → follower radians; O4 table
-  slot), `edubotics_boardproto/texts_de.py` (sentences per appendix protocol §4.3), and `rail.py` — the rail-message
-  acceptance of §8.6: the driver's `_trajectory_cb` rules (drop on non-finite / no known name / no points, name matching,
-  fill from the measured pose at receipt, HOME + claw 0.90 before the first reading) and a port of
-  `interpolate_trajectory` (AST-lockstep with the driver) used to resample non-strictly-increasing or negative-time
-  messages at 10 ms; strictly increasing ones go straight to JUMP (+ APPEND frames streamed against `queue_free`).
-- **dependsOn** [B08]. **externalGates** S13 results (driver binding, open behaviour) before Windows use; **spec C
+  add); per port, appendix protocol §4.2: PROBE at 2 Mbaud over ≥ 1 s with three attempts and one EN pulse, then
+  Feetech PING at 1 Mbaud; verdicts incl. `port_silent` for a CH343 port that answers neither — the HAT's other socket,
+  FX-E6; **no leader is not an error** — follower `ok`, leader `absent`, and a re-scan for a leader every 2.0 s on ports
+  the arm link does not own, owner R6), `edubotics_boardproto/convert.py` (rad↔tick with the arm spec's signs; the
+  radian clamp to `JOINT_LIMITS_RAD` with subdivision at limit crossings; chunking into ≤ 60-point TRAJ frames with
+  APPEND relative to the queue base, FX-C10), `leader_bus.py` (read-only: `ping`, `read`, `read_u16`, `sync_read`; one
+  send function that refuses at run time every instruction byte but 0x01/0x02/0x82, FX-E5), `leader.py` (leader
+  fingerprint per appendix protocol §6.5, incl. `leader_out_of_range`, FX-E10; sampling), `mapping.py` (interim
+  identity map leader tick → follower radians; O4 table slot), `edubotics_boardproto/texts_de.py` (sentences per
+  appendix protocol §4.3, the `displayed` flag of §4.1, FX-G5/FX-E7), and `rail.py` — the rail-message acceptance of
+  §8.6: the driver's `_trajectory_cb` rules in the driver's order (`torque_off` → `bus_fault` → `unknown_joints` →
+  `non_finite` → `empty_trajectory`, FX-C12), name matching, fill from the measured pose at receipt, HOME + claw 0.90
+  before the first reading, a port of `interpolate_trajectory` (AST-lockstep with the driver) used to resample
+  non-strictly-increasing or negative-time messages at 10 ms; strictly increasing ones go straight to JUMP (+ APPEND
+  frames streamed against `queue_free`; every not-yet-sent APPEND of the previous message dropped when a new message
+  arrives, FX-C10); a message whose IPC payload would exceed `IPC_MAX_PAYLOAD` is refused `traj_too_large` by the
+  client before it is sent (FX-A7).
+- **dependsOn** [B13a]. **externalGates** S13 results (driver binding, open behaviour) before Windows use; **spec C
   delivers `native/tests/fixtures/rail_messages_v1.json`** (real rail messages: activation/home glides, manual home
   glide, `trajectory_builder` workflow chunks, chunked replays, single-point inference and holds; schema in §8.6) —
   acceptance 1 is not met until it is present and passing.
-- **layers** native-armlink (new), native-protocol, tests. **files.may** `native/armlink/**` (except `teleop.py`,
-  `ipc.py`, `client.py`, `__main__.py`), `native/protocol/edubotics_boardproto/{convert.py,texts_de.py}`,
+- **layers** native-armlink, native-protocol, tests. **files.may** `native/armlink/**` (except `teleop.py`,
+  `ipc.py`, `client.py`, `__main__.py`, `dfu.py` (B10's) and B13a's four files), `native/protocol/edubotics_boardproto/{convert.py,texts_de.py}`,
   `native/protocol/bp_schema.py`, `native/protocol/render.py`, generated files, `native/devboard/**`,
   `robotis_ai_setup/tests/test_native_armlink_*.py`, `robotis_ai_setup/tests/test_native_texts_de.py`.
   **inputs (read-only)** `native/tests/fixtures/rail_messages_v1.json` (spec C's), the files named in
@@ -804,25 +1102,42 @@ No WP edits `CLAUDE.md` except B19. **`files.mustNot` common to every WP** (`COM
      `rail_messages_v1.meta.json`; `DriverParity::test_fixture_shape_is_strict` fails (never skips, never coerces) on
      each deviation of §12 P33, and `test_fixture_covers_the_parity_kinds` fails unless one element has > 60 points,
      one exactly one point and one `torque_on: false`.
-  2. `test_native_armlink_discovery.py`: follower board found; leader adapter found; cables swapped →
+  2. `test_native_armlink_discovery.py` (injected clock): follower board found; leader adapter found; cables swapped →
      `follower_on_leader_port`/`leader_on_follower_bus`; all-silent board bus → `board_bus_silent`; plain adapter with
      ids 1–6 → `unconverted_follower`; two boards → `multiple_followers`; a port opened by another holder →
-     `port_busy`; `bench` firmware → `bench_firmware` unless `--bench`.
+     `port_busy`; `bench` firmware → `bench_firmware` unless `--bench`; a board that answers PROBE only 700 ms after
+     open is found (three attempts over ≥ 1 s); a board stuck silent is found after the one EN pulse; a CH343 port
+     that answers neither PROBE nor PING → `port_silent` (FX-E6); a board and no leader → follower `ok`, leader
+     `absent`, and a leader plugged 3 s later is found by the re-scan, event `leader_ok` (R6); the PROBE goes out at
+     2 Mbaud and the PINGs at 1 Mbaud.
   3. `test_native_armlink_fences.py::LeaderBusHasNoWritePath`: AST of `leader_bus.py`/`leader.py` references none of
-     `INSTR_WRITE`, `INSTR_SYNC_WRITE`, `.write(`, `.sync_write(`, `build_packet(... INSTR_WRITE`; `edubotics_armlink`
-     imports neither `edubotics_devboard` nor `bench`; no `PROV_` message is referenced outside `passthrough_client.py`.
-  4. `test_native_armlink_versions.py`: app N with firmware N−1 negotiates N−1; firmware N+1 (min N+1) → `app_too_old`;
-     firmware N−2 → `firmware_too_old`.
-  5. `test_native_texts_de.py`: every code except `empty_trajectory` (the one non-displayed code) has a sentence; the German lint rules of `.github/scripts/german_detail_lint.py`
+     `INSTR_WRITE`, `INSTR_SYNC_WRITE`, `.write(`, `.sync_write(`, `build_packet(... INSTR_WRITE`; `leader_bus.py` has
+     exactly one call that writes to its port, inside `_send`, whose first statement is the instruction allowlist;
+     `LeaderBus._send` called with instruction byte 3 (WRITE) or 0x83 (SYNC_WRITE) raises before any byte is written —
+     a mutant that drops the allowlist fails this test (FX-E5); `edubotics_armlink` imports neither
+     `edubotics_devboard` nor `bench`; no `PROV_` message is referenced outside `passthrough_client.py`.
+  4. `test_native_armlink_rail_order.py` (FX-C12): a message that is both torque-off-time and non-finite answers
+     `torque_off`, one that is unknown-names and non-finite answers `unknown_joints` — the driver's order;
+     `RailAppend::test_new_message_drops_pending_appends` (a 300-point message whose APPENDs wait for `queue_free`, then
+     a new message: none of the old APPENDs is sent, FX-C10); `RailSize::test_too_large_refused_before_sending` (a
+     2 000-point message passes, one above `IPC_MAX_PAYLOAD` is refused `traj_too_large` client-side, the running
+     trajectory continues; C's 150-point fixture entry passes, FX-A7).
+  5. `test_native_texts_de.py`: every code whose `displayed` flag is set has a sentence, and the non-displayed codes of
+     appendix protocol §4.1 (`empty_trajectory`, `traj_done`, `stop_done`, `probe_result`, `boot`, `leader_ok`,
+     `ipc_overflow`, `ok`) have none (FX-G5); the German lint rules of `.github/scripts/german_detail_lint.py`
      (`TRANSLITERATIONS` before the language test; `GERMAN_CHARS`/`GERMAN_WORDS`) pass on every sentence; the ported
-     sentences listed in appendix protocol §4.3 equal the driver's functions' output for the same inputs.
+     sentences listed in appendix protocol §4.3 equal the driver's functions' output for the same inputs, `read_failed`
+     equals `probe_bus`'s string without `({e})` (the cabling remedy kept, FX-E7), and `edge_at_boot`/`band` keep the
+     self-healing tail.
   6. `test_native_armlink_leader.py::LeaderFingerprint` (structurally limp leader, D-B20, appendix protocol §6.5): a sim
      leader (ids 11–16) in the state B11 leaves after a power cycle (register 16 = 0, register 48 = 0, `Torque_Enable`
      0) passes; each single deviation is refused before PREPARE — register 16 = 1000 (factory) or 800 (a follower's
      value) → `leader_fingerprint` / `max_torque`; register 48 ≠ 0 (no power cycle since provisioning, or a foreign
      write) → `leader_fingerprint` / `torque_limit_ram`; `Torque_Enable` 1 → `leader_torqued`; mode, Phase bit 4,
-     window, Lock, Return_Delay, Response_Status_Level → their fp codes — and in every case the leader's sim write
-     log stays empty (the arm link never repairs a leader).
+     window, Return_Delay, Response_Status_Level → their fp codes (no `Lock` check: register 55 is RAM, FX-C9, finding
+     11 of §14.2) — and in every case the leader's sim write
+     log stays empty (the arm link never repairs a leader); a limp leader whose mapped joint 4 lies 0.5 rad beyond the
+     follower's window → `leader_out_of_range` naming joint 4 (FX-E10).
 - **failing test** `DriverParity::test_replay_beyond_limits_within_one_tick` (fails today; the probe shows up to 157
   ticks without subdivision/per-cycle clamp, §12 P10) and `DriverParity::test_decreasing_times_follow_the_driver`
   (input points (0.2, 0.3 s), (0.3, 0.1 s), (0.4, 0.5 s): goals at τ = 0.1/0.3/0.4/0.5 s are 0.2/0.2/0.375/0.4 rad as
@@ -834,81 +1149,155 @@ No WP edits `CLAUDE.md` except B19. **`files.mustNot` common to every WP** (`COM
   record the unclamped action → clamp → SETPOINT; MMCSS `"Pro Audio"` via `avrt` and process power-throttling opt-out
   on Windows (no-ops elsewhere); teleop states OFF → PREPARED → ON → LOST; `teleop_on` requires a PREPARE within
   10 s, a follower STATE and a leader sample both ≤ 50 ms old, and |follower − mapped leader| ≤ 0.30 rad on all six
-  joints (claw included); no automatic resume ever), the engine-liveness gate of §8.5 (every `I_HEARTBEAT` → exactly
+  joints (claw included; a PREPARE older than 10 s → `teleop_prepare_stale`, a fresh one beyond 0.30 rad →
+  `teleop_not_synced`, FX-C12); no leader → `teleop_prepare` answers `leader_absent` at once without a bus read and
+  `teleop_on` refuses it (owner R6); every latch ends TELEOP with `teleop_state` LOST and that latch's code
+  (`collision`, `tracking_stop`, `runaway`, `servo_torque_lost`, `bus_fault`, `stop_key`, and `restart_hold` after a
+  board restart; FX-C6 generalised, R4); no automatic resume ever), the engine-liveness gate of §8.5 (every `I_HEARTBEAT` → exactly
   one board HEARTBEAT, never one of its own; `ENGINE_SILENT_S = 1.0` measured on the arm link's clock at IPC receipt →
   stop the relay, **drop every `I_SETPOINT` until a fresh heartbeat**, `teleop_state` LOST with `engine_silent`; it
   sends **no STOP of its own** in any mode — the board's heartbeat watchdog latches `link_lost` / `teleop_lost` /
   `setpoint_lost` by mode, once and deterministically, D-B14),
-  `ipc.py` (`multiprocessing.connection.Listener`, family `AF_PIPE` on Windows, `AF_UNIX` in a 0700 temp dir elsewhere;
-  authkey = 32 bytes read as 64 hex chars from the first stdin line; one client; IPC messages of appendix protocol §3.8),
-  `client.py` (`ArmLinkClient`, the engine-side API of §8.3, incl. `traj(joint_names, points, …)` of §8.6; one writer
-  thread owns the send side; `heartbeat()`/`setpoint()` through latest-wins slots, never blocking, never raising,
-  `REQUEST_TIMEOUT_S` 2.0 for requests, `armlink_gone` on EOF — the contract of §8.9),
+  `ipc.py` (**the pre-connected pipe of D-B21, FX-E1**: `--ipc-handle <int>` wraps the inherited end — Windows a
+  `PipeConnection`, POSIX a `Connection` over the socketpair fd; no `Listener`, no name, no authkey; the first valid
+  `I_HELLO` within `IPC_HELLO_WAIT_S` = 120 s and every frame, once begun, complete within 2.0 s, else exit 4; one
+  client per process; IPC messages of appendix protocol §3.8 with the u32-length IPC
+  header; **one outbound sender thread with a bounded queue ≥ 5 s** that never blocks the readers or the relay and
+  drops the oldest samples on overflow with an `ipc_overflow` event, FX-E4; a STATE with `missed_mask ≠ 0` is never
+  forwarded as I_FOLLOWER but counted into I_HEALTH's `partial_samples`, FX-E2), `client.py` (`ArmLinkClient`, the
+  engine-side API of §8.3, built by `from_handle(<int>)` or `from_connection(conn)`, incl. `traj(joint_names, points,
+  …)` of §8.6 (the update surface — the `fw_update_*` ops and the streamed `firmware_update` — is added by B10, which
+  follows this WP and alone owns `dfu.py`); one writer thread owns the send side; `heartbeat()`/`setpoint()`
+  through latest-wins slots, never blocking, never raising, `REQUEST_TIMEOUT_S` 2.0 for requests, `armlink_gone` on
+  EOF — the contract of §8.9; an injectable clock and an in-process transport for logic tests, FX-E3),
   `__main__.py` (process entry, §8.2). The stamps of §8.7: `arrival_mono_ns` taken in the reader thread right after a
   frame is decoded, `request_mono_ns`/`arrival_mono_ns` around each leader `sync_read`.
 - **dependsOn** [B13]. **externalGates** S11 (timer primitive) and S13c (latency) results inform the relay loop
   primitive; the slow-laptop runs happen in B17.
-- **layers** native-armlink, tests. **files.may** `native/armlink/**`, `native/protocol/bp_schema.py`, `render.py`,
-  generated files, `native/devboard/**`, `robotis_ai_setup/tests/test_native_armlink_*.py`. **files.mustNot**
-  `COMMON_MUSTNOT`, `tools/**`, `native/firmware/**`.
+- **layers** native-armlink, tests. **files.may** `native/armlink/**` (except `dfu.py`, B10's),
+  `native/protocol/bp_schema.py`, `render.py`, generated files, `native/devboard/**`,
+  `robotis_ai_setup/tests/test_native_armlink_*.py`. **files.mustNot** `COMMON_MUSTNOT`, `tools/**`,
+  `native/firmware/**`.
 - **testCommands** `cd robotis_ai_setup && python3 -m unittest discover -s tests -p 'test_native_armlink_*.py' -v`; full regression.
-- **acceptance** (end-to-end: fake engine `ArmLinkClient` ↔ arm-link process ↔ soft board ↔ sim follower; sim leader
-  behind a `FakeSerial`)
+- **acceptance** (end-to-end: fake engine `ArmLinkClient` ↔ arm-link logic ↔ soft board ↔ sim follower; sim leader
+  behind a `FakeSerial`; **injected clock and in-process transport** unless a test's class name says `RealProcess`,
+  where bounds are loose — ± 200 ms, p99 only, never a max — and the tight numbers are S11's and the benches', FX-E3)
   1. `test_native_armlink_teleop.py::NoAutoResume::test_teleop_stays_off_after_link_returns`: relay stalled 1.2 s →
      board latches `teleop_lost`; relay resumes → the sim follower's goal registers do not change and
      `teleop_state == LOST` until PREPARE + a sync TRAJ + TELEOP_ON.
-  2. `Proximity::test_refused_beyond_030_rad` (claw 0.35 rad apart → `teleop_not_synced`).
+  2. `Proximity::test_refused_beyond_030_rad` (claw 0.35 rad apart → `teleop_not_synced`);
+     `Proximity::test_stale_prepare` (PREPARE 10.5 s old → `teleop_prepare_stale`, FX-C12);
+     `NoLeader::test_prepare_and_on_without_a_leader` (no leader adapter: `teleop_prepare` returns `leader_absent` with
+     `leader_ok` false and no bus read, `teleop_on` refuses `leader_absent`, `energise`/`traj`/`setpoint` work, R6);
+     `Latches::test_every_latch_ends_teleop` (each latch the kernel has at this WP during TELEOP — servo torque lost,
+     bus fault, stop key — → mode HOLD, `teleop_state` LOST with that code, no `teleop_lost` latch on top, and the
+     relay's next setpoint changes no goal; a board restart → LOST `restart_hold`; B15 and B16 add runaway, tracking
+     stop and collision to it; FX-C6 generalised).
   3. `EngineSilence::test_hold_and_lost_after_one_second` (TELEOP and SETPOINT: heartbeats stop at t₀ → the board
-     latches `teleop_lost` / `setpoint_lost` at t₀ + 1.0 s (± 20 ms), the arm link sent no STOP frame, `teleop_state`
-     LOST `engine_silent`, the sim follower's goal unchanged afterwards);
+     latches `teleop_lost` / `setpoint_lost` at t₀ + 1.0 s (± one cycle of the injected clock), the arm link sent no
+     STOP frame, `teleop_state` LOST `engine_silent`, the sim follower's goal unchanged afterwards);
      `EngineSilence::test_setpoints_are_dropped_while_engine_silent` (the fake engine keeps sending `I_SETPOINT` at 30 Hz
      with no heartbeat: none reaches the board after 1.0 s); `EngineSilence::test_moving_is_left_to_the_board` (a
      running TRAJ: the arm link sends nothing, the board latches `link_lost` at 1.0 s and decelerates on the path);
      `Heartbeat::test_one_board_heartbeat_per_engine_heartbeat` (20 Hz in → 20 Hz out, 0 without input);
      `Heartbeat::test_gap_of_950ms_never_trips` (19 missed beats); `Heartbeat::test_setpoint_gap_of_15s_with_heartbeats`
      (SETPOINT, the fake engine sends heartbeats and no setpoint for 15 s → no latch, `teleop_state` untouched, the sim
-     follower's goal registers unchanged).
-  3c. `test_native_armlink_client.py` (the §8.9 contract): `Client::test_heartbeat_never_blocks` (a fake arm-link
-     server that accepted the connection and never reads, the pipe filled first: 2 000 `heartbeat()` calls all return
-     `True`, p99 ≤ 100 µs, max ≤ 1 ms, coalesced count reported, the calling thread never waits on the pipe);
-     `Client::test_setpoint_latest_wins` (writer blocked, 100 setpoints, then the pipe drains: exactly the newest one
-     arrives); `Client::test_process_gone` (the arm-link process killed: `heartbeat()`/`setpoint()` return `False`
-     within 100 ms and on every later call, no exception reaches the caller, `on_link_state(…, 'armlink_gone')` exactly
-     once, a request returns `armlink_gone` without waiting); `Client::test_heartbeat_swallows_internal_errors` (a
-     writer whose send raises a foreign exception: `False`, counted, nothing raised).
-  3b. `test_native_armlink_stamps.py::BacklogSpacing`: with the engine-side client paused 3.0 s, the follower samples
-     it then receives map (unchanged `ClockMap`, `arrival = arrival_mono_ns`, `stamp = board_us`) to spacings within
-     10 ± 1 ms — the §8.7 mapping, the real `capture_timeline.ClockMap` loaded via `reference_paths`.
+     follower's goal registers unchanged); `EngineSilenceRealProcess::test_latch_within_loose_bound` (the same with the
+     real process and pipe: the latch between 0.8 and 1.2 s).
+  3a. `test_native_armlink_ipc.py` (FX-E1, POSIX in CI; the Windows leg is spike S11/S12): `Ipc::test_silent_peer_
+     does_not_block` (a peer that holds the other end and never writes: the arm link exits 4 after `IPC_HELLO_WAIT_S`
+     = 120 s of injected time; a peer that sends half a frame and stops: exit 4 after 2.0 s; nothing blocks meanwhile,
+     the p04 pattern of REVIEW-B2 with the pre-connected pipe); `Ipc::test_nothing_to_connect_to`
+     (the arm link opens no listener and creates no named pipe or socket path: the process's open files and the temp
+     directory are unchanged); `Ipc::test_eof_when_the_engine_dies` (the engine end closed → `armlink` sees EOF, stops
+     relaying, the board latches by mode); `Ipc::test_station_must_close_its_copies` (with the parent still holding both
+     ends a dead child is never seen; with them closed the survivor sees EOF — §12 P41's finding kept as a test);
+     `Ipc::test_second_client_refused` (a second `I_HELLO` on the same pipe → refused, the first session unchanged).
+  3b. `test_native_armlink_stamps.py::BacklogSpacing`: with the engine-side client paused 3.0 s (injected), the
+     follower samples it then receives map (unchanged `ClockMap`, `arrival = arrival_mono_ns`, `stamp = board_us`) to
+     spacings within 10 ± 1 ms — the §8.7 mapping, the real `capture_timeline.ClockMap` loaded via `reference_paths`;
+     `Outbound::test_six_second_pause` (FX-E4): with the engine paused 6 s the readers and the relay never block, the
+     newest 5 s arrive in order with their spacing, the oldest second is dropped, counted in I_HEALTH's `ipc_dropped`,
+     and exactly one `ipc_overflow` event is delivered; `Partial::test_partial_reads_are_not_delivered` (FX-E2): STATEs
+     with servo 4 missing for 0.5 s reach the engine as no `on_follower` at all, and `on_health` reports their number
+     in `partial_samples`; `Boot::test_new_boot_id_resets_and_orders` (a soft-board reset: `on_event(boot)` before the
+     first sample with the new `boot_id`, FX-A6).
+  3c. `test_native_armlink_client.py` (the §8.9 contract): `Client::test_heartbeat_never_blocks` — structural: a fake
+     arm link that never reads, the pipe filled first, 2 000 `heartbeat()` calls all return `True`, the calling thread
+     never touches the pipe and never waits on the writer's lock (asserted by instrumenting the lock and the
+     connection), coalesced count reported; timing p99 ≤ 100 µs only (no max, FX-E3); `Client::test_setpoint_latest_wins`
+     (writer blocked, 100 setpoints, then the pipe drains: exactly the newest one arrives); `Client::test_process_gone`
+     (the arm-link end closed: `heartbeat()`/`setpoint()` return `False` from the next call on and on every later call,
+     no exception reaches the caller, `on_link_state(…, 'armlink_gone')` exactly once, a request returns `armlink_gone`
+     without waiting); `Client::test_heartbeat_swallows_internal_errors` (a writer whose send raises a foreign exception:
+     `False`, counted, nothing raised). (`firmware_update`'s streamed test is B10's.)
   4. `RecordedAction::test_action_is_mapped_leader_before_clamp` (leader joint 2 at +3.30 rad equivalent: sample's
      `action_rad[1] == 3.30…`, written goal clamped).
-  5. `LeaderNeverWritten::test_leader_sim_write_log_empty` after 60 s of teleop and every command.
-  6. `Ipc::test_wrong_authkey_refused`, `Ipc::test_second_client_refused`.
-- **failing test** `NoAutoResume::test_teleop_stays_off_after_link_returns`. Fails today: no arm link.
+  5. `LeaderNeverWritten::test_leader_sim_write_log_empty` after 60 s (injected) of teleop and every command.
+  6. Suite time: `test_native_armlink_*` together take ≤ 90 s on CI's runner (recorded; part of the 6-minute budget of
+     §3).
+- **failing test** `NoAutoResume::test_teleop_stays_off_after_link_returns` and `Ipc::test_silent_peer_does_not_block`.
+  Fail today: no arm link.
 - **risk** high. **lenses** correctness, delivery, regression.
 
-#### B15 — New continuous firmware guards: wrong-way runaway, tracking stop; bench-only idle damping release
-- **summary.** Kernel additions per appendix protocol §7.1–§7.3: runaway (every cycle, every torqued joint, the
-  `wrong_way` predicate against the effective goal → `Torque_Enable 0` to THAT joint from a prebuilt per-joint payload,
-  latch, event `runaway_torque_off`); tracking stop (|e| > E_j and not progressing for > T_track while executing,
-  teleop or setpoint → HOLD_MEASURED, latch `tracking_stop`); idle damping release compiled only in `bench`
-  (`BP_FEATURE_IDLE_DAMPING`, register-40 value 2 + `Torque_Limit`), default off. Thresholds are constants in
-  `arm_spec.py` with a `source` record id (`test_native_arm_spec_sources.py`). B8 bench script `b8_damping_mode.py`.
-- **dependsOn** [B09]. **externalGates** B5/VR12/VR14 records → E_j, T_track proposal; B8 bench; **owner sign-off**
-  of the runaway guard and the tracking stop; damping in `prod` stays off (owner: bench only) until a separate owner
-  decision after B8.
-- **layers** native-firmware/core, native-protocol, native-bench, tests. **files.may** `native/firmware/**`,
-  `native/protocol/**` (no bootstrap layout change), `native/bench/b8_*`, `robotis_ai_setup/tests/test_native_kernel_*.py`,
-  `robotis_ai_setup/tests/test_native_arm_spec_*.py`. **files.mustNot** `COMMON_MUSTNOT`, `tools/**`, `native/armlink/**`.
-- **testCommands** `cd robotis_ai_setup && python3 -m unittest discover -s tests -p 'test_native_kernel_*.py' -v`; `… -p 'test_native_arm_spec_*.py' -v`.
-- **acceptance** `test_native_kernel_guards.py::Runaway::test_forced_seam_crossing_torques_off_only_that_joint`
-  (torqued holding arm; the sim forces joint 3 across 4095→0 by 200 ticks; within 2 cycles the write log shows
-  `Torque_Enable 0` to id 3 only; STATE `torque_mask == 0x3B`; no other joint's goal changed);
-  `Runaway::test_no_false_positive_on_vectors` (the B07 wrong-way domain with legal goals and moving joints never
-  trips); `Tracking::test_far_goal_executed_does_not_trip` (teleop setpoint 1.0 rad away while the joint moves toward it
-  at speed: no trip; Q10); `Tracking::test_blocked_joint_stops_and_holds_measured`; `Damping::test_prod_never_writes_2`
-  (prod build, every scenario: no register-40 byte 2 on the bus).
-- **failing test** `Runaway::test_forced_seam_crossing_torques_off_only_that_joint`.
+#### B15 — New continuous firmware guards: runaway (out-of-band) and tracking stop
+- **summary.** Kernel additions per appendix protocol §7.1–§7.2, with the predicates rewritten in revision 4
+  (FX-C1): **runaway** — a cycle is a candidate for a torqued joint whose `present` lies outside its band `[max(lo −
+  400, 0), min(hi + 400, 4095)]` and that is either **armed** (it has been inside its band since its last off → on
+  transition; a redundant ENERGISE of a torqued joint keeps the flag) or whose naive error runs the long way
+  (`wrong_way(goal_eff, present, 2048)`, the driver's own predicate); **two consecutive candidate cycles** → `Torque_Enable
+  0` to THAT joint from a prebuilt per-joint payload (read back, §5.3), latch `RUNAWAY`, HOLD_COMMANDED for the rest,
+  event `runaway_torque_off`. Why each part (§12 P37, P47): the band alone, without a goal, is what catches a crossing
+  whose goal lies near a window end (rev 3's `wrong_way(goal, present)` alone flagged 208 392 legal joint-4 pairs, and
+  REVIEW-B2's "`wrong_way` and outside" missed crossings); the arming flag keeps a legal service-path energise from
+  outside the band silent (parity with today's post-energise check); the `wrong_way` term catches an unarmed joint
+  forced across the seam (the independent check's case: j1 energised at tick 3550 and pushed to tick 100); and the
+  second cycle stops one corrupt reply that slips past the 8-bit Feetech checksum from switching a joint off. **Tracking stop** — `|e| > E_j` with the servo's own naive error `e = goal_eff −
+  present` and `sign(e)·vel < P_MIN` for `N_TRACK` cycles while executing, teleop or setpoint → HOLD_MEASURED, latch
+  `TRACKING_STOP`. The bench-only damping release of rev 3 is **dropped** (owner R5 replaced it with the idle torque-off
+  of B08; no `BP_FEATURE_IDLE_DAMPING`, no B8 bench). Thresholds are constants in `arm_spec.py` with a `source` record
+  id (`test_native_arm_spec_sources.py`); the band T is the driver's `BOOT_POSITION_TOLERANCE_TICKS` (AST lockstep) unless
+  the B10/VR6 records justify a smaller one at sign-off.
+- **dependsOn** [B09]. **externalGates** B5/VR12/VR14 records → E_j, T_track proposal; **owner sign-off** of the runaway
+  guard and the tracking stop (Rule §2: new guards).
+- **layers** native-firmware/core, native-protocol, tests. **files.may** `native/firmware/**`,
+  `native/protocol/**` (no layout change of a frozen message), `native/protocol/vectors/**`,
+  `robotis_ai_setup/tests/test_native_kernel_*.py`, `robotis_ai_setup/tests/test_native_guard_*.py`,
+  `robotis_ai_setup/tests/test_native_arm_spec_*.py`, `robotis_ai_setup/tests/test_native_armlink_teleop.py` (its
+  `Latches` class only). **files.mustNot** `COMMON_MUSTNOT`, `tools/**`, `native/armlink/**`.
+- **testCommands** `cd robotis_ai_setup && python3 -m unittest discover -s tests -p 'test_native_kernel_*.py' -v`;
+  `… -p 'test_native_guard_*.py' -v`; `… -p 'test_native_arm_spec_*.py' -v`; `… -p 'test_native_armlink_teleop.py' -v`.
+- **acceptance**
+  1. `test_native_guard_vectors.py::Runaway::test_no_trip_on_any_legal_state` — the `runaway` family (appendix protocol
+     §6.3): every in-window (goal, present) pair of every joint (24 111 060 pairs) and every present inside each joint's
+     band (1 341 600 states with in-window goals) never trips — including the joint-4 2504-tick jump 796 → 3300 — and
+     a service-path energise from tick 40 on joint 2 never trips before or after the joint enters its band;
+     `Runaway::test_legal_out_of_band_pull_ins_never_trip` — every start outside the band with every goal the driver's
+     energise admits, pulled in at the profile's speed (P47: 940 cases, 0 trips).
+  2. `Runaway::test_every_seam_crossing_trips_in_time` — every armed joint, both sides, 0.5 … 44.5 rad/s sampled at
+     100 Hz: the trip comes no later than two cycles after the crossing (P47: 0 late of 72 crossings);
+     `Runaway::test_unarmed_crossing_trips` (a joint energised outside its band and forced across the seam trips, P47:
+     10 of 10); `Runaway::test_single_corrupt_sample_never_trips` (one out-of-band sample between in-band ones, every
+     joint, armed or not: no trip, P47); out-of-register presents trip on two consecutive cycles.
+  3. `test_native_kernel_guards.py::Runaway::test_forced_seam_crossing_torques_off_only_that_joint` (torqued holding
+     arm; the sim forces joint 3 across 4095→0 by 200 ticks; within 2 cycles the write log shows `Torque_Enable 0` to id
+     3 only and its read-back; STATE `torque_mask == 0x3B`; no other joint's goal changed);
+     `Runaway::test_far_goal_in_teleop_and_setpoint` (a 2504-tick goal step on joint 4 in TELEOP and in SETPOINT,
+     executed at the Acceleration-50 profile: no trip, owner Q10).
+  4. `Tracking::test_far_goal_executed_does_not_trip` (a full joint-4 sweep at speed: 0 "no progress" cycles, P37);
+     `Tracking::test_blocked_joint_stops_and_holds_measured`; B08's `LatchEndsMode` and B14's `Latches` extended to
+     `RUNAWAY` and `TRACKING_STOP` (a trip in TELEOP and in SETPOINT → mode HOLD, the next setpoint refused `latched`,
+     `teleop_state` LOST with that code).
+  5. Mutants 14, 15, 16, 18, 19 of appendix protocol §6.4 each fail ≥ 1 vector (no arming rule; rev 3's `wrong_way`
+     predicate alone; the wrapped tracking error; no `wrong_way` term; one candidate cycle).
+  6. `Reg40::test_no_variant_writes_2` (every build variant, every scenario: no register-40 byte 2 on the bus; the
+     damping release is gone).
+- **failing test** `Runaway::test_no_trip_on_any_legal_state` (red under rev 3's predicate: 208 392 trips),
+  `Runaway::test_unarmed_crossing_trips` (red under the band rule without the `wrong_way` term) and
+  `Runaway::test_forced_seam_crossing_torques_off_only_that_joint`.
 - **risk** high (new Rule §2 guards). **lenses** correctness, delivery, regression.
+- **open idea (owner, 2026-11-29): §15 IDEA-B1 item 3** — a servo-response tracking stop in place of the fixed
+  300-tick / 0.5 s rule. Recorded, not folded; decided with the owner before this package is built.
 
 #### B16 — Gravity-compensated collision stop on the follower board (scope configurable, O10 open)
 - **summary.** `gravity.{h,c}` (float32 port of `feetech_geometry.limp_gravity_torques` with the chain constants
@@ -917,23 +1306,35 @@ No WP edits `CLAUDE.md` except B19. **`files.mustNot` common to every WP** (`COM
   cycles; low-speed gate 0.05 rad/s; overload bit 0x20 backstop; settle 0.5 s after torque-on, mode entry and
   CLEAR_LATCH; joints 1–5, claw excluded); compiled scope default `{TELEOP}`; CONFIG may add `SETPOINT` and/or
   `PROGRAM`, never remove; trip → freeze the source, relax in place (goal := measured, re-captured at +0.35 s and
-  +0.70 s), COLLISION_HOLD latch, event with joints and residuals. Python reference + vectors. Bench tools
+  +0.70 s), latch `COLLISION` and event `collision` with joints and residuals (one name each, spec C uses them too;
+  rev 3's „COLLISION_HOLD" is gone, FX-C12); in TELEOP/SETPOINT the trip sets mode HOLD with no second latch and the
+  arm link reports `teleop_state` LOST `collision` (FX-C6). Python reference + vectors. Bench tools
   `native/bench/b6_collision.py` (load maps over poses × speeds, σ at rest and moving, contact force with a spring
-  gauge, 30-min free-teleop soak) and `b6_fit.py` (least-squares a,b,c,d per joint; θ_j = max(k·σ_j, floor) with k
-  and floor proposed in the record).
+  gauge, 30-min free-teleop soak; `Present_Current` (register 69) logged beside `Present_Load`, the better torque
+  proxy for a later in-motion detector) and `b6_fit.py` (least-squares a,b,c,d per joint; θ_j = max(k·σ_j, floor)
+  with k and floor proposed in the record).
 - **dependsOn** [B14]. **externalGates** B6 bench (with the wrist camera mounted if O5 has delivered one, else
   re-run when it is mounted); **owner sign-off of the collision stop and the O10 scope decision**.
 - **layers** native-firmware/core, native-protocol, native-bench, tests. **files.may** `native/firmware/**`,
-  `native/protocol/**` (no bootstrap layout change), `native/bench/b6_*`, `robotis_ai_setup/tests/test_native_collision*.py`.
+  `native/protocol/**` (no bootstrap layout change), `native/bench/b6_*`, `robotis_ai_setup/tests/test_native_collision*.py`,
+  `robotis_ai_setup/tests/test_native_kernel_scenarios.py` (its `LatchEndsMode` class only),
+  `robotis_ai_setup/tests/test_native_armlink_teleop.py` (its `Latches` class only).
   **files.mustNot** `COMMON_MUSTNOT`, `tools/**`.
 - **testCommands** `cd robotis_ai_setup && python3 -m unittest discover -s tests -p 'test_native_collision*.py' -v`; full regression.
 - **acceptance** `test_native_collision.py::GravityModel::test_c_matches_driver_limp_gravity_torques` (5 000 seeded
   poses + HOME + the observation pose: |τ_C − τ_py| ≤ 1·10⁻⁴ N·m on j2..j4; HOME gives (0.934, −2.211, −0.413) N·m,
   §12 P7); `Detector::test_contact_trips_within_150ms_in_teleop_only_by_default` (TELEOP: trip at cycle 15 ± 1;
   SETPOINT: no trip unless CONFIG adds it); `Detector::test_config_cannot_remove_teleop`; `Relax::test_recaptures_three_times`;
-  `Detector::test_settle_window_after_energise`.
+  `Detector::test_settle_window_after_energise`; `Teleop::test_trip_sets_hold_and_no_teleop_lost` (FX-C6; with
+  `SETPOINT` in scope the same in SETPOINT, the next setpoint refused `latched`; B08's `LatchEndsMode` and B14's
+  `Latches` extended to `COLLISION`);
+  `Names::test_latch_and_event_names_match_spec_c` (`COLLISION`, `collision`; FX-C12).
 - **failing test** `GravityModel::test_c_matches_driver_limp_gravity_torques`.
 - **risk** high (collision gating — ask-first). **lenses** correctness, delivery, regression.
+- **open idea (owner, 2026-11-29): §15 IDEA-B1** — six upgrades of this detector (current as the signal, an inertia
+  term, a servo-response tracking stop, lower torque caps, programs in scope, a per-kit fit). Recorded, not folded;
+  each is decided with the owner, with the B6 data it names, before this package is built and before B18 freezes
+  protocol 1.
 
 #### B17 — V1 teleop lag, Windows soak, the O8 decision; the conditional on-board-teleop branch
 - **summary.** `native/bench/b12_teleop_lag_v1.py` (records the arm link's leader samples and follower STATE on the
@@ -946,7 +1347,8 @@ No WP edits `CLAUDE.md` except B19. **`files.mustNot` common to every WP** (`COM
   mapping from the generated leader table; the write mask structurally excludes 11–16; the STATE extension block
   carries the leader positions and the mapped action with the same board stamp; proximity 0.30 rad checked on board at
   MODE TELEOP_ONBOARD) and the arm-link switch (no leader COM port).
-- **dependsOn** [B02, B14]. **externalGates** owner bench runs; the OMX teleop-lag baseline (OMX-LAG, B02) and the approved lag bar; the O8
+- **dependsOn** [B02, B09, B14] (B09: V1-LAG and the conditional on-board teleop run on the HAT firmware, FX-B6).
+  **externalGates** owner bench runs; the OMX teleop-lag baseline (OMX-LAG, B02) and the approved lag bar; the O8
   trigger confirmation.
 - **layers** native-bench, native-firmware (conditional), native-armlink (conditional), tests. **files.may**
   `native/bench/**`, and only if O8 triggers: `native/firmware/**`, `native/armlink/**`, `native/protocol/**`,
@@ -961,29 +1363,35 @@ No WP edits `CLAUDE.md` except B19. **`files.mustNot` common to every WP** (`COM
 - **risk** high. **lenses** correctness, delivery, regression.
 
 #### B18 — Seam freeze: board protocol 1 and arm-link IPC 1
-- **summary.** Set `BP_PROTOCOL_VERSION = 1`, `IPC_VERSION = 1`; render `native/protocol/FROZEN-1.json` (per message
-  type: family, id, direction, field list with types and offsets, fixed/extensible; the codes table; sha256 of each);
-  `test_native_protocol_frozen.py` fails on any change of a v1 layout or code unless the version increments and v1 stays
-  decodable (N−1); copy §8 of this spec to `native/SEAM.md` with the resulting numbers (STATE rate measured, bars);
-  `codec_v1.json` kept forever.
+- **summary.** Set `BP_PROTOCOL_VERSION = 1` (the first frozen firmware announces `proto_min = 1`; nothing before it
+  is ever accepted, FX-A4), `IPC_VERSION = 1`; render `native/protocol/FROZEN-1.json` (per message type: family, id,
+  direction, field list with types and offsets, fixed/extensible, ACK deadline; the codes table with the `displayed`
+  flag; the `schema_hash`; sha256 of each); `test_native_protocol_frozen.py` now has all three milestone parts active
+  (`FrozenAtB01`, `FrozenAfterP7`, `FrozenAtB18`) and fails on any change of a v1 layout or code unless the version
+  increments and v1 stays decodable (N−1); copy §8 of this spec to `native/SEAM.md` with the resulting numbers (STATE
+  rate measured, bars); `codec_v1.json` kept forever; the `test_native_*` suite time measured on CI and recorded
+  (≤ 6 minutes, §3, FX-E3).
 - **dependsOn** [B10, B11, B12, B15, B16, B17]. **externalGates** Phase-2 and Phase-3 sign-offs recorded (ported guards,
   link loss, runaway, tracking, collision + O10, teleop lag/O8, update path, LEADER-LIMP).
   **releaseGate (not a merge gate) `OWNER-FW-CI`** (Q-B1, D-B18): when B18 merges — the protocol is then frozen and
   the next firmware step is a pilot image — the build session puts the question to the owner: "add a
-  `native-firmware` job to `ci.yml` (container build with `--check-repro --map-check --check-key`, 10⁷ fuzz executions
-  per run) before the first pilot firmware?" and records the owner's verbatim answer as
+  `native-firmware` job to `ci.yml` (container build with `--check-repro --map-check --check-key --qemu-vectors`, 10⁷ fuzz executions
+  per run, the guard vectors under QEMU) before the first pilot firmware?" (FX-F4) and records the owner's verbatim
+  answer as
   `native/bench/signoffs/OWNER-FW-CI-1.json` (appendix proofs §1.3). A yes becomes its own work package (an ask-first CI
   edit, never folded into this one); a no or a "later" keeps firmware builds local and on `spike/*` branches.
   `sign_release.sh --channel pilot` (B10) refuses until the file exists, so the first pilot firmware — spec C's
   `B-FIRMWARE-ARTIFACT` for a pilot — cannot be made without the question asked, while the seam freeze itself (spec
-  C's `B-PROTOCOL-FREEZE`) never waits for it.
+  C's `B-PROTOCOL-FREEZE`) never waits for it. The first pilot signing, the first release-signed `prod` → `prod` update
+  on the HAT and the upload follow as release gate `PILOT-FW-1` (§4).
 - **layers** native-protocol, native-armlink, tests. **files.may** `native/protocol/**`, `native/armlink/**`,
   `native/SEAM.md`, `native/firmware/core/generated/**`, `native/bench/signoffs/OWNER-FW-CI-*.json` (from the owner's
   message only), `robotis_ai_setup/tests/test_native_protocol_frozen.py`.
   **files.mustNot** `COMMON_MUSTNOT`, `tools/**`, `.github/**` (a `native-firmware` job is its own WP after a yes).
 - **testCommands** `cd robotis_ai_setup && python3 -m unittest discover -s tests -p 'test_native_*.py'`; `python3 native/protocol/render.py --check`.
-- **acceptance** `FrozenLayouts::test_v1_layouts_unchanged`; `NMinusOne::test_firmware_accepts_v0_sessions_until_v2`
-  (documented rule); `native/SEAM.md` equals §8 with measured numbers filled in; the merge report puts the
+- **acceptance** `FrozenLayouts::test_v1_layouts_unchanged`; `NMinusOne::test_rule_is_documented_for_v2` (a v2 must
+  keep v1 decodable; there is no v0 to accept, FX-A4); `native/SEAM.md` equals §8 with measured numbers filled in; the
+  recorded suite time is within budget; the merge report puts the
   `OWNER-FW-CI` question to the owner (its answer, once given, is the only file this WP may add under
   `native/bench/signoffs/`; until then B10's `PilotGate` refusal holds).
 - **failing test** `FrozenLayouts::test_v1_layouts_unchanged` (fails today: no FROZEN file).
@@ -991,13 +1399,17 @@ No WP edits `CLAUDE.md` except B19. **`files.mustNot` common to every WP** (`COM
 
 #### B19 — Documentation
 - **summary.** `CLAUDE.md`: topology rows for `native/`; a new section "The native arm kit (firmware + arm link)"
-  stating the invariants of §6 in present tense with symbols; the corrections of §11 (C1, C3) applied; "Common commands"
+  stating the invariants of §6 in present tense with symbols — among them the restart latch, the BOOT-key stop, the
+  idle torque-off after 300 s without a heartbeat, the out-of-band runaway rule, signatures on update only, the
+  pre-connected IPC pipe; the corrections of §11 (C1, C3) applied; "Common commands"
   gains the native test commands, the firmware build and the fuzz run; "When to ask the user" gains: flashing a HAT,
   signing firmware and provisioning through the board (the owner does both with his offline keys; no agent ever holds
-  or asks for a private key, `native/KEYS.md`), the PASSTHROUGH unlock, enabling damping in `prod`, any ci.yml job for
-  `native/` (asked at `OWNER-FW-CI`). The new section also states: the leader is provisioned structurally limp
-  (`Max_Torque_Limit 0`) and the arm link refuses one that is not. `docs/CLAUDE-CHANGELOG.md`: dated narrative
-  (2026-11-25 → completion, the four owner answers), measurements of §12 and the bench records. `docs/KNOWN-ISSUES.md`:
+  or asks for a private key, `native/KEYS.md`), the PASSTHROUGH unlock, changing the idle torque-off time or the
+  BOOT-key rule (Rule §2, owner R4/R5), moving the ESP-IDF line, any ci.yml job for `native/` (asked at `OWNER-FW-CI`).
+  The new section also states: the leader is provisioned structurally limp (`Max_Torque_Limit 0`) and the arm link
+  refuses one that is not; new kits are provisioned over USB before SW1 is glued (R1). `docs/CLAUDE-CHANGELOG.md`: dated
+  narrative (2026-11-25 → completion, the owner answers Q-B1…Q-B4 and R1–R5, the revision-4 fold), measurements of §12
+  and the bench records. `docs/KNOWN-ISSUES.md`:
   bench gate status (B1–B13, RG-H1, VR, LEADER-LIMP), spike results, open O4/O5/O8/O10, the `OWNER-FW-CI` answer,
   residuals of §6.2, the UNFENCED items.
 - **dependsOn** [B18]. **externalGates** [].
@@ -1026,21 +1438,31 @@ No WP edits `CLAUDE.md` except B19. **`files.mustNot` common to every WP** (`COM
 
 ## 4. Ordering summary
 
-Dependency graph (every edge points to an earlier id):
+Dependency graph (an edge X←Y means Y merges before X; ids are names, not an order — B02 waits for B06 and B10 for
+B14; revision 4 adds B07a and B13a and makes the hidden edges explicit, FX-B6; the graph is acyclic):
 
 ```
-B01 ─┬─ B03 ─ B04 ─ B05
-     └─ B07 ─┐
-B06 ─────────┴─ B08 ─┬─ B09 ─┬─ B10 ─ B11 (also B02, B06)
-                     │       ├─ B12
-                     │       └─ B15
-                     └─ B13 ─ B14 ─┬─ B16
-B02 ───────────────────────────────┴─ B17 (also B14)
-B10, B11, B12, B15, B16, B17 ─ B18 ─ B19
+B01 ── B07a ─┬─ B03 ────────────┐
+             └─ B07 ──┐         │
+B06 ──────────────────┴─ B08 ───┴─ B09 ─┬─ B12
+B06 ── B02                 │            ├─ B15
+                           │            ├─ B10 ←─ B14       B11 ←─ B10, B02, B06
+                           └─ B13a ─ B13 ─ B14 ─┬─ B16
+                                                ├─ B17 ←─ B02, B09
+                                                └─ B10
+B04 ── B05          (B04 depends on nothing)
+B10, B11, B12, B15, B16, B17 ── B18 ── B19
 ```
-B02, B06 and B01 can start at once. The Phase-1 gate (records, approved bars, decided fixes of B02–B05) is an external
-gate of B09; nothing from B09 on is merged before it closes. The owner's keys (`OWNER-KEYS`) gate B03's first flash, not
-its merge; `OWNER-FW-CI` gates the first pilot signing, not any merge.
+Edge list (authoritative): B02←B06; B03←B01,B07a; B05←B04; B07a←B01; B07←B07a; B08←B06,B07a,B07; B09←B03,B08;
+B10←B09,B14; B11←B02,B06,B10; B12←B09; B13a←B08; B13←B13a; B14←B13; B15←B09; B16←B14; B17←B02,B09,B14;
+B18←B10,B11,B12,B15,B16,B17; B19←B18. Roots: B01, B04, B06.
+B01, B04 and B06 can start at once; B02 after B06 (only its shared arm cases), B07a after B01. The Phase-1 gate
+(records, approved bars, decided fixes of B02–B05) is an external gate of B09; nothing from B09 on is merged before it
+closes. The owner's keys (`OWNER-KEYS`) gate B10 (owner R2: no key is needed for B03's unsigned `diag` flash);
+`OWNER-FW-CI` gates the first pilot signing, not any merge. After it, release gate **`PILOT-FW-1`** (no WP, no merge):
+the first `sign_release.sh --channel pilot`, one `prod` → `prod` update on the HAT with that release-signed image (the
+first time the release key signs anything), the committed `SIGNED-MANIFEST.json` and the owner's upload — spec C's
+`B-FIRMWARE-ARTIFACT`. **21 work packages.**
 
 ---
 
@@ -1049,18 +1471,20 @@ its merge; `OWNER-FW-CI` gates the first pilot signing, not any merge.
 | Not done | Trigger |
 |---|---|
 | The engine, React changes, the System page, installers, the self-updater, signing of Windows binaries | Spec C |
-| A custom board; a stop button | Owner decisions (none) |
+| A custom board or carrier board (fuse, reverse-polarity protection, one USB socket, a status LED, a dedicated stop input) | **Before any sale** (FX-F3, owner at that gate): the HAT is fine for the pilot; the HAL boundary keeps a carrier cheap |
+| A dedicated stop button | None for the pilot: the HAT's BOOT key is the stop-and-hold input (owner R4, in scope) |
 | Enabling Bluetooth in a shipped build; the Noise session layer's implementation | B12 proofs + compliance review + owner |
 | eFuse burning, secure boot, flash encryption | Never on the HAT (owner Q4) |
 | Wi-Fi | Never (owner) |
 | A per-cycle step-cap refusal of TRAJ | VR12/B5 shows `Goal_Speed`/`Acceleration` insufficient |
-| Damping release in `prod` | B8 shows a controlled settle and the owner signs off |
+| A damped release (servo damping mode) in any variant, the B8 bench | Dropped (owner R5 replaced it by the idle torque-off). Trigger: the owner asks for a damped release again |
 | On-board teleop | O8 trigger (B17) |
 | A ci.yml job for `native/` (container firmware build, 10⁷–10⁸ fuzz) | Not now (Q-B1, conductor, 2026-11-25). The owner is asked again at release gate `OWNER-FW-CI` (when B18 merges) before the first pilot firmware, and `sign_release.sh --channel pilot` refuses until the answer is recorded; a yes is its own WP |
 | An OMX train-and-run baseline (a paid managed training, Cloud-Inferenz trials) | Never this round (owner Q-B4 = skip). The V1's train-and-run success bar is the owner's judgement at the trial gate. Trigger: the owner asks for a measured comparison |
 | The S14 WSL-export spike | Dropped with the data import (owner Q-C3). Trigger: Q-C3 reversed |
-| Rotating the firmware release key over the air | Impossible by design: the key is compiled into the bootloader (§12 P30), which OTA never rewrites; a rotation is a USB re-flash (§10). Trigger: a lost or compromised key |
-| Espressif QEMU runs of the real image | HIL turnaround becomes the bottleneck |
+| A key-rotation release | Possible since R2 (the key lives in the app, §12 P42): a signed update carries the new key (§10). Trigger: a compromised key, or the owner's choice |
+| The next ESP-IDF line | Before v6.1's end of support (≈ 2029-02) or a security fix v6.1 does not get: its own WP that re-runs §12 P42–P44 on the new digest |
+| Espressif QEMU runs of the whole firmware image (the guard vectors already run under QEMU, FX-B4) | HIL turnaround becomes the bottleneck |
 | HOME changes | RG-H1 → owner (D49); not in spec B |
 | The lighter leader's mechanics (O4), the wrist camera (O5) | Design tasks; software needs listed in appendix proofs §4 |
 | Changes to today's driver/WSL product | `release/2.41` (spec A) |
@@ -1074,21 +1498,35 @@ its merge; `OWNER-FW-CI` gates the first pilot signing, not any merge.
 | Invariant | Fence |
 |---|---|
 | Boot writes nothing; the board never energises on its own | B08 `BootIsReadOnly` (CI) + HIL P5 (bench) |
-| No goal write to a limp servo | B08 `NoGoalToLimp` (CI) + HIL |
+| A boot that adopts a torqued arm latches `RESTART_HOLD`; nothing in flight moves the arm until the host clears it; the held goal is register 42 clamped into the window | B08 `BootIsReadOnly`, `Adopt` (CI) + HIL reset-during-motion |
+| No goal write to a limp servo, except ENERGISE's seed (`Goal = Present` before the enable) | B08 `NoGoalToLimp` (CI) + HIL |
+| No motion is started without a fresh heartbeat of the current session | B08 `LinkStale` (CI) |
+| The BOOT key stops and holds in every mode that moves; the latch is cleared only by the host and never while the key is pressed | B08 `StopKey` (CI) + HIL |
+| A torqued arm is switched off 300 s after the last heartbeat, never while heartbeats flow | B08 `IdleTorqueOff` (CI) + HIL + RG-H1 long hold (bench) |
+| Every torque-off is read back and repeated once; a failure is reported, never silent | B08 `TorqueReadBack` (CI) |
+| A stop never divides by zero; the stop distance stays within v²/(2A) + one cycle | B08 `test_native_executor_vectors.py` (the PATH_DECEL `stop` family, CI; the stop formula is B08's, not a ported guard) |
+| Flash is written only in idle states; the monitor never restarts the chip because of a flash operation or in PASSTHROUGH/UPDATE | B08 `FlashRule`, B09 `FlashOnlyFromTheLinkTask` (CI) + HIL |
 | The PC never writes the leader bus | B13 AST fence + B14 `LeaderNeverWritten` (CI) |
-| Register 40 receives only {0,1} in `prod` (and never 128 anywhere) | B07 vectors + B15 `test_prod_never_writes_2` |
-| Every ported guard equals today's driver | B07 full-domain vectors + mutants; B08 choke-point bytes |
+| Register 40 receives only {0,1} in every variant (never 2 or 128 anywhere) | B07a vectors + B15 `Reg40::test_no_variant_writes_2` |
+| Every ported guard equals today's driver — on the host and on the board's CPU | B07a/B07 full-domain vectors (decoded values −32767…32767) + mutants, also `-funsigned-char`; `build.sh --qemu-vectors` (container; required by `PilotGate`); B08 choke-point bytes |
+| The runaway guard never trips on a legal state and trips on every seam crossing in time | B15 `runaway` vectors + mutants 14–16, 18, 19 (CI) |
 | The PROBE frame is not a Feetech packet | B01 golden bytes |
-| No eFuse-burning option | B03 config test |
-| Never downgrade via DFU | B10 test |
+| No eFuse-burning option; no boot-time signature check (R2) | B03 config test |
+| Never downgrade via DFU (per variant); a rolled-back build is never re-installed; another variant is refused | B10 tests |
+| A roll-forward is installable from every fault state and from a firmware two protocol versions behind | B10 `NeverDowngrade::test_dfu_from_provision_fault`, `Session::firmware_two_behind_is_updated` |
+| The passthrough admits exactly the provisioning tool's registers; its nonce never repeats; it unlocks in PROVISION_FAULT | B10 `Gate`, `Rules`, `Nonce` (CI) + HIL nonce run |
 | No private key in the repo; no CI run signs or provisions | B03/B10 `test_native_keys.py` + `ci.yml::secret-scan` (gitleaks, full history) |
 | A signing or provisioning key never leaves the owner's medium: refused under CI, refused inside the work tree, used only by the host `openssl`, never logged or handed to a container | B03 `test_native_hat_a_signing.py::Custody`, B11 `AuthorityKey` |
 | No pilot firmware before the owner's CI answer; a pilot image is reproducible, radio-free, built with the committed key and newer than every release | B10 `test_native_hat_a_signing.py::PilotGate` |
-| The committed release public key is the one compiled into bootloader and app | `build.sh --check-key` (local; recorded in `BUILD-MANIFEST.json`, checked by `PilotGate`) |
+| The committed release public key is the one compiled into the app, and the bootloader carries none (no boot verification, R2) | `build.sh --check-key` (local; recorded in `BUILD-MANIFEST.json`, checked by `PilotGate`) |
 | The leader is provisioned structurally limp (`Max_Torque_Limit` 0 written, read back, never an option) | B11 `LeaderRole` (against the simulator's factory 1000) |
 | A leader that is not limp (registers 16, 48, 40) is refused before PREPARE and never repaired | B13 `LeaderFingerprint` |
 | A follower provisioned with the leader's value never boots | B07 `probe` vectors (`Max_Torque_Limit` 0 on each id → `max_torque`) |
 | The arm link stops teleop on engine silence; teleop never auto-resumes | B14 tests |
+| Nothing can connect to the arm link's IPC; a silent peer blocks nothing | B14 `Ipc` (POSIX, CI) + S11/S12 (Windows) |
+| A follower sample with a missing servo never reaches the engine | B14 `Partial` (CI) |
+| The arm link's outbound side never blocks its readers or the relay | B14 `Outbound` (CI) |
+| The leader bus cannot send anything but PING/READ/SYNC_READ | B13 `LeaderBusHasNoWritePath` (AST + runtime) |
 | The radian↔tick seam equals the driver within 1 tick; `traj` accepts exactly what the driver's `_trajectory_cb` accepts | B13 `DriverParity` (spec C's real rail fixture + 13 synthetic cases) |
 | No board heartbeat without an engine heartbeat; setpoints dropped while the engine is silent | B14 `Heartbeat`, `EngineSilence` |
 | Only HEARTBEATs feed the board's link watchdog; SETPOINT survives action gaps of any length while they flow and latches 1.0 s after they stop; TELEOP also needs the relay stream; MODE switches move nothing and set no latch | B08 `LinkWatchdog`, `SetpointMode`, `ModeSwitch`, `TeleopWatchdog` (soft board, CI) |
@@ -1102,19 +1540,29 @@ its merge; `OWNER-FW-CI` gates the first pilot signing, not any merge.
 | Today's driver is untouched | `files.mustNot` + `test_feetech_*.py` unchanged |
 
 ### 6.2 Unfenced (named on purpose)
-- **No radio code linked in `prod`** and **bit-identical rebuilds** are checked by `build.sh --map-check` /
-  `--check-repro`, which CI does not run (Q-B1: no container job before `OWNER-FW-CI`). They are fenced on the release
+- **No radio code linked in `prod`**, **bit-identical rebuilds** and **the guard vectors on the board's CPU** are
+  checked by `build.sh --map-check` / `--check-repro` / `--qemu-vectors`, which CI does not run (Q-B1: no container job
+  before `OWNER-FW-CI`). They are fenced on the release
   path instead: `sign_release.sh --channel pilot` refuses an image whose `BUILD-MANIFEST.json` lacks a passed check
   (B10 `PilotGate`). Unfenced in CI; fenced at the one step every pilot image passes.
 - **The leader's power-on copy 16 → 48** (`Torque_Limit` starts at `Max_Torque_Limit`) is a vendor behaviour the
   simulator only mirrors; LEADER-LIMP proves it on the real servo once, and B13's fingerprint re-reads register 48 at
   every PREPARE.
 - **Bus-task timing** (no missed cycle, jitter) exists only on hardware (B1, B11 bench).
-- **SW1 glued, XT60-only supply, inline fuse** are kit assembly facts; firmware only names `board_bus_silent`.
+- **SW1 glued after provisioning (R1), XT60-only supply (the HAT's 5.5 × 2.5 mm DC jack and its screw terminal stay
+  unused; the leader's Adapter (A) has a 5.5 × 2.1 mm jack and no XT60), inline fuse** are kit assembly facts
+  (`KIT-ASSEMBLY.md`); firmware only names `board_bus_silent`, discovery `port_silent` / `unconverted_follower`.
 - **DTR/RTS behaviour on real Windows drivers** (S13b/B3) and **F3 goal-write auto-torque** (B7) are bench facts;
   the simulator only mirrors the recorded outcome.
 - **The soft board and the simulator never ship**: B13 fences imports; spec C's packaging must exclude
   `edubotics_devboard` (spec C to fence).
+- **Where a limp V1 falls after the idle torque-off (R5)** is not fenced: the owner accepted that it may fall back
+  toward the tower; RG-H1's long hold records the fall from HOME, the observation pose and a far reach (appendix proofs
+  §2). The board cannot plan a glide, and nothing on the board knows the tower.
+- **The BOOT key's wiring** (IO0 to the key and the auto-program transistor only) is a schematic fact the HIL item
+  proves once; a foreign program asserting DTR alone reads as a press (a hold and a latch, never motion).
+- **True randomness of the challenge nonce and `boot_id`** rests on `bootloader_random_enable()`; the HIL run (1 000
+  challenges over 20 reboots) checks for repeats, not entropy.
 - **Spec C's heartbeat is a 20 Hz timer in its own callback group on the main executor, gated on `_sensor_alive_mono`
   being < 0.25 s old, never from the default group or a free-running thread** (§8.5) — fenced in spec C; B fences only
   the arm-link half (B14). That arm-link and engine `time.monotonic_ns()` are one clock on **Windows** is S11's proof.
@@ -1126,10 +1574,10 @@ its merge; `OWNER-FW-CI` gates the first pilot signing, not any merge.
 | Item | Why | WPs whose real proof is elsewhere |
 |---|---|---|
 | Anything on Windows (AppContainer, timers, MSMF, CH343 drivers, file semantics) | macOS host; no pwsh | B04, B05 (GitHub `windows-2025` + school PC), B13/B14 Windows parts (B17) |
-| Anything on the robot (bus timing, F3, power, collision maps, damping, link loss, OTA power cuts) | no hardware access | B02, B03, B09, B10, B12, B15, B16, B17 (owner bench) |
+| Anything on the robot (bus timing, F3, power, collision maps, link loss, the BOOT key, the idle torque-off and the limp fall, OTA power cuts) | no hardware access | B02, B03, B09, B10, B12, B15, B16, B17 (owner bench) |
 | libFuzzer on macOS | Apple clang has no fuzzer runtime (§12 P13) | B01 fuzz runs in the Ubuntu container, locally or on a `spike/*` branch (no CI job, Q-B1) |
 | amd64 firmware build reproducibility | arm64 host (the probe built on arm64; amd64 emulation here unprobed) | B03 (`build.sh` on an amd64 Linux host; no CI job before `OWNER-FW-CI`, Q-B1) |
-| Signing with the owner's real keys | they never come near this machine (Q-B3) | B03/B10: only the owner's runs; CI proves the refusals and the DER conversion, `--self-test` the pipeline with throwaway keys |
+| Signing with the owner's real keys | they never come near this machine (Q-B3) | B10 (R2: B03 needs none): only the owner's runs; CI proves the refusals and the DER conversion, `--self-test` the pipeline with throwaway keys |
 | `python-tests` on Python 3.12 with CI's pins | local python3 is 3.14.5 | every WP (CI) |
 | The server suite with xdist | `pytest-xdist` missing in the local env (§12 P4) | not used by spec B |
 
@@ -1139,20 +1587,21 @@ Per work package — what CI (or the local container) proves, and what only the 
 |---|---|---|
 | B01 | codecs, golden PROBE, robustness, vectors; fuzz in the container | — |
 | B02 | bench code equals the driver's bytes on a fake bus; analyzers | every Phase-1 record (RG-H1, B2, B7, B9, VR, OMX-LAG) |
-| B03 | config fences, diag read-only on the host core; signing custody refusals, DER conversion, key fence; image build + repro + map + key check (container, local) | the owner's keys (`OWNER-KEYS`), the owner-signed diag flash; B1, B3, S13c on the HAT |
+| B03 | config fences (no boot verification), diag read-only on the host core; boot id, update-only session, schema hash; signing custody refusals, DER conversion, key fence; image build + repro + map + key-in-app-only + QEMU vectors (container, local) | the unsigned diag flash; B1, B3, S13c on the HAT |
 | B04 / B05 | workflow and harness fences | every spike (GitHub `windows-2025` + school PC) |
 | B06 | simulator vs today's driver and tool | — (B7/B9 refine its defaults) |
-| B07 | every ported guard equals the driver (full-domain vectors + mutants) | the owner's per-guard sign-off waits for B09's HIL |
-| B08 | kernel scenarios against the simulator; sanitised trace replay | — |
+| B07a / B07 | every ported guard equals the driver (full-domain vectors + mutants, host and `-funsigned-char`); QEMU vectors (container, local) | the owner's per-guard sign-off waits for B09's HIL |
+| B08 | kernel scenarios against the simulator on injected time (restart latch, stop key, idle torque-off, read-back, flash rule); sanitised trace replay | — |
 | B09 | static fences; host build of the same core | HIL checklist, B4, B5, B10 |
-| B10 | DFU and passthrough state machines; key fence; the pilot gate (`OWNER-FW-CI`, manifest checks) | P7 power cuts on the HAT with owner-signed images |
+| B10 | DFU (512-B resume, fault-state installs, update-only session, confirm, rejected builds, variants, 400 ms erases) and passthrough (fault-state unlock, allowlist, nonce, commit delay); key fence; the pilot gate (`OWNER-FW-CI`, manifest checks incl. QEMU) | `OWNER-KEYS`; P7 power cuts on the HAT with bench-key images (the release-signed update is `PILOT-FW-1`, after B18) |
 | B11 | tool byte stream unchanged; leader role (Max_Torque 0 written and read back) and board transport on the simulator/soft board | provisioning the interim leader; LEADER-LIMP |
 | B12 | `prod` radio-free config | B11 radio jitter |
-| B13 / B14 | discovery, conversion parity, teleop rules, IPC — end to end on the soft board | Windows COM/driver behaviour (S13, B13 soak in B17) |
-| B15 | runaway and tracking scenarios; `prod` never writes 2 | thresholds from B5/VR12; B8 damping |
+| B13a / B13 / B14 | board session, discovery, conversion parity, teleop rules, the pre-connected IPC, outbound queue, partial samples — on the soft board, injected time | Windows COM/driver behaviour and the handle-inheritance leg (S11–S13, B13 soak in B17) |
+| B15 | runaway and tracking vectors and scenarios; no variant writes 2 | thresholds from B5/VR12/VR14 |
 | B16 | gravity model equals the driver's; detector scenarios | B6 load maps, contact force, 30-min soak |
 | B17 | lag analyzer; (conditional) no write to 11–16 | V1 lag on the slow laptop, B13 soak |
 | B18 | frozen layouts | — (`OWNER-FW-CI` is a release gate, asked at the merge) |
+| `PILOT-FW-1` (release gate) | `PilotGate` refusals, `fwcheck.verify_signed_image` | the first release signing, one release-signed `prod` → `prod` update on the HAT, the upload |
 
 ---
 
@@ -1163,21 +1612,40 @@ This section is the contract. It is copied to `native/SEAM.md` at B18 with measu
 ### 8.1 What is frozen when
 | Milestone | Frozen | C may assume |
 |---|---|---|
-| B01 merged | The framing (COBS, CRC-32/ISO-HDLC, header), the bootstrap layouts (PROBE, PROBE_ACK, HELLO, HELLO_ACK, HEARTBEAT, ERROR, DFU_*, REBOOT) | Discovery and update work against any later firmware |
-| B14 merged | `ArmLinkClient` method names and semantics of §8.3 (dev IPC version 0.x) | C can build engine step 1 against the soft board; regenerate on each B change |
+| B01 merged | The framing (COBS, CRC-32/ISO-HDLC, header) and PROBE, PROBE_ACK, HELLO (incl. `host_kind 4`, update-only), HELLO_ACK (incl. `boot_id`, `schema_hash`), HEARTBEAT, ERROR, ACK (FX-A4) | Discovery and the session handshake work against any later firmware |
+| B10's P7 recorded | DFU_BEGIN/DATA (512-B chunks)/END/CONFIRM and REBOOT | Update works against any later firmware, also two protocol versions behind (update-only session) |
+| B14 merged (B10 adds `firmware_update`) | `ArmLinkClient` method names and semantics of §8.3 (dev IPC version 0.x) | C can build engine step 1 against the soft board; regenerate on each B change |
 | B18 merged | Board protocol 1, IPC 1, every code and its German sentence key | Append-only changes, version bumps for breaks; N/N−1 for the board, same-version for IPC |
-| First `sign_release.sh --channel pilot` (after B18 and `OWNER-FW-CI`) and the owner's upload | The pilot firmware: a `prod` image, its committed `native/firmware/releases/<build_number>/SIGNED-MANIFEST.json` and the asset `<asset_name>` in release `<release_tag>` of the public release channel (§8.11) | C's `B-FIRMWARE-ARTIFACT`: `firmware.pin` = that build number; fetch, verify and embed per §8.11; generate the sha256 allowlist from the manifest; no pilot image exists before the owner's CI answer (D-B18) |
+| Release gate `PILOT-FW-1`: the first `sign_release.sh --channel pilot` (after B18 and `OWNER-FW-CI`), one `prod` → `prod` update on the HAT with that image, and the owner's upload | The pilot firmware: a `prod` image, its committed `native/firmware/releases/<build_number>/SIGNED-MANIFEST.json` and the asset `<asset_name>` in release `<release_tag>` of the public release channel (§8.11) | C's `B-FIRMWARE-ARTIFACT`: `firmware.pin` = that build number; fetch, verify and embed per §8.11; generate the sha256 allowlist from the manifest; no pilot image exists before the owner's CI answer (D-B18) |
 
-### 8.2 Process boundary
-- Entry: `python -I -m edubotics_armlink --ipc <address> [--follower auto|<port>] [--leader auto|<port>] [--log-dir <dir>] [--bench]`.
-  `<address>`: Windows `\\.\pipe\EduBotics-armlink-<32 hex random>`, POSIX a path in a 0700 directory. The authkey is the
-  **first stdin line** (64 hex chars = 32 bytes); never argv, never environment. Stdout stays empty; logs are English,
-  rotating, under `--log-dir`.
-- Exit codes: 0 after `shutdown()`; 2 bad arguments; 3 IPC bind failed; 4 authkey missing/invalid. A crash is any other
-  code; the board then latches `link_lost`/`teleop_lost` within 1 s and holds.
-- The arm link owns both COM ports exclusively and runs its own threads (two readers, the relay, IPC). It sets its own
-  Windows scheduling (MMCSS for the relay thread, power-throttling opt-out for the process).
-- One engine client at a time. Restart = new process + new authkey; the board keeps its latches across sessions.
+### 8.2 Process boundary (revision 4: one pre-connected pipe, FX-E1, D-B21)
+- **The station creates the channel.** It calls `multiprocessing.Pipe(duplex=True)` — on Windows CPython creates ONE
+  named-pipe instance (`nMaxInstances` 1, `FILE_FLAG_FIRST_PIPE_INSTANCE`) and connects the second end at once (CPython
+  3.13 `multiprocessing/connection.py::Pipe`, read 2026-11-29; a process that won the microsecond race would make the
+  station's own connect fail, never be connected silently); on POSIX a `socketpair`. It starts the **arm link first**
+  with one end, then the **robot tier** with the other, handing each end by handle inheritance (Windows: the handle made
+  inheritable and listed in `STARTUPINFO.lpAttributeList['handle_list']` with `close_fds=True`; POSIX `pass_fds`), and
+  then **closes both of its own copies** — with them open a dead peer is never seen (§12 P41). No pipe name, no
+  listener, no authkey; nothing a third process can connect to; a silent peer costs the arm link its handshake
+  deadline and nothing else (P41, against REVIEW-B2's p04 with a `Listener`). **The deadlines** (independent check of
+  revision 4): the first `I_HELLO` within `IPC_HELLO_WAIT_S` = 120 s — the robot tier starts after the arm link and on
+  a slow school PC its interpreter start and imports (rclpy, numpy) can take tens of seconds, and since nothing else can
+  reach the pipe, waiting costs nothing — and a frame, once its header arrived, complete within 2.0 s.
+- Entry: `python -I -m edubotics_armlink --ipc-handle <int> [--follower auto|<port>] [--leader auto|<port>]
+  [--log-dir <dir>] [--bench]`. The engine side builds `ArmLinkClient.from_handle(<int>)`; the station's own short-lived
+  client `ArmLinkClient.from_connection(conn)`. Stdout stays empty; logs are English, rotating, under `--log-dir`.
+- Exit codes: 0 after `shutdown()`; 2 bad arguments; 3 the handle is not a usable pipe end; 4 no valid `I_HELLO`
+  within `IPC_HELLO_WAIT_S` (120 s), or a begun frame not completed within 2.0 s. A crash is any other code; the board then latches `link_lost`/`teleop_lost`/`setpoint_lost` by mode
+  within 1 s and holds (and switches torque off 300 s after the last heartbeat, R5).
+- The arm link owns both COM ports exclusively and runs its own threads (two readers, the relay, the IPC reader, ONE
+  outbound sender with its bounded queue, FX-E4). It sets its own Windows scheduling (MMCSS for the relay thread,
+  power-throttling opt-out for the process).
+- **One engine client per arm-link process; a new client needs a new pair.** The station restarts the arm link and the
+  robot tier as a pair (C4-09 acceptance 4c). A scan with the robot tier down, and spec C's R7 fallback (the robot tier
+  dead or hung at „Stoppen" / app close: read the fall direction, ask the tower question, torque off), use a
+  short-lived arm-link process paired with the station itself; for a hung robot tier the station first ends the
+  running arm-link process (the board holds; it latches by mode 1.0 s later, idle HOLD latches nothing) and then starts
+  the short-lived one. The board keeps its latches across sessions and processes.
 
 ### 8.3 Engine-side API (`edubotics_armlink.client.ArmLinkClient`)
 All radians are in follower joint order `joint1..joint5, RL_joint`. Every call returns `Result(ok, code, detail,
@@ -1186,44 +1654,55 @@ from `texts_de.sentence(code, **params)`.
 
 | Method | Semantics |
 |---|---|
-| `connect(timeout_s=5.0)` | IPC handshake (version must equal) |
+| `from_handle(n)` / `from_connection(conn)` | Build the client on the inherited pipe end (§8.2) |
+| `connect(timeout_s=5.0)` | IPC handshake (version must equal). The arm link waits at most `IPC_HELLO_WAIT_S` = 120 s for the first `I_HELLO` (§8.2); `timeout_s` bounds only the engine's own wait for the answer |
 | `heartbeat(sensor_age_s)` → `bool` | The engine's liveness proof, **§8.5 is the contract**: 20 Hz from a timer in its own callback group, sent only while the sensor loop is fresh. **Never blocks and never raises (§8.9)**: `True` = handed to the client's writer, `False` = the arm link is gone. Each heartbeat that reaches the arm link makes it forward exactly one board HEARTBEAT; silence ≥ 1.0 s ⇒ the board's heartbeat watchdog latches (`link_lost` / `teleop_lost` / `setpoint_lost` by mode) and the arm link stops relaying |
-| `energise()` | Board ENERGISE (clear queue → seed → torque → verify), exactly today's `set_torque(True)`. Refusal codes `edge`, `read`, `wrongway`, `read_after_energise`, `provision_fault`, `not_probed`, `bad_mode`. The engine keeps today's boot retry (3 × 1 s) |
+| `energise()` | Board ENERGISE (clear queue → seed → torque → verify), exactly today's `set_torque(True)`. Refusal codes: **physical** `edge`, `wrongway` (never retried; the sentence asks the student to move the joint — the driver's `PHYSICAL_TORQUE_REFUSALS`); **retryable** `read` (the seed read; the driver's `'read'` before any write), `read_after_energise` (the driver's `'read'` after the enable; torque already dropped), `not_probed`, `busy`; **waiting** `provision_fault` (`detail` = the probe sub-code; its sentence is that sub-code's) and `bad_mode` (PASSTHROUGH/UPDATE). **Boot-energise rule (FX-C12, FX-E7):** the engine energises by itself (motionless) once at robot-tier start and once more each time the board's probe heals (`kernel_state` PROVISION_FAULT/BUS_SILENT → LIMP) until the student's first activation, retrying the retryable codes 3 × 1.0 s (`BOOT_TORQUE_ON_ATTEMPTS`, `BOOT_TORQUE_ON_RETRY_S`); after `idle_torque_off` it does not energise by itself. A successful ENERGISE clears `RUNAWAY`, `SERVO_TORQUE_LOST`, `IDLE_TORQUE_OFF` |
 | `torque_off(mask=0x3F)` | Always executed. This is also "hand-guide on" |
-| `traj(joint_names, points, *, mode, purpose)` with `mode` ∈ {`replace`, `from_current`, `append`} | A rail message exactly as today's `/leader/joint_trajectory`: `joint_names` (any order, any subset), `points = [(t_s, positions), …]` with `t_s = time_from_start.sec + nanosec·1e-9` and `positions` aligned to `joint_names` (may be shorter). **Accepted is exactly what today's V1 driver's `_trajectory_cb` accepts, §8.6**: any finite times (first point > 0, = 0 or < 0, equal or decreasing ones included), missing joints filled from the measured pose at receipt. `replace` reproduces the driver's goal function within 1 tick at every board cycle. Refusals (nothing sent, the running trajectory continues — as in the driver): `non_finite`, `unknown_joints`, `empty_trajectory`; plus `time_range` (span > 4 294 s, a deliberate deviation) and the board's `torque_off`/`bus_fault`/`latched`/`bad_mode`. Returns after the board ACK of the first frame; `traj_done` arrives as an event |
+| `traj(joint_names, points, *, mode, purpose)` with `mode` ∈ {`replace`, `from_current`, `append`} | A rail message exactly as today's `/leader/joint_trajectory`: `joint_names` (any order, any subset), `points = [(t_s, positions), …]` with `t_s = time_from_start.sec + nanosec·1e-9` and `positions` aligned to `joint_names` (may be shorter). **Accepted is exactly what today's V1 driver's `_trajectory_cb` accepts, §8.6**: any finite times (first point > 0, = 0 or < 0, equal or decreasing ones included), missing joints filled from the measured pose at receipt. `replace` reproduces the driver's goal function within 1 tick at every board cycle. Refusals (nothing sent, the running trajectory continues — as in the driver): `non_finite`, `unknown_joints`, `empty_trajectory`, in the driver's order `torque_off` → `bus_fault` → `unknown_joints` → `non_finite` → `empty_trajectory` (FX-C12); plus `time_range` (span > 4 294 s, a deliberate deviation), `traj_too_large` (the encoded message exceeds `IPC_MAX_PAYLOAD` = 1 MiB, refused before sending, FX-A7) and the board's `torque_off`/`bus_fault`/`latched`/`link_stale`/`bad_mode`. A new `traj` drops every unsent APPEND frame of the previous one (FX-C10). Returns after the board ACK of the first frame; `traj_done` arrives as an event |
 | `setpoint(q_rad)` → `bool` | Only in mode `setpoint` (Cloud-Inferenz). Same non-blocking contract as `heartbeat` (§8.9): a latest-wins slot, never queued behind another setpoint. No reply; a refusal arrives as an event. A far goal is executed as is (Q10). Gaps between setpoints of any length are legal while heartbeats flow (§8.10) |
-| `mode(m)`, `m` ∈ {`hold`, `setpoint`} | `teleop` is entered only via `teleop_on()`. Entering and leaving change no goal and set no latch; `setpoint` is refused `latched` after a latch until `clear_latch` (§8.10) |
+| `mode(m)`, `m` ∈ {`hold`, `setpoint`} | `teleop` is entered only via `teleop_on()`. Entering and leaving change no goal and set no latch; `setpoint` is refused `latched` after a latch until `clear_latch` (§8.10), and `link_stale` before the first heartbeat of the session. **Every latch set while in `setpoint` or teleop ends that mode** (`collision`, `tracking_stop`, `runaway`, `servo_torque_lost`, `stop_key`, `bus_fault`, the watchdogs' own): the board is in HOLD in that cycle with the hold the latch defines, later setpoints are refused `latched`, and in teleop the arm link reports `on_teleop_state(LOST, <that code>)` (appendix protocol §5.5; independent check of revision 4) |
 | `stop(kind)`, `kind` ∈ {`path`, `hold`, `hold_measured`} | `path` decelerates along the remaining trajectory; `hold` keeps the commanded goal; `hold_measured` sets goal := measured; in `setpoint`/teleop any stop also returns the board to HOLD (no latch) |
-| `clear_latch({'collision','link_lost','teleop_lost','setpoint_lost','tracking_stop'})` | Clears latched stop states to HOLD; never moves |
-| `config_tighten(key, value)` | `collision_scope_add` ({'setpoint','program'}), `link_timeout_ms` (200–1000), `teleop_timeout_ms` (200–1000); loosening → `config_loosen` |
-| `teleop_prepare()` → `TeleopPrep(follower_q, leader_action_q, follower_age_s, leader_age_s, leader_ok, code)` | Snapshot for the engine's sync-glide planning (floor ladder + tower guard are the engine's) |
-| `teleop_on()` | Requires a PREPARE ≤ 10 s ago and abs(follower − mapped leader) ≤ 0.30 rad on all six joints (claw included); else `teleop_not_synced`. Starts the relay |
+| `clear_latch({'collision','link_lost','teleop_lost','setpoint_lost','tracking_stop','runaway','servo_torque_lost','restart_hold','stop_key','idle_torque_off'})` | Clears latched stop states to HOLD; never moves. `stop_key` is refused `stop_key_held` while the BOOT key is still pressed. `runaway`, `servo_torque_lost` and `idle_torque_off` also clear on the next successful `energise()`; `bus_fault` clears itself on the first full read and has no key |
+| `config_tighten(key, value)` | `collision_scope_add` ({'setpoint','program'}), `link_timeout_ms` (200–1000), `teleop_timeout_ms` (200–1000); loosening → `config_loosen`. **Sent once per client:** the arm link remembers the tightest value per key and re-applies all of them after every new board session (every HELLO, so after every board boot) before it forwards the next sample or accepts the next request (FX-E8; spec C need not re-send after `boot`). A re-send of an equal value is a no-op (ACK `ok`, nothing changes; appendix protocol §3.2) |
+| `teleop_prepare()` → `TeleopPrep(follower_q, leader_action_q, follower_age_s, leader_age_s, leader_ok, code)` | Snapshot for the engine's sync-glide planning (floor ladder + tower guard are the engine's). **No leader** (every V1 today, owner R6): returns at once, reads nothing, `leader_action_q = None`, `leader_age_s = None`, `leader_ok = False`, `code = 'leader_absent'`. A mapped leader joint beyond the follower's window by more than 0.30 rad → `leader_out_of_range` (FX-E10); a leader that is not limp → `leader_fingerprint` / `leader_torqued` |
+| `teleop_on()` | Requires a PREPARE ≤ 10 s ago (else `teleop_prepare_stale`) and abs(follower − mapped leader) ≤ 0.30 rad on all six joints (claw included; else `teleop_not_synced`); `leader_absent` without a leader. Starts the relay |
 | `teleop_off()` | Relay stops; board HOLD |
-| `firmware_info()` → `FirmwareInfo` | HELLO_ACK fields (variant, version, build_number, git sha, chip rev, MAC, reset reason, boot count, ota_state, servos + fingerprint) |
-| `firmware_update(image, sha256, build_number, progress_cb)` | Preconditions enforced by the board (LIMP or idle HOLD) and the arm link (not teleop). Consent and "arm laid down" are the engine's |
+| `firmware_info()` → `FirmwareInfo` | HELLO_ACK fields (variant, version, build_number, git sha, chip rev, MAC, reset reason, boot count, `boot_id`, ota_state, servos + fingerprint) |
+| `firmware_update(image, sha256, build_number, progress_cb)` | **Streamed** (FX-A3): progress callbacks, per-type ACK deadlines, its own overall timeout `FW_UPDATE_TIMEOUT_S` = 120 s (worst case ≈ 33 s, §12 P39) — never `REQUEST_TIMEOUT_S`, never on the heartbeat group. Opens an update-only session when the firmware's protocol range no longer overlaps (FX-A2), sends DFU_CONFIRM itself after checking the new build number, one STATE and a probe no worse than before (FX-C16), and reports `dfu_rejected` for a build that already rolled back on this board (FX-C13). Preconditions enforced by the board: **torque mask 0** in LIMP, HOLD, PROVISION_FAULT, BUS_SILENT or MIXED_TORQUE (FX-C2; revision 4's check made it stricter than FX-C2's "idle HOLD": DFU_BEGIN is refused `dfu_state` while any servo is torqued, so an install never runs under a held arm), and by the arm link (not teleop). Consent and "arm laid down" (then `torque_off()`) are the engine's. Added by B10 (which owns `dfu.py`) |
+| `read_state_ring()` → list of snapshots | The board's last 10 s of compact state (every variant, read-only, FX-D4): what the board did during a short absence, e.g. while the robot tier restarted. An event older than 10 s — the idle torque-off comes 300 s after the PC left — is known from its latch (`latch_mask`), never from the ring |
 | `shutdown()` | Teleop off, ports closed, no torque change |
 
 Callbacks (on the client's reader thread; must not block — copy and queue): `on_follower(FollowerSample)` 100 Hz
-(`board_us`, `arrival_mono_ns`, `cycle`, `kernel_state`, `mode`, `torque_mask`, `latch_mask`, `flags`, `q_rad`,
+(**only for samples in which every servo answered**: a board STATE with `missed_mask ≠ 0` is never delivered — the
+driver publishes nothing in such a tick — and is counted in `Health.partial_samples` and `client.stats()`, FX-E2)
+(`board_us`, `arrival_mono_ns`, `boot_id`, `cycle`, `kernel_state`, `mode`, `torque_mask`, `latch_mask` (u16), `flags`, `q_rad`,
 `dq_rad_s`, `load_frac` (signed, ±1.0 = ±100 % PWM, sign per joint convention as today's `JointState.effort`),
 `goal_tick`, `goal_rad`, `status_bits`, `missed_mask`, `last_cmd_id`, `queue_free`); `on_leader(LeaderSample)` ≈ 100 Hz
 while teleop is PREPARED or ON (`request_mono_ns`, `arrival_mono_ns`, `seq`, `ok_mask`, `leader_tick`, `action_rad` =
-**the mapped leader reading before any clamp — the recorded action**, `status_bits`); `on_health(Health)` 10 Hz;
+**the mapped leader reading before any clamp — the recorded action**, `status_bits`); `on_health(Health)` 10 Hz
+(incl. `partial_samples`, `ipc_dropped`);
 `on_event(Event)`; `on_link_state(follower, leader, code)`; `on_teleop_state(state, code)` where state ∈
-{OFF, PREPARED, ON, LOST} — **the authoritative "teleop is on" for every engine gate**.
+{OFF, PREPARED, ON, LOST} — **the authoritative "teleop is on" for every engine gate**; LOST carries the cause
+(`teleop_lost`, `link_lost`, `engine_silent`, `collision`, `stop_key`, `restart_hold`, `leader_lost`). `on_event(boot)`
+is delivered before the first sample of a new `boot_id`.
 
 ### 8.4 What C may assume / must do
 - C may assume: every sample is stamped **at its source, outside the engine** — follower samples carry `board_us`
   (board read completion, monotonic, 64-bit, `cycle` counter for gaps; the epoch restarts on a board reboot, announced
-  by EVENT `boot` and a new HELLO_ACK `boot_count`) **and** `arrival_mono_ns`, taken by the arm link's reader thread
+  by EVENT `boot` before the first sample of the new epoch and by a new random `boot_id` in every sample — never by
+  `boot_count` or the reset reason, which an EN-pin reset does not change reliably, FX-A6) **and** `arrival_mono_ns`, taken by the arm link's reader thread
   when it decodes the frame; leader samples carry the arm link's `request_mono_ns` and `arrival_mono_ns`. Both PC
   stamps are `time.monotonic_ns()` of the arm-link process, the same clock as the engine's `time.monotonic()` (one
   system-wide clock: CONFIRMED on macOS, §12 P26; on Windows QPC, proven by spike S11). So a backlog the engine
   receives late after its own stall keeps its true spacing (§8.7 gives the mapping both specs use). The board writes
   the newest setpoint each cycle and buffers nothing in setpoint/teleop mode; `traj(mode='replace')` reproduces today's
   V1 driver goal stream within 1 tick at every board cycle; every refusal has a code and a German sentence; the arm
-  link never writes the leader bus; the board holds (never torques off) on link loss, and only a runaway or a
-  post-energise fault torques off on its own.
+  link never writes the leader bus; a follower sample with a missing servo is never delivered (FX-E2); the board
+  holds (never torques off) on link loss, and torques off on its own only after a runaway, a post-energise fault, or
+  **300 s without any heartbeat while torqued** (owner R5: the arm then falls limp where it is); a board restart that
+  adopts a torqued arm latches `RESTART_HOLD`, and the BOOT key stops and holds and latches `STOP_KEY` (R4) — the
+  engine clears those only inside the student's activation.
 - **The leader** the arm link accepts is provisioned by the owner with `tools/feetech_provision.py --role leader` on
   its own plain adapter: ids 11–16, the follower's sequence with `Max_Torque_Limit = 0` on all six servos (owner Q-B2:
   structurally limp, D-B20), then power-cycled. Before every PREPARE the arm link reads registers 16, 48 and 40 of
@@ -1232,11 +1711,16 @@ while teleop is PREPARED or ON (`request_mono_ns`, `arrival_mono_ns`, `seq`, `ok
   has its German sentence in `texts_de.py`. C never provisions, writes or "fixes" the leader; its UI shows the
   sentence (the remedy of `torque_limit_ram` and `leader_torqued` is a power cycle of the leader's 12 V supply).
 - **The firmware image** C embeds for a pilot is the one `sign_release.sh --channel pilot` produced, identified by its
-  `SIGNED-MANIFEST.json` and fetched and verified as §8.11 says; every image that boots on a HAT is signed by the owner's offline release key (D-B12, Q-B3).
+  `SIGNED-MANIFEST.json` and fetched and verified as §8.11 says; every image the arm link **installs** by DFU on a
+  school kit is signed by the owner's offline release key (D-B12, Q-B3). What **boots** is not checked (owner R2:
+  verification on update only, no secure boot): an image flashed by esptool boots whatever it is, which is why a kit
+  is set up with a known build (B11's `KIT-ASSEMBLY.md`) and C never flashes by esptool.
   The key custody of all three owner keys — firmware release, provisioning authority, and C's own update-manifest key
   (C7-02, `OWNER-UPDATE-KEY`) — is one text, `native/KEYS.md` (B03 writes it with a section reserved for C7-02's
   manifest-signing procedure; C fills that section, B owns the rest).
-- C must: send `heartbeat()` exactly as §8.5 says; plan every glide (activation, sync, recovery, "Ablegen") through
+- **A new follower** reaches the app already provisioned: EduBotics provisions it over the HAT's own USB socket before
+  SW1 is glued (owner R1); the board passthrough is only for a later servo swap and has no path from the student app.
+- C must: send `heartbeat()` exactly as §8.5 says; send each CONFIG once per client (§8.3); plan every glide (activation, sync, recovery, "Ablegen") through
   its floor ladder and tower guard; own every German composition beyond the code sentences; gate the PLAN §2.4 set on
   `on_teleop_state`; exclude `edubotics_devboard` and `native/bench` from every shipped package; never call
   `firmware_update` with an image not in its allowlist of signed hashes (generated from a `SIGNED-MANIFEST.json`);
@@ -1280,7 +1764,8 @@ the detection bound.
 | Board stream watchdog `T_STREAM` (TELEOP only, fed by the relay's setpoints) | 1.0 s; SETPOINT has none (§8.10) |
 | Worst detection after the sensor loop stops | ≤ 0.25 + 1.0 + transport (≈ 0.003) + one board cycle (0.01) ≈ 1.27 s |
 | Worst detection after the executor stops dispatching | ≤ 1.0 + 0.003 + 0.01 ≈ 1.02 s |
-| Board HEARTBEAT traffic | 20 frames/s × 14 B ≈ 280 B/s |
+| Board HEARTBEAT traffic | 20 frames/s × 16 B on the wire = 320 B/s (FX-A9) |
+| Idle torque-off `T_IDLE_TORQUE_OFF` (R5), fed by HEARTBEATs of any session | 300 s |
 The engine must therefore never starve the heartbeat group for ≥ 0.95 s (every executor thread blocked, or one GIL hold
 that long); spec C fences its thread budget.
 
@@ -1290,8 +1775,10 @@ that long); spec C fences its thread budget.
 | Executor | Sensor loop | No heartbeat → the board, 1.0 s after the last one, whatever chunks or setpoints the executor still sends: MOVING → PATH_DECEL + `LINK_LOST`; TELEOP → HOLD + `TELEOP_LOST`; SETPOINT → HOLD + `SETPOINT_LOST`. The arm link stops the relay, **stops forwarding `I_SETPOINT`**, `teleop_state` LOST (`engine_silent`), and sends no STOP of its own. Idle HOLD/LIMP: nothing moves, nothing latches |
 | Sensor loop | Executor (or a ≥ 1 s GIL hold) | Same as above (no heartbeat) |
 | Engine | Arm-link process | Board gets no frames: the same latches by mode after 1.0 s; the engine's `heartbeat()` returns `False` and `on_link_state` reports `armlink_gone` (§8.9) |
-| Arm link + engine | Board (reset) | Servos hold their last goal; the board reboots read-only and adopts; EVENT `boot` with the reset reason |
-Recovery is never automatic: a latch needs `clear_latch`, teleop needs PREPARE + sync glide + `teleop_on`.
+| Arm link + engine | Board (reset) | Servos hold their last goal; the board reboots read-only, adopts (held goal = register 42 clamped into the window) and latches `RESTART_HOLD`; EVENT `boot` (reset reason, adopted mask) after the next HELLO_ACK, a new `boot_id` in every sample; the arm link re-applies the client's CONFIG |
+| — | PC gone for good (app crash, USB pulled, laptop asleep) | The latches above by mode after 1.0 s; **300 s after the last heartbeat the board switches torque off and the arm falls limp where it is** (R5; latch `IDLE_TORQUE_OFF`, which a returning engine reads from STATE) |
+Recovery is never automatic: a latch needs `clear_latch` (the engine sends it only inside the student's activation),
+teleop needs PREPARE + sync glide + `teleop_on`. The BOOT key on the board stops and holds in any of these states (R4).
 
 ### 8.6 What `traj` accepts (M2, proven against the driver)
 `FeetechArmNode._trajectory_cb` (run by AST on 13 messages, §12 P25) accepts and evaluates exactly this, and the arm
@@ -1348,8 +1835,12 @@ the lag clamp (C5-01 as proposed) keeps the spacing up to 1.5 s but **not beyond
 window, pruned by arrival time, holds only burst samples and the spacing collapses again (0–0.79 ms) — §12 P27, the real
 class. Agreed mapping instead:
 - **Follower state**: unchanged `ClockMap`, `arrival = arrival_mono_ns / 1e9` (the arm link's decode time), `stamp =
-  board_us / 1e6`. Spacing 9.98–10.01 ms after stalls of 0.3–3.0 s, error spread 0.02 ms (§12 P27). Reset that source's
-  `ClockMap` when `boot_count` changes.
+  board_us / 1e6`. Spacing 9.98–10.01 ms after stalls of 0.3–3.0 s, error spread 0.02 ms (§12 P27). **Reset rule
+  (FX-A6):** replace that source's `ClockMap` with a fresh one on (a) a sample whose `boot_id` differs from the
+  previous sample's, (b) a sample whose `board_us` is lower than the previous one's, (c) `on_link_state` reporting the
+  follower leave `ok` and return (a new board session). Never on `boot_count` (an EN-pin reset reads
+  `ESP_RST_POWERON` and RTC_NOINIT survives only software restarts on the ESP32). The arm link guarantees that
+  `on_event(boot)` arrives before the first sample of a new `boot_id`.
 - **Leader action**: `t = (request_mono_ns + arrival_mono_ns) / 2e9` — already the engine's clock; no mapping, no clamp.
   (Today's back-dating of an unstamped leader inside a delivery burst is not needed: the arm link's stamps are not bursts.)
 - The recorded action's time is the leader sample's (PLAN §3 item 2); the engine's receipt time is used for neither
@@ -1393,13 +1884,18 @@ heartbeat would stall exactly the group whose silence the board measures. Contra
   199 of 200 calls `False`, the remaining one `True` because it was handed over before the writer learned of the death;
   max call time 18 µs); `on_link_state(follower=absent, leader=absent, code='armlink_gone')` is called once (code 69,
   appendix protocol §4); request methods return `Result(ok=False, code='armlink_gone')` without waiting. The client
-  never restarts the process (the station does, R-11) and a new process needs a new `ArmLinkClient` (new authkey).
+  never restarts the process (the station does, R-11) and a new process needs a new `ArmLinkClient` on a new pipe pair
+  (§8.2).
 - **Request methods** (`energise`, `traj`, `mode`, `stop`, …) do wait for their `I_REPLY`, bounded by
-  `REQUEST_TIMEOUT_S` = 2.0 s (the arm link's own ACK budget is 3 × 100 ms per board command); on timeout `Result(ok=False,
-  code='busy')`. They belong on C's ordinary groups, never on the heartbeat group.
+  `REQUEST_TIMEOUT_S` = 2.0 s (the arm link's own ACK budget for a RAM command is 3 × 100 ms, appendix protocol §3.4);
+  on timeout `Result(ok=False, code='busy')`. They belong on C's ordinary groups, never on the heartbeat group.
+  `firmware_update` is the one exception: streamed, with its own 120 s timeout (§8.3).
 - C's adapter may still count `False` returns; it needs no second drop layer (C's R-14 is met by the client).
-- Windows: `AF_PIPE`'s `send_bytes` blocking on a full pipe is PLAUSIBLE (overlapped `WriteFile` + wait); spike S11
-  measures `heartbeat()` call time with a peer that does not read, on the school PC and on GitHub's runner.
+- Windows: a pipe connection's `send_bytes` blocking on a full pipe is PLAUSIBLE (overlapped `WriteFile` + wait);
+  spike S11 measures `heartbeat()` call time with a peer that does not read, on the school PC and on GitHub's runner,
+  over an end handed down by handle inheritance (§8.2). The arm link's own outbound side has the same rule: one sender
+  thread with a bounded queue of ≥ 5 s, never a blocking write from a reader or the relay (FX-E4; a raw send to a peer
+  that stops reading blocks after ≈ 8 KB, 0.4 s of follower samples, §12 P41).
 
 ### 8.10 SETPOINT across Cloud-Inferenz's action gaps (M18)
 Today's Cloud-Inferenz tick publishes nothing while its action queue is empty — `_cloud_inference_tick` publishes only
@@ -1422,8 +1918,10 @@ cycle after `mode('setpoint')` saw a setpoint 10 s old and latched (reference mo
   adopts after a hold only a chunk planned from an observation sent after the hold began, so it starts from the pose
   the arm holds). Either way: zero motion caused by the switch (P34: no goal change at either MODE frame).
 - **After a latch** (`setpoint_lost` because the engine or the arm link went silent ≥ 1.0 s), `mode('setpoint')` is
-  refused `latched` until `clear_latch({'setpoint_lost'})`; clearing never moves. Whether the cloud run then goes on or
-  ends is C's decision (it was blind for ≥ 1 s; ending it with a German sentence is the conservative choice).
+  refused `latched` until `clear_latch({'setpoint_lost'})`; clearing never moves. **The latch ends the cloud run**
+  (owner decision M18 follow-up, confirmed 2026-11-25, `SPEC-DECISIONS.md`; FX-E11): spec C's C4-09 ends it through the
+  one idempotent `_end_inference` with a German sentence and never clears the latch on its own; the student must
+  activate again.
 - Fenced in B08 (`SetpointMode`, `ModeSwitch`, `LinkWatchdog`) on the soft board; the board-level timing is HIL.
 
 ### 8.11 The pilot firmware artefact: where it lives, how C fetches it, what `firmware.pin` names (M20)
@@ -1465,15 +1963,20 @@ cycle after `mode('setpoint')` saw a setpoint 10 s old and latched (reference mo
 | Item | Where | Pre-approved? |
 |---|---|---|
 | Feetech torque-on guards and edge ceilings (porting to firmware, the extended EEPROM check) | B07–B09 | In principle (PLAN §2.4, Phase 2 "every driver guard and the full EEPROM check"); **owner sign-off per guard after vectors + HIL** (B09 gate) |
-| New firmware guards: runaway, tracking stop | B15 | In principle (PLAN §2.4); thresholds + **sign-off after bench** |
+| New firmware guards: runaway (out-of-band, rev 4), tracking stop | B15 | In principle (PLAN §2.4); thresholds + **sign-off after bench** |
+| The BOOT key as a stop-and-hold input | B08, B09 | **Pre-approved: owner R4, 2026-11-28**; sign-off after the HIL item |
+| Torque off after 300 s without a heartbeat (the arm falls limp where it is) | B08, B09 | **Pre-approved: owner R5, 2026-11-28** (Rule §2; replaces the damped release; the owner accepts a fall toward the tower); sign-off after RG-H1's long hold + the HIL item; the 300 s value is a compiled constant — changing it is ask-first |
+| A boot that adopts a torqued arm latches `RESTART_HOLD` | B08 | Architect correction of the review (FX-C3b): it adds a refusal, never a motion; listed for the owner's B09 sign-off |
 | Collision gating (a V1 collision stop) and its scope | B16 | In principle; **O10 open — owner decides with B6 data** |
-| Damping mode writes | B15 (bench variant) | Bench only (PLAN §2.4); `prod` **not** approved |
+| Damping mode writes | none | **Dropped** (owner R5 replaced the damped release; register 40 takes {0, 1} in every variant) |
 | Link-loss behaviour | B08/B09 | Decided (PLAN §2.4); sign-off after B4 |
 | V1 HOME | none (RG-H1 measures) | Not touched |
-| Flashing HATs; esptool on the bench | B03, B09, B10 | Owner flashes (PLAN §2.1 "EduBotics flashes every HAT"); every flashed image is owner-signed (D-B12) |
+| Flashing HATs; esptool on the bench | B03, B09, B10, B11 | Owner flashes (PLAN §2.1 "EduBotics flashes every HAT"); `diag`/`bench` images unsigned by esptool, pilot images owner-signed (owner R2, D-B12) |
 | Provisioning safety EEPROM (leader role, `Max_Torque_Limit` 0) | B11 | **Pre-approved: owner Q-B2 = (a), 2026-11-25.** Leader ids/Return_Delay decided (PLAN §2.1); LEADER-LIMP proves it on the real servos |
+| How new followers are provisioned | B11 (`KIT-ASSEMBLY.md`) | **Answered: owner R1, 2026-11-28** — over the HAT's USB socket before SW1 is glued; the passthrough only for swaps |
+| The ESP-IDF line | B03 (D-B3) | **Answered: owner R3** — the newest in-service line (v6.1.1 pinned); moving it later is ask-first |
 | Editing CI/CD config | spike workflow on `spike/**` only; no ci.yml change | Spike runs pre-approved; **no ci.yml edit (conductor, Q-B1, 2026-11-25)**; a `native-firmware` job is asked again at `OWNER-FW-CI` (when B18 merges) and would be its own WP |
-| Production secrets (firmware release key, provisioning-authority key; spec C's update-manifest key) | B03, B10, B11 | **Answered: owner Q-B3 = (a), 2026-11-25** — the owner generates and holds all three offline on an encrypted medium, signs and provisions locally; no CI secret; no agent creates, receives or holds a private key (gate `OWNER-KEYS` is the owner's action) |
+| Production secrets (firmware release key, provisioning-authority key; spec C's update-manifest key) | B10, B11 | **Answered: owner Q-B3 = (a), 2026-11-25** — the owner generates and holds all three offline on an encrypted medium, signs and provisions locally; no CI secret; no agent creates, receives or holds a private key (gate `OWNER-KEYS` is the owner's action, at B10 since R2); the bench key is a session key the owner makes and discards at the bench |
 | Paid checks | none | **None: the OMX train-and-run baseline is skipped (owner Q-B4, 2026-11-25)**; no training hours, no Cloud-Inferenz trials, no RunPod spend in spec B |
 | `git push` | build session pushes `spike/*` only | Pre-approved for spike branches; no merge/tag/deploy |
 | Renaming files other layers reference | none | — |
@@ -1489,16 +1992,25 @@ cycle after `mode('setpoint')` saw a setpoint 10 s old and latched (reference mo
   bench, `esptool` over the ROM bootloader always recovers (no secure download mode).
 - A guard that false-refuses in the field: the arm link shows its sentence; the owner ships a roll-forward with the
   constant corrected; there is deliberately no field switch (D-B10).
-- **Keys** (`native/KEYS.md`). The release public key sits in the bootloader **and** the app (§12 P30); OTA rewrites
-  only the app, so the release key cannot be rotated over the air. *Release key lost* (every copy): fielded boards
-  accept no further update through the app; recovery is an `esptool` re-flash over USB of a bootloader and an app
-  built with a new key — always possible, since no eFuse is burnt (D-B12) — per board, by EduBotics or a service visit.
-  *Release key compromised*: the same re-flash; until then the app's own sha256 allowlist (spec C) still refuses a
-  foreign image on the update path, and a person with the USB cable could re-flash any board anyway (owner Q4,
-  accepted). *Provisioning-authority key lost or compromised*: a roll-forward firmware with a new authority public
-  key, signed with the release key and delivered over the normal update path; provisioning through the board waits
-  until then (provisioning on a plain adapter needs no key). A second encrypted copy of each key, stored apart,
-  turns "lost" into a non-event (recommended; the owner decides).
+- **A false refusal in the field** — e.g. the fingerprint refuses a pilot arm — leaves the board in PROVISION_FAULT,
+  BUS_SILENT or MIXED_TORQUE at worst; the roll-forward installs from there (FX-C2) and from a firmware two protocol
+  versions behind (update-only session, FX-A2). A build that fails its self-test rolls back and is never offered again
+  (`dfu_rejected`); the next build number is.
+- **The idle torque-off (R5) and the BOOT key (R4)** have no field switch (D-B10); a wrong constant is a roll-forward.
+- **Keys** (`native/KEYS.md`). Since owner R2 the release public key sits in the **app only** (§12 P42), so it can be
+  rotated over the air: release N, signed with the old key, carries the new key; once it is confirmed on a board,
+  later updates need the new key (never-downgrade keeps a board from going back to an image that trusts the old one).
+  *Release key lost* (every copy): no further update can be signed for boards running images that trust it; recovery is
+  an `esptool` re-flash over USB of an app built with a new key — always possible, since no eFuse is burnt (D-B12) — per
+  board, by EduBotics or a service visit. *Release key compromised*: rotate by a signed update while the key is still
+  yours; until a board has taken it, the app's own sha256 allowlist (spec C) still refuses a foreign image on the update
+  path, and a person with the USB cable could re-flash any board anyway (owner Q4, accepted). *Provisioning-authority
+  key lost or compromised*: a roll-forward firmware with a new authority public key, signed with the release key and
+  delivered over the normal update path; only servo swaps on assembled kits wait for it (new kits need no key, R1).
+  *Bench key*: a session key; lose it and make a new one. A second encrypted copy of each owner key, stored apart, turns
+  "lost" into a non-event (recommended; the owner decides).
+- **ESP-IDF line (R3)**: a later line is a roll-forward too (its own WP re-runs §12 P42–P44); the bootloader flashed at
+  kit assembly stays in the field, which is why the line was chosen in Service.
 - Spike branches: delete the branch; nothing reaches `main`.
 
 ---
@@ -1513,7 +2025,7 @@ cycle after `mode('setpoint')` saw a setpoint 10 s old and latched (reference mo
 | C4 | Research 02 §6.9/§10, FINDINGS: shared executor vectors "need no tolerance" | True only between in-band waypoints (≤ 1 tick vs today's radian interpolation); today's per-sample clamp vs a waypoint-only clamp differs by up to 157 ticks on band-crossing segments | CONFIRMED (§12 P10) |
 | C5 | Research 02 §7.4: "j2 ≥ 50 % in 18 % of samples" | 29.2 % with uniform sampling within the joint limits and the box-model above-table filter (121 330 poses); the 83 % maximum and HOME's 19/45/14 % reproduce | CONFIRMED (§12 P7); the fraction depends on sampling |
 | C6 | Research 02 §6.3: "task watchdog on bus_task at 100–200 ms" | `CONFIG_ESP_TASK_WDT_TIMEOUT_S` is whole seconds; a sub-second bound needs the firmware's own cycle monitor (B09) | PLAUSIBLE (Kconfig type), probe set 1 s |
-| C7 | Research 02 §6.1 "ESP-IDF pinned v5.x LTS" | Espressif's current policy states 30-month support per release without an LTS label (search result); pinned v5.5.6 (D-B3) | PLAUSIBLE (search) |
+| C7 | Research 02 §6.1 "ESP-IDF pinned v5.x LTS" | Espressif's policy states 30-month support per release (12 months Service, 18 Maintenance) without an LTS label; pinned v6.1.1 since revision 4 (D-B3, owner R3) | CONFIRMED (`SUPPORT_POLICY.md`, §12 P46) |
 | C8 | Research 02 §3.6 B1 pass bar "p99 ≤ 5 ms with 12 servos" | The one-bus 12-servo topology is superseded (two buses); B1 is re-defined for the 6-servo follower bus (appendix proofs) | Decision record |
 | C9 | Dispatch test matrix: server suite `-n auto --dist loadfile` | `pytest: error: unrecognized arguments: -n` in the local `lerobot` env (`pytest-xdist` not installed) | CONFIRMED (§12 P4) |
 | C10 | `identify_arm.py` constants `LEADER_IDS = 1..6`, `FOLLOWER_IDS = 11..16` | These are the OMX's Dynamixel ids — the reverse of the V1 plan (follower 1–6, leader 11–16). Never reuse them for the V1 | CONFIRMED by reading |
@@ -1521,11 +2033,21 @@ cycle after `mode('setpoint')` saw a setpoint 10 s old and latched (reference mo
 | C13 | Spec C's premise "the HF whoami wait blocks the default group" | `/register_hf_user` and `/get_registered_hf_user` run on `_hf_cb_group` (Reentrant), isolated for exactly that reason (comment in `_init_ros_service`); the default group still blocks ≈ 5.2 s in `/workflow/start` (`_set_follower_torque(True)`) and across the mat-check start gate | CONFIRMED by reading (§12 P24) |
 | C14 | This spec's first §8.3: "`traj` points have t from 0, strictly increasing" | Wrong against the driver: every `build_segment`/`build_linear_segment` chunk starts at t = dt > 0, inference points sit at 1.5/fps, holds at 0.05/0.25 s, and `_trajectory_cb` also installs t₀ ≤ 0 and equal/decreasing times; §8.6 now states the driver's rule | CONFIRMED (§12 P25) |
 | C11 | Local baseline of `robotis_ai_setup` suite vs CLAUDE.md "Ran 3390" | Here: `Ran 3218 … FAILED (errors=10, skipped=92)`; 9 errors `No module named 'yaml'`, 1 `IsADirectoryError` because `test_supabase_058.OneMarker` walks gitignored `docs/plans/**` and another plan's scratch holds a directory named `ver_one_robotis_ai_setup_gui_app_constants.py` | CONFIRMED (§12 P5) — a test walking gitignored scratch is fragile; spec B forbids `*.py` directory names in its scratch and `native/` |
-| C15 | This spec's earlier B10: "owner creates and keeps the release-signing key" as a gate of the update WP, and `sign_release.sh` with `espsecure.py sign_data --keyfile` | The verification key is compiled into the **bootloader** as well as the app, so every image that boots on a HAT — B03's first `diag` flash included — needs the owner's signature (gate `OWNER-KEYS` moves to B03), the release key cannot be rotated over the air, and `espsecure`'s `--keyfile` refuses a passphrase-protected PEM, so signing goes through the host `openssl` and espsecure's pre-calculated-signature path (D-B19) | CONFIRMED (§12 P29, P30) |
+| C15 | This spec's earlier B10: "owner creates and keeps the release-signing key" as a gate of the update WP, and `sign_release.sh` with `espsecure.py sign_data --keyfile` | The verification key is compiled into the **bootloader** as well as the app, so every image that boots on a HAT — B03's first `diag` flash included — needs the owner's signature (gate `OWNER-KEYS` moves to B03), the release key cannot be rotated over the air, and `espsecure`'s `--keyfile` refuses a passphrase-protected PEM, so signing goes through the host `openssl` and espsecure's pre-calculated-signature path (D-B19) | CONFIRMED (§12 P29, P30) Superseded by owner R2 in revision 4: the key now lives in the app only (C26). |
 | C16 | An implied premise of the earlier B11 acceptance ("ends with `Max_Torque_Limit` per Q-B2") | Today's `_ProvFakeBus` (`test_feetech_bus.py`) starts every register at 0, so register 16 already reads the leader's value 0 before any write; a read-back test passes with the write deleted. B11 now asserts the write itself against the simulator's factory 1000 | CONFIRMED (§12 P28) |
 | C17 | PLAN §5 "Pass bars" (train-and-run success rate measured on today's OMX); PLAN Phase 1 "OMX baselines (teleop lag, success rate)" and "spikes S1–S5, S7–S14"; spec C's `TRIAL-PASSED` ("success rate against the OMX baseline") | Amended by the owner (Q-B4, Q-C3): there is no OMX success-rate baseline — the V1's train-and-run bar is the owner's judgement at the trial gate — and no S14. Spec C's `TRIAL-PASSED` wording needs the same change | Decision record (`SPEC-DECISIONS.md`) |
 | C18 | This spec's appendix §2/§5.5 as first written: the link watchdog fed by "the last valid frame of the session", and §8.5's table "executor alive, sensor loop dead → MOVING: `LINK_LOST` after 1.0 s" | The two disagreed: a TRAJ chunk or a queued setpoint the executor still sends would have fed the watchdog, so a dead sensor loop was caught only 1.0 s after the arm link stopped forwarding (+2.67 s in the reference model instead of +1.0 s). Now only HEARTBEATs feed it, in MOVING, STOPPING, TELEOP and SETPOINT | CONFIRMED with the reference model (§12 P34) |
 | C19 | This spec's appendix §5.5 as first written: SETPOINT's stream watchdog fed by setpoints, and "re-entering needs CLEAR_LATCH then MODE"; nothing said when the stream clock starts on MODE entry | Against today's Cloud-Inferenz (`_cloud_inference_tick` publishes only when there is an action; holds up to `stall_end_s` 15 s are legitimate) every gap > 1.0 s latched `setpoint_lost`, and spec C's leave-and-re-enter workaround latched at the re-entry cycle. SETPOINT now has no stream watchdog (§8.10) | CONFIRMED by reading the tick + the reference model (§12 P34) |
+| C20 | This spec's rev 3 appendix §7.1: the continuous runaway guard "cannot fire in normal motion" | `wrong_way_joints(goal, present, 2048)` is true on 208 392 legal in-window pairs of joint 4 (window 796–3300 = 2504 ticks) and on 167 086 legal band pull-ins | CONFIRMED (§12 P37; REVIEW-B F-01, REVIEW-B2 N2) |
+| C21 | Rev 3 appendix §3.6: the build number in "`project_name`'s companion field `BP_BUILD_NUMBER`" | `esp_app_desc_t` has no such field; a custom description in `.rodata_custom_desc` at offset 288 works on v6.1.1 **only with `-u <symbol>`** (without it the linker drops it) | CONFIRMED (§12 P42; REVIEW-B F-12) |
+| C22 | Rev 3 HELLO_ACK `boot_count` (RTC_NOINIT) as the reboot signal; §8.7 "reset when `boot_count` changes" | On the ESP32 an EN-pin reset reports `ESP_RST_POWERON` and RTC_NOINIT keeps its value only across software restarts | CONFIRMED by the IDF headers (REVIEW-B2 §3.1, `dl/esp_system_v55.h`); `boot_id` replaces it |
+| C23 | Rev 3 appendix §6.2: `Lock` (55) checked as a provisioning fact | `feetech_bus.REG_LOCK = 55  # RAM`; power-on value 1 | CONFIRMED by reading (REVIEW-B F-11) |
+| C24 | Rev 3 §4.3: `read_failed` reworded to „… muss neu provisioniert werden." | The driver's `probe_bus` string is a cabling verdict („EEPROM-Kontrolle fehlgeschlagen ({e}) — Verkabelung prüfen und erneut versuchen.") | CONFIRMED by reading (`feetech_arm_node.py::FeetechArmNode.probe_bus`) |
+| C25 | Rev 3 appendix §8: "two signings give the identical file" | True only for espsecure's own key-file signing; the host-openssl path of D-B19 gives a different signature each time | CONFIRMED (§12 P43: two signatures' sha256 differ) |
+| C26 | Rev 3 D-B12/§12 P30: the verification key in "bootloader and app" | Only with `…_ON_BOOT_…`; with verification on update only (R2) the PEM is in the app (1 hit) and not in the bootloader (0) | CONFIRMED (§12 P42) |
+| C27 | REVIEW-B2's FX-C1 wording: runaway ⇔ `wrong_way(goal, present)` **and** present outside the band | Misses seam crossings whose goal lies near a window end (naive error < 2048): at 44.5 rad/s 285 of 2048 legal goals untripped on j2/j3's upper side, all 2048 on their lower side | CONFIRMED (§12 P37); folded instead: outside the band ∧ (armed ∨ `wrong_way`) on two consecutive cycles (appendix protocol §7.1, §12 P47) — the band catches the near-end crossings, `wrong_way` the unarmed ones |
+| C28 | The driver's `_trajectory_cb` refusal order | `torque_off` → `bus_fault` → no known name → any non-finite value (whole message) → no points | CONFIRMED by reading (`feetech_arm_node.py::FeetechArmNode._trajectory_cb`) |
+| C29 | REVIEW-B2's provisioning-register list (FX-C17) | `tools/feetech_provision.provision` writes exactly 7, 8, 9–12, 16–17, 18, 28–29, 30, 31–32, 33, 36, 40 (= 0), 55 (Lock 0 un-awaited and verified, Lock 1) | CONFIRMED by reading the tool's `_write_verify_*` and `bus.write` calls |
 
 ---
 
@@ -1654,12 +2176,98 @@ P35. `scratch/architect-B/heartbeat_nonblocking_probe.py` (macOS, `AF_UNIX`, Pyt
 that never reads stopped returning after 585 heartbeat-sized frames (8 190 B) — it blocks; the §8.9 mailbox client on
 that full pipe: 2 000 `heartbeat()` calls p50 1.5 µs, p99 1.7 µs, max 57.4 µs, all `True`, 1 999 coalesced; peer killed
 (SIGKILL): first `False` after 5.4 ms, 199/200 calls `False`, max call 18 µs, no exception reached the caller. (Under
-`spawn` the authkey must be passed to the child, not re-derived — the arm link's stdin authkey of §8.2 does exactly that.)
+`spawn` the authkey must be passed to the child, not re-derived — the arm link's stdin authkey of §8.2 did exactly that;
+revision 4 removed the authkey with the listener, P41.)
 P36. In `espressif/idf@sha256:bf72fe7a…`: a 262 064-byte image signed with `espsecure.py sign_data --version 1` (throwaway
 key, deleted) → +68 bytes, the unsigned bytes an unchanged prefix, the block = little-endian u32 `0` + 64-byte r‖s
 big-endian that verifies over the prefix (`ecdsa`, SHA-256; read as two little-endian halves it fails). Consistent with
 P14/P23: the IDF-signed app was 262 132 B, the unsigned 262 064 B. `release.yml` triggers on tags `v*.*.*` only; `git grep
 "releases/latest"` and `make_latest|--latest` in `.github/` find nothing.
+
+**Revision 4 probes (2026-11-28/29, all under `docs/plans/2026-11-20-native-app-firmware/scratch/fold-B/`;
+`PYTHONDONTWRITEBYTECODE=1`; outputs saved beside each script as `*.out`/`*.log`).** P14, P23, P29, P30 and P36 above
+are the v5.5.6 results of revisions 1–3, kept for history; P42–P44 replace them for the pinned v6.1.1.
+P37. `p_runaway.py` (today's driver through the suite's own `_load_node_functions`; windows from
+`position_limit_window`; band = `BOOT_POSITION_TOLERANCE_TICKS` 400) → windows
+`[(1024,3072),(2048,4095),(2048,4095),(796,3300),(1024,3072),(2048,3072)]`; (a) 24 111 060 in-window (goal, present)
+pairs, stride 1: rev 3's `wrong_way` trips **208 392 (all joint 4)**, REVIEW-B2's FX-C1 wording 0, the rev 4 band rule
+0; the inline predicate equals the driver's on 200 000 random pairs (0 mismatches); (b) 1 341 600 band pull-in states:
+rev 4 0, rev 3 167 086; (c) 70 seam crossings (every joint, both sides, 0.5/2/5/10/20/44.5 rad/s, 100 Hz samples):
+rev 4 trips every one no later than one cycle after the crossing (on j1/j4/j5/claw while still on the near side; the
+smallest band-to-seam gap is 396 ticks ≈ 61 rad/s in one cycle), FX-C1's wording leaves up to 285 of 2048 legal goals
+untripped at the first sample past the seam on j2/j3's upper side and all 2048 on their lower side; (d) the joint-4
+sweep 796 → 3300 at the Acceleration-50 profile (139 cycles): rev 3 runaway trips, rev 4 not; tracking with rev 3's
+wrapped error has 42 consecutive "no progress" cycles (N_TRACK 50), with the naive error 0; (e) out-of-register
+presents −32767, −1, 32767 trip (and 4096 once the band is clipped to the register, as folded).
+P38. `p_stop.py` (rev 4 PATH_DECEL in integers) → v ∈ {0, 1, 50, 99} ticks/s measure 0 (one tick per cycle = 100
+ticks/s resolution) → HOLD at once; v 100 → T_stop 20 ms, 2 cycles; v 2840 (28 ticks/cycle) → 0.56 s, 56 cycles,
+794.6 ticks (≤ bound 835); 5 000 → 1.0 s; 20 000 and 204 800 (a JUMP step) → capped 2.0 s; the step
+`ceil(65536·dt/T_stop)` stays in 1…65536; over every integer speed 0…2840 the distance never exceeds
+`v²/(2A) + v·dt` (largest difference 0); rev 3's literal `ceil(v/A)` is 0 for v = 0 (division by zero) and 1 s for
+2840, not the stated 0.568 s.
+P39. `p_dfu.py` → rev 3 (960-B chunks, detail = offset/1024): the resume offset differs from `bytes_written` at 281 of
+299 drop points; rev 4 (512-B chunks, detail = offset/512): 0 of 3 999; a u16 detail addresses 32.0 MiB ≥ the
+1.875 MiB slot; DFU_DATA payload 522 B, ≤ 536 B on the wire; stop-and-wait update of a 262 132-B image: typical
+6.0 s, slow 13.4 s, worst 32.6 s (64 sector erases at the W25Q32FV maximum of 400 ms) → `FW_UPDATE_TIMEOUT_S` 120 s,
+per-chunk deadline 1 s.
+P40. `p_monitor.py` (a model of the rev 4 monitor rule, 50 ms sampling) → a healthy loop, a silent-bus boot probe
+(12 ms per transaction), an NVS commit with one 400 ms erase in idle HOLD and a DFU with 64 such erases: no reset; a
+hung bus task without flash: reset 200 ms after its last progress (1 200 ms); a hang right after a flash operation:
+reset 200 ms after it (1 600 ms). TWDT 1 s > the longest single flash operation (400 ms).
+P41. `p_ipc.py` (POSIX leg of the pre-connected pipe; `multiprocessing.Pipe()` + `subprocess` `pass_fds`), Python
+3.13.13 and 3.12 (`p_ipc_py312.out`), identical results: two children talk, the arm link sees EOF 0.7 ms (3.12: 1.5 ms)
+after the engine exits; a **silent peer** costs the arm link exactly its handshake deadline (exit 4 after 2.00 s, the
+deadline the probe was given; revision 4 sets 120 s for the first `I_HELLO` and keeps 2 s for a begun frame, §8.2) and
+blocks nothing; an end has no address (anonymous socketpair); with the station's copies left open the arm link is still
+blocked 1.5 s after the engine exited (no EOF) — with them closed a SIGKILLed engine is seen in 9.4 ms (8.6 ms); a raw
+sender to a peer that never reads stops after 40 frames of 200 B (8 KB, 0.4 s of 100 Hz samples). CPython 3.13's
+`multiprocessing/connection.py::Pipe` read for Windows: `CreateNamedPipe(…, FILE_FLAG_FIRST_PIPE_INSTANCE, …, 1, …)`
+then `CreateFile` of the second end and `ConnectNamedPipe` at once.
+P42. ESP-IDF **v6.1.1**: `docker buildx imagetools inspect espressif/idf:v6.1.1` → index
+`sha256:2b4f966c37eaedc19542b0637a5f850b2eff9478d8e858192aa0073d92c2dc91` (amd64 `sha256:e5b767c6…f05c`, arm64
+`sha256:4cdef32c…3a9d`); GitHub releases: v6.1 2026-08-27, v6.1.1 2026-11-16 (v6.2 not released); pulled by digest
+(arm64 host), the probe project `idf61_probe/` (UART0 2 Mbaud, UART1 1 Mbaud pins 19/18, esp_timer ISR, IO0 read, PSA
+`psa_verify_message` over a raw r‖s, `bootloader_random_enable`/`esp_fill_random`/`esp_random`, NVS commit,
+`esp_ota_begin(…, OTA_WITH_SEQUENTIAL_WRITES, …)`, `.rodata_custom_desc`, `PROJECT_VER "b7-prod"`; sdkconfig with
+`SECURE_SIGNED_ON_UPDATE_NO_SECURE_BOOT=y`, ON_BOOT unset, `BUILD_SIGNED_BINARIES=n`, a throwaway verification key)
+built at `/work_a` and `/build/other/path` → `build_exit=0` both; app `5cf474a8…a4c4` ×2, bootloader `def54747…591c` ×2
+(bit-identical); app 262 064 B, bootloader 18 528 B; resolved `CONFIG_ESP32_REV_MIN=0`, rollback y, anti-rollback
+unset, flash encryption unset, BT unset, `SECURE_SIGNED_ON_UPDATE_NO_SECURE_BOOT=y`, `# …ON_BOOT… is not set`; map: 0
+linked sections from libnet80211/libpp/libcoexist/libbtdm/libwpa/libphy; the verification key's PEM text **1× in the
+app, 0× in the bootloader**; `esp_app_desc_t` magic `abcd5432`, version `b7-prod` at offset 48; the custom description
+**absent** at offset 288 until the main component linked with `-u bp_image_desc`, then `EDBD`, build 7, variant 1 at
+288 (`idf611_probe.log`); esptool 5.6.0 (`espsecure.py` a deprecated alias of `espsecure`). (Round 1 found the same
+v6.1.1 build needed PSA instead of `mbedtls/ecdsa.h`; confirmed — the probe uses PSA.)
+P43. External signing on v6.1.1, throwaway keys in the session scratchpad (deleted): host `openssl dgst -sha256 -sign`
+with an aes256 passphrase PEM → DER → raw r‖s (stdlib) → `espsecure.py sign_data --version 1 --pub-key pub.pem
+--signature sig.raw` → "Pre-calculated signatures found… Signed 262064 bytes"; `verify_signature` with the matching
+key → "Signature is valid.", with another key → "Signature is not valid."; signed = unsigned + 68, prefix unchanged,
+version word 0 (P36's layout holds); two host signatures of one file have different sha256 (`e21f30ea…` /
+`28d49157…`).
+P44. Guard vectors under QEMU on v6.1.1: review-B's `qemu_vectors_main.c` built as an esp32 app, merged flash image,
+`qemu-system-xtensa -machine esp32` (`/opt/esp/tools/qemu-xtensa/esp_develop_9.2.2_20260417/…`) → `REVB
+wrong_way=a74cf697 edge=d8708429 clamp=fc67559b char_min=0 sizeof_long=4`, equal to the driver's hashes
+(`qemu_vectors_expected.py`, `equal: True`); the macOS host build gives the same hashes with signed `char` / 8-byte
+`long` and with `-funsigned-char` (`qemu611.log`). The image was removed afterwards; `espressif/idf:v5.5.6` (pulled by
+an earlier round) was left.
+P45. Sizes recomputed for revision 4 (field sums, header 6 + CRC 4, COBS + 1, delimiter 1): STATE payload 83 B (the
+u16 latch mask) → 95 B on the wire, 4.75 % of 2 Mbaud at 100 Hz; HEARTBEAT 16 B, 320 B/s at 20 Hz; HELLO_ACK E 171;
+PROV_UNLOCK F 68; DFU_DATA ≤ 522 B payload; DIAG_STATE_RING_ITEM 37 B × 1 000 = 37 KB of RAM; I_FOLLOWER +4 (boot id)
++1 (latch mask).
+P46. Read: `tools/feetech_provision.py::provision` writes registers 7, 8, 9–12, 16–17, 18, 28–29, 30, 31–32, 33, 36,
+40 (only 0), 55 (C29); `feetech_arm_node.py::_trajectory_cb`'s refusal order (C28); `probe_bus`'s read-failure, band
+and boot-edge strings (`self_healing=True` because its probe loop retries; C24); `BOOT_TORQUE_ON_ATTEMPTS` 3,
+`BOOT_TORQUE_ON_RETRY_S` 1.0, `PHYSICAL_TORQUE_REFUSALS` = (`edge`, `wrongway`); ESP-IDF `SUPPORT_POLICY.md` (12
+months Service, 18 months Maintenance, "Using an 'In Service' version is recommended when starting a new project").
+P47. `p_runaway2.py` (the final rule after the independent check: torqued ∧ outside the band ∧ (armed ∨
+`wrong_way(goal_eff, present, 2048)`) on two consecutive samples; armed set the first cycle inside the band after an
+off → on transition and kept through a redundant ENERGISE) → (a) 289 780 in-band states with in-window goals (stride
+3 × 37; inside the band no cycle is a candidate, so P37's full-domain counts carry over): 0 trips; (b) 940 legal
+service-path energises from outside the band (start every 9 ticks, every goal the driver admits, pulled in at 200
+ticks/s): 0 trips; (c) 72 seam crossings of armed joints (every joint, both sides, 0.5 … 44.5 rad/s, 100 Hz): 0 later
+than two cycles after the crossing; (d) 10 unarmed joints (energised outside the band) forced across the seam: 10
+tripped; (e) single corrupt out-of-band samples between in-band ones: 0 trips. The band rule of the first fold without
+the `wrong_way` term leaves (d) untripped.
 
 ---
 
@@ -1674,9 +2282,195 @@ P14/P23: the IDF-signed app was 262 132 B, the unsigned 262 064 B. `release.yml`
 - **Q-B3 — Key custody** → *(owner)* (a): the owner holds the firmware release-signing key and the
   provisioning-authority key offline on an encrypted medium and signs and provisions locally; no CI secret. Spec C's
   app update-manifest key (C7-02, Q-C4) is held the same way. One custody text, `native/KEYS.md` (B03, B10); signing
-  through the host `openssl` (D-B19); gate `OWNER-KEYS` at B03, because every image that boots on a HAT is signed (D-B12).
+  through the host `openssl` (D-B19); gate `OWNER-KEYS` was at B03 while every image that booted had to be signed;
+  since owner R2 (verification on update only) it is at B10.
 - **Q-B4 — OMX train-and-run baseline** → *(owner)* skip: no paid OMX training and no Cloud-Inferenz trials; the V1's
   train-and-run success bar is the owner's judgement at the trial gate; the OMX teleop-lag baseline (no spend) stays.
 
-No genuine fork of spec B is open. The next owner question is `OWNER-FW-CI`, asked at its gate, not now; the second
-encrypted key copy (§10) is a recommendation the owner decides when he creates the keys.
+**Answered 2026-11-28 (review round, `SPEC-DECISIONS.md` R1–R5):** R1 new followers provisioned over the HAT's USB
+socket before SW1 is glued; R2 signature checked on update only; R3 the newest in-service ESP-IDF line (v6.1.1); R4
+the BOOT key stops and holds; R5 torque off after 5 minutes without a heartbeat (the limp fall accepted). Folded as §1.1
+lists.
+
+No genuine fork of spec B is open. Left at their gates (not asked now): the carrier board before any sale (FX-F3) and
+the content of the `OWNER-FW-CI` job (FX-F4, named in D-B18); the second encrypted key copy (§10) is a recommendation
+the owner decides when he creates the keys. The open questions this fold raises for the owner are in §14.3.
+
+---
+
+## 14. Revision 4 (2026-11-28): review fold
+
+Sources: `REVIEW-B2.md` §5 (58 fixes, both rounds deduplicated), `SPEC-DECISIONS.md` R1–R5 (and R6 at the seam). The
+seam terms spec C uses are in `scratch/fold-seam.md`, which says exactly what §8 says. "appx P" = appendix protocol,
+"appx R" = appendix proofs.
+
+### 14.1 Every fix → where it was folded
+| Fix | Folded into | Status |
+|---|---|---|
+| FX-A1 | appx P §3.6 (512-B chunks, detail = offset/512), B01 acc 10, B10 acc 1, §12 P39 | done |
+| FX-A2 | appx P §2 (update-only session, `host_kind 4`), §3.1, B01, B03 acc 10, B13a, B10 acc 1, §8.1, §8.3 | done |
+| FX-A3 | appx P §3.4 (per-type ACK deadlines), §3.6 (sequential OTA, flash only in idle states), §5.2; B01 acc 11, B08 acc 15, B10 acc 1 (400 ms erases), B13a; §8.3/§8.9 (`firmware_update` streamed, 120 s); §12 P39, P40 | done |
+| FX-A4 | appx P §2 (freeze schedule, `proto_min = 1`), B01 acc 9, B10 (`FROZEN-DFU.json`), B18, §8.1 | done |
+| FX-A5 | appx P §3.6 (`bp_image_desc_t` at offset 288 with `-u bp_image_desc`; `PROJECT_VER`), B03, B10; §11 C21; §12 P42 | done (custom description chosen: typed build number and variant; the `-u` flag is the probe's finding) |
+| FX-A6 | appx P §2, §3.1 (`boot_id`), §3.8 (I_FOLLOWER), B03 (B3 counts by `boot_id`), B13a, B14 acc 3b; §8.3, §8.4, §8.7 (reset rule); §11 C22 | done |
+| FX-A7 | appx P §3.8 (IPC header `len u32`, `IPC_MAX_PAYLOAD` 1 MiB, `traj_too_large`), B01 acc 13, B13 acc 4, §8.3 | done (u32 length chosen over 65 535: no producer is refused, the bound stays explicit) |
+| FX-A8 | appx P §2, §3.1 (`schema_hash` in HELLO_ACK), B01 acc 12, B13a acc 1, appx P §4.2 | deviation: in HELLO_ACK only (PROBE_ACK stays the minimal frozen discovery reply) and refused in **every** build, not only dev builds — after B18 a mismatch is impossible by construction, before it a refusal is always right |
+| FX-A9 | D-B4, §8.5 table, appx P §1, §12 P45 (16 B heartbeat, 95 B STATE after the u16 latch mask) | done |
+| FX-B1 | D-B12, appx P §8, B03 (no key, unsigned `diag`), B10 (`OWNER-KEYS`), §9, §10, `native/KEYS.md`; §11 C26; §12 P42 | done (owner R2) |
+| FX-B2 | D-B11, appx P §3.6 (variant check, per-variant counter), B10 acc 1 | done |
+| FX-B3 | D-B3 (v6.1.1 pinned by digest), appx P §8, §12 P42–P44 (every dependent probe re-run) | done (owner R3) |
+| FX-B4 | D-B15, appx P §6.4, §8 (`--qemu-vectors`, `-funsigned-char`), B03, B07a, B07, B10 `PilotGate`, §6.1; §12 P44 | done |
+| FX-B5 | appx P §3.5, §5.1, §5.2 (progress per transaction, flash epoch, relaxed in PASSTHROUGH/UPDATE), B08 acc 15 (`core/monitor.c`), B09; §12 P40 | done |
+| FX-B6 | §4 (graph + edge list), B07a, B13a (new), B03 ← B07a, B04 ← nothing, B08 ← B06/B07a/B07, B10 ← B14 (revision 4's check: B13a in the first fold), B17 ← B09, B07 acceptance names only its families | done, with a deviation: the 12-arm fixture module is B06's (`arm_cases.py`), not B02's, so B08 never waits for B02's bench records |
+| FX-C1 | appx P §7.1 (runaway), §7.2 (tracking), §6.3/§6.4 (families, mutants 14–19), B15; §11 C20, C27; §12 P37, P47 | **deviation**: runaway ⇔ torqued ∧ present outside `[lo−400, hi+400]` ∧ (armed ∨ `wrong_way(goal_eff, present)`) on two consecutive cycles — REVIEW-B2's "`wrong_way` **and** outside the band" misses crossings whose goal lies near a window end (P37), so the band carries the test and `wrong_way` only widens it to unarmed joints; the arming flag keeps the legal service-path energise silent; the second cycle absorbs a corrupt reply (P47). Tracking uses the naive error as specified. Sign-off at B15 as planned (open question O-R4-1) |
+| FX-C2 | appx P §3.5 (PROV_* in LIMP and PROVISION_FAULT; missing and duplicate servos), §3.6 (DFU in PROVISION_FAULT/BUS_SILENT/MIXED_TORQUE after torque-off), §5.1 table; B10 summary and acc 1–2; §8.3 `firmware_update`; D-B10 | **deviation (stricter)**: DFU_BEGIN needs torque mask 0 in every state, HOLD included (FX-C2 allowed an idle HOLD, i.e. an install under a held arm); the passthrough part shrinks to servo swaps (owner R1) — the acceptance runs on a jigged sim arm with one factory servo swapped in |
+| FX-C3a | appx P §5.1 (register 42 read and window-clamped), B03, B08 acc 2 | done |
+| FX-C3b | appx P §5.1, §4.1 (latch `RESTART_HOLD`, event `restart_hold`), B08 acc 1, §8.4, §8.5; D-B22 | **deviation**: its own latch and sentence instead of `LINK_LOST` with `data[0] = 3` (the latch mask grew to u16 anyway) |
+| FX-C4 | appx P §5.4 (T_stop in µs, `max(dt, …)`, cap 2 s, v = 0 → HOLD), §6.3 `stop`, mutant 17, B08 acc 7; §12 P38 | done |
+| FX-C5 | appx P §2, §5.5 (`link_stale`), B08 acc 11, §8.3 | deviation (stricter): `last_hb` is not reset by a HELLO (a re-HELLO mid-motion must not extend the motion), and motion needs a HEARTBEAT of the current session |
+| FX-C6 | appx P §5.5 (every latch), §7.4, B08 acc 12 (`LatchEndsMode`), B14 acc 2, B15 acc 4, B16, §8.3 `mode` | done, generalised by revision 4's check: every latch set in TELEOP or SETPOINT ends the mode, not only a collision |
+| FX-C7 | appx P §5.2, §5.3, B08 acc 14 | done, refined: a torque-OFF is read back and repeated once (→ `torque_off_failed`); a torque-ON that reads 0 becomes `SERVO_TORQUE_LOST` at once (the brown-out rule), never re-written |
+| FX-C8 | appx P §6.3 (decoded −32767…32767), D-B15, B07a, B07 | done |
+| FX-C9 | appx P §6.2, §6.5 (no `Lock`, also not in the leader fingerprint; `Return_Delay` after B9; Phase byte per model), §4.1 (214 retired), B07a; §11 C23 | done (drop chosen) |
+| FX-C10 | appx P §3.2, §5.4 (APPEND relative to the queue base, `start_at_us` 0), B08 acc 7, B13 acc 4, §8.3 | done |
+| FX-C11 | appx P §5.3, B08 acc 4, §6.1 | done (PLAN §2.4's wording is the owner's file; the exception is stated here) |
+| FX-C12 | appx P §4.1, §7.4 (`COLLISION`/`collision`), B08 acc 3 (`read` vs `read_after_energise`), B14 (`teleop_prepare_stale` used), B13 acc 4 (refusal order), appx P §5.4 ("last HEARTBEAT"), §8.3 (physical vs retryable); §11 C28; seam file §5 | done |
+| FX-C13 | appx P §3.6 (30 s abort, new HELLO aborts, `dfu_rejected`), B10 acc 1 | done |
+| FX-C14 | appx P §2, §3.4, B13a acc 2 | done |
+| FX-C15 | B09 acc 1 (unit list derived from the build) | done |
+| FX-C16 | appx P §3.6 (`DFU_CONFIRM` 0x24), B10, §8.3 | done |
+| FX-C17 | appx P §3.5 (register allowlist), B07a acc 3, B10 acc 2; §11 C29 | done |
+| FX-D1 | appx P §3.5 (`timeout_ms` ≤ 500), §9.2 (commit delay), B06 acc 5, B10 acc 2, B11 acc 7 | done |
+| FX-D2 | appx P §3.5 (true-random nonce, NVS counter, single use, 60 s expiry), B10 acc 2, HIL | done |
+| FX-D3 | appx P §8, B10 (`--upload-done`, `--print-upload`), D-B19; §11 C25 | done (keep the signed file; `-sigopt nonce-type:1` is not in macOS's LibreSSL) |
+| FX-D4 | appx P §3.7 (`DIAG_STATE_RING` in every variant), B09, appx R B4, §8.3 `read_state_ring` | done (ring in `prod` chosen: B4 signs off on `prod`, and a robot tier back within 10 s can read what the board did meanwhile; an older event — the idle torque-off at 300 s — is known from its latch, never from the 10 s ring) |
+| FX-D5 | appx P §3.5, D-B13, B10, B11 (`KIT-ASSEMBLY.md`), §8.4, §9 | done (owner R1) |
+| FX-E1 | D-B21, appx P §3.8, §8.2, B14 acc 3a, B04 (Windows leg), seam file §1; §12 P41 | done (pre-connected pipe chosen) |
+| FX-E2 | appx P §3.8, §5.2, B14 acc 3b, §8.3, §8.4, seam file §3 | done |
+| FX-E3 | §3 notation (clock, budget), B08, B13a, B14 acceptance, B18 | done |
+| FX-E4 | appx P §3.8 (one sender, bounded queue, `ipc_overflow`), B14 acc 3b, §8.9 | done |
+| FX-E5 | D-B17, appx P §6.5, B13 acc 3 | done |
+| FX-E6 | appx P §4.2 (bauds, three PROBEs over ≥ 1 s, one EN pulse, `port_silent`), §4.3, B13 acc 2 | done |
+| FX-E7 | appx P §4.3 (`read_failed` keeps the cabling remedy; `edge_at_boot`/`band` self-healing), §8.3 boot-energise rule, seam file §9 | done (C energises on a probe heal, so the self-healing wording stays true) |
+| FX-E8 | §8.3 `config_tighten`, B13a acc 3, seam file §4 | **deviation**: the arm link re-applies the client's CONFIG after every new board session instead of the engine re-sending it — one place, no engine bookkeeping |
+| FX-E9 | B05 acc 1 (`severity`), appx R §3.3 S5 | done |
+| FX-E10 | appx P §4.3, §6.5 (`leader_out_of_range`), B13 acc 6, §8.3 | done |
+| FX-E11 | §8.10 | done |
+| FX-F1 | appx P §5.5 (idle torque-off), §7.3 (damping dropped), B08 acc 13, B09, §6.2, §8.4, §8.5, appx R RG-H1/HIL | done (owner R5) |
+| FX-F2 | appx P §5.2, §5.5 (BOOT key), B08 acc 12, B09, §8.3–§8.5 | done (owner R4) |
+| FX-F3 | §5 (carrier board before any sale) | not folded as work — left at its gate by the owner (`SPEC-DECISIONS.md`), recorded in §5 |
+| FX-F4 | D-B18 (job content named), B18's question | done (the answer stays at gate `OWNER-FW-CI`) |
+| FX-G1 | appx P §5.6 (195 ticks), D-B7 ("157" a sample) | done |
+| FX-G2 | header (base `2fe3c4c8`), D-B5 (#4207), §6.2 (jacks, screw terminal), appx P §10 (no LED), B02/B06 (12 arms enumerated), appx R HIL ("no PROBE_ACK") | done |
+| FX-G3 | appx P §3.3 (LOG sanitised), B13a | done |
+| FX-G4 | §3 notation (Python ≥ 3.12) | done |
+| FX-G5 | appx P §4.1 (`displayed` flag and list), §4.3, B13 acc 5, seam file §10 | done |
+
+Count: **58 of 58 folded** — 49 as written (where the fix offered alternatives, the choice and its reason are in the
+row; FX-C6 is folded as written and widened), 8 with a deviation (FX-A8, FX-B6, FX-C1, FX-C2, FX-C3b,
+FX-C5, FX-C7, FX-E8), and FX-F3 recorded at its gate as the owner decided (no work this round).
+
+### 14.2 Defects and improvements this fold found (neither review round named them)
+1. **FX-C1's own predicate misses seam crossings** with a goal near a window end (P37, C27) → the band carries the test.
+2. **A band rule without an arming condition would false-trip** on a legal service-path energise from outside the band
+   (the driver allows j2/j3 down to tick 40) → `armed_j`.
+3. **The custom app description is dropped by the linker** unless the component links with `-u <symbol>` (P42, C21).
+4. **The band and boot-edge sentences promise a self-healing start** („… startet dann von selbst weiter"), true in the
+   native product only if the engine energises again when the board's probe heals → the boot-energise rule of §8.3.
+5. **The pre-connected pipe needs the station to close its copies** — otherwise a dead child is never noticed (P41),
+   now a B14 test and a seam rule.
+6. **B08 would have waited for B02's bench records** if it took the 12 arms from B02 → `arm_cases.py` is B06's.
+7. **A DER parser in the firmware is avoidable attack surface**: PROV_UNLOCK carries raw r‖s, which PSA needs anyway; the
+   host converts with the stdlib parser it already has.
+8. **A HELLO must not reset the link watchdog's clock** (a mid-motion re-HELLO would extend the motion by up to 1 s).
+9. **Verification on update only makes a bench key possible**: `bench` images carry a session key, so no bench image can
+   pass a school HAT's signature check (a stronger D-B11 than either round asked for).
+10. **The idle torque-off also covers fault states with adopted torque** (PROVISION_FAULT, MIXED_TORQUE).
+11. **The leader fingerprint checked `Lock` too** (the same RAM register as FX-C9) → dropped there as well.
+12. **esptool 5.6.0 renamed the tools** (`espsecure.py` is a deprecated alias of `espsecure`): `sign_release.sh` calls
+    `espsecure` and accepts both (P42).
+
+Found by the fold's independent check (one read-only sub-agent, effort xhigh) and verified here before folding:
+
+13. **The first fold's runaway band rule missed an unarmed joint forced across the seam** (energised outside its band,
+    never armed: j1 at tick 3550 pushed to tick 100) and would switch a joint off on one corrupt reply → the
+    `wrong_way` term for unarmed joints and two consecutive cycles (appendix protocol §7.1, B15, mutants 18–19, P47).
+14. **The first release-signed update could not happen inside B10**: B10's own pilot refusal holds every release
+    signature until `OWNER-FW-CI`, asked at B18 → release gate `PILOT-FW-1` after B18 (§4); KIT-ASSEMBLY flashes the
+    reproducible `prod` build until a pilot exists, and the first pilot must exceed every kit's build number.
+15. **A 2 s first-`I_HELLO` deadline would kill the arm link** while a slow school PC still starts the robot tier
+    (interpreter start, rclpy/numpy imports) → `IPC_HELLO_WAIT_S` = 120 s for the first `I_HELLO`, 2 s for a begun
+    frame (§8.2, seam change 1).
+16. **DFU in an idle HOLD installs under a held arm** → torque mask 0 in every state (FX-C2 made stricter, seam
+    change 2).
+17. **B10's update surface lived in B14's files without the edge, and `dfu.py` was writable by B13, B14 and B10** →
+    B10←B14, `dfu.py` B10's alone, `firmware_update` and its streamed test in B10 (§4).
+18. **"A latch ends TELEOP" was stated for three latches only** → every latch ends TELEOP and SETPOINT (appendix
+    protocol §5.5, B08/B14/B15/B16 tests, seam change 5).
+19. **The 10 s state ring cannot hold the idle torque-off** (it comes 300 s after the PC left) → the latch is the
+    source; `read_state_ring` documents what it can and cannot explain (seam change 6).
+20. **`clear_latch` had no key for `runaway` and `servo_torque_lost`** although both latches clear by CLEAR_LATCH (seam
+    change 3).
+21. **The idle torque-off judged only the believed torque mask**, so a servo energised behind the board's back stayed
+    torqued forever → "believed or last read `Torque_Enable 1`" (seam change 4).
+22. Smaller: an equal CONFIG re-send is a no-op (appendix protocol §3.2); B13a's ACK-timing test matched the re-send
+    rule wrongly (a late ACK matches its `cmd_id`); a `diag` HAT takes a `prod` image over DFU only in a bench session;
+    §8.4 said "every image that boots is signed" (with verification on update only, what boots is not checked); the
+    schema hash of a frozen version is its FROZEN file's, and an update-only session is exempt; stale texts (B13's
+    leader `Lock` check, the `empty_trajectory` exemption sentence, §6.1's stop-vector owner).
+
+### 14.3 Open questions for the owner (safe default folded; nothing waits on them before B15's sign-off)
+- **O-R4-1 — ANSWERED 2026-11-29 (`SPEC-DECISIONS.md` R16): the owner chose the wider rule below; B15's bench
+  sign-off still applies.** (Rule §2, at B15's sign-off) The folded runaway guard switches a joint off when, for two consecutive
+  cycles, it lies more than 400 ticks (≈ 35°) beyond its window while torqued, and it has been inside the band since it
+  was energised or its naive error runs the long way — a superset of "would run the wrong way across the seam", which
+  is what the owner approved. The probes show it never trips on a legal state (incl. every legal energise from outside
+  the band and single corrupt replies) and catches every crossing within two cycles, armed or not; the narrower
+  variant (only when the naive error also points the long way) misses crossings. Default folded: the wider rule. The
+  owner confirms or narrows it when he signs off the guard.
+- **O-R4-2 (information, no answer needed):** the bench damping capability (register-40 value 2, `DIAG_DAMP`, the B8
+  bench) is removed because R5 removed its only purpose; bringing it back is a one-line trigger in §5.
+
+### 14.4 What changed elsewhere in this file
+Header (base, revision, 21 WPs), §0, D-B3/D-B4/D-B5/D-B7/D-B10–D-B19 and the new D-B21/D-B22, §1.1 (R1–R6), §2, §3
+notation, B01–B19 with B07a and B13a, §4, §5, §6, §7, §8.1–§8.10, §9, §10, §11 C20–C29, §12 P37–P47, §13. After the
+independent check (findings 13–22 of §14.2): §4 (release gate `PILOT-FW-1`, B10←B14), B03/B08/B10/B11/B13/B13a/
+B14/B15/B16, §6.1, §7, §8.1–§8.4, §12 P41/P47, R2's row; the seam file `scratch/fold-seam.md` lists the seven changed
+terms at its top (old → new). Both
+appendices carry the matching changes (appendix protocol: §2, §3.1–§3.8, §4.1–§4.3, §5.1–§5.6, §6.2–§6.5, §7, §8,
+§9.2–§9.3, §10; appendix proofs: RG-H1, B4, B8, HIL, P7, S5, S11, KIT-ASSEMBLY and the new PILOT-FW-1).
+
+---
+
+## 15. Ideas to take up when B is built (recorded 2026-11-29, not folded)
+
+Owner, 2026-11-29: „Include this as a idea in B which will be taken care of when we are at B." Nothing in this
+section changes a work package, a gate or a number of revision 4. Each idea is decided when its package comes up: the
+build conductor brings it to the owner with the bench data the idea names; a yes is a Rule §2 change (ask-first) and is
+folded into the package at that point. Every idea is decided before B18 freezes protocol 1.
+
+### IDEA-B1 — Collision detection beyond the stall residual
+
+**Why.** B16's detector (appendix protocol §7.4) has the right architecture — on the board, 100 Hz, gravity-compensated,
+a latched hold in place, proven with a force gauge and a zero-false-trip soak — but it is the least capable model-based
+detector. Its limits: the 0.05 rad/s gate fires only once the arm has stalled, never on an impact while moving; its
+signal is `Present_Load`, the servo's PWM duty, which also climbs with speed and supply voltage, not its current; the
+compiled scope is teleop only, so programs, jog, home glides, replay and Cloud-Inferenz have no collision stop; the
+claw is excluded; the parameters are fitted once per design, not per kit. Background: Haddadin, De Luca, Albu-Schäffer,
+*Robot Collisions* (IEEE T-RO 2017) — model-based residuals and the momentum observer; Mamedov & Mikhel (Frontiers in
+Robotics and AI, 2020) — on a UR10e the accuracy of the identified model mattered more than the observer chosen.
+
+| # | Idea | What it changes | Evidence needed before deciding | Lands in |
+|---|---|---|---|---|
+| 1 | Current as the signal | The per-cycle `SYNC_READ(56, 6 B)` becomes `SYNC_READ(56, 15 B)`, so `Present_Current` (69) of every servo is read every cycle (ESTIMATE ≈ +0.5 ms of the 10 ms cycle: 54 more bytes at 1 Mbaud, no extra turnaround); the residual is fitted on current, with load as a cross-check | B6 already logs current beside load; B1's bus timing with the longer read | B16, appendix protocol §5.2/§7.4, B03/B09 cycle budget |
+| 2 | Inertia term and a speed-dependent threshold | A momentum-observer-style inertia term (the 5-joint M(q) is cheap in float32) lets the hard 0.05 rad/s gate become a threshold that grows with speed, so an impact while moving is caught. The gate is never dropped without the inertia term (every acceleration would trip) | B6 gains moving-impact runs (spring-gauge contacts at 3 speeds) and the 30-min soak repeated with the gate replaced | B16, appendix protocol §7.4, appendix proofs B6 |
+| 3 | Servo-response tracking stop | B15's fixed rule (300 ticks ≈ 26° of lag for 0.5 s) is replaced by a model of the servo's own position loop (goal, `Goal_Speed` 2840, `Acceleration` 50, its lag) that trips on a speed-dependent deviation within ≈ 100 ms; it covers programs and inference, where the collision stop is off by default | B5/VR12 records; the model fitted per servo model (777, 2825) | B15, appendix protocol §7.2 |
+| 4 | Lower torque caps where gravity allows | Inherent force limiting in every mode, without any detection: a per-joint `Max_Torque_Limit` below 800 on joint 1 (base) and joint 5 (wrist roll), possibly joint 4; the claw's value finished by VR5 | Per-joint torque budgets (peak current in fast teleop and in programs) from B6 and RG-H1. The provisioning tool, `arm_spec.py` and §6.2's exact-equality fingerprint move together | B11, B07a, `arm_spec.py` |
+| 5 | Programs in scope | The compiled scope becomes {TELEOP, PROGRAM}; SETPOINT (Cloud-Inferenz) stays off, because a policy presses objects on purpose and Rule §2 runs inference raw | B6's soak run with typical Roboter Studio programs (grasps; a Position taught touching the table): 0 false trips | O10 (owner), B16, spec C C5-03's mode table |
+| 6 | A fit per kit | A short fit run at kit assembly re-fits each kit's offsets d and friction b (gears differ from servo to servo) and stores them on the board | The spread of a, b, c, d across at least two arms in B6; where the per-kit values live (NVS, signed record) | B11 (`KIT-ASSEMBLY.md`), B16 |
+
+**Not proposed:** a learning-based detector (not verifiable as a safety function today); external sensing such as a
+sensor skin (new hardware).
+
+**Constraint.** Ideas 1, 2 and 6 can change what STATE, HEALTH or CONFIG carry, so they are decided before B18;
+after the freeze each costs a protocol version (N / N−1).

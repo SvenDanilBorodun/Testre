@@ -1,0 +1,14 @@
+(a) pairwise bursts: the first frame of each pair is delivered `gap` before the second
+  gap None: REC grid age mean   84.4 sd   9.3 | INF age mean   84.7 sd  11.2 | mismatch dmean   +0.2 W1   2.0 ms | median delay d_c per seed (ms): [2.9, 1.9, 1.7, 2.0, 2.2, 2.1, 2.4, 1.9] | rec excess rep+skip  4.31 %
+  gap 0.02: REC grid age mean   88.9 sd  10.5 | INF age mean   92.6 sd  13.3 | mismatch dmean   +3.7 W1   4.3 ms | median delay d_c per seed (ms): [11.1, 11.4, 11.4, 8.9, 10.3, 11.7, 10.7, 10.8] | rec excess rep+skip 20.43 %
+  gap 0.002: REC grid age mean   98.7 sd  16.6 | INF age mean  100.4 sd  19.2 | mismatch dmean   +1.7 W1   2.9 ms | median delay d_c per seed (ms): [27.0, 29.4, 28.6, 26.3, 27.8, 27.0, 28.7, 28.4] | rec excess rep+skip 79.02 %
+
+(b) camera clock steps -0.2 s at t = 20 s (1 cam 30 Hz): recorded frames whose image is newer than
+    the newest image that had ARRIVED at the slot instant g (inference at g could not have had it)
+  SlotSampler : frames with an image that arrived > 12 ms AFTER its slot instant, in the 6.5 s around the step: mean 101.9 (same test over 14 s before the step:  84.9); worst lead   169 ms; affected span 5.38 s
+  GridSampler : frames with an image that arrived > 12 ms AFTER its slot instant, in the 6.5 s around the step: mean  32.1 (same test over 14 s before the step:   0.2); worst lead   135 ms; affected span 1.04 s
+  B3          : frames with an image that arrived > 12 ms AFTER its slot instant, in the 6.5 s around the step: mean  70.1 (same test over 14 s before the step:   6.4); worst lead   169 ms; affected span 4.32 s
+
+(c) REAL TakeIntegrity, 10 s take, camera at 60 Hz recorded at 30 fps; the camera repeats 10 % of its frames
+  step=1 (proposal)     : (frames, repeats, skips, excess, warning) per seed: [(300, 0, 299, 0.0, False), (300, 0, 298, 0.0, False), (300, 0, 299, 0.0, False), (300, 0, 299, 0.0, False), (300, 0, 299, 0.0, False), (300, 0, 299, 0.0, False)]
+  step=round(rate/fps)  : (frames, repeats, skips, excess, warning) per seed: [(300, 0, 0, 0.0, False), (300, 0, 26, 0.0, False), (300, 0, 0, 0.0, False), (300, 0, 38, 0.0, False), (300, 0, 0, 0.0, False), (300, 0, 0, 0.0, False)]

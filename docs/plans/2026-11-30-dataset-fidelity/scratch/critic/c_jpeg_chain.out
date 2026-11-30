@@ -1,0 +1,9 @@
+reference: 300 decoded frames of the clip (640x480); cv2 4.10.0
+JPEG q80: PSNR-Y vs reference 46.39 dB, 0.483 MB/s on the wire
+   -> h264 crf30           : vs reference 39.27 dB (vs its JPEG input 39.31), 0.078 MB/s
+   -> h264 crf21 tune=psnr : vs reference 41.81 dB (vs its JPEG input 42.60), 0.141 MB/s
+JPEG q95: PSNR-Y vs reference 52.59 dB, 1.063 MB/s on the wire
+   -> h264 crf30           : vs reference 39.32 dB (vs its JPEG input 39.30), 0.074 MB/s
+   -> h264 crf21 tune=psnr : vs reference 42.49 dB (vs its JPEG input 42.55), 0.132 MB/s
+no JPEG stage -> h264 crf30           : vs reference 39.47 dB, 0.074 MB/s
+no JPEG stage -> h264 crf21 tune=psnr : vs reference 42.83 dB, 0.129 MB/s

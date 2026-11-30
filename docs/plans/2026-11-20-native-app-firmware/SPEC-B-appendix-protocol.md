@@ -3,6 +3,8 @@
 Part of `SPEC-B-proofs-firmware-armlink.md`. Everything here is the content of `native/protocol/bp_schema.py`,
 `native/protocol/arm_spec.py` and the kernel; the coder renders it, the tests hold the code to it. Little-endian
 throughout. "Tick" = the servo's 0..4095 position unit. Board time = `esp_timer_get_time()` µs (int64, monotonic).
+Revision 4 (2026-11-28/29) folds both review rounds (`REVIEW-B2.md` §5, ids `FX-…`) and the owner's R1–R5
+(`SPEC-DECISIONS.md`); the main file's §14 lists every fix and where it landed.
 
 ---
 
@@ -14,8 +16,10 @@ throughout. "Tick" = the servo's 0..4095 position unit. Board time = `esp_timer_
 - `body = header ‖ payload ‖ crc32`; header (6 B): `fver u8` (framing version, **always 1**), `type u8`, `seq u16`
   (per-direction counter, diagnostic only), `len u16` (payload length). `crc32` = CRC-32/ISO-HDLC (reflected poly
   0xEDB88320, init 0xFFFFFFFF, xorout 0xFFFFFFFF; = Python `zlib.crc32`) over `header ‖ payload`, little-endian.
-- Limits: `BP_MAX_PAYLOAD = 1024`; decoder buffer `BP_MAX_ENCODED = 1100`. A stream decoder that exceeds the buffer
-  discards bytes until the next `0x00` and counts `rx_overflow`.
+- Limits (serial link only; the IPC family has its own header and bound, §3.8): `BP_MAX_PAYLOAD = 1024`; decoder
+  buffer `BP_MAX_ENCODED = 1100`. A stream decoder that exceeds the buffer discards bytes until the next `0x00` and
+  counts `rx_overflow`. On-wire sizes (header 6 + payload + CRC 4, COBS +1 per ≤ 254 bytes, delimiter 1): HEARTBEAT
+  16 B (320 B/s at 20 Hz), STATE 95 B (≈ 4.75 % of 2 Mbaud at 100 Hz), DFU_DATA ≤ 536 B (main spec §12 P45).
 - A decoder drops (never acts on) a frame with: COBS error; decoded length < 10; `len ≠ decoded − 10`; CRC mismatch;
   `fver ≠ 1`; unknown `type` (counted); a payload whose length is not the type's fixed size (strict types) or is
   below the type's minimum (extensible types; trailing bytes ignored); a variable-length type whose inner length field
@@ -28,32 +32,54 @@ throughout. "Tick" = the servo's 0..4095 position unit. Board time = `esp_timer_
 
 - Discovery: PROBE → PROBE_ACK carries `proto_min`, `proto_max`, variant, build number, MAC. No session yet.
 - HELLO carries the chosen protocol `proto` (the host picks the highest version both support), `host_kind`
-  (1 arm link, 2 provisioning tool, 3 bench) and a random non-zero `session_nonce`. The board answers HELLO_ACK with
-  `proto_accepted` (0 = refused, with `refuse_code` `app_too_old` / `firmware_too_old`). A new HELLO (new nonce) starts
-  a new session: command-id memory cleared, **latches and physical state kept**.
-- Version rule: the firmware of release N implements protocol `P_N` and `P_{N−1}`; the bootstrap types (PROBE,
-  PROBE_ACK, HELLO, HELLO_ACK, HEARTBEAT, ERROR, DFU_*, REBOOT, ACK) never change layout. After the freeze (B18)
+  (1 arm link, 2 provisioning tool, 3 bench, **4 update-only**) and a random non-zero `session_nonce`. The board
+  answers HELLO_ACK with `proto_accepted` (0 = refused, with `refuse_code` `app_too_old` / `firmware_too_old`), its
+  random `boot_id` and the `schema_hash` of the accepted protocol (§3.1). A new HELLO (new nonce) starts a new
+  session: command-id memory cleared, **latches and physical state kept**. The first frame the board sends after the
+  first HELLO_ACK of each boot is EVENT `boot` (`data[0]` reset reason, `data[1]` adopted torque mask); `boot` is never
+  sent into a board without a session.
+- **Update-only session (FX-A2).** `host_kind 4` with `proto` = the firmware's `proto_max` from PROBE_ACK is always
+  accepted, whatever the app's own range: only the bootstrap types, DFU_* and REBOOT are accepted in it (any other
+  type → ACK `update_only_session`); HEARTBEAT is accepted and feeds the watchdogs as in any session. So a HAT whose
+  protocol range no longer overlaps the app's (`firmware_too_old`) can still be updated — the bootstrap layouts it
+  needs never change.
+- **Schema hash (FX-A8).** `schema_hash u8[8]` = the first 8 bytes of a sha256: for a **frozen** version, of that
+  version's `FROZEN-<v>.json` (fixed forever, so append-only additions inside the version never change it); for the
+  **dev** version before B18, of `bp_schema.py`'s canonical rendering (`render.py` writes it into `bp_msgs.h` and
+  `_generated.py`). The arm link refuses a session whose HELLO_ACK hash differs from its own value for the accepted
+  version (`schema_mismatch`), in every build — after the freeze a mismatch means a corrupted or foreign build, before
+  it two dev builds that disagree. **An update-only session (`host_kind 4`) is exempt** (it uses only the bootstrap and
+  DFU layouts, frozen on their own schedule), so a mismatch can never block the update path.
+- Version rule: the firmware of release N implements protocol `P_N` and `P_{N−1}`. **Freeze schedule (FX-A4):** the
+  framing and PROBE, PROBE_ACK, HELLO, HELLO_ACK, HEARTBEAT, ERROR and ACK are frozen at B01; DFU_* (incl.
+  DFU_CONFIRM) and REBOOT are frozen after the P7 bench (B10); every other type at B18. The first frozen firmware
+  announces `proto_min = 1`; nothing before it is ever accepted (there is no "v0" session). After the freeze (B18)
   every change is append-only: new types, or new trailing fields on extensible types; a layout break needs a new
   protocol version.
 - Every command carries `cmd_id u32 ≠ 0`, unique per session. The board keeps the last 16 `(cmd_id, result)`; a
-  duplicate is answered with the stored result and **never re-applied**.
-- **Only HEARTBEAT frames of the current session feed the link watchdog** (§5.5; settled with spec C as M18,
-  2026-11-25): a TRAJ, SETPOINT or any other command proves only that something sends, while a HEARTBEAT is relayed by
-  the arm link once per engine heartbeat, which the engine sends only while its executor dispatches and its sensor
-  loop is fresh (main spec §8.5). Frames before HELLO other than PROBE/HELLO are answered `ERROR session`.
+  duplicate is answered with the stored result and **never re-applied**. **No command crosses a session (FX-C14):** a
+  command whose ACK never came before the host re-HELLOs is reported `busy` to its caller and is never re-sent in the
+  new session (a TRAJ re-sent there would restart its motion from the first point).
+- **Only HEARTBEAT frames feed the link watchdog** (§5.5; settled with spec C as M18, 2026-11-25): a TRAJ, SETPOINT or
+  any other command proves only that something sends, while a HEARTBEAT is relayed by the arm link once per engine
+  heartbeat, which the engine sends only while its executor dispatches and its sensor loop is fresh (main spec §8.5).
+  `last_hb` = board time of the last HEARTBEAT (initialised at boot; a HELLO does not change it); TRAJ and MODE
+  TELEOP/SETPOINT are refused **`link_stale`** unless a HEARTBEAT of the **current** session has arrived and
+  `now − last_hb < T_LINK` (FX-C5: no motion is ever started that the next cycle's watchdog would abort). Frames before
+  HELLO other than PROBE/HELLO are answered `ERROR session`.
 
 ## 3. Message layouts
 
 Columns: id · name · direction (H→B host to board, B→H) · fields in order · size (F fixed, E extensible minimum,
 V variable).
 
-### 3.1 Bootstrap (frozen forever)
+### 3.1 Bootstrap (frozen at B01, §2's schedule)
 | id | name | dir | fields | size |
 |---|---|---|---|---|
 | 0x01 | PROBE | H→B | `magic char[4] = "EDBP"` | F 4 |
 | 0x41 | PROBE_ACK | B→H | `magic char[4] = "EDBA"`, `board_kind u8` (1 = HAT_A), `proto_min u8`, `proto_max u8`, `variant u8` (1 prod, 2 bench, 3 diag), `build_number u32`, `mac u8[6]` | F 18 |
-| 0x02 | HELLO | H→B | `proto u8`, `host_kind u8`, `session_nonce u32` | F 6 |
-| 0x42 | HELLO_ACK | B→H | `proto_accepted u8`, `refuse_code u16`, `session_nonce u32`, `variant u8`, `fw_version char[16]` (NUL-padded ASCII), `git_sha u8[20]`, `build_number u32`, `chip_rev u16` (major·100+minor), `mac u8[6]`, `reset_reason u8` (`esp_reset_reason_t`), `boot_count u32` (RTC_NOINIT), `uptime_ms u32`, `ota_state u8` (0 valid, 1 pending_verify, 2 rolled_back), `kernel_state u8`, `torque_mask u8`, `probe_code u16`, `seen_ids u32` (bit n−1 = id n answered, ids 1–16 pinged), `n_servos u8` (6), then 6 × {`id u8`, `present u8`, `model u16`, `fw_major u8`, `fw_minor u8`, `angular_resolution u8`, `fp_code u16`, `fp_register u8`, `fp_read u16`, `fp_expected u16`} | E 159 |
+| 0x02 | HELLO | H→B | `proto u8`, `host_kind u8` (1 arm link, 2 provisioning tool, 3 bench, 4 update-only), `session_nonce u32` | F 6 |
+| 0x42 | HELLO_ACK | B→H | `proto_accepted u8`, `refuse_code u16`, `session_nonce u32`, `variant u8`, `fw_version char[16]` (NUL-padded ASCII), `git_sha u8[20]`, `build_number u32`, `chip_rev u16` (major·100+minor), `mac u8[6]`, `reset_reason u8` (`esp_reset_reason_t`; an EN-pin reset reads `ESP_RST_POWERON` on the ESP32, so never a reset detector), `boot_count u32` (RTC_NOINIT; survives only software restarts — diagnostic), `uptime_ms u32`, `ota_state u8` (0 valid, 1 pending_verify, 2 rolled_back), `kernel_state u8`, `torque_mask u8`, `probe_code u16`, `seen_ids u32` (bit n−1 = id n answered, ids 1–16 pinged), `n_servos u8` (6), then 6 × {`id u8`, `present u8`, `model u16`, `fw_major u8`, `fw_minor u8`, `angular_resolution u8`, `fp_code u16`, `fp_register u8`, `fp_read u16`, `fp_expected u16`}, then `boot_id u32` (random per boot: `esp_random()` inside `bootloader_random_enable()`/`disable()`, FX-A6 — the one reset detector), `schema_hash u8[8]` (§2, FX-A8) | E 171 |
 | 0x03 | HEARTBEAT | H→B | `session_nonce u32` | F 4 |
 | 0x45 | ACK | B→H | `cmd_id u32`, `result u16` (0 ok, else a code of §4), `detail u16` | F 8 |
 | 0x4F | ERROR | B→H | `code u16`, `related_type u8`, `reserved u8`, `related_cmd_id u32` | F 8 |
@@ -63,20 +89,20 @@ V variable).
 |---|---|---|---|---|
 | 0x04 | ENERGISE | H→B | `cmd_id u32` | F 4 |
 | 0x05 | TORQUE_OFF | H→B | `cmd_id u32`, `mask u8` (bit i = servo id i+1), `reserved u8` | F 6 |
-| 0x07 | TRAJ | H→B | `cmd_id u32`, `flags u8` (bit0 FROM_CURRENT, bit1 APPEND; 0 = JUMP/replace), `purpose u8` (0 program, 1 sync_glide, 2 recovery, 3 jog, 4 replay, 5 home, 6 rest; diagnostic only), `start_at_us u64` (0 = the cycle that applies it), `n u16` (1..60), n × {`t_us u32` (offset from start, strictly increasing), `tick i16[6]`} | V 16+16n |
+| 0x07 | TRAJ | H→B | `cmd_id u32`, `flags u8` (bit0 FROM_CURRENT, bit1 APPEND; 0 = JUMP/replace), `purpose u8` (0 program, 1 sync_glide, 2 recovery, 3 jog, 4 replay, 5 home, 6 rest; diagnostic only), `start_at_us u64` (0 = the cycle that applies it; **must be 0 with APPEND**, else `time_order`), `n u16` (1..60), n × {`t_us u32` (offset, strictly increasing: from `start_at` for JUMP/FROM_CURRENT, **from the queue's base** — the base of the JUMP that started it — for APPEND, and greater than the last queued point, FX-C10), `tick i16[6]`} | V 16+16n |
 | 0x08 | SETPOINT | H→B | `seq u32`, `tick i16[6]` (no ACK; refusals as EVENT) | F 16 |
 | 0x09 | MODE | H→B | `cmd_id u32`, `mode u8` (0 HOLD, 1 TELEOP, 2 SETPOINT, 3 TELEOP_ONBOARD reserved for O8), `reserved u8` — entry and exit change no goal (§5.4) | F 6 |
 | 0x0A | STOP | H→B | `cmd_id u32`, `kind u8` (0 PATH_DECEL, 1 HOLD_COMMANDED, 2 HOLD_MEASURED), `reserved u8` | F 6 |
-| 0x0B | CLEAR_LATCH | H→B | `cmd_id u32`, `mask u8` (latch bits of §5.5), `reserved u8` | F 6 |
-| 0x0C | CONFIG | H→B | `cmd_id u32`, `key u8` (1 COLLISION_SCOPE_ADD, 2 LINK_TIMEOUT_MS, 3 TELEOP_TIMEOUT_MS), `reserved u8`, `value i32` — tighten only; reset at boot | F 10 |
+| 0x0B | CLEAR_LATCH | H→B | `cmd_id u32`, `mask u16` (latch bits of §5.1) | F 6 |
+| 0x0C | CONFIG | H→B | `cmd_id u32`, `key u8` (1 COLLISION_SCOPE_ADD, 2 LINK_TIMEOUT_MS, 3 TELEOP_TIMEOUT_MS), `reserved u8`, `value i32` — tighten only (a looser value → `config_loosen`; an **equal** value is a no-op, ACK `ok`, so the arm link's re-application and a duplicate are harmless); reset at boot (the arm link re-applies the client's CONFIG after every new board session, main spec §8.3, FX-E8) | F 10 |
 
 ### 3.3 Board → host stream
 | id | name | fields | size |
 |---|---|---|---|
-| 0x43 | STATE (every cycle, 100 Hz) | `board_us u64` (read completion), `cycle u32`, `kernel_state u8`, `mode u8`, `torque_mask u8`, `latch_mask u8`, `flags u8` (bit0 bus_fault, bit1 executing, bit2 detector_armed, bit3 link_ok, bit4 probe_ok), `missed_mask u8`, `last_cmd_id u32`, `queue_free u16`, `horizon_us u32`, `pos i16[6]`, `vel i16[6]` (steps/s, sign-magnitude bit 15 decoded), `load i16[6]` (±1000, sign bit 10 decoded), `goal i16[6]` (the goal written this cycle, or the held goal), `status u8[6]`; O8 extension (only with `BP_FEATURE_ONBOARD_TELEOP`): `leader_ok_mask u8`, `leader_pos i16[6]`, `action_tick i16[6]` | E 82 |
+| 0x43 | STATE (every cycle, 100 Hz, only within a session) | `board_us u64` (read completion), `cycle u32`, `kernel_state u8`, `mode u8`, `torque_mask u8`, `latch_mask u16` (bits of §5.1), `flags u8` (bit0 bus_fault, bit1 executing, bit2 detector_armed, bit3 link_ok, bit4 probe_ok, bit5 `stop_key_down` — the debounced BOOT-key level, R4), `missed_mask u8`, `last_cmd_id u32`, `queue_free u16`, `horizon_us u32`, `pos i16[6]`, `vel i16[6]` (steps/s, sign-magnitude bit 15 decoded), `load i16[6]` (±1000, sign bit 10 decoded), `goal i16[6]` (the goal written this cycle, or the held goal), `status u8[6]`; O8 extension (only with `BP_FEATURE_ONBOARD_TELEOP`): `leader_ok_mask u8`, `leader_pos i16[6]`, `action_tick i16[6]` | E 83 |
 | 0x44 | HEALTH (10 Hz) | `board_us u64`, 6 × {`voltage_dv u8`, `temp_c u8`, `current_raw u16`, `status u8`, `torque_enable u8`, `age_cycles u16`}, `rx_bad_frames u16`, `bus_corrupt u16`, `bus_missed u16`, `cycle_overruns u16`, `max_cycle_us u16` (counters since the previous HEALTH) | E 66 |
 | 0x46 | EVENT | `board_us u64`, `code u16`, `cmd_id u32`, `joint_mask u8`, `reserved u8`, `data i32[4]` | E 32 |
-| 0x47 | LOG | `level u8`, `len u8`, `text char[len ≤ 200]` (English) | V |
+| 0x47 | LOG | `level u8`, `len u8`, `text char[len ≤ 200]` (English; the arm link replaces every byte < 0x20 and 0x7F with `?` before it writes a log line, FX-G3) | V |
 
 ### 3.4 Acknowledgement rules
 - Every command with a `cmd_id` gets exactly one ACK, sent in the bus cycle that applies or refuses it (≤ one cycle
@@ -84,79 +110,171 @@ V variable).
   EVENT `traj_done`. ENERGISE is acknowledged after step (8) of §5.3 or its refusal.
 - SETPOINT and HEARTBEAT are never acknowledged; a refused SETPOINT raises EVENT `setpoint_refused` at most once per
   second.
-- The arm link waits 100 ms for an ACK and re-sends the **same** `cmd_id` at most twice (safe by the duplicate rule);
-  then it reports `busy` to the engine and drops the link to `connecting`.
-- ERROR is reserved for protocol-level faults (`session`, `bad_length`, `unknown_type`, `not_in_variant`); it never
-  replaces an ACK for a well-formed command.
+- **ACK deadlines are per type** (FX-A3), held in `bp_schema.py` and rendered into both codecs: RAM-only commands
+  (ENERGISE, TORQUE_OFF, TRAJ, MODE, STOP, CLEAR_LATCH, CONFIG) 100 ms; DFU_BEGIN 5 s; DFU_DATA 1 s (one worst-case
+  4 KB sector erase of 400 ms by datasheet, plus program and transport); DFU_END 5 s (SHA-256 + one ECDSA verify);
+  DFU_CONFIRM 1 s (one NVS commit); PROV_CHALLENGE 1 s (an NVS counter commit); PROV_UNLOCK 1 s (one ECDSA verify);
+  PASSTHROUGH its own `timeout_ms` + 100 ms; REBOOT 100 ms (ACK before the restart). On a missed deadline the arm
+  link re-sends the **same** `cmd_id` (safe by the duplicate rule) at most twice for the 100 ms class and at most once
+  for the flash class; then it reports `busy` to its caller, drops the link to `connecting`, re-HELLOs, and never
+  re-sends that command in the new session (§2). The soft board injects the datasheet maxima (main spec B10).
+- ERROR is reserved for protocol-level faults (`session`, `bad_length`, `unknown_type`, `not_in_variant`,
+  `update_only_session`); it never replaces an ACK for a well-formed command.
 
-### 3.5 Provisioning passthrough (`prod` and `bench`; never used by the arm link)
+### 3.5 Provisioning passthrough (`prod` and `bench`; never used by the arm link; servo swaps on assembled kits only)
+**Scope (owner R1, 2026-11-28).** A NEW follower is provisioned through the HAT's own servo USB-C socket **before SW1 is
+glued**: SW1 in the "USB → bus" position makes the HAT's second CH343 a plain bus adapter, and
+`tools/feetech_provision.py --arm v1` runs unchanged on it (no firmware path, no authority key); then the firmware is
+flashed through the ESP32 socket and SW1 is switched to the ESP32 position and glued (kit runbook
+`native/bench/KIT-ASSEMBLY.md`, main spec B11). The passthrough below exists only for a **later servo swap on an
+assembled kit** (SW1 glued), so it stays, with every fix of the review rounds.
+
 | id | name | dir | fields |
 |---|---|---|---|
 | 0x10 | PROV_CHALLENGE | H→B | `cmd_id u32` |
-| 0x50 | PROV_CHALLENGE_ACK | B→H | `cmd_id u32`, `nonce u8[32]` (from `esp_fill_random`), `mac u8[6]` |
-| 0x11 | PROV_UNLOCK | H→B | `cmd_id u32`, `sig_len u8`, `sig u8[sig_len ≤ 72]` = DER ECDSA-P256-SHA256 over `nonce ‖ mac ‖ "EDUBOTICS-PROVISION-V1"` |
-| 0x12 | PASSTHROUGH | H→B | `cmd_id u32`, `timeout_us u16` (≤ 50 000), `expected_replies u8` (0..1), `pkt_len u8`, `pkt u8[pkt_len ≤ 250]` = one Feetech packet |
+| 0x50 | PROV_CHALLENGE_ACK | B→H | `cmd_id u32`, `nonce u8[32]`, `mac u8[6]`, `counter u32`, `expires_in_ms u16` |
+| 0x11 | PROV_UNLOCK | H→B | `cmd_id u32`, `sig u8[64]` = raw r‖s (big-endian, 32 + 32 B) of an ECDSA-P256-SHA256 signature over `nonce ‖ mac ‖ counter(LE) ‖ "EDUBOTICS-PROVISION-V1"` (fixed 68 B) |
+| 0x12 | PASSTHROUGH | H→B | `cmd_id u32`, `timeout_ms u16` (1..500, FX-D1), `expected_replies u8` (0..1), `pkt_len u8`, `pkt u8[pkt_len ≤ 250]` = one Feetech packet |
 | 0x52 | PASSTHROUGH_REPLY | B→H | `cmd_id u32`, `n_replies u8`, `reserved u8`, `total_len u16`, `bytes u8[total_len ≤ 600]` |
 | 0x13 | PASSTHROUGH_END | H→B | `cmd_id u32` → ACK, then reboot |
 
 The UNLOCK signature is made on the owner's machine by `tools/feetech_provision.py --transport board
---authority-key <path on the owner's encrypted medium>` through the host `openssl dgst -sha256 -sign` (DER, as sent);
-the private key never leaves that medium and no CI run provisions (owner Q-B3, main spec D-B19).
-Rules: UNLOCK only from LIMP with every servo reading `Torque_Enable 0` (board reads them); a wrong signature →
-`bad_signature` (and a 2 s lock-out); PASSTHROUGH only while unlocked; the board parses `pkt`: allowed instructions
-PING, READ, WRITE; refused: SYNC_WRITE, SYNC_READ, BROADCAST id, a WRITE whose span reaches register 40 with a value
-≠ 0, any WRITE to register 5 (ID); refusal `passthrough_forbidden`. The 100 Hz loop is stopped while unlocked. 10 min
-without a frame → reboot. These rules admit exactly the ordered sequence of `tools/feetech_provision.provision`
-(PING, READ, the un-awaited Lock/Response_Status_Level repair, `Torque_Enable 0`, Lock, Phase, Angular_Resolution,
-Homing_Offset, limits, safety EEPROM, re-lock, read-backs). A replacement follower servo gets its id 1–6 on a plain
-adapter (`feetech_provision.py assign-id`) before it is mounted; the board never writes register 5.
+--authority-key <path on the owner's encrypted medium>` through the host `openssl dgst -sha256 -sign` and converted to
+raw r‖s by the same stdlib DER parser `sign_release.sh` uses (`sig_der_to_raw.py`); the firmware verifies raw r‖s with
+PSA (`psa_verify_message`, the only ECDSA API left in ESP-IDF v6's mbedTLS 4, main spec §12 P42) and therefore carries
+no DER parser. The private key never leaves that medium and no CI run provisions (owner Q-B3, main spec D-B19).
+
+Rules:
+- **States (FX-C2).** PROV_CHALLENGE/UNLOCK are accepted in **LIMP and PROVISION_FAULT** (the state every arm that
+  needs provisioning boots into), only while every **answering** servo reads `Torque_Enable 0` (the board reads
+  register 40 of every id that answered the last probe; a torqued PROVISION_FAULT arm first gets TORQUE_OFF; else
+  `not_limp`). A **missing** servo does not block the unlock (the tool then refuses with its own message, because it
+  requires all six); a **duplicate id** makes replies collide, the probe reports `read_failed` for that id, the unlock
+  is allowed, the tool's PING of that id fails and it refuses — the remedy is `assign-id` on a plain adapter (the board
+  never writes register 5). Refused in every other state (`bad_mode`).
+- **Nonce (FX-D2).** The 32-byte nonce comes from `esp_fill_random` called between `bootloader_random_enable()` and
+  `bootloader_random_disable()` (the SAR-ADC entropy source; without it the RNG of a radio-free `prod` image is
+  pseudo-random only — Espressif, ESP32 RNG), mixed with `counter`, an NVS value incremented and committed before the
+  challenge is answered (so a nonce never repeats across reboots). One UNLOCK attempt per CHALLENGE: the attempt,
+  right or wrong, spends it; a challenge older than `PROV_CHALLENGE_TTL_MS` = 60 000 is spent too (`challenge_expired`).
+  A wrong signature → `bad_signature` and a 2 s lock-out.
+- **What passes (FX-C17).** PASSTHROUGH only while unlocked; the board parses `pkt`: instructions PING, READ, WRITE
+  only (SYNC_WRITE, SYNC_READ and the broadcast id refused); a WRITE only when its whole span lies in the register
+  allowlist **{7, 8, 9–12, 16–17, 18, 28–29, 30, 31–32, 33, 36, 40, 55}** — exactly the registers
+  `tools/feetech_provision.provision` writes (`Return_Delay`, `Response_Status_Level`, the two position limits,
+  `Max_Torque_Limit`, `Phase`, `Protection_Current`, `Angular_Resolution`, `Homing_Offset`, `Operating_Mode`,
+  `Overload_Torque`, `Torque_Enable`, `Lock`) — and register 40 only with the value 0. So `Baud_Rate` (6), the ID (5) and
+  every goal register (41–47, which may energise a limp servo, F3) are refused `passthrough_forbidden` with `detail` =
+  the first refused register. READ is allowed anywhere. The un-awaited Lock/Response_Status_Level repair (the tool's
+  `await_status=False`) is `expected_replies 0`.
+- **Timing (FX-D1, FX-B5).** `timeout_ms` covers an EEPROM commit (the tool's own 200 ms budget for `Lock = 0`
+  writes, `feetech_provision.py::main`); the simulator delays EEPROM-write replies while `Lock = 0` (§9.2). The 100 Hz
+  loop is stopped while unlocked and the bus monitor is suspended (§5.2). 10 min without a frame → reboot;
+  PASSTHROUGH_END → reboot. A reboot after a swap re-runs the boot probe.
+These rules admit exactly the ordered sequence of `tools/feetech_provision.provision` (PING, READ, the un-awaited
+Lock/Response_Status_Level repair, `Torque_Enable 0`, Lock, Phase, Angular_Resolution, Homing_Offset, limits, safety
+EEPROM, re-lock, read-backs), proven against the real tool's write log on the soft board (main spec B10). A
+replacement follower servo gets its id 1–6 on a plain adapter (`feetech_provision.py assign-id`) before it is mounted.
 
 ### 3.6 Update (DFU)
 | id | name | dir | fields |
 |---|---|---|---|
 | 0x20 | DFU_BEGIN | H→B | `cmd_id u32`, `size u32`, `sha256 u8[32]`, `build_number u32` |
-| 0x21 | DFU_DATA | H→B | `cmd_id u32`, `offset u32`, `len u16`, `data u8[len ≤ 960]` |
+| 0x21 | DFU_DATA | H→B | `cmd_id u32`, `offset u32` (a multiple of 512), `len u16`, `data u8[len]` — `len` = 512 for every chunk but the last, which is shorter (FX-A1) |
 | 0x22 | DFU_END | H→B | `cmd_id u32` |
 | 0x23 | REBOOT | H→B | `cmd_id u32` |
+| 0x24 | DFU_CONFIRM | H→B | `cmd_id u32`, `build_number u32` (must equal the running image's) — FX-C16 |
 
-Rules: BEGIN only in LIMP or idle HOLD (no executor, no teleop/setpoint, no latch other than `link_lost`), never in
-PASSTHROUGH; `build_number ≤ max_valid_build` → `downgrade`; size ≤ slot size. DATA must arrive at `offset =
-bytes_written` (else ACK `dfu_offset` with `detail` = expected offset / 1024; the host resumes there). The first
-DATA chunk containing the image's `esp_app_desc_t` is checked: its build number (stored in `project_name`'s
-companion field `BP_BUILD_NUMBER` embedded by the build) must equal BEGIN's. END: sha256 of the written bytes must
-equal BEGIN's (`dfu_sha_mismatch`), then `esp_ota_end` verifies the ECDSA signature (`dfu_signature`), then
-`esp_ota_set_boot_partition`; ACK ok. REBOOT → `esp_restart`. The new image boots PENDING_VERIFY; it calls
-`esp_ota_mark_app_valid_cancel_rollback()` and writes `max_valid_build` to NVS only after its self-test
-(kernel initialised, bus task ran 100 cycles, frame codec self-check) **and** the first HELLO; without a HELLO it
-stays pending, and the next reset rolls back. Flash writes stall both cores (ESP-IDF flash concurrency): the bus
-monitor (§5.2) is relaxed during UPDATE.
+**The image's identity (FX-A5, FX-B2).** Every image carries `bp_image_desc_t` {`magic "EDBD"`, `build_number u32`,
+`variant u8`, `board_kind u8`, `proto_min u8`, `proto_max u8`, `reserved u8[4]`} in `.rodata_custom_desc`, at the fixed
+file offset 288 (image header 24 + segment header 8 + `esp_app_desc_t` 256), kept by the link flag `-u bp_image_desc`
+(without it the linker drops the section — main spec §12 P42); `PROJECT_VER` is `"b<n>-<variant>"` for humans
+(`esp_app_desc_t.version`, offset 48). `esp_app_desc_t` itself has no build-number field. The first DATA chunk
+(offset 0, 512 B) therefore contains both descriptions and is checked before anything is written.
 
-### 3.7 Diagnostics (`diag`, `bench` only; `prod` answers `not_in_variant`)
+Rules:
+- **States (FX-C2, tightened).** BEGIN only with **torque mask 0** — in LIMP, and in PROVISION_FAULT, BUS_SILENT and
+  MIXED_TORQUE once every servo is off (after TORQUE_OFF) — so a roll-forward that fixes a false fingerprint refusal can
+  always be installed (D-B10); never with a torqued servo (idle HOLD included: the host torques off first, which spec
+  C's "arm laid down" consent already does), never in PASSTHROUGH, MOVING, STOPPING, TELEOP or SETPOINT (`dfu_state`).
+  So in UPDATE every servo is off, the guards have nothing to guard, and the BOOT key and the idle torque-off are
+  rightly idle there.
+- **Checks at BEGIN and on chunk 0:** `size` ≤ slot size; the custom description's `magic`, `board_kind` = 1 and
+  `build_number` = BEGIN's; `variant` = the running image's unless the session's `host_kind` is 3 (bench), else
+  `wrong_variant` (`host_kind` is self-declared, so this check stops accidents; the real barrier for a bench image is
+  its bench-key signature, §8); `build_number` > `max_valid_build[variant]` (the never-downgrade counter is per variant, FX-B2), else
+  `downgrade`; a `build_number` recorded in NVS as rolled back on this board → `dfu_rejected` (FX-C13: a build that
+  failed here is never offered as an update again; a newer build is accepted).
+- **Transfer (FX-A1).** `esp_ota_begin(slot, OTA_WITH_SEQUENTIAL_WRITES, …)` erases sector by sector as data arrives
+  (nothing large up front; FX-A3). DATA must arrive at `offset = bytes_written`, else ACK `dfu_offset` with `detail`
+  = expected offset / 512 (exact; a u16 addresses 32 MiB ≥ the 1.875 MiB slot); the host resumes there (P39: the rev 3
+  rule with 960-B chunks and a KB detail could not express the resume point at 281 of 299 drop points).
+- **END:** sha256 of the written bytes = BEGIN's (`dfu_sha_mismatch`), then `esp_ota_end` verifies the ECDSA signature
+  with the **key compiled into the running app** (`CONFIG_SECURE_SIGNED_ON_UPDATE_NO_SECURE_BOOT`, owner R2;
+  `dfu_signature`), then `esp_ota_set_boot_partition`; ACK ok. REBOOT → `esp_restart`.
+- **Confirmation (FX-C16).** The new image boots PENDING_VERIFY and runs its self-test (kernel initialised, bus task ran
+  100 cycles, frame codec self-check). It is marked valid (`esp_ota_mark_app_valid_cancel_rollback()`, then
+  `max_valid_build[variant]` written) only on **DFU_CONFIRM**, which the host sends after it has checked the new
+  HELLO_ACK's build number, received one STATE, and seen a probe result no worse than before the update (ok stays ok;
+  a fault before may stay a fault or heal). Without a confirm it stays pending, and the next reset rolls back; a
+  rolled-back build is recorded in NVS (`ota_state` 2 in HELLO_ACK) and refused later (`dfu_rejected`).
+- **Exit (FX-C13).** UPDATE aborts (`esp_ota_abort`, back to the state before BEGIN, event `dfu_aborted`) after 30 s
+  without a DFU frame or on a new HELLO.
+- **Flash and the 100 Hz loop (FX-A3, FX-B5).** Flash writes stall both cores (classic ESP32: the cache is disabled).
+  The kernel writes flash **only** in UPDATE, LIMP, idle HOLD and the mask-0 fault states above (DFU data; the NVS
+  commits of DFU_CONFIRM — the new image boots limp, or adopts and latches, so it is idle — of the rolled-back record
+  and of the challenge counter); never while MOVING, STOPPING, TELEOP or SETPOINT. The bus monitor is relaxed for the
+  duration of every flash operation and in UPDATE (§5.2).
+
+### 3.7 Diagnostics (`diag`, `bench`; in `prod` only the read-only state ring, everything else `not_in_variant`)
+`DIAG_STATE_RING` is in **every** variant (FX-D4): it is a static RAM ring written by the bus task and only read over
+the link — no write path, no allocation — so the B4 link-loss bench runs on the `prod` image it signs off, and an
+engine that returns within 10 s can read what the board did meanwhile (a stop-key press, a link-loss stop). An event
+older than the ring (the idle torque-off comes 300 s after the PC left) is known from its latch, never from the ring.
+`DIAG_DAMP` is gone (the bench damping release was dropped with owner R5, §7.3).
 | id | name | dir | fields |
 |---|---|---|---|
 | 0x30 | DIAG_BUS_TIMING | H→B | `cmd_id u32`, `shape u8` (1 SR(56,6) ids 1–6; 2 SR(56,15); 3 READ(62,9)+READ(40,1) one servo; 4 shape 1 + SW(41, 1 B per servo, the value read back first); 5 shape 2 + shape 4), `reserved u8`, `cycles u16`, `period_us u32` |
 | 0x53 | DIAG_RESULT | B→H | `cmd_id u32`, `shape u8`, `reserved u8`, `n u16`, `hist u16[32]` (cycle µs in 50 µs bins), `p50_us u32`, `p99_us u32`, `max_us u32`, `missed u32`, `corrupt u32`, `t_first_byte_median_us u16[6]` |
 | 0x31 | DIAG_ECHO | H→B | `cmd_id u32`, `len u8`, `data u8[len ≤ 64]` |
 | 0x54 | DIAG_ECHO_REPLY | B→H | same as DIAG_ECHO |
-| 0x32 | DIAG_DAMP | H→B (`bench` only) | `cmd_id u32`, `mask u8`, `reserved u8`, `torque_limit u16` → writes `Torque_Limit (48)` then `Torque_Enable 2` for the mask |
-| 0x33 | DIAG_STATE_RING | H→B (`bench`, `diag`) | `cmd_id u32`, `from_index u16`, `count u16` → answered by up to `count` frames 0x55 |
-| 0x55 | DIAG_STATE_RING_ITEM | B→H | `cmd_id u32`, `index u16`, `board_us u64`, `kernel_state u8`, `mode u8`, `latch_mask u8`, `torque_mask u8`, `pos i16[6]`, `goal i16[6]` (the `bench`/`diag` firmware keeps the last 1 000 such 36-byte snapshots = 10 s, 36 KB, in a static RAM ring written by the bus task — no allocation; used by B4 to see what happened while the host was gone) |
+| 0x32 | (retired: DIAG_DAMP, never reused) | — | — |
+| 0x33 | DIAG_STATE_RING | H→B (every variant) | `cmd_id u32`, `from_index u16`, `count u16` → answered by up to `count` frames 0x55 |
+| 0x55 | DIAG_STATE_RING_ITEM | B→H | `cmd_id u32`, `index u16`, `board_us u64`, `kernel_state u8`, `mode u8`, `latch_mask u16`, `torque_mask u8`, `pos i16[6]`, `goal i16[6]` (the firmware keeps the last 1 000 such 37-byte snapshots = 10 s, 37 KB, in a static RAM ring written by the bus task — no allocation; read by B4 and by a returning engine to see what happened while the host was gone; lost on a board reset) |
 
 ### 3.8 IPC family (engine ⇄ arm link; never on the serial link)
-Transport: `multiprocessing.connection` (`send_bytes`), body = the same `header ‖ payload ‖ crc32` (no COBS). Types
-0x80–0xBF; `IPC_VERSION` must be equal on both sides. Radians are `f64`, joint order `joint1..joint5, RL_joint`.
+Transport (FX-E1, main spec §8.2): **one pre-connected duplex pipe** that the station creates with
+`multiprocessing.Pipe(duplex=True)` and hands to its two children (the arm link and the robot tier) by handle
+inheritance; the station closes its own copies. No name, no listener, no authkey; the receiving side wraps the
+inherited number in a `multiprocessing.connection` connection and uses `send_bytes`/`recv_bytes`. The arm link waits
+at most `IPC_HELLO_WAIT_S` = 120 s for the first `I_HELLO` (the robot tier is started after the arm link and may need
+its interpreter start and imports on a slow school PC; nothing else can reach the pipe, so waiting blocks nobody), and
+a frame once begun must complete within 2.0 s; otherwise it exits 4 and the station restarts the pair. Body = `header ‖ payload ‖ crc32` (no COBS) with an **IPC header of
+its own** (FX-A7): `fver u8` (1), `type u8`, `seq u16`, `len u32` (8 B). `IPC_MAX_PAYLOAD` = 1 048 576 (1 MiB ≈ 18 000
+rail points of six joints — 120 × the largest producer, the 150-point activation glide); `BP_MAX_PAYLOAD` applies to the
+serial link only. A `traj` whose encoded I_REQUEST would exceed it is refused **`traj_too_large`** by the client before
+anything is sent (the running trajectory continues). Types 0x80–0xBF; `IPC_VERSION` must be equal on both sides.
+Radians are `f64`, joint order `joint1..joint5, RL_joint`.
+
+**Outbound flow (FX-E4).** In the arm link, ONE sender thread owns the pipe's send side, fed by a bounded in-process
+queue of ≥ 5 s of traffic (`IPC_OUT_QUEUE_ITEMS` = 1 200 ≥ 5 s × (100 Hz follower + 100 Hz leader + 10 Hz health) +
+events); the board reader, the leader reader and the relay never write to the pipe and never block on it. On overflow
+the oldest I_FOLLOWER/I_LEADER/I_HEALTH items are dropped (never an I_EVENT, I_REPLY, I_LINK_STATE or
+I_TELEOP_STATE), counted, and one I_EVENT `ipc_overflow` (arm-link event, not displayed) is queued per overflow
+episode. (A raw `send_bytes` to a peer that stops reading blocks after ≈ 8 KB — 40 follower frames, 0.4 s; §12 P41.)
+Ordering guarantees: I_EVENT `boot` precedes the first I_FOLLOWER of a new `boot_id`; replies keep request order.
 
 | id | name | dir | fields |
 |---|---|---|---|
 | 0x80 | I_HELLO | E→A | `ipc_version u16`, `engine_pid u32` |
 | 0x81 | I_HELLO_ACK | A→E | `ipc_version u16`, `armlink_version char[16]` |
 | 0x82 | I_HEARTBEAT | E→A | `seq u32`, `sensor_age_ms u16` (diagnostic only; the engine sends nothing when its sensor age ≥ 250 ms, main spec §8.5; handed to the client's writer through a latest-wins slot, never written on the caller's thread, main spec §8.9) |
-| 0x83 | I_REQUEST | E→A | `req u32`, `op u8` (energise, torque_off, traj, mode, stop, clear_latch, config, teleop_prepare, teleop_on, teleop_off, fw_info, fw_update_begin, fw_update_data, fw_update_end, shutdown), op-specific payload (traj: `flags u8`, `purpose u8`, `n_names u8`, `n_names × name` (u8 length + ASCII ≤ 32), `n_points u16`, n_points × {`t_s f64`, `n_pos u8`, `pos f64[n_pos]` (n_pos ≤ n_names)} — today's rail message shape, main spec §8.6; others as §3.2) |
+| 0x83 | I_REQUEST | E→A | `req u32`, `op u8` (energise, torque_off, traj, mode, stop, clear_latch, config, teleop_prepare, teleop_on, teleop_off, fw_info, fw_update_begin, fw_update_data, fw_update_end, fw_update_confirm, read_state_ring, shutdown), op-specific payload (traj: `flags u8`, `purpose u8`, `n_names u8`, `n_names × name` (u8 length + ASCII ≤ 32), `n_points u16`, n_points × {`t_s f64`, `n_pos u8`, `pos f64[n_pos]` (n_pos ≤ n_names)} — today's rail message shape, main spec §8.6; others as §3.2) |
 | 0x84 | I_SETPOINT | E→A | `seq u32`, `q f64[6]` |
-| 0x85 | I_REPLY | A→E | `req u32`, `code u16`, `detail u16`, op-specific payload (teleop_prepare: `follower_q f64[6]`, `leader_action_q f64[6]`, `follower_age_s f64`, `leader_age_s f64`, `leader_ok u8`; fw_info: the HELLO_ACK fields) |
-| 0x86 | I_FOLLOWER | A→E | `board_us u64`, `arrival_mono_ns u64`, `cycle u32`, `kernel_state u8`, `mode u8`, `torque_mask u8`, `latch_mask u8`, `flags u8`, `missed_mask u8`, `last_cmd_id u32`, `queue_free u16`, `q f64[6]`, `dq f64[6]`, `load_frac f32[6]`, `goal_tick i16[6]`, `goal_q f64[6]`, `status u8[6]` |
+| 0x85 | I_REPLY | A→E | `req u32`, `code u16`, `detail u16`, op-specific payload (teleop_prepare: `follower_q f64[6]`, `leader_action_q f64[6]` (NaN × 6 when no leader), `follower_age_s f64`, `leader_age_s f64` (NaN when no leader), `leader_ok u8`; fw_info: the HELLO_ACK fields) |
+| 0x86 | I_FOLLOWER | A→E | `board_us u64`, `arrival_mono_ns u64`, `boot_id u32` (from the session's HELLO_ACK, FX-A6), `cycle u32`, `kernel_state u8`, `mode u8`, `torque_mask u8`, `latch_mask u16`, `flags u8`, `missed_mask u8` (always 0: a STATE with a missing servo is never forwarded as I_FOLLOWER, FX-E2), `last_cmd_id u32`, `queue_free u16`, `q f64[6]`, `dq f64[6]`, `load_frac f32[6]`, `goal_tick i16[6]`, `goal_q f64[6]`, `status u8[6]` |
 | 0x87 | I_LEADER | A→E | `request_mono_ns u64`, `arrival_mono_ns u64`, `seq u32`, `ok_mask u8`, `leader_tick i16[6]`, `action_q f64[6]` (mapped, unclamped), `status u8[6]` |
-| 0x88 | I_HEALTH | A→E | HEALTH fields + `arrival_mono_ns u64` |
+| 0x88 | I_HEALTH | A→E | HEALTH fields + `arrival_mono_ns u64` + `partial_samples u16` (board STATEs not forwarded because `missed_mask ≠ 0`, since the previous I_HEALTH, FX-E2) + `ipc_dropped u16` (FX-E4) |
 | 0x89 | I_EVENT | A→E | `board_us u64` (0 for arm-link events), `arrival_mono_ns u64`, `code u16`, `source u8` (1 board, 2 arm link), `joint_mask u8`, `cmd_id u32`, `data i32[4]` |
 | 0x8A | I_LINK_STATE | A→E | `follower u8`, `leader u8` (0 absent, 1 connecting, 2 ok, 3 lost), `code u16` |
 | 0x8B | I_TELEOP_STATE | A→E | `state u8` (0 OFF, 1 PREPARED, 2 ON, 3 LOST), `code u16` |
@@ -168,49 +286,85 @@ Transport: `multiprocessing.connection` (`send_bytes`), body = the same `header 
 ### 4.1 Codes (u16; names are the stable contract)
 | range | codes |
 |---|---|
-| 1–49 refusals (ACK result / I_REPLY code) | 1 `torque_off`, 2 `bus_fault`, 3 `bad_mode`, 4 `out_of_window`, 5 `time_order`, 6 `queue_full`, 7 `collision_latched`, 8 `latched`, 9 `edge`, 10 `read`, 11 `wrongway`, 12 `read_after_energise`, 13 `provision_fault`, 14 `not_probed`, 15 `not_limp`, 16 `not_unlocked`, 17 `bad_signature`, 18 `downgrade`, 19 `busy`, 20 `session`, 21 `config_loosen`, 22 `bad_length`, 23 `unknown_type`, 24 `dfu_state`, 25 `dfu_sha_mismatch`, 26 `dfu_signature`, 27 `dfu_offset`, 28 `passthrough_forbidden`, 29 `not_in_variant`, 30 `executing`, 31 `app_too_old`, 32 `firmware_too_old`, 33 `torque_off_failed` |
-| 50–99 arm-link refusals | 50 `non_finite`, 51 `teleop_not_synced`, 52 `leader_absent`, 53 `leader_fingerprint`, 54 `leader_torqued`, 55 `engine_silent`, 56 `port_busy`, 57 `no_board`, 58 `multiple_followers`, 59 `follower_on_leader_port`, 60 `leader_on_follower_bus`, 61 `board_bus_silent`, 62 `unconverted_follower`, 63 `bench_firmware`, 64 `ipc_version`, 65 `teleop_prepare_stale`, 66 `unknown_joints`, 67 `empty_trajectory` (not displayed; the driver ignores an empty message silently), 68 `time_range`, 69 `armlink_gone` (client side: the arm-link process ended or its pipe broke, main spec §8.9) |
-| 100–199 events | 100 `boot`, 101 `traj_done`, 102 `stop_done`, 103 `link_lost`, 104 `teleop_lost`, 105 `setpoint_lost`, 106 `bus_fault_latched`, 107 `bus_ok`, 108 `servo_torque_lost`, 109 `servo_torque_unexpected`, 110 `collision`, 111 `runaway_torque_off`, 112 `tracking_stop`, 113 `status_bits`, 114 `health_warn`, 115 `probe_result`, 116 `fw_note`, 117 `setpoint_refused`, 118 `leader_lost`, 119 `leader_ok`, 120 `idle_release` (bench) |
-| 200–219 probe sub-codes (`fp_code`, `probe_code`) | 200 `ok`, 201 `missing`, 202 `model`, 203 `read_failed`, 204 `mode`, 205 `phase`, 206 `window`, 207 `band`, 208 `edge_at_boot`, 209 `max_torque`, 210 `protection_current`, 211 `overload_torque`, 212 `return_delay`, 213 `response_level`, 214 `lock`, 215 `all_silent`, 216 `leader_ids_present`, 217 `extra_ids_present`, 218 `torque_limit_ram` (leader only: RAM `Torque_Limit` (48) ≠ 0) |
+| 1–49 refusals (ACK result / I_REPLY code) | 1 `torque_off`, 2 `bus_fault`, 3 `bad_mode`, 4 `out_of_window`, 5 `time_order`, 6 `queue_full`, 7 `collision_latched`, 8 `latched`, 9 `edge`, 10 `read` (the seed read, before any write), 11 `wrongway`, 12 `read_after_energise` (the post-energise read; torque already dropped), 13 `provision_fault` (`detail` = the probe sub-code), 14 `not_probed`, 15 `not_limp`, 16 `not_unlocked`, 17 `bad_signature`, 18 `downgrade`, 19 `busy`, 20 `session`, 21 `config_loosen`, 22 `bad_length`, 23 `unknown_type`, 24 `dfu_state`, 25 `dfu_sha_mismatch`, 26 `dfu_signature`, 27 `dfu_offset`, 28 `passthrough_forbidden`, 29 `not_in_variant`, 30 `executing`, 31 `app_too_old`, 32 `firmware_too_old`, 33 `torque_off_failed` (also raised as an EVENT when an autonomous torque-off does not read back, §5.3), **34 `link_stale`**, **35 `stop_key_held`**, **36 `dfu_rejected`**, **37 `wrong_variant`**, **38 `update_only_session`**, **39 `challenge_expired`** |
+| 50–99 arm-link refusals | 50 `non_finite`, 51 `teleop_not_synced`, 52 `leader_absent`, 53 `leader_fingerprint`, 54 `leader_torqued`, 55 `engine_silent`, 56 `port_busy`, 57 `no_board`, 58 `multiple_followers`, 59 `follower_on_leader_port`, 60 `leader_on_follower_bus`, 61 `board_bus_silent`, 62 `unconverted_follower`, 63 `bench_firmware`, 64 `ipc_version`, 65 `teleop_prepare_stale` (`teleop_on` with a PREPARE older than 10 s), 66 `unknown_joints`, 67 `empty_trajectory`, 68 `time_range`, 69 `armlink_gone` (client side: the arm-link process ended or its pipe broke, main spec §8.9), **70 `schema_mismatch`**, **71 `traj_too_large`**, **72 `leader_out_of_range`**, **73 `port_silent`** |
+| 100–199 events | 100 `boot`, 101 `traj_done`, 102 `stop_done`, 103 `link_lost`, 104 `teleop_lost`, 105 `setpoint_lost`, 106 `bus_fault_latched`, 107 `bus_ok`, 108 `servo_torque_lost`, 109 `servo_torque_unexpected`, 110 `collision`, 111 `runaway_torque_off`, 112 `tracking_stop`, 113 `status_bits`, 114 `health_warn`, 115 `probe_result`, 116 `fw_note`, 117 `setpoint_refused`, 118 `leader_lost`, 119 `leader_ok`, 120 *(retired: `idle_release`, never reused)*, **121 `stop_key`**, **122 `idle_torque_off`**, **123 `restart_hold`**, **124 `dfu_aborted`**, **125 `ipc_overflow`** (arm link) |
+| 200–219 probe sub-codes (`fp_code`, `probe_code`) | 200 `ok`, 201 `missing`, 202 `model`, 203 `read_failed`, 204 `mode`, 205 `phase`, 206 `window`, 207 `band`, 208 `edge_at_boot`, 209 `max_torque`, 210 `protection_current`, 211 `overload_torque`, 212 `return_delay`, 213 `response_level`, 214 *(retired: `lock`, FX-C9)*, 215 `all_silent`, 216 `leader_ids_present`, 217 `extra_ids_present`, 218 `torque_limit_ram` (leader only: RAM `Torque_Limit` (48) ≠ 0) |
+
+**Displayed or not (FX-G5).** `codes.py` carries a `displayed` flag per code (rendered from `bp_schema.py`). **Not
+displayed** — no sentence, never shown, the lint exempts exactly these: `empty_trajectory` (the driver drops an empty
+message silently), `traj_done`, `stop_done`, `probe_result`, `boot` (its consequences carry their own codes:
+`restart_hold`, a fault probe code), `leader_ok`, `ipc_overflow`, and the probe sub-code `ok`. Every other code is
+displayed and has a sentence (§4.3).
 
 ### 4.2 Arm-link discovery (B13)
-Per candidate port (VID:PID ∈ `ARMLINK_USB_IDS`), opened with DTR/RTS deasserted before `open()`:
-1. write `0x00` + PROBE; PROBE_ACK within 150 ms → **follower board** (then HELLO).
-2. else Feetech PING 11..16 (20 ms each); all six answer with an accepted leader model → **leader adapter**; some
-   answer → `leader_fingerprint` (partial); PING 1..6 answer → `unconverted_follower` (a follower on a plain adapter;
-   or, if a board was already found, `follower_on_leader_port`).
-3. else `port silent` (diagnostic only).
+Per candidate port (VID:PID ∈ `ARMLINK_USB_IDS`), opened with DTR/RTS deasserted before `open()` (so the HAT's
+auto-program circuit pulls neither EN nor IO0):
+1. **at 2 000 000 baud**: write `0x00` + PROBE; PROBE_ACK within 150 ms → **follower board** (then HELLO). No answer →
+   PROBE again, three attempts spread over ≥ 1.0 s (a board that just reset needs ROM + bootloader + the ≈ 200 ms
+   probe). Still silent → **one EN pulse** (RTS asserted 100 ms with DTR deasserted, then released: the ESP32 resets
+   and boots normally, which also leaves a ROM download mode a foreign program's DTR/RTS sequence may have entered —
+   PLAUSIBLE, HIL item) and PROBE for another 1.5 s. A reset of a running board is harmless (it adopts and latches
+   `restart_hold`, §5.1), and the pulse is sent only to a port that answered nothing.
+2. else **at 1 000 000 baud**: Feetech PING 11..16 (20 ms each); all six answer with an accepted leader model →
+   **leader adapter**; some answer → `leader_fingerprint` (partial); PING 1..6 answer → `unconverted_follower` (a
+   follower on a plain adapter, or a HAT whose SW1 still stands in the set-up position; if a board was already found,
+   `follower_on_leader_port`). (A 2 Mbaud PROBE never reads as `FF FF` at 1 Mbaud and a 1 Mbaud PING yields no `0x00`
+   at 2 Mbaud, REVIEW-B2 p03: the two probes cannot alias.)
+3. else **`port_silent`** (FX-E6): a CH343 port that answers neither — most often the cable in the HAT's second
+   (servo) USB-C socket while SW1 is glued to the ESP32 side; its sentence names the other socket.
 Verdicts: no board → `no_board`; board found but its HELLO_ACK `probe_code` = `all_silent` → `board_bus_silent`;
 `leader_ids_present` in the board's probe → `leader_on_follower_bus`; two boards → `multiple_followers`; open fails
-with access denied → `port_busy`; HELLO_ACK `variant` ≠ prod without `--bench` → `bench_firmware`.
+with access denied → `port_busy`; HELLO_ACK `variant` ≠ prod without `--bench` → `bench_firmware`; HELLO_ACK
+`schema_hash` ≠ the arm link's rendering → `schema_mismatch`.
+**No leader is not an error (owner R6):** with a board and no leader adapter the link state is follower `ok`, leader
+`absent` (`leader_absent`); the arm link re-runs step 2 on candidate ports it does not own every 2.0 s while no leader
+is found (event `leader_ok` when one appears, `leader_lost` when it goes).
 
 ### 4.3 German sentences (`texts_de.py`)
 **Ported byte-equal** (lockstep test renders both for the same inputs): `edge` = `edge_refusal_message(o,
-self_healing=False)`; `edge_at_boot` = `edge_refusal_message(o, self_healing=True)`; `wrongway` =
+self_healing=False)`; `edge_at_boot` = `edge_refusal_message(o, self_healing=True)` — true in the native product
+because the board re-probes every 1.0 s and the engine energises again by itself when the probe heals (main spec
+§8.3 "Boot energise", FX-E7; if spec C ever drops that rule, this becomes `self_healing=False`); `wrongway` =
 `wrong_way_abort_message`; `read_after_energise` = `post_energise_read_failure_message`; `read` = the seed-read
 refusal in `_seed_goal_from_present_locked`; `missing`, `model`, `band` = the `probe_bus` strings; `bus_fault_latched`
 = the `_read_tick` latch string; `bus_ok` = „Servobus wieder erreichbar — Bewegungen sind wieder möglich.“;
 `torque_off` = „[WARNUNG] Trajektorie verworfen: Drehmoment ist aus (Hand-Führung aktiv?).“; `bus_fault` =
 „[WARNUNG] Trajektorie verworfen: Servobus antwortet nicht (siehe Fehlermeldung oben).“; `non_finite` = the driver's
 NaN refusal; `unknown_joints` = „[WARNUNG] Trajektorie ohne bekannte Gelenknamen ignoriert (erhalten: {names}).“
-(`_trajectory_cb`); `empty_trajectory` has no sentence (it is the one non-displayed code; the lint test lists it as the
-only exemption); `status_bits` = „[WARNUNG] Servo {sid} meldet: {describe_error_bits(e)} (Status {e:#04x}).“;
+(`_trajectory_cb`); `empty_trajectory` has no sentence (it is not displayed, like every code of §4.1's not-displayed
+list, which the lint test exempts exactly); `status_bits` = „[WARNUNG] Servo {sid} meldet: {describe_error_bits(e)} (Status {e:#04x}).“;
 `torque_off_failed` = the driver's „FEHLGESCHLAGEN … 12-V-Netzteil … ausschalten“ string; `fw_note` (firmware) =
 `firmware_fingerprint_notes`; the two `BOOT_PHYSICAL_REMEDY_DE` entries (keys `remedy_edge`, `remedy_wrongway`).
 
-**Reworded** (the driver's sentence names a bench tool, an env var or a Python exception text): `read_failed`,
-`mode`, `phase`, `window`, `fw_note` (angular resolution) → keep the first clause byte-equal, replace the tail with
-„Bitte EduBotics kontaktieren: der Arm muss neu provisioniert werden.“ and drop `({e})`.
+**Reworded** (the driver's sentence names a bench tool, an env var or a Python exception text): `mode`, `phase`,
+`window`, `fw_note` (angular resolution) → keep the first clause byte-equal, replace the tail with „Bitte EduBotics
+kontaktieren: der Arm muss neu provisioniert werden.“ and drop `({e})`. `read_failed` is a **cabling** verdict, not a
+provisioning one (FX-E7): only the exception text goes — „[FEHLER] Servo {sid}: EEPROM-Kontrolle fehlgeschlagen —
+Verkabelung prüfen und erneut versuchen.“ (the driver's `probe_bus` string without `({e})`). `band` is ported
+byte-equal (its „die Umgebung startet dann von selbst weiter" holds for the same reason as `edge_at_boot`).
 
 **New** (drafts; the coder may polish, the lint test binds):
 - `board_bus_silent`: „[FEHLER] Die Steuerplatine des Arms antwortet, aber kein Servo meldet sich. Ist das 12-V-Netzteil eingesteckt und eingeschaltet? Steht der kleine Schiebeschalter auf der Platine in der richtigen Stellung?“
-- `max_torque`/`protection_current`/`overload_torque`/`return_delay`/`response_level`/`lock`: „[FEHLER] Servo {sid}: Sicherheitswert im EEPROM (Register {reg}) ist {read} statt {expected} — dieser Arm ist nicht korrekt provisioniert. Bitte EduBotics kontaktieren.“
+- `max_torque`/`protection_current`/`overload_torque`/`return_delay`/`response_level`: „[FEHLER] Servo {sid}: Sicherheitswert im EEPROM (Register {reg}) ist {read} statt {expected} — dieser Arm ist nicht korrekt provisioniert. Bitte EduBotics kontaktieren.“ (`lock` is no longer checked: register 55 is RAM, power-on value 1, FX-C9)
 - `link_lost`: „[FEHLER] Die Verbindung zum Roboterarm war länger als eine Sekunde unterbrochen. Der Arm hat angehalten und hält seine Stellung.“
 - `teleop_lost`: „[WARNUNG] Die Teleoperation wurde unterbrochen. Der Arm hält seine Stellung. Zum Weitermachen die Teleoperation neu starten.“
 - `setpoint_lost`: „[WARNUNG] Die Steuerung hat länger als eine Sekunde keine Befehle geschickt. Der Arm hält seine Stellung.“
 - `servo_torque_lost`: „[FEHLER] Servo(s) {ids} haben ihr Drehmoment verloren (Stromversorgung kurz unterbrochen?). Der Arm hält an. Bitte das 12-V-Netzteil prüfen und den Arm neu aktivieren.“
 - `collision`: „[STOPP] Kollision erkannt (Gelenk {joints}). Der Arm hat angehalten und gibt nach.“
-- `runaway_torque_off`: „[FEHLER] Gelenk {joint} wäre über den Rand des Positionsbereichs (±180°) in die falsche Richtung gelaufen. Sein Drehmoment wurde sofort abgeschaltet — dieses Gelenk ist jetzt weich. Bitte das Gelenk von Hand ein Stück Richtung Mitte drehen und den Arm neu aktivieren.“
+- `runaway_torque_off`: „[FEHLER] Gelenk {joint} wurde weit über seinen Bewegungsbereich hinaus gedreht — von dort aus würde es in die falsche Richtung losfahren. Sein Drehmoment wurde sofort abgeschaltet, dieses Gelenk ist jetzt weich. Bitte das Gelenk von Hand zurück in seinen normalen Bereich drehen und den Arm neu aktivieren.“ (the guard now fires on a joint far outside its window, §7.1)
+- `restart_hold`: „[WARNUNG] Die Steuerplatine des Arms ist neu gestartet. Der Arm hält seine Stellung und bewegt sich erst wieder, wenn er neu aktiviert wird.“
+- `stop_key`: „[STOPP] Die Stopptaste (BOOT) auf der Steuerplatine wurde gedrückt. Der Arm hat angehalten und hält seine Stellung. Zum Weitermachen den Roboter neu aktivieren.“
+- `stop_key_held`: „Die Stopptaste (BOOT) auf der Steuerplatine ist noch gedrückt. Bitte die Taste loslassen. Wenn sie nicht gedrückt ist: das USB-Kabel des Arms einmal aus- und wieder einstecken.“
+- `idle_torque_off`: „[WARNUNG] Der Arm war fünf Minuten lang ohne Verbindung zur App und wurde deshalb stromlos geschaltet. Er kann dabei in sich zusammengesunken sein. Zum Weitermachen den Roboter neu aktivieren.“
+- `link_stale`: „Die Steuerung meldet sich gerade nicht beim Roboterarm. Bitte einen Moment warten und es erneut versuchen.“
+- `torque_off_failed` (board, autonomous torque-off): the driver's „FEHLGESCHLAGEN … 12-V-Netzteil … ausschalten“ string, as above.
+- `dfu_rejected`: „Diese Firmware-Version ist auf diesem Arm schon einmal fehlgeschlagen und wird nicht erneut aufgespielt. Bitte auf die nächste Version warten.“
+- `dfu_aborted`: „Die Firmware-Aktualisierung wurde abgebrochen. Der Arm arbeitet mit der bisherigen Firmware weiter. Bitte die Aktualisierung erneut starten.“
+- `wrong_variant` / `update_only_session` / `challenge_expired` / `schema_mismatch`: „Der Roboterarm hat eine Anfrage abgelehnt, die nicht zu seiner Firmware passt. Bitte EduBotics kontaktieren.“ (support codes; the code name goes to the log)
+- `traj_too_large`: „[WARNUNG] Trajektorie verworfen: sie hat zu viele Punkte.“
+- `leader_out_of_range`: „Der Leader-Arm steht außerhalb des Bereichs, den der Follower-Arm erreichen kann (Gelenk {joint}). Bitte den Leader-Arm in eine normale Stellung bringen und die Teleoperation erneut starten.“ (FX-E10)
+- `port_silent`: „Ein USB-Kabel am Roboterarm steckt in einer Buchse, die nicht antwortet. Bitte an der Steuerplatine die andere USB-C-Buchse verwenden und das 12-V-Netzteil prüfen.“
 - `tracking_stop`: „[STOPP] Gelenk {joint} kommt seiner Zielstellung nicht nach (blockiert oder überlastet). Der Arm hat angehalten und hält seine Stellung.“
 - `health_warn` (temperature): „[WARNUNG] Servo {sid} ist heiß ({temp} °C). Bitte den Arm ablegen und abkühlen lassen.“; (current): „[WARNUNG] Servo {sid} zieht seit über zehn Sekunden viel Strom ({amps} A). Bitte den Arm entlasten.“; (voltage): „[WARNUNG] Die Versorgungsspannung ist niedrig ({volts} V). Bitte das 12-V-Netzteil prüfen.“
 - `teleop_not_synced`: „Follower- und Leader-Arm stehen noch nicht gleich (Abweichung über 17°). Bitte den Leader-Arm ruhig halten und die Teleoperation erneut starten.“
@@ -224,7 +378,7 @@ only exemption); `status_bits` = „[WARNUNG] Servo {sid} meldet: {describe_erro
 - `no_board`: „Es wurde kein EduBotics-Roboterarm gefunden. Bitte das USB-Kabel des Follower-Arms prüfen.“
 - `multiple_followers`: „Es sind zwei Follower-Arme angeschlossen. Bitte nur einen anschließen.“
 - `follower_on_leader_port` / `leader_on_follower_bus`: „Leader- und Follower-Arm sind vertauscht angeschlossen. Bitte die Kabel prüfen.“
-- `unconverted_follower`: „Dieser Arm hängt an einem einfachen USB-Adapter. Für die App braucht der Follower-Arm die EduBotics-Steuerplatine.“
+- `unconverted_follower`: „Dieser Arm hängt an einem einfachen USB-Adapter, oder der kleine Schiebeschalter auf der Steuerplatine steht noch in der Stellung zum Einrichten. Für die App braucht der Follower-Arm die EduBotics-Steuerplatine mit dem Schalter in der Betriebsstellung.“
 - `bench_firmware`: „Auf dem Roboterarm läuft eine Werkstatt-Firmware. Bitte EduBotics kontaktieren.“
 - `app_too_old`: „Die Firmware des Roboterarms ist neuer als diese App. Bitte die App aktualisieren.“
 - `firmware_too_old`: „Die Firmware des Roboterarms muss aktualisiert werden.“
@@ -232,7 +386,8 @@ only exemption); `status_bits` = „[WARNUNG] Servo {sid} meldet: {describe_erro
 - `downgrade`: „Diese Firmware ist älter als die auf dem Arm. Ältere Firmware wird nicht aufgespielt.“
 - `time_range`: „[WARNUNG] Trajektorie verworfen: sie ist länger als 71 Minuten.“
 - `armlink_gone`: „Die Verbindung zur Armsteuerung ist unterbrochen. Der Arm hält seine Stellung.“
-Every other code gets a sentence in the same style; the lint test fails on a missing one.
+Every other displayed code (§4.1's `displayed` flag) gets a sentence in the same style; the lint test fails on a
+missing one and on a sentence for a non-displayed code (FX-G5).
 
 ---
 
@@ -240,41 +395,74 @@ Every other code gets a sentence in the same style; the lint test fails on a mis
 
 ### 5.1 States (`kernel_state`)
 `BOOT_PROBING` → {`BUS_SILENT`, `PROVISION_FAULT`, `LIMP`, `HOLD` (adopted), `MIXED_TORQUE`}; `LIMP`, `HOLD`,
-`MOVING`, `STOPPING`, `TELEOP`, `SETPOINT`, `PASSTHROUGH`, `UPDATE`. Latches (orthogonal, `latch_mask`): bit0
+`MOVING`, `STOPPING`, `TELEOP`, `SETPOINT`, `PASSTHROUGH`, `UPDATE`. Latches (orthogonal, `latch_mask u16`): bit0
 `COLLISION`, bit1 `LINK_LOST`, bit2 `TELEOP_LOST`, bit3 `SETPOINT_LOST`, bit4 `TRACKING_STOP`, bit5 `BUS_FAULT`,
-bit6 `SERVO_TORQUE_LOST`, bit7 `RUNAWAY`. `BUS_FAULT` clears itself on the first full read (driver semantics);
-`RUNAWAY` and `SERVO_TORQUE_LOST` clear on the next successful ENERGISE; the others only by CLEAR_LATCH.
+bit6 `SERVO_TORQUE_LOST`, bit7 `RUNAWAY`, **bit8 `RESTART_HOLD`** (FX-C3b), **bit9 `STOP_KEY`** (R4), **bit10
+`IDLE_TORQUE_OFF`** (R5); bits 11–15 reserved. `BUS_FAULT` clears itself on the first full read (driver semantics);
+`RUNAWAY`, `SERVO_TORQUE_LOST` and `IDLE_TORQUE_OFF` clear on the next successful ENERGISE (or by CLEAR_LATCH); the
+others only by CLEAR_LATCH, and CLEAR_LATCH of `STOP_KEY` is refused `stop_key_held` while the key still reads pressed.
 
-Boot (read-only): ping 1..16 (12 ms each, bounded 200 ms); for 1..6 read model, `Operating_Mode`, `Phase`,
-`Min/Max_Position_Limit`, `Present_Position`, firmware 0/1, `Angular_Resolution`, `Max_Torque_Limit`,
-`Protection_Current`, `Overload_Torque`, `Return_Delay`, `Response_Status_Level`, `Lock`, `Torque_Enable`. No write of
-any kind. All `Torque_Enable 1` → belief on, `HOLD` (adopted; servos keep their goals). All 0 → `LIMP`. Mixed →
+Boot (read-only): ping 1..16 (12 ms each; every ping is one bus transaction, so the probe never looks like a stalled
+bus to the monitor, §5.2); for 1..6 read model, `Operating_Mode`, `Phase`, `Min/Max_Position_Limit`,
+`Present_Position`, firmware 0/1, `Angular_Resolution`, `Max_Torque_Limit`, `Protection_Current`, `Overload_Torque`,
+`Return_Delay`, `Response_Status_Level`, `Torque_Enable`, and **`Goal_Position` (42) of every servo that reads
+`Torque_Enable 1`** (FX-C3a). No write of any kind. All `Torque_Enable 1` → belief on, `HOLD` (adopted; the servos keep
+their goals; the kernel's held goal of joint j = `clamp(reg42_j, lo_j, hi_j)` — the servo itself clamps its goal into
+its window, and a seed written just before the reset may lie outside it, because the seed is exempt from the window).
+MODE, FROM_CURRENT and the continuous guards (§7) of an adopted joint start only once that goal is known. **A boot that
+adopts any torqued servo sets `RESTART_HOLD`** (FX-C3b): the next TRAJ or MODE TELEOP/SETPOINT is refused `latched`
+until the host's CLEAR_LATCH — so a chunk still in flight from before a TWDT, monitor, port-open or brown-out reset can
+never move the arm by itself; the engine clears it only inside the student's activation. All 0 → `LIMP`. Mixed →
 `MIXED_TORQUE` (motion refused; ENERGISE and TORQUE_OFF allowed). Fingerprint failure → `PROVISION_FAULT` with the
-adopted mask (only TORQUE_OFF allowed). Nothing answers → `BUS_SILENT`. Re-probe every 1.0 s while not OK (the
-driver retried every 5 s; faster costs nothing, reads only). Ids 11–16 answering → `probe_code leader_ids_present`
-(refusal of ENERGISE unless O8 build); id 7 or other extras → `extra_ids_present` (refusal).
+adopted mask (TORQUE_OFF, PROV_* and — with mask 0 — DFU allowed, §3.5–§3.6). Nothing answers → `BUS_SILENT`. Re-probe
+every 1.0 s while not OK (the driver retried every 5 s; faster costs nothing, reads only); a fault that heals (a joint
+pushed out of its band and moved back, a servo whose cable is plugged back) moves the kernel to `LIMP`. Ids 11–16
+answering → `probe_code leader_ids_present` (refusal of ENERGISE unless O8 build); id 7 or other extras →
+`extra_ids_present` (refusal).
 
-Command acceptance: ENERGISE in LIMP/HOLD/MOVING/MIXED_TORQUE and under a `BUS_FAULT` latch (the seed read decides,
-as in the driver), not in PROVISION_FAULT, BUS_SILENT, PASSTHROUGH or UPDATE (`not_probed` / `provision_fault` /
-`bad_mode`); TORQUE_OFF always; TRAJ in HOLD/MOVING/STOPPING with every joint torqued and no latch set (a limp joint →
-`torque_off`; `BUS_FAULT` → `bus_fault`; `COLLISION` → `collision_latched`; any other latch → `latched`; TELEOP/
-SETPOINT → `bad_mode`); MODE TELEOP/SETPOINT in HOLD with full torque and no latch (else `latched` / `torque_off` /
-`bad_mode`); MODE HOLD always when torqued (from TELEOP/SETPOINT it is HOLD_COMMANDED, from HOLD a no-op; never a
-latch); STOP whenever torqued (in TELEOP/SETPOINT any STOP kind also leaves the mode for HOLD, without a latch);
-CLEAR_LATCH always; CONFIG always (tighten only); DFU/PROV per §3.5–§3.6.
+**Command acceptance** (every cell of the state × command walk, REVIEW-B2 P1.3):
+| State | ENERGISE | TORQUE_OFF | TRAJ | MODE T/S | MODE HOLD | STOP | CLEAR_LATCH | CONFIG | DFU_BEGIN | PROV_* |
+|---|---|---|---|---|---|---|---|---|---|---|
+| BOOT_PROBING | `not_probed` | ok | `not_probed` | `not_probed` | `not_probed` | `not_probed` | ok | ok | `dfu_state` | `bad_mode` |
+| BUS_SILENT | `not_probed` | ok | `bus_fault` | `bus_fault` | `bad_mode` | `bad_mode` | ok | ok | ok | `bad_mode` |
+| PROVISION_FAULT | `provision_fault` (detail = probe sub-code) | ok | `provision_fault` | `provision_fault` | `bad_mode` | `bad_mode` | ok | ok | ok (mask 0) | ok |
+| MIXED_TORQUE | ok | ok | `torque_off` | `torque_off` | `bad_mode` | `bad_mode` | ok | ok | ok (mask 0) | `bad_mode` |
+| LIMP | ok | ok | `torque_off` | `torque_off` | `torque_off` | `torque_off` | ok | ok | ok | ok |
+| HOLD | ok (re-seed) | ok | ok¹ | ok¹ | no-op | ok | ok | ok | `dfu_state` (torque off first) | `not_limp` |
+| MOVING | ok (stops: queue cleared, re-seed) | ok | ok¹ (replace/splice/append) | `bad_mode` | HOLD_COMMANDED | ok | ok | ok | `dfu_state` | `bad_mode` |
+| STOPPING | ok (as MOVING) | ok | ok¹ | `bad_mode` | HOLD_COMMANDED | ok | ok | ok | `dfu_state` | `bad_mode` |
+| TELEOP / SETPOINT | `bad_mode` | ok | `bad_mode` | `bad_mode` (other mode) | HOLD_COMMANDED | → HOLD | ok | ok | `dfu_state` | `bad_mode` |
+| PASSTHROUGH | `bad_mode` | ok² | `bad_mode` | `bad_mode` | `bad_mode` | `bad_mode` | ok | ok | `dfu_state` | ok (per §3.5) |
+| UPDATE | `bad_mode` | ok² | `bad_mode` | `bad_mode` | `bad_mode` | `bad_mode` | ok | ok | `dfu_state` | `bad_mode` |
+¹ with every joint torqued, no latch set and a fresh heartbeat of this session (§2): a limp joint → `torque_off`;
+`BUS_FAULT` → `bus_fault`; `COLLISION` → `collision_latched`; any other latch → `latched`; no or stale heartbeat →
+`link_stale`. ² in PASSTHROUGH and UPDATE every servo is already off; TORQUE_OFF is written anyway (the loop runs the
+one write and its read-back). ENERGISE under a `BUS_FAULT` latch is allowed (the seed read decides, as in the
+driver). ENERGISE and TORQUE_OFF are allowed under every latch, `STOP_KEY` included.
 
 ### 5.2 The cycle (bus task, core 1, every 10 ms)
 1. `SYNC_READ(56, 6, ids 1..6)`; per reply decode pos/vel/load + status byte; per-reply deadline = expected bytes ×
    10 µs + 500 µs; a missing reply ends the transaction (driver tail-break); one immediate per-id READ retry for missing
-   ids within the same cycle (LeRobot #4207 lesson); stamp `board_us` at completion.
+   ids within the same cycle (spec B's own rule; LeRobot #4207 retries the whole sync-read instead, FX-G2); stamp
+   `board_us` at completion. Any id still missing sets its bit in `missed_mask` (the arm link never forwards such a
+   STATE as a follower sample, main spec §8.4).
 2. Health round-robin: servo `(cycle mod 6) + 1`: `READ(62, 9)` and `READ(40, 1)`.
-3. Read-fail latch, brown-out check (§5.5), watchdogs, guards (§7), executor/teleop goal for this cycle.
-4. If any torqued joint needs a goal this cycle: `SYNC_WRITE(41, 7 B)` = `Acceleration` (per-mode table, default 50),
+3. BOOT key (R4): read IO0; 3 consecutive low readings = pressed, 3 high = released (§5.5).
+4. Read-fail latch, brown-out check, watchdogs (§5.5), guards (§7), executor/teleop goal for this cycle.
+5. If any torqued joint needs a goal this cycle: `SYNC_WRITE(41, 7 B)` = `Acceleration` (per-mode table, default 50),
    goal (per-cycle command clamp, §5.4), `Goal_Time 0`, `Goal_Speed 2840`; only for joints in the torque mask (P6).
-   In idle HOLD and LIMP nothing is written.
-5. Publish the STATE snapshot (double buffer); HEALTH every 10th cycle.
-The link task's bus monitor restarts the chip if the cycle counter stalls 200 ms (not in UPDATE); TWDT 1 s on the
-bus task. A cycle overrun (> 10 ms) skips to the next slot and counts `cycle_overruns`.
+   In idle HOLD and LIMP nothing is written. Every `Torque_Enable` write of this cycle (§5.3) is read back in the same
+   cycle (`SYNC_READ(40, 1)` of the written ids, FX-C7).
+6. Publish the STATE snapshot (double buffer); HEALTH every 10th cycle; append the state-ring snapshot (§3.7).
+**Bus monitor (FX-B5).** The bus task increments `bus_progress` once per cycle and once per completed bus transaction;
+any task that writes flash increments `flash_epoch` before and after the operation (odd = in progress). The link task
+samples both every 50 ms and restarts the chip (`esp_restart` → read-only boot, adopt, `RESTART_HOLD`) only when,
+outside PASSTHROUGH and UPDATE, `bus_progress` has not moved for ≥ 200 ms **and** `flash_epoch` was even and unchanged
+over that span. A flash operation stalls both cores (the monitor too) for up to one 4 KB sector erase (≤ 400 ms by
+datasheet); afterwards the monitor sees a moved epoch and does not fire. Model, main spec §12 P40: a silent-bus boot
+probe, an NVS commit in idle HOLD and a 64-sector DFU cause no reset; a hung bus task resets 200 ms after its last
+progress. TWDT 1 s on the bus task (> the longest single flash operation: neither NVS nor sequential OTA erases a 64 KB
+block). A cycle overrun (> 10 ms) skips to the next slot and counts `cycle_overruns`.
 
 ### 5.3 Torque choke point (ENERGISE), one cycle, synchronous
 Port of `FeetechArmNode._torque_cb(True)` + `set_torque(True)` (the driver does **not** refuse a torque-on because the
@@ -287,24 +475,38 @@ bus-fault latch is up; it lets the seed read decide, and the latch only widens t
 `wrong_way(effective, present, 2048)` non-empty or any missing → `SYNC_WRITE(40, 0)` to all six from the prebuilt
 payload (nothing between the verdict and the write), belief off, `wrongway` / `read_after_energise`; (8) belief on,
 `HOLD`. A redundant ENERGISE over a held arm re-seeds `Goal = Present` exactly like today's redundant
-`set_torque(True)` (the server asserts torque on every jog). TORQUE_OFF: queue cleared, `SYNC_WRITE(40, 0)` for the
-mask, belief off for the mask; never refused.
+`set_torque(True)` (the server asserts torque on every jog). The seed of step (4) is the **one** goal write a limp
+servo ever receives (PLAN §2.4's "never a goal to a limp servo" has exactly this exception, FX-C11). Step (6) is read
+back in the same cycle (FX-C7): a servo that reads 0 after the enable is treated at once like a brown-out (belief off
+for it, `SERVO_TORQUE_LOST`, HOLD for the rest; §5.5), never re-written. TORQUE_OFF: queue cleared, `SYNC_WRITE(40, 0)`
+for the mask from the prebuilt payload, read back in the same cycle; a servo that still reads 1 gets the write once
+more and a second read; still 1 → ACK `torque_off_failed` (`detail` = the mask still on), belief follows the reading.
+The same read-back and repeat apply to every autonomous torque-off (post-energise abort, runaway §7.1, idle torque-off
+§5.5), which raise EVENT `torque_off_failed` instead. TORQUE_OFF is never refused.
 
 ### 5.4 Executor and stop generator
 - Queue: ring of 512 waypoints `(t_us int64 absolute board time, tick i16[6])`.
 - JUMP: replace the queue; `base = start_at` (0 → the applying cycle's `board_us`); before `base + t_0` the goal is
   `p_0`. FROM_CURRENT: drop queued points at or after `start_at`, insert the virtual point `(start_at, current_goal)`.
-  APPEND: append after the last point (times must exceed it).
+  APPEND (FX-C10): `start_at_us` must be 0; each point's absolute time is `base + t_us` with the queue's existing base,
+  and must exceed the last queued point (else `time_order`); an APPEND to an empty or finished queue is `time_order`
+  too. The arm link drops every not-yet-sent APPEND frame of the previous rail message the moment a new `traj`
+  arrives (the new message's JUMP replaces the queue anyway).
 - Goal at board time τ between `(t_a, p_a)` and `(t_b, p_b)`: `p_a + div_round_half_away((p_b − p_a)·(τ − t_a),
   t_b − t_a)` (int64); after the last point: `p_last` (hold), event `traj_done` once.
 - Per-cycle command clamp (G8): written goal = `clamp(goal, m, 4095 − m)`, `m = 128` (ceiling 130); the seed and
   HOLD_MEASURED of a joint resting inside the band are exempt (a guard must not create motion), exactly as today.
-- PATH_DECEL: on STOP(0) or a link-loss stop, `v_j = (g_k − g_{k−1})·10⁶ / dt_us` (truncation toward zero),
-  `T_stop = ceil(max_j |v_j| / A_STOP)` with `A_STOP = 5000 ticks/s²` (the `Acceleration 50` profile), capped 2.0 s;
-  rate `r` (Q16, 65536 = 1) falls by `ceil(65536·dt/T_stop)` per cycle to 0; τ advances by
-  `(dt·(r_old + r_new)) >> 17`; at r = 0 → HOLD at the current goal, event `stop_done`. If the path ends first, it ends
-  there. **Stop bound (P4):** link loss detected at last-valid-frame + 1.0 s (± 1 cycle); HOLD reached ≤ T_stop + 1
-  cycle later; at the 2840 ticks/s cap T_stop = 0.568 s and the remaining path ≤ 807 ticks (the driver's own figure).
+- PATH_DECEL (FX-C4): on STOP(0), a link-loss stop or a BOOT-key press in MOVING/STOPPING (§5.5),
+  `v_j = (g_k − g_{k−1})·10⁶ / dt_us` ticks/s (integer goals, so the resolution is one tick per cycle = 100 ticks/s);
+  **`T_stop_us = max(dt_us, ceil(max_j |v_j| · 10⁶ / A_STOP))`, capped at 2 000 000**, with `A_STOP = 5000 ticks/s²`
+  (the `Acceleration 50` profile); **`max_j |v_j| = 0` (a dwell, a hold segment, the first cycle) → HOLD at once at the
+  current goal, event `stop_done`** — never a division. Otherwise rate `r` (Q16, 65536 = 1) falls by
+  `ceil(65536·dt_us/T_stop_us)` (1 … 65536) per cycle to 0; τ advances by `(dt·(r_old + r_new)) >> 17`; at r = 0 →
+  HOLD at the current goal, event `stop_done`. If the path ends first, it ends there. All integers (no float on the bus
+  task). Measured over every integer speed 0…2840 ticks/s (main spec §12 P38): no division by zero, the distance after
+  the stop never exceeds `v²/(2·A_STOP)` + one cycle, and at the cap (28 ticks per cycle) T_stop = 0.56 s, 795 ticks.
+  **Stop bound (P4):** link loss detected at the last HEARTBEAT + 1.0 s (± 1 cycle); HOLD reached ≤ T_stop + 1 cycle
+  later; at the 2840 ticks/s cap T_stop ≤ 0.568 s and the remaining path ≤ 807 ticks (the driver's own figure).
 - HOLD_COMMANDED: queue cleared, goal kept. HOLD_MEASURED: goal := last measured position (per joint, torqued only),
   queue cleared.
 - TELEOP/SETPOINT: the goal is the newest accepted SETPOINT (per-cycle clamp); no buffering; a far setpoint is
@@ -317,7 +519,9 @@ mask, belief off for the mask; never refused.
   after a re-entry is executed as any setpoint is.
 
 ### 5.5 Watchdogs, latches, brown-out
-- Link (heartbeat) watchdog: `last_hb` = board time of the last HEARTBEAT of the session (§2: nothing else feeds it).
+- Link (heartbeat) watchdog: `last_hb` = board time of the last HEARTBEAT (§2: nothing else feeds it; initialised at
+  boot, not changed by a HELLO, so a re-HELLO mid-motion cannot extend a motion past its last heartbeat). Motion is only
+  ever started with a heartbeat of the current session less than `T_LINK` old (`link_stale` otherwise, §2, FX-C5).
   `now − last_hb ≥ T_LINK` (1 000 000 µs; CONFIG may lower to ≥ 200 000) → in MOVING/STOPPING: PATH_DECEL, latch
   `LINK_LOST`; in TELEOP: HOLD_COMMANDED, mode HOLD, latch `TELEOP_LOST`; in SETPOINT: HOLD_COMMANDED, mode HOLD, latch
   `SETPOINT_LOST`; each with its event, `data[0]` = 1 (cause: heartbeat). Idle HOLD/LIMP: no action (nothing moves).
@@ -334,13 +538,43 @@ mask, belief off for the mask; never refused.
 - Read-fail (G11, port): any servo missing after the retry → `fail_since` (first miss); `now − fail_since ≥ 1 000 000
   µs` → latch `BUS_FAULT`, queue cleared, writes silenced, event `bus_fault_latched`; cleared only by a full read whose
   STATE was published, event `bus_ok`.
-- Brown-out: the round-robin `READ(40)` of a joint believed on reads 0 → belief off for it, latch
-  `SERVO_TORQUE_LOST`, HOLD_COMMANDED for the rest, event (no automatic re-energise). Believed off but reads 1 → event
-  `servo_torque_unexpected` only.
+- Brown-out: the round-robin `READ(40)` (or the same-cycle read-back of an enable, §5.3) of a joint believed on reads 0
+  → belief off for it, latch `SERVO_TORQUE_LOST`, HOLD_COMMANDED for the rest, event (no automatic re-energise).
+  Believed off but reads 1 → event `servo_torque_unexpected` only.
+- **BOOT key = stop and hold (owner R4, FX-F2).** IO0 is read every cycle (§5.2 step 3; configured as an input with the
+  pull-up at boot — it is a strapping pin, so holding it at power-on still enters the ROM download mode, which the arm
+  link's discovery leaves with one EN pulse, §4.2). A debounced press (3 consecutive low readings, ≈ 30 ms): in
+  MOVING/STOPPING → PATH_DECEL (§5.4) then HOLD; in TELEOP/SETPOINT → HOLD_COMMANDED, mode HOLD (no `TELEOP_LOST` or
+  `SETPOINT_LOST` on top); in every other state the latch only (nothing moves); ignored in PASSTHROUGH and UPDATE
+  (every servo is off there; the level still shows in STATE `flags` bit 5). Latch `STOP_KEY`, event `stop_key` (once
+  per press). While `STOP_KEY` is set, TRAJ and MODE TELEOP/SETPOINT are refused `latched`; ENERGISE and TORQUE_OFF stay
+  allowed. CLEAR_LATCH of `STOP_KEY` is refused `stop_key_held` while the key reads pressed (a stuck key, or a foreign
+  program holding DTR alone asserted — the HAT's auto-program circuit then pulls IO0 low: the result is a hold and a
+  latch, never motion; the arm link itself opens the port with DTR/RTS deasserted). No CONFIG, variant or wire command
+  disables it (D-B10). ASSUMPTION until B9/HIL: IO0 on the HAT is wired to the BOOT key and the auto-program transistor
+  only (schematic reading + HIL item).
+- **Idle torque-off (owner R5, FX-F1; replaces the bench-only damping release).** `last_any_hb` = board time of the last
+  HEARTBEAT of any session (boot time at boot; a HELLO does not change it). When `now − last_any_hb ≥ T_IDLE_TORQUE_OFF`
+  (300 000 000 µs, a compiled constant, every variant) while any servo is believed torqued **or last read
+  `Torque_Enable 1`** (a servo energised behind the board's back, `servo_torque_unexpected`, counts too) and the kernel
+  is not in PASSTHROUGH or UPDATE (where every servo is already off): queue cleared, `SYNC_WRITE(40, 0)` to all six from the prebuilt payload, read back and repeated
+  once (§5.3), belief off, state `LIMP` (or `PROVISION_FAULT`/`MIXED_TORQUE` → their mask-0 form), latch
+  `IDLE_TORQUE_OFF`, event `idle_torque_off` (`data[0]` = the torque mask before). The arm falls limp where it is — the
+  board cannot plan a glide; the owner accepted that a limp V1 may fall back toward the tower (R5), and RG-H1's long
+  hold records how it falls (appendix proofs §2). Any HEARTBEAT restarts the 300 s; a running app never triggers it
+  (its heartbeats flow); a board that reboots with no host adopts a held arm and torques it off 300 s after boot. The
+  event is usually emitted with no host listening: the latch is how a returning engine learns it (the 10 s state ring
+  holds it only if the engine returns within 10 s). It clears on the next successful ENERGISE.
+- **Every latch ends TELEOP and SETPOINT (FX-C6, generalised).** A latch that is set while the mode is TELEOP or
+  SETPOINT — `COLLISION`, `TRACKING_STOP`, `RUNAWAY`, `SERVO_TORQUE_LOST`, `STOP_KEY`, `BUS_FAULT`, as well as the
+  watchdogs' own `TELEOP_LOST`/`SETPOINT_LOST` — sets mode HOLD in the same cycle with the hold that latch defines
+  (relax-in-place, HOLD_MEASURED or HOLD_COMMANDED), adds no second latch, and refuses later setpoints `latched`, so the
+  relay's next setpoint can never overwrite the stop; the arm link reports `teleop_state` LOST with that latch's code.
 
 ### 5.6 On-board teleop (conditional on O8; B17)
 `BP_FEATURE_ONBOARD_TELEOP`: the probe expects ids 11–16; the cycle reads `SYNC_READ(56, 2, 11..16)` after the follower
-read; MODE 3 requires |follower − mapped leader| ≤ 0.30 rad (in ticks: 196) on all six; the goal = the mapped leader
+read; MODE 3 requires |follower − mapped leader| ≤ 0.30 rad (in ticks: 195 — 0.30 rad = 195.57 ticks, rounded down so
+the board is never looser than the PC's check, FX-G1) on all six; the goal = the mapped leader
 ticks (generated per-joint table `offset, sign, ratio_q16`, claw by a 16-point piecewise-linear table); the STATE
 extension carries `leader_pos` and `action_tick` with the same `board_us`; the write mask is computed from the
 follower torque mask and can never include 11–16 (structural, B17 test).
@@ -370,68 +604,129 @@ follower torque mask and can never include 11–16 (structural, B17 test).
 
 ### 6.2 Extended EEPROM fingerprint (new refusals, PLAN Phase 2 "full EEPROM check")
 Expected (from `tools/feetech_provision.py`, lockstep): `Max_Torque_Limit` 800 (ids 1–5) / 150 (id 6);
-`Protection_Current` 310; `Overload_Torque` 80; `Return_Delay` 0; `Response_Status_Level` 1; `Lock` 1. Exact equality.
+`Protection_Current` 310; `Overload_Torque` 80; `Return_Delay` 0; `Response_Status_Level` 1. Exact equality.
 A provisioned arm already carries every one of these (the tool writes them; `Response_Status_Level` is normalised to
-1; `Lock` written 1) — PLAUSIBLE until B9's dump of a provisioned arm confirms. Exact equality also means a follower
+1) — PLAUSIBLE until B9's dump of a provisioned arm confirms. Revision 4 (FX-C9): **`Lock` (55) is not checked** — it
+is a RAM register with power-on value 1 (`feetech_bus.REG_LOCK` "RAM"; vendor table), so it says nothing about
+provisioning and a power cycle restores it; `Return_Delay` (7) is checked only once B9 has read register 7 on both
+models (the vendor table calls it reserved; until then the check is compiled out and B9's record decides); `Phase`
+(18): today's bit-4 rule stays (G2), and the **whole byte** is compared per model against B9's recorded provisioned
+value (`arm_spec.PHASE_EXPECTED = {777: …, 2825: …}`, cited sign-off) once B9 has recorded it — the `Goal_Speed` unit
+depends on other Phase bits. Exact equality also means a follower
 servo provisioned with the leader role's `Max_Torque_Limit` 0 (owner Q-B2) is refused `max_torque` at boot, and a
 leader provisioned with follower values is refused by §6.5: the two roles cannot be swapped silently. Values left at factory
 (`Protective_Torque`, `Protection_Time`, the over-current time, `Max_Temperature`, voltage limits, `Unload_Condition`)
 are reported in B9 and the provisioning record, not checked.
 
 ### 6.3 Vector families and domains (generated by `gen_guard_vectors.py`, full domains)
-- `edge`: tick 0..4095 × margin {0, 1, 39, 40, 41, 2046, 2047} → bool (+ the transition gate truth table).
-- `wrong_way`: error −4095..4095 × threshold {0, 1, 401, 2047, 2048, 2049, 3000, 4094, 4095} → bool (73 719 cases).
+Domains cover every value the decoder can produce (FX-C8): a sign-magnitude u16 decodes to −32767 … 32767, and the
+driver defines the out-of-register cases (`edge_parked_joints({1: -1})` refuses; `wrong_way_joints` with a negative
+present aborts).
+- `edge`: tick −32767..32767 × margin {0, 1, 39, 40, 41, 2046, 2047} → bool (458 745 cases; + the transition gate
+  truth table).
+- `wrong_way`: error −36862..36862 (goal 0..4095 minus a decoded present) × threshold {0, 1, 401, 2047, 2048, 2049,
+  3000, 4094, 4095} → bool (663 525 cases; the predicate depends on the error alone).
 - `clamp`: tick 0..4095 × margin {0, 1, 127, 128, 129, 130} → tick; plus `rad_to_command_tick` over 10⁵ seeded
   radians in [−4, 4] × signs ±1 (arm-link `convert`).
 - `seed`: present −50..4145 (incl. out-of-register) × the six windows → (written tick, effective goal).
-- `band`: present 0..4095 × windows × tolerance {0, 400, 4096}.
+- `band`: present −32767..32767 × windows × tolerance {0, 400, 4096}.
+- `runaway` (B15, a new guard, not a port): every in-window (goal, present) pair of every joint and every present in
+  its band never trips; every legal out-of-band energise pull-in never trips; every seam crossing at 0.5 … 44.5 rad/s
+  sampled every 10 ms trips no later than two cycles after the crossing, armed or not; a single corrupt sample never
+  trips; out-of-register presents trip on two consecutive cycles (main spec §12 P37, P47).
+- `stop` (B08): straight paths at every integer speed 0…2840 ticks/s and 5 000, 20 000, 204 800 ticks/s (a JUMP's
+  step) → cycles to HOLD and distance, equal to the Python reference; v = 0 and v = 1 tick/cycle included.
 - `probe`: generated register sets (every single-field deviation from a provisioned servo — `Max_Torque_Limit` 0, the
   leader value, on each id included —, missing replies at each position, wrong model per id) → (ok, first failing
   servo, code) equal to `probe_bus`'s verdict order, extended by §6.2's checks after it.
 - `reg40_span`: (addr 0..60, len 1..8, byte at 40 ∈ {0, 1, 2, 127, 128, 255}) → allowed.
 - `read_fail`: miss timelines (cycle-level, injected time) → latch time and clear time.
-- `choke_point`: the 12 B02 arms → the write sequence and the refusal code.
+- `choke_point`: the 12 arms of `arm_cases.py` (B06) → the write sequence and the refusal code.
 - `status_bits`: 0..255 → the list of named bits and the unnamed remainder (C side returns codes; text on the PC).
 - `convert`: radian trajectories crossing the limits → subdivided tick waypoints; kernel goal stream ≤ 1 tick from the
   driver's.
 
 ### 6.4 Mutants (each must fail ≥ 1 vector; compiled with `-DBP_MUTANT=<n>`)
 1 `naive >= th`; 2 `wrapped <= naive`; 3 edge `d <= m`; 4 edge without the transition gate; 5 clamp `4096 − m`;
-6 clamp lower bound `m − 1`; 7 span `index <= len`; 8 allowlist accepts 2 in `prod`; 9 fingerprint window tolerance 2;
-10 band `<` for `<=`; 11 read-fail latch at 0.99 s; 12 seed clamped by the command clamp.
+6 clamp lower bound `m − 1`; 7 span `index <= len`; 8 allowlist accepts 2 in any variant; 9 fingerprint window
+tolerance 2; 10 band `<` for `<=`; 11 read-fail latch at 0.99 s; 12 seed clamped by the command clamp; 13 domain stops
+at 0..4095 (an out-of-register present passes `edge`); 14 runaway without the arming rule (trips on a legal far
+energise pull-in); 15 runaway as `wrong_way(goal, present)` alone (trips joint 4 on a legal far goal — rev 3's
+predicate); 18 runaway without the `wrong_way` term (an unarmed joint forced across the seam never trips); 19 runaway on
+one candidate cycle (a single corrupt sample trips);
+16 tracking with the wrapped error `((g − p + 2048) mod 4096) − 2048`; 17 PATH_DECEL without the `v = 0` branch
+(sanitised runner: division by zero). Every vector family also runs in a host build with `-funsigned-char` and, in
+`build.sh --qemu-vectors`, in the esp32 build under the pinned image's QEMU (§8, FX-B4).
 
 ### 6.5 Leader fingerprint (arm link, before PREPARE)
 Ids 11–16 answer; models ∈ `LEADER_ACCEPTED_MODELS` (interim {777, 2825}); mode 0; Phase bit 4 clear; windows =
-the leader spec (interim = the follower windows) ± 1; `Return_Delay 0`; `Response_Status_Level 1`; `Lock 1`.
+the leader spec (interim = the follower windows) ± 1; `Return_Delay 0` (once B9 has read register 7, as §6.2);
+`Response_Status_Level 1` (`Lock` is not checked: RAM, power-on 1, FX-C9).
 **Structurally limp (owner Q-B2 = (a), main spec D-B20):** `Max_Torque_Limit` (16) = `LEADER_MAX_TORQUE` = 0 on all
 six (else `leader_fingerprint` / `max_torque`) and RAM `Torque_Limit` (48) = 0 on all six (else `leader_fingerprint`
 / `torque_limit_ram`: the servo copies 16 into 48 at power-on — `feetech_bus.py`'s comment, marked "R2-verify",
 ASSUMPTION until LEADER-LIMP — so after provisioning 48 still holds the factory value until the leader is
 power-cycled, and a foreign RAM write shows here too); `Torque_Enable` reads 0 on all six (else `leader_torqued`).
 Three READs per servo (16 2 B, 48 2 B, 40 1 B), at every PREPARE only, never on the 100 Hz relay path; the arm link
-never writes to fix anything. Ids 1–6 answering on the leader port → `follower_on_leader_port`.
+never writes to fix anything. Ids 1–6 answering on the leader port → `follower_on_leader_port`. At PREPARE the mapped
+leader pose is also compared with the follower's windows: a joint whose mapped value lies outside its follower window
+by more than 0.30 rad (the proximity bound — no sync glide could close it) → `leader_out_of_range` with that joint
+(FX-E10). **The leader bus cannot write (FX-E5):** `leader_bus.py` has one send function, whose first statement
+refuses every instruction byte other than PING 0x01, READ 0x02 and SYNC_READ 0x82 (a runtime check like
+`assert_safe_torque_enable`), and an AST test holds that function the only place in `edubotics_armlink` that writes
+to a leader port (a numeric literal 3 = WRITE is refused at run time, not only a name).
 
 ---
 
 ## 7. New guards (Rule §2; each signed off by the owner after its bench)
 
-### 7.1 Runaway (B15)
-Every cycle, every joint in the torque mask: `wrong_way(effective_goal_j, present_j, 2048)` with the effective goal =
-the goal the servo holds (window-clamped written goal). True → `SYNC_WRITE(40, 0)` for that joint only (prebuilt
-per-joint payloads), belief off for it, latch `RUNAWAY`, HOLD_COMMANDED for the rest, event `runaway_torque_off`.
-Cannot fire in normal motion: the per-cycle clamp keeps every goal ≥ 128 ticks from the seam (G7) and the window
-clamp cannot cross it (driver comment, "proven exhaustively").
+### 7.1 Runaway (B15; predicate rewritten in revision 4, FX-C1)
+**Rev 3's predicate was wrong.** `wrong_way(goal, present, 2048)` separates "legitimate" from "wrapped" only at
+torque-on, where the goal is the seed (≈ present). Used every cycle with real goals it flags 208 392 of 24 111 060
+legal in-window (goal, present) pairs — every one on joint 4, whose window 796–3300 is 2504 ticks wide — and 167 086
+legal band pull-ins (main spec §12 P37), so a legal far goal (owner Q10) would torque the wrist off.
 
-### 7.2 Tracking stop (B15)
-While MOVING/STOPPING/TELEOP/SETPOINT, per torqued arm joint (claw excluded): `e' = ((goal_eff − present + 2048) mod
-4096) − 2048`; progress = `sign(e')·vel`; trip when `|e'| > E_j` and progress < `P_MIN` for `N_TRACK` consecutive
-cycles → HOLD_MEASURED, latch `TRACKING_STOP`, event. Proposed until B5/VR12 records replace them: `E_j = 300` ticks
-(0.46 rad), `P_MIN = 50` ticks/s, `N_TRACK = 50` (0.5 s). A far goal executed at speed never trips (progress high).
+**Rev 4 rule (the band carries the test).** For joint j with designed window `[lo_j, hi_j]` (`position_limit_window`) and band
+`T = BOOT_POSITION_TOLERANCE_TICKS = 400` (the driver's own budget for a legitimate excursion outside a window):
+`band_j = [max(lo_j − T, 0), min(hi_j + T, 4095)]`. `armed_j` becomes true the first cycle the torqued joint's
+`present_j` lies inside `band_j` after an off → on transition of j, and is cleared only when j's torque goes off (a
+redundant ENERGISE of a torqued joint keeps it). A cycle is a **candidate** for j ⇔ j ∈ torque mask ∧ present_j ∉ band_j
+∧ (armed_j ∨ `wrong_way(goal_eff_j, present_j, 2048)`) — the second term catches a joint that was energised outside its
+band (so never armed) and is then forced across the seam (independent check of revision 4: j1 energised at tick 3550
+and pushed to tick 100 has a naive error of 2972 the long way round). An out-of-register decoded value is outside by
+definition. **Trip ⇔ two consecutive candidate cycles** (20 ms), so one corrupt reply that slips past the 8-bit Feetech
+checksum cannot switch a joint off (a real crossing yields a run of out-of-band samples). Trip →
+`SYNC_WRITE(40, 0)` for that joint only (prebuilt per-joint payload, read back, §5.3), belief off for it, latch
+`RUNAWAY`, HOLD_COMMANDED for the rest, event `runaway_torque_off`.
 
-### 7.3 Idle damping release (bench variant only)
-`BP_FEATURE_IDLE_DAMPING` (bench): after `T_IDLE = 120 s` of idle HOLD without a session frame, or on a temperature
-`health_warn`, write `Torque_Limit (48) = TL` then `Torque_Enable 2`; event `idle_release`. Register-40 allowlist
-{0,1,2} exists only in `bench`. `prod` never writes 2 (B15 test). Enabling in `prod` = a later owner decision after B8.
+Why it is right (P37 and P47, every V1 joint): (a) it never trips on any in-window (goal, present) pair, nor on any
+present in the band — so every energise the boot band admits, and the pull-in that follows, is silent; (b) a joint
+energised **outside** its band on the service path (the driver allows j2/j3 down to tick 40) with every legal goal the
+driver admits (G6 passed, so `wrong_way` is false and stays false while the error shrinks) never trips (P47: 940 legal
+out-of-band pull-ins, 0 trips); (c) every seam crossing of an armed torqued joint, pushed at 0.5 to 44.5 rad/s and
+sampled every 10 ms, trips no later than two cycles after the crossing (P47: 72 crossings, 0 late) — for windows clear
+of the seam (j1, j4, j5, claw) while the joint is still on the near side (the smallest band-to-seam gap is 396 ticks,
+≈ 61 rad/s to cross within one cycle), for j2/j3 (window ends at 4095) in the first cycles past it; (d) an unarmed joint
+forced across the seam trips (P47: 10 of 10); (e) a single corrupt out-of-band sample never trips (P47). REVIEW-B2's FX-C1 wording (`wrong_way` **and** outside the band) misses many of those crossings,
+because a crossed j2/j3 with a goal near its lower window end has a naive error below 2048 (P37: at 44.5 rad/s 285 of
+2048 legal goals untripped at the first sample past the seam; on the j2/j3 lower side every goal); the band test needs
+no goal for an armed joint, and `wrong_way` only widens it to a joint that was never armed. A trip outside the band without a crossing (a joint pushed 35°+ beyond its window while torqued)
+is a conservative, intended torque-off of that joint.
+
+### 7.2 Tracking stop (B15; error term corrected, FX-C1)
+While MOVING/STOPPING/TELEOP/SETPOINT, per torqued arm joint (claw excluded): **`e = goal_eff − present`** — the
+servo's own naive error (both lie in the window, so this is the direction it actually drives); progress =
+`sign(e)·vel`; trip when `|e| > E_j` and progress < `P_MIN` for `N_TRACK` consecutive cycles → HOLD_MEASURED, latch
+`TRACKING_STOP`, event. Proposed until B5/VR12 records replace them: `E_j = 300` ticks (0.46 rad), `P_MIN = 50`
+ticks/s, `N_TRACK = 50` (0.5 s). A far goal executed at speed never trips (P37: a full joint-4 sweep 796 → 3300 at the
+Acceleration-50 profile has 0 "no progress" cycles with `e`; rev 3's wrapped error had the wrong sign for 42
+consecutive cycles, 8 short of a false trip).
+
+### 7.3 Idle torque-off (owner R5) — the bench damping release is dropped
+The bench-only damping release of rev 3 (`BP_FEATURE_IDLE_DAMPING`, `Torque_Enable 2`, `DIAG_DAMP`, the B8 bench) is
+removed: R5 replaced "a slow release in damping mode after a long idle hold" by the idle torque-off of §5.5, so nothing
+depends on it any more. **Register 40 receives only {0, 1} in every variant** (the allowlist {0,1,2} and mutant 8's
+"bench" case are gone). Trigger to bring it back: the owner asks for a damped release again.
 
 ### 7.4 Gravity-compensated collision residual (B16)
 - Gravity: float32 port of `feetech_geometry.limp_gravity_torques` (joint origins `_V1_J*_XYZ/RPY`, axes `(0,0,−1)`,
@@ -446,33 +741,68 @@ cycles → HOLD_MEASURED, latch `TRACKING_STOP`, event. Proposed until B5/VR12 r
   SETPOINT and/or PROGRAM (= MOVING/STOPPING), never remove (O10 decides the compiled default).
 - Trip: source frozen (setpoints ignored, queue cleared), goal := measured (torqued joints), re-captured at +0.35 s and
   +0.70 s (the OMX `RELAX_RESEND_EVERY_S`, `RELAX_SENDS` 3, without the DDS delay `RELAX_DELAY_S`, which was a ROS
-  artefact), latch `COLLISION`, event `collision` (joint mask, residuals in `data`). Recovery (glide to the V1 HOME,
-  resync, the two German steps) is the engine's.
+  artefact), latch `COLLISION`, event `collision` (joint mask, residuals in `data`) — one name each, used by spec C
+  too (FX-C12). In TELEOP or SETPOINT the mode becomes HOLD at the trip (FX-C6): no second latch (`TELEOP_LOST` /
+  `SETPOINT_LOST` are not added), and the arm link reports `teleop_state` LOST with code `collision`. Recovery (glide
+  to the V1 HOME, resync, the two German steps) is the engine's.
 - Parameters `a,b,c,d,θ,ω0` per joint from `b6_fit.py` with a record id in `arm_spec.py`.
 
 ---
 
 ## 8. Build variants (`sdkconfig.defaults` + `.<variant>`)
 
-Common (probed, main spec §12 P14): `CONFIG_IDF_TARGET="esp32"`, `CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y` (ASSUMPTION until
+Toolchain (owner R3, FX-B3): **ESP-IDF v6.1.1**, the newest in-service line (v6.1 released 2026-08-27: Service
+until ≈ 2027-08, support until ≈ 2029-02 by Espressif's 30-month policy), image
+`espressif/idf@sha256:2b4f966c37eaedc19542b0637a5f850b2eff9478d8e858192aa0073d92c2dc91` (index; amd64
+`sha256:e5b767c6…f05c`, arm64 `sha256:4cdef32c…3a9d`). Every probe of this spec that depends on the IDF line was
+re-run on it (main spec §12 P42–P44): two builds at different paths bit-identical, the resolved configuration below,
+0 radio sections, the verification key in the app only, the custom app description at offset 288, PSA ECDSA,
+`bootloader_random_enable`, sequential OTA, the guard vectors under QEMU, and the external signing path with esptool
+5.6.0.
+
+Common (probed on v6.1.1, P42): `CONFIG_IDF_TARGET="esp32"`, `CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y` (ASSUMPTION until
 B9), `CONFIG_PARTITION_TABLE_CUSTOM=y`, `CONFIG_PARTITION_TABLE_OFFSET=0x10000`,
 `CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y`, `CONFIG_APP_REPRODUCIBLE_BUILD=y`,
 `CONFIG_SECURE_SIGNED_APPS_NO_SECURE_BOOT=y`, `CONFIG_SECURE_SIGNED_APPS_ECDSA_SCHEME=y`,
-`CONFIG_SECURE_SIGNED_ON_BOOT_NO_SECURE_BOOT=y`, `CONFIG_SECURE_SIGNED_ON_UPDATE_NO_SECURE_BOOT=y`,
-`CONFIG_SECURE_BOOT_BUILD_SIGNED_BINARIES=n` with `CONFIG_SECURE_BOOT_VERIFICATION_KEY` = the committed public key,
-the same in **every** variant (the PEM is compiled into the bootloader and the app, main spec §12 P30, so every image
-that boots — `diag` and `bench` too — is signed afterwards by the owner with `sign_release.sh`, on his machine, from
-his offline medium, through the host `openssl` and espsecure's pre-calculated-signature path; CI, coders and agents
-never hold the private key, owner Q-B3 — CONFIRMED buildable on v5.5.6, `espsecure.py sign_data --version 1` +
-`verify_signature` report "Signature is valid", two signings give the identical file: main spec §12 P23; the external
-signature path: §12 P29),
+**`CONFIG_SECURE_SIGNED_ON_UPDATE_NO_SECURE_BOOT=y` and NOT `…_ON_BOOT_…`** (owner R2, FX-B1: the signature is checked
+when an update is installed, never at boot — Espressif: boot verification without secure boot "doesn't add significant
+security by itself"), `CONFIG_SECURE_BOOT_BUILD_SIGNED_BINARIES=n` with `CONFIG_SECURE_BOOT_VERIFICATION_KEY` = the
+variant's public key (below). With boot verification off the key is compiled into the **app only** (P42: the PEM text
+found once in the app, 0 times in the bootloader), so: an image flashed over USB boots whether signed or not (a USB
+attacker could re-flash any ESP32 anyway, owner Q4); every update that arrives over DFU is verified by the running app
+against its own key; and the key can be **rotated by a signed update** (image N, signed with the old key, carries the
+new key). Keys per variant: `prod` and `diag` compile `native/firmware/keys/release_pub.pem` (a `diag` HAT can then
+take a release-signed `prod` image over DFU — in a bench session only (`host_kind 3`; any other session refuses another
+variant `wrong_variant`, §3.6), else the `prod` image is flashed by esptool; before `OWNER-KEYS` a `diag` build uses
+`--scratch-key`, a public key
+whose private half is never written — fine, because `diag` images are never signed); `bench` compiles the **bench
+key** the owner generates for a bench session (`--bench-key <pub>`, never committed, its private half outside the
+repository; P7 signs its 50 update images with it), so no bench image can ever pass a school HAT's signature check;
+the variant check of §3.6 also refuses it outside a bench session, which only stops accidents (`host_kind` is
+self-declared) — the signature is the barrier. `diag` and `bench` images are flashed **unsigned** by esptool
+(R2); only `prod` images for DFU are signed — by the owner with `sign_release.sh`, on his machine, from his offline
+medium, through the host `openssl` and espsecure's pre-calculated-signature path (D-B19; CI, coders and agents never
+hold a private key, owner Q-B3). Signing is **not** deterministic on that path: host OpenSSL ECDSA uses a random nonce
+(P43: two signatures of one file differ), so the signed file is kept next to its manifest until the owner's upload
+is confirmed (main spec B10, FX-D3); the old note "two signings give the identical file" held only for espsecure's own
+key-file signing (P23) and is withdrawn.
 `CONFIG_ESP_CONSOLE_NONE=y`, `CONFIG_BOOTLOADER_LOG_LEVEL_NONE=y`, `CONFIG_FREERTOS_HZ=1000`,
 `CONFIG_ESP_TASK_WDT_EN=y`, `CONFIG_ESP_TASK_WDT_TIMEOUT_S=1`, `CONFIG_ESP_TASK_WDT_PANIC=y`,
-`CONFIG_ESP_TIMER_SUPPORTS_ISR_DISPATCH_METHOD=y`, `CONFIG_COMPILER_OPTIMIZATION_PERF=y`; CMake `MINIMAL_BUILD ON`.
+`CONFIG_ESP_TIMER_SUPPORTS_ISR_DISPATCH_METHOD=y`, `CONFIG_COMPILER_OPTIMIZATION_PERF=y`; CMake `MINIMAL_BUILD ON`; the
+main component links with `-u bp_image_desc` (§3.6). The firmware's own ECDSA verify (PROV_UNLOCK) uses PSA
+(`psa_verify_message`; mbedTLS 4 in ESP-IDF v6 removed `mbedtls/ecdsa.h`, REVIEW-B D-B3 row, P42).
 Forbidden everywhere (B03 test): `CONFIG_SECURE_BOOT=y`, `CONFIG_SECURE_BOOT_V2_ENABLED=y`,
-`CONFIG_SECURE_FLASH_ENC_ENABLED=y`, `CONFIG_BOOTLOADER_APP_ANTI_ROLLBACK=y`, any `CONFIG_SECURE_UART_ROM_DL_MODE_*=y`.
+`CONFIG_SECURE_FLASH_ENC_ENABLED=y`, `CONFIG_BOOTLOADER_APP_ANTI_ROLLBACK=y`, any `CONFIG_SECURE_UART_ROM_DL_MODE_*=y`,
+`CONFIG_SECURE_SIGNED_ON_BOOT_NO_SECURE_BOOT=y`.
 `prod`: `CONFIG_BT_ENABLED` unset; `BP_VARIANT=1`. `bench`: `CONFIG_BT_ENABLED=y`, `CONFIG_BT_NIMBLE_ENABLED=y` (B12),
-`BP_VARIANT=2`, `BP_FEATURE_IDLE_DAMPING`, diag commands. `diag`: BT unset, `BP_VARIANT=3`, bootstrap + diag only.
+`BP_VARIANT=2`, diag commands. `diag`: BT unset, `BP_VARIANT=3`, bootstrap + diag only. Register 40 takes only {0, 1}
+in all three (§7.3).
+**QEMU vectors (FX-B4).** `build.sh --qemu-vectors` builds the guard-vector runner as an esp32 app with the pinned
+toolchain and runs it under the image's `qemu-system-xtensa` (`/opt/esp/tools/qemu-xtensa/…`); the FNV-1a hashes of
+every full-domain family must equal the driver's (P44 on v6.1.1: wrong-way `a74cf697`, edge `d8708429`, clamp
+`fc67559b`, equal to the driver; Xtensa `char` unsigned and `long` 4 bytes, where the macOS host has signed `char` and
+8-byte `long` — the reason the host core is also built with `-funsigned-char`, which gives the same hashes). The result
+goes into `BUILD-MANIFEST.json` (`qemu_vectors`) and `sign_release.sh --channel pilot` requires `pass`.
 
 ## 9. Simulator model (B06)
 
@@ -492,7 +822,16 @@ error naive `target − present` (not wrap-aware); velocity follows the trapezoi
 (100 steps/s² per LSB; 0 = unlimited) toward the error; present wraps mod 4096 when forced; load = gain·τ_gravity +
 injected external torque, saturating at `Torque_Limit`; `Torque_Limit` 0 ⇒ no output at all, so a torqued servo with
 `Torque_Limit` 0 moves exactly like a limp one (the structurally limp leader, Q-B2); overload bit after load >
-`Overload_Torque` for 2 s.
+`Overload_Torque` for 2 s. **EEPROM commit delay (FX-D1):** while `Lock = 0`, the status reply of a WRITE to an EEPROM
+register is delayed by a configurable `eeprom_commit_ms` (default 40, tests up to 200), as the bench observed
+(`feetech_provision.py::main`); a passthrough timeout shorter than it fails the provisioning, which is what B11's
+board-transport test proves cannot happen at `timeout_ms` ≤ 500.
+
+### 9.3 Soft-board HAL extras (B08)
+The host HAL injects: flash operation durations (`flash_erase_ms`, default 0, the B10 tests use the datasheet maximum
+400 ms per 4 KB sector; the kernel's `flash_epoch` and the monitor rule of §5.2 run against it), the IO0 level (the
+BOOT key, R4), a reset with a chosen reset reason and a fresh `boot_id`, and an injectable clock for every watchdog
+(the 300 s idle torque-off runs in milliseconds of test time).
 
 ## 10. Bluetooth design (B12; not shipped)
 
@@ -505,8 +844,9 @@ injected external torque, saturating at `Torque_Limit`; `Torque_Limit` 0 ⇒ no 
   X25519 + ChaCha20-Poly1305 + SHA-256) with a per-device static key pair generated at provisioning and stored in NVS
   (no flash encryption: physical access can read it — accepted threat model: classroom mis-association, not cloning);
   the kit's QR label carries the static public-key fingerprint + short id; the client verifies it; nonces = 64-bit
-  counters (replay protection); one controlling session; a live USB session makes BLE read-only; "identify" = LED +
-  a 1-tick nudge (research 02) only after authentication.
+  counters (replay protection); one controlling session; a live USB session makes BLE read-only; "identify" = a
+  1-tick nudge (research 02) only after authentication — the HAT has no LED the firmware can drive (FX-G2), so an
+  LED needs the carrier board of main spec §5.
 - Loop protection: flash writes forbidden while energised and moving; BT on core 0, bus task on core 1; P2 bar:
   cycle-start jitter p99 ≤ 0.5 ms and 0 missed cycles in 1 h radio-on (B11).
 - Shipping gate: B11 pass + the compliance consultant (RED incl. 2022/30 / EN 18031, CRA) + owner. Licences (NimBLE

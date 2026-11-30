@@ -1,0 +1,32 @@
+== 1 missing service
+{"op": "service_response", "service": "/nope/service", "values": "Service /nope/service does not exist", "result": false, "id": "c1"}
+== 2 missing request field (default filling)
+{"op": "service_response", "service": "/probe/set_bool", "values": {"success": true, "message": "fast"}, "result": true, "id": "c2"}
+== 3 wrong type
+{"op": "service_response", "service": "/probe/set_bool", "values": "std_srvs/SetBool_Request message requires a boolean for field data, but got a <class 'str'>", "result": false, "id": "c3"}
+== 4 unknown field
+{"op": "service_response", "service": "/probe/set_bool", "values": "Message type std_srvs/SetBool_Request does not have a field extra", "result": false, "id": "c4"}
+== 5 concurrent calls: slow first, then fast
+[('fast', 145), ('slow', 1524)]
+== 6 latched topic: time to first message after subscribe
+first: ({'data': 'latched-once'}, 38, 'ms')
+== 7 one subscription (throttle 1000 ms, queue 1) on a 100 Hz topic, 2 s
+deliveries: 2
+== 8 add a second id (throttle 30 ms, queue 0) on the SAME topic, 2 s: per-client min/min merge
+deliveries: 56 keys of one publish frame: ['msg', 'op', 'topic']
+== 9 unsubscribe the fast id: back to the slow rate?
+deliveries: 2
+== 10 client advertise + publish (the VB-03 hole in real rosbridge)
+server said: []
+== 11 unknown op
+server said: []
+== 12 subscribe to a topic that does not exist, with a type
+server said: []
+== 13 subscribe to a topic that does not exist, WITHOUT a type
+server said: []
+== 14 malformed JSON frame
+server said: []
+== 15 a 6 s service (default_call_service_timeout)
+{"op": "service_response", "service": "/probe/slow6", "values": "Timeout exceeded while waiting for service response", "result": false, "id": "c6"} 5026 ms
+== 16 type spelled with /msg/ vs without, both on one topic from one client
+frames: ['publish', 'publish', 'publish'] publish count 3

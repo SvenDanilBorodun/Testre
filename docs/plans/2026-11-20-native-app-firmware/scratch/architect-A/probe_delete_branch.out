@@ -1,0 +1,56 @@
+test_A_finalize_on_a_second_account_keeps_the_other_accounts_disk (__main__.ProbeDeleteBranch.test_A_finalize_on_a_second_account_keeps_the_other_accounts_disk)
+Sequence A: this account has no registration, another account's ... FAIL
+test_B_installer_step4_keeps_the_other_accounts_disk (__main__.ProbeDeleteBranch.test_B_installer_step4_keeps_the_other_accounts_disk)
+Sequence B: the installer's Step 4 (-AllowDestructiveReimport). ... FAIL
+test_C_classifier_calls_error_file_exists_nothing (__main__.ProbeDeleteBranch.test_C_classifier_calls_error_file_exists_nothing)
+Research 03 (f): Get-WslFailureClass returns "" for the ... ok
+
+======================================================================
+FAIL: test_A_finalize_on_a_second_account_keeps_the_other_accounts_disk (__main__.ProbeDeleteBranch.test_A_finalize_on_a_second_account_keeps_the_other_accounts_disk)
+Sequence A: this account has no registration, another account's
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/repo/docs/plans/2026-11-20-native-app-firmware/scratch/architect-A/probe_delete_branch.py", line 89, in test_A_finalize_on_a_second_account_keeps_the_other_accounts_disk
+    self.assertEqual(self._disk_after(), FOREIGN, "the other account's disk was deleted")
+AssertionError: None != b'OTHER-ACCOUNTS-DATASETS-AND-CALIBRATION' : the other account's disk was deleted
+
+======================================================================
+FAIL: test_B_installer_step4_keeps_the_other_accounts_disk (__main__.ProbeDeleteBranch.test_B_installer_step4_keeps_the_other_accounts_disk)
+Sequence B: the installer's Step 4 (-AllowDestructiveReimport).
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/repo/docs/plans/2026-11-20-native-app-firmware/scratch/architect-A/probe_delete_branch.py", line 102, in test_B_installer_step4_keeps_the_other_accounts_disk
+    self.assertEqual(self._disk_after(), FOREIGN, "the other account's disk was deleted")
+AssertionError: None != b'OTHER-ACCOUNTS-DATASETS-AND-CALIBRATION' : the other account's disk was deleted
+
+----------------------------------------------------------------------
+
+[A] finalize rc = 1
+[A] wsl calls  = ['--status', '--version', '--list --quiet', '--list --quiet', '--import EduBotics /tmp/edubotics-pwsh-uy88gfyj/tmpan2gpf0l/ProgramData\\EduBotics\\wsl /tmp/edubotics-pwsh-uy88gfyj/tmpan2gpf0l/app/wsl_rootfs/edubotics-rootfs.tar.gz --version 2', '--list --quiet']
+[A] ERROR_FILE_EXISTS echoed: True
+[A] triad shown: True
+[A] marker     = FAILED 2026-11-25T07:09:39.2222583+00:00 | Die EduBotics-Umgebung wurde nicht eingerichtet. | Bitte das Protokoll prüfen (häufige Ursachen: zu wenig freier Speicherplatz, beschädigter Download). Danach den PC neu starten und EduBotics erneut öffnen. | 
+[A] disk after = None
+
+[B] stdout tail = 
+>> Checking rootfs archive...
+   OK: Rootfs: /tmp/edubotics-pwsh-uy88gfyj/tmpfj4ldrc2/app/wsl_rootfs/edubotics-rootfs.tar.gz (0 MB)
+
+>> Checking for existing EduBotics distro...
+
+>> Importing EduBotics (can take 1-3 minutes)...
+   OK: Rootfs SHA256 verified
+Die Datei ist bereits vorhanden.
+
+Fehlercode: Wsl/Service/RegisterDistro/ERROR_FILE_EXISTS
+   FAIL: wsl --import fehlgeschlagen (exit 255)
+   Prüfen Sie: Antivirus-Ausnahme, genug Speicherplatz, WSL2 aktiviert.
+
+[B] import rc  = 1
+[B] wsl calls  = ['--list --quiet', '--import EduBotics /tmp/edubotics-pwsh-uy88gfyj/tmpfj4ldrc2/ProgramData\\EduBotics\\wsl /tmp/edubotics-pwsh-uy88gfyj/tmpfj4ldrc2/app/wsl_rootfs/edubotics-rootfs.tar.gz --version 2']
+[B] disk after = None
+
+[C] ps1 class|code = |ERROR_FILE_EXISTS  python twin = ('', 'ERROR_FILE_EXISTS')
+Ran 3 tests in 1.333s
+
+FAILED (failures=2)

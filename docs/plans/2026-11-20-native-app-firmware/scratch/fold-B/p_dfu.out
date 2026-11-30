@@ -1,0 +1,8 @@
+rev 3: resume offset != bytes_written for 281 of 299 drop points (first [1, 2, 3, 4, 5] )
+rev 4: mismatches over 3 999 drop points: 0 | largest addressable offset with u16 detail: 33553920 B = 32.0 MiB >= slot 1966080
+DFU_DATA payload 522 B (<= BP_MAX_PAYLOAD 1024), on the wire <= 536 B
+typical : 512 chunks x 6.16 ms + 64 erases x 45 ms = 6.0 s
+slow    : 512 chunks x 13.76 ms + 64 erases x 100 ms = 13.4 s
+worst   : 512 chunks x 13.76 ms + 64 erases x 400 ms = 32.6 s
+per-chunk ACK deadline must cover one worst sector erase (400 ms) + program + transport: >= 1 s chosen
+DFU_END: SHA-256 over the image + one ECDSA-P256 verify; BEGIN with OTA_WITH_SEQUENTIAL_WRITES erases nothing up front -> 5 s deadlines are generous

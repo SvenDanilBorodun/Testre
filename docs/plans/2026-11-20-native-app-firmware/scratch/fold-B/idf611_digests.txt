@@ -1,0 +1,26 @@
+Name:      docker.io/espressif/idf:v6.1.1
+MediaType: application/vnd.oci.image.index.v1+json
+Digest:    sha256:2b4f966c37eaedc19542b0637a5f850b2eff9478d8e858192aa0073d92c2dc91
+           
+Manifests: 
+  Name:        docker.io/espressif/idf:v6.1.1@sha256:e5b767c64fdfdf427aa14cc7aaa15d24caf2f22c78241c5a3ed18150cfa7f05c
+  MediaType:   application/vnd.oci.image.manifest.v1+json
+  Platform:    linux/amd64
+               
+  Name:        docker.io/espressif/idf:v6.1.1@sha256:4cdef32c405221e80ef70e7b00f2ae38231f9c269aec2fb96dc56de7acbe3a9d
+  MediaType:   application/vnd.oci.image.manifest.v1+json
+  Platform:    linux/arm64
+               
+  Name:        docker.io/espressif/idf:v6.1.1@sha256:1fd4b68605f893229c9b90fc34e56bb216217118e4dc0ec4fa56d0205a944fc0
+  MediaType:   application/vnd.oci.image.manifest.v1+json
+  Platform:    unknown/unknown
+  Annotations: 
+    vnd.docker.reference.digest: sha256:e5b767c64fdfdf427aa14cc7aaa15d24caf2f22c78241c5a3ed18150cfa7f05c
+    vnd.docker.reference.type:   attestation-manifest
+               
+  Name:        docker.io/espressif/idf:v6.1.1@sha256:466d45884f58f398a993ebe99fda088d61c8a805a5fe416824e858a67983e8d4
+  MediaType:   application/vnd.oci.image.manifest.v1+json
+  Platform:    unknown/unknown
+  Annotations: 
+    vnd.docker.reference.digest: sha256:4cdef32c405221e80ef70e7b00f2ae38231f9c269aec2fb96dc56de7acbe3a9d
+    vnd.docker.reference.type:   attestation-manifest

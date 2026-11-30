@@ -2132,7 +2132,9 @@ foreach ($line in [System.IO.File]::ReadAllLines($Cases)) {
                 ("C:\\a\\b", "ext4.vhdx"), ("C:\\a\\b\\", "ext4.vhdx"),
                 ("\\\\?\\C:\\a\\b", "ext4.vhdx"), ("\\\\?\\UNC\\srv\\sh\\a", "ext4.vhdx"),
                 ("C:\\a", ""), ("", "ext4.vhdx"), ("C:\\Benutzer\\Jürgen\\wsl", "ext4.vhdx"),
-                ("   ", "ext4.vhdx"), ("C:\\", "ext4.vhdx"))):
+                ("   ", "ext4.vhdx"), ("C:\\", "ext4.vhdx"),
+                # an absent VhdFileName: WSL's default ext4.vhdx on both sides
+                ("\\\\?\\C:\\a\\b", ""), ("C:\\a", " "), ("   ", ""))):
             cases.append(dict(id=f"c{i}", base=base, vhd=vhd))
         d = tempfile.mkdtemp(dir=self.tmp)
         cf = os.path.join(d, "cases.jsonl")

@@ -184,12 +184,17 @@ def _lxss_distro_entry(distro: str = WSL_DISTRO_NAME) -> tuple[bool, str, str]:
 def lxss_disk_path(base_path: str, vhd_file_name: str) -> str:
     """Pure: BasePath (as WSL stores it, ``\\\\?\\C:\\…``,
     ``\\\\?\\UNC\\srv\\…`` or plain) + VhdFileName -> the disk's path;
-    "" when either is blank. Twin of wsl_distro_state.ps1::Resolve-LxssDiskPath,
-    compared over one table by test_installer_pwsh_executed.py::DiskPathTwinExecutedTest."""
+    "" when BasePath is blank. A blank or absent VhdFileName is WSL's own
+    default, ``ext4.vhdx``: WSL reads the value with that default and writes it
+    only when a name was given, so an older registration may lack it. Twin of
+    wsl_distro_state.ps1::Resolve-LxssDiskPath, compared over one table by
+    test_installer_pwsh_executed.py::DiskPathTwinExecutedTest."""
     base = str(base_path or "")
     vhd = str(vhd_file_name or "")
-    if not base.strip() or not vhd.strip():
+    if not base.strip():
         return ""
+    if not vhd.strip():
+        vhd = "ext4.vhdx"
     if base[:8].casefold() == "\\\\?\\unc\\":
         base = "\\\\" + base[8:]
     elif base.startswith("\\\\?\\"):

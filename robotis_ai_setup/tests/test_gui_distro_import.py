@@ -466,7 +466,12 @@ class WslDistroDiskTest(unittest.TestCase):
         self.assertEqual(p("\\\\?\\UNC\\srv\\sh\\a", "ext4.vhdx"), "\\\\srv\\sh\\a\\ext4.vhdx")
         self.assertEqual(p("C:\\a\\b\\", "ext4.vhdx"), "C:\\a\\b\\ext4.vhdx")
         self.assertEqual(p("", "ext4.vhdx"), "")
-        self.assertEqual(p("C:\\a", ""), "")
+        # WSL reads an absent VhdFileName as ext4.vhdx and writes it only when a
+        # name was given, so an older registration may lack it.
+        self.assertEqual(p("C:\\a", ""), "C:\\a\\ext4.vhdx")
+        self.assertEqual(p("\\\\?\\C:\\a\\b", " "), "C:\\a\\b\\ext4.vhdx")
+        self.assertEqual(p("C:\\a", None), "C:\\a\\ext4.vhdx")
+        self.assertEqual(p("   ", ""), "")
 
     def test_off_windows_the_store_is_unreadable_and_the_state_unknown(self):
         if os.name == "nt":

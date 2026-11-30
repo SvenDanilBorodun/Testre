@@ -2092,9 +2092,13 @@ class EduBoticsApp:
                 self._set_status("EduBotics-Umgebung fehlt trotz erfolgreicher Einrichtung — PC neu starten")
                 return
             self._log("EduBotics-Umgebung ist noch nicht eingerichtet.")
-            if not wsl_bridge.is_wsl_available():
+            if not self._finalize_completed and not wsl_bridge.is_wsl_available():
                 # No working WSL: installing it needs admin, which is the
                 # elevated finalize's part (UAC; re-entrancy-guarded inside).
+                # Only until finalize reported done this session: its exit 0
+                # re-runs this scan, so asking it again while `wsl --status`
+                # still fails would loop the student through UAC prompts. After
+                # that the account's own import runs and says what is wrong.
                 self.root.after(0, self._prompt_finalize_install)
                 return
             # A WSL registration belongs to ONE Windows account, so this

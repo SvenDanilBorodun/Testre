@@ -1134,7 +1134,7 @@ class PrerequisiteRegistrationRoutingTest(unittest.TestCase):
     flag proves: setup is unfinished, not that a restart is pending."""
 
     def _make(self, *, registration="registered", reboot_pending=False, wsl_available=True,
-              import_completed=False):
+              import_completed=False, finalize_completed=False):
         events, logs, statuses, calls = [], [], [], {}
 
         def _registration(attempts=1, delay_s=5.0):
@@ -1167,7 +1167,7 @@ class PrerequisiteRegistrationRoutingTest(unittest.TestCase):
         method = _load_method("_run_prerequisite_checks_body", ns)
         owner = types.SimpleNamespace(
             _log=logs.append, _set_status=statuses.append,
-            _reboot_required_pending=lambda: reboot_pending, _finalize_completed=False,
+            _reboot_required_pending=lambda: reboot_pending, _finalize_completed=finalize_completed,
             _import_completed=import_completed,
             _import_distro_for_this_account=lambda **kw: events.append("import"),
             _prompt_rebuild_distro=lambda: events.append("rebuild_prompt"),
@@ -1208,6 +1208,17 @@ class PrerequisiteRegistrationRoutingTest(unittest.TestCase):
         method, owner, events, logs, _s, _c = self._make(registration="absent", wsl_available=False)
         method(owner)
         self.assertEqual(events, ["finalize"])
+
+    def test_an_absent_distro_after_finalize_reported_done_never_runs_finalize_again(self):
+        """finalize's exit 0 latches _finalize_completed and re-runs this scan.
+        When `wsl --status` still fails after it, a second finalize would ask
+        for UAC again, exit 0 again and re-run the scan again — an endless UAC
+        loop. Once the elevated part reported done, the account's own import
+        runs instead and reports its own German words."""
+        method, owner, events, logs, _s, _c = self._make(
+            registration="absent", wsl_available=False, finalize_completed=True)
+        method(owner)
+        self.assertEqual(events, ["import"])
 
     def test_an_absent_distro_after_a_reported_import_success_does_not_loop(self):
         method, owner, events, logs, statuses, _c = self._make(registration="absent", import_completed=True)

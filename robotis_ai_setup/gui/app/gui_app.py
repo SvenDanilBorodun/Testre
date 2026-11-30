@@ -528,9 +528,9 @@ def _primary_lan_ip() -> str:
 # finalize_install.ps1 — the whole reason 10 and 12 became dead code and every
 # failure reported "Neustart erforderlich" is that these two halves were owned
 # by different people and only one of them moved.
-FINALIZE_EXIT_DONE = 0      # import + pull succeeded; the flag was cleared
+FINALIZE_EXIT_DONE = 0      # done; under the GUI's -SkipDistroWork, the elevated part only
 FINALIZE_EXIT_REBOOT = 10   # host reboot still required; nothing installed yet
-FINALIZE_EXIT_CONSENT = 12  # rootfs rebuild needs consent -> re-run the installer
+FINALIZE_EXIT_CONSENT = 12  # default mode only: rebuild consent -> _prompt_rebuild_distro
 FINALIZE_EXIT_VIRT = 11     # WSL2 could not start a VM -> the remedy in the marker
 
 # Why 11 is its OWN code and not folded into 10: a restart is not (or no
@@ -961,10 +961,11 @@ class EduBoticsApp:
         # State
         self.hardware = device_manager.HardwareConfig()
         self.cameras: list[device_manager.CameraDevice] = []
-        # Set once finalize_install.ps1 reports FINALIZE_EXIT_DONE, so a
-        # .reboot_required it could not delete can't re-route the rest of the
-        # session back into finalize. Session-scoped on purpose: a next launch
-        # retries the (idempotent) finalize once, which retries the delete.
+        # Set once finalize_install.ps1 reports FINALIZE_EXIT_DONE, so neither
+        # a .reboot_required it could not delete nor a `wsl --status` that
+        # still fails can re-route the rest of the session back into finalize.
+        # Session-scoped on purpose: a next launch retries the (idempotent)
+        # finalize once, which retries the delete.
         self._finalize_completed = False
         # The account's own, un-elevated import (_import_distro_for_this_account):
         # running now, and reported success once this session — the second
@@ -2045,16 +2046,17 @@ class EduBoticsApp:
         if resolved:
             self._log(f"usbipd: OK ({resolved})")
 
-        # A pending-reboot install deferred the distro import + image pull to a
-        # post-reboot finalize: install_prerequisites.ps1 wrote .reboot_required
-        # (after a DISM rc=3010) and the .iss ShouldImportDistro/ShouldPullImages
-        # gates skipped Steps 4+5. On a FRESH install the distro is missing and
-        # the branch below already routes to finalize; but on an UPGRADE the old
-        # distro survives, so without this the GUI would silently pull images
-        # itself and never complete finalize / clear the flag / prune superseded
-        # tags (the v2.13.0 pilot incident). Route BOTH cases through finalize,
-        # which clears the flag, re-imports ONLY if the rootfs actually changed,
-        # pulls, and prunes.
+        # A pending-reboot install deferred the distro import + image pull:
+        # install_prerequisites.ps1 wrote .reboot_required (after a DISM
+        # rc=3010) and the .iss ShouldImportDistro/ShouldPullImages gates
+        # skipped Steps 4+5. Whatever the registration, the elevated finalize
+        # runs first. The GUI runs it with -SkipDistroWork, so it asks the
+        # reboot verdict (exit 10 while a restart is still owed) and, on exit 0,
+        # clears the flag; it imports, pulls and prunes nothing. Its exit 0
+        # re-runs this scan, which then sets the environment up itself: an
+        # absent distro through the account's own import, an outdated rootfs
+        # through the rebuild consent, the images pulled and superseded tags
+        # pruned below, as on any launch.
         #
         # The flag means "deferred work outstanding", not "reboot needed" — the
         # reason only ever comes from finalize's exit code. _finalize_completed
@@ -2695,12 +2697,11 @@ class EduBoticsApp:
         The installer writes this (under {app}\\scripts) when a Windows feature
         enable returned DISM rc=3010, and the .iss ShouldImportDistro /
         ShouldPullImages gates then skip the distro import + image pull until a
-        reboot. On a FRESH install the distro is missing and the prereq check
-        routes to finalize anyway; on an UPGRADE the old distro survives, so
-        without reading this flag the GUI would silently pull images itself and
-        never complete finalize / clear the flag / prune (the v2.13.0 pilot
-        incident). Read-only (the flag lives under Program Files; only the
-        elevated finalize_install.ps1 can clear it)."""
+        reboot. Without reading this flag the GUI would set the environment up
+        and pull images before the elevated finalize asked whether a restart is
+        still owed, and nothing would clear the flag (the v2.13.0 pilot incident
+        was the upgrade case). Read-only (the flag lives under Program Files;
+        only the elevated finalize_install.ps1 can clear it)."""
         from .constants import INSTALL_DIR
         for p in (
             os.path.join(INSTALL_DIR, "scripts", ".reboot_required"),              # production

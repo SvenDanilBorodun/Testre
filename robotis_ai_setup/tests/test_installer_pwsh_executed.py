@@ -129,10 +129,27 @@ function Get-CimInstance {
 }
 # Windows semantics for the dot-named flag file: on Unix a leading dot makes
 # Get-Item skip it unless -Force; on Windows ".reboot_required" is not hidden.
+# -Force is ACCEPTED (and always forwarded): the importer's pre-existing
+# InstallRoot check and its disk probes pass it, and a mock that rejected it
+# made that whole branch unreachable under test (Phase 0 spec, probe P5).
 function Get-Item {
     [CmdletBinding()]
-    param([Parameter(Position = 0)][string[]]$Path, [string[]]$LiteralPath)
+    param([Parameter(Position = 0)][string[]]$Path, [string[]]$LiteralPath, [switch]$Force)
+    $null = $PSBoundParameters.Remove('Force')
     Microsoft.PowerShell.Management\Get-Item @PSBoundParameters -Force
+}
+# A file's owner, as Get-Acl reports it (there is no Get-Acl off Windows).
+# MOCK_ACL = "<sid>|<DOMAIN\name>"; unset or "throws" -> the read fails, like an
+# ACL nobody may read. One owner for every file the scenario asks about.
+function Get-Acl {
+    [CmdletBinding()]
+    param([Parameter(Position = 0)][string[]]$Path, [string[]]$LiteralPath)
+    $spec = [string]$env:MOCK_ACL
+    if ((-not $spec) -or ($spec -eq "throws")) { throw [System.UnauthorizedAccessException]::new("Zugriff verweigert (mock)") }
+    $parts = $spec -split "\|", 2
+    $o = [pscustomobject]@{ SidForMock = $parts[0]; Owner = $(if ($parts.Count -gt 1) { $parts[1] } else { "" }) }
+    $o | Add-Member -MemberType ScriptMethod -Name GetOwner -Value { param($t) [pscustomobject]@{ Value = $this.SidForMock } }
+    return $o
 }
 function Get-Volume { [CmdletBinding()] param([string]$DriveLetter) return [pscustomobject]@{ SizeRemaining = [int64]100GB } }
 function Get-PnpDevice { [CmdletBinding()] param([switch]$PresentOnly) return $null }
@@ -154,6 +171,8 @@ function Get-Service {
 # The per-user WSL registration store. Only HKCU: paths are mocked, and only when
 # MOCK_LXSS is set: "missing" (no Lxss key = nothing ever registered),
 # "throws" (unreadable), "none" (key present, no distros) or "Name1;Name2".
+# An entry may carry its disk as "Name|BasePath|VhdFileName"; GetValue answers
+# DistributionName / BasePath / VhdFileName from it ("" when absent).
 # Unset -> the real cmdlet, which off Windows has no HKCU: drive = unreadable.
 function Get-ChildItem {
     [CmdletBinding()]
@@ -168,8 +187,18 @@ function Get-ChildItem {
                 $out = @()
                 foreach ($n in ([string]$env:MOCK_LXSS -split ";")) {
                     if (-not $n) { continue }
-                    $o = [pscustomobject]@{ DistroNameForMock = $n }
-                    $o | Add-Member -MemberType ScriptMethod -Name GetValue -Value { param($v) $this.DistroNameForMock }
+                    $f = @($n -split "\|")
+                    $o = [pscustomobject]@{
+                        DistroNameForMock = $f[0]
+                        BasePathForMock   = $(if ($f.Count -gt 1) { $f[1] } else { "" })
+                        VhdForMock        = $(if ($f.Count -gt 2) { $f[2] } else { "" })
+                    }
+                    $o | Add-Member -MemberType ScriptMethod -Name GetValue -Value {
+                        param($v)
+                        if ($v -eq 'BasePath') { return $this.BasePathForMock }
+                        if ($v -eq 'VhdFileName') { return $this.VhdForMock }
+                        return $this.DistroNameForMock
+                    }
                     $out += $o
                 }
                 return $out
@@ -773,15 +802,53 @@ if args[:1] == ["--version"]:
     emit("WSL-Version: 2.5.10.0\r\nKernelversion: 6.6.87.2-1\r\n"); sys.exit(0)
 if args[:1] in (["--install"], ["--update"]):
     sys.exit(0)
+_HCS_TEXT = ("Der Vorgang konnte nicht gestartet werden, da ein erforderliches Feature nicht installiert ist.\r\n"
+             "Fehlercode: Wsl/Service/RegisterDistro/CreateVm/HCS/HCS_E_SERVICE_NOT_AVAILABLE\r\n")
+_EXISTS_TEXT = ("Die Datei ist bereits vorhanden.\r\n"
+                "Fehlercode: Wsl/Service/RegisterDistro/ERROR_FILE_EXISTS\r\n")
+def registered_disk(name):
+    # Like WSL: a registration's disk is BasePath + VhdFileName (the mocked
+    # HKCU store, "Name|BasePath|VhdFileName" in MOCK_LXSS), and an absent
+    # VhdFileName reads as WSL's default ext4.vhdx (DistributionRegistration.h).
+    for entry in os.environ.get("MOCK_LXSS", "").split(";"):
+        f = entry.split("|")
+        if len(f) >= 2 and f[0].lower() == name.lower() and f[1]:
+            vhd = f[2] if len(f) >= 3 and f[2].strip() else "ext4.vhdx"
+            return (f[1].rstrip("/\\") + "/" + vhd).replace("\\", "/")
+    return ""
 if args[:1] == ["--unregister"]:
+    # WSL deletes the registration's disk with it (LxssUserSession.cpp,
+    # UnregisterDistribution); a missing disk is skipped.
+    disk = registered_disk(args[1] if len(args) > 1 else "")
+    if disk and os.path.exists(disk):
+        os.remove(disk)
     for n in ("registered", "vm_dead", "no_stamp", "stamp"):
         if os.path.exists(p(n)):
             os.remove(p(n))
     sys.exit(0)
 if args[:1] == ["--import"]:
+    # `wsl --import <name> <dir> <tar>`: CreateVhd refuses a file that is
+    # already there (ERROR_FILE_EXISTS), creates nothing and deletes nothing —
+    # before any scenario mode, because that is WSL's own check.
+    target_dir = args[2].replace("\\", "/") if len(args) > 2 else ""
+    target = os.path.join(target_dir, "ext4.vhdx")
+    if target_dir and os.path.exists(target):
+        emit(_EXISTS_TEXT); sys.exit(255)
+    def create_disk():
+        os.makedirs(target_dir, exist_ok=True)
+        with open(target, "wb") as fh:
+            fh.write(b"NEW-DISK")
     mode = rd("import_mode", "ok")
     if mode == "ok":
+        create_disk()
         open(p("registered"), "w").close(); sys.exit(0)
+    if mode == "create_then_fail":
+        # WSL created the disk and was killed before its own cleanup (S8).
+        create_disk(); emit(_HCS_TEXT); sys.exit(255)
+    if mode == "race":
+        # The target was free at the script's check; WSL then found a file
+        # (another import, or another own distro on the same path) (S7).
+        create_disk(); emit(_EXISTS_TEXT); sys.exit(255)
     if mode == "hcs":
         emit("Der Vorgang konnte nicht gestartet werden, da ein erforderliches Feature nicht installiert ist.\r\n"
              "Fehlercode: Wsl/Service/RegisterDistro/CreateVm/HCS/HCS_E_SERVICE_NOT_AVAILABLE\r\n")
@@ -832,7 +899,8 @@ sys.exit(0)
 
 _WRAPPER_PS = r'''
 param([string]$Script, [string]$LogPath = "", [string]$MarkerPath = "", [switch]$Destructive,
-      [switch]$Preserve, [switch]$PostReboot)
+      [switch]$Preserve, [switch]$PostReboot, [switch]$ReplaceMissing, [switch]$ForceReimport,
+      [string]$InstallRoot = "")
 ''' + _MOCKS_PS + r'''
 $ErrorActionPreference = "Continue"
 $splat = @{}
@@ -841,6 +909,9 @@ if ($MarkerPath) { $splat["MarkerPath"] = $MarkerPath }
 if ($Destructive) { $splat["AllowDestructiveReimport"] = $true }
 if ($Preserve) { $splat["PreserveExistingRebootFlag"] = $true }
 if ($PostReboot) { $splat["PostReboot"] = $true }
+if ($ReplaceMissing) { $splat["ReplaceMissingDisk"] = $true }
+if ($ForceReimport) { $splat["Force"] = $true }
+if ($InstallRoot) { $splat["InstallRoot"] = $InstallRoot }
 $global:LASTEXITCODE = 0
 & $Script @splat
 exit $LASTEXITCODE
@@ -849,6 +920,16 @@ exit $LASTEXITCODE
 _ELEVATED_NEEDLE = ("[bool]([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]"
                     "::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)")
 _BUILD_GATE_NEEDLE = "if ($osVersion.Build -lt 22000) {"
+# The three identity readers have no meaning off Windows (WindowsIdentity throws
+# PlatformNotSupportedException), so the COPIED scripts read the scenario from
+# the environment instead. Each needle is the reader's exact expression text,
+# asserted found, so a rename fails loudly instead of testing something else.
+_USER_SID_NEEDLE = "[System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value"
+_IS_SYSTEM_NEEDLE = "[Security.Principal.WindowsIdentity]::GetCurrent().IsSystem"
+# The account the tests run as, and two others.
+_OWN_SID = "S-1-5-21-1-2-3-1001"
+_OTHER_ACL = "S-1-5-21-1-2-3-1002|PC01\\Lehrer"
+_GROUP_ACL = "S-1-5-32-544|VORDEFINIERT\\Administratoren"
 
 
 @unittest.skipIf(sys.platform == "win32", "a real wsl.exe would shadow the fake on Windows")
@@ -858,18 +939,19 @@ class _InstallerSandbox(_PwshCase):
     def _sandbox(self, *, flag=None, flag_age=0, boot_age=1800, status="0", feat="", hv="false",
                  vfe="true", import_mode="hcs", images=False, registered=False, vm_dead=False,
                  no_stamp=False, list_mode="ok", lxss=None, svc="vmcompute=Stopped/Manual;WslService=Running/Automatic",
-                 stamp=None, import_text=None):
+                 stamp=None, import_text=None, acl=None, user_sid=_OWN_SID, elevated="1", is_system="0"):
         base = tempfile.mkdtemp(dir=self.tmp)
         scripts = os.path.join(base, "app", "scripts")
         shutil.copytree(_SCRIPTS, scripts)
-        fin = os.path.join(scripts, "finalize_install.ps1")
-        src = open(fin, encoding="utf-8-sig").read()
-        self.assertIn(_ELEVATED_NEEDLE, src, "host-only substitution target moved")
-        open(fin, "w", encoding="utf-8-sig").write(src.replace(_ELEVATED_NEEDLE, "$true"))
-        pre = os.path.join(scripts, "install_prerequisites.ps1")
-        src = open(pre, encoding="utf-8-sig").read()
-        self.assertIn(_BUILD_GATE_NEEDLE, src, "host-only substitution target moved")
-        open(pre, "w", encoding="utf-8-sig").write(src.replace(_BUILD_GATE_NEEDLE, "if ($false) {"))
+        self._substitute(os.path.join(scripts, "finalize_install.ps1"), _ELEVATED_NEEDLE, "$true")
+        self._substitute(os.path.join(scripts, "install_prerequisites.ps1"), _BUILD_GATE_NEEDLE, "if ($false) {")
+        # The disk-ownership readers (Phase 0): who runs, elevated or not, and
+        # whether as SYSTEM — read from the scenario instead of Windows.
+        distro = os.path.join(scripts, "wsl_distro_state.ps1")
+        self._substitute(distro, _USER_SID_NEEDLE, "$env:MOCK_USER_SID")
+        self._substitute(distro, _ELEVATED_NEEDLE, '([string]$env:MOCK_ELEVATED -eq "1")')
+        self._substitute(os.path.join(scripts, "import_edubotics_wsl.ps1"), _IS_SYSTEM_NEEDLE,
+                         '([string]$env:MOCK_IS_SYSTEM -eq "1")')
         rootfs = os.path.join(base, "app", "wsl_rootfs")
         os.makedirs(rootfs)
         with open(os.path.join(rootfs, "edubotics-rootfs.tar.gz"), "wb") as fh:
@@ -911,17 +993,76 @@ class _InstallerSandbox(_PwshCase):
             os.utime(flag_path, (now - flag_age, now - flag_age))
         progdata = os.path.join(base, "ProgramData")
         os.makedirs(progdata)
+        localdata = os.path.join(base, "LocalAppData")
+        os.makedirs(localdata)
         env = {"PATH": bindir + os.pathsep + os.environ.get("PATH", ""), "FAKEWSL_STATE": state,
                "MOCK_FEAT": feat, "MOCK_HV": hv, "MOCK_VFE": vfe, "ProgramData": progdata, "MOCK_SVC": svc,
-               "MOCK_BOOT": dt.datetime.fromtimestamp(now - boot_age).isoformat(timespec="seconds")}
+               "MOCK_BOOT": dt.datetime.fromtimestamp(now - boot_age).isoformat(timespec="seconds"),
+               "LOCALAPPDATA": localdata, "MOCK_USER_SID": user_sid, "MOCK_ELEVATED": elevated,
+               "MOCK_IS_SYSTEM": is_system}
         if lxss is not None:
             env["MOCK_LXSS"] = lxss
+        if acl is not None:
+            env["MOCK_ACL"] = acl
         return dict(base=base, scripts=scripts, state=state, flag=flag_path, env=env,
-                    flag_mtime=(now - flag_age) if flag is not None else None, logs=progdata)
+                    flag_mtime=(now - flag_age) if flag is not None else None, logs=progdata,
+                    localappdata=localdata, programdata=progdata)
+
+    def _target(self, sb):
+        """The importer's default disk: %LOCALAPPDATA%\\EduBotics\\wsl\\ext4.vhdx."""
+        return os.path.join(sb["localappdata"], "EduBotics", "wsl", "ext4.vhdx")
+
+    @staticmethod
+    def _put(path, data):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "wb") as fh:
+            fh.write(data)
+
+    @staticmethod
+    def _bytes(path):
+        if not os.path.exists(path):
+            return None
+        with open(path, "rb") as fh:
+            return fh.read()
+
+    def _own_disk(self, sb, acl=None):
+        """This account's registration owns the disk at the default target —
+        the shape every distro this release imports has. Returns the disk
+        path as the registry spells it (BasePath + "\\" + VhdFileName)."""
+        base_path = os.path.join(sb["localappdata"], "EduBotics", "wsl")
+        self._put(self._target(sb), b"OWN-DATASETS")
+        sb["env"]["MOCK_LXSS"] = f"EduBotics|{base_path}|ext4.vhdx"
+        sb["env"]["MOCK_ACL"] = acl if acl is not None else f"{_OWN_SID}|PC01\\Schueler"
+        return base_path + "\\ext4.vhdx"
+
+    def _substitute(self, path, needle, replacement):
+        src = open(path, encoding="utf-8-sig").read()
+        self.assertIn(needle, src, f"host-only substitution target moved in {os.path.basename(path)}")
+        with open(path, "w", encoding="utf-8-sig") as fh:
+            fh.write(src.replace(needle, replacement))
 
     def _calls(self, sb):
         path = os.path.join(sb["state"], "calls.log")
         return open(path).read().splitlines() if os.path.exists(path) else []
+
+    def _import_directly(self, sb, destructive=False, *extra):
+        """import_edubotics_wsl.ps1 run on its own, as the installer's Step 4
+        (destructive = -AllowDestructiveReimport) or the GUI runs it."""
+        args = ["-Script", os.path.join(sb["scripts"], "import_edubotics_wsl.ps1")]
+        if destructive:
+            args.append("-Destructive")
+        args.extend(extra)
+        r = self._ps("wrapper.ps1", _WRAPPER_PS, *args, env=sb["env"])
+        return r.returncode, r.stdout.decode("utf-8", "replace")
+
+    def _finalize(self, sb, *extra):
+        log = os.path.join(sb["logs"], "edubotics_finalize.log")
+        marker = os.path.join(sb["logs"], "edubotics_finalize.marker")
+        r = self._ps("wrapper.ps1", _WRAPPER_PS, "-Script", os.path.join(sb["scripts"], "finalize_install.ps1"),
+                     "-LogPath", log, "-MarkerPath", marker, *extra, env=sb["env"])
+        transcript = open(log, encoding="utf-8", errors="replace").read() if os.path.exists(log) else ""
+        mark = open(marker, encoding="utf-8-sig").read() if os.path.exists(marker) else ""
+        return r.returncode, transcript, mark
 
 
 def _finalize_const(name):
@@ -942,15 +1083,6 @@ def _problem_with_code(name, code):
 
 
 class FinalizeEndToEndTest(_InstallerSandbox):
-
-    def _finalize(self, sb):
-        log = os.path.join(sb["logs"], "edubotics_finalize.log")
-        marker = os.path.join(sb["logs"], "edubotics_finalize.marker")
-        r = self._ps("wrapper.ps1", _WRAPPER_PS, "-Script", os.path.join(sb["scripts"], "finalize_install.ps1"),
-                     "-LogPath", log, "-MarkerPath", marker, env=sb["env"])
-        transcript = open(log, encoding="utf-8", errors="replace").read() if os.path.exists(log) else ""
-        mark = open(marker, encoding="utf-8-sig").read() if os.path.exists(marker) else ""
-        return r.returncode, transcript, mark
 
     def _imported(self, sb):
         return any(c.startswith("--import") for c in self._calls(sb))
@@ -1170,13 +1302,6 @@ class FinalizeEndToEndTest(_InstallerSandbox):
     # The stamp read (`wsl -d EduBotics -- cat /etc/edubotics-rootfs-version`)
     # fails both on a distro that predates the stamp AND on one whose hypervisor
     # is dead. Only the first earns the one-final destructive re-import.
-    def _import_directly(self, sb, destructive):
-        args = ["-Script", os.path.join(sb["scripts"], "import_edubotics_wsl.ps1")]
-        if destructive:
-            args.append("-Destructive")
-        r = self._ps("wrapper.ps1", _WRAPPER_PS, *args, env=sb["env"])
-        return r.returncode, r.stdout.decode("utf-8", "replace")
-
     def test_an_existing_distro_that_cannot_start_is_not_a_rootfs_question(self):
         """finalize on an upgrade: an existing distro, a hypervisor that will not
         start, a verdict of Unknown. It used to exit 12 („Neuaufbau erforderlich —
@@ -1210,6 +1335,7 @@ class FinalizeEndToEndTest(_InstallerSandbox):
         answered the probe and the stamp file does not exist."""
         sb = self._sandbox(flag=None, boot_age=600, hv="true", vfe="true", import_mode="ok",
                            registered=True, no_stamp=True)
+        self._own_disk(sb)
         rc, out = self._import_directly(sb, destructive=False)
         self.assertEqual(rc, 12, out[-3000:])
         self.assertNotIn("--unregister EduBotics", self._calls(sb))
@@ -1300,6 +1426,7 @@ class FinalizeEndToEndTest(_InstallerSandbox):
         rebuilt with it."""
         sb = self._sandbox(flag=None, boot_age=600, hv="true", vfe="true", import_mode="ok",
                            registered=True, stamp="6", images=True)
+        self._own_disk(sb)
         rc, out = self._import_directly(sb, destructive=False)
         self.assertEqual(rc, 12, out[-3000:])
         self.assertIn("Vorhandene Rootfs-Version '6' passt nicht zur neuen Version '7'", out)
@@ -1362,6 +1489,529 @@ class FinalizeEndToEndTest(_InstallerSandbox):
         self.assertEqual(rc, 1, out[-3000:])
         self.assertIn("Prüfen Sie: Antivirus-Ausnahme, genug Speicherplatz", out)
         self.assertTrue(any(c.startswith("--import") for c in self._calls(sb)))
+
+
+def _import_const(name):
+    """A German $CONSTANT from import_edubotics_wsl.ps1, read from the real file."""
+    import re
+    src = open(os.path.join(_SCRIPTS, "import_edubotics_wsl.ps1"), encoding="utf-8-sig").read()
+    m = re.search(r'(?m)^\$%s\s*=\s*"([^"]*)"' % re.escape(name), src)
+    assert m, f"${name} is no longer a one-line assignment in import_edubotics_wsl.ps1"
+    return m.group(1)
+
+
+def _report(out):
+    """The importer's EDUBOTICS_REPORT_<KEY>=<value> lines; a later line wins."""
+    found = {}
+    for line in out.splitlines():
+        line = line.strip()
+        if line.startswith("EDUBOTICS_REPORT_") and "=" in line:
+            key, _, value = line[len("EDUBOTICS_REPORT_"):].partition("=")
+            found[key] = value
+    return found
+
+
+def _printed_root(out):
+    """The `Zielordner:` the importer printed — the {ordner} it names."""
+    for line in out.splitlines():
+        if "Zielordner: " in line:
+            return line.split("Zielordner: ", 1)[1].strip()
+    return None
+
+
+class DiskSafetyExecutedTest(_InstallerSandbox):
+    """Phase 0 (spec A §2): the importer never deletes a disk and never imports
+    over one it cannot prove is free.
+
+    Until 2.41.5 a failed `wsl --import` ran `Remove-Item <InstallRoot>\\ext4.vhdx`.
+    WSL itself deletes every disk it created during a failed import, so that line
+    only ever deleted a disk WSL had refused because it was ALREADY there — on a
+    shared ProgramData folder, another Windows account's datasets (probe P4). The
+    harness could not see it: its Get-Item mock rejected -Force and its fake wsl
+    ignored the target directory (P5)."""
+
+    _FOREIGN = b"OTHER-ACCOUNTS-DATASETS"
+
+    def _shared_disk(self, sb):
+        path = os.path.join(sb["programdata"], "EduBotics", "wsl", "ext4.vhdx")
+        self._put(path, self._FOREIGN)
+        return path
+
+    def _imports(self, sb):
+        return [c for c in self._calls(sb) if c.startswith("--import")]
+
+    def _marker_pair(self, marker):
+        lines = marker.splitlines()
+        self.assertTrue(lines and lines[0].startswith("FAILED "), marker)
+        self.assertEqual(len(lines), 3, marker)
+        return lines[1], lines[2]
+
+    def _assert_root_is_local(self, sb, out):
+        root = _printed_root(out)
+        self.assertIsNotNone(root, "the importer names its target folder")
+        self.assertEqual(root.replace("\\", "/"),
+                         os.path.join(sb["localappdata"], "EduBotics", "wsl"))
+        return root
+
+    def test_a_disk_at_the_target_is_never_imported_over_or_deleted(self):
+        """S2–S4: this account has no registration and a disk file sits at its
+        own target. Whoever owns it, nothing is imported and nothing deleted;
+        the words name what the owner read proved."""
+        cells = (
+            ("own", f"{_OWN_SID}|PC01\\Schueler", "own", "DISK_OWN_PROBLEM_DE"),
+            ("other", _OTHER_ACL, "other", "DISK_OTHER_PROBLEM_DE"),
+            ("unknown", "throws", "unknown", "DISK_UNKNOWN_PROBLEM_DE"),
+            ("group", _GROUP_ACL, "unknown", "DISK_UNKNOWN_PROBLEM_DE"),
+        )
+        for label, acl, kind, const in cells:
+            for entry in ("import", "finalize"):
+                with self.subTest(owner=label, entry=entry):
+                    sb = self._sandbox(flag=None, boot_age=600, hv="true", vfe="true",
+                                       import_mode="ok", images=True, acl=acl)
+                    target = self._target(sb)
+                    self._put(target, self._FOREIGN)
+                    if entry == "import":
+                        rc, out = self._import_directly(sb, True)
+                        marker = ""
+                    else:
+                        rc, out, marker = self._finalize(sb)
+                    self.assertEqual(rc, 13, out[-3000:])
+                    self.assertEqual(self._imports(sb), [], "nothing is imported over the file")
+                    self.assertEqual(self._bytes(target), self._FOREIGN, "the file is never deleted")
+                    root = self._assert_root_is_local(sb, out)
+                    problem = _import_const(const).replace("{ordner}", root).replace("{konto}", "PC01\\Lehrer")
+                    self.assertIn(problem, out)
+                    self.assertIn(_import_const("DISK_IN_THE_WAY_NEXTSTEP_DE"), out)
+                    report = _report(out)
+                    self.assertEqual(report.get("DISK_OWNER_KIND"), kind)
+                    self.assertEqual(report.get("DISK_ROLE"), "target")
+                    self.assertEqual(report.get("DISK_PATH", "").replace("\\", "/"), target)
+                    if entry == "finalize":
+                        self.assertEqual(self._marker_pair(marker),
+                                         (problem, _import_const("DISK_IN_THE_WAY_NEXTSTEP_DE")))
+
+    def test_sequence_a_leaves_the_shared_programdata_disk_alone(self):
+        """S5, research 03 Sequence A: a second account's finalize, another
+        account's disk in the shared ProgramData folder. It used to be refused
+        by WSL and then deleted by the importer; now this account gets its own
+        folder and the shared disk is not touched."""
+        sb = self._sandbox(flag=None, boot_age=600, hv="true", vfe="true", import_mode="ok", images=True)
+        shared = self._shared_disk(sb)
+        rc, transcript, marker = self._finalize(sb)
+        self.assertEqual(rc, 0, transcript[-3000:])
+        imports = self._imports(sb)
+        self.assertEqual(len(imports), 1, imports)
+        target_dir = imports[0].split(" ")[2].replace("\\", "/")
+        self.assertEqual(target_dir, os.path.join(sb["localappdata"], "EduBotics", "wsl"))
+        self.assertEqual(self._bytes(shared), self._FOREIGN)
+        self.assertTrue(marker.startswith("SUCCESS "), marker)
+
+    def test_an_explicit_shared_install_root_refuses_too(self):
+        """S6: research 03 Sequence B by hand — the shared folder named
+        explicitly. Refused with the other account named, nothing deleted."""
+        sb = self._sandbox(flag=None, boot_age=600, hv="true", vfe="true", import_mode="ok",
+                           acl=_OTHER_ACL)
+        shared = self._shared_disk(sb)
+        rc, out = self._import_directly(sb, True, "-InstallRoot",
+                                        os.path.join(sb["programdata"], "EduBotics", "wsl"))
+        self.assertEqual(rc, 13, out[-3000:])
+        self.assertEqual(self._imports(sb), [])
+        self.assertEqual(self._bytes(shared), self._FOREIGN)
+        self.assertEqual(_report(out).get("DISK_OWNER_KIND"), "other")
+        self.assertIn("(PC01\\Lehrer)", out)
+
+    def test_wsl_refusing_an_existing_file_is_named_not_deleted(self):
+        """S7: the target was free when the importer looked, and WSL then found
+        a file there (ERROR_FILE_EXISTS). That file is never deleted."""
+        sb = self._sandbox(flag=None, boot_age=600, hv="true", vfe="true", import_mode="race",
+                           acl=f"{_OWN_SID}|PC01\\Schueler")
+        rc, out = self._import_directly(sb, True)
+        self.assertEqual(rc, 13, out[-3000:])
+        self.assertEqual(self._bytes(self._target(sb)), b"NEW-DISK")
+        self.assertIn("ERROR_FILE_EXISTS", out, "wsl's own words are echoed")
+        self.assertEqual(_report(out).get("DISK_ROLE"), "target")
+        self.assertNotIn("Antivirus-Ausnahme", out, "a file in the way is not a disk/antivirus question")
+
+    def test_a_failed_import_deletes_nothing(self):
+        """S8: WSL created the disk and died before its own cleanup. Whatever is
+        there stays; the failure is classified as before (hypervisor: 11)."""
+        sb = self._sandbox(flag=None, boot_age=600, hv="null", vfe="null", import_mode="create_then_fail")
+        rc, out = self._import_directly(sb, True)
+        self.assertEqual(rc, 11, out[-3000:])
+        self.assertEqual(self._bytes(self._target(sb)), b"NEW-DISK")
+
+    def test_the_rebuild_gate(self):
+        """S13/S18 and D-A4: a consented rebuild unregisters only a disk proven
+        this account's — or, un-elevated, one whose owner cannot be proven
+        another's. WSL deletes the registration's disk under the CALLER's token,
+        so an elevated unregister of another account's disk would delete it."""
+        allowed = {
+            ("own", "1"), ("own", "0"),
+            ("throws", "0"), ("group", "0"),
+            ("unknown-path", "0"),
+        }
+        acls = {"own": f"{_OWN_SID}|PC01\\Schueler", "other": _OTHER_ACL,
+                "throws": "throws", "group": _GROUP_ACL}
+        cells = [(o, e) for o in ("own", "other", "throws", "group", "unknown-path") for e in ("1", "0")]
+        for owner, elevated in cells:
+            with self.subTest(owner=owner, elevated=elevated):
+                sb = self._sandbox(flag=None, boot_age=600, hv="true", vfe="true", import_mode="ok",
+                                   registered=True, stamp="6", images=True, elevated=elevated)
+                disk = ""
+                if owner != "unknown-path":
+                    disk = self._own_disk(sb, acl=acls[owner])
+                rc, out = self._import_directly(sb, True)
+                unregistered = "--unregister EduBotics" in self._calls(sb)
+                if (owner, elevated) in allowed:
+                    self.assertTrue(unregistered, out[-2000:])
+                    self.assertEqual(rc, 0, out[-3000:])
+                else:
+                    self.assertFalse(unregistered, out[-2000:])
+                    self.assertEqual(rc, 13, out[-3000:])
+                    self.assertEqual(self._imports(sb), [])
+                    datei = disk or "(unbekannt)"
+                    self.assertIn(_import_const("REBUILD_NOT_OURS_PROBLEM_DE").replace("{datei}", datei), out)
+                    self.assertIn(_import_const("REBUILD_NOT_OURS_NEXTSTEP_DE"), out)
+                    self.assertEqual(_report(out).get("DISK_ROLE"), "registered")
+                    if disk:
+                        self.assertEqual(self._bytes(self._target(sb)), b"OWN-DATASETS")
+        with self.subTest(owner="other", elevated="1", switch="-Force"):
+            sb = self._sandbox(flag=None, boot_age=600, hv="true", vfe="true", import_mode="ok",
+                               registered=True, stamp="6", images=True)
+            self._own_disk(sb, acl=_OTHER_ACL)
+            rc, out = self._import_directly(sb, False, "-ForceReimport")
+            self.assertEqual(rc, 13, out[-3000:])
+            self.assertNotIn("--unregister EduBotics", self._calls(sb), "-Force goes through the same gate")
+
+    def test_a_registration_without_a_vhd_file_name_is_judged_by_wsls_default_disk(self):
+        """WSL reads VhdFileName with the default ext4.vhdx and writes it only
+        when a name was given (DistributionRegistration.h / .cpp), so an older
+        registration may lack it; its disk is then BasePath\\ext4.vhdx. Read as
+        an unknown path, an UN-elevated rebuild passed the gate (owner unknown)
+        and WSL deleted BasePath\\ext4.vhdx whoever owned it; an elevated one was
+        refused naming the folder. Now that disk is judged like any named one."""
+        for owner, elevated in (("own", "1"), ("own", "0"), ("other", "1"), ("other", "0")):
+            with self.subTest(owner=owner, elevated=elevated):
+                sb = self._sandbox(flag=None, boot_age=600, hv="true", vfe="true", import_mode="ok",
+                                   registered=True, stamp="6", images=True, elevated=elevated)
+                if owner == "own":
+                    base_path = os.path.join(sb["localappdata"], "EduBotics", "wsl")
+                    self._put(self._target(sb), b"OWN-DATASETS")
+                    sb["env"]["MOCK_ACL"] = f"{_OWN_SID}|PC01\\Schueler"
+                else:
+                    base_path = os.path.join(sb["programdata"], "EduBotics", "wsl")
+                    self._shared_disk(sb)
+                    sb["env"]["MOCK_ACL"] = _OTHER_ACL
+                sb["env"]["MOCK_LXSS"] = f"EduBotics|{base_path}|"
+                disk = base_path + "\\ext4.vhdx"
+                rc, out = self._import_directly(sb, True)
+                unregistered = "--unregister EduBotics" in self._calls(sb)
+                if owner == "own":
+                    self.assertTrue(unregistered, out[-2000:])
+                    self.assertEqual(rc, 0, out[-3000:])
+                else:
+                    self.assertFalse(unregistered, out[-2000:])
+                    self.assertEqual(rc, 13, out[-3000:])
+                    self.assertEqual(self._bytes(disk.replace("\\", "/")), self._FOREIGN)
+                    self.assertEqual(_report(out).get("DISK_PATH"), disk)
+                    self.assertIn(_import_const("REBUILD_NOT_OURS_PROBLEM_DE").replace("{datei}", disk), out)
+        with self.subTest(disk="missing"):
+            vm_dead = ("Fehler beim Anfügen des Datenträgers an WSL2: Das System kann die angegebene Datei "
+                       "nicht finden.\r\nFehlercode: Wsl/Service/CreateInstance/MountDisk/HCS/ERROR_FILE_NOT_FOUND\r\n")
+            sb = self._sandbox(flag=None, boot_age=600, hv="true", vfe="true", import_mode="ok",
+                               registered=True, vm_dead=vm_dead, images=True)
+            base_path = os.path.join(sb["localappdata"], "old")
+            sb["env"]["MOCK_LXSS"] = f"EduBotics|{base_path}|"
+            rc, out = self._import_directly(sb, True)
+            self.assertEqual(rc, 14, out[-3000:])
+            self.assertEqual(_report(out).get("DISK_PATH"), base_path + "\\ext4.vhdx")
+            self.assertFalse(any(c.startswith(("--unregister", "--import")) for c in self._calls(sb)))
+
+    def test_a_missing_disk_is_named_and_rebuilt_only_with_consent(self):
+        """S14–S16: the 2026-11-20 field state — registered, its ext4.vhdx gone.
+        Named without consent (14, nothing changed); re-set up with
+        -ReplaceMissingDisk; never unregistered while the file is there."""
+        vm_dead = ("Fehler beim Anfügen des Datenträgers an WSL2: Das System kann die angegebene Datei "
+                   "nicht finden.\r\nFehlercode: Wsl/Service/CreateInstance/MountDisk/HCS/ERROR_FILE_NOT_FOUND\r\n")
+
+        def missing_sandbox():
+            sb = self._sandbox(flag=None, boot_age=600, hv="true", vfe="true", import_mode="ok",
+                               registered=True, vm_dead=vm_dead, images=True)
+            base_path = os.path.join(sb["localappdata"], "old")
+            sb["env"]["MOCK_LXSS"] = f"EduBotics|{base_path}|ext4.vhdx"
+            return sb, base_path + "\\ext4.vhdx"
+
+        with self.subTest(switch=False):
+            sb, path = missing_sandbox()
+            rc, out = self._import_directly(sb, True)
+            self.assertEqual(rc, 14, out[-3000:])
+            calls = self._calls(sb)
+            self.assertFalse(any(c.startswith(("--unregister", "--import")) for c in calls), calls)
+            self.assertEqual(_report(out).get("DISK_PATH"), path)
+            self.assertEqual(_report(out).get("DISK_ROLE"), "registered")
+            self.assertIn(_import_const("DISK_MISSING_PROBLEM_DE").replace("{datei}", path), out)
+            self.assertIn(_import_const("DISK_MISSING_NEXTSTEP_DE"), out)
+        with self.subTest(switch=True):
+            sb, path = missing_sandbox()
+            rc, out = self._import_directly(sb, False, "-ReplaceMissing")
+            self.assertEqual(rc, 0, out[-3000:])
+            calls = self._calls(sb)
+            self.assertIn("--unregister EduBotics", calls)
+            imports = self._imports(sb)
+            self.assertEqual(len(imports), 1, calls)
+            self.assertLess(calls.index("--unregister EduBotics"), calls.index(imports[0]))
+            self.assertEqual(imports[0].split(" ")[2].replace("\\", "/"),
+                             os.path.join(sb["localappdata"], "EduBotics", "wsl"))
+        with self.subTest(switch=True, disk="present"):
+            sb, path = missing_sandbox()
+            self._put(path.replace("\\", "/"), b"OWN-DATASETS")
+            rc, out = self._import_directly(sb, False, "-ReplaceMissing")
+            self.assertEqual(rc, 11, out[-3000:])
+            self.assertNotIn("--unregister EduBotics", self._calls(sb))
+            self.assertEqual(self._bytes(path.replace("\\", "/")), b"OWN-DATASETS")
+
+    def test_system_account_imports_nothing(self):
+        """S19 (D-A9): an Intune / SYSTEM install would put a distro into the
+        system profile; the GUI sets it up for the real user at first start."""
+        sb = self._sandbox(flag=None, boot_age=600, hv="true", vfe="true", import_mode="ok", is_system="1")
+        rc, out = self._import_directly(sb, True)
+        self.assertEqual(rc, 0, out[-3000:])
+        self.assertEqual(self._calls(sb), [])
+        self.assertIn(_import_const("SYSTEM_ACCOUNT_SKIP_DE"), out)
+
+    def test_no_localappdata_refuses(self):
+        """S20: no LOCALAPPDATA and no -InstallRoot — no folder to set up in."""
+        sb = self._sandbox(flag=None, boot_age=600, hv="true", vfe="true", import_mode="ok")
+        sb["env"]["LOCALAPPDATA"] = ""
+        rc, out = self._import_directly(sb, True)
+        self.assertEqual(rc, 1, out[-3000:])
+        self.assertEqual(self._imports(sb), [])
+        self.assertIn(_import_const("NO_LOCALAPPDATA_DE"), out)
+
+    def test_the_hypervisor_report_carries_kind_and_code(self):
+        """D-A10: the GUI picks its words from what the import proved, so every
+        exit 11 names its remedy kind and wsl's code machine-readably."""
+        sb = self._sandbox(flag=None, boot_age=600, hv="null", vfe="null", import_mode="hcs")
+        rc, out = self._import_directly(sb, True)
+        self.assertEqual(rc, 11, out[-3000:])
+        report = _report(out)
+        self.assertEqual(report.get("REMEDY_KIND"), "Service")
+        self.assertEqual(report.get("WSL_CODE"), "HCS_E_SERVICE_NOT_AVAILABLE")
+
+    def test_a_reparse_point_target_is_refused(self):
+        """S9: an InstallRoot that is a junction/symlink is never imported into
+        (existing code; reachable under test only once Get-Item accepts -Force)."""
+        sb = self._sandbox(flag=None, boot_age=600, hv="true", vfe="true", import_mode="ok")
+        real = os.path.join(sb["base"], "elsewhere")
+        os.makedirs(real)
+        link = os.path.join(sb["base"], "linked-root")
+        os.symlink(real, link)
+        rc, out = self._import_directly(sb, True, "-InstallRoot", link)
+        self.assertEqual(rc, 1, out[-3000:])
+        self.assertEqual(self._imports(sb), [])
+        self.assertIn("Verknüpfung (Junction)", out)
+
+
+def _uninstall_const(name):
+    """A German $CONSTANT from uninstall_unregister_distro.ps1, read from the real file."""
+    import re
+    src = open(os.path.join(_SCRIPTS, "uninstall_unregister_distro.ps1"), encoding="utf-8-sig").read()
+    m = re.search(r'(?m)^\$%s\s*=\s*"([^"]*)"' % re.escape(name), src)
+    assert m, f"${name} is no longer a one-line assignment in uninstall_unregister_distro.ps1"
+    return m.group(1)
+
+
+class UninstallGuardExecutedTest(_InstallerSandbox):
+    """Phase 0 (spec A WP-A5, D-A4): the uninstaller's „Ja" removes THIS
+    account's environment only when its disk is proven missing or proven this
+    account's. WSL deletes a registration's disk on `--unregister` under the
+    caller's token, and the uninstaller runs elevated: an unregister of a
+    registration that points at another account's disk would delete that
+    account's datasets. It always exits 0 (an uninstall never fails over it)."""
+
+    def _uninstall(self, sb):
+        r = self._ps("wrapper.ps1", _WRAPPER_PS, "-Script",
+                     os.path.join(sb["scripts"], "uninstall_unregister_distro.ps1"), env=sb["env"])
+        return r.returncode, r.stdout.decode("utf-8", "replace")
+
+    def _unregisters(self, sb):
+        return [c for c in self._calls(sb) if c.startswith("--unregister")]
+
+    def _diag_log(self, sb):
+        return os.path.join(sb["programdata"], "EduBotics", "logs", "install_diagnostics.log")
+
+    def test_an_own_disk_is_removed(self):
+        sb = self._sandbox(registered=True)
+        os.makedirs(os.path.dirname(self._diag_log(sb)))
+        path = self._own_disk(sb)
+        rc, out = self._uninstall(sb)
+        self.assertEqual(rc, 0, out[-3000:])
+        self.assertEqual(self._unregisters(sb), ["--unregister EduBotics"])
+        self.assertIn(_uninstall_const("REMOVED_DE"), out)
+        log = open(self._diag_log(sb), encoding="utf-8-sig").read()
+        self.assertIn(_uninstall_const("REMOVED_DE"), log, "the reason reaches the diagnostics log")
+        self.assertIn(path, log)
+
+    def test_a_disk_not_proven_this_accounts_is_kept(self):
+        for label, acl in (("other", _OTHER_ACL), ("unknown", "throws"), ("group", _GROUP_ACL)):
+            with self.subTest(owner=label):
+                sb = self._sandbox(registered=True)
+                os.makedirs(os.path.dirname(self._diag_log(sb)))
+                path = self._own_disk(sb, acl=acl)
+                rc, out = self._uninstall(sb)
+                self.assertEqual(rc, 0, out[-3000:])
+                self.assertEqual(self._unregisters(sb), [], "elevated, a foreign disk would be deleted")
+                self.assertEqual(self._bytes(self._target(sb)), b"OWN-DATASETS")
+                line = _uninstall_const("KEPT_NOT_OURS_DE").replace("{datei}", path)
+                self.assertIn(line, out)
+                self.assertIn(line, open(self._diag_log(sb), encoding="utf-8-sig").read())
+
+    def test_un_elevated_an_unknown_owner_is_removed(self):
+        # Resolve-UnregisterPermission's un-elevated clause: WSL's DACL keeps a
+        # foreign disk safe there. The uninstaller itself always runs elevated.
+        sb = self._sandbox(registered=True, elevated="0")
+        self._own_disk(sb, acl="throws")
+        rc, out = self._uninstall(sb)
+        self.assertEqual(rc, 0, out[-3000:])
+        self.assertEqual(self._unregisters(sb), ["--unregister EduBotics"])
+
+    def test_a_missing_disk_is_removed(self):
+        sb = self._sandbox(registered=True)
+        base_path = os.path.join(sb["localappdata"], "EduBotics", "wsl")
+        sb["env"]["MOCK_LXSS"] = f"EduBotics|{base_path}|ext4.vhdx"
+        rc, out = self._uninstall(sb)
+        self.assertEqual(rc, 0, out[-3000:])
+        self.assertEqual(self._unregisters(sb), ["--unregister EduBotics"], "a missing disk deletes nothing")
+        self.assertIn(_uninstall_const("REMOVED_DE"), out)
+
+    def test_nothing_registered_is_nothing_to_do(self):
+        sb = self._sandbox(registered=False)
+        rc, out = self._uninstall(sb)
+        self.assertEqual(rc, 0, out[-3000:])
+        self.assertEqual(self._unregisters(sb), [])
+        self.assertIn(_uninstall_const("NOTHING_TO_REMOVE_DE"), out)
+
+    def test_a_wsl_that_does_not_answer_is_never_unregistered(self):
+        sb = self._sandbox(registered=True, list_mode="fail")
+        self._own_disk(sb)
+        rc, out = self._uninstall(sb)
+        self.assertEqual(rc, 0, out[-3000:])
+        self.assertEqual(self._unregisters(sb), [])
+        self.assertIn(_uninstall_const("WSL_UNRESPONSIVE_DE"), out)
+
+    def test_a_missing_helper_unregisters_nothing(self):
+        sb = self._sandbox(registered=True)
+        self._own_disk(sb)
+        os.remove(os.path.join(sb["scripts"], "wsl_distro_state.ps1"))
+        rc, out = self._uninstall(sb)
+        self.assertEqual(rc, 0, out[-3000:])
+        self.assertEqual(self._unregisters(sb), [])
+        self.assertEqual(self._bytes(self._target(sb)), b"OWN-DATASETS")
+        self.assertIn(_uninstall_const("HELPER_MISSING_DE"), out)
+
+    def test_a_failed_unregister_still_exits_zero(self):
+        sb = self._sandbox(registered=True)
+        self._own_disk(sb)
+        # The fake's --unregister cannot fail; a wsl that only lists can.
+        fake = os.path.join(sb["base"], "bin", "wsl")
+        src = open(fake).read().replace('if args[:1] == ["--unregister"]:',
+                                        'if args[:1] == ["--unregister"]:\n    sys.exit(5)\nif False:', 1)
+        with open(fake, "w") as fh:
+            fh.write(src)
+        rc, out = self._uninstall(sb)
+        self.assertEqual(rc, 0, out[-3000:])
+        self.assertIn(_uninstall_const("REMOVE_FAILED_DE").replace("{code}", "5"), out)
+
+
+class DistroDiskHelperExecutedTest(_PwshCase):
+    """wsl_distro_state.ps1's pure disk helpers over literal tables, cell by cell
+    against a Python oracle written here (spec A §7)."""
+
+    _PS = r'''
+param([string]$Helper, [string]$Cases)
+$ErrorActionPreference = "Continue"
+. $Helper
+foreach ($line in [System.IO.File]::ReadAllLines($Cases)) {
+    $c = $line | ConvertFrom-Json
+    switch ($c.fn) {
+        "path" { $v = Resolve-LxssDiskPath -BasePath ([string]$c.base) -VhdFileName ([string]$c.vhd) }
+        "own" {
+            $owner = @{ Readable = [bool]$c.readable; Sid = [string]$c.sid; Name = "" }
+            $v = Resolve-DiskOwnership -CurrentSid ([string]$c.current) -Owner $owner
+        }
+        "perm" { $v = Resolve-UnregisterPermission -DiskState ([string]$c.state) -Ownership ([string]$c.ownership) -Elevated ([bool]$c.elevated) }
+    }
+    "{0}`t{1}" -f $c.id, $v
+}
+'''
+
+    @staticmethod
+    def _path(base, vhd):
+        if not base.strip():
+            return ""
+        if not vhd.strip():
+            vhd = "ext4.vhdx"       # WSL's own default for an absent VhdFileName
+        b = base
+        if b[:8].upper() == "\\\\?\\UNC\\":
+            b = "\\\\" + b[8:]
+        elif b.startswith("\\\\?\\"):
+            b = b[4:]
+        return b.rstrip("\\/") + "\\" + vhd
+
+    @staticmethod
+    def _own(current, readable, sid):
+        if not readable or not current or sid.upper() == "S-1-5-18" or sid.upper().startswith("S-1-5-32-"):
+            return "Unknown"
+        if sid and sid.casefold() == current.casefold():
+            return "Own"
+        return "Other"
+
+    @staticmethod
+    def _perm(state, ownership, elevated):
+        if state == "Missing" or (state == "Present" and ownership == "Own"):
+            return "Allow"
+        if not elevated and ownership in ("Own", "Unknown"):
+            return "Allow"
+        return "Refuse"
+
+    def test_the_three_rules_over_their_tables(self):
+        cases = []
+        for base in ("C:\\a\\b", "C:\\a\\b\\", "C:\\a\\b/", "\\\\?\\C:\\a\\b", "\\\\?\\UNC\\srv\\sh\\a",
+                     "\\\\?\\unc\\srv\\sh\\a", "C:\\Benutzer\\Jürgen\\wsl", "", "   ", "C:\\"):
+            for vhd in ("ext4.vhdx", "", " "):
+                cases.append(dict(fn="path", id=f"path|{base}|{vhd}", base=base, vhd=vhd,
+                                  want=self._path(base, vhd)))
+        me = "S-1-5-21-1-2-3-1001"
+        for current in (me, "", me.lower()):
+            for readable in (True, False):
+                for sid in (me, "S-1-5-21-1-2-3-1002", "S-1-5-18", "S-1-5-32-544", ""):
+                    cases.append(dict(fn="own", id=f"own|{current}|{readable}|{sid}", current=current,
+                                      readable=readable, sid=sid, want=self._own(current, readable, sid)))
+        for state in ("Present", "Missing", "Unknown"):
+            for ownership in ("Own", "Other", "Unknown", "garbage"):
+                for elevated in (True, False):
+                    cases.append(dict(fn="perm", id=f"perm|{state}|{ownership}|{elevated}", state=state,
+                                      ownership=ownership, elevated=elevated,
+                                      want=self._perm(state, ownership, elevated)))
+        d = tempfile.mkdtemp(dir=self.tmp)
+        cf = os.path.join(d, "cases.jsonl")
+        with open(cf, "w", encoding="utf-8") as fh:
+            for c in cases:
+                fh.write(json.dumps(c) + "\n")
+        r = self._ps("disk.ps1", self._PS, "-Helper", _DISTRO_PS1, "-Cases", cf)
+        got = dict(ln.split("\t", 1) for ln in r.stdout.decode("utf-8").splitlines() if "\t" in ln)
+        wrong = [(c["id"], got.get(c["id"]), c["want"]) for c in cases if got.get(c["id"]) != c["want"]]
+        self.assertEqual(wrong[:10], [], f"{len(wrong)} of {len(cases)} cells disagree; stderr: "
+                                         f"{r.stderr.decode('utf-8', 'replace')[-800:]}")
+        # The cells D-A4 rests on, spelled out:
+        self.assertEqual(got["perm|Present|Other|True"], "Refuse")
+        self.assertEqual(got["perm|Present|Other|False"], "Refuse")
+        self.assertEqual(got["perm|Unknown|Unknown|True"], "Refuse", "elevated + unknown owner refuses")
+        self.assertEqual(got["perm|Missing|Other|True"], "Allow", "a missing disk deletes nothing")
+        self.assertEqual(got["own|S-1-5-21-1-2-3-1001|True|S-1-5-32-544"], "Unknown")
+        self.assertEqual(got["path|C:\\a\\b|"], "C:\\a\\b\\ext4.vhdx", "WSL's default disk name")
+        self.assertEqual(got["path|\\\\?\\C:\\a\\b| "], "C:\\a\\b\\ext4.vhdx")
+        self.assertEqual(got["path||ext4.vhdx"], "", "no BasePath, no path")
 
 
 class RestartRecordExecutedTest(_InstallerSandbox):

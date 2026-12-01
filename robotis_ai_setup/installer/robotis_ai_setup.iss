@@ -34,7 +34,7 @@
 [Setup]
 AppId={{B7E3F2A1-8C4D-4E5F-9A6B-1D2E3F4A5B6C}
 AppName=EduBotics
-AppVersion=2.41.4
+AppVersion=2.41.5
 AppPublisher=EduBotics
 ; Shown in the .exe's file properties (VersionInfoCopyright defaults to it).
 AppCopyright=© 2025–2026 [Anbieter – wird nach Klärung der Rechtsform ergänzt] (EduBotics)
@@ -238,8 +238,18 @@ Filename: "powershell.exe"; \
 ; Schutzabfrage, die Deinstallation wischte weiter stumm. Der Dialog in
 ; ConfirmDistroWipe() fragt mit Default NEIN (Daten behalten), damit auch
 ; /SUPPRESSMSGBOXES niemals stumm löscht.
-Filename: "wsl.exe"; \
-  Parameters: "--unregister EduBotics"; \
+;
+; Since 2.41.5 (Phase 0) the uninstaller never runs `wsl.exe --unregister`
+; itself: it runs elevated, and WSL deletes a registration's disk under the
+; caller's token, so a registration pointing at another Windows account's disk
+; would have deleted that account's datasets. uninstall_unregister_distro.ps1
+; unregisters only a disk proven missing or proven this account's (the
+; importer's Resolve-UnregisterPermission), logs every other case and always
+; exits 0. Same RunOnceId and Check: as the entry it replaces. It runs from
+; {app}\scripts, which [UninstallRun] runs before the files are removed
+; (Inno Setup's documented order; recorded on a test PC by S0-10).
+Filename: "powershell.exe"; \
+  Parameters: "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File ""{app}\scripts\uninstall_unregister_distro.ps1"""; \
   Flags: runhidden; \
   RunOnceId: "UnregisterDistro"; \
   Check: ConfirmDistroWipe
@@ -552,8 +562,10 @@ begin
   if not RootfsRebuildAsked then
   begin
     RootfsRebuildAsked := True;
+    // Names the account: the import acts on the registration of the Windows
+    // account Setup runs as (an over-the-shoulder admin's own, not the student's).
     RootfsRebuildConfirmed := MsgBox(
-      'Die EduBotics-Umgebung muss neu aufgebaut werden (System-Update).'
+      'Die EduBotics-Umgebung des Windows-Kontos ' + ExpandConstant('{username}') + ' muss neu aufgebaut werden (System-Update).'
       + #13#10 + #13#10
       + 'Dabei werden alle lokal gespeicherten Daten gelöscht:'
       + #13#10 + '  - aufgenommene Datensätze (falls nicht zu Hugging Face hochgeladen)'
@@ -591,8 +603,10 @@ begin
     exit;
   end;
   DistroWipeAsked := True;
+  // Names the account whose environment the guarded script may remove; other
+  // accounts' environments are never touched (uninstall_unregister_distro.ps1).
   DistroWipeConfirmed := MsgBox(
-    'Sollen auch alle EduBotics-Daten gelöscht werden?'
+    'Sollen auch alle EduBotics-Daten des Windows-Kontos ' + ExpandConstant('{username}') + ' gelöscht werden?'
     + #13#10 + #13#10
     + 'Dabei werden unwiderruflich entfernt:'
     + #13#10 + '  - aufgenommene Datensätze (falls nicht zu Hugging Face hochgeladen)'
@@ -602,7 +616,9 @@ begin
     + 'Tipp: Datensätze vorher in der EduBotics-App zu Hugging Face hochladen.'
     + #13#10 + #13#10
     + 'Bei "Nein" wird nur das Programm entfernt; die Daten bleiben erhalten'
-    + #13#10 + 'und werden bei einer Neuinstallation wiederverwendet.',
+    + #13#10 + 'und werden bei einer Neuinstallation wiederverwendet.'
+    + #13#10 + #13#10
+    + 'Die EduBotics-Umgebungen anderer Windows-Konten bleiben unverändert.',
     mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES;
   if DistroWipeConfirmed then
     Log('Uninstall: user confirmed the distro wipe - Docker volumes will be deleted.')

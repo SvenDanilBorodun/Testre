@@ -283,31 +283,22 @@ if ($distroState -eq "Unresponsive") {
 }
 
 # ── 5. Distro image on disk, but not registered for THIS Windows account ────
-# WSL2 distros are registered PER WINDOWS USER (HKCU\...\Lxss), but the distro
-# IMAGE is machine-wide: import_edubotics_wsl.ps1's default -InstallRoot puts
-# ext4.vhdx under %ProgramData%\EduBotics\wsl. The installer is
-# PrivilegesRequired=admin, so on a managed school PC where the student is a
-# standard user and a DIFFERENT admin account elevates, `wsl --import` writes
-# the registration into the ADMIN's hive and the student's un-elevated GUI
-# cannot see the distro at all. The GUI reports that state as a stale
-# WSL-service condition - the wrong diagnosis, and one no amount of rebooting
-# can fix, because the environment is not missing, it is invisible to this user.
+# WSL2 distros are registered PER WINDOWS USER (HKCU\...\Lxss). Every release
+# before 2.41.5 put the distro's ext4.vhdx into the SHARED
+# %ProgramData%\EduBotics\wsl, so on a managed school PC where a different admin
+# elevated, that account's disk sits there while the logged-in account has no
+# registration. Since 2.41.5 import_edubotics_wsl.ps1 imports into each
+# account's own %LOCALAPPDATA%\EduBotics\wsl and never touches a disk it cannot
+# prove its own, so this state is no longer a fault: the shared disk stays as it
+# is, and setting this account up never touches it. Check 5 only INFORMS.
 #
-# Disk-yes / list-no is the SYMPTOM, not the cause, and it has a second
-# producer: after a failed `wsl --import` the importer removes the partial
-# ext4.vhdx under -ErrorAction SilentlyContinue, and that removal commonly
-# fails because the WSL service or an AV scanner still holds the handle. The
-# leftover file then reproduces this signature with no account problem at all -
-# and telling a student to switch Windows accounts sends them somewhere they
-# cannot go on a managed PC.
-#
-# The DISCRIMINATOR is the finalize marker's `user=` field - the same field
-# gui_app.py parses, recording the account the elevated finalize actually ran
-# as. Only a name that DIFFERS from $env:USERNAME proves the split and earns a
-# FEHLER that names one cause; no marker, an unparseable one, or the same
-# account gets a WARNUNG that names BOTH possibilities and a remedy that fixes
-# either. $distroPresent is REUSED from check 4 rather than re-running
-# `wsl --list`: one enumeration, one verdict.
+# It names the account the finalize marker's `user=` recorded — the same field
+# gui_app.py parses — when it DIFFERS from $env:USERNAME, and otherwise says the
+# disk belongs to another account or an earlier setup. It never advises running
+# the installer again: run by another account, the installer's import was
+# exactly the sequence that deleted the shared disk (spec A §13 #2).
+# $distroPresent is REUSED from check 4 rather than re-running `wsl --list`: one
+# enumeration, one verdict.
 $VhdxPath = Join-Path $env:ProgramData "EduBotics\wsl\ext4.vhdx"
 $vhdxPresent = $false
 try {
@@ -316,6 +307,15 @@ try {
     # This script's own convention: a diagnostic must never be able to abort.
     Write-Diag "account_scope" "Test-Path raised: $_"
 }
+# Diagnostic only: does this account already have its own disk (2.41.5+)?
+$ownVhdxPresent = $false
+try {
+    $ownVhdx = Join-Path $env:LOCALAPPDATA "EduBotics\wsl\ext4.vhdx"
+    $ownVhdxPresent = Test-Path -LiteralPath $ownVhdx
+} catch {
+    Write-Diag "account_scope_user" "own disk probe raised: $_"
+}
+Write-Diag "account_scope_user" "own vhdx present=$ownVhdxPresent"
 
 # finalize_install.ps1 writes the marker into this same diagnostics leaf, and
 # writes it -Encoding UTF8 - so read it as UTF8. A U+FFFD in the parsed name
@@ -349,12 +349,12 @@ if ($markerUser.IndexOf([char]0xFFFD) -ge 0) { $markerUser = "" }
 $accountSplit = ($markerUser -ne "") -and ($env:USERNAME) -and ($markerUser -ine $env:USERNAME)
 Write-Diag "account_scope" "vhdx=$VhdxPath present=$vhdxPresent distroRegistered=$distroPresent USERNAME=$env:USERNAME markerUser=$markerUser split=$accountSplit"
 # "Absent" only: an Unresponsive WSL proves nothing about registration, and this
-# check accuses a Windows account on a proof of absence.
+# check names a Windows account only on a proof of absence.
 if ($vhdxPresent -and ($distroState -eq "Absent")) {
     if ($accountSplit) {
-        Emit FEHLER "Die EduBotics-Umgebung wurde mit dem Windows-Konto ($markerUser) eingerichtet, angemeldet sind Sie aber als ($env:USERNAME). Eine WSL-Umgebung gehört immer genau einem Windows-Konto und ist für jedes andere Konto unsichtbar. Bitte EduBotics mit dem Konto ($markerUser) starten - oder den EduBotics-Installer erneut ausführen, während Sie mit Ihrem eigenen Konto angemeldet sind."
+        Emit INFO "Unter ProgramData liegt eine EduBotics-Umgebung, die mit dem Windows-Konto ($markerUser) eingerichtet wurde; für das angemeldete Konto ($env:USERNAME) ist dort keine registriert. Sie bleibt unverändert und wird von EduBotics weder gelöscht noch überschrieben."
     } else {
-        Emit WARNUNG "Auf diesem PC liegt bereits eine EduBotics-Datenträgerdatei, für das angemeldete Windows-Konto ($env:USERNAME) ist aber keine WSL-Umgebung registriert. Dafür gibt es zwei Ursachen: Die Einrichtung lief unter einem anderen Windows-Konto, oder ein früherer Einrichtungsversuch ist abgebrochen und hat eine unvollständige Datei zurückgelassen. Bitte den EduBotics-Installer erneut ausführen, während Sie mit Ihrem eigenen Konto angemeldet sind - das behebt beide Fälle."
+        Emit INFO "Unter ProgramData liegt eine EduBotics-Datenträgerdatei, für das angemeldete Windows-Konto ($env:USERNAME) ist dort aber keine Umgebung registriert. Sie gehört einem anderen Windows-Konto oder einer früheren Einrichtung und bleibt unverändert; EduBotics löscht und überschreibt sie nicht."
     }
 }
 

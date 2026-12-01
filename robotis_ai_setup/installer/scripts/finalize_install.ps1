@@ -34,6 +34,12 @@
 #   12  = the rootfs must be re-imported, which DESTROYS the student's data, and
 #         nobody consented — the one actionable remedy is "run the installer
 #         again". Distinct from 1 so the GUI can say so instead of "failed".
+#   13  = import_edubotics_wsl.ps1 exited 13: a disk file it cannot prove free
+#         is in the way (at the import target, or a rebuild whose registered
+#         disk is not provably this account's). Nothing was imported,
+#         unregistered or deleted; import's own words are in the FAILED marker.
+#   14  = import_edubotics_wsl.ps1 exited 14: this account's registration points
+#         at a disk file that is proven missing; import's words name the file.
 #   1   = failed (any other reason; the transcript tail carries the cause)
 #
 # WHY THE REBOOT QUESTION IS NO LONGER ASKED HERE (2026-09-07, German school PC):
@@ -100,6 +106,8 @@ $EXIT_DONE    = 0
 $EXIT_REBOOT  = 10
 $EXIT_CONSENT = 12
 $EXIT_VIRT    = 11
+$EXIT_DISK_NOT_OURS = 13
+$EXIT_DISK_MISSING = 14
 
 # The $EXIT_VIRT remedies, declared ONCE, one per Get-HypervisorRemedyKind
 # result. A single remedy for every hypervisor failure is how this script used
@@ -603,6 +611,8 @@ try {
     # earlier call can never masquerade as this import's.
     $global:EDUBOTICS_WSL_FAILURE_CODE = ""
     $global:EDUBOTICS_WSL_FAILURE_CLASS = ""
+    $global:EDUBOTICS_REMEDY_PROBLEM_DE = ""
+    $global:EDUBOTICS_REMEDY_NEXTSTEP_DE = ""
     try { & (Join-Path $PSScriptRoot "import_edubotics_wsl.ps1") @importArgs } catch { Write-Warn "Import meldete einen Fehler, prüfe tatsächlichen Zustand: $_" }
     $importRc = $LASTEXITCODE
     if ($importRc -eq 12) {
@@ -632,6 +642,18 @@ try {
     # FIRST `if ($importRc -eq N)` block in this file.
     if ($importRc -eq $EXIT_VIRT) {
         Fail-WithHypervisorRemedy -State $rebootState -FailureCode ([string]$global:EDUBOTICS_WSL_FAILURE_CODE) -FailureClass ([string]$global:EDUBOTICS_WSL_FAILURE_CLASS)
+    }
+    # import refused a disk file it cannot prove free (13), or named a
+    # registration whose disk is proven missing (14). Passed through with
+    # import's OWN words (the globals it set), never flattened into the generic
+    # failure below: that flattening once showed the disk/antivirus triad over a
+    # disk the script had just deleted.
+    if (($importRc -eq $EXIT_DISK_NOT_OURS) -or ($importRc -eq $EXIT_DISK_MISSING)) {
+        $diskProblem = [string]$global:EDUBOTICS_REMEDY_PROBLEM_DE
+        $diskNextStep = [string]$global:EDUBOTICS_REMEDY_NEXTSTEP_DE
+        if (-not $diskProblem) { $diskProblem = "Die EduBotics-Umgebung wurde nicht eingerichtet." }
+        if (-not $diskNextStep) { $diskNextStep = "Bitte das Protokoll prüfen (häufige Ursachen: zu wenig freier Speicherplatz, beschädigter Download). Danach den PC neu starten und EduBotics erneut öffnen." }
+        Fail-WithNextAction $diskProblem $diskNextStep $importRc
     }
     $registration = Get-EduBoticsDistroRegistration -DistroName $DistroName
     if ($registration -eq "Unresponsive") {

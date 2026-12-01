@@ -1,30 +1,76 @@
 ﻿# import_edubotics_wsl.ps1 — Import the bundled EduBotics WSL2 distro
 #
-# Runs after install_prerequisites.ps1 (WSL2 is guaranteed available) and after
-# migrate_from_docker_desktop.ps1 (no Docker Desktop competing for resources).
-# Reads wsl_rootfs/edubotics-rootfs.tar.gz shipped inside {app}, imports it as
-# a WSL2 distro named "EduBotics", and waits for dockerd to come up.
+# Reads wsl_rootfs/edubotics-rootfs.tar.gz shipped inside {app}, imports it as a
+# WSL2 distro named "EduBotics" for the Windows account that runs this script,
+# and waits for dockerd to come up.
 #
-# Safe to re-run. Upgrade behavior (2026-06-05): when the existing distro's
-# baked rootfs version (/etc/edubotics-rootfs-version) matches the shipped
-# wsl_rootfs/ROOTFS_VERSION, the import is SKIPPED and the distro — including
-# its Docker volumes (datasets, HF cache, calibration) — is preserved. Only a
-# genuine rootfs change (or -Force) unregisters and re-imports, which destroys
-# the named volumes (the installer UI asks for consent first).
+# WHO RUNS IT. A WSL registration belongs to ONE Windows account (HKCU\...\Lxss),
+# so this script acts on whoever runs it: the installer's Step 4 (elevated, the
+# account that typed the admin credentials), finalize_install.ps1's default mode
+# (elevated; the GUI starts it at first start, so the account that elevates
+# gets the environment) and IT by hand. The GUI's own un-elevated import for the
+# logged-in account is parked for a later release. As SYSTEM (an Intune install)
+# it imports nothing; the GUI's first start sets the environment up instead.
 #
-# Must run elevated (as Administrator).
+# Safe to re-run. When the existing distro's baked rootfs version
+# (/etc/edubotics-rootfs-version) matches the shipped wsl_rootfs/ROOTFS_VERSION,
+# the import is SKIPPED and the distro — including its Docker volumes
+# (datasets, HF cache, calibration) — is preserved. Only a proven rootfs change
+# with consent (-AllowDestructiveReimport, or -Force) rebuilds it.
+#
+# EXIT CODES (finalize_install.ps1 mirrors them; gui_app.py knows finalize's
+# 0, 10, 11 and 12 and reports any other code as a failure):
+#    0  done (imported, or skipped because the distro is current; as SYSTEM:
+#       nothing to do)
+#    1  failed (the console carries the cause)
+#   11  WSL2 cannot start (a hypervisor-class import failure, or an existing
+#       distro whose VM did not start for the stamp probe)
+#   12  a rootfs rebuild is needed and nobody consented
+#   13  a disk file this script cannot prove free is in the way: at the import
+#       target, or a rebuild whose registered disk is not provably this
+#       account's. Nothing was imported, unregistered or deleted.
+#   14  this account's registration points at a disk file that is proven
+#       missing; -ReplaceMissingDisk re-sets it up (nothing is deleted)
+#
+# REPORT LINES. Besides its German console output it prints machine-readable
+# lines `EDUBOTICS_REPORT_<KEY>=<value>` (later lines win): REMEDY_KIND and
+# WSL_CODE on every exit 11; DISK_ROLE (target | registered) and DISK_PATH on
+# every exit 13 and 14; DISK_OWNER_KIND (own | other | unknown) and DISK_OWNER on
+# every exit 13, for a caller that reads them (the GUI's own import, a later
+# release). The same words are left in $global:EDUBOTICS_REMEDY_PROBLEM_DE / _NEXTSTEP_DE for finalize.
+#
+# DISK SAFETY (Phase 0, release 2.41.5; spec A D-A1…D-A4):
+#   * This script never deletes a disk. Until 2.41.5 a failed `wsl --import`
+#     deleted <InstallRoot>\ext4.vhdx; WSL deletes every disk it
+#     created itself, so that line only ever deleted a disk WSL had refused
+#     because it was ALREADY there — another account's datasets in the shared
+#     ProgramData folder.
+#   * A disk file at the import target is never imported over: exit 13, named
+#     as this account's leftover, another account's (by name) or unknown.
+#   * The default target is per account, %LOCALAPPDATA%\EduBotics\wsl — a
+#     profile folder only its owner, SYSTEM and Administrators can write, so two
+#     accounts never meet at one path. An explicit -InstallRoot keeps working
+#     under the same refusal.
+#   * Every unregister of the distro goes through Invoke-GuardedUnregister. WSL deletes
+#     the registration's disk under the CALLER's token, so an elevated
+#     unregister of a registration that points at another account's disk would
+#     delete it: allowed only for a disk proven missing, proven this account's,
+#     or — un-elevated only — of unknown owner.
 
 param(
     [string]$DistroName   = "EduBotics",
-    [string]$InstallRoot  = "$env:ProgramData\EduBotics\wsl",
+    # "" = this account's own folder, %LOCALAPPDATA%\EduBotics\wsl (resolved
+    # below). Before 2.41.5 the default was the shared ProgramData folder.
+    [string]$InstallRoot  = "",
     [string]$RootfsPath   = "",  # resolved below if empty
     # Restore the pre-2026-06 unconditional unregister+re-import (manual
-    # recovery from a corrupted distro; DESTROYS the Docker volumes).
+    # recovery from a corrupted distro; DESTROYS the Docker volumes). Goes
+    # through the same unregister gate as every rebuild.
     [switch]$Force,
     # Permit a version-mismatch re-import (which DESTROYS the Docker volumes).
     # The .iss Step 4 passes this because ShouldImportDistro already obtained the
-    # student's consent via a MsgBox; finalize_install.ps1 does NOT pass it, so a
-    # GUI-driven finalize can never silently wipe data on a rootfs bump.
+    # student's consent via a MsgBox, and the GUI after its own consent dialog;
+    # finalize_install.ps1 forwards it only when its caller passed it.
     [switch]$AllowDestructiveReimport,
     # Bypass the .reboot_required deferral guard below. finalize_install.ps1
     # passes this AFTER virtualization_ready.ps1's verdict came back Ready or
@@ -32,8 +78,30 @@ param(
     # which finalize clears only after a FULL success, must not defer the import
     # here. The installer's Step 4 does NOT pass it (its ShouldImportDistro
     # Check already gates on IsRebootRequired).
-    [switch]$PostReboot
+    [switch]$PostReboot,
+    # Consent to re-set up a registration whose disk file is PROVEN missing
+    # (exit 14 without it). Unregistering such a registration deletes nothing.
+    # Never unregisters a disk that is present or whose state is unknown.
+    [switch]$ReplaceMissingDisk
 )
+
+# German words for the disk situations, each declared ONCE. One-line
+# double-quoted strings without double quotes, dollar signs, backticks or
+# typographic quotes (PowerShell reads „ “ ” as quote characters); placeholders
+# {ordner}, {datei}, {konto} are filled with .Replace() (literal, never a regex).
+# (The GUI's byte-equal twins come with its own import, a later release.)
+$DISK_OTHER_PROBLEM_DE = "Im Ordner {ordner} liegt bereits eine EduBotics-Festplattendatei (ext4.vhdx) des Windows-Kontos ({konto}). EduBotics verwendet sie nicht, überschreibt sie nicht und löscht sie nicht."
+$DISK_OWN_PROBLEM_DE = "Im Ordner {ordner} liegt eine EduBotics-Festplattendatei (ext4.vhdx) dieses Windows-Kontos, die zu keiner eingerichteten EduBotics-Umgebung gehört — vermutlich der Rest eines abgebrochenen Einrichtungsversuchs. Sie kann Daten enthalten; EduBotics überschreibt sie nicht und löscht sie nicht."
+$DISK_UNKNOWN_PROBLEM_DE = "Im Ordner {ordner} liegt bereits eine EduBotics-Festplattendatei (ext4.vhdx), die zu keiner eingerichteten EduBotics-Umgebung dieses Windows-Kontos gehört. Wem sie gehört, lässt sich nicht feststellen; EduBotics überschreibt sie nicht und löscht sie nicht."
+$DISK_IN_THE_WAY_NEXTSTEP_DE = "Bitte die IT-Betreuung informieren und ihr das Protokoll zeigen. Die Datei bitte nur dann umbenennen oder entfernen, wenn sicher ist, dass niemand ihre Daten mehr braucht; danach EduBotics erneut öffnen."
+$REBUILD_NOT_OURS_PROBLEM_DE = "Die EduBotics-Umgebung dieses Windows-Kontos verweist auf die Festplattendatei {datei}, die nicht nachweislich zu diesem Konto gehört. Sie wird deshalb weder neu aufgebaut noch gelöscht."
+$REBUILD_NOT_OURS_NEXTSTEP_DE = "Bitte die IT-Betreuung informieren und ihr das Protokoll zeigen."
+$DISK_MISSING_PROBLEM_DE = "Die Festplattendatei der EduBotics-Umgebung dieses Windows-Kontos fehlt: {datei}. Was darin gespeichert war (Datensätze, die nicht zu Hugging Face hochgeladen wurden, heruntergeladene Modelle, die Roboter-Studio-Kalibrierung), ist dort nicht mehr vorhanden."
+$DISK_MISSING_NEXTSTEP_DE = "EduBotics kann die Umgebung für dieses Windows-Konto neu einrichten. Dabei wird nur der Eintrag der fehlenden Umgebung entfernt; es wird keine Datei gelöscht."
+$SYSTEM_ACCOUNT_SKIP_DE = "Die EduBotics-Umgebung wird nicht für das Systemkonto eingerichtet, sondern beim ersten Start von EduBotics für das angemeldete Windows-Konto."
+$NO_LOCALAPPDATA_DE = "Der Ordner für lokale Programmdaten dieses Windows-Kontos (LOCALAPPDATA) ist nicht bekannt — die EduBotics-Umgebung kann nicht eingerichtet werden."
+# Filled into {datei} when not even the registry names a path.
+$UNKNOWN_PATH_DE = "(unbekannt)"
 
 # EAP=Continue, NOT Stop (load-bearing — mirrors verify_system.ps1). In Windows
 # PowerShell 5.1 a native command (wsl/docker) writing to stderr is promoted to a
@@ -49,6 +117,113 @@ function Write-Step { param([string]$msg) Write-Host "`n>> $msg" -ForegroundColo
 function Write-OK   { param([string]$msg) Write-Host "   OK: $msg" -ForegroundColor Green }
 function Write-Warn { param([string]$msg) Write-Host "   WARN: $msg" -ForegroundColor Yellow }
 function Write-FAIL { param([string]$msg) Write-Host "   FAIL: $msg" -ForegroundColor Red }
+
+# One machine-readable report line (see the header). The value is made one line
+# with no leading or trailing blanks; a later line with the same key wins.
+function Write-Report {
+    param([string]$Key, [string]$Value)
+    $v = ([string]$Value -replace "[\r\n]+", " ").Trim()
+    Write-Host ("EDUBOTICS_REPORT_{0}={1}" -f $Key, $v)
+}
+
+# The disk words of one refusal: the German problem and next step, printed and
+# handed to finalize_install.ps1 through the two globals (same runspace — it
+# invokes this script with `&`), exactly like $global:EDUBOTICS_WSL_FAILURE_CODE.
+function Set-DiskRemedy {
+    param([string]$Problem, [string]$NextStep)
+    Write-FAIL $Problem
+    Write-Host "   $NextStep" -ForegroundColor Yellow
+    $global:EDUBOTICS_REMEDY_PROBLEM_DE = $Problem
+    $global:EDUBOTICS_REMEDY_NEXTSTEP_DE = $NextStep
+}
+
+# A disk file sits at the import target (exit 13). Its owner picks the words;
+# an owner that cannot be read, or another account without a readable name,
+# gets the „unknown" wording — the refusal itself needs no proof.
+function Write-DiskInTheWay {
+    param([string]$Path, [string]$Folder, [switch]$OwnerUnknown)
+    $kind = "Unknown"
+    $ownerName = ""
+    if ((-not $OwnerUnknown) -and $distroHelperOk) {
+        try {
+            $owner = Get-EduBoticsDiskOwner -Path $Path
+            $kind = Resolve-DiskOwnership -CurrentSid (Get-EduBoticsCurrentUserSid) -Owner $owner
+            $ownerName = [string]$owner.Name
+        } catch {
+            $kind = "Unknown"
+            $ownerName = ""
+        }
+    }
+    if ($kind -eq "Own") {
+        $problem = $DISK_OWN_PROBLEM_DE
+    } elseif (($kind -eq "Other") -and $ownerName) {
+        $problem = $DISK_OTHER_PROBLEM_DE.Replace("{konto}", $ownerName)
+    } else {
+        $problem = $DISK_UNKNOWN_PROBLEM_DE
+    }
+    $problem = $problem.Replace("{ordner}", $Folder)
+    Set-DiskRemedy $problem $DISK_IN_THE_WAY_NEXTSTEP_DE
+    Write-Report "DISK_ROLE" "target"
+    Write-Report "DISK_PATH" $Path
+    Write-Report "DISK_OWNER_KIND" $kind.ToLowerInvariant()
+    Write-Report "DISK_OWNER" $ownerName
+}
+
+# "Present" | "Absent" | "Unknown" for the import target — inline, not through
+# the helper file (a partially-copied {app}\scripts must not lose the check).
+# Only "the item was not found" is free; anything else refuses.
+function Get-TargetState {
+    param([string]$Path)
+    try {
+        $null = Get-Item -LiteralPath $Path -Force -ErrorAction Stop
+        return "Present"
+    } catch [System.Management.Automation.ItemNotFoundException] {
+        return "Absent"
+    } catch {
+        return "Unknown"
+    }
+}
+
+# THE ONE unregister call of the EduBotics distro in this script (D-A4).
+# Returns "Done", "Failed" or "Refused". WSL deletes the registration's disk
+# under the caller's token, so the disk is re-read here, right before the call,
+# and Resolve-UnregisterPermission decides; -Reason "missing" additionally
+# requires the disk to be proven missing at this moment.
+function Invoke-GuardedUnregister {
+    param([string]$Reason)
+    $disk = @{ Path = ""; State = "Unknown"; BasePath = "" }
+    $ownership = "Unknown"
+    $owner = @{ Readable = $false; Sid = ""; Name = "" }
+    $permission = "Refuse"
+    if ($distroHelperOk) {
+        try {
+            $disk = Get-EduBoticsDistroDisk -DistroName $DistroName
+            if ($disk.State -ne "Missing") { $owner = Get-EduBoticsDiskOwner -Path $disk.Path }
+            $ownership = Resolve-DiskOwnership -CurrentSid (Get-EduBoticsCurrentUserSid) -Owner $owner
+            $elevated = Test-EduBoticsElevated
+            $permission = Resolve-UnregisterPermission -DiskState $disk.State -Ownership $ownership -Elevated $elevated
+            Write-Host "   Festplattendatei der Umgebung: $($disk.Path) (Zustand: $($disk.State), Besitz: $ownership, Administrator: $elevated)"
+        } catch {
+            $permission = "Refuse"
+        }
+    }
+    if (($Reason -eq "missing") -and ($disk.State -ne "Missing")) { $permission = "Refuse" }
+    if ($permission -ne "Allow") {
+        $datei = [string]$disk.Path
+        if (-not $datei) { $datei = [string]$disk.BasePath }
+        if (-not $datei) { $datei = $UNKNOWN_PATH_DE }
+        Set-DiskRemedy $REBUILD_NOT_OURS_PROBLEM_DE.Replace("{datei}", $datei) $REBUILD_NOT_OURS_NEXTSTEP_DE
+        Write-Report "DISK_ROLE" "registered"
+        Write-Report "DISK_PATH" ([string]$disk.Path)
+        Write-Report "DISK_OWNER_KIND" $ownership.ToLowerInvariant()
+        Write-Report "DISK_OWNER" ([string]$owner.Name)
+        return "Refused"
+    }
+    Write-Host "   Unregistering existing $DistroName ($Reason)..." -ForegroundColor White
+    wsl --unregister $DistroName *>$null
+    if ($LASTEXITCODE -ne 0) { return "Failed" }
+    return "Done"
+}
 
 # Shared `wsl` failure classifier (Get-WslFailureClass). Dot-sourced SOFTLY:
 # unlike finalize_install.ps1, this script is also the installer's [Run] Step 4,
@@ -108,6 +283,10 @@ function Write-HypervisorRemedy {
             Write-Host "   (Virtualisierungsstatus nicht lesbar: $_)" -ForegroundColor Yellow
         }
     }
+    # Every exit 11 names its remedy kind and wsl's code for the GUI, which runs
+    # this script on its own and has no finalize transcript to read them from.
+    Write-Report "REMEDY_KIND" $kind
+    Write-Report "WSL_CODE" $code
     $codeLabel = if ($code) { $code } else { "unbekannt" }
     Write-Host "   WSL2 konnte nicht starten (Fehlerart: $kind, Fehlercode: $codeLabel)." -ForegroundColor Red
     # Under -PostReboot, finalize_install.ps1 prints the full remedy for this
@@ -144,7 +323,7 @@ function Write-HypervisorRemedy {
 # failure (the four HCS tokens) only narrowed it — a VM that fails with any
 # other code (MountVhd/HCS/0x80070032, HCS_E_CONNECTION_TIMEOUT,
 # CreateVm/HCS/0x80070422) still got exit 12 and, after the installer's consent
-# box, `wsl --unregister` of an intact distro. Now the rule is proof-only: no
+# box, an unregister of an intact distro. Now the rule is proof-only: no
 # first sentinel, no rebuild — whatever wsl said, and whether or not it could
 # be classified.
 #
@@ -186,6 +365,17 @@ function Get-ExistingDistroStamp {
     return @{ State = $state; Version = $version; Output = $out }
 }
 
+# As SYSTEM (an Intune / SCCM install), import nothing: the environment would
+# land in the system profile, where no student ever sees it. The GUI's first
+# start sets it up through the elevated finalize, for the account that elevates
+# (spec A D-A9). FIRST, before any wsl call.
+$runsAsSystem = $false
+try { $runsAsSystem = [bool]([Security.Principal.WindowsIdentity]::GetCurrent().IsSystem) } catch { $runsAsSystem = $false }
+if ($runsAsSystem) {
+    Write-Host "   $SYSTEM_ACCOUNT_SKIP_DE"
+    exit 0
+}
+
 # Bail if prerequisites phase still needs a reboot (WSL2 not fully up yet).
 #
 # -PostReboot bypasses this guard. finalize_install.ps1 keeps .reboot_required
@@ -199,6 +389,18 @@ if ((Test-Path $rebootFlag) -and (-not $PostReboot)) {
     Write-Warn "Reboot pending from WSL2 install — deferring EduBotics import until next launch."
     exit 0
 }
+
+# The disk folder: this account's own unless the caller named one (D-A3). A
+# profile folder is ACLed to its owner, SYSTEM and Administrators, while under
+# %ProgramData% any standard user can create — and own — a folder.
+if (-not $InstallRoot) {
+    if ([string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) {
+        Write-FAIL $NO_LOCALAPPDATA_DE
+        exit 1
+    }
+    $InstallRoot = Join-Path $env:LOCALAPPDATA 'EduBotics\wsl'
+}
+Write-Host "   Zielordner: $InstallRoot"
 
 # Resolve rootfs path. Production: {app}\wsl_rootfs\edubotics-rootfs.tar.gz
 # (shipped by the Inno Setup [Files] section). Dev tree: both the build script's
@@ -274,6 +476,35 @@ if ($distroHelperOk) {
     } catch { }
 }
 
+# A registration whose disk file is PROVEN missing (D-A5) — the 2026-11-20 field
+# state. Its stamp cannot be read (the VM cannot start without its disk), so the
+# stamp probe is not run: name the file, and re-set it up only with consent.
+# Unregistering it deletes nothing (WSL skips a missing disk); Invoke-
+# GuardedUnregister re-reads the disk right before the call and refuses unless
+# it is still missing.
+if ($existing -and $distroHelperOk) {
+    $registeredDisk = @{ Path = ""; State = "Unknown"; BasePath = "" }
+    try { $registeredDisk = Get-EduBoticsDistroDisk -DistroName $DistroName } catch { }
+    if ($registeredDisk.State -eq "Missing") {
+        Set-DiskRemedy $DISK_MISSING_PROBLEM_DE.Replace("{datei}", [string]$registeredDisk.Path) $DISK_MISSING_NEXTSTEP_DE
+        Write-Report "DISK_ROLE" "registered"
+        Write-Report "DISK_PATH" ([string]$registeredDisk.Path)
+        if (-not $ReplaceMissingDisk) {
+            exit 14
+        }
+        $unregistered = Invoke-GuardedUnregister -Reason "missing"
+        if ($unregistered -eq "Refused") {
+            exit 13
+        }
+        if ($unregistered -ne "Done") {
+            Write-FAIL "Konnte existierenden Distro nicht entfernen."
+            exit 1
+        }
+        Write-OK "Eintrag der fehlenden Umgebung entfernt — sie wird neu eingerichtet."
+        $existing = $false
+    }
+}
+
 $skipImport = $false
 if ($existing) {
     $distroVersion = ""
@@ -336,9 +567,13 @@ if ($existing) {
         } else {
             Write-Host "   Rootfs-Version unterschiedlich (vorhanden: '$distroVersion', neu: '$shippedVersion') — Neuaufbau mit Zustimmung." -ForegroundColor White
         }
-        Write-Host "   Unregistering existing $DistroName (upgrade)..." -ForegroundColor White
-        wsl --unregister $DistroName *>$null
-        if ($LASTEXITCODE -ne 0) {
+        # Through the ONE guarded unregister (D-A4): WSL deletes the
+        # registration's disk with it, under this caller's token.
+        $unregistered = Invoke-GuardedUnregister -Reason "rebuild"
+        if ($unregistered -eq "Refused") {
+            exit 13
+        }
+        if ($unregistered -ne "Done") {
             Write-FAIL "Konnte existierenden Distro nicht entfernen."
             exit 1
         }
@@ -349,12 +584,14 @@ if ($existing) {
 if (-not $skipImport) {
     # Ensure install root exists.
     #
-    # A PRE-EXISTING $InstallRoot is not automatically trustworthy. We run
+    # A PRE-EXISTING $InstallRoot is not automatically trustworthy. We may run
     # elevated and are about to write ext4.vhdx — every recorded dataset, the HF
-    # cache and the Roboter-Studio calibration — into this path. %ProgramData%
-    # itself carries an inherited `BUILTIN\Users:(CI)(AD)` ACE (create-folder) and
-    # `CREATOR OWNER:(OI)(CI)(IO)(F)`, so a standard user can create a directory
-    # here and OWN it before we ever run; if it is a junction/symlink, the write
+    # cache and the Roboter-Studio calibration — into this path. The default is
+    # this account's own profile folder (owner, SYSTEM and Administrators only),
+    # but an explicit -InstallRoot may name a folder under %ProgramData%, which
+    # carries an inherited `BUILTIN\Users:(CI)(AD)` ACE (create-folder) and
+    # `CREATOR OWNER:(OI)(CI)(IO)(F)`: a standard user can create a directory
+    # there and OWN it before we ever run; if it is a junction/symlink, the write
     # lands wherever they pointed it and this becomes an elevated arbitrary-write.
     # (Until 2026-07-19 the diagnostics ACL made that strictly worse by granting
     # Users:Modify on the PARENT — that grant now sits on the …\EduBotics\logs
@@ -383,6 +620,23 @@ if (-not $skipImport) {
         }
     } else {
         New-Item -ItemType Directory -Path $InstallRoot -Force | Out-Null
+    }
+
+    # A disk file already at the target is never imported over (D-A2): this
+    # account has no registration that uses it (the registered branch above
+    # either kept the distro or unregistered it, and WSL deletes the disk of an
+    # unregistered distro), so it is a leftover of this account, another
+    # account's disk, or unknown. All three refuse; the owner only picks the
+    # words. Nothing is deleted.
+    $target = Join-Path $InstallRoot 'ext4.vhdx'
+    $targetState = Get-TargetState -Path $target
+    if ($targetState -ne "Absent") {
+        if ($targetState -eq "Present") {
+            Write-DiskInTheWay -Path $target -Folder $InstallRoot
+        } else {
+            Write-DiskInTheWay -Path $target -Folder $InstallRoot -OwnerUnknown
+        }
+        exit 13
     }
 
     Write-Step "Importing $DistroName (can take 1-3 minutes)..."
@@ -472,16 +726,35 @@ if (-not $skipImport) {
         # is no data to protect, and a disk that cannot be attached or is full
         # is exactly what that triad names.
         $failClass = ""
-        if ($virtHelperOk) { $failClass = Get-WslFailureClass -Text $importOut }
+        $failCode = ""
+        if ($virtHelperOk) {
+            $failClass = Get-WslFailureClass -Text $importOut
+            $failCode = Get-WslFailureCode -Text $importOut
+        } elseif ($importOut -match 'ERROR_FILE_EXISTS') {
+            $failCode = "ERROR_FILE_EXISTS"
+        }
         Write-FAIL "wsl --import fehlgeschlagen (exit $importExit)"
+        # NOTHING IS DELETED HERE. Until 2.41.5 this branch removed
+        # <InstallRoot>\ext4.vhdx to clean up a „partial" disk. WSL deletes a
+        # disk it created during a failed import itself (it marks the disk for
+        # deletion only after creating it), so that line only ever deleted a
+        # disk WSL had refused because it was ALREADY there — another account's.
+        if ($failCode -eq "ERROR_FILE_EXISTS") {
+            # WSL found a file at the target after our check found none: another
+            # import, or another own distro on the same path. Named, never
+            # deleted (S7).
+            $raceState = Get-TargetState -Path $target
+            if ($raceState -eq "Present") {
+                Write-DiskInTheWay -Path $target -Folder $InstallRoot
+            } else {
+                Write-DiskInTheWay -Path $target -Folder $InstallRoot -OwnerUnknown
+            }
+            exit 13
+        }
         if ($failClass -eq "hypervisor") {
             Write-HypervisorRemedy -Text $importOut
         } else {
-            Write-Host "   Prüfen Sie: Antivirus-Ausnahme, genug Speicherplatz, WSL2 aktiviert." -ForegroundColor Red
-        }
-        # Clean up partial VHDX to prevent "import over broken state" on retry.
-        if (Test-Path $InstallRoot) {
-            try { Remove-Item -Path (Join-Path $InstallRoot 'ext4.vhdx') -Force -ErrorAction SilentlyContinue } catch {}
+            Write-Host "   Prüfen Sie: Antivirus-Ausnahme, genug Speicherplatz, WSL2 aktiviert, Zielordner nicht komprimiert oder verschlüsselt." -ForegroundColor Red
         }
         # 11, not 1, for the hypervisor class — finalize_install.ps1 maps it to
         # its own $EXIT_VIRT and the GUI turns that into the German reboot/BIOS

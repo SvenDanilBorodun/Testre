@@ -22,17 +22,17 @@ cd robotis_ai_setup/wsl_rootfs
 ./build_rootfs.sh
 ```
 
-The Inno Setup installer picks up `installer/assets/edubotics-rootfs.tar.gz` via the `[Files]` section and installs it with `wsl --import EduBotics ...` during Setup.
+The Inno Setup installer picks up `installer/assets/edubotics-rootfs.tar.gz` via the `[Files]` section; `installer/scripts/import_edubotics_wsl.ps1` imports it with `wsl --import EduBotics ...` — at Setup and in the GUI's elevated finalize, both for the account that elevates. Since 2.41.5 that account's distro lives in its own `%LOCALAPPDATA%\EduBotics\wsl` (a WSL registration belongs to one Windows account); releases before it used the shared `%ProgramData%\EduBotics\wsl`, whose disk stays untouched.
 
 ## Manual install / smoke test
 
 ```powershell
-wsl --import EduBotics "$env:ProgramData\EduBotics\wsl" .\edubotics-rootfs.tar.gz --version 2
+wsl --import EduBotics "$env:LOCALAPPDATA\EduBotics\wsl" .\edubotics-rootfs.tar.gz --version 2
 wsl -d EduBotics -- /usr/local/bin/start-dockerd.sh   # dockerd also auto-starts at boot via wsl.conf
 wsl -d EduBotics -- docker info
 ```
 
-To remove:
+To remove (this DELETES the registration's disk with every dataset, model and calibration in it — WSL deletes it under the caller's token, and run elevated that can be another Windows account's disk; the uninstaller therefore goes through the guarded `installer/scripts/uninstall_unregister_distro.ps1`):
 
 ```powershell
 wsl --unregister EduBotics

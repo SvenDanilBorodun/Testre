@@ -13,6 +13,13 @@
 | D9 | 2026-12-01 | **D3's consequence, confirmed (critic REVIEW-CRITIC-2 B1).** A dataset without the rule stamp counts as the old rule (`phase`), so after 2.41.6 no dataset recorded earlier can be continued under its old name; the student starts a new one. **Students are informed:** the German refusal says why and to choose a new dataset name, and the 2.41.6 release note tells teachers. | „confirm students will be informed" |
 
 Applied in `PROPOSAL.md` revision 2 (D1, every required fix of `REVIEW-CRITIC.md`, WP-4 withdrawn) and
-revision 3 (D2–D8). Carried into spec C as IDEA-C2.
+revision 3 (D2–D8). Carried into spec C as IDEA-C2. Re-judged with zero trust by `REVIEW-CRITIC-2.md`
+(Opus 5.5, 2026-12-01): D1–D8 hold; one blocker (B1, which D9 answers in part), five majors, fourteen minors;
+the rig measurements G3+ need not gate WP-3.
 
-**Nothing is open for the owner.** Next: the critic re-check of revision 3 (D7), then the build, as 2.41.6.
+**Next (owner, 2026-12-01):** one final implementation spec, `SPEC-2.41.6.md` in this folder, folds
+`REVIEW-CRITIC-2.md`'s fixes into the proposal; an independent end-to-end review verifies it; then the build,
+shipping as 2.41.6 from `main` (2.41.5 is Phase 0's safe part, merged as `d8582b10`).
+
+**Still open for the owner:** whether 2.41.6's hardware test before W6 includes the real-rig take check
+`REVIEW-CRITIC-2.md` §3 recommends (one take on a Windows rig and one on a Pi, reading the `capture take` line).

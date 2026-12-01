@@ -2039,10 +2039,10 @@ class PreflightAccountScopeTest(unittest.TestCase):
     """preflight_system.ps1 check 5: the distro IMAGE is on disk under the shared
     %ProgramData%\\EduBotics\\wsl but no distro is registered for THIS account.
 
-    WSL2 registers distros per Windows user (HKCU\\...\\Lxss). Until 2.41.4 the
+    WSL2 registers distros per Windows user (HKCU\\...\\Lxss). Until 2.41.5 the
     importer's default disk folder was that shared ProgramData leaf, so on a
     managed school PC a different admin's `wsl --import` left a disk there that
-    is invisible to the student. Since 2.41.4 every account imports into its own
+    is invisible to the student. Since 2.41.5 every account imports into its own
     %LOCALAPPDATA%\\EduBotics\\wsl, and a disk in the shared folder is left
     untouched — so check 5 only INFORMS, naming the account the finalize marker
     recorded when it differs, and never advises re-running the installer (run by
@@ -2096,7 +2096,7 @@ class PreflightAccountScopeTest(unittest.TestCase):
     def test_the_vhdx_path_matches_the_importers_default_install_root(self):
         """THE cross-file contract, and the one that can rot silently.
 
-        Since 2.41.4 the importer's default folder is per account
+        Since 2.41.5 the importer's default folder is per account
         (`Join-Path $env:LOCALAPPDATA 'EduBotics\\wsl'`), and check 5 looks at the
         SAME leaf under the shared ProgramData — where every earlier release put
         its disk. A leaf that moves on one side only makes check 5 go quiet

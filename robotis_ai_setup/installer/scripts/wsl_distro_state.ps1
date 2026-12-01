@@ -46,14 +46,15 @@
 #     (wsl.exe writes BOM-less UTF-16LE to a pipe). The disk helpers at the
 #     bottom use cmdlets and .NET only.
 #
-# THE DISK HELPERS (Phase 0, release 2.41.4). Which file a registration's disk
+# THE DISK HELPERS (Phase 0, release 2.41.5). Which file a registration's disk
 # is, whether it is there, and whose it is. WSL deletes a registration's disk on
 # `wsl --unregister` under the CALLER's token (LxssUserSession.cpp,
 # UnregisterDistribution), so an elevated unregister of a registration that
 # points at another account's disk deletes that account's data; the importer
-# therefore unregisters only through Resolve-UnregisterPermission's rule. TWIN:
-# gui/app/wsl_bridge.py::lxss_disk_path (Resolve-LxssDiskPath) and
-# disk_state (Get-EduBoticsDistroDisk's three words).
+# therefore unregisters only through Resolve-UnregisterPermission's rule. The
+# GUI's twins (wsl_bridge.py::lxss_disk_path for Resolve-LxssDiskPath, disk_state
+# for Get-EduBoticsDistroDisk's three words) come with its missing-disk check,
+# a later release.
 
 # Registry facts: @{ Readable = [bool]; Names = [string[]] }.
 function Get-LxssDistroNames {

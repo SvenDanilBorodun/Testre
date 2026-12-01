@@ -239,7 +239,7 @@ Filename: "powershell.exe"; \
 ; ConfirmDistroWipe() fragt mit Default NEIN (Daten behalten), damit auch
 ; /SUPPRESSMSGBOXES niemals stumm löscht.
 ;
-; Since 2.41.4 (Phase 0) the uninstaller never runs `wsl.exe --unregister`
+; Since 2.41.5 (Phase 0) the uninstaller never runs `wsl.exe --unregister`
 ; itself: it runs elevated, and WSL deletes a registration's disk under the
 ; caller's token, so a registration pointing at another Windows account's disk
 ; would have deleted that account's datasets. uninstall_unregister_distro.ps1

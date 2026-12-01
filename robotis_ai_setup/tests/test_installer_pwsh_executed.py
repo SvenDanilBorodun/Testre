@@ -1523,7 +1523,7 @@ class DiskSafetyExecutedTest(_InstallerSandbox):
     """Phase 0 (spec A §2): the importer never deletes a disk and never imports
     over one it cannot prove is free.
 
-    Until 2.41.4 a failed `wsl --import` ran `Remove-Item <InstallRoot>\\ext4.vhdx`.
+    Until 2.41.5 a failed `wsl --import` ran `Remove-Item <InstallRoot>\\ext4.vhdx`.
     WSL itself deletes every disk it created during a failed import, so that line
     only ever deleted a disk WSL had refused because it was ALREADY there — on a
     shared ProgramData folder, another Windows account's datasets (probe P4). The

@@ -1,5 +1,5 @@
 ﻿# uninstall_unregister_distro.ps1 — the uninstaller's guarded removal of THIS
-# Windows account's EduBotics environment (Phase 0, release 2.41.4).
+# Windows account's EduBotics environment (Phase 0, release 2.41.5).
 #
 # Copyright 2026 Sven Danil Borodun (EduBotics). All rights reserved.
 # Proprietary and confidential. Licensed under the EduBotics End-User Licence Agreement; see LICENSE at the repository root.
@@ -10,12 +10,12 @@
 # acts on. Run as SYSTEM (a silent uninstall from a deployment tool), its HKCU
 # has no EduBotics registration, so it removes nothing.
 #
-# WHY A SCRIPT. Until 2.41.4 the .iss ran WSL's unregister itself. WSL deletes a
+# WHY A SCRIPT. Until 2.41.5 the .iss ran WSL's unregister itself. WSL deletes a
 # registration's disk on unregister under the CALLER's token (LxssUserSession.cpp,
 # UnregisterDistribution), and an elevated caller may delete any disk whose DACL
 # grants Administrators — another account's datasets, when the registration
 # points at a disk that is not this account's own (the state the shared
-# ProgramData folder of every release before 2.41.4 can leave behind). This
+# ProgramData folder of every release before 2.41.5 can leave behind). This
 # script unregisters only what Resolve-UnregisterPermission (wsl_distro_state.ps1,
 # the importer's rule) allows: a disk proven missing (nothing to delete), or a
 # disk proven this account's (owner SID = this account's SID). Anything else —

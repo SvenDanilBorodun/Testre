@@ -7,9 +7,10 @@
 # WHO RUNS IT. A WSL registration belongs to ONE Windows account (HKCU\...\Lxss),
 # so this script acts on whoever runs it: the installer's Step 4 (elevated, the
 # account that typed the admin credentials), finalize_install.ps1's default mode
-# (elevated) and the GUI (un-elevated, the logged-in account — no admin needed
-# to import into a folder one owns). As SYSTEM (an Intune install) it imports
-# nothing: the GUI sets the environment up for the real account at first start.
+# (elevated; the GUI starts it at first start, so the account that elevates
+# gets the environment) and IT by hand. The GUI's own un-elevated import for the
+# logged-in account is parked for a later release. As SYSTEM (an Intune install)
+# it imports nothing; the GUI's first start sets the environment up instead.
 #
 # Safe to re-run. When the existing distro's baked rootfs version
 # (/etc/edubotics-rootfs-version) matches the shipped wsl_rootfs/ROOTFS_VERSION,
@@ -17,7 +18,8 @@
 # (datasets, HF cache, calibration) — is preserved. Only a proven rootfs change
 # with consent (-AllowDestructiveReimport, or -Force) rebuilds it.
 #
-# EXIT CODES (finalize_install.ps1 and gui_app.py mirror them):
+# EXIT CODES (finalize_install.ps1 mirrors them; gui_app.py knows finalize's
+# 0, 10, 11 and 12 and reports any other code as a failure):
 #    0  done (imported, or skipped because the distro is current; as SYSTEM:
 #       nothing to do)
 #    1  failed (the console carries the cause)
@@ -34,11 +36,11 @@
 # lines `EDUBOTICS_REPORT_<KEY>=<value>` (later lines win): REMEDY_KIND and
 # WSL_CODE on every exit 11; DISK_ROLE (target | registered) and DISK_PATH on
 # every exit 13 and 14; DISK_OWNER_KIND (own | other | unknown) and DISK_OWNER on
-# every exit 13. The GUI picks its German words from them, and the same words
-# are left in $global:EDUBOTICS_REMEDY_PROBLEM_DE / _NEXTSTEP_DE for finalize.
+# every exit 13, for a caller that reads them (the GUI's own import, a later
+# release). The same words are left in $global:EDUBOTICS_REMEDY_PROBLEM_DE / _NEXTSTEP_DE for finalize.
 #
-# DISK SAFETY (Phase 0, release 2.41.4; spec A D-A1…D-A4):
-#   * This script never deletes a disk. Until 2.41.4 a failed `wsl --import`
+# DISK SAFETY (Phase 0, release 2.41.5; spec A D-A1…D-A4):
+#   * This script never deletes a disk. Until 2.41.5 a failed `wsl --import`
 #     deleted <InstallRoot>\ext4.vhdx; WSL deletes every disk it
 #     created itself, so that line only ever deleted a disk WSL had refused
 #     because it was ALREADY there — another account's datasets in the shared
@@ -58,7 +60,7 @@
 param(
     [string]$DistroName   = "EduBotics",
     # "" = this account's own folder, %LOCALAPPDATA%\EduBotics\wsl (resolved
-    # below). Before 2.41.4 the default was the shared ProgramData folder.
+    # below). Before 2.41.5 the default was the shared ProgramData folder.
     [string]$InstallRoot  = "",
     [string]$RootfsPath   = "",  # resolved below if empty
     # Restore the pre-2026-06 unconditional unregister+re-import (manual
@@ -87,7 +89,7 @@ param(
 # double-quoted strings without double quotes, dollar signs, backticks or
 # typographic quotes (PowerShell reads „ “ ” as quote characters); placeholders
 # {ordner}, {datei}, {konto} are filled with .Replace() (literal, never a regex).
-# gui_app.py holds byte-equal twins (ImportRemedyTwinTest).
+# (The GUI's byte-equal twins come with its own import, a later release.)
 $DISK_OTHER_PROBLEM_DE = "Im Ordner {ordner} liegt bereits eine EduBotics-Festplattendatei (ext4.vhdx) des Windows-Kontos ({konto}). EduBotics verwendet sie nicht, überschreibt sie nicht und löscht sie nicht."
 $DISK_OWN_PROBLEM_DE = "Im Ordner {ordner} liegt eine EduBotics-Festplattendatei (ext4.vhdx) dieses Windows-Kontos, die zu keiner eingerichteten EduBotics-Umgebung gehört — vermutlich der Rest eines abgebrochenen Einrichtungsversuchs. Sie kann Daten enthalten; EduBotics überschreibt sie nicht und löscht sie nicht."
 $DISK_UNKNOWN_PROBLEM_DE = "Im Ordner {ordner} liegt bereits eine EduBotics-Festplattendatei (ext4.vhdx), die zu keiner eingerichteten EduBotics-Umgebung dieses Windows-Kontos gehört. Wem sie gehört, lässt sich nicht feststellen; EduBotics überschreibt sie nicht und löscht sie nicht."
@@ -364,9 +366,9 @@ function Get-ExistingDistroStamp {
 }
 
 # As SYSTEM (an Intune / SCCM install), import nothing: the environment would
-# land in the system profile, where no student ever sees it. The GUI sets it up
-# for the logged-in account at its first start (spec A D-A9). FIRST, before any
-# wsl call.
+# land in the system profile, where no student ever sees it. The GUI's first
+# start sets it up through the elevated finalize, for the account that elevates
+# (spec A D-A9). FIRST, before any wsl call.
 $runsAsSystem = $false
 try { $runsAsSystem = [bool]([Security.Principal.WindowsIdentity]::GetCurrent().IsSystem) } catch { $runsAsSystem = $false }
 if ($runsAsSystem) {
@@ -732,7 +734,7 @@ if (-not $skipImport) {
             $failCode = "ERROR_FILE_EXISTS"
         }
         Write-FAIL "wsl --import fehlgeschlagen (exit $importExit)"
-        # NOTHING IS DELETED HERE. Until 2.41.4 this branch removed
+        # NOTHING IS DELETED HERE. Until 2.41.5 this branch removed
         # <InstallRoot>\ext4.vhdx to clean up a „partial" disk. WSL deletes a
         # disk it created during a failed import itself (it marks the disk for
         # deletion only after creating it), so that line only ever deleted a

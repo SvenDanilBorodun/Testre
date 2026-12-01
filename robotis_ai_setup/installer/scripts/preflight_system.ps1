@@ -284,13 +284,13 @@ if ($distroState -eq "Unresponsive") {
 
 # ── 5. Distro image on disk, but not registered for THIS Windows account ────
 # WSL2 distros are registered PER WINDOWS USER (HKCU\...\Lxss). Every release
-# before 2.41.4 put the distro's ext4.vhdx into the SHARED
+# before 2.41.5 put the distro's ext4.vhdx into the SHARED
 # %ProgramData%\EduBotics\wsl, so on a managed school PC where a different admin
 # elevated, that account's disk sits there while the logged-in account has no
-# registration. Since 2.41.4 import_edubotics_wsl.ps1 imports into each
+# registration. Since 2.41.5 import_edubotics_wsl.ps1 imports into each
 # account's own %LOCALAPPDATA%\EduBotics\wsl and never touches a disk it cannot
 # prove its own, so this state is no longer a fault: the shared disk stays as it
-# is, and the GUI sets up an environment for this account. Check 5 only INFORMS.
+# is, and setting this account up never touches it. Check 5 only INFORMS.
 #
 # It names the account the finalize marker's `user=` recorded — the same field
 # gui_app.py parses — when it DIFFERS from $env:USERNAME, and otherwise says the
@@ -307,7 +307,7 @@ try {
     # This script's own convention: a diagnostic must never be able to abort.
     Write-Diag "account_scope" "Test-Path raised: $_"
 }
-# Diagnostic only: does this account already have its own disk (2.41.4+)?
+# Diagnostic only: does this account already have its own disk (2.41.5+)?
 $ownVhdxPresent = $false
 try {
     $ownVhdx = Join-Path $env:LOCALAPPDATA "EduBotics\wsl\ext4.vhdx"
@@ -352,9 +352,9 @@ Write-Diag "account_scope" "vhdx=$VhdxPath present=$vhdxPresent distroRegistered
 # check names a Windows account only on a proof of absence.
 if ($vhdxPresent -and ($distroState -eq "Absent")) {
     if ($accountSplit) {
-        Emit INFO "Unter ProgramData liegt eine EduBotics-Umgebung, die mit dem Windows-Konto ($markerUser) eingerichtet wurde; für das angemeldete Konto ($env:USERNAME) ist dort keine registriert. Sie bleibt unverändert — EduBotics richtet für dieses Konto beim Start eine eigene Umgebung ein."
+        Emit INFO "Unter ProgramData liegt eine EduBotics-Umgebung, die mit dem Windows-Konto ($markerUser) eingerichtet wurde; für das angemeldete Konto ($env:USERNAME) ist dort keine registriert. Sie bleibt unverändert und wird von EduBotics weder gelöscht noch überschrieben."
     } else {
-        Emit INFO "Unter ProgramData liegt eine EduBotics-Datenträgerdatei, für das angemeldete Windows-Konto ($env:USERNAME) ist dort aber keine Umgebung registriert. Sie gehört einem anderen Windows-Konto oder einer früheren Einrichtung und bleibt unverändert — EduBotics richtet für dieses Konto beim Start eine eigene Umgebung ein."
+        Emit INFO "Unter ProgramData liegt eine EduBotics-Datenträgerdatei, für das angemeldete Windows-Konto ($env:USERNAME) ist dort aber keine Umgebung registriert. Sie gehört einem anderen Windows-Konto oder einer früheren Einrichtung und bleibt unverändert; EduBotics löscht und überschreibt sie nicht."
     }
 }
 

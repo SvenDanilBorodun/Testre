@@ -24,6 +24,8 @@ and `release/2.41` is cut from `v2.41.3`**; `A-BRANCH-CUT` and `A-WP-A8` mean th
 4 every number in this spec and its appendices is written as it is — nothing has to be "read as"
 another.
 
+**Release numbers, final (2026-11-30, owner: „2.41.5 after the other release“ and „Hold the cut, ship 2.41.6“, `SPEC-DECISIONS.md` Q1-D; for reading this file it replaces every older release-number note below):** 2.41.1 was the arm check's stillness fix, 2.41.2 the tower-camera probe fix, 2.41.3 the skippable arm check, 2.41.4 the Kamera-Tafel hand lens step, each shipped alone. **Phase 0 (spec A) is 2.41.5.** The dataset-timing change (`docs/plans/2026-11-30-dataset-fidelity/`, D6) ships from `main` as **2.41.6**, and **`release/2.41` is cut from `v2.41.6`**. Wherever the text below names a number for Phase 0's release or tag, read 2.41.5; wherever it names the cut, the cut tag or something recorded from that tag (`A-BRANCH-CUT`, C4-00's legacy-client recording, the transcripts' reference image), read 2.41.6; wherever it names the release before Phase 0, read 2.41.4. WP-A8 ships in 2.41.5 and so is in `v2.41.6`.
+
 **Release numbers amended a third time 2026-11-29 (owner: „do a new release“, `SPEC-DECISIONS.md` Q1-C):** the skippable arm check (the camera measured alone) shipped alone as **2.41.3** (PR #72); Phase 0 ships as **2.41.4**, and `release/2.41` is cut from `v2.41.4`. In the notes and text below, read every „2.41.3“ that names Phase 0's release, its tag or the cut as „2.41.4“, and every release they name before Phase 0 as „2.41.3“. Release 2.41.3 also added the camera-only record for a skipped arm check (`workflow/autocal/camera_only.py`, PR #72); spec C's tower-kit inventory (C4-11, Appendix 2) must carry it like every other kit piece — revision 4 named it as in flight; the next revision folds it.
 
 **Timing override (owner, 2026-11-25).** PLAN §8 wanted this spec written after spec B's Phase-1
@@ -441,7 +443,7 @@ The full disposition is Appendix 3. The ones a coder is most likely to break, wi
 | The shim never reaches a ROS image and is on `sys.path` only through `bootstrap.install()` | `native/tests/test_compat_isolated.py` |
 | No rosbridge client can publish, advertise or serve | `test_rosbridge_subset.py` (Appendix 1 A5 row 10, CONFIRMED hole in real rosbridge) |
 | The subset differs from rosbridge 2.4.2 only where `INTENTIONAL.py` says so; a slow call never delays another (owner R14: no call time limit) | the 23 transcript rows; `::test_a_ninth_slow_call_does_not_delay_a_stop` |
-| A camera view asks for the bare topic and gets `<topic>/compressed` | `test_mjpeg_source.py::test_reacts_three_url_shapes` |
+| A camera view asks for the bare topic and gets `<topic>/compressed` | `test_mjpeg_source.py::test_reacts_four_url_shapes` |
 | No listener of the app binds anything but `127.0.0.1` unless `LanMode = 1`; every listener is our own exclusive socket; `SO_REUSEADDR` is never set on Windows | `test_exclusive_listener.py` (+ its AST fence), `test_sidecar_lifecycle.py`, `SRV/test/test_daten_http_server_native.py` |
 | The host navigates only to the port the station reported; a taken port is never left silently | `test_host_session.py::test_the_host_navigates_only_to_the_reported_port`, `test_stable_port.py` |
 | Every child process is started by `spawn_child` (no console window, defined handles, secrets on stdin); every process ends when its parent is gone | `test_spawn_child.py` (+ its AST fence), `test_host_supervisor.py::test_killing_the_host_leaves_no_process_and_frees_the_port` |
@@ -718,7 +720,8 @@ probe of §11 unless it says otherwise):
     `1.0.4.post11` has** (cp313 for `win_amd64`, manylinux x86-64 and macOS arm64); `proxy_tools`, a
     pywebview dependency, exists only as an sdist (P35).
 35. **React sends the BARE camera topic to `/video/stream`** (`ImageGridCell.js`, `CameraFeedOverlay.jsx`,
-    `RobotHero.jsx::streamUrlFor`, the last percent-encoded) because web_video_server appends
+    `RobotHero.jsx::streamUrlFor`, the last percent-encoded; since 2.41.4 also `calibration/HandheldView.jsx`,
+    Appendix 2 T25) because web_video_server appends
     `/compressed` itself; B3's "the newest frame of that topic" would have served nothing (P34).
 36. **`StartupGate.js` routes on `piMode`** (`StartupGateRouter`), so a station page would get the
     full-screen Windows gate with „Umgebung starten" behind it; **`LeaderToggle.jsx`** tells the
@@ -1285,23 +1288,46 @@ Appendix 1 A3 and compare with the recorded reference. Until that probe has run,
 **Cost.** C4-04 writes less code (no executors or callback groups of its own) plus the thin layer, its tests
 against rcl and the load runs. A later rclpy bump is a deliberate re-vendor, never automatic.
 
-### IDEA-C2 — One observation rule for recording and inference (owner decision D1, 2026-11-30)
+### IDEA-C2 — One observation rule for recording and inference (owner decisions D1–D8, 2026-11-30)
 
 **What the owner decided.** Recording and inference pick observations by one rule, LeRobot's: at each
 decision instant, the newest sample of every source at or before it. Today's product records with the
 phase-locked `SlotSampler` and infers with `get_latest_data()`; the two differ by about 20 ms of image
-age relative to the arm. The design, its review and the decision are outside this spec, in
-`docs/plans/2026-11-30-dataset-fidelity/` (`PROPOSAL.md` revision 2, `REVIEW-CRITIC.md`, `DECISIONS.md`
-D1; local, gitignored).
+age relative to the arm. The design, its reviews and the decisions are outside this spec, in
+`docs/plans/2026-11-30-dataset-fidelity/` (`PROPOSAL.md` revision 3, `REVIEW-CRITIC.md`, `DECISIONS.md`
+D1–D8; force-added to git like this folder).
 
 **What it changes here.**
-- C5-01 builds the native recorder on `GridSampler` (`observation_at`) rather than `SlotSampler`, unless
-  the owner keeps `phase` as the default (the proposal's open item 1).
+- C5-01 builds the native recorder on `GridSampler` (`observation_at`) rather than `SlotSampler`; `grid` is
+  the default (D4), `EDUBOTICS_RECORD_RULE=phase` the rollback.
+- The leader stays the newest reading at or before the slot instant, never interpolated (D2): stamped
+  natively (`leader_stamped`), back-dated when unstamped. The recorded action stays a real leader reading.
 - `leader_stamped` and the engine-stamped arm sources go into the recorder and the inference path alike.
 - C5-01's acceptance 3 wording changes from the "observation instant" to the slot instant `g`.
-- The native inference path (C4-09's rail, Cloud-Inferenz's observation) uses the same function.
-- The rule that recorded each episode is stored in the dataset.
+- The native inference path (C4-09's rail, Cloud-Inferenz's observation) uses the same function; there
+  is no two-camera pairing step (D5).
+- The rule that recorded a dataset is stamped in it, and resuming a dataset recorded under the other
+  rule is refused in German like D58 (D3).
 
-**When it is decided.** When the dataset-fidelity work lands on `main`, after its critic re-check. If it
-lands before C5-01 is built, C5-01 starts from it.
+**When it lands.** In today's product as **2.41.6**, from `main`, before `release/2.41` is cut (D6), after
+the critic re-check of revision 3 and the no-rig sensitivity test (D4, D7). C5-01 then starts from it,
+since the native engine runs the same server package.
+
+
+### IDEA-C3 — Camera streams that recover on their own, and a long soak test (recorded 2026-11-30)
+
+**Why.** In today's product a camera picture can freeze until the student switches tabs (`docs/KNOWN-ISSUES.md`,
+reported by the owner, not investigated). The native app serves its streams from C4-06's `mjpeg.py`, fed by C4-10's
+capture process; no package requires a stream to recover by itself, and no test streams for hours.
+
+**What it would change.** (1) C4-06: `mjpeg.py` ends a stream whose source has been silent for a bound (say 3 s),
+so the browser's `<img>` gets an error instead of a frozen last frame. (2) The page's stream views reconnect on
+error or silence with a fresh `t=` (2.41.4's `HandheldView.jsx` already retries on its own `attempt`; Appendix 2
+T25), with a German state while waiting — this touches React, so it is a spec-named React change. (3) C4-10: a
+camera that drops out is reopened without a restart of the capture process. (4) A soak test on `SCHOOL-PC`: hours of
+streaming with tab switches, sleep and resume, a camera unplugged and plugged back; pass = no freeze longer than
+the bound.
+
+**When it is decided.** When C4-06 and C4-10 come up; the cause of today's freeze (KNOWN-ISSUES) is investigated
+first, because the same cause may sit in code the native app keeps.
 

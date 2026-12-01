@@ -3,13 +3,15 @@
 | # | Date | Decision | Owner's words |
 |---|---|---|---|
 | D1 | 2026-11-30 | **The identical rule.** Recording and inference pick observations by ONE rule, LeRobot's: at each decision instant the newest sample of every source at or before it (PROPOSAL.md option B1, `observation_at`, the "grid" rule of WP-3, plus WP-2 at inference). The critic's alternative "B3" (phase-locked images, arm data at the slot instant) is not taken. Accepted cost: the repeat/skip pairs the critic measured (≈ 5–15 % of frames, in bursts), which the running robot also sees. | „i want to take the identical rule idea" |
+| D2 | 2026-11-30 | **The leader stays the newest reading at or before the slot instant** (§6 O2: unstamped → back-dated inside a delivery burst, as today; stamped natively → newest `t ≤ g`). A research conclusion the owner brought on 2026-11-30 proposed interpolating the leader between its readings before and after the instant (about 5 ms less average lag); it is **not** taken. The recorded action stays a real leader reading, as in LeRobot. The follower is unchanged too (the running robot also reads it 0–10 ms old). | „Keep last reading" |
+| D3 | 2026-11-30 | **Resuming a dataset recorded under the other rule is refused in German, like D58** (WP-3 acceptance 10; closes open item 4). One rule stamp per dataset. Reason: students record real datasets only after the owner's go, so no real dataset ever spans both rules. | „Refuse, like D58" — „Student only start recording real dataset that they will use only after my go" |
+| D4 | 2026-11-30 | **`grid` is the shipped default** (closes open item 1), but only after the no-rig sensitivity test (§9, run first) has run and its result is recorded. The rollback `EDUBOTICS_RECORD_RULE=phase` stays. | „On after quick no-rig test" |
+| D5 | 2026-11-30 | **WP-2 (inference) and WP-3 (recording) ship in the same release.** This approves WP-2's reversal of owner decision C3 and WP-3's amendment of R5-1 (§12 items 1 and 2). WP-2 gets no rollback switch of its own: an image rollback undoes both. | „Same release" |
+| D6 | 2026-11-30 | **Landing: hold the `release/2.41` cut.** This work ships from `main` as **2.41.6** through the normal pipeline, after Phase 0 (2.41.5); `release/2.41` is then cut from **`v2.41.6`** (closes open item 2; amends spec A's cut point, `SPEC-DECISIONS.md` Q1-D). Reconfirmed the same day, knowing it delays spec C's start (C4-00 waits for the cut) by one release while spec B is unaffected; when students start recording the real datasets they train on (today's app or the native app) is not decided yet. | „Hold the cut, ship 2.41.6" — „Today's app first (2.41.6)" |
+| D7 | 2026-11-30 | **In this round:** WP-1 (the Windows camera clock) stays, and a critic re-checks PROPOSAL.md revision 3 before any code is written. The research conclusion's figures (20–67 ms today, 1–3 ms after, at most 7 ms) are not reproduced; this folder's own simulation (§4.1) stands. | „Keep WP-1 (Windows clock)", „Critic re-check before build" |
+| D8 | 2026-11-30 | **Not this round:** WP-4 (`time_from_start = 0`) becomes its own safety-reviewed spec later (closes open item 3: not dropped, moved out); the research conclusion's "de-jittered variant" is not built, trigger: teachers find the Daten player's stutter from repeated/skipped frames disturbing. | „Record the two left-outs" |
 
-Applied in `PROPOSAL.md` revision 2 (2026-11-30): every required fix of `REVIEW-CRITIC.md`, WP-4 withdrawn
-from this round. Carried into spec C as IDEA-C2 (local commit on `docs/native-specs-ideas`).
+Applied in `PROPOSAL.md` revision 2 (D1, every required fix of `REVIEW-CRITIC.md`, WP-4 withdrawn) and
+revision 3 (D2–D8). Carried into spec C as IDEA-C2.
 
-Still open for the owner (PROPOSAL.md revision 2, "Still open"):
-1. WP-3's default: `grid` on from the start, or `phase` until the evidence is in (the critic requires `phase`).
-2. Landing: before the `release/2.41` cut (in 2.41.4), or a later 2.41.x on `release/2.41` plus `main`.
-3. WP-4 (`time_from_start = 0`): redo it (Drive Mode 4 model, discontinuity cases, 100 Hz interpolation
-   weighed, safety review), or drop it.
-4. A resumed dataset recorded under the other rule: refuse (proposed) or warn.
+**Nothing is open for the owner.** Next: the critic re-check of revision 3 (D7), then the build, as 2.41.6.

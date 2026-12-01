@@ -12,6 +12,36 @@ everything they wrote is under
 `/private/tmp/claude-501/-Users-svenborodun-Desktop-eduboticscode-Testre/1b35773c-86bf-4bdf-b0cc-737fdf101a3a/scratchpad/dataset-fidelity/`
 (`SCR` below).
 
+## Revision 3 (2026-11-30): owner decisions D2–D8 folded in
+
+Source: `DECISIONS.md` D2–D8. **Where this section and anything below differ (revision 2's section
+included), this section wins.** It closes revision 2's four open items; nothing is open for the owner.
+
+| Decision | What it settles here |
+|---|---|
+| D2 — the leader stays the newest reading | §6 O2 stands as written: unstamped → newest back-dated `t ≤ g` (today's `_newest_le_backdated`); stamped (native C5-01) → newest `t ≤ g`. A research conclusion the owner brought proposed interpolating the leader at `g` from its readings before and after; **not taken**. The recorded action stays a real leader reading (§6 A unchanged), and §10's "arm-data interpolation" entry stands |
+| D3 — resume across rules refused | WP-3 acceptance 10: resuming a dataset recorded under the other rule is **refused** in German like D58, one stamp per dataset (revision 2's open item 4) |
+| D4 — `grid` is the default, after the no-rig test | WP-3's compose default is `${EDUBOTICS_RECORD_RULE:-grid}`, and acceptance 5's "decided default" is `grid`. **Gate:** WP-3 does not merge before §9's no-rig sensitivity test has run and its result is recorded in this folder. `EDUBOTICS_RECORD_RULE=phase` stays the one-variable rollback (revision 2's open item 1) |
+| D5 — WP-2 and WP-3 in one release | §12 items 1 and 2 are approved: WP-2 reverses C3 (the pair picker goes), WP-3 amends R5-1. Both ship in the same release; WP-2 gets no switch of its own (an image rollback undoes both, §14) |
+| D6 — hold the cut, ship 2.41.6 | §7: this work merges on `main` and ships as **2.41.6** through the normal pipeline, after Phase 0 (2.41.5). `release/2.41` is cut from **`v2.41.6`**, not from Phase 0's tag (`SPEC-DECISIONS.md` Q1-D). No landing on a maintenance branch (revision 2's open item 2) |
+| D7 — WP-1 stays; critic first | WP-1 (the Windows camera clock) is in this round. A critic re-checks this revision before any code is written. The research conclusion's figures (20–67 ms today, 1–3 ms after, ≤ 7 ms) are not reproduced; §4.1 stands |
+| D8 — two items out | §10 gains: WP-4 (`time_from_start = 0`) as its own safety-reviewed spec later (revision 2's open item 3: moved out, not dropped), and the "de-jittered variant" with its trigger. §10's "Stamping the record rule into a dataset" entry is obsolete: revision 2 moved the stamp into WP-3 (acceptance 10) |
+
+**Gaps closed in this revision (2026-11-30, owner: „Yes, close them now"):**
+- **WP-0** (new, §8): the no-rig sensitivity test written out — model, dataset, inputs, metric, output, reading.
+  Per D4 it must have RUN and its result be recorded before WP-3 merges; its outcome informs, it does not pass or
+  fail the round.
+- **WP-6** (new, §8): the camera tiles show the whole recorded picture (owner, 2026-11-30: „4:3 tiles";
+  `docs/KNOWN-ISSUES.md` „The camera picture looks zoomed in"). Display only; it ships in 2.41.6 with the rule.
+- **Order** (§8): WP-0 → WP-1 → WP-2 → WP-3 → WP-6 → WP-5. WP-4 is out (D8).
+
+**Open for the critic (not yet for the owner):** §9 still says the rig measurements G3+ (Windows clock steps, camera
+latency and jitter) come „before WP-3 merges", while D4 names only the no-rig test as WP-3's gate. The critic
+judges whether G3+ must gate the merge (WP-3 is unsafe without them) or only informs the release note and the
+later A/B, and states it; a gate the owner has not decided goes back to the owner.
+
+**Next:** the critic re-check of this revision, then the build, as 2.41.6.
+
 ## Revision 2 (2026-11-30): owner decision D1 and the critic's review folded in
 
 Sources: `DECISIONS.md` (D1) and `REVIEW-CRITIC.md` in this folder. **Where this section and the text below
@@ -339,6 +369,10 @@ leader (`docs/source/so101.mdx` l.35, l.359; CONFIRMED). In detail:
 | V (CRF) | the paused 0.6.1 port (`docs/plans/2026-11-15-lerobot-061-av1/`) | same |
 | O4 | — | SPEC-B `mapping.py` O4 table slot: identity in calibrated joint space |
 
+**Revision 3 (D6) supersedes the note below:** the cut waits for this work; WP-1, WP-2 and WP-3 merge on
+`main` and ship as 2.41.6, then `release/2.41` is cut from `v2.41.6`. Nothing lands on a maintenance
+branch.
+
 **Revision 2:** "`main` → next tag" holds only until `release/2.41` is cut from `v2.41.4`. Each package
 for today's product is either merged before that cut (and ships in 2.41.4), or landed on both
 `release/2.41` and `main` (a later 2.41.x from the branch). After the cut `main` builds no WSL client.
@@ -346,8 +380,42 @@ WP-3 on the maintenance branch is a behaviour change: owner call (open item 2).
 
 ## 8. Work packages
 
-Order: WP-1 → WP-2 → WP-3 → WP-4 → WP-5 (docs). Paths: `PKG = physical_ai_tools/physical_ai_server/physical_ai_server`,
-`SRV = physical_ai_tools/physical_ai_server`, `RAS = robotis_ai_setup`.
+Order (revision 3): WP-0 → WP-1 → WP-2 → WP-3 → WP-6 → WP-5 (docs); WP-4 is out (D8). Paths:
+`PKG = physical_ai_tools/physical_ai_server/physical_ai_server`, `SRV = physical_ai_tools/physical_ai_server`,
+`RAS = robotis_ai_setup`, `MGR = physical_ai_tools/physical_ai_manager/src`.
+
+### WP-0 — The no-rig sensitivity test (revision 3; run first, D4)
+- **question**: how much does one existing ACT model's predicted chunk move when its camera pictures are one
+  frame older, compared with how much two training seeds of the same model disagree? It prices the timing gap
+  this round closes before anything is built.
+- **model**: one ACT model published by the managed pipeline under `EduBotics-Solutions/`, trained on an
+  `omx_full` dataset with two cameras (gripper + scene) and at least 20 episodes; the newest such model unless the
+  owner names one. Its dataset at the commit its `train_config.json` pins (`dataset.revision`).
+- **second seed**: a model trained on the same dataset revision with the same configuration and only the seed
+  changed (1000 → 1001). Use an existing pair when one exists; otherwise one managed training is needed — it costs
+  hours from the owner's pool, so it is **ask-first** (state the hours before starting it). Without a second seed
+  the test still runs and reports Δ_age against Δ_next only (below), marked as weaker.
+- **frames**: 200 frames, evenly spaced over 10 episodes, never the first frame of an episode; validation
+  episodes when the dataset has a split, else training episodes (said in the report, since in-distribution frames
+  understate the effect).
+- **inputs**: A = (both cameras' image k, state k); B = (both cameras' image k−1, state k). One frame (33 ms at
+  30 fps) is larger than today's 14–20 ms gap (§4.1), so B is an upper bound on what this round changes.
+- **how it runs**: a script under `SCR/sensitivity/` (scratch, never shipped) in the released amd64 server image
+  (LeRobot 0.5.1, CPU torch), loading the policy and its processors exactly as `InferenceManager.load_policy` does
+  (`validate_processor_steps` first), `eval()`, `torch.manual_seed(0)`; frames decoded with PyAV like the
+  training loader. No robot, no GPU, no network beyond the two Hub downloads.
+- **metric**: per frame, the mean absolute difference per joint (rad; the gripper reported separately) over the
+  first 15 rows (`n_action_steps`) and over all 100 rows of the chunk: Δ_age = |π(A) − π(B)|,
+  Δ_seed = |π₁₀₀₀(A) − π₁₀₀₁(A)|, and as a scale Δ_next = |π(A_k) − π(A_k+1)| (the chunk's natural change from one
+  frame to the next). Report median and p95 of each.
+- **output**: `SENSITIVITY.md` in this folder (model and dataset ids with revisions, the three statistics, the
+  reading) plus the raw JSON under `SCR/sensitivity/`.
+- **reading (information, not a gate)**: Δ_age well below Δ_seed → the timing gap hardly moves this model; expect
+  the modest gain the decision record already states. Δ_age near or above Δ_seed → timing matters for this model;
+  the A/B (§9) becomes worth its training cost after 2.41.6. Either way WP-3 merges with `grid` as its default
+  (D4) once the result is recorded; a result that surprises the owner goes back to the owner.
+- **risk**: low (no product code) · **cost**: CPU minutes, plus at most one managed training if no seed pair exists.
+
 
 ### WP-1 — Windows camera stamps from one monotonic high-resolution clock
 - **summary**:
@@ -422,8 +490,8 @@ Order: WP-1 → WP-2 → WP-3 → WP-4 → WP-5 (docs). Paths: `PKG = physical_a
     `GridSampler` unless `EDUBOTICS_RECORD_RULE` normalises to `phase`. Value table: blanks and
     quotes stripped, lower-cased; `phase` = today; anything else = `grid`.
   - Forward `EDUBOTICS_RECORD_RULE` on `physical_ai_server` in the student, opi and twin compose
-    (`${EDUBOTICS_RECORD_RULE:-<default>}`; revision 2: the default — `grid`, or `phase` until the evidence
-    is in, as the critic requires — is open owner item 1).
+    (`${EDUBOTICS_RECORD_RULE:-grid}`; revision 3, D4: `grid` is the default, and WP-3 merges only after
+    §9's no-rig sensitivity test has run and its result is recorded).
   - Add a `grid_rule_take` scenario to `record_fsm_smoke.py`. `slot_sampler_take` stays and is run
     with `phase`, so neither invariant is weakened.
 - **dependsOn**: WP-2 (its acceptance compares against WP-2's inference rule) · **layers**: 5, 4
@@ -473,7 +541,7 @@ Order: WP-1 → WP-2 → WP-3 → WP-4 → WP-5 (docs). Paths: `PKG = physical_a
      test, never against `observation_at` itself.
   10. (Revision 2.) The rule that recorded each episode is stored in the dataset: a stamp file beside
       `meta/edubotics_scene_camera.json`, with the same writer rules. Resuming a dataset recorded under
-      the other rule is refused in German like D58 (proposed; warn instead is open owner item 4).
+      the other rule is refused in German like D58 (revision 3, D3).
 - **failing tests**:
   - `SRV/test/test_grid_sampler.py::test_every_slot_is_the_inference_observation_at_its_instant` —
     fails today: no `GridSampler`; `SlotSampler`'s follower is at `R` ≠ `g`.
@@ -523,6 +591,43 @@ Order: WP-1 → WP-2 → WP-3 → WP-4 → WP-5 (docs). Paths: `PKG = physical_a
 - **failing test**: `SRV/test/test_inference_action_exec.py::test_an_inference_action_executes_like_teleop`
   — fails today: 0.050 s vs teleop's 0 (probe FT4 in the shipped image, CONFIRMED).
 - **risk**: high (arm motion under Cloud-Inferenz; ask-first; compose lists) · **lenses**: `["correctness", "delivery", "regression"]`
+
+### WP-6 — The camera tiles show the whole recorded picture (revision 3; owner: „4:3 tiles")
+- **why**: the Aufnahme tiles and the Inferenz cells draw the stream with `object-cover` in boxes whose shape
+  follows the window, so they hide up to two thirds (Aufnahme) or a quarter (Inferenz) of what is recorded or what
+  the model sees (`docs/KNOWN-ISSUES.md`, investigated 2026-11-29). Display only: no robot image, recording or
+  dataset changes.
+- **summary**:
+  - Aufnahme (`MGR/components/Record/record.css`, and `CameraTiles.jsx` only if the markup must change): each
+    camera tile becomes the largest box of the PICTURE's aspect that fits its grid cell, centred; the stream keeps
+    `object-cover`, which then equals `contain`, and the corner marks `.rec-tile::after` frame the picture. The
+    aspect is the stream's natural size once the first frame has loaded (`naturalWidth / naturalHeight`), 4:3 until
+    then; every camera the robot records today is 640 × 480, so the tiles are 4:3.
+  - Inferenz (`MGR/components/ImageGrid.js::layout`): the cells' `aspect` becomes the picture's (4:3 until known)
+    instead of `16/9`; `ImageGridCell.js::CLASS_IMG` keeps `object-cover`.
+  - `ImageGridCell.js` reports the loaded frame's natural size to its parent through one optional callback; nothing
+    else in it changes.
+- **files.may**: `MGR/components/Record/record.css`, `MGR/components/Record/CameraTiles.jsx`,
+  `MGR/components/ImageGrid.js`, `MGR/components/ImageGridCell.js`, `MGR/components/__tests__/ImageGridCell.test.js`,
+  `MGR/components/Record/__tests__/` (new `cameraTileAspect.test.jsx`)
+- **files.mustNot**: every stream URL builder (invariant: the page sends the bare topic in its known shapes),
+  `MGR/components/Workshop/CameraFeedOverlay.jsx` (already `contain`; its click-to-mark mapping must not move),
+  `MGR/components/Home/RobotHero.jsx`, the Daten player's CSS, anything outside `MGR`
+- **testCommands**: `cd physical_ai_tools/physical_ai_manager && npm test` (the whole suite) and
+  `npx eslint --ext .js,.jsx --max-warnings 0 src/`
+- **acceptance**:
+  1. In Chromium with the real `record.css` (the KNOWN-ISSUES measurement's set-up: page chrome 71 px header and
+     80 px action bar), at 1920×1040, 1536×820, 1366×700 and 1093×550, views „Kameras" and „Beides", with and
+     without a problem banner: the visible share of a 640×480 test picture is 100 % and the drawn picture's aspect
+     is 4:3 within 1 px.
+  2. The Inferenz cells show 100 % of a 640×480 picture at the same four sizes.
+  3. `components/Record/__tests__/renderCount.test.jsx` stays green unedited: a frame load causes no render of
+     the page (the natural size is read once per stream, not per frame).
+  4. A picture of another aspect (a phone camera) is shown whole in a tile of its own aspect.
+- **failing test**: `MGR/components/Record/__tests__/cameraTileAspect.test.jsx::the_tile_takes_the_pictures_aspect`
+  (today the tile has no aspect of its own).
+- **dependsOn**: — · **layers**: 6 (React; reaches robots through the manager image, W4)
+- **risk**: low (display only) · **lenses**: `["correctness", "regression"]`
 
 ### WP-5 — Documentation (always last)
 - **summary**:
@@ -614,16 +719,22 @@ images).
 - **100 Hz action upsampling** (E's later half). Trigger: G-EXEC's residual with `tfs 0` > 10 mrad rms,
   or visible staircase motion.
 - **Video CRF 21 `tune=psnr`.** Trigger: the 0.6.1 port resumes (OD-4 is already decided there).
-- **Stamping the record rule into a dataset** (resuming a `phase` dataset under `grid` mixes two
-  relations, a ~18 ms mean shift). Trigger: the A/B shows a measurable gap between D_phase and D_grid
-  policies.
+- ~~**Stamping the record rule into a dataset**~~ — obsolete: revision 2 moved the stamp into WP-3
+  (acceptance 10), and D3 refuses a resume across rules.
+- **WP-4, inference commanding each action like teleop (`time_from_start = 0`)** (revision 3, D8). Its
+  own safety-reviewed spec later (Rule §2, ask-first), with the redo listed under WP-4. Trigger: the
+  owner starts that spec.
+- **The "de-jittered variant"** named by the research conclusion the owner brought on 2026-11-30 (not
+  specified here). Trigger: teachers find the Daten player's stutter from repeated or skipped frames
+  disturbing.
 - **Pi camera stamps** (realtime clock, NTP steps at boot on a board without an RTC; PLAUSIBLE).
   Trigger: G3+ on a Pi shows a step, or a teacher reports misaligned frames.
 - **ClockMap backward-step detection** (KNOWN-ISSUES m3). Trigger: as above; WP-1 removes the Windows
   source.
 - **LeRobot's own `record_loop` / rollout** (option A). Trigger: none foreseen. Revisit only if the
   native engine drops the physical_ai_server recorder.
-- **Arm-data interpolation** (claim 4's fix). Not needed under the one rule.
+- **Arm-data interpolation** (claim 4's fix). Not needed under the one rule. Revision 3, D2: this
+  includes interpolating the leader at the slot instant.
 - **Cloud-Inferenz cadence, blend or chunk length.** They match LeRobot's async defaults. Trigger: the
   A/B shows the policy degrading with re-plan frequency.
 
@@ -644,13 +755,14 @@ images).
 
 1. **WP-2 reverses owner decision C3** ("inference still sees stale camera pairs", KNOWN-ISSUES). Its
    own trigger ("the inference round — then give inference the slot decision too") is met by this
-   evidence. **Owner decision needed.**
+   evidence. **Decided: D1 + D5 (2026-11-30).**
 2. **WP-3 amends R5-1** (the per-slot choice rule; the slot grid stays) and **replaces** the smoke
    invariant "only honest repeats/skips" with "every frame = `observation_at(g)`", keeping the old one
-   under `phase`. **Owner decision needed.**
+   under `phase`. **Decided: D1 + D4 + D5 (2026-11-30).**
 3. **WP-4 changes how the arm moves under Cloud-Inferenz.** This is Rule §2-adjacent; `CLAUDE.md`'s
    ask-first list names "the Cloud-Inferenz … hold / stall / end rules", and execution timing is
-   treated here as the same class. **Owner sign-off needed, after G-EXEC.**
+   treated here as the same class. **Owner sign-off needed, after G-EXEC.** Revision 3, D8: out of this
+   round, its own safety-reviewed spec later.
 4. New `EDUBOTICS_*` variables on compose `environment:` lists (WP-3, WP-4) are high-risk but not
    ask-first.
 

@@ -2474,3 +2474,28 @@ sensor skin (new hardware).
 
 **Constraint.** Ideas 1, 2 and 6 can change what STATE, HEALTH or CONFIG carry, so they are decided before B18;
 after the freeze each costs a protocol version (N / N−1).
+
+
+### IDEA-B2 — LeRobot's SO-101 leader recipe as the default leader design (O4) (recorded 2026-11-30)
+
+**Why.** O4 asks for a lighter leader that turns easily by hand; appendix proofs §4.1 lists what its design must hand
+to software (servo model, zero, direction, gear ratio, travel window, claw table). LeRobot's SO-101 already ships such
+a leader: the same Feetech STS3215 servo family as the V1's follower, with gentler gear ratios on some joints, mapped
+to the follower one-to-one in calibrated joint space („the same position values when they are in the same physical
+position", LeRobot `docs/source/so101.mdx`; `docs/plans/2026-11-30-dataset-fidelity/PROPOSAL.md` §6 O4). That is
+the shape B13's `mapping.py` O4 slot already expects.
+
+**What it would change.** O4's default design: STS3215 servos with SO-101's gearing on the V1 leader's geometry
+(`LEADER_ACCEPTED_MODELS` = 777); `mapping.py`'s O4 row = identity in calibrated joint space (per-joint offset and
+sign from one jig pose, ratio 1) plus a two-point (closed, open) claw map onto the follower's commanded band; the
+recorded action stays follower joint radians. The interim (a second V1 provisioned `--role leader`) is unchanged.
+
+**To check before deciding.** (1) `PLAN.md` wants **12 V** leader servos; SO-101's leader uses the low-voltage
+variants — a 12 V variant with that gearing must exist, or the owner changes the row. (2) Ratio 1 holds only if the
+encoder reads the output shaft (PLAUSIBLE for the STS3215, unproven here): measure 4096 ticks per output turn on
+each gearing. (3) LEADER-LIMP repeated on each gearing (`Max_Torque_Limit 0` = no output). (4) The gentler gearing
+backdrives under gravity; whether the leader then needs no holding at rest is a bench question.
+
+**When it is decided.** When O4's mechanical design starts, before B11 provisions the leader role and B13 fixes the
+`mapping.py` table, and in any case before B18. The owner raised it on 2026-11-29 and left recording it to the
+conductor on 2026-11-30.

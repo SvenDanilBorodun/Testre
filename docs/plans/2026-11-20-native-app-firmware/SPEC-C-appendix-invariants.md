@@ -135,9 +135,10 @@ a cloud run, owner-confirmed).
    ADMITTED one of any account. Fenced from C4-08a by `test_kit_calib_folders.py` and the two-account
    probe on the Windows leg, from C4-11 by `test_kit_admit.py`. What remains, as decided: a forged
    file of one's own, inside the bounds, under one's own name.
-10. **The page sends the BARE camera topic to `/video/stream` in three shapes** and relies on the
+10. **The page sends the BARE camera topic to `/video/stream` in four shapes** (the fourth since 2.41.4: the
+    Kamera-Tafel's live picture, Appendix 2 T25) and relies on the
     server appending `/compressed` (main file P34). Nothing pins the shapes. Fenced from C4-06 by the
-    three-URL test.
+    four-URL test.
 11. **Two listeners the app reuses set `SO_REUSEADDR`** (`daten/http_server.py`, `camera_ingest_node.py`;
     main file P47), which on Windows lets another process bind the same address and port. Fenced from
     C4-06 by `test_exclusive_listener.py` (every listener of the app is made by `listen_exclusive`).

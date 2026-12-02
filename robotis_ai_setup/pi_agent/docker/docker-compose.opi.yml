@@ -518,6 +518,10 @@ services:
       # the simulator). `0` is the one-variable rollback. Read by
       # workflow/handlers/motion.py.
       - EDUBOTICS_ARM_TRIM=${EDUBOTICS_ARM_TRIM:-1}
+      # The record rule (2.41.6): `grid` picks every recorded frame by LeRobot's rule, the
+      # rule inference uses; `phase` is the round-5 slot sampler, the one-variable rollback of
+      # recording. Read by physical_ai_server.py through record_rule.py.
+      - EDUBOTICS_RECORD_RULE=${EDUBOTICS_RECORD_RULE:-grid}
       # Teleop force/collision e-stop (Rule §2 software guard, teleop-only).
       # Read by safety/collision_monitor.py + collision_detector.py. The
       # follower is MIXED-MODEL: dxl11-13 (XL430-W250) expose 'Present

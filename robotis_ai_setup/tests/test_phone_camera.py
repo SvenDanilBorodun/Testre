@@ -97,10 +97,13 @@ class TestLatestFrameSlot(unittest.TestCase):
         self.assertIsNotNone(slot.get())
 
     def test_default_capture_ns_uses_host_clock(self):
-        before = time.time_ns()
+        # The host's capture clock (release 2.41.6): QPC plus one epoch offset,
+        # never time.time_ns() (which steps and is quantised on Windows).
+        from gui.app import capture_clock
+        before = capture_clock.capture_clock_ns()
         slot = phone_camera.LatestFrameSlot()
         slot.set(b"x")
-        after = time.time_ns()
+        after = capture_clock.capture_clock_ns()
         _, ns, _ = slot.get()
         self.assertGreaterEqual(ns, before)
         self.assertLessEqual(ns, after)

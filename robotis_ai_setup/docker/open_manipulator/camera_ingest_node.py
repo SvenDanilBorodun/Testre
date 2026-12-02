@@ -28,11 +28,10 @@ id, so a single multiplexed connection (older GUI) is also accepted and demuxed:
 
 cam_id indexes EDUBOTICS_CAMERA_NAMES (default "gripper,scene") so id 0 ->
 /gripper/image_raw/compressed and id 1 -> /scene/image_raw/compressed.
-capture_unix_nanos becomes the published header.stamp (see _publish): the two
-cameras stream on independent connections, so the GUI's true capture time —
-both from the same host clock — lets the recorder's camera pairer align the
-pair instead of falling back to latest-per-camera. It's only ever compared
-camera-to-camera and is regularized to frame_index/fps at dataset save.
+capture_unix_nanos becomes the published header.stamp (see _publish): it is
+the host's capture time of the frame (the GUI's capture clock), and the
+recorder maps it onto its own clock (capture_timeline.ClockMap) to place each
+frame where it was captured. Nothing pairs the cameras by it.
 
 Three more ids belong to the tower scene camera (scene_split.py, COPY'd next
 to this file; spec 40 S1). They exist in every profile, so the two publishers
@@ -280,19 +279,14 @@ class CameraIngestNode(Node):
 
     def _image_msg(self, frame_id, jpeg_bytes, capture_ns):
         msg = CompressedImage()
-        # Stamp with the GUI's true CAPTURE time (capture_ns from the wire), not
-        # the receipt time. The two cameras are captured + streamed on
-        # INDEPENDENT threads/connections, so receipt times carry independent
-        # network/thread jitter; the recorder's multi-camera pairer
-        # (communicator.py::_pick_synced_camera_msgs, 15 ms slop) compares the
-        # two cameras' header.stamps to each other, so capture time — both from
-        # the same Windows host clock — lets it actually align the pair instead
-        # of falling back to latest-per-camera. capture_ns is unix-epoch ns
-        # (time.time_ns() on the host; WSL keeps the container clock in step),
-        # only ever compared camera-to-camera here, and is discarded at dataset
-        # save (LeRobot regularizes to frame_index/fps), so the host/container
-        # clock distinction is immaterial downstream. Fall back to the node
-        # clock if a client sends 0 (older GUI / desync guard).
+        # Stamp with the host's CAPTURE time (capture_ns from the wire), not the
+        # receipt time: the cameras are captured + streamed on INDEPENDENT
+        # threads/connections, so receipt times carry network/thread jitter.
+        # capture_ns is unix-epoch ns from the GUI's capture clock; the recorder
+        # maps it onto its own clock (capture_timeline.ClockMap) to place each
+        # frame where it was captured, and nothing pairs the cameras by it.
+        # Fall back to the node clock if a client sends 0 (older GUI / desync
+        # guard).
         if capture_ns:
             msg.header.stamp.sec = int(capture_ns // 1_000_000_000)
             msg.header.stamp.nanosec = int(capture_ns % 1_000_000_000)

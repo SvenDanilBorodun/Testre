@@ -190,6 +190,8 @@ const DATEN_COPY = deepFreeze({
       sceneOk: 'Gleiche Szenen-Kamera: Turm-Kamera',
       sceneBad: 'Mit verschiedenen Szenen-Kameras aufgenommen (Turm-Kamera und bisherige Szenen-Kamera) – lässt sich nicht zusammenführen',
       sceneUnknown: 'Bei einem Datensatz ist nicht lesbar, mit welcher Szenen-Kamera er aufgenommen wurde – lässt sich nicht zusammenführen',
+      ruleBad: 'Mit der früheren und der neuen Aufnahmeweise aufgenommen – lässt sich nicht zusammenführen',
+      ruleUnknown: 'Bei einem Datensatz ist nicht lesbar, mit welcher Aufnahmeweise er aufgenommen wurde – lässt sich nicht zusammenführen',
     },
   },
 

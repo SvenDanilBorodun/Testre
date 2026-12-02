@@ -77,6 +77,7 @@ MERGE_CHECK_LABELS_DE = {
     'video': 'Videoformat',
     'stats': 'Statistiken',
     'scene_camera': 'Szenen-Kamera',
+    'record_rule': 'Aufnahmeweise',
 }
 
 # ── disk (§D3, §E3, §E10) ─────────────────────────────────────────────────────

@@ -4,7 +4,7 @@
 // Licence Agreement; see LICENSE at the repository root.
 
 // The merge panel's compatibility check BEFORE anything starts (spec §D5,
-// §D1 step 2), computed from the library entries: the eight MERGE_CHECKS. The
+// §D1 step 2), computed from the library entries: the nine MERGE_CHECKS. The
 // server re-checks and refuses in German (`incompatible_de`) if the page was
 // wrong; the button stays disabled while any row fails.
 
@@ -108,11 +108,20 @@ export function mergeChecks(entries) {
     checks.push({ id: 'scene_camera', ok: sceneOk, text: sceneOk ? C.sceneOk : (scenesKnown ? C.sceneBad : C.sceneUnknown) });
   }
 
-  // Every id of the contract is decided above (version only when it fails,
-  // scene_camera only when it fails or a tower dataset is picked).
+  // record_rule (2.41.6, D3/D9): shown only when it fails (the version row's
+  // pattern: every new dataset is grid, so a passing row would be noise). An
+  // entry without the field (an older robot image) reads 'phase'; null = the
+  // robot could not read the dataset's stamp.
+  const rules = sel.map((e) => (e.record_rule === undefined ? 'phase' : e.record_rule));
+  const rulesKnown = rules.every((r) => r === 'phase' || r === 'grid');
+  const ruleOk = rulesKnown && same(rules);
+  if (!ruleOk) checks.push({ id: 'record_rule', ok: false, text: rulesKnown ? C.ruleBad : C.ruleUnknown });
+
+  // Every id of the contract is decided above (version and record_rule only
+  // when they fail, scene_camera only when it fails or a tower dataset is picked).
   const ok = checks.every((c) => c.ok);
   return { checks, ok };
 }
 
-/** The eight check ids of the contract, in order (for tests and the server's names). */
+/** The nine check ids of the contract, in order (for tests and the server's names). */
 export const CHECK_IDS = MERGE_CHECKS;

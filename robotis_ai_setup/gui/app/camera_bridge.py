@@ -46,7 +46,7 @@ import struct
 import threading
 import time
 
-from . import constants, scene_split, win_camera
+from . import capture_clock, constants, scene_split, win_camera
 
 # Header layout matches camera_ingest_node.py _HEADER exactly.
 _HEADER = struct.Struct(">BIQ")
@@ -237,6 +237,10 @@ class _CaptureWorker(threading.Thread):
                     time.sleep(0.5)
                 continue
             failures = 0
+            # The capture stamp is taken right after the read, BEFORE the crop and
+            # resize below, from the capture clock (QPC plus one epoch offset): it
+            # never steps back with the wall clock (release 2.41.6).
+            ns = capture_clock.capture_clock_ns()
             # Normalise resolution to the target. On MSMF we deliberately do NOT
             # request a resolution at open (it would force a ~12s re-negotiation
             # and a slower mode — see win_camera.open_capture), so the camera
@@ -252,7 +256,6 @@ class _CaptureWorker(threading.Thread):
                 # exactly as before.
                 frame = cv2.resize(crop_to_target_aspect(frame),
                                    (constants.CAMERA_WIDTH, constants.CAMERA_HEIGHT))
-            ns = time.time_ns()
             with self._cond:
                 self._latest = (frame, ns)
                 self._latest_seq += 1
@@ -558,7 +561,7 @@ class _SceneCaptureWorker(threading.Thread):
                 except Exception:  # noqa: BLE001 — a read that raises returned nothing (K-1)
                     ok, frame = False, None
                 now = self._clock()
-                capture_ns = time.time_ns()
+                capture_ns = capture_clock.capture_clock_ns()
                 if not ok:
                     frame = None
                 with self._lock:
@@ -678,7 +681,8 @@ class _SceneCaptureWorker(threading.Thread):
                 return
             self._state_at = now
             self.state_slot.put(
-                (scene_split.state_message(**verifier.state_fields()), time.time_ns()))
+                (scene_split.state_message(**verifier.state_fields()),
+                 capture_clock.capture_clock_ns()))
         if line is not None:
             self._log(line)
 

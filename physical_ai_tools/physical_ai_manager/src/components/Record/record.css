@@ -311,6 +311,22 @@
   color: #C9C1B5;
   font-size: 13px;
 }
+/* WP-6 (2.41.6): a camera tile is the largest 4:3 box that fits its grid cell, centred,
+ * and shows the whole picture. Without container units (an old browser) the tile boxes stay as
+ * before and the picture inside them is shown whole (object-fit below applies everywhere). */
+@supports (width: 1cqh) {
+  .rec-tiles { container-type: size; --rec-cols: 2; --rec-rows: 1; }
+  .rec-tiles.v-both { --rec-rows: 2; }
+  .rec-tiles.one-cam { --rec-cols: 1; }
+  .rec-tile:not(.rec-t3d) {
+    place-self: center;
+    width: min(calc((100cqw - (var(--rec-cols) - 1) * 12px) / var(--rec-cols)),
+               calc((100cqh - (var(--rec-rows) - 1) * 12px) / var(--rec-rows) * 4 / 3));
+    height: auto;
+    aspect-ratio: 4 / 3;
+  }
+}
+.rec-tile-fill img { object-fit: contain; }
 /* the tile's label chip (glass) */
 .rec-tl {
   position: absolute;

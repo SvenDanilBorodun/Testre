@@ -7,7 +7,7 @@
 
 """The capture timeline of a recording (Aufnahme 2.0 round 5, spec §2.3, §3, §6.5).
 
-Stdlib only, so every rule here is testable without ROS. Four pieces:
+Stdlib only, so every rule here is testable without ROS. Six pieces:
 
 * ``ClockMap`` maps a source's header stamp onto the server's monotonic clock
   (running minimum of ``arrival - stamp`` over a window), so a sample is placed
@@ -21,6 +21,21 @@ Stdlib only, so every rule here is testable without ROS. Four pieces:
   at or before ``R`` (the unstamped leader back-dated inside a delivery burst).
 * ``TakeIntegrity`` collects the facts of one take for the English log line, the
   student-facing warning (F3: warn only) and the per-source gap rule (O2/C6).
+* ``observation_at(g, …)`` is the ONE observation rule of recording and
+  inference (release 2.41.6, owner decision D1, LeRobot's rule): at a decision
+  instant g, each source's newest sample at or before g. A camera's frame
+  counts by ``min(arrival, t + d)``, d the upper median of its recent
+  ``arrival - t``; the follower by its ``t``; the unstamped leader by its
+  back-dated ``t`` (a stamped one by its ``t``). No cross-camera pairing. At
+  inference (g = now) it is each camera's newest delivered frame. Known bias:
+  with a heavy delivery tail the median d under-estimates the delay of the late
+  frames, so a recording is slightly fresher than inference (simulated +4.7 ms
+  at an exponential tail of mean 10 ms, about 0.3 x the p90 - p50 spread of
+  ``arrival - t``; SPEC-2.41.6 §3 O3, non-goal N13).
+* ``GridSampler`` (the ``grid`` record rule) applies ``observation_at`` at the
+  slot instants ``g``: a ``SlotSampler`` that keeps its slot grid, schedule,
+  catch-up, give-up and gap rules and overrides only the rule (``r = g``;
+  ``SlotSampler`` itself is the ``phase`` rule, the rollback).
 
 A decision (``SlotSampler.decide_due``) is a dict::
 
@@ -59,6 +74,12 @@ SOURCE_GAP_S = 0.25
 EXCESS_REPEAT_WARN_FRAC = 0.02
 EXCESS_REPEAT_WARN_MIN = 2
 ARM_DATA_LATE_WARN_S = 0.1
+
+# The camera key of ``observation_at`` (SPEC-2.41.6 §3 O3): the upper median of
+# the last CAMERA_DELAY_ITEMS ``arrival - t`` at or before g; 0 below
+# CAMERA_DELAY_MIN_ITEMS.
+CAMERA_DELAY_ITEMS = 60
+CAMERA_DELAY_MIN_ITEMS = 5
 
 Item = Tuple[int, float, float, Any]
 
@@ -212,6 +233,51 @@ def _max_gap(times_newest_first: Iterator[float], cursor: Optional[float],
         if best is None or gap > best[0]:
             best = (gap, a, b)
     return best
+
+
+def _camera_delay(items: List[Item], g: float) -> float:
+    """The camera's delivery delay for instant ``g``: the upper median of
+    ``arrival - t`` over its last CAMERA_DELAY_ITEMS items with ``t <= g``, or 0.0
+    when fewer than CAMERA_DELAY_MIN_ITEMS exist."""
+    xs = [it[1] - it[2] for it in items if it[2] <= g][-CAMERA_DELAY_ITEMS:]
+    if len(xs) < CAMERA_DELAY_MIN_ITEMS:
+        return 0.0
+    xs.sort()
+    return xs[len(xs) // 2]
+
+
+def _camera_key(item: Item, d: float) -> float:
+    """When a camera frame counts as delivered: its arrival, or its time plus the
+    camera's typical delay when that is earlier (a frame a stalled callback
+    delivered late still counts from when it would have arrived)."""
+    return min(item[1], item[2] + d)
+
+
+def observation_at(g: float, cams: Dict[str, List[Item]], follower: List[Item],
+                   leader: Optional[List[Item]], *, leader_stamped: bool = False) -> dict:
+    """The observation at decision instant ``g`` (SPEC-2.41.6 §3 O, owner decision D1).
+
+    ``{'cams': {name: item | None}, 'fol': item | None, 'lea': item | None}``, each
+    source's newest sample at or before ``g``, evaluated on the snapshots given
+    (the caller passes the snapshot of its own decision); never raises on empty
+    lists. Cameras: the item with the largest ``seq`` whose key
+    ``min(arrival, t + d)`` is at or before ``g``, each camera on its own (no
+    pairing). Follower: the largest ``seq`` with ``t <= g``. Leader: ``None``
+    without one; unstamped (the OMX), the newest back-dated ``t <= g`` (the item
+    carries the back-dated ``t``); stamped, the newest raw ``t <= g``."""
+    out = {'cams': {}, 'fol': _newest_le(follower or [], g, math.inf), 'lea': None}
+    for name, items in cams.items():
+        items = items or []
+        d = _camera_delay(items, g)
+        best = None
+        for it in items:
+            if _camera_key(it, d) <= g and (best is None or it[0] > best[0]):
+                best = it
+        out['cams'][name] = best
+    if leader is not None:
+        out['lea'] = (_newest_le(leader, g, math.inf) if leader_stamped else
+                      _newest_le_backdated(leader, g, math.inf, SlotSampler.LEADER_BURST_FRAC))
+    return out
 
 
 class SlotSampler:
@@ -463,6 +529,98 @@ class SlotSampler:
             d['lost_before'] = self._pending_lost
             self._pending_lost = []
             out.append(d)
+        return out
+
+
+class GridSampler(SlotSampler):
+    """The ``grid`` record rule (release 2.41.6, SPEC-2.41.6 §3 R): every slot is
+    ``observation_at(g)``, the rule inference uses at its tick.
+
+    Inherits ``decide_due`` and so the slot grid ``g_k = t0 + k/fps``, the schedule
+    (first considered at ``g + T(1+HYST)``, decided when complete or at
+    ``g + delay``), the catch-up and give-up (more than ``CATCHUP_MAX_S`` past
+    ``g + delay``) and ``MAX_SLOTS_PER_TICK``; overrides only completeness and the
+    decision. ``r = g``: the arm is taken at the slot instant, the image is the
+    newest delivered by then, so a camera slower than the fps repeats its frame
+    but never an arm label."""
+
+    RULE = 'grid'
+
+    def __init__(self, fps: float, cameras: List[str], leader_stamped: bool = False) -> None:
+        super().__init__(fps, cameras)
+        self.leader_stamped = bool(leader_stamped)
+
+    def _complete(self, k: int, now: float, cams, follower, leader) -> bool:
+        # Streams arrive in order: once every source has a sample beyond g
+        # (a camera by its key), nothing at or before g can still come.
+        g = self.slot_time(k)
+        for c in self.cameras:
+            items = cams.get(c) or []
+            if not items:
+                return False
+            if _camera_key(items[-1], _camera_delay(items, g)) <= g:
+                return False
+        for hist in (follower, leader):
+            if hist is None:
+                continue
+            if not hist or hist[-1][2] <= g:
+                return False
+        return True
+
+    def _decide(self, k: int, now: float, cams, follower, leader) -> Optional[dict]:
+        g = self.slot_time(k)
+        obs = observation_at(g, {c: cams.get(c) or [] for c in self.cameras}, follower, leader,
+                             leader_stamped=self.leader_stamped)
+        chosen = {}
+        for c in self.cameras:
+            it = obs['cams'][c]
+            if it is None:
+                return None
+            last = self._last_item[c]
+            if last is not None and it[0] < last[0]:
+                it = last                       # never step back in time
+            chosen[c] = it
+        fol, lea = obs['fol'], obs['lea']
+        if fol is None or (leader is not None and lea is None):
+            return None
+        out = {'k': k, 'g': g, 'r': g, 'cams': {}, 'fol': fol, 'lea': lea}
+        gaps: Dict[str, Tuple[float, float, float]] = {}
+        for c, it in chosen.items():
+            f_c = self._cam_rate(c, g)
+            seq = it[0]
+            last_seq = self.last_seq[c]
+            rep = seq <= last_seq
+            step = max(1, round(f_c * self.T)) if f_c else 1
+            skip = max(0, seq - last_seq - step) if last_seq else 0
+            out['cams'][c] = {'item': it, 'repeat': rep, 'skip': skip,
+                              'locked': False, 'rate': f_c, 'step': step}
+            key = f'camera:{c}'
+            gap = _max_gap((x[2] for x in reversed(cams.get(c) or []) if x[1] <= now),
+                           self._cursor.get(key), it[2])
+            if gap is not None:
+                gaps[key] = gap
+                self._cursor[key] = it[2]
+            if not rep:
+                self.last_seq[c] = seq
+                self._last_item[c] = it
+        gap = _max_gap((x[2] for x in reversed(follower) if x[1] <= now),
+                       self._cursor.get('follower'), fol[2])
+        if gap is not None:
+            gaps['follower'] = gap
+            self._cursor['follower'] = fol[2]
+        gap = _max_gap((x[1] for x in reversed(follower) if x[1] <= now),
+                       self._cursor.get('follower_arrival'), fol[1])
+        if gap is not None:
+            gaps['follower_arrival'] = gap
+            self._cursor['follower_arrival'] = fol[1]
+        if lea is not None:
+            times = ((x[2] for x in reversed(leader) if x[1] <= now) if self.leader_stamped else
+                     (t for _it, t in _backdated(leader, now, self.LEADER_BURST_FRAC)))
+            gap = _max_gap(times, self._cursor.get('leader'), lea[2])
+            if gap is not None:
+                gaps['leader'] = gap
+                self._cursor['leader'] = lea[2]
+        out['gaps'] = gaps
         return out
 
 

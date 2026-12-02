@@ -287,6 +287,39 @@ def scene_stamp_failed_de(name) -> str:
     return SCENE_STAMP_FAILED_DE.format(name=name)
 
 
+# ── the record rule of a dataset (release 2.41.6, D3/D9) ──────────────────────
+# No version number in any of them (a version in a runtime sentence is a release
+# fact only one commit can check); the release note carries it.
+
+RESUME_RECORD_RULE_OLD_DE = ('Der Datensatz „{name}“ wurde mit der früheren Aufnahmeweise aufgenommen. Inzwischen '
+                             'nimmt der Roboter Kamerabilder und Gelenkwerte so auf, wie ein Modell sie beim '
+                             'Ausführen sieht, und alte und neue Episoden dürfen nicht in einem Datensatz gemischt '
+                             'werden. Dein Datensatz bleibt erhalten. Wähle einen neuen Aufgabennamen.')
+
+RESUME_RECORD_RULE_NEW_DE = ('Der Datensatz „{name}“ wurde mit der neuen Aufnahmeweise aufgenommen, dieser Roboter '
+                             'nimmt zurzeit mit der früheren auf. Alte und neue Episoden dürfen nicht in einem '
+                             'Datensatz gemischt werden. Dein Datensatz bleibt erhalten. Wähle einen neuen '
+                             'Aufgabennamen.')
+
+RECORD_RULE_STAMP_FAILED_DE = ('Der Datensatz „{name}“ konnte nicht mit seiner Aufnahmeweise gekennzeichnet werden '
+                               '– es wurde nichts aufgenommen. Bitte einen neuen Aufgabennamen wählen und den '
+                               'freien Speicherplatz prüfen.')
+
+
+def resume_record_rule_de(name, then, now) -> str:
+    """``then``/``now``: the dataset's and the robot's record rule; only the two
+    pairs that are refused have a sentence (ValueError otherwise)."""
+    if (then, now) == ('phase', 'grid'):
+        return RESUME_RECORD_RULE_OLD_DE.format(name=name)
+    if (then, now) == ('grid', 'phase'):
+        return RESUME_RECORD_RULE_NEW_DE.format(name=name)
+    raise ValueError(f'no refusal sentence for {then!r} -> {now!r}')
+
+
+def record_rule_stamp_failed_de(name) -> str:
+    return RECORD_RULE_STAMP_FAILED_DE.format(name=name)
+
+
 # ── upload (F7, R5-4b) ────────────────────────────────────────────────────────
 
 # The end-of-session upload could not be handed to the worker.

@@ -61,7 +61,8 @@ EPISODES_DIR = 'meta/episodes'
 # Columns a copy renumbers; every OTHER data column is payload and copied verbatim.
 INDEX_COLUMNS = ('index', 'episode_index', 'task_index')
 # contract.MERGE_CHECKS, in that order.
-MERGE_CHECKS = ('version', 'robot', 'fps', 'cameras', 'joints', 'video', 'stats', 'scene_camera')
+MERGE_CHECKS = ('version', 'robot', 'fps', 'cameras', 'joints', 'video', 'stats', 'scene_camera',
+                'record_rule')
 _VIDEO_INFO_KEYS = ('video.codec', 'video.pix_fmt', 'video.height', 'video.width', 'video.fps')
 # LeRobot's own defaults for a source info.json that omits a size setting.
 _DEFAULT_CHUNKS_SIZE = 1000
@@ -86,6 +87,22 @@ def _scene_provenance():
 
 
 scene_provenance = _scene_provenance()
+
+
+def _record_rule():
+    """``record_rule`` (release 2.41.6, stdlib only): by package name, by file
+    path when this module was loaded without its package."""
+    try:
+        return importlib.import_module('physical_ai_server.record_rule')
+    except ImportError:
+        spec = importlib.util.spec_from_file_location(
+            '_edubotics_v3_record_rule', str(Path(__file__).resolve().parent.parent / 'record_rule.py'))
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
+
+record_rule = _record_rule()
 
 
 class SurgeryError(RuntimeError):
@@ -293,7 +310,8 @@ def check_compatible(sources) -> list:
     does (LeRobot's own metadata writer would crash, P21). ``scene_camera``
     (D58): two or more sources must all have a readable scene-camera profile,
     the same one; ONE source (a delete, a split) is never refused for its stamp,
-    whatever it says."""
+    whatever it says. ``record_rule`` (2.41.6, D3): the same for the record-rule
+    stamp (no stamp = ``phase``)."""
     a = sources[0]
     fa = _comparable_features(a.info)
 
@@ -305,6 +323,7 @@ def check_compatible(sources) -> list:
 
     fs = [_comparable_features(s.info) for s in sources]
     scenes = [scene_provenance.dataset_profile(s.root) for s in sources] if len(sources) > 1 else []
+    rules = [record_rule.dataset_rule(s.root) for s in sources] if len(sources) > 1 else []
     return [
         (all(str(s.info.get('codebase_version', '')).startswith('v3') for s in sources), 'version'),
         (all(s.info.get('robot_type') == a.info.get('robot_type') for s in sources), 'robot'),
@@ -314,6 +333,7 @@ def check_compatible(sources) -> list:
         (all(vids(f) == vids(fa) for f in fs), 'video'),
         (all(stat_names(s) == stat_names(a) for s in sources), 'stats'),
         (None not in scenes and len(set(scenes)) <= 1, 'scene_camera'),
+        (None not in rules and len(set(rules)) <= 1, 'record_rule'),
     ]
 
 

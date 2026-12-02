@@ -41,7 +41,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import constants
+from . import capture_clock, constants
 
 
 # ----- pure, unit-testable frame-upload validation -----
@@ -78,21 +78,21 @@ class LatestFrameSlot:
     The HTTP handler calls :meth:`set`; the bridge's external sender calls
     :meth:`get` / :meth:`fresh_within`. A monotonic sequence lets the sender
     detect a genuinely new frame (so it never re-sends the same bytes), and the
-    capture timestamp (``time.time_ns()``) feeds both the staleness gate and the
-    wire ``capture_ns`` field.
+    capture timestamp (``capture_clock.capture_clock_ns()``) feeds the wire
+    ``capture_ns`` field; the staleness gate reads ``time.monotonic()``.
     """
 
     def __init__(self):
         self._lock = threading.Lock()
         self._jpeg = None          # bytes | None
-        self._capture_ns = 0       # host time.time_ns() of the most recent frame
+        self._capture_ns = 0       # capture_clock_ns() of the most recent frame
         self._monotonic = 0.0      # time.monotonic() of the most recent frame
         self._seq = 0              # monotonic counter; bumps on every set()
 
     def set(self, jpeg_bytes, capture_ns=None):
-        """Store the newest frame. ``capture_ns`` defaults to the host clock."""
+        """Store the newest frame. ``capture_ns`` defaults to the capture clock."""
         if capture_ns is None:
-            capture_ns = time.time_ns()
+            capture_ns = capture_clock.capture_clock_ns()
         with self._lock:
             self._jpeg = jpeg_bytes
             self._capture_ns = capture_ns

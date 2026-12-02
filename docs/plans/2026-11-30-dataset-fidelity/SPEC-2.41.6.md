@@ -1,8 +1,9 @@
 # SPEC 2.41.6 — One observation rule for recording and inference, and 4:3 camera tiles
 
 Final implementation spec. Dated 2026-12-01. Architect: Opus 5.5, zero trust. Base: `origin/main` `d8582b10`
-(VERSION 2.41.5, **not yet tagged**: the newest tag is `v2.41.4` `fd3e0d2c`) plus this folder's documentation
-commits on `docs/dataset-rev4` (`2bfc5542`). LeRobot 0.5.1 as shipped.
+(VERSION 2.41.5, **not yet tagged** when written: the newest tag was `v2.41.4` `fd3e0d2c`; since tagged `v2.41.5` at
+`d8582b10` and **held, never released**, D10) plus this folder's documentation commits on `docs/dataset-rev4`
+(`2bfc5542`). LeRobot 0.5.1 as shipped.
 
 **This file is what the coders build and the verifiers check.** It supersedes `PROPOSAL.md` (every revision) for the
 build; `PROPOSAL.md` keeps its stale text (WP-4, the 98 %, the `v2.41.4` cut) unedited, because only this file may be
@@ -29,6 +30,16 @@ folded; every finding was re-checked against the code or re-run first (probes P1
 - No version number in robot or page sentences (m8); the other minors are folded where they apply (§12, last
   table). Rows and sentences this revision changed are not marked; §12 says where each finding landed.
 
+**Revision 3 (2026-12-02, the owner's answers).** `DECISIONS.md` D10–D13 bind it:
+- **D10, 2.41.5 is held:** the tag `v2.41.5` exists, its release run was cancelled before any production step, and
+  2.41.6 carries Phase 0's safe part to the fleet together with this work (2.41.4 → 2.41.6). R0, R6, R7, the rollback
+  table and §13 changed: the hardware test installs over 2.41.4, the rollback target is 2.41.4, the release note gets
+  Phase 0's paragraph (WP-5), and new risk 10 says what one release for both costs.
+- **D11 (Q1):** the real-rig take check runs on **Windows only**; no Pi take (§5.3, R6, §13 risk 9).
+- **D12 (Q2):** WP-3c may merge with `SENSITIVITY.md` reading "not run" (WP-3c acceptance 6).
+- **D13 (Q3):** WP-0 may also run on the owner's own model (rung 0) and on a student's model and dataset (rungs 1–2),
+  under the unchanged privacy rule (WP-0, N14, X15, §8).
+
 ---
 
 ## 0. Summary
@@ -54,7 +65,8 @@ folded; every finding was re-checked against the code or re-run first (probes P1
    before the resize.
 5. **4:3 tiles** on Aufnahme and Inferenz, CSS only, the whole picture shown (WP-6).
 6. Nine work packages (WP-0, 1, 2, 3a, 3b, 3c, 6, V, 5), one feature branch, one PR, shipped as **2.41.6** from
-   `main` after `v2.41.5` exists; `release/2.41` is then cut from `v2.41.6` (D6).
+   `main` after `v2.41.5` exists (tagged, never released: 2.41.6 carries Phase 0's safe part to the fleet too, D10);
+   `release/2.41` is then cut from `v2.41.6` (D6).
 
 ---
 
@@ -82,7 +94,7 @@ carry and merge check), WP-3c (wiring, the variable, the composes, the smoke), W
 | N11 | **Inferenz page JS** (`ImageGrid.js` keeps its inline `16/9`, overridden in CSS). | A later Inferenz change touches `ImageGrid.js` anyway: then set `layout` to `4/3` and drop the `!important`. |
 | N12 | **Arm-data interpolation** of any source, the leader included (D2). | Never in this design. |
 | N13 | **Revisiting the camera key's quantile** (the median `d_c` in §3 O3; a p75 halves the simulated bias at a heavy tail, arrival-only removes it but bakes stall-delayed images into the data, reviewer m1). | The `capture take` lines of real rigs (WP-3c's `delay_ms`) show `p90 − p50` of `arrival − t` ≥ 10 ms on a camera: for an exponential tail the simulated bias is about 0.3 × that spread, ≈ +3 ms there (P20). |
-| N14 | **Analysing a student's recording or model** in WP-0 (rung 1). | The owner answers Q3 with yes. |
+| N14 | **Analysing a student's recording or model** in WP-0 (rung 1). | Trigger met 2026-12-02: the owner answered Q3 (b) with yes (D13), so rungs 1–2 are in scope under WP-0's privacy rule; no longer a non-goal. |
 
 ---
 
@@ -120,10 +132,10 @@ release note says so to teachers.
 | X9 | no merge rule | ninth merge check `record_rule`; Daten carries the stamp | B1 |
 | X10 | acceptance "max (follower t − image t) ≤ 130 ms" under a stall | dropped; replaced by per-take lost-slot equality with `SlotSampler` | the smoke generator puts cameras in their own clock domains, so the bound is not well defined; equality is stronger |
 | X11 | — | the `capture take` log line gains `"rule"` | the hardware take check (§5.3) reads it |
-| X12 | — | the PR merges only after `v2.41.5` is tagged | VERSION on `main` is 2.41.5 untagged; a merge before the tag would put this work into 2.41.5 |
+| X12 | — | the PR merges only after `v2.41.5` is tagged | VERSION on `main` is 2.41.5 untagged; a merge before the tag would put this work into 2.41.5. Met: `v2.41.5` = `d8582b10` (2026-12-01), held unreleased (D10) |
 | X13 | WP-5 documents WP-4, omits WP-0/WP-6/the variable/the stamp | rewritten | M3 |
 | X14 | the refusal names the version ("vor Version 2.41.6") | no version number in any robot or page sentence; the release note carries it | reviewer m8: a version in a runtime sentence is a release fact that only one commit can check (a "first release with `grid`" constant cannot be held equal to `VERSION` after the next bump), while „frühere/neue Aufnahmeweise" stays true in every later release; the student gets the why from the sentence, the teacher the version from the note |
-| X15 | WP-0 starts on the managed pipeline's models | starts on the public `lerobot/act_aloha_sim_transfer_cube_human`; students' models only after Q3 | reviewer M4 (privacy) |
+| X15 | WP-0 starts on the managed pipeline's models | starts on the public `lerobot/act_aloha_sim_transfer_cube_human`; students' models only after Q3 (approved 2026-12-02, D13: an additional section after the public model) | reviewer M4 (privacy) |
 
 ---
 
@@ -273,8 +285,8 @@ WP-V  (parallel) ─────────────────────
 - **summary:** Measure, on one existing ACT model and its own dataset, how much feeding the camera pictures one frame
   older (the largest shift this round removes) changes the predicted chunk and its error against the recorded
   actions. Load the model the way Cloud-Inferenz loads it (`chunk_engine.ChunkEngine.load(dir, 'cpu')`), run on CPU
-  inside a released server image, write `PLAN/SENSITIVITY.md`. No product code, no training, and **no student's data
-  unless the owner says yes to Q3** (reviewer M4).
+  inside a released server image, write `PLAN/SENSITIVITY.md`. No product code, no training; **a student's data only
+  as D13 allows it** (the owner's yes to Q3, 2026-12-02; reviewer M4's privacy rule below binds unchanged).
 - **dependsOn:** — · **layers:** none (plan folder; reads `PKG/inference/chunk_engine.py` from the checkout)
 - **files.may:** `PLAN/wp0/sensitivity.py` (new), `PLAN/wp0/sensitivity.json` (new, the raw output), `PLAN/SENSITIVITY.md`
   (new)
@@ -295,17 +307,19 @@ WP-V  (parallel) ─────────────────────
   - **Rung 3b**, only if rung 3 does not load: another public `lerobot/…` ACT model that passes `validate_model_dir`
     and whose dataset is `v3.0` with ≥ 1 camera, ≥ 20 episodes and ≥ 10 of ≥ 102 frames; the first in the Hub's
     download order.
-  - **Rung 0, only after the owner's yes to Q3 (a):** a model the owner names that was trained on the owner's own OMX
-    recording (the same structural rules as rung 1), as an ADDITIONAL section; its ids hashed like any non-`lerobot` id.
-  - **Rungs 1–2, only after the owner's explicit yes to Q3 (b)** (never a precondition of WP-0, N14): a model the managed
+  - **Rung 0 (approved, D13 (a)):** a model the owner names when WP-0 runs, trained on the owner's own OMX
+    recording (the same structural rules as rung 1), as an ADDITIONAL section; its ids hashed like any non-`lerobot`
+    id. The runner asks the owner for the model's id at run time (never committed in clear); no name → rung 0 is
+    skipped and the report says so (rung 1 also covers a real OMX).
+  - **Rungs 1–2 (approved, D13 (b))** (never a precondition of WP-0): a model the managed
     pipeline published (namespace `hf_identity.HF_ORG`, read from `RAS/cloud_training_api/app/services/hf_identity.py`
     with `ast`) whose `train_config.json` names `dataset.repo_id` and a 40-hex `dataset.revision`, the dataset `v3.0`,
     `robot_type` `omx_f`, both `observation.images.gripper` and `.scene` (rung 1) or one camera (rung 2), ≥ 20
     episodes of which ≥ 10 have ≥ 102 frames; the most recently modified. Run as an ADDITIONAL section of the report
     under the privacy rule; a token, if needed, is the owner's (`HF_TOKEN`), and the downloaded files are deleted after
     the run.
-  - **Nothing loads** (rungs 3 and 3b fail and Q3 is not yes) → `SENSITIVITY.md` says **"not run"**, lists every
-    candidate tried (hashed ids) with its reason, and Q2 decides before WP-3c merges.
+  - **Nothing loads** (every rung fails) → `SENSITIVITY.md` says **"not run"**, lists every candidate tried (hashed
+    ids) with its reason, and WP-3c may merge anyway (Q2 answered yes, D12).
 - **Frames:** 10 episodes (the train config's `dataset.episodes` if set, else the first 10 by index with ≥ 102
   frames; the report says which, and that in-distribution frames understate an effect), 20 frames each at
   `k_i = 1 + round(i·(L − 102)/19)`, i = 0…19 (so `k − 1 ≥ 0` and `k + 100 ≤ L − 1`).
@@ -327,7 +341,8 @@ WP-V  (parallel) ─────────────────────
     -e HF_HUB_DISABLE_TELEMETRY=1 -e WP0_IMAGE="$IMG" --entrypoint /bin/bash "$IMG" \
     -c 'python3 /w/docs/plans/2026-11-30-dataset-fidelity/wp0/sensitivity.py --out /out'
   ```
-  (`-e HF_TOKEN` only for a rung-1/2 run the owner approved under Q3.) The script writes `/out/wp0/sensitivity.json`
+  (`-e HF_TOKEN` only for a rung-0/1/2 run (D13) whose model or dataset is not public; the token is the owner's and
+  is never printed or written.) The script writes `/out/wp0/sensitivity.json`
   and a draft `/out/SENSITIVITY.md` (statistics, selection, the reading computed from the pre-registered rules,
   hashed ids); the runner reviews and commits both.
 - **Metrics** (per frame; over ALL action dimensions — the default model has two arms and two grippers, so no
@@ -779,9 +794,9 @@ WP-V  (parallel) ─────────────────────
      in the CI-built amd64 and opi images (R2). The pre-merge run uses the image's ROS, interfaces and LeRobot 0.5.1
      with the branch's Python package; this release changes nothing outside that package that the smoke imports.
      (c) `slot_sampler_take` (the `phase` sampler, built directly) is unchanged and still passes in both.
-  6. **D4 gate:** the commit that adds `PLAN/SENSITIVITY.md` is an ancestor of this package's commit (or
-     `DECISIONS.md` records the owner's go under Q2 — an owner/architect edit outside every work package, reviewer
-     m13).
+  6. **D4 gate:** the commit that adds `PLAN/SENSITIVITY.md` is an ancestor of this package's commit; a
+     `SENSITIVITY.md` reading "not run" with its reasons satisfies it (the owner's go under Q2 is recorded: D12,
+     2026-12-02; reviewer m13).
   6a. The `physical_ai_server.py` diff touches only the regions files.may names (verifier reads the hunks).
   7. `record_rule.rule_from_env(None) == 'grid'`: an image under an older compose records `grid` too.
 - **failing tests:** `test_record_rule_wiring.py::test_each_value_builds_its_sampler` (today every row builds
@@ -995,7 +1010,7 @@ WP-V  (parallel) ─────────────────────
      `SourceHistory` are (§10 C11).
 - **Tasks — `docs/CLAUDE-CHANGELOG.md`:** a dated entry: the question, D1–D9, the three reviews, the probes' numbers of
   this spec (§11), what shipped, and the **teacher release note** (German, below) as the text the owner pastes into the
-  GitHub release `v2.41.6`:
+  GitHub release `v2.41.6` (it ends with Phase 0's paragraph, because 2.41.5 never reached the schools, D10):
   > **EduBotics 2.41.6 – was sich für Ihre Klasse ändert**
   >
   > **Aufnahme wie beim Ausführen.** Der Roboter nimmt Kamerabilder und Gelenkwerte jetzt nach derselben Regel auf,
@@ -1014,6 +1029,11 @@ WP-V  (parallel) ─────────────────────
   >
   > **Das ganze Kamerabild.** Die Seiten „Aufnahme“ und „Inferenz“ zeigen jetzt das ganze aufgenommene Bild im
   > Format 4:3 statt eines vergrößerten Ausschnitts.
+  >
+  > **Sicherere Einrichtung unter Windows.** Die Einrichtung löscht die Festplatte der Roboter-Umgebung (WSL) nicht
+  > mehr. Findet sie eine Festplatte, die einem anderen Windows-Konto gehört oder nicht sicher frei ist, oder eine
+  > eingetragene Umgebung ohne ihre Festplatte, bricht sie mit einer Erklärung ab, statt etwas zu löschen; dann hilft
+  > die IT.
 - **acceptance:**
   1. `git grep -n -F -e 'read_latest()` and inference share' -e 'has the same convention and so does inference' -e 'Only INFERENCE still pairs' -- CLAUDE.md docs/KNOWN-ISSUES.md`
      is empty (single quotes: the backtick is literal).
@@ -1065,12 +1085,14 @@ WP-V  (parallel) ─────────────────────
   `meta/edubotics_record_rule.json`, and after its upload the Hub copy's `meta/` lists it.
 - **The rollback round trip on a real PC** (reviewer m10): the `.env` line → „Umgebung starten" → `"rule": "phase"`,
   no stamp, the NEW sentence on the `grid` dataset's name → the line removed → `"rule": "grid"` again.
-- **OWNER ITEM (open, §9 Q1): the real-rig take check** — one take on a Windows rig and one on a Pi, reading the
+- **The real-rig take check, on Windows only (owner, D11; no Pi take)** — one take on a Windows rig, reading the
   `capture take` line: `"rule": "grid"`, `frames` = round(episode s · fps), `lost` 0, per camera `rep` ≈ `skip`,
   `excess_rep` < 2, the `delay_ms` spread per camera recorded into `docs/KNOWN-ISSUES.md` (N13's trigger), no C5 warning
-  on the page. Recommended: yes (REVIEW-CRITIC-2 §3 and REVIEW-FINAL m1/Q1: it catches integration bugs no simulation
-  sees, e.g. a sampler failing into the latest-frame fallback — the log then shows „slot sampler failed" — and it
-  measures the real delivery tail).
+  on the page. It is needed on Windows (REVIEW-CRITIC-2 §3 and REVIEW-FINAL m1/Q1): only there do WP-1's clock and the
+  frozen `.exe`'s import of `capture_clock.py` exist, and it catches what no simulation sees, e.g. a sampler failing
+  into the latest-frame fallback (the log then shows „slot sampler failed"), and measures the real delivery tail. The
+  Pi's real V4L2 stamps under `grid` are proven only by the arm64 smokes (WP-3c pre-merge, R2), not on hardware
+  (accepted, D11; §13 risk 9).
 - G3+, the A/B and training quality: not this release (N3, N4).
 
 ---
@@ -1079,8 +1101,10 @@ WP-V  (parallel) ─────────────────────
 
 Every step marked (owner) is an owner action (CLAUDE.md „When to ask the user": pushes, tags, workflow dispatches, W6).
 
-- **R0 Preconditions.** `v2.41.5` is tagged and released (Phase 0, spec A; its own hardware test and W6). The
-  feature branch contains the commit `v2.41.5` points to (`git merge-base --is-ancestor v2.41.5 HEAD`).
+- **R0 Preconditions.** `v2.41.5` is tagged (`d8582b10`, 2026-12-01) and **not released** (D10: its release run was
+  cancelled on 2026-12-02 before any production step; no 2.41.5 images, installer, tarball or advertisement exist, and
+  the fleet runs 2.41.4). The feature branch contains the commit `v2.41.5` points to (`git merge-base --is-ancestor
+  v2.41.5 HEAD`), so 2.41.6 carries Phase 0's safe part to the fleet too.
 - **R1 The PR.** Every work package verified — WP-3c's smoke by its PRE-merge arm64 command (reviewer M1); CI's 27
   jobs green on the PR head; `PLAN/SENSITIVITY.md` present (D4); WP-V's check prints `OK all four = 2.41.6`.
 - **R2 Merge (owner).** A merge to `main` deploys only the teacher web (W3: `physical_ai_manager/` changed; no visible
@@ -1091,7 +1115,8 @@ Every step marked (owner) is an owner action (CLAUDE.md „When to ask the user"
   the CI-built image); a failure here blocks the tag, and the fix is a new PR.
 - **R3 Pre-tag checks on the exact commit `C` to tag** (`C` = the merge commit, or a later docs-only commit on `main`):
   CI green on `C`; docker-publish green on `C`; `release-installer.yml` dispatched by the owner with
-  `version_tag = v2.41.5` succeeded on `C`'s `main` (the only `.iss` compile check, CLAUDE.md „Deploy"); WP-V's check
+  `version_tag = v2.41.5` succeeded on `C`'s `main` (the only `.iss` compile check, CLAUDE.md „Deploy"; dispatched from
+  `main` it uploads nothing and the tag only names the build, so the held tag serves); WP-V's check
   prints `OK all four = 2.41.6` on `C` (it is `release.yml`'s own extraction, so `version-preflight` will agree);
   `git merge-base --is-ancestor C origin/main` (normal mode).
 - **R4 Tag (owner):** `git tag v2.41.6 C && git push origin v2.41.6`.
@@ -1101,10 +1126,14 @@ Every step marked (owner) is an owner action (CLAUDE.md „When to ask the user"
   images `:2.41.6`/`:2.41`, smoke-test as R2) → `installer` (W5: the `.exe` with WP-1 and the new composes) →
   `pi-agent-tarball` (W5b: the twin compose `cmp`-checked) → `next-step` (nothing advertised).
 - **R6 Hardware test of the tag's assets (owner), before W6:**
-  - *Windows* (install over 2.41.5 as the same admin): the GUI shows „Version 2.41.6"; the `2.41.6` images pull; arm
+  - *Windows* (install over **2.41.4**, the fleet's version (D10), as the same admin): **Phase 0's safe part rides
+    along** — Setup's log shows „Import übersprungen" (no `ROOTFS_VERSION` bump), and the student's datasets and the
+    calibration are still there after the upgrade; install the same `.exe` a second time → „Import übersprungen" again
+    (CLAUDE.md's install-twice rule). The multi-account spikes (S0) stay not run (owner, 2026-12-01). Then: the GUI
+    shows „Version 2.41.6"; the `2.41.6` images pull; arm
     scan; „Umgebung starten". Aufnahme in „Kameras" and „Beides", maximised and at 125 %: each camera tile is 4:3 and
-    shows the same field as the Startseite's camera view. Record one 10 s episode (omx_full, two cameras); if Q1 is
-    yes, read `wsl -d EduBotics -- docker logs physical_ai_server 2>&1 | grep "capture take"` (§5.3). The new dataset
+    shows the same field as the Startseite's camera view. Record one 10 s episode (omx_full, two cameras) and read
+    `wsl -d EduBotics -- docker logs physical_ai_server 2>&1 | grep "capture take"` (§5.3, D11). The new dataset
     resumes under its own name on a second Start; a Start under the name of a dataset recorded before 2.41.6 shows
     `RESUME_RECORD_RULE_OLD_DE` and changes nothing. Daten: delete one episode of the new dataset, Start again under
     its name → it resumes (the stamp was carried); select one old and one new dataset to merge → the row „Mit der
@@ -1118,10 +1147,10 @@ Every step marked (owner) is an owner action (CLAUDE.md „When to ask the user"
     starten", one take → `"rule": "grid"`. Inferenz: the cells are 4:3 and whole; one cloud run with an existing model
     behaves. Roboter Studio in the simulator (regression).
   - *Orange Pi* (W6 requires the tarball tested on a Pi): the agent updates to 2.41.6, pulls the `-opi` images,
-    „Umgebung starten"; the Aufnahme tiles in a student's browser; one episode (Q1: `docker logs physical_ai_server
-    2>&1 | grep "capture take"` over SSH); the Inferenz page.
-- **R7 Release note (owner):** paste WP-5's German text into the description of the GitHub release `v2.41.6` in the
-  release channel; send it to the teachers.
+    „Umgebung starten"; the Aufnahme tiles in a student's browser; one episode (no take check on the Pi, D11); the
+    Inferenz page. Whether the Pi step runs at all before W6 stays the owner's call, as in earlier releases.
+- **R7 Release note (owner):** paste WP-5's German text (with Phase 0's paragraph, D10) into the description of the
+  GitHub release `v2.41.6` in the release channel; send it to the teachers.
 - **R8 W6 (owner):** Actions → `publish-gui-version` → from `main`, `version = 2.41.6`, the two tested SHA-256.
 - **R9 Cut `release/2.41` (owner), D6:**
   ```
@@ -1139,7 +1168,7 @@ Every step marked (owner) is an owner action (CLAUDE.md „When to ask the user"
 |---|---|---|
 | Before W6 | Do not run W6. | Nothing reached the fleet. |
 | Recording only (per rig) | Add `EDUBOTICS_RECORD_RULE=phase` to the `.env` (Windows `%LOCALAPPDATA%\EduBotics\.env`, Pi `/etc/edubotics/.env`; an unmanaged line, kept verbatim by both config generators), then „Umgebung starten" (Windows) / restart the robot tier (Pi). Remove the line to go back. | `SlotSampler` records; new datasets carry no stamp (`phase`); a `grid` dataset cannot be resumed under `phase` (the NEW sentence) — start a new name. Inference keeps WP-2 (no switch, D5). |
-| Everything | W6 again with `2.41.5` (stops further updates); per PC install the 2.41.5 `.exe` AND pin `EDUBOTICS_IMAGE_TAG=2.41.5`, or pin nothing (CLAUDE.md's two-step rule); per Pi the 2.41.5 tarball. | WP-1, WP-2, WP-3 and WP-6 go back together. A 2.41.5 robot neither reads nor keeps the record-rule stamp: it appends `phase` episodes to a `grid` dataset and its Daten edits drop the stamp (the dataset then reads `phase`). After such a rollback students start new datasets. |
+| Everything | W6 again with `2.41.4` (stops further updates; 2.41.5 has no release assets to advertise, D10); per PC install the 2.41.4 `.exe` AND pin `EDUBOTICS_IMAGE_TAG=2.41.4`, or pin nothing (CLAUDE.md's two-step rule); per Pi the 2.41.4 tarball. | WP-1, WP-2, WP-3 and WP-6 go back together, **and so does Phase 0's safe part**: the 2.41.4 importer can delete a WSL disk again in the multi-account case Phase 0 fixes. Prefer the per-rig `phase` switch for a recording problem. A 2.41.4 robot neither reads nor keeps the record-rule stamp: it appends `phase` episodes to a `grid` dataset and its Daten edits drop the stamp (the dataset then reads `phase`). After such a rollback students start new datasets. |
 | The 4:3 tiles or the clock alone | Only with the image/installer rollback above (display-only / clock-only; no separate switch). | — |
 
 ---
@@ -1198,11 +1227,14 @@ Every step marked (owner) is an owner action (CLAUDE.md „When to ask the user"
 - **Browsers:** container query units on every school device (a Pi's LAN clients; the `@supports` fallback keeps
   today's tiles), and a real WebView2 at 125 %.
 - **Hardware:** the real-rig take check, G3+, the A/B, training quality.
-- **WP-0's model:** whether the public default (`lerobot/act_aloha_sim_transfer_cube_human`) loads through `ChunkEngine.load` — the reviewer read its Hub metadata; this spec may not query the Hub. Rungs 1–2 wait for Q3.
+- **WP-0's model:** whether the public default (`lerobot/act_aloha_sim_transfer_cube_human`) loads through `ChunkEngine.load` — the reviewer read its Hub metadata; this spec may not query the Hub. Rungs 0–2 are approved (D13) and found at run time.
 
 ---
 
-## 9. Owner questions (decide; none is decided here)
+## 9. Owner questions — answered 2026-12-02
+
+Q1 → **D11** (the take check on Windows only, no Pi take), Q2 → **D12** (yes), Q3 → **D13** ((a) and (b) yes).
+The rows keep the questions and the evidence as they were asked.
 
 | # | Question | Recommendation | Evidence |
 |---|---|---|---|
@@ -1350,14 +1382,19 @@ not used, 15 → N1 (ask-first).
    Whether ACT trains better on matched or on tighter alignment is unproven (N3).
 3. **Old datasets cannot be continued or merged with new ones** (D3, D9): students start new datasets; teachers are
    told (WP-5's note).
-4. **The transition window:** a robot still on ≤ 2.41.5 (offline, a failed update) appends `phase` episodes to a
+4. **The transition window:** a robot still on ≤ 2.41.4 (offline, a failed update; 2.41.5 never shipped, D10) appends `phase` episodes to a
    `grid` dataset it downloads and drops the stamp on a Daten edit; W6's forced update closes the window.
 5. **An image rollback below 2.41.6** has the same effect (§6).
 6. **Browsers without container query units** keep today's zoomed tiles (the `@supports` fallback); every current
    Chromium (WebView2 included) has them (ASSUMPTION for the Pi's LAN clients).
-7. **WP-0 may find no model** (Q2); its default model is a simulated ALOHA policy at 50 fps, so its reading informs
-   about ACT's sensitivity in general, not about an EduBotics rig (Q3 (a) would).
+7. **WP-0 may find no model** (merge allowed, D12); its default model is a simulated ALOHA policy at 50 fps, so its
+   reading informs about ACT's sensitivity in general; rungs 0–2 (D13) add a real OMX when such a model is found.
 8. **Two samplers to maintain** until N5's trigger.
 9. **The camera key's heavy-tail bias** (reviewer m1, §3 O3): a `grid` recording is slightly fresher than inference
    when deliveries have a heavy tail (simulated +4.7 / +10.4 ms at 10 / 20 ms tails); real tails are unmeasured until
-   the first `delay_ms` numbers (Q1); N13 says when to change the quantile.
+   the first `delay_ms` numbers (Windows only, D11: the Pi's tail stays unmeasured); N13 says when to change the
+   quantile.
+10. **One release carries two changes** (D10): Phase 0's safe part, never run on real Windows (owner decision
+    2026-12-01, `docs/KNOWN-ISSUES.md`), and this work. A problem in either one is rolled back by the same image and
+    installer rollback, which takes the other back too; only a recording-rule problem has its own per-rig switch
+    (`EDUBOTICS_RECORD_RULE=phase`). R6's upgrade check over 2.41.4 is the only hardware proof of Phase 0 before W6.

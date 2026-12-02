@@ -11,15 +11,19 @@
 | D7 | 2026-11-30 | **In this round:** WP-1 (the Windows camera clock) stays, and a critic re-checks PROPOSAL.md revision 3 before any code is written. The research conclusion's figures (20–67 ms today, 1–3 ms after, at most 7 ms) are not reproduced; this folder's own simulation (§4.1) stands. | „Keep WP-1 (Windows clock)", „Critic re-check before build" |
 | D8 | 2026-11-30 | **Not this round:** WP-4 (`time_from_start = 0`) becomes its own safety-reviewed spec later (closes open item 3: not dropped, moved out); the research conclusion's "de-jittered variant" is not built, trigger: teachers find the Daten player's stutter from repeated/skipped frames disturbing. | „Record the two left-outs" |
 | D9 | 2026-12-01 | **D3's consequence, confirmed (critic REVIEW-CRITIC-2 B1).** A dataset without the rule stamp counts as the old rule (`phase`), so after 2.41.6 no dataset recorded earlier can be continued under its old name; the student starts a new one. **Students are informed:** the German refusal says why and to choose a new dataset name, and the 2.41.6 release note tells teachers. | „confirm students will be informed" |
+| D10 | 2026-12-02 | **2.41.5 is held and never released on its own.** The tag `v2.41.5` (`d8582b10`) stays; its release run was cancelled on 2026-12-02 before any production step (preflight, the migration lint and the trainer image `edubotics-trainer:2.41.5` had run; W1's apply and W2b were waiting for approval; no migration, Railway variable, deploy, robot image, installer, tarball or advertisement). **2.41.6 carries Phase 0's safe part to the fleet together with this work** (2.41.4 → 2.41.6). Consequences in `SPEC-2.41.6.md` revision 3: the hardware test installs over 2.41.4 and checks Phase 0's upgrade path, the rollback target is 2.41.4 (which also takes Phase 0 back out), and the release note carries Phase 0's paragraph. D6's cut from `v2.41.6` is unchanged. | „No release yet. Hold it before we ship the latest update." |
+| D11 | 2026-12-02 | **Q1: the real-rig take check runs on Windows only.** One take on a Windows rig before W6, reading the `capture take` line (§5.3); no Pi take. The Pi's real stamps under `grid` are proven only by the arm64 smokes (accepted). | „If needed, only for Windows." |
+| D12 | 2026-12-02 | **Q2: yes.** If WP-0 loads no model, WP-3c merges with `SENSITIVITY.md` reading "not run" and its reasons (this row is the recorded go WP-3c's D4 gate names). | „Q2, yes." |
+| D13 | 2026-12-02 | **Q3: (a) yes and (b) yes.** WP-0 may also run on a model the owner trained on the owner's own OMX recording (rung 0; the owner names it when WP-0 runs, else it is skipped) and on a student's model and dataset from the organisation's namespace (rungs 1–2), each as an additional section after the public model. WP-0's privacy rule binds unchanged: every non-`lerobot` repo id is committed only as `sha256(repo_id)[:12]@<rev>`, no account, organisation or token in any committed byte, the downloads are deleted after the run, and nothing goes anywhere but the Hugging Face Hub the models live on. Closes non-goal N14. | „A and B, yes." |
 
 Applied in `PROPOSAL.md` revision 2 (D1, every required fix of `REVIEW-CRITIC.md`, WP-4 withdrawn) and
 revision 3 (D2–D8). Carried into spec C as IDEA-C2. Re-judged with zero trust by `REVIEW-CRITIC-2.md`
 (Opus 5.5, 2026-12-01): D1–D8 hold; one blocker (B1, which D9 answers in part), five majors, fourteen minors;
 the rig measurements G3+ need not gate WP-3.
 
-**Next (owner, 2026-12-01):** one final implementation spec, `SPEC-2.41.6.md` in this folder, folds
-`REVIEW-CRITIC-2.md`'s fixes into the proposal; an independent end-to-end review verifies it; then the build,
-shipping as 2.41.6 from `main` (2.41.5 is Phase 0's safe part, merged as `d8582b10`).
+**Next (2026-12-02):** `SPEC-2.41.6.md` (revision 2: the end-to-end review `REVIEW-FINAL-2.41.6.md` folded;
+revision 3: D10–D13) is the build spec. The build runs on `feat/2.41.6-observation-rule` from `main`, WP-0 first;
+2.41.6 then ships Phase 0's safe part and this work together (D10).
 
-**Still open for the owner:** whether 2.41.6's hardware test before W6 includes the real-rig take check
-`REVIEW-CRITIC-2.md` §3 recommends (one take on a Windows rig and one on a Pi, reading the `capture take` line).
+**Nothing is open for the owner** until the build is done: then the PR, the tag and the pre-W6 hardware test
+(§6 R2–R8 of the spec) are the owner's steps.

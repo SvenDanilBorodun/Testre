@@ -18,7 +18,7 @@ For future sessions: do not stack new dated release narratives into `CLAUDE.md` 
 
 **Parked, owner decision 2026-12-01 („Only the safe part ships. We will add everything else in a later follow-up.")**: A2 (finalize `-SkipDistroWork`), A3 (the GUI's own un-elevated import), A4 (the missing-disk repair, the `system.vhd` sentence) and the verifier's F1, F2 and the GUI half of F3 stay on `feat/phase0-wsl-field-fix` (pushed as `park/phase0-per-user-import`). Spike S0 on real Windows was not run: the owner chose the untested safe part over a test round, so nothing here ran on real Windows (`docs/KNOWN-ISSUES.md`).
 
-**Release numbers** (`SPEC-DECISIONS.md` Q1-D): 2.41.4 shipped the Kamera-Tafel alone; Phase 0 is 2.41.5; the dataset-timing change follows as 2.41.6, and `release/2.41` is cut from `v2.41.6`.
+**Release numbers** (`SPEC-DECISIONS.md` Q1-D): 2.41.4 shipped the Kamera-Tafel alone; Phase 0 is 2.41.5; the dataset-timing change follows as 2.41.6, and `release/2.41` is cut from `v2.41.6`. **2.41.5 was tagged but never released** (owner, 2026-12-02, decision D10 of `docs/plans/2026-11-30-dataset-fidelity/`): its release run was cancelled before any production step, and 2.41.6 carries Phase 0's safe part to the schools together with the dataset-timing change.
 
 ### 2026-11-30, toward 2.41.4: an arm check refused with the hand-measured lens is solved again with the lens free
 

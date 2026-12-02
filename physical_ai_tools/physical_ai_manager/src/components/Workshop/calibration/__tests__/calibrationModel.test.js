@@ -141,6 +141,11 @@ describe('calibrationModel — every state and code of S4', () => {
     expect(calibrationView(state('handheld_running', 'handheld_running', {
       handheld: { photos: 4, photos_needed: 15, views: 4 },
     })).sentence).toContain('Foto 4 von 15.');
+    // from the required photo on no goal is counted (the robot's own sentence, texts_de.handheld_running_de)
+    expect(calibrationView(state('handheld_running', 'handheld_running', {
+      handheld: { photos: 21, photos_needed: 15, views: 21 },
+    })).sentence).toBe('Kamera von Hand vermessen: 21 Fotos – das sind genug. Was noch fehlt, zeigen die Felder '
+      + 'und Punkte ohne Haken. Halte die Kamera-Tafel bitte ruhig – die Fotos macht der Roboter selbst.');
     expect(calibrationView(state('needs_arm_check', 'handheld_done', {
       handheld: { photos: 15, views: 15, quality: 'good' },
     })).sentence).toBe('Kamera vermessen (Qualität: gut). Bitte jetzt den Arm-Check starten.');

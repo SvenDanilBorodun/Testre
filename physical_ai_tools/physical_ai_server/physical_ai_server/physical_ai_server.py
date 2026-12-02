@@ -4383,14 +4383,16 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
         self._calibration_state_timer = self.create_timer(
             1.0, self._publish_calibration_state, callback_group=MutuallyExclusiveCallbackGroup())
         self._publish_calibration_state()
-        # The handheld step's live picture (2.41.4): published only while that step runs, latest only, best effort
-        # (web_video_server subscribes while a page streams it). Its own try: without it the step still works,
-        # only the page shows no picture.
+        # The handheld step's live picture (2.41.4): published only while that step runs, latest only (depth 1).
+        # RELIABLE, never best effort: web_video_server subscribes RELIABLE with no QoS override in this build, and
+        # a RELIABLE subscription does not match a BEST_EFFORT publisher — it got no frame at all, so 2.41.4 showed
+        # a black picture (the camera ingest node met the same rule, camera_ingest_node.py's docstring). Its own
+        # try: without it the step still works, only the page shows no picture.
         try:
             from sensor_msgs.msg import CompressedImage
             self._calibration_preview_publisher = self.create_publisher(
                 CompressedImage, calibration_service.PREVIEW_TOPIC + '/compressed',
-                QoSProfile(depth=1, history=HistoryPolicy.KEEP_LAST, reliability=ReliabilityPolicy.BEST_EFFORT))
+                QoSProfile(depth=1, history=HistoryPolicy.KEEP_LAST, reliability=ReliabilityPolicy.RELIABLE))
         except Exception as e:  # noqa: BLE001 — never fatal at boot
             self._calibration_preview_publisher = None
             self.get_logger().warning(f'calibration preview not started: {type(e).__name__}: {e}')

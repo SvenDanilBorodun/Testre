@@ -599,8 +599,7 @@ class Capture:
         if self._event is not None and now < self._event[2]:
             code, fields, _until = self._event
             if code == 'photo':
-                return 'photo', dict(fields, n=max(PHOTOS_REQUIRED, len(self.photos)),
-                                     next=need_hint(self.next_need()))
+                return 'photo', dict(fields, n=PHOTOS_REQUIRED, next=need_hint(self.next_need()))
             return code, dict(fields)
         if self.finished:
             return 'complete', {}

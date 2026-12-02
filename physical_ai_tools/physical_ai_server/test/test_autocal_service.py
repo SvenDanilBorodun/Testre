@@ -1768,7 +1768,10 @@ def test_the_state_topic_is_latched_republished_and_published_on_change(monkeypa
     qos = topics[SV.STATE_TOPIC]
     assert (qos.depth, qos.reliability, qos.durability) == (1, 'reliable', 'transient_local')
     preview = topics[SV.PREVIEW_TOPIC + '/compressed']
-    assert (preview.depth, preview.reliability, getattr(preview, 'durability', None)) == (1, 'best_effort', None)
+    # RELIABLE: web_video_server subscribes RELIABLE-only, so a best-effort picture never arrived (2.41.4's black
+    # picture); not latched (a page that opens later waits for the next look, at most 1 / PREVIEW_MAX_HZ).
+    assert (preview.depth, preview.reliability, getattr(preview, 'durability', None)) == (1, 'reliable', None)
+    assert preview.history == 'keep_last'
     assert made['period'] == 1.0 and made['group'] == 'own-group'
     assert [m.data for m in published] == ['{"v":1}']
     made['cb']()

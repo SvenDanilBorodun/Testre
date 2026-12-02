@@ -193,7 +193,8 @@ function Progress({ handheld }) {
   return (
     <div className="flex flex-col gap-1.5 text-sm">
       <p className="font-medium text-[var(--ink)]">
-        {fillDe(CALIBRATION_DE.HANDHELD_PHOTOS, { k: handheld.photos, n: handheld.photosNeeded })}
+        {fillDe(handheld.photos < handheld.photosNeeded ? CALIBRATION_DE.HANDHELD_PHOTOS
+          : CALIBRATION_DE.HANDHELD_PHOTOS_ENOUGH, { k: handheld.photos, n: handheld.photosNeeded })}
       </p>
       <div role="group" aria-label={CALIBRATION_DE.HANDHELD_TILTS} className="flex flex-wrap items-center gap-1.5">
         <span className="text-xs text-[var(--ink-3)]">{CALIBRATION_DE.HANDHELD_TILTS}:</span>

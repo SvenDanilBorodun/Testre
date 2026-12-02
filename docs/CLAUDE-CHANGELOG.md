@@ -6,6 +6,40 @@ For future sessions: do not stack new dated release narratives into `CLAUDE.md` 
 
 ## Dated stories (post-rewrite, newest-first)
 
+### 2026-12-02, release 2.41.6: one observation rule for recording and inference, the record-rule stamp, the Windows capture clock, the 4:3 camera tiles
+
+**The question.** Does the robot record what a trained model later sees when it runs? It did not quite. The recorder (round 5's `SlotSampler`) chose each image by the camera's phase and then took the arm at the image's own time `R`; inference took each source's newest message — and, for two cameras, the F65 pair picker walked back to an older pair whenever the two cameras' stamps did not meet within 15 ms. On the spec's simulated streams the recorded image was 13.3 ms fresher than what inference saw (W1 13.3 ms), a 25 Hz camera duplicated 16.6 % of the arm labels, and the picker handed inference an older frame on 72 % of calls (stamps 16.5 ms apart; 49 % with 15.625 ms stamps).
+
+**The decisions** (`docs/plans/2026-11-30-dataset-fidelity/DECISIONS.md`): D1 one rule, LeRobot's (`observation_at`: each source's newest sample at or before the decision instant), at every slot of a recording and at every tick of inference, accepting the repeat/skip pairs the running robot also sees; D2 the leader stays the newest reading (no interpolation); D3 resuming across rules refused in German, like D58, one stamp per dataset; D4 `grid` the default only after the no-rig sensitivity test ran, `EDUBOTICS_RECORD_RULE=phase` the rollback; D5 inference and recording in one release, no inference switch (reversing C3); D6 ship from `main` as 2.41.6, cut `release/2.41` from `v2.41.6`; D7 the Windows capture clock stays; D8 WP-4 (teleop-like command timing) and the de-jittered variant out; D9 no stamp = `phase`, students and teachers told; D10 2.41.5 held, 2.41.6 carries Phase 0's safe part; D11 the real-rig take check on Windows only; D12 WP-3c may merge with WP-0 "not run"; D13 WP-0 may use the owner's and students' models under a privacy rule.
+
+**The reviews.** REVIEW-CRITIC (round 1: the WP-4 model, the A/B design, the default before evidence), REVIEW-CRITIC-2 (the revision-3 proposal: B1 the stamp unbuildable inside one package, M1 the give-up threshold, M2–M5; G3+ need not gate) and REVIEW-FINAL-2.41.6 (the spec: no blocker; M1 a pre-merge smoke, M2 the version check, M3 the fake engine, M4 privacy; m1 the camera key's heavy-tail bias) are all folded into `SPEC-2.41.6.md` revision 3.
+
+**The spec's probes** (§11, all on the real `capture_timeline.py` / `Communicator` / `ClockMap`): P1/P1c a stall of 250–400 ms loses 0, 0, 0, 50, 150 slots for both samplers, no take differing; P2 Δmean / W1 recording vs inference: `SlotSampler` +13.3 / 13.3 ms, `GridSampler` −0.2 / 0.8 ms (quantised stamps +19.0 vs +0.8; stamp noise 8 ms +36.6 vs +1.5; 25 Hz camera 16.64 % vs 0.00 % duplicated arm labels); P5 the picker 72.1 % / 48.9 % older frames, `observation_at(now)` = newest delivered on 42 440 of 42 440 calls; P6 the step must be `round(rate·T)`; P7 `ChunkEngine.load(dir, 'cpu')` loads a cuda-stamped model deterministically; P8 0/168 tiles 4:3 today (visible 10.7–93.6 %), 168/168 with the CSS; P9 a −0.2 s wall-clock step: 184.4 ms deviation, 6 frames stuck vs 0.0 ms with QPC; P12 9 477 decisions equal an independent reference; P13 0.055 ms per tick; P18 the pre-merge arm64 smoke on today's tree 14/14; P20 the heavy-tail bias +4.7 / +10.4 ms at 10 / 20 ms tails.
+
+**What shipped** (nine work packages on `feat/2.41.6-observation-rule`, each test-first):
+- **WP-0** the no-rig sensitivity test (`docs/plans/2026-11-30-dataset-fidelity/SENSITIVITY.md`): on the public `lerobot/act_aloha_sim_transfer_cube_human` (simulated ALOHA, 50 fps) a one-frame-older picture raises the R15 error by +0.000375 (CI +0.000123…+0.000628), 4.5 % of the median error — R1, and R3; two runs bit-identical; no student model qualified (none names a 40-hex `dataset.revision`).
+- **WP-1** `gui/app/capture_clock.py`: every camera and phone stamp is QPC plus one epoch offset, taken before the resize.
+- **WP-2** `Communicator.get_latest_data()` returns snapshots of each camera's newest frame; the pair picker is deleted.
+- **WP-3a** `observation_at` and `GridSampler(SlotSampler)` (inherited schedule; `r = g`) as insertions only.
+- **WP-3b** `record_rule.py`, the `grid` stamp `meta/edubotics_record_rule.json`, the German resume refusal after D14 and D58 and before D4, the Daten carry and the ninth merge check `record_rule` („Aufnahmeweise").
+- **WP-3c** the per-START wiring, the `capture take` line's `"rule"` and `delay_ms`, `EDUBOTICS_RECORD_RULE=${EDUBOTICS_RECORD_RULE:-grid}` in three composes, the smoke scenarios `grid_rule_take` and `record_rule_resume_refused` (pre-merge arm64 run: 16/16 PASS).
+- **WP-6** the 4:3 tiles, CSS only (harness: 168/168, 36/36, 56/56 3D tiles unchanged).
+- **WP-V** 2.41.6; **WP-5** these documents.
+
+**Teacher release note** (German; the owner pastes it into the GitHub release `v2.41.6` and sends it to the teachers; it ends with Phase 0's paragraph, because 2.41.5 never reached the schools, D10):
+
+**EduBotics 2.41.6 – was sich für Ihre Klasse ändert**
+
+**Aufnahme wie beim Ausführen.** Der Roboter nimmt Kamerabilder und Gelenkwerte jetzt nach derselben Regel auf, nach der ein trainiertes Modell sie beim Ausführen sieht (der Regel von LeRobot). Aufnahme und Ausführung passen dadurch zeitlich genauer zusammen.
+
+**Bitte beachten: Alte Datensätze werden nicht weitergeführt.** Ein Datensatz, der vor Version 2.41.6 aufgenommen wurde, lässt sich nicht unter demselben Aufgabennamen weiter aufnehmen. Wer es versucht, bekommt eine Meldung und wählt einen neuen Aufgabennamen. Alte und neue Datensätze lassen sich im Tab „Daten“ auch nicht zusammenführen. Die alten Datensätze bleiben erhalten: Sie können weiter angesehen, hochgeladen und trainiert werden, und schon trainierte Modelle funktionieren weiter.
+
+**Kleine Wiederholungen sind gewollt.** In neuen Aufnahmen wiederholt sich ab und zu ein Kamerabild, und ein anderes wird übersprungen (einige Prozent der Bilder). Genau so sieht das Modell die Bilder beim Ausführen; der Roboter warnt deshalb nicht davor.
+
+**Das ganze Kamerabild.** Die Seiten „Aufnahme“ und „Inferenz“ zeigen jetzt das ganze aufgenommene Bild im Format 4:3 statt eines vergrößerten Ausschnitts.
+
+**Sicherere Einrichtung unter Windows.** Die Einrichtung löscht die Festplatte der Roboter-Umgebung (WSL) nicht mehr. Findet sie eine Festplatte, die einem anderen Windows-Konto gehört oder nicht sicher frei ist, oder eine eingetragene Umgebung ohne ihre Festplatte, bricht sie mit einer Erklärung ab, statt etwas zu löschen; dann hilft die IT.
+
 ### 2026-12-01, release 2.41.5: the WSL field fix, its safe part — nothing deletes a WSL disk (Phase 0)
 
 **The bug.** On 2026-11-20 a school PC showed a registered EduBotics distro whose `ext4.vhdx` was gone. Every release before 2.41.5 imported the distro into the shared `%ProgramData%\EduBotics\wsl`, while a WSL registration belongs to one Windows account (`HKCU\...\Lxss`). When a second account ran the installer or the GUI's elevated finalize, `wsl --import` refused the folder (`Wsl/Service/RegisterDistro/ERROR_FILE_EXISTS`), and the importer's failure branch ran `Remove-Item <InstallRoot>\ext4.vhdx`. WSL's own source deletes a disk it created itself on a failed import, so that line never cleaned anything WSL had not already cleaned: it only ever deleted a pre-existing disk, the first account's datasets, recordings and calibration (spec A §0, probes P4, P13). No executed test could have caught it: the harness's mocks made the branch unreachable.

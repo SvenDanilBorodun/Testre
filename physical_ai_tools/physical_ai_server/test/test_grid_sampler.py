@@ -513,3 +513,32 @@ def test_a_stamped_leader_is_taken_by_its_own_time():
     sampler = GridSampler(FPS, [], leader_stamped=True)
     assert sampler.leader_stamped is True
     assert GridSampler(FPS, []).leader_stamped is False
+
+
+def test_a_late_frame_never_makes_the_next_slot_step_back():
+    """§3 R „never step back": a frame that arrived 300 ms late was chosen for slot k (its key
+    used the small delay of the frames before it); then a run of late frames raises the camera's
+    median delay, and at slot k+1 the rule's own choice is an OLDER frame. The decision repeats
+    the frame already recorded instead of going back in time (found by the end-to-end verifier:
+    removing the branch left every other test green)."""
+    s = GridSampler(10.0, ['c'])
+    s.t0 = 0.0                                                   # slot k at k * 0.1 s
+    small = [(1, 0.505, 0.50, 'c1'), (2, 0.605, 0.60, 'c2'), (3, 0.705, 0.70, 'c3'),
+             (4, 0.805, 0.80, 'c4'), (5, 0.955, 0.95, 'c5')]
+    late = (6, 1.29, 0.99, 'x')                                  # captured 0.99, arrived 1.29
+    run = [(7, 1.40, 1.05, 'c7'), (8, 1.41, 1.06, 'c8'), (9, 1.42, 1.07, 'c9'),
+           (10, 1.43, 1.08, 'c10'), (11, 1.44, 1.09, 'c11')]   # each about 0.35 s late
+    follower = [(1, 0.95, 0.95, 'f1'), (2, 1.09, 1.09, 'f2')]
+
+    first = s._decide(10, 1.30, {'c': small + [late]}, follower, None)
+    assert first['cams']['c']['item'][0] == 6                    # the late frame, chosen at g = 1.0
+    assert first['cams']['c']['repeat'] is False
+
+    history = small + [late] + run
+    raw = ct.observation_at(1.1, {'c': history}, follower, None)
+    assert raw['cams']['c'][0] == 5                              # the rule alone would step back
+
+    second = s._decide(11, 1.50, {'c': history}, follower, None)
+    assert second['cams']['c']['item'][0] == 6                   # the recorded frame is repeated
+    assert second['cams']['c']['repeat'] is True
+    assert second['cams']['c']['skip'] == 0

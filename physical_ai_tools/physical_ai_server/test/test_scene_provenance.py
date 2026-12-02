@@ -321,7 +321,7 @@ def _checks(V, sources):
     return dict((cid, ok) for ok, cid in V.check_compatible([V.Source(s) for s in sources]))
 
 
-def test_check_compatible_has_eight_checks_ending_in_scene_camera(engine, tmp_path):
+def test_check_compatible_has_nine_checks_with_scene_camera_and_record_rule(engine, tmp_path):
     V, build = engine
     a = build(tmp_path / 'lena' / 'omx_f_a', lengths=(20,))
     b = build(tmp_path / 'lena' / 'omx_f_b', lengths=(20,))

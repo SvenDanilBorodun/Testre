@@ -38,7 +38,7 @@ For future sessions: do not stack new dated release narratives into `CLAUDE.md` 
 
 **Das ganze Kamerabild.** Die Seiten „Aufnahme“ und „Inferenz“ zeigen jetzt das ganze aufgenommene Bild im Format 4:3 statt eines vergrößerten Ausschnitts.
 
-**Sicherere Einrichtung unter Windows.** Die Einrichtung löscht die Festplatte der Roboter-Umgebung (WSL) nicht mehr. Findet sie eine Festplatte, die einem anderen Windows-Konto gehört oder nicht sicher frei ist, oder eine eingetragene Umgebung ohne ihre Festplatte, bricht sie mit einer Erklärung ab, statt etwas zu löschen; dann hilft die IT.
+**Sicherere Einrichtung unter Windows.** Die Einrichtung löscht die Festplatte der Roboter-Umgebung (WSL) nicht mehr ohne Rückfrage. Findet sie eine Festplatte, die einem anderen Windows-Konto gehört oder nicht sicher frei ist, oder eine eingetragene Umgebung ohne ihre Festplatte, bricht sie mit einer Erklärung ab, statt etwas zu löschen; dann hilft die IT.
 
 ### 2026-12-01, release 2.41.5: the WSL field fix, its safe part — nothing deletes a WSL disk (Phase 0)
 

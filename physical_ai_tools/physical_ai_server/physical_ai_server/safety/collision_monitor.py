@@ -1270,7 +1270,7 @@ class CollisionMonitorMixin:
         if timer_manager is None or data_manager is None:
             return False
         try:
-            # Drop the stale camera/follower/leader caches + F65 sync rings captured during the
+            # Drop the stale camera/follower/leader caches and histories captured during the
             # (multi-second) relax/home/resync motion — otherwise the first resumed tick could
             # pair a fresh frame with a stale-stamped one (the silent-misalignment class that
             # clear_latest_data was built to prevent; see communicator.clear_latest_data).

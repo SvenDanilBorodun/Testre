@@ -54,6 +54,18 @@ and `setpoint()` never block; SETPOINT has no stream watchdog, so C4-09 has no i
 a `setpoint_lost` latch ENDS a cloud run (conductor's decision); `firmware.pin` is `none` or a build
 number and spec B's `fwcheck` is the one check. §13 lists these changes after revision 2's.
 
+**Revision 6 (2026-12-02, motion design).** The owner answered „Yes" to folding the staged motion plan of
+`docs/plans/2026-12-02-smooth-motion/RESEARCH.md` (revision 2, with the critic's `REVIEW-CRITIC.md`;
+`SPEC-DECISIONS.md` MD1–MD14). For this spec: the V1's Cloud-Inferenz rail message carries the next row — the cloud
+tick reads it through a new public `cloud_schedule.Schedule.next_row()`, never through `queue` (critic M8 d), and
+only on `v1_studio`; the OMX keeps today's one point at 1.5/fps (C5-07) — and the arm bridge maps a 2-point message to
+ONE `setpoint(q = p₀, v_ff = (p₁ − p₀)/(t₁ − t₀), span = t₁ − t₀)` and a 1-point message to a rest frame
+`setpoint(p₀)` (C4-09). The board interpolates between the rows (spec B); Rule §2's Cloud-Inferenz sentence gains that
+(Appendix 3). The executor stamp on datasets is deferred with its rule (C5-01, MD9). Changed here: §2, §3.1, §3.2
+R-5, §4.2 (C5-07's title), §5, §6, §7, §12.2 M3; Appendix 5 (C4-09, C5-01, C5-07); Appendix 3 (the Rule §2 rows, a
+thirteenth unfenced invariant — the servo dynamics the tower guard does not model — and the rewrite plan). `Acceleration` 254 and the tracker are spec B's and wait for hardware gate X1; nothing in this spec
+changes when they come (the board's configuration, not the engine's).
+
 **Appendices (part of the spec):**
 
 | File | Holds |
@@ -138,8 +150,8 @@ Data flow of one recording frame: capture process → `>BIQ` over loopback TCP w
 `on_follower` / `on_leader` → `/joint_states` and `/leader/action` on the bus, each stamped with
 the sample's own time on the engine's monotonic clock (SPEC-B §8.7) → the same histories.
 One command: node → `/leader/joint_trajectory` on the bus → `arm_bridge/rail.py` → the message
-unchanged into `traj(joint_names, points, …)`, or its last point, mapped by joint name, into
-`setpoint()` during inference. One browser message: WebView2 → station (cookie, Host, Origin) → relay
+unchanged into `traj(joint_names, points, …)`, or, during inference, its first point and — when it has a
+second (the V1's next row, revision 6) — the slope to it, mapped by joint name, into ONE `setpoint(q, v_ff, span)`. One browser message: WebView2 → station (cookie, Host, Origin) → relay
 → rosbridge subset → bus. One camera view: `<img>` → station → relay → the robot tier's MJPEG source,
 which serves the bus topic `<topic>/compressed`. One Daten request: page → station → relay with the
 internal header → the Daten sidecar on its reported loopback port.
@@ -168,7 +180,8 @@ capture bridge → arm link (Appendix 4 B1).
 | ~~S14 (WSL export)~~ | dropped by spec B after owner Q-C3 (no data import) | — | none |
 | Standard-user harness (`native/spikes/windows/run_as_standard_user.ps1`, B04) | reused | C writes `native/ci/run_as_standard_user.ps1` | C4-01, C5-08, C6-04 |
 | Link-loss bench (B4) | the board stops and holds after about 1 s; teleop `LOST` | only C's sentences and waits change | C5-02 |
-| Stall-smoothness bench | a far goal is executed as is (owner Q10) | the owner decides; nothing in C changes (the recorder's clocks no longer depend on it) | none (was C5-01) |
+| Stall-smoothness bench | a far goal is executed as is (owner Q10, kept on 2026-12-02 while spec B's tracker is off, MD6) | the owner decides; nothing in C changes (the recorder's clocks no longer depend on it) | none (was C5-01) |
+| The motion gates G-EXEC-V1 (spec B appendix proofs §2.1; revision 6): X1 (servo planner) first, then X8, X4, X11, X12; X7 on today's product | the board interpolates each row at `Acceleration` 50, `BP_TRACKER` off (MD1, MD3) | X1's rule moves `Acceleration` to 254 in TELEOP/SETPOINT or switches the tracker on (owner sign-off, MD5/MD6): a board configuration — nothing in C changes; the two-point message and C4-09's mapping stay | none |
 | Teleop-lag bench, O8; its bar is set against the OMX teleop-lag baseline, which still exists | relay in the arm link; leader samples stamped by the arm link | owner's fallback: leader on the HAT's bus → `/leader/action` from the board's state frame, its stamp through the follower's mapping | C5-01, C5-02 |
 | Collision bench (B6) + O10 | scope = teleop and recording (the board's compiled `{TELEOP}`) | widened by `config_tighten('collision_scope_add', …)`; C5-03's mode table grows; new sign-off | C5-03 |
 | O4 (leader mapping) | spec B's `mapping.py` delivers `action_rad`; opaque to the engine | a calibration step on the System page — not in this spec | C5-01, C5-09 |
@@ -204,7 +217,10 @@ nothing is open).
    `time_from_start` (the first is usually > 0) replaces what runs. *Met* (§8.6):
    `traj(joint_names, points, …)` accepts exactly what the driver's `_trajectory_cb` accepts; the
    proof input is C's fixture (C4-0R).
-5. **R-5 Setpoints** for inference, one per tick, never buffered. *Met* (`mode('setpoint')`, `setpoint`).
+5. **R-5 Setpoints** for inference, one per tick, never buffered beyond one row. *Met* (`mode('setpoint')`,
+   `setpoint`). Revision 6 (owner MD1/MD2): a setpoint carries the next row's slope — `setpoint(q, v_ff, span_s)`,
+   the board interpolating `q + v_ff·min(age, span)` from the frame's arrival stamp; the one-argument call stays a
+   rest frame (SPEC-B §8.3).
 6. **R-6 Torque** on with `Goal = Present` seeding, off always; a refusal carries a code and the
    German sentence. *Met* (`energise`, `torque_off`, `Result.sentence_de`). The boot energise's retry
    is the ENGINE's (C4-09, F-18): retryable `read`, `read_after_energise`, `not_probed`, `busy` three
@@ -332,7 +348,7 @@ sign-off or action.
 | C5-04 | The orderly end: rest pose (outside the contract hash, R9), then torque off; the end with a dead robot tier (R7) | C5-02 | `O7/RG-H1`, `OWNER-SIGNOFF-REST-POSE`, `RIG-V1-HAT` | high | M (planner proof), R, O |
 | C5-05 | Daten and the recorder on Windows: portability layer, generation directories | C4-11 | `B-S10`, `B-S9`, `PROOF-RUN`, `SCHOOL-PC` | high | M (POSIX unchanged), W, S |
 | C5-06 | The Hugging Face token lives in memory | C5-05 | — | high | M, W |
-| C5-07 | A model from another robot is refused | C5-01 | `OWNER-MERGE-CLOUD` | high | M, L |
+| C5-07 | A model from another robot is refused; the V1's cloud tick sends the next row (revision 6) | C5-01 | `OWNER-MERGE-CLOUD` | high | M, L |
 | C5-08 | Recorder and Daten smokes on Windows as a standard user | C4-05b, C5-05, C5-06 | `B-STDUSER-HARNESS`, `PROOF-RUN` | medium | W |
 | C5-09 | V1 pictures (RC-9) | C5-01 | `O4`, `OWNER-RENDER-TOOL` | low | M |
 | C5-10 | Phase 5 documentation and the trial protocol (the bar is the owner's judgement) | C5-08 | — | low | M |
@@ -411,6 +427,9 @@ product on a school PC is read, copied or deleted by the native app (C7-05, C7-0
 | Carrying `EDUBOTICS_REQUIRE_ACTIVATION=0` into the native app | never (owner Q-C6) |
 | The GPL licence review (x264 inside PyAV, the JDK) | before any NON-pilot distribution (owner Q-C10): an open release condition in `docs/KNOWN-ISSUES.md` and `docs/deploy/NATIVE-RELEASE.md`, not a package |
 | A measured OMX train-and-run baseline | never (owner, spec B's Q-B4: skipped); the trial's bar is his judgement |
+| The executor stamp in a V1 dataset (motion parameters only, never the firmware build; a resume across stamps refused like D3/D58; a ninth Daten merge check) — revision 6, owner MD9 | a V1 dataset can exist (a leader ships, O4/R6): then C5-01 carries it (Appendix 5) |
+| The two-point rail message on the OMX (its JTC would interpolate between the rows) | an OMX rig shows the staircase and the owner opts in (owner MD12: no OMX work before the native app) |
+| A fixed delay of inference targets to close the train = run gap | X3 shows a gap that matters, with real numbers (owner MD11: no fixed delay closes it) |
 | A cloud-only release AFTER C7-01 (a `main` tag that skips the native build) | the owner asks for it; C7-01 removes the `cloud-only` value on purpose so one mode exists at a time |
 | Skipping the release-channel check for a cloud-only tag (it uploads nothing, the check still runs) | the check blocks a cloud release that had nothing to do with the channel |
 | Making `docker-publish.yml` and `release-installer.yml` refuse a hand dispatch on `main` | someone dispatches one on `main`; until then the runbook forbids it |
@@ -487,6 +506,7 @@ The full disposition is Appendix 3. The ones a coder is most likely to break, wi
 | A rail message reaches the arm link unchanged; what the producers emit is what spec B's parity test reads | `test_arm_bridge_rail.py`, `RAS/tests/test_native_rail_fixture.py` (C4-0R) |
 | An engine stall never changes the spacing of arm samples in the recorder; a stamped leader sample is never moved; `ClockMap` and `SourceHistory` are not edited | `test_board_stamps_keep_spacing.py` (CONFIRMED red on today's path), the class-body hash in C5-01 |
 | Cloud-Inferenz's holds latch nothing (SETPOINT has no stream watchdog) and need no mode switch | `test_arm_bridge_rail.py::test_a_fifteen_second_gap_latches_nothing` (soft board) |
+| Revision 6: on `v1_studio` the cloud tick's rail message is `[row_e @ 0, row_{e+1} @ 1/fps]` (one point when no next row is queued), read through `Schedule.next_row()` only; on every other profile it is byte for byte today's one point at 1.5/fps; the bridge turns it into exactly one setpoint (a row or a rest frame) | `test_cloud_inference_node.py::test_the_v1_tick_sends_the_next_row`, `::test_the_omx_tick_is_unchanged`, `test_cloud_schedule.py::test_next_row_is_what_the_next_tick_executes`, an AST check that the tick reads no `queue`; `test_arm_bridge_rail.py::test_two_points_are_one_setpoint_with_its_slope` |
 | A `setpoint_lost` latch, a lost arm link, or ANY other latch the board sets during a run (owner R18) ENDS a cloud run, once, in German, on the default group; nothing clears a latch but a student's new activation | `test_arm_bridge_rail.py::test_a_setpoint_lost_latch_ends_the_cloud_run_once_in_german`, `::test_any_latch_in_setpoint_ends_the_cloud_run_once` |
 | The board's restart (`boot`, not displayed by spec B) reaches the student only as C's own sentence; a kit without a leader shows no fault row | `test_arm_bridge_events.py::test_boot_alone_shows_only_our_sentence`, C4-09 acceptance 10 and 15 |
 | A tag on `main` releases the cloud and builds no client; the mode comes from a committed marker, never from a missing value; a cloud-only tag is `v3.0.N` and has no GitHub Release | `test_deploy_approval_gate.py` (cloud-only arrivals, four mutations, `test_a_cloud_only_release_cannot_run_w4_w5_w5b`, `ReleaseProductIsDecidedByTheMarker`), `test_main_cloud_only_release.py` (C4-00 … C7-01) |
@@ -526,7 +546,7 @@ Status after `SPEC-DECISIONS.md` (2026-11-25).
 | Safety-adjacent: which stored arm check the node is given | C4-08a (the kit root, the account's folder, the ACL check), C4-11 (`admit_arm_check`), C7-01 (the installer's ACL) | **Decided: owner R8 and R17 (2026-11-29, answering OQ-1).** One calibration folder per Windows account inside the kit root, writable only by its creator; the kit uses the newest admitted arm check of any account and the System page names whose it is; no elevation at run time. The native code only ever withholds, retires or copies a stored calibration; it edits nothing under `workflow/`. Changing the two ACLs or the folder-trust rule later is ask-first |
 | Safety paths: the tower guard's model for the wrist camera | not touched | **Not pre-approved**; gate `O5-geometry` |
 | Safety paths: the second execution path's sandbox | C6-02 … C6-04 | In principle (P§2.4 "Student-code sandbox"), conditional on S1–S5; a failure goes to O11 |
-| Safety paths: Cloud-Inferenz's hold / stall / end rules | C4-09 | The hold rule is unchanged (on an empty queue the node publishes nothing; the board holds its last goal, SPEC-B §8.10). **One NEW end rule, in two steps:** (1) a `setpoint_lost` latch or a lost arm link ends the run through `_end_inference` — decided by the conductor on spec B's open point and **confirmed by the owner on 2026-11-25** (`SPEC-DECISIONS.md` M18); (2) revision 4, from spec B's final rule that EVERY latch set in SETPOINT ends that mode on the board: the same end for `collision`, `tracking_stop`, `runaway`, `servo_torque_lost`, `bus_fault` and `stop_key`, each with its own sentence — **confirmed by the owner on 2026-11-29 (`SPEC-DECISIONS.md` R18)**: every latch the board sets during a cloud run (`setpoint_lost`, `collision`, `tracking_stop`, `runaway`, `servo_torque_lost`, `bus_fault`, `stop_key`, `idle_torque_off`) ends it at once through the one `_end_inference` with the latch's German sentence; the student activates again. The rig run is still part of C4-09's sign-off (`OWNER-SIGNOFF-BOOT`) |
+| Safety paths: Cloud-Inferenz's hold / stall / end rules | C4-09 | The hold rule is unchanged (on an empty queue the node publishes nothing; the board holds its last goal, SPEC-B §8.10). **One NEW end rule, in two steps:** (1) a `setpoint_lost` latch or a lost arm link ends the run through `_end_inference` — decided by the conductor on spec B's open point and **confirmed by the owner on 2026-11-25** (`SPEC-DECISIONS.md` M18); (2) revision 4, from spec B's final rule that EVERY latch set in SETPOINT ends that mode on the board: the same end for `collision`, `tracking_stop`, `runaway`, `servo_torque_lost`, `bus_fault` and `stop_key`, each with its own sentence — **confirmed by the owner on 2026-11-29 (`SPEC-DECISIONS.md` R18)**: every latch the board sets during a cloud run (`setpoint_lost`, `collision`, `tracking_stop`, `runaway`, `servo_torque_lost`, `bus_fault`, `stop_key`, `idle_torque_off`) ends it at once through the one `_end_inference` with the latch's German sentence; the student activates again. The rig run is still part of C4-09's sign-off (`OWNER-SIGNOFF-BOOT`). **Revision 6 (owner MD1, 2026-12-02):** the board interpolates between consecutive rows — the rail message carries the next row, C4-09 maps it to one setpoint with its slope; decided, no Rule §2 change (it keeps Q10; Rule §2's Cloud-Inferenz sentence gains the interpolation, Appendix 3). `Acceleration` 254 and the tracker are spec B's, conditional on X1 and the owner's sign-off (MD5, MD6) |
 | The manual-mode arbiter / lock order, the motion-lock policy | not changed | C5-02's glide takes the EXISTING transient manual claim; no new lock, no new order |
 | Renaming files other layers reference; env var names | C4-08a (`robot_env.py`), C5-05 (`EDUBOTICS_DATA_ROOT`), C7-06 (whole-file moves, and one file of spec B's — `native/protocol/reference_paths.py` — as SPEC-B §8.8 asks) | Implied by P§1 (no compose); each move is listed in its package |
 | Production secrets | C7-02 (the update manifest's Ed25519 keys) | **Decided, owner Q-C4 and R11**: he creates and holds TWO pairs offline (a main and a backup key, on different media) and signs by hand; both public keys are embedded; no CI secret; no agent creates, receives or holds a private key. `OWNER-UPDATE-KEY` is his action. The firmware keys are spec B's (Q-B3, same custody, `native/KEYS.md`) |
@@ -863,7 +883,7 @@ its goal across `mode('hold')` from SETPOINT (M18).
 |---|---|---|
 | M1 | Test location: B's tests in `robotis_ai_setup/tests/test_native_*.py`; C's in `native/tests/` (pytest) | Both stand. C's bridge file and C4-0R's test follow B's naming so today's job runs them. No file overlaps |
 | M2 | What `traj` accepts | **Settled** (SPEC-B §8.6): the driver's `_trajectory_cb` rule. C delivers `rail_messages_v1.json` in C4-0R, first and without a gate, because it is B13's gate |
-| M3 | `setpoint()` only in mode `setpoint` | Adopted; see M18 for the stream watchdog |
+| M3 | `setpoint()` only in mode `setpoint` | Adopted; see M18 for the stream watchdog. Revision 6 (owner MD1/MD2, 2026-12-02): `setpoint(q, v_ff=None, span_s=0)` — C4-09 sends the next row's slope; spec B validates it (R0–R4) and interpolates on the board |
 | M4 | The heartbeat's source and rule | **Settled** (SPEC-B §8.5) and built exactly so in C4-09: 20 Hz, own MutuallyExclusive group, main executor, only while `_sensor_alive_mono` is younger than 0.25 s. C fences the thread budget with a table, scenario tests, a saturation test and a GIL probe; no reserved worker, no priority |
 | M5 | Proximity for `teleop_on` covers all six joints | Adopted: the sync glide's target includes the mapped leader claw value |
 | M6 | Paths C will move | **Settled** (SPEC-B §8.8). C7-06 moves the driver files WHOLE and carries `native/protocol/reference_paths.py`, `tools/feetech_provision.py`'s `sys.path` line and the tests' `_DOCKER` paths. Revision 1 would have deleted the node class inside the moved file: withdrawn |

@@ -6,6 +6,16 @@ throughout. "Tick" = the servo's 0..4095 position unit. Board time = `esp_timer_
 Revision 4 (2026-11-28/29) folds both review rounds (`REVIEW-B2.md` §5, ids `FX-…`) and the owner's R1–R5
 (`SPEC-DECISIONS.md`); the main file's §14 lists every fix and where it landed.
 
+**Revision 6 (2026-12-02, motion design; owner „Yes" to the staged plan of
+`docs/plans/2026-12-02-smooth-motion/RESEARCH.md` revision 2, `SPEC-DECISIONS.md` MD1–MD14).** Changed: §3.2
+(SETPOINT gains `v_ff` and `span_us`, F 16 → F 32), §5.2 (the per-mode register table: `Acceleration` 50 now, 254 in
+TELEOP/SETPOINT after X1), §5.4 (setpoint acceptance R0–R4; the target generator — research E0 — now; the tracker
+behind `BP_TRACKER`, built and verified now, switched on by X1's rule), §5.5 (stops per source; the stale-stream
+brake), §5.6 (on-board teleop with the generator and the tracker), §6.3/§6.4 (the `setpoint_validate` and `tracker`
+vector families and their mutants), §7.2 (the tracking stop re-derived on bench data under the shipped executor),
+§9.2 (the simulator's planner variants `vc`/`none` and the heavy-joint variant). Every number is the research's
+(simulation, CONFIRMED as a simulation result; the hardware gates X1–X12 decide what the real V1 does).
+
 ---
 
 ## 1. Framing (frozen at B01)
@@ -90,7 +100,7 @@ V variable).
 | 0x04 | ENERGISE | H→B | `cmd_id u32` | F 4 |
 | 0x05 | TORQUE_OFF | H→B | `cmd_id u32`, `mask u8` (bit i = servo id i+1), `reserved u8` | F 6 |
 | 0x07 | TRAJ | H→B | `cmd_id u32`, `flags u8` (bit0 FROM_CURRENT, bit1 APPEND; 0 = JUMP/replace), `purpose u8` (0 program, 1 sync_glide, 2 recovery, 3 jog, 4 replay, 5 home, 6 rest; diagnostic only), `start_at_us u64` (0 = the cycle that applies it; **must be 0 with APPEND**, else `time_order`), `n u16` (1..60), n × {`t_us u32` (offset, strictly increasing: from `start_at` for JUMP/FROM_CURRENT, **from the queue's base** — the base of the JUMP that started it — for APPEND, and greater than the last queued point, FX-C10), `tick i16[6]`} | V 16+16n |
-| 0x08 | SETPOINT | H→B | `seq u32`, `tick i16[6]` (no ACK; refusals as EVENT) | F 16 |
+| 0x08 | SETPOINT | H→B | `seq u32`, `tick i16[6]`, `v_ff i16[6]` (ticks/s: the slope to the next row; 0 for a rest frame and, while `BP_TRACKER` is off, in TELEOP), `span_us u32` (µs to the next row; 0 = a rest frame or a TELEOP setpoint) — validated by R0–R4 of §5.4 before the frame replaces the current one (no ACK; refusals as EVENT). Revision 6 (MD2): F 16 → F 32, fixed before B18 freezes protocol 1 where possible; after the freeze an append-only SETPOINT2 carries the two fields instead (a new type id, F 16 stays decodable) | F 32 |
 | 0x09 | MODE | H→B | `cmd_id u32`, `mode u8` (0 HOLD, 1 TELEOP, 2 SETPOINT, 3 TELEOP_ONBOARD reserved for O8), `reserved u8` — entry and exit change no goal (§5.4) | F 6 |
 | 0x0A | STOP | H→B | `cmd_id u32`, `kind u8` (0 PATH_DECEL, 1 HOLD_COMMANDED, 2 HOLD_MEASURED), `reserved u8` | F 6 |
 | 0x0B | CLEAR_LATCH | H→B | `cmd_id u32`, `mask u16` (latch bits of §5.1) | F 6 |
@@ -448,11 +458,27 @@ driver). ENERGISE and TORQUE_OFF are allowed under every latch, `STOP_KEY` inclu
    STATE as a follower sample, main spec §8.4).
 2. Health round-robin: servo `(cycle mod 6) + 1`: `READ(62, 9)` and `READ(40, 1)`.
 3. BOOT key (R4): read IO0; 3 consecutive low readings = pressed, 3 high = released (§5.5).
-4. Read-fail latch, brown-out check, watchdogs (§5.5), guards (§7), executor/teleop goal for this cycle.
-5. If any torqued joint needs a goal this cycle: `SYNC_WRITE(41, 7 B)` = `Acceleration` (per-mode table, default 50),
+4. Read-fail latch, brown-out check, watchdogs (§5.5), guards (§7), executor goal or — in TELEOP/SETPOINT — the
+   target generator's goal for this cycle (§5.4; it runs here, after the sync read, ≈ cycle start + 1.5 ms).
+5. If any torqued joint needs a goal this cycle: `SYNC_WRITE(41, 7 B)` = `Acceleration` (the per-mode table below),
    goal (per-cycle command clamp, §5.4), `Goal_Time 0`, `Goal_Speed 2840`; only for joints in the torque mask (P6).
    In idle HOLD and LIMP nothing is written. Every `Torque_Enable` write of this cycle (§5.3) is read back in the same
    cycle (`SYNC_READ(40, 1)` of the written ids, FX-C7).
+
+   **Per-mode register table (revision 6, MD3/MD5).** `Goal_Speed` 2840 and `Goal_Time` 0 in every mode, as today.
+   `Acceleration`:
+
+   | mode | now (until X1 and X8 are in) | after X1 (owner sign-off; D-B8 amended) |
+   |---|---|---|
+   | TELEOP, SETPOINT (and TELEOP_ONBOARD, §5.6) | 50 | **254** if X1 finds a `vc`-like planner (lag ≈ v/2A + loop) **and** X8 passes; otherwise 50 (under a `none`-like planner the register shapes nothing) |
+   | MOVING, STOPPING (programs) | 50 | 50 until X7 (appendix proofs §2.1); 254 only as one of X7's ask-first options |
+   | HOLD_COMMANDED out of a mode (BOOT key, heartbeat watchdog, MODE HOLD; §5.5) | the value of the mode it stopped | the same rule (research §1.6: the last goal with the mode's register) |
+   | ENERGISE's seed (§5.3 step 4) | 50 (with `Goal_Speed` 200) | unchanged |
+
+   The table is compiled in (no wire switch changes it, D-B10); changing a cell is a Rule §2 change (ask-first). Why X1 decides:
+   under the `vc` model `Acceleration` 50 costs ≈ 40 ms of lag (a stream of goals trails by ≈ v/(2A): 65 ms at 1 rad/s
+   with 50, 13 ms with 254); under the `none` model it does nothing (research §2.3, §2.4). LeRobot runs its SO
+   followers at 254 (`lerobot/motors/feetech/feetech.py::configure_motors`).
 6. Publish the STATE snapshot (double buffer); HEALTH every 10th cycle; append the state-ring snapshot (§3.7).
 **Bus monitor (FX-B5).** The bus task increments `bus_progress` once per cycle and once per completed bus transaction;
 any task that writes flash increments `flash_epoch` before and after the operation (odd = in progress). The link task
@@ -509,14 +535,102 @@ The same read-back and repeat apply to every autonomous torque-off (post-energis
   later; at the 2840 ticks/s cap T_stop ≤ 0.568 s and the remaining path ≤ 807 ticks (the driver's own figure).
 - HOLD_COMMANDED: queue cleared, goal kept. HOLD_MEASURED: goal := last measured position (per joint, torqued only),
   queue cleared.
-- TELEOP/SETPOINT: the goal is the newest accepted SETPOINT (per-cycle clamp); no buffering; a far setpoint is
-  executed as is, shaped only by `Goal_Speed`/`Acceleration` (owner Q10). Setpoint ticks outside the EEPROM window →
-  dropped, event `setpoint_refused` (rate-limited 1/s). **MODE entry** (HOLD → TELEOP/SETPOINT) keeps the held goal: until
+- TELEOP/SETPOINT: the goal is the **target generator's** goal for the newest accepted SETPOINT (below; per-cycle
+  clamp); nothing is buffered beyond that one frame — a SETPOINT row carries its successor's slope, not the successor;
+  a far setpoint is executed as is, shaped only by `Goal_Speed`/`Acceleration` (owner Q10, **kept** on 2026-12-02 while
+  `BP_TRACKER` is off; with the tracker switched on after X1 it is executed through the tracker's limits, MD6).
+  A setpoint that fails a rule of „Setpoint acceptance" below is dropped, event `setpoint_refused` (rate-limited 1/s),
+  the previous frame stays. **MODE entry** (HOLD → TELEOP/SETPOINT) keeps the held goal: until
   the first SETPOINT of the mode arrives the cycle writes exactly that goal, so entering a mode moves nothing; it also
-  starts TELEOP's stream clock at the applying cycle. **MODE HOLD** from TELEOP/SETPOINT = HOLD_COMMANDED: the goal of
+  starts TELEOP's stream clock at the applying cycle. With `BP_TRACKER` on, entry initialises the tracker from the held
+  goal (`p` = goal, `v = a = 0`): entering moves nothing in either build. **MODE HOLD** from TELEOP/SETPOINT = HOLD_COMMANDED: the goal of
   the last cycle is kept with the torque unchanged, no latch, nothing new written (idle HOLD writes nothing, §5.2).
   So leaving and re-entering SETPOINT needs no CLEAR_LATCH and causes no goal change of its own; the first setpoint
   after a re-entry is executed as any setpoint is.
+
+**Setpoint acceptance (revision 6, MD2; research §1.3, `sim/setpoint_validate.py`).** `W_j` = joint j's EEPROM window
+∩ the per-cycle clamp band [128, 3967] (`lo_j`, `hi_j`). On arrival, before a frame replaces the current one, the board
+refuses it on the first rule that fails — exactly like today's window refusal: dropped, counted, event
+`setpoint_refused`, the previous frame stays.
+
+| rule | condition (per joint j) |
+|---|---|
+| R0 | `q_j ∈ W_j` (today's check) |
+| R1 | `|v_ff_j| ≤ V_j`, the joint's speed limit (the per-joint table below; ≤ `Goal_Speed` 2840) |
+| R2 | `span_us = 0` or `5 000 ≤ span_us ≤ 100 000` (30 fps: 33 333) |
+| R3 | SETPOINT mode: `span_us = 0 ⇒ v_ff = 0` (a rest frame carries no velocity); TELEOP mode: `span_us = 0` |
+| R4 | `q_j·10⁶ + v_ff_j·S ∈ [lo_j·10⁶, hi_j·10⁶]`, exact in integers, `S` = the longest the generator extrapolates the frame: `span_us + G` (a SETPOINT row) or `H_TELE` (TELEOP) |
+
+Proof (research §2.8): 200 000 fuzzed frames, both modes, edge values included, and 2 000 closed-loop sequences of 60
+frames (half of them the most aggressive legal frame toward an edge, frames late or missing): no accepted frame's
+target ever leaves `W_j` (exact over every age), no written goal leaves `W_j`, the goal never steps more than
+⌈V_j·h⌉ + 1 ticks per cycle. Unvalidated, a `v_ff` at the i16 maximum drives the target to the band edge (tick 3967 on
+joint 1, whose window ends at 3072); R1 refuses it. The 48 representative vectors (frame, mode, verdict, rule) of
+`sim/out/setpoint_validate.json` become the `setpoint_validate` family (§6.3).
+
+**Target generator (revision 6, MD1; research §1.2 — the spec text IS `sim/pipelines2.py::run`).**
+- *Stamping.* The link task stamps every frame with `arrival_us` (the board's monotonic µs clock) the moment its CRC
+  checks; the frame is validated (above) and then becomes *the newest frame* — a frame never replaces one that arrived
+  later. The generator runs once per cycle after the sync read (§5.2 step 4) and computes `age = now_us − arrival_us`
+  of the newest frame, in µs, integer.
+- *SETPOINT, a row* (`span_us > 0`): `goal = round(q + v_ff · min(age, span_us) / 10⁶)` — forward interpolation to the
+  next row, frozen there if the next frame is late (`BP_TRACKER` off, research E0).
+- *SETPOINT, a rest frame* (`span_us = 0`, `v_ff = 0`: the cloud tick had no next row): `goal = q`.
+- *TELEOP* (`span_us = 0`): `goal = q` (spec B as written: TELEOP stays direct while `BP_TRACKER` is off).
+- *Clamp.* The goal is clamped into `W_j`; the per-cycle command clamp (m = 128) stays.
+- Constants (compiled, `arm_spec.py`): `G` = 10 000 µs (the grace), `H_TELE` = 30 000 µs.
+
+**Tracker (revision 6, MD6; behind the compiled switch `BP_TRACKER`, TELEOP and SETPOINT together; research §1.4,
+`sim/tracker2.py::TrackerI2`, C port `sim/c/bp_track2.c`).** Built and verified now; **off** in every shipped build
+until X1 decides by the rule of MD6 (`none`-like → on; `vc`-like → on if E0 fails X4, else only with X12 ≤ 1 tick of
+leader noise and a clean X11 refit). Switching it on is a Rule §2 change (it overturns Q10 for TELEOP and SETPOINT) and
+needs the owner's sign-off after X1 and X4.
+- *Target selection* (the generator's second half): SETPOINT row — while `age ≤ span_us + G`: target
+  `q + v_ff·age/10⁶`, `v_t = v_ff`, law TRACK; afterwards BRAKE (the stream is stale; the grace is load-bearing:
+  without it the tracker brakes 92 times per run at normal timing and its lag rises 56 → 86 ms). Rest frame — target
+  `q`, `v_t = 0`, TRACK, until the joint passes `q` while moving (the error changes sign while |v| > ¼ tick/cycle);
+  from then on BRAKE, latched until the next frame — it never returns to `q`. TELEOP — while `age ≤ H_TELE`: target
+  `q + v_ff·age/10⁶`, `v_t = v_ff`, TRACK; afterwards BRAKE (a 15 ms limit brakes on 2.8 % of cycles under
+  Windows-like relay timing). Link loss → BRAKE.
+- *Law* (per joint; `p`, `v`, `a` in Q8 ticks per cycle^k; integers only; `div_rha`, `isqrt32`):
+  ```
+  p      = clamp(p + v, lo_j, hi_j)        if clamped against v: v = a = 0        (anti-windup)
+  goal   = round_half_away(p / 256)                                             (written this cycle)
+  TRACK: e = p_t − p ;  w = min( isqrt(Ac² + 2|e|·A) − Ac , |e| / n_lin )
+         v_des = clamp(v_t + sign(e)·w, −V, V)
+         v_des = clamp(v_des, −edge(p − lo_j), edge(hi_j − p))                  (band-edge constraint)
+  BRAKE: v_des = 0, limits A_s, J_s                                             (target = own position, every cycle)
+  a_des  = clamp(round((v_des − v) / n_v), −A, A) ;  a = clamp(a_des, a − J, a + J) ;  v = clamp(v + a, −V, V)
+  Ac = A²/(2J) + A·n_v     edge(d) = isqrt(Ae² + 2d·A) − Ae,  Ae = A²/J + A·n_v  (a full acceleration reversal)
+  ```
+  T_V = 20 ms, T_LIN = 80 ms (`n_v` = 2, `n_lin` = 8). The band is `W_j`. **BRAKE** re-reads the tracker's own position
+  every cycle as its target with `v_t = 0` at the stop limits: the joint decelerates to rest and stays there; it never
+  goes back to an earlier target (a target frozen once swung back by up to 241 mrad, critic B1/m1). A new valid frame
+  returns the joint to TRACK. The edge constraint uses `Ae`, not `Ac`: with `Ac` the closed-loop fuzz found a goal
+  second difference of 7 ticks/cycle² (107 rad/s²) when a far frame arrived while the tracker accelerated toward the
+  edge; with `Ae` none above 4.
+- *Limits per joint* (MD8; the p99.9 of the teleoperated leader over three SO-100 datasets × 1.25, exact Q8 integers,
+  V capped at `Goal_Speed` 2840; re-derived from the first V1 recordings, X3; a tighten-only CONFIG for teachers):
+
+  | joint | V rad/s | A rad/s² | J rad/s³ |
+  |---|---|---|---|
+  | 1 (base) | 2.60 | 12.9 | 527 |
+  | 2 (shoulder) | 3.47 | 36.4 | 1 216 |
+  | 3 (elbow) | 2.57 | 20.3 | 677 |
+  | 4 (wrist) | 1.70 | 24.2 | 1 073 |
+  | 5 (roll) | 1.58 | 28.5 | 1 576 |
+  | claw | 4.36 | 23.0 | 920 |
+  | stop (all) | — | 39.0 (`A_s`) | 3 068 (`J_s`) |
+
+  `arm_spec.py`'s renderer asserts `isqrt32_ok` (every radicand below 2³¹ for these limits and bands; true while
+  Aq ≤ ~768 — the per-joint maximum is 608, the stop limit 650).
+- *What it is and is not* (critic m4): a bound, not a general smoother — in ordinary motion it raises the peak
+  acceleration (perfect policy: 29.8 / 26.3 rad/s² against E0's 23.7 / 25.4); its gains are at chunk joins
+  (E0 23.8 / 35.0 → 14.9 / 13.2 rad/s²), far starts (38.0 / 66.1 → 24.4 / 36.5 rad/s²) and the impact speed after an
+  unexpected travel (joint 1 after 0.1 rad: 2.79 rad/s at Acc 254 without it, 1.61 with it).
+- *Vectors and mutants.* The `tracker` family (§6.3) from `sim/tracker2.py`; the C port equals the Python reference
+  bit for bit (research: 360 000 joint-cycles over four limit sets and five adversarial streams). Each mutant of §6.4
+  M-T1 … M-T5 must fail ≥ 1 vector.
 
 ### 5.5 Watchdogs, latches, brown-out
 - Link (heartbeat) watchdog: `last_hb` = board time of the last HEARTBEAT (§2: nothing else feeds it; initialised at
@@ -565,6 +679,19 @@ The same read-back and repeat apply to every autonomous torque-off (post-energis
   (its heartbeats flow); a board that reboots with no host adopts a held arm and torques it off 300 s after boot. The
   event is usually emitted with no host listening: the latch is how a returning engine learns it (the 10 s state ring
   holds it only if the engine returns within 10 s). It clears on the next successful ENERGISE.
+- **Stops per source (revision 6, MD7; research §1.6, §2.6).** Deliberate stops keep HOLD_COMMANDED — the last
+  goal, with the mode's `Acceleration` (§5.2): the BOOT key, the heartbeat watchdog (1.0 s; by then the stale-stream
+  rule below has already stopped the arm) and MODE HOLD (the PC asks: on-screen stop, run end). It is the shortest
+  stop in both planner models (from 2 rad/s: 106 / 60 mrad at Acc 254, 315 / 60 at Acc 50; the tracker brake 175 /
+  129). A **stale stream** — TELEOP older than `H_TELE` (30 ms), a SETPOINT row older than `span_us` + `G` (10 ms),
+  link loss — is not a stop command: with `BP_TRACKER` off the generator simply freezes the goal (a row at its end, a
+  TELEOP frame at its `q`; no swing-back); with it on the tracker BRAKEs in place (§5.4: no return; the rest point
+  lies ≈ v²/(2·A_s) past the last command, 12 / 49 / 109 / 196 mrad from 1 / 2 / 3 / 4 rad/s). Neither replaces a
+  watchdog: the TELEOP stream watchdog (1.0 s, below) and the heartbeat watchdog latch exactly as before. Collision
+  relax and the tracking stop stay HOLD_MEASURED — they fire at near-zero speed, where it is safe; HOLD_MEASURED at
+  speed overshoots and swings back by ≈ v²/2A and is never used there. If X1 finds `none` and the owner wants a softer
+  deliberate stop, the tracker brake is the alternative for MODE HOLD (43 vs 64 rad/s² from 4 rad/s at 2.3× the
+  distance): an owner choice after X1, not a default.
 - **Every latch ends TELEOP and SETPOINT (FX-C6, generalised).** A latch that is set while the mode is TELEOP or
   SETPOINT — `COLLISION`, `TRACKING_STOP`, `RUNAWAY`, `SERVO_TORQUE_LOST`, `STOP_KEY`, `BUS_FAULT`, as well as the
   watchdogs' own `TELEOP_LOST`/`SETPOINT_LOST` — sets mode HOLD in the same cycle with the hold that latch defines
@@ -578,6 +705,12 @@ the board is never looser than the PC's check, FX-G1) on all six; the goal = the
 ticks (generated per-joint table `offset, sign, ratio_q16`, claw by a 16-point piecewise-linear table); the STATE
 extension carries `leader_pos` and `action_tick` with the same `board_us`; the write mask is computed from the
 follower torque mask and can never include 11–16 (structural, B17 test).
+**Generator and tracker in MODE 3 (revision 6; research §1.10, critic M8 b).** There is no relay and no stale stream:
+the target is at most one cycle old. With `BP_TRACKER` off the goal is the mapped leader tick (as above). With it on:
+target = the mapped leader tick, `v_t` = EMA 0.5 of the on-board differences of `action_tick` (no extrapolation, age
+≈ 0), and BRAKE when the leader read fails (`leader_ok_mask` bit clear) for 3 cycles — the same law as a stale relay
+frame. Recordings made this way are then the training data; inference rows interpolated on the same board differ from
+them by less than from a relay recording. B17's lag bench and X3 measure it.
 
 ---
 
@@ -598,7 +731,7 @@ follower torque mask and can never include 11–16 (structural, B17 test).
 | G10 | radian clamp to `JOINT_LIMITS_RAD` | arm link `convert.py` with subdivision | `convert` |
 | G11 | read-fail latch 1.0 s wall clock, cleared by a full published read | §5.5 | `read_fail` |
 | G12 | status bits named, unknown bits by value | codes `status_bits` + `describe_error_bits` (PC) | `status_bits` |
-| G13 | `Goal_Speed` 2840 + `Acceleration` 50 on every write | §5.2(4) | `write_block` |
+| G13 | `Goal_Speed` 2840 + `Acceleration` 50 on every write (revision 6: `Acceleration` from §5.2's per-mode table — 50 in every mode until X1/X8, MD3/MD5) | §5.2(5) | `write_block` |
 | G14 | angular resolution ≠ 1 and firmware non-uniform / 3.9 → warnings only | HELLO_ACK fields + PC notes | `fw_notes` |
 | G15 | torque-off belief rules (`_verify_after_energise_locked` sets off even if the drop failed; `set_torque` except-path keeps belief) | §5.3 | `choke_point` |
 
@@ -645,6 +778,15 @@ present aborts).
 - `status_bits`: 0..255 → the list of named bits and the unnamed remainder (C side returns codes; text on the PC).
 - `convert`: radian trajectories crossing the limits → subdivided tick waypoints; kernel goal stream ≤ 1 tick from the
   driver's.
+- `setpoint_validate` (B08, revision 6): the 48 representative (frame, mode, verdict, rule) vectors of the research's
+  `sim/out/setpoint_validate.json` plus the generator's own fuzz (§5.4 „Setpoint acceptance": no accepted target and no
+  written goal outside `W_j` over every age).
+- `generator` (B08, revision 6): rows, rest frames and TELEOP frames at every arrival age → the goal of every cycle
+  (`q + v_ff·min(age, span)`, frozen after `span`; a rest frame and a TELEOP frame write `q`); an older frame never
+  replaces a newer one.
+- `tracker` (B08, revision 6; `BP_TRACKER` builds only): `tracker/*.json` from `sim/tracker2.py` — the per-joint limit
+  sets, adversarial streams, random BRAKE cycles, steps from every v ≤ V, the closed-loop edge fuzz → the goal stream,
+  equal bit for bit to the Python reference.
 
 ### 6.4 Mutants (each must fail ≥ 1 vector; compiled with `-DBP_MUTANT=<n>`)
 1 `naive >= th`; 2 `wrapped <= naive`; 3 edge `d <= m`; 4 edge without the transition gate; 5 clamp `4096 − m`;
@@ -655,7 +797,10 @@ energise pull-in); 15 runaway as `wrong_way(goal, present)` alone (trips joint 4
 predicate); 18 runaway without the `wrong_way` term (an unarmed joint forced across the seam never trips); 19 runaway on
 one candidate cycle (a single corrupt sample trips);
 16 tracking with the wrapped error `((g − p + 2048) mod 4096) − 2048`; 17 PATH_DECEL without the `v = 0` branch
-(sanitised runner: division by zero). Every vector family also runs in a host build with `-funsigned-char` and, in
+(sanitised runner: division by zero). **Revision 6 (the tracker, research §5; `BP_TRACKER` builds):** M-T1 the jerk
+clamp dropped; M-T2 `Ac` instead of `Ae` in the band-edge constraint; M-T3 BRAKE at `span` without the grace `G`; M-T4
+the BRAKE target frozen once instead of re-read every cycle; M-T5 TELEOP brakes at 15 ms instead of `H_TELE`. Every
+vector family also runs in a host build with `-funsigned-char` and, in
 `build.sh --qemu-vectors`, in the esp32 build under the pinned image's QEMU (§8, FX-B4).
 
 ### 6.5 Leader fingerprint (arm link, before PREPARE)
@@ -721,6 +866,12 @@ servo's own naive error (both lie in the window, so this is the direction it act
 ticks/s, `N_TRACK = 50` (0.5 s). A far goal executed at speed never trips (P37: a full joint-4 sweep 796 → 3300 at the
 Acceleration-50 profile has 0 "no progress" cycles with `e`; rev 3's wrapped error had the wrong sign for 42
 consecutive cycles, 8 short of a false trip).
+**Revision 6 (MD10; research §4.3, §5 „with the tracker").** `E_j` and `N_TRACK` are re-derived with B5's bench data
+under the executor configuration that ships (the register table of §5.2, `BP_TRACKER` on or off), and with X2's
+gravity offsets: the research's goal − arm figures ignore them. Simulated, the goal runs ahead of the arm by 120 / 92
+ticks at normal timing and 326 at a far start without the tracker (§5.4's generator, `Acceleration` 254), by 60 / 45
+and 124 / 82 with it. A tighter, servo-response tracking stop (main spec §15 IDEA-B1 item 3) is evaluated on the same
+bench data; it needs a goal that does not race far ahead of the arm.
 
 ### 7.3 Idle torque-off (owner R5) — the bench damping release is dropped
 The bench-only damping release of rev 3 (`BP_FEATURE_IDLE_DAMPING`, `Torque_Enable 2`, `DIAG_DAMP`, the B8 bench) is
@@ -826,6 +977,14 @@ injected external torque, saturating at `Torque_Limit`; `Torque_Limit` 0 ⇒ no 
 register is delayed by a configurable `eeprom_commit_ms` (default 40, tests up to 200), as the bench observed
 (`feetech_provision.py::main`); a passthrough timeout shorter than it fails the provisioning, which is what B11's
 board-transport test proves cannot happen at `timeout_ms` ≤ 500.
+
+**Planner variants (revision 6, MD4; research §2.4, `sim/servo.py`).** The 30 Hz SO-100 data cannot tell the servo's
+planner behind `Acceleration` apart, so until X1 decides the simulator carries both: `vc` (the trapezoid above: the
+servo trails a stream of goals by ≈ v/2A so it can always stop at the newest one) and `none` (no planner: the register
+does nothing, the inner loop follows the goal), each with the research's fitted inner loop (validation rms 6.38 /
+6.29–6.08 ticks), plus the heavy-joint variant (joints 2 and 3: ωn × 0.7, ζ / 0.7, motor acceleration limit
+15 rad/s²). B06's sim exposes the choice; every B08 scenario that depends on the planner runs under both. After X1
+the identified model and X2's inner loop under gravity replace the fits, and X10's dead zone joins the model.
 
 ### 9.3 Soft-board HAL extras (B08)
 The host HAL injects: flash operation durations (`flash_erase_ms`, default 0, the B10 tests use the datasheet maximum

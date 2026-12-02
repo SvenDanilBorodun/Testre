@@ -1,0 +1,50 @@
+{
+ "step 0.5 rad": {
+  "ruckig": {
+   "err_rms_after_1s_ticks": 0.0,
+   "overshoot_ticks": 0.0,
+   "t90_ms": 210
+  },
+  "tracker": {
+   "err_rms_after_1s_ticks": 0.0,
+   "overshoot_ticks": 0.0,
+   "t90_ms": 230
+  },
+  "ruckig_errors": 0
+ },
+ "step 2 rad": {
+  "ruckig": {
+   "err_rms_after_1s_ticks": 0.0,
+   "overshoot_ticks": 0.0,
+   "t90_ms": 500
+  },
+  "tracker": {
+   "err_rms_after_1s_ticks": 0.0,
+   "overshoot_ticks": 0.0,
+   "t90_ms": 500
+  },
+  "ruckig_errors": 0
+ },
+ "ramp 1 rad/s": {
+  "ruckig": {
+   "err_rms_after_1s_ticks": 1.6453981580795576,
+   "overshoot_ticks": null
+  },
+  "tracker": {
+   "err_rms_after_1s_ticks": 0.2907107534349918,
+   "overshoot_ticks": null
+  },
+  "ruckig_errors": 0
+ },
+ "sine 0.3 rad 1 Hz": {
+  "ruckig": {
+   "err_rms_after_1s_ticks": 18.091938750925078,
+   "overshoot_ticks": null
+  },
+  "tracker": {
+   "err_rms_after_1s_ticks": 6.053355223708713,
+   "overshoot_ticks": null
+  },
+  "ruckig_errors": 3
+ }
+}

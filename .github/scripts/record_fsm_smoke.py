@@ -22,6 +22,13 @@ source-gap re-record (two redos, the third kept), and the official discard's
 duration. Round 6 adds a FINISH that lands while the official discard after
 „Wiederholen“ holds the recorder lock: accepted at once (queued) and applied
 at the release, ending the session with the discarded take dropped.
+Release 2.41.6 adds the record rule: a take decided by GridSampler (the
+default `grid` rule, the one inference uses) from the same streams and stall
+as slot_sampler_take, every frame's follower and leader counter equal to the
+rule's own expectation and the dataset stamped
+meta/edubotics_record_rule.json; and a `grid` dataset that a `phase` session
+refuses to resume in German without touching a file, while a `grid` session
+resumes it.
 Launch plan step 8 (2026-11-10) adds the environment stop: a child process
 records under a real rclpy MultiThreadedExecutor set up exactly like the node's
 main() (SIGINT to SIG_DFL before rclpy.init), is sent SIGINT (the launch's
@@ -64,6 +71,7 @@ import numpy as np  # noqa: E402
 from physical_ai_interfaces.msg import TaskInfo  # noqa: E402
 from physical_ai_server.communication import capture_timeline  # noqa: E402
 from physical_ai_server.data_processing import data_manager as dm_module  # noqa: E402
+from physical_ai_server.data_processing import dataset_sync  # noqa: E402
 from physical_ai_server.data_processing import record_texts_de  # noqa: E402
 from physical_ai_server.data_processing.data_manager import DataManager  # noqa: E402
 from physical_ai_server.data_processing.lerobot_dataset_wrapper import (  # noqa: E402
@@ -106,9 +114,12 @@ def frame(i):
 
 
 class Session:
-    def __init__(self, root, name, dataset_kwargs=None, frame_fn=None, **timing):
+    def __init__(self, root, name, dataset_kwargs=None, frame_fn=None, record_rule=None, **timing):
         self.dm = DataManager(root, 'omx_f', task(name, **timing), upload_callback=None)
         self.dm._session_marker_enabled = True
+        if record_rule is not None:
+            # The rule the node injects per START (2.41.6): it stamps and judges.
+            self.dm._record_rule = record_rule
         self.i = 0
         self.completed = False
         self.frame_fn = frame_fn or frame
@@ -565,6 +576,154 @@ def slot_sampler_take(attempt):
                           f'warning={integrity.warning_de(1)!r}')
 
 
+GRID_STAMP = b'{"v":1,"record_rule":"grid"}'
+
+
+def grid_rule_take(attempt):
+    # 2.41.6: slot_sampler_take's streams, stall and real-time pacing under the
+    # `grid` rule (GridSampler, inherited schedule). Every frame's follower and
+    # leader counter is the rule's own expectation on the snapshot that decided
+    # it (the newest follower t <= g; the leader back-dated), no slot is lost,
+    # a camera counter steps 0, 1 or 2 (repeat/skip pairs at the fps are the
+    # rule's, netted by C5), and the dataset carries the grid stamp.
+    rnd = random.Random(1000 + attempt)
+    take_start, take_s, sim_end = 1.0, 10.0, 12.5
+    stall = (6.0, 6.3)
+    cams = {'gripper': _stalled(_camera_events(29.97, sim_end, phase=0.004, jit=0.003,
+                                               rnd=rnd, offset=3.217), *stall),
+            'scene': _stalled(_camera_events(30.02, sim_end, phase=0.019, jit=0.003,
+                                             rnd=rnd, offset=-41.5), *stall)}
+    follower = _stalled(_joint_events(sim_end, rnd=rnd, stamped=True), *stall)
+    leader = _stalled(_joint_events(sim_end, rnd=rnd, stamped=False), *stall)
+    events = sorted(
+        [(a, name, s, c) for name, evs in cams.items() for a, s, c in evs]
+        + [(a, 'follower', s, c) for a, s, c in follower]
+        + [(a, 'leader', 0.0, c) for a, _s, c in leader])
+    histories = {name: capture_timeline.SourceHistory(capture_timeline.CAMERA_HISTORY_LEN)
+                 for name in cams}
+    histories['follower'] = capture_timeline.SourceHistory(capture_timeline.JOINT_HISTORY_LEN)
+    histories['leader'] = capture_timeline.SourceHistory(capture_timeline.JOINT_HISTORY_LEN)
+    sampler = capture_timeline.GridSampler(FPS, list(cams))
+    integrity = capture_timeline.TakeIntegrity(list(cams), FPS)
+    integrity.reset(start_mono=take_start)
+
+    s = Session(ROOT, f'smoke grid take {attempt}', warmup=0, episode=take_s, reset=0, n=1,
+                record_rule='grid')
+    s.dm.record(images=None, state=None, action=None)            # warm-up 0 -> run
+    if s.dm.get_status() != 'run':
+        return False, False, f'status {s.dm.get_status()} after the warm-up'
+    pool = [frame(i) for i in range(4)]
+    expected = []
+    recorded, ei, k, stall_ticked = 0, 0, 0, False
+    wall0 = time.monotonic()
+    while s.dm.get_status() == 'run':
+        k += 1
+        now = k * PERIOD_S + abs(rnd.gauss(0.0, 0.002))
+        lag = (wall0 + now) - time.monotonic()
+        if lag > 0:
+            time.sleep(lag)
+        if stall[0] <= now < stall[1]:
+            if stall_ticked:
+                continue
+            stall_ticked, now = True, stall[1] + 0.002
+        if now > sim_end:
+            return True, False, f'the take did not end by {sim_end} s ({recorded} frames)'
+        while ei < len(events) and events[ei][0] <= now:
+            arrival, name, stamp, counter = events[ei]
+            histories[name].append(arrival, stamp, counter)
+            ei += 1
+        snap_fol = histories['follower'].snapshot()
+        snap_lea = histories['leader'].snapshot()
+        decisions = sampler.decide_due(
+            now, {name: histories[name].snapshot() for name in cams}, snap_fol, snap_lea)
+        for d in decisions:
+            if d['g'] < take_start or s.dm.get_status() != 'run':
+                continue
+            g = d['g']
+            fol_exp = max((it for it in snap_fol if it[2] <= g), key=lambda it: it[0], default=None)
+            lea_exp = capture_timeline._newest_le_backdated(
+                snap_lea, g, math.inf, capture_timeline.GridSampler.LEADER_BURST_FRAC)
+            counters = [float(d['cams']['gripper']['item'][3]),
+                        float(d['cams']['scene']['item'][3])]
+            state = counters + [float(d['fol'][3]), float(d['lea'][3]), 0.0, 0.0]
+            s.dm.record(images=pool[recorded % len(pool)], state=state, action=state)
+            if s.dm.added_frame():
+                recorded += 1
+                integrity.add(d)
+                expected.append((None if fol_exp is None else float(fol_exp[3]),
+                                 None if lea_exp is None else float(lea_exp[3])))
+    ok = s.finish()
+    lossy = record_texts_de.frame_loss_finish_de(1)
+    if any(w == f'[WARNUNG] {lossy}' for w in s.warnings):
+        return False, False, 'the encoder dropped a frame on this runner (overload), re-run'
+    d = s.on_disk()
+    rows = _state_columns(s.dm)
+    arm_ok = len(rows) == len(expected) and all(
+        (row[2], row[3]) == exp for row, exp in zip(rows, expected))
+    steps = {name: [int(b[i] - a[i]) for a, b in zip(rows, rows[1:])]
+             for i, name in enumerate(('gripper', 'scene'))}
+    odd = {name: sorted(set(v) - {0, 1, 2}) for name, v in steps.items()}
+    excess = {name: round(integrity.excess_repeats(name), 2) for name in cams}
+    stamp_path = Path(s.dm._lerobot_dataset.root) / 'meta' / 'edubotics_record_rule.json'
+    stamp = stamp_path.read_bytes() if stamp_path.is_file() else None
+    passed = (ok and recorded == 300 and d['frames'] == 300 and d['episodes'] == 1
+              and integrity.lost == 0 and arm_ok and not any(odd.values())
+              and all(v < capture_timeline.EXCESS_REPEAT_WARN_MIN for v in excess.values())
+              and stamp == GRID_STAMP)
+    return True, passed, (f'completed={ok} recorded={recorded} disk={d} lost={integrity.lost} '
+                          f'arm_counters_as_expected={arm_ok} odd_steps={odd} excess={excess} '
+                          f'stamp={stamp!r}')
+
+
+def _tree_digest(root):
+    """sha256 of every file under data/ and videos/, by relative path."""
+    import hashlib
+    out = {}
+    for sub in ('data', 'videos'):
+        for p in sorted((Path(root) / sub).rglob('*')):
+            if p.is_file():
+                out[p.relative_to(root).as_posix()] = hashlib.sha256(p.read_bytes()).hexdigest()
+    return out
+
+
+def record_rule_resume_refused(attempt):
+    # 2.41.6 (D3): a `grid` dataset is never continued by a `phase` session
+    # (refused in German before LeRobot opens anything, no file changed); a
+    # `grid` session resumes it.
+    name = f'smoke rule resume {attempt}'
+    s = Session(ROOT, name, warmup=0, episode=2, reset=0, n=1, record_rule='grid')
+    end = time.monotonic() + 20
+    while not s.completed and time.monotonic() < end:
+        s.tick()
+    root = Path(s.dm._save_path)
+    loaded = {}
+    try:
+        from lerobot.datasets.lerobot_dataset import LeRobotDataset
+        ds = LeRobotDataset(s.dm._save_repo_name, root=root)
+        loaded = {'episodes': ds.num_episodes, 'frames': ds.num_frames}
+    except Exception as e:  # noqa: BLE001 — the detail names it
+        loaded = {'error': f'{type(e).__name__}: {e}'}
+    stamp_path = root / 'meta' / 'edubotics_record_rule.json'
+    stamped = stamp_path.is_file() and stamp_path.read_bytes() == GRID_STAMP
+    digest, files = dataset_sync.meta_digest(root), _tree_digest(root)
+
+    phase = DataManager(ROOT, 'omx_f', task(name, warmup=0, episode=2, reset=0, n=1), upload_callback=None)
+    phase._record_rule = 'phase'
+    refused = phase.check_lerobot_dataset(frame(0), JOINTS) is False
+    sentence = phase._last_warning_message
+    unchanged = dataset_sync.meta_digest(root) == digest and _tree_digest(root) == files
+
+    grid = DataManager(ROOT, 'omx_f', task(name, warmup=0, episode=2, reset=0, n=1), upload_callback=None)
+    grid._record_rule = 'grid'
+    resumed = grid.check_lerobot_dataset(frame(0), JOINTS) is True
+    passed = (s.completed and loaded.get('episodes') == 1 and stamped and refused
+              and sentence == record_texts_de.resume_record_rule_de(name, 'grid', 'phase')
+              and unchanged and bool(files) and resumed)
+    return True, passed, (f'completed={s.completed} loaded={loaded} stamped={stamped} refused={refused} '
+                          f'sentence_ok={sentence == record_texts_de.resume_record_rule_de(name, "grid", "phase")} '
+                          f'unchanged={unchanged} files={len(files)} resumed={resumed}')
+
+
 DROP_H, DROP_W = 1080, 1920
 
 
@@ -891,6 +1050,8 @@ def main():
     scenario('redo_then_keep', redo_then_keep)
     scenario('normal_episode', normal_episode)
     scenario('slot_sampler_take', slot_sampler_take)
+    scenario('grid_rule_take', grid_rule_take)
+    scenario('record_rule_resume_refused', record_rule_resume_refused)
     scenario('multitask_next_first_warmup', multitask_next_first_warmup)
     scenario('source_gap_redo', source_gap_redo)
     scenario('official_discard_timing', official_discard_timing)

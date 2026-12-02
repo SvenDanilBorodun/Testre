@@ -121,10 +121,11 @@ from physical_ai_interfaces.srv import (
     WorkshopReplay,
 )
 
+from physical_ai_server import record_rule
 from physical_ai_server import robot_profiles
 from physical_ai_server import ros_shutdown
 from physical_ai_server import signal_status
-from physical_ai_server.communication.capture_timeline import SlotSampler, TakeIntegrity
+from physical_ai_server.communication.capture_timeline import GridSampler, SlotSampler, TakeIntegrity
 from physical_ai_server.communication.communicator import Communicator
 from physical_ai_server.data_processing import dataset_paths
 from physical_ai_server.data_processing import dataset_sync
@@ -1641,7 +1642,7 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
         # (round 5): a slow record step (a save, the official ~1 s discard
         # cancel, the dataset's first creation) no longer blocks /task/command,
         # the collision trip hand-over or the watchdog in the default group.
-        # The inference timer stays in the default group (unchanged, C3/D5).
+        # The inference timer stays in the default group (unchanged).
         self.timer_manager.set_timer(
             timer_name=self.operation_mode,
             timer_frequency=task_info.fps,
@@ -1651,9 +1652,14 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
         )
         # Round 5 (spec §3): every dataset frame of a take is decided from the
         # timestamped sensor histories by the slot sampler; the take's facts
-        # are collected by its capture integrity. Collection only.
+        # are collected by its capture integrity. Collection only. 2.41.6: the
+        # record rule is read once per START (EDUBOTICS_RECORD_RULE: `grid`,
+        # the default, is GridSampler — the rule inference uses; `phase` is the
+        # round-5 SlotSampler, the rollback) and injected into the DataManager,
+        # which stamps and judges datasets by it.
         self._slot_sampler = None
         self._take_integrity = None
+        self._record_rule_in_force = None
         self._take_entry = None
         self._take_open = False
         self._take_commits = 0
@@ -1661,8 +1667,11 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
         self._record_fps = float(getattr(task_info, 'fps', 0) or 0)
         if self.operation_mode == 'collection' and self._record_fps > 0:
             cameras = list(self.communicator.camera_topic_msgs.keys())
-            self._slot_sampler = SlotSampler(self._record_fps, cameras)
+            rule = record_rule.rule_from_env(os.environ.get(record_rule.ENV_VAR))
+            self._slot_sampler = (GridSampler if rule == 'grid' else SlotSampler)(self._record_fps, cameras)
             self._take_integrity = TakeIntegrity(cameras, self._record_fps)
+            self.data_manager._record_rule = rule
+            self._record_rule_in_force = rule
         self.timer_manager.start(timer_name=self.operation_mode)
         self.get_logger().info(
             'Robot control parameters initialized successfully')
@@ -2214,6 +2223,21 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
             sampler = getattr(self, '_slot_sampler', None)
             facts['outcome'] = outcome
             facts['lost_total'] = getattr(sampler, 'lost', None)
+            # 2.41.6: the record rule in force and each camera's delivery spread
+            # (arrival - t over its ring, about the take's last 2 s), which decides
+            # the grid rule's camera-key bias (SPEC-2.41.6 §3 O3, N13).
+            facts['rule'] = getattr(self, '_record_rule_in_force', None)
+            try:
+                delays = {}
+                for name, items in self.communicator.history_snapshots()[0].items():
+                    xs = sorted(it[1] - it[2] for it in items)          # arrival - t of the camera's ring
+                    if len(xs) >= 5:
+                        delays[name] = {'p50': round(1000 * xs[len(xs) // 2], 1),
+                                        'p90': round(1000 * xs[min(len(xs) - 1, int(0.9 * len(xs)))], 1),
+                                        'n': len(xs)}
+                facts['delay_ms'] = delays
+            except Exception:  # noqa: BLE001 — a missing statistic never costs the log line
+                pass
             self.get_logger().info(f'capture take ep={episode} {json.dumps(facts)}')
             return integrity.warning_de(episode) if outcome == 'saved' else ''
         except Exception as e:  # noqa: BLE001 — a log line must never stop a tick
@@ -2957,7 +2981,7 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
                 run.max_end_in_s = None
             run.schedule = cloud_schedule.Schedule(lim, lim.actions_per_chunk, policy['action_dim'],
                                                    start=run.started)
-        camera_msgs, follower_msgs, _ = self.communicator.get_latest_data()   # C3 unchanged; no decode
+        camera_msgs, follower_msgs, _ = self.communicator.get_latest_data()   # each camera's newest frame; no decode
         data_ready = (camera_msgs is not None and follower_msgs is not None
                       and all(camera_msgs.get(n) is not None for n in run.policy['expected_cameras'])
                       and all(v is not None for v in follower_msgs.values()))

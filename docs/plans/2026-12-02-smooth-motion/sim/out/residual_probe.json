@@ -1,0 +1,156 @@
+[
+ {
+  "planner": "vc",
+  "case": "ACT normal",
+  "pipe": "C (Acc 50)",
+  "armed_acc_max": 6.9,
+  "armed_share_above_5": 0.0
+ },
+ {
+  "planner": "vc",
+  "case": "ACT normal",
+  "pipe": "E0-50",
+  "armed_acc_max": 6.8,
+  "armed_share_above_5": 0.0
+ },
+ {
+  "planner": "vc",
+  "case": "ACT normal",
+  "pipe": "E0 (Acc 254)",
+  "armed_acc_max": 13.6,
+  "armed_share_above_5": 0.0004
+ },
+ {
+  "planner": "vc",
+  "case": "ACT normal",
+  "pipe": "E2 (tracker)",
+  "armed_acc_max": 6.9,
+  "armed_share_above_5": 0.0
+ },
+ {
+  "planner": "vc",
+  "case": "ACT far-start",
+  "pipe": "C (Acc 50)",
+  "armed_acc_max": 6.9,
+  "armed_share_above_5": 0.0001
+ },
+ {
+  "planner": "vc",
+  "case": "ACT far-start",
+  "pipe": "E0-50",
+  "armed_acc_max": 6.8,
+  "armed_share_above_5": 0.0001
+ },
+ {
+  "planner": "vc",
+  "case": "ACT far-start",
+  "pipe": "E0 (Acc 254)",
+  "armed_acc_max": 13.6,
+  "armed_share_above_5": 0.0007
+ },
+ {
+  "planner": "vc",
+  "case": "ACT far-start",
+  "pipe": "E2 (tracker)",
+  "armed_acc_max": 6.9,
+  "armed_share_above_5": 0.0001
+ },
+ {
+  "planner": "vc",
+  "case": "teleop",
+  "pipe": "T-C (Acc 50)",
+  "armed_acc_max": 6.8,
+  "armed_share_above_5": 0.0013
+ },
+ {
+  "planner": "vc",
+  "case": "teleop",
+  "pipe": "T-0 (Acc 254)",
+  "armed_acc_max": 16.6,
+  "armed_share_above_5": 0.0015
+ },
+ {
+  "planner": "vc",
+  "case": "teleop",
+  "pipe": "T-E (tracker)",
+  "armed_acc_max": 29.1,
+  "armed_share_above_5": 0.0032
+ },
+ {
+  "planner": "none",
+  "case": "ACT normal",
+  "pipe": "C (Acc 50)",
+  "armed_acc_max": 10.8,
+  "armed_share_above_5": 0.0004
+ },
+ {
+  "planner": "none",
+  "case": "ACT normal",
+  "pipe": "E0-50",
+  "armed_acc_max": 12.9,
+  "armed_share_above_5": 0.0003
+ },
+ {
+  "planner": "none",
+  "case": "ACT normal",
+  "pipe": "E0 (Acc 254)",
+  "armed_acc_max": 12.9,
+  "armed_share_above_5": 0.0003
+ },
+ {
+  "planner": "none",
+  "case": "ACT normal",
+  "pipe": "E2 (tracker)",
+  "armed_acc_max": 6.5,
+  "armed_share_above_5": 0.0
+ },
+ {
+  "planner": "none",
+  "case": "ACT far-start",
+  "pipe": "C (Acc 50)",
+  "armed_acc_max": 45.3,
+  "armed_share_above_5": 0.0009
+ },
+ {
+  "planner": "none",
+  "case": "ACT far-start",
+  "pipe": "E0-50",
+  "armed_acc_max": 45.3,
+  "armed_share_above_5": 0.0009
+ },
+ {
+  "planner": "none",
+  "case": "ACT far-start",
+  "pipe": "E0 (Acc 254)",
+  "armed_acc_max": 45.3,
+  "armed_share_above_5": 0.0009
+ },
+ {
+  "planner": "none",
+  "case": "ACT far-start",
+  "pipe": "E2 (tracker)",
+  "armed_acc_max": 6.5,
+  "armed_share_above_5": 0.0001
+ },
+ {
+  "planner": "none",
+  "case": "teleop",
+  "pipe": "T-C (Acc 50)",
+  "armed_acc_max": 15.8,
+  "armed_share_above_5": 0.0011
+ },
+ {
+  "planner": "none",
+  "case": "teleop",
+  "pipe": "T-0 (Acc 254)",
+  "armed_acc_max": 15.8,
+  "armed_share_above_5": 0.0011
+ },
+ {
+  "planner": "none",
+  "case": "teleop",
+  "pipe": "T-E (tracker)",
+  "armed_acc_max": 22.0,
+  "armed_share_above_5": 0.0028
+ }
+]

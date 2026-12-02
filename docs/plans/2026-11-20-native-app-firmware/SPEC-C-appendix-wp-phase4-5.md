@@ -34,6 +34,15 @@ account inside the kit root, the newest admitted arm check of any account is use
 C4-12, C4-01's one administrator step); R18 — every board latch during a cloud run ends it, now
 owner-confirmed (C4-09).
 
+**Revision 6 (2026-12-02, motion design; owner „Yes" to the staged plan of
+`docs/plans/2026-12-02-smooth-motion/RESEARCH.md` revision 2, `SPEC-DECISIONS.md` MD1–MD14).** C4-09: the rail's
+inference branch maps a 2-point message to one `setpoint(q = p₀, v_ff = (p₁ − p₀)/(t₁ − t₀), span = t₁ − t₀)` and a
+1-point message to a rest frame `setpoint(p₀)`; a slope beyond a joint's V_j is refused by the bridge before the
+board; acceptance 4 rewritten. C5-07: the V1's cloud tick sends the next row, read through a new public
+`Schedule.next_row()` (critic M8 d), gated to `v1_studio` (the OMX keeps one point at 1.5/fps, MD12). C5-01: the
+executor stamp is deferred with its rule (MD9). C4-0R is unchanged: its `inference_point` entries are what today's
+producers emit, the input of spec B's `traj` parity, which the V1's inference rows no longer take.
+
 ---
 
 # Phase 4 — engine step 1
@@ -1137,8 +1146,16 @@ hold equal; `OWNER-CI-REASK` is gone. The id is kept here only so that older ref
     positions), …]`: no clamp, no fill, no reorder, no time shift, no validation — acceptance,
     filling from the measured pose, clamping and the board mapping are the arm link's (§8.6).
     Inference (the server node's `on_inference` is true): the FIRST message of a run switches the
-    board to `mode('setpoint')`, every message's last point is one `setpoint(q)` (which never blocks,
-    §8.9). **`q` is built BY NAME (F-18):** `setpoint(q_rad)` takes the six values in the follower
+    board to `mode('setpoint')`, and every message is ONE setpoint (which never blocks, §8.9).
+    **Revision 6 (owner MD1, 2026-12-02; research §1.7):** a 2-point message — the V1's cloud tick
+    publishes `[row_e @ 0, row_{e+1} @ 1/fps]` when the next row is queued (C5-07) — becomes
+    `setpoint(q = p₀, v_ff = (p₁ − p₀)/(t₁ − t₀), span_s = t₁ − t₀)` with `tᵢ = sec + nanosec·1e-9`,
+    and the board interpolates the row forward from its arrival stamp (SPEC-B §8.3, appendix protocol
+    §5.4); a 1-point message becomes `setpoint(q = p₀)`, a rest frame (the tick had no next row, and
+    today's one-point message is exactly this). A slope beyond a joint's speed limit V_j (spec B's
+    per-joint table), or a span the board's R2 refuses, is refused by the bridge before the board:
+    nothing is sent and the board keeps its frame, as its own R1/R2 would. **`q` and `v_ff` are built
+    BY NAME (F-18):** `setpoint` takes the six values in the follower
     order `joint1 … joint5, RL_joint`, so the bridge maps `positions` through the message's own
     `joint_names`; a message that does not name exactly those six joints, or carries a non-finite
     value, sends nothing and ends the run through the same one-shot as `setpoint_lost` (below) with
@@ -1304,7 +1321,12 @@ hold equal; `OWNER-CI-REASK` is gone. The id is kept here only so that older ref
   on the rail outside inference, the fake link records exactly one `traj` whose `joint_names` equal
   the entry's and whose points equal `(sec + nanosec·1e-9, positions)` of the entry: nothing added,
   dropped or reordered. (4) During inference each message is exactly one `setpoint`
-  (`test_arm_bridge_rail.py::test_one_point_is_one_setpoint`); a 15 s gap
+  (`test_arm_bridge_rail.py::test_one_point_is_one_setpoint`: a 1-point message → `setpoint(p₀)`, a rest frame);
+  revision 6: `::test_two_points_are_one_setpoint_with_its_slope` — a 2-point message `[p₀ @ 0, p₁ @ 1/30 s]`
+  yields ONE setpoint with `q = p₀`, `v_ff = (p₁ − p₀)·30` and `span_s` = the two points' time difference (after
+  `_trajectory_publisher`'s truncation), by name, and against spec B's soft board the written goals follow
+  `q + v_ff·min(age, span)`; `::test_a_slope_beyond_the_speed_limit_is_not_sent` — a `v_ff` beyond V_j on one
+  joint sends nothing and the board's goal is unchanged; a 15 s gap
   between two messages produces, against spec B's soft board with heartbeats flowing, no
   `setpoint_lost` event, unchanged goal registers during the gap, and NO `mode` call between the
   run's `mode('setpoint')` and its closing `mode('hold')`. (4b) With a cloud run open (a node whose
@@ -1687,6 +1709,13 @@ hold equal; `OWNER-CI-REASK` is gone. The id is kept here only so that older ref
   This package builds the recorder on `GridSampler` (default `grid`, rollback `phase`), the leader stays the
   newest reading at or before `g` (D2), `leader_stamped` goes into both paths, a resume across rules is
   refused (D3), and acceptance 3's wording changes. Recorded, not folded into the package text.
+- **Deferred: the executor stamp (owner MD9, 2026-12-02; research §5 „Datasets", critic M8 c).** A dataset should
+  not be resumed across executor configurations, but no V1 dataset can exist until a leader ships (O4, R6), so this
+  package does not build the stamp now (main file §5, with that trigger). When it is built, the rule is decided: the
+  stamp carries the **motion parameters only** — the register table per mode, `BP_TRACKER` on or off, the hash of the
+  per-joint limit table, the generator rule's version — and **never the firmware build** (a build in the stamp would
+  refuse every resume after any firmware update); a resume across two different stamps is refused like D3 and D58,
+  and Daten gains a ninth merge check like `scene_camera`.
 - **Summary.** `_V1_STUDIO`: `recordable`, `editable`, `trainable`, `inferable`, `has_leader` true,
   `follower_only` false, `display_name_de` „V1", a `help_de` without „Nur für Roboter Studio";
   `camera_roles=('scene','gripper')`. **These are the PROFILE's flags: the V1 family can have a
@@ -2210,7 +2239,18 @@ hold equal; `OWNER-CI-REASK` is gone. The id is kept here only so that older ref
   today: the sites above pass none).
 - **risk** high · **lenses** correctness, delivery, regression
 
-## C5-07 — A model from another robot is refused
+## C5-07 — A model from another robot is refused; the V1's cloud tick sends the next row (revision 6)
+- **Revision 6 (owner MD1/MD12, 2026-12-02; research §1.7, §5, critic M8 d): the cloud tick sends the next row on
+  the V1.** `PKG/inference/cloud_schedule.py::Schedule` gains a public `next_row()`: the row the NEXT tick will execute,
+  or `None` (pure; it reads the same plan, blend and alignment the tick's own pop uses and changes nothing — the
+  research's `sim/pipelines2.py::ScheduleNR.next_row`). `_cloud_inference_tick`, on `v1_studio` only (keyed on the
+  profile id, never on the width), publishes `[row_e @ 0, row_{e+1} @ 1/fps]` when `next_row()` answers a row, else
+  `[row_e @ 0]`, through the `tensor_array2joint_msgs` path and `communicator.publish_action` as today (local
+  inference's call is unchanged); C4-09's bridge turns that into one setpoint with its slope, or a rest frame. The
+  tick never reads `Schedule.queue`. On every other profile the message is byte for byte
+  today's one point at `int(1.5e9 / fps)` ns (MD12: no OMX work before the native app). Unchanged: adoption, the
+  0.3·old + 0.7·new blend (O9), alignment by `obs_e`, the hold, the stall end, the blind cap, the end rules (M18,
+  R18); nothing is buffered beyond one row (PLAN §2.5 as amended).
 - **Summary.** A V1 model and an OMX model are both six wide and, with the wrist camera, name the same
   cameras, so `_preflight_contract` cannot tell them apart; only the training DATASET's robot type and
   joint names can. Revision 3 read them from Hugging Face at reserve time and started "as today" when
@@ -2244,10 +2284,12 @@ hold equal; `OWNER-CI-REASK` is gone. The id is kept here only so that older ref
   `app/routes/inference.py`, `app/tests/test_inference_dataset_robot.py`,
   `app/tests/test_platform_token_scope.py`, `app/tests/test_hf_publish*.py` (the meta's key set),
   `physical_ai_tools/physical_ai_interfaces/srv/StartCloudInference.srv`,
-  `PKG/physical_ai_server.py` (`start_cloud_inference_callback`), `PKG/inference/cloud_texts_de.py`,
-  `PKG/inference/cloud_contract.py`, the files of RC-10, `RAS/tests/test_cloud_inference_lockstep.py`,
+  `PKG/physical_ai_server.py` (`start_cloud_inference_callback`; revision 6: `_cloud_inference_tick`),
+  `PKG/inference/cloud_texts_de.py`, `PKG/inference/cloud_contract.py`, revision 6: `PKG/inference/cloud_schedule.py`
+  (`Schedule.next_row` only) and `PKG/data_processing/data_converter.py` (`tensor_array2joint_msgs`: an optional next
+  row, the one-point default unchanged), the files of RC-10, `RAS/tests/test_cloud_inference_lockstep.py`,
   `RAS/tests/test_managed_training_lockstep.py` (only if it pins the meta's key set),
-  `SRV/test/test_cloud_inference_node.py`
+  `SRV/test/test_cloud_inference_node.py`, `SRV/test/test_cloud_schedule.py`
 - **files.mustNot** `RAS/modal_inference/**` (no Modal deploy), `RAS/modal_training/**` and the trainer
   image (the worker is untouched: the API writes the meta), any migration, `cloud_protocol.py`
 - **testCommands** T-CLOUD, T-SERVER, T-DEPSFREE (`-p "test_cloud_inference_lockstep.py"`,
@@ -2261,9 +2303,19 @@ hold equal; `OWNER-CI-REASK` is gone. The id is kept here only so that older ref
   `OTHER_ROBOT_UNKNOWN_DE`. (3) A new training's row carries both values and its published
   `edubotics_model_meta.json` both keys; the three old keys are byte-identical. (4) The reserve's two
   keys and the start's two keys are additive: `test_legacy_client_contract.py` (C4-00) stays green —
-  a 2.41.x page ignores them and a 2.41.x node is never sent them.
+  a 2.41.x page ignores them and a 2.41.x node is never sent them. (5) Revision 6:
+  `test_cloud_schedule.py::test_next_row_is_what_the_next_tick_executes` — over the existing schedule fixtures
+  (adoption, a blended overlap, a hold, an empty queue), `next_row()` before tick k equals the row tick k+1 pops, or
+  `None` exactly when tick k+1 pops nothing, and calling it changes no later decision;
+  `test_cloud_inference_node.py::test_the_v1_tick_sends_the_next_row` — on `v1_studio` a tick with a queued next row
+  publishes two points (`row_e` at 0, `row_{e+1}` at 1/fps after `_trajectory_publisher`'s truncation), a tick
+  without one publishes one point; `::test_the_omx_tick_is_unchanged` — on `omx_full` and `omx_follower` the
+  published message equals today's byte for byte; an AST check that the tick's code
+  (`_cloud_inference_tick_body`) never reads `queue` of the schedule (critic M8 d).
 - **Failing tests** `SRV/test/test_cloud_inference_node.py::test_a_model_of_another_robot_is_refused_before_the_claim`
-  and `::test_an_unknown_model_is_refused_on_the_v1`.
+  and `::test_an_unknown_model_is_refused_on_the_v1`; revision 6: `::test_the_v1_tick_sends_the_next_row` and
+  `SRV/test/test_cloud_schedule.py::test_next_row_is_what_the_next_tick_executes` (red today: no `next_row`, one point
+  on every profile).
 - **risk** high · **lenses** correctness, delivery, regression
 
 ## C5-08 — The recorder and Daten smokes on Windows, as a standard user

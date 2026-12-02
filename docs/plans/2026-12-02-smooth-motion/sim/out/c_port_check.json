@@ -1,0 +1,248 @@
+{
+ "cases": [
+  {
+   "limits": 0,
+   "stream": "smooth",
+   "mismatch_c_py": 0,
+   "max_float_int": 0.5206650886659645,
+   "max_goal_step_ticks": 29,
+   "V_ticks_per_cycle": 28.400000000000002
+  },
+  {
+   "limits": 0,
+   "stream": "steps",
+   "mismatch_c_py": 0,
+   "max_float_int": 0.6963120632094615,
+   "max_goal_step_ticks": 29,
+   "V_ticks_per_cycle": 28.400000000000002
+  },
+  {
+   "limits": 0,
+   "stream": "noise",
+   "mismatch_c_py": 0,
+   "max_float_int": 0.9614280303219402,
+   "max_goal_step_ticks": 29,
+   "V_ticks_per_cycle": 28.400000000000002
+  },
+  {
+   "limits": 0,
+   "stream": "ramp>V",
+   "mismatch_c_py": 0,
+   "max_float_int": 0.6076347353618985,
+   "max_goal_step_ticks": 29,
+   "V_ticks_per_cycle": 28.400000000000002
+  },
+  {
+   "limits": 0,
+   "stream": "stall",
+   "mismatch_c_py": 0,
+   "max_float_int": 1.0264107877692368,
+   "max_goal_step_ticks": 29,
+   "V_ticks_per_cycle": 28.400000000000002
+  },
+  {
+   "limits": 0,
+   "stream": "extremes",
+   "mismatch_c_py": 0,
+   "max_float_int": 0.5406250000021373,
+   "max_goal_step_ticks": 29,
+   "V_ticks_per_cycle": 28.400000000000002
+  },
+  {
+   "limits": 1,
+   "stream": "smooth",
+   "mismatch_c_py": 0,
+   "max_float_int": 0.5499999999969987,
+   "max_goal_step_ticks": 29,
+   "V_ticks_per_cycle": 28.400000000000002
+  },
+  {
+   "limits": 1,
+   "stream": "steps",
+   "mismatch_c_py": 0,
+   "max_float_int": 0.8253283687404291,
+   "max_goal_step_ticks": 29,
+   "V_ticks_per_cycle": 28.400000000000002
+  },
+  {
+   "limits": 1,
+   "stream": "noise",
+   "mismatch_c_py": 0,
+   "max_float_int": 16.83970763911657,
+   "max_goal_step_ticks": 29,
+   "V_ticks_per_cycle": 28.400000000000002
+  },
+  {
+   "limits": 1,
+   "stream": "ramp>V",
+   "mismatch_c_py": 0,
+   "max_float_int": 1.3220453202757199,
+   "max_goal_step_ticks": 29,
+   "V_ticks_per_cycle": 28.400000000000002
+  },
+  {
+   "limits": 1,
+   "stream": "stall",
+   "mismatch_c_py": 0,
+   "max_float_int": 44.2512578227238,
+   "max_goal_step_ticks": 29,
+   "V_ticks_per_cycle": 28.400000000000002
+  },
+  {
+   "limits": 1,
+   "stream": "extremes",
+   "mismatch_c_py": 0,
+   "max_float_int": 0.6499991418098716,
+   "max_goal_step_ticks": 29,
+   "V_ticks_per_cycle": 28.400000000000002
+  },
+  {
+   "limits": 2,
+   "stream": "smooth",
+   "mismatch_c_py": 0,
+   "max_float_int": 0.5208347137445344,
+   "max_goal_step_ticks": 29,
+   "V_ticks_per_cycle": 28.400000000000002
+  },
+  {
+   "limits": 2,
+   "stream": "steps",
+   "mismatch_c_py": 0,
+   "max_float_int": 0.6273321000112446,
+   "max_goal_step_ticks": 29,
+   "V_ticks_per_cycle": 28.400000000000002
+  },
+  {
+   "limits": 2,
+   "stream": "noise",
+   "mismatch_c_py": 0,
+   "max_float_int": 0.5554939909939094,
+   "max_goal_step_ticks": 29,
+   "V_ticks_per_cycle": 28.400000000000002
+  },
+  {
+   "limits": 2,
+   "stream": "ramp>V",
+   "mismatch_c_py": 0,
+   "max_float_int": 0.6000000000044565,
+   "max_goal_step_ticks": 29,
+   "V_ticks_per_cycle": 28.400000000000002
+  },
+  {
+   "limits": 2,
+   "stream": "stall",
+   "mismatch_c_py": 0,
+   "max_float_int": 0.5750028496913728,
+   "max_goal_step_ticks": 29,
+   "V_ticks_per_cycle": 28.400000000000002
+  },
+  {
+   "limits": 2,
+   "stream": "extremes",
+   "mismatch_c_py": 0,
+   "max_float_int": 0.5703125000488853,
+   "max_goal_step_ticks": 29,
+   "V_ticks_per_cycle": 28.400000000000002
+  },
+  {
+   "limits": 3,
+   "stream": "smooth",
+   "mismatch_c_py": 0,
+   "max_float_int": 4.356228298612223,
+   "max_goal_step_ticks": 10,
+   "V_ticks_per_cycle": 10.0
+  },
+  {
+   "limits": 3,
+   "stream": "steps",
+   "mismatch_c_py": 0,
+   "max_float_int": 5.058185154706166,
+   "max_goal_step_ticks": 10,
+   "V_ticks_per_cycle": 10.0
+  },
+  {
+   "limits": 3,
+   "stream": "noise",
+   "mismatch_c_py": 0,
+   "max_float_int": 33.52946464576985,
+   "max_goal_step_ticks": 10,
+   "V_ticks_per_cycle": 10.0
+  },
+  {
+   "limits": 3,
+   "stream": "ramp>V",
+   "mismatch_c_py": 0,
+   "max_float_int": 2.0580943443839317,
+   "max_goal_step_ticks": 10,
+   "V_ticks_per_cycle": 10.0
+  },
+  {
+   "limits": 3,
+   "stream": "stall",
+   "mismatch_c_py": 0,
+   "max_float_int": 33.64769147042057,
+   "max_goal_step_ticks": 10,
+   "V_ticks_per_cycle": 10.0
+  },
+  {
+   "limits": 3,
+   "stream": "extremes",
+   "mismatch_c_py": 0,
+   "max_float_int": 1.0,
+   "max_goal_step_ticks": 10,
+   "V_ticks_per_cycle": 10.0
+  },
+  {
+   "limits": 4,
+   "stream": "smooth",
+   "mismatch_c_py": 0,
+   "max_float_int": 0.5125683593746544,
+   "max_goal_step_ticks": 29,
+   "V_ticks_per_cycle": 28.400000000000002
+  },
+  {
+   "limits": 4,
+   "stream": "steps",
+   "mismatch_c_py": 0,
+   "max_float_int": 0.9215206713359976,
+   "max_goal_step_ticks": 29,
+   "V_ticks_per_cycle": 28.400000000000002
+  },
+  {
+   "limits": 4,
+   "stream": "noise",
+   "mismatch_c_py": 0,
+   "max_float_int": 3.11294867610286,
+   "max_goal_step_ticks": 29,
+   "V_ticks_per_cycle": 28.400000000000002
+  },
+  {
+   "limits": 4,
+   "stream": "ramp>V",
+   "mismatch_c_py": 0,
+   "max_float_int": 0.8313243964016692,
+   "max_goal_step_ticks": 29,
+   "V_ticks_per_cycle": 28.400000000000002
+  },
+  {
+   "limits": 4,
+   "stream": "stall",
+   "mismatch_c_py": 0,
+   "max_float_int": 1.4366497126306967,
+   "max_goal_step_ticks": 29,
+   "V_ticks_per_cycle": 28.400000000000002
+  },
+  {
+   "limits": 4,
+   "stream": "extremes",
+   "mismatch_c_py": 0,
+   "max_float_int": 0.5800000000004957,
+   "max_goal_step_ticks": 29,
+   "V_ticks_per_cycle": 28.400000000000002
+  }
+ ],
+ "total_cycles": 540000,
+ "mismatches_c_vs_py": 0,
+ "max_abs_float_vs_int_ticks": 44.2512578227238,
+ "host_ns_per_cycle_6_joints": 76.40082971192896
+}

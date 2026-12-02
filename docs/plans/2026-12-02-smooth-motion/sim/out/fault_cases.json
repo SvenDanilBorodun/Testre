@@ -1,0 +1,117 @@
+{
+ "episode": "so100:1",
+ "rows": [
+  {
+   "case": "stream_stop",
+   "pipe": "C: direct 30Hz, Acc50 (spec C/Q10)",
+   "end": "nonfinite",
+   "t_rest_ms": 108,
+   "travel_rad": 0.019022496270812223,
+   "tip_travel_mm": 4.770159513140831,
+   "v_at_stop": 0.2554200678391354,
+   "peak_decel": 4.24048984274622,
+   "peak_jerk": 241.35590582734227
+  },
+  {
+   "case": "far_jump +1 rad j1",
+   "pipe": "C: direct 30Hz, Acc50 (spec C/Q10)",
+   "v_peak": 2.6132460684755636,
+   "a_peak": 7.919178697003426,
+   "j_peak": 267.73880547392713,
+   "goal_step_peak_rad_s": 100.01554737014379,
+   "t_to_50mrad_ms": 975
+  },
+  {
+   "case": "blocked j2",
+   "pipe": "C: direct 30Hz, Acc50 (spec C/Q10)",
+   "impact_v": 0.5319001673828406,
+   "goal_ahead_after_200ms_rad": 0.1150390336123321,
+   "goal_ahead_max_rad": 0.5368837502808834,
+   "tracking_stop_trip_ms_after_contact": 2050
+  },
+  {
+   "case": "stream_stop",
+   "pipe": "LR: direct 30Hz, Acc254",
+   "end": "nonfinite",
+   "t_rest_ms": 91,
+   "travel_rad": 0.013079628344463004,
+   "tip_travel_mm": 3.249517283896564,
+   "v_at_stop": 0.31534659792120073,
+   "peak_decel": 5.544339777431642,
+   "peak_jerk": 427.7733112225956
+  },
+  {
+   "case": "far_jump +1 rad j1",
+   "pipe": "LR: direct 30Hz, Acc254",
+   "v_peak": 4.7,
+   "a_peak": 46.55131361573095,
+   "j_peak": 1414.3142170395251,
+   "goal_step_peak_rad_s": 100.01554737014379,
+   "t_to_50mrad_ms": 964
+  },
+  {
+   "case": "blocked j2",
+   "pipe": "LR: direct 30Hz, Acc254",
+   "impact_v": 0.675547112387296,
+   "goal_ahead_after_200ms_rad": 0.10282899835486332,
+   "goal_ahead_max_rad": 0.5246737150234146,
+   "tracking_stop_trip_ms_after_contact": 2080
+  },
+  {
+   "case": "stream_stop",
+   "pipe": "E2: rows + board interp + tracker, Acc254",
+   "end": "nonfinite",
+   "t_rest_ms": 337,
+   "travel_rad": 0.02742415468963553,
+   "tip_travel_mm": 3.637758841144685,
+   "v_at_stop": 0.3225499214296064,
+   "peak_decel": 9.553187576880797,
+   "peak_jerk": 376.31288206579904
+  },
+  {
+   "case": "far_jump +1 rad j1",
+   "pipe": "E2: rows + board interp + tracker, Acc254",
+   "v_peak": 3.691037821121996,
+   "a_peak": 25.31060914066996,
+   "j_peak": 409.09554293891046,
+   "goal_step_peak_rad_s": 4.448544284868359,
+   "t_to_50mrad_ms": 1087
+  },
+  {
+   "case": "blocked j2",
+   "pipe": "E2: rows + board interp + tracker, Acc254",
+   "impact_v": 0.5395474203522799,
+   "goal_ahead_after_200ms_rad": 0.09514899645821451,
+   "goal_ahead_max_rad": 0.5123917707631089,
+   "tracking_stop_trip_ms_after_contact": 2120
+  },
+  {
+   "case": "stream_stop",
+   "pipe": "E2: rows + board interp + tracker, Acc150",
+   "end": "nonfinite",
+   "t_rest_ms": 339,
+   "travel_rad": 0.028462082119905696,
+   "tip_travel_mm": 3.9718216771857073,
+   "v_at_stop": 0.3118133511436382,
+   "peak_decel": 9.775545003596134,
+   "peak_jerk": 369.8407783383066
+  },
+  {
+   "case": "far_jump +1 rad j1",
+   "pipe": "E2: rows + board interp + tracker, Acc150",
+   "v_peak": 3.351484977566692,
+   "a_peak": 18.929219119785177,
+   "j_peak": 347.4008784497653,
+   "goal_step_peak_rad_s": 4.448544284868359,
+   "t_to_50mrad_ms": 1089
+  },
+  {
+   "case": "blocked j2",
+   "pipe": "E2: rows + board interp + tracker, Acc150",
+   "impact_v": 0.5423368255118405,
+   "goal_ahead_after_200ms_rad": 0.09792598361362372,
+   "goal_ahead_max_rad": 0.5151687579185181,
+   "tracking_stop_trip_ms_after_contact": 2120
+  }
+ ]
+}

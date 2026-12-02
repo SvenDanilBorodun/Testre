@@ -1,0 +1,34 @@
+teleop so100:0 2s
+teleop so100:1 5s
+teleop so100:2 7s
+teleop so100:3 9s
+teleop so100:4 11s
+teleop so100:5 13s
+normal perfect so100:0 19s
+normal perfect so100:1 25s
+normal perfect so100:2 32s
+normal perfect so100:3 37s
+normal perfect so100:4 43s
+normal perfect so100:5 48s
+normal act act:left:0 54s
+normal act act:left:1 60s
+normal act act:left:2 66s
+normal act act:left:3 72s
+normal act act:right:0 78s
+normal act act:right:1 84s
+normal act act:right:2 90s
+normal act act:right:3 96s
+far-start perfect so100:0 103s
+far-start perfect so100:1 109s
+far-start perfect so100:2 115s
+far-start perfect so100:3 121s
+far-start perfect so100:4 126s
+far-start perfect so100:5 132s
+far-start act act:left:0 138s
+far-start act act:left:1 144s
+far-start act act:left:2 150s
+far-start act act:left:3 156s
+far-start act act:right:0 162s
+far-start act act:right:1 168s
+far-start act act:right:2 174s
+far-start act act:right:3 180s

@@ -18,6 +18,18 @@ Decisions file: `PLAN.md` + `VERIFICATION.md` §7 + `SPEC-DECISIONS.md`. Where t
 owner's answers of 2026-11-25 to Q-B1 … Q-B4 are folded in (§1.1, §13); so is Q-C3's consequence for this spec (the
 S14 WSL-export spike is dropped: there is no data import).
 
+**Revision 6 (2026-12-02, motion design).** The owner answered „Yes" to folding the staged motion plan of
+`docs/plans/2026-12-02-smooth-motion/RESEARCH.md` (revision 2, with the independent critic's `REVIEW-CRITIC.md`;
+`SPEC-DECISIONS.md` MD1–MD14). **Now, no Rule §2 change:** SETPOINT gains `v_ff` and `span_us` with five validation
+rules; the board interpolates each inference row forward from its µs arrival stamp (the target generator); the
+registers stay as written (`Acceleration` 50). **Next:** the motion gates X1–X12 on a real V1, X1 first (appendix proofs
+§2.1). **After X1, by the stated rule:** `Acceleration` 254 in TELEOP/SETPOINT (owner sign-off; D-B8 amended
+conditionally) and the tracker — fully specified and verified now, behind one compiled switch `BP_TRACKER` for TELEOP
+and SETPOINT together; Q10 is overturned only if and when it is switched on. Deliberate stops stay HOLD_COMMANDED.
+Changed here: §1 (D-B8, new §1.2), B06, B08, B09, B13, B14, B15, B16, B17, B18, §5, §6.1, §8.3, §8.4, §8.10, §9,
+§15 IDEA-B1;
+in the appendices: protocol §3.2, §5.2, §5.4–§5.6, §6.1, §6.3, §6.4, §7.2, §9.2 and proofs §2.1.
+
 Claim labels: **CONFIRMED** = observed by a probe listed in §12; **PLAUSIBLE** = argued, not observed;
 **ASSUMPTION** = taken as given, must be proven by the named gate.
 
@@ -53,7 +65,7 @@ train-and-run success bar is the owner's judgement at the trial gate (Q-B4). Spe
 | D-B5 | Loop 100 Hz (driver: 50 Hz). Follower read every cycle = SYNC_READ(56, 6 B) of ids 1–6; health round-robin one servo per cycle (READ 62..70 + READ 40); write the 7-byte block at 41 only while executing/teleop/setpoint/relaxing. | Re-derived bus cost 1.58–2.06 ms (+ the health reads: 23 B + 15 B on the wire ≈ 0.46–0.62 ms with t_turn 20–100 µs) of a 10 ms cycle (§12 P6). The 50 Hz cap was a usbipd/WSL artefact (`feetech_arm_node.py` docstring). The one per-id READ retry of missing servos is spec B's own (LeRobot #4207 retries the whole sync-read, FX-G2). |
 | D-B6 | The board's TRAJ default is **today's replace semantics** (`JUMP`: the whole queue replaced, the first point applied at once, clock restarted at receipt), with `FROM_CURRENT` splice and `APPEND` as opt-in flags. | Phase 4 (engine step 1) must reproduce today's motion; the chunk-boundary-bump fix is a measured opt-in (VR12), not a silent behaviour change. |
 | D-B7 | The command clamp `[m, 4095−m]` is applied **per cycle to the interpolated goal**, and the arm link **subdivides** a segment at the radian-limit crossing before converting. | Clamping only the waypoints differs from today's per-sample clamp on band-crossing segments — by 157 ticks in the architect's sample and 297 in round 1's (a sample, not a bound: the design, subdivision plus the per-cycle clamp, is what removes it, FX-G1); in-band the integer interpolation differs by ≤ **1 tick** (§12 P10, CONFIRMED). |
-| D-B8 | No per-cycle step-cap refusal of TRAJ chunks on the board (research 02 proposed one). `Goal_Speed` 2840 + `Acceleration` 50 stay the hardware second limit, written with every goal, exactly as today. | Parity: today's driver refuses no fast trajectory. A new refusal is a new Rule §2 guard nobody asked for. Trigger to revisit: VR12/B5 shows the registers insufficient. |
+| D-B8 | No per-cycle step-cap refusal of TRAJ chunks on the board (research 02 proposed one). `Goal_Speed` 2840 + `Acceleration` 50 stay the hardware second limit, written with every goal, exactly as today. **Revision 6 (owner 2026-12-02, MD3/MD5):** kept now; `Acceleration` comes from appendix protocol §5.2's per-mode table, which is 50 in every mode until X1 and X8 are in. **Conditionally amended:** after X1 finds a `vc`-like planner and X8 passes, and with the owner's sign-off, TELEOP and SETPOINT write 254; under a `none`-like planner 50 stays (the register shapes nothing); MOVING keeps 50 until X7. The optional tracker (MD6, behind `BP_TRACKER`) shapes a far goal, it refuses none, so it adds no step-cap refusal either. | Parity: today's driver refuses no fast trajectory. A new refusal is a new Rule §2 guard nobody asked for. Trigger to revisit: VR12/B5 shows the registers insufficient. |
 | D-B9 | No per-rig joint-sign override in the native stack. The V1 design's signs (all +1 until VR3 says otherwise) are compiled into `native/protocol/arm_spec.py`; a different direction convention is a new arm spec plus re-provisioning. | Today's env knob already "requires re-provisioning" (`feetech_arm_node._parse_signs` comment); there is no `.env` in the native product. |
 | D-B10 | No wire switch disables a guard. Today's one-variable rollbacks (`EDUBOTICS_FEETECH_*` = 0) become build-variant constants; the shipped `prod` variant has every guard on. `CONFIG` is tighten-only. | A wire-disableable guard is a guard a bug can disable. The app never downgrades firmware (owner Q25), so a guard that false-refuses is fixed by a roll-forward release — which is installable from every state a false refusal can leave the board in, PROVISION_FAULT, BUS_SILENT and MIXED_TORQUE included, and from a firmware two protocol versions behind (FX-C2, FX-A2). |
 | D-B11 | Three build variants: `prod` (pilot/school), `bench` (diagnostics and the BLE experiment, never shipped), `diag` (Phase-1 read-only diagnostics). HELLO_ACK and the image's own description report the variant; the arm link refuses to operate `bench`/`diag` firmware outside `--bench` mode (`bench_firmware`); DFU refuses an image of another variant unless the session is a bench session, and the never-downgrade counter is kept per variant (FX-B2); `bench` images carry a bench key, never the release key (appendix protocol §8). Register 40 takes only {0, 1} in all three (the bench damping release is dropped, R5). | Bench capabilities must never reach a classroom, also not over DFU; a HAT that once ran a high-numbered bench image must still accept the next pilot build. |
@@ -89,6 +101,18 @@ train-and-run success bar is the owner's judgement at the trial gate (Q-B4). Spe
 | R4 (owner, FX-F2) | The HAT's BOOT key (IO0) is read at runtime as "stop and hold" | B08/B09, §8.3, §8.5, appendix protocol §5.2, §5.5, latch `STOP_KEY`, event `stop_key` |
 | R5 (owner, FX-F1, Rule §2) | **Torque off after 5 minutes** without a heartbeat while holding; the arm falls limp where it is (the owner accepts that a limp V1 may fall back toward the tower); replaces the damped release; RG-H1 extended to a long hold | B08/B09, B15 (damping dropped), §6.2, §8.4, §8.5, appendix protocol §5.5, §7.3, appendix proofs RG-H1/HIL |
 | R6 (owner, spec C F-3) | A V1 without a leader activates to HOME only; programs, jog, hand-guide and Cloud-Inferenz work; recording and „Leader an" are refused | B13/B14 (leader optional, re-scan), §8.3 `teleop_prepare`, appendix protocol §4.2 |
+
+### 1.2 Motion design folded in (owner, 2026-12-02, `SPEC-DECISIONS.md` MD1–MD14)
+
+| # | Answer | Folded into |
+|---|---|---|
+| MD1 | The board interpolates each inference row forward from its µs arrival stamp (target generator, research E0); TELEOP stays direct; nothing buffered beyond one row (PLAN §2.5 amended) | appendix protocol §5.2 step 4, §5.4; B08; §8.3 `setpoint`, §8.4 |
+| MD2 | SETPOINT gains `v_ff i16[6]` and `span_us u32` (F 16 → F 32), refused by R0–R4 like today's window refusal | appendix protocol §3.2, §5.4, §6.3; B01/B18 (the layout before the freeze, else an append-only SETPOINT2); B08; B13 (`convert`) |
+| MD3, MD5 | Registers as written now (`Acceleration` 50); 254 in TELEOP/SETPOINT after X1 (`vc`-like) and X8, with the owner's sign-off | D-B8, appendix protocol §5.2's per-mode table, B17 |
+| MD4, MD14 | Motion gates X1–X12, X1 the precondition; X7 on today's product now; X10–X12 new | appendix proofs §2.1; B09, B15, B16, B17 |
+| MD6, MD8 | The tracker fully specified and verified now behind `BP_TRACKER` (TELEOP and SETPOINT together), per-joint limits, brake in place for a stale stream, the band-edge constraint with `Ae`; switched on by X1's rule; Q10 overturned only then | appendix protocol §5.4 „Tracker", §5.6, §6.3, §6.4 (M-T1 … M-T5); B08; B14 (the relay's `v_ff`) |
+| MD7 | Deliberate stops (BOOT key, heartbeat watchdog, MODE HOLD) stay HOLD_COMMANDED; the tracker's brake only for a stale stream | appendix protocol §5.5 |
+| MD10 | The tracking stop (and IDEA-B1 item 3) re-derived on bench data under the shipped executor | B15, appendix protocol §7.2, §15 |
 
 ---
 
@@ -542,8 +566,12 @@ class per test module (`…RealProcess…`) with loose bounds (± 200 ms, p99 on
   transactions (PING, READ, WRITE, SYNC_READ in list order, SYNC_WRITE broadcast) with a write log; `FakeSerial` is
   pyserial-shaped (`read/write/reset_input_buffer/in_waiting/timeout`); deterministic injected time.
   `arm_cases.py`: the 12 enumerated arms of B02 and B08 (listed in B02's summary), as data plus a reply builder for
-  `FakeSerial` and a loader for `SimBus` (FX-G2, FX-B6).
-- **dependsOn** []. **externalGates** [] (B7/B9 values refine defaults later).
+  `FakeSerial` and a loader for `SimBus` (FX-G2, FX-B6). **Revision 6 (MD4):** the position loop carries the two
+  planner variants the research could not tell apart — `vc` (the `Acceleration` trapezoid above) and `none` (the
+  register does nothing) — with the research's fitted inner loop (`sim/servo.py`) and its heavy-joint variant (appendix
+  protocol §9.2); until X1 decides, every planner-dependent scenario runs under both.
+- **dependsOn** []. **externalGates** [] (B7/B9 values refine defaults later; X1, X2 and X10 replace the planner
+  variants and the inner loop by the measured ones).
 - **layers** native-devboard (new), tests. **files.may** `native/devboard/**`,
   `robotis_ai_setup/tests/test_native_feetech_sim*.py`. **files.mustNot** `COMMON_MUSTNOT`, `tools/**`.
 - **testCommands** `cd robotis_ai_setup && python3 -m unittest discover -s tests -p 'test_native_feetech_sim*.py' -v`; full regression.
@@ -652,7 +680,18 @@ class per test module (`…RealProcess…`) with loose bounds (± 200 ms, p99 on
   flash durations, the IO0 level and resets with a fresh `boot_id`, appendix protocol §9.3). Every soft-board scenario
   can dump a trace (`*.bptrace`: HAL inputs/outputs); the sanitised host runner replays the traces and must produce
   identical outputs. Every scenario below runs on the injected clock — no wall-clock wait (FX-E3).
-- **dependsOn** [B06, B07a, B07]. **externalGates** [].
+  **Revision 6 (owner 2026-12-02, MD1/MD2/MD6/MD8):** `generator.{h,c}` — SETPOINT acceptance R0–R4 in the link task
+  before a frame replaces the current one, the µs arrival stamp taken there when the CRC checks, and the target
+  generator of appendix protocol §5.4 (a row interpolated forward, `q + v_ff·min(age, span)`; a rest frame and a TELEOP
+  frame write `q`); `tracker.{h,c}` behind the compiled switch `BP_TRACKER` (TELEOP and SETPOINT together; **off** in
+  every shipped build until X1's rule switches it on, owner sign-off): the integer law of §5.4 „Tracker" with
+  `div_rha` and `isqrt32`, the per-joint limits rendered from `arm_spec.py` with the render-time `isqrt32_ok`
+  assertion, the TRACK/BRAKE selection (grace `G` 10 ms, `H_TELE` 30 ms, the rest-frame latch), BRAKE re-reading its own
+  position every cycle, the band-edge constraint with `Ae`, MODE entry initialising the tracker from the held goal.
+  Python reference `edubotics_boardproto/reference/{generator,tracker}.py` (from the research's `sim/pipelines2.py`,
+  `sim/tracker2.py`); vector families `setpoint_validate`, `generator`, `tracker` (appendix protocol §6.3).
+- **dependsOn** [B06, B07a, B07]. **externalGates** [] (switching `BP_TRACKER` on in a shipped build: X1, X4 and the
+  owner's sign-off, MD6 — not a gate of this package, which builds and verifies it).
 - **layers** native-firmware/core, native-devboard, native-protocol, tests. **files.may** `native/firmware/core/**`,
   `native/firmware/host/**`, `native/devboard/**` (not `arm_cases.py`, B06's), `native/protocol/edubotics_boardproto/reference/**`,
   `native/protocol/vectors/**`, `native/protocol/bp_schema.py` (no layout change of the B01-frozen messages),
@@ -732,6 +771,18 @@ class per test module (`…RealProcess…`) with loose bounds (± 200 ms, p99 on
      `core/monitor.{h,c}` (`monitor_should_restart(bus_progress, flash_epoch, now, mode)`) that B09's link task calls,
      tested here with injected time over the cases of §12 P40; a flash write requested while MOVING/TELEOP/SETPOINT is
      deferred, never executed there.
+  16. **The target generator (revision 6, MD1/MD2)**, `test_native_kernel_generator.py` on the injected clock:
+     `RowInterpolation` — a SETPOINT row's written goal equals `round(q + v_ff·min(age, span)/10⁶)` (clamped into
+     `W_j`) at every cycle and is frozen after `span`; a rest frame and a TELEOP frame write `q`;
+     `ArrivalOrder` — an older frame never replaces a newer one, and `age` counts from the link task's µs stamp;
+     `ValidateFields` — every vector of the `setpoint_validate` family gets its verdict and rule (R0–R4), a refused frame
+     is dropped, counted and raises `setpoint_refused` with the previous frame kept, and the 200 000-frame and 2 000-
+     sequence fuzz of appendix protocol §5.4 finds no target or written goal outside `W_j`;
+     `ModeEntryNoMotion` — MODE TELEOP/SETPOINT entry writes exactly the held goal until the first frame (both builds).
+  17. **The tracker (revision 6, MD6/MD8; `BP_TRACKER` builds):** the `tracker` vectors; C ↔ Python bit-equality;
+     `TrackerSteps`; `RampNoLag`; `BrakeNoReturn` (from every v ≤ V: swing-back 0); `EdgeNoClamp` (the closed-loop
+     fuzz: goal second difference ≤ A_s·h² + 2); the render-time `isqrt32_ok` assertion fails for a limit table beyond
+     it; each mutant M-T1 … M-T5 of appendix protocol §6.4 fails ≥ 1 vector.
 - **failing test** `BootIsReadOnly::test_no_write_before_energise` (input above) and
   `SetpointMode::test_heartbeats_alone_hold_setpoint_for_15_s` (fails today: no kernel; under the appendix's first rule
   it would latch at +1.0 s into the gap, §12 P34), and `IdleTorqueOff::test_torque_off_300_s_after_the_last_heartbeat`
@@ -752,7 +803,12 @@ class per test module (`…RealProcess…`) with loose bounds (± 200 ms, p99 on
   with the V1 follower; **owner sign-off per ported guard** (edge refusal, seed, post-energise abort, command clamp +
   ceiling, register-40 rule, read-fail latch, extended EEPROM check, boot plausibility band, limp/fault refusals), of
   the link-loss behaviour (stop and hold, ≈ 1 s), of the BOOT-key stop (R4) and of the idle torque-off with the
-  recorded limp fall (R5: RG-H1's long hold + the HIL item).
+  recorded limp fall (R5: RG-H1's long hold + the HIL item). **Revision 6 (MD4): the motion gates G-EXEC-V1** with
+  their pass bars (appendix proofs §2.1) — **X1 first**, the precondition of every motion decision after it (MD5's
+  `Acceleration` 254, MD6's `BP_TRACKER` switch), with X8 in the same session; then X2, X4, X5, X6, X9 and X10 on
+  this package's `bench` image. The rest of the list is recorded where its inputs exist: X3 and X12 with B17 (they need
+  a leader and the relay), X11 with B16, X7 on today's product now (MD14), not waiting for this package. The owner's
+  sign-off of `Acceleration` 254 (MD5) and of switching the tracker on (MD6) cite these records.
 - **layers** native-firmware (HAT), native-bench, tests. **files.may** `native/firmware/**`, `native/bench/b4_*`,
   `b5_*`, `b10_*`, `hil_checklist.py`, `robotis_ai_setup/tests/test_native_hat_a_*.py`. **files.mustNot**
   `COMMON_MUSTNOT`, `tools/**`, `native/armlink/**`.
@@ -774,6 +830,10 @@ class per test module (`…RealProcess…`) with loose bounds (± 200 ms, p99 on
      ring; B5 joint-error histogram under injected 500 ms stalls within the approved bar; B10 seam cases (VR6/VR14)
      behave as the driver; reset-during-motion holds (servos keep the last goal, `RESTART_HOLD` set, HELLO_ACK
      reports a new `boot_id`).
+  5. External (records, revision 6): X1, X2, X4, X5, X6, X8, X9 and X10 of appendix proofs §2.1, each against its
+     bar; X1's verdict (`vc`-like or `none`-like within ± 10 ms) and the refit of the simulator's servo model recorded
+     before any register or tracker decision; `max_cycle_us` ≤ 2 ms per cycle with the generator and, in a
+     `BP_TRACKER` build, the tracker (X9).
 - **failing test** `BusTaskDoesNotAllocate` (input: the derived unit list; fails today: absent).
 - **risk** high. **lenses** correctness, delivery, regression.
 
@@ -1073,7 +1133,10 @@ class per test module (`…RealProcess…`) with loose bounds (± 200 ms, p99 on
   non-strictly-increasing or negative-time messages at 10 ms; strictly increasing ones go straight to JUMP (+ APPEND
   frames streamed against `queue_free`; every not-yet-sent APPEND of the previous message dropped when a new message
   arrives, FX-C10); a message whose IPC payload would exceed `IPC_MAX_PAYLOAD` is refused `traj_too_large` by the
-  client before it is sent (FX-A7).
+  client before it is sent (FX-A7). **Revision 6 (MD1/MD2):** `convert.py` also turns a setpoint's slope (rad/s, per
+  joint, with the arm spec's signs) into `v_ff` ticks/s and `span_s` into `span_us`, and refuses before the board what
+  the board's R1–R4 would refuse (a slope beyond the joint's V_j, a span outside 5–100 ms) — nothing is sent, the
+  board keeps its frame; a setpoint without a slope is a rest frame (`v_ff` 0, `span_us` 0).
 - **dependsOn** [B13a]. **externalGates** S13 results (driver binding, open behaviour) before Windows use; **spec C
   delivers `native/tests/fixtures/rail_messages_v1.json`** (real rail messages: activation/home glides, manual home
   glide, `trajectory_builder` workflow chunks, chunked replays, single-point inference and holds; schema in §8.6) —
@@ -1172,6 +1235,14 @@ class per test module (`…RealProcess…`) with loose bounds (± 200 ms, p99 on
   EOF — the contract of §8.9; an injectable clock and an in-process transport for logic tests, FX-E3),
   `__main__.py` (process entry, §8.2). The stamps of §8.7: `arrival_mono_ns` taken in the reader thread right after a
   frame is decoded, `request_mono_ns`/`arrival_mono_ns` around each leader `sync_read`.
+  **Revision 6 (MD1/MD6):** `ArmLinkClient.setpoint(q_rad, v_ff=None, span_s=0)` — backward compatible: the old
+  one-argument call is a rest frame; with a slope it is one SETPOINT row of appendix protocol §3.2 (converted by
+  B13's `convert.py`, same latest-wins slot, same never-block contract of §8.9). The relay's setpoint carries
+  `span_us` 0 always, and a velocity only when the board reports `BP_TRACKER` on (how the board reports its compiled
+  switch is fixed in `bp_schema.py` before B18): then `v_ff = 0.5·v_ff + 0.5·(q − q_prev)/Δt` (ticks/s) per 10 ms read —
+  EMA 0.5, a compiled constant, re-tuned by X12 (0.25 halves the jitter at rest under 2-tick leader noise but costs
+  1.5 mrad of train = run) — and the board extrapolates it for at most `H_TELE` = 30 ms before it brakes in place, so
+  the relay keeps its 100 Hz; with the tracker off the relay sends `v_ff` 0 and the board writes the reading as it is.
 - **dependsOn** [B13]. **externalGates** S11 (timer primitive) and S13c (latency) results inform the relay loop
   primitive; the slow-laptop runs happen in B17.
 - **layers** native-armlink, tests. **files.may** `native/armlink/**` (except `dfu.py`, B10's),
@@ -1236,6 +1307,10 @@ class per test module (`…RealProcess…`) with loose bounds (± 200 ms, p99 on
   5. `LeaderNeverWritten::test_leader_sim_write_log_empty` after 60 s (injected) of teleop and every command.
   6. Suite time: `test_native_armlink_*` together take ≤ 90 s on CI's runner (recorded; part of the 6-minute budget of
      §3).
+  7. Revision 6 (MD1/MD2/MD6), `test_native_armlink_setpoint.py`: `setpoint(q)` reaches the soft board as a rest frame
+     (`v_ff` 0, `span_us` 0) and `setpoint(q, v_ff, span_s=1/30)` as one row whose goals follow the generator; a slope
+     beyond V_j or a span outside 5–100 ms is refused client-side and nothing is sent; with `BP_TRACKER` reported off
+     the relay's setpoints carry `v_ff` 0, with it on the EMA-0.5 slope, `span_us` 0 in both.
 - **failing test** `NoAutoResume::test_teleop_stays_off_after_link_returns` and `Ipc::test_silent_peer_does_not_block`.
   Fail today: no arm link.
 - **risk** high. **lenses** correctness, delivery, regression.
@@ -1258,8 +1333,10 @@ class per test module (`…RealProcess…`) with loose bounds (± 200 ms, p99 on
   of B08; no `BP_FEATURE_IDLE_DAMPING`, no B8 bench). Thresholds are constants in `arm_spec.py` with a `source` record
   id (`test_native_arm_spec_sources.py`); the band T is the driver's `BOOT_POSITION_TOLERANCE_TICKS` (AST lockstep) unless
   the B10/VR6 records justify a smaller one at sign-off.
-- **dependsOn** [B09]. **externalGates** B5/VR12/VR14 records → E_j, T_track proposal; **owner sign-off** of the runaway
-  guard and the tracking stop (Rule §2: new guards).
+- **dependsOn** [B09]. **externalGates** B5/VR12/VR14 records → E_j, T_track proposal — **revision 6 (MD10): taken
+  under the executor configuration that ships (appendix protocol §5.2's register table, `BP_TRACKER` on or off) and
+  with X2's gravity offsets** (appendix protocol §7.2; a configuration change re-derives them); **owner sign-off** of
+  the runaway guard and the tracking stop (Rule §2: new guards).
 - **layers** native-firmware/core, native-protocol, tests. **files.may** `native/firmware/**`,
   `native/protocol/**` (no layout change of a frozen message), `native/protocol/vectors/**`,
   `robotis_ai_setup/tests/test_native_kernel_*.py`, `robotis_ai_setup/tests/test_native_guard_*.py`,
@@ -1297,7 +1374,8 @@ class per test module (`…RealProcess…`) with loose bounds (± 200 ms, p99 on
   `Runaway::test_forced_seam_crossing_torques_off_only_that_joint`.
 - **risk** high (new Rule §2 guards). **lenses** correctness, delivery, regression.
 - **open idea (owner, 2026-11-29): §15 IDEA-B1 item 3** — a servo-response tracking stop in place of the fixed
-  300-tick / 0.5 s rule. Recorded, not folded; decided with the owner before this package is built.
+  300-tick / 0.5 s rule. Recorded, not folded; decided with the owner before this package is built — since
+  2026-12-02 (MD10) on bench data under the shipped executor (appendix protocol §7.2).
 
 #### B16 — Gravity-compensated collision stop on the follower board (scope configurable, O10 open)
 - **summary.** `gravity.{h,c}` (float32 port of `feetech_geometry.limp_gravity_torques` with the chain constants
@@ -1314,7 +1392,12 @@ class per test module (`…RealProcess…`) with loose bounds (± 200 ms, p99 on
   proxy for a later in-motion detector) and `b6_fit.py` (least-squares a,b,c,d per joint; θ_j = max(k·σ_j, floor)
   with k and floor proposed in the record).
 - **dependsOn** [B14]. **externalGates** B6 bench (with the wrist camera mounted if O5 has delivered one, else
-  re-run when it is mounted); **owner sign-off of the collision stop and the O10 scope decision**.
+  re-run when it is mounted); **revision 6 (MD4): X11** — B6's soak and the fit `a,b,c,d,θ,ω0` run under the executor
+  configuration that ships (appendix protocol §5.2's register table, `BP_TRACKER`), with B6's and this package's bars
+  unchanged, and re-run on every change of that configuration (the residual has no inertial term and arms only at
+  |ω| ≤ 0.05 rad/s; simulated, the acceleration it sees while armed in teleop is 6.8 rad/s² at Acc 50, 16.6 at Acc 254,
+  29.1 with the tracker under `vc` — TELEOP is where the stop is on by default, O10); **owner sign-off of the collision
+  stop and the O10 scope decision**.
 - **layers** native-firmware/core, native-protocol, native-bench, tests. **files.may** `native/firmware/**`,
   `native/protocol/**` (no bootstrap layout change), `native/bench/b6_*`, `robotis_ai_setup/tests/test_native_collision*.py`,
   `robotis_ai_setup/tests/test_native_kernel_scenarios.py` (its `LatchEndsMode` class only),
@@ -1340,16 +1423,25 @@ class per test module (`…RealProcess…`) with loose bounds (± 200 ms, p99 on
 - **summary.** `native/bench/b12_teleop_lag_v1.py` (records the arm link's leader samples and follower STATE on the
   slowest available Windows 11 laptop, app minimised; analysed by B02's `teleop_lag.py` → per-joint lag vs the OMX
   teleop-lag baseline OMX-LAG), `b13_windows_soak.py` (2 h: link stalls > 100 ms, COM disappearances, selective-suspend events, board
-  `link_lost`/`teleop_lost` counts), the per-mode acceleration table (teleop stays `Acceleration 50` unless the record
-  shows the lag bar met only with a higher value — then a separate sign-off), and `native/bench/decisions/O8.json`.
+  `link_lost`/`teleop_lost` counts), the per-mode acceleration table, and `native/bench/decisions/O8.json`. **The
+  acceleration rule (revision 6, MD5; it replaces revision 4's „teleop stays `Acceleration 50` unless the lag record
+  needs more"):** 50 in every mode until X1 and X8 are in; then 254 in TELEOP and SETPOINT together if X1 finds a
+  `vc`-like planner and X8 passes, with the owner's sign-off (D-B8 amended); otherwise 50 (appendix protocol §5.2).
+  Teleop at 254 with the tracker only after X1 and the owner's sign-off (MD6). This package's bench session also runs
+  **X3** (replay parity: 10 teleop episodes, their actions replayed as inference rows through the cloud schedule) and
+  **X12** (the real leader's noise at rest and moving, the relay's delivery jitter on the slowest laptop) with their
+  bars (appendix proofs §2.1): X12 sets the relay's `v_ff` EMA and checks the 30 ms TELEOP rule, X3 re-derives the
+  per-joint tracker limits from V1 recordings (MD8).
   **Conditional on the O8 trigger** (the V1 lag bar fails on the slow laptop and the owner confirms): firmware
   `BP_FEATURE_ONBOARD_TELEOP` per appendix protocol §5.6 (leader ids 11–16 on the HAT bus; 12-servo cycle; on-board
   mapping from the generated leader table; the write mask structurally excludes 11–16; the STATE extension block
   carries the leader positions and the mapped action with the same board stamp; proximity 0.30 rad checked on board at
-  MODE TELEOP_ONBOARD) and the arm-link switch (no leader COM port).
+  MODE TELEOP_ONBOARD; revision 6: the goal is the mapped leader tick, and with `BP_TRACKER` on the tracker follows it
+  with `v_t` = EMA 0.5 of the on-board `action_tick` differences and brakes after 3 failed leader reads, appendix
+  protocol §5.6) and the arm-link switch (no leader COM port).
 - **dependsOn** [B02, B09, B14] (B09: V1-LAG and the conditional on-board teleop run on the HAT firmware, FX-B6).
   **externalGates** owner bench runs; the OMX teleop-lag baseline (OMX-LAG, B02) and the approved lag bar; the O8
-  trigger confirmation.
+  trigger confirmation; X1 and X8 recorded before any `Acceleration` cell moves (MD5); X3 and X12 (revision 6).
 - **layers** native-bench, native-firmware (conditional), native-armlink (conditional), tests. **files.may**
   `native/bench/**`, and only if O8 triggers: `native/firmware/**`, `native/armlink/**`, `native/protocol/**`,
   `robotis_ai_setup/tests/test_native_onboard_teleop*.py`. **files.mustNot** `COMMON_MUSTNOT`, `tools/**`.
@@ -1370,7 +1462,10 @@ class per test module (`…RealProcess…`) with loose bounds (± 200 ms, p99 on
   (`FrozenAtB01`, `FrozenAfterP7`, `FrozenAtB18`) and fails on any change of a v1 layout or code unless the version
   increments and v1 stays decodable (N−1); copy §8 of this spec to `native/SEAM.md` with the resulting numbers (STATE
   rate measured, bars); `codec_v1.json` kept forever; the `test_native_*` suite time measured on CI and recorded
-  (≤ 6 minutes, §3, FX-E3).
+  (≤ 6 minutes, §3, FX-E3). **Revision 6 (MD2):** the frozen SETPOINT is the F 32 layout with `v_ff` and `span_us`
+  (appendix protocol §3.2), and the board's report of its `BP_TRACKER` switch is part of the frozen schema, so the
+  tracker can be switched on after X1 without a protocol version; a field missed here is added only as an append-only
+  SETPOINT2 (a new type id) under the N / N−1 rule.
 - **dependsOn** [B10, B11, B12, B15, B16, B17]. **externalGates** Phase-2 and Phase-3 sign-offs recorded (ported guards,
   link loss, runaway, tracking, collision + O10, teleop lag/O8, update path, LEADER-LIMP).
   **releaseGate (not a merge gate) `OWNER-FW-CI`** (Q-B1, D-B18): when B18 merges — the protocol is then frozen and
@@ -1477,6 +1572,10 @@ first time the release key signs anything), the committed `SIGNED-MANIFEST.json`
 | eFuse burning, secure boot, flash encryption | Never on the HAT (owner Q4) |
 | Wi-Fi | Never (owner) |
 | A per-cycle step-cap refusal of TRAJ | VR12/B5 shows `Goal_Speed`/`Acceleration` insufficient |
+| `Acceleration` 254 in TELEOP/SETPOINT (revision 6) | X1 finds a `vc`-like planner and X8 passes; then the owner's sign-off (MD5) |
+| The tracker switched on in a shipped build (built and verified in B08, off) | X1's rule (`none`-like → on; `vc`-like → on if E0 fails X4, else only with X12 ≤ 1 tick and a clean X11) and the owner's sign-off (MD6) |
+| The tracker brake for MODE HOLD instead of HOLD_COMMANDED | X1 finds `none` and the owner prefers the softer stop (MD7) |
+| A tempo cap near the tower, MOVING at `Acceleration` 254, or a dynamics term in the tower guard's allowance | X7 fails (MD14); each ask-first |
 | A damped release (servo damping mode) in any variant, the B8 bench | Dropped (owner R5 replaced it by the idle torque-off). Trigger: the owner asks for a damped release again |
 | On-board teleop | O8 trigger (B17) |
 | A ci.yml job for `native/` (container firmware build, 10⁷–10⁸ fuzz) | Not now (Q-B1, conductor, 2026-11-25). The owner is asked again at release gate `OWNER-FW-CI` (when B18 merges) before the first pilot firmware, and `sign_release.sh --channel pilot` refuses until the answer is recorded; a yes is its own WP |
@@ -1531,6 +1630,7 @@ first time the release key signs anything), the committed `SIGNED-MANIFEST.json`
 | No board heartbeat without an engine heartbeat; setpoints dropped while the engine is silent | B14 `Heartbeat`, `EngineSilence` |
 | Only HEARTBEATs feed the board's link watchdog; SETPOINT survives action gaps of any length while they flow and latches 1.0 s after they stop; TELEOP also needs the relay stream; MODE switches move nothing and set no latch | B08 `LinkWatchdog`, `SetpointMode`, `ModeSwitch`, `TeleopWatchdog` (soft board, CI) |
 | `heartbeat()` / `setpoint()` never block or raise; a gone arm link answers `False` at once | B14 `test_native_armlink_client.py` (POSIX, CI); Windows by spike S11 |
+| Revision 6: a SETPOINT is validated (R0–R4) before it replaces the current frame, no accepted target or written goal leaves `W_j`, the generator interpolates a row forward from its arrival stamp and never lets an older frame replace a newer one; with `BP_TRACKER` the tracker never swings back on a stale stream and its goal never steps at the band edge | B08 `RowInterpolation`, `ArrivalOrder`, `ValidateFields`, `ModeEntryNoMotion`, `BrakeNoReturn`, `EdgeNoClamp`, the `setpoint_validate`/`generator`/`tracker` vectors and mutants M-T1 … M-T5 |
 | The rail fixture is read strictly in C's shape and covers APPEND, single-point and limp messages | B13 `DriverParity::test_fixture_shape_is_strict`, `test_fixture_covers_the_parity_kinds` |
 | A pilot firmware C embeds is byte-identical to its manifest and verifies under the committed release key | B10 `ReleasesLayout`, `test_native_fwcheck.py` (CI); C7-01 calls `fwcheck` at build time |
 | A backlog received after an engine stall keeps its spacing under the §8.7 mapping | B14 `BacklogSpacing` |
@@ -1660,7 +1760,7 @@ from `texts_de.sentence(code, **params)`.
 | `energise()` | Board ENERGISE (clear queue → seed → torque → verify), exactly today's `set_torque(True)`. Refusal codes: **physical** `edge`, `wrongway` (never retried; the sentence asks the student to move the joint — the driver's `PHYSICAL_TORQUE_REFUSALS`); **retryable** `read` (the seed read; the driver's `'read'` before any write), `read_after_energise` (the driver's `'read'` after the enable; torque already dropped), `not_probed`, `busy`; **waiting** `provision_fault` (`detail` = the probe sub-code; its sentence is that sub-code's) and `bad_mode` (PASSTHROUGH/UPDATE). **Boot-energise rule (FX-C12, FX-E7):** the engine energises by itself (motionless) once at robot-tier start and once more each time the board's probe heals (`kernel_state` PROVISION_FAULT/BUS_SILENT → LIMP) until the student's first activation, retrying the retryable codes 3 × 1.0 s (`BOOT_TORQUE_ON_ATTEMPTS`, `BOOT_TORQUE_ON_RETRY_S`); after `idle_torque_off` it does not energise by itself. A successful ENERGISE clears `RUNAWAY`, `SERVO_TORQUE_LOST`, `IDLE_TORQUE_OFF` |
 | `torque_off(mask=0x3F)` | Always executed. This is also "hand-guide on" |
 | `traj(joint_names, points, *, mode, purpose)` with `mode` ∈ {`replace`, `from_current`, `append`} | A rail message exactly as today's `/leader/joint_trajectory`: `joint_names` (any order, any subset), `points = [(t_s, positions), …]` with `t_s = time_from_start.sec + nanosec·1e-9` and `positions` aligned to `joint_names` (may be shorter). **Accepted is exactly what today's V1 driver's `_trajectory_cb` accepts, §8.6**: any finite times (first point > 0, = 0 or < 0, equal or decreasing ones included), missing joints filled from the measured pose at receipt. `replace` reproduces the driver's goal function within 1 tick at every board cycle. Refusals (nothing sent, the running trajectory continues — as in the driver): `non_finite`, `unknown_joints`, `empty_trajectory`, in the driver's order `torque_off` → `bus_fault` → `unknown_joints` → `non_finite` → `empty_trajectory` (FX-C12); plus `time_range` (span > 4 294 s, a deliberate deviation), `traj_too_large` (the encoded message exceeds `IPC_MAX_PAYLOAD` = 1 MiB, refused before sending, FX-A7) and the board's `torque_off`/`bus_fault`/`latched`/`link_stale`/`bad_mode`. A new `traj` drops every unsent APPEND frame of the previous one (FX-C10). Returns after the board ACK of the first frame; `traj_done` arrives as an event |
-| `setpoint(q_rad)` → `bool` | Only in mode `setpoint` (Cloud-Inferenz). Same non-blocking contract as `heartbeat` (§8.9): a latest-wins slot, never queued behind another setpoint. No reply; a refusal arrives as an event. A far goal is executed as is (Q10). Gaps between setpoints of any length are legal while heartbeats flow (§8.10) |
+| `setpoint(q_rad, v_ff=None, span_s=0)` → `bool` | Only in mode `setpoint` (Cloud-Inferenz). Same non-blocking contract as `heartbeat` (§8.9): a latest-wins slot, never queued behind another setpoint. No reply; a refusal arrives as an event. **Revision 6 (MD1/MD2):** `q_rad` is the row the board executes now; `v_ff` (rad/s, follower joint order) and `span_s` the slope to the next row and the time to it — the board interpolates forward `q + v_ff·min(age, span)` from the frame's arrival stamp (appendix protocol §5.4); without them (the old one-argument call) the setpoint is a rest frame, `goal = q`. A slope beyond a joint's V_j or a span outside 5–100 ms is refused before the board (B13's `convert.py`), and the board's own R0–R4 refuse it too. A far goal is executed as is (Q10, kept while `BP_TRACKER` is off; with the tracker switched on after X1 it is executed through the tracker's limits, MD6). Gaps between setpoints of any length are legal while heartbeats flow (§8.10) |
 | `mode(m)`, `m` ∈ {`hold`, `setpoint`} | `teleop` is entered only via `teleop_on()`. Entering and leaving change no goal and set no latch; `setpoint` is refused `latched` after a latch until `clear_latch` (§8.10), and `link_stale` before the first heartbeat of the session. **Every latch set while in `setpoint` or teleop ends that mode** (`collision`, `tracking_stop`, `runaway`, `servo_torque_lost`, `stop_key`, `bus_fault`, the watchdogs' own): the board is in HOLD in that cycle with the hold the latch defines, later setpoints are refused `latched`, and in teleop the arm link reports `on_teleop_state(LOST, <that code>)` (appendix protocol §5.5; independent check of revision 4) |
 | `stop(kind)`, `kind` ∈ {`path`, `hold`, `hold_measured`} | `path` decelerates along the remaining trajectory; `hold` keeps the commanded goal; `hold_measured` sets goal := measured; in `setpoint`/teleop any stop also returns the board to HOLD (no latch) |
 | `clear_latch({'collision','link_lost','teleop_lost','setpoint_lost','tracking_stop','runaway','servo_torque_lost','restart_hold','stop_key','idle_torque_off'})` | Clears latched stop states to HOLD; never moves. `stop_key` is refused `stop_key_held` while the BOOT key is still pressed. `runaway`, `servo_torque_lost` and `idle_torque_off` also clear on the next successful `energise()`; `bus_fault` clears itself on the first full read and has no key |
@@ -1696,7 +1796,8 @@ is delivered before the first sample of a new `boot_id`.
   stamps are `time.monotonic_ns()` of the arm-link process, the same clock as the engine's `time.monotonic()` (one
   system-wide clock: CONFIRMED on macOS, §12 P26; on Windows QPC, proven by spike S11). So a backlog the engine
   receives late after its own stall keeps its true spacing (§8.7 gives the mapping both specs use). The board writes
-  the newest setpoint each cycle and buffers nothing in setpoint/teleop mode; `traj(mode='replace')` reproduces today's
+  the target generator's goal for the newest setpoint each cycle and buffers nothing beyond that one frame in
+  setpoint/teleop mode (revision 6: a row carries its successor's slope, MD1); `traj(mode='replace')` reproduces today's
   V1 driver goal stream within 1 tick at every board cycle; every refusal has a code and a German sentence; the arm
   link never writes the leader bus; a follower sample with a missing servo is never delivered (FX-E2); the board
   holds (never torques off) on link loss, and torques off on its own only after a runaway, a post-energise fault, or
@@ -1914,7 +2015,8 @@ cycle after `mode('setpoint')` saw a setpoint 10 s old and latched (reference mo
   If C does leave and re-enter (C4-09 as written), that is correct too: `mode('hold')` from SETPOINT is HOLD_COMMANDED —
   the last commanded goal is kept, torque stays on, no latch, nothing new is written; `mode('setpoint')` from HOLD needs
   no `clear_latch` (none is set) and writes exactly the held goal until the first new setpoint, so neither switch moves
-  the arm; the first setpoint after it is executed as any setpoint is (a far one as is, owner Q10 — the cloud schedule
+  the arm; the first setpoint after it is executed as any setpoint is (a far one as is, owner Q10, kept while
+  `BP_TRACKER` is off, MD6 — the cloud schedule
   adopts after a hold only a chunk planned from an observation sent after the hold began, so it starts from the pose
   the arm holds). Either way: zero motion caused by the switch (P34: no goal change at either MODE frame).
 - **After a latch** (`setpoint_lost` because the engine or the arm link went silent ≥ 1.0 s), `mode('setpoint')` is
@@ -1970,6 +2072,10 @@ cycle after `mode('setpoint')` saw a setpoint 10 s old and latched (reference mo
 | Collision gating (a V1 collision stop) and its scope | B16 | In principle; **O10 open — owner decides with B6 data** |
 | Damping mode writes | none | **Dropped** (owner R5 replaced the damped release; register 40 takes {0, 1} in every variant) |
 | Link-loss behaviour | B08/B09 | Decided (PLAN §2.4); sign-off after B4 |
+| The board's row interpolation (the target generator) and SETPOINT's `v_ff`/`span_us` with R0–R4 | B08, B13, B14 | **Decided: owner MD1/MD2, 2026-12-02** — no Rule §2 change (it keeps Q10 and D-B8; listed for awareness, PLAN §2.5's wording changed) |
+| `Acceleration` 254 in TELEOP/SETPOINT | B17 (appendix protocol §5.2) | **Conditional, owner MD5:** only after X1 (`vc`-like) and X8 pass, with the owner's sign-off on their records; changing any cell of the per-mode table is ask-first |
+| Switching the tracker on (`BP_TRACKER`: TELEOP and SETPOINT together; it overturns Q10 there) | B08 (built and verified, off) | **Conditional, owner MD6:** only by X1's rule (with X4, X11, X12) and the owner's sign-off; until then every shipped build has it off |
+| The tower guard against servo dynamics (X7) | today's product (appendix proofs §2.1) | **Measure, not stop (owner MD14):** no change before X7; if it fails, a tempo cap near the tower, MOVING at `Acceleration` 254 or a dynamics term in the guard's allowance — each ask-first (the last a Rule §2 change) |
 | V1 HOME | none (RG-H1 measures) | Not touched |
 | Flashing HATs; esptool on the bench | B03, B09, B10, B11 | Owner flashes (PLAN §2.1 "EduBotics flashes every HAT"); `diag`/`bench` images unsigned by esptool, pilot images owner-signed (owner R2, D-B12) |
 | Provisioning safety EEPROM (leader role, `Max_Torque_Limit` 0) | B11 | **Pre-approved: owner Q-B2 = (a), 2026-11-25.** Leader ids/Return_Delay decided (PLAN §2.1); LEADER-LIMP proves it on the real servos |
@@ -2464,7 +2570,7 @@ Robotics and AI, 2020) — on a UR10e the accuracy of the identified model matte
 |---|---|---|---|---|
 | 1 | Current as the signal | The per-cycle `SYNC_READ(56, 6 B)` becomes `SYNC_READ(56, 15 B)`, so `Present_Current` (69) of every servo is read every cycle (ESTIMATE ≈ +0.5 ms of the 10 ms cycle: 54 more bytes at 1 Mbaud, no extra turnaround); the residual is fitted on current, with load as a cross-check | B6 already logs current beside load; B1's bus timing with the longer read | B16, appendix protocol §5.2/§7.4, B03/B09 cycle budget |
 | 2 | Inertia term and a speed-dependent threshold | A momentum-observer-style inertia term (the 5-joint M(q) is cheap in float32) lets the hard 0.05 rad/s gate become a threshold that grows with speed, so an impact while moving is caught. The gate is never dropped without the inertia term (every acceleration would trip) | B6 gains moving-impact runs (spring-gauge contacts at 3 speeds) and the 30-min soak repeated with the gate replaced | B16, appendix protocol §7.4, appendix proofs B6 |
-| 3 | Servo-response tracking stop | B15's fixed rule (300 ticks ≈ 26° of lag for 0.5 s) is replaced by a model of the servo's own position loop (goal, `Goal_Speed` 2840, `Acceleration` 50, its lag) that trips on a speed-dependent deviation within ≈ 100 ms; it covers programs and inference, where the collision stop is off by default | B5/VR12 records; the model fitted per servo model (777, 2825) | B15, appendix protocol §7.2 |
+| 3 | Servo-response tracking stop | B15's fixed rule (300 ticks ≈ 26° of lag for 0.5 s) is replaced by a model of the servo's own position loop (goal, `Goal_Speed` 2840, `Acceleration` 50, its lag) that trips on a speed-dependent deviation within ≈ 100 ms; it covers programs and inference, where the collision stop is off by default. **Revision 6 note (owner 2026-12-02, MD10):** evaluated on bench data under the executor that ships — the register is 50 until X1 and may become 254 in TELEOP/SETPOINT (MD5), and the model must use the planner X1 identifies; it needs a goal that does not race far ahead of the arm, which the tracker gives (goal − arm 60 / 45 ticks at normal timing, 124 / 82 at a far start, simulated) and the board generator at `Acceleration` 254 at normal timing too (120 / 92; 326 at a far start); the simulated figures ignore gravity offsets (X2) | B5/VR12 records; the model fitted per servo model (777, 2825); X1, X2 | B15, appendix protocol §7.2 |
 | 4 | Lower torque caps where gravity allows | Inherent force limiting in every mode, without any detection: a per-joint `Max_Torque_Limit` below 800 on joint 1 (base) and joint 5 (wrist roll), possibly joint 4; the claw's value finished by VR5 | Per-joint torque budgets (peak current in fast teleop and in programs) from B6 and RG-H1. The provisioning tool, `arm_spec.py` and §6.2's exact-equality fingerprint move together | B11, B07a, `arm_spec.py` |
 | 5 | Programs in scope | The compiled scope becomes {TELEOP, PROGRAM}; SETPOINT (Cloud-Inferenz) stays off, because a policy presses objects on purpose and Rule §2 runs inference raw | B6's soak run with typical Roboter Studio programs (grasps; a Position taught touching the table): 0 false trips | O10 (owner), B16, spec C C5-03's mode table |
 | 6 | A fit per kit | A short fit run at kit assembly re-fits each kit's offsets d and friction b (gears differ from servo to servo) and stores them on the board | The spread of a, b, c, d across at least two arms in B6; where the per-kit values live (NVS, signed record) | B11 (`KIT-ASSEMBLY.md`), B16 |

@@ -10,6 +10,11 @@ available, the collision trip force (B6). **There is no OMX train-and-run baseli
 training, no Cloud-Inferenz trials): the V1's train-and-run success bar is set by the owner's judgement at the trial
 gate (spec C's `TRIAL-PASSED`), and no script, record or gate of this spec measures one.
 
+**Revision 6 (2026-12-02, motion design; owner „Yes" to the staged plan of
+`docs/plans/2026-12-02-smooth-motion/RESEARCH.md` revision 2, `SPEC-DECISIONS.md` MD4, MD14).** New §2.1: the motion
+gates X1–X12 (G-EXEC-V1) with the research's pass bars; X1 is the precondition of every motion decision after it,
+X7 runs on today's product now, X10–X12 are new. B4 and B5 feed X6; B6 is re-run as X11 under the executor that ships.
+
 ---
 
 ## 1. Records
@@ -82,6 +87,33 @@ direction, the arm laid down at the end, B7 on a **loose servo**, never the asse
 | **LEADER-LIMP** | `leader_limp_check.py` (3, B11) | The leader is structurally limp (owner Q-B2) | Interim leader (second V1) alone on its own plain adapter, follower disconnected, the leader laid on the table. After provisioning `--role leader`: power-cycle its 12 V; READ registers 16 and 48 of ids 11–16. Then, one servo at a time, with `BenchBus` (bench only — the product's arm link never writes the leader): seed `Goal = Present` (the driver's seed rule), `Torque_Enable 1`, the operator moves that joint by hand through its window at a prompt while `Present_Position`/`Present_Load` are logged at 50 Hz, then `Torque_Enable 0` | registers 16 and 48 read 0 on all six; with `Torque_Enable 1` every joint follows the hand through ≥ 80 % of its window with abs(`Present_Load`) ≤ the limp noise floor measured with `Torque_Enable 0` + 2 % and no felt resistance (operator confirms) — **fail → decided fix:** (a) a joint holds against the hand with `Torque_Enable 1` → the servo firmware does not treat a zero torque limit as "no output": keep register 16 = 0 (harmless), withdraw "structural" from D-B20, the leader rule rests on `Torque_Enable 0` + `leader_torqued` alone, and tell the owner; (b) register 48 ≠ 0 after the power cycle while every joint still follows the hand → register 16 alone caps the output: the arm link's fingerprint drops its register-48 check (`torque_limit_ram`) and B11 drops the power-cycle line | interim leader + plain adapter |
 | **V1-LAG** (B12 V1) | `b12_teleop_lag_v1.py` (3) | V1 teleop lag through the PC | as OMX-LAG on the slowest available Windows 11 laptop (record its specs), app minimised | V1 median-over-joints lag ≤ OMX median + 15 ms (proposal) — else the O8 trigger | V1 pair + slow laptop |
 | **B13** | `b13_windows_soak.py` (3) | 2 h Windows soak | app minimised, teleop and idle phases; counts link stalls > 100 ms, COM disappearances, selective-suspend events, `link_lost`/`teleop_lost` | 0 COM disappearances; stalls > 250 ms ≤ 1 per hour | slow laptop |
+
+### 2.1 Motion gates G-EXEC-V1 (revision 6, owner 2026-12-02, MD4/MD14; research §6)
+
+On a real, assembled V1 with the `bench` firmware (B09), per servo model (STS3215 joints 1/4/5, STS3250 joints 2/3) —
+except X7, which runs on **today's** product. **X1 comes first and is the precondition** of every decision that
+follows it (MD5's `Acceleration` 254, MD6's tracker switch); the research plans X1, X8 and X7 for one bench session,
+but X7 does not wait for the firmware (MD14: measure it on today's V1 now). Every simulation number a bar refers to is
+the research's (`docs/plans/2026-12-02-smooth-motion/`); "`vc` / `none`" are the two planner models.
+
+| Gate | Test | Pass bar / decision | Runs with |
+|---|---|---|---|
+| **X1 planner identification (precondition)** | 100 Hz goal ramps at 0.5/1/2/3 rad/s with `Acceleration` 0, 50, 150, 254; 0.1 and 0.5 rad steps; a re-target mid-motion; at several poses | classify `vc`-like (lag ≈ v/2A + loop) or `none`-like (lag independent of the register) within ± 10 ms; refit `sim/servo.py` and re-run the research's §2.2 comparison. Decides MD5 and MD6 | B09 (`bench` image) |
+| X2 inner loop | `fit_servo.py` on bench data at P 32, on the assembled V1 at three poses (gravity), not a loose servo | validation rms ≤ 8 ticks | B09 |
+| X3 replay parity | 10 teleop episodes through the chosen executor, their actions replayed as inference rows through the cloud schedule | inference-vs-teleop rms ≤ 5 mrad per joint, lag difference ≤ 10 ms; re-derive the per-joint tracker limits from these recordings (MD8) | B17 (needs a leader, O4) |
+| **X4 discontinuities (decides the tracker under `vc`)** | first action 0.5 rad away; a 0.1 rad blend step; the first row after a 1 s hold; a +1 rad model jump — the board generator at X1's register (E0), and with `BP_TRACKER` (E2) | encoder-derived peak acceleration ≤ 1.3 × the bound (E0: the register's A; E2: A_j), no overshoot > 10 ticks, no audible knock. If E0 fails, the tracker goes on; if it passes, X11 and X12 decide (MD6) | B09 |
+| X5 stops | HOLD_COMMANDED at the chosen register and the tracker brake, from 1, 2, 3 rad/s per joint | distance ≤ 1.3 × the research's §2.6; no swing-back > 10 ticks; the owner sees both columns | B09 |
+| **X6 stalls and link loss** | B4, B5; a 0.25 s relay stall and link loss at speed | swing-back ≤ 3 ticks (4.6 mrad) per joint; travel ≤ 1.3 × the research's §2.5; `setpoint_lost` at 1.0 s ± 1 cycle | B09 (the relay stall with B14's relay) |
+| **X7 programs vs the tower — on today's product** | the legs of the research's `sim/program_path2.py` at tempo 1 and 2 on today's V1 driver (WSL product); encoders at 100 Hz through `TowerGuard.margins` | `d_min` ≥ −1.0 mm and `sweep` ≤ 13 mm on every leg (predicted under `vc`: tempo 1 passes, tempo 2 fails). Else ask first: a tempo cap near the tower, MOVING at `Acceleration` 254 (after X1/X8), or a dynamics term in the tower guard's allowance (a Rule §2 change) | B02's toolkit on the pilot V1 + tower kit, now (MD14) |
+| X8 noise and heat | 30 min teleop at Acc 254 vs 50: microphone at 30 cm, servo temperature | ≤ 3 dB(A) above Acc 50 at equal speeds; temperature within the rating | B09 (with X1) |
+| X9 CPU | `max_cycle_us` with the generator and the tracker | ≤ 2 ms per cycle | B09 |
+| **X10 backlash and dead zone** (new) | 0.5–5 tick goal steps and a 0.2 rad/s ramp per joint, both directions | records the smallest step that moves the encoder and the ramp's following error; if > 2 ticks, the tracker's small signals are below the servo's resolution — the dead zone goes into `sim/servo.py` (and appendix protocol §9.2) | B09 |
+| **X11 collision residual under the executor** (new, critic M8 a) | B6's soak (0 false trips) and B16's thresholds re-run under the configuration that ships (the register table, `BP_TRACKER`) | B6's and B16's bars unchanged; a configuration change re-runs them. Simulated, the acceleration the residual sees while armed (|ω| ≤ 0.05 rad/s) in teleop is 6.8 (Acc 50), 16.6 (Acc 254), 29.1 rad/s² (tracker) under `vc`, and at an inference far start under `none` 45 without, 6.5 with the tracker | B16 |
+| **X12 leader noise and relay timing** (new) | the real leader at rest and moving, the relay's delivery jitter on the slowest supported laptop | sets the relay's `v_ff` EMA (0.5 or 0.25) and checks the 30 ms TELEOP rule (no BRAKE in ordinary teleop); a leader quieter than 1 tick is MD6's condition for the tracker under `vc` | B17 (with V1-LAG) |
+
+Only hardware can tell the real planner (X1), the inner loop under gravity (X2), backlash and the dead zone (X10),
+noise and heat (X8), real contact forces, the real leader (X12) and whether the SO-100 envelope fits the V1's students
+(X3). Each result is a bench record (§1.1); the owner's sign-offs of MD5 and MD6 cite them.
 
 ---
 

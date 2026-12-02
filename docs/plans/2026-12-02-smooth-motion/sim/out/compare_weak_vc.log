@@ -1,0 +1,62 @@
+teleop so100:0 3s
+teleop so100:1 5s
+teleop so100:2 7s
+teleop so100:3 10s
+teleop so100:4 12s
+teleop so100:5 14s
+normal perfect so100:0 21s
+normal perfect so100:1 28s
+normal perfect so100:2 34s
+normal perfect so100:3 40s
+normal perfect so100:4 47s
+normal perfect so100:5 52s
+normal act act:left:0 58s
+normal act act:left:1 64s
+normal act act:left:2 71s
+normal act act:left:3 77s
+normal act act:right:0 83s
+normal act act:right:1 89s
+normal act act:right:2 95s
+normal act act:right:3 101s
+slow perfect so100:0 108s
+slow perfect so100:1 115s
+slow perfect so100:2 121s
+slow perfect so100:3 128s
+slow perfect so100:4 134s
+slow perfect so100:5 139s
+slow act act:left:0 145s
+slow act act:left:1 151s
+slow act act:left:2 157s
+slow act act:left:3 163s
+slow act act:right:0 169s
+slow act act:right:1 175s
+slow act act:right:2 182s
+slow act act:right:3 188s
+late+stall perfect so100:0 195s
+late+stall perfect so100:1 202s
+late+stall perfect so100:2 208s
+late+stall perfect so100:3 215s
+late+stall perfect so100:4 221s
+late+stall perfect so100:5 227s
+late+stall act act:left:0 233s
+late+stall act act:left:1 239s
+late+stall act act:left:2 245s
+late+stall act act:left:3 251s
+late+stall act act:right:0 257s
+late+stall act act:right:1 263s
+late+stall act act:right:2 270s
+late+stall act act:right:3 276s
+far-start perfect so100:0 283s
+far-start perfect so100:1 290s
+far-start perfect so100:2 297s
+far-start perfect so100:3 303s
+far-start perfect so100:4 309s
+far-start perfect so100:5 315s
+far-start act act:left:0 321s
+far-start act act:left:1 327s
+far-start act act:left:2 333s
+far-start act act:left:3 339s
+far-start act act:right:0 346s
+far-start act act:right:1 352s
+far-start act act:right:2 358s
+far-start act act:right:3 364s

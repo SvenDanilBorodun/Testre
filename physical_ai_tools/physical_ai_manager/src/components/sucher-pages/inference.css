@@ -131,3 +131,11 @@
   box-shadow: inset 0 2px 6px rgba(0, 0, 0, .22);
 }
 :where([data-ui='sucher']) .su-state__disc svg { width: 30px; height: 30px; }
+
+/* inference.css — WP-6: each Inferenz cell is the largest 4:3 box its slot allows, the picture whole.
+ * `!important` only on aspect-ratio: it must beat the inline 16/9 ImageGrid.js sets (non-goal N11). */
+@supports (width: 1cqh) {
+  :root[data-ui='sucher'] .su-inf__grid { container-type: size; }
+  :root[data-ui='sucher'] .su-inf__grid .su-cell { width: min(100%, 100cqh * 4 / 3); aspect-ratio: 4 / 3 !important; }
+}
+:root[data-ui='sucher'] .su-cell__img { object-fit: contain; }

@@ -83,7 +83,7 @@ def _apply_stall(events, a, b):
 
 
 def _run(fps, cams, follower, leader, dur, *, tick_jit=0.002, seed=3, stall=None,
-         t_start=0.0):
+         t_start=0.0, sampler=ct.SlotSampler):
     """Drive SlotSampler like the record tick: a tick every 1/fps (+ jitter), the
     histories holding every callback that ran by then. Returns the decisions and
     the sampler."""
@@ -100,7 +100,7 @@ def _run(fps, cams, follower, leader, dur, *, tick_jit=0.002, seed=3, stall=None
     if leader is not None:
         ev += [(a, 'l', 0.0, i) for a, _s, i, _tc in leader]
     ev.sort(key=lambda e: e[0])
-    s = ct.SlotSampler(fps, names)
+    s = sampler(fps, names)
     decisions = []
     ei = 0
     k = 0
@@ -737,7 +737,7 @@ def test_event_model_regression(scn, seed):
 # ── TakeIntegrity ─────────────────────────────────────────────────────────────
 
 def _decisions_for_take(hz=30.0, fps=30.0, dur=10.0, seed=81, cam_gap=None, leader_gap=None,
-                        stall=None):
+                        stall=None, sampler=ct.SlotSampler):
     cam = _cam_events(hz, dur + 1, phase_frac=0.3, jit=0.003, seed=seed, fps=fps)
     if cam_gap is not None:
         cam = [e for e in cam if not (cam_gap[0] <= e[3] < cam_gap[1])]
@@ -749,7 +749,7 @@ def _decisions_for_take(hz=30.0, fps=30.0, dur=10.0, seed=81, cam_gap=None, lead
         cam = _apply_stall(cam, *stall)
         fol = _apply_stall(fol, *stall)
         lea = _apply_stall(lea, *stall)
-    return _run(fps, {'scene': cam}, fol, lea, dur, tick_jit=0.001, stall=stall)
+    return _run(fps, {'scene': cam}, fol, lea, dur, tick_jit=0.001, stall=stall, sampler=sampler)
 
 
 def _integrity(decisions, fps=30.0, start=1.0, n=None):

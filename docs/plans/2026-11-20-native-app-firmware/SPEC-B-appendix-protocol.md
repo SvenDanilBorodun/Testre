@@ -16,6 +16,15 @@ vector families and their mutants), §7.2 (the tracking stop re-derived on bench
 §9.2 (the simulator's planner variants `vc`/`none` and the heavy-joint variant). Every number is the research's
 (simulation, CONFIRMED as a simulation result; the hardware gates X1–X12 decide what the real V1 does).
 
+**Revision 7 (2026-12-02, final verification; `VERIFY-B-2026-12-02.md`).** Changed: §1 (SETPOINT's wire size, the
+TELEOP link budget), §3.1 (HELLO_ACK `features`, E 171 → E 175), §3.2 (CONFIG key 4 `TRACKER_SCALE_PCT`; SETPOINT
+refusal rule 5), §3.8 (`I_SETPOINT` carries the slope), §4.2 (SW1 still in the set-up position → `unconverted_follower`),
+§5.2 (`A_STOP` follows MOVING's register), §5.4 (the generator's exact integer formula; a SETPOINT only in its mode;
+MODE entry discards the old frame; the tracker's integer target; the teachers' scale), §5.5 (the BOOT key's wiring
+CONFIRMED by the schematic), §6.2 (the servo registers left at factory that the motion gates read), §6.3 (the
+`generator` family's exact rule), §8 (fixed-width types; QEMU runs every integer family),
+§9.1 (the servo registers B9 and X1/X2/X10 must read). Nothing here changes an owner decision.
+
 ---
 
 ## 1. Framing (frozen at B01)
@@ -29,7 +38,8 @@ vector families and their mutants), §7.2 (the tracking stop re-derived on bench
 - Limits (serial link only; the IPC family has its own header and bound, §3.8): `BP_MAX_PAYLOAD = 1024`; decoder
   buffer `BP_MAX_ENCODED = 1100`. A stream decoder that exceeds the buffer discards bytes until the next `0x00` and
   counts `rx_overflow`. On-wire sizes (header 6 + payload + CRC 4, COBS +1 per ≤ 254 bytes, delimiter 1): HEARTBEAT
-  16 B (320 B/s at 20 Hz), STATE 95 B (≈ 4.75 % of 2 Mbaud at 100 Hz), DFU_DATA ≤ 536 B (main spec §12 P45).
+  16 B (320 B/s at 20 Hz), STATE 95 B (≈ 4.75 % of 2 Mbaud at 100 Hz), DFU_DATA ≤ 536 B (main spec §12 P45); SETPOINT
+  (F 32, revision 6) 44 B, so TELEOP sends 4.7 kB/s (2.4 %) and receives ≈ 10.3 kB/s (5.2 %) (revision 7, P56).
 - A decoder drops (never acts on) a frame with: COBS error; decoded length < 10; `len ≠ decoded − 10`; CRC mismatch;
   `fver ≠ 1`; unknown `type` (counted); a payload whose length is not the type's fixed size (strict types) or is
   below the type's minimum (extensible types; trailing bytes ignored); a variable-length type whose inner length field
@@ -89,7 +99,7 @@ V variable).
 | 0x01 | PROBE | H→B | `magic char[4] = "EDBP"` | F 4 |
 | 0x41 | PROBE_ACK | B→H | `magic char[4] = "EDBA"`, `board_kind u8` (1 = HAT_A), `proto_min u8`, `proto_max u8`, `variant u8` (1 prod, 2 bench, 3 diag), `build_number u32`, `mac u8[6]` | F 18 |
 | 0x02 | HELLO | H→B | `proto u8`, `host_kind u8` (1 arm link, 2 provisioning tool, 3 bench, 4 update-only), `session_nonce u32` | F 6 |
-| 0x42 | HELLO_ACK | B→H | `proto_accepted u8`, `refuse_code u16`, `session_nonce u32`, `variant u8`, `fw_version char[16]` (NUL-padded ASCII), `git_sha u8[20]`, `build_number u32`, `chip_rev u16` (major·100+minor), `mac u8[6]`, `reset_reason u8` (`esp_reset_reason_t`; an EN-pin reset reads `ESP_RST_POWERON` on the ESP32, so never a reset detector), `boot_count u32` (RTC_NOINIT; survives only software restarts — diagnostic), `uptime_ms u32`, `ota_state u8` (0 valid, 1 pending_verify, 2 rolled_back), `kernel_state u8`, `torque_mask u8`, `probe_code u16`, `seen_ids u32` (bit n−1 = id n answered, ids 1–16 pinged), `n_servos u8` (6), then 6 × {`id u8`, `present u8`, `model u16`, `fw_major u8`, `fw_minor u8`, `angular_resolution u8`, `fp_code u16`, `fp_register u8`, `fp_read u16`, `fp_expected u16`}, then `boot_id u32` (random per boot: `esp_random()` inside `bootloader_random_enable()`/`disable()`, FX-A6 — the one reset detector), `schema_hash u8[8]` (§2, FX-A8) | E 171 |
+| 0x42 | HELLO_ACK | B→H | `proto_accepted u8`, `refuse_code u16`, `session_nonce u32`, `variant u8`, `fw_version char[16]` (NUL-padded ASCII), `git_sha u8[20]`, `build_number u32`, `chip_rev u16` (major·100+minor), `mac u8[6]`, `reset_reason u8` (`esp_reset_reason_t`; an EN-pin reset reads `ESP_RST_POWERON` on the ESP32, so never a reset detector), `boot_count u32` (RTC_NOINIT; survives only software restarts — diagnostic), `uptime_ms u32`, `ota_state u8` (0 valid, 1 pending_verify, 2 rolled_back), `kernel_state u8`, `torque_mask u8`, `probe_code u16`, `seen_ids u32` (bit n−1 = id n answered, ids 1–16 pinged), `n_servos u8` (6), then 6 × {`id u8`, `present u8`, `model u16`, `fw_major u8`, `fw_minor u8`, `angular_resolution u8`, `fp_code u16`, `fp_register u8`, `fp_read u16`, `fp_expected u16`}, then `boot_id u32` (random per boot: `esp_random()` inside `bootloader_random_enable()`/`disable()`, FX-A6 — the one reset detector), `schema_hash u8[8]` (§2, FX-A8), `features u32` (revision 7: the build's compiled switches — bit 0 `BP_TRACKER`, bit 1 `BP_FEATURE_ONBOARD_TELEOP`, every other bit 0; the arm link's relay and spec C read it, main spec §8.3) | E 175 |
 | 0x03 | HEARTBEAT | H→B | `session_nonce u32` | F 4 |
 | 0x45 | ACK | B→H | `cmd_id u32`, `result u16` (0 ok, else a code of §4), `detail u16` | F 8 |
 | 0x4F | ERROR | B→H | `code u16`, `related_type u8`, `reserved u8`, `related_cmd_id u32` | F 8 |
@@ -100,11 +110,11 @@ V variable).
 | 0x04 | ENERGISE | H→B | `cmd_id u32` | F 4 |
 | 0x05 | TORQUE_OFF | H→B | `cmd_id u32`, `mask u8` (bit i = servo id i+1), `reserved u8` | F 6 |
 | 0x07 | TRAJ | H→B | `cmd_id u32`, `flags u8` (bit0 FROM_CURRENT, bit1 APPEND; 0 = JUMP/replace), `purpose u8` (0 program, 1 sync_glide, 2 recovery, 3 jog, 4 replay, 5 home, 6 rest; diagnostic only), `start_at_us u64` (0 = the cycle that applies it; **must be 0 with APPEND**, else `time_order`), `n u16` (1..60), n × {`t_us u32` (offset, strictly increasing: from `start_at` for JUMP/FROM_CURRENT, **from the queue's base** — the base of the JUMP that started it — for APPEND, and greater than the last queued point, FX-C10), `tick i16[6]`} | V 16+16n |
-| 0x08 | SETPOINT | H→B | `seq u32`, `tick i16[6]`, `v_ff i16[6]` (ticks/s: the slope to the next row; 0 for a rest frame and, while `BP_TRACKER` is off, in TELEOP), `span_us u32` (µs to the next row; 0 = a rest frame or a TELEOP setpoint) — validated by R0–R4 of §5.4 before the frame replaces the current one (no ACK; refusals as EVENT). Revision 6 (MD2): F 16 → F 32, fixed before B18 freezes protocol 1 where possible; after the freeze an append-only SETPOINT2 carries the two fields instead (a new type id, F 16 stays decodable) | F 32 |
+| 0x08 | SETPOINT | H→B | `seq u32`, `tick i16[6]`, `v_ff i16[6]` (ticks/s: the slope to the next row; 0 for a rest frame and, while `BP_TRACKER` is off, in TELEOP), `span_us u32` (µs to the next row; 0 = a rest frame or a TELEOP setpoint) — validated by R0–R4 of §5.4 before the frame replaces the current one (no ACK; refusals as EVENT `setpoint_refused`, `data[0]` = the rule 0–4, or 5 for a frame outside mode TELEOP/SETPOINT, `data[1]` = frames refused since the previous event, `joint_mask` = the failing joints; revision 7). Revision 6 (MD2): F 16 → F 32, fixed before B18 freezes protocol 1 where possible; after the freeze an append-only SETPOINT2 carries the two fields instead (a new type id, F 16 stays decodable) | F 32 |
 | 0x09 | MODE | H→B | `cmd_id u32`, `mode u8` (0 HOLD, 1 TELEOP, 2 SETPOINT, 3 TELEOP_ONBOARD reserved for O8), `reserved u8` — entry and exit change no goal (§5.4) | F 6 |
 | 0x0A | STOP | H→B | `cmd_id u32`, `kind u8` (0 PATH_DECEL, 1 HOLD_COMMANDED, 2 HOLD_MEASURED), `reserved u8` | F 6 |
 | 0x0B | CLEAR_LATCH | H→B | `cmd_id u32`, `mask u16` (latch bits of §5.1) | F 6 |
-| 0x0C | CONFIG | H→B | `cmd_id u32`, `key u8` (1 COLLISION_SCOPE_ADD, 2 LINK_TIMEOUT_MS, 3 TELEOP_TIMEOUT_MS), `reserved u8`, `value i32` — tighten only (a looser value → `config_loosen`; an **equal** value is a no-op, ACK `ok`, so the arm link's re-application and a duplicate are harmless); reset at boot (the arm link re-applies the client's CONFIG after every new board session, main spec §8.3, FX-E8) | F 10 |
+| 0x0C | CONFIG | H→B | `cmd_id u32`, `key u8` (1 COLLISION_SCOPE_ADD, 2 LINK_TIMEOUT_MS, 3 TELEOP_TIMEOUT_MS, 4 TRACKER_SCALE_PCT — revision 7, the teachers' limit of MD8: 20…100, default 100, §5.4), `reserved u8`, `value i32` — tighten only (a value outside the key's range → `out_of_window`) (a looser value → `config_loosen`; an **equal** value is a no-op, ACK `ok`, so the arm link's re-application and a duplicate are harmless); reset at boot (the arm link re-applies the client's CONFIG after every new board session, main spec §8.3, FX-E8) | F 10 |
 
 ### 3.3 Board → host stream
 | id | name | fields | size |
@@ -280,7 +290,7 @@ Ordering guarantees: I_EVENT `boot` precedes the first I_FOLLOWER of a new `boot
 | 0x81 | I_HELLO_ACK | A→E | `ipc_version u16`, `armlink_version char[16]` |
 | 0x82 | I_HEARTBEAT | E→A | `seq u32`, `sensor_age_ms u16` (diagnostic only; the engine sends nothing when its sensor age ≥ 250 ms, main spec §8.5; handed to the client's writer through a latest-wins slot, never written on the caller's thread, main spec §8.9) |
 | 0x83 | I_REQUEST | E→A | `req u32`, `op u8` (energise, torque_off, traj, mode, stop, clear_latch, config, teleop_prepare, teleop_on, teleop_off, fw_info, fw_update_begin, fw_update_data, fw_update_end, fw_update_confirm, read_state_ring, shutdown), op-specific payload (traj: `flags u8`, `purpose u8`, `n_names u8`, `n_names × name` (u8 length + ASCII ≤ 32), `n_points u16`, n_points × {`t_s f64`, `n_pos u8`, `pos f64[n_pos]` (n_pos ≤ n_names)} — today's rail message shape, main spec §8.6; others as §3.2) |
-| 0x84 | I_SETPOINT | E→A | `seq u32`, `q f64[6]` |
+| 0x84 | I_SETPOINT | E→A | `seq u32`, `q f64[6]`, `v_ff f64[6]` (rad/s; all 0 for a rest frame), `span_us u32` (0 = a rest frame) — revision 7: the slope of `setpoint(q, v_ff, span_s)` had no field; the arm link clamps, converts and falls back to a rest frame as main spec B13 says |
 | 0x85 | I_REPLY | A→E | `req u32`, `code u16`, `detail u16`, op-specific payload (teleop_prepare: `follower_q f64[6]`, `leader_action_q f64[6]` (NaN × 6 when no leader), `follower_age_s f64`, `leader_age_s f64` (NaN when no leader), `leader_ok u8`; fw_info: the HELLO_ACK fields) |
 | 0x86 | I_FOLLOWER | A→E | `board_us u64`, `arrival_mono_ns u64`, `boot_id u32` (from the session's HELLO_ACK, FX-A6), `cycle u32`, `kernel_state u8`, `mode u8`, `torque_mask u8`, `latch_mask u16`, `flags u8`, `missed_mask u8` (always 0: a STATE with a missing servo is never forwarded as I_FOLLOWER, FX-E2), `last_cmd_id u32`, `queue_free u16`, `q f64[6]`, `dq f64[6]`, `load_frac f32[6]`, `goal_tick i16[6]`, `goal_q f64[6]`, `status u8[6]` |
 | 0x87 | I_LEADER | A→E | `request_mono_ns u64`, `arrival_mono_ns u64`, `seq u32`, `ok_mask u8`, `leader_tick i16[6]`, `action_q f64[6]` (mapped, unclamped), `status u8[6]` |
@@ -319,7 +329,9 @@ auto-program circuit pulls neither EN nor IO0):
 2. else **at 1 000 000 baud**: Feetech PING 11..16 (20 ms each); all six answer with an accepted leader model →
    **leader adapter**; some answer → `leader_fingerprint` (partial); PING 1..6 answer → `unconverted_follower` (a
    follower on a plain adapter, or a HAT whose SW1 still stands in the set-up position; if a board was already found,
-   `follower_on_leader_port`). (A 2 Mbaud PROBE never reads as `FF FF` at 1 Mbaud and a 1 Mbaud PING yields no `0x00`
+   `follower_on_leader_port` — **revision 7:** only when that board's own bus answers; a board whose probe is
+   `all_silent` plus ids 1–6 on a plain CH343 port is the HAT with SW1 still in the set-up position, whose servo socket
+   (U1) then reaches the bus — verdict `unconverted_follower`, whose sentence names the switch). (A 2 Mbaud PROBE never reads as `FF FF` at 1 Mbaud and a 1 Mbaud PING yields no `0x00`
    at 2 Mbaud, REVIEW-B2 p03: the two probes cannot alias.)
 3. else **`port_silent`** (FX-E6): a CH343 port that answers neither — most often the cable in the HAT's second
    (servo) USB-C socket while SW1 is glued to the ESP32 side; its sentence names the other socket.
@@ -525,7 +537,8 @@ The same read-back and repeat apply to every autonomous torque-off (post-energis
 - PATH_DECEL (FX-C4): on STOP(0), a link-loss stop or a BOOT-key press in MOVING/STOPPING (§5.5),
   `v_j = (g_k − g_{k−1})·10⁶ / dt_us` ticks/s (integer goals, so the resolution is one tick per cycle = 100 ticks/s);
   **`T_stop_us = max(dt_us, ceil(max_j |v_j| · 10⁶ / A_STOP))`, capped at 2 000 000**, with `A_STOP = 5000 ticks/s²`
-  (the `Acceleration 50` profile); **`max_j |v_j| = 0` (a dwell, a hold segment, the first cycle) → HOLD at once at the
+  (the `Acceleration 50` profile — revision 7: it is MOVING's register value × 100, so if X7 ever moves MOVING to 254,
+  `A_STOP` is re-derived with it and the `stop` vectors re-generated; until then 5000); **`max_j |v_j| = 0` (a dwell, a hold segment, the first cycle) → HOLD at once at the
   current goal, event `stop_done`** — never a division. Otherwise rate `r` (Q16, 65536 = 1) falls by
   `ceil(65536·dt_us/T_stop_us)` (1 … 65536) per cycle to 0; τ advances by `(dt·(r_old + r_new)) >> 17`; at r = 0 →
   HOLD at the current goal, event `stop_done`. If the path ends first, it ends there. All integers (no float on the bus
@@ -571,10 +584,15 @@ joint 1, whose window ends at 3072); R1 refuses it. The 48 representative vector
 **Target generator (revision 6, MD1; research §1.2 — the spec text IS `sim/pipelines2.py::run`).**
 - *Stamping.* The link task stamps every frame with `arrival_us` (the board's monotonic µs clock) the moment its CRC
   checks; the frame is validated (above) and then becomes *the newest frame* — a frame never replaces one that arrived
-  later. The generator runs once per cycle after the sync read (§5.2 step 4) and computes `age = now_us − arrival_us`
-  of the newest frame, in µs, integer.
-- *SETPOINT, a row* (`span_us > 0`): `goal = round(q + v_ff · min(age, span_us) / 10⁶)` — forward interpolation to the
-  next row, frozen there if the next frame is late (`BP_TRACKER` off, research E0).
+  later. The generator runs once per cycle after the sync read (§5.2 step 4) and computes `age = max(0, now_us −
+  arrival_us)` of the newest frame, in µs, `int64_t`. **Revision 7:** a SETPOINT is taken only while the mode is TELEOP
+  or SETPOINT (otherwise dropped, `setpoint_refused` rule 5), and MODE entry discards the newest frame and the
+  rest-frame latch, so a frame of an earlier episode is never resumed (main spec B08 `FrameOutsideMode`,
+  `ReentryDiscardsFrame`).
+- *SETPOINT, a row* (`span_us > 0`): `goal = div_round_half_away(q·10⁶ + v_ff · min(age, span_us), 10⁶)` in `int64_t`
+  (revision 7: the exact rule; the research's float simulation rounds half to even, the reference and the vectors use
+  this integer function) — forward interpolation to the next row, frozen there if the next frame is late
+  (`BP_TRACKER` off, research E0).
 - *SETPOINT, a rest frame* (`span_us = 0`, `v_ff = 0`: the cloud tick had no next row): `goal = q`.
 - *TELEOP* (`span_us = 0`): `goal = q` (spec B as written: TELEOP stays direct while `BP_TRACKER` is off).
 - *Clamp.* The goal is clamped into `W_j`; the per-cycle command clamp (m = 128) stays.
@@ -585,8 +603,8 @@ joint 1, whose window ends at 3072); R1 refuses it. The 48 representative vector
 until X1 decides by the rule of MD6 (`none`-like → on; `vc`-like → on if E0 fails X4, else only with X12 ≤ 1 tick of
 leader noise and a clean X11 refit). Switching it on is a Rule §2 change (it overturns Q10 for TELEOP and SETPOINT) and
 needs the owner's sign-off after X1 and X4.
-- *Target selection* (the generator's second half): SETPOINT row — while `age ≤ span_us + G`: target
-  `q + v_ff·age/10⁶`, `v_t = v_ff`, law TRACK; afterwards BRAKE (the stream is stale; the grace is load-bearing:
+- *Target selection* (the generator's second half): SETPOINT row — while `age < span_us + G` (strictly, as
+  `sim/pipelines2.py::run`): target `q + v_ff·age/10⁶`, `v_t = v_ff`, law TRACK; afterwards BRAKE (the stream is stale; the grace is load-bearing:
   without it the tracker brakes 92 times per run at normal timing and its lag rises 56 → 86 ms). Rest frame — target
   `q`, `v_t = 0`, TRACK, until the joint passes `q` while moving (the error changes sign while |v| > ¼ tick/cycle);
   from then on BRAKE, latched until the next frame — it never returns to `q`. TELEOP — while `age ≤ H_TELE`: target
@@ -603,14 +621,22 @@ needs the owner's sign-off after X1 and X4.
   a_des  = clamp(round((v_des − v) / n_v), −A, A) ;  a = clamp(a_des, a − J, a + J) ;  v = clamp(v + a, −V, V)
   Ac = A²/(2J) + A·n_v     edge(d) = isqrt(Ae² + 2d·A) − Ae,  Ae = A²/J + A·n_v  (a full acceleration reversal)
   ```
-  T_V = 20 ms, T_LIN = 80 ms (`n_v` = 2, `n_lin` = 8). The band is `W_j`. **BRAKE** re-reads the tracker's own position
+  T_V = 20 ms, T_LIN = 80 ms (`n_v` = 2, `n_lin` = 8). **Revision 7 — the integer target:** `pt_q =
+  div_round_half_away(q·256·10⁶ + v_ff·256·age, 10⁶)` and `vt_q = div_round_half_away(v_ff·256, 100)` (Q8 ticks per
+  10 ms cycle), both `int64_t` before the clamp of the target into `W_j`·256 — the research's float `round` is replaced
+  by these in the reference that writes the `tracker` vectors. The band is `W_j`. **BRAKE** re-reads the tracker's own position
   every cycle as its target with `v_t = 0` at the stop limits: the joint decelerates to rest and stays there; it never
   goes back to an earlier target (a target frozen once swung back by up to 241 mrad, critic B1/m1). A new valid frame
   returns the joint to TRACK. The edge constraint uses `Ae`, not `Ac`: with `Ac` the closed-loop fuzz found a goal
   second difference of 7 ticks/cycle² (107 rad/s²) when a far frame arrived while the tracker accelerated toward the
   edge; with `Ae` none above 4.
 - *Limits per joint* (MD8; the p99.9 of the teleoperated leader over three SO-100 datasets × 1.25, exact Q8 integers,
-  V capped at `Goal_Speed` 2840; re-derived from the first V1 recordings, X3; a tighten-only CONFIG for teachers):
+  V capped at `Goal_Speed` 2840; re-derived from the first V1 recordings, X3; a tighten-only CONFIG for teachers —
+  revision 7: key 4 `TRACKER_SCALE_PCT` p ∈ [20, 100] scales each joint's `Vq` and `Aq` to `max(1, ⌊x·p/100⌋)` with
+  `Ac`/`Ae` recomputed, taking effect at the next MODE entry (when `v = a = 0`, so a lower `V` never clips a running
+  velocity); `Jq`, the stop limits `A_s`/`J_s` and R1's compiled `V_j` are never scaled; a smaller table only lowers
+  every radicand, so `isqrt32_ok` holds; in a build without the tracker the key is stored and has no effect, and
+  HELLO_ACK `features` bit 0 tells the host so):
 
   | joint | V rad/s | A rad/s² | J rad/s³ |
   |---|---|---|---|
@@ -665,8 +691,9 @@ needs the owner's sign-off after X1 and X4.
   allowed. CLEAR_LATCH of `STOP_KEY` is refused `stop_key_held` while the key reads pressed (a stuck key, or a foreign
   program holding DTR alone asserted — the HAT's auto-program circuit then pulls IO0 low: the result is a hold and a
   latch, never motion; the arm link itself opens the port with DTR/RTS deasserted). No CONFIG, variant or wire command
-  disables it (D-B10). ASSUMPTION until B9/HIL: IO0 on the HAT is wired to the BOOT key and the auto-program transistor
-  only (schematic reading + HIL item).
+  disables it (D-B10). IO0 on the HAT is wired to the BOOT key (S1), the auto-program transistor VT2 and two 10 kΩ
+  pull-ups only — CONFIRMED by the Waveshare schematic (revision 7, main spec §12 P49); the HIL item still proves it on
+  the board. The RESET key (S2, EN) sits beside it: a press reboots the board, which adopts and latches `RESTART_HOLD`.
 - **Idle torque-off (owner R5, FX-F1; replaces the bench-only damping release).** `last_any_hb` = board time of the last
   HEARTBEAT of any session (boot time at boot; a HELLO does not change it). When `now − last_any_hb ≥ T_IDLE_TORQUE_OFF`
   (300 000 000 µs, a compiled constant, every variant) while any servo is believed torqued **or last read
@@ -749,7 +776,11 @@ depends on other Phase bits. Exact equality also means a follower
 servo provisioned with the leader role's `Max_Torque_Limit` 0 (owner Q-B2) is refused `max_torque` at boot, and a
 leader provisioned with follower values is refused by §6.5: the two roles cannot be swapped silently. Values left at factory
 (`Protective_Torque`, `Protection_Time`, the over-current time, `Max_Temperature`, voltage limits, `Unload_Condition`)
-are reported in B9 and the provisioning record, not checked.
+are reported in B9 and the provisioning record, not checked. **Revision 7:** so are the registers the motion gates
+depend on and nothing writes — `P/D/I_Coefficient` (21–23), `Minimum_Startup_Force` (24), `CW/CCW_Dead_Zone` (26/27),
+the velocity-loop gains (37, 39) and the factory block `Maximum_Velocity_Limit` (84), `Maximum_Acceleration` (85) and
+`Acceleration_Multiplier` (86) (LeRobot 0.5.1's STS table; LeRobot writes 85 = 254 and P = 16 on its SO followers, main
+spec §12 P53); B9 dumps them per model and X1/X2/X10 cite them.
 
 ### 6.3 Vector families and domains (generated by `gen_guard_vectors.py`, full domains)
 Domains cover every value the decoder can produce (FX-C8): a sign-magnitude u16 decodes to −32767 … 32767, and the
@@ -782,8 +813,9 @@ present aborts).
   `sim/out/setpoint_validate.json` plus the generator's own fuzz (§5.4 „Setpoint acceptance": no accepted target and no
   written goal outside `W_j` over every age).
 - `generator` (B08, revision 6): rows, rest frames and TELEOP frames at every arrival age → the goal of every cycle
-  (`q + v_ff·min(age, span)`, frozen after `span`; a rest frame and a TELEOP frame write `q`); an older frame never
-  replaces a newer one.
+  (`div_round_half_away(q·10⁶ + v_ff·min(max(age, 0), span), 10⁶)`, frozen after `span`, every exact half included —
+  revision 7; a rest frame and a TELEOP frame write `q`); an older frame never replaces a newer one; a frame outside its
+  mode and the frame of an earlier episode are never used (rule 5, MODE entry).
 - `tracker` (B08, revision 6; `BP_TRACKER` builds only): `tracker/*.json` from `sim/tracker2.py` — the per-joint limit
   sets, adversarial streams, random BRAKE cycles, steps from every v ≤ V, the closed-loop edge fuzz → the goal stream,
   equal bit for bit to the Python reference.
@@ -950,7 +982,10 @@ Forbidden everywhere (B03 test): `CONFIG_SECURE_BOOT=y`, `CONFIG_SECURE_BOOT_V2_
 in all three (§7.3).
 **QEMU vectors (FX-B4).** `build.sh --qemu-vectors` builds the guard-vector runner as an esp32 app with the pinned
 toolchain and runs it under the image's `qemu-system-xtensa` (`/opt/esp/tools/qemu-xtensa/…`); the FNV-1a hashes of
-every full-domain family must equal the driver's (P44 on v6.1.1: wrong-way `a74cf697`, edge `d8708429`, clamp
+every full-domain family must equal the driver's, and (revision 7) every other integer family — `stop`, `generator`,
+`setpoint_validate`, `tracker` (in a `BP_TRACKER` runner), `runaway` — must equal the host runner's (`collision`, a
+float32 model, within its 1·10⁻⁴ N·m tolerance); `core/` uses only `<stdint.h>` fixed-width types, because a `long`
+µs × tick product hashes equal on the host and differs on the ESP32 (main spec §12 P50) (P44 on v6.1.1: wrong-way `a74cf697`, edge `d8708429`, clamp
 `fc67559b`, equal to the driver; Xtensa `char` unsigned and `long` 4 bytes, where the macOS host has signed `char` and
 8-byte `long` — the reason the host core is also built with `-funsigned-char`, which gives the same hashes). The result
 goes into `BUILD-MANIFEST.json` (`qemu_vectors`) and `sign_release.sh --channel pilot` requires `pass`.
@@ -963,7 +998,9 @@ ID 1, `Baud_Rate` 0 (1 Mbaud), `Return_Delay` 250 (500 µs), `Response_Status_Le
 leader write, main spec C16), `Phase` bit 4 clear, `Unload_Condition` 44,
 `Protection_Current` 511 (the vendor tables; `feetech_provision.py` calls factory "~2 A (310)" — conflict F10, B9
 settles), `Angular_Resolution` 1, `Homing_Offset` 0, `Operating_Mode` 0, `Protective_Torque` 20,
-`Overload_Torque` 80, `Lock` 1, RAM: `Torque_Enable` 0, `Acceleration` 0, goal = present at power-on, `Torque_Limit`
+`Overload_Torque` 80, `Lock` 1 (revision 7: `P/D/I_Coefficient` 32/32/0, the dead zones, 84–86 as B9 reads them —
+until then the simulator's planner variants stand in for 85/86), RAM: `Torque_Enable` 0, `Acceleration` 0, goal =
+present at power-on, `Torque_Limit`
 (48) = `Max_Torque_Limit` at power-on (`feetech_bus.py` comment, "R2-verify"; ASSUMPTION until LEADER-LIMP), and a
 simulated power cycle re-copies it.
 

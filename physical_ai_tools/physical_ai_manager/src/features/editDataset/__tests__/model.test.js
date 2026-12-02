@@ -28,7 +28,7 @@ import {
 import { cardModel, keepBothTip } from '../model/cardModel';
 import { hintBand, hintText, hintTick } from '../model/hintText';
 import { syncBadge } from '../model/syncBadge';
-import { mergeChecks } from '../model/mergeChecks';
+import { CHECK_IDS, mergeChecks } from '../model/mergeChecks';
 import {
   cameraLabel, codecName, driverCamera, jointLabel, nameFromRepo, orderCameras, robotName, taskNameOf,
 } from '../model/labels';
@@ -470,7 +470,7 @@ describe('mergeChecks (§D5, each check failing alone)', () => {
     afterEach(cleanup);
 
     it('the contract carries it as the eighth id', () => {
-      expect(CONTRACT.MERGE_CHECKS).toEqual(['version', 'robot', 'fps', 'cameras', 'joints', 'video', 'stats', 'scene_camera']);
+      expect(CONTRACT.MERGE_CHECKS).toEqual(['version', 'robot', 'fps', 'cameras', 'joints', 'video', 'stats', 'scene_camera', 'record_rule']);
     });
 
     it.each([
@@ -514,6 +514,79 @@ describe('mergeChecks (§D5, each check failing alone)', () => {
       expect(r.checks.filter((c) => !c.ok)).toEqual([{ id: 'scene_camera', ok: false, text: COPY.merge.check.sceneUnknown }]);
       expect(COPY.merge.check.sceneUnknown).toBe('Bei einem Datensatz ist nicht lesbar, mit welcher Szenen-Kamera er aufgenommen wurde – lässt sich nicht zusammenführen');
       expect(go(entries).disabled).toBe(true);
+    });
+  });
+
+  // 2.41.6 (D3/D9): the ninth check, the record rule, shown only when it fails
+  // (every new dataset is grid, so a passing row would be noise). An entry
+  // without the field (an older robot image) reads 'phase'; null = unreadable.
+  describe('record_rule (2.41.6)', () => {
+    const ids = (r) => r.checks.map((c) => c.id);
+    const go = (entries) => {
+      render(React.createElement(MergePanel, {
+        entries, own: 'lena', robotType: 'omx_f', onGo: () => {}, onCancel: () => {},
+      }));
+      return screen.getByRole('button', { name: /zusammenführen/ });
+    };
+    afterEach(cleanup);
+
+    it('the contract carries it as the ninth id and the page decides nine', () => {
+      expect(CONTRACT.MERGE_CHECKS).toHaveLength(9);
+      expect(CONTRACT.MERGE_CHECKS.at(-1)).toBe('record_rule');
+      expect(CHECK_IDS).toEqual(CONTRACT.MERGE_CHECKS);
+      expect(CHECK_IDS).toHaveLength(9);
+    });
+
+    it.each([
+      ['two phase entries', { record_rule: 'phase' }, { record_rule: 'phase' }],
+      ['two grid entries', { record_rule: 'grid' }, { record_rule: 'grid' }],
+      ['a phase entry and one without the field', { record_rule: 'phase' }, {}],
+      ['two entries without the field', {}, {}],
+    ])('no row for %s', (_name, a, b) => {
+      const entries = [entry(a), entry({ id: 'max/omx_f_a', ...b })];
+      const r = mergeChecks(entries);
+      expect(r.ok).toBe(true);
+      expect(ids(r)).not.toContain('record_rule');
+      expect(r.checks).toHaveLength(6);
+      expect(go(entries).disabled).toBe(false);
+    });
+
+    it.each([
+      ['a grid and a phase entry', { record_rule: 'grid' }, { record_rule: 'phase' }],
+      ['a grid entry and one of an older robot image', { record_rule: 'grid' }, {}],
+    ])('%s fail it alone, the button disabled', (_name, a, b) => {
+      const entries = [entry(a), entry({ id: 'max/omx_f_a', ...b })];
+      const r = mergeChecks(entries);
+      expect(r.ok).toBe(false);
+      expect(r.checks.filter((c) => !c.ok)).toEqual([{ id: 'record_rule', ok: false, text: COPY.merge.check.ruleBad }]);
+      expect(COPY.merge.check.ruleBad).toBe('Mit der früheren und der neuen Aufnahmeweise aufgenommen – lässt sich nicht zusammenführen');
+      expect(go(entries).disabled).toBe(true);
+    });
+
+    it.each([
+      ['a grid entry', { record_rule: 'grid' }],
+      ['a phase entry', { record_rule: 'phase' }],
+      ['an entry without the field', {}],
+    ])('%s and one whose stamp is unreadable (null): the unreadable text', (_name, a) => {
+      const entries = [entry(a), entry({ id: 'max/omx_f_a', record_rule: null })];
+      const r = mergeChecks(entries);
+      expect(r.ok).toBe(false);
+      expect(r.checks.filter((c) => !c.ok)).toEqual([{ id: 'record_rule', ok: false, text: COPY.merge.check.ruleUnknown }]);
+      expect(COPY.merge.check.ruleUnknown).toBe('Bei einem Datensatz ist nicht lesbar, mit welcher Aufnahmeweise er aufgenommen wurde – lässt sich nicht zusammenführen');
+      expect(go(entries).disabled).toBe(true);
+    });
+
+    it('a tower grid pair shows the scene row and no rule row', () => {
+      const r = mergeChecks([entry({ scene_camera_profile: 'tower_v1', record_rule: 'grid' }),
+        entry({ id: 'max/omx_f_a', scene_camera_profile: 'tower_v1', record_rule: 'grid' })]);
+      expect(r.ok).toBe(true);
+      expect(ids(r).at(-1)).toBe('scene_camera');
+    });
+
+    it('no new sentence names a version number', () => {
+      for (const text of [COPY.merge.check.ruleBad, COPY.merge.check.ruleUnknown]) {
+        expect(text).not.toMatch(/\d+\.\d+\.\d+/);
+      }
     });
   });
 });

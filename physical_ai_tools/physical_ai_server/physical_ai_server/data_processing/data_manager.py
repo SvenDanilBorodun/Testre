@@ -230,6 +230,23 @@ def _scene_provenance():
 scene_provenance = _scene_provenance()
 
 
+def _record_rule():
+    """``record_rule`` (release 2.41.6, stdlib only): by package name in the
+    image, by file path for the deps-free loaders."""
+    try:
+        return importlib.import_module('physical_ai_server.record_rule')
+    except ImportError:
+        spec = importlib.util.spec_from_file_location(
+            '_edubotics_dm_record_rule',
+            str(Path(__file__).resolve().parent.parent / 'record_rule.py'))
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
+
+record_rule = _record_rule()
+
+
 def _recorder_locked(method):
     """Run a public DataManager mutator under the recorder lock (round 5, O1).
 
@@ -2080,6 +2097,9 @@ class DataManager:
                 # D58: the scene camera this robot records with now (profile
                 # None = unknown: nothing is refused, nothing is stamped).
                 live = self._live_scene_profile()
+                # 2.41.6: the record rule the node injected for this START
+                # (None = unknown: nothing is refused, nothing is stamped).
+                rule_now = self._live_record_rule()
                 name = str(getattr(self._task_info, 'task_name', '') or '').strip() \
                     or self._save_repo_name
                 if exists:
@@ -2096,6 +2116,19 @@ class DataManager:
                     if then is None or live['profile'] is None:
                         print(f'Scene camera of {self._save_repo_name} not judged (dataset: {then}, '
                               f'robot: {live["profile"]}); resuming', file=sys.stderr, flush=True)
+                    # 2.41.6 (D3/D9): a dataset recorded under the other record
+                    # rule is never continued (no stamp = phase). After D14 and
+                    # D58, BEFORE LeRobot opens anything and before D4.
+                    rule_then = record_rule.dataset_rule(self._save_path)
+                    if record_rule.resume_refused(rule_then, rule_now):
+                        print(f'Resume refused for {self._save_repo_name}: record rule '
+                              f'{rule_then} -> {rule_now}', file=sys.stderr, flush=True)
+                        self._last_warning_message = record_texts_de.resume_record_rule_de(
+                            name, rule_then, rule_now)
+                        return False
+                    if rule_then is None or rule_now is None:
+                        print(f'Record rule of {self._save_repo_name} not judged (dataset: {rule_then}, '
+                              f'robot: {rule_now}); resuming', file=sys.stderr, flush=True)
                     dataset = LeRobotDatasetWrapper(
                         self._save_repo_name,
                         self._save_path
@@ -2124,6 +2157,19 @@ class DataManager:
                             raise
                     elif live['profile'] is None:
                         print(f'Scene camera unknown: {self._save_repo_name} is created without a stamp',
+                              file=sys.stderr, flush=True)
+                    # 2.41.6: a grid session stamps the dataset it created, after
+                    # D58's stamp and before its record and its first frame (a
+                    # phase session writes nothing: no stamp = phase). A failed
+                    # write ends the Start like D58's.
+                    if rule_now == 'grid':
+                        try:
+                            record_rule.write_stamp(self._save_path, 'grid')
+                        except Exception:
+                            self._last_warning_message = record_texts_de.record_rule_stamp_failed_de(name)
+                            raise
+                    elif rule_now is None:
+                        print(f'Record rule unknown: {self._save_repo_name} is created without a stamp',
                               file=sys.stderr, flush=True)
                     self._write_create_record()
 
@@ -2164,6 +2210,13 @@ class DataManager:
         except Exception as e:  # noqa: BLE001
             print(f'Could not write the sync record of {self._save_repo_name}: {e}',
                   file=sys.stderr, flush=True)
+
+    def _live_record_rule(self):
+        """2.41.6: the record rule the node injected for this START
+        (``_record_rule``), or None (unknown) when it is missing (a DataManager
+        built with __new__) or anything outside ``record_rule.RULES``."""
+        rule = getattr(self, '_record_rule', None)
+        return rule if rule in record_rule.RULES else None
 
     def _live_scene_profile(self) -> dict:
         """D58: the node's provider (``_scene_camera_profile``), checked. Unknown

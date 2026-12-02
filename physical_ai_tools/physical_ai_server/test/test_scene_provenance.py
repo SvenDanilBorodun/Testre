@@ -327,7 +327,7 @@ def test_check_compatible_has_eight_checks_ending_in_scene_camera(engine, tmp_pa
     b = build(tmp_path / 'lena' / 'omx_f_b', lengths=(20,))
     pairs = V.check_compatible([V.Source(a), V.Source(b)])
     assert [cid for _, cid in pairs] == list(V.MERGE_CHECKS)
-    assert V.MERGE_CHECKS == ('version', 'robot', 'fps', 'cameras', 'joints', 'video', 'stats', 'scene_camera')
+    assert V.MERGE_CHECKS == ('version', 'robot', 'fps', 'cameras', 'joints', 'video', 'stats', 'scene_camera', 'record_rule')
     assert all(ok for ok, _ in pairs), 'two stampless sources pass every check'
 
 

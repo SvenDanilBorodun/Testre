@@ -35,7 +35,7 @@ STAMP = 'meta/edubotics_scene_camera.json'
 TOWER = b'{"v":1,"scene_camera_profile":"tower_v1","profile_id":"3efca10f3a05","platform":"windows"}'
 TOWER_PI = b'{"v":1,"scene_camera_profile":"tower_v1","profile_id":"8b7f72cb250c","platform":"pi"}'
 LATER = b'{"v": 2, "scene_camera_profile": "tower_v2", "lens": "wide"}\n'
-EIGHT = ('version', 'robot', 'fps', 'cameras', 'joints', 'video', 'stats', 'scene_camera')
+NINE = ('version', 'robot', 'fps', 'cameras', 'joints', 'video', 'stats', 'scene_camera', 'record_rule')
 
 
 def _load(path, name):
@@ -142,8 +142,8 @@ class TheContractInThreePlaces(unittest.TestCase):
         js = re.search(r"^export const MERGE_CHECKS = Object\.freeze\(\[(.*)\]\);$",
                        (EDIT / 'datenContract.js').read_text(encoding='utf-8'), re.M)
         page = tuple(re.findall(r"'([^']*)'", js.group(1)))
-        self.assertEqual((contract, engine, page), (EIGHT, EIGHT, EIGHT))
-        self.assertEqual(G.MERGE_CHECKS, EIGHT, "the gate test's fake engine copy")
+        self.assertEqual((contract, engine, page), (NINE, NINE, NINE))
+        self.assertEqual(G.MERGE_CHECKS, NINE, "the gate test's fake engine copy")
 
     def test_the_label(self):
         texts = _load(PKG / 'daten' / 'texts_de.py', '_scene_daten_texts')

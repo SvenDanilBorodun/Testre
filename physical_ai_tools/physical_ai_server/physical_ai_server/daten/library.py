@@ -51,6 +51,7 @@ from typing import Optional
 import av
 import numpy as np
 
+from physical_ai_server import record_rule
 from physical_ai_server import scene_provenance
 from physical_ai_server.daten import contract as C
 from physical_ai_server.data_processing import dataset_hints as hints_mod
@@ -322,6 +323,8 @@ class Library:
             {'state': [], 'action': []}, 'stat_names': {}, 'tasks': [],
             # D58: 'legacy' | 'tower_v1' | None (a stamp that cannot be read)
             'scene_camera_profile': scene_provenance.dataset_profile(path),
+            # 2.41.6: 'phase' (no stamp) | 'grid' | None (a stamp that cannot be read)
+            'record_rule': record_rule.dataset_rule(path),
         }
         if state == 'ok':
             try:

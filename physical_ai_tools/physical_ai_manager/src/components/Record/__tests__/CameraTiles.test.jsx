@@ -17,11 +17,16 @@ import CameraTiles, { cameraTiles, topicRole } from '../CameraTiles';
 // a marker that records what it was given.
 vi.mock('../../ImageGridCell', () => ({
   __esModule: true,
-  default: function ImageGridCellMock({ topic, bare, onStreamError }) {
+  default: function ImageGridCellMock({ topic, bare, onStreamError, onStreamRecovered, sourceLive }) {
     return (
-      <button type="button" data-testid="cell" data-topic={topic} data-bare={bare ? 'true' : 'false'} onClick={onStreamError}>
-        stream
-      </button>
+      <>
+        <button type="button" data-testid="cell" data-topic={topic} data-bare={bare ? 'true' : 'false'} data-source-live={String(sourceLive)} onClick={onStreamError}>
+          stream
+        </button>
+        <button type="button" data-testid="cell-recovered" onClick={onStreamRecovered}>
+          recovered
+        </button>
+      </>
     );
   },
 }));
@@ -100,6 +105,31 @@ describe('CameraTiles', () => {
     await act(async () => { await Promise.resolve(); });
     act(() => { screen.getByTestId('cell').click(); });
     expect(screen.getByText('Kamerabild nicht verfügbar')).toBeInTheDocument();
+  });
+
+  it('tells each stream whether its camera delivers (signal_status), so a lost picture need not wait out the backoff', async () => {
+    const signal = (verdict) => [{ kind: 'camera', name: 'gripper', hz: 30, verdict }];
+    const props = { connected: true, fetchTopics: OK(['/gripper/image_raw']), roles: ['gripper'], labelFor };
+    const { rerender } = render(<CameraTiles {...props} signal={null} />);
+    await act(async () => { await Promise.resolve(); });
+    expect(screen.getByTestId('cell').dataset.sourceLive).toBe('undefined');
+    rerender(<CameraTiles {...props} signal={signal('ok')} />);
+    expect(screen.getByTestId('cell').dataset.sourceLive).toBe('true');
+    rerender(<CameraTiles {...props} signal={signal('slow')} />);
+    expect(screen.getByTestId('cell').dataset.sourceLive).toBe('true');
+    rerender(<CameraTiles {...props} signal={signal('stalled')} />);
+    expect(screen.getByTestId('cell').dataset.sourceLive).toBe('false');
+  });
+
+  it('a stream that comes back by itself (2.41.9: the reader reconnects) drops the fallback again', async () => {
+    render(<CameraTiles connected fetchTopics={OK(['/gripper/image_raw'])} roles={['gripper']} labelFor={labelFor} fallbackText="Kamerabild nicht verfügbar" />);
+    await act(async () => { await Promise.resolve(); });
+    act(() => { screen.getByTestId('cell').click(); });
+    expect(screen.getByText('Kamerabild nicht verfügbar')).toBeInTheDocument();
+    // The stream stays mounted (hidden) while it is lost, so it can come back.
+    expect(screen.getByTestId('cell')).toBeInTheDocument();
+    act(() => { screen.getByTestId('cell-recovered').click(); });
+    expect(screen.queryByText('Kamerabild nicht verfügbar')).toBeNull();
   });
 
   it('rate badges only with signal status: dot per verdict and the rounded rate', async () => {

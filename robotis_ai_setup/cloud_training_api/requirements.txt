@@ -10,14 +10,14 @@ supabase==2.15.1
 # 1.6: Server/sessions for Cloud-Inferenz; the training dispatch calls are unchanged.
 modal>=1.6,<2
 httpx==0.28.1
-python-dotenv==1.1.0
+python-dotenv==1.2.4
 pydantic==2.11.3
 # Pinned (V2-3): hf_publish reads RepoFile.lfs / .blob_id back after every publish. 1.23.0 is the
 # server image's version, which CI's one python-tests venv installs, so
 # app/tests/test_hf_publish_real_hub.py runs against exactly this version.
 huggingface_hub==1.23.0
 # 042: AES-256-GCM for the per-student Hugging Face token (services/hf_credentials.py).
-cryptography==49.0.0
+cryptography==50.0.2
 # 2026-11-10: the access token is verified locally against the project's JWKS
 # (services/jwt_auth.py). The [crypto] extra is the cryptography pinned above.
 PyJWT[crypto]==2.15.1

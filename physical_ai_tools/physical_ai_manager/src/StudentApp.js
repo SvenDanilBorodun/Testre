@@ -412,9 +412,9 @@ function StudentApp() {
 
   // Audit F27: the previous blunt-force teardown
   // (document.querySelectorAll('img[src*="/stream"]')) was a safety
-  // net for ImageGridCell.js's effect race. F26 fixes that race
-  // with effect-scoped cancel tokens, so the per-component cleanup
-  // now reliably tears down each stream. Keeping the global sweep
+  // net for ImageGridCell.js's effect race. Since 2.41.9 every
+  // picture is read by its own stream reader (hooks/useMjpegStream),
+  // which closes its connection on unmount. Keeping the global sweep
   // here would tear down freshly-mounted stream components in
   // sibling subtrees (the bug §F27 calls out).
 

@@ -204,8 +204,14 @@ function ghostOf(g) {
 }
 
 function tablePlanOf(h) {
+  const plan = h.plan.map(planEntryOf).filter(Boolean);
   return {
-    plan: h.plan.map(planEntryOf).filter(Boolean),
+    plan,
+    // No spot left open: the capture has ended and the robot solves (service.py
+    // sets `run.solving`, stops the looks and keeps publishing this state, with
+    // its `preview`, until the result). The page pauses the live picture meanwhile.
+    captureComplete: h.spot === null && plan.length > 0
+      && plan.every((e) => e.status === 'done' || e.status === 'skipped'),
     spot: finite(h.spot) ? h.spot : null,
     ghost: ghostOf(h.ghost),
     match: MATCHES.includes(h.match) ? h.match : 'none',
@@ -249,6 +255,10 @@ function handheldOf(state) {
       far: finite(h.far) ? h.far : 0,
       distancePhotos: finite(h.distance_photos) ? h.distance_photos : 2,
       next: nextOf(h.next),
+      // A robot from 2.41.4 to 2.41.6 sends `next: null` exactly when its set
+      // is complete (handheld.next_need), i.e. while it solves; a malformed
+      // `next` is not taken for that.
+      captureComplete: h.next === null,
     });
   }
   if (Array.isArray(h.plan)) Object.assign(out, tablePlanOf(h));

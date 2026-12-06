@@ -18,7 +18,11 @@
 //
 // Presentational in the sense that matters: the service call is injected
 // (`fetchTopics`), so nothing here touches Redux or rosbridge directly;
-// ImageGridCell (bare) draws the stream.
+// ImageGridCell (bare) draws the stream. A failed stream stays mounted (only
+// hidden): its reader (hooks/useMjpegStream) keeps reconnecting, and when the
+// picture comes back (`onStreamRecovered`) the tile shows it again (2.41.9).
+// While /edubotics/signal_status says the camera delivers (`ok`, `slow`), a lost
+// picture gets a fresh backoff instead of waiting out a long one.
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import ImageGridCell from '../ImageGridCell';
@@ -68,6 +72,8 @@ function Tile({ tile, index, label, badge, fallbackText, isActive, answered }) {
             idx={index}
             isActive={isActive}
             onStreamError={() => setFailed(true)}
+            onStreamRecovered={() => setFailed(false)}
+            sourceLive={badge ? badge.verdict === 'ok' || badge.verdict === 'slow' : undefined}
           />
         </div>
       ) : null}

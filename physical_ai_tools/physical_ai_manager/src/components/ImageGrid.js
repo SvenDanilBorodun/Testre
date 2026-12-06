@@ -106,35 +106,11 @@ export default function ImageGrid({ isActive = true }) {
     fetchTopicList();
   }, [getImageTopicList, autoAssignTopics, dispatch]);
 
-  // Cleanup all image streams when component unmounts
-  useEffect(() => {
-    return () => {
-      console.log('ImageGrid unmounting - cleaning up all streams');
-
-      // Clear all image streams when ImageGrid unmounts
-      layout.forEach((_, idx) => {
-        // Clean up images by ID
-        const imgById = document.querySelector(`#img-stream-${idx}`);
-        if (imgById) {
-          imgById.src = '';
-          if (imgById.parentNode) {
-            imgById.parentNode.removeChild(imgById);
-          }
-          console.log(`ImageGrid cleanup: removed img with id img-stream-${idx}`);
-        }
-      });
-
-      // Clean up all streaming images without IDs (perform query only once)
-      const streamingImgs = document.querySelectorAll('img[src*="/stream"]');
-      streamingImgs.forEach((img, streamIdx) => {
-        img.src = '';
-        if (img.parentNode) {
-          img.parentNode.removeChild(img);
-        }
-        console.log(`ImageGrid cleanup: removed streaming img ${streamIdx}`);
-      });
-    };
-  }, []);
+  // No document-wide stream sweep on unmount: every cell's reader
+  // (hooks/useMjpegStream, 2.41.9) closes its own connection and frees its
+  // frames when the cell unmounts, and a picture's src is a blob URL now, which
+  // the old `img[src*="/stream"]` sweep could not find anyway (F27: such a
+  // sweep also tore down the streams of sibling pages).
 
   const handlePlusClick = (idx) => {
     setSelectedIdx(idx);

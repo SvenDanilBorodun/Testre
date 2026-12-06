@@ -14,7 +14,9 @@
 //   * 3D-Modell — the existing `UrdfTwin`, mirroring /joint_states onto the
 //     URDF of the detected arm family (omx_f / v1).
 //   * Kamera    — the scene camera's MJPEG stream, the same web_video_server
-//     URL shape `CameraFeedOverlay` uses.
+//     URL shape `CameraFeedOverlay` uses, read by hooks/useMjpegStream like
+//     every camera picture (2.41.9: it reconnects by itself, and the chip says
+//     so while it does).
 //
 // THREE THINGS HERE ARE LOAD-BEARING:
 //
@@ -25,7 +27,7 @@
 //     import would pull three.js in for every student on every load.
 //
 //  2. The camera never starts by itself. Each MJPEG stream costs 5–8 Mbps
-//     (`ImageGridCell` carries the explicit warning), and thirty students
+//     (measured by audit F26), and thirty students
 //     landing on a page that auto-opens a stream is a different product from
 //     thirty students landing on a 3D model. The twin is the default; the
 //     camera is one deliberate click.
@@ -34,16 +36,21 @@
 //     watchdogged (3 s) and NOT a latch. A dead feed turns the dot grey and
 //     says so, instead of leaving a green dot over a frozen pose.
 
-import React, { Suspense, useCallback, useMemo, useState } from 'react';
+import React, { Suspense, useCallback, useMemo, useRef, useState } from 'react';
 import { useSelector } from 'react-redux';
 
 import { Led, RobotIcon, Screen } from '../sucher';
 import { releasePointerFocus } from '../sucher/pointerFocus';
-import { STREAM_QUALITY } from '../../constants/streamConfig';
+import { STREAM_QUALITY, STREAM_RECONNECTING_DE } from '../../constants/streamConfig';
+import useMjpegStream from '../../hooks/useMjpegStream';
+import { videoStreamUrl } from '../../utils/mjpegStream';
 import { usePiMode, videoStreamBase } from '../../utils/piMode';
 import { robotDisplayName, robotHelpText } from '../../utils/robotIdentity';
 
 const UrdfTwin = React.lazy(() => import('../UrdfTwin'));
+
+// The „Kamera" key's title while the robot has not yet answered which cameras it has.
+export const CAMERA_SEARCHING_DE = 'Kamera wird gesucht …';
 
 // Student-scoped: a personal preference about their own workspace, so it is
 // registered in utils/sessionScope.js::STUDENT_SCOPED_KEYS and scrubbed at
@@ -73,16 +80,17 @@ export function pickSceneTopic(topics) {
 }
 
 /**
- * web_video_server's `compressed` transport appends `/compressed` itself, so
- * it must receive the BARE topic — passing the suffixed name makes it
- * subscribe to `<topic>/compressed/compressed`, which has no publisher and
- * yields a black feed. Same rule (and the same bug) as CameraFeedOverlay.
+ * The hero's stream URL: utils/mjpegStream.js::videoStreamUrl, the one
+ * builder of every camera stream URL. It hands web_video_server the BARE
+ * topic (the `compressed` transport appends `/compressed` itself; a suffixed
+ * name subscribes to `<topic>/compressed/compressed`, which has no publisher
+ * and yields a black feed), and it passes the topic RAW, never URL-encoded:
+ * web_video_server does not decode its query, so `topic=%2Fscene%2Fimage_raw`
+ * names no topic and the hero streamed nothing (2.41.9; found by spec C's
+ * verification, OQ-C7). The reader adds the per-attempt token.
  */
 export function streamUrlFor(topic, base) {
-  if (!topic) return '';
-  const bare = topic.endsWith('/compressed') ? topic.slice(0, -'/compressed'.length) : topic;
-  return `${base}/stream?quality=${STREAM_QUALITY}&type=ros_compressed`
-    + `&default_transport=compressed&topic=${encodeURIComponent(bare)}`;
+  return videoStreamUrl(topic, { base, quality: STREAM_QUALITY });
 }
 
 /**
@@ -90,11 +98,18 @@ export function streamUrlFor(topic, base) {
  *   HomePage and shared with the Health-Check card. One subscription, two
  *   surfaces: two liveness indicators that can disagree is worse than none,
  *   and it must NOT come from the twin, which is unmounted in camera view.
+ * @param {string[]|null} [imageTopics] — from hooks/useRobotImageTopics, owned
+ *   by HomePage and shared with the Health-Check card: the robot's camera
+ *   topics, null until it answered. NOT `state.ros.imageTopicList`, which only
+ *   the Aufnahme / Inferenz grid writes (a fresh session read [] there and the
+ *   „Kamera" key stayed disabled until the student had opened one of those).
+ * @param {boolean} [camerasSearching] — the same hook: an ask (or one of its
+ *   bounded retries) is still to come, so „no topics" means „not answered
+ *   yet", never „no camera".
  */
-export default function RobotHero({ jointsLive = null }) {
+export default function RobotHero({ jointsLive = null, imageTopics = null, camerasSearching = false }) {
   const { piMode } = usePiMode();
   const rosHost = useSelector((s) => s.ros.rosHost);
-  const imageTopicList = useSelector((s) => s.ros.imageTopicList);
   const heartbeatStatus = useSelector((s) => s.tasks.heartbeatStatus);
   const robotType = useSelector((s) => s.tasks.taskStatus.robotType);
   const robotProfile = useSelector((s) => s.tasks.taskStatus.robotProfile);
@@ -105,7 +120,7 @@ export default function RobotHero({ jointsLive = null }) {
   const connected = heartbeatStatus === 'connected';
   const name = robotDisplayName(caps, robotProfile, robotType);
   const help = robotHelpText(caps);
-  const sceneTopic = useMemo(() => pickSceneTopic(imageTopicList), [imageTopicList]);
+  const sceneTopic = useMemo(() => pickSceneTopic(imageTopics), [imageTopics]);
   const cameraAvailable = connected && !!sceneTopic;
   const streamUrl = useMemo(
     () => (cameraAvailable ? streamUrlFor(sceneTopic, videoStreamBase(rosHost, piMode)) : ''),
@@ -126,6 +141,18 @@ export default function RobotHero({ jointsLive = null }) {
   // WITHOUT rewriting their choice, so the camera comes back when it does.
   const effectiveView = view === VIEW_CAMERA && !cameraAvailable ? VIEW_TWIN : view;
 
+  // „Not answered yet" is not „no camera": while the robot is still being
+  // asked, the key says so.
+  let cameraKeyTitle = 'Keine Kamera erkannt';
+  if (cameraAvailable) cameraKeyTitle = 'Livebild der Kamera zeigen';
+  else if (connected && camerasSearching && imageTopics === null) cameraKeyTitle = CAMERA_SEARCHING_DE;
+
+  // The stream is read only while the camera view is shown (one deliberate
+  // click, see 2. above); the chip is live only while frames arrive.
+  const imgRef = useRef(null);
+  const showCamera = connected && effectiveView === VIEW_CAMERA && !!streamUrl;
+  const camera = useMjpegStream(showCamera ? streamUrl : '', imgRef);
+
   // A real view switch (the two buttons below) releases the pointer focus on a
   // mouse click, like every Sucher key (D11).
   const pick = (next) => (event) => {
@@ -144,9 +171,10 @@ export default function RobotHero({ jointsLive = null }) {
         </Suspense>
       )}
 
-      {connected && effectiveView === VIEW_CAMERA && streamUrl && (
+      {showCamera && (
         <img
-          src={streamUrl}
+          ref={imgRef}
+          data-stream={streamUrl}
           alt={`Livebild der Kamera ${sceneTopic}`}
           className="absolute inset-0 w-full h-full object-contain"
         />
@@ -170,8 +198,12 @@ export default function RobotHero({ jointsLive = null }) {
             </span>
           ) : (
             <span className="su-hero__chip">
-              <Led tone="ok" pulse="breathe" size={8} />
-              <span>Kamerabild</span>
+              <Led
+                tone={camera.status === 'live' ? 'ok' : 'off'}
+                pulse={camera.status === 'live' ? 'breathe' : 'none'}
+                size={8}
+              />
+              <span>{camera.lost ? STREAM_RECONNECTING_DE : 'Kamerabild'}</span>
             </span>
           )
         ) : (
@@ -197,7 +229,7 @@ export default function RobotHero({ jointsLive = null }) {
           onClick={pick(VIEW_CAMERA)}
           disabled={!cameraAvailable}
           aria-pressed={effectiveView === VIEW_CAMERA}
-          title={cameraAvailable ? 'Livebild der Kamera zeigen' : 'Keine Kamera erkannt'}
+          title={cameraKeyTitle}
         >
           Kamera
         </button>

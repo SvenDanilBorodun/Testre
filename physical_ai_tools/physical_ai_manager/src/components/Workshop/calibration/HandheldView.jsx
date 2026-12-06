@@ -26,16 +26,13 @@
 import React from 'react';
 import Icon from '../../icons/Icon';
 import TablePlanView from './TablePlanView';
-import { PICTURE_RETRY_MS, usePreviewStream } from './usePreviewStream';
+import { usePreviewStream } from './usePreviewStream';
 import {
   CALIBRATION_DE,
   HANDHELD_AREA_COLS_DE,
   HANDHELD_AREA_ROWS_DE,
   fillDe,
 } from './calibrationCopy';
-
-// The retry of a picture that did not come lives with the stream (usePreviewStream); its name stays importable here.
-export { PICTURE_RETRY_MS };
 
 // The robot's size classes of the plate step (handheld.py before 2.41.4): 0 = farther away, 1 = near.
 const SIZE_CLASSES = [
@@ -106,7 +103,7 @@ function PlateGrid({ handheld, onCancel, disabled }) {
 // ── the Kamera-Tafel held in front of the camera (2.41.4–2.41.6): the live picture ──
 function LivePicture({ handheld }) {
   const { preview, cols, rows } = handheld;
-  const { src, broken, onError } = usePreviewStream(preview.topic);
+  const { imgRef, streamUrl, lost } = usePreviewStream(preview.topic, { paused: Boolean(handheld.captureComplete) });
   const done = new Set((handheld.areasDone || []).map(([c, r]) => `${c}:${r}`));
   const next = handheld.next && handheld.next.kind === 'area' ? `${handheld.next.area[0]}:${handheld.next.area[1]}` : null;
   const cells = [];
@@ -140,17 +137,18 @@ function LivePicture({ handheld }) {
   return (
     <figure className="flex flex-col gap-1">
       <div className="relative w-full overflow-hidden rounded-md bg-black" style={{ aspectRatio: `${preview.width} / ${preview.height}` }}>
-        {broken ? (
-          <p className="absolute inset-0 flex items-center justify-center text-sm text-white/80">
-            {CALIBRATION_DE.HANDHELD_PICTURE_MISSING}
-          </p>
-        ) : (
+        {streamUrl && (
           <img
-            src={src}
+            ref={imgRef}
+            data-stream={streamUrl}
             alt={CALIBRATION_DE.HANDHELD_PICTURE}
-            onError={onError}
             className="absolute inset-0 block h-full w-full object-fill"
           />
+        )}
+        {lost && (
+          <p className="absolute inset-0 flex items-center justify-center bg-black/60 text-sm text-white/80">
+            {CALIBRATION_DE.HANDHELD_PICTURE_MISSING}
+          </p>
         )}
         <ol
           aria-label={CALIBRATION_DE.HANDHELD_GRID}

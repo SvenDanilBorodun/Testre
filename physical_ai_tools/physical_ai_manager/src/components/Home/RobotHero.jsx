@@ -77,12 +77,19 @@ export function pickSceneTopic(topics) {
  * it must receive the BARE topic — passing the suffixed name makes it
  * subscribe to `<topic>/compressed/compressed`, which has no publisher and
  * yields a black feed. Same rule (and the same bug) as CameraFeedOverlay.
+ *
+ * The topic goes into the URL as it is, never URL-encoded: web_video_server
+ * does not decode its query, so `topic=%2Fscene%2Fimage_raw` names no topic and
+ * the hero streamed nothing (2.41.9; found by spec C's verification, OQ-C7).
+ * The other three stream builders (ImageGridCell, CameraFeedOverlay,
+ * usePreviewStream) always passed it raw; a ROS topic name holds only letters,
+ * digits, `_` and `/`, which need no encoding in a query.
  */
 export function streamUrlFor(topic, base) {
   if (!topic) return '';
   const bare = topic.endsWith('/compressed') ? topic.slice(0, -'/compressed'.length) : topic;
   return `${base}/stream?quality=${STREAM_QUALITY}&type=ros_compressed`
-    + `&default_transport=compressed&topic=${encodeURIComponent(bare)}`;
+    + `&default_transport=compressed&topic=${bare}`;
 }
 
 /**

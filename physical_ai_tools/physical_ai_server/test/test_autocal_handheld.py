@@ -239,6 +239,295 @@ def test_a_tag_at_the_image_border_is_left_out():
 
 
 # ══════════════════════════════════════════════════════════════════════════
+# the table plan: the spots, their poses, what the camera sees there, the match
+# ══════════════════════════════════════════════════════════════════════════
+
+_PROFILE_OF = {'v1': 'v1_studio', 'omx': 'omx_full'}
+# Table 5.2 of the spec, in the student's order: (name, kind, x_m, y_m, turn_deg, lean_deg) in F.
+_PINNED_SPOTS = (
+    ('P1', 'flat', 0.10, -0.25, 0.0, 90.0),
+    ('P2', 'stand', 0.05, -0.25, 0.0, 30.0),
+    ('P3', 'stand', 0.05, -0.30, 40.0, 30.0),
+    ('P4', 'stand', 0.15, -0.30, -40.0, 50.0),
+    ('P5', 'flat', 0.10, 0.35, 0.0, 90.0),
+    ('P6', 'stand', 0.05, 0.25, -40.0, 30.0),
+    ('P7', 'stand', 0.05, 0.20, 40.0, 30.0),
+    ('P8', 'stand', 0.20, 0.25, 0.0, 50.0),
+)
+_PINNED_RESERVES = (
+    ('R1', 'stand', 0.10, -0.20, 0.0, 50.0),
+    ('R2', 'stand', 0.05, 0.25, 0.0, 30.0),
+    ('R3', 'stand', 0.05, 0.30, 40.0, 50.0),
+    ('R4', 'stand', 0.20, 0.25, -40.0, 50.0),
+)
+def _all_spots():
+    return tuple(HH.SPOTS) + tuple(HH.RESERVE_SPOTS)
+
+
+def _home(kind):
+    from physical_ai_server import robot_profiles as RP
+    return tuple(RP.ROBOT_PROFILES[_PROFILE_OF[kind]].home_joints_rad)
+
+
+def _observe(kind):
+    return tuple(SF.ARMS[kind]['observe_joints_rad'])
+
+
+def _sheet_samples_f(spot, n=(7, 9)):
+    """The 7 × 9 sample points of the whole sheet in F."""
+    R, c = HH.spot_pose(spot, 0.0)
+    hx, hy = HH.SHEET_HALF_M
+    return np.array([c + R[:, 0] * a + R[:, 1] * b for a in np.linspace(-hx, hx, n[0])
+                     for b in np.linspace(-hy, hy, n[1])])
+
+
+def _wrap_deg(a):
+    return (a + 180.0) % 360.0 - 180.0
+
+
+def test_the_spots_are_pinned():
+    assert [tuple(s) for s in HH.SPOTS] == list(_PINNED_SPOTS)
+    assert [tuple(s) for s in HH.RESERVE_SPOTS] == list(_PINNED_RESERVES)
+    names = [s.name for s in _all_spots()]
+    assert len(names) == len(set(names)) == 12
+    assert HH.SPOTS_BY_NAME == {s.name: s for s in _all_spots()}
+    width_mm, height_mm = SF.HANDHELD_BOARD['page_mm']
+    assert HH.SHEET_HALF_M == (height_mm / 2000.0, width_mm / 2000.0)
+    assert HH.Spot('X', 'flat', 0.1, 0.2) == ('X', 'flat', 0.1, 0.2, 0.0, 90.0)
+
+
+@pytest.mark.parametrize('kind', KINDS)
+def test_the_spot_poses(kind):
+    """A flat board: printed side up, its top toward −x (readable for a student in front), its centre at the spot.
+    A standing board: the foot's middle on the table at the spot, the whole bottom edge on the table, the printed
+    side's normal ``lean_deg`` above the table, facing the camera's foot turned by ``turn_deg``, leaning back AWAY
+    from the camera; R orthonormal and right-handed. In W (the arm's base axis offset) for both arms."""
+    from physical_ai_server.workflow.autocal import chain as CH
+    ax = CH.BASE_AXIS_X[kind]
+    hx, hy = HH.SHEET_HALF_M
+    for s in _all_spots():
+        R, c = HH.spot_pose(s, ax)
+        assert np.allclose(R.T @ R, np.eye(3), atol=1e-12) and np.linalg.det(R) == pytest.approx(1.0, abs=1e-12)
+        corners = {name: c + R[:, 0] * a + R[:, 1] * b for name, (a, b) in
+                   (('tl', (hx, hy)), ('tr', (hx, -hy)), ('br', (-hx, -hy)), ('bl', (-hx, hy)))}
+        if s.kind == 'flat':
+            assert np.allclose(R[:, 2], (0.0, 0.0, 1.0)) and np.allclose(R[:, 0], (-1.0, 0.0, 0.0)), s.name
+            assert np.allclose(c, (s.x_m + ax, s.y_m, 0.0), atol=1e-12)
+            assert HH.spot_facing_deg(s) is None
+            order = ('tl', 'tr', 'br', 'bl')
+        else:
+            mid = c - R[:, 0] * hx
+            assert np.allclose(mid, (s.x_m + ax, s.y_m, 0.0), atol=1e-12), s.name
+            assert abs(corners['bl'][2]) < 1e-12 and abs(corners['br'][2]) < 1e-12        # the foot on the table
+            assert math.degrees(math.asin(R[2, 2])) == pytest.approx(s.lean_deg, abs=1e-9)
+            facing = math.degrees(math.atan2(R[1, 2], R[0, 2]))
+            foot_az = math.degrees(math.atan2(SF.LENS_F[1] - s.y_m, SF.LENS_F[0] - s.x_m))
+            assert _wrap_deg(facing - foot_az - s.turn_deg) == pytest.approx(0.0, abs=1e-9), s.name
+            assert HH.spot_facing_deg(s) == pytest.approx(facing, abs=1e-9)
+            assert R[2, 0] > 0.0 and R[0, 0] * R[0, 2] + R[1, 0] * R[1, 2] < 0.0          # top up, leaning back
+            order = ('bl', 'br', 'tr', 'tl')
+        fp = HH.spot_footprint_f(s)
+        assert fp.shape == (4, 2)
+        want = np.array([corners[k][:2] - (ax, 0.0) for k in order])
+        assert np.allclose(fp, want, atol=1e-12), s.name
+
+
+@pytest.mark.parametrize('kind', KINDS)
+def test_every_spot_shows_all_24_tags_at_home_for_both_arms(kind):
+    for s in _all_spots():
+        assert HH.spot_seen_tags(s, kind, _home(kind), margin_px=30.0) == 24, s.name
+
+
+# The measured table (spec 5.3, the probes' exact rule, 30 px margin): 24 everywhere but P2 on the V1.
+_OBSERVE_SEEN = {('v1', 'P2'): 20}
+
+
+@pytest.mark.parametrize('kind', KINDS)
+def test_every_spot_shows_twenty_tags_at_the_observation_pose(kind):
+    seen = {s.name: HH.spot_seen_tags(s, kind, _observe(kind), margin_px=30.0) for s in _all_spots()}
+    assert seen == {s.name: _OBSERVE_SEEN.get((kind, s.name), 24) for s in _all_spots()}
+    assert min(seen.values()) >= HH.SPOT_MIN_TAGS
+    # P2 sits on SPOT_MIN_TAGS at 30 px: with the production margin it must stay usable, no reserve taken
+    assert HH.spot_seen_tags(HH.SPOTS_BY_NAME['P2'], kind, _observe(kind)) >= HH.SPOT_MIN_TAGS
+    assert HH.active_plan(kind, _observe(kind)) == HH.SPOTS
+    assert HH.active_plan(kind, _home(kind)) == HH.SPOTS
+
+
+@pytest.mark.parametrize('kind', KINDS)
+def test_every_spot_keeps_clear_of_the_tower_the_base_and_the_arm(kind):
+    for s in _all_spots():
+        samples = _sheet_samples_f(s)
+        for name, centre, rows, half in SF.TOWER_OBB_F:
+            local = (samples - np.asarray(centre)) @ np.asarray(rows)     # the box's columns are its axes in F
+            inside = np.all(np.abs(local) <= np.asarray(half) + 0.02, axis=1)
+            assert not inside.any(), (s.name, name)
+        r = np.hypot(samples[:, 0], samples[:, 1])
+        assert not np.any((samples[:, 2] < 0.12) & (r < 0.10)), s.name                # the base: no margin
+        for q in (_home(kind), _observe(kind)):
+            assert HH.spot_arm_clearance_m(s, kind, q) >= HH.SPOT_ARM_CLEAR_M, (s.name, q)
+    assert HH.spot_arm_clearance_m(HH.SPOTS[0], kind, None) == math.inf
+
+
+def test_every_sheet_stays_within_50_cm_beside_the_robot():
+    """D6: every sheet corner within 50 cm beside the robot's centre line, 30 cm behind it, 50 cm in front."""
+    for s in _all_spots():
+        fp = HH.spot_footprint_f(s)
+        assert fp[:, 0].min() >= -0.30 and fp[:, 0].max() <= 0.50 and np.abs(fp[:, 1]).max() <= 0.50, s.name
+
+
+# f.x − d.x of every turned spot (spec 5.2, measured): its sign says „nach hinten" (< 0) or „zum Roboter" (> 0).
+_TURN_FX_MINUS_DX = {'P3': -0.52, 'P4': 0.67, 'P6': -0.29, 'P7': 0.55, 'R3': 0.65, 'R4': -0.08}
+
+
+def test_the_labels_say_what_the_spot_is():
+    labels = T.HANDHELD_SPOT_LABELS_DE
+    assert set(labels) == {s.name for s in _all_spots()}
+    for s in _all_spots():
+        if s.kind == 'flat':
+            want = 'Flach, neben dem Roboter ' + ('auf der Seite ohne Turm' if s.y_m < 0 else 'auf der Turm-Seite')
+        else:
+            side = 'Seite ohne Turm' if s.y_m < 0 else 'Turm-Seite'
+            if s.turn_deg == 0.0:
+                turn = 'Marker zur Kamera'
+            else:
+                d = np.array([SF.LENS_F[0] - s.x_m, SF.LENS_F[1] - s.y_m])
+                d /= np.linalg.norm(d)
+                f = math.radians(HH.spot_facing_deg(s))
+                fx_dx = math.cos(f) - d[0]
+                assert fx_dx == pytest.approx(_TURN_FX_MINUS_DX[s.name], abs=0.01), s.name
+                turn = 'etwas nach hinten gedreht' if fx_dx < 0 else 'etwas zum Roboter gedreht'
+            lean = 'steil' if s.lean_deg < 45 else 'weit zurückgelehnt'
+            want = f'Stehend, {side}: {turn}, {lean}'
+        assert labels[s.name] == want, s.name
+
+
+def _rot(axis, deg):
+    from physical_ai_server.workflow.autocal import chain as CH
+    a = np.asarray(axis, dtype=np.float64)
+    return CH.rodrigues(a / np.linalg.norm(a) * math.radians(deg))
+
+
+def _contract_look(spot, kind, R_c, t_c, *, scale=1.0):
+    """The board's tags as the contract camera with the nominal lens sees them at the camera-frame pose
+    ``(R_c, t_c)``, printed at ``scale``: noise-free, every tag fully in the image."""
+    P = HS.Board(sx=scale, sy=scale).points()
+    uv = KB(*HH._LENS0).project(np.einsum('ij,nj->ni', R_c, P) + t_c)
+    out = {}
+    for k, tid in enumerate(BOARD_IDS):
+        c = uv[4 * k:4 * k + 4]
+        if np.all(np.isfinite(c)) and c[:, 0].min() > 0 and c[:, 1].min() > 0 and c[:, 0].max() < W - 1 \
+                and c[:, 1].max() < H - 1:
+            out[tid] = np.roll(c, 1, axis=0)
+    return out
+
+
+def _detected_match(spot, kind, R_c, t_c, **kw):
+    seen = _contract_look(spot, kind, R_c, t_c, **kw)
+    assert len(seen) >= HH.BOARD_MIN_TAGS, (spot.name, len(seen))
+    target = HH.board_target()
+    _ids, points, pixels = HH.order_corners(target, seen)
+    R_det, t_det = HH._homography_pose(points, pixels, HH._LENS0, target.pitch_m)
+    return HH.spot_match(spot, kind, R_det, t_det)
+
+
+@pytest.mark.parametrize('kind', KINDS)
+def test_a_board_within_the_tolerances_matches_and_outside_does_not(kind):
+    """Synthetic detections from the contract camera (the nominal lens): the board's centre ray turned off the
+    spot's by 4.9° matches, by 5.1° not; its normal turned by 14.9° matches, by 15.1° not; up to twice the
+    tolerances is ``close``; a flat board at any spin matches (only its normal is judged)."""
+    for s in (HH.SPOTS_BY_NAME['P1'], HH.SPOTS_BY_NAME['P3'], HH.SPOTS_BY_NAME['P8']):
+        R_p, t_p = HH.spot_in_camera(s, kind)
+        side = np.cross(t_p, R_p[:, 2])                       # ⟂ the ray and the normal
+        assert _detected_match(s, kind, R_p, t_p) == pytest.approx((0.0, 0.0), abs=1e-6)
+        for deg, want in ((4.9, 'in_place'), (5.1, 'close'), (9.9, 'close'), (10.1, 'off')):
+            ray, normal = _detected_match(s, kind, R_p, _rot(side, deg) @ t_p)
+            assert ray == pytest.approx(deg, abs=1e-4) and normal == pytest.approx(0.0, abs=1e-4)
+            assert HH.match_state(ray, normal) == want, (s.name, deg)
+        for deg, want in ((14.9, 'in_place'), (15.1, 'close'), (29.9, 'close'), (30.1, 'off')):
+            ray, normal = _detected_match(s, kind, _rot(side, deg) @ R_p, t_p)
+            assert normal == pytest.approx(deg, abs=1e-4) and ray == pytest.approx(0.0, abs=1e-4)
+            assert HH.match_state(ray, normal) == want, (s.name, deg)
+    flat = HH.SPOTS_BY_NAME['P5']
+    R_p, t_p = HH.spot_in_camera(flat, kind)
+    for spin in (37.0, 90.0, 180.0, -123.0):
+        got = _detected_match(flat, kind, R_p @ _rot((0.0, 0.0, 1.0), spin), t_p)
+        assert HH.match_state(*got) == 'in_place' and max(got) < 1e-4, (spin, got)
+    assert HH.match_state(5.0, 15.0) == 'in_place' and HH.match_state(10.0, 30.0) == 'close'
+    assert HH.match_state(float('nan'), 0.0) == 'off'
+
+
+@pytest.mark.parametrize('scale', [0.85, 1.15])
+def test_the_match_does_not_see_the_print_size(scale):
+    """A board printed smaller or larger, lying exactly at the spot: the homography pose under the nominal model
+    is the sheet's centre further or nearer along the SAME ray, the normal the same — ``in_place``."""
+    for kind in KINDS:
+        for s in _all_spots():
+            R_p, t_p = HH.spot_in_camera(s, kind)
+            ray, normal = _detected_match(s, kind, R_p, t_p, scale=scale)
+            assert HH.match_state(ray, normal) == 'in_place' and max(ray, normal) < 1e-4, (kind, s.name)
+
+
+def _limits(kind):
+    from physical_ai_server.workflow import ik_solver, v1_ik
+    return (v1_ik.V1IKSolver() if kind == "v1" else ik_solver.IKSolver()).joint_limits
+
+
+def _one_hidden_spot(kind, side):
+    """A joint vector inside the joint limits for which exactly one primary spot is unusable, on ``side`` (the
+    sign of its y), with that spot (a deterministic grid)."""
+    lim = _limits(kind)
+    grid = [np.linspace(lo, hi, n) for (lo, hi), n in zip(lim[:4], (13, 7, 7, 5))]
+    for q1 in grid[0]:
+        for q2 in grid[1]:
+            for q3 in grid[2]:
+                for q4 in grid[3]:
+                    q = (float(q1), float(q2), float(q3), float(q4), 0.0)
+                    bad = [s for s in HH.SPOTS
+                           if HH.spot_seen_tags(s, kind, q) < HH.SPOT_MIN_TAGS
+                           or HH.spot_arm_clearance_m(s, kind, q) < HH.SPOT_ARM_CLEAR_M]
+                    if len(bad) == 1 and np.sign(bad[0].y_m) == side:
+                        return q, bad[0]
+    raise AssertionError('no joint vector hides exactly one spot')
+
+
+@pytest.mark.parametrize('side', [-1, 1])
+@pytest.mark.parametrize('kind', KINDS)
+def test_the_plan_takes_a_reserve_for_a_spot_the_arm_hides(kind, side):
+    """The arm swung over one spot: the first usable reserve on that spot's side takes its place (on the tower
+    side that is not the first reserve of the list, so the side is what decides)."""
+    assert HH.active_plan(kind, None) == HH.SPOTS
+    q, hidden = _one_hidden_spot(kind, side)
+
+    def usable(s):
+        return (HH.spot_seen_tags(s, kind, q) >= HH.SPOT_MIN_TAGS
+                and HH.spot_arm_clearance_m(s, kind, q) >= HH.SPOT_ARM_CLEAR_M)
+    same = [r for r in HH.RESERVE_SPOTS if (r.y_m < 0) == (hidden.y_m < 0) and usable(r)]
+    either = [r for r in HH.RESERVE_SPOTS if usable(r)]
+    want = (same or either)[0] if (same or either) else None
+    plan = HH.active_plan(kind, q)
+    expected = tuple((want if s == hidden else s) for s in HH.SPOTS if s != hidden or want is not None)
+    assert plan == expected, (q, hidden.name, [s.name for s in plan])
+    assert hidden not in plan and want in plan and np.sign(want.y_m) == side
+    assert HH.plan_with_reserves(kind, q) == (plan, tuple(r for r in either if r not in plan))
+
+
+def _named_photo(spot):
+    return HH.Photo('board', (), np.zeros((0, 3)), np.zeros((0, 2)), 0.1, np.eye(3), np.zeros(3), 0.0, None, 0.5,
+                    (0.0, 0.0), {}, (), spot=spot)
+
+
+def test_enough_needs_six_photos_four_of_them_standing():
+    stand = ['P2', 'P3', 'P4', 'P6', 'P7', 'P8']
+    assert HH.enough([_named_photo(n) for n in ['P1', 'P5'] + stand[:4]])
+    assert not HH.enough([_named_photo(n) for n in ['P1', 'P5', 'P1'] + stand[:3]])
+    assert not HH.enough([_named_photo(n) for n in stand[:5]])
+    assert HH.enough([_named_photo(n) for n in stand])
+    assert HH.enough([_named_photo('') for _ in range(6)])              # a spot-less photo counts as standing
+    assert not HH.enough([])
+    assert (HH.MIN_PHOTOS, HH.MIN_STAND_PHOTOS) == (6, 4)
+
+
+# ══════════════════════════════════════════════════════════════════════════
 # the photo: steady, checked on its own, new
 # ══════════════════════════════════════════════════════════════════════════
 
@@ -256,6 +545,11 @@ _SHIPPED_NUMBERS = (
     ('MAX_RESUMES', 2),
     ('BOW_MAX_M', 0.008), ('QUALITY_VERY_GOOD_PX', 0.25), ('QUALITY_GOOD_PX', 0.35),
     ('FORMAT_VERSION', 1),
+    # the table plan
+    ('SPOT_RAY_TOL_DEG', 5.0), ('SPOT_NORMAL_TOL_DEG', 15.0), ('SPOT_CLOSE_FACTOR', 2.0), ('SPOT_MIN_TAGS', 20),
+    ('SPOT_ARM_CLEAR_M', 0.03), ('ARM_LINK_RADIUS_M', 0.035), ('SHEET_HALF_M', (0.105, 0.1485)),
+    ('REST_PX_S', 8.0), ('REST_LOOKS', 3), ('REST_S', 0.4), ('PHOTO_TRIES', 3), ('MIN_PHOTOS', 6),
+    ('MIN_STAND_PHOTOS', 4), ('VIEW_ROTATION_DEG', 180),
 )
 
 

@@ -80,6 +80,7 @@ import numpy as np
 from physical_ai_server.workflow import scene_fixture as _sf
 from physical_ai_server.workflow.autocal import arm_check as _ac
 from physical_ai_server.workflow.autocal import chain, lm
+from physical_ai_server.workflow.autocal import mat_check as _mc
 from physical_ai_server.workflow.autocal import store as _store
 from physical_ai_server.workflow.autocal import tags as _tags
 from physical_ai_server.workflow.autocal import texts_de as _t
@@ -114,6 +115,24 @@ NEAR_MAX_M = 0.35
 FAR_MIN_M = 0.45
 DISTANCE_PHOTOS = 2
 HINT_EVENT_S = 1.5
+
+# ── the table plan ───────────────────────────────────────────────────────────
+SPOT_RAY_TOL_DEG = 5.0
+SPOT_NORMAL_TOL_DEG = 15.0
+SPOT_CLOSE_FACTOR = 2.0
+SPOT_MIN_TAGS = 20
+SPOT_ARM_CLEAR_M = 0.03
+ARM_LINK_RADIUS_M = 0.035
+SHEET_HALF_M = (0.105, 0.1485)      # the A4 sheet's half extents (x: half its height, y: half its width): page_mm / 2000
+REST_PX_S = 8.0
+REST_LOOKS = 3
+REST_S = 0.4
+PHOTO_TRIES = 3
+MIN_PHOTOS = 6
+MIN_STAND_PHOTOS = 4
+VIEW_ROTATION_DEG = 180
+_SIGHT_SHORT_M = 0.01               # a corner's line of sight ends this short of the corner (the board hides nothing)
+_SHEET_SAMPLES = (7, 9)             # the sheet's sample points for the arm's clearance (along x, along y)
 
 # ── the solve ────────────────────────────────────────────────────────────────
 RMS_MAX_PX = 0.5
@@ -358,6 +377,7 @@ class Photo(NamedTuple):
     centre_px: tuple
     areas: dict
     dropped: tuple
+    spot: str = ''
 
 
 def tilt_of(R):
@@ -381,10 +401,11 @@ def area_of(u, v, width, height):
             min(max(int(v * GRID_ROWS / height), 0), GRID_ROWS - 1))
 
 
-def make_photo(target: Target, fit: ViewFit, width, height) -> Photo:
-    """The photo of a view that passed its own check. Its pose (the tilt, the distance, the solve's start) is the
-    homography pose under the NOMINAL lens: the own fit's focal length is free, and for a view facing the camera
-    focal length and distance trade off, so its distance could be anything."""
+def make_photo(target: Target, fit: ViewFit, width, height, spot='') -> Photo:
+    """The photo of a view that passed its own check, taken at the plan's spot ``spot`` (its name; ``''``: none).
+    Its pose (the tilt, the distance, the solve's start) is the homography pose under the NOMINAL lens: the own
+    fit's focal length is free, and for a view facing the camera focal length and distance trade off, so its
+    distance could be anything."""
     R, t = _homography_pose(fit.points, fit.pixels, _LENS0, target.pitch_m)
     tilt, edge = tilt_of(R)
     areas: dict = {}
@@ -393,7 +414,7 @@ def make_photo(target: Target, fit: ViewFit, width, height) -> Photo:
         areas[key] = areas.get(key, 0) + 1
     centre = fit.pixels.mean(axis=0)
     return Photo(target.name, fit.ids, fit.points, fit.pixels, fit.rms_px, R, t, tilt, edge,
-                 float(np.linalg.norm(t)), (float(centre[0]), float(centre[1])), areas, fit.dropped)
+                 float(np.linalg.norm(t)), (float(centre[0]), float(centre[1])), areas, fit.dropped, str(spot))
 
 
 def _normal(R):
@@ -414,6 +435,268 @@ def is_new(photo: Photo, photos) -> bool:
         if moved < NEW_MOVE_PX and turned < NEW_TILT_DEG and ratio < NEW_DISTANCE_FRAC:
             return False
     return True
+
+
+# ── the table plan: where the board rests ───────────────────────────────────
+class Spot(NamedTuple):
+    """One resting place of the board on the table, in the fixture frame F (metres, degrees). ``kind``
+    ``'flat'``: lying, printed side up, its centre at ``(x_m, y_m)``, the sheet's top toward the robot (−x).
+    ``'stand'``: on its long bottom edge (the foot), the foot's middle at ``(x_m, y_m)``, its printed side facing
+    the camera's foot (``scene_fixture.LENS_F``'s x, y) turned by ``turn_deg`` (counter-clockwise from above) and
+    leaning back so that its normal stands ``lean_deg`` above the table (90 would be flat)."""
+
+    name: str
+    kind: str
+    x_m: float
+    y_m: float
+    turn_deg: float = 0.0
+    lean_deg: float = 90.0
+
+
+# The pinned plan in the student's order (one side, then the other; on each side the flat spot first, then three
+# standing ones at nearly the same place, turned three ways) and its reserves. Why these: the module docstring.
+SPOTS = (
+    Spot('P1', 'flat', 0.10, -0.25),
+    Spot('P2', 'stand', 0.05, -0.25, 0.0, 30.0),
+    Spot('P3', 'stand', 0.05, -0.30, 40.0, 30.0),
+    Spot('P4', 'stand', 0.15, -0.30, -40.0, 50.0),
+    Spot('P5', 'flat', 0.10, 0.35),
+    Spot('P6', 'stand', 0.05, 0.25, -40.0, 30.0),
+    Spot('P7', 'stand', 0.05, 0.20, 40.0, 30.0),
+    Spot('P8', 'stand', 0.20, 0.25, 0.0, 50.0),
+)
+RESERVE_SPOTS = (
+    Spot('R1', 'stand', 0.10, -0.20, 0.0, 50.0),
+    Spot('R2', 'stand', 0.05, 0.25, 0.0, 30.0),
+    Spot('R3', 'stand', 0.05, 0.30, 40.0, 50.0),
+    Spot('R4', 'stand', 0.20, 0.25, -40.0, 50.0),
+)
+SPOTS_BY_NAME = {s.name: s for s in SPOTS + RESERVE_SPOTS}
+
+# The sheet's corners in the board frame B: top-left, top-right, bottom-right, bottom-left on the sheet (x toward
+# the sheet's top, y toward its left edge).
+_SHEET_CORNERS_B = np.array([(SHEET_HALF_M[0], SHEET_HALF_M[1], 0.0), (SHEET_HALF_M[0], -SHEET_HALF_M[1], 0.0),
+                             (-SHEET_HALF_M[0], -SHEET_HALF_M[1], 0.0), (-SHEET_HALF_M[0], SHEET_HALF_M[1], 0.0)])
+
+
+def _board_corners_b() -> np.ndarray:
+    """``(96, 3)`` the board's tag corners in B, model order (row-major over the tags, ``tag_corners_xy`` each)."""
+    target = board_target()
+    return np.concatenate([target.model[tid] for tid in target.ids])
+
+
+_BOARD_CORNERS_B = _board_corners_b()
+
+
+def _board_R(normal, top) -> np.ndarray:
+    """The board's rotation: its columns the board's x (``top``, made ⟂ ``normal``), y = z × x and z (``normal``)."""
+    z = np.asarray(normal, dtype=np.float64)
+    z = z / np.linalg.norm(z)
+    x = np.asarray(top, dtype=np.float64)
+    x = x - z * float(x @ z)
+    x = x / np.linalg.norm(x)
+    return np.stack([x, np.cross(z, x), z], axis=1)
+
+
+def _foot_azimuth_deg(spot) -> float:
+    """The azimuth (F, degrees) from the spot to the camera's foot."""
+    return math.degrees(math.atan2(_sf.LENS_F[1] - spot.y_m, _sf.LENS_F[0] - spot.x_m))
+
+
+def spot_pose(spot, base_axis_x) -> tuple:
+    """``(R, c)`` of the board resting at ``spot`` in W (= F + ``(base_axis_x, 0, 0)``): R's columns the board's
+    x, y, z axes (the sheet's top, its left edge, out of the printed side), ``c`` the sheet's centre (metres).
+    A flat board's spin is free on the table; this is its pose with the sheet's top toward −x."""
+    off = np.array([float(base_axis_x), 0.0, 0.0])
+    if spot.kind == 'flat':
+        return _board_R((0.0, 0.0, 1.0), (-1.0, 0.0, 0.0)), np.array([spot.x_m, spot.y_m, 0.0]) + off
+    if spot.kind != 'stand':
+        raise ValueError(f'not a spot kind: {spot.kind!r}')
+    psi = math.radians(_foot_azimuth_deg(spot) + spot.turn_deg)
+    lam = math.radians(spot.lean_deg)
+    normal = np.array([math.cos(psi) * math.cos(lam), math.sin(psi) * math.cos(lam), math.sin(lam)])
+    top = np.array([-math.cos(psi) * math.sin(lam), -math.sin(psi) * math.sin(lam), math.cos(lam)])
+    c = np.array([spot.x_m, spot.y_m, 0.0]) + top * SHEET_HALF_M[0]
+    return _board_R(normal, top), c + off
+
+
+def spot_in_camera(spot, kind) -> tuple:
+    """``(R_p, t_p)``: the board at ``spot`` in the CONTRACT camera's frame (``mat_check.contract_camera`` of arm
+    ``kind``; ``X_c = R_p·X_B + t_p``, metres)."""
+    ax = chain.BASE_AXIS_X[kind]
+    R, c = spot_pose(spot, ax)
+    R0, t0 = _mc.contract_camera(ax)
+    return np.einsum('ij,jk->ik', R0, R), np.einsum('ij,j->i', R0, c) + t0
+
+
+def spot_footprint_f(spot) -> np.ndarray:
+    """``(4, 2)`` the sheet's corners projected on the table (F, x and y, metres): a standing spot's foot first —
+    ``[bottom-left, bottom-right, top-right, top-left]`` —, a flat spot's ``[top-left, top-right, bottom-right,
+    bottom-left]``."""
+    R, c = spot_pose(spot, 0.0)
+    corners = c + np.einsum('ij,nj->ni', R, _SHEET_CORNERS_B)
+    order = (3, 2, 1, 0) if spot.kind == 'stand' else (0, 1, 2, 3)
+    return corners[list(order), :2].copy()
+
+
+def spot_facing_deg(spot):
+    """The azimuth (F, degrees, −180 … 180) the printed side of a standing spot faces (its normal's horizontal
+    part); ``None`` for a flat spot."""
+    if spot.kind == 'flat':
+        return None
+    R, _c = spot_pose(spot, 0.0)
+    return math.degrees(math.atan2(R[1, 2], R[0, 2]))
+
+
+def spot_outline_px(spot, kind):
+    """The ghost of ``spot`` in the CAPTURE picture of arm ``kind``'s contract camera with the nominal lens:
+    ``{'sheet': [[u, v] × 4], 'foot': [[u, v] × 2] | None}`` (pixels, the sheet's top-left, top-right,
+    bottom-right, bottom-left; a standing spot's foot = [bottom-left, bottom-right]), or ``None`` when a point is
+    not finite."""
+    ax = chain.BASE_AXIS_X[kind]
+    R, c = spot_pose(spot, ax)
+    R0, t0 = _mc.contract_camera(ax)
+    uv = _mc.project(c + np.einsum('ij,nj->ni', R, _SHEET_CORNERS_B), R0, t0, _LENS0)
+    if not np.all(np.isfinite(uv)):
+        return None
+    sheet = [[float(u), float(v)] for u, v in uv]
+    return {'sheet': sheet, 'foot': [sheet[3], sheet[2]] if spot.kind == 'stand' else None}
+
+
+def _arm_polyline(kind, joints) -> np.ndarray:
+    """``(P, 3)`` the arm's link points in W (``chain.link_points``, the base on the plate)."""
+    pts = np.asarray(chain.link_points(kind, tuple(float(v) for v in joints), n=6), dtype=np.float64).reshape(-1, 3)
+    return pts + np.array([0.0, 0.0, _sf.LIFT_M])
+
+
+def _segment_distances(p1, q1, p2, q2) -> np.ndarray:
+    """``(N, M)``: the exact distance between every segment ``p1[i]–q1[i]`` and every segment ``p2[j]–q2[j]``
+    (the clamped closest points; degenerate segments are points)."""
+    eps = 1e-15
+    p1, q1, p2, q2 = (np.asarray(v, dtype=np.float64) for v in (p1, q1, p2, q2))
+    r = p1[:, None, :] - p2[None, :, :]
+    d1, d2 = np.broadcast_arrays((q1 - p1)[:, None, :], (q2 - p2)[None, :, :])
+
+    def dot(u, v):
+        return np.einsum('nmk,nmk->nm', u, v)
+    a, e, f, c, b = dot(d1, d1), dot(d2, d2), dot(d2, r), dot(d1, r), dot(d1, d2)
+    a_ok, e_ok = a > eps, e > eps
+    a_s, e_s = np.where(a_ok, a, 1.0), np.where(e_ok, e, 1.0)
+    den = a * e - b * b
+    s = np.where(den > eps, np.clip((b * f - c * e) / np.where(den > eps, den, 1.0), 0.0, 1.0), 0.0)
+    t = (b * s + f) / e_s
+    low, high = t < 0.0, t > 1.0
+    s = np.where(low, np.clip(-c / a_s, 0.0, 1.0), np.where(high, np.clip((b - c) / a_s, 0.0, 1.0), s))
+    t = np.clip(t, 0.0, 1.0)
+    s = np.where(e_ok, s, np.clip(-c / a_s, 0.0, 1.0))           # p2–q2 a point
+    t = np.where(e_ok, t, 0.0)
+    t = np.where(a_ok, t, np.where(e_ok, np.clip(f / e_s, 0.0, 1.0), 0.0))   # p1–q1 a point
+    s = np.where(a_ok, s, 0.0)
+    gap = (r + d1 * s[..., None]) - d2 * t[..., None]
+    return np.sqrt(np.einsum('nmk,nmk->nm', gap, gap))
+
+
+def spot_seen_tags(spot, kind, joints=None, *, margin_px=EDGE_MARGIN_PX) -> int:
+    """How many of the board's 24 tags arm ``kind``'s contract camera (nominal lens) sees at ``spot``: all four
+    corners finite and inside the CAPTURE picture with ``margin_px`` to spare, and — ``joints`` (the arm's five
+    joints, radians) given — none of their lines of sight from the lens (each ending :data:`_SIGHT_SHORT_M` short
+    of its corner) passes within :data:`ARM_LINK_RADIUS_M` of a segment of the arm's link polyline."""
+    ax = chain.BASE_AXIS_X[kind]
+    R, c = spot_pose(spot, ax)
+    R0, t0 = _mc.contract_camera(ax)
+    P = c + np.einsum('ij,nj->ni', R, _BOARD_CORNERS_B)
+    uv = _mc.project(P, R0, t0, _LENS0).reshape(-1, 4, 2)
+    w, h, m = float(_sf.CAPTURE['width']), float(_sf.CAPTURE['height']), float(margin_px)
+    with np.errstate(invalid='ignore'):
+        ok = (np.all(np.isfinite(uv), axis=(1, 2)) & (uv[..., 0].min(axis=1) > m) & (uv[..., 1].min(axis=1) > m)
+              & (uv[..., 0].max(axis=1) < w - 1.0 - m) & (uv[..., 1].max(axis=1) < h - 1.0 - m))
+    if joints is not None:
+        C = _mc.camera_centre(R0, t0)
+        d = P - C
+        end = C + d * (1.0 - _SIGHT_SHORT_M / np.linalg.norm(d, axis=1))[:, None]
+        arm = _arm_polyline(kind, joints)
+        dist = _segment_distances(np.broadcast_to(C, P.shape), end, arm[:-1], arm[1:])
+        ok &= ~(dist < ARM_LINK_RADIUS_M).any(axis=1).reshape(-1, 4).any(axis=1)
+    return int(np.count_nonzero(ok))
+
+
+def spot_arm_clearance_m(spot, kind, joints) -> float:
+    """The smallest distance (metres) from the sheet at ``spot`` (7 × 9 sample points of the whole sheet) to the
+    arm's link polyline at ``joints``, minus :data:`ARM_LINK_RADIUS_M`; ``inf`` with the joints unknown."""
+    if joints is None:
+        return math.inf
+    ax = chain.BASE_AXIS_X[kind]
+    R, c = spot_pose(spot, ax)
+    a = np.linspace(-SHEET_HALF_M[0], SHEET_HALF_M[0], _SHEET_SAMPLES[0])
+    b = np.linspace(-SHEET_HALF_M[1], SHEET_HALF_M[1], _SHEET_SAMPLES[1])
+    S = (c + a[:, None, None] * R[:, 0] + b[None, :, None] * R[:, 1]).reshape(-1, 3)
+    arm = _arm_polyline(kind, joints)
+    return float(_segment_distances(S, S, arm[:-1], arm[1:]).min()) - ARM_LINK_RADIUS_M
+
+
+def spot_usable(spot, kind, joints) -> bool:
+    """A spot the arm at ``joints`` leaves usable: at least :data:`SPOT_MIN_TAGS` tags seen and the arm at least
+    :data:`SPOT_ARM_CLEAR_M` away; every spot with the joints unknown (nothing to judge)."""
+    if joints is None:
+        return True
+    return (spot_seen_tags(spot, kind, joints) >= SPOT_MIN_TAGS
+            and spot_arm_clearance_m(spot, kind, joints) >= SPOT_ARM_CLEAR_M)
+
+
+def plan_with_reserves(kind, joints) -> tuple:
+    """``(plan, spare reserves)``: :func:`active_plan` and the usable reserves it did not use (the capture keeps
+    them for a skipped spot)."""
+    usable = [r for r in RESERVE_SPOTS if spot_usable(r, kind, joints)]
+    plan = []
+    for spot in SPOTS:
+        if spot_usable(spot, kind, joints):
+            plan.append(spot)
+            continue
+        free = [r for r in usable if r not in plan]
+        pick = next((r for r in free if (r.y_m < 0.0) == (spot.y_m < 0.0)), None) or next(iter(free), None)
+        if pick is not None:
+            plan.append(pick)
+    return tuple(plan), tuple(r for r in usable if r not in plan)
+
+
+def active_plan(kind, joints) -> tuple:
+    """The spots of one run for arm ``kind`` standing at ``joints`` (its five joints, radians; ``None``: unknown):
+    :data:`SPOTS` in order, a spot the arm leaves unusable (:func:`spot_usable`) replaced in its place by the first
+    usable reserve not yet used on the same side (the sign of y), else on either side, else left out."""
+    return plan_with_reserves(kind, joints)[0]
+
+
+def _angle_deg(a, b) -> float:
+    a, b = np.asarray(a, dtype=np.float64), np.asarray(b, dtype=np.float64)
+    return math.degrees(math.atan2(float(np.linalg.norm(np.cross(a, b))), float(a @ b)))
+
+
+def spot_match(spot, kind, R_det, t_det) -> tuple:
+    """``(ray_deg, normal_deg)``: how far the detected board pose ``(R_det, t_det)`` (camera frame, the homography
+    pose under the nominal lens) lies from ``spot`` seen by the contract camera — the angle between the sheet
+    centre's directions from the lens (a print scale only scales ``t_det``: the match does not see the print size)
+    and between the printed side's normals (a flat board's spin is free)."""
+    R_p, t_p = spot_in_camera(spot, kind)
+    R_det = np.asarray(R_det, dtype=np.float64)
+    return _angle_deg(t_det, t_p), _angle_deg(R_det[:, 2], R_p[:, 2])
+
+
+def match_state(ray_deg, normal_deg) -> str:
+    """``'in_place'`` within :data:`SPOT_RAY_TOL_DEG` and :data:`SPOT_NORMAL_TOL_DEG`, ``'close'`` within
+    :data:`SPOT_CLOSE_FACTOR` times both, else ``'off'``."""
+    if ray_deg <= SPOT_RAY_TOL_DEG and normal_deg <= SPOT_NORMAL_TOL_DEG:
+        return 'in_place'
+    if ray_deg <= SPOT_CLOSE_FACTOR * SPOT_RAY_TOL_DEG and normal_deg <= SPOT_CLOSE_FACTOR * SPOT_NORMAL_TOL_DEG:
+        return 'close'
+    return 'off'
+
+
+def enough(photos) -> bool:
+    """D7: at least :data:`MIN_PHOTOS` photos, at least :data:`MIN_STAND_PHOTOS` of them not on a flat spot (a
+    photo without a spot counts as standing)."""
+    photos = list(photos)
+    standing = sum(1 for p in photos if getattr(SPOTS_BY_NAME.get(p.spot), 'kind', None) != 'flat')
+    return len(photos) >= MIN_PHOTOS and standing >= MIN_STAND_PHOTOS
 
 
 # ── the guided set ───────────────────────────────────────────────────────────

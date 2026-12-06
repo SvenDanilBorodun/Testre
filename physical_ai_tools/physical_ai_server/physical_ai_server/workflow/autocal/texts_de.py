@@ -122,6 +122,23 @@ HANDHELD_AREA_COLS_DE = ('ganz links', 'links', 'rechts', 'ganz rechts')
 HANDHELD_EDGES_DE = {'left': 'linke', 'right': 'rechte', 'top': 'obere', 'bottom': 'untere'}
 # The ``photo`` hint from the PHOTOS_REQUIRED-th photo on (see HANDHELD_RUNNING_ENOUGH_DE).
 HANDHELD_PHOTO_ENOUGH_DE = 'Foto {k} – gut! {next}'
+# The table plan's spots (``handheld.SPOTS`` and ``RESERVE_SPOTS``), named as the student sees them: the side (the
+# tower's or not), how the board lies or stands, which way it is turned and how far it leans back. The words follow
+# from the geometry (test_the_labels_say_what_the_spot_is).
+HANDHELD_SPOT_LABELS_DE = {
+    'P1': 'Flach, neben dem Roboter auf der Seite ohne Turm',
+    'P2': 'Stehend, Seite ohne Turm: Marker zur Kamera, steil',
+    'P3': 'Stehend, Seite ohne Turm: etwas nach hinten gedreht, steil',
+    'P4': 'Stehend, Seite ohne Turm: etwas zum Roboter gedreht, weit zurückgelehnt',
+    'P5': 'Flach, neben dem Roboter auf der Turm-Seite',
+    'P6': 'Stehend, Turm-Seite: etwas nach hinten gedreht, steil',
+    'P7': 'Stehend, Turm-Seite: etwas zum Roboter gedreht, steil',
+    'P8': 'Stehend, Turm-Seite: Marker zur Kamera, weit zurückgelehnt',
+    'R1': 'Stehend, Seite ohne Turm: Marker zur Kamera, weit zurückgelehnt',
+    'R2': 'Stehend, Turm-Seite: Marker zur Kamera, steil',
+    'R3': 'Stehend, Turm-Seite: etwas zum Roboter gedreht, weit zurückgelehnt',
+    'R4': 'Stehend, Turm-Seite: etwas nach hinten gedreht, weit zurückgelehnt',
+}
 HANDHELD_HINTS_DE = {
     'show_board': 'Halte die Kamera-Tafel ins Bild – bitte nur am weißen Rand.',
     'partial': 'Halte die ganze Tafel ins Bild und verdecke keine Marker mit den Fingern.',

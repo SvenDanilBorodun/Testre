@@ -69,7 +69,7 @@ tests hand it fakes.
   internal start as the identity check's way home.
 * THE HANDHELD STEP („Kamera mit der Tafel vermessen“, :meth:`start_handheld`,
   decision D9's fallback; the Kamera-Tafel since 2.41.4, resting on the table
-  since the release after 2.41.6): the arm's measured joints decide the
+  since release 2.41.8): the arm's measured joints decide the
   capture's plan once (``handheld.active_plan``: a spot the arm hides is
   replaced by a reserve; fewer than ``handheld.MIN_PHOTOS`` spots left refuses
   the start with ``HANDHELD_ARM_IN_THE_WAY_DE`` before anything is claimed);

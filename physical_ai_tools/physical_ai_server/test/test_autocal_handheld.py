@@ -5,7 +5,7 @@
 # Proprietary and confidential. Licensed under the EduBotics End-User
 # Licence Agreement; see LICENSE at the repository root.
 """„Kamera mit der Tafel vermessen“ (spec 40 S4, decision D9's fallback; the Kamera-Tafel since 2.41.4, the board
-resting on the table since the release after 2.41.6): the board, the table plan (its spots, their poses, what the
+resting on the table since release 2.41.8): the board, the table plan (its spots, their poses, what the
 contract camera sees there past the arm, the reserves), the match against the spot, the rest rule and the median
 photo with its own check, the skip, the hints, the ragged solve with the board's bow and print anisotropy (a
 uniform print scale is unobservable), the result file, the service step with its live picture, and the arm check

@@ -5,7 +5,7 @@
 # Proprietary and confidential. Licensed under the EduBotics End-User
 # Licence Agreement; see LICENSE at the repository root.
 """Render the Kamera-Tafel, the board of „Kamera mit der Tafel vermessen“ (release 2.41.4; resting on the table
-since the release after 2.41.6).
+since release 2.41.8).
 
 ONE A4 SHEET IN LANDSCAPE FOR BOTH ARMS, printed on any printer at any size. The
 lens step gives every view its own pose, so a uniform print scale cannot be seen

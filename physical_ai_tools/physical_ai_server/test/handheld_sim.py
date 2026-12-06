@@ -5,7 +5,7 @@
 # Proprietary and confidential. Licensed under the EduBotics End-User
 # Licence Agreement; see LICENSE at the repository root.
 """A simulated student with the Kamera-Tafel on the table in front of the tower camera (test helper; the board
-held in front of the camera since release 2.41.4, resting on the table since the release after 2.41.6).
+held in front of the camera since release 2.41.4, resting on the table since release 2.41.8).
 
 THE CAMERA is a kit's true lens from ``autocal_sim.sample_kit`` (Kannala–Brandt inside the contract's band, its
 principal point and focal length spread, plus a small decentering the solve's model does not have), in its own

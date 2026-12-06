@@ -5,8 +5,8 @@
 # Proprietary and confidential. Licensed under the EduBotics End-User
 # Licence Agreement; see LICENSE at the repository root.
 """„Kamera mit der Tafel vermessen“: the hand-held lens calibration with the Kamera-Tafel resting on the table
-(spec 40 S4, decision D9's fallback; the Kamera-Tafel since release 2.41.4, the board on the table since the
-release after 2.41.6).
+(spec 40 S4, decision D9's fallback; the Kamera-Tafel since release 2.41.4, the board on the table since
+release 2.41.8).
 
 The student lays or stands the printed board on the table at the spots the robot shows one after another; nobody
 presses anything during the photos and the arm never moves.

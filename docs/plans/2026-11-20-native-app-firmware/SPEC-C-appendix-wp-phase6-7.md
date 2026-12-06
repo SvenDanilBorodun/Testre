@@ -31,6 +31,20 @@ otherwise); C7-03's acceptance 14 is the check from another VLAN. **Owner R17 (2
 per-machine installer applies two ACLs to the kit root, so that each Windows account has its own
 calibration folder under `kit\calib\` and cannot write into another's (C7-01).
 
+**Revision 7 (2026-12-02/06, final verification; `VERIFY-C-2026-12-02.md`).** Every package re-checked against the code
+at `7822a590` (2.41.6), Microsoft's, CPython's and OpenJDK's primary documents and spec B's revision 7. Changed here:
+**C6-02** (the socket subset; per-run data pipes and their instance count; how the unedited tests reach pipes; what
+spec B's S4 does NOT prove; the low label tested, not assumed), **C6-03** (the two runner files that must change on
+Windows — `project_relpath` and the breakpoint channel —, which its `files.mustNot` forbade: a blocker; the POSIX
+`execv` shim cannot be reused; a sixth item: the student process's Windows environment, UTF-8 text and English
+`javac`; the fixed container name; the limits `runner_limits` has and a Job lacks; `win_spawn` as a sanctioned start
+site; two „works" rows; the alternate desktop recorded), C6-04 (the trimmed JDK's module residual), C7-01 (the
+per-machine pointer, the VC++ runtime's version rule, 64-bit mode's real reason, side-by-side installs, the student
+interpreter's import path, the policy-block codes, the Smart App Control start check), C7-02 (rollback, freeze and
+key revocation, TUF's list), C7-03 (the Public profile and a version-free program path), C7-05 (the old product
+installs in 32-bit mode; other accounts' data after the old uninstall), C7-06 (2.41.6's `capture_clock.py`; the
+`scene_split` importers; the path readers re-counted), C7-07 (`autocal/chain.py` imports `ik_solver`), C7-10.
+
 # Phase 6 — Roboter Studio and the sandbox
 
 ## C6-01 — Roboter Studio and the manual modes on the arm bridge
@@ -62,12 +76,15 @@ calibration folder under `kit\calib\` and cannot write into another's (C7-01).
   goal reaches the link while limp (the fake link fails the test on one); hand-guide off →
   `torque(True)` and NO pre-hold message (`_follower_rail_is_ros2_control()` stays False for the V1).
   (3) A torque refusal's German reason appears in the service answer through `_last_torque_reason()`.
-  (4) A board abort in the middle of a program ends the run with phase `error` and the sentence; the
-  next start works. (5) Leader-mode Vormachen: `start_leader` with teleop on records the follower at
+  (4) A board abort in the middle of a program ends the run: the client receives `stopped` (from
+  `WorkflowManager._run`, which `stop()` joins) and then the mixin's `error` with the sentence, the last terminal
+  status being `error` (revision 7: the order as the code produces it); the next start works. (5) Leader-mode Vormachen: `start_leader` with teleop on records the follower at
   25 Hz; teleop turning off discards the take with `leader_lost`. (6) The manual home glide's tower
   refusal and `/edubotics/home_glide_state` behave as in the node's existing tests. (7) A `stop_key`
   event in the middle of a program, of a jog and of a replay ends each with phase `error` (or the
-  manual notice) and spec B's sentence, sends no further `traj`, and the next start is refused
+  manual notice) and spec B's sentence, sends no further `traj`, and (revision 7: no program start is gated on
+  activation today) the next program's FIRST ARM MOTION is refused `latched` by the bridge and that run ends in phase
+  `error` with the sentence — and every arm motion stays refused
   `latched` until `/edubotics/activate`; an activate while the key is still held fails with the
   sentence of `stop_key_held`. (8) On a kit without a leader (owner R6) every case above passes
   unchanged, and leader-mode Vormachen is not offered (`has_leader` false at the bridge).
@@ -76,20 +93,36 @@ calibration folder under `kit\calib\` and cannot write into another's (C7-01).
 
 ## C6-02 — The code RPC over named pipes on Windows
 - **Summary.** Add `PKG/workflow/code_transport.py` (stdlib only): `listen(address, security)` and
-  `connect(address)` return objects with exactly the socket subset the code uses (`recv`, `sendall`,
-  `settimeout`, `close`); AF_UNIX on POSIX (today's behaviour), named pipes on Windows through
+  `connect(address)` return objects with exactly the socket subset the code uses (revision 7, grep counts per
+  file: `recv_into`, `sendall`, `send`, `settimeout`, `shutdown`, `close`; the listener: `accept`); AF_UNIX on POSIX (today's behaviour), named pipes on Windows through
   `ctypes` (`CreateNamedPipeW` with an explicit security descriptor, `FILE_FLAG_FIRST_PIPE_INSTANCE`
   and `PIPE_REJECT_REMOTE_CLIENTS`, overlapped I/O for the timeouts). **Where the pipes live and who
   may open them (F-26; PLAUSIBLE from Microsoft's AppContainer documents as read by the reviewer's
-  agent, proven by gate `B-S4`):** an AppContainer process reaches named pipes through its own
+  agent; proven by THIS package's Windows acceptance (5) and C6-03's matrix row „the data pipe with the run's
+  token" — revision 7: spec B's S4 runs `code_rpc` over named pipes OUTSIDE any container and proves only the
+  timeout semantics, and its S1/S3 decided fixes differ from C6-03 in two places, a seam item for spec B):** an
+  AppContainer process reaches named pipes through its own
   named-object namespace, so the DATA pipe — the one the student process opens — is created by the
   server at the path `GetAppContainerNamedObjectPath` gives for the sandbox's package SID
   (`\\.\pipe\Sessions\<n>\AppContainerNamedObjects\<package SID>\edubotics-rpc-<run id>`) and opened
   by the client as `\\.\pipe\LOCAL\edubotics-rpc-<run id>`; its security descriptor is the constant
   `DATA_PIPE_SDDL` = `D:P(A;;GA;;;<user SID>)(A;;GRGW;;;<package SID>)S:(ML;;NW;;;LW)`. The CONTROL pipe
   is created OUTSIDE that namespace with `CONTROL_PIPE_SDDL` = `D:P(A;;GA;;;<user SID>)` — the package
-  SID is never on it. The package SID is a pure function of the container's name; the station derives
-  it once and hands it to the robot tier in its environment. `code_rpc.CodeRpcServer` and
+  SID is never on it. The package SID is a pure function of the container's name (one fixed constant, so every
+  account derives the same SID — C6-03); the station derives it once and hands it to the robot tier in its
+  environment. **Per run (revision 7):** today one `rpc.sock` serves every run; on Windows `CodeRpcServer` creates the
+  run's data pipe when the run is registered and closes it when its token is retired, the first instance with
+  `FILE_FLAG_FIRST_PIPE_INSTANCE` (a name another process created first fails the run's start in German) and
+  `nMaxInstances` = `CODE_RPC_MAX_CONNECTIONS_PER_RUN` + 1 (one run takes up to four connections plus
+  `_ensure_connected`'s reconnects); the control pipe one instance per connection slot. Because
+  `FILE_GENERIC_WRITE` includes `FILE_CREATE_PIPE_INSTANCE` (Microsoft, „Named Pipe Security and Access Rights") and
+  the student client must open with `GENERIC_WRITE` (Java `RandomAccessFile "rw"`, Python `open('r+b')`), the package
+  SID can create an instance of its OWN run's data pipe: that reaches only that run's student process and is a
+  written residual of the sign-off. **The low-integrity label is tested, not assumed:** Microsoft's „Implementing an
+  AppContainer" says an object of Medium IL or lower whose DACL grants the package SID is reachable from the
+  container, while with `S:(ML;;NW;;;LW)` every Low-IL non-container process of the user passes through the user ACE;
+  the Windows leg first creates the data pipe WITHOUT the `S:` part and keeps the label only if the container is
+  refused without it. `code_rpc.CodeRpcServer` and
   `code_program.CodeProgram._connect_control` use it. `robot_api.py` renders both stubs with the
   second transport (Python: `CODE_RPC_PIPE`; Java: `RandomAccessFile` on the pipe path) and the four
   generated files are re-rendered. `runner_limits.STUDENT_ENV_NAMES` gains the Windows names.
@@ -99,21 +132,26 @@ calibration folder under `kit\calib\` and cannot write into another's (C7-01).
   `RUN/lib/robot.py`, `RUN/java/edubotics/Robot.java`, `Greifobjekt.java`, `RpcClient.java`
   (generated), `RUN/runner_limits.py`, `SRV/test/test_code_transport.py`,
   `SRV/test/test_robot_api_generated.py`, `RAS/tests/test_code_runner_limits_lockstep.py`,
-  `native/tests/platform_skips.json`, `native/engine/edubotics_station/robot_env.py` (the ONE
+  `native/tests/platform_skips.json`, `SRV/test/conftest_code_transport.py` (revision 7, Windows only: binds
+  `socket.AF_UNIX`, `socket.socket(AF_UNIX)` and `socket.socketpair(AF_UNIX)` to `code_transport` — the unedited
+  `test_code_rpc.py` and `test_code_program_stop.py` build AF_UNIX sockets directly at ≥ 19 sites, and the embeddable
+  3.13.17's `_socket.pyd` has no `AF_UNIX`, CONFIRMED), `native/engine/edubotics_station/robot_env.py` (the ONE
   computed name that hands the package SID to the robot tier, with its `test_robot_env.py` row),
   `native/tests/characterisation/t08_*`
 - **files.mustNot** `robot_api.RPC_LIMITS` and every bound, `code_rpc._validate_call`,
   `RunSession.charge_call`, `RUN/java/edubotics/EduJson.java`, `Launcher.java`
 - **testCommands** T-SERVER (ubuntu and windows), T-DEPSFREE (`-p "test_code_runner_*.py"`), javac compile of the Java tree (`EDUBOTICS_REQUIRE_JAVAC=1`)
 - **acceptance** (1) On POSIX nothing changes: `test_code_rpc*.py`, `test_code_program_stop.py`
-  unedited and green. (2) On Windows the same files run through pipes and are removed from the skip
-  registry; `CODE_STOP_DEADLINE_S` (derived, not a literal) holds in
+  unedited and green. (2) On Windows the same files, unedited, run through pipes via that plugin and are removed from
+  the skip registry; cases whose numbers assume AF_UNIX buffer sizes (`test_code_rpc.py`'s „absorbs 8,192 unread
+  bytes" and its kin) are listed with the pipe's `nOutBufferSize`; `CODE_STOP_DEADLINE_S` (derived, not a literal) holds in
   `test_code_program_stop.py`. (3) The generated stubs are byte-equal to the renderer's output. (4) A
   half-written frame followed by silence ends in `ReadAbandoned` within the same timeout as on a
   socket. (5) The two SDDL constants are what the pipes are created with (read back with
   `GetSecurityInfo` on the Windows leg): the data pipe grants the package SID read and write and
-  carries the low-integrity label, the control pipe names the user only; a second instance of either
-  name cannot be created; a remote client is rejected.
+  carries the low-integrity label only if the label-less test was refused, the control pipe names the user only;
+  the first instance of each name is created with `FILE_FLAG_FIRST_PIPE_INSTANCE`, so a name another process holds
+  fails the run's start in German; a remote client is rejected.
 - **Default / alternative.** Default: named pipes. If S4 shows pipe timeouts cannot be made to hold
   the deadline: loopback TCP bound to `127.0.0.1:0` with the run token as the first frame AND the
   AppContainer's loopback exemption for that one port — which needs the owner (it weakens "no
@@ -124,7 +162,13 @@ calibration folder under `kit\calib\` and cannot write into another's (C7-01).
 ## C6-03 — The Windows sandbox: broker, AppContainer, Job Object, trimmed JDK
 - **Summary.** Write `native/sandbox/edubotics_sandbox/` — `broker.py` (the supervisor's control protocol,
   reusing `RUN/supervisor.py`'s frames, `Run`, `_LinePump`, `validate_start`, `parse_javac_output` by
-  import), `win_spawn.py` (per-user AppContainer profile; a per-run directory the container SID may
+  import — revision 7: through a spawn/kill/stage seam added to `RUN/supervisor.py` (`Run._spawn`, `Run._kill`,
+  `Run._stage`; POSIX behaviour byte for byte unchanged, pinned by `test_code_runner_supervisor.py`), because on
+  Windows the broker never runs `sandbox_exec.py` or `work_helper.py`: `sandbox_exec.main` ends in `os.execv`, which on
+  Windows is a NEW process (Microsoft's CRT: every `_exec` uses `CreateProcess`) — the broker would wait on a shim
+  that exits at once, lose `javac`'s exit code and read a compile error as success; and `Run`'s `spawn_as_student`
+  (`user=`, `group=`, `start_new_session`), `kill_sequence` (`killpg`, the `/proc` sweep) and `run_helper` are POSIX;
+  `javac`, `java` and the student Python are created directly into the run's job by `win_spawn.py`), `win_spawn.py` (per-user AppContainer profile; a per-run directory the container SID may
   modify; the student process created suspended with the container's security capabilities, an
   explicit handle list and a Job Object: memory, active-process and CPU-rate limits,
   kill-on-job-close, no breakaway; then resumed), `win_limits.py` (the values of `runner_limits`
@@ -135,7 +179,7 @@ calibration folder under `kit\calib\` and cannot write into another's (C7-01).
   `jdk.compiler`). Spec B's spike code under `native/spikes/windows/sandbox/` (`appcontainer.py`,
   `pipes.py`, `job.py`) is the starting point; it is COPIED into the product package and reviewed —
   the product never imports `native/spikes`.
-  **Five things revision 3 left open, each of which decides whether a student program runs at all
+  **Five things revision 3 left open (and a sixth, revision 7), each of which decides whether a student program runs at all
   (F-26; the facts are PLAUSIBLE from Microsoft's and Chromium's documents as read by the reviewer's
   agent, and each is a row of the matrix below, proven on Windows):**
   1. **The container must be able to read its own runtime.** `ALL APPLICATION PACKAGES` has read and
@@ -164,6 +208,27 @@ calibration folder under `kit\calib\` and cannot write into another's (C7-01).
      `Selector.open()`. If loopback-to-self is refused, the decision is per item and written down
      („asyncio steht in Schülerprogrammen nicht zur Verfügung") — a network capability is never
      handed to the container.
+  6. **(Revision 7) The student process's environment is Windows-complete and its text is UTF-8.** On Windows a
+     pipe's text uses the ANSI code page (Python 3.13's `sys` docs) and the line pump decodes UTF-8, so
+     `print("Größe")` would reach the Protokoll as `Gr��e`; since JDK 19 `stdout.encoding` defaults to the native code
+     page (JDK-8283620); JDK 21's `jdk.compiler` ships German messages (`compiler_de.properties`: „Fehler:"), so on a
+     German Windows `parse_javac_output`'s `: error: ` and `symbol:` patterns stop matching; and Python's
+     `subprocess` docs require `%SystemRoot%` in a child's environment, which today's `_student_env()` (two names)
+     lacks. So: `STUDENT_ENV_NAMES` on Windows = the two run names + `SYSTEMROOT`, `TEMP`, `TMP` (the run directory);
+     Python starts `-I -X utf8 -u` (`-I` ignores `PYTHONUTF8`); `java` gets `-Dstdout.encoding=UTF-8
+     -Dstderr.encoding=UTF-8 -Djava.io.tmpdir=<run dir> -Djdk.net.unixdomain.tmpdir=<run dir>`; `javac` gets
+     `-J-Duser.language=en -J-Duser.country=US -J-Dstderr.encoding=UTF-8`; `parse_javac_output` returns its file with
+     `/` separators. `win_limits.py` maps what a Job can express and states the rest: `RLIMIT_CORE = 0` →
+     `JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION` (no error-report dialog on the student's desktop);
+     `RLIMIT_NOFILE = 64` has no Job equivalent (a written residual); `RLIMIT_NPROC` makes a fork FAIL on POSIX, while
+     the Job's `ACTIVE_PROCESS` limit is enforced and the broker ends the run on `JOB_OBJECT_MSG_ACTIVE_PROCESS_LIMIT`.
+     The AppContainer's name is ONE fixed constant (the package SID is derived from the name, so the per-machine
+     installer's single `grant_runtime` covers every account). `win_spawn.py` is the one sanctioned process-start
+     site besides `spawn_child` (the AST fence lists it); it sets `CREATE_NO_WINDOW` and `STARTF_USESTDHANDLES`, and
+     the student process's own run token in its environment is the one exception to „no secret in the
+     environment", as today. The student interpreter's `python313._pth` lists only `python313.zip` and `.` (the site
+     directories are added by each product process's bootstrap), so `import numpy` fails inside the sandbox — parity
+     with today's runner, which has no pip.
   **The fallback is a runtime rule, not only an owner question.** `broker.py::self_test()` runs at
   every broker start: read one runtime file from inside a container, then one Python and one Java
   program through the whole path. When it fails on a PC (ACLs stripped, an application-control policy
@@ -176,12 +241,26 @@ calibration folder under `kit\calib\` and cannot write into another's (C7-01).
 - **dependsOn** C6-02 · **externalGates** `B-S1`, `B-S2`, `B-S3`, `B-S5`, `B-SJ`, `O11` (only if a
   spike failed), `OWNER-SIGNOFF-SANDBOX`, `PROOF-RUN`, `SCHOOL-PC`
 - **layers** native-sandbox, runner
-- **files.may** `native/sandbox/edubotics_sandbox/**` (`win_acl.py` among it), `RUN/supervisor.py`,
-  `RUN/runner_limits.py`, `RUN/sandbox_exec.py` (import placement and path overrides only),
+- **files.may** `native/sandbox/edubotics_sandbox/**` (`win_acl.py` among it), `RUN/supervisor.py` (import
+  placement and the spawn/kill/stage seam only), `RUN/runner_limits.py`, `RUN/sandbox_exec.py` (import placement and
+  path overrides only), `RUN/lib/edubotics_debug.py` (`project_relpath` only), `RUN/student_main.py` (the
+  breakpoint-channel argument only), `RUN/lib/robot.py`'s and the Java client's generated text only through
+  `robot_api.py` (C6-02),
   `native/packaging/jlink.ps1`, `native/engine/edubotics_station/supervisor.py` (start the broker with
   the robot tier), `system_api.py` (`/status.sandbox`), `texts_de.py`,
   `native/tests/test_sandbox_*.py`, `RAS/tests/test_code_runner_*.py` (only where a moved import is asserted)
-- **files.mustNot** `RUN/student_main.py`, `RUN/lib/edubotics_debug.py`, the Docker sandbox keys and
+  **Two runner files must change on Windows (revision 7, CONFIRMED; revision 4's `files.mustNot` forbade them —
+  a blocker).** `edubotics_debug.project_relpath` compares with `project_root.rstrip('/') + '/'` and
+  `path.startswith(root)`: with Windows paths it answers `None` for every project file (CONFIRMED by running it with
+  `ntpath`), so live values, final values, the current-line marker and sub-package breakpoint ids all fail, and
+  `code_e2e_smoke.py`'s `[VAR:wert=99]` and stepping cases cannot go green; and the breakpoint channel passes a POSIX
+  descriptor in argv (`supervisor.Run._spawn_python`: `os.pipe()`, `pass_fds=(read_fd,)`; `student_main.py`: `bp_fd =
+  int(argv[2])`), while `pass_fds` is POSIX only (CPython's docs) — on Windows argv carries an inherited HANDLE value,
+  turned into a descriptor with `msvcrt.open_osfhandle`. Both are scoped edits below.
+- **files.mustNot** every line of `RUN/student_main.py` and `RUN/lib/edubotics_debug.py` EXCEPT
+  `edubotics_debug.project_relpath` (compare by `os.path.normcase(os.path.abspath(…))` with `os.sep`, return
+  `/`-separated) and `student_main.main`'s breakpoint-channel argument (the Windows HANDLE path above), which are in
+  `files.may`; the Docker sandbox keys and
   `RAS/tests/test_code_runner_sandbox.py` (the container sandbox stays whole until C7-06)
 - **testCommands** T-NATIVE (`tests/test_sandbox_*.py`), T-DEPSFREE (`-p "test_code_runner_*.py"`), T-WIN (as a standard user)
 - **acceptance** The matrix is exactly spec B's S1 and S5 tables (B05), now against the PRODUCT
@@ -193,12 +272,23 @@ calibration folder under `kit\calib\` and cannot write into another's (C7-01).
   breaks away from the job; opening the broker's control pipe; opening the data pipe of another run.
   And each of these works: the data pipe with the run's token; `import socket, ctypes, subprocess`;
   `sys.monitoring`; `javac` with its real message on a broken `Main.java`; the Java smoke;
-  `asyncio.run()`, `socket.socketpair()`, `tempfile.TemporaryFile()`, a thread; Java's
+  `asyncio.run()`, `socket.socketpair()`, `tempfile.TemporaryFile()`, a thread, `multiprocessing.Pipe()` /
+  `ProcessPoolExecutor` (CPython names its pipes `\\.\pipe\pyc-…`, and Microsoft says container pipes must use
+  `\\.\pipe\LOCAL\`) and `subprocess.run([sys.executable, "-c", "print(1)"], capture_output=True)` (revision 7);
+  `print('Größe')` and `System.out.println("Größe")` reach the Protokoll unchanged; a javac error on a
+  German-locale account yields file, line and the `symbol:` suffix; a `Main.java` with a syntax error is kind
+  `compile` with its file and line; a breakpoint in `main.py` and in `pkg/helper.py` pauses at the right
+  `<file>:L<line>`, `__line` marks the current line and a `count` program ends with `[VAR:wert=99]`; Java's
   `Selector.open()` and a temp file (or, for each one that the container refuses, its written
   residual and German note — never a capability). **New refusal rows (F-26):** reading and writing the
   clipboard; `FindWindow` / `PostMessage` / `SendInput` aimed at the app's window;
   `SetWindowsHookEx(WH_KEYBOARD_LL)`; a screen grab (`GetDC(NULL)` + `BitBlt`); opening the control
-  pipe by its real name; reading a file of the INSTALL directory outside the granted runtime.
+  pipe by its real name; reading a file of the per-user INSTALL directory outside the granted runtime (per-machine:
+  Program Files' inherited `ALL APPLICATION PACKAGES` read ACE makes the install directory readable — a written
+  residual, it holds no secret; revision 7). Chromium's sandbox also puts its processes on an ALTERNATE DESKTOP
+  because window messages are not security-checked, and disables legacy extension points; both are recorded as
+  measured candidates in S5 (Win32k lockdown, ACG and CIG are rejected: they would break the JVM or unsigned `.pyd`
+  files).
   **Memory:** a Python program that allocates past the limit ends with the `memory` sentence; a Java
   one with `OutOfMemoryError` and the same sentence, and no `hs_err` file is left in the run
   directory; a program that catches the error and goes on allocating is ended by the completion-port
@@ -236,7 +326,9 @@ calibration folder under `kit\calib\` and cannot write into another's (C7-01).
   The smoke's Java/Python fault matrix, every Methoden example in both languages in the simulator and
   the Python put-back case pass. The sign-off document lists the residuals of F-26 as they are (a
   window a student program creates is visible; what the container refuses of `asyncio` / loopback, if
-  anything) with a signature line each. This smoke runs from a CHECKOUT; that one Python and one Java
+  anything; revision 7: Java programs using modules beyond `java.base` — e.g. `java.util.logging`, `java.net.http`,
+  `java.desktop` — compile in today's container product, whose runner is the full `eclipse-temurin:21-jdk-noble`, but
+  not on Windows, where `jlink.ps1` keeps `java.base`, `java.compiler`, `jdk.compiler`) with a signature line each. This smoke runs from a CHECKOUT; that one Python and one Java
   program also run in the sandbox from the INSTALLED location, in both installers, is C7-01's
   `--selftest` (acceptance 1 and 2 there).
 - **Failing test** the job (red until C6-03) and `native/tests/test_four_conditions.py::test_condition_4_token`.
@@ -270,8 +362,13 @@ calibration folder under `kit\calib\` and cannot write into another's (C7-01).
   stage needs — the exact list is the result of the import walk below, expected `msvcp140.dll`,
   `msvcp140_1.dll`, `msvcp140_2.dll`, `concrt140.dll`, `vcruntime140.dll`, `vcruntime140_1.dll` —
   next to `python.exe`, from Microsoft's redistributable directory of the build runner's Visual
-  Studio, and only when each file's Authenticode signer is Microsoft AND its sha256 is in
-  `native/packaging/vcruntime.pin` (a runner-image update that changes a file stops the build until
+  Studio — never replacing a file the interpreter base already ships with an OLDER version (revision 7: python.org's
+  3.13.17 embeddable ships `vcruntime140.dll` and `vcruntime140_1.dll` at FileVersion 14.51.36247.0, newer than VS
+  2022's v143 redistributable; `python313.dll` is linked with 14.44 and imports 14 `api-ms-win-crt-*` sets; torch
+  2.7.0 cp313 bundles no VC DLL and loads all three by bare name; numpy 2.4.6 bundles its own hashed `msvcp140`;
+  opencv-python 5.0.0.93 bundles none — CONFIRMED from the zip and the wheels' listings; Microsoft: the redistributable
+  must be at least as new as the newest toolset any component was built with) —, and only when each file's
+  Authenticode signer is Microsoft AND its sha256 is in `native/packaging/vcruntime.pin` (a runner-image update that changes a file stops the build until
   the pin is moved on purpose). They are listed in the third-party notices. That Microsoft's terms
   allow shipping these files with an application is PLAUSIBLE and joins the licence review's record.
   `native/tests/test_stage_imports.py` walks the import table of EVERY PE in the stage (`pefile`) and
@@ -309,12 +406,25 @@ calibration folder under `kit\calib\` and cannot write into another's (C7-01).
   replaces the pointer last (F-28): nothing is replaced under a running process, the previous
   version stays as the rollback, and at most two versions are kept. On the first start of a new
   version the launcher runs its `--selftest` once; when that fails it writes the pointer back, starts
-  the previous version and says so in German. A child that Windows refuses to create because of an
+  the previous version and says so in German. **Per-machine layout (revision 7):** a standard user cannot write
+  `current.txt` under Program Files, so there only the elevated installer writes the pointer, after running
+  `--selftest` itself as its last step (a failure keeps the previous pointer and exits non-zero); the launcher's
+  first-start self-test and pointer rollback apply to the per-user layout only. **Side by side:** the per-user
+  installer refuses (German) when the per-machine install exists, and the per-machine installer warns about per-user
+  copies it finds. A child that Windows refuses to create because of an
   application-control policy (PLAUSIBLE error codes: `ERROR_ACCESS_DISABLED_BY_POLICY`,
   `ERROR_SYSTEM_INTEGRITY_POLICY_VIOLATION`; recorded on `SCHOOL-PC`) is reported as
   `POLICY_BLOCK_DE` („Windows hat EduBotics blockiert (Smart App Control oder eine Richtlinie der
   Schule). Bitte die IT bitten, EduBotics über das Installationspaket für alle Benutzer
-  einzurichten."), never as a silent exit.
+  einzurichten."), never as a silent exit — revision 7: ONLY for those two codes (WinError 1260 / 4551, PLAUSIBLE,
+  recorded on `SCHOOL-PC`); any other import or start failure names the module with `INSTALL_DAMAGED_DE`.
+  **Smart App Control is read at EVERY start (revision 7):** Microsoft documents that evaluation mode can switch to
+  enforcement on its own („You will receive a Toast Notification when Smart App Control enters enforcement mode")
+  and that recent updates let a user switch it on without a clean install, so the per-PC record taken before the
+  install (R10) does not stay true. The host reads the state before it starts any child (the
+  `VerifiedAndReputablePolicyState` value under `HKLM\SYSTEM\CurrentControlSet\Control\CI\Policy`, PLAUSIBLE — the
+  Windows leg proves the value and its meaning) and, when it reads „on", shows `SAC_BLOCKS_PILOT_DE` before any child
+  fails. Whether the pilot precondition narrows from „off or in evaluation" to „off" is owner question OQ-C2.
   `native/packaging/installer/EduBotics.iss` is ONE Inno Setup script built twice (conductor's
   decision Q-C2; an MSI only if a pilot school's IT asks): `EduBotics_Setup_User.exe`
   (`PrivilegesRequired=lowest`, into `%LOCALAPPDATA%\Programs\EduBotics Station`) and
@@ -330,8 +440,12 @@ calibration folder under `kit\calib\` and cannot write into another's (C7-01).
   message — a kit root with a wrong ACL is never left behind), grants the sandbox's package SID read and execute on the runtime directories
   (`win_acl.grant_runtime`, C6-03), offers the task „iPad als Bildschirm erlauben"). The script runs
   in **64-bit install mode** (`ArchitecturesAllowed=x64compatible`,
-  `ArchitecturesInstallIn64BitMode=x64compatible`): the policy key is read by a 64-bit Python and must
-  not land under `WOW6432Node`. Uninstalling the per-machine channel removes the firewall rule and
+  `ArchitecturesInstallIn64BitMode=x64compatible`): so `{autopf}` is `C:\Program Files` and the app's own uninstall
+  entry is in the 64-bit view (revision 7: `HKLM\SOFTWARE\Policies` is SHARED under WOW64 either way, Microsoft's
+  „Registry keys affected by WOW64"; the old reason „must not land under `WOW6432Node`" was wrong). The WSL product's
+  `.iss` has no `ArchitecturesInstallIn64BitMode`: it installs in 32-bit mode, so its directory is
+  `C:\Program Files (x86)\EduBotics` and its uninstall key is in the 32-bit view (Inno Setup's „32-bit and 64-bit
+  installs", CONFIRMED by reading the `.iss`). Uninstalling the per-machine channel removes the firewall rule and
   the policy key. **Inno Setup's licence terms are read and the result recorded before the first
   installer leaves the owner's hands** (owner R11; gate `OWNER-INNO-LICENCE`: who read which licence
   text when, and what was bought if its terms for commercial use ask for it). **The two products share nothing on a
@@ -339,8 +453,9 @@ calibration folder under `kit\calib\` and cannot write into another's (C7-01).
   `{B7E3F2A1-8C4D-4E5F-9A6B-1D2E3F4A5B6C}` (the WSL product's, CONFIRMED); it never installs into
   `{autopf}\EduBotics` (the WSL product's directory, CONFIRMED); and the app's data root is
   `%LOCALAPPDATA%\EduBoticsStation` (Appendix 4 B6), never `%LOCALAPPDATA%\EduBotics`, which holds the
-  WSL product's `.env` and, since 2.41.3, each account's WSL disk (`…\EduBotics\wsl\ext4.vhdx`, spec
-  A's D-A3). `sign.ps1` signs every PE — ours and third-party, after the parity hash is taken, with an RFC 3161
+  WSL product's `.env` and, since 2.41.5 (first released in 2.41.6), each account's WSL disk
+  (`…\EduBotics\wsl\ext4.vhdx`, spec A's D-A3; CONFIRMED: commit `2cc9b8e5` is contained only in `v2.41.5` and
+  `v2.41.6`). `sign.ps1` signs every PE — ours and third-party, after the parity hash is taken, with an RFC 3161
   timestamp — when `EDUBOTICS_SIGN_CMD` is set and says so when it is not.
   **Pilot builds are unsigned, and that has preconditions (owner R10; F-27).** Smart App Control in
   enforcement mode blocks unknown unsigned code outright, and AppLocker's default rules let a
@@ -497,7 +612,18 @@ calibration folder under `kit\calib\` and cannot write into another's (C7-01).
   into `native/KEYS.md`'s reserved section: a lost or exposed main key → the next release is signed
   with the backup key and its app carries a NEW pair; only when both are lost is an app installed by
   hand.
-  **Freshness.** `sign_manifest.py --valid-days N` (default 180) sets `expires_at`. An expired
+  **Rollback, freeze and key revocation (revision 7, against TUF's threat list — the specification's attack list,
+  `theupdateframework.github.io/specification`).** (a) ROLLBACK: the station persists the highest verified
+  `(version, issued_at)` it has seen and refuses an older manifest even when it is signed and unexpired; a
+  `min_version` it has once verified is never lowered. (b) ENDLESS DATA: a download stops at the signed `size`; HEAD
+  and `Content-Length` are never trusted. (c) KEY COMPROMISE: either embedded key alone verifies (1-of-2), so a
+  stolen main key stays trusted until each app updates — the manifest therefore carries a signed, persisted,
+  monotonic `revoked_key_ids` list: a manifest signed with the backup key that names the main key revokes it on every
+  PC that sees it. (d) FREEZE: the window equals `--valid-days`; TUF's timestamp role uses hours to days. The
+  default becomes 45 days, re-signed monthly together with the CPython advisory check of C4-01. (e) CLOCK: expiry is
+  judged on the PC's clock — a wrong clock that runs ahead disables updates (fail-safe), one set back extends a
+  freeze; stated in `docs/deploy/NATIVE-RELEASE.md`.
+  **Freshness.** `sign_manifest.py --valid-days N` (default 45, revision 7; was 180) sets `expires_at`. An expired
   manifest is treated as "no update information": one German Protokoll line and a note on the System
   page („Die Update-Information ist abgelaufen und wurde nicht verwendet."), no update, and its
   `min_version` blocks nothing — so withholding a newer manifest works for at most N days and an old
@@ -622,8 +748,13 @@ calibration folder under `kit\calib\` and cannot write into another's (C7-01).
      user's app. No teacher or admin ever has to type a cloud login on the plain-HTTP origin.
   4. **The firewall rule is scoped and removed.** The per-machine installer's task writes `LanMode =
      1` and ONE inbound rule: the station's program path, TCP, `LAN_PORT`, the Domain and Private
-     profiles, the remote address `LocalSubnet`; every per-machine install re-writes it (the program
-     path is versioned) and uninstall removes it with the policy key.
+     profiles, the remote address `LocalSubnet`; uninstall removes it with the policy key. Revision 7: the rule names
+     a STATION-ONLY executable at a path that does not change with the version (`{app}\station\edubotics-station.exe`,
+     a launcher stub), because a versioned path would name an executable that is not running after the launcher
+     rolls back to `app-<previous>`, and the shared `python.exe` is also what the student sandbox runs. A rule is
+     active only while its profile is (Microsoft's `New-NetFirewallRule`): the IT sheet states that the PC's network
+     must be classified Domain or Private (`Get-NetConnectionProfile`) — on Public the lan zone is unreachable — and
+     that iPads on a separate Wi-Fi VLAN need IT's own rule (`LocalSubnet` stays the shipped scope, owner R12).
   Also: `/status.lan_mode`, `GET /api/system/lan/qr.svg` and `POST /api/system/lan/pairing/rotate`
   (both the PC's own window only); the German IT sheet `docs/NATIVE-IT-NETZWERK.md`; the iPad
   checklist (research/04 §5.2) run against the station and recorded in
@@ -714,7 +845,8 @@ calibration folder under `kit\calib\` and cannot write into another's (C7-01).
   boot the VM). Three signals, each "found / not found / unreadable":
   (1) the WSL product's uninstall entry
   `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{B7E3F2A1-8C4D-4E5F-9A6B-1D2E3F4A5B6C}_is1`,
-  in the 64-bit and the 32-bit view;
+  in the 64-bit and the 32-bit view (the WSL product installs in 32-bit mode: expected in the 32-bit view, revision
+  7);
   (2) a subkey of `HKCU\Software\Microsoft\Windows\CurrentVersion\Lxss` whose `DistributionName` is
   `EduBotics` (this account owns a distro);
   (3) the file `%LOCALAPPDATA%\EduBotics\.env` (this account used the old GUI).
@@ -731,7 +863,14 @@ calibration folder under `kit\calib\` and cannot write into another's (C7-01).
   machst du in der neuen App einmal neu."; for `unknown` `LEGACY_PRODUCT_MAYBE_DE`, the same text
   opening with „Falls auf diesem PC noch die frühere EduBotics-Version genutzt wurde:"; the button
   „Verstanden". Write the German switch guide `docs/NATIVE-UMSTIEG.md`: upload first; install; the
-  arm check again; then uninstall the old product (its uninstaller asks before it deletes its disk).
+  arm check again; then uninstall the old product (its uninstaller asks before it deletes its disk) — revision 7:
+  „Jedes Windows-Konto, das EduBotics genutzt hat, lädt seine Datensätze hoch, BEVOR die frühere Version deinstalliert
+  wird — danach sind die Daten anderer Konten nicht mehr erreichbar." (since 2.41.5 the old uninstaller's consent
+  covers only the uninstalling account's disk — `ConfirmDistroWipe`: „Die EduBotics-Umgebungen anderer Windows-Konten
+  bleiben unverändert" — and the other accounts keep their disk with no old app left to upload from). When signal
+  (1) is absent and (2) or (3) is present, the card shows `LEGACY_PRODUCT_DATA_ONLY_DE` („Auf diesem PC liegen noch
+  Daten der früheren EduBotics-Version für dieses Konto. Die frühere Version ist nicht mehr installiert; ohne sie
+  können diese Datensätze nicht mehr hochgeladen werden.") instead.
 - **dependsOn** C7-01 (the native installer's own identity and data root exist, so the detector can
   never mistake the native app for the old product) · **externalGates** `SCHOOL-PC` (one PC with the
   WSL product installed: the card appears; one without: it does not)
@@ -776,8 +915,16 @@ calibration folder under `kit\calib\` and cannot write into another's (C7-01).
     lockstep test go together);
   - `camera_ingest_node.py` → `native/engine/edubotics_robot/camera_ingest_base.py`;
   - `RUN/` → `native/sandbox/edubotics_sandbox/runner/`;
-  - `RAS/gui/app/camera_bridge.py`, `win_camera.py` and the camera constants →
-    `native/capture/edubotics_capture/`.
+  - `RAS/gui/app/camera_bridge.py`, `capture_clock.py` (2.41.6; `camera_bridge.py` imports it — revision 7),
+    `win_camera.py` and the camera constants → `native/capture/edubotics_capture/`; `phone_camera.py` and
+    `test_phone_camera.py` retire with the WSL GUI (the phone camera is retired, Appendix 3).
+  **The `scene_split` importers (revision 7, CONFIRMED).** `feetech_arm_node.py` and `camera_ingest_node.py` do
+  `sys.path.insert(0, dirname(__file__))` then `import scene_split`; once `scene_split.py` lives in
+  `native/capture/edubotics_capture/` and the driver and the ingest base elsewhere, both would fail to import (and
+  `NativeCameraIngest(CameraIngestNode)` is a runtime subclass, Appendix 2 T4). So the engine-side importers load
+  the ONE moved file by its path (those two `sys.path`/`import` lines are among the listed import edits), and
+  `edubotics_capture/__init__.py` stays empty with a test that importing `scene_split` in the ENGINE site loads no
+  `cv2` (its module top is stdlib-only, CONFIRMED).
   **Path readers carried in the same commit (SPEC-B §8.8).** `native/protocol/reference_paths.py` —
   spec B's ONE constant module and the only file of spec B this package edits: `DRIVER_NODE`,
   `DRIVER_BUS`, `DRIVER_GEOMETRY` get the new paths (`PROVISION_TOOL` and `CAPTURE_TIMELINE` do not
@@ -786,10 +933,16 @@ calibration folder under `kit\calib\` and cannot write into another's (C7-01).
   `RAS/tests/test_activation_agent.py` (CONFIRMED). Every other surviving test that reads the
   directory by path (CONFIRMED by grep): `test_feetech_geometry.py`, `test_feetech_tower_check.py`,
   `test_tower_state_topic.py`, `test_retired_robot_types.py`, `test_scene_fixture_lockstep.py`,
-  `test_scene_profile_value_table.py`, `test_scene_provenance_lockstep.py`,
-  `test_robot_key_file_lockstep.py`, `test_camera_ingest_d21.py`, `test_camera_ingest_studio.py`,
-  the roots of `test_no_icon_glyphs.py`, `SRV/test/test_feetech_goal_edge_ceiling.py`,
-  `SRV/test/test_studio_camera.py`. And C's own: `native/engine/edubotics_sources.py`,
+  `test_scene_profile_value_table.py`, `test_scene_provenance_lockstep.py`, `test_record_rule_lockstep.py`
+  (2.41.6: its `SPLIT_TWINS` reads both `scene_split` twins), `test_camera_ingest_d21.py`,
+  `test_camera_ingest_studio.py`, the roots of `test_no_icon_glyphs.py`, `SRV/test/test_feetech_goal_edge_ceiling.py`,
+  `SRV/test/test_studio_camera.py` (revision 7: `test_robot_key_file_lockstep.py` is a false positive — it names the
+  compose SERVICE `open_manipulator`). Tests of deleted things, named: `test_arm_dockerfile_copy_sources.py`,
+  `test_entrypoint_scene_slot.py`, `test_scene_camera_node.py`, `test_scene_camera_profile_compose.py`,
+  `test_scene_split_twin_lockstep.py`. **Readers of the moved `RAS/gui/app` files (revision 7; none was named
+  before):** `test_camera_bridge.py`, `test_camera_bridge_d21.py`, `test_capture_clock.py`, `test_win_camera.py`,
+  `test_scene_capture_worker.py`, `test_scene_capture_owner_guard.py`, `test_record_rule_lockstep.py`,
+  `SRV/test/test_scene_isolation_guards.py`, `SRV/test/test_studio_camera.py`. And C's own: `native/engine/edubotics_sources.py`,
   `native/tests/tools/make_rail_fixture.py`, `native/packaging/build.ps1`'s stage list. The parts of
   `test_activation_agent.py` that test the entrypoint, the leader launch and the Dockerfile retire
   with those files and are named.
@@ -803,13 +956,15 @@ calibration folder under `kit\calib\` and cannot write into another's (C7-01).
   is replaced in this commit by a recorded fixture of `pi_auth.py`'s constants; if he keeps it, the
   directory, its tests and their run in `python-tests` stay untouched and the lockstep test keeps
   reading `pi_auth.py`. **The fence that keeps 2.41.x clients working is NOT added here any more**: it
-  is C4-00's (`RAS/tests/test_legacy_client_contract.py`, recorded from the `v2.41.3` tag — F-9), and
+  is C4-00's (`RAS/tests/test_legacy_client_contract.py`, recorded from the `v2.41.6` tag — F-9; Q1-D), and
   it must be green before and after this package. Also here (F-10, owner R15): every Dependabot entry
   of a directory this package deletes from `main` leaves `.github/dependabot.yml` — the
   `target-branch: release/2.41` entries stay, they read the branch. And (F-32): the released images of
-  the frozen fleet are never cleaned away — `tools/docker-hub-cleanup.sh` and the GHCR retention keep
-  every released `2.41.x` tag of the eight repositories (`-opi` included) for as long as
-  `release/2.41` lives; `docs/deploy/DEPLOY.md` says so and a test holds the script's keep pattern.
+  the frozen fleet are never cleaned away (revision 7, CONFIRMED by reading the script: `tools/docker-hub-cleanup.sh`
+  has three `PROD_REPOS` and deletes only tags matching `-dirty$` and junk repositories; it has a DELETE pattern, not
+  a keep pattern, and no GHCR retention workflow exists): a test pins the script's delete pattern so no `X.Y.Z` tag
+  can match, no workflow may delete GHCR versions of the eight repositories while `release/2.41` lives, and
+  `docs/deploy/DEPLOY.md` says so.
 - **Why these dependencies.** The update channel exists (C7-02); the iPad screen mode is in the first
   release by the owner's decision, and its lockstep with `pi_auth.py` must have been proven against
   the source before `pi_agent/` can be deleted (C7-03, F-4); the upload-first notice and the switch
@@ -838,7 +993,10 @@ calibration folder under `kit\calib\` and cannot write into another's (C7-01).
   cloud route a 2.41.x GUI, Pi agent and React build uses, the recorded Cloud-Inferenz exchange, the
   2.41.x page's Supabase columns) passes before and after, with its fixtures untouched; no
   Dependabot entry names a directory that no longer exists on `main`; the cleanup script's dry run
-  over a list that holds `2.41.3`, `2.41.3-dirty` and `latest` keeps the first. (2) Every moved file's tests pass from the new path; the twin lockstep tests are removed
+  over a list that holds `2.41.6`, `2.41.6-dirty` and `latest` keeps the first and the third (the script deletes
+  `*-dirty` only; revision 7). (1b) The same search for `gui/app` / `'gui', 'app'` over kept code finds only files this
+  package deletes; the search for `docker/open_manipulator` finds no hit outside `docs/` (and, if Q-C12 keeps
+  `pi_agent/`, its docstrings — `pi_agent/identify_arm.py` names the old path). (2) Every moved file's tests pass from the new path; the twin lockstep tests are removed
   WITH the twins and named. (3) The commit message lists every deleted test file with "retired with
   <thing>" or its replacement; the count of tests in kept areas (server, cloud, React, native) does
   not fall. (4) `native-build` is the only build on `main` and `app_source_parity.py` passes. (5) No
@@ -867,7 +1025,14 @@ calibration folder under `kit\calib\` and cannot write into another's (C7-01).
   `DESTINATION_ROBOT_TYPES`.
 - **dependsOn** C7-06 · **externalGates** `TRIAL-PASSED`, `OWNER-GO-REMOVAL`
 - **layers** 5, 9, 6
-- **files.may** `PKG/robot_profiles.py`, `SRV/config/omx_f_config.yaml`, `PKG/workflow/ik_solver.py`,
+- **files.may** (revision 7: `PKG/workflow/autocal/chain.py` imports `ik_solver` at module top —
+  `BASE_AXIS_X = {'omx': float(_omx.IKSolver().base_axis_x), …}` at import — so deleting `ik_solver.py` without it
+  breaks the V1 arm check, `arm_model` and the tower guard's calibration path; CONFIRMED)
+  `PKG/workflow/autocal/chain.py` (drop the `omx` key; the V1 chain untouched; the `test_autocal_*` V1 results
+  unchanged), `PKG/workflow/arm_model.py`, `PKG/workflow/home_planner.py` (the OMX point-model rung),
+  `PKG/physical_ai_server.py` (`_build_ik_solver`'s and the other OMX-only branches), `SRV/test/**` (OMX-only tests,
+  each named in the commit: today 43 server test files reference `ik_solver`/`IKSolver(`, 62 an OMX profile id),
+  `PKG/robot_profiles.py`, `SRV/config/omx_f_config.yaml`, `PKG/workflow/ik_solver.py`,
   `PKG/daten/http_server.py`, `PKG/daten/library.py` (the two defaults),
   `object_catalog.py`, `path_guard.py` (the fallbacks only), `PKG/safety/**`, `MGR/public/omx-urdf/**`,
   `MGR/public/robots/*omx*`, `MGR/src/components/icons/robotAssets.js`, `UrdfTwin.jsx` (`URDF_ASSETS`),
@@ -875,7 +1040,8 @@ calibration folder under `kit\calib\` and cannot write into another's (C7-01).
 - **files.mustNot** `PKG/workflow/scene_fixture.py`, `arm_cells.py`, `RAS/cloud_training_api/**`,
   `MGR/src/WebApp.js` and everything the `web` build alone renders
 - **testCommands** T-SERVER, T-DEPSFREE, T-REACT, T-ESLINT, T-CLOUD
-- **acceptance** One profile; `EDUBOTICS_ROBOT_TYPE` absent or `omx_full` → `v1_studio` with the
+- **acceptance** One profile; `python -c 'import physical_ai_server.workflow.autocal.chain'` works with
+  `ik_solver.py` absent (revision 7); `EDUBOTICS_ROBOT_TYPE` absent or `omx_full` → `v1_studio` with the
   warning; the server test count change is listed (OMX goldens retired, named); the cloud suite and
   the teacher web's tests are untouched and green; `test/test_scene_fixture.py`'s block sha256 is
   unchanged.
@@ -919,7 +1085,9 @@ calibration folder under `kit\calib\` and cannot write into another's (C7-01).
 ## C7-10 — Engine step 2c: the node file by function
 - **Summary.** Split `PKG/physical_ai_server.py` into mixin modules along research/01 §3.4's function
   table (manual control, record tick and commands, cloud inference, HF worker and token, calibration
-  glue, simulator glue, workflow glue, boot). The 41 tests that load node methods by path move to one
+  glue, simulator glue, workflow glue, boot). The tests that load node methods by path (count measured by the
+  package's own scan; revision 7: „41" could not be reproduced — a mentions-the-file-and-uses-`ast` heuristic finds
+  56 today, 54 at `c34c142e`) move to one
   helper, `SRV/test/_node_source.py::function_def(name)`, which finds a method across the new files.
 - **dependsOn** C7-09 · **externalGates** —
 - **layers** 5, 8, 9
@@ -944,7 +1112,12 @@ calibration folder under `kit\calib\` and cannot write into another's (C7-01).
   import; Q-C4 and R11: the two update keys; Q-C6: no activation rollback; R6: a V1 without a leader;
   R7: the end with a dead robot tier; R8: kit state per PC; R9: the rest pose outside the contract
   hash; R10: the unsigned pilot's preconditions and the interpreter's two stages; R12: pairing and
-  maintenance at the PC only, which replaced Q-C7; R14: no rosbridge call time limit).
+  maintenance at the PC only, which replaced Q-C7; R14: no rosbridge call time limit; revision 7 adds: R13 (the
+  proof in CI), R15 (Dependabot across two branches), R16 (the runaway rule), R17 (one calibration folder per account),
+  R18 (every latch ends a cloud run), Q-C13 (the cloud-only mode, until C7-01), MD1 (row interpolation), MD5–MD7
+  (Acceleration 254, the tracker, stops per source — each as decided when C7-11 runs), MD9 (the executor stamp),
+  MD14 (X7), and 2.41.6's dataset D3 / D4 / D9 (the record rule), plus the owner's answers to OQ-C1 … OQ-C7 of the
+  main file's §12.3).
 - **dependsOn** C7-10 · **externalGates** —
 - **layers** docs
 - **files.may** `CLAUDE.md`, `docs/CLAUDE-CHANGELOG.md`, `docs/KNOWN-ISSUES.md`, `docs/NATIVE-*.md`, `docs/deploy/*.md`

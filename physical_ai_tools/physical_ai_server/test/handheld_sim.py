@@ -4,7 +4,8 @@
 #
 # Proprietary and confidential. Licensed under the EduBotics End-User
 # Licence Agreement; see LICENSE at the repository root.
-"""A simulated student with the Kamera-Tafel in front of the tower camera (release 2.41.4; test helper).
+"""A simulated student with the Kamera-Tafel on the table in front of the tower camera (test helper; the board
+held in front of the camera since release 2.41.4, resting on the table since release 2.41.8).
 
 THE CAMERA is a kit's true lens from ``autocal_sim.sample_kit`` (Kannala–Brandt inside the contract's band, its
 principal point and focal length spread, plus a small decentering the solve's model does not have), in its own
@@ -25,9 +26,12 @@ by a finger, it does not lie flatter than 75° to the view, and it does not smea
 within the exposure; its corners carry the detector's per-corner error (0.2 px rms, measured on rendered
 boards with the production ``Perception``: ``test_autocal_handheld_board.py``) plus a part of the smear.
 
-THE STUDENT (:func:`session`): reads the robot's hint (``Capture.hint`` and ``next_need``), chooses a pose that
-answers it, moves there and holds it until a photo is taken or ``patience_s`` passed; now and then a thumb slips
-over a tag. Looks come at ``look_hz`` (the robot's capture rate).
+THE STUDENT (:func:`table_session`, :class:`TableStudent`): NOT an oracle. It knows only the spot table (as a
+human reads the glowing frame) and the robot's match (``Capture.progress()['match']``, the outlines' colour): per
+try it lays or stands the board at the current spot with Gaussian errors in position, turn and lean (a flat board
+at any spin), the kit's TRUE camera looks at ``look_hz`` (the hand of the spot's kind: a flat board lies, a
+standing one is held by one finger), and while the match is not ``in_place`` after two looks it tries again; after
+``max_tries`` it presses „Diesen Platz überspringen“ (``Capture.skip``). Now and then a finger lies on a tag.
 
 Pure NumPy; the real detector on rendered images is the scratch probe's (it is too slow for the suite).
 """
@@ -150,15 +154,6 @@ class Camera:
     detector_px: float = DETECTOR_PX
 
 
-@dataclass
-class Student:
-    hand: Hand = field(default_factory=Hand)
-    patience_s: float = 4.0
-    react_s: tuple = (1.0, 2.5)      # reading the next hint before moving on
-    finger_on_tag: float = 0.08      # chance per pose that a thumb covers a tag
-    obey: float = 0.9                # chance the student does what the hint asks (else a random pose)
-
-
 class _Pose:
     """The board's pose over time: a minimum-jerk move from ``(R0, t0)`` to ``(R1, t1)`` from ``t_start`` over
     ``move_s``, then the hand's drift and tremor."""
@@ -233,7 +228,10 @@ def look(lens: Lens, board: Board, pose: _Pose, t_frame, camera: Camera, rng, co
             continue
         centre = np.einsum('ij,j->i', R, P[4 * k:4 * k + 4].mean(axis=0)) + t
         view = -centre / np.linalg.norm(centre)
-        if math.degrees(math.acos(min(1.0, abs(float(normal @ view))))) > FLAT_MAX_DEG:
+        facing = float(normal @ view)
+        if facing <= 0.0:                    # the printed side faces away: a board seen from behind shows no tag
+            continue
+        if math.degrees(math.acos(min(1.0, facing))) > FLAT_MAX_DEG:
             continue
         if smear[4 * k:4 * k + 4].max() > SMEAR_MAX_PX:
             continue
@@ -242,79 +240,127 @@ def look(lens: Lens, board: Board, pose: _Pose, t_frame, camera: Camera, rng, co
     return out
 
 
-# ── the student ──────────────────────────────────────────────────────────────
-def _goal(lens, rng, capture, student):
-    """A pose answering the robot's current request."""
-    need = capture.next_need()
-    if rng.uniform() > student.obey:
-        need = None
-    d = rng.uniform(0.30, 0.48)
-    u, v = W / 2 + rng.normal(0, 200), H / 2 + rng.normal(0, 120)
-    spin = rng.normal(0, 12)
-    if need is not None and need['kind'] == 'area':
-        c, r = need['area']
-        u = (c + rng.uniform(0.3, 0.7)) * W / HH.GRID_COLS
-        v = (r + rng.uniform(0.3, 0.7)) * H / HH.GRID_ROWS
-        return facing(lens, u, v, d, spin_deg=spin)
-    if need is not None and need['kind'] == 'tilt':
-        return facing(lens, u, v, d, edge=need['edge'], tilt_deg=rng.uniform(28, 42), spin_deg=spin)
-    if need is not None and need['kind'] == 'near':
-        return facing(lens, u, v, rng.uniform(0.25, 0.32), spin_deg=spin)
-    if need is not None and need['kind'] == 'far':
-        return facing(lens, u, v, rng.uniform(0.48, 0.58), spin_deg=spin)
-    edge = rng.choice(HH.TILT_EDGES) if rng.uniform() < 0.5 else None
-    return facing(lens, u, v, d, edge=edge, tilt_deg=rng.uniform(15, 35), spin_deg=spin)
+# ── the student at the table ─────────────────────────────────────────────────
+@dataclass
+class TableStudent:
+    sig_pos_m: float = 0.04         # placement error per try: position (each axis) …
+    sig_deg: float = 10.0           # … and the turn and the lean of a standing board
+    react_s: tuple = (2.0, 4.0)     # one try: look at the picture, move the board
+    flat_hand: Hand = field(default_factory=lambda: Hand(drift_mm_s=0.2, drift_deg_s=0.02, tremor_mm=0.0))
+    stand_hand: Hand = field(default_factory=lambda: Hand(drift_mm_s=2.0, drift_deg_s=0.3, tremor_mm=0.10))  # one finger
+    max_tries: int = 30             # then it presses „Diesen Platz überspringen“
+    finger_on_tag: float = 0.05     # chance per placement that a finger covers a tag
+    looks_per_try: int = 40         # a board in place that never gets its photo is placed again after this many
 
 
 @dataclass
-class SessionResult:
+class TableResult:
     seconds: float
     looks: int
     photos: list
+    skipped: tuple
     result: object
     capture: object
-    events: dict
     solves: int
+    tries: dict                     # placements per spot name
+    lens: Lens
+    kit: object
 
 
-def session(lens: Lens, board: Board, rng, *, student: Student = None, camera: Camera = None,
-            arm_key='v1', max_s=600.0, solve=True, look_fn=None):
-    """One hand-held step from the first look to the solve (resumed after ``needs_more``)."""
-    student = student or Student()
+def placed_spot(spot, rng, student):
+    """The spot as the student really laid or stood the board: ``spot`` with Gaussian errors (position; turn and
+    lean of a standing board, the lean below 88°) and, for a flat board, the spin it lies at."""
+    x, y = spot.x_m + rng.normal(0, student.sig_pos_m), spot.y_m + rng.normal(0, student.sig_pos_m)
+    if spot.kind == 'flat':
+        return HH.Spot(spot.name, 'flat', x, y), rng.uniform(-math.pi, math.pi)
+    turn = spot.turn_deg + rng.normal(0, student.sig_deg)
+    lean = min(88.0, spot.lean_deg + rng.normal(0, student.sig_deg))
+    return HH.Spot(spot.name, 'stand', x, y, turn, lean), 0.0
+
+
+def _world_pose(kit, spot, spin=0.0):
+    R_w, c = HH.spot_pose(spot, kit.ax)
+    if spin:
+        R_w = R_w @ chain.rodrigues((0.0, 0.0, spin))
+    return R_w, c
+
+
+def camera_pose(kit, spot, spin=0.0):
+    """The board resting at ``spot`` (turned by ``spin`` about its normal) in the kit's TRUE camera frame."""
+    R_w, c = _world_pose(kit, spot, spin)
+    return kit.cam.R @ R_w, kit.cam.R @ c + kit.cam.t
+
+
+def arm_covered(kit, board, R_w, c, kind, joints):
+    """The board tags the arm at ``joints`` hides from the kit's true lens (the robot's own capsule rule)."""
+    if joints is None:
+        return ()
+    P = board.points() @ R_w.T + c
+    C = np.asarray(kit.cam.lens, dtype=np.float64)
+    d = P - C
+    end = C + d * (1.0 - HH._SIGHT_SHORT_M / np.linalg.norm(d, axis=1))[:, None]
+    arm = HH._arm_polyline(kind, joints)
+    hidden = (HH._segment_distances(np.broadcast_to(C, P.shape), end, arm[:-1], arm[1:])
+              < HH.ARM_LINK_RADIUS_M).any(axis=1).reshape(-1, 4).any(axis=1)
+    return tuple(int(t) for t, h in zip(BOARD_IDS, hidden) if h)
+
+
+def table_session(kind, seed, *, student=None, camera=None, board=None, joints=None, only=None, max_s=1800.0):
+    """One „Kamera mit der Tafel vermessen“ on kit ``(kind, seed)`` from the first look to the solve (resumed
+    after ``needs_more`` as the service does): the capture's plan for ``joints`` (the arm's five joints; ``None``
+    unknown, and then the arm hides nothing), the student of :class:`TableStudent`, the kit's true camera.
+    ``only``: the spot names the student photographs; it skips every other (the solve is then left to the
+    caller when the photos are not enough). ``board``: a :class:`Board`, or a callable ``(spot, rng) → Board``
+    drawn at every placement (a sheet that sags when it stands, or curls differently each time; its ``rng`` is
+    the session's own board stream, so the student's draws stay those of a rigid board)."""
+    student = student or TableStudent()
     camera = camera or Camera()
-    capture = HH.Capture(arm_key, image_size=(W, H))
-    R, t = facing(lens, W / 2, H / 2, 0.45)
-    now = 0.0
-    pose = _Pose(rng, student.hand, R, t, R, t, now, 1e-6)
-    hold_since, covered = now, ()
-    events = {'photo': 0, 'blurred': 0, 'same': 0, 'unneeded': 0}
-    solves, result = 0, None
-    looks = 0
+    shape = board if callable(board) else (lambda _spot, _rng, b=board or Board(): b)
+    board_rng = np.random.default_rng(seed * 7 + 2)
+    rng = np.random.default_rng(seed * 7 + 1)
+    lens, kit = kit_lens(kind, seed)
+    capture = HH.Capture(kind, image_size=(W, H), joints=joints)
+    now, looks, solves, result = 0.0, 0, 0, None
+    tries: dict = {}
     while now < max_s:
-        now += 1.0 / camera.look_hz * rng.uniform(0.85, 1.15)
-        looks += 1
-        tags = (look_fn or look)(lens, board, pose, now, camera, rng, covered)
-        got = capture.offer(tags, now)
-        if got in events:
-            events[got] += 1
         if capture.finished:
-            if not solve:
+            if not capture.enough:
                 break
             solves += 1
             result = HH.solve(capture.photos, allow_more=solves <= HH.MAX_RESUMES)
             if result.code != 'needs_more':
                 break
             capture.drop(result.dropped)
-        moving = now < pose.t_start + pose.move_s
-        if got in ('photo', 'same', 'unneeded') or (not moving and now - hold_since > student.patience_s):
-            R0, t0 = pose.at(now)
-            R1, t1 = _goal(lens, rng, capture, student)
-            move = rng.uniform(*student.hand.move_s)
-            start = now + (rng.uniform(*student.react_s) if got == 'photo' else 0.3)
-            pose = _Pose(rng, student.hand, R0, t0, R1, t1, start, move, t_now=now)
-            hold_since = start + move
-            covered = (int(rng.choice(BOARD_IDS)),) if rng.uniform() < student.finger_on_tag else ()
-    return SessionResult(now, looks, list(capture.photos), result, capture, events, solves)
+            continue
+        spot = capture.spot
+        if only is not None and spot.name not in only:
+            capture.skip(now)
+            continue
+        tries[spot.name] = tries.get(spot.name, 0) + 1
+        if tries[spot.name] > student.max_tries or capture.tries.get(spot.name, 0) >= HH.PHOTO_TRIES:
+            capture.skip(now)
+            continue
+        now += rng.uniform(*student.react_s)
+        placed, spin = placed_spot(spot, rng, student)
+        board = shape(spot, board_rng)
+        R_w, c = _world_pose(kit, placed, spin)
+        Rc, tc = kit.cam.R @ R_w, kit.cam.R @ c + kit.cam.t
+        hand = student.flat_hand if spot.kind == 'flat' else student.stand_hand
+        pose = _Pose(rng, hand, Rc, tc, Rc, tc, now, 1e-6)
+        covered = arm_covered(kit, board, R_w, c, kind, joints)
+        if rng.uniform() < student.finger_on_tag:
+            covered = covered + (int(rng.choice(BOARD_IDS)),)
+        for k in range(student.looks_per_try):
+            now += 1.0 / camera.look_hz * rng.uniform(0.85, 1.15)
+            looks += 1
+            got = capture.offer(look(lens, board, pose, now, camera, rng, covered), now)
+            if got == 'photo' or capture.spot is not spot:
+                break
+            if got == 'unsharp' and capture.tries.get(spot.name, 0) >= HH.PHOTO_TRIES:
+                break
+            if k >= 1 and capture.progress()['match'] != 'in_place':
+                break
+    return TableResult(now, looks, list(capture.photos), capture.skipped, result, capture, solves, tries, lens, kit)
 
 
 # ── how good a lens is ───────────────────────────────────────────────────────

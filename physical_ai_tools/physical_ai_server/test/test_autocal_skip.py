@@ -290,8 +290,11 @@ def test_the_handheld_file_format_this_file_writes_is_version_1():
     assert HH.FORMAT_VERSION == 1
 
 
-def test_skip_arm_check_is_the_sixth_step():
-    assert SV.STEPS == ('mat_check', 'arm_check', 'target_removed', 'handheld', 'home', 'skip_arm_check')
+def test_the_seven_steps():
+    """skip_arm_check is the sixth step; „Diesen Platz überspringen“ of „Kamera mit der Tafel vermessen“ the
+    seventh."""
+    assert SV.STEPS == ('mat_check', 'arm_check', 'target_removed', 'handheld', 'home', 'skip_arm_check',
+                        'handheld_skip_spot')
 
 
 def test_the_arm_model_the_guard_and_the_trim_read_only_a_real_arm_check():

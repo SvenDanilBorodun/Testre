@@ -6,9 +6,12 @@
  */
 
 // The hand-held lens step of the calibration panel (spec 40 S4, decision D9's
-// fallback; the Kamera-Tafel, release 2.41.4). The student holds the printed
-// board in front of the tower camera; the robot takes the photos itself and
-// names the next need. This view shows what the robot says:
+// fallback). „Kamera mit der Tafel vermessen" — the board on the table, the
+// robot's state with a `plan` — is TablePlanView's. This file keeps the views of
+// older robots, one release more (N-T9): a robot from 2.41.4 to 2.41.6, where
+// the student holds the printed board in front of the tower camera and the
+// robot takes the photos itself and names the next need, and a robot from
+// before 2.41.4. The 2.41.4 view shows what the robot says:
 //   * the LIVE PICTURE (the robot's `handheld.preview`): the whole tower-camera
 //     frame, reduced, with the tags the robot recognised IN THAT FRAME outlined
 //     by the robot (web_video_server streams the robot's JPEGs unchanged, so
@@ -20,15 +23,19 @@
 // A robot from before 2.41.4 sends no picture: the view draws its grid of
 // filled cells as before (its step still uses the clip-on target).
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React from 'react';
 import Icon from '../../icons/Icon';
-import { videoStreamBase } from '../../../utils/piMode';
+import TablePlanView from './TablePlanView';
+import { PICTURE_RETRY_MS, usePreviewStream } from './usePreviewStream';
 import {
   CALIBRATION_DE,
   HANDHELD_AREA_COLS_DE,
   HANDHELD_AREA_ROWS_DE,
   fillDe,
 } from './calibrationCopy';
+
+// The retry of a picture that did not come lives with the stream (usePreviewStream); its name stays importable here.
+export { PICTURE_RETRY_MS };
 
 // The robot's size classes of the plate step (handheld.py before 2.41.4): 0 = farther away, 1 = near.
 const SIZE_CLASSES = [
@@ -96,26 +103,10 @@ function PlateGrid({ handheld, onCancel, disabled }) {
   );
 }
 
-// A picture that did not come is asked for again after this long (a stream that broke while the step runs:
-// web_video_server restarted, the link dropped for a moment); the message stands meanwhile.
-export const PICTURE_RETRY_MS = 3000;
-
-// ── the Kamera-Tafel: the live picture ───────────────────────────────────────
+// ── the Kamera-Tafel held in front of the camera (2.41.4–2.41.6): the live picture ──
 function LivePicture({ handheld }) {
   const { preview, cols, rows } = handheld;
-  const [broken, setBroken] = useState(false);
-  const [attempt, setAttempt] = useState(0);
-  useEffect(() => {
-    if (!broken) return undefined;
-    const timer = setTimeout(() => { setAttempt((a) => a + 1); setBroken(false); }, PICTURE_RETRY_MS);
-    return () => clearTimeout(timer);
-  }, [broken]);
-  // One stream per attempt; the timestamp keeps a browser from reusing an ended stream.
-  const src = useMemo(
-    () => `${videoStreamBase()}/stream?type=ros_compressed&default_transport=compressed`
-      + `&topic=${preview.topic}&t=${Date.now()}-${attempt}`,
-    [preview.topic, attempt],
-  );
+  const { src, broken, onError } = usePreviewStream(preview.topic);
   const done = new Set((handheld.areasDone || []).map(([c, r]) => `${c}:${r}`));
   const next = handheld.next && handheld.next.kind === 'area' ? `${handheld.next.area[0]}:${handheld.next.area[1]}` : null;
   const cells = [];
@@ -157,7 +148,7 @@ function LivePicture({ handheld }) {
           <img
             src={src}
             alt={CALIBRATION_DE.HANDHELD_PICTURE}
-            onError={() => setBroken(true)}
+            onError={onError}
             className="absolute inset-0 block h-full w-full object-fill"
           />
         )}
@@ -237,7 +228,10 @@ function KameraTafel({ handheld, onCancel, disabled }) {
   );
 }
 
-function HandheldView({ handheld, onCancel, disabled = false }) {
+function HandheldView({ handheld, onCancel, onSkipSpot = () => {}, disabled = false }) {
+  if (handheld && handheld.plan) {
+    return <TablePlanView handheld={handheld} onCancel={onCancel} onSkipSpot={onSkipSpot} disabled={disabled} />;
+  }
   if (handheld && handheld.preview) {
     return <KameraTafel handheld={handheld} onCancel={onCancel} disabled={disabled} />;
   }

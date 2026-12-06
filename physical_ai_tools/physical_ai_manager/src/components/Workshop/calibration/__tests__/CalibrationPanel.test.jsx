@@ -137,15 +137,25 @@ describe('CalibrationPanel — needs_arm_check', () => {
     expect(screen.getByText(CALIBRATION_DE.OFFLINE)).toBeInTheDocument();
   });
 
-  it('a lens gate offers „Kamera von Hand vermessen", which starts the handheld step', async () => {
+  it('a lens gate offers „Kamera mit der Tafel vermessen", which starts the handheld step', async () => {
     renderPanel(calib('needs_arm_check', 'lens'));
-    fireEvent.click(screen.getByRole('button', { name: 'Kamera von Hand vermessen' }));
+    expect(CALIBRATION_DE.HANDHELD_START).toBe('Kamera mit der Tafel vermessen');
+    fireEvent.click(screen.getByRole('button', { name: 'Kamera mit der Tafel vermessen' }));
     await waitFor(() => expect(mockRos.startCalibration).toHaveBeenCalledWith('scene', 'handheld'));
+  });
+
+  it('the print of the Kamera-Tafel is next to the start: the student needs it before pressing start', () => {
+    renderPanel(calib('needs_arm_check', 'lens'));
+    const link = screen.getByRole('link', { name: CALIBRATION_DE.TABLE_PDF });
+    expect(link).toHaveAttribute('href', '/kamera_tafel.pdf');
+    expect(link).toHaveAttribute('target', '_blank');
+    expect(link.getAttribute('rel')).toContain('noopener');
   });
 
   it('no lens gate, no handheld offer', () => {
     renderPanel(calib('needs_arm_check', 'too_few_poses'));
-    expect(screen.queryByRole('button', { name: 'Kamera von Hand vermessen' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Kamera mit der Tafel vermessen' })).toBeNull();
+    expect(screen.queryByRole('link', { name: CALIBRATION_DE.TABLE_PDF })).toBeNull();
   });
 });
 
@@ -340,9 +350,25 @@ describe('CalibrationPanel — the mat check', () => {
 });
 
 describe('CalibrationPanel — the handheld lens step', () => {
+  it('„Diesen Platz überspringen" sends step handheld_skip_spot', async () => {
+    renderPanel(calib('handheld_running', 'handheld_running', {
+      message_de: 'Kamera mit der Tafel vermessen: Foto 0 von 8. Lege die Tafel nacheinander auf die gezeigten Plätze – die Fotos macht der Roboter selbst.',
+      handheld: {
+        photos: 0, photos_needed: 8, spot: 0, match: 'none', view_rotation_deg: 180,
+        plan: [{ name: 'P1', kind: 'flat', label_de: 'Flach, neben dem Roboter auf der Seite ohne Turm', status: 'active',
+          footprint: [[0.2, -0.1], [0.2, -0.4], [0.0, -0.4], [0.0, -0.1]], facing_deg: null }],
+        ghost: { spot: 'P1', kind: 'flat', sheet: [[1, 2], [3, 4], [5, 6], [7, 8]], foot: null, image: [1920, 1080] },
+        hint: { code: 'place_flat', message_de: 'Platz 1 von 8 – Flach …' },
+        preview: { topic: '/edubotics/calibration_preview', width: 960, height: 540 },
+      },
+    }));
+    fireEvent.click(screen.getByRole('button', { name: CALIBRATION_DE.TABLE_SKIP }));
+    await waitFor(() => expect(mockRos.startCalibration).toHaveBeenCalledWith('scene', 'handheld_skip_spot'));
+  });
+
   it('the Kamera-Tafel: the live picture, the robot\'s hint as a live region and „Abbrechen"', async () => {
     renderPanel(calib('handheld_running', 'handheld_running', {
-      message_de: 'Kamera von Hand vermessen: Foto 3 von 15. Halte die Kamera-Tafel bitte ruhig – die Fotos macht der Roboter selbst.',
+      message_de: 'Kamera mit der Tafel vermessen: Foto 3 von 15. Lege die Tafel nacheinander auf die gezeigten Plätze – die Fotos macht der Roboter selbst.',
       handheld: {
         photos: 3, photos_needed: 15, grid: [4, 3], areas_done: [[1, 1]], tilts: { left: 1, right: 0, top: 0, bottom: 0 },
         tilt_photos: 1, near: 0, far: 1, distance_photos: 2, next: { kind: 'area', area: [0, 0] },
@@ -456,14 +482,17 @@ describe('CalibrationPanel — skipping the arm check (owner request 2026-11-29)
     mockRos.startCalibration
       .mockResolvedValueOnce({
         success: false,
-        message: 'Die Kamera konnte nicht genau genug vermessen werden. Bitte „Kamera von Hand vermessen“ starten.',
+        message: 'Die Kamera konnte nicht genau genug vermessen werden. Bitte „Kamera mit der Tafel vermessen“ starten.',
       })
       .mockResolvedValueOnce({ success: true, message: '' });
     renderPanel(calib('needs_arm_check', 'needs_arm_check/camera_moved', { skip: READY }));
     fireEvent.click(screen.getByRole('button', { name: CALIBRATION_DE.SKIP_OPEN }));
     fireEvent.click(screen.getByRole('checkbox', { name: CALIBRATION_DE.SKIP_CONFIRM }));
     fireEvent.click(screen.getByRole('button', { name: CALIBRATION_DE.SKIP_GO }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('Kamera von Hand vermessen');
+    expect(await screen.findByRole('alert')).toHaveTextContent('Kamera mit der Tafel vermessen');
+    // the print is in reach beside the box's start too
+    const inBox = within(screen.getByRole('region', { name: CALIBRATION_DE.SKIP_TITLE }));
+    expect(inBox.getByRole('link', { name: CALIBRATION_DE.TABLE_PDF })).toHaveAttribute('href', '/kamera_tafel.pdf');
     const box = screen.getByRole('region', { name: CALIBRATION_DE.SKIP_TITLE });
     fireEvent.click(within(box).getByRole('button', { name: CALIBRATION_DE.HANDHELD_START }));
     await waitFor(() => expect(mockRos.startCalibration).toHaveBeenLastCalledWith('scene', 'handheld'));

@@ -67,18 +67,29 @@ tests hand it fakes.
   looks first and refuses while any target tag of either arm is seen; at HOME
   already it moves nothing; otherwise :func:`home_program` through the same
   internal start as the identity check's way home.
-* THE HANDHELD STEP (:meth:`start_handheld`, decision D9's fallback; the
-  Kamera-Tafel, 2.41.4): the node's calibration mode claimed (``claim_mode``:
-  nothing else moves the arm or starts while the student holds the board in
-  front of the camera), the studio picture held, a capture thread at up to
-  10 Hz (:meth:`handheld_tick`) hands every full-frame look, timed by its
-  frame, to ``handheld.Capture`` (a hand's steadiness, not the arm check's
-  stillness rule) and the look's frame with ITS tags to the node's ``preview``
-  sink (the live picture, at most ``PREVIEW_MAX_HZ``); the guided set complete
-  -> ``handheld.solve`` on a worker thread -> ``intrinsics_handheld.json`` and
-  the state ``needs_arm_check`` (code ``handheld_done`` with the quality word,
-  or ``handheld_failed`` with the reason's sentence). A solve that drops
-  photos the set needs (``needs_more``) resumes the capture, at most
+* THE HANDHELD STEP („Kamera mit der Tafel vermessen“, :meth:`start_handheld`,
+  decision D9's fallback; the Kamera-Tafel since 2.41.4, resting on the table
+  since release 2.41.8): the arm's measured joints decide the
+  capture's plan once (``handheld.active_plan``: a spot the arm hides is
+  replaced by a reserve; fewer than ``handheld.MIN_PHOTOS`` spots left refuses
+  the start with ``HANDHELD_ARM_IN_THE_WAY_DE`` before anything is claimed);
+  then the node's calibration mode is claimed (``claim_mode``: nothing else
+  moves the arm or starts while the student lays the board on the table), the
+  studio picture held, and a capture thread at up to 10 Hz
+  (:meth:`handheld_tick`) hands every full-frame look, timed by its frame, to
+  ``handheld.Capture`` (the match against the current spot, the rest rule,
+  the median photo) and the look's frame with ITS tags and whether that look
+  lay in place to the node's ``preview`` sink (the live picture, outlined
+  green in place and orange otherwise, at most ``PREVIEW_MAX_HZ``). Step
+  ``handheld_skip_spot`` (:meth:`skip_handheld_spot`) skips the current spot
+  from the service thread. The capture's end is decided ONCE, under the lock,
+  by whichever of the tick and the skip sees it first
+  (:meth:`_finish_capture_locked`): enough photos -> ``handheld.solve`` on a
+  worker thread -> ``intrinsics_handheld.json`` and the state
+  ``needs_arm_check`` (code ``handheld_done`` with the quality word, or
+  ``handheld_failed`` with the reason's sentence); too few (skipped spots) ->
+  ``handheld_failed`` with ``too_few`` at once. A solve that drops photos the
+  set needs (``needs_more``) reopens their spots, at most
   ``handheld.MAX_RESUMES`` times. No new frame for ``HANDHELD_NO_FRAME_S`` or a
   frame of another size is the camera's own hint. ``/calibration/cancel`` ends
   it: nothing written, the state the one before. Nothing moves.
@@ -109,12 +120,13 @@ tests hand it fakes.
   ``unknown`` (nothing checked yet), ``arm_check_running``,
   ``confirm_target_removed`` (an arm check just stored), ``check_failed``,
   ``handheld_running``, ``handheld_done``, ``handheld_failed``; ``"handheld"``
-  is ``handheld.Capture.progress(now)`` while that step runs (photos, the
-  areas the corners reached, the tilts, near and far, the next need, the
-  ``hint`` ``{code, message_de}`` and, when the node publishes the live
-  picture, ``preview`` ``{topic, width, height}``; plus the plate-era keys
-  ``views``/``cells``/``filled`` a page before 2.41.4 draws), with the solve's
-  ``rms_px`` and ``quality`` or ``failure`` after it.
+  is ``handheld.Capture.progress(now)`` while that step runs (``photos``,
+  ``photos_needed``, the ``plan`` with each spot's status, footprint and
+  facing, the current ``spot``, its ``ghost`` in capture pixels, the last
+  look's ``match``, ``view_rotation_deg``, the ``hint`` ``{code, message_de}``
+  and, when the node publishes the live picture, ``preview`` ``{topic,
+  width, height}``), with the solve's ``rms_px`` and ``quality`` or
+  ``failure`` after it (``too_few`` when skipped spots left too few photos).
 
 A click on the outside stream (:meth:`SceneCalibration.click`) is mapped to
 its studio pixel (:func:`studio_pixel`, A17); a detection of a run on the
@@ -148,7 +160,8 @@ STATE_TOPIC = '/edubotics/calibration_state'
 STATE_VERSION = 1
 # /calibration/start's steps; the node refuses every other step (the legacy wizard is gone, decision D15).
 # 'skip_arm_check': the camera-only calibration a skipped arm check leaves (owner request 2026-11-29).
-STEPS = ('mat_check', 'arm_check', 'target_removed', 'handheld', 'home', 'skip_arm_check')
+# 'handheld_skip_spot': „Diesen Platz überspringen“ while „Kamera mit der Tafel vermessen“ runs.
+STEPS = ('mat_check', 'arm_check', 'target_removed', 'handheld', 'home', 'skip_arm_check', 'handheld_skip_spot')
 PROGRAM_PREFIX = 'armcheck-'
 HOME_PROGRAM_PREFIX = 'armcheck-home-'
 CAPTURE_THREAD = 'calibration-capture'
@@ -471,6 +484,9 @@ class _HandheldRun:
         self.resumes = 0             # solves that sent the student back for more photos
         self.cancelled = False
         self.closed = False
+        self.final = False           # the step's last state is written (done, failed, cancelled): no look may
+                                     # publish ``handheld_running`` over it, in the gap before the run is closed
+        self.loop = 0                # the running capture loop's number: a loop whose number is stale stops
 
 
 @dataclass
@@ -505,9 +521,10 @@ class SceneCalibration:
         sentence)`` / ``release_mode()``: the node's calibration mode, which
         the handheld step owns while it runs; ``log``: a German Protokoll
         line; ``log_internal``: an English line for the server log only;
-        ``on_state``: the state, at every change; ``preview(frame, tags)``:
-        the handheld step's live picture (the node draws and publishes it;
-        ``None``: no picture, and the state names none)."""
+        ``on_state``: the state, at every change; ``preview(frame, tags,
+        matched)``: the handheld step's live picture (the node draws and
+        publishes it, the tags green when ``matched``; ``None``: no picture, and
+        the state names none)."""
         self.profile = profile
         self.kind = _sf.arm_key(getattr(profile, 'profile_id', None))
         self.calib_dir = str(calib_dir)
@@ -646,6 +663,8 @@ class SceneCalibration:
                 return self.go_home()
             if step == 'skip_arm_check':
                 return self.skip_arm_check()
+            if step == 'handheld_skip_spot':
+                return self.skip_handheld_spot()
         except Exception as e:  # noqa: BLE001 — logged; the student gets the sentence
             self._log_internal(f'calibration step {step!r} failed: {type(e).__name__}: {e}')
             return False, CHECK_FAILED_DE
@@ -1019,12 +1038,20 @@ class SceneCalibration:
     def cancel(self):
         """``/calibration/cancel`` while an arm check is under way: stop its
         program; nothing is written. While the handheld step is under way: end
-        it, nothing is written, the state is the one before the step. ``None``
-        when neither is under way."""
+        it, nothing is written, the state is the one before the step — refused
+        (``HANDHELD_ALREADY_ENDED_DE``) once the step's last state is decided
+        (``run.final``: the lens file or the failure is being written); a second
+        cancel of a cancelled step that is still ending gives the same answer
+        again. ``None`` when neither is under way."""
         with self._lock:
             hand = self._handheld
             if hand is not None:
+                if hand.cancelled:       # pressed again while the cancelled step's solve still runs: still stopped
+                    return True, HANDHELD_STOPPED_DE
+                if hand.final:           # the result is being written: a cancel can no longer undo it
+                    return False, _t.HANDHELD_ALREADY_ENDED_DE
                 hand.cancelled = True
+                hand.final = True
                 solving = hand.solving
                 self._state = hand.previous
         if hand is not None:
@@ -1361,10 +1388,12 @@ class SceneCalibration:
         except OSError as e:
             self._log_internal(f'{_hh.FILE_NAME} not removed: {type(e).__name__}')
 
-    # ── the handheld step (decision D9's fallback; the Kamera-Tafel, 2.41.4) ──
+    # ── the handheld step („Kamera mit der Tafel vermessen“, decision D9's fallback) ──
     def start_handheld(self):
-        """``(ok, sentence)``: claim the calibration mode, hold the studio
-        camera and start the capture thread (see the module docstring)."""
+        """``(ok, sentence)``: the plan for the arm where it stands (too few
+        spots: refused, nothing claimed or held), then claim the calibration
+        mode, hold the studio camera and start the capture thread (see the
+        module docstring)."""
         profile = self._camera.profile()
         if profile is None:
             return False, _t.PROFILE_UNKNOWN_DE
@@ -1376,7 +1405,15 @@ class SceneCalibration:
             camera_profile_id = (self._camera.camera_state() or {}).get('profile_id')
         except Exception:  # noqa: BLE001
             camera_profile_id = None
-        capture = _hh.Capture(self.kind, image_size=_CAPTURE_SIZE)
+        joints = self._measured()
+        capture = _hh.Capture(self.kind, image_size=_CAPTURE_SIZE, joints=joints)
+        busy = self._busy_message()
+        if busy is not None:
+            return False, busy
+        if len(capture.plan) < _hh.MIN_PHOTOS:
+            self._log_internal(f'handheld refused: the arm leaves {len(capture.plan)} spots '
+                               f'({" ".join(s.name for s in capture.plan) or "none"})')
+            return False, _t.HANDHELD_ARM_IN_THE_WAY_DE
         with self._lock:
             busy = self._busy_message()
             if busy is not None:
@@ -1393,10 +1430,14 @@ class SceneCalibration:
                 run.closed = True
                 self._handheld = None
             return False, message
+        replaced = ', '.join(f'{a}->{b or "none"}' for a, b in capture.replaced)
+        self._log_internal(f'handheld plan: {" ".join(s.name for s in capture.plan)} (joints '
+                           f'{"unknown" if joints is None else "measured"}'
+                           f'{"; replaced: " + replaced if replaced else ""})')
         self._camera.hold()
         self._set_handheld_running(run)
-        self._start_thread(lambda: self._handheld_loop(run), CAPTURE_THREAD)
-        return True, _t.handheld_running_de(0, _hh.PHOTOS_REQUIRED)
+        self._start_capture_loop(run)
+        return True, _t.handheld_running_de(0, len(capture.plan))
 
     def _handheld_progress(self, run, now):
         """The state's ``handheld`` object: the capture's progress and hint (a camera fault's own hint first),
@@ -1413,22 +1454,44 @@ class SceneCalibration:
 
     def _set_handheld_running(self, run, force=True):
         """The state ``handheld_running`` with the progress now; published only when it changed (a look comes
-        several times a second, the hint and the counts change far less often) unless ``force``."""
+        several times a second, the hint and the counts change far less often) unless ``force``. The check and the
+        write are ONE lock hold: a look still on its way when the step ended (too few photos, the solve's answer,
+        a cancel) never writes the running state over the last one (:meth:`_set_final_state`)."""
         progress = self._handheld_progress(run, self._clock())
         key = json.dumps(progress, sort_keys=True)
+        message = _t.handheld_running_de(progress['photos'], progress['photos_needed'])
         with self._lock:
-            if run.closed or (not force and key == run.published):
+            if run.closed or run.final or (not force and key == run.published):
                 return
             run.published = key
-        photos = progress['photos']
-        self._set_state('handheld_running', 'handheld_running',
-                        _t.handheld_running_de(photos, _hh.PHOTOS_REQUIRED), handheld=progress)
+            self._state = self._state_dict('handheld_running', 'handheld_running', message, handheld=progress)
+        self._on_state(self.state())
 
-    def _handheld_loop(self, run):
+    def _set_final_state(self, run, state, code, message, **kw):
+        """The step's last state, written in the lock hold that marks the run ``final`` (nothing after it may
+        publish ``handheld_running``); a cancelled run keeps the state its cancel restored. ``True`` when the
+        state was written: only then may the caller log its sentence (a cancel in between logs nothing)."""
+        with self._lock:
+            if run.cancelled:
+                return False
+            run.final = True
+            self._state = self._state_dict(state, code, message, **kw)
+        self._on_state(self.state())
+        return True
+
+    def _start_capture_loop(self, run):
+        """Start the capture thread under a new loop number: a loop asleep when a ``needs_more`` resumed the capture
+        wakes to a stale number and stops, so one loop looks at a time."""
+        with self._lock:
+            run.loop += 1
+            number = run.loop
+        self._start_thread(lambda: self._handheld_loop(run, number), CAPTURE_THREAD)
+
+    def _handheld_loop(self, run, number):
         logged = False
         while True:
             with self._lock:
-                if run.closed or run.solving:
+                if run.closed or run.solving or run.loop != number:
                     return
             try:
                 self.handheld_tick()
@@ -1441,9 +1504,10 @@ class SceneCalibration:
     def handheld_tick(self):
         """One full-frame look of the handheld capture (the capture thread calls
         it at up to 10 Hz): the look is timed by its frame (``latest_frame``'s
-        age), the live picture of that frame with its tags goes to the node (at
-        most ``PREVIEW_MAX_HZ``), the state follows the capture; the set
-        complete, the solve runs on a worker thread."""
+        age), the live picture of that frame with its tags (green when that look
+        lay in place) goes to the node (at most ``PREVIEW_MAX_HZ``), the state
+        follows the capture; with no spot left open the capture's end is decided
+        once (:meth:`_finish_capture_locked`)."""
         with self._lock:
             run = self._handheld
             if run is None or run.closed or run.solving:
@@ -1469,30 +1533,100 @@ class SceneCalibration:
             else:
                 taken = run.capture.offer(seen.tags, now - float(age))
             outlines = dict(run.capture.last_tags) if run.fault is None else {}
-            run.solving = solving = run.fault is None and not run.closed and run.capture.finished
+            matched = run.fault is None and run.capture.in_place
+            finish = self._finish_capture_locked(run) if run.fault is None else None
             photo = run.capture.photos[-1] if taken == 'photo' else None
             n_photos = len(run.capture.photos)
+            match = run.capture.last_match
+            refused_at = run.capture.spot.name if taken == 'unsharp' and run.capture.spot is not None else None
+            refused_rms = run.capture.last_refused_rms
         if photo is not None:
+            ray, normal = match if match is not None else (float('nan'), float('nan'))
             self._log_internal(
-                f'handheld photo {n_photos}: {photo.target}, {len(photo.ids)} tags, rms {photo.rms_px:.3f} px, '
-                f'tilt {photo.tilt_deg:.0f} deg ({photo.tilt_edge}), distance {photo.distance_m:.2f} m, '
-                f'dropped tags {list(photo.dropped)}')
-        elif taken in ('blurred', 'same', 'unneeded'):
-            self._log_internal(f'handheld look refused: {taken}')
+                f'handheld photo {n_photos}: spot {photo.spot}, {len(photo.ids)} tags, rms {photo.rms_px:.3f} px, '
+                f'ray {ray:.1f} deg, normal {normal:.1f} deg, tilt {photo.tilt_deg:.0f} deg, distance '
+                f'{photo.distance_m:.2f} m, dropped tags {list(photo.dropped)}')
+        elif taken == 'unsharp':
+            rms = 'unknown' if refused_rms is None else f'{refused_rms:.3f} px'
+            self._log_internal(f'handheld photo refused at {refused_at}: unsharp (rms {rms})')
         if run.fault is None:
-            self._send_preview(run, frame, outlines, now)
-        self._set_handheld_running(run, force=False)
-        if solving:
-            self._start_thread(lambda: self._handheld_solve(run), WORK_THREAD)
+            self._send_preview(run, frame, outlines, matched, now)
+        if finish != 'too_few':
+            self._set_handheld_running(run, force=False)
+        self._act_on_finish(run, finish)
 
-    def _send_preview(self, run, frame, outlines, now):
-        """The live picture of this look (the frame and ITS tags: one frame by construction), at most
-        ``PREVIEW_MAX_HZ``; never raises into the capture."""
+    def _finish_capture_locked(self, run):
+        """The capture's end, decided ONCE (called with ``self._lock`` held by
+        both the tick and the skip: the skip arrives on the service thread while
+        the tick runs its detection outside the lock, review finding F3):
+        ``None`` unless the run is open, not yet solving and has no spot left
+        open; then ``run.solving`` is set and the answer is ``'solve'`` with
+        enough photos, else ``'too_few'``. The caller acts on it after the lock
+        (:meth:`_act_on_finish`)."""
+        if run.closed or run.solving or not run.capture.finished:
+            return None
+        run.solving = True
+        return 'solve' if run.capture.enough else 'too_few'
+
+    def _act_on_finish(self, run, finish):
+        if finish == 'solve':
+            self._start_thread(lambda: self._handheld_solve(run), WORK_THREAD)
+        elif finish == 'too_few':
+            self._fail_too_few(run)
+
+    def _fail_too_few(self, run):
+        """Skipped spots left too few photos (``handheld.enough``): the step ends at once, nothing written."""
+        with self._lock:
+            cancelled = run.cancelled
+            photos, skipped = len(run.capture.photos), run.capture.skipped
+        try:
+            if cancelled:
+                return
+            message = _t.HANDHELD_FAILED_BY_REASON_DE['too_few']
+            handheld = self._handheld_progress(run, self._clock())
+            handheld.pop('hint', None)
+            handheld.pop('preview', None)
+            handheld['failure'] = 'too_few'
+            self._log_internal(f'handheld too few: {photos} photos, skipped {list(skipped)}')
+            if self._set_final_state(run, 'needs_arm_check', 'handheld_failed', message, handheld=handheld):
+                self._log(message)
+        finally:
+            self._close_handheld(run)
+
+    def skip_handheld_spot(self):
+        """``(ok, sentence)`` of step ``handheld_skip_spot``: skip the current
+        spot (a reserve takes the place after it, ``handheld.Capture.skip``);
+        refused without a step under way and while its photos are solved. With
+        no spot left open the capture's end is decided here
+        (:meth:`_finish_capture_locked`). The answer is the hint line now."""
+        with self._lock:
+            run = self._handheld
+            if run is None or run.closed:
+                return False, _t.HANDHELD_NOT_RUNNING_DE
+            if run.solving:
+                return False, _t.HANDHELD_SOLVING_DE
+            now = self._clock()
+            skipped = run.capture.spot
+            following = run.capture.skip(now)
+            finish = self._finish_capture_locked(run)
+            code, fields = run.capture.hint(now)
+        self._log_internal(f'handheld spot skipped: {skipped.name if skipped is not None else None} '
+                           f'(next {following.name if following is not None else "none"})')
+        if finish == 'too_few':
+            self._act_on_finish(run, finish)
+            return True, _t.HANDHELD_FAILED_BY_REASON_DE['too_few']
+        self._set_handheld_running(run)
+        self._act_on_finish(run, finish)
+        return True, _t.handheld_hint_de(code, **fields)
+
+    def _send_preview(self, run, frame, outlines, matched, now):
+        """The live picture of this look (the frame and ITS tags: one frame by construction; ``matched``: that
+        look's board lay in place), at most ``PREVIEW_MAX_HZ``; never raises into the capture."""
         if self._preview is None or now - run.last_preview < 1.0 / PREVIEW_MAX_HZ - 1e-9:
             return
         run.last_preview = now
         try:
-            self._preview(frame, outlines)
+            self._preview(frame, outlines, matched)
         except Exception as e:  # noqa: BLE001 — the picture is a courtesy; the capture goes on
             if not run.preview_failed:
                 run.preview_failed = True
@@ -1504,6 +1638,7 @@ class SceneCalibration:
             with self._lock:
                 photos = list(run.capture.photos)
                 looks, rejected = run.capture.looks, dict(run.capture.rejected)
+                skipped = run.capture.skipped
             started = self._clock()
             result = _hh.solve(photos, allow_more=run.resumes < _hh.MAX_RESUMES)
             with self._lock:
@@ -1516,8 +1651,8 @@ class SceneCalibration:
                 f'({sum(1 for p in photos if p.target == "board")} board), {looks} looks in '
                 f'{started - run.started:.0f} s, refused {rejected}, rms {result.rms_px:.3f} px, per photo '
                 f'{[round(v, 3) for v in result.per_photo_rms]}, dropped {list(result.dropped)}, bow '
-                f'{result.bow_m * 1000.0:.2f} mm, anisotropy {result.anisotropy:.4f}, kb {kb}, solve '
-                f'{self._clock() - started:.1f} s')
+                f'{result.bow_m * 1000.0:.2f} mm, anisotropy {result.anisotropy:.4f}, kb {kb}, skipped '
+                f'{list(skipped)}, solve {self._clock() - started:.1f} s')
             if result.code == 'needs_more':
                 with self._lock:
                     if run.cancelled or run.closed:
@@ -1526,28 +1661,33 @@ class SceneCalibration:
                     run.capture.note('needs_more', self._clock())
                     run.solving = False
                     run.resumes += 1
-                    resumed = True
                 self._set_handheld_running(run)
-                self._start_thread(lambda: self._handheld_loop(run), CAPTURE_THREAD)
+                self._start_capture_loop(run)
+                resumed = True           # only now: a restart that raised ends the step in ``finally`` below
                 return
             handheld = self._handheld_progress(run, self._clock())
             handheld.pop('hint', None)
             handheld.pop('preview', None)
             handheld['rms_px'] = _finite_or_none(float(result.rms_px))
             if result.ok:
+                with self._lock:         # the cancel's last chance: past this the file is written and stands
+                    if run.cancelled:
+                        return
+                    run.final = True
                 handheld['quality'] = result.quality
                 _hh.write(self.calib_dir, _hh.result_dict(
                     result, photos, camera_profile_id=run.camera_profile_id, image_size=_CAPTURE_SIZE,
-                    created_utc=time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(self._wall()))))
-                self._set_state('needs_arm_check', 'handheld_done', result.message_de, handheld=handheld)
+                    created_utc=time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(self._wall())), skipped=skipped))
+                self._set_final_state(run, 'needs_arm_check', 'handheld_done', result.message_de, handheld=handheld)
             else:
                 handheld['failure'] = result.code
-                self._log(result.message_de)
-                self._set_state('needs_arm_check', 'handheld_failed', result.message_de, handheld=handheld)
+                if self._set_final_state(run, 'needs_arm_check', 'handheld_failed', result.message_de,
+                                         handheld=handheld):
+                    self._log(result.message_de)
         except Exception as e:  # noqa: BLE001 — a solve that raised writes nothing
             self._log_internal(f'handheld solve failed: {type(e).__name__}: {e}')
-            self._log(_t.HANDHELD_FAILED_DE)
-            self._set_state('needs_arm_check', 'handheld_failed', _t.HANDHELD_FAILED_DE)
+            if self._set_final_state(run, 'needs_arm_check', 'handheld_failed', _t.HANDHELD_FAILED_DE):
+                self._log(_t.HANDHELD_FAILED_DE)
         finally:
             if not resumed:
                 self._close_handheld(run)

@@ -93,6 +93,7 @@ import {
   LuRefreshCw,
   LuRotate3D,
   LuRotateCcw,
+  LuRotateCw,
   LuSave,
   LuSearch,
   LuSend,
@@ -253,6 +254,9 @@ export const ICONS = Object.freeze({
   markOff: LuSquare,
   markOn: LuSquareCheck,
   stepPending: LuCircle,
+
+  // „Kamera mit der Tafel vermessen": „Bild drehen" turns the camera's picture to the student's view and back.
+  rotateView: LuRotateCw,
 });
 
 export const ICON_NAMES = Object.freeze(Object.keys(ICONS));

@@ -32,7 +32,8 @@ export const CALIBRATION_STATES = Object.freeze(['ok', 'blocked', 'needs_arm_che
 // /calibration/start's steps (StartCalibration.step). HOME is the way to the
 // Grundstellung, where the arm check starts (X-TARGETSTART). SKIP_ARM_CHECK
 // measures only the camera, at the mat, with a measured lens: the arm does
-// not move and is not measured (owner request 2026-11-29).
+// not move and is not measured (owner request 2026-11-29). HANDHELD_SKIP_SPOT
+// is „Diesen Platz überspringen" while „Kamera mit der Tafel vermessen" runs.
 export const CALIBRATION_STEPS = Object.freeze({
   MAT_CHECK: 'mat_check',
   ARM_CHECK: 'arm_check',
@@ -40,6 +41,7 @@ export const CALIBRATION_STEPS = Object.freeze({
   HANDHELD: 'handheld',
   HOME: 'home',
   SKIP_ARM_CHECK: 'skip_arm_check',
+  HANDHELD_SKIP_SPOT: 'handheld_skip_spot',
 });
 
 export const VIEWS = Object.freeze({
@@ -177,8 +179,45 @@ function previewOf(raw) {
   return { topic: raw.topic, width: finite(raw.width) ? raw.width : 960, height: finite(raw.height) ? raw.height : 540 };
 }
 
-// The Kamera-Tafel's progress (2.41.4): photos, the areas the corners reached, the tilts, near and far, the next
-// need, the robot's hint line and the live picture. A robot from before it sends only the plate's views and cells
+// „Kamera mit der Tafel vermessen" (handheld.Capture.progress): the plan's spots (each with its state, its
+// footprint on the table and where it faces, for the page's sketches), the current spot, its ghost in capture
+// pixels, the last look's match and the picture's turn for a student in front of the robot. A malformed entry is
+// dropped, a ghost that is not whole is none, never guessed.
+const SPOT_KINDS = ['flat', 'stand'];
+const SPOT_STATUSES = ['open', 'active', 'done', 'skipped'];
+const MATCHES = ['none', 'partial', 'plate_seen', 'off', 'close', 'in_place'];
+const pairsOf = (a, n) => Array.isArray(a) && a.length === n && a.every(isPair);
+
+function planEntryOf(e) {
+  if (!isObject(e) || typeof e.name !== 'string' || !SPOT_KINDS.includes(e.kind) || typeof e.label_de !== 'string'
+    || !SPOT_STATUSES.includes(e.status) || !pairsOf(e.footprint, 4)
+    || !(e.facing_deg === null || finite(e.facing_deg))) return null;
+  return { name: e.name, kind: e.kind, label: e.label_de, status: e.status, footprint: e.footprint,
+    facingDeg: e.facing_deg };
+}
+
+function ghostOf(g) {
+  if (!isObject(g) || !pairsOf(g.sheet, 4) || !(g.foot === null || pairsOf(g.foot, 2))
+    || !Array.isArray(g.image) || g.image.length !== 2 || !g.image.every((v) => finite(v) && v > 0)) return null;
+  return { spot: typeof g.spot === 'string' ? g.spot : '', kind: SPOT_KINDS.includes(g.kind) ? g.kind : 'flat',
+    sheet: g.sheet, foot: g.foot, image: g.image };
+}
+
+function tablePlanOf(h) {
+  return {
+    plan: h.plan.map(planEntryOf).filter(Boolean),
+    spot: finite(h.spot) ? h.spot : null,
+    ghost: ghostOf(h.ghost),
+    match: MATCHES.includes(h.match) ? h.match : 'none',
+    viewRotationDeg: h.view_rotation_deg === 0 || h.view_rotation_deg === 180 ? h.view_rotation_deg : 180,
+    photos: finite(h.photos) ? h.photos : 0,
+    photosNeeded: finite(h.photos_needed) ? h.photos_needed : 0,
+  };
+}
+
+// The Kamera-Tafel's progress: on the table (above, `plan`), or — a robot from 2.41.4 to 2.41.6 — held in front of
+// the camera: photos, the areas the corners reached, the tilts, near and far, the next need. Both carry the
+// robot's hint line and the live picture. A robot from before 2.41.4 sends only the plate's views and cells
 // (`views`, `filled`), which the page still draws as its grid.
 function handheldOf(state) {
   const h = state && state.handheld;
@@ -212,6 +251,7 @@ function handheldOf(state) {
       next: nextOf(h.next),
     });
   }
+  if (Array.isArray(h.plan)) Object.assign(out, tablePlanOf(h));
   return out;
 }
 

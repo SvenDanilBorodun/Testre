@@ -9,7 +9,7 @@ Roboter-Studio-Modul vorzubereiten. Aufbauzeit: ~15 Minuten.
 |---|---|---|
 | **Turm-Kit** (Kameraturm mit Turm-Kamera, Szenen-Matte, Kalibrier-Ziel, Turm-Marker) | fertig geliefert (Druckdateien: Abschnitt „Turm-Kit“ unten) | 1 |
 | AprilTag-Bogen (tag36h11, **exakt die Katalog-IDs**, 24 mm) | `tools/generate_apriltags.py` → PDF (liest den festen Objekt-Katalog) | 1 |
-| Kamera-Tafel (A4 quer, 24 Marker, für „Kamera von Hand vermessen“, beide Roboter) | `classroom_kit/kamera_tafel.pdf` selbst drucken, beliebige Druckgröße, flach auf feste Pappe kleben | 1 pro Schule |
+| Kamera-Tafel (A4 quer, 24 Marker, für „Kamera mit der Tafel vermessen“, beide Roboter) | `classroom_kit/kamera_tafel.pdf` selbst drucken (auch in der Kalibrierung: „Kamera-Tafel drucken (PDF)“), beliebige Druckgröße, flach auf feste Pappe kleben (empfohlen: Schaumstoff-Pappe aus der Druckerei) | 1 pro Schule |
 | Katalog-Objekte (aktuell: Würfel ~30 mm, je 1 Tag oben aufgeklebt) | Bastelladen oder 3D-Druck | je Tag-ID 1 |
 | Eimer/Schüsseln zum Sortieren | Klassenraum | 2–3 |
 
@@ -50,9 +50,10 @@ steht in [`docs/TURM-KIT-AUFBAU.md`](../docs/TURM-KIT-AUFBAU.md). Kurz:
   fährt seine Posen selbst an. Danach das Kalibrier-Ziel abnehmen und bestätigen.
 - Wurde die Kamera verdreht, verlangt diese Prüfung einen neuen Arm-Check.
 - Notlösung, wenn der Arm-Check gerade nicht geht: **„Ohne Arm-Check fortfahren …“**.
-  Der Arm bewegt sich nicht; nur die Kamera wird eingemessen (vorher „Kamera von
-  Hand vermessen“ mit der Kamera-Tafel: die Tafel am weißen Rand unter die Kamera
-  halten und den Hinweisen folgen, die Fotos macht der Roboter selbst). Greifen geht dann meist bis 1 cm, im ungünstigen Fall bis etwa
+  Der Arm bewegt sich nicht; nur die Kamera wird eingemessen (vorher „Kamera mit
+  der Tafel vermessen“: die Kamera-Tafel nacheinander auf die Plätze legen oder
+  stellen, die der leuchtende Rahmen im Bild zeigt, die Fotos macht der Roboter
+  selbst; auf beiden Seiten des Roboters je 50 cm Tisch frei lassen). Greifen geht dann meist bis 1 cm, im ungünstigen Fall bis etwa
   2 cm daneben, und der Abstand zum Kameraturm ist weniger gut abgesichert. Den
   Arm-Check bald nachholen (`docs/TURM-KIT-AUFBAU.md`, „Ohne Arm-Check fortfahren“).
 - Die Ecke der Greifzone neben dem Kameraturm ist auf der Matte ausgespart:
@@ -149,9 +150,13 @@ erzeugen.
 
 Nicht für die Druckerei: die **Kamera-Tafel** `kamera_tafel.pdf` (A4 quer,
 6 × 4 Marker 540–563 zu 30 mm, eine Tafel für beide Arme; erzeugt mit
-`python3 tools/generate_kamera_tafel.py`). Die Schule druckt sie selbst auf
-jedem Drucker und in jeder Größe – die Vermessung misst den Maßstab nicht und
-braucht ihn nicht – und klebt sie flach auf feste Pappe. Sie steht nicht im
+`python3 tools/generate_kamera_tafel.py`; dieselbe Datei liefert die
+Kalibrierung unter „Kamera-Tafel drucken (PDF)“ aus). Die Schule druckt sie
+selbst auf jedem Drucker und in jeder Größe – die Vermessung misst den Maßstab
+nicht und braucht ihn nicht – und klebt sie flach auf feste Pappe; am
+haltbarsten ist Schaumstoff-Pappe (Foam-Board, 3 mm) aus der Druckerei, die
+künftige Kits gleich so mitliefern könnten. Für „Kamera mit der Tafel
+vermessen“ bleibt die Tafel auf dem Tisch. Sie steht nicht im
 Vertrag (ihre Maße liegen in `scene_fixture.HANDHELD_BOARD` unterhalb davon),
 trägt deshalb keine Prüfsumme und muss nach einer Vertragsänderung nicht neu
 gedruckt werden. Die Matten werden erst nach der Freigabe der Probedrucke (Rig-Gate

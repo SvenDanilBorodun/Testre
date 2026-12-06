@@ -13,7 +13,9 @@
 // names — „Erneut prüfen" (the mat check), „Arm-Check starten" with „Arm in die
 // Grundstellung fahren" beside it (ArmCheckView; the arm check starts only at
 // the Grundstellung, X-TARGETSTART), „Kalibrier-Ziel ist abgenommen", „Kamera
-// von Hand vermessen" (HandheldView), „Ohne Arm-Check fortfahren …"
+// mit der Tafel vermessen" with the print of the board beside it (HandheldView,
+// TablePlanView; „Diesen Platz überspringen" is step handheld_skip_spot),
+// „Ohne Arm-Check fortfahren …"
 // (SkipArmCheckView: the camera measured alone, the arm not; while the robot
 // runs that way the panel says so in amber). The view and the sentence are
 // calibrationModel's; every string is calibrationCopy's. A refusal of a press
@@ -35,6 +37,7 @@ import {
 import Icon from '../../icons/Icon';
 import ArmCheckView from './ArmCheckView';
 import HandheldView from './HandheldView';
+import KameraTafelLink from './KameraTafelLink';
 import SkipArmCheckView from './SkipArmCheckView';
 import { ARM_CHECK_SKIPPED_DE, CALIBRATION_DE, TARGET_REMOVED_BUTTON_DE } from './calibrationCopy';
 import { CALIBRATION_STEPS, VIEWS, calibrationView } from './calibrationModel';
@@ -141,6 +144,7 @@ function CalibrationPanel({ onClose = null }) {
   );
   const stopArmCheck = useCallback(() => call('stop', () => stopWorkflow()), [call, stopWorkflow]);
   const cancelHandheld = useCallback(() => call('cancel', () => cancelCalibration('')), [call, cancelCalibration]);
+  const skipSpot = useCallback(() => runStep(CALIBRATION_STEPS.HANDHELD_SKIP_SPOT), [runStep]);
 
   const icon = VIEW_ICON[view.view] || VIEW_ICON[VIEWS.CHECKING];
   const busy = pending !== null || counting;
@@ -197,7 +201,12 @@ function CalibrationPanel({ onClose = null }) {
         )}
 
         {view.view === VIEWS.HANDHELD_RUNNING && (
-          <HandheldView handheld={view.handheld} onCancel={cancelHandheld} disabled={pending !== null} />
+          <HandheldView
+            handheld={view.handheld}
+            onCancel={cancelHandheld}
+            onSkipSpot={skipSpot}
+            disabled={pending !== null}
+          />
         )}
 
         <ArmCheckView
@@ -247,6 +256,7 @@ function CalibrationPanel({ onClose = null }) {
                 {CALIBRATION_DE.HANDHELD_START}
               </button>
             )}
+            {view.canStartHandheld && <KameraTafelLink />}
             {view.canRecheck && (
               <button
                 type="button"

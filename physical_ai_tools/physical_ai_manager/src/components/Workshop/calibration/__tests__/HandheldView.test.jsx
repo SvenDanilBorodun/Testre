@@ -12,9 +12,10 @@
 // and for a robot before 2.41.4 (no picture) the grid of filled cells it drew.
 
 import React from 'react';
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import HandheldView, { PICTURE_RETRY_MS } from '../HandheldView';
 import { CALIBRATION_DE } from '../calibrationCopy';
+import { pictogramPoint } from '../SpotPictogram';
 import { calibrationView } from '../calibrationModel';
 
 function view(handheld) {
@@ -118,6 +119,165 @@ describe('HandheldView — the Kamera-Tafel', () => {
       .getAllByRole('listitem').find((a) => a.dataset.next === 'true');
     expect(next.className).toContain('motion-safe:animate-pulse');
     expect(next.className).not.toMatch(/(^|\s)animate-pulse/);
+  });
+});
+
+// „Kamera mit der Tafel vermessen“: the robot sends its plan (handheld.Capture.progress).
+const PLAN = [
+  { name: 'P1', kind: 'flat', label_de: 'Flach, neben dem Roboter auf der Seite ohne Turm', status: 'done',
+    footprint: [[0.205, -0.1015], [0.205, -0.3985], [-0.005, -0.3985], [-0.005, -0.1015]], facing_deg: null },
+  { name: 'P2', kind: 'stand', label_de: 'Stehend, Seite ohne Turm: Marker zur Kamera, steil', status: 'active',
+    footprint: [[0.10, -0.10], [0.0, -0.40], [-0.10, -0.35], [0.0, -0.05]], facing_deg: 110.5 },
+  { name: 'P3', kind: 'stand', label_de: 'Stehend, Seite ohne Turm: etwas nach hinten gedreht, steil', status: 'skipped',
+    footprint: [[0.10, -0.15], [0.0, -0.45], [-0.10, -0.40], [0.0, -0.10]], facing_deg: 151.0 },
+  { name: 'R1', kind: 'stand', label_de: 'Stehend, Seite ohne Turm: Marker zur Kamera, weit zurückgelehnt',
+    status: 'open', footprint: [[0.15, -0.05], [0.05, -0.35], [0.0, -0.30], [0.10, 0.0]], facing_deg: 90.0 },
+];
+const TABLE = {
+  photos: 1, photos_needed: 3, plan: PLAN, spot: 1,
+  ghost: { spot: 'P2', kind: 'stand', sheet: [[400, 300], [700, 310], [690, 500], [410, 480]],
+    foot: [[410, 480], [690, 500]], image: [1920, 1080] },
+  match: 'off', view_rotation_deg: 180,
+  hint: { code: 'place_stand', message_de: 'Platz 2 von 3 – Stehend, Seite ohne Turm: Marker zur Kamera, steil. Stelle …' },
+  preview: { topic: '/edubotics/calibration_preview', width: 960, height: 540 },
+};
+
+describe('TablePlanView — „Kamera mit der Tafel vermessen“', () => {
+  const show = (extra = {}, props = {}) => render(
+    <HandheldView handheld={view({ ...TABLE, ...extra })} onCancel={() => {}} onSkipSpot={() => {}} {...props} />,
+  );
+
+  it('streams the robot\'s picture through web_video_server and asks for it again when it does not come', () => {
+    vi.useFakeTimers();
+    try {
+      show();
+      const img = screen.getByRole('img', { name: CALIBRATION_DE.HANDHELD_PICTURE });
+      expect(img.getAttribute('src')).toMatch(
+        /^\/video\/stream\?type=ros_compressed&default_transport=compressed&topic=\/edubotics\/calibration_preview&t=\d+-0$/,
+      );
+      fireEvent.error(img);
+      expect(screen.getByText(CALIBRATION_DE.HANDHELD_PICTURE_MISSING)).toBeInTheDocument();
+      act(() => { vi.advanceTimersByTime(PICTURE_RETRY_MS); });
+      expect(screen.getByRole('img', { name: CALIBRATION_DE.HANDHELD_PICTURE }).getAttribute('src')).toMatch(/-1$/);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('draws the ghost where the robot says, in capture pixels, the foot of a standing spot thicker', () => {
+    show();
+    const ghost = screen.getByRole('img', { name: CALIBRATION_DE.TABLE_GHOST });
+    expect(ghost.getAttribute('viewBox')).toBe('0 0 1920 1080');
+    // eslint-disable-next-line testing-library/no-node-access
+    const sheet = ghost.querySelector('polygon');
+    expect(sheet.getAttribute('points')).toBe('400,300 700,310 690,500 410,480');
+    // eslint-disable-next-line testing-library/no-node-access
+    const foot = ghost.querySelector('line');
+    expect([foot.getAttribute('x1'), foot.getAttribute('y1'), foot.getAttribute('x2'), foot.getAttribute('y2')])
+      .toEqual(['410', '480', '690', '500']);
+    expect(sheet.getAttribute('stroke-dasharray')).not.toBeNull();
+    expect(sheet.getAttribute('class')).toContain('stroke-[var(--accent)]');
+    expect(sheet.getAttribute('class')).toContain('motion-safe:animate-pulse');
+    expect(sheet.getAttribute('class')).not.toMatch(/(^|\s)animate-pulse/);
+  });
+
+  it('the ghost turns emerald and solid while the board lies in place', () => {
+    show({ match: 'in_place' });
+    // eslint-disable-next-line testing-library/no-node-access
+    const sheet = screen.getByRole('img', { name: CALIBRATION_DE.TABLE_GHOST }).querySelector('polygon');
+    expect(sheet.getAttribute('stroke-dasharray')).toBeNull();
+    expect(sheet.getAttribute('class')).toContain('stroke-emerald-600');
+    expect(sheet.getAttribute('class')).not.toContain('stroke-[var(--accent)]');
+    expect(sheet.getAttribute('class')).not.toContain('animate-pulse');
+  });
+
+  it('a flat spot has no foot; no ghost draws nothing', () => {
+    show({ ghost: { ...TABLE.ghost, kind: 'flat', foot: null } });
+    const ghost = screen.getByRole('img', { name: CALIBRATION_DE.TABLE_GHOST });
+    // eslint-disable-next-line testing-library/no-node-access
+    const lines = ghost.querySelectorAll('line');
+    expect(lines).toHaveLength(0);
+    cleanup();
+    show({ ghost: null });
+    expect(screen.queryByRole('img', { name: CALIBRATION_DE.TABLE_GHOST })).toBeNull();
+  });
+
+  it('„Bild drehen" turns the picture 180 ↔ 0 and the sketches follow', () => {
+    show();
+    const figure = screen.getByTestId('table-picture');
+    expect(figure.dataset.rotation).toBe('180');
+    const sketches = () => within(screen.getByRole('list', { name: CALIBRATION_DE.TABLE_PLAN }))
+      .getAllByRole('img').map((s) => s.dataset.rotation);
+    expect(sketches()).toEqual(['180', '180', '180', '180']);
+    fireEvent.click(screen.getByRole('button', { name: CALIBRATION_DE.TABLE_ROTATE }));
+    expect(screen.getByTestId('table-picture').dataset.rotation).toBe('0');
+    expect(sketches()).toEqual(['0', '0', '0', '0']);
+    fireEvent.click(screen.getByRole('button', { name: CALIBRATION_DE.TABLE_ROTATE }));
+    expect(screen.getByTestId('table-picture').dataset.rotation).toBe('180');
+    cleanup();
+    show({ view_rotation_deg: 0 });
+    expect(screen.getByTestId('table-picture').dataset.rotation).toBe('0');
+  });
+
+  it('the plan: every spot with its sketch, its words and its state; the current one is the step', () => {
+    show();
+    const items = within(screen.getByRole('list', { name: CALIBRATION_DE.TABLE_PLAN })).getAllByRole('listitem');
+    expect(items).toHaveLength(4);
+    expect(items[0]).toHaveTextContent(PLAN[0].label_de);
+    expect(items[0]).toHaveTextContent(CALIBRATION_DE.TABLE_SPOT_DONE);
+    // eslint-disable-next-line testing-library/no-node-access
+    expect(items[0].querySelector('svg')).not.toBeNull();
+    expect(items[1]).toHaveAttribute('aria-current', 'step');
+    expect(items[1]).toHaveTextContent(CALIBRATION_DE.TABLE_SPOT_ACTIVE);
+    expect(items[2]).toHaveTextContent(CALIBRATION_DE.TABLE_SPOT_SKIPPED);
+    expect(items[3]).toHaveTextContent(CALIBRATION_DE.TABLE_SPOT_OPEN);
+    expect(items.filter((i) => i.getAttribute('aria-current') === 'step')).toHaveLength(1);
+    expect(within(items[1]).getByRole('img', { name: PLAN[1].label_de })).toBeInTheDocument();
+  });
+
+  it('a sketch is the table seen from the student: the camera\'s view turned by the picture\'s turn', () => {
+    // camera view: sx = −y, sy = −x; turned by 180 (the student's view): sx = y, sy = x
+    expect(pictogramPoint([0.2, -0.3], 0)).toEqual([0.3, -0.2]);
+    expect(pictogramPoint([0.2, -0.3], 180)).toEqual([-0.3, 0.2]);
+  });
+
+  it('„Diesen Platz überspringen" skips the current spot; without a spot it is disabled', () => {
+    const onSkipSpot = vi.fn();
+    show({}, { onSkipSpot });
+    fireEvent.click(screen.getByRole('button', { name: CALIBRATION_DE.TABLE_SKIP }));
+    expect(onSkipSpot).toHaveBeenCalledTimes(1);
+    cleanup();
+    show({ spot: null, ghost: null }, { onSkipSpot });
+    expect(screen.getByRole('button', { name: CALIBRATION_DE.TABLE_SKIP })).toBeDisabled();
+    cleanup();
+    show({}, { onSkipSpot, disabled: true });
+    expect(screen.getByRole('button', { name: CALIBRATION_DE.TABLE_SKIP })).toBeDisabled();
+  });
+
+  it('the hint is the robot\'s line in a live region; the photos are counted', () => {
+    show();
+    const hint = screen.getByRole('status');
+    expect(hint).toHaveAttribute('aria-live', 'polite');
+    expect(hint.dataset.hint).toBe('place_stand');
+    expect(hint).toHaveTextContent('Platz 2 von 3');
+    expect(screen.getByText('Fotos: 1 von 3')).toBeInTheDocument();
+  });
+
+  it('the intro and the print of the Kamera-Tafel open in a new tab', () => {
+    show();
+    expect(screen.getByText(CALIBRATION_DE.TABLE_INTRO)).toBeInTheDocument();
+    const link = screen.getByRole('link', { name: CALIBRATION_DE.TABLE_PDF });
+    expect(link).toHaveAttribute('href', '/kamera_tafel.pdf');
+    expect(link).toHaveAttribute('target', '_blank');
+    expect(link.getAttribute('rel')).toContain('noopener');
+    expect(screen.getByText(CALIBRATION_DE.TABLE_PDF_HINT)).toBeInTheDocument();
+  });
+
+  it('„Abbrechen" cancels', () => {
+    const onCancel = vi.fn();
+    show({}, { onCancel });
+    fireEvent.click(screen.getByRole('button', { name: CALIBRATION_DE.HANDHELD_CANCEL }));
+    expect(onCancel).toHaveBeenCalledTimes(1);
   });
 });
 

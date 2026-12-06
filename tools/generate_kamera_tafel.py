@@ -4,13 +4,15 @@
 #
 # Proprietary and confidential. Licensed under the EduBotics End-User
 # Licence Agreement; see LICENSE at the repository root.
-"""Render the Kamera-Tafel, the board of the hand-held lens step (release 2.41.4).
+"""Render the Kamera-Tafel, the board of „Kamera mit der Tafel vermessen“ (release 2.41.4; resting on the table
+since release 2.41.8).
 
 ONE A4 SHEET IN LANDSCAPE FOR BOTH ARMS, printed on any printer at any size. The
 lens step gives every view its own pose, so a uniform print scale cannot be seen
 and the lens comes out the same for every scale; an anisotropic print and a bent
 board are parameters of the solve (``workflow/autocal/handheld.py``). What does
-matter is that the sheet lies FLAT: glued on cardboard, held by its white edge.
+matter is that the sheet lies FLAT: glued on cardboard; it rests on the table at
+the spots the robot shows, nobody holds it in the hand.
 
 EVERYTHING COMES FROM ``scene_fixture.HANDHELD_BOARD`` (below the contract block of
 ``physical_ai_server/workflow/scene_fixture.py``, so a reprint never changes
@@ -20,8 +22,8 @@ its top toward +x of the board frame, the sheet's top edge). The board frame's
 origin is the sheet's centre; the drawing, the raster and the PDF writer are
 ``generate_scene_mat``'s (the same contract gives the same bytes).
 
-Printed besides the tags: a German title, „Flach auf Pappe kleben · nur am weißen
-Rand halten · Druckgröße egal“ in the top edge and the family and ids in the bottom
+Printed besides the tags: a German title, „Flach auf Pappe kleben · Druckgröße
+egal“ in the top edge and the family, the ids and the step's name in the bottom
 edge, every line at least one tag module clear of the tags.
 
 Usage:
@@ -49,7 +51,7 @@ PAGE_FRAME = kit.Frame(0.0, PAGE_MM[1], 'right')       # x = u, y = up from the 
 BOARD_FRAME = kit.Frame(PAGE_MM[0] / 2.0, PAGE_MM[1] / 2.0, 'up')
 _PAGE_MARGIN_MM = 6.0                                   # a text keeps this far from the sheet's edge (printers)
 TITLE = 'EduBotics Kamera-Tafel'
-INSTRUCTION = 'Flach auf Pappe kleben · nur am weißen Rand halten · Druckgröße egal'
+INSTRUCTION = 'Flach auf Pappe kleben · Druckgröße egal'
 
 
 @dataclass
@@ -94,7 +96,7 @@ def layout():
     bottom = tag_area_box()[3]
     _centred(sheet.texts, bottom + 8.0, 3.0,
              f'{sf.TAG_FAMILY} · Marker {ids[0]}–{ids[-1]} · {BOARD["cols"]} × {BOARD["rows"]} Marker · '
-             f'für die Kamera von Hand (beide Roboter)')
+             'für „Kamera mit der Tafel vermessen“ (beide Roboter)')
     return sheet
 
 

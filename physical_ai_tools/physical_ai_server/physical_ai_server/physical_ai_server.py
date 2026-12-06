@@ -4409,11 +4409,11 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
         except Exception as e:  # noqa: BLE001 — a state publish never breaks its caller
             self.get_logger().warning(f'calibration state not published: {type(e).__name__}: {e}')
 
-    def _publish_calibration_preview(self, frame, tags):
+    def _publish_calibration_preview(self, frame, tags, matched=False):
         """The handheld step's live picture of one look (the calibration service calls it from its capture
-        thread, at most ``PREVIEW_MAX_HZ``): the whole frame reduced, ITS tags drawn in
-        (``calibration_preview.render``), as a JPEG ``CompressedImage``. Raises on failure (the service logs it
-        once and goes on)."""
+        thread, at most ``PREVIEW_MAX_HZ``): the whole frame reduced, ITS tags drawn in — green when ``matched``
+        (that look's board lay in place), else orange (``calibration_preview.render``) —, as a JPEG
+        ``CompressedImage``. Raises on failure (the service logs it once and goes on)."""
         publisher = getattr(self, '_calibration_preview_publisher', None)
         if publisher is None:
             return
@@ -4424,7 +4424,7 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
         msg.header.stamp = self.get_clock().now().to_msg()
         msg.header.frame_id = 'calibration_preview'
         msg.format = 'jpeg'
-        msg.data = calibration_preview.render(frame, tags, calibration_service.PREVIEW_SIZE)
+        msg.data = calibration_preview.render(frame, tags, calibration_service.PREVIEW_SIZE, matched=matched)
         publisher.publish(msg)
 
     def _calibration_log(self, text):
@@ -4478,8 +4478,11 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
         # The tower calibration's steps (spec 40 S4): the mat check (three
         # frames, no motion), the arm check (a program: the workflow start's own
         # arbitration applies, never on_calibration), the target's removal, the
-        # handheld lens step and the way home the arm check starts from (step
-        # 'home', X-TARGETSTART). Nothing else is a step any more (decision D15).
+        # handheld lens step („Kamera mit der Tafel vermessen“) and its spot skip
+        # ('handheld_skip_spot'), the way home the arm check starts from (step
+        # 'home', X-TARGETSTART) and the arm check's skip. Every step of
+        # service.STEPS is routed to the service; nothing else is a step any more
+        # (decision D15).
         service = getattr(self, 'scene_calibration', None)
         if service is not None and request.step in service.STEPS:
             response.success, response.message = service.start(request.step)

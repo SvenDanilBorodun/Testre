@@ -18,9 +18,9 @@
 | Vier ablösbare Klebepunkte | Für die Ecken der Matte. |
 | Kalibrier-Ziel zum Aufklipsen (passend zum Arm) | Nur für den Arm-Check; danach wieder abnehmen. |
 
-Selbst zu drucken (ab Version 2.41.4): die **Kamera-Tafel**
-(`classroom_kit/kamera_tafel.pdf`, A4 quer, beliebige Druckgröße) für den
-Schritt „Kamera von Hand vermessen" – siehe unten.
+Selbst zu drucken: die **Kamera-Tafel** (`classroom_kit/kamera_tafel.pdf`, auch
+in der Kalibrierung als „Kamera-Tafel drucken (PDF)", A4 quer, beliebige
+Druckgröße) für den Schritt „Kamera mit der Tafel vermessen" – siehe unten.
 
 ## Wann das Kit montiert wird — die Reihenfolge ist wichtig
 
@@ -106,9 +106,9 @@ nicht.
 
 Lässt sich der Arm-Check gerade nicht fahren, bietet die Kalibrierung
 **„Ohne Arm-Check fortfahren …"** an. Dabei bewegt sich der Arm nicht: Nur die
-Kamera wird an der Matte eingemessen. Dafür muss zuerst die Kamera von Hand
-vermessen sein (**„Kamera von Hand vermessen"** mit der Kamera-Tafel, siehe
-unten – der Arm bewegt sich dabei nicht). Dann die Risiken lesen, „Ich habe die
+Kamera wird an der Matte eingemessen. Dafür muss zuerst die Kamera mit der
+Tafel vermessen sein (**„Kamera mit der Tafel vermessen"**, siehe unten – der
+Arm bewegt sich dabei nicht). Dann die Risiken lesen, „Ich habe die
 Risiken verstanden" ankreuzen und **„Ohne Arm-Check fortfahren"** drücken.
 
 Was das kostet, weil der Arm selbst nicht vermessen ist:
@@ -129,51 +129,66 @@ und das Protokoll nennt es bei jedem Programmstart. Den Arm-Check jederzeit
 nachholen: Er ersetzt die Notlösung. Die Startseite zeigt bei „Kalibrierung"
 weiter „0 von 3", weil der Arm nicht eingemessen ist.
 
-## Kamera von Hand vermessen (Kamera-Tafel, ab Version 2.41.4)
+## Kamera mit der Tafel vermessen (Kamera-Tafel)
 
 Den Linsenschritt braucht es nur, wenn der Roboter danach fragt: wenn der
 Arm-Check die Kamera nicht genau genug vermessen konnte, oder vor
-„Ohne Arm-Check fortfahren". Der Arm bewegt sich dabei nicht.
+„Ohne Arm-Check fortfahren". Der Arm bewegt sich dabei nicht. Die Tafel bleibt
+dabei **auf dem Tisch** – niemand muss sie in der Hand halten.
 
-**Die Kamera-Tafel drucken (einmal pro Schule):** `classroom_kit/kamera_tafel.pdf`
-auf A4 quer ausdrucken – auf jedem Drucker, auch mit „An Seite anpassen": Die
-Druckgröße ist egal. Das Blatt ganz flach auf feste Pappe kleben (ohne Blasen,
-nicht gewellt). Eine Tafel reicht für beide Roboter (V1 und OMX). Ohne Tafel geht
-es zur Not auch mit dem Kalibrier-Ziel in der Hand; die Tafel ist schneller und
-genauer.
+**Vorbereiten:**
+
+- **Die Kamera-Tafel drucken (einmal pro Schule):** In der Kalibrierung steht
+  neben dem Knopf der Link **„Kamera-Tafel drucken (PDF)"** (dieselbe Datei wie
+  `classroom_kit/kamera_tafel.pdf`). Auf A4 quer ausdrucken – auf jedem Drucker,
+  auch mit „An Seite anpassen": Die Druckgröße ist egal. Das Blatt ganz flach auf
+  feste Pappe kleben (ohne Blasen, nicht gewellt). Eine Tafel reicht für beide
+  Roboter (V1 und OMX). Am besten hält Schaumstoff-Pappe (Foam-Board) aus der
+  Druckerei.
+- **Ein Buch oder ein Mäppchen bereitlegen:** Damit wird die Tafel gestützt,
+  wenn sie aufrecht steht.
+- **Platz auf dem Tisch:** auf **beiden Seiten** des Roboters je 50 cm frei, 30 cm
+  dahinter und 50 cm davor.
+- Den Arm am besten in die Grundstellung fahren: Verdeckt er zu viele Plätze,
+  sagt der Roboter das beim Start („Der Arm verdeckt zu viele Plätze für die
+  Tafel …").
 
 **So geht es:**
 
-1. In der Kalibrierung **„Kamera von Hand vermessen"** drücken. Es erscheint das
-   Bild der Turm-Kamera, darüber 12 Felder.
-2. Die Tafel **nur am weißen Rand** halten und unter die Kamera halten, mit der
-   bedruckten Seite nach oben. Erkannte Marker werden im Bild grün umrandet.
-3. **Kurz ruhig halten** („Bitte ruhig halten …"). Nach etwa einer halben
-   Sekunde macht der Roboter das Foto selbst: „Foto 3 von 15 – gut! …".
-   Niemand muss etwas drücken.
-4. **Dem Hinweis unter dem Bild folgen.** Das nächste Feld ist im Bild markiert
-   („Schiebe die Tafel ins markierte Feld (oben, ganz links), bis ihre Marker es
-   berühren."); ein Feld mit Häkchen ist fertig. Danach fragt der Roboter nach
-   schrägen Fotos („Halte die Tafel schräg: die im Bild linke Kante deutlich
-   tiefer.") und nach nahen und weiten („Näher ran: Halte die Tafel höher, näher
-   an die Kamera." / „Weiter weg: Halte die Tafel tiefer, näher zum Tisch.").
-5. Nach 15 Fotos, wenn alle Felder fertig sind, vermisst der Roboter die Kamera
-   von selbst („Fertig fotografiert – die Kamera wird jetzt vermessen, bitte kurz
-   warten …"). Mit etwas Übung dauert das Fotografieren etwa eine Minute, das
-   Vermessen danach nur einen Augenblick.
-6. Am Ende steht **„Kamera vermessen (Qualität: sehr gut)."** (oder „gut",
+1. In der Kalibrierung **„Kamera mit der Tafel vermessen"** drücken. Es erscheint
+   das Bild der Turm-Kamera – so gedreht, wie es vor dem Roboter stehend aussieht
+   („Bild drehen" dreht es zurück) – mit einem **leuchtenden Rahmen**: Dorthin
+   kommt die Tafel. Darunter steht, was zu tun ist, und die Liste der 8 Plätze mit
+   einer kleinen Skizze für jeden.
+2. **Flache Plätze:** die Tafel flach in den leuchtenden Rahmen legen, Marker
+   nach oben („Lege die Tafel flach in den leuchtenden Rahmen, Marker nach oben.").
+3. **Stehende Plätze:** die Tafel mit der langen Kante in den Rahmen stellen,
+   Marker zur Kamera, leicht nach hinten gelehnt, und hinten abstützen – mit einem
+   Buch, einem Mäppchen oder einem Finger oben am Rand.
+4. Die Marker werden im Bild **orange** umrandet, sobald die Kamera die Tafel
+   sieht, und **grün**, sobald sie richtig liegt („Passt! Das Foto kommt gleich …").
+   „Fast – schiebe oder drehe die Tafel noch etwas …" heißt: ein kleines Stück
+   nachrücken. Liegt die Tafel richtig, macht der Roboter das Foto selbst:
+   „Foto 1 von 8 – gut! Platz 2 von 8 – …". Niemand muss etwas drücken.
+5. Nach dem letzten Platz vermisst der Roboter die Kamera von selbst („Fertig
+   fotografiert – die Kamera wird jetzt vermessen, bitte kurz warten …"). Am
+   Ende steht **„Kamera vermessen (Qualität: sehr gut)."** (oder „gut",
    „ausreichend"). Dann wie verlangt den Arm-Check starten oder
    „Ohne Arm-Check fortfahren".
 
+**Ein Platz klappt nicht?** **„Diesen Platz überspringen"** drücken: Der Roboter
+nimmt dann, wenn möglich, einen Ersatzplatz auf derselben Seite. Es dürfen nicht
+zu viele Plätze fehlen (mindestens 6 Fotos, davon 4 mit stehender Tafel);
+sonst endet der Schritt mit „Es haben zu wenige Plätze geklappt …".
+
 Tipps:
 
-- Bei hellem, gleichmäßigem Licht arbeiten; die Tafel nicht spiegeln lassen.
-- „Verwackelt – bitte noch einmal ruhig halten.": die Tafel mit beiden Händen
-  halten und die Ellbogen abstützen.
-- „Dieses Foto gibt es schon …": die Tafel ein gutes Stück weiter schieben oder
-  deutlich schräger halten.
-- Kein Finger auf einem Marker: „Halte die ganze Tafel ins Bild und verdecke
-  keine Marker mit den Fingern."
+- Bei hellem, gleichmäßigem Licht arbeiten. Spiegelt die Deckenlampe auf der
+  flachen Tafel, sagt der Roboter „Das Foto war nicht scharf …": die Tafel
+  etwas verschieben oder den Platz überspringen.
+- Kein Finger auf einem Marker: „Die Kamera sieht nur einen Teil der Tafel – …".
+- „Das ist das Kalibrier-Ziel vom Greifer – …": Für diesen Schritt braucht es
+  die gedruckte Kamera-Tafel, nicht das Kalibrier-Ziel.
 - „Abbrechen" beendet den Schritt jederzeit; dann wird nichts gespeichert.
 
 ## Die Arbeitsfläche
@@ -275,8 +290,10 @@ zurückgesetzt wird.
 | „Die Kamera sitzt nicht mehr an ihrem Platz am Turm oder ihr Objektiv wurde verdreht …" | Turm und Kopf prüfen und zurechtrücken; hilft das nicht, den Arm-Check fahren. |
 | „Die beiden Marker neben dem Kameraturm liegen nicht wie vorgesehen …" | Prüfen, ob die Marker 480 und 481 sauber in ihren Taschen im Turm-Fuß kleben. |
 | „Am Greifer steckt das Kalibrier-Ziel des anderen Roboters." | Das Ziel des richtigen Arms (V1 oder OMX) verwenden. |
-| „Die Fotos waren zu unscharf. …" (beim Vermessen von Hand) | Mehr Licht, die Tafel bei jedem Foto ruhig halten, „Kamera von Hand vermessen" neu starten. |
-| „Die Kamera-Tafel ist nicht flach genug. …" | Die Tafel flach auf festere Pappe kleben, nur am weißen Rand halten (nicht biegen), neu starten. |
+| „Die Fotos waren nicht scharf genug. …" (beim Vermessen mit der Tafel) | Mehr Licht, keine Spiegelung auf der Tafel, „Kamera mit der Tafel vermessen" neu starten. |
+| „Die Kamera-Tafel ist nicht flach genug. …" | Die Tafel flach auf festere Pappe kleben (nicht biegen), neu starten. |
+| „Es haben zu wenige Plätze geklappt. …" | Platz auf beiden Seiten des Roboters schaffen, eine Stütze für die stehende Tafel bereitlegen, neu starten und möglichst keinen Platz überspringen. |
+| „Der Arm verdeckt zu viele Plätze für die Tafel. …" | „Arm in die Grundstellung fahren", dann „Kamera mit der Tafel vermessen" neu starten. |
 | „Die gemessenen Werte passen nicht zur Turm-Kamera. …" | Prüfen, ob wirklich die Turm-Kamera angeschlossen und ausgewählt ist, dann neu starten. |
 | „Roboter Studio am echten Roboter braucht die Turm-Kamera (Turm-Kit) …" | „Turm-Kamera (Turm-Kit)" ankreuzen (nach dem Umbau) und die Umgebung neu starten. |
 | Objekte werden nicht erkannt | Liegt das Objekt in der Greifzone? Ist der Marker oben gut sichtbar und nicht spiegelnd? |

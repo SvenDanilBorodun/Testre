@@ -88,6 +88,23 @@ function state(stateName, code, extra = {}) {
   };
 }
 
+// „Kamera mit der Tafel vermessen“ as the robot sends it (handheld.Capture.progress), two spots of its plan.
+const TABLE = {
+  photos: 1, photos_needed: 8,
+  plan: [
+    { name: 'P1', kind: 'flat', label_de: 'Flach, links', status: 'done',
+      footprint: [[0.205, -0.1015], [0.205, -0.3985], [-0.005, -0.3985], [-0.005, -0.1015]], facing_deg: null },
+    { name: 'P2', kind: 'stand', label_de: 'Stehend, links', status: 'active',
+      footprint: [[0.1, -0.1], [0.0, -0.4], [-0.1, -0.35], [0.0, -0.05]], facing_deg: 110.5 },
+  ],
+  spot: 1,
+  ghost: { spot: 'P2', kind: 'stand', sheet: [[400, 300], [700, 310], [690, 500], [410, 480]],
+    foot: [[410, 480], [690, 500]], image: [1920, 1080] },
+  match: 'close', view_rotation_deg: 180,
+  hint: { code: 'close', message_de: 'Fast – der Satz des Roboters.' },
+  preview: { topic: '/edubotics/calibration_preview', width: 960, height: 540 },
+};
+
 const OFFERS = ['recheck', 'armCheck', 'handheld', 'confirm', 'stop', 'cancelHandheld'];
 const offersOf = (v) => ({
   recheck: v.canRecheck,
@@ -141,11 +158,11 @@ describe('calibrationModel — every state and code of S4', () => {
     expect(calibrationView(state('handheld_running', 'handheld_running', {
       handheld: { photos: 4, photos_needed: 15, views: 4 },
     })).sentence).toContain('Foto 4 von 15.');
-    // from the required photo on no goal is counted (the robot's own sentence, texts_de.handheld_running_de)
+    // every spot photographed: no count to reach, the solve runs (the robot's own sentence, texts_de.handheld_running_de)
     expect(calibrationView(state('handheld_running', 'handheld_running', {
-      handheld: { photos: 21, photos_needed: 15, views: 21 },
-    })).sentence).toBe('Kamera von Hand vermessen: 21 Fotos – das sind genug. Was noch fehlt, zeigen die Felder '
-      + 'und Punkte ohne Haken. Halte die Kamera-Tafel bitte ruhig – die Fotos macht der Roboter selbst.');
+      handheld: { photos: 8, photos_needed: 8 },
+    })).sentence).toBe('Kamera mit der Tafel vermessen: alle 8 Fotos sind gemacht – die Kamera wird jetzt vermessen, '
+      + 'bitte kurz warten …');
     expect(calibrationView(state('needs_arm_check', 'handheld_done', {
       handheld: { photos: 15, views: 15, quality: 'good' },
     })).sentence).toBe('Kamera vermessen (Qualität: gut). Bitte jetzt den Arm-Check starten.');
@@ -196,6 +213,52 @@ describe('calibrationModel — every state and code of S4', () => {
       hint: { code: 'need_area', message: 'Der Satz des Roboters.' },
       preview: { topic: '/edubotics/calibration_preview', width: 960, height: 540 }, cols: 4, rows: 3,
     });
+  });
+
+  it('the table plan: the spots with their sketches, the current spot, the ghost, the match and the picture\'s turn', () => {
+    const v = calibrationView(state('handheld_running', 'handheld_running', { handheld: TABLE }));
+    expect(v.handheld).toMatchObject({
+      photos: 1, photosNeeded: 8, spot: 1, match: 'close', viewRotationDeg: 180,
+      hint: { code: 'close', message: 'Fast – der Satz des Roboters.' },
+      preview: { topic: '/edubotics/calibration_preview', width: 960, height: 540 },
+      ghost: { spot: 'P2', kind: 'stand', sheet: TABLE.ghost.sheet, foot: TABLE.ghost.foot, image: [1920, 1080] },
+    });
+    expect(v.handheld.plan).toEqual([
+      { name: 'P1', kind: 'flat', label: 'Flach, links', status: 'done', footprint: TABLE.plan[0].footprint, facingDeg: null },
+      { name: 'P2', kind: 'stand', label: 'Stehend, links', status: 'active', footprint: TABLE.plan[1].footprint,
+        facingDeg: 110.5 },
+    ]);
+  });
+
+  it('the table plan: a malformed entry is dropped, an invalid ghost is none, an unknown match is none, the turn '
+    + 'defaults to 180', () => {
+    const bad = [
+      { ...TABLE.plan[0], name: 7 }, { ...TABLE.plan[0], kind: 'lying' }, { ...TABLE.plan[0], label_de: null },
+      { ...TABLE.plan[0], status: 'maybe' }, { ...TABLE.plan[0], footprint: [[0, 0], [1, 1], [2, 2]] },
+      { ...TABLE.plan[0], footprint: [[0, 0], [1, 1], [2, 2], [3, 'x']] }, { ...TABLE.plan[1], facing_deg: 'north' },
+      'P3', null,
+    ];
+    const view = (extra) => calibrationView(state('handheld_running', 'handheld_running', {
+      handheld: { ...TABLE, ...extra },
+    })).handheld;
+    expect(view({ plan: [...bad, TABLE.plan[1]] }).plan.map((e) => e.name)).toEqual(['P2']);
+    for (const ghost of [null, 'P2', { ...TABLE.ghost, sheet: TABLE.ghost.sheet.slice(0, 3) },
+      { ...TABLE.ghost, sheet: [[1, 2], [3, 4], [5, NaN], [7, 8]] }, { ...TABLE.ghost, foot: [[1, 2]] },
+      { ...TABLE.ghost, image: [1920, 0] }, { ...TABLE.ghost, image: [1920] }]) {
+      expect(view({ ghost }).ghost).toBeNull();
+    }
+    expect(view({ ghost: { ...TABLE.ghost, foot: null } }).ghost.foot).toBeNull();
+    expect(view({ match: 'nearly' }).match).toBe('none');
+    for (const rotation of [undefined, 90, '0', null]) {
+      expect(view({ view_rotation_deg: rotation }).viewRotationDeg).toBe(180);
+    }
+    expect(view({ view_rotation_deg: 0 }).viewRotationDeg).toBe(0);
+    expect(view({ spot: 'x' }).spot).toBeNull();
+    // a robot from 2.41.4 to 2.41.6 sends no plan: none of the table plan's keys
+    const old = calibrationView(state('handheld_running', 'handheld_running', {
+      handheld: { photos: 3, photos_needed: 15, preview: TABLE.preview },
+    })).handheld;
+    expect(old.plan).toBeUndefined();
   });
 
   it('streams only the calibration preview topic, whatever the state names', () => {
@@ -290,11 +353,12 @@ describe('calibrationModel — the wire', () => {
     expect(isCapturing(null)).toBe(false);
   });
 
-  it('names the six steps of /calibration/start (home: the way to the Grundstellung, X-TARGETSTART; '
-    + 'skip_arm_check: the camera alone, owner request 2026-11-29)', () => {
+  it('names the seven steps of /calibration/start (home: the way to the Grundstellung, X-TARGETSTART; '
+    + 'skip_arm_check: the camera alone, owner request 2026-11-29; handheld_skip_spot: „Diesen Platz '
+    + 'überspringen“)', () => {
     expect(CALIBRATION_STEPS).toEqual({
       MAT_CHECK: 'mat_check', ARM_CHECK: 'arm_check', TARGET_REMOVED: 'target_removed', HANDHELD: 'handheld',
-      HOME: 'home', SKIP_ARM_CHECK: 'skip_arm_check',
+      HOME: 'home', SKIP_ARM_CHECK: 'skip_arm_check', HANDHELD_SKIP_SPOT: 'handheld_skip_spot',
     });
   });
 

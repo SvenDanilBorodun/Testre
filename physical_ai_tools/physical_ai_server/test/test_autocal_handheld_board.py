@@ -12,7 +12,8 @@
   pixels cast through the lens onto the board, lens blur, sensor noise, the camera's JPEG), read by
   ``service.detect_tags`` as the node hands looks to the capture: the production detector's per-corner error is
   about 0.2 px rms (the number ``handheld_sim.DETECTOR_PX`` carries), a still view passes its own check, a view
-  turned fast within its exposure does not, and fifteen rendered photos of the guided set measure the lens.
+  turned fast within its exposure does not, and the table plan's rendered photos (each spot laid with a student's
+  error until the robot's match says in place) measure the lens through the capture and the solve.
 
 Needs ``pupil_apriltags`` (``pupil_required.require_pupil``); CI sets ``EDUBOTICS_REQUIRE_PUPIL=1``.
 """
@@ -110,42 +111,31 @@ def test_a_view_moving_within_its_exposure_fails_its_own_check(perception, seed)
         assert not fit.ok and fit.rms_px > HH.PHOTO_RMS_MAX_PX, fit.rms_px
 
 
-def test_fifteen_rendered_photos_of_the_guided_set_measure_the_lens(perception):
-    """The guided student's photos (still), rendered and read by the production detector, through the capture
-    and the solve: the lens within 0.5 % in f and 3.5 px over the whole image (p95; the 16 rendered sets of the
-    2.41.4 simulation: median 1.3, p90 2.4, worst 4.3 px), every gate."""
-    lens = _lens()
-    rng = np.random.default_rng(4)
+def test_the_rendered_table_plan_measures_the_lens(perception):
+    """FAILS FIRST: the 8 spots of kit ``('v1', 3)``, each laid with the student's error (±4 cm, ±10°; a flat board
+    at any spin) and laid again until the robot's match says in place, the print rendered still through the kit's
+    true lens (one frame stands for its three looks 0.2 s apart) and read by the production detector, through the
+    capture and the solve: the capture finishes, every gate, f within 0.5 %, the whole image within 3.5 px (p95;
+    the rendered probe: worst 0.28 % / 2.52 px on 10 kit cameras)."""
+    lens, kit = HS.kit_lens('v1', 3)
+    rng = np.random.default_rng(3)
     capture = HH.Capture('v1')
-    t = 0.0
-    for _ in range(40):
-        if capture.finished:
-            break
-        need = capture.next_need()
-        R, T = _answer(lens, need, rng)
-        img = RD.render(lens, RD.Motion(R, T), RD.Board(), rng=rng)      # a still board: one frame, four looks
+    student = HS.TableStudent()
+    t, frames = 0.0, 0
+    while not capture.finished and frames < 80:
+        placed, spin = HS.placed_spot(capture.spot, rng, student)
+        R, T = HS.camera_pose(kit, placed, spin)
+        img = RD.render(lens, RD.Motion(R, T), RD.Board(), exposure_s=0.033, rng=rng)
+        frames += 1
         tags = SV.detect_tags(perception, img).tags
-        for k in range(4):
+        for k in range(3):
             capture.offer(tags, t + 0.2 * k)
         t += 10.0
-    assert capture.finished, capture.needs()
+    assert capture.finished and capture.skipped == () and len(capture.photos) == 8, (frames, capture.status)
+    assert all(p.rms_px <= HH.PHOTO_RMS_MAX_PX for p in capture.photos)
     result = HH.solve(capture.photos)
-    assert result.ok, (result.code, result.rms_px)
+    assert result.ok and all(result.gates.values()), (result.code, result.rms_px)
     err = HS.lens_error(result.kb, lens)
+    print(f'{frames} frames, photos {[round(p.rms_px, 3) for p in capture.photos]}, rms {result.rms_px:.3f} px, '
+          f'f {100 * (result.kb["f"] - lens.f) / lens.f:+.2f} %, lens p95 {err[1]:.2f} px')
     assert abs(result.kb['f'] - lens.f) / lens.f <= 0.005 and err[1] <= 3.5, (result.kb, err)
-    assert result.rms_px <= HH.QUALITY_GOOD_PX
-
-
-def _answer(lens, need, rng):
-    d = rng.uniform(0.33, 0.45)
-    u, v = W / 2 + rng.normal(0, 150), H / 2 + rng.normal(0, 90)
-    if need is not None and need['kind'] == 'area':
-        c, r = need['area']
-        return HS.facing(lens, (c + rng.uniform(0.35, 0.65)) * W / 4, (r + rng.uniform(0.35, 0.65)) * H / 3, d)
-    if need is not None and need['kind'] == 'tilt':
-        return HS.facing(lens, u, v, d, edge=need['edge'], tilt_deg=rng.uniform(30, 40))
-    if need is not None and need['kind'] == 'near':
-        return HS.facing(lens, u, v, rng.uniform(0.27, 0.31))
-    if need is not None and need['kind'] == 'far':
-        return HS.facing(lens, u, v, rng.uniform(0.50, 0.55))
-    return HS.facing(lens, u, v, d, edge=str(rng.choice(HH.TILT_EDGES)), tilt_deg=rng.uniform(15, 30))

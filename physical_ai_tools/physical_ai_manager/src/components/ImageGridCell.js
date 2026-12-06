@@ -15,10 +15,12 @@
 //
 // Author: Kiwoong Park
 
-import React, { useCallback, useEffect, useRef } from 'react';
+import React, { useEffect, useRef } from 'react';
 import clsx from 'clsx';
 import { useSelector } from 'react-redux';
 import { STREAM_QUALITY } from '../constants/streamConfig';
+import useMjpegStream from '../hooks/useMjpegStream';
+import { videoStreamUrl } from '../utils/mjpegStream';
 import { usePiMode, videoStreamBase } from '../utils/piMode';
 import Icon from './icons/Icon';
 
@@ -65,6 +67,9 @@ const CLASS_BARE_CELL = 'relative w-full h-full overflow-hidden bg-[#111618]';
 const CLASS_BARE_IMG = 'absolute inset-0 w-full h-full object-cover';
 const CLASS_IMG = 'su-cell__img w-full h-full object-cover rounded-3xl bg-gray-100';
 
+// The left and right cells of the Inferenz grid connect after the centre one.
+const SIDE_CELL_DELAY_MS = 300;
+
 export default function ImageGridCell({
   topic,
   aspect,
@@ -74,117 +79,74 @@ export default function ImageGridCell({
   isActive = true,
   style = {},
   // Aufnahme 2.0: no close button, no plus, no aspect ratio, no rounded frame.
-  // The stream (URL, Pi proxy, the F26 cancel token) is the same.
+  // The stream (URL, Pi proxy, the reader) is the same.
   bare = false,
-  // Optional: called when the <img> stream fails, so a parent can show its own
-  // German fallback. Undefined (the default) changes nothing.
+  // Optional: called ONCE when the picture has been lost for a while (the
+  // reader has been reconnecting for RECONNECT_NOTICE_MS without a frame), so
+  // a parent can show its own German fallback. Before 2.41.9 this was the
+  // <img>'s `onerror`, which fired at once for a failed request and never for
+  // a stream that ended. Undefined (the default) changes nothing.
   onStreamError,
+  // Optional: called once when a picture reported lost shows a frame again
+  // (the reader reconnected by itself), so the parent can drop its fallback.
+  onStreamRecovered,
 }) {
   const rosHost = useSelector((state) => state.ros.rosHost);
   // Orange Pi: MJPEG rides the same-origin /video proxy instead of :8080.
   const { piMode, piModeResolved } = usePiMode();
-  const containerRef = useRef(null);
-  const currentImgRef = useRef(null);
-  // Read by the (long-lived) stream effect without re-running it.
+  const imgRef = useRef(null);
+
+  // Wait for the Pi-mode marker to resolve before building the stream URL —
+  // otherwise the first stream is computed off the default piMode=false and,
+  // on a Pi, points at the direct :8080 host port instead of the same-origin
+  // /video proxy. Mirrors the rest of the codebase, which gates on
+  // piModeResolved.
+  const streaming = Boolean(piModeResolved && isActive && topic && topic.trim());
+  const streamUrl = streaming
+    ? videoStreamUrl(topic, { base: videoStreamBase(rosHost, piMode), quality: STREAM_QUALITY })
+    : '';
+  // 2.41.9: the stream is read by hooks/useMjpegStream (one connection at a
+  // time, reconnecting by itself); the <img> only shows its frames. This
+  // replaces the F26 cancel-token effect that appended an <img src=stream>.
+  const { lost } = useMjpegStream(streamUrl, imgRef, {
+    startDelayMs: idx === 0 || idx === 2 ? SIDE_CELL_DELAY_MS : 0,
+  });
+
+  // Read by the effect below without re-running it.
   const onStreamErrorRef = useRef(onStreamError);
+  const onStreamRecoveredRef = useRef(onStreamRecovered);
   useEffect(() => { onStreamErrorRef.current = onStreamError; }, [onStreamError]);
-
-  // Completely remove img element from DOM
-  const destroyImage = useCallback(() => {
-    if (currentImgRef.current) {
-      console.log(`Destroying image stream for idx ${idx}`);
-      // First set src to empty
-      currentImgRef.current.src = '';
-      // Remove from DOM completely
-      if (currentImgRef.current.parentNode) {
-        currentImgRef.current.parentNode.removeChild(currentImgRef.current);
-      }
-      currentImgRef.current = null;
-    }
-  }, [idx]);
-
-  // Audit F26: the prior implementation used a non-atomic
-  // `isCreatingRef` boolean combined with a 300 ms `await` — two
-  // effect re-runs could both pass the guard, append two <img>
-  // tags, and only one ref tracked the second one → cleanup leaked
-  // the first stream (5-8 Mbps each). Replace with an
-  // effect-scoped cancel token: each effect run owns its own
-  // `cancelled` flag and its cleanup function flips it before
-  // tearing down.
+  useEffect(() => { onStreamRecoveredRef.current = onStreamRecovered; }, [onStreamRecovered]);
+  const reportedRef = useRef(false);
   useEffect(() => {
-    // Wait for the Pi-mode marker to resolve before building the stream URL —
-    // otherwise the first <img> src is computed off the default piMode=false
-    // and, on a Pi, points at the direct :8080 host port instead of the
-    // same-origin /video proxy (broken until an unrelated dep change re-runs).
-    // Mirrors the rest of the codebase, which gates on piModeResolved.
-    if (!piModeResolved) {
-      destroyImage();
-      return undefined;
+    if (lost && !reportedRef.current) {
+      reportedRef.current = true;
+      if (typeof onStreamErrorRef.current === 'function') onStreamErrorRef.current();
+    } else if (!lost && reportedRef.current) {
+      reportedRef.current = false;
+      if (typeof onStreamRecoveredRef.current === 'function') onStreamRecoveredRef.current();
     }
-    if (!topic || !topic.trim() || !isActive) {
-      destroyImage();
-      return undefined;
-    }
-    let cancelled = false;
-    const run = async () => {
-      // Tear down any leftover <img> from a previous run before
-      // committing to this effect's stream.
-      destroyImage();
-      let staggeredDelay = 0;
-      if (idx === 0 || idx === 2) {
-        // Left and right cells connect after 300ms (center first).
-        staggeredDelay = 300;
-      }
-      if (staggeredDelay > 0) {
-        await new Promise((resolve) => setTimeout(resolve, staggeredDelay));
-      }
-      if (cancelled || !containerRef.current) return;
-
-      const img = document.createElement('img');
-      img.alt = topic;
-      img.className = bare ? CLASS_BARE_IMG : CLASS_IMG;
-      img.onclick = (e) => e.stopPropagation();
-
-      const timestamp = Date.now();
-      // Audit F35: STREAM_QUALITY constant shared with CameraFeedOverlay.
-      // Pi mode rides the same-origin /video nginx proxy (port 80 —
-      // school firewalls filter :8080); otherwise direct web_video_server.
-      img.src = `${videoStreamBase(rosHost, piMode)}/stream?quality=${STREAM_QUALITY}&type=ros_compressed&default_transport=compressed&topic=${topic}&t=${timestamp}`;
-      img.onerror = () => {
-        if (cancelled) return;
-        console.error(`Image stream error for idx ${idx}, topic: ${topic}`);
-        if (typeof onStreamErrorRef.current === 'function') onStreamErrorRef.current();
-      };
-      if (cancelled || !containerRef.current) return;
-      containerRef.current.appendChild(img);
-      currentImgRef.current = img;
-    };
-    run().catch((error) => {
-      console.error(`Error creating image stream for idx ${idx}:`, error);
-    });
-    return () => {
-      cancelled = true;
-      destroyImage();
-    };
-  }, [topic, isActive, rosHost, idx, destroyImage, piMode, piModeResolved, bare]);
-
-  // Force cleanup on unmount
-  useEffect(() => {
-    return () => {
-      destroyImage();
-    };
-  }, [idx, destroyImage]);
+  }, [lost]);
 
   const handleClose = (e) => {
     e.stopPropagation();
-    destroyImage();
     onClose(idx);
   };
+
+  const picture = streamUrl ? (
+    <img
+      ref={imgRef}
+      data-stream={streamUrl}
+      alt={topic}
+      className={bare ? CLASS_BARE_IMG : CLASS_IMG}
+      onClick={(e) => e.stopPropagation()}
+    />
+  ) : null;
 
   if (bare) {
     return (
       <div className={CLASS_BARE_CELL} style={style}>
-        <div ref={containerRef} className="absolute inset-0" />
+        <div className="absolute inset-0">{picture}</div>
       </div>
     );
   }
@@ -200,7 +162,8 @@ export default function ImageGridCell({
           <Icon name="close" size={20} />
         </button>
       )}
-      <div ref={containerRef} className="w-full h-full flex items-center justify-center">
+      <div className="w-full h-full flex items-center justify-center">
+        {picture}
         {(!topic || !isActive) && <Icon name="plus" size="3.75rem" className="text-gray-400" strokeWidth={1.5} />}
       </div>
     </div>

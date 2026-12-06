@@ -12,7 +12,9 @@ import ROSLIB from 'roslib';
 import { useRosServiceCaller } from '../../hooks/useRosServiceCaller';
 import { isCloudOnlyMode } from '../../utils/cloudMode';
 import rosConnectionManager from '../../utils/rosConnectionManager';
-import { STREAM_QUALITY } from '../../constants/streamConfig';
+import { STREAM_QUALITY, STREAM_RECONNECTING_DE } from '../../constants/streamConfig';
+import useMjpegStream from '../../hooks/useMjpegStream';
+import { videoStreamUrl } from '../../utils/mjpegStream';
 import { usePiMode, videoStreamBase } from '../../utils/piMode';
 import { destinationNameErrorDe } from './blocks/destinations';
 import { DE } from './blocks/messages_de';
@@ -23,14 +25,18 @@ const CAMERA_TOPICS = {
   gripper: '/gripper/image_raw/compressed',
 };
 
-// Audit F24: a frozen MJPEG keeps the TCP socket open with
-// multipart/x-mixed-replace, so `img.onerror` never fires — the
-// browser shows a "loaded" image with stale content. Use a rosbridge
-// throttled subscription (~1 Hz) as a side-channel liveness ping;
-// when no message arrives within FROZEN_THRESHOLD_MS, overlay a
-// "Kamera eingefroren" badge so the student doesn't record / calibrate
-// against a dead frame.
+// Audit F24: a camera TOPIC that goes quiet on the ROS side cannot be told
+// from the stream alone (web_video_server keeps the connection open and sends
+// nothing). A rosbridge throttled subscription (~1 Hz) is the side-channel
+// liveness ping: when no message arrives within FROZEN_THRESHOLD_MS, a
+// "Kamera eingefroren" badge says so, so the student doesn't record or
+// calibrate against a dead frame. The STREAM itself is read by
+// hooks/useMjpegStream (2.41.9), which sees every frame and reconnects on its
+// own when the stream ends, breaks or stalls.
 const FROZEN_THRESHOLD_MS = 2000;
+
+// Audit F25: after a sustained freeze, ask the reader for a fresh connection.
+const FROZEN_RECONNECT_MS = 5000;
 
 function CameraFeedOverlay({
   camera = 'scene',
@@ -66,12 +72,8 @@ function CameraFeedOverlay({
   const detections = useSelector((s) => s.workshop.detections);
   const { callService } = useRosServiceCaller();
   const [naturalSize, setNaturalSize] = useState({ w: 0, h: 0 });
-  const [streamError, setStreamError] = useState(false);
+  const naturalSizeRef = useRef(naturalSize);
   const [isFrozen, setIsFrozen] = useState(false);
-  // Bumped to force a stream re-mount when we detect a stale stream
-  // (audit F25 — naturalSize sticking after a mid-session resolution
-  // change is fixed by re-creating the <img>).
-  const [reloadKey, setReloadKey] = useState(0);
   // Inline rename of the Ziel the last click created:
   // { entryId, value, leftPct, topPct } | null. While it is open, image clicks
   // are ignored, so one field never races a second service call.
@@ -80,64 +82,37 @@ function CameraFeedOverlay({
   // cannot start a second service call before the first has answered.
   const markBusyRef = useRef(false);
 
-  useEffect(() => {
-    if (cloudOnly) return undefined;
-    // Wait for the Pi-mode marker to resolve before building the stream URL —
-    // an unresolved marker defaults piMode=false and (on a Pi) points the feed
-    // at the direct :8080 host port instead of the same-origin /video proxy.
-    // The effect re-runs when piModeResolved flips true.
-    if (!piModeResolved) return undefined;
-    const container = containerRef.current;
-    if (!container) return undefined;
+  const topic = CAMERA_TOPICS[camera];
+  // web_video_server's `compressed` image_transport appends `/compressed`
+  // itself when default_transport=compressed, so it must receive the BARE
+  // base topic (videoStreamUrl strips the suffix). CAMERA_TOPICS keeps the
+  // real /compressed name because the rosbridge liveness subscription below
+  // subscribes directly (no auto-append) and needs it.
+  // Wait for the Pi-mode marker to resolve before building the stream URL —
+  // an unresolved marker defaults piMode=false and (on a Pi) points the feed
+  // at the direct :8080 host port instead of the same-origin /video proxy.
+  const streamUrl = !cloudOnly && piModeResolved && topic
+    ? videoStreamUrl(topic, { base: videoStreamBase(rosHost, piMode), quality: STREAM_QUALITY })
+    : '';
+  const { lost, reconnect } = useMjpegStream(streamUrl, imgRef);
 
-    const img = document.createElement('img');
-    const topic = CAMERA_TOPICS[camera];
-    if (!topic) return undefined;
-
-    let cancelled = false;
-    const timestamp = Date.now();
-    // web_video_server's `compressed` image_transport appends `/compressed`
-    // itself when default_transport=compressed, so it must receive the BARE
-    // base topic (matching ImageGridCell/Aufnahme, whose /image/get_available_list
-    // already strips the suffix). Passing the already-/compressed-suffixed name
-    // makes it subscribe to the phantom `<topic>/compressed/compressed`, which
-    // has no publisher → black feed. CAMERA_TOPICS keeps the real /compressed
-    // name because the rosbridge liveness subscription below subscribes directly
-    // (no auto-append) and needs it.
-    const streamTopic = topic.endsWith('/compressed')
-      ? topic.slice(0, -'/compressed'.length)
-      : topic;
-    img.src = `${videoStreamBase(rosHost, piMode)}/stream?quality=${STREAM_QUALITY}&type=ros_compressed&default_transport=compressed&topic=${streamTopic}&t=${timestamp}`;
-    img.alt = topic;
-    img.className = 'block w-full h-full object-contain rounded-lg bg-black';
-    img.onload = () => {
-      if (cancelled) return;
-      setNaturalSize({ w: img.naturalWidth, h: img.naturalHeight });
-      setStreamError(false);
-    };
-    img.onerror = () => {
-      if (cancelled) return;
-      console.error(`CameraFeedOverlay: stream error for ${topic}`);
-      setStreamError(true);
-    };
-
-    container.appendChild(img);
-    imgRef.current = img;
-
-    return () => {
-      cancelled = true;
-      img.src = '';
-      if (img.parentNode) img.parentNode.removeChild(img);
-      imgRef.current = null;
-    };
-  }, [camera, rosHost, cloudOnly, reloadKey, piMode, piModeResolved]);
+  // Every frame is a new image, so its size is read at each load; state is
+  // written only when the size really changes (a mid-session resolution
+  // change, F25), so the frames re-render nothing.
+  const handleFrameLoad = useCallback((e) => {
+    const { naturalWidth: w, naturalHeight: h } = e.currentTarget;
+    const prev = naturalSizeRef.current;
+    if (w === prev.w && h === prev.h) return;
+    const next = { w, h };
+    naturalSizeRef.current = next;
+    setNaturalSize(next);
+  }, []);
 
   // Audit F24: ROS-side liveness ping. Subscribe to the same compressed
-  // image topic at 1 Hz throttle so a frozen MJPEG doesn't fool us. If
+  // image topic at 1 Hz throttle so a quiet topic doesn't fool us. If
   // no message arrives for FROZEN_THRESHOLD_MS, flip the badge.
   useEffect(() => {
     if (cloudOnly) return undefined;
-    const topic = CAMERA_TOPICS[camera];
     if (!topic) return undefined;
     const ros = rosConnectionManager?.ros;
     if (!ros || !ros.isConnected) return undefined;
@@ -166,18 +141,16 @@ function CameraFeedOverlay({
         /* roslib throws if already torn down */
       }
     };
-  }, [camera, cloudOnly]);
+  }, [topic, cloudOnly]);
 
-  // Audit F25: when a sustained freeze is detected, force a re-mount
-  // of the <img> so the next reconnect grabs a fresh naturalSize.
-  // Without this, MJPEG `onload` only fires on the first frame — a
-  // mid-session resolution change leaves click-to-mark scaled by the
-  // stale natural size and the arm misses.
+  // Audit F25: when a sustained freeze is detected on the ROS side, ask the
+  // reader for a fresh connection (it knows only the stream, which a quiet
+  // topic keeps open). The picture size follows every frame anyway.
   useEffect(() => {
     if (!isFrozen) return undefined;
-    const t = setTimeout(() => setReloadKey((k) => k + 1), 5000);
+    const t = setTimeout(() => reconnect(), FROZEN_RECONNECT_MS);
     return () => clearTimeout(t);
-  }, [isFrozen]);
+  }, [isFrozen, reconnect]);
 
   const handleClick = useCallback(
     async (e) => {
@@ -306,6 +279,15 @@ function CameraFeedOverlay({
       }
       {...rest}
     >
+      {streamUrl && (
+        <img
+          ref={imgRef}
+          data-stream={streamUrl}
+          alt={topic}
+          className="block w-full h-full object-contain rounded-lg bg-black"
+          onLoad={handleFrameLoad}
+        />
+      )}
       <DetectionOverlay
         detections={detections}
         naturalSize={naturalSize}
@@ -318,10 +300,12 @@ function CameraFeedOverlay({
         corners={charucoCorners}
         naturalSize={naturalSize}
       />
-      {streamError && (
-        <div className="absolute inset-0 flex items-center justify-center bg-black/60 text-sm text-white px-4 text-center pointer-events-none">
-          Kamera-Stream nicht erreichbar. Bitte Verbindung prüfen
-          und neu laden.
+      {lost && (
+        <div
+          role="status"
+          className="absolute inset-0 flex items-center justify-center bg-black/60 text-sm text-white px-4 text-center pointer-events-none"
+        >
+          {STREAM_RECONNECTING_DE}
         </div>
       )}
       {renameField && (
@@ -343,7 +327,7 @@ function CameraFeedOverlay({
           style={{ left: `${renameField.leftPct}%`, top: `${renameField.topPct}%` }}
         />
       )}
-      {!streamError && isFrozen && (
+      {!lost && isFrozen && (
         <div className="absolute top-2 right-2 px-2 py-1 rounded-md bg-amber-500/90 text-xs font-semibold text-white shadow pointer-events-none">
           Kamera eingefroren
         </div>

@@ -277,6 +277,14 @@ select.eb {
   padding-right: 32px;
 }
 
+/* ── camera pictures (2.41.9) ───────────────────────────────────────────── */
+
+/* Every camera picture is an <img data-stream> whose `src` the stream reader
+   (hooks/useMjpegStream) sets to each frame's blob URL. Until the first frame
+   it has no `src`, and Chromium would draw its alt text (the topic name) in the
+   picture's place; hidden until then, the view's own background shows. */
+img[data-stream]:not([src]) { visibility: hidden; }
+
 /* ── Roboter Studio: Blockly next to Tailwind ─────────────────────────────── */
 
 /* Tailwind's Preflight sets `svg { display: block }`; a CSS rule beats the SVG

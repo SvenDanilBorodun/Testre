@@ -89,18 +89,18 @@ function Picture({ handheld, rotation }) {
           className="absolute inset-0"
           style={{ transform: `rotate(${rotation}deg)` }}
         >
-          {preview && !stream.broken && (
+          {preview && stream.streamUrl && (
             <img
-              src={stream.src}
+              ref={stream.imgRef}
+              data-stream={stream.streamUrl}
               alt={CALIBRATION_DE.HANDHELD_PICTURE}
-              onError={stream.onError}
               className="absolute inset-0 block h-full w-full object-fill"
             />
           )}
           {ghost && <Ghost ghost={ghost} inPlace={match === 'in_place'} />}
         </div>
-        {preview && stream.broken && (
-          <p className="absolute inset-0 flex items-center justify-center text-sm text-white/80">
+        {preview && stream.lost && (
+          <p className="absolute inset-0 flex items-center justify-center bg-black/60 text-sm text-white/80">
             {CALIBRATION_DE.HANDHELD_PICTURE_MISSING}
           </p>
         )}

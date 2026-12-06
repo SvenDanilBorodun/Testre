@@ -17,11 +17,16 @@ import CameraTiles, { cameraTiles, topicRole } from '../CameraTiles';
 // a marker that records what it was given.
 vi.mock('../../ImageGridCell', () => ({
   __esModule: true,
-  default: function ImageGridCellMock({ topic, bare, onStreamError }) {
+  default: function ImageGridCellMock({ topic, bare, onStreamError, onStreamRecovered }) {
     return (
-      <button type="button" data-testid="cell" data-topic={topic} data-bare={bare ? 'true' : 'false'} onClick={onStreamError}>
-        stream
-      </button>
+      <>
+        <button type="button" data-testid="cell" data-topic={topic} data-bare={bare ? 'true' : 'false'} onClick={onStreamError}>
+          stream
+        </button>
+        <button type="button" data-testid="cell-recovered" onClick={onStreamRecovered}>
+          recovered
+        </button>
+      </>
     );
   },
 }));
@@ -100,6 +105,17 @@ describe('CameraTiles', () => {
     await act(async () => { await Promise.resolve(); });
     act(() => { screen.getByTestId('cell').click(); });
     expect(screen.getByText('Kamerabild nicht verfügbar')).toBeInTheDocument();
+  });
+
+  it('a stream that comes back by itself (2.41.9: the reader reconnects) drops the fallback again', async () => {
+    render(<CameraTiles connected fetchTopics={OK(['/gripper/image_raw'])} roles={['gripper']} labelFor={labelFor} fallbackText="Kamerabild nicht verfügbar" />);
+    await act(async () => { await Promise.resolve(); });
+    act(() => { screen.getByTestId('cell').click(); });
+    expect(screen.getByText('Kamerabild nicht verfügbar')).toBeInTheDocument();
+    // The stream stays mounted (hidden) while it is lost, so it can come back.
+    expect(screen.getByTestId('cell')).toBeInTheDocument();
+    act(() => { screen.getByTestId('cell-recovered').click(); });
+    expect(screen.queryByText('Kamerabild nicht verfügbar')).toBeNull();
   });
 
   it('rate badges only with signal status: dot per verdict and the rounded rate', async () => {

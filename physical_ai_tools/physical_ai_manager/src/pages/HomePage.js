@@ -52,6 +52,7 @@ import RobotHero from '../components/Home/RobotHero';
 import HealthCard from '../components/Home/HealthCard';
 import WorkCard from '../components/Home/WorkCard';
 import useJointLiveness from '../hooks/useJointLiveness';
+import useRobotImageTopics from '../hooks/useRobotImageTopics';
 import useStudentWork from '../hooks/useStudentWork';
 import { isCloudOnlyMode } from '../utils/cloudMode';
 import { productVersion, buildId } from '../utils/productVersion';
@@ -74,6 +75,10 @@ export default function HomePage() {
   // Health-Check's „Arm antwortet" row must be the same fact. Disabled in
   // cloud mode, where there is no bridge to subscribe to.
   const jointsLive = useJointLiveness({ enabled: !cloudOnly });
+  // Asked once for the page and shared the same way: the Health-Check's
+  // „Kameras" row and the hero's „Kamera" key count the same answer (null
+  // until the robot answered; never the Aufnahme tab's Redux list).
+  const imageTopics = useRobotImageTopics({ enabled: !cloudOnly });
   const { work, loading } = useStudentWork();
 
   // Purely cosmetic, and deliberately not a Redux value: nothing else cares.
@@ -113,7 +118,7 @@ export default function HomePage() {
               „Deine Arbeit" — which is cloud data — sits beside it. */}
           {!cloudOnly && (
             <div className="su-home__hero col-span-12 lg:col-start-1 lg:col-end-8 lg:row-start-1 lg:row-end-3">
-              <RobotHero jointsLive={jointsLive} />
+              <RobotHero jointsLive={jointsLive} imageTopics={imageTopics} />
             </div>
           )}
 
@@ -145,7 +150,7 @@ export default function HomePage() {
                 : 'col-span-12 lg:col-start-8 lg:col-end-13 lg:row-start-2'
             }
           >
-            <HealthCard jointsLive={jointsLive} cloudOnly={cloudOnly} />
+            <HealthCard jointsLive={jointsLive} cloudOnly={cloudOnly} imageTopics={imageTopics} />
           </div>
 
           <div

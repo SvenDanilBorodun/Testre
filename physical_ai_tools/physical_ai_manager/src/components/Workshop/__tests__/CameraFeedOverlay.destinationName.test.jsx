@@ -23,6 +23,7 @@ import React from 'react';
 import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import CameraFeedOverlay from '../CameraFeedOverlay';
+import { installFakeMjpegFetch } from '../../../hooks/__tests__/fakeMjpegFetch';
 import {
   destinationNameErrorDe,
   NAME_ALPHABET_DE,
@@ -64,9 +65,10 @@ vi.mock('react-hot-toast', () => ({
   },
 }));
 
-// The MJPEG <img> is created imperatively and its size arrives via `onload`.
-// jsdom reports naturalWidth 0, which short-circuits `handleClick`, so the load
-// is simulated with a real 640x480 frame and a real layout box.
+// The camera <img> shows the frames of the stream reader (hooks/useMjpegStream)
+// and its size arrives with each frame's `load`. jsdom reports naturalWidth 0,
+// which short-circuits `handleClick`, so the load is simulated with a real
+// 640x480 frame and a real layout box.
 async function armTheStream() {
   const img = await screen.findByRole('img');
   Object.defineProperty(img, 'naturalWidth', { value: 640, configurable: true });
@@ -74,12 +76,15 @@ async function armTheStream() {
   img.getBoundingClientRect = () => ({
     left: 0, top: 0, width: 640, height: 480, right: 640, bottom: 480,
   });
-  await act(async () => { img.onload(); });
+  fireEvent.load(img);
   return img;
 }
 
 let promptSpy;
+let fake;
 beforeEach(() => {
+  // A stream that answers and stays quiet: the reader opens it and waits.
+  fake = installFakeMjpegFetch();
   errors.length = 0;
   mockCallService.mockReset();
   mockState = { ros: { rosHost: '10.0.0.7' }, workshop: { detections: [] } };
@@ -87,6 +92,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  fake.restore();
   // The whole point of this round: the click never asks through a prompt.
   expect(promptSpy).not.toHaveBeenCalled();
   promptSpy.mockRestore();

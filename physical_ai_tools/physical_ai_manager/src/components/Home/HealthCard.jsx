@@ -11,14 +11,17 @@
 // about it. The decision lives in utils/homeHealth (pure, unit-tested); this
 // file only renders it and supplies the one platform-dependent sentence.
 //
-// TWO rows make this component fetch, and both for the same reason: the Redux
-// value they would otherwise read is only ever populated by ANOTHER page, so on
-// Start it is an initial value masquerading as a measurement.
+// TWO rows read a value the page asks the robot for itself, and both for the
+// same reason: the Redux value they would otherwise read is only ever
+// populated by ANOTHER page, so on Start it is an initial value masquerading as
+// a measurement.
 //
 // `state.ros.imageTopicList` is written by exactly one component —
-// `ImageGrid.js`, on the Aufnahme tab — and its initial state is `[]`, which is
-// indistinguishable from "asked, and there are none". Reading it here would
-// report „keine erkannt" on every fresh session.
+// `ImageGrid.js`, on the Aufnahme / Inferenz tabs — and its initial state is
+// `[]`, which is indistinguishable from "asked, and there are none". Reading it
+// here would report „keine erkannt" on every fresh session. The page asks for
+// the list once (hooks/useRobotImageTopics, shared with the hero's camera key
+// since 2.41.9) and hands it down as `imageTopics`: null until answered.
 //
 // `setCalibrationStatus` is dispatched from exactly ONE place in the app —
 // Roboter Studio's calibration panel (Workshop/calibration/CalibrationPanel.jsx)
@@ -29,7 +32,7 @@
 // shows „—" until it answers.
 //
 // Both are ONE shot per connection, never polled. Neither dispatches into
-// Redux: these answers belong to this card, and writing `imageTopicList` from
+// Redux: these answers belong to this page, and writing `imageTopicList` from
 // here would hand the Aufnahme tab a list it did not ask for.
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
@@ -67,9 +70,9 @@ export function disconnectedHintDe({ piMode, robotTierUp }) {
   return 'Die Umgebung läuft nicht. Öffne EduBotics auf dem Desktop und klicke „Umgebung starten".';
 }
 
-export default function HealthCard({ jointsLive = null, cloudOnly = false }) {
+export default function HealthCard({ jointsLive = null, cloudOnly = false, imageTopics = null }) {
   const { piMode, agentStatus } = usePiMode();
-  const { getCalibrationStatus, getImageTopicList } = useRosServiceCaller();
+  const { getCalibrationStatus } = useRosServiceCaller();
 
   const heartbeatStatus = useSelector((s) => s.tasks.heartbeatStatus);
   const caps = useSelector((s) => s.tasks.taskStatus.capabilities);
@@ -80,7 +83,7 @@ export default function HealthCard({ jointsLive = null, cloudOnly = false }) {
   // falses and `cameraCount` is never 0 before the service replies — either
   // would read as "measured, and there is nothing".
   const [calibration, setCalibration] = useState(null);
-  const [cameraCount, setCameraCount] = useState(null);
+  const cameraCount = Array.isArray(imageTopics) ? imageTopics.length : null;
   const askedForRef = useRef(null);
 
   // One shot per connection. Re-asked when the bridge comes back, because a
@@ -89,7 +92,6 @@ export default function HealthCard({ jointsLive = null, cloudOnly = false }) {
   useEffect(() => {
     if (cloudOnly || !connected) {
       setCalibration(null);
-      setCameraCount(null);
       askedForRef.current = null;
       return undefined;
     }
@@ -111,23 +113,8 @@ export default function HealthCard({ jointsLive = null, cloudOnly = false }) {
         if (!cancelled) setCalibration(null);
       }
     })();
-    (async () => {
-      try {
-        const res = await getImageTopicList();
-        if (cancelled) return;
-        // `success === false` is the service reporting it could not look, which
-        // is unknown — NOT zero cameras. Only a successful reply counts.
-        if (res && res.success) {
-          setCameraCount((res.image_topic_list || []).length);
-        } else {
-          setCameraCount(null);
-        }
-      } catch {
-        if (!cancelled) setCameraCount(null);
-      }
-    })();
     return () => { cancelled = true; };
-  }, [cloudOnly, connected, heartbeatStatus, getCalibrationStatus, getImageTopicList]);
+  }, [cloudOnly, connected, heartbeatStatus, getCalibrationStatus]);
 
   const health = useMemo(() => {
     const roles = expectedCameraRoles(caps);

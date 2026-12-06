@@ -7,6 +7,10 @@
 // The Startseite hero's camera URL (2.41.9): web_video_server does not decode
 // its query, so an encoded topic (`%2Fscene%2Fimage_raw`) names no topic and the
 // hero streamed nothing. The topic goes in raw, like every other stream URL.
+// Since the stream reader (same release) every stream URL is built by ONE
+// function, utils/mjpegStream.js::videoStreamUrl; the source guard below finds
+// that builder, and hooks/__tests__/mjpegStreamFence.test.js keeps every camera
+// view on it.
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -38,9 +42,16 @@ describe('streamUrlFor (the Startseite hero)', () => {
 
 describe('every stream URL the page builds', () => {
   it('never URL-encodes the topic', () => {
+    // Every file that names `/stream?` or a `topic=` query: the one builder,
+    // plus a comment mention (utils/piMode.js) — both read.
     const builders = sourceFiles(SRC).filter((file) => fs.readFileSync(file, 'utf8').includes('/stream?'));
-    expect(builders.length).toBeGreaterThanOrEqual(4);
-    const encoded = builders.filter((file) => /topic=\$\{\s*encodeURIComponent\(/.test(fs.readFileSync(file, 'utf8')));
+    expect(builders.map((file) => path.relative(SRC, file).split(path.sep).join('/')))
+      .toEqual(expect.arrayContaining(['utils/mjpegStream.js']));
+    const encoded = sourceFiles(SRC).filter((file) => {
+      const text = fs.readFileSync(file, 'utf8');
+      return /topic=\$\{\s*encodeURIComponent\(/.test(text)
+        || (text.includes('/stream?') && /encodeURIComponent\(\s*(topic|bare|name)\b/.test(text));
+    });
     expect(encoded.map((file) => path.relative(SRC, file))).toEqual([]);
   });
 });

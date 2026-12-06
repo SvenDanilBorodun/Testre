@@ -1,0 +1,381 @@
+/*
+ * Copyright 2026 Sven Danil Borodun (EduBotics). All rights reserved.
+ *
+ * Proprietary and confidential. Licensed under the EduBotics End-User
+ * Licence Agreement; see LICENSE at the repository root.
+ */
+
+// useMjpegStream (release 2.41.9): the one reader of every camera picture on
+// the page. Measured in Chromium 151: an MJPEG `<img>` fires one `load` and no
+// `error` when its stream ends, resets or stays open but silent, so the picture
+// froze until a tab switch remounted it. The reader fetches the stream itself,
+// shows every frame in the existing <img> through a blob URL (never through
+// React state), and reconnects: on a stream that ends, a broken connection, a
+// non-2xx answer (401 tells the robot login first), no first frame, a stall.
+// Hidden tab → disconnected; visible → connected again. One connection at a time.
+
+import React, { useRef } from 'react';
+import { act, render, screen } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import useMjpegStream, { WATCHDOG_TICK_MS } from '../useMjpegStream';
+import {
+  FIRST_FRAME_TIMEOUT_MS,
+  FRAME_STALL_MS,
+  RECONNECT_NOTICE_MS,
+} from '../../utils/mjpegStream';
+import { installFakeMjpegFetch, tokenOf } from './fakeMjpegFetch';
+
+const mockNoteUnauthorized = vi.fn();
+vi.mock('../../features/piAuth/piAuth', () => ({
+  __esModule: true,
+  noteUnauthorized: () => mockNoteUnauthorized(),
+}));
+
+const URL_BASE = '/video/stream?quality=70&type=ros_compressed&default_transport=compressed&topic=/scene/image_raw';
+
+let probeCommits = 0;
+let api = null;
+
+function Probe({ url = URL_BASE, options }) {
+  probeCommits += 1;
+  const ref = useRef(null);
+  const s = useMjpegStream(url, ref, options);
+  api = s;
+  return <img ref={ref} alt="Kamera" data-status={s.status} data-lost={s.lost ? 'true' : 'false'} />;
+}
+
+let fake;
+
+// Let the read loop and the fake stream exchange their promises.
+async function flush(ms = 0) {
+  await act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+}
+
+function setHidden(hidden) {
+  Object.defineProperty(document, 'visibilityState', { value: hidden ? 'hidden' : 'visible', configurable: true });
+  act(() => { document.dispatchEvent(new Event('visibilitychange')); });
+}
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  probeCommits = 0;
+  api = null;
+  mockNoteUnauthorized.mockClear();
+  fake = installFakeMjpegFetch();
+});
+
+afterEach(() => {
+  fake.restore();
+  vi.useRealTimers();
+  Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
+});
+
+const img = () => screen.getByRole('img', { name: 'Kamera' });
+
+describe('useMjpegStream — frames', () => {
+  it('fetches the stream with a token, same-origin, and shows each frame through a blob URL', async () => {
+    render(<Probe />);
+    await flush();
+    expect(fake.requests).toHaveLength(1);
+    const req = fake.requests[0];
+    expect(req.url.startsWith(`${URL_BASE}&t=`)).toBe(true);
+    expect(tokenOf(req.url)).toMatch(/^\d+-0$/);
+    expect(req.init.credentials).toBeUndefined(); // the default: same-origin cookies go along
+    expect(req.init.signal).toBeDefined();
+    expect(img().dataset.status).toBe('connecting');
+    fake.pushFrames(1);
+    await flush();
+    expect(img().getAttribute('src')).toBe('blob:fake/1');
+    expect(img().dataset.status).toBe('live');
+    fake.pushFrames(1);
+    await flush();
+    expect(img().getAttribute('src')).toBe('blob:fake/2');
+  });
+
+  it('frames cause no React re-render: only the status change does', async () => {
+    render(<Probe />);
+    await flush();
+    const countBefore = probeCommits;
+    fake.pushFrames(1);
+    await flush();
+    const countLive = probeCommits;
+    expect(countLive - countBefore).toBe(1); // connecting → live
+    for (let i = 0; i < 60; i += 1) {
+      fake.pushFrames(1);
+      // eslint-disable-next-line no-await-in-loop
+      await flush(33);
+    }
+    expect(fake.created.length).toBe(61);
+    expect(probeCommits).toBe(countLive);
+  });
+
+  it('revokes the previous blob URL once the new one has loaded, and a superseded one at once', async () => {
+    render(<Probe />);
+    await flush();
+    fake.pushFrames(1);
+    await flush();
+    act(() => { img().dispatchEvent(new Event('load')); }); // blob:fake/1 shown
+    fake.pushFrames(1);
+    await flush();
+    expect(fake.alive()).toEqual(['blob:fake/1', 'blob:fake/2']);
+    fake.pushFrames(1); // blob:fake/2 never loaded: superseded
+    await flush();
+    expect(fake.alive()).toEqual(['blob:fake/1', 'blob:fake/3']);
+    act(() => { img().dispatchEvent(new Event('load')); }); // blob:fake/3 shown
+    expect(fake.alive()).toEqual(['blob:fake/3']);
+  });
+});
+
+describe('useMjpegStream — reconnecting', () => {
+  it('a stream that ends is opened again after the first delay, with a new token', async () => {
+    render(<Probe />);
+    await flush();
+    fake.pushFrames(2);
+    await flush();
+    fake.end();
+    await flush();
+    expect(img().dataset.status).toBe('reconnecting');
+    expect(fake.requests).toHaveLength(1);
+    await flush(499);
+    expect(fake.requests).toHaveLength(1);
+    await flush(1);
+    expect(fake.requests).toHaveLength(2);
+    expect(tokenOf(fake.requests[1].url)).not.toBe(tokenOf(fake.requests[0].url));
+    expect(tokenOf(fake.requests[1].url)).toMatch(/-1$/);
+    // The last frame stays on screen while it reconnects.
+    expect(img().getAttribute('src')).toBe('blob:fake/2');
+    fake.pushFrames(1);
+    await flush();
+    expect(img().dataset.status).toBe('live');
+  });
+
+  it('a broken connection reconnects too', async () => {
+    render(<Probe />);
+    await flush();
+    fake.pushFrames(1);
+    await flush();
+    fake.fail();
+    await flush(500);
+    expect(fake.requests).toHaveLength(2);
+  });
+
+  it('a stall (open but silent) is aborted and reconnected', async () => {
+    render(<Probe />);
+    await flush();
+    fake.pushFrames(1);
+    await flush();
+    await flush(FRAME_STALL_MS - WATCHDOG_TICK_MS - 1);
+    expect(fake.requests[0].aborted).toBe(false);
+    await flush(WATCHDOG_TICK_MS + 1);
+    expect(fake.requests[0].aborted).toBe(true);
+    expect(img().dataset.status).toBe('reconnecting');
+    await flush(500);
+    expect(fake.requests).toHaveLength(2);
+  });
+
+  it('a caller may allow a longer stall', async () => {
+    render(<Probe options={{ stallMs: 10000 }} />);
+    await flush();
+    fake.pushFrames(1);
+    await flush();
+    await flush(FRAME_STALL_MS + 2 * WATCHDOG_TICK_MS);
+    expect(fake.requests[0].aborted).toBe(false);
+    await flush(10000);
+    expect(fake.requests[0].aborted).toBe(true);
+  });
+
+  it('a connection that never brings a first frame is given up after the first-frame timeout', async () => {
+    render(<Probe />);
+    await flush();
+    await flush(FIRST_FRAME_TIMEOUT_MS - WATCHDOG_TICK_MS - 1);
+    expect(fake.requests[0].aborted).toBe(false);
+    await flush(WATCHDOG_TICK_MS + 1);
+    expect(fake.requests[0].aborted).toBe(true);
+    await flush(500);
+    expect(fake.requests).toHaveLength(2);
+  });
+
+  it('a request that never answers is given up the same way', async () => {
+    fake.restore();
+    fake = installFakeMjpegFetch({ respond: () => 'hang' });
+    render(<Probe />);
+    await flush();
+    await flush(FIRST_FRAME_TIMEOUT_MS + WATCHDOG_TICK_MS);
+    expect(fake.requests[0].aborted).toBe(true);
+    await flush(500);
+    expect(fake.requests).toHaveLength(2);
+  });
+
+  it('a 401 tells the robot login first, then reconnects', async () => {
+    fake.restore();
+    fake = installFakeMjpegFetch({ respond: () => ({ status: 401 }) });
+    render(<Probe />);
+    await flush();
+    expect(mockNoteUnauthorized).toHaveBeenCalledTimes(1);
+    expect(img().dataset.status).toBe('reconnecting');
+    await flush(500);
+    expect(fake.requests).toHaveLength(2);
+    expect(mockNoteUnauthorized).toHaveBeenCalledTimes(2);
+  });
+
+  it('another non-2xx answer reconnects without the robot login', async () => {
+    fake.restore();
+    fake = installFakeMjpegFetch({ respond: () => ({ status: 502 }) });
+    render(<Probe />);
+    await flush();
+    await flush(500);
+    expect(fake.requests).toHaveLength(2);
+    expect(mockNoteUnauthorized).not.toHaveBeenCalled();
+  });
+
+  it('backs off 0.5, 1, 2, 5, 10, 15, 15 s while it keeps failing, and starts over after a frame', async () => {
+    fake.restore();
+    let failing = true;
+    fake = installFakeMjpegFetch({ respond: () => (failing ? { status: 502 } : null) });
+    render(<Probe />);
+    await flush();
+    const waits = [500, 1000, 2000, 5000, 10000, 15000, 15000];
+    for (let i = 0; i < waits.length; i += 1) {
+      const n = fake.requests.length;
+      // eslint-disable-next-line no-await-in-loop
+      await flush(waits[i] - 1);
+      expect(fake.requests.length).toBe(n);
+      // eslint-disable-next-line no-await-in-loop
+      await flush(1);
+      expect(fake.requests.length).toBe(n + 1);
+    }
+    failing = false;
+    await flush(15000);
+    fake.pushFrames(1);
+    await flush();
+    expect(img().dataset.status).toBe('live');
+    const n = fake.requests.length;
+    fake.end();
+    await flush(500);
+    expect(fake.requests.length).toBe(n + 1);
+  });
+
+  it('never runs two connections, whatever happens', async () => {
+    render(<Probe />);
+    let most = 0;
+    const track = () => { most = Math.max(most, fake.live().length); };
+    await flush(); track();
+    fake.pushFrames(1); await flush(); track();
+    act(() => { api.reconnect(); }); await flush(); track();
+    act(() => { api.reconnect(); }); await flush(); track();
+    fake.end(); await flush(250); track();
+    act(() => { api.reconnect(); }); await flush(); track();
+    await flush(600); track();
+    await flush(FIRST_FRAME_TIMEOUT_MS + 1000); track();
+    setHidden(true); await flush(); track();
+    setHidden(false); await flush(); track();
+    expect(most).toBe(1);
+    expect(fake.live()).toHaveLength(1);
+  });
+
+  it('reconnect() opens a new connection at once', async () => {
+    render(<Probe />);
+    await flush();
+    fake.pushFrames(1);
+    await flush();
+    act(() => { api.reconnect(); });
+    await flush();
+    expect(fake.requests).toHaveLength(2);
+    expect(fake.requests[0].aborted).toBe(true);
+  });
+});
+
+describe('useMjpegStream — lost, hidden, unmount', () => {
+  it('says the picture is lost only after it has been reconnecting a while, and clears it on the next frame', async () => {
+    render(<Probe />);
+    await flush();
+    fake.pushFrames(1);
+    await flush();
+    fake.end();
+    await flush();
+    expect(img().dataset.lost).toBe('false');
+    await flush(RECONNECT_NOTICE_MS - 1);
+    expect(img().dataset.lost).toBe('false');
+    await flush(1);
+    expect(img().dataset.lost).toBe('true');
+    fake.pushFrames(1);
+    await flush();
+    expect(img().dataset.lost).toBe('false');
+    expect(img().dataset.status).toBe('live');
+  });
+
+  it('a hidden tab disconnects and reconnects nothing; a visible one connects at once', async () => {
+    render(<Probe />);
+    await flush();
+    fake.pushFrames(1);
+    await flush();
+    setHidden(true);
+    await flush();
+    expect(fake.requests[0].aborted).toBe(true);
+    await flush(60000);
+    expect(fake.requests).toHaveLength(1);
+    setHidden(false);
+    await flush();
+    expect(fake.requests).toHaveLength(2);
+    expect(tokenOf(fake.requests[1].url)).not.toBe(tokenOf(fake.requests[0].url));
+  });
+
+  it('mounted in a hidden tab, it waits for the tab to show', async () => {
+    Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
+    render(<Probe />);
+    await flush(5000);
+    expect(fake.requests).toHaveLength(0);
+    setHidden(false);
+    await flush();
+    expect(fake.requests).toHaveLength(1);
+  });
+
+  it('unmount aborts the connection and revokes every blob URL', async () => {
+    const { unmount } = render(<Probe />);
+    await flush();
+    fake.pushFrames(1);
+    await flush();
+    act(() => { img().dispatchEvent(new Event('load')); });
+    fake.pushFrames(1);
+    await flush();
+    expect(fake.alive().length).toBe(2);
+    unmount();
+    await flush();
+    expect(fake.requests[0].aborted).toBe(true);
+    expect(fake.alive()).toEqual([]);
+    await flush(60000);
+    expect(fake.requests).toHaveLength(1);
+  });
+
+  it('a new URL closes the old stream and clears the old picture', async () => {
+    const { rerender } = render(<Probe url={URL_BASE} />);
+    await flush();
+    fake.pushFrames(1);
+    await flush();
+    expect(img().getAttribute('src')).toBe('blob:fake/1');
+    rerender(<Probe url={URL_BASE.replace('/scene/', '/gripper/')} />);
+    await flush();
+    expect(fake.requests[0].aborted).toBe(true);
+    expect(fake.requests).toHaveLength(2);
+    expect(fake.requests[1].url).toContain('topic=/gripper/image_raw&t=');
+    expect(img().hasAttribute('src')).toBe(false);
+    expect(img().dataset.status).toBe('connecting');
+  });
+
+  it('no URL (or disabled) opens nothing', async () => {
+    render(<Probe url="" />);
+    await flush(10000);
+    expect(fake.requests).toHaveLength(0);
+    render(<Probe options={{ enabled: false }} />);
+    await flush(10000);
+    expect(fake.requests).toHaveLength(0);
+  });
+
+  it('a start delay holds the first connection back', async () => {
+    render(<Probe options={{ startDelayMs: 300 }} />);
+    await flush(299);
+    expect(fake.requests).toHaveLength(0);
+    await flush(1);
+    expect(fake.requests).toHaveLength(1);
+  });
+});

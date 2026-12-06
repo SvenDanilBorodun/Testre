@@ -20,7 +20,7 @@
 // SPA's own package version dressed up as the product's.
 
 import React from 'react';
-import { act, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { configureStore } from '@reduxjs/toolkit';
 import { Provider } from 'react-redux';
 
@@ -35,6 +35,9 @@ import hfTokenReducer, {
 } from '../../features/hfToken/hfTokenSlice';
 import { HF_TOKEN_COPY } from '../../features/hfToken/hfTokenCopy';
 import HomePage from '../HomePage';
+import { STREAM_RECONNECTING_DE } from '../../constants/streamConfig';
+import { installFakeMjpegFetch } from '../../hooks/__tests__/fakeMjpegFetch';
+import { RECONNECT_NOTICE_MS } from '../../utils/mjpegStream';
 
 // three.js has no WebGL in jsdom, and the twin has its own suite. The hero
 // lazy-loads it, so this stub also keeps the lazy boundary honest.
@@ -51,12 +54,14 @@ vi.mock('../../hooks/useJointLiveness', () => ({
   default: () => mockJointsLive,
 }));
 
-// The two ROS calls the Health-Check makes. Both read a value that ONLY
-// another page populates in Redux, so the card asks for itself — see the note
-// at the top of HealthCard.jsx.
+// The two ROS calls the Startseite makes. Both read a value that ONLY another
+// page populates in Redux, so the page asks for itself — see the note at the
+// top of HealthCard.jsx. The topic list is asked ONCE for the page and shared
+// by the Health-Check and the hero (hooks/useRobotImageTopics, 2.41.9).
 let mockCalibrationResult = null;
 let mockCalibrationThrows = false;
 let mockTopicListResult = null;
+let mockTopicListCalls = 0;
 // NAMED export, mirroring the real module. A `default:` mock here compiled
 // fine under vitest and let a broken production import ship — the bundler
 // caught it, the suite did not. Mock the shape that exists.
@@ -66,9 +71,12 @@ vi.mock('../../hooks/useRosServiceCaller', () => ({
     getCalibrationStatus: () => (mockCalibrationThrows
       ? Promise.reject(new Error('kein Dienst'))
       : Promise.resolve(mockCalibrationResult)),
-    getImageTopicList: () => (mockTopicListResult
-      ? Promise.resolve(mockTopicListResult)
-      : Promise.reject(new Error('kein Dienst'))),
+    getImageTopicList: () => {
+      mockTopicListCalls += 1;
+      return mockTopicListResult
+        ? Promise.resolve(mockTopicListResult)
+        : Promise.reject(new Error('kein Dienst'));
+    },
   }),
 }));
 
@@ -136,6 +144,7 @@ beforeEach(() => {
   mockCalibrationResult = null;
   mockCalibrationThrows = false;
   mockTopicListResult = null;
+  mockTopicListCalls = 0;
   mockDatasets = null;
   mockTrainings = null;
   mockWorkflows = null;
@@ -302,6 +311,62 @@ describe('HomePage — the robot names itself in German', () => {
     store.dispatch(setHeartbeatStatus('connected'));
     render(<Provider store={store}><HomePage /></Provider>);
     expect(screen.getByText('Roboter wird erkannt …')).toBeInTheDocument();
+  });
+});
+
+// ── the hero's camera (2.41.9) ─────────────────────────────────────────────
+
+describe('HomePage — the hero\'s camera', () => {
+  let fake;
+  beforeEach(() => { fake = installFakeMjpegFetch(); });
+  afterEach(() => { fake.restore(); vi.useRealTimers(); });
+
+  it('a fresh Startseite offers the camera once the robot answers with a scene topic', async () => {
+    // `state.ros.imageTopicList` is written only by the Aufnahme / Inferenz
+    // grid, so on a fresh session the hero read [] and said „Keine Kamera
+    // erkannt" until the student had opened one of those pages.
+    mockTopicListResult = { success: true, image_topic_list: ['/gripper/image_raw', '/scene/image_raw'] };
+    const { getState } = renderHome({ caps: fullCaps({ camera_roles: ['gripper', 'scene'] }) });
+    expect(getState().ros.imageTopicList).toEqual([]);
+    const camera = screen.getByRole('button', { name: 'Kamera' });
+    expect(camera).toBeDisabled(); // unknown until the robot answers
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Kamera' })).toBeEnabled());
+    // ONE question for the whole page: the Health-Check counts the same answer.
+    expect(await screen.findByText('2 von 2')).toBeInTheDocument();
+    expect(mockTopicListCalls).toBe(1);
+    // ... and the page hands nothing to the Aufnahme tab's Redux list.
+    expect(getState().ros.imageTopicList).toEqual([]);
+  });
+
+  it('without an answer the camera stays unavailable and the Health-Check says „—"', async () => {
+    renderHome({});
+    await waitFor(() => expect(mockTopicListCalls).toBe(1));
+    expect(screen.getByRole('button', { name: 'Kamera' })).toBeDisabled();
+    const row = screen.getAllByRole('listitem').find((li) => li.textContent.includes('Kameras'));
+    expect(row).toHaveTextContent('—');
+  });
+
+  it('streams the scene camera through the reader and says when it reconnects', async () => {
+    mockTopicListResult = { success: true, image_topic_list: ['/scene/image_raw/compressed'] };
+    renderHome({});
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Kamera' })).toBeEnabled());
+    vi.useFakeTimers();
+    fireEvent.click(screen.getByRole('button', { name: 'Kamera' }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    const img = screen.getByRole('img', { name: /Livebild der Kamera/ });
+    expect(img.hasAttribute('src')).toBe(false);
+    expect(fake.requests).toHaveLength(1);
+    expect(fake.requests[0].url).toMatch(/^\/video\/stream\?quality=\d+&type=ros_compressed&default_transport=compressed&topic=\/scene\/image_raw&t=\d+-0$/);
+    fake.pushFrames(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(img.getAttribute('src')).toMatch(/^blob:/);
+    expect(screen.getByText('Kamerabild')).toBeInTheDocument();
+    fake.end();
+    await act(async () => { await vi.advanceTimersByTimeAsync(RECONNECT_NOTICE_MS); });
+    expect(screen.getByText(STREAM_RECONNECTING_DE)).toBeInTheDocument();
+    fake.pushFrames(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(screen.queryByText(STREAM_RECONNECTING_DE)).toBeNull();
   });
 });
 

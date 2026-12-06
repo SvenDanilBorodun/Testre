@@ -378,7 +378,8 @@ describe('CalibrationPanel — the handheld lens step', () => {
       },
     }));
     const picture = screen.getByRole('img', { name: CALIBRATION_DE.HANDHELD_PICTURE });
-    expect(picture.getAttribute('src')).toContain('topic=/edubotics/calibration_preview');
+    // 2.41.9: the stream is read (hooks/useMjpegStream); the <img> names it and shows its frames.
+    expect(picture.dataset.stream).toContain('topic=/edubotics/calibration_preview');
     const hint = screen.getByText(/ins markierte Feld \(oben, ganz links\)/);
     expect(hint).toHaveAttribute('aria-live', 'polite');
     fireEvent.click(screen.getByRole('button', { name: CALIBRATION_DE.HANDHELD_CANCEL }));

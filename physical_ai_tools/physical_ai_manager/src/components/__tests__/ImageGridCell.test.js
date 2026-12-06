@@ -7,7 +7,7 @@
 // proxy as an <img> and never opens a rosbridge topic subscription.
 
 import React from 'react';
-import { render, screen, act } from '@testing-library/react';
+import { render, screen, act, waitFor } from '@testing-library/react';
 // Safe to import the component here even though the vi.mock() calls sit
 // below: Vitest HOISTS every vi.mock() above all imports (like babel-jest's
 // jest.mock), so the component always resolves the mocked react-redux/
@@ -16,6 +16,8 @@ import { render, screen, act } from '@testing-library/react';
 // the hoist-time "cannot access before initialization" guard (same naming
 // convention Jest used).
 import ImageGridCell from '../ImageGridCell';
+import { installFakeMjpegFetch } from '../../hooks/__tests__/fakeMjpegFetch';
+import { RECONNECT_NOTICE_MS } from '../../utils/mjpegStream';
 
 // react-redux: a selector-aware stub backed by a mutable module-level state.
 let mockState;
@@ -63,11 +65,19 @@ function renderCell(topic = '/gripper/image_raw') {
   );
 }
 
+let fake;
+
 beforeEach(() => {
   mockTopicCtor.mockClear();
   mockSubscribe.mockClear();
   mockUnsubscribe.mockClear();
   mockPiState = { piMode: false, piModeResolved: true };
+  fake = installFakeMjpegFetch();
+});
+
+afterEach(() => {
+  fake.restore();
+  vi.useRealTimers();
 });
 
 describe('ImageGridCell — camera transport', () => {
@@ -83,12 +93,15 @@ describe('ImageGridCell — camera transport', () => {
     };
     renderCell('/gripper/image_raw');
 
-    // getByRole throws while the imperative <img> hasn't been appended yet,
-    // which is exactly the retry condition waitFor needs.
+    // 2.41.9: the stream is READ (hooks/useMjpegStream), never handed to the
+    // <img> as its src — the reader puts each frame in through a blob URL.
     const img = await screen.findByRole('img');
-    expect(img.getAttribute('src')).toContain('/video/stream');
-    expect(img.getAttribute('src')).not.toContain(':8080');
-    expect(img.getAttribute('src')).toContain('topic=/gripper/image_raw');
+    expect(img.dataset.stream).toContain('/video/stream');
+    expect(img.dataset.stream).not.toContain(':8080');
+    expect(img.dataset.stream).toContain('topic=/gripper/image_raw');
+    expect(img.hasAttribute('src')).toBe(false);
+    await waitFor(() => expect(fake.requests).toHaveLength(1));
+    expect(fake.requests[0].url).toMatch(/^\/video\/stream\?quality=\d+&type=ros_compressed&default_transport=compressed&topic=\/gripper\/image_raw&t=\d+-0$/);
     expect(mockTopicCtor).not.toHaveBeenCalled();
   });
 });
@@ -109,6 +122,7 @@ describe('ImageGridCell — Pi-mode stream gating (piModeResolved)', () => {
     // "never probes" test.)
     await Promise.resolve();
     expect(screen.queryByRole('img')).toBeNull();
+    expect(fake.requests).toHaveLength(0);
 
     // Marker resolves to Pi → the stream rides the same-origin /video proxy.
     mockPiState = { piMode: true, piModeResolved: true };
@@ -116,8 +130,10 @@ describe('ImageGridCell — Pi-mode stream gating (piModeResolved)', () => {
       <ImageGridCell topic="/gripper/image_raw" idx={1} isActive onClose={noop} onPlusClick={noop} />
     );
     const img = await screen.findByRole('img');
-    expect(img.getAttribute('src')).toContain('/video/stream');
-    expect(img.getAttribute('src')).not.toContain(':8080');
+    expect(img.dataset.stream).toContain('/video/stream');
+    expect(img.dataset.stream).not.toContain(':8080');
+    await waitFor(() => expect(fake.requests).toHaveLength(1));
+    expect(fake.requests[0].url.startsWith('/video/stream?')).toBe(true);
   });
 });
 
@@ -154,8 +170,8 @@ describe('ImageGridCell — bare (Aufnahme stage tiles)', () => {
       <ImageGridCell bare topic="/scene/image_raw" idx={1} isActive aspect="16 / 9" onClose={noop} onPlusClick={noop} />
     );
     const img = await screen.findByRole('img');
-    expect(img.getAttribute('src')).toContain('/video/stream');
-    expect(img.getAttribute('src')).toContain('topic=/scene/image_raw');
+    expect(img.dataset.stream).toContain('/video/stream');
+    expect(img.dataset.stream).toContain('topic=/scene/image_raw');
     expect(img.className).toContain('object-cover');
     expect(img.className).not.toContain('rounded-3xl');
     expect(screen.queryByRole('button', { name: 'Kamera entfernen' })).toBeNull();
@@ -177,14 +193,53 @@ describe('ImageGridCell — bare (Aufnahme stage tiles)', () => {
     expect(onPlusClick).not.toHaveBeenCalled();
   });
 
-  test('a failing stream is reported through onStreamError (both modes)', async () => {
+  test('a picture lost for a while is reported through onStreamError, its return through onStreamRecovered', async () => {
+    // Before 2.41.9 `img.onerror` reported a failed request at once, and a
+    // stream that ENDED reported nothing at all. Now the reader reconnects by
+    // itself; a picture that has been reconnecting for RECONNECT_NOTICE_MS is
+    // reported once, and its first frame after that once more.
+    vi.useFakeTimers();
     const onStreamError = vi.fn();
+    const onStreamRecovered = vi.fn();
     render(
-      <ImageGridCell bare topic="/gripper/image_raw" idx={1} isActive onStreamError={onStreamError} onClose={noop} onPlusClick={noop} />
+      <ImageGridCell bare topic="/gripper/image_raw" idx={1} isActive onStreamError={onStreamError} onStreamRecovered={onStreamRecovered} onClose={noop} onPlusClick={noop} />
     );
-    const img = await screen.findByRole('img');
-    act(() => { img.onerror(); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    fake.pushFrames(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(screen.getByRole('img').getAttribute('src')).toMatch(/^blob:/);
+    fake.end();
+    await act(async () => { await vi.advanceTimersByTimeAsync(RECONNECT_NOTICE_MS - 1); });
+    expect(onStreamError).not.toHaveBeenCalled();
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
     expect(onStreamError).toHaveBeenCalledTimes(1);
+    // It kept reconnecting meanwhile (0.5 s, then 1 s): a new request, a new token.
+    expect(fake.requests.length).toBeGreaterThanOrEqual(2);
+    fake.pushFrames(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(onStreamRecovered).toHaveBeenCalledTimes(1);
+    expect(onStreamError).toHaveBeenCalledTimes(1);
+  });
+
+  test('a stream that ends is opened again by itself (the freeze of 2026-12)', async () => {
+    vi.useFakeTimers();
+    renderCell('/gripper/image_raw');
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    fake.pushFrames(2);
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    fake.end();
+    await act(async () => { await vi.advanceTimersByTimeAsync(500); });
+    expect(fake.requests).toHaveLength(2);
+    expect(fake.requests[1].url).not.toBe(fake.requests[0].url);
+  });
+
+  test('the side cells still connect after the centre one', async () => {
+    vi.useFakeTimers();
+    render(<ImageGridCell topic="/gripper/image_raw" idx={0} isActive onClose={noop} onPlusClick={noop} />);
+    await act(async () => { await vi.advanceTimersByTimeAsync(299); });
+    expect(fake.requests).toHaveLength(0);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    expect(fake.requests).toHaveLength(1);
   });
 
   test('the default (not bare) cell is unchanged: close button, rounded image', async () => {

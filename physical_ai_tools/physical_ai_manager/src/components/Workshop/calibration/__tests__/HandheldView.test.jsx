@@ -13,7 +13,10 @@
 
 import React from 'react';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import HandheldView, { PICTURE_RETRY_MS } from '../HandheldView';
+import HandheldView from '../HandheldView';
+import { PREVIEW_STALL_MS } from '../usePreviewStream';
+import { installFakeMjpegFetch } from '../../../../hooks/__tests__/fakeMjpegFetch';
+import { FRAME_STALL_MS, RECONNECT_NOTICE_MS } from '../../../../utils/mjpegStream';
 import { CALIBRATION_DE } from '../calibrationCopy';
 import { pictogramPoint } from '../SpotPictogram';
 import { calibrationView } from '../calibrationModel';
@@ -25,6 +28,18 @@ function view(handheld) {
   }).handheld;
 }
 
+// The live picture is read by hooks/useMjpegStream (2.41.9): a fake
+// web_video_server answers, and the tests feed it by hand.
+let fake;
+beforeEach(() => { fake = installFakeMjpegFetch(); });
+afterEach(() => { fake.restore(); vi.useRealTimers(); });
+
+async function tick(ms = 0) {
+  await act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+}
+
+const PREVIEW_URL = /^\/video\/stream\?type=ros_compressed&default_transport=compressed&topic=\/edubotics\/calibration_preview&t=\d+-\d+$/;
+
 const TAFEL = {
   photos: 7, photos_needed: 15, grid: [4, 3], areas_done: [[0, 0], [3, 2]], area_min_corners: 16,
   tilts: { left: 1, right: 1, top: 0, bottom: 0 }, tilt_photos: 1, near: 2, far: 1, distance_photos: 2,
@@ -35,10 +50,17 @@ const TAFEL = {
 };
 
 describe('HandheldView — the Kamera-Tafel', () => {
-  it('streams the robot\'s picture through web_video_server, the bytes passed through', () => {
+  it('streams the robot\'s picture through web_video_server, the bytes passed through', async () => {
+    vi.useFakeTimers();
     render(<HandheldView handheld={view(TAFEL)} onCancel={() => {}} />);
-    const src = screen.getByRole('img', { name: CALIBRATION_DE.HANDHELD_PICTURE }).getAttribute('src');
-    expect(src).toMatch(/^\/video\/stream\?type=ros_compressed&default_transport=compressed&topic=\/edubotics\/calibration_preview&t=\d+-0$/);
+    await tick();
+    expect(fake.requests).toHaveLength(1);
+    expect(fake.requests[0].url).toMatch(PREVIEW_URL);
+    const img = screen.getByRole('img', { name: CALIBRATION_DE.HANDHELD_PICTURE });
+    expect(img.dataset.stream).toBe('/video/stream?type=ros_compressed&default_transport=compressed&topic=/edubotics/calibration_preview');
+    fake.pushFrames(1);
+    await tick();
+    expect(img.getAttribute('src')).toMatch(/^blob:/);
   });
 
   it('draws the twelve areas: a tick where the corners reached, the next one marked', () => {
@@ -85,32 +107,49 @@ describe('HandheldView — the Kamera-Tafel', () => {
     expect(screen.getByText('Fotos: 14 von 15')).toBeInTheDocument();
   });
 
-  it('a picture that does not come says so; „Abbrechen" cancels', () => {
+  it('a picture that stops coming says so while it is asked for again; „Abbrechen" cancels', async () => {
+    vi.useFakeTimers();
     const onCancel = vi.fn();
     render(<HandheldView handheld={view(TAFEL)} onCancel={onCancel} />);
-    fireEvent.error(screen.getByRole('img', { name: CALIBRATION_DE.HANDHELD_PICTURE }));
+    await tick();
+    fake.pushFrames(1);
+    await tick();
+    fake.end();
+    await tick(RECONNECT_NOTICE_MS);
     expect(screen.getByText(CALIBRATION_DE.HANDHELD_PICTURE_MISSING)).toBeInTheDocument();
+    // The picture stays mounted (its last frame under the sentence): the reader needs it.
+    expect(screen.getByRole('img', { name: CALIBRATION_DE.HANDHELD_PICTURE })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: CALIBRATION_DE.HANDHELD_CANCEL }));
     expect(onCancel).toHaveBeenCalledTimes(1);
   });
 
-  it('a picture that did not come is asked for again after a moment, with a new stream', () => {
+  it('a picture that did not come is asked for again by the reader, with a new stream, and comes back', async () => {
     vi.useFakeTimers();
-    try {
-      render(<HandheldView handheld={view(TAFEL)} onCancel={() => {}} />);
-      const first = screen.getByRole('img', { name: CALIBRATION_DE.HANDHELD_PICTURE }).getAttribute('src');
-      fireEvent.error(screen.getByRole('img', { name: CALIBRATION_DE.HANDHELD_PICTURE }));
-      expect(screen.queryByRole('img', { name: CALIBRATION_DE.HANDHELD_PICTURE })).toBeNull();
-      act(() => { vi.advanceTimersByTime(PICTURE_RETRY_MS - 1); });
-      expect(screen.getByText(CALIBRATION_DE.HANDHELD_PICTURE_MISSING)).toBeInTheDocument();
-      act(() => { vi.advanceTimersByTime(1); });
-      const again = screen.getByRole('img', { name: CALIBRATION_DE.HANDHELD_PICTURE }).getAttribute('src');
-      expect(again).not.toBe(first);
-      expect(again).toContain('topic=/edubotics/calibration_preview&');
-      expect(PICTURE_RETRY_MS).toBe(3000);
-    } finally {
-      vi.useRealTimers();
-    }
+    render(<HandheldView handheld={view(TAFEL)} onCancel={() => {}} />);
+    await tick();
+    fake.pushFrames(1);
+    await tick();
+    fake.end();
+    await tick(500);
+    expect(fake.requests).toHaveLength(2);
+    expect(fake.requests[1].url).toMatch(PREVIEW_URL);
+    expect(fake.requests[1].url).not.toBe(fake.requests[0].url);
+    fake.pushFrames(1);
+    await tick();
+    expect(screen.queryByText(CALIBRATION_DE.HANDHELD_PICTURE_MISSING)).toBeNull();
+  });
+
+  it('the preview (at most 5 a second, paused while the robot solves) allows a longer stall than a camera', async () => {
+    expect(PREVIEW_STALL_MS).toBeGreaterThan(FRAME_STALL_MS);
+    vi.useFakeTimers();
+    render(<HandheldView handheld={view(TAFEL)} onCancel={() => {}} />);
+    await tick();
+    fake.pushFrames(1);
+    await tick();
+    await tick(FRAME_STALL_MS + 1000);
+    expect(fake.requests[0].aborted).toBe(false);
+    await tick(PREVIEW_STALL_MS);
+    expect(fake.requests[0].aborted).toBe(true);
   });
 
   it('the next area\'s motion stops under reduced motion (motion-safe only)', () => {
@@ -147,21 +186,24 @@ describe('TablePlanView — „Kamera mit der Tafel vermessen“', () => {
     <HandheldView handheld={view({ ...TABLE, ...extra })} onCancel={() => {}} onSkipSpot={() => {}} {...props} />,
   );
 
-  it('streams the robot\'s picture through web_video_server and asks for it again when it does not come', () => {
+  it('streams the robot\'s picture through web_video_server and asks for it again when it does not come', async () => {
     vi.useFakeTimers();
-    try {
-      show();
-      const img = screen.getByRole('img', { name: CALIBRATION_DE.HANDHELD_PICTURE });
-      expect(img.getAttribute('src')).toMatch(
-        /^\/video\/stream\?type=ros_compressed&default_transport=compressed&topic=\/edubotics\/calibration_preview&t=\d+-0$/,
-      );
-      fireEvent.error(img);
-      expect(screen.getByText(CALIBRATION_DE.HANDHELD_PICTURE_MISSING)).toBeInTheDocument();
-      act(() => { vi.advanceTimersByTime(PICTURE_RETRY_MS); });
-      expect(screen.getByRole('img', { name: CALIBRATION_DE.HANDHELD_PICTURE }).getAttribute('src')).toMatch(/-1$/);
-    } finally {
-      vi.useRealTimers();
-    }
+    show();
+    await tick();
+    expect(fake.requests[0].url).toMatch(PREVIEW_URL);
+    expect(fake.requests[0].url).toMatch(/-0$/);
+    fake.pushFrames(1);
+    await tick();
+    const img = screen.getByRole('img', { name: CALIBRATION_DE.HANDHELD_PICTURE });
+    expect(img.getAttribute('src')).toMatch(/^blob:/);
+    fake.end();
+    await tick(RECONNECT_NOTICE_MS);
+    expect(screen.getByText(CALIBRATION_DE.HANDHELD_PICTURE_MISSING)).toBeInTheDocument();
+    expect(fake.requests.length).toBeGreaterThanOrEqual(2);
+    expect(fake.requests[1].url).toMatch(/-1$/);
+    fake.pushFrames(1);
+    await tick();
+    expect(screen.queryByText(CALIBRATION_DE.HANDHELD_PICTURE_MISSING)).toBeNull();
   });
 
   it('draws the ghost where the robot says, in capture pixels, the foot of a standing spot thicker', () => {

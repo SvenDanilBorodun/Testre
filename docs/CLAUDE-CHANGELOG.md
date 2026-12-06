@@ -6,7 +6,19 @@ For future sessions: do not stack new dated release narratives into `CLAUDE.md` 
 
 ## Dated stories (post-rewrite, newest-first)
 
-### 2026-12-06, release 2.41.9 (in progress): every camera picture read by a stream reader; the Startseite asks for its cameras itself
+### 2026-12-06, release 2.41.9: the security round, the Startseite hero camera, every camera picture read by a stream reader that reconnects
+
+**What 2.41.9 is** (owner decisions 2026-12-06, after 2.41.8 went live): one more release from `main` BEFORE `release/2.41` is cut, so the security round and the camera fixes reach both the school line and `main` at once; `release/2.41` is then cut from `v2.41.9` (the camera fixes were to go onto `release/2.41` after the cut, OQ-C7; moved here). The eight stale pull requests (#9, #24, #28, #47, Dependabot #51–#54) were closed and Dependabot security updates switched on.
+
+**The security round.** 85 Dependabot alerts were open, none a pressing hole by reading. Moved: the cloud API's `cryptography` 49.0.0 → 50.0.2 (a PKCS#7 EnvelopedData Bleichenbacher oracle; the API decrypts no PKCS#7) and `python-dotenv` 1.1.0 → 1.2.4 (`set_key` symlink following; the API only loads), with ci.yml's pins; `uv` 0.11.32 → 0.13.13 (critical: a CA store trusting a compromised intermediate; uv compiles the hash locks) — the locks regenerated, `python_locks.sh check` green; the web app's lock refreshed by `npm audit fix` within its ranges (30 audit findings → 8, none critical, `package.json` unchanged: `@xmldom/xmldom`, `lodash`, `engine.io`, `socket.io-parser`, and the build tools `vite` 8.0 → 8.4, `vitest`, `postcss`). Kept on purpose: `wheel` 0.45.1 in the GUI build backend (its alert is a path traversal in `wheel unpack`, which the build never runs; 0.46 drops the `bdist_wheel` the runner's setuptools 65.5 needs) and the robot image's own `cryptography` 49.0.0 (the robot touches no PKCS#7; pinned by `test_cloud_inference_dockerfile`). Left, development tooling only: eslint's chain (needs eslint 10), `picomatch`, `sucrase`.
+
+**The Startseite hero streamed nothing** (spec C's verification M17): `streamUrlFor` URL-encoded the topic, and web_video_server 3.1.0 never decodes its query („Invalid topic name … %2F…"). The topic goes in raw (`streamUrl.test.js` guards every builder).
+
+**Reproduced with the real images before the fix** (2026-12-06, Docker on Apple Silicon, `physical-ai-server-opi:2.41.8` digest `sha256:19872e49…` and `:2.41.6`, web_video_server 3.1.0): the 2.41.6 node published the Kamera-Tafel preview BEST_EFFORT and web_video_server delivered 0 frames (its log: „offering incompatible QoS"), the 2.41.8 node RELIABLE and 25 frames in 6 s into a real Chromium; an encoded topic delivered nothing, a raw one 60 frames in 6 s; web_video_server killed mid-stream (SIGSEGV, respawned after 2 s) left a Chromium `<img>` frozen on its last frame with no error, the same URL sent no new request, only a new URL reconnected. Also seen: web_video_server 3.1.0 accepts `&qos_profile=sensor_data`, which would let a best-effort topic through (not used: every picture publisher is RELIABLE and guarded). The independent review of the reader (pass, four minor findings fixed) ran the production reader in a real headless Chromium against a stream it ended, stalled and restarted, and fuzzed the parser (400 random streams, chunk sizes 1 B–100 kB, byte-exact).
+
+**Teacher note** (German):
+
+**Kamerabilder verbinden sich selbst neu.** Bleibt ein Kamerabild stehen, verbindet sich die Seite nach wenigen Sekunden von selbst neu – ein Wechsel auf einen anderen Reiter ist nicht mehr nötig. Auf der Startseite zeigt die Ansicht „Kamera“ wieder das Live-Bild.
 
 **The report.** The owner (November 2026): a camera picture on a page stops updating and comes back only after a switch to another tab and back (`docs/KNOWN-ISSUES.md`).
 

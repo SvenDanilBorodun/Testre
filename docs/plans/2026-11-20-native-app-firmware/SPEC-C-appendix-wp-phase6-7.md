@@ -45,6 +45,13 @@ key revocation, TUF's list), C7-03 (the Public profile and a version-free progra
 installs in 32-bit mode; other accounts' data after the old uninstall), C7-06 (2.41.6's `capture_clock.py`; the
 `scene_split` importers; the path readers re-counted), C7-07 (`autocal/chain.py` imports `ik_solver`), C7-10.
 
+**Revision 7, owner answers 2026-12-06** (`SPEC-DECISIONS.md` „Final verification answers"; main file §12.3). C7-01:
+ONE interpreter base, python-build-standalone ≥ 3.13.18, for signed and unsigned builds (OQ-C1); the pilot
+precondition is Smart App Control OFF, refused by the unsigned installer and at every start when the read proves it
+on or in evaluation (OQ-C2). C6-02 and C6-03: the two facts measured on the old embeddable base are stated as
+base-independent or read from the staged tree. C7-03: the IT sheet's Smart App Control sentence. C7-11: the decision
+list.
+
 # Phase 6 — Roboter Studio and the sandbox
 
 ## C6-01 — Roboter Studio and the manual modes on the arm bridge
@@ -134,10 +141,11 @@ installs in 32-bit mode; other accounts' data after the old uninstall), C7-06 (2
   `SRV/test/test_robot_api_generated.py`, `RAS/tests/test_code_runner_limits_lockstep.py`,
   `native/tests/platform_skips.json`, `SRV/test/conftest_code_transport.py` (revision 7, Windows only: binds
   `socket.AF_UNIX`, `socket.socket(AF_UNIX)` and `socket.socketpair(AF_UNIX)` to `code_transport` — the unedited
-  `test_code_rpc.py` and `test_code_program_stop.py` build AF_UNIX sockets directly at ≥ 19 sites, and the embeddable
-  3.13.17's `_socket.pyd` has no `AF_UNIX`, CONFIRMED), `native/engine/edubotics_station/robot_env.py` (the ONE
-  computed name that hands the package SID to the robot tier, with its `test_robot_env.py` row),
-  `native/tests/characterisation/t08_*`
+  `test_code_rpc.py` and `test_code_program_stop.py` build AF_UNIX sockets directly at ≥ 19 sites, and CPython's Windows
+  `_socket.pyd` has no `AF_UNIX` — CONFIRMED in python.org's 3.13.17 embeddable; python-build-standalone, the base
+  since OQ-C1 (revision 7, owner answers 2026-12-06), builds the same module from the same source, PLAUSIBLE until
+  C4-01 stages it), `native/engine/edubotics_station/robot_env.py` (the ONE computed name that hands the package SID
+  to the robot tier, with its `test_robot_env.py` row), `native/tests/characterisation/t08_*`
 - **files.mustNot** `robot_api.RPC_LIMITS` and every bound, `code_rpc._validate_call`,
   `RunSession.charge_call`, `RUN/java/edubotics/EduJson.java`, `Launcher.java`
 - **testCommands** T-SERVER (ubuntu and windows), T-DEPSFREE (`-p "test_code_runner_*.py"`), javac compile of the Java tree (`EDUBOTICS_REQUIRE_JAVAC=1`)
@@ -226,9 +234,11 @@ installs in 32-bit mode; other accounts' data after the old uninstall), C7-06 (2
      installer's single `grant_runtime` covers every account). `win_spawn.py` is the one sanctioned process-start
      site besides `spawn_child` (the AST fence lists it); it sets `CREATE_NO_WINDOW` and `STARTF_USESTDHANDLES`, and
      the student process's own run token in its environment is the one exception to „no secret in the
-     environment", as today. The student interpreter's `python313._pth` lists only `python313.zip` and `.` (the site
-     directories are added by each product process's bootstrap), so `import numpy` fails inside the sandbox — parity
-     with today's runner, which has no pip.
+     environment", as today. The student interpreter's `python313._pth` lists only the base's standard library and `.`
+     — the standard library is `Lib` and `DLLs` in python-build-standalone's layout, the base since OQ-C1 (revision 7,
+     owner answers 2026-12-06; it was the embeddable's `python313.zip`; the layout PLAUSIBLE until C4-01 stages it) —
+     (the site directories are added by each product process's bootstrap), so `import numpy` fails inside the sandbox
+     — parity with today's runner, which has no pip.
   **The fallback is a runtime rule, not only an owner question.** `broker.py::self_test()` runs at
   every broker start: read one runtime file from inside a container, then one Python and one Java
   program through the whole path. When it fails on a PC (ACLs stripped, an application-control policy
@@ -345,30 +355,32 @@ installs in 32-bit mode; other accounts' data after the old uninstall), C7-06 (2
 
 ## C7-01 — Packaging: one build, two installers, the signing hook, the parity gate
 - **Summary.** `native/packaging/build.ps1` stages the app into ONE versioned directory,
-  `app-<version>\`: the interpreter of the ACTIVE stage of `native/packaging/python.pin` (C4-01; owner
-  R10: python.org's PSF-signed embeddable 3.13.17 for every unsigned build, the python-build-standalone
-  3.13.x for the first signed release and after — the build refuses the other pairing), three site
-  directories filled with `pip install --require-hashes --only-binary :all: --target` from their locks
-  (`site\` engine, `site-capture\` capture, `site-host\` host — the host's with W5's one exception for
-  `proxy-tools`, C4-12), compiled `.pyc`, the source trees named by
-  `native/engine/edubotics_sources.py`, the React student build (`REACT_APP_MODE=student`,
+  `app-<version>\`: the ONE interpreter base of `native/packaging/python.pin` (C4-01; owner R10 as amended by
+  OQ-C1, revision 7, owner answers 2026-12-06: python-build-standalone ≥ 3.13.18 for signed and unsigned builds alike
+  — python.org's PSF-signed embeddable 3.13.17 is no longer used), three site directories filled with
+  `pip install --require-hashes --only-binary :all: --target` from their locks (`site\` engine, `site-capture\`
+  capture, `site-host\` host — the host's with W5's one exception for `proxy-tools`, C4-12), compiled `.pyc`, the
+  source trees named by `native/engine/edubotics_sources.py`, the React student build (`REACT_APP_MODE=student`,
   `REACT_APP_ALLOWED_POLICIES=act`, the cloud and Supabase URLs, `REACT_APP_BUILD_ID` → its
   `version.json`) with the `web-manifest.json` the station serves from, the trimmed JDK, the firmware,
   `VERSION`, the licence files and generated third-party lists.
   **The Visual C++ runtime ships app-locally (F-7).** torch 2.7.0 loads `msvcp140.dll`,
-  `vcruntime140.dll` and `vcruntime140_1.dll` from the system; the embeddable zip carries no
+  `vcruntime140.dll` and `vcruntime140_1.dll` from the system; python.org's embeddable zip carried no
   `msvcp140.dll` and the torch wheel bundles none (PLAUSIBLE: observed by the round-1 reviewer on the
-  zip and the wheel's listing, not by me); a per-user installer cannot run `vc_redist`. So the build copies the runtime DLLs the
+  zip and the wheel's listing, not by me); what python-build-standalone's archive carries — the base since OQ-C1
+  (revision 7, owner answers 2026-12-06) — is read from the staged tree by the import walk below, never assumed; a
+  per-user installer cannot run `vc_redist`. So the build copies the runtime DLLs the
   stage needs — the exact list is the result of the import walk below, expected `msvcp140.dll`,
   `msvcp140_1.dll`, `msvcp140_2.dll`, `concrt140.dll`, `vcruntime140.dll`, `vcruntime140_1.dll` —
   next to `python.exe`, from Microsoft's redistributable directory of the build runner's Visual
-  Studio — never replacing a file the interpreter base already ships with an OLDER version (revision 7: python.org's
-  3.13.17 embeddable ships `vcruntime140.dll` and `vcruntime140_1.dll` at FileVersion 14.51.36247.0, newer than VS
-  2022's v143 redistributable; `python313.dll` is linked with 14.44 and imports 14 `api-ms-win-crt-*` sets; torch
-  2.7.0 cp313 bundles no VC DLL and loads all three by bare name; numpy 2.4.6 bundles its own hashed `msvcp140`;
-  opencv-python 5.0.0.93 bundles none — CONFIRMED from the zip and the wheels' listings; Microsoft: the redistributable
-  must be at least as new as the newest toolset any component was built with) —, and only when each file's
-  Authenticode signer is Microsoft AND its sha256 is in `native/packaging/vcruntime.pin` (a runner-image update that changes a file stops the build until
+  Studio — never replacing a file the interpreter base already ships with an OLDER version (revision 7, measured on
+  python.org's 3.13.17 embeddable, the base until OQ-C1 — the rule holds for any base: it shipped `vcruntime140.dll` and
+  `vcruntime140_1.dll` at FileVersion 14.51.36247.0, newer than VS 2022's v143 redistributable; `python313.dll` is
+  linked with 14.44 and imports 14 `api-ms-win-crt-*` sets; torch 2.7.0 cp313 bundles no VC DLL and loads all three by
+  bare name; numpy 2.4.6 bundles its own hashed `msvcp140`; opencv-python 5.0.0.93 bundles none — CONFIRMED from the
+  zip and the wheels' listings; Microsoft: the redistributable must be at least as new as the newest toolset any
+  component was built with) —, and only when each file's Authenticode signer is Microsoft AND its sha256 is in
+  `native/packaging/vcruntime.pin` (a runner-image update that changes a file stops the build until
   the pin is moved on purpose). They are listed in the third-party notices. That Microsoft's terms
   allow shipping these files with an application is PLAUSIBLE and joins the licence review's record.
   `native/tests/test_stage_imports.py` walks the import table of EVERY PE in the stage (`pefile`) and
@@ -423,9 +435,12 @@ installs in 32-bit mode; other accounts' data after the old uninstall), C7-06 (2
   and that recent updates let a user switch it on without a clean install, so the per-PC record taken before the
   install (R10) does not stay true. The host reads the state before it starts any child (the
   `VerifiedAndReputablePolicyState` value under `HKLM\SYSTEM\CurrentControlSet\Control\CI\Policy`, PLAUSIBLE — the
-  Windows leg proves the value and its meaning) and, when it reads „on", shows `SAC_BLOCKS_PILOT_DE` before any child
-  fails. Whether the pilot precondition narrows from „off or in evaluation" to „off" is owner question OQ-C2.
-  `native/packaging/installer/EduBotics.iss` is ONE Inno Setup script built twice (conductor's
+  Windows leg proves the value and its meaning) and, in an UNSIGNED build, starts no child when the read PROVES Smart
+  App Control on or in evaluation — the precondition is „off" (owner OQ-C2, revision 7, owner answers 2026-12-06) —
+  but shows `SAC_BLOCKS_PILOT_DE` and exits; a value it cannot read (absent, another type, a read error) decides
+  nothing: the app starts, and a module blocked later still ends in `POLICY_BLOCK_DE` (main file K26), never a
+  traceback. The value's meanings (PLAUSIBLE: 0 off, 1 on, 2 evaluation) are proven on the Windows leg before the
+  check ships. `native/packaging/installer/EduBotics.iss` is ONE Inno Setup script built twice (conductor's
   decision Q-C2; an MSI only if a pilot school's IT asks): `EduBotics_Setup_User.exe`
   (`PrivilegesRequired=lowest`, into `%LOCALAPPDATA%\Programs\EduBotics Station`) and
   `EduBotics_Setup_Machine.exe` (admin, into `{autopf}\EduBotics Station`, writes the policy key's
@@ -462,16 +477,19 @@ installs in 32-bit mode; other accounts' data after the old uninstall), C7-06 (2
   standard user run programs only from Windows and Program Files (PLAUSIBLE, Microsoft's pages as
   read by the reviewer's agent). So: (1) the pilot rule is written into
   `docs/NATIVE-SCHOOL-PC.md` (created by C4-13, a dependency of this package; C7-03's IT sheet
-  repeats the rule, acceptance 12 there) — Smart App Control off or in evaluation; on a PC with AppLocker only
+  repeats the rule, acceptance 12 there) — Smart App Control OFF (owner OQ-C2, revision 7, owner answers 2026-12-06;
+  no longer „off or in evaluation", because evaluation switches to enforcement on its own), with the sentence that
+  switching it on stops EduBotics until a signed release exists; on a PC with AppLocker only
   the per-machine installer — and each pilot PC's Smart-App-Control and application-control state is
   RECORDED there before the install; (2) an UNSIGNED installer reads the Smart-App-Control state
-  itself at start and refuses under enforcement with `SAC_BLOCKS_PILOT_DE` („Auf diesem PC ist „Smart
-  App Control“ aktiv. Diese Testversion ist noch nicht signiert und kann hier nicht laufen. Bitte die
-  IT ansprechen.") instead of installing an app that cannot start; (3) `EduBotics.exe --selftest`
-  imports EVERY compiled module of every site directory — not only the recorder's closure —, so one
-  blocked `.pyd` is found at install time and named with `POLICY_BLOCK_DE`. Long term: Microsoft's
-  Artifact Signing once the legal entity exists; its identity validation takes weeks, which
-  `docs/deploy/NATIVE-RELEASE.md` records as a lead time. The stage list ships `edubotics_armlink` and
+  itself at start and refuses when the read proves it on or in evaluation, with `SAC_BLOCKS_PILOT_DE` („Auf diesem PC
+  ist „Smart App Control“ nicht ausgeschaltet. Diese Testversion ist noch nicht signiert und läuft nur, wenn Smart
+  App Control aus ist. Bitte die IT ansprechen.") instead of installing an app that cannot start — and the host
+  repeats the check at every start (above); (3) `EduBotics.exe --selftest` imports EVERY compiled module of every site
+  directory — not only the recorder's closure —, so one blocked `.pyd` is found at install time and named with
+  `POLICY_BLOCK_DE`. Long term: Microsoft's Artifact Signing once the legal entity exists; its identity validation
+  takes weeks, which `docs/deploy/NATIVE-RELEASE.md` records as a lead time (owner, 2026-12-06: bringing it forward is
+  worth considering — not decided). The stage list ships `edubotics_armlink` and
   `edubotics_boardproto` and NEVER `edubotics_devboard`, `native/bench`, `native/spikes`,
   `native/firmware` sources or `native/tests`. `app_source_parity.py` diffs the staged tree against HEAD.
   **Workflows.** `.github/workflows/native-build.yml` (`workflow_call` + `workflow_dispatch`) builds,
@@ -568,17 +586,20 @@ installs in 32-bit mode; other accounts' data after the old uninstall), C7-06 (2
   `test_packaging_shape.py`: the installer script is in 64-bit install mode; the per-machine variant
   writes `UpdateMode = managed` and its uninstall section removes the rule and the key; the stage has
   exactly the three site directories and each holds one `cv2` provider at most (`opencv-python` in
-  `site-capture`, `opencv-python-headless` in `site`, none in `site-host`); **signing off ⇔ the
-  `pilot` interpreter, signing on ⇔ the `signed` one** (both other pairings stop the build); an
-  unsigned build contains the Smart-App-Control check and a signed one does not. (12)
+  `site-capture`, `opencv-python-headless` in `site`, none in `site-host`); signed and unsigned builds stage
+  the SAME interpreter base of `python.pin` (there is no second base since OQ-C1; revision 7, owner answers
+  2026-12-06); an unsigned build contains the Smart-App-Control check — in the installer and in the host's start — and
+  a signed one does not; `test_selftest.py`: with the value read as on or as evaluation an unsigned host starts no
+  child and shows `SAC_BLOCKS_PILOT_DE`, with it absent or unreadable it starts. (12)
   `test_stage_imports.py` passes on the staged tree, and fails when `msvcp140.dll` is removed from it.
   (13) The install is versioned: after installing 3.1.1 over 3.1.0 both `app-3.1.0\` and `app-3.1.1\`
   exist, `current.txt` names 3.1.1, and a third version removes the oldest; with the new version's
   self-test made to fail, the launcher starts 3.1.0 again and the pointer names it. (14) On a clean
-  Windows 11 without the VC++ redistributable and with Smart App Control in evaluation mode, both
-  installers' self-tests pass (`SCHOOL-PC`; recorded in `docs/NATIVE-SCHOOL-PC.md` with the PC's
-  Smart-App-Control and AppLocker state). (15) **The kit root's ACL (owner R17):** after the
-  per-machine install `kit\` and `kit\calib\` carry exactly `KIT_ROOT_SDDL` and `KIT_CALIB_SDDL`
+  Windows 11 without the VC++ redistributable: first, with Smart App Control in evaluation (a clean install's
+  default), the unsigned installer refuses with `SAC_BLOCKS_PILOT_DE`; then, with it switched off, both installers'
+  self-tests pass (owner OQ-C2, revision 7, owner answers 2026-12-06; `SCHOOL-PC`; recorded in
+  `docs/NATIVE-SCHOOL-PC.md` with the PC's Smart-App-Control and AppLocker state). (15) **The kit root's ACL (owner
+  R17):** after the per-machine install `kit\` and `kit\calib\` carry exactly `KIT_ROOT_SDDL` and `KIT_CALIB_SDDL`
   (read back as SDDL and compared with the constants of `edubotics_proc/kit_calib.py`), both owned by
   Administrators; the two-account probe of C4-08a passes against the INSTALLED kit root (the build
   job runs it with two local standard users); an upgrade install keeps an existing `calib\<sid>\`
@@ -798,8 +819,9 @@ installs in 32-bit mode; other accounts' data after the old uninstall), C7-06 (2
   login typed there included; a photographed code can be passed on until it is rotated); that Wi-Fi
   client isolation or a VLAN between the iPads and the PC breaks the feature; a DHCP reservation for
   the PC (the address is in the page's origin: a new address means a new login and lost local
-  drafts); the egress hosts; the Media Feature Pack on N editions; the pilot's Smart App Control and
-  AppLocker rule. (13) The checklist document lists every defect with the screen width; none is fixed
+  drafts); the egress hosts; the Media Feature Pack on N editions; the pilot's Smart App Control rule — off;
+  switching it on stops EduBotics until a signed release exists (owner OQ-C2, revision 7, owner answers 2026-12-06) —
+  and its AppLocker rule. (13) The checklist document lists every defect with the screen width; none is fixed
   here (O2). It has, beside research/04's rows: a copy button on the HTTP origin (`navigator.clipboard`
   is undefined there — guarded since C4-02), the camera stream after 30 minutes and after a tab
   switch, the WebSocket after the iPad slept, the login after seven days without use (Safari's
@@ -1111,13 +1133,14 @@ installs in 32-bit mode; other accounts' data after the old uninstall), C7-06 (2
   it as the long form; cite `SPEC-DECISIONS.md`'s answers where a rule rests on one (Q-C3: no data
   import; Q-C4 and R11: the two update keys; Q-C6: no activation rollback; R6: a V1 without a leader;
   R7: the end with a dead robot tier; R8: kit state per PC; R9: the rest pose outside the contract
-  hash; R10: the unsigned pilot's preconditions and the interpreter's two stages; R12: pairing and
-  maintenance at the PC only, which replaced Q-C7; R14: no rosbridge call time limit; revision 7 adds: R13 (the
-  proof in CI), R15 (Dependabot across two branches), R16 (the runaway rule), R17 (one calibration folder per account),
-  R18 (every latch ends a cloud run), Q-C13 (the cloud-only mode, until C7-01), MD1 (row interpolation), MD5–MD7
-  (Acceleration 254, the tracker, stops per source — each as decided when C7-11 runs), MD9 (the executor stamp),
-  MD14 (X7), and 2.41.6's dataset D3 / D4 / D9 (the record rule), plus the owner's answers to OQ-C1 … OQ-C7 of the
-  main file's §12.3).
+  hash, below the contract block since OQ-C6; R10: the unsigned pilot's preconditions and its interpreter, as amended
+  by OQ-C1 and OQ-C2 (one base; Smart App Control off); R12: pairing and maintenance at the PC only, which replaced
+  Q-C7; R14: no rosbridge call time limit; revision 7 adds: R13 (the proof in CI), R15 (Dependabot across two
+  branches), R16 (the runaway rule), R17 (one calibration folder per account), R18 (every latch ends a cloud run),
+  Q-C13 (the cloud-only mode, until C7-01), MD1 (row interpolation), MD5–MD7 (Acceleration 254, the tracker, stops per
+  source — each as decided when C7-11 runs), MD9 (the executor stamp), MD14 (X7), and 2.41.6's dataset D3 / D4 / D9
+  (the record rule), plus the owner's answers of 2026-12-06 to OQ-C1 … OQ-C7 and IDEA-C1 (main file §12.3), among them
+  the kit-wide skip (OQ-C4).
 - **dependsOn** C7-10 · **externalGates** —
 - **layers** docs
 - **files.may** `CLAUDE.md`, `docs/CLAUDE-CHANGELOG.md`, `docs/KNOWN-ISSUES.md`, `docs/NATIVE-*.md`, `docs/deploy/*.md`

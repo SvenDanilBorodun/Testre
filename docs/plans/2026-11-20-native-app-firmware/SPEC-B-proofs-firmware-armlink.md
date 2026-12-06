@@ -47,6 +47,15 @@ frame; the SW1 set-up verdict), B14 (`I_SETPOINT` carries the slope; the relay r
 §5.4, §5.5, §6.2, §6.3, §8, §9.1 and proofs §2 (B9, HIL, KIT-ASSEMBLY) and §2.1 (X1, X2, X7, X10). No owner decision was
 changed; the questions this round raises are in the report.
 
+**Revision 7, seam fold from spec C (2026-12-06; `VERIFY-C-2026-12-02.md` §6, items SB1–SB5).** B14 and §8.2: the
+power-throttling opt-out sets BOTH bits with state 0 and reads them back (SB1; B14 acceptance 8). Appendix proofs §3.3
+and B05: the sandbox spikes S1–S5 are spike results, never the product's rules; spec C's C6-02/C6-03 decide the product
+and win where a decided fix here differs (S1's loopback, S3's UI limits, B05's pipe DACL now `D:P`; SB2). §8.6 and B13
+acceptance 1: the rail fixture's floats are exact only on Linux glibc, so `DriverParity` takes them as inputs and never
+bit-compares a local recomputation (SB3). §8.4: the samples keep flowing across ENERGISE and through the pull-in that
+follows (SB4; B14 acceptance 9). Appendix protocol §4.1: EVENT `setpoint_refused` is displayed (SB5). No owner decision
+changed.
+
 Claim labels: **CONFIRMED** = observed by a probe listed in §12; **PLAUSIBLE** = argued, not observed;
 **ASSUMPTION** = taken as given, must be proven by the named gate.
 
@@ -566,13 +575,17 @@ class per test module (`…RealProcess…`) with loose bounds (± 200 ms, p99 on
 - **summary.** `native/spikes/windows/sandbox/` (ctypes only, no third-party): `appcontainer.py` (profile create/reuse,
   SID derivation, ACLs via `icacls *SID:(OI)(CI)RX|M`, `CreateProcessW` with
   `PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES` and `HANDLE_LIST`, created suspended, assigned to a job, resumed),
-  `pipes.py` (`CreateNamedPipeW` with SDDL `D:(A;;GA;;;<user>)(A;;GRGW;;;<AC SID>)S:(ML;;NW;;;LW)` +
+  `pipes.py` (`CreateNamedPipeW` with SDDL `D:P(A;;GA;;;<user>)(A;;GRGW;;;<AC SID>)S:(ML;;NW;;;LW)` — revision 7,
+  seam SB2: a protected DACL, as spec C's `DATA_PIPE_SDDL` —
   `FILE_FLAG_FIRST_PIPE_INSTANCE`), `job.py`, child probes `child_s1.py`, `child_s5.py`, the S4 spike-only pipe adapter
   `pipe_socket_adapter.py` (socket-like `recv/sendall/settimeout` over overlapped I/O) used to run a listed subset of
   `physical_ai_tools/physical_ai_server/test/test_code_rpc*.py` and `test_code_program_stop.py` with `AF_UNIX`
   monkeypatched (read-only use of those tests; the subset and its count are recorded), S2/S-J scripts (Temurin 21 JDK
   zip pinned by URL + sha256 from the Adoptium API; `jlink --add-modules java.base,java.compiler,jdk.compiler`;
   SmokeMain from `robotis_ai_setup/docker/code_runner/runner/java`, read-only). Records + `DECISIONS.md` rows.
+  **Revision 7 (seam SB2):** these are SPIKE results, not the product's rules. Spec C's C6-02/C6-03 decide the
+  product's sandbox and prove what B05 does not (the per-user layout grant, the container pipe namespace, the JVM under
+  a job limit, `asyncio`/`socketpair`, LPAC); where a decided fix of appendix proofs §3.3 differs, C's rule wins.
 - **dependsOn** [B04] (harness). **externalGates** `spike/sandbox-<yyyymmdd>-<n>` runs; school-PC run; if any S1–S5
   must-fail check succeeds on both, the owner decides O11 (Q27: "confirm the failure first, then decide").
 - **layers** native-spikes, tests. **files.may** `native/spikes/windows/sandbox/**`, `native/spikes/DECISIONS.md`,
@@ -1240,7 +1253,8 @@ class per test module (`…RealProcess…`) with loose bounds (± 200 ms, p99 on
      running trajectory untouched; (b) for every accepted one, at every board cycle offset τ = k·10 ms up to
      max(tᵢ) + 1 s, the soft board's written goal equals the driver's `rad_to_command_tick(clamp(interpolate_trajectory(
      installed, τ)))` within ≤ 1 tick, the driver's `installed` coming from its own `_trajectory_cb` on the same message
-     and the same measured pose. Under `GITHUB_ACTIONS` a missing fixture fails the test; locally it skips with the reason.
+     and the same measured pose (both sides take the fixture's positions as given, so the test holds on every
+     platform; it never regenerates the fixture or compares its floats bit for bit — revision 7, seam SB3). Under `GITHUB_ACTIONS` a missing fixture fails the test; locally it skips with the reason.
      The reader takes exactly the shape of §8.6 (M14): a non-empty top-level array of objects with exactly the five
      keys, integer `sec`/`nanosec`, six finite `measured_q_at_receipt`, boolean `torque_on`; it ignores
      `rail_messages_v1.meta.json`; `DriverParity::test_fixture_shape_is_strict` fails (never skips, never coerces) on
@@ -1299,7 +1313,10 @@ class per test module (`…RealProcess…`) with loose bounds (± 200 ms, p99 on
 #### B14 — Arm link II: teleop relay, sync-glide hook, engine-liveness gate, IPC server and process
 - **summary.** `teleop.py` (relay thread: every 10 ms `leader_bus.sync_read(56, 2, 11..16)` → if all six: map →
   record the unclamped action → clamp → SETPOINT; MMCSS `"Pro Audio"` via `avrt` and process power-throttling opt-out
-  on Windows (no-ops elsewhere); teleop states OFF → PREPARED → ON → LOST; `teleop_on` requires a PREPARE within
+  on Windows (no-ops elsewhere) — revision 7 (seam SB1): `SetProcessInformation(ProcessPowerThrottling)` with
+  `ControlMask = PROCESS_POWER_THROTTLING_EXECUTION_SPEED | PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION` and
+  `StateMask = 0`, read back with `GetProcessInformation` and logged, because Windows classifies a descendant of a
+  window-owning process by that window's visibility and the arm link descends from the app's window; teleop states OFF → PREPARED → ON → LOST; `teleop_on` requires a PREPARE within
   10 s, a follower STATE and a leader sample both ≤ 50 ms old, and |follower − mapped leader| ≤ 0.30 rad on all six
   joints (claw included; a PREPARE older than 10 s → `teleop_prepare_stale`, a fresh one beyond 0.30 rad →
   `teleop_not_synced`, FX-C12); no leader → `teleop_prepare` answers `leader_absent` at once without a bus read and
@@ -1404,6 +1421,15 @@ class per test module (`…RealProcess…`) with loose bounds (± 200 ms, p99 on
      `features` bit 0 clear the relay's setpoints carry `v_ff` 0, with it set the EMA-0.5 slope (and 0 for a frame the
      board's R1/R4 would refuse), `span_us` 0 in both; a board session that changes the bit (a firmware update)
      changes the relay's behaviour from the next frame on.
+  8. Revision 7 (seam SB1), `test_native_armlink_throttling.py`: with a fake `kernel32`, the arm link calls
+     `SetProcessInformation(ProcessPowerThrottling)` once with `Version` 1, `ControlMask` 0x1 | 0x4
+     (`EXECUTION_SPEED` | `IGNORE_TIMER_RESOLUTION`) and `StateMask` 0, then reads both masks back with
+     `GetProcessInformation` and logs them; a refused call or a read-back that differs is logged in English and the
+     arm link runs on (spike S11 decides whether that is enough); off Windows nothing is called.
+  9. Revision 7 (seam SB4), `test_native_armlink_energise_pullin.py`: on the soft board with the sim follower's claw
+     30 ticks below its window, `energise()` answers `ok`, the follower samples after it carry contiguous `cycle`
+     numbers (no pause across the ENERGISE), and they show the claw reaching its window and settling (two equal
+     readings) within 1.0 s — exactly the samples a C-side settle wait (today's `_reading_after_pull_in`) needs.
 - **failing test** `NoAutoResume::test_teleop_stays_off_after_link_returns` and `Ipc::test_silent_peer_does_not_block`.
   Fail today: no arm link.
 - **risk** high. **lenses** correctness, delivery, regression.
@@ -1854,7 +1880,7 @@ This section is the contract. It is copied to `native/SEAM.md` at B18 with measu
   within 1 s and holds (and switches torque off 300 s after the last heartbeat, R5).
 - The arm link owns both COM ports exclusively and runs its own threads (two readers, the relay, the IPC reader, ONE
   outbound sender with its bounded queue, FX-E4). It sets its own Windows scheduling (MMCSS for the relay thread,
-  power-throttling opt-out for the process).
+  power-throttling opt-out for the process: both bits of B14, state 0, read back — revision 7, seam SB1).
 - **One engine client per arm-link process; a new client needs a new pair.** The station restarts the arm link and the
   robot tier as a pair (C4-09 acceptance 4c). A scan with the robot tier down, and spec C's R7 fallback (the robot tier
   dead or hung at „Stoppen" / app close: read the fall direction, ask the tower question, torque off), use a
@@ -1921,6 +1947,12 @@ is delivered before the first sample of a new `boot_id`.
   **300 s without any heartbeat while torqued** (owner R5: the arm then falls limp where it is); a board restart that
   adopts a torqued arm latches `RESTART_HOLD`, and the BOOT key stops and holds and latches `STOP_KEY` (R4) — the
   engine clears those only inside the student's activation.
+- **After `energise()` answers `ok`, the samples keep flowing (revision 7, seam SB4).** ENERGISE runs inside one bus
+  cycle (appendix protocol §5.3) and STATE goes out in every cycle of a session (§5.2 step 6), so the samples never
+  pause across it. A joint the seed left outside its window is pulled in by the servo's own goal clamp at the seed's
+  `Goal_Speed` 200 (steps/s; a claw 300 ticks out takes about 1.5 s), and the following samples show that movement.
+  A C-side wait for the readings to settle — today's `FeetechArmNode._reading_after_pull_in`, which spec C's C4-09
+  calls with an adapter doing one arm-link read per poll — therefore converges as on today's driver (B14 acceptance 9).
 - **The leader** the arm link accepts is provisioned by the owner with `tools/feetech_provision.py --role leader` on
   its own plain adapter: ids 11–16, the follower's sequence with `Max_Torque_Limit = 0` on all six servos (owner Q-B2:
   structurally limp, D-B20), then power-cycled. Before every PREPARE the arm link reads registers 16, 48 and 40 of
@@ -2022,7 +2054,11 @@ link (`edubotics_armlink/rail.py`, B13) reproduces it:
 5. **Time base**: the driver starts its clock in its callback; the board at the applying cycle. Parity is defined at
    equal offsets from each side's own start; the start lag itself (IPC + USB + ≤ 1 cycle) is measured by S13c/B5.
 The test input is spec C's fixture `native/tests/fixtures/rail_messages_v1.json` (owned by C, read-only for B) plus
-B's 13 synthetic cases of §12 P25.
+B's 13 synthetic cases of §12 P25. **Revision 7 (seam SB3):** the fixture's floats are exact only on Linux x86-64 glibc,
+where C4-0R writes and checks it (the C library's `pow` differs in the last bit on macOS, and Windows' CRT was not
+measured); `DriverParity` therefore takes the fixture's positions as INPUTS, computes the driver's side on the same
+machine from the same values and compares within 1 tick — it never recomputes the fixture's quintic samples on macOS or
+Windows and compares them bit for bit.
 
 **The fixture's shape — what B13's `DriverParity` reader takes (M14, confirmed 2026-11-25 against C4-0R; §12 P33).**
 Exactly C's shape; C changes nothing:

@@ -315,7 +315,10 @@ Ordering guarantees: I_EVENT `boot` precedes the first I_FOLLOWER of a new `boot
 displayed** — no sentence, never shown, the lint exempts exactly these: `empty_trajectory` (the driver drops an empty
 message silently), `traj_done`, `stop_done`, `probe_result`, `boot` (its consequences carry their own codes:
 `restart_hold`, a fault probe code), `leader_ok`, `ipc_overflow`, and the probe sub-code `ok`. Every other code is
-displayed and has a sentence (§4.3).
+displayed and has a sentence (§4.3). **Revision 7 (seam SB5):** that includes EVENT `setpoint_refused` (117). After
+revision 7 only a corrupt frame or a frame outside its mode reaches it (a near-limit value is clamped and a slope the
+board would refuse goes out as a rest frame, main spec §8.3), so it is displayed; spec C shows it at most once per 5 s
+during a run and the run goes on (C4-09).
 
 ### 4.2 Arm-link discovery (B13)
 Per candidate port (VID:PID ∈ `ARMLINK_USB_IDS`), opened with DTR/RTS deasserted before `open()` (so the HAT's

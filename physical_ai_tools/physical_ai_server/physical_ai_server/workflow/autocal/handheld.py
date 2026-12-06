@@ -43,17 +43,21 @@ presses anything during the photos and the arm never moves.
 * THE HINT (:meth:`Capture.hint`): one code with its German sentence (``texts_de.HANDHELD_HINTS_DE``): an event of
   the last :data:`HINT_EVENT_S` (a photo, an unsharp one, a skip, the solve sending the student back), else what
   the last look saw, else the current spot's place hint. No hint asks the student to hold the board still.
-* THE SOLVE (:func:`solve`): the six lens parameters, one pose per photo and, for the board, a shared bow
+* THE SOLVE (:func:`solve`): the six lens parameters, one pose per photo and, for the board, ONE BOW PER PHOTO
   (``z = b_xx·x̂² + b_yy·ŷ² + b_xy·x̂·ŷ`` over the grid's half extents) and a shared print anisotropy (``x`` scaled
-  by ``1 + a``); Levenberg–Marquardt from the nominal lens, each pose started from its own fit. A uniform print
-  scale needs no parameter: every photo has its own pose, so it cannot be seen. Robust: while the worst photo's
-  RMS exceeds both :data:`VIEW_DROP_FACTOR` × the median and :data:`VIEW_DROP_MIN_PX` it is dropped (at most
-  :data:`MAX_VIEW_DROPS`) and the rest solved again; when the rest is no longer :func:`enough` the answer is
-  ``needs_more`` (the service reopens those photos' spots, at most :data:`MAX_RESUMES` times; after that
-  ``not_flat``: every photo passed its own check, so photos out of line with the others show a board that changed
-  its shape; a set of the rigid plate alone answers ``rms`` instead). Gates: RMS ≤ :data:`RMS_MAX_PX`, the bow at
-  the grid's corners ≤ :data:`BOW_MAX_M` (else the board is not flat), and the arm check's lens gates (focal
-  length, principal point, aspect, ``k``, valid field).
+  by ``1 + a``); Levenberg–Marquardt from the nominal lens, each pose started from its own fit. The bow is per
+  photo because the board is in a different physical state at every spot: lying on the table, or standing on its
+  edge leaning back, where thin cardboard sags and a sheet curls — a bow shared by all photos let the lens absorb
+  a sag of 1–3 mm between lying and standing (simulated 2026-12-06: lens p95 3.6–7 px typical, f off up to 1.8 %,
+  every gate passed). A uniform print scale needs no parameter: every photo has its own pose, so it cannot be
+  seen. Robust: while the worst photo's RMS exceeds both :data:`VIEW_DROP_FACTOR` × the median and
+  :data:`VIEW_DROP_MIN_PX` it is dropped (at most :data:`MAX_VIEW_DROPS`) and the rest solved again; when the rest
+  is no longer :func:`enough` the answer is ``needs_more`` (the service reopens those photos' spots, at most
+  :data:`MAX_RESUMES` times; after that ``not_flat``: every photo passed its own check, so photos out of line with
+  the others most likely show a board creased or rippled beyond a bow; a set of the rigid plate alone answers
+  ``rms`` instead). Gates: RMS ≤ :data:`RMS_MAX_PX`, every photo's bow at the grid's corners ≤ :data:`BOW_MAX_M`
+  (else the board is not flat), and the arm check's lens gates (focal length, principal point, aspect, ``k``,
+  valid field).
 
 WHY THESE NUMBERS (the 2026-12-06 probes: ``autocal_sim``'s kit cameras, a table student placing every spot off
 by ±4 cm / ±10° until the match accepts, the print rendered through each kit's lens and read by the production
@@ -958,8 +962,9 @@ class Capture:
 class Result(NamedTuple):
     """``ok`` with the lens ``kb`` (``{'f', 'aspect', 'cx', 'cy', 'k1', 'k2'}``), or the ``code`` that refused
     (``rms`` | ``lens`` | ``not_flat``) or asks for more photos (``needs_more``: without the photos ``dropped`` the
-    set is no longer :func:`enough`); ``message_de`` either way. ``bow_m`` is the board's bow at the grid's corners, ``anisotropy`` its
-    print's, ``per_photo_rms`` the RMS of each photo kept."""
+    set is no longer :func:`enough`); ``message_de`` either way. ``bow_m`` is the largest bow of any board photo
+    at the grid's corners (the bow is per photo), ``anisotropy`` its print's, ``per_photo_rms`` the RMS of each
+    photo kept."""
 
     ok: bool
     code: str
@@ -997,30 +1002,43 @@ def quality_of(rms_px: float) -> str:
     return 'sufficient'
 
 
-_N_SHARED = 10        # f, aspect, cx, cy, k1, k2, b_xx, b_yy, b_xy, anisotropy
+_N_SHARED = 7         # f, aspect, cx, cy, k1, k2, anisotropy; then per photo: rvec (3), t (3), bow (3)
+_N_PER_PHOTO = 9
 
 
-def _solve_once(photos, max_iter):
+class _Solved(NamedTuple):
+    kb: np.ndarray            # f, aspect, cx, cy, k1, k2
+    anisotropy: float
+    rms: float
+    per: np.ndarray           # each photo's RMS (px)
+    bow: float                # the largest bow of any board photo at the grid's corners (m)
+
+
+def _solve_once(photos, max_iter) -> _Solved:
     V = len(photos)
     P = np.concatenate([p.points for p in photos])
     obs = np.concatenate([p.pixels for p in photos])
     vid = np.concatenate([np.full(len(p.points), k) for k, p in enumerate(photos)])
     printed = np.concatenate([np.full(len(p.points), p.target == 'board') for p in photos])
-    any_board = bool(printed.any())
-    p0 = np.concatenate([_LENS0, np.zeros(4)] + [np.concatenate([chain.rvec_of(p.R), p.t]) for p in photos])
+    board_photo = np.array([p.target == 'board' for p in photos])
+    p0 = np.concatenate([_LENS0, [0.0]] + [np.concatenate([chain.rvec_of(p.R), p.t, np.zeros(3)]) for p in photos])
     steps = np.full(p0.size, 1e-5)
     steps[:6] = (0.5, 1e-4, 0.2, 0.2, 1e-3, 1e-3)
     free = np.ones(p0.size, dtype=bool)
-    free[6:10] = any_board
+    free[6] = bool(board_photo.any())
+    per_photo = free[_N_SHARED:].reshape(V, _N_PER_PHOTO)
+    per_photo[:, 6:] = board_photo[:, None]
+    xn, yn = P[:, 0] / _BOARD_HALF[0], P[:, 1] / _BOARD_HALF[1]
 
     def proj(p):
         f, a, cx, cy, k1, k2 = p[:6]
+        rest = p[_N_SHARED:].reshape(V, _N_PER_PHOTO)
+        b = rest[vid, 6:]
         Pb = P.copy()
-        Pb[:, 2] = np.where(printed, _bow_z(P, p[6:9]), 0.0)
-        Pb[:, 0] = np.where(printed, P[:, 0] * (1.0 + p[9]), P[:, 0])
-        poses = p[_N_SHARED:].reshape(V, 6)
-        R = np.stack([chain.rodrigues(r) for r in poses[:, :3]])
-        X = np.einsum('nij,nj->ni', R[vid], Pb) + poses[vid, 3:]
+        Pb[:, 2] = np.where(printed, b[:, 0] * xn * xn + b[:, 1] * yn * yn + b[:, 2] * xn * yn, 0.0)
+        Pb[:, 0] = np.where(printed, P[:, 0] * (1.0 + p[6]), P[:, 0])
+        R = np.stack([chain.rodrigues(r) for r in rest[:, :3]])
+        X = np.einsum('nij,nj->ni', R[vid], Pb) + rest[vid, 3:6]
         rho = np.hypot(X[:, 0], X[:, 1])
         r = radial_map(np.arctan2(rho, X[:, 2]), k1, k2)
         s = np.divide(r, rho, out=np.zeros_like(rho), where=rho > 0.0)
@@ -1032,32 +1050,36 @@ def _solve_once(photos, max_iter):
     rms = math.sqrt(float(np.mean(sq)) / 2.0)
     per = np.array([math.sqrt(float(np.mean(sq[vid == k])) / 2.0) for k in range(V)])
     bow = 0.0
-    if any_board:
+    if board_photo.any():
         bmodel = np.concatenate(list(board_target().model.values()))
-        bow = float(np.max(np.abs(_bow_z(bmodel, sol.p[6:9]))))
-    return sol.p, rms, per, bow
+        bows = sol.p[_N_SHARED:].reshape(V, _N_PER_PHOTO)[board_photo, 6:]
+        bow = max(float(np.max(np.abs(_bow_z(bmodel, b)))) for b in bows)
+    return _Solved(sol.p[:6].copy(), float(sol.p[6]), rms, per, bow)
 
 
 def solve(photos, max_iter: int = 60, *, allow_more: bool = True) -> Result:
     """The lens of the photos (see the module docstring). ``allow_more``: dropped photos that leave too few
     (:func:`enough`) answer ``needs_more`` (the capture reopens their spots); without it (the service's last try, after
-    :data:`MAX_RESUMES`) they answer ``not_flat`` — every photo passed its own check, so photos that do not fit
-    the others show a board whose shape changed between them. A set of the rigid clip-on plate alone has no
+    :data:`MAX_RESUMES`) they answer ``not_flat`` — every photo passed its own check and each has its own bow, so
+    photos that do not fit the others most likely show a board creased or rippled beyond a bow. A set of the rigid
+    clip-on plate alone has no
     board to blame: it answers ``rms`` there („unscharf“), never „Kamera-Tafel nicht flach“."""
     photos = list(photos)
     index = list(range(len(photos)))
     dropped = []
-    p, rms, per, bow = _solve_once(photos, max_iter)
+    got = _solve_once(photos, max_iter)
     while len(dropped) < MAX_VIEW_DROPS and len(photos) > 1:
-        k = int(np.argmax(per))
-        if per[k] <= max(VIEW_DROP_FACTOR * float(np.median(per)), VIEW_DROP_MIN_PX):
+        k = int(np.argmax(got.per))
+        if got.per[k] <= max(VIEW_DROP_FACTOR * float(np.median(got.per)), VIEW_DROP_MIN_PX):
             break
         dropped.append(index.pop(k))
         photos.pop(k)
-        p, rms, per, bow = _solve_once(photos, max_iter)
-    kb = {k: float(v) for k, v in zip(_KB_KEYS, p[:6])}
+        got = _solve_once(photos, max_iter)
+    kb = {k: float(v) for k, v in zip(_KB_KEYS, got.kb)}
+    rms, bow = got.rms, got.bow
     misfit = 'not_flat' if any(ph.target == 'board' for ph in photos) else 'rms'
-    common = dict(dropped=tuple(dropped), bow_m=bow, anisotropy=float(p[9]), per_photo_rms=tuple(float(v) for v in per))
+    common = dict(dropped=tuple(dropped), bow_m=bow, anisotropy=got.anisotropy,
+                  per_photo_rms=tuple(float(v) for v in got.per))
     if dropped and not enough(photos):
         if allow_more:
             return Result(False, 'needs_more', _t.HANDHELD_NEEDS_MORE_DE, kb, rms, {}, **common)

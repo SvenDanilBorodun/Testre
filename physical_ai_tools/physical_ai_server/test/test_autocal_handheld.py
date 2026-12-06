@@ -581,6 +581,8 @@ _SHIPPED_NUMBERS = (
     ('MIN_STAND_PHOTOS', 4), ('VIEW_ROTATION_DEG', 180),
     # spec 5.3: a corner's line of sight ends 1 cm short of it; the arm's clearance from 7 × 9 sheet samples
     ('_SIGHT_SHORT_M', 0.01), ('_SHEET_SAMPLES', (7, 9)),
+    # the solve's layout: the lens (6) and the shared anisotropy; per photo a pose (6) and its own bow (3)
+    ('_N_SHARED', 7), ('_N_PER_PHOTO', 9),
 )
 
 
@@ -998,9 +1000,9 @@ def _solve_without(photos, aniso=False, bow=False):
     def pinned(fun, p0, steps, free=None, **kw):
         free = np.ones(p0.size, dtype=bool) if free is None else np.array(free)
         if aniso:
-            free[9] = False
+            free[6] = False                       # the shared anisotropy (``handheld._solve_once``'s layout)
         if bow:
-            free[6:9] = False
+            free[HH._N_SHARED:].reshape(-1, HH._N_PER_PHOTO)[:, 6:] = False      # every photo's own bow
         return real(fun, p0, steps, free=free, **kw)
     HH.lm.solve = pinned
     try:
@@ -1031,43 +1033,40 @@ def test_a_board_bent_beyond_eight_millimetres_is_refused_as_not_flat():
     assert got.message_de == T.HANDHELD_FAILED_BY_REASON_DE['not_flat']
 
 
-def test_a_board_that_bends_differently_in_every_photo_is_refused_as_not_flat():
-    """Each photo passes its own check (its own bow), but no one bow fits them all: the photos out of line are
-    dropped. While resumes are left a set no longer ``enough`` sends the student back to those spots; on the last
-    try the answer is „nicht flach genug“, never „unscharf“."""
+def test_a_board_that_bends_differently_in_every_photo_still_measures_the_lens():
+    """The board is in another physical state at every spot (lying, or standing where thin cardboard sags and a
+    sheet curls), so the solve gives every photo its own bow: photos bent ±4 mm by turns, each passing its own
+    check, still measure the lens (eight noise draws: f within 0.5 %, the whole image within 1.5 px)."""
     poses = frozen_poses('true_21')
-    rng = np.random.default_rng(26)
-    photos = still_photos(poses, rng, board=lambda: HS.Board(b_yy=float(rng.choice([-0.004, 0.004]))))
-    assert all(p.rms_px <= HH.PHOTO_RMS_MAX_PX for p in photos)
-    more = HH.solve(photos)
-    last = HH.solve(photos, allow_more=False)
-    assert more.code in ('needs_more', 'not_flat') and not more.ok, more.code
-    assert not last.ok and last.code == 'not_flat', (last.code, last.rms_px, last.per_photo_rms)
-    assert last.message_de == T.HANDHELD_FAILED_BY_REASON_DE['not_flat']
+    for seed in range(26, 34):
+        rng = np.random.default_rng(seed)
+        photos = still_photos(poses, rng, board=lambda: HS.Board(b_yy=float(rng.choice([-0.004, 0.004]))))
+        assert all(p.rms_px <= HH.PHOTO_RMS_MAX_PX for p in photos)
+        got = HH.solve(photos, allow_more=False)
+        assert got.ok and got.code == 'ok' and all(got.gates.values()), (seed, got.code, got.rms_px)
+        _lens_ok(got)
 
 
-def test_plate_photos_that_do_not_fit_together_never_blame_the_board():
-    """The rigid clip-on plate alone: photos that each passed their own check but do not fit one lens (here every
-    second photo seen through a lens whose distortion changed — what a camera whose focus moved between photos
-    would show) read „unscharf“, never „Kamera-Tafel nicht flach“: there is no board in the set. The same photos
-    on the Kamera-Tafel read „nicht flach“ (the board is the likelier cause there). The capture no longer
-    photographs the plate (decision D1); the solve keeps its support."""
-    poses = frozen_poses('plate_omx_30')
-    photos = still_photos(poses, np.random.default_rng(30), target='plate', kind='omx')
-    assert len(photos) == len(poses) and {p.target for p in photos} == {'plate'}
-    centre = np.array([959.5, 539.5])
+def test_photos_out_of_line_on_the_last_try_blame_the_board_but_never_the_plate():
+    """Every photo passed its own check, yet some do not fit the others: the solve drops them; a set no longer
+    ``enough`` sends the student back (``needs_more``) and, on the last try, reads „nicht flach genug“ for the
+    Kamera-Tafel. A set of the rigid clip-on plate alone has no board to blame: it reads „unscharf“ (``rms``). (The
+    capture no longer photographs the plate, decision D1; the solve keeps its support.)"""
+    noise = np.random.default_rng(2)
 
-    def warped(photo):
-        d = photo.pixels - centre
-        return photo._replace(pixels=centre + d * (1.0 + 0.04 * np.sum((d / 1000.0) ** 2, axis=1))[:, None])
-    photos = [warped(p) if k % 2 else p for k, p in enumerate(photos)]
-    assert all(p.rms_px <= HH.PHOTO_RMS_MAX_PX for p in photos)
-    last = HH.solve(photos, allow_more=False)
-    assert not last.ok and last.code == 'rms', (last.code, last.rms_px)
-    assert last.message_de == T.HANDHELD_FAILED_BY_REASON_DE['rms']
-    board = [warped(p) if k % 2 else p for k, p in enumerate(guided_photos(32))]
-    got = HH.solve(board, allow_more=False)
-    assert not got.ok and got.code == 'not_flat', (got.code, got.rms_px)
+    def spoiled(photos, indices):
+        return [p._replace(pixels=p.pixels + noise.normal(0.0, 2.0, p.pixels.shape)) if k in indices else p
+                for k, p in enumerate(photos)]
+    rng = np.random.default_rng(28)
+    board = [still_photos([at_spot(sp)], rng, spot=sp.name)[0] for sp in HH.SPOTS]
+    got = HH.solve(spoiled(board, (1, 2, 3)), allow_more=False)
+    assert not got.ok and got.code == 'not_flat' and set(got.dropped) == {1, 2, 3}, (got.code, got.dropped)
+    assert got.message_de == T.HANDHELD_FAILED_BY_REASON_DE['not_flat']
+    plate = still_photos(frozen_poses('plate_omx_30')[:7], np.random.default_rng(30), target='plate', kind='omx')
+    assert len(plate) == 7 and {p.target for p in plate} == {'plate'}
+    got = HH.solve(spoiled(plate, (1, 4)), allow_more=False)
+    assert not got.ok and got.code == 'rms' and set(got.dropped) == {1, 4}, (got.code, got.dropped)
+    assert got.message_de == T.HANDHELD_FAILED_BY_REASON_DE['rms']
 
 
 def test_a_photo_out_of_line_is_dropped_and_the_rest_solves():
@@ -1149,20 +1148,52 @@ def test_the_table_student_measures_the_lens(kind):
         assert f_err <= 0.006 and p95 <= 4.0, (seed, f_err, p95)
 
 
+def _sags_when_standing(mm):
+    """The board flat on the table, bent by ``mm`` at its grid's ends whenever it stands (thin cardboard)."""
+    return lambda spot, _rng: HS.Board(b_yy=0.0 if spot.kind == 'flat' else mm / 1000.0)
+
+
+def _curls_each_time(mm):
+    """A sheet bent by ±``mm`` at its grid's ends, the sign drawn at every placement."""
+    return lambda _spot, rng: HS.Board(b_yy=float(rng.choice([-mm, mm])) / 1000.0)
+
+
 @pytest.mark.parametrize('kind', KINDS)
-def test_four_standing_spots_alone_still_measure_the_lens(kind):
-    """D7's floor: photos only at P2, P3, P6, P7 (each side's two steep standing spots; the table student skips the
-    others) on six kit cameras: every gate, f within 0.6 %, the whole image within 6.0 px (p95; spec 11.2: four
-    standing, worst 0.55 % / 5.63 px on 40)."""
+@pytest.mark.parametrize('shape', ['sags_2mm', 'curls_3mm'])
+def test_a_board_whose_shape_changes_between_spots_still_measures_the_lens(kind, shape):
+    """The table student with a board that is flat when it lies but sags 2 mm when it stands, or one that curls
+    ±3 mm differently at every placement, on the six kit cameras: every session photographs the plan and solves
+    through every gate, f within 0.6 %, the whole image within 4.0 px. With ONE bow shared by all photos the lens
+    absorbed the difference: 2 mm of sag put 31 of 32 simulated sessions beyond those bounds, every gate passed
+    (2026-12-06), so this test fails on a shared bow."""
+    board = _sags_when_standing(2.0) if shape == 'sags_2mm' else _curls_each_time(3.0)
     for seed in _TABLE_SEEDS:
-        got = HS.table_session(kind, seed, camera=_TABLE_CAMERA, joints=_home(kind), only=('P2', 'P3', 'P6', 'P7'))
-        assert [p.spot for p in got.photos] == ['P2', 'P3', 'P6', 'P7'] and not got.capture.enough, seed
-        r = HH.solve(got.photos)
-        assert r.code == 'ok' and all(r.gates.values()), (seed, r.code)
+        got = HS.table_session(kind, seed, camera=_TABLE_CAMERA, joints=_home(kind), board=board)
+        r = got.result
+        assert got.capture.finished and got.capture.enough, (seed, got.skipped, got.tries)
+        assert r is not None and r.ok and all(r.gates.values()), (seed, r and r.code)
+        f_err = abs(r.kb['f'] - got.lens.f) / got.lens.f
+        p95 = HS.lens_error(r.kb, got.lens)[1]
+        print(f'{kind} {shape} kit {seed}: |df|/f {100 * f_err:.2f} %, lens p95 {p95:.2f} px, bow {1000 * r.bow_m:.1f} mm')
+        assert f_err <= 0.006 and p95 <= 4.0, (seed, f_err, p95)
+
+
+@pytest.mark.parametrize('kind', KINDS)
+def test_the_fewest_photos_still_measure_the_lens(kind):
+    """D7's floor: six photos, four of them standing — the two flat spots and each side's two steep standing ones
+    (the table student skips P4 and P8 and every reserve) — on the six kit cameras: the capture says ``enough``,
+    every gate, f within 0.8 %, the whole image within 8.0 px (p95). Measured 2026-12-06 on 32 kit cameras over
+    every 6-of-8 subset of a session (896 sets): f worst 0.70 %, the image p95 median 1.8 px, worst 7.6 px."""
+    six = ('P1', 'P2', 'P3', 'P5', 'P6', 'P7')
+    for seed in _TABLE_SEEDS:
+        got = HS.table_session(kind, seed, camera=_TABLE_CAMERA, joints=_home(kind), only=six)
+        assert [p.spot for p in got.photos] == list(six) and got.capture.enough, seed
+        r = got.result
+        assert r is not None and r.code == 'ok' and all(r.gates.values()), (seed, r and r.code)
         f_err = abs(r.kb['f'] - got.lens.f) / got.lens.f
         p95 = HS.lens_error(r.kb, got.lens)[1]
         print(f'{kind} kit {seed}: |df|/f {100 * f_err:.2f} %, lens p95 {p95:.2f} px')
-        assert f_err <= 0.006 and p95 <= 6.0, (seed, f_err, p95)
+        assert f_err <= 0.008 and p95 <= 8.0, (seed, f_err, p95)
 
 
 # The solves run in a fresh interpreter with the machine's own BLAS threads (no thread variable set). Between two

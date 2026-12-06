@@ -307,10 +307,13 @@ def table_session(kind, seed, *, student=None, camera=None, board=None, joints=N
     after ``needs_more`` as the service does): the capture's plan for ``joints`` (the arm's five joints; ``None``
     unknown, and then the arm hides nothing), the student of :class:`TableStudent`, the kit's true camera.
     ``only``: the spot names the student photographs; it skips every other (the solve is then left to the
-    caller when the photos are not enough)."""
+    caller when the photos are not enough). ``board``: a :class:`Board`, or a callable ``(spot, rng) → Board``
+    drawn at every placement (a sheet that sags when it stands, or curls differently each time; its ``rng`` is
+    the session's own board stream, so the student's draws stay those of a rigid board)."""
     student = student or TableStudent()
     camera = camera or Camera()
-    board = board or Board()
+    shape = board if callable(board) else (lambda _spot, _rng, b=board or Board(): b)
+    board_rng = np.random.default_rng(seed * 7 + 2)
     rng = np.random.default_rng(seed * 7 + 1)
     lens, kit = kit_lens(kind, seed)
     capture = HH.Capture(kind, image_size=(W, H), joints=joints)
@@ -336,6 +339,7 @@ def table_session(kind, seed, *, student=None, camera=None, board=None, joints=N
             continue
         now += rng.uniform(*student.react_s)
         placed, spin = placed_spot(spot, rng, student)
+        board = shape(spot, board_rng)
         R_w, c = _world_pose(kit, placed, spin)
         Rc, tc = kit.cam.R @ R_w, kit.cam.R @ c + kit.cam.t
         hand = student.flat_hand if spot.kind == 'flat' else student.stand_hand

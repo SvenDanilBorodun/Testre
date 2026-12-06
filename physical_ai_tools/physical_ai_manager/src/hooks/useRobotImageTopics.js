@@ -14,21 +14,30 @@
 // indistinguishable from "asked, and there are none" — the Health-Check read
 // „keine erkannt" and the hero „Keine Kamera erkannt" on every fresh session.
 //
-// The answer is `null` until the robot has answered successfully (unknown,
-// never an empty list), the list after it. One shot per connection, never
-// polled: re-asked when the bridge comes back (a reconnect usually means the
-// stack restarted). NOT dispatched into Redux: writing `imageTopicList` from
-// here would hand the Aufnahme tab a list it did not ask for.
+// It answers `{ topics, searching }`: `topics` is `null` until the robot has
+// answered successfully (unknown, never an empty list), the list after it;
+// `searching` is true while an ask or one of its retries is still to come. One
+// answer per connection, never polled: a successful answer is never asked
+// again, a FAILED ask (an exception, or `success: false`: the service could not
+// look — the camera container may still be starting) is asked again after
+// RETRY_DELAYS_MS (2 s, then 5 s) and then left until the next connection; the
+// bridge coming back asks afresh (a reconnect usually means the stack
+// restarted). NOT dispatched into Redux: writing `imageTopicList` from here
+// would hand the Aufnahme tab a list it did not ask for.
 
 import { useEffect, useRef, useState } from 'react';
 import { useSelector } from 'react-redux';
 import { useRosServiceCaller } from './useRosServiceCaller';
+
+/** The waits before asking again after a failed ask (bounded: then not again this connection). */
+export const RETRY_DELAYS_MS = Object.freeze([2000, 5000]);
 
 export default function useRobotImageTopics({ enabled = true } = {}) {
   const { getImageTopicList } = useRosServiceCaller();
   const heartbeatStatus = useSelector((s) => s.tasks.heartbeatStatus);
   const connected = heartbeatStatus === 'connected';
   const [topics, setTopics] = useState(null);
+  const [searching, setSearching] = useState(false);
   // The latest caller, read by the one-shot effect without re-running it.
   const askRef = useRef(getImageTopicList);
   useEffect(() => { askRef.current = getImageTopicList; }, [getImageTopicList]);
@@ -36,26 +45,41 @@ export default function useRobotImageTopics({ enabled = true } = {}) {
   useEffect(() => {
     if (!enabled || !connected) {
       setTopics(null);
+      setSearching(false);
       return undefined;
     }
     let cancelled = false;
-    (async () => {
+    let timer = null;
+    setSearching(true);
+    const ask = async (failed) => {
+      let list = null;
       try {
         const res = await askRef.current();
-        if (cancelled) return;
         // `success === false` is the service reporting it could not look, which
         // is unknown — NOT zero cameras. Only a successful reply counts.
-        if (res && res.success) {
-          setTopics(Array.isArray(res.image_topic_list) ? res.image_topic_list : []);
-        } else {
-          setTopics(null);
-        }
+        if (res && res.success) list = Array.isArray(res.image_topic_list) ? res.image_topic_list : [];
       } catch {
-        if (!cancelled) setTopics(null);
+        list = null;
       }
-    })();
-    return () => { cancelled = true; };
+      if (cancelled) return;
+      if (list !== null) {
+        setTopics(list);
+        setSearching(false);
+        return;
+      }
+      setTopics(null);
+      if (failed < RETRY_DELAYS_MS.length) {
+        timer = setTimeout(() => { timer = null; ask(failed + 1); }, RETRY_DELAYS_MS[failed]);
+      } else {
+        setSearching(false);
+      }
+    };
+    ask(0);
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+    };
   }, [enabled, connected]);
 
-  return topics;
+  return { topics, searching };
 }

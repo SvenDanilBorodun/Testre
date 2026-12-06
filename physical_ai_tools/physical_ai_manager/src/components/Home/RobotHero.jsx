@@ -49,6 +49,9 @@ import { robotDisplayName, robotHelpText } from '../../utils/robotIdentity';
 
 const UrdfTwin = React.lazy(() => import('../UrdfTwin'));
 
+// The „Kamera" key's title while the robot has not yet answered which cameras it has.
+export const CAMERA_SEARCHING_DE = 'Kamera wird gesucht …';
+
 // Student-scoped: a personal preference about their own workspace, so it is
 // registered in utils/sessionScope.js::STUDENT_SCOPED_KEYS and scrubbed at
 // handover. `sessionScope.test.js` fails on any edubotics* key in none of the
@@ -100,8 +103,11 @@ export function streamUrlFor(topic, base) {
  *   topics, null until it answered. NOT `state.ros.imageTopicList`, which only
  *   the Aufnahme / Inferenz grid writes (a fresh session read [] there and the
  *   „Kamera" key stayed disabled until the student had opened one of those).
+ * @param {boolean} [camerasSearching] — the same hook: an ask (or one of its
+ *   bounded retries) is still to come, so „no topics" means „not answered
+ *   yet", never „no camera".
  */
-export default function RobotHero({ jointsLive = null, imageTopics = null }) {
+export default function RobotHero({ jointsLive = null, imageTopics = null, camerasSearching = false }) {
   const { piMode } = usePiMode();
   const rosHost = useSelector((s) => s.ros.rosHost);
   const heartbeatStatus = useSelector((s) => s.tasks.heartbeatStatus);
@@ -134,6 +140,12 @@ export default function RobotHero({ jointsLive = null, imageTopics = null }) {
   // this rig has no camera topic. Fall back to the twin for the session
   // WITHOUT rewriting their choice, so the camera comes back when it does.
   const effectiveView = view === VIEW_CAMERA && !cameraAvailable ? VIEW_TWIN : view;
+
+  // „Not answered yet" is not „no camera": while the robot is still being
+  // asked, the key says so.
+  let cameraKeyTitle = 'Keine Kamera erkannt';
+  if (cameraAvailable) cameraKeyTitle = 'Livebild der Kamera zeigen';
+  else if (connected && camerasSearching && imageTopics === null) cameraKeyTitle = CAMERA_SEARCHING_DE;
 
   // The stream is read only while the camera view is shown (one deliberate
   // click, see 2. above); the chip is live only while frames arrive.
@@ -217,7 +229,7 @@ export default function RobotHero({ jointsLive = null, imageTopics = null }) {
           onClick={pick(VIEW_CAMERA)}
           disabled={!cameraAvailable}
           aria-pressed={effectiveView === VIEW_CAMERA}
-          title={cameraAvailable ? 'Livebild der Kamera zeigen' : 'Keine Kamera erkannt'}
+          title={cameraKeyTitle}
         >
           Kamera
         </button>

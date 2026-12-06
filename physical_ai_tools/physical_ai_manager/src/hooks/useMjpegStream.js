@@ -28,8 +28,13 @@
 // connection, a non-2xx answer (a 401 tells the robot login first, through
 // features/piAuth::noteUnauthorized), no first frame within
 // FIRST_FRAME_TIMEOUT_MS, no frame within the stall limit (FRAME_STALL_MS, or
-// the caller's `stallMs`). It disconnects while the tab is hidden and connects
-// again when it shows. It answers `{ status, lost, reconnect }`: `status` is
+// the caller's `stallMs`). It disconnects while the tab is hidden, or while the
+// caller says `paused` (a picture that cannot come for a while, the calibration
+// preview while the robot solves: the last frame stays and no notice is shown),
+// and connects again when it shows. A caller that knows the picture's SOURCE is
+// alive (`sourceLive`) makes a lost picture reconnect at once and every
+// SOURCE_LIVE_RETRY_MS instead of waiting out the backoff. It answers
+// `{ status, lost, reconnect }`: `status` is
 // 'connecting' | 'live' | 'reconnecting', `lost` turns true once it has been
 // reconnecting for RECONNECT_NOTICE_MS without a frame; both are set in state
 // only when they change. `reconnect()` is for a caller that knows better (the
@@ -45,6 +50,7 @@ import {
   FIRST_FRAME_TIMEOUT_MS,
   FRAME_STALL_MS,
   RECONNECT_NOTICE_MS,
+  SOURCE_LIVE_RETRY_MS,
   boundaryFromContentType,
   createMjpegParser,
   reconnectDelayMs,
@@ -122,7 +128,7 @@ function createBlobSlot(getImg) {
 
 // One reader for one URL: the connection, its watchdog, the reconnect wait and
 // the lost notice. Plain closures; the hook only starts and disposes it.
-function startReader({ url, getImg, stallMs, startDelayMs, nextAttempt, report }) {
+function startReader({ url, getImg, stallMs, startDelayMs, nextAttempt, report, paused: initiallyPaused }) {
   let disposed = false;
   let ctrl = null;
   let watchdog = null;
@@ -130,7 +136,10 @@ function startReader({ url, getImg, stallMs, startDelayMs, nextAttempt, report }
   let lostTimer = null;
   let failures = 0;
   let phase = 'connecting';
-  let hidden = hiddenNow();
+  // Held = no connection, no wait, no notice: the tab is hidden or the caller paused.
+  let docHidden = hiddenNow();
+  let paused = Boolean(initiallyPaused);
+  const isHeld = () => docHidden || paused;
   const blobs = createBlobSlot(getImg);
 
   const setPhase = (next) => { phase = next; report.status(next); };
@@ -175,7 +184,7 @@ function startReader({ url, getImg, stallMs, startDelayMs, nextAttempt, report }
     closeConnection();
     failures += 1;
     markReconnecting();
-    if (!hidden) connectLater(reconnectDelayMs(failures));
+    if (!isHeld()) connectLater(reconnectDelayMs(failures));
   }
 
   async function read(c, requestUrl, watch) {
@@ -227,7 +236,7 @@ function startReader({ url, getImg, stallMs, startDelayMs, nextAttempt, report }
   }
 
   function connect() {
-    if (disposed || hidden) return;
+    if (disposed || isHeld()) return;
     closeConnection();
     clearRetry();
     if (typeof fetch !== 'function' || typeof AbortController !== 'function') return;
@@ -245,25 +254,34 @@ function startReader({ url, getImg, stallMs, startDelayMs, nextAttempt, report }
     read(c, withStreamToken(url, Date.now(), nextAttempt()), watch);
   }
 
-  function onVisibility() {
-    const nowHidden = hiddenNow();
-    if (nowHidden === hidden || disposed) return;
-    hidden = nowHidden;
-    if (hidden) {
+  // Change what holds the reader; a hold that begins closes everything, one
+  // that ends connects at once (a fresh backoff).
+  function changeHold(apply) {
+    if (disposed) return;
+    const wasHeld = isHeld();
+    apply();
+    const held = isHeld();
+    if (held && !wasHeld) {
       closeConnection();
       clearRetry();
       clearLostTimer();
-      return;
+    } else if (!held && wasHeld) {
+      failures = 0;
+      if (phase !== 'connecting') markReconnecting();
+      connect();
     }
-    failures = 0;
-    if (phase !== 'connecting') markReconnecting();
-    connect();
+  }
+
+  function onVisibility() {
+    const nowHidden = hiddenNow();
+    if (nowHidden === docHidden) return;
+    changeHold(() => { docHidden = nowHidden; });
   }
 
   if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisibility);
   setPhase('connecting');
   report.lost(false);
-  if (!hidden) {
+  if (!isHeld()) {
     if (startDelayMs > 0) connectLater(startDelayMs);
     else connect();
   }
@@ -275,7 +293,14 @@ function startReader({ url, getImg, stallMs, startDelayMs, nextAttempt, report }
       closeConnection();
       clearRetry();
       if (phase !== 'connecting') markReconnecting();
-      if (!hidden) connect();
+      if (!isHeld()) connect();
+    },
+    setPaused(next) {
+      const want = Boolean(next);
+      if (want === paused) return;
+      // A paused picture is not lost: it cannot come for a while, by design.
+      if (want) report.lost(false);
+      changeHold(() => { paused = want; });
     },
     dispose() {
       disposed = true;
@@ -291,15 +316,31 @@ function startReader({ url, getImg, stallMs, startDelayMs, nextAttempt, report }
 /**
  * Read the MJPEG stream at `url` (without a `t` token) into `imgRef.current`.
  * Options: `enabled` (default true), `stallMs` (default FRAME_STALL_MS),
- * `startDelayMs` (default 0: the first connection waits this long).
+ * `startDelayMs` (default 0: the first connection waits this long), `paused`
+ * (default false: no connection, the last frame kept, no notice), `sourceLive`
+ * (true: the picture's source is known alive, so a lost picture reconnects at
+ * once and every SOURCE_LIVE_RETRY_MS; anything else changes nothing).
  */
-export default function useMjpegStream(url, imgRef, { enabled = true, stallMs = FRAME_STALL_MS, startDelayMs = 0 } = {}) {
+export default function useMjpegStream(url, imgRef, {
+  enabled = true,
+  stallMs = FRAME_STALL_MS,
+  startDelayMs = 0,
+  paused = false,
+  sourceLive,
+} = {}) {
   const [status, setStatus] = useState('connecting');
   const [lost, setLost] = useState(false);
   const statusRef = useRef('connecting');
   const lostRef = useRef(false);
   const attemptRef = useRef(0);
   const readerRef = useRef(null);
+  // Declared before the reader's effect: a new reader starts with the current
+  // value, and a change reaches the running reader without restarting it.
+  const pausedRef = useRef(Boolean(paused));
+  useEffect(() => {
+    pausedRef.current = Boolean(paused);
+    if (readerRef.current) readerRef.current.setPaused(paused);
+  }, [paused]);
 
   // Stable reporters: state is written only when a value changes.
   const reportRef = useRef(null);
@@ -339,6 +380,7 @@ export default function useMjpegStream(url, imgRef, { enabled = true, stallMs = 
         return n;
       },
       report,
+      paused: pausedRef.current,
     });
     readerRef.current = reader;
     return () => {
@@ -350,6 +392,15 @@ export default function useMjpegStream(url, imgRef, { enabled = true, stallMs = 
   const reconnect = useCallback(() => {
     if (readerRef.current) readerRef.current.reconnect();
   }, []);
+
+  // A lost picture whose source is alive: the outage was the stream's, so do
+  // not wait out a backoff of up to 15 s; try now, and again while it stays lost.
+  useEffect(() => {
+    if (!lost || sourceLive !== true) return undefined;
+    reconnect();
+    const timer = setInterval(reconnect, SOURCE_LIVE_RETRY_MS);
+    return () => clearInterval(timer);
+  }, [lost, sourceLive, reconnect]);
 
   return { status, lost, reconnect };
 }

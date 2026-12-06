@@ -152,6 +152,28 @@ describe('HandheldView — the Kamera-Tafel', () => {
     expect(fake.requests[0].aborted).toBe(true);
   });
 
+  it('a robot from 2.41.4 to 2.41.6 solving (its `next` is null: the set is complete) pauses the picture too', async () => {
+    vi.useFakeTimers();
+    const { rerender } = render(<HandheldView handheld={view(TAFEL)} onCancel={() => {}} />);
+    await tick();
+    fake.pushFrames(1);
+    await tick();
+    rerender(<HandheldView handheld={view({ ...TAFEL, photos: 15, next: null })} onCancel={() => {}} />);
+    await tick();
+    expect(fake.requests[0].aborted).toBe(true);
+    await tick(PREVIEW_STALL_MS + RECONNECT_NOTICE_MS + 10000);
+    expect(screen.queryByText(CALIBRATION_DE.HANDHELD_PICTURE_MISSING)).toBeNull();
+    expect(fake.requests).toHaveLength(1);
+  });
+
+  it('a malformed `next` is not taken for a finished set', async () => {
+    vi.useFakeTimers();
+    render(<HandheldView handheld={view({ ...TAFEL, next: { kind: 'unknown' } })} onCancel={() => {}} />);
+    await tick();
+    expect(fake.requests).toHaveLength(1);
+    expect(fake.requests[0].aborted).toBe(false);
+  });
+
   it('the next area\'s motion stops under reduced motion (motion-safe only)', () => {
     render(<HandheldView handheld={view(TAFEL)} onCancel={() => {}} />);
     const next = within(screen.getByRole('list', { name: CALIBRATION_DE.HANDHELD_GRID }))
@@ -204,6 +226,35 @@ describe('TablePlanView — „Kamera mit der Tafel vermessen“', () => {
     fake.pushFrames(1);
     await tick();
     expect(screen.queryByText(CALIBRATION_DE.HANDHELD_PICTURE_MISSING)).toBeNull();
+  });
+
+  it('while the robot solves (no spot open) the picture keeps its last frame, its stream closes and nothing says it is lost', async () => {
+    // service.py: the capture's end sets `run.solving`, the looks stop and the
+    // state keeps `handheld.preview` until the result; the Pi's solve time is
+    // unmeasured. A stream with no frames there is not a lost picture.
+    vi.useFakeTimers();
+    const solvingPlan = PLAN.map((p) => ({ ...p, status: p.status === 'skipped' ? 'skipped' : 'done' }));
+    const { rerender } = render(
+      <HandheldView handheld={view(TABLE)} onCancel={() => {}} onSkipSpot={() => {}} />,
+    );
+    await tick();
+    fake.pushFrames(1);
+    await tick();
+    const shown = screen.getByRole('img', { name: CALIBRATION_DE.HANDHELD_PICTURE }).getAttribute('src');
+    rerender(
+      <HandheldView handheld={view({ ...TABLE, plan: solvingPlan, spot: null, ghost: null, photos: 3 })}
+        onCancel={() => {}} onSkipSpot={() => {}} />,
+    );
+    await tick();
+    expect(fake.requests[0].aborted).toBe(true);
+    await tick(PREVIEW_STALL_MS + RECONNECT_NOTICE_MS + 60000);
+    expect(screen.queryByText(CALIBRATION_DE.HANDHELD_PICTURE_MISSING)).toBeNull();
+    expect(screen.getByRole('img', { name: CALIBRATION_DE.HANDHELD_PICTURE }).getAttribute('src')).toBe(shown);
+    expect(fake.requests).toHaveLength(1);
+    // „needs_more": the capture resumes and so does the picture, at once.
+    rerender(<HandheldView handheld={view(TABLE)} onCancel={() => {}} onSkipSpot={() => {}} />);
+    await tick();
+    expect(fake.requests).toHaveLength(2);
   });
 
   it('draws the ghost where the robot says, in capture pixels, the foot of a standing spot thicker', () => {

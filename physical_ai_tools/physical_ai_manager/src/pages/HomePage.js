@@ -78,7 +78,7 @@ export default function HomePage() {
   // Asked once for the page and shared the same way: the Health-Check's
   // „Kameras" row and the hero's „Kamera" key count the same answer (null
   // until the robot answered; never the Aufnahme tab's Redux list).
-  const imageTopics = useRobotImageTopics({ enabled: !cloudOnly });
+  const { topics: imageTopics, searching: camerasSearching } = useRobotImageTopics({ enabled: !cloudOnly });
   const { work, loading } = useStudentWork();
 
   // Purely cosmetic, and deliberately not a Redux value: nothing else cares.
@@ -118,7 +118,7 @@ export default function HomePage() {
               „Deine Arbeit" — which is cloud data — sits beside it. */}
           {!cloudOnly && (
             <div className="su-home__hero col-span-12 lg:col-start-1 lg:col-end-8 lg:row-start-1 lg:row-end-3">
-              <RobotHero jointsLive={jointsLive} imageTopics={imageTopics} />
+              <RobotHero jointsLive={jointsLive} imageTopics={imageTopics} camerasSearching={camerasSearching} />
             </div>
           )}
 

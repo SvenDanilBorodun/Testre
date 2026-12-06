@@ -74,6 +74,9 @@ function CameraFeedOverlay({
   const [naturalSize, setNaturalSize] = useState({ w: 0, h: 0 });
   const naturalSizeRef = useRef(naturalSize);
   const [isFrozen, setIsFrozen] = useState(false);
+  // The F24 ping has delivered at least once since it subscribed: with
+  // `!isFrozen`, the camera topic is alive on the ROS side.
+  const [topicSeen, setTopicSeen] = useState(false);
   // Inline rename of the Ziel the last click created:
   // { entryId, value, leftPct, topPct } | null. While it is open, image clicks
   // are ignored, so one field never races a second service call.
@@ -94,7 +97,9 @@ function CameraFeedOverlay({
   const streamUrl = !cloudOnly && piModeResolved && topic
     ? videoStreamUrl(topic, { base: videoStreamBase(rosHost, piMode), quality: STREAM_QUALITY })
     : '';
-  const { lost, reconnect } = useMjpegStream(streamUrl, imgRef);
+  // A lost picture whose topic is alive (the F24 ping) reconnects at once
+  // instead of waiting out a backoff of up to 15 s after a long outage.
+  const { lost, reconnect } = useMjpegStream(streamUrl, imgRef, { sourceLive: topicSeen && !isFrozen });
 
   // Every frame is a new image, so its size is read at each load; state is
   // written only when the size really changes (a mid-session resolution
@@ -127,6 +132,7 @@ function CameraFeedOverlay({
     const onMsg = () => {
       lastSeenMs = Date.now();
       setIsFrozen(false);
+      setTopicSeen(true);
     };
     subscription.subscribe(onMsg);
     const intervalId = setInterval(() => {
@@ -135,6 +141,7 @@ function CameraFeedOverlay({
     }, 1000);
     return () => {
       clearInterval(intervalId);
+      setTopicSeen(false);
       try {
         subscription.unsubscribe();
       } catch (e) {

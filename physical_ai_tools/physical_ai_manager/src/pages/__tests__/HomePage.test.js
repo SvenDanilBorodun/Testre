@@ -62,6 +62,8 @@ let mockCalibrationResult = null;
 let mockCalibrationThrows = false;
 let mockTopicListResult = null;
 let mockTopicListCalls = 0;
+// When non-empty, the next answers in order (null = the call throws).
+let mockTopicListAnswers = [];
 // NAMED export, mirroring the real module. A `default:` mock here compiled
 // fine under vitest and let a broken production import ship — the bundler
 // caught it, the suite did not. Mock the shape that exists.
@@ -73,8 +75,9 @@ vi.mock('../../hooks/useRosServiceCaller', () => ({
       : Promise.resolve(mockCalibrationResult)),
     getImageTopicList: () => {
       mockTopicListCalls += 1;
-      return mockTopicListResult
-        ? Promise.resolve(mockTopicListResult)
+      const answer = mockTopicListAnswers.length ? mockTopicListAnswers.shift() : mockTopicListResult;
+      return answer
+        ? Promise.resolve(answer)
         : Promise.reject(new Error('kein Dienst'));
     },
   }),
@@ -145,6 +148,7 @@ beforeEach(() => {
   mockCalibrationThrows = false;
   mockTopicListResult = null;
   mockTopicListCalls = 0;
+  mockTopicListAnswers = [];
   mockDatasets = null;
   mockTrainings = null;
   mockWorkflows = null;
@@ -336,6 +340,60 @@ describe('HomePage — the hero\'s camera', () => {
     expect(mockTopicListCalls).toBe(1);
     // ... and the page hands nothing to the Aufnahme tab's Redux list.
     expect(getState().ros.imageTopicList).toEqual([]);
+  });
+
+  it('until the robot answers, the Kamera key says it is searching, not that there is no camera', async () => {
+    mockTopicListAnswers = [null];
+    renderHome({});
+    // The first ask fails: still searching (a retry is on its way), never „Keine Kamera erkannt".
+    await waitFor(() => expect(mockTopicListCalls).toBe(1));
+    expect(screen.getByRole('button', { name: 'Kamera' })).toHaveAttribute('title', 'Kamera wird gesucht …');
+    expect(screen.queryByTitle('Keine Kamera erkannt')).toBeNull();
+  });
+
+  it('a failed ask is retried after 2 s and 5 s, then given up until the next connection', async () => {
+    // Only setTimeout: the header's HeartbeatStatus interval must keep the page connected.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    renderHome({});
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(mockTopicListCalls).toBe(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1999); });
+    expect(mockTopicListCalls).toBe(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    expect(mockTopicListCalls).toBe(2);
+    await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+    expect(mockTopicListCalls).toBe(3);
+    await act(async () => { await vi.advanceTimersByTimeAsync(120000); });
+    expect(mockTopicListCalls).toBe(3);
+    // Given up: unknown stays „—" in the Health-Check, and the key no longer claims to search.
+    expect(screen.getByRole('button', { name: 'Kamera' })).toHaveAttribute('title', 'Keine Kamera erkannt');
+    const row = screen.getAllByRole('listitem').find((li) => li.textContent.includes('Kameras'));
+    expect(row).toHaveTextContent('—');
+  });
+
+  it('a retry that succeeds offers the camera; „success: false" counts as a failed ask', async () => {
+    // Only setTimeout: the header's HeartbeatStatus interval must keep the page connected.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    mockTopicListAnswers = [{ success: false, message: 'noch nicht bereit' }];
+    mockTopicListResult = { success: true, image_topic_list: ['/scene/image_raw'] };
+    renderHome({});
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(screen.getByRole('button', { name: 'Kamera' })).toBeDisabled();
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+    expect(mockTopicListCalls).toBe(2);
+    expect(screen.getByRole('button', { name: 'Kamera' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Kamera' })).toHaveAttribute('title', 'Livebild der Kamera zeigen');
+  });
+
+  it('a successful answer is never asked again (not polled)', async () => {
+    // Only setTimeout: the header's HeartbeatStatus interval must keep the page connected.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    mockTopicListResult = { success: true, image_topic_list: [] };
+    renderHome({});
+    await act(async () => { await vi.advanceTimersByTimeAsync(120000); });
+    expect(mockTopicListCalls).toBe(1);
+    // Answered, and no camera: now it may say so.
+    expect(screen.getByRole('button', { name: 'Kamera' })).toHaveAttribute('title', 'Keine Kamera erkannt');
   });
 
   it('without an answer the camera stays unavailable and the Health-Check says „—"', async () => {

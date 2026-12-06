@@ -22,6 +22,7 @@ import {
   FIRST_FRAME_TIMEOUT_MS,
   FRAME_STALL_MS,
   RECONNECT_NOTICE_MS,
+  SOURCE_LIVE_RETRY_MS,
 } from '../../utils/mjpegStream';
 import { installFakeMjpegFetch, tokenOf } from './fakeMjpegFetch';
 
@@ -273,6 +274,24 @@ describe('useMjpegStream — reconnecting', () => {
     expect(fake.live()).toHaveLength(1);
   });
 
+  it('reconnect() resets the backoff: after a long outage it connects at once and the next wait is 0.5 s again', async () => {
+    fake.restore();
+    let failing = true;
+    fake = installFakeMjpegFetch({ respond: () => (failing ? { status: 502 } : null) });
+    render(<Probe />);
+    await flush();
+    await flush(500 + 1000 + 2000 + 5000 + 10000); // the wait is now 15 s
+    const n = fake.requests.length;
+    act(() => { api.reconnect(); });
+    await flush();
+    expect(fake.requests.length).toBe(n + 1);
+    await flush(499);
+    expect(fake.requests.length).toBe(n + 1);
+    await flush(1);
+    expect(fake.requests.length).toBe(n + 2);
+    failing = false;
+  });
+
   it('reconnect() opens a new connection at once', async () => {
     render(<Probe />);
     await flush();
@@ -369,6 +388,93 @@ describe('useMjpegStream — lost, hidden, unmount', () => {
     render(<Probe options={{ enabled: false }} />);
     await flush(10000);
     expect(fake.requests).toHaveLength(0);
+  });
+
+  it('paused: the connection closes, the last frame stays, no notice however long; resumed: connected at once', async () => {
+    const { rerender } = render(<Probe options={{ paused: false }} />);
+    await flush();
+    fake.pushFrames(1);
+    await flush();
+    rerender(<Probe options={{ paused: true }} />);
+    await flush();
+    expect(fake.requests[0].aborted).toBe(true);
+    expect(img().getAttribute('src')).toBe('blob:fake/1');
+    await flush(60000);
+    expect(fake.requests).toHaveLength(1);
+    expect(img().dataset.lost).toBe('false');
+    rerender(<Probe options={{ paused: false }} />);
+    await flush();
+    expect(fake.requests).toHaveLength(2);
+    fake.pushFrames(1);
+    await flush();
+    expect(img().dataset.status).toBe('live');
+  });
+
+  it('paused while the picture is lost takes the notice away', async () => {
+    const { rerender } = render(<Probe options={{ paused: false }} />);
+    await flush();
+    fake.pushFrames(1);
+    await flush();
+    fake.end();
+    await flush(RECONNECT_NOTICE_MS);
+    expect(img().dataset.lost).toBe('true');
+    rerender(<Probe options={{ paused: true }} />);
+    await flush();
+    expect(img().dataset.lost).toBe('false');
+  });
+
+  it('mounted paused, it opens nothing until resumed', async () => {
+    const { rerender } = render(<Probe options={{ paused: true }} />);
+    await flush(10000);
+    expect(fake.requests).toHaveLength(0);
+    rerender(<Probe options={{ paused: false }} />);
+    await flush();
+    expect(fake.requests).toHaveLength(1);
+  });
+
+  it('a lost picture whose source is known alive reconnects at once and then every SOURCE_LIVE_RETRY_MS', async () => {
+    fake.restore();
+    let failing = true;
+    fake = installFakeMjpegFetch({ respond: () => (failing ? { status: 502 } : null) });
+    const { rerender } = render(<Probe options={{ sourceLive: false }} />);
+    await flush();
+    await flush(500 + 1000 + 2000 + 5000 + 10000); // lost, the wait is 15 s
+    expect(img().dataset.lost).toBe('true');
+    const n = fake.requests.length;
+    failing = false;
+    rerender(<Probe options={{ sourceLive: true }} />);
+    await flush();
+    expect(fake.requests.length).toBe(n + 1); // at once, not after up to 15 s
+    fake.pushFrames(1);
+    await flush();
+    expect(img().dataset.lost).toBe('false');
+    expect(img().dataset.status).toBe('live');
+  });
+
+  it('a live source keeps nudging a lost picture every SOURCE_LIVE_RETRY_MS', async () => {
+    fake.restore();
+    fake = installFakeMjpegFetch({ respond: () => ({ status: 502 }) });
+    render(<Probe options={{ sourceLive: true }} />);
+    await flush();
+    await flush(500 + 1000 + 2000 + 5000 + 10000);
+    const n = fake.requests.length;
+    await flush(SOURCE_LIVE_RETRY_MS);
+    // Each nudge starts a fresh backoff (0.5, 1, 2 s): at most four requests
+    // per SOURCE_LIVE_RETRY_MS against a server that keeps refusing.
+    expect(fake.requests.length).toBeGreaterThanOrEqual(n + 1);
+    expect(fake.requests.length).toBeLessThanOrEqual(n + 4);
+  });
+
+  it('a live source leaves a live picture alone', async () => {
+    render(<Probe options={{ sourceLive: true }} />);
+    await flush();
+    for (let i = 0; i < 15; i += 1) {
+      fake.pushFrames(1);
+      // eslint-disable-next-line no-await-in-loop
+      await flush(1000);
+    }
+    expect(fake.requests).toHaveLength(1);
+    expect(img().dataset.status).toBe('live');
   });
 
   it('a start delay holds the first connection back', async () => {

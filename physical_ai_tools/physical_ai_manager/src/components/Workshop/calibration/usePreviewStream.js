@@ -12,6 +12,8 @@
 // sees every frame and reconnects by itself when the stream ends, breaks or
 // stalls (it replaced this file's own retry after an `<img>` error, which never
 // fired for a stream that ended); while the picture is lost the view says so.
+// While the robot solves (its capture complete), the picture cannot come: the
+// view pauses the reader (the last frame stays, no connection, no sentence).
 // Shared by the two views that show it (HandheldView's KameraTafel and
 // TablePlanView), so neither imports the other.
 
@@ -25,10 +27,13 @@ import { videoStreamBase } from '../../../utils/piMode';
 // reconnect a healthy preview.
 export const PREVIEW_STALL_MS = 10000;
 
-/** `{ imgRef, streamUrl, lost }` of the stream of `topic` ('' streams nothing). */
-export function usePreviewStream(topic) {
+/**
+ * `{ imgRef, streamUrl, lost }` of the stream of `topic` ('' streams nothing);
+ * `paused` while the robot solves.
+ */
+export function usePreviewStream(topic, { paused = false } = {}) {
   const imgRef = useRef(null);
   const streamUrl = videoStreamUrl(topic, { base: videoStreamBase() });
-  const { lost } = useMjpegStream(streamUrl, imgRef, { stallMs: PREVIEW_STALL_MS });
+  const { lost } = useMjpegStream(streamUrl, imgRef, { stallMs: PREVIEW_STALL_MS, paused });
   return { imgRef, streamUrl, lost };
 }

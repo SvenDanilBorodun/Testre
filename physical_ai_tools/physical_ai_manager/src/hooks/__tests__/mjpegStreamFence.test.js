@@ -7,8 +7,11 @@
 
 // The camera-stream fence (release 2.41.9). A `/video/stream` URL handed to an
 // `<img src>` froze when its stream ended (one `load`, no `error`, measured in
-// Chromium 151); every picture is therefore read by hooks/useMjpegStream. This
-// file keeps it that way, from the source:
+// Chromium 151); every web_video_server picture is therefore read by
+// hooks/useMjpegStream. (The Pi System tab's setup preview is the pi-agent's
+// own MJPEG at /api/system/cameras/preview, not web_video_server, and is the
+// one known exception; CLAUDE.md names it.) This file keeps it that way, from
+// the source:
 //   1. utils/mjpegStream.js is the ONE place a stream URL (`/stream?`) is
 //      spelled in code (comments do not count);
 //   2. every file that builds a stream URL (`videoStreamUrl(` or
@@ -79,7 +82,7 @@ const STREAM_FILES = FILES.filter((f) => {
   return calls(ast, 'videoStreamUrl') || calls(ast, 'videoStreamBase');
 });
 
-describe('every camera picture goes through the stream reader', () => {
+describe('every web_video_server camera picture goes through the stream reader', () => {
   it('spells a stream URL in exactly one place', () => {
     const spelling = FILES.filter((f) => codeStrings(f.source).some((s) => s.includes('/stream?')));
     expect(spelling.map((f) => f.rel)).toEqual(['utils/mjpegStream.js']);

@@ -78,7 +78,8 @@ function Ghost({ ghost, inPlace }) {
 
 function Picture({ handheld, rotation }) {
   const { preview, ghost, match } = handheld;
-  const stream = usePreviewStream(preview ? preview.topic : '');
+  // While the robot solves (no spot open) the picture cannot come: paused.
+  const stream = usePreviewStream(preview ? preview.topic : '', { paused: Boolean(handheld.captureComplete) });
   const ratio = preview ? `${preview.width} / ${preview.height}` : `${ghost ? ghost.image[0] : 16} / ${ghost ? ghost.image[1] : 9}`;
   return (
     <figure className="flex flex-col gap-1">

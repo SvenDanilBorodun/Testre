@@ -49,13 +49,16 @@ vi.mock('../../../utils/rosConnectionManager', () => ({
   default: { get ros() { return mockRos; } },
 }));
 
-// roslib Topic: a subscription that never delivers (a camera topic gone quiet).
+// roslib Topic: delivers nothing by itself (a camera topic gone quiet); a test
+// delivers a message through `mockTopicMessage()`.
+let mockTopicCallback = null;
+const mockTopicMessage = () => { if (mockTopicCallback) mockTopicCallback({}); };
 vi.mock('roslib', () => ({
   __esModule: true,
   default: {
     Topic: function TopicMock() {
-      this.subscribe = () => {};
-      this.unsubscribe = () => {};
+      this.subscribe = (cb) => { mockTopicCallback = cb; };
+      this.unsubscribe = () => { mockTopicCallback = null; };
     },
   },
 }));
@@ -66,6 +69,7 @@ beforeEach(() => {
   mockState = { ros: { rosHost: '192.168.0.5' }, workshop: { detections: [] } };
   mockPiState = { piMode: false, piModeResolved: true };
   mockRos = null;
+  mockTopicCallback = null;
   fake = installFakeMjpegFetch();
 });
 
@@ -160,6 +164,27 @@ describe('CameraFeedOverlay — the stream reader (2.41.9)', () => {
     await tick();
     expect(fake.requests.length).toBe(before + 1);
     expect(fake.requests[before - 1].aborted).toBe(true);
+  });
+
+  it('after a long outage, the camera topic seen alive again reconnects a lost picture at once', async () => {
+    // A minute of failures leaves the reader's backoff at 15 s; nothing reset it
+    // when the source came back. The F24 ping is the page's own liveness signal.
+    vi.useFakeTimers();
+    fake.restore();
+    let failing = true;
+    fake = installFakeMjpegFetch({ respond: () => (failing ? { status: 502 } : null) });
+    mockRos = { isConnected: true };
+    render(<CameraFeedOverlay camera="scene" />);
+    await tick(70000);
+    expect(screen.getByText(STREAM_RECONNECTING_DE)).toBeInTheDocument();
+    const before = fake.requests.length;
+    failing = false;
+    act(() => { mockTopicMessage(); });
+    await tick();
+    expect(fake.requests.length).toBe(before + 1);
+    fake.pushFrames(1);
+    await tick();
+    expect(screen.queryByText(STREAM_RECONNECTING_DE)).toBeNull();
   });
 
   it('reads the picture size from every frame, so the click mapping follows a new resolution', async () => {

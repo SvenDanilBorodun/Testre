@@ -233,6 +233,23 @@ describe('ImageGridCell — bare (Aufnahme stage tiles)', () => {
     expect(fake.requests[1].url).not.toBe(fake.requests[0].url);
   });
 
+  test('a lost picture whose camera the page knows to be delivering reconnects at once (sourceLive)', async () => {
+    vi.useFakeTimers();
+    fake.restore();
+    let failing = true;
+    fake = installFakeMjpegFetch({ respond: () => (failing ? { status: 502 } : null) });
+    const cell = (live) => (
+      <ImageGridCell bare topic="/gripper/image_raw" idx={1} isActive sourceLive={live} onClose={noop} onPlusClick={noop} />
+    );
+    const { rerender } = render(cell(false));
+    await act(async () => { await vi.advanceTimersByTimeAsync(500 + 1000 + 2000 + 5000 + 10000); });
+    const before = fake.requests.length;
+    failing = false;
+    rerender(cell(true));
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(fake.requests.length).toBe(before + 1);
+  });
+
   test('the side cells still connect after the centre one', async () => {
     vi.useFakeTimers();
     render(<ImageGridCell topic="/gripper/image_raw" idx={0} isActive onClose={noop} onPlusClick={noop} />);

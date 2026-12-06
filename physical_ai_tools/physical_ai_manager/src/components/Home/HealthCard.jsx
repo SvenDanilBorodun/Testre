@@ -84,7 +84,12 @@ export default function HealthCard({ jointsLive = null, cloudOnly = false, image
   // would read as "measured, and there is nothing".
   const [calibration, setCalibration] = useState(null);
   const cameraCount = Array.isArray(imageTopics) ? imageTopics.length : null;
-  const askedForRef = useRef(null);
+  // The latest caller, read by the one-shot effect without re-running it: an
+  // effect keyed on the function's identity was cancelled by any re-render while
+  // the ask was in flight, and its guard never asked again, so the answer was
+  // dropped and the row stayed „—" (seen once the page re-rendered more often).
+  const askCalibrationRef = useRef(getCalibrationStatus);
+  useEffect(() => { askCalibrationRef.current = getCalibrationStatus; }, [getCalibrationStatus]);
 
   // One shot per connection. Re-asked when the bridge comes back, because a
   // reconnect usually means the stack restarted and the answer may have
@@ -92,16 +97,12 @@ export default function HealthCard({ jointsLive = null, cloudOnly = false, image
   useEffect(() => {
     if (cloudOnly || !connected) {
       setCalibration(null);
-      askedForRef.current = null;
       return undefined;
     }
-    if (askedForRef.current === heartbeatStatus) return undefined;
-    askedForRef.current = heartbeatStatus;
-
     let cancelled = false;
     (async () => {
       try {
-        const res = await getCalibrationStatus();
+        const res = await askCalibrationRef.current();
         if (cancelled || !res) return;
         setCalibration({
           intrinsic: !!res.has_scene_intrinsics,
@@ -114,7 +115,7 @@ export default function HealthCard({ jointsLive = null, cloudOnly = false, image
       }
     })();
     return () => { cancelled = true; };
-  }, [cloudOnly, connected, heartbeatStatus, getCalibrationStatus]);
+  }, [cloudOnly, connected]);
 
   const health = useMemo(() => {
     const roles = expectedCameraRoles(caps);

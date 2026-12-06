@@ -103,7 +103,7 @@ function PlateGrid({ handheld, onCancel, disabled }) {
 // ── the Kamera-Tafel held in front of the camera (2.41.4–2.41.6): the live picture ──
 function LivePicture({ handheld }) {
   const { preview, cols, rows } = handheld;
-  const { imgRef, streamUrl, lost } = usePreviewStream(preview.topic);
+  const { imgRef, streamUrl, lost } = usePreviewStream(preview.topic, { paused: Boolean(handheld.captureComplete) });
   const done = new Set((handheld.areasDone || []).map(([c, r]) => `${c}:${r}`));
   const next = handheld.next && handheld.next.kind === 'area' ? `${handheld.next.area[0]}:${handheld.next.area[1]}` : null;
   const cells = [];

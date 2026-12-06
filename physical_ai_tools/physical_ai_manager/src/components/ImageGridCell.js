@@ -90,6 +90,10 @@ export default function ImageGridCell({
   // Optional: called once when a picture reported lost shows a frame again
   // (the reader reconnected by itself), so the parent can drop its fallback.
   onStreamRecovered,
+  // Optional: true while the page knows this camera is delivering (the
+  // Aufnahme page's /edubotics/signal_status), so a lost picture reconnects at
+  // once instead of waiting out the reader's backoff. Undefined changes nothing.
+  sourceLive,
 }) {
   const rosHost = useSelector((state) => state.ros.rosHost);
   // Orange Pi: MJPEG rides the same-origin /video proxy instead of :8080.
@@ -110,6 +114,7 @@ export default function ImageGridCell({
   // replaces the F26 cancel-token effect that appended an <img src=stream>.
   const { lost } = useMjpegStream(streamUrl, imgRef, {
     startDelayMs: idx === 0 || idx === 2 ? SIDE_CELL_DELAY_MS : 0,
+    sourceLive,
   });
 
   // Read by the effect below without re-running it.

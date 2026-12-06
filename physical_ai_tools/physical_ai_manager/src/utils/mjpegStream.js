@@ -43,6 +43,14 @@ export const FRAME_STALL_MS = 4000;
  */
 export const RECONNECT_NOTICE_MS = 2000;
 
+/**
+ * A lost picture whose SOURCE the page knows to be alive (the Roboter-Studio
+ * feed's ROS-side ping, the Aufnahme tiles' /edubotics/signal_status) does not
+ * wait out the backoff (up to 15 s after a long outage): it reconnects at once
+ * and then this often while it stays lost.
+ */
+export const SOURCE_LIVE_RETRY_MS = 5000;
+
 /** The delay before reconnect number `failures` (1 = the first after a frame). */
 export function reconnectDelayMs(failures) {
   const n = Number.isFinite(failures) ? Math.floor(failures) : 1;

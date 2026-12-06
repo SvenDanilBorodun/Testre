@@ -173,7 +173,7 @@ server {
     #   TLS in front of it; nothing terminates TLS in front of a Pi.
     #
     # camera=()/microphone=()/geolocation=() are safe: the SPA never calls
-    # getUserMedia (camera feeds are server-side MJPEG via <img>), and the web
+    # getUserMedia (camera feeds are server-side MJPEG the page reads), and the web
     # build already ships this exact value from the same codebase. DENY is safe:
     # the app frames nothing of its own.
     #
@@ -492,8 +492,9 @@ server {
     # and the ability to publish /leader/joint_trajectory.
     #
     # The app only ever requests `<base>/stream?…` (piMode.js::videoStreamBase
-    # returns the bare `/video`; ImageGridCell.js and CameraFeedOverlay.jsx are
-    # its only callers), and nothing else on a Pi asks for a /video/ path — no
+    # returns the bare `/video`; utils/mjpegStream.js::videoStreamUrl builds
+    # every such URL and hooks/useMjpegStream.js reads it), and nothing else on
+    # a Pi asks for a /video/ path — no
     # compose healthcheck, no pi-agent probe (the wizard's camera preview rides
     # /api/system/). So an exact-match location keeps the cameras working while
     # removing stream_viewer, the HTML index and every other upstream endpoint
@@ -501,8 +502,10 @@ server {
     # deliberately, and check what that endpoint reflects.
     #
     # DELIBERATELY NOT Origin-gated, unlike /rosbridge, and that is not an
-    # oversight. The app consumes these streams as `<img src=…>` and an image
-    # load sends NO Origin header, so the gate could only ever fire on requests
+    # oversight. The app reads these streams with a same-origin GET `fetch()`
+    # (hooks/useMjpegStream.js, since 2.41.9; before, as `<img src=…>`), and
+    # neither a same-origin GET nor an image load sends an Origin header (Fetch
+    # standard), so the gate could only ever fire on requests
     # the app does not make. What protects the pixels from cross-origin
     # JAVASCRIPT is the proxy_hide_header below, and it is REQUIRED, not
     # belt-and-braces: web_video_server sets `Access-Control-Allow-Origin: *` on
@@ -510,13 +513,14 @@ server {
     # upstream header it does not explicitly hide (ACAO is not in its default
     # hidden set). Left through, that wildcard lets any page `fetch()` a camera
     # frame and READ it — strictly worse than the `<img>` embed an Origin gate
-    # also could not have stopped. Hiding it costs the app nothing: `<img>`
-    # needs no CORS header at all. The Windows nginx.conf gained this on
+    # also could not have stopped. Hiding it costs the app nothing: a
+    # same-origin fetch needs no CORS header at all. The Windows nginx.conf gained this on
     # 2026-08-06; the Pi — the only manager published on 0.0.0.0 by default —
     # did not, which is the parity gap this closes.
     location = /video/stream {
-        # The robot login: an <img> request sends the SameSite=Strict cookie
-        # (same-site), a page on another site does not.
+        # The robot login: the page's same-origin fetch (hooks/useMjpegStream.js)
+        # sends the SameSite=Strict cookie, a page on another site does not; a
+        # 401 here makes the reader tell the robot login (piAuth::noteUnauthorized).
         auth_request /_edubotics_auth;
         set $edubotics_video physical_ai_server;
         rewrite ^/video/(.*)$ /$1 break;

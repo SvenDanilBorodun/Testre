@@ -579,6 +579,8 @@ _SHIPPED_NUMBERS = (
     ('SPOT_ARM_CLEAR_M', 0.03), ('ARM_LINK_RADIUS_M', 0.035), ('SHEET_HALF_M', (0.105, 0.1485)),
     ('REST_PX_S', 8.0), ('REST_LOOKS', 3), ('REST_S', 0.4), ('PHOTO_TRIES', 3), ('MIN_PHOTOS', 6),
     ('MIN_STAND_PHOTOS', 4), ('VIEW_ROTATION_DEG', 180),
+    # spec 5.3: a corner's line of sight ends 1 cm short of it; the arm's clearance from 7 × 9 sheet samples
+    ('_SIGHT_SHORT_M', 0.01), ('_SHEET_SAMPLES', (7, 9)),
 )
 
 

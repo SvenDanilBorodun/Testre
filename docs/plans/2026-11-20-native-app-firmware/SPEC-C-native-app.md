@@ -1,10 +1,27 @@
 # SPEC C — The native app (PLAN Phases 4–7)
 
 Date 2026-11-25; revision 4 on 2026-11-28/29. Architect C. Base `main` @ `c34c142e` (revisions 1–3:
-`66382d27`). Proposed build branch `feat/native-c-app`, cut from `main` once `v2.41.3` is tagged
+`66382d27`). Proposed build branch `feat/native-c-app`, cut from `main` once `release/2.41` is cut from `v2.41.6`
 (C4-00's gate `A-BRANCH-CUT`; not created by me). Decisions file: `PLAN.md` (the owner-agreed plan) + `VERIFICATION.md` §7
 (owner answers Q0–Q32). They override `FINDINGS.md`, `BRIEF.md`, the research reports and `CLAUDE.md`;
 the CODE overrides all of them (§10).
+
+**Revision 7 (2026-12-02/06, final zero-trust verification; report `VERIFY-C-2026-12-02.md` in this folder).** Every
+decision binding this spec was re-judged and every claim re-checked against the code at `7822a590` (release 2.41.6)
+and against spec B's revision 7 (`docs/spec-b-verify@35e37d53`), with probes run on real rclpy (7.1.13, 7.1.11, and the
+Windows base's 7.1.4 scheduler), on rosbridge 2.4.2 / web_video_server 2.1.1 driven by the app's own roslib, on the
+real `arm_check`, `capture_timeline` and `cloud_schedule` modules, and against primary Microsoft, CPython, OpenJDK,
+WebKit and pywebview sources. Three blockers were fixed: C4-11's admission bounds refused EVERY real arm check (the
+stored mount is absolute; the droop limit is a warning, D42); C6-03 forbade the two runner files that must change on
+Windows; and — through spec B's seam S1 — C4-09 would have dropped every row of a model recorded below 10 fps. Spec C is
+brought up to 2.41.6 (`GridSampler`, the record-rule stamp and its refusal order, the ninth merge check, inference
+without pairing, `capture_clock.py`, 4:3 tiles) and to spec B's revision 7 (the arm link clamps setpoints like today's
+driver and sends a rest frame instead of dropping a row; HELLO_ACK `features`; `I_SETPOINT` carries the slope). The
+seven owner questions this revision raised (§12.3, OQ-C1 … OQ-C7) were **answered on 2026-12-06**, each as recommended
+(`SPEC-DECISIONS.md`, „Final verification answers (owner, 2026-12-06)"), together with IDEA-C1 (ADOPTED with its five
+conditions, proven by C4-04) and an optional one-day C# WebView2 host spike before C4-12; those folds carry „revision 7,
+owner answers 2026-12-06". **No owner question of this spec is open.** Every edit carries „revision 7" where it stands;
+the report lists them by file and section.
 
 **Status: revision 4 (2026-11-28/29) — both review rounds are folded in (§14).** `REVIEW-C.md` and
 `REVIEW-C2.md` left 32 fixes (3 blockers, 21 majors, 8 minor bundles; `FIXES.md`); the owner answered
@@ -93,7 +110,8 @@ removal of the OMX and the WSL stack, engine step 2).
 
 **Out (spec B's):** everything below the seam — the board protocol, the firmware, provisioning, the
 arm-link process and its client library, the soft board and bus simulator, every bench and Windows
-spike. **Out (spec A's):** today's WSL installer, 2.41.3, cutting `release/2.41`.
+spike. **Out (spec A's):** today's WSL installer, 2.41.5 (Phase 0, shipped inside 2.41.6), cutting `release/2.41`
+from `v2.41.6`.
 
 **The cut inside "the engine".** PLAN §1 draws one engine box. This spec builds it as two processes,
 a **station** (HTTP front, `/api/system`, sessions, the owner of every other process; always up) and
@@ -146,7 +164,9 @@ IMPORTED from where they are through `edubotics_sources.py` until C7-06 moves th
 third copy of a twin is ever made.
 
 Data flow of one recording frame: capture process → `>BIQ` over loopback TCP with a preamble secret →
-`NativeCameraIngest` → bus topic → sensor node → `Communicator` history → `SlotSampler`; arm link →
+`NativeCameraIngest` → bus topic → sensor node → `Communicator` history → the record rule's sampler (2.41.6:
+`GridSampler`, `observation_at` at each slot instant; `SlotSampler` is today's product's `phase` rollback, which the
+native app does not carry — OQ-C3, revision 7, owner answers 2026-12-06); arm link →
 `on_follower` / `on_leader` → `/joint_states` and `/leader/action` on the bus, each stamped with
 the sample's own time on the engine's monotonic clock (SPEC-B §8.7) → the same histories.
 One command: node → `/leader/joint_trajectory` on the bus → `arm_bridge/rail.py` → the message
@@ -169,19 +189,19 @@ capture bridge → arm link (Appendix 4 B1).
 |---|---|---|---|
 | Arm-link client API and dev IPC (B14), soft board (B08) | SPEC-B §8.2–§8.11 as its revision 4 states them (the seam terms of `scratch/fold-seam.md`, FINAL 2026-11-28; §12.2 M21–M30 lists what revision 4 changed for C) | only `arm_bridge/link_adapter.py` changes; `link_iface.py` is C's | C4-09, C5-01 … C5-04, C6-01 |
 | Seam freeze: protocol 1, IPC 1 (B18) | append-only afterwards | regenerate; N / N−1 rule applies | C7-01, C7-02 |
-| S1–S5, S-J (sandbox) — **with the additions F-26 asks of spec B's spikes**: the container reads its runtime in a PER-USER layout only after a package-SID grant; the data pipe in the container's named-object namespace with the SDDL of C6-02; what the memory limit does to CPython and to the JVM; the Job's UI limits; `asyncio.run()` and `socket.socketpair()` inside a container; an LPAC variant recorded in S5 | AppContainer + Job + named pipes pass as a standard user, in both install layouts | confirm the failure, then the owner decides O11 (Blockly only, WASM, …): C6-02 … C6-04 are replaced, never silently weakened; on ONE PC where the broker's self-test fails, text programs are refused there and Blockly works (C6-03) | C6-02, C6-03, C6-04, C7-01 (JDK) |
-| S7 (stack imports and records), S8 (size) | the curated cp313 lock works on BOTH interpreter bases of `python.pin` (python.org's embeddable 3.13.17 for the unsigned pilot, python-build-standalone 3.13.x for signed releases — owner R10) with the VC++ runtime shipped app-locally; **CONFIRMED only that the pins RESOLVE and that every named pin has a cp313 `win_amd64` wheel** (P15, P35) | a missing wheel → another version inside LeRobot's range; the embeddable layout breaks DLL loading → python-build-standalone's layout for the pilot too, which needs the owner (it reverses R10) | C4-01, C7-01 |
+| S1–S5, S-J (sandbox) — **revision 7: spec B's S1–S5 rows do NOT contain F-26's additions** (its S4 runs `code_rpc` over named pipes outside any container; its S1 decided „loopback reachable → accepted" and its S3 „nesting with UI limits fails → no UI limits on the student job", both different from C6-03; B05's pipe SDDL is `D:` where C6-02's is `D:P`): C proves its additions itself in C6-02 / C6-03's Windows matrix, C6-03's rule wins for the product, and the difference is a seam item for spec B. The additions: the container reads its runtime in a PER-USER layout only after a package-SID grant; the data pipe in the container's named-object namespace with the SDDL of C6-02; what the memory limit does to CPython and to the JVM; the Job's UI limits; `asyncio.run()` and `socket.socketpair()` inside a container; an LPAC variant recorded in S5 | AppContainer + Job + named pipes pass as a standard user, in both install layouts | confirm the failure, then the owner decides O11 (Blockly only, WASM, …): C6-02 … C6-04 are replaced, never silently weakened; on ONE PC where the broker's self-test fails, text programs are refused there and Blockly works (C6-03) | C6-02, C6-03, C6-04, C7-01 (JDK) |
+| S7 (stack imports and records), S8 (size) | the curated cp313 lock works on the ONE interpreter base of `python.pin` (python-build-standalone ≥ 3.13.18 for signed and unsigned builds alike — owner R10 as amended by OQ-C1; revision 7, owner answers 2026-12-06) with the VC++ runtime shipped app-locally; **CONFIRMED only that the pins RESOLVE and that every named pin has a cp313 `win_amd64` wheel** (P15, P35) | a missing wheel → another version inside LeRobot's range; python-build-standalone's layout breaks DLL loading → a finding for the owner (python.org's embeddable build has no 3.13 Windows release after 3.13.17, so it is no fallback) | C4-01, C7-01 |
 | S16 (camera capture through Media Foundation) — **revision 3's default is REFUTED at the source**: `opencv-python-headless` is built with `-DWITH_MSMF=OFF` | the capture process has its own site directory with the FULL `opencv-python` at the WSL GUI's pin (5.0.0.93 today); the engine keeps the headless wheel; S16 CONFIRMS that MSMF captures there as a standard user | a finding for the owner; `EDUBOTICS_CAMERA_BACKEND=dshow` stays the diagnostic rollback it is today, never a silent fallback | C4-10 |
 | S10 (Daten with a concurrent reader), S9 (paths) — **S10 must run with real-time protection ON and a FOREIGN process holding one mp4 and one parquet open, for at least 200 swaps** (GitHub's Windows image has Defender's real-time scanning disabled, so a plain CI pass cannot see the problem) | on Windows a dataset is swapped by generation directories and an atomically replaced pointer file — no directory rename (NTFS refuses one while any file inside is open) | the two-step swap with our own readers quiesced and a bounded retry, its residual written down (an owner information) | C5-05 (+ a `SCHOOL-PC` row with the school's scanner) |
-| S11 (timer jitter) | `time.sleep` as the only pacing wait (already a high-resolution waitable timer on CPython 3.13) + `timeBeginPeriod(1)` and the throttling opt-out PER PROCESS (robot tier, capture) meets the bar spec B records | a dedicated deadline thread per periodic lane and a raised priority class, behind `runtime/timer.py::_wait_until` | C4-04, C5-01 (+ a `SCHOOL-PC` measurement with the window minimised and on battery) |
+| S11 (timer jitter) | `time.sleep` as the only pacing wait (already a high-resolution waitable timer on CPython 3.13) + `timeBeginPeriod(1)` and the throttling opt-out PER PROCESS (robot tier, capture) meets the bar spec B records — revision 7: the opt-out sets BOTH `PROCESS_POWER_THROTTLING_EXECUTION_SPEED` and `…_IGNORE_TIMER_RESOLUTION` with state 0, because Windows classifies DESCENDANTS of a window-owning process by that window's visibility (minimised or occluded → Low QoS; Microsoft, „Quality of Service", CONFIRMED), and the robot tier, capture and arm link descend from the host window (C4-04) | a dedicated deadline thread per periodic lane and a raised priority class, behind `runtime/timer.py::_wait_until` | C4-04, C5-01 (+ a `SCHOOL-PC` measurement with the window minimised and on battery) |
 | S11's cross-process check (`B-S11-XPROC`): two processes' `time.monotonic_ns()` are one clock on Windows (SPEC-B §8.4, B04) | one system-wide clock (CONFIRMED on macOS by spec B's probe; QPC on Windows PLAUSIBLE) | `arm_bridge/clock_offset.py` estimates the offset per connection with an IPC round-trip bracket and adds it before the mapping; the estimate's bound joins the teleop-lag record | C5-01 |
-| S12 (a second Windows account) — **extended (F-11): another account binds `0.0.0.0:P` and `[::]:P`, before and after the station; a second bind of `127.0.0.1:P` by the same and by another account, with and without `SO_REUSEADDR`** | 401, no data; our exclusive `127.0.0.1:P` listener cannot be taken or shadowed, and the host only ever navigates to the IP literal and the reported port | fix in `zones.py` / `net.py` before anything else ships | C4-06, C4-07 |
+| S12 (a second Windows account) — **extended (F-11): another account binds `0.0.0.0:P` and `[::]:P`, before and after the station; a second bind of `127.0.0.1:P` by the same and by another account, with and without `SO_REUSEADDR`** | 401, no data; our exclusive `127.0.0.1:P` listener cannot be taken or shadowed, and the host only ever navigates to the IP literal and the reported port | fix in `zones.py` / `net.py` before anything else ships | C4-07 (C4-06's `listen_exclusive` is proven on its own Windows leg; revision 7: the index never listed `B-S12` on C4-06) |
 | S13 (CH343 without admin, no reset on open) | both ports open for a standard user | (a) driver policy → an IT-sheet line; (b) reset on open → the event `boot` already forces a new activation (C4-09) | C4-09, C7-01 |
 | ~~S14 (WSL export)~~ | dropped by spec B after owner Q-C3 (no data import) | — | none |
 | Standard-user harness (`native/spikes/windows/run_as_standard_user.ps1`, B04) | reused | C writes `native/ci/run_as_standard_user.ps1` | C4-01, C5-08, C6-04 |
 | Link-loss bench (B4) | the board stops and holds after about 1 s; teleop `LOST` | only C's sentences and waits change | C5-02 |
 | Stall-smoothness bench | a far goal is executed as is (owner Q10, kept on 2026-12-02 while spec B's tracker is off, MD6) | the owner decides; nothing in C changes (the recorder's clocks no longer depend on it) | none (was C5-01) |
-| The motion gates G-EXEC-V1 (spec B appendix proofs §2.1; revision 6): X1 (servo planner) first, then X8, X4, X11, X12; X7 on today's product | the board interpolates each row at `Acceleration` 50, `BP_TRACKER` off (MD1, MD3) | X1's rule moves `Acceleration` to 254 in TELEOP/SETPOINT or switches the tracker on (owner sign-off, MD5/MD6): a board configuration — nothing in C changes; the two-point message and C4-09's mapping stay | none |
+| The motion gates G-EXEC-V1 (spec B appendix proofs §2.1; revision 6): X1 (servo planner) first, then X8, X4, X11, X12; X7 on today's product | the board interpolates each row at `Acceleration` 50, `BP_TRACKER` off (MD1, MD3) | X1's rule moves `Acceleration` to 254 in TELEOP/SETPOINT or switches the tracker on (owner sign-off, MD5/MD6): a board configuration — nothing in C changes; the two-point message and C4-09's mapping stay. Revision 7 (spec B revision 7, seam S1): whatever X1 decides, the arm link clamps a setpoint like today's driver and sends a row whose slope the board would refuse as a rest frame — C judges no slope | none |
 | Teleop-lag bench, O8; its bar is set against the OMX teleop-lag baseline, which still exists | relay in the arm link; leader samples stamped by the arm link | owner's fallback: leader on the HAT's bus → `/leader/action` from the board's state frame, its stamp through the follower's mapping | C5-01, C5-02 |
 | Collision bench (B6) + O10 | scope = teleop and recording (the board's compiled `{TELEOP}`) | widened by `config_tighten('collision_scope_add', …)`; C5-03's mode table grows; new sign-off | C5-03 |
 | O4 (leader mapping) | spec B's `mapping.py` delivers `action_rad`; opaque to the engine | a calibration step on the System page — not in this spec | C5-01, C5-09 |
@@ -207,7 +227,11 @@ nothing is open).
    (`SOURCE_STOPPED_S`). *Met* (`on_follower`). Since spec B's revision 4: every sample carries
    `boot_id` (a board restart is visible in the data, which is what resets the clock mapping), and a
    read in which a servo did not answer is never delivered — the engine sees a gap, never a frozen
-   angle (the arm link counts it as `partial_samples`).
+   angle (the arm link counts it as `partial_samples`). Revision 7: „nothing lost across 2 s" holds at the arm link's
+   boundary; on the engine side it needs C5-01's 256-deep subscriptions for the engine-stamped sources (the runtime
+   keeps only the newest `depth` messages of a blocked subscription, Appendix 1 R9a; today's `SENSOR_QOS_DEPTH` 32 is
+   0.32 s at 100 Hz), and a stall longer than a history ring's span (≈ 2.1 s of camera, 2.56 s of joints) is a real
+   loss, as today.
 2. **R-2 The recorded action.** For every relayed leader sample: the mapped reading BEFORE any clamp
    and its PC arrival time, delivered also when the sent goal was clamped. *Met* (`on_leader.action_rad`).
 3. **R-3 Monotonic time comparable across processes.** `arrival_mono_ns` and the engine's
@@ -220,7 +244,12 @@ nothing is open).
 5. **R-5 Setpoints** for inference, one per tick, never buffered beyond one row. *Met* (`mode('setpoint')`,
    `setpoint`). Revision 6 (owner MD1/MD2): a setpoint carries the next row's slope — `setpoint(q, v_ff, span_s)`,
    the board interpolating `q + v_ff·min(age, span)` from the frame's arrival stamp; the one-argument call stays a
-   rest frame (SPEC-B §8.3).
+   rest frame (SPEC-B §8.3). **Revision 7 (spec B revision 7, CONFIRMED in its §8.3, B13 and protocol §3.8):** the
+   signature is `setpoint(q_rad, v_ff=None, span_s=0)` in rad, rad/s and s; `I_SETPOINT` carries the slope
+   (`v_ff f64[6]`, `span_us u32`); the arm link clamps `q` and its successor exactly like today's driver
+   (`_write_targets`) and sends a row whose slope the board would refuse (R1, R2, R4, non-finite — e.g. a model
+   recorded below 10 fps, whose span exceeds 100 ms) as a rest frame at the clamped `q`, counted `sp_slope_dropped`; a
+   row is never dropped. So C4-09 judges no slope and clamps nothing (seam item S1).
 6. **R-6 Torque** on with `Goal = Present` seeding, off always; a refusal carries a code and the
    German sentence. *Met* (`energise`, `torque_off`, `Result.sentence_de`). The boot energise's retry
    is the ENGINE's (C4-09, F-18): retryable `read`, `read_after_energise`, `not_probed`, `busy` three
@@ -306,7 +335,7 @@ nothing is open).
 
 | Gate id | Meaning |
 |---|---|
-| `A-BRANCH-CUT`, `A-WP-A8`, `A-RELEASE-241-GREEN` | spec A: 2.41.3 shipped and `release/2.41` cut from `v2.41.3`; WP-A8 (CI on `release/**`, the maintenance mode of `release.yml`) is merged on `main` and so in `v2.41.3` (revision 1 called this `A-Q3-PIPELINE`); a 2.41.x tag there builds without `main` |
+| `A-BRANCH-CUT`, `A-WP-A8`, `A-RELEASE-241-GREEN` | spec A: 2.41.5 (Phase 0) tagged and shipped inside 2.41.6, and `release/2.41` cut from `v2.41.6` (Q1-D, dataset D10; revision 7 — `release/2.41` does not exist yet); WP-A8 (CI on `release/**`, the maintenance mode of `release.yml`) shipped in 2.41.5 and so is in `v2.41.6` (CONFIRMED: `release.yml`'s `mode` step is in both tags) (revision 1 called this `A-Q3-PIPELINE`); a 2.41.x tag there builds without `main` |
 | `B-…` | the spec-B results of §3.1 (`B-S1` … `B-S13`, `B-S16`, `B-SJ`, `B-S11-XPROC`, `B-ARMLINK-API`, `B-SOFTBOARD`, `B-PROTOCOL-FREEZE`, `B-STDUSER-HARNESS`, `B-BENCH-LINKLOSS`, `B-BENCH-TELEOPLAG`, `B-BENCH-COLLISION`, `B-FIRMWARE-ARTIFACT` — which in spec B's final plan is its release gate `PILOT-FW-1` —, `B-FIRMWARE-UPDATE`). `B-S14` and `B-BENCH-STALL` gate nothing any more |
 | `OWNER-FW-CI` | spec B's release gate (asked when B18 merges): the owner's answer to "a `native-firmware` job in `ci.yml` before the first pilot firmware?"; `sign_release.sh --channel pilot` refuses until it is recorded, so `B-FIRMWARE-ARTIFACT` cannot exist before it |
 | `O4`, `O5`, `O5-geometry`, `O7/RG-H1`, `O10`, `O11` | PLAN §4 open points |
@@ -326,7 +355,7 @@ sign-off or action.
 |---|---|---|---|---|---|
 | C4-0R | The rail-message fixture that spec B's driver-parity test reads | — | — (it is B13's gate) | medium | M, L |
 | C4-00 | `main` stops building the WSL product; a tag on `main` is a cloud-only release (owner Q-C1, Q-C13 = b); the 2.41.x client-contract fence; Dependabot for two branches | — | `A-BRANCH-CUT`, `A-WP-A8`, `OWNER-MERGE-CLOUD` | high | M, L, O |
-| C4-01 | Native Python stack: hash locks, the interpreter pin (two stages), the proof workflow ON `main` (R13), server suite green on it | C4-00 | `B-S7`, `B-S8`, `B-STDUSER-HARNESS`, `PROOF-RUN` | high | W, L (+M for the shape tests) |
+| C4-01 | Native Python stack: hash locks, the interpreter pin (one base since OQ-C1), the proof workflow ON `main` (R13), server suite green on it | C4-00 | `B-S7`, `B-S8`, `B-STDUSER-HARNESS`, `PROOF-RUN` | high | W, L (+M for the shape tests) |
 | C4-02 | Remove what the owner removed | C4-01 | — | high | M, L |
 | C4-03 | Messages built from the IDL text at import | C4-02 | — | medium | M, L |
 | C4-04 | The compatibility runtime and its differential proof | C4-03 | `B-S11`, `PROOF-RUN` | high | M (Docker), L, W |
@@ -337,15 +366,15 @@ sign-off or action.
 | C4-07 | The station front: zones, sessions, the reported port, static files, proxies | C4-05c, C4-06 | `B-S12`, `PROOF-RUN` | high | M, L, W |
 | C4-08a | The station's `/api/system`, kit and user state, policy, ownership of every child; one calibration folder per Windows account (R17) | C4-07 | `PROOF-RUN`, `SCHOOL-PC` (the two-account ACL probe) | high | M, L, W, S |
 | C4-08b | React: station mode (RC-1 … RC-6) | C4-08a | — | high | M |
-| C4-09 | The arm bridge (heartbeat, rail, stamps, thread budget, the boot energise; a kit without a leader; a lost link ends a cloud run; the station's short-lived client) | C4-0R, C4-05, C4-08a | `B-ARMLINK-API`, `B-SOFTBOARD`, `OWNER-SIGNOFF-BOOT`, `RIG-V1-HAT` | high | M (fake + soft board), R, O |
+| C4-09 | The arm bridge (heartbeat, rail, stamps, thread budget, the boot energise; a kit without a leader; a lost link ends a cloud run; the station's short-lived client) | C4-0R, C4-05, C4-08a | `B-ARMLINK-API`, `B-SOFTBOARD`, `OWNER-SIGNOFF-BOOT`, `RIG-V1-HAT`, `B-S13` | high | M (fake + soft board), R, O |
 | C4-10 | The capture process (whole app session, its own OpenCV) and its ingest | C4-08a | `B-S16`, `PROOF-RUN`, `O5`, `SCHOOL-PC` | high | M (fakes), W, S |
-| C4-11 | The tower kit is whole: inventory gate; the newest admitted arm check of any account chosen at start (R17) | C4-09, C4-10 | `RIG-V1-HAT` | high | M, R |
+| C4-11 | The tower kit is whole: inventory gate; the newest admitted arm check or camera-only record of any account chosen at start (R17; OQ-C4: a skip acts kit-wide) | C4-09, C4-10 | `RIG-V1-HAT` | high | M, R |
 | C4-12 | The host (its channel, its failure modes, the host lock); the Phase 4 end-to-end run | C4-08b, C4-11 | `PROOF-RUN`, `SCHOOL-PC`, `RIG-V1-HAT` | high | W, M (logic + Playwright), S, R |
 | C4-13 | Phase 4 documentation | C4-12 | — | low | M |
 | C5-01 | The V1 records: flags, wrist camera, recorded action, source-stamped arm data | C4-11 | `B-BENCH-TELEOPLAG`, `B-S11-XPROC`, `B-S11`, `O4`, `O5-geometry`, `B-S13` | high | M (sim), R |
 | C5-02 | Teleop is a state: `home → sync → teleop`, gates, link loss, a kit without a leader (R6), the leader's limp check shown; RC-13, RC-15 | C5-01 | `B-BENCH-LINKLOSS`, `OWNER-SIGNOFF-TELEOP-GATES`, `RIG-V1-HAT` | high | M (sim), R, O |
 | C5-03 | The collision stop's engine half (and its refused recovery glide) | C5-02 | `B-BENCH-COLLISION`, `O10`, `OWNER-SIGNOFF-COLLISION` | high | M (sim), R, O |
-| C5-04 | The orderly end: rest pose (outside the contract hash, R9), then torque off; the end with a dead robot tier (R7) | C5-02 | `O7/RG-H1`, `OWNER-SIGNOFF-REST-POSE`, `RIG-V1-HAT` | high | M (planner proof), R, O |
+| C5-04 | The orderly end: rest pose (below the contract block, outside the hash: R9, OQ-C6), then torque off; the end with a dead robot tier (R7) | C5-02 | `O7/RG-H1`, `OWNER-SIGNOFF-REST-POSE`, `RIG-V1-HAT` | high | M (planner proof), R, O |
 | C5-05 | Daten and the recorder on Windows: portability layer, generation directories | C4-11 | `B-S10`, `B-S9`, `PROOF-RUN`, `SCHOOL-PC` | high | M (POSIX unchanged), W, S |
 | C5-06 | The Hugging Face token lives in memory | C5-05 | — | high | M, W |
 | C5-07 | A model from another robot is refused; the V1's cloud tick sends the next row (revision 6) | C5-01 | `OWNER-MERGE-CLOUD` | high | M, L |
@@ -403,7 +432,7 @@ first release), and after `release/2.41` is proven able to build and release wit
 deleted — and, since revision 4, before the cloud changes at all: spec A's WP-A8 (the branch has its
 own CI and release path), C4-00 (a tag on `main` builds no client at all; the client jobs open only
 for `client_build == 'true'`), **`test_legacy_client_contract.py`, which lands with C4-00** and is
-recorded from the `v2.41.3` tag (request AND response shapes of the cloud routes a 2.41.x client
+recorded from the `v2.41.6` tag (revision 7; Q1-D) (request AND response shapes of the cloud routes a 2.41.x client
 uses, one Cloud-Inferenz exchange, the 2.41.x page's Supabase columns — F-9), and C7-02's test that
 the old `/version` keys are byte-identical. The released `2.41.x` images are never cleaned from the
 registries while `release/2.41` lives (C7-06). Nothing of the old
@@ -427,7 +456,9 @@ product on a school PC is read, copied or deleted by the native app (C7-05, C7-0
 | Carrying `EDUBOTICS_REQUIRE_ACTIVATION=0` into the native app | never (owner Q-C6) |
 | The GPL licence review (x264 inside PyAV, the JDK) | before any NON-pilot distribution (owner Q-C10): an open release condition in `docs/KNOWN-ISSUES.md` and `docs/deploy/NATIVE-RELEASE.md`, not a package |
 | A measured OMX train-and-run baseline | never (owner, spec B's Q-B4: skipped); the trial's bar is his judgement |
-| The executor stamp in a V1 dataset (motion parameters only, never the firmware build; a resume across stamps refused like D3/D58; a ninth Daten merge check) — revision 6, owner MD9 | a V1 dataset can exist (a leader ships, O4/R6): then C5-01 carries it (Appendix 5) |
+| The executor stamp in a V1 dataset (motion parameters only, never the firmware build; a resume across stamps refused like D3/D58; a TENTH Daten merge check — 2.41.6's `record_rule` is the ninth, so MD9's „ninth" is a count that moved, not a change of the decision; plus `firmware_info().features` bit 0 and the effective `tracker_scale_pct`, spec B's seam S3) — revision 6, owner MD9 | a V1 dataset can exist (a leader ships, O4/R6): then C5-01 carries it (Appendix 5) |
+| A teachers' limit control (`config_tighten('tracker_scale_pct', 20–100)`, spec B revision 7, its owner question O-V5) — revision 7 | `BP_TRACKER` is switched on (MD6) — O-V5 was answered on 2026-12-06 (as specified: one value for all joints, effective only with the tracker on, from the next mode entry); then the System page shows it ONLY while `firmware_info().features` bit 0 is set (with the bit clear the board accepts the key and it has no effect) |
+| A camera stream that recovers from a HUNG `cap.read()` (today's workers already reopen after 10 failed reads, C4-10) and an MJPEG transport other than `<img>` over HTTP/1.1 | IDEA-C3's investigation (§15) |
 | The two-point rail message on the OMX (its JTC would interpolate between the rows) | an OMX rig shows the staircase and the owner opts in (owner MD12: no OMX work before the native app) |
 | A fixed delay of inference targets to close the train = run gap | X3 shows a gap that matters, with real numbers (owner MD11: no fixed delay closes it) |
 | A cloud-only release AFTER C7-01 (a `main` tag that skips the native build) | the owner asks for it; C7-01 removes the `cloud-only` value on purpose so one mode exists at a time |
@@ -438,7 +469,7 @@ product on a school PC is read, copied or deleted by the native app (C7-05, C7-0
 | Windows code signing beyond the hook | the legal entity exists (PLAN §2.2) |
 | A persisted erasure queue, the student export button, other open cloud work | unrelated; `docs/KNOWN-ISSUES.md` |
 | Removing the OMX entries from the fixture contract block | never without re-checking every kit (it changes `contract_hash()`) |
-| A native WebView2 host in place of pywebview (the exit ramp of the owner's host choice, F-14) | pythonnet blocks a CPython move, OR `webview2_native.py`'s internal attribute path breaks on two pywebview bumps, OR signing every pythonnet / clr binary becomes a burden |
+| A native WebView2 host in place of pywebview (the exit ramp of the owner's host choice, F-14) | pythonnet blocks a CPython move, OR `webview2_native.py`'s internal attribute path breaks on two pywebview bumps, OR signing every pythonnet / clr binary becomes a burden, OR the one-day C# host spike the owner approved before C4-12 (optional, no gate; revision 7, owner answers 2026-12-06) shows the ramp is cheaper than `webview2_native.py` — then a finding for the owner, never a silent switch |
 | Setting the session cookie through WebView2's cookie manager instead of the one-time key in a URL | the navigation module (C4-12) has proven stable across one pywebview bump; then `/__session` becomes the fallback |
 | A separate desktop for student programs (a window a program creates is visible today) | the owner asks for it after reading the sandbox sign-off's residual (C6-04) |
 | A per-tab secret on top of the lan session's client-address rule | a school network puts iPads and the PC behind one address (NAT), where the address proves nothing |
@@ -474,7 +505,7 @@ The full disposition is Appendix 3. The ones a coder is most likely to break, wi
 | The kit's state is the PC's, a user's data is the account's; the WebView profile never leaves the account (owner R8) | `test_kit_state.py`, `test_policy.py` |
 | A stored arm check whose parameters lie outside the arm check's own bounds never reaches the node | `test_kit_admit.py` |
 | No Windows account can create, change, rename or delete anything in another account's calibration folder; a folder is used only when its owner is the SID in its name and its ACL lets nobody else write (owner R17) | `test_kit_calib_folders.py` (every platform, through the security seam); `test_kit_acl_two_accounts.py` (the Windows leg: two real local accounts against the installer's ACL); C7-01 acceptance 15 (the installed kit root); `SCHOOL-PC` |
-| The kit uses the newest ADMITTED original arm check of any account; a copy is never a candidate; the author named is the original's owner as the file system records it | `test_kit_admit.py`; `test_station_lifecycle.py::test_a_second_account_sees_the_kit_s_arm_check` |
+| The kit uses the newest ADMITTED original of any account, of either kind — an arm check or a skip's camera-only record (OQ-C4, revision 7, owner answers 2026-12-06: a skip acts kit-wide); a copy of either kind is never a candidate; a camera-only winner leaves no arm check standing; the author named is the original's owner as the file system records it | `test_kit_admit.py`; `test_station_lifecycle.py::test_a_second_account_sees_the_kit_s_arm_check` |
 | The kit root's two ACLs have ONE source (`edubotics_proc/kit_calib.py`); the installer applies them and holds no copy | C7-01 acceptance 15, `test_packaging_shape.py` |
 | `/task/status` is never latched | transcript case `task_status_is_not_replayed` |
 | The default group's mutual exclusion (R1–R3) | differential r01–r03 + `test_lane_snapshot.py` |
@@ -486,27 +517,27 @@ The full disposition is Appendix 3. The ones a coder is most likely to break, wi
 | The local zone is unreachable for another Windows account; the zones never accept each other's cookie | `test_front_local_zone.py`, `test_front_lan_zone.py`, gate `B-S12` |
 | The token is in no file, and no hub call is silently anonymous | `test_hf_token_memory.py`, `test_hub_calls_carry_a_token.py`, the Daten smoke's private-dataset scenario |
 | A dataset swap on Windows renames no directory | the Daten smoke with a foreign reader (C5-05), `test_platform_compat.py` |
-| `contract_hash()` does not move for the rest pose (owner R9) | `test_scene_fixture.py::test_the_rest_pose_does_not_move_the_contract_hash` |
+| The rest pose stands BELOW the contract block, outside `CONTRACT_NAMES`: neither the block's sha256 nor `contract_hash()` moves (owner R9, placement OQ-C6; revision 7, owner answers 2026-12-06) | the existing `test_scene_fixture.py` UNEDITED (`CONTRACT_BLOCK_SHA256`, `::test_contract_hash_is_stable_and_pinned` with `0087eb45…`; P66); `test_rest_pose_route.py::test_the_rest_pose_is_outside_the_contract` |
 | A model whose robot is unknown is refused on the V1 | `test_cloud_inference_node.py::test_an_unknown_model_is_refused_on_the_v1`, `test_inference_dataset_robot.py` |
 | Text programs run in the full sandbox or not at all | C6-03's self-test rows; `test_selftest.py` |
 | An update is acted on only from signed bytes, under one of two embedded keys, and not after its expiry | `test_update_manifest.py` |
 | Maintenance and both updates are refused on a lan session; a lan session needs pairing and its own client address (owner R12) | `test_front_lan_zone.py`, `test_pairing.py` |
-| Signing off ⇔ the PSF-signed interpreter, signing on ⇔ the signed python-build-standalone one (owner R10) | `test_packaging_shape.py` |
+| One interpreter base for signed and unsigned builds: python-build-standalone at the 3.13 security level `python.pin` names, ≥ 3.13.18 (owner R10 as amended by OQ-C1; revision 7, owner answers 2026-12-06) | `test_stack_lock.py::test_python_pin_names_one_current_base`, `test_packaging_shape.py` |
 | Every PE of the stage finds its DLLs inside the stage or in Windows | `test_stage_imports.py` |
 | The four conditions of the second execution path | C6-04 |
 | `edubotics_devboard`, `native/bench`, `native/spikes` never ship | `test_no_devboard_import.py`, `app_source_parity.py` |
 | The installed app is the repo | `app_source_parity.py` |
-| The cloud keeps serving 2.41.x clients — fenced from the commit that makes the two products diverge | `test_legacy_client_contract.py` (C4-00, recorded from `v2.41.3`), `test_legacy_version_keys.py`, `test_version_native_keys.py` |
+| The cloud keeps serving 2.41.x clients — fenced from the commit that makes the two products diverge | `test_legacy_client_contract.py` (C4-00, recorded from `v2.41.6`), `test_legacy_version_keys.py`, `test_version_native_keys.py` |
 | Every package the first installer needs is an ancestor of C7-01 | a spec-time check, not a repository test: `scratch/fold-C/probes/p02_index_closure.py` over this spec (§4.2, P46) |
 | The proof workflow has exactly three jobs, R13's path condition and no later edit | `RAS/tests/test_native_proof_workflow.py` (C4-01): job list, step names, path condition, timeouts |
 | On Windows a dataset's directory is resolved at the named entry points only, and its sibling files keep the logical name | C5-05: the generation-mode run on LINUX (`SRV/test/test_dataset_generations.py`, both smokes with `--generations`) and the AST fence |
 | The stop budgets are four named constants in order (30 < 40 < 120 < 130 s) | `native/tests/test_stop_budget.py` (C4-08a; extended by C5-04, run on Windows by C5-08) |
 | The board gets a heartbeat only from an executor worker and only while the sensor loop's stamp is younger than 0.25 s (SPEC-B §8.5) | `test_arm_bridge_heartbeat.py` |
 | The heartbeat group is never starved by legitimate load, and IS starved when every worker is stuck | `thread_budget.py` + `test_heartbeat_budget.py` (three tests) |
-| A rail message reaches the arm link unchanged; what the producers emit is what spec B's parity test reads | `test_arm_bridge_rail.py`, `RAS/tests/test_native_rail_fixture.py` (C4-0R) |
+| Outside inference a rail message reaches the arm link unchanged; what the producers emit is what spec B's parity test reads (the fixture's floats are exact on Linux glibc only — revision 7, C4-0R) | `test_arm_bridge_rail.py`, `RAS/tests/test_native_rail_fixture.py` (C4-0R) |
 | An engine stall never changes the spacing of arm samples in the recorder; a stamped leader sample is never moved; `ClockMap` and `SourceHistory` are not edited | `test_board_stamps_keep_spacing.py` (CONFIRMED red on today's path), the class-body hash in C5-01 |
 | Cloud-Inferenz's holds latch nothing (SETPOINT has no stream watchdog) and need no mode switch | `test_arm_bridge_rail.py::test_a_fifteen_second_gap_latches_nothing` (soft board) |
-| Revision 6: on `v1_studio` the cloud tick's rail message is `[row_e @ 0, row_{e+1} @ 1/fps]` (one point when no next row is queued), read through `Schedule.next_row()` only; on every other profile it is byte for byte today's one point at 1.5/fps; the bridge turns it into exactly one setpoint (a row or a rest frame) | `test_cloud_inference_node.py::test_the_v1_tick_sends_the_next_row`, `::test_the_omx_tick_is_unchanged`, `test_cloud_schedule.py::test_next_row_is_what_the_next_tick_executes`, an AST check that the tick reads no `queue`; `test_arm_bridge_rail.py::test_two_points_are_one_setpoint_with_its_slope` |
+| Revision 6: on `v1_studio` the cloud tick's rail message is `[row_e @ 0, row_{e+1} @ 1/fps]` (one point when no next row is queued), read through `Schedule.next_row()` only; on every other profile it is byte for byte today's one point at 1.5/fps; the bridge turns it into exactly one setpoint (a row or a rest frame) | `test_cloud_inference_node.py::test_the_v1_tick_sends_the_next_row`, `::test_the_omx_tick_is_unchanged`, `test_cloud_schedule.py::test_next_row_is_the_plan_the_next_tick_pops_or_blends` (revision 7: the next tick's row equals `next_row()` unless that tick adopts a chunk, which may blend it), an AST check that the tick reads no `queue`; `test_arm_bridge_rail.py::test_two_points_are_one_setpoint_with_its_slope` |
 | A `setpoint_lost` latch, a lost arm link, or ANY other latch the board sets during a run (owner R18) ENDS a cloud run, once, in German, on the default group; nothing clears a latch but a student's new activation | `test_arm_bridge_rail.py::test_a_setpoint_lost_latch_ends_the_cloud_run_once_in_german`, `::test_any_latch_in_setpoint_ends_the_cloud_run_once` |
 | The board's restart (`boot`, not displayed by spec B) reaches the student only as C's own sentence; a kit without a leader shows no fault row | `test_arm_bridge_events.py::test_boot_alone_shows_only_our_sentence`, C4-09 acceptance 10 and 15 |
 | A tag on `main` releases the cloud and builds no client; the mode comes from a committed marker, never from a missing value; a cloud-only tag is `v3.0.N` and has no GitHub Release | `test_deploy_approval_gate.py` (cloud-only arrivals, four mutations, `test_a_cloud_only_release_cannot_run_w4_w5_w5b`, `ReleaseProductIsDecidedByTheMarker`), `test_main_cloud_only_release.py` (C4-00 … C7-01) |
@@ -524,7 +555,10 @@ of a stored arm check (C4-11's `admit_arm_check`).
 only records it); real camera capture on Windows (GitHub runners have no camera; `SCHOOL-PC` / rig);
 the lan zone's plain HTTP (accepted by the owner); a forged arm check an account writes into its
 OWN calibration folder, inside the bounds — it is used, under that account's name (decided, owner
-R17); a window a student program creates (a written residual of the sandbox sign-off).
+R17); a window a student program creates (a written residual of the sandbox sign-off); the servo dynamics the tower
+guard does not model (Appendix 3 C4 item 13: X7 measures it, nothing fences it); the CPython-version dependence of the
+default group's starvation race (Appendix 1 A4: the same scheduler code serves differently on 3.12 and 3.13);
+revision 7.
 
 ## 7. Ask-first items (CLAUDE.md "When to ask the user") this work touches
 
@@ -542,15 +576,15 @@ Status after `SPEC-DECISIONS.md` (2026-11-25).
 | Safety paths: what the board does on its own (the BOOT key stops and holds; torque off after 5 minutes without a heartbeat; the latch after a restart with a held arm) | spec B's (R4, R5); C4-09 and C6-01 only show the state and clear a latch inside a student's activation | no decision of this spec; the user guide says that a V1 left alone goes limp after five minutes and may fall back toward the tower (the owner accepted it with R5) |
 | Safety paths: collision gating, the two HOME families and the V1's HOME as recovery pose | C5-03 | In principle (P§2.4, Q16), conditional on the collision bench and O10. Not blanket |
 | Safety paths: the leader gates (HIGH-6, the manual block, the cloud refusal) re-keyed | C5-02 | Yes (P§2.4 "Teleop on blocks …", Q31), conditional on the link-loss bench |
-| Safety paths: the fixture contract (the rest pose) and every constant the guards read | C5-04 | The rest pose joining the contract: yes (P§2.4 "Orderly end"). **Decided, owner R9: it stands in the contract block but OUTSIDE `CONTRACT_NAMES`, so `contract_hash()`, every stored arm check and the printed kit sheets stay valid.** Its VALUE: owner signs (`OWNER-SIGNOFF-REST-POSE`). No constant a guard reads is touched |
-| Safety-adjacent: which stored arm check the node is given | C4-08a (the kit root, the account's folder, the ACL check), C4-11 (`admit_arm_check`), C7-01 (the installer's ACL) | **Decided: owner R8 and R17 (2026-11-29, answering OQ-1).** One calibration folder per Windows account inside the kit root, writable only by its creator; the kit uses the newest admitted arm check of any account and the System page names whose it is; no elevation at run time. The native code only ever withholds, retires or copies a stored calibration; it edits nothing under `workflow/`. Changing the two ACLs or the folder-trust rule later is ask-first |
+| Safety paths: the fixture contract (the rest pose) and every constant the guards read | C5-04 | The rest pose joining the contract: yes (P§2.4 "Orderly end"). **Decided, owner R9, its placement amended by OQ-C6 (revision 7, owner answers 2026-12-06): it stands BELOW the contract block, like 2.41.4's `HANDHELD_BOARD`, and OUTSIDE `CONTRACT_NAMES`, so the block and its sha256, `contract_hash()`, every stored arm check and the printed kit sheets stay as they are.** Its VALUE: owner signs (`OWNER-SIGNOFF-REST-POSE`). No constant a guard reads is touched |
+| Safety-adjacent: which stored arm check the node is given | C4-08a (the kit root, the account's folder, the ACL check), C4-11 (`admit_arm_check`), C7-01 (the installer's ACL) | **Decided: owner R8 and R17 (2026-11-29, answering OQ-1).** One calibration folder per Windows account inside the kit root, writable only by its creator; the kit uses the newest admitted arm check of any account and the System page names whose it is; no elevation at run time. The native code only ever withholds, retires or copies a stored calibration; it edits nothing under `workflow/`. Changing the two ACLs or the folder-trust rule later is ask-first. **Amended by OQ-C4 (revision 7, owner answers 2026-12-06): a skipped arm check acts KIT-WIDE** — the newest admitted record of either kind (an arm check or a skip's camera-only record) of any account wins; a camera-only winner is copied with its own marker and leaves no arm check standing, so the tower guard keeps the uncalibrated (larger) residual on every account (C4-11, Appendix 4 B6) |
 | Safety paths: the tower guard's model for the wrist camera | not touched | **Not pre-approved**; gate `O5-geometry` |
 | Safety paths: the second execution path's sandbox | C6-02 … C6-04 | In principle (P§2.4 "Student-code sandbox"), conditional on S1–S5; a failure goes to O11 |
-| Safety paths: Cloud-Inferenz's hold / stall / end rules | C4-09 | The hold rule is unchanged (on an empty queue the node publishes nothing; the board holds its last goal, SPEC-B §8.10). **One NEW end rule, in two steps:** (1) a `setpoint_lost` latch or a lost arm link ends the run through `_end_inference` — decided by the conductor on spec B's open point and **confirmed by the owner on 2026-11-25** (`SPEC-DECISIONS.md` M18); (2) revision 4, from spec B's final rule that EVERY latch set in SETPOINT ends that mode on the board: the same end for `collision`, `tracking_stop`, `runaway`, `servo_torque_lost`, `bus_fault` and `stop_key`, each with its own sentence — **confirmed by the owner on 2026-11-29 (`SPEC-DECISIONS.md` R18)**: every latch the board sets during a cloud run (`setpoint_lost`, `collision`, `tracking_stop`, `runaway`, `servo_torque_lost`, `bus_fault`, `stop_key`, `idle_torque_off`) ends it at once through the one `_end_inference` with the latch's German sentence; the student activates again. The rig run is still part of C4-09's sign-off (`OWNER-SIGNOFF-BOOT`). **Revision 6 (owner MD1, 2026-12-02):** the board interpolates between consecutive rows — the rail message carries the next row, C4-09 maps it to one setpoint with its slope; decided, no Rule §2 change (it keeps Q10; Rule §2's Cloud-Inferenz sentence gains the interpolation, Appendix 3). `Acceleration` 254 and the tracker are spec B's, conditional on X1 and the owner's sign-off (MD5, MD6) |
+| Safety paths: Cloud-Inferenz's hold / stall / end rules | C4-09 | The hold rule is unchanged (on an empty queue the node publishes nothing; the board holds its last goal, SPEC-B §8.10). **One NEW end rule, in two steps:** (1) a `setpoint_lost` latch or a lost arm link ends the run through `_end_inference` — decided by the conductor on spec B's open point and **confirmed by the owner on 2026-11-25** (`SPEC-DECISIONS.md` M18); (2) revision 4, from spec B's final rule that EVERY latch set in SETPOINT ends that mode on the board: the same end for `collision`, `tracking_stop`, `runaway`, `servo_torque_lost`, `bus_fault` and `stop_key`, each with its own sentence — **confirmed by the owner on 2026-11-29 (`SPEC-DECISIONS.md` R18)**: every latch the board sets during a cloud run (`setpoint_lost`, `collision`, `tracking_stop`, `runaway`, `servo_torque_lost`, `bus_fault`, `stop_key`, `idle_torque_off`) ends it at once through the one `_end_inference` with the latch's German sentence; the student activates again. The rig run is still part of C4-09's sign-off (`OWNER-SIGNOFF-BOOT`). **Revision 6 (owner MD1, 2026-12-02):** the board interpolates between consecutive rows — the rail message carries the next row, C4-09 maps it to one setpoint with its slope; decided, no Rule §2 change (it keeps Q10; Rule §2's Cloud-Inferenz sentence gains the interpolation, Appendix 3). `Acceleration` 254 and the tracker are spec B's, conditional on X1 and the owner's sign-off (MD5, MD6). **Revision 7 (spec B revision 7):** the arm link clamps every inference row like today's driver and sends a row whose slope the board would refuse as a rest frame — the board refuses only a corrupt frame; and (seam S2; spec B's O-V2 = OQ-C5, answered „yes" — revision 7, owner answers 2026-12-06) a MALFORMED inference rail message — more than two points, a first point not at 0, a non-increasing time step — ends the run through `_end_inference` with `CLOUD_BAD_ACTION_DE`, as Rule §2 already ends a malformed chunk |
 | The manual-mode arbiter / lock order, the motion-lock policy | not changed | C5-02's glide takes the EXISTING transient manual claim; no new lock, no new order |
 | Renaming files other layers reference; env var names | C4-08a (`robot_env.py`), C5-05 (`EDUBOTICS_DATA_ROOT`), C7-06 (whole-file moves, and one file of spec B's — `native/protocol/reference_paths.py` — as SPEC-B §8.8 asks) | Implied by P§1 (no compose); each move is listed in its package |
 | Production secrets | C7-02 (the update manifest's Ed25519 keys) | **Decided, owner Q-C4 and R11**: he creates and holds TWO pairs offline (a main and a backup key, on different media) and signs by hand; both public keys are embedded; no CI secret; no agent creates, receives or holds a private key. `OWNER-UPDATE-KEY` is his action. The firmware keys are spec B's (Q-B3, same custody, `native/KEYS.md`) |
-| Unsigned pilot builds | C7-01 | **Decided, owner R10**: unsigned first, on PCs whose Smart App Control and AppLocker state was checked and recorded before the install; the pilot's interpreter is python.org's PSF-signed 3.13 embeddable, the python-build-standalone one comes with the first signed release. If a CPython security advisory is rated exploitable in the pilot before signing exists, the owner is asked (C4-01) — no agent switches the base |
+| Unsigned pilot builds | C7-01 | **Decided, owner R10, amended by OQ-C1 and OQ-C2 (revision 7, owner answers 2026-12-06)**: unsigned first, on PCs whose Smart App Control is OFF and whose AppLocker state was checked and recorded before the install; Smart App Control is read again at every start and an unsigned build starts only when the read does not prove it „on" or in evaluation (`SAC_BLOCKS_PILOT_DE`); the per-PC sheet says that switching it on stops EduBotics until a signed release exists. The interpreter is python-build-standalone ≥ 3.13.18 for signed and unsigned builds alike, moved with every 3.13 security release (C4-01); python.org's PSF-signed embeddable build (no 3.13 Windows release after 3.13.17) is no longer used. Bringing Microsoft's Artifact Signing forward is worth considering (owner, not decided) |
 | Changing `GUI_RELEASE_REPO` / the update channel | C7-02 adds variables, changes none | The new workflow is production: owner starts it |
 | The trainer image's production variable (`RUNPOD_TRAINER_IMAGE`) | no package sets it by hand; its one automated writer, `release.yml::trainer-image-var`, keeps running for every tag on `main` | **Decided, owner Q-C13 = (b)**: a cloud-only tag rebuilds the trainer, pins the variable and redeploys the API together (Rule §3's coupling); no freeze |
 | Writing the policy key and a firewall rule | C7-03 (the per-machine installer, run by IT) | Yes in substance (P§2.3); **owner R12** fixes the rule's scope (program, port, Domain and Private profiles, local subnet; removed at uninstall), the pairing secret, and that maintenance, the app update and the firmware update are done at the PC only |
@@ -565,7 +599,8 @@ Blockers that still need the owner before their package: `OWNER-CI-EDIT` (C7-01,
 C7-06), `OWNER-MERGE-CLOUD` (C4-00, C5-07, C7-02), the `OWNER-SIGNOFF-*` set (C4-09's includes the
 cloud-run end rules and the home-only activation of a kit without a leader), `OWNER-POLICY` (C7-03), `OWNER-UPDATE-KEY`, `OWNER-INNO-LICENCE`,
 `O5-geometry`, `OWNER-FW-CI` (spec B's, before any firmware can be embedded) and `OWNER-GO-REMOVAL`.
-**No owner question is open**: OQ-1 was answered on 2026-11-29 (R17, §12.3).
+OQ-1 was answered on 2026-11-29 (R17, §12.3). Revision 7's seven owner questions (§12.3, OQ-C1 … OQ-C7) were
+answered on 2026-12-06, each as recommended (revision 7, owner answers 2026-12-06); none is open.
 None of the blockers stops C4-0R, or C4-00 … C4-08b once spec A's WP-A8 and the branch cut exist
 (C4-00 needs the owner's merge for its one cloud edit).
 
@@ -725,7 +760,9 @@ probe of §11 unless it says otherwise):
     the fifth (P42).
 30. **`contract_hash()` hashes `CONTRACT_NAMES`' values, not the block's text** — so a rest pose can
     stand in the block without moving the hash (owner R9), but two tests assert today that every
-    assignment of the block IS a contract name and must be rewritten with it (P39).
+    assignment of the block IS a contract name and must be rewritten with it (P39). Revision 7, owner answers
+    2026-12-06 (OQ-C6):
+    the pose stands BELOW the block instead, so neither test changes and the block's sha256 stays (P66).
 31. **`autocal/store.py::read` checks schema, fixture id, contract hash, profile and image size, and
     no parameter.** The arm check's bounds run when it is solved, not when it is loaded (P41). That
     was enough while the file was one account's own; with kit state per PC (owner R8) it is why
@@ -735,7 +772,9 @@ probe of §11 unless it says otherwise):
     (P47). The reviews' "Python sets neither option on Windows" holds for defaults only; on Windows
     that option lets another process bind the same address and port.
 33. **python.org's last 3.13 Windows binary is 3.13.17**: `ftp/python/3.13.18/` exists and holds no
-    embeddable zip (P40). A URL-and-hash pin of that zip can never move again.
+    embeddable zip (P40). A URL-and-hash pin of that zip can never move again. Revision 7, owner answers 2026-12-06
+    (OQ-C1):
+    the base moves to python-build-standalone (C4-01).
 34. **`pupil-apriltags==1.0.4` (CI's and the server image's pin) has no cp313 Windows wheel;
     `1.0.4.post11` has** (cp313 for `win_amd64`, manylinux x86-64 and macOS arm64); `proxy_tools`, a
     pywebview dependency, exists only as an sdist (P35).
@@ -772,6 +811,60 @@ probe of §11 unless it says otherwise):
     `leader_absent` IS a displayed code with a fault-like sentence, which a kit without a leader must
     not show as a standing row (both from spec B's final terms, `scratch/fold-seam.md` §10; found by
     the independent check).
+
+Found by the final verification (revision 7; each with its evidence in `VERIFY-C-2026-12-02.md`):
+
+43. **C4-11's admission bounds refused every real arm check.** The stored `mount` is the absolute frame `M_nom @ T(δ)`
+    while `arm_check.judge` bounds the deviation; and the droop limit is a warning (D42), not a refusal. CONFIRMED by
+    running the real `arm_check.run` (V1 and OMX: |t| 0.1453 m / 0.118 m against 0.005 m).
+44. **2.41.6 shipped most of C5-01's sampler work** (`GridSampler(…, leader_stamped=)`, `observation_at`, the rule
+    stamp); only `TakeIntegrity`'s gap half and the construction site remain. And `TakeIntegrity`'s third positional
+    parameter is `gap_threshold_s`, so the new flag must be keyword-only.
+45. **2.41.6's `record_rule.py::_write_into_meta` repeats `scene_provenance`'s unguarded directory `os.open` + `fsync`**
+    and runs at EVERY new `grid` dataset; C5-05 now fixes both.
+46. **2.41.6's `capture_clock.py` was named nowhere**: `camera_bridge.py` imports it, so C7-06's move would have
+    broken every camera route. T2, C4-10, C7-06 and Appendix 3 carry it now.
+47. **The V1 driver's tower pull-in wait** (`FeetechArmNode._reading_after_pull_in`, 2.41.0's fix R-3) is a method
+    of the node class, so the native home's „module-level decisions only" would have dropped it.
+48. **`next_row()` cannot equal what the next tick pops** when that tick adopts a chunk (the blend); C5-07's property
+    is restated (P1–P3). CONFIRMED with the real `Schedule`.
+49. **C5-07's two new `training_params` keys would break the 60 s start dedupe** (`_find_recent_duplicate` runs
+    before the dataset check; `_canonical` strips only `dataset_revision`).
+50. **A model recorded below 10 fps would have lost every inference row** under revision 6's „the bridge refuses a
+    span the board's R2 refuses" (the recorder allows 1–60 fps); spec B's revision 7 sends such a row as a rest frame,
+    and C4-09 no longer pre-refuses (seam S1).
+51. **Real rclpy raises on shutdown more often than R14 said**: a waiting `SingleThreadedExecutor` (the sensor loop's
+    shape) raises `ExternalShutdownException` 20 of 20 times; and the pinned Windows base carries rclpy **7.1.4**, the
+    Pi 7.1.11, the dev image 7.1.13 — three schedulers. The default group's starvation race flips between CPython 3.12
+    and 3.13 with byte-identical code.
+52. **roslib 1.4.1 has no `fragment` handling** (A5 row 18 said „roslib reassembles"): today a message over
+    1 000 000 characters never reaches the page. Row 16's 1 s wait applies only to a name the graph lists; row 19
+    accepts a longer list.
+53. **Today's Startseite hero camera view streams nothing** on Windows and on the Pi: web_video_server does not decode
+    the percent-encoded `topic` React sends; and the Kamera-Tafel's BEST_EFFORT preview is most likely not received by
+    web_video_server's RELIABLE subscription (T25). Both are today's product bugs; the native app's behaviour is an
+    INTENTIONAL difference (OQ-C7; revision 7, owner answers 2026-12-06: today's product gets both fixes on
+    `release/2.41`, the preview's after RG-2H — not spec C's work).
+54. **On Windows the runner breaks in two files C6-03 forbade**: `project_relpath` compares with `/` and the
+    breakpoint channel passes a POSIX descriptor (`pass_fds` is POSIX only); and `sandbox_exec`'s `execv` is a new
+    process on Windows, so a `javac` failure would read as success.
+55. **Windows classifies descendants of a window-owning process by that window's visibility** (minimised → Low QoS):
+    revision 4's „none of the three processes owns a window" did not protect the robot tier, capture or arm link.
+56. **Python 3.13.18 (2026-10-25) is an expedited security release with no Windows binary**: K21's „if an advisory
+    appears" has happened (OQ-C1; revision 7, owner answers 2026-12-06: the base moves to python-build-standalone ≥
+    3.13.18).
+57. **`SystemPage.js` disables „Stoppen" while no tier runs**, so revision 4's dead-tier path could not be re-entered
+    from the page; **`scan_requires_leader`** decides seven texts of that page; **`/environment/start` refuses with 400**
+    on the Pi, not 409; the station must create the robot-key directory (the Pi's `ensure_dir`).
+58. **pywebview 6.2.1 registers its own `NewWindowRequested` handler**, which navigates the MAIN window to a popup's
+    URL, and a `'*'` `WebResourceRequested` filter that runs Python for every request; and its built-in bridge
+    functions are page-callable without `js_api`.
+59. **The C4-0R fixture's floats are platform-bound**: libm `pow` differs between macOS and glibc in the last bit for
+    746 of the sample counts n ∈ [2, 1200].
+60. **`autocal/chain.py` imports `ik_solver` at module top** (`BASE_AXIS_X['omx']` built at import), so C7-07 could not
+    delete `ik_solver.py` inside its `files.may`.
+61. **The kit root's ACL let a standard user take `kit.json` / `owner.lock` over for good** (delete, recreate, own,
+    protect the DACL); an OWNER RIGHTS ACE closes it (PLAUSIBLE until the two-account probe).
 
 ## 11. Probes run (all under `docs/plans/2026-11-20-native-app-firmware/scratch/architect-C/`)
 
@@ -832,6 +925,17 @@ probe of §11 unless it says otherwise):
 | P54 | Microsoft's documentation, fetched and read on 2026-11-29 (nothing ran on Windows): `learn.microsoft.com/windows/win32/secauthz/ace-inheritance-rules`, `…/win32/fileio/file-access-rights-constants`, `…/win32/secauthz/owner-of-a-new-object`, `…/win32/api/aclapi/nf-aclapi-setnamedsecurityinfow`, `…/windows-server/identity/ad-ds/manage/understand-security-identifiers` | „No inheritance flags set: No effect on child container or noncontainer objects"; „the system maps generic security identifiers (SIDs), such as CREATOR_OWNER, to the appropriate SID. If an inherited ACE is an inherit-only ACE, any generic rights or generic SIDs are left unchanged"; `FILE_ADD_SUBDIRECTORY` 4 „For a directory, the right to create a subdirectory", `FILE_ADD_FILE` 2, `FILE_DELETE_CHILD` 0x40; „The owner of a new object is the default owner security identifier (SID) from the primary or impersonation token of the creating process … The system does not allow you to set a token's default owner to a SID that is not valid, such as the SID of another user's account"; „An object's owner implicitly has WRITE_DAC access to the object"; for the owner parameter: „If the caller does not have the SeRestorePrivilege constant …, this SID must be contained in the caller's token, and must have the SE_GROUP_OWNER permission enabled"; S-1-3-0 Creator Owner ID „A SID to be replaced by the SID of the user who creates a new object. This SID is used in inheritable access control entries"; for files created by members of the administrative groups „the default owner is the Administrators group". By this spec's own label rule that makes the ACL design PLAUSIBLE, not CONFIRMED |
 | P55 | `git status --porcelain` and `sed -n 1,30p PKG/workflow/autocal/store.py` on 2026-11-29, while folding R17 | code and test files are being modified in the working tree by another session, uncommitted, and the list grew while I wrote: `workflow/autocal/mat_check.py`, `service.py`, `store.py`, `texts_de.py`, a new `camera_only.py`, and tests (`test_autocal_camera_only.py`, `test_autocal_skip.py`, `test_fixture_guard.py`, `test_tower_guard.py`) — `store.py` gains a camera-only record (`camera_only.json`, „owner request 2026-11-29") that `Store.read` never answers. Not mine, not touched; C4-11 names it as a change in flight |
 | P53 | the independent check: one read-only sub-agent (89 tool calls) over the seven files against `REVIEW-C2.md` §5, `SPEC-DECISIONS.md` R6–R15 and `scratch/fold-seam.md`; then `probes/p08_crossrefs.py` and `probes/p09_tables.py` over the result → `logs/p08_crossrefs.log` | 4 major, 10 minor findings and a list of nits, each verified in the text before it was acted on (§14.4); afterwards: every package id, probe id, RC row, K and M row and appendix section that the seven files name exists; every table row has its header's column count |
+| P56 (rev. 7, 2026-12-02/06; scripts and logs of the nine verifiers under the session scratchpad, summarised in `VERIFY-C-2026-12-02.md` §4) | real rclpy: the A2 scenarios on 7.1.13 (`ros:jazzy-ros-base`), 7.1.11 (`ros:jazzy`) and 7.1.4's `executors.py` / `task.py` taken from the amd64 base's ROS layer; 640 + 240 shutdown runs; the vendored scheduler over an 845-line stand-in layer on CPython 3.12 / 3.13 / 3.14 | every A2 class reproduced; R14 raises (single-threaded, idle: `ExternalShutdownException` 20/20); the starvation race flips with the CPython version; IDEA-C1 feasible (§15) |
+| P57 | `dpkg-query -W ros-jazzy-rclpy ros-jazzy-rcl` in `physical-ai-server:2.38.0` (amd64) | `7.1.4-1noble…`, `9.2.7-1noble…` (re-run by me) |
+| P58 | rosbridge 2.4.2 + web_video_server 2.1.1 in the amd64 2.38.0 image, driven from Node by the app's own roslib 1.4.1; a local nginx in front of an echo server | row 18: 0 callbacks for 1.2 MB messages; row 16: 17 / 33 ms absent, 1 035 ms client-only; row 19: a longer list accepted; a 6 s call → „Timeout exceeded" at 5 052 ms; the hero's `%2F…` topic → „Invalid topic name", 0 parts; 20 of 20 parts byte-equal where a publisher exists |
+| P59 | the real `arm_check.run` through `test_autocal_arm_check._run` (quiet kit and a 0.12 rad sag, V1 and OMX) with C4-11's bounds as revision 4 wrote them | the stored mount fails 4/4, the droop check 2/2; the mount deviation passes |
+| P60 | the real `capture_timeline` (`GridSampler(leader_stamped=True)`, `TakeIntegrity`, `SourceHistory`) under engine and record-tick stalls; the real `cloud_schedule.Schedule` with a `next_row` per the research | a 0.30 s leader hole + 0.15 s follower hole → `gap_source() None`; 3.0 s stalls → `('camera','scene')`; a blended adoption pops `0.3·pred + 0.7·new` |
+| P61 | `edubotics_debug.project_relpath` with `ntpath`; the embeddable 3.13.17 zip (`_socket.pyd` without `AF_UNIX`; vcruntime FileVersion 14.51.36247.0); the wheels' listings by HTTP range reads | `None` for a Windows path; no AF_UNIX; torch / opencv-python ship no VC DLL, numpy its own |
+| P62 | `curl` of python.org's 3.13.18 release page and `ftp/python/3.13.18/…-embed-amd64.zip`; Microsoft's „Quality of Service" page (re-run by me) | „expedited security release … No installers"; zip 404; „Processes which directly own a window (or are descendants of window owning processes)…" |
+| P63 | `grep` / `sed` of `SystemPage.js`, `RobotHero.jsx`, `arm_check.py`, `edubotics_debug.py` (re-run by me) | `disabled={stoppingEnv \|\| (!robotTierUp && !cloudOnly)}`; `topic=${encodeURIComponent(bare)}`; `'mount': {… M[:3, 3]}`; `root = project_root.rstrip('/') + '/'` |
+| P64 | `git -C …/spec-b-verify log` and greps of spec B's revision 7 (`35e37d53`) | §8.3's `setpoint(q_rad, v_ff=None, span_s=0)` with the clamp and the rest-frame fallback, `sp_slope_dropped`; `firmware_info().features` bit 0; `config_tighten('tracker_scale_pct', 20–100)`; `I_SETPOINT … v_ff f64[6], span_us u32`; owner questions O-V1 … O-V5 |
+| P65 (revision 7, owner answers 2026-12-06) | `verify-c/probe_camera_only_admission.py` (in this folder): the real `camera_only.run` on `autocal_sim` kits, 60 per arm, mats also moved 8 and 13 mm; each accepted record re-checked from what it STORES | 350 records accepted, 10 refused by `run` itself; stored `tower_fit_rms_m` = the `fixture_layout` gate's reading to 1.4e-17 m; the mat's shift at the zone centre and its turn rebuilt from `mat_pose` with `mat_check.w_from_m` = the `mat_misplaced` gate's readings to 1.7e-18 m / 1.1e-16°; `print_scale` 1.0 and `tilt` [0, 0] exactly; every `kb` inside the lens gates |
+| P66 (revision 7, owner answers 2026-12-06) | `verify-c/probe_rest_pose_below_block.sh`: a scratch copy of the server package and the paths `test_scene_fixture.py` reads, a placeholder `REST_POSE` added below `HANDHELD_BOARD` | `test_scene_fixture.py` unedited: 26 passed; `contract_hash()` `0087eb45f8e74b0c` unchanged; `REST_POSE` in neither `CONTRACT_NAMES` nor `contract_values()` |
 
 Not probed (stated so nobody assumes it): the released amd64 2.41.x server image (P37 ran in 2.38.0
 of the same base pin and in the released opi 2.41.2 image); every Windows fact the review fold rests
@@ -869,12 +973,15 @@ its goal across `mode('hold')` from SETPOINT (M18).
 | K18 | `main` now has a third release mode. A cloud-only release bumps four version sites, three of them in frozen WSL files; its channel check still runs although nothing is uploaded; a hand dispatch of `docker-publish.yml` on `main` would still build from frozen sources | Low | the marker and the `== 'true'` gate fail closed; the runbook section in `docs/deploy/DEPLOY.md`; C7-01 ends the mode |
 | K20 | Ending a cloud run on a board latch is a new end rule on an ask-first path | Low (it only ever ends a run) | **closed**: confirmed by the owner for `setpoint_lost` and `armlink_gone` on 2026-11-25 (`SPEC-DECISIONS.md` M18) and for every latch the board sets during a run on 2026-11-29 (R18) |
 | K19 | The pilot firmware binary is not in the repository; a build depends on a fetched file | Low | the sha256 comes only from the committed, owner-signed manifest; a mismatch stops the build (C7-01) |
-| K21 (rev. 4) | The pilot's interpreter can never be patched: python.org's last 3.13 Windows binary is 3.13.17 (P40), and owner R10 keeps the PSF-signed embeddable build while the app is unsigned | Medium | `python.pin` has two stages and BOTH are staged, import-checked and run through the proof from C4-01 on, so the move to python-build-standalone is a pin change, not a port; the release checklist rates every newer CPython 3.13 advisory against what the app reaches on a network path; if one is rated exploitable before signing exists, the owner is asked (C4-01 (d)): ship the `signed`-stage base unsigned for that release, reversing R10 once, or switch the lan zone off by policy on the pilot PCs. CPython 3.14 is no way out: the stack stops at cp313 (numpy 2.2.x, torch 2.7.0) |
-| K22 (rev. 4) | The stored arm check is the arm model's and the tower guard's input, and with kit state per PC (owner R8) it would have been one file every account can rewrite | Medium since owner R17 (was High) | **decided, owner R17:** one calibration folder per Windows account (`kit\calib\<sid>\`), writable only by its creator through the folder's ACL; a folder is used only when its owner is the SID in its name and its ACL lets nobody else write; the kit uses the newest ADMITTED original of any account (the arm check's own bounds, C4-11) and names its author. What remains, as decided: an account can forge an arm check of its OWN inside the bounds — it is used, under that account's name. What is not yet OBSERVED: the ACL design rests on Microsoft's documentation (P54) until the two-account probe on the Windows leg (C4-08a) and `SCHOOL-PC` with domain and Entra accounts; if that probe fails, the kit must not ship with a shared kit root — the coder stops and reports |
+| K21 (rev. 4; revision 7, owner answers 2026-12-06) | The pilot's interpreter could never be patched: python.org's last 3.13 Windows binary is 3.13.17 (P40), and R10 had kept the PSF-signed embeddable build while the app is unsigned | Low since OQ-C1 (was Medium) | **decided, owner OQ-C1 (2026-12-06):** `python.pin` names ONE base, python-build-standalone ≥ 3.13.18, for signed and unsigned builds alike, moved with every 3.13 security release python-build-standalone publishes; the `pilot` stage and the „signing off ⇔ pilot" rule are gone (C4-01, C7-01). The release checklist lists every CPython 3.13 security release newer than the pin and moves the pin with the next app release (C4-01 (b)). What remains: python-build-standalone is unsigned upstream, so an unsigned pilot carries no publisher signature on any PE (little lost: the wheels' 168 PE files were unsigned anyway, and Smart App Control must be off, OQ-C2); a security fix reaches a pilot PC only with a new app release. CPython 3.14 is no way out: the stack stops at cp313 (numpy 2.2.x, torch 2.7.0), and LeRobot 0.7.0 (2026-11-05) still caps `numpy<2.3`. **Revision 7: the case has happened** — 3.13.18 (2026-10-25) is an expedited security release (the `ssl` module's distrust of compromised CA keys, CVE-2026-115557; Expat; `tarfile`) with no Windows binary, and the lan-zone switch would not protect the PC's own HTTPS calls — the case that forced OQ-C1's answer |
+| K22 (rev. 4) | The stored arm check is the arm model's and the tower guard's input, and with kit state per PC (owner R8) it would have been one file every account can rewrite | Medium since owner R17 (was High) | **decided, owner R17:** one calibration folder per Windows account (`kit\calib\<sid>\`), writable only by its creator through the folder's ACL; a folder is used only when its owner is the SID in its name and its ACL lets nobody else write; the kit uses the newest ADMITTED original of any account (the arm check's own bounds, C4-11) and names its author. What remains, as decided: an account can forge an arm check of its OWN inside the bounds — it is used, under that account's name. What is not yet OBSERVED: the ACL design rests on Microsoft's documentation (P54) until the two-account probe on the Windows leg (C4-08a) and `SCHOOL-PC` with domain and Entra accounts; if that probe fails, the kit must not ship with a shared kit root — the coder stops and reports. **Revision 7, owner answers 2026-12-06 (OQ-C4):** a skip's camera-only record takes part in the same race and is copied like an arm check, so after any account's skip every account runs with the uncalibrated arm model and the tower guard's uncalibrated (larger) residual until an arm check newer than the skip exists — the conservative side; the amber skip warning and the kit line say so on every account (C4-11, RC-6) |
 | K23 (rev. 4) | `webview2_native.py` reaches the WebView2 object behind pywebview (navigation lock, `ProcessFailed`, `NewWindowRequested`, downloads off): not public pywebview API | Medium | ONE module, pywebview pinned by hash in the host lock, each hook proven on the Windows leg, a test that fails loudly when the attribute path moves, and at run time a start that cannot attach the navigation lock or the new-window hook ends with `HOST_SHELL_UNLOCKED_DE` before the first navigation instead of showing the page in an unlocked window (C4-12 acceptance 5); the exit ramp (a small native WebView2 host) is named in §5 with its trigger |
 | K24 (rev. 4) | Generation directories (C5-05) change what „the dataset's folder" is on Windows, and a dataset name becomes a directory at four places of the code, not one (§10 item 40): a reader that still joins `<root>/<name>` itself reads nothing or a stale generation | High for C5-05 (it is that package's largest part) | the entry points are named and each calls `dataset_paths.dataset_dir`; the six sibling helpers key on the logical name; **the layout can be switched on under POSIX by a test seam, and the server suite's Daten tests and both smokes run a second time with it on the Linux leg** — a missed reader fails there, long before Windows; with the seam off the POSIX layout is byte-identical to today's; that the four are ALL the entry points is PLAUSIBLE until that run. If it does not go green inside the package, the coder stops and reports. S10 also records the junction shape (§5) |
 | K25 (rev. 4) | The proof on every pull request (owner R13) costs runner minutes, and a private repository's runners have 2 vCPU | Low | C4-01 names the budget: timeouts 60 min (Linux leg) and 90 min (Windows leg, per base); ESTIMATED about 30 billed minutes more than today for a pull request that touches neither `native/**` nor the server, about 130 for one that does, plus what later packages add to the two legs (the smokes about 6 minutes per leg, the code smoke about 4, the reference re-check about 10 when it runs); the first three runs' measured durations replace the estimates in `native/ci/README.md`. The Windows leg runs only for `native/**` and the server package (R13's two paths). The workflow is written once: a leg near its timeout is a finding for the owner, since shards are a workflow edit |
-| K26 (rev. 4) | A pilot PC whose Smart App Control or AppLocker state changes AFTER install blocks an unsigned module at the next start | Medium (accepted with R10) | a child that Windows refuses to create under an application-control policy is reported as `POLICY_BLOCK_DE` (one German sentence naming Smart App Control or the school's policy and the IT sheet's paragraph), never a traceback; `--selftest` (every compiled module of every site directory) runs at install and at the first start of each new version, and a failing one falls back to the previous version; the per-PC sheet records the state at install (C7-01). A module blocked only at a later start surfaces through the same sentence when its process fails to start — which module is then in the log only |
+| K26 (rev. 4) | A pilot PC whose Smart App Control or AppLocker state changes AFTER install blocks an unsigned module at the next start | Medium (accepted with R10) | a child that Windows refuses to create under an application-control policy is reported as `POLICY_BLOCK_DE` (one German sentence naming Smart App Control or the school's policy and the IT sheet's paragraph), never a traceback; `--selftest` (every compiled module of every site directory) runs at install and at the first start of each new version, and a failing one falls back to the previous version; the per-PC sheet records the state at install (C7-01). A module blocked only at a later start surfaces through the same sentence when its process fails to start — which module is then in the log only. Revision 7: Microsoft documents that evaluation mode can switch to enforcement on its own and that a user can now switch it on without a clean install, so the host reads the state at EVERY start (C7-01) and names it before a child fails. **Decided, owner OQ-C2 (revision 7, owner answers 2026-12-06):** the precondition is „off"; an unsigned build refuses to start (`SAC_BLOCKS_PILOT_DE`) whenever the start's read proves „on" or evaluation, and the per-PC sheet says that switching Smart App Control on stops EduBotics until a signed release exists |
+| K28 (rev. 7) | The scheduler differs by rclpy release (Windows base 7.1.4, Pi 7.1.11, dev image 7.1.13) and the default group's starvation race by CPython version (3.12: the timer wins; 3.13: the service wins, same code) | Medium | the reference fixtures record the image's rclpy version and the scheduler files' sha256 (A6); `r01` records `service_calls_done` and never compares it; IDEA-C1 (ADOPTED, revision 7, owner answers 2026-12-06; proven at C4-04) vendors the reference image's release; behaviour under contention is measured on `SCHOOL-PC`, never assumed equal |
+| K29 (rev. 7) | Camera views over HTTP/1.1: each `<img>` MJPEG stream holds one of the browser's ~6 connections per host, WebKit does not close a removed image's multipart connection (bug 23402, open), and a silent stream raises no `onerror` — a plausible cause of today's frozen pictures | Medium | IDEA-C3 item (0); a per-session stream cap in `mjpeg.py`; the `IPAD` and `SCHOOL-PC` soak |
+| K30 (rev. 7) | iPad Safari after a screen lock: WebKit bug 308073 (open, iOS 26.3) reports that a new `ws://` connection to a LAN IP stays CONNECTING until the page is reloaded — the lan zone could show „Getrennt" after every lock | Medium | C7-03's checklist gains „lock the iPad for 2 minutes mid-session; rosbridge reconnects without a manual reload"; if it fails, a reload after N failed reconnects on a lan page is a new named React change (RC-16), because `rosConnectionManager.js` is outside C7-03's `files.may` |
 | K27 (rev. 4) | The detector in the native app is `pupil-apriltags 1.0.4.post11`, in the WSL product `1.0.4` (no cp313 Windows wheel exists for it, P35) | Low | the real-detector tests and the calibration goldens run on post11 in the native proof from C4-01 (`EDUBOTICS_REQUIRE_PUPIL=1`); a golden that moves is a finding for the owner before any kit is calibrated natively. That the two builds detect alike is PLAUSIBLE (same upstream C library release line) until that run |
 
 ### 12.2 Seam points with spec B and spec A (state after spec B's revision 4, 2026-11-28)
@@ -924,6 +1031,18 @@ are each applied below; where the file and SPEC-B §8 ever differ, §8 wins). No
 | M32 | New refusals `link_stale` (34), `traj_too_large` (71), `leader_out_of_range` (72), `port_silent` (73), `teleop_prepare_stale` (65), `challenge_expired` (39), `schema_mismatch` (70); event `ipc_overflow` (125, not displayed); `Health.ipc_dropped`; the `displayed` flag in `codes.py` | no code is special-cased: every displayed code goes through C4-09's one sentence path, every non-displayed one is logged in English only (`test_arm_bridge_events.py` iterates every code spec B marks as displayed, so a code spec B adds later needs no edit here). `port_silent` is the scan's „anderer USB-Anschluss" answer; `link_stale` and `traj_too_large` refuse a rail message with their sentence and the running motion goes on | C4-09, C4-08a |
 | M33 | `ArmLinkClient.read_state_ring()` (optional for C): the board's last 10 s only — a short absence such as a robot-tier restart, never the 5-minute torque-off, which is known from its latch | not used this round (§5 names the trigger) | §5 |
 
+**Spec B's revision 7** (`docs/spec-b-verify@35e37d53`, `VERIFY-B-2026-12-02.md` §6; each item checked against its
+text before it was folded):
+
+| # | Point | What spec C does with it | Where |
+|---|---|---|---|
+| M34 (S1) | The arm link clamps every setpoint like today's driver (`_write_targets`) and sends a row whose slope the board would refuse (R1 beyond V_j, R2 a span outside 5–100 ms, R4, non-finite) as a rest frame at the clamped `q`, counted `sp_slope_dropped`; never a dropped row (§8.3, B13; its C31, C32) | C4-09 judges no slope and clamps nothing: every 2-point message is `setpoint(q_rad, v_ff, span_s)` unchanged; revision 6's pre-refusal is withdrawn | C4-09, C5-07, §3.2 R-5 |
+| M35 (S2) | A malformed inference rail message (more than two points, a first point not at 0 among two, a non-increasing time step) — spec B's owner question O-V2 = OQ-C5, answered „yes" on 2026-12-06 | sends nothing and ends the run once through the one `_end_inference` with `CLOUD_BAD_ACTION_DE`; a one-point message stays a rest frame (revision 7, owner answers 2026-12-06: no longer conditional) | C4-09 |
+| M36 (S3) | HELLO_ACK `features` (bit 0 = `BP_TRACKER` compiled on) in `firmware_info()`; `config_tighten('tracker_scale_pct', 20–100)`, effective only with the tracker on (its O-V5) | a teachers' limit control is a §5 non-goal until the tracker is on; then shown only while bit 0 is set; both go into MD9's executor stamp | §5, C5-01 (deferred stamp) |
+| M37 (S4) | `client.stats()['sp_slope_dropped']` | one English log line per 10 s when it rose | C4-09 |
+| M38 (S5–S7) | `leader_stamped=True` matches §8.7; C4-0R's schema equals B13's reader (the V1's 2-point inference messages go to `setpoint`, not to `traj` parity); the System page's SW1 texts | no change | — |
+| M39 | `I_SETPOINT` = `seq u32, q f64[6], v_ff f64[6] (rad/s), span_us u32` (its C35) | the adapter passes the slope through; nothing converts in C | C4-09 |
+
 **Spec A.** (1) C4-00 is built on WP-A8 and composes with it without editing a line WP-A8 wrote:
 in `release.yml` it adds one output line and one step (after WP-A8's `mode` step) to
 `version-preflight`, appends one line to `docker`'s `if:` and adds one job. In the shared test file
@@ -936,7 +1055,7 @@ touches it. (4) Revision 4: owner R15's Dependabot edit lives in `main`'s `.gith
 only (the file Dependabot reads is the default branch's); it makes the WSL ecosystems open their pull
 requests against `release/2.41` and takes the frozen directories off `main`'s own list. Nothing on
 `release/2.41` is edited by a package of C, and C4-00's legacy fence is RECORDED from the tag
-`v2.41.3`, never from the branch head. Of spec A I read WP-A8, §12 and the decisions D-A3, D-A8, D-A12
+`v2.41.6` (revision 7; Q1-D), never from the branch head. Of spec A I read WP-A8, §12 and the decisions D-A3, D-A8, D-A12
 and D-A13; of spec B, for revisions 2 and 3, the main file's §8 in full, B04, B10, B13, B14, §9,
 §11–§13 and the code and watchdog parts of its protocol appendix; for revision 4 its published seam
 terms (`scratch/fold-seam.md`) — spec B's own revision-4 text was still being written while I folded,
@@ -969,8 +1088,8 @@ everything older in this spec.
 | R6 | A V1 without a leader: activation glides to HOME and stays, teleop off; programs, jog, hand-guide and Cloud-Inferenz work; recording and „Leader an" are refused in German; `hardware_ready` needs no leader | C4-08a, C4-09, C5-01, C5-02; Appendix 4 B4, RC-6, RC-13, RC-15; §3.2 R-9; §7 |
 | R7 | Robot tier dead or hung at „Stoppen" / app close: the station opens a short-lived arm-link client, reads the fall direction, shows today's tower question, then torque off | C4-09 (`edubotics_station/arm_fallback.py`), C4-08a (the supervisor), C5-04, C4-12; Appendix 4 B1.4; Appendix 2 T17; §7 |
 | R8 | Kit state per PC under `%ProgramData%\EduBoticsStation\kit\`; personal data per account (refined by R17 below: the arm check in one folder per account) | Appendix 4 B6; Appendix 2 T5, T12; C4-08a, C4-11, C4-12, C7-01; §6 |
-| R9 | `REST_POSE` in the contract block, outside `CONTRACT_NAMES` | C5-04; Appendix 2 T8, T22; §6; P39 |
-| R10 | Unsigned pilot; Smart App Control / AppLocker checked and recorded per PC; `--selftest` imports every compiled module; python.org's PSF-signed 3.13 embeddable build while unsigned, python-build-standalone with the first signed release | C4-01 (`python.pin`, both stages), C4-13 (`docs/NATIVE-SCHOOL-PC.md`), C7-01; K21, K26; §7 |
+| R9 | `REST_POSE` in the contract block, outside `CONTRACT_NAMES` — **its placement amended by OQ-C6 (revision 7, owner answers 2026-12-06): BELOW the block, like `HANDHELD_BOARD`, still outside `CONTRACT_NAMES`** | C5-04; Appendix 2 T8, T22; §6; P39, P66 |
+| R10 | Unsigned pilot; Smart App Control / AppLocker checked and recorded per PC; `--selftest` imports every compiled module; python.org's PSF-signed 3.13 embeddable build while unsigned, python-build-standalone with the first signed release — **amended by OQ-C1 and OQ-C2 (revision 7, owner answers 2026-12-06): one base, python-build-standalone ≥ 3.13.18, signed or not; the precondition is Smart App Control „off", read at every start** | C4-01 (`python.pin`, since 2026-12-06 one base), C4-13 (`docs/NATIVE-SCHOOL-PC.md`), C7-01; K21, K26; §7 |
 | R11 | Two Ed25519 keys, both embedded; every manifest field signed incl. `issued_at`, `expires_at`, `min_version`; Inno Setup's licence checked and recorded | C7-02, `native/KEYS.md`'s reserved section, C7-01 (`OWNER-INNO-LICENCE`); §7 |
 | R12 | iPad: pairing by the QR code shown at the PC; factory reset, app update and firmware update only from the PC; the firewall rule scoped and removed at uninstall | Appendix 4 B2, B4; C7-03, C7-02, C7-01; RC-7, RC-14; §7 |
 | R13 | The native proof runs in CI on `main` from C4-01 (pre-approved CI edit, exactly this one) | C4-01 (C4-01b merged into it; the workflow written once, three jobs, R13's two paths; later packages add tests, never jobs); §4.1 T-WIN, `PROOF-RUN`; §7 |
@@ -984,7 +1103,28 @@ everything older in this spec.
 | R17 (answers OQ-1; refines R8) | Option (d): one calibration folder per Windows account inside the kit root (`…\kit\calib\<sid>\`, writable only by its creator through the folder's ACL); the kit uses the newest admitted arm check of any account and the System page names whose it is (from the file's NTFS owner). No elevation; nobody can alter another account's file. A forged file of one's own still carries the author's name | Appendix 4 B6 (the layout, the two ACLs, the trust rule, the selection), B4 (`/status.kit`, the reset), RC-6 (the kit line); C4-08a (`edubotics_proc/kit_calib.py`, the account's folder, the two-account probe), C4-11 (`admit_arm_check`), C4-12 (the host creates nothing there), C4-01 (the Windows leg's one administrator step), C7-01 (the installer applies the ACLs; uninstall); Appendix 2 T12; Appendix 3; §6, §7, K22; P54 |
 | R18 (confirms my extension of M18) | Every latch the board sets during a cloud run (`setpoint_lost`, `collision`, `tracking_stop`, `runaway`, `servo_torque_lost`, `bus_fault`, `stop_key`, `idle_torque_off`) ends it at once through the one `_end_inference` with the latch's German sentence; the student activates again | C4-09 (summary, acceptance 4b); §3.2 R-15; §6; §7; K20; M18, M27; Appendix 3 |
 
-**No owner question is open.** For the record, OQ-1 as it was asked on 2026-11-29 (answer: (d), R17):
+**Answered on 2026-12-06** (`SPEC-DECISIONS.md`, „Final verification answers (owner, 2026-12-06)"; revision 7, owner
+answers 2026-12-06). The owner answered OQ-C1 … OQ-C4 one by one and everything else „all recommended"; each answer is
+the verification's recommendation (its evidence: `VERIFY-C-2026-12-02.md` §7) and wins over everything older in this
+spec. Where a folded default differed, the text is brought to the answer.
+
+| Id | Question (revision 7, 2026-12-02) | Answer (owner, 2026-12-06) | Folded into |
+|---|---|---|---|
+| OQ-C1 | Move the pilot's interpreter to python-build-standalone ≥ 3.13.18 now (python.org ships no 3.13 Windows binary after 3.13.17; 3.13.18 is an expedited `ssl` security release)? | **Yes**: one base, python-build-standalone ≥ 3.13.18, moved with every 3.13 security release, signed or not; the `pilot` row of `python.pin` and the „signing off ⇔ pilot" rule go (amends R10's interpreter half) | C4-01 (the pin, the proof workflow's one base, acceptance 4 and 8), C7-01 (summary, the VC++ paragraph, acceptance 11), C6-02 (the AF_UNIX note), C7-11; §3.1 S7/S8, §6, §10 items 33 and 56, K21; Appendix 1 A4; Appendix 3 |
+| OQ-C2 | Narrow R10's pilot precondition from „Smart App Control off or in evaluation" to „off"? | **Yes**: „off" only, checked at every start; the per-PC sheet says that switching it on stops EduBotics until a signed release exists; bringing Artifact Signing forward is worth considering (not decided) | C7-01 (the precondition, the installer's and the host's refusal, acceptance 11 and 14), C4-13 (the per-PC sheet), C7-03 (the IT sheet); §6, K26 |
+| OQ-C3 | Keep 2.41.6's one-variable rollback `EDUBOTICS_RECORD_RULE=phase` on the native app? | **No** (the folded default): RETIRED in `robot_env.py`, the native app records `grid` only; `SlotSampler` stays untouched (2.41.6's N5 removes it later); dataset D4 keeps the rollback for today's product | C4-08a (acceptance 4), C5-01 (no `SlotSampler` change); §2, §15 IDEA-C2; Appendix 3; Appendix 4 B6 |
+| OQ-C4 | Should a skipped arm check act KIT-WIDE instead of T24's per-account rule? | **Yes**: the newest admitted record of EITHER kind (an arm check or a skip's camera-only record) of any account wins; a copied camera-only record keeps the tower guard on the uncalibrated (larger) residual (replaces T24's per-account rule for the native app) | C4-11 (the selection, the camera-only admission, `/status.kit`, the tests), Appendix 4 B4, B6, RC-6, Appendix 2 T24; §6, K22 |
+| OQ-C5 | = spec B's O-V2: end a cloud run on a malformed inference rail message? | **Yes**: more than two points, a first point not at 0 among two, or a non-increasing time step → nothing is sent and the run ends once through the one `_end_inference` with `CLOUD_BAD_ACTION_DE`; a one-point message stays a rest frame (Rule §2's existing end rule for a malformed chunk) | C4-09 (summary, acceptance 4 — no longer conditional); §6, §12.2 M35 |
+| OQ-C6 | `REST_POSE` below the contract block, like 2.41.4's `HANDHELD_BOARD`, instead of inside it? | **Yes**: below the block; the block and its sha256 stay untouched; still outside `CONTRACT_NAMES` (amends R9's placement) | C5-04 (no block re-pin, no test rewrite; P66); §6, §10 item 30, the fences; Appendix 2 T8; Appendix 3 |
+| OQ-C7 | Fix two bugs of TODAY's product on `release/2.41`: the Startseite hero's stream URL and the Kamera-Tafel preview's QoS? | **Yes**: drop `encodeURIComponent` in `RobotHero.jsx::streamUrlFor` now, the preview's QoS once rig gate RG-2H confirms it; through the usual release steps, each asked first | not spec C's work: today's product after the `release/2.41` cut; the native app streams both already (INTENTIONAL differences, Appendix 1 A7); §10 item 53 |
+
+Answered with them: **IDEA-C1 is ADOPTED** with the five conditions of §15 (four files vendored unchanged from the
+reference image's release, 7.1.4 today; R14 judged by `ended_by_shutdown` on both sides; the thin layer's
+`WaitSet.wait` untimed behind a `time.sleep` deadline thread; no claim of identical behaviour under contention).
+C4-04 builds and proves them; a condition that fails there comes back to the owner. And a **one-day C# WebView2 host
+spike** runs before C4-12, as an optional step with no gate (C4-12; §5's exit ramp).
+
+For the record, OQ-1 as it was asked on 2026-11-29 (answer: (d), R17):
 
 | Id | Question | Options | Folded default | Why it needs the owner |
 |---|---|---|---|---|
@@ -1152,7 +1292,7 @@ values or rules; §14.4 lists where each is applied.
 | F-4 the index's dependency closure | C2-M2, R1-M3 | §4.2: C7-01 `dependsOn` += C4-12, C5-03, C5-04 (and C5-07, C5-08, C6-04, which it ships, and — since the independent check — C4-13, which creates the per-PC sheet C7-01 writes into); C5-09 a named release condition; C7-06 after C7-02, C7-03, C7-05 and C5-10; RC-6's package list += C5-04; the rule „every package is an ancestor of C7-01 or on the stated exclusion list" and its script (P46; a spec-time check: 30 ancestors, 13 excluded) | done. Added: C4-09 read C4-0R's fixture without depending on it (N2) |
 | F-5 the rosbridge reference and the 5 s call cut-off | C2-M1, R1-M1, R1-m5 | owner **R14**. Appendix 1 A5 (header: 2.4.2 / 2.1.1 for amd64, 2.7.0 / 3.1.0 for the Pi; row 5 without a pool; rows 15–23: the 6 s call, the 1.0 s ready wait, NaN → `null`, > 1 000 000 characters, positional `args`, `char[]` base64, `compression`, both type spellings), A6 (reference = the released amd64 tag's digest), A7 (INTENTIONAL: no time limit, with its user-visible change); C4-06 (`::test_a_ninth_slow_call_does_not_delay_a_stop`); §10 item 25; P37, P38 | done |
 | F-6 `/video/stream` serves the wrong topic | R1-M8 | Appendix 4 B3; C4-06 (`mjpeg.py`: `type=ros_compressed` serves `<topic>/compressed`; raw and percent-encoded topics; a test with React's three URL shapes); P34 | done |
-| F-7 interpreter, VC++ runtime, host lock, apriltags, test lock, `pynput` | C2-M4, R1-M4, R1-M5, R1-N-9 | C4-01 (`python.pin` with two stages; engine, capture, host and test locks; `pupil-apriltags==1.0.4.post11`; the curated lock names what it leaves out); C4-12 (the host lock and its one sdist exception `proxy-tools`); C7-01 (`vcruntime.pin`, `test_stage_imports.py`, `--selftest` from the installed path); P35, P40 | **deviation**: owner R10 decided AFTER the review that the unsigned pilot keeps python.org's PSF-signed embeddable build and python-build-standalone comes with the first signed release. So the pin has two stages and both are staged and proven from C4-01 on. `pynput` is named as EXCLUDED (nothing the app runs imports it; a test asserts it), not included |
+| F-7 interpreter, VC++ runtime, host lock, apriltags, test lock, `pynput` | C2-M4, R1-M4, R1-M5, R1-N-9 | C4-01 (`python.pin` with two stages — one base since OQ-C1, revision 7, owner answers 2026-12-06; engine, capture, host and test locks; `pupil-apriltags==1.0.4.post11`; the curated lock names what it leaves out); C4-12 (the host lock and its one sdist exception `proxy-tools`); C7-01 (`vcruntime.pin`, `test_stage_imports.py`, `--selftest` from the installed path); P35, P40 | **deviation**: owner R10 decided AFTER the review that the unsigned pilot keeps python.org's PSF-signed embeddable build and python-build-standalone comes with the first signed release. So the pin has two stages and both are staged and proven from C4-01 on. `pynput` is named as EXCLUDED (nothing the app runs imports it; a test asserts it), not included |
 | F-8 the proof in CI on `main` | R1 §4.1 | owner **R13**. C4-01 (`.github/workflows/native-proof.yml` on `main`: `workflow_call` + dispatch + `spike/c-**` pushes; one calling job in `ci.yml`; the Linux leg on every pull request, the Windows leg by path; timeouts and the estimated cost); §4.1 (T-WIN, gate `PROOF-RUN`); §7 | **deviation**: ONE workflow file and no copy, so C4-01b is merged into C4-01 and the review's `test_native_proof_copy.py` becomes `test_native_proof_workflow.py` (triggers, the one caller, the three jobs, their steps, pins). A copied file was the only reason two packages existed. Since the independent check the file is written ONCE with R13's two paths: later packages add tests under `native/tests`, never a job |
 | F-9 the legacy client fence lands first | C2-M12 | C4-00 (edit 9: `test_legacy_client_contract.py`, recorded from tag `v2.41.3` by a checked-in recorder: request AND response shapes, one Cloud-Inferenz hello / infer / bye exchange, the 2.41.x page's columns ⊆ the allowlist); C7-06 only keeps it | done |
 | F-10 Dependabot and the drift guard across two branches | C2-m2, C2-m3, R1-N-1, R1-N-2 | owner **R15**. C4-00 (edit 7: `target-branch: release/2.41` for the WSL ecosystems, frozen directories off `main`'s list; edit 8: the `GUI_VERSION` drift guard re-keyed; „five path globs"); C4-01 (`native/packaging` added); C7-06 (deleted directories removed); §10 item 29; P42 | done. Noted there (PLAUSIBLE, GitHub's documentation): Dependabot SECURITY updates act on the default branch only, so `release/2.41` gets version-update pull requests, not security ones (N10) |
@@ -1168,7 +1308,7 @@ values or rules; §14.4 lists where each is applied.
 | F-20 the Hugging Face token in memory | C2-M3, R1-m2 | C5-06 (every hub entry point fenced by an AST test: `snapshot_download`, `hf_hub_download`, `upload_large_folder`, `upload_folder`, `create_repo`, `whoami`, `token=True`; the guard variable set by the station and asserted in every process; LeRobot's own call sites proven unreachable; push delivery; the smoke „sync a PRIVATE dataset" against a hub that refuses anonymous requests); P44 | done |
 | F-21 which robot a model was trained for | C2-M11, R1-m12 | C5-07 (`/trainings/start` stores `dataset_robot_type` and the joint names in `training_params`; the publish stamps `edubotics_model_meta.json`; the reserve answers from the row; a Hub read only for older rows; a V1 refuses an unknown one with `OTHER_ROBOT_UNKNOWN_DE`); RC-10 (the page reads the reserve's `null` on a V1 as unknown — revision 4's first text named a sentinel the API does not send); gate `OWNER-MERGE-CLOUD` | done |
 | F-22 the leader toggle's wording | R1-M10 | Appendix 4 B5 **RC-13**; C5-02 (may edit `LeaderToggle.jsx`; `LeaderToggle.station.test.jsx`) | done |
-| F-23 the rest pose and the contract hash | C2-m1, R1-m1 | owner **R9**. C5-04; Appendix 2 T8, T22; §6; P39 | done. Added (N4): two existing tests assert „every assignment of the block is a contract name" and are rewritten with it (`CONTRACT_UNHASHED_NAMES`); the React export renders `contract_values()`, so the pose is not exported; no driver mirror |
+| F-23 the rest pose and the contract hash | C2-m1, R1-m1 | owner **R9**. C5-04; Appendix 2 T8, T22; §6; P39 | done. Added (N4): two existing tests assert „every assignment of the block is a contract name" and are rewritten with it (`CONTRACT_UNHASHED_NAMES`); the React export renders `contract_values()`, so the pose is not exported; no driver mirror. Superseded by OQ-C6 (revision 7, owner answers 2026-12-06): the pose stands below the block, so neither test changes |
 | F-24 the recovery glide's refusal | C2-m6 | C5-03 (a refused glide: the planner's sentence in the modal, the hand-guide path; one case in `test_board_collision_fsm.py`) | **deviation** (smaller): it uses the modal's EXISTING hint line and its existing „Trotzdem fortsetzen (Notentriegelung)" path, so no React change |
 | F-25 the wrist camera's role row | C2-m7, R1-m9 | C5-01; Appendix 4 B4 (`POST /wrist-camera`, local zone, refused while the tier runs; `camera_roles` minus `gripper` while off) | done |
 | F-26 the sandbox on a school PC | C2-M13 | C6-02 (pipes in the container's named-object namespace, `DATA_PIPE_SDDL`, `CONTROL_PIPE_SDDL`); C6-03 (`win_acl.grant_runtime` for the package SID in both channels; `-Xmx` below the job limit; every `JOB_OBJECT_UILIMIT_*` with a refusal test or a written residual; the „works" rows; the broker self-test; `SANDBOX_UNAVAILABLE_DE`: text programs refused on that PC, never a weaker sandbox); C6-04; C7-01 (`--selftest` runs one Python and one Java program from the installed path); §3.1 (an LPAC variant in S5) | done |
@@ -1186,7 +1326,7 @@ values or rules; §14.4 lists where each is applied.
 | N1 | PR #70 landed during the fold: real rclpy may RAISE from `spin()` on shutdown, and `main()` now treats that as the stop. Revision 3's R14 said the opposite, and the shim lacked the one new import | Appendix 1 A1 rule 2, A3 R14; §10 item 38; P49 |
 | N2 | C4-09's acceptance reads C4-0R's fixture, but C4-0R was no dependency of it | §4.2, C4-09 |
 | N3 | C7-06 deletes the WSL sources and must wait for the trial protocol (C5-10) as well as the notice, the update channel and the iPad mode | §4.2, C7-06 |
-| N4 | Owner R9 breaks two existing tests that pin „block == `CONTRACT_NAMES`"; nothing else reads the block's text | C5-04, Appendix 2 T8 |
+| N4 | Owner R9 breaks two existing tests that pin „block == `CONTRACT_NAMES`"; nothing else reads the block's text | C5-04, Appendix 2 T8; void since OQ-C6 (revision 7, owner answers 2026-12-06: below the block) |
 | N5 | Three places tell a leaderless kit the wrong thing: the System page's pill „Beide Arme erkannt", the Aufnahme banner („Leader einschalten"), the hidden toggle | RC-6, RC-15, C5-02 |
 | N6 | With R8 the arm check is a file every account of a PC can write, and nothing checks its parameters when it is loaded (`store.read`, P41) | C4-11 `admit_arm_check`; Appendix 4 B6; K22; OQ-1 → owner R17 (§14.5) |
 | N7 | The sidecar cannot import on Windows before C5-05 (`hub_sync` imports `fcntl`) | C4-05c acceptance 8 |
@@ -1194,7 +1334,7 @@ values or rules; §14.4 lists where each is applied.
 | N9 | The transcripts' reference must be a released tag resolved to a digest, not `:latest` (which moves with `main` until C4-00, then never) | Appendix 1 A6 |
 | N10 | Dependabot security updates act on the default branch only (PLAUSIBLE) | C4-00 |
 | N11 | Two listeners the app reuses set `SO_REUSEADDR` themselves, which on Windows lets another process bind the same port | C4-05c (the sidecar), C4-10 (the ingest listener); §10 item 32; P47 |
-| N12 | python.org's last 3.13 Windows binary is 3.13.17, so the pilot's interpreter is frozen | C4-01 `python.pin`; K21 |
+| N12 | python.org's last 3.13 Windows binary is 3.13.17, so the pilot's interpreter is frozen | C4-01 `python.pin`; K21; answered by OQ-C1 (revision 7, owner answers 2026-12-06) |
 | N13 | `pupil-apriltags==1.0.4` has no cp313 Windows wheel | C4-01; K27 |
 | N14 | Nobody had decided what the app does with an arm it finds torqued at app start; I decided: nothing (the board's rules cover it) | §5; §12.3 item 8 |
 | N15 | `webview2_native.py` had no rule for a hook that cannot be attached; it now fails closed | C4-12 acceptance 5; K23 |
@@ -1267,9 +1407,11 @@ values or rules; §14.4 lists where each is applied.
 ## 15. Ideas to take up when C is built (recorded 2026-11-29, not folded)
 
 Owner, 2026-11-29: „Include it as idea in the spec." Nothing in this section changes a work package, a gate or a
-decision of revision 4. Each idea is decided with the owner when its package comes up, after the probe it names.
+decision of revision 4. Each idea is decided with the owner when its package comes up, after the probe it names —
+except where it says it was decided: IDEA-C2 (2026-11-30) and **IDEA-C1, ADOPTED on 2026-12-06** (revision 7, owner
+answers 2026-12-06; folded into C4-04).
 
-### IDEA-C1 — Reuse rclpy's own scheduler instead of writing one (risk K1)
+### IDEA-C1 — Reuse rclpy's own scheduler instead of writing one (risk K1) — ADOPTED (revision 7, owner answers 2026-12-06)
 
 **Why.** K1 is the risk that the runtime reproduces one of R1–R22 "almost" and behaves differently under load.
 Most of R1–R11 (which callback may run when, callback-group locking, the multi-threaded executor's hand-out of work,
@@ -1305,33 +1447,69 @@ separate refuse-only stop fence (a new Rule §2 rule, owner sign-off), which thi
 **Probe before deciding.** Run the vendored `executors.py` over a stand-in layer with the scenarios r01–r11 of
 Appendix 1 A3 and compare with the recorded reference. Until that probe has run, the idea is PLAUSIBLE.
 
+**The probe ran (revision 7, 2026-12-02; `VERIFY-C-2026-12-02.md` §4).** Facts, CONFIRMED: the scheduler differs by
+release — `executors.py` 919 / 1 037 / 1 083 lines and `task.py` 308 / 343 / 343 in rclpy 7.1.4 (the pinned amd64 base:
+what Windows schools run) / 7.1.11 (the Pi base) / 7.1.13 (`ros:jazzy-ros-base` today; the „1 083" above is that
+release); `callback_groups.py` (117) and `waitable.py` (100) are identical in all three. Neither `callback_groups.py`
+nor `task.py` imports rclpy; `executors.py` imports 14 rclpy modules (client, clock, clock_type, context, exceptions,
+guard_condition, impl.implementation_singleton, service, signals, subscription, task, timer, utilities, waitable), of
+which 12 reach `_rclpy`; their transitive closure is 25 modules, 3 894 lines. Beyond the handle and `WaitSet` methods
+listed above, `executors.py` also needs `_rclpy.WaitSet(n_subs, n_gcs, n_timers, n_clients, n_services, n_events,
+ctx_handle)` and `RCLError`; `Timer(None, None, ns, clock, context=)` (a timeout timer for every `spin_once` with a
+timeout); `GuardCondition(callback=None, callback_group=None, context=)`; `SignalHandlerGuardCondition(ctx)`;
+`Clock(clock_type=STEADY_TIME)`; `Context.ok()`, `.handle`, `.on_shutdown()`; `InvalidHandle` and
+`TimerCancelledError` (7.1.13); `Subscription.CallbackType`, `sub.msg_type`, `.raw`, `._callback_type`, `.callback`;
+`srv_type.Request` / `.Response`, `Service.send_response`, `Client.get_pending_request`,
+`header.request_id.sequence_number`; `entity._executor_event`, `gc._executor_triggered`; `callback_group.add_entity`
+for every entity (the groups `assert` membership); `node.executor` as a settable property; `get_default_context`,
+`timeout_sec_to_nsec`, `NumberOfEntities`. A stand-in of 845 lines (654 code lines) ran the vendored 7.1.13 and 7.1.4
+files unmodified on CPython 3.12 (Linux), 3.13 (Linux, macOS) and 3.14 (macOS) and reproduced every A2 class of real
+rclpy on 3.12 — concurrency 1 / 2 / 8, the ticker through a block, the catch-up (min gaps 0.38–0.67 ms, like rclpy's),
+self-cancel, coalescing, latch depth, exception propagation, the ready order `tmr1, sub1, sub2, gc1, srv1, srv2`, R7,
+R8, R9a, R9e, R18 and the shutdown classes — except the default group's starvation on 3.13 / 3.14 (Appendix 1 A4:
+interpreter-dependent with identical code). **Verdict of the verification: ADOPT for C4-04, with five conditions** —
+(1) vendor four files (`waitable.py` too), (2) from the A6 reference image's release (7.1.4 today; `test_reference_drift.py`
+holds the sha256 equal), (3) R14 judged by `ended_by_shutdown` on both sides (the vendored single-threaded executor
+raises like rclpy), (4) the thin layer's `WaitSet.wait` blocks untimed, woken by a `time.sleep` deadline thread (R11),
+(5) no claim of identical behaviour under contention. The extension points of Appendix 1 A1 rule 4 (`busy_workers()`,
+`cospin`) live in subclasses or in the thin `Node.executor` setter (7.1.13's `remove_node` never calls that setter).
+
+**Decided by the owner (revision 7, owner answers 2026-12-06): ADOPT, with exactly these five conditions**, from
+release 7.1.4 (the reference image's, Appendix 1 A6 — it matches today's Windows product; 7.1.13 would bring the pool
+join and `_enter_spin`, and would need the reference moved first). C4-04 builds it and proves the five conditions in
+its acceptance; a condition that fails there comes back to the owner — no agent drops a condition or falls back to a
+self-written scheduler on its own. Its steps 1–4 above are C4-04's work (step 1 with four files, not three).
+
 **Cost.** C4-04 writes less code (no executors or callback groups of its own) plus the thin layer, its tests
 against rcl and the load runs. A later rclpy bump is a deliberate re-vendor, never automatic.
 
 ### IDEA-C2 — One observation rule for recording and inference (owner decisions D1–D8, 2026-11-30)
 
 **What the owner decided.** Recording and inference pick observations by one rule, LeRobot's: at each
-decision instant, the newest sample of every source at or before it. Today's product records with the
-phase-locked `SlotSampler` and infers with `get_latest_data()`; the two differ by about 20 ms of image
-age relative to the arm. The design, its reviews and the decisions are outside this spec, in
+decision instant, the newest sample of every source at or before it. Until 2.41.6 the product recorded with the
+phase-locked `SlotSampler` and inferred through `get_latest_data()`'s pair picker (about 20 ms apart); **since
+`v2.41.6` (`f7237491`) both follow LeRobot's rule** (revision 7). The design, its reviews and the decisions are outside this spec, in
 `docs/plans/2026-11-30-dataset-fidelity/` (`PROPOSAL.md` revision 3, `REVIEW-CRITIC.md`, `DECISIONS.md`
 D1–D8; force-added to git like this folder).
 
 **What it changes here.**
-- C5-01 builds the native recorder on `GridSampler` (`observation_at`) rather than `SlotSampler`; `grid` is
-  the default (D4), `EDUBOTICS_RECORD_RULE=phase` the rollback.
+- C5-01 builds the native recorder on `GridSampler` (`observation_at`) rather than `SlotSampler`. On the native app
+  `grid` is the ONLY rule (owner OQ-C3 = no, revision 7, owner answers 2026-12-06: `EDUBOTICS_RECORD_RULE` is RETIRED
+  in `robot_env.py`); `EDUBOTICS_RECORD_RULE=phase` stays today's product's rollback (D4).
 - The leader stays the newest reading at or before the slot instant, never interpolated (D2): stamped
   natively (`leader_stamped`), back-dated when unstamped. The recorded action stays a real leader reading.
-- `leader_stamped` and the engine-stamped arm sources go into the recorder and the inference path alike.
+- `leader_stamped` and the engine stamps matter to the recorder only: in inference mode `get_latest_data` returns no
+  leader, and the follower is the newest delivered message, whatever its stamp (revision 7).
 - C5-01's acceptance 3 wording changes from the "observation instant" to the slot instant `g`.
-- The native inference path (C4-09's rail, Cloud-Inferenz's observation) uses the same function; there
-  is no two-camera pairing step (D5).
+- Cloud-Inferenz's observation is the unchanged `Communicator.get_latest_data()` (`_cloud_inference_tick_body`):
+  each camera's newest delivered frame and the newest follower — `observation_at` at `g = now`, held equal by
+  `test_grid_sampler.py::test_observation_at_now_is_what_inference_reads`. One rule, two implementations, no pairing
+  (D5). C4-09's rail picks no observation (revision 7).
 - The rule that recorded a dataset is stamped in it, and resuming a dataset recorded under the other
   rule is refused in German like D58 (D3).
 
-**When it lands.** In today's product as **2.41.6**, from `main`, before `release/2.41` is cut (D6), after
-the critic re-check of revision 3 and the no-rig sensitivity test (D4, D7). C5-01 then starts from it,
-since the native engine runs the same server package.
+**Landed** as 2.41.6 (`v2.41.6` = `f7237491`, advertised 2026-12-02; `release/2.41` is cut from `v2.41.6`, D6).
+C5-01 starts from it and is rewritten against it (revision 7).
 
 
 ### IDEA-C3 — Camera streams that recover on their own, and a long soak test (recorded 2026-11-30)
@@ -1340,11 +1518,19 @@ since the native engine runs the same server package.
 reported by the owner, not investigated). The native app serves its streams from C4-06's `mjpeg.py`, fed by C4-10's
 capture process; no package requires a stream to recover by itself, and no test streams for hours.
 
-**What it would change.** (1) C4-06: `mjpeg.py` ends a stream whose source has been silent for a bound (say 3 s),
+**What it would change.** (0) (revision 7) First suspect for today's freeze: the browser's per-host HTTP/1.1
+connection cap (about 6) — each `<img>` MJPEG stream holds one, plain HTTP gets no HTTP/2 multiplexing, and WebKit does
+not close the connection of a removed image (bug 23402, open since 2011); count the open `/video/stream` connections per
+client while the freeze happens. `mjpeg.py` then caps the open streams per session (e.g. 3; the oldest is closed),
+streams without `Transfer-Encoding: chunked`, and ends a stream silent for the bound; if the `IPAD` gate fails, the
+alternative is all camera views over ONE WebSocket of binary JPEG frames (one connection, explicit liveness,
+server-side frame dropping). (1) C4-06: `mjpeg.py` ends a stream whose source has been silent for a bound (say 3 s),
 so the browser's `<img>` gets an error instead of a frozen last frame. (2) The page's stream views reconnect on
 error or silence with a fresh `t=` (2.41.4's `HandheldView.jsx` already retries on its own `attempt`; Appendix 2
 T25), with a German state while waiting — this touches React, so it is a spec-named React change. (3) C4-10: a
-camera that drops out is reopened without a restart of the capture process. (4) A soak test on `SCHOOL-PC`: hours of
+camera whose `cap.read()` HANGS is reopened without a restart of the capture process (revision 7: today's
+`_CaptureWorker.run` already reopens after `_MAX_READ_FAILURES` (10) failed reads and retries a failed open every 2 s;
+only a hung read is not survived). (4) A soak test on `SCHOOL-PC`: hours of
 streaming with tab switches, sleep and resume, a camera unplugged and plugged back; pass = no freeze longer than
 the bound.
 

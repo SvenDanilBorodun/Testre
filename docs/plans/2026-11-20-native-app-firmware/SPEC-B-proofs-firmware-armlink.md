@@ -30,6 +30,32 @@ Changed here: §1 (D-B8, new §1.2), B06, B08, B09, B13, B14, B15, B16, B17, B18
 §15 IDEA-B1;
 in the appendices: protocol §3.2, §5.2, §5.4–§5.6, §6.1, §6.3, §6.4, §7.2, §9.2 and proofs §2.1.
 
+**Revision 7 (2026-12-02, final verification; the report is `VERIFY-B-2026-12-02.md`).** Every decision, number and
+interface re-checked against `main` @ `7822a590` (release 2.41.6 and the motion fold), the Waveshare wiki and schematic
+of the HAT (A), and re-run probes (§12 P48–P58). **Code base:** the driver, bus, geometry, activation agent and
+provisioning tool are still byte-identical to this spec's base; `capture_timeline.py` is **not** any more (2.41.6 added
+`observation_at` and `GridSampler`; `ClockMap` and `SourceHistory`, the only parts B reads, are unchanged) and
+`communicator.py` lost the camera pair picker (§8.7). **Changed:** D-B4 (the HAT's circuits as the schematic shows
+them), D-B15 (QEMU runs every integer family, not only the ported guards: a `long` product differs on the ESP32 in
+138 458 of 200 000 generator cases and nowhere on the host, P50), B02 (X7's tools, runnable now on today's product),
+B03 (the HAL drives no bus direction), B08 (fixed-width integers; the generator's exact integer formula; a SETPOINT
+outside its mode; MODE entry discards the old frame; CONFIG `TRACKER_SCALE_PCT`; HELLO_ACK `features`), B09 (the
+QEMU families; X1/X2/X10 record the servo's factory and dead-zone registers), B13 (an engine setpoint is clamped like
+the driver's `_write_targets`, never refused for a near-limit value; a slope the board would refuse goes out as a rest
+frame; the SW1 set-up verdict), B14 (`I_SETPOINT` carries the slope; the relay reads `features`), B18, §6.1, §6.2,
+§4, §8.3, §8.4, §8.7, §11 C30–C37, §12 P48–P58; in the appendices: protocol §1, §3.1, §3.2, §3.8, §4.2, §5.2,
+§5.4, §5.5, §6.2, §6.3, §8, §9.1 and proofs §2 (B9, HIL, KIT-ASSEMBLY) and §2.1 (X1, X2, X7, X10). No owner decision was
+changed; the questions this round raises are in the report.
+
+**Revision 7, seam fold from spec C (2026-12-06; `VERIFY-C-2026-12-02.md` §6, items SB1–SB5).** B14 and §8.2: the
+power-throttling opt-out sets BOTH bits with state 0 and reads them back (SB1; B14 acceptance 8). Appendix proofs §3.3
+and B05: the sandbox spikes S1–S5 are spike results, never the product's rules; spec C's C6-02/C6-03 decide the product
+and win where a decided fix here differs (S1's loopback, S3's UI limits, B05's pipe DACL now `D:P`; SB2). §8.6 and B13
+acceptance 1: the rail fixture's floats are exact only on Linux glibc, so `DriverParity` takes them as inputs and never
+bit-compares a local recomputation (SB3). §8.4: the samples keep flowing across ENERGISE and through the pull-in that
+follows (SB4; B14 acceptance 9). Appendix protocol §4.1: EVENT `setpoint_refused` is displayed (SB5). No owner decision
+changed.
+
 Claim labels: **CONFIRMED** = observed by a probe listed in §12; **PLAUSIBLE** = argued, not observed;
 **ASSUMPTION** = taken as given, must be proven by the named gate.
 
@@ -61,7 +87,7 @@ train-and-run success bar is the owner's judgement at the trial gate (Q-B4). Spe
 | D-B1 | All new code under one new top-level `native/` (`protocol/`, `firmware/`, `armlink/`, `devboard/`, `bench/`, `spikes/`). | Additive, no existing path filter of W2/W3/W4 matches it (§12 P17), and Phase 7 can tell the native product from the WSL product at a glance. Spec C adds its own siblings (`native/engine/`, …). |
 | D-B2 | Every test of `native/` lives in `robotis_ai_setup/tests/test_native_*.py` (sys.path insertion, like `test_feetech_bus.py`). C is compiled by those tests with `cc`. | `ci.yml::python-tests` already discovers that folder, so CI proves `native/` **without editing `ci.yml`** (an ask-first item, §9). Settled by Q-B1 (2026-11-25): no `ci.yml` edit now; firmware container builds and long fuzz runs stay local or on `spike/*` branches; the owner is asked again at gate `OWNER-FW-CI` (D-B18). |
 | D-B3 | ESP-IDF **v6.1.1** (owner R3, FX-B3: the newest in-service line), image `espressif/idf@sha256:2b4f966c37eaedc19542b0637a5f850b2eff9478d8e858192aa0073d92c2dc91` (index; amd64 `sha256:e5b767c64fdfdf427aa14cc7aaa15d24caf2f22c78241c5a3ed18150cfa7f05c`, arm64 `sha256:4cdef32c405221e80ef70e7b00f2ae38231f9c269aec2fb96dc56de7acbe3a9d`). | v6.1 was released 2026-08-27, so it is in Espressif's Service period ("recommended for new projects") until ≈ 2027-08 and supported until ≈ 2029-02 (30-month policy, `SUPPORT_POLICY.md`, read 2026-11-29); v5.5 (2025-07-21) left Service on 2026-07-21. Every probe that depends on the line was re-run on this digest (§12 P42–P44): builds for `esp32`, signed apps without secure boot (ECDSA, verified on update only) + rollback resolve, `CONFIG_ESP32_REV_MIN=0`, app and bootloader bit-identical across two build paths, 0 radio sections, the key in the app only, the custom app description at offset 288, PSA ECDSA (mbedTLS 4 removed `mbedtls/ecdsa.h`), `bootloader_random_enable`, `OTA_WITH_SEQUENTIAL_WRITES`, the guard vectors under QEMU, esptool 5.6.0's external-signature path. Move to the next in-service line before v6.1's end of support (a WP of its own, trigger: Espressif's EOL date or a security fix that skips v6.1). The v5.5.6 results of revisions 1–3 (P14, P23, P29, P30, P36) are kept for history. |
-| D-B4 | Host link 2 000 000 baud 8N1 on ESP32 UART0 (CH343P "C2"); servo bus 1 000 000 baud on UART1, GPIO19 TX / GPIO18 RX. | 80 MHz APB / 2 Mbaud is an exact divisor; STATE (95 B on the wire × 100 Hz, ≈ 4.75 %) and HEARTBEAT (16 B × 20 Hz = 320 B/s) leave the link nearly idle (FX-A9, §12 P45); S13c measures latency and may lower it. |
+| D-B4 | Host link 2 000 000 baud 8N1 on ESP32 UART0 (CH343P "C2": U2 behind the socket the schematic calls `Type_C2`, its DTR/RTS wired to the auto-program circuit); servo bus 1 000 000 baud on UART1, GPIO19 TX / GPIO18 RX, which reach the bus only through SW1 in its ESP32 position. **What the HAT's schematic shows (revision 7, CONFIRMED, §12 P49):** an ESP-WROOM-32 module (no PSRAM; the flash size is stated neither on the wiki nor in the schematic — 4 MB by the module's datasheet, B9 reads it); a second CH343P (U1, `Type_C1`, DTR/RTS not connected) whose TXD/RXD reach the bus only through SW1's other position; the TTL half-duplex is switched **by the TX line itself** (a PNP on TXD enables the 74LVC1G126 driver while TX is low, a '1' is the 10 kΩ pull-up's passive level, and the 74LVC1G125 receiver is off while TX is low, so the ESP32 hears no echo) — no direction pin, no UART RS-485 mode; an SP3485 RS-485 transceiver sits on the same TX net and its receiver is AND-ed (74LVC1G08) into the bus RX, so its 4-pin terminal must stay empty (§6.2); the ESP32's UART0 is also wired, without a switch, to the Raspberry Pi header's GPIO14/15. | 80 MHz APB / 2 Mbaud is an exact divisor; STATE (95 B on the wire × 100 Hz, ≈ 4.75 %), HEARTBEAT (16 B × 20 Hz = 320 B/s) and in TELEOP the SETPOINT stream (44 B × 100 Hz, ≈ 2.2 %) leave the link nearly idle (FX-A9, §12 P45, P56); S13c measures latency and may lower it. The passive high level of the bus is why B1 records the edge rise. |
 | D-B5 | Loop 100 Hz (driver: 50 Hz). Follower read every cycle = SYNC_READ(56, 6 B) of ids 1–6; health round-robin one servo per cycle (READ 62..70 + READ 40); write the 7-byte block at 41 only while executing/teleop/setpoint/relaxing. | Re-derived bus cost 1.58–2.06 ms (+ the health reads: 23 B + 15 B on the wire ≈ 0.46–0.62 ms with t_turn 20–100 µs) of a 10 ms cycle (§12 P6). The 50 Hz cap was a usbipd/WSL artefact (`feetech_arm_node.py` docstring). The one per-id READ retry of missing servos is spec B's own (LeRobot #4207 retries the whole sync-read, FX-G2). |
 | D-B6 | The board's TRAJ default is **today's replace semantics** (`JUMP`: the whole queue replaced, the first point applied at once, clock restarted at receipt), with `FROM_CURRENT` splice and `APPEND` as opt-in flags. | Phase 4 (engine step 1) must reproduce today's motion; the chunk-boundary-bump fix is a measured opt-in (VR12), not a silent behaviour change. |
 | D-B7 | The command clamp `[m, 4095−m]` is applied **per cycle to the interpolated goal**, and the arm link **subdivides** a segment at the radian-limit crossing before converting. | Clamping only the waypoints differs from today's per-sample clamp on band-crossing segments — by 157 ticks in the architect's sample and 297 in round 1's (a sample, not a bound: the design, subdivision plus the per-cycle clamp, is what removes it, FX-G1); in-band the integer interpolation differs by ≤ **1 tick** (§12 P10, CONFIRMED). |
@@ -72,7 +98,7 @@ train-and-run success bar is the owner's judgement at the trial gate (Q-B4). Spe
 | D-B12 | Board signature scheme = ESP-IDF "signed apps without secure boot", ECDSA P-256 (the V1 scheme, any chip revision), **verified on update only** (`SECURE_SIGNED_ON_UPDATE_NO_SECURE_BOOT`, no `…_ON_BOOT_…`: owner R2, FX-B1); app rollback on; **no** anti-rollback/secure-boot/flash-encryption option (they burn eFuses). Never-downgrade is a soft NVS counter per variant. The verification key lives in the **app only** (§12 P42: 1 hit in the app, 0 in the bootloader), so a signed update can rotate it; `diag` and `bench` images are flashed unsigned by esptool; the owner's release key is first needed at B10 (gate `OWNER-KEYS`), not B03. | Owner Q4 (no eFuses); Espressif: boot verification without secure boot "doesn't add significant security by itself" while it would pin the key into the bootloader (no rotation over the air) and make every bench flash need the owner's key (REVIEW-B2 N11). Scheme resolves for ESP32 rev ≥ 0 (§12 P42). |
 | D-B13 | Provisioning passthrough is unlocked by an ECDSA P-256 signature (raw r‖s, verified with PSA) over a true-random, single-use, expiring board challenge, verified against a compiled **provisioning-authority public key**; the student app has no code path to it (AST fence). The private key is the owner's, offline (Q-B3). It serves **servo swaps on assembled kits only**: new followers are provisioned over the HAT's own USB socket before SW1 is glued (owner R1). | Owner Q6 ("only an EduBotics tool"), enforceable without trusting the app; R1 removes the passthrough from every new kit's path, so the authority key is needed only for a swap. |
 | D-B14 | The arm link never synthesises a board HEARTBEAT; it relays one per engine heartbeat (20 Hz, sent by the engine only while its executor dispatches and its sensor loop is fresh, §8.5), and **only HEARTBEATs feed the board's link watchdog** (appendix protocol §2, §5.5) — and the idle torque-off clock (R5). When the engine is silent ≥ 1.0 s the arm link stops the teleop relay, drops engine setpoints and reports `engine_silent`; it sends no STOP of its own — the board's heartbeat watchdog latches, once and deterministically. | Otherwise a dead or blind engine behind a live arm link — or an executor that still streams chunks or queued actions with a dead sensor loop — would keep the board's watchdog fed (§12 P34). |
-| D-B15 | Shared vectors cover each guard's **full input domain** — every value the decoder can produce (−32767…32767 for a decoded position, FX-C8), every legal threshold boundary, and for the new continuous guards every in-window (goal, present) pair of every joint plus the seam crossings (FX-C1) — and each guard WP compiles listed mutants that must fail. The vectors run on the host (also with `-funsigned-char`) and on the board's own CPU under the pinned image's QEMU (FX-B4). | A 1/16-grid vector set **missed** a `>=`-for-`>` mutant of the wrong-way rule; the full-domain set catches it (§12 P8–P9); an error-only domain missed rev 3's joint-4 runaway false trip (P37); host and Xtensa differ in `char` signedness and `long` width (P44). |
+| D-B15 | Shared vectors cover each guard's **full input domain** — every value the decoder can produce (−32767…32767 for a decoded position, FX-C8), every legal threshold boundary, and for the new continuous guards every in-window (goal, present) pair of every joint plus the seam crossings (FX-C1) — and each guard WP compiles listed mutants that must fail. The vectors run on the host (also with `-funsigned-char`) and on the board's own CPU under the pinned image's QEMU (FX-B4) — **every** integer family, not only the ported guards (revision 7): B08's `stop`, `generator`, `setpoint_validate` and `tracker`, B15's `runaway` and B16's `collision` (the last within its tolerance, not by hash). `core/` uses only `<stdint.h>` fixed-width types. | A 1/16-grid vector set **missed** a `>=`-for-`>` mutant of the wrong-way rule; the full-domain set catches it (§12 P8–P9); an error-only domain missed rev 3's joint-4 runaway false trip (P37); host and Xtensa differ in `char` signedness and `long` width (P44), and the new motion arithmetic multiplies µs by ticks: a generator written with `long` gives the same hash as `int64_t` on the host and differs in 138 458 of 200 000 cases on the ESP32 (P50), so a host-only run of B08's families proves nothing about the board. |
 | D-B16 | The German sentences for every board and arm-link code live in `native/protocol/edubotics_boardproto/texts_de.py` (spec B owns them); sentences whose meaning is unchanged are byte-equal to today's driver strings (lockstep test). | PLAN: German stays on the PC; one table next to the codes. |
 | D-B17 | The leader's read-only bus class has no write method at all (PING/READ/SYNC_READ only), AST-fenced, and its one send function refuses at run time every instruction byte other than 0x01/0x02/0x82 (FX-E5). | Owner: "The PC never writes to the leader bus." Structural, not a convention: a numeric literal would pass a name fence. |
 | D-B18 | The CI question of Q-B1 is a **script refusal**, not a note: `sign_release.sh --channel pilot` (the one way a `prod` image becomes a pilot firmware, the artefact spec C embeds) exits 3 until `native/bench/signoffs/OWNER-FW-CI-<n>.json` records the owner's answer (any answer), and unless the image's `BUILD-MANIFEST.json` shows the three checks CI does not run: two identical builds, a passed radio map check, and the guard vectors passed under QEMU (FX-B4). The question put to the owner names the job's content (FX-F4): a container build `--check-repro --map-check --check-key --qemu-vectors` of `prod`, `diag` and `bench`, and 10⁷ fuzz executions per run. | Q-B1: "before the first pilot firmware the owner is asked again"; a gate that the release step itself enforces cannot be skipped by forgetting it, and the same step is the one place the unfenced release checks (§6.2) are enforced. |
@@ -213,7 +239,8 @@ class per test module (`…RealProcess…`) with loose bounds (± 200 ms, p99 on
   `DRIVER_BUS`, `DRIVER_GEOMETRY`, `PROVISION_TOOL`, `CAPTURE_TIMELINE`, repo-relative); every later B test, generator
   and bench tool imports it.
   **What B01 freezes, and what it only defines (revision 4, Group A):** the framing and PROBE, PROBE_ACK, HELLO (with
-  `host_kind 4` = update-only, FX-A2), HELLO_ACK (with `boot_id` and `schema_hash`, FX-A6/FX-A8), HEARTBEAT, ERROR and
+  `host_kind 4` = update-only, FX-A2), HELLO_ACK (with `boot_id` and `schema_hash`, FX-A6/FX-A8, and — revision 7 —
+  `features`, the build's compiled switches: bit 0 `BP_TRACKER`), HEARTBEAT, ERROR and
   ACK are frozen here (FX-A4); DFU_* in their 512-byte form (FX-A1) and DFU_CONFIRM (FX-C16) are defined here and frozen
   after the P7 bench (B10); everything else at B18. `bp_schema.py` also carries, per type, its ACK deadline and re-send
   budget (FX-A3, appendix protocol §3.4) and the `displayed` flag of every code (FX-G5); `render.py` writes the
@@ -304,7 +331,22 @@ class per test module (`…RealProcess…`) with loose bounds (± 200 ms, p99 on
   appendix proofs §2: `rg_h1_hold_home.py` (incl. R5's long hold and limp-fall record), `b2_power.py`,
   `b7_goal_write_autotorque.py`, `b9_register_dump.py`,
   `vr_checks.py`, `teleop_lag.py` (the analyzer shared with B17), `omx/record_teleop_pair.py` (rclpy, run inside the
-  WSL product's `physical_ai_server` container). Owner runbook `native/bench/README.md` (German-free; English bench
+  WSL product's `physical_ai_server` container). **X7 (revision 7; MD14: measured on today's V1 now, appendix proofs
+  §2.1):** `x7/x7_legs.json` — a Roboter-Studio **Blockly** program (imported with „Importieren") the owner runs on the
+  real robot (tower kit installed, a valid arm check or the camera-only record) at the run bar's tempo 1 and then 2:
+  „Grundstellung", one „Solange sichtbar" pass over an empty table (its retreat is the observation-pose leg —
+  `interpreter.py` and a grasp retry are the only callers of `motion.go_to_observation_pose`; no text-API call takes
+  that leg), „Grundstellung" again, the claw opened and closed around those legs, and „bewege zu" points at the
+  research's hover targets (`sim/program_path2.py::legs`), so every leg passes the product's own floor and tower
+  checks; `x7/x7_record.py` (rclpy, run with `docker exec` in the
+  `physical_ai_server` container like OMX-LAG) records `/leader/joint_trajectory` (what the server commanded) and
+  `/joint_states` (the encoders, **50 Hz**: today's driver reads and publishes at `LOOP_HZ` 50 and nothing else may
+  master its bus) with header stamps and arrival times; `x7/x7_analyze.py` (run offline in the release's server image)
+  splits the recording into legs at each new rail message after a rest, rebuilds the commanded path the way the driver
+  interpolates it, linearly interpolates the encoders to 10 ms, and evaluates `d_min` and `sweep` exactly as
+  `sim/program_path2.py` does (`TowerGuard.margins` with the test suite's nominal frames and the contract-place
+  tower; `sweep_dev` over the swept boxes), reporting the interpolation bound a·Δt²/8 beside each leg. The X7 part
+  depends only on B01 (its `reference_paths.py`) and may merge ahead of the rest of B02, which waits for B06. Owner runbook `native/bench/README.md` (German-free; English bench
   instructions with safety notes: hand near the 12 V switch, never under the arm). **No OMX train-and-run baseline is
   built** (owner Q-B4 = skip, 2026-11-25: no paid training, no Cloud-Inferenz trials): there is no script, record or
   gate for it in this spec. The V1's train-and-run success bar is **set by the owner's judgement at the trial gate**
@@ -313,10 +355,13 @@ class per test module (`…RealProcess…`) with loose bounds (± 200 ms, p99 on
 - **dependsOn** [B06] (the shared `arm_cases.py` only). **externalGates** owner bench sessions with the pilot V1 on its plain adapter: RG-H1 (with its
   long hold and the limp-fall record of R5), B2a–d, B7
   (single loose servo), B9 (incl. esptool chip info), VR1/VR3/VR4/VR9/VR11/VR16 records, VR5–VR8/VR10/VR12–VR15 under
-  today's WSL product; the OMX teleop-lag baseline (OMX-LAG); owner approval of every proposed bar (appendix proofs §2).
+  today's WSL product; the OMX teleop-lag baseline (OMX-LAG); **X7 on the pilot V1 with the tower kit** (MD14, revision
+  7); owner approval of every proposed bar (appendix proofs §2).
 - **layers** native-bench (new, bench only), tests.
-- **files.may** `native/bench/**`, `robotis_ai_setup/tests/test_native_bench_*.py`, `native/README.md`.
-  **inputs (read-only)** `native/devboard/edubotics_devboard/arm_cases.py` (B06's).
+- **files.may** `native/bench/**`, `robotis_ai_setup/tests/test_native_bench_*.py`, `native/README.md`,
+  `native/protocol/reference_paths.py` (the `FIXTURE_GUARD` constant only, revision 7).
+  **inputs (read-only)** `native/devboard/edubotics_devboard/arm_cases.py` (B06's), the server package's
+  `workflow/fixture_guard.py` and `scene_fixture.py` (through `reference_paths.py`).
   **files.mustNot** `COMMON_MUSTNOT`, `tools/**`, `native/armlink/**`, `native/protocol/edubotics_boardproto/**`,
   `native/devboard/**`.
 - **testCommands**
@@ -338,6 +383,12 @@ class per test module (`…RealProcess…`) with loose bounds (± 200 ms, p99 on
      refused.
   6. External: the records listed in externalGates exist under `native/bench/records/phase1/` with
      `verdict_by_script` and, for each bar, an owner sign-off file in `native/bench/signoffs/` (appendix proofs §1.3).
+  7. `test_native_bench_x7.py` (revision 7): `x7_analyze.py` on a synthetic recording — the commanded legs of
+     `sim/program_path2.py` and, as the "encoders", the research's simulated executed path for the same legs sampled
+     at 50 Hz with header stamps — reproduces the research's `d_min` and `sweep` per leg within 0.2 mm and the leg
+     split exactly; an executed path equal to the commanded one gives `d_min` 0 and `sweep` 0; every block type in
+     `x7_legs.json` is in the server's dispatch tables or Blockly's built-ins (the `tutorials-validate` rule);
+     `x7_record.py` subscribes and never publishes (AST). The server package is read through `reference_paths.py` (`FIXTURE_GUARD`, added here).
 - **failing test** `test_native_bench_arm.py::EnergiseMatchesDriver::test_same_bytes_as_driver_set_torque` (input
   above; fails today: module absent).
 - **risk** high (bench code energises and moves a real arm). **lenses** correctness, delivery, regression.
@@ -356,7 +407,9 @@ class per test module (`…RealProcess…`) with loose bounds (± 200 ms, p99 on
   guard-vector runner for esp32 and runs it under the image's `qemu-system-xtensa`, comparing every family's hash with
   the driver's, FX-B4 — the families exist from B07 on, so B03 runs the harness on B07a's families and B07 adds the
   rest). HAL `hal_esp32.c` (UART0 host 2 Mbaud, UART1 bus 1 Mbaud pins 19/18, `esp_timer` 100 Hz ISR notify, bus task
-  pinned core 1 at `configMAX_PRIORITIES-2`, link task core 0, RTC_NOINIT boot counter (diagnostic only),
+  pinned core 1 at `configMAX_PRIORITIES-2`, link task core 0 — UART1 in plain UART mode: the HAT switches the bus
+  direction from the TX line itself (D-B4), so the HAL drives no direction pin, sets no `UART_MODE_RS485_*` and
+  expects no echo of its own bytes (revision 7) —, RTC_NOINIT boot counter (diagnostic only),
   `esp_reset_reason`, chip revision, MAC, the random `boot_id` drawn inside `bootloader_random_enable()`/`disable()`,
   IO0 as an input with pull-up for the BOOT key, R4). The bootstrap subset of the protocol (PROBE/PROBE_ACK,
   HELLO/HELLO_ACK incl. the update-only session, HEARTBEAT, ERROR, LOG) and the read-only boot probe report in
@@ -522,13 +575,17 @@ class per test module (`…RealProcess…`) with loose bounds (± 200 ms, p99 on
 - **summary.** `native/spikes/windows/sandbox/` (ctypes only, no third-party): `appcontainer.py` (profile create/reuse,
   SID derivation, ACLs via `icacls *SID:(OI)(CI)RX|M`, `CreateProcessW` with
   `PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES` and `HANDLE_LIST`, created suspended, assigned to a job, resumed),
-  `pipes.py` (`CreateNamedPipeW` with SDDL `D:(A;;GA;;;<user>)(A;;GRGW;;;<AC SID>)S:(ML;;NW;;;LW)` +
+  `pipes.py` (`CreateNamedPipeW` with SDDL `D:P(A;;GA;;;<user>)(A;;GRGW;;;<AC SID>)S:(ML;;NW;;;LW)` — revision 7,
+  seam SB2: a protected DACL, as spec C's `DATA_PIPE_SDDL` —
   `FILE_FLAG_FIRST_PIPE_INSTANCE`), `job.py`, child probes `child_s1.py`, `child_s5.py`, the S4 spike-only pipe adapter
   `pipe_socket_adapter.py` (socket-like `recv/sendall/settimeout` over overlapped I/O) used to run a listed subset of
   `physical_ai_tools/physical_ai_server/test/test_code_rpc*.py` and `test_code_program_stop.py` with `AF_UNIX`
   monkeypatched (read-only use of those tests; the subset and its count are recorded), S2/S-J scripts (Temurin 21 JDK
   zip pinned by URL + sha256 from the Adoptium API; `jlink --add-modules java.base,java.compiler,jdk.compiler`;
   SmokeMain from `robotis_ai_setup/docker/code_runner/runner/java`, read-only). Records + `DECISIONS.md` rows.
+  **Revision 7 (seam SB2):** these are SPIKE results, not the product's rules. Spec C's C6-02/C6-03 decide the
+  product's sandbox and prove what B05 does not (the per-user layout grant, the container pipe namespace, the JVM under
+  a job limit, `asyncio`/`socketpair`, LPAC); where a decided fix of appendix proofs §3.3 differs, C's rule wins.
 - **dependsOn** [B04] (harness). **externalGates** `spike/sandbox-<yyyymmdd>-<n>` runs; school-PC run; if any S1–S5
   must-fail check succeeds on both, the owner decides O11 (Q27: "confirm the failure first, then decide").
 - **layers** native-spikes, tests. **files.may** `native/spikes/windows/sandbox/**`, `native/spikes/DECISIONS.md`,
@@ -690,6 +747,14 @@ class per test module (`…RealProcess…`) with loose bounds (± 200 ms, p99 on
   position every cycle, the band-edge constraint with `Ae`, MODE entry initialising the tracker from the held goal.
   Python reference `edubotics_boardproto/reference/{generator,tracker}.py` (from the research's `sim/pipelines2.py`,
   `sim/tracker2.py`); vector families `setpoint_validate`, `generator`, `tracker` (appendix protocol §6.3).
+  **Revision 7:** every product of µs and ticks (the generator, R4, PATH_DECEL) is `int64_t`, and `core/` uses only
+  `<stdint.h>` fixed-width types — `long` is 4 bytes on the ESP32 and 8 on the host (§12 P50); the generator's goal is
+  exactly `div_round_half_away(q·10⁶ + v_ff·min(max(age, 0), span_us), 10⁶)`, and the reference uses that integer
+  function, never `round`/`np.round` (which round half to even, as the research's float simulation does); a SETPOINT
+  is accepted only in mode TELEOP or SETPOINT (else dropped, `setpoint_refused` with rule 5), and MODE entry discards
+  the newest frame and the rest-frame latch, so a frame of an earlier episode is never resumed; CONFIG key 4
+  `TRACKER_SCALE_PCT` (the teachers' tighten-only limit, appendix protocol §3.2, §5.4); HELLO_ACK `features`
+  (appendix protocol §3.1: bit 0 = `BP_TRACKER`, the report B14's relay and spec C read).
 - **dependsOn** [B06, B07a, B07]. **externalGates** [] (switching `BP_TRACKER` on in a shipped build: X1, X4 and the
   owner's sign-off, MD6 — not a gate of this package, which builds and verifies it).
 - **layers** native-firmware/core, native-devboard, native-protocol, tests. **files.may** `native/firmware/core/**`,
@@ -772,8 +837,9 @@ class per test module (`…RealProcess…`) with loose bounds (± 200 ms, p99 on
      tested here with injected time over the cases of §12 P40; a flash write requested while MOVING/TELEOP/SETPOINT is
      deferred, never executed there.
   16. **The target generator (revision 6, MD1/MD2)**, `test_native_kernel_generator.py` on the injected clock:
-     `RowInterpolation` — a SETPOINT row's written goal equals `round(q + v_ff·min(age, span)/10⁶)` (clamped into
-     `W_j`) at every cycle and is frozen after `span`; a rest frame and a TELEOP frame write `q`;
+     `RowInterpolation` — a SETPOINT row's written goal equals `div_round_half_away(q·10⁶ + v_ff·min(max(age, 0),
+     span_us), 10⁶)` (clamped into `W_j`) at every cycle and is frozen after `span`, including every exact half (a
+     case `v_ff·age ≡ 500 000 mod 10⁶` per sign); a rest frame and a TELEOP frame write `q`;
      `ArrivalOrder` — an older frame never replaces a newer one, and `age` counts from the link task's µs stamp;
      `ValidateFields` — every vector of the `setpoint_validate` family gets its verdict and rule (R0–R4), a refused frame
      is dropped, counted and raises `setpoint_refused` with the previous frame kept, and the 200 000-frame and 2 000-
@@ -783,6 +849,18 @@ class per test module (`…RealProcess…`) with loose bounds (± 200 ms, p99 on
      `TrackerSteps`; `RampNoLag`; `BrakeNoReturn` (from every v ≤ V: swing-back 0); `EdgeNoClamp` (the closed-loop
      fuzz: goal second difference ≤ A_s·h² + 2); the render-time `isqrt32_ok` assertion fails for a limit table beyond
      it; each mutant M-T1 … M-T5 of appendix protocol §6.4 fails ≥ 1 vector.
+  18. **Revision 7**, `test_native_kernel_motion_r7.py`: `CoreFixedWidthTypes` (no `long`, `long long`, `short` or
+     `unsigned long` token in any `core/*.{c,h}`; `size_t` only as an index); `FrameOutsideMode` (a SETPOINT in HOLD,
+     MOVING or LIMP is dropped with `setpoint_refused` rule 5 and is not the newest frame after a later MODE
+     SETPOINT, whose first cycle writes the held goal); `ReentryDiscardsFrame` (SETPOINT → MODE HOLD mid-row → MODE
+     SETPOINT: the goal stays the held one until a new frame, never the old row's end); `TrackerScale` (in a
+     `BP_TRACKER` build CONFIG 4 at 50 halves `V_j` and `A_j` from the next MODE entry on, never in the middle of a
+     mode; a value above the current one → `config_loosen`, one outside 20…100 → `out_of_window`, an equal one a
+     no-op; the stop limits
+     `A_s`, `J_s` and R1's compiled `V_j` are unchanged; in a build without the tracker the key is accepted and
+     changes nothing); `HelloFeatures` (HELLO_ACK `features` bit 0 equals the build's `BP_TRACKER`, every other bit 0
+     outside an O8 build). The `stop`, `generator`, `setpoint_validate` and `tracker` families' hashes are written by
+     the host runner in the form B09's `--qemu-vectors` compares (§12 P50).
 - **failing test** `BootIsReadOnly::test_no_write_before_energise` (input above) and
   `SetpointMode::test_heartbeats_alone_hold_setpoint_for_15_s` (fails today: no kernel; under the appendix's first rule
   it would latch at +1.0 s into the gap, §12 P34), and `IdleTorqueOff::test_torque_off_300_s_after_the_last_heartbeat`
@@ -834,6 +912,12 @@ class per test module (`…RealProcess…`) with loose bounds (± 200 ms, p99 on
      bar; X1's verdict (`vc`-like or `none`-like within ± 10 ms) and the refit of the simulator's servo model recorded
      before any register or tracker decision; `max_cycle_us` ≤ 2 ms per cycle with the generator and, in a
      `BP_TRACKER` build, the tracker (X9).
+  6. **Revision 7:** `build.sh --qemu-vectors` runs, besides B07a/B07's families, every integer family of B08 —
+     `stop`, `generator`, `setpoint_validate`, and `tracker` in a `BP_TRACKER` build of the runner — and compares each
+     hash with the host runner's; `test_native_hat_a_static.py::QemuCoversEveryIntegerFamily` fails if a family that
+     the host runner writes is missing from `build.sh`'s list (B15 adds `runaway`, B16 `collision`, the latter
+     compared within 1·10⁻⁴ N·m, not by hash); `PilotGate`'s `qemu_vectors: pass` therefore covers them (§12 P50 ran
+     the generator, R4, PATH_DECEL and the tracker C port under the image's QEMU: equal to the host).
 - **failing test** `BusTaskDoesNotAllocate` (input: the derived unit list; fails today: absent).
 - **risk** high. **lenses** correctness, delivery, regression.
 
@@ -1134,9 +1218,19 @@ class per test module (`…RealProcess…`) with loose bounds (± 200 ms, p99 on
   frames streamed against `queue_free`; every not-yet-sent APPEND of the previous message dropped when a new message
   arrives, FX-C10); a message whose IPC payload would exceed `IPC_MAX_PAYLOAD` is refused `traj_too_large` by the
   client before it is sent (FX-A7). **Revision 6 (MD1/MD2):** `convert.py` also turns a setpoint's slope (rad/s, per
-  joint, with the arm spec's signs) into `v_ff` ticks/s and `span_s` into `span_us`, and refuses before the board what
-  the board's R1–R4 would refuse (a slope beyond the joint's V_j, a span outside 5–100 ms) — nothing is sent, the
-  board keeps its frame; a setpoint without a slope is a rest frame (`v_ff` 0, `span_us` 0).
+  joint, with the arm spec's signs) into `v_ff` ticks/s and `span_s` into `span_us`; a setpoint without a slope is a
+  rest frame (`v_ff` 0, `span_us` 0). **Revision 7 (driver parity, §11 C31–C32):** an engine setpoint is clamped
+  exactly like every sample of today's driver (`_write_targets`: the radian clamp to `JOINT_LIMITS_RAD`, then
+  `rad_to_command_tick`), which puts `q` inside `W_j`, so the board's R0 refuses only a corrupt frame and a policy
+  action beyond a joint's limit moves the arm to the limit as today instead of being dropped; the slope is taken
+  between the clamped row and its clamped successor (`q + v_ff·span`, clamped the same way). A slope the board would
+  refuse — a non-finite value, `|v_ff| > V_j` (R1), a span outside 5–100 ms (R2, e.g. a model recorded below 10 fps:
+  the recorder allows 1–60 fps), or a clamped row so near its band edge that `q + v_ff·(span + G)` leaves `W_j` (R4)
+  — is **never dropped**: the row goes out as a rest frame at the clamped `q` (`v_ff` 0, `span_us` 0), counted
+  `sp_slope_dropped` in `client.stats()` and `Health`. That is exactly the one-row-per-tick behaviour of spec C as
+  written, so the row's position always arrives; only its interpolation is lost (MD1's 1-point rule applied to that
+  row). The teleop relay applies the same check to its own `v_ff`. A `q` that is not six finite numbers sends
+  nothing (counted `sp_invalid`; spec C ends the run before that, C4-09).
 - **dependsOn** [B13a]. **externalGates** S13 results (driver binding, open behaviour) before Windows use; **spec C
   delivers `native/tests/fixtures/rail_messages_v1.json`** (real rail messages: activation/home glides, manual home
   glide, `trajectory_builder` workflow chunks, chunked replays, single-point inference and holds; schema in §8.6) —
@@ -1159,7 +1253,8 @@ class per test module (`…RealProcess…`) with loose bounds (± 200 ms, p99 on
      running trajectory untouched; (b) for every accepted one, at every board cycle offset τ = k·10 ms up to
      max(tᵢ) + 1 s, the soft board's written goal equals the driver's `rad_to_command_tick(clamp(interpolate_trajectory(
      installed, τ)))` within ≤ 1 tick, the driver's `installed` coming from its own `_trajectory_cb` on the same message
-     and the same measured pose. Under `GITHUB_ACTIONS` a missing fixture fails the test; locally it skips with the reason.
+     and the same measured pose (both sides take the fixture's positions as given, so the test holds on every
+     platform; it never regenerates the fixture or compares its floats bit for bit — revision 7, seam SB3). Under `GITHUB_ACTIONS` a missing fixture fails the test; locally it skips with the reason.
      The reader takes exactly the shape of §8.6 (M14): a non-empty top-level array of objects with exactly the five
      keys, integer `sec`/`nanosec`, six finite `measured_q_at_receipt`, boolean `torque_on`; it ignores
      `rail_messages_v1.meta.json`; `DriverParity::test_fixture_shape_is_strict` fails (never skips, never coerces) on
@@ -1172,7 +1267,9 @@ class per test module (`…RealProcess…`) with loose bounds (± 200 ms, p99 on
      open is found (three attempts over ≥ 1 s); a board stuck silent is found after the one EN pulse; a CH343 port
      that answers neither PROBE nor PING → `port_silent` (FX-E6); a board and no leader → follower `ok`, leader
      `absent`, and a leader plugged 3 s later is found by the re-scan, event `leader_ok` (R6); the PROBE goes out at
-     2 Mbaud and the PINGs at 1 Mbaud.
+     2 Mbaud and the PINGs at 1 Mbaud; **revision 7:** a board whose probe is `all_silent` plus a plain CH343 port on
+     which ids 1–6 answer → `unconverted_follower` (SW1 still in the set-up position: the HAT's own servo socket then
+     reaches the bus, P49), never `follower_on_leader_port`, which needs a board whose own bus answers.
   3. `test_native_armlink_fences.py::LeaderBusHasNoWritePath`: AST of `leader_bus.py`/`leader.py` references none of
      `INSTR_WRITE`, `INSTR_SYNC_WRITE`, `.write(`, `.sync_write(`, `build_packet(... INSTR_WRITE`; `leader_bus.py` has
      exactly one call that writes to its port, inside `_send`, whose first statement is the instruction allowlist;
@@ -1201,6 +1298,12 @@ class per test module (`…RealProcess…`) with loose bounds (± 200 ms, p99 on
      11 of §14.2) — and in every case the leader's sim write
      log stays empty (the arm link never repairs a leader); a limp leader whose mapped joint 4 lies 0.5 rad beyond the
      follower's window → `leader_out_of_range` naming joint 4 (FX-E10).
+  7. **Revision 7**, `test_native_armlink_setpoint_convert.py`: for 10⁵ seeded `(q, v_ff, span_s)` inside and beyond
+     every joint's limits, the frame `convert.py` builds has `q` equal to the driver's `rad_to_command_tick(clamp(q))`
+     (AST-loaded `_write_targets` arithmetic) and passes the Python reference of R0–R4 — every time; a 5 fps row
+     (`span_s` 0.2), a slope beyond `V_j`, a non-finite `v_ff` and a row 3 ticks from a band edge moving outward each
+     produce a rest frame at the clamped `q` and count `sp_slope_dropped`; joint 2 at 3.0 rad (beyond `W_j`'s tick
+     3967, inside `JOINT_LIMITS_RAD`) yields tick 3967, never a refusal.
 - **failing test** `DriverParity::test_replay_beyond_limits_within_one_tick` (fails today; the probe shows up to 157
   ticks without subdivision/per-cycle clamp, §12 P10) and `DriverParity::test_decreasing_times_follow_the_driver`
   (input points (0.2, 0.3 s), (0.3, 0.1 s), (0.4, 0.5 s): goals at τ = 0.1/0.3/0.4/0.5 s are 0.2/0.2/0.375/0.4 rad as
@@ -1210,7 +1313,10 @@ class per test module (`…RealProcess…`) with loose bounds (± 200 ms, p99 on
 #### B14 — Arm link II: teleop relay, sync-glide hook, engine-liveness gate, IPC server and process
 - **summary.** `teleop.py` (relay thread: every 10 ms `leader_bus.sync_read(56, 2, 11..16)` → if all six: map →
   record the unclamped action → clamp → SETPOINT; MMCSS `"Pro Audio"` via `avrt` and process power-throttling opt-out
-  on Windows (no-ops elsewhere); teleop states OFF → PREPARED → ON → LOST; `teleop_on` requires a PREPARE within
+  on Windows (no-ops elsewhere) — revision 7 (seam SB1): `SetProcessInformation(ProcessPowerThrottling)` with
+  `ControlMask = PROCESS_POWER_THROTTLING_EXECUTION_SPEED | PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION` and
+  `StateMask = 0`, read back with `GetProcessInformation` and logged, because Windows classifies a descendant of a
+  window-owning process by that window's visibility and the arm link descends from the app's window; teleop states OFF → PREPARED → ON → LOST; `teleop_on` requires a PREPARE within
   10 s, a follower STATE and a leader sample both ≤ 50 ms old, and |follower − mapped leader| ≤ 0.30 rad on all six
   joints (claw included; a PREPARE older than 10 s → `teleop_prepare_stale`, a fresh one beyond 0.30 rad →
   `teleop_not_synced`, FX-C12); no leader → `teleop_prepare` answers `leader_absent` at once without a bus read and
@@ -1238,8 +1344,8 @@ class per test module (`…RealProcess…`) with loose bounds (± 200 ms, p99 on
   **Revision 6 (MD1/MD6):** `ArmLinkClient.setpoint(q_rad, v_ff=None, span_s=0)` — backward compatible: the old
   one-argument call is a rest frame; with a slope it is one SETPOINT row of appendix protocol §3.2 (converted by
   B13's `convert.py`, same latest-wins slot, same never-block contract of §8.9). The relay's setpoint carries
-  `span_us` 0 always, and a velocity only when the board reports `BP_TRACKER` on (how the board reports its compiled
-  switch is fixed in `bp_schema.py` before B18): then `v_ff = 0.5·v_ff + 0.5·(q − q_prev)/Δt` (ticks/s) per 10 ms read —
+  `span_us` 0 always, and a velocity only when the board reports `BP_TRACKER` on (revision 7: HELLO_ACK `features`
+  bit 0, appendix protocol §3.1, re-read after every new board session): then `v_ff = 0.5·v_ff + 0.5·(q − q_prev)/Δt` (ticks/s) per 10 ms read —
   EMA 0.5, a compiled constant, re-tuned by X12 (0.25 halves the jitter at rest under 2-tick leader noise but costs
   1.5 mrad of train = run) — and the board extrapolates it for at most `H_TELE` = 30 ms before it brakes in place, so
   the relay keeps its 100 Hz; with the tracker off the relay sends `v_ff` 0 and the board writes the reading as it is.
@@ -1309,8 +1415,21 @@ class per test module (`…RealProcess…`) with loose bounds (± 200 ms, p99 on
      §3).
   7. Revision 6 (MD1/MD2/MD6), `test_native_armlink_setpoint.py`: `setpoint(q)` reaches the soft board as a rest frame
      (`v_ff` 0, `span_us` 0) and `setpoint(q, v_ff, span_s=1/30)` as one row whose goals follow the generator; a slope
-     beyond V_j or a span outside 5–100 ms is refused client-side and nothing is sent; with `BP_TRACKER` reported off
-     the relay's setpoints carry `v_ff` 0, with it on the EMA-0.5 slope, `span_us` 0 in both.
+     beyond V_j, a span outside 5–100 ms or a row that R4 would refuse reaches the board as a rest frame at the clamped
+     `q` (revision 7: never dropped, counted `sp_slope_dropped`), and a `q` beyond a joint's limit arrives clamped like
+     the driver's, never refused; `I_SETPOINT` carries `v_ff` and `span_us` (appendix protocol §3.8); with
+     `features` bit 0 clear the relay's setpoints carry `v_ff` 0, with it set the EMA-0.5 slope (and 0 for a frame the
+     board's R1/R4 would refuse), `span_us` 0 in both; a board session that changes the bit (a firmware update)
+     changes the relay's behaviour from the next frame on.
+  8. Revision 7 (seam SB1), `test_native_armlink_throttling.py`: with a fake `kernel32`, the arm link calls
+     `SetProcessInformation(ProcessPowerThrottling)` once with `Version` 1, `ControlMask` 0x1 | 0x4
+     (`EXECUTION_SPEED` | `IGNORE_TIMER_RESOLUTION`) and `StateMask` 0, then reads both masks back with
+     `GetProcessInformation` and logs them; a refused call or a read-back that differs is logged in English and the
+     arm link runs on (spike S11 decides whether that is enough); off Windows nothing is called.
+  9. Revision 7 (seam SB4), `test_native_armlink_energise_pullin.py`: on the soft board with the sim follower's claw
+     30 ticks below its window, `energise()` answers `ok`, the follower samples after it carry contiguous `cycle`
+     numbers (no pause across the ENERGISE), and they show the claw reaching its window and settling (two equal
+     readings) within 1.0 s — exactly the samples a C-side settle wait (today's `_reading_after_pull_in`) needs.
 - **failing test** `NoAutoResume::test_teleop_stays_off_after_link_returns` and `Ipc::test_silent_peer_does_not_block`.
   Fail today: no arm link.
 - **risk** high. **lenses** correctness, delivery, regression.
@@ -1465,7 +1584,10 @@ class per test module (`…RealProcess…`) with loose bounds (± 200 ms, p99 on
   (≤ 6 minutes, §3, FX-E3). **Revision 6 (MD2):** the frozen SETPOINT is the F 32 layout with `v_ff` and `span_us`
   (appendix protocol §3.2), and the board's report of its `BP_TRACKER` switch is part of the frozen schema, so the
   tracker can be switched on after X1 without a protocol version; a field missed here is added only as an append-only
-  SETPOINT2 (a new type id) under the N / N−1 rule.
+  SETPOINT2 (a new type id) under the N / N−1 rule. **Revision 7:** HELLO_ACK `features` (bit 0 `BP_TRACKER`,
+  bit 1 `BP_FEATURE_ONBOARD_TELEOP`; a bootstrap field, frozen with HELLO_ACK at B01),
+  CONFIG key 4 `TRACKER_SCALE_PCT`, the `setpoint_refused` rule numbers (0–5) and `I_SETPOINT`'s slope fields are
+  part of protocol 1 and IPC 1.
 - **dependsOn** [B10, B11, B12, B15, B16, B17]. **externalGates** Phase-2 and Phase-3 sign-offs recorded (ported guards,
   link loss, runaway, tracking, collision + O10, teleop lag/O8, update path, LEADER-LIMP).
   **releaseGate (not a merge gate) `OWNER-FW-CI`** (Q-B1, D-B18): when B18 merges — the protocol is then frozen and
@@ -1551,7 +1673,8 @@ B10, B11, B12, B15, B16, B17 ── B18 ── B19
 Edge list (authoritative): B02←B06; B03←B01,B07a; B05←B04; B07a←B01; B07←B07a; B08←B06,B07a,B07; B09←B03,B08;
 B10←B09,B14; B11←B02,B06,B10; B12←B09; B13a←B08; B13←B13a; B14←B13; B15←B09; B16←B14; B17←B02,B09,B14;
 B18←B10,B11,B12,B15,B16,B17; B19←B18. Roots: B01, B04, B06.
-B01, B04 and B06 can start at once; B02 after B06 (only its shared arm cases), B07a after B01. The Phase-1 gate
+B01, B04 and B06 can start at once; B02 after B06 (only its shared arm cases) — its X7 part (revision 7, MD14: measured
+on today's product now) after B01 alone, as a commit of its own —, B07a after B01. The Phase-1 gate
 (records, approved bars, decided fixes of B02–B05) is an external gate of B09; nothing from B09 on is merged before it
 closes. The owner's keys (`OWNER-KEYS`) gate B10 (owner R2: no key is needed for B03's unsigned `diag` flash);
 `OWNER-FW-CI` gates the first pilot signing, not any merge. After it, release gate **`PILOT-FW-1`** (no WP, no merge):
@@ -1631,6 +1754,9 @@ first time the release key signs anything), the committed `SIGNED-MANIFEST.json`
 | Only HEARTBEATs feed the board's link watchdog; SETPOINT survives action gaps of any length while they flow and latches 1.0 s after they stop; TELEOP also needs the relay stream; MODE switches move nothing and set no latch | B08 `LinkWatchdog`, `SetpointMode`, `ModeSwitch`, `TeleopWatchdog` (soft board, CI) |
 | `heartbeat()` / `setpoint()` never block or raise; a gone arm link answers `False` at once | B14 `test_native_armlink_client.py` (POSIX, CI); Windows by spike S11 |
 | Revision 6: a SETPOINT is validated (R0–R4) before it replaces the current frame, no accepted target or written goal leaves `W_j`, the generator interpolates a row forward from its arrival stamp and never lets an older frame replace a newer one; with `BP_TRACKER` the tracker never swings back on a stale stream and its goal never steps at the band edge | B08 `RowInterpolation`, `ArrivalOrder`, `ValidateFields`, `ModeEntryNoMotion`, `BrakeNoReturn`, `EdgeNoClamp`, the `setpoint_validate`/`generator`/`tracker` vectors and mutants M-T1 … M-T5 |
+| Revision 7: every integer family (ported guards, `stop`, `generator`, `setpoint_validate`, `tracker`, `runaway`) gives the host runner's hash on the board's CPU; `core/` uses only fixed-width integer types | B09 `QemuCoversEveryIntegerFamily`, B08 `CoreFixedWidthTypes` (CI) + `build.sh --qemu-vectors` (container; required by `PilotGate`) |
+| Revision 7: an engine setpoint is clamped like the driver's `_write_targets` and never refused for a near-limit value; a slope the board would refuse becomes a rest frame, never a dropped row; a frame outside its mode, or from before a MODE entry, never moves the arm | B13 `test_native_armlink_setpoint_convert.py`, B14 acceptance 7, B08 `FrameOutsideMode`, `ReentryDiscardsFrame` (CI) |
+| Revision 7: the teachers' tracker limit only tightens, changes nothing inside a mode, and never touches the stop limits | B08 `TrackerScale` (CI) |
 | The rail fixture is read strictly in C's shape and covers APPEND, single-point and limp messages | B13 `DriverParity::test_fixture_shape_is_strict`, `test_fixture_covers_the_parity_kinds` |
 | A pilot firmware C embeds is byte-identical to its manifest and verifies under the committed release key | B10 `ReleasesLayout`, `test_native_fwcheck.py` (CI); C7-01 calls `fwcheck` at build time |
 | A backlog received after an engine stall keeps its spacing under the §8.7 mapping | B14 `BacklogSpacing` |
@@ -1654,13 +1780,28 @@ first time the release key signs anything), the committed `SIGNED-MANIFEST.json`
   (`KIT-ASSEMBLY.md`); firmware only names `board_bus_silent`, discovery `port_silent` / `unconverted_follower`.
 - **DTR/RTS behaviour on real Windows drivers** (S13b/B3) and **F3 goal-write auto-torque** (B7) are bench facts;
   the simulator only mirrors the recorded outcome.
+- **The HAT's own circuits (revision 7, CONFIRMED by the Waveshare schematic and wiki, §12 P49)** are assembly facts no
+  code can fence: the supply inputs XT60 (H1), the 5.5 × 2.5 mm jack (DC1) and a DG128 screw terminal (J1) are all
+  fitted and wired in parallel to the servo rail, with no fuse and no reverse-polarity protection on the board (a
+  reversed supply forward-biases the LL4148 across the rail; the buck's input has only an SMAJ26CA TVS; the wiki
+  rates the input 9–25 V, "must match the servo voltage") — hence the kit's inline fuse and XT60-only rule; the
+  RS-485 terminal (P1: A, B, the servo rail, GND) shares the bus TX and RX and must stay empty; the HAT must not sit
+  on a Raspberry Pi or anything that drives the header's GPIO14/15, which are wired to the ESP32's UART0 (the host
+  link) without a switch; the ESP32 is powered from either USB socket's VBUS as well as from the 12 V rail's buck,
+  so with only USB plugged in the board runs and reports `board_bus_silent`, and with only 12 V it runs on without
+  the PC (the watchdogs and the idle torque-off depend on exactly that); the RESET key (S2, EN) sits next to the
+  BOOT key (S1, IO0) — a press of RESET reboots the board, which adopts the held arm and latches `RESTART_HOLD`
+  (the HIL reset-during-motion item covers it); the only LEDs are the power LED and two RS-485 activity LEDs driven
+  by the bus lines themselves.
 - **The soft board and the simulator never ship**: B13 fences imports; spec C's packaging must exclude
   `edubotics_devboard` (spec C to fence).
 - **Where a limp V1 falls after the idle torque-off (R5)** is not fenced: the owner accepted that it may fall back
   toward the tower; RG-H1's long hold records the fall from HOME, the observation pose and a far reach (appendix proofs
   §2). The board cannot plan a glide, and nothing on the board knows the tower.
-- **The BOOT key's wiring** (IO0 to the key and the auto-program transistor only) is a schematic fact the HIL item
-  proves once; a foreign program asserting DTR alone reads as a press (a hold and a latch, never motion).
+- **The BOOT key's wiring** (IO0 to the key and the auto-program transistor only, plus two 10 kΩ pull-ups R2 and R6;
+  the schematic's `CSI_MCLK` label on IO0 is a dangling net name) is CONFIRMED by the schematic (revision 7, P49) and
+  proven once on the board by the HIL item; a foreign program asserting DTR alone reads as a press (a hold and a
+  latch, never motion: DTR asserted with RTS released turns on VT2, which pulls IO0 low).
 - **True randomness of the challenge nonce and `boot_id`** rests on `bootloader_random_enable()`; the HIL run (1 000
   challenges over 20 reboots) checks for repeats, not entropy.
 - **Spec C's heartbeat is a 20 Hz timer in its own callback group on the main executor, gated on `_sensor_alive_mono`
@@ -1739,7 +1880,7 @@ This section is the contract. It is copied to `native/SEAM.md` at B18 with measu
   within 1 s and holds (and switches torque off 300 s after the last heartbeat, R5).
 - The arm link owns both COM ports exclusively and runs its own threads (two readers, the relay, the IPC reader, ONE
   outbound sender with its bounded queue, FX-E4). It sets its own Windows scheduling (MMCSS for the relay thread,
-  power-throttling opt-out for the process).
+  power-throttling opt-out for the process: both bits of B14, state 0, read back — revision 7, seam SB1).
 - **One engine client per arm-link process; a new client needs a new pair.** The station restarts the arm link and the
   robot tier as a pair (C4-09 acceptance 4c). A scan with the robot tier down, and spec C's R7 fallback (the robot tier
   dead or hung at „Stoppen" / app close: read the fall direction, ask the tower question, torque off), use a
@@ -1760,15 +1901,15 @@ from `texts_de.sentence(code, **params)`.
 | `energise()` | Board ENERGISE (clear queue → seed → torque → verify), exactly today's `set_torque(True)`. Refusal codes: **physical** `edge`, `wrongway` (never retried; the sentence asks the student to move the joint — the driver's `PHYSICAL_TORQUE_REFUSALS`); **retryable** `read` (the seed read; the driver's `'read'` before any write), `read_after_energise` (the driver's `'read'` after the enable; torque already dropped), `not_probed`, `busy`; **waiting** `provision_fault` (`detail` = the probe sub-code; its sentence is that sub-code's) and `bad_mode` (PASSTHROUGH/UPDATE). **Boot-energise rule (FX-C12, FX-E7):** the engine energises by itself (motionless) once at robot-tier start and once more each time the board's probe heals (`kernel_state` PROVISION_FAULT/BUS_SILENT → LIMP) until the student's first activation, retrying the retryable codes 3 × 1.0 s (`BOOT_TORQUE_ON_ATTEMPTS`, `BOOT_TORQUE_ON_RETRY_S`); after `idle_torque_off` it does not energise by itself. A successful ENERGISE clears `RUNAWAY`, `SERVO_TORQUE_LOST`, `IDLE_TORQUE_OFF` |
 | `torque_off(mask=0x3F)` | Always executed. This is also "hand-guide on" |
 | `traj(joint_names, points, *, mode, purpose)` with `mode` ∈ {`replace`, `from_current`, `append`} | A rail message exactly as today's `/leader/joint_trajectory`: `joint_names` (any order, any subset), `points = [(t_s, positions), …]` with `t_s = time_from_start.sec + nanosec·1e-9` and `positions` aligned to `joint_names` (may be shorter). **Accepted is exactly what today's V1 driver's `_trajectory_cb` accepts, §8.6**: any finite times (first point > 0, = 0 or < 0, equal or decreasing ones included), missing joints filled from the measured pose at receipt. `replace` reproduces the driver's goal function within 1 tick at every board cycle. Refusals (nothing sent, the running trajectory continues — as in the driver): `non_finite`, `unknown_joints`, `empty_trajectory`, in the driver's order `torque_off` → `bus_fault` → `unknown_joints` → `non_finite` → `empty_trajectory` (FX-C12); plus `time_range` (span > 4 294 s, a deliberate deviation), `traj_too_large` (the encoded message exceeds `IPC_MAX_PAYLOAD` = 1 MiB, refused before sending, FX-A7) and the board's `torque_off`/`bus_fault`/`latched`/`link_stale`/`bad_mode`. A new `traj` drops every unsent APPEND frame of the previous one (FX-C10). Returns after the board ACK of the first frame; `traj_done` arrives as an event |
-| `setpoint(q_rad, v_ff=None, span_s=0)` → `bool` | Only in mode `setpoint` (Cloud-Inferenz). Same non-blocking contract as `heartbeat` (§8.9): a latest-wins slot, never queued behind another setpoint. No reply; a refusal arrives as an event. **Revision 6 (MD1/MD2):** `q_rad` is the row the board executes now; `v_ff` (rad/s, follower joint order) and `span_s` the slope to the next row and the time to it — the board interpolates forward `q + v_ff·min(age, span)` from the frame's arrival stamp (appendix protocol §5.4); without them (the old one-argument call) the setpoint is a rest frame, `goal = q`. A slope beyond a joint's V_j or a span outside 5–100 ms is refused before the board (B13's `convert.py`), and the board's own R0–R4 refuse it too. A far goal is executed as is (Q10, kept while `BP_TRACKER` is off; with the tracker switched on after X1 it is executed through the tracker's limits, MD6). Gaps between setpoints of any length are legal while heartbeats flow (§8.10) |
+| `setpoint(q_rad, v_ff=None, span_s=0)` → `bool` | Only in mode `setpoint` (Cloud-Inferenz). Same non-blocking contract as `heartbeat` (§8.9): a latest-wins slot, never queued behind another setpoint. No reply; a refusal arrives as an event. **Revision 6 (MD1/MD2):** `q_rad` is the row the board executes now; `v_ff` (rad/s, follower joint order) and `span_s` the slope to the next row and the time to it — the board interpolates forward `q + v_ff·min(age, span)` from the frame's arrival stamp (appendix protocol §5.4); without them (the old one-argument call) the setpoint is a rest frame, `goal = q`. **Revision 7:** `q` (and the successor `q + v_ff·span`) is clamped exactly like today's driver clamps every sample (`JOINT_LIMITS_RAD`, then `rad_to_command_tick`), so a policy action beyond a joint's limit moves the arm to the limit and is never refused; a slope the board's R1–R4 would refuse (beyond V_j, a span outside 5–100 ms — a model recorded below 10 fps —, a row whose extrapolation would leave `W_j`) is sent as a rest frame at the clamped `q`, never dropped (counted `sp_slope_dropped`). The board's own R0–R4 still refuse a corrupt frame. A far goal is executed as is (Q10, kept while `BP_TRACKER` is off; with the tracker switched on after X1 it is executed through the tracker's limits, MD6). Gaps between setpoints of any length are legal while heartbeats flow (§8.10) |
 | `mode(m)`, `m` ∈ {`hold`, `setpoint`} | `teleop` is entered only via `teleop_on()`. Entering and leaving change no goal and set no latch; `setpoint` is refused `latched` after a latch until `clear_latch` (§8.10), and `link_stale` before the first heartbeat of the session. **Every latch set while in `setpoint` or teleop ends that mode** (`collision`, `tracking_stop`, `runaway`, `servo_torque_lost`, `stop_key`, `bus_fault`, the watchdogs' own): the board is in HOLD in that cycle with the hold the latch defines, later setpoints are refused `latched`, and in teleop the arm link reports `on_teleop_state(LOST, <that code>)` (appendix protocol §5.5; independent check of revision 4) |
 | `stop(kind)`, `kind` ∈ {`path`, `hold`, `hold_measured`} | `path` decelerates along the remaining trajectory; `hold` keeps the commanded goal; `hold_measured` sets goal := measured; in `setpoint`/teleop any stop also returns the board to HOLD (no latch) |
 | `clear_latch({'collision','link_lost','teleop_lost','setpoint_lost','tracking_stop','runaway','servo_torque_lost','restart_hold','stop_key','idle_torque_off'})` | Clears latched stop states to HOLD; never moves. `stop_key` is refused `stop_key_held` while the BOOT key is still pressed. `runaway`, `servo_torque_lost` and `idle_torque_off` also clear on the next successful `energise()`; `bus_fault` clears itself on the first full read and has no key |
-| `config_tighten(key, value)` | `collision_scope_add` ({'setpoint','program'}), `link_timeout_ms` (200–1000), `teleop_timeout_ms` (200–1000); loosening → `config_loosen`. **Sent once per client:** the arm link remembers the tightest value per key and re-applies all of them after every new board session (every HELLO, so after every board boot) before it forwards the next sample or accepts the next request (FX-E8; spec C need not re-send after `boot`). A re-send of an equal value is a no-op (ACK `ok`, nothing changes; appendix protocol §3.2) |
+| `config_tighten(key, value)` | `collision_scope_add` ({'setpoint','program'}), `link_timeout_ms` (200–1000), `teleop_timeout_ms` (200–1000), and — revision 7, the teachers' limit of MD8 — `tracker_scale_pct` (20–100, default 100: scales every joint's tracker `V_j` and `A_j` for TELEOP and SETPOINT from the next MODE entry on; never the stop limits, never R1; with `features` bit 0 clear it is accepted and has no effect, so C shows the control only when the bit is set); loosening → `config_loosen`, a value outside the key's range → `out_of_window`. **Sent once per client:** the arm link remembers the tightest value per key and re-applies all of them after every new board session (every HELLO, so after every board boot) before it forwards the next sample or accepts the next request (FX-E8; spec C need not re-send after `boot`). A re-send of an equal value is a no-op (ACK `ok`, nothing changes; appendix protocol §3.2) |
 | `teleop_prepare()` → `TeleopPrep(follower_q, leader_action_q, follower_age_s, leader_age_s, leader_ok, code)` | Snapshot for the engine's sync-glide planning (floor ladder + tower guard are the engine's). **No leader** (every V1 today, owner R6): returns at once, reads nothing, `leader_action_q = None`, `leader_age_s = None`, `leader_ok = False`, `code = 'leader_absent'`. A mapped leader joint beyond the follower's window by more than 0.30 rad → `leader_out_of_range` (FX-E10); a leader that is not limp → `leader_fingerprint` / `leader_torqued` |
 | `teleop_on()` | Requires a PREPARE ≤ 10 s ago (else `teleop_prepare_stale`) and abs(follower − mapped leader) ≤ 0.30 rad on all six joints (claw included; else `teleop_not_synced`); `leader_absent` without a leader. Starts the relay |
 | `teleop_off()` | Relay stops; board HOLD |
-| `firmware_info()` → `FirmwareInfo` | HELLO_ACK fields (variant, version, build_number, git sha, chip rev, MAC, reset reason, boot count, `boot_id`, ota_state, servos + fingerprint) |
+| `firmware_info()` → `FirmwareInfo` | HELLO_ACK fields (variant, version, build_number, git sha, chip rev, MAC, reset reason, boot count, `boot_id`, ota_state, servos + fingerprint, and — revision 7 — `features`: bit 0 = the board's tracker is compiled on, the one place C learns it, e.g. to show the teachers' limit and to stamp a dataset, MD9) |
 | `firmware_update(image, sha256, build_number, progress_cb)` | **Streamed** (FX-A3): progress callbacks, per-type ACK deadlines, its own overall timeout `FW_UPDATE_TIMEOUT_S` = 120 s (worst case ≈ 33 s, §12 P39) — never `REQUEST_TIMEOUT_S`, never on the heartbeat group. Opens an update-only session when the firmware's protocol range no longer overlaps (FX-A2), sends DFU_CONFIRM itself after checking the new build number, one STATE and a probe no worse than before (FX-C16), and reports `dfu_rejected` for a build that already rolled back on this board (FX-C13). Preconditions enforced by the board: **torque mask 0** in LIMP, HOLD, PROVISION_FAULT, BUS_SILENT or MIXED_TORQUE (FX-C2; revision 4's check made it stricter than FX-C2's "idle HOLD": DFU_BEGIN is refused `dfu_state` while any servo is torqued, so an install never runs under a held arm), and by the arm link (not teleop). Consent and "arm laid down" (then `torque_off()`) are the engine's. Added by B10 (which owns `dfu.py`) |
 | `read_state_ring()` → list of snapshots | The board's last 10 s of compact state (every variant, read-only, FX-D4): what the board did during a short absence, e.g. while the robot tier restarted. An event older than 10 s — the idle torque-off comes 300 s after the PC left — is known from its latch (`latch_mask`), never from the ring |
 | `shutdown()` | Teleop off, ports closed, no torque change |
@@ -1799,11 +1940,19 @@ is delivered before the first sample of a new `boot_id`.
   the target generator's goal for the newest setpoint each cycle and buffers nothing beyond that one frame in
   setpoint/teleop mode (revision 6: a row carries its successor's slope, MD1); `traj(mode='replace')` reproduces today's
   V1 driver goal stream within 1 tick at every board cycle; every refusal has a code and a German sentence; the arm
-  link never writes the leader bus; a follower sample with a missing servo is never delivered (FX-E2); the board
+  link never writes the leader bus; an engine setpoint is clamped like the driver's samples and its row always
+  reaches the board (revision 7: a slope the board would refuse is sent as a rest frame); a follower sample with a
+  missing servo is never delivered (FX-E2); the board
   holds (never torques off) on link loss, and torques off on its own only after a runaway, a post-energise fault, or
   **300 s without any heartbeat while torqued** (owner R5: the arm then falls limp where it is); a board restart that
   adopts a torqued arm latches `RESTART_HOLD`, and the BOOT key stops and holds and latches `STOP_KEY` (R4) — the
   engine clears those only inside the student's activation.
+- **After `energise()` answers `ok`, the samples keep flowing (revision 7, seam SB4).** ENERGISE runs inside one bus
+  cycle (appendix protocol §5.3) and STATE goes out in every cycle of a session (§5.2 step 6), so the samples never
+  pause across it. A joint the seed left outside its window is pulled in by the servo's own goal clamp at the seed's
+  `Goal_Speed` 200 (steps/s; a claw 300 ticks out takes about 1.5 s), and the following samples show that movement.
+  A C-side wait for the readings to settle — today's `FeetechArmNode._reading_after_pull_in`, which spec C's C4-09
+  calls with an adapter doing one arm-link read per poll — therefore converges as on today's driver (B14 acceptance 9).
 - **The leader** the arm link accepts is provisioned by the owner with `tools/feetech_provision.py --role leader` on
   its own plain adapter: ids 11–16, the follower's sequence with `Max_Torque_Limit = 0` on all six servos (owner Q-B2:
   structurally limp, D-B20), then power-cycled. Before every PREPARE the arm link reads registers 16, 48 and 40 of
@@ -1905,7 +2054,11 @@ link (`edubotics_armlink/rail.py`, B13) reproduces it:
 5. **Time base**: the driver starts its clock in its callback; the board at the applying cycle. Parity is defined at
    equal offsets from each side's own start; the start lag itself (IPC + USB + ≤ 1 cycle) is measured by S13c/B5.
 The test input is spec C's fixture `native/tests/fixtures/rail_messages_v1.json` (owned by C, read-only for B) plus
-B's 13 synthetic cases of §12 P25.
+B's 13 synthetic cases of §12 P25. **Revision 7 (seam SB3):** the fixture's floats are exact only on Linux x86-64 glibc,
+where C4-0R writes and checks it (the C library's `pow` differs in the last bit on macOS, and Windows' CRT was not
+measured); `DriverParity` therefore takes the fixture's positions as INPUTS, computes the driver's side on the same
+machine from the same values and compares within 1 tick — it never recomputes the fixture's quintic samples on macOS or
+Windows and compares them bit for bit.
 
 **The fixture's shape — what B13's `DriverParity` reader takes (M14, confirmed 2026-11-25 against C4-0R; §12 P33).**
 Exactly C's shape; C changes nothing:
@@ -1946,6 +2099,12 @@ class. Agreed mapping instead:
   (Today's back-dating of an unstamped leader inside a delivery burst is not needed: the arm link's stamps are not bursts.)
 - The recorded action's time is the leader sample's (PLAN §3 item 2); the engine's receipt time is used for neither
   source. C5-01 may still lift the lag clamp for these two sources (harmless); it is not what keeps the spacing.
+- **Today's observation rule (revision 7; release 2.41.6, `capture_timeline.py::observation_at`, `GridSampler`).** The
+  recorder and the inference path now take, at each decision instant `g`, every source's newest sample at or before
+  `g`; the leader is back-dated inside a delivery burst only when `leader_stamped` is false. The arm link's leader
+  samples are stamped at their source, so spec C passes `leader_stamped=True` for them (C5-01 does); the follower
+  goes through the unchanged `ClockMap` as above. Nothing in this section changed: 2.41.6 left `ClockMap` and
+  `SourceHistory` byte for byte as they were and removed only the camera pair picker of `communicator.py`.
 - Residual: a stall of the **arm-link** process itself delays its own stamps. The relay thread is small and MMCSS-boosted;
   B17's soak measures arm-link stalls.
 
@@ -2154,6 +2313,14 @@ cycle after `mode('setpoint')` saw a setpoint 10 s old and latched (reference mo
 | C27 | REVIEW-B2's FX-C1 wording: runaway ⇔ `wrong_way(goal, present)` **and** present outside the band | Misses seam crossings whose goal lies near a window end (naive error < 2048): at 44.5 rad/s 285 of 2048 legal goals untripped on j2/j3's upper side, all 2048 on their lower side | CONFIRMED (§12 P37); folded instead: outside the band ∧ (armed ∨ `wrong_way`) on two consecutive cycles (appendix protocol §7.1, §12 P47) — the band catches the near-end crossings, `wrong_way` the unarmed ones |
 | C28 | The driver's `_trajectory_cb` refusal order | `torque_off` → `bus_fault` → no known name → any non-finite value (whole message) → no points | CONFIRMED by reading (`feetech_arm_node.py::FeetechArmNode._trajectory_cb`) |
 | C29 | REVIEW-B2's provisioning-register list (FX-C17) | `tools/feetech_provision.provision` writes exactly 7, 8, 9–12, 16–17, 18, 28–29, 30, 31–32, 33, 36, 40 (= 0), 55 (Lock 0 un-awaited and verified, Lock 1) | CONFIRMED by reading the tool's `_write_verify_*` and `bus.write` calls |
+| C30 | This spec's header (revisions 4–6): "the driver, bus, geometry, activation agent, provisioning tool and `capture_timeline.py` are byte-identical" | True for all but `capture_timeline.py` since release 2.41.6 (`11bea706`, WP-3a: `observation_at`, `GridSampler`); `ClockMap` and `SourceHistory`, the parts B reads, are unchanged; `communicator.py` lost the camera pair picker (`50d2d166`) | CONFIRMED (§12 P48) |
+| C31 | Appendix protocol §5.4 rule R0 "`q_j ∈ W_j` (today's check)" | Today's driver never refuses an inference sample: `_write_targets` clamps every sample to `JOINT_LIMITS_RAD` and then `rad_to_command_tick`; revision 4 refused only outside the EEPROM window, revision 6 outside `W_j` (window ∩ [128, 3967]). Nothing clamped an engine setpoint before the board, so a policy row beyond a joint's limit, or in ticks 3968–4095 of joints 2/3, would have been dropped instead of moving the arm to the limit. Fixed: the arm link clamps (B13, §8.3) | CONFIRMED by reading (§12 P54) |
+| C32 | R2 (`5 000 ≤ span_us ≤ 100 000`) and spec C's C4-09 "a span the board's R2 refuses is refused by the bridge: nothing is sent" | The recorder allows 1–60 fps (`utils/recordTaskInfo.js::FPS_LIMITS`), so a V1 model trained below 10 fps runs with rows 111 ms–1 s apart and every 2-point message would be dropped: the arm would move only at the rest frames that end each queue. Fixed on B's side: such a row goes out as a rest frame (B13, §8.3); C's side is a seam item | CONFIRMED by reading (P54) |
+| C33 | Appendix proofs X7 (revision 6): "encoders at 100 Hz through `TowerGuard.margins`" on today's driver | Today's driver reads and publishes at `LOOP_HZ` 50 and owns its bus; X7 samples `/joint_states` at 50 Hz and interpolates to 10 ms, reporting the bound | CONFIRMED by reading (P54) |
+| C34 | B9 "READ regs 0–70"; X1/X2/X10 as written; research §1.1 "position loop (P 32, D 32, I 0)" | The STS table has registers past 70 that decide what X1 measures — 84 `Maximum_Velocity_Limit`, 85 `Maximum_Acceleration`, 86 `Acceleration_Multiplier` ("in effect when acceleration is 0", i.e. X1's `Acceleration 0` ramps) — and 21–27 (P, D, I, `Minimum_Startup_Force`, CW/CCW dead zone) that X2 and X10 measure; LeRobot 0.5.1 writes `Maximum_Acceleration` 254, `Acceleration` 254 and P 16 on its SO followers, so the SO-100 data the research fitted were most likely recorded at P 16 (PLAUSIBLE: the datasets do not record it). B9 now dumps 0–86, X1/X2/X10 record those registers, X2 also measures at P 16 | CONFIRMED (LeRobot 0.5.1 `motors/feetech/tables.py`, `feetech.py::configure_motors`, `so_follower.py::configure`, read in the server image, §12 P53) |
+| C35 | Appendix protocol §3.8 `I_SETPOINT` = `seq u32, q f64[6]` (revision 6) | `setpoint(q, v_ff, span_s)` had no IPC field for the slope; `I_SETPOINT` now carries `v_ff f64[6]` and `span_us u32` | CONFIRMED by reading |
+| C36 | Appendix protocol §4.2: a plain port on which ids 1–6 answer "if a board was already found → `follower_on_leader_port`" | With SW1 still in the set-up position the HAT's ESP32 port answers PROBE but its bus is `all_silent`, while the HAT's own servo socket (U1) reaches ids 1–6: the rule reported swapped cables. Now `unconverted_follower` (its sentence names SW1) whenever the found board's bus is silent | CONFIRMED by the schematic (P49) |
+| C37 | B08/appendix §5.4 (revision 6): the generator's goal is "`round(q + v_ff·min(age, span)/10⁶)`" | The rounding was unnamed and the research simulates it with `np.round` (half to even) on floats; the integer port needs `div_round_half_away(q·10⁶ + v_ff·min(max(age,0), span_us), 10⁶)` in `int64_t` — a `long` version is equal on the host and differs in 138 458 of 200 000 cases on the ESP32 | CONFIRMED (P50) |
 
 ---
 
@@ -2374,6 +2541,68 @@ ticks/s): 0 trips; (c) 72 seam crossings of armed joints (every joint, both side
 than two cycles after the crossing; (d) 10 unarmed joints (energised outside the band) forced across the seam: 10
 tripped; (e) single corrupt out-of-band samples between in-band ones: 0 trips. The band rule of the first fold without
 the `wrong_way` term leaves (d) untripped.
+
+**Revision 7 probes (2026-12-02, final verification; scripts kept under `verify-b/`, larger outputs in the session
+scratchpad `verify-spec-b/`; the report is `VERIFY-B-2026-12-02.md`).**
+P48. `git log --oneline 2fe3c4c8..7822a590 -- <file>` for every reference file: `feetech_arm_node.py`, `feetech_bus.py`,
+`feetech_geometry.py`, `activation_agent.py`, `scene_split.py`, `tools/feetech_provision.py`, `cloud_schedule.py` — no
+commit; `capture_timeline.py` — `11bea706` (adds `observation_at`, `GridSampler`; a diff shows only additions, `ClockMap`
+with `WINDOW_S 2.0` / `MAX_LAG_S 0.5` and `SourceHistory` unchanged); `communicator.py` — `50d2d166` (pair picker
+removed); `physical_ai_server.py` — four commits (record rule, lens step, shutdown race), none in what B reads.
+P49. The HAT (A): the Waveshare wiki page `Bus_Servo_Driver_HAT_(A)` (read 2026-12-02: ESP32-WROOM-32, two Type-C
+ports, onboard TTL and RS-485 servo interfaces, input 9–25 V "must match the servo voltage", XT60 and 5.5 × 2.5 mm DC
+jack, a Wi-Fi demo, the factory "servo transparent transmission" firmware; no switch, key or LED named) and its
+schematic `Bus_Servo_Driver_HAT_(A)_Sch.pdf` (Altium, 2024-04-27, sha256 `b204cd1f…8c3d`, rendered at 600 dpi and read
+net by net, its text layer cross-checked by `pdftotext`): M1 ESP-WROOM-32; U2 CH343P on `Type_C2` → `U0RX`/`U0TX`, its
+DTR/RTS → VT1/VT2 (S8050) → `#EN`/`IO0` with the classic table (RTS alone → EN low, DTR alone → IO0 low, both or
+neither → nothing); U1 CH343P on `Type_C1`, TXD/RXD = `USB_TXD_485`/`USB_RXD_485`, DTR/RTS not connected; SW1 a
+double-pole switch: common `Bus_TXD`/`Bus_RXD` to `IO19`/`IO18` in one position and to `USB_TXD_485`/`USB_RXD_485` in the
+other (IO18 and IO19 occur nowhere else); TTL bus: Q1 (MMBT3906) on `U1TXD` → `TXEN` → U4 SN74LVC1G126 (drive while TX
+low) and U6 SN74LVC1G125 (receive while TX high), `DATA` pulled up by R11 10 kΩ; RS-485: U5 SP3485EN on `TXD_485` (=
+`Bus_TXD`) with fail-safe bias R18/R19 4.7 kΩ and a fixed 120 Ω termination, `Bus_RXD` = U8 SN74LVC1G08 (`U1RXD` AND
+`RXD_485`); keys S1 on `IO0` (R2 10 kΩ, plus R6 10 kΩ at the module; the `CSI_MCLK` label on IO0 occurs once, i.e.
+dangling) and S2 on `#EN` (R1 10 kΩ, C2 100 nF); power: H1 XT60PW-M-2P, DC1 DC005 5.5 × 2.5 mm, J1 DG128-2P all on the
+servo rail (net `24V`), J2 not fitted, D10 LL4148 across the rail, SMAJ26CA at the buck input, MP9447 buck → `VDD5V`
+→ D2, USB VBUS → D1, both into `5V` → SGM2212 3.3 V LDO; no fuse on the rail (F1/F2 are on the RS-485 lines); LEDs:
+LED3 power, LED1/LED2 on `RXD_485`/`TXD_485`; the Pi header's GPIO14/15 = `P_TX`/`P_RX` = `U0RX`/`U0TX`.
+P50. `verify-b/motion_qemu/` (the E0 generator `div_round_half_away(q·10⁶ + v_ff·min(max(age,0), span), 10⁶)`, R4, the
+PATH_DECEL stop of appendix protocol §5.4 for every speed 0…2840 and 5 000/20 000/204 800 ticks/s, and the research's
+tracker C port `bp_track2.c` verbatim with the MD8 per-joint limits and the `W_j` bands, 200 000 / 200 000 / 2 844 /
+360 000 cases, FNV-1a hashed): host `cc -std=c11 -O1 -fsanitize=address,undefined` (and `-funsigned-char`) → `gen=83151b28
+r4=91a852a3 stop=ded800d9 track=6d56cdcc`, no sanitizer report; the same source built for esp32 in
+`espressif/idf:v5.5.6` (local, toolchain esp-14.2.0_20260121; the pinned v6.1.1 image had been removed after P44 — C11
+fixed-width integer semantics do not depend on the line, and B09's run on the pinned image is the binding one)
+and run under its `qemu-system-xtensa` → **identical hashes** (`char` unsigned, `sizeof(long)` 4); a variant computing
+`q·10⁶ + v_ff·age` in `long` → equal to the `int64_t` hash on the host, **different in 138 458 of 200 000 cases on the
+ESP32**.
+P51. The research's `sim/setpoint_validate.py` re-run with its venv → output byte-identical to
+`sim/out/setpoint_validate.json` (critic case refused R1, `isqrt32` true); `sim/c/bp_track2.c` rebuilt and
+`check_c_port2.py` → 360 000 joint-cycles, 0 mismatches, largest goal step 29 ticks, 0 outside the band (192 ns per
+6-joint cycle on this host).
+P52. The MD8 table in Q8 per cycle (V capped at 2840 ticks/s): largest isqrt radicand 606 600 393 = 28 % of 2³¹
+(joint 2's band edge); the C check's adversarial set 3 reaches 2 018 448 953 (94 %) — `isqrt32_ok` matters for a
+re-derived table (X3), not for MD8's.
+P53. In `ghcr.io/svendanilborodun/physical-ai-server-opi:2.41.2` (LeRobot 0.5.1): `motors/feetech/feetech.py::
+configure_motors` writes `Return_Delay_Time` 0, `Maximum_Acceleration` 254 (protocol 0) and `Acceleration` 254;
+`robots/so_follower/so_follower.py::configure` writes `P_Coefficient` 16 ("to avoid shakiness (Default is 32)"), I 0,
+D 32; `tables.py` lists for STS `P/D/I_Coefficient` 21–23, `Minimum_Startup_Force` 24, `CW/CCW_Dead_Zone` 26/27,
+`Goal_Position_2` 71, and the factory registers 80–86 (`Maximum_Velocity_Limit` 84, `Maximum_Acceleration` 85,
+`Acceleration_Multiplier` 86 "in effect when acceleration is 0").
+P54. Read: `feetech_arm_node.py` `LOOP_HZ = 50.0`, `_read_loop`/`_write_loop` at that period, `_write_targets` clamping
+every sample (`JOINT_LIMITS_RAD`, then `rad_to_command_tick`); `physical_ai_manager/src/utils/recordTaskInfo.js`
+`FPS_LIMITS = [1, 60]` and `components/Record/TaskCard.jsx` `min 1 max 60`; today's `_cloud_inference_tick` publishes
+one point at `int(1.5e9/fps)` only `if r.action is not None`; `cloud_schedule.Schedule` has no `next_row` yet (spec C's
+C5-07).
+P55. `docker buildx imagetools inspect espressif/idf:v6.1.1` → index `sha256:2b4f966c…dc91`, amd64 `e5b767c6…f05c`
+(unchanged since P42); `v6.1.2`, `v6.1.3`, `v6.2`, `v6.2.0`: not found on Docker Hub (2026-12-02).
+P56. Recomputed: the golden PROBE wire bytes `00 03 01 01 01 02 04 09 45 44 42 50 7d a4 df f2 00` (CRC `0xf2dfa47d`, no
+`0xFF` byte), `crc32("123456789") = 0xcbf43926`; on-wire sizes HEARTBEAT 16, STATE 95, SETPOINT F 32 44 (F 16 was 28),
+HEALTH 78 (payload 66), HELLO_ACK 183 → 187 with `features`, ACK 20, DFU_DATA 536 B; TELEOP host → board 4.7 kB/s
+(SETPOINT 4.4 + HEARTBEAT 0.32), board → host ≈ 10.3 kB/s (STATE 9.5 + HEALTH 0.78): 2.4 % and 5.2 % of 2 Mbaud.
+P57. `scratch/architect-B/bus_timing.py` re-run → identical to P6 (1.58/1.76/2.06/2.36/4.46 ms; 14 + 6 × 12 + 56 bytes).
+P58. Read spec C: C4-09's inference branch drops a refused slope ("nothing is sent"); C5-01 passes `leader_stamped`;
+C4-0R's schema equals B13's reader; the native app keeps „Umgebung starten" (so the ported driver sentences that say
+„die Umgebung neu starten" stay true); no spec-C text reads a tracker switch.
 
 ---
 

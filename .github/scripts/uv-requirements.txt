@@ -6,4 +6,4 @@
 # The one uv version that writes and checks the hash-locked requirement files
 # (.github/scripts/python_locks.sh); CI installs it from uv-requirements.lock
 # with --require-hashes. Change it only together with `python_locks.sh write`.
-uv==0.11.32
+uv==0.13.13

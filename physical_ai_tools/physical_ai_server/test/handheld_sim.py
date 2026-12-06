@@ -228,7 +228,10 @@ def look(lens: Lens, board: Board, pose: _Pose, t_frame, camera: Camera, rng, co
             continue
         centre = np.einsum('ij,j->i', R, P[4 * k:4 * k + 4].mean(axis=0)) + t
         view = -centre / np.linalg.norm(centre)
-        if math.degrees(math.acos(min(1.0, abs(float(normal @ view))))) > FLAT_MAX_DEG:
+        facing = float(normal @ view)
+        if facing <= 0.0:                    # the printed side faces away: a board seen from behind shows no tag
+            continue
+        if math.degrees(math.acos(min(1.0, facing))) > FLAT_MAX_DEG:
             continue
         if smear[4 * k:4 * k + 4].max() > SMEAR_MAX_PX:
             continue

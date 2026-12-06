@@ -484,6 +484,9 @@ class _HandheldRun:
         self.resumes = 0             # solves that sent the student back for more photos
         self.cancelled = False
         self.closed = False
+        self.final = False           # the step's last state is written (done, failed, cancelled): no look may
+                                     # publish ``handheld_running`` over it, in the gap before the run is closed
+        self.loop = 0                # the running capture loop's number: a loop whose number is stale stops
 
 
 @dataclass
@@ -1041,6 +1044,7 @@ class SceneCalibration:
             hand = self._handheld
             if hand is not None:
                 hand.cancelled = True
+                hand.final = True
                 solving = hand.solving
                 self._state = hand.previous
         if hand is not None:
@@ -1425,7 +1429,7 @@ class SceneCalibration:
                            f'{"; replaced: " + replaced if replaced else ""})')
         self._camera.hold()
         self._set_handheld_running(run)
-        self._start_thread(lambda: self._handheld_loop(run), CAPTURE_THREAD)
+        self._start_capture_loop(run)
         return True, _t.handheld_running_de(0, len(capture.plan))
 
     def _handheld_progress(self, run, now):
@@ -1443,21 +1447,42 @@ class SceneCalibration:
 
     def _set_handheld_running(self, run, force=True):
         """The state ``handheld_running`` with the progress now; published only when it changed (a look comes
-        several times a second, the hint and the counts change far less often) unless ``force``."""
+        several times a second, the hint and the counts change far less often) unless ``force``. The check and the
+        write are ONE lock hold: a look still on its way when the step ended (too few photos, the solve's answer,
+        a cancel) never writes the running state over the last one (:meth:`_set_final_state`)."""
         progress = self._handheld_progress(run, self._clock())
         key = json.dumps(progress, sort_keys=True)
+        message = _t.handheld_running_de(progress['photos'], progress['photos_needed'])
         with self._lock:
-            if run.closed or (not force and key == run.published):
+            if run.closed or run.final or (not force and key == run.published):
                 return
             run.published = key
-        self._set_state('handheld_running', 'handheld_running',
-                        _t.handheld_running_de(progress['photos'], progress['photos_needed']), handheld=progress)
+            self._state = self._state_dict('handheld_running', 'handheld_running', message, handheld=progress)
+        self._on_state(self.state())
 
-    def _handheld_loop(self, run):
+    def _set_final_state(self, run, state, code, message, **kw):
+        """The step's last state, written in the lock hold that marks the run ``final`` (nothing after it may
+        publish ``handheld_running``); a cancelled run keeps the state its cancel restored."""
+        with self._lock:
+            if run.cancelled:
+                return
+            run.final = True
+            self._state = self._state_dict(state, code, message, **kw)
+        self._on_state(self.state())
+
+    def _start_capture_loop(self, run):
+        """Start the capture thread under a new loop number: a loop asleep when a ``needs_more`` resumed the capture
+        wakes to a stale number and stops, so one loop looks at a time."""
+        with self._lock:
+            run.loop += 1
+            number = run.loop
+        self._start_thread(lambda: self._handheld_loop(run, number), CAPTURE_THREAD)
+
+    def _handheld_loop(self, run, number):
         logged = False
         while True:
             with self._lock:
-                if run.closed or run.solving:
+                if run.closed or run.solving or run.loop != number:
                     return
             try:
                 self.handheld_tick()
@@ -1555,7 +1580,7 @@ class SceneCalibration:
             handheld['failure'] = 'too_few'
             self._log_internal(f'handheld too few: {photos} photos, skipped {list(skipped)}')
             self._log(message)
-            self._set_state('needs_arm_check', 'handheld_failed', message, handheld=handheld)
+            self._set_final_state(run, 'needs_arm_check', 'handheld_failed', message, handheld=handheld)
         finally:
             self._close_handheld(run)
 
@@ -1629,7 +1654,7 @@ class SceneCalibration:
                     run.resumes += 1
                     resumed = True
                 self._set_handheld_running(run)
-                self._start_thread(lambda: self._handheld_loop(run), CAPTURE_THREAD)
+                self._start_capture_loop(run)
                 return
             handheld = self._handheld_progress(run, self._clock())
             handheld.pop('hint', None)
@@ -1640,15 +1665,16 @@ class SceneCalibration:
                 _hh.write(self.calib_dir, _hh.result_dict(
                     result, photos, camera_profile_id=run.camera_profile_id, image_size=_CAPTURE_SIZE,
                     created_utc=time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(self._wall())), skipped=skipped))
-                self._set_state('needs_arm_check', 'handheld_done', result.message_de, handheld=handheld)
+                self._set_final_state(run, 'needs_arm_check', 'handheld_done', result.message_de, handheld=handheld)
             else:
                 handheld['failure'] = result.code
                 self._log(result.message_de)
-                self._set_state('needs_arm_check', 'handheld_failed', result.message_de, handheld=handheld)
+                self._set_final_state(run, 'needs_arm_check', 'handheld_failed', result.message_de,
+                                      handheld=handheld)
         except Exception as e:  # noqa: BLE001 — a solve that raised writes nothing
             self._log_internal(f'handheld solve failed: {type(e).__name__}: {e}')
             self._log(_t.HANDHELD_FAILED_DE)
-            self._set_state('needs_arm_check', 'handheld_failed', _t.HANDHELD_FAILED_DE)
+            self._set_final_state(run, 'needs_arm_check', 'handheld_failed', _t.HANDHELD_FAILED_DE)
         finally:
             if not resumed:
                 self._close_handheld(run)

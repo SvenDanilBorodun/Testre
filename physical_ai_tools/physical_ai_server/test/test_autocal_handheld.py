@@ -733,6 +733,52 @@ def test_a_tag_far_off_the_photo_s_own_fit_is_dropped():
 # the skip, the drop, the hints and the state
 # ══════════════════════════════════════════════════════════════════════════
 
+# Every spot's clearance from the arm (m: the sheet's 7 × 9 samples to the arm's link segments minus the 35 mm
+# capsule), at HOME and at the observation pose, both arms. Computed by ``spot_arm_clearance_m`` (2026-12-06) and
+# equal, at its 1 mm rounding, to the probes' independent ``check_plan.py`` (``probes/final/check.log``).
+_CLEARANCES = {
+    ('v1', 'home'): {'P1': 0.0669, 'P2': 0.2151, 'P3': 0.1755, 'P4': 0.2445, 'P5': 0.1667, 'P6': 0.0818,
+                     'P7': 0.1713, 'P8': 0.1834, 'R1': 0.1872, 'R2': 0.1774, 'R3': 0.2620, 'R4': 0.0750},
+    ('v1', 'obs'): {'P1': 0.0669, 'P2': 0.2151, 'P3': 0.1755, 'P4': 0.2445, 'P5': 0.1667, 'P6': 0.0851,
+                    'P7': 0.1713, 'P8': 0.2561, 'R1': 0.1872, 'R2': 0.1774, 'R3': 0.2620, 'R4': 0.1614},
+    ('omx', 'home'): {'P1': 0.0680, 'P2': 0.2014, 'P3': 0.1676, 'P4': 0.2446, 'P5': 0.1673, 'P6': 0.0761,
+                      'P7': 0.1688, 'P8': 0.1618, 'R1': 0.1522, 'R2': 0.1565, 'R3': 0.2631, 'R4': 0.0815},
+    ('omx', 'obs'): {'P1': 0.0680, 'P2': 0.2104, 'P3': 0.1691, 'P4': 0.2446, 'P5': 0.1673, 'P6': 0.0796,
+                     'P7': 0.1688, 'P8': 0.2459, 'R1': 0.1808, 'R2': 0.1693, 'R3': 0.2631, 'R4': 0.1521},
+}
+
+
+@pytest.mark.parametrize('kind,pose', list(_CLEARANCES))
+def test_every_spot_keeps_its_measured_clearance_from_the_arm(kind, pose):
+    """FAILS FIRST (verification 2026-12-06: a clearance without the arm's 35 mm capsule passed every test): each
+    spot's clearance is pinned to 0.2 mm."""
+    joints = _home(kind) if pose == 'home' else _observe(kind)
+    got = {s.name: HH.spot_arm_clearance_m(s, kind, joints) for s in list(HH.SPOTS) + list(HH.RESERVE_SPOTS)}
+    assert got.keys() == _CLEARANCES[(kind, pose)].keys()
+    for name, want in _CLEARANCES[(kind, pose)].items():
+        assert got[name] == pytest.approx(want, abs=2e-4), (name, got[name], want)
+
+
+def test_a_photo_needs_eight_tags_seen_in_all_three_looks():
+    """FAILS FIRST (verification 2026-12-06: a photo from fewer common tags passed every test): three resting looks
+    in place, every two of them sharing 8 tags (the rest rule holds) but only 4 tags common to all three — no photo
+    and no refusal; three looks of the whole board then take it."""
+    rng = np.random.default_rng(31)
+    capture = HH.Capture('v1')
+    pose = at_spot(capture.spot)
+    ids = sorted(HH.board_target().ids)
+    windows = (ids[0:12], ids[4:16], ids[8:20])
+    assert len(set(windows[0]) & set(windows[1])) == 8 and len(set(windows[1]) & set(windows[2])) == 8
+    assert len(set(windows[0]) & set(windows[1]) & set(windows[2])) == 4
+    answers = []
+    for k, keep in enumerate(windows):
+        seen = look(pose, rng, lens=NOMINAL)
+        answers.append(capture.offer({t: c for t, c in seen.items() if t in keep}, k * LOOK_S))
+        assert capture.in_place, k
+    assert answers == [None, None, None] and capture.photos == [] and capture.rejected['unsharp'] == 0
+    assert rest(capture, pose, rng, t0=10.0)[-1] == 'photo' and len(capture.photos) == 1
+
+
 def test_skip_marks_the_spot_and_takes_a_reserve_on_the_same_side():
     """FAILS FIRST (mutation: the other side first): a skipped spot is marked and the first unused usable reserve
     on ITS side takes the place right after it — R1 for P1 (no tower side), R2 for P5 (the tower side)."""
@@ -744,14 +790,38 @@ def test_skip_marks_the_spot_and_takes_a_reserve_on_the_same_side():
     assert capture.status['P1'] == 'skipped' and capture.status['R1'] == 'open' and capture.skipped == ('P1',)
     code, fields = capture.hint(5.1)
     label = T.HANDHELD_SPOT_LABELS_DE['R1']
-    assert (code, fields) == ('skipped', {'next': ('place_stand', {'k': 2, 'n': 8, 'label': label})})
-    assert T.handheld_hint_de(code, **fields).startswith(f'Platz übersprungen. Platz 2 von 8 – {label}. Stelle ')
+    assert (code, fields) == ('skipped', {'next': ('place_stand', {'k': 1, 'n': 8, 'label': label})})
+    assert T.handheld_hint_de(code, **fields).startswith(f'Platz übersprungen. Platz 1 von 8 – {label}. Stelle ')
     t = photograph(capture, rng, upto='P5', t0=10.0)                     # R1, P2, P3, P4
     assert [p.spot for p in capture.photos] == ['R1', 'P2', 'P3', 'P4']
     assert capture.skip(t).name == 'R2'
     names = [s.name for s in capture.plan]
     assert names[names.index('P5') + 1] == 'R2' and capture.skipped == ('P1', 'P5')
     assert capture.photos_needed == 8 and capture.progress()['spot'] == names.index('R2')
+
+
+def test_the_place_number_counts_only_the_places_the_run_takes():
+    """„Platz k von n“: k counts the places up to the current one that are not skipped, so it never exceeds n —
+    with a reserve taking a skipped spot's place the last place reads 8 of 8 (not 9 of 8), without a reserve left
+    7 of 7 (not 8 of 7)."""
+    rng = np.random.default_rng(12)
+    capture = HH.Capture('v1')
+    capture.skip(0.0)                                                     # P1 → R1
+    assert capture.hint(10.0)[1]['k'] == 1 and capture.spot.name == 'R1'
+    t = photograph(capture, rng, upto='P5', t0=10.0)                     # R1, P2, P3, P4
+    capture.skip(t)                                                       # P5 → R2
+    assert capture.spot.name == 'R2' and capture.hint(t + 10.0)[1] == {
+        'k': 5, 'n': 8, 'label': T.HANDHELD_SPOT_LABELS_DE['R2']}
+    t = photograph(capture, rng, upto='P8', t0=t + 10.0)                 # R2, P6, P7
+    code, fields = capture.hint(t + 10.0)
+    assert capture.spot.name == 'P8' and (fields['k'], fields['n']) == (8, 8), fields
+    assert T.handheld_hint_de(code, **fields).startswith('Platz 8 von 8 – ')
+    bare = HH.Capture('v1')
+    bare._spare = []                                                      # no reserve left
+    bare.skip(0.0)                                                        # P1, nothing takes its place
+    assert bare.photos_needed == 7 and bare.spot.name == 'P2' and bare.hint(10.0)[1]['k'] == 1
+    t = photograph(bare, rng, upto='P8', t0=10.0)
+    assert bare.spot.name == 'P8' and (bare.hint(t + 10.0)[1]['k'], bare.photos_needed) == (7, 7)
 
 
 def test_skip_without_reserves_ends_when_nothing_is_open():
@@ -1109,8 +1179,8 @@ def test_a_lens_outside_the_lens_gates_is_refused(name, lens):
 
 def test_the_solve_still_takes_photos_of_the_plate():
     """The solve's plate support (decision D1: the capture photographs the board only, so no student reaches this
-    path): this arm's clip-on plate seen at the 2.41.4 guided poses solves through every gate on every noise draw,
-    f within 2 % (median within 0.8 %). Fifteen photos of a 7 cm plate fix the lens only loosely — over 32 draws
+    path): this arm's clip-on plate seen at the 2.41.4 guided poses solves through every gate on each of these eight
+    noise draws, f within 2 % (median within 0.8 %; over 200 draws f reaches 2.04 % and the image p95 15.4 px). Fifteen photos of a 7 cm plate fix the lens only loosely — over 32 draws
     (measured 2026-12-06) f median 0.55 %, worst 1.38 %, the whole image (p95) median 4.1 px, worst 10.4 px — so
     the bounds only catch a broken solve; the board's own tests carry the precision."""
     poses = frozen_poses('plate_omx_30')
@@ -1134,18 +1204,24 @@ def test_the_table_student_measures_the_lens(kind):
     """FAILS FIRST: the non-oracle table student (``handheld_sim.table_session``: it lays or stands the board at each
     shown spot off by ±4 cm / ±10° until the robot's match says in place, the board resting, the arm at HOME
     hiding what it hides) on six kit cameras through their TRUE lenses: every session photographs the plan and
-    solves through every gate, f within 0.6 %, the whole image within 4.0 px (p95; spec 11.1: worst 0.29 % /
-    3.08 px on 40 kit cameras)."""
+    solves through every gate, f within 0.9 %, the whole image within 7.0 px (p95), and the six kits' median
+    within 2.5 px. The bounds sit above the distribution, not on it: 200 kit cameras per arm (2026-12-06, the
+    per-photo bow) read f worst 0.60 %, the image p95 median 1.44 / p99 4.09 / worst 4.39 px; a solve that goes
+    wrong moves the median (a board sagging 2 mm under a shared bow: ~7 px)."""
+    p95s = []
     for seed in _TABLE_SEEDS:
         got = HS.table_session(kind, seed, camera=_TABLE_CAMERA, joints=_home(kind))
         r = got.result
         assert got.capture.finished and got.capture.enough, (seed, got.skipped, got.tries)
+        assert got.skipped == (), (seed, got.skipped, got.tries)   # no spot out of reach (1200 sessions: none)
         assert r is not None and r.ok and all(r.gates.values()), (seed, r and r.code)
         f_err = abs(r.kb['f'] - got.lens.f) / got.lens.f
         p95 = HS.lens_error(r.kb, got.lens)[1]
         print(f'{kind} kit {seed}: {len(got.photos)} photos, skipped {got.skipped}, |df|/f {100 * f_err:.2f} %, '
               f'lens p95 {p95:.2f} px, {got.seconds:.0f} s')
-        assert f_err <= 0.006 and p95 <= 4.0, (seed, f_err, p95)
+        assert f_err <= 0.009 and p95 <= 7.0, (seed, f_err, p95)
+        p95s.append(p95)
+    assert float(np.median(p95s)) <= 2.5, p95s
 
 
 def _sags_when_standing(mm):
@@ -1163,28 +1239,36 @@ def _curls_each_time(mm):
 def test_a_board_whose_shape_changes_between_spots_still_measures_the_lens(kind, shape):
     """The table student with a board that is flat when it lies but sags 2 mm when it stands, or one that curls
     ±3 mm differently at every placement, on the six kit cameras: every session photographs the plan and solves
-    through every gate, f within 0.6 %, the whole image within 4.0 px. With ONE bow shared by all photos the lens
-    absorbed the difference: 2 mm of sag put 31 of 32 simulated sessions beyond those bounds, every gate passed
-    (2026-12-06), so this test fails on a shared bow."""
+    through every gate, f within 0.9 %, the whole image within 7.0 px (p95), the six kits' median within 2.5 px.
+    200 kit cameras per arm (2026-12-06): sagging f worst 0.56 %, p95 median 1.44 / worst 5.39 px; curling f worst
+    0.73 %, p95 median 1.51 / worst 5.88 px. With ONE bow shared by all photos the lens absorbed the difference
+    (2 mm of sag: p95 typically ~7 px, 31 of 32 sessions beyond 0.6 % / 4 px, every gate passed), so this test
+    fails on a shared bow."""
     board = _sags_when_standing(2.0) if shape == 'sags_2mm' else _curls_each_time(3.0)
+    p95s = []
     for seed in _TABLE_SEEDS:
         got = HS.table_session(kind, seed, camera=_TABLE_CAMERA, joints=_home(kind), board=board)
         r = got.result
         assert got.capture.finished and got.capture.enough, (seed, got.skipped, got.tries)
+        assert got.skipped == (), (seed, got.skipped, got.tries)   # no spot out of reach (1200 sessions: none)
         assert r is not None and r.ok and all(r.gates.values()), (seed, r and r.code)
         f_err = abs(r.kb['f'] - got.lens.f) / got.lens.f
         p95 = HS.lens_error(r.kb, got.lens)[1]
         print(f'{kind} {shape} kit {seed}: |df|/f {100 * f_err:.2f} %, lens p95 {p95:.2f} px, bow {1000 * r.bow_m:.1f} mm')
-        assert f_err <= 0.006 and p95 <= 4.0, (seed, f_err, p95)
+        assert f_err <= 0.009 and p95 <= 7.0, (seed, f_err, p95)
+        p95s.append(p95)
+    assert float(np.median(p95s)) <= 2.5, p95s
 
 
 @pytest.mark.parametrize('kind', KINDS)
 def test_the_fewest_photos_still_measure_the_lens(kind):
     """D7's floor: six photos, four of them standing — the two flat spots and each side's two steep standing ones
     (the table student skips P4 and P8 and every reserve) — on the six kit cameras: the capture says ``enough``,
-    every gate, f within 0.8 %, the whole image within 8.0 px (p95). Measured 2026-12-06 on 32 kit cameras over
-    every 6-of-8 subset of a session (896 sets): f worst 0.70 %, the image p95 median 1.8 px, worst 7.6 px."""
+    every gate, f within 0.9 %, the whole image within 8.0 px (p95), the six kits' median within 3.0 px. Measured
+    2026-12-06: these six spots on 200 kit cameras per arm f worst 0.62 %, p95 median 1.63 / worst 5.83 px; every
+    6-of-8 subset of a session on 32 kit cameras (896 sets) f worst 0.70 %, p95 worst 7.6 px."""
     six = ('P1', 'P2', 'P3', 'P5', 'P6', 'P7')
+    p95s = []
     for seed in _TABLE_SEEDS:
         got = HS.table_session(kind, seed, camera=_TABLE_CAMERA, joints=_home(kind), only=six)
         assert [p.spot for p in got.photos] == list(six) and got.capture.enough, seed
@@ -1193,7 +1277,9 @@ def test_the_fewest_photos_still_measure_the_lens(kind):
         f_err = abs(r.kb['f'] - got.lens.f) / got.lens.f
         p95 = HS.lens_error(r.kb, got.lens)[1]
         print(f'{kind} kit {seed}: |df|/f {100 * f_err:.2f} %, lens p95 {p95:.2f} px')
-        assert f_err <= 0.008 and p95 <= 8.0, (seed, f_err, p95)
+        assert f_err <= 0.009 and p95 <= 8.0, (seed, f_err, p95)
+        p95s.append(p95)
+    assert float(np.median(p95s)) <= 3.0, p95s
 
 
 # The solves run in a fresh interpreter with the machine's own BLAS threads (no thread variable set). Between two
@@ -1720,7 +1806,7 @@ def test_skipping_a_spot_needs_a_running_step(tmp_path):
     n = len(env.states)
     label = T.HANDHELD_SPOT_LABELS_DE['R1']
     ok, sentence = env.svc.start('handheld_skip_spot')
-    assert ok and sentence.startswith(f'Platz übersprungen. Platz 2 von 8 – {label}.'), sentence
+    assert ok and sentence.startswith(f'Platz übersprungen. Platz 1 von 8 – {label}.'), sentence
     assert len(env.states) > n
     hand = env.svc.state()['handheld']
     assert [(e['name'], e['status']) for e in hand['plan']][:3] == [('P1', 'skipped'), ('R1', 'active'),
@@ -1776,6 +1862,61 @@ def test_a_skip_that_finishes_the_plan_during_a_tick_starts_one_solve(tmp_path, 
     assert len(work) == 1 and run.solving and run.capture.finished and run.capture.skipped == ('P8',)
     work[0]()
     assert run.resumes == 1 and not run.solving and run.capture.spot.name == 'P1'
+
+
+def test_a_look_on_its_way_never_writes_the_running_state_over_the_last_one(tmp_path):
+    """FAILS FIRST (verification 2026-12-06): a capture look can pass its ``closed`` check just before the step
+    ends and write ``handheld_running`` after the step's last state, before the run is closed — the panel then
+    shows a step running that nothing will end. Here the look lands in exactly that gap (inside the close), after
+    too few photos and after a cancel during the solve: the last state stands."""
+    env = _handheld_env('v1', tmp_path)
+    assert env.svc.start('handheld')[0]
+    run = env.svc._handheld
+    run.capture._spare.clear()
+    close = env.svc._close_handheld
+
+    def late_look_then_close(r):
+        env.svc._set_handheld_running(r, force=True)          # the look that passed its check before the end
+        close(r)
+    env.svc._close_handheld = late_look_then_close
+    while env.svc._handheld is not None:
+        env.svc.start('handheld_skip_spot')
+    assert env.svc.state()['code'] == 'handheld_failed'
+    assert env.svc.state()['handheld']['failure'] == 'too_few'
+
+    env = _handheld_env('v1', tmp_path)
+    before = env.svc.state()['code']
+    assert env.svc.start('handheld')[0]
+    work = []
+    env.svc._start_thread = lambda target, name: work.append(target) if name == SV.WORK_THREAD else None
+    _complete(env, np.random.default_rng(43))
+    run = env.svc._handheld
+    assert run.solving and len(work) == 1
+    assert env.svc.cancel() == (True, SV.HANDHELD_STOPPED_DE)
+    env.svc._set_handheld_running(run, force=True)              # a look still on its way
+    assert env.svc.state()['code'] == before
+    work[0]()                                                     # the solve sees the cancel and writes nothing
+    assert env.svc.state()['code'] == before and env.svc._handheld is None
+
+
+def test_a_capture_loop_asleep_when_the_capture_resumed_stops(tmp_path, monkeypatch):
+    """FAILS FIRST (verification 2026-12-06): a solve answering ``needs_more`` within the capture loop's sleep
+    restarts the capture; the old loop, waking, saw ``solving`` false again and kept looking beside the new one.
+    Every loop now carries a number, and a loop whose number is stale stops before its next look."""
+    env = _handheld_env('v1', tmp_path)
+    loops = []
+    env.svc._start_thread = lambda target, name: loops.append(target) if name == SV.CAPTURE_THREAD else None
+    assert env.svc.start('handheld')[0] and len(loops) == 1
+    run = env.svc._handheld
+    env.svc._start_capture_loop(run)                              # what a needs_more resume does
+    assert len(loops) == 2
+    ticks = []
+    monkeypatch.setattr(env.svc, 'handheld_tick', lambda: ticks.append(1))
+    env.svc._sleep = lambda s: setattr(run, 'closed', True) if len(ticks) >= 3 else None
+    loops[0]()                                                    # the stale loop: no look at all
+    assert ticks == []
+    loops[1]()                                                    # the current loop looks until the run closes
+    assert len(ticks) == 3
 
 
 def test_skips_that_leave_too_few_photos_end_as_too_few(tmp_path):

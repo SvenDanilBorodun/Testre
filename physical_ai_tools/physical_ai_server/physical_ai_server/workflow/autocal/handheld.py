@@ -893,7 +893,13 @@ class Capture:
         if spot is None:
             return 'complete', {}
         return ('place_flat' if spot.kind == 'flat' else 'place_stand'), {
-            'k': self.plan.index(spot) + 1, 'n': self.photos_needed, 'label': _t.HANDHELD_SPOT_LABELS_DE[spot.name]}
+            'k': self._place_number(spot), 'n': self.photos_needed, 'label': _t.HANDHELD_SPOT_LABELS_DE[spot.name]}
+
+    def _place_number(self, spot) -> int:
+        """The spot's number among the places the run takes (skipped ones do not count), so the last place reads
+        „Platz n von n“ however many were skipped."""
+        upto = self.plan[:self.plan.index(spot) + 1]
+        return sum(1 for s in upto if self.status[s.name] != 'skipped')
 
     def hint(self, now):
         """``(code, fields)`` of the one hint line (``texts_de.handheld_hint_de``): an event of the last

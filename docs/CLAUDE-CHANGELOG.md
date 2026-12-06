@@ -6,13 +6,17 @@ For future sessions: do not stack new dated release narratives into `CLAUDE.md` 
 
 ## Dated stories (post-rewrite, newest-first)
 
-### 2026-12-02, release 2.41.6 (added before the tag): the hand lens step's live picture and its count after 15 photos
+### 2026-12-02, the next release (not in 2.41.6, which was tagged at f7237491 without it): the hand lens step's live picture and its count after 15 photos
 
 **What the first real try showed.** The owner ran „Kamera von Hand vermessen“ (2.41.4, the Kamera-Tafel) on the OMX kit under Windows and reported it stuck: the panel read „Foto 21 von 21“ and „Fotos: 21 von 15“, eleven of twelve areas ticked, „links tiefer“ and „oben tiefer“ ticked, „rechts tiefer“, „unten tiefer“ and „Nah: 0 von 2“ not, and the live picture was black (the grid and its ticks drawn over nothing).
 
 **Root causes.** (1) The node created the preview publisher (`/edubotics/calibration_preview/compressed`) BEST_EFFORT; web_video_server subscribes RELIABLE-only in this build, and a RELIABLE subscription never matches a best-effort publisher, so the stream connected (no `onError`, no „Das Kamerabild kommt gerade nicht an.“) and never received a frame. `camera_ingest_node.py` had met exactly this rule before; the 2.41.4 unit test pinned the wrong value. (2) Nothing was stuck in the capture: after 15 photos a photo counts only when it fills a missing need, and four needs were missing. But the headline divided by `max(15, photos)` and the progress line by 15, so both read as finished. (3) Blind, the student could not aim: standing in front of the robot facing the tower, the camera's picture is turned by 180° for them, and the tilts taken were exactly the mirror of the ones asked for. The bottom-right area is the table behind the robot base on the side away from the tower (the contract camera projects its centre at about (−0.24, −0.25) m on the table; a board 20–25 cm above the table, about 18 cm behind the joint-1 axis and 10–13 cm to the robot's right, fills it in one photo: 25–49 corners in the area at 0.40–0.45 m, checked with `handheld.Capture`).
 
 **The fix.** The preview publisher is RELIABLE, depth 1, KEEP_LAST (`physical_ai_server.py::_init_calibration_state`, pinned by `test_autocal_service.py`). From the 15th photo on no count is a goal: `texts_de.HANDHELD_RUNNING_ENOUGH_DE` („… 21 Fotos – das sind genug. Was noch fehlt, zeigen die Felder und Punkte ohne Haken …“), `HANDHELD_PHOTO_ENOUGH_DE` („Foto 21 – gut! …“) and the page's „Fotos: 21 – genug“, byte-equal on both sides (`test_calibration_state_lockstep.py`). The immediate workaround on a 2.41.4 robot: open `http://localhost/video/stream?type=ros_compressed&default_transport=compressed&topic=/studio/tower` in a second browser tab (the studio topic is published RELIABLE) and read the 4 × 3 areas off the full picture. Not changed: the picture's orientation (a 180° view for a student facing the tower would also turn every area and edge name the robot speaks; decided after RG-2H with the picture).
+
+**Teacher note paragraph** (German; for the release that carries this fix — it was written into the 2.41.6 note before the tag and moved here, because 2.41.6 was tagged without the fix):
+
+**Kamera von Hand vermessen.** Das Live-Bild der Turm-Kamera erscheint jetzt (in 2.41.4 blieb es schwarz). Ab dem 15. Foto zählt die Anzeige nicht mehr bis zu einem Ziel: Sie zeigt nur noch, was fehlt – die Felder und Punkte ohne Haken.
 
 ### 2026-12-02, release 2.41.6: one observation rule for recording and inference, the record-rule stamp, the Windows capture clock, the 4:3 camera tiles
 
@@ -45,8 +49,6 @@ For future sessions: do not stack new dated release narratives into `CLAUDE.md` 
 **Kleine Wiederholungen sind gewollt.** In neuen Aufnahmen wiederholt sich ab und zu ein Kamerabild, und ein anderes wird übersprungen (einige Prozent der Bilder). Genau so sieht das Modell die Bilder beim Ausführen; der Roboter warnt deshalb nicht davor.
 
 **Das ganze Kamerabild.** Die Seiten „Aufnahme“ und „Inferenz“ zeigen jetzt das ganze aufgenommene Bild im Format 4:3 statt eines vergrößerten Ausschnitts.
-
-**Kamera von Hand vermessen.** Das Live-Bild der Turm-Kamera erscheint jetzt (in 2.41.4 blieb es schwarz). Ab dem 15. Foto zählt die Anzeige nicht mehr bis zu einem Ziel: Sie zeigt nur noch, was fehlt – die Felder und Punkte ohne Haken.
 
 **Sicherere Einrichtung unter Windows.** Die Einrichtung löscht die Festplatte der Roboter-Umgebung (WSL) nicht mehr ohne Rückfrage. Findet sie eine Festplatte, die einem anderen Windows-Konto gehört oder nicht sicher frei ist, oder eine eingetragene Umgebung ohne ihre Festplatte, bricht sie mit einer Erklärung ab, statt etwas zu löschen; dann hilft die IT.
 

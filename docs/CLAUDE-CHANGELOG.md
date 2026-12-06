@@ -6,7 +6,7 @@ For future sessions: do not stack new dated release narratives into `CLAUDE.md` 
 
 ## Dated stories (post-rewrite, newest-first)
 
-### 2026-12-02, the next release (not in 2.41.6, which was tagged at f7237491 without it): the hand lens step's live picture and its count after 15 photos
+### 2026-12-06, release 2.41.7 (fixed 2026-12-02; not in 2.41.6, which was tagged at f7237491 without it): the hand lens step's live picture and its count after 15 photos
 
 **What the first real try showed.** The owner ran „Kamera von Hand vermessen“ (2.41.4, the Kamera-Tafel) on the OMX kit under Windows and reported it stuck: the panel read „Foto 21 von 21“ and „Fotos: 21 von 15“, eleven of twelve areas ticked, „links tiefer“ and „oben tiefer“ ticked, „rechts tiefer“, „unten tiefer“ and „Nah: 0 von 2“ not, and the live picture was black (the grid and its ticks drawn over nothing).
 
@@ -14,7 +14,9 @@ For future sessions: do not stack new dated release narratives into `CLAUDE.md` 
 
 **The fix.** The preview publisher is RELIABLE, depth 1, KEEP_LAST (`physical_ai_server.py::_init_calibration_state`, pinned by `test_autocal_service.py`). From the 15th photo on no count is a goal: `texts_de.HANDHELD_RUNNING_ENOUGH_DE` („… 21 Fotos – das sind genug. Was noch fehlt, zeigen die Felder und Punkte ohne Haken …“), `HANDHELD_PHOTO_ENOUGH_DE` („Foto 21 – gut! …“) and the page's „Fotos: 21 – genug“, byte-equal on both sides (`test_calibration_state_lockstep.py`). The immediate workaround on a 2.41.4 robot: open `http://localhost/video/stream?type=ros_compressed&default_transport=compressed&topic=/studio/tower` in a second browser tab (the studio topic is published RELIABLE) and read the 4 × 3 areas off the full picture. Not changed: the picture's orientation (a 180° view for a student facing the tower would also turn every area and edge name the robot speaks; decided after RG-2H with the picture).
 
-**Teacher note paragraph** (German; for the release that carries this fix — it was written into the 2.41.6 note before the tag and moved here, because 2.41.6 was tagged without the fix):
+**Why it shipped alone, and the guard** (owner decision 2026-12-06, the Kamera-Tafel redesign's D3): the fix sat on a side branch while 2.41.6 was tagged, and reached `main` only inside the redesign's PR #80, which still waits for RG-2H. So 2.41.7 carries the fix alone, from `main`, and the redesign follows as 2.41.8; `release/2.41` is cut from `v2.41.8`. New with it: `robotis_ai_setup/tests/test_streamed_pictures_reliable.py` reads every `create_publisher` of a `CompressedImage` or `Image` in the server package and the arm container's scripts and requires a provably RELIABLE profile (an inline `QoSProfile`, a local one in the same function, or a bare depth); anything it cannot judge fails, and it refuses the exact line 2.41.4 shipped (proven on `main`'s `physical_ai_server.py` before the fix).
+
+**Teacher note paragraph** (German; 2.41.7's note — written into the 2.41.6 note before that tag and moved here, because 2.41.6 was tagged without the fix):
 
 **Kamera von Hand vermessen.** Das Live-Bild der Turm-Kamera erscheint jetzt (in 2.41.4 blieb es schwarz). Ab dem 15. Foto zählt die Anzeige nicht mehr bis zu einem Ziel: Sie zeigt nur noch, was fehlt – die Felder und Punkte ohne Haken.
 

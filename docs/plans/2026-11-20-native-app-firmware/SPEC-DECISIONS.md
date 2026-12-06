@@ -115,6 +115,28 @@ hardware gate X1 decides between them. MD1–MD4 hold now; MD5 and MD6's switch 
 **Kept, not amended:** O9 (Cloud-Inferenz's 0.3·old + 0.7·new blend), M18 (SETPOINT holds through gaps while
 heartbeats flow) and R18 (every latch ends a cloud run); the TELEOP stream watchdog (1.0 s); the collision scope O10.
 
+## Final verification answers (owner, 2026-12-06)
+
+The owner answered the questions of the final verification round (`VERIFY-B-2026-12-02.md` §7, `VERIFY-C-2026-12-02.md`
+§7, spec C §12.3): OQ-C1 … OQ-C4 one by one, everything else „all recommended". Each answer is the round's
+recommendation. Where spec C had folded a different default meanwhile, the spec text is brought to the answer.
+
+| Id | Decision | Amends | Where it lands |
+|---|---|---|---|
+| OQ-C1 | The pilot's interpreter moves to python-build-standalone ≥ 3.13.18 now, one base moved with every 3.13 security release, signed or not; the `pilot` row of `python.pin` and the „signing off ⇔ pilot" rule go | R10's interpreter half (python.org's signed embeddable build) | spec C C4-01 (the pin), C7-01, K21 |
+| OQ-C2 | The pilot precondition is „Smart App Control **off**" (no longer „or in evaluation"), checked at every start; the per-PC sheet says that switching it on stops EduBotics until a signed release exists. Bringing Artifact Signing forward is worth considering (not decided) | R10's precondition | spec C C7-01, K26 |
+| OQ-C3 | The native app records `grid` only: `EDUBOTICS_RECORD_RULE` is RETIRED in `robot_env.py`, `SlotSampler` stays untouched (2.41.6's N5 removes it later) | — (dataset D4 keeps the rollback for today's product) | spec C C4-08a, C5-01 |
+| OQ-C4 | A skipped arm check acts KIT-WIDE: the newest admitted record of either kind (arm check or camera-only) wins across every account's folder; a copied camera-only record keeps the tower guard on the uncalibrated (larger) residual | T24's per-account skip rule, for the native app | spec C C4-11, Appendix 4 B6 |
+| OQ-C5 = O-V2 | An inference rail message with more than two points, a first point not at 0 among two, or a non-increasing time step is malformed: nothing is sent and the cloud run ends through the one `_end_inference` with `CLOUD_BAD_ACTION_DE`; a one-point message stays a rest frame | — (Rule §2's existing end rule for a malformed chunk) | spec C C4-09 (M35 becomes unconditional) |
+| OQ-C6 | `REST_POSE` stands BELOW the contract block of `scene_fixture.py`, like 2.41.4's `HANDHELD_BOARD`: the block and its sha256 stay untouched; still outside `CONTRACT_NAMES` | R9's placement | spec C C5-04 |
+| OQ-C7 | Today's product gets both camera fixes on `release/2.41`: the Startseite hero's stream URL (drop `encodeURIComponent` in `RobotHero.jsx::streamUrlFor`) now, the Kamera-Tafel preview's QoS once rig gate RG-2H confirms it. It ships through the usual release steps, each asked first | — | today's product (after the `release/2.41` cut) |
+| O-V1 | The V1 stays at the factory P 32; P 16 (LeRobot's SO-follower value) is decided with bench X2's and X8's records (a provisioning change, ask-first) | — | spec B X2, X8 |
+| O-V3 | R2 keeps 5–100 ms: a model recorded below 10 fps runs as rest frames (revision 7's fallback); widen only if such a V1 model appears and X3 shows it matters | — | spec B §8.3, appendix protocol §5.4 |
+| O-V4 | Whether `Maximum_Acceleration` (register 85) must be provisioned for MD5's `Acceleration` 254 is decided with X1's record (an EEPROM change to every kit, ask-first) | — | spec B X1, MD5 |
+| O-V5 | The teachers' limit is as specified: one `tracker_scale_pct` (20–100 %) for all joints, effective only with the tracker on, from the next mode entry; a limit that also works with the tracker off would be a new Rule §2 limit and is not this key | — | spec B §8.3 `config_tighten`, B08 |
+| IDEA-C1 | ADOPT reusing rclpy's own scheduler, with the five conditions of spec C §15: four files vendored unchanged (`executors.py`, `callback_groups.py`, `task.py`, `waitable.py`) from the reference image's release (7.1.4 today, sha256 held by `test_reference_drift.py`); R14 judged by `ended_by_shutdown` on both sides; the thin layer's `WaitSet.wait` untimed behind a `time.sleep` deadline thread (R11); no claim of identical behaviour under contention. C4-04 builds and proves it; a condition that fails there comes back to the owner | the „decide at C4-04" of IDEA-C1 (now decided, proof at C4-04) | spec C C4-04, §15 |
+| C#-host spike | One day for a small C# WebView2 host spike before C4-12, as the exit ramp from pywebview (its handlers navigate the main window; its internals are moving) | — | spec C C4-12 (optional spike before it) |
+
 ## Ideas recorded for later (not decisions)
 
 | # | Idea | Where it is | When it is decided | By |

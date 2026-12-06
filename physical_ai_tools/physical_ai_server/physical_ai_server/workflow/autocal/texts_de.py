@@ -55,7 +55,7 @@ TARGET_NOT_SEEN_DE = ('Das Kalibrier-Ziel ist nicht zu sehen. Bitte das Ziel auf
 FOREIGN_TARGET_DE = 'Am Greifer steckt das Kalibrier-Ziel des anderen Roboters.'
 TOO_FEW_POSES_DE = ('Der Arm-Check konnte zu wenige Posen auswerten ({k} von {n}). Bitte für gleichmäßiges '
                     'Licht sorgen, den Tisch frei räumen und den Arm-Check wiederholen.')
-GATE_LENS_DE = 'Die Kamera konnte nicht genau genug vermessen werden. Bitte „Kamera von Hand vermessen“ starten.'
+GATE_LENS_DE = 'Die Kamera konnte nicht genau genug vermessen werden. Bitte „Kamera mit der Tafel vermessen“ starten.'
 GATE_TOWER_DE = ('Die Kamera sitzt nicht an ihrem Platz am Turm oder schaut in die falsche Richtung. Bitte '
                  'prüfen, ob der Turm gerade steht und alle Teile ganz zusammengesteckt sind, und den '
                  'Arm-Check wiederholen.')
@@ -77,19 +77,17 @@ REFINEMENT_WARNING_DE = ('Achtung: „{ziel}“ liegt am Rand des Arbeitsbereich
 CONFIRM_TARGET_REMOVED_DE = 'Bitte das Kalibrier-Ziel jetzt vom Greifer abnehmen.'
 TARGET_REMOVED_BUTTON_DE = 'Kalibrier-Ziel ist abgenommen'
 STOPPED_DE = 'Arm-Check abgebrochen. Es wurde nichts gespeichert.'
-HANDHELD_RUNNING_DE = ('Kamera von Hand vermessen: Foto {k} von {n}. Halte die Kamera-Tafel bitte ruhig – die '
-                       'Fotos macht der Roboter selbst.')
-# From the PHOTOS_REQUIRED-th photo on, the count is no longer the goal: the set waits only for the areas, tilts and
-# distances still missing, and „Foto 21 von 21“ read as finished while it was not (2.41.4 on a real kit).
-HANDHELD_RUNNING_ENOUGH_DE = ('Kamera von Hand vermessen: {k} Fotos – das sind genug. Was noch fehlt, zeigen die '
-                              'Felder und Punkte ohne Haken. Halte die Kamera-Tafel bitte ruhig – die Fotos macht der '
-                              'Roboter selbst.')
+HANDHELD_RUNNING_DE = ('Kamera mit der Tafel vermessen: Foto {k} von {n}. Lege die Tafel nacheinander auf die '
+                       'gezeigten Plätze – die Fotos macht der Roboter selbst.')
+# Every spot of the plan photographed: the solve runs (the table plan, ``handheld.Capture``).
+HANDHELD_RUNNING_ENOUGH_DE = ('Kamera mit der Tafel vermessen: alle {k} Fotos sind gemacht – die Kamera wird jetzt '
+                              'vermessen, bitte kurz warten …')
 HANDHELD_DONE_DE = 'Kamera vermessen (Qualität: {quality}). Bitte jetzt den Arm-Check starten.'
-HANDHELD_FAILED_DE = ('Die Kamera konnte nicht vermessen werden. Bitte „Kamera von Hand vermessen“ noch einmal '
+HANDHELD_FAILED_DE = ('Die Kamera konnte nicht vermessen werden. Bitte „Kamera mit der Tafel vermessen“ noch einmal '
                       'starten.')
 # A Protokoll line, not a refusal: the arm check with the hand-measured lens held did not pass, the same photos
 # solved with the lens free did, and that arm check was written (service._solve).
-ARM_CHECK_LENS_FREED_DE = ('Die von Hand vermessene Kamera passte nicht ganz zu diesem Arm-Check – er hat die '
+ARM_CHECK_LENS_FREED_DE = ('Die mit der Tafel vermessene Kamera passte nicht ganz zu diesem Arm-Check – er hat die '
                            'Kamera deshalb selbst vermessen. Das Ergebnis ist gültig.')
 LAST_RESULT_WARNING_DE = '[WARNUNG] Die Marker der Matte sind verdeckt – es gilt die letzte Prüfung.'
 TRIM_SKIPPED_WARNING_DE = '[WARNUNG] Der Arm ist nicht genau angekommen – die Feinkorrektur wurde ausgelassen.'
@@ -99,29 +97,29 @@ TRIM_SKIPPED_WARNING_DE = '[WARNUNG] Der Arm ist nicht genau angekommen – die 
 # in English), a start while the handheld step is under way, and the handheld step cancelled.
 ARM_CHECK_BUSY_DE = 'Der Arm-Check läuft gerade – bitte warten, bis er fertig ist.'
 CHECK_FAILED_DE = 'Die Kalibrierung konnte gerade nicht geprüft werden. Bitte noch einmal versuchen.'
-HANDHELD_BUSY_DE = 'Die Kamera wird gerade von Hand vermessen – bitte zuerst fertig vermessen oder abbrechen.'
+HANDHELD_BUSY_DE = 'Die Kamera wird gerade mit der Tafel vermessen – bitte zuerst fertig vermessen oder abbrechen.'
 HANDHELD_STOPPED_DE = 'Vermessen der Kamera abgebrochen. Es wurde nichts gespeichert.'
-# The hand-held lens step with the Kamera-Tafel (2.41.4, ``handheld.py``): the quality word of a passed solve, the
-# reason of a failed one (the state's code stays ``handheld_failed``, its sentence says why), the solve that sends
-# the student back for a few more photos, and the ONE hint line the robot chooses from what the last look saw
-# (``handheld.Capture.hint``; the page shows it as it comes). The areas are named as the page draws them: the
-# image cut into 4 columns and 3 rows; an edge is the board's edge in the picture that lies farther from the camera
-# (the camera looks down, so farther is lower).
+# „Kamera mit der Tafel vermessen“, the board on the table (``handheld.py``): the quality word of a passed solve,
+# the reason of a failed one (the state's code stays ``handheld_failed``, its sentence says why), the solve that
+# sends the student back to the spots whose photos did not fit, a start the arm's pose leaves too few spots for,
+# a skip with no step under way or while its photos are being solved, and the ONE hint line the robot chooses from
+# what the last look saw (``handheld.Capture.hint``; the page shows it as it comes). No sentence asks the student
+# to hold anything still: the board rests on the table and the robot waits for it.
 HANDHELD_QUALITY_DE = {'very_good': 'sehr gut', 'good': 'gut', 'sufficient': 'ausreichend'}
 HANDHELD_FAILED_BY_REASON_DE = {
-    'rms': ('Die Fotos waren zu unscharf. Bitte bei gutem Licht wiederholen und die Kamera-Tafel jeweils ruhig '
-            'halten, bis das Foto gemacht ist.'),
-    'not_flat': ('Die Kamera-Tafel ist nicht flach genug. Bitte flach auf feste Pappe kleben, nur am weißen Rand '
-                 'halten und wiederholen.'),
+    'rms': ('Die Fotos waren nicht scharf genug. Bitte für gutes Licht ohne Spiegelung auf der Tafel sorgen und '
+            '„Kamera mit der Tafel vermessen“ wiederholen.'),
+    'not_flat': 'Die Kamera-Tafel ist nicht flach genug. Bitte flach auf feste Pappe kleben und wiederholen.',
     'lens': ('Die gemessenen Werte passen nicht zur Turm-Kamera. Bitte prüfen, ob die Turm-Kamera angeschlossen '
-             'ist, und „Kamera von Hand vermessen“ wiederholen.'),
+             'ist, und „Kamera mit der Tafel vermessen“ wiederholen.'),
+    'too_few': ('Es haben zu wenige Plätze geklappt. Bitte „Kamera mit der Tafel vermessen“ noch einmal starten und '
+                'möglichst keinen Platz überspringen.'),
 }
-HANDHELD_NEEDS_MORE_DE = 'Ein paar Fotos passten nicht zu den anderen – bitte noch ein paar Fotos machen.'
-HANDHELD_AREA_ROWS_DE = ('oben', 'Mitte', 'unten')
-HANDHELD_AREA_COLS_DE = ('ganz links', 'links', 'rechts', 'ganz rechts')
-HANDHELD_EDGES_DE = {'left': 'linke', 'right': 'rechte', 'top': 'obere', 'bottom': 'untere'}
-# The ``photo`` hint from the PHOTOS_REQUIRED-th photo on (see HANDHELD_RUNNING_ENOUGH_DE).
-HANDHELD_PHOTO_ENOUGH_DE = 'Foto {k} – gut! {next}'
+HANDHELD_NEEDS_MORE_DE = 'Ein paar Fotos passten nicht zu den anderen – bitte diese Plätze noch einmal.'
+HANDHELD_ARM_IN_THE_WAY_DE = ('Der Arm verdeckt zu viele Plätze für die Tafel. Bitte zuerst „Arm in die '
+                              'Grundstellung fahren“ und dann neu starten.')
+HANDHELD_NOT_RUNNING_DE = 'Es wird gerade keine Kamera vermessen.'
+HANDHELD_SOLVING_DE = 'Die Fotos werden gerade ausgewertet – bitte kurz warten.'
 # The table plan's spots (``handheld.SPOTS`` and ``RESERVE_SPOTS``), named as the student sees them: the side (the
 # tower's or not), how the board lies or stands, which way it is turned and how far it leans back. The words follow
 # from the geometry (test_the_labels_say_what_the_spot_is).
@@ -140,20 +138,21 @@ HANDHELD_SPOT_LABELS_DE = {
     'R4': 'Stehend, Turm-Seite: etwas nach hinten gedreht, weit zurückgelehnt',
 }
 HANDHELD_HINTS_DE = {
-    'show_board': 'Halte die Kamera-Tafel ins Bild – bitte nur am weißen Rand.',
-    'partial': 'Halte die ganze Tafel ins Bild und verdecke keine Marker mit den Fingern.',
-    'hold_still': 'Bitte ruhig halten …',
-    'blurred': 'Verwackelt – bitte noch einmal ruhig halten.',
-    'same': 'Dieses Foto gibt es schon – halte die Tafel an eine andere Stelle oder schräger.',
-    'unneeded': 'Dieses Foto hilft nicht mehr weiter – bitte dem nächsten Hinweis folgen.',
-    'need_area': 'Schiebe die Tafel ins markierte Feld ({area}), bis ihre Marker es berühren.',
-    'need_tilt': 'Halte die Tafel schräg: die im Bild {edge} Kante deutlich tiefer.',
-    'need_near': 'Näher ran: Halte die Tafel höher, näher an die Kamera.',
-    'need_far': 'Weiter weg: Halte die Tafel tiefer, näher zum Tisch.',
-    'need_more': 'Noch {k} Fotos: Halte die Tafel an andere Stellen, auch schräg.',
-    'complete': 'Fertig fotografiert – die Kamera wird jetzt vermessen, bitte kurz warten …',
+    'place_flat': 'Platz {k} von {n} – {label}. Lege die Tafel flach in den leuchtenden Rahmen, Marker nach oben.',
+    'place_stand': ('Platz {k} von {n} – {label}. Stelle die Tafel mit der langen Kante in den leuchtenden Rahmen, '
+                    'Marker zur Kamera, und stütze sie hinten ab (ein Buch, ein Mäppchen oder ein Finger oben am '
+                    'Rand).'),
+    'partial': 'Die Kamera sieht nur einen Teil der Tafel – lege sie ganz in den Rahmen und verdecke keine Marker.',
+    'plate_seen': 'Das ist das Kalibrier-Ziel vom Greifer – für diesen Schritt brauchst du die Kamera-Tafel.',
+    'close': 'Fast – schiebe oder drehe die Tafel noch etwas, bis die Marker grün werden.',
+    'in_place': 'Passt! Das Foto kommt gleich …',
     'photo': 'Foto {k} von {n} – gut! {next}',
+    'unsharp': ('Das Foto war nicht scharf – gleich noch ein Versuch. Mehr Licht hilft, Spiegelungen auf der Tafel '
+                'stören.'),
+    'unsharp_skip': 'Hier gelingt kein scharfes Foto – drücke „Diesen Platz überspringen“.',
+    'skipped': 'Platz übersprungen. {next}',
     'needs_more': HANDHELD_NEEDS_MORE_DE,
+    'complete': 'Fertig fotografiert – die Kamera wird jetzt vermessen, bitte kurz warten …',
     'no_picture': CAMERA_MISSING_DE,
     'image_size': IMAGE_SIZE_DE,
 }
@@ -177,12 +176,12 @@ ARM_CHECK_SKIPPED_DE = ('Ohne Arm-Check: Der Arm ist nicht eingemessen. Greifen 
                         'Fall bis etwa 2 cm daneben (auch in der Höhe), und der Abstand zum Kameraturm ist weniger '
                         'gut abgesichert. Bitte den Arm-Check nachholen, sobald es geht.')
 SKIP_DONE_DE = 'Kamera eingemessen – Roboter Studio läuft jetzt ohne Arm-Check.'
-SKIP_NEEDS_LENS_DE = ('Ohne Arm-Check muss zuerst die Kamera von Hand vermessen werden – der Arm bewegt sich dabei '
-                      'nicht. Bitte „Kamera von Hand vermessen“ starten.')
+SKIP_NEEDS_LENS_DE = ('Ohne Arm-Check muss zuerst die Kamera mit der Tafel vermessen werden – der Arm bewegt sich '
+                      'dabei nicht. Bitte „Kamera mit der Tafel vermessen“ starten.')
 SKIP_MAT_NOT_FLAT_DE = ('Die Matte liegt nicht flach. Bitte glatt auflegen, an den Ecken fixieren und noch einmal '
                         'versuchen.')
 SKIP_INCONSISTENT_DE = ('Das Kamerabild passt nicht zur Vermessung der Kamera. Bitte prüfen, ob die Matte flach '
-                        'liegt; sonst „Kamera von Hand vermessen“ wiederholen.')
+                        'liegt; sonst „Kamera mit der Tafel vermessen“ wiederholen.')
 SKIP_FIXTURE_LAYOUT_DE = ('Die beiden Marker neben dem Kameraturm liegen nicht wie vorgesehen. Bitte prüfen, ob die '
                           'Marker-Aufkleber in ihren Mulden kleben, und noch einmal versuchen.')
 SKIP_TOWER_DE = ('Die Kamera sitzt nicht an ihrem Platz am Turm oder schaut in die falsche Richtung. Bitte prüfen, ob '
@@ -266,8 +265,8 @@ def refinement_warning_de(ziel: str, mm: float) -> str:
 
 
 def handheld_running_de(k: int, n: int) -> str:
-    """The running step's sentence: photo ``k`` of ``n`` while fewer than ``n`` are taken, from then on
-    :data:`HANDHELD_RUNNING_ENOUGH_DE` (the set then waits only for what is still missing)."""
+    """The running step's sentence: photo ``k`` of ``n`` (the plan's spots not skipped) while fewer than ``n`` are
+    taken, from then on :data:`HANDHELD_RUNNING_ENOUGH_DE` (every spot photographed: the solve runs)."""
     k, n = int(k), int(n)
     if k < n:
         return HANDHELD_RUNNING_DE.format(k=k, n=n)
@@ -279,26 +278,18 @@ def handheld_done_de(quality: str) -> str:
     return HANDHELD_DONE_DE.format(quality=HANDHELD_QUALITY_DE[quality])
 
 
-def handheld_area_de(area) -> str:
-    """An image area ``(column, row)`` as the hint names it: „oben, ganz links“."""
-    col, row = (int(v) for v in area)
-    return f'{HANDHELD_AREA_ROWS_DE[row]}, {HANDHELD_AREA_COLS_DE[col]}'
-
-
 def handheld_hint_de(code: str, **fields) -> str:
-    """The hint line of a ``handheld.Capture.hint`` code; ``photo`` ends with the next need's own line and names
-    the count („Foto k von n“) only while fewer than ``n`` (``handheld.PHOTOS_REQUIRED``) photos are taken."""
-    if code == 'photo':
+    """The hint line of a ``handheld.Capture.hint`` code: ``photo`` („Foto k von n – gut!“) and ``skipped`` end with
+    the line of what comes next (``fields['next']``: a hint's ``(code, fields)``, the next spot's place hint or
+    ``complete``); ``place_flat`` / ``place_stand`` name the spot („Platz k von n – label“)."""
+    if code in ('photo', 'skipped'):
         nxt = fields.get('next') or ('complete', {})
-        k, n = int(fields.get('k', 0)), int(fields.get('n', 0))
-        template = HANDHELD_HINTS_DE['photo'] if k < n else HANDHELD_PHOTO_ENOUGH_DE
-        return template.format(k=k, n=n, next=handheld_hint_de(nxt[0], **nxt[1]))
-    if code == 'need_area':
-        return HANDHELD_HINTS_DE[code].format(area=handheld_area_de(fields['area']))
-    if code == 'need_tilt':
-        return HANDHELD_HINTS_DE[code].format(edge=HANDHELD_EDGES_DE[fields['edge']])
-    if code == 'need_more':
-        return HANDHELD_HINTS_DE[code].format(k=int(fields['k']))
+        following = handheld_hint_de(nxt[0], **nxt[1])
+        if code == 'photo':
+            return HANDHELD_HINTS_DE['photo'].format(k=int(fields['k']), n=int(fields['n']), next=following)
+        return HANDHELD_HINTS_DE['skipped'].format(next=following)
+    if code in ('place_flat', 'place_stand'):
+        return HANDHELD_HINTS_DE[code].format(k=int(fields['k']), n=int(fields['n']), label=fields['label'])
     return HANDHELD_HINTS_DE[code]
 
 

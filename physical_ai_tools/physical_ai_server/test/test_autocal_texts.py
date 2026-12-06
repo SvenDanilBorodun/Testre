@@ -65,7 +65,7 @@ SPEC_TABLE = {
     'mat_moved': 'Matte verschoben – automatisch nachgeführt.',
     'camera_followed': 'Kamera leicht verschoben – automatisch nachgeführt.',
     'tag_dropped': 'Ein Marker der Matte liegt nicht flach und wurde nicht verwendet.',
-    'lens': 'Die Kamera konnte nicht genau genug vermessen werden. Bitte „Kamera von Hand vermessen“ starten.',
+    'lens': 'Die Kamera konnte nicht genau genug vermessen werden. Bitte „Kamera mit der Tafel vermessen“ starten.',
     'tower': 'Die Kamera sitzt nicht an ihrem Platz am Turm oder schaut in die falsche Richtung. Bitte prüfen, ob der '
              'Turm gerade steht und alle Teile ganz zusammengesteckt sind, und den Arm-Check wiederholen.',
     'joint': 'Ein Gelenk des Arms weicht zu stark von seiner Bauform ab. Bitte die Lehrkraft informieren.',
@@ -100,16 +100,19 @@ def _rendered():
     out['arm_check_running_de'] = t.arm_check_running_de(3, 20)
     out['droop_warning_de'] = t.droop_warning_de(2, 6.88)
     out['refinement_warning_de'] = t.refinement_warning_de('Ablage', 3.4)
-    out['handheld_running_de'] = t.handheld_running_de(7, 15)
-    out['handheld_running_de_enough'] = t.handheld_running_de(21, 15)
+    out['handheld_running_de'] = t.handheld_running_de(3, 8)
+    out['handheld_running_de_enough'] = t.handheld_running_de(8, 8)
     for quality in t.HANDHELD_QUALITY_DE:
         out[f'handheld_done_de_{quality}'] = t.handheld_done_de(quality)
     for reason, text in t.HANDHELD_FAILED_BY_REASON_DE.items():
         out[f'HANDHELD_FAILED_{reason.upper()}_DE'] = text
-    fields = {'area': (3, 1), 'edge': 'bottom', 'k': 4, 'n': 15, 'next': ('need_tilt', {'edge': 'left'})}
+    for name, label in t.HANDHELD_SPOT_LABELS_DE.items():
+        out[f'HANDHELD_SPOT_LABEL_{name}_DE'] = label
+    following = ('place_stand', {'k': 5, 'n': 8, 'label': t.HANDHELD_SPOT_LABELS_DE['P5']})
+    fields = {'k': 4, 'n': 8, 'label': t.HANDHELD_SPOT_LABELS_DE['P4'], 'next': following}
     for code in t.HANDHELD_HINTS_DE:
         out[f'handheld_hint_de_{code}'] = t.handheld_hint_de(code, **fields)
-    out['handheld_hint_de_photo_enough'] = t.handheld_hint_de('photo', **dict(fields, k=21))
+    out['handheld_hint_de_photo_last'] = t.handheld_hint_de('photo', **dict(fields, k=8, next=('complete', {})))
     return out
 
 
@@ -137,18 +140,37 @@ def test_the_sentences_with_fields_and_the_rest_of_the_table():
         'des Arms prüfen, den Platz um den Arm frei räumen und den Arm-Check wiederholen.')
     assert t.refinement_warning_de('Ablage', 3.4) == (
         'Achtung: „Ablage“ liegt am Rand des Arbeitsbereichs – der Arm trifft es nur auf etwa 3 mm genau.')
-    assert t.handheld_running_de(7, 15) == (
-        'Kamera von Hand vermessen: Foto 7 von 15. Halte die Kamera-Tafel bitte ruhig – die Fotos macht der '
-        'Roboter selbst.')
+    assert t.handheld_running_de(3, 8) == (
+        'Kamera mit der Tafel vermessen: Foto 3 von 8. Lege die Tafel nacheinander auf die gezeigten Plätze – die '
+        'Fotos macht der Roboter selbst.')
+    assert t.handheld_running_de(8, 8) == (
+        'Kamera mit der Tafel vermessen: alle 8 Fotos sind gemacht – die Kamera wird jetzt vermessen, bitte kurz '
+        'warten …')
     assert t.handheld_done_de('very_good') == 'Kamera vermessen (Qualität: sehr gut). Bitte jetzt den Arm-Check starten.'
     assert t.handheld_done_de('sufficient') == (
         'Kamera vermessen (Qualität: ausreichend). Bitte jetzt den Arm-Check starten.')
-    assert t.HANDHELD_FAILED_DE == ('Die Kamera konnte nicht vermessen werden. Bitte „Kamera von Hand vermessen“ '
-                                    'noch einmal starten.')
-    assert t.HANDHELD_FAILED_BY_REASON_DE['not_flat'] == (
-        'Die Kamera-Tafel ist nicht flach genug. Bitte flach auf feste Pappe kleben, nur am weißen Rand halten und '
-        'wiederholen.')
-    assert t.HANDHELD_NEEDS_MORE_DE == 'Ein paar Fotos passten nicht zu den anderen – bitte noch ein paar Fotos machen.'
+    assert t.HANDHELD_FAILED_DE == ('Die Kamera konnte nicht vermessen werden. Bitte „Kamera mit der Tafel '
+                                    'vermessen“ noch einmal starten.')
+    assert t.HANDHELD_FAILED_BY_REASON_DE == {
+        'rms': ('Die Fotos waren nicht scharf genug. Bitte für gutes Licht ohne Spiegelung auf der Tafel sorgen und '
+                '„Kamera mit der Tafel vermessen“ wiederholen.'),
+        'not_flat': 'Die Kamera-Tafel ist nicht flach genug. Bitte flach auf feste Pappe kleben und wiederholen.',
+        'lens': ('Die gemessenen Werte passen nicht zur Turm-Kamera. Bitte prüfen, ob die Turm-Kamera angeschlossen '
+                 'ist, und „Kamera mit der Tafel vermessen“ wiederholen.'),
+        'too_few': ('Es haben zu wenige Plätze geklappt. Bitte „Kamera mit der Tafel vermessen“ noch einmal starten '
+                    'und möglichst keinen Platz überspringen.'),
+    }
+    assert t.HANDHELD_NEEDS_MORE_DE == 'Ein paar Fotos passten nicht zu den anderen – bitte diese Plätze noch einmal.'
+    assert t.HANDHELD_ARM_IN_THE_WAY_DE == ('Der Arm verdeckt zu viele Plätze für die Tafel. Bitte zuerst „Arm in die '
+                                            'Grundstellung fahren“ und dann neu starten.')
+    assert t.HANDHELD_NOT_RUNNING_DE == 'Es wird gerade keine Kamera vermessen.'
+    assert t.HANDHELD_SOLVING_DE == 'Die Fotos werden gerade ausgewertet – bitte kurz warten.'
+    assert t.ARM_CHECK_LENS_FREED_DE == ('Die mit der Tafel vermessene Kamera passte nicht ganz zu diesem Arm-Check – '
+                                         'er hat die Kamera deshalb selbst vermessen. Das Ergebnis ist gültig.')
+    assert t.SKIP_NEEDS_LENS_DE == ('Ohne Arm-Check muss zuerst die Kamera mit der Tafel vermessen werden – der Arm '
+                                    'bewegt sich dabei nicht. Bitte „Kamera mit der Tafel vermessen“ starten.')
+    assert t.SKIP_INCONSISTENT_DE == ('Das Kamerabild passt nicht zur Vermessung der Kamera. Bitte prüfen, ob die '
+                                      'Matte flach liegt; sonst „Kamera mit der Tafel vermessen“ wiederholen.')
     assert t.LAST_RESULT_WARNING_DE == '[WARNUNG] Die Marker der Matte sind verdeckt – es gilt die letzte Prüfung.'
     assert t.TRIM_SKIPPED_WARNING_DE == ('[WARNUNG] Der Arm ist nicht genau angekommen – die Feinkorrektur wurde '
                                          'ausgelassen.')
@@ -164,7 +186,7 @@ def test_the_service_s_own_sentences_live_here_and_the_service_still_names_them(
     own = {
         'ARM_CHECK_BUSY_DE': 'Der Arm-Check läuft gerade – bitte warten, bis er fertig ist.',
         'CHECK_FAILED_DE': 'Die Kalibrierung konnte gerade nicht geprüft werden. Bitte noch einmal versuchen.',
-        'HANDHELD_BUSY_DE': 'Die Kamera wird gerade von Hand vermessen – bitte zuerst fertig vermessen oder '
+        'HANDHELD_BUSY_DE': 'Die Kamera wird gerade mit der Tafel vermessen – bitte zuerst fertig vermessen oder '
                             'abbrechen.',
         'HANDHELD_STOPPED_DE': 'Vermessen der Kamera abgebrochen. Es wurde nichts gespeichert.',
     }
@@ -186,6 +208,12 @@ def test_the_way_home_sentences_verbatim():
         assert name in _constants()                                  # held to the lint rules below
 
 
+def test_the_spot_labels_name_exactly_the_twelve_spots():
+    from physical_ai_server.workflow.autocal import handheld
+    assert list(t.HANDHELD_SPOT_LABELS_DE) == [s.name for s in handheld.SPOTS + handheld.RESERVE_SPOTS]
+    assert len(t.HANDHELD_SPOT_LABELS_DE) == 12
+
+
 def test_every_constant_follows_the_german_lint_rules():
     texts = _rendered()
     assert len(texts) >= 45
@@ -200,10 +228,11 @@ def test_every_constant_follows_the_german_lint_rules():
         if not (_LINT.GERMAN_CHARS.search(text) or _LINT.GERMAN_WORDS.search(text)):
             unmarked.add(name)
     # every sentence carries an umlaut or an unambiguous German word — but exactly these (the spec's own wording;
-    # HANDHELD_PHOTO_ENOUGH_DE is only a template: rendered, it ends with the next need's German line, which the
-    # rendered 'handheld_hint_de_photo_enough' above is checked with)
+    # the table plan's spot labels are noun phrases that only ever stand inside a place hint, which is marked, and
+    # „Passt! Das Foto kommt gleich …“ is the in-place hint as the spec words it)
     assert unmarked == {'OK_DE', 'TARGET_REMOVED_BUTTON_DE', 'FOREIGN_TARGET_DE', 'REFINEMENT_WARNING_DE',
-                        'refinement_warning_de', 'HANDHELD_PHOTO_ENOUGH_DE'}, unmarked
+                        'refinement_warning_de', 'handheld_hint_de_in_place',
+                        *(f'HANDHELD_SPOT_LABEL_{n}_DE' for n in ('P1', 'P2', 'P3', 'P5', 'P6', 'P7', 'R2'))}, unmarked
 
 
 def test_no_icon_glyph_in_any_sentence():

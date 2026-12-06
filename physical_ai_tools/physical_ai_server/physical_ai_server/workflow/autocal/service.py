@@ -1376,7 +1376,8 @@ class SceneCalibration:
             camera_profile_id = (self._camera.camera_state() or {}).get('profile_id')
         except Exception:  # noqa: BLE001
             camera_profile_id = None
-        capture = _hh.Capture(self.kind, image_size=_CAPTURE_SIZE)
+        joints = self._measured()
+        capture = _hh.Capture(self.kind, image_size=_CAPTURE_SIZE, joints=joints)
         with self._lock:
             busy = self._busy_message()
             if busy is not None:
@@ -1393,10 +1394,14 @@ class SceneCalibration:
                 run.closed = True
                 self._handheld = None
             return False, message
+        replaced = ', '.join(f'{a}->{b or "none"}' for a, b in capture.replaced)
+        self._log_internal(f'handheld plan: {" ".join(s.name for s in capture.plan)} (joints '
+                           f'{"unknown" if joints is None else "measured"}'
+                           f'{"; replaced: " + replaced if replaced else ""})')
         self._camera.hold()
         self._set_handheld_running(run)
         self._start_thread(lambda: self._handheld_loop(run), CAPTURE_THREAD)
-        return True, _t.handheld_running_de(0, _hh.PHOTOS_REQUIRED)
+        return True, _t.handheld_running_de(0, len(capture.plan))
 
     def _handheld_progress(self, run, now):
         """The state's ``handheld`` object: the capture's progress and hint (a camera fault's own hint first),
@@ -1420,9 +1425,8 @@ class SceneCalibration:
             if run.closed or (not force and key == run.published):
                 return
             run.published = key
-        photos = progress['photos']
         self._set_state('handheld_running', 'handheld_running',
-                        _t.handheld_running_de(photos, _hh.PHOTOS_REQUIRED), handheld=progress)
+                        _t.handheld_running_de(progress['photos'], progress['photos_needed']), handheld=progress)
 
     def _handheld_loop(self, run):
         logged = False
@@ -1472,13 +1476,18 @@ class SceneCalibration:
             run.solving = solving = run.fault is None and not run.closed and run.capture.finished
             photo = run.capture.photos[-1] if taken == 'photo' else None
             n_photos = len(run.capture.photos)
+            match = run.capture.last_match
+            refused_at = run.capture.spot.name if taken == 'unsharp' and run.capture.spot is not None else None
+            refused_rms = run.capture.last_refused_rms
         if photo is not None:
+            ray, normal = match if match is not None else (float('nan'), float('nan'))
             self._log_internal(
-                f'handheld photo {n_photos}: {photo.target}, {len(photo.ids)} tags, rms {photo.rms_px:.3f} px, '
-                f'tilt {photo.tilt_deg:.0f} deg ({photo.tilt_edge}), distance {photo.distance_m:.2f} m, '
-                f'dropped tags {list(photo.dropped)}')
-        elif taken in ('blurred', 'same', 'unneeded'):
-            self._log_internal(f'handheld look refused: {taken}')
+                f'handheld photo {n_photos}: spot {photo.spot}, {len(photo.ids)} tags, rms {photo.rms_px:.3f} px, '
+                f'ray {ray:.1f} deg, normal {normal:.1f} deg, tilt {photo.tilt_deg:.0f} deg, distance '
+                f'{photo.distance_m:.2f} m, dropped tags {list(photo.dropped)}')
+        elif taken == 'unsharp':
+            rms = 'unknown' if refused_rms is None else f'{refused_rms:.3f} px'
+            self._log_internal(f'handheld photo refused at {refused_at}: unsharp (rms {rms})')
         if run.fault is None:
             self._send_preview(run, frame, outlines, now)
         self._set_handheld_running(run, force=False)

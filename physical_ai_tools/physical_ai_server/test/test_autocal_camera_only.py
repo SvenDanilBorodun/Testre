@@ -249,7 +249,7 @@ def test_every_refusal_sentence_of_the_skip_is_german_and_names_no_arm_check_whe
     for code in ('tower', 'fixture_layout', 'mat_not_flat', 'inconsistent'):
         assert 'Arm-Check' not in T.skip_sentence_for(code), code
     assert T.skip_sentence_for('mat_misplaced') == T.MAT_MISPLACED_DE
-    assert '„Kamera von Hand vermessen“' in T.SKIP_NEEDS_LENS_DE
+    assert '„Kamera mit der Tafel vermessen“' in T.SKIP_NEEDS_LENS_DE
 
 
 # ══════════════════════════════════════════════════════════════════════════

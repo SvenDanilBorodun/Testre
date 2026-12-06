@@ -4,63 +4,72 @@
 #
 # Proprietary and confidential. Licensed under the EduBotics End-User
 # Licence Agreement; see LICENSE at the repository root.
-"""The hand-held lens calibration, „Kamera von Hand vermessen" (spec 40 S4, decision D9's fallback; redesigned
-for release 2.41.4: the Kamera-Tafel).
+"""„Kamera mit der Tafel vermessen“: the hand-held lens calibration with the Kamera-Tafel resting on the table
+(spec 40 S4, decision D9's fallback; the Kamera-Tafel since release 2.41.4, the board on the table since the
+release after 2.41.6).
 
-The student holds a printed board in front of the tower camera; nobody presses anything during the photos and the
-arm never moves.
+The student lays or stands the printed board on the table at the spots the robot shows one after another; nobody
+presses anything during the photos and the arm never moves.
 
-* WHAT A VIEW SHOWS (:func:`targets`): the Kamera-Tafel (``scene_fixture.HANDHELD_BOARD``: 6 × 4 tags 540–563, one
-  board for both arms, printed at any size), or — the fallback, so no school is stuck without a printer — this
-  arm's clip-on target plate (``TARGET``, its own nine ids). A look shows the board when at least
-  :data:`BOARD_MIN_TAGS` of its tags are seen, else the plate when at least :data:`PLATE_MIN_TAGS` of this arm's
-  plate tags are; another arm's plate is never a view. A tag with a corner within :data:`EDGE_MARGIN_PX` of the
-  image border is left out of the look (a tag cut by the border decodes with a wrong corner).
-* THE PHOTO (:class:`Capture`): taken automatically once the board has stayed steady for :data:`STEADY_S` over at
-  least :data:`STEADY_LOOKS` looks — between every two consecutive looks the median tag centre moved at most
-  :data:`STEADY_PX_S` pixels per second (a hand's drift; the arm check's own still rule, ``still_between``,
-  three looks within 0.4 px, is a resting arm's and stays the arm check's). The photo is the LAST look's corners
-  alone (a hand drifts a few pixels in half a second; a median over the looks would mix poses). Every photo is
-  checked on its own (:func:`fit_view`): its corners are fitted with a free focal length, ``k1``, ``k2``, its
-  pose and, for the board, its own bow; a tag farther than :data:`TAG_DROP_PX` from that fit is dropped (at most
-  :data:`MAX_TAG_DROPS`), and a photo whose fit RMS exceeds :data:`PHOTO_RMS_MAX_PX` is smeared and refused
-  („Verwackelt – bitte noch einmal ruhig halten."). A photo counts only when it is NEW (its centre moved at least
-  :data:`NEW_MOVE_PX`,
-  its normal turned at least :data:`NEW_TILT_DEG` or its distance changed by :data:`NEW_DISTANCE_FRAC` against
-  every earlier photo); after :data:`PHOTOS_REQUIRED` only when it fills a missing need; at most
-  :data:`PHOTOS_MAX`.
-* THE GUIDED SET (:func:`needs`): done when there are at least :data:`PHOTOS_REQUIRED` photos AND the detected
-  CORNERS reached every one of the :data:`GRID_COLS` × :data:`GRID_ROWS` image areas (at least
-  :data:`AREA_MIN_CORNERS` each: the image edges constrain ``k1``/``k2``), at least :data:`DISTANCE_PHOTOS` photos
-  are near (≤ :data:`NEAR_MAX_M`) and as many far (≥ :data:`FAR_MIN_M`, the board's nominal distance), and at
-  least :data:`TILT_PHOTOS` photo is tilted by :data:`TILT_MIN_DEG` against the optical axis in each of the four
-  directions (fronto-parallel views cannot separate the focal length from the distance). The robot always names
-  the next missing need (:meth:`Capture.next_need`): the missing area nearest the board, then a tilt, then near,
-  then far, then more photos.
-* THE HINT (:meth:`Capture.hint`): one code with its German sentence (``texts_de.HANDHELD_HINTS_DE``), chosen from
-  what the last look saw; an event (a photo, a smeared or repeated one) is shown for :data:`HINT_EVENT_S`.
+* WHAT A LOOK SHOWS (:func:`targets`): the Kamera-Tafel (``scene_fixture.HANDHELD_BOARD``: 6 × 4 tags 540–563,
+  one board for both arms, printed at any size) when at least :data:`BOARD_MIN_TAGS` of its tags are seen; a tag
+  with a corner within :data:`EDGE_MARGIN_PX` of the image border is left out (a tag cut by the border decodes with
+  a wrong corner). This arm's clip-on target plate is never photographed (decision D1): seen while the board is
+  not, it gives the hint ``plate_seen``. The solve keeps its plate support.
+* THE MATCH (:func:`spot_match`, :func:`match_state`): every look's board pose (the homography pose under the
+  nominal lens) is compared with the current spot's pose as the CONTRACT camera sees it — the direction of the
+  sheet's centre from the lens (within :data:`SPOT_RAY_TOL_DEG`; a print scale only scales the distance, so the
+  match does not see the print size) and the printed side's normal (within :data:`SPOT_NORMAL_TOL_DEG`; a flat
+  board's spin is free): ``in_place``, ``close`` (within :data:`SPOT_CLOSE_FACTOR` × both) or ``off``. The page
+  draws the spot's ghost (:func:`spot_outline_px`) over the picture; the node draws the tags orange, green while
+  the look is ``in_place``.
+* THE REST RULE (:meth:`Capture.offer`): a board in place has come to rest when :data:`REST_LOOKS` looks spanning at
+  least :data:`REST_S` follow one another with the median tag centre moving at most :data:`REST_PX_S` pixels per
+  second between every two (a board lying on the table or held up by one finger; never one still being slid).
+* THE PHOTO: each tag's corners the per-corner median of the last :data:`REST_LOOKS` looks (the tags all of them
+  share), checked on its own (:func:`fit_view`): fitted with a free focal length, ``k1``, ``k2``, its pose and its
+  own bow; a tag farther than :data:`TAG_DROP_PX` from that fit is dropped (at most :data:`MAX_TAG_DROPS`), and a
+  photo whose fit RMS exceeds :data:`PHOTO_RMS_MAX_PX` is unsharp and refused (after :data:`PHOTO_TRIES` refusals
+  at one spot the hint offers the skip). A photo marks its spot done and the next spot is shown.
+* THE PLAN AND ITS RESERVES (:data:`SPOTS`, :data:`RESERVE_SPOTS`, :func:`active_plan`, :meth:`Capture.skip`):
+  eight spots in the fixture frame F, led through in order — on each side of the robot one flat spot, then three
+  standing ones (on the long edge, leaning back, printed side toward the camera) at nearly the same place, turned
+  three ways. A spot is usable when the contract camera sees at least :data:`SPOT_MIN_TAGS` of its tags past the
+  arm where it stands (a capsule of :data:`ARM_LINK_RADIUS_M` around the arm's link polyline,
+  :func:`spot_seen_tags`) and the arm keeps :data:`SPOT_ARM_CLEAR_M` from the sheet; an unusable spot is replaced
+  in its place by the first usable reserve on its side, else on the other. The student may skip a spot; a reserve
+  then takes the place right after it the same way. With no spot left open the set is :func:`enough` with
+  :data:`MIN_PHOTOS` photos, :data:`MIN_STAND_PHOTOS` of them standing (decision D7).
+* THE HINT (:meth:`Capture.hint`): one code with its German sentence (``texts_de.HANDHELD_HINTS_DE``): an event of
+  the last :data:`HINT_EVENT_S` (a photo, an unsharp one, a skip, the solve sending the student back), else what
+  the last look saw, else the current spot's place hint. No hint asks the student to hold the board still.
 * THE SOLVE (:func:`solve`): the six lens parameters, one pose per photo and, for the board, a shared bow
   (``z = b_xx·x̂² + b_yy·ŷ² + b_xy·x̂·ŷ`` over the grid's half extents) and a shared print anisotropy (``x`` scaled
   by ``1 + a``); Levenberg–Marquardt from the nominal lens, each pose started from its own fit. A uniform print
   scale needs no parameter: every photo has its own pose, so it cannot be seen. Robust: while the worst photo's
   RMS exceeds both :data:`VIEW_DROP_FACTOR` × the median and :data:`VIEW_DROP_MIN_PX` it is dropped (at most
-  :data:`MAX_VIEW_DROPS`) and the rest solved again; when the rest no longer completes the set the answer is
-  ``needs_more`` (the service resumes the capture, at most :data:`MAX_RESUMES` times; after that ``not_flat``:
-  every photo passed its own check, so photos out of line with the others show a board that changed its shape;
-  a set of the rigid plate alone answers ``rms`` instead). Gates: RMS ≤ :data:`RMS_MAX_PX`, the bow at the grid's
-  corners ≤ :data:`BOW_MAX_M` (else the board is not flat), and the arm check's lens gates (focal length,
-  principal point, aspect, ``k``, valid field).
+  :data:`MAX_VIEW_DROPS`) and the rest solved again; when the rest is no longer :func:`enough` the answer is
+  ``needs_more`` (the service reopens those photos' spots, at most :data:`MAX_RESUMES` times; after that
+  ``not_flat``: every photo passed its own check, so photos out of line with the others show a board that changed
+  its shape; a set of the rigid plate alone answers ``rms`` instead). Gates: RMS ≤ :data:`RMS_MAX_PX`, the bow at
+  the grid's corners ≤ :data:`BOW_MAX_M` (else the board is not flat), and the arm check's lens gates (focal
+  length, principal point, aspect, ``k``, valid field).
 
-WHY THESE NUMBERS (the 2.41.4 simulation: kits of ``autocal_sim``, a hand model, the print rendered pixel by
-pixel and read by the production detector; ``docs/CLAUDE-CHANGELOG.md`` has the measurements). A hand trying to
-hold still drifts about 5–15 mm/s; at 30–60 cm that is 10–40 px/s, so :data:`STEADY_PX_S` lets a hand through while
-a board still being moved (≥ 100 mm/s, ≥ 200 px/s) never is; at 50 px/s a 1/50 s exposure smears 1 px, which moved
-the rendered corners by under 0.05 px rms. Still rendered photos fit their own model to 0.15–0.38 px (the near ones
-highest), photos moving 0.1–0.2 m/s within the exposure to 0.5–2.3 px: :data:`PHOTO_RMS_MAX_PX`. The rendered
-sessions' joint RMS was 0.16–0.21 px; :data:`RMS_MAX_PX` (kept from the plate step) leaves room for a real camera's
-noise. Without tilted photos the focal length was off by up to 5 % (simulated); with the bow and the anisotropy as
-parameters a 2–8 mm bent or 0.3–0.5 % stretched print measures like a perfect one, and a uniform scale 0.85–1.15
-gives the same lens to the solver's tolerance.
+WHY THESE NUMBERS (the 2026-12-06 probes: ``autocal_sim``'s kit cameras, a table student placing every spot off
+by ±4 cm / ±10° until the match accepts, the print rendered through each kit's lens and read by the production
+detector; ``docs/CLAUDE-CHANGELOG.md`` has the measurements). 1540 candidate spots were screened for both arms: all
+24 tags in the picture with 30 px to spare and none hidden by the arm at HOME, at least 20 at the observation pose,
+2 cm from every tower box, out of the base, 7 cm from the arm, and 95 % of 40 placements off by ±3 cm / ±8° still
+showing 20 tags; the flat spots lie within 0.42 m of the camera's foot (a far flat board read 0.35–0.49 px,
+systematically, too near the 0.5 px gate). On 40 simulated kit cameras the plan measured every lens through every
+gate (|Δf| ≤ 0.29 %, lens p95 over the image ≤ 3.1 px); any five of the eight spots, and four standing ones alone,
+still passed (≤ 0.55 %, ≤ 5.6 px) while flat boards alone leave f 5–6 % off: hence :data:`MIN_PHOTOS` and
+:data:`MIN_STAND_PHOTOS`. At about 0.6 m, 5° is ±5 cm on the table, wide enough for a student's placement and for a
+real camera within the mat check's bounds off the contract pose. Rendered resting photos fit their own model to
+0.11–0.33 px, under :data:`PHOTO_RMS_MAX_PX` (decision D4). A flat board passes :data:`REST_PX_S` in every window,
+a standing one held by one finger too, one held by a whole hand in about 70 %, one still being slid at 20 mm/s in
+none.
+
 * THE RESULT: :data:`FILE_NAME` beside ``arm_check.json`` (:func:`write`, :func:`read`, :func:`discard`), format
   :data:`FORMAT_VERSION` unchanged (the quality object gained keys, nothing else). The next arm check under the
   same ``camera_profile_id`` holds that lens fixed (``arm_check.run``'s ``lens_prior``, D89-1), a skipped arm
@@ -92,28 +101,15 @@ PLATE_MIN_TAGS = _ac.CAPTURE_MIN_TARGET_TAGS
 EDGE_MARGIN_PX = 8.0
 
 # ── the photo ────────────────────────────────────────────────────────────────
-STEADY_S = 0.5
-STEADY_LOOKS = 3
-STEADY_PX_S = 50.0
 TAG_DROP_PX = 1.0
 MAX_TAG_DROPS = 3
 PHOTO_RMS_MAX_PX = 0.5
-NEW_MOVE_PX = 120.0
-NEW_TILT_DEG = 10.0
-NEW_DISTANCE_FRAC = 0.2
-PHOTOS_REQUIRED = 15
-PHOTOS_MAX = 40
 
-# ── the guided set ───────────────────────────────────────────────────────────
+# ── the result's image areas and the photo's log line ────────────────────────
 GRID_COLS = 4
 GRID_ROWS = 3
 AREA_MIN_CORNERS = 16
 TILT_MIN_DEG = 20.0
-TILT_PHOTOS = 1
-TILT_EDGES = ('left', 'right', 'top', 'bottom')     # the edge of the board (in the image) farther from the camera
-NEAR_MAX_M = 0.35
-FAR_MIN_M = 0.45
-DISTANCE_PHOTOS = 2
 HINT_EVENT_S = 1.5
 
 # ── the table plan ───────────────────────────────────────────────────────────
@@ -417,26 +413,6 @@ def make_photo(target: Target, fit: ViewFit, width, height, spot='') -> Photo:
                  float(np.linalg.norm(t)), (float(centre[0]), float(centre[1])), areas, fit.dropped, str(spot))
 
 
-def _normal(R):
-    n = -np.asarray(R)[:, 2]
-    return n if n[2] >= 0.0 else -n
-
-
-def is_new(photo: Photo, photos) -> bool:
-    """True when ``photo`` differs from every earlier photo: another target, its centre moved at least
-    :data:`NEW_MOVE_PX`, its normal turned at least :data:`NEW_TILT_DEG` or its distance changed by at least
-    :data:`NEW_DISTANCE_FRAC`."""
-    for other in photos:
-        if other.target != photo.target:
-            continue
-        moved = math.hypot(photo.centre_px[0] - other.centre_px[0], photo.centre_px[1] - other.centre_px[1])
-        turned = math.degrees(math.acos(max(-1.0, min(1.0, float(_normal(photo.R) @ _normal(other.R))))))
-        ratio = abs(photo.distance_m - other.distance_m) / max(other.distance_m, 1e-9)
-        if moved < NEW_MOVE_PX and turned < NEW_TILT_DEG and ratio < NEW_DISTANCE_FRAC:
-            return False
-    return True
-
-
 # ── the table plan: where the board rests ───────────────────────────────────
 class Spot(NamedTuple):
     """One resting place of the board on the table, in the fixture frame F (metres, degrees). ``kind``
@@ -699,7 +675,7 @@ def enough(photos) -> bool:
     return len(photos) >= MIN_PHOTOS and standing >= MIN_STAND_PHOTOS
 
 
-# ── the guided set ───────────────────────────────────────────────────────────
+# ── the result's image areas ─────────────────────────────────────────────────
 def area_counts(photos) -> dict:
     out = {(c, r): 0 for r in range(GRID_ROWS) for c in range(GRID_COLS)}
     for p in photos:
@@ -708,95 +684,115 @@ def area_counts(photos) -> dict:
     return out
 
 
-def needs(photos) -> dict:
-    """What the set still lacks: ``areas`` (missing areas, row-major), ``tilts`` (missing edges, in
-    :data:`TILT_EDGES` order), ``near`` / ``far`` (photos still missing) and ``photos`` (still missing)."""
-    counts = area_counts(photos)
-    tilts = {e: sum(1 for p in photos if p.tilt_edge == e) for e in TILT_EDGES}
-    near = sum(1 for p in photos if p.distance_m <= NEAR_MAX_M)
-    far = sum(1 for p in photos if p.distance_m >= FAR_MIN_M)
-    return {'areas': [k for k in sorted(counts, key=lambda k: (k[1], k[0])) if counts[k] < AREA_MIN_CORNERS],
-            'tilts': [e for e in TILT_EDGES if tilts[e] < TILT_PHOTOS],
-            'near': max(0, DISTANCE_PHOTOS - near), 'far': max(0, DISTANCE_PHOTOS - far),
-            'photos': max(0, PHOTOS_REQUIRED - len(photos))}
-
-
-def complete(photos) -> bool:
-    n = needs(photos)
-    return not (n['areas'] or n['tilts'] or n['near'] or n['far'] or n['photos'])
-
-
-def fills_a_need(photo: Photo, photos) -> bool:
-    n = needs(photos)
-    counts = area_counts(photos)
-    if any(counts[k] < AREA_MIN_CORNERS and photo.areas.get(k, 0) > 0 for k in n['areas']):
-        return True
-    if photo.tilt_edge is not None and photo.tilt_edge in n['tilts']:
-        return True
-    if n['near'] and photo.distance_m <= NEAR_MAX_M:
-        return True
-    return bool(n['far'] and photo.distance_m >= FAR_MIN_M)
-
-
 # ── the capture ──────────────────────────────────────────────────────────────
 class _Look(NamedTuple):
     stamp: float
-    target: str
     centres: dict
+    corners: dict
+
+
+def _replacements(plan) -> tuple:
+    """``((primary name, reserve name or None), …)``: each spot of :data:`SPOTS` the active ``plan`` left out and
+    the reserve that took its place."""
+    out, i = [], 0
+    for spot in SPOTS:
+        if i < len(plan) and plan[i] == spot:
+            i += 1
+        elif i < len(plan) and plan[i] in RESERVE_SPOTS:
+            out.append((spot.name, plan[i].name))
+            i += 1
+        else:
+            out.append((spot.name, None))
+    return tuple(out)
 
 
 class Capture:
-    """The guided hand-held capture of one step (see the module docstring). ``offer(tags, stamp)`` takes one look's
-    detections (``{tag id: corners or TagObs}``) and the time its frame was taken; it answers ``'photo'``,
-    ``'blurred'``, ``'same'``, ``'unneeded'`` or ``None``."""
+    """The table capture of one step (see the module docstring). ``offer(tags, stamp)`` takes one look's
+    detections (``{tag id: corners or TagObs}``) and the time its frame was taken and answers ``'photo'``,
+    ``'unsharp'`` or ``None``; ``skip(stamp)`` skips the current spot. ``joints``: the arm's measured joints (five,
+    radians; ``None`` unknown), which decide the active plan once, at construction."""
 
-    def __init__(self, arm_key, *, image_size=(1920, 1080)) -> None:
+    def __init__(self, arm_key, *, image_size=(1920, 1080), joints=None) -> None:
+        self.kind = arm_key
         self.board, self.plate = targets(arm_key)
         self.width, self.height = (int(v) for v in image_size)
+        plan, spare = plan_with_reserves(arm_key, joints)
+        self.plan: list = list(plan)
+        self.replaced = _replacements(plan)
+        self._spare = list(spare)    # the usable reserves the plan does not use yet (a skip takes them)
+        self.status = {s.name: 'open' for s in self.plan}
         self.photos: list = []
-        self.rejected = {'blurred': 0, 'same': 0, 'unneeded': 0}
+        self.tries: dict = {}        # refused photos per spot name
+        self.rejected = {'unsharp': 0}
+        self.looks = 0
+        self.last_tags: dict = {}    # the last look's usable board tags (the picture's outlines)
+        self.last_match = None       # (ray_deg, normal_deg) of the last look with a board
+        self.last_refused_rms = None  # the fit RMS (px) of the last refused photo, for its log line
+        self._match = 'none'         # the last look's match against the CURRENT spot (reset when the spot moves on)
+        self._look_in_place = False  # the last look's match was in place (the picture's colour for that look)
         self._streak: list = []
         self._event = None           # (code, fields, until)
-        self._seen = None            # (target name or None, tags seen, centre px or None, steady)
-        self.looks = 0
-        self.last_tags: dict = {}    # the last look's usable tags of the board and this arm's plate (the picture)
+        self._drawn: dict = {}       # spot name -> (footprint, facing, outline), computed once
 
-    # -- what the set lacks --
+    # -- the plan --
+    @property
+    def spot(self):
+        """The current spot: the first open one in plan order, or ``None``."""
+        return next((s for s in self.plan if self.status[s.name] == 'open'), None)
+
     @property
     def finished(self) -> bool:
-        return complete(self.photos)
+        return self.spot is None
 
-    def needs(self) -> dict:
-        return needs(self.photos)
+    @property
+    def skipped(self) -> tuple:
+        return tuple(s.name for s in self.plan if self.status[s.name] == 'skipped')
 
-    def next_need(self):
-        """``{'kind': 'area', 'area': (c, r)}`` (the missing area nearest the board's centre, else the first),
-        ``{'kind': 'tilt', 'edge': …}``, ``{'kind': 'near'}``, ``{'kind': 'far'}``, ``{'kind': 'more', 'k': n}``
-        or ``None`` (the set is complete)."""
-        n = self.needs()
-        if n['areas']:
-            centre = self._seen[2] if self._seen and self._seen[2] is not None else None
-            area = n['areas'][0]
-            if centre is not None:
-                cw, ch = self.width / GRID_COLS, self.height / GRID_ROWS
-                area = min(n['areas'], key=lambda k: (math.hypot((k[0] + 0.5) * cw - centre[0],
-                                                                 (k[1] + 0.5) * ch - centre[1]), k[1], k[0]))
-            return {'kind': 'area', 'area': area}
-        if n['tilts']:
-            return {'kind': 'tilt', 'edge': n['tilts'][0]}
-        if n['near']:
-            return {'kind': 'near'}
-        if n['far']:
-            return {'kind': 'far'}
-        if n['photos']:
-            return {'kind': 'more', 'k': n['photos']}
-        return None
+    @property
+    def photos_needed(self) -> int:
+        """The plan's spots not skipped: the photos a complete run takes."""
+        return len(self.plan) - len(self.skipped)
+
+    @property
+    def enough(self) -> bool:
+        return enough(self.photos)
+
+    @property
+    def in_place(self) -> bool:
+        """The last look's match was ``in_place`` (its picture's outlines are green)."""
+        return self._look_in_place
+
+    def _moved_on(self):
+        """The current spot changed: what the last looks said about the previous one is history."""
+        self._streak = []
+        self._match = 'none'
+
+    def skip(self, stamp):
+        """Skip the current spot: it is marked ``'skipped'`` and the first unused usable reserve on its side (else on
+        the other) takes the place right after it. Answers the next current spot, or ``None`` (no current spot:
+        nothing changes)."""
+        spot = self.spot
+        if spot is None:
+            return None
+        self.status[spot.name] = 'skipped'
+        same = [r for r in self._spare if (r.y_m < 0.0) == (spot.y_m < 0.0)]
+        pick = (same or self._spare or [None])[0]
+        if pick is not None:
+            self._spare.remove(pick)
+            self.plan.insert(self.plan.index(spot) + 1, pick)
+            self.status[pick.name] = 'open'
+        self._moved_on()
+        self._event = ('skipped', {}, float(stamp) + HINT_EVENT_S)
+        return self.spot
 
     def drop(self, indices) -> None:
-        """Remove photos (the solve found them out of line); the capture can go on."""
+        """Remove photos (the solve found them out of line) and reopen their spots; the capture can go on."""
         gone = set(int(i) for i in indices)
+        for k, photo in enumerate(self.photos):
+            if k in gone and photo.spot in self.status:
+                self.status[photo.spot] = 'open'
         self.photos = [p for k, p in enumerate(self.photos) if k not in gone]
-        self._streak = []
+        self._moved_on()
 
     def note(self, code, stamp) -> None:
         """Show the event hint ``code`` (``needs_more``: the solve sent the student back) for :data:`HINT_EVENT_S`."""
@@ -818,135 +814,151 @@ class Capture:
 
     def offer(self, tags, stamp):
         self.looks += 1
-        board, plate = self._own(self.board, tags), self._own(self.plate, tags)
-        target, own = (self.board, board) if len(board) >= BOARD_MIN_TAGS else (
-            (self.plate, plate) if len(plate) >= PLATE_MIN_TAGS else (None, {}))
-        any_seen = any(tid in self.board.model or tid in self.plate.model for tid in tags)
-        self.last_tags = {**board, **plate}
-        if target is None:
+        own = self._own(self.board, tags)
+        self.last_tags = own
+        self._look_in_place = False
+        spot = self.spot
+        if spot is None:
             self._streak = []
-            self._seen = (None, any_seen, None, False)
             return None
+        if len(own) < BOARD_MIN_TAGS:
+            plate_seen = any(tid in self.plate.model for tid in tags)
+            board_seen = any(tid in self.board.model for tid in tags)
+            self._match = 'plate_seen' if plate_seen else ('partial' if board_seen else 'none')
+            self._streak = []
+            return None
+        ordered = order_corners(self.board, own)
+        if ordered is None:
+            self._match = 'partial'
+            self._streak = []
+            return None
+        R_det, t_det = _homography_pose(ordered[1], ordered[2], _LENS0, self.board.pitch_m)
+        self.last_match = spot_match(spot, self.kind, R_det, t_det)
+        self._match = match_state(*self.last_match)
+        if self._match != 'in_place':
+            self._streak = []
+            return None
+        self._look_in_place = True
+        return self._rest(own, float(stamp), spot)
+
+    def _rest(self, own, stamp, spot):
+        """The rest rule; a board in place that came to rest gets its photo."""
         centres = {tid: c.mean(axis=0) for tid, c in own.items()}
-        centre = tuple(float(v) for v in np.mean(np.concatenate(list(own.values())), axis=0))
-        stamp = float(stamp)
         if self._streak:
             prev = self._streak[-1]
             dt = stamp - prev.stamp
             if dt <= 0.0:
                 return None                              # the same frame again: no new look
             common = [tid for tid in centres if tid in prev.centres]
-            steady = (prev.target == target.name and len(common) >= target.min_tags
-                      and float(np.median([np.linalg.norm(centres[t] - prev.centres[t]) for t in common])) / dt
-                      <= STEADY_PX_S)
-            if not steady:
+            resting = (len(common) >= BOARD_MIN_TAGS and float(np.median(
+                [np.linalg.norm(centres[t] - prev.centres[t]) for t in common])) / dt <= REST_PX_S)
+            if not resting:
                 self._streak = []
-        self._streak.append(_Look(stamp, target.name, centres))
+        self._streak.append(_Look(stamp, centres, own))
         span = self._streak[-1].stamp - self._streak[0].stamp
-        self._seen = (target.name, True, centre, len(self._streak) >= 2)
-        if len(self._streak) < STEADY_LOOKS or span < STEADY_S - 1e-9:
+        if len(self._streak) < REST_LOOKS or span < REST_S - 1e-9:
             return None
-        self._streak = []
-        return self._candidate(target, own, stamp)
+        return self._photo(spot, stamp)
 
-    def _candidate(self, target, own, stamp):
-        ordered = order_corners(target, own)
-        if ordered is None:
-            return self._reject('blurred', stamp)
-        fit = fit_view(target, *ordered)
-        if not fit.ok:
-            return self._reject('blurred', stamp)
-        photo = make_photo(target, fit, self.width, self.height)
-        if not is_new(photo, self.photos):
-            return self._reject('same', stamp)
-        if len(self.photos) >= PHOTOS_MAX or (len(self.photos) >= PHOTOS_REQUIRED
-                                              and not fills_a_need(photo, self.photos)):
-            return self._reject('unneeded', stamp)
-        self.photos.append(photo)
-        self._event = ('photo', {'k': len(self.photos)}, stamp + HINT_EVENT_S)
+    def _photo(self, spot, stamp):
+        """The photo of the resting board: each tag's corners the median over the last :data:`REST_LOOKS` looks."""
+        looks = self._streak[-REST_LOOKS:]
+        self._streak = []
+        common = [tid for tid in self.board.ids if all(tid in look.corners for look in looks)]
+        if len(common) < BOARD_MIN_TAGS:
+            return None
+        median = {tid: np.median(np.stack([look.corners[tid] for look in looks]), axis=0) for tid in common}
+        ordered = order_corners(self.board, median)
+        fit = fit_view(self.board, *ordered) if ordered is not None else None
+        if fit is None or not fit.ok:
+            self.tries[spot.name] = self.tries.get(spot.name, 0) + 1
+            self.rejected['unsharp'] += 1
+            self.last_refused_rms = None if fit is None else float(fit.rms_px)
+            self._event = ('unsharp', {}, stamp + HINT_EVENT_S)
+            return 'unsharp'
+        self.photos.append(make_photo(self.board, fit, self.width, self.height, spot=spot.name))
+        self.status[spot.name] = 'done'
+        self._moved_on()
+        self._event = ('photo', {'k': len(self.photos), 'n': self.photos_needed}, stamp + HINT_EVENT_S)
         return 'photo'
 
-    def _reject(self, code, stamp):
-        self.rejected[code] += 1
-        if code == 'same' and self._event is not None and self._event[0] == 'photo' and stamp < self._event[2]:
-            return code          # the board still where the last photo was taken: its hint stays up
-        self._event = (code, {}, stamp + HINT_EVENT_S)
-        return code
-
     # -- the hint --
+    def _place_hint(self):
+        """``(code, fields)`` of the current spot's place hint, ``('complete', {})`` without one."""
+        spot = self.spot
+        if spot is None:
+            return 'complete', {}
+        return ('place_flat' if spot.kind == 'flat' else 'place_stand'), {
+            'k': self.plan.index(spot) + 1, 'n': self.photos_needed, 'label': _t.HANDHELD_SPOT_LABELS_DE[spot.name]}
+
     def hint(self, now):
         """``(code, fields)`` of the one hint line (``texts_de.handheld_hint_de``): an event of the last
-        :data:`HINT_EVENT_S` (``photo``, ``blurred``, ``same``, ``unneeded``), else what the last look saw
-        (``show_board``, ``partial``, ``hold_still`` while a steady streak runs), else the next need
-        (``need_area``, ``need_tilt``, ``need_near``, ``need_far``, ``need_more``)."""
+        :data:`HINT_EVENT_S` (``photo`` and ``skipped`` with the next spot's place hint, ``unsharp``,
+        ``needs_more``), else ``complete`` when no spot is open, else what the last look saw (``plate_seen``,
+        ``partial``, ``close``, ``in_place`` — ``unsharp_skip`` after :data:`PHOTO_TRIES` refused photos here),
+        else the current spot's place hint (``place_flat`` / ``place_stand``)."""
         if self._event is not None and now < self._event[2]:
             code, fields, _until = self._event
-            if code == 'photo':
-                return 'photo', dict(fields, n=PHOTOS_REQUIRED, next=need_hint(self.next_need()))
+            if code in ('photo', 'skipped'):
+                return code, dict(fields, next=self._place_hint())
             return code, dict(fields)
-        if self.finished:
+        spot = self.spot
+        if spot is None:
             return 'complete', {}
-        seen = self._seen
-        if seen is None or seen[0] is None:
-            return ('partial' if seen is not None and seen[1] else 'show_board'), {}
-        if seen[3]:
-            return 'hold_still', {}
-        return need_hint(self.next_need())
+        if self._match in ('plate_seen', 'partial', 'close'):
+            return self._match, {}
+        if self._match == 'in_place':
+            return ('unsharp_skip' if self.tries.get(spot.name, 0) >= PHOTO_TRIES else 'in_place'), {}
+        return self._place_hint()
+
+    # -- the state --
+    def _drawing(self, spot):
+        """``(footprint, facing, outline)`` of a spot as the state carries them (rounded; computed once)."""
+        got = self._drawn.get(spot.name)
+        if got is None:
+            footprint = [[round(float(x), 4), round(float(y), 4)] for x, y in spot_footprint_f(spot)]
+            facing = spot_facing_deg(spot)
+            outline = spot_outline_px(spot, self.kind)
+            if outline is not None:
+                outline = {'sheet': [[round(u, 1), round(v, 1)] for u, v in outline['sheet']],
+                           'foot': None if outline['foot'] is None
+                           else [[round(u, 1), round(v, 1)] for u, v in outline['foot']]}
+            got = (footprint, None if facing is None else round(facing, 1), outline)
+            self._drawn[spot.name] = got
+        return got
 
     def progress(self, now=None) -> dict:
-        """The state topic's ``handheld`` object (the page draws the areas, the ticks and the next area)."""
-        counts = area_counts(self.photos)
-        n = self.needs()
-        tilts = {e: sum(1 for p in self.photos if p.tilt_edge == e) for e in TILT_EDGES}
-        done = [[c, r] for (c, r), k in sorted(counts.items(), key=lambda kv: (kv[0][1], kv[0][0]))
-                if k >= AREA_MIN_CORNERS]
-        need = self.next_need()
-        out = {'photos': len(self.photos), 'photos_needed': PHOTOS_REQUIRED, 'grid': [GRID_COLS, GRID_ROWS],
-               'areas_done': done, 'areas': [[c, r, int(counts[(c, r)])] for r in range(GRID_ROWS)
-                                             for c in range(GRID_COLS)],
-               'area_min_corners': AREA_MIN_CORNERS,
-               'tilts': {e: int(tilts[e]) for e in TILT_EDGES}, 'tilt_photos': TILT_PHOTOS,
-               'near': DISTANCE_PHOTOS - n['near'], 'far': DISTANCE_PHOTOS - n['far'],
-               'distance_photos': DISTANCE_PHOTOS,
-               'next': _need_json(need),
-               'seen': self._seen[0] if self._seen else None,
-               # A page from before 2.41.4 draws its grid of filled cells from these four (one size class).
-               'views': len(self.photos), 'views_needed': PHOTOS_REQUIRED, 'cells': len(done),
-               'cells_needed': GRID_COLS * GRID_ROWS, 'filled': [[c, r, 1] for c, r in done]}
+        """The state topic's ``handheld`` object: the photos, the plan with each spot's state, its footprint on the
+        table and its facing (the page's sketches), the current spot and its ghost in the capture picture, the last
+        look's match, the picture's turn for a student in front of the robot and (``now`` given) the hint."""
+        current = self.spot
+        plan = []
+        for spot in self.plan:
+            footprint, facing, _outline = self._drawing(spot)
+            plan.append({'name': spot.name, 'kind': spot.kind, 'label_de': _t.HANDHELD_SPOT_LABELS_DE[spot.name],
+                         'status': 'active' if spot == current else self.status[spot.name],
+                         'footprint': [list(p) for p in footprint], 'facing_deg': facing})
+        ghost = None
+        if current is not None:
+            outline = self._drawing(current)[2]
+            if outline is not None:
+                ghost = {'spot': current.name, 'kind': current.kind, 'sheet': [list(p) for p in outline['sheet']],
+                         'foot': None if outline['foot'] is None else [list(p) for p in outline['foot']],
+                         'image': [self.width, self.height]}
+        out = {'photos': len(self.photos), 'photos_needed': self.photos_needed, 'plan': plan,
+               'spot': None if current is None else self.plan.index(current), 'ghost': ghost, 'match': self._match,
+               'view_rotation_deg': VIEW_ROTATION_DEG}
         if now is not None:
             code, fields = self.hint(now)
             out['hint'] = {'code': code, 'message_de': _t.handheld_hint_de(code, **fields)}
         return out
 
 
-def _need_json(need):
-    if need is None:
-        return None
-    out = dict(need)
-    if 'area' in out:
-        out['area'] = list(out['area'])
-    return out
-
-
-def need_hint(need):
-    """``(code, fields)`` of the hint that names ``need`` (:meth:`Capture.next_need`); ``complete`` for none."""
-    if need is None:
-        return 'complete', {}
-    kind = need['kind']
-    if kind == 'area':
-        return 'need_area', {'area': tuple(need['area'])}
-    if kind == 'tilt':
-        return 'need_tilt', {'edge': need['edge']}
-    if kind == 'more':
-        return 'need_more', {'k': need['k']}
-    return 'need_' + kind, {}
-
-
 # ── the solve ────────────────────────────────────────────────────────────────
 class Result(NamedTuple):
     """``ok`` with the lens ``kb`` (``{'f', 'aspect', 'cx', 'cy', 'k1', 'k2'}``), or the ``code`` that refused
-    (``rms`` | ``lens`` | ``not_flat``) or asks for more photos (``needs_more``: the photos ``dropped`` left the set
-    incomplete); ``message_de`` either way. ``bow_m`` is the board's bow at the grid's corners, ``anisotropy`` its
+    (``rms`` | ``lens`` | ``not_flat``) or asks for more photos (``needs_more``: without the photos ``dropped`` the
+    set is no longer :func:`enough`); ``message_de`` either way. ``bow_m`` is the board's bow at the grid's corners, ``anisotropy`` its
     print's, ``per_photo_rms`` the RMS of each photo kept."""
 
     ok: bool
@@ -1027,8 +1039,8 @@ def _solve_once(photos, max_iter):
 
 
 def solve(photos, max_iter: int = 60, *, allow_more: bool = True) -> Result:
-    """The lens of the photos (see the module docstring). ``allow_more``: dropped photos that leave the set
-    incomplete answer ``needs_more`` (the capture goes on); without it (the service's last try, after
+    """The lens of the photos (see the module docstring). ``allow_more``: dropped photos that leave too few
+    (:func:`enough`) answer ``needs_more`` (the capture reopens their spots); without it (the service's last try, after
     :data:`MAX_RESUMES`) they answer ``not_flat`` — every photo passed its own check, so photos that do not fit
     the others show a board whose shape changed between them. A set of the rigid clip-on plate alone has no
     board to blame: it answers ``rms`` there („unscharf“), never „Kamera-Tafel nicht flach“."""
@@ -1046,7 +1058,7 @@ def solve(photos, max_iter: int = 60, *, allow_more: bool = True) -> Result:
     kb = {k: float(v) for k, v in zip(_KB_KEYS, p[:6])}
     misfit = 'not_flat' if any(ph.target == 'board' for ph in photos) else 'rms'
     common = dict(dropped=tuple(dropped), bow_m=bow, anisotropy=float(p[9]), per_photo_rms=tuple(float(v) for v in per))
-    if dropped and not complete(photos):
+    if dropped and not enough(photos):
         if allow_more:
             return Result(False, 'needs_more', _t.HANDHELD_NEEDS_MORE_DE, kb, rms, {}, **common)
         return Result(False, misfit, _t.HANDHELD_FAILED_BY_REASON_DE[misfit], kb, rms, {}, **common)
@@ -1069,9 +1081,10 @@ def _path(calib_dir) -> str:
     return os.path.join(str(calib_dir), _store.SUBDIR, FILE_NAME)
 
 
-def result_dict(result: Result, photos, *, camera_profile_id, image_size, created_utc) -> dict:
+def result_dict(result: Result, photos, *, camera_profile_id, image_size, created_utc, skipped=()) -> dict:
     """The content of :data:`FILE_NAME` for a result that passed. ``quality`` keeps the keys of the plate-only
-    step (``views``, ``cells``, ``rms_px``) and adds what the Kamera-Tafel brought."""
+    step (``views``, ``cells``, ``rms_px``) and of the 2.41.4 board, and adds the table plan's: the kept photos'
+    spots (photo order) and the spots ``skipped``."""
     kept = [p for k, p in enumerate(photos) if k not in set(result.dropped)]
     cells = sum(1 for n in area_counts(kept).values() if n >= AREA_MIN_CORNERS)
     return {'v': FORMAT_VERSION, 'image_size': [int(v) for v in image_size], 'camera_profile_id': camera_profile_id,
@@ -1080,7 +1093,8 @@ def result_dict(result: Result, photos, *, camera_profile_id, image_size, create
                         'board_views': sum(1 for p in kept if p.target == 'board'),
                         'plate_views': sum(1 for p in kept if p.target == 'plate'),
                         'dropped': len(result.dropped), 'bow_mm': round(float(result.bow_m) * 1000.0, 3),
-                        'anisotropy': round(float(result.anisotropy), 5), 'grade': result.quality}}
+                        'anisotropy': round(float(result.anisotropy), 5), 'grade': result.quality,
+                        'spots': [p.spot for p in kept], 'skipped': list(skipped)}}
 
 
 def write(calib_dir, data: dict) -> None:

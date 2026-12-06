@@ -1340,7 +1340,7 @@ def _handheld_env(kind, tmp_path, mode=None, preview=True, **kw):
     env.previews = []
     env.size = (W, H)
     if preview:
-        env.svc._preview = lambda frame, tags: env.previews.append((frame, dict(tags)))
+        env.svc._preview = lambda frame, tags, matched=False: env.previews.append((frame, dict(tags), matched))
 
     def detect(_frame, roi=None):
         env.detects.append(roi)
@@ -1414,8 +1414,9 @@ def test_the_handheld_step_claims_the_mode_holds_the_camera_and_shows_the_live_p
     assert state['handheld']['hint']['code'] == 'photo'
     assert set(env.detects) == {None}                               # full-frame looks: the hand is anywhere
     assert len(env.previews) == 4
-    frame, tags = env.previews[-1]
+    frame, tags, matched = env.previews[-1]
     assert isinstance(frame, type(env.camera.latest_frame(1.0)[0])) and set(tags) == set(BOARD_IDS)
+    assert [m for _f, _t, m in env.previews] == [True, True, True, False]   # photographed, then off the next spot
     # at most PREVIEW_MAX_HZ: looks 0.1 s apart send every second one
     n = len(env.previews)
     for _ in range(4):
@@ -1443,11 +1444,11 @@ def test_the_live_picture_pairs_every_frame_with_the_tags_of_that_same_frame(tmp
         env.clock.advance(0.25)                    # > 1 / PREVIEW_MAX_HZ: every look sends its picture
         env.svc.handheld_tick()
     assert len(env.previews) == 4
-    for frame, tags in env.previews:
+    for frame, tags, _matched in env.previews:
         mine = per_frame[id(frame)]
         assert set(tags) == set(mine) and len(tags) >= HH.BOARD_MIN_TAGS
         assert all(np.array_equal(np.asarray(tags[t]), mine[t]) for t in tags)
-    centres = [np.mean(np.concatenate(list(t.values())), axis=0)[0] for _f, t in env.previews]
+    centres = [np.mean(np.concatenate(list(t.values())), axis=0)[0] for _f, t, _m in env.previews]
     assert centres == sorted(centres) and centres[-1] - centres[0] > 600     # it really moved
 
 
@@ -1639,6 +1640,144 @@ def test_the_handheld_step_is_refused_like_the_arm_check(kind, tmp_path):
     assert env.programs == [] and env.mode.calls == ['claim']
 
 
+def _too_many_hidden(kind):
+    """A joint vector inside the joint limits that leaves fewer than MIN_PHOTOS usable spots, reserves included (a
+    deterministic grid)."""
+    lim = _limits(kind)
+    grid = [np.linspace(lo, hi, n) for (lo, hi), n in zip(lim[:4], (13, 7, 7, 5))]
+    for q1 in grid[0]:
+        for q2 in grid[1]:
+            for q3 in grid[2]:
+                for q4 in grid[3]:
+                    q = (float(q1), float(q2), float(q3), float(q4), 0.0)
+                    if len(HH.active_plan(kind, q)) < HH.MIN_PHOTOS:
+                        return q
+    raise AssertionError('no joint vector hides that many spots')
+
+
+@pytest.mark.parametrize('kind', KINDS)
+def test_the_handheld_step_refuses_when_the_arm_hides_too_many_spots(kind, tmp_path):
+    """FAILS FIRST: the arm standing where it hides more spots than the reserves replace (fewer than MIN_PHOTOS
+    left): refused with the way out (the Grundstellung), nothing claimed, the camera not held, the state unchanged."""
+    env = _handheld_env(kind, tmp_path)
+    env.enc = np.asarray(_too_many_hidden(kind))
+    before = env.svc.state()['state']
+    assert env.svc.start('handheld') == (False, T.HANDHELD_ARM_IN_THE_WAY_DE)
+    assert env.mode.calls == [] and env.camera.holds == 0 and env.svc._handheld is None
+    assert env.svc.state()['state'] == before and SV.CAPTURE_THREAD not in env.threads
+    env.enc = np.asarray(_home(kind))                                     # at HOME every spot is there
+    assert env.svc.start('handheld') == (True, T.handheld_running_de(0, 8))
+
+
+def test_skipping_a_spot_needs_a_running_step(tmp_path):
+    """FAILS FIRST: /calibration/start step ``handheld_skip_spot`` without a step under way answers that nothing is
+    being measured; while its photos are solved, to wait; with the capture running it skips the current spot, the
+    state is republished and the answer is the hint line now."""
+    env = _handheld_env('v1', tmp_path)
+    assert 'handheld_skip_spot' in SV.STEPS
+    assert env.svc.start('handheld_skip_spot') == (False, T.HANDHELD_NOT_RUNNING_DE)
+    assert env.svc.start('handheld')[0]
+    n = len(env.states)
+    label = T.HANDHELD_SPOT_LABELS_DE['R1']
+    ok, sentence = env.svc.start('handheld_skip_spot')
+    assert ok and sentence.startswith(f'Platz übersprungen. Platz 2 von 8 – {label}.'), sentence
+    assert len(env.states) > n
+    hand = env.svc.state()['handheld']
+    assert [(e['name'], e['status']) for e in hand['plan']][:3] == [('P1', 'skipped'), ('R1', 'active'),
+                                                                    ('P2', 'open')]
+    assert env.svc._handheld.capture.skipped == ('P1',)
+    pending = []
+    env.svc._start_thread = lambda target, name: pending.append((name, target)) if name == SV.WORK_THREAD else None
+    _complete(env, np.random.default_rng(41))
+    assert [name for name, _t in pending] == [SV.WORK_THREAD] and env.svc._handheld.solving
+    assert env.svc.start('handheld_skip_spot') == (False, T.HANDHELD_SOLVING_DE)
+    pending[0][1]()
+    assert env.svc.state()['code'] == 'handheld_done'
+    assert env.svc.start('handheld_skip_spot') == (False, T.HANDHELD_NOT_RUNNING_DE)
+
+
+def test_a_skip_that_finishes_the_plan_during_a_tick_starts_one_solve(tmp_path, monkeypatch):
+    """FAILS FIRST (review finding F3): the skip arrives on the service thread while the capture thread's tick runs
+    its detection outside the lock. The skip finishes the plan; the tick, once its detection is back, must not
+    start a second solve: exactly ONE ``_handheld_solve`` is started, and a ``needs_more`` from it resumes the
+    capture once."""
+    env = _handheld_env('v1', tmp_path)
+    assert env.svc.start('handheld')[0]
+    rng = np.random.default_rng(42)
+    while env.svc._handheld.capture.spot.name != 'P8':
+        assert _place(env, rng)
+    run = env.svc._handheld
+    run.capture._spare.clear()                       # no reserve left: skipping P8 ends the plan
+    work = []
+    env.svc._start_thread = lambda target, name: work.append(target) if name == SV.WORK_THREAD else None
+    monkeypatch.setattr(HH, 'solve', lambda photos, **kw: HH.Result(
+        False, 'needs_more', T.HANDHELD_NEEDS_MORE_DE, {}, 0.9, {}, dropped=(0,)))
+    in_detect, skip_done, answers = threading.Event(), threading.Event(), []
+    detect = env.svc._detect
+
+    def racing(frame, roi=None):
+        seen = detect(frame, roi)
+        in_detect.set()
+        assert skip_done.wait(10.0)
+        return seen
+
+    def skipper():
+        assert in_detect.wait(10.0)
+        answers.append(env.svc.start('handheld_skip_spot'))
+        skip_done.set()
+    env.svc._detect = racing
+    env.hand = _at_current_spot(env)
+    other = threading.Thread(target=skipper)
+    other.start()
+    env.clock.advance(LOOK_S)
+    env.svc.handheld_tick()
+    other.join(10.0)
+    assert answers and answers[0][0] is True
+    assert len(work) == 1 and run.solving and run.capture.finished and run.capture.skipped == ('P8',)
+    work[0]()
+    assert run.resumes == 1 and not run.solving and run.capture.spot.name == 'P1'
+
+
+def test_skips_that_leave_too_few_photos_end_as_too_few(tmp_path):
+    """FAILS FIRST: every spot skipped (the reserves too): no solve; the step ends at once with the reason, nothing
+    written, the mode and the camera released."""
+    env = _handheld_env('omx', tmp_path)
+    assert env.svc.start('handheld')[0]
+    answers = []
+    while env.svc._handheld is not None:
+        answers.append(env.svc.start('handheld_skip_spot'))
+        assert len(answers) <= 12
+    too_few = T.HANDHELD_FAILED_BY_REASON_DE['too_few']
+    assert len(answers) == 12 and all(ok for ok, _s in answers) and answers[-1] == (True, too_few)
+    state = env.svc.state()
+    assert (state['state'], state['code'], state['message_de']) == ('needs_arm_check', 'handheld_failed', too_few)
+    hand = state['handheld']
+    assert hand['failure'] == 'too_few' and 'hint' not in hand and 'preview' not in hand and hand['photos'] == 0
+    assert HH.read(str(tmp_path), (W, H), camera_profile_id=CAM_ID) is None
+    assert env.logs == [too_few] and SV.WORK_THREAD not in env.threads
+    assert env.mode.calls == ['claim', 'release'] and env.camera.holds == 0
+
+
+def test_the_picture_is_green_only_in_place(tmp_path):
+    """FAILS FIRST: the live picture of a look is drawn green (``matched``) exactly when that look's match was in
+    place — the board off the spot, close to it, in place until its photo, then off the next spot."""
+    env = _handheld_env('v1', tmp_path)
+    assert env.svc.start('handheld')[0]
+    capture = env.svc._handheld.capture
+    p1 = capture.spot
+    sequence = [HS.facing(env.lens, 400, 300, 0.5)] * 2 + [_at_current_spot(env, HH.Spot('P1', 'flat', 0.18, -0.25))]
+    sequence += [_at_current_spot(env, p1)] * 3 + [_at_current_spot(env, p1)]
+    seen = []
+    for pose in sequence:
+        env.hand = pose
+        env.clock.advance(0.25)                    # > 1 / PREVIEW_MAX_HZ: every look sends its picture
+        env.svc.handheld_tick()
+        seen.append(capture.in_place)
+        assert env.previews[-1][2] is capture.in_place
+    assert [m for _f, _t, m in env.previews] == seen == [False, False, False, True, True, True, False]
+    assert capture.photos[0].spot == 'P1'
+
+
 def test_the_handheld_step_moves_nothing(tmp_path):
     """Rule §2: the step starts no program and stops none; the arm is never asked to move."""
     env = _handheld_env('v1', tmp_path)
@@ -1647,7 +1786,8 @@ def test_the_handheld_step_moves_nothing(tmp_path):
     assert env.programs == [] and env.stops == []
     with open(SV.__file__, encoding='utf-8') as f:
         tree = ast.parse(f.read())
-    for name in ('start_handheld', 'handheld_tick', '_handheld_solve', '_handheld_loop', '_send_preview'):
+    for name in ('start_handheld', 'handheld_tick', '_handheld_solve', '_handheld_loop', '_send_preview',
+                 'skip_handheld_spot', '_finish_capture_locked', '_act_on_finish', '_fail_too_few'):
         fn = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == name)
         calls = {ast.unparse(n.func) for n in ast.walk(fn) if isinstance(n, ast.Call)}
         assert not {'self._start_program', 'self._stop_program', 'self._start_internal'} & calls, (name, calls)
@@ -1917,6 +2057,8 @@ def test_the_node_hands_the_service_its_claim_its_release_and_its_picture():
     text = ast.unparse(init)
     assert "calibration_service.PREVIEW_TOPIC + '/compressed'" in text and 'CompressedImage' in text
     pub = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == '_publish_calibration_preview')
+    assert [a.arg for a in pub.args.args] == ['self', 'frame', 'tags', 'matched']
+    assert [ast.unparse(d) for d in pub.args.defaults] == ['False']
     text = ast.unparse(pub)
-    assert 'calibration_preview.render(frame, tags, calibration_service.PREVIEW_SIZE)' in text
+    assert 'calibration_preview.render(frame, tags, calibration_service.PREVIEW_SIZE, matched=matched)' in text
     assert "msg.format = 'jpeg'" in text

@@ -1038,11 +1038,15 @@ class SceneCalibration:
     def cancel(self):
         """``/calibration/cancel`` while an arm check is under way: stop its
         program; nothing is written. While the handheld step is under way: end
-        it, nothing is written, the state is the one before the step. ``None``
+        it, nothing is written, the state is the one before the step — refused
+        (``HANDHELD_ALREADY_ENDED_DE``) once the step's last state is decided
+        (``run.final``: the lens file or the failure is being written). ``None``
         when neither is under way."""
         with self._lock:
             hand = self._handheld
             if hand is not None:
+                if hand.final:           # the result is being written: a cancel can no longer undo it
+                    return False, _t.HANDHELD_ALREADY_ENDED_DE
                 hand.cancelled = True
                 hand.final = True
                 solving = hand.solving
@@ -1661,6 +1665,10 @@ class SceneCalibration:
             handheld.pop('preview', None)
             handheld['rms_px'] = _finite_or_none(float(result.rms_px))
             if result.ok:
+                with self._lock:         # the cancel's last chance: past this the file is written and stands
+                    if run.cancelled:
+                        return
+                    run.final = True
                 handheld['quality'] = result.quality
                 _hh.write(self.calib_dir, _hh.result_dict(
                     result, photos, camera_profile_id=run.camera_profile_id, image_size=_CAPTURE_SIZE,

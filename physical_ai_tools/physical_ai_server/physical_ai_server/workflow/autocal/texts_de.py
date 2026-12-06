@@ -120,6 +120,8 @@ HANDHELD_ARM_IN_THE_WAY_DE = ('Der Arm verdeckt zu viele Plätze für die Tafel.
                               'Grundstellung fahren“ und dann neu starten.')
 HANDHELD_NOT_RUNNING_DE = 'Es wird gerade keine Kamera vermessen.'
 HANDHELD_SOLVING_DE = 'Die Fotos werden gerade ausgewertet – bitte kurz warten.'
+# A cancel that arrives once the step's result is being written (the lens file, or the failure): refused.
+HANDHELD_ALREADY_ENDED_DE = 'Das Vermessen ist schon zu Ende – Abbrechen ändert nichts mehr.'
 # The table plan's spots (``handheld.SPOTS`` and ``RESERVE_SPOTS``), named as the student sees them: the side (the
 # tower's or not), how the board lies or stands, which way it is turned and how far it leans back. The words follow
 # from the geometry (test_the_labels_say_what_the_spot_is).

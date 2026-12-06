@@ -165,6 +165,7 @@ def test_the_sentences_with_fields_and_the_rest_of_the_table():
                                             'Grundstellung fahren“ und dann neu starten.')
     assert t.HANDHELD_NOT_RUNNING_DE == 'Es wird gerade keine Kamera vermessen.'
     assert t.HANDHELD_SOLVING_DE == 'Die Fotos werden gerade ausgewertet – bitte kurz warten.'
+    assert t.HANDHELD_ALREADY_ENDED_DE == 'Das Vermessen ist schon zu Ende – Abbrechen ändert nichts mehr.'
     assert t.ARM_CHECK_LENS_FREED_DE == ('Die mit der Tafel vermessene Kamera passte nicht ganz zu diesem Arm-Check – '
                                          'er hat die Kamera deshalb selbst vermessen. Das Ergebnis ist gültig.')
     assert t.SKIP_NEEDS_LENS_DE == ('Ohne Arm-Check muss zuerst die Kamera mit der Tafel vermessen werden – der Arm '

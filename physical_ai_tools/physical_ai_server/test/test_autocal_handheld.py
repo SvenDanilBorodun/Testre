@@ -1103,6 +1103,19 @@ def test_a_board_bent_beyond_eight_millimetres_is_refused_as_not_flat():
     assert got.message_de == T.HANDHELD_FAILED_BY_REASON_DE['not_flat']
 
 
+def test_one_photo_bent_beyond_eight_millimetres_among_flat_ones_is_refused_as_not_flat():
+    """FAILS FIRST (verification 2026-12-06: judging the photos' mean bow passed every test): the bow is per photo
+    and so is the gate — the table plan's eight photos, seven of a flat board and one of the board bent 12 mm
+    (each passing its own check), are refused as „nicht flach genug“."""
+    rng = np.random.default_rng(28)
+    photos = [still_photos([at_spot(sp)], rng, spot=sp.name,
+                           board=HS.Board(b_yy=0.012 if sp.name == 'P3' else 0.0))[0] for sp in HH.SPOTS]
+    assert [p.spot for p in photos] == [sp.name for sp in HH.SPOTS]
+    got = HH.solve(photos, allow_more=False)
+    assert not got.ok and got.code == 'not_flat' and got.bow_m > HH.BOW_MAX_M, (got.code, got.bow_m, got.dropped)
+    assert got.dropped == () and got.message_de == T.HANDHELD_FAILED_BY_REASON_DE['not_flat']
+
+
 def test_a_board_that_bends_differently_in_every_photo_still_measures_the_lens():
     """The board is in another physical state at every spot (lying, or standing where thin cardboard sags and a
     sheet curls), so the solve gives every photo its own bow: photos bent ±4 mm by turns, each passing its own
@@ -1897,6 +1910,53 @@ def test_a_look_on_its_way_never_writes_the_running_state_over_the_last_one(tmp_
     assert env.svc.state()['code'] == before
     work[0]()                                                     # the solve sees the cancel and writes nothing
     assert env.svc.state()['code'] == before and env.svc._handheld is None
+
+
+def test_a_cancel_once_the_result_is_being_written_is_refused(tmp_path, monkeypatch):
+    """FAILS FIRST (verification 2026-12-06): a cancel between the solve's last cancel check and the lens file's
+    write answered „nichts gespeichert“ while the file was written; one after the done state but before the run
+    closed overwrote „done“ with the state before the step. Once the result is being written the cancel is refused
+    and the result stands."""
+    for moment in ('write', 'close'):
+        env = _handheld_env('v1', tmp_path / moment)
+        assert env.svc.start('handheld')[0]
+        work = []
+        env.svc._start_thread = lambda target, name: work.append(target) if name == SV.WORK_THREAD else None
+        _complete(env, np.random.default_rng(44))
+        answers = []
+        if moment == 'write':
+            write = HH.write
+            monkeypatch.setattr(HH, 'write', lambda d, data: (answers.append(env.svc.cancel()), write(d, data)))
+        else:
+            close = env.svc._close_handheld
+            env.svc._close_handheld = lambda r: (answers.append(env.svc.cancel()), close(r))
+        work[0]()
+        assert answers == [(False, T.HANDHELD_ALREADY_ENDED_DE)], (moment, answers)
+        assert env.svc.state()['code'] == 'handheld_done', moment
+        assert (tmp_path / moment / 'calibration' / HH.FILE_NAME).exists(), moment
+        monkeypatch.undo()
+
+
+def test_a_cancel_just_before_the_step_ends_keeps_the_state_it_restored(tmp_path):
+    """The cancel that arrives after the step decided to end but before it wrote its last state (here: too few
+    photos, between its own cancel check and the failure) wins: the state is the one before the step, as the
+    cancel's „nichts gespeichert“ says, not the failure."""
+    env = _handheld_env('v1', tmp_path)
+    before = env.svc.state()['code']
+    assert env.svc.start('handheld')[0]
+    env.svc._handheld.capture._spare.clear()
+    answers = []
+    log = env.svc._log_internal
+
+    def log_then_cancel(text):
+        log(text)
+        if text.startswith('handheld too few'):
+            answers.append(env.svc.cancel())
+    env.svc._log_internal = log_then_cancel
+    while env.svc._handheld is not None:
+        env.svc.start('handheld_skip_spot')
+    assert answers == [(True, SV.HANDHELD_STOPPED_DE)]
+    assert env.svc.state()['code'] == before
 
 
 def test_a_capture_loop_asleep_when_the_capture_resumed_stops(tmp_path, monkeypatch):

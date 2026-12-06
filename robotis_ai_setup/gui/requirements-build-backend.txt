@@ -10,4 +10,4 @@
 # runner's own setuptools (65.5.0, bundled with Python 3.11, as v2.37.0 did);
 # wheel 0.45.1 is the last release with its own bdist_wheel, which a
 # setuptools older than 70.1 needs. Locked by .github/scripts/python_locks.sh.
-wheel==0.45.1
+wheel==0.46.2

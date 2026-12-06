@@ -101,6 +101,7 @@ def _rendered():
     out['droop_warning_de'] = t.droop_warning_de(2, 6.88)
     out['refinement_warning_de'] = t.refinement_warning_de('Ablage', 3.4)
     out['handheld_running_de'] = t.handheld_running_de(7, 15)
+    out['handheld_running_de_enough'] = t.handheld_running_de(21, 15)
     for quality in t.HANDHELD_QUALITY_DE:
         out[f'handheld_done_de_{quality}'] = t.handheld_done_de(quality)
     for reason, text in t.HANDHELD_FAILED_BY_REASON_DE.items():
@@ -108,6 +109,7 @@ def _rendered():
     fields = {'area': (3, 1), 'edge': 'bottom', 'k': 4, 'n': 15, 'next': ('need_tilt', {'edge': 'left'})}
     for code in t.HANDHELD_HINTS_DE:
         out[f'handheld_hint_de_{code}'] = t.handheld_hint_de(code, **fields)
+    out['handheld_hint_de_photo_enough'] = t.handheld_hint_de('photo', **dict(fields, k=21))
     return out
 
 
@@ -197,9 +199,11 @@ def test_every_constant_follows_the_german_lint_rules():
         assert not _LINT.ENGLISH_WORDS.search(text) or _LINT.GERMAN_CHARS.search(text), (name, text)
         if not (_LINT.GERMAN_CHARS.search(text) or _LINT.GERMAN_WORDS.search(text)):
             unmarked.add(name)
-    # every sentence carries an umlaut or an unambiguous German word — but exactly these (the spec's own wording)
+    # every sentence carries an umlaut or an unambiguous German word — but exactly these (the spec's own wording;
+    # HANDHELD_PHOTO_ENOUGH_DE is only a template: rendered, it ends with the next need's German line, which the
+    # rendered 'handheld_hint_de_photo_enough' above is checked with)
     assert unmarked == {'OK_DE', 'TARGET_REMOVED_BUTTON_DE', 'FOREIGN_TARGET_DE', 'REFINEMENT_WARNING_DE',
-                        'refinement_warning_de'}, unmarked
+                        'refinement_warning_de', 'HANDHELD_PHOTO_ENOUGH_DE'}, unmarked
 
 
 def test_no_icon_glyph_in_any_sentence():

@@ -440,6 +440,48 @@ def test_a_fronto_parallel_set_never_completes():
     assert capture.needs()['tilts'] == list(HH.TILT_EDGES) and not capture.finished
 
 
+def _fronto_parallel_capture(rng):
+    """Twenty-four fronto-parallel photos, every area at 0.30 and 0.50 m: more than PHOTOS_REQUIRED, no tilt."""
+    capture = HH.Capture('v1')
+    z = np.array([0.0, 0.0, -1.0])
+    x = np.array([0.0, -1.0, 0.0])
+    R = np.stack([x, np.cross(z, x), z], axis=1)
+    t = 0.0
+    for r in range(3):
+        for c in range(4):
+            for d in (0.30, 0.50):
+                ray = LENS.ray(np.array([(c + 0.5) * W / 4, (r + 0.5) * H / 3]))
+                capture._streak = []
+                hold(capture, (R, d * ray / ray[2]), rng, t0=t)
+                t += 10.0
+    return capture, t
+
+
+def test_beyond_the_required_photos_the_count_is_no_longer_the_goal():
+    """2.41.4 on a real kit: 21 photos taken, one area, two tilts and both near photos still missing, and the step
+    read „Foto 21 von 21“ / „Fotos: 21 von 15“ as if it were finished. From the PHOTOS_REQUIRED-th photo on, the
+    photo's hint and the running sentence name no count to reach; what is missing stays in the hint and the
+    ticks."""
+    rng = np.random.default_rng(14)
+    capture, t = _fronto_parallel_capture(rng)
+    k = len(capture.photos)
+    assert k > HH.PHOTOS_REQUIRED and not capture.finished
+    capture._streak = []
+    assert hold(capture, HS.facing(LENS, 960, 540, 0.4, edge='left', tilt_deg=30), rng, t0=t) == 'photo'
+    code, fields = capture.hint(t + 1.0)
+    assert code == 'photo' and fields['k'] == k + 1 and fields['n'] == HH.PHOTOS_REQUIRED
+    assert fields['next'] == ('need_tilt', {'edge': 'right'})
+    assert T.handheld_hint_de(code, **fields) == (
+        f'Foto {k + 1} – gut! Halte die Tafel schräg: die im Bild rechte Kante deutlich tiefer.')
+    assert T.handheld_running_de(k + 1, HH.PHOTOS_REQUIRED) == (
+        f'Kamera von Hand vermessen: {k + 1} Fotos – das sind genug. Was noch fehlt, zeigen die Felder und Punkte '
+        'ohne Haken. Halte die Kamera-Tafel bitte ruhig – die Fotos macht der Roboter selbst.')
+    assert T.handheld_running_de(HH.PHOTOS_REQUIRED - 1, HH.PHOTOS_REQUIRED) == (
+        'Kamera von Hand vermessen: Foto 14 von 15. Halte die Kamera-Tafel bitte ruhig – die Fotos macht der '
+        'Roboter selbst.')
+    assert capture.progress()['photos_needed'] == HH.PHOTOS_REQUIRED
+
+
 def test_the_guided_student_completes_the_set():
     capture = guided(HH.Capture('v1'), np.random.default_rng(15))
     assert capture.finished and HH.PHOTOS_REQUIRED <= len(capture.photos) <= 30
@@ -499,8 +541,13 @@ def test_every_hint_and_need_has_its_sentence():
     assert T.handheld_hint_de('need_more', k=3) == 'Noch 3 Fotos: Halte die Tafel an andere Stellen, auch schräg.'
     assert T.handheld_hint_de('photo', k=6, n=15, next=('need_far', {})) == (
         'Foto 6 von 15 – gut! Weiter weg: Halte die Tafel tiefer, näher zum Tisch.')
+    assert T.handheld_hint_de('photo', k=14, n=15, next=('need_far', {})) == (
+        'Foto 14 von 15 – gut! Weiter weg: Halte die Tafel tiefer, näher zum Tisch.')
+    # from the PHOTOS_REQUIRED-th photo on no count to reach (it read as finished while needs were missing)
     assert T.handheld_hint_de('photo', k=15, n=15, next=None) == (
-        'Foto 15 von 15 – gut! Fertig fotografiert – die Kamera wird jetzt vermessen, bitte kurz warten …')
+        'Foto 15 – gut! Fertig fotografiert – die Kamera wird jetzt vermessen, bitte kurz warten …')
+    assert T.handheld_hint_de('photo', k=21, n=15, next=('need_near', {})) == (
+        'Foto 21 – gut! Näher ran: Halte die Tafel höher, näher an die Kamera.')
     assert T.handheld_hint_de('no_picture') == T.CAMERA_MISSING_DE
     assert T.handheld_hint_de('image_size') == T.IMAGE_SIZE_DE
     for code in T.HANDHELD_HINTS_DE:

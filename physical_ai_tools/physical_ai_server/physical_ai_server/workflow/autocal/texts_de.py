@@ -79,6 +79,11 @@ TARGET_REMOVED_BUTTON_DE = 'Kalibrier-Ziel ist abgenommen'
 STOPPED_DE = 'Arm-Check abgebrochen. Es wurde nichts gespeichert.'
 HANDHELD_RUNNING_DE = ('Kamera von Hand vermessen: Foto {k} von {n}. Halte die Kamera-Tafel bitte ruhig – die '
                        'Fotos macht der Roboter selbst.')
+# From the PHOTOS_REQUIRED-th photo on, the count is no longer the goal: the set waits only for the areas, tilts and
+# distances still missing, and „Foto 21 von 21“ read as finished while it was not (2.41.4 on a real kit).
+HANDHELD_RUNNING_ENOUGH_DE = ('Kamera von Hand vermessen: {k} Fotos – das sind genug. Was noch fehlt, zeigen die '
+                              'Felder und Punkte ohne Haken. Halte die Kamera-Tafel bitte ruhig – die Fotos macht der '
+                              'Roboter selbst.')
 HANDHELD_DONE_DE = 'Kamera vermessen (Qualität: {quality}). Bitte jetzt den Arm-Check starten.'
 HANDHELD_FAILED_DE = ('Die Kamera konnte nicht vermessen werden. Bitte „Kamera von Hand vermessen“ noch einmal '
                       'starten.')
@@ -115,6 +120,8 @@ HANDHELD_NEEDS_MORE_DE = 'Ein paar Fotos passten nicht zu den anderen – bitte 
 HANDHELD_AREA_ROWS_DE = ('oben', 'Mitte', 'unten')
 HANDHELD_AREA_COLS_DE = ('ganz links', 'links', 'rechts', 'ganz rechts')
 HANDHELD_EDGES_DE = {'left': 'linke', 'right': 'rechte', 'top': 'obere', 'bottom': 'untere'}
+# The ``photo`` hint from the PHOTOS_REQUIRED-th photo on (see HANDHELD_RUNNING_ENOUGH_DE).
+HANDHELD_PHOTO_ENOUGH_DE = 'Foto {k} – gut! {next}'
 HANDHELD_HINTS_DE = {
     'show_board': 'Halte die Kamera-Tafel ins Bild – bitte nur am weißen Rand.',
     'partial': 'Halte die ganze Tafel ins Bild und verdecke keine Marker mit den Fingern.',
@@ -242,7 +249,12 @@ def refinement_warning_de(ziel: str, mm: float) -> str:
 
 
 def handheld_running_de(k: int, n: int) -> str:
-    return HANDHELD_RUNNING_DE.format(k=int(k), n=int(n))
+    """The running step's sentence: photo ``k`` of ``n`` while fewer than ``n`` are taken, from then on
+    :data:`HANDHELD_RUNNING_ENOUGH_DE` (the set then waits only for what is still missing)."""
+    k, n = int(k), int(n)
+    if k < n:
+        return HANDHELD_RUNNING_DE.format(k=k, n=n)
+    return HANDHELD_RUNNING_ENOUGH_DE.format(k=k)
 
 
 def handheld_done_de(quality: str) -> str:
@@ -257,11 +269,13 @@ def handheld_area_de(area) -> str:
 
 
 def handheld_hint_de(code: str, **fields) -> str:
-    """The hint line of a ``handheld.Capture.hint`` code; ``photo`` ends with the next need's own line."""
+    """The hint line of a ``handheld.Capture.hint`` code; ``photo`` ends with the next need's own line and names
+    the count („Foto k von n“) only while fewer than ``n`` (``handheld.PHOTOS_REQUIRED``) photos are taken."""
     if code == 'photo':
         nxt = fields.get('next') or ('complete', {})
-        return HANDHELD_HINTS_DE['photo'].format(k=int(fields.get('k', 0)), n=int(fields.get('n', 0)),
-                                                 next=handheld_hint_de(nxt[0], **nxt[1]))
+        k, n = int(fields.get('k', 0)), int(fields.get('n', 0))
+        template = HANDHELD_HINTS_DE['photo'] if k < n else HANDHELD_PHOTO_ENOUGH_DE
+        return template.format(k=k, n=n, next=handheld_hint_de(nxt[0], **nxt[1]))
     if code == 'need_area':
         return HANDHELD_HINTS_DE[code].format(area=handheld_area_de(fields['area']))
     if code == 'need_tilt':

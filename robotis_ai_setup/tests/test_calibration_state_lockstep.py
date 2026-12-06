@@ -225,6 +225,15 @@ class TheKameraTafelHandheldStep(unittest.TestCase):
         self.assertEqual(texts.HANDHELD_QUALITY_DE, {"very_good": "sehr gut", "good": "gut", "sufficient": "ausreichend"})
         self.assertEqual(_js_const_string(COPY_JS, "HANDHELD_NEEDS_MORE_DE"), texts.HANDHELD_NEEDS_MORE_DE)
 
+    def test_the_sentences_beyond_the_required_photos(self):
+        # From the 15th photo on the count is no longer the goal (a real kit read „Foto 21 von 21“ as finished).
+        texts = _texts()
+        self.assertEqual(_js_const_string(COPY_JS, "HANDHELD_RUNNING_ENOUGH_DE"), texts.HANDHELD_RUNNING_ENOUGH_DE)
+        self.assertEqual(_js_const_string(COPY_JS, "HANDHELD_PHOTO_ENOUGH_DE"), texts.HANDHELD_PHOTO_ENOUGH_DE)
+        self.assertIn("{k}", texts.HANDHELD_RUNNING_ENOUGH_DE)
+        self.assertNotIn("{n}", texts.HANDHELD_RUNNING_ENOUGH_DE)
+        self.assertNotIn("{n}", texts.HANDHELD_PHOTO_ENOUGH_DE)
+
     def test_the_area_and_edge_names(self):
         texts = _texts()
         self.assertEqual(_js_frozen_list(COPY_JS, "HANDHELD_AREA_ROWS_DE"), list(texts.HANDHELD_AREA_ROWS_DE))

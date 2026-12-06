@@ -121,6 +121,12 @@ export const HANDHELD_FAILED_BY_REASON_DE = Object.freeze({
 });
 export const HANDHELD_NEEDS_MORE_DE = 'Ein paar Fotos passten nicht zu den anderen – bitte noch ein paar Fotos '
   + 'machen.';
+// From the 15th photo on (texts_de.HANDHELD_RUNNING_ENOUGH_DE / HANDHELD_PHOTO_ENOUGH_DE): the count is no longer
+// the goal, the set waits only for what is still missing („Foto 21 von 21“ read as finished while it was not).
+export const HANDHELD_RUNNING_ENOUGH_DE = 'Kamera von Hand vermessen: {k} Fotos – das sind genug. Was noch fehlt, '
+  + 'zeigen die Felder und Punkte ohne Haken. Halte die Kamera-Tafel bitte ruhig – die Fotos macht der Roboter '
+  + 'selbst.';
+export const HANDHELD_PHOTO_ENOUGH_DE = 'Foto {k} – gut! {next}';
 export const HANDHELD_AREA_ROWS_DE = Object.freeze(['oben', 'Mitte', 'unten']);
 export const HANDHELD_AREA_COLS_DE = Object.freeze(['ganz links', 'links', 'rechts', 'ganz rechts']);
 export const HANDHELD_EDGES_DE = Object.freeze({
@@ -212,6 +218,7 @@ export const CALIBRATION_DE = Object.freeze({
   HANDHELD_AREA_NEXT: 'Feld {area}: als Nächstes',
   HANDHELD_AREA_OPEN: 'Feld {area}: noch offen',
   HANDHELD_PHOTOS: 'Fotos: {k} von {n}',
+  HANDHELD_PHOTOS_ENOUGH: 'Fotos: {k} – genug',
   HANDHELD_TILTS: 'Schräg gehalten',
   HANDHELD_TILT_EDGES: Object.freeze({ left: 'links tiefer', right: 'rechts tiefer', top: 'oben tiefer',
     bottom: 'unten tiefer' }),

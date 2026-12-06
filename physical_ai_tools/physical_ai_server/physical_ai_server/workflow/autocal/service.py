@@ -1422,7 +1422,7 @@ class SceneCalibration:
             run.published = key
         photos = progress['photos']
         self._set_state('handheld_running', 'handheld_running',
-                        _t.handheld_running_de(photos, max(_hh.PHOTOS_REQUIRED, photos)), handheld=progress)
+                        _t.handheld_running_de(photos, _hh.PHOTOS_REQUIRED), handheld=progress)
 
     def _handheld_loop(self, run):
         logged = False

@@ -20,6 +20,7 @@ import {
   CALIBRATION_PREVIEW_TOPIC,
   CALIBRATION_SENTENCES_DE,
   HANDHELD_QUALITY_DE,
+  HANDHELD_RUNNING_ENOUGH_DE,
   fillDe,
 } from './calibrationCopy';
 
@@ -130,10 +131,15 @@ function sentenceOf(state) {
     return state && state.message_de ? state.message_de : CALIBRATION_DE.CHECKING;
   }
   if (state.message_de) return state.message_de;
-  const template = CALIBRATION_SENTENCES_DE[state.code];
+  let template = CALIBRATION_SENTENCES_DE[state.code];
   if (!template) return CALIBRATION_DE.CHECKING;
   const arm = state.arm_check || {};
   const hand = state.handheld || {};
+  // From the required photo on the robot no longer counts toward a goal (texts_de.handheld_running_de).
+  if (state.code === 'handheld_running' && finite(hand.photos) && finite(hand.photos_needed)
+      && hand.photos >= hand.photos_needed) {
+    template = HANDHELD_RUNNING_ENOUGH_DE;
+  }
   const mat = state.mat_check || {};
   const readings = [mat.lens_offset_mm, mat.lens_drift_mm].filter(finite);
   let n = finite(arm.poses) ? arm.poses : null;

@@ -75,6 +75,15 @@ describe('HandheldView — the Kamera-Tafel', () => {
     expect(screen.getByText('Weit: 1 von 2').dataset.done).toBe('false');
   });
 
+  it('beyond the required photos the line names no goal: what is missing are the areas and chips without a tick', () => {
+    // A real kit read „Fotos: 21 von 15“ as finished while an area, two tilts and the near photos were missing.
+    render(<HandheldView handheld={view({ ...TAFEL, photos: 21, views: 21 })} onCancel={() => {}} />);
+    expect(screen.getByText('Fotos: 21 – genug')).toBeInTheDocument();
+    expect(screen.queryByText(/von 15/)).toBeNull();
+    render(<HandheldView handheld={view({ ...TAFEL, photos: 14, views: 14 })} onCancel={() => {}} />);
+    expect(screen.getByText('Fotos: 14 von 15')).toBeInTheDocument();
+  });
+
   it('a picture that does not come says so; „Abbrechen" cancels', () => {
     const onCancel = vi.fn();
     render(<HandheldView handheld={view(TAFEL)} onCancel={onCancel} />);

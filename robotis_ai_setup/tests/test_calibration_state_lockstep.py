@@ -17,7 +17,7 @@ shows the robot's warning for that byte for byte. If either side renamed a state
 the topic alone, the panel would silently show the wrong view (or none), and a
 sentence edited on one side only would tell the student two different things.
 
-So, byte for byte: the topic and the version; the six steps; the seven
+So, byte for byte: the topic and the version; the seven steps; the seven
 states; every code the robot can put into the state (``texts_de.BY_CODE`` and
 the service's own) with its German sentence, the format fields included; the
 target-removed button; the way-home button's label as the robot's refusal
@@ -126,11 +126,13 @@ class TheTopicTheVersionAndTheSteps(unittest.TestCase):
         match = re.findall(r"export const CALIBRATION_STATE_VERSION = (\d+);", _js_text(MODEL_JS))
         self.assertEqual(match, [str(_service_const(_service(), "STATE_VERSION"))])
 
-    def test_the_six_steps(self):
+    def test_the_seven_steps(self):
         # 'home' (X-TARGETSTART): the panel's way to the Grundstellung, where the arm check starts.
         # 'skip_arm_check' (owner request 2026-11-29): the camera measured alone, the arm not.
+        # 'handheld_skip_spot': „Diesen Platz überspringen“ of „Kamera mit der Tafel vermessen“.
         steps = _service_const(_service(), "STEPS")
-        self.assertEqual(steps, ("mat_check", "arm_check", "target_removed", "handheld", "home", "skip_arm_check"))
+        self.assertEqual(steps, ("mat_check", "arm_check", "target_removed", "handheld", "home", "skip_arm_check",
+                                 "handheld_skip_spot"))
         js = _js_frozen_object(MODEL_JS, "CALIBRATION_STEPS")
         self.assertEqual(sorted(js.values()), sorted(steps))
 
@@ -206,39 +208,52 @@ class TheCodesAndTheirSentences(unittest.TestCase):
             self.assertIn(letter, joined, letter)
 
 class TheKameraTafelHandheldStep(unittest.TestCase):
-    """The hand-held lens step with the Kamera-Tafel (2.41.4): the robot's hint line, its failure reasons, its
-    quality words, the area and edge names the hints use, and the live picture's topic — byte for byte on both
-    sides; and the state keys the robot puts into ``handheld`` are the ones the page reads."""
+    """„Kamera mit der Tafel vermessen“ (the Kamera-Tafel on the table): the robot's hint line, its failure
+    reasons, its quality words, its running sentences and the live picture's topic — byte for byte on both sides;
+    the state keys the robot puts into ``handheld`` are the ones the page reads; and the older robot's area and
+    edge names stay on the page for its view."""
 
     def test_the_hints_byte_for_byte(self):
         texts = _texts()
         self.assertEqual(_js_frozen_object(COPY_JS, "HANDHELD_HINTS_DE"), texts.HANDHELD_HINTS_DE)
         self.assertEqual(set(texts.HANDHELD_HINTS_DE), {
-            "show_board", "partial", "hold_still", "blurred", "same", "unneeded", "need_area", "need_tilt",
-            "need_near", "need_far", "need_more", "complete", "photo", "needs_more", "no_picture", "image_size"})
+            "place_flat", "place_stand", "partial", "plate_seen", "close", "in_place", "photo", "unsharp",
+            "unsharp_skip", "skipped", "needs_more", "complete", "no_picture", "image_size"})
 
     def test_the_failure_reasons_the_quality_words_and_needs_more(self):
         texts = _texts()
         self.assertEqual(_js_frozen_object(COPY_JS, "HANDHELD_FAILED_BY_REASON_DE"), texts.HANDHELD_FAILED_BY_REASON_DE)
-        self.assertEqual(set(texts.HANDHELD_FAILED_BY_REASON_DE), {"rms", "not_flat", "lens"})
+        self.assertEqual(set(texts.HANDHELD_FAILED_BY_REASON_DE), {"rms", "not_flat", "lens", "too_few"})
         self.assertEqual(_js_frozen_object(COPY_JS, "HANDHELD_QUALITY_DE"), texts.HANDHELD_QUALITY_DE)
         self.assertEqual(texts.HANDHELD_QUALITY_DE, {"very_good": "sehr gut", "good": "gut", "sufficient": "ausreichend"})
         self.assertEqual(_js_const_string(COPY_JS, "HANDHELD_NEEDS_MORE_DE"), texts.HANDHELD_NEEDS_MORE_DE)
 
-    def test_the_sentences_beyond_the_required_photos(self):
-        # From the 15th photo on the count is no longer the goal (a real kit read „Foto 21 von 21“ as finished).
+    def test_the_running_sentences(self):
+        # Every spot photographed: the robot names no count to reach any more, it solves.
         texts = _texts()
         self.assertEqual(_js_const_string(COPY_JS, "HANDHELD_RUNNING_ENOUGH_DE"), texts.HANDHELD_RUNNING_ENOUGH_DE)
-        self.assertEqual(_js_const_string(COPY_JS, "HANDHELD_PHOTO_ENOUGH_DE"), texts.HANDHELD_PHOTO_ENOUGH_DE)
         self.assertIn("{k}", texts.HANDHELD_RUNNING_ENOUGH_DE)
         self.assertNotIn("{n}", texts.HANDHELD_RUNNING_ENOUGH_DE)
-        self.assertNotIn("{n}", texts.HANDHELD_PHOTO_ENOUGH_DE)
+        js = _js_frozen_object(COPY_JS, "CALIBRATION_SENTENCES_DE")
+        self.assertEqual(js["handheld_running"], texts.HANDHELD_RUNNING_DE)
+        self.assertEqual(js["handheld_failed"], texts.HANDHELD_FAILED_DE)
+        for sentence in (texts.HANDHELD_RUNNING_DE, texts.HANDHELD_RUNNING_ENOUGH_DE, texts.HANDHELD_FAILED_DE,
+                         texts.GATE_LENS_DE):
+            self.assertIn("mit der Tafel vermessen", sentence)
+            self.assertNotIn("ruhig", sentence)
 
-    def test_the_area_and_edge_names(self):
+    def test_the_older_robot_s_area_and_edge_names_stay_on_the_page(self):
+        # A robot from 2.41.4 to 2.41.6 sends the guided set's progress; the page's KameraTafel view still names
+        # its areas and edges with these (the robot itself no longer has them).
+        self.assertEqual(_js_frozen_list(COPY_JS, "HANDHELD_AREA_ROWS_DE"), ["oben", "Mitte", "unten"])
+        self.assertEqual(_js_frozen_list(COPY_JS, "HANDHELD_AREA_COLS_DE"),
+                         ["ganz links", "links", "rechts", "ganz rechts"])
+        self.assertEqual(_js_frozen_object(COPY_JS, "HANDHELD_EDGES_DE"),
+                         {"left": "linke", "right": "rechte", "top": "obere", "bottom": "untere"})
+        self.assertEqual(_js_const_string(COPY_JS, "HANDHELD_PHOTO_ENOUGH_DE"), "Foto {k} – gut! {next}")
         texts = _texts()
-        self.assertEqual(_js_frozen_list(COPY_JS, "HANDHELD_AREA_ROWS_DE"), list(texts.HANDHELD_AREA_ROWS_DE))
-        self.assertEqual(_js_frozen_list(COPY_JS, "HANDHELD_AREA_COLS_DE"), list(texts.HANDHELD_AREA_COLS_DE))
-        self.assertEqual(_js_frozen_object(COPY_JS, "HANDHELD_EDGES_DE"), texts.HANDHELD_EDGES_DE)
+        for name in ("HANDHELD_AREA_ROWS_DE", "HANDHELD_AREA_COLS_DE", "HANDHELD_EDGES_DE", "HANDHELD_PHOTO_ENOUGH_DE"):
+            self.assertFalse(hasattr(texts, name), name)
 
     def test_the_live_picture_topic(self):
         self.assertEqual(_js_const_string(COPY_JS, "CALIBRATION_PREVIEW_TOPIC"),
@@ -248,10 +263,18 @@ class TheKameraTafelHandheldStep(unittest.TestCase):
     def test_the_handheld_keys_the_robot_sends_are_the_ones_the_page_reads(self):
         handheld = (AUTOCAL / "handheld.py").read_text(encoding="utf-8")
         model = _js_text(MODEL_JS)
-        for key in ("photos", "photos_needed", "areas_done", "tilts", "tilt_photos", "near", "far",
-                    "distance_photos", "next", "hint", "views", "views_needed", "cells", "cells_needed", "filled"):
+        for key in ("photos", "photos_needed", "plan", "spot", "ghost", "match", "view_rotation_deg", "hint"):
             self.assertIn(f"'{key}'", handheld, key)
             self.assertIn(f"h.{key}", model, key)
+        # each plan entry's and the ghost's keys
+        for key in ("name", "kind", "label_de", "status", "footprint", "facing_deg", "sheet", "foot", "image"):
+            self.assertIn(f"'{key}'", handheld, key)
+            self.assertRegex(model, rf"\b[a-z]+\.{key}\b", key)
+        # the six matches and the four statuses the robot writes, as the page accepts them
+        for word in ("'none'", "'partial'", "'plate_seen'", "'off'", "'close'", "'in_place'", "'open'", "'active'",
+                     "'done'", "'skipped'"):
+            self.assertIn(word, handheld, word)
+            self.assertIn(word, model, word)
         self.assertIn("progress['preview'] = {'topic': PREVIEW_TOPIC", SERVICE_PY.read_text(encoding="utf-8"))
         self.assertIn("h.preview", model)
         self.assertIn("raw.topic !== CALIBRATION_PREVIEW_TOPIC", model)

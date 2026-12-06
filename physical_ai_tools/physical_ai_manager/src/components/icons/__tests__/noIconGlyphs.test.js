@@ -290,6 +290,10 @@ export const INLINE_SVG_ALLOWED = Object.freeze({
   'src/components/Workshop/blocks/control.js':
     '@blockly/block-plus-minus\'s own ⊕/⊖ field images, byte-identical to the plugin\'s other blocks',
   'src/components/Workshop/blocks/destinations.js': 'the drive chip, whose play glyph IS iconMarkup(\'play\')',
+  'src/components/Workshop/calibration/TablePlanView.jsx':
+    'the ghost frame of the Kamera-Tafel over the camera picture',
+  'src/components/Workshop/calibration/SpotPictogram.jsx':
+    'a top-down sketch of the table, the robot, the tower and one resting spot',
 });
 
 function hasInlineSvg(source) {

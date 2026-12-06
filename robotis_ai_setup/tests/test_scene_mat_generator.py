@@ -44,6 +44,7 @@ probes are also checked on the 100-dpi PDF raster.
 
 import ast
 import contextlib
+import hashlib
 import importlib.util
 import io
 import math
@@ -684,8 +685,11 @@ class TheKameraTafel(unittest.TestCase):
     def test_the_white_edge_and_the_printed_words(self):
         texts = self.pdf['texts']
         self.assertIn('EduBotics Kamera-Tafel', texts)
-        self.assertIn('Flach auf Pappe kleben · nur am weißen Rand halten · Druckgröße egal', texts)
+        self.assertIn('Flach auf Pappe kleben · Druckgröße egal', texts)
         self.assertTrue(any('Marker 540–563' in t for t in texts), texts)
+        # the board rests on the table (owner decision D8): nobody holds it in the hand any more
+        self.assertTrue(any(t.endswith('für „Kamera mit der Tafel vermessen“ (beide Roboter)') for t in texts), texts)
+        self.assertFalse(any('von Hand' in t or 'Rand halten' in t for t in texts), texts)
         self.assertEqual(self.tafel.page_conflicts(self.tafel.layout()), [])
         u0, v0, u1, v1 = self.tafel.tag_area_box()
         # at least 2 cm of white around the grid's quiet zone for the thumbs, on every side
@@ -715,6 +719,17 @@ class TheKameraTafel(unittest.TestCase):
         found = _aruco_read(np.ascontiguousarray(_gray(pdf)[::3, ::3]))     # read at 100 dpi
         self.assertEqual(sorted(t for t, _q in found), list(range(540, 564)))
         self.assertEqual(pdf['texts'], self.pdf['texts'])
+
+
+class TheKameraTafelOnThePage(unittest.TestCase):
+
+    def test_the_page_ships_the_kamera_tafel_byte_for_byte(self):
+        """„Kamera-Tafel drucken (PDF)“ in the calibration panel serves the kit's own file (the repository is
+        private, the classroom kit reaches no school without it)."""
+        page = REPO / 'physical_ai_tools' / 'physical_ai_manager' / 'public' / 'kamera_tafel.pdf'
+        self.assertTrue(page.is_file(), page)
+        self.assertEqual(hashlib.sha256(page.read_bytes()).hexdigest(),
+                         hashlib.sha256((KIT / 'kamera_tafel.pdf').read_bytes()).hexdigest())
 
 
 class GenerateApriltagsRefusesReservedIds(unittest.TestCase):

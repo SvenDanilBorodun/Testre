@@ -62,10 +62,10 @@ export const CALIBRATION_SENTENCES_DE = Object.freeze({
     'Der Arm-Check konnte zu wenige Posen auswerten ({k} von {n}). Bitte für gleichmäßiges Licht '
     + 'sorgen, den Tisch frei räumen und den Arm-Check wiederholen.',
   lens:
-    'Die Kamera konnte nicht genau genug vermessen werden. Bitte „Kamera von Hand vermessen“ '
+    'Die Kamera konnte nicht genau genug vermessen werden. Bitte „Kamera mit der Tafel vermessen“ '
     + 'starten.',
   rms:
-    'Die Kamera konnte nicht genau genug vermessen werden. Bitte „Kamera von Hand vermessen“ '
+    'Die Kamera konnte nicht genau genug vermessen werden. Bitte „Kamera mit der Tafel vermessen“ '
     + 'starten.',
   tower:
     'Die Kamera sitzt nicht an ihrem Platz am Turm oder schaut in die falsche Richtung. Bitte '
@@ -93,16 +93,17 @@ export const CALIBRATION_SENTENCES_DE = Object.freeze({
   confirm_target_removed: 'Bitte das Kalibrier-Ziel jetzt vom Greifer abnehmen.',
   check_failed: 'Die Kalibrierung konnte gerade nicht geprüft werden. Bitte noch einmal versuchen.',
   handheld_running:
-    'Kamera von Hand vermessen: Foto {k} von {n}. Halte die Kamera-Tafel bitte ruhig – die Fotos macht '
-    + 'der Roboter selbst.',
+    'Kamera mit der Tafel vermessen: Foto {k} von {n}. Lege die Tafel nacheinander auf die gezeigten '
+    + 'Plätze – die Fotos macht der Roboter selbst.',
   handheld_done: 'Kamera vermessen (Qualität: {quality}). Bitte jetzt den Arm-Check starten.',
   handheld_failed:
-    'Die Kamera konnte nicht vermessen werden. Bitte „Kamera von Hand vermessen“ noch einmal starten.',
+    'Die Kamera konnte nicht vermessen werden. Bitte „Kamera mit der Tafel vermessen“ noch einmal starten.',
 });
 
-// The hand-held lens step with the Kamera-Tafel (2.41.4): texts_de.HANDHELD_* byte for byte. The robot sends its
-// hint line (`handheld.hint.message_de`) and its sentence with every state; these are the page's copy for a state
-// that arrives without one, and the names the picture's areas carry.
+// „Kamera mit der Tafel vermessen“ (the Kamera-Tafel on the table): texts_de.HANDHELD_* byte for byte. The robot
+// sends its hint line (`handheld.hint.message_de`) and its sentence with every state; these are the page's copy
+// for a state that arrives without one. The area and edge names and HANDHELD_PHOTO_ENOUGH_DE are page-only: the
+// KameraTafel view of a robot from 2.41.4 to 2.41.6 (its guided hand-held set) still names its areas with them.
 export const HANDHELD_QUALITY_DE = Object.freeze({
   very_good: 'sehr gut',
   good: 'gut',
@@ -110,22 +111,21 @@ export const HANDHELD_QUALITY_DE = Object.freeze({
 });
 export const HANDHELD_FAILED_BY_REASON_DE = Object.freeze({
   rms:
-    'Die Fotos waren zu unscharf. Bitte bei gutem Licht wiederholen und die Kamera-Tafel jeweils ruhig '
-    + 'halten, bis das Foto gemacht ist.',
-  not_flat:
-    'Die Kamera-Tafel ist nicht flach genug. Bitte flach auf feste Pappe kleben, nur am weißen Rand '
-    + 'halten und wiederholen.',
+    'Die Fotos waren nicht scharf genug. Bitte für gutes Licht ohne Spiegelung auf der Tafel sorgen und '
+    + '„Kamera mit der Tafel vermessen“ wiederholen.',
+  not_flat: 'Die Kamera-Tafel ist nicht flach genug. Bitte flach auf feste Pappe kleben und wiederholen.',
   lens:
     'Die gemessenen Werte passen nicht zur Turm-Kamera. Bitte prüfen, ob die Turm-Kamera angeschlossen '
-    + 'ist, und „Kamera von Hand vermessen“ wiederholen.',
+    + 'ist, und „Kamera mit der Tafel vermessen“ wiederholen.',
+  too_few:
+    'Es haben zu wenige Plätze geklappt. Bitte „Kamera mit der Tafel vermessen“ noch einmal starten und '
+    + 'möglichst keinen Platz überspringen.',
 });
-export const HANDHELD_NEEDS_MORE_DE = 'Ein paar Fotos passten nicht zu den anderen – bitte noch ein paar Fotos '
-  + 'machen.';
-// From the 15th photo on (texts_de.HANDHELD_RUNNING_ENOUGH_DE / HANDHELD_PHOTO_ENOUGH_DE): the count is no longer
-// the goal, the set waits only for what is still missing („Foto 21 von 21“ read as finished while it was not).
-export const HANDHELD_RUNNING_ENOUGH_DE = 'Kamera von Hand vermessen: {k} Fotos – das sind genug. Was noch fehlt, '
-  + 'zeigen die Felder und Punkte ohne Haken. Halte die Kamera-Tafel bitte ruhig – die Fotos macht der Roboter '
-  + 'selbst.';
+export const HANDHELD_NEEDS_MORE_DE = 'Ein paar Fotos passten nicht zu den anderen – bitte diese Plätze noch einmal.';
+// Every spot photographed (texts_de.HANDHELD_RUNNING_ENOUGH_DE): no count to reach any more, the solve runs.
+export const HANDHELD_RUNNING_ENOUGH_DE = 'Kamera mit der Tafel vermessen: alle {k} Fotos sind gemacht – die Kamera '
+  + 'wird jetzt vermessen, bitte kurz warten …';
+// Page-only: the photo hint of a robot from 2.41.4 to 2.41.6 beyond its 15th photo.
 export const HANDHELD_PHOTO_ENOUGH_DE = 'Foto {k} – gut! {next}';
 export const HANDHELD_AREA_ROWS_DE = Object.freeze(['oben', 'Mitte', 'unten']);
 export const HANDHELD_AREA_COLS_DE = Object.freeze(['ganz links', 'links', 'rechts', 'ganz rechts']);
@@ -136,20 +136,23 @@ export const HANDHELD_EDGES_DE = Object.freeze({
   bottom: 'untere',
 });
 export const HANDHELD_HINTS_DE = Object.freeze({
-  show_board: 'Halte die Kamera-Tafel ins Bild – bitte nur am weißen Rand.',
-  partial: 'Halte die ganze Tafel ins Bild und verdecke keine Marker mit den Fingern.',
-  hold_still: 'Bitte ruhig halten …',
-  blurred: 'Verwackelt – bitte noch einmal ruhig halten.',
-  same: 'Dieses Foto gibt es schon – halte die Tafel an eine andere Stelle oder schräger.',
-  unneeded: 'Dieses Foto hilft nicht mehr weiter – bitte dem nächsten Hinweis folgen.',
-  need_area: 'Schiebe die Tafel ins markierte Feld ({area}), bis ihre Marker es berühren.',
-  need_tilt: 'Halte die Tafel schräg: die im Bild {edge} Kante deutlich tiefer.',
-  need_near: 'Näher ran: Halte die Tafel höher, näher an die Kamera.',
-  need_far: 'Weiter weg: Halte die Tafel tiefer, näher zum Tisch.',
-  need_more: 'Noch {k} Fotos: Halte die Tafel an andere Stellen, auch schräg.',
-  complete: 'Fertig fotografiert – die Kamera wird jetzt vermessen, bitte kurz warten …',
+  place_flat: 'Platz {k} von {n} – {label}. Lege die Tafel flach in den leuchtenden Rahmen, Marker nach oben.',
+  place_stand:
+    'Platz {k} von {n} – {label}. Stelle die Tafel mit der langen Kante in den leuchtenden Rahmen, '
+    + 'Marker zur Kamera, und stütze sie hinten ab (ein Buch, ein Mäppchen oder ein Finger oben am '
+    + 'Rand).',
+  partial: 'Die Kamera sieht nur einen Teil der Tafel – lege sie ganz in den Rahmen und verdecke keine Marker.',
+  plate_seen: 'Das ist das Kalibrier-Ziel vom Greifer – für diesen Schritt brauchst du die Kamera-Tafel.',
+  close: 'Fast – schiebe oder drehe die Tafel noch etwas, bis die Marker grün werden.',
+  in_place: 'Passt! Das Foto kommt gleich …',
   photo: 'Foto {k} von {n} – gut! {next}',
-  needs_more: 'Ein paar Fotos passten nicht zu den anderen – bitte noch ein paar Fotos machen.',
+  unsharp:
+    'Das Foto war nicht scharf – gleich noch ein Versuch. Mehr Licht hilft, Spiegelungen auf der Tafel '
+    + 'stören.',
+  unsharp_skip: 'Hier gelingt kein scharfes Foto – drücke „Diesen Platz überspringen“.',
+  skipped: 'Platz übersprungen. {next}',
+  needs_more: 'Ein paar Fotos passten nicht zu den anderen – bitte diese Plätze noch einmal.',
+  complete: 'Fertig fotografiert – die Kamera wird jetzt vermessen, bitte kurz warten …',
   no_picture: 'Die Turm-Kamera liefert kein Bild. Bitte das USB-Kabel der Kamera prüfen.',
   image_size: 'Das Kamerabild passt nicht zur Kalibrierung (Bildgröße). Bitte die Umgebung neu starten.',
 });
@@ -202,14 +205,15 @@ export const CALIBRATION_DE = Object.freeze({
   STOP: 'Stopp',
   ARM_CHECK_PROGRESS: 'Fortschritt des Arm-Checks',
   CAPTURED: '{k} Posen erfasst',
-  HANDHELD_START: 'Kamera von Hand vermessen',
+  HANDHELD_START: 'Kamera mit der Tafel vermessen',
   HANDHELD_CANCEL: 'Abbrechen',
   // A robot from before 2.41.4 (no live picture): its step still uses the clip-on target.
   HANDHELD_HINT: 'Halte das Kalibrier-Ziel ruhig in jeden Bildbereich – einmal nah und einmal weiter weg.',
   HANDHELD_GRID: 'Erfasste Bildbereiche',
   HANDHELD_CELL_NEAR: 'nah',
   HANDHELD_CELL_FAR: 'weiter weg',
-  // The Kamera-Tafel (2.41.4): the live picture, its areas, the progress.
+  // The Kamera-Tafel held in front of the camera (a robot from 2.41.4 to 2.41.6): the live picture, its areas, the
+  // progress.
   HANDHELD_INTRO: 'Halte die Kamera-Tafel vor die Kamera, nur am weißen Rand. Der Arm bewegt sich nicht. Der '
     + 'Roboter macht die Fotos selbst, sobald du die Tafel kurz ruhig hältst, und sagt dir, wohin als Nächstes.',
   HANDHELD_PICTURE: 'Was die Turm-Kamera sieht',
@@ -224,6 +228,19 @@ export const CALIBRATION_DE = Object.freeze({
     bottom: 'unten tiefer' }),
   HANDHELD_NEAR: 'Nah: {k} von {n}',
   HANDHELD_FAR: 'Weit: {k} von {n}',
+  // „Kamera mit der Tafel vermessen“: the board rests on the table at the spots the glowing frame shows.
+  TABLE_INTRO: 'Die Tafel bleibt auf dem Tisch: Lege oder stelle sie nacheinander auf die Plätze, die der leuchtende '
+    + 'Rahmen im Bild zeigt. Werden die Marker grün, macht der Roboter das Foto selbst. Der Arm bewegt sich nicht.',
+  TABLE_PDF: 'Kamera-Tafel drucken (PDF)',
+  TABLE_PDF_HINT: 'A4 quer, beliebige Größe, flach auf feste Pappe kleben.',
+  TABLE_ROTATE: 'Bild drehen',
+  TABLE_SKIP: 'Diesen Platz überspringen',
+  TABLE_PLAN: 'Plätze für die Tafel',
+  TABLE_GHOST: 'Hierhin kommt die Tafel',
+  TABLE_SPOT_DONE: 'erledigt',
+  TABLE_SPOT_SKIPPED: 'übersprungen',
+  TABLE_SPOT_OPEN: 'noch offen',
+  TABLE_SPOT_ACTIVE: 'jetzt',
   DETAILS: 'Details',
   DETAIL_POSES: 'Ausgewertete Posen',
   DETAIL_RMS: 'Bildfehler',
@@ -259,10 +276,10 @@ export const CALIBRATION_DE = Object.freeze({
     'Direkt neben dem Kameraturm lehnt der Roboter einige Bewegungen ab, die mit Arm-Check gingen.',
   ]),
   SKIP_LATER: 'Den Arm-Check kannst du jederzeit nachholen – hier unter „Kalibrierung“.',
-  SKIP_NEEDS_LENS: 'Zuerst muss die Kamera von Hand vermessen werden – der Arm bewegt sich dabei nicht. Halte dazu '
-    + 'die Kamera-Tafel (oder das Kalibrier-Ziel) in der Hand vor die Kamera.',
-  SKIP_NEEDS_LENS_BELOW: 'Zuerst muss die Kamera von Hand vermessen werden – der Arm bewegt sich dabei nicht '
-    + '(„Kamera von Hand vermessen“ unten).',
+  SKIP_NEEDS_LENS: 'Zuerst muss die Kamera mit der Tafel vermessen werden – der Arm bewegt sich dabei nicht. Die '
+    + 'Kamera-Tafel bleibt dazu auf dem Tisch; der Roboter zeigt, wohin sie kommt.',
+  SKIP_NEEDS_LENS_BELOW: 'Zuerst muss die Kamera mit der Tafel vermessen werden – der Arm bewegt sich dabei nicht '
+    + '(„Kamera mit der Tafel vermessen“ unten).',
   SKIP_CONFIRM: 'Ich habe die Risiken verstanden.',
   SKIP_GO: 'Ohne Arm-Check fortfahren',
   SKIP_CANCEL: 'Abbrechen',

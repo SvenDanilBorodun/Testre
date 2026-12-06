@@ -11,16 +11,18 @@
 // (calibrationModel's `canSkipArmCheck`). Collapsed it is one quiet button;
 // open it names the risks, asks for „Ich habe die Risiken verstanden" and only
 // then sends step `skip_arm_check`. The robot needs a MEASURED lens for it:
-// until it reports one (`skipLensReady`) the box says so. „Kamera von Hand
+// until it reports one (`skipLensReady`) the box says so. „Kamera mit der Tafel
 // vermessen" (the handheld step — the arm does not move there either) is
-// always in reach from the box — beside the press, or, when the panel already
-// shows that button, named instead of shown twice — since a refused skip can
+// always in reach from the box — beside the press with the print of the board,
+// or, when the panel already shows that button, named instead of shown twice —
+// since a refused skip can
 // ask for it with a lens ready too (a camera swapped for another unit). The
 // robot judges everything again; a refusal reads its own sentence (the
 // panel's `answer`).
 
 import React, { useEffect, useState } from 'react';
 import Icon from '../../icons/Icon';
+import KameraTafelLink from './KameraTafelLink';
 import { CALIBRATION_DE } from './calibrationCopy';
 
 const SECONDARY = 'inline-flex items-center gap-1.5 px-3 py-1.5 text-sm rounded-md border '
@@ -118,6 +120,7 @@ function SkipArmCheckView({ view, blockedReason = null, pending = false, onSkip,
             {CALIBRATION_DE.HANDHELD_START}
           </button>
         )}
+        {!view.canStartHandheld && <KameraTafelLink />}
         <button
           type="button"
           className={SECONDARY}

@@ -1040,11 +1040,14 @@ class SceneCalibration:
         program; nothing is written. While the handheld step is under way: end
         it, nothing is written, the state is the one before the step — refused
         (``HANDHELD_ALREADY_ENDED_DE``) once the step's last state is decided
-        (``run.final``: the lens file or the failure is being written). ``None``
-        when neither is under way."""
+        (``run.final``: the lens file or the failure is being written); a second
+        cancel of a cancelled step that is still ending gives the same answer
+        again. ``None`` when neither is under way."""
         with self._lock:
             hand = self._handheld
             if hand is not None:
+                if hand.cancelled:       # pressed again while the cancelled step's solve still runs: still stopped
+                    return True, HANDHELD_STOPPED_DE
                 if hand.final:           # the result is being written: a cancel can no longer undo it
                     return False, _t.HANDHELD_ALREADY_ENDED_DE
                 hand.cancelled = True
@@ -1466,13 +1469,15 @@ class SceneCalibration:
 
     def _set_final_state(self, run, state, code, message, **kw):
         """The step's last state, written in the lock hold that marks the run ``final`` (nothing after it may
-        publish ``handheld_running``); a cancelled run keeps the state its cancel restored."""
+        publish ``handheld_running``); a cancelled run keeps the state its cancel restored. ``True`` when the
+        state was written: only then may the caller log its sentence (a cancel in between logs nothing)."""
         with self._lock:
             if run.cancelled:
-                return
+                return False
             run.final = True
             self._state = self._state_dict(state, code, message, **kw)
         self._on_state(self.state())
+        return True
 
     def _start_capture_loop(self, run):
         """Start the capture thread under a new loop number: a loop asleep when a ``needs_more`` resumed the capture
@@ -1583,8 +1588,8 @@ class SceneCalibration:
             handheld.pop('preview', None)
             handheld['failure'] = 'too_few'
             self._log_internal(f'handheld too few: {photos} photos, skipped {list(skipped)}')
-            self._log(message)
-            self._set_final_state(run, 'needs_arm_check', 'handheld_failed', message, handheld=handheld)
+            if self._set_final_state(run, 'needs_arm_check', 'handheld_failed', message, handheld=handheld):
+                self._log(message)
         finally:
             self._close_handheld(run)
 
@@ -1656,9 +1661,9 @@ class SceneCalibration:
                     run.capture.note('needs_more', self._clock())
                     run.solving = False
                     run.resumes += 1
-                    resumed = True
                 self._set_handheld_running(run)
                 self._start_capture_loop(run)
+                resumed = True           # only now: a restart that raised ends the step in ``finally`` below
                 return
             handheld = self._handheld_progress(run, self._clock())
             handheld.pop('hint', None)
@@ -1676,13 +1681,13 @@ class SceneCalibration:
                 self._set_final_state(run, 'needs_arm_check', 'handheld_done', result.message_de, handheld=handheld)
             else:
                 handheld['failure'] = result.code
-                self._log(result.message_de)
-                self._set_final_state(run, 'needs_arm_check', 'handheld_failed', result.message_de,
-                                      handheld=handheld)
+                if self._set_final_state(run, 'needs_arm_check', 'handheld_failed', result.message_de,
+                                         handheld=handheld):
+                    self._log(result.message_de)
         except Exception as e:  # noqa: BLE001 — a solve that raised writes nothing
             self._log_internal(f'handheld solve failed: {type(e).__name__}: {e}')
-            self._log(_t.HANDHELD_FAILED_DE)
-            self._set_final_state(run, 'needs_arm_check', 'handheld_failed', _t.HANDHELD_FAILED_DE)
+            if self._set_final_state(run, 'needs_arm_check', 'handheld_failed', _t.HANDHELD_FAILED_DE):
+                self._log(_t.HANDHELD_FAILED_DE)
         finally:
             if not resumed:
                 self._close_handheld(run)

@@ -1937,6 +1937,85 @@ def test_a_cancel_once_the_result_is_being_written_is_refused(tmp_path, monkeypa
         monkeypatch.undo()
 
 
+def test_a_resume_that_raises_still_ends_the_step_and_releases_everything(tmp_path, monkeypatch):
+    """FAILS FIRST (independent review 2026-12-06, m1): a ``needs_more`` resume marked itself resumed before it
+    restarted the capture; when the restart raised, the failure was written, the ``finally`` skipped the close,
+    and the step stayed claimed with its camera held — a cancel answered „schon zu Ende“, a new start „beschäftigt“,
+    until a node restart. The step now counts as resumed only once its capture really runs again."""
+    env = _handheld_env('v1', tmp_path)
+    monkeypatch.setattr(HH, 'solve', lambda photos, **kw: HH.Result(
+        False, 'needs_more', T.HANDHELD_NEEDS_MORE_DE, {}, 0.9, {}, dropped=(0,)))
+    assert env.svc.start('handheld')[0]
+    work = []
+    env.svc._start_thread = lambda target, name: work.append(target) if name == SV.WORK_THREAD else None
+    _complete(env, np.random.default_rng(36))
+    assert len(work) == 1 and env.svc._handheld.solving
+
+    def no_thread(_run):
+        raise RuntimeError('no thread')
+    env.svc._start_capture_loop = no_thread
+    work[0]()                                                     # the solve answers needs_more; the restart raises
+    assert env.svc._handheld is None and env.svc.cancel() is None
+    assert env.svc.state()['code'] == 'handheld_failed'
+    assert env.camera.holds == 0 and env.mode.calls == ['claim', 'release']
+
+
+def test_a_second_cancel_during_the_solve_still_answers_stopped(tmp_path, monkeypatch):
+    """FAILS FIRST (independent review 2026-12-06, m2): a second press of „Abbrechen“ while the cancelled step's
+    solve still ran read „Das Vermessen ist schon zu Ende – Abbrechen ändert nichts mehr.“ although the step was
+    cancelled and nothing is written. A cancel of a cancelled step gives the cancel's own answer again."""
+    env = _handheld_env('v1', tmp_path)
+    real = HH.solve
+    answers = []
+
+    def cancelled_twice(photos, **kw):
+        out = real(photos, **kw)
+        answers.append(env.svc.cancel())
+        answers.append(env.svc.cancel())
+        return out
+    monkeypatch.setattr(HH, 'solve', cancelled_twice)
+    assert env.svc.start('handheld')[0]
+    _complete(env, np.random.default_rng(36))
+    assert answers == [(True, SV.HANDHELD_STOPPED_DE)] * 2
+    assert HH.read(str(tmp_path), (W, H), camera_profile_id=CAM_ID) is None
+    assert env.svc._handheld is None and env.svc.cancel() is None
+
+
+@pytest.mark.parametrize('ending', ('failure', 'exception'))
+def test_a_cancel_before_a_failure_is_written_leaves_no_failure_in_the_protokoll(ending, tmp_path, monkeypatch):
+    """FAILS FIRST (independent review 2026-12-06, m3): on the failure path (and when the solve raised) the failure
+    sentence went to the Protokoll before the last state was decided; a cancel landing in between left that
+    sentence in the Protokoll while the state went back and the cancel said „nichts gespeichert“. The sentence
+    is logged only when the failure state is really written."""
+    env = _handheld_env('v1', tmp_path)
+    before = env.svc.state()['code']
+    if ending == 'failure':
+        monkeypatch.setattr(HH, 'solve', lambda photos, **kw: HH.Result(
+            False, 'lens', T.HANDHELD_FAILED_BY_REASON_DE['lens'], {}, 0.9, {}))
+    assert env.svc.start('handheld')[0]
+    answers, logged_at_cancel = [], []
+    log = env.svc._log_internal
+
+    def log_then_cancel(text):
+        if answers:
+            log(text)
+            return
+        if ending == 'exception' and text.startswith('handheld solve '):
+            answers.append(env.svc.cancel())
+            logged_at_cancel.append(len(env.logs))
+            raise RuntimeError('the solve log line failed')
+        log(text)
+        if ending == 'failure' and text.startswith('handheld solve '):
+            answers.append(env.svc.cancel())
+            logged_at_cancel.append(len(env.logs))
+    env.svc._log_internal = log_then_cancel
+    _complete(env, np.random.default_rng(36))
+    assert answers == [(True, SV.HANDHELD_STOPPED_DE)]
+    assert env.logs[logged_at_cancel[0]:] == [], env.logs[logged_at_cancel[0]:]
+    assert env.svc.state()['code'] == before and env.svc._handheld is None
+    assert env.camera.holds == 0 and env.mode.calls == ['claim', 'release']
+
+
 def test_a_cancel_just_before_the_step_ends_keeps_the_state_it_restored(tmp_path):
     """The cancel that arrives after the step decided to end but before it wrote its last state (here: too few
     photos, between its own cancel check and the failure) wins: the state is the one before the step, as the
@@ -1948,15 +2027,20 @@ def test_a_cancel_just_before_the_step_ends_keeps_the_state_it_restored(tmp_path
     answers = []
     log = env.svc._log_internal
 
+    logged_at_cancel = []
+
     def log_then_cancel(text):
         log(text)
         if text.startswith('handheld too few'):
             answers.append(env.svc.cancel())
+            logged_at_cancel.append(len(env.logs))
     env.svc._log_internal = log_then_cancel
     while env.svc._handheld is not None:
         env.svc.start('handheld_skip_spot')
     assert answers == [(True, SV.HANDHELD_STOPPED_DE)]
     assert env.svc.state()['code'] == before
+    # and, since the independent review of 2026-12-06 (m3), no failure sentence in the Protokoll either
+    assert env.logs[logged_at_cancel[0]:] == [], env.logs[logged_at_cancel[0]:]
 
 
 def test_a_capture_loop_asleep_when_the_capture_resumed_stops(tmp_path, monkeypatch):

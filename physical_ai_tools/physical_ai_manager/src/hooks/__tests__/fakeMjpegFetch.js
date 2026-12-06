@@ -60,7 +60,8 @@ export function installFakeMjpegFetch({ respond = () => null } = {}) {
   };
 
   const fetchMock = vi.fn((url, init = {}) => {
-    const req = { url: String(url), init, aborted: false, controller: null, ended: false };
+    // `at`: when it was sent (Date.now(), faked under fake timers), for rate checks.
+    const req = { url: String(url), init, aborted: false, controller: null, ended: false, at: Date.now() };
     requests.push(req);
     const { signal } = init;
     const answer = respond(req.url);
@@ -141,6 +142,18 @@ export function installFakeMjpegFetch({ respond = () => null } = {}) {
       URL.revokeObjectURL = originals.revoke;
     },
   };
+}
+
+/** The most requests sent within any half-open window of `windowMs`. */
+export function mostInAnyWindow(requests, windowMs) {
+  const times = requests.map((r) => r.at).sort((a, b) => a - b);
+  let most = 0;
+  times.forEach((t, i) => {
+    let n = 0;
+    for (let j = i; j < times.length && times[j] < t + windowMs; j += 1) n += 1;
+    most = Math.max(most, n);
+  });
+  return most;
 }
 
 /** The `t` token of a stream request URL. */

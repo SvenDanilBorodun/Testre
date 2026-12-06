@@ -22,7 +22,7 @@
 // hidden): its reader (hooks/useMjpegStream) keeps reconnecting, and when the
 // picture comes back (`onStreamRecovered`) the tile shows it again (2.41.9).
 // While /edubotics/signal_status says the camera delivers (`ok`, `slow`), a lost
-// picture reconnects at once instead of waiting out the reader's backoff.
+// picture gets a fresh backoff instead of waiting out a long one.
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import ImageGridCell from '../ImageGridCell';

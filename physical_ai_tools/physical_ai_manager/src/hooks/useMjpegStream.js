@@ -32,8 +32,13 @@
 // caller says `paused` (a picture that cannot come for a while, the calibration
 // preview while the robot solves: the last frame stays and no notice is shown),
 // and connects again when it shows. A caller that knows the picture's SOURCE is
-// alive (`sourceLive`) makes a lost picture reconnect at once and every
-// SOURCE_LIVE_RETRY_MS instead of waiting out the backoff. It answers
+// alive (`sourceLive`) makes a lost picture reconnect (a fresh backoff) without
+// waiting out a long backoff: such a reset comes at the earliest
+// SOURCE_LIVE_RETRY_MS after the current failure sequence began (or the last
+// reset), and every SOURCE_LIVE_RETRY_MS while the picture stays lost — so
+// against a server that keeps refusing, ANY pattern of `sourceLive` (a badge
+// flapping every second included) sends at most four requests in any 5 s
+// (0, 0.5, 1.5, 3.5 s after each reset). It answers
 // `{ status, lost, reconnect }`: `status` is
 // 'connecting' | 'live' | 'reconnecting', `lost` turns true once it has been
 // reconnecting for RECONNECT_NOTICE_MS without a frame; both are set in state
@@ -128,7 +133,9 @@ function createBlobSlot(getImg) {
 
 // One reader for one URL: the connection, its watchdog, the reconnect wait and
 // the lost notice. Plain closures; the hook only starts and disposes it.
-function startReader({ url, getImg, stallMs, startDelayMs, nextAttempt, report, paused: initiallyPaused }) {
+function startReader({
+  url, getImg, stallMs, startDelayMs, nextAttempt, report, paused: initiallyPaused, sourceLive: initiallyLive,
+}) {
   let disposed = false;
   let ctrl = null;
   let watchdog = null;
@@ -140,6 +147,13 @@ function startReader({ url, getImg, stallMs, startDelayMs, nextAttempt, report, 
   let docHidden = hiddenNow();
   let paused = Boolean(initiallyPaused);
   const isHeld = () => docHidden || paused;
+  // The caller knows the picture's source is alive: a lost picture is nudged.
+  let sourceLive = initiallyLive === true;
+  let sourceTimer = null;
+  // When the current failure sequence began (the first failure after a frame,
+  // a start or a reset): a source-live nudge never comes sooner after it than
+  // SOURCE_LIVE_RETRY_MS, which bounds the requests per 5 s for any pattern.
+  let sequenceStartedAt = -Infinity;
   const blobs = createBlobSlot(getImg);
 
   const setPhase = (next) => { phase = next; report.status(next); };
@@ -151,12 +165,45 @@ function startReader({ url, getImg, stallMs, startDelayMs, nextAttempt, report, 
   function markReconnecting() {
     setPhase('reconnecting');
     if (!lostTimer && !report.isLost()) {
-      lostTimer = setTimeout(() => { lostTimer = null; if (!disposed) report.lost(true); }, RECONNECT_NOTICE_MS);
+      lostTimer = setTimeout(() => {
+        lostTimer = null;
+        if (disposed) return;
+        report.lost(true);
+        scheduleNudge();
+      }, RECONNECT_NOTICE_MS);
     }
+  }
+
+  function clearSourceTimer() {
+    if (sourceTimer) { clearTimeout(sourceTimer); sourceTimer = null; }
+  }
+
+  // A lost picture with a live source: reset the backoff and connect, at the
+  // earliest SOURCE_LIVE_RETRY_MS after the current sequence began, then every
+  // SOURCE_LIVE_RETRY_MS while it stays lost and the source live.
+  function nudge() {
+    if (disposed || isHeld() || !sourceLive || !report.isLost()) return;
+    failures = 0;
+    sequenceStartedAt = Date.now(); // a reset is the start of a new sequence
+    closeConnection();
+    clearRetry();
+    connect();
+    scheduleNudge();
+  }
+
+  function scheduleNudge() {
+    if (sourceTimer || disposed || isHeld() || !sourceLive || !report.isLost()) return;
+    const wait = Math.max(0, sequenceStartedAt + SOURCE_LIVE_RETRY_MS - Date.now());
+    if (wait === 0) {
+      nudge();
+      return;
+    }
+    sourceTimer = setTimeout(() => { sourceTimer = null; nudge(); }, wait);
   }
 
   function markLive() {
     clearLostTimer();
+    clearSourceTimer();
     report.lost(false);
     setPhase('live');
   }
@@ -183,6 +230,7 @@ function startReader({ url, getImg, stallMs, startDelayMs, nextAttempt, report, 
     if (disposed || c !== ctrl) return;
     closeConnection();
     failures += 1;
+    if (failures === 1) sequenceStartedAt = Date.now();
     markReconnecting();
     if (!isHeld()) connectLater(reconnectDelayMs(failures));
   }
@@ -265,6 +313,7 @@ function startReader({ url, getImg, stallMs, startDelayMs, nextAttempt, report, 
       closeConnection();
       clearRetry();
       clearLostTimer();
+      clearSourceTimer();
     } else if (!held && wasHeld) {
       failures = 0;
       if (phase !== 'connecting') markReconnecting();
@@ -302,11 +351,19 @@ function startReader({ url, getImg, stallMs, startDelayMs, nextAttempt, report, 
       if (want) report.lost(false);
       changeHold(() => { paused = want; });
     },
+    setSourceLive(next) {
+      const want = next === true;
+      if (want === sourceLive || disposed) return;
+      sourceLive = want;
+      if (want) scheduleNudge();
+      else clearSourceTimer();
+    },
     dispose() {
       disposed = true;
       closeConnection();
       clearRetry();
       clearLostTimer();
+      clearSourceTimer();
       if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisibility);
       blobs.clear();
     },
@@ -318,8 +375,9 @@ function startReader({ url, getImg, stallMs, startDelayMs, nextAttempt, report, 
  * Options: `enabled` (default true), `stallMs` (default FRAME_STALL_MS),
  * `startDelayMs` (default 0: the first connection waits this long), `paused`
  * (default false: no connection, the last frame kept, no notice), `sourceLive`
- * (true: the picture's source is known alive, so a lost picture reconnects at
- * once and every SOURCE_LIVE_RETRY_MS; anything else changes nothing).
+ * (true: the picture's source is known alive, so a lost picture gets a fresh
+ * backoff at the earliest SOURCE_LIVE_RETRY_MS after its failures began and
+ * then every SOURCE_LIVE_RETRY_MS; anything else changes nothing).
  */
 export default function useMjpegStream(url, imgRef, {
   enabled = true,
@@ -341,6 +399,11 @@ export default function useMjpegStream(url, imgRef, {
     pausedRef.current = Boolean(paused);
     if (readerRef.current) readerRef.current.setPaused(paused);
   }, [paused]);
+  const sourceLiveRef = useRef(sourceLive === true);
+  useEffect(() => {
+    sourceLiveRef.current = sourceLive === true;
+    if (readerRef.current) readerRef.current.setSourceLive(sourceLive === true);
+  }, [sourceLive]);
 
   // Stable reporters: state is written only when a value changes.
   const reportRef = useRef(null);
@@ -381,6 +444,7 @@ export default function useMjpegStream(url, imgRef, {
       },
       report,
       paused: pausedRef.current,
+      sourceLive: sourceLiveRef.current,
     });
     readerRef.current = reader;
     return () => {
@@ -392,15 +456,6 @@ export default function useMjpegStream(url, imgRef, {
   const reconnect = useCallback(() => {
     if (readerRef.current) readerRef.current.reconnect();
   }, []);
-
-  // A lost picture whose source is alive: the outage was the stream's, so do
-  // not wait out a backoff of up to 15 s; try now, and again while it stays lost.
-  useEffect(() => {
-    if (!lost || sourceLive !== true) return undefined;
-    reconnect();
-    const timer = setInterval(reconnect, SOURCE_LIVE_RETRY_MS);
-    return () => clearInterval(timer);
-  }, [lost, sourceLive, reconnect]);
 
   return { status, lost, reconnect };
 }

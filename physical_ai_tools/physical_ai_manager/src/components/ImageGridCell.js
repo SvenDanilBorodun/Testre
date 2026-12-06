@@ -91,8 +91,9 @@ export default function ImageGridCell({
   // (the reader reconnected by itself), so the parent can drop its fallback.
   onStreamRecovered,
   // Optional: true while the page knows this camera is delivering (the
-  // Aufnahme page's /edubotics/signal_status), so a lost picture reconnects at
-  // once instead of waiting out the reader's backoff. Undefined changes nothing.
+  // Aufnahme page's /edubotics/signal_status), so a lost picture gets a fresh
+  // backoff instead of waiting out a long one (useMjpegStream's `sourceLive`).
+  // Undefined changes nothing.
   sourceLive,
 }) {
   const rosHost = useSelector((state) => state.ros.rosHost);

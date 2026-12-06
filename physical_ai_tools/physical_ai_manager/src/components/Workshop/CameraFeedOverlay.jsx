@@ -97,8 +97,8 @@ function CameraFeedOverlay({
   const streamUrl = !cloudOnly && piModeResolved && topic
     ? videoStreamUrl(topic, { base: videoStreamBase(rosHost, piMode), quality: STREAM_QUALITY })
     : '';
-  // A lost picture whose topic is alive (the F24 ping) reconnects at once
-  // instead of waiting out a backoff of up to 15 s after a long outage.
+  // A lost picture whose topic is alive (the F24 ping) gets a fresh backoff
+  // instead of waiting out one of up to 15 s after a long outage.
   const { lost, reconnect } = useMjpegStream(streamUrl, imgRef, { sourceLive: topicSeen && !isFrozen });
 
   // Every frame is a new image, so its size is read at each load; state is

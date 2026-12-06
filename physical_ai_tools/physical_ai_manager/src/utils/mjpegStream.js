@@ -46,8 +46,10 @@ export const RECONNECT_NOTICE_MS = 2000;
 /**
  * A lost picture whose SOURCE the page knows to be alive (the Roboter-Studio
  * feed's ROS-side ping, the Aufnahme tiles' /edubotics/signal_status) does not
- * wait out the backoff (up to 15 s after a long outage): it reconnects at once
- * and then this often while it stays lost.
+ * wait out the backoff (up to 15 s after a long outage): it gets a fresh
+ * backoff at the earliest this long after its failures began (or its last
+ * fresh backoff), and again this often while it stays lost. Resets spaced this
+ * far apart keep any `sourceLive` pattern to at most four requests per 5 s.
  */
 export const SOURCE_LIVE_RETRY_MS = 5000;
 

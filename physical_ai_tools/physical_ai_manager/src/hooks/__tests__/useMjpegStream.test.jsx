@@ -24,7 +24,7 @@ import {
   RECONNECT_NOTICE_MS,
   SOURCE_LIVE_RETRY_MS,
 } from '../../utils/mjpegStream';
-import { installFakeMjpegFetch, tokenOf } from './fakeMjpegFetch';
+import { installFakeMjpegFetch, mostInAnyWindow, tokenOf } from './fakeMjpegFetch';
 
 const mockNoteUnauthorized = vi.fn();
 vi.mock('../../features/piAuth/piAuth', () => ({
@@ -463,6 +463,46 @@ describe('useMjpegStream — lost, hidden, unmount', () => {
     // per SOURCE_LIVE_RETRY_MS against a server that keeps refusing.
     expect(fake.requests.length).toBeGreaterThanOrEqual(n + 1);
     expect(fake.requests.length).toBeLessThanOrEqual(n + 4);
+  });
+
+  it('a steady live source keeps a refused picture at about four requests per SOURCE_LIVE_RETRY_MS (the repeat has teeth)', async () => {
+    // Without the repeating nudge the backoff alone would give about 6 requests
+    // in these 30 s (0.5, 1, 2, 5, 10, 15 s); with it, 4 per 5 s.
+    fake.restore();
+    fake = installFakeMjpegFetch({ respond: () => ({ status: 502 }) });
+    render(<Probe options={{ sourceLive: true }} />);
+    await flush();
+    await flush(RECONNECT_NOTICE_MS); // lost: the first nudge goes out now
+    const start = Date.now();
+    await flush(30000);
+    const inWindow = fake.requests.filter((r) => r.at >= start && r.at < start + 30000);
+    expect(inWindow.length).toBeGreaterThanOrEqual(22);
+    expect(inWindow.length).toBeLessThanOrEqual(25);
+    expect(mostInAnyWindow(fake.requests, SOURCE_LIVE_RETRY_MS)).toBeLessThanOrEqual(4);
+  });
+
+  it.each([
+    ['every 1 s', 1000],
+    ['every 2 s', 2000],
+  ])('a FLAPPING live source (%s) never brings a refused picture above four requests per SOURCE_LIVE_RETRY_MS', async (_label, periodMs) => {
+    // /edubotics/signal_status arrives once a second, so a camera stalling near
+    // its 2 s limit can flip the Aufnahme badge; every false→true flip must not
+    // restart the 0.5/1/2 s backoff faster than once per SOURCE_LIVE_RETRY_MS.
+    fake.restore();
+    fake = installFakeMjpegFetch({ respond: () => ({ status: 502 }) });
+    let live = true;
+    const { rerender } = render(<Probe options={{ sourceLive: live }} />);
+    await flush();
+    await flush(RECONNECT_NOTICE_MS);
+    for (let t = 0; t < 30000; t += periodMs) {
+      live = !live;
+      rerender(<Probe options={{ sourceLive: live }} />);
+      // eslint-disable-next-line no-await-in-loop
+      await flush(periodMs);
+    }
+    expect(mostInAnyWindow(fake.requests, SOURCE_LIVE_RETRY_MS)).toBeLessThanOrEqual(4);
+    // ... and the source being alive still helps: more than the backoff alone (about 6).
+    expect(fake.requests.length).toBeGreaterThan(10);
   });
 
   it('a live source leaves a live picture alone', async () => {

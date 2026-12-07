@@ -33,6 +33,10 @@ provides what lies beneath it. C4-04 builds it and proves the five conditions (m
 condition that fails comes back to the owner. Resolved here to the adopted variant: A1 rule 4 (where the extension
 points live), R11 (the one wait site), R14 (the runtime raises where rclpy raises), A4 (CPython 3.13 since OQ-C1).
 
+**Revision 8 (2026-12-07, verification against release 2.41.9, `VERIFY-BC-2026-12-07.md`).** A7: the MJPEG source keeps two INTENTIONAL entries;
+`mjpeg_topic_percent_decoded` and `mjpeg_best_effort_preview` are gone at the cut (finding 6); case t06 also sends
+`handheld_skip_spot` without a run (finding 9).
+
 ---
 
 ## A1. Why a runtime with the SAME import names (decision)
@@ -325,7 +329,7 @@ timings in classes), then replayed against the native robot tier with the arm si
 | `t03_hf_token` | `/register_hf_user` set / same again / clear / malformed; `/edubotics/hf_token_state` fields | C5-06 |
 | `t04_record_refusals` | `/task/command` START without sources → the German data-gate error after 5 s; FINISH before a dataset | C5-01 |
 | `t05_daten_commands` | `/daten/command` `state`, `link`, an unknown action; `/edubotics/daten_state` | C5-05 |
-| `t06_calibration_legacy` | `/calibration/status`, `/calibration/start` with an unknown step, the state topic under no statement | C4-11 |
+| `t06_calibration_legacy` | `/calibration/status`, `/calibration/start` with an unknown step, `/calibration/start handheld_skip_spot` without a run (`HANDHELD_NOT_RUNNING_DE`; revision 8), the state topic under no statement | C4-11 |
 | `t07_manual_refusals` | `/workshop/jog` out of range, `/workshop/hand_guide` without joints, `/workshop/capture_pose` | C6-01 |
 | `t08_code_run_refusal` | `/workflow/start` with `language: python` and no runner → the German `runner_down` sentence | C6-02 |
 
@@ -336,10 +340,10 @@ pattern); an unused entry fails the test. The entries known today: the capabilit
 (row 15: no call time limit, owner R14; row 16: the missing-service answer comes at once also where the graph lists
 a client-only name; row 18: no fragmentation — the reference fragments and roslib 1.4.1 drops fragments, the subset
 delivers; row 21: `compression` treated as `none`; row 14: the connection closes after 8 malformed
-frames in 10 s), and the MJPEG source's four (revision 7; Appendix 4 B3): `mjpeg_topic_percent_decoded` (the hero's
-`%2F…` topic streams; web_video_server 2.1.1 / 3.1.0 do not decode it and stream nothing), `mjpeg_best_effort_preview`
-(the BEST_EFFORT calibration preview is received; web_video_server subscribes RELIABLE), `mjpeg_waits_for_first_frame`
+frames in 10 s), and the MJPEG source's two (revision 7; Appendix 4 B3): `mjpeg_waits_for_first_frame`
 (a stream opened before its topic has a publisher waits; web_video_server 2.1.1 falls back to its mjpeg streamer and
 ends after ~0.5 s with no frame) and `mjpeg_only_ros_compressed` (any other `type` is 404; web_video_server answers
-`mjpeg`, `png`, `vp8`, `vp9`, `h264` with 200). Where the reference streams (a publisher exists), it passes the frames
+`mjpeg`, `png`, `vp8`, `vp9`, `h264` with 200). Revision 8: `mjpeg_topic_percent_decoded` and
+`mjpeg_best_effort_preview` are gone — React sends the topic raw since 2.41.9 and the node publishes the preview
+RELIABLE since 2.41.7, so at the cut `v2.41.9` neither differs from the reference. Where the reference streams (a publisher exists), it passes the frames
 through byte-equal (20 of 20 parts), and `quality`, `default_transport` and `t` matter only in its fallback.

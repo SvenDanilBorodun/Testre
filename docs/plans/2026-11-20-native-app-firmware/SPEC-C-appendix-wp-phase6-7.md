@@ -52,6 +52,10 @@ on or in evaluation (OQ-C2). C6-02 and C6-03: the two facts measured on the old 
 base-independent or read from the staged tree. C7-03: the IT sheet's Smart App Control sentence. C7-11: the decision
 list.
 
+**Revision 8 (2026-12-07, verification against release 2.41.9, `VERIFY-BC-2026-12-07.md`).** C7-06: `test_streamed_pictures_reliable.py` is
+among the path readers, re-rooted and re-counted (finding 12). C7-03: the iPad checklist's screen-lock row for the
+camera tiles (finding 14).
+
 # Phase 6 — Roboter Studio and the sandbox
 
 ## C6-01 — Roboter Studio and the manual modes on the arm bridge
@@ -825,8 +829,9 @@ list.
   here (O2). It has, beside research/04's rows: a copy button on the HTTP origin (`navigator.clipboard`
   is undefined there — guarded since C4-02), the camera stream after 30 minutes and after a tab
   switch, the WebSocket after the iPad slept, the login after seven days without use (Safari's
-  Intelligent Tracking Prevention, ITP, clears script-writable storage then — PLAUSIBLE, WebKit), and the wording of `piAuth.js`'s two texts that
-  say „Pi". (14) `SCHOOL-LAN`, on the school's network: from a device in ANOTHER subnet or VLAN the
+  Intelligent Tracking Prevention, ITP, clears script-writable storage then — PLAUSIBLE, WebKit), the wording of `piAuth.js`'s two texts that
+  say „Pi", and (revision 8) lock the iPad 2 minutes mid-session: the camera tiles show frames again without a reload
+  (as rosbridge, K30). (14) `SCHOOL-LAN`, on the school's network: from a device in ANOTHER subnet or VLAN the
   lan port does not answer (the firewall rule's `LocalSubnet` scope) while an iPad in the PC's subnet
   pairs and works; both observations are rows of the checklist document.
 - **Failing tests** `native/tests/test_front_lan_zone.py::test_the_listener_exists_only_under_the_policy`
@@ -959,7 +964,9 @@ list.
   (2.41.6: its `SPLIT_TWINS` reads both `scene_split` twins), `test_camera_ingest_d21.py`,
   `test_camera_ingest_studio.py`, the roots of `test_no_icon_glyphs.py`, `SRV/test/test_feetech_goal_edge_ceiling.py`,
   `SRV/test/test_studio_camera.py` (revision 7: `test_robot_key_file_lockstep.py` is a false positive — it names the
-  compose SERVICE `open_manipulator`). Tests of deleted things, named: `test_arm_dockerfile_copy_sources.py`,
+  compose SERVICE `open_manipulator`), and `test_streamed_pictures_reliable.py` (2.41.7: its `_ROOTS` become the
+  server package and `native/engine/edubotics_robot/`, its `_MIN_IMAGE_PUBLISHERS` re-counted on the moved tree;
+  revision 8). Tests of deleted things, named: `test_arm_dockerfile_copy_sources.py`,
   `test_entrypoint_scene_slot.py`, `test_scene_camera_node.py`, `test_scene_camera_profile_compose.py`,
   `test_scene_split_twin_lockstep.py`. **Readers of the moved `RAS/gui/app` files (revision 7; none was named
   before):** `test_camera_bridge.py`, `test_camera_bridge_d21.py`, `test_capture_clock.py`, `test_win_camera.py`,

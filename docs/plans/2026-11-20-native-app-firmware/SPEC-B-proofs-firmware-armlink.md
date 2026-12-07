@@ -56,6 +56,14 @@ bit-compares a local recomputation (SB3). §8.4: the samples keep flowing across
 follows (SB4; B14 acceptance 9). Appendix protocol §4.1: EVENT `setpoint_refused` is displayed (SB5). No owner decision
 changed.
 
+**Revision 8 (2026-12-07, verification against release 2.41.9, `VERIFY-BC-2026-12-07.md`).** Nothing spec B reads changed between `7822a590` and
+`f005474c` (v2.41.9); the report's findings 1–5 are folded. B08 and appendix protocol §5.4, §6.3: the
+`setpoint_validate` family and its fuzz cover all six joints, the claw included (finding 1). B02 depends on B01 as well
+as B06 (B01's `reference_paths.py`; §4's graph and edge list, finding 2). §8.5 and B14 acceptance 3: a 950 ms gap is
+18 missed beats, not 19 (finding 3). §13 records the owner's answers O-V1 … O-V5 of 2026-12-06, and §9 lists
+`link_stale` for the owner's B09 sign-off (finding 4). `SEAM-B-C-rev4.md` now says which of its terms revisions 6 and
+7 superseded (finding 5). No owner decision changed.
+
 Claim labels: **CONFIRMED** = observed by a probe listed in §12; **PLAUSIBLE** = argued, not observed;
 **ASSUMPTION** = taken as given, must be proven by the named gate.
 
@@ -352,7 +360,8 @@ class per test module (`…RealProcess…`) with loose bounds (± 200 ms, p99 on
   gate for it in this spec. The V1's train-and-run success bar is **set by the owner's judgement at the trial gate**
   (spec C's `TRIAL-PASSED`), not derived from a measured OMX rate; this amends PLAN §5's "Pass bars" for that gate
   only. The OMX teleop-lag baseline (no spend) stays.
-- **dependsOn** [B06] (the shared `arm_cases.py` only). **externalGates** owner bench sessions with the pilot V1 on its plain adapter: RG-H1 (with its
+- **dependsOn** [B01, B06] (B01's `reference_paths.py`, which every B02 tool reads and to which B02 adds
+  `FIXTURE_GUARD`; B06's shared `arm_cases.py`; revision 8). **externalGates** owner bench sessions with the pilot V1 on its plain adapter: RG-H1 (with its
   long hold and the limp-fall record of R5), B2a–d, B7
   (single loose servo), B9 (incl. esptool chip info), VR1/VR3/VR4/VR9/VR11/VR16 records, VR5–VR8/VR10/VR12–VR15 under
   today's WSL product; the OMX teleop-lag baseline (OMX-LAG); **X7 on the pilot V1 with the tower kit** (MD14, revision
@@ -843,7 +852,8 @@ class per test module (`…RealProcess…`) with loose bounds (± 200 ms, p99 on
      `ArrivalOrder` — an older frame never replaces a newer one, and `age` counts from the link task's µs stamp;
      `ValidateFields` — every vector of the `setpoint_validate` family gets its verdict and rule (R0–R4), a refused frame
      is dropped, counted and raises `setpoint_refused` with the previous frame kept, and the 200 000-frame and 2 000-
-     sequence fuzz of appendix protocol §5.4 finds no target or written goal outside `W_j`;
+     sequence fuzz of appendix protocol §5.4 finds no target or written goal outside `W_j` (over all six joints, the
+     claw included — revision 8; appendix protocol §6.3);
      `ModeEntryNoMotion` — MODE TELEOP/SETPOINT entry writes exactly the held goal until the first frame (both builds).
   17. **The tracker (revision 6, MD6/MD8; `BP_TRACKER` builds):** the `tracker` vectors; C ↔ Python bit-equality;
      `TrackerSteps`; `RampNoLag`; `BrakeNoReturn` (from every v ≤ V: swing-back 0); `EdgeNoClamp` (the closed-loop
@@ -1377,7 +1387,7 @@ class per test module (`…RealProcess…`) with loose bounds (± 200 ms, p99 on
      with no heartbeat: none reaches the board after 1.0 s); `EngineSilence::test_moving_is_left_to_the_board` (a
      running TRAJ: the arm link sends nothing, the board latches `link_lost` at 1.0 s and decelerates on the path);
      `Heartbeat::test_one_board_heartbeat_per_engine_heartbeat` (20 Hz in → 20 Hz out, 0 without input);
-     `Heartbeat::test_gap_of_950ms_never_trips` (19 missed beats); `Heartbeat::test_setpoint_gap_of_15s_with_heartbeats`
+     `Heartbeat::test_gap_of_950ms_never_trips` (18 missed beats); `Heartbeat::test_setpoint_gap_of_15s_with_heartbeats`
      (SETPOINT, the fake engine sends heartbeats and no setpoint for 15 s → no latch, `teleop_state` untouched, the sim
      follower's goal registers unchanged); `EngineSilenceRealProcess::test_latch_within_loose_bound` (the same with the
      real process and pipe: the latch between 0.8 and 1.2 s).
@@ -1655,14 +1665,15 @@ class per test module (`…RealProcess…`) with loose bounds (± 200 ms, p99 on
 
 ## 4. Ordering summary
 
-Dependency graph (an edge X←Y means Y merges before X; ids are names, not an order — B02 waits for B06 and B10 for
-B14; revision 4 adds B07a and B13a and makes the hidden edges explicit, FX-B6; the graph is acyclic):
+Dependency graph (an edge X←Y means Y merges before X; ids are names, not an order — B02 waits for B01 and B06, and
+B10 for B14; revision 4 adds B07a and B13a and makes the hidden edges explicit, FX-B6; revision 8 adds B02←B01; the
+graph is acyclic):
 
 ```
 B01 ── B07a ─┬─ B03 ────────────┐
              └─ B07 ──┐         │
 B06 ──────────────────┴─ B08 ───┴─ B09 ─┬─ B12
-B06 ── B02                 │            ├─ B15
+B01, B06 ── B02            │            ├─ B15
                            │            ├─ B10 ←─ B14       B11 ←─ B10, B02, B06
                            └─ B13a ─ B13 ─ B14 ─┬─ B16
                                                 ├─ B17 ←─ B02, B09
@@ -1670,11 +1681,11 @@ B06 ── B02                 │            ├─ B15
 B04 ── B05          (B04 depends on nothing)
 B10, B11, B12, B15, B16, B17 ── B18 ── B19
 ```
-Edge list (authoritative): B02←B06; B03←B01,B07a; B05←B04; B07a←B01; B07←B07a; B08←B06,B07a,B07; B09←B03,B08;
+Edge list (authoritative): B02←B01,B06; B03←B01,B07a; B05←B04; B07a←B01; B07←B07a; B08←B06,B07a,B07; B09←B03,B08;
 B10←B09,B14; B11←B02,B06,B10; B12←B09; B13a←B08; B13←B13a; B14←B13; B15←B09; B16←B14; B17←B02,B09,B14;
 B18←B10,B11,B12,B15,B16,B17; B19←B18. Roots: B01, B04, B06.
-B01, B04 and B06 can start at once; B02 after B06 (only its shared arm cases) — its X7 part (revision 7, MD14: measured
-on today's product now) after B01 alone, as a commit of its own —, B07a after B01. The Phase-1 gate
+B01, B04 and B06 can start at once; B02 after B01 and B06 (B01's `reference_paths.py`, B06's shared arm cases) — its
+X7 part (revision 7, MD14: measured on today's product now) after B01 alone, as a commit of its own —, B07a after B01. The Phase-1 gate
 (records, approved bars, decided fixes of B02–B05) is an external gate of B09; nothing from B09 on is merged before it
 closes. The owner's keys (`OWNER-KEYS`) gate B10 (owner R2: no key is needed for B03's unsigned `diag` flash);
 `OWNER-FW-CI` gates the first pilot signing, not any merge. After it, release gate **`PILOT-FW-1`** (no WP, no merge):
@@ -2009,7 +2020,7 @@ the detection bound.
 | Quantity | Value |
 |---|---|
 | Heartbeat period | 50 ms (20 Hz) |
-| Board heartbeat (link) watchdog `T_LINK`, fed by HEARTBEAT frames only, in MOVING, STOPPING, TELEOP and SETPOINT | 1 000 ms = 20 periods; a gap of 1 000 ms trips, a gap ≤ 950 ms (19 missed beats) never does |
+| Board heartbeat (link) watchdog `T_LINK`, fed by HEARTBEAT frames only, in MOVING, STOPPING, TELEOP and SETPOINT | 1 000 ms = 20 periods; a gap of 1 000 ms trips, a gap ≤ 950 ms (18 missed beats) never does |
 | Arm link `ENGINE_SILENT_S` (measured at IPC receipt on its own clock) | 1.0 s (stops the relay, drops setpoints; sends no STOP) |
 | Board stream watchdog `T_STREAM` (TELEOP only, fed by the relay's setpoints) | 1.0 s; SETPOINT has none (§8.10) |
 | Worst detection after the sensor loop stops | ≤ 0.25 + 1.0 + transport (≈ 0.003) + one board cycle (0.01) ≈ 1.27 s |
@@ -2228,6 +2239,7 @@ cycle after `mode('setpoint')` saw a setpoint 10 s old and latched (reference mo
 | The BOOT key as a stop-and-hold input | B08, B09 | **Pre-approved: owner R4, 2026-11-28**; sign-off after the HIL item |
 | Torque off after 300 s without a heartbeat (the arm falls limp where it is) | B08, B09 | **Pre-approved: owner R5, 2026-11-28** (Rule §2; replaces the damped release; the owner accepts a fall toward the tower); sign-off after RG-H1's long hold + the HIL item; the 300 s value is a compiled constant — changing it is ask-first |
 | A boot that adopts a torqued arm latches `RESTART_HOLD` | B08 | Architect correction of the review (FX-C3b): it adds a refusal, never a motion; listed for the owner's B09 sign-off |
+| `link_stale` — no TRAJ or MODE TELEOP/SETPOINT without a heartbeat of the current session younger than `T_LINK` | B08 | Architect correction of the review (FX-C5): adds a refusal, never a motion; listed for the owner's B09 sign-off (revision 8) |
 | Collision gating (a V1 collision stop) and its scope | B16 | In principle; **O10 open — owner decides with B6 data** |
 | Damping mode writes | none | **Dropped** (owner R5 replaced the damped release; register 40 takes {0, 1} in every variant) |
 | Link-loss behaviour | B08/B09 | Decided (PLAN §2.4); sign-off after B4 |
@@ -2626,6 +2638,12 @@ C4-0R's schema equals B13's reader; the native app keeps „Umgebung starten" (s
 socket before SW1 is glued; R2 signature checked on update only; R3 the newest in-service ESP-IDF line (v6.1.1); R4
 the BOOT key stops and holds; R5 torque off after 5 minutes without a heartbeat (the limp fall accepted). Folded as §1.1
 lists.
+
+**Answered 2026-12-06** (`SPEC-DECISIONS.md` „Final verification answers"): O-V1 (P 32 stays; P 16 is decided with X2's
+and X8's records, a provisioning change, ask-first), O-V2 (= spec C's OQ-C5: a malformed inference message ends the run
+— spec C's C4-09), O-V3 (R2 keeps 5–100 ms; rows of a model below 10 fps go out as rest frames), O-V4 (register 85
+decided with X1's record, ask-first), O-V5 (one `tracker_scale_pct`, as specified). Each is the default this spec
+already carries; no text changes (revision 8).
 
 No genuine fork of spec B is open. Left at their gates (not asked now): the carrier board before any sale (FX-F3) and
 the content of the `OWNER-FW-CI` job (FX-F4, named in D-B18); the second encrypted key copy (§10) is a recommendation

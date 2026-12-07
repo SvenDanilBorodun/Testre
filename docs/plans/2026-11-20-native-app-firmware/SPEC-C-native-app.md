@@ -23,6 +23,18 @@ conditions, proven by C4-04) and an optional one-day C# WebView2 host spike befo
 owner answers 2026-12-06". **No owner question of this spec is open.** Every edit carries „revision 7" where it stands;
 the report lists them by file and section.
 
+**Revision 8 (2026-12-07, verification against release 2.41.9, `VERIFY-BC-2026-12-07.md`).** Spec C's content stopped at 2.41.6; it is brought to
+the cut `v2.41.9` (`f005474c`). Releases 2.41.7–2.41.9 read every camera picture through ONE URL builder
+(`utils/mjpegStream.js::videoStreamUrl`) and a fetch-based reader (`useMjpegStream`) and publish the calibration
+preview RELIABLE: the MJPEG source keeps two INTENTIONAL entries instead of four, and C4-06 / C4-07 gain the reader and
+relay rules that reader depends on (findings 6, 7); C4-12's host opens 2.41.8's Kamera-Tafel PDF link from the
+installed stage (`open_bundled`, finding 8); Appendix 2 T12/T22/T25 and C4-11's inventory describe the Kamera-Tafel on
+the table (2.41.8, step `handheld_skip_spot`, finding 9); §10 item 53, K29, §5, IDEA-C3 and the decisions file record
+the camera fixes as shipped from `main` (finding 11); C7-06 re-roots `test_streamed_pictures_reliable.py` and Appendix
+3 gains two rows (finding 12); RC-15's test path is corrected (finding 13); C7-03 and C4-13 gain the reader's two
+platform checks (finding 14); two statements about spec B follow its 2026-12-06 seam fold (finding 15). No owner
+decision changed.
+
 **Status: revision 4 (2026-11-28/29) — both review rounds are folded in (§14).** `REVIEW-C.md` and
 `REVIEW-C2.md` left 32 fixes (3 blockers, 21 majors, 8 minor bundles; `FIXES.md`); the owner answered
 the ones that needed him on 2026-11-28 (`SPEC-DECISIONS.md` R6–R15). Every fix is in this revision —
@@ -174,7 +186,8 @@ the sample's own time on the engine's monotonic clock (SPEC-B §8.7) → the sam
 One command: node → `/leader/joint_trajectory` on the bus → `arm_bridge/rail.py` → the message
 unchanged into `traj(joint_names, points, …)`, or, during inference, its first point and — when it has a
 second (the V1's next row, revision 6) — the slope to it, mapped by joint name, into ONE `setpoint(q, v_ff, span)`. One browser message: WebView2 → station (cookie, Host, Origin) → relay
-→ rosbridge subset → bus. One camera view: `<img>` → station → relay → the robot tier's MJPEG source,
+→ rosbridge subset → bus. One camera view: the page's stream reader (`useMjpegStream`, a `fetch`; revision 8) →
+station → relay → the robot tier's MJPEG source,
 which serves the bus topic `<topic>/compressed`. One Daten request: page → station → relay with the
 internal header → the Daten sidecar on its reported loopback port.
 
@@ -191,7 +204,7 @@ capture bridge → arm link (Appendix 4 B1).
 |---|---|---|---|
 | Arm-link client API and dev IPC (B14), soft board (B08) | SPEC-B §8.2–§8.11 as its revision 4 states them (the seam terms of `scratch/fold-seam.md`, FINAL 2026-11-28; §12.2 M21–M30 lists what revision 4 changed for C) | only `arm_bridge/link_adapter.py` changes; `link_iface.py` is C's | C4-09, C5-01 … C5-04, C6-01 |
 | Seam freeze: protocol 1, IPC 1 (B18) | append-only afterwards | regenerate; N / N−1 rule applies | C7-01, C7-02 |
-| S1–S5, S-J (sandbox) — **revision 7: spec B's S1–S5 rows do NOT contain F-26's additions** (its S4 runs `code_rpc` over named pipes outside any container; its S1 decided „loopback reachable → accepted" and its S3 „nesting with UI limits fails → no UI limits on the student job", both different from C6-03; B05's pipe SDDL is `D:` where C6-02's is `D:P`): C proves its additions itself in C6-02 / C6-03's Windows matrix, C6-03's rule wins for the product, and the difference is a seam item for spec B. The additions: the container reads its runtime in a PER-USER layout only after a package-SID grant; the data pipe in the container's named-object namespace with the SDDL of C6-02; what the memory limit does to CPython and to the JVM; the Job's UI limits; `asyncio.run()` and `socket.socketpair()` inside a container; an LPAC variant recorded in S5 | AppContainer + Job + named pipes pass as a standard user, in both install layouts | confirm the failure, then the owner decides O11 (Blockly only, WASM, …): C6-02 … C6-04 are replaced, never silently weakened; on ONE PC where the broker's self-test fails, text programs are refused there and Blockly works (C6-03) | C6-02, C6-03, C6-04, C7-01 (JDK) |
+| S1–S5, S-J (sandbox) — **revision 7: spec B's S1–S5 rows do NOT contain F-26's additions** (its S4 runs `code_rpc` over named pipes outside any container; its S1 decided „loopback reachable → accepted" and its S3 „nesting with UI limits fails → no UI limits on the student job", both different from C6-03; spec B folded this on 2026-12-06 (SB2): its S1–S5 are spike results, its B05 pipe SDDL is `D:P` like C6-02's, and C6-02/C6-03 decide the product; revision 8): C proves its additions itself in C6-02 / C6-03's Windows matrix, C6-03's rule wins for the product (the seam item for spec B is folded, SB2). The additions: the container reads its runtime in a PER-USER layout only after a package-SID grant; the data pipe in the container's named-object namespace with the SDDL of C6-02; what the memory limit does to CPython and to the JVM; the Job's UI limits; `asyncio.run()` and `socket.socketpair()` inside a container; an LPAC variant recorded in S5 | AppContainer + Job + named pipes pass as a standard user, in both install layouts | confirm the failure, then the owner decides O11 (Blockly only, WASM, …): C6-02 … C6-04 are replaced, never silently weakened; on ONE PC where the broker's self-test fails, text programs are refused there and Blockly works (C6-03) | C6-02, C6-03, C6-04, C7-01 (JDK) |
 | S7 (stack imports and records), S8 (size) | the curated cp313 lock works on the ONE interpreter base of `python.pin` (python-build-standalone ≥ 3.13.18 for signed and unsigned builds alike — owner R10 as amended by OQ-C1; revision 7, owner answers 2026-12-06) with the VC++ runtime shipped app-locally; **CONFIRMED only that the pins RESOLVE and that every named pin has a cp313 `win_amd64` wheel** (P15, P35) | a missing wheel → another version inside LeRobot's range; python-build-standalone's layout breaks DLL loading → a finding for the owner (python.org's embeddable build has no 3.13 Windows release after 3.13.17, so it is no fallback) | C4-01, C7-01 |
 | S16 (camera capture through Media Foundation) — **revision 3's default is REFUTED at the source**: `opencv-python-headless` is built with `-DWITH_MSMF=OFF` | the capture process has its own site directory with the FULL `opencv-python` at the WSL GUI's pin (5.0.0.93 today); the engine keeps the headless wheel; S16 CONFIRMS that MSMF captures there as a standard user | a finding for the owner; `EDUBOTICS_CAMERA_BACKEND=dshow` stays the diagnostic rollback it is today, never a silent fallback | C4-10 |
 | S10 (Daten with a concurrent reader), S9 (paths) — **S10 must run with real-time protection ON and a FOREIGN process holding one mp4 and one parquet open, for at least 200 swaps** (GitHub's Windows image has Defender's real-time scanning disabled, so a plain CI pass cannot see the problem) | on Windows a dataset is swapped by generation directories and an atomically replaced pointer file — no directory rename (NTFS refuses one while any file inside is open) | the two-step swap with our own readers quiesced and a bounded retry, its residual written down (an owner information) | C5-05 (+ a `SCHOOL-PC` row with the school's scanner) |
@@ -460,7 +473,7 @@ product on a school PC is read, copied or deleted by the native app (C7-05, C7-0
 | A measured OMX train-and-run baseline | never (owner, spec B's Q-B4: skipped); the trial's bar is his judgement |
 | The executor stamp in a V1 dataset (motion parameters only, never the firmware build; a resume across stamps refused like D3/D58; a TENTH Daten merge check — 2.41.6's `record_rule` is the ninth, so MD9's „ninth" is a count that moved, not a change of the decision; plus `firmware_info().features` bit 0 and the effective `tracker_scale_pct`, spec B's seam S3) — revision 6, owner MD9 | a V1 dataset can exist (a leader ships, O4/R6): then C5-01 carries it (Appendix 5) |
 | A teachers' limit control (`config_tighten('tracker_scale_pct', 20–100)`, spec B revision 7, its owner question O-V5) — revision 7 | `BP_TRACKER` is switched on (MD6) — O-V5 was answered on 2026-12-06 (as specified: one value for all joints, effective only with the tracker on, from the next mode entry); then the System page shows it ONLY while `firmware_info().features` bit 0 is set (with the bit clear the board accepts the key and it has no effect) |
-| A camera stream that recovers from a HUNG `cap.read()` (today's workers already reopen after 10 failed reads, C4-10) and an MJPEG transport other than `<img>` over HTTP/1.1 | IDEA-C3's investigation (§15) |
+| A camera stream that recovers from a HUNG `cap.read()` (today's workers already reopen after 10 failed reads, C4-10) and a camera transport other than an HTTP/1.1 MJPEG stream (one WebSocket of frames; revision 8) | IDEA-C3's investigation (§15) |
 | The two-point rail message on the OMX (its JTC would interpolate between the rows) | an OMX rig shows the staircase and the owner opts in (owner MD12: no OMX work before the native app) |
 | A fixed delay of inference targets to close the train = run gap | X3 shows a gap that matters, with real numbers (owner MD11: no fixed delay closes it) |
 | A cloud-only release AFTER C7-01 (a `main` tag that skips the native build) | the owner asks for it; C7-01 removes the `cloud-only` value on purpose so one mode exists at a time |
@@ -495,7 +508,7 @@ The full disposition is Appendix 3. The ones a coder is most likely to break, wi
 | The shim never reaches a ROS image and is on `sys.path` only through `bootstrap.install()` | `native/tests/test_compat_isolated.py` |
 | No rosbridge client can publish, advertise or serve | `test_rosbridge_subset.py` (Appendix 1 A5 row 10, CONFIRMED hole in real rosbridge) |
 | The subset differs from rosbridge 2.4.2 only where `INTENTIONAL.py` says so; a slow call never delays another (owner R14: no call time limit) | the 23 transcript rows; `::test_a_ninth_slow_call_does_not_delay_a_stop` |
-| A camera view asks for the bare topic and gets `<topic>/compressed` | `test_mjpeg_source.py::test_reacts_four_url_shapes` |
+| A camera view built by `utils/mjpegStream.js::videoStreamUrl` asks for the bare topic and gets `<topic>/compressed` (revision 8) | `test_mjpeg_source.py::test_react_stream_url` |
 | No listener of the app binds anything but `127.0.0.1` unless `LanMode = 1`; every listener is our own exclusive socket; `SO_REUSEADDR` is never set on Windows | `test_exclusive_listener.py` (+ its AST fence), `test_sidecar_lifecycle.py`, `SRV/test/test_daten_http_server_native.py` |
 | The host navigates only to the port the station reported; a taken port is never left silently | `test_host_session.py::test_the_host_navigates_only_to_the_reported_port`, `test_stable_port.py` |
 | Every child process is started by `spawn_child` (no console window, defined handles, secrets on stdin); every process ends when its parent is gone | `test_spawn_child.py` (+ its AST fence), `test_host_supervisor.py::test_killing_the_host_leaves_no_process_and_frees_the_port` |
@@ -783,7 +796,8 @@ probe of §11 unless it says otherwise):
 35. **React sends the BARE camera topic to `/video/stream`** (`ImageGridCell.js`, `CameraFeedOverlay.jsx`,
     `RobotHero.jsx::streamUrlFor`, the last percent-encoded; since 2.41.4 also `calibration/HandheldView.jsx`,
     Appendix 2 T25) because web_video_server appends
-    `/compressed` itself; B3's "the newest frame of that topic" would have served nothing (P34).
+    `/compressed` itself; B3's "the newest frame of that topic" would have served nothing (P34). (Superseded at
+    `v2.41.9`: one builder, the raw topic, a per-attempt `t`; Appendix 4 B3 — revision 8.)
 36. **`StartupGate.js` routes on `piMode`** (`StartupGateRouter`), so a station page would get the
     full-screen Windows gate with „Umgebung starten" behind it; **`LeaderToggle.jsx`** tells the
     student that the arm restarts and to activate on the Startseite; **`problems.js`** tells a kit
@@ -846,7 +860,9 @@ Found by the final verification (revision 7; each with its evidence in `VERIFY-C
     the percent-encoded `topic` React sends; and the Kamera-Tafel's BEST_EFFORT preview is most likely not received by
     web_video_server's RELIABLE subscription (T25). Both are today's product bugs; the native app's behaviour is an
     INTENTIONAL difference (OQ-C7; revision 7, owner answers 2026-12-06: today's product gets both fixes on
-    `release/2.41`, the preview's after RG-2H — not spec C's work).
+    `release/2.41`, the preview's after RG-2H — not spec C's work). **Fixed in today's product from `main`**
+    (2.41.7/2.41.8: the preview RELIABLE; 2.41.9: the hero's topic raw), not on `release/2.41` (Q1-E); spec C's two
+    INTENTIONAL entries for them are gone (Appendix 1 A7; revision 8).
 54. **On Windows the runner breaks in two files C6-03 forbade**: `project_relpath` compares with `/` and the
     breakpoint channel passes a POSIX descriptor (`pass_fds` is POSIX only); and `sandbox_exec`'s `execv` is a new
     process on Windows, so a `javac` failure would read as success.
@@ -905,7 +921,7 @@ Found by the final verification (revision 7; each with its evidence in `VERIFY-C
 | P31 | `grep -n "def _end_inference" -A32` and its call sites in `physical_ai_server.py`; the constants of `inference/cloud_texts_de.py` | `_end_inference(self, reason_de='', end_reason='robot_stop', publish=True)`, idempotent under `_cloud_end_lock`, called from the tick and from default-group callbacks; no sentence for a lost arm link exists yet |
 | P32 | `git status --porcelain` before and after revision 3 | unchanged: the owner's six files |
 | P33 (rev. 4; this and the following under `scratch/fold-C/`) | `grep -n "def make_server\|HTTP_PORT\|def main\|listening on" PKG/daten/http_server.py`; `sed -n 430,475p`; `grep -n -A14 daten SRV/launch/physical_ai_server_bringup.launch.py` | `def make_server(host='0.0.0.0', port=C.HTTP_PORT, …)`; `main()` calls `make_server()` without arguments and prints `listening on 0.0.0.0:8095`; the launch's `daten_sidecar = ExecuteProcess(cmd=[sys.executable, '-m', 'physical_ai_server.daten.http_server'], prefix='nice -n 10', respawn=True, respawn_delay=2.0, sigterm_timeout='3')`; `SetEnvironmentVariable('HF_HUB_DISABLE_TELEMETRY', '1')` first |
-| P34 | `grep -rn "videoStreamBase\|/stream?" MGR/src` (non-test); `sed` of `CameraFeedOverlay.jsx` 90–112 and `RobotHero.jsx::streamUrlFor` | three builders: `ImageGridCell.js` `…/stream?quality=…&type=ros_compressed&default_transport=compressed&topic=${topic}&t=${timestamp}` (raw, bare topic from `/image/get_available_list`, which strips `/compressed`); `CameraFeedOverlay.jsx` the same with `streamTopic` stripped of `/compressed` („Passing the already-/compressed-suffixed name makes it subscribe to the phantom `<topic>/compressed/compressed`"); `RobotHero.jsx` `…&topic=${encodeURIComponent(bare)}` without `t`; `videoStreamBase` returns `'/video'` |
+| P34 | `grep -rn "videoStreamBase\|/stream?" MGR/src` (non-test); `sed` of `CameraFeedOverlay.jsx` 90–112 and `RobotHero.jsx::streamUrlFor` | three builders: `ImageGridCell.js` `…/stream?quality=…&type=ros_compressed&default_transport=compressed&topic=${topic}&t=${timestamp}` (raw, bare topic from `/image/get_available_list`, which strips `/compressed`); `CameraFeedOverlay.jsx` the same with `streamTopic` stripped of `/compressed` („Passing the already-/compressed-suffixed name makes it subscribe to the phantom `<topic>/compressed/compressed`"); `RobotHero.jsx` `…&topic=${encodeURIComponent(bare)}` without `t`; `videoStreamBase` returns `'/video'` (superseded at `v2.41.9`: one builder, the raw topic, a per-attempt `t`; Appendix 4 B3 — revision 8) |
 | P35 | `probes/p03_wheels_cp313_win.py` (PyPI's JSON API) → `logs/p03_wheels_cp313_win.log` | usable on cp313 `win_amd64`: `opencv_python-5.0.0.93-cp37-abi3-win_amd64.whl`, `opencv_python_headless-4.13.0.92-cp37-abi3-win_amd64.whl`, `numpy` 2.2.6 and 2.4.6, `pupil_apriltags-1.0.4.post11-cp313-cp313-win_amd64.whl` (and a manylinux cp313 wheel), `pywebview-6.2.1`, `pythonnet-3.2.1` (tag `cp311…cp315`), `clr_loader`, `cffi-2.1.1`, `bottle`, `torch-2.7.0-cp313`, `av-15.1.0`, `pyarrow-25.0.0`, `aiohttp-3.14.1`, `cryptography-49.0.0` (abi3), `segno` (pure). **NONE**: `pupil-apriltags==1.0.4` (sdist only), `proxy-tools==0.1.0` (sdist only). The WSL GUI's pins read from `RAS/gui/requirements.lock`: `opencv-python==5.0.0.93`, `numpy==2.4.6`, `pywebview==6.2.1`, `pythonnet==3.2.1`, `proxy-tools==0.1.0` |
 | P36 | `git show bc2096dc`; `grep -n "^SCENE_\|^PROBE_\|^def probe_scene_camera\|FIRST_FRAME" gui/app/camera_bridge.py scene_split.py`; `sed -n 819,925p camera_bridge.py`; `cmp` of the two `scene_split.py`; `grep -n "opencv" gui/requirements.txt` | `probe_scene_camera(index, clock, log, sleep) -> str`; returns `''`, `SCENE_PROBE_SELFTEST_DE`, `SCENE_OPEN_FAILED_DE` + `_NOT_ACTIVATED_DE`, `SCENE_PROBE_NO_FRAMES_DE`, `SCENE_PROBE_BROKEN_DE`, `SCENE_PROBE_REFUSED_DE`, `SCENE_PROBE_TOO_SLOW_DE.format(rate=…)`, `SCENE_PROBE_UNCOMPRESSED_DE.format(rate=…)`; `PROBE_OPEN_ATTEMPTS = 3`, `PROBE_OPEN_RETRY_S = 1.0`; `FIRST_FRAME_WAIT_S = 10.0`; the twins are byte-identical; `gui_app.py::_on_tower_camera_toggled` stops the previews, probes, restarts them and uses `SCENE_PROBE_FAILED_DE` when the probe raises; „The full opencv-python wheel is required (NOT -headless — we need the Windows capture backends)" |
 | P37 | `docker run --rm --platform=linux/amd64 --entrypoint=dpkg-query ghcr.io/svendanilborodun/physical-ai-server:2.38.0 -W ros-jazzy-rosbridge-server ros-jazzy-rosbridge-library ros-jazzy-web-video-server`; the same in `physical-ai-server-opi:2.41.2`; `grep amd64-0.8.2 build-images.sh` → `logs/p05_rosbridge_versions.log` | amd64 2.38.0: rosbridge-server and -library `2.4.2-1noble…`, web-video-server `2.1.1`; opi 2.41.2 (the released image): `2.7.0`, `3.1.0`; `PAS_BASE_IMAGE="robotis/physical-ai-server:amd64-0.8.2"` unchanged. The amd64 2.41.x image was not pulled |
@@ -982,7 +998,7 @@ its goal across `mode('hold')` from SETPOINT (M18).
 | K25 (rev. 4) | The proof on every pull request (owner R13) costs runner minutes, and a private repository's runners have 2 vCPU | Low | C4-01 names the budget: timeouts 60 min (Linux leg) and 90 min (Windows leg, per base); ESTIMATED about 30 billed minutes more than today for a pull request that touches neither `native/**` nor the server, about 130 for one that does, plus what later packages add to the two legs (the smokes about 6 minutes per leg, the code smoke about 4, the reference re-check about 10 when it runs); the first three runs' measured durations replace the estimates in `native/ci/README.md`. The Windows leg runs only for `native/**` and the server package (R13's two paths). The workflow is written once: a leg near its timeout is a finding for the owner, since shards are a workflow edit |
 | K26 (rev. 4) | A pilot PC whose Smart App Control or AppLocker state changes AFTER install blocks an unsigned module at the next start | Medium (accepted with R10) | a child that Windows refuses to create under an application-control policy is reported as `POLICY_BLOCK_DE` (one German sentence naming Smart App Control or the school's policy and the IT sheet's paragraph), never a traceback; `--selftest` (every compiled module of every site directory) runs at install and at the first start of each new version, and a failing one falls back to the previous version; the per-PC sheet records the state at install (C7-01). A module blocked only at a later start surfaces through the same sentence when its process fails to start — which module is then in the log only. Revision 7: Microsoft documents that evaluation mode can switch to enforcement on its own and that a user can now switch it on without a clean install, so the host reads the state at EVERY start (C7-01) and names it before a child fails. **Decided, owner OQ-C2 (revision 7, owner answers 2026-12-06):** the precondition is „off"; an unsigned build refuses to start (`SAC_BLOCKS_PILOT_DE`) whenever the start's read proves „on" or evaluation, and the per-PC sheet says that switching Smart App Control on stops EduBotics until a signed release exists |
 | K28 (rev. 7) | The scheduler differs by rclpy release (Windows base 7.1.4, Pi 7.1.11, dev image 7.1.13) and the default group's starvation race by CPython version (3.12: the timer wins; 3.13: the service wins, same code) | Medium | the reference fixtures record the image's rclpy version and the scheduler files' sha256 (A6); `r01` records `service_calls_done` and never compares it; IDEA-C1 (ADOPTED, revision 7, owner answers 2026-12-06; proven at C4-04) vendors the reference image's release; behaviour under contention is measured on `SCHOOL-PC`, never assumed equal |
-| K29 (rev. 7) | Camera views over HTTP/1.1: each `<img>` MJPEG stream holds one of the browser's ~6 connections per host, WebKit does not close a removed image's multipart connection (bug 23402, open), and a silent stream raises no `onerror` — a plausible cause of today's frozen pictures | Medium | IDEA-C3 item (0); a per-session stream cap in `mjpeg.py`; the `IPAD` and `SCHOOL-PC` soak |
+| K29 (rev. 7) | Camera views over HTTP/1.1: each `<img>` MJPEG stream holds one of the browser's ~6 connections per host, WebKit does not close a removed image's multipart connection (bug 23402, open), and a silent stream raises no `onerror` — **the cause of today's freeze, found and fixed in 2.41.9 by the page's stream reader (`useMjpegStream`, KNOWN-ISSUES)**; what stays: the per-host connection cap and C4-06/C4-07's relay rules (6b, 13) (revision 8) | Medium | IDEA-C3 item (0); C4-06 6b and C4-07 13 (no per-session cap that closes a stream, revision 8); the `IPAD` and `SCHOOL-PC` soak |
 | K30 (rev. 7) | iPad Safari after a screen lock: WebKit bug 308073 (open, iOS 26.3) reports that a new `ws://` connection to a LAN IP stays CONNECTING until the page is reloaded — the lan zone could show „Getrennt" after every lock | Medium | C7-03's checklist gains „lock the iPad for 2 minutes mid-session; rosbridge reconnects without a manual reload"; if it fails, a reload after N failed reconnects on a lan page is a new named React change (RC-16), because `rosConnectionManager.js` is outside C7-03's `files.may` |
 | K27 (rev. 4) | The detector in the native app is `pupil-apriltags 1.0.4.post11`, in the WSL product `1.0.4` (no cp313 Windows wheel exists for it, P35) | Low | the real-detector tests and the calibration goldens run on post11 in the native proof from C4-01 (`EDUBOTICS_REQUIRE_PUPIL=1`); a golden that moves is a finding for the owner before any kit is calibrated natively. That the two builds detect alike is PLAUSIBLE (same upstream C library release line) until that run |
 
@@ -1516,20 +1532,18 @@ C5-01 starts from it and is rewritten against it (revision 7).
 
 ### IDEA-C3 — Camera streams that recover on their own, and a long soak test (recorded 2026-11-30)
 
-**Why.** In today's product a camera picture can freeze until the student switches tabs (`docs/KNOWN-ISSUES.md`,
-reported by the owner, not investigated). The native app serves its streams from C4-06's `mjpeg.py`, fed by C4-10's
-capture process; no package requires a stream to recover by itself, and no test streams for hours.
+**Why (revision 8).** In today's product a picture froze until a tab switch; 2.41.9 found the cause (an MJPEG `<img>`
+never errors on an ended stream) and replaced every `<img src>` by a reconnecting reader. The native app keeps that
+reader; what IDEA-C3 still adds is the server side and the soak:
 
-**What it would change.** (0) (revision 7) First suspect for today's freeze: the browser's per-host HTTP/1.1
+**What it would change.** (0) (revision 7; revision 8: no longer the suspect — 2.41.9 found the freeze's cause — but
+still a limit) First suspect for today's freeze: the browser's per-host HTTP/1.1
 connection cap (about 6) — each `<img>` MJPEG stream holds one, plain HTTP gets no HTTP/2 multiplexing, and WebKit does
 not close the connection of a removed image (bug 23402, open since 2011); count the open `/video/stream` connections per
-client while the freeze happens. `mjpeg.py` then caps the open streams per session (e.g. 3; the oldest is closed),
-streams without `Transfer-Encoding: chunked`, and ends a stream silent for the bound; if the `IPAD` gate fails, the
+client while the freeze happens. `mjpeg.py` then streams without `Transfer-Encoding: chunked`, and ends a stream
+silent for the bound; if the `IPAD` gate fails, the
 alternative is all camera views over ONE WebSocket of binary JPEG frames (one connection, explicit liveness,
-server-side frame dropping). (1) C4-06: `mjpeg.py` ends a stream whose source has been silent for a bound (say 3 s),
-so the browser's `<img>` gets an error instead of a frozen last frame. (2) The page's stream views reconnect on
-error or silence with a fresh `t=` (2.41.4's `HandheldView.jsx` already retries on its own `attempt`; Appendix 2
-T25), with a German state while waiting — this touches React, so it is a spec-named React change. (3) C4-10: a
+server-side frame dropping). (Items (1) and (2) are deleted in revision 8: the page reconnects since 2.41.9.) (3) C4-10: a
 camera whose `cap.read()` HANGS is reopened without a restart of the capture process (revision 7: today's
 `_CaptureWorker.run` already reopens after `_MAX_READ_FAILURES` (10) failed reads and retries a failed open every 2 s;
 only a hung read is not survived). (4) A soak test on `SCHOOL-PC`: hours of
@@ -1537,5 +1551,6 @@ streaming with tab switches, sleep and resume, a camera unplugged and plugged ba
 the bound.
 
 **When it is decided.** When C4-06 and C4-10 come up; the cause of today's freeze (KNOWN-ISSUES) is investigated
-first, because the same cause may sit in code the native app keeps.
+first, because the same cause may sit in code the native app keeps (revision 8: found and fixed in 2.41.9, the page
+side; the native app keeps that reader).
 

@@ -86,6 +86,8 @@ Both review rounds' fix lists (`FIXES.md`; detail in `REVIEW-B2.md` §5 and `REV
 | R17 | C OQ-1 (Rule §2 surface; refines R8) | Protecting the per-PC arm check | **Option (d): one calibration folder per Windows account inside the kit root** (`…\kit\calib\<sid>\`, writable only by its creator through the folder's ACL); the kit uses the newest admitted arm check of any account and the System page names whose it is (from the file's NTFS owner). No elevation; nobody can alter another account's file. A forged file of one's own still carries the author's name. | owner (2026-11-29) |
 | R18 | C revision-4 extension of M18 (Cloud-Inferenz end rule, Rule §2) | Which board latches end a cloud run? | **Every latch the board sets during a cloud run** (`setpoint_lost`, `collision`, `tracking_stop`, `runaway`, `servo_torque_lost`, `bus_fault`, `stop_key`, `idle_torque_off`) ends it at once through the one `_end_inference` with the latch's German sentence; the student activates again. | owner (2026-11-29) |
 
+**R18.** Reading (2026-12-07, final verification of 2.41.9, finding 10): `RESTART_HOLD` (a board restart during a run) is such a latch, so it ends the run too — owner confirmation asked 2026-12-07. Lands in spec C C4-09 and §7 (revision 8).
+
 Left at their gates (not asked now): a carrier board before any sale (B FX-F3); the content of the `OWNER-FW-CI` job (B FX-F4).
 
 ## Motion design (owner, 2026-12-02)

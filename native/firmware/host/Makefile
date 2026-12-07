@@ -11,6 +11,8 @@
 #   make guards    the guard vectors (vectors/guards/*.json, sm_decode) and the codec's API rules,
 #                  built with the default char and with -funsigned-char
 #   make fuzz      libFuzzer: needs a clang with libFuzzer (use fuzz/run_fuzz_container.sh on macOS)
+#   make core      the board core on a recording HAL and a fake bus (B03), diag variant: boots it and
+#                  prints what it put on the bus and the link (core_harness.c lists its scenario commands)
 
 CC ?= cc
 CFLAGS := -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined
@@ -26,7 +28,10 @@ GUARD_DEPS := $(GUARD_SRC) $(CORE)/fbus.h $(CORE)/guards.h $(CORE)/generated/bp_
 GUARDS := ../../protocol/vectors/guards
 GUARD_FAMILIES := reg40_span probe status_bits fbus
 
-.PHONY: vectors unit robust guards fuzz clean
+CORE_SRC := $(CORE)/bp_frame.c $(CORE)/generated/bp_msgs.c $(CORE)/fbus.c $(CORE)/guards.c $(CORE)/busio.c \
+	$(CORE)/probe.c $(CORE)/diag.c $(CORE)/board.c core_harness.c
+
+.PHONY: vectors unit robust guards fuzz core clean
 
 $(BUILD)/bp_host: bp_host.c $(SRC) $(CORE)/bp_frame.h $(CORE)/generated/bp_msgs.h $(CORE)/generated/bp_codes.h
 	mkdir -p $(BUILD)
@@ -54,6 +59,13 @@ guards: $(BUILD)/guard_vectors $(BUILD)/guard_vectors_uchar
 		for f in $(GUARD_FAMILIES); do $$bin $$f $(GUARDS)/$$f.json || exit 1; done; \
 		$$bin sm_decode && $$bin unit || exit 1; \
 	done
+
+$(BUILD)/core_harness: $(CORE_SRC) $(wildcard $(CORE)/*.h) $(wildcard $(CORE)/generated/*.h)
+	mkdir -p $(BUILD)
+	$(CC) $(CFLAGS) -DBP_HOST_BUILD -DBP_VARIANT=3 -I $(CORE) $(CORE_SRC) -o $@
+
+core: $(BUILD)/core_harness
+	printf 'boot\ntick 10\n' | $(BUILD)/core_harness
 
 $(BUILD)/fuzz_frame: fuzz/fuzz_frame.c $(SRC)
 	mkdir -p $(BUILD)

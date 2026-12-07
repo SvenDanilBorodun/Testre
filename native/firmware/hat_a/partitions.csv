@@ -1,0 +1,9 @@
+# Copyright 2026 Sven Danil Borodun (EduBotics). All rights reserved.
+# Proprietary and confidential. Licensed under the EduBotics End-User Licence Agreement.
+# HAT (A) partition table (spec B, B03): at 0x10000; 4 MB flash is an ASSUMPTION until B9 reads it.
+# Name,   Type, SubType, Offset,  Size
+nvs,      data, nvs,     ,        0x6000,
+otadata,  data, ota,     ,        0x2000,
+phy_init, data, phy,     ,        0x1000,
+ota_0,    app,  ota_0,   0x20000, 0x1E0000,
+ota_1,    app,  ota_1,   ,        0x1E0000,

@@ -20,7 +20,8 @@
  *
  * Each family prints "family=<name> cases=<n> mismatches=<m> hash=<fnv1a>" (exit 1 on a mismatch);
  * the hash is FNV-1a (one round per 32-bit output word) over THIS build's outputs in file order,
- * which the file's "hash" (the driver's outputs) must equal — the number a QEMU run compares.
+ * which the file's "hash" (the driver's outputs) must equal — the number a QEMU run compares
+ * (hat_a/build.sh --qemu-vectors runs run_family on the ESP32 under the pinned image's QEMU).
  * The vector files hold one case per line as a JSON array of integers; a small scanner reads
  * them (gen_guard_vectors.py, held to its rendering by render.py --check, writes that shape).
  */
@@ -561,13 +562,31 @@ static int run_info(void)
     return 0;
 }
 
+/* One family: the vector file's text for the families that have one (NULL for sm_decode, unit and
+ * info). The one dispatch table, shared by main and by the QEMU runner (hat_a/qemu_vectors), so a
+ * family added here runs on the host and on the ESP32 alike. Returns the family's exit code. */
+static int run_family(const char *family, const char *text)
+{
+    if (strcmp(family, "sm_decode") == 0) return run_sm_decode();
+    if (strcmp(family, "unit") == 0) return run_unit();
+    if (strcmp(family, "info") == 0) return run_info();
+    if (text == NULL) {
+        fprintf(stderr, "family %s needs its vector file\n", family);
+        return 2;
+    }
+    if (strcmp(family, "reg40_span") == 0) return run_reg40(text);
+    if (strcmp(family, "probe") == 0) return run_probe(text);
+    if (strcmp(family, "status_bits") == 0) return run_status(text);
+    if (strcmp(family, "fbus") == 0) return run_fbus(text);
+    fprintf(stderr, "unknown family %s\n", family);
+    return 2;
+}
+
 int main(int argc, char **argv)
 {
     char *text;
     int rc;
-    if (argc == 2 && strcmp(argv[1], "sm_decode") == 0) return run_sm_decode();
-    if (argc == 2 && strcmp(argv[1], "unit") == 0) return run_unit();
-    if (argc == 2 && strcmp(argv[1], "info") == 0) return run_info();
+    if (argc == 2) return run_family(argv[1], NULL);
     if (argc != 3) {
         fprintf(stderr, "usage: %s reg40_span|probe|status_bits|fbus <file> | sm_decode | unit | info\n", argv[0]);
         return 2;
@@ -577,14 +596,7 @@ int main(int argc, char **argv)
         fprintf(stderr, "cannot read %s\n", argv[2]);
         return 2;
     }
-    if (strcmp(argv[1], "reg40_span") == 0) rc = run_reg40(text);
-    else if (strcmp(argv[1], "probe") == 0) rc = run_probe(text);
-    else if (strcmp(argv[1], "status_bits") == 0) rc = run_status(text);
-    else if (strcmp(argv[1], "fbus") == 0) rc = run_fbus(text);
-    else {
-        fprintf(stderr, "unknown family %s\n", argv[1]);
-        rc = 2;
-    }
+    rc = run_family(argv[1], text);
     free(text);
     return rc;
 }

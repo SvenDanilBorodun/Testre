@@ -1,0 +1,4 @@
+# bench: bench diagnostics and the BLE experiment (D-B11, B12); never shipped, carries a bench key.
+CONFIG_BP_VARIANT=2
+CONFIG_BT_ENABLED=y
+CONFIG_BT_NIMBLE_ENABLED=y

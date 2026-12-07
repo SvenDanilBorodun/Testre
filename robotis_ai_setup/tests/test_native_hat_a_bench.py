@@ -1,0 +1,220 @@
+# Copyright 2026 Sven Danil Borodun (EduBotics). All rights reserved.
+#
+# Proprietary and confidential. Licensed under the EduBotics End-User
+# Licence Agreement; see LICENSE at the repository root.
+"""The bench scripts of B03 — B1 bus timing, B3 port-open reset, S13c echo latency — against the
+real firmware core (spec B, B03; appendix proofs §2).
+
+The core runs on the host (``core_harness --serve``, simulated board time) behind a pyserial-like
+object (``coreharness.FakeBoardSerial``), so each script's protocol client, its arithmetic and its
+record are exercised before the owner's bench session; the bars themselves are judged there.
+"""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import gzip
+import hashlib
+import io
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+
+_REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+_BENCH = os.path.join(_REPO, "native", "bench")
+_HOST = os.path.join(_REPO, "native", "firmware", "host")
+for _p in (_BENCH, _HOST):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
+
+import b1_bus_timing as b1  # noqa: E402
+import b3_port_open_reset as b3  # noqa: E402
+import coreharness as ch  # noqa: E402
+import s13c_echo_latency as s13c  # noqa: E402
+from lib import hat_link  # noqa: E402
+
+DIAG = 3
+RECORD_KEYS = {"schema", "record_id", "gate", "script", "script_sha256", "repo_commit", "started_at", "operator",
+               "rig", "firmware", "parameters", "raw_files", "summary", "proposed_bar", "verdict_by_script", "notes"}
+
+
+def _args(tmp, **extra):
+    base = dict(port="fake", arm_serial="V1-TEST", supply="test", pc_model="test", os_build="test", cpu="test",
+                ram_gb=0, power="unknown", image_sha256="", notes="", records_dir=tmp, standard_user="yes")
+    base.update(extra)
+    return argparse.Namespace(**base)
+
+
+class _WithBoard(unittest.TestCase):
+    def board(self, **kwargs):
+        ch.need_cc(self)
+        fake = ch.FakeBoardSerial(DIAG, **kwargs)
+        self.addCleanup(self._stop, fake)
+        return fake
+
+    def _stop(self, fake):
+        returncode, stderr = fake.shutdown()
+        self.assertNotIn("runtime error", stderr)
+        self.assertNotIn("AddressSanitizer", stderr)
+
+    def tmp(self):
+        tmp = tempfile.mkdtemp(prefix="bench_records_")
+        self.addCleanup(__import__("shutil").rmtree, tmp, True)
+        return tmp
+
+    def assert_record(self, folder, gate):
+        with open(os.path.join(folder, "record.json"), encoding="utf-8") as fh:
+            record = json.load(fh)
+        self.assertEqual(set(record), RECORD_KEYS)
+        self.assertEqual(record["gate"], gate)
+        self.assertEqual(record["schema"], "edubotics-bench-record/1")
+        self.assertTrue(record["record_id"].startswith(f"{gate}-"))
+        for raw in record["raw_files"]:
+            with open(os.path.join(folder, raw["path"]), "rb") as fh:
+                data = fh.read()
+            self.assertEqual(hashlib.sha256(data).hexdigest(), raw["sha256"])
+            self.assertEqual(len(data), raw["bytes"])
+            gzip.decompress(data).decode("utf-8")
+        return record
+
+
+class S13cAgainstTheCore(_WithBoard):
+    def test_echo_round_trips_and_their_record(self):
+        fake = self.board()
+        link = hat_link.HatLink(fake)
+        self.assertIsNotNone(link.probe())
+        tmp = self.tmp()
+        with contextlib.redirect_stdout(io.StringIO()):
+            summary = s13c.run(link, _args(tmp, count=50, size=64, driver="usbser"), "2026-12-07T00:00:00Z")
+        self.assertEqual(summary["round_trips"], 50)
+        self.assertEqual(summary["lost"], 0)
+        folder = os.path.join(tmp, os.listdir(tmp)[0])
+        record = self.assert_record(folder, "S13c")
+        self.assertEqual(record["firmware"]["variant"], "diag")
+        self.assertEqual(record["parameters"]["driver"], "usbser")
+
+    def test_summary_and_bar(self):
+        results = [(i, int((1 + i % 4) * 1e6)) for i in range(100)]  # 1..4 ms
+        summary = s13c.summarise(results)
+        self.assertEqual(summary["verdict"], "pass")
+        self.assertEqual(summary["p99_ms"], 4.0)
+        self.assertEqual(s13c.summarise(results + [(100, int(5e6))] * 2)["verdict"], "fail")
+        self.assertEqual(s13c.summarise(results + [(100, None)])["verdict"], "fail")
+
+
+class B1AgainstTheCore(_WithBoard):
+    def test_every_shape_both_conditions_and_the_record(self):
+        fake = self.board(scenario=["turn all 30"])
+        link = hat_link.HatLink(fake)
+        self.assertIsNotNone(link.probe())
+        tmp = self.tmp()
+        prompts = []
+        with contextlib.redirect_stdout(io.StringIO()):
+            verdict = b1.run(link, _args(tmp, cycles=20, period_us=10_000, shapes=[1, 2, 3, 4, 5]),
+                             "2026-12-07T00:00:00Z", ask=prompts.append)
+        self.assertEqual(verdict, "pass")
+        self.assertEqual(len(prompts), 1, "the operator is asked once, before the moved-by-hand run")
+        folder = os.path.join(tmp, os.listdir(tmp)[0])
+        record = self.assert_record(folder, "B1")
+        self.assertEqual(set(record["summary"]), {"limp", "moved_by_hand", "failures"})
+        self.assertEqual(record["summary"]["limp"]["4"]["n"], 20)
+        self.assertLess(record["summary"]["limp"]["4"]["p99_us"], 3000)
+        with open(os.path.join(folder, "raw", "bus_timing.csv.gz"), "rb") as fh:
+            lines = gzip.decompress(fh.read()).decode().splitlines()
+        self.assertEqual(len(lines), 1 + 10)  # header, 5 shapes × 2 conditions
+
+    def test_the_bars(self):
+        def result(n=10000, p99=2000, missed=0, corrupt=0):
+            return {"n": n, "p50_us": 1500, "p99_us": p99, "max_us": p99, "missed": missed, "corrupt": corrupt,
+                    "hist": [0] * 32, "t_first_byte_median_us": [40] * 6}
+        good = {"limp": {4: result(), 5: result(p99=3900)}}
+        self.assertEqual(b1.judge(good)[1], "pass")
+        self.assertEqual(b1.judge({"limp": {4: result(p99=3001)}})[1], "fail")
+        self.assertEqual(b1.judge({"limp": {5: result(p99=4001)}})[1], "fail")
+        self.assertEqual(b1.judge({"limp": {1: result(missed=1)}})[1], "fail")
+        self.assertEqual(b1.judge({"limp": {1: result(corrupt=5)}})[1], "pass")   # 5 / 60 000 < 1e-4
+        self.assertEqual(b1.judge({"limp": {1: result(corrupt=6)}})[1], "fail")   # 6 / 60 000 = 1e-4
+        self.assertEqual(b1.judge({"limp": {3: result(n=0)}})[1], "fail")
+
+
+class B3AgainstTheCore(_WithBoard):
+    def opener(self, fake):
+        def open_(deasserted):
+            fake.dtr = not deasserted
+            fake.rts = not deasserted
+            fake.open()
+            return fake
+        return open_
+
+    def test_resets_are_counted_by_boot_id_per_phase(self):
+        # A board that restarts whenever the port opens with the lines asserted (pyserial's defaults).
+        fake = self.board(on_open=lambda dtr, rts: "reset" if (dtr or rts) else None)
+        tmp = self.tmp()
+        with contextlib.redirect_stdout(io.StringIO()):
+            verdict = b3.run(self.opener(fake), _args(tmp, cycles=6), "2026-12-07T00:00:00Z")
+        self.assertEqual(verdict, "pass")
+        folder = os.path.join(tmp, os.listdir(tmp)[0])
+        record = self.assert_record(folder, "B3")
+        self.assertEqual(record["summary"]["deasserted"]["resets"], 0)
+        self.assertEqual(record["summary"]["pyserial_defaults"]["resets"], 6)
+        # uptime is only the second signal: a board that restarts at every open answers at nearly the
+        # same uptime each time, which is why boot_id is the detector (FX-A6)
+        self.assertLessEqual(record["summary"]["pyserial_defaults"]["uptime_back"], 6)
+
+    def test_count_on_known_rows(self):
+        def row(boot_id, uptime, pulse=False, answered=True):
+            return {"answered": answered, "en_pulse": pulse, "boot_id": boot_id, "uptime_ms": uptime}
+        rows = [row(1, 500), row(1, 900), row(2, 300), row(2, 700), row(3, 200, pulse=True),
+                row(None, None, answered=False), row(3, 900), row(4, 950)]
+        summary, last = b3.count(rows)
+        self.assertEqual(summary, {"cycles": 8, "resets": 2, "uptime_back": 1, "download_mode_entries": 1,
+                                   "never_answered": 1})
+        self.assertEqual(last["boot_id"], 4)
+        # the previous phase's last answer carries over: a first cycle that restarted is a reset too
+        summary, _ = b3.count([row(5, 100)], last)
+        self.assertEqual((summary["resets"], summary["uptime_back"]), (1, 1))
+
+    def test_a_reset_with_the_lines_deasserted_fails_the_bar(self):
+        fake = self.board(on_open=lambda dtr, rts: "reset")
+        with contextlib.redirect_stdout(io.StringIO()):
+            verdict = b3.run(self.opener(fake), _args(self.tmp(), cycles=3), "2026-12-07T00:00:00Z")
+        self.assertEqual(verdict, "fail")
+
+    def test_the_rom_download_mode_is_left_with_one_en_pulse_and_counted(self):
+        fake = self.board(on_open=lambda dtr, rts: "download" if (dtr and not rts) else None)
+        rows = []
+        for dtr_only in (False, True, False):
+            def open_(deasserted, dtr_only=dtr_only):
+                fake.dtr = dtr_only
+                fake.rts = False
+                fake.open()
+                return fake
+            rows.append(b3.one_cycle(open_, True))
+        summary, _ = b3.count(rows)
+        self.assertEqual([r["en_pulse"] for r in rows], [False, True, False])
+        self.assertTrue(all(r["answered"] for r in rows))
+        self.assertEqual(summary["download_mode_entries"], 1)
+        self.assertEqual(summary["resets"], 0)  # the pulse's own restart is not a reset the port caused
+        self.assertEqual(fake.resets, 1)
+
+
+class Scripts(unittest.TestCase):
+    def test_each_script_starts_without_pyserial_and_explains_itself(self):
+        for name in ("b1_bus_timing.py", "b3_port_open_reset.py", "s13c_echo_latency.py"):
+            with self.subTest(script=name):
+                result = subprocess.run([sys.executable, os.path.join(_BENCH, name), "--help"], capture_output=True,
+                                        text=True, timeout=60)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("--port", result.stdout)
+
+    def test_the_histogram_bin_is_the_firmwares(self):
+        with open(os.path.join(_REPO, "native", "firmware", "core", "diag.h"), encoding="utf-8") as fh:
+            self.assertIn(f"#define BP_DIAG_HIST_BIN_US {b1.HIST_BIN_US}u", fh.read())
+
+
+if __name__ == "__main__":
+    unittest.main()

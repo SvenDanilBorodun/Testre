@@ -469,8 +469,8 @@ list.
   `{autopf}\EduBotics` (the WSL product's directory, CONFIRMED); and the app's data root is
   `%LOCALAPPDATA%\EduBoticsStation` (Appendix 4 B6), never `%LOCALAPPDATA%\EduBotics`, which holds the
   WSL product's `.env` and, since 2.41.5 (first released in 2.41.6), each account's WSL disk
-  (`…\EduBotics\wsl\ext4.vhdx`, spec A's D-A3; CONFIRMED: commit `2cc9b8e5` is contained only in `v2.41.5` and
-  `v2.41.6`). `sign.ps1` signs every PE — ours and third-party, after the parity hash is taken, with an RFC 3161
+  (`…\EduBotics\wsl\ext4.vhdx`, spec A's D-A3; CONFIRMED: commit `2cc9b8e5` is contained in `v2.41.5` and every
+  later tag, `v2.41.9` the cut included). `sign.ps1` signs every PE — ours and third-party, after the parity hash is taken, with an RFC 3161
   timestamp — when `EDUBOTICS_SIGN_CMD` is set and says so when it is not.
   **Pilot builds are unsigned, and that has preconditions (owner R10; F-27).** Smart App Control in
   enforcement mode blocks unknown unsigned code outright, and AppLocker's default rules let a
@@ -978,7 +978,7 @@ list.
   is replaced in this commit by a recorded fixture of `pi_auth.py`'s constants; if he keeps it, the
   directory, its tests and their run in `python-tests` stay untouched and the lockstep test keeps
   reading `pi_auth.py`. **The fence that keeps 2.41.x clients working is NOT added here any more**: it
-  is C4-00's (`RAS/tests/test_legacy_client_contract.py`, recorded from the `v2.41.6` tag — F-9; Q1-D), and
+  is C4-00's (`RAS/tests/test_legacy_client_contract.py`, recorded from the `v2.41.9` tag — F-9; Q1-E), and
   it must be green before and after this package. Also here (F-10, owner R15): every Dependabot entry
   of a directory this package deletes from `main` leaves `.github/dependabot.yml` — the
   `target-branch: release/2.41` entries stay, they read the branch. And (F-32): the released images of

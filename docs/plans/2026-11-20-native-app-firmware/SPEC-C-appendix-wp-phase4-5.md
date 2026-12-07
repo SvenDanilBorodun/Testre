@@ -23,7 +23,7 @@ Rewritten: C4-01, C4-06 (acceptance), C4-08a, C4-10, C4-12, C5-04, C5-05 (defaul
 Touched: C4-00, C4-02, C4-03, C4-04, C4-05, C4-05b, C4-07, C4-08b, C4-09, C4-11, C5-01, C5-02, C5-03,
 C5-08, C5-09, C5-10. Release numbers are written as they now are (`SPEC-DECISIONS.md` Q1-B): Phase 0 is
 2.41.3 and `release/2.41` is cut from `v2.41.3` (superseded: Phase 0 is 2.41.5, shipped inside 2.41.6, and
-`release/2.41` is cut from `v2.41.6`, `SPEC-DECISIONS.md` Q1-D and dataset D10). Seam terms are spec B's revision 4
+`release/2.41` is cut from `v2.41.9`, `SPEC-DECISIONS.md` Q1-D, Q1-E and dataset D10). Seam terms are spec B's revision 4
 (`scratch/fold-seam.md`, status FINAL after spec B's own check: its seven changed values and rules are
 applied — the main file's §14.4). **After the independent check of the fold (main file §14.4):** the
 proof workflow is written once in C4-01 and no later package edits it; C5-05 is re-scoped (logical
@@ -43,6 +43,8 @@ slope beyond V_j before the board; revision 7 withdraws that, below.) C5-07: the
 `Schedule.next_row()` (critic M8 d), gated to `v1_studio` (the OMX keeps one point at 1.5/fps, MD12). C5-01: the
 executor stamp is deferred with its rule (MD9). C4-0R is unchanged: its `inference_point` entries are what today's
 producers emit, the input of spec B's `traj` parity, which the V1's inference rows no longer take.
+
+**Cut point, 2026-12-07 (`SPEC-DECISIONS.md` Q1-E).** `release/2.41` is cut from `v2.41.9`, not `v2.41.6`: C4-00's `A-BRANCH-CUT`, its legacy-client recording (`--tag v2.41.9`) and its test command are edited in place below; where revision 7's notes say „the cut is `v2.41.6`“, read `v2.41.9`.
 
 **Revision 7 (2026-12-02/06, final verification; `VERIFY-C-2026-12-02.md`).** Every package re-checked against the code
 at `7822a590` (release 2.41.6) and against spec B's revision 7 (`docs/spec-b-verify@35e37d53`). Changed here:
@@ -268,7 +270,7 @@ one-day C# WebView2 host spike before it), C4-13 (the per-PC sheet: Smart App Co
      C5-07 and C7-02 had already changed two cloud answers). From this commit on every merge to `main`
      deploys the cloud while robots and Pis stay on `release/2.41`; `main`'s own lockstep tests compare
      `main`'s robot code with `main`'s cloud only. The fixtures are RECORDED FROM THE TAG the branch is
-     cut from (`v2.41.6`) by `RAS/tests/tools/record_legacy_client_contract.py --tag v2.41.6`, which
+     cut from (`v2.41.9`) by `RAS/tests/tools/record_legacy_client_contract.py --tag v2.41.9`, which
      reads that tag's files with `git show <tag>:<path>` (no checkout, nothing written outside
      `RAS/tests/fixtures/legacy_client_241/`):
      - `cloud_api.json` — every cloud route a 2.41.x GUI, Pi agent and student build calls: method,
@@ -326,9 +328,9 @@ one-day C# WebView2 host spike before it), C4-13 (the per-PC sheet: Smart App Co
   a cloud-only release needs a usable release channel although it uploads nothing.
   Unchanged: W2 and W3 on a merge by path, W1 by the owner's button, W6 dispatched from `main` for
   2.41.x releases.
-- **dependsOn** — · **externalGates** `A-BRANCH-CUT` (2.41.6 shipped — it carries Phase 0, 2.41.5 —, `release/2.41`
-  cut from `v2.41.6`), `A-WP-A8` (WP-A8 shipped in 2.41.5, hence in `v2.41.6` and on the branch; CONFIRMED:
-  `release.yml`'s `mode` step, `outputs.maintenance` and `fetch-depth: 0` are in both tags),
+- **dependsOn** — · **externalGates** `A-BRANCH-CUT` (2.41.6 shipped — it carries Phase 0, 2.41.5 —, then 2.41.8 and 2.41.9; `release/2.41`
+  cut from `v2.41.9` on 2026-12-07, Q1-E), `A-WP-A8` (WP-A8 shipped in 2.41.5, hence in `v2.41.6`, `v2.41.9` and on the branch; CONFIRMED:
+  `release.yml`'s `mode` step, `outputs.maintenance` and `fetch-depth: 0` are in each of these tags),
   `OWNER-MERGE-CLOUD` (edit 8 changes one function of the cloud API: the merge deploys W2). The CI
   edits are approved: owner Q-C1 (stop building the WSL product), Q-C13 = (b) (the cloud-only mode)
   and R15 (the Dependabot file), for exactly the edits above; anything more is a new ask.
@@ -396,7 +398,7 @@ one-day C# WebView2 host spike before it), C4-13 (the per-PC sheet: Smart App Co
 - **testCommands** T-DEPSFREE (`-p "test_deploy_approval_gate.py"`, `-p "test_main_cloud_only_release.py"`,
   `-p "test_ci_supply_chain_pins.py"`, `-p "test_publish_gui_version.py"`, `-p "test_refuse_rollback.py"`,
   `-p "test_legacy_client_contract.py"`), T-CLOUD (`test_version_drift_guard.py`, `test_legacy_version_keys.py`),
-  `python RAS/tests/tools/record_legacy_client_contract.py --tag v2.41.6 --check`,
+  `python RAS/tests/tools/record_legacy_client_contract.py --tag v2.41.9 --check`,
   `zizmor --offline --no-progress --min-severity low .github/workflows/`,
   `python3 -c "import yaml,sys; [yaml.safe_load(open(f)) for f in sys.argv[1:]]" .github/workflows/release.yml .github/workflows/docker-publish.yml`
 - **acceptance** (1) `docker-publish.yml` has no `push` key under `on:`. (2) In the simulation a tag

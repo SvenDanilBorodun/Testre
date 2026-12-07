@@ -1,7 +1,7 @@
 # SPEC C — The native app (PLAN Phases 4–7)
 
 Date 2026-11-25; revision 4 on 2026-11-28/29. Architect C. Base `main` @ `c34c142e` (revisions 1–3:
-`66382d27`). Proposed build branch `feat/native-c-app`, cut from `main` once `release/2.41` is cut from `v2.41.6`
+`66382d27`). Proposed build branch `feat/native-c-app`, cut from `main` once `release/2.41` is cut from `v2.41.9`
 (C4-00's gate `A-BRANCH-CUT`; not created by me). Decisions file: `PLAN.md` (the owner-agreed plan) + `VERIFICATION.md` §7
 (owner answers Q0–Q32). They override `FINDINGS.md`, `BRIEF.md`, the research reports and `CLAUDE.md`;
 the CODE overrides all of them (§10).
@@ -40,6 +40,8 @@ stillness fix, 2.41.2 the tower-camera probe fix, each shipped alone. **Phase 0 
 and `release/2.41` is cut from `v2.41.3`**; `A-BRANCH-CUT` and `A-WP-A8` mean that tag. Since revision
 4 every number in this spec and its appendices is written as it is — nothing has to be "read as"
 another.
+
+**Cut point amended 2026-12-07 (owner: „Yes proceed“ to the cut from `v2.41.9`, `SPEC-DECISIONS.md` Q1-E; for the cut it replaces every release-number note below):** after 2.41.6, three more releases shipped from `main`: 2.41.7 (the black live picture fix, tagged but never released), 2.41.8 (the Kamera-Tafel resting on the table, with 2.41.7's fix) and 2.41.9 (the security round and the camera stream reader). **`release/2.41` is cut from `v2.41.9`** (`f005474c`), on 2026-12-07. Wherever a note below names the cut, the cut tag or something recorded from that tag (`A-BRANCH-CUT`, C4-00's legacy-client recording, spec C's reference image), read `v2.41.9`; what it says 2.41.5 and 2.41.6 contain stays true. WP-A8 is in `v2.41.9` too.
 
 **Release numbers, final (2026-11-30, owner: „2.41.5 after the other release“ and „Hold the cut, ship 2.41.6“, `SPEC-DECISIONS.md` Q1-D; for reading this file it replaces every older release-number note below):** 2.41.1 was the arm check's stillness fix, 2.41.2 the tower-camera probe fix, 2.41.3 the skippable arm check, 2.41.4 the Kamera-Tafel hand lens step, each shipped alone. **Phase 0 (spec A) is 2.41.5.** The dataset-timing change (`docs/plans/2026-11-30-dataset-fidelity/`, D6) ships from `main` as **2.41.6**, and **`release/2.41` is cut from `v2.41.6`**. Wherever the text below names a number for Phase 0's release or tag, read 2.41.5; wherever it names the cut, the cut tag or something recorded from that tag (`A-BRANCH-CUT`, C4-00's legacy-client recording, the transcripts' reference image), read 2.41.6; wherever it names the release before Phase 0, read 2.41.4. WP-A8 ships in 2.41.5 and so is in `v2.41.6`.
 
@@ -111,7 +113,7 @@ removal of the OMX and the WSL stack, engine step 2).
 **Out (spec B's):** everything below the seam — the board protocol, the firmware, provisioning, the
 arm-link process and its client library, the soft board and bus simulator, every bench and Windows
 spike. **Out (spec A's):** today's WSL installer, 2.41.5 (Phase 0, shipped inside 2.41.6), cutting `release/2.41`
-from `v2.41.6`.
+from `v2.41.9`.
 
 **The cut inside "the engine".** PLAN §1 draws one engine box. This spec builds it as two processes,
 a **station** (HTTP front, `/api/system`, sessions, the owner of every other process; always up) and
@@ -335,7 +337,7 @@ nothing is open).
 
 | Gate id | Meaning |
 |---|---|
-| `A-BRANCH-CUT`, `A-WP-A8`, `A-RELEASE-241-GREEN` | spec A: 2.41.5 (Phase 0) tagged and shipped inside 2.41.6, and `release/2.41` cut from `v2.41.6` (Q1-D, dataset D10; revision 7 — `release/2.41` does not exist yet); WP-A8 (CI on `release/**`, the maintenance mode of `release.yml`) shipped in 2.41.5 and so is in `v2.41.6` (CONFIRMED: `release.yml`'s `mode` step is in both tags) (revision 1 called this `A-Q3-PIPELINE`); a 2.41.x tag there builds without `main` |
+| `A-BRANCH-CUT`, `A-WP-A8`, `A-RELEASE-241-GREEN` | spec A: 2.41.5 (Phase 0) tagged and shipped inside 2.41.6, and `release/2.41` cut from `v2.41.9` (Q1-D, dataset D10, amended by Q1-E: cut on 2026-12-07); WP-A8 (CI on `release/**`, the maintenance mode of `release.yml`) shipped in 2.41.5 and so is in `v2.41.6` and `v2.41.9` (CONFIRMED: `release.yml`'s `mode` step is in each of these tags) (revision 1 called this `A-Q3-PIPELINE`); a 2.41.x tag there builds without `main` |
 | `B-…` | the spec-B results of §3.1 (`B-S1` … `B-S13`, `B-S16`, `B-SJ`, `B-S11-XPROC`, `B-ARMLINK-API`, `B-SOFTBOARD`, `B-PROTOCOL-FREEZE`, `B-STDUSER-HARNESS`, `B-BENCH-LINKLOSS`, `B-BENCH-TELEOPLAG`, `B-BENCH-COLLISION`, `B-FIRMWARE-ARTIFACT` — which in spec B's final plan is its release gate `PILOT-FW-1` —, `B-FIRMWARE-UPDATE`). `B-S14` and `B-BENCH-STALL` gate nothing any more |
 | `OWNER-FW-CI` | spec B's release gate (asked when B18 merges): the owner's answer to "a `native-firmware` job in `ci.yml` before the first pilot firmware?"; `sign_release.sh --channel pilot` refuses until it is recorded, so `B-FIRMWARE-ARTIFACT` cannot exist before it |
 | `O4`, `O5`, `O5-geometry`, `O7/RG-H1`, `O10`, `O11` | PLAN §4 open points |
@@ -432,7 +434,7 @@ first release), and after `release/2.41` is proven able to build and release wit
 deleted — and, since revision 4, before the cloud changes at all: spec A's WP-A8 (the branch has its
 own CI and release path), C4-00 (a tag on `main` builds no client at all; the client jobs open only
 for `client_build == 'true'`), **`test_legacy_client_contract.py`, which lands with C4-00** and is
-recorded from the `v2.41.6` tag (revision 7; Q1-D) (request AND response shapes of the cloud routes a 2.41.x client
+recorded from the `v2.41.9` tag (Q1-E) (request AND response shapes of the cloud routes a 2.41.x client
 uses, one Cloud-Inferenz exchange, the 2.41.x page's Supabase columns — F-9), and C7-02's test that
 the old `/version` keys are byte-identical. The released `2.41.x` images are never cleaned from the
 registries while `release/2.41` lives (C7-06). Nothing of the old
@@ -527,7 +529,7 @@ The full disposition is Appendix 3. The ones a coder is most likely to break, wi
 | The four conditions of the second execution path | C6-04 |
 | `edubotics_devboard`, `native/bench`, `native/spikes` never ship | `test_no_devboard_import.py`, `app_source_parity.py` |
 | The installed app is the repo | `app_source_parity.py` |
-| The cloud keeps serving 2.41.x clients — fenced from the commit that makes the two products diverge | `test_legacy_client_contract.py` (C4-00, recorded from `v2.41.6`), `test_legacy_version_keys.py`, `test_version_native_keys.py` |
+| The cloud keeps serving 2.41.x clients — fenced from the commit that makes the two products diverge | `test_legacy_client_contract.py` (C4-00, recorded from `v2.41.9`), `test_legacy_version_keys.py`, `test_version_native_keys.py` |
 | Every package the first installer needs is an ancestor of C7-01 | a spec-time check, not a repository test: `scratch/fold-C/probes/p02_index_closure.py` over this spec (§4.2, P46) |
 | The proof workflow has exactly three jobs, R13's path condition and no later edit | `RAS/tests/test_native_proof_workflow.py` (C4-01): job list, step names, path condition, timeouts |
 | On Windows a dataset's directory is resolved at the named entry points only, and its sibling files keep the logical name | C5-05: the generation-mode run on LINUX (`SRV/test/test_dataset_generations.py`, both smokes with `--generations`) and the AST fence |
@@ -1055,7 +1057,7 @@ touches it. (4) Revision 4: owner R15's Dependabot edit lives in `main`'s `.gith
 only (the file Dependabot reads is the default branch's); it makes the WSL ecosystems open their pull
 requests against `release/2.41` and takes the frozen directories off `main`'s own list. Nothing on
 `release/2.41` is edited by a package of C, and C4-00's legacy fence is RECORDED from the tag
-`v2.41.6` (revision 7; Q1-D), never from the branch head. Of spec A I read WP-A8, §12 and the decisions D-A3, D-A8, D-A12
+`v2.41.9` (Q1-E), never from the branch head. Of spec A I read WP-A8, §12 and the decisions D-A3, D-A8, D-A12
 and D-A13; of spec B, for revisions 2 and 3, the main file's §8 in full, B04, B10, B13, B14, §9,
 §11–§13 and the code and watchdog parts of its protocol appendix; for revision 4 its published seam
 terms (`scratch/fold-seam.md`) — spec B's own revision-4 text was still being written while I folded,
@@ -1508,7 +1510,7 @@ D1–D8; force-added to git like this folder).
 - The rule that recorded a dataset is stamped in it, and resuming a dataset recorded under the other
   rule is refused in German like D58 (D3).
 
-**Landed** as 2.41.6 (`v2.41.6` = `f7237491`, advertised 2026-12-02; `release/2.41` is cut from `v2.41.6`, D6).
+**Landed** as 2.41.6 (`v2.41.6` = `f7237491`, advertised 2026-12-02; `release/2.41` was cut from `v2.41.9` on 2026-12-07, Q1-E, which amends D6).
 C5-01 starts from it and is rewritten against it (revision 7).
 
 

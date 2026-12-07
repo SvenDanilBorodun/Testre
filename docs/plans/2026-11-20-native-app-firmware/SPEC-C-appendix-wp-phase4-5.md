@@ -680,8 +680,11 @@ hold equal; `OWNER-CI-REASK` is gone. The id is kept here only so that older ref
   `C.STATE_TOPIC`, `calibration_service.STATE_TOPIC`, `calibration_service.PREVIEW_TOPIC + '/compressed'`) are
   resolved through the constant's literal assignment (AST); **stream topics** (revision 7): a topic the package
   publishes as `<t>/compressed` that React reaches only through `/video/stream?topic=<t>` counts as used when React
-  names `<t>` as a stream topic — today `/edubotics/calibration_preview` (2.41.4; `HandheldView.jsx`,
-  `calibrationCopy.js::CALIBRATION_PREVIEW_TOPIC`); the React-side resolver reads only names passed to
+  names `<t>` as a stream topic — today `/edubotics/calibration_preview` (2.41.4; revision 8: React names it as
+  `calibrationCopy.js::CALIBRATION_PREVIEW_TOPIC`, checks the robot's `handheld.preview.topic` against it in
+  `calibrationModel.js` and streams it through `usePreviewStream.js` → `utils/mjpegStream.js::videoStreamUrl`; every
+  stream topic reaches `videoStreamUrl` as a runtime value, so the resolver takes stream topics from named constants
+  like this one); the React-side resolver reads only names passed to
   `ROSLIB.Topic` / `ROSLIB.Service` / `callService` plus stream topics, never every `'/…'` literal; **SEVEN names React uses are served by the arm
   and camera side, not by the package** (`/edubotics/activate`, `/edubotics/activation_state`,
   `/edubotics/scene_camera_profile`, `/edubotics/tower_state`, `/joint_states`,

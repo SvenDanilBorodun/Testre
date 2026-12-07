@@ -63,3 +63,17 @@ tools/edu1_records/
 # mat is derived from the code on demand, never checked in.
 v1_mat.pdf
 v1_mat.png
+
+# Native arm kit (spec B): build output, ESP-IDF state, private keys, host binaries.
+# Only the public keys under native/firmware/keys/ are ever committed.
+native/**/build/
+native/firmware/hat_a/sdkconfig*
+!native/firmware/hat_a/sdkconfig.defaults*
+native/**/managed_components/
+native/**/*.pem
+!native/firmware/keys/*_pub.pem
+native/firmware/host/bp_host
+native/firmware/host/fuzz/crash-*
+native/firmware/host/fuzz/leak-*
+native/firmware/host/fuzz/timeout-*
+native/firmware/host/fuzz/oom-*

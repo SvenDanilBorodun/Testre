@@ -284,8 +284,8 @@ only with the station's internal secret header (C4-06/C4-07). It keeps no notion
 
 - Canonical reference: the released AMD64 server image of the WSL product at the cut, pinned by DIGEST
   in `native/tests/differential/REFERENCE_IMAGE` (one line, `ghcr.io/svendanilborodun/physical-ai-server@sha256:…`;
-  the coder resolves the digest of the newest released `2.41.x` tag — at least `2.41.6`, the release `release/2.41`
-  is cut from (revision 7: 2.41.4's calibration-preview publisher and `HandheldView.jsx` exist only from 2.41.4 on) —
+  the coder resolves the digest of the newest released `2.41.x` tag — at least `2.41.9`, the release `release/2.41`
+  is cut from (Q1-E; revision 7: 2.41.4's calibration-preview publisher and `HandheldView.jsx` exist only from 2.41.4 on) —
   with `docker buildx imagetools inspect`, and records the command output AND the image's `dpkg-query -W
   ros-jazzy-rosbridge-server ros-jazzy-web-video-server ros-jazzy-rclpy ros-jazzy-rcl` plus the sha256 of
   `rclpy/{executors,callback_groups,task,waitable}.py` in the commit message — revision 7: the pinned amd64 base

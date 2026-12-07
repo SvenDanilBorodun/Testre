@@ -77,7 +77,7 @@ stream, a closed client frees its stream and one session holds four streams; `na
 `files.may` (findings 6, 7). C4-07: new acceptance (13), the `/video/stream` relay (finding 7). C4-11: T25's four React
 files and t06's `handheld_skip_spot` (finding 9). C4-12: `external_links.open_bundled` for the Kamera-Tafel PDF,
 acceptance (8) and new (11) (findings 6, 8). C4-13: the minimised-window row of `NATIVE-SCHOOL-PC.md` (finding 14).
-The revision-7 note's cut wording (finding 15). **C4-09 (finding 10, R18's reading, owner confirmation asked
+The revision-7 note's cut wording (finding 15). **C4-09 (finding 10, R18's reading, confirmed by the owner on
 2026-12-07):** a board restart during a Cloud-Inferenz run (`boot` with a new `boot_id`, or `restart_hold`) ends the
 run with `ARM_BOARD_RESTARTED_DE`; acceptance (4b) gains that case.
 
@@ -1391,7 +1391,7 @@ hold equal; `OWNER-CI-REASK` is gone. The id is kept here only so that older ref
     ends it at once through the one `_end_inference` with the latch's German sentence; the student
     activates again. **A board restart during a run ends it the same way** (revision 8, `VERIFY-BC-2026-12-07.md`
     finding 10 — R18: `RESTART_HOLD` is a latch the board sets during the run, and the board that restarted holds in
-    HOLD and refuses every later setpoint with rule 5; owner confirmation asked 2026-12-07): the `boot` event (a new
+    HOLD and refuses every later setpoint with rule 5; confirmed by the owner on 2026-12-07): the `boot` event (a new
     `boot_id`) or a `restart_hold` latch seen while `_cloud_run` is open triggers the same one-shot
     `_end_inference(texts_de.ARM_BOARD_RESTARTED_DE, end_reason='robot_error')`.
     A rail message has no reply channel, so a refusal is handled by its code: `torque_off` → one

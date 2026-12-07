@@ -2,7 +2,7 @@
 
 State on 2026-12-07. The source of each step is spec B (`SPEC-B-proofs-firmware-armlink.md`) or spec C
 (`SPEC-C-native-app.md` and its appendices), revision 8. The verification against release 2.41.9
-(`VERIFY-BC-2026-12-07.md`) found 0 blockers, 6 major and 9 minor findings, all folded into revision 8 (a board restart ending a cloud run awaits the owner's confirmation).
+(`VERIFY-BC-2026-12-07.md`) found 0 blockers, 6 major and 9 minor findings, all folded into revision 8 (a board restart ending a cloud run: confirmed by the owner on 2026-12-07).
 Nothing native is built yet. ⚑ marks a step that needs the owner's hardware, a decision or an action.
 
 ---
@@ -93,7 +93,7 @@ Nothing native is built yet. ⚑ marks a step that needs the owner's hardware, a
 | **C4-07** The station front | One loopback port per Windows account, a session cookie, refusal of foreign host names, relays to the tier and Daten. | Revision 8: the camera stream is relayed unbuffered and ends cleanly when the tier restarts. | The app's web server, safe against other accounts and web pages. | C4-06, C4-05c. B04's S12. |
 | **C4-08a** `/api/system`, kit and user state | The System page contract (the Pi agent's) on Windows; kit state per PC; calibration folders per account. | — | Setup (arms, cameras, tower box, start and stop, factory reset) moves from the tkinter window to a React System page. | C4-07. ⚑ the two-account test on a school PC. |
 | **C4-08b** React station mode | Six named React changes: station marker, navigation filter, login carve-out, start-up router, control-bridge address, System wording. | — | Today's interface works as the native app's UI. | C4-08a. |
-| **C4-09** The arm bridge | Replaces the arm container: heartbeat, rail, state, home with today's decisions, events, activation, boot energise. | Nothing moves before activation; every board refusal is shown in German; every board latch ends a cloud run (revision 8: a board restart too, ⚑ owner confirms). | The engine drives the V1 through the arm link. | C4-0R, C4-05, C4-08a, B14, B08. ⚑ rig with the V1 and HAT. ⚑ boot sign-off. |
+| **C4-09** The arm bridge | Replaces the arm container: heartbeat, rail, state, home with today's decisions, events, activation, boot energise. | Nothing moves before activation; every board refusal is shown in German; every board latch ends a cloud run (revision 8: a board restart too, owner-confirmed 2026-12-07). | The engine drives the V1 through the arm link. | C4-0R, C4-05, C4-08a, B14, B08. ⚑ rig with the V1 and HAT. ⚑ boot sign-off. |
 | **C4-10** Capture process | Tower and wrist cameras through MSMF as today, owned by the app session. | — | Cameras without usbipd or WSL. | C4-08a. B04's S16. ⚑ school PC. |
 | **C4-11** Tower kit inventory | A test that every 2.41.x tower-kit piece (T1–T25) lives on in the native app; the admitted arm check across accounts. | Revision 8: carries 2.41.8's Kamera-Tafel on the table. | The camera tower, calibration and guard work on the native app. | C4-09, C4-10. ⚑ rig. |
 | **C4-12** The host and the Phase 4 run | The window (pywebview + WebView2), supervision, session bootstrap, external links, single instance, close guard; a Playwright end-to-end run; an optional one-day C# host spike. | Revision 8: the Kamera-Tafel PDF link opens the bundled PDF. | **Phase 4 gate:** the app connects, shows the twin and cameras, activates the arm and runs the tower calibration. | C4-08b, C4-11. ⚑ school PC, rig. |

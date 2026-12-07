@@ -48,10 +48,10 @@ producers emit, the input of spec B's `traj` parity, which the V1's inference ro
 
 **Revision 7 (2026-12-02/06, final verification; `VERIFY-C-2026-12-02.md`).** Every package re-checked against the code
 at `7822a590` (release 2.41.6) and against spec B's revision 7 (`docs/spec-b-verify@35e37d53`). Changed here:
-C4-0R (the fixture's floats are platform-bound: `pow`), C4-00 (the cut is `v2.41.6`; the test changes it breaks; the
+C4-0R (the fixture's floats are platform-bound: `pow`), C4-00 (the cut — since Q1-E `v2.41.9`; the test changes it breaks; the
 Dependabot facts), C4-01 (the 3.12 leg, `torchvision`), C4-02 (it creates `edubotics_sources.py`; `torch` stays; two
 wire-inventory rules), C4-04 (the timer and QoS rule; R14 under IDEA-C1), C4-05 (one bootstrap order; the import
-path; `spawn_child`'s kill flag), C4-05b (16 scenarios), C4-06 (four MJPEG INTENTIONAL entries; the connection cap),
+path; `spawn_child`'s kill flag), C4-05b (16 scenarios), C4-06 (two MJPEG INTENTIONAL entries since revision 8; the connection cap),
 C4-08a (`EDUBOTICS_RECORD_RULE`, the activation rollback, the stop budget derived from the rest glide), **C4-09** (spec
 B revision 7's seam: the bridge no longer pre-refuses a slope — the arm link clamps like today's driver and sends a
 rest frame instead of dropping a row; a malformed inference message ends the run — spec B's O-V2 = OQ-C5, answered „yes";
@@ -70,6 +70,16 @@ RETIRED as decided — OQ-C3), C4-09 (the malformed-message end is unconditional
 check acts KIT-WIDE: both kinds race, a camera-only winner is copied with its own marker — OQ-C4), C4-12 (an optional
 one-day C# WebView2 host spike before it), C4-13 (the per-PC sheet: Smart App Control off — OQ-C2), C5-01 (no
 `SlotSampler` change — OQ-C3), C5-04 (`REST_POSE` below the contract block — OQ-C6).
+
+**Revision 8 (2026-12-07, verification against release 2.41.9, `VERIFY-BC-2026-12-07.md`).** C4-06: acceptance (1) seven INTENTIONAL entries (the
+MJPEG source's two), (6) the URLs come from running React's `videoStreamUrl`, new (6b) React's reader parses the
+stream, a closed client frees its stream and one session holds four streams; `native/tests/js/**` joins its
+`files.may` (findings 6, 7). C4-07: new acceptance (13), the `/video/stream` relay (finding 7). C4-11: T25's four React
+files and t06's `handheld_skip_spot` (finding 9). C4-12: `external_links.open_bundled` for the Kamera-Tafel PDF,
+acceptance (8) and new (11) (findings 6, 8). C4-13: the minimised-window row of `NATIVE-SCHOOL-PC.md` (finding 14).
+The revision-7 note's cut wording (finding 15). **C4-09 (finding 10, R18's reading, confirmed by the owner on
+2026-12-07):** a board restart during a Cloud-Inferenz run (`boot` with a new `boot_id`, or `restart_hold`) ends the
+run with `ARM_BOARD_RESTARTED_DE`; acceptance (4b) gains that case.
 
 ---
 
@@ -672,8 +682,11 @@ hold equal; `OWNER-CI-REASK` is gone. The id is kept here only so that older ref
   `C.STATE_TOPIC`, `calibration_service.STATE_TOPIC`, `calibration_service.PREVIEW_TOPIC + '/compressed'`) are
   resolved through the constant's literal assignment (AST); **stream topics** (revision 7): a topic the package
   publishes as `<t>/compressed` that React reaches only through `/video/stream?topic=<t>` counts as used when React
-  names `<t>` as a stream topic — today `/edubotics/calibration_preview` (2.41.4; `HandheldView.jsx`,
-  `calibrationCopy.js::CALIBRATION_PREVIEW_TOPIC`); the React-side resolver reads only names passed to
+  names `<t>` as a stream topic — today `/edubotics/calibration_preview` (2.41.4; revision 8: React names it as
+  `calibrationCopy.js::CALIBRATION_PREVIEW_TOPIC`, checks the robot's `handheld.preview.topic` against it in
+  `calibrationModel.js` and streams it through `usePreviewStream.js` → `utils/mjpegStream.js::videoStreamUrl`; every
+  stream topic reaches `videoStreamUrl` as a runtime value, so the resolver takes stream topics from named constants
+  like this one); the React-side resolver reads only names passed to
   `ROSLIB.Topic` / `ROSLIB.Service` / `callService` plus stream topics, never every `'/…'` literal; **SEVEN names React uses are served by the arm
   and camera side, not by the package** (`/edubotics/activate`, `/edubotics/activation_state`,
   `/edubotics/scene_camera_profile`, `/edubotics/tower_state`, `/joint_states`,
@@ -999,34 +1012,38 @@ hold equal; `OWNER-CI-REASK` is gone. The id is kept here only so that older ref
   `__main__.py` (the `ready` event's `internal_port`), `native/engine/edubotics_proc/net.py`,
   `native/tests/test_rosbridge_subset.py`, `native/tests/test_mjpeg_source.py`,
   `native/tests/test_exclusive_listener.py`, `native/tests/differential/rosbridge_transcript.py`,
-  `native/tests/fixtures/rosbridge_reference/**`, `native/tests/characterisation/**`
+  `native/tests/fixtures/rosbridge_reference/**`, `native/tests/characterisation/**`, `native/tests/js/**`
+  (revision 8: the Node harnesses of acceptance 6 and 6b, beside `roslib_client.mjs`)
 - **files.mustNot** `PKG/**`, `MGR/**`
 - **testCommands** T-NATIVE (`tests/test_rosbridge_subset.py`), T-DIFF (rosbridge + t01, t02), and the
   roslib check `node native/tests/js/roslib_client.mjs` (the app's own `roslib` 1.4.1 from
   `MGR/node_modules` against the adapter: subscribe, call, unsubscribe)
 - **acceptance** (1) All 23 rows of Appendix 1 A5; the differences from the reference are
-  `INTENTIONAL` entries with their reason (Appendix 1 A7 lists them — revision 7: nine, A5's five plus four of the
-  MJPEG source: `mjpeg_topic_percent_decoded`, `mjpeg_best_effort_preview`, `mjpeg_waits_for_first_frame`,
-  `mjpeg_only_ros_compressed`), row 15's naming owner R14 and its user-visible change.
+  `INTENTIONAL` entries with their reason (Appendix 1 A7 lists them — revision 8: seven, A5's five plus the MJPEG
+  source's two, `mjpeg_waits_for_first_frame` and `mjpeg_only_ros_compressed`), row 15's naming owner R14 and its
+  user-visible change.
   (2) `::test_a_six_second_call_answers_its_real_result` (the reference transcript holds the 5.0 s
   failure; the subset answers the handler's result at 6 s) and
   `::test_a_ninth_slow_call_does_not_delay_a_stop` (eight calls of 3 s in flight, a ninth call is
   answered within 100 ms). (3) `task_status_is_not_replayed`. (4) A client `publish` on
   `/leader/joint_trajectory` reaches no subscriber (asserted on the bus) and logs one WARNING. (5) A
   request without the internal secret is closed before the WebSocket upgrade. (6)
-  `test_mjpeg_source.py::test_reacts_four_url_shapes`: with frames published on
-  `/scene/image_raw/compressed`, each of the three URLs React builds (the Aufnahme tile's raw topic
-  with `&t=`, the Studio overlay's, the Startseite hero's percent-encoded topic without `t` —
-  CONFIRMED shapes, P34) streams those frames byte for byte (the hero's is an INTENTIONAL difference: revision 7
-  measured that web_video_server 2.1.1 and 3.1.0 do NOT decode `topic`, so today's hero view streams nothing —
-  „Invalid topic name" — on Windows and on the Pi; main file §12.3 OQ-C7, answered 2026-12-06: today's product is
-  fixed on `release/2.41`, not here), and so does the fourth (since 2.41.4, Appendix 2 T25: `HandheldView.jsx`'s
-  `topic=/edubotics/calibration_preview` with `default_transport=compressed&t=…`, frames published on
-  `/edubotics/calibration_preview/compressed`, a stream opened before the first frame waiting for it; published by the
-  node BEST_EFFORT depth 1, which today's web_video_server, subscribing with `rmw_qos_profile_default` (RELIABLE),
-  cannot receive — so the test publishes it with the node's own QoS and a later runtime that matches reliability fails
-  here instead of blanking the picture); `topic=/scene/image_raw/compressed` streams nothing (the reference would
-  subscribe the phantom `…/compressed/compressed`); any `type` but `ros_compressed` is 404. (7)
+  `test_mjpeg_source.py::test_react_stream_url` (revision 8): the URLs are produced by running
+  `MGR/src/utils/mjpegStream.js::videoStreamUrl` in Node (`native/tests/js/stream_urls.mjs`, never typed here) —
+  `('/scene/image_raw', {quality: 70})`, `('/scene/image_raw/compressed', {quality: 70})` and
+  `('/edubotics/calibration_preview')`, each with `&t=1-1` —; with frames published on `/scene/image_raw/compressed`
+  the first two stream them byte for byte; with frames published RELIABLE depth 1 on
+  `/edubotics/calibration_preview/compressed` the third streams them, and a stream opened before the first frame
+  waits for it; `topic=/scene/image_raw/compressed` typed by hand streams nothing; a percent-encoded topic is decoded
+  once (kept for a hand-typed URL; React sends none since 2.41.9); any `type` but `ros_compressed` is 404.
+  (6b) `test_mjpeg_source.py::test_the_react_reader_reads_it` (revision 8): the stream is parsed in Node by
+  `MGR/src/utils/mjpegStream.js::createMjpegParser` with the boundary from the response's `Content-Type`
+  (`boundaryFromContentType`) and yields every published frame byte for byte with 0 resyncs;
+  `::test_a_closed_client_frees_its_stream`: a client that closes its connection — also while the topic is silent and
+  the handler waits for a first frame — leaves no stream task and no bus subscription after 1 s (aiohttp does not
+  cancel a handler on a disconnect by default: the waiting loop watches the transport);
+  `::test_four_streams_of_one_session`: four concurrent streams of one session all stream (no per-session cap below
+  what one page holds: a cap that closes the oldest makes the reader reconnect it at once). (7)
   `test_exclusive_listener.py`: `listen_exclusive` sets `SO_EXCLUSIVEADDRUSE` before `bind` and never `SO_REUSEADDR`
   on Windows (a recording socket in the unit test; on the Windows leg a second bind of the same port from the same
   account FAILS, also with `SO_REUSEADDR`); an AST fence over `native/engine` finds no `.bind(`, `create_server(`,
@@ -1080,7 +1097,10 @@ hold equal; `OWNER-CI-REASK` is gone. The id is kept here only so that older ref
   `{"error":"sidecar_down"}`; a new `port` event moves the hop without a restart. (11) A path that is
   not in `web-manifest.json` is answered by the SPA fallback and never read from disk (`/../x`,
   `/static/..%2f..%2fsecret`). (12) The listener is created by `listen_exclusive` (C4-06's fence
-  covers this package).
+  covers this package). (13) `test_front_proxy.py::test_video_stream_relay` (revision 8): `/video/stream` is relayed
+  without buffering (a test source that sends one part and pauses 3 s: the client has that part within 100 ms); when
+  the client closes, the hop to the robot tier closes within 1 s; when the robot tier stops or restarts, the client's
+  response ends (EOF) within 1 s, so `useMjpegStream` reconnects — never a response that hangs.
 - **Failing test** `native/tests/test_front_local_zone.py::test_every_path_needs_the_host_cookie`.
 - **risk** high · **lenses** correctness, delivery, regression
 
@@ -1369,7 +1389,11 @@ hold equal; `OWNER-CI-REASK` is gone. The id is kept here only so that older ref
     R18):** every latch the board sets during a cloud run — `setpoint_lost`, `collision`,
     `tracking_stop`, `runaway`, `servo_torque_lost`, `bus_fault`, `stop_key`, `idle_torque_off` —
     ends it at once through the one `_end_inference` with the latch's German sentence; the student
-    activates again.
+    activates again. **A board restart during a run ends it the same way** (revision 8, `VERIFY-BC-2026-12-07.md`
+    finding 10 — R18: `RESTART_HOLD` is a latch the board sets during the run, and the board that restarted holds in
+    HOLD and refuses every later setpoint with rule 5; confirmed by the owner on 2026-12-07): the `boot` event (a new
+    `boot_id`) or a `restart_hold` latch seen while `_cloud_run` is open triggers the same one-shot
+    `_end_inference(texts_de.ARM_BOARD_RESTARTED_DE, end_reason='robot_error')`.
     A rail message has no reply channel, so a refusal is handled by its code: `torque_off` → one
     English log line at most every 5 s (the driver's rate), nothing shown; `empty_trajectory` →
     nothing; `non_finite`, `unknown_joints`, `time_range`, `bus_fault`, `latched`, `bad_mode` → one
@@ -1535,9 +1559,10 @@ hold equal; `OWNER-CI-REASK` is gone. The id is kept here only so that older ref
   'robot_error'`; `/task/status` READY carries the sentence; the link saw no `clear_latch`, no
   `setpoint` and no `mode` after the event; a second event ends nothing (idempotent); the
   activation state is `failed`. The same case, parametrised over the events `stop_key`,
-  `tracking_stop`, `runaway`, `servo_torque_lost`, `bus_fault`, `collision` and `idle_torque_off`
-  (owner R18's list), ends the run once
-  with spec B's sentence for that code (`test_arm_bridge_rail.py::test_any_latch_in_setpoint_ends_the_cloud_run_once`).
+  `tracking_stop`, `runaway`, `servo_torque_lost`, `bus_fault`, `collision`, `idle_torque_off`
+  (owner R18's list) and a soft-board reset with a fresh `boot_id` (`restart_hold`; revision 8, finding 10), ends the
+  run once with spec B's sentence for that code — the reset with `ARM_BOARD_RESTARTED_DE`
+  (`test_arm_bridge_rail.py::test_any_latch_in_setpoint_ends_the_cloud_run_once`).
   A cloud start while the latch stands ends at once with the board's
   `latched` sentence and sends no setpoint; a following `/edubotics/activate` sends `clear_latch` for
   the set latches before its home glide, and a cloud run after it works. (4c)
@@ -1716,7 +1741,9 @@ hold equal; `OWNER-CI-REASK` is gone. The id is kept here only so that older ref
   is data inside the test and each row has a CHECKER KIND, because one check type does not fit eight rows: `tier`
   (topic with its QoS, service answers, symbol imported from the stated file), `capture` (T1–T3: imported in the
   capture site, C4-10's tests green there), `station` (T5, T17's station half), `react` (T16, T17's page half: the
-  named vitest files), `files` (T22: every file exists and each sheet's `_hash8()` equals `contract_hash()[:8]`),
+  named vitest files; revision 8: T25's `calibration/TablePlanView.jsx`, `SpotPictogram.jsx`, `KameraTafelLink.jsx`
+  and `usePreviewStream.js`, carried by C4-11 — `KameraTafelLink`'s host half by C4-12), `files` (T22: every file
+  exists and each sheet's `_hash8()` equals `contract_hash()[:8]`),
   `not_carried` (T21) — and its `carried_by` exactly as the rows say (T8's rest pose → C5-04, T11's
   `EDUBOTICS_ARM_TRIM` forwarding → C6-01, T16's Playwright step and T17's close guard → C4-12, T17's rest-pose
   question → C5-04, T18 and T19 → C5-05, T23 → C6-02). **A completeness fence,
@@ -1733,7 +1760,8 @@ hold equal; `OWNER-CI-REASK` is gone. The id is kept here only so that older ref
   detection-level frames from `SRV/test/autocal_sim.py::mat_check_frames`, the sequence statement
   `tower_v1` → `/calibration/start mat_check` → state `needs_arm_check/none`, then with a stored arm
   check → `ok`, then a real `/workflow/start` passes `program_start_gate`, and under `legacy` is
-  refused with `camera_not_tower`. Adds transcript case t06.
+  refused with `camera_not_tower`. Adds transcript case t06 (revision 8: it also sends `/calibration/start
+  handheld_skip_spot` without a run and expects `HANDHELD_NOT_RUNNING_DE`).
   **Glue this package adds: which arm check — or, since OQ-C4, which skip's camera-only record — the kit uses
   (Appendix 4 B6; my finding N6; owner R17, 2026-11-29, which answers OQ-1; owner OQ-C4: a skipped arm check acts
   KIT-WIDE — revision 7, owner answers 2026-12-06).**
@@ -1953,7 +1981,12 @@ hold equal; `OWNER-CI-REASK` is gone. The id is kept here only so that older ref
     a window that could leave the station's origin.
   - `external_links.py` — the one way a link leaves the app: `https://` only, a host, no credentials,
     printable ASCII, ≤ 2048 characters (the rules of the cloud's `legal_links`), then the default
-    browser. No page content can make the shell open another kind of URI.
+    browser. No page content can make the shell open another kind of URI — and ONE same-origin exception
+    (revision 8), `open_bundled(url)`: a URL whose origin is the station's own and whose path is exactly
+    `/kamera_tafel.pdf` (2.41.8's `KameraTafelLink.jsx`, the student build's one same-origin `target="_blank"` link)
+    is opened from the installed stage `app-<version>\web\kamera_tafel.pdf` with the default application
+    (`os.startfile`), never through a browser (the system browser has no session cookie and the station answers it
+    401). Any other same-origin new-window URL is refused and logged in English.
   - `session.py` — mints the one-time key per station start and hands it to the station on stdin;
     **mints the `fresh` nonce ONCE per app start** and reuses it when it navigates again after a
     station restart (a new nonce would make `bootScrub` sign the student out); navigates to
@@ -2011,11 +2044,16 @@ hold equal; `OWNER-CI-REASK` is gone. The id is kept here only so that older ref
   ended by the next start through `station.lock`. (7) `test_host_session_end.py`: the session-ending
   event sends `shutdown {reason: session_end}` and the host is gone within 6 s whether or not the
   station answers. (8) Playwright: login (against a stub cloud), System page → „Umgebung starten", the
-  Startseite twin moves with the fake link's joints, both camera tiles show frames (the three stream
-  URLs of Appendix 4 B3), „Roboter aktivieren" reaches `active`, the calibration panel reaches `ok`
+  Startseite twin moves with the fake link's joints, both camera tiles show frames (each reader's `<img>` holds a
+  `blob:` source within 8 s; the URLs are `videoStreamUrl`'s, Appendix 4 B3 — revision 8), „Roboter aktivieren"
+  reaches `active`, the calibration panel reaches `ok`
   with the synthetic kit. (9) Closing the window with a running recording finalizes it (the saved
   episodes load) before the processes exit. (10) The host lock is hashed; `test_python_hash_locks.py`
-  holds its one exception to exactly `proxy-tools`.
+  holds its one exception to exactly `proxy-tools`. (11) `test_host_links.py::test_the_kamera_tafel_link_opens_the_bundled_pdf`
+  (a stubbed `os.startfile` receives the staged path; no browser call) and
+  `::test_every_same_origin_blank_link_is_known` (a scan of `MGR/src`, non-test, finds every `target="_blank"`; each
+  href is `https://…`, a value built from `legal_links` or the Hub, or in `open_bundled`'s allowlist) (revision 8).
+  This keeps React unchanged (PLAN §2.5).
 - **Failing tests** `native/tests/test_host_session.py::test_the_key_is_single_use_and_never_on_a_command_line`
   and `::test_the_host_navigates_only_to_the_reported_port`.
 - **risk** high · **lenses** correctness, delivery, regression
@@ -2034,7 +2072,8 @@ hold equal; `OWNER-CI-REASK` is gone. The id is kept here only so that older ref
   self-test, and **the heartbeat soak**: the number of `link_lost`, `teleop_lost` and `setpoint_lost` latches and of
   the bridge's „heartbeat gap > 0.5 s" WARN lines during a 45-minute lesson script (revision 7: `link_lost` alone
   latches only while the arm moves), against a bar the OWNER writes into the sheet before the run (F-32; no number is
-  set by this spec). Later packages add their rows to it.
+  set by this spec); and (revision 8) minimise the window 1 minute, restore it: the pictures run within 8 s; the
+  Protokoll shows the reader paused while hidden (or not — record which). Later packages add their rows to it.
 - **dependsOn** C4-12 · **externalGates** —
 - **layers** docs · **files.may** `CLAUDE.md`, `docs/NATIVE-ARCHITECTURE.md`, `docs/NATIVE-SCHOOL-PC.md`, `docs/CLAUDE-CHANGELOG.md`, `docs/KNOWN-ISSUES.md` · **files.mustNot** everything else
 - **testCommands** T-DEPSFREE (`-p "test_no_icon_glyphs.py"`), `python .github/scripts/german_detail_lint.py`

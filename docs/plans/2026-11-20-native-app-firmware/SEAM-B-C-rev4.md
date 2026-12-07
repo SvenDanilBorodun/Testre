@@ -2,6 +2,14 @@
 
 Status: **FINAL** (spec B revision 4, after its independent check, 2026-11-29). No term is open.
 
+**Superseded in part (2026-12-02/06; revision 8, `VERIFY-BC-2026-12-07.md` finding 5).** Spec B revisions 6 and 7
+changed the seam after this file: `setpoint(q_rad, v_ff=None, span_s=0)` with the arm link's driver-like clamp and its
+rest-frame fallback (`sp_slope_dropped`); `I_SETPOINT` = `seq u32, q f64[6], v_ff f64[6], span_us u32`; HELLO_ACK and
+`firmware_info()` carry `features` (bit 0 `BP_TRACKER`); `config_tighten('tracker_scale_pct', 20–100)`; EVENT
+`setpoint_refused` is displayed, rule 5 = a frame outside TELEOP/SETPOINT; SB1 (both power-throttling bits), SB3 (the
+rail fixture's floats exact on Linux glibc only), SB4 (samples keep flowing through ENERGISE's pull-in). For every term
+read spec B §8 (`SPEC-B-proofs-firmware-armlink.md`), not this file.
+
 **TERMS CHANGED by the independent check (2026-11-29) — old → new; spec C must reconcile these** (no name or code
 number changed; each is a value or a rule):
 1. §1 / §8.2 **I_HELLO deadline: old "2 s" → new: the arm link waits `IPC_HELLO_WAIT_S` = 120 s for the FIRST

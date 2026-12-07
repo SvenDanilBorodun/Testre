@@ -25,6 +25,11 @@ CONFIRMED by the schematic), §6.2 (the servo registers left at factory that the
 `generator` family's exact rule), §8 (fixed-width types; QEMU runs every integer family),
 §9.1 (the servo registers B9 and X1/X2/X10 must read). Nothing here changes an owner decision.
 
+**Revision 8 (2026-12-07, verification against release 2.41.9, `VERIFY-BC-2026-12-07.md`).** §5.4 and §6.3 (finding 1): the research's validator and its
+48 vectors cover the five arm joints only (`sim/setpoint_validate.py` `N = 5`); the `setpoint_validate` family is now
+written by the reference's six-joint port — the 48 vectors each extended by a claw entry, ten claw-only vectors, and
+the fuzz over all six joints. Nothing here changes an owner decision.
+
 ---
 
 ## 1. Framing (frozen at B01)
@@ -582,7 +587,8 @@ frames (half of them the most aggressive legal frame toward an edge, frames late
 target ever leaves `W_j` (exact over every age), no written goal leaves `W_j`, the goal never steps more than
 ⌈V_j·h⌉ + 1 ticks per cycle. Unvalidated, a `v_ff` at the i16 maximum drives the target to the band edge (tick 3967 on
 joint 1, whose window ends at 3072); R1 refuses it. The 48 representative vectors (frame, mode, verdict, rule) of
-`sim/out/setpoint_validate.json` become the `setpoint_validate` family (§6.3).
+`sim/out/setpoint_validate.json` seed the `setpoint_validate` family (§6.3: extended to the claw). (The research ran
+the five arm joints, `sim/setpoint_validate.py` `N = 5`; B08's fuzz repeats it over six, the claw included.)
 
 **Target generator (revision 6, MD1; research §1.2 — the spec text IS `sim/pipelines2.py::run`).**
 - *Stamping.* The link task stamps every frame with `arrival_us` (the board's monotonic µs clock) the moment its CRC
@@ -812,9 +818,14 @@ present aborts).
 - `status_bits`: 0..255 → the list of named bits and the unnamed remainder (C side returns codes; text on the PC).
 - `convert`: radian trajectories crossing the limits → subdivided tick waypoints; kernel goal stream ≤ 1 tick from the
   driver's.
-- `setpoint_validate` (B08, revision 6): the 48 representative (frame, mode, verdict, rule) vectors of the research's
-  `sim/out/setpoint_validate.json` plus the generator's own fuzz (§5.4 „Setpoint acceptance": no accepted target and no
-  written goal outside `W_j` over every age).
+- `setpoint_validate` (B08, revision 6; six joints, revision 8): written by the reference
+  `edubotics_boardproto/reference/generator.py::validate` — a port of the research's `sim/setpoint_validate.py`
+  with `N = 6`, the claw's window (2048, 3072) and its `V` of §5.4's table (2840 ticks/s) — as (a) the research's 48
+  representative (frame, mode, verdict, rule) vectors, each extended by a claw entry at tick 2635 (`GRIPPER_OPEN_RAD`
+  0.90) with `v_ff` 0, so every vector keeps its verdict and rule; (b) ten vectors whose ONLY failing joint is the
+  claw (R0 at 2047 and at 3073, R1 at ±2841, R4 at 3 ticks from 3072 moving outward, each in SETPOINT and TELEOP);
+  (c) the generator's own fuzz over all six joints (§5.4: no accepted target and no written goal outside `W_j` over
+  every age).
 - `generator` (B08, revision 6): rows, rest frames and TELEOP frames at every arrival age → the goal of every cycle
   (`div_round_half_away(q·10⁶ + v_ff·min(max(age, 0), span), 10⁶)`, frozen after `span`, every exact half included —
   revision 7; a rest frame and a TELEOP frame write `q`); an older frame never replaces a newer one; a frame outside its

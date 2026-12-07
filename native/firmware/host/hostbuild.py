@@ -2,9 +2,13 @@
 #
 # Proprietary and confidential. Licensed under the EduBotics End-User
 # Licence Agreement; see LICENSE at the repository root.
-"""Build and run the host checks of the C codec (``bp_host``) for the tests. Stdlib only.
+"""Build and run the host checks of the firmware core for the tests. Stdlib only.
 
-The build always uses the flags of B01 acceptance 2:
+``build`` makes ``bp_host`` (the protocol codec, B01); ``build_guards`` makes ``guard_vectors``
+(the servo-bus codec, the register-40 rule and the boot fingerprint, B07a), with
+``-DBP_HOST_BUILD`` and any ``-D`` the test names (``BP_VARIANT``, ``BP_MUTANT``, …).
+
+Both builds always use the flags of B01 acceptance 2:
 ``cc -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined``; UBSan is made to stop
 at its first report (``UBSAN_OPTIONS=halt_on_error=1``), so a sanitizer finding is a failed run.
 ``CC`` overrides the compiler. Binaries go to a temporary directory (removed at exit), never into the tree.
@@ -29,6 +33,11 @@ SOURCES = [
     os.path.join(HERE, "generated", "bp_flat.c"),
     os.path.join(HERE, "bp_host.c"),
 ]
+GUARD_SOURCES = [
+    os.path.join(CORE, "fbus.c"),
+    os.path.join(CORE, "guards.c"),
+    os.path.join(HERE, "guard_vectors.c"),
+]
 RUN_ENV = {"UBSAN_OPTIONS": "halt_on_error=1:print_stacktrace=1", "ASAN_OPTIONS": "abort_on_error=0"}
 
 _BUILT: dict = {}
@@ -51,6 +60,26 @@ def build(extra_flags=()):
     atexit.register(shutil.rmtree, outdir, True)
     binary = os.path.join(outdir, "bp_host")
     cmd = [cc, *CFLAGS, *extra_flags, "-I", CORE, "-I", os.path.join(HERE, "generated"), *SOURCES, "-o", binary]
+    result = subprocess.run(cmd, capture_output=True, text=True)
+    if result.returncode != 0:
+        raise RuntimeError(f"build failed: {' '.join(cmd)}\n{result.stdout}{result.stderr}")
+    _BUILT[key] = binary
+    return binary
+
+
+def build_guards(extra_flags=(), defines=()):
+    """Compile ``guard_vectors`` once per flag and define set and process; returns the binary's path."""
+    key = ("guards", tuple(extra_flags), tuple(defines))
+    if key in _BUILT:
+        return _BUILT[key]
+    cc = compiler()
+    if cc is None:
+        raise FileNotFoundError("no C compiler (cc) on PATH")
+    outdir = tempfile.mkdtemp(prefix="guard_vectors_")
+    atexit.register(shutil.rmtree, outdir, True)
+    binary = os.path.join(outdir, "guard_vectors")
+    cmd = [cc, *CFLAGS, *extra_flags, "-DBP_HOST_BUILD", *[f"-D{d}" for d in defines], "-I", CORE,
+           *GUARD_SOURCES, "-o", binary]
     result = subprocess.run(cmd, capture_output=True, text=True)
     if result.returncode != 0:
         raise RuntimeError(f"build failed: {' '.join(cmd)}\n{result.stdout}{result.stderr}")

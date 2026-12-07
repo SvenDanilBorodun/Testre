@@ -3,11 +3,13 @@
 # Proprietary and confidential. Licensed under the EduBotics End-User
 # Licence Agreement; see LICENSE at the repository root.
 #
-# Host checks of the board protocol's C codec (spec B, B01). The tests build the same
-# binary themselves (hostbuild.py); this file is for running them by hand.
+# Host checks of the firmware core (spec B, B01 and B07a). The tests build the same binaries
+# themselves (hostbuild.py); this file is for running them by hand.
 #   make vectors   the shared vectors (codec_v0.json): prints "N cases, M mismatches"
 #   make unit      CRC check value, the IPC and serial bounds, the golden PROBE
 #   make robust    10^6 seeded streams; compare the digest with robust_streams.py
+#   make guards    the guard vectors (vectors/guards/*.json, sm_decode) and the codec's API rules,
+#                  built with the default char and with -funsigned-char
 #   make fuzz      libFuzzer: needs a clang with libFuzzer (use fuzz/run_fuzz_container.sh on macOS)
 
 CC ?= cc
@@ -19,7 +21,12 @@ SRC := $(CORE)/bp_frame.c $(CORE)/generated/bp_msgs.c generated/bp_flat.c
 INC := -I $(CORE) -I generated
 export UBSAN_OPTIONS := halt_on_error=1:print_stacktrace=1
 
-.PHONY: vectors unit robust fuzz clean
+GUARD_SRC := $(CORE)/fbus.c $(CORE)/guards.c guard_vectors.c
+GUARD_DEPS := $(GUARD_SRC) $(CORE)/fbus.h $(CORE)/guards.h $(CORE)/generated/bp_arm_spec.h $(CORE)/generated/bp_codes.h
+GUARDS := ../../protocol/vectors/guards
+GUARD_FAMILIES := reg40_span probe status_bits fbus
+
+.PHONY: vectors unit robust guards fuzz clean
 
 $(BUILD)/bp_host: bp_host.c $(SRC) $(CORE)/bp_frame.h $(CORE)/generated/bp_msgs.h $(CORE)/generated/bp_codes.h
 	mkdir -p $(BUILD)
@@ -33,6 +40,20 @@ unit: $(BUILD)/bp_host
 
 robust: $(BUILD)/bp_host
 	$(BUILD)/bp_host robust $(VECTORS) 0xB01 1000000
+
+$(BUILD)/guard_vectors: $(GUARD_DEPS)
+	mkdir -p $(BUILD)
+	$(CC) $(CFLAGS) -DBP_HOST_BUILD -I $(CORE) $(GUARD_SRC) -o $@
+
+$(BUILD)/guard_vectors_uchar: $(GUARD_DEPS)
+	mkdir -p $(BUILD)
+	$(CC) $(CFLAGS) -funsigned-char -DBP_HOST_BUILD -I $(CORE) $(GUARD_SRC) -o $@
+
+guards: $(BUILD)/guard_vectors $(BUILD)/guard_vectors_uchar
+	for bin in $(BUILD)/guard_vectors $(BUILD)/guard_vectors_uchar; do \
+		for f in $(GUARD_FAMILIES); do $$bin $$f $(GUARDS)/$$f.json || exit 1; done; \
+		$$bin sm_decode && $$bin unit || exit 1; \
+	done
 
 $(BUILD)/fuzz_frame: fuzz/fuzz_frame.c $(SRC)
 	mkdir -p $(BUILD)

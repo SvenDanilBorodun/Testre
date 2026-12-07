@@ -14,6 +14,13 @@ Outputs (each with a "GENERATED — do not edit" notice):
   native/firmware/host/generated/{bp_flat.h, bp_flat.c}             host-only dump of a decoded message
   native/protocol/edubotics_boardproto/{_generated.py, codes.py}    the Python codec
   native/protocol/vectors/codec_v0.json                             the shared vectors
+  native/firmware/core/generated/bp_arm_spec.h                      the arm spec for the firmware (B07a)
+  native/protocol/edubotics_boardproto/arm_spec_gen.py              the arm spec for the app (B07a)
+  native/protocol/vectors/guards/*.json                             the guard vectors (gen_guard_vectors.py)
+
+The arm spec comes from ``arm_spec.py`` and the guard vectors from today's driver through
+``vectors/gen_guard_vectors.py``; ``render_all`` keeps returning the protocol's own artefacts and
+``generated_files`` returns these, so ``--check`` (``drift``) covers both.
 
 The vectors' bytes come from this file's own straightforward encoder (``_oracle_*``),
 never from the generated codecs, so the codec tests compare two implementations.
@@ -44,6 +51,8 @@ OUT_PY_CODEC = "native/protocol/edubotics_boardproto/_generated.py"
 OUT_PY_CODES = "native/protocol/edubotics_boardproto/codes.py"
 OUT_VECTORS = "native/protocol/vectors/codec_v0.json"
 FROZEN_BOOTSTRAP = "native/protocol/FROZEN-BOOTSTRAP.json"
+OUT_ARM_SPEC_H = "native/firmware/core/generated/bp_arm_spec.h"
+OUT_ARM_SPEC_PY = "native/protocol/edubotics_boardproto/arm_spec_gen.py"
 
 HEADER_LINES = [
     "Copyright 2026 Sven Danil Borodun (EduBotics). All rights reserved.",
@@ -1786,6 +1795,217 @@ def render_flat_source(data):
 
 
 # ════════════════════════════════════════════════════════════════════════════
+# the arm spec (B07a): arm_spec.py → bp_arm_spec.h and arm_spec_gen.py
+# ════════════════════════════════════════════════════════════════════════════
+def load_arm_spec(path=None):
+    """Import ``arm_spec.py`` as a fresh module."""
+    path = path or os.path.join(HERE, "arm_spec.py")
+    spec = importlib.util.spec_from_file_location("_arm_spec_render", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def arm_spec_constants(module):
+    """The public data constants of the arm spec, in definition order (functions and modules left out)."""
+    out = {}
+    for name, value in vars(module).items():
+        if name.isupper() and not callable(value) and not isinstance(value, type(os)):
+            out[name] = value
+    return out
+
+
+def _us(seconds, name):
+    us = round(seconds * 1_000_000)
+    if us / 1_000_000 != seconds:
+        raise ValueError(f"{name} = {seconds} s is not a whole number of microseconds")
+    return us
+
+
+def validate_arm_spec(a):
+    """The structural rules the renderer relies on; a violation stops the render."""
+    n = len(a.SERVO_IDS)
+    for name in ("JOINT_NAMES", "JOINT_LIMITS_RAD", "JOINT_SIGNS", "WINDOWS", "MAX_TORQUE_EXPECTED"):
+        if len(getattr(a, name)) != n:
+            raise ValueError(f"arm_spec.{name} does not have one entry per servo")
+    if len(a.LEADER_SERVO_IDS) != len(a.LEADER_WINDOWS):
+        raise ValueError("arm_spec.LEADER_WINDOWS does not have one entry per leader servo")
+    for lo, hi in tuple(a.WINDOWS) + tuple(a.LEADER_WINDOWS):
+        if not 0 <= lo <= hi <= a.TICKS_PER_REV - 1:
+            raise ValueError(f"window {(lo, hi)} outside the register")
+    if any(s not in (-1, 1) for s in a.JOINT_SIGNS):
+        raise ValueError("arm_spec.JOINT_SIGNS takes -1 or 1 only")
+    regs = {addr: name for name, (addr, _size) in a.STS_REGISTERS.items()}
+    sizes = dict(a.STS_REGISTERS.values())
+    for slot, addr, size in a.FINGERPRINT_SLOTS:
+        if size and (addr not in regs or sizes[addr] != size):
+            raise ValueError(f"fingerprint slot {slot}: register {addr} ({size} B) is not in STS_REGISTERS")
+    if a.FINGERPRINT_SLOTS[0][0] != "ping":
+        raise ValueError("the first fingerprint slot is the ping")
+    if any(not 0 <= r < 64 for r in a.PASSTHROUGH_WRITE_REGISTERS):
+        raise ValueError("a passthrough register outside 0..63")
+    if tuple(a.SAFE_TORQUE_ENABLE_VALUES) != (0, 1):
+        raise ValueError("register 40 takes {0, 1} in every variant (owner R5)")
+    if a.PHASE_EXPECTED:
+        raise ValueError("the per-model Phase byte check has no firmware code yet: B9's record brings it")
+
+
+def _for_arm_spec(header):
+    """A generated-file header that names arm_spec.py as the source."""
+    return header.replace("from native/protocol/bp_schema.py;", "from native/protocol/arm_spec.py;").replace(
+        "change the schema and run", "change the arm spec and run")
+
+
+def _c_init(values):
+    return "{" + ", ".join(str(v) for v in values) + "}"
+
+
+def render_arm_spec_h(a):
+    validate_arm_spec(a)
+    lo = [w[0] for w in a.WINDOWS]
+    hi = [w[1] for w in a.WINDOWS]
+    llo = [w[0] for w in a.LEADER_WINDOWS]
+    lhi = [w[1] for w in a.LEADER_WINDOWS]
+    known = 0
+    for mask, _name in a.STATUS_BITS:
+        known |= mask
+    pass_lo = sum(1 << r for r in a.PASSTHROUGH_WRITE_REGISTERS if r < 32)
+    pass_hi = sum(1 << (r - 32) for r in a.PASSTHROUGH_WRITE_REGISTERS if r >= 32)
+    out = [_for_arm_spec(_c_header()), "#ifndef BP_ARM_SPEC_H\n#define BP_ARM_SPEC_H\n\n",
+           "/* The arm spec of native/protocol/arm_spec.py: the V1 follower and the interim leader, as the\n"
+           " * firmware's integer constants (spec B, B07a). Arrays are initialisers (..._INIT) in joint order. */\n\n"]
+
+    def define(name, value, comment=None):
+        out.append(f"#define {name} {value}" + (f" /* {comment} */" if comment else "") + "\n")
+
+    define("BP_ARM_PROFILE", json.dumps(a.ARM_PROFILE))
+    define("BP_ARM_N_SERVOS", len(a.SERVO_IDS))
+    define("BP_ARM_SERVO_IDS_INIT", _c_init(a.SERVO_IDS))
+    define("BP_ARM_JOINT_SIGNS_INIT", _c_init(a.JOINT_SIGNS))
+    define("BP_ARM_WINDOW_LO_INIT", _c_init(lo), "Min_Position_Limit, the provisioning fingerprint")
+    define("BP_ARM_WINDOW_HI_INIT", _c_init(hi), "Max_Position_Limit")
+    define("BP_TICKS_PER_REV", a.TICKS_PER_REV)
+    define("BP_CENTER_TICK", a.CENTER_TICK)
+    define("BP_LOOP_HZ", a.LOOP_HZ, "the driver runs 50 Hz (D-B5)")
+    out.append("\n/* the goal write and the guard constants (the driver's defaults, compiled in: D-B10) */\n")
+    for name in ("WRITE_ACCELERATION", "GOAL_SPEED_CAP_STEPS", "SEED_SPEED_STEPS", "BOOT_POSITION_TOLERANCE_TICKS",
+                 "EDGE_REFUSE_MARGIN_TICKS", "TORQUE_ABORT_ERROR_TICKS", "GOAL_EDGE_MARGIN_TICKS",
+                 "GOAL_EDGE_MARGIN_MAX_TICKS", "POST_ENERGISE_READ_ATTEMPTS", "BOOT_TORQUE_ON_ATTEMPTS"):
+        define(f"BP_{name}", getattr(a, name))
+    define("BP_READ_FAIL_STOP_US", _us(a.READ_FAIL_STOP_S, "READ_FAIL_STOP_S"))
+    define("BP_BOOT_TORQUE_ON_RETRY_US", _us(a.BOOT_TORQUE_ON_RETRY_S, "BOOT_TORQUE_ON_RETRY_S"))
+    out.append("\n/* servo models: every identity check accepts the set */\n")
+    define("BP_STS3215_MODEL_NUMBER", a.STS3215_MODEL_NUMBER)
+    define("BP_STS3250_MODEL_NUMBER", a.STS3250_MODEL_NUMBER)
+    define("BP_STS_N_ACCEPTED_MODELS", len(a.STS_ACCEPTED_MODELS))
+    define("BP_STS_ACCEPTED_MODELS_INIT", _c_init(a.STS_ACCEPTED_MODELS))
+    out.append("\n/* the safety EEPROM of a provisioned follower (the provisioning tool's values) */\n")
+    for name in ("ARM_MAX_TORQUE", "GRIPPER_MAX_TORQUE", "PROTECTION_CURRENT", "OVERLOAD_TORQUE", "RETURN_DELAY",
+                 "RESPONSE_STATUS_LEVEL", "ANGULAR_RESOLUTION_SINGLE_TURN"):
+        define(f"BP_{name}", getattr(a, name))
+    define("BP_FP_MAX_TORQUE_INIT", _c_init(a.MAX_TORQUE_EXPECTED), "Max_Torque_Limit per joint")
+    out.append("\n/* the interim leader (structurally limp, owner Q-B2) */\n")
+    define("BP_LEADER_N_SERVOS", len(a.LEADER_SERVO_IDS))
+    define("BP_LEADER_SERVO_IDS_INIT", _c_init(a.LEADER_SERVO_IDS))
+    define("BP_LEADER_N_ACCEPTED_MODELS", len(a.LEADER_ACCEPTED_MODELS))
+    define("BP_LEADER_ACCEPTED_MODELS_INIT", _c_init(a.LEADER_ACCEPTED_MODELS))
+    define("BP_LEADER_WINDOW_LO_INIT", _c_init(llo))
+    define("BP_LEADER_WINDOW_HI_INIT", _c_init(lhi))
+    define("BP_LEADER_MAX_TORQUE", a.LEADER_MAX_TORQUE)
+    out.append("\n/* the STS register map (address and size in bytes; little-endian words) */\n")
+    for name, (addr, size) in a.STS_REGISTERS.items():
+        define(f"BP_REG_{name}", addr)
+        define(f"BP_REG_{name}_SIZE", size)
+    define("BP_SIGN_BIT_POSITION", a.SIGN_BIT_POSITION)
+    define("BP_SIGN_BIT_HOMING_OFFSET", a.SIGN_BIT_HOMING_OFFSET)
+    define("BP_SIGN_BIT_LOAD", a.SIGN_BIT_LOAD)
+    out.append("\n/* register 40 (Torque_Enable) takes only these values, in every build variant */\n")
+    define("BP_SAFE_TORQUE_ENABLE_N", len(a.SAFE_TORQUE_ENABLE_VALUES))
+    define("BP_SAFE_TORQUE_ENABLE_INIT", _c_init(a.SAFE_TORQUE_ENABLE_VALUES))
+    out.append("\n/* the status byte: the named bits in the bus module's table order; every other bit by value */\n")
+    define("BP_STATUS_BITS_N", len(a.STATUS_BITS))
+    define("BP_STATUS_BITS_INIT", _c_init(f"0x{m:02X}u" for m, _n in a.STATUS_BITS))
+    for mask, name in a.STATUS_BITS:
+        define(f"BP_STATUS_BIT_{name.upper()}", f"0x{mask:02X}u")
+    define("BP_STATUS_KNOWN_MASK", f"0x{known:02X}u")
+    out.append("\n/* the boot fingerprint (appendix protocol §6.1 G1/G2, §6.2) */\n")
+    define("BP_FP_WINDOW_TOLERANCE_TICKS", a.FP_WINDOW_TOLERANCE_TICKS)
+    define("BP_PHASE_MULTITURN_BIT", a.PHASE_MULTITURN_BIT)
+    define("BP_FP_CHECK_RETURN_DELAY", 1 if a.RETURN_DELAY_CHECKED else 0, "B9 decides (FX-C9)")
+    define("BP_FP_CHECK_PHASE_BYTE", 1 if a.PHASE_EXPECTED else 0, "B9's record brings it (FX-C9)")
+    for index, (slot, _addr, _size) in enumerate(a.FINGERPRINT_SLOTS):
+        define(f"BP_FP_SLOT_{slot.upper()}", index)
+    define("BP_FP_SLOTS", len(a.FINGERPRINT_SLOTS))
+    define("BP_FP_SLOT_REG_INIT", _c_init(addr for _s, addr, _z in a.FINGERPRINT_SLOTS))
+    define("BP_FP_SLOT_SIZE_INIT", _c_init(size for _s, _a, size in a.FINGERPRINT_SLOTS), "0 = the ping")
+    out.append("\n/* the provisioning passthrough's WRITE allowlist (appendix protocol §3.5; B10 enforces it) */\n")
+    define("BP_PASSTHROUGH_WRITE_MASK_LO", f"0x{pass_lo:08X}u", "registers 0..31")
+    define("BP_PASSTHROUGH_WRITE_MASK_HI", f"0x{pass_hi:08X}u", "registers 32..63")
+    define("BP_PASSTHROUGH_REG40_N", len(a.PASSTHROUGH_REG40_VALUES))
+    define("BP_PASSTHROUGH_REG40_INIT", _c_init(a.PASSTHROUGH_REG40_VALUES))
+    out.append("\n#endif /* BP_ARM_SPEC_H */\n")
+    return "".join(out)
+
+
+def _arm_literal(value):
+    """A deterministic Python literal that keeps tuples tuples and floats exact."""
+    if value is None or isinstance(value, bool):
+        return repr(value)
+    if isinstance(value, int):
+        return repr(value)
+    if isinstance(value, float):
+        text = repr(value)
+        if float(text) != value:
+            raise ValueError(value)
+        return text
+    if isinstance(value, str):
+        return json.dumps(value, ensure_ascii=True)
+    if isinstance(value, tuple):
+        items = [_arm_literal(v) for v in value]
+        return "(" + items[0] + ",)" if len(items) == 1 else "(" + ", ".join(items) + ")"
+    if isinstance(value, list):
+        return "[" + ", ".join(_arm_literal(v) for v in value) + "]"
+    if isinstance(value, dict):
+        return "{" + ", ".join(f"{_arm_literal(k)}: {_arm_literal(v)}" for k, v in value.items()) + "}"
+    raise TypeError(type(value))
+
+
+def render_arm_spec_py(a):
+    validate_arm_spec(a)
+    out = [_for_arm_spec(_py_header()),
+           '"""The arm spec for the app (generated from native/protocol/arm_spec.py; stdlib only).\n\n'
+           "The V1 follower and the interim leader: ids, names, limits, signs, the EEPROM windows, the\n"
+           "models, the provisioned safety EEPROM, the guard constants and the boot-fingerprint slots.\n"
+           '"""\n\n']
+    for name, value in arm_spec_constants(a).items():
+        out.append(f"{name} = {_arm_literal(value)}\n")
+    return "".join(out)
+
+
+def render_arm_spec_all(module=None):
+    """The arm spec's generated files: {repo-relative path: text}."""
+    a = module or load_arm_spec()
+    return {OUT_ARM_SPEC_H: render_arm_spec_h(a), OUT_ARM_SPEC_PY: render_arm_spec_py(a)}
+
+
+def _guard_vectors():
+    """The guard-vector generator (``vectors/gen_guard_vectors.py``), imported on first use."""
+    vectors = os.path.join(HERE, "vectors")
+    for path in (HERE, vectors):
+        if path not in sys.path:
+            sys.path.insert(0, path)
+    import gen_guard_vectors  # noqa: PLC0415 (loads today's driver read-only; only render and check need it)
+    return gen_guard_vectors
+
+
+def generated_files():
+    """Every generated file beside the protocol codec: the arm spec and the guard vectors."""
+    out = render_arm_spec_all()
+    out.update(_guard_vectors().render_all())
+    return out
+
+
+# ════════════════════════════════════════════════════════════════════════════
 # driver
 # ════════════════════════════════════════════════════════════════════════════
 def render_all(data=None):
@@ -1811,14 +2031,17 @@ def _read(rel):
         return fh.read()
 
 
-def drift(rendered=None):
-    """Repo-relative paths whose content differs from the rendering (plus a changed frozen layout)."""
+def drift(rendered=None, generated=None):
+    """Repo-relative paths whose content differs from the rendering (plus a changed frozen layout).
+
+    ``rendered`` stands in for ``render_all()`` and ``generated`` for ``generated_files()``."""
     data = load()
     rendered = rendered or render_all(data)
     bad = [rel for rel, text in rendered.items() if _read(rel) != text]
     frozen = _read(FROZEN_BOOTSTRAP)
     if frozen is None or frozen != render_frozen(bootstrap_layout(data)):
         bad.append(FROZEN_BOOTSTRAP)
+    bad += [rel for rel, text in (generated or generated_files()).items() if _read(rel) != text]
     return bad
 
 
@@ -1838,16 +2061,19 @@ def main(argv=None):
         print(f"wrote {FROZEN_BOOTSTRAP}")
         return 0
     rendered = render_all()
+    generated = generated_files()
     if args.check:
-        bad = drift(rendered)
+        bad = drift(rendered, generated)
         for rel in bad:
             print(f"drift: {rel}", file=sys.stderr)
         if bad:
             print("run: python3 native/protocol/render.py (a frozen layout changes only with a new protocol "
                   "version)", file=sys.stderr)
             return 1
-        print(f"render.py --check: {len(rendered)} generated files current, bootstrap layouts frozen")
+        print(f"render.py --check: {len(rendered) + len(generated)} generated files current, "
+              "bootstrap layouts frozen")
         return 0
+    rendered.update(generated)
     for rel, text in rendered.items():
         path = os.path.join(REPO, rel)
         os.makedirs(os.path.dirname(path), exist_ok=True)

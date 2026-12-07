@@ -3,7 +3,7 @@
 # Proprietary and confidential. Licensed under the EduBotics End-User
 # Licence Agreement; see LICENSE at the repository root.
 """The guard vectors have teeth: each listed mutant of the firmware core fails at least one vector
-(spec B, B07a acceptance 2; appendix protocol §6.4 mutants 7, 8 and 9; B07 adds its own).
+(spec B, B07a acceptance 2 and B07 acceptance 2; appendix protocol §6.4 mutants 1–10, 12 and 13).
 
 A mutant is compiled with ``-DBP_MUTANT=<n>`` (host builds only: the core refuses to compile a
 mutant without ``-DBP_HOST_BUILD``). The unmutated core, built with the same machinery
@@ -33,7 +33,8 @@ class Mutants(unittest.TestCase):
         return run_family(self, family, defines=tuple(defines))
 
     def test_the_unmutated_core_passes_every_family(self):
-        for family in ("reg40_span", "probe", "status_bits", "fbus"):
+        for family in ("reg40_span", "probe", "status_bits", "fbus", "edge", "edge_gate", "wrong_way", "clamp", "seed",
+                       "band"):
             for name, variant in VARIANTS.items():
                 with self.subTest(family=family, variant=name):
                     out = self._run(family, 0, variant)
@@ -55,6 +56,53 @@ class Mutants(unittest.TestCase):
     def test_mutant_9_fingerprint_window_tolerance_2_is_caught(self):
         out = self._run("probe", 9)
         self.assertGreaterEqual(out["mismatches"], 1)
+
+    # ── B07: the torque-on guards ──
+    def test_ge_instead_of_gt_is_caught(self):
+        # Mutant 1, wrong way `naive >= th`: the 1/16-grid vectors of §12 P8 passed it with 0 mismatches;
+        # the full error domain catches it (P9), at |error| = threshold for every threshold above 2048.
+        out = self._run("wrong_way", 1)
+        self.assertGreaterEqual(out["mismatches"], 1)
+
+    def test_mutant_2_wrapped_le_naive_is_caught(self):
+        out = self._run("wrong_way", 2)
+        self.assertGreaterEqual(out["mismatches"], 1)
+
+    def test_mutant_3_edge_le_margin_is_caught(self):
+        out = self._run("edge", 3)
+        self.assertGreaterEqual(out["mismatches"], 1)
+
+    def test_mutant_4_edge_without_the_transition_gate_is_caught(self):
+        out = self._run("edge_gate", 4)
+        self.assertGreaterEqual(out["mismatches"], 1)
+
+    def test_mutant_5_clamp_4096_minus_m_is_caught(self):
+        out = self._run("clamp", 5)
+        self.assertGreaterEqual(out["mismatches"], 1)
+
+    def test_mutant_6_clamp_lower_bound_m_minus_1_is_caught(self):
+        out = self._run("clamp", 6)
+        self.assertGreaterEqual(out["mismatches"], 1)
+
+    def test_mutant_10_band_lt_for_le_is_caught(self):
+        out = self._run("band", 10)
+        self.assertGreaterEqual(out["mismatches"], 1)
+
+    def test_mutant_12_seed_clamped_by_the_command_clamp_is_caught(self):
+        out = self._run("seed", 12)
+        self.assertGreaterEqual(out["mismatches"], 1)
+
+    def test_mutant_13_edge_domain_stops_at_the_register_is_caught(self):
+        # An out-of-register present (−1, 4096, …) passing the edge rule.
+        out = self._run("edge", 13)
+        self.assertGreaterEqual(out["mismatches"], 1)
+
+    def test_the_boot_probe_runs_the_same_band_and_edge_rules(self):
+        # One implementation of each rule: the boot fingerprint judges the band and the edge through
+        # boot_band_ok and edge_parked, so their mutants fail the probe family too.
+        for mutant in (3, 10, 13):
+            with self.subTest(mutant=mutant):
+                self.assertGreaterEqual(self._run("probe", mutant)["mismatches"], 1)
 
     def test_a_mutant_cannot_reach_a_firmware_build(self):
         # Without BP_HOST_BUILD a mutant does not compile (the #error guard in both core files).

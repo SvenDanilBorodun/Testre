@@ -5,7 +5,7 @@
  * Licence Agreement; see LICENSE at the repository root.
  */
 /*
- * Guard-vector runner of the firmware core (spec B, B07a; B07 adds its families). Built by the
+ * Guard-vector runner of the firmware core (spec B, B07a and B07). Built by the
  * tests (hostbuild.build_guards) with
  * cc -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -DBP_HOST_BUILD
  * (also -funsigned-char, -DBP_VARIANT=<n> and, for the mutant tests, -DBP_MUTANT=<n>).
@@ -14,6 +14,8 @@
  *   guard_vectors probe       <vectors/guards/probe.json>
  *   guard_vectors status_bits <vectors/guards/status_bits.json>
  *   guard_vectors fbus        <vectors/guards/fbus.json>
+ *   guard_vectors edge|wrong_way|clamp|seed|band <vectors/guards/<family>.json>   (run-encoded, B07)
+ *   guard_vectors edge_gate   <vectors/guards/edge_gate.json>
  *   guard_vectors sm_decode                  every raw u16 at sign bits 10, 11 and 15 (no file)
  *   guard_vectors unit                       API rules no driver vector expresses
  *   guard_vectors info                       char signedness, sizeof(long), variant, mutant
@@ -23,7 +25,10 @@
  * which the file's "hash" (the driver's outputs) must equal — the number a QEMU run compares
  * (hat_a/build.sh --qemu-vectors runs run_family on the ESP32 under the pinned image's QEMU).
  * The vector files hold one case per line as a JSON array of integers; a small scanner reads
- * them (gen_guard_vectors.py, held to its rendering by render.py --check, writes that shape).
+ * them (gen_guard_vectors.py, held to its rendering by render.py --check, writes that shape). The
+ * full-domain families (B07) hold RUNS instead — per parameter set, contiguous stretches of the
+ * swept value on which each expected output is v0 + slope·(x − start) — and the runner computes
+ * and compares every single case of every run, refusing a run set that skips or repeats a value.
  */
 #include <inttypes.h>
 #include <limits.h>
@@ -453,6 +458,177 @@ static int run_fbus(const char *text)
     return family_end("fbus");
 }
 
+/* ── the run-encoded families (B07): edge, wrong_way, clamp, seed, band ─── */
+#define SWEEP_MAX_PARAMS 2
+#define SWEEP_MAX_OUTPUTS 2
+
+/* The guard under test for one case: params (n_params of them) and the swept value x → out. 0 on
+ * a parameter the guard has no case for. */
+typedef int (*sweep_eval_fn)(const int64_t *params, int64_t x, int32_t *out);
+
+typedef struct {
+    const char *family;
+    sweep_eval_fn eval;
+    int n_params, n_out;
+    int64_t lo, hi;
+    int64_t cur[SWEEP_MAX_PARAMS]; /* the parameter set of the run before */
+    int64_t next;                  /* the value the next run of that set must start at */
+    int started;                   /* a run was read */
+} sweep_ctx_t;
+
+static int sweep_row(const int64_t *r, size_t n, unsigned long index, void *vctx)
+{
+    sweep_ctx_t *ctx = vctx;
+    const int64_t *pairs;
+    int64_t start, end, x;
+    int same, k;
+    int32_t out[SWEEP_MAX_OUTPUTS];
+    char what[160];
+    if (n != (size_t)(ctx->n_params + 2 + 2 * ctx->n_out)) return 1;
+    start = r[ctx->n_params];
+    end = r[ctx->n_params + 1];
+    pairs = r + ctx->n_params + 2;
+    same = ctx->started;
+    for (k = 0; k < ctx->n_params; k++)
+        if (ctx->started && ctx->cur[k] != r[k]) same = 0;
+    /* Contiguity: a new parameter set starts at lo once the one before ended at hi; a run of the same
+     * set starts right after the run before; no run is empty or leaves the swept range. */
+    if (same ? start != ctx->next : (start != ctx->lo || (ctx->started && ctx->next != ctx->hi + 1))) return 1;
+    if (end < start || end > ctx->hi) return 1;
+    for (k = 0; k < ctx->n_params; k++) ctx->cur[k] = r[k];
+    ctx->started = 1;
+    ctx->next = end + 1;
+    for (x = start; x <= end; x++) {
+        int bad = 0;
+        if (!ctx->eval(r, x, out)) return 1;
+        for (k = 0; k < ctx->n_out; k++) {
+            int64_t want = pairs[2 * k] + pairs[2 * k + 1] * (x - start);
+            mix((uint32_t)out[k]);
+            if ((int64_t)out[k] != want) bad = 1;
+        }
+        g_cases++;
+        if (bad) {
+            snprintf(what, sizeof what, "params %" PRId64 " %" PRId64 " at %" PRId64 ": got %" PRId32 " %" PRId32,
+                     r[0], ctx->n_params > 1 ? r[1] : 0, x, out[0], ctx->n_out > 1 ? out[1] : 0);
+            report(ctx->family, index, what);
+        }
+    }
+    return 0;
+}
+
+static int run_sweep(const char *text, const char *family, sweep_eval_fn eval, int n_params, int n_out)
+{
+    sweep_ctx_t ctx;
+    int f_lo, f_hi, f_p, f_o;
+    memset(&ctx, 0, sizeof ctx);
+    ctx.family = family;
+    ctx.eval = eval;
+    ctx.n_params = n_params;
+    ctx.n_out = n_out;
+    ctx.lo = get_int(text, "sweep_lo", &f_lo);
+    ctx.hi = get_int(text, "sweep_hi", &f_hi);
+    family_begin();
+    if (!f_lo || !f_hi || get_int(text, "n_params", &f_p) != n_params || !f_p ||
+        get_int(text, "n_outputs", &f_o) != n_out || !f_o || read_rows(text, "runs", sweep_row, &ctx) < 0 ||
+        !ctx.started || ctx.next != ctx.hi + 1) {
+        fprintf(stderr, "%s: unreadable vector file\n", family);
+        return 2;
+    }
+    return family_end(family);
+}
+
+/* The guards take int32_t: a value outside it has no case (the row is refused as unreadable). */
+static int is_int32(int64_t v)
+{
+    return v >= INT32_MIN && v <= INT32_MAX;
+}
+
+static int eval_edge(const int64_t *p, int64_t x, int32_t *out)
+{
+    if (!is_int32(p[0]) || !is_int32(x)) return 0;
+    out[0] = bp_edge_parked((int32_t)x, (int32_t)p[0]);
+    return 1;
+}
+
+/* The (goal, present) of an error, the generator's mapping: goal = clamp(error, 0, 4095). */
+static int eval_wrong_way(const int64_t *p, int64_t error, int32_t *out)
+{
+    int64_t goal = error < 0 ? 0 : (error > BP_TICKS_PER_REV - 1 ? BP_TICKS_PER_REV - 1 : error);
+    if (!is_int32(p[0]) || !is_int32(goal - error)) return 0;
+    out[0] = bp_wrong_way((int32_t)goal, (int32_t)(goal - error), (int32_t)p[0]);
+    return 1;
+}
+
+static int eval_clamp(const int64_t *p, int64_t x, int32_t *out)
+{
+    if (!is_int32(p[0]) || !is_int32(x)) return 0;
+    out[0] = bp_cmd_clamp((int32_t)x, (int32_t)p[0]);
+    return 1;
+}
+
+static int eval_seed(const int64_t *p, int64_t x, int32_t *out)
+{
+    if (p[0] < 0 || p[0] >= BP_ARM_N_SERVOS || !is_int32(x)) return 0;
+    return bp_seed_effective_goal((uint8_t)p[0], (int32_t)x, &out[0], &out[1]);
+}
+
+static int eval_band(const int64_t *p, int64_t x, int32_t *out)
+{
+    if (p[0] < 0 || p[0] >= BP_ARM_N_SERVOS || !is_int32(p[1]) || !is_int32(x)) return 0;
+    out[0] = bp_boot_band_ok((uint8_t)p[0], (int32_t)x, (int32_t)p[1]);
+    return 1;
+}
+
+/* ── edge_gate: the transition gate on present sets ─────────────────────── */
+#define GATE_MAX_SETS 128
+
+typedef struct {
+    int32_t sets[GATE_MAX_SETS][BP_ARM_N_SERVOS];
+    size_t n_sets;
+} gate_ctx_t;
+
+static int gate_set_row(const int64_t *r, size_t n, unsigned long index, void *vctx)
+{
+    gate_ctx_t *ctx = vctx;
+    size_t k;
+    if (n != BP_ARM_N_SERVOS || index >= GATE_MAX_SETS) return 1;
+    for (k = 0; k < n; k++) {
+        if (!is_int32(r[k])) return 1;
+        ctx->sets[index][k] = (int32_t)r[k];
+    }
+    ctx->n_sets = (size_t)index + 1u;
+    return 0;
+}
+
+static int gate_row(const int64_t *r, size_t n, unsigned long index, void *vctx)
+{
+    const gate_ctx_t *ctx = vctx;
+    uint8_t got;
+    char what[96];
+    if (n != 4 || r[0] < 0 || r[0] > 255 || r[1] < 0 || r[1] > 255 || r[2] < 0 || (size_t)r[2] >= ctx->n_sets) return 1;
+    got = bp_edge_refusal(ctx->sets[r[2]], (uint8_t)r[0], (uint8_t)r[1]);
+    mix(got);
+    g_cases++;
+    if (got != r[3]) {
+        snprintf(what, sizeof what, "mask 0x%02x fault %d set %d: refused 0x%02x, driver 0x%02x", (unsigned)r[0],
+                 (int)r[1], (int)r[2], (unsigned)got, (unsigned)r[3]);
+        report("edge_gate", index, what);
+    }
+    return 0;
+}
+
+static int run_gate(const char *text)
+{
+    static gate_ctx_t ctx;
+    memset(&ctx, 0, sizeof ctx);
+    family_begin();
+    if (read_rows(text, "sets", gate_set_row, &ctx) < 1 || read_rows(text, "cases", gate_row, &ctx) < 0) {
+        fprintf(stderr, "edge_gate: unreadable vector file\n");
+        return 2;
+    }
+    return family_end("edge_gate");
+}
+
 /* ── sm_decode: the whole decode domain, no file ────────────────────────── */
 static int run_sm_decode(void)
 {
@@ -542,6 +718,20 @@ static int run_unit(void)
         bp_fingerprint_servo(BP_ARM_N_SERVOS, &servo, &fv);
         unit_check(!fv.ok && fv.servo == 0, "a joint index past the arm is never judged ok");
     }
+    {
+        int32_t written = 7, effective = 9;
+        unit_check(bp_seed_effective_goal(BP_ARM_N_SERVOS, 2048, &written, &effective) == 0 && written == 7 &&
+                       effective == 9,
+                   "a seed for a joint past the arm is refused and writes nothing");
+        unit_check(bp_boot_band_ok(BP_ARM_N_SERVOS, 2048, 400) == 0, "a joint past the arm is never in its band");
+        unit_check(bp_edge_parked(INT32_MIN, 40) == 1 && bp_edge_parked(INT32_MAX, 40) == 1,
+                   "the edge rule is total: the int32 extremes are parked");
+        unit_check(bp_wrong_way(INT32_MAX, INT32_MIN, 2048) == 1 && bp_wrong_way(0, 0, 2048) == 0,
+                   "the wrong-way rule is total over int32");
+        unit_check(bp_cmd_clamp(INT32_MIN, 0) == 0 && bp_cmd_clamp(INT32_MAX, 0) == 4095 &&
+                       bp_cmd_clamp(INT32_MAX, INT32_MAX) == INT32_MAX,
+                   "the command clamp is total over int32 (a degenerate margin pins onto itself, as the driver's)");
+    }
     printf("unit: %u failures\n", g_unit_failures);
     return g_unit_failures == 0 ? 0 : 1;
 }
@@ -578,6 +768,12 @@ static int run_family(const char *family, const char *text)
     if (strcmp(family, "probe") == 0) return run_probe(text);
     if (strcmp(family, "status_bits") == 0) return run_status(text);
     if (strcmp(family, "fbus") == 0) return run_fbus(text);
+    if (strcmp(family, "edge") == 0) return run_sweep(text, family, eval_edge, 1, 1);
+    if (strcmp(family, "edge_gate") == 0) return run_gate(text);
+    if (strcmp(family, "wrong_way") == 0) return run_sweep(text, family, eval_wrong_way, 1, 1);
+    if (strcmp(family, "clamp") == 0) return run_sweep(text, family, eval_clamp, 1, 1);
+    if (strcmp(family, "seed") == 0) return run_sweep(text, family, eval_seed, 1, 2);
+    if (strcmp(family, "band") == 0) return run_sweep(text, family, eval_band, 2, 1);
     fprintf(stderr, "unknown family %s\n", family);
     return 2;
 }
@@ -588,7 +784,7 @@ int main(int argc, char **argv)
     int rc;
     if (argc == 2) return run_family(argv[1], NULL);
     if (argc != 3) {
-        fprintf(stderr, "usage: %s reg40_span|probe|status_bits|fbus <file> | sm_decode | unit | info\n", argv[0]);
+        fprintf(stderr, "usage: %s <family> <file> | sm_decode | unit | info\n", argv[0]);
         return 2;
     }
     text = slurp(argv[2]);

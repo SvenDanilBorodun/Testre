@@ -2,8 +2,10 @@
 #
 # Proprietary and confidential. Licensed under the EduBotics End-User
 # Licence Agreement; see LICENSE at the repository root.
-"""The firmware core's servo-bus codec, register-40 rule and boot fingerprint against today's driver
-(spec B, B07a acceptance 1; appendix protocol §6.1 G1, G2, G8, G12, §6.2, §6.3).
+"""The firmware core's ported guards against today's driver: the servo-bus codec, register-40 rule and
+boot fingerprint (spec B, B07a acceptance 1; appendix protocol §6.1 G1, G2, G8, G12, §6.2) and the
+torque-on guards — edge, its transition gate, wrong way, command clamp, seed, boot band — over every
+decoded value (B07 acceptance 1; G3–G7, §6.3, FX-C8).
 
 The vectors are generated from the driver, its bus module and the provisioning tool
 (``native/protocol/vectors/gen_guard_vectors.py``); here every family is checked twice: the
@@ -18,6 +20,7 @@ from __future__ import annotations
 
 import json
 import os
+import random
 import re
 import sys
 import tempfile
@@ -330,6 +333,273 @@ class SignMagnitude(unittest.TestCase):
                 self.assertEqual(out["hash"], f"{expected:08x}")
         values = [fb.decode_sign_magnitude(raw, 15) for raw in range(65536)]
         self.assertEqual((min(values), max(values)), (-32767, 32767))
+
+
+# ════════════════════════════════════════════════════════════════════════════
+# B07: the torque-on guards over their full domains
+# ════════════════════════════════════════════════════════════════════════════
+def _cases(doc):
+    """Every case of a run-encoded family: [(params, x, outputs)] (the runs decoded, checked contiguous)."""
+    return list(gen.expand_runs(doc))
+
+
+def _params(doc):
+    return [tuple(r[:doc["n_params"]]) for r in doc["runs"]]
+
+
+class _SweepCheck(_FamilyCheck):
+    """A full-domain family: its domain, every case re-derived from the driver here, the C runner."""
+
+    lo, hi = -32767, 32767
+    param_sets = ()
+
+    def derive(self, params, x):  # the driver's outputs for one case, computed by the test itself
+        raise NotImplementedError
+
+    def assert_matches_driver(self):
+        doc = _load(self.family)
+        self.assertEqual((doc["sweep_lo"], doc["sweep_hi"]), (self.lo, self.hi))
+        self.assertEqual(list(dict.fromkeys(_params(doc))), list(self.param_sets))
+        cases = _cases(doc)
+        self.assertEqual(len(cases), len(self.param_sets) * (self.hi - self.lo + 1))
+        self.assertEqual(doc["count"], len(cases))
+        hashed = []
+        for params, x, outputs in cases:
+            want = self.derive(params, x)
+            if outputs != want:
+                self.fail(f"{self.family} {params} at {x}: file {outputs}, driver {want}")
+            hashed.append(want)
+        self.assertEqual(doc["hash"], f"{gen.fnv1a(w for o in hashed for w in o):08x}")
+        return self.assert_runner_matches(doc=doc)
+
+    def test_unsigned_char(self):
+        self.assert_runner_matches(extra_flags=("-funsigned-char",))
+
+
+class WrongWay(_SweepCheck, unittest.TestCase):
+    """G6: the post-energise abort's predicate, ``naive > threshold and wrapped < naive``, over every error."""
+
+    family = "wrong_way"
+    lo, hi = -36862, 36862
+    param_sets = tuple((t,) for t in (0, 1, 401, 2047, 2048, 2049, 3000, 4094, 4095))
+
+    @classmethod
+    def setUpClass(cls):
+        cls.ww = staticmethod(driver_ref.load_driver()["wrong_way_joints"])
+
+    def derive(self, params, error):
+        goal = min(max(error, 0), 4095)
+        present = goal - error
+        return (int(bool(self.ww({1: goal}, {1: present}, threshold=params[0]))),)
+
+    def test_c_matches_driver_over_full_error_domain(self):
+        # 663 525 cases: error ∈ [−36862, 36862] × thresholds {0, 1, 401, 2047, 2048, 2049, 3000, 4094, 4095}.
+        out = self.assert_matches_driver()
+        self.assertEqual(out["cases"], 663525)
+
+    def test_the_predicate_depends_on_the_error_alone(self):
+        # The file judges one (goal, present) per error; the driver gives every other pair of that error the
+        # same verdict, so the one pair stands for all of them.
+        rng = random.Random(0xB07)
+        for _ in range(4000):
+            error = rng.randint(-32767, 36862)
+            goal = rng.randint(max(0, error - 32767), min(4095, error + 32767))
+            th = rng.choice(self.param_sets)[0]
+            other = int(bool(self.ww({1: goal}, {1: goal - error}, threshold=th)))
+            self.assertEqual(self.derive((th,), error), (other,))
+
+
+class Edge(_SweepCheck, unittest.TestCase):
+    """G4: a present within ``margin`` ticks of the tick-0/4095 edge (a negative or over-range one too)."""
+
+    family = "edge"
+    param_sets = tuple((m,) for m in (0, 1, 39, 40, 41, 2046, 2047))
+
+    @classmethod
+    def setUpClass(cls):
+        cls.parked = staticmethod(driver_ref.load_driver()["edge_parked_joints"])
+
+    def derive(self, params, tick):
+        return (int(bool(self.parked({1: tick}, margin=params[0]))),)
+
+    def test_c_matches_driver_over_every_decoded_tick(self):
+        out = self.assert_matches_driver()
+        self.assertEqual(out["cases"], 458745)
+
+    def test_an_out_of_register_reading_is_parked(self):
+        # The driver refuses a reading it cannot place (appendix protocol §6.3): −1 and 4096 are parked.
+        self.assertEqual(self.derive((40,), -1), (1,))
+        self.assertEqual(self.derive((40,), 4096), (1,))
+
+
+class EdgeGate(_FamilyCheck, unittest.TestCase):
+    """G4's transition gate (§5.3(3)): the edge rule judges every joint, only when not every joint is believed
+    on or the bus fault is latched — the driver's ``_torque_on and not _bus_fault`` skip, in its own method."""
+
+    family = "edge_gate"
+
+    @classmethod
+    def setUpClass(cls):
+        cls.doc = _load(cls.family)
+
+    def test_c_matches_the_drivers_transition_gate(self):
+        sets = self.doc["sets"]
+        hashed = []
+        for mask, fault, k, refused in self.doc["cases"]:
+            goals, refusal, written, offenders = driver_ref.run_seed(
+                {sid: sets[k][i] for i, sid in enumerate(arm_spec.SERVO_IDS)}, (mask & 0x3F) == 0x3F, fault)
+            want = sum(1 << arm_spec.SERVO_IDS.index(sid) for sid, _tick in (offenders or []))
+            self.assertEqual(refused, want, (mask, fault, sets[k]))
+            self.assertEqual(refusal == "edge", bool(want))
+            if want:
+                self.assertEqual(written, {}, "a refused torque-on writes no seed")
+            hashed.append([want])
+        self.assertEqual(self.doc["hash"], f"{gen.fnv1a(w for o in hashed for w in o):08x}")
+        self.assert_runner_matches(doc=self.doc)
+
+    def test_unsigned_char(self):
+        self.assert_runner_matches(extra_flags=("-funsigned-char",))
+
+    def test_the_truth_table_is_covered(self):
+        # Every mask byte and fault value on a parked set, and the gate's three outcomes all reached.
+        sets = self.doc["sets"]
+        parked = {k for k, s in enumerate(sets) if any(min(t, 4095 - t) < 40 for t in s)}
+        full = {(m, f) for m, f, k, _r in self.doc["cases"] if k in parked}
+        self.assertEqual(full, {(m, f) for m in range(256) for f in (0, 1, 255)})
+        held = [r for m, f, k, r in self.doc["cases"] if k in parked and (m & 0x3F) == 0x3F and f == 0]
+        self.assertTrue(held and not any(held), "an arm believed on with no fault is never judged")
+        judged = [r for m, f, k, r in self.doc["cases"] if k in parked and ((m & 0x3F) != 0x3F or f)]
+        self.assertTrue(judged and all(judged), "a transition or a latched fault judges every parked joint")
+
+
+class Clamp(_SweepCheck, unittest.TestCase):
+    """G7: the commanded tick, register-clamped, then kept ``margin`` ticks clear of both register ends."""
+
+    family = "clamp"
+    param_sets = tuple((m,) for m in (0, 1, 127, 128, 129, 130))
+
+    @classmethod
+    def setUpClass(cls):
+        ns = driver_ref.load_driver()
+        cls.command, cls.to_rad = staticmethod(ns["rad_to_command_tick"]), staticmethod(ns["tick_to_rad"])
+
+    def derive(self, params, tick):
+        return (self.command(self.to_rad(tick, 1), 1, margin=params[0]),)
+
+    def test_c_matches_driver_over_every_tick(self):
+        # The spec's domain (tick 0..4095) and every other value a goal could hold.
+        out = self.assert_matches_driver()
+        self.assertEqual(out["cases"], 393210)
+
+    def test_the_shipped_margin_keeps_the_ceiling(self):
+        doc = _load(self.family)
+        clamp_128 = {x: o[0] for p, x, o in _cases(doc) if p == (128,)}
+        self.assertEqual((clamp_128[0], clamp_128[4095], clamp_128[2048]), (128, 3967, 2048))
+
+
+class Seed(_SweepCheck, unittest.TestCase):
+    """G5: the seed writes ``Goal = Present`` register-clamped (exempt from the command clamp); the effective
+    goal is that tick clamped into the joint's EEPROM window."""
+
+    family = "seed"
+    param_sets = tuple((i,) for i in range(6))
+
+    @classmethod
+    def setUpClass(cls):
+        cls.table = {}
+
+    def derive(self, params, present):
+        if present not in self.table:
+            goals, refusal, written, offenders = driver_ref.run_seed(
+                {sid: present for sid in arm_spec.SERVO_IDS}, True, False)
+            self.assertIsNone(refusal)
+            self.table[present] = [(written[sid], goals[sid]) for sid in arm_spec.SERVO_IDS]
+        return self.table[present][params[0]]
+
+    def test_c_matches_driver_over_every_decoded_present(self):
+        out = self.assert_matches_driver()
+        self.assertEqual(out["cases"], 393210)
+
+    def test_the_seed_is_exempt_from_the_command_clamp(self):
+        # Present 5 on joint 4 (window 796–3300) writes 5, not the clamp's 128 (a guard must not create motion).
+        self.assertEqual(self.derive((3,), 5), (5, 796))
+
+
+class Band(_SweepCheck, unittest.TestCase):
+    """G3: the boot plausibility band, ``lo − tolerance ≤ present ≤ hi + tolerance``, per joint window."""
+
+    family = "band"
+    param_sets = tuple((j, t) for j in range(6) for t in (0, 400, 4096))
+
+    @classmethod
+    def setUpClass(cls):
+        ns, fb = driver_ref.load_driver(), driver_ref.load_bus()
+        cls.windows = [fb.position_limit_window(*ns["JOINT_LIMITS_RAD"][i], ns["JOINT_SIGNS"][i]) for i in range(6)]
+        cls.refuses = staticmethod(driver_ref.band_refuses())
+
+    def derive(self, params, present):
+        lo, hi = self.windows[params[0]]
+        return (0 if self.refuses(present, lo, hi, params[1]) else 1,)
+
+    def test_c_matches_driver_over_every_decoded_present(self):
+        out = self.assert_matches_driver()
+        self.assertEqual(out["cases"], 1179630)
+
+    def test_the_band_test_is_the_one_probe_bus_applies(self):
+        # The test taken out of probe_bus agrees with probe_bus itself at every boundary of every window.
+        self.assertGreater(gen.check_band_against_probe(), 150)
+
+    def test_a_tolerance_of_4096_still_refuses_far_readings(self):
+        # The driver's comment says a tolerance ≥ 4096 disables the check; its code does not: a decoded
+        # reading beyond hi + 4096 is still refused. The port follows the code.
+        lo, hi = self.windows[0]
+        self.assertEqual(self.derive((0, 4096), hi + 4096), (1,))
+        self.assertEqual(self.derive((0, 4096), hi + 4097), (0,))
+        self.assertEqual(self.derive((0, 4096), 32767), (0,))
+
+
+class RunEncoding(unittest.TestCase):
+    """The run encoding of the full-domain files is lossless and refuses a broken run set."""
+
+    def test_round_trip(self):
+        rng = random.Random(7)
+        for _ in range(200):
+            n = rng.randint(1, 40)
+            values = [(rng.choice((0, 1, 5)), rng.randint(-3, 3)) for _ in range(n)]
+            doc = {"n_params": 1, "n_outputs": 2, "sweep_lo": -5, "sweep_hi": -5 + n - 1,
+                   "runs": gen.encode_runs((9,), -5, -5 + n - 1, values)}
+            self.assertEqual([o for _p, _x, o in gen.expand_runs(doc)], values)
+
+    def test_the_c_runner_refuses_a_broken_run_set(self):
+        # A run set that skips, repeats or leaves out values is an unreadable file to the runner, never
+        # a smaller domain it passes.
+        _need_cc(self)
+        binary = hostbuild.build_guards()
+        with open(os.path.join(GUARDS, "edge.json"), encoding="utf-8") as fh:
+            text = fh.read()
+        self.assertIn("[1,1,4094,0,0],\n[1,4095,32767,1,0],", text)
+        broken = {"gap": text.replace("[1,1,4094,0,0],", "[1,2,4094,0,0],"),
+                  "overlap": text.replace("[1,1,4094,0,0],", "[1,0,4094,0,0],"),
+                  "short": text.replace("[1,4095,32767,1,0],", "[1,4095,32766,1,0],"),
+                  "missing": text.replace("[1,4095,32767,1,0],\n", "")}
+        with tempfile.TemporaryDirectory() as tmp:
+            for name, body in broken.items():
+                with self.subTest(case=name):
+                    path = os.path.join(tmp, f"{name}.json")
+                    with open(path, "w", encoding="utf-8") as fh:
+                        fh.write(body)
+                    result = hostbuild.run(binary, "edge", path)
+                    self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                    self.assertIn("edge: unreadable vector file", result.stderr)
+                    self.assertNotIn("family=edge", result.stdout)
+
+    def test_a_gap_or_overlap_is_refused(self):
+        base = {"n_params": 1, "n_outputs": 1, "sweep_lo": 0, "sweep_hi": 9}
+        for runs in ([[1, 0, 4, 0, 0], [1, 6, 9, 0, 0]], [[1, 0, 4, 0, 0], [1, 4, 9, 0, 0]],
+                     [[1, 0, 8, 0, 0]], [[1, 1, 9, 0, 0]], [[1, 0, 9, 0, 0], [2, 0, 8, 0, 0]]):
+            with self.subTest(runs=runs):
+                with self.assertRaises(ValueError):
+                    list(gen.expand_runs(dict(base, runs=runs)))
 
 
 class VectorsAreCurrent(unittest.TestCase):

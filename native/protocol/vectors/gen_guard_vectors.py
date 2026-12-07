@@ -25,9 +25,28 @@ Families (appendix protocol §6.3):
                byte for byte against ``FeetechBus`` (its ``write``/``sync_write`` refuse a bad register-40
                byte before anything is framed).
 
-Every case is one line of integers, so the C runner reads it with a small scanner. Each file
+B07 (the torque-on guards, appendix protocol §6.1 G3–G7, over the decoded domain −32767…32767, FX-C8):
+  edge         tick −32767..32767 × margin {0, 1, 39, 40, 41, 2046, 2047} → parked; the oracle is the
+               driver's ``edge_parked_joints``.
+  edge_gate    torque belief mask × bus-fault latch × present sets → the joints a torque-on refuses
+               ``edge``; the oracle is the driver's own ``_seed_goal_from_present_locked`` (the transition
+               gate ``_torque_on and not _bus_fault`` around ``edge_parked_joints``) on a stand-in node.
+  wrong_way    error −36862..36862 (goal = clamp(error, 0, 4095), present = goal − error) × threshold
+               {0, 1, 401, 2047, 2048, 2049, 3000, 4094, 4095} → bool; the oracle is ``wrong_way_joints``.
+  clamp        tick −32767..32767 (the register range 0..4095 and beyond it) × margin {0, 1, 127, 128, 129,
+               130} → the written tick; the oracle is ``rad_to_command_tick`` of the tick's own radian.
+  seed         present −32767..32767 × the six joints → (written Goal_Position, effective goal); the oracle
+               is the driver's ``_seed_goal_from_present_locked``.
+  band         present −32767..32767 × the six joints' windows × tolerance {0, 400, 4096} → ok; the oracle
+               is the band test of the driver's ``probe_bus`` (proven against ``probe_bus`` itself).
+
+Every case of reg40_span, probe, status_bits, fbus and edge_gate is one line of integers, so the C
+runner reads it with a small scanner. The full-domain families (edge, wrong_way, clamp, seed, band)
+would not fit the board's flash that way, so their expected outputs are written as RUNS — per
+parameter set, contiguous stretches of the swept value on which every output is ``v0 + slope·(x −
+start)`` — a lossless encoding: the runner still computes and compares every single case. Each file
 carries the FNV-1a (32 bit, one round per output word, the review-B harness's convention) hash of
-the driver's outputs in file order; the C runner prints the hash of its own outputs, which is what
+the driver's outputs in domain order; the C runner prints the hash of its own outputs, which is what
 the QEMU run of ``build.sh --qemu-vectors`` compares (FX-B4). Stdlib only.
 """
 
@@ -52,7 +71,7 @@ import driver_ref  # noqa: E402
 from edubotics_boardproto import codes  # noqa: E402
 
 OUT_DIR = "native/protocol/vectors/guards"
-FAMILIES = ("reg40_span", "probe", "status_bits", "fbus")
+FAMILIES = ("reg40_span", "probe", "status_bits", "fbus", "edge", "edge_gate", "wrong_way", "clamp", "seed", "band")
 NOTICE = ("GENERATED — do not edit. Rendered by native/protocol/vectors/gen_guard_vectors.py from today's "
           "driver (native/protocol/reference_paths.py) and native/protocol/arm_spec.py.")
 
@@ -73,11 +92,17 @@ def out_path(family):
     return f"{OUT_DIR}/{family}.json"
 
 
-def _file(family, meta, rows, outputs, extra=None):
-    """One vector file: a header, optional extra arrays, then one case per line."""
+def _header(family, meta):
+    """The opening lines of a vector file: the notice, the family, then its meta keys."""
     lines = ["{", f'"notice": {json.dumps(NOTICE, ensure_ascii=False)},', f'"family": "{family}",']
     for key, value in meta.items():
         lines.append(f'"{key}": {json.dumps(value, ensure_ascii=False)},')
+    return lines
+
+
+def _file(family, meta, rows, outputs, extra=None):
+    """One vector file: a header, optional extra arrays, then one case per line."""
+    lines = _header(family, meta)
     lines.append(f'"count": {len(rows)},')
     lines.append(f'"hash": "{fnv1a(w for out in outputs for w in out):08x}",')
     for key, arr in (extra or {}).items():
@@ -717,10 +742,300 @@ def render_fbus():
 
 
 # ════════════════════════════════════════════════════════════════════════════
+# B07: the torque-on guards over their full domains (run-encoded files)
+# ════════════════════════════════════════════════════════════════════════════
+DECODED_LO, DECODED_HI = -32767, 32767          # every value a sign-magnitude u16 decodes to (FX-C8)
+EDGE_MARGINS = (0, 1, 39, 40, 41, 2046, 2047)
+WRONG_WAY_ERRORS = (-36862, 36862)              # goal 0..4095 minus a decoded present, both signs
+WRONG_WAY_THRESHOLDS = (0, 1, 401, 2047, 2048, 2049, 3000, 4094, 4095)
+CLAMP_MARGINS = (0, 1, 127, 128, 129, 130)
+BAND_TOLERANCES = (0, 400, 4096)
+WRONG_WAY_MAPPING = "goal = clamp(error, 0, 4095), present = goal - error"
+
+
+def wrong_way_pair(error):
+    """The (goal, present) a wrong_way case judges: the goal a register value, the present what is left."""
+    goal = min(max(error, 0), arm_spec.TICKS_PER_REV - 1)
+    return goal, goal - error
+
+
+def encode_runs(params, lo, hi, values):
+    """The run rows of one parameter set: ``values[x - lo]`` (a tuple of outputs) for x in lo..hi as maximal
+    stretches on which every output is ``v0 + slope·(x − start)`` (the slope taken from the first two values).
+    Row: params…, start, end, then (v0, slope) per output. Lossless: ``expand_runs`` gives ``values`` back."""
+    rows = []
+    n = len(values)
+    i = 0
+    while i < n:
+        v0 = values[i]
+        slope = tuple(b - a for a, b in zip(v0, values[i + 1])) if i + 1 < n else (0,) * len(v0)
+        j = i + 1
+        while j < n and all(values[j][k] == v0[k] + slope[k] * (j - i) for k in range(len(v0))):
+            j += 1
+        rows.append(list(params) + [lo + i, lo + j - 1] + [w for k in range(len(v0)) for w in (v0[k], slope[k])])
+        i = j
+    return rows
+
+
+def expand_runs(doc):
+    """Every case of a run-encoded file in order: (params, x, outputs). Raises on a run set that does not
+    cover the swept range of each parameter set exactly once, in order (what the C runner also refuses)."""
+    n_params, n_out, lo, hi = doc["n_params"], doc["n_outputs"], doc["sweep_lo"], doc["sweep_hi"]
+    expect = None
+    for row in doc["runs"]:
+        if len(row) != n_params + 2 + 2 * n_out:
+            raise ValueError(f"run row of length {len(row)}: {row}")
+        params, start, end = tuple(row[:n_params]), row[n_params], row[n_params + 1]
+        if expect is None or expect[0] != params:
+            if expect is not None and expect[1] != hi + 1:
+                raise ValueError(f"parameters {expect[0]} stop at {expect[1] - 1}, not {hi}")
+            if start != lo:
+                raise ValueError(f"parameters {params} start at {start}, not {lo}")
+        elif start != expect[1]:
+            raise ValueError(f"a gap or overlap at {start} for {params}")
+        if end < start:
+            raise ValueError(f"an empty run {row}")
+        pairs = row[n_params + 2:]
+        for x in range(start, end + 1):
+            yield params, x, tuple(pairs[2 * k] + pairs[2 * k + 1] * (x - start) for k in range(n_out))
+        expect = (params, end + 1)
+    if expect is not None and expect[1] != hi + 1:
+        raise ValueError(f"parameters {expect[0]} stop at {expect[1] - 1}, not {hi}")
+
+
+def _sweep_file(family, meta, param_sets, lo, hi, outputs_of):
+    """A run-encoded vector file: ``outputs_of(params)`` returns the output tuples for x in lo..hi."""
+    rows, count, n_out = [], 0, None
+    digest = FNV_OFFSET
+    for params in param_sets:
+        values = outputs_of(params)
+        if len(values) != hi - lo + 1:
+            raise AssertionError(f"{family}: {len(values)} outputs for {params}")
+        n_out = len(values[0])
+        for out in values:
+            for w in out:
+                digest ^= w & 0xFFFFFFFF
+                digest = (digest * FNV_PRIME) & 0xFFFFFFFF
+        count += len(values)
+        rows += encode_runs(params, lo, hi, values)
+    lines = _header(family, meta)
+    lines += [f'"sweep_lo": {lo},', f'"sweep_hi": {hi},', f'"n_params": {len(param_sets[0])},',
+              f'"n_outputs": {n_out},', f'"count": {count},', f'"hash": "{digest:08x}",', '"runs": [',
+              ",\n".join(json.dumps(r, separators=(",", ":")) for r in rows), "]", "}"]
+    return "\n".join(lines) + "\n"
+
+
+def _driver():
+    return driver_ref.load_driver()
+
+
+def _windows():
+    """The six joints' designed windows as the driver computes them (the bus module's position_limit_window)."""
+    ns, fb = _driver(), driver_ref.load_bus()
+    return [fb.position_limit_window(*ns["JOINT_LIMITS_RAD"][i], ns["JOINT_SIGNS"][i]) for i in range(N)]
+
+
+# ── edge (G4) ──
+def edge_outputs(margin):
+    parked = _driver()["edge_parked_joints"]
+    sid = arm_spec.SERVO_IDS[0]
+    return [(1 if parked({sid: t}, margin=margin) else 0,) for t in range(DECODED_LO, DECODED_HI + 1)]
+
+
+def render_edge():
+    meta = {"columns": ["margin", "start", "end", "parked", "slope"], "sweep": "decoded present tick",
+            "oracle": "the driver's edge_parked_joints"}
+    return _sweep_file("edge", meta, [(m,) for m in EDGE_MARGINS], DECODED_LO, DECODED_HI, lambda p: edge_outputs(p[0]))
+
+
+# ── edge_gate (G4's transition gate, appendix protocol §5.3(3)) ──
+GATE_VALUES = (0, 39, 40, 4055, 4056, 4095, -1, 4096, DECODED_LO, DECODED_HI)
+GATE_FAULTS = (0, 1, 255)
+GATE_FEW_MASKS = (0x00, 0x01, 0x1F, 0x3E, 0x3F, 0x7F, 0xBF, 0xFF)
+
+
+def gate_sets():
+    """The present sets of the gate family: HOME, one joint at each edge-relevant reading, all parked."""
+    sets = [home_ticks()]
+    for i in range(N):
+        for v in GATE_VALUES:
+            s = home_ticks()
+            s[i] = v
+            sets.append(s)
+    sets.append([0] * N)
+    sets.append([4095, 4056, 0, 39, 4095, DECODED_LO])
+    return sets
+
+
+def gate_driver(present, mask, fault):
+    """The joints (bit k = joint k) the driver's seed refuses ``edge`` for. The driver keeps ONE torque belief
+    for the arm; the firmware keeps six, and "every joint believed on" (§5.3(3)) is the driver's ``_torque_on``."""
+    all_on = (mask & ((1 << N) - 1)) == (1 << N) - 1
+    goals, refusal, written, offenders = driver_ref.run_seed(
+        {arm_spec.SERVO_IDS[i]: present[i] for i in range(N)}, all_on, fault)
+    refused = 0
+    for sid, _tick in offenders or []:
+        refused |= 1 << arm_spec.SERVO_IDS.index(sid)
+    consistent = refusal in (None, "edge") and (refusal == "edge") == bool(refused)
+    if not consistent or (refusal is None) != (goals is not None):
+        raise AssertionError(f"the driver's seed is inconsistent: {present} {mask} {fault} → {refusal} {offenders}")
+    if refused and written:
+        raise AssertionError("the driver wrote a seed for a refused torque-on")
+    return refused
+
+
+def gate_set_index(joint, value):
+    """The index in gate_sets() of the set with ``joint`` at ``value`` and the rest at HOME."""
+    return 1 + joint * len(GATE_VALUES) + GATE_VALUES.index(value)
+
+
+def gate_rows():
+    sets = gate_sets()
+    rows, outputs, seen = [], [], set()
+    # Every mask byte and fault value on four sets (none parked, one low, one high, all parked) …
+    full = (0, gate_set_index(0, 0), gate_set_index(2, 4056), len(sets) - 2)
+    cases = [(m, f, k) for k in full for m in range(256) for f in GATE_FAULTS]
+    # … and every set under the masks that matter (none on, one on, all but one, all six, bits above the arm).
+    cases += [(m, f, k) for k in range(len(sets)) for m in GATE_FEW_MASKS for f in GATE_FAULTS]
+    for mask, fault, k in cases:
+        if (mask, fault, k) in seen:
+            continue
+        seen.add((mask, fault, k))
+        refused = gate_driver(sets[k], mask, fault)
+        rows.append([mask, fault, k, refused])
+        outputs.append([refused])
+    return sets, rows, outputs
+
+
+def render_edge_gate():
+    sets, rows, outputs = gate_rows()
+    meta = {"columns": ["torque_mask", "bus_fault", "set", "refused_mask"],
+            "margin": _driver()["EDGE_REFUSE_MARGIN_TICKS"],
+            "belief": "the driver's _torque_on = every joint believed on ((mask & 0x3F) == 0x3F)",
+            "oracle": "the driver's _seed_goal_from_present_locked on a stand-in node"}
+    return _file("edge_gate", meta, rows, outputs, extra={"sets": sets})
+
+
+# ── wrong_way (G6) ──
+def wrong_way_outputs(threshold):
+    ww = _driver()["wrong_way_joints"]
+    sid = arm_spec.SERVO_IDS[0]
+    out = []
+    for error in range(WRONG_WAY_ERRORS[0], WRONG_WAY_ERRORS[1] + 1):
+        goal, present = wrong_way_pair(error)
+        out.append((1 if ww({sid: goal}, {sid: present}, threshold=threshold) else 0,))
+    return out
+
+
+def render_wrong_way():
+    meta = {"columns": ["threshold", "start", "end", "wrong_way", "slope"], "sweep": "error = goal - present",
+            "mapping": WRONG_WAY_MAPPING, "oracle": "the driver's wrong_way_joints"}
+    return _sweep_file("wrong_way", meta, [(t,) for t in WRONG_WAY_THRESHOLDS], *WRONG_WAY_ERRORS,
+                       lambda p: wrong_way_outputs(p[0]))
+
+
+# ── clamp (G7) ──
+def clamp_outputs(margin):
+    """The driver's command tick for every tick: ``rad_to_command_tick`` of the radian ``tick_to_rad`` gives the
+    tick, for both signs (which must agree), after proving that radian maps back onto the tick (register-clamped)."""
+    ns = _driver()
+    to_rad, to_tick, command = ns["tick_to_rad"], ns["rad_to_tick"], ns["rad_to_command_tick"]
+    top = arm_spec.TICKS_PER_REV - 1
+    out = []
+    for t in range(DECODED_LO, DECODED_HI + 1):
+        got = set()
+        for sign in (1, -1):
+            rad = to_rad(t, sign)
+            if to_tick(rad, sign) != max(0, min(top, t)):
+                raise AssertionError(f"tick {t} sign {sign}: the radian does not map back")
+            got.add(command(rad, sign, margin=margin))
+        if len(got) != 1:
+            raise AssertionError(f"tick {t}: the two signs clamp differently {got}")
+        out.append((got.pop(),))
+    return out
+
+
+def render_clamp():
+    meta = {"columns": ["margin", "start", "end", "tick", "slope"], "sweep": "commanded tick",
+            "oracle": "the driver's rad_to_command_tick(tick_to_rad(tick, sign), sign, margin), sign ±1"}
+    return _sweep_file("clamp", meta, [(m,) for m in CLAMP_MARGINS], DECODED_LO, DECODED_HI,
+                       lambda p: clamp_outputs(p[0]))
+
+
+# ── seed (G5) ──
+def seed_table():
+    """{joint index: [(written, effective) for every decoded present]}: the driver's seed on an arm whose
+    six servos all read the present, the transition gate open (torque believed on, no bus fault)."""
+    table = {i: [] for i in range(N)}
+    for p in range(DECODED_LO, DECODED_HI + 1):
+        goals, refusal, written, offenders = driver_ref.run_seed({sid: p for sid in arm_spec.SERVO_IDS}, True, False)
+        if refusal is not None or offenders is not None or goals is None:
+            raise AssertionError(f"present {p}: the seed refused ({refusal}) or asked the edge guard")
+        for i, sid in enumerate(arm_spec.SERVO_IDS):
+            table[i].append((written[sid], goals[sid]))
+    return table
+
+
+def render_seed():
+    table = seed_table()
+    meta = {"columns": ["joint", "start", "end", "written", "slope", "effective", "slope"],
+            "sweep": "decoded present tick",
+            "oracle": "the driver's _seed_goal_from_present_locked (written Goal_Position, returned effective goal)"}
+    return _sweep_file("seed", meta, [(i,) for i in range(N)], DECODED_LO, DECODED_HI, lambda p: table[p[0]])
+
+
+# ── band (G3) ──
+def band_outputs(joint, tolerance):
+    refuses = driver_ref.band_refuses()
+    lo, hi = _windows()[joint]
+    return [(0 if refuses(p, lo, hi, tolerance) else 1,) for p in range(DECODED_LO, DECODED_HI + 1)]
+
+
+def band_probe_samples(joint, tolerance):
+    """The presents at which the extracted band test is checked against probe_bus itself."""
+    lo, hi = _windows()[joint]
+    near = {lo - tolerance - 1, lo - tolerance, lo - tolerance + 1, hi + tolerance - 1, hi + tolerance,
+            hi + tolerance + 1, lo, hi, 0, 4095, DECODED_LO, DECODED_HI}
+    return sorted(p for p in near if DECODED_LO <= p <= DECODED_HI)
+
+
+def check_band_against_probe():
+    """The extracted test is the one probe_bus applies: at every sample, probe_bus itself — on a provisioned
+    arm at HOME whose one servo reads the sample, at that tolerance — refuses with its band sentence exactly
+    when the extracted test refuses (an edge refusal after the band counts as the band passing)."""
+    refuses = driver_ref.band_refuses()
+    base = base_arm()
+    checked = 0
+    for joint in range(N):
+        lo, hi = _windows()[joint]
+        sid = arm_spec.SERVO_IDS[joint]
+        for tolerance in BAND_TOLERANCES:
+            for p in band_probe_samples(joint, tolerance):
+                arm = apply(base, [(joint, "present", sm_encode(p))])
+                servos = {arm_spec.SERVO_IDS[i]: s for i, s in enumerate(arm)}
+                ok, message, _notes = driver_ref.run_probe(servos, SLOTS, boot_tolerance=tolerance)
+                by_probe = not ok and classify_driver(message)[:2] == (codes.PROBE_BAND, sid)
+                if refuses(p, lo, hi, tolerance) != by_probe:
+                    raise AssertionError(f"band: the extracted test and probe_bus differ at {joint} {p} {tolerance}")
+                checked += 1
+    return checked
+
+
+def render_band():
+    check_band_against_probe()
+    meta = {"columns": ["joint", "tolerance", "start", "end", "ok", "slope"], "sweep": "decoded present tick",
+            "windows": [list(w) for w in _windows()],
+            "oracle": "the band test of the driver's probe_bus (checked against probe_bus at every boundary)"}
+    params = [(j, t) for j in range(N) for t in BAND_TOLERANCES]
+    return _sweep_file("band", meta, params, DECODED_LO, DECODED_HI, lambda p: band_outputs(p[0], p[1]))
+
+
+# ════════════════════════════════════════════════════════════════════════════
 # driver
 # ════════════════════════════════════════════════════════════════════════════
 RENDERERS = {"reg40_span": render_reg40, "probe": render_probe, "status_bits": render_status_bits,
-             "fbus": render_fbus}
+             "fbus": render_fbus, "edge": render_edge, "edge_gate": render_edge_gate, "wrong_way": render_wrong_way,
+             "clamp": render_clamp, "seed": render_seed, "band": render_band}
 
 
 def render_all():

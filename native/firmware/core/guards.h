@@ -7,7 +7,9 @@
 /*
  * The ported guards of the firmware core (spec B appendix protocol §6). B07a: the boot
  * fingerprint (G1, G2 and the extended EEPROM set of §6.2) and the status-bit decomposition
- * (G12). B07 adds the torque-on guards (edge, wrong way, command clamp, seed, boot band).
+ * (G12). B07: the torque-on guards — boot band (G3), edge with its transition gate (G4), seed
+ * (G5), wrong way (G6), command clamp (G7) — each equal to today's driver over every value a
+ * decoded position can take (vector families band, edge, edge_gate, seed, wrong_way, clamp).
  * Pure functions: no bus, no clock, no state. Portable C11, <stdint.h> types only.
  */
 #ifndef BP_GUARDS_H
@@ -44,9 +46,9 @@ typedef struct {
  *      Overload_Torque, [Return_Delay once B9 enables it], Response_Status_Level → read_failed;
  *      then each against the provisioned value, in that order → max_torque, protection_current,
  *      overload_torque, [return_delay], response_level (read and expected filled).
- * ok 1 with code BP_PROBE_OK when nothing is found. The band and edge rules here are the boot
- * probe's own (the driver's probe_bus); B07's boot_band_ok and edge_parked are the same rules for
- * the kernel. */
+ * ok 1 with code BP_PROBE_OK when nothing is found. The band and the edge are judged by
+ * bp_boot_band_ok and bp_edge_parked below — one implementation each for the boot probe and the
+ * kernel. */
 typedef struct {
     uint8_t ok;
     uint8_t servo;     /* the servo id of the finding (0: none, or the whole bus for all_silent) */
@@ -71,5 +73,48 @@ void bp_fingerprint_servo(uint8_t index, const bp_probe_servo_t *servo, bp_fp_ve
  * zeroed; *unnamed = every set bit no name covers (reported by value, never dropped). The
  * German text is the PC's (texts_de). */
 uint8_t bp_describe_status_bits(uint8_t status, uint8_t named[BP_STATUS_BITS_N], uint8_t *unnamed);
+
+/* ── the torque-on guards (B07). Every function is total over int32_t; the vectors cover every
+ * value a decoded position can take (−32767 … 32767) and each threshold edge. ── */
+
+/* G3, the boot plausibility band: 1 when the decoded present of joint (0 .. BP_ARM_N_SERVOS-1) lies
+ * in [window_lo − tolerance, window_hi + tolerance] (both ends included), else 0 — also 0 for a
+ * joint index past the arm. The driver's probe_bus check; like its code, a tolerance of 4096 or
+ * more does NOT switch the check off: a reading beyond the widened window is still refused. The
+ * boot probe passes BP_BOOT_POSITION_TOLERANCE_TICKS. */
+int bp_boot_band_ok(uint8_t joint, int32_t present, int32_t tolerance);
+
+/* G4, the edge rule: 1 when the decoded present lies within margin ticks of the tick-0/4095
+ * register edge — min(present, 4095 − present) < margin, so a negative or over-range reading is
+ * parked too (a reading that cannot be placed is refused). margin <= 0 disables it (0), as the
+ * driver's rollback does. The driver's edge_parked_joints for one joint. */
+int bp_edge_parked(int32_t present, int32_t margin);
+
+/* G4 with its transition gate (appendix protocol §5.3(3)): the joints (bit k = joint k) whose
+ * present parks them on the register edge (bp_edge_parked, BP_EDGE_REFUSE_MARGIN_TICKS), judged
+ * only on a torque-on TRANSITION — not every joint believed on in torque_mask (bits 0 .. 5; the
+ * bits above the arm name no joint) — or while bus_fault (nonzero = latched) is up; else 0. The
+ * driver's `[] if _torque_on and not _bus_fault else edge_parked_joints(ticks)`, its one belief
+ * for the arm being "every joint believed on". A nonzero result refuses the torque-on `edge`. */
+uint8_t bp_edge_refusal(const int32_t present[BP_ARM_N_SERVOS], uint8_t torque_mask, uint8_t bus_fault);
+
+/* G5, the torque-on seed of joint: *written = the decoded present clamped into the register range
+ * 0 .. 4095 (Goal = Present; exempt from the command clamp — a guard must not create motion),
+ * *effective = that tick clamped into the joint's EEPROM window (the goal the servo then holds,
+ * the one the wrong-way check compares against). Returns 1, or 0 for a joint index past the arm
+ * (nothing written). */
+int bp_seed_effective_goal(uint8_t joint, int32_t present, int32_t *written, int32_t *effective);
+
+/* G6, the post-energise wrong-way predicate: 1 when |goal − present| > threshold AND the wrapped
+ * distance 4096 − |goal − present| is shorter (the servo's naive loop takes the long way round).
+ * threshold <= 0 disables it (0). Depends on the error alone; a negative or over-range present
+ * aborts. The kernel passes BP_TORQUE_ABORT_ERROR_TICKS. */
+int bp_wrong_way(int32_t goal, int32_t present, int32_t threshold);
+
+/* G7, the per-cycle command clamp: the tick clamped into the register range 0 .. 4095, then into
+ * [margin, 4095 − margin] (the driver's rad_to_command_tick after rad_to_tick, in its order:
+ * max(margin, min(4095 − margin, tick))). margin <= 0 disables the margin (the register clamp
+ * stays). The kernel passes BP_GOAL_EDGE_MARGIN_TICKS. */
+int32_t bp_cmd_clamp(int32_t tick, int32_t margin);
 
 #endif /* BP_GUARDS_H */

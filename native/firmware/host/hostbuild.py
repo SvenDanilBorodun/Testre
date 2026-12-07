@@ -5,7 +5,7 @@
 """Build and run the host checks of the firmware core for the tests. Stdlib only.
 
 ``build`` makes ``bp_host`` (the protocol codec, B01); ``build_guards`` makes ``guard_vectors``
-(the servo-bus codec, the register-40 rule and the boot fingerprint, B07a), with
+(the servo-bus codec, the register-40 rule and the boot fingerprint, B07a; the torque-on guards, B07), with
 ``-DBP_HOST_BUILD`` and any ``-D`` the test names (``BP_VARIANT``, ``BP_MUTANT``, …);
 ``build_core`` makes ``core_harness`` (the board core on a recording HAL and a fake bus, B03) for
 one build variant.

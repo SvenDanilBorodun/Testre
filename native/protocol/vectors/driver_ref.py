@@ -52,11 +52,12 @@ DRIVER_CONSTANTS = (
 # Module-level functions of the driver node the above and the boot probe need.
 DRIVER_FUNCTIONS = (
     "_parse_signs", "_parse_boot_pos_tolerance", "_parse_edge_margin", "edge_parked_joints",
-    "edge_refusal_message", "_parse_torque_abort_ticks", "firmware_fingerprint_notes",
-    "angular_resolution_note", "_parse_goal_edge_margin",
+    "edge_refusal_message", "_parse_torque_abort_ticks", "wrong_way_joints", "firmware_fingerprint_notes",
+    "angular_resolution_note", "_parse_goal_edge_margin", "rad_to_tick", "tick_to_rad", "rad_to_command_tick",
 )
-# Methods of FeetechArmNode extracted as plain functions (probe_bus is a staticmethod).
-DRIVER_METHODS = ("probe_bus",)
+# Methods of FeetechArmNode extracted as plain functions (probe_bus is a staticmethod; the seed
+# method is run on a stand-in ``self``, see run_seed).
+DRIVER_METHODS = ("probe_bus", "_seed_goal_from_present_locked")
 
 
 def path_of(name: str) -> str:
@@ -236,8 +237,137 @@ class _Notes:
         self.lines.append(text)
 
 
-def run_probe(servos, slots):
-    """The driver's ``probe_bus`` verdict on a register snapshot: ``(ok, message, notes)``."""
+def run_probe(servos, slots, boot_tolerance=None):
+    """The driver's ``probe_bus`` verdict on a register snapshot: ``(ok, message, notes)``.
+
+    ``boot_tolerance`` sets the driver's ``BOOT_POSITION_TOLERANCE_TICKS`` (its env knob) for this one
+    call, so the band can be asked at every tolerance; None keeps the driver's default."""
+    ns = load_driver()
     notes = _Notes()
-    ok, message = load_driver()["probe_bus"](ProbeBus(servos, slots), logger=notes)
+    saved = ns["BOOT_POSITION_TOLERANCE_TICKS"]
+    if boot_tolerance is not None:
+        ns["BOOT_POSITION_TOLERANCE_TICKS"] = boot_tolerance
+    try:
+        ok, message = ns["probe_bus"](ProbeBus(servos, slots), logger=notes)
+    finally:
+        ns["BOOT_POSITION_TOLERANCE_TICKS"] = saved
     return ok, message, notes.lines
+
+
+# ── the boot band (B07): the test of probe_bus's own band check ─────────────
+_BAND_NAMES = frozenset({"present", "lo_exp", "hi_exp", "BOOT_POSITION_TOLERANCE_TICKS"})
+_BAND = None
+
+
+def band_refuses():
+    """The driver's boot-band test as a function ``(present, lo_exp, hi_exp, tolerance) → bool`` (True = refused).
+
+    ``probe_bus`` checks the band inline, so there is no function to call: the ``if`` whose test names
+    ``BOOT_POSITION_TOLERANCE_TICKS`` is taken from its source and compiled with exactly the names it
+    reads as parameters (the tolerance included, so every tolerance can be asked). Exactly one such
+    ``if`` and exactly those names, or this refuses: a reworded check fails loudly instead of being
+    misread. ``gen_guard_vectors.check_band_against_probe`` proves it is the test ``probe_bus`` applies.
+    """
+    global _BAND
+    if _BAND is not None:
+        return _BAND
+    source = _source("DRIVER_NODE")
+    tree = ast.parse(source, filename=path_of("DRIVER_NODE"))
+    node_cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "FeetechArmNode")
+    probe = next(n for n in node_cls.body if isinstance(n, ast.FunctionDef) and n.name == "probe_bus")
+    tests = [n.test for n in ast.walk(probe) if isinstance(n, ast.If)
+             and any(isinstance(x, ast.Name) and x.id == "BOOT_POSITION_TOLERANCE_TICKS" for x in ast.walk(n.test))]
+    if len(tests) != 1:
+        raise LookupError(f"probe_bus has {len(tests)} band checks, expected exactly one")
+    names = {x.id for x in ast.walk(tests[0]) if isinstance(x, ast.Name)}
+    if names != _BAND_NAMES:
+        raise LookupError(f"probe_bus's band check reads {sorted(names)}, expected {sorted(_BAND_NAMES)}")
+    text = f"lambda present, lo_exp, hi_exp, BOOT_POSITION_TOLERANCE_TICKS: bool({ast.unparse(tests[0])})"
+    _BAND = eval(compile(text, path_of("DRIVER_NODE"), "eval"), {"__builtins__": {"bool": bool}})  # noqa: S307
+    return _BAND
+
+
+# ── the torque-on seed and its edge gate (B07): the driver's own method on a stand-in node ──
+class _SeedBus:
+    """The bus ``_seed_goal_from_present_locked`` talks to: one SYNC_READ of the present positions
+    (answered from ``ticks``, sign-magnitude encoded as the servos send them), then at most one
+    SYNC_WRITE, which is recorded. Any other call is an error, so a driver that starts doing more on
+    this path cannot pass silently."""
+
+    def __init__(self, ticks):
+        self.ticks = ticks
+        self.writes = []
+
+    def sync_read(self, addr, length, ids):
+        fb = load_bus()
+        if (addr, length) != (fb.REG_PRESENT_POSITION, 2):
+            raise AssertionError(f"the seed read register {addr} ({length} B)")
+        return {sid: (0, fb.le16(fb.encode_sign_magnitude(self.ticks[sid], 15))) for sid in ids if sid in self.ticks}
+
+    def sync_write(self, addr, payload):
+        self.writes.append((addr, dict(payload)))
+
+
+class _SilentLogger:
+    def error(self, _text):
+        pass
+
+
+class _SeedNode:
+    """The attributes of ``FeetechArmNode`` the seed method reads and writes."""
+
+    def __init__(self, ticks, torque_on, bus_fault):
+        self._bus = _SeedBus(ticks)
+        self._torque_on = torque_on
+        self._bus_fault = bus_fault
+        self._torque_refusal = None
+
+    def get_logger(self):
+        return _SilentLogger()
+
+
+_SEED = None
+_SEED_OFFENDERS = []
+
+
+def _seed_method():
+    """The driver's ``_seed_goal_from_present_locked``, with ``edge_parked_joints`` observed: its globals are
+    the driver namespace with that one name replaced by a pass-through that records what it returned."""
+    global _SEED
+    if _SEED is None:
+        ns = load_driver()
+        real = ns["edge_parked_joints"]
+
+        def observed(present_ticks, margin=None):
+            out = real(present_ticks, margin)
+            _SEED_OFFENDERS.append(list(out))
+            return out
+
+        method = ns["_seed_goal_from_present_locked"]
+        _SEED = types.FunctionType(method.__code__, dict(ns, edge_parked_joints=observed), method.__name__,
+                                   method.__defaults__, method.__closure__)
+    return _SEED
+
+
+def run_seed(ticks, torque_on, bus_fault):
+    """The driver's seed on a node whose servos read ``ticks`` ({servo id: decoded present}).
+
+    Returns ``(goals, refusal_kind, written, offenders)``: the method's return value (the EFFECTIVE goal per
+    servo, or None), the kind of its refusal (``'edge'``, ``'read'`` or None), the Goal_Position tick it
+    wrote per servo ({} when it wrote nothing) and the joints the edge guard named (None when the guard
+    was not asked: the transition gate skipped it)."""
+    fb = load_bus()
+    node = _SeedNode(ticks, torque_on, bus_fault)
+    del _SEED_OFFENDERS[:]
+    goals = _seed_method()(node)
+    if len(_SEED_OFFENDERS) > 1:
+        raise AssertionError("the seed asked the edge guard more than once")
+    offenders = _SEED_OFFENDERS[0] if _SEED_OFFENDERS else None
+    written = {}
+    if node._bus.writes:
+        if len(node._bus.writes) != 1 or node._bus.writes[0][0] != fb.REG_ACCELERATION:
+            raise AssertionError(f"unexpected seed writes {node._bus.writes}")
+        for sid, block in node._bus.writes[0][1].items():
+            written[sid] = fb.from_le16(block[1], block[2])
+    refusal = node._torque_refusal[0] if node._torque_refusal else None
+    return goals, refusal, written, offenders

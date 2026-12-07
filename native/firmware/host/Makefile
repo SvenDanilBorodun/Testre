@@ -3,7 +3,7 @@
 # Proprietary and confidential. Licensed under the EduBotics End-User
 # Licence Agreement; see LICENSE at the repository root.
 #
-# Host checks of the firmware core (spec B, B01 and B07a). The tests build the same binaries
+# Host checks of the firmware core (spec B, B01, B07a and B07). The tests build the same binaries
 # themselves (hostbuild.py); this file is for running them by hand.
 #   make vectors   the shared vectors (codec_v0.json): prints "N cases, M mismatches"
 #   make unit      CRC check value, the IPC and serial bounds, the golden PROBE
@@ -26,7 +26,7 @@ export UBSAN_OPTIONS := halt_on_error=1:print_stacktrace=1
 GUARD_SRC := $(CORE)/fbus.c $(CORE)/guards.c guard_vectors.c
 GUARD_DEPS := $(GUARD_SRC) $(CORE)/fbus.h $(CORE)/guards.h $(CORE)/generated/bp_arm_spec.h $(CORE)/generated/bp_codes.h
 GUARDS := ../../protocol/vectors/guards
-GUARD_FAMILIES := reg40_span probe status_bits fbus
+GUARD_FAMILIES := reg40_span probe status_bits fbus edge edge_gate wrong_way clamp seed band
 
 CORE_SRC := $(CORE)/bp_frame.c $(CORE)/generated/bp_msgs.c $(CORE)/fbus.c $(CORE)/guards.c $(CORE)/busio.c \
 	$(CORE)/probe.c $(CORE)/diag.c $(CORE)/board.c core_harness.c

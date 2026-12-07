@@ -155,15 +155,13 @@ static int driver_finding(size_t i, const int32_t *v, bp_fp_verdict_t *out)
         return 1;
     }
     present = bp_fbus_decode_sm((uint16_t)v[BP_FP_SLOT_PRESENT], BP_SIGN_BIT_POSITION);
-    if (present < k_window_lo[i] - BP_BOOT_POSITION_TOLERANCE_TICKS ||
-        present > k_window_hi[i] + BP_BOOT_POSITION_TOLERANCE_TICKS) {
+    if (!bp_boot_band_ok((uint8_t)i, present, BP_BOOT_POSITION_TOLERANCE_TICKS)) {
         verdict(out, 0u, id, BP_PROBE_BAND, k_slot_reg[BP_FP_SLOT_PRESENT], v[BP_FP_SLOT_PRESENT], 0);
         return 1;
     }
     /* The register edge (a negative or over-range reading included): nothing is torqued at boot,
      * so no transition gate (the driver's boot half of the edge guard). */
-    if (BP_EDGE_REFUSE_MARGIN_TICKS > 0 &&
-        (present < BP_EDGE_REFUSE_MARGIN_TICKS || BP_TICKS_PER_REV - 1 - present < BP_EDGE_REFUSE_MARGIN_TICKS)) {
+    if (bp_edge_parked(present, BP_EDGE_REFUSE_MARGIN_TICKS)) {
         verdict(out, 0u, id, BP_PROBE_EDGE_AT_BOOT, k_slot_reg[BP_FP_SLOT_PRESENT], v[BP_FP_SLOT_PRESENT], 0);
         return 1;
     }
@@ -244,4 +242,111 @@ uint8_t bp_describe_status_bits(uint8_t status, uint8_t named[BP_STATUS_BITS_N],
     for (k = n; k < BP_STATUS_BITS_N; k++) named[k] = 0u;
     *unnamed = (uint8_t)(status & (uint8_t)~known);
     return n;
+}
+
+/* ── the torque-on guards (B07), each line for line the driver's ─────────── */
+#define TICK_MAX (BP_TICKS_PER_REV - 1)
+#define ALL_JOINTS ((uint8_t)((1u << BP_ARM_N_SERVOS) - 1u))
+
+/* max(lo, min(hi, value)): the driver's clamp, in its order. */
+static int64_t clamp_into(int64_t value, int64_t lo, int64_t hi)
+{
+    int64_t upper = value < hi ? value : hi;
+    return lo > upper ? lo : upper;
+}
+
+int bp_boot_band_ok(uint8_t joint, int32_t present, int32_t tolerance)
+{
+    int64_t lo, hi;
+    if (joint >= BP_ARM_N_SERVOS) return 0; /* no such joint: not plausible */
+    lo = (int64_t)k_window_lo[joint] - tolerance;
+    hi = (int64_t)k_window_hi[joint] + tolerance;
+#if BP_MUTANT_IS(10)
+    return lo < present && present < hi; /* mutant 10: `<` for `<=` */
+#else
+    return lo <= present && present <= hi;
+#endif
+}
+
+int bp_edge_parked(int32_t present, int32_t margin)
+{
+    int64_t low, high, nearer;
+    if (margin <= 0) return 0; /* the driver's rollback: guard disabled */
+#if BP_MUTANT_IS(13)
+    if (present < 0 || present > TICK_MAX) return 0; /* mutant 13: the domain stops at the register */
+#endif
+    low = present;
+    high = (int64_t)TICK_MAX - present;
+    nearer = low < high ? low : high;
+#if BP_MUTANT_IS(3)
+    return nearer <= margin; /* mutant 3: `d <= m` */
+#else
+    return nearer < margin;
+#endif
+}
+
+/* The transition gate: 1 when the edge rule judges this torque-on. */
+static int edge_judged(uint8_t torque_mask, uint8_t bus_fault)
+{
+#if BP_MUTANT_IS(4)
+    (void)torque_mask; /* mutant 4: the edge rule without the transition gate */
+    (void)bus_fault;
+    return 1;
+#else
+    int all_on = (torque_mask & ALL_JOINTS) == ALL_JOINTS;
+    return !(all_on && bus_fault == 0u);
+#endif
+}
+
+uint8_t bp_edge_refusal(const int32_t present[BP_ARM_N_SERVOS], uint8_t torque_mask, uint8_t bus_fault)
+{
+    uint8_t refused = 0u;
+    size_t k;
+    if (!edge_judged(torque_mask, bus_fault)) return 0u;
+    for (k = 0; k < BP_ARM_N_SERVOS; k++)
+        if (bp_edge_parked(present[k], BP_EDGE_REFUSE_MARGIN_TICKS)) refused = (uint8_t)(refused | (1u << k));
+    return refused;
+}
+
+int bp_seed_effective_goal(uint8_t joint, int32_t present, int32_t *written, int32_t *effective)
+{
+    int32_t tick;
+    if (joint >= BP_ARM_N_SERVOS) return 0;
+#if BP_MUTANT_IS(12)
+    tick = bp_cmd_clamp(present, BP_GOAL_EDGE_MARGIN_TICKS); /* mutant 12: the seed under the command clamp */
+#else
+    tick = (int32_t)clamp_into(present, 0, TICK_MAX);
+#endif
+    *written = tick;
+    *effective = (int32_t)clamp_into(tick, k_window_lo[joint], k_window_hi[joint]);
+    return 1;
+}
+
+int bp_wrong_way(int32_t goal, int32_t present, int32_t threshold)
+{
+    int64_t error, naive, wrapped;
+    if (threshold <= 0) return 0; /* the driver's rollback: check disabled */
+    error = (int64_t)goal - present;
+    naive = error < 0 ? -error : error;
+    wrapped = BP_TICKS_PER_REV - naive;
+#if BP_MUTANT_IS(1)
+    return naive >= threshold && wrapped < naive; /* mutant 1: `naive >= th` */
+#elif BP_MUTANT_IS(2)
+    return naive > threshold && wrapped <= naive; /* mutant 2: `wrapped <= naive` */
+#else
+    return naive > threshold && wrapped < naive;
+#endif
+}
+
+int32_t bp_cmd_clamp(int32_t tick, int32_t margin)
+{
+    int64_t t = clamp_into(tick, 0, TICK_MAX); /* rad_to_tick's unconditional register clamp */
+    if (margin <= 0) return (int32_t)t;         /* the driver's rollback: clamp disabled */
+#if BP_MUTANT_IS(5)
+    return (int32_t)clamp_into(t, margin, (int64_t)BP_TICKS_PER_REV - margin); /* mutant 5: 4096 − m */
+#elif BP_MUTANT_IS(6)
+    return (int32_t)clamp_into(t, (int64_t)margin - 1, (int64_t)TICK_MAX - margin); /* mutant 6: lower m − 1 */
+#else
+    return (int32_t)clamp_into(t, margin, (int64_t)TICK_MAX - margin);
+#endif
 }

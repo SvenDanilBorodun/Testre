@@ -688,6 +688,10 @@ _FILES = ('supabase-migrate.yml', 'release.yml', 'railway-deploy-cloud-api.yml',
           'railway-deploy-teacher-web.yml', 'publish-gui-version.yml')
 # Jobs of release.yml that change production through the workflow they call.
 _RELEASE_CALLERS = ('supabase', 'cloud-api', 'teacher-web', 'docker', 'installer', 'pi-agent-tarball')
+# Jobs of release.yml that SAY what was released: they must not run after any
+# job they report on failed (verification round R1, CI-10: next-step-cloud
+# without its W3 condition said „released" after a failed W2 or W3).
+_RELEASE_REPORTERS = ('next-step-cloud',)
 # release.yml's own `cancel-in-progress: true` is deliberate (a newer tag
 # wins; each surface keeps its own serialised group): the one exception.
 _CANCEL_EXEMPT = {'release.yml'}
@@ -729,10 +733,17 @@ def _expr(value):
     return text
 
 
-def _runs(expr, context: dict, needs_results: dict) -> bool:
-    status = {'success': all(r == 'success' for r in needs_results.values()),
-              'failure': any(r == 'failure' for r in needs_results.values()),
-              'always': True, 'cancelled': False}
+def _runs(expr, context: dict, needs_results: dict, ancestor_results: dict | None = None) -> bool:
+    """Does a job with `if: expr` run? `needs_results` are its DIRECT needs (the
+    only ones the `needs` context holds); the status functions read every
+    ANCESTOR (verification round R1, CI-11; GitHub: „If you have a chain of
+    dependent jobs, failure() returns true if any ancestor job fails"): success()
+    is every direct need succeeded and no ancestor failed, failure() any
+    ancestor failed. `ancestor_results` defaults to the direct needs."""
+    ancestors = needs_results if ancestor_results is None else ancestor_results
+    failed = any(r == 'failure' for r in ancestors.values())
+    status = {'success': all(r == 'success' for r in needs_results.values()) and not failed,
+              'failure': failed, 'always': True, 'cancelled': False}
     if expr is None:
         return status['success']
     if not uses_status_function(expr) and not status['success']:
@@ -753,7 +764,8 @@ def simulate(doc: dict, context: dict, fail=()) -> dict:
             if name in seen:
                 raise ValueError(f'a needs cycle at {name}')
             needs = {n: result(n, seen + (name,)) for n in _as_list(jobs[name].get('needs'))}
-            ran = _runs(_expr(jobs[name].get('if')), context, needs)
+            ancestors = {u: result(u, seen + (name,)) for u in _upstream(jobs, name)}
+            ran = _runs(_expr(jobs[name].get('if')), context, needs, ancestors)
             results[name] = ('failure' if name in fail else 'success') if ran else 'skipped'
         return results[name]
 
@@ -891,7 +903,7 @@ def workflow_problems(overrides: dict | None = None) -> list:
                             n: 'success' for n in _as_list(jobs[j].get('needs'))}):
                         problems.append(f'{f}, {label}: {j} would run if its needs ran — '
                                         'its own if: must refuse a maintenance release')
-                for g, j in sorted(gated | {('release.yml', c) for c in _RELEASE_CALLERS}):
+                for g, j in sorted(gated | {('release.yml', c) for c in _RELEASE_CALLERS + _RELEASE_REPORTERS}):
                     if g != f or results.get(j) != 'success':
                         continue
                     if (g, j) in gated:
@@ -976,6 +988,18 @@ class ProductionJobsCannotBeSkippedSilently(unittest.TestCase):
         # A failed need skips a plain job; always() decides by its own expression.
         self.assertEqual(simulate(doc, {'github.ref': 'x'}, fail={'a'}),
                          {'a': 'failure', 'b': 'skipped', 'c': 'skipped', 'd': 'skipped'})
+        # GitHub: „If you have a chain of dependent jobs, failure() returns true if
+        # any ancestor job fails" (verification round R1, CI-11): e has no direct
+        # need that failed, only its ancestor a.
+        chain = {'jobs': {
+            'a': {},
+            'b': {'needs': 'a', 'if': 'always()'},
+            'e': {'needs': 'b', 'if': 'failure()'},
+            'f': {'needs': 'b', 'if': 'success()'},
+        }}
+        self.assertEqual(simulate(chain, {}, fail={'a'}),
+                         {'a': 'failure', 'b': 'success', 'e': 'success', 'f': 'skipped'})
+        self.assertEqual(simulate(chain, {}), {'a': 'success', 'b': 'success', 'e': 'skipped', 'f': 'success'})
         # The implicit success() short-circuits: an unknown name behind it is never read.
         self.assertEqual(simulate(doc, {}, fail={'b'})['d'], 'skipped')
         with self.assertRaises(UnknownName):
@@ -1069,6 +1093,7 @@ class ProductionJobsCannotBeSkippedSilently(unittest.TestCase):
             'the cloud half skipped': ('release.yml', "      && needs.trainer-image-var.result == 'success'\n",
                                        "      && needs.trainer-image-var.result == 'success'\n"
                                        "      && needs.version-preflight.outputs.client_build == 'true'\n"),
+            'the cloud summary after a failed W3': ('release.yml', "      && needs.teacher-web.result == 'success'\n", ''),
             'no cloud-only summary': ('release.yml', "      && needs.version-preflight.outputs.client_build == 'false'\n",
                                       "      && needs.version-preflight.outputs.client_build == 'true'\n"),
         }
@@ -1269,6 +1294,15 @@ class ReleaseProductIsDecidedByTheMarker(unittest.TestCase):
                 self.assertEqual(rc, 0, log)
                 self.assertEqual(output, 'client_build=false\n')
                 self.assertIn('cloud only', log)
+
+    def test_a_maintenance_release_with_a_3_x_version_releases_nothing(self):
+        """Verification round R1, CI-7: a release/* branch cut from main after
+        3.0.0 never builds the frozen WSL product as 3.x (every 2.41.x PC would
+        take it and never accept a 2.41.x update again)."""
+        for version in ('3.0.0', '3.0.1', '10.1.0', 'x.0.0', ''):
+            for marker in (None, 'cloud-only\n'):
+                with self.subTest(version=version, marker=marker):
+                    self._refused('true', marker, file_version=version)
 
     def test_a_missing_or_unknown_marker_releases_nothing(self):
         for marker in (None, '', 'native\n', 'cloud-only\nnative\n', 'Cloud-Only\n', 'cloud_only\n'):

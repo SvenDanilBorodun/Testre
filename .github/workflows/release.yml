@@ -69,6 +69,13 @@ name: release
 # `maintenance != 'true'`, so an output that is somehow empty still deploys a
 # main release; only the maintenance build path needs `== 'true'` exactly.
 #
+# SINCE 3.0.0 (spec C, C4-00) a release from main is CLOUD-ONLY: the step
+# `product` reads the committed marker .github/release-mode and answers
+# client_build=false, so W4, W5, W5b and next-step are skipped and
+# next-step-cloud reports what was released; "every job above exactly as
+# before" holds for main no longer. A maintenance release answers
+# client_build=true and builds the clients, and only with a 2.x VERSION.
+#
 # Modal deploys are MANUAL (operator runs `modal deploy modal_app.py`
 # from their workstation). Modal's image build occurs in Modal's
 # infrastructure, not on GH runners, and the auth / image-build feedback
@@ -278,6 +285,14 @@ jobs:
           set -euo pipefail
           case "$MAINTENANCE" in
             true)
+              # A release/* branch cut from main after 3.0.0 never builds the
+              # frozen WSL product as 3.x: every 2.41.x PC would take it and
+              # never accept a 2.41.x update again (verification R1, CI-7).
+              MAJOR="${FILE_VERSION%%.*}"
+              if ! [ "$MAJOR" -lt 3 ] 2>/dev/null; then
+                echo "::error::A maintenance release builds the WSL product and needs a 2.x VERSION (found ${FILE_VERSION}): nothing is released."
+                exit 1
+              fi
               echo "client_build=true" >> "$GITHUB_OUTPUT"
               echo "Release product: clients (maintenance release from a release/* branch)."
               exit 0 ;;

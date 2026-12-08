@@ -7,26 +7,40 @@
 From C4-00 on every merge to `main` deploys the cloud API (W2) while the
 Windows GUIs, the robots and the Pis stay on `release/2.41`. The fixtures in
 `fixtures/legacy_client_241/` were recorded from the tag the branch was cut
-from (`v2.41.9`) by `tools/record_legacy_client_contract.py`; this test holds
-`main` to them with the tool's own extraction:
+from (`v2.41.9`) by `tools/record_legacy_client_contract.py`: what that tag's
+CLIENTS send and read (the student SPA build, the GUI, the Pi agent, the
+robot's cloud-inference client) and what its servers answered. This test holds
+`main`'s servers to it with the tool's own extraction:
 
 * every recorded route is still declared and still listed where the tag listed
   it (the any-origin list a Pi's SPA needs, `/version` public);
-* no recorded response key is gone or changed its JSON type, and every body
-  key the tag's API read is still read, with no new key required;
+* no recorded answer key is gone or changed its JSON type, and a key a client
+  reads that the tag answered on every branch is still on every branch;
+* every body key the tag's API read is still read, the keys the clients send
+  among them, and no new body key or query parameter is required;
+* no query bound is narrowed, no query default changed, and every query value
+  a client sends is still accepted;
+* every status a client branches on that the tag's route could answer is still
+  answered; no recorded rate limit is tightened or moved from per-user to
+  per-address; the CORS headers and methods are still allowed; every API
+  `code` a client branches on is still answered;
 * the trajectory robot-profile tags keep their widths;
-* `main`'s `cloud_protocol` decodes the recorded hello, obs and bye frames to
-  the recorded fields, `SERVER_ACCEPTS` holds their version, and `main`'s
-  server still writes every answer key the 2.41.x robot reads;
+* the cloud protocol's paths, headers, base URL, caps and patterns are the
+  tag's, the Modal server still routes every path the robot posts to and
+  answers its statuses, the recorded frames still decode to the recorded
+  fields, and the server still writes every answer key the robot reads;
 * every anon RPC the tag's Modal container calls still exists in `main`'s
-  migrations with every argument, granted to anon;
-* `LIVE_COLUMNS` and the Realtime filter columns are still granted
-  (`supabase/request_role_allowlist.json`).
+  migrations with every argument, granted to anon; `LIVE_COLUMNS` and the
+  Realtime filter columns are still granted.
 
-Each `ATwoFortyOneClientBreaks` test patches a copy of one source file and
-proves the check turns red. `/version` is also checked on the executed
-handler (`cloud_training_api/app/tests/test_legacy_version_keys.py`).
-Re-recording is a deliberate act: `--check` against the tag must stay clean.
+`DELIBERATE_CHANGES` is the reviewed exception list: a problem named there
+(with the owner decision behind it) no longer fails, and an entry that no
+longer matches a problem fails as stale. Each mutation test patches a copy of
+one source file and proves the check turns red; `TheReviewersMutationsTurnItRed`
+holds the six edits verification round R1 (CI-2) found missed. `/version` is
+also checked on the executed handler (`cloud_training_api/app/tests/
+test_legacy_version_keys.py`). Re-recording is a deliberate act: `--check`
+against the tag must stay clean.
 """
 
 from __future__ import annotations
@@ -45,8 +59,19 @@ _spec = importlib.util.spec_from_file_location("record_legacy_client_contract", 
 rec = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(rec)
 
-CHUNK_ENGINE = "physical_ai_tools/physical_ai_server/physical_ai_server/inference/chunk_engine.py"
+CHUNK_ENGINE = rec.INFERENCE_PKG + "/chunk_engine.py"
 IN_CI = os.environ.get("GITHUB_ACTIONS") == "true"
+
+# Reviewed exceptions: {problem text exactly as reported: why it is allowed}.
+# Add an entry only with the owner's decision named in its reason; an entry
+# that matches no problem any more fails as stale. Empty: main serves v2.41.9's
+# clients unchanged.
+DELIBERATE_CHANGES: dict[str, str] = {}
+
+# Constants of cloud_protocol whose rule is not „equal to the tag's".
+SUPERSET_CONSTANTS = ("SERVER_ACCEPTS", "BYE_REASONS")  # what the server accepts from the robot may grow
+FREE_CONSTANTS = ("PROTOCOL_VERSION",)  # the 2.41.x robot never reads the server's version
+LOWER_BOUNDS, UPPER_BOUNDS = ("ge", "gt", "min_length"), ("le", "lt", "max_length")
 
 
 def fixture(name: str) -> dict:
@@ -66,9 +91,11 @@ def _require_numpy(test: unittest.TestCase) -> None:
 
 # ── Comparisons ─────────────────────────────────────────────────────────────
 
-def answer_problems(recorded: dict, current: dict, where: str) -> list[str]:
+def answer_problems(recorded: dict, current: dict, where: str, reads: set) -> list[str]:
     """A recorded answer shape against main's: every key still there, every
-    known type unchanged (an unknown recorded type checks presence only)."""
+    known type unchanged (an unknown recorded type checks presence only), and a
+    key a client reads that every branch of the tag answered still on every
+    branch of main's."""
     if recorded["types"] == ["any"]:
         return []
     if current["types"] != recorded["types"]:
@@ -78,15 +105,18 @@ def answer_problems(recorded: dict, current: dict, where: str) -> list[str]:
         keys = current.get("keys")
         if keys is None:
             return [f"{where}: its keys can no longer be read"]
+        was_optional, is_optional = set(recorded.get("optional", [])), set(current.get("optional", []))
         for key, shape in recorded["keys"].items():
             if key not in keys:
                 out.append(f"{where}.{key}: gone")
-            else:
-                out += answer_problems(shape, keys[key], f"{where}.{key}")
+                continue
+            if key in reads and key not in was_optional and key in is_optional:
+                out.append(f"{where}.{key}: no longer in every answer (the 2.41.x clients read it)")
+            out += answer_problems(shape, keys[key], f"{where}.{key}", reads)
     if "items" in recorded:
         if "items" not in current:
             return out + [f"{where}[]: its items can no longer be read"]
-        out += answer_problems(recorded["items"], current["items"], f"{where}[]")
+        out += answer_problems(recorded["items"], current["items"], f"{where}[]", reads)
     return out
 
 
@@ -99,7 +129,9 @@ def accepts_problems(recorded: dict, current: dict, where: str) -> list[str]:
     return [f"{where}: no longer accepts {missing}"] if missing else []
 
 
-def request_problems(recorded: dict | None, current: dict | None, where: str) -> list[str]:
+def request_problems(route: dict, current: dict | None, where: str) -> list[str]:
+    recorded = route["request"]
+    sent = route.get("client_body") or []
     if recorded is None:
         if current and current["source"] == "model" and any(f["required"] for f in current["fields"].values()):
             return [f"{where}: requires a body a 2.41.x client does not send"]
@@ -109,16 +141,71 @@ def request_problems(recorded: dict | None, current: dict | None, where: str) ->
     rec_keys = recorded.get("fields") or {k: None for k in recorded.get("keys", [])}
     cur_keys = current.get("fields") or {k: None for k in current.get("keys", [])}
     out = []
-    for key, field in rec_keys.items():
+    for key in sorted(set(rec_keys) | set(sent)):
         if key not in cur_keys:
             out.append(f"{where}: no longer reads body key {key!r}")
-        elif field is not None and cur_keys[key] is not None:
-            out += accepts_problems(field["shape"], cur_keys[key]["shape"], f"{where} body.{key}")
+        elif rec_keys.get(key) is not None and cur_keys[key] is not None:
+            out += accepts_problems(rec_keys[key]["shape"], cur_keys[key]["shape"], f"{where} body.{key}")
     if current["source"] == "model":
         for key, field in current["fields"].items():
             was = recorded.get("fields", {}).get(key)
             if field["required"] and not (was and was["required"]):
                 out.append(f"{where}: now requires body key {key!r}")
+    return out
+
+
+def _number(value) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def query_problems(route: dict, current: dict, where: str) -> list[str]:
+    """No new required query parameter, no narrowed bound or changed default,
+    and every value a 2.41.x client sends still accepted."""
+    recorded, sent = route["query"], route["client_query"]
+    out = []
+    for name, info in current.items():
+        if info["required"] and not recorded.get(name, {}).get("required"):
+            out.append(f"{where}: requires the new query parameter {name!r}")
+    for name, info in recorded.items():
+        now = current.get(name)
+        if now is None:
+            if name in sent:
+                out.append(f"{where}: no longer reads the query {name!r} a 2.41.x client sends")
+            continue
+        if "default" in info and now.get("default") != info["default"]:
+            out.append(f"{where}: query {name!r} default {info['default']!r} is now {now.get('default')!r}")
+        for bound in LOWER_BOUNDS + UPPER_BOUNDS + ("pattern", "regex"):
+            was, is_ = info.get(bound), now.get(bound)
+            if is_ is None or was == is_:
+                continue
+            narrowed = was is None or not (_number(was) and _number(is_)) or \
+                (is_ > was if bound in LOWER_BOUNDS else is_ < was)
+            if narrowed:
+                out.append(f"{where}: query {name!r} {bound} {was} is narrowed to {is_}")
+    for name, value in sent.items():
+        now = current.get(name)
+        if now is None or value is None:
+            continue
+        checks = (("ge", lambda b: value >= b), ("gt", lambda b: value > b),
+                  ("le", lambda b: value <= b), ("lt", lambda b: value < b)) if _number(value) else \
+            (("min_length", lambda b: len(value) >= b), ("max_length", lambda b: len(value) <= b))
+        if any(_number(now.get(b)) and not ok(now[b]) for b, ok in checks):
+            out.append(f"{where}: refuses the query {name}={value!r} a 2.41.x client sends")
+    return out
+
+
+def rate_problems(recorded: dict, current: dict, where: str) -> list[str]:
+    was, is_ = recorded["rule"], current["rule"]
+    out = []
+    if is_ is not None:
+        if was is None:
+            out.append(f"{where}: a 2.41.x client now meets a rate limit of {is_['limit']}/{is_['window']}s")
+        elif is_["limit"] < was["limit"] or is_["window"] > was["window"]:
+            out.append(f"{where}: rate limit {was['limit']}/{was['window']}s is tightened to "
+                       f"{is_['limit']}/{is_['window']}s")
+    if recorded["per_user"] and not current["per_user"]:
+        out.append(f"{where}: its rate limit is keyed per client address instead of per user "
+                   "(a classroom shares one NAT address)")
     return out
 
 
@@ -148,8 +235,22 @@ def api_problems(tree) -> list[str]:
         except rec.Unresolved as exc:
             out.append(f"{where}: cannot read main's handler ({exc})")
             continue
-        out += answer_problems(route["response"], response, f"{where} answer")
-        out += request_problems(route["request"], request, where)
+        out += answer_problems(route["response"], response, f"{where} answer", set(route["client_reads"]))
+        out += request_problems(route, request, where)
+        out += query_problems(route, rec.query_params(index, mod, fn, route["path"]), where)
+        answered = set(rec.route_statuses(index, mod, fn, deco))
+        for status in sorted(set(route["statuses"]) & set(route["client_statuses"]) - answered):
+            out.append(f"{where}: no longer answers {status}, which a 2.41.x client branches on")
+        out += rate_problems(route["rate_limit"], rec.rate_limit(index, route["method"], route["path"]), where)
+    codes = set(rec.api_codes(tree))
+    for code in doc["client_codes"]:
+        if code not in codes:
+            out.append(f"code {code!r}: the API no longer answers it (the 2.41.x clients branch on it)")
+    current = rec.cors(tree)
+    for name, allowed in doc["cors"].items():
+        missing = sorted(set(allowed) - set(current.get(name, [])))
+        if missing:
+            out.append(f"CORS {name}: no longer allows {missing}")
     validator = index.module(rec.TRAJECTORY_VALIDATOR)
     profiles = ast.literal_eval(validator.assigns["TRAJECTORY_ROBOT_PROFILES"])
     for tag, width in doc["trajectory_robot_profiles"].items():
@@ -171,23 +272,44 @@ def _written_keys(fn) -> set[str]:
     return keys
 
 
-def inference_problems(tree) -> list[str]:
+def protocol_problems(tree) -> list[str]:
+    """The protocol by AST: its constants, the Modal server's routes and
+    statuses, the answer keys the robot reads, the anon RPCs."""
     doc = fixture("cloud_inference.json")
     source = tree.read(rec.CLOUD_PROTOCOL)
-    protocol = rec.load_module("main_cloud_protocol", source, rec.CLOUD_PROTOCOL)
+    constants = rec.protocol_constants(source)
     out = []
-    for kind, frame in doc["frames"].items():
-        raw = bytes.fromhex(frame["hex"])
-        try:
-            got = rec.decoded_fields(protocol, kind, raw)
-        except protocol.ProtocolError as exc:
-            out.append(f"{kind}: main refuses the 2.41.x frame ({exc})")
+    for name, was in doc["constants"].items():
+        is_ = constants.get(name)
+        if name in FREE_CONSTANTS:
             continue
-        if got != {"header": frame["header"], "parsed": frame["parsed"]}:
-            out.append(f"{kind}: main decodes it to {got}, not {frame['header']} / {frame['parsed']}")
-    version = doc["frames"]["hello"]["header"]["v"]
-    if version not in tuple(protocol.SERVER_ACCEPTS):
-        out.append(f"SERVER_ACCEPTS {protocol.SERVER_ACCEPTS} no longer holds the 2.41.x robot's v{version}")
+        if is_ is None:
+            out.append(f"cloud_protocol.{name}: gone")
+        elif name in SUPERSET_CONSTANTS:
+            missing = sorted(set(was) - set(is_))
+            if missing:
+                out.append(f"cloud_protocol.{name}: no longer accepts {missing}")
+        elif name == "ERROR_CODES":
+            for code in sorted(set(is_) - set(was)):
+                out.append(f"cloud_protocol.ERROR_CODES: the 2.41.x robot refuses the new code {code!r}")
+            for code in sorted(set(is_) & set(was)):
+                if is_[code] != was[code]:
+                    out.append(f"cloud_protocol.ERROR_CODES[{code!r}]: retry {was[code]} is now {is_[code]}")
+        elif is_ != was:
+            out.append(f"cloud_protocol.{name}: {was!r} is now {is_!r}")
+    server = rec.server_routes(tree.read(rec.SERVER_CORE))
+    robot_statuses = set(doc["robot_statuses"])
+    for route, statuses in doc["server"]["routes"].items():
+        if route.split(" ", 1)[1] not in doc["robot_uses"]:
+            continue
+        if route not in server["routes"]:
+            out.append(f"Modal server: {route} is no longer routed")
+            continue
+        for status in sorted(set(statuses) & robot_statuses - set(server["routes"][route])):
+            out.append(f"Modal server: {route} no longer answers {status}")
+    for code, status in doc["server"]["status"].items():
+        if status in robot_statuses and server["status"].get(code) != status:
+            out.append(f"Modal server: error {code!r} answers {server['status'].get(code)} instead of {status}")
     builders = {n.name: n for n in ast.parse(source).body if isinstance(n, ast.FunctionDef)}
     for kind, read in doc["answer_keys_read"].items():
         written = _written_keys(builders[f"build_{kind}"]) if f"build_{kind}" in builders else set()
@@ -204,6 +326,25 @@ def inference_problems(tree) -> list[str]:
         if key not in summary:
             out.append(f"ready: the policy summary no longer carries {key!r}, which the 2.41.x robot reads")
     out += rpc_problems(tree, doc["anon_rpcs"])
+    return out
+
+
+def frame_problems(tree) -> list[str]:
+    """The recorded frames through main's cloud_protocol (runs it: numpy)."""
+    doc = fixture("cloud_inference.json")
+    protocol = rec.load_module("main_cloud_protocol", tree.read(rec.CLOUD_PROTOCOL), rec.CLOUD_PROTOCOL)
+    out = []
+    for kind, frame in doc["frames"].items():
+        try:
+            got = rec.decoded_fields(protocol, kind, bytes.fromhex(frame["hex"]))
+        except protocol.ProtocolError as exc:
+            out.append(f"{kind}: main refuses the 2.41.x frame ({exc})")
+            continue
+        if got != {"header": frame["header"], "parsed": frame["parsed"]}:
+            out.append(f"{kind}: main decodes it to {got}, not {frame['header']} / {frame['parsed']}")
+    version = doc["frames"]["hello"]["header"]["v"]
+    if version not in tuple(protocol.SERVER_ACCEPTS):
+        out.append(f"SERVER_ACCEPTS {protocol.SERVER_ACCEPTS} no longer holds the 2.41.x robot's v{version}")
     return out
 
 
@@ -276,37 +417,135 @@ def supabase_problems(tree) -> list[str]:
     return out
 
 
+def open_problems(problems: list[str], deliberate: dict | None = None) -> list[str]:
+    """The problems no reviewed exception covers."""
+    deliberate = DELIBERATE_CHANGES if deliberate is None else deliberate
+    return [p for p in problems if p not in deliberate]
+
+
+def stale_exceptions(problems: list[str], deliberate: dict | None = None) -> list[str]:
+    """Reviewed exceptions that match no problem any more."""
+    deliberate = DELIBERATE_CHANGES if deliberate is None else deliberate
+    return sorted(set(deliberate) - set(problems))
+
+
 # ── The tests ───────────────────────────────────────────────────────────────
 
 class MainServesTheTwoFortyOneClients(unittest.TestCase):
     def test_every_recorded_route_is_still_served(self):
-        self.assertEqual(api_problems(rec.DiskTree()), [])
+        self.assertEqual(open_problems(api_problems(rec.DiskTree())), [])
         routes = fixture("cloud_api.json")["routes"]
         self.assertEqual(sum(r["listed"] == "any_origin" for r in routes), 40)
         self.assertIn(("GET", "/version", "public_read"), {(r["method"], r["path"], r["listed"]) for r in routes})
         self.assertIn(("POST", "/pi/tickets/redeem", "server_to_server"),
                       {(r["method"], r["path"], r["listed"]) for r in routes})
 
-    def test_the_recorded_frames_still_decode_and_their_answers_are_still_written(self):
+    def test_the_protocol_and_the_modal_server_are_the_tags(self):
+        self.assertEqual(open_problems(protocol_problems(rec.DiskTree())), [])
+
+    def test_the_recorded_frames_still_decode(self):
         _require_numpy(self)
-        self.assertEqual(inference_problems(rec.DiskTree()), [])
+        self.assertEqual(open_problems(frame_problems(rec.DiskTree())), [])
 
     def test_the_recorded_columns_are_still_granted(self):
-        self.assertEqual(supabase_problems(rec.DiskTree()), [])
+        self.assertEqual(open_problems(supabase_problems(rec.DiskTree())), [])
 
     def test_the_fixtures_name_their_tag(self):
         for name in rec.FIXTURE_NAMES:
             with self.subTest(fixture=name):
                 self.assertTrue(fixture(name)["about"].startswith("Recorded from v2.41.9"))
 
+    def test_the_clients_were_recorded_from_their_code(self):
+        """The client half (verification round R1, CI-2): each route names the
+        2.41.9 files that call it and what they send and read."""
+        routes = {(r["method"], r["path"]): r for r in fixture("cloud_api.json")["routes"]}
+        for route in routes.values():
+            with self.subTest(route=(route["method"], route["path"])):
+                self.assertTrue(route["clients"], "every recorded route has a 2.41.x caller")
+        version = routes[("GET", "/version")]
+        self.assertEqual({c.split(":", 1)[0] for c in version["clients"]}, {"gui", "pi_agent", "spa"})
+        self.assertTrue({"version", "download_url", "pi_agent_sha256", "legal_impressum_url"}
+                        <= set(version["client_reads"]))
+        redeem = routes[("POST", "/pi/tickets/redeem")]
+        self.assertEqual(redeem["client_body"], ["pi_id", "ticket"])
+        self.assertEqual(redeem["client_reads"], ["role", "session_max_s", "user_id"])
+        self.assertIn(401, redeem["client_statuses"])
+        self.assertEqual(routes[("GET", "/workflows/{workflow_id}/versions")]["client_query"], {"limit": 20})
+        self.assertIn("hint", routes[("GET", "/me/hf-token")]["client_reads"])
+        self.assertIn("gpu_not_started", fixture("cloud_api.json")["client_codes"])
+        inference = fixture("cloud_inference.json")
+        self.assertTrue({"HELLO_PATH", "INFER_PATH", "BYE_PATH", "CLOUD_BASE_URL", "CONNECT_AUTH_HEADER",
+                         "EDGE_AUTH_HEADER", "CONN_HEADER"} <= set(inference["robot_uses"]))
+        self.assertIn(204, inference["server"]["routes"]["POST BYE_PATH"])
 
-class ATwoFortyOneClientBreaks(unittest.TestCase):
-    """Each edit a 2.41.x client would not survive turns the contract red."""
+    def test_the_exception_list_is_reviewed_and_current(self):
+        problems = (api_problems(rec.DiskTree()) + protocol_problems(rec.DiskTree())
+                    + supabase_problems(rec.DiskTree()))
+        self.assertEqual(stale_exceptions(problems), [], "an exception that matches no problem is stale")
+        for problem, reason in DELIBERATE_CHANGES.items():
+            with self.subTest(problem=problem):
+                self.assertGreaterEqual(len(reason.strip()), 30, "name the owner decision behind it")
 
-    def _patched(self, rel: str, old: str, new: str) -> "rec.DiskTree":
+    def test_an_exception_covers_exactly_its_problem(self):
+        rel = rec.API_ROUTES + "/pi_tickets.py"
         text = (REPO / rel).read_text(encoding="utf-8")
-        self.assertEqual(text.count(old), 1, f"the anchor in {rel} must be unique")
-        return rec.DiskTree(overrides={rel: text.replace(old, new, 1)})
+        tree = rec.DiskTree(overrides={rel: text.replace('"expires_in": pi_tickets.TICKET_TTL_S', '"ttl": 60', 1)})
+        problems = api_problems(tree)
+        gone = "POST /pi/tickets answer.expires_in: gone"
+        self.assertIn(gone, problems)
+        allowed = {gone: "owner decision 2026-12-xx (example): no 2.41.x client reads expires_in"}
+        self.assertEqual(open_problems(problems, allowed), [p for p in problems if p != gone])
+        self.assertEqual(stale_exceptions(api_problems(rec.DiskTree()), allowed), [gone])
+
+
+class _Mutation(unittest.TestCase):
+    def _patched(self, rel: str, old: str, new: str, count: int = -1) -> "rec.DiskTree":
+        text = (REPO / rel).read_text(encoding="utf-8")
+        self.assertGreaterEqual(text.count(old), 1, f"the anchor is in {rel}")
+        return rec.DiskTree(overrides={rel: text.replace(old, new, count)})
+
+    def _assert_named(self, problems: list, needle: str):
+        self.assertTrue(any(needle in p for p in problems), f"{needle!r} not in {problems}")
+
+
+class TheReviewersMutationsTurnItRed(_Mutation):
+    """Verification round R1 (CI-2): six fleet-breaking edits the first contract
+    missed. Each patches a copy of one source file of main."""
+
+    def test_m1_the_infer_path_renamed(self):
+        tree = self._patched(rec.CLOUD_PROTOCOL, "INFER_PATH = '/v1/infer'", "INFER_PATH = '/v2/infer'")
+        self._assert_named(protocol_problems(tree), "cloud_protocol.INFER_PATH")
+
+    def test_m2_a_new_required_query_parameter(self):
+        tree = self._patched(rec.API_ROUTES + "/training.py",
+                             "async def list_trainings(user=Depends(get_current_user)):",
+                             "async def list_trainings(scope: str, user=Depends(get_current_user)):")
+        self._assert_named(api_problems(tree), "GET /trainings/list: requires the new query parameter 'scope'")
+
+    def test_m2b_the_workflows_list_limit_narrowed(self):
+        tree = self._patched(rec.API_ROUTES + "/workflows.py",
+                             "limit: int = Query(DEFAULT_LIST_LIMIT, ge=1, le=MAX_LIST_LIMIT)",
+                             "limit: int = Query(DEFAULT_LIST_LIMIT, ge=1, le=5)")
+        self._assert_named(api_problems(tree), "GET /workflows: query 'limit' le 500 is narrowed to 5")
+
+    def test_m2c_the_versions_limit_refuses_what_the_page_sends(self):
+        tree = self._patched(rec.API_ROUTES + "/workflows.py",
+                             "limit: int = Query(default=20, ge=1, le=100)",
+                             "limit: int = Query(default=10, ge=1, le=10)")
+        self._assert_named(api_problems(tree), "GET /workflows/{workflow_id}/versions: refuses the query limit=20")
+
+    def test_m3_the_gpu_not_started_code_renamed(self):
+        tree = self._patched(rec.API_ROUTES + "/inference.py", 'GPU_NOT_STARTED_CODE = "gpu_not_started"',
+                             'GPU_NOT_STARTED_CODE = "gpu_not_ready"')
+        self._assert_named(api_problems(tree), "code 'gpu_not_started'")
+
+    def test_m4_hint_dropped_from_one_branch(self):
+        tree = self._patched(rec.API_ROUTES + "/hf_token.py", '            "hint": row["token_hint"],\n', "", 1)
+        self._assert_named(api_problems(tree), "GET /me/hf-token answer.hint: no longer in every answer")
+
+
+class ATwoFortyOneClientBreaks(_Mutation):
+    """Each further edit a 2.41.x client would not survive turns the contract red."""
 
     def test_a_renamed_version_key(self):
         tree = self._patched(rec.API_ROUTES + "/version.py", '        "pi_agent_sha256": _resolve_pi_agent_sha256(),\n',
@@ -329,7 +568,7 @@ class ATwoFortyOneClientBreaks(unittest.TestCase):
         _require_numpy(self)
         tree = self._patched(rec.CLOUD_PROTOCOL, "return {'v': v, 'conn_id': conn_id}",
                              "return {'v': v, 'conn': conn_id}")
-        problems = inference_problems(tree)
+        problems = frame_problems(tree)
         self.assertEqual(len(problems), 1, problems)
         self.assertTrue(problems[0].startswith("hello: main decodes it to"), problems)
 
@@ -351,6 +590,41 @@ class ATwoFortyOneClientBreaks(unittest.TestCase):
                              "public.inference_session_peek(p_token TEXT, p_session TEXT)")
         self.assertIn("inference_session_peek: no argument 'p_modal_session_id' any more",
                       rpc_problems(tree, fixture("cloud_inference.json")["anon_rpcs"]))
+
+    def test_a_body_key_the_client_sends_no_longer_read(self):
+        tree = self._patched(rec.API_ROUTES + "/pi_tickets.py", 'body.get("pi_id")', 'body.get("pi")')
+        self.assertIn("POST /pi/tickets/redeem: no longer reads body key 'pi_id'", api_problems(tree))
+
+    def test_a_status_a_client_branches_on_no_longer_answered(self):
+        # The Pi agent reads 401 from the redeem as „the cloud judged the ticket";
+        # a 404 makes it „could not ask" and the login loops.
+        tree = self._patched(rec.API_ROUTES + "/pi_tickets.py", "status_code=401,", "status_code=404,", 1)
+        self._assert_named(api_problems(tree), "POST /pi/tickets/redeem: no longer answers 401")
+
+    def test_a_tightened_or_rekeyed_rate_limit(self):
+        tree = self._patched(rec.API_MAIN, '("POST", "/pi/tickets/redeem", 600, 60.0)',
+                             '("POST", "/pi/tickets/redeem", 60, 60.0)')
+        self._assert_named(api_problems(tree), "POST /pi/tickets/redeem: rate limit 600/60.0s is tightened to 60/60.0s")
+        tree = self._patched(rec.API_MAIN, '("GET", "/me/group-members", 30, 60.0)',
+                             '("GET", "/me/group-members", 30, 600.0)')
+        self._assert_named(api_problems(tree), "GET /me/group-members: rate limit 30/60.0s is tightened")
+        tree = self._patched(rec.API_MAIN, '"/inference/",', "", 1)
+        self._assert_named(api_problems(tree), "POST /inference/sessions: its rate limit is keyed per client address")
+
+    def test_a_cors_header_no_longer_allowed(self):
+        tree = self._patched(rec.API_MAIN, 'allow_headers=["Content-Type", "Authorization"]',
+                             'allow_headers=["Authorization"]')
+        self.assertIn("CORS allow_headers: no longer allows ['content-type']", api_problems(tree))
+
+    def test_a_new_inference_error_code_or_a_lost_bye_status(self):
+        tree = self._patched(rec.CLOUD_PROTOCOL, "'internal': True,", "'internal': True, 'busy': True,")
+        self._assert_named(protocol_problems(tree), "the 2.41.x robot refuses the new code 'busy'")
+        tree = self._patched(rec.SERVER_CORE, "        return Response(status_code=204)\n\n    @app.post(P.PREFETCH_PATH)",
+                             "        return Response(status_code=200)\n\n    @app.post(P.PREFETCH_PATH)")
+        self._assert_named(protocol_problems(tree), "Modal server: POST BYE_PATH no longer answers 204")
+        tree = self._patched(rec.CLOUD_PROTOCOL, "CONNECT_AUTH_HEADER = 'Authorization'",
+                             "CONNECT_AUTH_HEADER = 'X-Connect'")
+        self._assert_named(protocol_problems(tree), "cloud_protocol.CONNECT_AUTH_HEADER")
 
 
 if __name__ == "__main__":

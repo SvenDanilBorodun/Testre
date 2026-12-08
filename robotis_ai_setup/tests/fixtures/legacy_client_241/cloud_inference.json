@@ -1,5 +1,5 @@
 {
-  "about": "Recorded from v2.41.9: cloud_protocol.py and modal_inference/session_backend.py; never edit by hand. The frames are the robot's requests; the JPEG payloads are length-only stand-ins.",
+  "about": "Recorded from v2.41.9: cloud_protocol.py, inference/cloud_client.py, modal_inference/server_core.py and session_backend.py; never edit by hand. The frames are the robot's requests; the JPEG payloads are length-only stand-ins.",
   "anon_rpcs": {
     "inference_session_connect": [
       "p_conn_id",
@@ -62,6 +62,77 @@
         "type"
       ]
     }
+  },
+  "constants": {
+    "BYE_PATH": "/v1/bye",
+    "BYE_REASONS": [
+      "robot_error",
+      "robot_stop",
+      "stall"
+    ],
+    "CLOUD_BASE_URL": "https://svendanilborodun--edubotics-inference-cloudinference.eu-west.modal.direct",
+    "CONNECT_AUTH_HEADER": "Authorization",
+    "CONN_HEADER": "X-Conn-Id",
+    "CONN_ID_RE": {
+      "regex": "[0-9a-f]{32}"
+    },
+    "CONTENT_TYPE": "application/octet-stream",
+    "EDGE_AUTH_HEADER": "Modal-Authorization",
+    "EDGE_TOKEN_RE": {
+      "regex": "[\\x21-\\x7e]{16,4096}"
+    },
+    "ERROR_CODES": {
+      "auth": false,
+      "bad_frame": false,
+      "cameras": false,
+      "ended": false,
+      "internal": true,
+      "model": false,
+      "model_type": false,
+      "rate": true,
+      "replaced": false,
+      "shape": false,
+      "state": false,
+      "unavailable": false,
+      "version": false
+    },
+    "HEALTH_PATH": "/v1/health",
+    "HELLO_PATH": "/v1/hello",
+    "INFER_PATH": "/v1/infer",
+    "MAX_ACTION_DIM": 32,
+    "MAX_CAMERAS": 4,
+    "MAX_CHUNK_N": 100,
+    "MAX_FRAME_BYTES": 1572864,
+    "MAX_HEADER_BYTES": 4096,
+    "MAX_JPEG_BYTES": 524288,
+    "MAX_JPEG_SCANS": 16,
+    "MAX_OBS_E": 2147483647,
+    "MAX_SEQ": 9007199254740992,
+    "MAX_STATE_DIM": 32,
+    "MAX_TASK_CHARS": 512,
+    "MODAL_SESSION_HEADER": "x-modal-server-session-id",
+    "MODAL_SESSION_ID_RE": {
+      "regex": "sd-[A-Za-z0-9_-]{1,128}"
+    },
+    "NAME_RE": {
+      "regex": "[A-Za-z0-9_-]{1,32}"
+    },
+    "PREFETCH_PATH": "/v1/prefetch",
+    "PROTOCOL_VERSION": 1,
+    "SERVER_ACCEPTS": [
+      1
+    ],
+    "TOKEN_RE": {
+      "regex": "[A-Za-z0-9_-]{43}"
+    },
+    "TYPES": [
+      "bye",
+      "chunk",
+      "error",
+      "hello",
+      "obs",
+      "ready"
+    ]
   },
   "frames": {
     "bye": {
@@ -147,5 +218,51 @@
       }
     }
   },
-  "protocol_version": 1
+  "protocol_version": 1,
+  "robot_statuses": [
+    200,
+    204,
+    401,
+    404
+  ],
+  "robot_uses": [
+    "BYE_PATH",
+    "BYE_REASONS",
+    "CLOUD_BASE_URL",
+    "CONNECT_AUTH_HEADER",
+    "CONN_HEADER",
+    "CONTENT_TYPE",
+    "EDGE_AUTH_HEADER",
+    "HELLO_PATH",
+    "INFER_PATH",
+    "MAX_FRAME_BYTES"
+  ],
+  "server": {
+    "routes": {
+      "GET HEALTH_PATH": [],
+      "POST BYE_PATH": [
+        204
+      ],
+      "POST HELLO_PATH": [],
+      "POST INFER_PATH": [],
+      "POST PREFETCH_PATH": [
+        204
+      ]
+    },
+    "status": {
+      "auth": 401,
+      "bad_frame": 400,
+      "cameras": 422,
+      "ended": 410,
+      "internal": 500,
+      "model": 422,
+      "model_type": 422,
+      "rate": 429,
+      "replaced": 409,
+      "shape": 422,
+      "state": 422,
+      "unavailable": 503,
+      "version": 400
+    }
+  }
 }

@@ -137,7 +137,7 @@ updates:
       default-days: 7
     open-pull-requests-limit: 3
     groups:
-      npm-release-2-41:
+      npm-release:
         patterns: ["*"]
         update-types: [minor, patch]
     ignore:
@@ -211,7 +211,7 @@ updates:
       default-days: 7
     open-pull-requests-limit: 3
     groups:
-      pip-release-2-41:
+      pip-release:
         patterns: ["*"]
         update-types: [minor, patch]
     ignore:
@@ -291,7 +291,7 @@ updates:
       default-days: 7
     open-pull-requests-limit: 3
     groups:
-      docker-release-2-41:
+      docker-release:
         patterns: ["*"]
     ignore:
       - dependency-name: "*"

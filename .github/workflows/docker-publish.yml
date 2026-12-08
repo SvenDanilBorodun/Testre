@@ -64,6 +64,11 @@ concurrency:
   # smoke-test job already relies on the same inheritance for its
   # `REF="${GITHUB_REF#refs/tags/}"` tag derivation.)
   #
+  # Since 3.0.0 (spec C, C4-00) no push builds here: the `main` lane now holds
+  # only a hand dispatch, and the two race classes below describe the retired
+  # main-push builds. The lanes stay: a dispatch on release/2.41 and a
+  # maintenance tag's W4 must still never evict or race each other.
+  #
   # Why the `main` lane is ONE STATIC group. Two race classes need it:
   #   (1) same-sha release race: a release pushes the commit to `main` AND
   #       pushes the tag, so the on.push(main) run and release.yml's

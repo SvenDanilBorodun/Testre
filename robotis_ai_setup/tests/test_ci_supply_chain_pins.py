@@ -313,6 +313,8 @@ DEPENDABOT_TARGETS = {
     ("docker", "/robotis_ai_setup/wsl_rootfs"): {RELEASE_BRANCH},
 }
 WSL_ONLY = {key for key, branches in DEPENDABOT_TARGETS.items() if branches == {RELEASE_BRANCH}}
+# GitHub's documented rule for a `groups` IDENTIFIER (dependabot options reference).
+GROUP_NAME_RE = r"^[A-Za-z](?:[A-Za-z|_-]*[A-Za-z])?$"
 
 
 class DependabotServesBothProducts(unittest.TestCase):
@@ -336,6 +338,17 @@ class DependabotServesBothProducts(unittest.TestCase):
                     self.assertEqual(entry.get("target-branch"), RELEASE_BRANCH)
                 if "target-branch" not in entry:
                     self.assertFalse(names & WSL_ONLY, "an entry that targets main names a WSL directory")
+
+    def test_every_group_name_follows_githubs_identifier_rule(self):
+        """GitHub's options reference, `groups`: the IDENTIFIER „must start and end
+        with a letter, and can contain letters, pipes |, underscores _, or hyphens -"
+        (verification round R1, CI-4: a name with a digit risks the whole file)."""
+        names = [name for entry in _load(DEPENDABOT)["updates"] for name in entry.get("groups") or {}]
+        self.assertGreaterEqual(len(names), 7)
+        for name in names:
+            with self.subTest(group=name):
+                self.assertRegex(name, GROUP_NAME_RE)
+        self.assertEqual(len(names), len(set(names)), "every group name once")
 
     def test_the_split_entries_keep_their_ignore_lists(self):
         for ecosystem in ("npm", "pip", "docker"):

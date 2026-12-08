@@ -103,6 +103,20 @@ class MainBuildsNoWslProduct(unittest.TestCase):
         self.assertIn("W6 (`publish-gui-version.yml`) is never run for a cloud-only tag", section)
         self.assertIn("an edit to `training_handler.py` or to the training lock ships only with such a tag", section)
 
+    def test_no_doc_still_says_a_main_push_builds_the_images(self):
+        """Verification round R1, CI-12: the sentences that described a `main`
+        that builds images are gone, and release.yml's header says a release
+        from main is cloud-only (in a paragraph of its own: WP-A8's lines stay)."""
+        claude = (REPO / "CLAUDE.md").read_text(encoding="utf-8")
+        for stale in ("Push to `main` with changes under the docker paths and `docker-publish.yml` builds",
+                      "until the next `main` push", "Tag set: `:latest` (main)", "one shared `main` lane"):
+            with self.subTest(stale=stale):
+                self.assertNotIn(stale, claude)
+        header = (WF / "release.yml").read_text(encoding="utf-8").split("\non:\n", 1)[0]
+        self.assertIn("# SINCE 3.0.0 (spec C, C4-00) a release from main is CLOUD-ONLY", header)
+        publish = (WF / "docker-publish.yml").read_text(encoding="utf-8")
+        self.assertIn("# Since 3.0.0 (spec C, C4-00) no push builds here", publish)
+
 
 if __name__ == "__main__":
     unittest.main()

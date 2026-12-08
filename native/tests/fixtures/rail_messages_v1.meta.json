@@ -1,0 +1,37 @@
+{
+  "v": 1,
+  "generator": "make_rail_fixture.py",
+  "producers": {
+    "activation_home": 1,
+    "workflow_chunk": 2,
+    "workflow_short": 1,
+    "replay_lead_in": 2,
+    "replay_chunk": 2,
+    "inference_point": 2,
+    "manual_home_glide": 5,
+    "hold_measured": 1,
+    "workflow_chunk_while_limp": 1
+  },
+  "sources": {
+    "physical_ai_tools/physical_ai_server/physical_ai_server/__init__.py": "40c25181094c4bcbe74474c7d97391abb2721dbbcdc4aafef73017ed59f8dd85",
+    "physical_ai_tools/physical_ai_server/physical_ai_server/data_processing/data_converter.py": "c6530364a2925cbde43342e1e5057e5e8b52758dd83c6b79c09aa3a574b82741",
+    "physical_ai_tools/physical_ai_server/physical_ai_server/physical_ai_server.py": "811284c7654fdf4ecfc1792fb813b3aa349dadb3941a5277212196d5039600c7",
+    "physical_ai_tools/physical_ai_server/physical_ai_server/robot_profiles.py": "98b7717d1a96e8a363ed5f1c8e6e9ec4fbe93457202206d5f3fbbc502fe0cdc8",
+    "physical_ai_tools/physical_ai_server/physical_ai_server/workflow/__init__.py": "24a4ac78ca09a2d1ddef071e1b9e7649e9150ed7a7bb73f1823c50f09fb3c112",
+    "physical_ai_tools/physical_ai_server/physical_ai_server/workflow/arm_geometry.py": "398bc68a2b616beb1e15cfd872c707d25a6b6de23183f284e5db58b86ce26ee7",
+    "physical_ai_tools/physical_ai_server/physical_ai_server/workflow/claims.py": "c456e9c1f61135941757c61ecea9e797f5aee311a15017cbbb9a0823f4c256a5",
+    "physical_ai_tools/physical_ai_server/physical_ai_server/workflow/handlers/__init__.py": "93d5922c3838a52fc4e7bbe93de4ac5904990a55beba84707eceacdcd23e7cde",
+    "physical_ai_tools/physical_ai_server/physical_ai_server/workflow/handlers/counters.py": "6fb1f7b14535fcc51e8618ecc8cacdd79426e3309e71b2a388bd9d0802d50ba0",
+    "physical_ai_tools/physical_ai_server/physical_ai_server/workflow/handlers/destinations.py": "9a7f22acb023e04a7fae39a89ee55bddc75a66aa8e4a308b7f8e4da4f18ef152",
+    "physical_ai_tools/physical_ai_server/physical_ai_server/workflow/handlers/motion.py": "fab72c07bdb8fc9dd8d330de50435123d99273e0468f685a604a5dfc0a49f8e1",
+    "physical_ai_tools/physical_ai_server/physical_ai_server/workflow/handlers/output.py": "6a257499ad56bb3eca6ddf85d5e887f415639cb7265d78a25d081bb84d5bbe76",
+    "physical_ai_tools/physical_ai_server/physical_ai_server/workflow/handlers/perception_blocks.py": "2ae4133f2231b05a19e19b0c30085fb6ac4461667690498bb95951a30d83168d",
+    "physical_ai_tools/physical_ai_server/physical_ai_server/workflow/handlers/trajectory.py": "135623ff849e107c00d24b702821c65b17acd1cd254ae08757bdd05739881449",
+    "physical_ai_tools/physical_ai_server/physical_ai_server/workflow/home_planner.py": "7b28dc40c75d75d22896893c2db05bbd989c1cb45234b7d75171ae34c6ba6800",
+    "physical_ai_tools/physical_ai_server/physical_ai_server/workflow/path_guard.py": "52b190dea104e85726be2da33c666adbdfc965c4c806843ad7915d681355675a",
+    "physical_ai_tools/physical_ai_server/physical_ai_server/workflow/student_text.py": "6ad9533b4fc7bdb51c1cd89259d4a23f0340e1d8c99388fe6c875be47e559edb",
+    "physical_ai_tools/physical_ai_server/physical_ai_server/workflow/trajectory_builder.py": "406fc526826fd9d3898778bedd7ad3e9b2946f09263a3dceae7c07dc29183d96",
+    "physical_ai_tools/physical_ai_server/physical_ai_server/workflow/v1_ik.py": "0407fce552685d5e965e6802984c3fd424fbbd8002553fec2f783a99d71c3024",
+    "robotis_ai_setup/docker/open_manipulator/feetech_arm_node.py": "6596fb093a43d37c8d947123855e24b4859de86623627dadf7267b96ccdc2709"
+  }
+}

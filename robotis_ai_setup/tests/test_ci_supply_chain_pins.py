@@ -23,6 +23,10 @@ Pinned here, across every workflow:
   name (which would block security updates too). ci.yml installs the same
   versions by hand, and must install exactly what requirements.txt ships, so a
   Dependabot patch PR is red until ci.yml's pins move with it.
+* **Dependabot serves both products (spec C, C4-00; owner R15).** Dependabot
+  reads its file from the default branch only, so main's file holds both: the
+  WSL product's directories target ``release/2.41`` and no entry that targets
+  main names them; the split entries keep their ``ignore`` lists.
 * **The real AprilTag detector (WP-18, 2026-11-20).** ``python-tests`` installs
   the server image's ``pupil-apriltags`` and runs the server tests with
   ``EDUBOTICS_REQUIRE_PUPIL=1``, so a lost detector fails its tests instead of
@@ -193,9 +197,24 @@ class PyInstallerPin(unittest.TestCase):
         self.assertNotRegex(text, r"pip install[^\n]*\bpyinstaller\b", "only through the lock")
 
 
+def _dependabot_entries(ecosystem: str) -> list[dict]:
+    return [u for u in _load(DEPENDABOT)["updates"] if u["package-ecosystem"] == ecosystem]
+
+
+def _directories(entry: dict) -> list[str]:
+    return list(entry.get("directories") or [entry["directory"]])
+
+
+def _main_pip_entry() -> dict:
+    """The pip entry that serves the cloud API on main (C4-00 split pip in two)."""
+    (entry,) = [u for u in _dependabot_entries("pip")
+                if "target-branch" not in u and "/robotis_ai_setup/cloud_training_api" in _directories(u)]
+    return entry
+
+
 class CloudApiPinsFollowRequirements(unittest.TestCase):
     def test_the_api_stack_gets_patch_and_security_updates(self):
-        pip = next(u for u in _load(DEPENDABOT)["updates"] if u["package-ecosystem"] == "pip")
+        pip = _main_pip_entry()
         entries: dict[str, list[dict]] = {}
         for entry in pip.get("ignore") or []:
             entries.setdefault(_norm(entry["dependency-name"]), []).append(entry)
@@ -264,11 +283,71 @@ class PythonTestsPinsEveryPackage(unittest.TestCase):
                 self.assertEqual(ci.get(ci_name), server[image_name])
 
     def test_dependabot_never_moves_the_lockstep_pins_alone(self):
-        pip = next(u for u in _load(DEPENDABOT)["updates"] if u["package-ecosystem"] == "pip")
-        bare = {_norm(e["dependency-name"]) for e in pip.get("ignore") or [] if set(e) == {"dependency-name"}}
-        for name in (*SERVER_LOCKSTEP, "pyarrow", "av"):
-            with self.subTest(dependency=name):
-                self.assertIn(name, bare)
+        entries = _dependabot_entries("pip")
+        self.assertGreaterEqual(len(entries), 1)
+        for pip in entries:
+            bare = {_norm(e["dependency-name"]) for e in pip.get("ignore") or [] if set(e) == {"dependency-name"}}
+            for name in (*SERVER_LOCKSTEP, "pyarrow", "av"):
+                with self.subTest(target=pip.get("target-branch", "main"), dependency=name):
+                    self.assertIn(name, bare)
+
+
+# Spec C, C4-00 (owner R15): Dependabot reads its file from the default branch
+# only, so main's file serves both products. (ecosystem, directory) -> the
+# branches it targets. The WSL product's directories target release/2.41 only;
+# the npm directory is shared with the teacher web, so it targets both.
+RELEASE_BRANCH = "release/2.41"
+DEPENDABOT_TARGETS = {
+    ("github-actions", "/"): {"main"},
+    ("npm", "/physical_ai_tools/physical_ai_manager"): {"main", RELEASE_BRANCH},
+    ("pip", "/robotis_ai_setup/cloud_training_api"): {"main"},
+    ("pip", "/robotis_ai_setup/gui"): {RELEASE_BRANCH},
+    ("pip", "/robotis_ai_setup/pi_agent"): {RELEASE_BRANCH},
+    ("docker", "/robotis_ai_setup/cloud_training_api"): {"main"},
+    ("docker", "/robotis_ai_setup/runpod_training"): {"main"},
+    ("docker", "/physical_ai_tools/physical_ai_manager"): {RELEASE_BRANCH},
+    ("docker", "/physical_ai_tools/physical_ai_server"): {RELEASE_BRANCH},
+    ("docker", "/robotis_ai_setup/docker/code_runner"): {RELEASE_BRANCH},
+    ("docker", "/robotis_ai_setup/docker/open_manipulator"): {RELEASE_BRANCH},
+    ("docker", "/robotis_ai_setup/docker/physical_ai_server"): {RELEASE_BRANCH},
+    ("docker", "/robotis_ai_setup/wsl_rootfs"): {RELEASE_BRANCH},
+}
+WSL_ONLY = {key for key, branches in DEPENDABOT_TARGETS.items() if branches == {RELEASE_BRANCH}}
+
+
+class DependabotServesBothProducts(unittest.TestCase):
+    def test_every_directory_targets_exactly_its_branches(self):
+        found: dict[tuple[str, str], set[str]] = {}
+        for entry in _load(DEPENDABOT)["updates"]:
+            branch = entry.get("target-branch", "main")
+            self.assertIn(branch, ("main", RELEASE_BRANCH), entry)
+            for directory in _directories(entry):
+                key = (entry["package-ecosystem"], directory)
+                self.assertNotIn(branch, found.get(key, set()), f"{key} twice for {branch}")
+                found.setdefault(key, set()).add(branch)
+        self.assertEqual(found, DEPENDABOT_TARGETS)
+
+    def test_the_wsl_directories_target_release_2_41_and_main_never_names_them(self):
+        self.assertEqual(len(WSL_ONLY), 8)
+        for entry in _load(DEPENDABOT)["updates"]:
+            names = {(entry["package-ecosystem"], d) for d in _directories(entry)}
+            with self.subTest(entry=sorted(names)):
+                if names & WSL_ONLY:
+                    self.assertEqual(entry.get("target-branch"), RELEASE_BRANCH)
+                if "target-branch" not in entry:
+                    self.assertFalse(names & WSL_ONLY, "an entry that targets main names a WSL directory")
+
+    def test_the_split_entries_keep_their_ignore_lists(self):
+        for ecosystem in ("npm", "pip", "docker"):
+            entries = _dependabot_entries(ecosystem)
+            with self.subTest(ecosystem=ecosystem):
+                self.assertEqual(len(entries), 2, "one entry for main, one for release/2.41")
+                main, release = sorted(entries, key=lambda u: u.get("target-branch", ""))
+                self.assertEqual(release.get("target-branch"), RELEASE_BRANCH)
+                self.assertEqual(main.get("ignore"), release.get("ignore"))
+                self.assertTrue(main.get("ignore"))
+                for key in ("schedule", "cooldown", "open-pull-requests-limit"):
+                    self.assertEqual(main.get(key), release.get(key), key)
 
 
 PUPIL_REQUIRED = REPO / "physical_ai_tools" / "physical_ai_server" / "test" / "pupil_required.py"

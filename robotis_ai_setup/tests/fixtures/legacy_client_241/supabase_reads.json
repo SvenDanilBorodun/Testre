@@ -1,0 +1,64 @@
+{
+  "about": "Recorded from v2.41.9: the SPA's hooks; never edit by hand.",
+  "realtime_channels": [
+    {
+      "filter_column": "user_id",
+      "hook": "useSupabaseTrainings.js",
+      "table": "trainings"
+    },
+    {
+      "filter_column": "workgroup_id",
+      "hook": "useSupabaseTrainings.js",
+      "table": "trainings"
+    },
+    {
+      "filter_column": "owner_user_id",
+      "hook": "useGroupDatasets.js",
+      "table": "datasets"
+    },
+    {
+      "filter_column": "workgroup_id",
+      "hook": "useGroupDatasets.js",
+      "table": "datasets"
+    },
+    {
+      "filter_column": "owner_user_id",
+      "hook": "useSupabaseWorkflows.js",
+      "table": "workflows"
+    },
+    {
+      "filter_column": "workgroup_id",
+      "hook": "useSupabaseWorkflows.js",
+      "table": "workflows"
+    },
+    {
+      "filter_column": "user_id",
+      "hook": "useSupabaseTutorialProgress.js",
+      "table": "tutorial_progress"
+    }
+  ],
+  "trainings_live_columns": [
+    "id",
+    "status",
+    "model_name",
+    "model_type",
+    "dataset_name",
+    "current_step",
+    "total_steps",
+    "current_loss",
+    "loss_history",
+    "error_message",
+    "requested_at",
+    "terminated_at",
+    "last_progress_at",
+    "workgroup_id",
+    "status_note",
+    "capped_step",
+    "continuable_until",
+    "continued_from",
+    "reserved_hours",
+    "charged_hours",
+    "stop_requested_by_role",
+    "lost_seconds"
+  ]
+}

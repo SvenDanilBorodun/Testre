@@ -26,29 +26,15 @@ name: docker-publish
 # Build time tradeoff (~20 min) is accepted for correctness.
 
 on:
-  push:
-    # NOTE (2026-06-11): the standalone tag-push trigger (tags: ["v*.*.*"]) was
-    # REMOVED. The GHCR dual-push copies image manifests FROM Docker Hub TO GHCR,
-    # which reads from Docker Hub; running the build+retag twice per tag (this
-    # standalone trigger AND release.yml's W4 reusable call) doubled those reads
-    # and hit Docker Hub's authenticated 429 rate limit, failing v2.8.2's retag.
-    # On a tag push, ONLY release.yml now builds — via the workflow_call below.
-    # (This reverses the earlier "keep the dual-fire for faster time-to-image"
-    # maintainer decision: with the GHCR cross-registry copy the dual-fire is a
-    # net liability, not a win.) Main-branch pushes still build :latest here —
-    # and on a RELEASE the commit is pushed to main AND tagged, so this main-push
-    # build AND release.yml's W4 workflow_call BOTH fire on the same sha. The
-    # build therefore runs twice per release — a known, accepted cost (fully
-    # eliminating it would need a `git describe --exact-match` skip, which races
-    # the tag push itself). See the `concurrency` block below for how the two
-    # lanes are separated and what overlap that deliberately leaves.
-    branches: [main]
-    paths:
-      - "robotis_ai_setup/docker/**"
-      - "open_manipulator/**"
-      - "physical_ai_tools/**"
-      - "tools/**"
-      - ".github/workflows/docker-publish.yml"
+  # No `push:` trigger since spec C, C4-00 (owner decisions Q-C1, Q-C13 = b):
+  # `main` no longer builds the WSL product, so a merge rebuilds no robot image
+  # and leaves `:latest` where the last build before 3.0.0 put it. The images
+  # ship only from `release/2.41`, whose tags call this workflow through that
+  # branch's release.yml (maintenance mode). On `main`, a tag is a cloud-only
+  # release that never calls it; a hand dispatch on `main` would build from
+  # main's frozen WSL sources and is not run (docs/deploy/DEPLOY.md, 0c).
+  # (The standalone tag trigger was removed earlier, 2026-06-11: it doubled
+  # the Docker Hub reads of every release and hit the 429 rate limit.)
   workflow_call:
     # Allows release.yml to invoke this as a reusable workflow (the tag path).
   workflow_dispatch:

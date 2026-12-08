@@ -1,0 +1,2848 @@
+{
+  "about": "Recorded from v2.41.9 by robotis_ai_setup/tests/tools/record_legacy_client_contract.py; never edit by hand. Response and request shapes are that API's, by AST.",
+  "routes": [
+    {
+      "handler": "robotis_ai_setup/cloud_training_api/app/routes/me.py::read_me",
+      "listed": "any_origin",
+      "method": "GET",
+      "path": "/me",
+      "request": null,
+      "response": {
+        "keys": {
+          "allocated_total": {
+            "types": [
+              "null",
+              "number"
+            ]
+          },
+          "classroom_id": {
+            "types": [
+              "null",
+              "string"
+            ]
+          },
+          "compensated": {
+            "types": [
+              "null",
+              "number"
+            ]
+          },
+          "deletion_due_by": {
+            "types": [
+              "null",
+              "string"
+            ]
+          },
+          "deletion_requested_at": {
+            "types": [
+              "null",
+              "string"
+            ]
+          },
+          "full_name": {
+            "types": [
+              "null",
+              "string"
+            ]
+          },
+          "group_count": {
+            "types": [
+              "null",
+              "number"
+            ]
+          },
+          "group_credits_total": {
+            "types": [
+              "null",
+              "number"
+            ]
+          },
+          "hf_username": {
+            "types": [
+              "null",
+              "string"
+            ]
+          },
+          "id": {
+            "types": [
+              "string"
+            ]
+          },
+          "pool_available": {
+            "types": [
+              "null",
+              "number"
+            ]
+          },
+          "pool_total": {
+            "types": [
+              "null",
+              "number"
+            ]
+          },
+          "role": {
+            "types": [
+              "string"
+            ]
+          },
+          "student_count": {
+            "types": [
+              "null",
+              "number"
+            ]
+          },
+          "training_credits": {
+            "types": [
+              "number"
+            ]
+          },
+          "username": {
+            "types": [
+              "null",
+              "string"
+            ]
+          },
+          "workgroup_id": {
+            "types": [
+              "null",
+              "string"
+            ]
+          },
+          "workgroup_name": {
+            "types": [
+              "null",
+              "string"
+            ]
+          }
+        },
+        "types": [
+          "object"
+        ]
+      }
+    },
+    {
+      "handler": "robotis_ai_setup/cloud_training_api/app/routes/me.py::read_my_group_members",
+      "listed": "any_origin",
+      "method": "GET",
+      "path": "/me/group-members",
+      "request": null,
+      "response": {
+        "keys": {
+          "members": {
+            "items": {
+              "keys": {
+                "full_name": {
+                  "types": [
+                    "null",
+                    "string"
+                  ]
+                },
+                "hf_username": {
+                  "types": [
+                    "null",
+                    "string"
+                  ]
+                },
+                "is_me": {
+                  "types": [
+                    "boolean"
+                  ]
+                }
+              },
+              "types": [
+                "object"
+              ]
+            },
+            "types": [
+              "array"
+            ]
+          },
+          "workgroup_id": {
+            "types": [
+              "null",
+              "string"
+            ]
+          }
+        },
+        "types": [
+          "object"
+        ]
+      }
+    },
+    {
+      "handler": "robotis_ai_setup/cloud_training_api/app/routes/me.py::withdraw_deletion_request",
+      "listed": "any_origin",
+      "method": "POST",
+      "path": "/me/delete/withdraw",
+      "request": null,
+      "response": {
+        "keys": {
+          "message": {
+            "types": [
+              "any"
+            ]
+          },
+          "withdrawn": {
+            "types": [
+              "any"
+            ]
+          }
+        },
+        "types": [
+          "object"
+        ]
+      }
+    },
+    {
+      "handler": "robotis_ai_setup/cloud_training_api/app/routes/me.py::list_tutorial_progress",
+      "listed": "any_origin",
+      "method": "GET",
+      "path": "/me/tutorial-progress",
+      "request": null,
+      "response": {
+        "items": {
+          "keys": {
+            "completed_at": {
+              "types": [
+                "null",
+                "string"
+              ]
+            },
+            "current_step": {
+              "types": [
+                "number"
+              ]
+            },
+            "tutorial_id": {
+              "types": [
+                "string"
+              ]
+            },
+            "updated_at": {
+              "types": [
+                "null",
+                "string"
+              ]
+            }
+          },
+          "types": [
+            "object"
+          ]
+        },
+        "types": [
+          "array"
+        ]
+      }
+    },
+    {
+      "handler": "robotis_ai_setup/cloud_training_api/app/routes/me.py::update_tutorial_progress_endpoint",
+      "listed": "any_origin",
+      "method": "PATCH",
+      "path": "/me/tutorial-progress/{tutorial_id}",
+      "request": {
+        "fields": {
+          "completed": {
+            "required": false,
+            "shape": {
+              "types": [
+                "boolean",
+                "null"
+              ]
+            }
+          },
+          "current_step": {
+            "required": false,
+            "shape": {
+              "types": [
+                "null",
+                "number"
+              ]
+            }
+          }
+        },
+        "source": "model"
+      },
+      "response": {
+        "keys": {
+          "completed_at": {
+            "types": [
+              "null",
+              "string"
+            ]
+          },
+          "current_step": {
+            "types": [
+              "number"
+            ]
+          },
+          "tutorial_id": {
+            "types": [
+              "string"
+            ]
+          },
+          "updated_at": {
+            "types": [
+              "null",
+              "string"
+            ]
+          }
+        },
+        "types": [
+          "object"
+        ]
+      }
+    },
+    {
+      "handler": "robotis_ai_setup/cloud_training_api/app/routes/hf_token.py::get_hf_token_status",
+      "listed": "any_origin",
+      "method": "GET",
+      "path": "/me/hf-token",
+      "request": null,
+      "response": {
+        "keys": {
+          "fp": {
+            "types": [
+              "any"
+            ]
+          },
+          "hf_username": {
+            "types": [
+              "any"
+            ]
+          },
+          "hint": {
+            "types": [
+              "any"
+            ]
+          },
+          "role": {
+            "types": [
+              "any"
+            ]
+          },
+          "stored": {
+            "types": [
+              "boolean"
+            ]
+          },
+          "usable": {
+            "types": [
+              "any"
+            ]
+          },
+          "validated_at": {
+            "types": [
+              "any"
+            ]
+          }
+        },
+        "types": [
+          "object"
+        ]
+      }
+    },
+    {
+      "handler": "robotis_ai_setup/cloud_training_api/app/routes/hf_token.py::put_hf_token",
+      "listed": "any_origin",
+      "method": "PUT",
+      "path": "/me/hf-token",
+      "request": {
+        "keys": [
+          "token"
+        ],
+        "source": "read"
+      },
+      "response": {
+        "keys": {
+          "account_changed": {
+            "types": [
+              "any"
+            ]
+          },
+          "fp": {
+            "types": [
+              "any"
+            ]
+          },
+          "hf_username": {
+            "types": [
+              "any"
+            ]
+          },
+          "hint": {
+            "types": [
+              "any"
+            ]
+          },
+          "role": {
+            "types": [
+              "any"
+            ]
+          },
+          "stored": {
+            "types": [
+              "boolean"
+            ]
+          },
+          "usable": {
+            "types": [
+              "boolean"
+            ]
+          },
+          "validated_at": {
+            "types": [
+              "any"
+            ]
+          }
+        },
+        "types": [
+          "object"
+        ]
+      }
+    },
+    {
+      "handler": "robotis_ai_setup/cloud_training_api/app/routes/hf_token.py::delete_hf_token",
+      "listed": "any_origin",
+      "method": "DELETE",
+      "path": "/me/hf-token",
+      "request": null,
+      "response": {
+        "keys": {
+          "stored": {
+            "types": [
+              "boolean"
+            ]
+          }
+        },
+        "types": [
+          "object"
+        ]
+      }
+    },
+    {
+      "handler": "robotis_ai_setup/cloud_training_api/app/routes/hf_token.py::reveal_hf_token",
+      "listed": "any_origin",
+      "method": "POST",
+      "path": "/me/hf-token/reveal",
+      "request": null,
+      "response": {
+        "keys": {
+          "fp": {
+            "types": [
+              "any"
+            ]
+          },
+          "token": {
+            "types": [
+              "any"
+            ]
+          }
+        },
+        "types": [
+          "object"
+        ]
+      }
+    },
+    {
+      "handler": "robotis_ai_setup/cloud_training_api/app/routes/hf_token.py::verify_hf_token",
+      "listed": "any_origin",
+      "method": "POST",
+      "path": "/me/hf-token/verify",
+      "request": null,
+      "response": {
+        "keys": {
+          "account_changed": {
+            "types": [
+              "any"
+            ]
+          },
+          "fp": {
+            "types": [
+              "any"
+            ]
+          },
+          "hf_username": {
+            "types": [
+              "any"
+            ]
+          },
+          "hint": {
+            "types": [
+              "any"
+            ]
+          },
+          "role": {
+            "types": [
+              "any"
+            ]
+          },
+          "stored": {
+            "types": [
+              "boolean"
+            ]
+          },
+          "usable": {
+            "types": [
+              "boolean"
+            ]
+          },
+          "validated_at": {
+            "types": [
+              "any"
+            ]
+          }
+        },
+        "types": [
+          "object"
+        ]
+      }
+    },
+    {
+      "handler": "robotis_ai_setup/cloud_training_api/app/routes/pi_tickets.py::mint_pi_ticket",
+      "listed": "any_origin",
+      "method": "POST",
+      "path": "/pi/tickets",
+      "request": {
+        "keys": [
+          "pi_id"
+        ],
+        "source": "read"
+      },
+      "response": {
+        "keys": {
+          "expires_in": {
+            "types": [
+              "any"
+            ]
+          },
+          "ticket": {
+            "types": [
+              "any"
+            ]
+          }
+        },
+        "types": [
+          "object"
+        ]
+      }
+    },
+    {
+      "handler": "robotis_ai_setup/cloud_training_api/app/routes/policies.py::list_policies",
+      "listed": "any_origin",
+      "method": "GET",
+      "path": "/policies",
+      "request": null,
+      "response": {
+        "keys": {
+          "policies": {
+            "items": {
+              "keys": {
+                "max_timeout_hours": {
+                  "types": [
+                    "null",
+                    "number"
+                  ]
+                },
+                "name": {
+                  "types": [
+                    "string"
+                  ]
+                }
+              },
+              "types": [
+                "object"
+              ]
+            },
+            "types": [
+              "array"
+            ]
+          }
+        },
+        "types": [
+          "object"
+        ]
+      }
+    },
+    {
+      "handler": "robotis_ai_setup/cloud_training_api/app/routes/training.py::get_quota",
+      "listed": "any_origin",
+      "method": "GET",
+      "path": "/trainings/quota",
+      "request": null,
+      "response": {
+        "keys": {
+          "account": {
+            "types": [
+              "null",
+              "string"
+            ]
+          },
+          "hours_free": {
+            "types": [
+              "number"
+            ]
+          },
+          "hours_reserved": {
+            "types": [
+              "number"
+            ]
+          },
+          "hours_spent": {
+            "types": [
+              "number"
+            ]
+          },
+          "max_hours_per_training": {
+            "types": [
+              "number"
+            ]
+          },
+          "member_left_hours": {
+            "types": [
+              "null",
+              "number"
+            ]
+          },
+          "member_limit_hours": {
+            "types": [
+              "null",
+              "number"
+            ]
+          },
+          "member_used_hours": {
+            "types": [
+              "null",
+              "number"
+            ]
+          },
+          "next_reservation_hours": {
+            "types": [
+              "number"
+            ]
+          },
+          "remaining": {
+            "types": [
+              "number"
+            ]
+          },
+          "training_credits": {
+            "types": [
+              "number"
+            ]
+          },
+          "trainings_used": {
+            "types": [
+              "number"
+            ]
+          },
+          "workgroup_name": {
+            "types": [
+              "null",
+              "string"
+            ]
+          }
+        },
+        "types": [
+          "object"
+        ]
+      }
+    },
+    {
+      "handler": "robotis_ai_setup/cloud_training_api/app/routes/training.py::list_trainings",
+      "listed": "any_origin",
+      "method": "GET",
+      "path": "/trainings/list",
+      "request": null,
+      "response": {
+        "items": {
+          "keys": {
+            "capped_step": {
+              "types": [
+                "null",
+                "number"
+              ]
+            },
+            "charged_hours": {
+              "types": [
+                "null",
+                "number"
+              ]
+            },
+            "continuable_until": {
+              "types": [
+                "null",
+                "string"
+              ]
+            },
+            "continued_from": {
+              "types": [
+                "null",
+                "number"
+              ]
+            },
+            "current_loss": {
+              "types": [
+                "null",
+                "number"
+              ]
+            },
+            "current_step": {
+              "types": [
+                "null",
+                "number"
+              ]
+            },
+            "dataset_name": {
+              "types": [
+                "string"
+              ]
+            },
+            "error_message": {
+              "types": [
+                "null",
+                "string"
+              ]
+            },
+            "id": {
+              "types": [
+                "number"
+              ]
+            },
+            "is_mine": {
+              "types": [
+                "boolean",
+                "null"
+              ]
+            },
+            "last_progress_at": {
+              "types": [
+                "null",
+                "string"
+              ]
+            },
+            "log_url": {
+              "types": [
+                "null",
+                "string"
+              ]
+            },
+            "loss_history": {
+              "items": {
+                "types": [
+                  "object"
+                ]
+              },
+              "types": [
+                "array",
+                "null"
+              ]
+            },
+            "lost_seconds": {
+              "types": [
+                "null",
+                "number"
+              ]
+            },
+            "managed": {
+              "types": [
+                "boolean"
+              ]
+            },
+            "model_name": {
+              "types": [
+                "string"
+              ]
+            },
+            "model_type": {
+              "types": [
+                "string"
+              ]
+            },
+            "requested_at": {
+              "types": [
+                "string"
+              ]
+            },
+            "reserved_hours": {
+              "types": [
+                "null",
+                "number"
+              ]
+            },
+            "status": {
+              "types": [
+                "string"
+              ]
+            },
+            "status_note": {
+              "types": [
+                "null",
+                "string"
+              ]
+            },
+            "stop_requested_by_role": {
+              "types": [
+                "null",
+                "string"
+              ]
+            },
+            "terminated_at": {
+              "types": [
+                "null",
+                "string"
+              ]
+            },
+            "total_steps": {
+              "types": [
+                "null",
+                "number"
+              ]
+            },
+            "training_params": {
+              "types": [
+                "null",
+                "object"
+              ]
+            }
+          },
+          "types": [
+            "object"
+          ]
+        },
+        "types": [
+          "array"
+        ]
+      }
+    },
+    {
+      "handler": "robotis_ai_setup/cloud_training_api/app/routes/training.py::start_training",
+      "listed": "any_origin",
+      "method": "POST",
+      "path": "/trainings/start",
+      "request": {
+        "fields": {
+          "dataset_name": {
+            "required": true,
+            "shape": {
+              "types": [
+                "string"
+              ]
+            }
+          },
+          "idempotency_key": {
+            "required": false,
+            "shape": {
+              "types": [
+                "null",
+                "string"
+              ]
+            }
+          },
+          "model_type": {
+            "required": true,
+            "shape": {
+              "types": [
+                "string"
+              ]
+            }
+          },
+          "training_params": {
+            "required": true,
+            "shape": {
+              "keys": {
+                "batch_size": {
+                  "types": [
+                    "null",
+                    "number"
+                  ]
+                },
+                "eval_freq": {
+                  "types": [
+                    "null",
+                    "number"
+                  ]
+                },
+                "log_freq": {
+                  "types": [
+                    "null",
+                    "number"
+                  ]
+                },
+                "num_workers": {
+                  "types": [
+                    "null",
+                    "number"
+                  ]
+                },
+                "output_folder_name": {
+                  "types": [
+                    "null",
+                    "string"
+                  ]
+                },
+                "save_freq": {
+                  "types": [
+                    "null",
+                    "number"
+                  ]
+                },
+                "seed": {
+                  "types": [
+                    "null",
+                    "number"
+                  ]
+                },
+                "steps": {
+                  "types": [
+                    "number"
+                  ]
+                },
+                "timeout_hours": {
+                  "types": [
+                    "null",
+                    "number"
+                  ]
+                }
+              },
+              "types": [
+                "object"
+              ]
+            }
+          }
+        },
+        "source": "model"
+      },
+      "response": {
+        "keys": {
+          "model_name": {
+            "types": [
+              "string"
+            ]
+          },
+          "replay": {
+            "types": [
+              "boolean"
+            ]
+          },
+          "reserved_hours": {
+            "types": [
+              "null",
+              "number"
+            ]
+          },
+          "status": {
+            "types": [
+              "string"
+            ]
+          },
+          "training_id": {
+            "types": [
+              "number"
+            ]
+          }
+        },
+        "types": [
+          "object"
+        ]
+      }
+    },
+    {
+      "handler": "robotis_ai_setup/cloud_training_api/app/routes/training.py::cancel_training",
+      "listed": "any_origin",
+      "method": "POST",
+      "path": "/trainings/cancel",
+      "request": {
+        "fields": {
+          "training_id": {
+            "required": true,
+            "shape": {
+              "types": [
+                "number"
+              ]
+            }
+          }
+        },
+        "source": "model"
+      },
+      "response": {
+        "keys": {
+          "charged_hours": {
+            "types": [
+              "any"
+            ]
+          },
+          "checkpoint_step": {
+            "types": [
+              "any"
+            ]
+          },
+          "outcome": {
+            "types": [
+              "any"
+            ]
+          },
+          "status": {
+            "types": [
+              "any"
+            ]
+          },
+          "training_id": {
+            "types": [
+              "number"
+            ]
+          }
+        },
+        "types": [
+          "object"
+        ]
+      }
+    },
+    {
+      "handler": "robotis_ai_setup/cloud_training_api/app/routes/training.py::continue_training",
+      "listed": "any_origin",
+      "method": "POST",
+      "path": "/trainings/continue",
+      "request": {
+        "fields": {
+          "training_id": {
+            "required": true,
+            "shape": {
+              "types": [
+                "number"
+              ]
+            }
+          }
+        },
+        "source": "model"
+      },
+      "response": {
+        "keys": {
+          "model_name": {
+            "types": [
+              "string"
+            ]
+          },
+          "replay": {
+            "types": [
+              "boolean"
+            ]
+          },
+          "reserved_hours": {
+            "types": [
+              "null",
+              "number"
+            ]
+          },
+          "status": {
+            "types": [
+              "string"
+            ]
+          },
+          "training_id": {
+            "types": [
+              "number"
+            ]
+          }
+        },
+        "types": [
+          "object"
+        ]
+      }
+    },
+    {
+      "handler": "robotis_ai_setup/cloud_training_api/app/routes/training.py::get_stop_preview",
+      "listed": "any_origin",
+      "method": "GET",
+      "path": "/trainings/{training_id}/stop-preview",
+      "request": null,
+      "response": {
+        "keys": {
+          "charged_hours_now": {
+            "types": [
+              "number"
+            ]
+          },
+          "checkpoint_step": {
+            "types": [
+              "null",
+              "number"
+            ]
+          },
+          "final_ready": {
+            "types": [
+              "boolean"
+            ]
+          },
+          "hours_back_now": {
+            "types": [
+              "number"
+            ]
+          },
+          "next_checkpoint_step": {
+            "types": [
+              "null",
+              "number"
+            ]
+          },
+          "outcome": {
+            "types": [
+              "string"
+            ]
+          },
+          "reserved_hours": {
+            "types": [
+              "number"
+            ]
+          },
+          "trained": {
+            "types": [
+              "boolean"
+            ]
+          },
+          "training_id": {
+            "types": [
+              "number"
+            ]
+          }
+        },
+        "types": [
+          "object"
+        ]
+      }
+    },
+    {
+      "handler": "robotis_ai_setup/cloud_training_api/app/routes/datasets.py::list_datasets",
+      "listed": "any_origin",
+      "method": "GET",
+      "path": "/datasets",
+      "request": null,
+      "response": {
+        "items": {
+          "keys": {
+            "created_at": {
+              "types": [
+                "string"
+              ]
+            },
+            "description": {
+              "types": [
+                "string"
+              ]
+            },
+            "episode_count": {
+              "types": [
+                "null",
+                "number"
+              ]
+            },
+            "fps": {
+              "types": [
+                "null",
+                "number"
+              ]
+            },
+            "hf_repo_id": {
+              "types": [
+                "string"
+              ]
+            },
+            "id": {
+              "types": [
+                "string"
+              ]
+            },
+            "is_group_shared": {
+              "types": [
+                "boolean"
+              ]
+            },
+            "is_owned": {
+              "types": [
+                "boolean"
+              ]
+            },
+            "name": {
+              "types": [
+                "string"
+              ]
+            },
+            "owner_user_id": {
+              "types": [
+                "string"
+              ]
+            },
+            "robot_type": {
+              "types": [
+                "null",
+                "string"
+              ]
+            },
+            "total_frames": {
+              "types": [
+                "null",
+                "number"
+              ]
+            },
+            "updated_at": {
+              "types": [
+                "string"
+              ]
+            },
+            "workgroup_id": {
+              "types": [
+                "null",
+                "string"
+              ]
+            }
+          },
+          "types": [
+            "object"
+          ]
+        },
+        "types": [
+          "array"
+        ]
+      }
+    },
+    {
+      "handler": "robotis_ai_setup/cloud_training_api/app/routes/datasets.py::register_dataset",
+      "listed": "any_origin",
+      "method": "POST",
+      "path": "/datasets",
+      "request": {
+        "fields": {
+          "description": {
+            "required": false,
+            "shape": {
+              "types": [
+                "string"
+              ]
+            }
+          },
+          "episode_count": {
+            "required": false,
+            "shape": {
+              "types": [
+                "null",
+                "number"
+              ]
+            }
+          },
+          "fps": {
+            "required": false,
+            "shape": {
+              "types": [
+                "null",
+                "number"
+              ]
+            }
+          },
+          "hf_repo_id": {
+            "required": true,
+            "shape": {
+              "types": [
+                "string"
+              ]
+            }
+          },
+          "name": {
+            "required": true,
+            "shape": {
+              "types": [
+                "string"
+              ]
+            }
+          },
+          "robot_type": {
+            "required": false,
+            "shape": {
+              "types": [
+                "null",
+                "string"
+              ]
+            }
+          },
+          "total_frames": {
+            "required": false,
+            "shape": {
+              "types": [
+                "null",
+                "number"
+              ]
+            }
+          }
+        },
+        "source": "model"
+      },
+      "response": {
+        "keys": {
+          "created_at": {
+            "types": [
+              "string"
+            ]
+          },
+          "description": {
+            "types": [
+              "string"
+            ]
+          },
+          "episode_count": {
+            "types": [
+              "null",
+              "number"
+            ]
+          },
+          "fps": {
+            "types": [
+              "null",
+              "number"
+            ]
+          },
+          "hf_repo_id": {
+            "types": [
+              "string"
+            ]
+          },
+          "id": {
+            "types": [
+              "string"
+            ]
+          },
+          "is_group_shared": {
+            "types": [
+              "boolean"
+            ]
+          },
+          "is_owned": {
+            "types": [
+              "boolean"
+            ]
+          },
+          "name": {
+            "types": [
+              "string"
+            ]
+          },
+          "owner_user_id": {
+            "types": [
+              "string"
+            ]
+          },
+          "robot_type": {
+            "types": [
+              "null",
+              "string"
+            ]
+          },
+          "total_frames": {
+            "types": [
+              "null",
+              "number"
+            ]
+          },
+          "updated_at": {
+            "types": [
+              "string"
+            ]
+          },
+          "workgroup_id": {
+            "types": [
+              "null",
+              "string"
+            ]
+          }
+        },
+        "types": [
+          "object"
+        ]
+      }
+    },
+    {
+      "handler": "robotis_ai_setup/cloud_training_api/app/routes/datasets.py::sync_datasets",
+      "listed": "any_origin",
+      "method": "POST",
+      "path": "/datasets/sync",
+      "request": null,
+      "response": {
+        "keys": {
+          "already_known": {
+            "types": [
+              "number"
+            ]
+          },
+          "hf_username": {
+            "types": [
+              "string"
+            ]
+          },
+          "registered": {
+            "types": [
+              "number"
+            ]
+          },
+          "total_found": {
+            "types": [
+              "number"
+            ]
+          }
+        },
+        "types": [
+          "object"
+        ]
+      }
+    },
+    {
+      "handler": "robotis_ai_setup/cloud_training_api/app/routes/workflows.py::list_workflows",
+      "listed": "any_origin",
+      "method": "GET",
+      "path": "/workflows",
+      "request": null,
+      "response": {
+        "items": {
+          "keys": {
+            "blockly_json": {
+              "types": [
+                "object"
+              ]
+            },
+            "classroom_id": {
+              "types": [
+                "null",
+                "string"
+              ]
+            },
+            "code_files": {
+              "types": [
+                "object"
+              ]
+            },
+            "code_language": {
+              "types": [
+                "string"
+              ]
+            },
+            "created_at": {
+              "types": [
+                "string"
+              ]
+            },
+            "description": {
+              "types": [
+                "string"
+              ]
+            },
+            "id": {
+              "types": [
+                "string"
+              ]
+            },
+            "is_template": {
+              "types": [
+                "boolean"
+              ]
+            },
+            "name": {
+              "types": [
+                "string"
+              ]
+            },
+            "owner_user_id": {
+              "types": [
+                "string"
+              ]
+            },
+            "sim_scene": {
+              "types": [
+                "null",
+                "object"
+              ]
+            },
+            "updated_at": {
+              "types": [
+                "string"
+              ]
+            },
+            "workgroup_id": {
+              "types": [
+                "null",
+                "string"
+              ]
+            }
+          },
+          "types": [
+            "object"
+          ]
+        },
+        "types": [
+          "array"
+        ]
+      }
+    },
+    {
+      "handler": "robotis_ai_setup/cloud_training_api/app/routes/workflows.py::create_workflow",
+      "listed": "any_origin",
+      "method": "POST",
+      "path": "/workflows",
+      "request": {
+        "fields": {
+          "blockly_json": {
+            "required": true,
+            "shape": {
+              "types": [
+                "object"
+              ]
+            }
+          },
+          "classroom_id": {
+            "required": false,
+            "shape": {
+              "types": [
+                "null",
+                "string"
+              ]
+            }
+          },
+          "code_files": {
+            "required": false,
+            "shape": {
+              "types": [
+                "null",
+                "object"
+              ]
+            }
+          },
+          "code_language": {
+            "required": false,
+            "shape": {
+              "types": [
+                "string"
+              ]
+            }
+          },
+          "description": {
+            "required": false,
+            "shape": {
+              "types": [
+                "string"
+              ]
+            }
+          },
+          "name": {
+            "required": true,
+            "shape": {
+              "types": [
+                "string"
+              ]
+            }
+          },
+          "share_with_group": {
+            "required": false,
+            "shape": {
+              "types": [
+                "boolean"
+              ]
+            }
+          },
+          "sim_scene": {
+            "required": false,
+            "shape": {
+              "types": [
+                "null",
+                "object"
+              ]
+            }
+          }
+        },
+        "source": "model"
+      },
+      "response": {
+        "keys": {
+          "blockly_json": {
+            "types": [
+              "object"
+            ]
+          },
+          "classroom_id": {
+            "types": [
+              "null",
+              "string"
+            ]
+          },
+          "code_files": {
+            "types": [
+              "object"
+            ]
+          },
+          "code_language": {
+            "types": [
+              "string"
+            ]
+          },
+          "created_at": {
+            "types": [
+              "string"
+            ]
+          },
+          "description": {
+            "types": [
+              "string"
+            ]
+          },
+          "id": {
+            "types": [
+              "string"
+            ]
+          },
+          "is_template": {
+            "types": [
+              "boolean"
+            ]
+          },
+          "name": {
+            "types": [
+              "string"
+            ]
+          },
+          "owner_user_id": {
+            "types": [
+              "string"
+            ]
+          },
+          "sim_scene": {
+            "types": [
+              "null",
+              "object"
+            ]
+          },
+          "updated_at": {
+            "types": [
+              "string"
+            ]
+          },
+          "workgroup_id": {
+            "types": [
+              "null",
+              "string"
+            ]
+          }
+        },
+        "types": [
+          "object"
+        ]
+      }
+    },
+    {
+      "handler": "robotis_ai_setup/cloud_training_api/app/routes/workflows.py::get_workflow",
+      "listed": "any_origin",
+      "method": "GET",
+      "path": "/workflows/{workflow_id}",
+      "request": null,
+      "response": {
+        "keys": {
+          "blockly_json": {
+            "types": [
+              "object"
+            ]
+          },
+          "classroom_id": {
+            "types": [
+              "null",
+              "string"
+            ]
+          },
+          "code_files": {
+            "types": [
+              "object"
+            ]
+          },
+          "code_language": {
+            "types": [
+              "string"
+            ]
+          },
+          "created_at": {
+            "types": [
+              "string"
+            ]
+          },
+          "description": {
+            "types": [
+              "string"
+            ]
+          },
+          "id": {
+            "types": [
+              "string"
+            ]
+          },
+          "is_template": {
+            "types": [
+              "boolean"
+            ]
+          },
+          "name": {
+            "types": [
+              "string"
+            ]
+          },
+          "owner_user_id": {
+            "types": [
+              "string"
+            ]
+          },
+          "sim_scene": {
+            "types": [
+              "null",
+              "object"
+            ]
+          },
+          "updated_at": {
+            "types": [
+              "string"
+            ]
+          },
+          "workgroup_id": {
+            "types": [
+              "null",
+              "string"
+            ]
+          }
+        },
+        "types": [
+          "object"
+        ]
+      }
+    },
+    {
+      "handler": "robotis_ai_setup/cloud_training_api/app/routes/workflows.py::update_workflow",
+      "listed": "any_origin",
+      "method": "PATCH",
+      "path": "/workflows/{workflow_id}",
+      "request": {
+        "fields": {
+          "blockly_json": {
+            "required": false,
+            "shape": {
+              "types": [
+                "null",
+                "object"
+              ]
+            }
+          },
+          "code_files": {
+            "required": false,
+            "shape": {
+              "types": [
+                "null",
+                "object"
+              ]
+            }
+          },
+          "code_language": {
+            "required": false,
+            "shape": {
+              "types": [
+                "null",
+                "string"
+              ]
+            }
+          },
+          "description": {
+            "required": false,
+            "shape": {
+              "types": [
+                "null",
+                "string"
+              ]
+            }
+          },
+          "name": {
+            "required": false,
+            "shape": {
+              "types": [
+                "null",
+                "string"
+              ]
+            }
+          },
+          "share_with_group": {
+            "required": false,
+            "shape": {
+              "types": [
+                "boolean",
+                "null"
+              ]
+            }
+          },
+          "sim_scene": {
+            "required": false,
+            "shape": {
+              "types": [
+                "null",
+                "object"
+              ]
+            }
+          }
+        },
+        "source": "model"
+      },
+      "response": {
+        "keys": {
+          "blockly_json": {
+            "types": [
+              "object"
+            ]
+          },
+          "classroom_id": {
+            "types": [
+              "null",
+              "string"
+            ]
+          },
+          "code_files": {
+            "types": [
+              "object"
+            ]
+          },
+          "code_language": {
+            "types": [
+              "string"
+            ]
+          },
+          "created_at": {
+            "types": [
+              "string"
+            ]
+          },
+          "description": {
+            "types": [
+              "string"
+            ]
+          },
+          "id": {
+            "types": [
+              "string"
+            ]
+          },
+          "is_template": {
+            "types": [
+              "boolean"
+            ]
+          },
+          "name": {
+            "types": [
+              "string"
+            ]
+          },
+          "owner_user_id": {
+            "types": [
+              "string"
+            ]
+          },
+          "sim_scene": {
+            "types": [
+              "null",
+              "object"
+            ]
+          },
+          "updated_at": {
+            "types": [
+              "string"
+            ]
+          },
+          "workgroup_id": {
+            "types": [
+              "null",
+              "string"
+            ]
+          }
+        },
+        "types": [
+          "object"
+        ]
+      }
+    },
+    {
+      "handler": "robotis_ai_setup/cloud_training_api/app/routes/workflows.py::clone_workflow",
+      "listed": "any_origin",
+      "method": "POST",
+      "path": "/workflows/{workflow_id}/clone",
+      "request": null,
+      "response": {
+        "keys": {
+          "blockly_json": {
+            "types": [
+              "object"
+            ]
+          },
+          "classroom_id": {
+            "types": [
+              "null",
+              "string"
+            ]
+          },
+          "code_files": {
+            "types": [
+              "object"
+            ]
+          },
+          "code_language": {
+            "types": [
+              "string"
+            ]
+          },
+          "created_at": {
+            "types": [
+              "string"
+            ]
+          },
+          "description": {
+            "types": [
+              "string"
+            ]
+          },
+          "id": {
+            "types": [
+              "string"
+            ]
+          },
+          "is_template": {
+            "types": [
+              "boolean"
+            ]
+          },
+          "name": {
+            "types": [
+              "string"
+            ]
+          },
+          "owner_user_id": {
+            "types": [
+              "string"
+            ]
+          },
+          "sim_scene": {
+            "types": [
+              "null",
+              "object"
+            ]
+          },
+          "updated_at": {
+            "types": [
+              "string"
+            ]
+          },
+          "workgroup_id": {
+            "types": [
+              "null",
+              "string"
+            ]
+          }
+        },
+        "types": [
+          "object"
+        ]
+      }
+    },
+    {
+      "handler": "robotis_ai_setup/cloud_training_api/app/routes/workflows.py::submit_workflow",
+      "listed": "any_origin",
+      "method": "POST",
+      "path": "/workflows/{workflow_id}/submit",
+      "request": {
+        "fields": {
+          "note": {
+            "required": false,
+            "shape": {
+              "types": [
+                "string"
+              ]
+            }
+          }
+        },
+        "source": "model"
+      },
+      "response": {
+        "keys": {
+          "blockly_json": {
+            "types": [
+              "null",
+              "object"
+            ]
+          },
+          "code_files": {
+            "types": [
+              "null",
+              "object"
+            ]
+          },
+          "code_language": {
+            "types": [
+              "string"
+            ]
+          },
+          "id": {
+            "types": [
+              "string"
+            ]
+          },
+          "name": {
+            "types": [
+              "string"
+            ]
+          },
+          "note": {
+            "types": [
+              "string"
+            ]
+          },
+          "sim_scene": {
+            "types": [
+              "null",
+              "object"
+            ]
+          },
+          "student_user_id": {
+            "types": [
+              "string"
+            ]
+          },
+          "submitted_at": {
+            "types": [
+              "string"
+            ]
+          },
+          "workflow_id": {
+            "types": [
+              "string"
+            ]
+          }
+        },
+        "types": [
+          "object"
+        ]
+      }
+    },
+    {
+      "handler": "robotis_ai_setup/cloud_training_api/app/routes/workflows.py::list_workflow_versions",
+      "listed": "any_origin",
+      "method": "GET",
+      "path": "/workflows/{workflow_id}/versions",
+      "request": null,
+      "response": {
+        "items": {
+          "keys": {
+            "blockly_json": {
+              "types": [
+                "object"
+              ]
+            },
+            "created_at": {
+              "types": [
+                "string"
+              ]
+            },
+            "id": {
+              "types": [
+                "string"
+              ]
+            },
+            "note": {
+              "types": [
+                "string"
+              ]
+            },
+            "workflow_id": {
+              "types": [
+                "string"
+              ]
+            }
+          },
+          "types": [
+            "object"
+          ]
+        },
+        "types": [
+          "array"
+        ]
+      }
+    },
+    {
+      "handler": "robotis_ai_setup/cloud_training_api/app/routes/workflows.py::restore_workflow_version",
+      "listed": "any_origin",
+      "method": "POST",
+      "path": "/workflows/{workflow_id}/versions/{version_id}/restore",
+      "request": null,
+      "response": {
+        "keys": {
+          "blockly_json": {
+            "types": [
+              "object"
+            ]
+          },
+          "classroom_id": {
+            "types": [
+              "null",
+              "string"
+            ]
+          },
+          "code_files": {
+            "types": [
+              "object"
+            ]
+          },
+          "code_language": {
+            "types": [
+              "string"
+            ]
+          },
+          "created_at": {
+            "types": [
+              "string"
+            ]
+          },
+          "description": {
+            "types": [
+              "string"
+            ]
+          },
+          "id": {
+            "types": [
+              "string"
+            ]
+          },
+          "is_template": {
+            "types": [
+              "boolean"
+            ]
+          },
+          "name": {
+            "types": [
+              "string"
+            ]
+          },
+          "owner_user_id": {
+            "types": [
+              "string"
+            ]
+          },
+          "sim_scene": {
+            "types": [
+              "null",
+              "object"
+            ]
+          },
+          "updated_at": {
+            "types": [
+              "string"
+            ]
+          },
+          "workgroup_id": {
+            "types": [
+              "null",
+              "string"
+            ]
+          }
+        },
+        "types": [
+          "object"
+        ]
+      }
+    },
+    {
+      "handler": "robotis_ai_setup/cloud_training_api/app/routes/workflows.py::list_trajectories",
+      "listed": "any_origin",
+      "method": "GET",
+      "path": "/workflows/{workflow_id}/trajectories",
+      "request": null,
+      "response": {
+        "items": {
+          "keys": {
+            "created_at": {
+              "types": [
+                "string"
+              ]
+            },
+            "duration_s": {
+              "types": [
+                "null",
+                "number"
+              ]
+            },
+            "fps": {
+              "types": [
+                "null",
+                "number"
+              ]
+            },
+            "id": {
+              "types": [
+                "string"
+              ]
+            },
+            "name": {
+              "types": [
+                "string"
+              ]
+            },
+            "owner_user_id": {
+              "types": [
+                "string"
+              ]
+            },
+            "point_count": {
+              "types": [
+                "null",
+                "number"
+              ]
+            },
+            "robot_profile": {
+              "types": [
+                "null",
+                "string"
+              ]
+            },
+            "samples": {
+              "types": [
+                "null",
+                "object"
+              ]
+            },
+            "updated_at": {
+              "types": [
+                "string"
+              ]
+            },
+            "workflow_id": {
+              "types": [
+                "string"
+              ]
+            }
+          },
+          "types": [
+            "object"
+          ]
+        },
+        "types": [
+          "array"
+        ]
+      }
+    },
+    {
+      "handler": "robotis_ai_setup/cloud_training_api/app/routes/workflows.py::create_trajectory",
+      "listed": "any_origin",
+      "method": "POST",
+      "path": "/workflows/{workflow_id}/trajectories",
+      "request": {
+        "fields": {
+          "duration_s": {
+            "required": false,
+            "shape": {
+              "types": [
+                "null",
+                "number"
+              ]
+            }
+          },
+          "fps": {
+            "required": true,
+            "shape": {
+              "types": [
+                "number"
+              ]
+            }
+          },
+          "name": {
+            "required": true,
+            "shape": {
+              "types": [
+                "string"
+              ]
+            }
+          },
+          "point_count": {
+            "required": false,
+            "shape": {
+              "types": [
+                "null",
+                "number"
+              ]
+            }
+          },
+          "points": {
+            "required": true,
+            "shape": {
+              "types": [
+                "array"
+              ]
+            }
+          },
+          "robot_profile": {
+            "required": false,
+            "shape": {
+              "types": [
+                "null",
+                "string"
+              ]
+            }
+          }
+        },
+        "source": "model"
+      },
+      "response": {
+        "keys": {
+          "created_at": {
+            "types": [
+              "string"
+            ]
+          },
+          "duration_s": {
+            "types": [
+              "null",
+              "number"
+            ]
+          },
+          "fps": {
+            "types": [
+              "null",
+              "number"
+            ]
+          },
+          "id": {
+            "types": [
+              "string"
+            ]
+          },
+          "name": {
+            "types": [
+              "string"
+            ]
+          },
+          "owner_user_id": {
+            "types": [
+              "string"
+            ]
+          },
+          "point_count": {
+            "types": [
+              "null",
+              "number"
+            ]
+          },
+          "robot_profile": {
+            "types": [
+              "null",
+              "string"
+            ]
+          },
+          "samples": {
+            "types": [
+              "null",
+              "object"
+            ]
+          },
+          "updated_at": {
+            "types": [
+              "string"
+            ]
+          },
+          "workflow_id": {
+            "types": [
+              "string"
+            ]
+          }
+        },
+        "types": [
+          "object"
+        ]
+      }
+    },
+    {
+      "handler": "robotis_ai_setup/cloud_training_api/app/routes/workflows.py::get_trajectory_by_name",
+      "listed": "any_origin",
+      "method": "GET",
+      "path": "/workflows/{workflow_id}/trajectories/by-name/{name}",
+      "request": null,
+      "response": {
+        "keys": {
+          "fps": {
+            "types": [
+              "number"
+            ]
+          },
+          "points": {
+            "types": [
+              "array"
+            ]
+          },
+          "robot_profile": {
+            "types": [
+              "null",
+              "string"
+            ]
+          }
+        },
+        "types": [
+          "object"
+        ]
+      }
+    },
+    {
+      "handler": "robotis_ai_setup/cloud_training_api/app/routes/workflows.py::get_trajectory",
+      "listed": "any_origin",
+      "method": "GET",
+      "path": "/workflows/{workflow_id}/trajectories/{trajectory_id}",
+      "request": null,
+      "response": {
+        "keys": {
+          "created_at": {
+            "types": [
+              "string"
+            ]
+          },
+          "duration_s": {
+            "types": [
+              "null",
+              "number"
+            ]
+          },
+          "fps": {
+            "types": [
+              "null",
+              "number"
+            ]
+          },
+          "id": {
+            "types": [
+              "string"
+            ]
+          },
+          "name": {
+            "types": [
+              "string"
+            ]
+          },
+          "owner_user_id": {
+            "types": [
+              "string"
+            ]
+          },
+          "point_count": {
+            "types": [
+              "null",
+              "number"
+            ]
+          },
+          "robot_profile": {
+            "types": [
+              "null",
+              "string"
+            ]
+          },
+          "samples": {
+            "types": [
+              "null",
+              "object"
+            ]
+          },
+          "updated_at": {
+            "types": [
+              "string"
+            ]
+          },
+          "workflow_id": {
+            "types": [
+              "string"
+            ]
+          }
+        },
+        "types": [
+          "object"
+        ]
+      }
+    },
+    {
+      "handler": "robotis_ai_setup/cloud_training_api/app/routes/workflows.py::rename_trajectory",
+      "listed": "any_origin",
+      "method": "PATCH",
+      "path": "/workflows/{workflow_id}/trajectories/{trajectory_id}",
+      "request": {
+        "fields": {
+          "name": {
+            "required": true,
+            "shape": {
+              "types": [
+                "string"
+              ]
+            }
+          }
+        },
+        "source": "model"
+      },
+      "response": {
+        "keys": {
+          "created_at": {
+            "types": [
+              "string"
+            ]
+          },
+          "duration_s": {
+            "types": [
+              "null",
+              "number"
+            ]
+          },
+          "fps": {
+            "types": [
+              "null",
+              "number"
+            ]
+          },
+          "id": {
+            "types": [
+              "string"
+            ]
+          },
+          "name": {
+            "types": [
+              "string"
+            ]
+          },
+          "owner_user_id": {
+            "types": [
+              "string"
+            ]
+          },
+          "point_count": {
+            "types": [
+              "null",
+              "number"
+            ]
+          },
+          "robot_profile": {
+            "types": [
+              "null",
+              "string"
+            ]
+          },
+          "samples": {
+            "types": [
+              "null",
+              "object"
+            ]
+          },
+          "updated_at": {
+            "types": [
+              "string"
+            ]
+          },
+          "workflow_id": {
+            "types": [
+              "string"
+            ]
+          }
+        },
+        "types": [
+          "object"
+        ]
+      }
+    },
+    {
+      "handler": "robotis_ai_setup/cloud_training_api/app/routes/workflows.py::delete_trajectory",
+      "listed": "any_origin",
+      "method": "DELETE",
+      "path": "/workflows/{workflow_id}/trajectories/{trajectory_id}",
+      "request": null,
+      "response": {
+        "keys": {
+          "ok": {
+            "types": [
+              "boolean"
+            ]
+          }
+        },
+        "types": [
+          "object"
+        ]
+      }
+    },
+    {
+      "handler": "robotis_ai_setup/cloud_training_api/app/routes/inference.py::reserve_session",
+      "listed": "any_origin",
+      "method": "POST",
+      "path": "/inference/sessions",
+      "request": {
+        "keys": [
+          "training_id"
+        ],
+        "source": "read"
+      },
+      "response": {
+        "keys": {
+          "remaining_today_s": {
+            "types": [
+              "any"
+            ]
+          },
+          "reserve_s": {
+            "types": [
+              "any"
+            ]
+          },
+          "scene_camera_profile": {
+            "types": [
+              "any"
+            ]
+          },
+          "session_id": {
+            "types": [
+              "any"
+            ]
+          },
+          "session_s": {
+            "types": [
+              "any"
+            ]
+          },
+          "summary": {
+            "types": [
+              "any"
+            ]
+          }
+        },
+        "types": [
+          "object"
+        ]
+      }
+    },
+    {
+      "handler": "robotis_ai_setup/cloud_training_api/app/routes/inference.py::arm_session",
+      "listed": "any_origin",
+      "method": "POST",
+      "path": "/inference/sessions/{session_id}/arm",
+      "request": null,
+      "response": {
+        "keys": {
+          "edge_token": {
+            "types": [
+              "any"
+            ]
+          },
+          "session_s": {
+            "types": [
+              "any"
+            ]
+          },
+          "token": {
+            "types": [
+              "any"
+            ]
+          }
+        },
+        "types": [
+          "object"
+        ]
+      }
+    },
+    {
+      "handler": "robotis_ai_setup/cloud_training_api/app/routes/inference.py::heartbeat_session",
+      "listed": "any_origin",
+      "method": "POST",
+      "path": "/inference/sessions/{session_id}/heartbeat",
+      "request": null,
+      "response": {
+        "keys": {
+          "end_reason": {
+            "types": [
+              "any"
+            ]
+          },
+          "end_reason_de": {
+            "types": [
+              "any"
+            ]
+          },
+          "max_end_in_s": {
+            "types": [
+              "any"
+            ]
+          },
+          "status": {
+            "types": [
+              "any"
+            ]
+          }
+        },
+        "types": [
+          "object"
+        ]
+      }
+    },
+    {
+      "handler": "robotis_ai_setup/cloud_training_api/app/routes/inference.py::end_session",
+      "listed": "any_origin",
+      "method": "POST",
+      "path": "/inference/sessions/{session_id}/end",
+      "request": null,
+      "response": {
+        "keys": {
+          "active_seconds": {
+            "types": [
+              "any"
+            ]
+          },
+          "end_reason": {
+            "types": [
+              "any"
+            ]
+          },
+          "status": {
+            "types": [
+              "any"
+            ]
+          }
+        },
+        "types": [
+          "object"
+        ]
+      }
+    },
+    {
+      "handler": "robotis_ai_setup/cloud_training_api/app/routes/inference.py::read_usage",
+      "listed": "any_origin",
+      "method": "GET",
+      "path": "/inference/usage",
+      "request": null,
+      "response": {
+        "keys": {
+          "daily_cap_s": {
+            "types": [
+              "any"
+            ]
+          },
+          "live_session_id": {
+            "types": [
+              "any"
+            ]
+          },
+          "remaining_today_s": {
+            "types": [
+              "any"
+            ]
+          },
+          "session_cap_s": {
+            "types": [
+              "any"
+            ]
+          },
+          "used_today_s": {
+            "types": [
+              "any"
+            ]
+          }
+        },
+        "types": [
+          "object"
+        ]
+      }
+    },
+    {
+      "handler": "robotis_ai_setup/cloud_training_api/app/routes/version.py::get_latest_version",
+      "listed": "public_read",
+      "method": "GET",
+      "path": "/version",
+      "request": null,
+      "response": {
+        "keys": {
+          "commit": {
+            "types": [
+              "any"
+            ]
+          },
+          "download_url": {
+            "types": [
+              "any"
+            ]
+          },
+          "installer_sha256": {
+            "types": [
+              "any"
+            ]
+          },
+          "legal_datenschutz_url": {
+            "types": [
+              "any"
+            ]
+          },
+          "legal_impressum_url": {
+            "types": [
+              "any"
+            ]
+          },
+          "legal_nutzungsbedingungen_url": {
+            "types": [
+              "any"
+            ]
+          },
+          "pi_agent_download_url": {
+            "types": [
+              "any"
+            ]
+          },
+          "pi_agent_sha256": {
+            "types": [
+              "any"
+            ]
+          },
+          "version": {
+            "types": [
+              "any"
+            ]
+          }
+        },
+        "types": [
+          "object"
+        ]
+      }
+    },
+    {
+      "handler": "robotis_ai_setup/cloud_training_api/app/routes/pi_tickets.py::redeem_pi_ticket",
+      "listed": "server_to_server",
+      "method": "POST",
+      "path": "/pi/tickets/redeem",
+      "request": {
+        "keys": [
+          "pi_id",
+          "ticket"
+        ],
+        "source": "read"
+      },
+      "response": {
+        "keys": {
+          "role": {
+            "types": [
+              "any"
+            ]
+          },
+          "session_max_s": {
+            "types": [
+              "any"
+            ]
+          },
+          "user_id": {
+            "types": [
+              "any"
+            ]
+          }
+        },
+        "types": [
+          "object"
+        ]
+      }
+    }
+  ],
+  "trajectory_robot_profiles": {
+    "omx_f": 7,
+    "v1_studio": 7
+  }
+}

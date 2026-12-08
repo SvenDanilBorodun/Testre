@@ -164,6 +164,10 @@ jobs:
       # release/* branch) or 'false' (a release from main); the step fails the
       # job on anything else.
       maintenance: ${{ steps.mode.outputs.maintenance }}
+      # What this release builds (spec C, C4-00): always exactly 'true' (the
+      # clients: a maintenance release from release/*) or 'false' (the cloud
+      # only: a release from main); the step fails the job on anything else.
+      client_build: ${{ steps.product.outputs.client_build }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
         with:
@@ -259,6 +263,46 @@ jobs:
           fi
           echo "maintenance=${mode}" >> "$GITHUB_OUTPUT"
           echo "Release mode: maintenance=${mode}"
+      - name: Decide what this release builds (clients, or the cloud only)
+        # Spec C, C4-00 (owner Q-C1, Q-C13 = b): main builds no WSL product.
+        # A maintenance release (release/*) builds every client; a release
+        # from main builds the cloud only, decided by the committed marker
+        # .github/release-mode (C7-01 changes it to `native`). A missing or
+        # unknown marker, a mode that is neither true nor false, or a 2.x
+        # VERSION on main fails the job: nothing is released.
+        id: product
+        env:
+          MAINTENANCE: ${{ steps.mode.outputs.maintenance }}
+          FILE_VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          case "$MAINTENANCE" in
+            true)
+              echo "client_build=true" >> "$GITHUB_OUTPUT"
+              echo "Release product: clients (maintenance release from a release/* branch)."
+              exit 0 ;;
+            false) ;;
+            *)
+              echo "::error::The release mode is '${MAINTENANCE}', neither true nor false: nothing is released."
+              exit 1 ;;
+          esac
+          MARKER=.github/release-mode
+          if [ ! -f "$MARKER" ]; then
+            echo "::error::${MARKER} is missing. What a release from main builds is never guessed: nothing is released."
+            exit 1
+          fi
+          MODE="$(tr -d '[:space:]' < "$MARKER")"
+          if [ "$MODE" != "cloud-only" ]; then
+            echo "::error::${MARKER} holds '${MODE}'. This release.yml knows only 'cloud-only' (spec C, C4-00); nothing is released."
+            exit 1
+          fi
+          MAJOR="${FILE_VERSION%%.*}"
+          if ! [ "$MAJOR" -ge 3 ] 2>/dev/null; then
+            echo "::error::A cloud-only release from main needs VERSION 3.0.0 or higher (found ${FILE_VERSION}): v2.x tags belong to release/2.41."
+            exit 1
+          fi
+          echo "client_build=false" >> "$GITHUB_OUTPUT"
+          echo "Release product: cloud only (database, trainer image, cloud API, teacher web). No client is built."
       - name: Assert the public release channel is usable (tag pushes only)
         # Runs BEFORE W1, so a release whose downloads could not reach the
         # fleet stops before any migration or deploy, instead of at W5 with
@@ -484,6 +528,7 @@ jobs:
       && (needs.teacher-web.result == 'success'
           || (needs.version-preflight.outputs.maintenance == 'true'
               && needs.teacher-web.result == 'skipped'))
+      && needs.version-preflight.outputs.client_build == 'true'
     permissions:
       contents: read
       packages: write  # docker-publish.yml's retag job pushes to GHCR (zizmor superset rule)
@@ -926,3 +971,38 @@ jobs:
             echo "::warning::The Pi tarball job ended '${PI_RESULT}'. W6 refuses a release without edubotics-pi-agent.tar.gz: re-run that job of this run first."
           fi
           echo "::notice::${GIT_REF_NAME} is uploaded but not advertised. Test it on a real PC and Pi, then run publish-gui-version with version ${VERSION}."
+
+  # ── A cloud-only release from main (spec C, C4-00) ──
+  #
+  # A release from main builds no client: W4, W5, W5b and next-step are
+  # skipped, so this job says what the run released instead. It changes
+  # nothing. There is no GitHub Release for the tag, so W6 has nothing to
+  # advertise and is never run for it; the fleet keeps whatever the last W6
+  # (a release/2.41 release) advertised.
+  next-step-cloud:
+    name: Next. A cloud-only release (no client; never run W6 for it)
+    needs: [version-preflight, teacher-web]
+    if: >-
+      always()
+      && needs.version-preflight.result == 'success'
+      && needs.version-preflight.outputs.client_build == 'false'
+      && needs.teacher-web.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions: {}
+    steps:
+      - name: Say what was released
+        env:
+          GIT_REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          {
+            echo "### ${GIT_REF_NAME}: a cloud-only release from \`main\`"
+            echo ""
+            echo "Released: the database (W1), the trainer image and its Railway variable (W2a, W2b), the cloud API (W2) and the teacher web (W3)."
+            echo ""
+            echo "Not built: no Docker image, no installer and no Pi tarball; there is no GitHub Release for ${GIT_REF_NAME}. Nothing is advertised to any PC or Pi."
+            echo ""
+            echo "Do NOT run **publish-gui-version** (W6) for ${GIT_REF_NAME}. The Windows and Pi clients ship from \`release/2.41\`."
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "::notice::${GIT_REF_NAME} is a cloud-only release: no client was built and nothing is advertised. Never run publish-gui-version for it."

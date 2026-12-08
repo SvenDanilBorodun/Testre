@@ -75,6 +75,22 @@
 #   PR here.
 # Dependabot ALERTS still name an ignored dependency with a known
 # vulnerability; the fix is then a deliberate lockstep change by hand.
+#
+# TWO PRODUCTS, ONE FILE (spec C, C4-00; owner R15, 2026-12-07). Dependabot
+# reads this file from the default branch only, so main's copy serves both:
+# - the WSL product ships from release/2.41 (cut from v2.41.9): its
+#   directories (pip gui and pi_agent; docker for the manager, the server, the
+#   code runner, the arm, the server overlay and the WSL rootfs) get a second
+#   entry with `target-branch: release/2.41` and the SAME ignore list, and no
+#   entry that targets main names them (main's copies of those files are frozen);
+# - main keeps github-actions, npm for the manager (also proposed to
+#   release/2.41: the teacher web on main and the student build on the branch
+#   share it), pip and docker for the cloud API and docker for the trainer.
+# Security updates are NOT split: GitHub raises them for the default branch
+# only, and an entry that names `target-branch` no longer applies its options
+# to them. While main still holds the WSL manifests (until spec C's C7-06), a
+# security PR can therefore target a frozen file on main: close it and carry
+# the fix into release/2.41 by hand (docs/KNOWN-ISSUES.md).
 
 version: 2
 updates:
@@ -111,11 +127,33 @@ updates:
       - dependency-name: react-icons
       - dependency-name: espree
 
+  # The same directory on release/2.41 (the student build of the WSL product).
+  - package-ecosystem: npm
+    directory: /physical_ai_tools/physical_ai_manager
+    target-branch: release/2.41
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 3
+    groups:
+      npm-release-2-41:
+        patterns: ["*"]
+        update-types: [minor, patch]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: three
+      - dependency-name: urdf-loader
+      - dependency-name: codemirror
+      - dependency-name: "@codemirror/*"
+      - dependency-name: "@lezer/*"
+      - dependency-name: react-icons
+      - dependency-name: espree
+
   - package-ecosystem: pip
     directories:
       - /robotis_ai_setup/cloud_training_api
-      - /robotis_ai_setup/gui
-      - /robotis_ai_setup/pi_agent
     schedule:
       interval: monthly
     cooldown:
@@ -161,16 +199,61 @@ updates:
       - dependency-name: pyjwt
         update-types: ["version-update:semver-minor"]
 
+  # The WSL product's Python on release/2.41 (the GUI, the Pi agent).
+  - package-ecosystem: pip
+    directories:
+      - /robotis_ai_setup/gui
+      - /robotis_ai_setup/pi_agent
+    target-branch: release/2.41
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 3
+    groups:
+      pip-release-2-41:
+        patterns: ["*"]
+        update-types: [minor, patch]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: lerobot
+      - dependency-name: torch
+      - dependency-name: torchvision
+      - dependency-name: numpy
+      - dependency-name: scipy
+      - dependency-name: pyarrow
+      - dependency-name: av
+      - dependency-name: modal
+      - dependency-name: opencv-python-headless
+      - dependency-name: opencv-contrib-python-headless
+      - dependency-name: pythonnet
+      # The cloud API stack: patches and security fixes, never a minor (see the top).
+      - dependency-name: fastapi
+        update-types: ["version-update:semver-minor"]
+      - dependency-name: httpx
+        update-types: ["version-update:semver-minor"]
+      - dependency-name: uvicorn
+        update-types: ["version-update:semver-minor"]
+      - dependency-name: cryptography
+        update-types: ["version-update:semver-minor"]
+      - dependency-name: boto3
+        update-types: ["version-update:semver-minor"]
+      - dependency-name: botocore
+        update-types: ["version-update:semver-minor"]
+      - dependency-name: huggingface_hub
+        update-types: ["version-update:semver-minor"]
+      - dependency-name: huggingface-hub
+        update-types: ["version-update:semver-minor"]
+      - dependency-name: aiohttp
+        update-types: ["version-update:semver-minor"]
+      - dependency-name: pyjwt
+        update-types: ["version-update:semver-minor"]
+
   - package-ecosystem: docker
     directories:
-      - /physical_ai_tools/physical_ai_manager
-      - /physical_ai_tools/physical_ai_server
       - /robotis_ai_setup/cloud_training_api
-      - /robotis_ai_setup/docker/code_runner
-      - /robotis_ai_setup/docker/open_manipulator
-      - /robotis_ai_setup/docker/physical_ai_server
       - /robotis_ai_setup/runpod_training
-      - /robotis_ai_setup/wsl_rootfs
     schedule:
       interval: monthly
     cooldown:
@@ -178,6 +261,37 @@ updates:
     open-pull-requests-limit: 3
     groups:
       docker:
+        patterns: ["*"]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: robotis/ros
+      - dependency-name: robotis/physical-ai-server
+      - dependency-name: robotis/open-manipulator
+      - dependency-name: ros
+      - dependency-name: ubuntu
+      - dependency-name: python
+      - dependency-name: eclipse-temurin
+      - dependency-name: nginx
+        update-types: ["version-update:semver-minor"]
+
+  # The WSL product's images on release/2.41.
+  - package-ecosystem: docker
+    directories:
+      - /physical_ai_tools/physical_ai_manager
+      - /physical_ai_tools/physical_ai_server
+      - /robotis_ai_setup/docker/code_runner
+      - /robotis_ai_setup/docker/open_manipulator
+      - /robotis_ai_setup/docker/physical_ai_server
+      - /robotis_ai_setup/wsl_rootfs
+    target-branch: release/2.41
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 3
+    groups:
+      docker-release-2-41:
         patterns: ["*"]
     ignore:
       - dependency-name: "*"

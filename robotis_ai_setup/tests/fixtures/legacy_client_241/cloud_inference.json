@@ -1,0 +1,151 @@
+{
+  "about": "Recorded from v2.41.9: cloud_protocol.py and modal_inference/session_backend.py; never edit by hand. The frames are the robot's requests; the JPEG payloads are length-only stand-ins.",
+  "anon_rpcs": {
+    "inference_session_connect": [
+      "p_conn_id",
+      "p_modal_session_id",
+      "p_token"
+    ],
+    "inference_session_end": [
+      "p_conn_id",
+      "p_modal_session_id",
+      "p_reason",
+      "p_stats",
+      "p_token"
+    ],
+    "inference_session_heartbeat": [
+      "p_conn_id",
+      "p_modal_session_id",
+      "p_stats",
+      "p_token"
+    ],
+    "inference_session_peek": [
+      "p_modal_session_id",
+      "p_token"
+    ]
+  },
+  "answer_keys_read": {
+    "chunk": {
+      "header": [
+        "dim",
+        "gpu_ms",
+        "n",
+        "obs_e",
+        "seq"
+      ]
+    },
+    "error": {
+      "header": [
+        "code",
+        "reason",
+        "retry",
+        "seq",
+        "server_v",
+        "t"
+      ]
+    },
+    "ready": {
+      "header": [
+        "limits",
+        "policy",
+        "t"
+      ],
+      "policy": [
+        "action_dim",
+        "chunk_size",
+        "expected_cameras",
+        "image_shapes",
+        "n_action_steps",
+        "requires_task",
+        "state_dim",
+        "trained_fps",
+        "type"
+      ]
+    }
+  },
+  "frames": {
+    "bye": {
+      "header": {
+        "reason": "robot_stop",
+        "stats": {
+          "chunks": 12,
+          "late": 0
+        },
+        "t": "bye"
+      },
+      "hex": "400000007b2274223a22627965222c22726561736f6e223a22726f626f745f73746f70222c227374617473223a7b226368756e6b73223a31322c226c617465223a307d7d",
+      "parsed": {
+        "reason": "robot_stop",
+        "stats": {
+          "chunks": 12,
+          "late": 0
+        }
+      }
+    },
+    "hello": {
+      "header": {
+        "cameras": [
+          {
+            "h": 480,
+            "name": "gripper",
+            "w": 640
+          },
+          {
+            "h": 480,
+            "name": "scene",
+            "w": 640
+          }
+        ],
+        "conn_id": "0123456789abcdef0123456789abcdef",
+        "fps": 30.0,
+        "robot_profile": "omx_full",
+        "robot_type": "omx_f",
+        "state_dim": 6,
+        "t": "hello",
+        "v": 1
+      },
+      "hex": "d90000007b2274223a2268656c6c6f222c2276223a312c22636f6e6e5f6964223a223031323334353637383961626364656630313233343536373839616263646566222c22726f626f745f74797065223a226f6d785f66222c22726f626f745f70726f66696c65223a226f6d785f66756c6c222c2263616d65726173223a5b7b226e616d65223a2267726970706572222c2277223a3634302c2268223a3438307d2c7b226e616d65223a227363656e65222c2277223a3634302c2268223a3438307d5d2c2273746174655f64696d223a362c22667073223a33302e307d",
+      "parsed": {
+        "conn_id": "0123456789abcdef0123456789abcdef",
+        "v": 1
+      }
+    },
+    "obs": {
+      "header": {
+        "cams": [
+          {
+            "len": 22,
+            "name": "gripper"
+          },
+          {
+            "len": 25,
+            "name": "scene"
+          }
+        ],
+        "obs_e": 42,
+        "seq": 7,
+        "state_dim": 6,
+        "t": "obs"
+      },
+      "hex": "6b0000007b2274223a226f6273222c22736571223a372c226f62735f65223a34322c2263616d73223a5b7b226e616d65223a2267726970706572222c226c656e223a32327d2c7b226e616d65223a227363656e65222c226c656e223a32357d5d2c2273746174655f64696d223a367dffd8ffe000104a46494600010100000100010000ffd9ffd8ffdb004300080606070605080707070909080a0c14ffd9000000000000003f000080be0000803f0000c0bf0000003e",
+      "parsed": {
+        "cams": {
+          "gripper": "ffd8ffe000104a46494600010100000100010000ffd9",
+          "scene": "ffd8ffdb004300080606070605080707070909080a0c14ffd9"
+        },
+        "obs_e": 42,
+        "seq": 7,
+        "state": [
+          0.0,
+          0.5,
+          -0.25,
+          1.0,
+          -1.5,
+          0.125
+        ],
+        "task": null
+      }
+    }
+  },
+  "protocol_version": 1
+}

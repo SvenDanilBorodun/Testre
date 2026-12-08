@@ -53,6 +53,22 @@ Before it changes anything, `publish-gui-version.yml` checks that the channel is
 
 ---
 
+## 0c. A cloud-only release from main (spec C, C4-00, 2026-12-08)
+
+Since `release/2.41` was cut from `v2.41.9`, `main` builds no WSL product (owner decisions Q-C1, Q-C13 = b). The Windows installer, the robot images and the Pi tarball ship only from `release/2.41`: a fix there is a pull request into that branch, and a `v2.41.x` tag on it runs that branch's `release.yml` in maintenance mode (W4, W5, W5b; the cloud untouched), followed by the hardware test and W6 (§0b) as before. On `main`:
+
+1. **`VERSION` is 3.0.0 and up** (the four sites move together, as always), so a tag on `main` is `v3.0.N` and can never meet a `v2.41.x` of the branch. `version-preflight` refuses a 2.x VERSION on `main`.
+2. **A tag on `main` is a cloud-only release.** `release.yml` runs W1 (migrations), W2a and W2b (the trainer image and `RUNPOD_TRAINER_IMAGE`), W2 (the cloud API) and W3 (the teacher web), each with its approval where the environment has reviewers, and skips W4, W5, W5b and `next-step`; the summary job `next-step-cloud` says so. What a release from `main` builds is read from the committed marker `.github/release-mode` (`cloud-only`); a missing or unknown marker fails `version-preflight` and nothing runs. The channel check still runs, so the release channel must be usable although nothing is uploaded.
+3. **W6 (`publish-gui-version.yml`) is never run for a cloud-only tag.** There is no GitHub Release for it (only W5 creates one), so W6 would stop at its first check anyway; the fleet keeps what the last W6 of a `release/2.41` release advertised. W6 itself is still dispatched from `main`, for those 2.41.x releases.
+4. **The trainer keeps its release path:** an edit to `training_handler.py` or to the training lock ships only with such a tag, which rebuilds the trainer image and deploys the API that expects its hashes together (`CLAUDE.md` Rule §3); land such an edit with a `v3.0.N` tag, or keep `TRAINING_DISPATCH=legacy` meanwhile.
+5. **A merge to `main` builds no image any more:** `docker-publish.yml` has no `push` trigger, so `:latest` stays at the last build before 3.0.0 (the fleet pins its `IMAGE_TAG`), and its smoke tests (the LeRobot-only server tests, the recorder, Daten and code smokes inside the robot images) no longer run for `main`. Never dispatch `docker-publish.yml` or `release-installer.yml` on `main`: they would build `main`'s frozen WSL sources; dispatch them on `release/2.41`.
+6. **The cloud must keep serving the 2.41.x clients.** `robotis_ai_setup/tests/test_legacy_client_contract.py` holds `main` to the routes, answers, frames, RPCs and columns recorded from `v2.41.9` (`tests/fixtures/legacy_client_241/`, written by `python robotis_ai_setup/tests/tools/record_legacy_client_contract.py --tag v2.41.9`; CI's shallow checkout has no tag, so `--check` is run by hand when the recorder changes). The boot's version-drift warning now accepts a 2.x `GUI_VERSION` beside a 3.x API and warns on anything else.
+7. **Dependabot:** version updates for the WSL directories go to `release/2.41`; a security pull request on a frozen WSL file on `main` is closed and the fix carried into `release/2.41` by hand (`docs/KNOWN-ISSUES.md`).
+
+Spec C's C7-01 ends this mode: it sets the marker to `native` and replaces the client jobs with the native build.
+
+---
+
 ## 1. Supabase — Postgres migrations
 
 **When:** new table, column, RPC, RLS policy, trigger, or Realtime publication.

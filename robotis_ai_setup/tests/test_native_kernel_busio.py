@@ -76,8 +76,7 @@ def driver_rows(seed, count):
 
 class LiveSyncRead(unittest.TestCase):
     def setUp(self):
-        if hostbuild.compiler() is None:
-            self.skipTest("no C compiler")
+        hostbuild.need_compiler(self)
 
     def run_live(self, path):
         binary = hostbuild.build_kernel_vectors()

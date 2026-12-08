@@ -54,8 +54,7 @@ class KernelCase(unittest.TestCase):
     """Every rig a test builds replays its trace in the sanitised runner when the test ends."""
 
     def setUp(self):
-        if hostbuild.compiler() is None:
-            self.skipTest("no C compiler")
+        hostbuild.need_compiler(self)
         self._rigs = []
 
     def rig(self, bus=None, **kw):
@@ -1036,8 +1035,7 @@ class SoftBoardTransports(unittest.TestCase):
     injected clock, and socket://127.0.0.1:<port> on the wall clock (dev use)."""
 
     def setUp(self):
-        if hostbuild.compiler() is None:
-            self.skipTest("no C compiler")
+        hostbuild.need_compiler(self)
 
     @staticmethod
     def hello_bytes(nonce):

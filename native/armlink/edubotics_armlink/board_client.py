@@ -9,8 +9,14 @@
 both the app (N and N−1) and the firmware speak; none in common is ``app_too_old`` / ``firmware_too_old``
 and nothing more is sent; then HELLO with a fresh random nonce. A refused HELLO_ACK ends with its refuse
 code; an accepted one whose ``schema_hash`` is not this build's for that version ends with
-``schema_mismatch`` and the client uses no session (FX-A8). An update-only session (``host_kind`` 4 at the
-firmware's ``proto_max``) is always possible and exempt from the hash (FX-A2).
+``schema_mismatch`` and the client uses no session (FX-A8). An accepted arm-link session is not ready yet:
+the board then sends ARM_SPEC, the hash of the arm spec it was built with (owner decision D6), and only this
+build's hash (``arm_spec_gen.arm_spec_matches``) lets the session go on; another one, a STATE or HEALTH before
+it, or none within ``HELLO_REPLY_S`` end with ``schema_mismatch`` as well — nothing of that board is forwarded
+and nothing more is sent, so no motion is possible. (The board sends it in the same breath as HELLO_ACK, so a
+sample can overtake it only when its frame was lost on the link; that connect is refused, the next one asks
+again.) Another hash in a running session ends it the same way. An update-only session (``host_kind`` 4 at
+the firmware's ``proto_max``) is always possible and exempt from both hashes (FX-A2).
 
 **Commands.** ``cmd_id`` from one counter for the client's life (never 0; it wraps after 2³²−1); the ACK deadline
 and re-send budget of each type come from ``bp_schema`` (FX-A3); a re-send repeats the same ``cmd_id`` and
@@ -193,9 +199,9 @@ class BoardClient:
         self._out = []
         self._decoder = frame.StreamDecoder()
         self._reader = False
-        self._phase = "idle"            # idle, probing, hello, reapplying, ready, refused, failed, closed
+        self._phase = "idle"            # idle, probing, hello, arm_spec, reapplying, ready, refused, failed, closed
         self._update_only = False
-        self._timer_ns = None           # probing: the next PROBE; hello: give the HELLO up
+        self._timer_ns = None           # probing: the next PROBE; hello: give the HELLO up; arm_spec: refuse
         self._hello_nonce = 0
         self._hello_proto = 0
         self._probe_ack = None
@@ -401,8 +407,24 @@ class BoardClient:
         self.session = Session(self._hello_proto, kind, self._hello_nonce, fields["boot_id"], self._update_only,
                                fields)
         self._stats["sessions"] += 1
-        self._timer_ns = None
         self._last_rx_ns = arrival_ns
+        if self._update_only:
+            self._start_reapply()
+        else:                                       # the board's ARM_SPEC comes next (D6)
+            self._phase = "arm_spec"
+            self._timer_ns = self._clock.monotonic_ns() + int(HELLO_REPLY_S * _NS_PER_S)
+
+    def _on_arm_spec(self, fields: dict) -> None:
+        if self._update_only or self._phase not in ("arm_spec", "reapplying", "ready"):
+            return
+        if not _spec.arm_spec_matches(fields["arm_spec_hash"]):
+            log.error("the board was built from another arm spec (%s); refused", bytes(fields["arm_spec_hash"]).hex())
+            self._refuse("schema_mismatch")
+        elif self._phase == "arm_spec":
+            self._start_reapply()
+
+    def _start_reapply(self) -> None:
+        self._timer_ns = None
         self._phase = "reapplying"
         if not self._update_only:
             for key_id, value in self._config.items():
@@ -421,19 +443,19 @@ class BoardClient:
             self._deliver_event(received)
 
     def _refuse(self, code: str) -> None:
+        self._drop_session(deliver_held=False)      # a refused board's events are never forwarded
         self._phase = "refused"
         self._refusal = code
         self._timer_ns = None
-        self.session = None
         self._set_link("lost", code)
 
     def _lose_session(self, cause: str) -> None:
         log.warning("board session lost (%s); connecting again", cause)
         self._start_connect(cause)
 
-    def _drop_session(self) -> None:
+    def _drop_session(self, deliver_held: bool = True) -> None:
         """Every command of the session ends ``busy``, sent or still queued; events held for the session are
-        delivered."""
+        delivered (``deliver_held``) or dropped."""
         pending, self._pending = self._pending, {}
         queued, self._unsent = list(self._unsent), collections.deque()
         self._reapply = set()
@@ -444,7 +466,7 @@ class BoardClient:
             self._stats["busy"] += 1
         self.session = None
         held, self._held_events = self._held_events, []
-        for received in held:
+        for received in held if deliver_held else ():
             self._deliver_event(received)
 
     # ── commands ───────────────────────────────────────────────────────────
@@ -526,6 +548,10 @@ class BoardClient:
                 self._phase = "probing"
                 self._send("PROBE", {})
                 self._timer_ns = now_ns + int(PROBE_RETRY_S * _NS_PER_S)
+            elif self._phase == "arm_spec":
+                log.error("the board sent no ARM_SPEC after its HELLO_ACK; refused")
+                self._refuse("schema_mismatch")
+                return
         for pending in list(self._pending.values()):
             if now_ns < pending.deadline_ns or pending.cmd_id not in self._pending:
                 continue
@@ -549,7 +575,7 @@ class BoardClient:
             self._on_sample(name, fields, arrival_ns)
         elif name == "EVENT":
             received = Received(name, fields, arrival_ns, self._boot_id)
-            if self._phase == "reapplying":
+            if self._phase in ("arm_spec", "reapplying"):
                 self._held_events.append(received)
             elif self._phase == "ready":
                 self._deliver_event(received)
@@ -568,10 +594,16 @@ class BoardClient:
             self._on_probe_ack(fields)
         elif name == "HELLO_ACK":
             self._on_hello_ack(fields, arrival_ns)
+        elif name == "ARM_SPEC":
+            self._on_arm_spec(fields)
         elif fields.get("cmd_id") in self._pending:
             self._pending[fields["cmd_id"]].replies.append((name, fields))
 
     def _on_sample(self, name: str, fields: dict, arrival_ns: int) -> None:
+        if self._phase == "arm_spec":
+            log.error("the board sent %s before its ARM_SPEC; refused", name)
+            self._refuse("schema_mismatch")
+            return
         if self._phase != "ready":
             self._stats["samples_dropped"] += 1
             return
@@ -591,7 +623,7 @@ class BoardClient:
 
     def _on_error(self, fields: dict) -> None:
         code = code_name(fields["code"])
-        if fields["code"] == _codes.SESSION and self._phase in ("reapplying", "ready"):
+        if fields["code"] == _codes.SESSION and self._phase in ("arm_spec", "reapplying", "ready"):
             self._lose_session("session")
             return
         pending = self._pending.pop(fields["related_cmd_id"], None) if fields["related_cmd_id"] else None

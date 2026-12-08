@@ -75,8 +75,7 @@ class CoreFixedWidthTypes(unittest.TestCase):
 
 class Base(unittest.TestCase):
     def setUp(self):
-        if hostbuild.compiler() is None:
-            self.skipTest("no C compiler")
+        hostbuild.need_compiler(self)
         self.rigs = []
 
     def tearDown(self):

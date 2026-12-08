@@ -27,6 +27,7 @@ from edubotics_armlink import board_client as bc  # noqa: E402
 from edubotics_armlink.transport import Transport  # noqa: E402
 from edubotics_boardproto import SCHEMA_HASH, frame, pack, unpack  # noqa: E402
 from edubotics_boardproto import _generated as G  # noqa: E402
+from edubotics_boardproto import arm_spec_gen  # noqa: E402
 
 HANG_GUARD_S = 10.0
 
@@ -54,8 +55,9 @@ def wire(name, **fields):
 
 
 class ScriptedBoard:
-    """A pyserial-shaped port with a board behind it: PROBE_ACK, HELLO_ACK, an ACK ``ok`` for every command,
-    and a STATE whenever there is nothing else to read. ``fail_writes`` makes the next write raise."""
+    """A pyserial-shaped port with a board behind it: PROBE_ACK, HELLO_ACK followed by this build's ARM_SPEC
+    (as the firmware sends it, owner decision D6), an ACK ``ok`` for every command, and a STATE whenever there
+    is nothing else to read. ``fail_writes`` makes the next write raise."""
 
     def __init__(self):
         self.answers = queue.Queue()
@@ -82,6 +84,7 @@ class ScriptedBoard:
                 self.session = True
                 self.answers.put(wire("HELLO_ACK", proto_accepted=fields["proto"], session_nonce=fields["session_nonce"],
                                       variant=1, boot_id=7, schema_hash=SCHEMA_HASH, n_servos=6))
+                self.answers.put(wire("ARM_SPEC", arm_spec_hash=arm_spec_gen.ARM_SPEC_HASH))
             elif "cmd_id" in fields:
                 self.answers.put(wire("ACK", cmd_id=fields["cmd_id"]))
 

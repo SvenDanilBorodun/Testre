@@ -11,7 +11,9 @@ right after every accepted HELLO_ACK of an arm-link session — after EVENT ``bo
 in an update-only or a refused session — and the protocol package exports the build's value and the
 comparison the arm link refuses on (``arm_spec_gen.ARM_SPEC_HASH``, ``arm_spec_gen.arm_spec_matches``).
 No frozen bootstrap layout changes. A board rendered and built from a changed ``arm_spec.py`` (a scratch
-tree) sends another hash, which this build's helper refuses.
+tree) sends another hash, which this build's helper refuses, and this build's arm link
+(``edubotics_armlink.board_client``) refuses that board: ``schema_mismatch``, nothing forwarded, no command
+and no heartbeat sent, so no motion is possible.
 """
 
 from __future__ import annotations
@@ -33,6 +35,7 @@ for _p in (_TESTS, os.path.join(_REPO, "native", "devboard"), _PROTOCOL,
         sys.path.insert(0, _p)
 
 import arm_spec  # noqa: E402
+import hostbuild  # noqa: E402
 import reference_paths  # noqa: E402
 import render  # noqa: E402
 from edubotics_boardproto import arm_spec_gen  # noqa: E402
@@ -55,6 +58,54 @@ try:
     sent = [f["arm_spec_hash"].hex() for _t, n, f, _s in sb.received() if n == "ARM_SPEC"]
     print("sent", " ".join(sent))
     print("own", arm_spec_gen.ARM_SPEC_HASH.hex())
+finally:
+    sb.close()
+"""
+
+
+# This checkout's arm link against a soft board built from the scratch tree the script runs in. The
+# checkout's packages are imported first: the scratch soft board puts its own native/protocol on sys.path.
+_ARMLINK = r"""
+import os, sys
+root, repo = sys.argv[1], sys.argv[2]
+sys.path[:0] = [os.path.join(repo, "native", "protocol"), os.path.join(repo, "native", "armlink")]
+from edubotics_armlink import board_client as bc
+from edubotics_armlink.transport import READ_TIMEOUT_S, Transport
+from edubotics_boardproto import _generated as G
+from edubotics_boardproto import arm_spec_gen, frame, unpack
+sys.path.insert(0, os.path.join(root, "native", "devboard"))
+from edubotics_devboard import softboard as S
+assert S.hostbuild.HERE == os.path.join(root, "native", "firmware", "host"), S.hostbuild.HERE
+
+class Recorded(S.SoftBoardSerial):
+    def __init__(self, sb, timeout):
+        super().__init__(sb, timeout)
+        self.written, self._from_host = [], frame.StreamDecoder()
+    def write(self, data):
+        self.written += [unpack(p)[0] for p in self._from_host.feed(bytes(data))]
+        return super().write(data)
+
+sb = S.SoftBoard(trace=False)
+try:
+    port, clock, forwarded = Recorded(sb, READ_TIMEOUT_S), sb.host_clock(), []
+    c = bc.BoardClient(Transport(port, clock), clock=clock, on_state=forwarded.append,
+                       on_health=forwarded.append, on_event=forwarded.append)
+    result = c.connect()
+    mode = c.submit("MODE", {"mode": G.MODE_SETPOINT})
+    traj = c.submit("TRAJ", {"flags": 0, "purpose": 0, "start_at_us": 0,
+                             "points": [{"t_us": 100_000, "tick": [2048, 2465, 2465, 2048, 2048, 2635]}]})
+    beat = c.heartbeat()
+    end = clock.monotonic_ns() + 1_000_000_000
+    while clock.monotonic_ns() < end:
+        c.pump()
+    sent = [f["arm_spec_hash"].hex() for _t, n, f, _s in sb.received() if n == "ARM_SPEC"]
+    print("connect", result.code)
+    print("board", " ".join(sent))
+    print("client", arm_spec_gen.ARM_SPEC_HASH.hex(), arm_spec_gen.__file__.startswith(repo))
+    print("commands", mode.result.code, traj.result.code, beat)
+    print("written", " ".join(port.written))
+    print("forwarded", len(forwarded))
+    print("link", c.link_state, c.session is None)
 finally:
     sb.close()
 """
@@ -115,9 +166,12 @@ class TheHashCoversTheArmSpec(unittest.TestCase):
 
 
 class AnotherBuildIsRefused(unittest.TestCase):
-    def test_a_board_built_from_another_arm_spec_sends_another_hash(self):
+    @classmethod
+    def setUpClass(cls):
+        """One scratch tree rendered from a changed ``arm_spec.py`` for both tests."""
         root = tempfile.mkdtemp(prefix="arm-spec-hash-")
-        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
+        cls.addClassCleanup(shutil.rmtree, root, ignore_errors=True)
+        cls.root = root
         ignore = shutil.ignore_patterns("__pycache__", "build", "*.pyc")
         for rel in ("native/protocol", "native/firmware", "native/devboard"):
             shutil.copytree(os.path.join(_REPO, rel), os.path.join(root, rel), ignore=ignore)
@@ -129,19 +183,42 @@ class AnotherBuildIsRefused(unittest.TestCase):
         with open(spec, encoding="utf-8") as fh:
             text = fh.read()
         old = "SETPOINT_V_TICKS_S = (1698, 2260, 1673, 1105, 1028, 2840)"
-        self.assertEqual(text.count(old), 1)
+        if text.count(old) != 1:
+            raise AssertionError(f"arm_spec.py no longer holds {old!r} once")
         with open(spec, "w", encoding="utf-8") as fh:
             fh.write(text.replace(old, "SETPOINT_V_TICKS_S = (1600, 2260, 1673, 1105, 1028, 2840)"))
         done = subprocess.run([sys.executable, os.path.join(root, "native", "protocol", "render.py")], cwd=root,
                               capture_output=True, text=True, timeout=600)
-        self.assertEqual(done.returncode, 0, done.stderr[-3000:])
-        out = subprocess.run([sys.executable, "-c", _CONNECT, root], capture_output=True, text=True, timeout=600)
+        if done.returncode != 0:
+            raise AssertionError(done.stderr[-3000:])
+
+    def setUp(self):
+        hostbuild.need_compiler(self, "a board built from another arm spec")
+
+    def test_a_board_built_from_another_arm_spec_sends_another_hash(self):
+        out = subprocess.run([sys.executable, "-c", _CONNECT, self.root], capture_output=True, text=True,
+                             timeout=600)
         self.assertEqual(out.returncode, 0, out.stderr[-3000:])
         lines = dict(line.split(" ", 1) for line in out.stdout.splitlines() if " " in line)
         other = bytes.fromhex(lines["sent"].strip())
         self.assertEqual(other.hex(), lines["own"].strip(), "that build's board and its app copy agree")
         self.assertNotEqual(other, arm_spec_gen.ARM_SPEC_HASH)
         self.assertFalse(arm_spec_gen.arm_spec_matches(other), "this build's arm link refuses that board")
+
+    def test_this_builds_arm_link_refuses_that_board_and_nothing_moves(self):
+        out = subprocess.run([sys.executable, "-c", _ARMLINK, self.root, _REPO], capture_output=True, text=True,
+                             timeout=600)
+        self.assertEqual(out.returncode, 0, out.stderr[-3000:])
+        lines = dict(line.split(" ", 1) for line in out.stdout.splitlines() if " " in line)
+        self.assertNotEqual(bytes.fromhex(lines["board"].strip()), arm_spec_gen.ARM_SPEC_HASH,
+                            "the board is really the other build")
+        self.assertEqual(lines["client"].split(), [arm_spec_gen.ARM_SPEC_HASH.hex(), "True"],
+                         "the client is really this checkout's")
+        self.assertEqual(lines["connect"].strip(), "schema_mismatch")
+        self.assertEqual(lines["commands"].split(), ["busy", "busy", "False"])
+        self.assertEqual(lines["written"].split(), ["PROBE", "HELLO"], "no command and no heartbeat reach it")
+        self.assertEqual(lines["forwarded"].strip(), "0")
+        self.assertEqual(lines["link"].split(), ["lost", "True"])
 
 
 class NoFrozenLayoutMoves(unittest.TestCase):

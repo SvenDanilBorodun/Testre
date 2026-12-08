@@ -34,8 +34,7 @@ OTHER_HASH = bytes.fromhex("0011223344556677")
 
 class SoftBoardCase(unittest.TestCase):
     def setUp(self):
-        if hostbuild.compiler() is None:
-            self.skipTest("no C compiler")
+        hostbuild.need_compiler(self)
         self.sb = S.SoftBoard()
         self.addCleanup(self.sb.close)
         self.clock = self.sb.host_clock()

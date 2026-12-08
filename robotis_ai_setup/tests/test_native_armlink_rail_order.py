@@ -56,8 +56,7 @@ def wave(n, phase=0.0):
 
 class RigCase(unittest.TestCase):
     def setUp(self):
-        if hostbuild.compiler() is None:
-            self.skipTest("no C compiler")
+        hostbuild.need_compiler(self)
 
     def rig(self, torque_on=True):
         rig = armlink_rig.RailRig(POSE, torque_on=torque_on)

@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import argparse
 import datetime
+import importlib.util
 import json
 import os
 import platform
@@ -56,22 +57,24 @@ SCHOOLPC_USER = "school-standard-user"
 MAX_RECORD_BYTES = 1 << 20
 SPIKE_ID = re.compile(r"^S(?:[0-9]{1,2}[a-c]?|-J|-CAM-[0-9])$")
 
-# The repository files the spikes READ (never write). One place, so a move fails
-# test_native_spikes_records.py instead of a spike on Windows.
-REFERENCE_FILES = {
-    "DATASET_PATHS": "physical_ai_tools/physical_ai_server/physical_ai_server/data_processing/dataset_paths.py",
-    "HUB_SYNC": "physical_ai_tools/physical_ai_server/physical_ai_server/data_processing/hub_sync.py",
-    "SERVER_PACKAGE_PARENT": "physical_ai_tools/physical_ai_server",
-    "DATEN_SMOKE": ".github/scripts/daten_smoke.py",
-    "RECORD_FSM_SMOKE": ".github/scripts/record_fsm_smoke.py",
-    "WIN_CAMERA": "robotis_ai_setup/gui/app/win_camera.py",
-    "GUI_APP_DIR": "robotis_ai_setup/gui/app",
-}
+def _reference_paths():
+    """Spec B's one module naming today's reference files (``native/protocol/reference_paths.py``, which the
+    school-PC kit carries too), loaded by path: a move then fails ``test_native_reference_paths.py`` instead
+    of a spike on Windows."""
+    spec = importlib.util.spec_from_file_location(
+        "eb_spike_reference_paths", os.path.join(REPO, "native", "protocol", "reference_paths.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+_REFERENCE = _reference_paths()
 
 
 def reference(name):
-    """Absolute path of a repository file a spike reads (``REFERENCE_FILES``)."""
-    return os.path.join(REPO, *REFERENCE_FILES[name].split("/"))
+    """Absolute path of a repository file or directory a spike reads (never writes): an entry of
+    ``reference_paths.PRODUCT_PATHS``."""
+    return _REFERENCE.abspath(_REFERENCE.PRODUCT_PATHS[name])
 
 
 # ---------------------------------------------------------------------------------------------

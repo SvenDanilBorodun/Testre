@@ -4,15 +4,20 @@
 # Licence Agreement; see LICENSE at the repository root.
 """The bench's link to the HAT (A) firmware, and its record writer (spec B, B03; bench only).
 
-``open_port`` opens a COM port the way the arm link will (appendix protocol §4.2): DTR and RTS
-deasserted BEFORE ``open()``, so the HAT's auto-program circuit pulls neither EN nor IO0;
-``deasserted=False`` keeps pyserial's defaults (bench B3 measures both). ``HatLink`` speaks the
-board protocol over any pyserial-like object: PROBE, HELLO (host kind 3, bench), a command and
-its answer. ``write_record`` stores a run under ``native/bench/records/<phase>/<record_id>/`` in
-the shape of appendix proofs §1.1 (B02's ``lib/record.py`` adds the schema check later).
+``open_port`` opens a COM port with the arm link's own open (``edubotics_armlink.transport.open_serial``,
+appendix protocol §4.2): exclusive, DTR and RTS deasserted BEFORE ``open()``, so the HAT's auto-program
+circuit pulls neither EN nor IO0; ``deasserted=False`` keeps pyserial's defaults, which bench B3 measures
+against it. ``en_pulse`` is the transport's EN pulse. ``HatLink`` speaks the board protocol frame by frame
+over any pyserial-like object: PROBE, HELLO (host kind 3, bench), a command and its answer. It is not the
+arm link's board client, by design: B1 reads the DIAG_RESULT that follows its ACK (the client keeps no
+frame after the ACK), S13c times bare round trips (the client's queue and lock would add to them) and B3
+decides the EN pulse between PROBE rounds itself. ``write_record`` stores a run under
+``native/bench/records/<phase>/<record_id>/`` in the shape of appendix proofs §1.1 (B02's
+``lib/record.py`` adds the schema check later).
 
-pyserial (``pip install pyserial``) is imported only by ``open_port``; the protocol codec is the
-repository's own ``native/protocol/edubotics_boardproto`` (stdlib only).
+pyserial (``pip install pyserial``) is imported only when a port opens; the protocol codec and the
+transport are the repository's own ``native/protocol/edubotics_boardproto`` and
+``native/armlink/edubotics_armlink`` (stdlib only).
 """
 
 from __future__ import annotations
@@ -32,39 +37,39 @@ import time
 BENCH = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 NATIVE = os.path.dirname(BENCH)
 REPO = os.path.dirname(NATIVE)
-sys.path.insert(0, os.path.join(NATIVE, "protocol"))
+for _p in (os.path.join(NATIVE, "protocol"), os.path.join(NATIVE, "armlink")):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
 
+from edubotics_armlink import transport  # noqa: E402
 from edubotics_boardproto import SCHEMA_HASH, codes, frame, pack, unpack  # noqa: E402
 
-LINK_BAUD = 2_000_000
+LINK_BAUD = transport.LINK_BAUD
 HOST_KIND_BENCH = 3
 VARIANT_NAMES = {1: "prod", 2: "bench", 3: "diag"}
 CODE_NAMES = {c.value: c.name for c in codes.CODES}
-EN_PULSE_S = 0.1
 
 
 def open_port(port: str, *, deasserted: bool = True, timeout: float = 0.05):
-    """An open pyserial port at 2 Mbaud; with ``deasserted`` DTR and RTS are low before it opens."""
-    import serial  # noqa: PLC0415 - the bench scripts' one third-party dependency
-
-    ser = serial.Serial()
-    ser.port = port
-    ser.baudrate = LINK_BAUD
-    ser.timeout = timeout
+    """An open pyserial port at 2 Mbaud. ``deasserted``: the arm link's open (exclusive, DTR and RTS low
+    before it opens); otherwise pyserial's defaults, as a program that knows nothing of the HAT opens it."""
     if deasserted:
-        ser.dtr = False
-        ser.rts = False
-    ser.open()
+        ser = transport.open_serial(port, LINK_BAUD).port
+    else:
+        import serial  # noqa: PLC0415 - the bench scripts' one third-party dependency
+
+        ser = serial.Serial()
+        ser.port = port
+        ser.baudrate = LINK_BAUD
+        ser.open()
+    ser.timeout = timeout
     return ser
 
 
 def en_pulse(ser):
-    """One EN pulse (RTS asserted 100 ms with DTR deasserted): the ESP32 restarts and boots normally,
-    which also leaves a ROM download mode a foreign program's DTR/RTS sequence may have entered."""
-    ser.dtr = False
-    ser.rts = True
-    time.sleep(EN_PULSE_S)
-    ser.rts = False
+    """The arm link's one EN pulse (RTS asserted 100 ms with DTR deasserted): the ESP32 restarts and boots
+    normally, which also leaves a ROM download mode a foreign program's DTR/RTS sequence may have entered."""
+    transport.Transport(ser).en_pulse()
 
 
 class HatLink:

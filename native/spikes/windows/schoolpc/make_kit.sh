@@ -5,7 +5,8 @@
 # Licence Agreement; see LICENSE at the repository root.
 #
 # Build the school-PC spike kit (spec B, B04): ONE zip of a COMMIT — the spikes and exactly the
-# repository files they read (the server package, the two smoke scripts, the GUI's camera module) —
+# repository files they read (the server package, the two smoke scripts, the GUI's camera module, and
+# native/protocol/reference_paths.py, which names them) —
 # with the commit written into it as native/spikes/windows/schoolpc/KIT-COMMIT, so every school-PC
 # record names the code it ran. Needs git >= 2.39 (--add-virtual-file) and python3 (the check).
 #
@@ -16,8 +17,8 @@ out="${1:-edubotics-spikes-kit.zip}"
 case "$out" in /*) ;; *) out="$PWD/$out" ;; esac
 cd "$(git rev-parse --show-toplevel)"
 
-if ! git diff --quiet HEAD -- native/spikes; then
-  echo "make_kit.sh: native/spikes has uncommitted changes; a kit is built from a commit" >&2
+if ! git diff --quiet HEAD -- native/spikes native/protocol/reference_paths.py; then
+  echo "make_kit.sh: native/spikes or reference_paths.py has uncommitted changes; a kit is built from a commit" >&2
   exit 1
 fi
 commit="$(git rev-parse HEAD)"
@@ -29,6 +30,7 @@ git archive --format=zip --prefix=edubotics-spikes/ \
   --add-virtual-file="$kit_commit:$commit" \
   -o "$out" "$commit" -- \
   native/spikes \
+  native/protocol/reference_paths.py \
   physical_ai_tools/physical_ai_server/physical_ai_server \
   .github/scripts/daten_smoke.py \
   .github/scripts/record_fsm_smoke.py \

@@ -63,8 +63,7 @@ class DropFirstBootEvent(S.SoftBoardSerial):
 
 class SessionCase(unittest.TestCase):
     def setUp(self):
-        if hostbuild.compiler() is None:
-            self.skipTest("no C compiler")
+        hostbuild.need_compiler(self)
         self.sb = S.SoftBoard()
         self.addCleanup(self.sb.close)
         self.clock = self.sb.host_clock()
@@ -329,8 +328,7 @@ class RailAfterAReadStall(unittest.TestCase):
     driver's goal function ends (review script ``read_stall2.py``, shortened)."""
 
     def setUp(self):
-        if hostbuild.compiler() is None:
-            self.skipTest("no C compiler")
+        hostbuild.need_compiler(self)
 
     def test_the_motion_is_not_cut_short(self):
         import math  # noqa: PLC0415

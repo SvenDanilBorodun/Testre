@@ -71,10 +71,6 @@ from typing import Any, Dict, List
 import numpy as np
 
 REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
-SRV = os.path.join(REPO, "physical_ai_tools", "physical_ai_server")
-PKG = os.path.join(SRV, "physical_ai_server")
-NODE_PY = os.path.join(PKG, "physical_ai_server.py")
-CONVERTER_PY = os.path.join(PKG, "data_processing", "data_converter.py")
 FIXTURE = os.path.join(REPO, "native", "tests", "fixtures", "rail_messages_v1.json")
 META = os.path.join(REPO, "native", "tests", "fixtures", "rail_messages_v1.meta.json")
 
@@ -90,6 +86,10 @@ def _reference_paths():
 
 
 _REFERENCE = _reference_paths()
+SRV = _REFERENCE.abspath(_REFERENCE.SERVER_PACKAGE_PARENT)
+PKG = _REFERENCE.abspath(_REFERENCE.SERVER_PACKAGE)
+NODE_PY = _REFERENCE.abspath(_REFERENCE.SERVER_NODE)
+CONVERTER_PY = _REFERENCE.abspath(_REFERENCE.DATA_CONVERTER)
 DRIVER_PY = _REFERENCE.abspath(_REFERENCE.DRIVER_NODE)
 
 PROFILE_ID = "v1_studio"

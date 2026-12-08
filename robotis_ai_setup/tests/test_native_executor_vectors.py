@@ -47,8 +47,7 @@ def load(family):
 
 class Base(unittest.TestCase):
     def setUp(self):
-        if hostbuild.compiler() is None:
-            self.skipTest("no C compiler")
+        hostbuild.need_compiler(self)
 
 
 def driver_interpolate():

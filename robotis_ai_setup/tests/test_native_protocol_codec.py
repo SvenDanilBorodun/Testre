@@ -42,19 +42,8 @@ def _cases():
         return json.load(fh)
 
 
-def _need_cc(test):
-    """A missing C compiler fails under GitHub Actions and skips (with its reason) elsewhere."""
-    if hostbuild.compiler() is not None:
-        return
-    reason = "no C compiler (cc) on PATH: the C codec is not checked here"
-    if os.environ.get("GITHUB_ACTIONS"):
-        test.fail(reason)
-    print(f"\nSKIP: {reason}", file=sys.stderr)
-    test.skipTest(reason)
-
-
 def _run_c(test, *args, extra_flags=()):
-    _need_cc(test)
+    hostbuild.need_compiler(test, "the C codec")
     binary = hostbuild.build(extra_flags)
     result = hostbuild.run(binary, *args)
     test.assertEqual(result.returncode, 0, result.stdout + result.stderr)

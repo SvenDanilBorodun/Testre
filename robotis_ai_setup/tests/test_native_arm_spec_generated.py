@@ -29,7 +29,7 @@ for _p in (_PROTOCOL, _TESTS):
 import arm_spec  # noqa: E402
 import render  # noqa: E402
 from edubotics_boardproto import arm_spec_gen  # noqa: E402
-from test_native_guard_vectors import _need_cc, hostbuild  # noqa: E402
+from test_native_guard_vectors import hostbuild  # noqa: E402
 
 PRINT_HEADER = r"""
 #include <stdio.h>
@@ -104,7 +104,7 @@ class TheAppCopyIsTheArmSpec(unittest.TestCase):
 
 class TheFirmwareHeaderIsTheArmSpec(unittest.TestCase):
     def test_the_compiled_header_values(self):
-        _need_cc(self)
+        hostbuild.need_compiler(self)
         with tempfile.TemporaryDirectory() as tmp:
             src, binary = os.path.join(tmp, "p.c"), os.path.join(tmp, "p")
             with open(src, "w", encoding="utf-8") as fh:

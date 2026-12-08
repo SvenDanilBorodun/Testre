@@ -112,19 +112,9 @@ class Result:
         return [n for n, _, _, _ in self.frames]
 
 
-def need_cc(test):
-    """A missing C compiler fails under GitHub Actions and skips (with its reason) elsewhere."""
-    if hostbuild.compiler() is not None:
-        return
-    reason = "no C compiler (cc) on PATH: the firmware core is not checked here"
-    if os.environ.get("GITHUB_ACTIONS"):
-        test.fail(reason)
-    test.skipTest(reason)
-
-
 def run(test, variant: int, lines):
     """Build the harness for a variant (1 prod, 2 bench, 3 diag) and run one scenario."""
-    need_cc(test)
+    hostbuild.need_compiler(test)
     binary = hostbuild.build_core(variant)
     env = dict(os.environ)
     env.update(hostbuild.RUN_ENV)

@@ -50,8 +50,7 @@ _FIXTURE = os.path.join(_REPO, "native", "tests", "fixtures", "rail_messages_v1.
 _META = os.path.join(_REPO, "native", "tests", "fixtures", "rail_messages_v1.meta.json")
 _TOOL = os.path.join(_REPO, "native", "tests", "tools", "make_rail_fixture.py")
 _DRIVER = reference_paths.abspath(reference_paths.DRIVER_NODE)
-_V1_CONFIG = os.path.join(_REPO, "physical_ai_tools", "physical_ai_server", "config",
-                          "v1_studio_config.yaml")
+_V1_CONFIG = reference_paths.abspath(reference_paths.V1_SERVER_CONFIG)
 _CI = os.path.join(_REPO, ".github", "workflows", "ci.yml")
 
 # Set to 1 by the python-tests job, where every float must be bit-equal (the

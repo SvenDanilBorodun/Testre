@@ -25,7 +25,9 @@ import unittest
 _REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 _PROTOCOL = os.path.join(_REPO, "native", "protocol")
 sys.path.insert(0, _PROTOCOL)
+sys.path.insert(0, os.path.join(_REPO, "native", "firmware", "host"))
 
+import hostbuild  # noqa: E402
 import reference_paths  # noqa: E402
 
 _FULL_RECOMPUTE = r"""
@@ -87,6 +89,7 @@ class OnePassRender(unittest.TestCase):
                               cwd=root, capture_output=True, text=True, timeout=600)
 
     def _one_pass(self, old, new):
+        hostbuild.need_compiler(self, "the regenerated vectors' C runner")
         root = self._tree(old, new)
         first = self._run(root)
         self.assertEqual(first.returncode, 0, first.stderr[-3000:])

@@ -102,7 +102,7 @@ def build_capture_venv(work, timeout_s=1200):
 
 
 def run_probe(py, p):
-    res = sc.run([py, "-I", sc.probe("camera_probe.py"), "--probe", p.probe, "--gui-app", sc.reference("GUI_APP_DIR"),
+    res = sc.run([py, "-I", sc.probe("camera_probe.py"), "--probe", p.probe, "--win-camera", sc.reference("WIN_CAMERA"),
                   "--seconds", str(p.seconds)], timeout=600, env=sc.child_env())
     return sc.last_json_line(res.out) or {"error": f"no result: {res.tail(3)}"[:300]}
 

@@ -192,8 +192,7 @@ class Driver(armlink_rig.DriverRail):
 
 class ParityCase(unittest.TestCase):
     def setUp(self):
-        if hostbuild.compiler() is None:
-            self.skipTest("no C compiler")
+        hostbuild.need_compiler(self)
 
     def rig(self, measured, torque_on):
         rig = armlink_rig.RailRig(measured, torque_on=torque_on)

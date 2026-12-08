@@ -22,7 +22,9 @@ import os
 import subprocess
 import sys
 import tempfile
+import types
 import unittest
+from unittest import mock
 
 _REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 _BENCH = os.path.join(_REPO, "native", "bench")
@@ -51,7 +53,7 @@ def _args(tmp, **extra):
 
 class _WithBoard(unittest.TestCase):
     def board(self, **kwargs):
-        ch.need_cc(self)
+        ch.hostbuild.need_compiler(self)
         fake = ch.FakeBoardSerial(DIAG, **kwargs)
         self.addCleanup(self._stop, fake)
         return fake
@@ -200,6 +202,65 @@ class B3AgainstTheCore(_WithBoard):
         self.assertEqual(summary["download_mode_entries"], 1)
         self.assertEqual(summary["resets"], 0)  # the pulse's own restart is not a reset the port caused
         self.assertEqual(fake.resets, 1)
+
+
+class OpensLikeTheArmLink(unittest.TestCase):
+    """``open_port`` is the arm link's own open (review CI-22): exclusive, DTR and RTS deasserted before the
+    open; only B3's ``pyserial_defaults`` phase keeps pyserial's defaults, which it measures."""
+
+    def fake_serial(self):
+        events = []
+
+        class Serial:
+            def __init__(self):
+                object.__setattr__(self, "opened", False)
+
+            def __setattr__(self, key, value):
+                events.append((key, value, self.opened))
+                object.__setattr__(self, key, value)
+
+            def open(self):
+                events.append(("open", True, self.opened))
+                object.__setattr__(self, "opened", True)
+
+        module = types.ModuleType("serial")
+        module.Serial = Serial
+        return module, events
+
+    def test_the_arm_links_way_is_exclusive_with_the_lines_low_before_the_open(self):
+        module, events = self.fake_serial()
+        with mock.patch.dict(sys.modules, {"serial": module}):
+            ser = hat_link.open_port("COM7", timeout=0.05)
+        before = {key: value for key, value, opened in events if not opened and key != "open"}
+        self.assertEqual(before["dtr"], False)
+        self.assertEqual(before["rts"], False)
+        self.assertIs(before["exclusive"], True)
+        self.assertEqual((before["port"], before["baudrate"]), ("COM7", 2_000_000))
+        self.assertTrue(ser.opened)
+        self.assertEqual(ser.timeout, 0.05)
+
+    def test_pyserial_defaults_touch_no_line_before_the_open(self):
+        module, events = self.fake_serial()
+        with mock.patch.dict(sys.modules, {"serial": module}):
+            ser = hat_link.open_port("COM7", deasserted=False)
+        before = {key for key, _value, opened in events if not opened}
+        self.assertFalse(before & {"dtr", "rts"})
+        self.assertTrue(ser.opened)
+
+    def test_the_en_pulse_is_the_transports(self):
+        class Lines:
+            def __init__(self):
+                self.seen = []
+
+            def __setattr__(self, key, value):
+                if key in ("dtr", "rts"):
+                    self.seen.append((key, value))
+                object.__setattr__(self, key, value)
+
+        lines = Lines()
+        with mock.patch("edubotics_armlink.transport.EN_PULSE_S", 0.0):
+            hat_link.en_pulse(lines)
+        self.assertEqual(lines.seen, [("dtr", False), ("rts", True), ("rts", False)])
 
 
 class Scripts(unittest.TestCase):

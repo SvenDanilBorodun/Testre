@@ -38,8 +38,7 @@ HOME = [2048, 2465, 2465, 2048, 2048, 2635]
 
 class AckCase(unittest.TestCase):
     def setUp(self):
-        if hostbuild.compiler() is None:
-            self.skipTest("no C compiler")
+        hostbuild.need_compiler(self)
         self.sb = S.SoftBoard()
         self.addCleanup(self.sb.close)
         self.clock = self.sb.host_clock()

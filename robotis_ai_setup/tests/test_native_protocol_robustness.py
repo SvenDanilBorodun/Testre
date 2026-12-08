@@ -31,12 +31,7 @@ STREAMS = 1_000_000
 
 class StreamRobustness(unittest.TestCase):
     def test_python_and_sanitised_c_agree_on_a_million_streams(self):
-        if hostbuild.compiler() is None:
-            reason = "no C compiler (cc) on PATH: the C decoder is not checked here"
-            if os.environ.get("GITHUB_ACTIONS"):
-                self.fail(reason)
-            print(f"\nSKIP: {reason}", file=sys.stderr)
-            self.skipTest(reason)
+        hostbuild.need_compiler(self, "the C decoder")
         result = hostbuild.run(hostbuild.build(), "robust", hostbuild.VECTORS, hex(SEED), str(STREAMS))
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(result.stderr, "", "a sanitizer or the runner reported something")

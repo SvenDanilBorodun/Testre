@@ -50,20 +50,9 @@ def _load(family):
         return json.load(fh)
 
 
-def _need_cc(test):
-    """A missing C compiler fails under GitHub Actions and skips (with its reason) elsewhere."""
-    if hostbuild.compiler() is not None:
-        return
-    reason = "no C compiler (cc) on PATH: the firmware core is not checked here"
-    if os.environ.get("GITHUB_ACTIONS"):
-        test.fail(reason)
-    print(f"\nSKIP: {reason}", file=sys.stderr)
-    test.skipTest(reason)
-
-
 def run_family(test, family, path=None, extra_flags=(), defines=()):
     """Build the guard runner and run one family: {family, cases, mismatches, hash}."""
-    _need_cc(test)
+    hostbuild.need_compiler(test)
     binary = hostbuild.build_guards(extra_flags, defines)
     args = [family] + ([path or os.path.join(GUARDS, f"{family}.json")] if family != "sm_decode" else [])
     result = hostbuild.run(binary, *args)
@@ -314,7 +303,7 @@ class FbusCodec(_FamilyCheck, unittest.TestCase):
     def test_contract_units(self):
         # API rules no driver vector expresses: a refused SYNC_WRITE or a too-small buffer leaves the
         # output untouched; SYNC_WRITE ids must be strictly ascending.
-        _need_cc(self)
+        hostbuild.need_compiler(self)
         result = hostbuild.run(hostbuild.build_guards(), "unit")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("unit: 0 failures", result.stdout)
@@ -573,7 +562,7 @@ class RunEncoding(unittest.TestCase):
     def test_the_c_runner_refuses_a_broken_run_set(self):
         # A run set that skips, repeats or leaves out values is an unreadable file to the runner, never
         # a smaller domain it passes.
-        _need_cc(self)
+        hostbuild.need_compiler(self)
         binary = hostbuild.build_guards()
         with open(os.path.join(GUARDS, "edge.json"), encoding="utf-8") as fh:
             text = fh.read()

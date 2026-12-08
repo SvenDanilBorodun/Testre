@@ -97,7 +97,7 @@ def importtime(py, modules, timeout_s=600):
 def fsm_attempt(py, work, timeout_s=300):
     """Run the recorder's FSM smoke until it stops on something that is not a missing module."""
     script = sc.reference("RECORD_FSM_SMOKE")
-    env = sc.child_env({"PYTHONPATH": os.path.join(sc.REPO, *sc.REFERENCE_FILES["SERVER_PACKAGE_PARENT"].split("/")),
+    env = sc.child_env({"PYTHONPATH": sc.reference("SERVER_PACKAGE_PARENT"),
                         "EDUBOTICS_SMOKE_ROOT": os.path.join(work, "s7-fsm-smoke"), "HF_HUB_OFFLINE": "1"})
     stub, runs = [], []
     started = time.monotonic()

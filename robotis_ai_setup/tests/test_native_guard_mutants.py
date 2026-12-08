@@ -22,7 +22,7 @@ _TESTS = os.path.dirname(os.path.abspath(__file__))
 if _TESTS not in sys.path:
     sys.path.insert(0, _TESTS)
 
-from test_native_guard_vectors import VARIANTS, _need_cc, hostbuild, run_family  # noqa: E402
+from test_native_guard_vectors import VARIANTS, hostbuild, run_family  # noqa: E402
 
 _CORE = os.path.join(os.path.dirname(_TESTS), "..", "native", "firmware", "core")
 
@@ -106,7 +106,7 @@ class Mutants(unittest.TestCase):
 
     def test_a_mutant_cannot_reach_a_firmware_build(self):
         # Without BP_HOST_BUILD a mutant does not compile (the #error guard in both core files).
-        _need_cc(self)
+        hostbuild.need_compiler(self)
         cc = hostbuild.compiler()
         with tempfile.TemporaryDirectory() as tmp:
             for source in ("fbus.c", "guards.c"):

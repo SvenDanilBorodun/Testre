@@ -66,8 +66,7 @@ def is_append(name, fields):
 
 class LostOnTheWire(unittest.TestCase):
     def setUp(self):
-        if hostbuild.compiler() is None:
-            self.skipTest("no C compiler")
+        hostbuild.need_compiler(self)
         self.rig = armlink_rig.RailRig(POSE)
         self.addCleanup(self.rig.close)
         self.driver = armlink_rig.DriverRail(POSE)
@@ -169,8 +168,7 @@ class LostOnTheWire(unittest.TestCase):
 
 class ServoDropsOut(unittest.TestCase):
     def test_a_servo_that_overheats_mid_motion_stops_the_arm(self):
-        if hostbuild.compiler() is None:
-            self.skipTest("no C compiler")
+        hostbuild.need_compiler(self)
         rig = armlink_rig.RailRig(POSE)
         self.addCleanup(rig.close)
         # 15 s at 100 points/s: more than the board's queue, so the rail still has APPENDs to send

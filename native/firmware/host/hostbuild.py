@@ -77,6 +77,19 @@ def compiler():
     return shutil.which(os.environ.get("CC", "cc"))
 
 
+def need_compiler(test, what="the firmware core"):
+    """For a ``unittest.TestCase`` that needs the C compiler: return when there is one. Without one the
+    test is skipped with its reason on a workstation and FAILS under GitHub Actions, so a runner that lost
+    its compiler never turns the C side's checks into silent skips (review CI-20). Every native test that
+    needs the compiler asks this, and nothing else decides it (``test_native_compiler_required.py``)."""
+    if compiler() is not None:
+        return
+    reason = f"no C compiler ({os.environ.get('CC', 'cc')}) on PATH: {what} is not checked here"
+    if os.environ.get("GITHUB_ACTIONS"):
+        test.fail(reason)
+    test.skipTest(reason)
+
+
 def build(extra_flags=()):
     """Compile ``bp_host`` once per flag set and process; returns the binary's path."""
     key = tuple(extra_flags)

@@ -336,7 +336,7 @@ class SpikeProcessesRealProcess(unittest.TestCase):
     def test_swap_loop_both_shapes_lose_nothing(self):
         import subprocess
         base = tempfile.mkdtemp()
-        env = sc.child_env({"PYTHONPATH": os.path.join(_REPO, "physical_ai_tools", "physical_ai_server")})
+        env = sc.child_env({"PYTHONPATH": sc.reference("SERVER_PACKAGE_PARENT")})
         try:
             for mode in ("rename", "generation"):
                 res = subprocess.run([sys.executable, os.path.join(_WIN, "probes", "swap_loop.py"), "--base",

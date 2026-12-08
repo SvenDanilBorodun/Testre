@@ -319,10 +319,16 @@ class GroupsAndPins(unittest.TestCase):
         stack = [s["spike"] for s in sc.load_groups()["stack"]]
         self.assertEqual(stack[0], "S7")
 
-    def test_every_reference_file_exists(self):
-        for name, rel in sc.REFERENCE_FILES.items():
+    def test_every_reference_a_spike_reads_exists(self):
+        # The names come from the spikes' own calls; the paths from native/protocol/reference_paths.py.
+        names = set()
+        for path in glob.glob(os.path.join(_REPO, "native", "spikes", "**", "*.py"), recursive=True):
+            names |= set(re.findall(r"\bsc\.reference\(\"([A-Z_]+)\"\)", _read(path)))
+        self.assertGreaterEqual(names, {"DATASET_PATHS", "DATEN_SMOKE", "RECORD_FSM_SMOKE", "SERVER_PACKAGE_PARENT",
+                                        "WIN_CAMERA"})
+        for name in sorted(names):
             with self.subTest(name=name):
-                self.assertTrue(os.path.exists(sc.reference(name)), rel)
+                self.assertTrue(os.path.exists(sc.reference(name)), name)
 
     def test_the_spike_lock_is_hashed_binary_and_curated(self):
         path = os.path.join(_WIN, "stack", "spike-lock-cp313-win.txt")

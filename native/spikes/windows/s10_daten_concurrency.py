@@ -35,7 +35,7 @@ IS_WINDOWS = sys.platform == "win32"
 
 
 def stack_env(work):
-    parent = os.path.join(sc.REPO, *sc.REFERENCE_FILES["SERVER_PACKAGE_PARENT"].split("/"))
+    parent = sc.reference("SERVER_PACKAGE_PARENT")
     path = [parent]
     if IS_WINDOWS:
         path.insert(0, os.path.join(sc.HERE, "probes", "shims"))   # never on POSIX: it would shadow fcntl
@@ -60,7 +60,7 @@ def body(spike, args, log):
     numbers = sc.last_json_line(ds.out)
     spike.metric("daten_smoke", {"rc": ds.rc, "timed_out": ds.timed_out, "seconds": round(ds.seconds, 1),
                                  "numbers": numbers, "tail": ds.tail(30)[-3000:]})
-    spike.check("daten_smoke", "daten_smoke.py passes on Windows (fcntl stand-in)",
+    spike.check("daten_smoke", "Daten's smoke test passes on Windows (fcntl stand-in)",
                 "passed" if ds.ok else ("timed out" if ds.timed_out else f"exit {ds.rc}: {ds.tail(2)}")[:380],
                 ds.ok, ds.tail(30)[-3900:])
 

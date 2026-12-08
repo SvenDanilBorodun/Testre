@@ -66,8 +66,7 @@ def writable_from(link, depth=3):
 
 class DiscoveryCase(unittest.TestCase):
     def setUp(self):
-        if hostbuild.compiler() is None:
-            self.skipTest("no C compiler")
+        hostbuild.need_compiler(self)
         self.world = W.World()
         self.addCleanup(self.world.close)
 

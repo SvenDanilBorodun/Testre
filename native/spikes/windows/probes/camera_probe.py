@@ -14,7 +14,7 @@ there) without running the package's ``__init__``; nothing of it is changed.
 A later spike (the camera design's S-CAM-1…9, not decided) adds a ``probe_<name>`` here and a row
 in ``s16_msmf.py::PROBES``; nothing else changes.
 
-    python camera_probe.py --probe backends|privacy|capture_today --gui-app <dir> [--seconds 5]
+    python camera_probe.py --probe backends|privacy|capture_today --win-camera <file> [--seconds 5]
 """
 
 from __future__ import annotations
@@ -22,17 +22,18 @@ from __future__ import annotations
 import argparse
 import importlib.util
 import json
+import os
 import sys
 import time
 import traceback
 import types
 
 
-def load_win_camera(gui_app_dir):
+def load_win_camera(path):
     pkg = types.ModuleType("eb_spike_gui_app")
-    pkg.__path__ = [gui_app_dir]
+    pkg.__path__ = [os.path.dirname(path)]
     sys.modules["eb_spike_gui_app"] = pkg
-    spec = importlib.util.spec_from_file_location("eb_spike_gui_app.win_camera", f"{gui_app_dir}/win_camera.py")
+    spec = importlib.util.spec_from_file_location("eb_spike_gui_app.win_camera", path)
     module = importlib.util.module_from_spec(spec)
     sys.modules["eb_spike_gui_app.win_camera"] = module
     spec.loader.exec_module(module)
@@ -51,7 +52,7 @@ def probe_backends(args):
 
 
 def probe_privacy(args):
-    wc = load_win_camera(args.gui_app)
+    wc = load_win_camera(args.win_camera)
     return {"camera_privacy_blocked": wc.camera_privacy_blocked()}
 
 
@@ -74,7 +75,7 @@ def _read_for(cap, seconds):
 def probe_capture_today(args):
     """Today's capture parameters on the cameras Windows lists: ``open_capture`` at 640 x 480 @ 30
     (the gripper/legacy path) and ``open_scene_capture`` (the tower's 1920 x 1080 mode)."""
-    wc = load_win_camera(args.gui_app)
+    wc = load_win_camera(args.win_camera)
     cams = wc.list_windows_cameras()
     out = {"cameras": [getattr(c, "__dict__", str(c)) for c in cams], "runs": []}
     for cam in cams[: args.max_cameras]:
@@ -101,7 +102,7 @@ def probe_capture_today(args):
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--probe", required=True)
-    p.add_argument("--gui-app", required=True)
+    p.add_argument("--win-camera", required=True)
     p.add_argument("--seconds", type=float, default=5.0)
     p.add_argument("--max-cameras", type=int, default=3)
     a = p.parse_args()

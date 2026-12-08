@@ -6,8 +6,9 @@
 
 1. Every code whose ``displayed`` flag is set has a sentence and the not-displayed codes have none — exactly
    ``empty_trajectory``, ``traj_done``, ``stop_done``, ``probe_result``, ``boot``, ``leader_ok``,
-   ``ipc_overflow`` and ``ok``. An arm-link code the protocol schema does not number yet (``PENDING_CODES``:
-   the rail's ``traj_aborted``) has its sentence already, and only until the schema numbers it.
+   ``ipc_overflow`` and ``ok``. An arm-link code the protocol schema does not number yet (``PENDING_CODES``,
+   empty today) has its sentence already, and only until the schema numbers it; the rail's ``traj_aborted`` was
+   one and is numbered now (code 126), displayed like any other.
 2. Every sentence passes the rules of ``.github/scripts/german_detail_lint.py`` — ``TRANSLITERATIONS`` on every
    sentence, before the language test, then no English sentence — and every sentence written for the native
    product (not ported) classifies as German by ``GERMAN_CHARS`` / ``GERMAN_WORDS``.
@@ -25,6 +26,7 @@ import itertools
 import os
 import sys
 import unittest
+from unittest import mock
 
 _REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 for _p in (os.path.join(_REPO, "native", "devboard"), os.path.join(_REPO, "native", "protocol"),
@@ -113,14 +115,40 @@ class Displayed(unittest.TestCase):
         self.assertEqual(set(texts_de.EXTRA_KEYS), {"remedy_edge", "remedy_wrongway"})
 
     def test_a_pending_code_has_its_sentence_until_the_schema_numbers_it(self):
-        # The rail's abort event is an arm-link code bp_schema does not number yet. Once it does, this test
-        # fails: the code then leaves PENDING_CODES and is displayed like any other.
-        self.assertEqual(texts_de.PENDING_CODES, {rail.ABORTED})
+        # An arm-link code bp_schema does not number yet is answered by name. Once the schema numbers it, this
+        # test fails: the code then leaves PENDING_CODES and is displayed like any other.
         for name in texts_de.PENDING_CODES:
             with self.subTest(name):
                 self.assertNotIn(name, codes.BY_NAME, "numbered now: remove it from PENDING_CODES")
-                self.assertTrue(texts_de.sentence(name).startswith("[WARNUNG] "))
+                self.assertTrue(texts_de.sentence(name))
                 self.assertIn(name, texts_de.keys())
+
+    def test_the_reminder_fires_once_a_pending_code_is_numbered(self):
+        # The mechanism for the next pending code: answered by name while bp_schema lacks it, and the test above
+        # fails the moment the schema numbers it while it is still listed as pending.
+        fake = "future_armlink_code"
+        text = "[WARNUNG] Eine künftige Meldung des Roboterarms."
+        with mock.patch.dict(texts_de._SENTENCES, {fake: text}), \
+                mock.patch.object(texts_de, "PENDING_CODES", frozenset({fake})):
+            self.assertEqual(texts_de.sentence(fake), text)
+            self.assertIn(fake, texts_de.keys())
+            self.assertEqual(self._run_reminder(), 0)
+            numbered = codes.Code(250, fake, "event", True, fake)
+            with mock.patch.dict(codes.BY_NAME, {fake: numbered}), mock.patch.dict(codes.BY_VALUE, {250: numbered}):
+                self.assertEqual(self._run_reminder(), 1)
+
+    @staticmethod
+    def _run_reminder():
+        result = unittest.TestResult()
+        Displayed("test_a_pending_code_has_its_sentence_until_the_schema_numbers_it").run(result)
+        return len(result.failures) + len(result.errors)
+
+    def test_the_rails_abort_is_numbered_and_displayed(self):
+        entry = codes.BY_NAME[rail.ABORTED]
+        self.assertEqual((entry.value, entry.kind, entry.displayed), (126, "event", True))
+        self.assertNotIn(rail.ABORTED, texts_de.PENDING_CODES)
+        self.assertEqual(texts_de.sentence(126), texts_de.sentence(rail.ABORTED))
+        self.assertTrue(texts_de.sentence(126).startswith("[WARNUNG] "))
 
     def test_the_not_displayed_codes_have_none(self):
         self.assertEqual({c.name for c in codes.CODES if not c.displayed}, NOT_DISPLAYED)

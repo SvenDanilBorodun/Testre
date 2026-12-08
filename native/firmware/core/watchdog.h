@@ -1,0 +1,65 @@
+/*
+ * Copyright 2026 Sven Danil Borodun (EduBotics). All rights reserved.
+ *
+ * Proprietary and confidential. Licensed under the EduBotics End-User
+ * Licence Agreement; see LICENSE at the repository root.
+ */
+/*
+ * The kernel's watchdogs (spec B, B08; appendix protocol §5.5). Pure: the clock and the readings
+ * are the caller's. Portable C11, <stdint.h> fixed-width types only.
+ *
+ * Read-fail latch (G11, the driver's _read_tick): a cycle with a servo missing after the retry
+ * starts (or continues) a miss window; BUS_FAULT latches once it has lasted READ_FAIL_STOP (1.0 s)
+ * by the board's clock; it is cleared only by a full read (after that cycle's STATE).
+ *
+ * Heartbeat (link) watchdog: `last_hb` = the board time of the last HEARTBEAT (boot time at boot;
+ * only HEARTBEATs move it, never a HELLO). Expired at now − last_hb ≥ T_LINK. Motion starts only
+ * with a HEARTBEAT of the current session younger than T_LINK (`link_stale` otherwise, FX-C5).
+ * TELEOP stream watchdog: now − max(last accepted setpoint, mode entry) ≥ T_STREAM. Idle torque-off
+ * (owner R5): now − last_hb ≥ T_IDLE_TORQUE_OFF, once per silence (a HEARTBEAT re-arms it).
+ */
+#ifndef BP_WATCHDOG_H
+#define BP_WATCHDOG_H
+
+#include <stdint.h>
+
+#include "generated/bp_arm_spec.h"
+
+#define BP_RF_NONE 0u
+#define BP_RF_LATCH 1u /* latch BUS_FAULT in this cycle */
+#define BP_RF_CLEAR 2u /* a full read under the latch: clear it after this cycle's STATE */
+
+typedef struct {
+    int64_t since_us; /* the first cycle of the current miss window (-1: none) */
+} bp_read_fail_t;
+
+void bp_read_fail_init(bp_read_fail_t *rf);
+
+/* One cycle's verdict: missed_mask = the servos missing after the retry, latched = BUS_FAULT up. */
+uint8_t bp_read_fail_update(bp_read_fail_t *rf, int64_t now_us, uint8_t missed_mask, uint8_t latched);
+
+typedef struct {
+    int64_t last_hb_us;
+    uint8_t hb_this_session; /* a HEARTBEAT of the current session has arrived */
+    int64_t stream_ref_us;   /* TELEOP: max(the last accepted setpoint, the mode entry) */
+    int64_t t_link_us;
+    int64_t t_stream_us;
+    uint8_t idle_fired;      /* the idle torque-off ran in this silence */
+} bp_watch_t;
+
+void bp_watch_init(bp_watch_t *w, int64_t boot_us);
+
+/* A HEARTBEAT of the current session at board time rx_us. */
+void bp_watch_heartbeat(bp_watch_t *w, int64_t rx_us);
+
+/* A new session (HELLO): the session's heartbeat is still to come; the clocks do not move. */
+void bp_watch_session(bp_watch_t *w);
+
+/* May motion start now (TRAJ, MODE TELEOP/SETPOINT)? */
+int bp_watch_link_fresh(const bp_watch_t *w, int64_t now_us);
+
+int bp_watch_link_expired(const bp_watch_t *w, int64_t now_us);
+int bp_watch_stream_expired(const bp_watch_t *w, int64_t now_us);
+int bp_watch_idle_due(const bp_watch_t *w, int64_t now_us);
+
+#endif /* BP_WATCHDOG_H */

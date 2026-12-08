@@ -17,6 +17,7 @@ Outputs (each with a "GENERATED — do not edit" notice):
   native/firmware/core/generated/bp_arm_spec.h                      the arm spec for the firmware (B07a)
   native/protocol/edubotics_boardproto/arm_spec_gen.py              the arm spec for the app (B07a)
   native/protocol/vectors/guards/*.json                             the guard vectors (gen_guard_vectors.py)
+  native/protocol/vectors/executor/*.json                           the kernel vectors (gen_kernel_vectors.py, B08)
 
 The arm spec comes from ``arm_spec.py`` and the guard vectors from today's driver through
 ``vectors/gen_guard_vectors.py``; ``render_all`` keeps returning the protocol's own artefacts and
@@ -1848,6 +1849,69 @@ def validate_arm_spec(a):
         raise ValueError("register 40 takes {0, 1} in every variant (owner R5)")
     if a.PHASE_EXPECTED:
         raise ValueError("the per-model Phase byte check has no firmware code yet: B9's record brings it")
+    validate_kernel_spec(a)
+
+
+def tracker_laws(a, scale_pct=100):
+    """The tracker's integer laws per joint (sim/tracker2.py ``_Law``): ``(law, stop)``, each a dict of
+    Vq, Aq, Jq, Ac, Ae, Ac2, Ae2. ``scale_pct`` scales Vq and Aq as CONFIG key 4 does (never the stop)."""
+    nv = a.TRACKER_NV
+
+    def law(vq, aq, jq):
+        ac = (aq * aq) // (2 * jq) + aq * nv
+        ae = (aq * aq) // jq + aq * nv
+        return {"Vq": vq, "Aq": aq, "Jq": jq, "Ac": ac, "Ae": ae, "Ac2": ac * ac, "Ae2": ae * ae}
+
+    out = []
+    for j in range(len(a.SERVO_IDS)):
+        vq = max(1, a.TRACKER_VQ[j] * scale_pct // 100)
+        aq = max(1, a.TRACKER_AQ[j] * scale_pct // 100)
+        out.append((law(vq, aq, a.TRACKER_JQ[j]), law(a.TRACKER_VQ[j], a.TRACKER_STOP_AQ, a.TRACKER_STOP_JQ)))
+    return out
+
+
+def tracker_isqrt32_ok(a, scale_pct=100):
+    """``(ok, worst)``: every radicand the tracker can form stays below 2³¹ for these limits and the bands
+    ``SETPOINT_WINDOWS`` (sim/tracker2.py ``isqrt32_ok``), so the firmware's 32-bit square root is exact."""
+    worst = 0
+    for j, (law, stop) in enumerate(tracker_laws(a, scale_pct)):
+        lo, hi = a.SETPOINT_WINDOWS[j]
+        d = (hi - lo) * a.TRACKER_Q
+        for L in (law, stop):
+            worst = max(worst, L["Ac2"] + 2 * d * L["Aq"], L["Ae2"] + 2 * d * L["Aq"])
+    return worst < (1 << 31), worst
+
+
+def validate_kernel_spec(a):
+    """The kernel constants the C core relies on (B08); a violation stops the render."""
+    n = len(a.SERVO_IDS)
+    for name in ("SETPOINT_V_TICKS_S", "TRACKER_VQ", "TRACKER_AQ", "TRACKER_JQ", "SETPOINT_WINDOWS"):
+        if len(getattr(a, name)) != n:
+            raise ValueError(f"arm_spec.{name} does not have one entry per servo")
+    if a.A_STOP_TICKS_S2 != a.ACCELERATION_MOVING * 100:
+        raise ValueError("A_STOP is MOVING's Acceleration × 100 (appendix protocol §5.4): re-derive both together")
+    for name in ("ACCELERATION_MOVING", "ACCELERATION_TELEOP", "ACCELERATION_SETPOINT"):
+        if not 1 <= getattr(a, name) <= 254:
+            raise ValueError(f"arm_spec.{name} outside the Acceleration register")
+    if any(not 0 < v <= a.GOAL_SPEED_CAP_STEPS for v in a.SETPOINT_V_TICKS_S):
+        raise ValueError("R1's V_j must lie in 1 … Goal_Speed")
+    for lo, hi in a.SETPOINT_WINDOWS:
+        if not a.GOAL_EDGE_MARGIN_TICKS <= lo < hi <= a.TICKS_PER_REV - 1 - a.GOAL_EDGE_MARGIN_TICKS:
+            raise ValueError(f"setpoint window {(lo, hi)} outside the command band")
+    if not 0 < a.SPAN_MIN_US < a.SPAN_MAX_US or a.GENERATOR_GRACE_US <= 0 or a.H_TELE_US <= 0:
+        raise ValueError("the generator's spans")
+    for name, (lo, hi), default_us in (("LINK_TIMEOUT_MS_RANGE", a.LINK_TIMEOUT_MS_RANGE, a.T_LINK_US),
+                                       ("TELEOP_TIMEOUT_MS_RANGE", a.TELEOP_TIMEOUT_MS_RANGE, a.T_STREAM_US)):
+        if not 0 < lo <= hi or hi * 1000 != default_us:
+            raise ValueError(f"arm_spec.{name}: the default is the range's upper end (tighten only)")
+    if tuple(a.TRACKER_SCALE_PCT_RANGE) != (20, 100):
+        raise ValueError("TRACKER_SCALE_PCT runs 20 … 100 (appendix protocol §3.2)")
+    if a.STOP_KEY_DEBOUNCE_CYCLES < 1 or a.EXECUTOR_QUEUE_POINTS < 60:
+        raise ValueError("the debounce and the executor queue")
+    ok, worst = tracker_isqrt32_ok(a)
+    if not ok:
+        raise ValueError(f"isqrt32_ok: the tracker's largest radicand {worst} is not below 2^31 "
+                         "(the firmware's 32-bit square root would be wrong for these limits)")
 
 
 def _for_arm_spec(header):
@@ -1943,6 +2007,34 @@ def render_arm_spec_h(a):
     define("BP_PASSTHROUGH_WRITE_MASK_HI", f"0x{pass_hi:08X}u", "registers 32..63")
     define("BP_PASSTHROUGH_REG40_N", len(a.PASSTHROUGH_REG40_VALUES))
     define("BP_PASSTHROUGH_REG40_INIT", _c_init(a.PASSTHROUGH_REG40_VALUES))
+    out.append("\n/* the kernel (B08; appendix protocol §5): the per-mode Acceleration, the stop generator, the\n"
+               " * watchdogs, the BOOT key, the event rates (compiled in, no wire switch: D-B10) */\n")
+    for name in ("ACCELERATION_MOVING", "ACCELERATION_TELEOP", "ACCELERATION_SETPOINT", "A_STOP_TICKS_S2",
+                 "T_STOP_CAP_US", "EXECUTOR_QUEUE_POINTS", "T_LINK_US", "T_STREAM_US", "T_IDLE_TORQUE_OFF_US",
+                 "STOP_KEY_DEBOUNCE_CYCLES", "PROBE_RETRY_US", "SETPOINT_REFUSED_EVENT_US", "STATUS_BITS_EVENT_US",
+                 "HEALTH_WARN_TEMP_C", "HEALTH_WARN_CURRENT_RAW", "HEALTH_WARN_CURRENT_US", "HEALTH_WARN_VOLTAGE_DV",
+                 "HEALTH_WARN_EVENT_US"):
+        define(f"BP_{name}", getattr(a, name))
+    define("BP_LINK_TIMEOUT_MS_MIN", a.LINK_TIMEOUT_MS_RANGE[0])
+    define("BP_LINK_TIMEOUT_MS_MAX", a.LINK_TIMEOUT_MS_RANGE[1])
+    define("BP_TELEOP_TIMEOUT_MS_MIN", a.TELEOP_TIMEOUT_MS_RANGE[0])
+    define("BP_TELEOP_TIMEOUT_MS_MAX", a.TELEOP_TIMEOUT_MS_RANGE[1])
+    out.append("\n/* the target generator and SETPOINT's acceptance R0–R4 (§5.4; owner MD1/MD2) */\n")
+    for name in ("GENERATOR_GRACE_US", "H_TELE_US", "SPAN_MIN_US", "SPAN_MAX_US"):
+        define(f"BP_{name}", getattr(a, name))
+    define("BP_SETPOINT_V_INIT", _c_init(a.SETPOINT_V_TICKS_S), "R1's V_j, ticks/s")
+    define("BP_SETPOINT_LO_INIT", _c_init(w[0] for w in a.SETPOINT_WINDOWS), "W_j = the window ∩ the command band")
+    define("BP_SETPOINT_HI_INIT", _c_init(w[1] for w in a.SETPOINT_WINDOWS))
+    out.append("\n/* the tracker (§5.4 „Tracker\"; owner MD6/MD8; compiled only with BP_TRACKER): Q8 per 10 ms cycle.\n"
+               " * The render asserted isqrt32_ok for this table (largest radicand "
+               f"{tracker_isqrt32_ok(a)[1]} < 2^31). */\n")
+    define("BP_TRACKER_VQ_INIT", _c_init(a.TRACKER_VQ))
+    define("BP_TRACKER_AQ_INIT", _c_init(a.TRACKER_AQ))
+    define("BP_TRACKER_JQ_INIT", _c_init(a.TRACKER_JQ))
+    for name in ("TRACKER_STOP_AQ", "TRACKER_STOP_JQ", "TRACKER_NV", "TRACKER_NLIN", "TRACKER_Q"):
+        define(f"BP_{name}", getattr(a, name))
+    define("BP_TRACKER_SCALE_PCT_MIN", a.TRACKER_SCALE_PCT_RANGE[0])
+    define("BP_TRACKER_SCALE_PCT_MAX", a.TRACKER_SCALE_PCT_RANGE[1])
     out.append("\n#endif /* BP_ARM_SPEC_H */\n")
     return "".join(out)
 
@@ -1998,10 +2090,32 @@ def _guard_vectors():
     return gen_guard_vectors
 
 
-def generated_files():
-    """Every generated file beside the protocol codec: the arm spec and the guard vectors."""
+def _kernel_vectors():
+    """The kernel-vector generator (``vectors/gen_kernel_vectors.py``, B08), imported on first use."""
+    vectors = os.path.join(HERE, "vectors")
+    for path in (HERE, vectors):
+        if path not in sys.path:
+            sys.path.insert(0, path)
+    import gen_kernel_vectors  # noqa: PLC0415
+    return gen_kernel_vectors
+
+
+def generated_files(fast=True):
+    """Every generated file beside the protocol codec: the arm spec, the guard vectors and the kernel
+    vectors. The kernel vectors are computed by the references from ``arm_spec_gen.py`` as it is on disk:
+    while that file is itself stale they are returned unchanged (the arm spec's drift is reported, and a
+    second run renders them from the new values). ``fast`` reuses a fuzz block's stored hash while its
+    parameters are unchanged (``gen_kernel_vectors.render_all``)."""
     out = render_arm_spec_all()
     out.update(_guard_vectors().render_all())
+    kernel = _kernel_vectors()
+    if _read(OUT_ARM_SPEC_PY) == out[OUT_ARM_SPEC_PY]:
+        out.update(kernel.render_all(fast=fast))
+    else:
+        print("note: the kernel vectors follow arm_spec_gen.py — run render.py once more", file=sys.stderr)
+        for family in kernel.FAMILIES:
+            rel = os.path.join(kernel.OUT_DIR, f"{family}.json")
+            out[rel] = _read(rel) or ""
     return out
 
 

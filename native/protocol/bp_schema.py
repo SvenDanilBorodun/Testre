@@ -440,6 +440,16 @@ ENUMS = {
     "mode": {"hold": 0, "teleop": 1, "setpoint": 2, "teleop_onboard": 3},
     "stop_kind": {"path_decel": 0, "hold_commanded": 1, "hold_measured": 2},
     "config_key": {"collision_scope_add": 1, "link_timeout_ms": 2, "teleop_timeout_ms": 3, "tracker_scale_pct": 4},
+    # HELLO_ACK / STATE / DIAG_STATE_RING_ITEM `kernel_state` (appendix protocol §5.1, in its order; B08).
+    "kernel_state": {"boot_probing": 0, "bus_silent": 1, "provision_fault": 2, "limp": 3, "hold": 4,
+                     "mixed_torque": 5, "moving": 6, "stopping": 7, "teleop": 8, "setpoint": 9,
+                     "passthrough": 10, "update": 11},
+    # EVENT setpoint_refused data[0]: the rule a refused SETPOINT failed (§5.4 R0–R4; 5 = outside mode
+    # TELEOP/SETPOINT). data[1] = frames refused since the previous event; for rule 5, data[2] = the
+    # refusal code (`latched` when a latch ended or blocks the mode, else `bad_mode`).
+    "setpoint_rule": {"r0": 0, "r1": 1, "r2": 2, "r3": 3, "r4": 4, "outside_mode": 5},
+    # EVENT health_warn data[0] (main spec §8.4); data[1] = the reading (°C, raw current, 0.1 V).
+    "health_warn_kind": {"temperature": 1, "current": 2, "voltage": 3},
     "diag_shape": {"sr56x6": 1, "sr56x15": 2, "health_one": 3, "sr_sw": 4, "sr15_sw": 5},
     "link_state": {"absent": 0, "connecting": 1, "ok": 2, "lost": 3},
     "teleop_state": {"off": 0, "prepared": 1, "on": 2, "lost": 3},
@@ -459,6 +469,12 @@ BITS = {
     "traj_flags": {"from_current": 0, "append": 1},                    # TRAJ.flags (0 = JUMP)
     "state_flags": {"bus_fault": 0, "executing": 1, "detector_armed": 2, "link_ok": 3, "probe_ok": 4,
                     "stop_key_down": 5},                               # STATE.flags
+    # STATE / DIAG_STATE_RING_ITEM `latch_mask`, CLEAR_LATCH `mask` (appendix protocol §5.1; B08).
+    "latch": {"collision": 0, "link_lost": 1, "teleop_lost": 2, "setpoint_lost": 3, "tracking_stop": 4,
+              "bus_fault": 5, "servo_torque_lost": 6, "runaway": 7, "restart_hold": 8, "stop_key": 9,
+              "idle_torque_off": 10},
+    # CONFIG key 1 COLLISION_SCOPE_ADD `value`: the modes added to the collision stop's scope (B16 arms it).
+    "collision_scope": {"setpoint": 0, "program": 1},
 }
 
 # ── codes (appendix protocol §4.1; u16, the names are the stable contract) ─

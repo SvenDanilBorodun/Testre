@@ -705,6 +705,15 @@ class SimBus:
         s.p = math.floor(s.p + 0.5) + d
         s.w = 0.0
 
+    def place(self, sid: int, tick: int) -> None:
+        """The joint standing at ``tick`` as if it had always been there (B08): moved there the short
+        way and, when energised, holding there (its goal register and its planner at ``tick``)."""
+        self.force_present(sid, tick)
+        s = self.servo(sid)
+        if s.reg[REG_TORQUE_ENABLE]:
+            _put(s.reg, REG_GOAL, 2, s.present())
+            s._torque_changed()
+
     def move_by(self, sid: int, ticks: float) -> None:
         """Turn the joint by hand by ``ticks``."""
         self._integrate(self.clock.now_us)

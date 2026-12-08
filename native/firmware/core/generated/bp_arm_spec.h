@@ -168,4 +168,51 @@
 #define BP_PASSTHROUGH_REG40_N 1
 #define BP_PASSTHROUGH_REG40_INIT {0}
 
+/* the kernel (B08; appendix protocol §5): the per-mode Acceleration, the stop generator, the
+ * watchdogs, the BOOT key, the event rates (compiled in, no wire switch: D-B10) */
+#define BP_ACCELERATION_MOVING 50
+#define BP_ACCELERATION_TELEOP 50
+#define BP_ACCELERATION_SETPOINT 50
+#define BP_A_STOP_TICKS_S2 5000
+#define BP_T_STOP_CAP_US 2000000
+#define BP_EXECUTOR_QUEUE_POINTS 512
+#define BP_T_LINK_US 1000000
+#define BP_T_STREAM_US 1000000
+#define BP_T_IDLE_TORQUE_OFF_US 300000000
+#define BP_STOP_KEY_DEBOUNCE_CYCLES 3
+#define BP_PROBE_RETRY_US 1000000
+#define BP_SETPOINT_REFUSED_EVENT_US 1000000
+#define BP_STATUS_BITS_EVENT_US 5000000
+#define BP_HEALTH_WARN_TEMP_C 60
+#define BP_HEALTH_WARN_CURRENT_RAW 231
+#define BP_HEALTH_WARN_CURRENT_US 10000000
+#define BP_HEALTH_WARN_VOLTAGE_DV 108
+#define BP_HEALTH_WARN_EVENT_US 5000000
+#define BP_LINK_TIMEOUT_MS_MIN 200
+#define BP_LINK_TIMEOUT_MS_MAX 1000
+#define BP_TELEOP_TIMEOUT_MS_MIN 200
+#define BP_TELEOP_TIMEOUT_MS_MAX 1000
+
+/* the target generator and SETPOINT's acceptance R0–R4 (§5.4; owner MD1/MD2) */
+#define BP_GENERATOR_GRACE_US 10000
+#define BP_H_TELE_US 30000
+#define BP_SPAN_MIN_US 5000
+#define BP_SPAN_MAX_US 100000
+#define BP_SETPOINT_V_INIT {1698, 2260, 1673, 1105, 1028, 2840} /* R1's V_j, ticks/s */
+#define BP_SETPOINT_LO_INIT {1024, 2048, 2048, 796, 1024, 2048} /* W_j = the window ∩ the command band */
+#define BP_SETPOINT_HI_INIT {3072, 3967, 3967, 3300, 3072, 3072}
+
+/* the tracker (§5.4 „Tracker"; owner MD6/MD8; compiled only with BP_TRACKER): Q8 per 10 ms cycle.
+ * The render asserted isqrt32_ok for this table (largest radicand 837846825 < 2^31). */
+#define BP_TRACKER_VQ_INIT {4347, 5786, 4283, 2829, 2632, 7270}
+#define BP_TRACKER_AQ_INIT {216, 608, 339, 404, 475, 384}
+#define BP_TRACKER_JQ_INIT {88, 203, 113, 179, 263, 154}
+#define BP_TRACKER_STOP_AQ 650
+#define BP_TRACKER_STOP_JQ 512
+#define BP_TRACKER_NV 2
+#define BP_TRACKER_NLIN 8
+#define BP_TRACKER_Q 256
+#define BP_TRACKER_SCALE_PCT_MIN 20
+#define BP_TRACKER_SCALE_PCT_MAX 100
+
 #endif /* BP_ARM_SPEC_H */

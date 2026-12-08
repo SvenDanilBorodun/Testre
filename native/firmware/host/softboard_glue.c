@@ -1,0 +1,231 @@
+/*
+ * Copyright 2026 Sven Danil Borodun (EduBotics). All rights reserved.
+ *
+ * Proprietary and confidential. Licensed under the EduBotics End-User
+ * Licence Agreement; see LICENSE at the repository root.
+ */
+/*
+ * The board core with the kernel attached, behind flat entry points (spec B, B08): what
+ * libbpkernel exports to the soft board (native/devboard/edubotics_devboard/softboard.py, ctypes)
+ * and what the trace replay runner (trace_replay.c) drives. Host only: it allocates, and its HAL
+ * is the caller's function pointers (one thread: the lock is a re-entrancy check).
+ */
+#include <stdlib.h>
+#include <string.h>
+
+#include "board.h"
+#include "guards.h"
+#include "kernel.h"
+#include "softboard_glue.h"
+
+struct bp_sb {
+    bp_board_t board;
+    bp_kernel_t kernel;
+    bp_hal_t hal;
+    bp_kernel_io_t io;
+    bp_sb_now_fn now;
+    bp_sb_write_fn link_write;
+    bp_sb_write_fn bus_send;
+    bp_sb_recv_fn bus_recv;
+    bp_sb_io0_fn io0;
+    int lock_depth;
+    int lock_errors;
+    int attached;
+};
+
+static int64_t hal_now(void *ctx)
+{
+    bp_sb_t *sb = ctx;
+    return sb->now();
+}
+
+static void hal_link_write(void *ctx, const uint8_t *data, size_t n)
+{
+    bp_sb_t *sb = ctx;
+    sb->link_write(data, n);
+}
+
+static void hal_bus_send(void *ctx, const uint8_t *data, size_t n)
+{
+    bp_sb_t *sb = ctx;
+    sb->bus_send(data, n);
+}
+
+static size_t hal_bus_recv(void *ctx, uint8_t *buf, size_t n, int64_t deadline_us, int64_t *first_byte_us)
+{
+    bp_sb_t *sb = ctx;
+    int64_t first = -1;
+    size_t got = sb->bus_recv(buf, n, deadline_us, &first);
+    if (got > 0 && first_byte_us != NULL) *first_byte_us = first;
+    return got;
+}
+
+static void hal_lock(void *ctx)
+{
+    bp_sb_t *sb = ctx;
+    if (sb->lock_depth++ != 0) sb->lock_errors++; /* the core never nests its lock */
+}
+
+static void hal_unlock(void *ctx)
+{
+    bp_sb_t *sb = ctx;
+    if (--sb->lock_depth != 0) sb->lock_errors++;
+}
+
+static int io_io0(void *ctx)
+{
+    bp_sb_t *sb = ctx;
+    return sb->io0 ? sb->io0() : 0;
+}
+
+bp_sb_t *bp_sb_new(void)
+{
+    return calloc(1, sizeof(bp_sb_t));
+}
+
+void bp_sb_free(bp_sb_t *sb)
+{
+    free(sb);
+}
+
+void bp_sb_init(bp_sb_t *sb, bp_sb_now_fn now, bp_sb_write_fn link_write, bp_sb_write_fn bus_send,
+                bp_sb_recv_fn bus_recv, bp_sb_io0_fn io0, uint32_t boot_id, uint32_t boot_count, uint32_t reset_reason,
+                int attach)
+{
+    bp_boot_info_t info;
+    memset(sb, 0, sizeof *sb);
+    sb->now = now;
+    sb->link_write = link_write;
+    sb->bus_send = bus_send;
+    sb->bus_recv = bus_recv;
+    sb->io0 = io0;
+    sb->hal.ctx = sb;
+    sb->hal.now_us = hal_now;
+    sb->hal.link_write = hal_link_write;
+    sb->hal.bus_send = hal_bus_send;
+    sb->hal.bus_recv = hal_bus_recv;
+    sb->hal.lock = hal_lock;
+    sb->hal.unlock = hal_unlock;
+    sb->io.ctx = sb;
+    sb->io.io0_low = io_io0;
+    memset(&info, 0, sizeof info);
+    info.boot_id = boot_id;
+    info.boot_count = boot_count;
+    info.build_number = 1;
+    info.chip_rev = 301;
+    info.reset_reason = (uint8_t)reset_reason;
+    info.mac[0] = 0x02;
+    info.mac[5] = 0x01;
+    memcpy(info.fw_version, "b1-host", 7);
+    info.git_sha[19] = 0x01;
+    bp_board_init(&sb->board, &sb->hal, &info);
+    sb->attached = attach != 0;
+    if (sb->attached) bp_kernel_attach(&sb->kernel, &sb->board, &sb->io);
+}
+
+void bp_sb_link_rx(bp_sb_t *sb, const uint8_t *data, size_t n)
+{
+    bp_board_link_rx(&sb->board, data, n);
+}
+
+void bp_sb_bus_tick(bp_sb_t *sb)
+{
+    bp_board_bus_tick(&sb->board);
+}
+
+int bp_sb_lock_errors(const bp_sb_t *sb)
+{
+    return sb->lock_errors;
+}
+
+void bp_sb_view(bp_sb_t *sb, int32_t out[BP_SB_VIEW_WORDS])
+{
+    bp_kernel_view_t v;
+    int k;
+    memset(out, 0, sizeof(int32_t) * BP_SB_VIEW_WORDS);
+    if (!sb->attached) return;
+    bp_kernel_view(&sb->kernel, &v);
+    out[0] = v.initialised;
+    out[1] = v.state;
+    out[2] = v.mode;
+    out[3] = v.torque_mask;
+    out[4] = v.torque_read_mask;
+    out[5] = v.latch;
+    out[6] = v.key_down;
+    out[7] = (int32_t)v.cycle;
+    out[8] = (int32_t)v.bus_progress;
+    out[9] = (int32_t)v.flash_epoch;
+    out[10] = (int32_t)v.queued;
+    for (k = 0; k < BP_ARM_N_SERVOS; k++) out[11 + k] = v.goal[k];
+}
+
+int bp_sb_flash_request(bp_sb_t *sb)
+{
+    return sb->attached ? bp_kernel_flash_request(&sb->kernel) : 1;
+}
+
+int bp_sb_flash_poll(bp_sb_t *sb)
+{
+    return sb->attached ? bp_kernel_flash_poll(&sb->kernel) : 0;
+}
+
+void bp_sb_flash_begin(bp_sb_t *sb)
+{
+    if (sb->attached) bp_kernel_flash_begin(&sb->kernel);
+}
+
+void bp_sb_flash_end(bp_sb_t *sb)
+{
+    if (sb->attached) bp_kernel_flash_end(&sb->kernel);
+}
+
+/* The monitor rule, flat (B09's link task calls bp_monitor_should_restart on the HAT). */
+bp_monitor_t *bp_sb_monitor_new(void)
+{
+    bp_monitor_t *m = calloc(1, sizeof *m);
+    if (m) bp_monitor_init(m);
+    return m;
+}
+
+void bp_sb_monitor_free(bp_monitor_t *m)
+{
+    free(m);
+}
+
+int bp_sb_monitor_sample(bp_monitor_t *m, uint32_t bus_progress, uint32_t flash_epoch, int64_t now_us,
+                         uint32_t kernel_state)
+{
+    return bp_monitor_should_restart(m, bus_progress, flash_epoch, now_us, (uint8_t)kernel_state);
+}
+
+
+/* The executor's MOVING path alone (B08 acceptance 7): a JUMP of n points (ticks n×6, t_us n) applied
+ * at board time 0, then one cycle at each of the m sample times — bp_exec_cycle, then the command clamp
+ * write_goals applies — into out (m×6). Returns the JUMP's result code. */
+int bp_sb_exec_jump(const int32_t *ticks, const int64_t *t_us, int n, const int64_t *sample_us, int m,
+                    int32_t *out)
+{
+    static bp_exec_t e;
+    static bp_traj_t t;
+    int32_t held[BP_ARM_N_SERVOS], goal[BP_ARM_N_SERVOS];
+    int i, k;
+    uint16_t result;
+    if (n < 1 || n > BP_TRAJ_POINTS_MAX) return -1;
+    memset(&t, 0, sizeof t);
+    t.n = (uint16_t)n;
+    for (i = 0; i < n; i++) {
+        t.points[i].t_us = (uint32_t)t_us[i];
+        for (k = 0; k < BP_ARM_N_SERVOS; k++) t.points[i].tick[k] = (int16_t)ticks[i * BP_ARM_N_SERVOS + k];
+    }
+    for (k = 0; k < BP_ARM_N_SERVOS; k++) held[k] = ticks[k];
+    bp_exec_init(&e, held);
+    result = bp_exec_apply(&e, &t, 0, held);
+    if (result != 0u) return result;
+    for (i = 0; i < m; i++) {
+        (void)bp_exec_cycle(&e, sample_us[i], goal);
+        bp_exec_note(&e, goal, sample_us[i]);
+        for (k = 0; k < BP_ARM_N_SERVOS; k++)
+            out[i * BP_ARM_N_SERVOS + k] = bp_cmd_clamp(goal[k], BP_GOAL_EDGE_MARGIN_TICKS);
+    }
+    return 0;
+}

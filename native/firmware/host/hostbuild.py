@@ -22,6 +22,7 @@ import atexit
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -51,6 +52,21 @@ CORE_SOURCES = [
     os.path.join(CORE, "board.c"),
     os.path.join(HERE, "core_harness.c"),
 ]
+# The board core with the kernel (B08): everything under core/ the prod and bench builds link.
+KERNEL_CORE_SOURCES = [
+    os.path.join(CORE, name) for name in (
+        "bp_frame.c", "generated/bp_msgs.c", "fbus.c", "guards.c", "busio.c", "probe.c", "diag.c", "board.c",
+        "executor.c", "generator.c", "tracker.c", "watchdog.c", "health.c", "monitor.c", "kernel.c")
+]
+GLUE_SOURCES = [os.path.join(HERE, "softboard_glue.c")]
+# The kernel's integer families (stop, generator, setpoint_validate, tracker, read_fail).
+KERNEL_VECTOR_SOURCES = [
+    os.path.join(CORE, name) for name in (
+        "generated/bp_msgs.c", "executor.c", "generator.c", "tracker.c", "watchdog.c")
+] + [os.path.join(HERE, "kernel_vectors.c")]
+# The plain build of the shared library the soft board loads with ctypes (an ASan library cannot be
+# loaded into a Python without the sanitizer runtime): spec B, B08 "plain -O1 -g".
+LIB_CFLAGS = ["-std=c11", "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-fPIC", "-shared"]
 RUN_ENV = {"UBSAN_OPTIONS": "halt_on_error=1:print_stacktrace=1", "ASAN_OPTIONS": "abort_on_error=0"}
 
 _BUILT: dict = {}
@@ -117,6 +133,54 @@ def build_core(variant):
         raise RuntimeError(f"build failed: {' '.join(cmd)}\n{result.stdout}{result.stderr}")
     _BUILT[key] = binary
     return binary
+
+
+def _compile(key, prefix, out_name, cmd_tail):
+    if key in _BUILT:
+        return _BUILT[key]
+    cc = compiler()
+    if cc is None:
+        raise FileNotFoundError("no C compiler (cc) on PATH")
+    outdir = tempfile.mkdtemp(prefix=prefix)
+    atexit.register(shutil.rmtree, outdir, True)
+    binary = os.path.join(outdir, out_name)
+    cmd = [cc, *cmd_tail, "-o", binary]
+    result = subprocess.run(cmd, capture_output=True, text=True)
+    if result.returncode != 0:
+        raise RuntimeError(f"build failed: {' '.join(cmd)}\n{result.stdout}{result.stderr}")
+    _BUILT[key] = binary
+    return binary
+
+
+def _kernel_defines(variant, tracker, defines):
+    return ["-DBP_HOST_BUILD", f"-DBP_VARIANT={int(variant)}", f"-DBP_TRACKER={1 if tracker else 0}",
+            *[f"-D{d}" for d in defines]]
+
+
+def build_kernel_lib(variant=1, tracker=False, defines=()):
+    """``libbpkernel`` (the board core with the kernel and the soft board's flat entry points) for one
+    variant, with or without the tracker: a plain ``-O1 -g`` shared library for ctypes."""
+    suffix = ".dylib" if sys.platform == "darwin" else ".so"
+    key = ("kernel_lib", int(variant), bool(tracker), tuple(defines))
+    return _compile(key, "bpkernel_", "libbpkernel" + suffix,
+                    [*LIB_CFLAGS, *_kernel_defines(variant, tracker, defines), "-I", CORE, "-I", HERE,
+                     *KERNEL_CORE_SOURCES, *GLUE_SOURCES])
+
+
+def build_replay(variant=1, tracker=False, extra_flags=()):
+    """The sanitised trace replay runner (``trace_replay.c``) for one variant (B08 acceptance 9)."""
+    key = ("replay", int(variant), bool(tracker), tuple(extra_flags))
+    return _compile(key, "trace_replay_", "trace_replay",
+                    [*CFLAGS, *extra_flags, *_kernel_defines(variant, tracker, ()), "-I", CORE, "-I", HERE,
+                     *KERNEL_CORE_SOURCES, *GLUE_SOURCES, os.path.join(HERE, "trace_replay.c")])
+
+
+def build_kernel_vectors(tracker=False, extra_flags=(), defines=()):
+    """The sanitised runner of the kernel's integer families (``kernel_vectors.c``)."""
+    key = ("kernel_vectors", bool(tracker), tuple(extra_flags), tuple(defines))
+    return _compile(key, "kernel_vectors_", "kernel_vectors",
+                    [*CFLAGS, *extra_flags, *_kernel_defines(1, tracker, defines), "-I", CORE,
+                     *KERNEL_VECTOR_SOURCES])
 
 
 def run(binary, *args, timeout=600):

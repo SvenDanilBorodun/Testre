@@ -183,6 +183,74 @@ FINGERPRINT_SLOTS = (
 PASSTHROUGH_WRITE_REGISTERS = (7, 8, 9, 10, 11, 12, 16, 17, 18, 28, 29, 30, 31, 32, 33, 36, 40, 55)
 PASSTHROUGH_REG40_VALUES = (0,)
 
+# ── the kernel (spec B, B08; appendix protocol §5): compiled constants, no wire switch (D-B10) ──
+# The per-mode Acceleration of the goal block (§5.2's table): 50 in every mode until X1 and X8
+# (owner MD3/MD5). Changing a cell is a Rule §2 change (ask-first). ENERGISE's seed keeps
+# WRITE_ACCELERATION with SEED_SPEED_STEPS.
+ACCELERATION_MOVING = 50
+ACCELERATION_TELEOP = 50
+ACCELERATION_SETPOINT = 50
+# PATH_DECEL (§5.4, FX-C4): A_STOP = MOVING's Acceleration × 100 steps/s² per LSB; T_stop is
+# capped at 2 s.
+A_STOP_TICKS_S2 = 5000
+T_STOP_CAP_US = 2_000_000
+EXECUTOR_QUEUE_POINTS = 512
+# The heartbeat (link) watchdog and the TELEOP stream watchdog (§5.5): 1.0 s, a CONFIG may only
+# lower them, to no less than 200 ms. The ranges are in ms, as CONFIG carries them.
+T_LINK_US = 1_000_000
+T_STREAM_US = 1_000_000
+LINK_TIMEOUT_MS_RANGE = (200, 1000)
+TELEOP_TIMEOUT_MS_RANGE = (200, 1000)
+# The idle torque-off (owner R5): 300 s after the last HEARTBEAT of any session while torqued.
+T_IDLE_TORQUE_OFF_US = 300_000_000
+# The BOOT key (owner R4): 3 consecutive low readings = pressed, 3 high = released.
+STOP_KEY_DEBOUNCE_CYCLES = 3
+# The boot probe is re-run every second while its verdict is not ok (§5.1).
+PROBE_RETRY_US = 1_000_000
+# A refused SETPOINT raises its event at most once per second (§3.4).
+SETPOINT_REFUSED_EVENT_US = 1_000_000
+# A servo's status bits raise an event at most once per 5 s (the driver's rate).
+STATUS_BITS_EVENT_US = 5_000_000
+# health_warn (main spec §8.4) — PROPOSED thresholds, the owner approves them at RG-H1/B2:
+# 60 °C; 1.5 A for 10 s (Present_Current counts 6.5 mA, so 231 raw); 10.8 V. One event per
+# servo and kind per 5 s.
+HEALTH_WARN_TEMP_C = 60
+HEALTH_WARN_CURRENT_RAW = 231
+HEALTH_WARN_CURRENT_US = 10_000_000
+HEALTH_WARN_VOLTAGE_DV = 108
+HEALTH_WARN_EVENT_US = 5_000_000
+
+# ── the target generator and SETPOINT's acceptance (§5.4; owner MD1/MD2) ────
+# The grace G after a row's span and the TELEOP hold H_TELE; a span is 0 (a rest frame) or
+# 5–100 ms.
+GENERATOR_GRACE_US = 10_000
+H_TELE_US = 30_000
+SPAN_MIN_US = 5_000
+SPAN_MAX_US = 100_000
+# R1's per-joint speed limit V_j (ticks/s): the teleoperated leader's p99.9 over three SO-100
+# datasets × 1.25, capped at GOAL_SPEED_CAP_STEPS (owner MD8; research
+# sim/out/envelope_per_joint.json; X3 re-derives it from the first V1 recordings). The claw's is
+# the cap itself (revision 8).
+SETPOINT_V_TICKS_S = (1698, 2260, 1673, 1105, 1028, 2840)
+
+# ── the tracker (§5.4 „Tracker"; owner MD6/MD8; compiled only with BP_TRACKER, off in every
+# shipped build until X1's rule switches it on) ─────────────────────────────
+# Exact Q8 integers per 10 ms cycle (research sim/tracker2.py: max(1, round(x · h^k · 256))):
+# V (Q8 ticks/cycle), A (Q8 ticks/cycle²), J (Q8 ticks/cycle³). Physical values, ticks/s^k:
+# V (1698, 2260, 1673, 1105, 1028, 2840); A (8437.5, 23750, 13242.1875, 15781.25, 18554.6875,
+# 15000); J (343750, 792968.75, 441406.25, 699218.75, 1027343.75, 600000); the stop limits
+# A_s 25400 ticks/s² (39.0 rad/s²) and J_s 2·10⁶ ticks/s³ (3068 rad/s³) for every joint.
+TRACKER_VQ = (4347, 5786, 4283, 2829, 2632, 7270)
+TRACKER_AQ = (216, 608, 339, 404, 475, 384)
+TRACKER_JQ = (88, 203, 113, 179, 263, 154)
+TRACKER_STOP_AQ = 650
+TRACKER_STOP_JQ = 512
+TRACKER_NV = 2                   # T_V = 20 ms
+TRACKER_NLIN = 8                 # T_LIN = 80 ms
+TRACKER_Q = 256                  # Q8 fixed point
+# CONFIG key 4 TRACKER_SCALE_PCT (the teachers' tighten-only limit): 20…100, default 100.
+TRACKER_SCALE_PCT_RANGE = (20, 100)
+
 
 # ── derived values ──────────────────────────────────────────────────────────
 def position_limit_window(lo_rad, hi_rad, sign):
@@ -205,3 +273,8 @@ WINDOWS = tuple(position_limit_window(*JOINT_LIMITS_RAD[i], JOINT_SIGNS[i]) for 
 LEADER_WINDOWS = tuple(position_limit_window(*LEADER_JOINT_LIMITS_RAD[i], JOINT_SIGNS[i])
                        for i in range(len(LEADER_SERVO_IDS)))
 MAX_TORQUE_EXPECTED = tuple(max_torque_expected(i) for i in range(len(SERVO_IDS)))
+# W_j of appendix protocol §5.4: the EEPROM window ∩ the per-cycle command band
+# [GOAL_EDGE_MARGIN_TICKS, 4095 − GOAL_EDGE_MARGIN_TICKS]. Every SETPOINT target and every goal the
+# generator (and the tracker) writes stays inside it.
+SETPOINT_WINDOWS = tuple((max(lo, GOAL_EDGE_MARGIN_TICKS), min(hi, TICKS_PER_REV - 1 - GOAL_EDGE_MARGIN_TICKS))
+                         for lo, hi in WINDOWS)

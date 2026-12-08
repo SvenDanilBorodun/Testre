@@ -9,9 +9,9 @@
 
 #include <string.h>
 
-#include "bp_states.h"
 #include "busio.h"
 #include "generated/bp_codes.h"
+#include "generated/bp_msgs.h"
 
 static const uint8_t k_slot_reg[BP_FP_SLOTS] = BP_FP_SLOT_REG_INIT;
 static const uint8_t k_slot_size[BP_FP_SLOTS] = BP_FP_SLOT_SIZE_INIT;
@@ -88,9 +88,9 @@ void bp_probe_judge(bp_probe_result_t *r)
         if (r->probe_code == BP_PROBE_OK && (seen & BP_PROBE_EXTRA_MASK)) r->probe_code = BP_PROBE_EXTRA_IDS_PRESENT;
     }
 
-    if ((seen & BP_PROBE_FOLLOWER_MASK) == 0u) r->kernel_state = BP_KSTATE_BUS_SILENT;
-    else if (r->probe_code != BP_PROBE_OK) r->kernel_state = BP_KSTATE_PROVISION_FAULT;
-    else if (r->torque_mask == 0u) r->kernel_state = BP_KSTATE_LIMP;
-    else if (r->torque_mask == (uint8_t)((1u << BP_ARM_N_SERVOS) - 1u)) r->kernel_state = BP_KSTATE_HOLD;
-    else r->kernel_state = BP_KSTATE_MIXED_TORQUE;
+    if ((seen & BP_PROBE_FOLLOWER_MASK) == 0u) r->kernel_state = BP_KERNEL_STATE_BUS_SILENT;
+    else if (r->probe_code != BP_PROBE_OK) r->kernel_state = BP_KERNEL_STATE_PROVISION_FAULT;
+    else if (r->torque_mask == 0u) r->kernel_state = BP_KERNEL_STATE_LIMP;
+    else if (r->torque_mask == (uint8_t)((1u << BP_ARM_N_SERVOS) - 1u)) r->kernel_state = BP_KERNEL_STATE_HOLD;
+    else r->kernel_state = BP_KERNEL_STATE_MIXED_TORQUE;
 }

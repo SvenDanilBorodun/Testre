@@ -34,7 +34,7 @@ typedef struct {
     bp_fp_verdict_t arm;                              /* bp_fingerprint_check */
     bp_fp_verdict_t servo[BP_ARM_N_SERVOS];           /* each servo's own verdict (HELLO_ACK fp_*) */
     uint16_t probe_code;                              /* BP_PROBE_*: the board's verdict */
-    uint8_t kernel_state;                             /* BP_KSTATE_* */
+    uint8_t kernel_state;                             /* BP_KERNEL_STATE_* (generated, bp_schema.py) */
     uint8_t torque_mask;                              /* bit i: servo id i+1 reads Torque_Enable != 0 */
 } bp_probe_result_t;
 

@@ -3,7 +3,7 @@
 # Proprietary and confidential. Licensed under the EduBotics End-User
 # Licence Agreement; see LICENSE at the repository root.
 #
-# Host checks of the firmware core (spec B, B01, B07a and B07). The tests build the same binaries
+# Host checks of the firmware core (spec B, B01, B07a, B07 and B08). The tests build the same binaries
 # themselves (hostbuild.py); this file is for running them by hand.
 #   make vectors   the shared vectors (codec_v0.json): prints "N cases, M mismatches"
 #   make unit      CRC check value, the IPC and serial bounds, the golden PROBE
@@ -13,6 +13,8 @@
 #   make fuzz      libFuzzer: needs a clang with libFuzzer (use fuzz/run_fuzz_container.sh on macOS)
 #   make core      the board core on a recording HAL and a fake bus (B03), diag variant: boots it and
 #                  prints what it put on the bus and the link (core_harness.c lists its scenario commands)
+#   make kernel    the kernel's vector families (vectors/executor/*.json, B08), in a build without and
+#                  one with BP_TRACKER, each also with -funsigned-char, plus the 2 000-sequence closed loop
 
 CC ?= cc
 CFLAGS := -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined
@@ -28,10 +30,14 @@ GUARD_DEPS := $(GUARD_SRC) $(CORE)/fbus.h $(CORE)/guards.h $(CORE)/generated/bp_
 GUARDS := ../../protocol/vectors/guards
 GUARD_FAMILIES := reg40_span probe status_bits fbus edge edge_gate wrong_way clamp seed band
 
+KERNEL_SRC := $(CORE)/generated/bp_msgs.c $(CORE)/executor.c $(CORE)/generator.c $(CORE)/tracker.c \
+	$(CORE)/watchdog.c kernel_vectors.c
+KERNEL_VECTORS := ../../protocol/vectors/executor
+
 CORE_SRC := $(CORE)/bp_frame.c $(CORE)/generated/bp_msgs.c $(CORE)/fbus.c $(CORE)/guards.c $(CORE)/busio.c \
 	$(CORE)/probe.c $(CORE)/diag.c $(CORE)/board.c core_harness.c
 
-.PHONY: vectors unit robust guards fuzz core clean
+.PHONY: vectors unit robust guards fuzz core kernel clean
 
 $(BUILD)/bp_host: bp_host.c $(SRC) $(CORE)/bp_frame.h $(CORE)/generated/bp_msgs.h $(CORE)/generated/bp_codes.h
 	mkdir -p $(BUILD)
@@ -58,6 +64,21 @@ guards: $(BUILD)/guard_vectors $(BUILD)/guard_vectors_uchar
 	for bin in $(BUILD)/guard_vectors $(BUILD)/guard_vectors_uchar; do \
 		for f in $(GUARD_FAMILIES); do $$bin $$f $(GUARDS)/$$f.json || exit 1; done; \
 		$$bin sm_decode && $$bin unit || exit 1; \
+	done
+
+$(BUILD)/kernel_vectors_%: $(KERNEL_SRC) $(wildcard $(CORE)/*.h) $(wildcard $(CORE)/generated/*.h)
+	mkdir -p $(BUILD)
+	$(CC) $(CFLAGS) $(if $(findstring uchar,$*),-funsigned-char) -DBP_HOST_BUILD \
+		-DBP_TRACKER=$(if $(findstring tracker,$*),1,0) -I $(CORE) $(KERNEL_SRC) -o $@
+
+kernel: $(BUILD)/kernel_vectors_plain $(BUILD)/kernel_vectors_plain_uchar $(BUILD)/kernel_vectors_tracker \
+		$(BUILD)/kernel_vectors_tracker_uchar
+	for bin in $(BUILD)/kernel_vectors_plain $(BUILD)/kernel_vectors_plain_uchar; do \
+		for f in stop read_fail setpoint_validate generator; do $$bin $$f $(KERNEL_VECTORS)/$$f.json || exit 1; done; \
+		$$bin closed_loop 0xC10502 2000 60 || exit 1; \
+	done
+	for bin in $(BUILD)/kernel_vectors_tracker $(BUILD)/kernel_vectors_tracker_uchar; do \
+		$$bin tracker $(KERNEL_VECTORS)/tracker.json && $$bin closed_loop 0x7C1002 2000 60 || exit 1; \
 	done
 
 $(BUILD)/core_harness: $(CORE_SRC) $(wildcard $(CORE)/*.h) $(wildcard $(CORE)/generated/*.h)

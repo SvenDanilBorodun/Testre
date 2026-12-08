@@ -41,9 +41,35 @@
 #define BP_LOG_INFO 1
 #define BP_LOG_WARNING 2
 
+/* The kernel's attachment (B08). A build that carries the kernel (prod and bench on the host today,
+ * on the HAT once B09 integrates it) attaches it with bp_kernel_attach (kernel.h); the diag build,
+ * B03's host harness and the B03 HAT image carry none, and then every kernel command is refused
+ * not_in_variant as before. The board never calls a kernel function by name, so a build without
+ * kernel.c links. */
+typedef struct {
+    void *ctx;
+    /* link task, lock not held: a decoded host command of the kernel's (ENERGISE … CONFIG, SETPOINT,
+     * DFU_BEGIN, PROV_CHALLENGE, PROV_UNLOCK) that arrived at rx_us. 1 = the kernel answers it. */
+    int (*command)(void *ctx, const bp_msg_t *m, int64_t rx_us);
+    /* link task, lock not held: a HEARTBEAT of the current session at rx_us */
+    void (*heartbeat)(void *ctx, int64_t rx_us);
+    /* link task, lock held: a HELLO was answered (active = a session is open now) */
+    void (*session)(void *ctx, uint8_t active);
+    /* lock held: the kernel state and torque mask HELLO_ACK reports */
+    void (*status)(void *ctx, uint8_t *kernel_state, uint8_t *torque_mask);
+    /* lock held: right after the first EVENT boot of a boot (the kernel's own boot events) */
+    void (*boot_events)(void *ctx);
+    /* bus task, lock not held: every tick, the first one after the boot probe */
+    void (*cycle)(void *ctx);
+    /* link task, lock held: may a DIAG_BUS_TIMING run take the bus now (bench)? */
+    int (*diag_allowed)(void *ctx);
+} bp_board_hooks_t;
+
 typedef struct {
     const bp_hal_t *hal;
     bp_boot_info_t info;
+    const bp_board_hooks_t *hooks; /* NULL: no kernel attached */
+    uint32_t rx_rejects;           /* well-framed messages refused (bad length, unknown type) */
 
     /* the link task's own */
     bp_stream_t rx;
@@ -83,5 +109,21 @@ void bp_board_bus_tick(bp_board_t *b);
 
 /* 1 once the first boot probe has completed. */
 int bp_board_probed(bp_board_t *b);
+
+/* ── for the kernel (B08) ── */
+
+/* Attach (or with NULL detach) the kernel's hooks; before the first tick. */
+void bp_board_set_hooks(bp_board_t *b, const bp_board_hooks_t *hooks);
+
+/* Send one message to the host when a session is open: the plain form takes the lock, the _locked
+ * form expects it held. */
+void bp_board_send(bp_board_t *b, const bp_msg_t *m);
+void bp_board_send_locked(bp_board_t *b, const bp_msg_t *m);
+
+/* An ACK, whatever the session (the command it answers arrived in one). */
+void bp_board_ack(bp_board_t *b, bp_msg_t *scratch, uint32_t cmd_id, uint16_t result, uint16_t detail);
+
+/* Bus task: run the read-only probe again now and publish it (b->probe, read under the lock). */
+void bp_board_probe(bp_board_t *b);
 
 #endif /* BP_BOARD_H */

@@ -10,7 +10,6 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "bp_states.h"
 #include "generated/bp_codes.h"
 
 static const uint8_t k_schema_hash[8] = BP_SCHEMA_HASH_INIT;
@@ -68,6 +67,23 @@ static void send_error(bp_board_t *b, bp_msg_t *m, uint16_t code, uint8_t type, 
     send(b, m);
 }
 
+void bp_board_send_locked(bp_board_t *b, const bp_msg_t *m)
+{
+    if (b->session_active) send_locked(b, m);
+}
+
+void bp_board_send(bp_board_t *b, const bp_msg_t *m)
+{
+    lock(b);
+    bp_board_send_locked(b, m);
+    unlock(b);
+}
+
+void bp_board_ack(bp_board_t *b, bp_msg_t *scratch, uint32_t cmd_id, uint16_t result, uint16_t detail)
+{
+    send_ack(b, scratch, cmd_id, result, detail);
+}
+
 /* A LOG line (English), only within a session. Bus task only (it uses the bus task's message). */
 static void log_line(bp_board_t *b, uint8_t level, const char *text)
 {
@@ -104,6 +120,27 @@ static int is_update_type(uint8_t type)
 {
     return type == BP_TYPE_DFU_BEGIN || type == BP_TYPE_DFU_DATA || type == BP_TYPE_DFU_END ||
            type == BP_TYPE_REBOOT || type == BP_TYPE_DFU_CONFIRM;
+}
+
+/* The commands an attached kernel answers (B08); without one they are refused not_in_variant. */
+static int is_kernel_type(uint8_t type)
+{
+    switch (type) {
+    case BP_TYPE_ENERGISE:
+    case BP_TYPE_TORQUE_OFF:
+    case BP_TYPE_TRAJ:
+    case BP_TYPE_SETPOINT:
+    case BP_TYPE_MODE:
+    case BP_TYPE_STOP:
+    case BP_TYPE_CLEAR_LATCH:
+    case BP_TYPE_CONFIG:
+    case BP_TYPE_DFU_BEGIN:
+    case BP_TYPE_PROV_CHALLENGE:
+    case BP_TYPE_PROV_UNLOCK:
+        return 1;
+    default:
+        return 0;
+    }
 }
 
 static uint32_t raw_cmd_id(const bp_packet_t *pkt)
@@ -156,13 +193,14 @@ static void fill_hello_ack(bp_board_t *b, bp_hello_ack_t *a, uint8_t accepted, u
     a->boot_count = b->info.boot_count;
     a->uptime_ms = (uint32_t)uptime;
     a->ota_state = b->info.ota_state;
-    a->kernel_state = b->probed ? p->kernel_state : BP_KSTATE_BOOT_PROBING;
+    a->kernel_state = b->probed ? p->kernel_state : BP_KERNEL_STATE_BOOT_PROBING;
     a->n_servos = BP_ARM_N_SERVOS;
     if (b->probed) {
         a->torque_mask = p->torque_mask;
         a->probe_code = p->probe_code;
         a->seen_ids = p->seen_ids;
     }
+    if (b->hooks) b->hooks->status(b->hooks->ctx, &a->kernel_state, &a->torque_mask);
     for (k = 0; k < BP_ARM_N_SERVOS; k++) {
         static const uint8_t ids[BP_ARM_N_SERVOS] = BP_ARM_SERVO_IDS_INIT;
         bp_hello_ack_servos_t *s = &a->servos[k];
@@ -205,6 +243,7 @@ static void on_hello(bp_board_t *b, const bp_hello_t *h)
     b->session_active = refuse_code == 0u;
     b->session_update_only = update_only;
     b->session_nonce = h->session_nonce;
+    if (b->hooks) b->hooks->session(b->hooks->ctx, b->session_active);
     send_boot = b->session_active && !b->boot_event_sent;
     if (send_boot) b->boot_event_sent = 1;
     memset(m, 0, sizeof *m);
@@ -212,7 +251,8 @@ static void on_hello(bp_board_t *b, const bp_hello_t *h)
     fill_hello_ack(b, &m->u.hello_ack, refuse_code == 0u ? h->proto : 0u, refuse_code, h->session_nonce);
     send_locked(b, m);
     if (send_boot) {
-        /* The first frame after the first accepted HELLO_ACK of each boot (appendix §2). */
+        /* The first frame after the first accepted HELLO_ACK of each boot (appendix §2): the reset
+         * reason and the torque mask the boot adopted (the probe's). */
         uint8_t mask = b->probed ? b->probe.torque_mask : 0u;
         memset(m, 0, sizeof *m);
         m->type = BP_TYPE_EVENT;
@@ -221,6 +261,7 @@ static void on_hello(bp_board_t *b, const bp_hello_t *h)
         m->u.event.data[0] = b->info.reset_reason;
         m->u.event.data[1] = mask;
         send_locked(b, m);
+        if (b->hooks) b->hooks->boot_events(b->hooks->ctx);
     }
     unlock(b);
 }
@@ -237,6 +278,8 @@ static void on_bus_timing(bp_board_t *b, const bp_diag_bus_timing_t *req)
         lock(b);
         if (b->diag_pending || b->diag_active) {
             result = BP_CODE_BUSY;
+        } else if (b->hooks && !b->hooks->diag_allowed(b->hooks->ctx)) {
+            result = BP_CODE_BAD_MODE; /* the bus belongs to the kernel while the arm is torqued */
         } else {
             b->diag_request = *req;
             b->diag_pending = 1;
@@ -308,6 +351,7 @@ static void on_packet(bp_board_t *b, const bp_packet_t *pkt)
     uint32_t cmd_id = raw_cmd_id(pkt);
     uint8_t active, update_only;
     uint32_t nonce;
+    int64_t rx_us = b->hal->now_us(b->hal->ctx); /* the frame's CRC has just checked */
 
     if (type == BP_TYPE_PROBE) {
         /* A PROBE that is not ours (wrong magic) gets no answer at all. */
@@ -331,16 +375,19 @@ static void on_packet(bp_board_t *b, const bp_packet_t *pkt)
         return;
     }
     if (!is_host_type(type)) {
+        b->rx_rejects++;
         send_error(b, &b->link_msg, BP_CODE_UNKNOWN_TYPE, type, 0);
         return;
     }
     if (bp_msg_decode(type, pkt->payload, pkt->len, m) != BP_MSG_OK) {
+        b->rx_rejects++;
         send_error(b, &b->link_msg, BP_CODE_BAD_LENGTH, type, cmd_id);
         return;
     }
     if (type == BP_TYPE_HEARTBEAT) {
-        /* Accepted silently (B08's watchdogs read it); one of another session is refused. */
+        /* Accepted silently and handed to the kernel's watchdogs; one of another session is refused. */
         if (m->u.heartbeat.session_nonce != nonce) send_error(b, &b->link_msg, BP_CODE_SESSION, type, 0);
+        else if (b->hooks) b->hooks->heartbeat(b->hooks->ctx, rx_us);
         return;
     }
     if (update_only) {
@@ -348,6 +395,7 @@ static void on_packet(bp_board_t *b, const bp_packet_t *pkt)
         refuse(b, type, cmd_id, is_update_type(type) ? BP_CODE_NOT_IN_VARIANT : BP_CODE_UPDATE_ONLY_SESSION);
         return;
     }
+    if (b->hooks && is_kernel_type(type) && b->hooks->command(b->hooks->ctx, m, rx_us)) return;
     switch (type) {
     case BP_TYPE_DIAG_BUS_TIMING:
         on_bus_timing(b, &m->u.diag_bus_timing);
@@ -431,6 +479,7 @@ void bp_board_bus_tick(bp_board_t *b)
 
     if (!probed) {
         probe_now(b);
+        if (b->hooks) b->hooks->cycle(b->hooks->ctx); /* the kernel takes the probe's verdict */
         return;
     }
     if (start && bp_diag_begin(&b->diag, b->hal, &req, &result)) {
@@ -441,7 +490,21 @@ void bp_board_bus_tick(bp_board_t *b)
         if (bp_diag_tick(&b->diag, b->hal, &result)) end_run(b, &result);
         return;
     }
+    if (b->hooks) {
+        b->hooks->cycle(b->hooks->ctx); /* the kernel's cycle (it re-probes a faulty arm itself) */
+        return;
+    }
     if (!ok && b->hal->now_us(b->hal->ctx) - b->probed_at_us >= BP_PROBE_RETRY_US) probe_now(b);
+}
+
+void bp_board_set_hooks(bp_board_t *b, const bp_board_hooks_t *hooks)
+{
+    b->hooks = hooks;
+}
+
+void bp_board_probe(bp_board_t *b)
+{
+    probe_now(b);
 }
 
 int bp_board_probed(bp_board_t *b)

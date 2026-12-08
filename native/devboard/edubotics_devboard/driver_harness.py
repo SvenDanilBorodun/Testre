@@ -41,10 +41,12 @@ import reference_paths  # noqa: E402
 
 # Beyond the guard vectors' names: what the torque choke point, the read loop and the publish need.
 EXTRA_CONSTANTS = ("_TORQUE_OFF_PAYLOAD",)
-EXTRA_FUNCTIONS = ("wrong_way_abort_message", "post_energise_read_failure_message")
+EXTRA_FUNCTIONS = ("wrong_way_abort_message", "post_energise_read_failure_message", "interpolate_trajectory")
 # Methods of FeetechArmNode bound onto DriverNode; probe_bus (a staticmethod) is extracted beside them.
+# ``_trajectory_cb`` and ``_write_targets``: the command rail, the oracle of the arm link's rail (B13).
 NODE_METHODS = ("_seed_goal_from_present_locked", "_verify_after_energise_locked", "set_torque",
-                "_replace_trajectory", "_read_loop", "_read_tick", "_publish_joint_state")
+                "_replace_trajectory", "_read_loop", "_read_tick", "_publish_joint_state", "_trajectory_cb",
+                "_write_targets")
 METHODS = ("probe_bus",) + NODE_METHODS
 
 
@@ -194,6 +196,8 @@ class DriverNodeBase:
         self._error_log_last = {}
         self._read_fail_since = None
         self._bus_fault = bool(bus_fault)
+        self._limp_log_last = 0.0
+        self._fault_log_last = 0.0
         self.errors, self.warnings, self.infos, self.published = [], [], [], []
         self._logger = _Logger(self)
         self._clock = _Clock(harness.time)

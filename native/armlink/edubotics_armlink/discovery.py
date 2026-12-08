@@ -1,0 +1,307 @@
+# Copyright 2026 Sven Danil Borodun (EduBotics). All rights reserved.
+#
+# Proprietary and confidential. Licensed under the EduBotics End-User
+# Licence Agreement; see LICENSE at the repository root.
+"""Which COM port is the follower's board and which the leader's adapter (spec B, B13; appendix protocol
+§4.2; FX-E6, owner R6).
+
+**Candidates** are the USB serial ports whose VID:PID is in ``ARMLINK_USB_IDS`` (the HAT's CH343P and the
+plain adapters share ``1A86:55D3``). Each is opened the transport's way (DTR and RTS deasserted before the
+port opens) and asked, in this order:
+
+1. **at 2 000 000 baud**: PROBE; a PROBE_ACK within 150 ms is a board. Otherwise PROBE again — three
+   attempts spread over 1.0 s, so a board that has just reset (ROM, bootloader, its boot probe) still
+   answers. Still silent: **one EN pulse** (the board resets and boots normally, leaving any ROM download
+   mode another program's DTR/RTS may have entered) and PROBE every 150 ms for 1.5 s more. A board then
+   gets a session through B13a's board client (HELLO: version, ``schema_hash``).
+2. else **at 1 000 000 baud**: Feetech PING of ids 11–16 and 1–6 (20 ms each). All of 11–16 with an
+   accepted leader model is a leader adapter; some of them, a leader missing servos (``leader_fingerprint``);
+   any of 1–6, a follower's servos on a plain port.
+3. else the port is **silent** (FX-E6): a CH343 that answers neither — most often the cable in the HAT's
+   second (servo) USB-C socket.
+
+**Verdicts.** No board → ``unconverted_follower`` when a plain port carries ids 1–6, else ``port_busy`` when
+a candidate is held by another program, else ``port_silent`` when one answered nothing, else
+``no_board``. Two boards → ``multiple_followers``. One board: its HELLO refusal (``schema_mismatch``,
+``app_too_old``, ``firmware_too_old``); ``bench_firmware`` for a variant other than ``prod`` without
+``bench``; ``board_bus_silent`` for a board whose probe found no servo — unless a plain port carries
+ids 1–6, which is the HAT with SW1 still in its set-up position, the servo socket reaching the bus
+(``unconverted_follower``, P49); ``leader_on_follower_bus`` when the leader's ids answer on the board's bus.
+The leader: ``follower_on_leader_port`` when ids 1–6 answer on a plain port while the board's own bus
+answers (cables swapped), else the adapter (``ok``), a partial leader (``leader_fingerprint``) or none:
+**no leader is not an error** (owner R6) — ``leader_absent``, and ``LeaderScan`` re-runs step 2 every
+2.0 s on the candidates the arm link does not own (event ``leader_ok`` when one appears, ``leader_lost``
+when the owner reports it gone).
+
+Everything waits on the injected clock; the port list and the opener are injectable (``World`` of
+``edubotics_devboard`` in tests), pyserial is imported only by the defaults.
+"""
+
+from __future__ import annotations
+
+import logging
+from typing import Callable, NamedTuple, Optional
+
+from edubotics_boardproto import _generated as G
+from edubotics_boardproto import arm_spec_gen as spec
+from edubotics_boardproto import codes as _codes
+from edubotics_boardproto import frame, pack, unpack
+
+from . import board_client as bc
+from . import clock as _clock
+from . import leader_bus as lb
+from .transport import FEETECH_BAUD, LINK_BAUD, PortBusy, open_serial
+
+log = logging.getLogger("edubotics_armlink.discovery")
+
+ARMLINK_USB_IDS = ((0x1A86, 0x55D3),)    # CH343: the HAT's U2 and the plain adapters (B9/S13 may add)
+PROBE_ATTEMPTS = 3
+PROBE_SPREAD_S = 1.0                     # the three attempts at 0, 0.5 and 1.0 s
+PROBE_ANSWER_S = 0.15                    # a PROBE_ACK comes within 150 ms
+AFTER_PULSE_S = 1.5                      # PROBE for this long after the EN pulse …
+AFTER_PULSE_RETRY_S = 0.15               # … every 150 ms
+LEADER_RESCAN_S = 2.0                    # owner R6
+LEADER_IDS = spec.LEADER_SERVO_IDS
+FOLLOWER_IDS = spec.SERVO_IDS
+REG_MODEL = spec.STS_REGISTERS["MODEL_NUMBER"][0]
+_NS_PER_S = 1_000_000_000
+
+
+class PortVerdict(NamedTuple):
+    """What one candidate turned out to be: ``board``, ``board_refused`` (``detail`` = the code),
+    ``leader``, ``leader_partial``, ``follower_ids``, ``silent``, ``busy`` or ``error``."""
+    device: str
+    kind: str
+    detail: str = ""
+
+
+class FollowerLink(NamedTuple):
+    device: str
+    client: bc.BoardClient
+    hello_ack: dict
+
+
+class LeaderLink(NamedTuple):
+    device: str
+    transport: object
+    bus: lb.LeaderBus
+
+
+class DiscoveryResult(NamedTuple):
+    follower_code: str                   # "ok" or the follower's verdict code
+    leader_code: str                     # "ok", "leader_absent", "leader_fingerprint", "follower_on_leader_port"
+    follower: Optional[FollowerLink]     # kept open whenever a board was found and kept (see ``discover``)
+    leader: Optional[LeaderLink]
+    ports: tuple
+
+
+def list_usb_ports():
+    """The machine's serial ports as pyserial lists them (``device``, ``vid``, ``pid``)."""
+    from serial.tools import list_ports  # noqa: PLC0415 - a real machine only
+
+    return list_ports.comports()
+
+
+def candidates(ports) -> list:
+    """The devices of ``ports`` whose VID:PID the arm link knows, in listing order."""
+    return [p.device for p in ports if (p.vid, p.pid) in ARMLINK_USB_IDS]
+
+
+# ── step 1: the board ────────────────────────────────────────────────────────
+def _listen_for_probe_ack(transport, decoder, clock, until_ns) -> Optional[dict]:
+    while True:
+        data, _arrival = transport.read_chunk()
+        for event in decoder.feed_events(data):
+            if event.kind != "frame":
+                continue
+            try:
+                name, fields = unpack(event.packet)
+            except G.MessageError:
+                continue
+            if name == "PROBE_ACK":
+                return fields
+        if clock.monotonic_ns() >= until_ns:
+            return None
+
+
+def probe_board(transport, clock) -> Optional[dict]:
+    """PROBE at 2 Mbaud three times over 1.0 s, then one EN pulse and PROBE every 150 ms for 1.5 s: the
+    PROBE_ACK fields, or None when the port answered nothing (appendix protocol §4.2)."""
+    transport.set_baudrate(LINK_BAUD)
+    decoder = frame.StreamDecoder()
+    probe = frame.encode_frame(pack("PROBE", {}))
+    start = clock.monotonic_ns()
+    spacing = int(PROBE_SPREAD_S * _NS_PER_S) // (PROBE_ATTEMPTS - 1)
+    for attempt in range(PROBE_ATTEMPTS):
+        transport.write(frame.FLUSH + probe)
+        last = attempt == PROBE_ATTEMPTS - 1
+        until = start + (attempt * spacing + int(PROBE_ANSWER_S * _NS_PER_S) if last else (attempt + 1) * spacing)
+        ack = _listen_for_probe_ack(transport, decoder, clock, until)
+        if ack is not None:
+            return ack
+    transport.en_pulse()
+    end = clock.monotonic_ns() + int(AFTER_PULSE_S * _NS_PER_S)
+    while clock.monotonic_ns() < end:
+        transport.write(frame.FLUSH + probe)
+        until = min(end, clock.monotonic_ns() + int(AFTER_PULSE_RETRY_S * _NS_PER_S))
+        ack = _listen_for_probe_ack(transport, decoder, clock, until)
+        if ack is not None:
+            return ack
+    return None
+
+
+# ── step 2: a Feetech bus ────────────────────────────────────────────────────
+def scan_feetech(transport, clock) -> str:
+    """PING ids 11–16 and 1–6 at 1 Mbaud: ``leader``, ``leader_partial``, ``follower_ids`` or ``silent``."""
+    transport.set_baudrate(FEETECH_BAUD)
+    bus = lb.LeaderBus(transport, clock=clock)
+    leader_ok = 0
+    leader_seen = 0
+    for sid in LEADER_IDS:
+        if bus.ping(sid):
+            leader_seen += 1
+            if bus.read_u16(sid, REG_MODEL) in spec.LEADER_ACCEPTED_MODELS:
+                leader_ok += 1
+    follower_seen = sum(1 for sid in FOLLOWER_IDS if bus.ping(sid))
+    if follower_seen:
+        return "follower_ids"
+    if leader_ok == len(LEADER_IDS):
+        return "leader"
+    if leader_seen:
+        return "leader_partial"
+    return "silent"
+
+
+# ── one discovery ────────────────────────────────────────────────────────────
+class _Found(NamedTuple):
+    verdict: PortVerdict
+    transport: object = None
+    client: Optional[bc.BoardClient] = None
+    hello_ack: Optional[dict] = None
+
+
+def _classify(device, opener, clock, client_factory) -> _Found:
+    try:
+        transport = opener(device, LINK_BAUD)
+    except PortBusy:
+        return _Found(PortVerdict(device, "busy"))
+    except OSError as exc:
+        log.warning("%s could not be opened: %s", device, exc)
+        return _Found(PortVerdict(device, "error", type(exc).__name__))
+    if probe_board(transport, clock) is not None:
+        client = client_factory(transport)
+        result = client.connect()
+        if result.code != "ok":
+            client.close()
+            return _Found(PortVerdict(device, "board_refused", result.code))
+        return _Found(PortVerdict(device, "board"), transport, client, result.hello_ack)
+    kind = scan_feetech(transport, clock)
+    if kind == "leader":
+        return _Found(PortVerdict(device, kind), transport)
+    transport.close()
+    return _Found(PortVerdict(device, kind))
+
+
+def discover(*, ports: Optional[Callable] = None, opener: Optional[Callable] = None, clock=_clock.SYSTEM,
+             bench: bool = False, client_factory: Optional[Callable] = None) -> DiscoveryResult:
+    """Find the follower's board and the leader's adapter (see the module docstring). ``ports()`` lists the
+    machine's serial ports, ``opener(device, baudrate)`` opens one as a ``Transport``; ``client_factory``
+    builds the board client on a board's transport. The kept board (a session, also when its bus is silent
+    or carries the leader: the board re-probes and heals) and the kept leader stay open; every other port
+    is closed."""
+    ports = ports or list_usb_ports
+    opener = opener or (lambda device, baudrate: open_serial(device, baudrate, clock))
+    client_factory = client_factory or (lambda transport: bc.BoardClient(transport, clock=clock))
+    found = [_classify(device, opener, clock, client_factory) for device in candidates(ports())]
+    kinds = [f.verdict.kind for f in found]
+    boards = [f for f in found if f.verdict.kind in ("board", "board_refused")]
+    leaders = [f for f in found if f.verdict.kind == "leader"]
+    follower_ids = "follower_ids" in kinds
+    follower, follower_code, board_bus_answers = None, "ok", False
+
+    if not boards:
+        follower_code = ("unconverted_follower" if follower_ids else "port_busy" if "busy" in kinds
+                         else "port_silent" if "silent" in kinds else "no_board")
+    elif len(boards) > 1:
+        follower_code = "multiple_followers"
+    elif boards[0].verdict.kind == "board_refused":
+        follower_code = boards[0].verdict.detail
+    else:
+        board = boards[0]
+        probe_code = board.hello_ack["probe_code"]
+        board_bus_answers = probe_code != _codes.PROBE_ALL_SILENT
+        if board.hello_ack["variant"] != G.VARIANT_PROD and not bench:
+            follower_code = "bench_firmware"
+        elif not board_bus_answers:
+            follower_code = "unconverted_follower" if follower_ids else "board_bus_silent"
+        elif probe_code == _codes.PROBE_LEADER_IDS_PRESENT:
+            follower_code = "leader_on_follower_bus"
+        if follower_code != "bench_firmware":
+            follower = FollowerLink(board.verdict.device, board.client, board.hello_ack)
+    for board in boards:
+        if board.client is not None and (follower is None or board.client is not follower.client):
+            board.client.close()
+
+    leader = None
+    if follower_ids and board_bus_answers:
+        leader_code = "follower_on_leader_port"
+    elif leaders:
+        leader_code = "ok"
+        leader = LeaderLink(leaders[0].verdict.device, leaders[0].transport,
+                            lb.LeaderBus(leaders[0].transport, clock=clock))
+    else:
+        leader_code = "leader_fingerprint" if "leader_partial" in kinds else "leader_absent"
+    for extra in leaders[1 if leader is not None else 0:]:
+        extra.transport.close()
+    return DiscoveryResult(follower_code, leader_code, follower, leader, tuple(f.verdict for f in found))
+
+
+# ── the leader re-scan (owner R6) ────────────────────────────────────────────
+class LeaderScan:
+    """While no leader is found: every ``LEADER_RESCAN_S`` (at the first ``poll`` at once), step 2 on every
+    candidate the arm link does not own. ``on_event(code)`` hears ``leader_ok`` when one appears and
+    ``leader_lost`` when ``lost()`` reports it gone."""
+
+    def __init__(self, *, owned: Callable, ports: Optional[Callable] = None, opener: Optional[Callable] = None,
+                 clock=_clock.SYSTEM, on_event: Optional[Callable] = None, leader: Optional[LeaderLink] = None):
+        self._owned = owned
+        self._ports = ports or list_usb_ports
+        self._opener = opener or (lambda device, baudrate: open_serial(device, baudrate, clock))
+        self._clock = clock
+        self._on_event = on_event or (lambda code: None)
+        self._next_ns = None
+        self.leader = leader
+
+    def poll(self) -> Optional[LeaderLink]:
+        """Scan if one is due; the leader found now, else None."""
+        if self.leader is not None:
+            return None
+        now = self._clock.monotonic_ns()
+        if self._next_ns is not None and now < self._next_ns:
+            return None
+        self._next_ns = now + int(LEADER_RESCAN_S * _NS_PER_S)
+        owned = set(self._owned())
+        for device in candidates(self._ports()):
+            if device in owned:
+                continue
+            try:
+                transport = self._opener(device, FEETECH_BAUD)
+            except OSError:
+                continue
+            if scan_feetech(transport, self._clock) == "leader":
+                self.leader = LeaderLink(device, transport, lb.LeaderBus(transport, clock=self._clock))
+                self._on_event("leader_ok")
+                return self.leader
+            transport.close()
+        return None
+
+    def lost(self) -> None:
+        """The owner saw the leader go (its port failed): forget it, say so, scan again at the next poll."""
+        if self.leader is not None:
+            try:
+                self.leader.transport.close()
+            except OSError:
+                pass
+        self.leader = None
+        self._next_ns = None
+        self._on_event("leader_lost")

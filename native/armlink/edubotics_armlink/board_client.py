@@ -16,34 +16,51 @@ firmware's ``proto_max``) is always possible and exempt from the hash (FX-A2).
 and re-send budget of each type come from ``bp_schema`` (FX-A3); a re-send repeats the same ``cmd_id`` and
 an ACK matches its ``cmd_id``, whichever send it answers. A spent budget reports ``busy`` and drops the
 session: the link goes ``connecting`` and PROBE + HELLO run again. A command not answered before a new HELLO
-is reported ``busy`` and never sent in the new session (FX-C14).
+is reported ``busy`` and never sent in the new session (FX-C14). Commands leave in the order they were
+submitted, from a queue: a command goes out only while fewer than ``CMD_WINDOW`` ids lie between it and the
+oldest one still unanswered (review FW-1: the board remembers the last 16 ids — before its fix also queued and
+refused ones — and a re-send is safe only while its id is remembered; 8 keeps every re-send inside even that
+memory and never fills the board's 16-command queue); a TRAJ, and a MODE into teleop or setpoint, wait until
+the session's first HEARTBEAT has gone out (the board refuses them ``link_stale`` before it, review AL-2). Such
+a held command is answered ``link_stale`` once it has waited ``MOTION_HOLD_S``, and ``busy`` when any other
+command is submitted behind it before then (nothing overtakes it, and a stop must not be followed by it).
 
-**Every new session** — after a board reset, a spent budget or any other re-HELLO — first re-applies the
-client's CONFIG (per key the tightest value a CONFIG was accepted with; the collision scope as the union of
-every accepted scope; FX-E8) before anything is forwarded: samples received meanwhile are dropped and
-counted, events wait and follow in order, requests are refused ``busy``. A new ``boot_id`` delivers the
-board's EVENT ``boot`` before the first sample of the new epoch (FX-A6; were that frame lost, one is made
-from HELLO_ACK). An arm-link session in which nothing arrives for ``SILENCE_S`` while no flash command is
-pending (a flash write stalls the board) counts as lost too, as does an ERROR ``session``.
+**Every new session** — after a board reset, a spent budget or any other re-HELLO, and the client's first —
+first re-applies the client's CONFIG (per key the tightest value a CONFIG was accepted with; the collision
+scope as the union of every accepted scope; FX-E8) before anything is forwarded: samples received meanwhile are
+dropped and counted, events wait and follow in order, requests are refused ``busy``. A ``boot_id`` the client
+has not seen before — its first session's included (review AL-12) — delivers EVENT ``boot`` before the first
+sample of that epoch (FX-A6): the board's own (``board_us`` > 0), or, when none came (its frame lost, or the
+board's boot was announced to an earlier session), one made from HELLO_ACK (``board_us`` 0). An arm-link
+session in which nothing arrives for ``SILENCE_S`` while no flash command is pending counts as lost, as does an
+ERROR ``session``: ``SILENCE_S`` lies above the board's own link watchdog (``T_LINK``, which CONFIG can only
+shorten), so a host read stall the board survives never ends the session (review AL-2), and a board that
+restarted while nothing was sent to it is still found.
 
 **Time.** A frame's ``arrival_mono_ns`` is the transport's stamp of the read that completed it, taken
 before anything is decoded; every timer reads the injected clock (FX-E3). **Board LOG** text keeps only
 printable ASCII: every other byte becomes ``?`` before it reaches the log (FX-G3).
 
-**Threads.** ``start()`` runs the transport's reader thread, which feeds the client; without it (tests),
-the waiting calls pump the transport themselves. Callbacks (``on_state``, ``on_health``, ``on_event``,
-``on_link_state``) run on the feeding thread, outside the client's lock, one at a time and in arrival
-order; they must not block.
+**Threads.** ``start()`` runs the transport's reader thread, which feeds the client; without it (tests and
+one-thread tools), the one thread that drives the client pumps the transport, also inside the waiting calls.
+Callbacks (``on_state``, ``on_health``, ``on_event``, ``on_link_state``) run on that feeding thread only —
+the reader thread with ``start()`` — outside the client's lock, one at a time and in order; the one exception
+is ``close()``, which delivers the last ones on its caller's thread after the reader has stopped. A callback
+must not block; it may ``submit`` and ``heartbeat`` (they never wait), and a call that waits for the board
+(``connect``, ``command``, ``config_tighten``, ``pump``) raises ``RuntimeError`` inside a callback (review
+AL-4). Every frame to the board leaves through one method under one write lock: one writer at a time.
 """
 
 from __future__ import annotations
 
+import collections
 import logging
 import secrets
 import threading
 from typing import NamedTuple, Optional
 
 from edubotics_boardproto import _generated as G
+from edubotics_boardproto import arm_spec_gen as _spec
 from edubotics_boardproto import codes as _codes
 from edubotics_boardproto import frame, pack, unpack
 
@@ -53,7 +70,10 @@ from .transport import LINK_BAUD
 BP_PROTOCOL_VERSION = G.BP_PROTOCOL_VERSION
 PROBE_RETRY_S = 0.15            # a PROBE_ACK comes within 150 ms (appendix protocol §4.2)
 HELLO_REPLY_S = 0.15            # a HELLO_ACK too; else PROBE again
-SILENCE_S = 0.5                 # an arm-link session with no frame for this long is gone (STATE is 100 Hz)
+T_LINK_S = _spec.T_LINK_US / 1_000_000       # the board's link watchdog (CONFIG only shortens it)
+SILENCE_S = T_LINK_S + 0.5      # an arm-link session with no frame for this long is gone (STATE is 100 Hz)
+MOTION_HOLD_S = T_LINK_S        # a motion command waits this long for the session's first heartbeat
+CMD_WINDOW = 8                  # ids from the oldest unanswered command to the newest sent (review FW-1)
 CONNECT_TIMEOUT_S = 2.0
 
 _NS_PER_S = 1_000_000_000
@@ -66,6 +86,7 @@ _CODE_NAME[_codes.RESULT_OK] = "ok"
 _LOG_LEVELS = {1: logging.INFO, 2: logging.WARNING}
 _NOT_PRINTABLE = {i: "?" for i in range(0x100) if not 0x20 <= i <= 0x7E}
 _SCOPE_BITS = G.BITS["collision_scope"]
+_MOTION_MODES = (G.MODE_TELEOP, G.MODE_SETPOINT, G.MODE_TELEOP_ONBOARD)
 _CONFIG_KEYS = G.ENUMS["config_key"]
 _FINAL = ("ready", "refused", "failed", "closed")
 
@@ -77,6 +98,11 @@ def code_name(value: int) -> str:
 def sanitise_log_text(text: str) -> str:
     """Board LOG text as one printable line: every character outside 0x20–0x7E becomes ``?``."""
     return text.translate(_NOT_PRINTABLE)
+
+
+def _needs_heartbeat(pending) -> bool:
+    """The commands the board refuses ``link_stale`` before a heartbeat of the session (appendix protocol §2)."""
+    return pending.name == "TRAJ" or (pending.name == "MODE" and pending.fields.get("mode") in _MOTION_MODES)
 
 
 def choose_protocol(app: int, fw_min: int, fw_max: int):
@@ -162,8 +188,8 @@ class BoardClient:
         self._on_link_state = on_link_state
         self._lock = threading.Lock()
         self._cond = threading.Condition(self._lock)
-        self._deliver_lock = threading.RLock()
-        self._delivering = None
+        self._write_lock = threading.Lock()
+        self._delivering_on = None      # the thread running callbacks right now
         self._out = []
         self._decoder = frame.StreamDecoder()
         self._reader = False
@@ -183,14 +209,17 @@ class BoardClient:
         self._held_events = []
         self._reapply = set()
         self._config = {}
-        self._pending = {}
+        self._unsent = collections.deque()   # submitted, not sent yet, in order
+        self._pending = {}                  # sent, unanswered, in send order
+        self._hb_sent = False               # a HEARTBEAT of this session went out
+        self._held_since_ns = None          # since when the queue's head waits for that heartbeat
         self._next_cmd_id = 1
         self._seq = 0
         self._flushed = False
         self._last_rx_ns = 0
         self._stats = dict.fromkeys(("bad_frames", "bad_messages", "stale_acks", "stale_hello_acks", "resends",
-                                     "busy", "samples_dropped", "heartbeats_dropped", "sessions", "boot_made",
-                                     "config_refused"), 0)
+                                     "busy", "motion_unsent", "samples_dropped", "heartbeats_dropped", "sessions",
+                                     "boot_made", "config_refused"), 0)
 
     # ── public ─────────────────────────────────────────────────────────────
     def start(self) -> None:
@@ -201,6 +230,7 @@ class BoardClient:
     def connect(self, update_only: bool = False, timeout_s: float = CONNECT_TIMEOUT_S) -> ConnectResult:
         """A new session (any running one ends first); ``update_only``: ``host_kind`` 4 at the firmware's
         ``proto_max``. ``no_board`` when nothing answered within ``timeout_s``."""
+        self._refuse_inside_callback("connect")
         with self._lock:
             if self._phase == "closed":
                 return ConnectResult("no_board")
@@ -208,7 +238,6 @@ class BoardClient:
             self._probe_ack = self._hello_ack = self._refusal = None
             self._transport.set_baudrate(LINK_BAUD)
             self._start_connect("ok")
-        self._flush_out()
         deadline = self._clock.monotonic_ns() + int(timeout_s * _NS_PER_S)
         self._wait_for(lambda: self._phase in _FINAL, deadline)
         with self._lock:
@@ -221,22 +250,23 @@ class BoardClient:
                 self._timer_ns = None
                 self._set_link("absent", "no_board")
                 result = ConnectResult("no_board", self._probe_ack, self._hello_ack)
-        self._flush_out()
+        self._deliver_unless_threaded()
         return result
 
     def submit(self, name: str, fields: Optional[dict] = None) -> Pending:
-        """Send command ``name`` now (its ``cmd_id`` is allocated here); without a ready session it is
-        answered ``busy`` at once and never sent."""
+        """Queue command ``name`` (its ``cmd_id`` is allocated here) and send what the window and the
+        heartbeat rule allow; never waits. Without a ready session it is answered ``busy`` at once."""
         with self._lock:
             if self._phase != "ready":
                 pending = self._refused_now(name, fields)
             else:
-                pending = self._submit_locked(name, dict(fields or {}))
-        self._flush_out()
+                pending = self._enqueue(name, dict(fields or {}))
+        self._deliver_unless_threaded()
         return pending
 
     def command(self, name: str, fields: Optional[dict] = None) -> Result:
         """``submit`` and wait for the answer (an ACK, or ``busy`` once the budget is spent)."""
+        self._refuse_inside_callback("command")
         pending = self.submit(name, fields)
         self._wait_for(lambda: pending.done)
         return pending.result
@@ -244,6 +274,7 @@ class BoardClient:
     def config_tighten(self, key: str, value) -> Result:
         """CONFIG ``key`` (a ``config_key`` name) = ``value``; ``collision_scope_add`` also takes scope names.
         Accepted values are remembered and re-applied in every new session (FX-E8)."""
+        self._refuse_inside_callback("config_tighten")
         key_id = _CONFIG_KEYS[key]
         if key == "collision_scope_add" and not isinstance(value, int):
             names = (value,) if isinstance(value, str) else tuple(value)
@@ -254,8 +285,8 @@ class BoardClient:
             if self._phase != "ready":
                 pending = self._refused_now("CONFIG", {})
             else:
-                pending = self._submit_locked("CONFIG", {"key": key_id, "value": value}, config=(key_id, value))
-        self._flush_out()
+                pending = self._enqueue("CONFIG", {"key": key_id, "value": value}, config=(key_id, value))
+        self._deliver_unless_threaded()
         self._wait_for(lambda: pending.done)
         return pending.result
 
@@ -266,11 +297,15 @@ class BoardClient:
                 self._stats["heartbeats_dropped"] += 1
                 return False
             sent = self._send("HEARTBEAT", {"session_nonce": self.session.nonce})
-        self._flush_out()
+            if sent:
+                self._hb_sent = True
+                self._send_queued(self._clock.monotonic_ns())
+        self._deliver_unless_threaded()
         return sent
 
     def pump(self) -> None:
         """One read of the transport (at most its read timeout) and everything it completes."""
+        self._refuse_inside_callback("pump")
         try:
             data, arrival_ns = self._transport.read_chunk()
         except OSError as exc:
@@ -296,8 +331,10 @@ class BoardClient:
                     self._last_rx_ns = arrival_ns
                     self._on_frame(name, fields, arrival_ns)
             self._tick(arrival_ns)
+            if self._phase in ("reapplying", "ready"):
+                self._send_queued(arrival_ns)
             self._cond.notify_all()
-        self._flush_out()
+        self._deliver()
 
     def stats(self) -> dict:
         with self._lock:
@@ -311,8 +348,8 @@ class BoardClient:
             self._timer_ns = None
             self._set_link("absent", "ok")
             self._cond.notify_all()
-        self._flush_out()
         self._transport.close()
+        self._deliver()                 # the reader has stopped: the last callbacks run on this thread
 
     # ── connecting ─────────────────────────────────────────────────────────
     def _start_connect(self, cause: str) -> None:
@@ -357,7 +394,7 @@ class BoardClient:
         if not self._update_only and self._hashes.get(self._hello_proto) != bytes(fields["schema_hash"]):
             self._refuse("schema_mismatch")
             return
-        if self._boot_id is not None and fields["boot_id"] != self._boot_id:
+        if fields["boot_id"] != self._boot_id:      # the client's first session too (review AL-12)
             self._boot_due = True
         self._boot_id = fields["boot_id"]
         kind = G.HOST_KIND_UPDATE_ONLY if self._update_only else self._host_kind
@@ -369,7 +406,7 @@ class BoardClient:
         self._phase = "reapplying"
         if not self._update_only:
             for key_id, value in self._config.items():
-                pending = self._submit_locked("CONFIG", {"key": key_id, "value": value})
+                pending = self._enqueue("CONFIG", {"key": key_id, "value": value})
                 if self._phase != "reapplying":   # the port failed
                     return
                 self._reapply.add(pending.cmd_id)
@@ -395,10 +432,14 @@ class BoardClient:
         self._start_connect(cause)
 
     def _drop_session(self) -> None:
-        """Every command of the session ends ``busy``; events held for the session are delivered."""
+        """Every command of the session ends ``busy``, sent or still queued; events held for the session are
+        delivered."""
         pending, self._pending = self._pending, {}
+        queued, self._unsent = list(self._unsent), collections.deque()
         self._reapply = set()
-        for p in pending.values():
+        self._hb_sent = False
+        self._held_since_ns = None
+        for p in list(pending.values()) + queued:
             p.result = Result("busy", 0, tuple(p.replies))
             self._stats["busy"] += 1
         self.session = None
@@ -415,7 +456,7 @@ class BoardClient:
         self._stats["busy"] += 1
         return pending
 
-    def _submit_locked(self, name: str, fields: dict, config=None) -> Pending:
+    def _enqueue(self, name: str, fields: dict, config=None) -> Pending:
         rule = G.ACK_RULES.get(name)
         if rule is None:
             raise ValueError(f"{name} is not a command")
@@ -423,10 +464,39 @@ class BoardClient:
         self._next_cmd_id = cmd_id % 0xFFFFFFFF + 1
         fields["cmd_id"] = cmd_id
         pending = Pending(name, fields, cmd_id, rule, config)
-        pending.deadline_ns = self._clock.monotonic_ns() + pending.deadline_ms * _NS_PER_MS
-        self._pending[cmd_id] = pending
-        self._send(name, fields)
+        if not self._hb_sent and not _needs_heartbeat(pending):
+            self._end_held_motion("busy")    # it would have waited behind them: nothing overtakes a command
+        self._unsent.append(pending)
+        self._send_queued(self._clock.monotonic_ns())
         return pending
+
+    def _send_queued(self, now_ns: int) -> None:
+        """Send the queue's head while the window has room and, for a motion command, the session's first
+        heartbeat has gone out."""
+        while self._unsent:
+            head = self._unsent[0]
+            if self._pending and (head.cmd_id - next(iter(self._pending))) % 0x100000000 >= CMD_WINDOW:
+                return
+            if _needs_heartbeat(head) and not self._hb_sent:
+                if self._held_since_ns is None:
+                    self._held_since_ns = now_ns
+                return
+            self._unsent.popleft()
+            self._held_since_ns = None
+            head.deadline_ns = now_ns + head.deadline_ms * _NS_PER_MS
+            self._pending[head.cmd_id] = head
+            if not self._send(head.name, head.fields):
+                return
+
+    def _end_held_motion(self, code: str) -> None:
+        """Answer every queued motion command ``code``; none of them is ever sent."""
+        held = [p for p in self._unsent if _needs_heartbeat(p)]
+        if held:
+            self._unsent = collections.deque(p for p in self._unsent if not _needs_heartbeat(p))
+            self._held_since_ns = None
+            for p in held:
+                p.result = Result(code, 0, ())
+                self._stats["busy" if code == "busy" else "motion_unsent"] += 1
 
     def _complete(self, pending: Pending, code: str, detail: int) -> None:
         pending.result = Result(code, detail, tuple(pending.replies))
@@ -446,6 +516,8 @@ class BoardClient:
                 self._become_ready()
 
     def _tick(self, now_ns: int) -> None:
+        if self._held_since_ns is not None and now_ns - self._held_since_ns >= int(MOTION_HOLD_S * _NS_PER_S):
+            self._end_held_motion("link_stale")     # what the board answers a motion with no heartbeat
         if self._timer_ns is not None and now_ns >= self._timer_ns:
             if self._phase == "probing":
                 self._send("PROBE", {})
@@ -530,13 +602,15 @@ class BoardClient:
 
     # ── plumbing ───────────────────────────────────────────────────────────
     def _send(self, name: str, fields: dict) -> bool:
+        """Every frame to the board leaves here (the client's lock held): one writer at a time."""
         wire = frame.encode_frame(pack(name, fields, self._seq))
         self._seq = (self._seq + 1) & 0xFFFF
         if not self._flushed:
             wire = frame.FLUSH + wire
             self._flushed = True
         try:
-            self._transport.write(wire)
+            with self._write_lock:
+                self._transport.write(wire)
         except OSError as exc:
             self._fail(exc)
             return False
@@ -555,7 +629,7 @@ class BoardClient:
             if self._phase != "closed":
                 self._fail(exc)
             self._cond.notify_all()
-        self._flush_out()
+        self._deliver()                 # the reader thread (or the pumping one), on its way out
 
     def _set_link(self, state: str, code: str) -> None:
         self.link_state = state
@@ -567,24 +641,34 @@ class BoardClient:
         if callback is not None:
             self._out.append((callback, args))
 
-    def _flush_out(self) -> None:
-        """Run the queued callbacks in order, one thread at a time (a callback's own calls add to the queue
-        and are run by the loop already running, never nested ahead of it)."""
+    def _deliver(self) -> None:
+        """Run the queued callbacks in order on this thread, which feeds the client (a callback's own calls add
+        to the queue and are run by this loop, never nested ahead of it)."""
         me = threading.get_ident()
-        if self._delivering == me:
+        if self._delivering_on == me:
             return
-        with self._deliver_lock:
-            self._delivering = me
-            try:
-                while True:
-                    with self._lock:
-                        batch, self._out = self._out, []
-                    if not batch:
-                        return
-                    for callback, args in batch:
-                        callback(*args)
-            finally:
-                self._delivering = None
+        self._delivering_on = me
+        try:
+            while True:
+                with self._lock:
+                    batch, self._out = self._out, []
+                if not batch:
+                    return
+                for callback, args in batch:
+                    callback(*args)
+        finally:
+            self._delivering_on = None
+
+    def _deliver_unless_threaded(self) -> None:
+        """Without a reader thread the caller is the one thread that drives the client: it delivers. With one,
+        only the reader does."""
+        if not self._reader:
+            self._deliver()
+
+    def _refuse_inside_callback(self, name: str) -> None:
+        if self._delivering_on == threading.get_ident():
+            raise RuntimeError(f"BoardClient.{name}() waits for the board and cannot run inside a board-client "
+                               "callback: the thread running the callback is the one that reads the board")
 
     def _wait_for(self, done, deadline_ns=None) -> bool:
         """Until ``done()``: on the reader thread's progress, or (no reader) by pumping the transport."""

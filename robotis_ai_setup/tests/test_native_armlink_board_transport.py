@@ -139,6 +139,35 @@ class NoPyserialNeeded(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
 
 
+class OneWriter(unittest.TestCase):
+    """Review CI-21 for the serial side: the board client writes the port in exactly one place, and that
+    place holds a lock of its own, so the reader thread's re-sends and the engine-side calls never write
+    at the same time (pyserial's Windows write shares one OVERLAPPED structure per port)."""
+
+    def test_the_port_is_written_in_one_place_under_its_own_lock(self):
+        path = os.path.join(_ARMLINK, "edubotics_armlink", "board_client.py")
+        with open(path, encoding="utf-8") as fh:
+            tree = ast.parse(fh.read())
+        writes = []
+        for func in ast.walk(tree):
+            if not isinstance(func, ast.FunctionDef):
+                continue
+            for node in ast.walk(func):
+                if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                        and node.func.attr == "write" and ast.unparse(node.func.value) == "self._transport"):
+                    writes.append((func, node))
+        self.assertEqual(len(writes), 1, "one write path")
+        func, call = writes[0]
+        self.assertEqual(func.name, "_send")
+        guarded = [w for w in ast.walk(func) if isinstance(w, ast.With)
+                   and any(ast.unparse(item.context_expr) == "self._write_lock" for item in w.items)
+                   and any(node is call for node in ast.walk(w))]
+        self.assertTrue(guarded, "the write happens inside `with self._write_lock`")
+        port_uses = [n for n in ast.walk(tree) if isinstance(n, ast.Attribute) and n.attr == "port"
+                     and ast.unparse(n.value) == "self._transport"]
+        self.assertEqual(port_uses, [], "nothing reaches around the transport to its port")
+
+
 class Port:
     """A pyserial-shaped port on a FakeClock: ``read`` returns what was queued, at its clock time."""
 

@@ -29,6 +29,7 @@ import hostbuild  # noqa: E402
 from edubotics_armlink import board_client as bc  # noqa: E402
 from edubotics_armlink.transport import READ_TIMEOUT_S, Transport  # noqa: E402
 from edubotics_boardproto import _generated as G  # noqa: E402
+from edubotics_boardproto import arm_spec_gen as spec  # noqa: E402
 from edubotics_boardproto import codes, frame, unpack  # noqa: E402
 from edubotics_devboard import softboard as S  # noqa: E402
 
@@ -119,7 +120,7 @@ class NewEpoch(SessionCase):
         self.sb.reset()
         new = self.sb.boot_ids[-1]
         self.assertNotEqual(new, old)
-        self.run_until(c, lambda: self.samples_of(new))
+        self.run_until(c, lambda: self.samples_of(new), limit_s=3.0)
         boot = self.assert_boot_first(new)
         self.assertNotEqual(boot.fields["board_us"], 0, "the board's own EVENT boot")
         self.assertIn(("LINK", ("connecting", "session")), self.delivered)
@@ -149,6 +150,27 @@ class NewEpoch(SessionCase):
         self.assertEqual(boot.fields["board_us"], 0, "made by the client")
         self.assertEqual(boot.fields["data"][0], 3, "the reset reason of HELLO_ACK")
         self.assertEqual(c.stats()["boot_made"], 1)
+
+    def test_a_first_session_whose_boot_frame_was_lost_still_delivers_boot_first(self):
+        port = DropFirstBootEvent(self.sb, READ_TIMEOUT_S)
+        port.armed = True
+        c = self.client(port)
+        self.run_for(c, 0.05)
+        self.assertEqual(port.dropped, 1)
+        boot = self.assert_boot_first(c.session.boot_id)
+        self.assertEqual(boot.fields["board_us"], 0, "made by the client from HELLO_ACK")
+        self.assertEqual(c.stats()["boot_made"], 1)
+
+    def test_a_client_attaching_to_a_running_board_delivers_boot_first(self):
+        first = self.client()
+        self.run_for(first, 0.05)
+        first.close()
+        self.delivered.clear()
+        second = self.client()                 # a new arm-link process: the board sends no second boot
+        self.run_for(second, 0.05)
+        boot = self.assert_boot_first(second.session.boot_id)
+        self.assertEqual(boot.fields["board_us"], 0, "the board did not restart: made by the client")
+        self.assertEqual(second.stats()["boot_made"], 1)
 
     def test_a_new_session_of_the_same_boot_delivers_no_boot(self):
         c = self.client()
@@ -199,6 +221,21 @@ class ConfigReapplied(SessionCase):
         sent = sorted((f["key"], f["value"]) for _t, n, f, _s in self.sb.host_frames[mark:] if n == "CONFIG")
         self.assertEqual(sent, [(COLLISION_SCOPE, 3), (G.CONFIG_KEY_LINK_TIMEOUT_MS, 600)])
 
+    def test_a_re_application_the_board_refuses_still_makes_the_session_ready(self):
+        c = self.client()
+        self.assertEqual(c.config_tighten("link_timeout_ms", 800).code, "ok")
+        raw = c.submit("CONFIG", {"key": G.CONFIG_KEY_LINK_TIMEOUT_MS, "value": 500})   # tighter, not remembered
+        self.run_until(c, lambda: raw.done)
+        self.assertEqual(raw.result.code, "ok")
+        self.sb.answer_late("STOP", None)          # never answered: its spent budget forces a re-HELLO
+        c.submit("STOP", {"kind": 1})
+        self.run_until(c, lambda: c.stats()["sessions"] == 2 and c.link_state == "ok")
+        last = [f for _t, n, f, _s in self.sb.host_frames if n == "CONFIG"][-1]
+        self.assertEqual(last["value"], 800, "the remembered value went out again")
+        acks = [f["result"] for _t, n, f, _s in self.sb.received() if n == "ACK" and f["cmd_id"] == last["cmd_id"]]
+        self.assertEqual(acks, [codes.CONFIG_LOOSEN], "the board keeps its tighter 500")
+        self.assertNotEqual(c.submit("STOP", {"kind": 1}).cmd_id, 0, "sent: requests are taken again")
+
     def test_while_it_is_re_applied_samples_are_dropped_and_requests_refused(self):
         c = self.client()
         self.assertEqual(c.config_tighten("link_timeout_ms", 800).code, "ok")
@@ -214,25 +251,65 @@ class ConfigReapplied(SessionCase):
         boot = self.first_index(lambda k, r: k == "EVENT" and r.fields["code"] == BOOT and r.boot_id == new)
         sample = self.first_index(lambda k, r: k in ("STATE", "HEALTH") and r.boot_id == new)
         self.assertLess(boot, sample, "the held boot comes before the first sample")
+        self.assertNotEqual(self.delivered[boot][1].fields["board_us"], 0, "the board's own boot, held, not dropped")
+        self.assertEqual(c.stats()["boot_made"], 0)
         configs = [f for _t, n, f, _s in self.sb.host_frames if n == "CONFIG"]
         ack_at = max(s for _t, n, f, s in self.sb.received() if n == "ACK" and f["cmd_id"] == configs[-1]["cmd_id"])
         self.assertTrue(all(r.arrival_mono_ns >= (ack_at + 50_000) * 1000 for r in self.samples_of(new)))
 
 
 class Silence(SessionCase):
+    LONGER_THAN_THE_RULE_US = 1_800_000          # the rule's design value is 1.5 s (T_LINK + 0.5 s)
+
+    def test_the_rule_waits_longer_than_the_boards_own_link_watchdog(self):
+        self.assertGreater(bc.SILENCE_S * 1e6, spec.T_LINK_US)
+        self.assertGreater(bc.SILENCE_S * 1000, max(spec.LINK_TIMEOUT_MS_RANGE))
+        self.assertLess(bc.SILENCE_S * 1e6, self.LONGER_THAN_THE_RULE_US, "and still finds a silent board soon")
+
+    def test_a_host_read_stall_shorter_than_the_boards_watchdog_keeps_the_session(self):
+        """Review AL-2: the host reads nothing for 0.9 s (the bytes wait), heartbeats still go out."""
+        port = self.sb.serial(timeout=READ_TIMEOUT_S)
+        c = self.client(port)
+        self.run_for(c, 0.1)
+        real_read, held, stall_end = port.read, bytearray(), self.sb.now_us + 900_000
+
+        def read(size=1):
+            if self.sb.now_us < stall_end:
+                self.sb.advance(10_000)
+                held.extend(self.sb._unread)
+                self.sb._unread.clear()
+                return b""
+            if held:
+                self.sb._unread[:0] = held
+                held.clear()
+            return real_read(size)
+
+        port.read = read
+        next_beat = self.clock.monotonic_ns()
+        end = next_beat + 2_000_000_000
+        while self.clock.monotonic_ns() < end:
+            if self.clock.monotonic_ns() >= next_beat:
+                c.heartbeat()
+                next_beat += 50_000_000
+            c.pump()
+        self.assertEqual(c.stats()["sessions"], 1, "no new HELLO")
+        self.assertNotIn(("LINK", ("connecting", "session")), self.delivered)
+        self.assertEqual(c.link_state, "ok")
+
     def test_a_silent_board_ends_an_arm_link_session(self):
         c = self.client()
-        self.sb.hang(800_000)
-        self.run_until(c, lambda: ("LINK", ("connecting", "session")) in self.delivered)
+        self.sb.hang(self.LONGER_THAN_THE_RULE_US)
+        self.run_until(c, lambda: ("LINK", ("connecting", "session")) in self.delivered, limit_s=4.0)
         self.run_until(c, lambda: c.link_state == "ok")
         self.assertEqual(c.stats()["sessions"], 2)
 
     def test_a_pending_flash_command_suspends_the_silence_rule(self):
         c = self.client()
-        self.sb.answer_late("DFU_DATA", 900_000)
+        late = self.LONGER_THAN_THE_RULE_US + 100_000
+        self.sb.answer_late("DFU_DATA", late)      # answered after the re-send of the 1 s class
         p = c.submit("DFU_DATA", {"offset": 0, "data": bytes(512)})
-        self.sb.hang(800_000)
-        self.run_until(c, lambda: p.done)
+        self.sb.hang(self.LONGER_THAN_THE_RULE_US)
+        self.run_until(c, lambda: p.done, limit_s=4.0)
         self.assertEqual(p.result.code, "not_in_variant")
         self.assertEqual(c.stats()["sessions"], 1)
         self.assertNotIn(("LINK", ("connecting", "session")), self.delivered)
@@ -240,10 +317,110 @@ class Silence(SessionCase):
     def test_an_update_only_session_has_no_silence_rule(self):
         c = self.client()
         self.assertEqual(c.connect(update_only=True).code, "ok")
-        self.sb.hang(800_000)
-        self.run_for(c, 1.0)
+        self.sb.hang(self.LONGER_THAN_THE_RULE_US)
+        self.run_for(c, 2.0)
         self.assertEqual(c.stats()["sessions"], 2)
         self.assertEqual(c.link_state, "ok")
+
+
+class RailAfterAReadStall(unittest.TestCase):
+    """Review AL-2 end to end: a rail message keeps running through a host read stall shorter than the
+    board's own link watchdog (the bytes wait, the relayed heartbeats go on), so the arm ends where the
+    driver's goal function ends (review script ``read_stall2.py``, shortened)."""
+
+    def setUp(self):
+        if hostbuild.compiler() is None:
+            self.skipTest("no C compiler")
+
+    def test_the_motion_is_not_cut_short(self):
+        import math  # noqa: PLC0415
+        from edubotics_boardproto import convert  # noqa: PLC0415
+        from edubotics_devboard import armlink_rig as AR  # noqa: PLC0415
+        names = list(convert.spec.JOINT_NAMES)
+        pose = [0.0, 1.0, 1.0, 0.0, 0.0, 0.5]
+        rig = AR.RailRig(pose)
+        self.addCleanup(rig.close)
+        points = [((i + 1) * 0.01, [0.8 * math.sin(math.pi * i / 1499), 1.0, 1.0, 0.0, 0.0, 0.5])
+                  for i in range(1500)]          # 15 s: its APPENDs still stream when the stall comes
+        port, sb = rig.client._transport.port, rig.sb
+        real_read, held, window = port.read, bytearray(), {"from": None}
+
+        def read(size=1):
+            if window["from"] is not None and window["from"] <= sb.now_us < window["from"] + 900_000:
+                sb.advance(10_000)
+                held.extend(sb._unread)
+                sb._unread.clear()
+                return b""
+            if held:
+                sb._unread[:0] = held
+                held.clear()
+            return real_read(size)
+
+        port.read = read
+        pending = rig.rail.submit(names, points)
+        rig.run_until(lambda: pending.done)
+        self.assertEqual(pending.result.code, "ok")
+        base = rig.base_of(pending)
+        window["from"] = sb.now_us + 3_000_000
+        rig.run_for(16.5)
+        self.assertIsNone(rig.rail.last_end, "the message was not ended")
+        self.assertEqual(rig.client.stats()["sessions"], 1)
+        driver = AR.DriverRail(pose)
+        driver.receive(names, [(p, int(t), round((t - int(t)) * 1e9)) for t, p in points])
+        writes = rig.goal_writes()
+        worst = 0
+        for state in rig.states:
+            at = state.fields["board_us"]
+            if base <= at <= base + 16_000_000:
+                written = rig.goal_at(at + 5000, writes)
+                worst = max(worst, max(abs(a - b) for a, b in zip(written, driver.goal(at - base))))
+        self.assertLessEqual(worst, 1, "the board wrote the driver's goals to the end")
+
+
+class CallbackRules(SessionCase):
+    """Review AL-4 without a reader thread: the thread that pumps runs the callbacks, and a call that would
+    pump again from inside one is refused."""
+
+    def test_a_call_that_waits_for_the_board_is_refused_inside_a_callback(self):
+        refused = []
+        port = self.sb.serial(timeout=READ_TIMEOUT_S)
+
+        def on_state(_received):
+            if refused:
+                return
+            for call in (lambda: c.command("STOP", {"kind": 1}), lambda: c.config_tighten("link_timeout_ms", 800),
+                         lambda: c.connect(), c.pump):
+                try:
+                    call()
+                    refused.append(None)
+                except RuntimeError as exc:
+                    refused.append(str(exc))
+
+        c = bc.BoardClient(Transport(port, self.clock), clock=self.clock, on_state=on_state)
+        self.assertEqual(c.connect().code, "ok")
+        self.run_for(c, 0.05)
+        self.assertEqual(len(refused), 4)
+        self.assertTrue(all(text is not None and "callback" in text for text in refused), refused)
+        self.assertEqual(c.stats()["sessions"], 1)
+
+    def test_a_callback_that_submits_and_then_waits_is_still_refused(self):
+        seen = []
+        port = self.sb.serial(timeout=READ_TIMEOUT_S)
+
+        def on_state(_received):
+            if seen:
+                return
+            c.submit("STOP", {"kind": 1})             # never waits; must not end the callback's own delivery
+            try:
+                c.command("STOP", {"kind": 1})
+                seen.append("ran")
+            except RuntimeError:
+                seen.append("refused")
+
+        c = bc.BoardClient(Transport(port, self.clock), clock=self.clock, on_state=on_state)
+        self.assertEqual(c.connect().code, "ok")
+        self.run_for(c, 0.05)
+        self.assertEqual(seen, ["refused"])
 
 
 class ArrivalStamp(SessionCase):
@@ -333,8 +510,9 @@ class Wire(SessionCase):
         p = c.submit("STOP", {"kind": 1})
         self.assertEqual(p.result.code, "busy")
         self.assertEqual(c.link_state, "lost")
-        self.assertEqual(self.delivered[-1], ("LINK", ("lost", "no_board")), "reported before submit returned")
         self.assertFalse(c.heartbeat())
+        c.pump()                                 # callbacks run on the thread that reads the board (AL-4)
+        self.assertEqual(self.delivered[-1], ("LINK", ("lost", "no_board")))
 
     def test_a_port_that_fails_while_re_applying_is_written_no_more(self):
         port = self.sb.serial(timeout=READ_TIMEOUT_S)
@@ -356,6 +534,11 @@ class Wire(SessionCase):
         self.assertEqual(len(attempts), 1, "after the first failed write nothing more is written")
         self.run_for(c, 0.3)
         self.assertEqual(len(attempts), 1)
+
+    def test_close_delivers_the_last_link_state(self):
+        c = self.client()
+        c.close()
+        self.assertEqual(self.delivered[-1], ("LINK", ("absent", "ok")))
 
     def test_no_heartbeat_without_a_session(self):
         sb_client = bc.BoardClient(Transport(self.sb.serial(timeout=READ_TIMEOUT_S), self.clock), clock=self.clock)

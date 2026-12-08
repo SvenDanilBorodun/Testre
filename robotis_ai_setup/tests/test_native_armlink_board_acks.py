@@ -47,6 +47,21 @@ class AckCase(unittest.TestCase):
         self.client = bc.BoardClient(Transport(self.sb.serial(timeout=READ_TIMEOUT_S), self.clock),
                                      clock=self.clock, on_link_state=lambda s, c: self.links.append((s, c)))
         self.assertEqual(self.client.connect().code, "ok")
+        self.beating = False                     # True: a heartbeat every 50 ms, as the engine relays them
+        self.next_beat = 0
+
+    def step(self):
+        if self.beating and self.clock.monotonic_ns() >= self.next_beat:
+            self.client.heartbeat()
+            self.next_beat = self.clock.monotonic_ns() + 50 * MS
+        self.client.pump()
+
+    def energise(self):
+        self.beating = True
+        p = self.client.submit("ENERGISE")
+        self.wait(p)
+        self.assertEqual(p.result.code, "ok")
+        self.run_for(0.05)
 
     def now_ms(self):
         # exact (a Fraction): a float difference of two absolute times can land a hair under a bound
@@ -58,15 +73,20 @@ class AckCase(unittest.TestCase):
             if pending.done:
                 return self.now_ms()
             self.assertLess(self.clock.monotonic_ns(), end, "no answer at all")
-            self.client.pump()
+            self.step()
         self.fail("the client loops without simulated time moving")
 
     def run_for(self, seconds):
         end = self.clock.monotonic_ns() + int(seconds * 1e9)
+        self.run_until(lambda: self.clock.monotonic_ns() >= end, seconds + 1.0)
+
+    def run_until(self, done, limit_s=5.0):
+        end = self.clock.monotonic_ns() + int(limit_s * 1e9)
         for _ in range(MAX_PUMPS):
-            if self.clock.monotonic_ns() >= end:
+            if done():
                 return
-            self.client.pump()
+            self.assertLess(self.clock.monotonic_ns(), end, "did not happen in time")
+            self.step()
         self.fail("the client loops without simulated time moving")
 
     def sent(self, name, cmd_id=None):
@@ -159,6 +179,8 @@ class LateAndLost(AckCase):
         self.assertGreater(hellos[1], times[-1])
 
     def test_after_a_forced_re_hello_the_unacknowledged_traj_is_busy_and_never_sent_again(self):
+        self.beating = True                      # a TRAJ goes out only after a heartbeat of its session
+        self.run_for(0.06)
         self.sb.answer_late("CONFIG", None)
         self.sb.answer_late("TRAJ", None)
         config = self.client.submit("CONFIG", {"key": LINK_TIMEOUT, "value": 800})
@@ -177,6 +199,109 @@ class LateAndLost(AckCase):
         self.assertEqual([t for t, _f in self.sent("TRAJ") if t > hellos[1]], [])
         self.assertEqual(len(hellos), 2)
         self.assertEqual(self.client.link_state, "ok")
+
+
+class InFlightWindow(AckCase):
+    """Review FW-1: the board remembers the last 16 command ids (fewer than its queue plus one refusal on
+    boards before the fix); a re-send is safe only while its id is still remembered."""
+
+    def test_a_burst_never_outruns_the_boards_command_memory(self):
+        self.energise()
+        self.sb.answer_late("TRAJ", 150_000)        # its ACK comes late: re-sent at 100 ms
+        start = list(HOME)
+        end = list(HOME)
+        end[0] += 300
+        traj = self.client.submit("TRAJ", {"flags": 0, "purpose": 0, "start_at_us": 0,
+                                           "points": [{"t_us": 0, "tick": start}, {"t_us": 1_000_000, "tick": end}]})
+        burst = [self.client.submit("CONFIG", {"key": LINK_TIMEOUT, "value": 1000}) for _ in range(16)]
+        mark = len(self.sb.received())
+        self.wait(traj)
+        self.run_until(lambda: all(p.done for p in burst))
+        self.run_for(0.3)
+        self.assertEqual(traj.result.code, "ok")
+        self.assertEqual([p.result.code for p in burst], ["ok"] * 16, "never refused busy by a full queue")
+        sends = [t for t, _f in self.sent("TRAJ", traj.cmd_id)]
+        self.assertEqual(len(sends), 2, "re-sent once")
+        between = {f["cmd_id"] for t, f in self.sent("CONFIG") if sends[0] <= t <= sends[-1]}
+        self.assertLessEqual(len(between), bc.CMD_WINDOW - 1)
+        self.assertLess(bc.CMD_WINDOW, 16, "inside even the old board's 16-id memory")
+        goals = [f["goal"][0] for _t, n, f, _s in self.sb.received()[mark:] if n == "STATE"]
+        self.assertGreater(goals[-1], HOME[0] + 100)
+        self.assertEqual(goals, sorted(goals), "the JUMP ran once: joint 1's goal never fell back")
+
+
+    def test_commands_waiting_for_the_window_end_busy_with_the_session(self):
+        self.sb.answer_late("CONFIG", None)        # the first is never answered: the window stays shut
+        burst = [self.client.submit("CONFIG", {"key": LINK_TIMEOUT, "value": 1000}) for _ in range(bc.CMD_WINDOW + 2)]
+        self.wait(burst[0])
+        self.assertEqual(burst[0].result.code, "busy")
+        self.assertTrue(all(p.done for p in burst), "every command of the session is answered")
+        waited = burst[bc.CMD_WINDOW:]
+        self.assertEqual([p.result.code for p in waited], ["busy", "busy"])
+        self.assertEqual([f for _t, f in self.sent("CONFIG") if f["cmd_id"] in {p.cmd_id for p in waited}], [],
+                         "never sent: outside the window while the first waited")
+
+
+class MotionWaitsForTheHeartbeat(AckCase):
+    """Review AL-2: the board refuses TRAJ and MODE teleop/setpoint ``link_stale`` until a heartbeat of the
+    session arrived, so the client holds them until it has sent one."""
+
+    def traj(self, joint1=60):
+        end = list(HOME)
+        end[0] += joint1
+        return self.client.submit("TRAJ", {"flags": 0, "purpose": 0, "start_at_us": 0,
+                                           "points": [{"t_us": 200_000, "tick": end}]})
+
+    def hello_times(self):
+        return [t for t, _f in self.sent("HELLO")]
+
+    def test_after_a_re_hello_a_traj_waits_for_the_sessions_first_heartbeat(self):
+        self.energise()
+        self.sb.answer_late("STOP", None)          # never answered: its spent budget forces a re-HELLO
+        self.client.submit("STOP", {"kind": 1})
+        self.run_until(lambda: self.client.stats()["sessions"] == 2 and self.client.link_state == "ok")
+        self.beating = False
+        traj = self.traj()                         # the rail's next frame, right after the new session
+        self.run_for(0.03)
+        new_hello = self.hello_times()[-1]
+        self.assertEqual([t for t, _f in self.sent("TRAJ") if t > new_hello], [], "held, not sent")
+        self.assertFalse(traj.done)
+        self.client.heartbeat()
+        self.assertEqual(len(self.sent("TRAJ", traj.cmd_id)), 1, "released with the heartbeat, not a read later")
+        self.wait(traj)
+        self.assertEqual(traj.result.code, "ok")
+        beat = min(t for t, _f in self.sent("HEARTBEAT") if t > new_hello)
+        self.assertGreaterEqual(self.sent("TRAJ", traj.cmd_id)[0][0], beat)
+
+    def test_a_traj_with_no_heartbeat_at_all_is_answered_link_stale_and_never_sent(self):
+        traj = self.traj()
+        self.run_for(bc.MOTION_HOLD_S + 0.1)
+        self.assertEqual(traj.result.code, "link_stale")
+        self.assertEqual(self.sent("TRAJ"), [])
+
+    def test_a_mode_setpoint_waits_too_and_mode_hold_does_not(self):
+        hold = self.client.submit("MODE", {"mode": G.MODE_HOLD})
+        setpoint = self.client.submit("MODE", {"mode": G.MODE_SETPOINT})
+        self.run_for(0.03)
+        self.assertTrue(hold.done)
+        self.assertEqual([f["mode"] for _t, f in self.sent("MODE")], [G.MODE_HOLD])
+        self.assertFalse(setpoint.done)
+
+    def test_a_stop_while_a_traj_waits_supersedes_the_traj(self):
+        traj = self.traj()
+        stop = self.client.submit("STOP", {"kind": 1})
+        self.assertEqual(traj.result.code, "busy", "never sent after the stop that followed it")
+        self.wait(stop)
+        self.client.heartbeat()
+        self.run_for(0.05)
+        self.assertEqual(self.sent("TRAJ"), [])
+        self.assertEqual(len(self.sent("STOP", stop.cmd_id)), 1)
+
+    def test_torque_off_never_waits_for_a_heartbeat(self):
+        p = self.client.submit("TORQUE_OFF", {"mask": 0x3F})
+        self.wait(p)
+        self.assertEqual(len(self.sent("TORQUE_OFF", p.cmd_id)), 1)
+        self.assertEqual(self.sent("HEARTBEAT"), [])
 
 
 class CommandIds(AckCase):

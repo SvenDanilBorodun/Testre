@@ -9,10 +9,10 @@
 running those producers and never typed by hand. Spec B's B13 (``DriverParity``, SPEC-B §8.6)
 reads it strictly; this test holds it to that shape and to its producers:
 
-1. ``--check`` regenerates every entry and finds it equal to the file — floats bit for bit on
-   Linux x86-64 glibc with FMA and AVX2 (where ``--write`` runs and CI checks), within the tool's
-   tolerance elsewhere, because the C library's ``pow`` differs in the last bit between
-   platforms (spec C finding 59);
+1. ``--check`` regenerates every entry and finds it equal to the file — every float bit for bit,
+   or within the tool's tolerance where the C library's ``pow`` differs in the last bit (spec C
+   finding 59), unless ``REQUIRE_EXACT_ENV`` is 1, as the python-tests job sets it; the tool
+   decides by the result, never by the platform (review finding AL-8);
 2. every entry has exactly the five keys, six finite measured values and integer times;
 3. every producer of the spec's table occurs, with the three kinds B13 requires;
 4. today's V1 driver's own ``_trajectory_cb`` installs every torqued entry and drops the limp one;
@@ -28,10 +28,10 @@ import ast
 import json
 import math
 import os
-import platform
 import re
 import subprocess
 import sys
+import tempfile
 import textwrap
 import time
 import types
@@ -52,6 +52,11 @@ _TOOL = os.path.join(_REPO, "native", "tests", "tools", "make_rail_fixture.py")
 _DRIVER = reference_paths.abspath(reference_paths.DRIVER_NODE)
 _V1_CONFIG = os.path.join(_REPO, "physical_ai_tools", "physical_ai_server", "config",
                           "v1_studio_config.yaml")
+_CI = os.path.join(_REPO, ".github", "workflows", "ci.yml")
+
+# Set to 1 by the python-tests job, where every float must be bit-equal (the
+# EDUBOTICS_REQUIRE_JAVAC rule: CI states the requirement, nothing infers it from the platform).
+REQUIRE_EXACT_ENV = "EDUBOTICS_REQUIRE_EXACT_RAIL_FIXTURE"
 
 KEYS = ("producer", "joint_names", "points", "measured_q_at_receipt", "torque_on")
 # The spec's producer table (SPEC-C appendix, C4-0R), in its order.
@@ -66,21 +71,76 @@ HEADER = [
 ]
 
 
-def _bit_exact_platform() -> bool:
-    """Where the fixture's floats are exact: Linux x86-64 glibc on a CPU with FMA and AVX2, for
-    which glibc picks the ``pow`` the python-tests job's runners use (its SSE2 build differs in
-    the last bit too)."""
-    flags = set()
-    try:
-        with open("/proc/cpuinfo", encoding="ascii", errors="replace") as fh:
-            for line in fh:
-                if line.startswith("flags"):
-                    flags = set(line.split(":", 1)[1].split())
-                    break
-    except OSError:
-        pass
-    return (sys.platform.startswith("linux") and platform.machine() == "x86_64"
-            and platform.libc_ver()[0] == "glibc" and {"fma", "avx2"} <= flags)
+# The scenarios of TheCheckDecidesByTheResult: one child interpreter loads the tool, generates the
+# entries once and runs --check (or --write) against files written from them, under the
+# environment and the platform each scenario names. The real fixture is never read or written.
+_SCENARIOS = r'''
+import contextlib, importlib.util, io, json, math, os, platform, sys, tempfile
+
+tool_path, require_env = sys.argv[1], sys.argv[2]
+spec = importlib.util.spec_from_file_location("make_rail_fixture_under_test", tool_path)
+tool = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(tool)
+entries = tool.generate()
+clean_env = {k: v for k, v in os.environ.items() if k not in (require_env, "GITHUB_ACTIONS")}
+
+
+def nudged(step):
+    """The entries with the first float of magnitude >= 0.5 replaced by step(float)."""
+    out = json.loads(json.dumps(entries))
+    for entry in out:
+        for point in entry["points"]:
+            for i, v in enumerate(point["positions"]):
+                if abs(v) >= 0.5:
+                    point["positions"][i] = step(v)
+                    return out
+    raise AssertionError("no float of magnitude >= 0.5")
+
+
+def run(name, text, env=(), patch=(), write=False):
+    os.environ.clear()
+    os.environ.update(clean_env)
+    os.environ.update(dict(env))
+    saved = [(obj, attr, getattr(obj, attr)) for obj, attr, _ in patch]
+    with tempfile.TemporaryDirectory() as tmp:
+        tool.FIXTURE = os.path.join(tmp, "rail_messages_v1.json")
+        tool.META = os.path.join(tmp, "rail_messages_v1.meta.json")
+        if text is not None:
+            with open(tool.FIXTURE, "w", encoding="utf-8", newline="\n") as fh:
+                fh.write(text)
+        out, err = io.StringIO(), io.StringIO()
+        try:
+            for obj, attr, value in patch:
+                setattr(obj, attr, value)
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                rc = tool.main(["--write"]) if write else tool.check(entries)
+        finally:
+            for obj, attr, value in saved:
+                setattr(obj, attr, value)
+        written = None
+        if write and os.path.exists(tool.FIXTURE):
+            with open(tool.FIXTURE, encoding="utf-8") as fh:
+                written = fh.read() == tool.render(entries)
+    lines = out.getvalue().strip().splitlines()
+    report = json.loads(lines[-1]) if lines and not write else None
+    print("SCENARIO " + json.dumps({"name": name, "rc": rc, "report": report,
+                                    "stderr": err.getvalue(), "written_as_rendered": written}))
+
+
+arm = [(platform, "machine", lambda: "aarch64")]
+linux = [(sys, "platform", "linux"), (platform, "libc_ver", lambda *a, **k: ("glibc", "2.39"))]
+bit_equal = tool.render(entries)
+one_ulp = tool.render(nudged(lambda v: math.nextafter(v, math.inf)))
+run("bit_equal_off_x86", bit_equal, env={"GITHUB_ACTIONS": "true"}, patch=arm)
+run("bit_equal_required_off_x86", bit_equal, env={require_env: "1"}, patch=arm)
+run("one_ulp_off", one_ulp, env={"GITHUB_ACTIONS": "true"})
+run("one_ulp_off_required", one_ulp, env={require_env: "1"})
+run("beyond_tolerance", tool.render(nudged(lambda v: v + 1e-9)))
+run("bit_equal_other_layout", json.dumps(entries, indent=1) + "\n", patch=arm)
+run("write_linux_x86_64_glibc_no_cpu_flags", None, write=True,
+    patch=linux + [(platform, "machine", lambda: "x86_64"), (tool, "_cpu_flags", lambda: set())])
+run("write_linux_aarch64", None, write=True, patch=linux + arm)
+'''
 
 
 def _load_fixture():
@@ -147,20 +207,18 @@ class RailFixture(unittest.TestCase):
         cls.entries = _load_fixture()
 
     def test_the_fixture_is_what_the_producers_emit(self):
-        # (1) The producers regenerate the file. The tool decides the comparison from the
-        # platform; the mode it reports must be the one this platform calls for.
+        # (1) The producers regenerate the file. The mode is what the comparison found; only
+        # REQUIRE_EXACT_ENV (the python-tests job) makes a float that is not bit-equal fail.
+        required = os.environ.get(REQUIRE_EXACT_ENV) == "1"
         proc = subprocess.run([sys.executable, _TOOL, "--check"], capture_output=True,
                               text=True, timeout=600, check=False)
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         report = json.loads(proc.stdout.strip().splitlines()[-1])
         self.assertEqual(report["result"], "equal")
-        self.assertEqual(report["mode"], "exact" if _bit_exact_platform() else "ulp")
         self.assertEqual(report["entries"], len(self.entries))
-        if report["mode"] == "exact":
-            self.assertEqual(report["floats_not_bit_equal"], 0)
-        if os.environ.get("GITHUB_ACTIONS") == "true":
-            # The python-tests job is where the floats are compared bit for bit; a runner that
-            # cannot do it would leave the exact check run nowhere.
+        self.assertIs(report["exact_required"], required)
+        self.assertEqual(report["mode"], "exact" if report["floats_not_bit_equal"] == 0 else "ulp")
+        if required:
             self.assertEqual(report["mode"], "exact", report["platform"])
 
     def test_the_file_is_in_the_tools_own_layout(self):
@@ -275,6 +333,125 @@ class RailFixture(unittest.TestCase):
                 start = 1 if head[0].startswith("#!") else 0
                 self.assertEqual(head[start:start + 4], HEADER)
                 self.assertFalse(any(re.search(r"Apache|ROBOTIS", line) for line in head))
+
+
+class TheCheckDecidesByTheResult(unittest.TestCase):
+    """Review finding AL-8: ``--check`` reports ``exact`` when every float is bit-equal, on any
+    platform; where one is not, the tolerance decides, unless ``REQUIRE_EXACT_ENV`` is 1. Neither
+    the CPU's flags nor a GitHub job decides it."""
+
+    @classmethod
+    def setUpClass(cls):
+        proc = subprocess.run([sys.executable, "-c", _SCENARIOS, _TOOL, REQUIRE_EXACT_ENV],
+                              capture_output=True, text=True, timeout=600, check=False)
+        if proc.returncode != 0:
+            raise AssertionError(proc.stdout + proc.stderr)
+        cls.runs = {}
+        for line in proc.stdout.splitlines():
+            if line.startswith("SCENARIO "):
+                run = json.loads(line[len("SCENARIO "):])
+                cls.runs[run["name"]] = run
+
+    def _summary(self, name):
+        run = self.runs[name]
+        report = run["report"] or {}
+        return {"rc": run["rc"], "result": report.get("result"), "mode": report.get("mode"),
+                "floats_not_bit_equal": report.get("floats_not_bit_equal")}
+
+    def test_bit_equal_floats_are_exact_off_x86_inside_a_github_job(self):
+        # The finding's case: a runner that is not x86-64, every float bit-equal.
+        run = self.runs["bit_equal_off_x86"]
+        self.assertEqual(self._summary("bit_equal_off_x86"),
+                         {"rc": 0, "result": "equal", "mode": "exact", "floats_not_bit_equal": 0},
+                         run["stderr"])
+        self.assertIs(run["report"]["exact_required"], False)
+
+    def test_the_variable_accepts_bit_equal_floats_off_x86(self):
+        run = self.runs["bit_equal_required_off_x86"]
+        self.assertEqual(self._summary("bit_equal_required_off_x86"),
+                         {"rc": 0, "result": "equal", "mode": "exact", "floats_not_bit_equal": 0},
+                         run["stderr"])
+        self.assertIs(run["report"]["exact_required"], True)
+
+    def test_a_float_one_ulp_off_is_within_the_tolerance_without_the_variable(self):
+        # On the real platform, in a GitHub job: GITHUB_ACTIONS alone asks for nothing.
+        self.assertEqual(self._summary("one_ulp_off"),
+                         {"rc": 0, "result": "equal", "mode": "ulp", "floats_not_bit_equal": 1},
+                         self.runs["one_ulp_off"]["stderr"])
+
+    def test_the_variable_makes_a_float_one_ulp_off_a_difference(self):
+        run = self.runs["one_ulp_off_required"]
+        self.assertEqual(self._summary("one_ulp_off_required"),
+                         {"rc": 1, "result": "different", "mode": "ulp", "floats_not_bit_equal": 1},
+                         run["stderr"])
+        self.assertIn(REQUIRE_EXACT_ENV, run["stderr"])
+
+    def test_a_float_beyond_the_tolerance_differs_without_the_variable(self):
+        # 1e-9 rad on a position of at least 0.5 rad: far above max(2 ulp, 1e-12 rad).
+        self.assertEqual(self._summary("beyond_tolerance"),
+                         {"rc": 1, "result": "different", "mode": "ulp", "floats_not_bit_equal": 1})
+
+    def test_bit_equal_floats_in_another_layout_differ_off_x86(self):
+        # Bit-equal values render to --write's exact text, so the text is compared too.
+        run = self.runs["bit_equal_other_layout"]
+        self.assertEqual(self._summary("bit_equal_other_layout"),
+                         {"rc": 1, "result": "different", "mode": "exact",
+                          "floats_not_bit_equal": 0})
+        self.assertIn("not what --write writes", run["stderr"])
+
+    def test_write_runs_on_linux_x86_64_glibc_whatever_the_cpu_flags(self):
+        # The flags are no proof either way (a GLIBC_TUNABLES switch hides from them); the
+        # python-tests job's required exact --check proves the written bytes.
+        run = self.runs["write_linux_x86_64_glibc_no_cpu_flags"]
+        self.assertEqual(run["rc"], 0, run["stderr"])
+        self.assertIs(run["written_as_rendered"], True)
+
+    def test_write_is_refused_off_linux_x86_64_glibc(self):
+        run = self.runs["write_linux_aarch64"]
+        self.assertEqual(run["rc"], 2)
+        self.assertIsNone(run["written_as_rendered"], "a refused --write wrote the fixture")
+        self.assertIn("Linux x86-64 glibc", run["stderr"])
+
+
+class ExactnessIsRequiredWhereCiSaysSo(unittest.TestCase):
+    """Exactness is what the python-tests job states with ``REQUIRE_EXACT_ENV``, never what a
+    GitHub job or the platform implies."""
+
+    def test_a_github_job_alone_does_not_require_exactness(self):
+        # RailFixture's own check in a GitHub job without the variable, on a platform that is not
+        # x86-64 (a sitecustomize reports aarch64 to this child and the tool it runs): it passes.
+        here = os.path.dirname(os.path.abspath(__file__))
+        with tempfile.TemporaryDirectory() as site:
+            with open(os.path.join(site, "sitecustomize.py"), "w", encoding="utf-8") as fh:
+                fh.write("import platform\nplatform.machine = lambda: 'aarch64'\n")
+            env = {k: v for k, v in os.environ.items() if k != REQUIRE_EXACT_ENV}
+            env["GITHUB_ACTIONS"] = "true"
+            env["PYTHONPATH"] = os.pathsep.join(p for p in (site, env.get("PYTHONPATH")) if p)
+            probe = subprocess.run(
+                [sys.executable, "-c", "import platform; print(platform.machine())"],
+                env=env, capture_output=True, text=True, timeout=60, check=False)
+            self.assertEqual(probe.stdout.strip(), "aarch64", probe.stderr)
+            proc = subprocess.run(
+                [sys.executable, "-m", "unittest",
+                 "test_native_rail_fixture.RailFixture"
+                 ".test_the_fixture_is_what_the_producers_emit"],
+                cwd=here, env=env, capture_output=True, text=True, timeout=600, check=False)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+
+    def test_the_python_tests_job_requires_exactness(self):
+        with open(_CI, encoding="utf-8") as fh:
+            job = yaml.safe_load(fh)["jobs"]["python-tests"]
+        self.assertEqual(str((job.get("env") or {}).get(REQUIRE_EXACT_ENV)), "1",
+                         "the gate requires exactness only on exactly 1")
+
+    def test_the_tool_reads_the_same_variable(self):
+        with open(_TOOL, encoding="utf-8") as fh:
+            tree = ast.parse(fh.read())
+        names = [ast.literal_eval(node.value) for node in tree.body
+                 if isinstance(node, ast.Assign)
+                 and [getattr(t, "id", None) for t in node.targets] == ["REQUIRE_EXACT_ENV"]]
+        self.assertEqual(names, [REQUIRE_EXACT_ENV])
+        self.assertRegex(REQUIRE_EXACT_ENV, r"^EDUBOTICS_REQUIRE_[A-Z0-9_]+$")
 
 
 if __name__ == "__main__":

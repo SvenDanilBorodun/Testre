@@ -33,14 +33,18 @@ on each sleep, so ``chunked_publish`` paces without waiting and nothing reads th
 
 The output is not bit-equal across platforms: the quintic's ``s ** k`` goes through the C
 library's ``pow``, which differs in the last bit between macOS and glibc (spec C finding 59), and
-within glibc on x86-64 between its FMA build (chosen when the CPU has FMA and AVX2, as the
-python-tests job's runners have) and its SSE2 build. ``--write`` therefore runs only where the
-python-tests job runs — Linux x86-64 glibc with FMA and AVX2 — and ``--check`` compares floats bit
-for bit there. Elsewhere a float may differ by ``max(2 * ulp(max(|a|, |b|)), ABS_FLOOR_RAD)``: the
-difference comes from the last bit of a blend in [0, 1], so it scales with the move, not with the
-position, and two ulps of a position near zero would refuse an honest difference. Integers,
-strings, booleans and the shape are compared exactly everywhere. ``--check`` compares the entries
-only: the meta file's ``sources`` records the files as of the last ``--write``.
+within glibc on x86-64 between its FMA and SSE2 builds. ``--write`` therefore runs only on Linux
+x86-64 glibc, the python-tests job's platform. ``--check`` decides by the result, never by the
+platform: it reports ``"mode": "exact"`` when every float is bit-equal, wherever it runs, and when
+one is not (``"mode": "ulp"``) a float may differ by ``max(2 * ulp(max(|a|, |b|)), ABS_FLOOR_RAD)``:
+the difference comes from the last bit of a blend in [0, 1], so it scales with the move, not with
+the position, and two ulps of a position near zero would refuse an honest difference. Under
+``EDUBOTICS_REQUIRE_EXACT_RAIL_FIXTURE=1``, which the python-tests job sets, a float that is not
+bit-equal is a difference: there the committed bytes are reproduced bit for bit, and the job's
+runner proves it, not a CPU flag read here (glibc may pick another ``pow`` whatever the flags say).
+Integers, strings, booleans and the shape are compared exactly everywhere, and the file's text too
+when every float is bit-equal. ``--check`` compares the entries only: the meta file's ``sources``
+records the files as of the last ``--write``.
 
 Usage (from the repository root):
     python native/tests/tools/make_rail_fixture.py --write
@@ -89,10 +93,13 @@ _REFERENCE = _reference_paths()
 DRIVER_PY = _REFERENCE.abspath(_REFERENCE.DRIVER_NODE)
 
 PROFILE_ID = "v1_studio"
-# Off the bit-exact platform: the widest honest difference measured over every blend that differs
-# between macOS and glibc, or between glibc's FMA and SSE2 builds (n in [2, 1200]), on V1 moves
-# between -1.9 and 1.9 rad was 7.1e-15 rad; one servo tick is 1.5e-3 rad.
+# Where a float is not bit-equal: the widest honest difference measured over every blend that
+# differs between macOS and glibc, or between glibc's FMA and SSE2 builds (n in [2, 1200]), on V1
+# moves between -1.9 and 1.9 rad was 7.1e-15 rad; one servo tick is 1.5e-3 rad.
 ABS_FLOOR_RAD = 1e-12
+# Set to 1 by the python-tests job: every float must be bit-equal there (the EDUBOTICS_REQUIRE_JAVAC
+# rule: CI states the requirement, nothing infers it from the platform).
+REQUIRE_EXACT_ENV = "EDUBOTICS_REQUIRE_EXACT_RAIL_FIXTURE"
 
 # ── The inputs (joint1 … joint5, RL_joint; radians) ─────────────────────────────────────────────
 LIMP_POSE = (0.30, 2.10, 0.20, -1.00, 0.50, 0.10)        # where a limp arm lies at activation
@@ -128,11 +135,11 @@ def _cpu_flags():
     return set()
 
 
-def bit_exact_platform() -> bool:
-    """Where ``--write`` runs and ``--check`` compares floats bit for bit: Linux x86-64 glibc
-    whose ``pow`` is its FMA build (the CPU has FMA and AVX2)."""
+def write_platform() -> bool:
+    """Where ``--write`` runs: Linux x86-64 glibc, the python-tests job's platform. Whether its
+    ``pow`` is the one the job's runners use is proven by the job's exact ``--check``."""
     return (sys.platform.startswith("linux") and platform.machine() == "x86_64"
-            and platform.libc_ver()[0] == "glibc" and {"fma", "avx2"} <= _cpu_flags())
+            and platform.libc_ver()[0] == "glibc")
 
 
 def platform_name() -> str:
@@ -514,15 +521,16 @@ def write(entries):
         fh.write(json.dumps(meta, indent=2) + "\n")
 
 
-def _compare(got, want, path, exact, stats):
-    """The first difference between two parsed JSON values, or None."""
+def _compare(got, want, path, bit_for_bit, stats):
+    """The first difference between two parsed JSON values, or None. A float that is not
+    bit-equal is counted, and is a difference when ``bit_for_bit`` or beyond the tolerance."""
     if type(got) is not type(want):
         return f"{path}: {type(got).__name__} {got!r} != {type(want).__name__} {want!r}"
     if isinstance(got, dict):
         if list(got) != list(want):
             return f"{path}: keys {list(got)} != {list(want)}"
         for key in got:
-            diff = _compare(got[key], want[key], f"{path}.{key}", exact, stats)
+            diff = _compare(got[key], want[key], f"{path}.{key}", bit_for_bit, stats)
             if diff:
                 return diff
         return None
@@ -530,7 +538,7 @@ def _compare(got, want, path, exact, stats):
         if len(got) != len(want):
             return f"{path}: length {len(got)} != {len(want)}"
         for i, (a, b) in enumerate(zip(got, want)):
-            diff = _compare(a, b, f"{path}[{i}]", exact, stats)
+            diff = _compare(a, b, f"{path}[{i}]", bit_for_bit, stats)
             if diff:
                 return diff
         return None
@@ -542,7 +550,7 @@ def _compare(got, want, path, exact, stats):
         ulp = math.ulp(max(abs(got), abs(want)))
         ulps = abs(got - want) / ulp
         stats["max_ulps"] = max(stats["max_ulps"], ulps)
-        if exact or not abs(got - want) <= max(2 * ulp, ABS_FLOOR_RAD):
+        if bit_for_bit or not abs(got - want) <= max(2 * ulp, ABS_FLOOR_RAD):
             return f"{path}: {got!r} != {want!r} ({ulps:.2f} ulp)"
         return None
     if got != want:
@@ -552,21 +560,24 @@ def _compare(got, want, path, exact, stats):
 
 def check(entries):
     """0 when the regenerated entries equal the file (see the module docstring), else 1."""
-    exact = bit_exact_platform()
+    required = os.environ.get(REQUIRE_EXACT_ENV) == "1"
     try:
         with open(FIXTURE, encoding="utf-8") as fh:
             text = fh.read()
     except FileNotFoundError:
-        print(f"{os.path.relpath(FIXTURE, REPO)} is missing: run --write on Linux x86-64 glibc "
-              "with FMA and AVX2", file=sys.stderr)
+        print(f"{os.path.relpath(FIXTURE, REPO)} is missing: run --write on Linux x86-64 glibc",
+              file=sys.stderr)
         return 1
     stats = {"floats": 0, "floats_not_bit_equal": 0, "max_ulps": 0.0}
-    diff = _compare(entries, json.loads(text), "entries", exact, stats)
+    diff = _compare(entries, json.loads(text), "entries", required, stats)
+    exact = stats["floats_not_bit_equal"] == 0
     if diff is None and exact and render(entries) != text:
         diff = "the file's text is not what --write writes for these entries"
+    if diff is not None and not exact and required:
+        diff += f"; {REQUIRE_EXACT_ENV}=1 requires every float bit for bit"
     report = {"result": "equal" if diff is None else "different",
-              "mode": "exact" if exact else "ulp", "platform": platform_name(),
-              "entries": len(entries), **stats}
+              "mode": "exact" if exact else "ulp", "exact_required": required,
+              "platform": platform_name(), "entries": len(entries), **stats}
     if diff is not None:
         print(f"rail fixture differs from its producers: {diff}", file=sys.stderr)
     print(json.dumps(report))
@@ -579,10 +590,9 @@ def main(argv=None):
     mode.add_argument("--write", action="store_true", help="regenerate both files")
     mode.add_argument("--check", action="store_true", help="compare the file with the producers")
     args = parser.parse_args(argv)
-    if args.write and not bit_exact_platform():
-        print(f"--write runs on Linux x86-64 glibc with FMA and AVX2 only (this is "
-              f"{platform_name()}): the quintic's pow differs in the last bit elsewhere",
-              file=sys.stderr)
+    if args.write and not write_platform():
+        print(f"--write runs on Linux x86-64 glibc only (this is {platform_name()}): the "
+              "quintic's pow differs in the last bit elsewhere", file=sys.stderr)
         return 2
     entries = generate()
     if args.write:

@@ -38,6 +38,7 @@ jobs:
       # The server suite's real-detector tests (test/pupil_required.py) need
       # pupil_apriltags, installed below: a lost detector fails, never skips.
       EDUBOTICS_REQUIRE_PUPIL: "1"
+      EDUBOTICS_REQUIRE_EXACT_RAIL_FIXTURE: "1"  # test_native_rail_fixture.py: floats bit-equal
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
         with:

@@ -6,7 +6,8 @@
 
 1. Every code whose ``displayed`` flag is set has a sentence and the not-displayed codes have none — exactly
    ``empty_trajectory``, ``traj_done``, ``stop_done``, ``probe_result``, ``boot``, ``leader_ok``,
-   ``ipc_overflow`` and ``ok``.
+   ``ipc_overflow`` and ``ok``. An arm-link code the protocol schema does not number yet (``PENDING_CODES``:
+   the rail's ``traj_aborted``) has its sentence already, and only until the schema numbers it.
 2. Every sentence passes the rules of ``.github/scripts/german_detail_lint.py`` — ``TRANSLITERATIONS`` on every
    sentence, before the language test, then no English sentence — and every sentence written for the native
    product (not ported) classifies as German by ``GERMAN_CHARS`` / ``GERMAN_WORDS``.
@@ -26,10 +27,12 @@ import sys
 import unittest
 
 _REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-for _p in (os.path.join(_REPO, "native", "devboard"), os.path.join(_REPO, "native", "protocol")):
+for _p in (os.path.join(_REPO, "native", "devboard"), os.path.join(_REPO, "native", "protocol"),
+           os.path.join(_REPO, "native", "armlink")):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
+from edubotics_armlink import rail  # noqa: E402
 from edubotics_boardproto import codes, texts_de  # noqa: E402
 from edubotics_devboard import armlink_rig  # noqa: E402
 from edubotics_devboard import driver_harness as dh  # noqa: E402
@@ -103,11 +106,21 @@ def rendered():
 class Displayed(unittest.TestCase):
     def test_every_displayed_code_has_a_sentence(self):
         displayed = {c.name for c in codes.CODES if c.displayed}
-        self.assertEqual(set(texts_de.keys()) - set(texts_de.EXTRA_KEYS), displayed)
+        self.assertEqual(set(texts_de.keys()) - set(texts_de.EXTRA_KEYS) - texts_de.PENDING_CODES, displayed)
         for name in displayed:
             with self.subTest(name):
                 self.assertTrue(rendered()[name][0])
         self.assertEqual(set(texts_de.EXTRA_KEYS), {"remedy_edge", "remedy_wrongway"})
+
+    def test_a_pending_code_has_its_sentence_until_the_schema_numbers_it(self):
+        # The rail's abort event is an arm-link code bp_schema does not number yet. Once it does, this test
+        # fails: the code then leaves PENDING_CODES and is displayed like any other.
+        self.assertEqual(texts_de.PENDING_CODES, {rail.ABORTED})
+        for name in texts_de.PENDING_CODES:
+            with self.subTest(name):
+                self.assertNotIn(name, codes.BY_NAME, "numbered now: remove it from PENDING_CODES")
+                self.assertTrue(texts_de.sentence(name).startswith("[WARNUNG] "))
+                self.assertIn(name, texts_de.keys())
 
     def test_the_not_displayed_codes_have_none(self):
         self.assertEqual({c.name for c in codes.CODES if not c.displayed}, NOT_DISPLAYED)

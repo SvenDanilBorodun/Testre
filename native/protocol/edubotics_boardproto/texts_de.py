@@ -9,6 +9,8 @@ Every code whose ``displayed`` flag is set (``codes.py``, rendered from ``bp_sch
 not-displayed codes (``empty_trajectory``, ``traj_done``, ``stop_done``, ``probe_result``, ``boot``,
 ``leader_ok``, ``ipc_overflow`` and the probe sub-code ``ok``) have none and are refused here (FX-G5).
 Two keys are not codes: ``remedy_edge`` and ``remedy_wrongway``, the driver's boot remedies.
+``PENDING_CODES`` are arm-link codes the protocol schema does not number yet (the rail's ``traj_aborted``):
+their sentence is answered by name until the schema numbers them, from then on like every displayed code.
 
 **Ported** sentences are today's V1 driver's, byte for byte for the same inputs
 (``test_native_texts_de.py`` renders both): the torque-on guards (``edge``, ``edge_at_boot``,
@@ -325,6 +327,8 @@ _SENTENCES = {
                      "bewegt sich erst wieder, wenn er neu aktiviert wird."),
     "dfu_aborted": ("Die Firmware-Aktualisierung wurde abgebrochen. Der Arm arbeitet mit der bisherigen "
                     "Firmware weiter. Bitte die Aktualisierung erneut starten."),
+    "traj_aborted": ("[WARNUNG] Die Bewegung wurde abgebrochen, weil ein Teil von ihr nicht beim Roboterarm "
+                     "angekommen ist. Der Arm hält seine Stellung."),
     # probe sub-codes 200–219
     "missing": lambda missing: (
         f"[FEHLER] Servo(s) {missing} antworten nicht — bitte die "
@@ -370,6 +374,9 @@ _SENTENCES = {
         "statt 0). Bitte das 12-V-Netzteil des Leader-Arms kurz aus- und wieder einschalten."),
 }
 
+# Arm-link codes bp_schema does not number yet: displayed, answered by name.
+PENDING_CODES = frozenset({"traj_aborted"})
+
 # Keys that are not codes: the driver's boot remedies for the physical torque refusals.
 EXTRA_KEYS = {"remedy_edge": BOOT_PHYSICAL_REMEDY_DE["edge"], "remedy_wrongway": BOOT_PHYSICAL_REMEDY_DE["wrongway"]}
 
@@ -384,6 +391,8 @@ def sentence(code, **params) -> str:
     ``params``. A not-displayed code has none (ValueError)."""
     if isinstance(code, str) and code in EXTRA_KEYS:
         return EXTRA_KEYS[code]
+    if isinstance(code, str) and code in PENDING_CODES and code not in codes.BY_NAME:
+        return _SENTENCES[code]
     entry = codes.BY_VALUE.get(code) if isinstance(code, int) else codes.BY_NAME.get(code)
     if entry is None:
         raise KeyError(f"no such code: {code!r}")

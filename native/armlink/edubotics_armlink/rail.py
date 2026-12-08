@@ -23,19 +23,31 @@ any other — t₀ < 0, an equal or decreasing pair, points closer than 10 ms �
 exactly at its cycles. The board clamps every cycle's goal into the command band itself.
 
 **Streaming** (``Rail``). The first frame is a JUMP; the APPENDs follow only once the board ACKed that
-JUMP ``ok`` — an APPEND sent behind a refused JUMP would extend the previous path — and only while the
-board's queue has room: ``queue_free`` of the newest STATE that already reflects the JUMP (its
-``last_cmd_id``), less every frame sent since. A new message drops every not-yet-sent APPEND of the
-previous one the moment its JUMP is sent (FX-C10). A refused frame, a dropped session or a new board
-epoch ends the message: nothing more of it is sent.
+JUMP ``ok`` — an APPEND sent behind a refused JUMP would extend the previous path — one at a time, each
+only once the previous one is ACKed ``ok`` — the board takes any APPEND that starts after its last queued
+point, so one behind a lost one would join the queue and the board would drive a straight line across
+the missing waypoints — and only while the board's queue has room: ``queue_free`` of the newest STATE
+that already reflects the JUMP (its ``last_cmd_id``), less every frame sent since. A new message drops
+every not-yet-sent APPEND of the previous one the moment its JUMP is sent (FX-C10).
+
+**Ending early.** A JUMP the board refuses ends its message: nothing of it ran, and its ``Pending`` says
+why. Any other frame refused or answered ``busy`` (an unknown fate: the session was lost) **aborts** the
+message: nothing more of it is sent, ``on_abort(cause)`` reports it (``ABORTED``: the arm-link event
+``traj_aborted``, its sentence in ``texts_de``) and, while the newest STATE says the board is MOVING or
+STOPPING, the rail sends STOP HOLD_COMMANDED, so the arm stops on the path where it is instead of running
+out the queued rest (again at the next STATE while it is answered ``busy``; a new message cancels it).
+Never in another state: a STOP in TELEOP or SETPOINT would end that mode. A new board epoch ends the
+message too, without a STOP or a report: the board restarted and says so itself.
 
 Thread use: ``on_state`` runs on the board client's feeding thread, ``submit`` on the caller's — never inside
 a board-client callback, where it could wait for a sender that waits for that callback; frames go out one
-sender at a time, in order. Neither waits for the board.
+sender at a time, in order. Neither waits for the board. ``on_abort`` runs on whichever thread found the
+abort, outside the rail's locks; it must not block and must not call ``submit``.
 """
 
 from __future__ import annotations
 
+import heapq
 import logging
 import math
 import threading
@@ -58,8 +70,11 @@ CYCLE_US = 10_000                       # the board's cycle: the resampling step
 TIME_RANGE_MAX_S = 4294.0               # the board's u32 µs offsets, less the resampling tail
 IPC_MAX_PAYLOAD = G.IPC_MAX_PAYLOAD     # appendix protocol §3.8 (FX-A7)
 IPC_POINTS_MAX = 0xFFFF                 # I_REQUEST traj `n_points` is a u16
-FRAMES_IN_FLIGHT_MAX = 4                # unanswered TRAJ frames at once (the board queues 16 commands)
+FRAMES_IN_FLIGHT_MAX = 1                # unanswered APPENDs at once: never one behind an unanswered one
 PURPOSES = G.ENUMS["traj_purpose"]
+ABORTED = "traj_aborted"                # the arm-link event of an aborted message
+STOP_KIND = G.ENUMS["stop_kind"]["hold_commanded"]
+_MOVING = frozenset(G.ENUMS["kernel_state"][name] for name in ("moving", "stopping"))
 
 TORQUE_MASK_ALL = (1 << N) - 1
 _STATE_FLAG_BUS_FAULT = 1 << G.BITS["state_flags"]["bus_fault"]
@@ -149,10 +164,41 @@ def goes_direct(installed) -> bool:
 
 def resample(installed) -> list:
     """The driver's goal function sampled at τ = k·10 ms from 0 to the first k·10 ms beyond max(tᵢ) + 10 ms:
-    ``[(t_us, q)]``. The board's cycles fall on the samples, so it reproduces them exactly there."""
+    ``[(t_us, q)]``. The board's cycles fall on the samples, so it reproduces them exactly there.
+
+    ``interpolate_trajectory`` at every sample, bit for bit, in one sweep instead of a search per sample
+    (O((points + samples) · log points)): segment i joins a heap of indices once tᵢ ≤ τ and leaves it once
+    tᵢ₊₁ < τ (one whose times go back, at once), so the heap's least index is the first segment that holds τ
+    — the one the driver's search finds — however the times go back and forth."""
     last = max(1, math.ceil(max(t for _q, t in installed) * convert.US_PER_S / CYCLE_US) + 1)
-    return [(k * CYCLE_US, interpolate_trajectory(installed, k * CYCLE_US / convert.US_PER_S))
-            for k in range(last + 1)]
+    starts = sorted((installed[i][1], i) for i in range(len(installed) - 1))
+    joined, holding, out = 0, [], []
+    for k in range(last + 1):
+        tau = k * CYCLE_US / convert.US_PER_S
+        while joined < len(starts) and starts[joined][0] <= tau:
+            heapq.heappush(holding, starts[joined][1])
+            joined += 1
+        while holding and installed[holding[0] + 1][1] < tau:
+            heapq.heappop(holding)
+        out.append((k * CYCLE_US, _sample(installed, tau, holding[0] if holding else None)))
+    return out
+
+
+def _sample(points, t, i) -> list:
+    """``interpolate_trajectory(points, t)`` with its search answered: ``i`` is the first segment that holds
+    ``t`` (None: none does)."""
+    if t <= points[0][1]:
+        return list(points[0][0])
+    if t >= points[-1][1]:
+        return list(points[-1][0])
+    if i is None:
+        return list(points[-1][0])
+    q0, t0 = points[i]
+    q1, t1 = points[i + 1]
+    if t1 <= t0:
+        return list(q1)
+    s = (t - t0) / (t1 - t0)
+    return [a + (b - a) * s for a, b in zip(q0, q1)]
 
 
 def plan(installed) -> list:
@@ -174,19 +220,25 @@ class Rail:
 
     def __init__(self, client):
         self._client = client
+        self.on_abort = None              # called with the cause of every aborted message
         self._lock = threading.RLock()
         self._send_lock = threading.RLock()
         self._sending = False
         self._measured = None             # the newest pose every servo answered for, radians
         self._torque_on = False
         self._bus_fault = False
+        self._kernel_state = None
         self._boot_id = None
         self._frames = []                 # the unsent frames of the current message, in order
         self._jump = None                 # the current message's JUMP (a _Sent)
         self._sent = []                   # its frames sent and not yet reflected by a STATE
         self._free = None                 # queue_free of the newest STATE that reflects the JUMP
         self._free_cmd = 0                # that STATE's last_cmd_id
-        self.stats = dict.fromkeys(("messages", "refused", "frames", "appends_dropped", "ended"), 0)
+        self._stop_due = False            # an aborted message's STOP is still to be sent
+        self._stop = None                 # the Pending of the last STOP sent
+        self._reports = []                # aborts not yet reported to on_abort
+        self.stats = dict.fromkeys(
+            ("messages", "refused", "frames", "appends_dropped", "ended", "aborted", "stops"), 0)
         self.last_end = None              # why the previous message stopped early (a code), or None
 
     # ── what the board says ────────────────────────────────────────────────
@@ -201,6 +253,7 @@ class Rail:
                 self._measured = [convert.tick_to_rad(t, s) for t, s in zip(f["pos"], convert.JOINT_SIGNS)]
             self._torque_on = f["torque_mask"] == TORQUE_MASK_ALL
             self._bus_fault = bool(f["flags"] & _STATE_FLAG_BUS_FAULT or f["latch_mask"] & _LATCH_BUS_FAULT)
+            self._kernel_state = f["kernel_state"]
             if self._jump is not None and self._jump.pending is not None and applied(self._jump.pending.cmd_id,
                                                                                     f["last_cmd_id"]):
                 self._free = f["queue_free"]
@@ -225,6 +278,7 @@ class Rail:
             with self._lock:
                 self.stats["appends_dropped"] += len(self._frames)
                 self._frames = []
+                self._stop_due = False
                 self._jump = _Sent(len(frames[0]["points"]))
                 self._sent = [self._jump]
                 self._free = None
@@ -245,8 +299,16 @@ class Rail:
 
     # ── streaming ──────────────────────────────────────────────────────────
     def pump(self) -> None:
-        """Send the current message's next frames while the board has room for them. Never waits: while
-        another call is sending, that call sends what there is room for."""
+        """Send the current message's next frame when the board has room for it, or an aborted message's STOP;
+        report aborts. Never waits: while another call is sending, that call sends what there is room for."""
+        self._send()
+        with self._lock:
+            reports, self._reports = self._reports, []
+        if self.on_abort is not None:
+            for cause in reports:
+                self.on_abort(cause)
+
+    def _send(self) -> None:
         if not self._send_lock.acquire(blocking=False):
             return
         try:
@@ -258,13 +320,20 @@ class Rail:
                     with self._lock:
                         frame = self._next_frame()
                         if frame is None:
-                            return
+                            break
                         entry = _Sent(len(frame["points"]))
                         self._sent.append(entry)
                     pending = self._client.submit("TRAJ", frame)
                     with self._lock:
                         entry.pending = pending
                         self.stats["frames"] += 1
+                with self._lock:
+                    stop = self._stop_now()
+                if stop:
+                    pending = self._client.submit("STOP", {"kind": STOP_KIND})
+                    with self._lock:
+                        self._stop = pending
+                        self.stats["stops"] += 1
             finally:
                 self._sending = False
         finally:
@@ -278,7 +347,7 @@ class Rail:
         result = self._jump.pending.result
         if result is None or not result.ok or self._free is None:
             return None
-        waiting = [e for e in self._sent if e.pending is None or not e.pending.done]
+        waiting = [e for e in self._sent if e is not self._jump and (e.pending is None or not e.pending.done)]
         if len(waiting) >= FRAMES_IN_FLIGHT_MAX:
             return None
         unreflected = sum(e.n for e in self._sent
@@ -288,16 +357,39 @@ class Rail:
         return self._frames.pop(0)
 
     def _settle(self) -> None:
-        """Forget the frames the newest reflecting STATE accounts for; end the message on a refusal."""
+        """Forget the frames the newest reflecting STATE accounts for; end or abort the message on a refusal."""
         for entry in list(self._sent):
             pending = entry.pending
             if pending is None or not pending.done:
                 continue
             if not pending.result.ok:
-                self._end(pending.result.code)
+                code = pending.result.code
+                if entry is self._jump and code != "busy":
+                    self._end(code)
+                else:
+                    self._abort(code)
                 return
             if entry is not self._jump and self._free is not None and applied(pending.cmd_id, self._free_cmd):
                 self._sent.remove(entry)
+
+    def _stop_now(self) -> bool:
+        """Whether to send the aborted message's STOP now (called under the lock)."""
+        if not self._stop_due:
+            return False
+        if self._kernel_state not in _MOVING:
+            self._stop_due = False
+            return False
+        if self._stop is not None and self._stop.done and self._stop.result.code != "busy":
+            self._stop_due = False
+            return False
+        return self._stop is None or self._stop.done
+
+    def _abort(self, code: str) -> None:
+        self._end(code)
+        self.stats["aborted"] += 1
+        self._stop_due = True
+        self._stop = None
+        self._reports.append(code)
 
     def _end(self, code: str) -> None:
         if self._frames:

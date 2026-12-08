@@ -19,6 +19,9 @@ Both sides take the fixture's positions as given (revision 7, seam SB3): nothing
 fixture or compares its floats bit for bit. The driver's methods run by AST through ``driver_harness``;
 the arm link is ``rail.Rail`` on the board client and the soft board (``armlink_rig.RailRig``), on the
 injected clock. τ is the board's own offset from the cycle that applied the JUMP (main spec §8.6 point 5).
+
+``Resampling``: the rail's resampled plan is the ported goal function at every 10 ms sample, bit for bit,
+found in one sweep (review finding AL-3: it was a search per sample).
 """
 
 from __future__ import annotations
@@ -27,6 +30,7 @@ import ast
 import json
 import math
 import os
+import random
 import sys
 import unittest
 
@@ -340,6 +344,82 @@ class DriverParity(ParityCase):
         self.assertTrue(any(len(c["points"]) > 60 for c in entries), "no message over 60 points (APPEND)")
         self.assertTrue(any(len(c["points"]) == 1 for c in entries), "no single-point message")
         self.assertTrue(any(c["torque_on"] is False for c in entries), "no message received with torque off")
+
+
+def sampled(installed) -> list:
+    """The goal function at τ = k·10 ms, one search per sample: what ``rail.resample`` answered before AL-3."""
+    last = max(1, math.ceil(max(t for _q, t in installed) * convert.US_PER_S / CYCLE_US) + 1)
+    return [(k * CYCLE_US, R.interpolate_trajectory(installed, k * CYCLE_US / convert.US_PER_S))
+            for k in range(last + 1)]
+
+
+def bits(plan) -> list:
+    return [(t, [float(x).hex() for x in q]) for t, q in plan]
+
+
+class Counted(list):
+    """A list that counts how often its items are read."""
+
+    def __init__(self, items):
+        super().__init__(items)
+        self.reads = 0
+
+    def __getitem__(self, i):
+        self.reads += 1
+        return super().__getitem__(i)
+
+    def __iter__(self):
+        for item in super().__iter__():
+            self.reads += 1
+            yield item
+
+
+def random_message(rng):
+    """Installed points ``[(q, t)]`` with every kind of time the rail resamples: equal and decreasing pairs, a
+    negative first time, points closer than one cycle."""
+    t, out = rng.choice((-0.3, 0.0, 0.004, 0.5)), []
+    for _ in range(rng.randint(1, 80)):
+        out.append(([rng.uniform(-1.5, 1.5) for _j in range(6)], t))
+        t += rng.choice((0.0, 0.0001, 0.004, 0.01, 0.033, 0.04, 0.2, -0.05, -0.3))
+    return out
+
+
+class Resampling(unittest.TestCase):
+    def test_bit_equal_on_the_fixture_and_the_synthetic_set(self):
+        cases = [c for c in load_fixture(self)] + synthetic_cases()
+        checked = 0
+        for c in cases:
+            accepted = R.accept(c["joint_names"], rail_points(c), measured=c["measured"], torque_on=True,
+                                bus_fault=False)
+            if accepted.code != "ok":
+                continue
+            with self.subTest(c["name"]):
+                self.assertEqual(bits(R.resample(accepted.installed)), bits(sampled(accepted.installed)))
+                checked += 1
+        self.assertGreater(checked, 20)
+
+    def test_bit_equal_on_random_messages(self):
+        rng = random.Random(3)
+        for n in range(400):
+            installed = random_message(rng)
+            with self.subTest(n):
+                self.assertEqual(bits(R.resample(installed)), bits(sampled(installed)))
+
+    def test_the_work_grows_with_points_plus_samples(self):
+        # 1 000 points over 40 s, resampled for an equal pair (and, second, for one going back after 500 points
+        # crowded into the first 50 ms): about 4 000 samples. A search per sample reads the list about two
+        # million times; one sweep a few times per point and per sample.
+        increasing = [([0.1 * (i % 7)] * 6, i * 0.04) for i in range(1000)]
+        increasing[1] = (increasing[1][0], 0.0)
+        going_back = [([0.1 * (i % 7)] * 6, 0.0001 * i if i < 500 else 0.05 + 0.08 * (i - 500)) for i in range(1000)]
+        going_back[600] = (going_back[600][0], going_back[599][1] - 0.02)
+        for name, timed in (("increasing", increasing), ("going back", going_back)):
+            with self.subTest(name):
+                installed = Counted(timed)
+                plan = R.resample(installed)
+                self.assertEqual(bits(plan), bits(sampled(timed)))
+                self.assertGreater(len(plan), 3990)
+                self.assertLessEqual(installed.reads, 6 * (len(installed) + len(plan)))
 
 
 def _function(source: str, name: str, cls: str = None) -> ast.FunctionDef:

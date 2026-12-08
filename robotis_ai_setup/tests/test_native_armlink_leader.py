@@ -164,6 +164,52 @@ class LeaderSampling(unittest.TestCase):
         self.assertIsNone(mapping.follower_radians(sample.ticks))
 
 
+class ReplyPort:
+    """A port that answers every PING with ``reply`` (raw bytes) at once."""
+
+    def __init__(self, reply):
+        self.reply = reply
+        self.baudrate = 1_000_000
+        self._out = bytearray()
+
+    @property
+    def in_waiting(self):
+        return len(self._out)
+
+    def write(self, data):
+        self._out += self.reply
+        return len(data)
+
+    def read(self, size=1):
+        out = bytes(self._out[:size])
+        del self._out[:size]
+        return out
+
+    def reset_input_buffer(self):
+        self._out.clear()
+
+
+def status(sid, error=0, params=b""):
+    body = bytes([sid, len(params) + 2, error]) + params
+    return b"\xff\xff" + body + bytes([lb.checksum(body)])
+
+
+class LeaderBusReplies(unittest.TestCase):
+    def test_a_reply_with_a_wrong_checksum_is_no_reply(self):
+        sim, bus, _clock = leader()
+        sim.corrupt_replies(11, count=1)
+        self.assertFalse(bus.ping(11))
+        self.assertTrue(bus.ping(11), "the next reply is whole")
+        sim.corrupt_replies(12, count=1)
+        self.assertIsNone(bus.read(12, 3, 2))
+
+    def test_a_reply_from_another_id_is_not_the_servos(self):
+        clock = BusClock(fs.leader_arm())
+        bus = lb.LeaderBus(Transport(ReplyPort(status(12)), clock), clock=clock)
+        self.assertFalse(bus.ping(11))
+        self.assertTrue(bus.ping(12))
+
+
 class Mapping(unittest.TestCase):
     def test_the_interim_map_is_the_identity_in_ticks(self):
         for ticks in (HOME_TICKS, [1024, 2048, 4095, 796, 3072, 2048]):

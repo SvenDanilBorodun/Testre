@@ -33,10 +33,22 @@ joint forced across the seam drives the long way round — with the research's p
 ``Goal_Speed``/``Acceleration`` trapezoid, 100 steps/s² per LSB, 0 = unlimited; ``none``: the register
 shapes nothing) and its fitted inner loop (``INNER_LOOPS``; the heavy-joint variant on ids 2 and 3).
 ``Torque_Limit`` 0 means no output at all. ``Present_Load`` = gain × the driver geometry's
-``limp_gravity_torques`` + an injected external torque, saturated at ``Torque_Limit``; an output
-above ``Overload_Torque`` % of ``Max_Torque_Limit`` held for ``Protection_Time`` sets the overload bit
-and limits the output to ``Protective_Torque`` % (ASSUMPTION: the vendor table's wording). A goal write may energise
-a limp servo (``goal_write_auto_torque``: off | out_of_window | always; LeRobot #3585's F3).
+``limp_gravity_torques`` + an injected external torque, saturated at ``Torque_Limit``; ``Present_Current``
+is ``CURRENT_PER_LOAD`` × |load| (ASSUMPTION). A goal write may energise a limp servo
+(``goal_write_auto_torque``: off | out_of_window | always; LeRobot #3585's F3).
+
+**Protection** (``Unload_Condition``, factory 44 = bits 2, 3 and 5). From the vendor's memory table (its
+wording; ASSUMPTION until B9 checks it on a servo): a set bit enables its protection — bit 5 overload,
+bit 3 overcurrent, bit 2 overheat; ``Protection_Current`` (28, 6.5 mA per LSB) with ``Overcurrent
+protection time`` (38, 10 ms per LSB, factory 200); ``Max_Temperature`` (13, °C); an output above
+``Overload_Torque`` % of ``Max_Torque_Limit`` held for ``Protection_Time`` limits the output to
+``Protective_Torque`` %; status bits 5, 3 and 2 name the three. ASSUMPTION, the table does not say it: a
+current above ``Protection_Current`` held for its time, or a temperature above ``Max_Temperature``,
+UNLOADS the servo — it switches its torque off by itself (``Torque_Enable`` reads 0) and keeps the cause
+in its status (overheat also while it is hot) until it is energised again or power-cycled; energised while
+still hot it unloads at once; when the overload and the overcurrent fall due at once the overload comes
+first (its limited output ends the overcurrent). The overload holds until a torque-off or a power cycle.
+``unload_protection=False`` keeps the overload alone (the simulator before review finding AL-9).
 
 Every value the vendor does not document is marked ASSUMPTION where it is set; B9 (the register
 dump), B1 (bus timing), B7 (F3), LEADER-LIMP and the motion gates X1/X2/X10 replace them.
@@ -105,6 +117,7 @@ _FACTORY = (
     (34, 1, 20),      # Protective_Torque
     (35, 1, 200),     # Protection_Time: 2 s (appendix §9.2)
     (36, 1, 80),      # Overload_Torque
+    (38, 1, 200),     # Overcurrent protection time: 2 s (vendor table)
 )
 FACTORY_DEFAULTS = {addr: value for addr, _size, value in _FACTORY}
 DEFAULT_FIRMWARE = (3, 10)       # ASSUMPTION (the B03 harness's value; B9 reads it)
@@ -133,9 +146,10 @@ DEFAULT_EEPROM_COMMIT_MS = 40
 # STS3215 ≈ 2.94 N·m, STS3250 ≈ 4.9 N·m at 12 V); X2 replaces it.
 LOAD_GAIN_PER_NM = {spec.STS3215_MODEL_NUMBER: 340.0, spec.STS3250_MODEL_NUMBER: 204.0}
 CURRENT_PER_LOAD = 0.4           # Present_Current (6.5 mA) per per-mille of load — ASSUMPTION
-OVERLOAD_BIT = 0x20
+OVERLOAD_BIT = 0x20             # Unload_Condition and status bit 5
+CURRENT_BIT = 0x08              # bit 3
+OVERHEAT_BIT = 0x04             # bit 2
 VOLTAGE_BIT = 0x01
-OVERHEAT_BIT = 0x04
 
 
 class SimDeadlock(RuntimeError):
@@ -440,6 +454,8 @@ class SimServo:
         self.temperature_c = 30
         self.over_since = None         # load above Overload_Torque since (µs)
         self.overloaded = False
+        self.current_since = None      # current above Protection_Current since (µs)
+        self.unloaded = 0              # the status bits of the protection that unloaded the servo
         self.pending_torque_at = None  # an F3 auto-torque, due at this tick
         self.load_gain = LOAD_GAIN_PER_NM.get(self.model, LOAD_GAIN_PER_NM[spec.STS3215_MODEL_NUMBER])
         self.planner = "vc"
@@ -488,7 +504,15 @@ class SimServo:
         self.busy_until = 0
         self.over_since = None
         self.overloaded = False
+        self.current_since = None
+        self.unloaded = 0
         self.pending_torque_at = None
+
+    def unload(self, bit: int) -> None:
+        """A protection switches the torque off by itself and keeps its status bit (see the module docstring)."""
+        self.reg[REG_TORQUE_ENABLE] = 0
+        self._torque_changed()
+        self.unloaded |= bit
 
     def _torque_changed(self) -> None:
         self.r = self.reading()
@@ -496,6 +520,9 @@ class SimServo:
         self.w = 0.0
         self.over_since = None
         self.overloaded = False
+        self.current_since = None
+        if self.reg[REG_TORQUE_ENABLE] == 1:
+            self.unloaded = 0
         self.pending_torque_at = None
 
     # positions
@@ -615,7 +642,7 @@ class SimBus:
                  eeprom_commit_ms: float = DEFAULT_EEPROM_COMMIT_MS,
                  goal_write_auto_torque: str = DEFAULT_AUTO_TORQUE,
                  base_turnaround_us: int = DEFAULT_BASE_TURNAROUND_US,
-                 gravity=None, arm_ids=spec.SERVO_IDS, joint_signs=spec.JOINT_SIGNS):
+                 gravity=None, arm_ids=spec.SERVO_IDS, joint_signs=spec.JOINT_SIGNS, unload_protection: bool = True):
         if planner not in PLANNERS:
             raise ValueError(f"planner {planner!r} is not one of {PLANNERS}")
         if goal_write_auto_torque not in AUTO_TORQUE_MODES:
@@ -625,6 +652,7 @@ class SimBus:
         self.eeprom_commit_ms = eeprom_commit_ms
         self.goal_write_auto_torque = goal_write_auto_torque
         self.base_turnaround_us = base_turnaround_us
+        self.unload_protection = unload_protection   # overcurrent and overheat unload (ASSUMPTION switch)
         self.gravity = gravity
         self.arm_ids = tuple(arm_ids)
         self.joint_signs = tuple(joint_signs)
@@ -724,7 +752,12 @@ class SimBus:
     def set_external_load(self, sid: int, permille: float) -> None:
         self._integrate(self.clock.now_us)
         self.servo(sid).external = float(permille)
-        self._refresh_overload(self.clock.now_us)
+        self._refresh_protection(self.clock.now_us)
+
+    def set_temperature(self, sid: int, celsius: int) -> None:
+        self._integrate(self.clock.now_us)
+        self.servo(sid).temperature_c = int(celsius)
+        self._refresh_protection(self.clock.now_us)
 
     def force_status_bits(self, sid: int, bits: int) -> None:
         self.servo(sid).forced_bits = bits & 0xFF
@@ -736,11 +769,15 @@ class SimBus:
 
     def torque(self, sid: int) -> int:
         self._integrate(self.clock.now_us)
-        return self.servo(sid).reg[REG_TORQUE_ENABLE]
+        s = self.servo(sid)
+        self._protect(s, self.clock.now_us)
+        return s.reg[REG_TORQUE_ENABLE]
 
     def load(self, sid: int) -> int:
         self._integrate(self.clock.now_us)
-        return self._load(self.servo(sid))
+        s = self.servo(sid)
+        self._protect(s, self.clock.now_us)
+        return self._load(s)
 
     def read_register(self, sid: int, addr: int, size: int = 1) -> int:
         self._integrate(self.clock.now_us)
@@ -898,7 +935,7 @@ class SimBus:
                 s.pending_torque_at = (t // SIM_TICK_US + 1) * SIM_TICK_US
         for rule in self.rules:
             rule.on_applied(self, s, addr, data, pkt)
-        self._refresh_overload(t)
+        self._refresh_protection(t)
         return committed
 
     def _torque_write(self, s: SimServo, value: int, t: int) -> None:
@@ -918,7 +955,7 @@ class SimBus:
         s.pending_torque_at = None
 
     def _status(self, s: SimServo, t: int) -> int:
-        bits = s.forced_bits
+        bits = s.forced_bits | s.unloaded
         if self._overload_bit(s, t):
             bits |= OVERLOAD_BIT
         if not (s.reg[15] <= s.voltage_dv <= s.reg[14]):
@@ -929,6 +966,7 @@ class SimBus:
 
     def _image(self, s: SimServo, t: int) -> bytes:
         """The servo's register file as a READ at ``t`` sees it."""
+        self._protect(s, t)
         img = bytearray(s.reg)
         _put(img, REG_PRESENT, 2, s.present_raw_register())
         _put(img, 58, 2, sign_magnitude(math.floor(s.w + 0.5), 15))
@@ -939,7 +977,7 @@ class SimBus:
         img[64] = 0
         img[65] = self._status(s, t)
         img[66] = 0 if s.at_rest() else 1
-        _put(img, 69, 2, sign_magnitude(math.floor(abs(load) * CURRENT_PER_LOAD + 0.5), 15))
+        _put(img, 69, 2, sign_magnitude(_current(load), 15))
         return bytes(img)
 
     # loads
@@ -976,14 +1014,21 @@ class SimBus:
             s.overloaded = True
         return s.overloaded
 
-    def _refresh_overload(self, t: int) -> None:
-        """Overload protection (vendor table; ASSUMPTION until B9): with ``Unload_Condition`` bit 5 set,
-        an output above ``Overload_Torque`` % of ``Max_Torque_Limit`` held for ``Protection_Time`` × 10 ms
-        trips it — the overload bit, and the output limited to ``Protective_Torque`` % — until a
-        torque-off or a power cycle."""
+    def _refresh_protection(self, t: int) -> None:
         for s in self.servos:
-            if s.overloaded:
-                continue
+            self._protect(s, t)
+
+    def _protect(self, s: SimServo, t: int) -> None:
+        """The servo's protection at ``t`` (see the module docstring): called whenever its load, its
+        temperature or its torque may have changed, and before it is read — a servo at rest changes nothing
+        between, so a trip found late is the trip at its time."""
+        if self.unload_protection and s.current_since is not None:
+            current_due = s.current_since + s.reg[38] * 10_000
+            overload_due = None if s.overloaded or s.over_since is None else s.over_since + s.reg[35] * 10_000
+            if current_due <= t and (overload_due is None or current_due < overload_due):
+                s.unload(CURRENT_BIT)
+                return
+        if not s.overloaded:
             over = (bool(s.reg[19] & OVERLOAD_BIT) and s.output()
                     and abs(self._load(s, t)) > s.reg[36] * s.peek(16, 2) / 100)
             if over and s.over_since is None:
@@ -991,6 +1036,14 @@ class SimBus:
             elif not over and s.over_since is not None:
                 self._overload_bit(s, t)
                 s.over_since = None
+        if not self.unload_protection or not s.output():
+            return
+        if s.reg[19] & OVERHEAT_BIT and s.temperature_c > s.reg[13]:
+            s.unload(OVERHEAT_BIT)
+        elif not (s.reg[19] & CURRENT_BIT and _current(self._load(s, t)) > _u16(s.reg, 28)):
+            s.current_since = None
+        elif s.current_since is None:
+            s.current_since = t
 
     # time
     def _integrate(self, t_us: int) -> None:
@@ -1011,7 +1064,12 @@ class SimBus:
                 moved = s.step() or moved
             self._t_phys = nxt
             if moved:
-                self._refresh_overload(nxt)
+                self._refresh_protection(nxt)
+
+
+def _current(load: int) -> int:
+    """``Present_Current`` (6.5 mA) of an output (per-mille of full scale)."""
+    return math.floor(abs(load) * CURRENT_PER_LOAD + 0.5)
 
 
 class FakeSerial:

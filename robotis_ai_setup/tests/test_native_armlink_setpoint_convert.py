@@ -146,6 +146,16 @@ class SetpointConvert(unittest.TestCase):
             self.assertEqual(frame.v_ff[j], convert.div_round_half_away(
                 (successor[j] - frame.tick[j]) * 1_000_000, 33_333))
 
+    def test_a_row_at_the_band_edge_moving_outward_holds_there(self):
+        # The successor beyond the band is clamped into it like the row, so the slope is 0 and legal; taken
+        # from the unclamped successor the slope would leave the band and the board's R4 would drop it.
+        q = list(POSE)
+        q[1] = convert.tick_to_rad(3969, convert.JOINT_SIGNS[1])
+        v = [0.0, 0.5, 0.0, 0.0, 0.0, 0.0]
+        frame = convert.setpoint_frame(q, v, 0.02)
+        self.assertEqual((frame.tick[1], frame.v_ff, frame.outcome), (3967, [0] * 6, "row"))
+        self.assertEqual(ref.validate(frame.tick, frame.v_ff, frame.span_us, ref.SETPOINT), (ref.OK, 0))
+
     def test_teleop_rows_have_no_span(self):
         frame = convert.setpoint_frame(POSE, [0.1] * 6, 0.0, mode="teleop")
         self.assertEqual((frame.outcome, frame.span_us), ("row", 0))

@@ -16,7 +16,7 @@ wrong baud rate is garbage (here: nothing) — a board speaks at 2 000 000, a Fe
 an RTS pulse with DTR deasserted resets a board (its EN pin); a board can be ``stuck`` (deaf until that
 pulse: a ROM download mode, a hung firmware) or still booting (``deaf_s`` after the port opened); a port
 can be held by another program (``busy``: ``PortBusy`` at open) or plugged in later (``at_s``). Every
-write is logged with the baud rate it went out at.
+write is logged with the baud rate it went out at; ``open_now`` names the ports the host holds open.
 """
 
 from __future__ import annotations
@@ -248,6 +248,7 @@ class World:
         self.devices = {}
         self.opens = []                 # (device, baudrate) of every open
         self.writes = []                # (device, baudrate, bytes) of every write
+        self._ports = []
 
     def add_board(self, name, sb=None, *, vid_pid=CH343, at_s=0.0, busy=False, stuck=False, deaf_s=0.0):
         """A HAT's ESP32 socket with soft board ``sb`` (default: a provisioned V1 on its bus)."""
@@ -276,7 +277,13 @@ class World:
             raise PortBusy(f"{name} is opened by another program")
         device.opened += 1
         self.opens.append((name, baudrate))
-        return Transport(device.port(baudrate), self.clock)
+        port = device.port(baudrate)
+        self._ports.append(port)
+        return Transport(port, self.clock)
+
+    def open_now(self) -> list:
+        """The names of the ports opened and not closed again, in order (one per open)."""
+        return [p.device.name for p in self._ports if p.is_open]
 
     def close(self):
         for device in self.devices.values():

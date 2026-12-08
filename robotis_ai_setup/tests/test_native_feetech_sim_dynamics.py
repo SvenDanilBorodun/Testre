@@ -6,8 +6,9 @@
 
 The position loop (both planner variants the research could not tell apart, its fitted inner loop
 and the heavy-joint variant), the window clamp with the raw goal read back, the naive wrap, the
-goal-write auto-torque switch (F3), ``Torque_Limit``, the load and the overload bit — each on the
-injected clock, every planner-dependent check under both planners.
+goal-write auto-torque switch (F3), ``Torque_Limit``, the load, the overload bit and the overcurrent and
+overheat protection that unloads a servo (review finding AL-9) — each on the injected clock, every
+planner-dependent check under both planners.
 """
 
 from __future__ import annotations
@@ -160,6 +161,11 @@ class NaiveWrap(unittest.TestCase):
         sim.force_present(3, 5)
         self.assertEqual(_trace(clock, sim, 3, 500)[-1], 5)
 
+    def test_an_angle_half_a_tick_below_the_seam_reads_0_never_4096(self):
+        servo = fs.SimServo(3, fs.V1_MODELS[2], raw=4095.7)
+        self.assertEqual(servo.present(), 0)
+        self.assertEqual(servo.present_raw_register(), 0)
+
 
 class AutoTorque(unittest.TestCase):
     """F3 (LeRobot #3585): a goal write may energise a limp servo at the next 1 ms tick."""
@@ -284,7 +290,8 @@ class Overload(unittest.TestCase):
         sim.send(fs.build_instruction(1, fs.WRITE, bytes([19, 44 & ~0x20])))   # Unload_Condition bit 5 off
         sim.set_external_load(1, 900)
         clock.advance(5000 * MS)
-        self.assertEqual(sim.read_register(1, 65), 0)
+        self.assertEqual(sim.read_register(1, 65), fs.CURRENT_BIT,
+                         "no overload bit; at 800 the current (320 × 6.5 mA) unloads it instead")
 
     def test_a_load_that_drops_before_two_seconds_never_sets_it(self):
         clock, sim = _arm(torque=True)
@@ -293,6 +300,102 @@ class Overload(unittest.TestCase):
         sim.set_external_load(4, 0)
         clock.advance(3000 * MS)
         self.assertEqual(sim.read_register(4, 65), 0)
+
+
+def _write(sim, sid, addr, *data):
+    sim.send(fs.build_instruction(sid, fs.WRITE, bytes([addr, *data])))
+
+
+class Protection(unittest.TestCase):
+    """Overcurrent and overheat, enabled by Unload_Condition bits 3 and 2 (factory 44), unload the servo: it
+    drops its torque by itself — Torque_Enable reads 0 — and reports the cause in its status until it is
+    energised again (ASSUMPTION: the vendor table names the protections, not what they do)."""
+
+    def test_the_factory_overcurrent_time_is_two_seconds(self):
+        self.assertEqual(fs.FACTORY_DEFAULTS[38], 200)
+        _clock, sim = _arm(torque=False)
+        self.assertEqual(sim.read_register(4, 38), 200)
+
+    def test_overcurrent_unloads_after_its_protection_time(self):
+        clock, sim = _arm(torque=True)
+        # joint 1 carries no gravity load: the output is exactly the injected one
+        _write(sim, 1, 38, 50)                       # 0.5 s, before the overload's 2 s
+        sim.set_external_load(1, 900)                # the output saturates at 800: 320 × 6.5 mA > 310
+        self.assertEqual(sim.read_register(1, 69, 2), 320)
+        clock.advance(499 * MS)
+        self.assertEqual((sim.torque(1), sim.read_register(1, 65)), (1, 0))
+        clock.advance(2 * MS)
+        self.assertEqual((sim.torque(1), sim.read_register(1, 65), sim.load(1)), (0, fs.CURRENT_BIT, 0))
+        self.assertEqual([sim.torque(sid) for sid in (2, 3, 4, 5, 6)], [1] * 5, "only that servo")
+        clock.advance(3000 * MS)
+        self.assertEqual(sim.read_register(1, 65), fs.CURRENT_BIT, "the cause stays until energised again")
+        _write(sim, 1, 40, 1)
+        self.assertEqual((sim.torque(1), sim.read_register(1, 65)), (1, 0))
+        clock.advance(501 * MS)
+        self.assertEqual(sim.torque(1), 0, "still overloaded: it unloads again")
+
+    def test_no_overcurrent_at_the_protection_current_or_without_its_bit(self):
+        clock, sim = _arm(torque=True)
+        _write(sim, 1, 38, 50)
+        _write(sim, 1, 19, 44 & ~fs.OVERLOAD_BIT)
+        sim.set_external_load(1, 775)                # 310 × 6.5 mA: not above Protection_Current
+        clock.advance(3000 * MS)
+        self.assertEqual((sim.torque(1), sim.read_register(1, 65)), (1, 0))
+        _write(sim, 1, 19, 44 & ~fs.OVERLOAD_BIT & ~fs.CURRENT_BIT)
+        sim.set_external_load(1, 900)
+        clock.advance(3000 * MS)
+        self.assertEqual((sim.torque(1), sim.read_register(1, 65)), (1, 0))
+
+    def test_the_overload_comes_first_when_both_are_due_at_once(self):
+        # Both after 2 s at 800: the overload limits the output to 160, so the current falls below 310.
+        clock, sim = _arm(torque=True)
+        sim.set_external_load(1, 900)
+        clock.advance(5000 * MS)
+        self.assertEqual((sim.torque(1), sim.read_register(1, 65), sim.load(1)), (1, fs.OVERLOAD_BIT, 160))
+
+    def test_overheat_unloads_at_once_and_only_a_cool_servo_stays_energised(self):
+        clock, sim = _arm(torque=True)
+        sim.set_temperature(2, 70)                   # Max_Temperature 70: not above
+        self.assertEqual(sim.torque(2), 1)
+        sim.set_temperature(2, 71)
+        self.assertEqual(sim.torque(2), 0)
+        self.assertEqual(sim.read_register(2, 65), fs.OVERHEAT_BIT)
+        _write(sim, 2, 40, 1)
+        self.assertEqual(sim.torque(2), 0, "energised while hot: it unloads at once")
+        sim.set_temperature(2, 60)
+        clock.advance(10 * MS)
+        _write(sim, 2, 40, 1)
+        clock.advance(1000 * MS)
+        self.assertEqual((sim.torque(2), sim.read_register(2, 65)), (1, 0))
+
+    def test_no_overheat_unload_without_its_bit(self):
+        clock, sim = _arm(torque=True)
+        _write(sim, 2, 19, 44 & ~fs.OVERHEAT_BIT)
+        sim.set_temperature(2, 90)
+        clock.advance(100 * MS)
+        self.assertEqual((sim.torque(2), sim.read_register(2, 65)), (1, fs.OVERHEAT_BIT))
+
+    def test_overheat_set_directly_mid_motion_unloads_within_a_millisecond(self):
+        clock, sim = _arm(torque=True)
+        _goal(sim, 1, HOME[0] + 600, acc=0, speed=0)
+        clock.advance(100 * MS)
+        sim.servo(1).temperature_c = 80
+        clock.advance(1 * MS)
+        before = sim.present(1)
+        self.assertEqual(sim.servo(1).reg[fs.REG_TORQUE_ENABLE], 0)
+        clock.advance(200 * MS)
+        self.assertEqual(sim.present(1), before, "a limp servo stops where it is")
+
+    def test_the_assumption_switch_turns_both_off(self):
+        clock, sim = _arm(torque=True, unload_protection=False)
+        _write(sim, 1, 38, 50)
+        _write(sim, 1, 19, 44 & ~fs.OVERLOAD_BIT)
+        sim.set_external_load(1, 900)
+        sim.set_temperature(2, 90)
+        clock.advance(3000 * MS)
+        self.assertEqual((sim.torque(1), sim.torque(2)), (1, 1))
+        self.assertEqual(sim.read_register(1, 65), 0)
+        self.assertEqual(sim.read_register(2, 65), fs.OVERHEAT_BIT, "the status still says it is hot")
 
 
 class Determinism(unittest.TestCase):

@@ -2,11 +2,14 @@
 #
 # Proprietary and confidential. Licensed under the EduBotics End-User
 # Licence Agreement; see LICENSE at the repository root.
-"""Port discovery (spec B, B13 acceptance 2; appendix protocol §4.2; FX-E6, owner R6, P49).
+"""Port discovery (spec B, B13 acceptance 2; appendix protocol §4.2; FX-E6, owner R6, P49; owner decisions D2
+and D3 on review findings AL-5 and AL-6).
 
 A simulated PC (``edubotics_devboard.usb_world.World``) on one injected clock: soft boards behind the HAT's
 ESP32 socket, plain adapters on simulated Feetech buses, silent ports, a port another program holds. A byte
 written at the wrong baud rate is lost there, so a PROBE sent at 1 Mbaud or a PING at 2 Mbaud finds nothing.
+Every port is PINGed at 1 Mbaud first and PROBEd for a board only when nothing answered (D3); the leader link
+hands out the read-only bus alone, never a port anything could write to (D2).
 """
 
 from __future__ import annotations
@@ -36,6 +39,29 @@ PROBE_TYPE = G.TYPE_PROBE
 
 def leader_bus():
     return fs.leader_arm(state="provisioned")
+
+
+def writable_from(link, depth=3):
+    """The public attribute paths from ``link`` that reach something with a ``write`` method."""
+    found, seen = [], set()
+
+    def walk(obj, path, left):
+        if id(obj) in seen or left < 0 or isinstance(obj, (str, bytes, int, float, bool, type(None))):
+            return
+        seen.add(id(obj))
+        if callable(getattr(obj, "write", None)):
+            found.append(path)
+        for name in dir(obj):
+            if not name.startswith("_"):
+                try:
+                    value = getattr(obj, name)
+                except Exception:          # noqa: BLE001 - a property that cannot be read reaches nothing
+                    continue
+                if not callable(value) or hasattr(value, "write"):
+                    walk(value, f"{path}.{name}", left - 1)
+
+    walk(link, "leader", depth)
+    return found
 
 
 class DiscoveryCase(unittest.TestCase):
@@ -91,6 +117,7 @@ class Discovery(DiscoveryCase):
         result = self.discover()
         self.assertEqual(result.follower_code, "unconverted_follower")
         self.assertIsNone(result.follower)
+        self.assertEqual([d for b, d in self.frames_written("COM4") if b == LINK_BAUD], [], "pinged, never PROBEd")
 
     def test_two_boards(self):
         self.world.add_board("COM3")
@@ -119,7 +146,8 @@ class Discovery(DiscoveryCase):
         self.assertEqual(result.follower.hello_ack["variant"], G.VARIANT_BENCH)
 
     def test_a_board_that_answers_only_700_ms_after_open(self):
-        # Three PROBEs spread over 1.0 s: the third reaches a board that has just reset.
+        # After the pings (12 × 20 ms), three PROBEs spread over 1.0 s: the second, 0.5 s after the first, reaches
+        # a board that has just reset — in about three quarters of a second, not a second and a quarter.
         self.world.add_board("COM3", deaf_s=0.7)
         start = self.world.clock.now_us
         result = self.discover()
@@ -127,7 +155,7 @@ class Discovery(DiscoveryCase):
         self.assertEqual(self.world.devices["COM3"].pulses, 0, "found without the EN pulse")
         probes = [d for b, d in self.frames_written("COM3") if b == LINK_BAUD]
         self.assertGreaterEqual(len(probes), 3)
-        self.assertLess(self.world.clock.now_us - start, 1_500_000)
+        self.assertLess(self.world.clock.now_us - start, 1_000_000)
 
     def test_a_board_stuck_silent_is_found_after_the_one_en_pulse(self):
         self.world.add_board("COM3", stuck=True)
@@ -160,6 +188,36 @@ class Discovery(DiscoveryCase):
         self.assertEqual(result.follower_code, "unconverted_follower")
         self.assertNotEqual(result.leader_code, "follower_on_leader_port")
 
+    def test_a_plain_adapter_with_the_follower_beats_a_port_another_program_holds(self):
+        # The verdict that names the fix the student can make: the follower needs the board.
+        self.world.add_board("COM3", busy=True)
+        self.world.add_adapter("COM4", fs.v1_arm())
+        self.assertEqual(self.discover().follower_code, "unconverted_follower")
+
+    def test_leader_ids_of_a_foreign_model_are_no_leader(self):
+        bus = leader_bus()
+        for servo in bus.servos:
+            servo.poke(3, 1234, 2)                  # Model_Number: not an STS3215 or STS3250
+        self.world.add_board("COM3")
+        self.world.add_adapter("COM4", bus)
+        result = self.discover()
+        self.assertEqual(result.leader_code, "leader_fingerprint")
+        self.assertIsNone(result.leader)
+        self.assertIn(D.PortVerdict("COM4", "leader_partial"), result.ports)
+
+    def test_only_the_kept_board_and_leader_stay_open(self):
+        self.world.add_board("COM3")
+        self.world.add_adapter("COM4", leader_bus())
+        self.world.add_adapter("COM5", leader_bus())
+        self.world.add_silent("COM6")
+        partial = leader_bus()
+        partial.set_silent(16)
+        self.world.add_adapter("COM7", partial)
+        result = self.discover()
+        self.assertEqual(result.leader.device, "COM4")
+        self.assertIn(D.PortVerdict("COM7", "leader_partial"), result.ports)
+        self.assertEqual(self.world.open_now(), ["COM3", "COM4"])
+
     def test_only_known_usb_ids_are_candidates(self):
         self.world.add_board("COM3")
         self.world.add_adapter("COM9", leader_bus(), vid_pid=(0x0403, 0x6001))
@@ -179,8 +237,35 @@ class Discovery(DiscoveryCase):
                     self.assertEqual(baud, LINK_BAUD, "a board frame")
         pings = [d for b, d in self.frames_written("COM4") if d.startswith(b"\xff\xff")]
         self.assertEqual(sorted(d[2] for d in pings if d[4] == 0x01), list(range(1, 7)) + list(range(11, 17)))
-        probes = [d for b, d in self.frames_written("COM4") if not d.startswith(b"\xff\xff")]
-        self.assertTrue(probes, "the adapter's port was PROBEd first")
+        self.assertEqual([d for b, d in self.frames_written("COM4") if b == LINK_BAUD], [],
+                         "a port that answered the pings is never PROBEd")
+        board = [b for b, _d in self.frames_written("COM3")]
+        self.assertEqual(board[:12], [FEETECH_BAUD] * 12, "the board's port: the twelve pings first …")
+        self.assertEqual(set(board[12:]), {LINK_BAUD}, "… then the PROBE and the session")
+
+    def test_a_plain_leader_adapter_is_found_by_its_pings_alone(self):
+        # D3: a quarter of a second, where PROBE-first spent 2.75 s on the port before its first PING.
+        self.world.add_adapter("COM4", leader_bus())
+        start = self.world.clock.now_us
+        result = self.discover()
+        self.assertEqual((result.follower_code, result.leader_code), ("no_board", "ok"))
+        self.assertLessEqual(self.world.clock.now_us - start, 250_000)
+        self.assertEqual([d for b, d in self.frames_written("COM4") if b == LINK_BAUD], [], "no PROBE, no pulse")
+
+    def test_the_leader_link_offers_no_port_to_write_to(self):
+        # D2: the link and the scan hand out the read-only bus alone. The review wrote Torque_Enable 1 to a
+        # leader servo through the raw transport a link used to carry.
+        bus = leader_bus()
+        self.world.add_board("COM3")
+        self.world.add_adapter("COM4", bus)
+        result = self.discover()
+        self.assertEqual(writable_from(result.leader), [])
+        scan = D.LeaderScan(owned=lambda: ["COM3"], ports=self.world.ports, opener=self.world.open,
+                            clock=self.world.clock)
+        result.leader.bus.close()
+        self.assertEqual(writable_from(scan.poll()), [])
+        self.assertEqual(L.fingerprint(scan.leader.bus), L.OK)
+        self.assertEqual(bus.write_log, [], "the leader's servos were never written")
 
 
 class LeaderRescan(DiscoveryCase):

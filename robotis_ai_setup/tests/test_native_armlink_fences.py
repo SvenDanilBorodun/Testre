@@ -9,6 +9,10 @@ instruction and call no write but one — the port write inside ``LeaderBus._sen
 refuses every instruction byte but PING, READ and SYNC_READ — and that refusal holds at run time, before a
 byte leaves, for a WRITE given as the literal 3 as much as by name; a mutant of ``leader_bus.py`` without it is
 caught by the same check. No other module of ``edubotics_armlink`` builds a Feetech packet.
+``NothingElseReachesTheLeadersPort`` (owner decision D2, review finding AL-5): the leader link carries the
+read-only bus alone and the bus shows nothing but its reads and ``close``; across EVERY module of the package
+each port write is one of the four named sends, no object's private transport is touched from outside it, and
+``_send`` refuses an id or a parameter byte that could frame a packet of its own inside its own.
 ``ShippedPackage``: ``edubotics_armlink`` imports neither the dev doubles (``edubotics_devboard``) nor the bench
 tools, and no provisioning (``PROV_``) message is named outside ``passthrough_client.py`` (B10's).
 """
@@ -28,6 +32,7 @@ for _p in (os.path.join(_REPO, "native", "protocol"), _ARMLINK):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
+from edubotics_armlink import discovery as D  # noqa: E402
 from edubotics_armlink import leader_bus as lb  # noqa: E402
 
 PACKAGE = os.path.join(_ARMLINK, "edubotics_armlink")
@@ -107,7 +112,7 @@ def _send_refuses_writes(module) -> None:
             raise AssertionError(f"instruction 0x{instr:02x}: bytes left before the refusal")
     for instr in (0x01, 0x02, 0x82):
         transport = _RecordingTransport()
-        module.LeaderBus(transport)._send(instr, 11, b"\x38\x02")
+        module.LeaderBus(transport)._send(instr, module.BROADCAST_ID if instr == 0x82 else 11, b"\x38\x02")
         if len(transport.written) != 1:
             raise AssertionError(f"the read 0x{instr:02x} was not sent")
 
@@ -168,6 +173,56 @@ class LeaderBusHasNoWritePath(unittest.TestCase):
                 headers = [n for n in ast.walk(tree) if isinstance(n, ast.Constant)
                            and isinstance(n.value, bytes) and n.value.startswith(b"\xff\xff")]
                 self.assertEqual(headers, [])
+
+
+# Every call that writes to a port, by module, function and call: the board client's and the leader bus's one
+# send each, the transport's own write and discovery's PROBE (on a port that answered no PING).
+PORT_WRITES = sorted([
+    ("board_client.py", "_send", "self._transport.write"),
+    ("discovery.py", "probe_board", "transport.write"),
+    ("discovery.py", "probe_board", "transport.write"),
+    ("leader_bus.py", "_send", "self._transport.write"),
+    ("transport.py", "write", "self.port.write"),
+])
+LEADER_BUS_PUBLIC = {"ping", "read", "read_u16", "sync_read", "close"}
+
+
+class NothingElseReachesTheLeadersPort(unittest.TestCase):
+    def test_the_link_carries_the_bus_alone(self):
+        self.assertEqual(D.LeaderLink._fields, ("device", "bus"))
+
+    def test_the_bus_shows_its_reads_and_close_only(self):
+        bus = lb.LeaderBus(_RecordingTransport())
+        self.assertEqual({name for name in dir(bus) if not name.startswith("_")}, LEADER_BUS_PUBLIC)
+
+    def test_every_port_write_of_the_package_is_a_named_send(self):
+        found = []
+        for path in _package_modules():
+            for function, call in _write_calls(_tree(path)):
+                found.append((os.path.basename(path), function, ast.unparse(call.func)))
+        self.assertEqual(sorted(found), PORT_WRITES)
+
+    def test_a_private_transport_stays_private(self):
+        for path in _package_modules():
+            with self.subTest(os.path.basename(path)):
+                for node in ast.walk(_tree(path)):
+                    if isinstance(node, ast.Attribute) and node.attr == "_transport":
+                        self.assertEqual(ast.unparse(node.value), "self", ast.unparse(node))
+
+    def test_send_refuses_an_id_or_a_byte_that_could_frame_a_packet(self):
+        for instr, sid, params in ((0x01, 0xFF, b""), (0x01, 0xFE, b""), (0x02, 254, b"\x38\x02"),
+                                   (0x02, 11, b"\xff\x02"), (0x82, 0xFE, b"\x38\x02\x0b\xff"),
+                                   (0x82, 11, b"\x38\x02\x0b")):
+            with self.subTest(instr=instr, sid=sid, params=params.hex()):
+                transport = _RecordingTransport()
+                with self.assertRaises(lb.LeaderWriteRefused):
+                    lb.LeaderBus(transport)._send(instr, sid, params)
+                self.assertEqual(transport.written, [])
+        for instr, sid, params in ((0x01, 0, b""), (0x01, 253, b""), (0x02, 16, b"\x38\x02"),
+                                   (0x82, 0xFE, b"\x38\x02" + bytes(range(11, 17)))):
+            transport = _RecordingTransport()
+            lb.LeaderBus(transport)._send(instr, sid, params)
+            self.assertEqual(len(transport.written), 1)
 
 
 class ShippedPackage(unittest.TestCase):

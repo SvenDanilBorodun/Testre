@@ -145,6 +145,17 @@ class RailOrder(RigCase):
         self.assertEqual(got.code, "time_range")
         inside = R.accept(NAMES, [(4293.9, [0.2] * 6)], measured=POSE, torque_on=True, bus_fault=False)
         self.assertEqual(inside.code, "ok")
+        # judged by the latest time, whatever comes first
+        later = R.accept(NAMES, [(0.5, [0.2] * 6), (4300.0, [0.3] * 6)], measured=POSE, torque_on=True,
+                         bus_fault=False)
+        self.assertEqual(later.code, "time_range")
+
+    def test_a_non_finite_position_beyond_the_names_is_refused_like_the_driver(self):
+        # The driver checks every position of a point, also those no name points at.
+        points = [([0.2, float("nan")], 0, 100_000_000)]
+        self.assertEqual(armlink_rig.DriverRail(POSE).receive(["joint1"], points), "non_finite")
+        got = R.accept(["joint1"], armlink_rig.rail_message(points), measured=POSE, torque_on=True, bus_fault=False)
+        self.assertEqual(got.code, "non_finite")
 
 
 class RailAppend(RigCase):

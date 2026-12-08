@@ -8,7 +8,10 @@ The arm link never writes to a leader: a leader that is not structurally limp is
 (owner Q-B2, D-B20). So this bus can only ask — PING (0x01), READ (0x02) and SYNC_READ (0x82) — and
 ``_send`` is the one function in ``edubotics_armlink`` that writes to a leader port: its first statement
 refuses every other instruction byte at run time, before a byte leaves (a WRITE as the literal 3 included,
-not only by name). ``test_native_armlink_fences.py`` holds that with the AST.
+not only by name), and its second an id outside 0–253 (the broadcast id 0xFE for SYNC_READ alone) or a
+parameter byte 0xFF, so no request can carry a packet of its own inside it. The bus holds its port alone:
+it shows only its reads and ``close``, and discovery hands out the bus, never the port (owner decision D2).
+``test_native_armlink_fences.py`` holds all of it with the AST.
 
 Framing is Feetech's (Dynamixel 1.0): ``FF FF id len instr params checksum``, the checksum
 ``~(id + len + instr + params) & 0xFF``; a servo answers ``FF FF id len error params checksum``. Each
@@ -32,7 +35,8 @@ _NS_PER_S = 1_000_000_000
 
 
 class LeaderWriteRefused(PermissionError):
-    """An instruction that is not a read reached the leader bus's send function: nothing was sent."""
+    """A request that is not a read, or one that could frame a packet of its own, reached the leader bus's send
+    function: nothing was sent."""
 
 
 def checksum(body: bytes) -> int:
@@ -52,6 +56,8 @@ class LeaderBus:
     def _send(self, instr: int, sid: int, params: bytes = b"") -> None:
         if instr not in READ_ONLY_INSTRUCTIONS:
             raise LeaderWriteRefused(f"instruction 0x{instr:02x} is not a read: the leader bus never writes")
+        if (sid == BROADCAST_ID) != (instr == INSTR_SYNC_READ) or sid > BROADCAST_ID or 0xFF in params:
+            raise LeaderWriteRefused(f"id {sid} or a 0xFF byte could frame a packet inside the request")
         body = bytes([sid, len(params) + 2, instr]) + bytes(params)
         port = self._transport.port
         if hasattr(port, "reset_input_buffer"):
@@ -90,6 +96,10 @@ class LeaderBus:
             del buf[:length + 4]
             return packet[2], packet[4], packet[5:-1]
         return None
+
+    def close(self) -> None:
+        """Close the port (the bus is its only holder)."""
+        self._transport.close()
 
     def _deadline(self, servos: int = 1) -> int:
         return self._clock.monotonic_ns() + self._timeout_ns * servos

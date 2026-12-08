@@ -7,7 +7,9 @@
 ``RailRig`` places the simulated V1 at a pose (radians, follower joint order), boots the soft board on
 it, connects the arm link's board client over the soft board's in-process port on the injected clock,
 energises when asked, and wires the board's STATE stream into a ``Rail``. While it runs, a HEARTBEAT
-goes out every 50 ms of simulated time, as the engine's 20 Hz heartbeat would arrive.
+goes out every 50 ms of simulated time, as the engine's 20 Hz heartbeat would arrive. ``aborts`` lists the
+causes the rail reported through ``on_abort``; ``port.host_filter`` puts a test's hand on the host → board
+direction of the link (a frame lost on the wire, or changed on its way).
 
 ``goal_at`` answers what the servos were last commanded at a board time: the goal blocks the board
 wrote on the simulated bus (``SYNC_WRITE`` at register 41), the newest one at or before it per servo —
@@ -36,11 +38,34 @@ if _ARMLINK not in sys.path:
 from edubotics_armlink import board_client as bc  # noqa: E402
 from edubotics_armlink import rail as R  # noqa: E402
 from edubotics_armlink.transport import READ_TIMEOUT_S, Transport  # noqa: E402
-from edubotics_boardproto import convert, texts_de  # noqa: E402
+from edubotics_boardproto import convert, frame, pack, texts_de, unpack  # noqa: E402
 
 HEARTBEAT_NS = 50_000_000
 GOAL_BLOCK_ADDR = 41
 MAX_PUMPS = 1_000_000          # far beyond any scenario: past it the client is stuck in time
+
+
+class LinkSerial(S.SoftBoardSerial):
+    """The soft board's port with ``host_filter(name, fields)``: while set, every host frame passes it and goes
+    on with the fields it answers (as they are, or changed), or is lost on the wire when it answers None."""
+
+    def __init__(self, sb, timeout):
+        super().__init__(sb, timeout)
+        self.host_filter = None
+        self._decoder = frame.StreamDecoder()
+
+    def write(self, data):
+        if self.host_filter is None:
+            return super().write(data)
+        out = bytearray()
+        for packet in self._decoder.feed(bytes(data)):
+            name, fields = unpack(packet)
+            fields = self.host_filter(name, fields)
+            if fields is not None:
+                out += frame.encode_frame(pack(name, fields, packet.seq))
+        if out:
+            self.sb.link_rx(bytes(out))
+        return len(data)
 
 
 class RailRig:
@@ -52,9 +77,11 @@ class RailRig:
         self.sb = S.SoftBoard(self.bus)
         self.clock = self.sb.host_clock()
         self.states = []
-        self.client = bc.BoardClient(Transport(self.sb.serial(timeout=READ_TIMEOUT_S), self.clock),
-                                     clock=self.clock, on_state=self._on_state)
+        self.aborts = []
+        self.port = LinkSerial(self.sb, READ_TIMEOUT_S)
+        self.client = bc.BoardClient(Transport(self.port, self.clock), clock=self.clock, on_state=self._on_state)
         self.rail = R.Rail(self.client)
+        self.rail.on_abort = self.aborts.append
         result = self.client.connect()
         if result.code != "ok":
             raise RuntimeError(f"the soft board refused the session: {result.code}")

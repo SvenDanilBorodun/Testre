@@ -496,8 +496,10 @@ class TheLease(D14Case):
 
     def test_finish_while_waiting_abandons_the_start_silently(self):
         self.dm._dataset_lease = lambda root: 'upload'
-        threading.Timer(0.1, lambda: self.dm.request_end('finish')).start()
+        timer = threading.Timer(0.1, lambda: self.dm.request_end('finish'))
+        timer.start()
         self.assertFalse(self.check())
+        timer.join(5)
         self.assertTrue(self.dm._start_abandoned)
         self.assertEqual((self.opened, self.created, self.warning(), self.hub.calls), ([], [], '', []))
 
@@ -506,8 +508,12 @@ class TheLease(D14Case):
         # upload of this dataset ends the wait like STOP.
         self.dm._dataset_lease = lambda root: 'upload'
         answers = []
-        threading.Timer(0.1, lambda: answers.append(self.dm.end_for_shutdown())).start()
+        timer = threading.Timer(0.1, lambda: answers.append(self.dm.end_for_shutdown()))
+        timer.start()
         self.assertFalse(self.check())
+        # check() returns as soon as the wait is abandoned, which can be before
+        # end_for_shutdown() has returned its answer on the timer's thread.
+        timer.join(5)
         self.assertEqual(answers, [MOD.DataManager.SHUTDOWN_NO_DATASET])
         self.assertTrue(self.dm._start_abandoned)
         self.assertEqual((self.opened, self.created, self.warning(), self.hub.calls), ([], [], '', []))

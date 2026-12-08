@@ -54,8 +54,10 @@ function Test-Elevated {
 }
 
 function New-SpikePassword {
-    # 24 characters from four classes (Windows' complexity rule), from the OS's CSPRNG.
-    $sets = @('ABCDEFGHJKLMNPQRSTUVWXYZ', 'abcdefghijkmnopqrstuvwxyz', '23456789', '#%+-=?@_')
+    # 24 characters from four classes (Windows' complexity rule), from the OS's CSPRNG. No '%': the
+    # runner unescapes %25, %0D and %0A in a command's data, so ::add-mask:: would register another
+    # string (review CI-17); no '$', backtick or quote either (PowerShell strings).
+    $sets = @('ABCDEFGHJKLMNPQRSTUVWXYZ', 'abcdefghijkmnopqrstuvwxyz', '23456789', '#+-=?@_')
     $all = -join $sets
     $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
     $bytes = New-Object byte[] 96

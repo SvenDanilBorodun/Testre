@@ -16,6 +16,7 @@ three days at most. These tests read the YAML; zizmor and actionlint are run on 
 from __future__ import annotations
 
 import glob
+import json
 import os
 import re
 import unittest
@@ -26,6 +27,12 @@ _REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 _DRAFT = os.path.join(_REPO, "native", "spikes", "github", "windows-spikes.yml")
 _LIVE = os.path.join(_REPO, ".github", "workflows", "windows-spikes.yml")
 _REPO_WORKFLOWS = os.path.join(_REPO, ".github", "workflows")
+_GROUPS_JSON = os.path.join(_REPO, "native", "spikes", "windows", "groups.json")
+# Checkout, Python, the interpreter download, two users, the icacls grants over the checkout, the
+# gate self-test, the upload and the verdict, before and after the spikes' own bounds.
+SETUP_MARGIN_S = 600
+COMPANION_TAIL_S = 60          # the harness waits this long for a companion after its spike ended
+GITHUB_JOB_MAX_MINUTES = 360   # GitHub-hosted runners end any job after 6 hours
 
 GROUPS = ("platform", "stack", "sandbox")
 SHA_PIN = re.compile(r"^(?P<action>[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_./-]+)?)@(?P<sha>[0-9a-f]{40})$")
@@ -150,7 +157,17 @@ class EveryJobIsBounded(_Draft):
             with self.subTest(job=name):
                 minutes = job.get("timeout-minutes")
                 self.assertIsInstance(minutes, int)
-                self.assertTrue(0 < minutes <= 180, minutes)
+                self.assertTrue(0 < minutes <= GITHUB_JOB_MAX_MINUTES, minutes)
+
+    def test_each_job_outlasts_its_spikes_bounds_plus_setup(self):
+        # CI-18: a job that ends before its last spike's own bound loses that spike's record.
+        with open(_GROUPS_JSON, encoding="utf-8") as fh:
+            groups = json.load(fh)["groups"]
+        for name, job in (self.doc.get("jobs") or {}).items():
+            spikes = [s for s in groups[name] if "github" in s["runs_in"]]
+            need = sum(s["timeout_s"] for s in spikes) + COMPANION_TAIL_S * sum("companion" in s for s in spikes)
+            with self.subTest(job=name, need_min=round((need + SETUP_MARGIN_S) / 60, 1)):
+                self.assertGreater(job["timeout-minutes"] * 60, need + SETUP_MARGIN_S)
 
     def test_artifacts_kept_three_days_at_most(self):
         uploads = [(job, step) for job, step in _steps(self.doc)
@@ -161,6 +178,25 @@ class EveryJobIsBounded(_Draft):
                 days = (step.get("with") or {}).get("retention-days")
                 self.assertIsInstance(days, int)
                 self.assertTrue(1 <= days <= 3, days)
+
+
+class TheGateIsProvenToRefuseAnAdministratorFirst(_Draft):
+    def test_every_job_runs_the_gate_self_test_as_the_runner_before_the_harness(self):
+        # CI-15: the runner's own elevated administrator must be refused by the same token reader the
+        # spikes use; the step fails the job otherwise, before any spike runs.
+        for name, job in (self.doc.get("jobs") or {}).items():
+            steps = job.get("steps") or []
+            runs = [str(step.get("run", "")) for step in steps]
+            gate = [i for i, r in enumerate(runs) if re.search(r"spike_common\.py gate-self-test\b", r)]
+            harness = [i for i, r in enumerate(runs) if "run_as_standard_user.ps1" in r]
+            with self.subTest(job=name):
+                self.assertEqual(len(gate), 1)
+                self.assertEqual(len(harness), 1)
+                self.assertLess(gate[0], harness[0])
+                step = steps[gate[0]]
+                self.assertNotIn("if", step)
+                self.assertNotIn("continue-on-error", step)
+                self.assertIn("exit $LASTEXITCODE", step["run"])
 
 
 class EachJobRunsItsOwnGroupAsAStandardUser(_Draft):

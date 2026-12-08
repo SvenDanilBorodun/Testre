@@ -120,6 +120,19 @@ class TheHarnessKeepsItsCredentials(unittest.TestCase):
                 offenders.append(f"{n}: {line.strip()}")
         self.assertEqual(offenders, [])
 
+    def test_the_password_alphabet_survives_the_mask_command(self):
+        # CI-17: the runner unescapes %25, %0D and %0A in a command's data, so a password holding "%"
+        # could register a different mask; "$", a backtick and a quote would bend PowerShell's string.
+        m = re.search(r"\$sets = @\(([^)]*)\)", _read(_HARNESS, "utf-8-sig"))
+        self.assertIsNotNone(m)
+        sets = re.findall(r"'([^']*)'", m.group(1))
+        self.assertEqual(len(sets), 4)
+        self.assertTrue(all(sets), "every class has characters")
+        for forbidden in "%$`\"\\' \t\r\n:,":
+            with self.subTest(char=forbidden):
+                self.assertNotIn(forbidden, "".join(sets))
+        self.assertTrue(set(sets[3]) and not set(sets[3]) & set("".join(sets[:3])), "a symbol class of its own")
+
     def test_the_mask_comes_before_any_other_use(self):
         lines = [line for _n, line in _code_lines(_HARNESS)]
         made = next(i for i, ln in enumerate(lines) if "$pw = New-SpikePassword" in ln)

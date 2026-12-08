@@ -44,17 +44,26 @@ jobs:
     if: startsWith(github.ref_name, 'spike/platform') || startsWith(github.ref_name, 'spike/all')
     runs-on: windows-2025
     # S11 measures about 12 minutes (the timer matrix, 60 s next to a busy thread, 10 000 clock
-    # round trips, the IPC cases); S12 and S13a take a few minutes.
-    timeout-minutes: 75
+    # round trips, the IPC cases); S12 and S13a take a few minutes. The bound outlasts the spikes'
+    # own bounds (65 min, groups.json), two companion tails and the setup (review CI-18).
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
         with:
           persist-credentials: false
 
-      - name: Set up Python 3.13 (the verdict step only; the spikes run on their pinned interpreter)
+      - name: Set up Python 3.13 (the gate self-test and the verdict; the spikes run on their pinned interpreter)
         uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405  # v6.2.0
         with:
           python-version: "3.13"
+
+      - name: Prove the standard-user gate refuses this runner's administrator (negative control)
+        # The spikes' own token reader, run as the runner's elevated administrator: it must see
+        # the Administrators group and the gate must refuse, or no standard-user record counts.
+        shell: powershell
+        run: |
+          python native\spikes\windows\spike_common.py gate-self-test
+          exit $LASTEXITCODE
 
       - name: Run the platform spikes as local standard users
         shell: powershell
@@ -83,17 +92,26 @@ jobs:
     if: startsWith(github.ref_name, 'spike/stack') || startsWith(github.ref_name, 'spike/all')
     runs-on: windows-2025
     # The lock install downloads about 0.5 GB of wheels; S8 copies the stack once; S10 runs the Daten
-    # smoke and 2 x 200 swaps.
-    timeout-minutes: 180
+    # smoke and 2 x 200 swaps. The bound outlasts the spikes' own bounds (180 min, groups.json) and
+    # the setup (review CI-18).
+    timeout-minutes: 210
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
         with:
           persist-credentials: false
 
-      - name: Set up Python 3.13 (the verdict step only; the spikes run on their pinned interpreter)
+      - name: Set up Python 3.13 (the gate self-test and the verdict; the spikes run on their pinned interpreter)
         uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405  # v6.2.0
         with:
           python-version: "3.13"
+
+      - name: Prove the standard-user gate refuses this runner's administrator (negative control)
+        # The spikes' own token reader, run as the runner's elevated administrator: it must see
+        # the Administrators group and the gate must refuse, or no standard-user record counts.
+        shell: powershell
+        run: |
+          python native\spikes\windows\spike_common.py gate-self-test
+          exit $LASTEXITCODE
 
       - name: Run the Python-stack spikes as local standard users
         shell: powershell
@@ -129,10 +147,18 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Set up Python 3.13 (the verdict step only; the spikes run on their pinned interpreter)
+      - name: Set up Python 3.13 (the gate self-test and the verdict; the spikes run on their pinned interpreter)
         uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405  # v6.2.0
         with:
           python-version: "3.13"
+
+      - name: Prove the standard-user gate refuses this runner's administrator (negative control)
+        # The spikes' own token reader, run as the runner's elevated administrator: it must see
+        # the Administrators group and the gate must refuse, or no standard-user record counts.
+        shell: powershell
+        run: |
+          python native\spikes\windows\spike_common.py gate-self-test
+          exit $LASTEXITCODE
 
       - name: Run the sandbox spikes as local standard users
         shell: powershell

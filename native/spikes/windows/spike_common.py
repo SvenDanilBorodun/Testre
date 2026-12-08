@@ -16,8 +16,10 @@
   school PC.
 * The RUN HELPERS: a bounded child process, nearest-rank percentiles, a file rendezvous between a
   spike and its companion (the harness's second user), the stack's interpreter paths.
-* The CLI: ``summarize`` (the GitHub job's verdict step), ``validate`` and ``audit`` (acceptance 4:
-  every failed check in ``native/spikes/results/`` has its decided fix in ``DECISIONS.md``).
+* The CLI: ``summarize`` (the GitHub job's verdict step; a passing spike that judged nothing says
+  so), ``validate``, ``audit`` (acceptance 4: every failed check in ``native/spikes/results/`` has its
+  decided fix in ``DECISIONS.md``) and ``gate-self-test`` (the job's first step: the gate must refuse
+  the runner's own administrator).
 
 Stdlib only; runs on CPython 3.12 (CI's tests) and 3.13 (the spikes' pinned interpreter).
 """
@@ -288,6 +290,26 @@ def _windows_token_facts():  # pragma: no cover - Windows only
     return TokenFacts(user, bool(enabled.value), member, _INTEGRITY.get(rid, f"0x{rid:04x}"), detail)
 
 
+def gate_self_test(tokens=None, out=None):
+    """The negative control of the standard-user gate on real Windows (review CI-15): run as the GitHub
+    runner's own elevated administrator, the token reader must SEE the Administrators group and the
+    gate must refuse. 0 only then; 1 when the reader missed the group, read an enabled group at an
+    integrity other than High (an elevated token is High), or the gate let the token through.
+
+    A UAC-filtered administrator (the group deny-only, Medium) also passes: the reader saw the group
+    and the gate refused, which is what the control proves."""
+    out = sys.stdout if out is None else out
+    t = tokens if tokens is not None else token_facts()
+    consistent = t.integrity == "High" if t.admin_enabled else True
+    ok = bool(t.admin_member) and not t.is_standard_user and consistent
+    print(json.dumps({"user": t.user, "admin_enabled": t.admin_enabled, "admin_member": t.admin_member,
+                      "integrity": t.integrity, "detail": t.detail, "gate_refuses": not t.is_standard_user}),
+          file=out)
+    print("gate self-test: " + ("the gate refuses this administrator (as it must)" if ok else
+                                "FAILED: the token reader or the gate let an administrator through"), file=out)
+    return 0 if ok else 1
+
+
 def _posix_token_facts():
     import getpass
     is_root = hasattr(os, "geteuid") and os.geteuid() == 0
@@ -439,15 +461,31 @@ class Spike:
 
 
 class Redactor:
-    """Replaces what would name a person or a machine — the profile folder (as a path), the account
-    name and the computer name (as whole words) — in the free text of a school-PC record (each check's
-    ``observed`` and ``detail``, the metrics' values) and log. The record's structure (ids, verdict,
-    keys) is never touched."""
+    """Replaces what would name a person, a machine or a school in the free text of a school-PC record
+    (each check's ``observed`` and ``detail``, the metrics' values) and log; the record's structure
+    (ids, verdict, keys) is never touched. In this order, case-insensitively:
 
-    def __init__(self, paths=(), words=()):
+    * ``paths``: the profile folder, as a path (long, forward-slash and 8.3 spellings);
+    * ``hosts``: the computer's name as a whole word TOGETHER WITH any DNS suffix after it
+      (``R101-PC07``, ``R101-PC07.schule.local``, ``\\\\R101-PC07\\C$``), a sentence's full stop
+      left in place;
+    * ``domains``: the school's DNS domain and every name under it (``dc01.schule.local``);
+    * ``words``: the account name and the NetBIOS domain as whole words (``SCHULE\\anna.muster``).
+
+    A whole word: not preceded by a name character or a dot, not followed by a name character or by a
+    dot that starts another label (so ``R101-PC070`` and ``anna.muster.old`` are other names)."""
+
+    _BEFORE = r"(?<![A-Za-z0-9_.-])"
+    _AFTER = r"(?![A-Za-z0-9_-]|\.[A-Za-z0-9_-])"
+
+    def __init__(self, paths=(), words=(), hosts=(), domains=()):
         self.rules = [(re.compile(re.escape(p), re.IGNORECASE), new) for p, new in
                       sorted(((p, n) for p, n in paths if p and len(p) >= 3), key=lambda pn: -len(pn[0]))]
-        self.rules += [(re.compile(r"(?<![A-Za-z0-9_.-])" + re.escape(w) + r"(?![A-Za-z0-9_.-])", re.IGNORECASE), new)
+        self.rules += [(re.compile(self._BEFORE + re.escape(h) + r"(?:\.[A-Za-z0-9-]+)*" + self._AFTER,
+                                   re.IGNORECASE), new) for h, new in hosts if h and len(h) >= 2]
+        self.rules += [(re.compile(self._BEFORE + r"(?:[A-Za-z0-9-]+\.)*" + re.escape(d.strip(".")) + self._AFTER,
+                                   re.IGNORECASE), new) for d, new in domains if d and len(d.strip(".")) >= 2]
+        self.rules += [(re.compile(self._BEFORE + re.escape(w) + self._AFTER, re.IGNORECASE), new)
                        for w, new in words if w and len(w) >= 2]
 
     @classmethod
@@ -455,7 +493,9 @@ class Redactor:
         home = os.path.expanduser("~")
         homes = [home, home.replace("\\", "/"), _short_path(home)]
         return cls(paths=[(h, "%USERPROFILE%") for h in homes if h],
-                   words=[(user, SCHOOLPC_USER), (os.environ.get("COMPUTERNAME", ""), "<computer>")])
+                   hosts=[(os.environ.get("COMPUTERNAME", ""), "<computer>")],
+                   domains=[(os.environ.get("USERDNSDOMAIN", ""), "<domain>")],
+                   words=[(user, SCHOOLPC_USER), (os.environ.get("USERDOMAIN", ""), "<domain>")])
 
     def text(self, value):
         for pattern, new in self.rules:
@@ -727,6 +767,14 @@ def group_spikes(group, kind):
     return [s for s in groups[group] if kind in s["runs_in"]]
 
 
+def judged_checks(record):
+    """The checks that judged something: not the gate, not ``spike_completed``, ``ok`` not None. A
+    passing record without one (S13a on GitHub: no USB) proved nothing, and ``summarize`` says so."""
+    spike = record["spike"]
+    skip = {f"{spike}.standard_user", f"{spike}.spike_completed"}
+    return [c for c in record["checks"] if c["id"] not in skip and c["ok"] is not None]
+
+
 def summarize(records_dir, group, kind, out=sys.stdout):
     """One line per expected spike; 0 when every one left a valid passing record."""
     spikes = group_spikes(group, kind)
@@ -752,6 +800,9 @@ def summarize(records_dir, group, kind, out=sys.stdout):
             worst = 1
             continue
         status = "PASS" if rec["verdict"] == "pass" else "FAIL " + ", ".join(rec["failed_checks"])
+        if rec["verdict"] == "pass" and not judged_checks(rec):
+            facts = sum(1 for c in rec["checks"] if c["ok"] is None)
+            status = f"PASS (nothing judged: {facts} recorded facts only)"
         print(f"{s['spike']}: {status} ({rec['record_id']})", file=out)
         if rec["verdict"] != "pass":
             worst = 1
@@ -824,6 +875,7 @@ def main(argv=None):
     s.add_argument("--context", choices=CONTEXT_KINDS, required=True)
     v = sub.add_parser("validate", help="validate record files")
     v.add_argument("paths", nargs="+")
+    sub.add_parser("gate-self-test", help="Windows: the gate must refuse this (administrator) process")
     a = sub.add_parser("audit", help="acceptance 4: records valid, every failed check decided")
     a.add_argument("--results", default=RESULTS_DIR)
     a.add_argument("--decisions", default=DECISIONS_PATH)
@@ -831,6 +883,11 @@ def main(argv=None):
     args = p.parse_args(argv)
     if args.cmd == "summarize":
         return summarize(args.records, args.group, args.context)
+    if args.cmd == "gate-self-test":
+        if sys.platform != "win32":
+            print("gate-self-test reads a Windows token; this is not Windows")
+            return 2
+        return gate_self_test()
     if args.cmd == "validate":
         bad = 0
         for path in args.paths:

@@ -23,6 +23,7 @@ import shutil
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 
 def _read(path, encoding="utf-8"):
@@ -217,6 +218,31 @@ class TheRecordBuilder(unittest.TestCase):
         self.assertEqual(sc.validate_record(rec), [])
         self.assertTrue(rec["checks"][1]["observed"].endswith("..."))
 
+    def test_a_school_computers_fqdn_domain_and_unc_names_are_redacted(self):
+        # CI-16: a computer name followed by its DNS suffix, the school's DNS and NetBIOS domain, UNC
+        # paths, a UPN and a profile path, in upper and lower case.
+        env = {"COMPUTERNAME": "R101-PC07", "USERDNSDOMAIN": "SCHULE.LOCAL", "USERDOMAIN": "SCHULE"}
+        with mock.patch.dict(os.environ, env):
+            r = sc.Redactor.for_this_machine("Anna.Muster")
+        texts = ["host R101-PC07.schule.local refused",
+                 "connect to r101-pc07.SCHULE.LOCAL:445 failed",
+                 r"\\R101-PC07\C$\Users",
+                 r"\\R101-PC07.schule.local\share\x.mp4",
+                 r"SCHULE\Anna.Muster logged on",
+                 "anna.muster@schule.local",
+                 r"C:\Users\ANNA.MUSTER\AppData\Local",
+                 "dc01.schule.local answered",
+                 "the PC is R101-PC07."]
+        for text in texts:
+            out = r.text(text)
+            with self.subTest(text=text):
+                for leaked in ("r101-pc07", "schule", "anna", "muster"):
+                    self.assertNotIn(leaked, out.lower())
+        self.assertEqual(r.text("the PC is R101-PC07."), "the PC is <computer>.")
+        self.assertEqual(r.text("host R101-PC07.schule.local refused"), "host <computer> refused")
+        self.assertEqual(r.text("R101-PC070 and XR101-PC07 are other hosts"), "R101-PC070 and XR101-PC07 are other hosts")
+        self.assertEqual(r.text("standard_user school-standard-user"), "standard_user school-standard-user")
+
     def test_the_redactor_never_touches_the_structure(self):
         r = sc.Redactor(words=[("pass", "<x>"), ("user", "<y>")])
         self.assertEqual(r.text("standard_user pass passed"), "standard_user <x> passed")
@@ -236,6 +262,34 @@ class TheRecordBuilder(unittest.TestCase):
         finally:
             shutil.rmtree(out, ignore_errors=True)
             shutil.rmtree(work, ignore_errors=True)
+
+
+class TheGateSelfTestOnWindows(unittest.TestCase):
+    """CI-15: the workflow runs ``spike_common.py gate-self-test`` as the runner's elevated
+    administrator; it passes only when the token reader sees an administrator and the gate refuses."""
+
+    def test_an_elevated_administrator_is_refused_and_the_self_test_passes(self):
+        out = io.StringIO()
+        self.assertEqual(sc.gate_self_test(sc.TokenFacts("runneradmin", True, True, "High", "t"), out), 0)
+        self.assertEqual(sc.gate_self_test(sc.TokenFacts("runneradmin", False, True, "Medium", "deny-only"), out), 0)
+        self.assertIn('"gate_refuses": true', out.getvalue())
+
+    def test_a_reader_that_misses_the_administrator_fails_the_self_test(self):
+        for tokens in (sc.TokenFacts("runneradmin", False, False, "Medium", "read as standard"),
+                       sc.TokenFacts("runneradmin", False, False, "High", "group missed"),
+                       sc.TokenFacts("runneradmin", True, True, "Medium", "enabled admin read at Medium"),
+                       sc.TokenFacts("runneradmin", True, False, "High", "enabled, walk missed the group")):
+            with self.subTest(detail=tokens.detail):
+                out = io.StringIO()
+                self.assertNotEqual(sc.gate_self_test(tokens, out), 0)
+                self.assertIn("FAILED", out.getvalue())
+
+    @unittest.skipIf(sys.platform == "win32", "the off-Windows refusal")
+    def test_off_windows_the_self_test_refuses_to_judge(self):
+        out = io.StringIO()
+        with mock.patch("sys.stdout", out):
+            self.assertEqual(sc.main(["gate-self-test"]), 2)
+        self.assertIn("Windows", out.getvalue())
 
 
 class GroupsAndPins(unittest.TestCase):
@@ -336,6 +390,24 @@ class SummarizeAndAudit(unittest.TestCase):
         self._write(self.dir, "S12", ok=False)
         self.assertEqual(sc.summarize(self.dir, "platform", "github", out), 1)
         self.assertEqual(sc.summarize(self.dir, "sandbox", "github", out), 4)
+
+    def test_a_spike_that_judged_nothing_says_so(self):
+        # CI-19: S13a on GitHub records facts only (no USB); its PASS must not read as "the port works".
+        facts = dict(GITHUB_FACTS)
+        s = sc.Spike("S13a", "github", self.dir, date="20261208", seq=1, tokens=STANDARD, facts=facts)
+        s.gate()
+        s.info("drivers_bound", "[]")
+        s.info("com_appears", "0 live port(s); no device expected")
+        s.check("spike_completed", "the spike ran to its end", "completed", True)
+        self.assertEqual(s.write(), [])
+        for spike in ("S11", "S12"):
+            self._write(self.dir, spike)
+        out = io.StringIO()
+        self.assertEqual(sc.summarize(self.dir, "platform", "github", out), 0)
+        lines = {ln.split(":")[0]: ln for ln in out.getvalue().splitlines()}
+        self.assertIn("PASS (nothing judged: 2 recorded facts only)", lines["S13a"])
+        self.assertNotIn("nothing judged", lines["S11"])
+        self.assertIn("PASS", lines["S11"])
 
     def test_audit_wants_a_decided_fix_for_every_failure(self):
         results = os.path.join(self.dir, "results")

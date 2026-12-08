@@ -18,7 +18,9 @@ How this file is used:
 
 Checks whose `ok` is `null` are recorded facts, never failures; `<S>.standard_user` failing makes
 the whole record invalid (it proves nothing about a school PC) and is fixed by re-running as a
-standard user, never by a row here. For every spike, `<S>.spike_completed` failing (the spike itself
+standard user, never by a row here. A failed `gate-self-test` step (the runner's own administrator
+not refused) means the token reader is wrong: no record of that run counts, the reader is fixed
+first. For every spike, `<S>.spike_completed` failing (the spike itself
 crashed; its log names the line) is fixed in the spike and re-run, and a missing stack
 (`<S>.stack_present`, `S16.capture_site_install`'s site) by re-running S7 first.
 

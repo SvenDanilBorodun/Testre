@@ -34,8 +34,11 @@ S13b and S13c need the `diag` firmware and are B03's bench scripts (`native/benc
   creates `ebspike1` and `ebspike2` with random passwords (masked, never printed), runs each spike as
   `ebspike1` through a password-logon scheduled task with `RunLevel Limited`, a companion as
   `ebspike2` where `windows/groups.json` names one (S11's third process, S12's foreign account),
-  and deletes users, profiles and tasks again. `windows/spike_common.py summarize` is the job's
-  verdict.
+  and deletes users, profiles and tasks again. Before it, `spike_common.py gate-self-test` runs the
+  same token reader as the runner's own elevated administrator and fails the job unless the gate
+  refuses it (the negative control of the standard-user gate on real Windows). `windows/spike_common.py
+  summarize` is the job's verdict; a passing spike that judged nothing (S13a without USB) reads
+  `PASS (nothing judged …)`.
 - **On a school PC** the owner runs `windows/schoolpc/run_all.ps1` as a standard user
   (`windows/schoolpc/README.md`). School-PC records never carry the account's or the computer's name
   (`school-standard-user`, `%USERPROFILE%`, `<computer>`).

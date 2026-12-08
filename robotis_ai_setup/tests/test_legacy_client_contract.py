@@ -6,11 +6,14 @@
 
 From C4-00 on every merge to `main` deploys the cloud API (W2) while the
 Windows GUIs, the robots and the Pis stay on `release/2.41`. The fixtures in
-`fixtures/legacy_client_241/` were recorded from the tag the branch was cut
-from (`v2.41.9`) by `tools/record_legacy_client_contract.py`: what that tag's
-CLIENTS send and read (the student SPA build, the GUI, the Pi agent, the
-robot's cloud-inference client) and what its servers answered. This test holds
-`main`'s servers to it with the tool's own extraction:
+`fixtures/legacy_client_241/` were recorded from EVERY `v2.41.*` tag by
+`tools/record_legacy_client_contract.py` (owner decision D7, review CI-3: a PC
+not yet updated still runs an older 2.41.x): what the CLIENTS of all those tags
+send and read, together (the student SPA build, the GUI, the Pi agent, the
+robot's cloud-inference client), and what the newest tag's servers answered
+(every 2.41.x client talks to the API deployed today, never to its own tag's).
+Each fixture file is pinned by its sha256. This test holds `main`'s servers to
+it with the tool's own extraction:
 
 * every recorded route is still declared and still listed where the tag listed
   it (the any-origin list a Pi's SPA needs, `/version` public);
@@ -40,12 +43,15 @@ one source file and proves the check turns red; `TheReviewersMutationsTurnItRed`
 holds the six edits verification round R1 (CI-2) found missed. `/version` is
 also checked on the executed handler (`cloud_training_api/app/tests/
 test_legacy_version_keys.py`). Re-recording is a deliberate act: `--check`
-against the tag must stay clean.
+against every tag must stay clean, and a new `v2.41.*` tag is recorded by hand
+before its W6 (a checkout with the tags turns this test red until it is; CI
+checks out none).
 """
 
 from __future__ import annotations
 
 import ast
+import hashlib
 import importlib.util
 import json
 import os
@@ -64,9 +70,17 @@ IN_CI = os.environ.get("GITHUB_ACTIONS") == "true"
 
 # Reviewed exceptions: {problem text exactly as reported: why it is allowed}.
 # Add an entry only with the owner's decision named in its reason; an entry
-# that matches no problem any more fails as stale. Empty: main serves v2.41.9's
-# clients unchanged.
+# that matches no problem any more fails as stale. Empty: main serves every
+# 2.41.x client unchanged.
 DELIBERATE_CHANGES: dict[str, str] = {}
+
+# The recorded fixtures, byte for byte (owner decision D7). A re-recording
+# changes them only deliberately: update these together with the files.
+FIXTURE_SHA256 = {
+    "cloud_api.json": "ffaea8485ee7dacb6bdd3c1504649b2787f65b5022cda5284f1b5fa8b8cf5a15",
+    "cloud_inference.json": "eed13ecd1db152620b2e78eb2ee1c25007316319a1ed69376e31971a4886a6b9",
+    "supabase_reads.json": "415d727063fd2394f8194d137056111f5a0ec5feabfdbad638c5ed1b94c0948c",
+}
 
 # Constants of cloud_protocol whose rule is not „equal to the tag's".
 SUPERSET_CONSTANTS = ("SERVER_ACCEPTS", "BYE_REASONS")  # what the server accepts from the robot may grow
@@ -450,14 +464,36 @@ class MainServesTheTwoFortyOneClients(unittest.TestCase):
     def test_the_recorded_columns_are_still_granted(self):
         self.assertEqual(open_problems(supabase_problems(rec.DiskTree())), [])
 
-    def test_the_fixtures_name_their_tag(self):
+    def test_the_fixtures_unite_every_two_forty_one_tag(self):
+        """D7 (CI-3): every v2.41.* tag, so a PC still on an older 2.41.x keeps
+        working; the servers are the newest tag's. With the tags checked out
+        (not in CI) a tag the fixtures do not name fails until it is recorded."""
+        local = rec.two_forty_one_tags()
         for name in rec.FIXTURE_NAMES:
             with self.subTest(fixture=name):
-                self.assertTrue(fixture(name)["about"].startswith("Recorded from v2.41.9"))
+                doc = fixture(name)
+                self.assertIn("tags", doc, "the fixture names the tags it unites")
+                tags = doc["tags"]
+                self.assertEqual(tags, sorted(set(tags), key=rec.tag_order))
+                self.assertTrue({f"v2.41.{n}" for n in range(10)} <= set(tags), tags)
+                self.assertTrue(doc["about"].startswith(f"Recorded from {', '.join(tags)}"), doc["about"])
+                self.assertIn(f"the servers of {tags[-1]}", doc["about"])
+                if local:
+                    self.assertEqual(tags, local, "a v2.41.* tag is not recorded: run the tool, then --check")
+
+    def test_the_fixture_files_are_pinned(self):
+        """Byte for byte, line endings aside: a Windows checkout with
+        core.autocrlf writes CRLF, which the recorder's own comparison (text
+        mode) ignores too."""
+        self.assertEqual(set(FIXTURE_SHA256), set(rec.FIXTURE_NAMES))
+        for name, digest in FIXTURE_SHA256.items():
+            with self.subTest(fixture=name):
+                data = (rec.FIXTURES / name).read_bytes().replace(b"\r\n", b"\n")
+                self.assertEqual(hashlib.sha256(data).hexdigest(), digest)
 
     def test_the_clients_were_recorded_from_their_code(self):
         """The client half (verification round R1, CI-2): each route names the
-        2.41.9 files that call it and what they send and read."""
+        2.41.x files that call it and what they send and read."""
         routes = {(r["method"], r["path"]): r for r in fixture("cloud_api.json")["routes"]}
         for route in routes.values():
             with self.subTest(route=(route["method"], route["path"])):
@@ -625,6 +661,68 @@ class ATwoFortyOneClientBreaks(_Mutation):
         tree = self._patched(rec.CLOUD_PROTOCOL, "CONNECT_AUTH_HEADER = 'Authorization'",
                              "CONNECT_AUTH_HEADER = 'X-Connect'")
         self._assert_named(protocol_problems(tree), "cloud_protocol.CONNECT_AUTH_HEADER")
+
+
+class TheRecordingUnitesEveryTag(_Mutation):
+    """The union rule (owner decision D7, review CI-3), on two working trees:
+    an „older tag" patched in memory, then the newest. The clients of every
+    tree count together; the servers are the newest tree's alone."""
+
+    REDEEM = ("POST", "/pi/tickets/redeem")
+
+    def _route(self, doc: dict, key: tuple) -> dict:
+        return next(r for r in doc["routes"] if (r["method"], r["path"]) == key)
+
+    def test_a_status_only_an_older_client_branches_on_is_kept(self):
+        rel = "robotis_ai_setup/pi_agent/pi_auth.py"
+        text = (REPO / rel).read_text(encoding="utf-8")
+        older = rec.DiskTree(overrides={rel: text + "\n\ndef _older_probe(status):\n    return status == 418\n"})
+        newest = rec.DiskTree()
+        self.assertNotIn(418, self._route(rec.record_cloud_api([newest]), self.REDEEM)["client_statuses"])
+        united = rec.record_cloud_api([older, newest])
+        self.assertIn(418, self._route(united, self.REDEEM)["client_statuses"])
+
+    def test_the_servers_are_the_newest_trees(self):
+        older = self._patched(rec.API_MAIN, '("POST", "/pi/tickets/redeem", 600, 60.0)',
+                              '("POST", "/pi/tickets/redeem", 60, 60.0)')
+        newest = rec.DiskTree()
+        self.assertEqual(self._route(rec.record_cloud_api([older, newest]), self.REDEEM)["rate_limit"]["rule"]["limit"],
+                         600)
+        self.assertEqual(self._route(rec.record_cloud_api([newest, older]), self.REDEEM)["rate_limit"]["rule"]["limit"],
+                         60)
+
+    def test_two_values_of_one_query_cannot_be_united(self):
+        older = self._patched(rec.SPA_SRC + "/services/workflowApi.js",
+                              "listWorkflowVersions(accessToken, workflowId, limit = 20)",
+                              "listWorkflowVersions(accessToken, workflowId, limit = 10)")
+        with self.assertRaisesRegex(rec.Unresolved, "query limit"):
+            rec.record_cloud_api([older, rec.DiskTree()])
+
+    def test_a_route_only_an_older_tag_lists_must_still_be_declared(self):
+        older = self._patched(rec.API_MAIN, '    ("GET", "/me/group-members"),\n',
+                              '    ("GET", "/me/group-members"),\n    ("GET", "/me/retired-route"),\n')
+        with self.assertRaisesRegex(rec.Unresolved, "GET /me/retired-route"):
+            rec.record_cloud_api([older, rec.DiskTree()])
+
+    def test_the_live_columns_of_every_tag_count(self):
+        older = self._patched(rec.LIVE_COLUMNS_HOOK, "export const LIVE_COLUMNS =\n  'id,",
+                              "export const LIVE_COLUMNS =\n  'retired_column,id,")
+        columns = rec.record_supabase_reads([older, rec.DiskTree()])["trainings_live_columns"]
+        self.assertEqual(columns[-1], "retired_column")
+        self.assertEqual(columns[:-1], rec.record_supabase_reads([rec.DiskTree()])["trainings_live_columns"])
+
+    def test_two_robots_with_another_protocol_constant_cannot_be_united(self):
+        _require_numpy(self)
+        older = self._patched(rec.CLOUD_PROTOCOL, "INFER_PATH = '/v1/infer'", "INFER_PATH = '/v0/infer'")
+        with self.assertRaisesRegex(rec.Unresolved, "INFER_PATH"):
+            rec.record_cloud_inference([older, rec.DiskTree()])
+        newest = rec.DiskTree()
+        self.assertNotIn("HEALTH_PATH", rec.record_cloud_inference([newest])["robot_uses"])
+        uses_older = self._patched(rec.CLOUD_CLIENT, "cloud_protocol.INFER_PATH, frame",
+                                   "cloud_protocol.INFER_PATH or cloud_protocol.HEALTH_PATH, frame", 1)
+        united = rec.record_cloud_inference([uses_older, newest])
+        self.assertIn("HEALTH_PATH", united["robot_uses"])
+        self.assertEqual(united["server"], rec.record_cloud_inference([newest])["server"])
 
 
 if __name__ == "__main__":

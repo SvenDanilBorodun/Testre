@@ -330,7 +330,13 @@ jobs:
         #     must still work (a fine-grained PAT expires) and see a PUBLIC
         #     repository.
         # The same token check runs again right before each upload.
-        if: startsWith(github.ref, 'refs/tags/v')
+        # Since 3.0.0 (spec C, C4-00; owner decision D10b, review CI-13) it runs
+        # only for a release that uploads, i.e. builds the clients: a cloud-only
+        # release from main uploads nothing to the channel. The one step a
+        # release may skip (tests/test_deploy_approval_gate.py::STEP_SKIPS).
+        if: >-
+          startsWith(github.ref, 'refs/tags/v')
+          && steps.product.outputs.client_build == 'true'
         env:
           REPO_PRIVATE: ${{ github.event.repository.private }}
           RELEASES_REPO: ${{ vars.RELEASES_REPO }}

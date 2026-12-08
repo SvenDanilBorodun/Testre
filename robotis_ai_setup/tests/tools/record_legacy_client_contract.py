@@ -7,22 +7,28 @@
 Since C4-00 every merge to ``main`` deploys the cloud API while the robots,
 the Pis and the Windows GUIs stay on ``release/2.41``. ``main``'s own lockstep
 tests compare ``main``'s robot code with ``main``'s cloud only, so this tool
-records the cloud contract of the tag the branch was cut from (``v2.41.9``),
-reading that tag's files with ``git show <tag>:<path>`` (no checkout, nothing
+records the cloud contract of EVERY ``v2.41.*`` tag the repository holds (owner
+decision D7, review CI-3: a PC not yet updated still runs an older 2.41.x),
+reading each tag's files with ``git show <tag>:<path>`` (no checkout, nothing
 written outside ``tests/fixtures/legacy_client_241/``), and
 ``tests/test_legacy_client_contract.py`` holds ``main`` to it.
 
-Two halves, both from the tag (verification round R1, CI-2, made the client
-half part of the record):
+Two halves (verification round R1, CI-2, made the client half part of the
+record), united over the tags:
 
-* THE CLIENTS: what the tag's student SPA build (every module reachable from
-  ``src/index.js`` without the teacher web's ``src/WebApp.js``), its Windows GUI
+* THE CLIENTS, of every tag together: what a tag's student SPA build (every
+  module reachable from ``src/index.js`` without the teacher web's
+  ``src/WebApp.js``), its Windows GUI
   (``gui/app/*.py``), its Pi agent (``pi_agent/*.py``) and its robot's
   cloud-inference client (``inference/cloud_client.py``) send and read: per
   route the files that call it, the query values and body keys they send, the
   answer keys they name; the HTTP statuses they branch on; the API ``code``
   values they branch on (kept only where the tag's API answers that code).
-* THE SERVERS: per route the tag's API declaration (any-origin or public,
+* THE SERVERS, of the newest tag alone (every 2.41.x client, whatever tag it
+  runs, talks to the API deployed today, never to its own tag's API;
+  ``release/2.41`` deploys no cloud, so a later tag carries ``v2.41.9``'s API
+  files unless someone edits them on the branch): per
+  route that tag's API declaration (any-origin or public,
   query parameters with their bounds, body keys it reads, the statuses its
   handler can answer, the rate-limit row that applies, the answer's keys and
   JSON types with the keys some branch leaves out marked optional); the CORS
@@ -35,15 +41,20 @@ half part of the record):
 Extraction is by AST for Python and by a small tokenizer for the SPA's
 JavaScript: an over-approximation on the client side (a key counts as read
 when the client names it anywhere), exact on the server side. A value whose
-JSON type depends on data is recorded as ``any`` (presence only).
+JSON type depends on data is recorded as ``any`` (presence only). A client
+fact that holds one value per tag (a query value a client sends, a protocol
+constant, a frame the robot builds) is never united by choice: two tags that
+differ there stop the recording (``Unresolved``), and a person decides.
 
-    python robotis_ai_setup/tests/tools/record_legacy_client_contract.py --tag v2.41.9
-    python robotis_ai_setup/tests/tools/record_legacy_client_contract.py --tag v2.41.9 --check
+    python robotis_ai_setup/tests/tools/record_legacy_client_contract.py
+    python robotis_ai_setup/tests/tools/record_legacy_client_contract.py --check
 
-``--check`` records again from the tag and exits 1 when a fixture differs.
-The server-side extraction is shared with the test, which applies it to
-``main``'s files. Recording the frames runs the tag's ``cloud_protocol.py``
-and needs numpy.
+Without ``--tag`` every ``v2.41.*`` tag of the repository is recorded
+(``--tag`` names one, repeatable). ``--check`` records again and exits 1 when
+a fixture differs. CI checks out no tags, so this is a hand step before every
+2.41.x W6 (``docs/deploy/DEPLOY.md``, 0c). The server-side extraction is
+shared with the test, which applies it to ``main``'s files. Recording the
+frames runs each tag's ``cloud_protocol.py`` and needs numpy.
 """
 
 from __future__ import annotations
@@ -90,6 +101,29 @@ INFERENCE_RPCS = ("inference_session_peek", "inference_session_connect", "infere
                   "inference_session_end")
 _METHODS = ("get", "post", "put", "patch", "delete")
 _DEPTH = 6
+
+
+# ── The tags: every v2.41.* release tag, oldest first ──────────────────────
+
+TAG_RE = re.compile(r"^v2\.41\.(\d+)$")
+
+
+def tag_order(tag: str) -> int:
+    m = TAG_RE.match(tag)
+    if not m:
+        raise ValueError(f"{tag!r} is not a v2.41.* release tag")
+    return int(m.group(1))
+
+
+def two_forty_one_tags(repo: Path = REPO) -> list[str]:
+    """Every ``v2.41.<n>`` tag the repository holds, oldest first; [] where
+    git lists none (a checkout without tags, like CI's)."""
+    try:
+        out = subprocess.run(["git", "-C", str(repo), "tag", "--list", "v2.41.*"], check=True,
+                             capture_output=True, text=True, encoding="utf-8").stdout
+    except (OSError, subprocess.CalledProcessError):
+        return []
+    return sorted((tag for tag in out.split() if TAG_RE.match(tag)), key=tag_order)
 
 
 # ── Reading a tree: a git tag, or a directory with in-memory overrides ──────
@@ -1342,28 +1376,64 @@ def _origin(tree) -> str:
     return getattr(tree, "rev", "the working tree")
 
 
-def record_cloud_api(tree) -> dict:
-    index = Index(tree)
-    any_origin = any_origin_routes(tree)
-    public = public_read_paths(tree)
+def _tags(trees: list) -> list[str]:
+    return [_origin(tree) for tree in trees]
+
+
+def _about(trees: list, what: str) -> str:
+    return (f"Recorded from {', '.join(_tags(trees))} {what} The clients of every tag together, "
+            f"the servers of {_origin(trees[-1])} (the newest tag: every 2.41.x client talks to the "
+            "API deployed today, never to its own tag's); never edit by hand.")
+
+
+def _ordered_union(lists) -> list:
+    out = []
+    for items in lists:
+        for item in items:
+            if item not in out:
+                out.append(item)
+    return out
+
+
+def _one_value(values: list, trees: list, what: str):
+    """A fact that holds one value per tag: every tag must agree."""
+    for tree, value in zip(trees, values):
+        if value != values[-1]:
+            raise Unresolved(f"{what}: {_origin(tree)} and {_origin(trees[-1])} differ, and one record "
+                             "cannot hold both; decide by hand")
+    return values[-1]
+
+
+def record_cloud_api(trees: list) -> dict:
+    """Every route any tag's clients may call (each tag's any-origin list and
+    ``EXTRA_ROUTES``), with the newest tree's declaration and every tree's
+    clients."""
+    newest = trees[-1]
+    index = Index(newest)
+    any_origin = any_origin_routes(newest)
+    public = public_read_paths(newest)
     declared = declared_routes(index)
-    wanted = [*any_origin, *EXTRA_ROUTES]
-    found = clients(tree, wanted)
+    wanted = _ordered_union([[*any_origin_routes(tree), *EXTRA_ROUTES] for tree in reversed(trees)])
+    found = [clients(tree, wanted) for tree in trees]
     routes = []
     for method, path in wanted:
         if (method, path) not in declared:
-            raise Unresolved(f"{method} {path} is not declared")
+            raise Unresolved(f"{method} {path} is not declared by {_origin(newest)}")
         mod, fn, deco = declared[(method, path)]
         listed = ("any_origin" if (method, path) in any_origin
                   else "public_read" if path in public else "server_to_server")
         response = response_shape(index, mod, fn, deco)
-        calls = found["per_route"].get((method, path), [])
+        calls = [call for facts in found for call in facts["per_route"].get((method, path), [])]
         if not calls:
             raise Unresolved(f"no 2.41.x client calls {method} {path}")
         names = _key_names(response)
         client_query: dict = {}
         for call in calls:
-            client_query.update(call["query"])
+            for name, value in call["query"].items():
+                if name in client_query and client_query[name] != value:
+                    raise Unresolved(f"{method} {path}: the clients send query {name}={client_query[name]!r} "
+                                     f"and {name}={value!r}, and one record cannot hold both; decide by hand")
+                client_query[name] = value
         bodies = [call["body"] for call in calls if call["body"] is not None]
         routes.append({
             "method": method, "path": path, "listed": listed, "handler": f"{mod.rel}::{fn.name}",
@@ -1381,12 +1451,12 @@ def record_cloud_api(tree) -> dict:
     validator = index.module(TRAJECTORY_VALIDATOR)
     profiles = ast.literal_eval(validator.assigns["TRAJECTORY_ROBOT_PROFILES"])
     return {
-        "about": f"Recorded from {_origin(tree)} by robotis_ai_setup/tests/tools/record_legacy_client_contract.py; "
-                 "never edit by hand. The client_* fields are what that tag's clients send and read; the "
-                 "rest is that tag's API, by AST.",
+        "about": _about(trees, "by robotis_ai_setup/tests/tools/record_legacy_client_contract.py (the client_* "
+                               "fields are what the clients send and read, the rest is the API, by AST)."),
+        "tags": _tags(trees),
         "routes": routes,
-        "client_codes": sorted(set(found["codes"]) & set(api_codes(tree))),
-        "cors": cors(tree),
+        "client_codes": sorted(set().union(*(facts["codes"] for facts in found)) & set(api_codes(newest))),
+        "cors": cors(newest),
         "trajectory_robot_profiles": dict(sorted(profiles.items())),
     }
 
@@ -1553,26 +1623,40 @@ def anon_rpc_calls(source: str) -> dict[str, list[str]]:
     return dict(sorted(out.items()))
 
 
-def record_cloud_inference(tree) -> dict:
-    source = tree.read(CLOUD_PROTOCOL)
-    protocol = load_module("legacy_cloud_protocol", source, CLOUD_PROTOCOL)
-    frames = build_frames(protocol)
-    rpcs = anon_rpc_calls(tree.read(SESSION_BACKEND))
+def record_cloud_inference(trees: list) -> dict:
+    """The robots' half (protocol, frames, the keys their parsers read) of
+    every tree, the Modal server's half of the newest."""
+    newest = trees[-1]
+    sources = [tree.read(CLOUD_PROTOCOL) for tree in trees]
+    protocols = [load_module("legacy_cloud_protocol", source, CLOUD_PROTOCOL) for source in sources]
+    rpcs = anon_rpc_calls(newest.read(SESSION_BACKEND))
     if set(rpcs) != set(INFERENCE_RPCS):
         raise Unresolved(f"the container calls {sorted(rpcs)}, not the four anon RPCs")
-    client = tree.read(CLOUD_CLIENT)
+    each_constants = [protocol_constants(source) for source in sources]
+    constants = {name: _one_value([c.get(name) for c in each_constants], trees, f"cloud_protocol.{name}")
+                 for name in _ordered_union(each_constants[::-1])}
+    built = [build_frames(protocol) for protocol in protocols]
+    frames = {kind: _one_value([{"hex": b[kind].hex(), **decoded_fields(protocol, kind, b[kind])}
+                                for protocol, b in zip(protocols, built)], trees, f"the {kind} frame")
+              for kind in ("hello", "obs", "bye")}
+    robot_clients = [tree.read(CLOUD_CLIENT) for tree in trees]
+    each_keys = [answer_keys_read(source) for source in sources]
+    keys_read = {kind: {part: sorted(set().union(*(k.get(kind, {}).get(part, []) for k in each_keys)))
+                        for part in _ordered_union(k.get(kind, {}) for k in each_keys)}
+                 for kind in _ordered_union(each_keys)}
     return {
-        "about": f"Recorded from {_origin(tree)}: cloud_protocol.py, inference/cloud_client.py, "
-                 "modal_inference/server_core.py and session_backend.py; never edit by hand. The frames are the "
-                 "robot's requests; the JPEG payloads are length-only stand-ins.",
-        "protocol_version": protocol.PROTOCOL_VERSION,
-        "constants": protocol_constants(source),
-        "robot_uses": robot_uses(client),
-        "robot_statuses": robot_statuses(client),
-        "server": server_routes(tree.read(SERVER_CORE)),
-        "frames": {kind: {"hex": frame.hex(), **decoded_fields(protocol, kind, frame)}
-                   for kind, frame in frames.items()},
-        "answer_keys_read": answer_keys_read(source),
+        "about": _about(trees, "(cloud_protocol.py, inference/cloud_client.py, modal_inference/server_core.py "
+                               "and session_backend.py; the frames are the robot's requests, the JPEG payloads "
+                               "length-only stand-ins)."),
+        "tags": _tags(trees),
+        "protocol_version": _one_value([protocol.PROTOCOL_VERSION for protocol in protocols], trees,
+                                       "cloud_protocol.PROTOCOL_VERSION"),
+        "constants": dict(sorted(constants.items())),
+        "robot_uses": sorted(set().union(*(robot_uses(source) for source in robot_clients))),
+        "robot_statuses": sorted(set().union(*(robot_statuses(source) for source in robot_clients))),
+        "server": server_routes(newest.read(SERVER_CORE)),
+        "frames": frames,
+        "answer_keys_read": keys_read,
         "anon_rpcs": rpcs,
     }
 
@@ -1590,26 +1674,33 @@ def live_columns(source: str) -> list[str]:
     return "".join(re.findall(r"'([^']*)'", m.group(1))).split(",")
 
 
-def record_supabase_reads(tree) -> dict:
+def record_supabase_reads(trees: list) -> dict:
+    """The SPA's direct reads of every tree (the newest tree's order first)."""
     channels = []
-    for name in REALTIME_HOOKS:
-        for table, column in _CHANNEL_RE.findall(tree.read(f"{SPA_HOOKS}/{name}")):
-            channels.append({"hook": name, "table": table, "filter_column": column})
+    for tree in reversed(trees):
+        for name in REALTIME_HOOKS:
+            for table, column in _CHANNEL_RE.findall(tree.read(f"{SPA_HOOKS}/{name}")):
+                channel = {"hook": name, "table": table, "filter_column": column}
+                if channel not in channels:
+                    channels.append(channel)
     if not channels:
         raise Unresolved("no Realtime channel found")
     return {
-        "about": f"Recorded from {_origin(tree)}: the SPA's hooks; never edit by hand.",
-        "trainings_live_columns": live_columns(tree.read(LIVE_COLUMNS_HOOK)),
+        "about": _about(trees, "(the SPA's hooks)."),
+        "tags": _tags(trees),
+        "trainings_live_columns": _ordered_union(live_columns(tree.read(LIVE_COLUMNS_HOOK))
+                                                 for tree in reversed(trees)),
         "realtime_channels": channels,
     }
 
 
 # ── Recording ───────────────────────────────────────────────────────────────
 
-def record(tree) -> dict[str, dict]:
-    return {"cloud_api.json": record_cloud_api(tree),
-            "cloud_inference.json": record_cloud_inference(tree),
-            "supabase_reads.json": record_supabase_reads(tree)}
+def record(trees: list) -> dict[str, dict]:
+    """The three fixtures of ``trees``, oldest first (the last is the newest)."""
+    return {"cloud_api.json": record_cloud_api(trees),
+            "cloud_inference.json": record_cloud_inference(trees),
+            "supabase_reads.json": record_supabase_reads(trees)}
 
 
 def dumps(doc: dict) -> str:
@@ -1618,16 +1709,25 @@ def dumps(doc: dict) -> str:
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("--tag", required=True, help="the tag release/2.41 was cut from, e.g. v2.41.9")
+    parser.add_argument("--tag", action="append",
+                        help="a v2.41.* tag to record (repeatable); default: every v2.41.* tag of the repository")
     parser.add_argument("--check", action="store_true", help="re-record and compare, write nothing")
     args = parser.parse_args(argv)
-    docs = {name: dumps(doc) for name, doc in record(GitTree(args.tag)).items()}
+    try:
+        tags = sorted(set(args.tag), key=tag_order) if args.tag else two_forty_one_tags()
+    except ValueError as exc:
+        parser.error(str(exc))
+    if not tags:
+        print("no v2.41.* tag in this repository: fetch the tags first (git fetch --tags)", file=sys.stderr)
+        return 2
+    docs = {name: dumps(doc) for name, doc in record([GitTree(tag) for tag in tags]).items()}
+    span = ", ".join(tags)
     if args.check:
         stale = [n for n, text in docs.items()
                  if not (FIXTURES / n).is_file() or (FIXTURES / n).read_text(encoding="utf-8") != text]
         for n in stale:
-            print(f"{n}: differs from a fresh recording of {args.tag}", file=sys.stderr)
-        print("OK: the fixtures equal a fresh recording of " + args.tag if not stale else "STALE")
+            print(f"{n}: differs from a fresh recording of {span}", file=sys.stderr)
+        print("OK: the fixtures equal a fresh recording of " + span if not stale else "STALE")
         return 1 if stale else 0
     FIXTURES.mkdir(parents=True, exist_ok=True)
     for name, text in docs.items():

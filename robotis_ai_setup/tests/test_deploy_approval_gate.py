@@ -59,6 +59,15 @@ step `product` from the committed marker `.github/release-mode`; a maintenance
 release still builds every client. `ReleaseProductIsDecidedByTheMarker` runs
 that step under bash, and the simulation proves every arrival, an empty
 product output included: the client jobs need `client_build == 'true'`.
+
+Owner decision D10 (review CI-13): the steps of every job a production job
+needs are checked too, not only the gated jobs' own, and the one step a
+release may skip, version-preflight's release-channel check, is an explicit
+exception per arrival in `STEP_SKIPS` (a cloud-only release uploads nothing;
+a dispatch is no tag push); an unlisted skip or a stale exception fails. And
+docker-publish.yml (W4) refuses a hand dispatch on main while release.yml's
+call on a maintenance tag still builds: `DockerPublishRefusesADispatchOnMain`
+simulates its job graph with the caller's event and ref.
 """
 
 import json
@@ -695,6 +704,21 @@ _RELEASE_REPORTERS = ('next-step-cloud',)
 # release.yml's own `cancel-in-progress: true` is deliberate (a newer tag
 # wins; each surface keeps its own serialised group): the one exception.
 _CANCEL_EXEMPT = {'release.yml'}
+# The steps of a job that reaches production (a gated job, a release caller or
+# reporter, or any job one of them needs) that an arrival may skip:
+# (file, job, step name) -> {arrival label: why}. Every other such step runs
+# whenever everything succeeds, and an entry that matches no skip any more
+# fails as stale (owner decision D10b, review CI-13).
+_CHANNEL_STEP = 'Assert the public release channel is usable (tag pushes only)'
+STEP_SKIPS = {
+    ('release.yml', 'version-preflight', _CHANNEL_STEP): {
+        'a cloud-only tag on main': 'owner decision D10b (CI-13): a cloud-only release uploads nothing to the '
+                                    'release channel, so its usability is not a precondition',
+        'a dispatched cloud-only release': 'a dispatch is no tag push (the step says „tag pushes only"), and a '
+                                           'cloud-only release uploads nothing either',
+        'a main tag whose product output is empty': 'nothing is uploaded without exactly client_build=true',
+    },
+}
 _CHECKOUT_REFUSED_KEYS = ('ref', 'repository', 'token', 'ssh-key')
 # Commands that change the checked-out tree. Reading history (`git fetch`,
 # `git merge-base --is-ancestor`, `git rev-parse`, `git log`) stays allowed.
@@ -738,11 +762,14 @@ def _runs(expr, context: dict, needs_results: dict, ancestor_results: dict | Non
     only ones the `needs` context holds); the status functions read every
     ANCESTOR (verification round R1, CI-11; GitHub: „If you have a chain of
     dependent jobs, failure() returns true if any ancestor job fails"): success()
-    is every direct need succeeded and no ancestor failed, failure() any
-    ancestor failed. `ancestor_results` defaults to the direct needs."""
+    is every ancestor succeeded, so a SKIPPED ancestor makes it false too (as
+    GitHub users report, actions/runner#2205: a job whose direct need ran by its
+    own condition after its need was skipped is still skipped; review CI-13),
+    failure() any ancestor failed. `ancestor_results` defaults to the direct
+    needs."""
     ancestors = needs_results if ancestor_results is None else ancestor_results
     failed = any(r == 'failure' for r in ancestors.values())
-    status = {'success': all(r == 'success' for r in needs_results.values()) and not failed,
+    status = {'success': all(r == 'success' for r in [*needs_results.values(), *ancestors.values()]),
               'failure': failed, 'always': True, 'cancelled': False}
     if expr is None:
         return status['success']
@@ -842,13 +869,29 @@ def _arrivals(texts: dict) -> dict:
     return out
 
 
-def _step_problems(where: str, job: dict, context: dict) -> list:
+_STEP_OUTPUT_RE = re.compile(r'\$\{\{\s*steps\.([A-Za-z0-9_-]+)\.outputs\.([A-Za-z0-9_-]+)\s*\}\}')
+
+
+def _step_outputs(job_id: str, job: dict, context: dict) -> dict:
+    """`steps.<id>.outputs.<name>` inside a job, read back from the arrival's
+    `needs.<job>.outputs.<output>` through the job's own `outputs:` mapping."""
+    out = {}
+    for name, value in (job.get('outputs') or {}).items():
+        m = _STEP_OUTPUT_RE.fullmatch(str(value).strip())
+        key = f'needs.{job_id}.outputs.{name}'
+        if m and key in context:
+            out[f'steps.{m.group(1)}.outputs.{m.group(2)}'] = context[key]
+    return out
+
+
+def _step_problems(where: str, job: dict, context: dict, may_skip=lambda name: False) -> list:
     problems = []
     success = ALL_SUCCEEDED
+    context = {**context, **_step_outputs(where, job, context)}
     for i, step in enumerate(job.get('steps') or []):
         label = f"{where} step {i + 1} ({step.get('name') or step.get('uses')})"
         expr = _expr(step.get('if'))
-        if expr is not None and not evaluate(expr, context, success):
+        if expr is not None and not evaluate(expr, context, success) and not may_skip(step.get('name')):
             problems.append(f'{label} is skipped when everything succeeds')
         if str(step.get('uses', '')).startswith('actions/checkout@'):
             refused = sorted(set(step.get('with') or {}) & set(_CHECKOUT_REFUSED_KEYS))
@@ -859,9 +902,12 @@ def _step_problems(where: str, job: dict, context: dict) -> list:
     return problems
 
 
-def workflow_problems(overrides: dict | None = None) -> list:
+def workflow_problems(overrides: dict | None = None, step_skips: dict | None = None) -> list:
     """Every reason a production run could be skipped, softened or redirected
-    in silence; `overrides` replaces a workflow's text (the negative controls)."""
+    in silence; `overrides` replaces a workflow's text and `step_skips` the
+    exception table (the negative controls)."""
+    step_skips = STEP_SKIPS if step_skips is None else step_skips
+    used_skips = set()
     texts = {name: (_WF / name).read_text(encoding='utf-8') for name in _FILES}
     texts.update(overrides or {})
     docs = {name: _load(text) for name, text in texts.items()}
@@ -903,17 +949,30 @@ def workflow_problems(overrides: dict | None = None) -> list:
                             n: 'success' for n in _as_list(jobs[j].get('needs'))}):
                         problems.append(f'{f}, {label}: {j} would run if its needs ran — '
                                         'its own if: must refuse a maintenance release')
+                for g, j in sorted(protected):
+                    if g != f or results.get(j) != 'success':
+                        continue
+
+                    def may_skip(step_name, g=g, j=j, label=label):
+                        if label in step_skips.get((g, j, step_name), {}):
+                            used_skips.add((g, j, step_name, label))
+                            return True
+                        return False
+
+                    problems += [f'{f}, {label}: {p}' for p in _step_problems(j, jobs[j], context, may_skip)]
                 for g, j in sorted(gated | {('release.yml', c) for c in _RELEASE_CALLERS + _RELEASE_REPORTERS}):
                     if g != f or results.get(j) != 'success':
                         continue
-                    if (g, j) in gated:
-                        problems += [f'{f}, {label}: {p}' for p in _step_problems(j, jobs[j], context)]
                     # A job that did not run in this arrival cannot fail in it.
                     for upstream in sorted(u for u in _upstream(jobs, j) if results.get(u) == 'success'):
                         if simulate(docs[f], context, fail={upstream})[j] != 'skipped':
                             problems.append(f'{f}, {label}: {j} still runs after {upstream} failed')
             except (UnknownName, ValueError) as exc:
                 problems.append(f'{f}, {label}: cannot evaluate ({type(exc).__name__}: {exc})')
+    for (g, j, step_name), labels in sorted(step_skips.items()):
+        for label in sorted(labels):
+            if (g, j, step_name, label) not in used_skips:
+                problems.append(f'{g}::{j} step {step_name!r}: the exception for „{label}" matches no skip (stale)')
     return problems
 
 
@@ -967,6 +1026,59 @@ class ProductionJobsCannotBeSkippedSilently(unittest.TestCase):
         self.assertEqual(_as_list(jobs['pi-agent-tarball'].get('needs')), ['installer'])
         self.assertIn("needs.installer.result == 'success'", _expr(jobs['pi-agent-tarball']['if']))
 
+    def test_the_channel_check_is_the_one_step_a_release_may_skip(self):
+        """D10b (CI-13): the release-channel check runs only for a release that
+        uploads (a tag push that builds the clients). That is ONE named exception
+        per arrival, not a softened rule: the maintenance tag still runs it."""
+        self.assertEqual(set(STEP_SKIPS), {('release.yml', 'version-preflight', _CHANNEL_STEP)})
+        self.assertEqual(set(STEP_SKIPS[('release.yml', 'version-preflight', _CHANNEL_STEP)]),
+                         {*RELEASE_ARRIVALS, 'a main tag whose product output is empty'})
+        for reason in STEP_SKIPS[('release.yml', 'version-preflight', _CHANNEL_STEP)].values():
+            self.assertGreaterEqual(len(reason), 30)
+        rel = (_WF / 'release.yml').read_text(encoding='utf-8')
+        job = _load(rel)['jobs']['version-preflight']
+        (step,) = [s for s in job['steps'] if s.get('name') == _CHANNEL_STEP]
+        expr = _expr(step['if'])
+        self.assertIn("startsWith(github.ref, 'refs/tags/v')", expr)
+        self.assertIn("steps.product.outputs.client_build == 'true'", expr)
+        context = {**MAINTENANCE_ARRIVAL, **inputs_context(rel, {})}
+        self.assertTrue(evaluate(expr, {**context, **_step_outputs('version-preflight', job, context)},
+                                 ALL_SUCCEEDED), 'a maintenance tag uploads: its channel is checked')
+        github, own = RELEASE_ARRIVALS['a cloud-only tag on main']
+        context = {**github, **inputs_context(rel, own)}
+        self.assertFalse(evaluate(expr, {**context, **_step_outputs('version-preflight', job, context)},
+                                  ALL_SUCCEEDED))
+
+    def test_a_step_skip_outside_its_exception_turns_it_red(self):
+        rel = (_WF / 'release.yml').read_text(encoding='utf-8')
+        key = ('release.yml', 'version-preflight', _CHANNEL_STEP)
+        # the exception removed: the cloud-only tag's skip is reported again
+        without = {key: {k: v for k, v in STEP_SKIPS[key].items() if k != 'a cloud-only tag on main'}}
+        self.assertIn(f'release.yml, a cloud-only tag on main: version-preflight step 6 ({_CHANNEL_STEP}) '
+                      'is skipped when everything succeeds', workflow_problems(step_skips=without))
+        # a stale exception (the maintenance tag never skips the check)
+        stale = {key: {**STEP_SKIPS[key], 'a maintenance tag': 'never true: the maintenance tag uploads'}}
+        self.assertIn(f"release.yml::version-preflight step {_CHANNEL_STEP!r}: the exception for „a maintenance tag\" "
+                      'matches no skip (stale)', workflow_problems(step_skips=stale))
+        mutations = {
+            'the channel check skipped for a maintenance tag too': (
+                'release.yml', "steps.product.outputs.client_build == 'true'",
+                "steps.product.outputs.client_build == 'false'"),
+            'another preflight step skipped on a dispatch': (
+                'release.yml', '      - name: Decide the release mode (main or maintenance)\n',
+                '      - name: Decide the release mode (main or maintenance)\n'
+                "        if: startsWith(github.ref, 'refs/tags/v')\n"),
+            # a job a gated job needs: its steps are checked too (W2's probe)
+            'a step of the job W2 needs skipped': (
+                'railway-deploy-cloud-api.yml', '      - name: Import + probe\n',
+                "      - name: Import + probe\n        if: github.event_name == 'workflow_dispatch'\n"),
+        }
+        for label, (name, old, new) in mutations.items():
+            with self.subTest(label):
+                text = rel if name == 'release.yml' else (_WF / name).read_text(encoding='utf-8')
+                self.assertEqual(text.count(old), 1, f'{label}: the anchor must be unique')
+                self.assertNotEqual(workflow_problems({name: text.replace(old, new, 1)}), [], label)
+
     def test_every_cloud_job_names_the_maintenance_gate(self):
         """Belt and braces: each cloud job refuses a maintenance release in its
         own `if:`, not only because a job it needs was skipped."""
@@ -1000,6 +1112,17 @@ class ProductionJobsCannotBeSkippedSilently(unittest.TestCase):
         self.assertEqual(simulate(chain, {}, fail={'a'}),
                          {'a': 'failure', 'b': 'success', 'e': 'success', 'f': 'skipped'})
         self.assertEqual(simulate(chain, {}), {'a': 'success', 'b': 'success', 'e': 'skipped', 'f': 'success'})
+        # A SKIPPED ancestor makes success() false as well, the implicit one too
+        # (GitHub users report it, actions/runner#2205; review CI-13): h needs only
+        # g, which ran by its own condition after a was skipped, and h is skipped.
+        skipped = {'jobs': {
+            'a': {'if': "github.ref == 'never'"},
+            'g': {'needs': 'a', 'if': "${{ !cancelled() && needs.a.result == 'skipped' }}"},
+            'h': {'needs': 'g'},
+            'i': {'needs': 'g', 'if': "${{ !cancelled() && needs.g.result == 'success' }}"},
+        }}
+        self.assertEqual(simulate(skipped, {'github.ref': 'x'}),
+                         {'a': 'skipped', 'g': 'success', 'h': 'skipped', 'i': 'success'})
         # The implicit success() short-circuits: an unknown name behind it is never read.
         self.assertEqual(simulate(doc, {}, fail={'b'})['d'], 'skipped')
         with self.assertRaises(UnknownName):
@@ -1113,6 +1236,111 @@ _DOCKER_IF = ("    if: >-\n"
               "      && (needs.teacher-web.result == 'success'\n"
               "          || (needs.version-preflight.outputs.maintenance == 'true'\n"
               "              && needs.teacher-web.result == 'skipped'))\n")
+
+
+# ── W4 refuses a hand dispatch on main (owner decision D10a, review CI-13) ───
+
+_DOCKER_PUBLISH = 'docker-publish.yml'
+_REFUSE_MAIN = 'refuse-main-dispatch'
+# The jobs that build, push and smoke the robot images.
+_DOCKER_BUILD_JOBS = ('dirty-tree-guard', 'base-digest-check', 'build', 'retag', 'versions-env', 'smoke-test')
+
+
+def _refusal_step(job: dict) -> dict | None:
+    steps = [s for s in job.get('steps') or [] if re.search(r'(?m)^\s*exit 1\s*$', s.get('run') or '')]
+    return steps[0] if len(steps) == 1 else None
+
+
+def docker_publish_problems(text: str | None = None) -> list:
+    """Why docker-publish.yml would build on main, or refuse a release, or [].
+
+    Inside a reusable workflow `github.event_name` and `github.ref` are the
+    CALLER's, so release.yml's call on a maintenance tag arrives as a push of
+    that tag (or, for release.yml dispatched by hand on release/2.41, as a
+    dispatch of that branch), and only a hand dispatch of this file on main
+    arrives as a dispatch of refs/heads/main. The refusal job fails exactly
+    when its refusing step's `if:` holds."""
+    text = (_WF / _DOCKER_PUBLISH).read_text(encoding='utf-8') if text is None else text
+    doc = _load(text)
+    jobs = doc['jobs']
+    if _REFUSE_MAIN not in jobs:
+        return [f'{_DOCKER_PUBLISH} has no {_REFUSE_MAIN} job']
+    problems = []
+    for name in jobs:
+        if name != _REFUSE_MAIN and _REFUSE_MAIN not in _upstream(jobs, name):
+            problems.append(f'{name} does not wait for {_REFUSE_MAIN}: it could build beside the refusal')
+    step = _refusal_step(jobs[_REFUSE_MAIN])
+    if step is None:
+        return problems + [f'{_REFUSE_MAIN} has no single step that fails the run']
+    dispatch = {'cleanup_dirty_tags': False, 'reason': 'x'}
+    arrivals = [
+        ('a hand dispatch on main',
+         {'github.event_name': 'workflow_dispatch', 'github.ref': 'refs/heads/main',
+          **inputs_context(text, dispatch)}, True),
+        ('a maintenance tag (release.yml calls it)',
+         {'github.event_name': 'push', 'github.ref': 'refs/tags/v2.41.5', **inputs_context(text, {})}, False),
+        ('a maintenance release dispatched on release/2.41 (release.yml calls it)',
+         {'github.event_name': 'workflow_dispatch', 'github.ref': 'refs/heads/release/2.41',
+          **inputs_context(text, {})}, False),
+        ('a hand dispatch on release/2.41',
+         {'github.event_name': 'workflow_dispatch', 'github.ref': 'refs/heads/release/2.41',
+          **inputs_context(text, dispatch)}, False),
+    ]
+    for label, context, refused in arrivals:
+        try:
+            if simulate(doc, context)[_REFUSE_MAIN] != 'success':
+                problems.append(f'{label}: {_REFUSE_MAIN} does not run, so it judges nothing')
+                continue
+            expr = _expr(step.get('if'))
+            fails = expr is None or bool(evaluate(expr, context, ALL_SUCCEEDED))
+            if fails != refused:
+                problems.append(f'{label}: the refusal would {"pass" if refused else "fail"} it')
+            results = simulate(doc, context, fail={_REFUSE_MAIN} if fails else ())
+            for j in sorted(set(jobs) - {_REFUSE_MAIN}):
+                if refused and results[j] != 'skipped':
+                    problems.append(f'{label}: {j} would be {results[j]}')
+            for j in _DOCKER_BUILD_JOBS:
+                if not refused and results.get(j) != 'success':
+                    problems.append(f'{label}: {j} would be {results.get(j, "missing")}')
+        except (UnknownName, ValueError) as exc:
+            problems.append(f'{label}: cannot evaluate ({type(exc).__name__}: {exc})')
+    return problems
+
+
+class DockerPublishRefusesADispatchOnMain(unittest.TestCase):
+    """D10a (CI-13): main's WSL sources are frozen since C4-00, so W4 refuses a
+    hand dispatch on main (the run fails at its first job and nothing builds),
+    while release.yml's call on a maintenance tag still builds every image."""
+
+    def test_main_is_refused_and_a_maintenance_release_still_builds(self):
+        self.assertEqual(docker_publish_problems(), [])
+
+    def test_the_review_mutations_turn_it_red(self):
+        text = (_WF / _DOCKER_PUBLISH).read_text(encoding='utf-8')
+        refuse_if = "        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'\n"
+        refusal = '  refuse-main-dispatch:\n    name: Refuse a hand dispatch on main\n'
+        mutations = {
+            # the reusable-workflow trap: inside a call the event is never workflow_call
+            'keyed on workflow_call': (refuse_if, refuse_if.replace("'workflow_dispatch'", "'workflow_call'")),
+            'refuses every dispatch': (refuse_if, "        if: github.event_name == 'workflow_dispatch'\n"),
+            'refuses nothing': (refuse_if, refuse_if.replace("'refs/heads/main'", "'refs/heads/master'")),
+            'refuses always': (refuse_if, ''),
+            'the guard no longer waits': ("  dirty-tree-guard:\n    needs: [refuse-main-dispatch]\n",
+                                          "  dirty-tree-guard:\n"),
+            'the digest check no longer waits': ("  base-digest-check:\n    needs: [refuse-main-dispatch]\n",
+                                                 "  base-digest-check:\n"),
+            'the refusal does not fail': ('nothing was built or pushed."\n          exit 1\n',
+                                          'nothing was built or pushed."\n          exit 0\n'),
+            # a job-level if leaves a skipped ancestor: retag and smoke-test skip in a release
+            'the refusal judged by a job-level if': (
+                refusal, refusal + "    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'\n"),
+        }
+        for label, (old, new) in mutations.items():
+            with self.subTest(label):
+                self.assertEqual(text.count(old), 1, f'{label}: the anchor must be unique')
+                mutated = text.replace(old, new, 1)
+                _load(mutated)  # still valid YAML
+                self.assertNotEqual(docker_publish_problems(mutated), [], label)
 
 
 # ── The release mode is decided by git ancestry (Phase 0, WP-A8) ────────────

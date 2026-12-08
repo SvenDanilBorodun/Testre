@@ -80,17 +80,30 @@
 # reads this file from the default branch only, so main's copy serves both:
 # - the WSL product ships from release/2.41 (cut from v2.41.9): its
 #   directories (pip gui and pi_agent; docker for the manager, the server, the
-#   code runner, the arm, the server overlay and the WSL rootfs) get a second
-#   entry with `target-branch: release/2.41` and the SAME ignore list, and no
-#   entry that targets main names them (main's copies of those files are frozen);
+#   code runner, the arm, the server overlay and the WSL rootfs) get an entry
+#   with `target-branch: release/2.41` and the SAME ignore list; main's copies
+#   of those files are frozen;
 # - main keeps github-actions, npm for the manager (also proposed to
 #   release/2.41: the teacher web on main and the student build on the branch
-#   share it), pip and docker for the cloud API and docker for the trainer.
+#   share it), pip and docker for the cloud API, docker for the trainer, and
+#   docker for the manager's folder with the student and Pi Dockerfiles
+#   excluded by path (owner D8, review CI-5: Dockerfile.web, the teacher web
+#   W3 builds from main, gets the same proposals as the other main images);
+# - the frozen GUI and Pi folders keep a main entry that opens nothing until
+#   spec C's C7-06 deletes them (owner D9, review CI-6):
+#   `open-pull-requests-limit: 0` stops their version updates, and the bare
+#   "*" ignore stops their security pull requests on main too (see below).
 # Security updates are NOT split: GitHub raises them for the default branch
 # only, and an entry that names `target-branch` no longer applies its options
-# to them. While main still holds the WSL manifests (until spec C's C7-06), a
-# security PR can therefore target a frozen file on main: close it and carry
-# the fix into release/2.41 by hand (docs/KNOWN-ISSUES.md).
+# to them. `open-pull-requests-limit` is documented as version-updates-only
+# (security updates have their own fixed limit of 10), so 0 alone would not
+# stop them; `ignore` is documented as applying to security updates on the
+# default branch, which is why D9's entry also ignores "*". Unverified on a
+# live repository; the Dependabot ALERTS for those files still show. Docker
+# has no Dependabot security updates, and `exclude-paths` is version-updates-
+# only. A security PR on a frozen WSL file on main (npm, or one D9's ignore
+# did not stop) is closed and the fix carried into release/2.41 by hand
+# (docs/KNOWN-ISSUES.md).
 
 version: 2
 updates:
@@ -199,6 +212,22 @@ updates:
       - dependency-name: pyjwt
         update-types: ["version-update:semver-minor"]
 
+  # The GUI and the Pi agent on main: frozen until C7-06 (owner D9). Version
+  # updates off (limit 0), and every dependency ignored at every version, which
+  # GitHub also applies to the default branch's security updates. Alerts still
+  # show; their fix goes into release/2.41 by hand (docs/KNOWN-ISSUES.md).
+  - package-ecosystem: pip
+    directories:
+      - /robotis_ai_setup/gui
+      - /robotis_ai_setup/pi_agent
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 0
+    ignore:
+      - dependency-name: "*"
+
   # The WSL product's Python on release/2.41 (the GUI, the Pi agent).
   - package-ecosystem: pip
     directories:
@@ -261,6 +290,37 @@ updates:
     open-pull-requests-limit: 3
     groups:
       docker:
+        patterns: ["*"]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: robotis/ros
+      - dependency-name: robotis/physical-ai-server
+      - dependency-name: robotis/open-manipulator
+      - dependency-name: ros
+      - dependency-name: ubuntu
+      - dependency-name: python
+      - dependency-name: eclipse-temurin
+      - dependency-name: nginx
+        update-types: ["version-update:semver-minor"]
+
+  # The teacher web's image on main (owner D8). Its folder also holds the
+  # student and the Pi Dockerfiles, frozen copies on main that ship from
+  # release/2.41 (the next entry): excluded by path, relative to the folder.
+  # Same base images in all three (node, nginx), so the proposals for
+  # Dockerfile.web are the proposals the branch gets.
+  - package-ecosystem: docker
+    directory: /physical_ai_tools/physical_ai_manager
+    exclude-paths:
+      - Dockerfile
+      - Dockerfile.opi
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 3
+    groups:
+      docker-web:
         patterns: ["*"]
     ignore:
       - dependency-name: "*"

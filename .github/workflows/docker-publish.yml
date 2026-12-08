@@ -31,8 +31,9 @@ on:
   # and leaves `:latest` where the last build before 3.0.0 put it. The images
   # ship only from `release/2.41`, whose tags call this workflow through that
   # branch's release.yml (maintenance mode). On `main`, a tag is a cloud-only
-  # release that never calls it; a hand dispatch on `main` would build from
-  # main's frozen WSL sources and is not run (docs/deploy/DEPLOY.md, 0c).
+  # release that never calls it, and a hand dispatch on `main` (it would build
+  # from main's frozen WSL sources) is refused by the first job,
+  # `refuse-main-dispatch` (owner decision D10a; docs/deploy/DEPLOY.md, 0c).
   # (The standalone tag trigger was removed earlier, 2026-06-11: it doubled
   # the Docker Hub reads of every release and hit the 429 rate limit.)
   workflow_call:
@@ -112,7 +113,30 @@ permissions:
   contents: read
 
 jobs:
+  # Spec C, C4-00 (owner decision D10a, review CI-13): main's WSL sources are
+  # frozen, so a hand dispatch on main fails here and every other job, which
+  # waits for this one, is skipped. It runs on every arrival and only its step
+  # refuses: a job-level `if:` would leave a SKIPPED ancestor on every other
+  # arrival, and GitHub then skips every later job without a status function of
+  # its own (retag, versions-env, smoke-test). Inside release.yml's call
+  # `github.event_name` and `github.ref` are the CALLER's: a maintenance tag
+  # arrives as a push of refs/tags/v2.41.x (with release.yml dispatched on
+  # release/2.41, as a dispatch of that branch), never as a dispatch of main.
+  # tests/test_deploy_approval_gate.py::DockerPublishRefusesADispatchOnMain.
+  refuse-main-dispatch:
+    name: Refuse a hand dispatch on main
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions: {}
+    steps:
+      - name: Refuse a hand dispatch on main
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+        run: |
+          echo "::error::main no longer builds the WSL product (spec C, C4-00): its robot images ship only from release/2.41. Dispatch docker-publish.yml on release/2.41; nothing was built or pushed."
+          exit 1
+
   dirty-tree-guard:
+    needs: [refuse-main-dispatch]
     # CI checkouts are always clean, but this guard prevents a
     # workflow_dispatch from a maintainer-side branch where someone
     # forgot to commit. Mirrors the "no *-dirty tags" promise.
@@ -133,6 +157,7 @@ jobs:
           echo "Working tree is clean."
 
   base-digest-check:
+    needs: [refuse-main-dispatch]
     # bump-upstream-digests.sh is read-only — it warns when the upstream
     # robotis/* tags we pin have been re-pushed. This job runs it and
     # opens a tracking issue if drift is detected. Does NOT block deploy.

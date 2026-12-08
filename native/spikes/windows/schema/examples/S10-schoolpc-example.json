@@ -1,0 +1,68 @@
+{
+ "schema": "edubotics-spike-record/1",
+ "spike": "S10",
+ "record_id": "S10-schoolpc-20261201-1",
+ "context": {
+  "kind": "schoolpc",
+  "runner_image": null,
+  "os_build": "10.0.26200.6584",
+  "edition": "Education",
+  "user": "school-standard-user",
+  "user_is_admin": false,
+  "integrity": "Medium",
+  "python": "3.13.18",
+  "commit": "0000000000000000000000000000000000000000",
+  "defender_realtime": true
+ },
+ "checks": [
+  {
+   "id": "S10.standard_user",
+   "expected": "standard_user (no Administrators group in the token, Medium integrity)",
+   "observed": "standard_user",
+   "ok": true,
+   "detail": "user school-standard-user; Administrators in token: no; integrity RID 0x2000"
+  },
+  {
+   "id": "S10.stack_present",
+   "expected": "S7 built the stack venv",
+   "observed": "C:\\Users\\school-standard-user\\AppData\\Local\\EduBoticsSpikes\\work\\stack\\venv\\Scripts\\python.exe",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "id": "S10.defender_realtime",
+   "expected": "recorded",
+   "observed": "True",
+   "ok": null,
+   "detail": "Defender's real-time protection during the run"
+  },
+  {
+   "id": "S10.swap_rename_with_reader",
+   "expected": "no data lost in 200 swaps with a reader holding files (refusals and leftovers recorded)",
+   "observed": "0 swapped, 200 refused {'PermissionError/5': 200}, data loss 0, leftovers max 1, 4 handles held",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "id": "S10.swap_generation_with_reader",
+   "expected": "every pointer swap succeeds with a reader holding files, no data lost",
+   "observed": "197 of 200 swapped, data loss 0, deferred deletes max 1, 4 handles held",
+   "ok": false,
+   "detail": "made up: three os.replace calls answered PermissionError while the scanner held CURRENT"
+  },
+  {
+   "id": "S10.spike_completed",
+   "expected": "the spike ran to its end",
+   "observed": "completed",
+   "ok": true,
+   "detail": ""
+  }
+ ],
+ "metrics": {
+  "example": "an EXAMPLE of the record shape, not a result: the numbers are made up"
+ },
+ "verdict": "fail",
+ "failed_checks": [
+  "S10.swap_generation_with_reader"
+ ]
+}

@@ -29,7 +29,7 @@ FROZEN_DFU = os.path.join(_PROTOCOL, "FROZEN-DFU.json")
 FROZEN_1 = os.path.join(_PROTOCOL, "FROZEN-1.json")
 
 # The file's own hash: changing the frozen file needs this line changed too, in plain sight.
-FROZEN_BOOTSTRAP_SHA256 = "9246d444f8f959c79df749511bee19dacf47d42315704791a10593f7d35faf39"
+FROZEN_BOOTSTRAP_SHA256 = "3068b41f7d213bb9ecab9227ddb328a608f35d26b8c3ca6fe992ac0eaecc2f47"
 BOOTSTRAP = ("PROBE", "PROBE_ACK", "HELLO", "HELLO_ACK", "HEARTBEAT", "ERROR", "ACK")
 
 
@@ -51,6 +51,29 @@ class FrozenAtB01(unittest.TestCase):
         names = [f["name"] for f in hello_ack["fields"]]
         self.assertEqual(names[-3:], ["boot_id", "schema_hash", "features"])   # FX-A6, FX-A8, revision 7
         self.assertEqual(frozen["enums"]["host_kind"]["update_only"], 4)       # FX-A2
+
+    def test_the_codes_the_bootstrap_carries_are_frozen_too(self):
+        """FW-7: an update-only host two versions old reads these numbers in HELLO_ACK, ERROR and ACK;
+        a renumbering must fail here, not pass render.py --check after a re-render."""
+        with open(FROZEN_BOOTSTRAP, encoding="utf-8") as fh:
+            frozen = json.load(fh)
+        self.assertEqual(frozen["codes"]["refusal"], {
+            "session": 20, "bad_length": 22, "unknown_type": 23, "not_in_variant": 29, "app_too_old": 31,
+            "firmware_too_old": 32, "update_only_session": 38})
+        self.assertEqual(frozen["codes"]["result_ok"], 0)
+        probe = frozen["codes"]["probe"]
+        self.assertEqual((probe["ok"], probe["read_failed"], probe["edge_at_boot"], probe["all_silent"]),
+                         (200, 203, 208, 215))
+        self.assertEqual(sorted(probe.values()), sorted(set(range(200, 219)) - {214}))  # 214 retired, 219 unused
+        self.assertEqual(frozen["enums"]["kernel_state"]["provision_fault"], 2)
+        self.assertEqual(frozen["enums"]["kernel_state"]["update"], 11)
+        data = render.load()
+        codes = {c["name"]: c["value"] for c in data["codes"]}
+        for kind, table in frozen["codes"].items():
+            if isinstance(table, dict):
+                for name, value in table.items():
+                    self.assertEqual(codes[name], value, f"{kind} code {name!r} renumbered")
+        self.assertEqual(data["enums"]["kernel_state"], frozen["enums"]["kernel_state"])
 
     def test_the_schema_marks_exactly_these_as_frozen_at_b01(self):
         data = render.load()

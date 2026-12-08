@@ -16,7 +16,11 @@
  * only HEARTBEATs move it, never a HELLO). Expired at now − last_hb ≥ T_LINK. Motion starts only
  * with a HEARTBEAT of the current session younger than T_LINK (`link_stale` otherwise, FX-C5).
  * TELEOP stream watchdog: now − max(last accepted setpoint, mode entry) ≥ T_STREAM. Idle torque-off
- * (owner R5): now − last_hb ≥ T_IDLE_TORQUE_OFF, once per silence (a HEARTBEAT re-arms it).
+ * (owner R5 as reworded by decision D1, FW-2): now − max(last_hb, the last successful ENERGISE) ≥
+ * T_IDLE_TORQUE_OFF, with no once-per-silence flag: it fires whenever a servo is believed torqued past
+ * that point, a servo energised behind the board's back after an earlier torque-off included. Only
+ * the servos the last torque-off could not drop (`idle_failed`, §5.3's write and one repeat already
+ * spent on them) wait for the next reference: a HEARTBEAT or a successful ENERGISE.
  */
 #ifndef BP_WATCHDOG_H
 #define BP_WATCHDOG_H
@@ -44,7 +48,8 @@ typedef struct {
     int64_t stream_ref_us;   /* TELEOP: max(the last accepted setpoint, the mode entry) */
     int64_t t_link_us;
     int64_t t_stream_us;
-    uint8_t idle_fired;      /* the idle torque-off ran in this silence */
+    int64_t energised_us;    /* the last successful ENERGISE (boot time at boot) */
+    uint8_t idle_failed;     /* the servos the last idle torque-off could not drop (§5.3: tried twice) */
 } bp_watch_t;
 
 void bp_watch_init(bp_watch_t *w, int64_t boot_us);
@@ -55,11 +60,16 @@ void bp_watch_heartbeat(bp_watch_t *w, int64_t rx_us);
 /* A new session (HELLO): the session's heartbeat is still to come; the clocks do not move. */
 void bp_watch_session(bp_watch_t *w);
 
+/* A successful ENERGISE at board time t_us: the idle torque-off counts from here unless a later
+ * HEARTBEAT arrives (D1). */
+void bp_watch_energised(bp_watch_t *w, int64_t t_us);
+
 /* May motion start now (TRAJ, MODE TELEOP/SETPOINT)? */
 int bp_watch_link_fresh(const bp_watch_t *w, int64_t now_us);
 
 int bp_watch_link_expired(const bp_watch_t *w, int64_t now_us);
 int bp_watch_stream_expired(const bp_watch_t *w, int64_t now_us);
+/* 300 s have passed since the later of the last HEARTBEAT and the last successful ENERGISE. */
 int bp_watch_idle_due(const bp_watch_t *w, int64_t now_us);
 
 #endif /* BP_WATCHDOG_H */

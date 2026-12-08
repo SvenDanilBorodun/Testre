@@ -62,7 +62,7 @@ GLUE_SOURCES = [os.path.join(HERE, "softboard_glue.c")]
 # The kernel's integer families (stop, generator, setpoint_validate, tracker, read_fail).
 KERNEL_VECTOR_SOURCES = [
     os.path.join(CORE, name) for name in (
-        "generated/bp_msgs.c", "executor.c", "generator.c", "tracker.c", "watchdog.c")
+        "generated/bp_msgs.c", "fbus.c", "busio.c", "executor.c", "generator.c", "tracker.c", "watchdog.c")
 ] + [os.path.join(HERE, "kernel_vectors.c")]
 # The plain build of the shared library the soft board loads with ctypes (an ASan library cannot be
 # loaded into a Python without the sanitizer runtime): spec B, B08 "plain -O1 -g".

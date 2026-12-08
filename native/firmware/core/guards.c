@@ -21,14 +21,8 @@
 #define BP_MUTANT_IS(n) 0
 #endif
 
-/* Register 7 (Return_Delay) is judged once B9 has read it on both models (arm_spec.py's
- * RETURN_DELAY_CHECKED, FX-C9). A host test build may switch it on to prove the rule before then;
- * nothing can switch it off once the arm spec turns it on. */
-#if BP_FP_CHECK_RETURN_DELAY || (defined(BP_HOST_BUILD) && defined(BP_TEST_CHECK_RETURN_DELAY))
-#define FP_RETURN_DELAY 1
-#else
-#define FP_RETURN_DELAY 0
-#endif
+/* Register 7 (Return_Delay): read and judged only once B9 enables it (guards.h). */
+#define FP_RETURN_DELAY BP_FP_RETURN_DELAY_JUDGED
 /* The whole Phase byte per model needs B9's recorded values; render.py refuses to render a
  * PHASE_EXPECTED this file does not implement. */
 #if BP_FP_CHECK_PHASE_BYTE

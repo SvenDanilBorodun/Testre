@@ -30,8 +30,8 @@ GUARD_DEPS := $(GUARD_SRC) $(CORE)/fbus.h $(CORE)/guards.h $(CORE)/generated/bp_
 GUARDS := ../../protocol/vectors/guards
 GUARD_FAMILIES := reg40_span probe status_bits fbus edge edge_gate wrong_way clamp seed band
 
-KERNEL_SRC := $(CORE)/generated/bp_msgs.c $(CORE)/executor.c $(CORE)/generator.c $(CORE)/tracker.c \
-	$(CORE)/watchdog.c kernel_vectors.c
+KERNEL_SRC := $(CORE)/generated/bp_msgs.c $(CORE)/fbus.c $(CORE)/busio.c $(CORE)/executor.c $(CORE)/generator.c \
+	$(CORE)/tracker.c $(CORE)/watchdog.c kernel_vectors.c
 KERNEL_VECTORS := ../../protocol/vectors/executor
 
 CORE_SRC := $(CORE)/bp_frame.c $(CORE)/generated/bp_msgs.c $(CORE)/fbus.c $(CORE)/guards.c $(CORE)/busio.c \
@@ -75,6 +75,7 @@ kernel: $(BUILD)/kernel_vectors_plain $(BUILD)/kernel_vectors_plain_uchar $(BUIL
 		$(BUILD)/kernel_vectors_tracker_uchar
 	for bin in $(BUILD)/kernel_vectors_plain $(BUILD)/kernel_vectors_plain_uchar; do \
 		for f in stop read_fail setpoint_validate generator; do $$bin $$f $(KERNEL_VECTORS)/$$f.json || exit 1; done; \
+		$$bin sync_read_live $(GUARDS)/fbus.json || exit 1; \
 		$$bin closed_loop 0xC10502 2000 60 || exit 1; \
 	done
 	for bin in $(BUILD)/kernel_vectors_tracker $(BUILD)/kernel_vectors_tracker_uchar; do \

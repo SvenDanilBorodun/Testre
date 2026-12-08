@@ -8,6 +8,7 @@
 "closed_loop_check": {"seed": 12649730, "sequences": 2000, "frames": 60},
 "count": 200328,
 "hash": "a4b7ab1f",
+"arm_spec_digest": "8a829fd8d7ca4709",
 "cases": [
 [3,0,2000,1105,5000,-5,2000],
 [3,0,2000,-1105,5000,-5,2000],

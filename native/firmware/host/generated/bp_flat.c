@@ -334,6 +334,12 @@ static void bp_flat_log(bp_flatbuf_t *b, const bp_log_t *m)
     for (i0 = 0; i0 < m->len; i0++) bp_flat_u(b, m->text[i0]);
 }
 
+static void bp_flat_arm_spec(bp_flatbuf_t *b, const bp_arm_spec_t *m)
+{
+    size_t i0;
+    for (i0 = 0; i0 < 8u; i0++) bp_flat_u(b, m->arm_spec_hash[i0]);
+}
+
 static void bp_flat_error(bp_flatbuf_t *b, const bp_error_t *m)
 {
     bp_flat_u(b, m->code);
@@ -440,6 +446,7 @@ int bp_msg_flat(const bp_msg_t *m, char *buf, size_t cap)
     case BP_TYPE_ACK: bp_flat_ack(&b, &m->u.ack); break;
     case BP_TYPE_EVENT: bp_flat_event(&b, &m->u.event); break;
     case BP_TYPE_LOG: bp_flat_log(&b, &m->u.log); break;
+    case BP_TYPE_ARM_SPEC: bp_flat_arm_spec(&b, &m->u.arm_spec); break;
     case BP_TYPE_ERROR: bp_flat_error(&b, &m->u.error); break;
     case BP_TYPE_PROV_CHALLENGE_ACK: bp_flat_prov_challenge_ack(&b, &m->u.prov_challenge_ack); break;
     case BP_TYPE_PASSTHROUGH_REPLY: bp_flat_passthrough_reply(&b, &m->u.passthrough_reply); break;

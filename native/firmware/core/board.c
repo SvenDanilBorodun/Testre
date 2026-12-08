@@ -10,9 +10,11 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "busio.h"
 #include "generated/bp_codes.h"
 
 static const uint8_t k_schema_hash[8] = BP_SCHEMA_HASH_INIT;
+static const uint8_t k_arm_spec_hash[8] = BP_ARM_SPEC_HASH_INIT;
 
 static void lock(bp_board_t *b) { b->hal->lock(b->hal->ctx); }
 static void unlock(bp_board_t *b) { b->hal->unlock(b->hal->ctx); }
@@ -263,6 +265,14 @@ static void on_hello(bp_board_t *b, const bp_hello_t *h)
         send_locked(b, m);
         if (b->hooks) b->hooks->boot_events(b->hooks->ctx);
     }
+    if (b->session_active && !update_only) {
+        /* The arm spec this build carries (owner decision D6), after every accepted HELLO_ACK of a
+         * session that is not update-only: the arm link refuses a board built from another arm spec. */
+        memset(m, 0, sizeof *m);
+        m->type = BP_TYPE_ARM_SPEC;
+        memcpy(m->u.arm_spec.arm_spec_hash, k_arm_spec_hash, sizeof k_arm_spec_hash);
+        send_locked(b, m);
+    }
     unlock(b);
 }
 
@@ -465,6 +475,7 @@ void bp_board_bus_tick(bp_board_t *b)
     uint8_t start = 0, active, probed;
     int ok;
 
+    bp_bus_count(b->hal); /* every tick is progress, a BUS_SILENT one too (FW-3; core/monitor.h) */
     lock(b);
     probed = b->probed;
     if (probed && b->diag_pending) {

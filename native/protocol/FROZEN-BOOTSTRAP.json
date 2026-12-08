@@ -5,6 +5,38 @@
    "tracker": 0
   }
  },
+ "codes": {
+  "probe": {
+   "all_silent": 215,
+   "band": 207,
+   "edge_at_boot": 208,
+   "extra_ids_present": 217,
+   "leader_ids_present": 216,
+   "max_torque": 209,
+   "missing": 201,
+   "mode": 204,
+   "model": 202,
+   "ok": 200,
+   "overload_torque": 211,
+   "phase": 205,
+   "protection_current": 210,
+   "read_failed": 203,
+   "response_level": 213,
+   "return_delay": 212,
+   "torque_limit_ram": 218,
+   "window": 206
+  },
+  "refusal": {
+   "app_too_old": 31,
+   "bad_length": 22,
+   "firmware_too_old": 32,
+   "not_in_variant": 29,
+   "session": 20,
+   "unknown_type": 23,
+   "update_only_session": 38
+  },
+  "result_ok": 0
+ },
  "enums": {
   "board_kind": {
    "hat_a": 1
@@ -14,6 +46,20 @@
    "bench": 3,
    "provisioning": 2,
    "update_only": 4
+  },
+  "kernel_state": {
+   "boot_probing": 0,
+   "bus_silent": 1,
+   "hold": 4,
+   "limp": 3,
+   "mixed_torque": 5,
+   "moving": 6,
+   "passthrough": 10,
+   "provision_fault": 2,
+   "setpoint": 9,
+   "stopping": 7,
+   "teleop": 8,
+   "update": 11
   },
   "ota_state": {
    "pending_verify": 1,

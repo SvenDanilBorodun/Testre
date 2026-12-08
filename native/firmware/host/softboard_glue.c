@@ -31,6 +31,7 @@ struct bp_sb {
     int lock_depth;
     int lock_errors;
     int attached;
+    volatile uint32_t progress; /* the HAL's bus progress counter (core/busio.c; FW-3) */
 };
 
 static int64_t hal_now(void *ctx)
@@ -106,6 +107,7 @@ void bp_sb_init(bp_sb_t *sb, bp_sb_now_fn now, bp_sb_write_fn link_write, bp_sb_
     sb->hal.bus_recv = hal_bus_recv;
     sb->hal.lock = hal_lock;
     sb->hal.unlock = hal_unlock;
+    sb->hal.progress = &sb->progress;
     sb->io.ctx = sb;
     sb->io.io0_low = io_io0;
     memset(&info, 0, sizeof info);

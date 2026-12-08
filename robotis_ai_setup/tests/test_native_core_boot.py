@@ -206,8 +206,10 @@ class BootProbe(unittest.TestCase):
         # The probe reads the fingerprint registers with single READs, like the driver.
         reads = {(p.id, p.params[0], p.params[1]) for p in result.bus if p.instr == 0x02}
         for reg, size in ((3, 2), (33, 1), (18, 1), (9, 2), (11, 2), (56, 2), (0, 2), (30, 1), (16, 2), (28, 2),
-                          (36, 1), (7, 1), (8, 1), (40, 1)):
+                          (36, 1), (8, 1), (40, 1)):
             self.assertIn((1, reg, size), reads)
+        # Return_Delay (register 7) is neither judged nor read before B9 enables it (FW-4).
+        self.assertFalse([r for r in reads if r[1] == 7], "register 7 is not read while its check is compiled out")
         # A faulty arm is probed again every second (the first boot was healthy: no re-probe there).
         self.assertGreater(pings.count(1), 2)
 

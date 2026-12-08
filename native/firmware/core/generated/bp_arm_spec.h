@@ -14,6 +14,7 @@
  * firmware's integer constants (spec B, B07a). Arrays are initialisers (..._INIT) in joint order. */
 
 #define BP_ARM_PROFILE "v1_studio"
+#define BP_ARM_SPEC_HASH_INIT {0xf6u, 0xb5u, 0x61u, 0x52u, 0x24u, 0xe4u, 0xe6u, 0x68u} /* every constant of this arm spec (D6): sent in ARM_SPEC after every HELLO_ACK */
 #define BP_ARM_N_SERVOS 6
 #define BP_ARM_SERVO_IDS_INIT {1, 2, 3, 4, 5, 6}
 #define BP_ARM_JOINT_SIGNS_INIT {1, 1, 1, 1, 1, 1}

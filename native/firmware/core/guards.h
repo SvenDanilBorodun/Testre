@@ -23,11 +23,25 @@
  * arm_spec.py's FINGERPRINT_SLOTS order; the register and size of each slot are
  * BP_FP_SLOT_REG_INIT / BP_FP_SLOT_SIZE_INIT). v[BP_FP_SLOT_PING] is 1 when the servo answered
  * its PING, else 0. Every other slot holds the register's raw content (a 1-byte register 0..255,
- * a 2-byte one the little-endian word 0..65535; FIRMWARE is major | minor << 8), or -1 when the
- * READ got no usable reply. */
+ * a 2-byte one the little-endian word 0..65535; FIRMWARE is major | minor << 8), -1 when the
+ * READ got no usable reply, or BP_FP_NOT_READ for a slot the probe does not read. */
 typedef struct {
     int32_t v[BP_FP_SLOTS];
 } bp_probe_servo_t;
+
+/* Register 7 (Return_Delay) is read AND judged once B9 has read it on both models (arm_spec.py's
+ * RETURN_DELAY_CHECKED, FX-C9); until then the probe does not even read it: the vendor table calls
+ * the register reserved, and a failed read would fail the servo's boot (FW-4). A host test build may
+ * switch it on to prove the rule before then; nothing can switch it off once the arm spec turns it
+ * on. */
+#if BP_FP_CHECK_RETURN_DELAY || (defined(BP_HOST_BUILD) && defined(BP_TEST_CHECK_RETURN_DELAY))
+#define BP_FP_RETURN_DELAY_JUDGED 1
+#else
+#define BP_FP_RETURN_DELAY_JUDGED 0
+#endif
+
+/* The value of a slot the probe does not read (never a failed read, never judged). */
+#define BP_FP_NOT_READ (-2)
 
 /* The verdict on the whole arm: the FIRST finding, in this order (the driver's probe_bus order,
  * then §6.2's checks after it, so a verdict differs from the driver's only where the driver

@@ -15,6 +15,7 @@
  *   kernel_vectors setpoint_validate <vectors/executor/setpoint_validate.json>
  *   kernel_vectors generator         <vectors/executor/generator.json>   (a build without BP_TRACKER)
  *   kernel_vectors tracker           <vectors/executor/tracker.json>     (a BP_TRACKER build)
+ *   kernel_vectors sync_read_live    <vectors/guards/fbus.json>          busio's live SYNC_READ vs the driver
  *   kernel_vectors closed_loop <seed> <sequences> <frames>   the closed-loop fuzz at full size (2 000)
  *   kernel_vectors info                                       char signedness, sizeof(long), tracker, mutant
  *
@@ -32,6 +33,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "busio.h"
 #include "executor.h"
 #include "generated/bp_arm_spec.h"
 #include "generated/bp_codes.h"
@@ -47,7 +49,7 @@
 #endif
 
 #define KV_N BP_ARM_N_SERVOS
-#define KV_ROW_CAP 64
+#define KV_ROW_CAP 1024
 #define KV_MAX_REPORTS 20
 #define KV_T0 1000000
 #define KV_MILLION 1000000
@@ -157,7 +159,7 @@ typedef int (*kv_row_fn)(const int64_t *row, int n, unsigned long index, void *c
  * when the key is missing or a row does not scan. */
 static long kv_rows(const char *text, const char *key, kv_row_fn fn, void *ctx)
 {
-    int64_t row[KV_ROW_CAP];
+    static int64_t row[KV_ROW_CAP];
     char pattern[64];
     const char *p;
     long rows = 0;
@@ -823,6 +825,140 @@ static int kv_run_tracker(const char *text)
 }
 #endif
 
+/* ── sync_read_live: the SYNC_READ the kernel calls (busio.c) against the driver ────────────────
+ * Every OP_SYNC_PARSE row of the fbus family (a reply stream and what today's driver's sync_read
+ * returns for it) is played through bp_bus_sync_read on a HAL that serves the stream at once; the ids
+ * asked for are 1 … n (as in the rows). An id must read OK with the driver's status byte and data exactly
+ * when the driver returns it (an id not asked for, which the driver also returns, is not the kernel's
+ * business). A read of 0 bytes is never asked by the board (busio refuses it): those rows are skipped. */
+typedef struct {
+    const uint8_t *data;
+    size_t n, pos;
+    int64_t now;
+} kv_stream_t;
+
+static kv_stream_t kv_stream;
+
+static int64_t kv_hal_now(void *ctx)
+{
+    (void)ctx;
+    return kv_stream.now;
+}
+
+static void kv_hal_link(void *ctx, const uint8_t *data, size_t n)
+{
+    (void)ctx;
+    (void)data;
+    (void)n;
+}
+
+static void kv_hal_send(void *ctx, const uint8_t *data, size_t n)
+{
+    (void)ctx;
+    (void)data;
+    kv_stream.now += (int64_t)n * BP_BUS_US_PER_BYTE;
+}
+
+static size_t kv_hal_recv(void *ctx, uint8_t *buf, size_t n, int64_t deadline_us, int64_t *first_byte_us)
+{
+    size_t got = kv_stream.n - kv_stream.pos;
+    (void)ctx;
+    if (got > n) got = n;
+    if (got > 0 && first_byte_us != NULL) *first_byte_us = kv_stream.now;
+    memcpy(buf, kv_stream.data + kv_stream.pos, got);
+    kv_stream.pos += got;
+    if (got < n && deadline_us > kv_stream.now) kv_stream.now = deadline_us; /* waited for the rest */
+    else kv_stream.now += (int64_t)got * BP_BUS_US_PER_BYTE;
+    return got;
+}
+
+static void kv_hal_lock(void *ctx)
+{
+    (void)ctx;
+}
+
+static int64_t kv_sync_op;
+static unsigned long kv_skipped;
+
+static int kv_live_row(const int64_t *r, int n, unsigned long index, void *ctx)
+{
+    static uint8_t bytes[KV_ROW_CAP];
+    bp_hal_t hal;
+    uint8_t ids[BP_BUS_MAX_IDS];
+    bp_bus_reply_t replies[BP_BUS_MAX_IDS];
+    int64_t len, n_ids, count, at, results, k;
+    char what[160];
+    (void)ctx;
+    if (r[0] != kv_sync_op) return 0;
+    memset(&hal, 0, sizeof hal); /* every member not named here (a counter) stays absent */
+    hal.now_us = kv_hal_now;
+    hal.link_write = kv_hal_link;
+    hal.bus_send = kv_hal_send;
+    hal.bus_recv = kv_hal_recv;
+    hal.lock = kv_hal_lock;
+    hal.unlock = kv_hal_lock;
+    len = r[1];
+    n_ids = r[2];
+    count = r[3];
+    if (n < 4 + count + 2 || count > KV_ROW_CAP || n_ids < 0) return 1;
+    if (len < 1 || len > BP_BUS_MAX_READ || n_ids < 1 || n_ids > BP_BUS_MAX_IDS) {
+        kv_skipped++;
+        return 0;
+    }
+    for (k = 0; k < count; k++) bytes[k] = (uint8_t)r[4 + k];
+    for (k = 0; k < n_ids; k++) ids[k] = (uint8_t)(k + 1);
+    kv_stream.data = bytes;
+    kv_stream.n = (size_t)count;
+    kv_stream.pos = 0;
+    kv_stream.now = 1000000;
+    (void)bp_bus_sync_read(&hal, 56, (uint8_t)len, ids, (size_t)n_ids, replies);
+    kv_cases++;
+    at = 4 + count + 1; /* skip the driver's consumed count */
+    results = r[at++];
+    for (k = 0; k < n_ids; k++) {
+        /* the driver's entry for id k + 1, if any */
+        int64_t p = at, j, found = -1;
+        for (j = 0; j < results; j++) {
+            int64_t sid = r[p], dlen = r[p + 2];
+            if (sid == k + 1) found = p;
+            p += 3 + dlen;
+        }
+        kv_mix(replies[k].outcome == BP_BUS_REPLY_OK ? 1u : 0u);
+        if ((found >= 0) != (replies[k].outcome == BP_BUS_REPLY_OK)) {
+            snprintf(what, sizeof what, "id %d: live %s, driver %s", (int)(k + 1),
+                     replies[k].outcome == BP_BUS_REPLY_OK ? "ok" : "no reply", found >= 0 ? "a reply" : "none");
+            kv_report("sync_read_live", index, what);
+            continue;
+        }
+        if (found >= 0) {
+            int64_t m;
+            int same = r[found + 1] == replies[k].error && r[found + 2] == len;
+            for (m = 0; same && m < len; m++) same = r[found + 3 + m] == replies[k].data[m];
+            for (m = 0; m < len; m++) kv_mix(replies[k].data[m]);
+            if (!same) kv_report("sync_read_live", index, "the status byte or the data differ from the driver's");
+        }
+    }
+    return 0;
+}
+
+static int kv_run_sync_read_live(const char *text)
+{
+    const char *p = strstr(text, "\"sync_parse\": ");
+    if (p == NULL) {
+        fprintf(stderr, "sync_read_live: no sync_parse op in the file\n");
+        return 2;
+    }
+    kv_sync_op = strtoll(p + strlen("\"sync_parse\": "), NULL, 10);
+    kv_skipped = 0;
+    kv_begin();
+    if (kv_rows(text, "cases", kv_live_row, NULL) < 0) {
+        fprintf(stderr, "sync_read_live: unreadable vector file\n");
+        return 2;
+    }
+    printf("sync_read_live skipped=%lu (a read of 0 bytes, never asked by the board)\n", kv_skipped);
+    return kv_end("sync_read_live");
+}
+
 static int kv_run_info(void)
 {
 #ifdef BP_MUTANT
@@ -846,6 +982,7 @@ static int run_kernel_family(const char *family, const char *text)
     }
     if (strcmp(family, "stop") == 0) return kv_run_stop(text);
     if (strcmp(family, "read_fail") == 0) return kv_run_read_fail(text);
+    if (strcmp(family, "sync_read_live") == 0) return kv_run_sync_read_live(text);
     if (strcmp(family, "setpoint_validate") == 0) return kv_run_setpoint_validate(text);
 #if KV_TRACKER
     if (strcmp(family, "tracker") == 0) return kv_run_tracker(text);

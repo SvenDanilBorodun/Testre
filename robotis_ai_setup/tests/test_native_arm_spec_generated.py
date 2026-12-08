@@ -36,7 +36,7 @@ PRINT_HEADER = r"""
 #include <stdint.h>
 #include "generated/bp_arm_spec.h"
 #define ROW(name, init, n) do { static const long v[] = init; size_t k; printf("%s", name); \
-    for (k = 0; k < (n); k++) printf(" %ld", v[k]); printf("\n"); } while (0)
+    for (k = 0; k < (n); k++) { printf(" %ld", v[k]); } printf("\n"); } while (0)
 int main(void) {
     ROW("ids", BP_ARM_SERVO_IDS_INIT, BP_ARM_N_SERVOS);
     ROW("signs", BP_ARM_JOINT_SIGNS_INIT, BP_ARM_N_SERVOS);
@@ -98,7 +98,8 @@ class TheAppCopyIsTheArmSpec(unittest.TestCase):
                 self.assertEqual(getattr(arm_spec_gen, name), value)
                 self.assertEqual(type(getattr(arm_spec_gen, name)), type(value))
         public = {n for n in vars(arm_spec_gen) if n.isupper()}
-        self.assertEqual(public, set(constants))
+        self.assertEqual(public, set(constants) | {"ARM_SPEC_HASH"})  # the hash of the rest (D6)
+        self.assertEqual(arm_spec_gen.ARM_SPEC_HASH, render.arm_spec_hash(arm_spec))
 
 
 class TheFirmwareHeaderIsTheArmSpec(unittest.TestCase):

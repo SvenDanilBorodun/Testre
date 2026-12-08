@@ -42,7 +42,12 @@ typedef struct {
     int64_t end_us;        /* when the wait ended */
 } bp_bus_reply_t;
 
-/* Sends one packet; returns the board time the last bit left the line. */
+/* One step of bus progress on the HAL's counter (bp_hal_t.progress; none when it is NULL): every
+ * transaction counts here, through bp_bus_send, and so does every bus tick (board.c), so the link task's
+ * monitor sees a long boot probe as progress (core/monitor.h; FW-3). */
+void bp_bus_count(const bp_hal_t *hal);
+
+/* Sends one packet (one transaction: counted); returns the board time the last bit left the line. */
 int64_t bp_bus_send(const bp_hal_t *hal, const uint8_t *pkt, size_t n);
 
 /* Waits until deadline_us for one status reply carrying exactly len parameter bytes, from any id
@@ -60,11 +65,14 @@ int bp_bus_read(const bp_hal_t *hal, uint8_t id, uint8_t addr, uint8_t len, uint
 
 /* SYNC_READ of len bytes at addr from ids[0 .. n), the driver's way: up to n status replies in
  * turn, each waited for BP_BUS_REPLY_WINDOW_US(len) after the end of the one before (or of the
- * request); a wait that ends with nothing ends the transaction (the tail break). A reply belongs
- * to the id it carries (a repeated id replaces the earlier one; an id not asked for is ignored);
- * a corrupt reply is counted against the first asked id still without one. After it replies[k]
- * holds ids[k]'s: OK, CORRUPT or MISSING. Returns the number of OK replies (0 and every reply
- * NOT_ASKED when the request cannot be built: n or len out of range). */
+ * request); a wait that ends with nothing ends the transaction (the tail break), and so does a bad
+ * packet (the driver's sync_read breaks on any FeetechBusError). The bytes received are then judged by
+ * the one parser the fbus vectors hold equal to the driver, bp_fbus_parse_sync_read: a reply belongs to
+ * the id it carries (a repeated id replaces the earlier one; an id not asked for is ignored), a reply of
+ * another length is skipped. After it replies[k] holds ids[k]'s: OK, else MISSING — or CORRUPT for the
+ * first id without a reply when an unusable reply came (the counters'). Returns the number of OK
+ * replies (0 and every reply NOT_ASKED when the request cannot be built: n or len out of range). The
+ * bus task's alone: it keeps its scratch buffers static. */
 size_t bp_bus_sync_read(const bp_hal_t *hal, uint8_t addr, uint8_t len, const uint8_t *ids, size_t n,
                         bp_bus_reply_t *replies);
 

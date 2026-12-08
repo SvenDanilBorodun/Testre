@@ -250,7 +250,8 @@ static void hal_unlock(void *ctx)
     if (--g_lock_depth != 0) die("unlock without a lock");
 }
 
-static const bp_hal_t g_hal = {NULL, hal_now, hal_link_write, hal_bus_send, hal_bus_recv, hal_lock, hal_unlock};
+static const bp_hal_t g_hal = {NULL, hal_now, hal_link_write, hal_bus_send, hal_bus_recv, hal_lock, hal_unlock,
+                                NULL /* no monitor here: nothing counts the bus progress */};
 
 static uint32_t random_boot_id(void)
 {

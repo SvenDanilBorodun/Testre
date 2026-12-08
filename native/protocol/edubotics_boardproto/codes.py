@@ -117,6 +117,7 @@ CODES = (
     Code(123, "restart_hold", "event", True, "restart_hold"),
     Code(124, "dfu_aborted", "event", True, "dfu_aborted"),
     Code(125, "ipc_overflow", "event", False, None),
+    Code(126, "traj_aborted", "event", True, "traj_aborted"),
     Code(200, "ok", "probe", False, None),
     Code(201, "missing", "probe", True, "missing"),
     Code(202, "model", "probe", True, "model"),
@@ -227,6 +228,7 @@ IDLE_TORQUE_OFF = 122
 RESTART_HOLD = 123
 DFU_ABORTED = 124
 IPC_OVERFLOW = 125
+TRAJ_ABORTED = 126
 PROBE_OK = 200
 PROBE_MISSING = 201
 PROBE_MODEL = 202

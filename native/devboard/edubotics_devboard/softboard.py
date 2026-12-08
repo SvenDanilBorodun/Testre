@@ -159,12 +159,12 @@ class SoftBoard:
         self.bus = bus if bus is not None else fs.v1_arm()
         self.clock = self.bus.clock
         self.variant, self.tracker, self.attach = variant, bool(tracker), bool(attach)
+        self.defines = tuple(defines)
         self.lib = load_library(variant, tracker, defines)
         self.flash_erase_ms = flash_erase_ms
         self.io0_low = False
         self.monitor, self.monitor_resets = monitor, monitor_resets
         self.monitor_restarts = []       # board times the monitor ordered a restart
-        self.bus_progress = 0            # the HAL's count: one per bus transaction (bus_send)
         self.boot_count = 0
         self.boot_ids = []
         self.resets = []                 # (sim time, reason) of every reset after the first
@@ -229,7 +229,6 @@ class SoftBoard:
     def _hal_bus_send(self, data, n):
         raw = ctypes.string_at(data, n)
         self._rec("S", raw.hex())
-        self.bus_progress += 1
         self.bus.send(raw, drop_stale=True)
 
     def _hal_bus_recv(self, buf, n, deadline, first_ptr):
@@ -278,7 +277,6 @@ class SoftBoard:
             self._next_tick += -(-(now - self._next_tick) // TICK_US) * TICK_US
         self.clock.advance_to(self._next_tick + self._epoch)
         self._next_tick += TICK_US
-        self.bus_progress += 1
         self._rec("K")
         self.lib.bp_sb_bus_tick(self._sb)
         if self._flash_pending and self.lib.bp_sb_flash_poll(self._sb):
@@ -332,7 +330,8 @@ class SoftBoard:
             t = self._next_sample
             self._next_sample += MONITOR_SAMPLE_US
             view = self.view()
-            if self.lib.bp_sb_monitor_sample(self._monitor, self.bus_progress & 0xFFFFFFFF,
+            # the core's own counter (core/busio.c, FW-3): what the HAT's link task samples
+            if self.lib.bp_sb_monitor_sample(self._monitor, view["bus_progress"] & 0xFFFFFFFF,
                                              view["flash_epoch"] & 0xFFFFFFFF, t, view["state"]):
                 self.monitor_restarts.append(t)
                 if self.monitor_resets:

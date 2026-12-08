@@ -66,8 +66,8 @@ MESSAGE_REJECTS = {
 
 
 # ── field constructors ──────────────────────────────────────────────────────
-def f(name, ctype, count=None, *, const=None, multiple_of=None):
-    """A scalar (``count`` None) or a fixed array of scalars."""
+def f(name, ctype, count=None, *, const=None, multiple_of=None, nonzero=False):
+    """A scalar (``count`` None) or a fixed array of scalars; ``nonzero``: 0 is refused (bad_value)."""
     field = {"name": name, "kind": "scalar" if count is None else "array", "type": ctype}
     if count is not None:
         field["count"] = count
@@ -75,6 +75,8 @@ def f(name, ctype, count=None, *, const=None, multiple_of=None):
         field["const"] = const
     if multiple_of is not None:
         field["multiple_of"] = multiple_of
+    if nonzero:
+        field["nonzero"] = True
     return field
 
 
@@ -135,7 +137,14 @@ def msg(type_id, name, direction, size, fields, *, ext=None, ack_rule=None, froz
 
 
 def cmd_id():
+    """The command id a board message echoes (ACK, EVENT, a reply): 0 where it answers no command."""
     return f("cmd_id", "u32")
+
+
+def command_id():
+    """The command id a host sends: never 0 (appendix protocol §2 "cmd_id u32 ≠ 0"; FW-5) — both codecs
+    refuse 0 as bad_value, so no command is ACKed and never run."""
+    return f("cmd_id", "u32", nonzero=True)
 
 
 SIX = 6                           # servos per arm; joint order joint1..joint5, claw
@@ -203,10 +212,10 @@ MESSAGES = [
     ], frozen="B01"),
 
     # §3.2 torque and motion
-    msg(0x04, "ENERGISE", "H2B", "F", [cmd_id()], ack_rule=RAM),
-    msg(0x05, "TORQUE_OFF", "H2B", "F", [cmd_id(), f("mask", "u8"), f("reserved", "u8")], ack_rule=RAM),
+    msg(0x04, "ENERGISE", "H2B", "F", [command_id()], ack_rule=RAM),
+    msg(0x05, "TORQUE_OFF", "H2B", "F", [command_id(), f("mask", "u8"), f("reserved", "u8")], ack_rule=RAM),
     msg(0x07, "TRAJ", "H2B", "V", [
-        cmd_id(),
+        command_id(),
         f("flags", "u8"),
         f("purpose", "u8"),
         f("start_at_us", "u64"),
@@ -219,11 +228,11 @@ MESSAGES = [
         f("v_ff", "i16", SIX),
         f("span_us", "u32"),
     ]),
-    msg(0x09, "MODE", "H2B", "F", [cmd_id(), f("mode", "u8"), f("reserved", "u8")], ack_rule=RAM),
-    msg(0x0A, "STOP", "H2B", "F", [cmd_id(), f("kind", "u8"), f("reserved", "u8")], ack_rule=RAM),
-    msg(0x0B, "CLEAR_LATCH", "H2B", "F", [cmd_id(), f("mask", "u16")], ack_rule=RAM),
+    msg(0x09, "MODE", "H2B", "F", [command_id(), f("mode", "u8"), f("reserved", "u8")], ack_rule=RAM),
+    msg(0x0A, "STOP", "H2B", "F", [command_id(), f("kind", "u8"), f("reserved", "u8")], ack_rule=RAM),
+    msg(0x0B, "CLEAR_LATCH", "H2B", "F", [command_id(), f("mask", "u16")], ack_rule=RAM),
     msg(0x0C, "CONFIG", "H2B", "F", [
-        cmd_id(), f("key", "u8"), f("reserved", "u8"), f("value", "i32"),
+        command_id(), f("key", "u8"), f("reserved", "u8"), f("value", "i32"),
     ], ack_rule=RAM),
 
     # §3.3 board → host stream
@@ -273,6 +282,10 @@ MESSAGES = [
         f("reserved", "u8"),
         f("data", "i32", 4),
     ]),
+    # Owner decision D6: the arm spec this firmware was built with (render.py's arm_spec_hash), sent right
+    # after every accepted HELLO_ACK of a session that is not update-only (after EVENT boot when that is
+    # sent); the arm link refuses a board whose value is not its own. Not a bootstrap message.
+    msg(0x48, "ARM_SPEC", "B2H", "F", [raw("arm_spec_hash", 8)]),
     msg(0x47, "LOG", "B2H", "V", [
         f("level", "u8"),
         f("len", "u8"),
@@ -280,13 +293,13 @@ MESSAGES = [
     ]),
 
     # §3.5 provisioning passthrough
-    msg(0x10, "PROV_CHALLENGE", "H2B", "F", [cmd_id()], ack_rule=ack("flash", 1000, 1)),
+    msg(0x10, "PROV_CHALLENGE", "H2B", "F", [command_id()], ack_rule=ack("flash", 1000, 1)),
     msg(0x50, "PROV_CHALLENGE_ACK", "B2H", "F", [
         cmd_id(), raw("nonce", 32), raw("mac", 6), f("counter", "u32"), f("expires_in_ms", "u16"),
     ]),
-    msg(0x11, "PROV_UNLOCK", "H2B", "F", [cmd_id(), raw("sig", 64)], ack_rule=ack("flash", 1000, 1)),
+    msg(0x11, "PROV_UNLOCK", "H2B", "F", [command_id(), raw("sig", 64)], ack_rule=ack("flash", 1000, 1)),
     msg(0x12, "PASSTHROUGH", "H2B", "V", [
-        cmd_id(),
+        command_id(),
         f("timeout_ms", "u16"),
         f("expected_replies", "u8"),
         f("pkt_len", "u8"),
@@ -299,26 +312,26 @@ MESSAGES = [
         f("total_len", "u16"),
         var("bytes", "total_len", 0, 600, raw("byte")),
     ]),
-    msg(0x13, "PASSTHROUGH_END", "H2B", "F", [cmd_id()], ack_rule=RAM),
+    msg(0x13, "PASSTHROUGH_END", "H2B", "F", [command_id()], ack_rule=RAM),
 
     # §3.6 update (frozen after the P7 bench, B10)
     msg(0x20, "DFU_BEGIN", "H2B", "F", [
-        cmd_id(), f("size", "u32"), raw("sha256", 32), f("build_number", "u32"),
+        command_id(), f("size", "u32"), raw("sha256", 32), f("build_number", "u32"),
     ], ack_rule=ack("flash", 5000, 1), frozen="P7"),
     msg(0x21, "DFU_DATA", "H2B", "V", [
-        cmd_id(),
+        command_id(),
         f("offset", "u32", multiple_of=512),
         f("len", "u16"),
         var("data", "len", 1, 512, raw("byte")),
     ], ack_rule=ack("flash", 1000, 1), frozen="P7"),
-    msg(0x22, "DFU_END", "H2B", "F", [cmd_id()], ack_rule=ack("flash", 5000, 1), frozen="P7"),
-    msg(0x23, "REBOOT", "H2B", "F", [cmd_id()], ack_rule=RAM, frozen="P7"),
-    msg(0x24, "DFU_CONFIRM", "H2B", "F", [cmd_id(), f("build_number", "u32")],
+    msg(0x22, "DFU_END", "H2B", "F", [command_id()], ack_rule=ack("flash", 5000, 1), frozen="P7"),
+    msg(0x23, "REBOOT", "H2B", "F", [command_id()], ack_rule=RAM, frozen="P7"),
+    msg(0x24, "DFU_CONFIRM", "H2B", "F", [command_id(), f("build_number", "u32")],
         ack_rule=ack("flash", 1000, 1), frozen="P7"),
 
     # §3.7 diagnostics
     msg(0x30, "DIAG_BUS_TIMING", "H2B", "F", [
-        cmd_id(), f("shape", "u8"), f("reserved", "u8"), f("cycles", "u16"), f("period_us", "u32"),
+        command_id(), f("shape", "u8"), f("reserved", "u8"), f("cycles", "u16"), f("period_us", "u32"),
     ], ack_rule=RAM),
     msg(0x53, "DIAG_RESULT", "B2H", "F", [
         cmd_id(),
@@ -334,13 +347,13 @@ MESSAGES = [
         f("t_first_byte_median_us", "u16", SIX),
     ]),
     msg(0x31, "DIAG_ECHO", "H2B", "V", [
-        cmd_id(), f("len", "u8"), var("data", "len", 0, 64, raw("byte")),
+        command_id(), f("len", "u8"), var("data", "len", 0, 64, raw("byte")),
     ], ack_rule=RAM),
     msg(0x54, "DIAG_ECHO_REPLY", "B2H", "V", [
         cmd_id(), f("len", "u8"), var("data", "len", 0, 64, raw("byte")),
     ]),
     msg(0x33, "DIAG_STATE_RING", "H2B", "F", [
-        cmd_id(), f("from_index", "u16"), f("count", "u16"),
+        command_id(), f("from_index", "u16"), f("count", "u16"),
     ], ack_rule=RAM),
     msg(0x55, "DIAG_STATE_RING_ITEM", "B2H", "F", [
         cmd_id(),
@@ -516,7 +529,7 @@ CODES = [
     (112, "tracking_stop"), (113, "status_bits"), (114, "health_warn"), (115, "probe_result"),
     (116, "fw_note"), (117, "setpoint_refused"), (118, "leader_lost"), (119, "leader_ok"),
     (121, "stop_key"), (122, "idle_torque_off"), (123, "restart_hold"), (124, "dfu_aborted"),
-    (125, "ipc_overflow"),
+    (125, "ipc_overflow"), (126, "traj_aborted"),
     # probe sub-codes 200–219
     (200, "ok"), (201, "missing"), (202, "model"), (203, "read_failed"), (204, "mode"), (205, "phase"),
     (206, "window"), (207, "band"), (208, "edge_at_boot"), (209, "max_torque"),

@@ -118,7 +118,11 @@ static void hal_unlock(void *ctx)
     xSemaphoreGive(s_mutex);
 }
 
-static const bp_hal_t s_hal = {NULL, hal_now, hal_link_write, hal_bus_send, hal_bus_recv, hal_lock, hal_unlock};
+/* The bus progress counter core/busio.c counts (FW-3); the link task's monitor samples it (B09). */
+static volatile uint32_t s_bus_progress;
+
+static const bp_hal_t s_hal = {NULL, hal_now, hal_link_write, hal_bus_send, hal_bus_recv, hal_lock, hal_unlock,
+                               &s_bus_progress};
 
 /* ── boot identity ───────────────────────────────────────────────────────── */
 static uint8_t hex_nibble(char c)

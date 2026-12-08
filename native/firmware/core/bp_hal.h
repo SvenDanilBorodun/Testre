@@ -37,6 +37,10 @@ typedef struct {
     size_t (*bus_recv)(void *ctx, uint8_t *buf, size_t n, int64_t deadline_us, int64_t *first_byte_us);
     void (*lock)(void *ctx);
     void (*unlock)(void *ctx);
+    /* The bus progress counter (FW-3): busio counts every bus transaction and the board every bus tick
+     * here (bp_bus_count), so the link task's monitor (core/monitor.h) reads one counter that a long
+     * boot probe moves too. NULL: nothing counts (a harness without a monitor). */
+    volatile uint32_t *progress;
 } bp_hal_t;
 
 /* What the board knows about itself at boot (HELLO_ACK, PROBE_ACK, EVENT boot). */

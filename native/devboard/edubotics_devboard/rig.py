@@ -164,7 +164,7 @@ class Rig:
         """Replay this rig's trace in the sanitised runner: (returncode, stdout, stderr)."""
         variant = self.sb.variant if variant is None else variant
         tracker = self.sb.tracker if tracker is None else tracker
-        binary = hostbuild.build_replay(variant, tracker)
+        binary = hostbuild.build_replay(variant, tracker, tuple(f"-D{d}" for d in self.sb.defines))
         fd, path = tempfile.mkstemp(suffix=".bptrace")
         os.close(fd)
         try:

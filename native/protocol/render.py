@@ -37,6 +37,7 @@ import importlib.util
 import json
 import os
 import struct
+import subprocess
 import sys
 import zlib
 
@@ -199,6 +200,8 @@ def _check_field(field, board, where):
         raise ValueError(f"{where}: {kind} is not a prefix field")
     if "multiple_of" in field and field["type"] not in ("u16", "u32", "u64"):
         raise ValueError(f"{where}: multiple_of on a non-unsigned field")
+    if field.get("nonzero") and (kind != "scalar" or field["type"] not in ("u8", "u16", "u32", "u64")):
+        raise ValueError(f"{where}: nonzero on a field that is not an unsigned scalar")
 
 
 def validate(data):
@@ -424,7 +427,8 @@ def _value_scalar(ctype, variant, rng, field):
         step = field["multiple_of"]
         top = hi - hi % step
         return {"min": 0, "max": top}.get(variant, (rng.next() % (top // step + 1)) * step)
-    return {"min": lo, "max": hi}.get(variant, lo + rng.next() % (hi - lo + 1))
+    value = {"min": lo, "max": hi}.get(variant, lo + rng.next() % (hi - lo + 1))
+    return 1 if value == 0 and field.get("nonzero") else value  # a command id is never 0 (FW-5)
 
 
 def _value(field, variant, rng):
@@ -632,6 +636,8 @@ def vector_cases(data):
         ("traj_61_points", "TRAJ", mrejects["bad_value"],
          traj_payload[:14] + struct.pack("<H", 61) + traj_payload[16:24] * 61 * 2),
         ("traj_count_disagrees", "TRAJ", mrejects["bad_length"], traj_payload[:14] + b"\x03\x00" + traj_payload[16:]),
+        ("energise_cmd_id_0", "ENERGISE", mrejects["bad_value"], b"\x00\x00\x00\x00"),
+        ("traj_cmd_id_0", "TRAJ", mrejects["bad_value"], b"\x00\x00\x00\x00" + traj_payload[4:]),
         ("log_201_chars", "LOG", mrejects["bad_value"], b"\x01\xc9" + b"a" * 201),
         ("log_count_disagrees", "LOG", mrejects["bad_length"], log_payload[:1] + b"\x05" + log_payload[2:]),
         ("probe_wrong_magic", "PROBE", mrejects["bad_value"], b"EDBQ"),
@@ -714,17 +720,32 @@ def message_layout(message):
     return layout
 
 
+# The codes the bootstrap messages carry in the bootstrap and update-only paths (FW-7): HELLO_ACK's
+# refuse_code, ERROR's code and the update-only session's ACK result (core/board.c). The DFU results
+# join at P7 with FROZEN-DFU.json.
+BOOTSTRAP_REFUSAL_CODES = ("session", "bad_length", "unknown_type", "not_in_variant", "app_too_old",
+                           "firmware_too_old", "update_only_session")
+
+
 def bootstrap_layout(data=None):
-    """What B01 freezes (FX-A4): the framing and the seven bootstrap layouts, with the enums they carry."""
+    """What B01 freezes (FX-A4): the framing and the seven bootstrap layouts, with the enums they carry
+    and the code numbers they carry (FW-7: HELLO_ACK's kernel_state, refuse_code, probe_code and fp_code,
+    ERROR's code, the update-only ACK result) — an update-only host two versions old reads them too."""
     data = data or load()
     probe = next(m for m in data["messages"] if m["name"] == "PROBE")
     golden = b"\0" + oracle_frame(probe["id"], 0, oracle_encode(probe, {"magic": "EDBP"})[0])
+    codes = {c["name"]: c for c in data["codes"]}
     return {
         "framing": data["framing"],
         "golden_probe_wire": golden.hex(),
         "messages": [message_layout(m) for m in data["messages"] if m["frozen"] == "B01"],
-        "enums": {k: data["enums"][k] for k in ("board_kind", "variant", "host_kind", "ota_state")},
+        "enums": {k: data["enums"][k] for k in ("board_kind", "variant", "host_kind", "ota_state", "kernel_state")},
         "bits": {"features": data["bits"]["features"]},
+        "codes": {
+            "refusal": {name: codes[name]["value"] for name in BOOTSTRAP_REFUSAL_CODES},
+            "probe": {c["name"]: c["value"] for c in data["codes"] if c["kind"] == "probe"},
+            "result_ok": data["result_ok"],
+        },
     }
 
 
@@ -867,7 +888,7 @@ class _Layout:
         self.ext = message.get("ext")
         self.ext_struct = struct.Struct("<" + "".join(_fmt(f) for f in self.ext["fields"])) if self.ext else None
         self.ext_size = self.ext_struct.size if self.ext else 0
-        self.checks = [f for f in self.prefix if "const" in f or "multiple_of" in f]
+        self.checks = [f for f in self.prefix if "const" in f or "multiple_of" in f or f.get("nonzero")]
 
 
 def _take(fields, values, i, out, counter=None):
@@ -946,6 +967,8 @@ def _number(field, value, where):
         raise EncodeError(f"{where}={value} is outside {field['type']}")
     if "multiple_of" in field and value % field["multiple_of"]:
         raise EncodeError(f"{where}={value} is not a multiple of {field['multiple_of']}")
+    if field.get("nonzero") and value == 0:
+        raise EncodeError(f"{where} must not be 0")
     return value
 
 
@@ -1122,6 +1145,8 @@ def decode(type_id, payload, family=None):
         if "multiple_of" in field and value % field["multiple_of"]:
             raise MessageError(MSG_REJECT_BAD_VALUE,
                                f"{layout.name}.{field['name']} is not a multiple of {field['multiple_of']}")
+        if field.get("nonzero") and value == 0:
+            raise MessageError(MSG_REJECT_BAD_VALUE, f"{layout.name}.{field['name']} is 0")
     return layout.name, out
 
 
@@ -1530,7 +1555,7 @@ def _c_flat(field, src, emit, indent, depth):
 
 
 def _c_checks(message, var_name, emit, indent):
-    """Constants and grids of the prefix (BP_MSG_BAD_VALUE), in field order."""
+    """Constants, grids and non-zero values of the prefix (BP_MSG_BAD_VALUE), in field order."""
     prefix, _ = split(message)
     for field in prefix:
         if "const" in field:
@@ -1547,6 +1572,8 @@ def _c_checks(message, var_name, emit, indent):
         if "multiple_of" in field:
             emit.add(indent, f"if (({var_name}->{field['name']} % {field['multiple_of']}u) != 0u) "
                              "return BP_MSG_BAD_VALUE;")
+        if field.get("nonzero"):
+            emit.add(indent, f"if ({var_name}->{field['name']} == 0u) return BP_MSG_BAD_VALUE;")
 
 
 def _c_count_check(count, last):
@@ -1816,6 +1843,14 @@ def arm_spec_constants(module):
     return out
 
 
+def arm_spec_hash(module):
+    """``arm_spec_hash u8[8]`` (owner decision D6): the first 8 bytes of a sha256 over every constant of the
+    arm spec as the app's copy writes it, sorted by name. A firmware and an app built from two different
+    ``arm_spec.py`` files disagree here; ARM_SPEC carries the board's value after every HELLO_ACK."""
+    text = "".join(f"{name} = {_arm_literal(value)}\n" for name, value in sorted(arm_spec_constants(module).items()))
+    return hashlib.sha256(text.encode("ascii")).digest()[:8]
+
+
 def _us(seconds, name):
     us = round(seconds * 1_000_000)
     if us / 1_000_000 != seconds:
@@ -1943,6 +1978,8 @@ def render_arm_spec_h(a):
         out.append(f"#define {name} {value}" + (f" /* {comment} */" if comment else "") + "\n")
 
     define("BP_ARM_PROFILE", json.dumps(a.ARM_PROFILE))
+    define("BP_ARM_SPEC_HASH_INIT", "{" + ", ".join(f"0x{x:02x}u" for x in arm_spec_hash(a)) + "}",
+           "every constant of this arm spec (D6): sent in ARM_SPEC after every HELLO_ACK")
     define("BP_ARM_N_SERVOS", len(a.SERVO_IDS))
     define("BP_ARM_SERVO_IDS_INIT", _c_init(a.SERVO_IDS))
     define("BP_ARM_JOINT_SIGNS_INIT", _c_init(a.JOINT_SIGNS))
@@ -2071,6 +2108,12 @@ def render_arm_spec_py(a):
            '"""\n\n']
     for name, value in arm_spec_constants(a).items():
         out.append(f"{name} = {_arm_literal(value)}\n")
+    out.append("\n# The hash of every constant above (owner decision D6): the board sends its own in ARM_SPEC after\n"
+               "# every HELLO_ACK of an arm-link session; the arm link refuses a board whose value differs.\n"
+               f'ARM_SPEC_HASH = bytes.fromhex("{arm_spec_hash(a).hex()}")\n\n\n'
+               "def arm_spec_matches(arm_spec_hash) -> bool:\n"
+               '    """True when a board\'s ``ARM_SPEC.arm_spec_hash`` is this build\'s arm spec (8 bytes, equal)."""\n'
+               "    return isinstance(arm_spec_hash, (bytes, bytearray)) and bytes(arm_spec_hash) == ARM_SPEC_HASH\n")
     return "".join(out)
 
 
@@ -2100,22 +2143,45 @@ def _kernel_vectors():
     return gen_kernel_vectors
 
 
+# A child interpreter that renders the kernel vectors from a fresh ``arm_spec_gen.py`` text (stdin), put
+# in place of the package's module before any reference imports it (FW-8).
+_KERNEL_VECTORS_CHILD = r"""
+import json, sys, types
+protocol, vectors, fast = sys.argv[1], sys.argv[2], sys.argv[3] == "1"
+sys.path[:0] = [protocol, vectors]
+import edubotics_boardproto
+module = types.ModuleType("edubotics_boardproto.arm_spec_gen")
+module.__file__ = "<arm_spec_gen.py as render.py renders it>"
+exec(compile(sys.stdin.read(), module.__file__, "exec"), module.__dict__)
+sys.modules[module.__name__] = module
+edubotics_boardproto.arm_spec_gen = module
+import gen_kernel_vectors
+json.dump(gen_kernel_vectors.render_all(fast=fast), sys.stdout)
+"""
+
+
+def _kernel_vectors_from(arm_spec_gen_text, fast):
+    """The kernel vectors the references compute from ``arm_spec_gen_text`` (not the file on disk)."""
+    done = subprocess.run([sys.executable, "-c", _KERNEL_VECTORS_CHILD, HERE, os.path.join(HERE, "vectors"),
+                           "1" if fast else "0"], input=arm_spec_gen_text, capture_output=True, text=True,
+                          check=False)
+    if done.returncode != 0:
+        raise RuntimeError("the kernel vectors could not be rendered from the new arm spec:\n" + done.stderr)
+    return json.loads(done.stdout)
+
+
 def generated_files(fast=True):
     """Every generated file beside the protocol codec: the arm spec, the guard vectors and the kernel
-    vectors. The kernel vectors are computed by the references from ``arm_spec_gen.py`` as it is on disk:
-    while that file is itself stale they are returned unchanged (the arm spec's drift is reported, and a
-    second run renders them from the new values). ``fast`` reuses a fuzz block's stored hash while its
-    parameters are unchanged (``gen_kernel_vectors.render_all``)."""
+    vectors, in ONE pass (FW-8): the kernel vectors are computed by the references from the
+    ``arm_spec_gen.py`` this run renders — in process while the file on disk already holds it, else in a
+    child interpreter that is handed the new text. ``fast`` reuses a fuzz block's stored hash while its
+    parameters and the arm spec's values are unchanged (``gen_kernel_vectors.render_all``)."""
     out = render_arm_spec_all()
     out.update(_guard_vectors().render_all())
-    kernel = _kernel_vectors()
     if _read(OUT_ARM_SPEC_PY) == out[OUT_ARM_SPEC_PY]:
-        out.update(kernel.render_all(fast=fast))
+        out.update(_kernel_vectors().render_all(fast=fast))
     else:
-        print("note: the kernel vectors follow arm_spec_gen.py — run render.py once more", file=sys.stderr)
-        for family in kernel.FAMILIES:
-            rel = os.path.join(kernel.OUT_DIR, f"{family}.json")
-            out[rel] = _read(rel) or ""
+        out.update(_kernel_vectors_from(out[OUT_ARM_SPEC_PY], fast))
     return out
 
 

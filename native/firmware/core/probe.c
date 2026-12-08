@@ -29,6 +29,7 @@ void bp_probe_run(const bp_hal_t *hal, bp_probe_result_t *out)
 {
     uint8_t id;
     size_t k, slot;
+    int failed;
     memset(out, 0, sizeof *out);
     for (id = 1; id <= BP_PROBE_PING_IDS; id++)
         if (bp_bus_ping(hal, id, BP_PROBE_TIMEOUT_US)) out->seen_ids |= (uint32_t)1u << (id - 1u);
@@ -40,13 +41,18 @@ void bp_probe_run(const bp_hal_t *hal, bp_probe_result_t *out)
         out->goal[k] = -1;
         /* Like the driver's probe_bus, a servo is read no further after its first failed read: the
          * verdict is that read either way, and a servo that answers PING but no READ then costs one
-         * timeout, not thirteen (six of them would outlast the bus task's 1 s watchdog). */
+         * timeout, not thirteen (six of them would outlast the bus task's 1 s watchdog). A slot that
+         * is not read (Return_Delay before B9, FW-4) is no failure and stops nothing. */
+        failed = !answered;
         for (slot = 1; slot < BP_FP_SLOTS; slot++) {
-            int failed = slot > 1 && out->servos[k].v[slot - 1] < 0;
-            out->servos[k].v[slot] =
-                answered && !failed ? read_register(hal, sid, k_slot_reg[slot], k_slot_size[slot]) : -1;
+            if (slot == BP_FP_SLOT_RETURN_DELAY && !BP_FP_RETURN_DELAY_JUDGED) {
+                out->servos[k].v[slot] = BP_FP_NOT_READ;
+                continue;
+            }
+            out->servos[k].v[slot] = failed ? -1 : read_register(hal, sid, k_slot_reg[slot], k_slot_size[slot]);
+            if (out->servos[k].v[slot] < 0) failed = 1;
         }
-        if (!answered || out->servos[k].v[BP_FP_SLOTS - 1] < 0) continue;
+        if (failed) continue; /* silent, or a read failed: the verdict is that */
         out->torque_enable[k] = read_register(hal, sid, BP_REG_TORQUE_ENABLE, BP_REG_TORQUE_ENABLE_SIZE);
         if (out->torque_enable[k] > 0)
             out->goal[k] = read_register(hal, sid, BP_REG_GOAL_POSITION, BP_REG_GOAL_POSITION_SIZE);

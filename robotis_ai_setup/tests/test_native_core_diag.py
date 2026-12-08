@@ -137,10 +137,16 @@ class BusTiming(unittest.TestCase):
         result = ch.run(self, DIAG, ["absent 4", "corrupt 2", "boot", hello(), timing(1, 1, cycles=10), "tick 20"])
         res = result.named("DIAG_RESULT")[0]
         self.assertEqual(res["n"], 10)
-        # servo 4 is silent; 5 and 6 still answer (a reply belongs to the id it carries, the driver's
-        # rule), and the transaction ends at the sixth wait, which gets nothing
-        self.assertEqual(res["missed"], 10)
+        # The driver's sync_read rule (FW-10, one parser): servo 2's bad checksum ends the transaction
+        # there, so 3, 4, 5 and 6 are missing in every cycle (and 2 is the corrupt one)
+        self.assertEqual(res["missed"], 40)
         self.assertEqual(res["corrupt"], 10)
+        self.assertEqual(res["t_first_byte_median_us"][3], 0xFFFF)
+        # a silent servo alone ends nothing: 5 and 6 still answer (a reply belongs to the id it
+        # carries), and the transaction ends at the sixth wait, which gets nothing
+        result = ch.run(self, DIAG, ["absent 4", "boot", hello(), timing(1, 1, cycles=10), "tick 20"])
+        res = result.named("DIAG_RESULT")[0]
+        self.assertEqual((res["n"], res["missed"], res["corrupt"]), (10, 10, 0))
         self.assertEqual(res["t_first_byte_median_us"][3], 0xFFFF)
 
     def test_period_and_one_servo_shape(self):

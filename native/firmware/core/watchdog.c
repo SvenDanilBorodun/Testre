@@ -47,19 +47,26 @@ void bp_watch_init(bp_watch_t *w, int64_t boot_us)
     w->stream_ref_us = boot_us;
     w->t_link_us = BP_T_LINK_US;
     w->t_stream_us = BP_T_STREAM_US;
-    w->idle_fired = 0;
+    w->energised_us = boot_us;
+    w->idle_failed = 0;
 }
 
 void bp_watch_heartbeat(bp_watch_t *w, int64_t rx_us)
 {
     if (rx_us > w->last_hb_us) w->last_hb_us = rx_us;
     w->hb_this_session = 1;
-    w->idle_fired = 0;
+    w->idle_failed = 0; /* a new reference: a servo that refused the torque-off is tried again */
 }
 
 void bp_watch_session(bp_watch_t *w)
 {
     w->hb_this_session = 0;
+}
+
+void bp_watch_energised(bp_watch_t *w, int64_t t_us)
+{
+    if (t_us > w->energised_us) w->energised_us = t_us;
+    w->idle_failed = 0;
 }
 
 int bp_watch_link_fresh(const bp_watch_t *w, int64_t now_us)
@@ -79,5 +86,6 @@ int bp_watch_stream_expired(const bp_watch_t *w, int64_t now_us)
 
 int bp_watch_idle_due(const bp_watch_t *w, int64_t now_us)
 {
-    return !w->idle_fired && now_us - w->last_hb_us >= BP_T_IDLE_TORQUE_OFF_US;
+    int64_t ref = w->energised_us > w->last_hb_us ? w->energised_us : w->last_hb_us;
+    return now_us - ref >= BP_T_IDLE_TORQUE_OFF_US;
 }

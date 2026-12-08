@@ -19,7 +19,7 @@
 #define BP_PROTOCOL_VERSION 1
 #define BP_PROTOCOL_FROZEN 0
 #define BP_IPC_VERSION 1
-#define BP_SCHEMA_HASH_INIT {0x47u, 0xbcu, 0xf3u, 0x18u, 0xc4u, 0x79u, 0xf2u, 0x7au}
+#define BP_SCHEMA_HASH_INIT {0xe0u, 0x74u, 0x61u, 0x7au, 0x76u, 0xa1u, 0x09u, 0x2eu}
 
 #define BP_FVER 1
 #define BP_HEADER_SIZE 6
@@ -182,6 +182,7 @@
 #define BP_TYPE_ACK 0x45
 #define BP_TYPE_EVENT 0x46
 #define BP_TYPE_LOG 0x47
+#define BP_TYPE_ARM_SPEC 0x48
 #define BP_TYPE_ERROR 0x4F
 #define BP_TYPE_PROV_CHALLENGE_ACK 0x50
 #define BP_TYPE_PASSTHROUGH_REPLY 0x52
@@ -247,6 +248,7 @@
 #define BP_LOG_TEXT_MIN 0
 #define BP_LOG_TEXT_MAX 200
 #define BP_LOG_TEXT_ELEM_SIZE 1
+#define BP_SIZE_ARM_SPEC 8
 #define BP_SIZE_ERROR 8
 #define BP_SIZE_PROV_CHALLENGE_ACK 48
 #define BP_BASE_SIZE_PASSTHROUGH_REPLY 8
@@ -513,6 +515,10 @@ typedef struct {
 } bp_log_t;
 
 typedef struct {
+    uint8_t arm_spec_hash[8];
+} bp_arm_spec_t;
+
+typedef struct {
     uint16_t code;
     uint8_t related_type;
     uint8_t reserved;
@@ -601,6 +607,7 @@ typedef struct {
         bp_ack_t ack;
         bp_event_t event;
         bp_log_t log;
+        bp_arm_spec_t arm_spec;
         bp_error_t error;
         bp_prov_challenge_ack_t prov_challenge_ack;
         bp_passthrough_reply_t passthrough_reply;
@@ -684,6 +691,8 @@ int bp_decode_event(const uint8_t *p, size_t n, bp_event_t *m);
 int bp_encode_event(const bp_event_t *m, uint8_t *out, size_t cap, size_t *len);
 int bp_decode_log(const uint8_t *p, size_t n, bp_log_t *m);
 int bp_encode_log(const bp_log_t *m, uint8_t *out, size_t cap, size_t *len);
+int bp_decode_arm_spec(const uint8_t *p, size_t n, bp_arm_spec_t *m);
+int bp_encode_arm_spec(const bp_arm_spec_t *m, uint8_t *out, size_t cap, size_t *len);
 int bp_decode_error(const uint8_t *p, size_t n, bp_error_t *m);
 int bp_encode_error(const bp_error_t *m, uint8_t *out, size_t cap, size_t *len);
 int bp_decode_prov_challenge_ack(const uint8_t *p, size_t n, bp_prov_challenge_ack_t *m);

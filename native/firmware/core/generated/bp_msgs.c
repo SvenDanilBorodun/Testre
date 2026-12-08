@@ -104,6 +104,7 @@ const uint8_t bp_msg_types[] = {
     BP_TYPE_ACK,
     BP_TYPE_EVENT,
     BP_TYPE_LOG,
+    BP_TYPE_ARM_SPEC,
     BP_TYPE_ERROR,
     BP_TYPE_PROV_CHALLENGE_ACK,
     BP_TYPE_PASSTHROUGH_REPLY,
@@ -184,6 +185,7 @@ int bp_decode_energise(const uint8_t *p, size_t n, bp_energise_t *m)
     memset(m, 0, sizeof *m);
     if (n != 4u) return BP_MSG_BAD_LENGTH;
     m->cmd_id = bp_rd_u32(p + 0);
+    if (m->cmd_id == 0u) return BP_MSG_BAD_VALUE;
     return BP_MSG_OK;
 }
 
@@ -191,6 +193,7 @@ int bp_encode_energise(const bp_energise_t *m, uint8_t *out, size_t cap, size_t 
 {
     size_t need;
     need = 4u;
+    if (m->cmd_id == 0u) return BP_MSG_BAD_VALUE;
     if (cap < need) return BP_MSG_NO_SPACE;
     bp_wr_u32(out + 0, m->cmd_id);
     *len = need;
@@ -204,6 +207,7 @@ int bp_decode_torque_off(const uint8_t *p, size_t n, bp_torque_off_t *m)
     m->cmd_id = bp_rd_u32(p + 0);
     m->mask = bp_rd_u8(p + 4);
     m->reserved = bp_rd_u8(p + 5);
+    if (m->cmd_id == 0u) return BP_MSG_BAD_VALUE;
     return BP_MSG_OK;
 }
 
@@ -211,6 +215,7 @@ int bp_encode_torque_off(const bp_torque_off_t *m, uint8_t *out, size_t cap, siz
 {
     size_t need;
     need = 6u;
+    if (m->cmd_id == 0u) return BP_MSG_BAD_VALUE;
     if (cap < need) return BP_MSG_NO_SPACE;
     bp_wr_u32(out + 0, m->cmd_id);
     bp_wr_u8(out + 4, m->mask);
@@ -236,6 +241,7 @@ int bp_decode_traj(const uint8_t *p, size_t n, bp_traj_t *m)
         m->points[i0].t_us = bp_rd_u32(p + 16 + 16u * i0);
         for (i1 = 0; i1 < 6u; i1++) m->points[i0].tick[i1] = bp_rd_i16(p + 16 + 16u * i0 + 4 + 2u * i1);
     }
+    if (m->cmd_id == 0u) return BP_MSG_BAD_VALUE;
     return BP_MSG_OK;
 }
 
@@ -246,6 +252,7 @@ int bp_encode_traj(const bp_traj_t *m, uint8_t *out, size_t cap, size_t *len)
     size_t i1;
     if (m->n < 1u || m->n > 60u) return BP_MSG_BAD_VALUE;
     need = 16u + (size_t)m->n * 16u;
+    if (m->cmd_id == 0u) return BP_MSG_BAD_VALUE;
     if (cap < need) return BP_MSG_NO_SPACE;
     bp_wr_u32(out + 0, m->cmd_id);
     bp_wr_u8(out + 4, m->flags);
@@ -293,6 +300,7 @@ int bp_decode_mode(const uint8_t *p, size_t n, bp_mode_t *m)
     m->cmd_id = bp_rd_u32(p + 0);
     m->mode = bp_rd_u8(p + 4);
     m->reserved = bp_rd_u8(p + 5);
+    if (m->cmd_id == 0u) return BP_MSG_BAD_VALUE;
     return BP_MSG_OK;
 }
 
@@ -300,6 +308,7 @@ int bp_encode_mode(const bp_mode_t *m, uint8_t *out, size_t cap, size_t *len)
 {
     size_t need;
     need = 6u;
+    if (m->cmd_id == 0u) return BP_MSG_BAD_VALUE;
     if (cap < need) return BP_MSG_NO_SPACE;
     bp_wr_u32(out + 0, m->cmd_id);
     bp_wr_u8(out + 4, m->mode);
@@ -315,6 +324,7 @@ int bp_decode_stop(const uint8_t *p, size_t n, bp_stop_t *m)
     m->cmd_id = bp_rd_u32(p + 0);
     m->kind = bp_rd_u8(p + 4);
     m->reserved = bp_rd_u8(p + 5);
+    if (m->cmd_id == 0u) return BP_MSG_BAD_VALUE;
     return BP_MSG_OK;
 }
 
@@ -322,6 +332,7 @@ int bp_encode_stop(const bp_stop_t *m, uint8_t *out, size_t cap, size_t *len)
 {
     size_t need;
     need = 6u;
+    if (m->cmd_id == 0u) return BP_MSG_BAD_VALUE;
     if (cap < need) return BP_MSG_NO_SPACE;
     bp_wr_u32(out + 0, m->cmd_id);
     bp_wr_u8(out + 4, m->kind);
@@ -336,6 +347,7 @@ int bp_decode_clear_latch(const uint8_t *p, size_t n, bp_clear_latch_t *m)
     if (n != 6u) return BP_MSG_BAD_LENGTH;
     m->cmd_id = bp_rd_u32(p + 0);
     m->mask = bp_rd_u16(p + 4);
+    if (m->cmd_id == 0u) return BP_MSG_BAD_VALUE;
     return BP_MSG_OK;
 }
 
@@ -343,6 +355,7 @@ int bp_encode_clear_latch(const bp_clear_latch_t *m, uint8_t *out, size_t cap, s
 {
     size_t need;
     need = 6u;
+    if (m->cmd_id == 0u) return BP_MSG_BAD_VALUE;
     if (cap < need) return BP_MSG_NO_SPACE;
     bp_wr_u32(out + 0, m->cmd_id);
     bp_wr_u16(out + 4, m->mask);
@@ -358,6 +371,7 @@ int bp_decode_config(const uint8_t *p, size_t n, bp_config_t *m)
     m->key = bp_rd_u8(p + 4);
     m->reserved = bp_rd_u8(p + 5);
     m->value = bp_rd_i32(p + 6);
+    if (m->cmd_id == 0u) return BP_MSG_BAD_VALUE;
     return BP_MSG_OK;
 }
 
@@ -365,6 +379,7 @@ int bp_encode_config(const bp_config_t *m, uint8_t *out, size_t cap, size_t *len
 {
     size_t need;
     need = 10u;
+    if (m->cmd_id == 0u) return BP_MSG_BAD_VALUE;
     if (cap < need) return BP_MSG_NO_SPACE;
     bp_wr_u32(out + 0, m->cmd_id);
     bp_wr_u8(out + 4, m->key);
@@ -379,6 +394,7 @@ int bp_decode_prov_challenge(const uint8_t *p, size_t n, bp_prov_challenge_t *m)
     memset(m, 0, sizeof *m);
     if (n != 4u) return BP_MSG_BAD_LENGTH;
     m->cmd_id = bp_rd_u32(p + 0);
+    if (m->cmd_id == 0u) return BP_MSG_BAD_VALUE;
     return BP_MSG_OK;
 }
 
@@ -386,6 +402,7 @@ int bp_encode_prov_challenge(const bp_prov_challenge_t *m, uint8_t *out, size_t 
 {
     size_t need;
     need = 4u;
+    if (m->cmd_id == 0u) return BP_MSG_BAD_VALUE;
     if (cap < need) return BP_MSG_NO_SPACE;
     bp_wr_u32(out + 0, m->cmd_id);
     *len = need;
@@ -398,6 +415,7 @@ int bp_decode_prov_unlock(const uint8_t *p, size_t n, bp_prov_unlock_t *m)
     if (n != 68u) return BP_MSG_BAD_LENGTH;
     m->cmd_id = bp_rd_u32(p + 0);
     memcpy(m->sig, p + 4, 64u);
+    if (m->cmd_id == 0u) return BP_MSG_BAD_VALUE;
     return BP_MSG_OK;
 }
 
@@ -405,6 +423,7 @@ int bp_encode_prov_unlock(const bp_prov_unlock_t *m, uint8_t *out, size_t cap, s
 {
     size_t need;
     need = 68u;
+    if (m->cmd_id == 0u) return BP_MSG_BAD_VALUE;
     if (cap < need) return BP_MSG_NO_SPACE;
     bp_wr_u32(out + 0, m->cmd_id);
     memcpy(out + 4, m->sig, 64u);
@@ -423,6 +442,7 @@ int bp_decode_passthrough(const uint8_t *p, size_t n, bp_passthrough_t *m)
     if (m->pkt_len > 250u) return BP_MSG_BAD_VALUE;
     if (n != 8u + (size_t)m->pkt_len * 1u) return BP_MSG_BAD_LENGTH;
     if (m->pkt_len > 0u) memcpy(m->pkt, p + 8, m->pkt_len);
+    if (m->cmd_id == 0u) return BP_MSG_BAD_VALUE;
     return BP_MSG_OK;
 }
 
@@ -431,6 +451,7 @@ int bp_encode_passthrough(const bp_passthrough_t *m, uint8_t *out, size_t cap, s
     size_t need;
     if (m->pkt_len > 250u) return BP_MSG_BAD_VALUE;
     need = 8u + (size_t)m->pkt_len * 1u;
+    if (m->cmd_id == 0u) return BP_MSG_BAD_VALUE;
     if (cap < need) return BP_MSG_NO_SPACE;
     bp_wr_u32(out + 0, m->cmd_id);
     bp_wr_u16(out + 4, m->timeout_ms);
@@ -446,6 +467,7 @@ int bp_decode_passthrough_end(const uint8_t *p, size_t n, bp_passthrough_end_t *
     memset(m, 0, sizeof *m);
     if (n != 4u) return BP_MSG_BAD_LENGTH;
     m->cmd_id = bp_rd_u32(p + 0);
+    if (m->cmd_id == 0u) return BP_MSG_BAD_VALUE;
     return BP_MSG_OK;
 }
 
@@ -453,6 +475,7 @@ int bp_encode_passthrough_end(const bp_passthrough_end_t *m, uint8_t *out, size_
 {
     size_t need;
     need = 4u;
+    if (m->cmd_id == 0u) return BP_MSG_BAD_VALUE;
     if (cap < need) return BP_MSG_NO_SPACE;
     bp_wr_u32(out + 0, m->cmd_id);
     *len = need;
@@ -467,6 +490,7 @@ int bp_decode_dfu_begin(const uint8_t *p, size_t n, bp_dfu_begin_t *m)
     m->size = bp_rd_u32(p + 4);
     memcpy(m->sha256, p + 8, 32u);
     m->build_number = bp_rd_u32(p + 40);
+    if (m->cmd_id == 0u) return BP_MSG_BAD_VALUE;
     return BP_MSG_OK;
 }
 
@@ -474,6 +498,7 @@ int bp_encode_dfu_begin(const bp_dfu_begin_t *m, uint8_t *out, size_t cap, size_
 {
     size_t need;
     need = 44u;
+    if (m->cmd_id == 0u) return BP_MSG_BAD_VALUE;
     if (cap < need) return BP_MSG_NO_SPACE;
     bp_wr_u32(out + 0, m->cmd_id);
     bp_wr_u32(out + 4, m->size);
@@ -493,6 +518,7 @@ int bp_decode_dfu_data(const uint8_t *p, size_t n, bp_dfu_data_t *m)
     if (m->len < 1u || m->len > 512u) return BP_MSG_BAD_VALUE;
     if (n != 10u + (size_t)m->len * 1u) return BP_MSG_BAD_LENGTH;
     if (m->len > 0u) memcpy(m->data, p + 10, m->len);
+    if (m->cmd_id == 0u) return BP_MSG_BAD_VALUE;
     if ((m->offset % 512u) != 0u) return BP_MSG_BAD_VALUE;
     return BP_MSG_OK;
 }
@@ -502,6 +528,7 @@ int bp_encode_dfu_data(const bp_dfu_data_t *m, uint8_t *out, size_t cap, size_t 
     size_t need;
     if (m->len < 1u || m->len > 512u) return BP_MSG_BAD_VALUE;
     need = 10u + (size_t)m->len * 1u;
+    if (m->cmd_id == 0u) return BP_MSG_BAD_VALUE;
     if ((m->offset % 512u) != 0u) return BP_MSG_BAD_VALUE;
     if (cap < need) return BP_MSG_NO_SPACE;
     bp_wr_u32(out + 0, m->cmd_id);
@@ -517,6 +544,7 @@ int bp_decode_dfu_end(const uint8_t *p, size_t n, bp_dfu_end_t *m)
     memset(m, 0, sizeof *m);
     if (n != 4u) return BP_MSG_BAD_LENGTH;
     m->cmd_id = bp_rd_u32(p + 0);
+    if (m->cmd_id == 0u) return BP_MSG_BAD_VALUE;
     return BP_MSG_OK;
 }
 
@@ -524,6 +552,7 @@ int bp_encode_dfu_end(const bp_dfu_end_t *m, uint8_t *out, size_t cap, size_t *l
 {
     size_t need;
     need = 4u;
+    if (m->cmd_id == 0u) return BP_MSG_BAD_VALUE;
     if (cap < need) return BP_MSG_NO_SPACE;
     bp_wr_u32(out + 0, m->cmd_id);
     *len = need;
@@ -535,6 +564,7 @@ int bp_decode_reboot(const uint8_t *p, size_t n, bp_reboot_t *m)
     memset(m, 0, sizeof *m);
     if (n != 4u) return BP_MSG_BAD_LENGTH;
     m->cmd_id = bp_rd_u32(p + 0);
+    if (m->cmd_id == 0u) return BP_MSG_BAD_VALUE;
     return BP_MSG_OK;
 }
 
@@ -542,6 +572,7 @@ int bp_encode_reboot(const bp_reboot_t *m, uint8_t *out, size_t cap, size_t *len
 {
     size_t need;
     need = 4u;
+    if (m->cmd_id == 0u) return BP_MSG_BAD_VALUE;
     if (cap < need) return BP_MSG_NO_SPACE;
     bp_wr_u32(out + 0, m->cmd_id);
     *len = need;
@@ -554,6 +585,7 @@ int bp_decode_dfu_confirm(const uint8_t *p, size_t n, bp_dfu_confirm_t *m)
     if (n != 8u) return BP_MSG_BAD_LENGTH;
     m->cmd_id = bp_rd_u32(p + 0);
     m->build_number = bp_rd_u32(p + 4);
+    if (m->cmd_id == 0u) return BP_MSG_BAD_VALUE;
     return BP_MSG_OK;
 }
 
@@ -561,6 +593,7 @@ int bp_encode_dfu_confirm(const bp_dfu_confirm_t *m, uint8_t *out, size_t cap, s
 {
     size_t need;
     need = 8u;
+    if (m->cmd_id == 0u) return BP_MSG_BAD_VALUE;
     if (cap < need) return BP_MSG_NO_SPACE;
     bp_wr_u32(out + 0, m->cmd_id);
     bp_wr_u32(out + 4, m->build_number);
@@ -577,6 +610,7 @@ int bp_decode_diag_bus_timing(const uint8_t *p, size_t n, bp_diag_bus_timing_t *
     m->reserved = bp_rd_u8(p + 5);
     m->cycles = bp_rd_u16(p + 6);
     m->period_us = bp_rd_u32(p + 8);
+    if (m->cmd_id == 0u) return BP_MSG_BAD_VALUE;
     return BP_MSG_OK;
 }
 
@@ -584,6 +618,7 @@ int bp_encode_diag_bus_timing(const bp_diag_bus_timing_t *m, uint8_t *out, size_
 {
     size_t need;
     need = 12u;
+    if (m->cmd_id == 0u) return BP_MSG_BAD_VALUE;
     if (cap < need) return BP_MSG_NO_SPACE;
     bp_wr_u32(out + 0, m->cmd_id);
     bp_wr_u8(out + 4, m->shape);
@@ -603,6 +638,7 @@ int bp_decode_diag_echo(const uint8_t *p, size_t n, bp_diag_echo_t *m)
     if (m->len > 64u) return BP_MSG_BAD_VALUE;
     if (n != 5u + (size_t)m->len * 1u) return BP_MSG_BAD_LENGTH;
     if (m->len > 0u) memcpy(m->data, p + 5, m->len);
+    if (m->cmd_id == 0u) return BP_MSG_BAD_VALUE;
     return BP_MSG_OK;
 }
 
@@ -611,6 +647,7 @@ int bp_encode_diag_echo(const bp_diag_echo_t *m, uint8_t *out, size_t cap, size_
     size_t need;
     if (m->len > 64u) return BP_MSG_BAD_VALUE;
     need = 5u + (size_t)m->len * 1u;
+    if (m->cmd_id == 0u) return BP_MSG_BAD_VALUE;
     if (cap < need) return BP_MSG_NO_SPACE;
     bp_wr_u32(out + 0, m->cmd_id);
     bp_wr_u8(out + 4, m->len);
@@ -626,6 +663,7 @@ int bp_decode_diag_state_ring(const uint8_t *p, size_t n, bp_diag_state_ring_t *
     m->cmd_id = bp_rd_u32(p + 0);
     m->from_index = bp_rd_u16(p + 4);
     m->count = bp_rd_u16(p + 6);
+    if (m->cmd_id == 0u) return BP_MSG_BAD_VALUE;
     return BP_MSG_OK;
 }
 
@@ -633,6 +671,7 @@ int bp_encode_diag_state_ring(const bp_diag_state_ring_t *m, uint8_t *out, size_
 {
     size_t need;
     need = 8u;
+    if (m->cmd_id == 0u) return BP_MSG_BAD_VALUE;
     if (cap < need) return BP_MSG_NO_SPACE;
     bp_wr_u32(out + 0, m->cmd_id);
     bp_wr_u16(out + 4, m->from_index);
@@ -947,6 +986,24 @@ int bp_encode_log(const bp_log_t *m, uint8_t *out, size_t cap, size_t *len)
     return BP_MSG_OK;
 }
 
+int bp_decode_arm_spec(const uint8_t *p, size_t n, bp_arm_spec_t *m)
+{
+    memset(m, 0, sizeof *m);
+    if (n != 8u) return BP_MSG_BAD_LENGTH;
+    memcpy(m->arm_spec_hash, p + 0, 8u);
+    return BP_MSG_OK;
+}
+
+int bp_encode_arm_spec(const bp_arm_spec_t *m, uint8_t *out, size_t cap, size_t *len)
+{
+    size_t need;
+    need = 8u;
+    if (cap < need) return BP_MSG_NO_SPACE;
+    memcpy(out + 0, m->arm_spec_hash, 8u);
+    *len = need;
+    return BP_MSG_OK;
+}
+
 int bp_decode_error(const uint8_t *p, size_t n, bp_error_t *m)
 {
     memset(m, 0, sizeof *m);
@@ -1161,6 +1218,7 @@ int bp_msg_decode(uint8_t type, const uint8_t *p, size_t n, bp_msg_t *m)
     case BP_TYPE_ACK: return bp_decode_ack(p, n, &m->u.ack);
     case BP_TYPE_EVENT: return bp_decode_event(p, n, &m->u.event);
     case BP_TYPE_LOG: return bp_decode_log(p, n, &m->u.log);
+    case BP_TYPE_ARM_SPEC: return bp_decode_arm_spec(p, n, &m->u.arm_spec);
     case BP_TYPE_ERROR: return bp_decode_error(p, n, &m->u.error);
     case BP_TYPE_PROV_CHALLENGE_ACK: return bp_decode_prov_challenge_ack(p, n, &m->u.prov_challenge_ack);
     case BP_TYPE_PASSTHROUGH_REPLY: return bp_decode_passthrough_reply(p, n, &m->u.passthrough_reply);
@@ -1204,6 +1262,7 @@ int bp_msg_encode(const bp_msg_t *m, uint8_t *out, size_t cap, size_t *len)
     case BP_TYPE_ACK: return bp_encode_ack(&m->u.ack, out, cap, len);
     case BP_TYPE_EVENT: return bp_encode_event(&m->u.event, out, cap, len);
     case BP_TYPE_LOG: return bp_encode_log(&m->u.log, out, cap, len);
+    case BP_TYPE_ARM_SPEC: return bp_encode_arm_spec(&m->u.arm_spec, out, cap, len);
     case BP_TYPE_ERROR: return bp_encode_error(&m->u.error, out, cap, len);
     case BP_TYPE_PROV_CHALLENGE_ACK: return bp_encode_prov_challenge_ack(&m->u.prov_challenge_ack, out, cap, len);
     case BP_TYPE_PASSTHROUGH_REPLY: return bp_encode_passthrough_reply(&m->u.passthrough_reply, out, cap, len);
@@ -1247,6 +1306,7 @@ const char *bp_msg_name(uint8_t type)
     case BP_TYPE_ACK: return "ACK";
     case BP_TYPE_EVENT: return "EVENT";
     case BP_TYPE_LOG: return "LOG";
+    case BP_TYPE_ARM_SPEC: return "ARM_SPEC";
     case BP_TYPE_ERROR: return "ERROR";
     case BP_TYPE_PROV_CHALLENGE_ACK: return "PROV_CHALLENGE_ACK";
     case BP_TYPE_PASSTHROUGH_REPLY: return "PASSTHROUGH_REPLY";
@@ -1290,6 +1350,7 @@ size_t bp_msg_min_size(uint8_t type)
     case BP_TYPE_ACK: return 8u;
     case BP_TYPE_EVENT: return 32u;
     case BP_TYPE_LOG: return 2u;
+    case BP_TYPE_ARM_SPEC: return 8u;
     case BP_TYPE_ERROR: return 8u;
     case BP_TYPE_PROV_CHALLENGE_ACK: return 48u;
     case BP_TYPE_PASSTHROUGH_REPLY: return 8u;

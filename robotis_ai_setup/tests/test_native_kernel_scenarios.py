@@ -174,8 +174,12 @@ def _board_case_packets(case):
     assert tuple(bus.present(sid) for sid in arm_cases.SERVO_IDS) == case.present, "the case's arm"
     if case.bus_fault:
         bus.set_silent(1, True)
-        while not r.latch & LATCH["bus_fault"]:
+        for _ in range(200):  # the latch comes after ~1 s (100 cycles); a bounded wait fails, never hangs (FW-11)
+            if r.latch & LATCH["bus_fault"]:
+                break
             r.cycles(1)
+        else:
+            raise AssertionError("BUS_FAULT did not latch within 2 s of a silent servo")
         bus.set_silent(1, False)  # the next cycle's read is full: the latch is still up at its start
     bus.add_rule(case.load().rules.pop())  # the case's script (silences, the jump at the enable)
     before = len(bus.packets)

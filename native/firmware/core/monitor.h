@@ -9,8 +9,10 @@
  * §5.2; FX-A3, FX-B5). Pure: the counters and the clock are the caller's (B09's link task samples
  * them every 50 ms on the HAT). Portable C11, <stdint.h> fixed-width types only.
  *
- * bus_progress: the bus task counts it once per cycle and once per completed bus transaction (the
- * HAL's bus path), so a long boot probe is progress. flash_epoch: whoever writes flash increments it
+ * bus_progress: one counter, the HAL's (bp_hal_t.progress), counted in one place, core/busio.c:
+ * once per bus transaction of every caller (the boot probe, the diagnostics, the kernel) and once
+ * per bus tick (board.c, so a BUS_SILENT cycle that sends nothing is progress too). A long boot
+ * probe therefore moves it (FW-3). flash_epoch: whoever writes flash increments it
  * before and after the operation (odd = in progress); flash writes stall both cores. The monitor
  * restarts the chip only when, outside PASSTHROUGH and UPDATE, bus_progress has not moved for
  * ≥ 200 ms AND flash_epoch was even and unchanged over that span.

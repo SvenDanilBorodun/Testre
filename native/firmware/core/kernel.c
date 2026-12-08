@@ -124,7 +124,6 @@ static uint8_t read_torque(bp_kernel_t *k, uint8_t mask)
     ids_of(mask, ids, &n);
     if (n == 0) return 0;
     bp_bus_sync_read(k->hal, BP_REG_TORQUE_ENABLE, 1, ids, n, r);
-    k->bus_progress++;
     for (i = 0; i < n; i++) {
         for (j = 0; j < N; j++)
             if (k_ids[j] == ids[i]) break;
@@ -142,12 +141,10 @@ static uint8_t torque_off(bp_kernel_t *k, uint8_t mask)
     ids_of(mask, ids, &n);
     if (n == 0) return 0;
     bp_bus_sync_write(k->hal, BP_REG_TORQUE_ENABLE, 1, ids, k_zeros, n);
-    k->bus_progress++;
     still = read_torque(k, mask);
     if (still) {
         ids_of(still, ids, &n);
         bp_bus_sync_write(k->hal, BP_REG_TORQUE_ENABLE, 1, ids, k_zeros, n);
-        k->bus_progress++;
         still = read_torque(k, still);
     }
     return still;
@@ -173,7 +170,6 @@ static void write_goals(bp_kernel_t *k, const int32_t goal[N], uint8_t mask, uin
     }
     if (n == 0) return;
     bp_bus_sync_write(k->hal, BP_REG_ACCELERATION, 7, ids, blocks, n);
-    k->bus_progress++;
     k->wrote = 1;
 }
 
@@ -202,8 +198,10 @@ static void hold(bp_kernel_t *k, int kind)
     }
     bp_exec_clear(&k->exec);
     if (kind == HOLD_MEASURED) {
+        /* A servo that did not answer this cycle keeps its commanded goal (HOLD_COMMANDED for that
+         * joint): its pos is its last good reading, up to a second old, and never a goal (FW-6). */
         for (j = 0; j < N; j++)
-            if (k->torque_mask & (1u << j)) k->held[j] = k->pos[j];
+            if (k->torque_mask & (1u << j)) k->held[j] = (k->missed & (1u << j)) ? k->goal[j] : k->pos[j];
         k->one_shot = 1;
     }
     if (k->state != S_LIMP && k->state != S_MIXED && !(k->state == S_BUS_SILENT || k->state == S_PROVISION_FAULT))
@@ -277,6 +275,22 @@ static uint32_t cmd_id_of(const bp_msg_t *m)
     }
 }
 
+_Static_assert(BP_KCMD_MEMORY > BP_KCMD_QUEUE, "the duplicate memory must outlast a full queue (FW-1)");
+
+/* A slot for a new command id (lock held): a free one, else the oldest answered one. A queued slot
+ * is never taken: at most q_count (< BP_KCMD_QUEUE < BP_KCMD_MEMORY) slots are queued. */
+static bp_kmem_t *mem_slot(bp_kernel_t *k)
+{
+    bp_kmem_t *best = NULL;
+    size_t i;
+    for (i = 0; i < BP_KCMD_MEMORY; i++) {
+        bp_kmem_t *s = &k->mem[i];
+        if (s->state == 0u) return s;
+        if (s->state == 2u && (best == NULL || (int32_t)(s->stamp - best->stamp) < 0)) best = s;
+    }
+    return best;
+}
+
 static int on_command(void *ctx, const bp_msg_t *m, int64_t rx_us)
 {
     bp_kernel_t *k = ctx;
@@ -284,6 +298,7 @@ static int on_command(void *ctx, const bp_msg_t *m, int64_t rx_us)
     size_t i;
     int dup = -1, busy = 0;
     uint16_t result = 0, detail = 0;
+    bp_kmem_t *slot;
     if (m->type == BP_TYPE_SETPOINT) {
         uint8_t mask = 0, verdict;
         lock(k);
@@ -312,23 +327,17 @@ static int on_command(void *ctx, const bp_msg_t *m, int64_t rx_us)
             break;
         }
     }
-    if (dup < 0) {
-        bp_kmem_t *slot = &k->mem[k->mem_next];
-        k->mem_next = (uint8_t)((k->mem_next + 1u) % BP_KCMD_MEMORY);
+    if (dup < 0 && k->q_count < BP_KCMD_QUEUE && (slot = mem_slot(k)) != NULL) {
+        bp_kcmd_t *c = &k->queue[(k->q_head + k->q_count) % BP_KCMD_QUEUE];
         slot->cmd_id = cmd_id;
-        if (k->q_count >= BP_KCMD_QUEUE) {
-            busy = 1;
-            slot->state = 2;
-            slot->result = BP_CODE_BUSY;
-            slot->detail = 0;
-        } else {
-            bp_kcmd_t *c = &k->queue[(k->q_head + k->q_count) % BP_KCMD_QUEUE];
-            c->msg = *m;
-            c->rx_us = rx_us;
-            c->session = k->session;
-            k->q_count++;
-            slot->state = 1;
-        }
+        slot->stamp = k->mem_stamp++;
+        slot->state = 1;
+        c->msg = *m;
+        c->rx_us = rx_us;
+        c->session = k->session;
+        k->q_count++;
+    } else if (dup < 0) {
+        busy = 1; /* refused, not remembered: the host may send the same id again later (FW-1) */
     }
     unlock(k);
     if (dup == 2) bp_board_ack(k->board, &k->link_msg, cmd_id, result, detail); /* answered: never re-applied */
@@ -350,7 +359,7 @@ static void on_session(void *ctx, uint8_t active)
     (void)active;
     k->session++;
     memset(k->mem, 0, sizeof k->mem); /* command ids belong to their session */
-    k->mem_next = 0;
+    k->mem_stamp = 0;
     bp_watch_session(&k->watch);
 }
 
@@ -416,7 +425,6 @@ static uint16_t do_energise(bp_kernel_t *k, uint16_t *detail, uint8_t bus_fault_
     hold(k, HOLD_COMMANDED);
     /* (2) the seed read: a missing servo refuses before anything is written */
     bp_bus_sync_read(k->hal, BP_REG_PRESENT_POSITION, 2, k_ids, N, r);
-    k->bus_progress++;
     for (j = 0; j < N; j++) {
         if (r[j].outcome != BP_BUS_REPLY_OK) return BP_CODE_READ;
         present[j] = decode_tick(r[j].data);
@@ -437,14 +445,11 @@ static uint16_t do_energise(bp_kernel_t *k, uint16_t *detail, uint8_t bus_fault_
         ones[j] = 1;
     }
     bp_bus_sync_write(k->hal, BP_REG_ACCELERATION, 7, k_ids, blocks, N);
-    k->bus_progress++;
     /* (6) the enable, read back in the same cycle (FX-C7) */
     bp_bus_sync_write(k->hal, BP_REG_TORQUE_ENABLE, 1, k_ids, ones, N);
-    k->bus_progress++;
     {
         bp_bus_reply_t rb[N];
         bp_bus_sync_read(k->hal, BP_REG_TORQUE_ENABLE, 1, k_ids, N, rb);
-        k->bus_progress++;
         lost = 0;
         for (j = 0; j < N; j++)
             if (rb[j].outcome == BP_BUS_REPLY_OK && rb[j].data[0] == 0u) lost = (uint8_t)(lost | (1u << j));
@@ -453,7 +458,6 @@ static uint16_t do_energise(bp_kernel_t *k, uint16_t *detail, uint8_t bus_fault_
     for (attempt = 0; attempt < BP_POST_ENERGISE_READ_ATTEMPTS; attempt++) {
         known = 0;
         bp_bus_sync_read(k->hal, BP_REG_PRESENT_POSITION, 2, k_ids, N, r);
-        k->bus_progress++;
         for (j = 0; j < N; j++) {
             if (r[j].outcome != BP_BUS_REPLY_OK) continue;
             after[j] = decode_tick(r[j].data);
@@ -485,6 +489,9 @@ static uint16_t do_energise(bp_kernel_t *k, uint16_t *detail, uint8_t bus_fault_
     k->mode_accel = BP_WRITE_ACCELERATION;
     k->latch = (uint16_t)(k->latch & ~(L_RUNAWAY | L_SERVO_TORQUE_LOST | L_IDLE_TORQUE_OFF));
     k->state = S_HOLD;
+    lock(k);
+    bp_watch_energised(&k->watch, k->board_us); /* the idle torque-off counts from here (R5, D1) */
+    unlock(k);
     if (lost) {
         /* a servo that reads 0 after the enable: a brown-out, never a re-write (§5.3); the rest hold */
         k->latch = (uint16_t)(k->latch | L_SERVO_TORQUE_LOST);
@@ -740,7 +747,6 @@ static void read_arm(bp_kernel_t *k)
     k->missed = 0;
     k->cycle_missed = k->cycle_corrupt = 0;
     bp_bus_sync_read(k->hal, BP_REG_PRESENT_POSITION, 6, k_ids, N, r);
-    k->bus_progress++;
     for (j = 0; j < N; j++) {
         bp_bus_reply_t one;
         const bp_bus_reply_t *got = &r[j];
@@ -749,7 +755,6 @@ static void read_arm(bp_kernel_t *k)
             else k->cycle_missed++;
             /* one immediate per-id retry within the cycle (spec B's own rule) */
             bp_bus_read(k->hal, k_ids[j], BP_REG_PRESENT_POSITION, 6, BP_BUS_REPLY_WINDOW_US(6), &one);
-            k->bus_progress++;
             if (one.outcome != BP_BUS_REPLY_OK) {
                 k->missed = (uint8_t)(k->missed | (1u << j));
                 continue;
@@ -807,10 +812,13 @@ static void brown_out(bp_kernel_t *k, uint8_t index, int32_t torque)
 static void watchdogs(bp_kernel_t *k)
 {
     int link, stream, idle;
+    uint8_t torqued = (uint8_t)(k->torque_mask | k->torque_read_mask), failed;
     lock(k);
     link = bp_watch_link_expired(&k->watch, k->board_us);
     stream = bp_watch_stream_expired(&k->watch, k->board_us);
     idle = bp_watch_idle_due(&k->watch, k->board_us);
+    k->watch.idle_failed = (uint8_t)(k->watch.idle_failed & torqued); /* off since, or re-read: counts again */
+    failed = k->watch.idle_failed;
     unlock(k);
     if (link && moving_state(k->state) && !(k->latch & L_LINK_LOST)) {
         k->latch = (uint16_t)(k->latch | L_LINK_LOST);
@@ -826,8 +834,10 @@ static void watchdogs(bp_kernel_t *k)
         latch_set(k, L_TELEOP_LOST, HOLD_COMMANDED);
         event(k, BP_CODE_TELEOP_LOST, 0, 0, 2, 0, 0, 0);
     }
-    if (idle && (k->torque_mask | k->torque_read_mask) && k->state != S_PASSTHROUGH && k->state != S_UPDATE) {
-        uint8_t before = (uint8_t)(k->torque_mask | k->torque_read_mask), still;
+    /* R5 (D1): past the reference every believed-torqued servo is switched off, again and again if a
+     * servo is energised behind the board's back; one that refused it waits for the next reference. */
+    if (idle && (torqued & ~failed) && k->state != S_PASSTHROUGH && k->state != S_UPDATE) {
+        uint8_t before = torqued, still;
         if (mode_state(k->state) || moving_state(k->state)) hold(k, HOLD_COMMANDED);
         bp_exec_clear(&k->exec);
         still = torque_off(k, ALL);
@@ -836,7 +846,7 @@ static void watchdogs(bp_kernel_t *k)
         settle_state(k);
         k->latch = (uint16_t)(k->latch | L_IDLE_TORQUE_OFF);
         lock(k);
-        k->watch.idle_fired = 1;
+        k->watch.idle_failed = still;
         unlock(k);
         event(k, BP_CODE_IDLE_TORQUE_OFF, 0, before, before, 0, 0, 0);
         if (still) event(k, BP_CODE_TORQUE_OFF_FAILED, 0, still, still, 0, 0, 0);
@@ -1013,7 +1023,6 @@ static void cycle(void *ctx)
         return;
     }
     k->cycle++;
-    k->bus_progress++;
     bus_fault_at_start = (k->latch & L_BUS_FAULT) != 0u;
     if ((k->state == S_BUS_SILENT || k->state == S_PROVISION_FAULT) && start - k->probed_at_us >= BP_PROBE_RETRY_US) {
         uint8_t was = k->state;
@@ -1044,7 +1053,7 @@ static void cycle(void *ctx)
         uint8_t warn;
         read_arm(k);
         k->board_us = now_us(k);
-        torque = bp_health_round(&k->health, k->hal, k->cycle, &index, &k->bus_progress);
+        torque = bp_health_round(&k->health, k->hal, k->cycle, &index);
         brown_out(k, index, torque);
         warn = bp_health_warnings(&k->health, index, k->board_us, value);
         if (warn & 1u) event(k, BP_CODE_HEALTH_WARN, 0, (uint8_t)(1u << index), BP_HEALTH_WARN_KIND_TEMPERATURE, value[0], 0, 0);
@@ -1111,7 +1120,7 @@ void bp_kernel_view(bp_kernel_t *k, bp_kernel_view_t *v)
     v->latch = k->latch;
     memcpy(v->goal, k->goal, sizeof v->goal);
     v->cycle = k->cycle;
-    v->bus_progress = k->bus_progress;
+    v->bus_progress = k->hal->progress ? *k->hal->progress : 0u; /* busio's counter (FW-3) */
     v->flash_epoch = k->flash.epoch;
     v->queued = k->q_count;
     unlock(k);

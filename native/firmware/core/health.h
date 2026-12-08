@@ -44,9 +44,8 @@ typedef struct {
 void bp_health_init(bp_health_book_t *h);
 
 /* One round on the bus (bus task): the servo it read into *index, its Torque_Enable (-1: no reply
- * to READ(40)); the misses and corrupt replies are counted. *transactions += the bus transactions. */
-int32_t bp_health_round(bp_health_book_t *h, const bp_hal_t *hal, uint32_t cycle, uint8_t *index,
-                        uint32_t *transactions);
+ * to READ(40)); the misses and corrupt replies are counted (busio counts its transactions). */
+int32_t bp_health_round(bp_health_book_t *h, const bp_hal_t *hal, uint32_t cycle, uint8_t *index);
 
 /* The health_warn kinds due for a servo after its round (bit k-1 = BP_HEALTH_WARN_KIND_k; value[k-1]
  * the reading), each at most once per HEALTH_WARN_EVENT_US. */

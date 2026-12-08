@@ -31,6 +31,7 @@ runner checks at full size (2 000 sequences) — their size is beyond what the r
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import sys
@@ -68,7 +69,10 @@ def out_path(family):
 
 
 def _dump(family, meta, sections):
-    """One vector file: a header, then each section as one row per line (the C scanner reads it)."""
+    """One vector file: a header, then each section as one row per line (the C scanner reads it). A file
+    with fuzz blocks names the arm spec its stored hashes belong to (``_stored``)."""
+    if any(key in BLOCK_PARAMS for key, _rows in sections):
+        meta = {**meta, "arm_spec_digest": spec_digest()}
     lines = ["{", f'"notice": {json.dumps(NOTICE, ensure_ascii=False)},', f'"family": "{family}",']
     for key, value in meta.items():
         lines.append(f'"{key}": {json.dumps(value, ensure_ascii=False)},')
@@ -86,12 +90,23 @@ def _dump(family, meta, sections):
 BLOCK_PARAMS = {"fuzz": 2, "closed_loop": 3, "law": 4}
 
 
+def spec_digest():
+    """A digest of every arm-spec value the references read: a fuzz block's stored hash is reused only
+    under the arm spec it was computed with (FW-8)."""
+    values = {k: getattr(spec, k) for k in dir(spec) if k.isupper()}
+    text = json.dumps(values, sort_keys=True, default=lambda v: sorted(v) if isinstance(v, (set, frozenset)) else str(v))
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
+
+
 def _stored(family):
-    """The committed file's fuzz blocks {(section, params): row} (the fast render reuses them)."""
+    """The committed file's fuzz blocks {(section, params): row} (the fast render reuses them), none when
+    the file was rendered under another arm spec."""
     try:
         with open(out_path(family), encoding="utf-8") as fh:
             doc = json.load(fh)
     except (OSError, ValueError):
+        return {}
+    if doc.get("arm_spec_digest") != spec_digest():
         return {}
     out = {}
     for key, k in BLOCK_PARAMS.items():
@@ -204,9 +219,31 @@ def render_read_fail():
 
 
 # ── setpoint_validate ──────────────────────────────────────────────────────
+# The table the research's 48 frames (and this file's claw and accepted rows below) were written against.
+# Their marked verdicts are checked only while the arm spec still holds it; under another table (gate X3
+# re-derives the speed limits from the first V1 recordings) every frame stays an input and its verdict
+# is the reference's (FW-8).
+PINNED_TABLE = {
+    "windows": ((1024, 3072), (2048, 3967), (2048, 3967), (796, 3300), (1024, 3072), (2048, 3072)),
+    "v_ticks_s": (1698, 2260, 1673, 1105, 1028, 2840),
+    "span_us": (5_000, 100_000),
+    "generator_grace_us": 10_000,
+    "h_tele_us": 30_000,
+}
+
+
+def research_table_holds():
+    """Does the arm spec hold every value the marked verdicts were written against?"""
+    return (tuple(tuple(w) for w in W) == PINNED_TABLE["windows"] and tuple(V) == PINNED_TABLE["v_ticks_s"]
+            and (spec.SPAN_MIN_US, spec.SPAN_MAX_US) == PINNED_TABLE["span_us"]
+            and spec.GENERATOR_GRACE_US == PINNED_TABLE["generator_grace_us"]
+            and spec.H_TELE_US == PINNED_TABLE["h_tele_us"])
+
+
 # The research's 48 representative vectors (sim/out/setpoint_validate.json, revision 2 of
 # docs/plans/2026-12-02-smooth-motion; five arm joints), copied verbatim so the family does not depend
-# on a planning file. Each is extended by the claw (tick 2635, v_ff 0) and keeps its verdict.
+# on a planning file. Each is extended by the claw (tick 2635, v_ff 0) and keeps its verdict under
+# PINNED_TABLE.
 RESEARCH_48 = (
     ("setpoint", (1024, 3967, 1121, 3301, 1862), (-1073, 2260, 0, -1106, -16), 0, "R0"),
     ("setpoint", (99, 3967, 3805, 1186, 1957), (-31382, 1986, 32767, -1105, -32768), 33333, "R0"),
@@ -276,7 +313,8 @@ def claw_only_rows():
     return out
 
 
-def setpoint_rows():
+def _marked_rows():
+    """(mode, q, v, span, marked verdict) of every explicit setpoint row."""
     rows = []
     for mode, q, v, span, verdict in RESEARCH_48:
         rows.append((mode, list(q) + [CLAW_OPEN_TICK], list(v) + [0], span, verdict))
@@ -288,10 +326,25 @@ def setpoint_rows():
     rows.append(("setpoint", list(HOME), [0] * 6, 0, "ok"))
     rows.append(("setpoint", [2048, 2465, 2465, 2048, 2048, 3069], [0] * 5 + [69], 33333, "ok"))
     rows.append(("teleop", list(HOME), [100, -100, 50, -50, 10, 0], 0, "ok"))
+    return rows
+
+
+def research_mismatches():
+    """The rows whose reference verdict differs from the marked one under today's arm spec."""
     out = []
-    for mode, q, v, span, verdict in rows:
-        got, mask = Gn.validate(q, v, span, MODE_CODE[mode])
+    for mode, q, v, span, verdict in _marked_rows():
+        got, _mask = Gn.validate(q, v, span, MODE_CODE[mode])
         if got != verdict:
+            out.append((mode, q, v, span, verdict, got))
+    return out
+
+
+def setpoint_rows():
+    pinned = research_table_holds()
+    out = []
+    for mode, q, v, span, verdict in _marked_rows():
+        got, mask = Gn.validate(q, v, span, MODE_CODE[mode])
+        if pinned and got != verdict:
             raise AssertionError(f"reference verdict {got} for a vector marked {verdict}: {mode} {q} {v} {span}")
         rule = ACCEPT if got == Gn.OK else Gn.RULE_NUMBER[got]
         out.append([MODE_CODE[mode]] + list(q) + list(v) + [span, rule, mask])

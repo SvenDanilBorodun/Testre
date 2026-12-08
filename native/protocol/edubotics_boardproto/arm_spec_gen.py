@@ -100,3 +100,12 @@ WINDOWS = ((1024, 3072), (2048, 4095), (2048, 4095), (796, 3300), (1024, 3072), 
 LEADER_WINDOWS = ((1024, 3072), (2048, 4095), (2048, 4095), (796, 3300), (1024, 3072), (2048, 3072))
 MAX_TORQUE_EXPECTED = (800, 800, 800, 800, 800, 150)
 SETPOINT_WINDOWS = ((1024, 3072), (2048, 3967), (2048, 3967), (796, 3300), (1024, 3072), (2048, 3072))
+
+# The hash of every constant above (owner decision D6): the board sends its own in ARM_SPEC after
+# every HELLO_ACK of an arm-link session; the arm link refuses a board whose value differs.
+ARM_SPEC_HASH = bytes.fromhex("f6b5615224e4e668")
+
+
+def arm_spec_matches(arm_spec_hash) -> bool:
+    """True when a board's ``ARM_SPEC.arm_spec_hash`` is this build's arm spec (8 bytes, equal)."""
+    return isinstance(arm_spec_hash, (bytes, bytearray)) and bytes(arm_spec_hash) == ARM_SPEC_HASH

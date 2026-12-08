@@ -15,6 +15,7 @@ from __future__ import annotations
 import os
 import sys
 import unittest
+from fractions import Fraction
 
 _REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 for _p in (os.path.join(_REPO, "native", "devboard"), os.path.join(_REPO, "native", "protocol"),
@@ -48,7 +49,8 @@ class AckCase(unittest.TestCase):
         self.assertEqual(self.client.connect().code, "ok")
 
     def now_ms(self):
-        return self.clock.monotonic_ns() / MS
+        # exact (a Fraction): a float difference of two absolute times can land a hair under a bound
+        return Fraction(self.clock.monotonic_ns(), MS)
 
     def wait(self, pending, limit_s=5.0):
         end = self.clock.monotonic_ns() + int(limit_s * 1e9)

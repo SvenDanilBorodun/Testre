@@ -35,7 +35,10 @@
 #include "watchdog.h"
 
 #define BP_KCMD_QUEUE 16
-#define BP_KCMD_MEMORY 16
+/* The duplicate memory outlasts a full queue (FW-1): a still-queued command keeps its slot until its
+ * ACK, a busy refusal takes none, so at most BP_KCMD_QUEUE slots are ever queued and a new id always
+ * finds a free or an answered slot (the oldest answered one is reused). */
+#define BP_KCMD_MEMORY 32
 
 typedef struct {
     void *ctx;
@@ -51,6 +54,7 @@ typedef struct {
 
 typedef struct {
     uint32_t cmd_id;
+    uint32_t stamp; /* when it was taken (bp_kernel_t.mem_stamp): the oldest answered slot is reused */
     uint16_t result, detail;
     uint8_t state; /* 0 free, 1 queued (no ACK yet), 2 answered */
 } bp_kmem_t;
@@ -65,7 +69,7 @@ typedef struct bp_kernel {
     bp_kcmd_t queue[BP_KCMD_QUEUE];
     uint8_t q_head, q_count;
     bp_kmem_t mem[BP_KCMD_MEMORY];
-    uint8_t mem_next;
+    uint32_t mem_stamp;
     uint32_t session;            /* counts HELLOs */
     bp_watch_t watch;            /* the HEARTBEAT clocks and the CONFIG'd timeouts */
     bp_gen_inbox_t inbox;        /* the newest accepted SETPOINT frame */
@@ -95,7 +99,6 @@ typedef struct bp_kernel {
     bp_health_book_t health;
     uint8_t key_low, key_high, key_down;
     uint32_t cycle;
-    uint32_t bus_progress;
     int64_t probed_at_us;
     int64_t board_us;            /* this cycle's read completion */
     int64_t sp_event_us;         /* the last setpoint_refused event (-1: never) */

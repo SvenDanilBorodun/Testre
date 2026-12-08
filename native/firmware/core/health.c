@@ -34,7 +34,7 @@ static void count_reply(bp_health_book_t *h, const bp_bus_reply_t *r)
     if (r->outcome == BP_BUS_REPLY_CORRUPT && h->bus_corrupt < UINT16_MAX) h->bus_corrupt++;
 }
 
-int32_t bp_health_round(bp_health_book_t *h, const bp_hal_t *hal, uint32_t cycle, uint8_t *index, uint32_t *transactions)
+int32_t bp_health_round(bp_health_book_t *h, const bp_hal_t *hal, uint32_t cycle, uint8_t *index)
 {
     bp_bus_reply_t r;
     uint8_t i = h->next;
@@ -53,14 +53,12 @@ int32_t bp_health_round(bp_health_book_t *h, const bp_hal_t *hal, uint32_t cycle
     } else {
         count_reply(h, &r);
     }
-    (*transactions)++;
     if (bp_bus_read(hal, k_ids[i], BP_REG_TORQUE_ENABLE, 1, BP_BUS_REPLY_WINDOW_US(1), &r) == 0) {
         torque = r.data[0];
         s->torque_enable = r.data[0];
     } else {
         count_reply(h, &r);
     }
-    (*transactions)++;
     return torque;
 }
 

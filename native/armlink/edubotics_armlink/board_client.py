@@ -1,0 +1,610 @@
+# Copyright 2026 Sven Danil Borodun (EduBotics). All rights reserved.
+#
+# Proprietary and confidential. Licensed under the EduBotics End-User
+# Licence Agreement; see LICENSE at the repository root.
+"""The board client: the arm link's session with the HAT (A) firmware (spec B, B13a; appendix protocol §2,
+§3.1–§3.4).
+
+**Connecting.** PROBE, repeated every 150 ms until PROBE_ACK; the version choice — the highest protocol
+both the app (N and N−1) and the firmware speak; none in common is ``app_too_old`` / ``firmware_too_old``
+and nothing more is sent; then HELLO with a fresh random nonce. A refused HELLO_ACK ends with its refuse
+code; an accepted one whose ``schema_hash`` is not this build's for that version ends with
+``schema_mismatch`` and the client uses no session (FX-A8). An update-only session (``host_kind`` 4 at the
+firmware's ``proto_max``) is always possible and exempt from the hash (FX-A2).
+
+**Commands.** ``cmd_id`` from one counter for the client's life (never 0; it wraps after 2³²−1); the ACK deadline
+and re-send budget of each type come from ``bp_schema`` (FX-A3); a re-send repeats the same ``cmd_id`` and
+an ACK matches its ``cmd_id``, whichever send it answers. A spent budget reports ``busy`` and drops the
+session: the link goes ``connecting`` and PROBE + HELLO run again. A command not answered before a new HELLO
+is reported ``busy`` and never sent in the new session (FX-C14).
+
+**Every new session** — after a board reset, a spent budget or any other re-HELLO — first re-applies the
+client's CONFIG (per key the tightest value a CONFIG was accepted with; the collision scope as the union of
+every accepted scope; FX-E8) before anything is forwarded: samples received meanwhile are dropped and
+counted, events wait and follow in order, requests are refused ``busy``. A new ``boot_id`` delivers the
+board's EVENT ``boot`` before the first sample of the new epoch (FX-A6; were that frame lost, one is made
+from HELLO_ACK). An arm-link session in which nothing arrives for ``SILENCE_S`` while no flash command is
+pending (a flash write stalls the board) counts as lost too, as does an ERROR ``session``.
+
+**Time.** A frame's ``arrival_mono_ns`` is the transport's stamp of the read that completed it, taken
+before anything is decoded; every timer reads the injected clock (FX-E3). **Board LOG** text keeps only
+printable ASCII: every other byte becomes ``?`` before it reaches the log (FX-G3).
+
+**Threads.** ``start()`` runs the transport's reader thread, which feeds the client; without it (tests),
+the waiting calls pump the transport themselves. Callbacks (``on_state``, ``on_health``, ``on_event``,
+``on_link_state``) run on the feeding thread, outside the client's lock, one at a time and in arrival
+order; they must not block.
+"""
+
+from __future__ import annotations
+
+import logging
+import secrets
+import threading
+from typing import NamedTuple, Optional
+
+from edubotics_boardproto import _generated as G
+from edubotics_boardproto import codes as _codes
+from edubotics_boardproto import frame, pack, unpack
+
+from . import clock as _clock
+from .transport import LINK_BAUD
+
+BP_PROTOCOL_VERSION = G.BP_PROTOCOL_VERSION
+PROBE_RETRY_S = 0.15            # a PROBE_ACK comes within 150 ms (appendix protocol §4.2)
+HELLO_REPLY_S = 0.15            # a HELLO_ACK too; else PROBE again
+SILENCE_S = 0.5                 # an arm-link session with no frame for this long is gone (STATE is 100 Hz)
+CONNECT_TIMEOUT_S = 2.0
+
+_NS_PER_S = 1_000_000_000
+_NS_PER_MS = 1_000_000
+
+log = logging.getLogger("edubotics_armlink.board")
+
+_CODE_NAME = {c.value: c.name for c in _codes.CODES}
+_CODE_NAME[_codes.RESULT_OK] = "ok"
+_LOG_LEVELS = {1: logging.INFO, 2: logging.WARNING}
+_NOT_PRINTABLE = {i: "?" for i in range(0x100) if not 0x20 <= i <= 0x7E}
+_SCOPE_BITS = G.BITS["collision_scope"]
+_CONFIG_KEYS = G.ENUMS["config_key"]
+_FINAL = ("ready", "refused", "failed", "closed")
+
+
+def code_name(value: int) -> str:
+    return _CODE_NAME.get(value, str(value))
+
+
+def sanitise_log_text(text: str) -> str:
+    """Board LOG text as one printable line: every character outside 0x20–0x7E becomes ``?``."""
+    return text.translate(_NOT_PRINTABLE)
+
+
+def choose_protocol(app: int, fw_min: int, fw_max: int):
+    """``(version, None)``: the highest version an app of protocol ``app`` (which also speaks ``app − 1``,
+    never below 1) and a firmware of ``fw_min..fw_max`` share; else ``(None, refusal code)``."""
+    low = max(max(1, app - 1), fw_min)
+    high = min(app, fw_max)
+    if low <= high:
+        return high, None
+    return None, "app_too_old" if fw_min > app else "firmware_too_old"
+
+
+class Received(NamedTuple):
+    """A STATE, HEALTH or EVENT the board sent, with the arm link's stamp and the session's ``boot_id``."""
+    name: str
+    fields: dict
+    arrival_mono_ns: int
+    boot_id: int
+
+
+class Result(NamedTuple):
+    """The answer to a command: ``code`` ``"ok"`` or a code name, the ACK's ``detail``, and the other frames
+    that carried its ``cmd_id`` before the ACK (a PROV_CHALLENGE_ACK, DIAG_STATE_RING_ITEMs, …)."""
+    code: str
+    detail: int = 0
+    replies: tuple = ()
+
+    @property
+    def ok(self) -> bool:
+        return self.code == "ok"
+
+
+class ConnectResult(NamedTuple):
+    code: str
+    probe_ack: Optional[dict] = None
+    hello_ack: Optional[dict] = None
+
+
+class Session(NamedTuple):
+    proto: int
+    host_kind: int
+    nonce: int
+    boot_id: int
+    update_only: bool
+    hello_ack: dict
+
+
+class Pending:
+    """One command on its way: its result is set exactly once."""
+
+    __slots__ = ("name", "fields", "cmd_id", "deadline_ms", "deadline_ns", "resends_left", "flash", "config",
+                 "replies", "result")
+
+    def __init__(self, name, fields, cmd_id, rule=None, config=None):
+        self.name = name
+        self.fields = fields
+        self.cmd_id = cmd_id
+        self.deadline_ms = 0 if rule is None else G.ack_deadline_ms(name, fields)
+        self.deadline_ns = 0
+        self.resends_left = 0 if rule is None else rule["resends"]
+        self.flash = rule is not None and rule["class"] == "flash"
+        self.config = config
+        self.replies = []
+        self.result = None
+
+    @property
+    def done(self) -> bool:
+        return self.result is not None
+
+
+class BoardClient:
+    """The session with one board over one transport (spec B, B13a)."""
+
+    def __init__(self, transport, *, clock=_clock.SYSTEM, protocol=BP_PROTOCOL_VERSION,
+                 host_kind=G.HOST_KIND_ARMLINK, schema_hashes=None, on_state=None, on_health=None,
+                 on_event=None, on_link_state=None):
+        self._transport = transport
+        self._clock = clock
+        self._protocol = protocol
+        self._host_kind = host_kind
+        self._hashes = dict(G.SCHEMA_HASHES if schema_hashes is None else schema_hashes)
+        self._callbacks = {"STATE": on_state, "HEALTH": on_health, "EVENT": on_event}
+        self._on_link_state = on_link_state
+        self._lock = threading.Lock()
+        self._cond = threading.Condition(self._lock)
+        self._deliver_lock = threading.RLock()
+        self._delivering = None
+        self._out = []
+        self._decoder = frame.StreamDecoder()
+        self._reader = False
+        self._phase = "idle"            # idle, probing, hello, reapplying, ready, refused, failed, closed
+        self._update_only = False
+        self._timer_ns = None           # probing: the next PROBE; hello: give the HELLO up
+        self._hello_nonce = 0
+        self._hello_proto = 0
+        self._probe_ack = None
+        self._hello_ack = None
+        self._refusal = None
+        self.session: Optional[Session] = None
+        self.link_state = "absent"
+        self._link = None
+        self._boot_id = None
+        self._boot_due = False
+        self._held_events = []
+        self._reapply = set()
+        self._config = {}
+        self._pending = {}
+        self._next_cmd_id = 1
+        self._seq = 0
+        self._flushed = False
+        self._last_rx_ns = 0
+        self._stats = dict.fromkeys(("bad_frames", "bad_messages", "stale_acks", "stale_hello_acks", "resends",
+                                     "busy", "samples_dropped", "heartbeats_dropped", "sessions", "boot_made",
+                                     "config_refused"), 0)
+
+    # ── public ─────────────────────────────────────────────────────────────
+    def start(self) -> None:
+        """Read the transport on its own thread from now on."""
+        self._reader = True
+        self._transport.start_reader(self.feed, self._on_transport_error)
+
+    def connect(self, update_only: bool = False, timeout_s: float = CONNECT_TIMEOUT_S) -> ConnectResult:
+        """A new session (any running one ends first); ``update_only``: ``host_kind`` 4 at the firmware's
+        ``proto_max``. ``no_board`` when nothing answered within ``timeout_s``."""
+        with self._lock:
+            if self._phase == "closed":
+                return ConnectResult("no_board")
+            self._update_only = update_only
+            self._probe_ack = self._hello_ack = self._refusal = None
+            self._transport.set_baudrate(LINK_BAUD)
+            self._start_connect("ok")
+        self._flush_out()
+        deadline = self._clock.monotonic_ns() + int(timeout_s * _NS_PER_S)
+        self._wait_for(lambda: self._phase in _FINAL, deadline)
+        with self._lock:
+            if self._phase == "ready":
+                result = ConnectResult("ok", self._probe_ack, self._hello_ack)
+            elif self._phase in _FINAL:
+                result = ConnectResult(self._refusal or "no_board", self._probe_ack, self._hello_ack)
+            else:
+                self._phase = "idle"
+                self._timer_ns = None
+                self._set_link("absent", "no_board")
+                result = ConnectResult("no_board", self._probe_ack, self._hello_ack)
+        self._flush_out()
+        return result
+
+    def submit(self, name: str, fields: Optional[dict] = None) -> Pending:
+        """Send command ``name`` now (its ``cmd_id`` is allocated here); without a ready session it is
+        answered ``busy`` at once and never sent."""
+        with self._lock:
+            if self._phase != "ready":
+                pending = self._refused_now(name, fields)
+            else:
+                pending = self._submit_locked(name, dict(fields or {}))
+        self._flush_out()
+        return pending
+
+    def command(self, name: str, fields: Optional[dict] = None) -> Result:
+        """``submit`` and wait for the answer (an ACK, or ``busy`` once the budget is spent)."""
+        pending = self.submit(name, fields)
+        self._wait_for(lambda: pending.done)
+        return pending.result
+
+    def config_tighten(self, key: str, value) -> Result:
+        """CONFIG ``key`` (a ``config_key`` name) = ``value``; ``collision_scope_add`` also takes scope names.
+        Accepted values are remembered and re-applied in every new session (FX-E8)."""
+        key_id = _CONFIG_KEYS[key]
+        if key == "collision_scope_add" and not isinstance(value, int):
+            names = (value,) if isinstance(value, str) else tuple(value)
+            value = 0
+            for scope in names:
+                value |= 1 << _SCOPE_BITS[scope]
+        with self._lock:
+            if self._phase != "ready":
+                pending = self._refused_now("CONFIG", {})
+            else:
+                pending = self._submit_locked("CONFIG", {"key": key_id, "value": value}, config=(key_id, value))
+        self._flush_out()
+        self._wait_for(lambda: pending.done)
+        return pending.result
+
+    def heartbeat(self) -> bool:
+        """One board HEARTBEAT of this session; ``False`` when there is no session to send it in."""
+        with self._lock:
+            if self.session is None or self._phase not in ("reapplying", "ready"):
+                self._stats["heartbeats_dropped"] += 1
+                return False
+            sent = self._send("HEARTBEAT", {"session_nonce": self.session.nonce})
+        self._flush_out()
+        return sent
+
+    def pump(self) -> None:
+        """One read of the transport (at most its read timeout) and everything it completes."""
+        try:
+            data, arrival_ns = self._transport.read_chunk()
+        except OSError as exc:
+            self._on_transport_error(exc)
+            return
+        self.feed(data, arrival_ns)
+
+    def feed(self, data: bytes, arrival_ns: int) -> None:
+        """Bytes from the board read at ``arrival_ns`` (empty: the read timed out); then the timers."""
+        with self._lock:
+            if self._phase == "closed":
+                return
+            if data:
+                for event in self._decoder.feed_events(data):
+                    if event.kind != "frame":
+                        self._stats["bad_frames"] += 1
+                        continue
+                    try:
+                        name, fields = unpack(event.packet)
+                    except G.MessageError:
+                        self._stats["bad_messages"] += 1
+                        continue
+                    self._last_rx_ns = arrival_ns
+                    self._on_frame(name, fields, arrival_ns)
+            self._tick(arrival_ns)
+            self._cond.notify_all()
+        self._flush_out()
+
+    def stats(self) -> dict:
+        with self._lock:
+            return dict(self._stats)
+
+    def close(self) -> None:
+        """End the session's use: every pending command ``busy``, the reader stopped, the port closed."""
+        with self._lock:
+            self._drop_session()
+            self._phase = "closed"
+            self._timer_ns = None
+            self._set_link("absent", "ok")
+            self._cond.notify_all()
+        self._flush_out()
+        self._transport.close()
+
+    # ── connecting ─────────────────────────────────────────────────────────
+    def _start_connect(self, cause: str) -> None:
+        self._drop_session()
+        self._phase = "probing"
+        self._set_link("connecting", cause)
+        if self._send("PROBE", {}):
+            self._timer_ns = self._clock.monotonic_ns() + int(PROBE_RETRY_S * _NS_PER_S)
+
+    def _on_probe_ack(self, fields: dict) -> None:
+        if self._phase != "probing":
+            return
+        self._probe_ack = fields
+        if self._update_only:
+            proto = fields["proto_max"]
+        else:
+            proto, refusal = choose_protocol(self._protocol, fields["proto_min"], fields["proto_max"])
+            if refusal is not None:
+                self._refuse(refusal)
+                return
+        nonce = 0
+        while nonce == 0:
+            nonce = secrets.randbits(32)
+        self._hello_nonce = nonce
+        self._hello_proto = proto
+        self._phase = "hello"
+        kind = G.HOST_KIND_UPDATE_ONLY if self._update_only else self._host_kind
+        if self._send("HELLO", {"proto": proto, "host_kind": kind, "session_nonce": nonce}):
+            self._timer_ns = self._clock.monotonic_ns() + int(HELLO_REPLY_S * _NS_PER_S)
+
+    def _on_hello_ack(self, fields: dict, arrival_ns: int) -> None:
+        if self._phase != "hello" or fields["session_nonce"] != self._hello_nonce:
+            self._stats["stale_hello_acks"] += 1
+            return
+        self._hello_ack = fields
+        if not fields["proto_accepted"]:
+            self._refuse(code_name(fields["refuse_code"]))
+            return
+        if fields["proto_accepted"] != self._hello_proto:
+            self._refuse("session")
+            return
+        if not self._update_only and self._hashes.get(self._hello_proto) != bytes(fields["schema_hash"]):
+            self._refuse("schema_mismatch")
+            return
+        if self._boot_id is not None and fields["boot_id"] != self._boot_id:
+            self._boot_due = True
+        self._boot_id = fields["boot_id"]
+        kind = G.HOST_KIND_UPDATE_ONLY if self._update_only else self._host_kind
+        self.session = Session(self._hello_proto, kind, self._hello_nonce, fields["boot_id"], self._update_only,
+                               fields)
+        self._stats["sessions"] += 1
+        self._timer_ns = None
+        self._last_rx_ns = arrival_ns
+        self._phase = "reapplying"
+        if not self._update_only:
+            for key_id, value in self._config.items():
+                pending = self._submit_locked("CONFIG", {"key": key_id, "value": value})
+                if self._phase != "reapplying":   # the port failed
+                    return
+                self._reapply.add(pending.cmd_id)
+        if not self._reapply:
+            self._become_ready()
+
+    def _become_ready(self) -> None:
+        self._phase = "ready"
+        self._set_link("ok", "ok")
+        held, self._held_events = self._held_events, []
+        for received in held:
+            self._deliver_event(received)
+
+    def _refuse(self, code: str) -> None:
+        self._phase = "refused"
+        self._refusal = code
+        self._timer_ns = None
+        self.session = None
+        self._set_link("lost", code)
+
+    def _lose_session(self, cause: str) -> None:
+        log.warning("board session lost (%s); connecting again", cause)
+        self._start_connect(cause)
+
+    def _drop_session(self) -> None:
+        """Every command of the session ends ``busy``; events held for the session are delivered."""
+        pending, self._pending = self._pending, {}
+        self._reapply = set()
+        for p in pending.values():
+            p.result = Result("busy", 0, tuple(p.replies))
+            self._stats["busy"] += 1
+        self.session = None
+        held, self._held_events = self._held_events, []
+        for received in held:
+            self._deliver_event(received)
+
+    # ── commands ───────────────────────────────────────────────────────────
+    def _refused_now(self, name: str, fields) -> Pending:
+        if name not in G.ACK_RULES:
+            raise ValueError(f"{name} is not a command")
+        pending = Pending(name, fields, 0)
+        pending.result = Result("busy")
+        self._stats["busy"] += 1
+        return pending
+
+    def _submit_locked(self, name: str, fields: dict, config=None) -> Pending:
+        rule = G.ACK_RULES.get(name)
+        if rule is None:
+            raise ValueError(f"{name} is not a command")
+        cmd_id = self._next_cmd_id
+        self._next_cmd_id = cmd_id % 0xFFFFFFFF + 1
+        fields["cmd_id"] = cmd_id
+        pending = Pending(name, fields, cmd_id, rule, config)
+        pending.deadline_ns = self._clock.monotonic_ns() + pending.deadline_ms * _NS_PER_MS
+        self._pending[cmd_id] = pending
+        self._send(name, fields)
+        return pending
+
+    def _complete(self, pending: Pending, code: str, detail: int) -> None:
+        pending.result = Result(code, detail, tuple(pending.replies))
+        if code == "ok" and pending.config is not None:
+            key_id, value = pending.config
+            old = self._config.get(key_id)
+            if key_id == _CONFIG_KEYS["collision_scope_add"]:
+                self._config[key_id] = value | (old or 0)
+            else:
+                self._config[key_id] = value if old is None else min(old, value)
+        if pending.cmd_id in self._reapply:
+            self._reapply.discard(pending.cmd_id)
+            if code not in ("ok", "config_loosen"):  # a tighter value already in force is fine
+                self._stats["config_refused"] += 1
+                log.warning("re-applying CONFIG %s was refused: %s", pending.fields, code)
+            if not self._reapply and self._phase == "reapplying":
+                self._become_ready()
+
+    def _tick(self, now_ns: int) -> None:
+        if self._timer_ns is not None and now_ns >= self._timer_ns:
+            if self._phase == "probing":
+                self._send("PROBE", {})
+                self._timer_ns = now_ns + int(PROBE_RETRY_S * _NS_PER_S)
+            elif self._phase == "hello":
+                self._phase = "probing"
+                self._send("PROBE", {})
+                self._timer_ns = now_ns + int(PROBE_RETRY_S * _NS_PER_S)
+        for pending in list(self._pending.values()):
+            if now_ns < pending.deadline_ns or pending.cmd_id not in self._pending:
+                continue
+            if pending.resends_left > 0:
+                pending.resends_left -= 1
+                pending.deadline_ns = now_ns + pending.deadline_ms * _NS_PER_MS
+                self._stats["resends"] += 1
+                self._send(pending.name, pending.fields)
+            else:
+                log.warning("%s (cmd_id %d) was never answered", pending.name, pending.cmd_id)
+                self._lose_session("busy")
+                return
+        if (self._phase in ("reapplying", "ready") and self._host_kind == G.HOST_KIND_ARMLINK
+                and not self._update_only and not any(p.flash for p in self._pending.values())
+                and now_ns - self._last_rx_ns >= int(SILENCE_S * _NS_PER_S)):
+            self._lose_session("session")
+
+    # ── what the board sent ────────────────────────────────────────────────
+    def _on_frame(self, name: str, fields: dict, arrival_ns: int) -> None:
+        if name in ("STATE", "HEALTH"):
+            self._on_sample(name, fields, arrival_ns)
+        elif name == "EVENT":
+            received = Received(name, fields, arrival_ns, self._boot_id)
+            if self._phase == "reapplying":
+                self._held_events.append(received)
+            elif self._phase == "ready":
+                self._deliver_event(received)
+        elif name == "ACK":
+            pending = self._pending.pop(fields["cmd_id"], None)
+            if pending is None:
+                self._stats["stale_acks"] += 1
+            else:
+                self._complete(pending, code_name(fields["result"]), fields["detail"])
+        elif name == "ERROR":
+            self._on_error(fields)
+        elif name == "LOG":
+            text = sanitise_log_text(fields["text"])
+            log.log(_LOG_LEVELS.get(fields["level"], logging.INFO), "board log: %s", text)
+        elif name == "PROBE_ACK":
+            self._on_probe_ack(fields)
+        elif name == "HELLO_ACK":
+            self._on_hello_ack(fields, arrival_ns)
+        elif fields.get("cmd_id") in self._pending:
+            self._pending[fields["cmd_id"]].replies.append((name, fields))
+
+    def _on_sample(self, name: str, fields: dict, arrival_ns: int) -> None:
+        if self._phase != "ready":
+            self._stats["samples_dropped"] += 1
+            return
+        if self._boot_due:
+            ack = self.session.hello_ack
+            log.warning("EVENT boot of boot_id %08x did not arrive; delivered from HELLO_ACK", self._boot_id)
+            self._stats["boot_made"] += 1
+            made = {"board_us": 0, "code": _codes.BOOT, "cmd_id": 0, "joint_mask": 0, "reserved": 0,
+                    "data": [ack["reset_reason"], ack["torque_mask"], 0, 0]}
+            self._deliver_event(Received("EVENT", made, arrival_ns, self._boot_id))
+        self._queue(self._callbacks[name], Received(name, fields, arrival_ns, self._boot_id))
+
+    def _deliver_event(self, received: Received) -> None:
+        if received.fields["code"] == _codes.BOOT:
+            self._boot_due = False
+        self._queue(self._callbacks["EVENT"], received)
+
+    def _on_error(self, fields: dict) -> None:
+        code = code_name(fields["code"])
+        if fields["code"] == _codes.SESSION and self._phase in ("reapplying", "ready"):
+            self._lose_session("session")
+            return
+        pending = self._pending.pop(fields["related_cmd_id"], None) if fields["related_cmd_id"] else None
+        if pending is not None:
+            self._complete(pending, code, 0)
+        else:
+            log.warning("board error %s for message type 0x%02x", code, fields["related_type"])
+
+    # ── plumbing ───────────────────────────────────────────────────────────
+    def _send(self, name: str, fields: dict) -> bool:
+        wire = frame.encode_frame(pack(name, fields, self._seq))
+        self._seq = (self._seq + 1) & 0xFFFF
+        if not self._flushed:
+            wire = frame.FLUSH + wire
+            self._flushed = True
+        try:
+            self._transport.write(wire)
+        except OSError as exc:
+            self._fail(exc)
+            return False
+        return True
+
+    def _fail(self, exc: Exception) -> None:
+        log.error("the board's port failed: %s", exc)
+        self._drop_session()
+        self._phase = "failed"
+        self._refusal = "no_board"
+        self._timer_ns = None
+        self._set_link("lost", "no_board")
+
+    def _on_transport_error(self, exc: Exception) -> None:
+        with self._lock:
+            if self._phase != "closed":
+                self._fail(exc)
+            self._cond.notify_all()
+        self._flush_out()
+
+    def _set_link(self, state: str, code: str) -> None:
+        self.link_state = state
+        if (state, code) != self._link:
+            self._link = (state, code)
+            self._queue(self._on_link_state, state, code)
+
+    def _queue(self, callback, *args) -> None:
+        if callback is not None:
+            self._out.append((callback, args))
+
+    def _flush_out(self) -> None:
+        """Run the queued callbacks in order, one thread at a time (a callback's own calls add to the queue
+        and are run by the loop already running, never nested ahead of it)."""
+        me = threading.get_ident()
+        if self._delivering == me:
+            return
+        with self._deliver_lock:
+            self._delivering = me
+            try:
+                while True:
+                    with self._lock:
+                        batch, self._out = self._out, []
+                    if not batch:
+                        return
+                    for callback, args in batch:
+                        callback(*args)
+            finally:
+                self._delivering = None
+
+    def _wait_for(self, done, deadline_ns=None) -> bool:
+        """Until ``done()``: on the reader thread's progress, or (no reader) by pumping the transport."""
+        if self._reader:
+            with self._cond:
+                while not done():
+                    if deadline_ns is None:
+                        self._cond.wait()
+                        continue
+                    left = (deadline_ns - self._clock.monotonic_ns()) / _NS_PER_S
+                    if left <= 0:
+                        return False
+                    self._cond.wait(left)
+                return True
+        while True:
+            with self._lock:
+                if done():
+                    return True
+                if self._phase == "closed":
+                    return False
+            if deadline_ns is not None and self._clock.monotonic_ns() >= deadline_ns:
+                return False
+            self.pump()

@@ -25,6 +25,14 @@ the board sent decoded with its board time); ``SoftBoard.serial()`` a pyserial-s
 clock (``read`` with a ``timeout`` runs the board until the bytes come); ``serve_socket`` serves the link
 on ``socket://127.0.0.1:<port>`` (wall clock, dev use).
 
+For a host program under test (the arm link's board client, B13a): ``host_frames`` lists every frame the
+board received; ``answer_late(name, delay_us)`` delivers every ACK of the next command of that type
+``delay_us`` late on the link, or never with ``None`` (the board applies and answers as always; only the
+delivery is late, as a stalled link task or a lost frame would make it); ``inject_log`` puts a LOG frame of
+any text on the link as the firmware could send it; ``host_clock()`` is the host's clock on the same time
+line (``sleep`` runs the board meanwhile); ``ShiftedSoftBoardSerial`` shows the board as a firmware of
+another protocol range. None of these is in the trace: they change what reaches the host, never the core.
+
 Every scenario can record a trace (``trace=True``; ``save_trace``): each top-level call (a reset, link
 bytes, a bus tick) and each HAL call with its inputs and outputs, one record per line —
 ``I <boot_id> <boot_count> <reset_reason> <attach>``, ``R <hex>``, ``K``, ``N <t>``, ``S <hex>``,
@@ -166,6 +174,11 @@ class SoftBoard:
         self._chunks = []                # (board µs, bytes) written, not yet decoded
         self._decoder = frame.StreamDecoder()
         self._unread = bytearray()       # bytes for the serial port's reader
+        self.host_frames = []            # every frame the board received: (board µs, name, fields, sim µs)
+        self._host_decoder = frame.StreamDecoder()
+        self._late_next = {}             # message name -> delay (µs, None = never) for its next command
+        self._late_ids = {}              # cmd_id -> delay of every ACK of that command
+        self._held = []                  # (sim µs it reaches the host, bytes) of ACKs delivered late
         self._hung_until = None
         self._flash_pending = 0
         self._flash_sectors = 1
@@ -193,7 +206,25 @@ class SoftBoard:
         raw = ctypes.string_at(data, n)
         self._rec("W", raw.hex())
         self._chunks.append((self.clock.now_us - self._epoch, raw, self.clock.now_us))
-        self._unread += raw
+        delay = self._late_ack_delay(raw)
+        if delay is False:
+            self._unread += raw
+        elif delay is not None:
+            self._held.append((self.clock.now_us + delay, raw))
+
+    def _late_ack_delay(self, raw):
+        """False: deliver now; else the delay (µs, None = never) of an ACK of a command answered late.
+        The board writes every frame whole, one per call."""
+        if not self._late_ids or len(raw) < 2:
+            return False
+        try:
+            packet = frame.decode_frame(raw[:-1])
+        except frame.FrameError:
+            return False
+        if packet.type != G.TYPE_ACK:
+            return False
+        _name, fields = unpack(packet)
+        return self._late_ids.get(fields["cmd_id"], False)
 
     def _hal_bus_send(self, data, n):
         raw = ctypes.string_at(data, n)
@@ -259,6 +290,12 @@ class SoftBoard:
         while True:
             hung = self._hung_until is not None and self._next_tick < self._hung_until
             nxt = self._hung_until if hung else self._next_tick
+            release = self.next_release_us()
+            if release is not None and release <= min(nxt, board_us):
+                self._sample_until(release)
+                self.clock.advance_to(release + self._epoch)
+                self._release_held()
+                continue
             if nxt > board_us:
                 break
             self._sample_until(nxt)
@@ -270,6 +307,18 @@ class SoftBoard:
             self.tick()
         self._sample_until(board_us)
         self.clock.advance_to(board_us + self._epoch)
+        self._release_held()
+
+    def next_release_us(self):
+        """Board time at which the next late ACK reaches the host (None: none waits)."""
+        return min(t for t, _raw in self._held) - self._epoch if self._held else None
+
+    def _release_held(self):
+        due = [(t, raw) for t, raw in self._held if t <= self.clock.now_us]
+        if due:
+            self._held = [(t, raw) for t, raw in self._held if t > self.clock.now_us]
+            for _t, raw in sorted(due, key=lambda item: item[0]):
+                self._unread += raw
 
     def advance(self, dt_us: int):
         self.advance_to(self.now_us + int(dt_us))
@@ -330,7 +379,30 @@ class SoftBoard:
         """Host bytes reaching the board now."""
         data = bytes(data)
         self._rec("R", data.hex())
+        for packet in self._host_decoder.feed(data):
+            try:
+                name, fields = unpack(packet)
+            except ValueError:
+                name, fields = None, {"type": packet.type, "payload": packet.payload}
+            self.host_frames.append((self.now_us, name, fields, self.clock.now_us))
+            if name in self._late_next and "cmd_id" in fields:
+                self._late_ids[fields["cmd_id"]] = self._late_next.pop(name)
         self.lib.bp_sb_link_rx(self._sb, data, len(data))
+
+    def answer_late(self, name: str, delay_us):
+        """Every ACK of the next ``name`` command (by its cmd_id, re-sends included) reaches the host
+        ``delay_us`` after the board wrote it; ``None``: never. The board applies the command as always."""
+        self._late_next[name] = None if delay_us is None else int(delay_us)
+
+    def inject_log(self, text: str, level: int = 1):
+        """A LOG frame with ``text`` (latin-1, ≤ 200 bytes) on the link now, as the firmware could send it."""
+        raw = frame.encode_frame(pack("LOG", {"level": level, "text": text}))
+        self._chunks.append((self.now_us, raw, self.clock.now_us))
+        self._unread += raw
+
+    def host_clock(self):
+        """The host's clock on the board's time line: ``monotonic_ns`` reads it, ``sleep`` runs the board."""
+        return _HostClock(self)
 
     def received(self):
         """Every frame the board has sent, decoded: [(board µs, name, fields, sim µs)]."""
@@ -458,6 +530,21 @@ class Host:
         return self.named("STATE")
 
 
+class _HostClock:
+    """The host's monotonic clock on the soft board's simulated time line (µs resolution)."""
+
+    def __init__(self, sb: SoftBoard):
+        self.sb = sb
+
+    def monotonic_ns(self) -> int:
+        return self.sb.clock.now_us * 1000
+
+    def sleep(self, seconds: float):
+        if seconds < 0:
+            raise ValueError("sleep length must be non-negative")
+        self.sb.advance(int(round(seconds * 1e6)))
+
+
 class SoftBoardSerial:
     """The host end of the soft board's link, pyserial-shaped, on the soft board's clock: ``write``
     reaches the board at once, ``read`` returns what the board sent and, while too little has arrived
@@ -472,9 +559,13 @@ class SoftBoardSerial:
         self.dtr = False
         self.rts = False
 
+    def _pending(self) -> bytearray:
+        """The bytes ready for the host."""
+        return self.sb._unread
+
     @property
     def in_waiting(self):
-        return len(self.sb._unread)
+        return len(self._pending())
 
     def write(self, data):
         self.sb.link_rx(bytes(data))
@@ -487,17 +578,60 @@ class SoftBoardSerial:
         if size <= 0:
             return b""
         deadline = None if self.timeout is None else self.sb.now_us + int(round(self.timeout * 1e6))
-        while len(self.sb._unread) < size:
+        while len(self._pending()) < size:
             if deadline is not None and self.sb.now_us >= deadline:
                 break
             step = self.sb._next_tick if deadline is None else min(self.sb._next_tick, deadline)
+            release = self.sb.next_release_us()
+            if release is not None:
+                step = min(step, release)
             self.sb.advance_to(max(step, self.sb.now_us + 1))
-        out = bytes(self.sb._unread[:size])
-        del self.sb._unread[:size]
+        pending = self._pending()
+        out = bytes(pending[:size])
+        del pending[:size]
         return out
 
     def reset_input_buffer(self):
-        self.sb._unread.clear()
+        self._pending().clear()
 
     def close(self):
         self.is_open = False
+
+
+class ShiftedSoftBoardSerial(SoftBoardSerial):
+    """The soft board seen as a firmware ``shift`` protocol versions newer (negative: older): PROBE_ACK's
+    range and HELLO_ACK's accepted version are renumbered up on the way to the host, HELLO's version down on
+    the way to the board, so the kernel's own HELLO rule decides (spec B, B13a acceptance 1)."""
+
+    def __init__(self, sb: SoftBoard, timeout=0.2, shift=1):
+        super().__init__(sb, timeout)
+        self.shift = int(shift)
+        self._out = bytearray()
+        self._from_host = frame.StreamDecoder()
+        self._from_board = frame.StreamDecoder()
+
+    def write(self, data):
+        out = bytearray()
+        for packet in self._from_host.feed(bytes(data)):
+            if packet.type == G.TYPE_HELLO:
+                _name, fields = unpack(packet)
+                fields["proto"] = min(max(fields["proto"] - self.shift, 0), 0xFF)
+                packet = pack("HELLO", fields, packet.seq)
+            out += frame.encode_frame(packet)
+        self.sb.link_rx(bytes(out))
+        return len(data)
+
+    def _pending(self) -> bytearray:
+        raw = bytes(self.sb._unread)
+        self.sb._unread.clear()
+        for packet in self._from_board.feed(raw):
+            if packet.type in (G.TYPE_PROBE_ACK, G.TYPE_HELLO_ACK):
+                name, fields = unpack(packet)
+                if name == "PROBE_ACK":
+                    fields["proto_min"] += self.shift
+                    fields["proto_max"] += self.shift
+                elif fields["proto_accepted"]:
+                    fields["proto_accepted"] += self.shift
+                packet = pack(name, fields, packet.seq)
+            self._out += frame.encode_frame(packet)
+        return self._out

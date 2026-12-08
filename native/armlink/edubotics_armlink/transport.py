@@ -1,0 +1,124 @@
+# Copyright 2026 Sven Danil Borodun (EduBotics). All rights reserved.
+#
+# Proprietary and confidential. Licensed under the EduBotics End-User
+# Licence Agreement; see LICENSE at the repository root.
+"""The arm link's serial transport (spec B, B13a; appendix protocol §4.2).
+
+``open_serial`` opens a port the one safe way: ``Serial()``, then DTR and RTS deasserted, then the port
+name, then ``open()`` — so the HAT's auto-program circuit pulls neither EN nor IO0 while the port opens —
+exclusive, at the baud rate of the step (2 000 000 for the board, 1 000 000 for a Feetech bus).
+``socket://host:port`` URLs reach a soft board served on TCP (dev only). pyserial is imported there and
+nowhere else, so everything else here runs where pyserial is absent (CI).
+
+``Transport`` wraps any pyserial-shaped port (a real one, or the soft board's in-process port in tests):
+``read_chunk`` takes the arrival stamp the moment the read returns, before anything is decoded; the reader
+thread loops it; ``en_pulse`` is the one EN reset of the discovery (RTS asserted 100 ms with DTR
+deasserted); time comes from the injected clock.
+"""
+
+from __future__ import annotations
+
+import threading
+
+from . import clock as _clock
+
+LINK_BAUD = 2_000_000          # the board link (main spec D-B4)
+FEETECH_BAUD = 1_000_000       # a Feetech servo bus
+EN_PULSE_S = 0.1               # appendix protocol §4.2
+READ_TIMEOUT_S = 0.01          # a read returns at the latest after this: the reader loop's tick
+WRITE_TIMEOUT_S = 0.5          # a write a stuck driver never takes raises instead of hanging
+JOIN_S = 1.0
+
+# What pyserial says when another holder has the port (Windows: CreateFile without sharing → access
+# denied; POSIX: the exclusive flock). PLAUSIBLE until spike S13 records the real texts.
+_BUSY_MARKERS = ("PermissionError", "Access is denied", "exclusively lock", "resource busy")
+
+
+class PortBusy(OSError):
+    """The port is opened by another holder (discovery's ``port_busy``)."""
+
+
+def open_serial(port: str, baudrate: int = LINK_BAUD, clock=_clock.SYSTEM) -> "Transport":
+    """A ``Transport`` on the opened port ``port`` (a device name or a pyserial URL)."""
+    import serial  # noqa: PLC0415 - a real port only; tests and CI have no pyserial
+
+    if "://" in port:
+        ser = serial.serial_for_url(port, do_not_open=True)
+    else:
+        ser = serial.Serial()
+    ser.dtr = False
+    ser.rts = False
+    if "://" not in port:
+        ser.port = port
+    ser.baudrate = baudrate
+    ser.timeout = READ_TIMEOUT_S
+    ser.write_timeout = WRITE_TIMEOUT_S
+    ser.exclusive = True
+    try:
+        ser.open()
+    except OSError as exc:
+        if any(marker in str(exc) for marker in _BUSY_MARKERS):
+            raise PortBusy(f"{port} is opened by another program") from exc
+        raise
+    return Transport(ser, clock)
+
+
+class Transport:
+    """One open pyserial-shaped port, on the injected clock."""
+
+    def __init__(self, port, clock=_clock.SYSTEM):
+        self.port = port
+        self.clock = clock
+        self._running = False
+        self._thread = None
+
+    def write(self, data: bytes) -> None:
+        self.port.write(bytes(data))
+
+    def set_baudrate(self, baudrate: int) -> None:
+        if self.port.baudrate != baudrate:
+            self.port.baudrate = baudrate
+
+    def read_chunk(self):
+        """``(bytes, arrival_ns)``: what the port has (waits at most the port's timeout for the first byte);
+        the stamp is taken right after the read returns, before anything is decoded."""
+        data = self.port.read(max(1, self.port.in_waiting))
+        arrival_ns = self.clock.monotonic_ns()
+        return data, arrival_ns
+
+    def en_pulse(self) -> None:
+        """RTS asserted 100 ms with DTR deasserted, then released: the ESP32 resets and boots normally."""
+        self.port.dtr = False
+        self.port.rts = True
+        self.clock.sleep(EN_PULSE_S)
+        self.port.rts = False
+
+    # ── the reader thread ──────────────────────────────────────────────────
+    def start_reader(self, on_chunk, on_error) -> None:
+        """``on_chunk(bytes, arrival_ns)`` after every read (empty bytes when the read timed out);
+        ``on_error(exc)`` once when the port or the callback fails, and the thread ends."""
+        self._running = True
+        self._thread = threading.Thread(target=self._read_loop, args=(on_chunk, on_error),
+                                        name="armlink-board-reader", daemon=True)
+        self._thread.start()
+
+    def _read_loop(self, on_chunk, on_error) -> None:
+        while self._running:
+            try:
+                data, arrival_ns = self.read_chunk()
+                on_chunk(data, arrival_ns)
+            except Exception as exc:  # noqa: BLE001 - the port went away, or the client broke: either ends it
+                if self._running:
+                    self._running = False
+                    on_error(exc)
+                return
+
+    def stop_reader(self) -> None:
+        self._running = False
+        thread, self._thread = self._thread, None
+        if thread is not None and thread is not threading.current_thread():
+            thread.join(JOIN_S)
+
+    def close(self) -> None:
+        self.stop_reader()
+        self.port.close()

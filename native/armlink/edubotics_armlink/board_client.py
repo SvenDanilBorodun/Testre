@@ -11,25 +11,38 @@ and nothing more is sent; then HELLO with a fresh random nonce. A refused HELLO_
 code; an accepted one whose ``schema_hash`` is not this build's for that version ends with
 ``schema_mismatch`` and the client uses no session (FX-A8). An accepted arm-link session is not ready yet:
 the board then sends ARM_SPEC, the hash of the arm spec it was built with (owner decision D6), and only this
-build's hash (``arm_spec_gen.arm_spec_matches``) lets the session go on; another one, a STATE or HEALTH before
-it, or none within ``HELLO_REPLY_S`` end with ``schema_mismatch`` as well — nothing of that board is forwarded
-and nothing more is sent, so no motion is possible. (The board sends it in the same breath as HELLO_ACK, so a
-sample can overtake it only when its frame was lost on the link; that connect is refused, the next one asks
-again.) Another hash in a running session ends it the same way. An update-only session (``host_kind`` 4 at
-the firmware's ``proto_max``) is always possible and exempt from both hashes (FX-A2).
+build's hash (``arm_spec_gen.arm_spec_matches``) lets the session go on. A RECEIVED ARM_SPEC with another hash
+ends the connect with ``schema_mismatch`` at once, in a running session too. A MISSING one — a STATE or HEALTH
+before it, or none within ``HELLO_REPLY_S`` — is most likely its frame lost on the link (the board sends it in
+the same breath as HELLO_ACK), so the client PROBEs and HELLOs again, as for a missing HELLO_ACK; events
+received meanwhile stay held. ``ARM_SPEC_MISSES`` misses in a row (counted from each connect; every HELLO
+after a session that proved its arm spec starts a new one) end it with ``arm_spec_missing`` (review AL-R2,
+decision O5): a code of its own, because the support sentence of ``schema_mismatch`` would be false for a board
+of this very build. A refused board's events are dropped, nothing is forwarded and nothing more is sent, so no
+motion is possible. An update-only session (``host_kind`` 4 at the firmware's ``proto_max``) is always possible
+and exempt from both hashes (FX-A2).
 
 **Commands.** ``cmd_id`` from one counter for the client's life (never 0; it wraps after 2³²−1); the ACK deadline
 and re-send budget of each type come from ``bp_schema`` (FX-A3); a re-send repeats the same ``cmd_id`` and
 an ACK matches its ``cmd_id``, whichever send it answers. A spent budget reports ``busy`` and drops the
 session: the link goes ``connecting`` and PROBE + HELLO run again. A command not answered before a new HELLO
-is reported ``busy`` and never sent in the new session (FX-C14). Commands leave in the order they were
-submitted, from a queue: a command goes out only while fewer than ``CMD_WINDOW`` ids lie between it and the
-oldest one still unanswered (review FW-1: the board remembers the last 16 ids — before its fix also queued and
-refused ones — and a re-send is safe only while its id is remembered; 8 keeps every re-send inside even that
-memory and never fills the board's 16-command queue); a TRAJ, and a MODE into teleop or setpoint, wait until
-the session's first HEARTBEAT has gone out (the board refuses them ``link_stale`` before it, review AL-2). Such
-a held command is answered ``link_stale`` once it has waited ``MOTION_HOLD_S``, and ``busy`` when any other
+is reported ``busy`` and never sent in the new session (FX-C14), and nothing of it is resumed: a rail message
+with a frame in flight at a reconnect ends there (one STOP, decision 20), because the board's STATE
+``last_cmd_id`` is set for every answered command, refused ones included, and cannot tell an applied frame from
+a refused one. Commands leave in the order they were submitted, from a queue: a command goes out only while
+fewer than ``CMD_WINDOW`` ids lie between it and the oldest one still unanswered (review FW-1: a re-send is
+safe only while the board remembers its id; the board keeps the last 32 and never evicts a queued one, and 8
+stays inside even the 16 of a board from before that fix); a TRAJ, and a MODE into teleop or setpoint, wait
+until the session's first HEARTBEAT has gone out (the board refuses them ``link_stale`` before it, review AL-2).
+Such a held command is answered ``link_stale`` once it has waited ``MOTION_HOLD_S``, and ``busy`` when any other
 command is submitted behind it before then (nothing overtakes it, and a stop must not be followed by it).
+
+**The priority lane** (review AL-R5, decision 21). STOP, TORQUE_OFF and MODE ``HOLD`` (how the engine stops
+TELEOP and SETPOINT) never wait behind the window: such a command answers every command queued before it and
+not yet written ``busy`` — it is the latest intent, so nothing submitted before it reaches the board after it
+(a TORQUE_OFF never overtakes an earlier ENERGISE, a STOP is never followed by an earlier TRAJ) — and is
+written at once, unless one of its kind is still unanswered (then it queues like any command). So at most
+``CMD_WINDOW`` + 3 = 11 ids are unanswered, below the board's 16-command queue and inside its 32-id memory.
 
 **Every new session** — after a board reset, a spent budget or any other re-HELLO, and the client's first —
 first re-applies the client's CONFIG (per key the tightest value a CONFIG was accepted with; the collision
@@ -79,8 +92,11 @@ HELLO_REPLY_S = 0.15            # a HELLO_ACK too; else PROBE again
 T_LINK_S = _spec.T_LINK_US / 1_000_000       # the board's link watchdog (CONFIG only shortens it)
 SILENCE_S = T_LINK_S + 0.5      # an arm-link session with no frame for this long is gone (STATE is 100 Hz)
 MOTION_HOLD_S = T_LINK_S        # a motion command waits this long for the session's first heartbeat
-CMD_WINDOW = 8                  # ids from the oldest unanswered command to the newest sent (review FW-1)
+CMD_WINDOW = 8                  # ids from the oldest unanswered command to the newest sent (review FW-1);
+                                # the priority lane adds at most one STOP, TORQUE_OFF and MODE HOLD each
 CONNECT_TIMEOUT_S = 2.0
+ARM_SPEC_MISSES = 3             # arm-link HELLOs in a row without ARM_SPEC before the link is refused (O5)
+ARM_SPEC_MISSING = "arm_spec_missing"   # that refusal's code (a texts_de pending code until bp_schema numbers it)
 
 _NS_PER_S = 1_000_000_000
 _NS_PER_MS = 1_000_000
@@ -109,6 +125,15 @@ def sanitise_log_text(text: str) -> str:
 def _needs_heartbeat(pending) -> bool:
     """The commands the board refuses ``link_stale`` before a heartbeat of the session (appendix protocol §2)."""
     return pending.name == "TRAJ" or (pending.name == "MODE" and pending.fields.get("mode") in _MOTION_MODES)
+
+
+def priority_kind(name: str, fields) -> Optional[str]:
+    """``STOP``, ``TORQUE_OFF`` or ``MODE_HOLD`` for a command that takes the priority lane, else None."""
+    if name in ("STOP", "TORQUE_OFF"):
+        return name
+    if name == "MODE" and (fields or {}).get("mode") == G.MODE_HOLD:
+        return "MODE_HOLD"
+    return None
 
 
 def choose_protocol(app: int, fw_min: int, fw_max: int):
@@ -213,6 +238,7 @@ class BoardClient:
         self._boot_id = None
         self._boot_due = False
         self._held_events = []
+        self._arm_spec_misses = 0           # arm-link HELLO_ACKs in a row with no ARM_SPEC after them
         self._reapply = set()
         self._config = {}
         self._unsent = collections.deque()   # submitted, not sent yet, in order
@@ -225,7 +251,7 @@ class BoardClient:
         self._last_rx_ns = 0
         self._stats = dict.fromkeys(("bad_frames", "bad_messages", "stale_acks", "stale_hello_acks", "resends",
                                      "busy", "motion_unsent", "samples_dropped", "heartbeats_dropped", "sessions",
-                                     "boot_made", "config_refused"), 0)
+                                     "boot_made", "config_refused", "arm_spec_missed", "superseded"), 0)
 
     # ── public ─────────────────────────────────────────────────────────────
     def start(self) -> None:
@@ -360,6 +386,7 @@ class BoardClient:
     # ── connecting ─────────────────────────────────────────────────────────
     def _start_connect(self, cause: str) -> None:
         self._drop_session()
+        self._arm_spec_misses = 0
         self._phase = "probing"
         self._set_link("connecting", cause)
         if self._send("PROBE", {}):
@@ -422,6 +449,22 @@ class BoardClient:
             self._refuse("schema_mismatch")
         elif self._phase == "arm_spec":
             self._start_reapply()
+
+    def _arm_spec_missing(self, why: str) -> None:
+        """No ARM_SPEC after an accepted arm-link HELLO_ACK: PROBE and HELLO again (the held events stay
+        held); ``ARM_SPEC_MISSES`` in a row refuse the link ``arm_spec_missing``."""
+        self._arm_spec_misses += 1
+        self._stats["arm_spec_missed"] += 1
+        if self._arm_spec_misses >= ARM_SPEC_MISSES:
+            log.error("the board sent no ARM_SPEC after %d HELLO_ACKs in a row (last: %s); refused",
+                      self._arm_spec_misses, why)
+            self._refuse(ARM_SPEC_MISSING)
+            return
+        log.warning("no ARM_SPEC after the HELLO_ACK (%s); PROBE again", why)
+        self.session = None
+        self._phase = "probing"
+        if self._send("PROBE", {}):
+            self._timer_ns = self._clock.monotonic_ns() + int(PROBE_RETRY_S * _NS_PER_S)
 
     def _start_reapply(self) -> None:
         self._timer_ns = None
@@ -486,11 +529,32 @@ class BoardClient:
         self._next_cmd_id = cmd_id % 0xFFFFFFFF + 1
         fields["cmd_id"] = cmd_id
         pending = Pending(name, fields, cmd_id, rule, config)
-        if not self._hb_sent and not _needs_heartbeat(pending):
+        now_ns = self._clock.monotonic_ns()
+        kind = priority_kind(name, fields)
+        if kind is not None:
+            self._supersede_unsent()
+            if not any(priority_kind(p.name, p.fields) == kind for p in self._pending.values()):
+                self._write_command(pending, now_ns)        # the priority lane: past the window
+                return pending
+        elif not self._hb_sent and not _needs_heartbeat(pending):
             self._end_held_motion("busy")    # it would have waited behind them: nothing overtakes a command
         self._unsent.append(pending)
-        self._send_queued(self._clock.monotonic_ns())
+        self._send_queued(now_ns)
         return pending
+
+    def _supersede_unsent(self) -> None:
+        """A priority command is the latest intent: every command queued before it and not yet written ends
+        ``busy`` and is never written."""
+        superseded, self._unsent = list(self._unsent), collections.deque()
+        self._held_since_ns = None
+        for p in superseded:
+            p.result = Result("busy", 0, ())
+            self._stats["superseded"] += 1
+
+    def _write_command(self, pending: Pending, now_ns: int) -> bool:
+        pending.deadline_ns = now_ns + pending.deadline_ms * _NS_PER_MS
+        self._pending[pending.cmd_id] = pending
+        return self._send(pending.name, pending.fields)
 
     def _send_queued(self, now_ns: int) -> None:
         """Send the queue's head while the window has room and, for a motion command, the session's first
@@ -505,9 +569,7 @@ class BoardClient:
                 return
             self._unsent.popleft()
             self._held_since_ns = None
-            head.deadline_ns = now_ns + head.deadline_ms * _NS_PER_MS
-            self._pending[head.cmd_id] = head
-            if not self._send(head.name, head.fields):
+            if not self._write_command(head, now_ns):
                 return
 
     def _end_held_motion(self, code: str) -> None:
@@ -549,8 +611,7 @@ class BoardClient:
                 self._send("PROBE", {})
                 self._timer_ns = now_ns + int(PROBE_RETRY_S * _NS_PER_S)
             elif self._phase == "arm_spec":
-                log.error("the board sent no ARM_SPEC after its HELLO_ACK; refused")
-                self._refuse("schema_mismatch")
+                self._arm_spec_missing("none within the reply time")
                 return
         for pending in list(self._pending.values()):
             if now_ns < pending.deadline_ns or pending.cmd_id not in self._pending:
@@ -601,8 +662,7 @@ class BoardClient:
 
     def _on_sample(self, name: str, fields: dict, arrival_ns: int) -> None:
         if self._phase == "arm_spec":
-            log.error("the board sent %s before its ARM_SPEC; refused", name)
-            self._refuse("schema_mismatch")
+            self._arm_spec_missing(f"{name} first")
             return
         if self._phase != "ready":
             self._stats["samples_dropped"] += 1

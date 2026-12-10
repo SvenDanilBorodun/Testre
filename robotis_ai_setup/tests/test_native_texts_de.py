@@ -6,9 +6,9 @@
 
 1. Every code whose ``displayed`` flag is set has a sentence and the not-displayed codes have none — exactly
    ``empty_trajectory``, ``traj_done``, ``stop_done``, ``probe_result``, ``boot``, ``leader_ok``,
-   ``ipc_overflow`` and ``ok``. An arm-link code the protocol schema does not number yet (``PENDING_CODES``,
-   empty today) has its sentence already, and only until the schema numbers it; the rail's ``traj_aborted`` was
-   one and is numbered now (code 126), displayed like any other.
+   ``ipc_overflow`` and ``ok``. An arm-link code the protocol schema does not number yet (``PENDING_CODES``:
+   the board client's ``arm_spec_missing``) has its sentence already, and only until the schema numbers it; the
+   rail's ``traj_aborted`` was one and is numbered now (code 126), displayed like any other.
 2. Every sentence passes the rules of ``.github/scripts/german_detail_lint.py`` — ``TRANSLITERATIONS`` on every
    sentence, before the language test, then no English sentence — and every sentence written for the native
    product (not ported) classifies as German by ``GERMAN_CHARS`` / ``GERMAN_WORDS``.

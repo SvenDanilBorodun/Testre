@@ -43,22 +43,36 @@ S13b and S13c need the `diag` firmware and are B03's bench scripts (`native/benc
   (`windows/schoolpc/README.md`). School-PC records never carry the account's or the computer's name
   (`school-standard-user`, `%USERPROFILE%`, `<computer>`).
 
-## Running the GitHub spikes (the build session; pre-approved, main spec §3.4)
+## Running the GitHub spikes (the owner; main spec §3.4, decisions Q16 and Q18)
 
-From the feature branch, clean tree, `<yyyymmdd>` today, `<n>` the attempt:
+From `main` after round 1 has merged, clean tree, `<yyyymmdd>` today, `<n>` the attempt. First check
+that the repository is still public: Actions minutes are free only then (a private repository bills
+each Windows minute twice; one full attempt is up to 2 × (90 + 210) minute-equivalents).
 
 ```bash
+git switch main && git pull --ff-only
 git switch -c spike/platform-<yyyymmdd>-<n>
-mkdir -p .github/workflows && cp native/spikes/github/windows-spikes.yml .github/workflows/windows-spikes.yml
+python3 native/spikes/github/stage_workflow.py .github/workflows/windows-spikes.yml
+zizmor --no-progress --min-severity low .github/workflows/windows-spikes.yml
+actionlint .github/workflows/windows-spikes.yml
 git add .github/workflows/windows-spikes.yml
 git commit -m "spike: enable the Windows spike workflow (never merge)"
 git push -u origin spike/platform-<yyyymmdd>-<n>      # needs a token with the workflow scope
 ```
 
-The same for `spike/stack-…` (and `spike/all-…` for every group). Never open a pull request from a
-spike branch. When the run ends, download its artifact `spike-records-<group>` (kept 3 days), copy
-each `<spike>.json` into `native/spikes/results/github/` on the feature branch, fill
-`DECISIONS.md`'s observed-failures rows, run the audit, commit, and delete the spike branch:
+`stage_workflow.py` copies the draft and writes the repository's current pin of every action into the
+copy (with its version comment), read from `.github/workflows/*.yml`: Dependabot updates those
+workflows every week but never the draft, whose own SHAs may be stale and never run as written. It
+refuses an action the repository does not pin, or pins with more than one commit (merge the open
+Dependabot pull request first). Never copy the draft by hand.
+
+Then the same for `spike/stack-…` (`spike/all-…` also runs the sandbox job, which ends red until B05
+lands). **Never open a pull request from a spike branch** (it would wake supabase-migrate.yml's
+branch-preview jobs). A public repository's Actions logs are public: the harness writes no school data
+on a runner and masks the generated passwords. When a run ends, download its artifact
+`spike-records-<group>` (kept 3 days) and **delete the spike branch at once** (a live workflow sits on
+it). Copy each `<spike>.json` into `native/spikes/results/github/`, fill `DECISIONS.md`'s
+observed-failures rows, run the audit and commit them in a follow-up pull request from `main`:
 
 ```bash
 python3 native/spikes/windows/spike_common.py audit             # every failed check decided
@@ -67,16 +81,18 @@ python3 native/spikes/windows/spike_common.py audit --complete  # once every rec
 
 ## Checking the workflow draft before a push
 
-The draft is linted on a copy placed under a temporary `.github/workflows/` (the repository's own
-`.github/workflows/` must never hold it):
+Lint a staged copy in a temporary directory (the repository's own `.github/workflows/` never holds
+one outside a spike branch):
 
 ```bash
-d=$(mktemp -d); mkdir -p "$d/.github/workflows"; cp native/spikes/github/windows-spikes.yml "$d/.github/workflows/"
+d=$(mktemp -d)
+python3 native/spikes/github/stage_workflow.py "$d/.github/workflows/windows-spikes.yml"
 (cd "$d" && zizmor --no-progress --min-severity low .github/workflows/ && actionlint .github/workflows/windows-spikes.yml)
 ```
 
 zizmor at CI's pin (1.25.2, `ci.yml::actions-security`). `robotis_ai_setup/tests/test_native_spikes_*.py`
-fence the draft, the PowerShell encoding, the record schema and the spikes' logic.
+fence the draft, the staged copy and its pins, the PowerShell encoding, the record schema and the
+spikes' logic.
 
 ## Adding a spike
 

@@ -6,10 +6,12 @@
 # The Windows spike runs of spec B (B04: S7-S13a, S16; B05: S1-S5, S-J).
 #
 # THIS FILE IS NOT A WORKFLOW HERE. It becomes one only on a spike/* branch whose ONE extra commit
-# copies it to .github/workflows/windows-spikes.yml (native/spikes/README.md has the commands). Such
-# a branch is pushed, its records are copied back from the artifacts and it is deleted: never merged,
-# never the source of a pull request (a pull request would wake supabase-migrate.yml's branch-preview
-# jobs; main spec §3.4).
+# stages it as .github/workflows/windows-spikes.yml with stage_workflow.py, which writes the
+# repository's CURRENT pin of every action into the copy (Dependabot never updates this draft, so its
+# own SHAs below may be stale; they never run as written). native/spikes/README.md has the commands.
+# Such a branch is pushed, its records are copied back from the artifacts and it is deleted: never
+# merged, never the source of a pull request (a pull request would wake supabase-migrate.yml's
+# branch-preview jobs; main spec §3.4).
 #
 #   spike/platform-<yyyymmdd>-<n>   job platform (S11 timers and the IPC, S12 session cookie, S13a)
 #   spike/stack-<yyyymmdd>-<n>      job stack    (S7 lock + writer, S8 size, S9 paths, S10 Daten, S16 MSMF)

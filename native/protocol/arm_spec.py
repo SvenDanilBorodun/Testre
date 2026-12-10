@@ -201,8 +201,11 @@ T_LINK_US = 1_000_000
 T_STREAM_US = 1_000_000
 LINK_TIMEOUT_MS_RANGE = (200, 1000)
 TELEOP_TIMEOUT_MS_RANGE = (200, 1000)
-# The idle torque-off (owner R5): 300 s after the last HEARTBEAT of any session while torqued.
+# The idle torque-off (owner R5 as reworded by D1): 300 s after the later of the last HEARTBEAT of any
+# session and the last successful ENERGISE, while torqued. A servo that still reads torqued after the
+# torque-off and its one repeat is asked again once per T_IDLE_RETRY_US while that reference stands (Q1).
 T_IDLE_TORQUE_OFF_US = 300_000_000
+T_IDLE_RETRY_US = 1_000_000
 # The BOOT key (owner R4): 3 consecutive low readings = pressed, 3 high = released.
 STOP_KEY_DEBOUNCE_CYCLES = 3
 # The boot probe is re-run every second while its verdict is not ok (§5.1).

@@ -18,9 +18,10 @@
  * TELEOP stream watchdog: now − max(last accepted setpoint, mode entry) ≥ T_STREAM. Idle torque-off
  * (owner R5 as reworded by decision D1, FW-2): now − max(last_hb, the last successful ENERGISE) ≥
  * T_IDLE_TORQUE_OFF, with no once-per-silence flag: it fires whenever a servo is believed torqued past
- * that point, a servo energised behind the board's back after an earlier torque-off included. Only
- * the servos the last torque-off could not drop (`idle_failed`, §5.3's write and one repeat already
- * spent on them) wait for the next reference: a HEARTBEAT or a successful ENERGISE.
+ * that point, a servo energised behind the board's back after an earlier torque-off included. The
+ * servos that still read torqued after it (`idle_failed`: §5.3's write and one repeat spent) are asked
+ * again once per T_IDLE_RETRY (Q1), only they, for as long as that reference stands; a HEARTBEAT or a
+ * successful ENERGISE moves the reference and ends the retries.
  */
 #ifndef BP_WATCHDOG_H
 #define BP_WATCHDOG_H
@@ -49,7 +50,8 @@ typedef struct {
     int64_t t_link_us;
     int64_t t_stream_us;
     int64_t energised_us;    /* the last successful ENERGISE (boot time at boot) */
-    uint8_t idle_failed;     /* the servos the last idle torque-off could not drop (§5.3: tried twice) */
+    uint8_t idle_failed;     /* the servos the idle torque-off could not drop yet (§5.3: tried twice) */
+    int64_t idle_retry_us;   /* when they were last asked (the firing or the last retry) */
 } bp_watch_t;
 
 void bp_watch_init(bp_watch_t *w, int64_t boot_us);
@@ -71,5 +73,9 @@ int bp_watch_link_expired(const bp_watch_t *w, int64_t now_us);
 int bp_watch_stream_expired(const bp_watch_t *w, int64_t now_us);
 /* 300 s have passed since the later of the last HEARTBEAT and the last successful ENERGISE. */
 int bp_watch_idle_due(const bp_watch_t *w, int64_t now_us);
+
+/* The idle torque-off was due and some servo refused it: are they to be asked again now (once per
+ * T_IDLE_RETRY, Q1)? */
+int bp_watch_idle_retry_due(const bp_watch_t *w, int64_t now_us);
 
 #endif /* BP_WATCHDOG_H */

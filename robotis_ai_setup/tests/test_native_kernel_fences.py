@@ -7,8 +7,11 @@ FW-2 (owner decision D1: R5 reworded), FW-3, FW-4, FW-5, FW-6 and FW-9), on the 
 simulated V1, on the injected clock.
 
 FW-9's thirteen mutants (K01, K02, M02, M05, M08, M09, M24, M29, M36, M47, K04, B03, B04) each changed a
-rule no test looked at; every class below names the mutant it kills. Each rig's trace replays in the
-sanitised runner when its test ends (KernelCase).
+rule no test looked at; every class below names the mutant it kills. The re-check added the eviction
+order of the duplicate memory (FW-R2, mutant N02), the next silence after a heartbeat (FW-R3, M09 as
+re-expressed), the session boundary of a queued command (FW-R4, M06c) and the decided once-a-second
+retry of a refused idle torque-off (Q1). Each rig's trace replays in the sanitised runner when its test
+ends (KernelCase).
 """
 
 from __future__ import annotations
@@ -69,6 +72,37 @@ class CommandMemory(KernelCase):
         r.send("CONFIG", cmd_id=2015, key=2, reserved=0, value=1000)
         r.cycles(2)
         self.assertEqual(acks_since(r, since, 2015), ["ok"])
+
+    def test_the_oldest_answered_id_is_forgotten_first(self):
+        """FW-R2: past 32 ids the oldest answered one makes room, never a recent one the client may
+        still re-send (the reviewer's mutant evicting the newest re-applied a JUMP)."""
+        r = self.energised(fs.v1_arm(present=HOME))
+        r.do("CLEAR_LATCH", mask=0x7FF)
+        for i in range(40):  # an ordinary lesson: 40 answered commands, more than the 32 slots
+            r.send("CONFIG", cmd_id=100 + i, key=2, reserved=0, value=1000)
+            r.cycles(1)
+        end = list(HOME)
+        end[0] += 300
+        points = [{"t_us": 0, "tick": list(HOME)}, {"t_us": 3_000_000, "tick": end}]
+        since = len(r.sb.received())
+        r.send("TRAJ", cmd_id=500, flags=0, purpose=0, start_at_us=0, points=points)
+        r.cycles(1)
+        self.assertEqual(acks_since(r, since, 500), ["ok"])  # the host lost this ACK
+        r.send("CONFIG", cmd_id=501, key=2, reserved=0, value=1000)  # the next command, inside the window
+        r.cycles(1)
+        r.run_us(1_500_000)
+        before = r.last_state()["goal"][0]
+        self.assertGreater(before, HOME[0] + 100, "the JUMP is half way")
+        since = len(r.sb.received())
+        r.send("TRAJ", cmd_id=500, flags=0, purpose=0, start_at_us=0, points=points)  # the client's re-send
+        r.cycles(3)
+        self.assertEqual(acks_since(r, since, 500), ["ok"], "answered from the memory")
+        self.assertGreaterEqual(r.last_state()["goal"][0], before, "never re-applied: no jump back to the start")
+        # the oldest ids are the ones forgotten: 100 is a new command again
+        since = len(r.sb.received())
+        r.send("CONFIG", cmd_id=100, key=2, reserved=0, value=1000)
+        r.cycles(2)
+        self.assertEqual(acks_since(r, since, 100), ["ok"])
 
     def test_the_memory_outlasts_a_full_queue(self):
         with open(os.path.join(_REPO, "native", "firmware", "core", "kernel.h"), encoding="utf-8") as fh:
@@ -282,6 +316,64 @@ class IdleFromTheLaterOfHeartbeatAndEnergise(KernelCase):
         self.assertEqual(bus.torque(3), 0)
         self.assertEqual(len(r.events("idle_torque_off")), 2)
 
+
+# ── FW-R4: a command never crosses a session (FX-C14) ──────────────────────
+class SessionBoundary(KernelCase):
+    """FW-R4 (the reviewer's mutant M06c): a command still queued when a new HELLO arrives belongs to the
+    old session and is dropped, never applied in the new one."""
+
+    def test_a_queued_energise_never_crosses_into_the_next_session(self):
+        bus = fs.v1_arm(present=HOME)
+        r = self.rig(bus)
+        r.cycles(2)
+        r.session(nonce=111)
+        r.cycles(3)
+        self.assertEqual(r.state, "limp")
+        since = len(r.sb.received())
+        mark = r.mark()
+        cid = r.send("ENERGISE")  # session A's command, queued for the next bus cycle
+        r.h.hello(nonce=222)       # session B's HELLO arrives before that cycle
+        r.heartbeat(None)
+        r.cycles(4)
+        self.assertEqual(acks_since(r, since, cid), [], "neither applied nor answered in session B")
+        self.assertEqual(r.torque_writes(mark), [])
+        self.assertEqual([bus.torque(sid) for sid in range(1, 7)], [0] * 6)
+        self.assertEqual(r.state, "limp")
+
+
+# ── Q1 (R5 under D1): a refused idle torque-off is asked again once per second ──
+RETRY = spec.T_IDLE_RETRY_US
+
+
+def firing_time(r, mark):
+    """The board time of the idle torque-off's first write (all six servos)."""
+    return min(t for t, _sid, v in r.torque_writes(mark) if v == 0)
+
+
+class IdleRetryOncePerSecond(KernelCase):
+    """The decided rule for a servo that still reads Torque_Enable 1 after the idle torque-off and its one
+    repeat (§5.3): only that servo is asked again once per T_IDLE_RETRY_US while the R5 reference stands;
+    the latch and EVENT idle_torque_off once, torque_off_failed only when the set of refusing servos
+    changes (and is not empty); a HEARTBEAT or a successful ENERGISE ends the retries."""
+
+    def test_a_transient_refusal_drops_within_a_second(self):
+        bus = fs.v1_arm(present=HOME)
+        r = self.energised(bus)
+        bus.ignore_writes(3, 40, count=2)  # the torque-off write and its one repeat are lost
+        last = r.next_hb - r.period
+        r.heartbeat(None)
+        mark = r.mark()
+        r.run_until(last + IDLE + 3 * TICK)
+        fired = firing_time(r, mark)
+        self.assertEqual(bus.torque(3), 1, "both writes lost: still energised after the firing")
+        r.run_until(fired + RETRY + 2 * TICK)
+        self.assertEqual(bus.torque(3), 0, "asked again within a second: dropped")
+        self.assertFalse(r.view()["torque_read_mask"] & 0x04)
+        r.run_us(30_000_000)  # thirty more seconds: nothing more to do
+        self.assertEqual([v for _t, sid, v in r.torque_writes(mark) if sid == 3], [0, 0, 0])
+        self.assertEqual(len(r.events("idle_torque_off")), 1)
+        self.assertEqual(len(r.events("torque_off_failed")), 1, "none when the refusing set becomes empty")
+
     def test_a_servo_that_ignores_the_torque_off_is_not_hammered(self):
         bus = fs.v1_arm(present=HOME)
         r = self.energised(bus)
@@ -289,12 +381,58 @@ class IdleFromTheLaterOfHeartbeatAndEnergise(KernelCase):
         last = r.next_hb - r.period
         r.heartbeat(None)
         mark = r.mark()
-        r.run_until(last + IDLE + 100 * TICK)
-        to_two = [v for _t, sid, v in r.torque_writes(mark) if sid == 2]
-        self.assertEqual(to_two, [0, 0], "the write and exactly one repeat (§5.3), not one per cycle")
-        self.assertEqual(len(r.events("idle_torque_off")), 1)
-        self.assertEqual(len(r.events("torque_off_failed")), 1)
+        r.run_until(last + IDLE + 3 * TICK)
+        fired = firing_time(r, mark)
+        r.run_until(fired + 60 * RETRY + 2 * TICK)
+        writes = r.torque_writes(mark)
+        to_two = [t for t, sid, _v in writes if sid == 2]
+        for second in range(60):  # the write and its repeat at most once per second, never per cycle
+            lo = fired + second * RETRY + RETRY // 2
+            self.assertLessEqual(len([t for t in to_two if lo <= t < lo + RETRY]), 2, f"second {second}")
+        self.assertGreaterEqual(len(to_two), 2 + 2 * 58, "asked again every second while nobody is there")
+        self.assertLessEqual(len(to_two), 2 + 2 * 60)
+        after = sorted({sid for t, sid, _v in writes if t > fired + TICK})
+        self.assertEqual(after, [2], "only the refusing servo is asked again")
+        self.assertEqual(len(r.events("idle_torque_off")), 1, "the event and the latch once")
+        self.assertEqual(len(r.events("torque_off_failed")), 1, "the set never changed: one event")
         self.assertEqual(bus.torque(2), 1)
+
+    def test_a_heartbeat_ends_the_retries(self):
+        bus = fs.v1_arm(present=HOME)
+        r = self.energised(bus)
+        bus.ignore_writes(2, 40, count=10 ** 6)
+        last = r.next_hb - r.period
+        r.heartbeat(None)
+        r.run_until(last + IDLE + 3 * RETRY)
+        r.heartbeat(50_000)  # a host is back: it learns from the latch and the read mask
+        mark = r.mark()
+        r.run_us(10 * RETRY)
+        self.assertEqual(r.torque_writes(mark), [])
+        self.assertTrue(r.latch & LATCH["idle_torque_off"])
+        self.assertTrue(r.view()["torque_read_mask"] & 0x02)
+
+    def test_after_a_heartbeat_the_next_silence_tries_the_refusing_servo_again(self):
+        """FW-R3: the second silence, after heartbeats only (no ENERGISE), fires in full for the servo
+        that refused in the first one: switched off at last heartbeat + 300 s, with its event."""
+        bus = fs.v1_arm(present=HOME)
+        r = self.energised(bus)
+        rule = bus.ignore_writes(2, 40, count=10 ** 6)
+        last = r.next_hb - r.period
+        r.heartbeat(None)
+        r.run_until(last + IDLE + 3 * RETRY)
+        self.assertEqual(bus.torque(2), 1)
+        r.heartbeat(50_000)  # heartbeats only, no ENERGISE
+        r.run_us(5 * RETRY)
+        bus.rules.remove(rule)  # the servo would accept the next write
+        last = r.next_hb - r.period
+        r.heartbeat(None)
+        mark = r.mark()
+        r.run_until(last + IDLE + 3 * TICK)
+        to_two = [t for t, sid, v in r.torque_writes(mark) if sid == 2 and v == 0]
+        self.assertTrue(to_two, "the second silence writes it again")
+        self.assertLessEqual(abs(to_two[0] - (last + IDLE)), 2 * TICK + 3_000, "at the reference, not later")
+        self.assertEqual(bus.torque(2), 0)
+        self.assertEqual(len(r.events("idle_torque_off")), 2, "a full firing of its own")
 
 
 # ── FW-9: the thirteen mutants ──────────────────────────────────────────────

@@ -811,7 +811,7 @@ static void brown_out(bp_kernel_t *k, uint8_t index, int32_t torque)
 
 static void watchdogs(bp_kernel_t *k)
 {
-    int link, stream, idle;
+    int link, stream, idle, retry;
     uint8_t torqued = (uint8_t)(k->torque_mask | k->torque_read_mask), failed;
     lock(k);
     link = bp_watch_link_expired(&k->watch, k->board_us);
@@ -819,6 +819,7 @@ static void watchdogs(bp_kernel_t *k)
     idle = bp_watch_idle_due(&k->watch, k->board_us);
     k->watch.idle_failed = (uint8_t)(k->watch.idle_failed & torqued); /* off since, or re-read: counts again */
     failed = k->watch.idle_failed;
+    retry = bp_watch_idle_retry_due(&k->watch, k->board_us);
     unlock(k);
     if (link && moving_state(k->state) && !(k->latch & L_LINK_LOST)) {
         k->latch = (uint16_t)(k->latch | L_LINK_LOST);
@@ -835,7 +836,7 @@ static void watchdogs(bp_kernel_t *k)
         event(k, BP_CODE_TELEOP_LOST, 0, 0, 2, 0, 0, 0);
     }
     /* R5 (D1): past the reference every believed-torqued servo is switched off, again and again if a
-     * servo is energised behind the board's back; one that refused it waits for the next reference. */
+     * servo is energised behind the board's back; one that refused it is asked again once a second (Q1). */
     if (idle && (torqued & ~failed) && k->state != S_PASSTHROUGH && k->state != S_UPDATE) {
         uint8_t before = torqued, still;
         if (mode_state(k->state) || moving_state(k->state)) hold(k, HOLD_COMMANDED);
@@ -847,9 +848,20 @@ static void watchdogs(bp_kernel_t *k)
         k->latch = (uint16_t)(k->latch | L_IDLE_TORQUE_OFF);
         lock(k);
         k->watch.idle_failed = still;
+        k->watch.idle_retry_us = k->board_us;
         unlock(k);
         event(k, BP_CODE_IDLE_TORQUE_OFF, 0, before, before, 0, 0, 0);
         if (still) event(k, BP_CODE_TORQUE_OFF_FAILED, 0, still, still, 0, 0, 0);
+    } else if (retry && k->state != S_PASSTHROUGH && k->state != S_UPDATE) {
+        /* Q1: only the servos that refused, the write, its read-back and its one repeat (§5.3); no new
+         * idle event or latch, and torque_off_failed only when the set of refusing servos changes. */
+        uint8_t still = torque_off(k, failed);
+        k->torque_read_mask = (uint8_t)((k->torque_read_mask & ~failed) | still);
+        lock(k);
+        k->watch.idle_failed = still;
+        k->watch.idle_retry_us = k->board_us;
+        unlock(k);
+        if (still && still != failed) event(k, BP_CODE_TORQUE_OFF_FAILED, 0, still, still, 0, 0, 0);
     }
 }
 

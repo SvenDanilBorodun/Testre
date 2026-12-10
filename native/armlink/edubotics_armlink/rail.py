@@ -35,14 +35,29 @@ why. Any other frame refused or answered ``busy`` (an unknown fate: the session 
 message: nothing more of it is sent, ``on_abort(cause)`` reports it (``ABORTED``: the arm-link event
 ``traj_aborted``, its sentence in ``texts_de``) and, while the newest STATE says the board is MOVING or
 STOPPING, the rail sends STOP HOLD_COMMANDED, so the arm stops on the path where it is instead of running
-out the queued rest (again at the next STATE while it is answered ``busy``; a new message cancels it).
-Never in another state: a STOP in TELEOP or SETPOINT would end that mode. A new board epoch ends the
-message too, without a STOP or a report: the board restarted and says so itself.
+out the queued rest (again at the next STATE while it is answered ``busy``). Never in another state: a STOP
+in TELEOP or SETPOINT would end that mode. A new board epoch ends the message too, without a STOP or a
+report: the board restarted and says so itself.
 
-Thread use: ``on_state`` runs on the board client's feeding thread, ``submit`` on the caller's — never inside
-a board-client callback, where it could wait for a sender that waits for that callback; frames go out one
-sender at a time, in order. Neither waits for the board. ``on_abort`` runs on whichever thread found the
-abort, outside the rail's locks; it must not block and must not call ``submit``.
+**A reconnect with a frame in flight ends the message, and it is never resumed** (owner decision, open
+question 20 of review round 1): the client answers that frame ``busy`` and the rail aborts as above, even when
+the board did apply it. A STATE cannot tell: its ``last_cmd_id`` counts every answered command, refused ones
+included, and streaming on behind a refused APPEND would drive the straight line across the gap that one
+APPEND in flight exists to prevent.
+
+**The STOP an abort still owes is cancelled** by a new message and by any MODE, STOP, TORQUE_OFF or TRAJ
+submitted to the client after the frame that aborted (review finding AL-R1) — after the abort, or in the
+moments between the lost frame and the STATE that shows the loss: the rail judges "the board moves" from a
+STATE one cycle old, and the engine may have started TELEOP or SETPOINT in that cycle. The engine commands the
+board from then on. Its hook: building the rail replaces the client's ``submit`` with ``_watched_submit``,
+which counts such a command and cancels such a STOP before it passes the command on — under the rail's send
+lock, so a STOP or a frame the rail is handing over at that instant is queued before the command, never after
+it. The rail's own frames and STOPs go through the client's original ``submit``.
+
+Thread use: ``on_state`` runs on the board client's feeding thread, ``submit`` on any thread, a board-client
+callback included (the client's ``submit`` never waits and its callbacks run on the feeding thread only,
+review AL-4); frames go out one sender at a time, in order. Neither waits for the board. ``on_abort`` runs on
+whichever thread found the abort, outside the rail's locks, and must not block.
 """
 
 from __future__ import annotations
@@ -75,6 +90,7 @@ PURPOSES = G.ENUMS["traj_purpose"]
 ABORTED = "traj_aborted"                # the arm-link event of an aborted message
 STOP_KIND = G.ENUMS["stop_kind"]["hold_commanded"]
 _MOVING = frozenset(G.ENUMS["kernel_state"][name] for name in ("moving", "stopping"))
+CANCELS_A_STOP = frozenset({"MODE", "STOP", "TORQUE_OFF", "TRAJ"})   # submitted after an abort (AL-R1)
 
 TORQUE_MASK_ALL = (1 << N) - 1
 _STATE_FLAG_BUS_FAULT = 1 << G.BITS["state_flags"]["bus_fault"]
@@ -208,18 +224,20 @@ def plan(installed) -> list:
 
 
 class _Sent:
-    __slots__ = ("n", "pending")
+    __slots__ = ("n", "pending", "commands")
 
-    def __init__(self, n):
+    def __init__(self, n, commands):
         self.n = n
         self.pending = None
+        self.commands = commands          # the client commands of others counted when it was handed over
 
 
 class Rail:
     """The rail of one board client (spec B, B13): ``submit`` a message, feed ``on_state`` every STATE."""
 
     def __init__(self, client):
-        self._client = client
+        self._client_submit = client.submit
+        client.submit = self._watched_submit
         self.on_abort = None              # called with the cause of every aborted message
         self._lock = threading.RLock()
         self._send_lock = threading.RLock()
@@ -235,6 +253,7 @@ class Rail:
         self._free = None                 # queue_free of the newest STATE that reflects the JUMP
         self._free_cmd = 0                # that STATE's last_cmd_id
         self._stop_due = False            # an aborted message's STOP is still to be sent
+        self._commands = 0                # MODE, STOP, TORQUE_OFF and TRAJ others submitted to the client
         self._stop = None                 # the Pending of the last STOP sent
         self._reports = []                # aborts not yet reported to on_abort
         self.stats = dict.fromkeys(
@@ -279,17 +298,26 @@ class Rail:
                 self.stats["appends_dropped"] += len(self._frames)
                 self._frames = []
                 self._stop_due = False
-                self._jump = _Sent(len(frames[0]["points"]))
+                self._jump = _Sent(len(frames[0]["points"]), self._commands)
                 self._sent = [self._jump]
                 self._free = None
                 self.stats["messages"] += 1
-            pending = self._client.submit("TRAJ", frames[0])
+            pending = self._client_submit("TRAJ", frames[0])
             with self._lock:
                 self._jump.pending = pending
                 self._frames = frames[1:]
                 self.stats["frames"] += 1
         self.pump()
         return pending
+
+    def _watched_submit(self, name: str, fields: Optional[dict] = None) -> bc.Pending:
+        """The client's ``submit`` for everyone but the rail (see the module docstring, AL-R1)."""
+        if name in CANCELS_A_STOP:
+            with self._send_lock:
+                with self._lock:
+                    self._commands += 1
+                    self._stop_due = False
+        return self._client_submit(name, fields)
 
     def _refused(self, code: str) -> bc.Pending:
         self.stats["refused"] += 1
@@ -321,16 +349,16 @@ class Rail:
                         frame = self._next_frame()
                         if frame is None:
                             break
-                        entry = _Sent(len(frame["points"]))
+                        entry = _Sent(len(frame["points"]), self._commands)
                         self._sent.append(entry)
-                    pending = self._client.submit("TRAJ", frame)
+                    pending = self._client_submit("TRAJ", frame)
                     with self._lock:
                         entry.pending = pending
                         self.stats["frames"] += 1
                 with self._lock:
                     stop = self._stop_now()
                 if stop:
-                    pending = self._client.submit("STOP", {"kind": STOP_KIND})
+                    pending = self._client_submit("STOP", {"kind": STOP_KIND})
                     with self._lock:
                         self._stop = pending
                         self.stats["stops"] += 1
@@ -367,7 +395,7 @@ class Rail:
                 if entry is self._jump and code != "busy":
                     self._end(code)
                 else:
-                    self._abort(code)
+                    self._abort(code, owe_stop=entry.commands == self._commands)
                 return
             if entry is not self._jump and self._free is not None and applied(pending.cmd_id, self._free_cmd):
                 self._sent.remove(entry)
@@ -384,10 +412,10 @@ class Rail:
             return False
         return self._stop is None or self._stop.done
 
-    def _abort(self, code: str) -> None:
+    def _abort(self, code: str, owe_stop: bool) -> None:
         self._end(code)
         self.stats["aborted"] += 1
-        self._stop_due = True
+        self._stop_due = owe_stop
         self._stop = None
         self._reports.append(code)
 

@@ -9,10 +9,14 @@ instruction and call no write but one — the port write inside ``LeaderBus._sen
 refuses every instruction byte but PING, READ and SYNC_READ — and that refusal holds at run time, before a
 byte leaves, for a WRITE given as the literal 3 as much as by name; a mutant of ``leader_bus.py`` without it is
 caught by the same check. No other module of ``edubotics_armlink`` builds a Feetech packet.
-``NothingElseReachesTheLeadersPort`` (owner decision D2, review finding AL-5): the leader link carries the
-read-only bus alone and the bus shows nothing but its reads and ``close``; across EVERY module of the package
-each port write is one of the four named sends, no object's private transport is touched from outside it, and
-``_send`` refuses an id or a parameter byte that could frame a packet of its own inside its own.
+``NothingElseReachesTheLeadersPort`` (owner decision D2, review findings AL-5 and AL-R4): the leader link
+carries the read-only bus alone and the bus shows nothing but its reads and ``close``; across EVERY module of the
+package each sending attribute (``.write``, ``.send`` …, called or not, and ``getattr(x, "write")``) is one of the
+five named sends; ``._transport`` is touched only in a method of the class that owns it, through that method's
+own first parameter ``self``, never rebound; no reflection reaches past that (``getattr``/``setattr``/``hasattr``
+only with a literal public name; no ``vars``, ``__dict__``, ``attrgetter``, ``eval`` and the like); the two
+bypasses review AL-R4 wrote are caught by name; and ``_send`` refuses an id or a parameter byte that could frame
+a packet of its own inside its own.
 ``ShippedPackage``: ``edubotics_armlink`` imports neither the dev doubles (``edubotics_devboard``) nor the bench
 tools, and no provisioning (``PROV_``) message is named outside ``passthrough_client.py`` (B10's).
 """
@@ -63,20 +67,92 @@ def _package_modules():
     return sorted(glob.glob(os.path.join(PACKAGE, "*.py")))
 
 
-def _write_calls(tree):
-    """Every call ``….write(…)`` (or any other sending method) in ``tree``, with its enclosing function."""
+_FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)
+_ATTRIBUTE_BUILTINS = {"getattr", "setattr", "delattr", "hasattr"}
+# Ways to reach an attribute without naming it in the code: none of them has a use in the package.
+REFLECTION = {"vars", "__dict__", "__getattribute__", "__setattr__", "attrgetter", "methodcaller", "getattr_static",
+              "getmembers", "eval", "exec", "compile", "__import__"}
+
+
+def _walk(tree):
+    """``(node, the functions around it — innermost last —, the innermost class around it or None)`` for every
+    node."""
     out = []
 
-    def walk(node, function):
+    def walk(node, functions, cls):
         for child in ast.iter_child_nodes(node):
-            inner = child.name if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)) else function
-            if (isinstance(child, ast.Call) and isinstance(child.func, ast.Attribute)
-                    and child.func.attr in WRITE_CALLS):
-                out.append((inner, child))
-            walk(child, inner)
+            out.append((child, functions, cls))
+            if isinstance(child, _FUNCTIONS):
+                walk(child, functions + [child], cls)
+            elif isinstance(child, ast.ClassDef):
+                walk(child, functions, child)
+            else:
+                walk(child, functions, cls)
 
-    walk(tree, None)
+    walk(tree, [], None)
     return out
+
+
+def _write_attributes(tree):
+    """Every sending attribute in ``tree`` — ``….write`` (or any other sending name), called or not, and a
+    ``getattr(…, "write")`` — with its enclosing function's name and the code that names it."""
+    out = []
+    for node, functions, _cls in _walk(tree):
+        function = functions[-1].name if functions and not isinstance(functions[-1], ast.Lambda) else None
+        if isinstance(node, ast.Attribute) and node.attr in WRITE_CALLS:
+            out.append((function, ast.unparse(node)))
+        elif (isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in _ATTRIBUTE_BUILTINS
+              and len(node.args) > 1 and isinstance(node.args[1], ast.Constant) and node.args[1].value in WRITE_CALLS):
+            out.append((function, ast.unparse(node)))
+    return out
+
+
+def _transport_violations(tree):
+    """Every ``._transport`` that is not ``self._transport`` in a method of a class that owns it (assigns
+    ``self._transport``), ``self`` being that method's first parameter and never rebound in it."""
+    owners = set()
+    for node, _functions, cls in _walk(tree):
+        if (isinstance(node, ast.Attribute) and node.attr == "_transport" and isinstance(node.ctx, ast.Store)
+                and isinstance(node.value, ast.Name) and node.value.id == "self" and cls is not None):
+            owners.add(cls.name)
+    out = []
+    for node, functions, owner in _walk(tree):
+        if not (isinstance(node, ast.Attribute) and node.attr == "_transport"):
+            continue
+        method = functions[-1] if functions else None
+        ok = (method is not None and not isinstance(method, ast.Lambda) and owner is not None
+              and owner.name in owners and method in owner.body and method.args.args
+              and method.args.args[0].arg == "self" and isinstance(node.value, ast.Name) and node.value.id == "self"
+              and not any(isinstance(n, ast.Name) and n.id == "self" and isinstance(n.ctx, ast.Store)
+                          for n in ast.walk(method)))
+        if not ok:
+            out.append(ast.unparse(node))
+    return out
+
+
+def _reflection_violations(tree):
+    """Every attribute reached by reflection: ``getattr``/``setattr``/``delattr``/``hasattr`` without a literal
+    public name, and any use of ``REFLECTION``."""
+    out = []
+    for node, _functions, _cls in _walk(tree):
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in _ATTRIBUTE_BUILTINS:
+            name = node.args[1] if len(node.args) > 1 else None
+            if not (isinstance(name, ast.Constant) and isinstance(name.value, str) and not name.value.startswith("_")):
+                out.append(ast.unparse(node))
+        elif isinstance(node, ast.Name) and node.id in REFLECTION:
+            out.append(node.id)
+        elif isinstance(node, ast.Attribute) and node.attr in REFLECTION:
+            out.append(ast.unparse(node))
+        elif isinstance(node, (ast.Import, ast.ImportFrom)):
+            out.extend(a.name for a in node.names if a.name in REFLECTION)
+    return out
+
+
+def _fence_violations(source: str) -> dict:
+    """What each of the three rules finds in ``source`` (a module of the package, or a would-be one)."""
+    tree = ast.parse(source)
+    return {"writes": _write_attributes(tree), "transport": _transport_violations(tree),
+            "reflection": _reflection_violations(tree)}
 
 
 class _RecordingTransport:
@@ -140,16 +216,13 @@ class LeaderBusHasNoWritePath(unittest.TestCase):
                 names |= {n.attr for n in ast.walk(tree) if isinstance(n, ast.Attribute)}
                 names |= {a.name for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) for a in n.names}
                 self.assertEqual(names & FORBIDDEN_NAMES, set())
-                calls = _write_calls(tree)
+                writes = _write_attributes(tree)
                 if path == LEADER:
-                    self.assertEqual(calls, [], "leader.py sends nothing itself")
+                    self.assertEqual(writes, [], "leader.py sends nothing itself")
 
     def test_one_write_inside_send_after_the_allowlist(self):
-        calls = _write_calls(_tree(LEADER_BUS))
-        self.assertEqual(len(calls), 1, [ast.unparse(c) for _f, c in calls])
-        function, call = calls[0]
-        self.assertEqual(function, "_send")
-        self.assertEqual(ast.unparse(call.func), "self._transport.write")
+        writes = _write_attributes(_tree(LEADER_BUS))
+        self.assertEqual(writes, [("_send", "self._transport.write")])
         send = next(n for n in ast.walk(_tree(LEADER_BUS)) if isinstance(n, ast.FunctionDef) and n.name == "_send")
         first = send.body[0]
         self.assertIsInstance(first, ast.If, "the allowlist is _send's first statement")
@@ -175,8 +248,8 @@ class LeaderBusHasNoWritePath(unittest.TestCase):
                 self.assertEqual(headers, [])
 
 
-# Every call that writes to a port, by module, function and call: the board client's and the leader bus's one
-# send each, the transport's own write and discovery's PROBE (on a port that answered no PING).
+# Every sending attribute, by module, function and code: the board client's and the leader bus's one send each,
+# the transport's own write and discovery's PROBE (on a port that answered no PING).
 PORT_WRITES = sorted([
     ("board_client.py", "_send", "self._transport.write"),
     ("discovery.py", "probe_board", "transport.write"),
@@ -185,6 +258,88 @@ PORT_WRITES = sorted([
     ("transport.py", "write", "self.port.write"),
 ])
 LEADER_BUS_PUBLIC = {"ping", "read", "read_u16", "sync_read", "close"}
+
+# Would-be module code that reaches a leader's port past the leader bus, and the rules each one breaks.
+BYPASSES = [
+    ("review AL-R4 a: a name built at run time", """
+def energise_a(link, sid):
+    port = getattr(link.bus, "_" + "transport")
+    getattr(port, "write")(b"packet")
+""", {"writes", "reflection"}),
+    ("review AL-R4 b: a local named self, an attribute not called", """
+def energise_b(link, sid):
+    self = link.bus
+    send = self._transport.write
+    send(b"packet")
+""", {"writes", "transport"}),
+    ("a method of a class that owns no transport", """
+class Relay:
+    def __init__(self, link):
+        self.link = link
+
+    def poke(self):
+        self.link.bus._transport.close()
+""", {"transport"}),
+    ("self rebound in the owner's method", """
+class LeaderBus:
+    def __init__(self, transport):
+        self._transport = transport
+
+    def poke(self, other):
+        self = other
+        self._transport.close()
+""", {"transport"}),
+    ("a nested function in the owner", """
+class LeaderBus:
+    def __init__(self, transport):
+        self._transport = transport
+
+    def leak(self):
+        def inner(self):
+            return self._transport
+        return inner
+""", {"transport"}),
+    ("another object's transport in the owner's method", """
+class LeaderBus:
+    def __init__(self, transport):
+        self._transport = transport
+
+    def peek(self, other):
+        return other._transport
+""", {"transport"}),
+    ("self as a later parameter", """
+class LeaderBus:
+    def __init__(self, transport):
+        self._transport = transport
+
+    def poke(other, self):
+        self._transport.close()
+""", {"transport"}),
+    ("a class that only expects a transport", """
+class Mixin:
+    def poke(self):
+        self._transport.close()
+""", {"transport"}),
+    ("vars", """
+def poke(bus):
+    return vars(bus)
+""", {"reflection"}),
+    ("__dict__", """
+def poke(bus):
+    return bus.__dict__
+""", {"reflection"}),
+    ("attrgetter", """
+from operator import attrgetter
+""", {"reflection"}),
+    ("eval", """
+def poke(bus):
+    eval("bus")
+""", {"reflection"}),
+    ("a private name by setattr", """
+def poke(bus, port):
+    setattr(bus, "_port", port)
+""", {"reflection"}),
+]
 
 
 class NothingElseReachesTheLeadersPort(unittest.TestCase):
@@ -198,16 +353,26 @@ class NothingElseReachesTheLeadersPort(unittest.TestCase):
     def test_every_port_write_of_the_package_is_a_named_send(self):
         found = []
         for path in _package_modules():
-            for function, call in _write_calls(_tree(path)):
-                found.append((os.path.basename(path), function, ast.unparse(call.func)))
+            for function, code in _write_attributes(_tree(path)):
+                found.append((os.path.basename(path), function, code))
         self.assertEqual(sorted(found), PORT_WRITES)
 
-    def test_a_private_transport_stays_private(self):
+    def test_a_private_transport_is_used_by_its_owner_alone(self):
         for path in _package_modules():
             with self.subTest(os.path.basename(path)):
-                for node in ast.walk(_tree(path)):
-                    if isinstance(node, ast.Attribute) and node.attr == "_transport":
-                        self.assertEqual(ast.unparse(node.value), "self", ast.unparse(node))
+                self.assertEqual(_transport_violations(_tree(path)), [])
+
+    def test_no_reflection_reaches_past_the_fence(self):
+        for path in _package_modules():
+            with self.subTest(os.path.basename(path)):
+                self.assertEqual(_reflection_violations(_tree(path)), [])
+
+    def test_the_bypasses_of_the_review_are_caught(self):
+        # AL-R4 wrote both into a module of the package and switched leader servos on; each now breaks a rule.
+        for name, source, rules in BYPASSES:
+            with self.subTest(name):
+                found = _fence_violations(source)
+                self.assertEqual({rule for rule, hits in found.items() if hits}, rules, found)
 
     def test_send_refuses_an_id_or_a_byte_that_could_frame_a_packet(self):
         for instr, sid, params in ((0x01, 0xFF, b""), (0x01, 0xFE, b""), (0x02, 254, b"\x38\x02"),

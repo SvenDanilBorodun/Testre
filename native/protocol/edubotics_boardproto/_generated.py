@@ -20,8 +20,8 @@ import struct
 BP_PROTOCOL_VERSION = 1
 BP_PROTOCOL_FROZEN = False          # True once FROZEN-<version>.json exists (B18)
 IPC_VERSION = 1
-SCHEMA_HASH = bytes.fromhex("e074617a76a1092e")
-SCHEMA_HASHES = {1: bytes.fromhex("e074617a76a1092e")}
+SCHEMA_HASH = bytes.fromhex("3d6ccf8916bfcde4")
+SCHEMA_HASHES = {1: bytes.fromhex("3d6ccf8916bfcde4")}
 
 FVER = 1
 HEADER_SIZE = 6

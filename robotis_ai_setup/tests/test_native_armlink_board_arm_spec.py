@@ -391,7 +391,9 @@ class ItsOwnSentence(unittest.TestCase):
         self.assertNotEqual(missing, texts_de.sentence("schema_mismatch"))
         self.assertNotEqual(missing, texts_de.SUPPORT_DE)
         self.assertNotIn("Firmware", missing, "a board of this very build: the firmware is not the cause")
-        self.assertIn(bc.ARM_SPEC_MISSING, texts_de.PENDING_CODES, "numbered in bp_schema when the round is combined")
+        self.assertNotIn(bc.ARM_SPEC_MISSING, texts_de.PENDING_CODES)
+        self.assertEqual(codes.BY_NAME[bc.ARM_SPEC_MISSING].value, 74, "an arm-link refusal, numbered in bp_schema")
+        self.assertEqual(texts_de.sentence(74), missing)
 
 
 class TheCommandWindowFitsTheBoard(unittest.TestCase):

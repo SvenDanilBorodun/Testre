@@ -9,9 +9,10 @@ Every code whose ``displayed`` flag is set (``codes.py``, rendered from ``bp_sch
 not-displayed codes (``empty_trajectory``, ``traj_done``, ``stop_done``, ``probe_result``, ``boot``,
 ``leader_ok``, ``ipc_overflow`` and the probe sub-code ``ok``) have none and are refused here (FX-G5).
 Two keys are not codes: ``remedy_edge`` and ``remedy_wrongway``, the driver's boot remedies.
-``PENDING_CODES`` are arm-link codes the protocol schema does not number yet (the board client's
-``arm_spec_missing``; the rail's ``traj_aborted`` was one until bp_schema numbered it 126): their sentence is
-answered by name until the schema numbers them, from then on like every displayed code.
+``PENDING_CODES`` are arm-link codes the protocol schema does not number yet (none today; the rail's
+``traj_aborted`` and the board client's ``arm_spec_missing`` were ones until bp_schema numbered them 126
+and 74): their sentence is answered by name until the schema numbers them, from then on like every displayed
+code.
 
 **Ported** sentences are today's V1 driver's, byte for byte for the same inputs
 (``test_native_texts_de.py`` renders both): the torque-on guards (``edge``, ``edge_at_boot``,
@@ -380,7 +381,7 @@ _SENTENCES = {
 }
 
 # Arm-link codes bp_schema does not number yet: displayed, answered by name.
-PENDING_CODES: frozenset = frozenset({"arm_spec_missing"})
+PENDING_CODES: frozenset = frozenset()
 
 # Keys that are not codes: the driver's boot remedies for the physical torque refusals.
 EXTRA_KEYS = {"remedy_edge": BOOT_PHYSICAL_REMEDY_DE["edge"], "remedy_wrongway": BOOT_PHYSICAL_REMEDY_DE["wrongway"]}

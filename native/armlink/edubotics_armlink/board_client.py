@@ -96,7 +96,7 @@ CMD_WINDOW = 8                  # ids from the oldest unanswered command to the 
                                 # the priority lane adds at most one STOP, TORQUE_OFF and MODE HOLD each
 CONNECT_TIMEOUT_S = 2.0
 ARM_SPEC_MISSES = 3             # arm-link HELLOs in a row without ARM_SPEC before the link is refused (O5)
-ARM_SPEC_MISSING = "arm_spec_missing"   # that refusal's code (a texts_de pending code until bp_schema numbers it)
+ARM_SPEC_MISSING = "arm_spec_missing"   # that refusal's code (bp_schema 74)
 
 _NS_PER_S = 1_000_000_000
 _NS_PER_MS = 1_000_000

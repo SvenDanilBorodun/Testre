@@ -92,6 +92,7 @@ CODES = (
     Code(71, "traj_too_large", "armlink", True, "traj_too_large"),
     Code(72, "leader_out_of_range", "armlink", True, "leader_out_of_range"),
     Code(73, "port_silent", "armlink", True, "port_silent"),
+    Code(74, "arm_spec_missing", "armlink", True, "arm_spec_missing"),
     Code(100, "boot", "event", False, None),
     Code(101, "traj_done", "event", False, None),
     Code(102, "stop_done", "event", False, None),
@@ -203,6 +204,7 @@ SCHEMA_MISMATCH = 70
 TRAJ_TOO_LARGE = 71
 LEADER_OUT_OF_RANGE = 72
 PORT_SILENT = 73
+ARM_SPEC_MISSING = 74
 BOOT = 100
 TRAJ_DONE = 101
 STOP_DONE = 102

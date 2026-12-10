@@ -521,7 +521,7 @@ CODES = [
     (61, "board_bus_silent"), (62, "unconverted_follower"), (63, "bench_firmware"), (64, "ipc_version"),
     (65, "teleop_prepare_stale"), (66, "unknown_joints"), (67, "empty_trajectory"), (68, "time_range"),
     (69, "armlink_gone"), (70, "schema_mismatch"), (71, "traj_too_large"), (72, "leader_out_of_range"),
-    (73, "port_silent"),
+    (73, "port_silent"), (74, "arm_spec_missing"),
     # events 100–199
     (100, "boot"), (101, "traj_done"), (102, "stop_done"), (103, "link_lost"), (104, "teleop_lost"),
     (105, "setpoint_lost"), (106, "bus_fault_latched"), (107, "bus_ok"), (108, "servo_torque_lost"),

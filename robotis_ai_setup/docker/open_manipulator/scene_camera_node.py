@@ -18,7 +18,8 @@ derivation, ``scene_split.py`` (COPY'd next to this file):
   so a frame arrives as the camera's own JPEG. Before every open the node asks
   the driver not to lower the frame rate in a dim room
   (``exposure_dynamic_framerate=0``, the older kernels' name
-  ``exposure_auto_priority=0``); a missing tool or control is one log line.
+  ``exposure_auto_priority=0``) and to filter 50 Hz flicker
+  (``power_line_frequency=1``); a missing tool or control is one log line.
 * Every frame goes through ``scene_split.CaptureVerifier`` (platform ``pi``);
   only a frame it releases (in ``streaming``) leaves: the 640x480 outside frame,
   encoded at ``--quality`` (95; the profile id names it), on
@@ -62,9 +63,13 @@ STATE_TIMER_S = 0.5                  # keeps the state alive while a read blocks
 FAILED_READ_WAIT_S = 0.05
 IDLE_WAIT_S = 0.2
 V4L2_CTL_TIMEOUT_S = 3.0
-# Tried in this order before every open; the first the driver takes ends the
-# attempt. Linux 5.x renamed the UVC control exposure_auto_priority.
-V4L2_CONTROLS = ('exposure_dynamic_framerate=0', 'exposure_auto_priority=0')
+# Asked for before every open, one row per goal; within a row the spellings are
+# tried in order and the first the driver takes ends the row. A constant frame
+# rate in a dim room (Linux 5.x renamed the UVC control exposure_auto_priority)
+# and 50 Hz anti-flicker (OD-CAM-4, release 2.41.10; one name in both kernel
+# generations, 1 = 50 Hz).
+V4L2_CONTROLS = (('exposure_dynamic_framerate=0', 'exposure_auto_priority=0'),
+                 ('power_line_frequency=1',))
 SELFTEST_FAILED_DE = ('Selbsttest der Bildaufbereitung fehlgeschlagen – die Turm-Kamera '
                       'bleibt aus. Bitte EduBotics aktualisieren.')
 
@@ -253,24 +258,33 @@ class SceneCameraNode(Node):
         return cap
 
     def _try_v4l2_controls(self):
-        """Ask the driver for a constant frame rate (``V4L2_CONTROLS``, the
-        first one it takes wins). Never fails the camera; the first attempt
-        nothing took is one log line."""
-        failure = None
-        for control in V4L2_CONTROLS:
+        """Ask the driver for a constant frame rate and 50 Hz anti-flicker
+        (``V4L2_CONTROLS``, the first spelling it takes ends a row). Never
+        fails the camera; the first attempt where a row took nothing is one
+        log line."""
+        failures = []
+        for row in V4L2_CONTROLS:
             try:
-                result = subprocess.run(['v4l2-ctl', '-d', self.device, '-c', control],
-                                        capture_output=True, timeout=V4L2_CTL_TIMEOUT_S)
+                taken = self._take_one(row)
             except (OSError, subprocess.SubprocessError) as exc:
-                failure = f'the tool is not usable ({type(exc).__name__})'
+                failures = [f'the tool is not usable ({type(exc).__name__})']
                 break
-            if result.returncode == 0:
-                return
-            failure = 'the driver takes neither ' + ' nor '.join(V4L2_CONTROLS)
-        if not self._controls_warned:
+            if not taken:
+                failures.append('the driver takes neither ' + ' nor '.join(row))
+        if failures and not self._controls_warned:
             self._controls_warned = True
             self.get_logger().warn(
-                f'scene_camera: v4l2-ctl could not set a constant frame rate: {failure}')
+                'scene_camera: v4l2-ctl could not set the camera controls: '
+                + '; '.join(failures))
+
+    def _take_one(self, row):
+        """True once the driver takes one spelling of ``row``, tried in order."""
+        for control in row:
+            result = subprocess.run(['v4l2-ctl', '-d', self.device, '-c', control],
+                                    capture_output=True, timeout=V4L2_CTL_TIMEOUT_S)
+            if result.returncode == 0:
+                return True
+        return False
 
     def _hand_over(self, now, frame, stamp_ns):
         """A frame the verifier released: the outside frame and, at most

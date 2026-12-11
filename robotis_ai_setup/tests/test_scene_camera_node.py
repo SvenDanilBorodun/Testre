@@ -612,14 +612,53 @@ class TheSelfTestAndTheOpen(_NodeCase):
         self.feed(_GOOD)
         self.assertEqual([argv for argv, _kw in self.controls], [
             ['v4l2-ctl', '-d', '/dev/video4', '-c', 'exposure_dynamic_framerate=0'],
-            ['v4l2-ctl', '-d', '/dev/video4', '-c', 'exposure_auto_priority=0']])
+            ['v4l2-ctl', '-d', '/dev/video4', '-c', 'exposure_auto_priority=0'],
+            ['v4l2-ctl', '-d', '/dev/video4', '-c', 'power_line_frequency=1']])
         self.assertTrue(all(kw.get('timeout') for _argv, kw in self.controls), self.controls)
         self.assertEqual(self.opened, ['/dev/video4'])
 
-    def test_the_first_control_that_works_ends_the_attempt(self):
+    def test_the_first_spelling_that_works_ends_its_row(self):
         self.feed(_GOOD)
         self.assertEqual([argv[-1] for argv, _kw in self.controls],
-                         ['exposure_dynamic_framerate=0'])
+                         ['exposure_dynamic_framerate=0', 'power_line_frequency=1'])
+
+    def test_50_hz_anti_flicker_is_asked_for_before_every_open(self):
+        # OD-CAM-4 (release 2.41.10): the tower camera filters 50 Hz flicker
+        # as well as keeping its frame rate; an older kernel spells the frame
+        # rate control exposure_auto_priority and gets the anti-flicker too.
+        def run(argv, **kwargs):
+            self.controls.append((list(argv), kwargs))
+            ok = argv[-1] != 'exposure_dynamic_framerate=0'
+            return subprocess.CompletedProcess(argv, 0 if ok else 1, b'', b'')
+        self._patch(_MOD.subprocess, 'run', run)
+        self._patch(_MOD, 'open_capture', lambda device: self.opened.append(device))
+        self.node.step()
+        self.node.step()                      # the first open (it fails)
+        self.clock.t += 2.1
+        self.node.step()                      # the retry opens again
+        self.assertEqual(len(self.opened), 2)
+        self.assertEqual([argv[-1] for argv, _kw in self.controls],
+                         ['exposure_dynamic_framerate=0', 'exposure_auto_priority=0',
+                          'power_line_frequency=1'] * 2)
+        self.assertEqual([t for _lvl, t in self.node.get_logger().records if 'v4l2' in t], [])
+
+    def test_a_camera_without_anti_flicker_is_one_log_line_and_still_opens(self):
+        def run(argv, **kwargs):
+            self.controls.append((list(argv), kwargs))
+            ok = argv[-1] == 'exposure_dynamic_framerate=0'
+            return subprocess.CompletedProcess(argv, 0 if ok else 1, b'', b'unknown control')
+        self._patch(_MOD.subprocess, 'run', run)
+        self._patch(_MOD, 'open_capture', lambda device: self.opened.append(device))
+        before = len(self.node.get_logger().records)
+        self.node.step()
+        self.node.step()
+        self.clock.t += 2.1
+        self.node.step()
+        self.assertEqual(len(self.opened), 2)
+        lines = [t for _lvl, t in self.node.get_logger().records[before:] if 'v4l2' in t]
+        self.assertEqual(len(lines), 1, lines)
+        self.assertIn('power_line_frequency', lines[0])
+        self.assertNotIn('exposure_auto_priority', lines[0])
 
     def test_a_missing_tool_is_one_log_line_and_never_stops_the_camera(self):
         def missing(argv, **kwargs):

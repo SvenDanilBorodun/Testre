@@ -610,6 +610,50 @@ class TestReserve(_Case):
         self.assertEqual(body["detail"], "Die Cloud-Inferenz ist nur für Schülerinnen und Schüler verfügbar.")
 
 
+class TestSlowEdgeAttachIsLogged(_Case):
+    """OD-D2 (4): the reservation's time reaches both attaches, the one in the answer and the late
+    one after a start outlived its bound, so a slow GPU start shows in the API log by its session."""
+
+    def _slow_start(self, seconds):
+        def slow():
+            time.sleep(seconds)
+            return SimpleNamespace(session_id=MSID, token=EDGE_TOK)
+
+        self.server = _Server(start=slow)
+
+    def test_a_start_slower_than_the_bound_names_its_session_once(self) -> None:
+        self._slow_start(0.15)
+        with patch.object(svc, "EDGE_ATTACH_SLOW_S", 0.1), self.assertLogs(svc.logger, level="WARNING") as logs:
+            body = self.assertAnswer(self.reserve(), 200)
+        (record,) = logs.records
+        self.assertRegex(record.getMessage(),
+                         rf"^inference edge attach slow: session={body['session_id']} after_s=\d+\.\d$")
+
+    def test_a_quick_start_logs_nothing(self) -> None:
+        with self.assertNoLogs(svc.logger, level="WARNING"):
+            self.assertAnswer(self.reserve(), 200)
+
+    def test_the_late_attach_of_a_start_that_outlived_its_bound_names_its_session(self) -> None:
+        self._slow_start(0.35)
+
+        async def scenario():
+            resp = await route.reserve_session(_body_request(7), profile=STUDENT)
+            await asyncio.sleep(0.5)
+            for _ in range(50):
+                if not edge._TASKS:
+                    break
+                await asyncio.sleep(0.01)
+            return resp
+
+        with patch.object(edge, "START_TIMEOUT_S", 0.1), patch.object(svc, "EDGE_ATTACH_SLOW_S", 0.2), \
+                self.assertLogs(svc.logger, level="WARNING") as logs:
+            self.assertAnswer(asyncio.run(scenario()), 503)
+        (row,) = self.store.rows.values()
+        self.assertEqual(row["modal_session_id"], MSID)                  # the late attach happened
+        (record,) = logs.records
+        self.assertRegex(record.getMessage(), rf"^inference edge attach slow: session={row['id']} after_s=\d+\.\d$")
+
+
 class TestReserveJoinsTheRunningStart(_Case):
     """Owner, round 3 (R1 MINOR), through the route: a reserve of a student whose
     earlier reservation's `sessions.start` still runs waits on THAT start. Exactly one

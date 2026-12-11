@@ -8,8 +8,10 @@ measured settings; nothing of the superseded shared-proxy design anywhere.
 from __future__ import annotations
 
 import ast
+import json
 from pathlib import Path
 import re
+import shutil
 
 import pytest
 
@@ -74,10 +76,11 @@ def test_the_class_is_a_sessioned_server_with_the_measured_settings():
     assert decorators == ['app.server', 'modal.sessioned']             # app.server(...) on top of sessioned()
     server = cls.decorator_list[0]
     consts = {k.arg: ast.literal_eval(k.value) for k in server.keywords
-              if isinstance(k.value, ast.Constant)}
-    assert consts == {'gpu': 'T4', 'routing_region': 'eu-west', 'compute_region': 'eu', 'max_concurrency': 5,
-                      'target_concurrency': 4, 'min_containers': 0, 'scaledown_window': 300,
-                      'startup_timeout': 300, 'cpu': 2.0}
+              if isinstance(k.value, ast.Constant) or (isinstance(k.value, ast.List)
+                                                       and all(isinstance(e, ast.Constant) for e in k.value.elts))}
+    assert consts == {'gpu': ['T4', 'L4'], 'routing_region': 'eu-west', 'compute_region': 'eu',
+                      'max_concurrency': 5, 'target_concurrency': 4, 'min_containers': 0,
+                      'scaledown_window': 900, 'startup_timeout': 300, 'cpu': 2.0}
     assert ast.unparse(_kw(server, 'port')) == 'SERVER_PORT'
     assert ast.unparse(_kw(server, 'enable_memory_snapshot')) == 'SNAPSHOT'
     assert ast.unparse(_kw(server, 'max_containers')) == "CFG['max_containers']"
@@ -135,6 +138,12 @@ def test_the_baked_env_and_the_image():
         base, _, name = src.partition(' / ')
         root = {'SHARED': shared, 'HERE': PKG}[base.strip()]
         assert (root / ast.literal_eval(name)).is_file(), src
+    # The decode goldens ride smoke_test's own image only, never the server's (question 19).
+    assert ast.unparse(_assign('smoke_image')) == 'image.add_local_dir(GOLDENS, GOLDENS_REMOTE)'
+    assert ast.literal_eval(_assign('GOLDENS_REMOTE')) == '/root/decode_goldens'
+    assert ast.unparse(_assign('GOLDENS')) == \
+        "_ROOT / 'physical_ai_tools' / 'physical_ai_server' / 'test' / 'fixtures' / 'decode_goldens'"
+    assert (GOLDENS_DIR / 'goldens.json').is_file()
 
 
 def test_the_guarded_parents_index():
@@ -157,13 +166,54 @@ def test_the_smoke_test_function():
     (dec,) = fn.decorator_list
     assert _call_name(dec) == 'app.function'
     assert {k.arg: ast.unparse(k.value) for k in dec.keywords} == {
-        'image': 'image', 'gpu': "'T4'", 'region': "'eu'", 'secrets': '[SECRET]', 'timeout': '600'}
+        'image': 'smoke_image', 'gpu': "'T4'", 'region': "'eu'", 'secrets': '[SECRET]', 'timeout': '600'}
     body = ast.unparse(fn)
     for needle in ('pretrained_backbone_weights=None', 'ChunkEngine.load', 'missing_secrets', 'chunk_shape',
-                   'gpu_ms', 'torch.cuda.is_available()'):
+                   'gpu_ms', 'torch.cuda.is_available()', "'gpu_name': gpu_name",
+                   "'decode_goldens': decode_goldens"):
         assert needle in body, needle
+    # question 19: the goldens are checked FIRST, by the real decode on Modal's own OpenCV, and a
+    # differing fixture raises out of smoke_test (the operator's run fails; never a quiet field)
+    assert ast.unparse(fn.body[1]) == 'decode_goldens = check_decode_goldens(GOLDENS_REMOTE)'
     # V1-5: it reports only the variant's own required secrets (the dev variant has no HF_TOKEN)
     assert "for k in CFG['required'] if not os.environ.get(k)" in body
+
+
+GOLDENS_DIR = PKG.parents[1] / 'physical_ai_tools' / 'physical_ai_server' / 'test' / 'fixtures' / 'decode_goldens'
+
+
+def _check_decode_goldens():
+    """inference_app.check_decode_goldens, compiled alone from the file (the module imports modal)."""
+    fn = next(n for n in TREE.body if isinstance(n, ast.FunctionDef) and n.name == 'check_decode_goldens')
+    namespace = {'os': __import__('os')}
+    exec(compile(ast.Module(body=[fn], type_ignores=[]), 'inference_app.py', 'exec'), namespace)  # noqa: S102
+    return namespace['check_decode_goldens']
+
+
+def test_the_decode_goldens_pass_through_the_real_decode():
+    """The smoke check on THIS OpenCV (CI's pin = the Modal image's pin): every fixture's RGB sha256."""
+    pytest.importorskip('cv2')
+    goldens = json.loads((GOLDENS_DIR / 'goldens.json').read_text(encoding='utf-8'))['fixtures']
+    got = _check_decode_goldens()(str(GOLDENS_DIR))
+    assert got == {name: g['rgb_sha256'] for name, g in goldens.items()}
+    assert len(got) == 6
+
+
+def test_a_fixture_that_decodes_otherwise_fails_the_smoke_test_loudly(tmp_path):
+    pytest.importorskip('cv2')
+    for path in GOLDENS_DIR.iterdir():
+        shutil.copy(path, tmp_path / path.name)
+    doc = json.loads((tmp_path / 'goldens.json').read_text(encoding='utf-8'))
+    doc['fixtures']['progressive_q80']['rgb_sha256'] = '0' * 64       # another decoder's pixels
+    doc['fixtures']['tower_outside_q95']['shape'] = [240, 320, 3]     # another size: the decode refuses it
+    (tmp_path / 'goldens.json').write_text(json.dumps(doc), encoding='utf-8')
+    with pytest.raises(RuntimeError) as err:
+        _check_decode_goldens()(str(tmp_path))
+    assert 'progressive_q80' in str(err.value) and 'tower_outside_q95' in str(err.value)
+    assert 'windows_bridge_q80' not in str(err.value)
+    (tmp_path / 'goldens.json').write_text(json.dumps({'v': 1, 'fixtures': {}}), encoding='utf-8')
+    with pytest.raises(RuntimeError):                                  # nothing checked is no pass
+        _check_decode_goldens()(str(tmp_path))
 
 
 @pytest.mark.parametrize('name', ['server_core.py', 'session_backend.py'])
@@ -198,6 +248,17 @@ def test_five_robots_per_t4_and_the_lru_is_max_concurrency_plus_two():
     assert ast.literal_eval(_assign('VARIANTS'))['prod']['max_containers'] == 20
     assert 'max_models=server_core.LRU_MAX_MODELS' in ast.unparse(
         next(n for n in _class('CloudInference').body if isinstance(n, ast.FunctionDef) and n.name == 'serve'))
+
+
+def test_a_t4_shortage_falls_back_to_an_l4_in_the_eu_and_a_warm_container_waits_15_minutes():
+    """OD-D2 (data-pipeline review, MAJOR-2): one GPU type started fewer runs than it failed. Modal tries the
+    list in order, so a T4 is still preferred and an L4 serves only while no T4 is free; both stay inside
+    compute_region "eu" (the region is unchanged, never widened for capacity). A container idles 900 s
+    before it scales down, so a class's next run within a quarter hour finds it warm."""
+    assert _server_kw('gpu') == ['T4', 'L4']
+    assert (_server_kw('compute_region'), _server_kw('routing_region')) == ('eu', 'eu-west')
+    assert _server_kw('scaledown_window') == 900
+    assert ast.unparse(_kw(_class('CloudInference').decorator_list[0], 'enable_memory_snapshot')) == 'SNAPSHOT'
 
 
 def test_the_prod_variant_can_never_serve_a_static_backend():

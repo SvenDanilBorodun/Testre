@@ -221,3 +221,22 @@ def test_the_state_follows_the_studio_and_the_reading(tmp_path, monkeypatch):
     n = len(node.publishers[0].sent)
     node._home_glide_state_tick()
     assert len(node.publishers[0].sent) == n
+
+
+def test_a_reading_the_servos_dead_zone_leaves_outside_its_window_gets_a_verdict(tmp_path, monkeypatch):
+    """Owner decision 2026-12-11: an STS servo stops within its dead zone, so a joint the torque-on pulled in may read
+    a few ticks outside its EEPROM window (the closed claw at tick 2047 against its edge 2048, joint 2 behind 0). The
+    V1 driver's tower check judges such a reading up to four ticks out; this guard has no window at all and judges
+    it too, so the hint and the press agree and a dead-zone reading is never 'unjudgeable' here."""
+    monkeypatch.setenv('EDUBOTICS_CALIB_DIR', str(tmp_path))
+    node = _Node('v1_studio', 'tower_v1', tmp_path)
+    node._init_home_glide_state()
+    tick = 2.0 * math.pi / 4096
+    fallen_back = [0.9581949445618942, 0.0, 1.6189467825699932, -0.8224370210135715, 0.0]
+    for joints in ([0.0, 0.64, 0.64, 0.0, 0.0, -tick],
+                   [-0.6473365665204984, -4 * tick, 0.8213353627481319, -1.7405228736179574, 0.0, 0.0],
+                   fallen_back[:1] + [-tick] + fallen_back[2:] + [-tick]):
+        node.joints = joints
+        glide = node.tick()['glide']
+        assert glide in ('clear', 'refused'), joints
+        assert glide == _press_verdict(node, joints), joints

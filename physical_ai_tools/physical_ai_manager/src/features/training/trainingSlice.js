@@ -38,7 +38,11 @@ const defaultTrainingInfo = {
   seed: 1000,
   numWorkers: 2,
   batchSize: 8,
+  // D2 (data-pipeline review, owner 2026-12-11): until the student types a number
+  // the cloud sets the steps from the dataset's size (`steps_auto`); `steps` is
+  // the fallback an older API trains instead.
   steps: 50000,
+  stepsAuto: true,
   evalFreq: 0,
   // 100 (was 200): the worker writes one live progress point per log line, so a
   // denser log_freq makes the step counter + loss curve advance ~2x more often.
@@ -140,6 +144,11 @@ const trainingSlice = createSlice({
     },
     setSteps: (state, action) => {
       state.trainingInfo.steps = action.payload;
+      state.trainingInfo.stepsAuto = false;
+    },
+    setStepsAuto: (state) => {
+      state.trainingInfo.steps = defaultTrainingInfo.steps;
+      state.trainingInfo.stepsAuto = true;
     },
     setEvalFreq: (state, action) => {
       state.trainingInfo.evalFreq = action.payload;
@@ -159,6 +168,7 @@ const trainingSlice = createSlice({
         numWorkers: 2,
         batchSize: 8,
         steps: 50000,
+        stepsAuto: true,
         evalFreq: 0,
         logFreq: 100,
         saveFreq: 10000,
@@ -233,6 +243,7 @@ export const {
   setNumWorkers,
   setBatchSize,
   setSteps,
+  setStepsAuto,
   setEvalFreq,
   setLogFreq,
   setSaveFreq,

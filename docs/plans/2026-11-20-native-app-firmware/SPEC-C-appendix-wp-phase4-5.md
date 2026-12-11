@@ -81,6 +81,15 @@ The revision-7 note's cut wording (finding 15). **C4-09 (finding 10, R18's readi
 2026-12-07):** a board restart during a Cloud-Inferenz run (`boot` with a new `boot_id`, or `restart_hold`) ends the
 run with `ARM_BOARD_RESTARTED_DE`; acceptance (4b) gains that case.
 
+**Revision 9 (2026-12-11, after round 1).** C4-0R: built (`41d44ded`); acceptance (1) as built (the result decides the
+mode; exactness is required only under `EDUBOTICS_REQUIRE_EXACT_RAIL_FIXTURE=1`, which `ci.yml`'s python-tests job
+sets; owner D5), the paths it reads come from `native/protocol/reference_paths.py` (owner D12), and an „As built"
+paragraph. C4-00: MERGED (`9579b6b4`, 2026-12-11) with an „As built and merged" paragraph; item (d) is replaced (owner
+D10b). C4-01: acceptance (3) names `test_chunk_engine_parity.py` as a test that must run, never skip (decision 19).
+C4-06: the MJPEG source's rate rule (OD-CAM-5), acceptance (1), (6), (6b) and the new (6c). C4-09: a `boot` before the
+bridge's first sample is an attach; every TRAJ the bridge sends goes through spec B's motion epoch (§8.12);
+`superseded` is never shown; codes 74 and 126.
+
 ---
 
 # Phase 4 — engine step 1
@@ -150,9 +159,13 @@ run with `ARM_BOARD_RESTARTED_DE`; acceptance (4b) gains that case.
   `native/protocol/**` (spec B's)
 - **testCommands** T-DEPSFREE (`-p "test_native_rail_fixture.py"`);
   `python native/tests/tools/make_rail_fixture.py --check`
-- **acceptance** (1) `--check` regenerates every entry in memory and finds it equal to the file: on Linux
-  x86-64 glibc floats exactly; on any other platform positions within `2·math.ulp(max(|a|,|b|))`, integers
-  (`sec`, `nanosec`) always exactly; `sources` in the meta file records the files as of the last `--write`, and
+- **acceptance** (1) `--check` regenerates every entry in memory and finds it equal to the file. Revision 9 (as
+  built, owner D5): it decides by the RESULT, never by the platform — `"mode": "exact"` when every float is
+  bit-equal, wherever it runs, else `"ulp"`, where a float may differ by `max(2·math.ulp(max(|a|,|b|)), 1e-12 rad)`
+  (two ulps alone refused honest differences near zero); under `EDUBOTICS_REQUIRE_EXACT_RAIL_FIXTURE=1`, which
+  `ci.yml`'s python-tests job sets (its one env line), a float that is not bit-equal fails the test, so CI reproduces
+  the committed bytes bit for bit; `--write` runs only on Linux x86-64 glibc; integers (`sec`, `nanosec`), strings,
+  booleans and the shape are compared exactly everywhere, and the file's text too when every float is bit-equal; `sources` in the meta file records the files as of the last `--write`, and
   `--check` compares the entries only (C4-02, C4-05 and C5-07 edit those files); `--write` is the only way the
   file changes. (2) Every entry has exactly
   the five keys, six finite `measured_q_at_receipt` values, an integer `sec` ≥ 0 and
@@ -168,11 +181,51 @@ run with `ARM_BOARD_RESTARTED_DE`; acceptance (4b) gains that case.
   the file is absent. Feasibility CONFIRMED: `scratch/architect-C/probes/rail_fixture_probe.py`
   produced six such entries from the real `trajectory_builder`, the AST-loaded `_trajectory_publisher`
   and the driver's `build_boot_home`, with exactly the five keys.
-- **Later owners of the tool's paths.** C7-06 (the driver file moves) and C7-10 (the node file is
-  split) update the tool's path constants in their own commits and re-run `--check`.
+- **Later owners of the tool's paths.** Revision 9 (owner D12, as built): the tool reads the driver, the node and the
+  converter from `native/protocol/reference_paths.py`, the ONE registry of today's files the native code reads, so
+  C7-06 (the driver file moves) and C7-10 (the node file is split) update that registry in their own commits and re-run
+  `--check`.
+- **As built (revision 9, `41d44ded`; the tool's module docstring is the normative text).** 17 real V1 messages from 9
+  producers; `workflow_short` has 17 points (the velocity floor stretched the claw's close); the manual home glide
+  starts from a pose with n = 106, so the off-Linux comparison meets real differences (5 of 3 102 floats differ on
+  macOS, ≤ 2 ulp); a chunk holding any lead-in point is labelled `replay_lead_in`; the stand-ins are the bare V1 solver
+  (not the calibrated arm model), `_load_workflow_calibration` → `{}`, stubbed stale and off checks, and a communicator
+  that returns the last published pose; `hold_measured` comes from a real glide stopped after its first chunk; the test
+  cross-checks the joint names against `v1_studio_config.yaml` (PyYAML, which CI installs). `files.may` grew by
+  `ci.yml`'s one env line (owner D5). Bit-equal on Ubuntu 24.04 and Debian 12 amd64, also with
+  `GLIBC_TUNABLES=glibc.cpu.hwcaps=-AVX2,-FMA`; that GitHub's runner reproduces the bytes is proven by the python-tests
+  job at the round's merge, not by reading CPU flags.
 - **risk** medium (test data another spec's proof depends on; no product code) · **lenses** correctness, delivery
 
 ## C4-00 — `main` stops building the WSL product; a tag on `main` is a cloud-only release (owner Q-C1, Q-C13 = b)
+- **As built and merged (revision 9).** PR #98, merged as `9579b6b4` on 2026-12-11 (head `402abbac`), deployed by W2
+  the same day after the owner's approval (`/health`: commit `9579b6b4`, `schema_ok`, `version` 3.0.0; `/version` still
+  advertises 2.41.9). Beyond the text below: (i) the cloud-only test drops the `'TRUE'` case — GitHub's `==` is
+  case-insensitive, so no `if:` can tell it from `'true'`; the step itself refuses it
+  (`ReleaseProductIsDecidedByTheMarker`). (ii) The legacy-client contract (owner D7; reviews CI-2, CI-3) records what the
+  2.41.x CLIENTS send and read — routes, bodies, query parameters and their bounds, statuses, headers, CORS, rate
+  limits, the inference protocol constants — over the UNION of every tag `v2.41.0`…`v2.41.9` (all record identically to
+  `v2.41.9`; the server half from the newest tag); the three fixtures are sha256-pinned in the test; a
+  `DELIBERATE_CHANGES` list (empty) names every allowed removal; the recorder's `--check` needs the tags, so it runs by
+  hand (`DEPLOY.md` §0c: re-record before every 2.41.x W6). Still missed (review CI-R1; a follow-up before any change
+  under `modal_inference/` or a migration touching the page's read tables): a rename of the prod inference app or its
+  class (the robots' baked `CLOUD_BASE_URL`), a narrowed body-field bound, Realtime publication and read-policy
+  changes. (iii) Dependabot (owner D8, D9; review CI-4): group names `npm-release`, `pip-release`, `docker-release`;
+  `main` keeps a Docker entry for `physical_ai_tools/physical_ai_manager` with `exclude-paths: [Dockerfile,
+  Dockerfile.opi]` (the teacher web deploys from `main`) and a pip entry for the frozen GUI and Pi folders with
+  `open-pull-requests-limit: 0` and a bare `"*"` ignore; the github-actions entry ignores `supabase/setup-cli`'s
+  semver-major (decision 2). (iv) `docker-publish.yml` gains the job `refuse-main-dispatch`, which fails a
+  `workflow_dispatch` on `refs/heads/main` (owner D10a; a maintenance tag runs `release/2.41`'s own file and is never
+  blocked). (v) The release-channel check runs only when `client_build == 'true'` (owner D10b), replacing item (d)
+  below. (vi) A maintenance release refuses a VERSION whose major is ≥ 3 (review CI-7); `release/2.41`'s own
+  `release.yml` got the same guard in PR #97 (`b2dfa5e5`). (vii) The fourth commit `0666699a`: the
+  setup-cli major ignore of (iii) with `test_ci_supply_chain_pins.py::SupabaseCliPin`; W6 (`publish-gui-version.yml`)
+  refuses any version whose major is not 2 before any request (decision 5's second barrier, tested under bash with
+  3.0.1, 10.0.0, 1.9.9, 0.2.41 and 20.41.9; C7-01 takes it over in its permanent form, the main file's revision-9
+  note); `DEPLOY.md` §2b (decision 19's Modal-inference parity step, proven against a local 2.38.0 image, 10 passed; a
+  run on `physical-ai-server:2.41.9` is owed before the first real deploy); CLAUDE.md no longer says CI rebuilds the
+  images on a push (O7, fenced in `test_main_cloud_only_release.py`). (viii) `402abbac` allowlists one gitleaks false positive (the fixture checksum's key name contains
+  `api`).
 - **Summary.** Starts only after spec A's WP-A8 is merged and `release/2.41` is cut (SPEC-A §12, steps
   8 and 11). From then on a WSL fix is a PR into `release/2.41`, and a 2.41.x tag there runs THAT
   branch's `release.yml` in maintenance mode. On `main` a tag becomes a CLOUD-ONLY release: it runs
@@ -334,8 +387,8 @@ run with `ARM_BOARD_RESTARTED_DE`; acceptance (4b) gains that case.
   file §12.1, K13).
   (c) A hand dispatch of `docker-publish.yml` or `release-installer.yml` on `main` would still build
   from `main`'s frozen WSL sources; the runbook forbids it (they are dispatched on `release/2.41`).
-  (d) The channel check of `version-preflight` still runs for a cloud-only tag (it is not edited):
-  a cloud-only release needs a usable release channel although it uploads nothing.
+  (d) Revision 9 (owner D10b, as built): the channel check of `version-preflight` runs only when the release builds
+  clients (`client_build == 'true'`), so an expired release token can never block a cloud-only release.
   Unchanged: W2 and W3 on a merge by path, W1 by the owner's button, W6 dispatched from `main` for
   2.41.x releases.
 - **dependsOn** — · **externalGates** `A-BRANCH-CUT` (2.41.6 shipped — it carries Phase 0, 2.41.5 —, then 2.41.8 and 2.41.9; `release/2.41`
@@ -600,7 +653,10 @@ run with `ARM_BOARD_RESTARTED_DE`; acceptance (4b) gains that case.
   imports the closure in a child interpreter and finds none of them in `sys.modules`. (2)
   `test_lerobot_pin_lockstep.py` reads the new site; the capture lock's two pins equal the WSL GUI
   lock's. (3) On ubuntu the server suite on the lock has 0 failures; every skip is in the registry or
-  is an existing `importorskip`; the real-detector tests ran (a skip fails) and report
+  is an existing `importorskip`, except `test/test_chunk_engine_parity.py`, which must RUN (revision 9, decision
+  19: it needs only LeRobot 0.5.1 and torch, both in the lock; since C4-00 nothing else runs it for `main`, whose
+  `chunk_engine.py` the Modal inference app ships; `test_cloud_decode_parity.py` needs `cv_bridge` and keeps its
+  skip — its golden-hash replacement is the data-pipeline review's, with OD-CAM-2); the real-detector tests ran (a skip fails) and report
   `pupil_apriltags` 1.0.4.post11. (4) On `windows-2025`, on the one base, every failure is a
   registry entry with `closes_by` (expected today: `data_processing/hub_sync` and its importers and the
   Daten sidecar → C5-05, AF_UNIX code-RPC tests → C6-02); the recorder closure imports on it. (5) No test file is
@@ -999,7 +1055,15 @@ hold equal; `OWNER-CI-REASK` is gone. The id is kept here only so that older ref
   with no pool bound and **no time limit — owner R14, an INTENTIONAL difference from the reference's
   5.0 s cut-off**; default filling; base64; NaN as `null`; both type spellings; every publishing op
   refused), `mjpeg.py` (`multipart/x-mixed-replace` passthrough of the newest JPEG; **`type=ros_compressed`
-  serves the bus topic `<topic>/compressed`**, Appendix 4 B3 — React sends the bare topic) and
+  serves the bus topic `<topic>/compressed`**, Appendix 4 B3 — React sends the bare topic; **revision 9, owner
+  OD-CAM-5:** at most `max_fps` parts a second per stream, default 15, a URL `max_fps` of 1–30 overrides it and any
+  other value falls back to 15; a part is the newest frame, never a queued older one and never re-encoded, sent when
+  its arrival is at least `1/max_fps − T/2` after the last part of that stream, `T` the median of the stream's last
+  30 inter-arrival times (`1/max_fps` before 5 are known), the first frame at once. The literal „at most one part
+  per 66 ms" judders: 11.6 fps from a 30 fps camera and 9.4 fps from a 15 fps one, simulated; this rule gives 15.0
+  (`DECISIONS-R1-OPEN.md` question 12). React sends no `max_fps`, so every view gets 15: the preview is a human's
+  monitor, the recorder and the policy read the bus, and on a slow school PC the saved decode time belongs to the
+  recording's encoder) and
   `internal_http.py` (aiohttp served from OUR exclusive socket on `127.0.0.1:0` —
   `edubotics_proc/net.py::listen_exclusive`, created here —, the internal secret header on every
   request; the port goes into the tier's `ready` event as `internal_port`). Write the transcript
@@ -1019,8 +1083,8 @@ hold equal; `OWNER-CI-REASK` is gone. The id is kept here only so that older ref
   roslib check `node native/tests/js/roslib_client.mjs` (the app's own `roslib` 1.4.1 from
   `MGR/node_modules` against the adapter: subscribe, call, unsubscribe)
 - **acceptance** (1) All 23 rows of Appendix 1 A5; the differences from the reference are
-  `INTENTIONAL` entries with their reason (Appendix 1 A7 lists them — revision 8: seven, A5's five plus the MJPEG
-  source's two, `mjpeg_waits_for_first_frame` and `mjpeg_only_ros_compressed`), row 15's naming owner R14 and its
+  `INTENTIONAL` entries with their reason (Appendix 1 A7 lists them — revision 9: eight, A5's five plus the MJPEG
+  source's three, `mjpeg_waits_for_first_frame`, `mjpeg_only_ros_compressed` and `mjpeg_max_fps`), row 15's naming owner R14 and its
   user-visible change.
   (2) `::test_a_six_second_call_answers_its_real_result` (the reference transcript holds the 5.0 s
   failure; the subset answers the handler's result at 6 s) and
@@ -1032,18 +1096,23 @@ hold equal; `OWNER-CI-REASK` is gone. The id is kept here only so that older ref
   `MGR/src/utils/mjpegStream.js::videoStreamUrl` in Node (`native/tests/js/stream_urls.mjs`, never typed here) —
   `('/scene/image_raw', {quality: 70})`, `('/scene/image_raw/compressed', {quality: 70})` and
   `('/edubotics/calibration_preview')`, each with `&t=1-1` —; with frames published on `/scene/image_raw/compressed`
-  the first two stream them byte for byte; with frames published RELIABLE depth 1 on
+  the first two stream them byte for byte (revision 9: every part is a published frame, byte for byte; the frames
+  are published at ≤ 15 a second here, so every one arrives); with frames published RELIABLE depth 1 on
   `/edubotics/calibration_preview/compressed` the third streams them, and a stream opened before the first frame
   waits for it; `topic=/scene/image_raw/compressed` typed by hand streams nothing; a percent-encoded topic is decoded
   once (kept for a hand-typed URL; React sends none since 2.41.9); any `type` but `ros_compressed` is 404.
   (6b) `test_mjpeg_source.py::test_the_react_reader_reads_it` (revision 8): the stream is parsed in Node by
   `MGR/src/utils/mjpegStream.js::createMjpegParser` with the boundary from the response's `Content-Type`
-  (`boundaryFromContentType`) and yields every published frame byte for byte with 0 resyncs;
+  (`boundaryFromContentType`) and yields every published frame byte for byte with 0 resyncs (published at ≤ 15 a second, revision 9);
   `::test_a_closed_client_frees_its_stream`: a client that closes its connection — also while the topic is silent and
   the handler waits for a first frame — leaves no stream task and no bus subscription after 1 s (aiohttp does not
   cancel a handler on a disconnect by default: the waiting loop watches the transport);
   `::test_four_streams_of_one_session`: four concurrent streams of one session all stream (no per-session cap below
-  what one page holds: a cap that closes the oldest makes the reader reconnect it at once). (7)
+  what one page holds: a cap that closes the oldest makes the reader reconnect it at once). (6c) `::test_the_rate_rule` (revision 9,
+  OD-CAM-5): frames published at 30 a second with ±5 ms of jitter arrive at 15.0 ± 0.1 parts a second and never
+  two parts closer than `1/15 − T/2`; at 15 a second every frame arrives; with `max_fps=30` every frame of a 30 a
+  second topic arrives; `max_fps=0`, `31` or `x` behaves as 15; a part is always the newest frame at its sending
+  time, never a queued older one. (7)
   `test_exclusive_listener.py`: `listen_exclusive` sets `SO_EXCLUSIVEADDRUSE` before `bind` and never `SO_REUSEADDR`
   on Windows (a recording socket in the unit test; on the Windows leg a second bind of the same port from the same
   account FAILS, also with `SO_REUSEADDR`); an AST fence over `native/engine` finds no `.bind(`, `create_server(`,
@@ -1394,6 +1463,12 @@ hold equal; `OWNER-CI-REASK` is gone. The id is kept here only so that older ref
     HOLD and refuses every later setpoint with rule 5; confirmed by the owner on 2026-12-07): the `boot` event (a new
     `boot_id`) or a `restart_hold` latch seen while `_cloud_run` is open triggers the same one-shot
     `_end_inference(texts_de.ARM_BOARD_RESTARTED_DE, end_reason='robot_error')`.
+    **Revision 9 (spec B §8.12).** Every TRAJ the bridge sends — the activation home, the sync glide, the manual
+    home glide, a Roboter-Studio rail message — goes through the arm link's rail and so through the board client's
+    motion epoch: a later STOP, TORQUE_OFF, MODE or JUMP from any producer ends a rail message in flight
+    `superseded`, which has no code and no sentence and is never shown; a message that ends early for any other
+    reason is `traj_aborted` (126, spec B's sentence, displayed). `arm_spec_missing` (74) and `schema_mismatch`
+    reach `/status` as link verdicts with spec B's sentences.
     A rail message has no reply channel, so a refusal is handled by its code: `torque_off` → one
     English log line at most every 5 s (the driver's rate), nothing shown; `empty_trajectory` →
     nothing; `non_finite`, `unknown_joints`, `time_range`, `bus_fault`, `latched`, `bad_mode` → one
@@ -1418,7 +1493,11 @@ hold equal; `OWNER-CI-REASK` is gone. The id is kept here only so that older ref
     sentence for a code of spec B. Two things are the bridge's own: the link verdict
     `leader='absent'` is shown as a state WITHOUT a sentence (owner R6: a kit without a leader is
     not a fault; acceptance 10), and the non-displayed event `boot` sets the activation state to
-    `failed` with C's own `ARM_BOARD_RESTARTED_DE`, acceptance 9).
+    `failed` with C's own `ARM_BOARD_RESTARTED_DE`, acceptance 9). **Revision 9:** only a `boot` that arrives AFTER
+    the bridge's first follower sample is a restart; a `boot` before it — the first session's, which spec B's client
+    now delivers too (review AL-12), made from HELLO_ACK with `board_us` 0 when the board's own frame was lost — is
+    the bridge ATTACHING to a board: it shows nothing and fails no activation (else every app start would say „…
+    neu gestartet").
   **The boot energise and its retry (F-18; seam §9).** The bridge energises by itself — motionless,
   the board seeds `Goal = Present` — once at robot-tier start, from its first `tick` after the executor
   spins, and once more each time the board's probe heals (`kernel_state` leaves `PROVISION_FAULT` or
@@ -1597,7 +1676,9 @@ hold equal; `OWNER-CI-REASK` is gone. The id is kept here only so that older ref
   never `collision`, which is C5-03's; `bus_fault` has no key and clears itself. A `clear_latch`
   refused `stop_key_held` (the key is still pressed) fails that activation with spec B's sentence
   and nothing moves. **The event `boot` is not displayed and has no sentence of spec B's**: a board
-  that restarted while the app runs sets the activation state to `failed` with C's OWN
+  that restarted while the app runs (revision 9: a `boot` AFTER the bridge's first follower sample; one before it is
+  an attach and changes nothing, `test_arm_bridge_events.py::test_boot_before_the_first_sample_is_an_attach`) sets
+  the activation state to `failed` with C's OWN
   `texts_de.ARM_BOARD_RESTARTED_DE` („Die Steuerplatine des Roboterarms wurde neu gestartet. Bitte
   aktiviere den Roboter erneut."); when that boot adopted a held arm, the `restart_hold` latch that
   follows replaces the reason with spec B's sentence

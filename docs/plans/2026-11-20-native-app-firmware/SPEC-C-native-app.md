@@ -36,6 +36,36 @@ platform checks (finding 14); two statements about spec B follow its 2026-12-06 
 decision changed. **Finding 10 (R18's reading; confirmed by the owner on 2026-12-07):** a board restart during a
 Cloud-Inferenz run ends the run (C4-09, §7's Cloud-Inferenz row).
 
+**Revision 9 (2026-12-11, after round 1; `SPEC-DECISIONS.md` „Round 1", `DECISIONS-R1.md`, `DECISIONS-R1-OPEN.md`).**
+**C4-00 is merged** (PR #98, `9579b6b4`, deployed by W2 on 2026-12-11 after the owner's approval: `/health` reports
+`version` 3.0.0, `/version` still advertises 2.41.9): `main` is cloud-only at `VERSION` 3.0.0 (tags `v3.0.N`), and
+Appendix 5's C4-00 gains an „As built and merged" paragraph — the legacy-client contract is the union of every tag
+`v2.41.0`…`v2.41.9` with sha256-pinned fixtures (owner D7); Dependabot keeps the teacher web's Docker directory on
+`main` (D8) and holds the frozen GUI and Pi folders at limit 0 with an ignore-all (D9); `docker-publish.yml` refuses a
+dispatch on `main` (D10a); the release-channel check runs only when clients are built (D10b, which replaces the
+package's „(d) still runs"); a maintenance release refuses a VERSION whose major is ≥ 3, on `main` and in
+`release/2.41`'s own `release.yml` (review CI-7; PR #97, `b2dfa5e5`, the branch's first own commit); W6 refuses any
+version whose major is not 2 (decision 5's second barrier); Dependabot never proposes `supabase/setup-cli`'s next major
+(decision 2: v3 installs the CLI from npm with floating dependencies beside the production database credentials);
+`docs/deploy/DEPLOY.md` §2b runs the two Modal-inference parity tests before any `modal deploy inference_app.py` from
+`main` (decision 19). **Version numbers (owner, 2026-12-10):** 2.x is the WSL product, 3.0.x the cloud-only bridge on
+`main`; the first native version stays open until C7-01 — 4.0.0 is the recommendation, the owner decides later.
+**W6's 2.x guard (C4-00's fourth commit) is taken over by C7-01** — here the code and this spec differed: the
+guard's comment says „until spec C's C7-01 replaces this workflow", while §10's seam (3) and the files.mustNot of
+C7-01, C7-02 and C7-06 keep W6 untouched, because W6 advertises only the WSL product and C7-02's
+`publish-native-version.yml` advertises the native app. Revision 9 reconciles them: C7-01 gains exactly W6's guard
+step and its test — the check stays (every major but 2 is refused), its comment and message name W6's permanent
+scope instead of an end date, and a test proves that `main`'s first native VERSION is refused — and nothing else of
+W6; that widening of C7-01's CI edit is the owner's to approve with its `OWNER-CI-EDIT` gate (§7). **C4-0R is built** (`41d44ded`, PR #106):
+its acceptance (1) reads „exact under `EDUBOTICS_REQUIRE_EXACT_RAIL_FIXTURE=1`" (owner D5). Decided for the packages
+ahead: C4-06's MJPEG source sends at most `max_fps` parts a second per stream (default 15, URL 1–30), latest wins, by
+the rule „≥ 1/max_fps − T/2", its third INTENTIONAL entry (OD-CAM-5, Appendix 1 A7); C4-01's proof job must RUN
+`test_chunk_engine_parity.py` (decision 19); C4-09's bridge treats a `boot` before its first sample as an attach, never
+as a restart (spec B's client now delivers the first session's `boot` too, review AL-12), sends every TRAJ through spec
+B's motion epoch (spec B §8.12: a newer motion command ends a rail message `superseded`, which has no code and no
+sentence) and shows codes 74 `arm_spec_missing` and 126 `traj_aborted` with spec B's sentences. The camera decisions
+OD-CAM-1…4, 6, 7 go to the data-pipeline review (five reviewers, owner 2026-12-10). No other owner decision changed.
+
 **Status: revision 4 (2026-11-28/29) — both review rounds are folded in (§14).** `REVIEW-C.md` and
 `REVIEW-C2.md` left 32 fixes (3 blockers, 21 majors, 8 minor bundles; `FIXES.md`); the owner answered
 the ones that needed him on 2026-11-28 (`SPEC-DECISIONS.md` R6–R15). Every fix is in this revision —
@@ -323,7 +353,8 @@ nothing is open).
     B's revision 4, each a latch in STATE's `latch_mask` that C clears only inside a student's
     activation: `RESTART_HOLD` (the board restarted and adopted a held arm) and `STOP_KEY` (the HAT's
     BOOT key: stop and hold, owner R4; refused `stop_key_held` while it is pressed) are cleared ONLY
-    by `clear_latch`; `IDLE_TORQUE_OFF` (300 s without a heartbeat while a servo is believed torqued
+    by `clear_latch`; `IDLE_TORQUE_OFF` (revision 9: 300 s after the later of the last heartbeat and the
+    last successful ENERGISE — owner D1 — while a servo is believed torqued
     or last read torqued: torque off, owner R5 — the arm is limp when the app comes back, and the
     engine does not energise it by itself), `RUNAWAY` and `SERVO_TORQUE_LOST` clear on the next
     successful `energise()` or by `clear_latch`; `COLLISION` is C5-03's. `clear_latch` has ten keys
@@ -584,12 +615,12 @@ Status after `SPEC-DECISIONS.md` (2026-11-25).
 |---|---|---|
 | Editing CI/CD config | C4-00 | **Approved**: owner Q-C1 = yes (stop building the WSL product), Q-C13 = (b) (the cloud-only release mode) and **R15** (Dependabot across `main` and `release/2.41`), for exactly the edits C4-00 lists: the `push` trigger of `docker-publish.yml`; in `release.yml` one output line, one step, one appended `if:` line and one new job; the marker file; the Dependabot file's `target-branch` entries |
 | | C4-01 | **Approved: owner R13** (it reverses Q-C8) for exactly this: the new workflow `.github/workflows/native-proof.yml` and ONE job in `ci.yml` that calls it — the Linux leg on every pull request, the Windows leg on pull requests that touch `native/**` or the server, with the timeouts and the expected cost C4-01 names. **The file is written once**: later packages add tests under `native/tests` and extend the staging script, never a job (the independent check of revision 4 found the earlier „later packages add jobs" wider than R13). What the two legs will contain by the end of Phase 6, with its estimated minutes, is listed in C4-01 so the owner sees the whole cost now. Any later edit of that file, and anything else in `ci.yml` or another workflow, is NOT covered (`OWNER-CI-EDIT`) |
-| | C7-01, C7-02, C7-04, C7-06 | **Not approved yet**: gate `OWNER-CI-EDIT` on each, raised when the package is due (C7-06's Dependabot clean-up is inside R15) |
+| | C7-01, C7-02, C7-04, C7-06 | **Not approved yet**: gate `OWNER-CI-EDIT` on each, raised when the package is due (C7-06's Dependabot clean-up is inside R15). Revision 9: C7-01's ask also covers W6's 2.x guard step (`publish-gui-version.yml`, a production workflow): the check unchanged, its comment and message reworded, one test |
 | `git push` | T-WIN runs | Pre-approved for `spike/*` branches only, by the build session; never by a coder or by me. A pull request's own run needs the branch pushed: that is the build pipeline's owner-gated CI round, as for every feature |
 | Safety paths: the activation gate | C4-09 | In principle (P§2.4 "Boot", "Energise"), signed after the rig run. The `=0` rollback: **decided, owner Q-C6: not carried** |
 | Safety paths: the activation sequence of a V1 WITHOUT a leader | C4-09, C5-02 | **Decided, owner R6 (2026-11-28)**: activation glides to HOME and stays there with teleop off; programs, jog, hand-guide and Cloud-Inferenz work; recording and „Leader an" are refused with a German sentence; `hardware_ready` needs no leader. Signed in two parts: the home-only activation with C4-09's rig run (`OWNER-SIGNOFF-BOOT` — every V1 today is such a kit), the refusals of recording and „Leader an" with C5-02's (`OWNER-SIGNOFF-TELEOP-GATES`) |
 | Safety paths: torque-off by the STATION when the robot tier is dead or hung | C4-09, C5-04 | **Decided, owner R7 (2026-11-28)**: a short-lived arm-link client reads the fall direction, the page shows today's tower question, then torque off. Nothing else may make the station touch the torque; in particular not an arm it merely finds torqued at app start |
-| Safety paths: what the board does on its own (the BOOT key stops and holds; torque off after 5 minutes without a heartbeat; the latch after a restart with a held arm) | spec B's (R4, R5); C4-09 and C6-01 only show the state and clear a latch inside a student's activation | no decision of this spec; the user guide says that a V1 left alone goes limp after five minutes and may fall back toward the tower (the owner accepted it with R5) |
+| Safety paths: what the board does on its own (the BOOT key stops and holds; torque off after 5 minutes without a heartbeat — revision 9: 300 s after the later of the last heartbeat and the last successful ENERGISE, owner R5 as reworded by D1 on 2026-12-08, a refusing servo asked again once a second; the latch after a restart with a held arm) | spec B's (R4, R5); C4-09 and C6-01 only show the state and clear a latch inside a student's activation | no decision of this spec; the user guide says that a V1 left alone goes limp after five minutes and may fall back toward the tower (the owner accepted it with R5) |
 | Safety paths: collision gating, the two HOME families and the V1's HOME as recovery pose | C5-03 | In principle (P§2.4, Q16), conditional on the collision bench and O10. Not blanket |
 | Safety paths: the leader gates (HIGH-6, the manual block, the cloud refusal) re-keyed | C5-02 | Yes (P§2.4 "Teleop on blocks …", Q31), conditional on the link-loss bench |
 | Safety paths: the fixture contract (the rest pose) and every constant the guards read | C5-04 | The rest pose joining the contract: yes (P§2.4 "Orderly end"). **Decided, owner R9, its placement amended by OQ-C6 (revision 7, owner answers 2026-12-06): it stands BELOW the contract block, like 2.41.4's `HANDHELD_BOARD`, and OUTSIDE `CONTRACT_NAMES`, so the block and its sha256, `contract_hash()`, every stored arm check and the printed kit sheets stay as they are.** Its VALUE: owner signs (`OWNER-SIGNOFF-REST-POSE`). No constant a guard reads is touched |
@@ -1043,7 +1074,7 @@ are each applied below; where the file and SPEC-B §8 ever differ, §8 wins). No
 | M25 | CONFIG is sent once per `ArmLinkClient`; the arm link re-applies it after every board session | C5-03 sends each `config_tighten` once at robot-tier start and never again after `boot` (FX-E8, as spec B folded it) | C5-03 |
 | M26 | Collision: latch `COLLISION` (clear key `'collision'`), event `collision` (110); in TELEOP `on_teleop_state(LOST, 'collision')` | revision 3's `COLLISION_HOLD` / `collision_stop` are renamed; the recovery flow is unchanged | C5-03 |
 | M27 | BOOT key (owner R4): latch `STOP_KEY` (clear key `'stop_key'`), event `stop_key` (121), `clear_latch` refused `stop_key_held` (35) while pressed. **General rule (final): EVERY latch set in TELEOP or SETPOINT ends that mode** — `collision`, `tracking_stop`, `runaway`, `servo_torque_lost`, `bus_fault`, `stop_key` → HOLD in that cycle, later setpoints refused `latched`, in teleop `on_teleop_state(LOST, <that code>)`. `clear_latch` has ten keys (`runaway` and `servo_torque_lost` added; `bus_fault` clears itself) | each ends what owns the arm (a program, a jog, a replay; a cloud run through the one-shot of M18) with spec B's sentence for that code; teleop reads `LOST` with the code, the bridge stops publishing `/leader/action`, so a running recording ends by the recorder's own source-stop rule; cleared only by the student's activation (or `leader-enable`), with exactly the keys of the latches that are set; an activation while the key is pressed fails with the sentence of `stop_key_held` | C4-09, C5-02, C6-01 |
-| M28 | Torque off after `T_IDLE_TORQUE_OFF_S` = 300 without a heartbeat while a servo is believed torqued or last read `Torque_Enable 1` (owner R5; final trigger wording): latch `IDLE_TORQUE_OFF`, event `idle_torque_off` (122); the latch clears on the next successful `energise()` or by `clear_latch` | a returning engine reads the latch from STATE: activation `failed` with the latch's sentence, NO automatic energise (the activation energises); the dead-tier path of owner R7 relies on it as the floor when the station itself is gone | C4-09; Appendix 4 B1.4 |
+| M28 | Torque off after `T_IDLE_TORQUE_OFF_S` = 300 without a heartbeat while a servo is believed torqued or last read `Torque_Enable 1` (owner R5; final trigger wording — revision 9: 300 s after the later of the last heartbeat and the last successful ENERGISE, owner R5 as reworded by D1 on 2026-12-08, a refusing servo asked again once a second, spec B appendix protocol §5.5): latch `IDLE_TORQUE_OFF`, event `idle_torque_off` (122); the latch clears on the next successful `energise()` or by `clear_latch` | a returning engine reads the latch from STATE: activation `failed` with the latch's sentence, NO automatic energise (the activation energises); the dead-tier path of owner R7 relies on it as the floor when the station itself is gone | C4-09; Appendix 4 B1.4 |
 | M29 | `firmware_update(image, sha256, build_number, progress_cb)` streamed, `FW_UPDATE_TIMEOUT_S` = 120, update-only session, `DFU_CONFIRM` sent by the arm link; refusals `dfu_rejected` (36), `update_only_session` (38), `wrong_variant` (37), event `dfu_aborted` (124) | C7-02's job thread (never the heartbeat group, never `REQUEST_TIMEOUT_S`); progress to `/firmware/update/status/<id>`; C asks for „Arm abgelegt" and calls `torque_off()` first — the board's final precondition is torque mask 0 in EVERY state (a held arm, an idle HOLD included, is refused `dfu_state`), so C never starts an update on an arm that is only holding; C sends no confirm; every refusal through the generic sentence path | C7-02; Appendix 4 B4; RC-14 |
 | M30 | A V1 without a leader (owner R6): `on_link_state(leader='absent', code='leader_absent')`, events `leader_ok` (not displayed) / `leader_lost`, `teleop_prepare()` → `code='leader_absent'`, `teleop_on()` → `leader_absent` | `hardware_ready` needs no leader; activation is `home` only and ends `active` with teleop off; `has_leader` in `/roboter-studio/status` follows the arm link live; `leader-enable` answers 409 and START_RECORD is refused with `LEADER_MISSING_START_DE` | C4-08a, C4-09, C5-01, C5-02 |
 | M31 | Boot energise (spec B §8.3): physical `edge`, `wrongway`; retryable `read`, `read_after_energise`, `not_probed`, `busy`; waiting `provision_fault` (+ sub-code), `bad_mode`; energise again each time the probe heals | the bridge's boot retry is 3 attempts 1.0 s apart for the retryable codes only, shows a physical code at once, waits on a waiting code and energises again when `kernel_state` leaves PROVISION_FAULT / BUS_SILENT into LIMP, until the first activation; activation is refused until one energise succeeded | C4-09 |
@@ -1070,7 +1101,10 @@ arrivals (every job runs) are replaced by the cloud-only arrivals, because that 
 the owner changed. (2) Spec A's D-A3 puts
 each account's WSL disk at `%LOCALAPPDATA%\EduBotics\wsl`; the native app therefore keeps out of that
 folder altogether (§10 item 16). (3) W6 stays on `main` for 2.41.x releases and no package of C
-touches it. (4) Revision 4: owner R15's Dependabot edit lives in `main`'s `.github/dependabot.yml`
+touches it, with one exception (revision 9): since C4-00's fourth
+commit W6 refuses any version whose major is not 2, and C7-01 takes that guard over in its permanent form (the
+same check, a reworded comment and message, a test with the first native VERSION); the native app is advertised by
+C7-02's `publish-native-version.yml`. (4) Revision 4: owner R15's Dependabot edit lives in `main`'s `.github/dependabot.yml`
 only (the file Dependabot reads is the default branch's); it makes the WSL ecosystems open their pull
 requests against `release/2.41` and takes the frozen directories off `main`'s own list. Nothing on
 `release/2.41` is edited by a package of C, and C4-00's legacy fence is RECORDED from the tag

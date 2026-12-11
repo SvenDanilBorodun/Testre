@@ -56,6 +56,13 @@ list.
 among the path readers, re-rooted and re-counted (finding 12). C7-03: the iPad checklist's screen-lock row for the
 camera tiles (finding 14).
 
+**Revision 9 (2026-12-11).** C7-01: `main` is at 3.0.0 since C4-00 merged (2026-12-11); the first native version is
+open until C7-01 (4.0.0 recommended; owner „decide later", 2026-12-10). C7-01 takes over W6's 2.x guard (C4-00's fourth
+commit) in its permanent form — files.may and acceptance (16); nothing else of W6 changes, C7-02's
+`publish-native-version.yml` advertises the native app. `release.yml`'s maintenance guard (a VERSION major ≥ 3
+is refused) and the channel check's `client_build == 'true'` gate (owner D10b) stay as C4-00 merged them
+(acceptance (9)). Acceptance (13)'s version numbers are examples in the native range.
+
 # Phase 6 — Roboter Studio and the sandbox
 
 ## C6-01 — Roboter Studio and the manual modes on the arm bridge
@@ -498,7 +505,9 @@ camera tiles (finding 14).
   `native/firmware` sources or `native/tests`. `app_source_parity.py` diffs the staged tree against HEAD.
   **Workflows.** `.github/workflows/native-build.yml` (`workflow_call` + `workflow_dispatch`) builds,
   smokes and uploads both installers with their sha256. `VERSION` on `main` simply goes on (it is
-  `3.0.N` since C4-00; the first native release is the next number the owner picks) and the
+  `3.0.N` since C4-00, merged 2026-12-11; the first native release is the next number the owner picks — revision 9:
+  4.0.0 recommended (2.x the WSL product, 3.0.x the cloud-only bridge, 4.x the native app), decided at C7-01 at the
+  latest, owner „decide later" on 2026-12-10) and the
   preflight's three fallback-literal checks are replaced by the native one
   (`native/host/edubotics_host/version.py`). **`release.yml` on `main`: the cloud-only mode of C4-00
   is replaced by the native mode.** The marker `.github/release-mode` becomes `native`; the step
@@ -539,9 +548,11 @@ camera tiles (finding 14).
   `.github/release-mode`, `RAS/tests/test_main_cloud_only_release.py` (becomes the native-mode test),
   `RAS/tests/test_deploy_approval_gate.py` (the cloud-only arrivals become native arrivals; C4-00's
   mutations are re-anchored on `native-build`), `RAS/tests/test_ci_supply_chain_pins.py`,
-  `docs/KNOWN-ISSUES.md` (the licence condition only)
+  `docs/KNOWN-ISSUES.md` (the licence condition only), and — revision 9, subject to the owner's `OWNER-CI-EDIT` —
+  `.github/workflows/publish-gui-version.yml` (ONLY the step holding the 2.x guard) with
+  `RAS/tests/test_publish_gui_version.py`
 - **files.mustNot** `RAS/installer/robotis_ai_setup.iss` and `RAS/installer/scripts/**` (deleted only by
-  C7-06), W1/W2/W3/W6 workflow files, `native/firmware/**` (spec B's; the manifest is READ),
+  C7-06), W1/W2/W3 workflow files and every part of W6 but its 2.x guard step, `native/firmware/**` (spec B's; the manifest is READ),
   `native/KEYS.md`, any private key anywhere
 - **testCommands** T-NATIVE (`tests/test_packaging_shape.py`), T-DEPSFREE (`-p "test_native_release_shape.py"`,
   `-p "test_deploy_approval_gate.py"`, `-p "test_ci_supply_chain_pins.py"`), T-WIN (`native-build`),
@@ -584,7 +595,11 @@ camera tiles (finding 14).
   next-step; with an empty `client_build` `native-build` is skipped (the fail-closed gate of C4-00
   is kept); the executed test of the step `product` now expects `native` → `client_build=true` and
   `cloud-only`, a missing or any other marker → exit 1; WP-A8's tests are edited only where they
-  name the three replaced jobs. (10) `docs/KNOWN-ISSUES.md` names the
+  name the three replaced jobs. Revision 9 (C4-00 as merged): the maintenance branch of the step `product` keeps
+  refusing a VERSION whose major is ≥ 3 (review CI-7), a native release from `main` needs a VERSION above every
+  `3.0.N` cloud-only tag (the major the owner picks here; 4 recommended) and refuses anything else, and the
+  release-channel check keeps running only when `client_build == 'true'` (owner D10b), which a native release is.
+  (10) `docs/KNOWN-ISSUES.md` names the
   licence review as an open condition of any non-pilot distribution (owner Q-C10), with the VC++
   runtime's redistribution terms and Inno Setup's licence among its items. (11)
   `test_packaging_shape.py`: the installer script is in 64-bit install mode; the per-machine variant
@@ -596,9 +611,10 @@ camera tiles (finding 14).
   a signed one does not; `test_selftest.py`: with the value read as on or as evaluation an unsigned host starts no
   child and shows `SAC_BLOCKS_PILOT_DE`, with it absent or unreadable it starts. (12)
   `test_stage_imports.py` passes on the staged tree, and fails when `msvcp140.dll` is removed from it.
-  (13) The install is versioned: after installing 3.1.1 over 3.1.0 both `app-3.1.0\` and `app-3.1.1\`
-  exist, `current.txt` names 3.1.1, and a third version removes the oldest; with the new version's
-  self-test made to fail, the launcher starts 3.1.0 again and the pointer names it. (14) On a clean
+  (13) The install is versioned: after installing 4.0.1 over 4.0.0 (example numbers; revision 9: 3.0.x is
+  the cloud-only bridge) both `app-4.0.0\` and `app-4.0.1\` exist, `current.txt` names 4.0.1, and a third
+  version removes the oldest; with the new version's self-test made to fail, the launcher starts 4.0.0 again and
+  the pointer names it. (14) On a clean
   Windows 11 without the VC++ redistributable: first, with Smart App Control in evaluation (a clean install's
   default), the unsigned installer refuses with `SAC_BLOCKS_PILOT_DE`; then, with it switched off, both installers'
   self-tests pass (owner OQ-C2, revision 7, owner answers 2026-12-06; `SCHOOL-PC`; recorded in
@@ -609,7 +625,13 @@ camera tiles (finding 14).
   job runs it with two local standard users); an upgrade install keeps an existing `calib\<sid>\`
   with its owner and its arm check; `test_packaging_shape.py` finds no SDDL string and no `icacls`
   call in the installer script (the ACL has one source); with the ACL step made to fail the
-  installer exits non-zero and leaves no kit root.
+  installer exits non-zero and leaves no kit root. (16) **W6's guard, permanent form (revision 9).**
+  `publish-gui-version.yml` still refuses every version whose major is not 2 before any request and before anything
+  changes; its comment and its `::error::` name W6's scope („W6 advertises only the WSL product, 2.x; the native app
+  is advertised by publish-native-version.yml") and no longer an end („until spec C's C7-01 …");
+  `test_publish_gui_version.py` runs the step under bash with `main`'s first native VERSION and with every case of
+  C4-00's test (3.0.1, 10.0.0, 1.9.9, 0.2.41, 20.41.9), each refused with no request made, and a 2.41.x release
+  still passes; no other line of W6 differs (a diff test against the merge base).
 - **Failing test** `native/tests/test_packaging_shape.py::test_the_stage_list_names_every_source_tree`.
 - **Settled with spec B (SPEC-B §8.11, M20).** Where the binary lives, what the pin names and who
   checks it are no longer open: the public release channel, release `hat-a-fw-b<n>`, asset

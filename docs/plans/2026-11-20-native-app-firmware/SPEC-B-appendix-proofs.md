@@ -21,6 +21,12 @@ bounds the planner, X2 also measures at P 16 (LeRobot's SO setting, a comparison
 B02) and samples today's driver at its real 50 Hz; HIL: the BOOT key's wiring is CONFIRMED by the schematic;
 KIT-ASSEMBLY: the HAT stands alone with its RS-485 terminal empty.
 
+**Revision 9 (2026-12-11, round 1 built; main file §16).** §3.2: the spike workflow reaches a `spike/*` branch staged by
+`native/spikes/github/stage_workflow.py` with the repository's current pins (review CI-R2, decision 18), from `main`
+once round 1 has merged; the harness registers its tasks with `Register-ScheduledTask -User/-Password` and its
+standard-user gate is stricter and proven to refuse on every GitHub job (review CI-15). The bench and HIL gates gain
+the idle torque-off's retry and its read-back rule for the B09 sign-off (main file §9). No bar changed.
+
 ---
 
 ## 1. Records
@@ -138,13 +144,18 @@ noise and heat (X8), real contact forces, the real leader (X12) and whether the 
 A record with `user_is_admin: true` or `integrity` ≠ Medium is invalid (the spike proves nothing about schools).
 
 ### 3.2 Harness
-- GitHub: `native/spikes/github/windows-spikes.yml` copied onto a `spike/*` branch (main spec §3.4); jobs `platform`,
+- GitHub: `native/spikes/github/windows-spikes.yml` staged onto a `spike/*` branch by
+  `native/spikes/github/stage_workflow.py`, which writes the repository's current action pins (revision 9; main
+  spec §3.4); jobs `platform`,
   `stack`, `sandbox` on `windows-2025`, each gated by the branch prefix; `actions/setup-python` 3.13 for the harness
   only (the spikes use their own pinned runtimes where the spike is about the runtime); artifacts kept 3 days.
 - `run_as_standard_user.ps1 -Group <g>`: creates `ebspike1`/`ebspike2` (random 24-char passwords, masked), grants them
-  read on the checkout and write on `spike-records\`, registers a scheduled task per spike (`-LogonType Password
-  -RunLevel Limited`), runs it, waits (timeout per spike), collects records, deletes the users. Every spike's first
-  check is `standard_user` (not in an enabled Administrators group, Medium IL).
+  read on the checkout and write on `spike-records\`, registers a scheduled task per spike (revision 9: `Register-ScheduledTask -User … -Password …
+  -RunLevel Limited` — no `-LogonType Password` form takes a password), runs it, waits (timeout per spike), collects records, deletes the users. Every spike's first
+  check is `standard_user` (not in an enabled Administrators group, Medium IL; revision 9: a UAC-filtered
+  administrator — Administrators deny-only at Medium IL — is refused too, and every GitHub job first runs
+  `spike_common.py gate-self-test` as the runner's administrator, which must refuse, review CI-15). Records never
+  carry an account, computer or domain name, an FQDN or a UNC path (review CI-16).
 - School PC: `schoolpc/run_all.ps1` from a zip, started by the owner logged in as a standard user (no admin at any
   step); writes records to `%LOCALAPPDATA%\EduBoticsSpikes\`; the owner copies them back.
 

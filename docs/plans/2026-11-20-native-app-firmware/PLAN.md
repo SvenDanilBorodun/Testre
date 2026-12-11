@@ -12,6 +12,13 @@ report disagree, this plan wins. **[owner]** marks an owner decision.
 
 **Cut point amended 2026-12-07 (owner: „Yes proceed“ to the cut from `v2.41.9`, `SPEC-DECISIONS.md` Q1-E; for the cut it replaces every release-number note below):** after 2.41.6, three more releases shipped from `main`: 2.41.7 (the black live picture fix, tagged but never released), 2.41.8 (the Kamera-Tafel resting on the table, with 2.41.7's fix) and 2.41.9 (the security round and the camera stream reader). **`release/2.41` is cut from `v2.41.9`** (`f005474c`), on 2026-12-07. Wherever a note below names the cut, the cut tag or something recorded from that tag (`A-BRANCH-CUT`, C4-00's legacy-client recording, spec C's reference image), read `v2.41.9`; what it says 2.41.5 and 2.41.6 contain stays true. WP-A8 is in `v2.41.9` too.
 
+**Round 1 amendments (owner, 2026-12-08 and 2026-12-10; `SPEC-DECISIONS.md` „Round 1", spec revision 9):** §2.4
+„Link loss in a program" as amended by R5 now reads: torque off 300 s after the later of the last heartbeat and the
+last successful energise (D1), a servo that refuses it asked again once a second (Q1). `main` is a cloud-only line at
+3.0.0 since C4-00 merged (2026-12-11; tags `v3.0.N`, no client); the WSL product ships 2.41.x from `release/2.41`; the
+first native version is decided at C7-01 (4.0.0 recommended). The live pictures run at 15 a second by default
+(OD-CAM-5).
+
 **Release numbers, final (2026-11-30, owner: „2.41.5 after the other release“ and „Hold the cut, ship 2.41.6“, `SPEC-DECISIONS.md` Q1-D; for reading this file it replaces every older release-number note below):** 2.41.1 was the arm check's stillness fix, 2.41.2 the tower-camera probe fix, 2.41.3 the skippable arm check, 2.41.4 the Kamera-Tafel hand lens step, each shipped alone. **Phase 0 (spec A) is 2.41.5.** The dataset-timing change (`docs/plans/2026-11-30-dataset-fidelity/`, D6) ships from `main` as **2.41.6**, and **`release/2.41` is cut from `v2.41.6`**. Wherever the text below names a number for Phase 0's release or tag, read 2.41.5; wherever it names the cut, the cut tag or something recorded from that tag (`A-BRANCH-CUT`, C4-00's legacy-client recording, the transcripts' reference image), read 2.41.6; wherever it names the release before Phase 0, read 2.41.4. WP-A8 ships in 2.41.5 and so is in `v2.41.6`.
 
 **Release numbers amended a third time 2026-11-29 (owner: „do a new release“, `SPEC-DECISIONS.md` Q1-C):** the skippable arm check (the camera measured alone) shipped alone as **2.41.3** (PR #72); Phase 0 ships as **2.41.4**, and `release/2.41` is cut from `v2.41.4`. In the notes and text below, read every „2.41.3“ that names Phase 0's release, its tag or the cut as „2.41.4“, and every release they name before Phase 0 as „2.41.3“.

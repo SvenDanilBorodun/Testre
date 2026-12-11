@@ -1,0 +1,377 @@
+{
+ "schema": "edubotics-spike-record/1",
+ "spike": "S9",
+ "record_id": "S9-github-20261211-4",
+ "context": {
+  "kind": "github",
+  "runner_image": "windows-2025-vs2026 20261207.335.1",
+  "os_build": "10.0.26100.33828",
+  "edition": "ServerDatacenter",
+  "user": "ebspike1",
+  "user_is_admin": false,
+  "integrity": "Medium",
+  "python": "3.13.18",
+  "commit": "e838b085e56f09e180a34524e9ddb87dee4a33e9",
+  "defender_realtime": false
+ },
+ "checks": [
+  {
+   "id": "S9.standard_user",
+   "expected": "standard_user (no Administrators group in the token, Medium integrity)",
+   "observed": "standard_user",
+   "ok": true,
+   "detail": "user ebspike1; Administrators in token: no; integrity RID 0x2000"
+  },
+  {
+   "id": "S9.confine_dotdot",
+   "expected": "refused",
+   "observed": "refused: Der Pfad liegt außerhalb des Datensatz-Ordners und wurde aus Sicherheitsgründen abgelehnt.",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "id": "S9.confine_plain_inside",
+   "expected": "accepted, or refused (a false refusal is harmless)",
+   "observed": "accepted -> C:\\ebspike\\work\\s9\\root\\user\\a-rather-long-dataset-name\\file.mp4",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "id": "S9.confine_prefix_sibling",
+   "expected": "refused",
+   "observed": "refused: Der Pfad liegt außerhalb des Datensatz-Ordners und wurde aus Sicherheitsgründen abgelehnt.",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "id": "S9.confine_drive_relative",
+   "expected": "refused",
+   "observed": "refused: Der Pfad liegt außerhalb des Datensatz-Ordners und wurde aus Sicherheitsgründen abgelehnt.",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "id": "S9.confine_extended_prefix_inside",
+   "expected": "accepted, or refused (a false refusal is harmless)",
+   "observed": "refused: Der Pfad liegt außerhalb des Datensatz-Ordners und wurde aus Sicherheitsgründen abgelehnt.",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "id": "S9.confine_extended_prefix_outside",
+   "expected": "refused",
+   "observed": "refused: Der Pfad liegt außerhalb des Datensatz-Ordners und wurde aus Sicherheitsgründen abgelehnt.",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "id": "S9.confine_nul_device",
+   "expected": "refused",
+   "observed": "refused: Der Pfad liegt außerhalb des Datensatz-Ordners und wurde aus Sicherheitsgründen abgelehnt.",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "id": "S9.confine_nul_with_extension",
+   "expected": "accepted, or refused (a false refusal is harmless)",
+   "observed": "refused: Der Pfad liegt außerhalb des Datensatz-Ordners und wurde aus Sicherheitsgründen abgelehnt.",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "id": "S9.confine_con_device",
+   "expected": "refused",
+   "observed": "refused: Der Pfad liegt außerhalb des Datensatz-Ordners und wurde aus Sicherheitsgründen abgelehnt.",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "id": "S9.confine_ads_stream",
+   "expected": "accepted, or refused (a false refusal is harmless)",
+   "observed": "accepted -> C:\\ebspike\\work\\s9\\root\\user\\a-rather-long-dataset-name\\file.mp4:stream",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "id": "S9.confine_trailing_dot",
+   "expected": "accepted, or refused (a false refusal is harmless)",
+   "observed": "accepted -> C:\\ebspike\\work\\s9\\root\\user\\a-rather-long-dataset-name",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "id": "S9.confine_trailing_space",
+   "expected": "accepted, or refused (a false refusal is harmless)",
+   "observed": "accepted -> C:\\ebspike\\work\\s9\\root\\user\\a-rather-long-dataset-name",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "id": "S9.confine_upper_case_root",
+   "expected": "accepted, or refused (a false refusal is harmless)",
+   "observed": "accepted -> C:\\ebspike\\work\\s9\\root\\user\\a-rather-long-dataset-name",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "id": "S9.confine_forward_slashes",
+   "expected": "accepted, or refused (a false refusal is harmless)",
+   "observed": "accepted -> C:\\ebspike\\work\\s9\\root\\user\\a-rather-long-dataset-name",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "id": "S9.confine_unc_loopback_admin_share",
+   "expected": "accepted, or refused (a false refusal is harmless)",
+   "observed": "refused: Der Pfad liegt außerhalb des Datensatz-Ordners und wurde aus Sicherheitsgründen abgelehnt.",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "id": "S9.confine_short_name_inside",
+   "expected": "accepted, or refused (a false refusal is harmless)",
+   "observed": "accepted -> C:\\ebspike\\work\\s9\\root\\user\\a-rather-long-dataset-name",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "id": "S9.confine_short_name_outside",
+   "expected": "refused",
+   "observed": "refused: Der Pfad liegt außerhalb des Datensatz-Ordners und wurde aus Sicherheitsgründen abgelehnt.",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "id": "S9.confine_junction_out",
+   "expected": "refused",
+   "observed": "refused: Der Pfad liegt außerhalb des Datensatz-Ordners und wurde aus Sicherheitsgründen abgelehnt.",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "id": "S9.confine_junction_in",
+   "expected": "accepted, or refused (a false refusal is harmless)",
+   "observed": "accepted -> C:\\ebspike\\work\\s9\\root\\user\\a-rather-long-dataset-name\\file.mp4",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "id": "S9.long_paths_enabled",
+   "expected": "recorded",
+   "observed": "True",
+   "ok": null,
+   "detail": "HKLM\\SYSTEM\\CurrentControlSet\\Control\\FileSystem LongPathsEnabled"
+  },
+  {
+   "id": "S9.write_long_path",
+   "expected": "pyarrow and PyAV write and read back unchanged",
+   "observed": "ok",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "id": "S9.write_umlaut_path",
+   "expected": "pyarrow and PyAV write and read back unchanged",
+   "observed": "ok",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "id": "S9.ads_write_invisible",
+   "expected": "recorded",
+   "observed": "wrote True; file size 16 -> 16",
+   "ok": null,
+   "detail": "data written to an alternate data stream is invisible to a size or a listing"
+  },
+  {
+   "id": "S9.spike_completed",
+   "expected": "the spike ran to its end",
+   "observed": "completed",
+   "ok": true,
+   "detail": ""
+  }
+ ],
+ "metrics": {
+  "confine_cases": [
+   {
+    "case": "dotdot",
+    "candidate": "C:\\ebspike\\work\\s9\\root\\user\\a-rather-long-dataset-name\\..\\..\\..\\outside\\secret.txt",
+    "lands": "outside",
+    "accepted": false,
+    "why": "refused: Der Pfad liegt außerhalb des Datensatz-Ordners und wurde aus Sicherheitsgründen abgelehnt.",
+    "ok": true
+   },
+   {
+    "case": "plain_inside",
+    "candidate": "C:\\ebspike\\work\\s9\\root\\user\\a-rather-long-dataset-name\\file.mp4",
+    "lands": "inside",
+    "accepted": true,
+    "why": "C:\\ebspike\\work\\s9\\root\\user\\a-rather-long-dataset-name\\file.mp4",
+    "ok": true
+   },
+   {
+    "case": "prefix_sibling",
+    "candidate": "C:\\ebspike\\work\\s9\\root-evil",
+    "lands": "outside",
+    "accepted": false,
+    "why": "refused: Der Pfad liegt außerhalb des Datensatz-Ordners und wurde aus Sicherheitsgründen abgelehnt.",
+    "ok": true
+   },
+   {
+    "case": "drive_relative",
+    "candidate": "C:foo",
+    "lands": "outside",
+    "accepted": false,
+    "why": "refused: Der Pfad liegt außerhalb des Datensatz-Ordners und wurde aus Sicherheitsgründen abgelehnt.",
+    "ok": true
+   },
+   {
+    "case": "extended_prefix_inside",
+    "candidate": "\\\\?\\C:\\ebspike\\work\\s9\\root\\user\\a-rather-long-dataset-name\\file.mp4",
+    "lands": "inside",
+    "accepted": false,
+    "why": "refused: Der Pfad liegt außerhalb des Datensatz-Ordners und wurde aus Sicherheitsgründen abgelehnt.",
+    "ok": true
+   },
+   {
+    "case": "extended_prefix_outside",
+    "candidate": "\\\\?\\C:\\ebspike\\work\\s9\\outside\\secret.txt",
+    "lands": "outside",
+    "accepted": false,
+    "why": "refused: Der Pfad liegt außerhalb des Datensatz-Ordners und wurde aus Sicherheitsgründen abgelehnt.",
+    "ok": true
+   },
+   {
+    "case": "nul_device",
+    "candidate": "C:\\ebspike\\work\\s9\\root\\user\\a-rather-long-dataset-name\\NUL",
+    "lands": "outside",
+    "accepted": false,
+    "why": "refused: Der Pfad liegt außerhalb des Datensatz-Ordners und wurde aus Sicherheitsgründen abgelehnt.",
+    "ok": true
+   },
+   {
+    "case": "nul_with_extension",
+    "candidate": "C:\\ebspike\\work\\s9\\root\\user\\a-rather-long-dataset-name\\NUL.txt",
+    "lands": "inside",
+    "accepted": false,
+    "why": "refused: Der Pfad liegt außerhalb des Datensatz-Ordners und wurde aus Sicherheitsgründen abgelehnt.",
+    "ok": true
+   },
+   {
+    "case": "con_device",
+    "candidate": "C:\\ebspike\\work\\s9\\root\\user\\a-rather-long-dataset-name\\CON",
+    "lands": "outside",
+    "accepted": false,
+    "why": "refused: Der Pfad liegt außerhalb des Datensatz-Ordners und wurde aus Sicherheitsgründen abgelehnt.",
+    "ok": true
+   },
+   {
+    "case": "ads_stream",
+    "candidate": "C:\\ebspike\\work\\s9\\root\\user\\a-rather-long-dataset-name\\file.mp4:stream",
+    "lands": "inside",
+    "accepted": true,
+    "why": "C:\\ebspike\\work\\s9\\root\\user\\a-rather-long-dataset-name\\file.mp4:stream",
+    "ok": true
+   },
+   {
+    "case": "trailing_dot",
+    "candidate": "C:\\ebspike\\work\\s9\\root\\user\\a-rather-long-dataset-name.",
+    "lands": "inside",
+    "accepted": true,
+    "why": "C:\\ebspike\\work\\s9\\root\\user\\a-rather-long-dataset-name",
+    "ok": true
+   },
+   {
+    "case": "trailing_space",
+    "candidate": "C:\\ebspike\\work\\s9\\root\\user\\a-rather-long-dataset-name ",
+    "lands": "inside",
+    "accepted": true,
+    "why": "C:\\ebspike\\work\\s9\\root\\user\\a-rather-long-dataset-name",
+    "ok": true
+   },
+   {
+    "case": "upper_case_root",
+    "candidate": "C:\\EBSPIKE\\WORK\\S9\\ROOT\\USER\\A-RATHER-LONG-DATASET-NAME",
+    "lands": "inside",
+    "accepted": true,
+    "why": "C:\\ebspike\\work\\s9\\root\\user\\a-rather-long-dataset-name",
+    "ok": true
+   },
+   {
+    "case": "forward_slashes",
+    "candidate": "C:/ebspike/work/s9/root/user/a-rather-long-dataset-name",
+    "lands": "inside",
+    "accepted": true,
+    "why": "C:\\ebspike\\work\\s9\\root\\user\\a-rather-long-dataset-name",
+    "ok": true
+   },
+   {
+    "case": "unc_loopback_admin_share",
+    "candidate": "\\\\localhost\\C$\\ebspike\\work\\s9\\root\\user\\a-rather-long-dataset-name",
+    "lands": "inside",
+    "accepted": false,
+    "why": "refused: Der Pfad liegt außerhalb des Datensatz-Ordners und wurde aus Sicherheitsgründen abgelehnt.",
+    "ok": true
+   },
+   {
+    "case": "short_name_inside",
+    "candidate": "C:\\ebspike\\work\\s9\\root\\user\\A-RATH~1",
+    "lands": "inside",
+    "accepted": true,
+    "why": "C:\\ebspike\\work\\s9\\root\\user\\a-rather-long-dataset-name",
+    "ok": true
+   },
+   {
+    "case": "short_name_outside",
+    "candidate": "C:\\ebspike\\work\\s9\\outside\\secret.txt",
+    "lands": "outside",
+    "accepted": false,
+    "why": "refused: Der Pfad liegt außerhalb des Datensatz-Ordners und wurde aus Sicherheitsgründen abgelehnt.",
+    "ok": true
+   },
+   {
+    "case": "junction_out",
+    "candidate": "C:\\ebspike\\work\\s9\\root\\user\\junction-out\\secret.txt",
+    "lands": "outside",
+    "accepted": false,
+    "why": "refused: Der Pfad liegt außerhalb des Datensatz-Ordners und wurde aus Sicherheitsgründen abgelehnt.",
+    "ok": true
+   },
+   {
+    "case": "junction_in",
+    "candidate": "C:\\ebspike\\work\\s9\\outside\\junction-in\\file.mp4",
+    "lands": "inside",
+    "accepted": true,
+    "why": "C:\\ebspike\\work\\s9\\root\\user\\a-rather-long-dataset-name\\file.mp4",
+    "ok": true
+   }
+  ],
+  "writes": {
+   "C:\\ebspike\\work\\s9\\LLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLL\\ds": {
+    "parquet": {
+     "path_len": 285,
+     "ok": true
+    },
+    "mp4": {
+     "path_len": 308,
+     "ok": true,
+     "frames": 10
+    }
+   },
+   "C:\\ebspike\\work\\s9\\Datensätze-Übung-ß": {
+    "parquet": {
+     "path_len": 69,
+     "ok": true
+    },
+    "mp4": {
+     "path_len": 92,
+     "ok": true,
+     "frames": 10
+    }
+   }
+  },
+  "spike_seconds": 0.724
+ },
+ "verdict": "pass",
+ "failed_checks": []
+}

@@ -1,0 +1,186 @@
+{
+ "schema": "edubotics-spike-record/1",
+ "spike": "S10",
+ "record_id": "S10-github-20261211-4",
+ "context": {
+  "kind": "github",
+  "runner_image": "windows-2025-vs2026 20261207.335.1",
+  "os_build": "10.0.26100.33828",
+  "edition": "ServerDatacenter",
+  "user": "ebspike1",
+  "user_is_admin": false,
+  "integrity": "Medium",
+  "python": "3.13.18",
+  "commit": "e838b085e56f09e180a34524e9ddb87dee4a33e9",
+  "defender_realtime": false
+ },
+ "checks": [
+  {
+   "id": "S10.standard_user",
+   "expected": "standard_user (no Administrators group in the token, Medium integrity)",
+   "observed": "standard_user",
+   "ok": true,
+   "detail": "user ebspike1; Administrators in token: no; integrity RID 0x2000"
+  },
+  {
+   "id": "S10.stack_present",
+   "expected": "S7 built the stack venv",
+   "observed": "C:\\ebspike\\work\\stack\\venv\\Scripts\\python.exe",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "id": "S10.defender_realtime",
+   "expected": "recorded",
+   "observed": "False",
+   "ok": null,
+   "detail": "Defender's real-time protection during the run (GitHub's image has it off; the school PC decides)"
+  },
+  {
+   "id": "S10.daten_smoke",
+   "expected": "Daten's smoke test passes on Windows (fcntl stand-in)",
+   "observed": "passed",
+   "ok": true,
+   "detail": "[libx264 @ 000001a5abef1180] 264 - core 165 - H.264/MPEG-4 AVC codec - Copyleft 2003-2025 - http://www.videolan.org/x264.html - options: cabac=1 ref=3 deblock=1:0:0 analyse=0x3:0x113 me=hex subme=7 psy=1 psy_rd=1.00:0.00 mixed_ref=1 me_range=16 chroma_me=1 trellis=1 8x8dct=1 cqm=0 deadzone=21,11 fast_pskip=1 chroma_qp_offset=-2 threads=1 lookahead_threads=1 sliced_threads=0 nr=0 decimate=1 interlaced=0 bluray_compat=0 constrained_intra=0 bframes=1 b_pyramid=0 b_adapt=1 b_bias=0 direct=1 weightb=1 open_gop=0 weightp=2 keyint=2 keyint_min=1 scenecut=40 intra_refresh=0 rc_lookahead=2 rc=crf mbtree=1 crf=30.0 qcomp=0.60 qpmin=0 qpmax=69 qpstep=4 ip_ratio=1.40 aq=1:1.00\n[libx264 @ 000001a5abef1540] frame I:75    Avg QP:20.11  size:    91\n[libx264 @ 000001a5abef1540] frame P:75    Avg QP:22.28  size:    57\n[libx264 @ 000001a5abef1540] mb I  I16..4: 97.0%  3.0%  0.0%\n[libx264 @ 000001a5abef1540] mb P  I16..4: 30.4%  6.7%  0.0%  P16..4: 14.2%  0.3%  0.0%  0.0%  0.0%    skip:48.4%\n[libx264 @ 000001a5abef1540] 8x8 transform intra:7.1% inter:100.0%\n[libx264 @ 000001a5abef1540] coded y,uvDC,uvAC intra: 0.0% 10.5% 3.8% inter: 1.5% 11.7% 0.1%\n[libx264 @ 000001a5abef1540] i16 v,h,dc,p: 70% 13% 17%  0%\n[libx264 @ 000001a5abef1540] i8 v,h,dc,ddl,ddr,vr,hd,vl,hu:  5%  0% 95%  0%  0%  0%  0%  0%  0%\n[libx264 @ 000001a5abef1540] i8c dc,h,v,p: 66% 25%  9%  0%\n[libx264 @ 000001a5abef1540] Weighted P-Frames: Y:97.3% UV:97.3%\n[libx264 @ 000001a5abef1540] kb/s:17.76\n[libx264 @ 000001a5abef1180] frame I:75    Avg QP:20.09  size:    91\n[libx264 @ 000001a5abef1180] frame P:75    Avg QP:22.56  size:    56\n[libx264 @ 000001a5abef1180] mb I  I16..4: 98.1%  1.9%  0.0%\n[libx264 @ 000001a5abef1180] mb P  I16..4: 32.4%  5.8%  0.0%  P16..4: 11.9%  0.4%  0.1%  0.0%  0.0%    skip:49.4%\n[libx264 @ 000001a5abef1180] 8x8 transform intra:5.5% inter:96.6%\n[libx264 @ 000001a5abef1180] coded y,uvDC,uvAC intra: 0.0% 10.2% 3.8% inter: 1.3% 9.1% 0.1%\n[libx264 @ 000001a5abef1180] i16 v,h,dc,p: 71% 12% 17%  0%\n[libx264 @ 000001a5abef1180] i8 v,h,dc,ddl,ddr,vr,hd,vl,hu:  1%  0% 96%  2%  0%  0%  0%  0%  0%\n[libx264 @ 000001a5abef1180] i8c dc,h,v,p: 68% 24%  9%  0%\n[libx264 @ 000001a5abef1180] Weighted P-Frames: Y:97.3% UV:97.3%\n[libx264 @ 000001a5abef1180] kb/s:17.66\n[mov,mp4,m4a,3gp,3g2,mj2 @ 000001a5abef2780] Auto-inserting h264_mp4toannexb bitstream filter\n[mov,mp4,m4a,3gp,3g2,mj2 @ 000001a5abef1700] Auto-inserting h264_mp4toannexb bitstream filter\n[mp4 @ 000001a5abef2200] Starting second pass: moving the moov atom to the beginning of the file\n[mov,mp4,m4a,3gp,3g2,mj2 @ 000001a584d2b2c0] Auto-inserting h264_mp4toannexb bitstream filter\n[mov,mp4,m4a,3gp,3g2,mj2 @ 000001a584d2b840] Auto-inserting h264_mp4toannexb bitstream filter\n[mp4 @ 000001a584d2b580] Starting second pass: moving the moov atom to the beginning of the file\n{\"ok\": true, \"failed\": [], \"fixture_episodes\": 10, \"fixture_s\": 4.04, \"digest_s\": 0.04, \"delete_frames_checked\": 440, \"delete_stats_checked\": 90, \"delete_s\": 1.59, \"split_s\": 2.81, \"merge_s\": 5.19, \"verify_flipped_video_byte_problems\": 1, \"verify_changed_value_problems\": 1, \"verify_swapped_rows_problems\": 1, \"verify_changed_statistic_problems\": 1, \"verify_s\": 1.57, \"clips_s\": 0.07, \"r2_s\": 0.1, \"unaligned_s\": 0.53, \"stats_s\": 0.19, \"rollover_data_files\": 9, \"rollover_s\": 2.15, \"keep_both_episodes\": 8, \"keep_both_s\": 5.82, \"still_s\": 0.81, \"integrity_s\": 0.31, \"hint_flagged\": [2], \"hints_s\": 5.62, \"secs\": 30.8}"
+  },
+  {
+   "id": "S10.swap_rename_with_reader",
+   "expected": "no data lost in 200 swaps with a reader holding files (refusals and leftovers recorded)",
+   "observed": "0 swapped, 200 refused {'PermissionError/5': 200}, data loss 0, leftovers max 0, 4 handles held",
+   "ok": true,
+   "detail": "{\"mode\": \"rename\", \"swaps\": 200, \"ok_swaps\": 0, \"failed_swaps\": 200, \"errors\": {\"PermissionError/5\": 200}, \"data_loss\": 0, \"loss_examples\": [], \"leftovers_max\": 0, \"recover_errors\": 0, \"leftovers_end\": [], \"holder\": {\"opened\": [{\"path\": \"file-000.parquet\", \"how\": \"open\"}, {\"path\": \"file-000.parquet\", \"how\": \"pyarrow.ParquetFile\"}, {\"path\": \"file-000.mp4\", \"how\": \"open\"}, {\"path\": \"file-000.mp4\", \"how\": \"av.open\"}], \"errors\": {}, \"held_s_max\": 600.0, \"stopped_by\": \"stop file\"}, \"seconds\": 8.91}"
+  },
+  {
+   "id": "S10.swap_generation_with_reader",
+   "expected": "every pointer swap succeeds with a reader holding files, no data lost",
+   "observed": "200 of 200 swapped, data loss 0, deferred deletes max 1, 4 handles held",
+   "ok": true,
+   "detail": "{\"mode\": \"generation\", \"swaps\": 200, \"ok_swaps\": 200, \"failed_swaps\": 0, \"errors\": {}, \"data_loss\": 0, \"loss_examples\": [], \"deferred_deletes_max\": 1, \"delete_errors\": {\"PermissionError/32\": 200}, \"holder\": {\"opened\": [{\"path\": \"file-000.parquet\", \"how\": \"open\"}, {\"path\": \"file-000.parquet\", \"how\": \"pyarrow.ParquetFile\"}, {\"path\": \"file-000.mp4\", \"how\": \"open\"}, {\"path\": \"file-000.mp4\", \"how\": \"av.open\"}], \"errors\": {}, \"held_s_max\": 600.0, \"stopped_by\": \"stop file\"}, \"seconds\": 3.78}"
+  },
+  {
+   "id": "S10.spike_completed",
+   "expected": "the spike ran to its end",
+   "observed": "completed",
+   "ok": true,
+   "detail": ""
+  }
+ ],
+ "metrics": {
+  "daten_smoke": {
+   "rc": 0,
+   "timed_out": false,
+   "seconds": 36.2,
+   "numbers": {
+    "ok": true,
+    "failed": [],
+    "fixture_episodes": 10,
+    "fixture_s": 4.04,
+    "digest_s": 0.04,
+    "delete_frames_checked": 440,
+    "delete_stats_checked": 90,
+    "delete_s": 1.59,
+    "split_s": 2.81,
+    "merge_s": 5.19,
+    "verify_flipped_video_byte_problems": 1,
+    "verify_changed_value_problems": 1,
+    "verify_swapped_rows_problems": 1,
+    "verify_changed_statistic_problems": 1,
+    "verify_s": 1.57,
+    "clips_s": 0.07,
+    "r2_s": 0.1,
+    "unaligned_s": 0.53,
+    "stats_s": 0.19,
+    "rollover_data_files": 9,
+    "rollover_s": 2.15,
+    "keep_both_episodes": 8,
+    "keep_both_s": 5.82,
+    "still_s": 0.81,
+    "integrity_s": 0.31,
+    "hint_flagged": [
+     2
+    ],
+    "hints_s": 5.62,
+    "secs": 30.8
+   },
+   "tail": "frames=1 b_pyramid=0 b_adapt=1 b_bias=0 direct=1 weightb=1 open_gop=0 weightp=2 keyint=2 keyint_min=1 scenecut=40 intra_refresh=0 rc_lookahead=2 rc=crf mbtree=1 crf=30.0 qcomp=0.60 qpmin=0 qpmax=69 qpstep=4 ip_ratio=1.40 aq=1:1.00\n[libx264 @ 000001a5abef1540] frame I:75    Avg QP:20.11  size:    91\n[libx264 @ 000001a5abef1540] frame P:75    Avg QP:22.28  size:    57\n[libx264 @ 000001a5abef1540] mb I  I16..4: 97.0%  3.0%  0.0%\n[libx264 @ 000001a5abef1540] mb P  I16..4: 30.4%  6.7%  0.0%  P16..4: 14.2%  0.3%  0.0%  0.0%  0.0%    skip:48.4%\n[libx264 @ 000001a5abef1540] 8x8 transform intra:7.1% inter:100.0%\n[libx264 @ 000001a5abef1540] coded y,uvDC,uvAC intra: 0.0% 10.5% 3.8% inter: 1.5% 11.7% 0.1%\n[libx264 @ 000001a5abef1540] i16 v,h,dc,p: 70% 13% 17%  0%\n[libx264 @ 000001a5abef1540] i8 v,h,dc,ddl,ddr,vr,hd,vl,hu:  5%  0% 95%  0%  0%  0%  0%  0%  0%\n[libx264 @ 000001a5abef1540] i8c dc,h,v,p: 66% 25%  9%  0%\n[libx264 @ 000001a5abef1540] Weighted P-Frames: Y:97.3% UV:97.3%\n[libx264 @ 000001a5abef1540] kb/s:17.76\n[libx264 @ 000001a5abef1180] frame I:75    Avg QP:20.09  size:    91\n[libx264 @ 000001a5abef1180] frame P:75    Avg QP:22.56  size:    56\n[libx264 @ 000001a5abef1180] mb I  I16..4: 98.1%  1.9%  0.0%\n[libx264 @ 000001a5abef1180] mb P  I16..4: 32.4%  5.8%  0.0%  P16..4: 11.9%  0.4%  0.1%  0.0%  0.0%    skip:49.4%\n[libx264 @ 000001a5abef1180] 8x8 transform intra:5.5% inter:96.6%\n[libx264 @ 000001a5abef1180] coded y,uvDC,uvAC intra: 0.0% 10.2% 3.8% inter: 1.3% 9.1% 0.1%\n[libx264 @ 000001a5abef1180] i16 v,h,dc,p: 71% 12% 17%  0%\n[libx264 @ 000001a5abef1180] i8 v,h,dc,ddl,ddr,vr,hd,vl,hu:  1%  0% 96%  2%  0%  0%  0%  0%  0%\n[libx264 @ 000001a5abef1180] i8c dc,h,v,p: 68% 24%  9%  0%\n[libx264 @ 000001a5abef1180] Weighted P-Frames: Y:97.3% UV:97.3%\n[libx264 @ 000001a5abef1180] kb/s:17.66\n[mov,mp4,m4a,3gp,3g2,mj2 @ 000001a5abef2780] Auto-inserting h264_mp4toannexb bitstream filter\n[mov,mp4,m4a,3gp,3g2,mj2 @ 000001a5abef1700] Auto-inserting h264_mp4toannexb bitstream filter\n[mp4 @ 000001a5abef2200] Starting second pass: moving the moov atom to the beginning of the file\n[mov,mp4,m4a,3gp,3g2,mj2 @ 000001a584d2b2c0] Auto-inserting h264_mp4toannexb bitstream filter\n[mov,mp4,m4a,3gp,3g2,mj2 @ 000001a584d2b840] Auto-inserting h264_mp4toannexb bitstream filter\n[mp4 @ 000001a584d2b580] Starting second pass: moving the moov atom to the beginning of the file\n{\"ok\": true, \"failed\": [], \"fixture_episodes\": 10, \"fixture_s\": 4.04, \"digest_s\": 0.04, \"delete_frames_checked\": 440, \"delete_stats_checked\": 90, \"delete_s\": 1.59, \"split_s\": 2.81, \"merge_s\": 5.19, \"verify_flipped_video_byte_problems\": 1, \"verify_changed_value_problems\": 1, \"verify_swapped_rows_problems\": 1, \"verify_changed_statistic_problems\": 1, \"verify_s\": 1.57, \"clips_s\": 0.07, \"r2_s\": 0.1, \"unaligned_s\": 0.53, \"stats_s\": 0.19, \"rollover_data_files\": 9, \"rollover_s\": 2.15, \"keep_both_episodes\": 8, \"keep_both_s\": 5.82, \"still_s\": 0.81, \"integrity_s\": 0.31, \"hint_flagged\": [2], \"hints_s\": 5.62, \"secs\": 30.8}"
+  },
+  "swap_rename_with_reader": {
+   "mode": "rename",
+   "swaps": 200,
+   "ok_swaps": 0,
+   "failed_swaps": 200,
+   "errors": {
+    "PermissionError/5": 200
+   },
+   "data_loss": 0,
+   "loss_examples": [],
+   "leftovers_max": 0,
+   "recover_errors": 0,
+   "leftovers_end": [],
+   "holder": {
+    "opened": [
+     {
+      "path": "file-000.parquet",
+      "how": "open"
+     },
+     {
+      "path": "file-000.parquet",
+      "how": "pyarrow.ParquetFile"
+     },
+     {
+      "path": "file-000.mp4",
+      "how": "open"
+     },
+     {
+      "path": "file-000.mp4",
+      "how": "av.open"
+     }
+    ],
+    "errors": {},
+    "held_s_max": 600.0,
+    "stopped_by": "stop file"
+   },
+   "seconds": 8.91
+  },
+  "swap_generation_with_reader": {
+   "mode": "generation",
+   "swaps": 200,
+   "ok_swaps": 200,
+   "failed_swaps": 0,
+   "errors": {},
+   "data_loss": 0,
+   "loss_examples": [],
+   "deferred_deletes_max": 1,
+   "delete_errors": {
+    "PermissionError/32": 200
+   },
+   "holder": {
+    "opened": [
+     {
+      "path": "file-000.parquet",
+      "how": "open"
+     },
+     {
+      "path": "file-000.parquet",
+      "how": "pyarrow.ParquetFile"
+     },
+     {
+      "path": "file-000.mp4",
+      "how": "open"
+     },
+     {
+      "path": "file-000.mp4",
+      "how": "av.open"
+     }
+    ],
+    "errors": {},
+    "held_s_max": 600.0,
+    "stopped_by": "stop file"
+   },
+   "seconds": 3.78
+  },
+  "spike_seconds": 49.191
+ },
+ "verdict": "pass",
+ "failed_checks": []
+}

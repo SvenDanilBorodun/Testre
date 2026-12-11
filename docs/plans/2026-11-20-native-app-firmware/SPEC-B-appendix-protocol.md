@@ -41,6 +41,14 @@ torque-off with the 1 s retry and the unknown read-back (decision Q1, review FW-
 commanded goal of a missing servo. §6.2: register 7 is not read until B9. §8: the verification key is compiled as the
 raw X‖Y (B03's spec correction); `bench` needs B12 to add the `bt` component. No other owner decision changed.
 
+**Revision 10 (2026-12-11, the data-pipeline review and the owner's decisions of that day; main file revision 10).**
+§3.8: `I_REPLY`'s teleop_prepare payload gains `leader_speed f64[6]` (B14's C2, owner N2). §5.2: no cell of the
+per-mode register table moves to 254 before B14's C1 (the handover bound follows the register) and the chunk-join
+fix are in (owner OD-E6). §5.6 and §6.5: the handover bound is B14's C1, one rule (0.30 rad while every cell is 50).
+§7.4: the compiled collision scope becomes {TELEOP, PROGRAM} — every rail message, so every moving arm motion — in
+the first build after X11 passes on all 180 legs (owner N7, O10 decided, scope M5 = (a)); SETPOINT stays off. No frame layout of protocol 1 changed beyond §3.8's field
+(B18 has not frozen it).
+
 ---
 
 ## 1. Framing (frozen at B01)
@@ -324,7 +332,7 @@ Ordering guarantees: I_EVENT `boot` precedes the first I_FOLLOWER of a new `boot
 | 0x82 | I_HEARTBEAT | E→A | `seq u32`, `sensor_age_ms u16` (diagnostic only; the engine sends nothing when its sensor age ≥ 250 ms, main spec §8.5; handed to the client's writer through a latest-wins slot, never written on the caller's thread, main spec §8.9) |
 | 0x83 | I_REQUEST | E→A | `req u32`, `op u8` (energise, torque_off, traj, mode, stop, clear_latch, config, teleop_prepare, teleop_on, teleop_off, fw_info, fw_update_begin, fw_update_data, fw_update_end, fw_update_confirm, read_state_ring, shutdown), op-specific payload (traj: `flags u8`, `purpose u8`, `n_names u8`, `n_names × name` (u8 length + ASCII ≤ 32), `n_points u16`, n_points × {`t_s f64`, `n_pos u8`, `pos f64[n_pos]` (revision 9, review CI-21: `n_pos` independent of `n_names` — the driver refuses a non-finite position at ANY index and `rail.accept` checks every one, so the IPC carries every position; the old bound `n_pos ≤ n_names` is dropped before B18 freezes the layout)} — today's rail message shape, main spec §8.6; others as §3.2) |
 | 0x84 | I_SETPOINT | E→A | `seq u32`, `q f64[6]`, `v_ff f64[6]` (rad/s; all 0 for a rest frame), `span_us u32` (0 = a rest frame) — revision 7: the slope of `setpoint(q, v_ff, span_s)` had no field; the arm link clamps, converts and falls back to a rest frame as main spec B13 says |
-| 0x85 | I_REPLY | A→E | `req u32`, `code u16`, `detail u16`, op-specific payload (teleop_prepare: `follower_q f64[6]`, `leader_action_q f64[6]` (NaN × 6 when no leader), `follower_age_s f64`, `leader_age_s f64` (NaN when no leader), `leader_ok u8`; fw_info: the HELLO_ACK fields) |
+| 0x85 | I_REPLY | A→E | `req u32`, `code u16`, `detail u16`, op-specific payload (teleop_prepare: `follower_q f64[6]`, `leader_action_q f64[6]` (NaN × 6 when no leader), `follower_age_s f64`, `leader_age_s f64` (NaN when no leader), `leader_ok u8`, revision 10: `leader_speed f64[6]` (rad/s per joint over the PREPARE's 20 reads, main spec B14 C2; NaN × 6 when no leader); fw_info: the HELLO_ACK fields) |
 | 0x86 | I_FOLLOWER | A→E | `board_us u64`, `arrival_mono_ns u64`, `boot_id u32` (from the session's HELLO_ACK, FX-A6), `cycle u32`, `kernel_state u8`, `mode u8`, `torque_mask u8`, `latch_mask u16`, `flags u8`, `missed_mask u8` (always 0: a STATE with a missing servo is never forwarded as I_FOLLOWER, FX-E2), `last_cmd_id u32`, `queue_free u16`, `q f64[6]`, `dq f64[6]`, `load_frac f32[6]`, `goal_tick i16[6]`, `goal_q f64[6]`, `status u8[6]` |
 | 0x87 | I_LEADER | A→E | `request_mono_ns u64`, `arrival_mono_ns u64`, `seq u32`, `ok_mask u8`, `leader_tick i16[6]`, `action_q f64[6]` (mapped, unclamped), `status u8[6]` |
 | 0x88 | I_HEALTH | A→E | HEALTH fields + `arrival_mono_ns u64` + `partial_samples u16` (board STATEs not forwarded because `missed_mask ≠ 0`, since the previous I_HEALTH, FX-E2) + `ipc_dropped u16` (FX-E4) |
@@ -528,8 +536,8 @@ driver). ENERGISE and TORQUE_OFF are allowed under every latch, `STOP_KEY` inclu
 
    | mode | now (until X1 and X8 are in) | after X1 (owner sign-off; D-B8 amended) |
    |---|---|---|
-   | TELEOP, SETPOINT (and TELEOP_ONBOARD, §5.6) | 50 | **254** if X1 finds a `vc`-like planner (lag ≈ v/2A + loop) **and** X8 passes; otherwise 50 (under a `none`-like planner the register shapes nothing) |
-   | MOVING, STOPPING (programs) | 50 | 50 until X7 (appendix proofs §2.1); 254 only as one of X7's ask-first options |
+   | TELEOP, SETPOINT (and TELEOP_ONBOARD, §5.6) | 50 | **254** if X1 finds a `vc`-like planner (lag ≈ v/2A + loop) **and** X8 passes; otherwise 50 (under a `none`-like planner the register shapes nothing); revision 10 (owner OD-E6): and only once main spec B14's C1 (the handover bound follows this cell) and the chunk-join fix (F2 in the shared `chunked_publish`) are in |
+   | MOVING, STOPPING (programs) | 50 | 50 until X7 (appendix proofs §2.1); 254 only as one of X7's ask-first options, and (revision 10, OD-E6) only after the chunk-join fix (F2 in the shared `chunked_publish`, both products; spec C's C6-01b sends one message per move in the app) and with MOVING generated at 100 fps or with velocities (reviewer E's m5: 30 fps points interpolated linearly make a velocity step every 33 ms at 254) |
    | HOLD_COMMANDED out of a mode (BOOT key, heartbeat watchdog, MODE HOLD; §5.5) | the value of the mode it stopped | the same rule (research §1.6: the last goal with the mode's register) |
    | ENERGISE's seed (§5.3 step 4) | 50 (with `Goal_Speed` 200) | unchanged |
 
@@ -798,8 +806,10 @@ needs the owner's sign-off after X1 and X4.
 
 ### 5.6 On-board teleop (conditional on O8; B17)
 `BP_FEATURE_ONBOARD_TELEOP`: the probe expects ids 11–16; the cycle reads `SYNC_READ(56, 2, 11..16)` after the follower
-read; MODE 3 requires |follower − mapped leader| ≤ 0.30 rad (in ticks: 195 — 0.30 rad = 195.57 ticks, rounded down so
-the board is never looser than the PC's check, FX-G1) on all six; the goal = the mapped leader
+read; MODE 3 requires |follower − mapped leader| within main spec B14's handover bound (C1, revision 10: 0.30 rad
+while TELEOP_ONBOARD's `Acceleration` is 50 or the tracker is on, 0.10 rad at 254 without it; in ticks, rounded down so
+the board is never looser than the PC's check, FX-G1: 195 — 0.30 rad = 195.57 ticks — and 65 — 0.10 rad = 65.19
+ticks; generated from the same rule) on all six; the goal = the mapped leader
 ticks (generated per-joint table `offset, sign, ratio_q16`, claw by a 16-point piecewise-linear table); the STATE
 extension carries `leader_pos` and `action_tick` with the same `board_us`; the write mask is computed from the
 follower torque mask and can never include 11–16 (structural, B17 test).
@@ -925,7 +935,7 @@ power-cycled, and a foreign RAM write shows here too); `Torque_Enable` reads 0 o
 Three READs per servo (16 2 B, 48 2 B, 40 1 B), at every PREPARE only, never on the 100 Hz relay path; the arm link
 never writes to fix anything. Ids 1–6 answering on the leader port → `follower_on_leader_port`. At PREPARE the mapped
 leader pose is also compared with the follower's windows: a joint whose mapped value lies outside its follower window
-by more than 0.30 rad (the proximity bound — no sync glide could close it) → `leader_out_of_range` with that joint
+by more than the handover bound (main spec B14's C1; 0.30 rad while every cell is 50 — no sync glide could close it) → `leader_out_of_range` with that joint
 (FX-E10). **The leader bus cannot write (FX-E5):** `leader_bus.py` has one send function, whose first statement
 refuses every instruction byte other than PING 0x01, READ 0x02 and SYNC_READ 0x82 (a runtime check like
 `assert_safe_torque_enable`), and an AST test holds that function the only place in `edubotics_armlink` that writes
@@ -999,7 +1009,13 @@ depends on it any more. **Register 40 receives only {0, 1} in every variant** (t
   = immediate trip. Claw excluded. Disarmed for 0.5 s after ENERGISE, mode entry and CLEAR_LATCH
   (`COLLISION_SETTLE_WINDOW_S`).
 - Scope: armed in a mode only if the mode ∈ scope; compiled default {TELEOP}; CONFIG `COLLISION_SCOPE_ADD` may add
-  SETPOINT and/or PROGRAM (= MOVING/STOPPING), never remove (O10 decides the compiled default).
+  SETPOINT and/or PROGRAM (= MOVING/STOPPING), never remove (O10 decides the compiled default). **Revision 10 (owner
+  N7, O10 decided):** the compiled default is the generated `arm_spec.COLLISION_SCOPE_COMPILED`, today `('teleop',)`;
+  it becomes `('teleop', 'program')` in the first build after X11 shows 0 false trips on all 180 legs of every
+  moving arm motion (appendix proofs X11, BC-6; owner M5 = (a)) and the owner's sign-off; SETPOINT stays off.
+  PROGRAM is MOVING/STOPPING, which every TRAJ enters whatever the arm link's `purpose` tag (`program`, `home`, the
+  sync glide's), so the scope covers every rail message: programs, the jog, replays of recorded takes (hand-guided contact takes included), the manual home glide, and the activation and sync glides. A changed constant changes the `ARM_SPEC`
+  hash, so the arm link and the board always agree on it.
 - Trip: source frozen (setpoints ignored, queue cleared), goal := measured (torqued joints), re-captured at +0.35 s and
   +0.70 s (the OMX `RELAX_RESEND_EVERY_S`, `RELAX_SENDS` 3, without the DDS delay `RELAX_DELAY_S`, which was a ROS
   artefact), latch `COLLISION`, event `collision` (joint mask, residuals in `data`) — one name each, used by spec C

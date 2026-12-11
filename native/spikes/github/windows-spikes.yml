@@ -15,7 +15,7 @@
 #
 #   spike/platform-<yyyymmdd>-<n>   job platform (S11 timers and the IPC, S12 session cookie, S13a)
 #   spike/stack-<yyyymmdd>-<n>      job stack    (S7 lock + writer, S8 size, S9 paths, S10 Daten, S16 MSMF)
-#   spike/sandbox-<yyyymmdd>-<n>    job sandbox  (B05's spikes; empty until B05 lands)
+#   spike/sandbox-<yyyymmdd>-<n>    job sandbox  (B05: S1, S5, S3, S2, S-J, S4)
 #   spike/all-<yyyymmdd>-<n>        all three
 #
 # Every spike runs as a freshly created LOCAL STANDARD USER (the harness makes and deletes ebspike1
@@ -141,9 +141,11 @@ jobs:
     name: Sandbox spikes as a standard user (B05, S1-S5 and S-J)
     if: startsWith(github.ref_name, 'spike/sandbox') || startsWith(github.ref_name, 'spike/all')
     runs-on: windows-2025
-    # The group is B05's (groups.json). Until that work package is on the branch the harness ends
-    # this job with "no spike in this group" (exit 3).
-    timeout-minutes: 60
+    # B05's group (groups.json): S1 and S5 (the container and the escape matrix) and S3 (jobs) take
+    # minutes; S2 downloads the pinned JDK (about 200 MB) and runs a loop under -Xint; S-J jlinks;
+    # S4 installs its lock and runs the code-RPC subset. The bound outlasts the spikes' own bounds
+    # (150 min, groups.json) and the setup (review CI-18).
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
         with:

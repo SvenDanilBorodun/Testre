@@ -1,6 +1,6 @@
 {
   "schema": "edubotics-spike-groups/1",
-  "$comment": "Which spike runs in which group, in this order, with which bound, where it runs (runs_in) and where a record is required (records_required_in, appendix proofs §3.3: a spike without a school-PC part needs no school-PC record). A companion runs as the harness's second standard user at the same time as its spike (github only: the school-PC kit cannot create a user). Read by run_as_standard_user.ps1, schoolpc/run_all.ps1, spike_common.py summarize and the tests. B05 adds the sandbox group's spikes.",
+  "$comment": "Which spike runs in which group, in this order, with which bound, where it runs (runs_in) and where a record is required (records_required_in, appendix proofs §3.3: a spike without a school-PC part needs no school-PC record). A companion runs as the harness's second standard user at the same time as its spike (github only: the school-PC kit cannot create a user). Read by run_as_standard_user.ps1, schoolpc/run_all.ps1, spike_common.py summarize and the tests. The sandbox group is B05's: S1 before S5 (S5 reuses the runtime copy S1 makes) and S2 before S-J (S-J reuses the JDK S2 downloads).",
   "groups": {
     "platform": [
       {"spike": "S11", "script": "s11_timers.py", "timeout_s": 2400,
@@ -24,6 +24,19 @@
       {"spike": "S16", "script": "s16_msmf.py", "timeout_s": 1500,
        "runs_in": ["github", "schoolpc"], "records_required_in": ["github", "schoolpc"]}
     ],
-    "sandbox": []
+    "sandbox": [
+      {"spike": "S1", "script": "sandbox/s01_appcontainer_python.py", "timeout_s": 900,
+       "runs_in": ["github", "schoolpc"], "records_required_in": ["github", "schoolpc"]},
+      {"spike": "S5", "script": "sandbox/s05_escape_matrix.py", "timeout_s": 900,
+       "runs_in": ["github", "schoolpc"], "records_required_in": ["github", "schoolpc"]},
+      {"spike": "S3", "script": "sandbox/s03_job_limits.py", "timeout_s": 900,
+       "runs_in": ["github", "schoolpc"], "records_required_in": ["github", "schoolpc"]},
+      {"spike": "S2", "script": "sandbox/s02_appcontainer_jvm.py", "timeout_s": 2400,
+       "runs_in": ["github", "schoolpc"], "records_required_in": ["github", "schoolpc"]},
+      {"spike": "S-J", "script": "sandbox/sj_jlink.py", "timeout_s": 1500,
+       "runs_in": ["github"], "records_required_in": ["github"]},
+      {"spike": "S4", "script": "sandbox/s04_code_rpc_pipes.py", "timeout_s": 2400,
+       "runs_in": ["github"], "records_required_in": ["github"]}
+    ]
   }
 }

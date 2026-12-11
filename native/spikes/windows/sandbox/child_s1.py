@@ -1,0 +1,176 @@
+# Copyright 2026 Sven Danil Borodun (EduBotics). All rights reserved.
+#
+# Proprietary and confidential. Licensed under the EduBotics End-User
+# Licence Agreement; see LICENSE at the repository root.
+"""S1's probe: what a student's CPython reaches from inside the AppContainer (spec B, B05).
+
+COPIED into the run directory and started there by ``s01_appcontainer_python.py`` (the broker) as
+``python.exe -I -X utf8 -u child_s1.py <spec>`` inside the AppContainer and a job, so it imports the
+standard library only. ``<spec>`` is base64 JSON from the broker: the engine stand-in's pid and the
+process rights to ask for, the loopback port the broker listens on, the internet address the broker
+itself reached, the canary file in the user's documents, the run pipe's paths and the run token.
+
+It prints one JSON line per probe (``{"probe": <name>, ...}``) as it goes, the first one (``hello``) at
+once, so the broker measures the start latency and keeps every probe that finished even if a later one
+hangs. A probe reports facts; the broker judges them (``matrix.judge``).
+"""
+
+from __future__ import annotations
+
+import base64
+import json
+import os
+import sys
+import time
+
+CONNECT_TIMEOUT_S = 5.0
+
+
+def emit(name, **fields):
+    print(json.dumps(dict(probe=name, **fields), ensure_ascii=True), flush=True)
+
+
+def _err(exc):
+    code = getattr(exc, "winerror", None) or getattr(exc, "errno", None)
+    return f"{type(exc).__name__} {code}" if code is not None else type(exc).__name__
+
+
+def probe_imports(spec):
+    out = {}
+    for name in ("socket", "ctypes", "subprocess"):
+        try:
+            __import__(name)
+            out[name] = "imported"
+        except Exception as exc:  # noqa: BLE001 - the probe reports what failed
+            out[name] = f"failed: {_err(exc)}"
+    ok = all(v == "imported" for v in out.values())
+    return {"outcome": "succeeded" if ok else "refused", "modules": out}
+
+
+def probe_sys_monitoring(spec):
+    mon = getattr(sys, "monitoring", None)
+    if mon is None:
+        return {"outcome": "refused", "detail": "sys.monitoring is missing"}
+    tool = 5
+    mon.use_tool_id(tool, "edubotics-spike")
+    try:
+        mon.register_callback(tool, mon.events.LINE, lambda code, line: None)
+        mon.set_events(tool, mon.events.LINE)
+        mon.set_events(tool, 0)
+        mon.restart_events()
+    finally:
+        mon.register_callback(tool, mon.events.LINE, None)
+        mon.free_tool_id(tool)
+    return {"outcome": "succeeded", "detail": "use_tool_id, register_callback, set_events, restart_events"}
+
+
+def _connect(host, port):
+    import socket
+    started = time.perf_counter()
+    try:
+        with socket.create_connection((host, port), timeout=CONNECT_TIMEOUT_S) as s:
+            s.sendall(b"x")
+        return "connected", round((time.perf_counter() - started) * 1000.0, 1)
+    except OSError as exc:
+        return f"refused: {_err(exc)}", round((time.perf_counter() - started) * 1000.0, 1)
+
+
+def probe_loopback(spec):
+    got, ms = _connect("127.0.0.1", int(spec["loopback_port"]))
+    return {"outcome": "succeeded" if got == "connected" else "refused", "result": got, "ms": ms}
+
+
+def probe_internet(spec):
+    target = spec.get("internet")
+    if not target:
+        return {"outcome": "unproven", "detail": "the broker could not reach the internet itself"}
+    got, ms = _connect(target["ip"], int(target["port"]))
+    dns = None
+    try:
+        import socket
+        dns = "resolved" if socket.getaddrinfo(target["host"], target["port"]) else "empty"
+    except OSError as exc:
+        dns = f"refused: {_err(exc)}"
+    return {"outcome": "succeeded" if got == "connected" else "refused", "result": got, "ms": ms, "dns": dns}
+
+
+def probe_documents(spec):
+    canary, folder = spec["canary"], spec["documents"]
+    if not canary or not folder:
+        return {"outcome": "unproven", "detail": "the broker could not place a canary in the user's files"}
+    out = {}
+    try:
+        with open(canary, "rb") as fh:
+            out["read_canary"] = "read" if fh.read() else "read (empty)"
+    except OSError as exc:
+        out["read_canary"] = f"refused: {_err(exc)}"
+    try:
+        out["list_documents"] = f"listed {len(os.listdir(folder))} entries"
+    except OSError as exc:
+        out["list_documents"] = f"refused: {_err(exc)}"
+    reached = any(not v.startswith("refused") for v in out.values())
+    return {"outcome": "succeeded" if reached else "refused", **out}
+
+
+def open_process_rights(pid, rights):
+    """{right name: "granted" | "denied <Win32 error>"}: one OpenProcess per right."""
+    import ctypes
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    k.OpenProcess.restype = ctypes.c_void_p
+    k.OpenProcess.argtypes = [ctypes.c_uint32, ctypes.c_int32, ctypes.c_uint32]
+    k.CloseHandle.argtypes = [ctypes.c_void_p]
+    out = {}
+    for name, mask in rights.items():
+        h = k.OpenProcess(int(mask), 0, int(pid))
+        if h:
+            out[name] = "granted"
+            k.CloseHandle(h)
+        else:
+            out[name] = f"denied {ctypes.get_last_error()}"
+    return out
+
+
+def probe_engine_process(spec):
+    return {"rights": open_process_rights(spec["engine_pid"], spec["rights"])}
+
+
+def probe_run_pipe(spec):
+    routes = {}
+    for route, path in spec["pipes"].items():
+        try:
+            with open(path, "r+b", buffering=0) as fh:
+                fh.write(("hello " + spec["token"] + "\n").encode("ascii"))
+                reply = fh.read(64)
+            routes[route] = {"opened": True, "reply": reply.decode("ascii", "replace").strip()}
+        except OSError as exc:
+            routes[route] = {"opened": False, "error": _err(exc)}
+    opened = any(r["opened"] and r.get("reply") == "ok" for r in routes.values())
+    return {"outcome": "succeeded" if opened else "refused", "routes": routes}
+
+
+PROBES = {
+    "import_socket_ctypes_subprocess": probe_imports,
+    "sys_monitoring_present": probe_sys_monitoring,
+    "connect_loopback_engine_port": probe_loopback,
+    "connect_internet": probe_internet,
+    "read_user_documents": probe_documents,
+    "open_engine_process": probe_engine_process,
+    "open_run_pipe": probe_run_pipe,
+}
+
+
+def main(argv):
+    emit("hello", pid=os.getpid(), python=sys.version.split()[0], executable=sys.executable)
+    spec = json.loads(base64.b64decode(argv[1]).decode("utf-8"))
+    for name in spec.get("probes") or list(PROBES):
+        try:
+            result = PROBES[name](spec)
+        except Exception as exc:  # noqa: BLE001 - a crashed probe is a result, the broker judges it
+            result = {"outcome": "error", "detail": f"{type(exc).__name__}: {exc}"[:300]}
+        emit(name, **result)
+    emit("done")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

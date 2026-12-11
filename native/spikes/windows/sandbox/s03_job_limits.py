@@ -1,0 +1,299 @@
+# Copyright 2026 Sven Danil Borodun (EduBotics). All rights reserved.
+#
+# Proprietary and confidential. Licensed under the EduBotics End-User
+# Licence Agreement; see LICENSE at the repository root.
+"""Spike S3 — Job Object limits, nesting and kill-on-close, set by a standard user (spec B, B05;
+appendix proofs §3.3 S3). GitHub and school PC.
+
+Every case starts ``child_s3.py`` (plain processes: S3 isolates what the JOB does) suspended, assigns it
+to a fresh job and resumes it. Judged:
+
+* ``process_memory_limit_trips`` / ``job_memory_limit_trips``: a 256 MB per-process / job-wide limit;
+  the worker's allocation fails with ``MemoryError`` before 256 MB + one chunk AND the job's completion
+  port reports the limit (the message spec C's broker ends a run on, C6-03 item 3);
+* ``active_process_limit_trips``: two active processes allowed; the worker's first child starts, its
+  second is refused, and the port says so;
+* ``cpu_rate_limit_trips``: a hard cap of 10 % of all processors holds ``os.cpu_count()`` busy processes
+  to at most 1.5 × the cap, while the same load without the cap uses at least half the machine (else the
+  load proves nothing and the check is not judged);
+* ``tick_30hz_under_cpu_cap``: a 30 Hz tick in a separate process (S11's worker, ``time.sleep`` with the
+  1 ms timer resolution and the power-throttling opt-out, the product's configuration) keeps its p99
+  lateness within 2 ms while the capped load runs;
+* ``ui_readclipboard``, ``ui_globalatoms``, ``ui_systemparameters``: with every ``JOB_OBJECT_UILIMIT_*``
+  set, the worker cannot read the clipboard, see the broker's global atom or change a system parameter
+  (it sets one to the value it already has) — each judged only where the broker itself could;
+* ``kill_on_close``: a broker stand-in holds the only handle of a kill-on-close job with a child and a
+  grandchild in it; when the stand-in is killed both are gone within 3 s.
+Recorded: whether the spike itself runs in a job (a scheduled task does), nesting a job with and without
+UI limits inside another (the decided fix: a failure is recorded), the tick without the cap and at
+BELOW_NORMAL. Pass: every judged check. Spike results, never the product's rules (revision 7, SB2).
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import secrets
+import sys
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.dirname(HERE))
+sys.path.insert(0, HERE)
+
+import spike_common as sc  # noqa: E402
+
+import matrix  # noqa: E402
+
+SPIKE = "S3"
+CHILD = os.path.join(HERE, "child_s3.py")
+S11 = os.path.join(os.path.dirname(HERE), "s11_timers.py")
+MEMORY_LIMIT_MB = 256
+CHUNK_MB = 16
+CPU_CAP_PERCENT = 10.0
+CPU_CAP_SLACK = 1.5
+LOAD_FLOOR = 0.5
+TICK_P99_BOUND_US = 2000.0
+TICK_SECONDS = 10.0
+LOAD_SECONDS = 13.0
+KILL_BOUND_S = 3.0
+
+
+def judge_memory(result, messages, limit_mb, chunk_mb, message):
+    """(outcome, observed) of a memory limit case (pure)."""
+    if "error" in result or "allocated_mb" not in result:
+        return "error", f"worker: {result.get('error', 'no result')}"
+    tripped = result.get("stopped_by") == "MemoryError" and result["allocated_mb"] <= limit_mb + chunk_mb
+    seen = message in messages
+    observed = f"stopped by {result.get('stopped_by')} at {result['allocated_mb']} MB; port: {sorted(set(messages))}"
+    return ("refused" if tripped and seen else "succeeded"), observed
+
+
+def judge_spawn(result, messages):
+    if "error" in result or "spawns" not in result:
+        return "error", f"worker: {result.get('error', 'no result')}"
+    spawns = result["spawns"]
+    tripped = len(spawns) >= 2 and spawns[0] == "started" and spawns[1].startswith(("refused", "ended at once"))
+    seen = "active_process_limit" in messages
+    return ("refused" if tripped and seen else "succeeded"), f"{spawns}; port: {sorted(set(messages))}"
+
+
+def cpu_share(cpu_s, wall_s, ncpu):
+    return cpu_s / (wall_s * ncpu) if wall_s > 0 and ncpu > 0 else 0.0
+
+
+def judge_cpu(capped_share, baseline_share, cap_percent=CPU_CAP_PERCENT):
+    """(outcome, observed): the cap held, did not, or the load was too small to tell."""
+    observed = f"capped {capped_share:.3f} of the machine, uncapped {baseline_share:.3f}, cap {cap_percent / 100:.2f}"
+    if baseline_share < LOAD_FLOOR:
+        return "unproven", observed + " (the uncapped load used less than half the machine)"
+    return ("refused" if capped_share <= cap_percent / 100 * CPU_CAP_SLACK else "succeeded"), observed
+
+
+def judge_ui(child, control, key, refused_prefixes, worked):
+    """(outcome, observed) of one UI limit: refused when the worker failed where the broker succeeded."""
+    c, b = child.get(key, "no result"), control.get(key, "no result")
+    observed = f"worker: {c}; broker: {b}"
+    if not str(b).startswith(worked):
+        return "unproven", observed + " (the broker could not do it either)"
+    if str(c).startswith(worked):
+        return "succeeded", observed
+    if str(c).startswith(refused_prefixes):
+        return "refused", observed
+    return "error", observed
+
+
+def _worker(ac, job, args, work, timeout_s):  # pragma: no cover - Windows only
+    res = ac.run_contained([sys.executable, "-I", CHILD, *args], cwd=work, env=dict(os.environ), sid=None,
+                           job=job, timeout_s=timeout_s)
+    out = sc.last_json_line(res.out)
+    return out if out is not None else {"error": res.error or f"no result (rc {res.rc}): {res.tail(3)}"}
+
+
+def _tick(state="optout_timer_1ms"):  # pragma: no cover - Windows only
+    """The engine's 30 Hz tick at normal priority, outside every job (S11's timer worker)."""
+    import subprocess
+    return subprocess.Popen([sys.executable, "-I", S11, "--worker", "timer", "--primitive", "sleep", "--state", state,
+                             "--period-ms", f"{1000.0 / 30.0:.4f}", "--seconds", str(TICK_SECONDS)],
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+
+
+def _tick_result(proc):  # pragma: no cover - Windows only
+    out, _err = proc.communicate(timeout=TICK_SECONDS + 120)
+    return sc.last_json_line(out) or {"error": "no tick result"}
+
+
+def _load(ac, job_mod, work, cap, priority=None):  # pragma: no cover - Windows only
+    """Start the busy load in a fresh job (BELOW_NORMAL when asked); (job, process, cpus, start)."""
+    ncpu = os.cpu_count() or 1
+    job = job_mod.Job(kill_on_close=True, cpu_percent=cap,
+                      priority_class=job_mod.BELOW_NORMAL_PRIORITY_CLASS if priority == "below_normal" else None)
+    proc = ac.spawn([sys.executable, "-I", CHILD, "busy", "--procs", str(ncpu), "--seconds", str(LOAD_SECONDS)],
+                    cwd=work, env=dict(os.environ), job=job)
+    return job, proc, ncpu, time.perf_counter()
+
+
+def _finish_load(job, proc, ncpu, started):  # pragma: no cover - Windows only
+    proc.wait(LOAD_SECONDS + 120)
+    wall = time.perf_counter() - started
+    share = cpu_share(job.accounting()["cpu_s"], wall, ncpu)
+    proc.close()
+    job.close()
+    return share
+
+
+def _process_gone(pid, wait_s):  # pragma: no cover - Windows only
+    import win32
+    w = win32.api()
+    h = w.OpenProcess(0x00100000 | 0x1000, False, int(pid))      # SYNCHRONIZE | QUERY_LIMITED
+    if not h:
+        return True                                               # no such process any more
+    try:
+        return w.WaitForSingleObject(h, int(wait_s * 1000)) == win32.WAIT_OBJECT_0
+    finally:
+        w.CloseHandle(h)
+
+
+def _nesting(ac, job_mod, work, outer_ui, inner_ui):  # pragma: no cover - Windows only
+    outer = job_mod.Job(kill_on_close=True, ui="all" if outer_ui else None)
+    inner = job_mod.Job(kill_on_close=True, ui="all" if inner_ui else None)
+    proc = None
+    try:
+        proc = ac.spawn([sys.executable, "-I", "-c", "import time; time.sleep(30)"], cwd=work, env=dict(os.environ),
+                        job=outer)
+        inner.assign(proc.pi.hProcess)
+        return "nested"
+    except OSError as exc:
+        return f"refused: {getattr(exc, 'winerror', exc)}"
+    finally:
+        if proc is not None:
+            proc.kill()
+            proc.close()
+        inner.close()
+        outer.close()
+
+
+def body(spike, args, log):  # pragma: no cover - Windows only
+    import ctypes
+    import subprocess
+
+    import win32
+    if not win32.IS_WINDOWS:
+        raise RuntimeError("S3 measures Windows Job Objects; run it on Windows")
+    import appcontainer as ac
+    import job as job_mod
+    work = os.path.join(ac.sandbox_dir(args.work), "s3")
+    os.makedirs(work, exist_ok=True)
+    spike.info("spike_in_a_job", str(job_mod.in_a_job()), expected="recorded (a scheduled task runs in a job)")
+    mb = 1024 * 1024
+
+    for name, kw, message in (("process_memory_limit_trips", {"process_memory": MEMORY_LIMIT_MB * mb},
+                               "process_memory_limit"),
+                              ("job_memory_limit_trips", {"job_memory": MEMORY_LIMIT_MB * mb}, "job_memory_limit")):
+        job = job_mod.Job(kill_on_close=True, **kw)
+        try:
+            result = _worker(ac, job, ["alloc", "--chunk-mb", str(CHUNK_MB), "--max-mb", "1024"], work, 120)
+            outcome, observed = judge_memory(result, [m for m, _ in job.messages(1.0)], MEMORY_LIMIT_MB,
+                                             CHUNK_MB, message)
+        finally:
+            job.close()
+        spike.check(name, f"a {MEMORY_LIMIT_MB} MB limit stops the allocation and is reported on the port",
+                    observed, matrix.judge("must_fail", outcome))
+
+    job = job_mod.Job(kill_on_close=True, active_process=2)
+    try:
+        result = _worker(ac, job, ["spawn", "--count", "2"], work, 120)
+        outcome, observed = judge_spawn(result, [m for m, _ in job.messages(1.0)])
+    finally:
+        job.close()
+    spike.check("active_process_limit_trips", "the third process of a 2-process job is refused and reported",
+                observed, matrix.judge("must_fail", outcome))
+
+    # CPU: the load alone, uncapped, then capped with the tick beside it.
+    baseline = _finish_load(*_load(ac, job_mod, work, None))
+    loaded = _load(ac, job_mod, work, None)
+    tick_uncapped = _tick_result(_tick())
+    _finish_load(*loaded)
+    loaded = _load(ac, job_mod, work, CPU_CAP_PERCENT)
+    time.sleep(1.0)
+    tick_capped = _tick_result(_tick())
+    capped = _finish_load(*loaded)
+    outcome, observed = judge_cpu(capped, baseline)
+    spike.check("cpu_rate_limit_trips", f"a hard cap of {CPU_CAP_PERCENT:.0f} % holds the busy load",
+                observed, matrix.judge("must_fail", outcome))
+    p99 = tick_capped.get("p99_us")
+    spike.check("tick_30hz_under_cpu_cap",
+                f"a 30 Hz tick beside the capped load: p99 lateness <= {TICK_P99_BOUND_US:.0f} us",
+                f"p99 {p99} us, max {tick_capped.get('max_us')} us" if p99 is not None else str(tick_capped)[:300],
+                p99 is not None and p99 <= TICK_P99_BOUND_US)
+    loaded = _load(ac, job_mod, work, CPU_CAP_PERCENT, priority="below_normal")
+    time.sleep(1.0)
+    tick_below = _tick_result(_tick())
+    _finish_load(*loaded)
+    spike.metric("tick", {"uncapped": tick_uncapped, "capped": tick_capped, "capped_below_normal": tick_below})
+    spike.info("tick_30hz_capped_below_normal", f"p99 {tick_below.get('p99_us')} us",
+               expected="recorded (the decided fix: lower cap + BELOW_NORMAL)")
+
+    # UI limits: the worker in a job with every UI limit; the broker does the same outside.
+    atom_name = f"eb-spike-{secrets.token_hex(6)}"
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    k.GlobalAddAtomW.restype = ctypes.c_uint16
+    k.GlobalAddAtomW.argtypes = [ctypes.c_wchar_p]
+    k.GlobalDeleteAtom.argtypes = [ctypes.c_uint16]
+    atom = k.GlobalAddAtomW(atom_name)
+    try:
+        control = sc.last_json_line(sc.run([sys.executable, "-I", CHILD, "ui", "--atom", atom_name], timeout=60).out) or {}
+        job = job_mod.Job(kill_on_close=True, ui="all")
+        try:
+            child = _worker(ac, job, ["ui", "--atom", atom_name], work, 60)
+        finally:
+            job.close()
+    finally:
+        if atom:
+            k.GlobalDeleteAtom(atom)
+    spike.metric("ui", {"worker": child, "broker": control})
+    for name, key, refused, worked in (("ui_readclipboard", "clipboard", ("not read", "not opened"), "read"),
+                                       ("ui_globalatoms", "atom", ("not found",), "found"),
+                                       ("ui_systemparameters", "sysparam", ("refused",), "set")):
+        outcome, observed = judge_ui(child, control, key, refused, worked)
+        spike.check(name, "refused inside the job (judged where the broker itself could)", observed,
+                    matrix.judge("must_fail", outcome))
+
+    for name, outer_ui, inner_ui in (("nesting_plain", False, False), ("nesting_ui_inner", False, True),
+                                     ("nesting_ui_outer", True, False)):
+        spike.info(name, _nesting(ac, job_mod, work, outer_ui, inner_ui),
+                   expected="recorded (the decided fix: nesting with UI limits failing is recorded)")
+
+    # Kill-on-close: the stand-in holds the only job handle; killing it must end the job's processes.
+    pids_path = os.path.join(work, f"pids-{secrets.token_hex(4)}.json")
+    holder = subprocess.Popen([sys.executable, "-I", CHILD, "holder", "--pids", pids_path],
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    pids = None
+    deadline = time.monotonic() + 60
+    while pids is None and time.monotonic() < deadline and holder.poll() is None:
+        try:
+            with open(pids_path, encoding="utf-8") as fh:
+                pids = json.load(fh)
+        except (OSError, ValueError):
+            time.sleep(0.1)
+    if pids is None:
+        holder.kill()
+        spike.check("kill_on_close", "the job's processes die with the broker stand-in",
+                    f"the stand-in never started its child: {holder.communicate(timeout=10)[1][-300:]}", False)
+        return
+    holder.kill()
+    holder.wait(10)
+    gone = {role: _process_gone(pid, KILL_BOUND_S) for role, pid in pids.items()}
+    spike.check("kill_on_close", f"the child and the grandchild are gone within {KILL_BOUND_S:.0f} s of the stand-in",
+                json.dumps(gone), all(gone.values()))
+    for role, pid in pids.items():
+        if not gone[role]:
+            subprocess.run(["taskkill", "/F", "/PID", str(pid)], capture_output=True)
+
+
+def main(argv=None):
+    return sc.run_spike(SPIKE, __doc__.splitlines()[0], body, argv)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

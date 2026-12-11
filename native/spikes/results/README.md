@@ -10,4 +10,4 @@ failed check must have its row in `../DECISIONS.md` (`spike_common.py audit`; `-
 requires every record `windows/groups.json` names). Example records (not results) live in
 `windows/schema/examples/`.
 
-Empty until the first runs (B04's external gate).
+Empty until the first runs (B04's and B05's external gates).

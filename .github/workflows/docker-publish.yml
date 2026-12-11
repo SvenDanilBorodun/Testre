@@ -26,29 +26,16 @@ name: docker-publish
 # Build time tradeoff (~20 min) is accepted for correctness.
 
 on:
-  push:
-    # NOTE (2026-06-11): the standalone tag-push trigger (tags: ["v*.*.*"]) was
-    # REMOVED. The GHCR dual-push copies image manifests FROM Docker Hub TO GHCR,
-    # which reads from Docker Hub; running the build+retag twice per tag (this
-    # standalone trigger AND release.yml's W4 reusable call) doubled those reads
-    # and hit Docker Hub's authenticated 429 rate limit, failing v2.8.2's retag.
-    # On a tag push, ONLY release.yml now builds — via the workflow_call below.
-    # (This reverses the earlier "keep the dual-fire for faster time-to-image"
-    # maintainer decision: with the GHCR cross-registry copy the dual-fire is a
-    # net liability, not a win.) Main-branch pushes still build :latest here —
-    # and on a RELEASE the commit is pushed to main AND tagged, so this main-push
-    # build AND release.yml's W4 workflow_call BOTH fire on the same sha. The
-    # build therefore runs twice per release — a known, accepted cost (fully
-    # eliminating it would need a `git describe --exact-match` skip, which races
-    # the tag push itself). See the `concurrency` block below for how the two
-    # lanes are separated and what overlap that deliberately leaves.
-    branches: [main]
-    paths:
-      - "robotis_ai_setup/docker/**"
-      - "open_manipulator/**"
-      - "physical_ai_tools/**"
-      - "tools/**"
-      - ".github/workflows/docker-publish.yml"
+  # No `push:` trigger since spec C, C4-00 (owner decisions Q-C1, Q-C13 = b):
+  # `main` no longer builds the WSL product, so a merge rebuilds no robot image
+  # and leaves `:latest` where the last build before 3.0.0 put it. The images
+  # ship only from `release/2.41`, whose tags call this workflow through that
+  # branch's release.yml (maintenance mode). On `main`, a tag is a cloud-only
+  # release that never calls it, and a hand dispatch on `main` (it would build
+  # from main's frozen WSL sources) is refused by the first job,
+  # `refuse-main-dispatch` (owner decision D10a; docs/deploy/DEPLOY.md, 0c).
+  # (The standalone tag trigger was removed earlier, 2026-06-11: it doubled
+  # the Docker Hub reads of every release and hit the 429 rate limit.)
   workflow_call:
     # Allows release.yml to invoke this as a reusable workflow (the tag path).
   workflow_dispatch:
@@ -77,6 +64,11 @@ concurrency:
   # the ONLY way a run carries refs/tags/* is release.yml's workflow_call. (The
   # smoke-test job already relies on the same inheritance for its
   # `REF="${GITHUB_REF#refs/tags/}"` tag derivation.)
+  #
+  # Since 3.0.0 (spec C, C4-00) no push builds here: the `main` lane now holds
+  # only a hand dispatch, and the two race classes below describe the retired
+  # main-push builds. The lanes stay: a dispatch on release/2.41 and a
+  # maintenance tag's W4 must still never evict or race each other.
   #
   # Why the `main` lane is ONE STATIC group. Two race classes need it:
   #   (1) same-sha release race: a release pushes the commit to `main` AND
@@ -121,7 +113,30 @@ permissions:
   contents: read
 
 jobs:
+  # Spec C, C4-00 (owner decision D10a, review CI-13): main's WSL sources are
+  # frozen, so a hand dispatch on main fails here and every other job, which
+  # waits for this one, is skipped. It runs on every arrival and only its step
+  # refuses: a job-level `if:` would leave a SKIPPED ancestor on every other
+  # arrival, and GitHub then skips every later job without a status function of
+  # its own (retag, versions-env, smoke-test). Inside release.yml's call
+  # `github.event_name` and `github.ref` are the CALLER's: a maintenance tag
+  # arrives as a push of refs/tags/v2.41.x (with release.yml dispatched on
+  # release/2.41, as a dispatch of that branch), never as a dispatch of main.
+  # tests/test_deploy_approval_gate.py::DockerPublishRefusesADispatchOnMain.
+  refuse-main-dispatch:
+    name: Refuse a hand dispatch on main
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions: {}
+    steps:
+      - name: Refuse a hand dispatch on main
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+        run: |
+          echo "::error::main no longer builds the WSL product (spec C, C4-00): its robot images ship only from release/2.41. Dispatch docker-publish.yml on release/2.41; nothing was built or pushed."
+          exit 1
+
   dirty-tree-guard:
+    needs: [refuse-main-dispatch]
     # CI checkouts are always clean, but this guard prevents a
     # workflow_dispatch from a maintainer-side branch where someone
     # forgot to commit. Mirrors the "no *-dirty tags" promise.
@@ -142,6 +157,7 @@ jobs:
           echo "Working tree is clean."
 
   base-digest-check:
+    needs: [refuse-main-dispatch]
     # bump-upstream-digests.sh is read-only — it warns when the upstream
     # robotis/* tags we pin have been re-pushed. This job runs it and
     # opens a tracking issue if drift is detected. Does NOT block deploy.

@@ -165,6 +165,41 @@ _validate_legal_links()
 BOOT_ID = _training_dispatch.BOOT_ID
 
 
+# A WSL client version, the only kind W6 advertises while the fleet ships from
+# release/2.41 (spec C, C4-00).
+_WSL_CLIENT_VERSION_RE = re.compile(r"^2\.\d+\.\d+$")
+
+
+def _version_drift_warning(gui_version: str, in_tree_version: str) -> tuple | None:
+    """The drift WARNING's (message, *args), or None.
+
+    Below VERSION 3 the API and the clients ship together, so GUI_VERSION must
+    equal the in-tree VERSION. From 3.0.0 on main is the cloud's own line while
+    the Windows GUIs and the Pis stay on release/2.41's 2.41.x (spec C, C4-00):
+    GUI_VERSION is then right exactly when it is a WSL client version (2.x.y),
+    and a 3.x there means someone advertised a cloud-only tag, which has no
+    installer and no Pi tarball."""
+    major = in_tree_version.split(".", 1)[0]
+    if re.fullmatch(r"[0-9]+", major) and int(major) >= 3:
+        if _WSL_CLIENT_VERSION_RE.fullmatch(gui_version):
+            return None
+        return (
+            "version drift: GUI_VERSION=%r on Railway is not a WSL client version (2.x.y), and "
+            "this API is the cloud line (in-tree VERSION=%r). GUI_VERSION advertises the "
+            "release/2.41 clients; W6 sets it to a 2.41.x release only.",
+            gui_version,
+            in_tree_version,
+        )
+    if in_tree_version != gui_version:
+        return (
+            "version drift: GUI_VERSION=%r on Railway but in-tree VERSION=%r. "
+            "Update the Railway env var (and gh release asset) to match.",
+            gui_version,
+            in_tree_version,
+        )
+    return None
+
+
 def _warn_optional_secrets() -> None:
     """Log WARNING at boot for env vars that aren't strictly required but
     silently disable specific features when missing, so the operator sees a
@@ -212,7 +247,8 @@ def _warn_optional_secrets() -> None:
     # see a stale version string, and either never update or update to
     # an installer URL that 404s. Log at WARNING — don't refuse boot;
     # a maintainer rolling out a hotfix may legitimately update Railway
-    # before pushing the file change.
+    # before pushing the file change. From in-tree VERSION 3.0.0 on (the
+    # cloud line, spec C, C4-00) the rule is _version_drift_warning's.
     gui_version_env = os.environ.get("GUI_VERSION")
     if gui_version_env:
         here = pathlib.Path(__file__).resolve()
@@ -243,13 +279,9 @@ def _warn_optional_secrets() -> None:
                     break
             except OSError:
                 continue
-        if in_tree_version and in_tree_version != gui_version_env:
-            logger.warning(
-                "version drift: GUI_VERSION=%r on Railway but in-tree VERSION=%r. "
-                "Update the Railway env var (and gh release asset) to match.",
-                gui_version_env,
-                in_tree_version,
-            )
+        drift = _version_drift_warning(gui_version_env, in_tree_version) if in_tree_version else None
+        if drift:
+            logger.warning(*drift)
 
 
 _warn_optional_secrets()

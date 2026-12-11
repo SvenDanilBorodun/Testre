@@ -124,6 +124,13 @@ jobs:
           VERSION="$(printf '%s' "${INPUT_VERSION}" | tr -d '[:space:]')"
           VERSION="${VERSION#v}"
           [[ "${VERSION}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "The version must be X.Y.Z, e.g. 2.38.0."
+          # A 2.x release only, until spec C's C7-01 replaces this workflow
+          # (owner decision Q5, review CI-7's second barrier). Since C4-00 the
+          # Windows and Pi clients ship only from release/2.41 and a tag on
+          # main is a cloud-only v3.x with no installer; a PC that took a non-2.x
+          # build would never accept a 2.41.x update again. Checked before any
+          # request and before anything changes.
+          [ "${VERSION%%.*}" = "2" ] || fail "W6 advertises only a 2.x release until spec C's C7-01 replaces it, not ${VERSION}: the fleet's updates ship from release/2.41 (docs/deploy/DEPLOY.md, 0c)."
           TAG="v${VERSION}"
 
           # The optional tested hashes: Get-FileHash prints upper case.

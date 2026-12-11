@@ -1,0 +1,4754 @@
+{
+  "about": "Recorded from v2.41.0, v2.41.1, v2.41.2, v2.41.3, v2.41.4, v2.41.5, v2.41.6, v2.41.7, v2.41.8, v2.41.9 by robotis_ai_setup/tests/tools/record_legacy_client_contract.py (the client_* fields are what the clients send and read, the rest is the API, by AST). The clients of every tag together, the servers of v2.41.9 (the newest tag: every 2.41.x client talks to the API deployed today, never to its own tag's); never edit by hand.",
+  "client_codes": [
+    "gpu_not_started",
+    "mfa_required"
+  ],
+  "cors": {
+    "allow_headers": [
+      "authorization",
+      "content-type"
+    ],
+    "allow_methods": [
+      "DELETE",
+      "GET",
+      "OPTIONS",
+      "PATCH",
+      "POST",
+      "PUT"
+    ],
+    "any_origin_allow_headers": [
+      "authorization",
+      "content-type"
+    ],
+    "any_origin_request_headers": [
+      "authorization",
+      "content-type"
+    ]
+  },
+  "routes": [
+    {
+      "client_body": null,
+      "client_query": {},
+      "client_reads": [
+        "allocated_total",
+        "classroom_id",
+        "compensated",
+        "deletion_due_by",
+        "deletion_requested_at",
+        "full_name",
+        "group_count",
+        "group_credits_total",
+        "hf_username",
+        "id",
+        "pool_available",
+        "pool_total",
+        "role",
+        "student_count",
+        "training_credits",
+        "username",
+        "workgroup_id",
+        "workgroup_name"
+      ],
+      "client_statuses": [
+        204,
+        400,
+        401,
+        403,
+        404,
+        409,
+        410,
+        422,
+        429,
+        502,
+        503,
+        504
+      ],
+      "clients": [
+        "spa:physical_ai_tools/physical_ai_manager/src/services/meApi.js"
+      ],
+      "handler": "robotis_ai_setup/cloud_training_api/app/routes/me.py::read_me",
+      "listed": "any_origin",
+      "method": "GET",
+      "path": "/me",
+      "query": {},
+      "rate_limit": {
+        "per_user": false,
+        "rule": null
+      },
+      "request": null,
+      "response": {
+        "keys": {
+          "allocated_total": {
+            "types": [
+              "null",
+              "number"
+            ]
+          },
+          "classroom_id": {
+            "types": [
+              "null",
+              "string"
+            ]
+          },
+          "compensated": {
+            "types": [
+              "null",
+              "number"
+            ]
+          },
+          "deletion_due_by": {
+            "types": [
+              "null",
+              "string"
+            ]
+          },
+          "deletion_requested_at": {
+            "types": [
+              "null",
+              "string"
+            ]
+          },
+          "full_name": {
+            "types": [
+              "null",
+              "string"
+            ]
+          },
+          "group_count": {
+            "types": [
+              "null",
+              "number"
+            ]
+          },
+          "group_credits_total": {
+            "types": [
+              "null",
+              "number"
+            ]
+          },
+          "hf_username": {
+            "types": [
+              "null",
+              "string"
+            ]
+          },
+          "id": {
+            "types": [
+              "string"
+            ]
+          },
+          "pool_available": {
+            "types": [
+              "null",
+              "number"
+            ]
+          },
+          "pool_total": {
+            "types": [
+              "null",
+              "number"
+            ]
+          },
+          "role": {
+            "types": [
+              "string"
+            ]
+          },
+          "student_count": {
+            "types": [
+              "null",
+              "number"
+            ]
+          },
+          "training_credits": {
+            "types": [
+              "number"
+            ]
+          },
+          "username": {
+            "types": [
+              "null",
+              "string"
+            ]
+          },
+          "workgroup_id": {
+            "types": [
+              "null",
+              "string"
+            ]
+          },
+          "workgroup_name": {
+            "types": [
+              "null",
+              "string"
+            ]
+          }
+        },
+        "types": [
+          "object"
+        ]
+      },
+      "statuses": [
+        401,
+        503
+      ]
+    },
+    {
+      "client_body": null,
+      "client_query": {},
+      "client_reads": [
+        "full_name",
+        "hf_username",
+        "is_me",
+        "members",
+        "workgroup_id"
+      ],
+      "client_statuses": [
+        204,
+        400,
+        401,
+        403,
+        404,
+        409,
+        410,
+        422,
+        429,
+        502,
+        503,
+        504
+      ],
+      "clients": [
+        "spa:physical_ai_tools/physical_ai_manager/src/services/meApi.js"
+      ],
+      "handler": "robotis_ai_setup/cloud_training_api/app/routes/me.py::read_my_group_members",
+      "listed": "any_origin",
+      "method": "GET",
+      "path": "/me/group-members",
+      "query": {},
+      "rate_limit": {
+        "per_user": true,
+        "rule": {
+          "limit": 30,
+          "method": "GET",
+          "prefix": "/me/group-members",
+          "window": 60.0
+        }
+      },
+      "request": null,
+      "response": {
+        "keys": {
+          "members": {
+            "items": {
+              "keys": {
+                "full_name": {
+                  "types": [
+                    "null",
+                    "string"
+                  ]
+                },
+                "hf_username": {
+                  "types": [
+                    "null",
+                    "string"
+                  ]
+                },
+                "is_me": {
+                  "types": [
+                    "boolean"
+                  ]
+                }
+              },
+              "types": [
+                "object"
+              ]
+            },
+            "types": [
+              "array"
+            ]
+          },
+          "workgroup_id": {
+            "types": [
+              "null",
+              "string"
+            ]
+          }
+        },
+        "types": [
+          "object"
+        ]
+      },
+      "statuses": [
+        401,
+        500,
+        503
+      ]
+    },
+    {
+      "client_body": null,
+      "client_query": {},
+      "client_reads": [
+        "message"
+      ],
+      "client_statuses": [
+        204,
+        400,
+        401,
+        403,
+        404,
+        409,
+        410,
+        422,
+        429,
+        502,
+        503,
+        504
+      ],
+      "clients": [
+        "spa:physical_ai_tools/physical_ai_manager/src/services/meApi.js"
+      ],
+      "handler": "robotis_ai_setup/cloud_training_api/app/routes/me.py::withdraw_deletion_request",
+      "listed": "any_origin",
+      "method": "POST",
+      "path": "/me/delete/withdraw",
+      "query": {},
+      "rate_limit": {
+        "per_user": false,
+        "rule": null
+      },
+      "request": null,
+      "response": {
+        "keys": {
+          "message": {
+            "types": [
+              "any"
+            ]
+          },
+          "withdrawn": {
+            "types": [
+              "any"
+            ]
+          }
+        },
+        "types": [
+          "object"
+        ]
+      },
+      "statuses": [
+        400,
+        401,
+        500,
+        503
+      ]
+    },
+    {
+      "client_body": null,
+      "client_query": {},
+      "client_reads": [
+        "completed_at",
+        "current_step",
+        "tutorial_id",
+        "updated_at"
+      ],
+      "client_statuses": [
+        204,
+        400,
+        401,
+        403,
+        404,
+        409,
+        410,
+        422,
+        429,
+        502,
+        503,
+        504
+      ],
+      "clients": [
+        "spa:physical_ai_tools/physical_ai_manager/src/services/tutorialApi.js"
+      ],
+      "handler": "robotis_ai_setup/cloud_training_api/app/routes/me.py::list_tutorial_progress",
+      "listed": "any_origin",
+      "method": "GET",
+      "path": "/me/tutorial-progress",
+      "query": {
+        "limit": {
+          "default": 100,
+          "ge": 1,
+          "le": 500,
+          "required": false
+        },
+        "offset": {
+          "default": 0,
+          "ge": 0,
+          "required": false
+        }
+      },
+      "rate_limit": {
+        "per_user": true,
+        "rule": null
+      },
+      "request": null,
+      "response": {
+        "items": {
+          "keys": {
+            "completed_at": {
+              "types": [
+                "null",
+                "string"
+              ]
+            },
+            "current_step": {
+              "types": [
+                "number"
+              ]
+            },
+            "tutorial_id": {
+              "types": [
+                "string"
+              ]
+            },
+            "updated_at": {
+              "types": [
+                "null",
+                "string"
+              ]
+            }
+          },
+          "types": [
+            "object"
+          ]
+        },
+        "types": [
+          "array"
+        ]
+      },
+      "statuses": [
+        401,
+        503
+      ]
+    },
+    {
+      "client_body": null,
+      "client_query": {},
+      "client_reads": [
+        "completed_at",
+        "current_step",
+        "tutorial_id",
+        "updated_at"
+      ],
+      "client_statuses": [
+        204,
+        400,
+        401,
+        403,
+        404,
+        409,
+        410,
+        422,
+        429,
+        502,
+        503,
+        504
+      ],
+      "clients": [
+        "spa:physical_ai_tools/physical_ai_manager/src/services/tutorialApi.js"
+      ],
+      "handler": "robotis_ai_setup/cloud_training_api/app/routes/me.py::update_tutorial_progress_endpoint",
+      "listed": "any_origin",
+      "method": "PATCH",
+      "path": "/me/tutorial-progress/{tutorial_id}",
+      "query": {},
+      "rate_limit": {
+        "per_user": true,
+        "rule": {
+          "limit": 30,
+          "method": "PATCH",
+          "prefix": "/me/tutorial-progress",
+          "window": 60.0
+        }
+      },
+      "request": {
+        "fields": {
+          "completed": {
+            "required": false,
+            "shape": {
+              "types": [
+                "boolean",
+                "null"
+              ]
+            }
+          },
+          "current_step": {
+            "required": false,
+            "shape": {
+              "types": [
+                "null",
+                "number"
+              ]
+            }
+          }
+        },
+        "source": "model"
+      },
+      "response": {
+        "keys": {
+          "completed_at": {
+            "types": [
+              "null",
+              "string"
+            ]
+          },
+          "current_step": {
+            "types": [
+              "number"
+            ]
+          },
+          "tutorial_id": {
+            "types": [
+              "string"
+            ]
+          },
+          "updated_at": {
+            "types": [
+              "null",
+              "string"
+            ]
+          }
+        },
+        "types": [
+          "object"
+        ]
+      },
+      "statuses": [
+        400,
+        401,
+        500,
+        503
+      ]
+    },
+    {
+      "client_body": null,
+      "client_query": {},
+      "client_reads": [
+        "fp",
+        "hf_username",
+        "hint",
+        "role",
+        "stored",
+        "usable",
+        "validated_at"
+      ],
+      "client_statuses": [
+        204,
+        400,
+        401,
+        403,
+        404,
+        409,
+        410,
+        422,
+        429,
+        502,
+        503,
+        504
+      ],
+      "clients": [
+        "spa:physical_ai_tools/physical_ai_manager/src/services/hfTokenApi.js"
+      ],
+      "handler": "robotis_ai_setup/cloud_training_api/app/routes/hf_token.py::get_hf_token_status",
+      "listed": "any_origin",
+      "method": "GET",
+      "path": "/me/hf-token",
+      "query": {},
+      "rate_limit": {
+        "per_user": true,
+        "rule": {
+          "limit": 60,
+          "method": "GET",
+          "prefix": "/me/hf-token",
+          "window": 60.0
+        }
+      },
+      "request": null,
+      "response": {
+        "keys": {
+          "fp": {
+            "types": [
+              "any"
+            ]
+          },
+          "hf_username": {
+            "types": [
+              "any"
+            ]
+          },
+          "hint": {
+            "types": [
+              "any"
+            ]
+          },
+          "role": {
+            "types": [
+              "any"
+            ]
+          },
+          "stored": {
+            "types": [
+              "boolean"
+            ]
+          },
+          "usable": {
+            "types": [
+              "any"
+            ]
+          },
+          "validated_at": {
+            "types": [
+              "any"
+            ]
+          }
+        },
+        "types": [
+          "object"
+        ]
+      },
+      "statuses": [
+        401,
+        403,
+        500,
+        503
+      ]
+    },
+    {
+      "client_body": [
+        "token"
+      ],
+      "client_query": {},
+      "client_reads": [
+        "account_changed",
+        "fp",
+        "hf_username",
+        "hint",
+        "role",
+        "stored",
+        "usable",
+        "validated_at"
+      ],
+      "client_statuses": [
+        204,
+        400,
+        401,
+        403,
+        404,
+        409,
+        410,
+        422,
+        429,
+        502,
+        503,
+        504
+      ],
+      "clients": [
+        "spa:physical_ai_tools/physical_ai_manager/src/services/hfTokenApi.js"
+      ],
+      "handler": "robotis_ai_setup/cloud_training_api/app/routes/hf_token.py::put_hf_token",
+      "listed": "any_origin",
+      "method": "PUT",
+      "path": "/me/hf-token",
+      "query": {},
+      "rate_limit": {
+        "per_user": true,
+        "rule": {
+          "limit": 6,
+          "method": "PUT",
+          "prefix": "/me/hf-token",
+          "window": 60.0
+        }
+      },
+      "request": {
+        "keys": [
+          "token"
+        ],
+        "source": "read"
+      },
+      "response": {
+        "keys": {
+          "account_changed": {
+            "types": [
+              "any"
+            ]
+          },
+          "fp": {
+            "types": [
+              "any"
+            ]
+          },
+          "hf_username": {
+            "types": [
+              "any"
+            ]
+          },
+          "hint": {
+            "types": [
+              "any"
+            ]
+          },
+          "role": {
+            "types": [
+              "any"
+            ]
+          },
+          "stored": {
+            "types": [
+              "boolean"
+            ]
+          },
+          "usable": {
+            "types": [
+              "boolean"
+            ]
+          },
+          "validated_at": {
+            "types": [
+              "any"
+            ]
+          }
+        },
+        "types": [
+          "object"
+        ]
+      },
+      "statuses": [
+        401,
+        403,
+        404,
+        409,
+        422,
+        500,
+        502,
+        503
+      ]
+    },
+    {
+      "client_body": null,
+      "client_query": {},
+      "client_reads": [
+        "stored"
+      ],
+      "client_statuses": [
+        204,
+        400,
+        401,
+        403,
+        404,
+        409,
+        410,
+        422,
+        429,
+        502,
+        503,
+        504
+      ],
+      "clients": [
+        "spa:physical_ai_tools/physical_ai_manager/src/services/hfTokenApi.js"
+      ],
+      "handler": "robotis_ai_setup/cloud_training_api/app/routes/hf_token.py::delete_hf_token",
+      "listed": "any_origin",
+      "method": "DELETE",
+      "path": "/me/hf-token",
+      "query": {},
+      "rate_limit": {
+        "per_user": true,
+        "rule": {
+          "limit": 10,
+          "method": "DELETE",
+          "prefix": "/me/hf-token",
+          "window": 60.0
+        }
+      },
+      "request": null,
+      "response": {
+        "keys": {
+          "stored": {
+            "types": [
+              "boolean"
+            ]
+          }
+        },
+        "types": [
+          "object"
+        ]
+      },
+      "statuses": [
+        401,
+        403,
+        500,
+        503
+      ]
+    },
+    {
+      "client_body": null,
+      "client_query": {},
+      "client_reads": [
+        "fp",
+        "token"
+      ],
+      "client_statuses": [
+        204,
+        400,
+        401,
+        403,
+        404,
+        409,
+        410,
+        422,
+        429,
+        502,
+        503,
+        504
+      ],
+      "clients": [
+        "spa:physical_ai_tools/physical_ai_manager/src/services/hfTokenApi.js"
+      ],
+      "handler": "robotis_ai_setup/cloud_training_api/app/routes/hf_token.py::reveal_hf_token",
+      "listed": "any_origin",
+      "method": "POST",
+      "path": "/me/hf-token/reveal",
+      "query": {},
+      "rate_limit": {
+        "per_user": true,
+        "rule": {
+          "limit": 20,
+          "method": "POST",
+          "prefix": "/me/hf-token/reveal",
+          "window": 60.0
+        }
+      },
+      "request": null,
+      "response": {
+        "keys": {
+          "fp": {
+            "types": [
+              "any"
+            ]
+          },
+          "token": {
+            "types": [
+              "any"
+            ]
+          }
+        },
+        "types": [
+          "object"
+        ]
+      },
+      "statuses": [
+        401,
+        403,
+        404,
+        422,
+        500,
+        503
+      ]
+    },
+    {
+      "client_body": null,
+      "client_query": {},
+      "client_reads": [
+        "account_changed",
+        "fp",
+        "hf_username",
+        "hint",
+        "role",
+        "stored",
+        "usable",
+        "validated_at"
+      ],
+      "client_statuses": [
+        204,
+        400,
+        401,
+        403,
+        404,
+        409,
+        410,
+        422,
+        429,
+        502,
+        503,
+        504
+      ],
+      "clients": [
+        "spa:physical_ai_tools/physical_ai_manager/src/services/hfTokenApi.js"
+      ],
+      "handler": "robotis_ai_setup/cloud_training_api/app/routes/hf_token.py::verify_hf_token",
+      "listed": "any_origin",
+      "method": "POST",
+      "path": "/me/hf-token/verify",
+      "query": {},
+      "rate_limit": {
+        "per_user": true,
+        "rule": {
+          "limit": 6,
+          "method": "POST",
+          "prefix": "/me/hf-token/verify",
+          "window": 60.0
+        }
+      },
+      "request": null,
+      "response": {
+        "keys": {
+          "account_changed": {
+            "types": [
+              "any"
+            ]
+          },
+          "fp": {
+            "types": [
+              "any"
+            ]
+          },
+          "hf_username": {
+            "types": [
+              "any"
+            ]
+          },
+          "hint": {
+            "types": [
+              "any"
+            ]
+          },
+          "role": {
+            "types": [
+              "any"
+            ]
+          },
+          "stored": {
+            "types": [
+              "boolean"
+            ]
+          },
+          "usable": {
+            "types": [
+              "boolean"
+            ]
+          },
+          "validated_at": {
+            "types": [
+              "any"
+            ]
+          }
+        },
+        "types": [
+          "object"
+        ]
+      },
+      "statuses": [
+        401,
+        403,
+        404,
+        409,
+        422,
+        500,
+        502,
+        503
+      ]
+    },
+    {
+      "client_body": [
+        "pi_id"
+      ],
+      "client_query": {},
+      "client_reads": [
+        "expires_in",
+        "ticket"
+      ],
+      "client_statuses": [
+        204,
+        400,
+        401,
+        403,
+        404,
+        409,
+        410,
+        422,
+        429,
+        502,
+        503,
+        504
+      ],
+      "clients": [
+        "spa:physical_ai_tools/physical_ai_manager/src/features/piAuth/piAuth.js"
+      ],
+      "handler": "robotis_ai_setup/cloud_training_api/app/routes/pi_tickets.py::mint_pi_ticket",
+      "listed": "any_origin",
+      "method": "POST",
+      "path": "/pi/tickets",
+      "query": {},
+      "rate_limit": {
+        "per_user": true,
+        "rule": {
+          "limit": 30,
+          "method": "POST",
+          "prefix": "/pi/tickets",
+          "window": 60.0
+        }
+      },
+      "request": {
+        "keys": [
+          "pi_id"
+        ],
+        "source": "read"
+      },
+      "response": {
+        "keys": {
+          "expires_in": {
+            "types": [
+              "any"
+            ]
+          },
+          "ticket": {
+            "types": [
+              "any"
+            ]
+          }
+        },
+        "types": [
+          "object"
+        ]
+      },
+      "statuses": [
+        400,
+        401,
+        403,
+        503
+      ]
+    },
+    {
+      "client_body": null,
+      "client_query": {},
+      "client_reads": [
+        "name",
+        "policies"
+      ],
+      "client_statuses": [
+        204,
+        400,
+        401,
+        403,
+        404,
+        409,
+        410,
+        422,
+        429,
+        502,
+        503,
+        504
+      ],
+      "clients": [
+        "spa:physical_ai_tools/physical_ai_manager/src/services/cloudTrainingApi.js"
+      ],
+      "handler": "robotis_ai_setup/cloud_training_api/app/routes/policies.py::list_policies",
+      "listed": "any_origin",
+      "method": "GET",
+      "path": "/policies",
+      "query": {},
+      "rate_limit": {
+        "per_user": false,
+        "rule": null
+      },
+      "request": null,
+      "response": {
+        "keys": {
+          "policies": {
+            "items": {
+              "keys": {
+                "max_timeout_hours": {
+                  "types": [
+                    "null",
+                    "number"
+                  ]
+                },
+                "name": {
+                  "types": [
+                    "string"
+                  ]
+                }
+              },
+              "types": [
+                "object"
+              ]
+            },
+            "types": [
+              "array"
+            ]
+          }
+        },
+        "types": [
+          "object"
+        ]
+      },
+      "statuses": [
+        401,
+        503
+      ]
+    },
+    {
+      "client_body": null,
+      "client_query": {},
+      "client_reads": [
+        "account",
+        "hours_free",
+        "hours_reserved",
+        "hours_spent",
+        "max_hours_per_training",
+        "member_left_hours",
+        "member_limit_hours",
+        "next_reservation_hours",
+        "remaining",
+        "training_credits",
+        "trainings_used",
+        "workgroup_name"
+      ],
+      "client_statuses": [
+        204,
+        400,
+        401,
+        403,
+        404,
+        409,
+        410,
+        422,
+        429,
+        502,
+        503,
+        504
+      ],
+      "clients": [
+        "spa:physical_ai_tools/physical_ai_manager/src/services/cloudTrainingApi.js"
+      ],
+      "handler": "robotis_ai_setup/cloud_training_api/app/routes/training.py::get_quota",
+      "listed": "any_origin",
+      "method": "GET",
+      "path": "/trainings/quota",
+      "query": {},
+      "rate_limit": {
+        "per_user": true,
+        "rule": null
+      },
+      "request": null,
+      "response": {
+        "keys": {
+          "account": {
+            "types": [
+              "null",
+              "string"
+            ]
+          },
+          "hours_free": {
+            "types": [
+              "number"
+            ]
+          },
+          "hours_reserved": {
+            "types": [
+              "number"
+            ]
+          },
+          "hours_spent": {
+            "types": [
+              "number"
+            ]
+          },
+          "max_hours_per_training": {
+            "types": [
+              "number"
+            ]
+          },
+          "member_left_hours": {
+            "types": [
+              "null",
+              "number"
+            ]
+          },
+          "member_limit_hours": {
+            "types": [
+              "null",
+              "number"
+            ]
+          },
+          "member_used_hours": {
+            "types": [
+              "null",
+              "number"
+            ]
+          },
+          "next_reservation_hours": {
+            "types": [
+              "number"
+            ]
+          },
+          "remaining": {
+            "types": [
+              "number"
+            ]
+          },
+          "training_credits": {
+            "types": [
+              "number"
+            ]
+          },
+          "trainings_used": {
+            "types": [
+              "number"
+            ]
+          },
+          "workgroup_name": {
+            "types": [
+              "null",
+              "string"
+            ]
+          }
+        },
+        "types": [
+          "object"
+        ]
+      },
+      "statuses": [
+        401,
+        404,
+        503
+      ]
+    },
+    {
+      "client_body": null,
+      "client_query": {},
+      "client_reads": [
+        "capped_step",
+        "charged_hours",
+        "continuable_until",
+        "continued_from",
+        "current_loss",
+        "current_step",
+        "dataset_name",
+        "error_message",
+        "id",
+        "is_mine",
+        "last_progress_at",
+        "loss_history",
+        "lost_seconds",
+        "model_name",
+        "model_type",
+        "requested_at",
+        "reserved_hours",
+        "status",
+        "status_note",
+        "stop_requested_by_role",
+        "terminated_at",
+        "total_steps"
+      ],
+      "client_statuses": [
+        204,
+        400,
+        401,
+        403,
+        404,
+        409,
+        410,
+        422,
+        429,
+        502,
+        503,
+        504
+      ],
+      "clients": [
+        "spa:physical_ai_tools/physical_ai_manager/src/services/cloudTrainingApi.js"
+      ],
+      "handler": "robotis_ai_setup/cloud_training_api/app/routes/training.py::list_trainings",
+      "listed": "any_origin",
+      "method": "GET",
+      "path": "/trainings/list",
+      "query": {},
+      "rate_limit": {
+        "per_user": true,
+        "rule": null
+      },
+      "request": null,
+      "response": {
+        "items": {
+          "keys": {
+            "capped_step": {
+              "types": [
+                "null",
+                "number"
+              ]
+            },
+            "charged_hours": {
+              "types": [
+                "null",
+                "number"
+              ]
+            },
+            "continuable_until": {
+              "types": [
+                "null",
+                "string"
+              ]
+            },
+            "continued_from": {
+              "types": [
+                "null",
+                "number"
+              ]
+            },
+            "current_loss": {
+              "types": [
+                "null",
+                "number"
+              ]
+            },
+            "current_step": {
+              "types": [
+                "null",
+                "number"
+              ]
+            },
+            "dataset_name": {
+              "types": [
+                "string"
+              ]
+            },
+            "error_message": {
+              "types": [
+                "null",
+                "string"
+              ]
+            },
+            "id": {
+              "types": [
+                "number"
+              ]
+            },
+            "is_mine": {
+              "types": [
+                "boolean",
+                "null"
+              ]
+            },
+            "last_progress_at": {
+              "types": [
+                "null",
+                "string"
+              ]
+            },
+            "log_url": {
+              "types": [
+                "null",
+                "string"
+              ]
+            },
+            "loss_history": {
+              "items": {
+                "types": [
+                  "object"
+                ]
+              },
+              "types": [
+                "array",
+                "null"
+              ]
+            },
+            "lost_seconds": {
+              "types": [
+                "null",
+                "number"
+              ]
+            },
+            "managed": {
+              "types": [
+                "boolean"
+              ]
+            },
+            "model_name": {
+              "types": [
+                "string"
+              ]
+            },
+            "model_type": {
+              "types": [
+                "string"
+              ]
+            },
+            "requested_at": {
+              "types": [
+                "string"
+              ]
+            },
+            "reserved_hours": {
+              "types": [
+                "null",
+                "number"
+              ]
+            },
+            "status": {
+              "types": [
+                "string"
+              ]
+            },
+            "status_note": {
+              "types": [
+                "null",
+                "string"
+              ]
+            },
+            "stop_requested_by_role": {
+              "types": [
+                "null",
+                "string"
+              ]
+            },
+            "terminated_at": {
+              "types": [
+                "null",
+                "string"
+              ]
+            },
+            "total_steps": {
+              "types": [
+                "null",
+                "number"
+              ]
+            },
+            "training_params": {
+              "types": [
+                "null",
+                "object"
+              ]
+            }
+          },
+          "types": [
+            "object"
+          ]
+        },
+        "types": [
+          "array"
+        ]
+      },
+      "statuses": [
+        401,
+        503
+      ]
+    },
+    {
+      "client_body": [
+        "dataset_name",
+        "model_type",
+        "training_params"
+      ],
+      "client_query": {},
+      "client_reads": [
+        "model_name",
+        "replay",
+        "reserved_hours",
+        "status",
+        "training_id"
+      ],
+      "client_statuses": [
+        204,
+        400,
+        401,
+        403,
+        404,
+        409,
+        410,
+        422,
+        429,
+        502,
+        503,
+        504
+      ],
+      "clients": [
+        "spa:physical_ai_tools/physical_ai_manager/src/services/cloudTrainingApi.js"
+      ],
+      "handler": "robotis_ai_setup/cloud_training_api/app/routes/training.py::start_training",
+      "listed": "any_origin",
+      "method": "POST",
+      "path": "/trainings/start",
+      "query": {},
+      "rate_limit": {
+        "per_user": true,
+        "rule": {
+          "limit": 10,
+          "method": "*",
+          "prefix": "/trainings/start",
+          "window": 60.0
+        }
+      },
+      "request": {
+        "fields": {
+          "dataset_name": {
+            "required": true,
+            "shape": {
+              "types": [
+                "string"
+              ]
+            }
+          },
+          "idempotency_key": {
+            "required": false,
+            "shape": {
+              "types": [
+                "null",
+                "string"
+              ]
+            }
+          },
+          "model_type": {
+            "required": true,
+            "shape": {
+              "types": [
+                "string"
+              ]
+            }
+          },
+          "training_params": {
+            "required": true,
+            "shape": {
+              "keys": {
+                "batch_size": {
+                  "types": [
+                    "null",
+                    "number"
+                  ]
+                },
+                "eval_freq": {
+                  "types": [
+                    "null",
+                    "number"
+                  ]
+                },
+                "log_freq": {
+                  "types": [
+                    "null",
+                    "number"
+                  ]
+                },
+                "num_workers": {
+                  "types": [
+                    "null",
+                    "number"
+                  ]
+                },
+                "output_folder_name": {
+                  "types": [
+                    "null",
+                    "string"
+                  ]
+                },
+                "save_freq": {
+                  "types": [
+                    "null",
+                    "number"
+                  ]
+                },
+                "seed": {
+                  "types": [
+                    "null",
+                    "number"
+                  ]
+                },
+                "steps": {
+                  "types": [
+                    "number"
+                  ]
+                },
+                "timeout_hours": {
+                  "types": [
+                    "null",
+                    "number"
+                  ]
+                }
+              },
+              "types": [
+                "object"
+              ]
+            }
+          }
+        },
+        "source": "model"
+      },
+      "response": {
+        "keys": {
+          "model_name": {
+            "types": [
+              "string"
+            ]
+          },
+          "replay": {
+            "types": [
+              "boolean"
+            ]
+          },
+          "reserved_hours": {
+            "types": [
+              "null",
+              "number"
+            ]
+          },
+          "status": {
+            "types": [
+              "string"
+            ]
+          },
+          "training_id": {
+            "types": [
+              "number"
+            ]
+          }
+        },
+        "types": [
+          "object"
+        ]
+      },
+      "statuses": [
+        400,
+        401,
+        403,
+        404,
+        409,
+        500,
+        502,
+        503
+      ]
+    },
+    {
+      "client_body": [
+        "training_id"
+      ],
+      "client_query": {},
+      "client_reads": [
+        "charged_hours",
+        "checkpoint_step",
+        "outcome",
+        "status",
+        "training_id"
+      ],
+      "client_statuses": [
+        204,
+        400,
+        401,
+        403,
+        404,
+        409,
+        410,
+        422,
+        429,
+        502,
+        503,
+        504
+      ],
+      "clients": [
+        "spa:physical_ai_tools/physical_ai_manager/src/services/cloudTrainingApi.js"
+      ],
+      "handler": "robotis_ai_setup/cloud_training_api/app/routes/training.py::cancel_training",
+      "listed": "any_origin",
+      "method": "POST",
+      "path": "/trainings/cancel",
+      "query": {},
+      "rate_limit": {
+        "per_user": true,
+        "rule": {
+          "limit": 20,
+          "method": "*",
+          "prefix": "/trainings/cancel",
+          "window": 60.0
+        }
+      },
+      "request": {
+        "fields": {
+          "training_id": {
+            "required": true,
+            "shape": {
+              "types": [
+                "number"
+              ]
+            }
+          }
+        },
+        "source": "model"
+      },
+      "response": {
+        "keys": {
+          "charged_hours": {
+            "types": [
+              "any"
+            ]
+          },
+          "checkpoint_step": {
+            "types": [
+              "any"
+            ]
+          },
+          "outcome": {
+            "types": [
+              "any"
+            ]
+          },
+          "status": {
+            "types": [
+              "any"
+            ]
+          },
+          "training_id": {
+            "types": [
+              "number"
+            ]
+          }
+        },
+        "types": [
+          "object"
+        ]
+      },
+      "statuses": [
+        400,
+        401,
+        404,
+        409,
+        503
+      ]
+    },
+    {
+      "client_body": [
+        "training_id"
+      ],
+      "client_query": {},
+      "client_reads": [
+        "model_name",
+        "replay",
+        "reserved_hours",
+        "status",
+        "training_id"
+      ],
+      "client_statuses": [
+        204,
+        400,
+        401,
+        403,
+        404,
+        409,
+        410,
+        422,
+        429,
+        502,
+        503,
+        504
+      ],
+      "clients": [
+        "spa:physical_ai_tools/physical_ai_manager/src/services/cloudTrainingApi.js"
+      ],
+      "handler": "robotis_ai_setup/cloud_training_api/app/routes/training.py::continue_training",
+      "listed": "any_origin",
+      "method": "POST",
+      "path": "/trainings/continue",
+      "query": {},
+      "rate_limit": {
+        "per_user": true,
+        "rule": {
+          "limit": 10,
+          "method": "*",
+          "prefix": "/trainings/continue",
+          "window": 60.0
+        }
+      },
+      "request": {
+        "fields": {
+          "training_id": {
+            "required": true,
+            "shape": {
+              "types": [
+                "number"
+              ]
+            }
+          }
+        },
+        "source": "model"
+      },
+      "response": {
+        "keys": {
+          "model_name": {
+            "types": [
+              "string"
+            ]
+          },
+          "replay": {
+            "types": [
+              "boolean"
+            ]
+          },
+          "reserved_hours": {
+            "types": [
+              "null",
+              "number"
+            ]
+          },
+          "status": {
+            "types": [
+              "string"
+            ]
+          },
+          "training_id": {
+            "types": [
+              "number"
+            ]
+          }
+        },
+        "types": [
+          "object"
+        ]
+      },
+      "statuses": [
+        400,
+        401,
+        403,
+        404,
+        409,
+        502,
+        503
+      ]
+    },
+    {
+      "client_body": null,
+      "client_query": {},
+      "client_reads": [
+        "charged_hours_now",
+        "checkpoint_step",
+        "hours_back_now",
+        "next_checkpoint_step",
+        "outcome",
+        "reserved_hours",
+        "trained",
+        "training_id"
+      ],
+      "client_statuses": [
+        204,
+        400,
+        401,
+        403,
+        404,
+        409,
+        410,
+        422,
+        429,
+        502,
+        503,
+        504
+      ],
+      "clients": [
+        "spa:physical_ai_tools/physical_ai_manager/src/services/cloudTrainingApi.js"
+      ],
+      "handler": "robotis_ai_setup/cloud_training_api/app/routes/training.py::get_stop_preview",
+      "listed": "any_origin",
+      "method": "GET",
+      "path": "/trainings/{training_id}/stop-preview",
+      "query": {},
+      "rate_limit": {
+        "per_user": true,
+        "rule": null
+      },
+      "request": null,
+      "response": {
+        "keys": {
+          "charged_hours_now": {
+            "types": [
+              "number"
+            ]
+          },
+          "checkpoint_step": {
+            "types": [
+              "null",
+              "number"
+            ]
+          },
+          "final_ready": {
+            "types": [
+              "boolean"
+            ]
+          },
+          "hours_back_now": {
+            "types": [
+              "number"
+            ]
+          },
+          "next_checkpoint_step": {
+            "types": [
+              "null",
+              "number"
+            ]
+          },
+          "outcome": {
+            "types": [
+              "string"
+            ]
+          },
+          "reserved_hours": {
+            "types": [
+              "number"
+            ]
+          },
+          "trained": {
+            "types": [
+              "boolean"
+            ]
+          },
+          "training_id": {
+            "types": [
+              "number"
+            ]
+          }
+        },
+        "types": [
+          "object"
+        ]
+      },
+      "statuses": [
+        401,
+        503
+      ]
+    },
+    {
+      "client_body": null,
+      "client_query": {},
+      "client_reads": [
+        "created_at",
+        "description",
+        "episode_count",
+        "fps",
+        "hf_repo_id",
+        "id",
+        "is_group_shared",
+        "is_owned",
+        "name",
+        "owner_user_id",
+        "robot_type",
+        "total_frames",
+        "updated_at",
+        "workgroup_id"
+      ],
+      "client_statuses": [
+        204,
+        400,
+        401,
+        403,
+        404,
+        409,
+        410,
+        422,
+        429,
+        502,
+        503,
+        504
+      ],
+      "clients": [
+        "spa:physical_ai_tools/physical_ai_manager/src/services/datasetsApi.js"
+      ],
+      "handler": "robotis_ai_setup/cloud_training_api/app/routes/datasets.py::list_datasets",
+      "listed": "any_origin",
+      "method": "GET",
+      "path": "/datasets",
+      "query": {
+        "limit": {
+          "default": 100,
+          "ge": 1,
+          "le": 500,
+          "required": false
+        },
+        "offset": {
+          "default": 0,
+          "ge": 0,
+          "required": false
+        }
+      },
+      "rate_limit": {
+        "per_user": true,
+        "rule": null
+      },
+      "request": null,
+      "response": {
+        "items": {
+          "keys": {
+            "created_at": {
+              "types": [
+                "string"
+              ]
+            },
+            "description": {
+              "types": [
+                "string"
+              ]
+            },
+            "episode_count": {
+              "types": [
+                "null",
+                "number"
+              ]
+            },
+            "fps": {
+              "types": [
+                "null",
+                "number"
+              ]
+            },
+            "hf_repo_id": {
+              "types": [
+                "string"
+              ]
+            },
+            "id": {
+              "types": [
+                "string"
+              ]
+            },
+            "is_group_shared": {
+              "types": [
+                "boolean"
+              ]
+            },
+            "is_owned": {
+              "types": [
+                "boolean"
+              ]
+            },
+            "name": {
+              "types": [
+                "string"
+              ]
+            },
+            "owner_user_id": {
+              "types": [
+                "string"
+              ]
+            },
+            "robot_type": {
+              "types": [
+                "null",
+                "string"
+              ]
+            },
+            "total_frames": {
+              "types": [
+                "null",
+                "number"
+              ]
+            },
+            "updated_at": {
+              "types": [
+                "string"
+              ]
+            },
+            "workgroup_id": {
+              "types": [
+                "null",
+                "string"
+              ]
+            }
+          },
+          "types": [
+            "object"
+          ]
+        },
+        "types": [
+          "array"
+        ]
+      },
+      "statuses": [
+        401,
+        404,
+        503
+      ]
+    },
+    {
+      "client_body": null,
+      "client_query": {},
+      "client_reads": [
+        "created_at",
+        "description",
+        "episode_count",
+        "fps",
+        "hf_repo_id",
+        "id",
+        "is_group_shared",
+        "is_owned",
+        "name",
+        "owner_user_id",
+        "robot_type",
+        "total_frames",
+        "updated_at",
+        "workgroup_id"
+      ],
+      "client_statuses": [
+        204,
+        400,
+        401,
+        403,
+        404,
+        409,
+        410,
+        422,
+        429,
+        502,
+        503,
+        504
+      ],
+      "clients": [
+        "spa:physical_ai_tools/physical_ai_manager/src/services/datasetsApi.js"
+      ],
+      "handler": "robotis_ai_setup/cloud_training_api/app/routes/datasets.py::register_dataset",
+      "listed": "any_origin",
+      "method": "POST",
+      "path": "/datasets",
+      "query": {},
+      "rate_limit": {
+        "per_user": true,
+        "rule": {
+          "limit": 20,
+          "method": "POST",
+          "prefix": "/datasets",
+          "window": 60.0
+        }
+      },
+      "request": {
+        "fields": {
+          "description": {
+            "required": false,
+            "shape": {
+              "types": [
+                "string"
+              ]
+            }
+          },
+          "episode_count": {
+            "required": false,
+            "shape": {
+              "types": [
+                "null",
+                "number"
+              ]
+            }
+          },
+          "fps": {
+            "required": false,
+            "shape": {
+              "types": [
+                "null",
+                "number"
+              ]
+            }
+          },
+          "hf_repo_id": {
+            "required": true,
+            "shape": {
+              "types": [
+                "string"
+              ]
+            }
+          },
+          "name": {
+            "required": true,
+            "shape": {
+              "types": [
+                "string"
+              ]
+            }
+          },
+          "robot_type": {
+            "required": false,
+            "shape": {
+              "types": [
+                "null",
+                "string"
+              ]
+            }
+          },
+          "total_frames": {
+            "required": false,
+            "shape": {
+              "types": [
+                "null",
+                "number"
+              ]
+            }
+          }
+        },
+        "source": "model"
+      },
+      "response": {
+        "keys": {
+          "created_at": {
+            "types": [
+              "string"
+            ]
+          },
+          "description": {
+            "types": [
+              "string"
+            ]
+          },
+          "episode_count": {
+            "types": [
+              "null",
+              "number"
+            ]
+          },
+          "fps": {
+            "types": [
+              "null",
+              "number"
+            ]
+          },
+          "hf_repo_id": {
+            "types": [
+              "string"
+            ]
+          },
+          "id": {
+            "types": [
+              "string"
+            ]
+          },
+          "is_group_shared": {
+            "types": [
+              "boolean"
+            ]
+          },
+          "is_owned": {
+            "types": [
+              "boolean"
+            ]
+          },
+          "name": {
+            "types": [
+              "string"
+            ]
+          },
+          "owner_user_id": {
+            "types": [
+              "string"
+            ]
+          },
+          "robot_type": {
+            "types": [
+              "null",
+              "string"
+            ]
+          },
+          "total_frames": {
+            "types": [
+              "null",
+              "number"
+            ]
+          },
+          "updated_at": {
+            "types": [
+              "string"
+            ]
+          },
+          "workgroup_id": {
+            "types": [
+              "null",
+              "string"
+            ]
+          }
+        },
+        "types": [
+          "object"
+        ]
+      },
+      "statuses": [
+        400,
+        401,
+        403,
+        404,
+        500,
+        502,
+        503
+      ]
+    },
+    {
+      "client_body": null,
+      "client_query": {},
+      "client_reads": [
+        "hf_username",
+        "registered"
+      ],
+      "client_statuses": [
+        204,
+        400,
+        401,
+        403,
+        404,
+        409,
+        410,
+        422,
+        429,
+        502,
+        503,
+        504
+      ],
+      "clients": [
+        "spa:physical_ai_tools/physical_ai_manager/src/services/datasetsApi.js"
+      ],
+      "handler": "robotis_ai_setup/cloud_training_api/app/routes/datasets.py::sync_datasets",
+      "listed": "any_origin",
+      "method": "POST",
+      "path": "/datasets/sync",
+      "query": {},
+      "rate_limit": {
+        "per_user": true,
+        "rule": {
+          "limit": 20,
+          "method": "POST",
+          "prefix": "/datasets",
+          "window": 60.0
+        }
+      },
+      "request": null,
+      "response": {
+        "keys": {
+          "already_known": {
+            "types": [
+              "number"
+            ]
+          },
+          "hf_username": {
+            "types": [
+              "string"
+            ]
+          },
+          "registered": {
+            "types": [
+              "number"
+            ]
+          },
+          "total_found": {
+            "types": [
+              "number"
+            ]
+          }
+        },
+        "types": [
+          "object"
+        ]
+      },
+      "statuses": [
+        400,
+        401,
+        404,
+        502,
+        503
+      ]
+    },
+    {
+      "client_body": null,
+      "client_query": {},
+      "client_reads": [
+        "blockly_json",
+        "classroom_id",
+        "code_files",
+        "code_language",
+        "created_at",
+        "description",
+        "id",
+        "is_template",
+        "name",
+        "owner_user_id",
+        "sim_scene",
+        "updated_at",
+        "workgroup_id"
+      ],
+      "client_statuses": [
+        204,
+        400,
+        401,
+        403,
+        404,
+        409,
+        410,
+        422,
+        429,
+        502,
+        503,
+        504
+      ],
+      "clients": [
+        "spa:physical_ai_tools/physical_ai_manager/src/services/workflowApi.js"
+      ],
+      "handler": "robotis_ai_setup/cloud_training_api/app/routes/workflows.py::list_workflows",
+      "listed": "any_origin",
+      "method": "GET",
+      "path": "/workflows",
+      "query": {
+        "limit": {
+          "default": 100,
+          "ge": 1,
+          "le": 500,
+          "required": false
+        },
+        "offset": {
+          "default": 0,
+          "ge": 0,
+          "required": false
+        }
+      },
+      "rate_limit": {
+        "per_user": true,
+        "rule": null
+      },
+      "request": null,
+      "response": {
+        "items": {
+          "keys": {
+            "blockly_json": {
+              "types": [
+                "object"
+              ]
+            },
+            "classroom_id": {
+              "types": [
+                "null",
+                "string"
+              ]
+            },
+            "code_files": {
+              "types": [
+                "object"
+              ]
+            },
+            "code_language": {
+              "types": [
+                "string"
+              ]
+            },
+            "created_at": {
+              "types": [
+                "string"
+              ]
+            },
+            "description": {
+              "types": [
+                "string"
+              ]
+            },
+            "id": {
+              "types": [
+                "string"
+              ]
+            },
+            "is_template": {
+              "types": [
+                "boolean"
+              ]
+            },
+            "name": {
+              "types": [
+                "string"
+              ]
+            },
+            "owner_user_id": {
+              "types": [
+                "string"
+              ]
+            },
+            "sim_scene": {
+              "types": [
+                "null",
+                "object"
+              ]
+            },
+            "updated_at": {
+              "types": [
+                "string"
+              ]
+            },
+            "workgroup_id": {
+              "types": [
+                "null",
+                "string"
+              ]
+            }
+          },
+          "types": [
+            "object"
+          ]
+        },
+        "types": [
+          "array"
+        ]
+      },
+      "statuses": [
+        401,
+        404,
+        503
+      ]
+    },
+    {
+      "client_body": null,
+      "client_query": {},
+      "client_reads": [
+        "blockly_json",
+        "classroom_id",
+        "code_files",
+        "code_language",
+        "created_at",
+        "description",
+        "id",
+        "is_template",
+        "name",
+        "owner_user_id",
+        "sim_scene",
+        "updated_at",
+        "workgroup_id"
+      ],
+      "client_statuses": [
+        204,
+        400,
+        401,
+        403,
+        404,
+        409,
+        410,
+        422,
+        429,
+        502,
+        503,
+        504
+      ],
+      "clients": [
+        "spa:physical_ai_tools/physical_ai_manager/src/services/workflowApi.js"
+      ],
+      "handler": "robotis_ai_setup/cloud_training_api/app/routes/workflows.py::create_workflow",
+      "listed": "any_origin",
+      "method": "POST",
+      "path": "/workflows",
+      "query": {},
+      "rate_limit": {
+        "per_user": true,
+        "rule": {
+          "limit": 10,
+          "method": "POST",
+          "prefix": "/workflows",
+          "window": 60.0
+        }
+      },
+      "request": {
+        "fields": {
+          "blockly_json": {
+            "required": true,
+            "shape": {
+              "types": [
+                "object"
+              ]
+            }
+          },
+          "classroom_id": {
+            "required": false,
+            "shape": {
+              "types": [
+                "null",
+                "string"
+              ]
+            }
+          },
+          "code_files": {
+            "required": false,
+            "shape": {
+              "types": [
+                "null",
+                "object"
+              ]
+            }
+          },
+          "code_language": {
+            "required": false,
+            "shape": {
+              "types": [
+                "string"
+              ]
+            }
+          },
+          "description": {
+            "required": false,
+            "shape": {
+              "types": [
+                "string"
+              ]
+            }
+          },
+          "name": {
+            "required": true,
+            "shape": {
+              "types": [
+                "string"
+              ]
+            }
+          },
+          "share_with_group": {
+            "required": false,
+            "shape": {
+              "types": [
+                "boolean"
+              ]
+            }
+          },
+          "sim_scene": {
+            "required": false,
+            "shape": {
+              "types": [
+                "null",
+                "object"
+              ]
+            }
+          }
+        },
+        "source": "model"
+      },
+      "response": {
+        "keys": {
+          "blockly_json": {
+            "types": [
+              "object"
+            ]
+          },
+          "classroom_id": {
+            "types": [
+              "null",
+              "string"
+            ]
+          },
+          "code_files": {
+            "types": [
+              "object"
+            ]
+          },
+          "code_language": {
+            "types": [
+              "string"
+            ]
+          },
+          "created_at": {
+            "types": [
+              "string"
+            ]
+          },
+          "description": {
+            "types": [
+              "string"
+            ]
+          },
+          "id": {
+            "types": [
+              "string"
+            ]
+          },
+          "is_template": {
+            "types": [
+              "boolean"
+            ]
+          },
+          "name": {
+            "types": [
+              "string"
+            ]
+          },
+          "owner_user_id": {
+            "types": [
+              "string"
+            ]
+          },
+          "sim_scene": {
+            "types": [
+              "null",
+              "object"
+            ]
+          },
+          "updated_at": {
+            "types": [
+              "string"
+            ]
+          },
+          "workgroup_id": {
+            "types": [
+              "null",
+              "string"
+            ]
+          }
+        },
+        "types": [
+          "object"
+        ]
+      },
+      "statuses": [
+        400,
+        401,
+        404,
+        413,
+        500,
+        503
+      ]
+    },
+    {
+      "client_body": null,
+      "client_query": {},
+      "client_reads": [
+        "blockly_json",
+        "classroom_id",
+        "code_files",
+        "code_language",
+        "created_at",
+        "description",
+        "id",
+        "is_template",
+        "name",
+        "owner_user_id",
+        "sim_scene",
+        "updated_at",
+        "workgroup_id"
+      ],
+      "client_statuses": [
+        204,
+        400,
+        401,
+        403,
+        404,
+        409,
+        410,
+        422,
+        429,
+        502,
+        503,
+        504
+      ],
+      "clients": [
+        "spa:physical_ai_tools/physical_ai_manager/src/services/workflowApi.js"
+      ],
+      "handler": "robotis_ai_setup/cloud_training_api/app/routes/workflows.py::get_workflow",
+      "listed": "any_origin",
+      "method": "GET",
+      "path": "/workflows/{workflow_id}",
+      "query": {},
+      "rate_limit": {
+        "per_user": true,
+        "rule": null
+      },
+      "request": null,
+      "response": {
+        "keys": {
+          "blockly_json": {
+            "types": [
+              "object"
+            ]
+          },
+          "classroom_id": {
+            "types": [
+              "null",
+              "string"
+            ]
+          },
+          "code_files": {
+            "types": [
+              "object"
+            ]
+          },
+          "code_language": {
+            "types": [
+              "string"
+            ]
+          },
+          "created_at": {
+            "types": [
+              "string"
+            ]
+          },
+          "description": {
+            "types": [
+              "string"
+            ]
+          },
+          "id": {
+            "types": [
+              "string"
+            ]
+          },
+          "is_template": {
+            "types": [
+              "boolean"
+            ]
+          },
+          "name": {
+            "types": [
+              "string"
+            ]
+          },
+          "owner_user_id": {
+            "types": [
+              "string"
+            ]
+          },
+          "sim_scene": {
+            "types": [
+              "null",
+              "object"
+            ]
+          },
+          "updated_at": {
+            "types": [
+              "string"
+            ]
+          },
+          "workgroup_id": {
+            "types": [
+              "null",
+              "string"
+            ]
+          }
+        },
+        "types": [
+          "object"
+        ]
+      },
+      "statuses": [
+        401,
+        404,
+        503
+      ]
+    },
+    {
+      "client_body": null,
+      "client_query": {},
+      "client_reads": [
+        "blockly_json",
+        "classroom_id",
+        "code_files",
+        "code_language",
+        "created_at",
+        "description",
+        "id",
+        "is_template",
+        "name",
+        "owner_user_id",
+        "sim_scene",
+        "updated_at",
+        "workgroup_id"
+      ],
+      "client_statuses": [
+        204,
+        400,
+        401,
+        403,
+        404,
+        409,
+        410,
+        422,
+        429,
+        502,
+        503,
+        504
+      ],
+      "clients": [
+        "spa:physical_ai_tools/physical_ai_manager/src/services/workflowApi.js"
+      ],
+      "handler": "robotis_ai_setup/cloud_training_api/app/routes/workflows.py::update_workflow",
+      "listed": "any_origin",
+      "method": "PATCH",
+      "path": "/workflows/{workflow_id}",
+      "query": {},
+      "rate_limit": {
+        "per_user": true,
+        "rule": {
+          "limit": 30,
+          "method": "PATCH",
+          "prefix": "/workflows",
+          "window": 60.0
+        }
+      },
+      "request": {
+        "fields": {
+          "blockly_json": {
+            "required": false,
+            "shape": {
+              "types": [
+                "null",
+                "object"
+              ]
+            }
+          },
+          "code_files": {
+            "required": false,
+            "shape": {
+              "types": [
+                "null",
+                "object"
+              ]
+            }
+          },
+          "code_language": {
+            "required": false,
+            "shape": {
+              "types": [
+                "null",
+                "string"
+              ]
+            }
+          },
+          "description": {
+            "required": false,
+            "shape": {
+              "types": [
+                "null",
+                "string"
+              ]
+            }
+          },
+          "name": {
+            "required": false,
+            "shape": {
+              "types": [
+                "null",
+                "string"
+              ]
+            }
+          },
+          "share_with_group": {
+            "required": false,
+            "shape": {
+              "types": [
+                "boolean",
+                "null"
+              ]
+            }
+          },
+          "sim_scene": {
+            "required": false,
+            "shape": {
+              "types": [
+                "null",
+                "object"
+              ]
+            }
+          }
+        },
+        "source": "model"
+      },
+      "response": {
+        "keys": {
+          "blockly_json": {
+            "types": [
+              "object"
+            ]
+          },
+          "classroom_id": {
+            "types": [
+              "null",
+              "string"
+            ]
+          },
+          "code_files": {
+            "types": [
+              "object"
+            ]
+          },
+          "code_language": {
+            "types": [
+              "string"
+            ]
+          },
+          "created_at": {
+            "types": [
+              "string"
+            ]
+          },
+          "description": {
+            "types": [
+              "string"
+            ]
+          },
+          "id": {
+            "types": [
+              "string"
+            ]
+          },
+          "is_template": {
+            "types": [
+              "boolean"
+            ]
+          },
+          "name": {
+            "types": [
+              "string"
+            ]
+          },
+          "owner_user_id": {
+            "types": [
+              "string"
+            ]
+          },
+          "sim_scene": {
+            "types": [
+              "null",
+              "object"
+            ]
+          },
+          "updated_at": {
+            "types": [
+              "string"
+            ]
+          },
+          "workgroup_id": {
+            "types": [
+              "null",
+              "string"
+            ]
+          }
+        },
+        "types": [
+          "object"
+        ]
+      },
+      "statuses": [
+        400,
+        401,
+        404,
+        409,
+        413,
+        503
+      ]
+    },
+    {
+      "client_body": null,
+      "client_query": {},
+      "client_reads": [
+        "blockly_json",
+        "classroom_id",
+        "code_files",
+        "code_language",
+        "created_at",
+        "description",
+        "id",
+        "is_template",
+        "name",
+        "owner_user_id",
+        "sim_scene",
+        "updated_at",
+        "workgroup_id"
+      ],
+      "client_statuses": [
+        204,
+        400,
+        401,
+        403,
+        404,
+        409,
+        410,
+        422,
+        429,
+        502,
+        503,
+        504
+      ],
+      "clients": [
+        "spa:physical_ai_tools/physical_ai_manager/src/services/workflowApi.js"
+      ],
+      "handler": "robotis_ai_setup/cloud_training_api/app/routes/workflows.py::clone_workflow",
+      "listed": "any_origin",
+      "method": "POST",
+      "path": "/workflows/{workflow_id}/clone",
+      "query": {},
+      "rate_limit": {
+        "per_user": true,
+        "rule": {
+          "limit": 10,
+          "method": "POST",
+          "prefix": "/workflows",
+          "window": 60.0
+        }
+      },
+      "request": null,
+      "response": {
+        "keys": {
+          "blockly_json": {
+            "types": [
+              "object"
+            ]
+          },
+          "classroom_id": {
+            "types": [
+              "null",
+              "string"
+            ]
+          },
+          "code_files": {
+            "types": [
+              "object"
+            ]
+          },
+          "code_language": {
+            "types": [
+              "string"
+            ]
+          },
+          "created_at": {
+            "types": [
+              "string"
+            ]
+          },
+          "description": {
+            "types": [
+              "string"
+            ]
+          },
+          "id": {
+            "types": [
+              "string"
+            ]
+          },
+          "is_template": {
+            "types": [
+              "boolean"
+            ]
+          },
+          "name": {
+            "types": [
+              "string"
+            ]
+          },
+          "owner_user_id": {
+            "types": [
+              "string"
+            ]
+          },
+          "sim_scene": {
+            "types": [
+              "null",
+              "object"
+            ]
+          },
+          "updated_at": {
+            "types": [
+              "string"
+            ]
+          },
+          "workgroup_id": {
+            "types": [
+              "null",
+              "string"
+            ]
+          }
+        },
+        "types": [
+          "object"
+        ]
+      },
+      "statuses": [
+        401,
+        404,
+        500,
+        503
+      ]
+    },
+    {
+      "client_body": null,
+      "client_query": {},
+      "client_reads": [
+        "blockly_json",
+        "code_files",
+        "code_language",
+        "id",
+        "name",
+        "note",
+        "sim_scene",
+        "workflow_id"
+      ],
+      "client_statuses": [
+        204,
+        400,
+        401,
+        403,
+        404,
+        409,
+        410,
+        422,
+        429,
+        502,
+        503,
+        504
+      ],
+      "clients": [
+        "spa:physical_ai_tools/physical_ai_manager/src/services/workflowApi.js"
+      ],
+      "handler": "robotis_ai_setup/cloud_training_api/app/routes/workflows.py::submit_workflow",
+      "listed": "any_origin",
+      "method": "POST",
+      "path": "/workflows/{workflow_id}/submit",
+      "query": {},
+      "rate_limit": {
+        "per_user": true,
+        "rule": {
+          "limit": 10,
+          "method": "POST",
+          "prefix": "/workflows",
+          "window": 60.0
+        }
+      },
+      "request": {
+        "fields": {
+          "note": {
+            "required": false,
+            "shape": {
+              "types": [
+                "string"
+              ]
+            }
+          }
+        },
+        "source": "model"
+      },
+      "response": {
+        "keys": {
+          "blockly_json": {
+            "types": [
+              "null",
+              "object"
+            ]
+          },
+          "code_files": {
+            "types": [
+              "null",
+              "object"
+            ]
+          },
+          "code_language": {
+            "types": [
+              "string"
+            ]
+          },
+          "id": {
+            "types": [
+              "string"
+            ]
+          },
+          "name": {
+            "types": [
+              "string"
+            ]
+          },
+          "note": {
+            "types": [
+              "string"
+            ]
+          },
+          "sim_scene": {
+            "types": [
+              "null",
+              "object"
+            ]
+          },
+          "student_user_id": {
+            "types": [
+              "string"
+            ]
+          },
+          "submitted_at": {
+            "types": [
+              "string"
+            ]
+          },
+          "workflow_id": {
+            "types": [
+              "string"
+            ]
+          }
+        },
+        "types": [
+          "object"
+        ]
+      },
+      "statuses": [
+        400,
+        401,
+        404,
+        500,
+        503
+      ]
+    },
+    {
+      "client_body": null,
+      "client_query": {
+        "limit": 20
+      },
+      "client_reads": [
+        "blockly_json",
+        "created_at",
+        "id",
+        "note",
+        "workflow_id"
+      ],
+      "client_statuses": [
+        204,
+        400,
+        401,
+        403,
+        404,
+        409,
+        410,
+        422,
+        429,
+        502,
+        503,
+        504
+      ],
+      "clients": [
+        "spa:physical_ai_tools/physical_ai_manager/src/services/workflowApi.js"
+      ],
+      "handler": "robotis_ai_setup/cloud_training_api/app/routes/workflows.py::list_workflow_versions",
+      "listed": "any_origin",
+      "method": "GET",
+      "path": "/workflows/{workflow_id}/versions",
+      "query": {
+        "limit": {
+          "default": 20,
+          "ge": 1,
+          "le": 100,
+          "required": false
+        }
+      },
+      "rate_limit": {
+        "per_user": true,
+        "rule": null
+      },
+      "request": null,
+      "response": {
+        "items": {
+          "keys": {
+            "blockly_json": {
+              "types": [
+                "object"
+              ]
+            },
+            "created_at": {
+              "types": [
+                "string"
+              ]
+            },
+            "id": {
+              "types": [
+                "string"
+              ]
+            },
+            "note": {
+              "types": [
+                "string"
+              ]
+            },
+            "workflow_id": {
+              "types": [
+                "string"
+              ]
+            }
+          },
+          "types": [
+            "object"
+          ]
+        },
+        "types": [
+          "array"
+        ]
+      },
+      "statuses": [
+        401,
+        404,
+        503
+      ]
+    },
+    {
+      "client_body": null,
+      "client_query": {},
+      "client_reads": [
+        "blockly_json",
+        "classroom_id",
+        "code_files",
+        "code_language",
+        "created_at",
+        "description",
+        "id",
+        "is_template",
+        "name",
+        "owner_user_id",
+        "sim_scene",
+        "updated_at",
+        "workgroup_id"
+      ],
+      "client_statuses": [
+        204,
+        400,
+        401,
+        403,
+        404,
+        409,
+        410,
+        422,
+        429,
+        502,
+        503,
+        504
+      ],
+      "clients": [
+        "spa:physical_ai_tools/physical_ai_manager/src/services/workflowApi.js"
+      ],
+      "handler": "robotis_ai_setup/cloud_training_api/app/routes/workflows.py::restore_workflow_version",
+      "listed": "any_origin",
+      "method": "POST",
+      "path": "/workflows/{workflow_id}/versions/{version_id}/restore",
+      "query": {},
+      "rate_limit": {
+        "per_user": true,
+        "rule": {
+          "limit": 10,
+          "method": "POST",
+          "prefix": "/workflows",
+          "window": 60.0
+        }
+      },
+      "request": null,
+      "response": {
+        "keys": {
+          "blockly_json": {
+            "types": [
+              "object"
+            ]
+          },
+          "classroom_id": {
+            "types": [
+              "null",
+              "string"
+            ]
+          },
+          "code_files": {
+            "types": [
+              "object"
+            ]
+          },
+          "code_language": {
+            "types": [
+              "string"
+            ]
+          },
+          "created_at": {
+            "types": [
+              "string"
+            ]
+          },
+          "description": {
+            "types": [
+              "string"
+            ]
+          },
+          "id": {
+            "types": [
+              "string"
+            ]
+          },
+          "is_template": {
+            "types": [
+              "boolean"
+            ]
+          },
+          "name": {
+            "types": [
+              "string"
+            ]
+          },
+          "owner_user_id": {
+            "types": [
+              "string"
+            ]
+          },
+          "sim_scene": {
+            "types": [
+              "null",
+              "object"
+            ]
+          },
+          "updated_at": {
+            "types": [
+              "string"
+            ]
+          },
+          "workgroup_id": {
+            "types": [
+              "null",
+              "string"
+            ]
+          }
+        },
+        "types": [
+          "object"
+        ]
+      },
+      "statuses": [
+        400,
+        401,
+        404,
+        413,
+        500,
+        503
+      ]
+    },
+    {
+      "client_body": null,
+      "client_query": {},
+      "client_reads": [
+        "created_at",
+        "duration_s",
+        "fps",
+        "id",
+        "name",
+        "owner_user_id",
+        "point_count",
+        "robot_profile",
+        "samples",
+        "updated_at",
+        "workflow_id"
+      ],
+      "client_statuses": [
+        204,
+        400,
+        401,
+        403,
+        404,
+        409,
+        410,
+        422,
+        429,
+        502,
+        503,
+        504
+      ],
+      "clients": [
+        "spa:physical_ai_tools/physical_ai_manager/src/services/workflowApi.js"
+      ],
+      "handler": "robotis_ai_setup/cloud_training_api/app/routes/workflows.py::list_trajectories",
+      "listed": "any_origin",
+      "method": "GET",
+      "path": "/workflows/{workflow_id}/trajectories",
+      "query": {
+        "limit": {
+          "default": 100,
+          "ge": 1,
+          "le": 100,
+          "required": false
+        }
+      },
+      "rate_limit": {
+        "per_user": true,
+        "rule": null
+      },
+      "request": null,
+      "response": {
+        "items": {
+          "keys": {
+            "created_at": {
+              "types": [
+                "string"
+              ]
+            },
+            "duration_s": {
+              "types": [
+                "null",
+                "number"
+              ]
+            },
+            "fps": {
+              "types": [
+                "null",
+                "number"
+              ]
+            },
+            "id": {
+              "types": [
+                "string"
+              ]
+            },
+            "name": {
+              "types": [
+                "string"
+              ]
+            },
+            "owner_user_id": {
+              "types": [
+                "string"
+              ]
+            },
+            "point_count": {
+              "types": [
+                "null",
+                "number"
+              ]
+            },
+            "robot_profile": {
+              "types": [
+                "null",
+                "string"
+              ]
+            },
+            "samples": {
+              "types": [
+                "null",
+                "object"
+              ]
+            },
+            "updated_at": {
+              "types": [
+                "string"
+              ]
+            },
+            "workflow_id": {
+              "types": [
+                "string"
+              ]
+            }
+          },
+          "types": [
+            "object"
+          ]
+        },
+        "types": [
+          "array"
+        ]
+      },
+      "statuses": [
+        401,
+        404,
+        503
+      ]
+    },
+    {
+      "client_body": null,
+      "client_query": {},
+      "client_reads": [
+        "created_at",
+        "duration_s",
+        "fps",
+        "id",
+        "name",
+        "owner_user_id",
+        "point_count",
+        "robot_profile",
+        "samples",
+        "updated_at",
+        "workflow_id"
+      ],
+      "client_statuses": [
+        204,
+        400,
+        401,
+        403,
+        404,
+        409,
+        410,
+        422,
+        429,
+        502,
+        503,
+        504
+      ],
+      "clients": [
+        "spa:physical_ai_tools/physical_ai_manager/src/services/workflowApi.js"
+      ],
+      "handler": "robotis_ai_setup/cloud_training_api/app/routes/workflows.py::create_trajectory",
+      "listed": "any_origin",
+      "method": "POST",
+      "path": "/workflows/{workflow_id}/trajectories",
+      "query": {},
+      "rate_limit": {
+        "per_user": true,
+        "rule": {
+          "limit": 10,
+          "method": "POST",
+          "prefix": "/workflows",
+          "window": 60.0
+        }
+      },
+      "request": {
+        "fields": {
+          "duration_s": {
+            "required": false,
+            "shape": {
+              "types": [
+                "null",
+                "number"
+              ]
+            }
+          },
+          "fps": {
+            "required": true,
+            "shape": {
+              "types": [
+                "number"
+              ]
+            }
+          },
+          "name": {
+            "required": true,
+            "shape": {
+              "types": [
+                "string"
+              ]
+            }
+          },
+          "point_count": {
+            "required": false,
+            "shape": {
+              "types": [
+                "null",
+                "number"
+              ]
+            }
+          },
+          "points": {
+            "required": true,
+            "shape": {
+              "types": [
+                "array"
+              ]
+            }
+          },
+          "robot_profile": {
+            "required": false,
+            "shape": {
+              "types": [
+                "null",
+                "string"
+              ]
+            }
+          }
+        },
+        "source": "model"
+      },
+      "response": {
+        "keys": {
+          "created_at": {
+            "types": [
+              "string"
+            ]
+          },
+          "duration_s": {
+            "types": [
+              "null",
+              "number"
+            ]
+          },
+          "fps": {
+            "types": [
+              "null",
+              "number"
+            ]
+          },
+          "id": {
+            "types": [
+              "string"
+            ]
+          },
+          "name": {
+            "types": [
+              "string"
+            ]
+          },
+          "owner_user_id": {
+            "types": [
+              "string"
+            ]
+          },
+          "point_count": {
+            "types": [
+              "null",
+              "number"
+            ]
+          },
+          "robot_profile": {
+            "types": [
+              "null",
+              "string"
+            ]
+          },
+          "samples": {
+            "types": [
+              "null",
+              "object"
+            ]
+          },
+          "updated_at": {
+            "types": [
+              "string"
+            ]
+          },
+          "workflow_id": {
+            "types": [
+              "string"
+            ]
+          }
+        },
+        "types": [
+          "object"
+        ]
+      },
+      "statuses": [
+        400,
+        401,
+        404,
+        413,
+        500,
+        503
+      ]
+    },
+    {
+      "client_body": null,
+      "client_query": {},
+      "client_reads": [
+        "fps",
+        "points",
+        "robot_profile"
+      ],
+      "client_statuses": [
+        204,
+        400,
+        401,
+        403,
+        404,
+        409,
+        410,
+        422,
+        429,
+        502,
+        503,
+        504
+      ],
+      "clients": [
+        "spa:physical_ai_tools/physical_ai_manager/src/services/workflowApi.js"
+      ],
+      "handler": "robotis_ai_setup/cloud_training_api/app/routes/workflows.py::get_trajectory_by_name",
+      "listed": "any_origin",
+      "method": "GET",
+      "path": "/workflows/{workflow_id}/trajectories/by-name/{name}",
+      "query": {},
+      "rate_limit": {
+        "per_user": true,
+        "rule": null
+      },
+      "request": null,
+      "response": {
+        "keys": {
+          "fps": {
+            "types": [
+              "number"
+            ]
+          },
+          "points": {
+            "types": [
+              "array"
+            ]
+          },
+          "robot_profile": {
+            "types": [
+              "null",
+              "string"
+            ]
+          }
+        },
+        "types": [
+          "object"
+        ]
+      },
+      "statuses": [
+        401,
+        404,
+        503
+      ]
+    },
+    {
+      "client_body": null,
+      "client_query": {},
+      "client_reads": [
+        "created_at",
+        "duration_s",
+        "fps",
+        "id",
+        "name",
+        "owner_user_id",
+        "point_count",
+        "robot_profile",
+        "samples",
+        "updated_at",
+        "workflow_id"
+      ],
+      "client_statuses": [
+        204,
+        400,
+        401,
+        403,
+        404,
+        409,
+        410,
+        422,
+        429,
+        502,
+        503,
+        504
+      ],
+      "clients": [
+        "spa:physical_ai_tools/physical_ai_manager/src/services/workflowApi.js"
+      ],
+      "handler": "robotis_ai_setup/cloud_training_api/app/routes/workflows.py::get_trajectory",
+      "listed": "any_origin",
+      "method": "GET",
+      "path": "/workflows/{workflow_id}/trajectories/{trajectory_id}",
+      "query": {},
+      "rate_limit": {
+        "per_user": true,
+        "rule": null
+      },
+      "request": null,
+      "response": {
+        "keys": {
+          "created_at": {
+            "types": [
+              "string"
+            ]
+          },
+          "duration_s": {
+            "types": [
+              "null",
+              "number"
+            ]
+          },
+          "fps": {
+            "types": [
+              "null",
+              "number"
+            ]
+          },
+          "id": {
+            "types": [
+              "string"
+            ]
+          },
+          "name": {
+            "types": [
+              "string"
+            ]
+          },
+          "owner_user_id": {
+            "types": [
+              "string"
+            ]
+          },
+          "point_count": {
+            "types": [
+              "null",
+              "number"
+            ]
+          },
+          "robot_profile": {
+            "types": [
+              "null",
+              "string"
+            ]
+          },
+          "samples": {
+            "types": [
+              "null",
+              "object"
+            ]
+          },
+          "updated_at": {
+            "types": [
+              "string"
+            ]
+          },
+          "workflow_id": {
+            "types": [
+              "string"
+            ]
+          }
+        },
+        "types": [
+          "object"
+        ]
+      },
+      "statuses": [
+        401,
+        404,
+        503
+      ]
+    },
+    {
+      "client_body": [
+        "name"
+      ],
+      "client_query": {},
+      "client_reads": [
+        "created_at",
+        "duration_s",
+        "fps",
+        "id",
+        "name",
+        "owner_user_id",
+        "point_count",
+        "robot_profile",
+        "samples",
+        "updated_at",
+        "workflow_id"
+      ],
+      "client_statuses": [
+        204,
+        400,
+        401,
+        403,
+        404,
+        409,
+        410,
+        422,
+        429,
+        502,
+        503,
+        504
+      ],
+      "clients": [
+        "spa:physical_ai_tools/physical_ai_manager/src/services/workflowApi.js"
+      ],
+      "handler": "robotis_ai_setup/cloud_training_api/app/routes/workflows.py::rename_trajectory",
+      "listed": "any_origin",
+      "method": "PATCH",
+      "path": "/workflows/{workflow_id}/trajectories/{trajectory_id}",
+      "query": {},
+      "rate_limit": {
+        "per_user": true,
+        "rule": {
+          "limit": 30,
+          "method": "PATCH",
+          "prefix": "/workflows",
+          "window": 60.0
+        }
+      },
+      "request": {
+        "fields": {
+          "name": {
+            "required": true,
+            "shape": {
+              "types": [
+                "string"
+              ]
+            }
+          }
+        },
+        "source": "model"
+      },
+      "response": {
+        "keys": {
+          "created_at": {
+            "types": [
+              "string"
+            ]
+          },
+          "duration_s": {
+            "types": [
+              "null",
+              "number"
+            ]
+          },
+          "fps": {
+            "types": [
+              "null",
+              "number"
+            ]
+          },
+          "id": {
+            "types": [
+              "string"
+            ]
+          },
+          "name": {
+            "types": [
+              "string"
+            ]
+          },
+          "owner_user_id": {
+            "types": [
+              "string"
+            ]
+          },
+          "point_count": {
+            "types": [
+              "null",
+              "number"
+            ]
+          },
+          "robot_profile": {
+            "types": [
+              "null",
+              "string"
+            ]
+          },
+          "samples": {
+            "types": [
+              "null",
+              "object"
+            ]
+          },
+          "updated_at": {
+            "types": [
+              "string"
+            ]
+          },
+          "workflow_id": {
+            "types": [
+              "string"
+            ]
+          }
+        },
+        "types": [
+          "object"
+        ]
+      },
+      "statuses": [
+        400,
+        401,
+        404,
+        409,
+        503
+      ]
+    },
+    {
+      "client_body": null,
+      "client_query": {},
+      "client_reads": [
+        "ok"
+      ],
+      "client_statuses": [
+        204,
+        400,
+        401,
+        403,
+        404,
+        409,
+        410,
+        422,
+        429,
+        502,
+        503,
+        504
+      ],
+      "clients": [
+        "spa:physical_ai_tools/physical_ai_manager/src/services/workflowApi.js"
+      ],
+      "handler": "robotis_ai_setup/cloud_training_api/app/routes/workflows.py::delete_trajectory",
+      "listed": "any_origin",
+      "method": "DELETE",
+      "path": "/workflows/{workflow_id}/trajectories/{trajectory_id}",
+      "query": {},
+      "rate_limit": {
+        "per_user": true,
+        "rule": null
+      },
+      "request": null,
+      "response": {
+        "keys": {
+          "ok": {
+            "types": [
+              "boolean"
+            ]
+          }
+        },
+        "types": [
+          "object"
+        ]
+      },
+      "statuses": [
+        401,
+        404,
+        503
+      ]
+    },
+    {
+      "client_body": [
+        "training_id"
+      ],
+      "client_query": {},
+      "client_reads": [
+        "remaining_today_s",
+        "scene_camera_profile",
+        "session_id",
+        "session_s",
+        "summary"
+      ],
+      "client_statuses": [
+        204,
+        400,
+        401,
+        403,
+        404,
+        409,
+        410,
+        422,
+        429,
+        502,
+        503,
+        504
+      ],
+      "clients": [
+        "spa:physical_ai_tools/physical_ai_manager/src/services/cloudInferenceApi.js"
+      ],
+      "handler": "robotis_ai_setup/cloud_training_api/app/routes/inference.py::reserve_session",
+      "listed": "any_origin",
+      "method": "POST",
+      "path": "/inference/sessions",
+      "query": {},
+      "rate_limit": {
+        "per_user": true,
+        "rule": {
+          "limit": 30,
+          "method": "POST",
+          "prefix": "/inference/sessions",
+          "window": 60.0
+        }
+      },
+      "request": {
+        "keys": [
+          "training_id"
+        ],
+        "source": "read"
+      },
+      "response": {
+        "keys": {
+          "remaining_today_s": {
+            "types": [
+              "any"
+            ]
+          },
+          "reserve_s": {
+            "types": [
+              "any"
+            ]
+          },
+          "scene_camera_profile": {
+            "types": [
+              "any"
+            ]
+          },
+          "session_id": {
+            "types": [
+              "any"
+            ]
+          },
+          "session_s": {
+            "types": [
+              "any"
+            ]
+          },
+          "summary": {
+            "types": [
+              "any"
+            ]
+          }
+        },
+        "types": [
+          "object"
+        ]
+      },
+      "statuses": [
+        401,
+        403,
+        404,
+        409,
+        422,
+        429,
+        500,
+        502,
+        503
+      ]
+    },
+    {
+      "client_body": null,
+      "client_query": {},
+      "client_reads": [
+        "edge_token",
+        "session_s",
+        "token"
+      ],
+      "client_statuses": [
+        204,
+        400,
+        401,
+        403,
+        404,
+        409,
+        410,
+        422,
+        429,
+        502,
+        503,
+        504
+      ],
+      "clients": [
+        "spa:physical_ai_tools/physical_ai_manager/src/services/cloudInferenceApi.js"
+      ],
+      "handler": "robotis_ai_setup/cloud_training_api/app/routes/inference.py::arm_session",
+      "listed": "any_origin",
+      "method": "POST",
+      "path": "/inference/sessions/{session_id}/arm",
+      "query": {},
+      "rate_limit": {
+        "per_user": true,
+        "rule": {
+          "limit": 30,
+          "method": "POST",
+          "prefix": "/inference/sessions",
+          "window": 60.0
+        }
+      },
+      "request": null,
+      "response": {
+        "keys": {
+          "edge_token": {
+            "types": [
+              "any"
+            ]
+          },
+          "session_s": {
+            "types": [
+              "any"
+            ]
+          },
+          "token": {
+            "types": [
+              "any"
+            ]
+          }
+        },
+        "types": [
+          "object"
+        ]
+      },
+      "statuses": [
+        401,
+        403,
+        404,
+        409,
+        410,
+        500,
+        503
+      ]
+    },
+    {
+      "client_body": null,
+      "client_query": {},
+      "client_reads": [
+        "end_reason_de",
+        "status"
+      ],
+      "client_statuses": [
+        204,
+        400,
+        401,
+        403,
+        404,
+        409,
+        410,
+        422,
+        429,
+        502,
+        503,
+        504
+      ],
+      "clients": [
+        "spa:physical_ai_tools/physical_ai_manager/src/services/cloudInferenceApi.js"
+      ],
+      "handler": "robotis_ai_setup/cloud_training_api/app/routes/inference.py::heartbeat_session",
+      "listed": "any_origin",
+      "method": "POST",
+      "path": "/inference/sessions/{session_id}/heartbeat",
+      "query": {},
+      "rate_limit": {
+        "per_user": true,
+        "rule": {
+          "limit": 30,
+          "method": "POST",
+          "prefix": "/inference/sessions",
+          "window": 60.0
+        }
+      },
+      "request": null,
+      "response": {
+        "keys": {
+          "end_reason": {
+            "types": [
+              "any"
+            ]
+          },
+          "end_reason_de": {
+            "types": [
+              "any"
+            ]
+          },
+          "max_end_in_s": {
+            "types": [
+              "any"
+            ]
+          },
+          "status": {
+            "types": [
+              "any"
+            ]
+          }
+        },
+        "types": [
+          "object"
+        ]
+      },
+      "statuses": [
+        401,
+        403,
+        404,
+        500,
+        503
+      ]
+    },
+    {
+      "client_body": null,
+      "client_query": {},
+      "client_reads": [
+        "status"
+      ],
+      "client_statuses": [
+        204,
+        400,
+        401,
+        403,
+        404,
+        409,
+        410,
+        422,
+        429,
+        502,
+        503,
+        504
+      ],
+      "clients": [
+        "spa:physical_ai_tools/physical_ai_manager/src/services/cloudInferenceApi.js"
+      ],
+      "handler": "robotis_ai_setup/cloud_training_api/app/routes/inference.py::end_session",
+      "listed": "any_origin",
+      "method": "POST",
+      "path": "/inference/sessions/{session_id}/end",
+      "query": {},
+      "rate_limit": {
+        "per_user": true,
+        "rule": {
+          "limit": 30,
+          "method": "POST",
+          "prefix": "/inference/sessions",
+          "window": 60.0
+        }
+      },
+      "request": null,
+      "response": {
+        "keys": {
+          "active_seconds": {
+            "types": [
+              "any"
+            ]
+          },
+          "end_reason": {
+            "types": [
+              "any"
+            ]
+          },
+          "status": {
+            "types": [
+              "any"
+            ]
+          }
+        },
+        "types": [
+          "object"
+        ]
+      },
+      "statuses": [
+        401,
+        403,
+        404,
+        500,
+        503
+      ]
+    },
+    {
+      "client_body": null,
+      "client_query": {},
+      "client_reads": [
+        "daily_cap_s",
+        "live_session_id",
+        "remaining_today_s",
+        "session_cap_s"
+      ],
+      "client_statuses": [
+        204,
+        400,
+        401,
+        403,
+        404,
+        409,
+        410,
+        422,
+        429,
+        502,
+        503,
+        504
+      ],
+      "clients": [
+        "spa:physical_ai_tools/physical_ai_manager/src/services/cloudInferenceApi.js"
+      ],
+      "handler": "robotis_ai_setup/cloud_training_api/app/routes/inference.py::read_usage",
+      "listed": "any_origin",
+      "method": "GET",
+      "path": "/inference/usage",
+      "query": {},
+      "rate_limit": {
+        "per_user": true,
+        "rule": {
+          "limit": 30,
+          "method": "GET",
+          "prefix": "/inference/usage",
+          "window": 60.0
+        }
+      },
+      "request": null,
+      "response": {
+        "keys": {
+          "daily_cap_s": {
+            "types": [
+              "any"
+            ]
+          },
+          "live_session_id": {
+            "types": [
+              "any"
+            ]
+          },
+          "remaining_today_s": {
+            "types": [
+              "any"
+            ]
+          },
+          "session_cap_s": {
+            "types": [
+              "any"
+            ]
+          },
+          "used_today_s": {
+            "types": [
+              "any"
+            ]
+          }
+        },
+        "types": [
+          "object"
+        ]
+      },
+      "statuses": [
+        401,
+        403,
+        500,
+        503
+      ]
+    },
+    {
+      "client_body": null,
+      "client_query": {},
+      "client_reads": [
+        "download_url",
+        "installer_sha256",
+        "legal_datenschutz_url",
+        "legal_impressum_url",
+        "legal_nutzungsbedingungen_url",
+        "pi_agent_download_url",
+        "pi_agent_sha256",
+        "version"
+      ],
+      "client_statuses": [
+        204,
+        400,
+        401,
+        403,
+        404,
+        409,
+        410,
+        422,
+        429,
+        500,
+        502,
+        503,
+        504
+      ],
+      "clients": [
+        "gui:robotis_ai_setup/gui/app/update_checker.py",
+        "pi_agent:robotis_ai_setup/pi_agent/agent.py",
+        "pi_agent:robotis_ai_setup/pi_agent/update_checker.py",
+        "spa:physical_ai_tools/physical_ai_manager/src/features/legal/legalLinks.js"
+      ],
+      "handler": "robotis_ai_setup/cloud_training_api/app/routes/version.py::get_latest_version",
+      "listed": "public_read",
+      "method": "GET",
+      "path": "/version",
+      "query": {},
+      "rate_limit": {
+        "per_user": false,
+        "rule": null
+      },
+      "request": null,
+      "response": {
+        "keys": {
+          "commit": {
+            "types": [
+              "any"
+            ]
+          },
+          "download_url": {
+            "types": [
+              "any"
+            ]
+          },
+          "installer_sha256": {
+            "types": [
+              "any"
+            ]
+          },
+          "legal_datenschutz_url": {
+            "types": [
+              "any"
+            ]
+          },
+          "legal_impressum_url": {
+            "types": [
+              "any"
+            ]
+          },
+          "legal_nutzungsbedingungen_url": {
+            "types": [
+              "any"
+            ]
+          },
+          "pi_agent_download_url": {
+            "types": [
+              "any"
+            ]
+          },
+          "pi_agent_sha256": {
+            "types": [
+              "any"
+            ]
+          },
+          "version": {
+            "types": [
+              "any"
+            ]
+          }
+        },
+        "types": [
+          "object"
+        ]
+      },
+      "statuses": []
+    },
+    {
+      "client_body": [
+        "pi_id",
+        "ticket"
+      ],
+      "client_query": {},
+      "client_reads": [
+        "role",
+        "session_max_s",
+        "user_id"
+      ],
+      "client_statuses": [
+        200,
+        401,
+        403
+      ],
+      "clients": [
+        "pi_agent:robotis_ai_setup/pi_agent/pi_auth.py"
+      ],
+      "handler": "robotis_ai_setup/cloud_training_api/app/routes/pi_tickets.py::redeem_pi_ticket",
+      "listed": "server_to_server",
+      "method": "POST",
+      "path": "/pi/tickets/redeem",
+      "query": {},
+      "rate_limit": {
+        "per_user": true,
+        "rule": {
+          "limit": 600,
+          "method": "POST",
+          "prefix": "/pi/tickets/redeem",
+          "window": 60.0
+        }
+      },
+      "request": {
+        "keys": [
+          "pi_id",
+          "ticket"
+        ],
+        "source": "read"
+      },
+      "response": {
+        "keys": {
+          "role": {
+            "types": [
+              "any"
+            ]
+          },
+          "session_max_s": {
+            "types": [
+              "any"
+            ]
+          },
+          "user_id": {
+            "types": [
+              "any"
+            ]
+          }
+        },
+        "types": [
+          "object"
+        ]
+      },
+      "statuses": [
+        401
+      ]
+    }
+  ],
+  "tags": [
+    "v2.41.0",
+    "v2.41.1",
+    "v2.41.2",
+    "v2.41.3",
+    "v2.41.4",
+    "v2.41.5",
+    "v2.41.6",
+    "v2.41.7",
+    "v2.41.8",
+    "v2.41.9"
+  ],
+  "trajectory_robot_profiles": {
+    "omx_f": 7,
+    "v1_studio": 7
+  }
+}

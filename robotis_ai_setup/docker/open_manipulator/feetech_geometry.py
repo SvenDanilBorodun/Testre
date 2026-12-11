@@ -420,6 +420,21 @@ TOWER_DENSE_STEP_M = 2.0 * TOWER_SAMPLE_M
 # band the sample lies in, grown over that band, so the claw's own turn
 # between two samples stays inside the box.
 TOWER_CLAW_BAND_RAD = 0.1
+# How far OUTSIDE its EEPROM window the glide's START reading may lie and still
+# be judged (owner decision 2026-12-11, Rule §2). An STS servo stops within its
+# dead zone (registers 26/27, factory default 1 tick; tools/feetech_provision.py
+# never writes them), so the torque-on pulls a limp joint resting outside its
+# window in only to about a tick outside it — the closed claw reads 2047
+# against its edge 2048 — and a joint held against gravity may stop further
+# out. Such a reading is judged where the arm really is, never clamped into
+# the window; one further out stays unjudgeable (a wrapped or unprovisioned
+# joint), and the glide's END, a command, gets no tolerance. In radians by the
+# driver's tick rule (feetech_arm_node.RAD_PER_TICK, 2π/4096; a test holds the
+# two equal); _TOWER_WINDOW_ROUNDING_RAD keeps a reading exactly that many
+# ticks out from failing on floating-point rounding.
+TOWER_WINDOW_TOLERANCE_TICKS = 4
+TOWER_WINDOW_TOLERANCE_RAD = TOWER_WINDOW_TOLERANCE_TICKS * (2.0 * math.pi / 4096)
+_TOWER_WINDOW_ROUNDING_RAD = 1e-9
 # The lean per metre of height (0.0304).
 _TOWER_LEAN_PER_M = TOWER_LEAN_AT_LENS_M / LENS_F[2]
 # Joints 2..4 turn about this axis of their own link frame (parallel on the V1).
@@ -759,9 +774,10 @@ def _glide_samples(start, end, robot_type, window):
     nj = V1.n_joints
     if len(a) != nj + 1 or len(b) != nj + 1 or len(limits) != nj + 1:
         return None
-    for q in (a, b):
+    # the start is a reading (TOWER_WINDOW_TOLERANCE_RAD), the end a command
+    for q, tol in ((a, TOWER_WINDOW_TOLERANCE_RAD + _TOWER_WINDOW_ROUNDING_RAD), (b, 0.0)):
         for v, (lo, hi) in zip(q, limits):
-            if not (math.isfinite(v) and lo <= v <= hi):
+            if not (math.isfinite(v) and lo - tol <= v <= hi + tol):
                 return None
     n = tower_dense_count(a[:nj], b[:nj])
     bands = _claw_bands(a[nj], b[nj])
@@ -780,7 +796,8 @@ def tower_glide_decision(start, end, robot_type, window, exact=False):
     ``start`` / ``end``: the arm's five joints and the claw, radians; the glide is the straight line between them
     (``build_boot_home``'s quintic only re-times it, claw included). ``robot_type``: the robot profile whose arm
     glides (only ``TOWER_PROFILE`` is known). ``window``: per joint, the claw included, the ``(lo, hi)`` of the
-    servo's EEPROM window in radians.
+    servo's EEPROM window in radians. ``start`` is the measured reading and may lie up to
+    ``TOWER_WINDOW_TOLERANCE_TICKS`` outside it (the servo's dead zone); it is judged where it is, never clamped.
 
     The rule is the dense one: every sample of the line (``tower_dense_count``) with the claw band it lies in,
     every arm box (links 1–4, the housing and both blades; the cells where a box is below its allowance) against
@@ -792,8 +809,9 @@ def tower_glide_decision(start, end, robot_type, window, exact=False):
     negative margin and that part; a clear glide reports ``(TOWER_CLEAR, None, None)``. ``exact=True``
     (diagnostics and tests) finds the glide's smallest margin and its part — the same verdict, more work.
 
-    Unjudgeable, never passed: another robot type, a missing or non-finite value, a value outside its window, a
-    pose whose droop bound does not hold, anything the geometry cannot evaluate."""
+    Unjudgeable, never passed: another robot type, a missing or non-finite value, a start further outside its window
+    than the tolerance, an end outside it, a pose whose droop bound does not hold, anything the geometry cannot
+    evaluate."""
     try:
         samples = _glide_samples(start, end, robot_type, window)
         if samples is None:

@@ -63,6 +63,7 @@ import asyncio
 import functools
 import json
 import logging
+import time
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
@@ -314,6 +315,7 @@ async def reserve_session(request: Request, profile=Depends(get_current_profile)
     except svc.SessionStoreError:
         raise _not_created() from None
     session_id = reservation["session_id"]
+    reserved_at = time.monotonic()  # OD-D2 (4): both attaches below report a slow GPU start
     # A superseded reservation the robot never used frees its GPU slot now (D33).
     inference_edge.kick()
 
@@ -326,7 +328,7 @@ async def reserve_session(request: Request, profile=Depends(get_current_profile)
             return
         try:
             result = await asyncio.to_thread(
-                svc.attach_edge, sb, session_id, creds.session_id, svc.edge_seal(session_id, token))
+                svc.attach_edge, sb, session_id, creds.session_id, svc.edge_seal(session_id, token), reserved_at)
         except Exception as exc:  # noqa: BLE001
             logger.warning("inference late attach failed: %s %s", session_id, type(exc).__name__)
             await inference_edge.terminate_now(token)
@@ -364,7 +366,7 @@ async def reserve_session(request: Request, profile=Depends(get_current_profile)
         raise _gpu_start_failed()
     try:
         envelope = svc.edge_seal(session_id, creds.token)
-        attached = await asyncio.to_thread(svc.attach_edge, sb, session_id, creds.session_id, envelope)
+        attached = await asyncio.to_thread(svc.attach_edge, sb, session_id, creds.session_id, envelope, reserved_at)
     except Exception as exc:  # noqa: BLE001
         logger.warning("inference attach failed: %s session=%s", type(exc).__name__, session_id)
         await inference_edge.terminate_now(creds.token)

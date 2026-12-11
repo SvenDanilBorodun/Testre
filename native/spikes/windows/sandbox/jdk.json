@@ -1,0 +1,14 @@
+{
+  "schema": "edubotics-spike-jdk/1",
+  "$comment": "The JDK spikes S2 and S-J run (spec B, B05: Temurin 21, pinned by URL + sha256 from the Adoptium API). Spike-only: spec C's C7-01 / native/packaging/jlink.ps1 pin the product's. The spikes download it as the standard user, refuse any other bytes or size and unpack it with the standard library. Moving it: the API below names the newest 21 release's zip, its checksum and size; the release's .sha256.txt must name the same hash, and the downloaded archive must hash to it.",
+  "vendor": "eclipse-temurin",
+  "feature": 21,
+  "release_name": "jdk-21.0.13.1+2",
+  "file": "OpenJDK21U-jdk_x64_windows_hotspot_21.0.13.1_2.zip",
+  "url": "https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.13.1%2B2/OpenJDK21U-jdk_x64_windows_hotspot_21.0.13.1_2.zip",
+  "sha256": "bbebea1469996b276683c9299c227b294f85c847039c82633218186a4ad4fbf2",
+  "size": 205447663,
+  "archive_root": "jdk-21.0.13.1+2",
+  "api": "https://api.adoptium.net/v3/assets/latest/21/hotspot?architecture=x64&image_type=jdk&os=windows&vendor=eclipse",
+  "checked": "2026-12-11: the API names this file, checksum and size (updated 2026-11-20); the release's .sha256.txt names the same hash; the downloaded archive (205 447 663 bytes) hashes to it and holds bin/java.exe, bin/javac.exe, bin/jlink.exe and the jmods java.base, java.compiler and jdk.compiler"
+}

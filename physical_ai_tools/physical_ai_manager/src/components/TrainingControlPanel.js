@@ -22,6 +22,7 @@ import toast from 'react-hot-toast';
 import { setIsTraining, triggerCloudJobsRefresh } from '../features/training/trainingSlice';
 import { setQuota } from '../features/auth/authSlice';
 import { startCloudTraining, getQuota, newRequestId } from '../services/cloudTrainingApi';
+import { STEPS_INVALID_DE, explicitStepsOk } from './TrainingOptionInput';
 import StartTrainingDialog, {
   MEMBER_LIMIT_DE,
   NO_HOURS_DE,
@@ -69,6 +70,10 @@ export default function TrainingControlPanel() {
       toast.error('Bitte gib einen Ausgabeordnernamen ein');
       return;
     }
+    if (trainingInfo.stepsAuto !== true && !explicitStepsOk(trainingInfo.steps)) {
+      toast.error(STEPS_INVALID_DE);
+      return;
+    }
     if (!canStart) {
       toast.error(noHours === 'member_limit' ? MEMBER_LIMIT_DE : NO_HOURS_DE);
       return;
@@ -103,6 +108,7 @@ export default function TrainingControlPanel() {
           output_folder_name: outputFolderName,
         },
         idempotencyKey: keyRef.current,
+        stepsAuto: trainingInfo.stepsAuto === true,
       });
     } catch (error) {
       // The dialog stays open: a second „Training starten" is a retry of the

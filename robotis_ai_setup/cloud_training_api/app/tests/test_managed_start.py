@@ -249,6 +249,202 @@ class ManagedStart(StartBase):
             self.assertIn(name, ann)
 
 
+def auto(**params):
+    """A start that asks for the steps from the dataset's size (D2); ``steps`` stays the fallback."""
+    req = request(**params)
+    req.steps_auto = True
+    return req
+
+
+class StepsFromTheDatasetSize(StartBase):
+    """D2 (data-pipeline review, owner 2026-12-11): with ``steps_auto`` the API sets the steps
+    to about 8 epochs of the pinned dataset (batch 8: about ``total_frames`` steps), rounded
+    up to whole thousands, clamped to 10 000–100 000 and MAX_STEPS, and LAST to what fits in
+    the hours this start reserves (3.5 steps/s after 600 s: 1 h 10 000, 2 h 23 000, 3 h 35 000),
+    read again right after the dataset check.
+    The client's explicit ``steps`` (every 2.41.x robot) is untouched, and stays the fallback
+    the API keeps when it cannot count."""
+
+    def frames(self, n):
+        self.preflight_result = dict(info(), total_frames=n)
+
+    def free_hours(self, n):
+        self.db.hours[("student", "u-1")] = n
+
+    async def started(self, req):
+        resp = await self.start(req)
+        call = self.db.calls("start_training_safe")[-1]
+        return resp, call["p_training_params"], call["p_total_steps"]
+
+    async def test_eight_epochs_of_a_small_pinned_dataset(self):
+        # Below the reservation's clamp the 8-epoch value stands.
+        self.frames(12_345)
+        resp, params, total = await self.started(auto())
+        self.assertEqual((params["steps"], total), (13_000, 13_000), "8 × 12 345 / 8, up to whole thousands")
+        self.assertIs(params["steps_auto"], True)
+        self.assertEqual(self.db.row(resp.training_id)["training_params"]["steps"], 13_000)
+        self.assertEqual(self.preflight_calls, [("u/ds", False, "act", SHA)], "the pinned commit's info.json")
+
+    async def test_the_reservation_clamp_for_a_large_dataset(self):
+        for hours, want in ((1, 10_000), (2, 23_000), (3, 35_000)):
+            with self.subTest(hours=hours):
+                self.free_hours(hours)
+                self.frames(500_000)
+                resp, params, total = await self.started(auto(seed=hours))
+                self.assertEqual((params["steps"], total, resp.reserved_hours), (want, want, hours))
+
+    async def test_a_dataset_below_the_reservation_keeps_its_eight_epochs(self):
+        # 30 000 frames: 30 000 steps fit in 3 hours (35 000) but not in 2 (23 000).
+        for hours, want in ((3, 30_000), (2, 23_000)):
+            with self.subTest(hours=hours):
+                self.free_hours(hours)
+                self.frames(30_000)
+                _, params, _ = await self.started(auto(seed=hours))
+                self.assertEqual(params["steps"], want)
+
+    async def test_the_hours_are_read_again_after_the_dataset_check(self):
+        # N1: 3 free hours at the quota check, 1 left when the dataset check ends (another
+        # start of the group, say): the steps are sized for the hour the start reserves.
+        self.free_hours(3)
+        self.frames(500_000)
+        real = dataset_preflight.preflight_dataset
+
+        def preflight(name, token, model_type, revision="v3.0"):
+            self.free_hours(1)
+            return real(name, token, model_type, revision=revision)
+
+        with patch.object(dataset_preflight, "preflight_dataset", preflight):
+            resp, params, total = await self.started(auto())
+        self.assertEqual((params["steps"], total, resp.reserved_hours), (10_000, 10_000, 1))
+
+    async def test_a_failed_re_read_keeps_the_first_answer(self):
+        self.free_hours(2)
+        self.frames(500_000)
+        real, calls = route.credit_quota_row, []
+
+        def quota(user_id, sb=None):
+            calls.append(user_id)
+            if len(calls) > 1:
+                raise RuntimeError("database away")
+            return real(user_id, sb)
+
+        with patch.object(route, "credit_quota_row", quota):
+            _, params, _ = await self.started(auto())
+        self.assertEqual((len(calls), params["steps"]), (2, 23_000))
+
+    def test_the_epoch_clamp(self):
+        # The 10 000–100 000 clamp, seen with a reservation large enough not to bind.
+        for n, want in ((1, 10_000), (9_999, 10_000), (10_001, 11_000), (100_000, 100_000), (100_001, 100_000),
+                        (2_000_000_000, 100_000)):
+            with self.subTest(total_frames=n):
+                self.assertEqual(route.auto_steps({"total_frames": n}, 8, 100), want)
+        self.assertEqual(route.auto_steps({"total_frames": 500_000}, 8, 1), 10_000)
+        # the reservation clamp comes LAST: it may cut below the 10 000 floor
+        self.assertEqual(route.auto_steps({"total_frames": 1}, 8, 0), 1_000, "at least 1 000")
+
+    async def test_a_lower_max_steps_still_binds(self):
+        # MAX_TRAINING_STEPS binds the client's steps (pydantic) and so the computed ones.
+        for cap, n in ((5_000, 90_000), (15_000, 90_000), (5_000, 1)):
+            with self.subTest(max_steps=cap, total_frames=n), patch.object(route, "MAX_STEPS", cap):
+                self.frames(n)
+                _, params, _ = await self.started(auto(steps=2_000, seed=cap + n))
+                self.assertEqual(params["steps"], cap)
+
+    async def test_no_usable_frame_count_keeps_the_clients_steps(self):
+        for bad in (None, 0, -5, True, "30000", 1.5):
+            with self.subTest(total_frames=bad):
+                self.preflight_result = info() if bad is None else dict(info(), total_frames=bad)
+                _, params, total = await self.started(auto(steps=40_000, seed=len(self.preflight_calls)))
+                self.assertEqual((params["steps"], total), (40_000, 40_000))
+                self.assertIs(params["steps_auto"], True)
+
+    async def test_explicit_steps_are_untouched(self):
+        # Every 2.41.x robot sends its own steps and no steps_auto: nothing about it changes,
+        # not even on a one-hour reservation.
+        self.free_hours(1)
+        self.frames(500_000)
+        _, params, total = await self.started(request(steps=50_000))
+        self.assertEqual((params["steps"], total), (50_000, 50_000))
+        self.assertNotIn("steps_auto", params)
+
+    async def test_the_dedupe_holds_for_an_automatic_start(self):
+        self.frames(23_456)
+        first = await self.start(auto())
+        second = await self.start(auto())
+        self.assertEqual(first.training_id, second.training_id)
+        self.assertEqual(len(self.db.calls("start_training_safe")), 1)
+        self.assertEqual(len(self.preflight_calls), 1, "a dedupe hit costs no Hub call")
+        third = await self.start(request(steps=50_000))  # the same numbers, but explicit: another start
+        self.assertNotEqual(third.training_id, first.training_id)
+
+    async def test_the_key_replays_an_automatic_start(self):
+        key = uuid.uuid4()
+        self.frames(23_456)
+        req = auto()
+        req.idempotency_key = key
+        first = await self.start(req)
+        again = auto()
+        again.idempotency_key = key
+        replay = await self.start(again)
+        self.assertEqual((replay.training_id, replay.replay), (first.training_id, True))
+        explicit = request(steps=35_000)
+        explicit.idempotency_key = key
+        with self.assertRaises(HTTPException) as ctx:
+            await self.start(explicit)
+        self.assertEqual(ctx.exception.status_code, 409)
+
+    def _race(self, key, steps, reserved_hours):
+        """The first send of ``key`` lands while this one checks the dataset: it passed the
+        key lookup and the dedupe already, and the database meets the first row."""
+        real = dataset_preflight.preflight_dataset
+
+        def preflight(name, token, model_type, revision="v3.0"):
+            if not self.db.calls("start_training_safe"):
+                params = {"steps": steps, "batch_size": 8, "seed": 1, "log_freq": 100, "save_freq": 2500,
+                          "mirror_every": 10000, "timeout_hours": 3.0, "steps_auto": True,
+                          "dataset_revision": SHA}
+                self.db.rpc("start_training_safe", {
+                    "p_user_id": "u-1", "p_dataset_name": "u/ds", "p_model_name": "EduBotics-Solutions/first",
+                    "p_model_type": "act", "p_training_params": params, "p_total_steps": steps,
+                    "p_worker_token": None, "p_managed": True, "p_idempotency_key": key,
+                    "p_max_hours": reserved_hours}).execute()
+            return real(name, token, model_type, revision=revision)
+
+        return patch.object(dataset_preflight, "preflight_dataset", preflight)
+
+    async def test_two_sends_that_reserve_the_same_hours_agree_in_the_database(self):
+        # Two sends of one automatic start see the same free hours, so they compute the
+        # same steps and start_training_safe replays the first row (no P0071).
+        key = uuid.uuid4()
+        self.frames(500_000)
+        req = auto()
+        req.idempotency_key = key
+        with self._race(str(key), 35_000, 3):
+            resp = await self.start(req)
+        self.assertEqual((resp.replay, resp.model_name), (True, "EduBotics-Solutions/first"))
+        self.assertEqual(len([r for r in self.db.tables["trainings"] if r.get("idempotency_key") == str(key)]), 1)
+
+    async def test_a_send_that_sees_fewer_free_hours_still_replays(self):
+        # The second send saw fewer free hours (the first had reserved them meanwhile), so it
+        # computed fewer steps than the first stored 35 000: the database answers P0071, and
+        # the route recognises its own automatic start instead of answering 409.
+        key = uuid.uuid4()
+        self.free_hours(1)
+        self.frames(500_000)
+        req = auto()
+        req.idempotency_key = key
+        with self._race(str(key), 35_000, 3):
+            resp = await self.start(req)
+        self.assertEqual((resp.replay, resp.model_name), (True, "EduBotics-Solutions/first"))
+
+    def test_the_request_model(self):
+        tp = {"steps": 50_000}
+        self.assertIs(route.StartTrainingRequest(dataset_name="u/ds", model_type="act", training_params=tp).steps_auto,
+                      False, "absent = explicit steps")
+        self.assertIs(route.StartTrainingRequest(dataset_name="u/ds", model_type="act", training_params=tp,
+                                                 steps_auto=True).steps_auto, True)
+
+
 class LegacyDispatchStart(StartBase):
     """052 (§9.1): TRAINING_DISPATCH=legacy no longer dispatches anything new."""
 

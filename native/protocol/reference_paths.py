@@ -7,8 +7,9 @@
 Spec C's C7-06 moves the V1 driver (spec B §8.8); then only this module changes. Every path is
 repo-relative with forward slashes; ``abspath`` resolves it against this checkout. Two groups:
 ``PATHS``, the driver files the arm spec and the vectors derive from (render.py reads them, so a scratch
-tree that re-renders copies exactly these), and ``PRODUCT_PATHS``, the server package, Daten and GUI
-files the Windows spikes and the rail fixture read, never write (``DIRECTORIES`` names its directories).
+tree that re-renders copies exactly these), and ``PRODUCT_PATHS``, the server package, Daten, GUI and
+code-runner files the Windows spikes, the rail fixture and bench X7 read, never write (``DIRECTORIES``
+names its directories).
 ``test_native_reference_paths.py`` fails when a listed path is missing, when any other module under
 ``native/`` or any ``robotis_ai_setup/tests/test_native_*.py`` spells a driver file name, or a product
 file name or a path into the server package or the GUI app in its code, and when the school-PC spike kit
@@ -48,6 +49,9 @@ HUB_SYNC = SERVER_PACKAGE + "/data_processing/hub_sync.py"
 DATEN_SMOKE = ".github/scripts/daten_smoke.py"
 RECORD_FSM_SMOKE = ".github/scripts/record_fsm_smoke.py"
 WIN_CAMERA = "robotis_ai_setup/gui/app/win_camera.py"
+# The camera tower's guard, whose margin function bench X7 evaluates (B02; its sha256 goes into X7's record).
+FIXTURE_GUARD = SERVER_PACKAGE + "/workflow/fixture_guard.py"
+CODE_RUNNER_JAVA = "robotis_ai_setup/docker/code_runner/runner/java"    # the runner's Java tree (S-J)
 
 PRODUCT_PATHS = {
     "SERVER_PACKAGE_PARENT": SERVER_PACKAGE_PARENT,
@@ -60,8 +64,10 @@ PRODUCT_PATHS = {
     "DATEN_SMOKE": DATEN_SMOKE,
     "RECORD_FSM_SMOKE": RECORD_FSM_SMOKE,
     "WIN_CAMERA": WIN_CAMERA,
+    "FIXTURE_GUARD": FIXTURE_GUARD,
+    "CODE_RUNNER_JAVA": CODE_RUNNER_JAVA,
 }
-DIRECTORIES = frozenset({"SERVER_PACKAGE_PARENT", "SERVER_PACKAGE"})
+DIRECTORIES = frozenset({"SERVER_PACKAGE_PARENT", "SERVER_PACKAGE", "CODE_RUNNER_JAVA"})
 
 
 def abspath(rel: str) -> str:

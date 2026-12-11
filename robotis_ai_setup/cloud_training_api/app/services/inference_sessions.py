@@ -584,7 +584,18 @@ def create_reservation(sb, profile, training_row, summary, token_hash) -> dict:
     return data
 
 
-def attach_edge(sb, session_id, modal_session_id, envelope) -> dict:
+# OD-D2 (4): an edge attach this long after its reservation is a slow GPU start, logged once.
+EDGE_ATTACH_SLOW_S = 60.0
+
+
+def attach_edge(sb, session_id, modal_session_id, envelope, reserved_at=None) -> dict:
+    """attach_inference_edge. `reserved_at` is the `time.monotonic()` at which the reservation
+    came back; an attach more than EDGE_ATTACH_SLOW_S later logs one WARNING with the session id
+    and the seconds, before the RPC (whatever the RPC answers, the start took that long)."""
+    if reserved_at is not None:
+        after_s = time.monotonic() - reserved_at
+        if after_s > EDGE_ATTACH_SLOW_S:
+            logger.warning("inference edge attach slow: session=%s after_s=%.1f", session_id, after_s)
     return _rpc(sb, "attach_inference_edge", {
         "p_session_id": session_id, "p_modal_session_id": modal_session_id, "p_edge_token_enc": envelope,
     })
@@ -669,7 +680,7 @@ def _retain_newest(sb, student_id) -> None:
 
 
 __all__ = [
-    "SESSION_MAX_S", "DAILY_CAP_S", "GLOBAL_CAP", "RESERVE_S", "EDGE_IDLE_S",
+    "SESSION_MAX_S", "DAILY_CAP_S", "GLOBAL_CAP", "RESERVE_S", "EDGE_IDLE_S", "EDGE_ATTACH_SLOW_S",
     "MODEL_REPO_RE", "SESSION_ID_RE", "MODAL_SESSION_ID_RE", "EDGE_TOKEN_RE",
     "END_REASON_DE", "EXIT_REASON", "new_token", "edge_seal", "edge_open", "visible_training",
     "resolve_model", "summary_from_config", "create_reservation", "attach_edge", "arm", "end_session",

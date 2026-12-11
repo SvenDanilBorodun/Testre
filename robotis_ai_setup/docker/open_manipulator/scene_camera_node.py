@@ -24,7 +24,8 @@ derivation, ``scene_split.py`` (COPY'd next to this file):
   encoded at ``--quality`` (95; the profile id names it), on
   ``/<name>/image_raw/compressed`` exactly as the ingest node publishes a
   camera (``format='jpeg'``, ``frame_id=<name>``, RELIABLE depth 5, stamped
-  with the wall clock at the read), and the camera's own JPEG at most
+  at the read with the monotonic clock plus one epoch offset taken when the
+  node starts, never with the wall clock), and the camera's own JPEG at most
   ``STUDIO_MAX_HZ`` times a second on ``STUDIO_TOPIC`` for Roboter Studio. A
   frame the check refuses — a truncated JPEG among them (decision D59) — is
   published on neither topic and counted in the state's ``dropped``.
@@ -132,6 +133,14 @@ class SceneCameraNode(Node):
         self._state_at = None
         self._announced = False
         self._controls_warned = False
+        # The capture stamp's clock (MA-2, release 2.41.10), the Windows GUI's
+        # capture_clock method: the monotonic clock plus ONE offset to the
+        # unix epoch, taken here once. The stamp stays unix-epoch nanoseconds
+        # on the wire, but a step of the wall clock (timesyncd on a board
+        # without a real-time clock) no longer moves it: a wall-clock stamp
+        # that stepped back 0.2 s put a wrong image into about a second of
+        # recorded slots.
+        self._epoch_offset_ns = time.time_ns() - time.monotonic_ns()
 
         self._scene_pub = self.create_publisher(
             CompressedImage, f'/{name}/image_raw/compressed',
@@ -204,7 +213,7 @@ class SceneCameraNode(Node):
         except Exception:  # noqa: BLE001 — a read that raises returned nothing (X-K1PI)
             ok, frame = False, None
         now = self._monotonic()
-        stamp_ns = time.time_ns()
+        stamp_ns = time.monotonic_ns() + self._epoch_offset_ns
         if not ok:
             frame = None
         with self._lock:

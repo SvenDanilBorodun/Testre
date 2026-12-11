@@ -278,5 +278,35 @@ class LeRobotDatasetWrapperBridgeTest(unittest.TestCase):
         self.assertIsNone(w.reset_buffer_accounting())
 
 
+
+THIN_DOCKERFILE = REPO_ROOT / 'robotis_ai_setup' / 'docker' / 'physical_ai_server' / 'Dockerfile'
+
+
+class TheBuildAssertsTheCheckpointSurface(unittest.TestCase):
+    """F1 (2026-12-11): every checkpoint is LeRobot's public finalize() and
+    resume() with the write settings the wrapper carries. A LeRobot bump that
+    renames a resume() parameter would build green and stop every recording
+    after its first episode (the reopen raises), so the thin Dockerfile's seam
+    step must assert exactly that surface — the names taken from the wrapper,
+    so a write setting added there without the assertion fails here."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.mod = _load_wrapper_module()
+        text = THIN_DOCKERFILE.read_text(encoding='utf-8')
+        start = text.index('RUN python3 -c "\\\nimport inspect; \\\nimport lerobot;')
+        cls.seam = text[start:text.index('\n\n', start)]
+
+    def test_resume_takes_the_root_and_every_write_setting(self):
+        line = next((ln for ln in self.seam.splitlines()
+                     if 'inspect.signature(LeRobotDataset.resume).parameters' in ln), None)
+        self.assertIsNotNone(line, 'the seam step does not assert LeRobotDataset.resume\'s parameters')
+        for name in ('root',) + self.mod._WRITE_SETTINGS:
+            self.assertIn(f"'{name}'", line, f'the seam step does not assert resume({name}=...)')
+
+    def test_finalize_is_asserted(self):
+        self.assertIn('callable(LeRobotDataset.finalize)', self.seam)
+
+
 if __name__ == '__main__':
     unittest.main()

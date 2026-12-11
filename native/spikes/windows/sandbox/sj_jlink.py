@@ -30,6 +30,7 @@ import eb_spike_sandbox  # noqa: E402
 import spike_common as sc  # noqa: E402
 
 ac = eb_spike_sandbox.load("appcontainer")
+broker = eb_spike_sandbox.load("broker")
 jdk = eb_spike_sandbox.load("jdk")
 job_mod = eb_spike_sandbox.load("job")
 s2 = eb_spike_sandbox.load("s02_appcontainer_jvm")
@@ -131,14 +132,14 @@ def body(spike, args, log):  # pragma: no cover - Windows only
                      *[os.path.join("src", f.replace("/", os.sep)) for f in files]])
         missing = missing_module(built.err + built.out)
         spike.check("smoke_compiles", "the runner's Java tree compiles with the image's javac in the AppContainer",
-                    f"rc {built.rc}" + (f"; missing: {missing}" if missing else ""), built.rc == 0,
+                    broker.rc_text(built)[:300] + (f"; missing: {missing}" if missing else ""), built.rc == 0,
                     built.tail(8)[:3900])
         if built.rc != 0:
             return
         smoke = run([jdk.exe(image, "java"), *s2.java_flags(run_dir), "-cp", classes, "edubotics.SmokeMain"])
         missing = missing_module(smoke.err + smoke.out)
         spike.check("smoke_main_passes", f"edubotics.SmokeMain prints {SMOKE_OK} in the AppContainer",
-                    f"rc {smoke.rc}; {'printed' if SMOKE_OK in smoke.out else 'not printed'}"
+                    f"{broker.rc_text(smoke)[:300]}; {'printed' if SMOKE_OK in smoke.out else 'not printed'}"
                     + (f"; missing: {missing}" if missing else ""),
                     smoke.rc == 0 and SMOKE_OK in smoke.out, smoke.tail(8)[:3900])
     finally:

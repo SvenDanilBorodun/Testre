@@ -836,6 +836,19 @@ class TheBrokerHelpers(unittest.TestCase):
                          "exited 0xC0000142; no output")
         self.assertTrue(broker.describe_run(ac.RunResult(None, "x", "", 9.0, True, None, 7)).startswith("stopped"))
 
+    def test_rc_text_never_says_rc_none(self):
+        # Sandbox run 48867783949: S2's javac rows and S-J's compile said "rc None" and lost the Win32 error.
+        broker, ac = _load("broker"), _load("appcontainer")
+        error = "OSError: [WinError 203] CreateProcessW failed (Win32 error 203)"
+        self.assertEqual(broker.rc_text(ac.RunResult(None, "", "", 0.0, False, None, None, error)),
+                         f"not started: {error}")
+        self.assertEqual(broker.rc_text(ac.RunResult(0, "", "", 0.1, False, None, 7)), "rc 0")
+        self.assertEqual(broker.rc_text(ac.RunResult(1, "", "x", 0.1, False, None, 7)), "rc 1")
+        self.assertTrue(broker.rc_text(ac.RunResult(None, "", "", 9.0, True, None, 7)).startswith("stopped"))
+        for name in ("s02_appcontainer_jvm.py", "sj_jlink.py"):
+            with self.subTest(spike=name):
+                self.assertNotRegex(_read(os.path.join(_SANDBOX, name)), r'f"[^"]*rc \{[a-z]+\.rc\}')
+
 
 class TheProbesThatRunAnywhere(unittest.TestCase):
     """The probe functions that touch nothing Windows-only, run here on real folders and sockets (inside

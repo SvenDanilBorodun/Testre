@@ -164,21 +164,25 @@ def body(spike, args, log):  # pragma: no cover - Windows only
         printed = hello is not None and "Größe ok" in hello.out
         program = "printed „Größe ok“" if printed else (hello.tail(2) if hello else "not run")
         spike.check("javac_compiles", "javac compiles in the AppContainer and the program prints UTF-8",
-                    f"javac rc {built.rc}; program {program}"[:380], built.rc == 0 and printed, built.tail(6)[:3900])
+                    f"javac {broker.rc_text(built)}; program {program}"[:380], built.rc == 0 and printed,
+                    built.tail(6)[:3900])
         if hello is not None:
             spike.metric("program_first_line_ms", hello.first_line_ms)
             warnings = [ln for ln in hello.err.splitlines() if JVM_WARNING.search(ln)]
             spike.check("no_hsperf_tmp_failure", "exit 0 and no JVM warning about PerfData or tmp",
-                        f"rc {hello.rc}; {len(warnings)} warning line(s)" + (f": {warnings[0]}" if warnings else ""),
+                        f"{broker.rc_text(hello)[:300]}; {len(warnings)} warning line(s)"
+                        + (f": {warnings[0]}" if warnings else ""),
                         hello.rc == 0 and not warnings)
 
         broken = run([javac, *javac_flags(run_dir), "Broken.java"])
         ok, observed = judge_error_text(broken.rc, broken.err + broken.out)
+        if broken.rc is None:                     # javac never ran: say why, never "rc None"
+            observed = broker.rc_text(broken)[:380]
         spike.check("javac_error_text", "javac's real report: Broken.java:<n>: error: cannot find symbol + symbol:",
                     observed, ok, (broken.err or broken.out)[:3900])
         local = run([javac, *javac_flags(run_dir, english=False), "Broken.java"])
         spike.info("javac_error_text_default_locale", (local.err or local.out).strip().splitlines()[0][:380]
-                   if (local.err or local.out).strip() else f"rc {local.rc}",
+                   if (local.err or local.out).strip() else broker.rc_text(local)[:380],
                    expected="recorded (javac in this machine's language; spec C passes -J-Duser.language=en)")
 
         if built.rc == 0:

@@ -2653,6 +2653,8 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
             self.get_logger().info(
                 f'Action data: {action}')
 
+            # predict() answers one action and no next row, so it goes alone at
+            # time 0 (F9; the cloud tick sends the plan's next row with it).
             action_pub_msgs = self.data_manager.data_converter.tensor_array2joint_msgs(
                 action,
                 self.joint_topic_types,
@@ -3012,8 +3014,11 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
                 return
             run.client.offer(frame, r.ticket.seq, r.ticket.obs_e)
         if r.action is not None:  # the SAME publish path as local inference (Rule §2)
+            # F9: with the plan's row for the next timestep, one frame later (None at the end
+            # of the queue: the row goes alone). A hold publishes nothing, as before.
             msgs = self.data_manager.data_converter.tensor_array2joint_msgs(
-                r.action, self.joint_topic_types, self.joint_order)
+                r.action, self.joint_topic_types, self.joint_order,
+                next_action=run.schedule.next_row())
             self.communicator.publish_action(joint_msg_datas=msgs)
         self._cloud_publish_status(
             run, TaskStatus.INFERENCING if run.schedule.last_adopt is not None

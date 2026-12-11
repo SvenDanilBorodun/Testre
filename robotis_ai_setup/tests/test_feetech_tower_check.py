@@ -356,8 +356,11 @@ class AReadingTheDeadZoneLeavesOutsideItsWindowIsJudged(unittest.TestCase):
 class TheAcceptanceSetThroughTheDriversWindow(unittest.TestCase):
     """The acceptance set is judged against the fixture's range; the driver judges against its EEPROM window. Every
     start lies within that window or within its dead-zone tolerance of it, so the window decides no verdict: the
-    16 starts lying with joint 2 at 3.1416, a tick beyond tick 4095, get the fixture's verdict from the driver's
-    window too (before the tolerance they were unjudgeable there)."""
+    16 starts lying with joint 2 at 3.1416, the fixture's rounding of π and a tick beyond tick 4095, get the
+    fixture's verdict from the driver's window too (before the tolerance they were unjudgeable there). No field
+    effect: a real servo reads at most tick 4095 (provisioning clears phase bit 4) and past it wraps to about −π,
+    still refused, and a limp V1 resting on its +π stop (tick ≥ 4056) is refused by the torque-on edge refusal
+    before the tower check runs."""
 
     def test_every_start_outside_the_window_gets_the_fixtures_verdict(self):
         tol = _api('TOWER_WINDOW_TOLERANCE_RAD')

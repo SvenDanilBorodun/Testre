@@ -807,3 +807,16 @@ ENV PYTHONPATH= \
     SCP_UPLOAD_PASS= \
     SCP_UPLOAD_USER= \
     SCP_UPLOAD_URL=
+
+# The HF `datasets` reader's cache lives in the container, never in the
+# persistent huggingface_cache volume (F1 follow-up, 2026-12-11). Every
+# per-episode checkpoint (LeRobot's resume()) and every integrity check loads
+# the episode table through datasets.Dataset.from_parquet, which writes an
+# Arrow copy here keyed by the file set; a checkpoint always sees a new file
+# set, so the copies are never reused (about 1.5 KB x N^2 for a dataset grown
+# to N episodes). In the container's writable layer they go with the container
+# (`compose down` on Windows, stop + rm -f on the Pi); a miss only rebuilds the
+# copy from the dataset's own files. Not under /root/.cache/huggingface (the
+# volume) and not on a tmpfs (RAM under mem_limit). An image ENV, never a
+# compose key; tests/test_datasets_cache_container_local.py holds both.
+ENV HF_DATASETS_CACHE=/var/cache/edubotics/hf-datasets

@@ -1,0 +1,253 @@
+# Copyright 2026 Sven Danil Borodun (EduBotics). All rights reserved.
+#
+# Proprietary and confidential. Licensed under the EduBotics End-User
+# Licence Agreement; see LICENSE at the repository root.
+"""Bench VR: the V1's hardware facts and the product-level gates, as records (spec B, B02; appendix proofs §2;
+the gates and their expectations are ``docs/v1-hardware-bringup.md``'s).
+
+On the pilot V1 on its plain adapter, the arm LIMP throughout (nothing here switches torque on or writes a goal):
+
+- ``--gate VR1`` and ``--gate VR3`` (one procedure, two records): ids 1–6 answer and 7 and 8 stay silent, each
+  servo's model against the design (STS3215 on 1/4/5/6, STS3250 on 2/3); then, joint by joint, the operator
+  turns the limp joint by hand about 20° toward its URDF-positive direction (the claw: opening) — VR1 is which
+  servo's reading changed (the order), VR3 whether its tick rose (the sign, +1 by design).
+- ``--gate VR4``: the provisioning tool's own ``--dry-run`` read-back on the jigged arm (``provision(...,
+  dry_run=True)``, run through the bench's bus, whose EEPROM fence refuses any write), beside each servo's
+  current EEPROM window and the designed one.
+- ``--gate VR9``: the base geometry by caliper — joint 1's axis above the table (design 50.2 mm).
+- ``--gate VR11``: joint 4 jogged to ±110° under today's product (Roboter Studio) — entered here.
+- ``--gate VR16``: the claw's gear ratio: the limp claw opened by hand and held, its servo read, both blades'
+  angles by protractor (design 18:19).
+- ``--manual VR5`` (VR6, VR7, VR8, VR10, VR12, VR13, VR14, VR15): a gate run under today's WSL product, its
+  outcome and values entered and recorded (no bench hardware access; ``--port`` is not opened).
+
+Proposed bars: VR1 the design layout; VR3 every sign +1; VR9 within ±1.0 mm of 50.2 mm; VR11 no contact;
+VR16 the ratio within ±0.03 of 18/19. VR4 and the manual gates have none (the record is the evidence).
+
+    python native/bench/vr_checks.py --bench --port COM7 --gate VR1 --gate VR3 --arm-serial V1-0001
+    python native/bench/vr_checks.py --manual VR6 --arm-serial V1-0001
+"""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import io
+import math
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+from lib import bench_bus, driver_ast, record  # noqa: E402
+
+BENCH_GATES = ("VR1", "VR3", "VR4", "VR9", "VR11", "VR16")
+MANUAL_GATES = ("VR5", "VR6", "VR7", "VR8", "VR10", "VR12", "VR13", "VR14", "VR15")
+ARM_IDS = (1, 2, 3, 4, 5, 6)
+SILENT_IDS = (7, 8)
+MOVE_MIN_TICKS = 40                  # a hand turn of ~20° moves ~230 ticks; 40 (3.5°) is the least that counts
+BASE_HEIGHT_MM = 50.2
+BAR_BASE_MM = 1.0
+CLAW_RATIO = 18 / 19
+BAR_CLAW_RATIO = 0.03
+PROVISION_TIMEOUT_S = 0.2            # the provisioning tool's own reply timeout (its main())
+
+
+def design_models(fb):
+    """The V1's servo models by id, as the bring-up sheet expects them (VR1)."""
+    big, small = fb.STS3250_MODEL_NUMBER, fb.STS3215_MODEL_NUMBER
+    return {1: small, 2: big, 3: big, 4: small, 5: small, 6: small}
+
+
+def _ticks(bus):
+    fb = bus.fb
+    replies = bus.sync_read(fb.REG_PRESENT_POSITION, 2, list(ARM_IDS))
+    return {sid: fb.decode_sign_magnitude(fb.from_le16(*data), 15) for sid, (_e, data) in replies.items()}
+
+
+def order_and_signs(bus, driver, ask):
+    fb = bus.fb
+    answered = [sid for sid in ARM_IDS + SILENT_IDS if bus.ping(sid)]
+    models = {sid: bus.read_u16(sid, fb.REG_MODEL_NUMBER) for sid in ARM_IDS if sid in answered}
+    moves = []
+    for index, name in enumerate(driver["JOINT_NAMES"]):
+        before = _ticks(bus)
+        ask(f"Joint {index + 1} ({name}): turn it by hand about 20° toward its positive direction "
+            f"({'opening' if index == len(ARM_IDS) - 1 else 'see the bring-up sheet'}), hold it there, press Enter ")
+        after = _ticks(bus)
+        diffs = {sid: after[sid] - before[sid] for sid in ARM_IDS if sid in before and sid in after}
+        moved = max(diffs, key=lambda sid: abs(diffs[sid])) if diffs else None
+        delta = diffs.get(moved, 0)
+        moves.append({"joint": index + 1, "name": name, "moved_id": moved if abs(delta) >= MOVE_MIN_TICKS else None,
+                      "delta_ticks": delta, "diffs": {str(k): v for k, v in diffs.items()}})
+    return answered, models, moves
+
+
+def judge_order(answered, models, moves, fb):
+    failures = []
+    if sorted(a for a in answered if a in ARM_IDS) != list(ARM_IDS):
+        failures.append(f"ids answering: {answered}")
+    if any(sid in answered for sid in SILENT_IDS):
+        failures.append(f"an id beyond 6 answered: {[s for s in answered if s in SILENT_IDS]}")
+    for sid, model in design_models(fb).items():
+        if models.get(sid) != model:
+            failures.append(f"servo {sid}: model {models.get(sid)}, the design has {model}")
+    for move in moves:
+        if move["moved_id"] != move["joint"]:
+            failures.append(f"joint {move['joint']}: servo {move['moved_id']} moved")
+    return failures
+
+
+def judge_signs(moves):
+    return [f"joint {m['joint']}: the tick fell ({m['delta_ticks']})" for m in moves
+            if m["moved_id"] is not None and m["delta_ticks"] < 0] + \
+           [f"joint {m['joint']}: no servo moved by {MOVE_MIN_TICKS} ticks" for m in moves if m["moved_id"] is None]
+
+
+def provision_dry_run(bus, serial):
+    """The provisioning tool's ``provision(..., dry_run=True)`` on ``bus``: ``(record or None, its output, the
+    error that stopped it or None)``."""
+    tool = driver_ast.load_tool()
+    spec = tool.apply_arm_spec("v1")
+    signs = (1,) * len(tool.SERVO_IDS)
+    out = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(out):
+            result = tool.provision(bus, serial, signs, spec, dry_run=True)
+    except (SystemExit, ValueError, bus.fb.FeetechBusError) as exc:
+        return None, out.getvalue(), str(exc)
+    return result, out.getvalue(), None
+
+
+def windows(bus, driver):
+    fb = bus.fb
+    out = {}
+    for sid, limits, sign in zip(driver["SERVO_IDS"], driver["JOINT_LIMITS_RAD"], driver["JOINT_SIGNS"]):
+        try:
+            current = [bus.read_u16(sid, fb.REG_MIN_POSITION_LIMIT), bus.read_u16(sid, fb.REG_MAX_POSITION_LIMIT)]
+        except fb.FeetechBusError:
+            current = None
+        out[str(sid)] = {"eeprom": current, "designed": list(fb.position_limit_window(*limits, sign))}
+    return out
+
+
+def _number(text):
+    try:
+        value = float(text.strip().replace(",", "."))
+    except ValueError:
+        return None
+    return value if math.isfinite(value) else None
+
+
+def claw_ratio(bus, driver, ask):
+    fb = bus.fb
+    claw = driver["SERVO_IDS"][-1]
+    ask("Open the limp claw by hand to about half (45°) and hold it there, press Enter ")
+    tick = fb.decode_sign_magnitude(bus.read_u16(claw, fb.REG_PRESENT_POSITION), 15)
+    rl = driver["tick_to_rad"](tick, driver["JOINT_SIGNS"][-1])
+    rl_deg = _number(ask("The driven blade's (RL) angle from closed, by protractor (°): "))
+    lf_deg = _number(ask("The other blade's (LF) angle from closed, by protractor (°): "))
+    ratio = None if not rl_deg or lf_deg is None else lf_deg / rl_deg
+    return {"claw_tick": tick, "rl_servo_deg": round(math.degrees(rl), 2), "rl_deg": rl_deg, "lf_deg": lf_deg,
+            "ratio": ratio}
+
+
+def bench_gates(bus, args, ask):
+    """The bench gates asked for: ``{gate: (summary, failures, bar, tables)}`` (failures None: no bar)."""
+    fb = bus.fb
+    driver = driver_ast.load_driver(fb)
+    out = {}
+    if {"VR1", "VR3"} & set(args.gate):
+        answered, models, moves = order_and_signs(bus, driver, ask)
+        base = {"answered_ids": answered, "models": {str(k): v for k, v in models.items()}, "moves": moves}
+        rows = [[m["joint"], m["name"], m["moved_id"], m["delta_ticks"]] for m in moves]
+        table = {"moves": (["joint", "name", "moved_id", "delta_ticks"], rows)}
+        if "VR1" in args.gate:
+            out["VR1"] = (base, judge_order(answered, models, moves, fb),
+                          {"ids": list(ARM_IDS), "silent": list(SILENT_IDS),
+                           "models": {str(k): v for k, v in design_models(fb).items()}, "order": "id = joint"},
+                          table)
+        if "VR3" in args.gate:
+            out["VR3"] = (base, judge_signs(moves), {"signs": [1] * len(ARM_IDS)}, table)
+    if "VR4" in args.gate:
+        result, printed, error = provision_dry_run(bus, args.arm_serial)
+        summary = {"dry_run": result, "stopped_by": error, "windows": windows(bus, driver)}
+        out["VR4"] = (summary, None, {}, {"dry_run_output": (["line"], [[line] for line in printed.splitlines()])})
+    if "VR9" in args.gate:
+        mm = _number(ask(f"Joint 1's axis above the table, by caliper (mm; design {BASE_HEIGHT_MM}): "))
+        failures = [] if mm is not None and abs(mm - BASE_HEIGHT_MM) <= BAR_BASE_MM else [f"{mm} mm"]
+        out["VR9"] = ({"joint1_axis_mm": mm, "design_mm": BASE_HEIGHT_MM}, failures,
+                      {"design_mm": BASE_HEIGHT_MM, "tolerance_mm": BAR_BASE_MM}, {})
+    if "VR11" in args.gate:
+        plus = ask("Joint 4 jogged to +110° in Roboter Studio: did link 4 touch link 3? (y/n) ").strip().lower()[:1]
+        minus = ask("Joint 4 jogged to −110°: did anything touch? (y/n) ").strip().lower()[:1]
+        gap = _number(ask("The smallest gap seen at +110° (mm; CAD 4.2), or Enter: "))
+        failures = [f"contact at {side}" for side, answer in (("+110°", plus), ("-110°", minus)) if answer != "n"]
+        out["VR11"] = ({"contact_plus": plus == "y", "contact_minus": minus == "y", "gap_plus_mm": gap}, failures,
+                       {"contact": False}, {})
+    if "VR16" in args.gate:
+        facts = claw_ratio(bus, driver, ask)
+        ratio = facts["ratio"]
+        failures = [] if ratio is not None and abs(ratio - CLAW_RATIO) <= BAR_CLAW_RATIO else [f"ratio {ratio}"]
+        out["VR16"] = (facts, failures, {"ratio": round(CLAW_RATIO, 6), "tolerance": BAR_CLAW_RATIO}, {})
+    return out
+
+
+def manual_gate(gate, ask):
+    outcome = ask(f"{gate} under today's product (docs/v1-hardware-bringup.md): the outcome (pass/fail): ").strip()
+    values = ask("The measured values (free text, e.g. joint3_ticks=131; …): ").strip()
+    return {"outcome": outcome.lower(), "values": values}
+
+
+def write(gate, args, started_at, summary, failures, bar, tables, script):
+    verdict = "no_bar" if failures is None else ("fail" if failures else "pass")
+    if failures:
+        summary = dict(summary, failures=failures)
+    folder = record.write_record(gate, script, started_at=started_at, rig=record.rig(args), firmware=None,
+                                 parameters={"gate": gate, "port": getattr(args, "port", None)}, summary=summary,
+                                 proposed_bar=bar, verdict=verdict, raw_tables=tables, notes=args.notes,
+                                 records_dir=args.records_dir)
+    print(f"{gate}: verdict by script {verdict}" + "".join(f"\n  - {f}" for f in failures or ()) +
+          f"\nrecord: {folder}", flush=True)
+    return verdict
+
+
+def run(bus, args, started_at, ask=input, script=__file__):
+    verdicts = {}
+    if args.manual:
+        verdicts[args.manual] = write(args.manual, args, started_at, manual_gate(args.manual, ask), None, {}, {},
+                                      script)
+        return verdicts
+    for gate, (summary, failures, bar, tables) in bench_gates(bus, args, ask).items():
+        verdicts[gate] = write(gate, args, started_at, summary, failures, bar, tables, script)
+    return verdicts
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--port", help="the plain adapter's port (Windows: COMn); not for --manual")
+    ap.add_argument("--bench", action="store_true", help="I am at the bench (required for the --gate checks)")
+    ap.add_argument("--gate", action="append", choices=BENCH_GATES, default=[])
+    ap.add_argument("--manual", choices=MANUAL_GATES)
+    record.add_rig_arguments(ap)
+    args = ap.parse_args(argv)
+    if bool(args.gate) == bool(args.manual):
+        ap.error("either --gate … (bench) or --manual VRn")
+    started_at = record.utc_now()
+    if args.manual:
+        verdicts = run(None, args, started_at)
+    else:
+        if not args.port:
+            ap.error("--port is required for the bench gates")
+        bench_bus.require_bench(args)
+        bus = bench_bus.open_bus(args.port, timeout_s=PROVISION_TIMEOUT_S if "VR4" in args.gate
+                                 else bench_bus.DRIVER_TIMEOUT_S)
+        try:
+            verdicts = run(bus, args, started_at)
+        finally:
+            bus.close()
+    return 0 if all(v != "fail" for v in verdicts.values()) else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

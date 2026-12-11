@@ -4,7 +4,16 @@ Bench-only tools for the owner. Nothing here is product code: the app never impo
 Every bar a script prints is a **proposal**; the owner approves or changes it at its gate, and the
 approval is a sign-off file `native/bench/signoffs/<gate>-<n>.json` that the build session writes
 only from an explicit owner message (appendix proofs §1.3). Records land in
-`native/bench/records/phase1/<record_id>/` (`record.json` + `raw/*.csv.gz`); commit them.
+`native/bench/records/phase1/<record_id>/` (`record.json` + `raw/*.csv.gz`); commit them. Every record
+is checked against `schema/bench-record-1.json` before it is written (`lib/record.py`); a script whose
+record would not validate stops and writes nothing.
+
+Two kinds of session: **the HAT** (sections 1–5: the `diag` firmware, B1, B3, S13c; spec B's B03) and
+**today's V1 on its plain adapter** (sections 6–13: RG-H1, B2, B7, B9, the VR checks; and on today's WSL
+product X7 and the OMX's teleop lag; spec B's B02). The V1 scripts run today's driver code — its probe,
+its torque-on guards, its floor and tower checks, its read tick and its goal writes — extracted from the driver
+file and reused (`lib/driver_ast.py`, `lib/bench_arm.py`), so the bench behaves like the product; the one
+re-typed piece, one iteration of the driver's write loop, is held byte-equal to that loop by a test.
 
 ## Safety, every session
 
@@ -19,8 +28,12 @@ only from an explicit owner message (appendix proofs §1.3). Records land in
 - A machine with Docker for the build (the pinned ESP-IDF image is pulled by digest the first time,
   about 13 GB).
 - The bench PC (Windows 11): Python 3.12 or newer, then `python -m pip install pyserial esptool==5.6.0`
-  (esptool 5.6.0 is the version in the pinned image).
+  (esptool 5.6.0 is the version in the pinned image); for the analysers (`teleop_lag.py`,
+  `x7/x7_analyze.py`) also `numpy==1.26.4`, the server image's.
 - HAT (A) #1, the V1 follower on its bus, the 12 V supply.
+- For sections 6–12: the pilot V1 on its plain adapter (the Waveshare Bus Servo Adapter (A)); for the fall
+  record and X7 the tower kit; for B7 and B9 a loose STS3215 and a loose STS3250; for OMX-LAG today's OMX
+  rig.
 
 ## 1. Build the diag firmware
 
@@ -98,6 +111,145 @@ python native/bench/s13c_echo_latency.py --port COM5 --driver usbser --pc-model 
 10 000 echoes of 64 bytes. Run it on the school PC and on the slowest laptop; if Windows installed
 WCH's CH343SER driver for the port, run it once under each driver (`--driver`). Proposed bar:
 p99 < 5 ms.
+
+## 6. Today's V1 on its plain adapter — before every session
+
+- **Stop today's product first** („Umgebung stoppen", or close EduBotics): while it runs, the adapter is
+  attached to WSL by usbipd and Windows cannot open it, and the product's driver owns the bus — nothing else
+  may master it. The adapter then shows as a COM port in Device Manager (CH343, `1A86:55D3`).
+- Every script that touches hardware needs `--bench` (it refuses, and opens nothing, without it) and opens
+  the port exclusively, with DTR and RTS low, the way the arm link does.
+- Every V1 script ends by switching the torque off — normally, on an error, on Ctrl+C or when the window is
+  closed — and the arm then falls limp where it stands (from HOME it tips forward). At a normal end the script
+  asks first, so you can support it; on an error it does not wait. If a torque-off fails the script says so in
+  capitals: switch off the 12 V supply then, before touching the arm.
+- Pass the rig with every run: `--arm-serial V1-0001 --supply "12 V 10 A, XT60, 15 A fuse" --pc-model …
+  --os-build … --cpu … --ram-gb … --power mains`. `--notes "…"` for anything else.
+
+## 7. RG-H1 — the V1 holding HOME, 15 min and 2 h, and the limp fall (`rg_h1_hold_home.py`)
+
+```
+python native/bench/rg_h1_hold_home.py --bench --port COM7 --tower-kit --arm-serial V1-0001
+```
+
+The script probes, energises and glides to HOME exactly as the product's activation does (the driver's
+floor check; with `--tower-kit` its tower check too: mount the kit for the fall), then holds for 2 hours.
+Have the meter on the 12 V input: type its current in amperes and Enter when the script asks (start,
+15 minutes, end) — any line you type during the hold is kept with its time. Ctrl+C ends the hold early;
+the record is still written (and fails the 2-hour bar).
+
+Then the limp fall, three times (HOME, the observation pose, a far reach at the zone's edge): the script
+drives the arm there, tells you which way the driver expects it to fall, and waits. Start the 60 fps video,
+put a hand **near, not on** the arm, nobody beside its fall direction, press Enter: the torque goes off and
+the fall is recorded. Answer whether it touched the tower kit, lay the arm forward on the table, press Enter
+for the next one. `--part hold` or `--part fall` runs only one half. Proposed bars: servo 3 ≤ 1.5 A,
+servos 2–4 ≤ 60 °C, no overload or over-current flag, no unexpected Torque_Enable 0 over the 2 hours; the
+fall has no bar (you read it before signing off the idle torque-off). Keep the video with the record's id.
+
+## 8. B2 — power (`b2_power.py`)
+
+```
+python native/bench/b2_power.py --bench --port COM7 --profile stress --arm-serial V1-0001
+python native/bench/b2_power.py --bench --port COM7 --profile blocked --joint 3 --b2b-p999-a <B2b's p99.9>
+python native/bench/b2_power.py --bench --port COM7 --profile leader-hotplug
+```
+
+- `stress` (B2b): 10 minutes of program-like moves through every joint and the claw. Watch the meter and
+  the IR thermometer; the script asks at the end for the input current's p99.9 (or peak) and the connector's
+  temperature rise. Bars: no servo reset, every servo ≥ 10.8 V, supply rating ≥ 1.25 × p99.9 (≥ 8 A), rise
+  ≤ 30 K.
+- `blocked` (B2c): fix a padded block so joint 2 or 3 (`--joint`, `--direction`) is stopped within 0.4 rad;
+  the script asks before it moves, drives slowly into it, watches the blocked servo every tick for the move and
+  5 s more, then switches the torque off. Bar: no other servo resets; the fuse proposal is the next standard
+  value ≥ 1.5 × B2b's p99.9 and below the XT60's 60 A.
+- `leader-hotplug` (B2d, needs the leader): the follower holds HOME; plug and unplug the leader's USB and
+  12 V 10 times, typing `plug` or `unplug` and Enter at each. Bars: no follower reset, dip ≤ 0.5 V.
+
+## 9. B7 — does a goal write energise a limp servo? (`b7_goal_write_autotorque.py`)
+
+One **loose** servo alone on the adapter, nothing on its horn (the script refuses anything else — never the
+assembled arm). Run it once with the STS3215, once with the STS3250:
+
+```
+python native/bench/b7_goal_write_autotorque.py --bench --port COM7 --arm-serial loose-STS3215
+```
+
+It writes the driver's seed block while the servo is limp, then narrows the servo's position window (the
+one EEPROM write of the bench, not locked, restored at the end) and writes a goal outside it; it reads
+Torque_Enable each time. The answer (`off`, `out_of_window` or `always`) goes into the bus simulator.
+
+## 10. B9 — the register dump (`b9_register_dump.py`)
+
+Read only. Plug in both HAT sockets and the adapter first (their USB descriptors are recorded):
+
+```
+python native/bench/b9_register_dump.py --bench --port COM7 --servos loose --arm-serial factory-STS3215
+python native/bench/b9_register_dump.py --bench --port COM7 --servos loose --arm-serial factory-STS3250
+python native/bench/b9_register_dump.py --bench --port COM7 --servos arm --arm-serial V1-0001 --hat-port COM5
+```
+
+`--hat-port` adds `esptool chip-id` and `flash-id` of the HAT (it resets the ESP32 into its download mode
+and back).
+
+## 11. VR — the V1's hardware facts (`vr_checks.py`)
+
+The arm stays limp. `docs/v1-hardware-bringup.md` says what each gate expects.
+
+```
+python native/bench/vr_checks.py --bench --port COM7 --gate VR1 --gate VR3 --arm-serial V1-0001
+python native/bench/vr_checks.py --bench --port COM7 --gate VR4 --arm-serial V1-0001     # arm on the jig
+python native/bench/vr_checks.py --bench --port COM7 --gate VR9 --gate VR11 --gate VR16 --arm-serial V1-0001
+python native/bench/vr_checks.py --manual VR6 --arm-serial V1-0001
+```
+
+- VR1 + VR3: for each joint the script asks you to turn it by hand about 20° in its positive direction
+  (the claw: open) and hold it; it records which servo moved (the order) and whether its tick rose (the sign).
+- VR4: the provisioning tool's `--dry-run`, through the bench's bus (it refuses any write), beside each
+  servo's current window.
+- VR9 (caliper: joint 1's axis above the table), VR11 (joint 4 jogged to ±110° in Roboter Studio — under the
+  product, so run that first), VR16 (open the limp claw by hand to about half and hold it; the script reads
+  the servo, you read both blades by protractor).
+- `--manual VR5|VR6|VR7|VR8|VR10|VR12|VR13|VR14|VR15`: a gate you ran under today's product; enter its outcome
+  and values.
+
+## 12. X7 — program moves next to the camera tower, on today's product (`x7/`)
+
+The V1 with the tower kit installed and a valid arm check (or the camera-only record — note which), in
+today's WSL product. Nothing here changes the product; the recorder only listens.
+
+1. In Roboter Studio open a new Blockly program and load `native/bench/x7/x7_legs.json` with „Importieren":
+   HOME, the observation pose by „Solange Würfel sichtbar" over an **empty** table, the claw opened and
+   closed, and ten „bewege zu" Positions at the research's hover targets (the legs of
+   `sim/program_path2.py`). Save it.
+2. Copy the bench into the server container (from WSL, the repository's folder; for example):
+   `wsl -d EduBotics -- docker cp /mnt/c/<path-to-repo>/native/bench physical_ai_server:/tmp/edubotics-bench`
+3. Start the recorder, then the program at the run bar's tempo 1; Ctrl+C after the program ended:
+   ```
+   wsl -d EduBotics -- docker exec -it physical_ai_server bash -lc 'source /opt/ros/jazzy/setup.bash && \
+       source /root/ros2_ws/install/setup.bash && \
+       python3 /tmp/edubotics-bench/x7/x7_record.py --out /tmp/x7/tempo1 --tempo 1'
+   ```
+   Again with tempo 2 (`--out /tmp/x7/tempo2 --tempo 2`). Hand near the 12 V switch throughout.
+4. Copy the recordings out (`docker cp physical_ai_server:/tmp/x7 …`) and analyse them where numpy 1.26 is,
+   with this repository checked out at the release the robot runs:
+   ```
+   python native/bench/x7/x7_analyze.py x7/tempo1 x7/tempo2 --calibration arm_check --arm-serial V1-0001
+   ```
+   Proposed bar: on every leg `d_min` ≥ −1.0 mm and `sweep` ≤ 13 mm (the research predicts tempo 1 passes,
+   tempo 2 fails). A refusal by the product's own tower guard during the program is a result too — note it.
+
+## 13. OMX-LAG — the OMX's teleop lag, the baseline (`omx/record_teleop_pair.py`, `teleop_lag.py`)
+
+On today's OMX rig with today's product: activate the robot, copy the bench in as in X7 step 2, then three
+runs of 60 s of free teleop, every joint through at least 0.5 rad:
+
+```
+wsl -d EduBotics -- docker exec -it physical_ai_server bash -lc 'source /opt/ros/jazzy/setup.bash && \
+    python3 /tmp/edubotics-bench/omx/record_teleop_pair.py --out /tmp/omx-lag/run1 --seconds 60'
+python native/bench/teleop_lag.py omx-lag/run1 omx-lag/run2 omx-lag/run3 --arm-serial OMX-01 --pc-model "…"
+```
+
+No bar: the per-joint lag, its median over the joints and the p95 are the baseline the V1's is judged against.
 
 ## After the session
 

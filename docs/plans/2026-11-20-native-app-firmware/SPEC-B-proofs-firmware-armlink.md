@@ -90,8 +90,8 @@ the text: **N2** — B14 gains reviewer E's C1 (the handover bound follows TELEO
 50 or with the tracker, 0.10 rad at 254 without it), C2 (PREPARE reports the leader's speed over 200 ms; the engine's
 stillness wait and at most two retries are spec C's C5-02) and C3 (a pluggable relay tick source, timer or
 STATE-clocked, `sys.setswitchinterval(0.0005)`, a `RealProcess` timing test; B17's X12 measures both, BC-4, OD-E4).
-**OD-E6** — no `Acceleration` cell moves to 254 before C1 is in force and the chunk-join fix is in (today's driver:
-the fleet's F2; the app: spec C's C6-01b, one rail message per move); §5, §9 and appendix protocol §5.2 say so.
+**OD-E6** — no `Acceleration` cell moves to 254 before C1 is in force and the chunk-join fix is in (F2: the shared `chunked_publish` starts every chunk after the first at the previous goal, on `main` for both products — built on `fix/dpr-motion-joins`, `d334791c`, not merged when this was written; spec C's C6-01b then sends one message per move in the app);
+§5, §9 and appendix protocol §5.2 say so.
 **N7 (O10 decided)** — B16's compiled scope becomes {TELEOP, PROGRAM} in the first build after X11 shows 0 false
 trips on 50 grasp and descend legs (BC-6); SETPOINT stays off; B16, §5, §9, appendix proofs X11. **From round 2's
 builders:** B02 (built, `5040a007` on `feat/native-r2-b02`, not merged when this was written) provides
@@ -1516,6 +1516,9 @@ class per test module (`…RealProcess…`) with loose bounds (± 200 ms, p99 on
   producer under the motion epoch); three changes:
   - **C1 — the handover bound follows TELEOP's register.** `teleop.py::handover_bound_rad(accel, tracker_on)` is the
     one rule: 0.30 rad while `accel` is 50 or `tracker_on`; 0.10 rad when `accel` is 254 and the tracker is off.
+    It is TOTAL and fails strict (fix round): 0.30 rad only for `accel == 50` (an int) or `tracker_on is True`; every
+    other input — 254, any other register value, a non-integer, `None`, an unknown features bit before the first
+    HELLO_ACK — gives 0.10 rad, so no input ever loosens the bound.
     `accel` is `arm_spec.ACCELERATION_TELEOP` (the compiled table, which the `ARM_SPEC` hash proves equal on the
     board), `tracker_on` the session's HELLO_ACK `features` bit 0, re-read after every new board session. Why: with
     the tracker off TELEOP writes the leader reading at once, so the gap the glide left becomes one step — 0.30 rad
@@ -1530,25 +1533,31 @@ class per test module (`…RealProcess…`) with loose bounds (± 200 ms, p99 on
   - **C2 — the leader's stillness.** `teleop_prepare()` reads the mapped leader 20 times at the relay's 10 ms period
     after its fingerprint reads (≈ 0.2 s; READ and SYNC_READ only, the leader-bus rule) and answers
     `TeleopPrep.leader_speed_rad_s`: per joint |mean of the newest three readings − mean of the oldest three| divided
-    by their time difference (an end-to-end estimate, so a leader's 1–2 tick noise reads ≤ 0.02 rad/s where
-    consecutive differences would read 0.3), six floats; `None` without a leader (no read, as today). The engine
-    plans the sync glide only from a still leader and repeats PREPARE + glide + `teleop_on` at most twice more on
-    `teleop_not_synced` — its bar, its wait and its German hint are spec C's (C5-02). `I_REPLY`'s teleop_prepare
+    by their time difference (an end-to-end estimate: a leader at rest with uniform ±1-tick noise reads at most
+    0.018 rad/s, with uniform ±2-tick noise up to 0.036 and with Gaussian σ 2 ticks up to 0.075, where consecutive
+    differences would read 0.3 — the critic's simulation of this estimator, fix round), six floats; `None` without a
+    leader (no read, as today). The engine plans the sync glide only from a still leader and repeats PREPARE + glide
+    + `teleop_on` at most twice more on `teleop_not_synced` — its bar (0.05 rad/s), its wait (5 s) and its German
+    hint are spec C's (C5-02); **the bar and the wait are ASSUMPTIONS until B17's X12** records this estimate for the
+    real leader at rest on the table AND held still by a student's hand, and the owner signs the values. `I_REPLY`'s teleop_prepare
     payload gains `leader_speed f64[6]` (appendix protocol §3.8; NaN × 6 without a leader).
   - **C3 — the relay's clock.** `teleop.py` takes a tick source: `TimerTick` (every 10 ms on the PC's timer, the
     design so far) or `StateTick` (one leader read per board STATE received, i.e. on the board's own 100 Hz cycle,
     so a free-running PC timer cannot drift in phase against it and drop or double frames in the board's latest-wins
     inbox, E's m2). The compiled constant `RELAY_TICK = 'timer'` ships until B17's X12 run measures both (BC-4:
     10 min each, slowest laptop minimised, STATE at 100 Hz, IPC traffic on) and `O8.json` names the one that
-    passes; changing it is a one-line commit (OD-E4). `__main__` calls `sys.setswitchinterval(0.0005)` before it
+    passes reviewer E's bar — p99 period error ≤ 2 ms AND at most 0.1 % of board cycles that receive 0 or 2 new
+    frames; both pass → the timer stays; neither passes → the variant with the lower count of such cycles ships and
+    the owner is told —; changing it is a one-line commit (OD-E4). `__main__` calls `sys.setswitchinterval(0.0005)` before it
     starts any thread (CPython's 5 ms default lets the reader and IPC threads hold the GIL across a relay tick).
   Also written down (E's recommendations): a relay read in which any leader servo does not answer sends nothing — the
   board holds its last goal and the TELEOP stream watchdog (appendix protocol §5.5) latches `teleop_lost` after
   `T_STREAM` (1.0 s; a CONFIG may only tighten it); never a guessed setpoint. The recorded action is the UNCLAMPED mapped leader reading,
   as LeRobot itself records teleop: `lerobot_record.py::record_loop` sets `action_values = act_processed_teleop`
   BEFORE `robot_action_processor` and `robot.send_action`'s clip, in 0.5.1 and in 0.6.1 (CONFIRMED by reading both
-  sources; reviewer E's „LeRobot records the sent, clipped action" holds only for its policy branch, so it is not
-  folded). Inference rows pass the same arm-link clamp as teleop setpoints, so training and run keep one convention
+  sources). Reviewer E's „LeRobot records the sent, clipped action" is not folded: it holds for no branch — 0.5.1's
+  policy branch, too, records `robot_action_to_send` BEFORE `send_action`'s `max_relative_target` clip, and 0.6.1's
+  `record_loop` has no policy branch at all (policies run in `lerobot-rollout`). Inference rows pass the same arm-link clamp as teleop setpoints, so training and run keep one convention
   (spec C's C5-01 owns the dataset seam).
 - **dependsOn** [B13]. **externalGates** S11 (timer primitive) and S13c (latency) results inform the relay loop
   primitive; the slow-laptop runs happen in B17.
@@ -1634,10 +1643,13 @@ class per test module (`…RealProcess…`) with loose bounds (± 200 ms, p99 on
   10. Revision 10 (C1), `Proximity::test_bound_follows_register`: with `ACCELERATION_TELEOP` 50 (today) and either
      `features` bit, the claw 0.29 rad from the mapped leader passes and 0.31 rad is refused `teleop_not_synced`;
      with the arm link's copy of `ACCELERATION_TELEOP` patched to 254 and bit 0 clear, 0.09 rad passes and 0.11 rad
-     is refused; with 254 and bit 0 set, 0.29 rad passes; PREPARE's `leader_out_of_range` uses the same bound; an AST
-     check finds the literals 0.30 and 0.10 in `teleop.py` only inside `handover_bound_rad`.
+     is refused; with 254 and bit 0 set, 0.29 rad passes; PREPARE's `leader_out_of_range` uses the same bound;
+     `handover_bound_rad` answers 0.10 for `accel` 100, `50.0`, `"50"` and `None` and for `tracker_on` `1`, `None`
+     (fix round: total, strict); an AST check finds the literals 0.30 and 0.10 in `teleop.py` only inside
+     `handover_bound_rad`.
   11. Revision 10 (C2), `Stillness::test_prepare_reports_the_leader_speed`: a sim leader moving joint 2 at 0.20 rad/s
-     with 2-tick noise on every joint → `leader_speed_rad_s[1]` 0.20 ± 0.02 and every other joint ≤ 0.02; a leader
+     with seeded uniform integer noise of −1, 0 or +1 tick on every joint and reading → `leader_speed_rad_s[1]`
+     0.20 ± 0.02 and every other joint ≤ 0.02 (the estimator's maximum under that noise is 0.018 rad/s); a leader
      at rest with the same noise → every joint ≤ 0.02; no leader → `None` and no bus read; the 20 reads are READ or
      SYNC_READ frames only (`LeaderNeverWritten`'s log stays empty).
   12. Revision 10 (C3), `RelayTick::test_state_clocked_reads_once_per_state` (injected clock; the board's STATE at
@@ -1779,8 +1791,8 @@ class per test module (`…RealProcess…`) with loose bounds (± 200 ms, p99 on
   acceleration rule (revision 6, MD5; it replaces revision 4's „teleop stays `Acceleration 50` unless the lag record
   needs more"):** 50 in every mode until X1 and X8 are in; then 254 in TELEOP and SETPOINT together if X1 finds a
   `vc`-like planner and X8 passes, with the owner's sign-off (D-B8 amended); otherwise 50 (appendix protocol §5.2).
-  Revision 10 (owner OD-E6, 2026-12-11): and only once B14's C1 is in force and the chunk-join fix is in (the fleet's
-  F2 on today's driver; spec C's C6-01b in the app) — at 254 a join's goal jump becomes a 2.6× acceleration knock
+  Revision 10 (owner OD-E6, 2026-12-11): and only once B14's C1 is in force and the chunk-join fix is in (F2: the shared `chunked_publish` starts every chunk after the first at the previous goal, on `main` for both products — built on `fix/dpr-motion-joins`, `d334791c`, not merged when this was written; spec C's C6-01b then sends one message per move in the app)
+  — at 254 a join's goal jump becomes a 2.6× acceleration knock
   (reviewer E's D2: 10.5 against 4.0 rad/s²).
   Teleop at 254 with the tracker only after X1 and the owner's sign-off (MD6). This package's bench session also runs
   **X3** (replay parity: 10 teleop episodes, their actions replayed as inference rows through the cloud schedule) and
@@ -1944,13 +1956,13 @@ first time the release key signs anything), the committed `SIGNED-MANIFEST.json`
 | eFuse burning, secure boot, flash encryption | Never on the HAT (owner Q4) |
 | Wi-Fi | Never (owner) |
 | A per-cycle step-cap refusal of TRAJ | VR12/B5 shows `Goal_Speed`/`Acceleration` insufficient |
-| `Acceleration` 254 in TELEOP/SETPOINT (revision 6) | X1 finds a `vc`-like planner and X8 passes; then the owner's sign-off (MD5); revision 10 (OD-E6): only after B14's C1 and the chunk-join fix (fleet F2; spec C's C6-01b) |
+| `Acceleration` 254 in TELEOP/SETPOINT (revision 6) | X1 finds a `vc`-like planner and X8 passes; then the owner's sign-off (MD5); revision 10 (OD-E6): only after B14's C1 and the chunk-join fix (F2 in the shared `chunked_publish`, both products; spec C's C6-01b in the app) |
 | The relay clocked by the board's STATE (`RELAY_TICK = 'state'`) — revision 10 | B17's X12/BC-4 shows the timer variant failing and the STATE-clocked one passing (OD-E4) |
 | SETPOINT (Cloud-Inferenz) in the collision scope — revision 10 | the owner asks after PROGRAM has run without a false trip (O10's second half; reviewer E recommends it next, IDEA-B1 item 5 kept it off) |
 | A planned-contact window in the collision detector — revision 10 | X11's grasp and descend legs show false trips that the fit cannot remove (N7); ask-first |
 | The tracker switched on in a shipped build (built and verified in B08, off) | X1's rule (`none`-like → on; `vc`-like → on if E0 fails X4, else only with X12 ≤ 1 tick and a clean X11) and the owner's sign-off (MD6) |
 | The tracker brake for MODE HOLD instead of HOLD_COMMANDED | X1 finds `none` and the owner prefers the softer stop (MD7) |
-| A tempo cap near the tower, MOVING at `Acceleration` 254, or a dynamics term in the tower guard's allowance | X7 fails (MD14); each ask-first; MOVING at 254 also only after the chunk-join fix (revision 10, OD-E6) |
+| A tempo cap near the tower, MOVING at `Acceleration` 254, or a dynamics term in the tower guard's allowance | X7 fails (MD14); each ask-first; MOVING at 254 also only after the chunk-join fix (revision 10, OD-E6: F2 in the shared `chunked_publish`), and with reviewer E's m5 in view: MOVING's points are a 30 fps quintic sampling that the board interpolates linearly at 100 Hz, so at 254 the commanded velocity steps every 33 ms — generate MOVING at 100 fps (or carry velocities) before that cell moves |
 | A damped release (servo damping mode) in any variant, the B8 bench | Dropped (owner R5 replaced it by the idle torque-off). Trigger: the owner asks for a damped release again |
 | On-board teleop | O8 trigger (B17) |
 | A ci.yml job for `native/` (container firmware build, 10⁷–10⁸ fuzz) | Not now (Q-B1, conductor, 2026-11-25). The owner is asked again at release gate `OWNER-FW-CI` (when B18 merges) before the first pilot firmware, and `sign_release.sh --channel pilot` refuses until the answer is recorded; a yes is its own WP |
@@ -2552,7 +2564,7 @@ owes") at `41d44ded`; this section is the contract B14 and spec C build on (revi
 | Damping mode writes | none | **Dropped** (owner R5 replaced the damped release; register 40 takes {0, 1} in every variant) |
 | Link-loss behaviour | B08/B09 | Decided (PLAN §2.4); sign-off after B4 |
 | The board's row interpolation (the target generator) and SETPOINT's `v_ff`/`span_us` with R0–R4 | B08, B13, B14 | **Decided: owner MD1/MD2, 2026-12-02** — no Rule §2 change (it keeps Q10 and D-B8; listed for awareness, PLAN §2.5's wording changed) |
-| `Acceleration` 254 in TELEOP/SETPOINT | B17 (appendix protocol §5.2) | **Conditional, owner MD5:** only after X1 (`vc`-like) and X8 pass, with the owner's sign-off on their records; changing any cell of the per-mode table is ask-first. **Revision 10 (OD-E6):** in addition only once B14's C1 is in force and the chunk-join fix is in |
+| `Acceleration` 254 in TELEOP/SETPOINT | B17 (appendix protocol §5.2) | **Conditional, owner MD5:** only after X1 (`vc`-like) and X8 pass, with the owner's sign-off on their records; changing any cell of the per-mode table is ask-first. **Revision 10 (OD-E6):** in addition only once B14's C1 is in force and the chunk-join fix (F2 in the shared `chunked_publish`) is in |
 | Switching the tracker on (`BP_TRACKER`: TELEOP and SETPOINT together; it overturns Q10 there) | B08 (built and verified, off) | **Conditional, owner MD6:** only by X1's rule (with X4, X11, X12) and the owner's sign-off; until then every shipped build has it off |
 | The tower guard against servo dynamics (X7) | today's product (appendix proofs §2.1) | **Measure, not stop (owner MD14):** no change before X7; if it fails, a tempo cap near the tower, MOVING at `Acceleration` 254 or a dynamics term in the guard's allowance — each ask-first (the last a Rule §2 change) |
 | V1 HOME | none (RG-H1 measures) | Not touched |
@@ -2938,7 +2950,8 @@ Read `5db0deb5` (B05): `pipes.py::global_path` and `::container_paths` (the brok
 `\\.\pipe\LOCAL\<name>` from inside). Read `native/protocol/arm_spec.py` at round 1 (`41d44ded`):
 `ACCELERATION_TELEOP = ACCELERATION_SETPOINT = ACCELERATION_MOVING = 50`, so C1's bound is 0.30 rad today. Read
 `lerobot_record.py::record_loop` in LeRobot 0.5.1 and 0.6.1: the teleop branch records `act_processed_teleop`
-before the robot processor and `send_action` (B14's recorded-action note).
+before the robot processor and `send_action`; 0.5.1's policy branch records the robot processor's output, also
+before `send_action`'s clip; 0.6.1 has no policy branch (B14's recorded-action note).
 
 ---
 

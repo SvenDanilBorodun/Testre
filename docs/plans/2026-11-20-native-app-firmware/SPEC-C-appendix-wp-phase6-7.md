@@ -135,8 +135,17 @@ C4-10c and C6-01b.
   exceeds `RAIL_MAX_POINTS` = 6 000 points (200 s at 30 fps, ≈ 340 kB of IPC payload, well under spec B's 1 MiB
   `traj_too_large`) — each later piece starting at the previous piece's last point at t = 0 (F2's rule) —, its span
   paced with `should_stop` polled every ≤ 50 ms as today; on a stop it calls `on_cancel()` once (never raising; a
-  `False` or an exception is logged in English), records the answer for `last_stop_was_on_path()` (thread-local) and
-  returns `False`. An unregistered publisher — the simulator's `sim_arm.publish`, every test, `release/2.41` — gets
+  `False` or an exception is logged in English) and, **when the stop was not accepted, publishes through the same
+  publisher ONE one-point hold at the path's commanded point of that moment** (the point list sampled at the paced
+  elapsed time when the hold is sent; `time_from_start` 0.05 s, the node's hold time) — so every caller
+  (`motion._publish_motion`, `handlers/trajectory.replay_trajectory`, the jog, the replay daemon, the manual home
+  glide) has the same fallback and none adds one —; it records whether the path stop was accepted for
+  `last_stop_was_on_path()` (thread-local, reset to `False` at the start of EVERY call) and returns `False`. A refused
+  stop is rare and never lets a move run to its end: spec B's priority lane sends a STOP at once and never answers it
+  `busy` (§8.12), so the reachable failures are a dead or silent link (`armlink_gone`, `link_stale`) and the 2.0 s
+  request timeout; the hold reaches the board whenever the link lives, and when it does not, the board's heartbeat
+  watchdog latches `link_lost` 1.0 s after the last heartbeat and decelerates along the path (spec B B14 acceptance
+  3, `EngineSilence::test_moving_is_left_to_the_board`). An unregistered publisher — the simulator's `sim_arm.publish`, every test, `release/2.41` — gets
   today's chunks byte for byte (with F2 once it is on `main`), so C4-0R's fixture and the simulator are unchanged and a
   simulator „Stopp" can never reach the real arm. The arm bridge (`rail.py`, C4-09) registers the node's
   `_trajectory_publisher` at robot-tier start with `stop_on_path`, which sends `ArmLinkClient.stop('path')` (spec B
@@ -144,7 +153,11 @@ C4-10c and C6-01b.
   After an aborted manual home glide (`_run_manual_home_glide`'s `if not published:` branch) the node publishes no hold
   message when `last_stop_was_on_path()` is true — a one-point hold at the measured pose would replace the deceleration
   by a jump — and answers today's „Fahrt in die Grundstellung gestoppt — der Arm hält seine aktuelle Position."; when
-  the link refused the stop, the hold is published as today. Programs, jog, replay and the manual glide all go through
+  the link refused the stop, the hold is published as today. In one-message mode the glide's other answer, „… der Arm
+  beendet noch die letzte Teilbewegung (höchstens etwa eine Sekunde).", is never true (the remaining move can be
+  long): there it answers `GLIDE_STOPPED_HOLDING_DE` „Fahrt in die Grundstellung gestoppt — der Arm hält an." (the
+  fallback hold above was sent, or the board's watchdog stops the arm); an unregistered rail keeps today's sentence.
+  Programs, jog, replay and the manual glide all go through
   `chunked_publish`; the activation glides (`home.py`) and the cloud tick (`publish_action`) do not, and are unchanged.
   Spec B's §8.6 note „rail messages are ≤ ~1.2 s chunks" no longer holds for the V1 app; its bound is the 4 294 s
   `time_range`, far above `MAX_TRAJECTORY_SPAN_S` 600 s.
@@ -170,11 +183,17 @@ C4-10c and C6-01b.
   within 0.1 s of the stop event on the injected clock, and no further `traj`; on the soft board the arm decelerates
   along the path (its later samples never reverse the path's direction) and holds; the program ends `stopped` as today;
   a jog's and a replay's „Stopp" the same; an aborted manual home glide publishes no hold message after an accepted path
-  stop and answers today's sentence; with the link refusing the stop (the fake answers `busy`) the hold message is
-  published as today. (4) `::test_a_simulator_run_never_reaches_the_link`: a simulator run's „Stopp" sends no `stop`
+  stop and answers today's sentence. (3b) Fix round, the refused stop: with the fake link answering the stop
+  `armlink_gone` — and once with `on_cancel` raising — a program, a jog and a replay each publish, after the refused
+  stop, exactly ONE one-point hold at the path's commanded point of that moment (± one 50 ms pacing slice) through the
+  same publisher and nothing else, and end as today (`stopped`, „Bewegung abgebrochen.", the replay notice); an
+  aborted manual home glide additionally publishes today's measured-pose hold and answers today's sentence, or
+  `GLIDE_STOPPED_HOLDING_DE` when that hold was skipped; on the soft board with the link dead the board latches
+  `link_lost` within 1.0 s of the last heartbeat and decelerates on the path. (4) `::test_a_simulator_run_never_reaches_the_link`: a simulator run's „Stopp" sends no `stop`
   to the link, and teleop that was on stays on. (5) Spec B's `DriverParity` passes the fixture's new `workflow_whole`
   entries (a 2.5 s leg in one message, 75 points). (6) `test_chunked_publish_rail_mode.py`: registering a second
-  publisher leaves the first unchanged; `on_cancel` that raises is logged and `chunked_publish` still returns `False`.
+  publisher leaves the first unchanged; `on_cancel` that raises is logged and `chunked_publish` still returns `False`;
+  `last_stop_was_on_path()` reads `False` after an unstopped call that follows a stopped one (the reset).
 - **Failing test** `native/tests/test_one_message_rail.py::test_stopp_stops_on_the_path` (red today: the arm finishes the
   playing chunk and no stop reaches the link).
 - **risk** high · **lenses** correctness, delivery, regression
@@ -911,7 +930,11 @@ C4-10c and C6-01b.
   token push shows the SPA's existing take-over state. (9) Cookie name, TTLs and caps equal
   `pi_auth.py`'s while that file exists (lockstep test). (10) The lan listener is exclusive
   (`listen_exclusive`), and a second station of another account that cannot bind `LAN_PORT` reports
-  `lan_mode: {enabled: true, url: null}` with a German reason instead of failing. (11) The installer
+  `lan_mode: {enabled: true, url: null}` with a German reason instead of failing; revision 10 (Appendix 4 B2 hands it
+  here): the Windows leg measures, with the lan listener `0.0.0.0:LAN_PORT` held exclusively, whether another
+  account can bind `127.0.0.1:LAN_PORT` (with and without `SO_EXCLUSIVEADDRUSE`) and whether such a listener
+  receives requests sent to `127.0.0.1:LAN_PORT`; a bind that succeeds AND receives requests is a finding for the
+  owner before the lan zone ships (the loopback peer on the lan listener is already an ordinary lan client, B2). (11) The installer
   script's rule has exactly the five scopes above and the uninstall section removes it
   (`test_packaging_shape.py`). (12) The IT sheet states: the port; plain HTTP and its residuals as
   they are (an attacker on that network can read and change what an iPad sends and receives, a cloud
@@ -1240,7 +1263,10 @@ C4-10c and C6-01b.
   Q-C7; R14: no rosbridge call time limit; revision 7 adds: R13 (the proof in CI), R15 (Dependabot across two
   branches), R16 (the runaway rule), R17 (one calibration folder per account), R18 (every latch ends a cloud run),
   Q-C13 (the cloud-only mode, until C7-01), MD1 (row interpolation), MD5–MD7 (Acceleration 254, the tracker, stops per
-  source — each as decided when C7-11 runs), MD9 (the executor stamp), MD14 (X7), and 2.41.6's dataset D3 / D4 / D9
+  source — each as decided when C7-11 runs), MD9 (the executor stamp), MD14 (X7), revision 10's N2 (the handover
+  bound by register, the still leader), N3 (Rule §5 amended: the newer native recorder behind the fence), N4 (one rail
+  message per move, the path stop), N7 (O10: programs in the collision scope after X11) and F9 (inference driven as
+  recording was), and 2.41.6's dataset D3 / D4 / D9
   (the record rule), plus the owner's answers of 2026-12-06 to OQ-C1 … OQ-C7 and IDEA-C1 (main file §12.3), among them
   the kit-wide skip (OQ-C4).
 - **dependsOn** C7-10 · **externalGates** —

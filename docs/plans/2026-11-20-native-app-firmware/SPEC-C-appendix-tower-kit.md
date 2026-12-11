@@ -41,8 +41,9 @@ RELIABLE preview and its React files (finding 9).
 
 **Revision 10 (2026-12-11, the data-pipeline review; main file revision 10).** T2 and T4 are carried by C4-10 AND
 C4-10b (owner N1): the cameras are bound to their Media Foundation link, a silent camera is reopened after 3 s, a
-camera's own JPEG is sent after a frame check, the read is split from the derivation, the capture process re-encodes
-at q95 (OD-CAM-7: the tower's outside frame then names `profile_id` `8b7f72cb250c`, the Pi's), and the ingest keeps no
+camera's own JPEG is sent after a frame check, the read is split from the derivation, the re-encode quality is a
+parameter that C5-00 sets to 95 together with CRF 21 (OD-CAM-7: the tower's outside frame then names `profile_id`
+`8b7f72cb250c`, the Pi's), a camera replugged into another port is rebound only when it is unambiguous, and the ingest keeps no
 idle cut and checks every payload. The wrist camera is no longer „an ordinary 640 × 480 `_CaptureWorker`" on the
 uncontrolled path (below). The split's twin (T1) is untouched.
 

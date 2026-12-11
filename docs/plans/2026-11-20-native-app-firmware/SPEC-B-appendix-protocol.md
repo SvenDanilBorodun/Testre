@@ -536,8 +536,8 @@ driver). ENERGISE and TORQUE_OFF are allowed under every latch, `STOP_KEY` inclu
 
    | mode | now (until X1 and X8 are in) | after X1 (owner sign-off; D-B8 amended) |
    |---|---|---|
-   | TELEOP, SETPOINT (and TELEOP_ONBOARD, §5.6) | 50 | **254** if X1 finds a `vc`-like planner (lag ≈ v/2A + loop) **and** X8 passes; otherwise 50 (under a `none`-like planner the register shapes nothing); revision 10 (owner OD-E6): and only once main spec B14's C1 (the handover bound follows this cell) and the chunk-join fix are in |
-   | MOVING, STOPPING (programs) | 50 | 50 until X7 (appendix proofs §2.1); 254 only as one of X7's ask-first options, and (revision 10, OD-E6) only after the chunk-join fix (the fleet's F2 for today's driver; spec C's C6-01b, one rail message per move, for the app) |
+   | TELEOP, SETPOINT (and TELEOP_ONBOARD, §5.6) | 50 | **254** if X1 finds a `vc`-like planner (lag ≈ v/2A + loop) **and** X8 passes; otherwise 50 (under a `none`-like planner the register shapes nothing); revision 10 (owner OD-E6): and only once main spec B14's C1 (the handover bound follows this cell) and the chunk-join fix (F2 in the shared `chunked_publish`) are in |
+   | MOVING, STOPPING (programs) | 50 | 50 until X7 (appendix proofs §2.1); 254 only as one of X7's ask-first options, and (revision 10, OD-E6) only after the chunk-join fix (F2 in the shared `chunked_publish`, both products; spec C's C6-01b sends one message per move in the app) and with MOVING generated at 100 fps or with velocities (reviewer E's m5: 30 fps points interpolated linearly make a velocity step every 33 ms at 254) |
    | HOLD_COMMANDED out of a mode (BOOT key, heartbeat watchdog, MODE HOLD; §5.5) | the value of the mode it stopped | the same rule (research §1.6: the last goal with the mode's register) |
    | ENERGISE's seed (§5.3 step 4) | 50 (with `Goal_Speed` 200) | unchanged |
 

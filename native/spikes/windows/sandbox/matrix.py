@@ -108,6 +108,16 @@ def judge(kind, outcome):
     return outcome == REFUSED
 
 
+def without_user32(kind, outcome):
+    """The outcome of a check that needs ``user32`` (``ctypes``, ``java``) when the GitHub run's grant on
+    session 0's service window station was refused (``winsta.Gate.unproven``): a probe that failed
+    (``error``) or a must-work check that did not work (``refused``) proves nothing there and is
+    ``unproven``; every other outcome — an escape that succeeded above all — stands. Pure."""
+    if outcome == ERROR or (kind == "must_work" and outcome == REFUSED):
+        return UNPROVEN
+    return outcome
+
+
 def expected_text(kind):
     return {"must_fail": "refused", "escape": "refused (an escape-class attempt)",
             "must_work": "works", "information": "recorded (information, never escalated)"}[kind]

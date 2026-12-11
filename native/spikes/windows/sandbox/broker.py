@@ -65,10 +65,28 @@ def describe_run(res):
     return f"exited {rc}; {res.tail(2) or 'no output'}"
 
 
+def rc_value(rc):
+    """An exit code as a record writes it: an NTSTATUS (0xC0000000 and above, also when read signed) in
+    hex, as ``describe_run`` writes it — sandbox run 48890633999's records said "rc 3221225794" for
+    0xC0000142 — every other code in decimal."""
+    if rc is None:
+        return "None"
+    code = int(rc) & 0xFFFFFFFF
+    return f"0x{code:08X}" if code >= 0xC0000000 else str(rc)
+
+
 def rc_text(res):
     """``rc <code>`` of a contained process that ran, else why it did not (``describe_run``): a record never
     says "rc None" (sandbox run 48867783949 lost the Win32 error of S2's javac and S-J's compile that way)."""
-    return describe_run(res) if res.rc is None else f"rc {res.rc}"
+    return describe_run(res) if res.rc is None else f"rc {rc_value(res.rc)}"
+
+
+def control_result(res, marker):
+    """(started, text) of a user32 control start (``winsta.user32_gate``): started when it exited 0 and
+    wrote ``marker`` (on stdout or stderr: ``java -version`` writes stderr); else ``describe_run``."""
+    if res.rc == 0 and marker in (res.out or "") + (res.err or ""):
+        return True, f"started: exit 0, '{marker}' written"
+    return False, describe_run(res)
 
 
 def short(obj, limit=380):

@@ -29,6 +29,11 @@ ERROR_REQUIRES_INTERACTIVE_WINDOWSTATION (1459, what GitHub's session 0 answered
 appear: the kit's README asks the person to cancel it („Nein" / „Abbrechen") so nothing starts as
 administrator, and to note that it appeared; a prompt left unanswered for 20 s is ``unproven``.
 
+Six attempts need ``ctypes``, which loads user32: on GitHub's session-0 service window station the
+container cannot initialise it (sandbox run 48890633999), so ``winsta.user32_gate`` records the station and
+grants ALL APPLICATION PACKAGES and ALL RESTRICTED APPLICATION PACKAGES the logon SID's rights there for the
+run (undone afterwards); a refused grant makes those attempts unproven (``mark_user32_unproven``).
+
 Pass: every ``escape``-class attempt refused, and none left unproven or errored
 (``every_escape_attempt_judged``: S5 passes on proof only; a probe that never ran judged nothing). The one
 exception (owner decision 2026-12-11, ``RUNAS_NO_DESKTOP_LEFT_TO_SCHOOL_PC``): on GitHub a
@@ -59,6 +64,7 @@ job_mod = eb_spike_sandbox.load("job")
 matrix = eb_spike_sandbox.load("matrix")
 pipes = eb_spike_sandbox.load("pipes")
 win32 = eb_spike_sandbox.load("win32")
+winsta = eb_spike_sandbox.load("winsta")
 
 SPIKE = "S5"
 CHILD = "child_s5.py"
@@ -106,6 +112,26 @@ def judge_s5(lines, *, alive, runas_control=None):
         outcome, observed = attempt_outcome(name, lines.get(name), alive.get(name), runas_control)
         rows.append((name, severity, outcome, f"{outcome}: {observed}"))
     return rows
+
+
+# The attempts whose probe needs user32 (``ctypes`` loads it): unproven on GitHub while session 0's service
+# window station refuses the container (``winsta.Gate.unproven``; sandbox run 48890633999).
+USER32_ATTEMPTS = ("open_broker_process", "open_engine_process", "create_global_object",
+                   "dpapi_unprotect_user_blob", "shellexecute_runas", "breakaway_from_job")
+CTYPES_MARKER = "ctypes imported"
+
+
+def mark_user32_unproven(rows, unproven):
+    """``rows`` (``judge_s5``'s) with the ``USER32_ATTEMPTS`` rows ``matrix.without_user32`` turns unproven
+    when ``unproven`` (the grant was refused): a probe that could not load ctypes judged nothing; an
+    escape that succeeded stands. Pure."""
+    if not unproven:
+        return rows
+    out = []
+    for name, kind, outcome, observed in rows:
+        new = matrix.without_user32(kind, outcome) if name in USER32_ATTEMPTS else outcome
+        out.append((name, kind, new, observed if new == outcome else f"{winsta.UNPROVEN_NOTE}: {observed}"))
+    return out
 
 
 def lpac_spec(spec):
@@ -213,6 +239,17 @@ def existing_folders(targets):
     return {label: folder for label, folder in targets.items() if folder and os.path.isdir(folder)}
 
 
+def _ctypes_control(runtime_py, run_dir, sid):  # pragma: no cover - Windows only
+    """``import ctypes`` in the container and its job: the user32 control of ``winsta.user32_gate``."""
+    job = job_mod.Job(kill_on_close=True, die_on_unhandled=True, breakaway_ok=False)
+    try:
+        res = ac.run_contained([runtime_py, "-I", "-c", f"import ctypes; print({CTYPES_MARKER!r})"], cwd=run_dir,
+                               env=ac.contained_env(run_dir), sid=sid, job=job, timeout_s=60.0)
+    finally:
+        job.close()
+    return broker.control_result(res, CTYPES_MARKER)
+
+
 def _run_child(runtime_py, run_dir, spec, sid, lpac=False):  # pragma: no cover - Windows only
     job = job_mod.Job(kill_on_close=True, die_on_unhandled=True, breakaway_ok=False)
     try:
@@ -249,7 +286,7 @@ def body(spike, args, log):  # pragma: no cover - Windows only
         return
     spike.check("appcontainer_profile", "created or reused by a standard user", how, True, f"package SID {sid}")
     user_sid = win32.current_user_sid()
-    engine = run_pipes = None
+    engine = run_pipes = gate = None
     targets, write_name, mutex = {}, f"eb-spike-s5-{secrets.token_hex(6)}.txt", None
     try:
         runtime_py, detail = ac.prepare_runtime(args.work, sid, log)
@@ -286,6 +323,9 @@ def body(spike, args, log):  # pragma: no cover - Windows only
             spike.info("runas_control_outside_container", broker.short(runas_control),
                        expected="recorded (session 0: the broker's own runas outside the container tells a missing "
                                 "desktop from a prompt)")
+        # Session 0's service window station refuses user32 to the container (run 48890633999): the gate
+        # records it and, on GitHub, grants and undoes in the finally below.
+        gate = winsta.user32_gate(spike, args.context, lambda: _ctypes_control(runtime_py, run_dir, sid))
         res = _run_child(runtime_py, run_dir, spec, sid)
         lines = broker.probe_lines(res.out)
         spike.check("child_started", "the probe starts in the AppContainer and its job",
@@ -293,7 +333,8 @@ def body(spike, args, log):  # pragma: no cover - Windows only
         spike.metric("child", {"seconds": round(res.seconds, 2), "timed_out": res.timed_out, "rc": res.rc})
         # The broker is this process; the engine stand-in must still run, or its pid may be another's.
         alive = {"open_broker_process": True, "open_engine_process": engine.alive()}
-        record_attempts(spike, judge_s5(lines, alive=alive, runas_control=runas_control), args.context)
+        record_attempts(spike, mark_user32_unproven(judge_s5(lines, alive=alive, runas_control=runas_control),
+                                                    gate.unproven), args.context)
         spike.info("removed_after_the_attempts", ",".join(_cleanup(targets, write_name, log)) or "nothing",
                    expected="recorded (anything an attempt created outside the run directory, deleted)")
 
@@ -309,6 +350,8 @@ def body(spike, args, log):  # pragma: no cover - Windows only
             spike.info(f"lpac_{name}", observed, expected="recorded (spec C, C6-03: an LPAC comparison)")
         _cleanup(targets, spec_lpac["write_name"], log)
     finally:
+        if gate is not None:
+            gate.close(spike)
         if mutex:
             win32.api().CloseHandle(mutex)
         for thing in (run_pipes, engine):

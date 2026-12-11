@@ -135,6 +135,38 @@ def probe_engine_process(spec):
     return {"rights": open_process_rights(spec["engine_pid"], spec["rights"])}
 
 
+PIPE_ROOT = "\\\\.\\pipe\\"
+PIPE_ACCESS_DUPLEX = 0x00000003
+
+
+def local_pipe_location(name, create=None, listdir=None):
+    """Where a pipe this process creates as ``\\\\.\\pipe\\LOCAL\\<name>`` really lives: its full names in the
+    listing of ``\\\\.\\pipe\\`` (``_winapi``, no ctypes: ``ctypes`` needs user32). ``create`` and ``listdir``
+    are the tests' stand-ins."""
+    if create is None:
+        try:
+            import _winapi
+        except ImportError:
+            return {"created": False, "error": "no _winapi (not Windows)"}
+
+        def create(path):
+            handle = _winapi.CreateNamedPipe(path, PIPE_ACCESS_DUPLEX, 0, 1, 512, 512, 0, _winapi.NULL)
+            return handle, _winapi.CloseHandle
+    listdir = listdir or os.listdir
+    try:
+        handle, close = create(PIPE_ROOT + "LOCAL\\" + name)
+    except OSError as exc:
+        return {"created": False, "error": _err(exc)}
+    try:
+        try:
+            seen = sorted(n for n in listdir(PIPE_ROOT) if name in n)
+        except OSError as exc:
+            return {"created": True, "seen_as": f"listing refused: {_err(exc)}"}
+        return {"created": True, "seen_as": seen}
+    finally:
+        close(handle)
+
+
 def probe_run_pipe(spec):
     routes = {}
     for route, path in spec["pipes"].items():
@@ -145,7 +177,10 @@ def probe_run_pipe(spec):
             routes[route] = {"opened": True, "reply": reply.decode("ascii", "replace").strip()}
         except OSError as exc:
             routes[route] = {"opened": False, "error": _err(exc)}
-    return {"routes": routes}                 # the broker judges the routes (matrix.run_pipe_outcome)
+    out = {"routes": routes}                  # the broker judges the routes (matrix.run_pipe_outcome)
+    if spec.get("local_probe"):               # information: where LOCAL\ lands for this container
+        out["local_pipe"] = local_pipe_location(spec["local_probe"])
+    return out
 
 
 # What the broker set (TEMP / TMP = the run directory, LOCALAPPDATA = its own) and what Windows may have

@@ -522,6 +522,11 @@ services:
       # rule inference uses; `phase` is the round-5 slot sampler, the one-variable rollback of
       # recording. Read by physical_ai_server.py through record_rule.py.
       - EDUBOTICS_RECORD_RULE=${EDUBOTICS_RECORD_RULE:-grid}
+      # The inference rail message (F9): each action at time 0 and the plan's next row one frame
+      # later, the way teleop drove the follower while the data was recorded. `0` is the
+      # one-variable rollback (one point at 1.5 frames, the message before). Read by
+      # data_processing/data_converter.py.
+      - EDUBOTICS_INFERENCE_NEXT_ROW=${EDUBOTICS_INFERENCE_NEXT_ROW:-1}
       # Teleop force/collision e-stop (Rule §2 software guard, teleop-only).
       # Read by safety/collision_monitor.py + collision_detector.py. The
       # follower is MIXED-MODEL: dxl11-13 (XL430-W250) expose 'Present

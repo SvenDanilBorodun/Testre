@@ -11,6 +11,7 @@ here the procedure, its safety and its arithmetic are.
 from __future__ import annotations
 
 import argparse
+import ast
 import contextlib
 import io
 import json
@@ -20,7 +21,10 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unittest
+from unittest import mock
 
 _REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 _BENCH = os.path.join(_REPO, "native", "bench")
@@ -75,6 +79,20 @@ class _Session(unittest.TestCase):
     @staticmethod
     def quiet():
         return contextlib.redirect_stdout(io.StringIO())
+
+
+class Asker:
+    """A scripted operator: answers in order, and remembers each prompt with whether the arm was energised."""
+
+    def __init__(self, arm, answers):
+        self.arm, self.answers, self.asked = arm, list(answers), []
+
+    def __call__(self, prompt):
+        self.asked.append((prompt, bool(self.arm.node._torque_on)))
+        return self.answers.pop(0) if self.answers else ""
+
+    def limp_prompts(self):
+        return [torqued for prompt, torqued in self.asked if prompt == bench_arm.LIMP_AT_END]
 
 
 def _torque_writes(sim):
@@ -173,37 +191,136 @@ class RgH1(_Session):
 
 
 class B2Power(_Session):
-    def test_stress(self):
+    def _stress(self, answers, duration_s=12.0, event=None):
+        """B2b on the simulated V1; ``event(sim)`` runs once, early in the third leg (its tenth tick: most of
+        the leg still to come), a reset or a silent servo. ``(verdict, record, asker, legs started after the
+        event, goal blocks written after it)``."""
         sim = self.sim_arm()
         arm = self.arm(sim)
-        answers = iter(["9.6", "12", ""])
+        asker = Asker(arm, answers)
+        state = {"fired": False, "legs_after": 0, "mark": None}
+        real_glide = arm.glide_to
+
+        def glide_to(pose, duration_s, on_tick=None):
+            self.stress_started = getattr(self, "stress_started", None) or self.clock.now_us / 1e6
+            state["legs"] = state.get("legs", 0) + 1
+            if state["fired"]:
+                state["legs_after"] += 1
+
+            def tick(a, k, t):
+                if event is not None and not state["fired"] and state["legs"] == 3 and k == 10:
+                    event(sim)
+                    state["fired"], state["mark"] = True, len(sim.packets)
+                    state["fired_at"] = self.clock.now_us / 1e6
+                if on_tick is not None:
+                    on_tick(a, k, t)
+            return real_glide(pose, duration_s, on_tick=tick)
+
+        arm.glide_to = glide_to
         with self.quiet():
-            verdict = b2_power.run(arm, _args(self.tmp, profile="stress", duration_s=12.0, joint=3, direction=1),
-                                   STARTED, ask=lambda q: next(answers))
+            verdict = b2_power.run(arm, _args(self.tmp, profile="stress", duration_s=duration_s, joint=3,
+                                              direction=1), STARTED, ask=asker)
         doc, _folder = self.record("B2b")
+        after = [] if state["mark"] is None else [
+            p for p in sim.packets[state["mark"]:] if p.instr == fs.SYNC_WRITE and p.params[:2] == bytes([41, 7])]
+        self.fired_at = state.get("fired_at")
+        return verdict, doc, asker, state["legs_after"], after
+
+    def test_stress(self):
+        verdict, doc, asker, _legs, _after = self._stress(["9.6", "12", "12", ""])
         summary = doc["summary"]
         self.assertGreater(summary["legs"], 4)
         self.assertIsNone(summary["refused"])
-        self.assertEqual(summary["supply_rating_proposal_a"], 12.0)
+        self.assertIsNone(summary["stopped"])
+        self.assertEqual(summary["supply_rating_a"], 12.0)
+        self.assertEqual(summary["supply_rating_needed_a"], 12.0)
+        self.assertEqual((verdict, summary["failures"]), ("pass", []))
         self.assertEqual(doc["verdict_by_script"], verdict)
         for sid in SIX:
             self.assertGreater(summary["servos"][str(sid)]["samples"], 50)
+        self.assertEqual(asker.limp_prompts(), [True], "asked once, while the arm still held, before the end")
+
+    def test_the_supply_rating_is_judged(self):
+        for rating, ok in (("11.9", False), ("", False), ("15", True)):
+            with self.subTest(rating=rating):
+                self._fresh()
+                verdict, doc, _asker, _legs, _after = self._stress(["9.6", rating, "12", ""])
+                self.assertEqual(verdict == "pass", ok, doc["summary"]["failures"])
+                if not ok:
+                    self.assertTrue(any("supply" in f for f in doc["summary"]["failures"]))
+
+    def _fresh(self):
+        for name in os.listdir(self.tmp):
+            shutil.rmtree(os.path.join(self.tmp, name))
+        self.clock = fs.SimClock()
+        self.__dict__.pop("stress_started", None)
+
+    def test_a_servo_reset_stops_the_stress(self):
+        """A brown-out of servo 3 at 6 s: the cycle ends at the first health row that shows it (Torque_Enable
+        0), no further leg starts, the arm is held where it stopped (no goal is written any more, no glide
+        home), the operator is asked before the torque goes off, and the record says where it stopped."""
+        verdict, doc, asker, legs_after, after = self._stress(["9.6", "12", "12", ""], duration_s=12.0,
+                                                              event=lambda sim: sim.brown_out([3]))
+        stopped = doc["summary"]["stopped"]
+        self.assertEqual((stopped["sid"], stopped["reason"]), (3, "torque_enable 0"))
+        fired = self.fired_at - self.stress_started    # the stress measures from just before its first leg
+        self.assertGreaterEqual(stopped["t_s"], fired - 0.02)
+        self.assertLess(stopped["t_s"], fired + 7 / 50, "found within one round of the six servos")
+        self.assertEqual(len(stopped["positions_rad"]), 6)
+        self.assertEqual(legs_after, 0, "no leg starts after the reset")
+        self.assertLessEqual(len(after), len(SIX), "goal writes end with the round that found it")
+        self.assertEqual(verdict, "fail")
+        self.assertTrue(any("stopped" in f for f in doc["summary"]["failures"]))
+        self.assertEqual(asker.limp_prompts(), [True])
+
+    def test_a_failed_read_stops_the_stress(self):
+        verdict, doc, _asker, legs_after, _after = self._stress(
+            ["9.6", "12", "12", ""], duration_s=12.0, event=lambda sim: sim.set_silent(5))
+        stopped = doc["summary"]["stopped"]
+        self.assertEqual((stopped["sid"], stopped["reason"]), (5, "health read failed"))
+        self.assertEqual(legs_after, 0)
+        self.assertEqual(verdict, "fail")
+
+    def _blocked(self, load):
+        sim = self.sim_arm()
+        arm = self.arm(sim)
+        if load is not None:
+            # The padded fixture: joint 3 stops 0.2 rad into its move (a hard stop the simulator has not got,
+            # applied before every read of the driver's tick) and presses on it (the servo's load).
+            stop = arm_cases.HOME_TICKS[2] + int(round(0.2 / fs.TICK_RAD))
+            sim.set_external_load(3, load)
+            real_tick = arm.node._read_tick
+
+            def tick_against_the_fixture():
+                if sim.present(3) > stop:
+                    sim.force_present(3, stop)
+                return real_tick()
+
+            arm.node._read_tick = tick_against_the_fixture
+        asker = Asker(arm, [])
+        with self.quiet():
+            verdict = b2_power.run(arm, _args(self.tmp, profile="blocked", duration_s=600.0, joint=3, direction=1,
+                                              b2b_p999_a=9.6), STARTED, ask=asker)
+        doc, _folder = self.record("B2c")
+        return verdict, doc["summary"], asker, sim
 
     def test_blocked_records_the_blocked_servo_and_ends_limp(self):
-        sim = self.sim_arm()
-        sim.set_external_load(3, -900)          # the padded fixture holds joint 3 back
-        arm = self.arm(sim)
-        with self.quiet():
-            b2_power.run(arm, _args(self.tmp, profile="blocked", duration_s=600.0, joint=3, direction=1,
-                                    b2b_p999_a=9.6), STARTED, ask=lambda q: "")
-        doc, _folder = self.record("B2c")
-        summary = doc["summary"]
+        verdict, summary, asker, sim = self._blocked(-900)
         self.assertEqual(summary["joint"], 3)
         self.assertGreater(summary["blocked_servo"]["samples"], 400, "every tick of the move and 5 s more")
         self.assertIn(0x20, summary["blocked_servo"]["status_bits"], "the simulated overload trip is recorded")
-        self.assertEqual(summary["failures"], [])
+        self.assertGreaterEqual(summary["final_error_rad"], b2_power.BLOCK_MIN_ERROR_RAD)
+        self.assertEqual((verdict, summary["failures"]), ("pass", []))
         self.assertEqual(summary["fuse_proposal_a"], 15)   # the next standard fuse ≥ 1.5 × 9.6 A
         self.assertEqual([sim.torque(sid) for sid in SIX], [0] * 6, "the torque goes off after the observation")
+        torqued_prompts = [p for p, torqued in asker.asked if torqued]
+        self.assertIn(bench_arm.LIMP_AT_END, torqued_prompts, "asked before the torque goes off")
+
+    def test_no_fixture_is_no_pass(self):
+        verdict, summary, _asker, _sim = self._blocked(None)
+        self.assertLess(summary["final_error_rad"], b2_power.BLOCK_MIN_ERROR_RAD)
+        self.assertEqual(verdict, "fail")
+        self.assertTrue(any("not blocked" in f for f in summary["failures"]), summary["failures"])
 
     def test_leader_hotplug_finds_a_dip(self):
         sim = self.sim_arm()
@@ -235,6 +352,169 @@ class B2Power(_Session):
         self.assertEqual(b2_power.fuse_proposal(6.6), 10)
         self.assertEqual(b2_power.fuse_proposal(6.67), 15)     # 10.005 A: the next value up
         self.assertIsNone(b2_power.fuse_proposal(40.0))
+
+
+CHILD = r"""
+import os, sys
+bench, devboard, protocol, records = sys.argv[1:5]
+sys.path[:0] = [bench, devboard, protocol]
+from edubotics_devboard import feetech_sim as fs
+from lib import bench_arm, bench_bus, driver_ast
+import rg_h1_hold_home as rg
+clock = fs.SimClock()
+sim = fs.v1_arm(state="provisioned", present=(2048, 2465, 3011, 2635, 2048, 2635), clock=clock)
+real_open, RealArm = bench_bus.open_bus, bench_arm.BenchArm
+bench_bus.open_bus = lambda port: real_open("sim", fb=driver_ast.load_bus(clock.time_module()),
+                                            serial_factory=sim.serial_factory())
+bench_arm.BenchArm = lambda bus, **kw: RealArm(bus, time_module=clock.time_module(), **kw)
+rg.FALL_RECORD_S = 0.5
+sys.exit(rg.main(["--bench", "--port", "sim", "--part", "both", "--hold-s", "2", "--records-dir", records,
+                  "--arm-serial", "V1-SIM"]))
+"""
+# What the operator types, each only once the prompt it answers is on the screen.
+CHILD_ANSWERS = (("Hold done", "1.2"),
+                 ("switch the torque off", ""), ("touch the tower kit", "y"), ("Lay the arm forward", ""),
+                 ("switch the torque off", ""), ("touch the tower kit", "n"), ("Lay the arm forward", ""),
+                 ("switch the torque off", ""), ("touch the tower kit", "n"), ("Lay the arm forward", ""))
+PROMPT_TIMEOUT_S = 30.0
+
+
+class OneReaderOfTheKeyboard(_Session):
+    """RG-H1's ``main()`` with a real pipe as stdin and the operator answering each prompt only once it is
+    printed: every answer reaches the question it answers (one reader of stdin, the operator lines' own)."""
+
+    def test_rg_h1_main_over_a_pipe(self):
+        child = subprocess.Popen(
+            [sys.executable, "-u", "-c", CHILD, _BENCH, os.path.join(_REPO, "native", "devboard"),
+             os.path.join(_REPO, "native", "protocol"), self.tmp],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        out = bytearray()
+        lock = threading.Lock()
+
+        def pump():
+            for chunk in iter(lambda: child.stdout.read1(4096), b""):
+                with lock:
+                    out.extend(chunk)
+
+        reader = threading.Thread(target=pump, daemon=True)
+        reader.start()
+        pos = 0
+        try:
+            for prompt, answer in CHILD_ANSWERS:
+                deadline = time.monotonic() + PROMPT_TIMEOUT_S
+                while True:
+                    with lock:
+                        at = out.find(prompt.encode(), pos)
+                    if at >= 0:
+                        pos = at + len(prompt)
+                        break
+                    if child.poll() is not None or time.monotonic() > deadline:
+                        child.kill()                     # stderr can be read only once it has ended
+                        child.wait()
+                        self.fail(f"no prompt {prompt!r}; output: {bytes(out[-800:])!r}; "
+                                  f"stderr: {child.stderr.read()[-800:]!r}")
+                    time.sleep(0.01)
+                child.stdin.write(answer.encode() + b"\n")
+                child.stdin.flush()
+            code = child.wait(PROMPT_TIMEOUT_S)
+            self.assertEqual(code, 0, child.stderr.read()[-800:])
+        finally:
+            if child.poll() is None:
+                child.kill()
+                child.wait()
+        doc, _folder = self.record("RG-H1")
+        falls = doc["summary"]["fall"]
+        self.assertEqual({name: f["touched_tower_kit"] for name, f in falls.items()},
+                         {"home": True, "observation": False, "far_reach": False})
+        meter = next(f for f in doc["raw_files"] if f["path"] == "raw/meter.csv.gz")
+        self.assertGreater(meter["bytes"], 0)
+
+    def test_every_script_with_operator_lines_asks_through_them(self):
+        """A script that reads the keyboard on a thread (``OperatorLines``) hands that object's ``ask`` to
+        ``run``: a second reader of stdin (``input``) would race it for every line."""
+        found = 0
+        for name in ("rg_h1_hold_home.py", "b2_power.py"):
+            with open(os.path.join(_BENCH, name), encoding="utf-8") as fh:
+                tree = ast.parse(fh.read())
+            main = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "main")
+            calls = [n for n in ast.walk(main) if isinstance(n, ast.Call) and getattr(n.func, "id", "") == "run"]
+            self.assertEqual(len(calls), 1, name)
+            keywords = {k.arg: ast.dump(k.value) for k in calls[0].keywords}
+            self.assertIn("lines", keywords, name)
+            self.assertEqual(keywords.get("ask"), ast.dump(ast.Attribute(ast.Name("lines", ast.Load()), "ask",
+                                                                       ast.Load())), name)
+            found += 1
+        self.assertEqual(found, 2)
+
+
+class TheOperatorLines(unittest.TestCase):
+    """``OperatorLines`` over a real pipe: lines typed during a run are drained with their time; ``ask`` takes
+    only a line typed after its question (type-ahead stays with ``drain``); end of input is ``EOFError``."""
+
+    def test_ask_and_drain(self):
+        read_fd, write_fd = os.pipe()
+        stream = os.fdopen(read_fd, "r", encoding="utf-8")
+        writer = os.fdopen(write_fd, "w", encoding="utf-8")
+        printed = io.StringIO()
+        lines = bench_arm.OperatorLines(stream=stream, out=printed)
+        try:
+            writer.write("plug\n")
+            writer.flush()
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline and not lines._lines:
+                time.sleep(0.01)
+            answers = []
+            asking = threading.Thread(target=lambda: answers.append(lines.ask("Ready? ")))
+            asking.start()
+            while time.monotonic() < deadline and not printed.getvalue():
+                time.sleep(0.01)
+            time.sleep(0.05)
+            writer.write("yes\n")
+            writer.flush()
+            asking.join(5)
+            self.assertEqual(answers, ["yes"], "the line typed before the question is no answer to it")
+            self.assertEqual(printed.getvalue(), "Ready? ")
+            self.assertEqual([text for _t, text in lines.drain()], ["plug"])
+            writer.close()
+            with self.assertRaises(EOFError):
+                lines.ask("Still there? ")
+        finally:
+            if not writer.closed:
+                writer.close()
+
+
+class ValidatedBeforeTheArmMoves(_Session):
+    def test_a_bad_rig_is_refused_before_anything_is_sent(self):
+        sim = self.sim_arm()
+        arm = self.arm(sim)
+        with self.assertRaises(record.RecordRefused), self.quiet():
+            rg.run(arm, _args(self.tmp, ram_gb=-1.0, part="hold", hold_s=30.0), STARTED, ask=lambda q: "")
+        self.assertEqual(sim.packets, [], "nothing on the bus")
+        self.assertEqual(os.listdir(self.tmp), [])
+
+    def test_a_record_refused_at_the_end_keeps_its_data_and_asks_before_the_torque_goes_off(self):
+        sim = self.sim_arm(present=(2048, 2465, 3011, 2635, 2048, 2635))
+        arm = self.arm(sim)
+        asker = Asker(arm, ["1.2"])
+        real = record.record_problems
+        with mock.patch.object(record, "record_problems",
+                               lambda doc: real(doc) + (["forced at the end"] if doc["raw_files"] else [])):
+            with self.assertRaises(record.RecordRefused) as ctx, self.quiet():
+                rg.run(arm, _args(self.tmp, part="hold", hold_s=2.0), STARTED, ask=asker,
+                       lines=bench_arm.ScriptedLines())
+        self.assertEqual(asker.limp_prompts(), [True], "asked while the arm still held")
+        self.assertTrue(arm.node._torque_on, "the session's exit switches it off, after the question")
+        (fallback,) = os.listdir(os.path.join(self.tmp, record.REFUSED_DIR))
+        folder = os.path.join(self.tmp, record.REFUSED_DIR, fallback)
+        self.assertIn(folder, str(ctx.exception))
+        names = sorted(os.listdir(os.path.join(folder, "raw")))
+        self.assertIn("hold.csv.gz", names)
+        with open(os.path.join(folder, record.REFUSED_RECORD), encoding="utf-8") as fh:
+            self.assertEqual(json.load(fh)["gate"], "RG-H1")
+        with open(os.path.join(folder, "problems.txt"), encoding="utf-8") as fh:
+            self.assertIn("forced at the end", fh.read())
+        self.assertEqual([f for f in os.listdir(self.tmp) if f.startswith("RG-H1")], [])
+        arm.close()
 
 
 class B7(_Session):

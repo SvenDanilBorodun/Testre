@@ -153,6 +153,120 @@ class AHoldIsNoLeg(unittest.TestCase):
         self.assertTrue(got[0]["judged"] and got[2]["judged"])
 
 
+def synthetic(legs, rest_s=1.0, delay_s=0.0, claw_between=None):
+    """A recording of ``legs`` (``[(q0, q1, duration_s)]``, five arm joints each) as the server publishes them —
+    ``build_segment``'s 30 Hz points in 30-point chunks re-based to their own start, each chunk arriving
+    ``delay_s`` after the previous one's span, ``rest_s`` of quiet between legs (with ``claw_between``, a
+    0.5 s claw message in that gap) — with encoders that follow the commanded path exactly, the driver's way, at
+    50 Hz."""
+    A = _analyzer()
+    from physical_ai_server.workflow.trajectory_builder import build_segment  # noqa: PLC0415
+    interpolate = A.driver_ast.load_driver(A.driver_ast.load_bus())["interpolate_trajectory"]
+    claw = 0.9
+    msgs, t = [], 1.0
+    for n, (q0, q1, duration_s) in enumerate(legs):
+        if n and claw_between is not None:
+            pts = build_segment(list(q0) + [claw], list(q0) + [claw_between], 0.5)
+            msgs.append(A.Message(t, [(np.array(q), tf) for q, tf in pts]))
+            t += pts[-1][1]
+            claw = claw_between
+        points = build_segment(list(q0) + [claw], list(q1) + [claw], duration_s)
+        start, chunk = 0.0, []
+        for q, tf in points:
+            chunk.append((np.array(q), tf - start))
+            if len(chunk) == 30 or (q, tf) == points[-1]:
+                msgs.append(A.Message(t, chunk))
+                t += chunk[-1][1] + delay_s
+                start, chunk = tf, []
+        t += rest_s
+    times = np.arange(0.5, t + 1.0, 0.02)
+    arrivals = [m.arrival_s for m in msgs]
+    joints = []
+    for tt in times:
+        k = int(np.searchsorted(arrivals, tt, side="right")) - 1
+        if k < 0:
+            joints.append(np.array(list(legs[0][0]) + [0.9]))
+            continue
+        m = msgs[k]
+        joints.append(np.array(interpolate([(list(q), tf) for q, tf in m.points], tt - m.arrival_s)))
+    return A.Recording("synthetic", {"tempo": 2.0}, msgs, times, np.array(joints), {})
+
+
+HOME = [0.0, 0.64, 0.64, 0.0, 0.0]
+OBS = [0.0, 0.10, 2.20, -1.61, 0.0]
+MID = [h + 0.5 * (o - h) for h, o in zip(HOME, OBS)]
+HOVER = [-1.309, 0.9381, 0.9944, -1.6271, 0.0]     # the research's OBS → hover r 0.156 m, azimuth +75°
+
+
+class TheLegSplit(unittest.TestCase):
+    def setUp(self):
+        need(self, np, "numpy")
+
+    def split(self, rec):
+        return [(round(float(np.max(np.abs(leg.q0 - np.array(HOME)))), 3), len(leg.messages))
+                for leg in _analyzer().split_legs(rec.messages)]
+
+    def test_late_chunks_stay_one_leg(self):
+        rec = synthetic([(HOME, OBS, 2.5), (OBS, HOME, 3.0)], delay_s=0.04)
+        legs = _analyzer().split_legs(rec.messages)
+        self.assertEqual([len(leg.messages) for leg in legs], [3, 3])
+
+    def test_collinear_legs_with_a_rest_between_are_two(self):
+        rec = synthetic([(HOME, MID, 1.25), (MID, OBS, 1.25)], rest_s=0.5)
+        legs = _analyzer().split_legs(rec.messages)
+        self.assertEqual(len(legs), 2)
+        self.assertLess(float(np.max(np.abs(legs[0].q1 - np.array(MID)))), 1e-9)
+
+    def test_a_claw_change_between_collinear_legs_splits_them(self):
+        rec = synthetic([(HOME, MID, 1.25), (MID, OBS, 1.25)], rest_s=0.0, claw_between=0.05)
+        legs = _analyzer().split_legs(rec.messages)
+        self.assertEqual(len(legs), 2)
+        self.assertEqual([leg.claw for leg in legs], [(0.9, 0.9), (0.05, 0.05)])
+
+    def test_back_to_back_collinear_blocks_are_one_straight_leg(self):
+        """With no quiet between them two collinear blocks are one straight joint-space line, and judging the
+        line as one leg judges both (the margins and the sweep of a line are those of its parts)."""
+        rec = synthetic([(HOME, MID, 1.25), (MID, OBS, 1.25)], rest_s=0.0)
+        self.assertEqual(len(_analyzer().split_legs(rec.messages)), 1)
+
+
+class EachLegItsOwnWindow(unittest.TestCase):
+    """A leg's executed window ends where the next leg begins, even inside the 1.2 s settle."""
+
+    def setUp(self):
+        need(self, np, "numpy")
+
+    def test_a_short_rest_does_not_mix_the_next_leg_in(self):
+        """0.3 s of rest between HOME → OBS and OBS → a hover: the hover leg leaves OBS in another direction, so
+        any of it inside the first leg's window would stand far off the first leg's line."""
+        A = _analyzer()
+        rec = synthetic([(HOME, OBS, 1.25), (OBS, HOVER, 1.25)], rest_s=0.3)
+        got, failures = A.analyse([rec], {"HOME": np.array(HOME), "OBS": np.array(OBS), "HOVER": np.array(HOVER)})
+        self.assertEqual([row["name"] for row in got], ["HOME->OBS", "OBS->HOVER"])
+        self.assertEqual(failures, [])
+        for row in got:
+            with self.subTest(leg=row["name"]):
+                self.assertLessEqual(row["sweep_mm"], 0.5 + 1e-6)
+                self.assertAlmostEqual(row["d_min_1ms_mm"], 0.0, delta=TOLERANCE_MM)
+
+
+class TheBar(unittest.TestCase):
+    """The bar is judged on the closer of the two ``d_min`` measures (the research's 10 ms one and the 1 ms
+    refined one) and on ``sweep``."""
+
+    def setUp(self):
+        need(self, np, "numpy")
+
+    def test_cases(self):
+        judge = _analyzer().judge_leg
+        for d_min, d_min_1ms, sweep, ok in ((-0.5, -0.6, 12.9, True), (-1.2, -0.5, 1.0, False),
+                                            (-0.5, -1.2, 1.0, False), (-0.5, -0.5, 13.1, False),
+                                            (-1.0, -1.0, 13.0, True)):
+            with self.subTest(d_min=d_min, d_min_1ms=d_min_1ms, sweep=sweep):
+                row = {"d_min_mm": d_min, "d_min_1ms_mm": d_min_1ms, "sweep_mm": sweep}
+                self.assertEqual(judge(row) is None, ok, judge(row))
+
+
 class ExecutedEqualToCommanded(unittest.TestCase):
     """Encoders that follow the commanded path exactly give ``d_min`` 0 and ``sweep`` 0 — to the measure's own
     resolution. ``sweep``: an executed sample between two of the 1 mm line's samples stands up to half a step off
@@ -203,7 +317,8 @@ class TheRecord(unittest.TestCase):
         with open(os.path.join(folder, "record.json"), encoding="utf-8") as fh:
             doc = json.load(fh)
         self.assertEqual((doc["gate"], doc["verdict_by_script"]), ("X7", "pass"))
-        self.assertEqual(doc["proposed_bar"], {"d_min_mm_min": -1.0, "sweep_mm_max": 13.0})
+        self.assertEqual(doc["proposed_bar"], {"d_min_mm_min": -1.0, "sweep_mm_max": 13.0,
+                                               "d_min_judged_on": "min(d_min, d_min_1ms)"})
         self.assertEqual(doc["parameters"]["fixture_guard_sha256"],
                          record.sha256_file(reference_paths.abspath(reference_paths.FIXTURE_GUARD)))
         self.assertEqual(sorted(f["path"] for f in doc["raw_files"]),

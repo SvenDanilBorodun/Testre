@@ -5,8 +5,10 @@ Every bar a script prints is a **proposal**; the owner approves or changes it at
 approval is a sign-off file `native/bench/signoffs/<gate>-<n>.json` that the build session writes
 only from an explicit owner message (appendix proofs §1.3). Records land in
 `native/bench/records/phase1/<record_id>/` (`record.json` + `raw/*.csv.gz`); commit them. Every record
-is checked against `schema/bench-record-1.json` before it is written (`lib/record.py`); a script whose
-record would not validate stops and writes nothing.
+is checked against `schema/bench-record-1.json` before it is written (`lib/record.py`): the fields known at
+the start (the rig arguments, the parameters) before anything is sent to the arm, so a typo stops the script
+at once; a record that is still refused at the end is not written, its data is kept under
+`records/phase1/_refused/` (ignored by git — not a record; tell the build session) and the script says where.
 
 Two kinds of session: **the HAT** (sections 1–5: the `diag` firmware, B1, B3, S13c; spec B's B03) and
 **today's V1 on its plain adapter** (sections 6–13: RG-H1, B2, B7, B9, the VR checks; and on today's WSL
@@ -27,11 +29,11 @@ re-typed piece, one iteration of the driver's write loop, is held byte-equal to 
 
 - A machine with Docker for the build (the pinned ESP-IDF image is pulled by digest the first time,
   about 13 GB).
-- The bench PC (Windows 11): Python 3.12 or newer, then `python -m pip install pyserial esptool==5.6.0`
-  (esptool 5.6.0 is the version in the pinned image); for the analysers (`teleop_lag.py`,
-  `x7/x7_analyze.py`) also `numpy==1.26.4`, the server image's.
+- The bench PC (Windows 11): **Python 3.12** (exactly: numpy 1.26.4 has no Windows wheel for 3.13 or newer),
+  then `python -m pip install pyserial esptool==5.6.0` (esptool 5.6.0 is the version in the pinned image); for
+  the analysers (`teleop_lag.py`, `x7/x7_analyze.py`) also `numpy==1.26.4`, the server image's.
 - HAT (A) #1, the V1 follower on its bus, the 12 V supply.
-- For sections 6–12: the pilot V1 on its plain adapter (the Waveshare Bus Servo Adapter (A)); for the fall
+- For sections 6–13: the pilot V1 on its plain adapter (the Waveshare Bus Servo Adapter (A)); for the fall
   record and X7 the tower kit; for B7 and B9 a loose STS3215 and a loose STS3250; for OMX-LAG today's OMX
   rig.
 
@@ -114,15 +116,23 @@ p99 < 5 ms.
 
 ## 6. Today's V1 on its plain adapter — before every session
 
-- **Stop today's product first** („Umgebung stoppen", or close EduBotics): while it runs, the adapter is
-  attached to WSL by usbipd and Windows cannot open it, and the product's driver owns the bus — nothing else
-  may master it. The adapter then shows as a COM port in Device Manager (CH343, `1A86:55D3`).
+- **Give the adapter back to Windows first.** While EduBotics runs, usbipd attaches the adapter to WSL:
+  Windows cannot open it, and the product's driver owns the bus — nothing else may master it. Stopping the
+  environment („Umgebung stoppen") probably leaves it attached. So: close EduBotics, then run `wsl --shutdown`
+  in a terminal (or unplug the adapter's USB cable and plug it in again). Then check that Device Manager shows
+  it under „Anschlüsse (COM & LPT)" as a COM port (CH343, `1A86:55D3`), and pass that port to `--port`.
 - Every script that touches hardware needs `--bench` (it refuses, and opens nothing, without it) and opens
   the port exclusively, with DTR and RTS low, the way the arm link does.
-- Every V1 script ends by switching the torque off — normally, on an error, on Ctrl+C or when the window is
-  closed — and the arm then falls limp where it stands (from HOME it tips forward). At a normal end the script
-  asks first, so you can support it; on an error it does not wait. If a torque-off fails the script says so in
-  capitals: switch off the 12 V supply then, before touching the arm.
+- Every V1 script ends by switching the torque off — normally, on an error and on Ctrl+C — and the arm then
+  falls limp where it stands (from HOME it tips forward). At a normal end the script asks first, so you can
+  support it; on an error it does not wait. A second Ctrl+C during that torque-off is caught and the torque-off
+  is tried once more. If a torque-off fails the script says so in capitals: switch off the 12 V supply then,
+  before touching the arm.
+- **Never end a session by closing the terminal window**: Windows then ends the process within moments, and
+  the torque-off cannot be relied on — the arm may stay energised. End it with Ctrl+C; if the window was closed anyway, switch off
+  the 12 V supply.
+- Type answers only when the script asks (a line typed before a question is not taken as its answer); during a
+  hold, a line you type is kept with its time (a meter reading, a plug event).
 - Pass the rig with every run: `--arm-serial V1-0001 --supply "12 V 10 A, XT60, 15 A fuse" --pc-model …
   --os-build … --cpu … --ram-gb … --power mains`. `--notes "…"` for anything else.
 
@@ -154,14 +164,17 @@ python native/bench/b2_power.py --bench --port COM7 --profile blocked --joint 3 
 python native/bench/b2_power.py --bench --port COM7 --profile leader-hotplug
 ```
 
-- `stress` (B2b): 10 minutes of program-like moves through every joint and the claw. Watch the meter and
-  the IR thermometer; the script asks at the end for the input current's p99.9 (or peak) and the connector's
-  temperature rise. Bars: no servo reset, every servo ≥ 10.8 V, supply rating ≥ 1.25 × p99.9 (≥ 8 A), rise
-  ≤ 30 K.
+- `stress` (B2b): 10 minutes of moves through every joint and the claw (each a program leg's path, sent
+  whole). If a servo resets or stops answering, the stress stops at once: the arm holds where it is, no
+  further move starts, and the record says where it stopped. Watch the meter and the IR thermometer; the
+  script asks at the end for the input current's p99.9 (or peak), the supply's rated current (its label) and
+  the connector's temperature rise. Bars: no servo reset, every servo ≥ 10.8 V, supply rating ≥ 1.25 × p99.9
+  (≥ 8 A), rise ≤ 30 K; a value not entered fails its bar.
 - `blocked` (B2c): fix a padded block so joint 2 or 3 (`--joint`, `--direction`) is stopped within 0.4 rad;
   the script asks before it moves, drives slowly into it, watches the blocked servo every tick for the move and
-  5 s more, then switches the torque off. Bar: no other servo resets; the fuse proposal is the next standard
-  value ≥ 1.5 × B2b's p99.9 and below the XT60's 60 A.
+  5 s more, then asks before it switches the torque off. Bars: no other servo resets, and the joint really was
+  blocked (it ended at least 0.05 rad short of its target — without the block in place the run fails); the
+  fuse proposal is the next standard value ≥ 1.5 × B2b's p99.9 and below the XT60's 60 A.
 - `leader-hotplug` (B2d, needs the leader): the follower holds HOME; plug and unplug the leader's USB and
   12 V 10 times, typing `plug` or `unplug` and Enter at each. Bars: no follower reset, dip ≤ 0.5 V.
 

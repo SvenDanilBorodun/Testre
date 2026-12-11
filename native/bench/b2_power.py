@@ -7,17 +7,20 @@ appendix proofs §2).
 
 Today's driver on the plain adapter (``lib/bench_arm``), one ``--profile`` per run:
 
-- ``stress`` (B2b): 10 minutes of program-like legs through every joint and the claw (HOME, the observation
-  pose, two hovers left and right; the server's ``build_segment`` with its velocity floor, each leg judged
-  first by the driver's floor check and, with ``--tower-kit``, its tower check), one servo's health block per
-  50 Hz tick (round robin). The 12 V input current and the connector temperature come from the meter and the
+- ``stress`` (B2b): 10 minutes of legs through every joint and the claw (HOME, the observation pose, two
+  hovers left and right; each leg the server's ``build_segment`` quintic with its velocity floor, installed
+  whole, judged first by the driver's floor check and, with ``--tower-kit``, its tower check), one servo's
+  health block per 50 Hz tick (round robin). The first health row that shows a servo reset (Torque_Enable 0)
+  or silent ends the stress at once: the arm stops where it is and no further leg starts. The 12 V input
+  current, the supply's rating and the connector temperature come from the meter, the supply's label and the
   IR thermometer: the script asks for them at the end.
   Proposed bars: no servo reset, every servo's voltage ≥ 10.8 V, a supply rating ≥ 1.25 × the input current's
   p99.9 (and ≥ 8 A), a connector temperature rise ≤ 30 K.
 - ``blocked`` (B2c): joint 2 or 3 (``--joint``) driven slowly against a padded fixture; the blocked servo's
-  health every tick, the others round robin, for the move and 5 s more; then the torque goes off. With
-  ``--b2b-p999-a`` the fuse proposal is the next standard value ≥ 1.5 × B2b's p99.9 and below the XT60's
-  rating. Proposed bar: no other servo resets (the blocked servo's flags are recorded, F5).
+  health every tick, the others round robin, for the move and 5 s more; then, after the operator's Enter, the
+  torque goes off. With ``--b2b-p999-a`` the fuse proposal is the next standard value ≥ 1.5 × B2b's p99.9 and
+  below the XT60's rating. Proposed bars: no other servo resets (the blocked servo's flags are recorded, F5),
+  and the joint really was blocked (it ended at least 0.05 rad short of its target).
 - ``leader-hotplug`` (B2d): the follower held at HOME while the leader's USB and 12 V are plugged and unplugged
   10 times; type ``plug`` or ``unplug`` and Enter at each event. Every servo's voltage and Torque_Enable every
   tick. Proposed bars: no follower servo reset, the follower's voltage dip ≤ 0.5 V.
@@ -48,6 +51,7 @@ BAR_CONNECTOR_RISE_K = 30.0
 BLOCK_MOVE_RAD = 0.4
 BLOCK_MOVE_S = 8.0
 BLOCK_OBSERVE_S = 5.0
+BLOCK_MIN_ERROR_RAD = 0.05          # a joint the fixture really held ends at least this short of its target
 FUSE_FACTOR = 1.5
 FUSE_STANDARD_A = (5, 7.5, 10, 15, 20, 25, 30, 40)   # automotive blade fuses
 XT60_RATING_A = 60.0
@@ -91,7 +95,36 @@ def _number(text):
     return value if math.isfinite(value) and value >= 0 else None
 
 
+class _Stopped(Exception):
+    """A servo reset (Torque_Enable 0) or went silent (a failed health read): the stress ends there."""
+
+    def __init__(self, row):
+        super().__init__(row)
+        self.row = row
+
+
+def _judge_supply(p999, rating, rise):
+    """The supply bars of B2b, each judged only from what the operator entered."""
+    failures = []
+    needed = None if p999 is None else round(max(BAR_SUPPLY_MIN_A, BAR_SUPPLY_FACTOR * p999), 2)
+    if p999 is None:
+        failures.append("no input-current p99.9 entered: the supply bar cannot be judged")
+    elif rating is None:
+        failures.append("no supply rating entered: the supply bar cannot be judged")
+    elif rating < needed:
+        failures.append(f"supply rating {rating} A < {needed} A ({BAR_SUPPLY_FACTOR} × p99.9, at least "
+                        f"{BAR_SUPPLY_MIN_A} A)")
+    if rise is None:
+        failures.append("no connector temperature rise entered: its bar cannot be judged")
+    elif rise > BAR_CONNECTOR_RISE_K:
+        failures.append(f"connector rise {rise} K > {BAR_CONNECTOR_RISE_K} K")
+    return needed, failures
+
+
 def stress(arm, args, ask, say):
+    """The B2b cycle. The first health row that shows a servo reset (Torque_Enable 0) or silent (a failed
+    read) — or, before each leg, any servo's Torque_Enable not 1 — ends it at once: the leg in progress is
+    stopped where the arm is (``halt``), no further leg starts, and where it stopped is recorded."""
     rows, legs = [], []
     t0 = arm.time.monotonic()
 
@@ -99,12 +132,37 @@ def stress(arm, args, ask, say):
         return arm.time.monotonic() - t0
 
     def on_tick(a, k, _t_s):
-        rows.append(_health_row(t_now(), a.health(SIX[k % len(SIX)])))
+        row = _health_row(t_now(), a.health(SIX[k % len(SIX)]))
+        rows.append(row)
+        if not row[2] or row[7] == 0:
+            raise _Stopped(row)
 
-    refused = None
-    while t_now() < args.duration_s and refused is None:
+    def check_all():
+        """Every servo's Torque_Enable before a leg starts (one SYNC_READ): a reset the round robin has not
+        reached yet never gets a new leg."""
+        with arm.node._bus_lock:
+            torques = arm.bus.torques(SIX)
+        for sid in SIX:
+            if torques.get(sid) != 1:
+                ok = sid in torques
+                raise _Stopped([round(t_now(), 3), sid, int(ok), None, None, None, None, torques.get(sid)])
+
+    refused = stopped = None
+    while t_now() < args.duration_s and refused is None and stopped is None:
         for pose in STRESS_CYCLE:
-            glide = arm.glide_to(pose, STRESS_LEG_S, on_tick=on_tick)
+            try:
+                check_all()
+                glide = arm.glide_to(pose, STRESS_LEG_S, on_tick=on_tick)
+            except _Stopped as stop:
+                arm.halt()
+                at = arm.read_positions()
+                stopped = {"t_s": stop.row[0], "sid": stop.row[1],
+                           "reason": "health read failed" if not stop.row[2] else "torque_enable 0",
+                           "leg": len(legs) + 1, "to": list(pose),
+                           "positions_rad": None if at is None else [round(q, 4) for q in at]}
+                say(f"Servo {stopped['sid']}: {stopped['reason']} at {stopped['t_s']} s — the stress stopped; the "
+                    "arm holds where it is.")
+                break
             legs.append({"t_s": round(t_now(), 3), "to": list(pose), "ok": glide.ok})
             if not glide.ok:
                 refused = glide.message
@@ -112,24 +170,24 @@ def stress(arm, args, ask, say):
                 break
             if t_now() >= args.duration_s:
                 break
-    summary = {"stress_s": round(t_now(), 1), "legs": len(legs), "refused": refused, "servos": _per_servo(rows)}
+    summary = {"stress_s": round(t_now(), 1), "legs": len(legs), "refused": refused, "stopped": stopped,
+               "servos": _per_servo(rows)}
     p999 = _number(ask("The meter's 12 V input current, p99.9 or peak (A), or Enter: "))
+    rating = _number(ask("The supply's rated current (A, its label), or Enter: "))
     rise = _number(ask("The connector's temperature rise (K, IR thermometer), or Enter: "))
-    summary["input_current_p999_a"] = p999
-    summary["connector_rise_k"] = rise
-    failures = []
+    needed, failures = _judge_supply(p999, rating, rise)
+    summary.update(input_current_p999_a=p999, supply_rating_a=rating, supply_rating_needed_a=needed,
+                   connector_rise_k=rise)
     if refused is not None:
-        failures.append(f"a leg was refused: {refused}")
+        failures.insert(0, f"a leg was refused: {refused}")
+    if stopped is not None:
+        failures.insert(0, f"stopped at {stopped['t_s']} s: servo {stopped['sid']} {stopped['reason']} (a reset?)")
     for sid, s in summary["servos"].items():
         if s["torque_off_samples"] or s["read_failures"]:
             failures.append(f"servo {sid}: {s['torque_off_samples']} Torque_Enable 0, {s['read_failures']} failed "
                             "reads (a reset?)")
         if s["min_voltage_dv"] is not None and s["min_voltage_dv"] < BAR_MIN_VOLTAGE_DV:
             failures.append(f"servo {sid}: {s['min_voltage_dv'] / 10:.1f} V < {BAR_MIN_VOLTAGE_DV / 10:.1f} V")
-    if p999 is not None:
-        summary["supply_rating_proposal_a"] = round(max(BAR_SUPPLY_MIN_A, BAR_SUPPLY_FACTOR * p999), 2)
-    if rise is not None and rise > BAR_CONNECTOR_RISE_K:
-        failures.append(f"connector rise {rise} K > {BAR_CONNECTOR_RISE_K} K")
     bar = {"servo_resets": 0, "min_voltage_dv": BAR_MIN_VOLTAGE_DV, "supply_rating_factor": BAR_SUPPLY_FACTOR,
            "supply_rating_min_a": BAR_SUPPLY_MIN_A, "connector_rise_k_max": BAR_CONNECTOR_RISE_K}
     return summary, failures, bar, {"health": (HEALTH_HEADER, rows)}
@@ -165,18 +223,30 @@ def blocked(arm, args, ask, say):
     glide = arm.glide_to(target, BLOCK_MOVE_S, on_tick=on_tick)
     if glide.ok:
         arm.hold(BLOCK_OBSERVE_S, on_tick=on_tick)
+    final = arm.read_positions()
+    ask(bench_arm.LIMP_AT_END)
     arm.torque_off()
     per = _per_servo(rows)
     mine = per[str(joint)]
+    # How far short of its target the fixture held the joint (positive: short of it, in the driven direction).
+    error = None if final is None else round(args.direction * (target[index] - final[index]), 4)
     summary = {"joint": joint, "direction": args.direction, "glide": glide.ok, "refused": None if glide.ok else
-               glide.message, "blocked_servo": mine, "others": {k: v for k, v in per.items() if k != str(joint)}}
+               glide.message, "target_rad": round(target[index], 4),
+               "final_rad": None if final is None else round(final[index], 4), "final_error_rad": error,
+               "blocked_servo": mine, "others": {k: v for k, v in per.items() if k != str(joint)}}
     failures = [] if glide.ok else [f"the move was refused: {glide.message}"]
+    if error is None:
+        failures.append(f"no reading of joint {joint} at the end: whether it was blocked is unknown")
+    elif error < BLOCK_MIN_ERROR_RAD:
+        failures.append(f"joint {joint} was not blocked: it ended {error:.3f} rad short of its target (a fixture "
+                        f"stops it at least {BLOCK_MIN_ERROR_RAD} rad short)")
     for sid, s in summary["others"].items():
         if s["torque_off_samples"] or s["read_failures"]:
             failures.append(f"servo {sid} reset or went silent while joint {joint} was blocked")
     if args.b2b_p999_a is not None:
         summary["fuse_proposal_a"] = fuse_proposal(args.b2b_p999_a)
-    bar = {"other_servo_resets": 0, "fuse_factor": FUSE_FACTOR, "fuse_below_a": XT60_RATING_A}
+    bar = {"other_servo_resets": 0, "fuse_factor": FUSE_FACTOR, "fuse_below_a": XT60_RATING_A,
+           "blocked_short_rad_min": BLOCK_MIN_ERROR_RAD}
     return summary, failures, bar, {"health": (HEALTH_HEADER, rows)}
 
 
@@ -228,8 +298,16 @@ def hotplug(arm, args, lines, say):
     return summary, failures, bar, tables
 
 
+def _parameters(arm, args):
+    return {"profile": args.profile, "duration_s": args.duration_s, "joint": args.joint,
+            "direction": args.direction, "tower_kit": arm.tower_kit, "port": args.port}
+
+
 def run(arm, args, started_at, ask=input, lines=None, say=print, script=__file__):
     lines = lines or bench_arm.ScriptedLines()
+    gate = GATES[args.profile]
+    record.preflight(gate, script, started_at=started_at, rig=record.rig(args), parameters=_parameters(arm, args),
+                     notes=args.notes)
     probe = arm.probe()
     if not probe.ok:
         raise SystemExit(probe.message)
@@ -241,24 +319,20 @@ def run(arm, args, started_at, ask=input, lines=None, say=print, script=__file__
         raise SystemExit(glide.message)
     if args.profile == "stress":
         summary, failures, bar, tables = stress(arm, args, ask, say)
+        if summary["stopped"] is None and arm.node._torque_on:
+            arm.glide_home()          # the duration may end anywhere in the cycle; never after a stop
     elif args.profile == "blocked":
         summary, failures, bar, tables = blocked(arm, args, ask, say)
     else:
         summary, failures, bar, tables = hotplug(arm, args, lines, say)
-    if args.profile == "stress" and arm.node._torque_on:
-        arm.glide_home()              # the duration may end anywhere in the cycle
     summary["failures"] = failures
     verdict = "fail" if failures else "pass"
-    folder = record.write_record(
-        GATES[args.profile], script, started_at=started_at, rig=record.rig(args), firmware=None,
-        parameters={"profile": args.profile, "duration_s": args.duration_s, "joint": args.joint,
-                    "direction": args.direction, "tower_kit": arm.tower_kit, "port": args.port},
-        summary=summary, proposed_bar=bar, verdict=verdict, raw_tables=tables, notes=args.notes,
-        records_dir=args.records_dir)
+    folder = bench_arm.write_then_release(arm, ask, lambda: record.write_record(
+        gate, script, started_at=started_at, rig=record.rig(args), firmware=None,
+        parameters=_parameters(arm, args), summary=summary, proposed_bar=bar, verdict=verdict, raw_tables=tables,
+        notes=args.notes, records_dir=args.records_dir))
     print(f"verdict by script: {verdict}" + "".join(f"\n  - {f}" for f in failures) + f"\nrecord: {folder}",
           flush=True)
-    if arm.node._torque_on:
-        ask(bench_arm.LIMP_AT_END)
     return verdict
 
 
@@ -280,9 +354,10 @@ def main(argv=None):
     bench_bus.require_bench(args)
     started_at = record.utc_now()
     arm = bench_arm.protect(bench_arm.BenchArm(bench_bus.open_bus(args.port), tower_kit=args.tower_kit))
+    lines = bench_arm.OperatorLines()   # the one reader of stdin: every question goes through it too
     try:
         with arm:
-            verdict = run(arm, args, started_at, lines=bench_arm.OperatorLines())
+            verdict = run(arm, args, started_at, ask=lines.ask, lines=lines)
     except KeyboardInterrupt:
         return 130
     return 0 if verdict == "pass" else 1

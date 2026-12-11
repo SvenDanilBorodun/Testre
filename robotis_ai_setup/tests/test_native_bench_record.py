@@ -54,15 +54,39 @@ class WriterValidatesBeforeWriting(unittest.TestCase):
         self.assertEqual(doc["raw_files"][0]["path"], "raw/hold.csv.gz")
         self.assertEqual(os.path.basename(_write(self.tmp)), "RG-H1-20261211-2", "the next free number")
 
-    def test_an_invalid_record_is_refused_and_leaves_nothing(self):
+    def assert_no_record_but_the_data_kept(self, refusals):
+        """No record folder; one ``_refused/`` folder per refusal, holding the data and the reasons."""
+        self.assertEqual(os.listdir(self.tmp), [record.REFUSED_DIR])
+        kept = sorted(os.listdir(os.path.join(self.tmp, record.REFUSED_DIR)))
+        self.assertEqual(len(kept), refusals)
+        for name in kept:
+            folder = os.path.join(self.tmp, record.REFUSED_DIR, name)
+            self.assertEqual(sorted(os.listdir(folder)), ["problems.txt", "raw", record.REFUSED_RECORD])
+        return [os.path.join(self.tmp, record.REFUSED_DIR, name) for name in kept]
+
+    def test_an_invalid_record_is_refused_and_its_data_kept(self):
         bad = [dict(verdict="maybe"), dict(rig=dict(RIG, board="hat_b")), dict(started_at="2026-12-11 10:00"),
                dict(firmware={"variant": "prod", "build_number": -1, "sha256": ""}),
                dict(rig=dict(RIG, pc=dict(RIG["pc"], extra=1))), dict(summary=[1, 2])]
         for overrides in bad:
             with self.subTest(overrides=overrides):
-                with self.assertRaises(record.RecordRefused):
+                with self.assertRaises(record.RecordRefused) as ctx:
                     _write(self.tmp, **overrides)
-        self.assertEqual(os.listdir(self.tmp), [])
+                self.assertIn("its data is kept in", str(ctx.exception))
+        for folder in self.assert_no_record_but_the_data_kept(len(bad)):
+            self.assertEqual(os.listdir(os.path.join(folder, "raw")), ["hold.csv.gz"])
+
+    def test_the_preflight_refuses_what_is_known_at_the_start(self):
+        ok = dict(started_at="2026-12-11T10:00:00Z", rig=RIG, parameters={"hold_s": 1.0})
+        record.preflight("RG-H1", SCRIPT, **ok)
+        for overrides in (dict(rig=dict(RIG, pc=dict(RIG["pc"], ram_gb=-1))), dict(started_at="today"),
+                          dict(rig=dict(RIG, board="hat_b")), dict(parameters=[1])):
+            with self.subTest(overrides=overrides):
+                with self.assertRaises(record.RecordRefused):
+                    record.preflight("RG-H1", SCRIPT, **dict(ok, **overrides))
+        with self.assertRaises(record.RecordRefused):
+            record.preflight("B2a", SCRIPT, **ok)
+        self.assertEqual(os.listdir(self.tmp), [], "the preflight writes nothing")
 
     def test_a_missing_raw_file_hash_is_refused(self):
         folder = _write(self.tmp)
@@ -78,12 +102,15 @@ class WriterValidatesBeforeWriting(unittest.TestCase):
     def test_a_raw_file_name_outside_the_pattern_is_refused(self):
         with self.assertRaises(record.RecordRefused):
             _write(self.tmp, raw_blobs={"../escape.csv.gz": b""})
-        self.assertEqual(os.listdir(self.tmp), [])
+        (folder,) = self.assert_no_record_but_the_data_kept(1)
+        self.assertEqual(sorted(os.listdir(os.path.join(folder, "raw"))), ["escape.csv.gz", "hold.csv.gz"],
+                         "kept inside its folder, the name made safe")
 
     def test_more_than_5_mb_of_raw_data_is_refused(self):
         with self.assertRaises(record.RecordRefused):
             _write(self.tmp, raw_blobs={"big.bin": os.urandom(record.MAX_RAW_BYTES + 1)})
-        self.assertEqual(os.listdir(self.tmp), [])
+        (folder,) = self.assert_no_record_but_the_data_kept(1)
+        self.assertEqual(sorted(os.listdir(os.path.join(folder, "raw"))), ["big.bin", "hold.csv.gz"])
 
     def test_a_script_outside_the_bench_is_refused(self):
         with self.assertRaises(record.RecordRefused):

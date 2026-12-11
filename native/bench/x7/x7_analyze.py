@@ -9,10 +9,13 @@ Input: one or more ``x7_record.py`` recordings of the X7 program (``x7_legs.json
 and then 2 on today's V1 with the tower kit. Per recording:
 
 1. **The legs.** The rail messages (``/leader/joint_trajectory``, what the server commanded) are split into legs:
-   a leg is a straight joint-space line, published as ~1 s chunks that each continue it; a new leg begins at the
-   first message whose arm points leave the previous leg's line or run back along it — for a program that is each
-   new rail message after the commanded path came to rest. A message that moves only the claw starts no leg. The
-   leg's line runs from the arm's commanded pose before it to its last point; its claw is its commanded claw.
+   a leg is a straight joint-space line, published as ~1 s chunks that each continue it (each arrives as the
+   previous one ends). A new leg begins at a message that moves the arm and arrives after the rail went quiet
+   (more than 0.25 s after the previous message's commanded end), or after a claw message, or whose points
+   leave the current leg's line or run back along it. A message that moves only the claw starts no leg. Two
+   program blocks on one straight line with no pause between them are one leg — one straight line, judged
+   whole. The leg's line runs from the arm's commanded pose before it to its last point; its claw is its
+   commanded claw.
 2. **The commanded path, the driver's way.** Each message replaces the rail when it arrives and is interpolated
    linearly by ``time_from_start`` (the driver's ``interpolate_trajectory``); the leg is commanded from its first
    message's arrival to its last message's end, and its executed window runs until 1.2 s later (the research's
@@ -28,9 +31,10 @@ and then 2 on today's V1 with the tower kit. Per recording:
    commanded swept boxes (the line at 1 mm), and the fingertip's largest distance from the line's. Beside
    ``d_min``, ``d_min_1ms`` refines the executed path to 1 ms around its binding point: on a fast leg the 10 ms
    grid can step over it and read ``d_min`` too high (up to 0.7 mm on the research's own tempo-2 legs); the
-   bar is judged on ``d_min``, the research's measure, and the record carries both.
+   bar is judged on the closer of the two, and the record carries both.
 
-Proposed bar (MD14): on every leg ``d_min`` ≥ −1.0 mm and ``sweep`` ≤ 13 mm; the simulation predicts tempo 1
+Proposed bar (MD14): on every leg ``d_min`` (the closer of the two) ≥ −1.0 mm and ``sweep`` ≤ 13 mm; the
+simulation predicts tempo 1
 passes and tempo 2 fails under a ``vc`` planner. If it fails, the options are ask-first (a tempo cap near the
 tower, MOVING at Acceleration 254 after X1/X8, a dynamics term in the guard's allowance — a Rule §2 change).
 
@@ -78,6 +82,7 @@ GRID_S = 0.010
 REFINE_S = 0.010                    # the refined d_min looks ±10 ms around the grid's three closest samples
 LINE_TOL_RAD = 1e-6                 # a point within this of the leg's line lies on it
 REST_TOL_RAD = 1e-6                 # a message whose arm part stays within this of the last command moves no arm
+QUIET_S = 0.25                      # a message this long after the rail's commanded end starts a new leg
 LABEL_TOL_RAD = 2e-3                # a pose matches a named one (Positions are stored to 4 decimals)
 MIN_LEG_TRAVEL_RAD = 0.01           # a "leg" shorter than this (a hold at a measured pose) is listed, not judged
 CHUNK = 2048
@@ -174,19 +179,30 @@ def _continues(leg, points):
 
 
 def split_legs(messages):
-    """The legs of a rail stream (see the module docstring)."""
+    """The legs of a rail stream (see the module docstring). A message starts a new leg when it moves the arm
+    and does not continue the current leg: its points leave the leg's line or run back along it, it arrives
+    after the rail went quiet (more than ``QUIET_S`` after the previous message's commanded end — chunks of
+    one leg arrive as the previous one ends), or a claw message came between."""
     legs = []
     last = None                         # the last commanded arm pose
+    quiet_from = None                   # when the previous message's commanded path ended
+    claw_between = False
     for msg in messages:
         arm = [q[:ARM] for q, _t in msg.points]
         ref = arm[0] if last is None else last
         moves = any(np.max(np.abs(p - ref)) > REST_TOL_RAD for p in arm)
         if moves:
-            if legs and _continues(legs[-1], arm):
+            after_quiet = quiet_from is not None and msg.arrival_s > quiet_from + QUIET_S
+            if legs and not after_quiet and not claw_between and _continues(legs[-1], arm):
                 legs[-1].messages.append(msg)
             else:
                 legs.append(Leg(msg.arrival_s, np.array(ref, dtype=float), [msg]))
+            claw_between = False
+        elif legs and any(abs(q[ARM] - p[ARM]) > REST_TOL_RAD
+                          for p in (legs[-1].messages[-1].points[-1][0],) for q, _t in msg.points):
+            claw_between = True
         last = arm[-1]
+        quiet_from = msg.arrival_s + msg.points[-1][1]
     return legs
 
 
@@ -307,6 +323,17 @@ def label(q, poses):
     return "?"
 
 
+def judge_leg(row):
+    """The proposed bar on one judged leg: ``None`` when it passes, else what failed. ``d_min`` is judged on
+    the closer of the research's 10 ms measure and the 1 ms refined one (the 10 ms grid can step over the
+    binding point and read it too far)."""
+    closest = min(row["d_min_mm"], row["d_min_1ms_mm"])
+    if closest < BAR_D_MIN_MM or row["sweep_mm"] > BAR_SWEEP_MM:
+        return (f"d_min {row['d_min_mm']:.2f} mm (1 ms: {row['d_min_1ms_mm']:.2f} mm), "
+                f"sweep {row['sweep_mm']:.2f} mm")
+    return None
+
+
 def analyse(recordings, poses):
     """Every leg of every recording, with its measures; the failures against the proposed bar."""
     g_unc, g_cal = guard(False), guard(True)
@@ -346,9 +373,9 @@ def analyse(recordings, poses):
                         "max_gap_s": float(np.diff(t_samples).max()),
                         "encoder_acc_max_rad_s2": a, "interpolation_bound_mrad": None if bound is None else bound * 1e3,
                         "max_following_error_rad": [round(float(v), 5) for v in follow]})
-            if row["d_min_mm"] < BAR_D_MIN_MM or row["sweep_mm"] > BAR_SWEEP_MM:
-                failures.append(f"{row['recording']} leg {i + 1} ({name}): d_min {row['d_min_mm']:.2f} mm, "
-                                f"sweep {row['sweep_mm']:.2f} mm")
+            failed = judge_leg(row)
+            if failed is not None:
+                failures.append(f"{row['recording']} leg {i + 1} ({name}): {failed}")
             out.append(row)
     return out, failures
 
@@ -382,6 +409,7 @@ def main(argv=None):
     summary = {"legs": legs, "failures": failures, "calibration": args.calibration,
                "meta": [r.meta for r in recordings],
                "worst_d_min_mm": min((r["d_min_mm"] for r in legs if r.get("judged")), default=None),
+               "worst_d_min_1ms_mm": min((r["d_min_1ms_mm"] for r in legs if r.get("judged")), default=None),
                "worst_sweep_mm": max((r["sweep_mm"] for r in legs if r.get("judged")), default=None)}
     folder = record.write_record(
         GATE, __file__, started_at=started_at, rig=record.rig(args), firmware=None,
@@ -389,7 +417,8 @@ def main(argv=None):
                     "guard": "uncalibrated, contract place, nominal frames", "contract_hash": SF.contract_hash(),
                     "fixture_guard_sha256": _sha(reference_paths.abspath(reference_paths.FIXTURE_GUARD)),
                     "legs_program_sha256": _sha(args.legs)},
-        summary=summary, proposed_bar={"d_min_mm_min": BAR_D_MIN_MM, "sweep_mm_max": BAR_SWEEP_MM},
+        summary=summary, proposed_bar={"d_min_mm_min": BAR_D_MIN_MM, "sweep_mm_max": BAR_SWEEP_MM,
+                                       "d_min_judged_on": "min(d_min, d_min_1ms)"},
         verdict="fail" if failures else "pass", raw_tables={"legs": (list(LEG_COLUMNS), rows)}, raw_blobs=blobs,
         notes=args.notes, records_dir=args.records_dir)
     for row in legs:

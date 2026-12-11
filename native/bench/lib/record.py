@@ -9,8 +9,10 @@ a run); its shape is ``native/bench/schema/bench-record-1.json``. ``write_record
 a hidden folder beside its destination, hashes every raw file it wrote, validates the record against the
 schema and the rules the schema cannot say (the id names the gate and the start date, every raw file is
 listed once with its true hash and size, at most 5 MB of raw data), and only then renames the folder into
-place: an invalid record is refused and leaves nothing behind. ``verify_record_folder`` re-checks a committed
-one; ``validate_signoff`` checks a sign-off file against ``schema/signoff-1.json``.
+place: an invalid record is refused and no record is written, while its data is kept under ``_refused/``
+beside the records so a long session is never lost. ``preflight`` validates what a script knows before it
+starts (the rig, the parameters), so a typo stops it before the arm moves. ``verify_record_folder`` re-checks
+a committed record; ``validate_signoff`` checks a sign-off file against ``schema/signoff-1.json``.
 
 The validator implements exactly the JSON-Schema keywords the two schema files use and refuses a schema that
 uses any other, so a keyword can never be silently ignored. Stdlib only.
@@ -40,6 +42,9 @@ RECORDS_DIR = os.path.join(BENCH, "records")
 SIGNOFFS_DIR = os.path.join(BENCH, "signoffs")
 SCHEMA_ID = "edubotics-bench-record/1"
 MAX_RAW_BYTES = 5 * 1024 * 1024
+REFUSED_DIR = "_refused"            # beside the records: the data of a refused record, never a record itself
+REFUSED_RECORD = "refused-record.json"
+_SAFE_NAME = re.compile(r"[^A-Za-z0-9_.-]")
 
 _KEYWORDS = {"$schema", "$id", "title", "type", "required", "additionalProperties", "properties", "enum",
              "pattern", "items", "minimum"}
@@ -162,11 +167,55 @@ def script_relpath(script_path):
     return rel
 
 
+def _document(record_id, gate, script_path, started_at, rig, firmware, parameters, files, summary, proposed_bar,
+              verdict, notes):
+    with open(script_path, "rb") as fh:
+        script_sha = sha256_bytes(fh.read())
+    return {
+        "schema": SCHEMA_ID, "record_id": record_id, "gate": gate, "script": script_relpath(script_path),
+        "script_sha256": script_sha, "repo_commit": repo_commit(), "started_at": started_at, "operator": "owner",
+        "rig": rig, "firmware": firmware, "parameters": parameters,
+        "raw_files": [{"path": f"raw/{name}", "sha256": sha256_bytes(data), "bytes": len(data)}
+                      for name, data in files.items()],
+        "summary": summary, "proposed_bar": proposed_bar, "verdict_by_script": verdict, "notes": notes,
+    }
+
+
+def preflight(gate, script_path, *, started_at, rig, firmware=None, parameters, notes=""):
+    """The record's fields a script knows before it starts (the gate, the rig, the firmware, the parameters,
+    the notes), validated BEFORE the session, so a typo on the command line stops the script at once and not
+    after a two-hour hold. Raises ``RecordRefused``."""
+    doc = _document(f"{gate}-{started_at[:10].replace('-', '')}-1", gate, script_path, started_at, rig, firmware,
+                    parameters, {}, {}, {}, "no_bar", notes)
+    problems = record_problems(json.loads(json.dumps(doc)))
+    if problems:
+        raise RecordRefused("; ".join(problems))
+
+
+def _keep_refused(root, record_id, doc, files, problems):
+    """A refused record's data, kept: ``<root>/_refused/<record_id>-<UTC time>/`` with ``refused-record.json``,
+    ``problems.txt`` and its raw files (names made safe). It is no record — fix the cause and tell the build
+    session; never commit it as one. Returns the folder."""
+    stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+    folder = os.path.join(root, REFUSED_DIR, f"{_SAFE_NAME.sub('_', record_id)}-{stamp}")
+    os.makedirs(os.path.join(folder, "raw"))
+    for name, data in files.items():
+        with open(os.path.join(folder, "raw", _SAFE_NAME.sub("_", os.path.basename(name)) or "unnamed"), "wb") as fh:
+            fh.write(data)
+    with open(os.path.join(folder, REFUSED_RECORD), "w", encoding="utf-8") as fh:
+        json.dump(doc, fh, indent=2, sort_keys=True, default=repr)
+        fh.write("\n")
+    with open(os.path.join(folder, "problems.txt"), "w", encoding="utf-8") as fh:
+        fh.write("\n".join(problems) + "\n")
+    return folder
+
+
 def write_record(gate, script_path, *, started_at, rig, firmware, parameters, summary, proposed_bar, verdict,
                  raw_tables=None, raw_blobs=None, notes="", phase="phase1", records_dir=None):
     """Writes ``<records>/<phase>/<record_id>/`` (``record.json`` and ``raw/``): ``raw_tables`` ``{name: (header,
     rows)}`` become ``raw/<name>.csv.gz``, ``raw_blobs`` ``{file name: bytes}`` are stored as they are. The
-    record is validated before the folder appears; an invalid one raises ``RecordRefused`` and writes nothing.
+    record is validated before the folder appears; an invalid one raises ``RecordRefused`` and writes no
+    record — its data is kept beside the records (``_keep_refused``) and the message names that folder.
     Returns the folder."""
     root = records_dir or os.path.join(RECORDS_DIR, phase)
     day = started_at[:10].replace("-", "")
@@ -177,23 +226,18 @@ def write_record(gate, script_path, *, started_at, rig, firmware, parameters, su
     files = {}
     for name, (header, rows) in (raw_tables or {}).items():
         files[f"{name}.csv.gz"] = csv_gz(header, rows)
+    twice = [name for name in (raw_blobs or {}) if name in files]
     for name, data in (raw_blobs or {}).items():
-        if name in files:
-            raise RecordRefused(f"raw file {name} given twice")
-        files[name] = bytes(data)
-    with open(script_path, "rb") as fh:
-        script_sha = sha256_bytes(fh.read())
-    doc = {
-        "schema": SCHEMA_ID, "record_id": record_id, "gate": gate, "script": script_relpath(script_path),
-        "script_sha256": script_sha, "repo_commit": repo_commit(), "started_at": started_at, "operator": "owner",
-        "rig": rig, "firmware": firmware, "parameters": parameters,
-        "raw_files": [{"path": f"raw/{name}", "sha256": sha256_bytes(data), "bytes": len(data)}
-                      for name, data in files.items()],
-        "summary": summary, "proposed_bar": proposed_bar, "verdict_by_script": verdict, "notes": notes,
-    }
-    problems = record_problems(json.loads(json.dumps(doc)))
+        files.setdefault(name, bytes(data))
+    doc = _document(record_id, gate, script_path, started_at, rig, firmware, parameters, files, summary,
+                    proposed_bar, verdict, notes)
+    try:
+        problems = [f"raw file {name} given twice" for name in twice] + record_problems(json.loads(json.dumps(doc)))
+    except (TypeError, ValueError) as exc:          # a value JSON cannot carry
+        problems = [f"not JSON: {exc}"]
     if problems:
-        raise RecordRefused("; ".join(problems))
+        kept = _keep_refused(root, record_id, doc, files, problems)
+        raise RecordRefused("; ".join(problems) + f" — no record written; its data is kept in {kept}")
     os.makedirs(root, exist_ok=True)
     staging = os.path.join(root, f".{record_id}.partial")
     shutil.rmtree(staging, ignore_errors=True)

@@ -15,8 +15,9 @@ the driver's own deps-free unit test), so the bench behaves like the product:
   check (``boot_home_floor_decision``), on the tower the tower check (``boot_home_tower_decision`` under
   ``tower_v1``), ``build_boot_home``, then the write loop at ``LOOP_HZ`` (``interpolate_trajectory`` →
   ``_write_targets``, which clamps through ``rad_to_command_tick``);
-- ``glide_to()`` drives another pose the way a Roboter-Studio program reaches it (``quintic_leg``: the server's
-  ``build_segment``, 30 Hz quintic with its velocity floor), judged first by the driver's own box model
+- ``glide_to()`` drives another pose along the path a Roboter-Studio program's leg takes (``quintic_leg``: the
+  server's ``build_segment``, 30 Hz quintic with its velocity floor) but installs the whole leg at once, where
+  the product sends it in ~1 s chunks, each replacing the last; judged first by the driver's own box model
   (``feetech_geometry.swept_lowest_z`` with the driver's floor tolerance) and, on the tower, its tower check
   (``feetech_geometry.tower_glide_decision`` with the driver's windows) — the checks ``run_home`` applies to
   HOME, applied to the bench's target;
@@ -27,8 +28,11 @@ the driver's own deps-free unit test), so the bench behaves like the product:
 - ``torque_off()`` is the driver's shutdown: the trajectory dropped first, then ``set_torque(False)``.
 
 A ``BenchArm`` is a context manager: leaving it any way — normally, by an exception, by Ctrl+C, by SIGTERM
-(``protect``) — switches the torque off; a torque-off that fails says, in the terminal, to switch off the
-12 V supply. Nothing here moves the arm except ``glide_home``/``glide_to``, and nothing writes the EEPROM.
+(``protect``) — switches the torque off; a torque-off that fails or is interrupted is tried once more, and one
+that still fails says, in the terminal, to switch off the 12 V supply. Closing the console window is not
+covered: Windows ends the process within moments, before a torque-off can be relied on. Nothing here moves the
+arm except ``glide_home``/``glide_to``, and nothing writes the EEPROM. ``OperatorLines`` is a bench process's
+one reader of the keyboard.
 """
 
 from __future__ import annotations
@@ -59,6 +63,7 @@ FAR_REACH_ARM_RAD = (0.5236, 2.2817, 2.5542, -1.8433, 0.0)
 HOVER_LEFT_ARM_RAD = (-1.309, 0.9381, 0.9944, -1.6271, 0.0)
 HOVER_RIGHT_ARM_RAD = (1.309, 0.9381, 0.9944, -1.6271, 0.0)
 CLAW_OPEN_RAD, CLAW_CLOSED_RAD = 0.90, 0.05
+TORQUE_OFF_ATTEMPTS = 2             # a failed or interrupted torque-off is tried once more
 LIMP_AT_END = ("The torque goes off next and the arm falls limp where it stands (from HOME: forward). Support it "
                "or clear its way, then press Enter ")
 TORQUE_OFF_FAILED = ("TORQUE-OFF FAILED: the arm may still be energised and can move. "
@@ -220,6 +225,12 @@ class BenchArm:
         self.node._replace_trajectory([])
         return bool(self.node.set_torque(False))
 
+    def halt(self):
+        """No further goal: the rail emptied through the driver's single writer (``_replace_trajectory``), so
+        the write loop writes nothing more and every servo holds the last goal it got — the arm stops where it
+        is, torque kept."""
+        self.node._replace_trajectory([], self.time.monotonic())
+
     def read_positions(self):
         """One fresh reading of the six joints (radians), or None."""
         return self.node._read_positions_once()
@@ -251,8 +262,10 @@ class BenchArm:
         return Glide(True, "", tuple(current), depth, judged)
 
     def glide_to(self, target, duration_s, on_tick=None) -> Glide:
-        """A program-like move to ``target`` (five arm joints and the claw), judged first by the driver's
-        box model and, on the tower, its tower check; refused, nothing moves. ``on_tick`` as in ``run``."""
+        """A move to ``target`` (five arm joints and the claw) along the path of a program's leg — the server's
+        ``build_segment`` quintic, installed whole (the product sends ~1 s chunks) — judged first by the
+        driver's box model and, on the tower, its tower check; refused, nothing moves. ``on_tick`` as in
+        ``run``."""
         d, node, fg = self.driver, self.node, self.geometry
         if not node._torque_on:
             return Glide(False, "energise first", None, None, None)
@@ -317,17 +330,30 @@ class BenchArm:
 
     # ── leaving ─────────────────────────────────────────────────────────────
     def close(self):
-        """Torque off (the driver's order), then the port. Idempotent; a failed torque-off is said loudly."""
+        """Torque off (the driver's order), then the port. ``closed`` only once a torque-off is confirmed: a
+        torque-off that fails or is interrupted (a second Ctrl+C) is tried once more, a failure is said
+        loudly, the port stays open and a later call (``atexit``'s) tries again; an interrupt that arrived
+        meanwhile is raised again once the torque-off is done."""
         if self.closed:
             return
-        self.closed = True
-        try:
-            ok = self.torque_off()
-        except Exception:  # noqa: BLE001 - the one message that matters follows
-            ok = False
-        if not ok:
+        interrupt = None
+        ok = False
+        for _attempt in range(TORQUE_OFF_ATTEMPTS):
+            try:
+                ok = self.torque_off()
+            except BaseException as exc:  # noqa: BLE001 - KeyboardInterrupt too: the arm comes first
+                if not isinstance(exc, Exception):
+                    interrupt = interrupt or exc
+                ok = False
+            if ok:
+                break
+        if ok:
+            self.closed = True
+            self.bus.close()
+        else:
             print(TORQUE_OFF_FAILED, file=sys.stderr, flush=True)
-        self.bus.close()
+        if interrupt is not None:
+            raise interrupt
 
     def __enter__(self):
         return self
@@ -335,6 +361,17 @@ class BenchArm:
     def __exit__(self, *exc):
         self.close()
         return False
+
+
+def write_then_release(arm, ask, write):
+    """``write()`` (a script's record), then — while the arm still holds — the operator asked before the
+    torque goes off (``LIMP_AT_END``): also when the record is refused (its data is kept by
+    ``record.write_record``), never a torque-off without the question. Returns what ``write`` returns."""
+    try:
+        return write()
+    finally:
+        if arm.node._torque_on:
+            ask(LIMP_AT_END)
 
 
 def protect(arm):
@@ -352,28 +389,58 @@ def protect(arm):
 
 
 class OperatorLines:
-    """What the operator types while a run goes on (a meter reading, a plug event), each line with the run
-    time it arrived at: read from stdin on a thread of its own, so the run never waits for the keyboard.
-    ``drain()`` takes the lines that arrived so far. A test hands ``ScriptedLines`` instead."""
+    """The operator's keyboard, the ONE reader of stdin in a bench process: a thread reads every line as it
+    is typed and keeps it with the run time it arrived at, so a run never waits for the keyboard.
+    ``drain()`` takes what was typed during a run (a meter reading, a plug event); ``ask(prompt)`` prints a
+    question and waits for the next line typed after it (a line typed before the question is left for
+    ``drain``, never taken as its answer). Never mix it with ``input()``: two readers of one stdin race for
+    every line. A test hands ``ScriptedLines`` instead."""
 
-    def __init__(self, stream=None, clock=_real_time.monotonic):
+    def __init__(self, stream=None, clock=_real_time.monotonic, out=None):
         self._clock = clock
         self._t0 = clock()
+        self._out = out
         self._lines = []
-        self._lock = threading.Lock()
+        self._eof = False
+        self._changed = threading.Condition()
         thread = threading.Thread(target=self._read, args=(stream or sys.stdin,), name="bench-operator",
                                   daemon=True)
         thread.start()
 
+    def _now(self):
+        return round(self._clock() - self._t0, 3)
+
     def _read(self, stream):
-        for line in stream:
-            with self._lock:
-                self._lines.append((round(self._clock() - self._t0, 3), line.strip()))
+        for line in iter(stream.readline, ""):
+            with self._changed:
+                self._lines.append((self._now(), line.strip()))
+                self._changed.notify_all()
+        with self._changed:
+            self._eof = True
+            self._changed.notify_all()
 
     def drain(self):
-        with self._lock:
+        with self._changed:
             out, self._lines = self._lines, []
         return out
+
+    def ask(self, prompt):
+        """``prompt`` printed, then the first line typed after it. Waits in short slices, so Ctrl+C (and the
+        SIGTERM ``protect`` turns into it) still ends the wait on Windows; EOF on stdin is ``EOFError``."""
+        out = self._out or sys.stdout
+        with self._changed:
+            asked = self._now()
+        out.write(prompt)
+        out.flush()
+        with self._changed:
+            while True:
+                for i, (t, text) in enumerate(self._lines):
+                    if t >= asked:
+                        del self._lines[i]
+                        return text
+                if self._eof:
+                    raise EOFError("stdin closed")
+                self._changed.wait(0.1)
 
 
 class ScriptedLines:

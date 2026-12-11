@@ -181,9 +181,18 @@ def falls(arm, ask, say, fall_tables):
     return out
 
 
+def _parameters(arm, args):
+    return {"hold_s": args.hold_s, "first_part_s": FIRST_PART_S, "part": args.part, "tower_kit": arm.tower_kit,
+            "health_servos": list(HEALTH_SERVOS), "sample_hz": 1, "fall_record_s": FALL_RECORD_S,
+            "port": args.port}
+
+
 def run(arm, args, started_at, ask=input, lines=None, say=print, script=__file__):
-    """One RG-H1 session on ``arm``; returns the verdict (the record is written, also after Ctrl+C)."""
+    """One RG-H1 session on ``arm``; returns the verdict (the record is written, also after Ctrl+C). The
+    record's fixed fields are validated first, before anything is sent to the arm."""
     lines = lines or bench_arm.ScriptedLines()
+    record.preflight(GATE, script, started_at=started_at, rig=record.rig(args), parameters=_parameters(arm, args),
+                     notes=args.notes)
     probe = arm.probe()
     if not probe.ok:
         raise SystemExit(probe.message)
@@ -222,20 +231,15 @@ def run(arm, args, started_at, ask=input, lines=None, say=print, script=__file__
                         "torque_enable"], health_rows),
               "hold_joints": (["t_s", "sid", "tick", "rad"], joint_rows),
               "meter": (["t_s", "text"], meter_rows), **fall_tables}
-    folder = record.write_record(
-        GATE, script, started_at=started_at, rig=record.rig(args), firmware=None,
-        parameters={"hold_s": args.hold_s, "first_part_s": FIRST_PART_S, "part": args.part,
-                    "tower_kit": arm.tower_kit, "health_servos": list(HEALTH_SERVOS), "sample_hz": 1,
-                    "fall_record_s": FALL_RECORD_S, "port": args.port},
+    folder = bench_arm.write_then_release(arm, ask, lambda: record.write_record(
+        GATE, script, started_at=started_at, rig=record.rig(args), firmware=None, parameters=_parameters(arm, args),
         summary=summary,
         proposed_bar={"servo": BAR_SERVO, "current_ma_max": BAR_CURRENT_MA, "temperature_c_max": BAR_TEMPERATURE_C,
                       "flags": [], "unexpected_torque_off": 0, "hold_s": args.hold_s},
-        verdict=verdict, raw_tables=tables, notes=args.notes, records_dir=args.records_dir)
+        verdict=verdict, raw_tables=tables, notes=args.notes, records_dir=args.records_dir))
     print(f"verdict by script: {verdict}\nrecord: {folder}", flush=True)
     if interrupted:
         raise KeyboardInterrupt
-    if arm.node._torque_on:
-        ask(bench_arm.LIMP_AT_END)
     return verdict
 
 
@@ -251,9 +255,10 @@ def main(argv=None):
     bench_bus.require_bench(args)
     started_at = record.utc_now()
     arm = bench_arm.protect(bench_arm.BenchArm(bench_bus.open_bus(args.port), tower_kit=args.tower_kit))
+    lines = bench_arm.OperatorLines()   # the one reader of stdin: every question goes through it too
     try:
         with arm:
-            verdict = run(arm, args, started_at, lines=bench_arm.OperatorLines())
+            verdict = run(arm, args, started_at, ask=lines.ask, lines=lines)
     except KeyboardInterrupt:
         return 130
     return 0 if verdict in ("pass", "no_bar") else 1

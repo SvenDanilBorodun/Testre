@@ -13,14 +13,18 @@ clock, so every byte and every timeline is exact.
 
 from __future__ import annotations
 
+import ast
 import contextlib
 import io
 import os
+import shutil
 import signal
 import sys
+import tempfile
 import threading
 import types
 import unittest
+from unittest import mock
 
 _REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 for _p in (os.path.join(_REPO, "native", "bench"), os.path.join(_REPO, "native", "devboard"),
@@ -57,10 +61,13 @@ def _bench_on(target, clock, **arm_kw):
     return bench_arm.BenchArm(bus, time_module=tm, say=lambda _text: None, **arm_kw)
 
 
-def _sim_arm(rad=None, torque=False):
+def _sim_arm(rad=None, torque=False, dead_zone=None):
     clock = fs.SimClock()
     sim = fs.v1_arm(state="provisioned", present=arm_cases.HOME_TICKS if rad is None else _ticks(rad),
                     torque=torque, clock=clock)
+    if dead_zone is not None:
+        for sid in SIX:
+            sim.servo(sid).db = dead_zone
     return clock, sim
 
 
@@ -138,10 +145,10 @@ class _InlineThread:
         _InlineThread.started.append(self._target)
 
 
-def _driver_run_home(rad, tower):
+def _driver_run_home(rad, tower, dead_zone=None):
     """The driver's own ``run_home`` on a stand-in over a simulated arm at ``rad`` (energised):
     ``(ok, message, installed points)``."""
-    clock, sim = _sim_arm(rad, torque=True)
+    clock, sim = _sim_arm(rad, torque=True, dead_zone=dead_zone)
     tm = clock.time_module()
     fb = driver_ast.load_bus(tm)
     d = driver_ast.load_driver(fb, tm, extra_methods=("run_home",))
@@ -168,8 +175,8 @@ class GlideHomeIsRunHome(unittest.TestCase):
     """``glide_home`` installs exactly the trajectory the driver's ``run_home`` installs from the same pose,
     and refuses exactly where it refuses, leaving the arm torqued where it stands."""
 
-    def _bench_glide(self, rad, tower_kit=False):
-        clock, sim = _sim_arm(rad)
+    def _bench_glide(self, rad, tower_kit=False, dead_zone=None):
+        clock, sim = _sim_arm(rad, dead_zone=dead_zone)
         arm = _bench_on(sim, clock, tower_kit=tower_kit)
         self.assertTrue(arm.energise().ok)
         installed = []
@@ -222,6 +229,24 @@ class GlideHomeIsRunHome(unittest.TestCase):
         ok, message, want = _driver_run_home(TOWER_WITNESS_RAD, tower=False)
         self.assertTrue(ok and glide.ok)
         self.assertEqual(installed, want)
+
+    def test_on_the_tower_the_glide_starts_after_the_pull_in(self):
+        """A claw resting 300 ticks below its window: on the tower the driver re-reads until the torque-on's
+        pull-in brought it inside (``_reading_after_pull_in``) and glides from there; without the tower it
+        glides from the first reading. The simulated servos stop on their target here (dead zone 0): with the
+        default dead zone of one tick the pull-in ends one tick outside the window, and the driver's own tower
+        check then refuses the glide as unjudgeable — bench and driver alike."""
+        claw_below = arm_cases.HOME_TICKS[:5] + (1748,)
+        rad = tuple((t - 2048) * TICK_RAD for t in claw_below)
+        for tower in (True, False):
+            with self.subTest(tower=tower):
+                glide, installed, _sim, arm = self._bench_glide(rad, tower_kit=tower, dead_zone=0.0)
+                ok, message, want = _driver_run_home(rad, tower=tower, dead_zone=0.0)
+                self.assertTrue(ok and glide.ok, (message, glide.message))
+                self.assertEqual(installed, want)
+                start = installed[0][0][0]
+                excess = arm.driver["tower_window_excess_ticks"](start)
+                self.assertEqual(excess, 0.0) if tower else self.assertGreater(excess, 290)
 
     def test_a_limp_arm_is_not_glided(self):
         clock, sim = _sim_arm(UPRIGHT_RAD)
@@ -331,6 +356,106 @@ class WriteStepIsTheDriversWriteLoop(unittest.TestCase):
         self.assertEqual(len(got), int(round((2.5 + 1.0) * 50)) + 2)
 
 
+class _AsTheDriverSpellsIt(ast.NodeTransformer):
+    """``write_step``'s spelling turned into the driver's: ``node`` → ``self``, ``t`` → ``time``,
+    ``self.driver["interpolate_trajectory"]`` → ``interpolate_trajectory``."""
+
+    def visit_Name(self, node):
+        return ast.copy_location(ast.Name({"node": "self", "t": "time"}.get(node.id, node.id), node.ctx), node)
+
+    def visit_Subscript(self, node):
+        if (isinstance(node.value, ast.Attribute) and node.value.attr == "driver"
+                and isinstance(node.slice, ast.Constant)):
+            return ast.copy_location(ast.Name(node.slice.value, ast.Load()), node)
+        return self.generic_visit(node)
+
+
+def _function(path, name, class_name=None):
+    with open(path, encoding="utf-8") as fh:
+        tree = ast.parse(fh.read())
+    scope = tree.body
+    if class_name is not None:
+        scope = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == class_name).body
+    return next(n for n in scope if isinstance(n, ast.FunctionDef) and n.name == name)
+
+
+def write_loop_iteration():
+    """The driver's ``_write_loop`` iteration minus its pacing: the ``while`` body without its first statement
+    (``t0 = time.monotonic()``) and its last two (``elapsed``, ``time.sleep``), the annotation of ``target``
+    dropped — as ``ast.dump`` strings."""
+    loop = _function(reference_paths.abspath(reference_paths.DRIVER_NODE), "_write_loop", "FeetechArmNode")
+    (while_node,) = [n for n in loop.body if isinstance(n, ast.While)]
+    body = while_node.body
+    pacing_head, pacing_tail = ast.dump(body[0]), [ast.dump(n) for n in body[-2:]]
+    assert "monotonic" in pacing_head and "sleep" in pacing_tail[-1], (pacing_head, pacing_tail)
+    out = []
+    for n in body[1:-2]:
+        if isinstance(n, ast.AnnAssign):
+            n = ast.Assign(targets=[n.target], value=n.value)
+        out.append(ast.dump(n))
+    return out
+
+
+def write_step_iteration():
+    """The bench's ``write_step`` without its first statement (``node, t = self.node, self.time``), in the
+    driver's spelling."""
+    step = _function(os.path.join(_REPO, "native", "bench", "lib", "bench_arm.py"), "write_step", "BenchArm")
+    body = [n for n in step.body if not (isinstance(n, ast.Expr) and isinstance(n.value, ast.Constant))]
+    assert ast.dump(body[0]).count("Tuple") == 2, ast.dump(body[0])
+    return [ast.dump(_AsTheDriverSpellsIt().visit(n)) for n in body[1:]]
+
+
+class WriteStepIsTheLoopsAst(unittest.TestCase):
+    """The one mirrored piece, by its syntax: ``write_step`` is the driver's write-loop iteration statement
+    for statement (every gate included), so a gate added to the driver, or dropped from the bench, fails here
+    before it can change a byte."""
+
+    def test_same_statements(self):
+        self.assertEqual(write_step_iteration(), write_loop_iteration())
+
+    def test_the_comparison_sees_a_dropped_gate(self):
+        loop = write_loop_iteration()
+        mutated = [d.replace("Attribute(value=Name(id='self', ctx=Load()), attr='_bus_fault', ctx=Load())",
+                             "Constant(value=False)") for d in loop]
+        self.assertNotEqual(mutated, loop, "the driver's loop gates on _bus_fault")
+
+
+class HalfLoadedDriverIsRefused(unittest.TestCase):
+    """``load_driver`` raises ``LookupError`` naming whatever the driver file no longer defines: a constant, a
+    function, a method — never a namespace with a hole the bench would find only on the arm."""
+
+    def _load_with(self, old, new):
+        path = reference_paths.abspath(reference_paths.DRIVER_NODE)
+        with open(path, encoding="utf-8") as fh:
+            source = fh.read()
+        self.assertEqual(source.count(old), 1, old)
+        tmp = tempfile.mkdtemp(prefix="driver_")
+        self.addCleanup(shutil.rmtree, tmp, True)
+        copy = os.path.join(tmp, os.path.basename(path))
+        with open(copy, "w", encoding="utf-8") as fh:
+            fh.write(source.replace(old, new))
+        driver_ast.load_scene_split()        # the driver's sibling, from its real directory (loaded once)
+        real = driver_ast._path
+        with mock.patch.object(driver_ast, "_path", lambda name: copy if name == "DRIVER_NODE" else real(name)):
+            return driver_ast.load_driver(driver_ast.load_bus())
+
+    def test_the_real_driver_loads_whole(self):
+        d = driver_ast.load_driver(driver_ast.load_bus())
+        for name in driver_ast.CONSTANTS + driver_ast.FUNCTIONS + driver_ast.METHODS:
+            self.assertIn(name, d)
+
+    def test_a_missing_function_method_or_constant(self):
+        for old, new, name in (("\ndef interpolate_trajectory(", "\ndef interpolate_trajectory_v2(",
+                                "interpolate_trajectory"),
+                               ("    def _write_targets(", "    def _write_targets_v2(", "_write_targets"),
+                               ("\nTOWER_PULL_IN_POLL_S = ", "\nTOWER_PULL_IN_POLL_S_V2 = ",
+                                "TOWER_PULL_IN_POLL_S")):
+            with self.subTest(name=name):
+                with self.assertRaises(LookupError) as ctx:
+                    self._load_with(old, new)
+                self.assertIn(repr(name), str(ctx.exception))
+
+
 class TheLoop(unittest.TestCase):
     def test_hold_reads_at_50_hz_and_writes_nothing(self):
         clock, sim = _sim_arm(torque=True)
@@ -396,6 +521,50 @@ class LeavingSwitchesTheTorqueOff(unittest.TestCase):
         with contextlib.redirect_stderr(err):
             arm.close()
         self.assertIn("Switch off the arm's 12 V supply", err.getvalue())
+
+    def test_a_second_ctrl_c_during_the_torque_off_is_retried(self):
+        """The operator's second Ctrl+C lands in the torque-off write: the torque-off is tried once more, the
+        arm ends limp, and the interrupt still ends the program."""
+        arm, sim = self._energised()
+        real = arm.node._bus.sync_write
+        calls = []
+
+        def interrupted_once(addr, per_servo):
+            calls.append(addr)
+            if addr == 40 and calls.count(40) == 1:
+                raise KeyboardInterrupt
+            return real(addr, per_servo)
+
+        arm.node._bus.sync_write = interrupted_once
+        err = io.StringIO()
+        with self.assertRaises(KeyboardInterrupt), contextlib.redirect_stderr(err):
+            with arm:
+                raise KeyboardInterrupt
+        self.assert_limp(sim)
+        self.assertTrue(arm.closed)
+        self.assertEqual(err.getvalue(), "")
+
+    def test_a_torque_off_that_never_lands_warns_and_leaves_close_to_atexit(self):
+        arm, sim = self._energised()
+        real = arm.node._bus.sync_write
+
+        def always_interrupted(addr, per_servo):
+            if addr == 40:
+                raise KeyboardInterrupt
+            return real(addr, per_servo)
+
+        arm.node._bus.sync_write = always_interrupted
+        err = io.StringIO()
+        with self.assertRaises(KeyboardInterrupt), contextlib.redirect_stderr(err):
+            arm.close()
+        self.assertIn("TORQUE-OFF FAILED", err.getvalue())
+        self.assertFalse(arm.closed, "atexit tries again")
+        self.assertEqual([sim.torque(sid) for sid in SIX], [1] * 6)
+        arm.node._bus.sync_write = real            # atexit's call, the port still open
+        with contextlib.redirect_stderr(io.StringIO()):
+            arm.close()
+        self.assertTrue(arm.closed)
+        self.assertEqual([sim.torque(sid) for sid in SIX], [0] * 6)
 
     def test_sigterm_becomes_keyboard_interrupt(self):
         arm, _sim = self._energised()

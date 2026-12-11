@@ -1046,15 +1046,22 @@ jobs:
         # ONE file, two baked variants x the snapshot flag (spec §3.2, D21). Each
         # import runs Modal's decoration-time validation of the sessioned
         # @app.server (a @modal.method, a custom __init__ or @modal.concurrent on
-        # a server raises InvalidError right here). server_core/session_backend
-        # are mounted lazily (add_local_file), so their deps are not needed.
+        # a server raises InvalidError right here). The server's GPU is a
+        # fallback list (OD-D2): the SDK parses every entry at decoration, so an
+        # SDK that takes no list on a sessioned, snapshotted server fails here.
+        # server_core/session_backend and smoke_test's decode goldens are
+        # mounted lazily (add_local_file/add_local_dir), so their deps are not needed.
         working-directory: robotis_ai_setup/modal_inference
         run: |
           set -e
           for variant in prod dev; do
+            case "$variant" in
+              prod) app="edubotics-inference" ;;
+              dev)  app="edubotics-inference-dev" ;;
+            esac
             for snapshot in 1 0; do
               echo "== inference_app.py VARIANT=$variant SNAPSHOT=$snapshot =="
-              EDUBOTICS_INFERENCE_VARIANT=$variant EDUBOTICS_INFERENCE_SNAPSHOT=$snapshot python -c "import importlib.util, modal; spec = importlib.util.spec_from_file_location('m', 'inference_app.py'); mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod); assert isinstance(mod.CloudInference, modal.Server), 'CloudInference is not a modal.Server'; print('  OK:', mod.app.name, 'snapshot', mod.SNAPSHOT)"
+              EDUBOTICS_INFERENCE_VARIANT=$variant EDUBOTICS_INFERENCE_SNAPSHOT=$snapshot APP="$app" python -c "import importlib.util, os, modal; spec = importlib.util.spec_from_file_location('m', 'inference_app.py'); mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod); assert isinstance(mod.CloudInference, modal.Server), 'CloudInference is not a modal.Server'; assert mod.app.name == os.environ['APP'], mod.app.name; assert mod.SNAPSHOT is (os.environ['EDUBOTICS_INFERENCE_SNAPSHOT'] == '1'), mod.SNAPSHOT; print('  OK:', mod.app.name, 'snapshot', mod.SNAPSHOT)"
             done
           done
       - name: Smoke-import cloud_training_api routes that touch Modal SDK

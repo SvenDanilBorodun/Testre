@@ -1,0 +1,92 @@
+{
+  "v": 1,
+  "about": "Decode reference hashes (question 19). The JPEG files are frozen: never re-encode or regenerate them. rgb_sha256 is the sha256 of the decoded RGB uint8 array (shape, C order), recorded once on 2026-12-11 with cv_bridge's compressed_imgmsg_to_cv2(msg, 'rgb8') in physical-ai-server-opi:2.41.2. The synthetic content of every frame was generated for these fixtures.",
+  "checked_equal_in": [
+    "physical-ai-server-opi:2.41.2 (aarch64): cv_bridge rgb8 and chunk_engine.decode_jpeg_rgb, pip OpenCV 4.10.0, libjpeg-turbo 3.0.3",
+    "physical-ai-server:2.38.0 (x86_64): cv_bridge rgb8 and chunk_engine.decode_jpeg_rgb, pip OpenCV 4.10.0, libjpeg-turbo 3.0.3",
+    "open-manipulator-opi:2.38.1 (aarch64): cv_bridge rgb8 and chunk_engine.decode_jpeg_rgb, system OpenCV 4.6.0, libjpeg-turbo 2.1.5",
+    "python:3.12-slim (x86_64) with Modal's pins opencv-python-headless 4.10.0.84 and numpy 2.2.6: chunk_engine.decode_jpeg_rgb",
+    "macOS arm64, CI's opencv-contrib-python-headless 4.10.0.84: chunk_engine.decode_jpeg_rgb",
+    "macOS arm64, the GUI's opencv-python 5.0.0.93 (libjpeg-turbo 3.1.2): chunk_engine.decode_jpeg_rgb",
+    "macOS arm64, libjpeg-turbo 3.2.1's djpeg with the accurate integer IDCT (-dct int); its fast (-dct fast) and float (-dct float) IDCTs differ on every fixture"
+  ],
+  "fixtures": {
+    "bridge_q80_exif_orientation_3": {
+      "file": "bridge_q80_exif_orientation_3.jpg",
+      "file_sha256": "9918c12ab2c730167f52a00fa61a4fa1baad19aa6d86ec0d834f0328e40d64ad",
+      "shape": [
+        480,
+        640,
+        3
+      ],
+      "rgb_sha256": "5e62b335843be72b8c0ffd0da7a571e90c8e505f4e5bece05d4dd3d3d4e5d31f",
+      "made_by": "windows_bridge_q80.jpg with an EXIF APP1 inserted after SOI (TIFF little endian, IFD0 with one entry: Orientation 0x0112 SHORT = 3). Its golden is the plain, unturned picture: cv_bridge's rgb8 decode ignores EXIF orientation (IMREAD_UNCHANGED), so the cloud must too."
+    },
+    "camera_mjpeg_q90_422_nodht": {
+      "file": "camera_mjpeg_q90_422_nodht.jpg",
+      "file_sha256": "3e18fae5055f4bdeac02bc2afaf6501a90e32dc29b5731dc16e5ee25df9820a0",
+      "shape": [
+        480,
+        640,
+        3
+      ],
+      "rgb_sha256": "d3a089cbab736e5b10214472ebd94e88c8dc10850d5293a26932753eb9e8da1e",
+      "made_by": "A camera's own MJPEG frame: q90 4:2:2 with the standard Huffman tables, the DHT segments removed (many UVC cameras send none); decodes like the frame with them."
+    },
+    "pi_image_transport_q95": {
+      "file": "pi_image_transport_q95.jpg",
+      "file_sha256": "e3a6f297dccb1e898e6fc0d71f9665bc1905a5eb68bf7ef534645bada8e59942",
+      "shape": [
+        480,
+        640,
+        3
+      ],
+      "rgb_sha256": "38f0fe136af0eee8b720129d90fee0ca5caa8b4d672e26fd6db107af0b36b78f",
+      "made_by": "The Pi's usb_cam path: image_transport's compressed plugin (compressed_image_transport 4.0.6, default jpeg_quality 95, 4:2:0) on an rgb8 image, run by image_transport republish in open-manipulator-opi:2.38.1 (system OpenCV 4.6, libjpeg-turbo 2.1.5)."
+    },
+    "progressive_q80": {
+      "file": "progressive_q80.jpg",
+      "file_sha256": "d8828e97862e1b49acb7bbe1dfa6e0fe4f96a8c5048b4f660e8018a41d3b95b0",
+      "shape": [
+        480,
+        640,
+        3
+      ],
+      "rgb_sha256": "0438f3892956e2ee67b895e497fdea465977f07553bacf7074e7a8f6d9f93eff",
+      "made_by": "A progressive q80 4:2:0 JPEG (no product path writes one; it covers the progressive decode)."
+    },
+    "tower_outside_q80": {
+      "file": "tower_outside_q80.jpg",
+      "file_sha256": "f3ef76c295993af1e90cad79c1176044fe033b7502aaca778e92f83bc58f1ace",
+      "shape": [
+        480,
+        640,
+        3
+      ],
+      "rgb_sha256": "08f92fda1ae0dccdebf1d02ddbc6810e9d59fe9659a7222121f439eb4c91fc83",
+      "made_by": "The Windows tower outside frame: scene_split.outside_from_jpeg (the gui twin) of a 1920x1080 camera JPEG (q90 4:2:2, no DHT), then the bridge's q80 encode, with opencv-python 5.0.0.93."
+    },
+    "tower_outside_q95": {
+      "file": "tower_outside_q95.jpg",
+      "file_sha256": "933a816f84312119dacef505d8080992b21fbcecd328485e41d890ac25dd9b6c",
+      "shape": [
+        480,
+        640,
+        3
+      ],
+      "rgb_sha256": "7f0eb9dc9bf834ba70bfc88ab244f0e100e0d21f2207608ecf110b3ea3396c82",
+      "made_by": "The Pi tower outside frame: scene_split.outside_from_jpeg (the docker twin) of the same camera JPEG, then scene_camera_node._encode(outside, DEFAULT_QUALITY=95), in open-manipulator-opi:2.38.1 (system OpenCV 4.6, libjpeg-turbo 2.1.5)."
+    },
+    "windows_bridge_q80": {
+      "file": "windows_bridge_q80.jpg",
+      "file_sha256": "de6240eff48296f95b4d46c9dc7d6176237b307344dcec7a0d14b28f8fdb37d1",
+      "shape": [
+        480,
+        640,
+        3
+      ],
+      "rgb_sha256": "5e62b335843be72b8c0ffd0da7a571e90c8e505f4e5bece05d4dd3d3d4e5d31f",
+      "made_by": "The Windows camera bridge's encode (camera_bridge._SenderWorker.run: cv2.imencode('.jpg', frame, [IMWRITE_JPEG_QUALITY, CAMERA_JPEG_QUALITY=80]), 4:2:0) with the GUI lock's opencv-python 5.0.0.93 (its macOS arm64 wheel, libjpeg-turbo 3.1.2)."
+    }
+  }
+}

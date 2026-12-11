@@ -567,6 +567,36 @@ class TestRpcWrappers(unittest.TestCase):
             ("inference_usage", {"p_user_id": "u-me", "p_daily_cap_s": svc.DAILY_CAP_S}),
         ])
 
+    def test_an_edge_attach_more_than_60_s_after_its_reservation_logs_one_warning(self) -> None:
+        """OD-D2 (4): how long a GPU start really took, in the API's own log. One WARNING per late
+        attach that names the session and the seconds, nothing else: never the envelope, the Modal
+        session id or a token. The RPC arguments are unchanged."""
+        import time
+
+        envelope = "e1.00000000." + "A" * 24
+        self.assertEqual(svc.EDGE_ATTACH_SLOW_S, 60.0)
+        db = _RpcDB({"attach_inference_edge": {"status": "reserved"}})
+        with self.assertLogs(svc.logger, level="WARNING") as logs:
+            out = svc.attach_edge(db, SID, "sd-abc", envelope, reserved_at=time.monotonic() - 75.0)
+        self.assertEqual(out, {"status": "reserved"})
+        (record,) = logs.records
+        message = record.getMessage()
+        self.assertEqual(record.levelno, logging.WARNING)
+        self.assertRegex(message, rf"^inference edge attach slow: session={SID} after_s=7[5-9]\.\d$")
+        for secret in (envelope, "sd-abc", "e1."):
+            self.assertNotIn(secret, message)
+        self.assertEqual(db.calls, [("attach_inference_edge", {
+            "p_session_id": SID, "p_modal_session_id": "sd-abc", "p_edge_token_enc": envelope})])
+        # within the minute, and without a reservation time (an older caller): silent
+        for reserved_at in (time.monotonic() - 59.0, time.monotonic(), None):
+            with self.assertNoLogs(svc.logger, level="WARNING"):
+                svc.attach_edge(db, SID, "sd-abc", envelope, reserved_at=reserved_at)
+        # a late attach is reported even when the attach itself then fails (the start's time is the fact)
+        db = _RpcDB(errors={"attach_inference_edge": RuntimeError("network")})
+        with self.assertLogs(svc.logger, level="WARNING") as logs, self.assertRaises(svc.SessionStoreError):
+            svc.attach_edge(db, SID, "sd-abc", envelope, reserved_at=time.monotonic() - 300.0)
+        self.assertEqual(sum("attach slow" in r.getMessage() for r in logs.records), 1)
+
     def test_p0002_is_not_found_for_every_caller_scoped_rpc(self) -> None:
         for name, call in (("arm_inference_session", lambda db: svc.arm(db, "u", SID, "0" * 64)),
                            ("end_inference_session", lambda db: svc.end_session(db, "u", SID)),

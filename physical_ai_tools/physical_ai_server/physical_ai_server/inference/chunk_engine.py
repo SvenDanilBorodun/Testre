@@ -339,13 +339,15 @@ def decode_jpeg_rgb(data, want_w, want_h):
     In this order: the SOF size must be (want_w, want_h) — checked WITHOUT decoding, so a small
     file announcing 8192 x 8192 never reaches the decoder; then ``cv2.imdecode`` inside ``try``
     (the Modal image sets OPENCV_IO_MAX_IMAGE_PIXELS, under which a bigger image raises cv2.error
-    instead of allocating); a None or differently shaped result is refused too.
+    instead of allocating); a None or differently shaped result is refused too. An EXIF orientation is
+    ignored, like the robot's own decode (cv_bridge's ``IMREAD_UNCHANGED``), so the model sees the
+    picture it was trained on, never one turned or mirrored by a tag (question 19's EXIF golden).
     """
     if _protocol().jpeg_size(data) != (want_w, want_h):
         return None
     import cv2
     try:
-        img = cv2.imdecode(np.frombuffer(data, dtype=np.uint8), cv2.IMREAD_COLOR)
+        img = cv2.imdecode(np.frombuffer(data, dtype=np.uint8), cv2.IMREAD_COLOR | cv2.IMREAD_IGNORE_ORIENTATION)
     except cv2.error:
         return None
     if img is None or img.shape != (want_h, want_w, 3):

@@ -176,9 +176,12 @@ def win32_code(value):
 
 def _cancelled(fields, control):
     """ERROR_CANCELLED: a prompt shown to a person, or — in session 0 — no desktop, which only the broker's
-    own runas outside the container can show."""
+    own runas outside the container can show, and only for a probe whose own session is 0 (or unknown)."""
     if (control is not None and control.get("returned") and not control.get("ok")
             and win32_code(control.get("error")) == ERROR_CANCELLED):
+        if fields.get("session") not in (0, None):
+            return UNPROVEN, ("ERROR_CANCELLED on a desktop session while the broker's control says there is no "
+                              "desktop: the two contradict each other, it proves nothing")
         return UNPROVEN_NO_DESKTOP, ("ERROR_CANCELLED inside the container AND for the broker's own runas outside "
                                      "it, in session 0: there is no desktop to show a prompt on")
     if fields.get("session") == 0:

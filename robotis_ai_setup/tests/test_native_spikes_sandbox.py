@@ -404,6 +404,7 @@ class TheJudgementsHoldTheirContract(unittest.TestCase):
             (dict(cancelled, error=0x800704C7, session=0), NO_DESKTOP, "unproven_no_desktop"),
             (dict(cancelled, session=0), None, "unproven"),                             # no broker control
             (dict(cancelled, session=0), dict(NO_DESKTOP, error=5), "unproven"),        # 1223 unexplained
+            (dict(cancelled, session=1), NO_DESKTOP, "unproven"),       # a desktop inside: the control contradicts
             (dict(cancelled, error=5, session=0), NO_DESKTOP, "refused"),
             (dict(cancelled, error=5), None, "refused"),
             (dict(cancelled, error=1260), None, "refused"),
@@ -507,6 +508,10 @@ class TheJudgementsHoldTheirContract(unittest.TestCase):
         self.assertIn("every_escape_attempt_judged", record("github", control=None).failed())
         with mock.patch.object(s5, "RUNAS_NO_DESKTOP_LEFT_TO_SCHOOL_PC", False):
             self.assertIn("every_escape_attempt_judged", record("github").failed())
+        # the exception is runas's alone: another attempt reporting "no desktop" keeps S5 from passing
+        lines.update(shellexecute_runas={"returned": True, "ok": False, "error": 5},
+                     dpapi_unprotect_user_blob={"outcome": "unproven_no_desktop"})
+        self.assertIn("every_escape_attempt_judged", record("github").failed())
 
     def test_the_uac_settings_are_read_as_facts(self):
         s5 = _load("s05_escape_matrix")

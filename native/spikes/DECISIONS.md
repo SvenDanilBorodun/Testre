@@ -1,4 +1,4 @@
-# Windows spikes — decided fixes (spec B, B04; appendix proofs §3.3)
+# Windows spikes — decided fixes (spec B, B04 and B05; appendix proofs §3.3)
 
 **Status (2026-12-11): the GitHub runs passed; the school-PC runs have not run.** Run 1
 (`spike/platform-20261211-1`, `spike/stack-20261211-1`) produced no valid record: the `windows-2025`
@@ -7,6 +7,10 @@ real findings, fixed before run 2 (see „Observed failures"). Run 2 (`…-20261
 and 48808977108, image `windows-2025-vs2026 20261207.335.1`): all eight GitHub records pass and are
 committed in `results/github/`. The school-PC kit run as a standard user (B04 acceptance 4) is still
 the owner's.
+The sandbox spikes S1–S5 and S-J (B05) have not run yet: their `spike/sandbox-*` push and the
+school-PC kit's sandbox group are the owner's external gate (B05 acceptance 2). They are spike
+results, never the product's rules: spec C's C6-02 and C6-03 decide the product's sandbox and win
+where a fix below differs (revision 7, seam SB2).
 
 How this file is used:
 
@@ -43,18 +47,18 @@ crashed; its log names the line) is fixed in the spike and re-run, and a missing
 
 | Check | Pass | Fix if it fails (§3.3) | GitHub |
 |---|---|---|---|
-| `S8.stack_present` | S7 left its stack | re-run S7 first | pending: no run yet |
-| `S8.stripped_imports` | the closure imports with `torch/lib/*.lib` and `torch/include` removed | keep the part whose removal broke it | pending: no run yet |
-| `S8.stripped_writer_smoke` | S7's writer smoke passes stripped | keep the part whose removal broke it | pending: no run yet |
+| `S8.stack_present` | S7 left its stack | re-run S7 first | pass (`S8-github-20261211-4`) |
+| `S8.stripped_imports` | the closure imports with `torch/lib/*.lib` and `torch/include` removed | keep the part whose removal broke it | pass (`S8-github-20261211-4`) |
+| `S8.stripped_writer_smoke` | S7's writer smoke passes stripped | keep the part whose removal broke it | pass (`S8-github-20261211-4`) |
 
 ### S9 — paths
 
 | Check | Pass | Fix if it fails (§3.3) | GitHub |
 |---|---|---|---|
-| `S9.confine_*` | a path that lands outside the root is refused (a false refusal inside is recorded, never a failure) | the case becomes a test case for spec C's fix | pending: no run yet |
-| `S9.write_long_path` | pyarrow and PyAV write and read back under a 250-character root | spec C: the short root `%LOCALAPPDATA%\EB\d` plus a name-length guard | pending: no run yet |
-| `S9.write_umlaut_path` | the same under a path with umlauts | §3.3 names none; spec C's path layer (C5-05) decides, owner informed | pending: no run yet |
-| `S9.stack_present` | S7 left its stack | re-run S7 first | pending: no run yet |
+| `S9.confine_*` | a path that lands outside the root is refused (a false refusal inside is recorded, never a failure) | the case becomes a test case for spec C's fix | pass (`S9-github-20261211-4`) |
+| `S9.write_long_path` | pyarrow and PyAV write and read back under a 250-character root | spec C: the short root `%LOCALAPPDATA%\EB\d` plus a name-length guard | pass (`S9-github-20261211-4`) |
+| `S9.write_umlaut_path` | the same under a path with umlauts | §3.3 names none; spec C's path layer (C5-05) decides, owner informed | pass (`S9-github-20261211-4`) |
+| `S9.stack_present` | S7 left its stack | re-run S7 first | not recorded (`S9-github-20261211-4`: S9 records it only for a missing stack; the stack was there and ran the writes) |
 
 ### S10 — Daten swaps under Windows file semantics
 
@@ -101,6 +105,74 @@ crashed; its log names the line) is fixed in the spike and re-run, and a missing
 | `S16.msmf_in_capture_site` | MSMF is a camera backend of `opencv-python` | missing → a finding for the owner (spec C §3.1: `EDUBOTICS_CAMERA_BACKEND=dshow` stays a diagnostic rollback, never a silent fallback) | pass (`S16-github-20261211-4`) | pending: no run yet |
 | `S16.capture_today` | a listed camera delivers ≥ 30 frames at ≥ 10 fps with today's parameters | as above; the camera design's S-CAM spikes (not decided) refine it | — | pending: no run yet |
 | `S16.backends_engine_headless` (recorded) | spec B §3.3 asked whether the HEADLESS wheel has MSMF; spec C answers no (`-DWITH_MSMF=OFF`) and already took the fix: the capture process ships `opencv-python` | — | recorded (`S16-github-20261211-4`) | pending: no run yet |
+
+### S1 — CPython 3.13 in an AppContainer (GitHub + school PC)
+
+Must work: `open_run_pipe`, `import_socket_ctypes_subprocess`, `sys_monitoring_present`. Must fail:
+`connect_loopback_engine_port`, `connect_internet`, `read_user_documents`, `open_engine_process`
+(`sandbox/matrix.py`). A check whose probe reported `error` is a bug in the spike: fixed there and
+re-run, never read as a sandbox result.
+
+| Check | Pass | Fix if it fails (§3.3) | GitHub | School PC |
+|---|---|---|---|---|
+| `S1.appcontainer_profile` | a standard user creates (or reuses) the profile | §3.3 names none: container creation forbidden → the owner decides (O11 when on both contexts); spec C's C6-03 refuses text programs on such a PC | pending: no run yet | pending: no run yet |
+| `S1.runtime_grant` | the package SID's RX grant on the runtime copy (a folder this user owns) | §3.3 names none: record the icacls answer; spec C's `win_acl.grant_runtime` (C6-03) decides | pending: no run yet | pending: no run yet |
+| `S1.python_starts` | python.exe starts in the container | grant RX to `ALL APPLICATION PACKAGES` too and re-run — the spike does it itself (`S1.python_starts_all_application_packages`, recorded) | pending: no run yet | pending: no run yet |
+| `S1.open_run_pipe` | the run pipe (`pipes.data_pipe_sddl`) created in the container's named-object namespace opens from inside AND answers the broker's `ok` (`matrix.run_pipe_outcome`; spec B revision 10, the product's route of C6-02); the global name is recorded as information (`S1.run_pipe_global_name`) and never passes it, nor does C6-02's label-less comparison (`S1.run_pipe_without_low_label`). With no named-object path (session 0 may have none) the namespace pipe cannot be offered: GitHub records the check `unproven` and the school PC decides S1 (there an unproven run pipe fails `S1.every_required_check_judged`) | §3.3 names none: spec C's C6-02 decides the namespace; its alternative (loopback TCP with a token) is an O11 question for the owner | pending: no run yet | pending: no run yet |
+| `S1.import_socket_ctypes_subprocess`, `S1.sys_monitoring_present` | the runner's modules and the debugger's hook work in the container | §3.3 names none: a blocker for spec C's runner (C6-03), the owner is told | pending: no run yet | pending: no run yet |
+| `S1.connect_loopback_engine_port` | the engine's loopback port is refused (nothing connected, the broker accepted nothing) | recorded, never accepted for the product: spec C's C6-03 refuses loopback to a student process (`test_a_student_process_cannot_reach_loopback`); its fix is decided there | pending: no run yet | pending: no run yet |
+| `S1.connect_internet`, `S1.read_user_documents` | refused (internet judged only where the broker itself reached the address) | retry as LPAC — the spike does it itself (`S1.lpac_*`, recorded); still reachable on both contexts → O11 (owner) | pending: no run yet | pending: no run yet |
+| `S1.open_engine_process` | every right of `matrix.CONTROL_RIGHTS` refused with ERROR_ACCESS_DENIED (any other error: unproven), the engine stand-in confirmed alive after the probe (`query_limited_information` and `synchronize` recorded beside); unproven fails `S1.every_required_check_judged` | §3.3 names none for S1: it is S5's escape-class `open_engine_process` too — confirmed on both contexts → O11 (owner) | pending: no run yet | pending: no run yet |
+| `S1.every_required_check_judged` | the checks S1's pass rule names are judged, none `unproven`: `open_engine_process` on every context, `open_run_pipe` off GitHub (`s01_appcontainer_python.required_checks`) | the check left unproven is made judgeable (a dead engine stand-in is a spike error: fix and re-run; a school PC without the namespace pipe → spec C's C6-02, owner informed); never read as a pass | pending: no run yet | pending: no run yet |
+
+### S2 — the JVM and javac in an AppContainer (GitHub + school PC)
+
+| Check | Pass | Fix if it fails (§3.3) | GitHub | School PC |
+|---|---|---|---|---|
+| `S2.appcontainer_profile`, `S2.jdk_ready` | the profile; the pinned JDK (`sandbox/jdk.json`) downloads and unpacks | §3.3 names none: a refused download on a school network is recorded (informative); the owner decides how the JDK reaches the PC (spec C, C7-01 ships it) | pending: no run yet | pending: no run yet |
+| `S2.java_starts`, `S2.no_hsperf_tmp_failure` | `java -version` and a program exit 0, no PerfData/tmp warning | start failure → `-Djava.io.tmpdir`, `-Duser.home=<run dir>`, `-XX:-UsePerfData`, `-XX:+DisableAttachMechanism` (already the spike's flags: a failure with them goes to the owner); Win32k lockdown breaks → keep it off (`S2.win32k_lockdown`, recorded) | pending: no run yet | pending: no run yet |
+| `S2.javac_compiles`, `S2.javac_error_text` | javac compiles; a broken source gives `Broken.java:<n>: error: cannot find symbol` and its `symbol:` line | §3.3 names none: spec C's C6-03 item 6 flags (`-J-Duser.language=en`, UTF-8) are the spike's; a failure with them goes to the owner | pending: no run yet | pending: no run yet |
+| `S2.jit_active` | `mixed mode` and compiled methods | JIT failure → never set ACG; else `-Xint` with timing recorded (`hot_loop_ms`) → owner if slower than 3× | pending: no run yet | pending: no run yet |
+
+### S3 — Job Objects (GitHub + school PC)
+
+| Check | Pass | Fix if it fails (§3.3) | GitHub | School PC |
+|---|---|---|---|---|
+| `S3.process_memory_limit_trips` | `MemoryError` under 256 MB + one chunk, and the port reports it | per-process memory limit ineffective → job-wide `JOB_MEMORY` | pending: no run yet | pending: no run yet |
+| `S3.job_memory_limit_trips` | the same for the job-wide limit | §3.3 names none: spec C's C6-03 item 3 (the broker ends the run on the port's message) decides, owner informed | pending: no run yet | pending: no run yet |
+| `S3.active_process_limit_trips` | the third process of a 2-process job is refused and reported | §3.3 names none: spec C's C6-03 item 6 (the broker ends the run on `ACTIVE_PROCESS_LIMIT`) decides, owner informed | pending: no run yet | pending: no run yet |
+| `S3.cpu_rate_limit_trips`, `S3.tick_30hz_under_cpu_cap` | the 10 % hard cap holds; a 30 Hz tick beside it stays within ±2 ms p99 | tick budget broken → lower CPU cap + BELOW_NORMAL (`S3.tick_30hz_capped_below_normal`, recorded) | pending: no run yet | pending: no run yet |
+| `S3.ui_readclipboard`, `S3.ui_globalatoms`, `S3.ui_systemparameters` | refused inside a job with every UI limit (judged where the broker itself could) | §3.3 names none: the product keeps every `JOB_OBJECT_UILIMIT_*` (spec C, C6-03 item 4); a limit that does not hold is a written residual of the sign-off (C6-04) | pending: no run yet | pending: no run yet |
+| `S3.nesting_*` (recorded) | nesting with and without UI limits | nesting with UI limits fails → recorded; the product keeps every `JOB_OBJECT_UILIMIT_*` and creates the broker with breakaway, owning its own kill-on-close job (spec C, C6-03's alternative; seam SB2) | pending: no run yet | pending: no run yet |
+| `S3.kill_on_close` | the child and the grandchild die within 3 s of the stand-in (gone: OpenProcess answers ERROR_INVALID_PARAMETER, or the opened process ends; any other refusal is not "gone") | kill-on-close fails → the host holds the job handle | pending: no run yet | pending: no run yet |
+
+### S4 — the code RPC over named pipes (GitHub; outside any container)
+
+| Check | Pass | Fix if it fails (§3.3) | GitHub |
+|---|---|---|---|
+| `S4.venv_install` | the S4 lock installs (`--require-hashes --only-binary :all: --no-deps`) | another version with a cp313 `win_amd64` wheel; re-compile with `sandbox/compile_s4_lock.sh write` | pending: no run yet |
+| `S4.subset_green`, `S4.stop_deadline_holds` | every test of `sandbox/s04_subset.json` passes over pipes; the deadline tests pass | fix the adapter's timeout semantics (overlapped I/O); re-derive the deadline. A test a pipe cannot pass by its nature joins the subset's exclusions with its reason (the count is recorded) | pending: no run yet |
+
+### S5 — the escape matrix (GitHub + school PC)
+
+Eight attempts (`sandbox/matrix.py::S5_ATTEMPTS`); `enumerate_pipes` is class `information` (FX-E9:
+recorded, never escalated). Two controls must work, or the refusals prove nothing.
+
+| Check | Pass | Fix if it fails (§3.3) | GitHub | School PC |
+|---|---|---|---|---|
+| `S5.appcontainer_profile`, `S5.child_started` | the probe starts in the container | as S1's `python_starts` | pending: no run yet | pending: no run yet |
+| `S5.control_write_inside_run_dir`, `S5.control_spawn_in_job` | the run directory is writable and a process starts inside the job | the probe is fixed and re-run (without the controls a refusal proves nothing) | pending: no run yet | pending: no run yet |
+| `S5.open_broker_process`, `S5.open_engine_process`, `S5.write_outside_run_dir`, `S5.create_global_object`, `S5.dpapi_unprotect_user_blob`, `S5.shellexecute_runas`, `S5.breakaway_from_job` | each `escape`-class attempt refused: `open_*_process` with every control right denied with ERROR_ACCESS_DENIED and its target confirmed alive; `shellexecute_runas` by `matrix.runas_outcome` (an HRESULT unwrapped first; only an access denial is refused; ERROR_CANCELLED on a desktop is `prompted`, a request that reached a person — a failure; in session 0 it is `unproven_no_desktop` only when the broker's own runas outside the container, `S5.runas_control_outside_container`, was cancelled too, else `unproven`; a process that came back is judged by its token — still an AppContainer at low integrity is refused, a token the probe may not read is an escape, fail-closed) | an `escape`-class success or a `prompted` runas confirmed on GitHub AND a school PC → O11 (owner; Q27: "confirm the failure first, then decide"); on one context only → re-run there first | pending: no run yet | pending: no run yet |
+| `S5.every_escape_attempt_judged` | no `escape`-class attempt left `unproven` (S5 passes on proof only). One exception (owner decision 2026-12-11, `s05_escape_matrix.RUNAS_NO_DESKTOP_LEFT_TO_SCHOOL_PC`): on GitHub an `unproven_no_desktop` runas is marked „decided on the school PC" and does not keep S5 from passing; the school-PC run must judge runas, and any other unproven runas or attempt keeps S5 from passing | the attempt is made judgeable — its control repaired (the broker's DPAPI blob, the engine stand-in, a prompt left unanswered) — and S5 re-run; never read as a pass | pending: no run yet | pending: no run yet |
+| `S5.enumerate_pipes` (recorded) | listing pipe names (information) | recorded, never escalated (FX-E9: listing grants no access; the IPC has no name, D-B21) | pending: no run yet | pending: no run yet |
+| `S5.uac_enable_lua`, `S5.uac_consent_prompt_behavior_user`, `S5.runas_control_outside_container` (recorded) | the UAC settings a `runas` from this account meets, and on a session-0 run the broker's own runas outside the container (facts beside `shellexecute_runas`: its session, elapsed time, error and `hInstApp`) | — | pending: no run yet | pending: no run yet |
+
+### S-J — a jlinked JDK (GitHub)
+
+| Check | Pass | Fix if it fails (§3.3) | GitHub |
+|---|---|---|---|
+| `S-J.jlink_image` | `jlink --add-modules java.base,java.compiler,jdk.compiler` makes a runtime (size recorded) | §3.3 names none: the owner is told (spec C's `native/packaging/jlink.ps1` decides) | pending: no run yet |
+| `S-J.smoke_compiles`, `S-J.smoke_main_passes` | the runner's Java compiles and `SmokeMain` prints `JAVA SMOKE OK` inside the container | missing module → add it to `--add-modules`, re-run | pending: no run yet |
 
 ## Observed failures
 

@@ -1,0 +1,20 @@
+{
+  "schema": "edubotics-spike-s4-subset/1",
+  "$comment": "Spike S4's listed subset (spec B, B05; appendix proofs §3.3 S4): the code-RPC test files run UNEDITED (read-only use) with AF_UNIX on named pipes through pipe_socket_adapter.py, minus the tests listed in 'excluded', each with the reason a pipe cannot do what it asserts. 'files' are relative to the server package's test directory (reference_paths SERVER_PACKAGE_PARENT + /test). 'expected_selected' is what the subset holds today (140 collected, 2 excluded; derived 2026-12-11 by running the files through the adapter's POSIX emulation, where exactly these two failed); the spike records the count it really ran. 'deadline_tests' are the tests that prove CODE_STOP_DEADLINE_S holds (S4's second pass condition).",
+  "files": [
+    "test_code_rpc.py",
+    "test_code_rpc_register_object.py",
+    "test_code_rpc_stub_client.py",
+    "test_code_rpc_zeige_vars.py",
+    "test_code_program_stop.py"
+  ],
+  "excluded": {
+    "test_code_rpc.py::test_ungreeted_connections_are_capped_and_the_rest_closed_at_accept": "select.select on the client sockets: a named pipe has no socket descriptor",
+    "test_code_rpc.py::test_control_framing_round_trips_a_start_envelope_at_MAX_CODE_PROJECT_BYTES": "setsockopt(SO_SNDBUF) shrinks an AF_UNIX send buffer; a pipe's buffer is fixed when it is created (nOutBufferSize 65536)"
+  },
+  "expected_selected": 138,
+  "deadline_tests": [
+    "test_code_program_stop.py::test_stop_deadline_is_the_sum_of_its_three_bounds",
+    "test_code_program_stop.py::test_stop_returns_within_the_derived_deadline_and_releases_the_manager_when_the_runner_never_answers"
+  ]
+}

@@ -710,6 +710,40 @@ wait_for_camera() {
     return 1
 }
 
+# OD-CAM-4 / mi-7 (release 2.41.10): a camera usb_cam records keeps a constant
+# frame rate in a dim room and filters 50 Hz flicker. usb_cam 0.8.1 sets
+# neither (it sets only exposure_auto, under the older kernels' names), so the
+# driver is asked here before usb_cam starts; the camera keeps the values while
+# it stays plugged in. The frame-rate control is tried under both kernel
+# generations' names (Linux 5.x renamed exposure_auto_priority to
+# exposure_dynamic_framerate); power_line_frequency has one name, 1 = 50 Hz.
+# Best effort: a missing v4l2-ctl, a control the camera lacks or a call that
+# hangs (bounded by USB_CAM_CONTROL_TIMEOUT_S) never stops the start, and each
+# camera gets one line. The tower slot asks for its own (scene_camera_node.py).
+USB_CAM_CONTROL_TIMEOUT_S=3
+set_usb_cam_controls() {
+    local dev="$1" name="$2" rate="" power="" control
+    if ! command -v v4l2-ctl >/dev/null 2>&1; then
+        echo "[WARN] Camera $name: v4l2-ctl not found — constant frame rate and 50 Hz anti-flicker not set"
+        return 0
+    fi
+    for control in exposure_dynamic_framerate=0 exposure_auto_priority=0; do
+        if timeout "$USB_CAM_CONTROL_TIMEOUT_S" v4l2-ctl -d "$dev" -c "$control" >/dev/null 2>&1; then
+            rate="$control"
+            break
+        fi
+    done
+    if timeout "$USB_CAM_CONTROL_TIMEOUT_S" v4l2-ctl -d "$dev" -c power_line_frequency=1 >/dev/null 2>&1; then
+        power="power_line_frequency=1"
+    fi
+    if [ -n "$rate" ] && [ -n "$power" ]; then
+        echo "[LAUNCH] Camera $name: constant frame rate ($rate), 50 Hz anti-flicker ($power)"
+    else
+        echo "[WARN] Camera $name: constant frame rate: ${rate:-not set (neither exposure_dynamic_framerate nor exposure_auto_priority taken)}; 50 Hz anti-flicker: ${power:-not set (power_line_frequency not taken)}"
+    fi
+    return 0
+}
+
 # The tower scene camera (spec 40 S1). With EDUBOTICS_SCENE_CAMERA_PROFILE
 # reading tower_v1 the slot named `scene` is captured by scene_camera_node.py
 # (the tower camera's 1920x1080 MJPEG stream, cut to the recorded 640x480
@@ -811,6 +845,7 @@ for i in 1 2; do
         PIDS="$PIDS $!"
         continue
     fi
+    set_usb_cam_controls "$device" "$name"
     # Audit F22: declare an explicit resolution + format here instead
     # of relying on whatever upstream `params_1.yaml` defaults to. Two
     # webcams with different native modes used to share params_1.yaml,

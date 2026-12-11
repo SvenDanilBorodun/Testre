@@ -51,7 +51,22 @@ from . import capture_clock, constants, scene_split, win_camera
 # Header layout matches camera_ingest_node.py _HEADER exactly.
 _HEADER = struct.Struct(">BIQ")
 _RECONNECT_BACKOFF_S = (0.5, 1.0, 2.0, 3.0, 5.0)  # capped, then repeats last
-_MAX_READ_FAILURES = 10  # consecutive read() failures before reopening (phosphobot uses the same threshold)
+# A camera that delivered no good frame for this long is released and opened
+# again at its next failed read (MA-4, release 2.41.10; the count of 10 failed
+# reads it replaces took up to about 100 s on MSMF). One read of a silent but
+# plugged-in camera itself waits up to OpenCV's 10 s on MSMF, and nothing can
+# end it early (a VideoCapture is not released from another thread), so there
+# the reopen comes after that one read.
+_SILENCE_REOPEN_S = 3.0
+# ... and before its first frame after an open: Media Foundation starts the
+# stream at the first read, and counting that start-up as silence switched
+# working cameras off (the tower verifier's FIRST_FRAME_WAIT_S, release 2.41.2).
+_FIRST_FRAME_REOPEN_S = 10.0
+# ... and only once this many reads failed since the open: one MSMF read waits
+# 10 s itself, so a single failed read always reaches the grace, and a camera
+# whose first frame took 10-20 s was reopened before every second read and
+# never streamed. A camera dead from the open costs about 20 s on MSMF.
+_FIRST_FRAME_MIN_FAILED_READS = 2
 
 # The tower scene camera (spec 40 S1).
 HELLO_WAIT_S = 1.0                  # how long a sender of id 16/17 waits for the hello's answer
@@ -191,7 +206,9 @@ class _CaptureWorker(threading.Thread):
     def run(self):
         cv2 = None
         cap = None
-        failures = 0
+        last_good = 0.0      # the open, then the last good frame (time.monotonic)
+        got_frame = False    # a good frame since the open
+        failed_reads = 0     # failed reads since the open
         while not self._halt.is_set():
             if cap is None:
                 try:
@@ -219,15 +236,23 @@ class _CaptureWorker(threading.Thread):
                     else:
                         self.format_warn_de = ""
                     self.last_error_de = ""
-                    failures = 0
+                    last_good = time.monotonic()
+                    got_frame = False
+                    failed_reads = 0
                 except win_camera.CameraUnavailableError as exc:
                     self.last_error_de = str(exc)
                     time.sleep(2.0)
                     continue
             ok, frame = cap.read()
             if not ok or frame is None:
-                failures += 1
-                if failures >= _MAX_READ_FAILURES:
+                failed_reads += 1
+                silent_for = time.monotonic() - last_good
+                if got_frame:
+                    reopen = silent_for >= _SILENCE_REOPEN_S
+                else:
+                    reopen = (silent_for >= _FIRST_FRAME_REOPEN_S
+                              and failed_reads >= _FIRST_FRAME_MIN_FAILED_READS)
+                if reopen:
                     self.last_error_de = (
                         f"Kamera '{self.role}' liefert keine Bilder — wird neu "
                         f"geöffnet (Index {self.index})."
@@ -235,8 +260,12 @@ class _CaptureWorker(threading.Thread):
                     cap.release()
                     cap = None
                     time.sleep(0.5)
+                else:
+                    # A read that fails at once must not spin a core.
+                    self._halt.wait(_FAILED_READ_WAIT_S)
                 continue
-            failures = 0
+            last_good = time.monotonic()
+            got_frame = True
             # The capture stamp is taken right after the read, BEFORE the crop and
             # resize below, from the capture clock (QPC plus one epoch offset): it
             # never steps back with the wall clock (release 2.41.6).

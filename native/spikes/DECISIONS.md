@@ -47,18 +47,18 @@ crashed; its log names the line) is fixed in the spike and re-run, and a missing
 
 | Check | Pass | Fix if it fails (§3.3) | GitHub |
 |---|---|---|---|
-| `S8.stack_present` | S7 left its stack | re-run S7 first | pending: no run yet |
-| `S8.stripped_imports` | the closure imports with `torch/lib/*.lib` and `torch/include` removed | keep the part whose removal broke it | pending: no run yet |
-| `S8.stripped_writer_smoke` | S7's writer smoke passes stripped | keep the part whose removal broke it | pending: no run yet |
+| `S8.stack_present` | S7 left its stack | re-run S7 first | pass (`S8-github-20261211-4`) |
+| `S8.stripped_imports` | the closure imports with `torch/lib/*.lib` and `torch/include` removed | keep the part whose removal broke it | pass (`S8-github-20261211-4`) |
+| `S8.stripped_writer_smoke` | S7's writer smoke passes stripped | keep the part whose removal broke it | pass (`S8-github-20261211-4`) |
 
 ### S9 — paths
 
 | Check | Pass | Fix if it fails (§3.3) | GitHub |
 |---|---|---|---|
-| `S9.confine_*` | a path that lands outside the root is refused (a false refusal inside is recorded, never a failure) | the case becomes a test case for spec C's fix | pending: no run yet |
-| `S9.write_long_path` | pyarrow and PyAV write and read back under a 250-character root | spec C: the short root `%LOCALAPPDATA%\EB\d` plus a name-length guard | pending: no run yet |
-| `S9.write_umlaut_path` | the same under a path with umlauts | §3.3 names none; spec C's path layer (C5-05) decides, owner informed | pending: no run yet |
-| `S9.stack_present` | S7 left its stack | re-run S7 first | pending: no run yet |
+| `S9.confine_*` | a path that lands outside the root is refused (a false refusal inside is recorded, never a failure) | the case becomes a test case for spec C's fix | pass (`S9-github-20261211-4`) |
+| `S9.write_long_path` | pyarrow and PyAV write and read back under a 250-character root | spec C: the short root `%LOCALAPPDATA%\EB\d` plus a name-length guard | pass (`S9-github-20261211-4`) |
+| `S9.write_umlaut_path` | the same under a path with umlauts | §3.3 names none; spec C's path layer (C5-05) decides, owner informed | pass (`S9-github-20261211-4`) |
+| `S9.stack_present` | S7 left its stack | re-run S7 first | not recorded (`S9-github-20261211-4`: S9 records it only for a missing stack; the stack was there and ran the writes) |
 
 ### S10 — Daten swaps under Windows file semantics
 

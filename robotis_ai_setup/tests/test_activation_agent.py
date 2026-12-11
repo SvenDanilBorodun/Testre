@@ -935,6 +935,36 @@ def _broadcaster_params():
     raise AssertionError('no joint_trajectory_command_broadcaster block in the leader YAML')
 
 
+_FOLLOWER_XACRO = os.path.join(_DOCKER, 'overlays', 'omx_f.ros2_control.xacro')
+
+
+def _follower_limits_ticks():
+    """``{joint: (min, max)}`` from the follower's xacro: the Dynamixel gpios ``dxl11`` …
+    ``dxl16`` in order are joint1 … joint5 and the gripper; only those with a ``Min/Max
+    Position Limit`` param appear."""
+    import xml.etree.ElementTree as ET
+    root = ET.parse(_FOLLOWER_XACRO).getroot()
+    gpios = [g for g in root.iter('gpio') if g.get('name', '').startswith('dxl')]
+    ids = [int(next(p.text for p in g.iter('param') if p.get('name') == 'ID')) for g in gpios]
+    assert ids == list(range(11, 17)), ids
+    out = {}
+    for name, gpio in zip(_N['JOINTS'], gpios):
+        params = {p.get('name'): p.text for p in gpio.iter('param')}
+        if 'Min Position Limit' in params or 'Max Position Limit' in params:
+            out[name] = (int(params['Min Position Limit']), int(params['Max Position Limit']))
+    return out
+
+
+def _tick_rad(ticks):
+    return (ticks - 2048) * 2.0 * math.pi / 4096
+
+
+def _clamped_to_follower(command):
+    limits = _follower_limits_ticks()
+    return [min(max(v, _tick_rad(limits[n][0])), _tick_rad(limits[n][1])) if n in limits else v
+            for n, v in zip(_N['JOINTS'], command)]
+
+
 class TestTheSyncAimsWhereTheBroadcasterCommands(unittest.TestCase):
     """The broadcaster commands the follower with the leader's reading NEGATED on its
     ``reverse_joints`` and offset by its ``offsets``. The sync glide must aim at that
@@ -986,6 +1016,40 @@ class TestTheTeleopGate(unittest.TestCase):
         offsets = (0.31, 0.0, 0.0, 0.0, 0.0, 0.0)
         self.assertEqual(_N['teleop_gate']([0.0, -1.0, 1.0, 0.0, 0.0, -0.7], follower,
                                            offsets=offsets), ['joint1'])
+
+
+class TestTheFollowerLimits(unittest.TestCase):
+    """A leader held beyond a position limit of the follower is no gap: the follower already
+    stands at that limit and its Dynamixels never take a command past it. So the sync aims at
+    the command clamped to the follower's limits, and the gate judges that clamped command."""
+
+    def test_the_limits_are_the_followers_xacro(self):
+        self.assertEqual(_N['FOLLOWER_LIMITS_TICKS'], _follower_limits_ticks())
+        self.assertEqual(set(_N['FOLLOWER_LIMITS_TICKS']) & {'joint2', 'joint3'},
+                         {'joint2', 'joint3'})
+
+    def test_the_command_is_clamped_to_them(self):
+        reading = [3.0, 2.5, -2.5, 0.1, -0.2, -0.7]
+        self.assertEqual(_N['follower_command'](reading),
+                         _clamped_to_follower(_N['leader_command'](reading)))
+
+    def _limit(self, joint, end):
+        return _tick_rad(_follower_limits_ticks()[joint][end])
+
+    def test_a_leader_beyond_a_limit_with_the_follower_at_it_passes_the_gate(self):
+        for beyond in (0.3, 0.5, 1.0):
+            with self.subTest(beyond=beyond):
+                follower = [0.0, self._limit('joint2', 1), self._limit('joint3', 0), 0.0, 0.0, 0.7]
+                leader = [0.0, follower[1] + beyond, follower[2] - beyond, 0.0, 0.0, -0.7]
+                self.assertEqual(_N['teleop_gate'](leader, follower), [])
+
+    def test_a_real_gap_inside_the_limits_still_refuses(self):
+        follower = [0.0, self._limit('joint2', 1) - 0.5, 0.0, 0.0, 0.0, 0.7]
+        leader = [0.0, follower[1] + 0.4, 0.0, 0.0, 0.0, -0.7]
+        self.assertEqual(_N['teleop_gate'](leader, follower), ['joint2'])
+        # beyond the limit, from a follower 0.5 short of it: the clamped command is 0.5 away
+        leader[1] = follower[1] + 0.9
+        self.assertEqual(_N['teleop_gate'](leader, follower), ['joint2'])
 
 
 # A leader rig in a test: activation_agent.py run whole, with stand-ins for rclpy and the
@@ -1058,7 +1122,8 @@ def _rig_module():
 
 class _LeaderRig:
     """The agent's world: a fake clock, a follower that reaches the end of every
-    trajectory published at it once its time is up, a leader whose raw reading a script
+    trajectory published at it once its time is up (held at its xacro's position limits, as
+    its Dynamixels hold it), a leader whose raw reading a script
     moves each time a trajectory is published (the student moving it meanwhile), both feeds
     re-sampled at every sleep, and a spawner that records the gap the broadcaster's first
     command meets."""
@@ -1106,7 +1171,7 @@ class _LeaderRig:
         self.agent._leader_sample = (list(self.leader), self.now)
 
     def _trajectory(self, msg):
-        target = list(msg.points[-1].positions)
+        target = _clamped_to_follower(list(msg.points[-1].positions))
         end = msg.points[-1].time_from_start
         self.trajectories.append(target)
         self.arrival = (self.now + end.sec + end.nanosec * 1e-9, target)
@@ -1116,8 +1181,9 @@ class _LeaderRig:
 
     def _spawn(self, cmd, **_kwargs):
         params = _broadcaster_params()
-        command = [(-v if name in params['reverse_joints'] else v) + float(offset)
-                   for name, v, offset in zip(params['joints'], self.leader, params['offsets'])]
+        command = _clamped_to_follower(
+            [(-v if name in params['reverse_joints'] else v) + float(offset)
+             for name, v, offset in zip(params['joints'], self.leader, params['offsets'])])
         self.spawn_gaps.append([abs(c - f) for c, f in zip(command, self.follower)])
         return types.SimpleNamespace(returncode=0, stdout='', stderr='')
 
@@ -1166,6 +1232,18 @@ class TestActivationStartsTeleopWithoutAJump(unittest.TestCase):
         self.assertTrue(message.startswith('[FEHLER] '))
         for word in ('Leader-Arm', 'ruhig', 'Follower-Arm', 'drücke', '„Roboter aktivieren"'):
             self.assertIn(word, message)
+
+    def test_a_leader_held_beyond_a_limit_starts_teleop_after_one_sync(self):
+        beyond = list(self.LEADER)
+        beyond[1] = _tick_rad(_follower_limits_ticks()['joint2'][1]) + 0.5
+        rig = _LeaderRig(beyond)
+        agent = rig.run()
+        self.assertEqual(agent._state, 'active', agent._message)
+        self.assertEqual(len(rig.trajectories), 2)          # home, sync: no second sync
+        self.assertAlmostEqual(rig.trajectories[1][1],
+                               _tick_rad(_follower_limits_ticks()['joint2'][1]), places=12)
+        self.assertEqual(len(rig.spawn_gaps), 1)
+        self.assertLess(max(rig.spawn_gaps[0]), 1e-9)
 
     def test_a_follower_only_rig_homes_and_spawns_nothing(self):
         rig = _LeaderRig(self.LEADER, robot_type='omx_follower', follower_only=True)

@@ -69,7 +69,8 @@ Follower-only OMX (omx_follower, a flipped omx_full)
 OMX with a leader
     HOME, then read the leader pose (BOUNDED — the entrypoint's version could
     block forever), 3 s quintic sync onto the command the broadcaster will make
-    of it, soft verify, the teleop gate (the LIVE leader within RESUME_TELEOP's
+    of it (clamped to the follower's position limits), soft verify, the teleop
+    gate (the LIVE leader, mapped and clamped the same way, within RESUME_TELEOP's
     0.30 rad of the follower on every arm joint; else one more sync, then a
     refusal), and only then spawn the leader's
     ``joint_trajectory_command_broadcaster``.
@@ -102,6 +103,7 @@ both modes.
 """
 
 import json
+import math
 import os
 import signal
 import subprocess
@@ -155,6 +157,16 @@ ARM_IDX = (0, 1, 2, 3, 4)
 #: activation, so its parameters cannot be asked for here.
 LEADER_REVERSE_JOINTS = ('gripper_joint_1',)
 LEADER_OFFSETS_RAD = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+
+#: The follower's position limits as its Dynamixels hold them: Min/Max Position
+#: Limit in overlays/omx_f.ros2_control.xacro (ticks, 4096 per turn, 2048 = 0 rad).
+#: Restrictive on joint2 and joint3, one turn on joint4 and joint5; joint1
+#: (extended position mode) and the gripper carry none. The follower never goes
+#: past them, whatever the broadcaster commands, so the sync aims at the command
+#: clamped to them and the teleop gate judges that: a leader held beyond a limit
+#: is no gap. MUST stay equal to the xacro (tests/test_activation_agent.py).
+FOLLOWER_LIMITS_TICKS = {'joint2': (830, 3129), 'joint3': (1024, 3140),
+                         'joint4': (0, 4095), 'joint5': (0, 4095)}
 
 #: RESUME_TELEOP's rule, applied before the broadcaster spawns: every arm joint
 #: of the live leader, mapped like the broadcaster maps it, within this of the
@@ -377,13 +389,27 @@ def leader_command(reading, reversed_joints=LEADER_REVERSE_JOINTS,
             for name, v, offset in zip(JOINTS, reading, offsets)]
 
 
+def follower_command(reading, offsets=LEADER_OFFSETS_RAD):
+    """Where the broadcaster's command for a leader ``reading`` takes the
+    follower: ``leader_command`` clamped to FOLLOWER_LIMITS_TICKS."""
+    out = []
+    for name, v in zip(JOINTS, leader_command(reading, offsets=offsets)):
+        if name in FOLLOWER_LIMITS_TICKS:
+            lo, hi = ((t - 2048) * 2.0 * math.pi / 4096
+                      for t in FOLLOWER_LIMITS_TICKS[name])
+            v = min(max(v, lo), hi)
+        out.append(v)
+    return out
+
+
 def teleop_gate(leader, follower, tol=TELEOP_GATE_TOL_RAD,
                 offsets=LEADER_OFFSETS_RAD):
     """The arm joints on which the broadcaster's first command for the leader
-    reading ``leader`` would be more than ``tol`` from ``follower``: empty when
-    teleop may start. RESUME_TELEOP's rule (collision_monitor.resume_teleop),
-    the gripper exempt as there."""
-    command = leader_command(leader, offsets=offsets)
+    reading ``leader``, as the follower carries it out (``follower_command``),
+    would be more than ``tol`` from ``follower``: empty when teleop may start.
+    RESUME_TELEOP's rule (collision_monitor.resume_teleop), the gripper exempt
+    as there."""
+    command = follower_command(leader, offsets=offsets)
     return [JOINTS[i] for i in ARM_IDX if abs(command[i] - follower[i]) > tol]
 
 
@@ -743,8 +769,8 @@ class ActivationAgent(Node):
         start = self._wait_for(lambda: self._follower_pos, JOINT_WAIT_S)
         if start is None:
             return False, MSG_NO_JOINTS
-        # Where the broadcaster will command the follower, not the raw reading.
-        target = leader_command(leader)
+        # Where the broadcaster's command takes the follower, not the raw reading.
+        target = follower_command(leader)
         self._publish_trajectory(start, target)
         ok, stale, max_err, max_motion = self._await_arrival(start, target)
         self.get_logger().info(
@@ -765,10 +791,11 @@ class ActivationAgent(Node):
         takes 3.5–5.5 s), or a follower that stopped short, would make the
         follower step to the live leader the moment the broadcaster starts,
         under a 50 ms time profile — as fast as the motor goes (data-pipeline
-        review D1). So the live leader, mapped like the broadcaster maps it, is
-        judged against the follower; too far, it is synced once more and judged
-        again; too far again, the sequence ends and the student is told to hold
-        the leader still and press again. Returns ``(ok, message)``."""
+        review D1). So the live leader, mapped like the broadcaster maps it and
+        clamped to the follower's position limits, is judged against the
+        follower; too far, it is synced once more and judged again; too far
+        again, the sequence ends and the student is told to hold the leader
+        still and press again. Returns ``(ok, message)``."""
         for attempt in (1, 2):
             leader = self._wait_for(lambda: self._leader_pos, LEADER_WAIT_S)
             if leader is None:

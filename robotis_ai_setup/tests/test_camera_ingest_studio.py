@@ -250,10 +250,13 @@ class StudioAndStateTopics(unittest.TestCase):
         self.assertEqual(node.get_logger().lines('warn'), [])
 
     def test_the_studio_frame_is_not_size_checked_and_exists_in_legacy_too(self):
+        # Not held to the 640x480 of G7b; since mi-2 (2.41.10) it must be a
+        # whole JPEG like every image (test_camera_ingest_frames.py).
         node = _make_node('legacy')
-        node._publish(_SPLIT.STUDIO_CAM_ID, b'not a jpeg at all', _CAPTURE_NS)
+        studio = _jpeg(1280, 720)
+        node._publish(_SPLIT.STUDIO_CAM_ID, studio, _CAPTURE_NS)
         self.assertEqual([m.data for m in _publisher(node, _SPLIT.STUDIO_TOPIC).published],
-                         [b'not a jpeg at all'])
+                         [studio])
 
     def test_id_17_with_valid_json_is_published_on_the_latched_state_topic(self):
         node = _make_node('tower_v1')
@@ -343,8 +346,9 @@ class TowerProfileChecksTheSceneSize(unittest.TestCase):
         for raw in (None, '', 'legacy', 'tower', 'TOWER_V2', 'auto'):
             with self.subTest(raw=raw):
                 node = _make_node(raw)
-                payloads = (_jpeg(1280, 960), _jpeg(1920, 1080), _jpeg(640, 480),
-                            b'\xff\xd8\xff\xe0 not really a jpeg \xff\xd9')
+                # Any size; since mi-2 (2.41.10) a payload that is no whole
+                # JPEG is dropped in every profile (test_camera_ingest_frames.py).
+                payloads = (_jpeg(1280, 960), _jpeg(1920, 1080), _jpeg(640, 480))
                 for payload in payloads:
                     node._publish(1, payload, _CAPTURE_NS)
                 self.assertEqual([m.data for m in _publisher(node, '/scene/image_raw/compressed').published],

@@ -23,7 +23,7 @@
       "additionalProperties": false,
       "properties": {
         "kind": {"enum": ["github", "schoolpc"]},
-        "runner_image": {"type": ["string", "null"], "pattern": "^windows-[0-9]{4} [0-9A-Za-z.]+$"},
+        "runner_image": {"type": ["string", "null"], "pattern": "^windows-[0-9]{4}(-[0-9a-z]+)? [0-9A-Za-z.]+$"},
         "os_build": {"type": "string", "pattern": "^10\\.0\\.[0-9]{5}(?:\\.[0-9]{1,6})?$"},
         "edition": {"type": "string", "minLength": 1, "maxLength": 120},
         "user": {"type": "string", "minLength": 1, "maxLength": 120},

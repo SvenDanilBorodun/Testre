@@ -1,0 +1,119 @@
+{
+ "schema": "edubotics-spike-record/1",
+ "spike": "S16",
+ "record_id": "S16-github-20261211-4",
+ "context": {
+  "kind": "github",
+  "runner_image": "windows-2025-vs2026 20261207.335.1",
+  "os_build": "10.0.26100.33828",
+  "edition": "ServerDatacenter",
+  "user": "ebspike1",
+  "user_is_admin": false,
+  "integrity": "Medium",
+  "python": "3.13.18",
+  "commit": "e838b085e56f09e180a34524e9ddb87dee4a33e9",
+  "defender_realtime": false
+ },
+ "checks": [
+  {
+   "id": "S16.standard_user",
+   "expected": "standard_user (no Administrators group in the token, Medium integrity)",
+   "observed": "standard_user",
+   "ok": true,
+   "detail": "user ebspike1; Administrators in token: no; integrity RID 0x2000"
+  },
+  {
+   "id": "S16.capture_site_install",
+   "expected": "the capture lock installs (--require-hashes --only-binary :all:)",
+   "observed": "installed",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "id": "S16.backends_engine_headless",
+   "expected": "recorded (spec C: headless is built without MSMF)",
+   "observed": "cv2 4.13.0: MSMF present; camera backends ['DSHOW', 'FFMPEG', 'GSTREAMER', 'MSMF', 'UEYE']",
+   "ok": null,
+   "detail": "{\"cv2\": \"4.13.0\", \"backends\": [\"CV_IMAGES\", \"CV_MJPEG\", \"DSHOW\", \"FFMPEG\", \"GSTREAMER\", \"INTEL_MFX\", \"MSMF\", \"UEYE\"], \"camera_backends\": [\"DSHOW\", \"FFMPEG\", \"GSTREAMER\", \"MSMF\", \"UEYE\"], \"msmf\": true, \"msmf_camera\": true, \"build_has_msmf_line\": []}"
+  },
+  {
+   "id": "S16.msmf_in_capture_site",
+   "expected": "MSMF is a camera backend of opencv-python",
+   "observed": "cv2 5.0.0: camera backends ['DSHOW', 'FFMPEG', 'GSTREAMER', 'MSMF', 'OBSENSOR', 'UEYE']",
+   "ok": true,
+   "detail": "{\"cv2\": \"5.0.0\", \"backends\": [\"CV_IMAGES\", \"CV_MJPEG\", \"DSHOW\", \"FFMPEG\", \"GSTREAMER\", \"INTEL_MFX\", \"MSMF\", \"OBSENSOR\", \"UEYE\"], \"camera_backends\": [\"DSHOW\", \"FFMPEG\", \"GSTREAMER\", \"MSMF\", \"OBSENSOR\", \"UEYE\"], \"msmf\": true, \"msmf_camera\": true, \"build_has_msmf_line\": [\"Media Foundation:            YES\"]}"
+  },
+  {
+   "id": "S16.camera_privacy",
+   "expected": "recorded",
+   "observed": "{\"camera_privacy_blocked\": false}",
+   "ok": null,
+   "detail": "{\"camera_privacy_blocked\": false}"
+  },
+  {
+   "id": "S16.spike_completed",
+   "expected": "the spike ran to its end",
+   "observed": "completed",
+   "ok": true,
+   "detail": ""
+  }
+ ],
+ "metrics": {
+  "backends_engine_headless": {
+   "cv2": "4.13.0",
+   "backends": [
+    "CV_IMAGES",
+    "CV_MJPEG",
+    "DSHOW",
+    "FFMPEG",
+    "GSTREAMER",
+    "INTEL_MFX",
+    "MSMF",
+    "UEYE"
+   ],
+   "camera_backends": [
+    "DSHOW",
+    "FFMPEG",
+    "GSTREAMER",
+    "MSMF",
+    "UEYE"
+   ],
+   "msmf": true,
+   "msmf_camera": true,
+   "build_has_msmf_line": []
+  },
+  "msmf_in_capture_site": {
+   "cv2": "5.0.0",
+   "backends": [
+    "CV_IMAGES",
+    "CV_MJPEG",
+    "DSHOW",
+    "FFMPEG",
+    "GSTREAMER",
+    "INTEL_MFX",
+    "MSMF",
+    "OBSENSOR",
+    "UEYE"
+   ],
+   "camera_backends": [
+    "DSHOW",
+    "FFMPEG",
+    "GSTREAMER",
+    "MSMF",
+    "OBSENSOR",
+    "UEYE"
+   ],
+   "msmf": true,
+   "msmf_camera": true,
+   "build_has_msmf_line": [
+    "Media Foundation:            YES"
+   ]
+  },
+  "camera_privacy": {
+   "camera_privacy_blocked": false
+  },
+  "spike_seconds": 13.196
+ },
+ "verdict": "pass",
+ "failed_checks": []
+}

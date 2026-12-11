@@ -133,6 +133,30 @@ class InvalidRecords(unittest.TestCase):
         rec["context"]["runner_image"] = "windows-2025 1"
         self.assertInvalid(rec, "runner_image null")
         rec = _example()
+        rec["context"]["runner_image"] = "windows-2025 vs2026 1"
+        self.assertInvalid(rec, "runner_image")
+
+    def test_a_runner_image_variant_is_a_valid_name(self):
+        # The windows-2025 label has served the image win25-vs2026 since December 2026: the
+        # harness names it windows-2025-vs2026 <version>, and the schema accepts that.
+        rec = _example()
+        rec["context"]["runner_image"] = "windows-2025-vs2026 20261207.335"
+        self.assertEqual(sc.validate_record(rec), [])
+
+    def test_the_harness_names_every_runner_image_it_meets(self):
+        import re
+        ps1 = _read(os.path.join(_WIN, "run_as_standard_user.ps1"))
+        m = re.search(r"\$env:ImageOS -match '([^']+)'", ps1)
+        self.assertIsNotNone(m)
+        pattern = re.compile(m.group(1), re.IGNORECASE)
+        for image_os, name in (("win25", "windows-2025"), ("win25-vs2026", "windows-2025-vs2026"),
+                               ("win22", "windows-2022")):
+            with self.subTest(image_os=image_os):
+                got = pattern.match(image_os)
+                self.assertIsNotNone(got)
+                self.assertEqual("windows-20{0}{1}".format(got.group(1), got.group(2) or ""), name)
+        self.assertIsNone(pattern.match("ubuntu24"))
+        rec = _example()
         rec["context"]["python"] = "3.12.13"
         self.assertInvalid(rec, "python")
         rec = _example()

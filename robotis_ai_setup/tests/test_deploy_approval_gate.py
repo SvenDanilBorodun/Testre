@@ -1040,7 +1040,13 @@ def _git(cwd, *args):
 class ReleaseModeIsDecidedByAncestry(unittest.TestCase):
     """version-preflight's mode step, run under bash against a real history:
     main A - B - C; release/2.41 from B with D; feature from A with E. A clone,
-    so the refs are refs/remotes/origin/* like a fetch-depth: 0 checkout's."""
+    so the refs are refs/remotes/origin/* like a fetch-depth: 0 checkout's.
+
+    A maintenance release builds the WSL product, so it needs a 2.x VERSION
+    (owner decision Q5, review CI-7, 2026-12-10): a 3.x VERSION on this branch
+    (a wrong cherry-pick of main's bump) would build a 3.x installer, and every
+    2.41.x PC that took it would never accept a 2.41.x update again. The step
+    reads the VERSION the step before it read (`steps.version`)."""
 
     @classmethod
     def setUpClass(cls):
@@ -1078,11 +1084,11 @@ class ReleaseModeIsDecidedByAncestry(unittest.TestCase):
         _git(self.root, 'clone', '-q', self.origin, d)
         return d
 
-    def _run(self, checkout, sha):
+    def _run(self, checkout, sha, version='2.41.10'):
         self.assertIsNotNone(self.step, f'version-preflight has no step {_MODE_STEP!r}')
         out = os.path.join(tempfile.mkdtemp(dir=self.root), 'github_output')
         open(out, 'w').close()
-        env = {**os.environ, 'GITHUB_SHA': sha, 'GITHUB_OUTPUT': out,
+        env = {**os.environ, 'GITHUB_SHA': sha, 'GITHUB_OUTPUT': out, 'FILE_VERSION': version,
                'GIT_CONFIG_GLOBAL': os.devnull, 'GIT_CONFIG_NOSYSTEM': '1'}
         proc = subprocess.run(['bash', '-c', self.step['run']], cwd=checkout, env=env,
                               capture_output=True, text=True)
@@ -1106,6 +1112,19 @@ class ReleaseModeIsDecidedByAncestry(unittest.TestCase):
     def test_a_commit_only_on_a_release_branch_is_a_maintenance_release(self):
         self._needs_tools()
         rc, log, output = self._run(self._clone(), self.sha['D'])
+        self.assertEqual(rc, 0, log)
+        self.assertEqual(output, 'maintenance=true\n')
+
+    def test_a_maintenance_release_needs_a_two_x_version(self):
+        self._needs_tools()
+        clone = self._clone()
+        for version in ('3.0.1', '10.0.0', 'x.0.0', '', '1.9.9', '20.41.9'):
+            with self.subTest(version=version):
+                rc, log, output = self._run(clone, self.sha['D'], version)
+                self.assertEqual(rc, 1, log)
+                self.assertIn('::error::A maintenance release builds the WSL product and needs a 2.x VERSION', log)
+                self.assertEqual(output, '', 'nothing is decided, so nothing builds')
+        rc, log, output = self._run(clone, self.sha['D'], '2.41.10')
         self.assertEqual(rc, 0, log)
         self.assertEqual(output, 'maintenance=true\n')
 
@@ -1133,6 +1152,7 @@ class ReleaseModeIsDecidedByAncestry(unittest.TestCase):
         self.assertNotIn('if', self.step)
         self.assertNotIn('continue-on-error', self.step)
         self.assertNotIn('${{', self.step['run'], 'no expression inside run (zizmor)')
+        self.assertEqual((self.step.get('env') or {}).get('FILE_VERSION'), '${{ steps.version.outputs.version }}')
         order = self.names
         self.assertLess(order.index('Assert the pushed tag matches the VERSION file'), order.index(_MODE_STEP))
         self.assertLess(order.index(_MODE_STEP),

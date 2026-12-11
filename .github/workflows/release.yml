@@ -229,6 +229,9 @@ jobs:
           esac
       - name: Decide the release mode (main or maintenance)
         id: mode
+        env:
+          # A maintenance release needs a 2.x VERSION (below).
+          FILE_VERSION: ${{ steps.version.outputs.version }}
         run: |
           set -uo pipefail
           on_branch() {  # 0 = the commit is in $1, 1 = it is not, 2 = git could not tell
@@ -256,6 +259,15 @@ jobs:
               echo "::error::${GITHUB_SHA} is on neither main nor a release/* branch: no release is built from it."
               exit 1
             fi
+          fi
+          # A maintenance release builds the WSL product, so it needs a 2.x
+          # VERSION (owner decision Q5, review CI-7, 2026-12-10): a 3.x VERSION
+          # here (a wrong cherry-pick of main's bump) would build a 3.x installer,
+          # and every 2.41.x PC that took it would never accept a 2.41.x update
+          # again. main's W6 refuses a non-2.x version as a second barrier.
+          if [ "$mode" = true ] && [ "${FILE_VERSION%%.*}" != "2" ]; then
+            echo "::error::A maintenance release builds the WSL product and needs a 2.x VERSION (found ${FILE_VERSION}): nothing is released."
+            exit 1
           fi
           echo "maintenance=${mode}" >> "$GITHUB_OUTPUT"
           echo "Release mode: maintenance=${mode}"

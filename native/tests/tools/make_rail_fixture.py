@@ -34,12 +34,12 @@ on each sleep, so ``chunked_publish`` paces without waiting and nothing reads th
 The output is not bit-equal across platforms: the quintic's ``s ** k`` goes through the C
 library's ``pow``, which differs in the last bit between macOS and glibc (spec C finding 59), and
 within glibc on x86-64 between its FMA and SSE2 builds. ``--write`` therefore runs only on Linux
-x86-64 glibc, the python-tests job's platform. ``--check`` decides by the result, never by the
+x86-64 glibc, the native-tests job's platform. ``--check`` decides by the result, never by the
 platform: it reports ``"mode": "exact"`` when every float is bit-equal, wherever it runs, and when
 one is not (``"mode": "ulp"``) a float may differ by ``max(2 * ulp(max(|a|, |b|)), ABS_FLOOR_RAD)``:
 the difference comes from the last bit of a blend in [0, 1], so it scales with the move, not with
 the position, and two ulps of a position near zero would refuse an honest difference. Under
-``EDUBOTICS_REQUIRE_EXACT_RAIL_FIXTURE=1``, which the python-tests job sets, a float that is not
+``EDUBOTICS_REQUIRE_EXACT_RAIL_FIXTURE=1``, which the native-tests job sets, a float that is not
 bit-equal is a difference: there the committed bytes are reproduced bit for bit, and the job's
 runner proves it, not a CPU flag read here (glibc may pick another ``pow`` whatever the flags say).
 Integers, strings, booleans and the shape are compared exactly everywhere, and the file's text too
@@ -97,7 +97,7 @@ PROFILE_ID = "v1_studio"
 # differs between macOS and glibc, or between glibc's FMA and SSE2 builds (n in [2, 1200]), on V1
 # moves between -1.9 and 1.9 rad was 7.1e-15 rad; one servo tick is 1.5e-3 rad.
 ABS_FLOOR_RAD = 1e-12
-# Set to 1 by the python-tests job: every float must be bit-equal there (the EDUBOTICS_REQUIRE_JAVAC
+# Set to 1 by the native-tests job: every float must be bit-equal there (the EDUBOTICS_REQUIRE_JAVAC
 # rule: CI states the requirement, nothing infers it from the platform).
 REQUIRE_EXACT_ENV = "EDUBOTICS_REQUIRE_EXACT_RAIL_FIXTURE"
 
@@ -136,7 +136,7 @@ def _cpu_flags():
 
 
 def write_platform() -> bool:
-    """Where ``--write`` runs: Linux x86-64 glibc, the python-tests job's platform. Whether its
+    """Where ``--write`` runs: Linux x86-64 glibc, the native-tests job's platform. Whether its
     ``pow`` is the one the job's runners use is proven by the job's exact ``--check``."""
     return (sys.platform.startswith("linux") and platform.machine() == "x86_64"
             and platform.libc_ver()[0] == "glibc")

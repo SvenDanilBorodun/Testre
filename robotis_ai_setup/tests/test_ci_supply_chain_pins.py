@@ -27,6 +27,9 @@ Pinned here, across every workflow:
   the server image's ``pupil-apriltags`` and runs the server tests with
   ``EDUBOTICS_REQUIRE_PUPIL=1``, so a lost detector fails its tests instead of
   skipping them.
+* **The native tests' own job (2026-12-11).** ``native-tests`` pins every
+  package it installs with ``==`` too, each at python-tests' version, so the
+  two halves of the deps-free suite run against one stack.
 """
 
 from __future__ import annotations
@@ -229,9 +232,9 @@ SERVER_DOCKERFILE = REPO / "robotis_ai_setup" / "docker" / "physical_ai_server" 
 SERVER_LOCKSTEP = {"numpy": "numpy", "opencv-contrib-python-headless": "opencv-contrib-python"}
 
 
-def _python_tests_installs() -> list[list[str]]:
-    """The package arguments of every `pip install` in ci.yml::python-tests."""
-    job = _load(WF / "ci.yml")["jobs"]["python-tests"]
+def _python_tests_installs(job_id: str = "python-tests") -> list[list[str]]:
+    """The package arguments of every `pip install` in ci.yml::<job_id>."""
+    job = _load(WF / "ci.yml")["jobs"][job_id]
     runs = "\n".join(step.get("run", "") for step in job.get("steps") or [])
     installs = []
     for line in runs.replace("\\\n", " ").splitlines():
@@ -262,6 +265,23 @@ class PythonTestsPinsEveryPackage(unittest.TestCase):
             with self.subTest(package=ci_name):
                 self.assertEqual(len(server.get(image_name, set())), 1, f"the image pins {image_name} once")
                 self.assertEqual(ci.get(ci_name), server[image_name])
+
+    def test_the_native_job_pins_every_package_at_python_tests_version(self):
+        """native-tests runs the other half of the deps-free suite (2026-12-11):
+        the same rule, and the same versions, so neither half floats away."""
+        installs = _python_tests_installs("native-tests")
+        self.assertGreaterEqual(len(installs), 2, "pip itself, then the test stack")
+        packages = [a for args in installs for a in args]
+        for arg in packages:
+            with self.subTest(package=arg):
+                self.assertIsNotNone(_PIN.fullmatch(arg), "an exact name==version, never a bare name or a range")
+        native, python = _ci_pins("native-tests"), _ci_pins("python-tests")
+        # pyyaml: the CI-shape tests; numpy: the rail fixture's producers; cryptography:
+        # the firmware signing test; av + pyarrow: the spike probes.
+        self.assertEqual(set(native), {"pip", "pyyaml", "numpy", "cryptography", "av", "pyarrow"})
+        for name, versions in native.items():
+            with self.subTest(package=name):
+                self.assertEqual(versions, python.get(name), "python-tests' version")
 
     def test_dependabot_never_moves_the_lockstep_pins_alone(self):
         pip = next(u for u in _load(DEPENDABOT)["updates"] if u["package-ecosystem"] == "pip")

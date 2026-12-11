@@ -11,7 +11,7 @@ record their argv and never touch a key. Nothing here signs anything for real; t
 --self-test``, a local Docker run.
 
 ``DerToRaw`` signs with ``cryptography`` in memory (no key is ever written). Under GitHub Actions
-a missing ``cryptography`` fails the test (CI's python-tests installs it for the cloud API).
+a missing ``cryptography`` fails the test (CI's native-tests job installs it).
 """
 
 from __future__ import annotations

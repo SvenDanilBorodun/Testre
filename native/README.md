@@ -3,9 +3,10 @@
 Everything of the native product lives here (spec B, decision D-B1): the board protocol, the
 firmware of the Waveshare Bus Servo Driver HAT (A), the arm-link process, the development doubles,
 the bench tools and the Windows spikes. Spec C adds its own siblings later. Every test of `native/`
-lives in `robotis_ai_setup/tests/test_native_*.py`, so CI's `python-tests` job runs it without a
-`ci.yml` change (D-B2); a test that needs the C compiler asks `hostbuild.need_compiler` and fails
-there instead of skipping when the runner has none (review CI-20).
+lives in `robotis_ai_setup/tests/test_native_*.py` (D-B2), which CI's `native-tests` job runs (its
+own job since 2026-12-11, split from `python-tests` by `.github/scripts/unit_test_partition.py`); a
+test that needs the C compiler asks `hostbuild.need_compiler` and fails there instead of skipping when
+the runner has none (review CI-20).
 
 | Folder | What | Shipped |
 |---|---|---|

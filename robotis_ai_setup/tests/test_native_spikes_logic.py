@@ -283,7 +283,7 @@ class SpikeProcessesRealProcess(unittest.TestCase):
         self.assertEqual(got["blocking_imports"], ["eb_missing_alpha", "eb_missing_beta"])
         self.assertEqual(got["final"]["outcome"], "exit 7")
 
-    @unittest.skipUnless(HAVE_STACK_BITS, "PyAV, pyarrow and numpy (CI's python-tests installs them)")
+    @unittest.skipUnless(HAVE_STACK_BITS, "PyAV, pyarrow and numpy (CI's native-tests job installs them)")
     def test_swap_loop_counts_a_loss_in_both_shapes(self):
         sys.path.insert(0, os.path.join(_WIN, "probes"))
         try:
@@ -332,7 +332,7 @@ class SpikeProcessesRealProcess(unittest.TestCase):
                     sys.modules[n] = m
             shutil.rmtree(base, ignore_errors=True)
 
-    @unittest.skipUnless(HAVE_STACK_BITS, "PyAV, pyarrow and numpy (CI's python-tests installs them)")
+    @unittest.skipUnless(HAVE_STACK_BITS, "PyAV, pyarrow and numpy (CI's native-tests job installs them)")
     def test_swap_loop_both_shapes_lose_nothing(self):
         import subprocess
         base = tempfile.mkdtemp()

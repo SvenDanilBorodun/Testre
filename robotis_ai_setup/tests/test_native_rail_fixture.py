@@ -11,7 +11,7 @@ reads it strictly; this test holds it to that shape and to its producers:
 
 1. ``--check`` regenerates every entry and finds it equal to the file — every float bit for bit,
    or within the tool's tolerance where the C library's ``pow`` differs in the last bit (spec C
-   finding 59), unless ``REQUIRE_EXACT_ENV`` is 1, as the python-tests job sets it; the tool
+   finding 59), unless ``REQUIRE_EXACT_ENV`` is 1, as the native-tests job sets it; the tool
    decides by the result, never by the platform (review finding AL-8);
 2. every entry has exactly the five keys, six finite measured values and integer times;
 3. every producer of the spec's table occurs, with the three kinds B13 requires;
@@ -53,7 +53,7 @@ _DRIVER = reference_paths.abspath(reference_paths.DRIVER_NODE)
 _V1_CONFIG = reference_paths.abspath(reference_paths.V1_SERVER_CONFIG)
 _CI = os.path.join(_REPO, ".github", "workflows", "ci.yml")
 
-# Set to 1 by the python-tests job, where every float must be bit-equal (the
+# Set to 1 by the native-tests job, where every float must be bit-equal (the
 # EDUBOTICS_REQUIRE_JAVAC rule: CI states the requirement, nothing infers it from the platform).
 REQUIRE_EXACT_ENV = "EDUBOTICS_REQUIRE_EXACT_RAIL_FIXTURE"
 
@@ -207,7 +207,7 @@ class RailFixture(unittest.TestCase):
 
     def test_the_fixture_is_what_the_producers_emit(self):
         # (1) The producers regenerate the file. The mode is what the comparison found; only
-        # REQUIRE_EXACT_ENV (the python-tests job) makes a float that is not bit-equal fail.
+        # REQUIRE_EXACT_ENV (the native-tests job) makes a float that is not bit-equal fail.
         required = os.environ.get(REQUIRE_EXACT_ENV) == "1"
         proc = subprocess.run([sys.executable, _TOOL, "--check"], capture_output=True,
                               text=True, timeout=600, check=False)
@@ -400,7 +400,7 @@ class TheCheckDecidesByTheResult(unittest.TestCase):
 
     def test_write_runs_on_linux_x86_64_glibc_whatever_the_cpu_flags(self):
         # The flags are no proof either way (a GLIBC_TUNABLES switch hides from them); the
-        # python-tests job's required exact --check proves the written bytes.
+        # native-tests job's required exact --check proves the written bytes.
         run = self.runs["write_linux_x86_64_glibc_no_cpu_flags"]
         self.assertEqual(run["rc"], 0, run["stderr"])
         self.assertIs(run["written_as_rendered"], True)
@@ -413,7 +413,7 @@ class TheCheckDecidesByTheResult(unittest.TestCase):
 
 
 class ExactnessIsRequiredWhereCiSaysSo(unittest.TestCase):
-    """Exactness is what the python-tests job states with ``REQUIRE_EXACT_ENV``, never what a
+    """Exactness is what the native-tests job states with ``REQUIRE_EXACT_ENV``, never what a
     GitHub job or the platform implies."""
 
     def test_a_github_job_alone_does_not_require_exactness(self):
@@ -437,9 +437,10 @@ class ExactnessIsRequiredWhereCiSaysSo(unittest.TestCase):
                 cwd=here, env=env, capture_output=True, text=True, timeout=600, check=False)
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
 
-    def test_the_python_tests_job_requires_exactness(self):
+    def test_the_native_tests_job_requires_exactness(self):
+        # The native modules run in a job of their own since 2026-12-11 (the CI timeout).
         with open(_CI, encoding="utf-8") as fh:
-            job = yaml.safe_load(fh)["jobs"]["python-tests"]
+            job = yaml.safe_load(fh)["jobs"]["native-tests"]
         self.assertEqual(str((job.get("env") or {}).get(REQUIRE_EXACT_ENV)), "1",
                          "the gate requires exactness only on exactly 1")
 

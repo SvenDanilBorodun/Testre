@@ -262,7 +262,7 @@ describe('the player (§F)', () => {
     await waitFor(() => expect(document.querySelector('[data-player-state="crashed"]')).not.toBeNull());
     const state = document.querySelector('[data-player-state="crashed"]');
     expect(state.textContent).toContain(COPY.card.crashed);
-    expect(within(state).getAllByRole('button').map((b) => b.textContent)).toEqual([COPY.card.loadOnline, COPY.card.deleteWhole]);
+    expect(within(state).getAllByRole('button').map((b) => b.textContent)).toEqual([COPY.card.repair, COPY.card.loadOnline, COPY.card.deleteWhole]);
     expect(screen.queryByRole('toolbar', { name: COPY.tools.label })).toBeNull();
     expect(document.querySelector('[data-banner]')).toBeNull();
     expect(document.body.textContent).not.toContain(COPY.banner.changedButton);

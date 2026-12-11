@@ -1,0 +1,335 @@
+{
+ "schema": "edubotics-spike-record/1",
+ "spike": "S7",
+ "record_id": "S7-github-20261211-4",
+ "context": {
+  "kind": "github",
+  "runner_image": "windows-2025-vs2026 20261207.335.1",
+  "os_build": "10.0.26100.33828",
+  "edition": "ServerDatacenter",
+  "user": "ebspike1",
+  "user_is_admin": false,
+  "integrity": "Medium",
+  "python": "3.13.18",
+  "commit": "e838b085e56f09e180a34524e9ddb87dee4a33e9",
+  "defender_realtime": false
+ },
+ "checks": [
+  {
+   "id": "S7.standard_user",
+   "expected": "standard_user (no Administrators group in the token, Medium integrity)",
+   "observed": "standard_user",
+   "ok": true,
+   "detail": "user ebspike1; Administrators in token: no; integrity RID 0x2000"
+  },
+  {
+   "id": "S7.lock_install",
+   "expected": "pip install --require-hashes --only-binary :all: --no-deps of the spike lock",
+   "observed": "installed",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "id": "S7.closure_imports",
+   "expected": "every closure module imports; none of rerun/wandb/pynput/imageio_ffmpeg/cmake loaded",
+   "observed": "all imported",
+   "ok": true,
+   "detail": "[]"
+  },
+  {
+   "id": "S7.libx264",
+   "expected": "av.codec.Codec('libx264', 'w') exists",
+   "observed": "libx264",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "id": "S7.writer_smoke",
+   "expected": "LeRobot 0.5.1 writes, finalizes, loads and decodes a 2-camera dataset",
+   "observed": "ok",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "id": "S7.fsm_smoke_attempt",
+   "expected": "recorded: the modules that block the recorder's smoke on Windows",
+   "observed": "blocking imports ['physical_ai_interfaces', 'geometry_msgs', 'nav_msgs', 'builtin_interfaces', 'cv_bridge', 'sensor_msgs', 'trajectory_msgs']; final {'outcome': 'raised AssertionError', 'blocking_import': None, 'error': 'AssertionError: dataset init failed'}",
+   "ok": null,
+   "detail": ""
+  },
+  {
+   "id": "S7.spike_completed",
+   "expected": "the spike ran to its end",
+   "observed": "completed",
+   "ok": true,
+   "detail": ""
+  }
+ ],
+ "metrics": {
+  "lock_packages": 87,
+  "runtime": {
+   "executable": "C:\\ebspike\\runtime\\python\\python.exe",
+   "version": "3.13.18 (main, Dec  1 2026, 16:01:25) [MSC v.1944 64 bit (AMD64)]"
+  },
+  "lock_install_seconds": 109.1,
+  "closure": {
+   "modules": [
+    {
+     "module": "numpy",
+     "ok": true,
+     "seconds": 0.26
+    },
+    {
+     "module": "torch",
+     "ok": true,
+     "seconds": 3.764
+    },
+    {
+     "module": "torchvision",
+     "ok": true,
+     "seconds": 2.37
+    },
+    {
+     "module": "av",
+     "ok": true,
+     "seconds": 0.0
+    },
+    {
+     "module": "pyarrow",
+     "ok": true,
+     "seconds": 0.033
+    },
+    {
+     "module": "pyarrow.parquet",
+     "ok": true,
+     "seconds": 0.01
+    },
+    {
+     "module": "pyarrow.compute",
+     "ok": true,
+     "seconds": 0.066
+    },
+    {
+     "module": "cv2",
+     "ok": true,
+     "seconds": 0.021
+    },
+    {
+     "module": "pupil_apriltags",
+     "ok": true,
+     "seconds": 0.003
+    },
+    {
+     "module": "huggingface_hub",
+     "ok": true,
+     "seconds": 0.001
+    },
+    {
+     "module": "aiohttp",
+     "ok": true,
+     "seconds": 2.282
+    },
+    {
+     "module": "cryptography.hazmat.primitives.ciphers.aead",
+     "ok": true,
+     "seconds": 0.014
+    },
+    {
+     "module": "cryptography.hazmat.primitives.asymmetric.ec",
+     "ok": true,
+     "seconds": 0.003
+    },
+    {
+     "module": "lerobot.datasets.utils",
+     "ok": true,
+     "seconds": 0.906
+    },
+    {
+     "module": "lerobot.datasets.video_utils",
+     "ok": true,
+     "seconds": 0.0
+    },
+    {
+     "module": "lerobot.datasets.compute_stats",
+     "ok": true,
+     "seconds": 0.0
+    },
+    {
+     "module": "lerobot.datasets.lerobot_dataset",
+     "ok": true,
+     "seconds": 0.0
+    }
+   ],
+   "excluded_loaded": [],
+   "av_versions": {
+    "libavutil": [
+     59,
+     39,
+     100
+    ],
+    "libavcodec": [
+     61,
+     19,
+     101
+    ],
+    "libavformat": [
+     61,
+     7,
+     100
+    ],
+    "libavdevice": [
+     61,
+     3,
+     100
+    ],
+    "libavfilter": [
+     10,
+     4,
+     100
+    ],
+    "libswscale": [
+     8,
+     3,
+     100
+    ],
+    "libswresample": [
+     5,
+     3,
+     100
+    ]
+   }
+  },
+  "importtime": {
+   "ok": true,
+   "total_top_level_ms": 4260.1,
+   "cumulative_ms": {
+    "numpy": 97.7,
+    "torch": 1702.5,
+    "av": 49.6,
+    "torchvision": 1436.4,
+    "pyarrow": 17.1,
+    "pyarrow.parquet": 7.6,
+    "pyarrow.compute": 42.3,
+    "cv2": 18.6,
+    "pupil_apriltags": 3.3,
+    "huggingface_hub": 0.8,
+    "aiohttp": 162.6,
+    "cryptography.hazmat.primitives.ciphers.aead": 11.7,
+    "cryptography.hazmat.primitives.asymmetric.ec": 3.2,
+    "lerobot.datasets.utils": 743.5,
+    "lerobot.datasets.compute_stats": 208.8,
+    "lerobot.datasets.video_utils": 1.2,
+    "lerobot.datasets.lerobot_dataset": 1.9
+   },
+   "seconds": 5.0
+  },
+  "writer_smoke": {
+   "steps": {
+    "import_s": 4.212,
+    "add_s": 2.695,
+    "save_s": 0.513,
+    "finalize_s": 0.02,
+    "load_decode_s": 0.312
+   },
+   "loaded": {
+    "frames": 300,
+    "episodes": 1
+   },
+   "decoded": [
+    {
+     "frame": 0,
+     "camera": "observation.images.gripper",
+     "shape": [
+      3,
+      480,
+      640
+     ],
+     "mean_abs_err": 0.0026,
+     "closest_is_self": true,
+     "state": 0.0
+    },
+    {
+     "frame": 0,
+     "camera": "observation.images.scene",
+     "shape": [
+      3,
+      480,
+      640
+     ],
+     "mean_abs_err": 0.0014,
+     "closest_is_self": true,
+     "state": 0.0
+    },
+    {
+     "frame": 150,
+     "camera": "observation.images.gripper",
+     "shape": [
+      3,
+      480,
+      640
+     ],
+     "mean_abs_err": 0.0015,
+     "closest_is_self": true,
+     "state": 150.0
+    },
+    {
+     "frame": 150,
+     "camera": "observation.images.scene",
+     "shape": [
+      3,
+      480,
+      640
+     ],
+     "mean_abs_err": 0.0027,
+     "closest_is_self": true,
+     "state": 150.0
+    },
+    {
+     "frame": 299,
+     "camera": "observation.images.gripper",
+     "shape": [
+      3,
+      480,
+      640
+     ],
+     "mean_abs_err": 0.0014,
+     "closest_is_self": true,
+     "state": 299.0
+    },
+    {
+     "frame": 299,
+     "camera": "observation.images.scene",
+     "shape": [
+      3,
+      480,
+      640
+     ],
+     "mean_abs_err": 0.0016,
+     "closest_is_self": true,
+     "state": 299.0
+    }
+   ],
+   "default_video_backend": "pyav"
+  },
+  "fsm_smoke_attempt": {
+   "blocking_imports": [
+    "physical_ai_interfaces",
+    "geometry_msgs",
+    "nav_msgs",
+    "builtin_interfaces",
+    "cv_bridge",
+    "sensor_msgs",
+    "trajectory_msgs"
+   ],
+   "final": {
+    "outcome": "raised AssertionError",
+    "blocking_import": null,
+    "error": "AssertionError: dataset init failed"
+   },
+   "runs": 8
+  },
+  "spike_seconds": 204.561
+ },
+ "verdict": "pass",
+ "failed_checks": []
+}

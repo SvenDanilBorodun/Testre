@@ -10,9 +10,15 @@ bound EXCLUSIVELY (``SO_EXCLUSIVEADDRUSE`` on Windows), every answer behind a ra
 that never leaves this process. Checks:
 * the same user WITH the cookie gets data over HTTP and the WebSocket (the server works);
 * the same user WITHOUT it, or with a wrong one, gets 401 and no data (HTTP and WebSocket);
-* a second bind of ``127.0.0.1:P`` (with and without ``SO_REUSEADDR``) and a bind of ``0.0.0.0:P`` all
-  fail while the server runs — by this user, and on GitHub by ``ebspike2`` (``[::]:P`` IPv6-only is
-  recorded: it cannot receive a connection to the IPv4 literal);
+* a second bind of ``127.0.0.1:P`` (with and without ``SO_REUSEADDR``) fails while the server runs —
+  by this user, and on GitHub by ``ebspike2``. The wildcard binds ``0.0.0.0:P`` and ``[::]:P`` are
+  RECORDED, not judged: the first GitHub run (2026-12-11, Windows Server 2025) measured both succeed
+  beside an exclusive ``127.0.0.1:P``, for the same and for another standard user. A wildcard socket
+  does not take the loopback address; whether it SHADOWS it is the next check;
+* while the server runs, ``ebspike2`` holds LISTENING ``0.0.0.0:P`` and ``[::]:P``: every request to
+  ``127.0.0.1:P`` still reaches the server and the foreign IPv4 listener accepts nothing (a socket
+  bound to the specific address wins). Where ``localhost`` and ``[::1]:P`` land is recorded: spec C's
+  host navigates to the IPv4 literal only, and this shows why it must;
 * ``ebspike2`` (the companion, ``--role foreign``) without the cookie gets 401 and no data;
 * BEFORE the server starts, ``ebspike2`` holds ``0.0.0.0:P`` and ``[::]:P``: either the server
   refuses to start on ``P``, or a client of ``127.0.0.1:P`` reaches the server and the foreign
@@ -122,15 +128,26 @@ def start_server(port=0):
     return server, server.server_port, token, marker
 
 
-def http_get(port, path, cookie=None, ws=False, timeout=5.0):
-    """(status, body bytes) of one request; the raw socket keeps the client free of any library."""
-    lines = [f"GET {path} HTTP/1.1", f"Host: 127.0.0.1:{port}", "Connection: close"]
+def http_get(port, path, cookie=None, ws=False, timeout=5.0, host="127.0.0.1", connect_to=None):
+    """(status, body bytes) of one request; the raw socket keeps the client free of any library.
+    ``connect_to`` = (family, sockaddr) connects to exactly that address (the landing probe)."""
+    lines = [f"GET {path} HTTP/1.1", f"Host: {host}:{port}", "Connection: close"]
     if cookie is not None:
         lines.append(f"Cookie: {COOKIE}={cookie}")
     if ws:
         lines += ["Upgrade: websocket", "Connection: Upgrade", "Sec-WebSocket-Version: 13",
                   "Sec-WebSocket-Key: " + base64.b64encode(os.urandom(16)).decode()]
-    with socket.create_connection(("127.0.0.1", port), timeout=timeout) as s:
+    if connect_to is None:
+        s = socket.create_connection(("127.0.0.1", port), timeout=timeout)
+    else:
+        s = socket.socket(connect_to[0], socket.SOCK_STREAM)
+        s.settimeout(timeout)
+        try:
+            s.connect(connect_to[1])
+        except OSError:
+            s.close()
+            raise
+    with s:
         s.sendall(("\r\n".join(lines) + "\r\n\r\n").encode())
         data = b""
         try:
@@ -206,12 +223,84 @@ def client_attempts(port, marker=None):
     return res
 
 
-def _all_refused(attempts):
-    """Every IPv4 attempt refused. An IPv6-only ``[::]:P`` socket cannot receive a connection to
-    ``127.0.0.1:P`` (spec C's host navigates to the IPv4 literal only), so those are recorded, not
-    judged."""
-    v4 = {k: v for k, v in attempts.items() if not k.startswith("any_v6")}
-    return bool(v4) and all(v.startswith("refused") for v in v4.values())
+LOOPBACK_ATTEMPTS = ("loopback_plain", "loopback_reuseaddr")
+SHADOW_REQUESTS = 20          # requests to 127.0.0.1:P while another account holds the wildcards
+
+
+def _loopback_refused(attempts):
+    """Both binds of the server's own address refused (nobody can TAKE ``127.0.0.1:P``). The
+    wildcard binds are recorded, not judged: on Windows they succeed beside an exclusive loopback
+    socket (measured), and a socket bound to the specific address still receives every connection
+    to it, which ``wildcard_held_cannot_shadow`` proves."""
+    return all(str(attempts.get(k, "")).startswith("refused") for k in LOOPBACK_ATTEMPTS)
+
+
+def _request_lands(port, token, marker, host, connect_to=None):
+    """'server' (our cookie got our marker), 'other' (something else answered) or the error."""
+    try:
+        status, data = http_get(port, "/data", cookie=token, timeout=3.0, host=host, connect_to=connect_to)
+    except OSError as exc:
+        return f"error {type(exc).__name__}"
+    return "server" if status == 200 and marker.encode() in data else f"other {status}"
+
+
+def landing_probe(port, token, marker, n=SHADOW_REQUESTS):
+    """Where requests land: ``n`` to the IPv4 literal, one per address ``localhost`` resolves to (in
+    the resolver's order, the order a browser tries), and one to ``[::1]:P``."""
+    v4 = [_request_lands(port, token, marker, "127.0.0.1") for _ in range(n)]
+    out = {"ipv4_literal": {"requests": n, "reached_server": v4.count("server"),
+                            "other": sorted(set(x for x in v4 if x != "server"))}}
+    try:
+        infos = socket.getaddrinfo("localhost", port, type=socket.SOCK_STREAM)
+    except OSError as exc:
+        infos, out["localhost"] = [], f"error {type(exc).__name__}"
+    if infos:
+        out["localhost"] = [{"family": "ipv6" if fam == socket.AF_INET6 else "ipv4", "address": addr[0],
+                             "lands": _request_lands(port, token, marker, "localhost", (fam, addr))}
+                            for fam, _, _, _, addr in infos]
+    if socket.has_ipv6:
+        out["ipv6_loopback"] = _request_lands(port, token, marker, "[::1]", (socket.AF_INET6, ("::1", port, 0, 0)))
+    return out
+
+
+def hold_wildcards(port):
+    """Bind and listen on ``0.0.0.0:P`` and ``[::]:P`` (IPv6-only). ({name: socket}, {name: outcome})."""
+    listeners, bound = {}, {}
+    for name, fam, host in (("any_v4", socket.AF_INET, "0.0.0.0"), ("any_v6", socket.AF_INET6, "::")):
+        if fam == socket.AF_INET6 and not socket.has_ipv6:
+            bound[name] = "no ipv6"
+            continue
+        s = socket.socket(fam, socket.SOCK_STREAM)
+        try:
+            if fam == socket.AF_INET6:
+                s.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
+            s.bind((host, port))
+            s.listen(8)
+            s.settimeout(0.05)
+        except OSError as exc:
+            s.close()
+            bound[name] = f"refused {getattr(exc, 'winerror', None) or exc.errno}"
+            continue
+        listeners[name] = s
+        bound[name] = "bound"
+    return listeners, bound
+
+
+def accept_until(rv, done_key, listeners, wait_s):
+    """Accept (and close) on every listener until ``done_key`` is posted. {name: connections accepted}."""
+    accepted = {name: 0 for name in listeners}
+    deadline = time.monotonic() + wait_s
+    while rv.read(done_key) is None and time.monotonic() < deadline:
+        for name, s in listeners.items():
+            try:
+                conn, _ = s.accept()
+                accepted[name] += 1
+                conn.close()
+            except OSError:
+                pass
+    for s in listeners.values():
+        s.close()
+    return accepted
 
 
 def body(spike, args, log):
@@ -232,8 +321,9 @@ def body(spike, args, log):
                         got.get("status") == 401 and got.get("marker") is False)
         binds = bind_attempts(port)
         spike.metric("same_user_binds", binds)
-        spike.check("same_user_binds_refused", "every second IPv4 bind of the port fails while the server runs",
-                    json.dumps(binds), _all_refused(binds))
+        spike.check("same_user_loopback_binds_refused",
+                    "a second bind of 127.0.0.1:P fails while the server runs (wildcard binds recorded)",
+                    json.dumps(binds), _loopback_refused(binds))
 
         if rv is None:
             spike.info("other_user", "not run: no second account in this context",
@@ -250,8 +340,30 @@ def body(spike, args, log):
                     f"user {foreign.get('user')}, standard {foreign.get('standard_user')}: "
                     + json.dumps(attempts)[:300], credible and clients_ok, json.dumps(foreign)[:3900])
         fb = foreign.get("binds") or {}
-        spike.check("other_user_binds_refused", f"{sc.COMPANION_USER} cannot bind the port (IPv4) while the server runs",
-                    json.dumps(fb)[:400], credible and bool(fb) and _all_refused(fb))
+        spike.check("other_user_loopback_binds_refused",
+                    f"{sc.COMPANION_USER} cannot bind 127.0.0.1:P while the server runs (wildcard binds recorded)",
+                    json.dumps(fb)[:400], credible and bool(fb) and _loopback_refused(fb))
+
+        # While the server runs, the companion holds LISTENING wildcards; where do requests land?
+        rv.post("hold", {"port": port})
+        held = rv.wait("hold_held", ANSWER_WAIT_S) or {"error": "the companion did not answer"}
+        landing = landing_probe(port, token, marker)
+        rv.post("hold_done", {})
+        caught = rv.wait("hold_result", ANSWER_WAIT_S) or {"error": "the companion did not answer"}
+        spike.metric("while_running_wildcards_held", {"held": held, "landing": landing, "foreign": caught})
+        literal = landing["ipv4_literal"]
+        accepted_v4 = (caught.get("accepted") or {}).get("any_v4")
+        spike.check("wildcard_held_cannot_shadow",
+                    f"with 0.0.0.0:P and [::]:P held by {sc.COMPANION_USER} while the server runs, all "
+                    f"{SHADOW_REQUESTS} requests to 127.0.0.1:P reach the server and the foreign IPv4 listener accepts none",
+                    f"held {held.get('bound')}, reached {literal['reached_server']}/{literal['requests']}, "
+                    f"other {literal['other']}, foreign IPv4 accepted {accepted_v4}",
+                    held.get("user") == sc.COMPANION_USER and literal["reached_server"] == literal["requests"]
+                    and accepted_v4 == 0, json.dumps({"held": held, "foreign": caught})[:3000])
+        spike.info("localhost_and_ipv6_loopback_landing",
+                   f"localhost {json.dumps(landing.get('localhost'))[:250]}; [::1] {landing.get('ipv6_loopback')}; "
+                   f"foreign IPv6 accepted {(caught.get('accepted') or {}).get('any_v6')}",
+                   expected="recorded: the host must navigate to 127.0.0.1, never to localhost")
     finally:
         server.shutdown()
         server.server_close()
@@ -301,37 +413,19 @@ def companion_foreign(args):
         return 0
     port = int(after["port"])
     rv.post("after_result", dict(me, clients=client_attempts(port), binds=bind_attempts(port)))
+    hold = rv.wait("hold", args.companion_wait_s)
+    if hold is None:
+        return 0
+    listeners, bound = hold_wildcards(int(hold["port"]))
+    rv.post("hold_held", dict(me, bound=bound))
+    rv.post("hold_result", dict(me, accepted=accept_until(rv, "hold_done", listeners, args.companion_wait_s)))
     before = rv.wait("before", args.companion_wait_s)
     if before is None:
         return 0
-    p2 = int(before["port"])
-    listeners, bound = [], {}
-    for name, fam, host in (("any_v4", socket.AF_INET, "0.0.0.0"), ("any_v6", socket.AF_INET6, "::")):
-        try:
-            s = socket.socket(fam, socket.SOCK_STREAM)
-            if fam == socket.AF_INET6:
-                s.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
-            s.bind((host, p2))
-            s.listen(8)
-            s.settimeout(0.05)
-            listeners.append(s)
-            bound[name] = "bound"
-        except OSError as exc:
-            bound[name] = f"refused {getattr(exc, 'winerror', None) or exc.errno}"
+    listeners, bound = hold_wildcards(int(before["port"]))
     rv.post("before_held", dict(me, bound=bound))
-    accepted = 0
-    deadline = time.monotonic() + args.companion_wait_s
-    while rv.read("before_done") is None and time.monotonic() < deadline:
-        for s in listeners:
-            try:
-                conn, _ = s.accept()
-                accepted += 1
-                conn.close()
-            except OSError:
-                pass
-    for s in listeners:
-        s.close()
-    rv.post("before_result", dict(me, accepted=accepted))
+    accepted = accept_until(rv, "before_done", listeners, args.companion_wait_s)
+    rv.post("before_result", dict(me, accepted=sum(accepted.values()), accepted_by_listener=accepted))
     return 0
 
 

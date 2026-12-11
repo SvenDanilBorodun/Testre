@@ -168,10 +168,36 @@ class CookieGate(unittest.TestCase):
             server.shutdown()
             server.server_close()
 
-    def test_ipv6_binds_are_recorded_not_judged(self):
-        self.assertTrue(s12_session_cookie._all_refused({"loopback_plain": "refused 48", "any_v6": "bound"}))
-        self.assertFalse(s12_session_cookie._all_refused({"any_v4": "bound", "any_v6": "refused 1"}))
-        self.assertFalse(s12_session_cookie._all_refused({"any_v6": "refused 1"}))
+    def test_only_the_loopback_binds_are_judged(self):
+        # The first GitHub run (2026-12-11) measured 0.0.0.0:P and [::]:P bind on Windows beside an
+        # exclusive 127.0.0.1:P: they are recorded; taking the loopback address is what is judged.
+        judge = s12_session_cookie._loopback_refused
+        self.assertTrue(judge({"loopback_plain": "refused 10048", "loopback_reuseaddr": "refused 10013",
+                               "any_v4": "bound", "any_v6": "bound"}))
+        self.assertFalse(judge({"loopback_plain": "bound", "loopback_reuseaddr": "refused 10013"}))
+        self.assertFalse(judge({"loopback_plain": "refused 48"}))
+        self.assertFalse(judge({}))
+
+    def test_requests_to_the_literal_reach_the_server_while_wildcards_are_held(self):
+        server, port, token, marker = s12_session_cookie.start_server()
+        work = tempfile.mkdtemp()
+        try:
+            rv = sc.Rendezvous(work)
+            # On Linux and macOS the wildcard binds are refused beside a bound 127.0.0.1:P; on
+            # Windows they succeed. Either way the literal must land on the server.
+            listeners, bound = s12_session_cookie.hold_wildcards(port)
+            self.assertEqual(set(bound), {"any_v4", "any_v6"})
+            landing = s12_session_cookie.landing_probe(port, token, marker, n=5)
+            rv.post("done", {})
+            accepted = s12_session_cookie.accept_until(rv, "done", listeners, 5.0)
+            self.assertEqual(landing["ipv4_literal"]["reached_server"], 5)
+            self.assertEqual(accepted.get("any_v4", 0), 0)
+            self.assertIn("localhost", landing)
+            self.assertEqual(s12_session_cookie._request_lands(port, "x" * 43, marker, "127.0.0.1"), "other 401")
+        finally:
+            server.shutdown()
+            server.server_close()
+            shutil.rmtree(work, ignore_errors=True)
 
 
 class CameraProbeRegistry(unittest.TestCase):

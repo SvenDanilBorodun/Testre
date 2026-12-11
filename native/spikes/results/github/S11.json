@@ -1,0 +1,501 @@
+{
+ "schema": "edubotics-spike-record/1",
+ "spike": "S11",
+ "record_id": "S11-github-20261211-3",
+ "context": {
+  "kind": "github",
+  "runner_image": "windows-2025-vs2026 20261207.335.1",
+  "os_build": "10.0.26100.33828",
+  "edition": "ServerDatacenter",
+  "user": "ebspike1",
+  "user_is_admin": false,
+  "integrity": "Medium",
+  "python": "3.13.18",
+  "commit": "e838b085e56f09e180a34524e9ddb87dee4a33e9",
+  "defender_realtime": false
+ },
+ "checks": [
+  {
+   "id": "S11.standard_user",
+   "expected": "standard_user (no Administrators group in the token, Medium integrity)",
+   "observed": "standard_user",
+   "ok": true,
+   "detail": "user ebspike1; Administrators in token: no; integrity RID 0x2000"
+  },
+  {
+   "id": "S11.optout_set",
+   "expected": "SetProcessInformation(ProcessPowerThrottling) succeeds",
+   "observed": "ok",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "id": "S11.optout_readback",
+   "expected": "control 0x5, state 0 read back",
+   "observed": "control 0x5, state 0x0",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "id": "S11.timers_p99_2ms",
+   "expected": "a primitive keeps 30 Hz and 100 Hz within ±2 ms at p99",
+   "observed": "sleep/timer_1ms: 33.3 ms p99 0.59 ms, 10.0 ms p99 0.57 ms",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "id": "S11.heartbeat_20hz_gap",
+   "expected": "the 20 Hz timer never gaps >= 0.5 s next to a CPU-bound thread",
+   "observed": "max gap 0.0561 s over 1200 ticks",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "id": "S11.xproc_monotonic_bracket",
+   "expected": "0 child stamps outside the parent's bracket",
+   "observed": "0 of 10000 outside (rtt p99 83.4 us)",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "id": "S11.heartbeat_full_pipe_call",
+   "expected": "heartbeat() p99 <= 100 us and max <= 1 ms, all True, pipe full",
+   "observed": "p99 1.6 us, max 25.0 us, all True True",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "id": "S11.heartbeat_false_after_peer_death",
+   "expected": "heartbeat() returns False within 100 ms after the peer dies",
+   "observed": "False after 1.83 ms",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "id": "S11.ipc_inherited_end_works",
+   "expected": "two children talk over the inherited ends",
+   "observed": "ack 'ACK:v1', 50 of 50 echoes, exit codes [0, 0]",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "id": "S11.ipc_silent_child_costs_handshake_only",
+   "expected": "a silent peer ends the other side by its 2.0 s handshake deadline (exit 4)",
+   "observed": "exit 4 after waiting 2.011 s (2.106 s from the spawn)",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "id": "S11.ipc_eof_after_peer_exit",
+   "expected": "EOF within 100 ms after the peer exits",
+   "observed": "0.21 ms",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "id": "S11.ipc_eof_after_peer_killed",
+   "expected": "EOF within 100 ms after the peer is killed",
+   "observed": "0.83 ms",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "id": "S11.ipc_copies_kept_contrast",
+   "expected": "no EOF while the parent keeps its copies",
+   "observed": "blocked",
+   "ok": null,
+   "detail": "P41's contrast: with the station's copies open a dead peer is never seen"
+  },
+  {
+   "id": "S11.ipc_nothing_to_connect_same_user",
+   "expected": "a third process of the same user opens nothing",
+   "observed": "0 opened of 1 name(s)",
+   "ok": true,
+   "detail": "{\"platform\": \"windows\", \"names\": [\"pyc-5232-6-cf1e033b22cbf17e\"], \"attempts\": [{\"name\": \"pyc-5232-6-cf1e033b22cbf17e\", \"access\": \"rw\", \"result\": 231}, {\"name\": \"pyc-5232-6-cf1e033b22cbf17e\", \"access\": \"r\", \"result\": 231}, {\"name\": \"pyc-5232-6-cf1e033b22cbf17e\", \"access\": \"w\", \"result\": 231}], \"opened\": 0}"
+  },
+  {
+   "id": "S11.ipc_nothing_to_connect_other_user",
+   "expected": "ebspike2 (standard user) opens nothing",
+   "observed": "user ebspike2, standard True, 0 opened of 1 name(s)",
+   "ok": true,
+   "detail": "{\"platform\": \"windows\", \"names\": [\"pyc-5232-6-cf1e033b22cbf17e\"], \"attempts\": [{\"name\": \"pyc-5232-6-cf1e033b22cbf17e\", \"access\": \"rw\", \"result\": 5}, {\"name\": \"pyc-5232-6-cf1e033b22cbf17e\", \"access\": \"r\", \"result\": 231}, {\"name\": \"pyc-5232-6-cf1e033b22cbf17e\", \"access\": \"w\", \"result\": 5}], \"opened\": 0, \"user\": \"ebspike2\", \"standard_user\": true, \"integrity\": \"Medium\"}"
+  },
+  {
+   "id": "S11.spike_completed",
+   "expected": "the spike ran to its end",
+   "observed": "completed",
+   "ok": true,
+   "detail": ""
+  }
+ ],
+ "metrics": {
+  "monotonic_clock": "namespace(implementation='QueryPerformanceCounter()', monotonic=True, adjustable=False, resolution=1e-07)",
+  "perf_counter_clock": "namespace(implementation='QueryPerformanceCounter()', monotonic=True, adjustable=False, resolution=1e-07)",
+  "timer_matrix": [
+   {
+    "primitive": "sleep",
+    "period_ms": 33.3333,
+    "setup": {
+     "state": "default"
+    },
+    "n": 450,
+    "p50_us": 338.6,
+    "p99_us": 724.1,
+    "max_us": 793.4,
+    "late_over_period": 450,
+    "state": "default"
+   },
+   {
+    "primitive": "sleep",
+    "period_ms": 10.0,
+    "setup": {
+     "state": "default"
+    },
+    "n": 1500,
+    "p50_us": 337.6,
+    "p99_us": 759.1,
+    "max_us": 855.4,
+    "late_over_period": 1500,
+    "state": "default"
+   },
+   {
+    "primitive": "event_wait",
+    "period_ms": 33.3333,
+    "setup": {
+     "state": "default"
+    },
+    "n": 450,
+    "p50_us": 2489.7,
+    "p99_us": 16014.4,
+    "max_us": 16602.9,
+    "late_over_period": 449,
+    "state": "default"
+   },
+   {
+    "primitive": "event_wait",
+    "period_ms": 10.0,
+    "setup": {
+     "state": "default"
+    },
+    "n": 1500,
+    "p50_us": 3816.8,
+    "p99_us": 15970.6,
+    "max_us": 16603.9,
+    "late_over_period": 1500,
+    "state": "default"
+   },
+   {
+    "primitive": "waitable_timer_hr",
+    "period_ms": 33.3333,
+    "setup": {
+     "state": "default"
+    },
+    "n": 450,
+    "p50_us": 376.1,
+    "p99_us": 9306.8,
+    "max_us": 35072.4,
+    "late_over_period": 450,
+    "state": "default"
+   },
+   {
+    "primitive": "waitable_timer_hr",
+    "period_ms": 10.0,
+    "setup": {
+     "state": "default"
+    },
+    "n": 1500,
+    "p50_us": 345.3,
+    "p99_us": 785.5,
+    "max_us": 10584.2,
+    "late_over_period": 1500,
+    "state": "default"
+   },
+   {
+    "primitive": "sleep",
+    "period_ms": 33.3333,
+    "setup": {
+     "state": "timer_1ms",
+     "time_begin_period_1": 0
+    },
+    "n": 450,
+    "p50_us": 315.9,
+    "p99_us": 586.9,
+    "max_us": 750.5,
+    "late_over_period": 450,
+    "state": "timer_1ms"
+   },
+   {
+    "primitive": "sleep",
+    "period_ms": 10.0,
+    "setup": {
+     "state": "timer_1ms",
+     "time_begin_period_1": 0
+    },
+    "n": 1500,
+    "p50_us": 308.4,
+    "p99_us": 574.7,
+    "max_us": 2468.9,
+    "late_over_period": 1500,
+    "state": "timer_1ms"
+   },
+   {
+    "primitive": "event_wait",
+    "period_ms": 33.3333,
+    "setup": {
+     "state": "timer_1ms",
+     "time_begin_period_1": 0
+    },
+    "n": 450,
+    "p50_us": 891.5,
+    "p99_us": 1785.5,
+    "max_us": 2088.2,
+    "late_over_period": 446,
+    "state": "timer_1ms"
+   },
+   {
+    "primitive": "event_wait",
+    "period_ms": 10.0,
+    "setup": {
+     "state": "timer_1ms",
+     "time_begin_period_1": 0
+    },
+    "n": 1500,
+    "p50_us": 841.0,
+    "p99_us": 1976.2,
+    "max_us": 2333.3,
+    "late_over_period": 1486,
+    "state": "timer_1ms"
+   },
+   {
+    "primitive": "waitable_timer_hr",
+    "period_ms": 33.3333,
+    "setup": {
+     "state": "timer_1ms",
+     "time_begin_period_1": 0
+    },
+    "n": 450,
+    "p50_us": 345.0,
+    "p99_us": 633.6,
+    "max_us": 796.2,
+    "late_over_period": 450,
+    "state": "timer_1ms"
+   },
+   {
+    "primitive": "waitable_timer_hr",
+    "period_ms": 10.0,
+    "setup": {
+     "state": "timer_1ms",
+     "time_begin_period_1": 0
+    },
+    "n": 1500,
+    "p50_us": 344.0,
+    "p99_us": 1434.0,
+    "max_us": 51857.2,
+    "late_over_period": 1500,
+    "state": "timer_1ms"
+   },
+   {
+    "primitive": "sleep",
+    "period_ms": 33.3333,
+    "setup": {
+     "state": "optout_timer_1ms",
+     "time_begin_period_1": 0,
+     "optout_set": true,
+     "optout_set_error": 0,
+     "optout_readback": {
+      "control": 5,
+      "state": 0
+     },
+     "optout_readback_error": 0
+    },
+    "n": 450,
+    "p50_us": 345.0,
+    "p99_us": 3436.3,
+    "max_us": 39970.8,
+    "late_over_period": 450,
+    "state": "optout_timer_1ms"
+   },
+   {
+    "primitive": "sleep",
+    "period_ms": 10.0,
+    "setup": {
+     "state": "optout_timer_1ms",
+     "time_begin_period_1": 0,
+     "optout_set": true,
+     "optout_set_error": 0,
+     "optout_readback": {
+      "control": 5,
+      "state": 0
+     },
+     "optout_readback_error": 0
+    },
+    "n": 1500,
+    "p50_us": 331.3,
+    "p99_us": 763.3,
+    "max_us": 7417.7,
+    "late_over_period": 1500,
+    "state": "optout_timer_1ms"
+   },
+   {
+    "primitive": "event_wait",
+    "period_ms": 33.3333,
+    "setup": {
+     "state": "optout_timer_1ms",
+     "time_begin_period_1": 0,
+     "optout_set": true,
+     "optout_set_error": 0,
+     "optout_readback": {
+      "control": 5,
+      "state": 0
+     },
+     "optout_readback_error": 0
+    },
+    "n": 450,
+    "p50_us": 881.6,
+    "p99_us": 1643.5,
+    "max_us": 1865.5,
+    "late_over_period": 445,
+    "state": "optout_timer_1ms"
+   },
+   {
+    "primitive": "event_wait",
+    "period_ms": 10.0,
+    "setup": {
+     "state": "optout_timer_1ms",
+     "time_begin_period_1": 0,
+     "optout_set": true,
+     "optout_set_error": 0,
+     "optout_readback": {
+      "control": 5,
+      "state": 0
+     },
+     "optout_readback_error": 0
+    },
+    "n": 1500,
+    "p50_us": 837.9,
+    "p99_us": 1985.1,
+    "max_us": 2208.1,
+    "late_over_period": 1478,
+    "state": "optout_timer_1ms"
+   },
+   {
+    "primitive": "waitable_timer_hr",
+    "period_ms": 33.3333,
+    "setup": {
+     "state": "optout_timer_1ms",
+     "time_begin_period_1": 0,
+     "optout_set": true,
+     "optout_set_error": 0,
+     "optout_readback": {
+      "control": 5,
+      "state": 0
+     },
+     "optout_readback_error": 0
+    },
+    "n": 450,
+    "p50_us": 330.6,
+    "p99_us": 617.0,
+    "max_us": 737.1,
+    "late_over_period": 450,
+    "state": "optout_timer_1ms"
+   },
+   {
+    "primitive": "waitable_timer_hr",
+    "period_ms": 10.0,
+    "setup": {
+     "state": "optout_timer_1ms",
+     "time_begin_period_1": 0,
+     "optout_set": true,
+     "optout_set_error": 0,
+     "optout_readback": {
+      "control": 5,
+      "state": 0
+     },
+     "optout_readback_error": 0
+    },
+    "n": 1500,
+    "p50_us": 306.3,
+    "p99_us": 568.4,
+    "max_us": 715.3,
+    "late_over_period": 1500,
+    "state": "optout_timer_1ms"
+   }
+  ],
+  "heartbeat20": {
+   "setup": {
+    "state": "timer_1ms",
+    "time_begin_period_1": 0
+   },
+   "ticks": 1200,
+   "max_gap_s": 0.0561,
+   "p99_gap_s": 0.0507
+  },
+  "bracket": {
+   "round_trips": 10000,
+   "outside": 0,
+   "worst_outside_ns": 0,
+   "rtt_p50_us": 45.5,
+   "rtt_p99_us": 83.4,
+   "clock": "namespace(implementation='QueryPerformanceCounter()', monotonic=True, adjustable=False, resolution=1e-07)"
+  },
+  "heartbeat_full_pipe": {
+   "frames_before_block": 2730,
+   "link_up_when_full": true,
+   "calls": 2000,
+   "all_true": true,
+   "p50_us": 1.0,
+   "p99_us": 1.6,
+   "max_us": 25.0,
+   "coalesced": 2000,
+   "false_after_kill_ms": 1.83,
+   "call_max_after_kill_us": 7.9
+  },
+  "ipc": {
+   "talk": {
+    "ack": "ACK:v1",
+    "echoes": 50,
+    "codes": [
+     0,
+     0
+    ]
+   },
+   "eof_after_exit_ms": 0.21,
+   "silent": {
+    "code": 4,
+    "elapsed_s": 2.106,
+    "timeout_s": 2.011
+   },
+   "eof_after_kill_ms": 0.83,
+   "copies_kept": {
+    "blocked_after_peer_exit": true
+   },
+   "third_same_user": {
+    "platform": "windows",
+    "names": [
+     "pyc-5232-6-cf1e033b22cbf17e"
+    ],
+    "attempts": [
+     {
+      "name": "pyc-5232-6-cf1e033b22cbf17e",
+      "access": "rw",
+      "result": 231
+     },
+     {
+      "name": "pyc-5232-6-cf1e033b22cbf17e",
+      "access": "r",
+      "result": 231
+     },
+     {
+      "name": "pyc-5232-6-cf1e033b22cbf17e",
+      "access": "w",
+      "result": 231
+     }
+    ],
+    "opened": 0
+   }
+  },
+  "spike_seconds": 340.504
+ },
+ "verdict": "pass",
+ "failed_checks": []
+}

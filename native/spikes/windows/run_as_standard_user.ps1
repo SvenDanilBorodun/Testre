@@ -155,7 +155,13 @@ function Get-Runtime([string]$Root) {
 function Get-ContextFacts {
     $cv = Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
     $image = $null
-    if ($env:ImageOS -match '^win(\d\d)$' -and $env:ImageVersion) { $image = ('windows-20{0} {1}' -f $Matches[1], $env:ImageVersion) }
+    # ImageOS is the runner image's own name: win25, or a variant such as win25-vs2026 (the label
+    # windows-2025 has served the vs2026 variant since December 2026; runner-images locals.windows.pkr.hcl).
+    if ($env:ImageOS -match '^win(\d\d)(-[0-9a-z]+)?$' -and $env:ImageVersion) {
+        $image = ('windows-20{0}{1} {2}' -f $Matches[1], $Matches[2], $env:ImageVersion)
+    } elseif ($env:ImageOS -or $env:ImageVersion) {
+        Say "runner image not recognised: ImageOS '$($env:ImageOS)', ImageVersion '$($env:ImageVersion)'"
+    }
     $defender = $null
     try { $defender = [bool](Get-MpComputerStatus -ErrorAction Stop).RealTimeProtectionEnabled } catch { $defender = $null }
     $commit = $env:GITHUB_SHA

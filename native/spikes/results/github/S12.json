@@ -1,0 +1,250 @@
+{
+ "schema": "edubotics-spike-record/1",
+ "spike": "S12",
+ "record_id": "S12-github-20261211-3",
+ "context": {
+  "kind": "github",
+  "runner_image": "windows-2025-vs2026 20261207.335.1",
+  "os_build": "10.0.26100.33828",
+  "edition": "ServerDatacenter",
+  "user": "ebspike1",
+  "user_is_admin": false,
+  "integrity": "Medium",
+  "python": "3.13.18",
+  "commit": "e838b085e56f09e180a34524e9ddb87dee4a33e9",
+  "defender_realtime": false
+ },
+ "checks": [
+  {
+   "id": "S12.standard_user",
+   "expected": "standard_user (no Administrators group in the token, Medium integrity)",
+   "observed": "standard_user",
+   "ok": true,
+   "detail": "user ebspike1; Administrators in token: no; integrity RID 0x2000"
+  },
+  {
+   "id": "S12.same_user_with_cookie_http",
+   "expected": "200 and the data",
+   "observed": "200, data True",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "id": "S12.same_user_with_cookie_ws",
+   "expected": "101 and the data frame",
+   "observed": "101, data True",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "id": "S12.same_user_http_no_cookie",
+   "expected": "401, no data",
+   "observed": "401, body 0 B, data False",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "id": "S12.same_user_http_wrong_cookie",
+   "expected": "401, no data",
+   "observed": "401, body 0 B, data False",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "id": "S12.same_user_ws_no_cookie",
+   "expected": "401, no data",
+   "observed": "401, body 0 B, data False",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "id": "S12.same_user_ws_wrong_cookie",
+   "expected": "401, no data",
+   "observed": "401, body 0 B, data False",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "id": "S12.same_user_loopback_binds_refused",
+   "expected": "a second bind of 127.0.0.1:P fails while the server runs (wildcard binds recorded)",
+   "observed": "{\"loopback_plain\": \"refused 10048\", \"loopback_reuseaddr\": \"refused 10013\", \"any_v4\": \"bound\", \"any_v4_reuseaddr\": \"bound\", \"any_v6\": \"bound\", \"any_v6_reuseaddr\": \"bound\"}",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "id": "S12.other_user_gets_401",
+   "expected": "ebspike2 (standard user) gets 401 and no data",
+   "observed": "user ebspike2, standard True: {\"http_no_cookie\": {\"status\": 401, \"body_bytes\": 0, \"marker\": null}, \"http_wrong_cookie\": {\"status\": 401, \"body_bytes\": 0, \"marker\": null}, \"ws_no_cookie\": {\"status\": 401, \"body_bytes\": 0, \"marker\": null}, \"ws_wrong_cookie\": {\"status\": 401, \"body_bytes\": 0, \"marker\": null}}",
+   "ok": true,
+   "detail": "{\"user\": \"ebspike2\", \"standard_user\": true, \"integrity\": \"Medium\", \"clients\": {\"http_no_cookie\": {\"status\": 401, \"body_bytes\": 0, \"marker\": null}, \"http_wrong_cookie\": {\"status\": 401, \"body_bytes\": 0, \"marker\": null}, \"ws_no_cookie\": {\"status\": 401, \"body_bytes\": 0, \"marker\": null}, \"ws_wrong_cookie\": {\"status\": 401, \"body_bytes\": 0, \"marker\": null}}, \"binds\": {\"loopback_plain\": \"refused 10048\", \"loopback_reuseaddr\": \"refused 10013\", \"any_v4\": \"bound\", \"any_v4_reuseaddr\": \"bound\", \"any_v6\": \"bound\", \"any_v6_reuseaddr\": \"bound\"}}"
+  },
+  {
+   "id": "S12.other_user_loopback_binds_refused",
+   "expected": "ebspike2 cannot bind 127.0.0.1:P while the server runs (wildcard binds recorded)",
+   "observed": "{\"loopback_plain\": \"refused 10048\", \"loopback_reuseaddr\": \"refused 10013\", \"any_v4\": \"bound\", \"any_v4_reuseaddr\": \"bound\", \"any_v6\": \"bound\", \"any_v6_reuseaddr\": \"bound\"}",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "id": "S12.wildcard_held_cannot_shadow",
+   "expected": "with 0.0.0.0:P and [::]:P held by ebspike2 while the server runs, all 20 requests to 127.0.0.1:P reach the server and the foreign IPv4 listener accepts none",
+   "observed": "held {'any_v4': 'bound', 'any_v6': 'bound'}, reached 20/20, other [], foreign IPv4 accepted 0",
+   "ok": true,
+   "detail": "{\"held\": {\"user\": \"ebspike2\", \"standard_user\": true, \"integrity\": \"Medium\", \"bound\": {\"any_v4\": \"bound\", \"any_v6\": \"bound\"}}, \"foreign\": {\"user\": \"ebspike2\", \"standard_user\": true, \"integrity\": \"Medium\", \"accepted\": {\"any_v4\": 0, \"any_v6\": 2}}}"
+  },
+  {
+   "id": "S12.localhost_and_ipv6_loopback_landing",
+   "expected": "recorded: the host must navigate to 127.0.0.1, never to localhost",
+   "observed": "localhost [{\"family\": \"ipv6\", \"address\": \"::1\", \"lands\": \"error ConnectionAbortedError\"}, {\"family\": \"ipv4\", \"address\": \"127.0.0.1\", \"lands\": \"server\"}]; [::1] error ConnectionResetError; foreign IPv6 accepted 2",
+   "ok": null,
+   "detail": ""
+  },
+  {
+   "id": "S12.prebound_wildcard_cannot_shadow",
+   "expected": "with 0.0.0.0:P and [::]:P held by another account, the server refuses P or its clients reach it",
+   "observed": "held {'any_v4': 'bound', 'any_v6': 'bound'}, server refused 10013, client reached server None, foreign accepted 0",
+   "ok": true,
+   "detail": "{\"user\": \"ebspike2\", \"standard_user\": true, \"integrity\": \"Medium\", \"accepted\": 0, \"accepted_by_listener\": {\"any_v4\": 0, \"any_v6\": 0}}"
+  },
+  {
+   "id": "S12.spike_completed",
+   "expected": "the spike ran to its end",
+   "observed": "completed",
+   "ok": true,
+   "detail": ""
+  }
+ ],
+ "metrics": {
+  "same_user_without_cookie": {
+   "http_no_cookie": {
+    "status": 401,
+    "body_bytes": 0,
+    "marker": false
+   },
+   "http_wrong_cookie": {
+    "status": 401,
+    "body_bytes": 0,
+    "marker": false
+   },
+   "ws_no_cookie": {
+    "status": 401,
+    "body_bytes": 0,
+    "marker": false
+   },
+   "ws_wrong_cookie": {
+    "status": 401,
+    "body_bytes": 0,
+    "marker": false
+   }
+  },
+  "same_user_binds": {
+   "loopback_plain": "refused 10048",
+   "loopback_reuseaddr": "refused 10013",
+   "any_v4": "bound",
+   "any_v4_reuseaddr": "bound",
+   "any_v6": "bound",
+   "any_v6_reuseaddr": "bound"
+  },
+  "other_user_after": {
+   "user": "ebspike2",
+   "standard_user": true,
+   "integrity": "Medium",
+   "clients": {
+    "http_no_cookie": {
+     "status": 401,
+     "body_bytes": 0,
+     "marker": null
+    },
+    "http_wrong_cookie": {
+     "status": 401,
+     "body_bytes": 0,
+     "marker": null
+    },
+    "ws_no_cookie": {
+     "status": 401,
+     "body_bytes": 0,
+     "marker": null
+    },
+    "ws_wrong_cookie": {
+     "status": 401,
+     "body_bytes": 0,
+     "marker": null
+    }
+   },
+   "binds": {
+    "loopback_plain": "refused 10048",
+    "loopback_reuseaddr": "refused 10013",
+    "any_v4": "bound",
+    "any_v4_reuseaddr": "bound",
+    "any_v6": "bound",
+    "any_v6_reuseaddr": "bound"
+   }
+  },
+  "while_running_wildcards_held": {
+   "held": {
+    "user": "ebspike2",
+    "standard_user": true,
+    "integrity": "Medium",
+    "bound": {
+     "any_v4": "bound",
+     "any_v6": "bound"
+    }
+   },
+   "landing": {
+    "ipv4_literal": {
+     "requests": 20,
+     "reached_server": 20,
+     "other": []
+    },
+    "localhost": [
+     {
+      "family": "ipv6",
+      "address": "::1",
+      "lands": "error ConnectionAbortedError"
+     },
+     {
+      "family": "ipv4",
+      "address": "127.0.0.1",
+      "lands": "server"
+     }
+    ],
+    "ipv6_loopback": "error ConnectionResetError"
+   },
+   "foreign": {
+    "user": "ebspike2",
+    "standard_user": true,
+    "integrity": "Medium",
+    "accepted": {
+     "any_v4": 0,
+     "any_v6": 2
+    }
+   }
+  },
+  "before": {
+   "held": {
+    "user": "ebspike2",
+    "standard_user": true,
+    "integrity": "Medium",
+    "bound": {
+     "any_v4": "bound",
+     "any_v6": "bound"
+    }
+   },
+   "started": "refused 10013",
+   "client_reached_server": null,
+   "foreign": {
+    "user": "ebspike2",
+    "standard_user": true,
+    "integrity": "Medium",
+    "accepted": 0,
+    "accepted_by_listener": {
+     "any_v4": 0,
+     "any_v6": 0
+    }
+   }
+  },
+  "spike_seconds": 0.87
+ },
+ "verdict": "pass",
+ "failed_checks": []
+}

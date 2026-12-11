@@ -196,7 +196,7 @@ def test_the_decode_goldens_pass_through_the_real_decode():
     goldens = json.loads((GOLDENS_DIR / 'goldens.json').read_text(encoding='utf-8'))['fixtures']
     got = _check_decode_goldens()(str(GOLDENS_DIR))
     assert got == {name: g['rgb_sha256'] for name, g in goldens.items()}
-    assert len(got) == 6
+    assert len(got) == 7
 
 
 def test_a_fixture_that_decodes_otherwise_fails_the_smoke_test_loudly(tmp_path):

@@ -11,6 +11,17 @@
     "macOS arm64, libjpeg-turbo 3.2.1's djpeg with the accurate integer IDCT (-dct int); its fast (-dct fast) and float (-dct float) IDCTs differ on every fixture"
   ],
   "fixtures": {
+    "bridge_q80_exif_orientation_3": {
+      "file": "bridge_q80_exif_orientation_3.jpg",
+      "file_sha256": "9918c12ab2c730167f52a00fa61a4fa1baad19aa6d86ec0d834f0328e40d64ad",
+      "shape": [
+        480,
+        640,
+        3
+      ],
+      "rgb_sha256": "5e62b335843be72b8c0ffd0da7a571e90c8e505f4e5bece05d4dd3d3d4e5d31f",
+      "made_by": "windows_bridge_q80.jpg with an EXIF APP1 inserted after SOI (TIFF little endian, IFD0 with one entry: Orientation 0x0112 SHORT = 3). Its golden is the plain, unturned picture: cv_bridge's rgb8 decode ignores EXIF orientation (IMREAD_UNCHANGED), so the cloud must too."
+    },
     "camera_mjpeg_q90_422_nodht": {
       "file": "camera_mjpeg_q90_422_nodht.jpg",
       "file_sha256": "3e18fae5055f4bdeac02bc2afaf6501a90e32dc29b5731dc16e5ee25df9820a0",

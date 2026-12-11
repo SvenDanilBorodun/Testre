@@ -19,6 +19,7 @@ no socket is opened.
 
 import importlib.util
 import os
+import struct
 import sys
 import types
 import unittest
@@ -29,7 +30,15 @@ import ros_stubs
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _NODE = os.path.join(_HERE, '..', 'docker', 'open_manipulator', 'camera_ingest_node.py')
 
-_JPEG = b'\xff\xd8\xff\xe0 not really a jpeg \xff\xd9'
+# A whole baseline JPEG (640x480, one scan) with a stand-in body: since mi-2
+# (2.41.10) the node publishes only a whole JPEG, read from its markers, never
+# decoded (test_camera_ingest_frames.py).
+_JPEG = (b'\xff\xd8'
+         + b'\xff\xc0' + struct.pack('>HBHHB', 17, 8, 480, 640, 3)
+         + bytes((1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1))
+         + b'\xff\xda' + struct.pack('>HB', 12, 3)
+         + bytes((1, 0x00, 2, 0x11, 3, 0x11, 0x00, 0x3f, 0x00))
+         + b'\x12\x34\x56\x78\xff\xd9')
 
 
 def _load_node_module():

@@ -322,8 +322,11 @@ def open_capture(index: int, width: int, height: int, fps: float):
     if not is_msmf and info["fourcc"] and info["fourcc"] != "MJPG":
         _apply()
         info = _readback(cap, cv2)
-    # 1-deep driver buffer so read() returns the freshest frame, not a backlog.
-    # (Best-effort; not all DirectShow drivers honour BUFFERSIZE.)
+    # Asks for a 1-deep buffer so read() returns the freshest frame, not a
+    # backlog. Only some DirectShow drivers honour it; OpenCV's MSMF backend
+    # does not support the property at all (set() returns False and nothing
+    # changes; data-pipeline review A, mi-6), so on the default backend it is
+    # a no-op.
     try:
         cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
     except Exception:  # noqa: BLE001

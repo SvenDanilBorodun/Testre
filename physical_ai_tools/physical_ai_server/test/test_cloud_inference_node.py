@@ -135,9 +135,11 @@ class FakeComm:
 class FakeConverter:
     def __init__(self):
         self.calls = []
+        self.next_actions = []
 
-    def tensor_array2joint_msgs(self, action, joint_topic_types, joint_order):
+    def tensor_array2joint_msgs(self, action, joint_topic_types, joint_order, next_action=None):
         self.calls.append((np.array(action), joint_topic_types, joint_order))
+        self.next_actions.append(None if next_action is None else np.array(next_action))
         return {'leader': ('JointTrajectory', np.array(action))}
 
 
@@ -985,6 +987,28 @@ def test_actions_go_through_tensor_array2joint_msgs():
     assert types_ == {'leader': 'JointTrajectory'} and order == node.joint_order
     assert node.communicator.actions[0]['leader'][0] == 'JointTrajectory'
     assert np.array_equal(node.communicator.actions[0]['leader'][1], chunk(0)[0])
+
+
+def test_the_tick_sends_the_queues_next_row():
+    """F9: each published row goes with the plan's row for the next timestep (row i = timestep
+    obs_e + i), read through Schedule.next_row(); the queue's last row goes alone."""
+    node, c = running_node()
+    tick(node, 60)                                            # no further chunk ever arrives
+    conv = node.data_manager.data_converter
+    rows = chunk(0)
+    assert len(conv.calls) == len(conv.next_actions) == 50
+    for k in range(50):
+        assert np.array_equal(conv.calls[k][0], rows[k])
+    for k in range(49):
+        assert np.array_equal(conv.next_actions[k], rows[k + 1])
+    assert conv.next_actions[49] is None
+
+
+def test_the_tick_reads_the_plan_only_through_next_row():
+    body = next(n for n in ast.walk(_TREE)
+                if isinstance(n, ast.FunctionDef) and n.name == '_cloud_inference_tick_body')
+    assert not [n for n in ast.walk(body) if isinstance(n, ast.Attribute) and n.attr == 'queue']
+    assert [n for n in ast.walk(body) if isinstance(n, ast.Attribute) and n.attr == 'next_row']
 
 
 def test_hold_publishes_nothing():

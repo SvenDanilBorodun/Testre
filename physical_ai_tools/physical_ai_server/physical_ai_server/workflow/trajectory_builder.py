@@ -171,12 +171,29 @@ def chunked_publish(
     Between chunks ``should_stop()`` is polled — a True return cancels
     the rest of the publish and returns ``False`` from this function.
 
+    Every chunk after the first starts with the previous chunk's last point
+    at ``t = 0`` (its head). The V1 driver's ``interpolate_trajectory`` and the
+    native arm link's JUMP apply a chunk's first point the moment they receive
+    it, and the OMX JointTrajectoryController heads for it from the MEASURED
+    pose, so a chunk that began at ``t = 1/30 s`` made the commanded goal jump
+    33 ms of path at every join (data-pipeline review D2: 1.48 rad/s on a path
+    peaking at 0.90 rad/s on the V1 driver). With the head every executor
+    starts where it was last told to be. The head is the only addition: a
+    chunk still holds ``chunk_size`` points of the move, and pacing and stop
+    polling are unchanged. It is left out when the chunk's first point is
+    already at ``t <= 0`` (two points at one time would make the controller
+    refuse the chunk).
+
     Returns ``True`` if the entire trajectory was published, ``False`` if
     cancellation aborted it.
     """
     chunk_size = max(1, int(round(chunk_duration_s * fps)))
     chunk: list[tuple[list[float], float]] = []
     chunk_start_t = 0.0
+    # The last point of the chunk published before, the next chunk's head.
+    previous_last = None
+    # The move's own points in ``chunk`` (the head is not one of them).
+    in_chunk = 0
 
     def _pace(seconds: float) -> bool:
         """Block ``seconds`` of real wall-clock time (polling should_stop)
@@ -204,12 +221,18 @@ def chunked_publish(
             return False
         q = pt[0]
         t = pt[1]
+        rebased_t = t - chunk_start_t
+        if not chunk and previous_last is not None and rebased_t > 0.0:
+            chunk.append((list(previous_last[0]), 0.0) + tuple(previous_last[2:]))
         # Carry an optional per-point velocity (3-tuple, replay only) through the
         # time re-basing; workflow moves / jog pass 2-tuples (position-only).
-        chunk.append((q, t - chunk_start_t, pt[2]) if len(pt) >= 3
-                     else (q, t - chunk_start_t))
-        if len(chunk) >= chunk_size:
+        chunk.append((q, rebased_t, pt[2]) if len(pt) >= 3
+                     else (q, rebased_t))
+        in_chunk += 1
+        if in_chunk >= chunk_size:
             publisher(chunk)
+            previous_last = chunk[-1]
+            in_chunk = 0
             # Pace by the chunk's ACTUAL playback span (its last point's re-based
             # time), NOT the fixed chunk_duration_s. A fixed 1.0 s under-waits a
             # 25 Hz replay chunk (~1.2 s span), so the next JointTrajectory

@@ -140,11 +140,15 @@ def _nested(depth):
 
 def test_an_unsendable_argument_is_refused_in_german(server, run):
     stub, session, ctx, _root = run
-    # 10 000 deep: CPython's C encoder gives up at its C recursion limit —
-    # about 10 000 levels on Linux (measured on the host and in the runner
-    # image), about 3 000 on Windows (spike S4) — with a RecursionError,
-    # which read as the `recursion` kind, „Eine Funktion ruft sich ohne Ende
-    # selbst auf" (review-2 mi-7). 2 000 below stays sendable on both.
+    # 10 000 deep: CPython 3.12/3.13's C encoder gives up at its C recursion
+    # limit (`C_RECURSION_LIMIT` / `Py_C_RECURSION_LIMIT`) — about 10 000
+    # levels on Linux (measured on the host and in the runner image), about
+    # 3 000 on Windows (spike S4) — with a RecursionError, which read as the
+    # `recursion` kind, „Eine Funktion ruft sich ohne Ende selbst auf"
+    # (review-2 mi-7). 2 000 below stays sendable on both. This 10 000-level
+    # case relies on 3.12/3.13: CPython 3.14 bounds the encoder by the stack
+    # instead (40 000 levels and more measured), so there the list is sent
+    # and refused by the parameter's own sentence.
     for value in (b'x', 1j, {1, 2}, _nested(10_000)):
         with pytest.raises(stub.RobotError) as raised:
             stub.speak(value)

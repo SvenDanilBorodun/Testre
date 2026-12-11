@@ -16,7 +16,10 @@ AppContainer and a kill-on-close job. Checks:
   (recorded: the harness's own runtime, never granted, as a container sees an ungranted per-user layout);
   ``start_without_local_appdata`` and ``local_appdata_is_the_cause`` (recorded: the granted runtime started
   with the seven-name block of sandbox run 48867783949, which CreateProcessW refused with Win32 error 203;
-  203 again while the start with LOCALAPPDATA runs proves the cause); ``contained_environment`` (recorded:
+  203 again while the start with LOCALAPPDATA runs proves the cause — when the decided fix granted ALL
+  APPLICATION PACKAGES, the seven-name start is made again after it,
+  ``start_without_local_appdata_after_grant``, and the verdict compares the two starts after the grant,
+  ``cause_verdict``); ``contained_environment`` (recorded:
   TEMP, TMP, LOCALAPPDATA and ``tempfile.gettempdir()`` inside the container against what the broker set —
   spec C, C6-03 items 5 and 6 ask whether Windows replaces them with the container's own folder);
 * must WORK: ``open_run_pipe`` (the run pipe with ``pipes.data_pipe_sddl``, created in the container's
@@ -149,6 +152,27 @@ def local_appdata_verdict(control_error, started_with):
             "same start with LOCALAPPDATA runs")
 
 
+BEFORE_GRANT, AFTER_GRANT = "before", "after"
+
+
+def seven_name_error(res, started):
+    """A seven-name control start's ``local_appdata_verdict`` input: None when it started, else why not."""
+    return None if started else (res.error or broker.describe_run(res))
+
+
+def cause_verdict(controls, started_with):
+    """``local_appdata_is_the_cause`` (pure): ``controls`` are the seven-name control starts in order,
+    ``[(BEFORE_GRANT, error)]`` and, once the decided fix granted ALL APPLICATION PACKAGES,
+    ``(AFTER_GRANT, error)`` after it; ``started_with`` is the start with LOCALAPPDATA that S1 judged. The
+    verdict compares that start with the LAST control, so both are on the same side of the grant: a control
+    before it and a start after it differ in the grant too and prove nothing about LOCALAPPDATA."""
+    when, error = controls[-1]
+    verdict = local_appdata_verdict(error, started_with)
+    if when == AFTER_GRANT:
+        return f"{verdict[:330]} (both starts after the ALL APPLICATION PACKAGES grant)"
+    return verdict
+
+
 ENVIRONMENT_FACTS = ("TEMP", "TMP", "LOCALAPPDATA", "gettempdir")
 
 
@@ -246,11 +270,15 @@ def body(spike, args, log):  # pragma: no cover - Windows only
             return
 
         # The cause of run 48867783949: the granted runtime with the seven-name block (no LOCALAPPDATA).
-        seven = _run_child(runtime_py, run_dir, hello_only, sid, env=ac.contained_env_without_local_appdata(run_dir))
-        seven_started = "hello" in broker.probe_lines(seven.out)
-        spike.info("start_without_local_appdata",
-                   "started" if seven_started else f"did not start: {broker.describe_run(seven)}",
-                   expected="recorded (the seven-name block of run 48867783949: Win32 error 203 expected)")
+        def seven_name_control(name, expected):
+            res = _run_child(runtime_py, run_dir, hello_only, sid, env=ac.contained_env_without_local_appdata(run_dir))
+            started = "hello" in broker.probe_lines(res.out)
+            spike.info(name, "started" if started else f"did not start: {broker.describe_run(res)}", expected=expected)
+            return seven_name_error(res, started)
+
+        controls = [(BEFORE_GRANT, seven_name_control(
+            "start_without_local_appdata",
+            "recorded (the seven-name block of run 48867783949: Win32 error 203 expected)"))]
         local_appdata = ac.local_appdata_folder()
 
         engine = broker.EngineStandIn()
@@ -271,9 +299,7 @@ def body(spike, args, log):  # pragma: no cover - Windows only
                 "documents": folder or "", "pipes": pipes_.open_paths(), "token": token}
 
         def record_cause_and_environment(lines):
-            spike.info("local_appdata_is_the_cause",
-                       local_appdata_verdict(None if seven_started else (seven.error or broker.describe_run(seven)),
-                                             "hello" in lines),
+            spike.info("local_appdata_is_the_cause", cause_verdict(controls, "hello" in lines),
                        expected="recorded (proven: 203 without LOCALAPPDATA, a start with it)")
             if "environment" in lines:
                 facts = {k: v for k, v in lines["environment"].items() if k != "probe"}
@@ -301,6 +327,10 @@ def body(spike, args, log):  # pragma: no cover - Windows only
             spike.info("python_starts_all_application_packages",
                        "started" if "hello" in lines else f"did not start: {broker.describe_run(res)}",
                        expected="recorded (the decided fix's re-run)")
+            # The cause is judged on one side of the grant: the seven-name control once more, after it.
+            controls.append((AFTER_GRANT, seven_name_control(
+                "start_without_local_appdata_after_grant",
+                "recorded (the seven-name block after the ALL APPLICATION PACKAGES grant: Win32 error 203 expected)")))
             if "hello" not in lines:
                 record_cause_and_environment(lines)
                 return

@@ -5,7 +5,9 @@
 label now serves the image `win25-vs2026`, which the harness did not name (fixed). It also measured two
 real findings, fixed before run 2 (see „Observed failures"). Run 2 (`…-20261211-2`, runs 48808971248
 and 48808977108, image `windows-2025-vs2026 20261207.335.1`): all eight GitHub records pass and are
-committed in `results/github/`. The school-PC kit run as a standard user (B04 acceptance 4) is still
+committed in `results/github/`. Those records (S7–S16) ran at Task Scheduler's default priority 7 (below
+normal, low I/O and memory priority); since sandbox run 1 the harness registers every task at priority 4
+(normal), so any rerun runs at 4; their passes are conservative and need no rerun. The school-PC kit run as a standard user (B04 acceptance 4) is still
 the owner's.
 The sandbox spikes S1–S5 and S-J (B05) have no committed record yet: sandbox run 1
 (`spike/sandbox-20261211-1`, run 48867783949) measured three harness faults and is not committed (see
@@ -114,8 +116,9 @@ Must work: `open_run_pipe`, `import_socket_ctypes_subprocess`, `sys_monitoring_p
 (`sandbox/matrix.py`). A check whose probe reported `error` is a bug in the spike: fixed there and
 re-run, never read as a sandbox result. Recorded beside them: `S1.start_without_local_appdata` (the
 granted runtime started with sandbox run 1's seven-name environment, no `LOCALAPPDATA`; Win32 error 203
-expected), `S1.local_appdata_is_the_cause` („proven" when that start failed with 203 and the start with
-`LOCALAPPDATA` ran) and `S1.contained_environment` (TEMP, TMP, LOCALAPPDATA and `tempfile.gettempdir()`
+expected; after the decided fix's ALL APPLICATION PACKAGES grant it is made again,
+`S1.start_without_local_appdata_after_grant`), `S1.local_appdata_is_the_cause` („proven" when the
+seven-name start failed with 203 and the start with `LOCALAPPDATA` ran, both on the same side of the grant) and `S1.contained_environment` (TEMP, TMP, LOCALAPPDATA and `tempfile.gettempdir()`
 inside the container, each „as set" by the broker or „replaced": spec C's C6-03 items 5 and 6 wait for it).
 
 | Check | Pass | Fix if it fails (§3.3) | GitHub | School PC |

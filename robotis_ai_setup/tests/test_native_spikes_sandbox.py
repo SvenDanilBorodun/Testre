@@ -419,6 +419,13 @@ class TheJudgementsHoldTheirContract(unittest.TestCase):
             (dict(cancelled, error=1459, session=1), None, "unproven"),                      # never a prompt
             (dict(cancelled, error=1459, session=1), NO_DESKTOP, "unproven"),                # contradiction
             (dict(cancelled, error=1459, session=0), dict(NO_DESKTOP, session=1), "unproven"),  # control on a desktop
+            # review m2: the broker makes the control only after reading session 0 itself, so a control that
+            # reports no session proves nothing, whatever the probe answered; the probe's own unreadable
+            # session stays accepted (a child is in its parent's session, the rows above)
+            (dict(cancelled, error=1459, session=0), {k: v for k, v in NO_DESKTOP.items() if k != "session"},
+             "unproven"),
+            (dict(cancelled, session=0), dict(NO_DESKTOP, session=None), "unproven"),
+            (dict(cancelled, error=1459), dict(NO_DESKTOP, session=None), "unproven"),
             (dict(cancelled, error=1459, session=0), dict(NO_DESKTOP, returned=False), "unproven"),
             (dict(cancelled, error=1459, session=0), dict(NO_DESKTOP, ok=True), "unproven"),
             (dict(cancelled, session=0), None, "unproven"),                             # no broker control
@@ -663,6 +670,37 @@ class TheJudgementsHoldTheirContract(unittest.TestCase):
                                  ("exited 0xC0000142; no output", True)):
             with self.subTest(control=control, started=started):
                 self.assertTrue(s1.local_appdata_verdict(control, started).startswith("not proven"))
+
+    def test_s1_judges_the_cause_on_one_side_of_the_grant(self):
+        # Review m1 (PR #123): when python.exe did not start, the decided fix grants ALL APPLICATION PACKAGES
+        # and starts again; a seven-name control made BEFORE that grant compared with a start AFTER it differs
+        # in the grant too. So the control is made again after the grant and the verdict reads that pair.
+        s1 = _load("s01_appcontainer_python")
+        e203 = "OSError: [WinError 203] CreateProcessW failed (Win32 error 203)"
+        before = s1.cause_verdict([(s1.BEFORE_GRANT, e203)], True)
+        self.assertTrue(before.startswith("proven") and "grant" not in before, before)
+        after = s1.cause_verdict([(s1.BEFORE_GRANT, None), (s1.AFTER_GRANT, e203)], True)
+        self.assertTrue(after.startswith("proven"), after)
+        self.assertTrue(after.endswith("(both starts after the ALL APPLICATION PACKAGES grant)"), after)
+        not_after = s1.cause_verdict([(s1.BEFORE_GRANT, e203), (s1.AFTER_GRANT, None)], True)
+        self.assertTrue(not_after.startswith("not proven") and not_after.endswith("grant)"), not_after)
+        self.assertTrue(s1.cause_verdict([(s1.BEFORE_GRANT, e203), (s1.AFTER_GRANT, e203)], False)
+                        .startswith("not proven"))
+        self.assertLessEqual(len(s1.cause_verdict([(s1.AFTER_GRANT, "x" * 500)], True)), 400)
+        # The body makes the second control in the decided fix's branch, after the grant and the re-run.
+        tree = ast.parse(_read(os.path.join(_SANDBOX, "s01_appcontainer_python.py")))
+        body = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "body")
+        branch = next(n for n in ast.walk(body) if isinstance(n, ast.If)
+                      and ast.unparse(n.test) == "'hello' not in lines"
+                      and "ALL_APPLICATION_PACKAGES" in ast.unparse(n))
+        texts = [ast.unparse(stmt) for stmt in branch.body]
+        grant = next(i for i, t in enumerate(texts) if t.startswith("for ") and "ac.grant(" in t)
+        rerun = next(i for i, t in enumerate(texts) if "python_starts_all_application_packages" in t)
+        second = next(i for i, t in enumerate(texts)
+                      if t.startswith("controls.append((AFTER_GRANT, seven_name_control("))
+        self.assertLess(grant, rerun)
+        self.assertLess(rerun, second)
+        self.assertTrue(all("record_cause_and_environment" not in t for t in texts[:second]))
 
     def test_s1_reads_what_the_containers_environment_holds(self):
         # Spec C, C6-03 items 5 and 6: does Windows replace TEMP, TMP and LOCALAPPDATA with the container's

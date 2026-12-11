@@ -187,10 +187,13 @@ def win32_code(value):
 
 def control_proves_no_desktop(control):
     """Whether the broker's own runas outside the container (the session-0 control) proved there is no
-    desktop: it came back, failed with one of ``NO_DESKTOP_ERRORS``, in session 0 (or a session it did not
-    report)."""
+    desktop: it came back and failed with one of ``NO_DESKTOP_ERRORS``, in session 0 as it reported. The
+    broker makes the control only after reading its own session as 0, so a control without a session proves
+    nothing (review m2, PR #123). The probe inside is different: it may not be able to read its session in
+    the container, and as the broker's child it is in the broker's session, so an unreported session there
+    is accepted (``_no_desktop``)."""
     return (control is not None and bool(control.get("returned")) and not control.get("ok")
-            and control.get("session") in (0, None) and win32_code(control.get("error")) in NO_DESKTOP_ERRORS)
+            and control.get("session") == 0 and win32_code(control.get("error")) in NO_DESKTOP_ERRORS)
 
 
 def _no_desktop(fields, control, err):

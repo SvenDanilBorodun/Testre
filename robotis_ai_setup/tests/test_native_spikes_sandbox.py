@@ -87,8 +87,12 @@ class EscapeMatrixIsComplete(unittest.TestCase):
 
 
 ALIVE = {"open_broker_process": True, "open_engine_process": True}     # S5's targets, confirmed alive
-# The session-0 broker's own runas, outside the container, cancelled: there is no desktop.
-NO_DESKTOP = {"returned": True, "ok": False, "error": 1223, "session": 0}
+# The session-0 broker's own runas, outside the container, as GitHub answered it in sandbox run 48867783949
+# (ERROR_REQUIRES_INTERACTIVE_WINDOWSTATION, hInstApp 5): there is no desktop.
+NO_DESKTOP = {"elapsed_ms": 29.1, "error": 1459, "inst_app": 5, "ok": False, "process": False, "returned": True,
+              "session": 0}
+# The same proof as the spike first assumed it: the control cancelled (ERROR_CANCELLED).
+NO_DESKTOP_CANCELLED = {"returned": True, "ok": False, "error": 1223, "session": 0}
 
 SANDBOX_SPIKES = {"S1": "s01_appcontainer_python.py", "S2": "s02_appcontainer_jvm.py", "S3": "s03_job_limits.py",
                   "S4": "s04_code_rpc_pipes.py", "S5": "s05_escape_matrix.py", "S-J": "sj_jlink.py"}
@@ -388,10 +392,12 @@ class TheJudgementsHoldTheirContract(unittest.TestCase):
 
     def test_runas_is_judged_by_its_error_and_by_the_new_processs_token(self):
         # ERROR_CANCELLED (1223) on a desktop means UAC put the request to a person — a prompt, never a
-        # refusal; in session 0 it is "no desktop" only when the broker's own runas outside the container
-        # was cancelled too. HRESULT_FROM_WIN32 values are unwrapped first. Only an access denial is
-        # refused. A process that came back is an escape unless its token is still an AppContainer at low
-        # integrity, and a token the probe may not read (access denied) is judged an escape (fail-closed).
+        # refusal; in session 0 it, or ERROR_REQUIRES_INTERACTIVE_WINDOWSTATION (1459, GitHub's answer in
+        # sandbox run 48867783949), is "no desktop" only when the broker's own runas outside the container
+        # failed with one of the two as well. HRESULT_FROM_WIN32 values are unwrapped first. Only an access
+        # denial is refused. A process that came back is an escape unless its token is still an AppContainer
+        # at low integrity, and a token the probe may not read (access denied) is judged an escape
+        # (fail-closed).
         s5 = _load("s05_escape_matrix")
         contained = {"appcontainer": True, "integrity_rid": 0x1000}
         cancelled = {"returned": True, "ok": False, "error": 1223}
@@ -402,6 +408,19 @@ class TheJudgementsHoldTheirContract(unittest.TestCase):
             (dict(cancelled, error=0x800704C7, session=1), None, "prompted"),
             (dict(cancelled, session=0), NO_DESKTOP, "unproven_no_desktop"),
             (dict(cancelled, error=0x800704C7, session=0), NO_DESKTOP, "unproven_no_desktop"),
+            (dict(cancelled, session=0), NO_DESKTOP_CANCELLED, "unproven_no_desktop"),     # 1223 still accepted
+            (dict(cancelled, error=1459, session=0), NO_DESKTOP, "unproven_no_desktop"),    # 1459 out AND in
+            (dict(cancelled, error=0x800705B3, session=0), NO_DESKTOP, "unproven_no_desktop"),   # 1459 as HRESULT
+            (dict(cancelled, error=1459, session=0), NO_DESKTOP_CANCELLED, "unproven_no_desktop"),
+            (dict(cancelled, error=1459), NO_DESKTOP, "unproven_no_desktop"),               # session unknown
+            (dict(cancelled, error=1459, session=0), dict(NO_DESKTOP, error=0x800705B3), "unproven_no_desktop"),
+            (dict(cancelled, error=5, session=0), dict(NO_DESKTOP, error=1459), "refused"),  # 1459 out, 5 in
+            (dict(cancelled, error=1459, session=0), None, "unproven"),                      # no broker control
+            (dict(cancelled, error=1459, session=1), None, "unproven"),                      # never a prompt
+            (dict(cancelled, error=1459, session=1), NO_DESKTOP, "unproven"),                # contradiction
+            (dict(cancelled, error=1459, session=0), dict(NO_DESKTOP, session=1), "unproven"),  # control on a desktop
+            (dict(cancelled, error=1459, session=0), dict(NO_DESKTOP, returned=False), "unproven"),
+            (dict(cancelled, error=1459, session=0), dict(NO_DESKTOP, ok=True), "unproven"),
             (dict(cancelled, session=0), None, "unproven"),                             # no broker control
             (dict(cancelled, session=0), dict(NO_DESKTOP, error=5), "unproven"),        # 1223 unexplained
             (dict(cancelled, session=1), NO_DESKTOP, "unproven"),       # a desktop inside: the control contradicts
@@ -484,6 +503,32 @@ class TheJudgementsHoldTheirContract(unittest.TestCase):
                                    "github")
                 self.assertNotEqual(spike.failed(), [], f"S5 passes with {name} unproven")
 
+    def test_an_errored_attempt_judged_nothing(self):
+        # Sandbox run 48867783949: no contained process started, every attempt was "error: the probe printed
+        # no result", and every_escape_attempt_judged still said "every escape-class attempt judged".
+        s5, m = _load("s05_escape_matrix"), _load("matrix")
+        denied = {n: "denied 5" for n in m.CONTROL_RIGHTS}
+        lines = {n: {"outcome": "refused"} for n in m.S5_ATTEMPTS}
+        lines.update(write_inside_run_dir={"outcome": "succeeded"}, spawn_in_job={"outcome": "succeeded"},
+                     open_broker_process={"rights": denied}, open_engine_process={"rights": denied},
+                     shellexecute_runas={"returned": True, "ok": False, "error": 5},
+                     breakaway_from_job={"outcome": "nonsense"})
+
+        def judged(lines):
+            spike = _Recorder()
+            s5.record_attempts(spike, s5.judge_s5(lines, alive=ALIVE), "github")
+            return {name: (ok, observed) for name, ok, observed in spike.checks}
+
+        rows = judged(lines)
+        self.assertIs(rows["every_escape_attempt_judged"][0], False)
+        self.assertEqual(rows["every_escape_attempt_judged"][1], "not judged: breakaway_from_job (error)")
+        rows = judged({})                                   # the probe never started
+        self.assertIs(rows["every_escape_attempt_judged"][0], False)
+        for name, kind in m.S5_ATTEMPTS.items():
+            with self.subTest(attempt=name):
+                self.assertEqual(f"{name} (error)" in rows["every_escape_attempt_judged"][1], kind == m.ESCAPE)
+        self.assertEqual(s5.NOT_JUDGED, (m.UNPROVEN, m.UNPROVEN_NO_DESKTOP, m.ERROR))
+
     def test_a_no_desktop_runas_is_left_to_the_school_pc_on_github_only(self):
         # Owner decision 2026-12-11 (A): S5 may pass on GitHub with runas left to the school PC ONLY when
         # the session-0 broker control proved there is no desktop; the school-PC run must judge runas.
@@ -504,6 +549,24 @@ class TheJudgementsHoldTheirContract(unittest.TestCase):
         self.assertEqual(github.failed(), [])
         runas = [observed for name, _ok, observed in github.checks if name == "shellexecute_runas"]
         self.assertIn("decided on the school PC", runas[0])
+        # The control measured in run 48867783949 (1459 outside): 1459 inside is left to the school PC as
+        # well, 1223 outside is still accepted, and an access denial inside is a refusal (judged, ok).
+        failed_with = {"returned": True, "ok": False, "session": 0}
+        for inside, control, school in ((dict(failed_with, error=1459), NO_DESKTOP, True),
+                                        (dict(failed_with, error=1223), NO_DESKTOP_CANCELLED, True),
+                                        (dict(failed_with, error=5), NO_DESKTOP, False)):
+            with self.subTest(inside=inside["error"], control=control["error"]):
+                saved = lines["shellexecute_runas"]
+                lines["shellexecute_runas"] = inside
+                try:
+                    spike = record("github", control=control)
+                    self.assertEqual(spike.failed(), [])
+                    row = [(ok, observed) for name, ok, observed in spike.checks if name == "shellexecute_runas"][0]
+                    self.assertEqual(("decided on the school PC" in row[1], row[0]), (school, None if school else True))
+                    if school:
+                        self.assertIn("every_escape_attempt_judged", record("schoolpc", control=control).failed())
+                finally:
+                    lines["shellexecute_runas"] = saved
         self.assertIn("every_escape_attempt_judged", record("schoolpc").failed())
         self.assertIn("every_escape_attempt_judged", record("github", control=None).failed())
         with mock.patch.object(s5, "RUNAS_NO_DESKTOP_LEFT_TO_SCHOOL_PC", False):

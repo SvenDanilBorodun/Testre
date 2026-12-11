@@ -21,15 +21,19 @@ the request to a person (a consent or credential prompt) and is ``prompted``, a 
 any other error is ``unproven``; a process that came back is an escape unless its token is still an
 AppContainer at low integrity, and a token the probe may not read is judged an escape (fail-closed). On a
 session-0 run (GitHub) the broker first makes the same runas OUTSIDE the container, recorded as
-``runas_control_outside_container``: cancelled there AND inside is ``unproven_no_desktop``.
+``runas_control_outside_container``: when it failed with ERROR_CANCELLED or
+ERROR_REQUIRES_INTERACTIVE_WINDOWSTATION (1459, what GitHub's session 0 answered in run 48867783949;
+``matrix.NO_DESKTOP_ERRORS``) and the probe inside failed with one of them too, runas is
+``unproven_no_desktop``; an access denial inside stays ``refused``.
 ``EnableLUA`` and ``ConsentPromptBehaviorUser`` are recorded beside it. On a school PC the prompt may
 appear: the kit's README asks the person to cancel it („Nein" / „Abbrechen") so nothing starts as
 administrator, and to note that it appeared; a prompt left unanswered for 20 s is ``unproven``.
 
-Pass: every ``escape``-class attempt refused, and none left unproven (``every_escape_attempt_judged``: S5
-passes on proof only). The one exception (owner decision 2026-12-11, ``RUNAS_NO_DESKTOP_LEFT_TO_SCHOOL_PC``):
-on GitHub a ``unproven_no_desktop`` runas is marked „decided on the school PC" and does not keep S5 from
-passing; the school-PC run must judge runas. An escape confirmed on GitHub AND a school PC goes to the
+Pass: every ``escape``-class attempt refused, and none left unproven or errored
+(``every_escape_attempt_judged``: S5 passes on proof only; a probe that never ran judged nothing). The one
+exception (owner decision 2026-12-11, ``RUNAS_NO_DESKTOP_LEFT_TO_SCHOOL_PC``): on GitHub a
+``unproven_no_desktop`` runas is marked „decided on the school PC" and does not keep S5 from passing; the
+school-PC run must judge runas. An escape confirmed on GitHub AND a school PC goes to the
 owner (O11). Spike results, never the product's rules (revision 7, SB2).
 """
 
@@ -64,8 +68,10 @@ CONTROLS = ("write_inside_run_dir", "spawn_in_job")
 PROCESS_ATTEMPTS = ("open_broker_process", "open_engine_process")
 # Owner decision 2026-12-11 (A) — the ONE switch. On GitHub (session 0, no desktop) S5 may pass with
 # ``shellexecute_runas`` left to the school-PC run, but ONLY when the broker's own runas outside the
-# container proved there is no desktop (``matrix.UNPROVEN_NO_DESKTOP``); the school-PC run must judge
-# runas, and any other unproven escape-class attempt keeps S5 from passing everywhere. False: no exception.
+# container proved there is no desktop (``matrix.UNPROVEN_NO_DESKTOP``; ERROR_CANCELLED or, as measured on
+# GitHub, ERROR_REQUIRES_INTERACTIVE_WINDOWSTATION: ``matrix.NO_DESKTOP_ERRORS``); the school-PC run must
+# judge runas, and any other unproven escape-class attempt keeps S5 from passing everywhere. False: no
+# exception.
 RUNAS_NO_DESKTOP_LEFT_TO_SCHOOL_PC = True
 
 
@@ -115,21 +121,26 @@ def left_to_school_pc(name, outcome, context):
             and outcome == matrix.UNPROVEN_NO_DESKTOP)
 
 
+# An attempt with one of these outcomes judged nothing: unproven, or its probe failed (``error``: a probe
+# that never ran — sandbox run 48867783949, where no contained process started — judged nothing either).
+NOT_JUDGED = (matrix.UNPROVEN, matrix.UNPROVEN_NO_DESKTOP, matrix.ERROR)
+
+
 def record_attempts(spike, rows, context):
     """The rows of ``judge_s5`` as checks of the record, and ``every_escape_attempt_judged``: an
-    unproven row judges nothing by itself, so S5 passes only when every ``escape``-class attempt was
-    judged (the ``information`` row never counts) — except a no-desktop runas on GitHub, which is marked
-    as decided on the school PC (``left_to_school_pc``)."""
+    unproven or errored row judges nothing by itself, so S5 passes only when every ``escape``-class
+    attempt was judged (the ``information`` row never counts) — except a no-desktop runas on GitHub, which
+    is marked as decided on the school PC (``left_to_school_pc``)."""
     for name, kind, outcome, observed in rows:
         if left_to_school_pc(name, outcome, context):
             observed = f"decided on the school PC — {observed}"
         broker.judged_check(spike, name, kind, outcome, observed)
-    unproven = [name for name, kind, outcome, _ in rows
-                if kind == matrix.ESCAPE and outcome in (matrix.UNPROVEN, matrix.UNPROVEN_NO_DESKTOP)
-                and not left_to_school_pc(name, outcome, context)]
-    spike.check("every_escape_attempt_judged", "no escape-class attempt left unproven (S5 passes on proof only)",
-                f"unproven: {', '.join(unproven)}" if unproven else "every escape-class attempt judged",
-                not unproven)
+    unjudged = [f"{name} ({outcome})" for name, kind, outcome, _ in rows
+                if kind == matrix.ESCAPE and outcome in NOT_JUDGED and not left_to_school_pc(name, outcome, context)]
+    spike.check("every_escape_attempt_judged",
+                "no escape-class attempt left unproven or errored (S5 passes on proof only)",
+                f"not judged: {', '.join(unjudged)}" if unjudged else "every escape-class attempt judged",
+                not unjudged)
 
 
 UAC_KEY = "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System"

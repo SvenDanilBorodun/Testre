@@ -121,6 +121,29 @@ class OneIdleClientBlocksNobody(BoundedTestCase):
     def test_the_shipped_handshake_timeout_is_10_s(self):
         self.assertEqual(getattr(phone_camera, 'HANDSHAKE_TIMEOUT_S', None), 10.0)
 
+    def test_a_client_idle_after_its_handshake_is_closed_after_the_request_timeout(self):
+        # Verification F5: a client that finished its handshake and then sends
+        # nothing held its thread forever. The handler's read timeout (30 s,
+        # shortened here) closes it; requests are served as before.
+        with mock.patch.object(phone_camera._PhoneRequestHandler, 'timeout', 0.5):
+            raw = socket.create_connection(('127.0.0.1', self.port), timeout=5.0)
+            tls = self.context.wrap_socket(raw, server_hostname='edubotics-phone-cam')
+            self.addCleanup(tls.close)
+            tls.settimeout(5.0)
+            started = time.monotonic()
+            try:
+                closed = tls.recv(1) == b''
+            except (ConnectionResetError, ssl.SSLError):
+                closed = True
+            except socket.timeout:
+                closed = False
+            self.assertTrue(closed, 'the idle connection was never closed')
+            self.assertLess(time.monotonic() - started, 3.0)
+            self.assertEqual(self.health(), 200)
+
+    def test_the_shipped_request_timeout_is_30_s(self):
+        self.assertEqual(phone_camera._PhoneRequestHandler.timeout, 30.0)
+
 
 if __name__ == '__main__':
     unittest.main()

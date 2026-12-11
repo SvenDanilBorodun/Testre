@@ -394,10 +394,13 @@ def generate():
         lead = tb.build_segment(list(HOVER_CLOSED), take["points"][0][:6],
                                 max(0.0, float(replay.DEFAULT_LEAD_IN_S)),
                                 velocity_limit=profile.velocity_limit_rad_s)
-        published = [list(p.positions) for m in msgs for p in m.points]
+        # Every message after the first starts with the previous one's last point at t = 0
+        # (chunked_publish's head, data-pipeline review D2); the replay's own points follow it.
+        own = [m.points[1:] if i else m.points for i, m in enumerate(msgs)]
+        published = [list(p.positions) for points in own for p in points]
         if published[:len(lead)] != [q for q, _t in lead]:
             raise SystemExit("the replay's first waypoints are not its lead-in")
-        sizes = [len(m.points) for m in msgs]
+        sizes = [len(points) for points in own]
         out += _labelled(msgs, lambda i, _m: ("replay_lead_in" if sum(sizes[:i]) < len(lead)
                                               else "replay_chunk"), HOVER_CLOSED)
 

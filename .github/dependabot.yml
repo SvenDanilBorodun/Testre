@@ -50,6 +50,8 @@
 #     * modal (">=1.6,<2", reviewed by hand before any change).
 #     * opencv 4.10.0.84 (the Pi agent, the server image and the Cloud-Inferenz
 #       image carry the same version).
+#     * opencv-python for the Windows GUI on release/2.41 (2026-12-11, owner:
+#       the frozen GUI keeps its OpenCV; a 5.x proposal, #100, was closed).
 #     * pythonnet (one deliberate release candidate).
 #     * three 0.184.0 + urdf-loader 0.12.7, codemirror + @codemirror/* +
 #       @lezer/* (exact pins, eslint-fenced importers), react-icons (the icon
@@ -198,6 +200,7 @@ updates:
       - dependency-name: pyarrow
       - dependency-name: av
       - dependency-name: modal
+      - dependency-name: opencv-python
       - dependency-name: opencv-python-headless
       - dependency-name: opencv-contrib-python-headless
       - dependency-name: pythonnet
@@ -265,6 +268,7 @@ updates:
       - dependency-name: pyarrow
       - dependency-name: av
       - dependency-name: modal
+      - dependency-name: opencv-python
       - dependency-name: opencv-python-headless
       - dependency-name: opencv-contrib-python-headless
       - dependency-name: pythonnet

@@ -1,0 +1,284 @@
+# Copyright 2026 Sven Danil Borodun (EduBotics). All rights reserved.
+#
+# Proprietary and confidential. Licensed under the EduBotics End-User
+# Licence Agreement; see LICENSE at the repository root.
+"""The arm link's serial transport (spec B, B13a; appendix protocol §4.2; FX-E3).
+
+pyserial is not installed where these run (CI): the opening recipe is proven against a stand-in ``serial``
+module that records every step, and the transport and the board client must import without it.
+"""
+
+from __future__ import annotations
+
+import ast
+import os
+import queue
+import subprocess
+import sys
+import threading
+import types
+import unittest
+from unittest import mock
+
+_REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+_ARMLINK = os.path.join(_REPO, "native", "armlink")
+for _p in (os.path.join(_REPO, "native", "protocol"), _ARMLINK):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
+
+from edubotics_armlink import transport as T  # noqa: E402
+from edubotics_armlink.clock import FakeClock  # noqa: E402
+
+
+class RecordingSerial:
+    """pyserial's ``Serial`` as a log of what was done to it, in order."""
+
+    instances = []
+
+    def __init__(self, url=None, do_not_open=False):
+        object.__setattr__(self, "steps", [] if url is None else [("url", url, do_not_open)])
+        object.__setattr__(self, "fail", None)
+        RecordingSerial.instances.append(self)
+
+    def __setattr__(self, name, value):
+        self.steps.append((name, value))
+        object.__setattr__(self, name, value)
+
+    def open(self):
+        self.steps.append(("open",))
+        if self.fail is not None:
+            raise self.fail
+
+
+def fake_serial_module(fail=None):
+    module = types.ModuleType("serial")
+    RecordingSerial.instances = []
+
+    def make(*_a, **_k):
+        ser = RecordingSerial()
+        object.__setattr__(ser, "fail", fail)
+        return ser
+
+    def for_url(url, do_not_open=False):
+        ser = RecordingSerial(url, do_not_open)
+        object.__setattr__(ser, "fail", fail)
+        return ser
+
+    module.Serial = make
+    module.serial_for_url = for_url
+    return module
+
+
+class OpenRecipe(unittest.TestCase):
+    def test_dtr_and_rts_are_deasserted_before_the_port_is_named_and_opened(self):
+        with mock.patch.dict(sys.modules, {"serial": fake_serial_module()}):
+            transport = T.open_serial("COM7")
+        steps = RecordingSerial.instances[0].steps
+        names = [s[0] for s in steps]
+        self.assertEqual(names[:3], ["dtr", "rts", "port"])
+        self.assertEqual(steps[0], ("dtr", False))
+        self.assertEqual(steps[1], ("rts", False))
+        self.assertEqual(steps[2], ("port", "COM7"))
+        self.assertEqual(names[-1], "open")
+        self.assertIn(("exclusive", True), steps)
+        self.assertIn(("baudrate", T.LINK_BAUD), steps)
+        self.assertIn(("timeout", T.READ_TIMEOUT_S), steps)
+        self.assertNotIn(("dtr", True), steps)
+        self.assertNotIn(("rts", True), steps)
+        self.assertIs(transport.port, RecordingSerial.instances[0])
+
+    def test_a_feetech_bus_opens_at_one_megabaud(self):
+        with mock.patch.dict(sys.modules, {"serial": fake_serial_module()}):
+            T.open_serial("COM8", T.FEETECH_BAUD)
+        self.assertIn(("baudrate", 1_000_000), RecordingSerial.instances[0].steps)
+
+    def test_a_socket_url_is_opened_through_serial_for_url(self):
+        with mock.patch.dict(sys.modules, {"serial": fake_serial_module()}):
+            T.open_serial("socket://127.0.0.1:5000")
+        steps = RecordingSerial.instances[0].steps
+        self.assertEqual(steps[0], ("url", "socket://127.0.0.1:5000", True))
+        self.assertNotIn("port", [s[0] for s in steps])
+        self.assertEqual(steps[-1], ("open",))
+
+    def test_a_port_held_by_another_program_is_port_busy(self):
+        windows = OSError("could not open port 'COM7': PermissionError(13, 'Access is denied.', None, 5)")
+        posix = OSError(11, "Could not exclusively lock port /dev/ttyACM0: [Errno 11] Resource unavailable")
+        for error in (windows, posix):
+            with self.subTest(error=str(error)):
+                with mock.patch.dict(sys.modules, {"serial": fake_serial_module(fail=error)}):
+                    with self.assertRaises(T.PortBusy):
+                        T.open_serial("COM7")
+
+    def test_any_other_open_failure_stays_what_it_was(self):
+        missing = OSError("could not open port 'COM9': FileNotFoundError(2, 'The system cannot find the file')")
+        with mock.patch.dict(sys.modules, {"serial": fake_serial_module(fail=missing)}):
+            with self.assertRaises(OSError) as caught:
+                T.open_serial("COM9")
+        self.assertNotIsInstance(caught.exception, T.PortBusy)
+
+
+class NoPyserialNeeded(unittest.TestCase):
+    MODULES = ("__init__", "transport", "board_client", "clock")
+
+    def test_serial_is_imported_only_inside_open_serial(self):
+        for name in self.MODULES:
+            path = os.path.join(_ARMLINK, "edubotics_armlink", name + ".py")
+            with open(path, encoding="utf-8") as fh:
+                tree = ast.parse(fh.read())
+            for node in tree.body:
+                if isinstance(node, (ast.Import, ast.ImportFrom)):
+                    roots = [a.name.split(".")[0] for a in node.names] if isinstance(node, ast.Import) else \
+                        [(node.module or "").split(".")[0]]
+                    self.assertNotIn("serial", roots, f"{name}.py imports pyserial at module level")
+
+    def test_the_modules_import_without_pyserial(self):
+        paths = [os.path.join(_REPO, "native", "protocol"), _ARMLINK]
+        code = (f"import sys; sys.path[:0] = {paths!r}; sys.modules['serial'] = None; "
+                "import edubotics_armlink.board_client, edubotics_armlink.transport, edubotics_armlink.clock")
+        result = subprocess.run([sys.executable, "-I", "-c", code], capture_output=True, text=True, timeout=60)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+
+class OneWriter(unittest.TestCase):
+    """Review CI-21 for the serial side: the board client writes the port in exactly one place, and that
+    place holds a lock of its own, so the reader thread's re-sends and the engine-side calls never write
+    at the same time (pyserial's Windows write shares one OVERLAPPED structure per port)."""
+
+    def test_the_port_is_written_in_one_place_under_its_own_lock(self):
+        path = os.path.join(_ARMLINK, "edubotics_armlink", "board_client.py")
+        with open(path, encoding="utf-8") as fh:
+            tree = ast.parse(fh.read())
+        writes = []
+        for func in ast.walk(tree):
+            if not isinstance(func, ast.FunctionDef):
+                continue
+            for node in ast.walk(func):
+                if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                        and node.func.attr == "write" and ast.unparse(node.func.value) == "self._transport"):
+                    writes.append((func, node))
+        self.assertEqual(len(writes), 1, "one write path")
+        func, call = writes[0]
+        self.assertEqual(func.name, "_send")
+        guarded = [w for w in ast.walk(func) if isinstance(w, ast.With)
+                   and any(ast.unparse(item.context_expr) == "self._write_lock" for item in w.items)
+                   and any(node is call for node in ast.walk(w))]
+        self.assertTrue(guarded, "the write happens inside `with self._write_lock`")
+        port_uses = [n for n in ast.walk(tree) if isinstance(n, ast.Attribute) and n.attr == "port"
+                     and ast.unparse(n.value) == "self._transport"]
+        self.assertEqual(port_uses, [], "nothing reaches around the transport to its port")
+
+
+class Port:
+    """A pyserial-shaped port on a FakeClock: ``read`` returns what was queued, at its clock time."""
+
+    def __init__(self, clock):
+        self.clock = clock
+        self.chunks = []
+        self.baudrate = T.LINK_BAUD
+        self.dtr = False
+        self.rts = False
+        self.assignments = 0
+        self.lines = []
+
+    def __setattr__(self, name, value):
+        if name in ("dtr", "rts") and "lines" in self.__dict__:
+            self.lines.append((name, value, self.clock.monotonic_ns()))
+        if name == "baudrate" and "assignments" in self.__dict__:
+            object.__setattr__(self, "assignments", self.assignments + 1)
+        object.__setattr__(self, name, value)
+
+    @property
+    def in_waiting(self):
+        return len(self.chunks[0][1]) if self.chunks else 0
+
+    def read(self, size=1):
+        if not self.chunks:
+            self.clock.advance(T.READ_TIMEOUT_S)
+            return b""
+        at_ns, data = self.chunks.pop(0)
+        self.clock.now_ns = max(self.clock.now_ns, at_ns)
+        return data
+
+
+class TransportOnAPort(unittest.TestCase):
+    def setUp(self):
+        self.clock = FakeClock(1_000_000_000)
+        self.port = Port(self.clock)
+        self.transport = T.Transport(self.port, self.clock)
+
+    def test_the_arrival_stamp_is_the_clock_when_the_read_returned(self):
+        self.port.chunks.append((1_250_000_000, b"\x01\x02"))
+        self.assertEqual(self.transport.read_chunk(), (b"\x01\x02", 1_250_000_000))
+        self.assertEqual(self.transport.read_chunk(), (b"", 1_260_000_000))
+
+    def test_the_en_pulse_holds_rts_100_ms_with_dtr_deasserted(self):
+        self.transport.en_pulse()
+        t0 = 1_000_000_000
+        self.assertEqual(self.port.lines, [("dtr", False, t0), ("rts", True, t0), ("rts", False, t0 + 100_000_000)])
+
+    def test_the_baud_rate_changes_per_step_and_only_when_it_differs(self):
+        self.transport.set_baudrate(T.FEETECH_BAUD)
+        self.transport.set_baudrate(T.FEETECH_BAUD)
+        self.assertEqual(self.port.baudrate, 1_000_000)
+        self.assertEqual(self.port.assignments, 1)
+        self.transport.set_baudrate(T.LINK_BAUD)
+        self.assertEqual(self.port.baudrate, 2_000_000)
+
+
+class QueuePort:
+    """A port a test feeds from another thread; a read waits at most its timeout for the first chunk."""
+
+    def __init__(self):
+        self.q = queue.Queue()
+        self.timeout = T.READ_TIMEOUT_S
+        self.closed = False
+
+    @property
+    def in_waiting(self):
+        return 0
+
+    def read(self, size=1):
+        try:
+            item = self.q.get(timeout=self.timeout)
+        except queue.Empty:
+            return b""
+        if isinstance(item, Exception):
+            raise item
+        return item
+
+    def close(self):
+        self.closed = True
+
+
+class ReaderRealThread(unittest.TestCase):
+    """The one class with a real thread (FX-E3): it asserts order and hand-over, never a time bound."""
+
+    def test_the_reader_hands_over_every_chunk_in_order_and_reports_a_broken_port_once(self):
+        port = QueuePort()
+        transport = T.Transport(port)
+        chunks, errors, broke = [], [], threading.Event()
+        transport.start_reader(lambda data, at: data and chunks.append((data, at)),
+                               lambda exc: (errors.append(exc), broke.set()))
+        for k in range(5):
+            port.q.put(bytes([k + 1]))
+        port.q.put(OSError("unplugged"))
+        self.assertTrue(broke.wait(10), "the reader reported the broken port")
+        transport.close()
+        self.assertEqual([data for data, _at in chunks], [bytes([k + 1]) for k in range(5)])
+        stamps = [at for _data, at in chunks]
+        self.assertEqual(stamps, sorted(stamps))
+        self.assertEqual(len(errors), 1)
+        self.assertTrue(port.closed)
+
+    def test_stop_ends_the_thread(self):
+        port = QueuePort()
+        transport = T.Transport(port)
+        transport.start_reader(lambda data, at: None, lambda exc: None)
+        thread = transport._thread
+        transport.stop_reader()
+        thread.join(10)
+        self.assertFalse(thread.is_alive())
+
+
+if __name__ == "__main__":
+    unittest.main()

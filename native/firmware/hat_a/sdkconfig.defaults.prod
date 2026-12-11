@@ -1,0 +1,3 @@
+# prod: the pilot and school image (D-B11); no radio.
+CONFIG_BP_VARIANT=1
+# CONFIG_BT_ENABLED is not set

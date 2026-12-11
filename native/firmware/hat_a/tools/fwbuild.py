@@ -1,0 +1,492 @@
+# Copyright 2026 Sven Danil Borodun (EduBotics). All rights reserved.
+#
+# Proprietary and confidential. Licensed under the EduBotics End-User
+# Licence Agreement; see LICENSE at the repository root.
+"""Build and check the HAT (A) firmware inside the digest-pinned ESP-IDF image (spec B, B03).
+
+``build.sh`` runs this in the container with the repository's ``native/`` mounted read-only at
+``/src/native``, the variant's public key at ``/key/verification_pub.pem`` and the output folder at
+``/out``; never run it by hand. It stages the project (the portable core becomes the component
+``bp_core``, the key goes in as ``CONFIG_SECURE_BOOT_VERIFICATION_KEY``), builds it, checks the
+resolved configuration and the image description always, and on request: two builds at two
+container paths compared byte for byte (``--check-repro``), the map file free of radio libraries
+(``--map-check``), the public key's PEM text in the app and not in the bootloader (``--check-key``,
+the proof that the signature is checked on update only), and the guard vectors on the ESP32 under
+the image's QEMU (``--qemu-vectors``). Every outcome lands in ``/out/BUILD-MANIFEST.json``.
+
+The key is compiled as ESP-IDF's verifier reads it: the raw 64-byte X‖Y of the public point
+(``keys/verification_key.bin``). ``CONFIG_SECURE_BOOT_VERIFICATION_KEY`` names "a key file in raw
+binary format" and the app's ``esp_secure_boot_verify_ecdsa_signature_block`` refuses any other
+length, so a PEM there would build and then refuse every signed update. The public PEM goes to
+``/out/verification_pub.pem`` for ``sign_release.sh``.
+
+The checks are pure functions over files (``map_radio_sections``, ``key_locations``,
+``image_description``, ``resolved_config_problems``, ``compare_vector_runs``), tested on the host
+by ``test_native_hat_a_build.py``. Stdlib only.
+"""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import glob
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+
+PROJECT = "edubotics_hat_a"
+IMAGE = "espressif/idf@sha256:2b4f966c37eaedc19542b0637a5f850b2eff9478d8e858192aa0073d92c2dc91"
+VARIANTS = {"prod": 1, "bench": 2, "diag": 3}
+RADIO_LIBS = ("libnet80211", "libpp", "libcoexist", "libbtdm", "libwpa", "libphy")
+# A member of one of those archives named in the map file: linked into the image.
+RADIO_MEMBER = re.compile(r"(libnet80211|libpp|libcoexist|libbtdm\w*|libwpa\w*|libphy)\.a\(")
+# The appendix §8 options that must never be on, and the ones that must be, in the resolved sdkconfig.
+FORBIDDEN_ON = ("CONFIG_SECURE_BOOT", "CONFIG_SECURE_BOOT_V2_ENABLED", "CONFIG_SECURE_FLASH_ENC_ENABLED",
+                "CONFIG_BOOTLOADER_APP_ANTI_ROLLBACK", "CONFIG_ESP32_DISABLE_BASIC_ROM_CONSOLE",
+                "CONFIG_SECURE_SIGNED_ON_BOOT_NO_SECURE_BOOT")
+FORBIDDEN_PREFIX_ON = ("CONFIG_SECURE_UART_ROM_DL_MODE_",)
+REQUIRED_ON = ("CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE", "CONFIG_SECURE_SIGNED_APPS_NO_SECURE_BOOT",
+               "CONFIG_SECURE_SIGNED_APPS_ECDSA_SCHEME", "CONFIG_SECURE_SIGNED_ON_UPDATE_NO_SECURE_BOOT",
+               "CONFIG_ESP_CONSOLE_NONE", "CONFIG_APP_REPRODUCIBLE_BUILD")
+# The DER of an uncompressed P-256 SubjectPublicKeyInfo starts with this.
+P256_SPKI_PREFIX = bytes.fromhex("3059301306072a8648ce3d020106082a8648ce3d030107034200") + b"\x04"
+DESC_OFFSET = 288           # image header 24 + segment header 8 + esp_app_desc_t 256 (appendix §3.6)
+APP_DESC_OFFSET = 32        # esp_app_desc_t: magic word, then version at +16
+APP_DESC_MAGIC = 0xABCD5432
+FAMILY_LINE = re.compile(r"^family=(\S+) cases=(\d+) mismatches=(\d+) hash=([0-9a-f]{8})\s*$", re.M)
+UNIT_LINE = re.compile(r"^unit: (\d+) failures\s*$", re.M)
+RC_LINE = re.compile(r"^rc (\S+) (-?\d+)\s*$", re.M)
+INFO_LINE = re.compile(r"^(char_min=\S+ sizeof_long=\S+)", re.M)
+
+
+# ── pure checks (host-tested) ───────────────────────────────────────────────
+def sha256_file(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 16), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def pem_der(pem: bytes) -> bytes:
+    """The DER of a single PUBLIC KEY PEM; ValueError for anything else (a private key above all)."""
+    text = pem.decode("ascii")
+    if "PRIVATE" in text:
+        raise ValueError("a private key: only a public key may be compiled into the firmware")
+    lines = [ln.strip() for ln in text.strip().splitlines()]
+    if len(lines) < 3 or lines[0] != "-----BEGIN PUBLIC KEY-----" or lines[-1] != "-----END PUBLIC KEY-----":
+        raise ValueError("not a single PUBLIC KEY PEM")
+    return base64.b64decode("".join(lines[1:-1]), validate=True)
+
+
+def key_fingerprint(pem: bytes) -> str:
+    """sha256 of the DER of a P-256 public key (the BUILD-MANIFEST ``key``, §8.11's ``key_sha256``)."""
+    der = pem_der(pem)
+    if len(der) != len(P256_SPKI_PREFIX) + 64 or not der.startswith(P256_SPKI_PREFIX):
+        raise ValueError("not an uncompressed P-256 public key")
+    return hashlib.sha256(der).hexdigest()
+
+
+def map_radio_sections(map_text: str) -> dict:
+    """How often the map names a member of each radio library (0 everywhere = nothing linked)."""
+    counts = {lib: 0 for lib in RADIO_LIBS}
+    for match in RADIO_MEMBER.finditer(map_text):
+        name = match.group(1)
+        for lib in RADIO_LIBS:
+            if name.startswith(lib):
+                counts[lib] += 1
+                break
+    return counts
+
+
+def key_raw(pem: bytes) -> bytes:
+    """The 64-byte X‖Y of a P-256 public key: what CONFIG_SECURE_BOOT_VERIFICATION_KEY must hold."""
+    key_fingerprint(pem)  # a P-256 public key, or ValueError
+    return pem_der(pem)[-64:]
+
+
+def key_locations(pem: bytes, app: bytes, bootloader: bytes) -> dict:
+    """How often the compiled key (its raw X‖Y) occurs in the app and in the bootloader."""
+    needle = key_raw(pem)
+    return {"app": app.count(needle), "bootloader": bootloader.count(needle)}
+
+
+def image_description(app: bytes) -> dict:
+    """esp_app_desc_t's version and bp_image_desc_t at offset 288 (appendix protocol §3.6)."""
+    if len(app) < DESC_OFFSET + 16:
+        raise ValueError("image too short")
+    magic = int.from_bytes(app[APP_DESC_OFFSET:APP_DESC_OFFSET + 4], "little")
+    version = app[APP_DESC_OFFSET + 16:APP_DESC_OFFSET + 48].split(b"\0", 1)[0].decode("ascii", "replace")
+    d = app[DESC_OFFSET:DESC_OFFSET + 16]
+    return {
+        "app_desc_magic": magic,
+        "version": version,
+        "magic": d[0:4].decode("ascii", "replace"),
+        "build_number": int.from_bytes(d[4:8], "little"),
+        "variant": d[8],
+        "board_kind": d[9],
+        "proto_min": d[10],
+        "proto_max": d[11],
+    }
+
+
+def description_problems(desc: dict, variant: str, build_number: int) -> list:
+    problems = []
+    if desc["app_desc_magic"] != APP_DESC_MAGIC:
+        problems.append(f"esp_app_desc_t magic {desc['app_desc_magic']:#x}")
+    if desc["version"] != f"b{build_number}-{variant}":
+        problems.append(f"PROJECT_VER {desc['version']!r}")
+    if desc["magic"] != "EDBD":
+        problems.append(f"no bp_image_desc_t at offset {DESC_OFFSET} (magic {desc['magic']!r})")
+    if desc["build_number"] != build_number:
+        problems.append(f"image build number {desc['build_number']}")
+    if desc["variant"] != VARIANTS[variant]:
+        problems.append(f"image variant {desc['variant']}")
+    if desc["board_kind"] != 1:
+        problems.append(f"board kind {desc['board_kind']}")
+    if not 1 <= desc["proto_min"] <= desc["proto_max"]:
+        problems.append(f"protocol range {desc['proto_min']}..{desc['proto_max']}")
+    return problems
+
+
+def parse_sdkconfig(text: str) -> dict:
+    out = {}
+    for line in text.splitlines():
+        line = line.strip()
+        m = re.match(r"^(CONFIG_[A-Z0-9_]+)=(.*)$", line)
+        if m:
+            out[m.group(1)] = m.group(2)
+        m = re.match(r"^# (CONFIG_[A-Z0-9_]+) is not set$", line)
+        if m:
+            out[m.group(1)] = "n"
+    return out
+
+
+def resolved_config_problems(cfg: dict, variant: str) -> list:
+    problems = []
+    for option in FORBIDDEN_ON:
+        if cfg.get(option) == "y":
+            problems.append(f"{option}=y")
+    for option, value in cfg.items():
+        if value == "y" and option.startswith(FORBIDDEN_PREFIX_ON):
+            problems.append(f"{option}=y")
+    for option in REQUIRED_ON:
+        if cfg.get(option) != "y":
+            problems.append(f"{option} is not y")
+    if cfg.get("CONFIG_BP_VARIANT") != str(VARIANTS[variant]):
+        problems.append(f"CONFIG_BP_VARIANT={cfg.get('CONFIG_BP_VARIANT')} for {variant}")
+    if cfg.get("CONFIG_ESP32_REV_MIN_FULL") not in (None, "0"):
+        problems.append(f"CONFIG_ESP32_REV_MIN_FULL={cfg.get('CONFIG_ESP32_REV_MIN_FULL')} (every revision must boot)")
+    if variant != "bench" and cfg.get("CONFIG_BT_ENABLED") == "y":
+        problems.append("CONFIG_BT_ENABLED=y outside the bench variant")
+    return problems
+
+
+def parse_vector_run(text: str) -> dict:
+    """{families: {name: (cases, mismatches, hash)}, units: [failures], rcs: {name: rc}, info: str|None}."""
+    return {
+        "families": {m.group(1): (int(m.group(2)), int(m.group(3)), m.group(4)) for m in FAMILY_LINE.finditer(text)},
+        "units": [int(m.group(1)) for m in UNIT_LINE.finditer(text)],
+        "rcs": {m.group(1): int(m.group(2)) for m in RC_LINE.finditer(text)},
+        "info": (INFO_LINE.search(text).group(1) if INFO_LINE.search(text) else None),
+    }
+
+
+def compare_vector_runs(board: dict, host: dict, files: dict) -> list:
+    """Problems of a QEMU run against the host runner and the vector files ({family: file json}).
+
+    Every family must report 0 mismatches on the board; a family with a file must equal the file's
+    hash (the driver's outputs) and count; every family must equal the host runner's hash; the unit
+    checks must report 0 failures; every family must return 0."""
+    problems = []
+    if not board["families"]:
+        problems.append("the board printed no family")
+    for name, doc in files.items():
+        if name not in board["families"]:
+            problems.append(f"{name}: not run on the board")
+            continue
+        cases, mismatches, digest = board["families"][name]
+        if digest != doc["hash"]:
+            problems.append(f"{name}: board hash {digest} != file {doc['hash']}")
+        if cases != doc["count"]:
+            problems.append(f"{name}: board ran {cases} cases, the file has {doc['count']}")
+        if "servo_hash" in doc:
+            servo = board["families"].get(f"{name}_servo")
+            if servo is None or servo[2] != doc["servo_hash"]:
+                problems.append(f"{name}_servo: board hash {servo and servo[2]} != file {doc['servo_hash']}")
+    for name, (cases, mismatches, digest) in board["families"].items():
+        if mismatches:
+            problems.append(f"{name}: {mismatches} mismatches on the board")
+        theirs = host["families"].get(name)
+        if theirs is None:
+            problems.append(f"{name}: the host runner did not run it")
+        elif theirs[2] != digest or theirs[0] != cases:
+            problems.append(f"{name}: board hash {digest} ({cases}) != host {theirs[2]} ({theirs[0]})")
+    if not board["units"] or any(board["units"]):
+        problems.append(f"unit checks on the board: {board['units']}")
+    for name, rc in board["rcs"].items():
+        if rc != 0:
+            problems.append(f"{name}: returned {rc} on the board")
+    return problems
+
+
+# ── the container steps ─────────────────────────────────────────────────────
+SRC = "/src/native"
+OUT = "/out"
+
+
+def log(text):
+    print(f"[fwbuild] {text}", flush=True)
+
+
+def run(cmd, logname, cwd=None, timeout=None):
+    path = os.path.join(OUT, "logs", logname)
+    with open(path, "w", encoding="utf-8") as fh:
+        proc = subprocess.run(cmd, cwd=cwd, stdout=fh, stderr=subprocess.STDOUT, text=True, timeout=timeout)
+    if proc.returncode != 0:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            tail = fh.read()[-4000:]
+        raise SystemExit(f"[fwbuild] {' '.join(cmd[:3])} … failed (exit {proc.returncode}); "
+                         f"log logs/{logname}:\n{tail}")
+
+
+def stage(root, variant, key_path):
+    if os.path.exists(root):
+        shutil.rmtree(root)
+    proj = os.path.join(root, "proj")
+    skip = shutil.ignore_patterns("build", "tools", "qemu_vectors", "*.sh", "*.py", "__pycache__")
+    shutil.copytree(os.path.join(SRC, "firmware", "hat_a"), proj, ignore=skip)
+    shutil.copytree(os.path.join(SRC, "firmware", "core"), os.path.join(proj, "components", "bp_core", "core"),
+                    ignore=shutil.ignore_patterns("__pycache__"))
+    os.makedirs(os.path.join(proj, "keys"))
+    with open(key_path, "rb") as fh:
+        raw = key_raw(fh.read())
+    with open(os.path.join(proj, "keys", "verification_key.bin"), "wb") as fh:
+        fh.write(raw)
+    with open(os.path.join(proj, "sdkconfig.defaults.key"), "w", encoding="ascii") as fh:
+        fh.write('CONFIG_SECURE_BOOT_VERIFICATION_KEY="keys/verification_key.bin"\n')
+    return proj
+
+
+def idf_build(root, variant, build_number, git_sha, logname):
+    proj = os.path.join(root, "proj")
+    build = os.path.join(root, "build")
+    run(["idf.py", "-C", proj, "-B", build, f"-DSDKCONFIG={build}/sdkconfig",
+         f"-DSDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.defaults.{variant};sdkconfig.defaults.key",
+         f"-DBP_BUILD_NUMBER={build_number}", f"-DBP_VARIANT_NAME={variant}", f"-DBP_GIT_SHA={git_sha}", "build"],
+        logname)
+    return {
+        "app": os.path.join(build, f"{PROJECT}.bin"),
+        "bootloader": os.path.join(build, "bootloader", "bootloader.bin"),
+        "partition_table": os.path.join(build, "partition_table", "partition-table.bin"),
+        "ota_data": os.path.join(build, "ota_data_initial.bin"),
+        "flash_args": os.path.join(build, "flash_args"),
+        "map": os.path.join(build, f"{PROJECT}.map"),
+        "sdkconfig": os.path.join(build, "sdkconfig"),
+    }
+
+
+def copy_outputs(art):
+    names = {"app": f"{PROJECT}.bin", "bootloader": "bootloader.bin", "partition_table": "partition-table.bin",
+             "ota_data": "ota_data_initial.bin", "map": f"{PROJECT}.map", "sdkconfig": "sdkconfig.resolved"}
+    for key, name in names.items():
+        shutil.copyfile(art[key], os.path.join(OUT, name))
+    # flash_args for the flat output folder: the build's offsets, the files' own names.
+    lines = []
+    with open(art["flash_args"], encoding="utf-8") as fh:
+        for line in fh:
+            parts = line.split()
+            if len(parts) == 2 and parts[0].startswith("0x"):
+                lines.append(f"{parts[0]} {os.path.basename(parts[1])}")
+            else:
+                lines.append(line.rstrip("\n"))
+    with open(os.path.join(OUT, "flash_args"), "w", encoding="utf-8") as fh:
+        fh.write("\n".join(lines) + "\n")
+
+
+def qemu_vectors():
+    root = "/work_qemu"
+    if os.path.exists(root):
+        shutil.rmtree(root)
+    proj = os.path.join(root, "proj")
+    shutil.copytree(os.path.join(SRC, "firmware", "hat_a", "qemu_vectors"), proj)
+    main = os.path.join(proj, "main")
+    os.makedirs(os.path.join(main, "generated"))
+    for name in ("fbus.c", "fbus.h", "guards.c", "guards.h"):
+        shutil.copyfile(os.path.join(SRC, "firmware", "core", name), os.path.join(main, name))
+    for name in ("bp_arm_spec.h", "bp_codes.h"):
+        shutil.copyfile(os.path.join(SRC, "firmware", "core", "generated", name), os.path.join(main, "generated", name))
+    shutil.copyfile(os.path.join(SRC, "firmware", "host", "guard_vectors.c"), os.path.join(main, "guard_vectors.c"))
+    files = {}
+    chunks = ["/* the vector files, embedded by tools/fwbuild.py */\n#include <stddef.h>\n"]
+    table = []
+    for path in sorted(glob.glob(os.path.join(SRC, "protocol", "vectors", "guards", "*.json"))):
+        family = os.path.splitext(os.path.basename(path))[0]
+        with open(path, "rb") as fh:
+            data = fh.read()
+        files[family] = json.loads(data)
+        ident = re.sub(r"\W", "_", family)
+        body = ",".join(str(b) for b in data + b"\0")
+        chunks.append(f"static const char qv_{ident}[] = {{{body}}};\n")
+        table.append(f'    {{"{family}", qv_{ident}}},\n')
+    chunks.append("typedef struct { const char *family; const char *text; } qv_file_t;\n")
+    chunks.append("const qv_file_t qv_files[] = {\n" + "".join(table) + "};\n")
+    chunks.append("const size_t qv_files_count = sizeof qv_files / sizeof qv_files[0];\n")
+    with open(os.path.join(main, "qv_files.c"), "w", encoding="ascii") as fh:
+        fh.write("".join(chunks))
+    build = os.path.join(root, "build")
+    run(["idf.py", "-C", proj, "-B", build, "build"], "qemu_build.log")
+    run(["esptool", "--chip", "esp32", "merge-bin", "-o", os.path.join(root, "flash.bin"), "--fill-flash-size", "4MB",
+         "@flash_args"], "qemu_merge.log", cwd=build)
+    qemu = shutil.which("qemu-system-xtensa") or sorted(
+        glob.glob("/opt/esp/tools/qemu-xtensa/*/qemu/bin/qemu-system-xtensa"))[-1]
+    qlog = os.path.join(OUT, "logs", "qemu.log")
+    with open(qlog, "w", encoding="utf-8") as fh:
+        subprocess.run(["timeout", "900", qemu, "-nographic", "-no-reboot", "-machine", "esp32", "-drive",
+                        f"file={os.path.join(root, 'flash.bin')},if=mtd,format=raw"],
+                       stdout=fh, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
+    with open(qlog, encoding="utf-8", errors="replace") as fh:
+        board_text = fh.read().replace("\r", "")
+    # The host runner, the same source with the image's gcc: the reference for families without a file.
+    gv = os.path.join(root, "guard_vectors_host")
+    core = os.path.join(SRC, "firmware", "core")
+    run(["gcc", "-std=c11", "-O1", "-DBP_HOST_BUILD", "-I", core, os.path.join(core, "fbus.c"),
+         os.path.join(core, "guards.c"), os.path.join(SRC, "firmware", "host", "guard_vectors.c"), "-o", gv],
+        "host_runner_build.log")
+    host_text = []
+    board = parse_vector_run(board_text)
+    for family in board["families"]:
+        base = family[:-len("_servo")] if family.endswith("_servo") and family[:-len("_servo")] in files else family
+        if base != family:
+            continue  # reported by its parent family's run
+        args = [gv, family] + ([os.path.join(SRC, "protocol", "vectors", "guards", f"{family}.json")]
+                               if family in files else [])
+        proc = subprocess.run(args, capture_output=True, text=True)
+        host_text.append(proc.stdout)
+    host = parse_vector_run("".join(host_text))
+    problems = compare_vector_runs(board, host, files)
+    return problems, board
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--variant", choices=sorted(VARIANTS), required=True)
+    ap.add_argument("--build-number", type=int, required=True)
+    ap.add_argument("--git-sha", required=True)
+    ap.add_argument("--commit", required=True)
+    ap.add_argument("--key-kind", choices=("release", "scratch", "bench"), required=True)
+    ap.add_argument("--check-repro", action="store_true")
+    ap.add_argument("--map-check", action="store_true")
+    ap.add_argument("--check-key", action="store_true")
+    ap.add_argument("--qemu-vectors", action="store_true")
+    args = ap.parse_args(argv)
+    os.makedirs(os.path.join(OUT, "logs"), exist_ok=True)
+    key_path = "/key/verification_pub.pem"
+    with open(key_path, "rb") as fh:
+        pem = fh.read()
+    fingerprint = key_fingerprint(pem)
+    failures = []
+
+    log(f"build {args.variant} b{args.build_number} at /work_a")
+    stage("/work_a", args.variant, key_path)
+    art = idf_build("/work_a", args.variant, args.build_number, args.git_sha, "build_a.log")
+    manifest = {
+        "schema": "edubotics-firmware-build/1",
+        "board": "hat_a",
+        "variant": args.variant,
+        "build_number": args.build_number,
+        "fw_version": f"b{args.build_number}-{args.variant}",
+        "commit": args.commit,
+        "image": IMAGE,
+        "app_sha256": sha256_file(art["app"]),
+        "app_size": os.path.getsize(art["app"]),
+        "bootloader_sha256": sha256_file(art["bootloader"]),
+        "partition_table_sha256": sha256_file(art["partition_table"]),
+        "repro": "not_checked",
+        "map_check": "not_checked",
+        "key_check": "not_checked",
+        "qemu_vectors": "not_checked",
+        "key": fingerprint,
+        "key_kind": args.key_kind,
+    }
+    with open(art["sdkconfig"], encoding="utf-8") as fh:
+        problems = resolved_config_problems(parse_sdkconfig(fh.read()), args.variant)
+    with open(art["app"], "rb") as fh:
+        app = fh.read()
+    with open(art["bootloader"], "rb") as fh:
+        bootloader = fh.read()
+    problems += description_problems(image_description(app), args.variant, args.build_number)
+    manifest["config_check"] = "fail" if problems else "pass"
+    failures += problems
+    for p in problems:
+        log(f"CHECK FAILED: {p}")
+
+    if args.check_repro:
+        log("second build at /build/other/path")
+        stage("/build/other/path", args.variant, key_path)
+        art_b = idf_build("/build/other/path", args.variant, args.build_number, args.git_sha, "build_b.log")
+        pairs = {k: (sha256_file(art[k]), sha256_file(art_b[k])) for k in ("app", "bootloader", "partition_table")}
+        for k, (a, b) in pairs.items():
+            print(f"repro {k}: {a} {b}", flush=True)
+        manifest["repro"] = "identical" if all(a == b for a, b in pairs.values()) else "different"
+        if manifest["repro"] != "identical":
+            failures.append("the two builds differ")
+
+    if args.map_check:
+        with open(art["map"], encoding="utf-8", errors="replace") as fh:
+            counts = map_radio_sections(fh.read())
+        manifest["map_radio_sections"] = counts
+        print(f"map: linked sections from radio libraries: {sum(counts.values())} {counts}", flush=True)
+        if args.variant == "bench":
+            log("map check: the bench variant carries the radio by design; not judged")
+        else:
+            manifest["map_check"] = "pass" if sum(counts.values()) == 0 else "fail"
+            if manifest["map_check"] != "pass":
+                failures.append(f"radio libraries linked: {counts}")
+
+    if args.check_key:
+        where = key_locations(pem, app, bootloader)
+        manifest["key_locations"] = where
+        print(f"key: compiled public key in app {where['app']}x, in bootloader {where['bootloader']}x", flush=True)
+        manifest["key_check"] = "pass" if where["app"] >= 1 and where["bootloader"] == 0 else "fail"
+        if manifest["key_check"] != "pass":
+            failures.append(f"key locations {where}")
+
+    if args.qemu_vectors:
+        log("guard vectors under QEMU")
+        problems, board = qemu_vectors()
+        manifest["qemu_vectors"] = "fail" if problems else "pass"
+        manifest["qemu_families"] = {name: h for name, (_, _, h) in sorted(board["families"].items())}
+        manifest["qemu_info"] = board["info"]
+        for name, (cases, mismatches, digest) in sorted(board["families"].items()):
+            print(f"qemu family={name} cases={cases} mismatches={mismatches} hash={digest}", flush=True)
+        print(f"qemu info: {board['info']}", flush=True)
+        failures += problems
+        for p in problems:
+            log(f"QEMU: {p}")
+
+    copy_outputs(art)
+    shutil.copyfile(key_path, os.path.join(OUT, "verification_pub.pem"))
+    with open(os.path.join(OUT, "BUILD-MANIFEST.json"), "w", encoding="utf-8") as fh:
+        json.dump(manifest, fh, indent=2, sort_keys=True)
+        fh.write("\n")
+    print(f"app {manifest['app_sha256']}  bootloader {manifest['bootloader_sha256']}", flush=True)
+    for key in ("repro", "map_check", "key_check", "qemu_vectors", "config_check"):
+        print(f"{key}: {manifest[key]}", flush=True)
+    owner = os.environ.get("BP_HOST_UID"), os.environ.get("BP_HOST_GID")
+    if all(owner):
+        for dirpath, _dirs, files_ in os.walk(OUT):
+            for name in files_ + [""]:
+                os.chown(os.path.join(dirpath, name) if name else dirpath, int(owner[0]), int(owner[1]))
+    if failures:
+        print("FAILED: " + "; ".join(failures), file=sys.stderr, flush=True)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

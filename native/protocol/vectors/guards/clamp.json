@@ -1,0 +1,33 @@
+{
+"notice": "GENERATED — do not edit. Rendered by native/protocol/vectors/gen_guard_vectors.py from today's driver (native/protocol/reference_paths.py) and native/protocol/arm_spec.py.",
+"family": "clamp",
+"columns": ["margin", "start", "end", "tick", "slope"],
+"sweep": "commanded tick",
+"oracle": "the driver's rad_to_command_tick(tick_to_rad(tick, sign), sign, margin), sign ±1",
+"sweep_lo": -32767,
+"sweep_hi": 32767,
+"n_params": 1,
+"n_outputs": 1,
+"count": 393210,
+"hash": "a63ed1c6",
+"runs": [
+[0,-32767,0,0,0],
+[0,1,4095,1,1],
+[0,4096,32767,4095,0],
+[1,-32767,1,1,0],
+[1,2,4094,2,1],
+[1,4095,32767,4094,0],
+[127,-32767,127,127,0],
+[127,128,3968,128,1],
+[127,3969,32767,3968,0],
+[128,-32767,128,128,0],
+[128,129,3967,129,1],
+[128,3968,32767,3967,0],
+[129,-32767,129,129,0],
+[129,130,3966,130,1],
+[129,3967,32767,3966,0],
+[130,-32767,130,130,0],
+[130,131,3965,131,1],
+[130,3966,32767,3965,0]
+]
+}

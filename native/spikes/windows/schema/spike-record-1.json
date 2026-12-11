@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "edubotics-spike-record/1",
+  "title": "One Windows spike's record (spec B, appendix proofs §3.1)",
+  "$comment": "Read by native/spikes/windows/spike_common.py::validate_record, which applies this schema (the subset type/const/enum/pattern/min/max/required/properties/additionalProperties/items/$ref) and then the cross-field rules no JSON Schema keyword states: the record_id names the spike and the context kind; a github record carries runner_image and user ebspike1, a schoolpc record runner_image null and the user school-standard-user (never the account's name, which may name a person); the first check is <spike>.standard_user and passed; check ids are unique and start with the spike id; failed_checks lists, in order, exactly the checks whose ok is false; verdict is fail exactly when failed_checks is not empty; a record is at most 1 MiB. A record whose user_is_admin is true or whose integrity is not Medium is INVALID: such a run proves nothing about a school PC (the spike still writes it, as evidence of the misuse).",
+  "type": "object",
+  "required": ["schema", "spike", "record_id", "context", "checks", "metrics", "verdict", "failed_checks"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": {"const": "edubotics-spike-record/1"},
+    "spike": {"type": "string", "pattern": "^S(?:[0-9]{1,2}[a-c]?|-J|-CAM-[0-9])$"},
+    "record_id": {"type": "string", "pattern": "^S(?:[0-9]{1,2}[a-c]?|-J|-CAM-[0-9])-(?:github|schoolpc)-20[0-9]{6}-[0-9]{1,12}$"},
+    "context": {"$ref": "#/$defs/context"},
+    "checks": {"type": "array", "minItems": 1, "maxItems": 400, "items": {"$ref": "#/$defs/check"}},
+    "metrics": {"type": "object"},
+    "verdict": {"enum": ["pass", "fail"]},
+    "failed_checks": {"type": "array", "items": {"type": "string", "pattern": "^S[^.]*\\.[a-z0-9_]+$"}}
+  },
+  "$defs": {
+    "context": {
+      "type": "object",
+      "required": ["kind", "runner_image", "os_build", "edition", "user", "user_is_admin", "integrity", "python", "commit", "defender_realtime"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {"enum": ["github", "schoolpc"]},
+        "runner_image": {"type": ["string", "null"], "pattern": "^windows-[0-9]{4} [0-9A-Za-z.]+$"},
+        "os_build": {"type": "string", "pattern": "^10\\.0\\.[0-9]{5}(?:\\.[0-9]{1,6})?$"},
+        "edition": {"type": "string", "minLength": 1, "maxLength": 120},
+        "user": {"type": "string", "minLength": 1, "maxLength": 120},
+        "user_is_admin": {"const": false},
+        "integrity": {"const": "Medium"},
+        "python": {"type": "string", "pattern": "^3\\.13\\.[0-9]+$"},
+        "commit": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
+        "defender_realtime": {"type": ["boolean", "null"]}
+      }
+    },
+    "check": {
+      "type": "object",
+      "required": ["id", "expected", "observed", "ok", "detail"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {"type": "string", "pattern": "^S[^.]*\\.[a-z0-9_]+$"},
+        "expected": {"type": "string", "maxLength": 400},
+        "observed": {"type": "string", "maxLength": 400},
+        "ok": {"type": ["boolean", "null"]},
+        "detail": {"type": "string", "maxLength": 4000}
+      }
+    }
+  }
+}

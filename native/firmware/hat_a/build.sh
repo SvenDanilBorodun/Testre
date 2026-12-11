@@ -1,0 +1,114 @@
+#!/usr/bin/env bash
+# Copyright 2026 Sven Danil Borodun (EduBotics). All rights reserved.
+#
+# Proprietary and confidential. Licensed under the EduBotics End-User
+# Licence Agreement; see LICENSE at the repository root.
+#
+# Build the HAT (A) firmware in the digest-pinned ESP-IDF v6.1.1 image (spec B, B03; D-B3).
+# Local and on spike branches only, never in CI (owner Q-B1).
+#
+#   build.sh --variant prod|bench|diag [--check-repro] [--map-check] [--check-key] [--qemu-vectors]
+#            [--scratch-key | --bench-key <public key>]
+#
+# The verification key compiled into the image (CONFIG_SECURE_BOOT_VERIFICATION_KEY; checked on
+# update only, owner R2): prod and diag take native/firmware/keys/release_pub.pem, or, until the
+# owner has committed it, --scratch-key — a throwaway public key whose private half is never
+# written (it exists only in a pipe), in a temporary folder outside the repository; sign_release.sh
+# refuses such an image. bench takes --bench-key <the bench session's public key> (never committed;
+# a path inside the repository is refused). The outputs land in build/<variant>/ (gitignored):
+# the app, bootloader, partition table, OTA data, flash_args, the resolved sdkconfig, the map, logs
+# and BUILD-MANIFEST.json, which records every check's outcome. Exit 0 only when every check asked
+# for passed.
+set -euo pipefail
+
+IMAGE_REF="espressif/idf@sha256:2b4f966c37eaedc19542b0637a5f850b2eff9478d8e858192aa0073d92c2dc91"
+
+say() { printf 'build.sh: %s\n' "$*" >&2; }
+die() {
+    say "$*"
+    exit 2
+}
+usage() {
+    say "usage: build.sh --variant prod|bench|diag [--check-repro] [--map-check] [--check-key] [--qemu-vectors]"
+    say "                [--scratch-key | --bench-key <public key>]"
+    exit 64
+}
+
+HERE=$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+# shellcheck source=keypath.sh
+. "$HERE/keypath.sh"
+NATIVE=$(cd -P "$HERE/../.." && pwd -P)
+TOP=$(bp_work_tree "$HERE")
+
+VARIANT=""
+SCRATCH=0
+BENCH_KEY=""
+CHECKS=()
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --variant) [ $# -ge 2 ] || usage; VARIANT="$2"; shift 2 ;;
+        --check-repro | --map-check | --check-key | --qemu-vectors) CHECKS+=("$1"); shift ;;
+        --scratch-key) SCRATCH=1; shift ;;
+        --bench-key) [ $# -ge 2 ] || usage; BENCH_KEY="$2"; shift 2 ;;
+        *) usage ;;
+    esac
+done
+case "$VARIANT" in
+    prod | bench | diag) ;;
+    *) usage ;;
+esac
+[ "$SCRATCH" = 0 ] || [ -z "$BENCH_KEY" ] || die "--scratch-key and --bench-key exclude each other"
+
+# The key: never a private one, never one that should not be in this image.
+KEYDIR=""
+cleanup() { [ -z "$KEYDIR" ] || rm -rf "$KEYDIR"; }
+trap cleanup EXIT
+if [ "$SCRATCH" = 1 ]; then
+    KEY_KIND=scratch
+    KEYDIR=$(mktemp -d "${TMPDIR:-/tmp}/bp_scratch_key.XXXXXX")
+    KEYDIR=$(cd -P "$KEYDIR" && pwd -P)
+    bp_inside "$KEYDIR" "$TOP" && die "the temporary key folder lies inside the repository"
+    # The private half lives only in this pipe; only the public half is written.
+    openssl ecparam -name prime256v1 -genkey -noout 2>/dev/null |
+        openssl ec -pubout -out "$KEYDIR/pub.pem" 2>/dev/null || die "openssl could not make the scratch key"
+    KEYFILE="$KEYDIR/pub.pem"
+elif [ -n "$BENCH_KEY" ]; then
+    [ "$VARIANT" = bench ] || die "--bench-key is for the bench variant only (prod and diag carry the release key)"
+    KEY_KIND=bench
+    KEYFILE=$(bp_physical_path "$BENCH_KEY") || die "no such bench key"
+    bp_inside "$KEYFILE" "$TOP" && die "the bench key lies inside the repository: it is never committed"
+else
+    [ "$VARIANT" != bench ] || die "the bench variant needs --bench-key <public key> (or --scratch-key)"
+    KEY_KIND=release
+    KEYFILE="$NATIVE/firmware/keys/release_pub.pem"
+    [ -f "$KEYFILE" ] || die "native/firmware/keys/release_pub.pem is not committed yet: use --scratch-key"
+fi
+if grep -q "PRIVATE" "$KEYFILE"; then
+    die "that is a private key: only a public key is ever compiled into the firmware"
+fi
+
+command -v docker >/dev/null 2>&1 || die "docker is not installed"
+BUILD_NUMBER=$(tr -d '[:space:]' <"$HERE/BUILD_NUMBER")
+case "$BUILD_NUMBER" in '' | *[!0-9]*) die "BUILD_NUMBER is not a number" ;; esac
+GIT_SHA=$(git -C "$TOP" rev-parse HEAD)
+COMMIT="$GIT_SHA"
+[ -z "$(git -C "$TOP" status --porcelain -- native)" ] || COMMIT="$GIT_SHA-dirty"
+
+OUT="$HERE/build/$VARIANT"
+case "$OUT" in
+    */native/firmware/hat_a/build/prod | */native/firmware/hat_a/build/bench | */native/firmware/hat_a/build/diag) ;;
+    *) die "unexpected output folder" ;;
+esac
+rm -rf "$OUT"
+mkdir -p "$OUT"
+
+say "variant $VARIANT, build $BUILD_NUMBER, key $KEY_KIND, commit $COMMIT, checks: ${CHECKS[*]:-none}"
+docker run --rm \
+    -v "$NATIVE:/src/native:ro" \
+    -v "$KEYFILE:/key/verification_pub.pem:ro" \
+    -v "$OUT:/out" \
+    -e "BP_HOST_UID=$(id -u)" -e "BP_HOST_GID=$(id -g)" \
+    "$IMAGE_REF" \
+    python3 /src/native/firmware/hat_a/tools/fwbuild.py --variant "$VARIANT" --build-number "$BUILD_NUMBER" \
+    --git-sha "$GIT_SHA" --commit "$COMMIT" --key-kind "$KEY_KIND" ${CHECKS[@]+"${CHECKS[@]}"}
+say "outputs and BUILD-MANIFEST.json in $OUT"

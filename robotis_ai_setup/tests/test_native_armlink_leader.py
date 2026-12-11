@@ -1,0 +1,222 @@
+# Copyright 2026 Sven Danil Borodun (EduBotics). All rights reserved.
+#
+# Proprietary and confidential. Licensed under the EduBotics End-User
+# Licence Agreement; see LICENSE at the repository root.
+"""The leader's fingerprint, its sampling and the identity map (spec B, B13 acceptance 6; appendix protocol §6.5;
+owner Q-B2 / D-B20; FX-C9, FX-E10).
+
+A simulated leader (ids 11–16 on a bus of its own, ``feetech_sim.leader_arm``) in the state provisioning and a
+power cycle leave it — ``Max_Torque_Limit`` 0, RAM ``Torque_Limit`` 0, ``Torque_Enable`` 0 — passes; each single
+deviation is refused before PREPARE with its code, and in every case the leader's write log stays empty: the
+arm link reads, it never repairs. Time is the simulated bus's own clock.
+"""
+
+from __future__ import annotations
+
+import os
+import sys
+import unittest
+
+_REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+for _p in (os.path.join(_REPO, "native", "devboard"), os.path.join(_REPO, "native", "protocol"),
+           os.path.join(_REPO, "native", "armlink")):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
+
+from edubotics_armlink import leader as L  # noqa: E402
+from edubotics_armlink import leader_bus as lb  # noqa: E402
+from edubotics_armlink import mapping  # noqa: E402
+from edubotics_armlink.transport import Transport  # noqa: E402
+from edubotics_boardproto import arm_spec_gen as spec  # noqa: E402
+from edubotics_boardproto import convert, texts_de  # noqa: E402
+from edubotics_devboard import feetech_sim as fs  # noqa: E402
+
+HOME_TICKS = [convert.rad_to_tick(q, s) for q, s in zip(list(spec.HOME_JOINTS_RAD) + [spec.GRIPPER_OPEN_RAD],
+                                                         convert.JOINT_SIGNS)]
+
+
+class BusClock:
+    """The injected clock on a simulated bus's own time line."""
+
+    def __init__(self, bus):
+        self.bus = bus
+
+    def monotonic_ns(self):
+        return self.bus.clock.now_us * 1000
+
+    def sleep(self, seconds):
+        self.bus.clock.advance(int(round(seconds * 1e6)))
+
+
+def leader(present=HOME_TICKS):
+    bus = fs.leader_arm(state="provisioned", present=present)
+    clock = BusClock(bus)
+    return bus, lb.LeaderBus(Transport(bus.serial(timeout=0.01), clock), clock=clock), clock
+
+
+class LeaderFingerprint(unittest.TestCase):
+    def test_a_provisioned_power_cycled_leader_passes(self):
+        sim, bus, clock = leader()
+        for sid in L.LEADER_IDS:
+            self.assertEqual(sim.read_register(sid, 16, 2), 0)
+            self.assertEqual(sim.read_register(sid, 48, 2), 0)
+            self.assertEqual(sim.read_register(sid, 40), 0)
+        verdict, sample, action = L.prepare(bus, clock=clock)
+        self.assertEqual(verdict, L.OK)
+        self.assertEqual(sample.ok_mask, 0x3F)
+        self.assertEqual(list(sample.ticks), HOME_TICKS)
+        self.assertEqual(action, mapping.follower_radians(HOME_TICKS))
+        self.assertEqual(sim.write_log, [])
+
+    def deviation(self, sid, addr, value, size=1, **kw):
+        sim, bus, clock = leader()
+        sim.servo(sid).poke(addr, value, size)
+        verdict = L.fingerprint(bus, **kw)
+        self.assertEqual(sim.write_log, [], "the arm link never repairs a leader")
+        return verdict
+
+    def test_each_single_deviation_is_refused(self):
+        lo, hi = spec.LEADER_WINDOWS[2]
+        cases = [
+            ("factory Max_Torque_Limit", 13, 16, 1000, 2, "leader_fingerprint", "max_torque"),
+            ("a follower's Max_Torque_Limit", 14, 16, 800, 2, "leader_fingerprint", "max_torque"),
+            ("RAM Torque_Limit before the power cycle", 12, 48, 1000, 2, "leader_fingerprint", "torque_limit_ram"),
+            ("a foreign RAM write of Torque_Limit", 16, 48, 1, 2, "leader_fingerprint", "torque_limit_ram"),
+            ("Torque_Enable 1", 11, 40, 1, 1, "leader_torqued", ""),
+            ("wheel mode", 15, 33, 1, 1, "leader_fingerprint", "mode"),
+            ("multi-turn Phase bit 4", 12, 18, 0x10, 1, "leader_fingerprint", "phase"),
+            ("a window off by 5 ticks", 13, 9, lo + 5, 2, "leader_fingerprint", "window"),
+            ("a window off by 2 ticks", 13, 11, hi - 2, 2, "leader_fingerprint", "window"),
+            ("Response_Status_Level 0", 16, 8, 0, 1, "leader_fingerprint", "response_level"),
+        ]
+        for label, sid, addr, value, size, code, fp_code in cases:
+            with self.subTest(label):
+                verdict = self.deviation(sid, addr, value, size)
+                self.assertEqual((verdict.code, verdict.fp_code, verdict.sid), (code, fp_code, sid))
+
+    def test_a_window_within_one_tick_passes(self):
+        lo, _hi = spec.LEADER_WINDOWS[0]
+        self.assertEqual(self.deviation(11, 9, lo + 1, 2), L.OK)
+
+    def test_return_delay_is_judged_once_b9_has_read_register_7(self):
+        # As on the board: compiled out until the arm spec turns it on (FX-C9); the rule itself is proven.
+        self.assertFalse(spec.RETURN_DELAY_CHECKED)
+        self.assertEqual(self.deviation(14, 7, 250), L.OK)
+        verdict = self.deviation(14, 7, 250, check_return_delay=True)
+        self.assertEqual((verdict.fp_code, verdict.sid, verdict.read), ("return_delay", 14, 250))
+
+    def test_lock_is_not_checked(self):
+        # Register 55 is RAM, power-on 1 (FX-C9; finding 11 of §14.2).
+        for value in (0, 1):
+            with self.subTest(lock=value):
+                self.assertEqual(self.deviation(11, 55, value), L.OK)
+
+    def test_a_missing_servo(self):
+        sim, bus, _clock = leader()
+        sim.set_silent(15)
+        verdict = L.fingerprint(bus)
+        self.assertEqual((verdict.code, verdict.fp_code, verdict.sid), ("leader_fingerprint", "missing", 15))
+
+    def test_the_follower_on_the_leader_port(self):
+        sim = fs.v1_arm()
+        clock = BusClock(sim)
+        bus = lb.LeaderBus(Transport(sim.serial(timeout=0.01), clock), clock=clock)
+        self.assertEqual(L.fingerprint(bus).code, "follower_on_leader_port")
+        self.assertEqual(sim.write_log, [])
+
+    def test_out_of_range_names_the_joint(self):
+        # A limp leader whose mapped joint 4 lies 0.5 rad beyond the follower's window (FX-E10).
+        lo, _hi = L.follower_window_rad(3)
+        present = list(HOME_TICKS)
+        present[3] = convert.rad_to_tick(lo - 0.5, convert.JOINT_SIGNS[3])
+        sim, bus, clock = leader(present)
+        self.assertEqual(L.fingerprint(bus), L.OK)
+        verdict, _sample, action = L.prepare(bus, clock=clock)
+        self.assertEqual((verdict.code, verdict.joint), ("leader_out_of_range", 4))
+        self.assertLess(action[3], lo - 0.30)
+        self.assertIn("(Gelenk 4)", texts_de.sentence("leader_out_of_range", joint=verdict.joint))
+        self.assertEqual(sim.write_log, [])
+
+    def test_within_the_proximity_bound_is_in_range(self):
+        lo, _hi = L.follower_window_rad(3)
+        present = list(HOME_TICKS)
+        present[3] = convert.rad_to_tick(lo - 0.25, convert.JOINT_SIGNS[3])
+        _sim, bus, clock = leader(present)
+        self.assertEqual(L.prepare(bus, clock=clock)[0], L.OK)
+
+
+class LeaderSampling(unittest.TestCase):
+    def test_one_sync_read_with_its_stamps(self):
+        sim, bus, clock = leader()
+        before = len(sim.packets)
+        sample = L.sample(bus, clock)
+        self.assertEqual(len(sim.packets) - before, 1)
+        self.assertEqual(sim.packets[-1].instr, fs.SYNC_READ)
+        self.assertLess(sample.request_mono_ns, sample.arrival_mono_ns)
+        self.assertEqual(list(sample.ticks), HOME_TICKS)
+
+    def test_a_silent_servo_ends_the_chain(self):
+        sim, bus, clock = leader()
+        sim.set_silent(13)
+        sample = L.sample(bus, clock)
+        self.assertEqual(sample.ok_mask, 0b11)
+        self.assertEqual(sample.ticks[2:], (None,) * 4)
+        self.assertIsNone(mapping.follower_radians(sample.ticks))
+
+
+class ReplyPort:
+    """A port that answers every PING with ``reply`` (raw bytes) at once."""
+
+    def __init__(self, reply):
+        self.reply = reply
+        self.baudrate = 1_000_000
+        self._out = bytearray()
+
+    @property
+    def in_waiting(self):
+        return len(self._out)
+
+    def write(self, data):
+        self._out += self.reply
+        return len(data)
+
+    def read(self, size=1):
+        out = bytes(self._out[:size])
+        del self._out[:size]
+        return out
+
+    def reset_input_buffer(self):
+        self._out.clear()
+
+
+def status(sid, error=0, params=b""):
+    body = bytes([sid, len(params) + 2, error]) + params
+    return b"\xff\xff" + body + bytes([lb.checksum(body)])
+
+
+class LeaderBusReplies(unittest.TestCase):
+    def test_a_reply_with_a_wrong_checksum_is_no_reply(self):
+        sim, bus, _clock = leader()
+        sim.corrupt_replies(11, count=1)
+        self.assertFalse(bus.ping(11))
+        self.assertTrue(bus.ping(11), "the next reply is whole")
+        sim.corrupt_replies(12, count=1)
+        self.assertIsNone(bus.read(12, 3, 2))
+
+    def test_a_reply_from_another_id_is_not_the_servos(self):
+        clock = BusClock(fs.leader_arm())
+        bus = lb.LeaderBus(Transport(ReplyPort(status(12)), clock), clock=clock)
+        self.assertFalse(bus.ping(11))
+        self.assertTrue(bus.ping(12))
+
+
+class Mapping(unittest.TestCase):
+    def test_the_interim_map_is_the_identity_in_ticks(self):
+        for ticks in (HOME_TICKS, [1024, 2048, 4095, 796, 3072, 2048]):
+            with self.subTest(ticks=ticks):
+                rad = mapping.follower_radians(ticks)
+                self.assertEqual([convert.rad_to_tick(q, s) for q, s in zip(rad, convert.JOINT_SIGNS)], ticks)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,11 @@
+# Copyright 2026 Sven Danil Borodun (EduBotics). All rights reserved.
+#
+# Proprietary and confidential. Licensed under the EduBotics End-User
+# Licence Agreement; see LICENSE at the repository root.
+#
+# Spike S16's capture site (spec B, B04; spec C §3.1 S16): the FULL opencv-python at the WSL GUI's
+# pins (robotis_ai_setup/gui/requirements.lock), installed into a site directory of its own beside
+# the stack lock's opencv-python-headless. Spec C states that the headless wheel is built without
+# Media Foundation; S16 checks both sites. SPIKE-ONLY, like spike-lock-cp313-win.txt.
+opencv-python==5.0.0.93
+numpy==2.4.6

@@ -1,0 +1,11 @@
+menu "EduBotics board"
+
+    config BP_VARIANT
+        int "Build variant (1 prod, 2 bench, 3 diag)"
+        range 1 3
+        default 1
+        help
+            The firmware's build variant (D-B11), set by sdkconfig.defaults.<variant>; build.sh checks
+            the resolved value against the variant it was asked for.
+
+endmenu

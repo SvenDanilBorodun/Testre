@@ -28,8 +28,8 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
-ROOTS = ["physical_ai_tools", "open_manipulator", "robotis_ai_setup", "tools"]
-EXTENSIONS = {".py", ".js", ".jsx", ".mjs", ".css", ".cpp", ".hpp", ".h", ".sh"}
+ROOTS = ["physical_ai_tools", "open_manipulator", "robotis_ai_setup", "tools", "native"]
+EXTENSIONS = {".py", ".js", ".jsx", ".mjs", ".css", ".c", ".cpp", ".hpp", ".h", ".sh"}
 SKIP_DIRS = {"node_modules", "build", "dist", ".git", "__pycache__", "output"}
 HEAD_LINES = 30
 

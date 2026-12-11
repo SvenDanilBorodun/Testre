@@ -1,0 +1,59 @@
+{
+ "schema": "edubotics-spike-record/1",
+ "spike": "S11",
+ "record_id": "S11-github-20261201-1",
+ "context": {
+  "kind": "github",
+  "runner_image": "windows-2025 20261130.1.0",
+  "os_build": "10.0.26100.7171",
+  "edition": "ServerDatacenter",
+  "user": "ebspike1",
+  "user_is_admin": false,
+  "integrity": "Medium",
+  "python": "3.13.18",
+  "commit": "0000000000000000000000000000000000000000",
+  "defender_realtime": false
+ },
+ "checks": [
+  {
+   "id": "S11.standard_user",
+   "expected": "standard_user (no Administrators group in the token, Medium integrity)",
+   "observed": "standard_user",
+   "ok": true,
+   "detail": "user ebspike1; Administrators in token: no; integrity RID 0x2000"
+  },
+  {
+   "id": "S11.timers_p99_2ms",
+   "expected": "a primitive keeps 30 Hz and 100 Hz within ±2 ms at p99",
+   "observed": "sleep/optout_timer_1ms: 33.3 ms p99 0.62 ms, 10.0 ms p99 0.71 ms",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "id": "S11.xproc_monotonic_bracket",
+   "expected": "0 child stamps outside the parent's bracket",
+   "observed": "0 of 10000 outside (rtt p99 41.0 us)",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "id": "S11.ipc_copies_kept_contrast",
+   "expected": "no EOF while the parent keeps its copies",
+   "observed": "blocked",
+   "ok": null,
+   "detail": "P41's contrast: with the station's copies open a dead peer is never seen"
+  },
+  {
+   "id": "S11.spike_completed",
+   "expected": "the spike ran to its end",
+   "observed": "completed",
+   "ok": true,
+   "detail": ""
+  }
+ ],
+ "metrics": {
+  "example": "an EXAMPLE of the record shape, not a result: the numbers are made up"
+ },
+ "verdict": "pass",
+ "failed_checks": []
+}

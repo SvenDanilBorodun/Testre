@@ -127,9 +127,12 @@ jobs:
           done
           python -m compileall -q "${ROOTS[@]}"
       - name: Unit tests
+        # Every module `unittest discover -s tests` loads except the test_native_* ones, which
+        # run in native-tests (2026-12-11): one predicate splits the suite, and
+        # tests/test_ci_unit_test_partition.py holds the two parts to every module once.
         run: |
           cd robotis_ai_setup
-          python -m unittest discover -s tests -v
+          python ../.github/scripts/unit_test_partition.py main
 
       - name: Cloud API unit tests
         # Tests stub fastapi/supabase/huggingface_hub via sys.modules so
@@ -1767,3 +1770,44 @@ jobs:
         run: |
           python -m pip install --quiet zizmor==1.25.2
           zizmor --no-progress --min-severity low .github/workflows/
+
+  native-tests:
+    # The native app's deps-free tests, robotis_ai_setup/tests/test_native_*.py (C compiles,
+    # the soft board, the protocol and kernel vectors): the other part of python-tests'
+    # „Unit tests" (owner decision 2026-12-11). Run there, round 1 took that step from
+    # ~10.5 to 26.6 min and the job past its 45-minute limit. ONE predicate splits the suite
+    # (.github/scripts/unit_test_partition.py); tests/test_ci_unit_test_partition.py holds
+    # the two parts to every module once. A branch without native modules passes the part
+    # with a notice (release/2.41's own ci.yml has no such job). At the end of the file:
+    # tests/test_pi_firewall_netns.py reads python-tests as the text up to shell-lint.
+    runs-on: ubuntu-latest
+    # 40: these modules took ~16 min on the 4-vCPU public runner (PR #106's 26.6-min step
+    # minus main's ~10.5) and 292 s on an Apple M-series; 2.5x. One process runs them, so a
+    # 2-vCPU private runner costs little more.
+    timeout-minutes: 40
+    env:
+      # test_native_rail_fixture.py: every float of the rail fixture bit-equal (C4-0R
+      # acceptance 1); exactly 1 makes one that is not fail.
+      EDUBOTICS_REQUIRE_EXACT_RAIL_FIXTURE: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"  # python-tests' interpreter: the same suite, the same floor
+      - name: Install test dependencies
+        run: |
+          python -m pip install pip==26.3
+          # Each at python-tests' version (tests/test_ci_supply_chain_pins.py): pyyaml (the
+          # CI-shape tests), numpy (the rail fixture's producers), cryptography (the firmware
+          # signing test), av + pyarrow (the spike probes; without them two tests skip).
+          python -m pip install pyyaml==6.0.3 numpy==1.26.4 cryptography==50.0.2 av==15.1.0 pyarrow==25.0.0
+      - name: The C compiler the host build uses
+        # hostbuild.need_compiler FAILS, never skips, under GITHUB_ACTIONS without one
+        # (review CI-20); this names the runner's compiler in the log.
+        run: ${CC:-cc} --version
+      - name: Native unit tests
+        run: |
+          cd robotis_ai_setup
+          python ../.github/scripts/unit_test_partition.py native

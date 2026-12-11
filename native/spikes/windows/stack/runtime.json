@@ -1,0 +1,12 @@
+{
+  "schema": "edubotics-spike-runtime/1",
+  "$comment": "The interpreter every Windows spike runs on (spec B, B04): the ONE base spec C pins for the app (python.pin, owner OQ-C1: python-build-standalone >= 3.13.18), here as a spike-only pin until C4-01 writes python.pin. The harness and the school-PC kit download it, refuse any other bytes and unpack it with Windows' tar.exe. Moving it: a newer release's SHA256SUMS line for the same file name pattern, checked against the downloaded archive.",
+  "implementation": "python-build-standalone",
+  "version": "3.13.18",
+  "release": "20261201",
+  "file": "cpython-3.13.18+20261201-x86_64-pc-windows-msvc-install_only_stripped.tar.gz",
+  "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261201/cpython-3.13.18%2B20261201-x86_64-pc-windows-msvc-install_only_stripped.tar.gz",
+  "sha256": "cf57a88854708ab4db73fbc025cad94bc690edf199302e64c6dcad5723417382",
+  "archive_root": "python",
+  "checked": "2026-12-08: the release's SHA256SUMS names this hash for the file, and the downloaded archive (22 395 253 bytes) hashes to it"
+}

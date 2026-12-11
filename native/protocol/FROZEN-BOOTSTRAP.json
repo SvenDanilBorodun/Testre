@@ -1,0 +1,521 @@
+{
+ "bits": {
+  "features": {
+   "onboard_teleop": 1,
+   "tracker": 0
+  }
+ },
+ "codes": {
+  "probe": {
+   "all_silent": 215,
+   "band": 207,
+   "edge_at_boot": 208,
+   "extra_ids_present": 217,
+   "leader_ids_present": 216,
+   "max_torque": 209,
+   "missing": 201,
+   "mode": 204,
+   "model": 202,
+   "ok": 200,
+   "overload_torque": 211,
+   "phase": 205,
+   "protection_current": 210,
+   "read_failed": 203,
+   "response_level": 213,
+   "return_delay": 212,
+   "torque_limit_ram": 218,
+   "window": 206
+  },
+  "refusal": {
+   "app_too_old": 31,
+   "bad_length": 22,
+   "firmware_too_old": 32,
+   "not_in_variant": 29,
+   "session": 20,
+   "unknown_type": 23,
+   "update_only_session": 38
+  },
+  "result_ok": 0
+ },
+ "enums": {
+  "board_kind": {
+   "hat_a": 1
+  },
+  "host_kind": {
+   "armlink": 1,
+   "bench": 3,
+   "provisioning": 2,
+   "update_only": 4
+  },
+  "kernel_state": {
+   "boot_probing": 0,
+   "bus_silent": 1,
+   "hold": 4,
+   "limp": 3,
+   "mixed_torque": 5,
+   "moving": 6,
+   "passthrough": 10,
+   "provision_fault": 2,
+   "setpoint": 9,
+   "stopping": 7,
+   "teleop": 8,
+   "update": 11
+  },
+  "ota_state": {
+   "pending_verify": 1,
+   "rolled_back": 2,
+   "valid": 0
+  },
+  "variant": {
+   "bench": 2,
+   "diag": 3,
+   "prod": 1
+  }
+ },
+ "framing": {
+  "cobs": "shortest",
+  "crc_init": 4294967295,
+  "crc_poly_reflected": 3988292384,
+  "crc_size": 4,
+  "crc_xorout": 4294967295,
+  "delimiter": 0,
+  "fver": 1,
+  "header_size": 6,
+  "max_encoded": 1100,
+  "max_payload": 1024
+ },
+ "golden_probe_wire": "0003010101020409454442507da4dff200",
+ "messages": [
+  {
+   "dir": "H2B",
+   "family": "board",
+   "fields": [
+    {
+     "const": "EDBP",
+     "count": 4,
+     "kind": "char",
+     "name": "magic",
+     "offset": 0,
+     "size": 4
+    }
+   ],
+   "id": 1,
+   "name": "PROBE",
+   "size": 4,
+   "size_kind": "F"
+  },
+  {
+   "dir": "H2B",
+   "family": "board",
+   "fields": [
+    {
+     "kind": "scalar",
+     "name": "proto",
+     "offset": 0,
+     "size": 1,
+     "type": "u8"
+    },
+    {
+     "kind": "scalar",
+     "name": "host_kind",
+     "offset": 1,
+     "size": 1,
+     "type": "u8"
+    },
+    {
+     "kind": "scalar",
+     "name": "session_nonce",
+     "offset": 2,
+     "size": 4,
+     "type": "u32"
+    }
+   ],
+   "id": 2,
+   "name": "HELLO",
+   "size": 6,
+   "size_kind": "F"
+  },
+  {
+   "dir": "H2B",
+   "family": "board",
+   "fields": [
+    {
+     "kind": "scalar",
+     "name": "session_nonce",
+     "offset": 0,
+     "size": 4,
+     "type": "u32"
+    }
+   ],
+   "id": 3,
+   "name": "HEARTBEAT",
+   "size": 4,
+   "size_kind": "F"
+  },
+  {
+   "dir": "B2H",
+   "family": "board",
+   "fields": [
+    {
+     "const": "EDBA",
+     "count": 4,
+     "kind": "char",
+     "name": "magic",
+     "offset": 0,
+     "size": 4
+    },
+    {
+     "kind": "scalar",
+     "name": "board_kind",
+     "offset": 4,
+     "size": 1,
+     "type": "u8"
+    },
+    {
+     "kind": "scalar",
+     "name": "proto_min",
+     "offset": 5,
+     "size": 1,
+     "type": "u8"
+    },
+    {
+     "kind": "scalar",
+     "name": "proto_max",
+     "offset": 6,
+     "size": 1,
+     "type": "u8"
+    },
+    {
+     "kind": "scalar",
+     "name": "variant",
+     "offset": 7,
+     "size": 1,
+     "type": "u8"
+    },
+    {
+     "kind": "scalar",
+     "name": "build_number",
+     "offset": 8,
+     "size": 4,
+     "type": "u32"
+    },
+    {
+     "count": 6,
+     "kind": "bytes",
+     "name": "mac",
+     "offset": 12,
+     "size": 6
+    }
+   ],
+   "id": 65,
+   "name": "PROBE_ACK",
+   "size": 18,
+   "size_kind": "F"
+  },
+  {
+   "dir": "B2H",
+   "family": "board",
+   "fields": [
+    {
+     "kind": "scalar",
+     "name": "proto_accepted",
+     "offset": 0,
+     "size": 1,
+     "type": "u8"
+    },
+    {
+     "kind": "scalar",
+     "name": "refuse_code",
+     "offset": 1,
+     "size": 2,
+     "type": "u16"
+    },
+    {
+     "kind": "scalar",
+     "name": "session_nonce",
+     "offset": 3,
+     "size": 4,
+     "type": "u32"
+    },
+    {
+     "kind": "scalar",
+     "name": "variant",
+     "offset": 7,
+     "size": 1,
+     "type": "u8"
+    },
+    {
+     "count": 16,
+     "kind": "char",
+     "name": "fw_version",
+     "offset": 8,
+     "size": 16
+    },
+    {
+     "count": 20,
+     "kind": "bytes",
+     "name": "git_sha",
+     "offset": 24,
+     "size": 20
+    },
+    {
+     "kind": "scalar",
+     "name": "build_number",
+     "offset": 44,
+     "size": 4,
+     "type": "u32"
+    },
+    {
+     "kind": "scalar",
+     "name": "chip_rev",
+     "offset": 48,
+     "size": 2,
+     "type": "u16"
+    },
+    {
+     "count": 6,
+     "kind": "bytes",
+     "name": "mac",
+     "offset": 50,
+     "size": 6
+    },
+    {
+     "kind": "scalar",
+     "name": "reset_reason",
+     "offset": 56,
+     "size": 1,
+     "type": "u8"
+    },
+    {
+     "kind": "scalar",
+     "name": "boot_count",
+     "offset": 57,
+     "size": 4,
+     "type": "u32"
+    },
+    {
+     "kind": "scalar",
+     "name": "uptime_ms",
+     "offset": 61,
+     "size": 4,
+     "type": "u32"
+    },
+    {
+     "kind": "scalar",
+     "name": "ota_state",
+     "offset": 65,
+     "size": 1,
+     "type": "u8"
+    },
+    {
+     "kind": "scalar",
+     "name": "kernel_state",
+     "offset": 66,
+     "size": 1,
+     "type": "u8"
+    },
+    {
+     "kind": "scalar",
+     "name": "torque_mask",
+     "offset": 67,
+     "size": 1,
+     "type": "u8"
+    },
+    {
+     "kind": "scalar",
+     "name": "probe_code",
+     "offset": 68,
+     "size": 2,
+     "type": "u16"
+    },
+    {
+     "kind": "scalar",
+     "name": "seen_ids",
+     "offset": 70,
+     "size": 4,
+     "type": "u32"
+    },
+    {
+     "kind": "scalar",
+     "name": "n_servos",
+     "offset": 74,
+     "size": 1,
+     "type": "u8"
+    },
+    {
+     "count": 6,
+     "kind": "group",
+     "name": "servos",
+     "offset": 75,
+     "record": [
+      {
+       "kind": "scalar",
+       "name": "id",
+       "offset": 0,
+       "size": 1,
+       "type": "u8"
+      },
+      {
+       "kind": "scalar",
+       "name": "present",
+       "offset": 1,
+       "size": 1,
+       "type": "u8"
+      },
+      {
+       "kind": "scalar",
+       "name": "model",
+       "offset": 2,
+       "size": 2,
+       "type": "u16"
+      },
+      {
+       "kind": "scalar",
+       "name": "fw_major",
+       "offset": 4,
+       "size": 1,
+       "type": "u8"
+      },
+      {
+       "kind": "scalar",
+       "name": "fw_minor",
+       "offset": 5,
+       "size": 1,
+       "type": "u8"
+      },
+      {
+       "kind": "scalar",
+       "name": "angular_resolution",
+       "offset": 6,
+       "size": 1,
+       "type": "u8"
+      },
+      {
+       "kind": "scalar",
+       "name": "fp_code",
+       "offset": 7,
+       "size": 2,
+       "type": "u16"
+      },
+      {
+       "kind": "scalar",
+       "name": "fp_register",
+       "offset": 9,
+       "size": 1,
+       "type": "u8"
+      },
+      {
+       "kind": "scalar",
+       "name": "fp_read",
+       "offset": 10,
+       "size": 2,
+       "type": "u16"
+      },
+      {
+       "kind": "scalar",
+       "name": "fp_expected",
+       "offset": 12,
+       "size": 2,
+       "type": "u16"
+      }
+     ],
+     "size": 84
+    },
+    {
+     "kind": "scalar",
+     "name": "boot_id",
+     "offset": 159,
+     "size": 4,
+     "type": "u32"
+    },
+    {
+     "count": 8,
+     "kind": "bytes",
+     "name": "schema_hash",
+     "offset": 163,
+     "size": 8
+    },
+    {
+     "kind": "scalar",
+     "name": "features",
+     "offset": 171,
+     "size": 4,
+     "type": "u32"
+    }
+   ],
+   "id": 66,
+   "name": "HELLO_ACK",
+   "size": 175,
+   "size_kind": "E"
+  },
+  {
+   "dir": "B2H",
+   "family": "board",
+   "fields": [
+    {
+     "kind": "scalar",
+     "name": "cmd_id",
+     "offset": 0,
+     "size": 4,
+     "type": "u32"
+    },
+    {
+     "kind": "scalar",
+     "name": "result",
+     "offset": 4,
+     "size": 2,
+     "type": "u16"
+    },
+    {
+     "kind": "scalar",
+     "name": "detail",
+     "offset": 6,
+     "size": 2,
+     "type": "u16"
+    }
+   ],
+   "id": 69,
+   "name": "ACK",
+   "size": 8,
+   "size_kind": "F"
+  },
+  {
+   "dir": "B2H",
+   "family": "board",
+   "fields": [
+    {
+     "kind": "scalar",
+     "name": "code",
+     "offset": 0,
+     "size": 2,
+     "type": "u16"
+    },
+    {
+     "kind": "scalar",
+     "name": "related_type",
+     "offset": 2,
+     "size": 1,
+     "type": "u8"
+    },
+    {
+     "kind": "scalar",
+     "name": "reserved",
+     "offset": 3,
+     "size": 1,
+     "type": "u8"
+    },
+    {
+     "kind": "scalar",
+     "name": "related_cmd_id",
+     "offset": 4,
+     "size": 4,
+     "type": "u32"
+    }
+   ],
+   "id": 79,
+   "name": "ERROR",
+   "size": 8,
+   "size_kind": "F"
+  }
+ ]
+}

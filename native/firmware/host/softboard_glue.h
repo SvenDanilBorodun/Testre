@@ -1,0 +1,49 @@
+/*
+ * Copyright 2026 Sven Danil Borodun (EduBotics). All rights reserved.
+ *
+ * Proprietary and confidential. Licensed under the EduBotics End-User
+ * Licence Agreement; see LICENSE at the repository root.
+ */
+/* The board core with the kernel, behind flat entry points (host only); see softboard_glue.c. */
+#ifndef BP_SOFTBOARD_GLUE_H
+#define BP_SOFTBOARD_GLUE_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#include "monitor.h"
+
+#define BP_SB_VIEW_WORDS 17
+
+typedef int64_t (*bp_sb_now_fn)(void);
+typedef void (*bp_sb_write_fn)(const uint8_t *data, size_t n);
+typedef size_t (*bp_sb_recv_fn)(uint8_t *buf, size_t n, int64_t deadline_us, int64_t *first_byte_us);
+typedef int (*bp_sb_io0_fn)(void);
+
+typedef struct bp_sb bp_sb_t;
+
+bp_sb_t *bp_sb_new(void);
+void bp_sb_free(bp_sb_t *sb);
+/* A fresh board (a power-on or a reset): attach = 1 carries the kernel (prod and bench). The first
+ * bus tick runs the read-only boot probe. */
+void bp_sb_init(bp_sb_t *sb, bp_sb_now_fn now, bp_sb_write_fn link_write, bp_sb_write_fn bus_send,
+                bp_sb_recv_fn bus_recv, bp_sb_io0_fn io0, uint32_t boot_id, uint32_t boot_count, uint32_t reset_reason,
+                int attach);
+void bp_sb_link_rx(bp_sb_t *sb, const uint8_t *data, size_t n);
+void bp_sb_bus_tick(bp_sb_t *sb);
+int bp_sb_lock_errors(const bp_sb_t *sb);
+/* [initialised, state, mode, torque_mask, torque_read_mask, latch, key_down, cycle, bus_progress,
+ *  flash_epoch, queued, goal[6]] */
+void bp_sb_view(bp_sb_t *sb, int32_t out[BP_SB_VIEW_WORDS]);
+int bp_sb_flash_request(bp_sb_t *sb);
+int bp_sb_flash_poll(bp_sb_t *sb);
+void bp_sb_flash_begin(bp_sb_t *sb);
+void bp_sb_flash_end(bp_sb_t *sb);
+bp_monitor_t *bp_sb_monitor_new(void);
+void bp_sb_monitor_free(bp_monitor_t *m);
+int bp_sb_monitor_sample(bp_monitor_t *m, uint32_t bus_progress, uint32_t flash_epoch, int64_t now_us,
+                         uint32_t kernel_state);
+int bp_sb_exec_jump(const int32_t *ticks, const int64_t *t_us, int n, const int64_t *sample_us, int m,
+                    int32_t *out);
+
+#endif /* BP_SOFTBOARD_GLUE_H */

@@ -1,0 +1,29 @@
+{
+  "schema": "edubotics-spike-groups/1",
+  "$comment": "Which spike runs in which group, in this order, with which bound, where it runs (runs_in) and where a record is required (records_required_in, appendix proofs §3.3: a spike without a school-PC part needs no school-PC record). A companion runs as the harness's second standard user at the same time as its spike (github only: the school-PC kit cannot create a user). Read by run_as_standard_user.ps1, schoolpc/run_all.ps1, spike_common.py summarize and the tests. B05 adds the sandbox group's spikes.",
+  "groups": {
+    "platform": [
+      {"spike": "S11", "script": "s11_timers.py", "timeout_s": 2400,
+       "runs_in": ["github", "schoolpc"], "records_required_in": ["github", "schoolpc"],
+       "companion": {"user": "ebspike2", "args": ["--role", "third"], "timeout_s": 1800}},
+      {"spike": "S12", "script": "s12_session_cookie.py", "timeout_s": 900,
+       "runs_in": ["github", "schoolpc"], "records_required_in": ["github", "schoolpc"],
+       "companion": {"user": "ebspike2", "args": ["--role", "foreign"], "timeout_s": 900}},
+      {"spike": "S13a", "script": "s13_serial.py", "timeout_s": 600,
+       "runs_in": ["github", "schoolpc"], "records_required_in": ["github", "schoolpc"]}
+    ],
+    "stack": [
+      {"spike": "S7", "script": "s07_stack_imports.py", "timeout_s": 3000,
+       "runs_in": ["github", "schoolpc"], "records_required_in": ["github"]},
+      {"spike": "S8", "script": "s08_install_size.py", "timeout_s": 2400,
+       "runs_in": ["github"], "records_required_in": ["github"]},
+      {"spike": "S9", "script": "s09_paths.py", "timeout_s": 900,
+       "runs_in": ["github"], "records_required_in": ["github"]},
+      {"spike": "S10", "script": "s10_daten_concurrency.py", "timeout_s": 3000,
+       "runs_in": ["github", "schoolpc"], "records_required_in": ["github", "schoolpc"]},
+      {"spike": "S16", "script": "s16_msmf.py", "timeout_s": 1500,
+       "runs_in": ["github", "schoolpc"], "records_required_in": ["github", "schoolpc"]}
+    ],
+    "sandbox": []
+  }
+}

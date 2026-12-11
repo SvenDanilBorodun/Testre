@@ -1,0 +1,88 @@
+# Key custody — the owner's keys for the native arm kit
+
+The runbook for every signing key of the native product (spec B, B03; owner Q-B3, R2; D-B12, D-B13,
+D-B19). B10 adds the pilot signing steps and the passthrough's use; spec C adds the app update key's
+procedure in its own section below. English, like every bench document.
+
+## The keys
+
+| Key | Algorithm | Signs | First needed | Public half |
+|---|---|---|---|---|
+| Firmware release key | ECDSA P-256 | pilot firmware images (`sign_release.sh --channel pilot`, B10) | public half at B10 (gate `OWNER-KEYS`), first signature at gate `PILOT-FW-1` | `native/firmware/keys/release_pub.pem` |
+| Provisioning-authority key | ECDSA P-256 | the board's single-use passthrough challenge, for a servo swap on an assembled kit (B10, B11) | B10 / B11 | `native/firmware/keys/provision_authority_pub.pem` |
+| App update-manifest key | Ed25519 | the native app's update manifest (spec C, C7-02, gate `OWNER-UPDATE-KEY`) | spec C | spec C decides |
+| Bench key | ECDSA P-256 | bench images for one bench session (P7's 50 update images) | the session | never committed |
+
+The first three are the owner's, held offline. The bench key is a session key: made at the bench,
+used for that session's images, discarded after; it is never a release key and never signs a pilot.
+
+B03 needs none of them: `diag` and `bench` images are flashed unsigned by esptool (owner R2), and
+`build.sh --scratch-key` compiles a throwaway public key whose private half is never written (it
+exists only inside a pipe); `sign_release.sh` refuses such an image.
+
+## What the keys protect — and what they do not
+
+The firmware checks a signature when an update is installed, never at boot (owner R2): the running
+app verifies a DFU image against the key compiled into itself, so an update that arrives through our
+own tools is ours. The passthrough key keeps the student app from re-provisioning a servo. Neither
+protects against a USB attacker with esptool: without secure boot (which burns eFuses, owner Q4) an
+ESP32 can be re-flashed by anybody holding the cable. That is accepted.
+
+## Generating a key (the owner, on his own machine, network off)
+
+```bash
+openssl ecparam -name prime256v1 -genkey -noout | openssl ec -aes256 -out <medium>/<name>.pem
+openssl ec -in <medium>/<name>.pem -pubout -out <name>_pub.pem
+```
+
+`openssl ec -aes256` asks for a passphrase; the private key never exists unencrypted on disk. Only
+the public half (`…_pub.pem`) leaves the medium: it is committed verbatim under
+`native/firmware/keys/` (`test_native_keys.py` holds that folder to these two P-256 public keys).
+The firmware compiles the public point as ESP-IDF's verifier reads it — the raw 64-byte X‖Y, which
+`build.sh` derives from the committed PEM; nobody converts it by hand.
+
+## Storing a key
+
+- On an encrypted medium that is mounted only while signing or provisioning. A second encrypted
+  copy stored somewhere else is recommended; the owner decides.
+- Never in the repository (`sign_release.sh` and `build.sh` refuse a key path inside the work tree,
+  symlinks followed), never as a CI secret (`sign_release.sh` exits 2 under `CI` or `GITHUB_ACTIONS`,
+  and no workflow names it), never on a cloud drive, in a container, on the build session's machine
+  or in a log.
+
+## Signing (D-B19)
+
+The host's openssl signs with the key on its medium (it asks for the passphrase); `sig_der_to_raw.py`
+turns the DER signature into r‖s; only the public key, the unsigned image and the raw signature
+enter the pinned ESP-IDF container, where espsecure assembles the signed image and verifies it.
+The key's path is used by one command and printed by none. Host ECDSA signatures are randomised:
+two signings of one image differ, so a signed file is kept until its upload is confirmed.
+
+```bash
+native/firmware/hat_a/sign_release.sh --channel bench --image native/firmware/hat_a/build/bench/edubotics_hat_a.bin \
+    --key <medium>/bench_key.pem
+native/firmware/hat_a/sign_release.sh --self-test   # throwaway keys only; proves the path end to end
+```
+
+The pilot channel (`--channel pilot`, release key, prod images) is added by B10 behind its gates.
+
+## Rotation
+
+The verification key lives in the app only (owner R2), so a signed update can carry a new key: image
+N, signed with the old key, compiles the new public half; every image after it is signed with the
+new key. Commit the new public half in the same change that builds image N.
+
+## Loss or compromise
+
+- Release key lost: no new pilot firmware can be installed over DFU on boards that trust it; boards
+  can still be re-flashed over USB with esptool (a kit visit). Generate a new key and plan the
+  re-flash; B10 records the procedure.
+- Release key compromised: an attacker could sign firmware our tools would install. Rotate at once
+  (a signed update carrying a new key), then treat the old key as hostile.
+- Provisioning-authority key: as above for the passthrough; a new public half needs a firmware
+  release that compiles it.
+
+## App update-manifest key (spec C)
+
+Reserved for spec C's signing procedure (C7-02, gate `OWNER-UPDATE-KEY`). The custody rules above
+apply to it unchanged.

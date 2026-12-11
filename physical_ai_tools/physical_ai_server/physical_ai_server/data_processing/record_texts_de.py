@@ -188,11 +188,13 @@ FINISH_QUEUED_DE = 'Die Aufnahme wird beendet, sobald die verworfene Episode auf
 
 # ── a hard end (F1, 2026-12-11, review D-1/D-2) ───────────────────────────────
 
-# The per-episode checkpoint finalized the episodes saved so far but could not
-# open the dataset again for the next take: the session ends like „Beenden“.
+# The per-episode checkpoint (finalize, then reopen) failed: the session ends
+# like „Beenden“. It claims nothing about the saved episodes — after a failed
+# reopen they are finalized and uploaded, after a failed finalize the finish
+# retries it and FINALIZE_FAILED_DE follows if that fails too; the finish card
+# says which.
 CHECKPOINT_FAILED_DE = (SOURCE_STOP_PREFIX_DE + 'Nach Episode {n} konnte der Datensatz nicht für '
-                        'die nächste Episode geöffnet werden. Gespeicherte Episoden bleiben '
-                        'erhalten.')
+                        'die nächste Episode vorbereitet werden.')
 
 # D-2: the Start of a dataset whose last session never finished (its crash
 # marker) and which the Daten integrity gate finds broken.

@@ -959,10 +959,10 @@ class DataManager:
         next record step for a count the collision trip made (Q7,
         _run_pending_checkpoint). Never for the last episode (the finish
         finalizes it) and never sets _dataset_finalized (the session goes on).
-        A failure ends the session like „Beenden“: a failed reopen with
-        CHECKPOINT_FAILED_DE (the finalized episodes are kept and uploaded); a
-        failed finalize through the finish branch's own finalize, whose second
-        failure is FINALIZE_FAILED_DE with the upload blocked."""
+        A failure ends the session like „Beenden“ with CHECKPOINT_FAILED_DE: a
+        failed reopen with the finalized episodes kept and uploaded; a failed
+        finalize through the finish branch's own finalize, whose second failure
+        is FINALIZE_FAILED_DE with the upload blocked."""
         self._checkpoint_pending = False
         ds = getattr(self, '_lerobot_dataset', None)
         reopen = getattr(ds, 'reopen', None) if ds is not None else None
@@ -972,10 +972,10 @@ class DataManager:
         started = time.perf_counter()
         try:
             ds.finalize()
-        except Exception as e:  # noqa: BLE001 — the finish branch retries and reports it
+        except Exception as e:  # noqa: BLE001 — the finish branch retries the finalize
             print(f'[FEHLER] checkpoint after episode {episode}: finalize failed ({e!r}); '
                   f'the session ends', file=sys.stderr, flush=True)
-            self._end_after_failed_checkpoint(None)
+            self._end_after_failed_checkpoint(record_texts_de.checkpoint_failed_de(episode))
             return False
         try:
             reopened = reopen()
@@ -991,8 +991,7 @@ class DataManager:
         return True
 
     def _end_after_failed_checkpoint(self, warning) -> None:
-        if warning:
-            self._last_warning_message = warning
+        self._last_warning_message = warning
         self._status = 'finish'
         self._finish_count_pending = False
         self._finish_drops_run = False

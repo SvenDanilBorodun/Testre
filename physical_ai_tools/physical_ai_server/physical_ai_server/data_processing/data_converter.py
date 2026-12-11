@@ -17,6 +17,7 @@
 #
 # Author: Dongyun Kim
 
+import os
 from typing import Any, Dict, List
 
 from builtin_interfaces.msg import Duration
@@ -29,30 +30,42 @@ from sensor_msgs.msg import CompressedImage, JointState
 import torch
 from trajectory_msgs.msg import JointTrajectory, JointTrajectoryPoint
 
+# The inference rail message (F9): ``0`` is the one-variable rollback to the message before
+# (one point at 1.5 frame periods); unset, blank or anything else sends the plan's next row.
+NEXT_ROW_ENV = 'EDUBOTICS_INFERENCE_NEXT_ROW'
+
+
+def next_row_enabled() -> bool:
+    """``EDUBOTICS_INFERENCE_NEXT_ROW`` without the blanks and quotes a ``.env`` line may carry."""
+    return os.environ.get(NEXT_ROW_ENV, '').strip(' \t\r\n"\'') != '0'
+
 
 class DataConverter:
 
     def __init__(self):
         self._image_converter = CvBridge()  # Image converter using CVBridge
         self._joint_converter = None  # Joint data converter
-        # Action-message time_from_start. Historically hardcoded to 50 ms,
-        # which is ~1.5x the period at 30 Hz and breaks at any other fps.
-        # The ROS node should call `set_action_duration_from_fps(fps)` after
-        # reading task_info so the JointTrajectoryController paces
-        # correctly. Default 50 ms preserves the original behavior.
+        # The inference rail message (F9, see tensor_array2joint_msgs): one
+        # frame period between an action and the plan's next row, set from
+        # task_info.fps by `set_action_duration_from_fps(fps)`; 30 Hz until
+        # then. Read per START (one DataManager per START).
+        self._action_period_ns: int = 33_333_333
+        self._next_row: bool = next_row_enabled()
+        # The rollback's single point: 1.5 frame periods, 50 ms at 30 Hz.
         self._action_duration_ns: int = 50_000_000
         # Tracks which "extra joints in trajectory" warnings have already
         # fired so we don't log at 30 Hz.
         self._warned_extra_joints: set = set()
 
     def set_action_duration_from_fps(self, fps: float) -> None:
-        """Configure time_from_start on published action messages.
-
-        Setting this to ~1.5 / fps gives the controller room to finish the
-        previous tick's command before the next arrives, which keeps motion
-        smooth at any recording rate.
-        """
+        """Configure time_from_start on published action messages: the next
+        row one frame period after the action, and the rollback's single
+        point at 1.5 periods."""
         if fps and fps > 0:
+            self._action_period_ns = max(
+                int(1e9 / fps),
+                1_000_000,  # 1 ms floor
+            )
             self._action_duration_ns = max(
                 int(1.5 * 1e9 / fps),
                 1_000_000,  # 1 ms floor
@@ -208,7 +221,8 @@ class DataConverter:
             self,
             action,
             leader_topic_types: Dict[str, Any],
-            leader_joint_orders: Dict[str, List[str]]):
+            leader_joint_orders: Dict[str, List[str]],
+            next_action=None):
 
         start_idx = 0
         joint_pub_msgs = {}
@@ -216,23 +230,43 @@ class DataConverter:
         for key, value in leader_joint_orders.items():
             count = len(value)
             action_slice = action[start_idx:start_idx + count]
+            next_slice = (None if next_action is None
+                          else next_action[start_idx:start_idx + count])
             start_idx += count
             if key.startswith('joint_order.'):
                 key = key.replace('joint_order.', '')
             if leader_topic_types[key] == JointTrajectory:
-                # Duration is set from task_info.fps via
-                # set_action_duration_from_fps(). Defaults to 50 ms for
-                # backward compatibility at 30 Hz recordings.
-                dur_ns = self._action_duration_ns
-                joint_pub_msgs[key] = JointTrajectory(
-                    joint_names=value,
-                    points=[JointTrajectoryPoint(
-                        positions=action_slice.astype(float).tolist(),
+                # F9 (owner decision 2026-12-11): the follower is driven
+                # during inference the way teleop drove it while the data was
+                # recorded, the leader at time_from_start 0 at 100 Hz. So the
+                # action goes at time 0 and, when the caller has it, the
+                # plan's next row one frame period later: the
+                # JointTrajectoryController interpolates between the two at
+                # its own rate. (A single point in the future it ramps from
+                # the MEASURED pose, interpolate_from_desired_state being
+                # false, and the next message cut that ramp off.) Without a
+                # next row the action goes alone at time 0.
+                # EDUBOTICS_INFERENCE_NEXT_ROW=0 is the rollback: one point at
+                # 1.5 frame periods, the message before.
+                dur_ns = 0 if self._next_row else self._action_duration_ns
+                points = [JointTrajectoryPoint(
+                    positions=action_slice.astype(float).tolist(),
+                    time_from_start=Duration(
+                        sec=dur_ns // 1_000_000_000,
+                        nanosec=dur_ns % 1_000_000_000,
+                    ),
+                )]
+                if self._next_row and next_slice is not None:
+                    period_ns = self._action_period_ns
+                    points.append(JointTrajectoryPoint(
+                        positions=next_slice.astype(float).tolist(),
                         time_from_start=Duration(
-                            sec=dur_ns // 1_000_000_000,
-                            nanosec=dur_ns % 1_000_000_000,
+                            sec=period_ns // 1_000_000_000,
+                            nanosec=period_ns % 1_000_000_000,
                         ),
-                    )])
+                    ))
+                joint_pub_msgs[key] = JointTrajectory(
+                    joint_names=value, points=points)
             elif leader_topic_types[key] == Twist:
                 tmp_twist = Twist()
                 tmp_twist.linear.x = float(action_slice[0])

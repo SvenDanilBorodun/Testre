@@ -22,7 +22,8 @@ a policy action) are literals here:
   ``_plan_manual_home_legs`` (the route must come out ``direct``), once to the end and once stopped
   after its first chunk, which publishes ``_hold_follower_at_measured_pose``;
 - ``inference_point``: ``DataConverter.set_action_duration_from_fps`` + ``tensor_array2joint_msgs``
-  at 30 and 15 fps;
+  at 30 and 15 fps, with the plan's next row (the cloud tick) and without it (the end of a cloud
+  plan, local inference);
 - ``activation_home``: the driver's ``build_boot_home`` handed to ``_trajectory_publisher``.
 
 The node's and the converter's methods and the driver's function and constants are loaded by AST
@@ -116,6 +117,7 @@ TAKE_TO = (0.50, 1.40, 0.90, -0.20, -0.30, 0.60)
 TAKE_BOW = (0.0, 0.20, -0.15, 0.0, 0.10, 0.0)            # a curved path, not a straight line
 INFERENCE_STATE = (0.10, 0.95, 1.05, -0.40, 0.10, 0.60)
 INFERENCE_ACTION = (0.12, 0.97, 1.03, -0.41, 0.12, 0.55)  # the policy's float32 output
+INFERENCE_NEXT_ACTION = (0.13, 0.98, 1.02, -0.42, 0.13, 0.53)  # the plan's next row
 INFERENCE_FPS = (30, 15)
 # Joint 4 is 1.88 rad from HOME: the glide is stretched to 3.525 s, 106 samples — one of the sample
 # counts whose quintic differs between macOS and glibc, so the comparison off Linux meets a real
@@ -394,14 +396,18 @@ def generate():
         lead = tb.build_segment(list(HOVER_CLOSED), take["points"][0][:6],
                                 max(0.0, float(replay.DEFAULT_LEAD_IN_S)),
                                 velocity_limit=profile.velocity_limit_rad_s)
-        published = [list(p.positions) for m in msgs for p in m.points]
+        # Every message after the first starts with the previous one's last point at t = 0
+        # (chunked_publish's head, data-pipeline review D2); the replay's own points follow it.
+        own = [m.points[1:] if i else m.points for i, m in enumerate(msgs)]
+        published = [list(p.positions) for points in own for p in points]
         if published[:len(lead)] != [q for q, _t in lead]:
             raise SystemExit("the replay's first waypoints are not its lead-in")
-        sizes = [len(m.points) for m in msgs]
+        sizes = [len(points) for points in own]
         out += _labelled(msgs, lambda i, _m: ("replay_lead_in" if sum(sizes[:i]) < len(lead)
                                               else "replay_chunk"), HOVER_CLOSED)
 
-        # inference_point: one policy action at each recording rate.
+        # inference_point: one policy action at each recording rate, with the plan's next row and
+        # without it, as the converter builds them by default (EDUBOTICS_INFERENCE_NEXT_ROW unset).
         converter = _functions(CONVERTER_PY, ("set_action_duration_from_fps",
                                               "tensor_array2joint_msgs"), cls="DataConverter",
                                namespace={"JointTrajectory": JointTrajectory,
@@ -409,13 +415,17 @@ def generate():
                                           "Duration": Duration, "Twist": Twist,
                                           "Any": Any, "Dict": Dict, "List": List})
         for fps in INFERENCE_FPS:
-            conv = types.SimpleNamespace(_action_duration_ns=None)
+            conv = types.SimpleNamespace(_action_duration_ns=None, _action_period_ns=None,
+                                         _next_row=True)
             converter["set_action_duration_from_fps"](conv, fps)
-            msg = converter["tensor_array2joint_msgs"](
-                conv, np.array(INFERENCE_ACTION, dtype=np.float32),
-                {"leader": JointTrajectory},
-                {"joint_order.leader": list(node.total_joint_order)})["leader"]
-            out += _labelled([msg], "inference_point", INFERENCE_STATE)
+            for next_row in (INFERENCE_NEXT_ACTION, None):
+                msg = converter["tensor_array2joint_msgs"](
+                    conv, np.array(INFERENCE_ACTION, dtype=np.float32),
+                    {"leader": JointTrajectory},
+                    {"joint_order.leader": list(node.total_joint_order)},
+                    next_action=(None if next_row is None
+                                 else np.array(next_row, dtype=np.float32)))["leader"]
+                out += _labelled([msg], "inference_point", INFERENCE_STATE)
 
         # manual_home_glide: „Grundstellung" from a pose far from HOME, to the end.
         response = types.SimpleNamespace(success=False, joints=[], message="",

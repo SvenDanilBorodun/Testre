@@ -17,6 +17,7 @@ ends (KernelCase).
 from __future__ import annotations
 
 import os
+import random
 import sys
 import unittest
 
@@ -345,6 +346,32 @@ class SessionBoundary(KernelCase):
 RETRY = spec.T_IDLE_RETRY_US
 
 
+class LostTorqueReads(fs.Rule):
+    """Servo ``sid``'s replies to reads of register 40 are lost with probability ``p`` (seeded)."""
+
+    def __init__(self, sid, p, seed=5):
+        self.sid, self.p, self.rng = sid, p, random.Random(seed)
+
+    def on_reply(self, sim, servo, pkt):
+        if servo.id == self.sid and pkt.reads_register(40) and self.rng.random() < self.p:
+            return "drop"
+        return None
+
+
+class LostReadBack(fs.Rule):
+    """Servo ``sid``'s reply to the board's next SYNC_READ of register 40 (the idle torque-off's read-back; the
+    health round reads with READ) is lost."""
+
+    def __init__(self, sid):
+        self.sid, self.left = sid, 1
+
+    def on_reply(self, sim, servo, pkt):
+        if servo.id == self.sid and pkt.instr == fs.SYNC_READ and pkt.reads_register(40) and self.left:
+            self.left -= 1
+            return "drop"
+        return None
+
+
 def firing_time(r, mark):
     """The board time of the idle torque-off's first write (all six servos)."""
     return min(t for t, _sid, v in r.torque_writes(mark) if v == 0)
@@ -410,6 +437,68 @@ class IdleRetryOncePerSecond(KernelCase):
         self.assertEqual(r.torque_writes(mark), [])
         self.assertTrue(r.latch & LATCH["idle_torque_off"])
         self.assertTrue(r.view()["torque_read_mask"] & 0x02)
+
+    def test_a_lost_read_back_is_not_a_drop(self):
+        """FW-R5: servo 3 refuses every torque-off and many of its register-40 replies are lost. An unanswered
+        read is unknown, not off: servo 3 stays in the refusing set and in the read mask until a read shows 0,
+        so over the minute only servo 3 is written, at the retry's pace, with no second firing and no repeated
+        torque_off_failed."""
+        for p in (0.3, 0.9):
+            with self.subTest(lost=p):
+                bus = fs.v1_arm(present=HOME)
+                r = self.energised(bus)
+                bus.ignore_writes(3, 40, count=10 ** 6)
+                bus.add_rule(LostTorqueReads(3, p))
+                last = r.next_hb - r.period
+                r.heartbeat(None)
+                mark = r.mark()
+                r.run_until(last + IDLE + 3 * TICK)
+                fired = firing_time(r, mark)
+                r.run_until(fired + 60 * RETRY + 2 * TICK)
+                writes = r.torque_writes(mark)
+                self.assertEqual(sorted({sid for t, sid, _v in writes if t > fired + TICK}), [3],
+                                 "only the refusing servo is written after the firing")
+                self.assertLessEqual(len([1 for t, sid, _v in writes if sid == 3]), 2 + 2 * 60)
+                self.assertEqual(len(r.events("idle_torque_off")), 1, "no second firing")
+                self.assertEqual(len(r.events("torque_off_failed")), 1, "the set never changed")
+                self.assertTrue(r.view()["torque_read_mask"] & 0x04)
+                self.assertEqual(bus.torque(3), 1)
+
+    def test_an_unanswered_read_back_of_a_servo_that_did_drop_clears_on_the_next_read(self):
+        # The write reached servo 3 but its read-back reply was lost: unknown until the next read of 0.
+        bus = fs.v1_arm(present=HOME)
+        r = self.energised(bus)
+        lost = bus.add_rule(LostReadBack(3))
+        last = r.next_hb - r.period
+        r.heartbeat(None)
+        mark = r.mark()
+        r.run_until(last + IDLE + 3 * TICK)
+        fired = firing_time(r, mark)
+        self.assertEqual((lost.left, bus.torque(3)), (0, 0), "the read-back was lost; the write itself arrived")
+        r.run_until(fired + 3 * RETRY)
+        self.assertFalse(r.view()["torque_read_mask"] & 0x04, "a later read showed 0")
+        self.assertEqual(len(r.events("idle_torque_off")), 1)
+        self.assertEqual(len(r.events("torque_off_failed")), 1, "unconfirmed at the firing: it may have been on")
+        self.assertLessEqual(len([1 for t, sid, _v in r.torque_writes(mark) if sid != 3 and t > fired + TICK]), 0)
+
+    def test_a_set_that_shrinks_but_stays_non_empty_is_reported_again(self):
+        """FW-R6: servos 2 and 3 refuse; servo 2 later accepts — one more torque_off_failed, naming servo 3."""
+        bus = fs.v1_arm(present=HOME)
+        r = self.energised(bus)
+        two = bus.ignore_writes(2, 40, count=10 ** 6)
+        bus.ignore_writes(3, 40, count=10 ** 6)
+        last = r.next_hb - r.period
+        r.heartbeat(None)
+        r.run_until(last + IDLE + 3 * RETRY)
+        failed = [e["joint_mask"] for e in r.events("torque_off_failed")]
+        self.assertEqual(failed, [0b000110])
+        bus.rules.remove(two)                      # servo 2 accepts the next write
+        r.run_us(3 * RETRY)
+        failed = [e["joint_mask"] for e in r.events("torque_off_failed")]
+        self.assertEqual(failed, [0b000110, 0b000100], "the set changed and is not empty")
+        self.assertEqual((bus.torque(2), bus.torque(3)), (0, 1))
+        r.run_us(10 * RETRY)
+        self.assertEqual(len(r.events("torque_off_failed")), 2, "and then it does not change again")
 
     def test_after_a_heartbeat_the_next_silence_tries_the_refusing_servo_again(self):
         """FW-R3: the second silence, after heartbeats only (no ENERGISE), fires in full for the servo

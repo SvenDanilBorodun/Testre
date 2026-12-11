@@ -115,38 +115,44 @@ static int32_t decode_tick(const uint8_t *p)
     return bp_fbus_decode_sm(bp_fbus_get_le16(p), BP_SIGN_BIT_POSITION);
 }
 
-/* SYNC_READ(40, 1) of the joints in mask: the bits that read non-zero. */
-static uint8_t read_torque(bp_kernel_t *k, uint8_t mask)
+/* SYNC_READ(40, 1) of the joints in mask: the bits that read non-zero; *unread gets the bits whose reply did
+ * not arrive (or was refused). */
+static uint8_t read_torque(bp_kernel_t *k, uint8_t mask, uint8_t *unread)
 {
     uint8_t ids[N], on = 0;
     bp_bus_reply_t r[N];
     size_t n, i, j;
+    *unread = 0;
     ids_of(mask, ids, &n);
     if (n == 0) return 0;
     bp_bus_sync_read(k->hal, BP_REG_TORQUE_ENABLE, 1, ids, n, r);
     for (i = 0; i < n; i++) {
         for (j = 0; j < N; j++)
             if (k_ids[j] == ids[i]) break;
-        if (r[i].outcome == BP_BUS_REPLY_OK && r[i].data[0] != 0u) on = (uint8_t)(on | (1u << j));
+        if (r[i].outcome != BP_BUS_REPLY_OK) *unread = (uint8_t)(*unread | (1u << j));
+        else if (r[i].data[0] != 0u) on = (uint8_t)(on | (1u << j));
     }
     return on;
 }
 
 /* Torque off the joints in mask from the prebuilt payload, read back in the same cycle, repeated
- * once for a joint still on (FX-C7). Returns the joints that still read on. */
-static uint8_t torque_off(bp_kernel_t *k, uint8_t mask)
+ * once for a joint still on (FX-C7). Returns the joints that still read on; *unknown (when not NULL) gets
+ * the joints whose last read-back went unanswered: neither on nor proven off. */
+static uint8_t torque_off(bp_kernel_t *k, uint8_t mask, uint8_t *unknown)
 {
-    uint8_t ids[N], still;
+    uint8_t ids[N], still, unread, unread_again = 0;
     size_t n;
+    if (unknown) *unknown = 0;
     ids_of(mask, ids, &n);
     if (n == 0) return 0;
     bp_bus_sync_write(k->hal, BP_REG_TORQUE_ENABLE, 1, ids, k_zeros, n);
-    still = read_torque(k, mask);
+    still = read_torque(k, mask, &unread);
     if (still) {
         ids_of(still, ids, &n);
         bp_bus_sync_write(k->hal, BP_REG_TORQUE_ENABLE, 1, ids, k_zeros, n);
-        still = read_torque(k, still);
+        still = read_torque(k, still, &unread_again);
     }
+    if (unknown) *unknown = (uint8_t)(unread | unread_again);
     return still;
 }
 
@@ -469,7 +475,7 @@ static uint16_t do_energise(bp_kernel_t *k, uint16_t *detail, uint8_t bus_fault_
         if ((known & (1u << j)) && bp_wrong_way(effective[j], after[j], BP_TORQUE_ABORT_ERROR_TICKS))
             wrong = (uint8_t)(wrong | (1u << j));
     if (wrong || known != ALL) {
-        uint8_t still = torque_off(k, ALL); /* nothing between the verdict and this write */
+        uint8_t still = torque_off(k, ALL, NULL); /* nothing between the verdict and this write */
         k->torque_mask = 0;               /* G15: belief off, even if the drop failed */
         k->torque_read_mask = still;
         if (still) event(k, BP_CODE_TORQUE_OFF_FAILED, 0, still, still, 0, 0, 0);
@@ -527,7 +533,7 @@ static uint16_t cmd_torque_off(bp_kernel_t *k, const bp_torque_off_t *c, uint16_
     if (mask == 0u) return BP_RESULT_OK;
     bp_exec_clear(&k->exec);
     if (mode_state(k->state) || moving_state(k->state)) hold(k, HOLD_COMMANDED);
-    still = torque_off(k, mask);
+    still = torque_off(k, mask, NULL);
     /* the belief follows the reading */
     k->torque_mask = (uint8_t)((k->torque_mask & ~mask) | still);
     k->torque_read_mask = (uint8_t)((k->torque_read_mask & ~mask) | still);
@@ -836,12 +842,17 @@ static void watchdogs(bp_kernel_t *k)
         event(k, BP_CODE_TELEOP_LOST, 0, 0, 2, 0, 0, 0);
     }
     /* R5 (D1): past the reference every believed-torqued servo is switched off, again and again if a
-     * servo is energised behind the board's back; one that refused it is asked again once a second (Q1). */
+     * servo is energised behind the board's back; one that refused it is asked again once a second (Q1).
+     * FW-R5: a read-back that went unanswered is unknown, not off — the servo stays in the refusing set and
+     * the read mask until a read shows 0 (the retry's next read-back, or the health round), so a flaky
+     * connection to a refusing servo never makes the health round fire the whole torque-off again; the
+     * events name every servo whose torque-off is not confirmed. */
     if (idle && (torqued & ~failed) && k->state != S_PASSTHROUGH && k->state != S_UPDATE) {
-        uint8_t before = torqued, still;
+        uint8_t before = torqued, still, unknown;
         if (mode_state(k->state) || moving_state(k->state)) hold(k, HOLD_COMMANDED);
         bp_exec_clear(&k->exec);
-        still = torque_off(k, ALL);
+        still = torque_off(k, ALL, &unknown);
+        still = (uint8_t)(still | unknown);
         k->torque_mask = 0;
         k->torque_read_mask = still;
         settle_state(k);
@@ -855,7 +866,8 @@ static void watchdogs(bp_kernel_t *k)
     } else if (retry && k->state != S_PASSTHROUGH && k->state != S_UPDATE) {
         /* Q1: only the servos that refused, the write, its read-back and its one repeat (§5.3); no new
          * idle event or latch, and torque_off_failed only when the set of refusing servos changes. */
-        uint8_t still = torque_off(k, failed);
+        uint8_t unknown, still = torque_off(k, failed, &unknown);
+        still = (uint8_t)(still | unknown);
         k->torque_read_mask = (uint8_t)((k->torque_read_mask & ~failed) | still);
         lock(k);
         k->watch.idle_failed = still;

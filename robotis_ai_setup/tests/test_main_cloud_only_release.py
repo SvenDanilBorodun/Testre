@@ -109,7 +109,9 @@ class MainBuildsNoWslProduct(unittest.TestCase):
         from main is cloud-only (in a paragraph of its own: WP-A8's lines stay)."""
         claude = (REPO / "CLAUDE.md").read_text(encoding="utf-8")
         for stale in ("Push to `main` with changes under the docker paths and `docker-publish.yml` builds",
-                      "until the next `main` push", "Tag set: `:latest` (main)", "one shared `main` lane"):
+                      "until the next `main` push", "Tag set: `:latest` (main)", "one shared `main` lane",
+                      # O7 (2026-12-10): the rest of CI-12
+                      "CI does those on a push"):
             with self.subTest(stale=stale):
                 self.assertNotIn(stale, claude)
         header = (WF / "release.yml").read_text(encoding="utf-8").split("\non:\n", 1)[0]

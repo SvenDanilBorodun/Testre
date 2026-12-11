@@ -8,7 +8,10 @@ Pinned here, across every workflow:
   or job level, so no install step runs with the token in scope (security
   review 2026-10-25, P0-2).
 * **Supabase CLI.** ``supabase/setup-cli`` gets one exact version everywhere,
-  never ``latest``.
+  never ``latest``, and Dependabot never proposes its next major (owner
+  decision Q2, review CI-R3: v3 installs the CLI from npm with floating
+  dependencies in the job that holds the production database credentials);
+  that ignore names the major only, so a security update still arrives.
 * **PyInstaller.** The installer build pins it exactly (in
   gui/requirements-build.txt, installed only through the hash-locked
   gui/requirements.lock since E1, 2026-11-11).
@@ -183,6 +186,19 @@ class SupabaseCliPin(unittest.TestCase):
             with self.subTest(job=f"{name}::{job_id}"):
                 self.assertRegex(version, r"^\d+\.\d+\.\d+$", "an exact version, never latest")
         self.assertEqual(len({v for _, _, v in versions}), 1, "the same version in every job")
+
+    def test_dependabot_never_proposes_its_next_major(self):
+        """Q2 (CI-R3): setup-cli v3 installs the CLI with `npm install supabase@…`
+        (floating `jose`/`eciesjs` ranges) in the jobs that hold the production
+        access token and database password. The ignore names the major ONLY: an
+        `update-types` ignore never blocks a security update, a bare name would."""
+        (actions,) = _dependabot_entries("github-actions")
+        self.assertNotIn("target-branch", actions)
+        entries = [e for e in actions.get("ignore") or [] if e.get("dependency-name") == "supabase/setup-cli"]
+        self.assertEqual(entries, [{"dependency-name": "supabase/setup-cli",
+                                    "update-types": ["version-update:semver-major"]}])
+        self.assertEqual(actions["groups"]["github-actions"]["patterns"], ["*"],
+                         "every other action keeps its majors in the grouped PR")
 
 
 class PyInstallerPin(unittest.TestCase):

@@ -117,6 +117,17 @@ updates:
     groups:
       github-actions:
         patterns: ["*"]
+    ignore:
+      # Owner decision Q2 (review CI-R3, 2026-12-10): never setup-cli's next
+      # major. v3 installs the Supabase CLI from npm (`npm install supabase@…`,
+      # floating `jose`/`eciesjs` ranges) inside supabase-migrate.yml's
+      # production jobs, which hold the access token at job level and hand
+      # the database password to the CLI; v2 fetches the release tarball by
+      # version. Only the major is ignored: an `update-types` ignore never
+      # blocks a security update, so a setup-cli security fix still arrives.
+      # Long term: a pinned, SHA-256-checked CLI binary, the Railway CLI's way.
+      - dependency-name: "supabase/setup-cli"
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: npm
     directory: /physical_ai_tools/physical_ai_manager

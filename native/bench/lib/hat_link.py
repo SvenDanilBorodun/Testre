@@ -12,8 +12,8 @@ over any pyserial-like object: PROBE, HELLO (host kind 3, bench), a command and 
 arm link's board client, by design: B1 reads the DIAG_RESULT that follows its ACK (the client keeps no
 frame after the ACK), S13c times bare round trips (the client's queue and lock would add to them) and B3
 decides the EN pulse between PROBE rounds itself. ``write_record`` stores a run under
-``native/bench/records/<phase>/<record_id>/`` in the shape of appendix proofs §1.1 (B02's
-``lib/record.py`` adds the schema check later).
+``native/bench/records/<phase>/<record_id>/`` through B02's ``lib/record.py``, which validates it against the
+bench-record schema (appendix proofs §1.1) before anything is written.
 
 pyserial (``pip install pyserial``) is imported only when a port opens; the protocol codec and the
 transport are the repository's own ``native/protocol/edubotics_boardproto`` and
@@ -22,27 +22,20 @@ transport are the repository's own ``native/protocol/edubotics_boardproto`` and
 
 from __future__ import annotations
 
-import csv
-import datetime
-import gzip
-import hashlib
-import io
-import json
 import os
 import random
-import subprocess
 import sys
 import time
 
-BENCH = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
-NATIVE = os.path.dirname(BENCH)
-REPO = os.path.dirname(NATIVE)
+NATIVE = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 for _p in (os.path.join(NATIVE, "protocol"), os.path.join(NATIVE, "armlink")):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
 from edubotics_armlink import transport  # noqa: E402
 from edubotics_boardproto import SCHEMA_HASH, codes, frame, pack, unpack  # noqa: E402
+
+from . import record  # noqa: E402
 
 LINK_BAUD = transport.LINK_BAUD
 HOST_KIND_BENCH = 3
@@ -158,68 +151,8 @@ def describe_hello(ack):
             f"servos {present}, seen ids 0x{ack['seen_ids']:04x}, boot_id {ack['boot_id']:08x}")
 
 
-def repo_commit():
-    try:
-        out = subprocess.run(["git", "-C", REPO, "rev-parse", "HEAD"], capture_output=True, text=True, timeout=10)
-        return out.stdout.strip() or "unknown"
-    except OSError:
-        return "unknown"
-
-
-def _sha256(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()
-
-
-def write_record(gate, script_path, *, started_at, rig, firmware, parameters, summary, proposed_bar, verdict,
-                 raw_tables, notes="", phase="phase1", records_dir=None):
-    """Writes record.json and raw/<name>.csv.gz (one per table: a header row, then rows); the folder."""
-    root = records_dir or os.path.join(BENCH, "records", phase)
-    day = started_at[:10].replace("-", "")
-    n = 1
-    while os.path.exists(os.path.join(root, f"{gate}-{day}-{n}")):
-        n += 1
-    record_id = f"{gate}-{day}-{n}"
-    folder = os.path.join(root, record_id)
-    os.makedirs(os.path.join(folder, "raw"))
-    raw_files = []
-    for name, (header, rows) in raw_tables.items():
-        text = io.StringIO()
-        writer = csv.writer(text, lineterminator="\n")
-        writer.writerow(header)
-        writer.writerows(rows)
-        data = gzip.compress(text.getvalue().encode("utf-8"), mtime=0)
-        rel = f"raw/{name}.csv.gz"
-        with open(os.path.join(folder, rel), "wb") as fh:
-            fh.write(data)
-        raw_files.append({"path": rel, "sha256": _sha256(data), "bytes": len(data)})
-    with open(script_path, "rb") as fh:
-        script_sha = _sha256(fh.read())
-    doc = {
-        "schema": "edubotics-bench-record/1",
-        "record_id": record_id,
-        "gate": gate,
-        "script": "native/bench/" + os.path.basename(script_path),
-        "script_sha256": script_sha,
-        "repo_commit": repo_commit(),
-        "started_at": started_at,
-        "operator": "owner",
-        "rig": rig,
-        "firmware": firmware,
-        "parameters": parameters,
-        "raw_files": raw_files,
-        "summary": summary,
-        "proposed_bar": proposed_bar,
-        "verdict_by_script": verdict,
-        "notes": notes,
-    }
-    with open(os.path.join(folder, "record.json"), "w", encoding="utf-8") as fh:
-        json.dump(doc, fh, indent=2, sort_keys=True)
-        fh.write("\n")
-    return folder
-
-
-def utc_now():
-    return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+write_record = record.write_record   # validated against the bench-record schema before it is written
+utc_now = record.utc_now
 
 
 def firmware_of(ack, image_sha256=""):
@@ -228,23 +161,11 @@ def firmware_of(ack, image_sha256=""):
 
 
 def rig_from(args, ack=None):
-    board = f"hat_a:{ack['mac'].hex(':')}" if ack else "hat_a"
-    return {"arm_serial": args.arm_serial, "arm_role": "follower", "board": board, "supply": args.supply,
-            "pc": {"model": args.pc_model, "os_build": args.os_build, "cpu": args.cpu, "ram_gb": args.ram_gb,
-                   "power": args.power},
-            "camera_mounted": "none"}
+    return record.rig(args, board=f"hat_a:{ack['mac'].hex(':')}" if ack else "hat_a")
 
 
 def add_rig_arguments(parser):
-    """The rig fields of the record (appendix proofs §1.1); the operator states them."""
-    parser.add_argument("--arm-serial", default="unknown", help="the V1's vendor sticker serial, e.g. V1-0001")
-    parser.add_argument("--supply", default="unknown", help="V, A, connector, fuse")
-    parser.add_argument("--pc-model", default="unknown")
-    parser.add_argument("--os-build", default="unknown")
-    parser.add_argument("--cpu", default="unknown")
-    parser.add_argument("--ram-gb", type=float, default=0)
-    parser.add_argument("--power", choices=("battery", "mains", "unknown"), default="unknown")
+    """The rig fields of the record (appendix proofs §1.1) and the flashed image's hash."""
+    record.add_rig_arguments(parser)
     parser.add_argument("--image-sha256", default="",
                         help="sha256 of the flashed app (build/<variant>/BUILD-MANIFEST.json)")
-    parser.add_argument("--notes", default="")
-    parser.add_argument("--records-dir", default=None, help="default: native/bench/records/phase1")

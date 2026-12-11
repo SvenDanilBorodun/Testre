@@ -1,0 +1,636 @@
+{
+ "blocks": {
+  "languageVersion": 0,
+  "blocks": [
+   {
+    "type": "edubotics_home",
+    "id": "x7b001",
+    "next": {
+     "block": {
+      "type": "edubotics_open_gripper",
+      "id": "x7b002",
+      "next": {
+       "block": {
+        "type": "edubotics_while_visible",
+        "id": "x7b003",
+        "fields": {
+         "OBJECT_TYPE": "wuerfel",
+         "MAX_REPS": 1
+        },
+        "next": {
+         "block": {
+          "type": "edubotics_home",
+          "id": "x7b004",
+          "next": {
+           "block": {
+            "type": "edubotics_close_gripper",
+            "id": "x7b005",
+            "next": {
+             "block": {
+              "type": "edubotics_while_visible",
+              "id": "x7b006",
+              "fields": {
+               "OBJECT_TYPE": "wuerfel",
+               "MAX_REPS": 1
+              },
+              "next": {
+               "block": {
+                "type": "edubotics_home",
+                "id": "x7b007",
+                "next": {
+                 "block": {
+                  "type": "edubotics_open_gripper",
+                  "id": "x7b008",
+                  "next": {
+                   "block": {
+                    "type": "edubotics_while_visible",
+                    "id": "x7b009",
+                    "fields": {
+                     "OBJECT_TYPE": "wuerfel",
+                     "MAX_REPS": 1
+                    },
+                    "next": {
+                     "block": {
+                      "type": "edubotics_move_to",
+                      "id": "x7b011",
+                      "fields": {
+                       "GESCHWINDIGKEIT": "global"
+                      },
+                      "inputs": {
+                       "DESTINATION": {
+                        "block": {
+                         "type": "edubotics_destination_ref",
+                         "id": "x7b010",
+                         "fields": {
+                          "NAME": "X7 r156 az75"
+                         }
+                        }
+                       }
+                      },
+                      "next": {
+                       "block": {
+                        "type": "edubotics_while_visible",
+                        "id": "x7b012",
+                        "fields": {
+                         "OBJECT_TYPE": "wuerfel",
+                         "MAX_REPS": 1
+                        },
+                        "next": {
+                         "block": {
+                          "type": "edubotics_move_to",
+                          "id": "x7b014",
+                          "fields": {
+                           "GESCHWINDIGKEIT": "global"
+                          },
+                          "inputs": {
+                           "DESTINATION": {
+                            "block": {
+                             "type": "edubotics_destination_ref",
+                             "id": "x7b013",
+                             "fields": {
+                              "NAME": "X7 r340 azm30"
+                             }
+                            }
+                           }
+                          },
+                          "next": {
+                           "block": {
+                            "type": "edubotics_while_visible",
+                            "id": "x7b015",
+                            "fields": {
+                             "OBJECT_TYPE": "wuerfel",
+                             "MAX_REPS": 1
+                            },
+                            "next": {
+                             "block": {
+                              "type": "edubotics_move_to",
+                              "id": "x7b017",
+                              "fields": {
+                               "GESCHWINDIGKEIT": "global"
+                              },
+                              "inputs": {
+                               "DESTINATION": {
+                                "block": {
+                                 "type": "edubotics_destination_ref",
+                                 "id": "x7b016",
+                                 "fields": {
+                                  "NAME": "X7 r156 az30"
+                                 }
+                                }
+                               }
+                              },
+                              "next": {
+                               "block": {
+                                "type": "edubotics_while_visible",
+                                "id": "x7b018",
+                                "fields": {
+                                 "OBJECT_TYPE": "wuerfel",
+                                 "MAX_REPS": 1
+                                },
+                                "next": {
+                                 "block": {
+                                  "type": "edubotics_move_to",
+                                  "id": "x7b020",
+                                  "fields": {
+                                   "GESCHWINDIGKEIT": "global"
+                                  },
+                                  "inputs": {
+                                   "DESTINATION": {
+                                    "block": {
+                                     "type": "edubotics_destination_ref",
+                                     "id": "x7b019",
+                                     "fields": {
+                                      "NAME": "X7 r110 az15"
+                                     }
+                                    }
+                                   }
+                                  },
+                                  "next": {
+                                   "block": {
+                                    "type": "edubotics_home",
+                                    "id": "x7b021",
+                                    "next": {
+                                     "block": {
+                                      "type": "edubotics_move_to",
+                                      "id": "x7b023",
+                                      "fields": {
+                                       "GESCHWINDIGKEIT": "global"
+                                      },
+                                      "inputs": {
+                                       "DESTINATION": {
+                                        "block": {
+                                         "type": "edubotics_destination_ref",
+                                         "id": "x7b022",
+                                         "fields": {
+                                          "NAME": "X7 r156 azm75"
+                                         }
+                                        }
+                                       }
+                                      },
+                                      "next": {
+                                       "block": {
+                                        "type": "edubotics_home",
+                                        "id": "x7b024",
+                                        "next": {
+                                         "block": {
+                                          "type": "edubotics_move_to",
+                                          "id": "x7b026",
+                                          "fields": {
+                                           "GESCHWINDIGKEIT": "global"
+                                          },
+                                          "inputs": {
+                                           "DESTINATION": {
+                                            "block": {
+                                             "type": "edubotics_destination_ref",
+                                             "id": "x7b025",
+                                             "fields": {
+                                              "NAME": "X7 r110 az90"
+                                             }
+                                            }
+                                           }
+                                          },
+                                          "next": {
+                                           "block": {
+                                            "type": "edubotics_home",
+                                            "id": "x7b027",
+                                            "next": {
+                                             "block": {
+                                              "type": "edubotics_move_to",
+                                              "id": "x7b029",
+                                              "fields": {
+                                               "GESCHWINDIGKEIT": "global"
+                                              },
+                                              "inputs": {
+                                               "DESTINATION": {
+                                                "block": {
+                                                 "type": "edubotics_destination_ref",
+                                                 "id": "x7b028",
+                                                 "fields": {
+                                                  "NAME": "X7 r156 azm60"
+                                                 }
+                                                }
+                                               }
+                                              },
+                                              "next": {
+                                               "block": {
+                                                "type": "edubotics_home",
+                                                "id": "x7b030",
+                                                "next": {
+                                                 "block": {
+                                                  "type": "edubotics_move_to",
+                                                  "id": "x7b032",
+                                                  "fields": {
+                                                   "GESCHWINDIGKEIT": "global"
+                                                  },
+                                                  "inputs": {
+                                                   "DESTINATION": {
+                                                    "block": {
+                                                     "type": "edubotics_destination_ref",
+                                                     "id": "x7b031",
+                                                     "fields": {
+                                                      "NAME": "X7 r248 az90"
+                                                     }
+                                                    }
+                                                   }
+                                                  },
+                                                  "next": {
+                                                   "block": {
+                                                    "type": "edubotics_home",
+                                                    "id": "x7b033",
+                                                    "next": {
+                                                     "block": {
+                                                      "type": "edubotics_close_gripper",
+                                                      "id": "x7b034",
+                                                      "next": {
+                                                       "block": {
+                                                        "type": "edubotics_move_to",
+                                                        "id": "x7b036",
+                                                        "fields": {
+                                                         "GESCHWINDIGKEIT": "global"
+                                                        },
+                                                        "inputs": {
+                                                         "DESTINATION": {
+                                                          "block": {
+                                                           "type": "edubotics_destination_ref",
+                                                           "id": "x7b035",
+                                                           "fields": {
+                                                            "NAME": "X7 r300 azm85"
+                                                           }
+                                                          }
+                                                         }
+                                                        },
+                                                        "next": {
+                                                         "block": {
+                                                          "type": "edubotics_move_to",
+                                                          "id": "x7b038",
+                                                          "fields": {
+                                                           "GESCHWINDIGKEIT": "global"
+                                                          },
+                                                          "inputs": {
+                                                           "DESTINATION": {
+                                                            "block": {
+                                                             "type": "edubotics_destination_ref",
+                                                             "id": "x7b037",
+                                                             "fields": {
+                                                              "NAME": "X7 r250 az70"
+                                                             }
+                                                            }
+                                                           }
+                                                          },
+                                                          "next": {
+                                                           "block": {
+                                                            "type": "edubotics_move_to",
+                                                            "id": "x7b040",
+                                                            "fields": {
+                                                             "GESCHWINDIGKEIT": "global"
+                                                            },
+                                                            "inputs": {
+                                                             "DESTINATION": {
+                                                              "block": {
+                                                               "type": "edubotics_destination_ref",
+                                                               "id": "x7b039",
+                                                               "fields": {
+                                                                "NAME": "X7 r300 azm85"
+                                                               }
+                                                              }
+                                                             }
+                                                            },
+                                                            "next": {
+                                                             "block": {
+                                                              "type": "edubotics_home",
+                                                              "id": "x7b041",
+                                                              "next": {
+                                                               "block": {
+                                                                "type": "edubotics_open_gripper",
+                                                                "id": "x7b042"
+                                                               }
+                                                              }
+                                                             }
+                                                            }
+                                                           }
+                                                          }
+                                                         }
+                                                        }
+                                                       }
+                                                      }
+                                                     }
+                                                    }
+                                                   }
+                                                  }
+                                                 }
+                                                }
+                                               }
+                                              }
+                                             }
+                                            }
+                                           }
+                                          }
+                                         }
+                                        }
+                                       }
+                                      }
+                                     }
+                                    }
+                                   }
+                                  }
+                                 }
+                                }
+                               }
+                              }
+                             }
+                            }
+                           }
+                          }
+                         }
+                        }
+                       }
+                      }
+                     }
+                    }
+                   }
+                  }
+                 }
+                }
+               }
+              }
+             }
+            }
+           }
+          }
+         }
+        }
+       }
+      }
+     }
+    },
+    "x": 40,
+    "y": 40
+   }
+  ]
+ },
+ "edubotics-destinations": {
+  "version": 1,
+  "entries": [
+   {
+    "id": "d_7e000000",
+    "name": "X7 r156 az75",
+    "kind": "pose",
+    "x": 0.0404,
+    "y": 0.1507,
+    "z": 0.0755,
+    "source": "capture",
+    "robot_type": "v1_studio",
+    "joints": [
+     -1.309,
+     0.9381,
+     0.9944,
+     -1.6271,
+     0.0,
+     0.9
+    ],
+    "joint_names": [
+     "joint1",
+     "joint2",
+     "joint3",
+     "joint4",
+     "joint5",
+     "RL_joint"
+    ]
+   },
+   {
+    "id": "d_7e000001",
+    "name": "X7 r340 azm30",
+    "kind": "pose",
+    "x": 0.2944,
+    "y": -0.17,
+    "z": 0.0755,
+    "source": "capture",
+    "robot_type": "v1_studio",
+    "joints": [
+     0.5236,
+     2.2817,
+     2.5542,
+     -1.8433,
+     0.0,
+     0.9
+    ],
+    "joint_names": [
+     "joint1",
+     "joint2",
+     "joint3",
+     "joint4",
+     "joint5",
+     "RL_joint"
+    ]
+   },
+   {
+    "id": "d_7e000002",
+    "name": "X7 r156 az30",
+    "kind": "pose",
+    "x": 0.1351,
+    "y": 0.078,
+    "z": 0.0755,
+    "source": "capture",
+    "robot_type": "v1_studio",
+    "joints": [
+     -0.5236,
+     0.9381,
+     0.9944,
+     -1.6271,
+     0.0,
+     0.9
+    ],
+    "joint_names": [
+     "joint1",
+     "joint2",
+     "joint3",
+     "joint4",
+     "joint5",
+     "RL_joint"
+    ]
+   },
+   {
+    "id": "d_7e000003",
+    "name": "X7 r110 az15",
+    "kind": "pose",
+    "x": 0.1063,
+    "y": 0.0285,
+    "z": 0.0755,
+    "source": "capture",
+    "robot_type": "v1_studio",
+    "joints": [
+     -0.2618,
+     0.6139,
+     0.7998,
+     -1.7566,
+     0.0,
+     0.9
+    ],
+    "joint_names": [
+     "joint1",
+     "joint2",
+     "joint3",
+     "joint4",
+     "joint5",
+     "RL_joint"
+    ]
+   },
+   {
+    "id": "d_7e000004",
+    "name": "X7 r156 azm75",
+    "kind": "pose",
+    "x": 0.0404,
+    "y": -0.1507,
+    "z": 0.0755,
+    "source": "capture",
+    "robot_type": "v1_studio",
+    "joints": [
+     1.309,
+     0.9381,
+     0.9944,
+     -1.6271,
+     0.0,
+     0.9
+    ],
+    "joint_names": [
+     "joint1",
+     "joint2",
+     "joint3",
+     "joint4",
+     "joint5",
+     "RL_joint"
+    ]
+   },
+   {
+    "id": "d_7e000005",
+    "name": "X7 r110 az90",
+    "kind": "pose",
+    "x": 0.0,
+    "y": 0.11,
+    "z": 0.0755,
+    "source": "capture",
+    "robot_type": "v1_studio",
+    "joints": [
+     -1.5708,
+     0.6139,
+     0.7998,
+     -1.7566,
+     0.0,
+     0.9
+    ],
+    "joint_names": [
+     "joint1",
+     "joint2",
+     "joint3",
+     "joint4",
+     "joint5",
+     "RL_joint"
+    ]
+   },
+   {
+    "id": "d_7e000006",
+    "name": "X7 r156 azm60",
+    "kind": "pose",
+    "x": 0.078,
+    "y": -0.1351,
+    "z": 0.0755,
+    "source": "capture",
+    "robot_type": "v1_studio",
+    "joints": [
+     1.0472,
+     0.9381,
+     0.9944,
+     -1.6271,
+     0.0,
+     0.9
+    ],
+    "joint_names": [
+     "joint1",
+     "joint2",
+     "joint3",
+     "joint4",
+     "joint5",
+     "RL_joint"
+    ]
+   },
+   {
+    "id": "d_7e000007",
+    "name": "X7 r248 az90",
+    "kind": "pose",
+    "x": 0.0,
+    "y": 0.248,
+    "z": 0.0755,
+    "source": "capture",
+    "robot_type": "v1_studio",
+    "joints": [
+     -1.5708,
+     1.5292,
+     1.5299,
+     -1.5715,
+     0.0,
+     0.9
+    ],
+    "joint_names": [
+     "joint1",
+     "joint2",
+     "joint3",
+     "joint4",
+     "joint5",
+     "RL_joint"
+    ]
+   },
+   {
+    "id": "d_7e000008",
+    "name": "X7 r300 azm85",
+    "kind": "pose",
+    "x": 0.0261,
+    "y": -0.2989,
+    "z": 0.0755,
+    "source": "capture",
+    "robot_type": "v1_studio",
+    "joints": [
+     1.4835,
+     1.8835,
+     1.9679,
+     -1.6551,
+     0.0,
+     0.9
+    ],
+    "joint_names": [
+     "joint1",
+     "joint2",
+     "joint3",
+     "joint4",
+     "joint5",
+     "RL_joint"
+    ]
+   },
+   {
+    "id": "d_7e000009",
+    "name": "X7 r250 az70",
+    "kind": "pose",
+    "x": 0.0855,
+    "y": 0.2349,
+    "z": 0.0755,
+    "source": "capture",
+    "robot_type": "v1_studio",
+    "joints": [
+     -1.2217,
+     1.5419,
+     1.5442,
+     -1.573,
+     0.0,
+     0.9
+    ],
+    "joint_names": [
+     "joint1",
+     "joint2",
+     "joint3",
+     "joint4",
+     "joint5",
+     "RL_joint"
+    ]
+   }
+  ]
+ }
+}

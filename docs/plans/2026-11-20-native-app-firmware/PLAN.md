@@ -19,6 +19,19 @@ last successful energise (D1), a servo that refuses it asked again once a second
 first native version is decided at C7-01 (4.0.0 recommended). The live pictures run at 15 a second by default
 (OD-CAM-5).
 
+**Data-pipeline review (owner, 2026-12-11: „take all recommendations"; `DATA-PIPELINE-REVIEW-SUMMARY.md`,
+`SPEC-DECISIONS.md` „Revision 10", spec revision 10):** the native recorder records V1 datasets at h264 CRF 21
+`tune=psnr` `veryfast` on LeRobot 0.6.1 while training and inference stay on 0.5.1 — **Rule §5 is amended** for that
+gap, behind a cross-version training fence (N3); a resumed dataset keeps its own encoder profile (N6); V1 datasets carry
+a per-frame timing column (N5). Cameras are bound to their device link and the capture is made faithful (N1; spec C
+C4-10b, C4-10c). The teleop handover bound follows the servos' acceleration register and the sync glide waits for a
+still leader (N2). A move is one rail message and „Stopp" stops along the path (N4). **O10 is decided:** the collision
+stop also covers every moving arm motion — programs, the jog, replays of recorded takes (hand-guided contact takes included), the manual home glide, and the activation and sync glides — once the X11 bench run
+shows no false trips on all of them; Cloud-Inferenz stays outside it (N7; the scope is the owner's answer (a)). F-11, device names, exact decode goldens and the Cloud-Inferenz upload rule follow the measurements
+(N8). The same day the owner decided F9 without a measurement gate: inference drives the arm exactly as recording
+did, the two-row message on every robot (the OMX in 2.41.10). The fleet (2.41.10) and the cloud (v3.0.1) get their
+own fixes outside this plan.
+
 **Release numbers, final (2026-11-30, owner: „2.41.5 after the other release“ and „Hold the cut, ship 2.41.6“, `SPEC-DECISIONS.md` Q1-D; for reading this file it replaces every older release-number note below):** 2.41.1 was the arm check's stillness fix, 2.41.2 the tower-camera probe fix, 2.41.3 the skippable arm check, 2.41.4 the Kamera-Tafel hand lens step, each shipped alone. **Phase 0 (spec A) is 2.41.5.** The dataset-timing change (`docs/plans/2026-11-30-dataset-fidelity/`, D6) ships from `main` as **2.41.6**, and **`release/2.41` is cut from `v2.41.6`**. Wherever the text below names a number for Phase 0's release or tag, read 2.41.5; wherever it names the cut, the cut tag or something recorded from that tag (`A-BRANCH-CUT`, C4-00's legacy-client recording, the transcripts' reference image), read 2.41.6; wherever it names the release before Phase 0, read 2.41.4. WP-A8 ships in 2.41.5 and so is in `v2.41.6`.
 
 **Release numbers amended a third time 2026-11-29 (owner: „do a new release“, `SPEC-DECISIONS.md` Q1-C):** the skippable arm check (the camera measured alone) shipped alone as **2.41.3** (PR #72); Phase 0 ships as **2.41.4**, and `release/2.41` is cut from `v2.41.4`. In the notes and text below, read every „2.41.3“ that names Phase 0's release, its tag or the cut as „2.41.4“, and every release they name before Phase 0 as „2.41.3“.
@@ -125,7 +138,7 @@ Student PC (Windows 11 x64)                               Arm kit
 | Link loss in teleop | Stop and hold after about 1 s; teleop resumes **only by a student action and a sync glide**. [owner] |
 | A goal far from the last one (after a PC stall; teleop and inference) | **Executed as is**, shaped only by the servos' speed and acceleration registers (as the OMX and LeRobot do). The collision stop and the tracking watchdog are the floor. [owner] Kept on 2026-12-02 (`SPEC-DECISIONS.md` MD6) until the board tracker is switched on after hardware gate X1; from then on such a goal is executed through the tracker's per-joint limits. |
 | New firmware guard | Continuous watchdog, thresholds from bench data: a **wrong-way runaway** (error over half a turn the long way) **torques that joint off** (as the post-energise abort today); a **tracking error while moving stops and holds** the arm. [owner] |
-| Collision stop | Gravity-compensated residual on the follower's board; recovery stays the two-step flow, step 1 glides to the **V1 HOME**. [owner] **Scope (teleop/recording only, or also programs, manual moves, Cloud-Inferenz) is open: O10.** |
+| Collision stop | Gravity-compensated residual on the follower's board; recovery stays the two-step flow, step 1 glides to the **V1 HOME**. [owner] **Scope: decided 2026-12-11 (O10, owner N7, answer (a)) — teleop and recording, and also every moving arm motion — programs, the jog, replays of recorded takes (hand-guided contact takes included), the manual home glide, and the activation and sync glides — once the X11 bench run shows 0 false trips on all of them; Cloud-Inferenz stays outside it.** |
 | Tower and table in teleop and Cloud-Inferenz | **Unguarded, as Rule §2 says for the OMX** (collision stop only). The **sync glide** at teleop start is planned by the engine through the floor ladder and the tower guard, like the home glide. [owner] |
 | Orderly end (app close, „Stoppen“) | The engine **glides the arm to a rest pose on the table, away from the tower, then torques off**; if that glide is refused: the tower question, then torque off. The rest pose joins the fixture contract. [owner] |
 | Damping mode | May be written on the bench only. [owner] |
@@ -148,7 +161,8 @@ Student PC (Windows 11 x64)                               Arm kit
 | React | **Unchanged by default; small changes are allowed when a spec names each one** (known: V1 phase pictures, the hard-coded `localhost:8769` control bridge, Pi-mode detection for the screen mode, the System page). [owner] |
 | Engine API | The rosbridge subset React uses today, login-protected, no client publishing; a typed interface later. Its behaviour, error texts included („does not exist“ marks an older image), is the contract. [owner] |
 | Migration off ROS | Compatibility layer first (tested against real ROS), then module-by-module clean-up. [owner] |
-| Inference | One action per control tick, **plus its successor's slope** (amended 2026-12-02, `SPEC-DECISIONS.md` MD1: the rail message carries the next row, and the board interpolates each row forward to the next); nothing buffered beyond one row. **Cloud-Inferenz keeps its chunk blending** (0.3·old + 0.7·new = LeRobot async inference's default `weighted_average`). [owner] |
+| Inference | One action per control tick, **plus its successor's slope** (amended 2026-12-02, `SPEC-DECISIONS.md` MD1: the rail message carries the next row, and the board interpolates each row forward to the next); nothing buffered beyond one row; on every robot, the OMX too (owner F9, 2026-12-11: „Drive the arm during inference
+exactly as during recording." — the OMX from maintenance release 2.41.10). **Cloud-Inferenz keeps its chunk blending** (0.3·old + 0.7·new = LeRobot async inference's default `weighted_average`). [owner] |
 | Recorded action | **The leader reading mapped into the follower's joint space, before any PC or firmware clamp** — exactly what LeRobot's record loop saves (it records the teleop action, not the clamped sent action). Recording needs teleop on. [owner] |
 | Dataset type name | Stays `v1_studio`. [owner] |
 | HF token | In memory only. [owner] |
@@ -176,7 +190,8 @@ No school depends on the product yet (pilot only), school PCs are mostly open, t
    µs. Each source gets its own `ClockMap`; the recorded action's stamp is the leader sample's.
 3. **The firmware's teleop mode changes meaning.** The follower board never sees the leader. The 0.30 rad
    proximity check at teleop start moves to the PC; the board keeps a teleop mode so the collision stop
-   knows when it is armed.
+   knows when it is armed. (2026-12-11, owner N2: the bound follows the servos' acceleration register — 0.30 rad
+   at today's 50, 0.10 rad at 254 without the tracker — and the PC waits for a still leader.)
 4. **pywebview instead of a native host.** Self-update, supervision and sandbox start are written in
    Python; the window does not survive a crash of its own Python process. The engine is a separate child
    so that an engine crash leaves the window and its German error message standing.
@@ -199,7 +214,7 @@ No school depends on the product yet (pilot only), school PCs are mostly open, t
 | O5 | Wrist camera | Model, mount, cable route, effect on the claw's reach, the tower guard's arm model and the clip-on calibration target. | Design + bench. |
 | O7 | Follower supply size, HOME pose | Wait for the bench. | Bench power test, RG-H1. |
 | O8 | Teleop lag through the PC | Unmeasured on a slow Windows laptop. | Teleop-lag bench. **Fallback decided: the leader on the follower HAT's bus (ids 11–16), teleop on the board.** [owner] |
-| O10 | Collision-stop scope | Teleop and recording only (as the OMX), or also programs, manual moves, Cloud-Inferenz. | Owner, with the collision bench's data (left open on 2026-11-24). |
+| O10 | Collision-stop scope | Teleop and recording only (as the OMX), or also programs, manual moves, Cloud-Inferenz. | **Decided 2026-12-11 (owner N7, answer (a)):** every moving arm motion — programs, the jog, replays of recorded takes (hand-guided contact takes included), the manual home glide, and the activation and sync glides — joins after X11 shows 0 false trips on all of them; Cloud-Inferenz stays outside (a later question). |
 | O11 | Sandbox fallback | Only if S1–S5 fail. | Confirm the failure first, then the owner decides (Blockly only, WASM, …). |
 
 Settled since `VERIFICATION.md`: O3 (plain HTTP accepted), O6 (no custom board), O9 (chunk blending kept).

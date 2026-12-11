@@ -100,7 +100,7 @@ hardware gate X1 decides between them. MD1–MD4 hold now; MD5 and MD6's switch 
 
 | # | Decision | Where it lands | Amends | By |
 |---|---|---|---|---|
-| MD1 | **Board row interpolation now, no Rule §2 change.** The inference rail message carries the next row: the cloud tick publishes `[row_e @ 0, row_{e+1} @ 1/fps]` (one point when the next row is not queued), read through a new public `Schedule.next_row()`, never through `queue` (critic M8 d); only on `v1_studio`, the OMX keeps today's one point at 1.5/fps. The arm bridge maps a 2-point message to `setpoint(q = p₀, v_ff = (p₁ − p₀)/(t₁ − t₀), span = t₁ − t₀)` and a 1-point message to `setpoint(p₀)` (a rest frame). The board interpolates each row forward from the frame's µs arrival stamp: `goal = round(q + v_ff·min(age, span)/10⁶)` (research E0's generator). TELEOP stays direct (goal = the relayed reading). Simulated effect against spec C as written: lag 117 / 67 → 91 / 46 ms, fingertip 27.1 / 15.7 → 21.5 / 10.7 mm, train = run 5.6 / 4.6 → 2.3 / 2.2 mrad | spec B appendix protocol §5.4 (target generator), B08, B13/B14 (`setpoint(q, v_ff=None, span_s=0)`), §8.3; spec C C4-09 (the two-point mapping), C5-07 (the cloud tick, `Schedule.next_row`), Appendix 3 (Rule §2 text) | PLAN §2.5 „Inference" **now**: „one action per control tick; no board-side buffering" → one action per tick plus its successor's slope; nothing buffered beyond one row. Q10 and D-B8 are **kept** | owner („Yes", 2026-12-02) |
+| MD1 | **Board row interpolation now, no Rule §2 change.** The inference rail message carries the next row: the cloud tick publishes `[row_e @ 0, row_{e+1} @ 1/fps]` (one point when the next row is not queued), read through a new public `Schedule.next_row()`, never through `queue` (critic M8 d); only on `v1_studio`, the OMX keeps today's one point at 1.5/fps (revision 10: superseded by the owner's F9 of 2026-12-11 — every profile sends the next row, the OMX from 2.41.10). The arm bridge maps a 2-point message to `setpoint(q = p₀, v_ff = (p₁ − p₀)/(t₁ − t₀), span = t₁ − t₀)` and a 1-point message to `setpoint(p₀)` (a rest frame). The board interpolates each row forward from the frame's µs arrival stamp: `goal = round(q + v_ff·min(age, span)/10⁶)` (research E0's generator). TELEOP stays direct (goal = the relayed reading). Simulated effect against spec C as written: lag 117 / 67 → 91 / 46 ms, fingertip 27.1 / 15.7 → 21.5 / 10.7 mm, train = run 5.6 / 4.6 → 2.3 / 2.2 mrad | spec B appendix protocol §5.4 (target generator), B08, B13/B14 (`setpoint(q, v_ff=None, span_s=0)`), §8.3; spec C C4-09 (the two-point mapping), C5-07 (the cloud tick, `Schedule.next_row`), Appendix 3 (Rule §2 text) | PLAN §2.5 „Inference" **now**: „one action per control tick; no board-side buffering" → one action per tick plus its successor's slope; nothing buffered beyond one row. Q10 and D-B8 are **kept** | owner („Yes", 2026-12-02) |
 | MD2 | **SETPOINT gains `v_ff i16[6]` (ticks/s) and `span_us u32`** (F 16 → F 32), before B18 freezes protocol 1 where possible; after the freeze an append-only SETPOINT2 carries them (critic m6). The board refuses a frame on the first failing rule, exactly like today's window refusal (dropped, counted, `setpoint_refused`, the previous frame stays): R0 `q_j ∈ W_j` (today's check; `W_j` = the EEPROM window ∩ the per-cycle band [128, 3967]); R1 `|v_ff_j| ≤ V_j`; R2 `span_us = 0` or `5 000 ≤ span_us ≤ 100 000`; R3 SETPOINT: `span_us = 0 ⇒ v_ff = 0`, TELEOP: `span_us = 0`; R4 `q_j·10⁶ + v_ff_j·S` inside the window in exact integers, `S` = the longest the generator extrapolates the frame (`span + G` for a SETPOINT row, `H_TELE` in TELEOP). Fuzzed: 200 000 frames and 2 000 closed-loop sequences, no accepted target and no written goal outside `W_j` | spec B appendix protocol §3.2, §5.4; B08 (`ValidateFields`, the 48 vectors of `sim/out/setpoint_validate.json`); B18 | — (new fields) | owner („Yes", 2026-12-02) |
 | MD3 | **The servo registers stay as specified:** `Goal_Speed` 2840, `Goal_Time` 0, `Acceleration` 50 in every mode until X1 and X8 are in | spec B appendix protocol §5.2 step 5 (the per-mode table, today all 50) | D-B8 kept now | owner („Yes", 2026-12-02) |
 | MD4 | **Bench gates on a real V1 (G-EXEC-V1):** X1 (servo planner identification) is the **precondition** of everything after it; X8 (noise and heat) with it; X7 (program legs next to the camera tower) on **today's** product (MD14); and three new gates: X10 (backlash and dead zone), X11 (the collision residual refitted under the executor that ships), X12 (leader noise and relay timing). Each with the research's pass bar (§6) | spec B appendix proofs §2.1 (the table), B09 (the gate list), B15/B16 (X11), B17 (X3, X12) | — | owner („Yes", 2026-12-02) |
@@ -111,7 +111,7 @@ hardware gate X1 decides between them. MD1–MD4 hold now; MD5 and MD6's switch 
 | MD9 | **The executor stamp on datasets comes later** (research Q5): when a V1 dataset can exist (a leader ships, O4/R6), C5-01's stamp carries the motion parameters only — the register table per mode, `BP_TRACKER` on/off, the hash of the per-joint limit table, the generator rule version — **never the firmware build**; a resume across stamps is refused like D3/D58, and a further Daten merge check joins like `scene_camera` — the **tenth** (erratum 2026-12-06, seam SB6: release 2.41.6 made `record_rule` the ninth, so `MERGE_CHECKS` already ends `…'scene_camera', 'record_rule'`; a count, not a change of the decision). Non-goal until then | spec C C5-01 (deferred, with this rule) | — | owner („Yes", 2026-12-02) |
 | MD10 | **A tighter tracking stop (IDEA-B1 #3) is evaluated on bench data** (research Q6): the goal − arm figures ignore gravity offsets (X2); with the tracker the goal stays 60 / 45 ticks ahead at normal timing and 124 / 82 at a far start, without it 120 / 92 and 326 | spec B B15, appendix protocol §7.2, §15 IDEA-B1 | — | owner („Yes", 2026-12-02) |
 | MD11 | **No fixed delay of inference targets** (research Q7): no fixed delay closes the train = run gap (E2 + 8 ms reaches 1.8 mrad at 64 ms of lag); decided after X3 with real numbers | — | — | owner („Yes", 2026-12-02) |
-| MD12 | **No OMX work before the native app** (research Q8, §7) unless an OMX rig shows the staircase; the cloud tick's next row is gated to `v1_studio` | spec C C5-07 | — | owner („Yes", 2026-12-02) |
+| MD12 | **No OMX work before the native app** (research Q8, §7) unless an OMX rig shows the staircase; the cloud tick's next row is gated to `v1_studio`. **Revision 10: no longer covers inference motion** — the owner's F9 (2026-12-11) sends the next row on every profile, the OMX's in 2.41.10 | spec C C5-07 | — | owner („Yes", 2026-12-02) |
 | MD13 | **No lower speed cap for inference than for teleop** (research Q9): one envelope for both, per joint | — | — | owner („Yes", 2026-12-02) |
 | MD14 | **Measure X7 on today's V1 now** (research question 10, critic M7): the legs of `sim/program_path2.py` at tempo 1 and 2 on today's V1 driver, encoders at 100 Hz through `TowerGuard.margins`; bar `d_min` ≥ −1.0 mm and `sweep` ≤ 13 mm on every leg. No change before it; if it fails, the options (each ask-first) are a tempo cap near the tower, MOVING at `Acceleration` 254 (after X1/X8), or a dynamics term in the tower guard's allowance (a Rule §2 change) | spec B appendix proofs §2.1; `docs/KNOWN-ISSUES.md` (today's product) | — | owner („Yes", 2026-12-02) |
 
@@ -202,15 +202,96 @@ missing servo's goal.
   16, acceptance 9 and 13).
 - No owner decision of an earlier round changed; R5 is read as D1 rewords it.
 
+## Data-pipeline review (2026-12-11; owner: „take all recommendations"; `DATA-PIPELINE-REVIEW-SUMMARY.md`, `DECISIONS-R1.md`)
+
+Five zero-trust reviewers (A cameras, B recording and Daten, C training, D inference, E robot) judged 92 points:
+47 best known, 46 with something better, 12 majors, no blocker. The native plan's two majors were reviewer A's MA-3
+(no capture-fidelity package) and reviewer E's D3 (B14's handover bound at `Acceleration` 254).
+
+| # | Decision | Replaces | Where |
+|---|---|---|---|
+| N1 | C4-10b: cameras bound to their Media Foundation link (never an OpenCV index), a time-based reopen (3 s), the camera's own JPEG with a frame check, read split from derivation, the ingest without its 5 s idle cut and with every payload checked, constant frame rate + 50 Hz anti-flicker + a German „zu dunkel" warning; OD-CAM-3's raw Media Foundation reader behind the same interface (C4-10c), OpenCV the default until the camera spikes pass; the wire stamp stays the after-read QPC | C4-10's „today's capture code unchanged" | spec C C4-10b, C4-10c, C4-11, Appendix 2 T2/T4, Appendix 4 B3; spec B appendix proofs §3.3, §4.2 |
+| N2 | B14 with reviewer E's C1 (handover bound by TELEOP's register: 0.30 rad at 50 or with the tracker, 0.10 rad at 254 without), C2 (PREPARE reports the leader's speed; the engine waits for a still leader and retries at most twice), C3 (pluggable relay tick source, `sys.setswitchinterval(0.0005)`, a `RealProcess` timing test; X12/BC-4 measures both) | the fixed 0.30 rad; one retry | spec B B14, §8.3, appendix protocol §3.8, §5.6, §6.5; spec C C5-02, C5-03 |
+| OD-E6 | No `Acceleration` cell moves to 254 before C1 and the chunk-join fix are in (F2 in the shared `chunked_publish`, both products; C6-01b goes further in the app) | MD5's X1/X8 rule alone | spec B B17, §5, §9, appendix protocol §5.2 |
+| N3 | The native recorder on LeRobot 0.6.1 at h264 yuv420p `g` 2 CRF 21 `tune=psnr` `preset=veryfast` (the paused port's WP1 + WP3, rebased), before C5-01's first recording; training and inference stay on 0.5.1; a CI fence (the 0.5.1 trainer trains, the API's preflight accepts, a 0.6.1-written fixture); **Rule §5 amended** (the CLAUDE.md sentence lands with the code); OD-CAM-7's q95 for the Windows tower outside frame in the same commit (C5-00 sets C4-10b's `CAPTURE_JPEG_QUALITY`) | Rule §5's one-version rule for the native site; CRF 30 | spec C C5-00, C4-10b, Appendix 3's §5 rows |
+| N4 | One rail message per move and `stop('path')` on „Stopp" in the app (reviewer E's D2 fix (b)); the fleet's F2 changes the fixture C4-0R records | the ≤ 1 s chunk tail (a §5 non-goal) | spec C C6-01b, C4-0R, C4-09 |
+| N5 | A per-frame timing column `edubotics.timing` in V1 datasets from the first (reviewer B's OD-B3) | — | spec C C5-01 |
+| N6 | A resumed dataset keeps its own encoder profile; no new refusal (reviewer B's OD-B4) | CAMERA-DESIGN §4.3's refusal across profiles | spec C C5-00 |
+| OD-B1 | The per-episode checkpoint (the fleet's F1) proven in the native recorder | — | spec C C5-01 |
+| N7 = O10, scope M5 = (a) | The collision stop covers every moving arm motion — programs, the jog, replays of recorded takes (hand-guided contact takes included), the manual home glide, and the activation and sync glides — through the board's PROGRAM scope (MOVING/STOPPING, which every rail message enters, whatever its `purpose`); it switches on only after X11 shows 0 false trips on all of them (180 legs in seven classes; reviewer E's OD-E3, the owner's answer M5 = (a) of 2026-12-11); SETPOINT stays off; a trip outside TELEOP is an arm fault | O10 open | spec B B16, appendix protocol §7.4, appendix proofs X11; spec C C5-03, C6-01 |
+| N8 | F-11 as spike S12 measured it (wildcards bind beside `127.0.0.1:P` but receive none of its requests; `localhost` tries `::1` first; the host uses `127.0.0.1`); Windows device names refused by `dataset_paths.confine` (S9); exact decode goldens instead of R21's ±1 (reviewer D's Q19, MINOR-3); OD-CAM-2's upload rule with the re-encode off the timer thread (MINOR-1); OD-CAM-6 accepted | R21's ±1; „always q90" | spec C Appendix 4 B2, C5-05, C4-05, Appendix 1 R21, C5-07, C5-00 |
+| OD-E4 | The relay's clock: measure the timer and the STATE-clocked variant in X12/BC-4, ship the one that passes | the timer by spec | spec B B14, B17, appendix proofs X12 |
+| OD-E5 | On-board teleop stays conditional on B17's lag; `O8.json` adds its non-lag gains and its bus-fault cost | — | spec B B17 |
+| F9 (owner, 2026-12-11, a Rule §2 sign-off without a measurement gate) | „Drive the arm during inference exactly as during recording." Every profile's inference rail message is `[row_e @ 0, row_{e+1} @ 1/fps]` through `Schedule.next_row()` — „unless the builder proves another form closer to teleop" (the owner's clause) —: the OMX in maintenance release 2.41.10 (the shared package, on `main` first; being built on `fix/dpr-motion-joins`, in progress when this was written), the V1 app in C5-07, whose exception for the OMX is dropped; reviewer D's OD-D1 is closed and question 17's H-D1 only checks the result (inference lag minus teleop lag ≤ 20 ms expected) | MD12's gating of the next row to `v1_studio`; OD-D1 (a) and the review summary's „measure first" for F9 | spec C C5-07, §1, §5, §6; SPEC-DECISIONS MD12 |
+
+**Measure first (open, each with its trigger in spec C §5 or spec B §5):** OD-B2 (slot backlog), OD-B5 (byte-identical
+untouched files), OD-D3 (pre-hold chunk), OD-D4 (local CPU inference), OD-D6 (hedged request), reviewer C's D1 (GPUs by
+cost per step, after the ten production logs — how they are read is the owner's open Q6) and D3/D4 (augmentation and
+bf16 A/Bs). (F9 left this list: the owner decided it the same day, row above.) Reviewers' delegated decisions OD-CAM-1 … 7 and Q19 stand.
+
+**From round 2's builders (not decisions; recorded in spec B revision 10):** B02 already provides
+`test_native_bench_teleop_lag.py::KnownLag::test_recovers_37ms`, so B17 names
+`test_native_bench_v1_lag.py::ArmLinkSamples::test_a_known_37ms_lag_from_arm_link_samples`; X7's „executed = commanded
+gives 0" holds to resolution only (`sweep` ≤ 0.5 mm, `d_min` on the 1 ms refined grid), and its leg split is „leaves the
+previous leg's straight joint-space line or runs back along it"; B05 opens the run pipe on a global name and in the
+container namespace, and C6-02 records both. **Spikes:** run 2 passed all eight GitHub records (S7, S8, S9, S10, S11,
+S12, S13a, S16; PR #108).
+
+**Not folded, code truth:** reviewer E's „LeRobot records the sent, clipped action" holds for no branch — LeRobot
+0.5.1's and 0.6.1's `record_loop` record the teleop action (`act_processed_teleop`) before the robot processor and
+`send_action`'s clip, 0.5.1's policy branch records the robot processor's output, also before that clip, and 0.6.1
+has no policy branch (read in both sources; the critic corrected the first wording); the plan's „before any clamp"
+stands.
+
+### Revision 10 (2026-12-11): what changed in the specifications
+- **Spec B main** — the revision-10 header; B02 (X7's leg split, acceptance 7's resolution), B05 (the run pipe on two
+  names, as built), B14 (C1–C3, the relay read with a silent servo, the recorded action's convention, acceptance 10–12),
+  B16 (O10 decided, its acceptance), B17 (OD-E6, BC-4, the new failing test, `O8.json`'s criteria), §5 (five rows: two
+  changed, three added), §8.3
+  (`teleop_prepare`'s `leader_speed_rad_s`, `teleop_on`'s bound), §9 (two rows changed, one added).
+- **Spec B appendix protocol** — header; §3.8 (`leader_speed f64[6]`), §5.2 (OD-E6 in two cells), §5.6 and §6.5 (the
+  bound), §7.4 (the compiled scope).
+- **Spec B appendix proofs** — header; §2.1 X7, X11 (180 legs of every moving arm motion, BC-6, M5 = (a)), X12 (BC-4); §3.3 (run 2, run 1's
+  two findings, the `S-CAM` rows); §4.2 (O5's procurement rule).
+- **Spec C main** — header; §3.1 (S7, S16, S12, S10/S9, collision, teleop-lag rows); §4.1 (three gate ids,
+  `OWNER-CI-EDIT`'s list); §4.2 (C4-10b, C4-10c, C5-00, C6-01b rows; C4-11, C5-01, C5-03, C7-01 rows); §5 (the stop
+  row struck, the OMX rail row's trigger, the measure-first row, three new rows); §7 (six rows: one changed, five added); §10 items 62–70;
+  §12.1 K31–K33; IDEA-C3's note.
+- **Spec C appendix phase 4–5** — header; C4-0R (F2's note); C4-01 acceptance (3); C4-05 acceptance (5) and its gate;
+  C4-09 (`rail.py`); new C4-10b and C4-10c; C4-11 `dependsOn`; new C5-00; C5-01 (revision-10 paragraph, `dependsOn`,
+  gate, files, acceptance 11–13); C5-02 (the bound, the stillness wait, two retries, a test); C5-03 (the bound,
+  acceptance 3, gate, default); C5-05 (S9); C5-07 (OD-CAM-2, files, acceptance 6).
+- **Spec C appendix phase 6–7** — header; C6-01 acceptance (9); new C6-01b; C6-02 acceptance (6); C7-01 `dependsOn`.
+- **Spec C appendices compat-runtime** (R21), **system-api** (B2's S12 facts, B3's camera row), **invariants** (the
+  collision, pin-site, gates and Rule §5 rows), **tower kit** (T2, T4, the wrist-camera note).
+- **F9 (owner, 2026-12-11)** — spec C C5-07 (the OMX's one-point exception dropped, its test replaced), §1's
+  inference paragraph, §5's OMX row struck, §6's next-row row, the phase 4–5 appendix's revision-6 note and C4-0R's
+  note (the fixture's `inference_point` entries); MD12's row; PLAN's inference row.
+- **PLAN.md** — the review's paragraph; the collision-scope row and O10; the teleop proximity note; the inference row (F9).
+- No owner decision of an earlier round changed except where a row above says what it replaces.
+- **Fix round (the critic's review of revision 10, no blocker):** C6-01b's stop fallback moved into `chunked_publish`
+  for every caller, K33 and the glide's sentence reworded (M1); C4-10b's source seam, through which C4-10c reaches the
+  read path (M2); the rebinding rule for a link that changes with the port, acceptance (4b), HC-5's bar (M3);
+  reviewer E's BC-4 bar and its „neither passes" branch (M4); the reference lock in `python_locks.sh` and `LOCKS`,
+  and its lockstep with the training lock (M6); the minors m1–m14 (what LeRobot records, the C4-05 index gate, F2 as
+  the chunk-join fix, a total and strict `handover_bound_rad`, the stillness values as assumptions and acceptance
+  11's noise, `DARK_LUMA`'s rule and where `dark` travels, the first-frame clock and the reader's timeout, q95 with
+  C5-00, the garbage frame after the preamble, how CRF 30 is observed and the fixture's tolerance, C7-03's
+  loopback measurement, C7-11's and Appendix 3's citations, F9 in progress with the owner's clause and the companion
+  commit, reviewer E's m5 in the MOVING row, the counts here and the reset of `last_stop_was_on_path`). M5 (N7's
+  scope): the owner answered (a) — every moving arm motion (programs, the jog, replays of recorded takes (hand-guided contact takes included), the manual home glide, and the activation and sync glides), on only
+  after X11 shows 0 false trips on all of them; X11's leg list, B16, appendix protocol §7.4, C5-03 (3), C6-01 (9),
+  Appendix 3's collision row, PLAN's row and O10 say so; SETPOINT stays out.
+
 ## Ideas recorded for later (not decisions)
 
 | # | Idea | Where it is | When it is decided | By |
 |---|---|---|---|---|
-| IDEA-B1 | Six upgrades of the V1 collision stop: current as the signal, an inertia term with a speed-dependent threshold, a servo-response tracking stop, lower torque caps where gravity allows, programs in scope (Cloud-Inferenz stays off), a fit per kit | spec B §15, pointers in B15 and B16 | when B15/B16 come up, with the B6 data each item names, before B18 freezes protocol 1; each yes is a Rule §2 sign-off. **Item 3 since 2026-12-02 (MD10):** evaluated on bench data (B5, X2's gravity offsets) under the executor that ships; it needs a goal that does not race far ahead of the arm, which the tracker gives, and the board generator at `Acceleration` 254 at normal timing too (research §4.3) | owner recorded it (2026-11-29) |
+| IDEA-B1 | Six upgrades of the V1 collision stop: current as the signal, an inertia term with a speed-dependent threshold, a servo-response tracking stop, lower torque caps where gravity allows, programs in scope (Cloud-Inferenz stays off), a fit per kit. **Item 5 decided 2026-12-11 (owner N7, scope M5 = (a)): every moving arm motion joins the compiled scope after X11; Cloud-Inferenz stays off** | spec B §15, pointers in B15 and B16 | when B15/B16 come up, with the B6 data each item names, before B18 freezes protocol 1; each yes is a Rule §2 sign-off. **Item 3 since 2026-12-02 (MD10):** evaluated on bench data (B5, X2's gravity offsets) under the executor that ships; it needs a goal that does not race far ahead of the arm, which the tracker gives, and the board generator at `Acceleration` 254 at normal timing too (research §4.3) | owner recorded it (2026-11-29) |
 | IDEA-C1 | Reuse rclpy's own scheduler (`executors.py`, `callback_groups.py`, `task.py`, unchanged) over a thin layer of our own, instead of writing one; prove the thin layer against real rcl and the scenarios under load (risk K1) | spec C §15, pointer in C4-04 (Appendix 5) | when C4-04 comes up, after its probe (r01–r11 over a stand-in layer) | owner recorded it (2026-11-29) |
 | IDEA-C2 | One observation rule (LeRobot's) for recording and inference — owner decisions D1–D8 of `docs/plans/2026-11-30-dataset-fidelity/` (leader not interpolated, resume across rules refused, `grid` default after the no-rig test, recording and inference in one release, WP-1 kept, WP-4 its own spec later) | spec C §15, pointer in C5-01 (Appendix 5) | decided; ships in today's product as 2.41.6 (before the `release/2.41` cut, Q1-D), after the critic re-check of proposal revision 3 | owner decided D1–D8 (2026-11-30) |
 | IDEA-B2 | LeRobot's SO-101 leader recipe as O4's default: STS3215 servos with gentler gearing, mapped one-to-one in calibrated joint space, a two-point claw map | spec B §15 | when O4's mechanical design starts, before B11/B13 fix the leader, after the 12 V question and a ticks-per-turn check | recorded by the conductor at the owner's request (2026-11-30) |
-| IDEA-C3 | Camera streams that recover on their own (`mjpeg.py` ends a silent stream, the page reconnects, the capture reopens a dropped camera) plus an hours-long soak on `SCHOOL-PC` | spec C §15 | when C4-06 / C4-10 come up, after today's freeze (KNOWN-ISSUES) is investigated (the page half shipped in 2.41.9) | recorded by the conductor at the owner's request (2026-11-30) |
+| IDEA-C3 | Camera streams that recover on their own (`mjpeg.py` ends a silent stream, the page reconnects, the capture reopens a dropped camera) plus an hours-long soak on `SCHOOL-PC` (revision 10: item 3 answered by C4-10b's 3 s reopen and C4-10c's reader) | spec C §15 | when C4-06 / C4-10 come up, after today's freeze (KNOWN-ISSUES) is investigated (the page half shipped in 2.41.9) | recorded by the conductor at the owner's request (2026-11-30) |
 
 ## Facts found while specifying (not decisions)
 

@@ -27,6 +27,13 @@ once round 1 has merged; the harness registers its tasks with `Register-Schedule
 standard-user gate is stricter and proven to refuse on every GitHub job (review CI-15). The bench and HIL gates gain
 the idle torque-off's retry and its read-back rule for the B09 sign-off (main file §9). No bar changed.
 
+**Revision 10 (2026-12-11, the data-pipeline review and the owner's decisions of that day; main file revision 10).**
+§2.1: X7 records its legs as B02 built them (the leg split and the 1 ms refined `d_min`) and notes the chunk joins
+(reviewer E's D2); X11 gains 180 legs of every moving arm motion and the spring gauge (BC-6; owner M5 = (a)), whose pass adds PROGRAM to the
+compiled collision scope (owner N7); X12 measures B14's two relay tick sources side by side (BC-4, OD-E4). §3.3: run 2
+of the Windows spikes passed every GitHub record; S16's harness takes the camera checks HC-1 … HC-10 of reviewer A as
+`S-CAM-n` rows. §4.2: O5's procurement rule. No bar changed except where these rows say so.
+
 ---
 
 ## 1. Records
@@ -116,12 +123,12 @@ the research's (`docs/plans/2026-12-02-smooth-motion/`); "`vc` / `none`" are the
 | **X4 discontinuities (decides the tracker under `vc`)** | first action 0.5 rad away; a 0.1 rad blend step; the first row after a 1 s hold; a +1 rad model jump — the board generator at X1's register (E0), and with `BP_TRACKER` (E2) | encoder-derived peak acceleration ≤ 1.3 × the bound (E0: the register's A; E2: A_j), no overshoot > 10 ticks, no audible knock. If E0 fails, the tracker goes on; if it passes, X11 and X12 decide (MD6) | B09 |
 | X5 stops | HOLD_COMMANDED at the chosen register and the tracker brake, from 1, 2, 3 rad/s per joint | distance ≤ 1.3 × the research's §2.6; no swing-back > 10 ticks; the owner sees both columns | B09 |
 | **X6 stalls and link loss** | B4, B5; a 0.25 s relay stall and link loss at speed | swing-back ≤ 3 ticks (4.6 mrad) per joint; travel ≤ 1.3 × the research's §2.5; `setpoint_lost` at 1.0 s ± 1 cycle | B09 (the relay stall with B14's relay) |
-| **X7 programs vs the tower — on today's product** | the legs of the research's `sim/program_path2.py` at tempo 1 and 2 on today's V1 driver (WSL product), driven through the product as a Roboter-Studio Blockly program (`x7_legs.json`: „Grundstellung", one „Solange sichtbar" pass over an empty table — its retreat is the observation-pose leg, which no text-API call takes —, the claw open/closed, „bewege zu" hovers at the research's targets) so every leg passes the product's own guards; `x7_record.py` (rclpy, `docker exec` in `physical_ai_server`) records `/leader/joint_trajectory` and `/joint_states` — **50 Hz** (revision 7: today's driver reads at `LOOP_HZ` 50 and owns its bus; the research's "100 Hz" cannot be had there), interpolated to 10 ms with the bound a·Δt²/8 reported (≈ 1.5 mrad at 30 rad/s²); `x7_analyze.py` (offline, the release's server image) computes `d_min` and `sweep` per leg exactly as `program_path2.py` does (`TowerGuard.margins`, nominal frames, contract-place tower). Procedure: kit installed, a valid arm check (or the camera-only record, noted), run bar tempo 1, then 2; owner's hand near the 12 V switch | `d_min` ≥ −1.0 mm and `sweep` ≤ 13 mm on every leg (predicted under `vc`: tempo 1 passes, tempo 2 fails). Else ask first: a tempo cap near the tower, MOVING at `Acceleration` 254 (after X1/X8), or a dynamics term in the tower guard's allowance (a Rule §2 change) | B02's toolkit on the pilot V1 + tower kit, now (MD14) |
+| **X7 programs vs the tower — on today's product** | the legs of the research's `sim/program_path2.py` at tempo 1 and 2 on today's V1 driver (WSL product), driven through the product as a Roboter-Studio Blockly program (`x7_legs.json`: „Grundstellung", one „Solange sichtbar" pass over an empty table — its retreat is the observation-pose leg, which no text-API call takes —, the claw open/closed, „bewege zu" hovers at the research's targets) so every leg passes the product's own guards; `x7_record.py` (rclpy, `docker exec` in `physical_ai_server`) records `/leader/joint_trajectory` and `/joint_states` — **50 Hz** (revision 7: today's driver reads at `LOOP_HZ` 50 and owns its bus; the research's "100 Hz" cannot be had there), interpolated to 10 ms with the bound a·Δt²/8 reported (≈ 1.5 mrad at 30 rad/s²); `x7_analyze.py` (offline, the release's server image) computes `d_min` and `sweep` per leg exactly as `program_path2.py` does (`TowerGuard.margins`, nominal frames, contract-place tower). Revision 10, as built (B02, `5040a007`): a new leg begins at the first rail message whose arm points leave the previous leg's straight joint-space line or run back along it, and `d_min` is also reported on a 1 ms refined grid around the binding point (the 10 ms grid can step over it on a fast leg); an executed path equal to the commanded one reads 0 only to that resolution (`sweep` ≤ 0.5 mm). Reviewer E's D2: today's driver applies each 1 s chunk's first point at once, so X7 on today's product includes those joins unless the fleet's F2 (every chunk after the first starts at the previous goal, t = 0) is on the rig; the record names the release it ran on. Procedure: kit installed, a valid arm check (or the camera-only record, noted), run bar tempo 1, then 2; owner's hand near the 12 V switch | `d_min` ≥ −1.0 mm and `sweep` ≤ 13 mm on every leg (predicted under `vc`: tempo 1 passes, tempo 2 fails). Else ask first: a tempo cap near the tower, MOVING at `Acceleration` 254 (after X1/X8), or a dynamics term in the tower guard's allowance (a Rule §2 change) | B02's toolkit on the pilot V1 + tower kit, now (MD14) |
 | X8 noise and heat | 30 min teleop at Acc 254 vs 50: microphone at 30 cm, servo temperature | ≤ 3 dB(A) above Acc 50 at equal speeds; temperature within the rating | B09 (with X1) |
 | X9 CPU | `max_cycle_us` with the generator and the tracker | ≤ 2 ms per cycle | B09 |
 | **X10 backlash and dead zone** (new) | 0.5–5 tick goal steps and a 0.2 rad/s ramp per joint, both directions; revision 7: with `CW/CCW_Dead_Zone` (26/27) and `Minimum_Startup_Force` (24) of each servo recorded (the servo's own dead band, B9's dump) | records the smallest step that moves the encoder and the ramp's following error; if > 2 ticks, the tracker's small signals are below the servo's resolution — the dead zone goes into `sim/servo.py` (and appendix protocol §9.2) | B09 |
-| **X11 collision residual under the executor** (new, critic M8 a) | B6's soak (0 false trips) and B16's thresholds re-run under the configuration that ships (the register table, `BP_TRACKER`) | B6's and B16's bars unchanged; a configuration change re-runs them. Simulated, the acceleration the residual sees while armed (|ω| ≤ 0.05 rad/s) in teleop is 6.8 (Acc 50), 16.6 (Acc 254), 29.1 rad/s² (tracker) under `vc`, and at an inference far start under `none` 45 without, 6.5 with the tracker | B16 |
-| **X12 leader noise and relay timing** (new) | the real leader at rest and moving, the relay's delivery jitter on the slowest supported laptop | sets the relay's `v_ff` EMA (0.5 or 0.25) and checks the 30 ms TELEOP rule (no BRAKE in ordinary teleop); a leader quieter than 1 tick is MD6's condition for the tracker under `vc` | B17 (with V1-LAG) |
+| **X11 collision residual under the executor** (new, critic M8 a) | B6's soak (0 false trips) and B16's thresholds re-run under the configuration that ships (the register table, `BP_TRACKER`); revision 10 (owner N7 and M5 = (a), reviewer E's BC-6): under the residual, every moving arm motion — programs, the jog, replays of recorded takes (hand-guided contact takes included), the manual home glide, and the activation and sync glides — in **180 legs, one per class below, 0 false trips in every class** (owner M5 = (a), 2026-12-11; the counts are this spec's): 50 program contact legs (composite „Greife" on the 30 mm cube, a descend to the mat, a Position taught touching the table, „ablegen bei"), 20 program transit legs („bewege zu" between Ziele, the observation-pose leg), 20 jog moves (joint, Cartesian, „fahre dorthin" to a table Ziel), 30 replays of recorded takes at the run bar's tempo 1 and 2 — at least 15 of them HAND-GUIDED takes with contact (the claw pressed onto the mat, an object pushed along the table) —, 20 manual home glides from poses spread over the zone (some close to the table), 20 activation home glides from limp poses (the laid-forward poses of D88 among them) and 20 sync glides with the leader in varied poses (the interim leader of §4.1 until O4 delivers); plus a spring-gauge fingertip and pinch force at `Max_Torque_Limit` 800 for joints 2–3 | B6's and B16's bars unchanged; a configuration change re-runs them. Revision 10: 0 false trips on all 180 legs → PROGRAM joins the compiled scope (main file B16); one false trip in any class keeps it out (no partial scope); the forces are recorded. Simulated, the acceleration the residual sees while armed (|ω| ≤ 0.05 rad/s) in teleop is 6.8 (Acc 50), 16.6 (Acc 254), 29.1 rad/s² (tracker) under `vc`, and at an inference far start under `none` 45 without, 6.5 with the tracker | B16 |
+| **X12 leader noise and relay timing** (new) | the real leader at rest and moving, the relay's delivery jitter on the slowest supported laptop; revision 10 (OD-E4, reviewer E's BC-4): the relay period and the board's arrival phase for B14's two tick sources (`TimerTick`, `StateTick`) side by side, 10 min each, app minimised, STATE at 100 Hz and IPC traffic on | revision 10 (BC-4, reviewer E's bar): the tick source with p99 period error ≤ 2 ms AND at most 0.1 % of board cycles receiving 0 or 2 new frames over the 10 min ships as `RELAY_TICK`; both pass → the timer stays; neither passes → the variant with the lower count of such cycles ships and the owner is told (OD-E4); also recorded: the PREPARE speed estimate (main file B14 C2) for the real leader at rest on the table and held still by a student's hand, from which `LEADER_STILL_RAD_S` and `LEADER_STILL_WAIT_S` (spec C C5-02) are set and signed; sets the relay's `v_ff` EMA (0.5 or 0.25) and checks the 30 ms TELEOP rule (no BRAKE in ordinary teleop); a leader quieter than 1 tick is MD6's condition for the tracker under `vc` | B17 (with V1-LAG) |
 
 Only hardware can tell the real planner (X1), the inner loop under gravity (X2), backlash and the dead zone (X10),
 noise and heat (X8), real contact forces, the real leader (X12) and whether the SO-100 envelope fits the V1's students
@@ -184,6 +191,35 @@ they did. S4 runs `code_rpc` OUTSIDE any container, so it proves the pipe adapte
 
 (No S14: the WSL-export spike was dropped with the data import, owner Q-C3, 2026-11-25.)
 
+**Revision 10 — the GitHub runs (2026-12-11).** Run 2 (`spike/platform-20261211-2`, `spike/stack-20261211-2`; runs
+48808971248 and 48808977108; image `windows-2025-vs2026 20261207.335.1`) passed S7, S8, S9, S10, S11, S12, S13a and
+S16, every record valid; the records and `DECISIONS.md` are on `fix/native-spike-harness` (`0b1940e3`, PR #108, not
+merged when this was written). Run 1 produced no valid record (the `windows-2025` label now serves `win25-vs2026`,
+which the harness did not name; fixed in `c8386b6d`) and found two real issues, both fixed before run 2: **S9** —
+`dataset_paths.confine` accepted `<dataset>\NUL` and `<dataset>\CON` (device names that resolve below the root but
+open the null device and the console); `confine` now refuses a component below the root whose base name is a Windows
+device name (CPython 3.13's `os.path.isreserved` table), on Windows only (spec C's C5-05 keeps it). **S12** — the
+spike expected `0.0.0.0:P` and `[::]:P` to fail beside our exclusive `127.0.0.1:P`; Windows lets them bind. The
+spike now judges what the server must hold: nobody can take `127.0.0.1:P`, and wildcards held and listening by
+another account receive none of its requests. Recorded too: `localhost` tries `::1` first and a foreign `[::]:P`
+listener receives that connection — hence the host navigates to the IPv4 literal only (spec C Appendix 4 B2). The
+school-PC runs (B04 acceptance 4) are still the owner's. Before spec C's C5-00 merges, S7 runs again on a
+`spike/stack-*` branch with C5-00's engine lock (LeRobot 0.6.1, the native recorder's version under the amended Rule
+§5) as its input; spec C names that record `B-S7-061`.
+
+**Revision 10 — the camera checks (reviewer A, `VERIFY-DATA-A-cameras.md` §5).** S16 stays the confirmation that
+MSMF captures in the full `opencv-python`; its harness (`native/spikes/windows/s16_msmf.py`, its `PROBES` rows) takes
+reviewer A's checks as rows `--spike S-CAM-n`, school-PC part only: HC-1 format census (S-CAM-1), HC-2 the MF sample
+time as a diagnostic only (S-CAM-2: no stamp switch follows from it), HC-3 colour (S-CAM-3), HC-4 topology
+(S-CAM-4), HC-5 identity and failure causes (S-CAM-5; today's 2.41.9 is expected to fail it, MA-1), HC-6 CPU
+(S-CAM-6), HC-7 latency (S-CAM-8), HC-8 dim room and 50 Hz flicker (S-CAM-9), HC-10 WebView2 and iPad (S-CAM-7);
+HC-9 is the Pi's (the fleet). Their bars are reviewer A's table; spec C's C4-10b and C4-10c name which decide what
+(the Media Foundation reader becomes the default only after HC-1, HC-2, HC-4, HC-5 and HC-8 pass). HC-5's bar, with
+C4-10b's rebinding rule (fix round): never another camera's picture in a role; a camera replugged into the SAME port
+is back within 5 s; replugged into ANOTHER port (a webcam without a serial number comes back under a new device link)
+it is back within 5 s when it is the only unbound device with its role's VID, PID and friendly name, else the role
+stays empty and spec C's `CAPTURE_REASSIGN_DE` appears within 5 s.
+
 Every row's result goes to `native/spikes/results/<context>/<spike>.json`; `native/spikes/DECISIONS.md` lists, per
 failed check, the fix taken from this table (or the O11 escalation) and the re-run record id.
 
@@ -207,3 +243,7 @@ UVC with MJPG ≥ 640 × 480 at 30 fps on Windows MSMF (S16); cable route that l
 and CoM on link 5 → the firmware gravity model's masses (B16 re-fit; **B6 must be repeated with the camera mounted**),
 the tower guard's arm model and `V1_LINK_BOXES` (spec C / geometry owners), the clip-on calibration target fit, VG1/VG5
 re-measured. Interim: no wrist camera; the tower camera alone; B6 is run without it and marked for repetition.
+**Revision 10 (procurement, reviewer A and the camera design):** the camera offers MJPG 640 × 480 at 30 fps (ideally
+listed FIRST among its Media Foundation types), has a 4:3 sensor, fixed focus and a small isochronous reservation,
+passes S-CAM-1 (HC-1) on Windows before a batch is ordered, and keeps 30 fps beside the tower camera and the CH343 on
+the kit hub (S-CAM-4).

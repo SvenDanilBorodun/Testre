@@ -181,8 +181,10 @@ class RgH1(_Session):
         self.assertNotIn("fall", doc["summary"])
         self.assertEqual([sim.torque(sid) for sid in SIX], [0] * 6)
 
-    def _refused_start(self, present, tower_kit):
+    def _refused_start(self, present, tower_kit, claw_dead_zone=None):
         sim = self.sim_arm(present=present)
+        if claw_dead_zone is not None:
+            sim.servo(6).db = claw_dead_zone
         arm = self.arm(sim, tower_kit=tower_kit)
         asker = Asker(arm, [])
         with self.assertRaises(SystemExit), self.quiet():
@@ -191,13 +193,16 @@ class RgH1(_Session):
         return [prompt for prompt, _torqued in asker.asked]
 
     def test_a_joint_left_outside_its_window_is_named(self):
-        """A limp claw squeezed 300 ticks below its window: the torque-on pulls it in only to one tick outside
-        (the servo's dead zone), the driver's tower check cannot judge the glide, and the operator is told
-        which joint and what to do — never to lift the arm, which cannot move the claw into its window."""
-        prompts = self._refused_start(arm_cases.HOME_TICKS[:5] + (1748,), tower_kit=True)
+        """A limp claw squeezed 300 ticks below its window, on a servo whose dead zone is 10 ticks: the torque-on
+        pulls it in only to 10 ticks outside, beyond the driver's start tolerance (``TOWER_WINDOW_TOLERANCE_TICKS``,
+        4), so the tower check cannot judge the glide, and the operator is told which joint and what to do —
+        never to lift the arm, which cannot move the claw into its window. (With the factory dead zone of one tick
+        the start lies inside the tolerance and the glide is judged; ``PullIn`` measures both.)"""
+        prompts = self._refused_start(arm_cases.HOME_TICKS[:5] + (1748,), tower_kit=True, claw_dead_zone=10.0)
         self.assertEqual(len(prompts), rg.GLIDE_ATTEMPTS)
+        self.assertIn("the claw reads 10 ticks below its window", prompts[0])
         for prompt in prompts:
-            self.assertIn("the claw reads 1 tick below its window", prompt)
+            self.assertRegex(prompt, r"the claw reads \d+ ticks below its window")
             self.assertIn("open the claw a little", prompt)
             self.assertNotIn("lift it", prompt)
 
@@ -623,6 +628,8 @@ class PullIn(_Session):
         return doc, asked, sim
 
     def test_one_tick_short_with_the_default_dead_zone(self):
+        """The factory dead zone leaves the claw one tick outside its window; the driver's start tolerance (4
+        ticks) judges the glide from there, so it is clear and runs. The tick outside is still recorded."""
         doc, asked, sim = self._run(skip_joint2=True)
         summary = doc["summary"]
         self.assertEqual(doc["verdict_by_script"], "no_bar")
@@ -631,12 +638,21 @@ class PullIn(_Session):
         self.assertEqual(claw["before"]["6"]["excess_ticks"], 300)
         self.assertEqual(claw["after_pull_in"]["6"]["excess_ticks"], 1)
         self.assertEqual(claw["after_pull_in"]["6"]["side"], "below")
-        self.assertEqual((claw["verdict"], claw["glide_ok"]), ("unjudgeable", False))
+        self.assertEqual((claw["verdict"], claw["glide_ok"]), ("clear", True))
         self.assertEqual(summary["cases"]["joint2_back_stop"], {"skipped": True})
         self.assertEqual(summary["outside_after_pull_in"], [{"case": "claw_closed", "sid": 6, "excess_ticks": 1}])
         self.assertIn((bench_arm.LIMP_AT_END, True), asked, "asked before the torque goes off")
         self.assertEqual([sim.torque(sid) for sid in SIX], [0] * 6)
         self.assertFalse([w for w in sim.write_log if w.addr < 40], "no EEPROM write")
+
+    def test_beyond_the_start_tolerance_the_glide_is_unjudgeable(self):
+        """A servo dead zone wider than the driver's start tolerance leaves the claw outside by more than 4
+        ticks after the pull-in: the tower check cannot judge the glide, and the record names the joint."""
+        doc, _asked, _sim = self._run(dead_zone=6.0, skip_joint2=True)
+        claw = doc["summary"]["cases"]["claw_closed"]
+        self.assertGreater(claw["after_pull_in"]["6"]["excess_ticks"], 4)
+        self.assertEqual((claw["verdict"], claw["glide_ok"]), ("unjudgeable", False))
+        self.assertEqual([e["sid"] for e in doc["summary"]["outside_after_pull_in"]], [6])
 
     def test_without_a_dead_zone_the_glide_is_judged_and_runs(self):
         doc, _asked, _sim = self._run(dead_zone=0.0)

@@ -336,9 +336,13 @@ def test_vars_is_validated_from_its_row_and_skips_unshowable_entries(server, mon
     # A nesting far past Python's recursion limit: the iterative walks
     # measure it (never a RecursionError out of the reader) and refuse THAT
     # entry by its depth; the rest of the frame still shows (review round 2,
-    # mi4: a frame is never dropped whole — it was, before).
+    # mi4: a frame is never dropped whole — it was, before). 2 000 levels:
+    # twice Python's default recursion limit and below the C JSON codec's
+    # limit on every platform the engine runs on — CPython's C recursion
+    # limit is 3 000 on Windows (10 000 on Linux), so a 5 000-deep frame
+    # cannot even be encoded there (spike S4, sandbox run 48867783949).
     very_deep = 1
-    for _ in range(5000):
+    for _ in range(2000):
         very_deep = [very_deep]
     r = c.call('__vars', ['main.py', 1, {'tief': very_deep, 'ok': 3}])
     assert r['ok'] is True

@@ -70,7 +70,7 @@ Both review rounds' fix lists (`FIXES.md`; detail in `REVIEW-B2.md` §5 and `REV
 | R2 | B FX-B1 (amends D-B12) | Firmware signature checked at every boot? | **On update only** (`SECURE_SIGNED_ON_UPDATE_NO_SECURE_BOOT`, no ON_BOOT). The verification key lives in the app image and can be rotated by a signed update; `diag`/`bench` images may be flashed unsigned by USB; the owner's release key is first needed at B10, not B03. | owner |
 | R3 | B FX-B3 (amends D-B3) | ESP-IDF line | **The newest in-service line** (round 1 built the probe project on v6.1.1 with one PSA change); every probe of spec B re-run on the chosen digest. | owner |
 | R4 | B FX-F2 (amends PLAN §2.1 "Stop button") | BOOT key as a stop input? | **Yes:** the HAT's BOOT key (IO0) is read at runtime as „stop and hold". | owner |
-| R5 | B FX-F1 (Rule §2; amends PLAN §2.4 "Link loss in a program") | An energised arm the PC left alone | **Torque off after 5 minutes** without a heartbeat while holding: the board switches torque off and the arm falls limp where it is (the board cannot plan a glide). Replaces the plan's "slow release in damping mode after a long idle hold". The owner accepts that a limp V1 may fall back toward the tower; the bench records how it falls (RG-H1 extended to a long hold). | owner |
+| R5 | B FX-F1 (Rule §2; amends PLAN §2.4 "Link loss in a program") | An energised arm the PC left alone | **Torque off after 5 minutes** without a heartbeat while holding (reworded by D1, 2026-12-08: 300 s from the later of the last heartbeat and the last successful ENERGISE; a refusing servo is asked again once a second, Q1 — „Round 1" below): the board switches torque off and the arm falls limp where it is (the board cannot plan a glide). Replaces the plan's "slow release in damping mode after a long idle hold". The owner accepts that a limp V1 may fall back toward the tower; the bench records how it falls (RG-H1 extended to a long hold). | owner |
 | R6 | C F-3 (Rule §2) | A V1 without a leader (every V1 today) | **HOME only, programs OK:** activation glides to HOME and stays there with teleop off; Roboter Studio programs, jog, hand-guide and Cloud-Inferenz work; recording and „Leader an" are refused with a German sentence. `hardware_ready` needs no leader. | owner |
 | R7 | C F-13 (Rule §2) | The robot tier is dead or hung at „Stoppen" / app close | **Ask, then torque off:** the station opens a short-lived arm-link client, reads the fall direction, shows today's tower question, then switches torque off. | owner |
 | R8 | C F-12 | Where kit state lives | **Per PC:** arm check, camera roles, scene-camera profile, wrist-camera flag and `station_id` machine-wide under `%ProgramData%\EduBoticsStation\kit\` for the per-machine install; personal data (datasets, login, WebView profile) stays per account. | owner |
@@ -139,6 +139,68 @@ recommendation. Where spec C had folded a different default meanwhile, the spec 
 | O-V5 | The teachers' limit is as specified: one `tracker_scale_pct` (20–100 %) for all joints, effective only with the tracker on, from the next mode entry; a limit that also works with the tracker off would be a new Rule §2 limit and is not this key | — | spec B §8.3 `config_tighten`, B08 |
 | IDEA-C1 | ADOPT reusing rclpy's own scheduler, with the five conditions of spec C §15: four files vendored unchanged (`executors.py`, `callback_groups.py`, `task.py`, `waitable.py`) from the reference image's release (7.1.4 today, sha256 held by `test_reference_drift.py`); R14 judged by `ended_by_shutdown` on both sides; the thin layer's `WaitSet.wait` untimed behind a `time.sleep` deadline thread (R11); no claim of identical behaviour under contention. C4-04 builds and proves it; a condition that fails there comes back to the owner | the „decide at C4-04" of IDEA-C1 (now decided, proof at C4-04) | spec C C4-04, §15 |
 | C#-host spike | One day for a small C# WebView2 host spike before C4-12, as the exit ramp from pywebview (its handlers navigate the main window; its internals are moving) | — | spec C C4-12 (optional spike before it) |
+
+## Round 1 (2026-12-08 … 2026-12-11; `DECISIONS-R1.md`, `DECISIONS-R1-OPEN.md`, `BUILD-LOG-round1.md`)
+
+Round 1 built B01, B03, B04, B06, B07a, B07, B08, B13a, B13 (spec B) and C4-0R, C4-00 (spec C). The owner answered the
+final review's thirteen questions on 2026-12-08 („Yes, all recommendation") and delegated the remaining open questions
+on 2026-12-10; the camera questions OD-CAM-1/2/3/4/6/7 went to the data-pipeline review (five reviewers).
+
+| # | Decision | Supersedes / amends | Where it lands |
+|---|---|---|---|
+| D1 | The idle torque-off counts 300 s from the LATER of the last HEARTBEAT and the last successful ENERGISE; no once-per-silence flag (an ENERGISE without heartbeats after a torque-off is torqued off again) | R5's wording | spec B B08, §8.4, §9; appendix protocol §5.5 |
+| D2 | The leader link carries the read-only bus alone; only `discovery.py` opens a port (an AST fence) | — | spec B B13, §8.12 |
+| D3 | Discovery pings the Feetech ids at 1 Mbaud first; only a port that answered no ping is PROBEd and pulsed | the order of appendix protocol §4.2 | spec B B13; appendix protocol §4.2 |
+| D4 | Rail parity stays ≤ 1 tick (whole-tick waypoints on the wire) | — | spec B B13 |
+| D5 | The rail fixture decides `exact` by the result; exactness is required only under `EDUBOTICS_REQUIRE_EXACT_RAIL_FIXTURE=1`, which `ci.yml`'s python-tests sets (one line) | C4-0R acceptance (1) | spec C C4-0R |
+| D6 | ARM_SPEC (0x48): the board sends an 8-byte hash over every `arm_spec.py` constant after each HELLO_ACK; a different hash is refused | — | appendix protocol §2, §3.3, §4.1 |
+| D7 | The legacy-client contract is the union of every `v2.41.x` tag, each fixture sha256-pinned | C4-00 item (8) | spec C C4-00 |
+| D8 | The teacher web's Docker directory stays in Dependabot on `main` | C4-00 edit 7 | spec C C4-00 |
+| D9 | The frozen GUI and Pi folders keep a `main` entry with limit 0 and ignore-all until C7-06 | C4-00 edit 7 | spec C C4-00 |
+| D10 | (a) `docker-publish.yml` refuses a dispatch on `main`; (b) the release-channel check runs only when clients are built | C4-00 item (d) | spec C C4-00 |
+| D11 | The flaky D14 recorder test is fixed in its own PR (merged as `a3da439b`) | — | — |
+| D12 | One registry of today's files the native code reads (`native/protocol/reference_paths.py`) | the tools' own path constants | spec C C4-0R; spec B |
+| D13 | `release/2.41` gets its own first commit; only cherry-picks between the branches | — | PR #97 (`b2dfa5e5`) |
+| Q1 | A servo that refuses the idle torque-off is asked again once per `T_IDLE_RETRY_US` (1 s); an event only when the refusing set changes; review FW-R5 adds: an unanswered read-back is unknown, the servo stays in the retry and the read mask until a read shows 0 | implements D1 | appendix protocol §5.5 |
+| Q2 | Dependabot never proposes `supabase/setup-cli`'s next major (v3 installs the CLI from npm with floating dependencies beside the production credentials); long term a pinned, SHA-256-checked CLI | — | `.github/dependabot.yml` (C4-00's 4th commit) |
+| Q5 | A maintenance release refuses a VERSION whose major is ≥ 3 (on `main` and in `release/2.41`'s own `release.yml`); W6 refuses any major but 2 | — | C4-00; C7-01 takes W6's guard over (revision 9) |
+| Q12 = OD-CAM-5 | The MJPEG source sends at most `max_fps` parts a second per stream (default 15, URL 1–30), the newest frame, by the rule `≥ 1/max_fps − T/2`; a third INTENTIONAL entry | — | spec C C4-06, Appendix 1 A7 |
+| Q16, Q18 | The Windows spikes run from `main` after round 1 merges, while the repository is public; the workflow is staged with the repository's pins by `stage_workflow.py` | spec B §3.4 | spec B §3.4, B04 |
+| Q19 | Before any Modal deploy of `inference_app.py` from `main`, the two parity tests run in the 2.41.9 server image (`DEPLOY.md` §2b); C4-01's proof job must run `test_chunk_engine_parity.py` | — | spec C C4-01 |
+| Q20 | A reconnect with a frame in flight always ends the rail message (STATE's `last_cmd_id` also counts refused commands) | — | spec B §8.12 |
+| Q21 | The priority lane for STOP, TORQUE_OFF and MODE HOLD; at most 11 ids unanswered; the board remembers 32 | — | spec B §8.12; appendix protocol §2 |
+| O3 | A follower link that ended `failed` is re-discovered by B14's supervisor every 2.0 s | — | spec B §8.12 |
+| O4 | No end-session message after `schema_mismatch` / `arm_spec_missing` | — | spec B §8.12 |
+| O5 | A missing ARM_SPEC re-PROBEs; three misses per connect → 74 `arm_spec_missing` (own sentence); only a received different hash is `schema_mismatch` | D6's first build | appendix protocol §2, §4.1, §4.3 |
+| Versions | 2.x = the WSL product, 3.0.x = `main`'s cloud-only bridge (VERSION 3.0.0 since C4-00), the first native version open until C7-01 (4.0.0 recommended; owner „decide later", 2026-12-10) | — | spec C C7-01 |
+
+Also built and recorded without a new decision (the reviews' fixes): the motion epoch of the board client (reviews
+AL-R6 … AL-R8: a newer motion command ends a rail message `superseded`, no code, no sentence; nothing older is re-sent
+behind a stop; a refused MODE leaves the owed STOP), code 126 `traj_aborted`, the raw X‖Y verification key (B03's spec
+correction), the board's command memory of 32, `cmd_id` 0 refused, one bus-progress counter, HOLD_MEASURED keeping a
+missing servo's goal.
+
+### Revision 9 (2026-12-11): what changed in the specifications
+- **Spec B main** — the revision-9 header; B03 (raw X‖Y key, esptool 5.6.0 spelling), B04 (as built; acceptance 1
+  and 2), B06 acceptance 5 (199/200 ms), B07a (register 7 not read, `model`), B08 (D1, the retry, FW-R5, the command
+  memory), B13a and B13 (as built: ARM_SPEC handling, silence 1.5 s, the window, discovery order, one APPEND in flight,
+  abort, `superseded`, acceptance 3 and 4), B14 (the motion epoch is its seam; the sync glide is a second TRAJ
+  producer; O3), §3.4 (spike branches staged from `main`), §8.3 (`traj` mode `replace` only), §8.4 (the arrival
+  stamp; D1), the new §8.12 (the motion epoch, the priority lane, the re-send fence, the reconnect rule, O3, O4), §9
+  (two rows), the new §16 (the places where the code and the specification differed, and which was followed).
+- **Spec B appendix protocol** — header; §2 (ARM_SPEC after HELLO_ACK, memory 32, `cmd_id` 0, sessions), §3.3
+  (ARM_SPEC row, LOG sanitising), §3.4 (the re-send's preconditions), §3.8 (`n_pos`), §4.1 (74, 126, `superseded`),
+  §4.2 (ping first), §4.3 (two sentences, `traj_too_large`), §5.2 (one progress counter), §5.3, §5.4
+  (HOLD_MEASURED), §5.5 (the idle torque-off as reworded by D1), §6.2 (register 7), §8 (the raw key; `bench`'s BT).
+- **Spec B appendix proofs** — header; §3.2 (the staged workflow, the task registration, the gate).
+- **Spec C main** — header (C4-00 merged; versions; W6's guard; decided package changes); §10 seam (3); §7's CI row.
+- **Spec C appendix phase 4–5** — header; C4-0R (acceptance 1, paths, as built); C4-00 (as built and merged; item
+  (d)); C4-01 acceptance (3); C4-06 (the rate rule, acceptance 1, 6, 6b, new 6c); C4-09 (a `boot` before the first
+  sample is an attach; the motion epoch; codes 74 and 126).
+- **Spec C appendix compat-runtime** — header; A7's third MJPEG entry. **Appendix system-api** — header; B3's
+  `/video/stream` row. **Appendix phase 6–7** — header; C7-01 (versions, W6's guard with files.may and acceptance
+  16, acceptance 9 and 13).
+- No owner decision of an earlier round changed; R5 is read as D1 rewords it.
 
 ## Ideas recorded for later (not decisions)
 

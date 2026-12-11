@@ -37,6 +37,10 @@ points live), R11 (the one wait site), R14 (the runtime raises where rclpy raise
 `mjpeg_topic_percent_decoded` and `mjpeg_best_effort_preview` are gone at the cut (finding 6); case t06 also sends
 `handheld_skip_spot` without a run (finding 9).
 
+**Revision 9 (2026-12-11, owner OD-CAM-5 as decided in `DECISIONS-R1-OPEN.md` question 12).** A7: the MJPEG source
+gains a third INTENTIONAL entry, `mjpeg_max_fps` (at most `max_fps` parts a second per stream, default 15, URL 1–30,
+latest wins by C4-06's rule; web_video_server streams at the topic's rate).
+
 ---
 
 ## A1. Why a runtime with the SAME import names (decision)
@@ -340,10 +344,12 @@ pattern); an unused entry fails the test. The entries known today: the capabilit
 (row 15: no call time limit, owner R14; row 16: the missing-service answer comes at once also where the graph lists
 a client-only name; row 18: no fragmentation — the reference fragments and roslib 1.4.1 drops fragments, the subset
 delivers; row 21: `compression` treated as `none`; row 14: the connection closes after 8 malformed
-frames in 10 s), and the MJPEG source's two (revision 7; Appendix 4 B3): `mjpeg_waits_for_first_frame`
+frames in 10 s), and the MJPEG source's three (revision 7, revision 9; Appendix 4 B3): `mjpeg_waits_for_first_frame`
 (a stream opened before its topic has a publisher waits; web_video_server 2.1.1 falls back to its mjpeg streamer and
 ends after ~0.5 s with no frame) and `mjpeg_only_ros_compressed` (any other `type` is 404; web_video_server answers
-`mjpeg`, `png`, `vp8`, `vp9`, `h264` with 200). Revision 8: `mjpeg_topic_percent_decoded` and
+`mjpeg`, `png`, `vp8`, `vp9`, `h264` with 200) and `mjpeg_max_fps` (revision 9, owner OD-CAM-5: at most `max_fps`
+parts a second per stream, default 15, a URL `max_fps` of 1–30, the newest frame by the rule of C4-06; the reference
+streams at the topic's rate). Revision 8: `mjpeg_topic_percent_decoded` and
 `mjpeg_best_effort_preview` are gone — React sends the topic raw since 2.41.9 and the node publishes the preview
 RELIABLE since 2.41.7, so at the cut `v2.41.9` neither differs from the reference. Where the reference streams (a publisher exists), it passes the frames
 through byte-equal (20 of 20 parts), and `quality`, `default_transport` and `t` matter only in its fallback.

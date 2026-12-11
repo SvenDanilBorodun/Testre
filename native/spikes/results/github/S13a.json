@@ -1,0 +1,72 @@
+{
+ "schema": "edubotics-spike-record/1",
+ "spike": "S13a",
+ "record_id": "S13a-github-20261211-3",
+ "context": {
+  "kind": "github",
+  "runner_image": "windows-2025-vs2026 20261207.335.1",
+  "os_build": "10.0.26100.33828",
+  "edition": "ServerDatacenter",
+  "user": "ebspike1",
+  "user_is_admin": false,
+  "integrity": "Medium",
+  "python": "3.13.18",
+  "commit": "e838b085e56f09e180a34524e9ddb87dee4a33e9",
+  "defender_realtime": false
+ },
+ "checks": [
+  {
+   "id": "S13a.standard_user",
+   "expected": "standard_user (no Administrators group in the token, Medium integrity)",
+   "observed": "standard_user",
+   "ok": true,
+   "detail": "user ebspike1; Administrators in token: no; integrity RID 0x2000"
+  },
+  {
+   "id": "S13a.device_install_policy",
+   "expected": "recorded",
+   "observed": "none",
+   "ok": null,
+   "detail": "IT allowlists USB\\VID_1A86&PID_55D3 when DenyUnspecified is set (appendix proofs §3.3 S13a)"
+  },
+  {
+   "id": "S13a.driver_store_wch",
+   "expected": "recorded",
+   "observed": "[]",
+   "ok": null,
+   "detail": "a WCH driver in the store makes S13c run on both drivers"
+  },
+  {
+   "id": "S13a.drivers_bound",
+   "expected": "recorded",
+   "observed": "[]",
+   "ok": null,
+   "detail": "usbser (Windows CDC) or CH343SER (WCH)"
+  },
+  {
+   "id": "S13a.com_appears",
+   "expected": "recorded",
+   "observed": "0 live port(s); no device expected in this context (no USB)",
+   "ok": null,
+   "detail": ""
+  },
+  {
+   "id": "S13a.spike_completed",
+   "expected": "the spike ran to its end",
+   "observed": "completed",
+   "ok": true,
+   "detail": ""
+  }
+ ],
+ "metrics": {
+  "network": "unknown",
+  "device_install_policy": {
+   "present": false
+  },
+  "devices": [],
+  "pnp_status": [],
+  "spike_seconds": 0.659
+ },
+ "verdict": "pass",
+ "failed_checks": []
+}

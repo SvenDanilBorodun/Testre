@@ -1,0 +1,135 @@
+{
+ "schema": "edubotics-spike-record/1",
+ "spike": "S8",
+ "record_id": "S8-github-20261211-4",
+ "context": {
+  "kind": "github",
+  "runner_image": "windows-2025-vs2026 20261207.335.1",
+  "os_build": "10.0.26100.33828",
+  "edition": "ServerDatacenter",
+  "user": "ebspike1",
+  "user_is_admin": false,
+  "integrity": "Medium",
+  "python": "3.13.18",
+  "commit": "e838b085e56f09e180a34524e9ddb87dee4a33e9",
+  "defender_realtime": false
+ },
+ "checks": [
+  {
+   "id": "S8.standard_user",
+   "expected": "standard_user (no Administrators group in the token, Medium integrity)",
+   "observed": "standard_user",
+   "ok": true,
+   "detail": "user ebspike1; Administrators in token: no; integrity RID 0x2000"
+  },
+  {
+   "id": "S8.stack_present",
+   "expected": "S7 built the stack venv",
+   "observed": "C:\\ebspike\\work\\stack\\venv\\Scripts\\python.exe",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "id": "S8.sizes",
+   "expected": "recorded",
+   "observed": "runtime 63.2 MB + venv 1854.2 MB = 1917.4 MB; strippable 836.5 MB (20 paths)",
+   "ok": null,
+   "detail": ""
+  },
+  {
+   "id": "S8.stripped_imports",
+   "expected": "the closure still imports from the stripped copy",
+   "observed": "all imported",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "id": "S8.stripped_writer_smoke",
+   "expected": "S7's writer smoke still passes in the stripped copy",
+   "observed": "ok",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "id": "S8.spike_completed",
+   "expected": "the spike ran to its end",
+   "observed": "completed",
+   "ok": true,
+   "detail": ""
+  }
+ ],
+ "metrics": {
+  "sizes": {
+   "runtime_mb": 63.2,
+   "venv_mb": 1854.2,
+   "strip_targets_mb": 836.5,
+   "largest": [
+    {
+     "name": "torch",
+     "mb": 1183.0
+    },
+    {
+     "name": "cv2",
+     "mb": 108.3
+    },
+    {
+     "name": "pyarrow",
+     "mb": 85.3
+    },
+    {
+     "name": "av.libs",
+     "mb": 80.8
+    },
+    {
+     "name": "pandas",
+     "mb": 67.8
+    },
+    {
+     "name": "sympy",
+     "mb": 65.4
+    },
+    {
+     "name": "diffusers",
+     "mb": 33.7
+    },
+    {
+     "name": "numpy",
+     "mb": 31.1
+    },
+    {
+     "name": "numpy.libs",
+     "mb": 20.0
+    },
+    {
+     "name": "PIL",
+     "mb": 15.4
+    },
+    {
+     "name": "networkx",
+     "mb": 15.2
+    },
+    {
+     "name": "pip",
+     "mb": 11.0
+    },
+    {
+     "name": "cryptography",
+     "mb": 10.5
+    },
+    {
+     "name": "hf_xet",
+     "mb": 9.1
+    },
+    {
+     "name": "torchvision",
+     "mb": 7.9
+    }
+   ],
+   "total_mb": 1917.4
+  },
+  "stripped_mb": 1017.6,
+  "spike_seconds": 66.478
+ },
+ "verdict": "pass",
+ "failed_checks": []
+}

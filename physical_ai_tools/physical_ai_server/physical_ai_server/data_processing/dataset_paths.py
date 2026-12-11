@@ -100,6 +100,31 @@ OUTSIDE_ROOT_DE = (
 EMPTY_PATH_DE = 'Es wurde kein Pfad angegeben.'
 
 
+# Windows opens these names as DEVICES in every directory (``C:\\data\\NUL`` is the null device,
+# ``CON`` the console), so a path ending in one resolves "inside" the root while it lands outside
+# it: Windows spike S9 measured ``confine`` accept ``<dataset>\\NUL`` and ``<dataset>\\CON`` on
+# Windows Server 2025 (2026-12-11). The table is CPython 3.13's ``ntpath._reserved_names``
+# (``os.path.isreserved``, which 3.12 lacks): the base name before the first dot, trailing spaces
+# removed, upper-cased. A name WITH an extension (``NUL.txt``) is a device on older Windows too,
+# so it is refused as well (a false refusal is harmless: no dataset file is named like that).
+_WINDOWS_DEVICE_NAMES = frozenset(
+    {'CON', 'PRN', 'AUX', 'NUL', 'CONIN$', 'CONOUT$'}
+    | {f'COM{c}' for c in '123456789\u00b9\u00b2\u00b3'}
+    | {f'LPT{c}' for c in '123456789\u00b9\u00b2\u00b3'}
+)
+
+
+def is_windows_device_name(component: str) -> bool:
+    """True when ``component`` (one path component) names a Windows device."""
+    return component.partition('.')[0].rstrip(' ').upper() in _WINDOWS_DEVICE_NAMES
+
+
+def _judges_device_names() -> bool:
+    """Device names exist only on Windows; elsewhere ``NUL`` is an ordinary name (a task named
+    „Con" records under ``…/con`` on the robot). A function, so a test can judge as Windows."""
+    return os.name == 'nt'
+
+
 class DatasetPathError(Exception):
     """Raised when a client-supplied path escapes the dataset root.
 
@@ -220,6 +245,12 @@ def confine(
     # it cannot be fooled by a sibling with a shared prefix the way a
     # `startswith` on the string form can (`/a/lerobot-evil` vs `/a/lerobot`).
     if resolved_root not in resolved.parents:
+        raise DatasetPathError(OUTSIDE_ROOT_DE)
+    # On Windows a component below the root that names a device lands OUTSIDE it
+    # whatever its spelling (see `_WINDOWS_DEVICE_NAMES`).
+    if _judges_device_names() and any(
+            is_windows_device_name(part)
+            for part in resolved.relative_to(resolved_root).parts):
         raise DatasetPathError(OUTSIDE_ROOT_DE)
     return resolved
 

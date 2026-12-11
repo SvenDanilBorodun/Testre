@@ -266,6 +266,55 @@ class SafeChildPrimitive(_Rig):
                 self.dp.safe_child(self.root, bad)
 
 
+class WindowsDeviceNamesAreOutsideTheRoot(_Rig):
+    """Windows spike S9 (2026-12-11): ``<dataset>\\NUL`` and ``<dataset>\\CON`` resolve under the
+    root but open the null device and the console. On Windows they are refused; elsewhere they
+    are ordinary names (a task named „Con" records under ``…/con``)."""
+
+    def _as_windows(self):
+        original = self.dp._judges_device_names
+        self.dp._judges_device_names = lambda: True
+        self.addCleanup(setattr, self.dp, '_judges_device_names', original)
+
+    def test_the_names_windows_reserves(self):
+        for name in ('NUL', 'nul', 'CON', 'Con.txt', 'NUL.mp4', 'AUX', 'PRN', 'COM1', 'LPT9',
+                     'COM\u00b9', 'LPT\u00b3', 'CONIN$', 'conout$', 'NUL .txt', 'CON.'):
+            with self.subTest(name=name):
+                self.assertTrue(self.dp.is_windows_device_name(name))
+        for name in ('file.mp4', 'console', 'nullable', 'COM10', 'LPT0', 'COM', 'AUXILIARY',
+                     'a-rather-long-dataset-name', 'CONIN', 'meta'):
+            with self.subTest(name=name):
+                self.assertFalse(self.dp.is_windows_device_name(name))
+
+    def test_a_device_name_below_the_root_is_refused_on_windows(self):
+        self._as_windows()
+        for tail in (('alice', 'ds1', 'NUL'), ('alice', 'CON'), ('alice', 'ds1', 'aux.txt', 'x'),
+                     ('COM1',)):
+            with self.subTest(tail=tail):
+                with self.assertRaises(self.dp.DatasetPathError):
+                    self.dp.confine(self.root.joinpath(*tail), self.root)
+        self.assertEqual(self.dp.confine(self.root / 'alice' / 'ds1', self.root),
+                         self.root / 'alice' / 'ds1')
+        self.assertEqual(self.dp.safe_child(self.root, 'alice'), self.root / 'alice')
+        with self.assertRaises(self.dp.DatasetPathError):
+            self.dp.safe_child(self.root, 'nul')
+
+    def test_the_root_itself_is_never_judged_by_its_own_components(self):
+        # Only the components BELOW the root count: a root that happens to sit under a
+        # directory called „aux" must keep working.
+        self._as_windows()
+        nested = self.root / 'aux' / 'lerobot'
+        (nested / 'alice').mkdir(parents=True)
+        self.assertEqual(self.dp.confine(nested / 'alice', nested), nested / 'alice')
+
+    def test_elsewhere_a_device_name_is_an_ordinary_name(self):
+        if os.name == 'nt':
+            self.skipTest('this platform is Windows')
+        self.assertFalse(self.dp._judges_device_names())
+        self.assertEqual(self.dp.confine(self.root / 'alice' / 'con', self.root),
+                         self.root / 'alice' / 'con')
+
+
 class EditWorkerRefusesPathsOutsideTheRoot(_Rig):
     """run_edit is the single choke point shared by BOTH edit paths.
 

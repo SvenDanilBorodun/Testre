@@ -156,6 +156,7 @@ class TheUsbCamLoopStartsTheTowerNode(unittest.TestCase):
     the device wait stubbed: what each slot starts is printed instead of run."""
 
     STUBS = ('wait_for_camera() { return 0; }\n'
+             'set_usb_cam_controls() { :; }\n'
              'ros2() { echo "USB_CAM $*"; }\n'
              'python3() { echo "TOWER $*"; }\n'
              'PIDS=""\n')

@@ -31,6 +31,13 @@ and its ``_copy_and_reindex_videos`` monkeypatch are gone):
   against the last synced base (``dataset_sync.plan_keep_both`` over
   ``v3_surgery.episode_identity``), swapped in like a delete; the record of the
   hub copy is written so the result reads „changed" against that head.
+* repair  = „Reparieren" (F1, 2026-12-11): a dataset a hard end left with its
+  crash marker. Intact (``v3_surgery.integrity``): only the marker and the
+  streaming encoder's temp folders go. Broken: its provably whole part
+  (``v3_surgery.salvage``, the readable prefix of episodes) is rebuilt and
+  swapped in like a delete; info.json and stats.json are recomputed by the
+  engine, the old tree (its unreadable files and temp folders) goes with the
+  swap, the marker with the promotion.
 
 Every promoted output's record gets ``files`` (the sha256 of every file under
 ``data/``, ``meta/episodes/``, ``videos/`` — what the next upload checks the
@@ -436,6 +443,67 @@ def split_episodes_v3(
     _progress(progress, 'swap', 1, 1)
     logger.info(f'split_episodes_v3: {len(chosen)} episodes -> {new_path.name}, {len(rest)} stay')
     return len(rest), len(chosen)
+
+
+def repair_dataset_v3(
+    dataset_path: str,
+    logger: Optional[logging.Logger] = None,
+    progress: ProgressFn = None,
+    rebuild: bool = True,
+) -> dict:
+    """„Reparieren" (F1, 2026-12-11, review D-1, owner OD-B1 c): the last
+    consistent state of a dataset a hard end left broken. The caller holds the
+    dataset's stage lock and the Daten ``edit`` lease (nothing records into it).
+
+    Intact (the integrity gate passes): only the crash marker and the streaming
+    encoder's temp folders go — nothing is rewritten. Broken: the readable
+    prefix of episodes (``v3_surgery.salvage``) is rebuilt by the lossless
+    engine into ``<dataset>.tmp_edit``, verified and swapped in like a delete
+    (the record keeps every key but ``files``); what cannot be proven whole is
+    refused with REPAIR_IMPOSSIBLE_DE and nothing is touched. ``rebuild=False``
+    (the node's boot judgement) never rewrites: a broken dataset is left as it
+    is for the student to repair.
+
+    Returns ``{'intact', 'rebuilt', 'kept', 'lost'}`` (``lost``: the episodes
+    info.json counted beyond the ones kept; ``kept``/``lost`` None when nothing
+    was decided)."""
+    logger = logger or _default_logger()
+    V = _load_sibling('data_processing', 'v3_surgery')
+    S = _load_sibling('data_processing', 'dataset_sync')
+    src_path = Path(dataset_path).resolve()
+    _progress(progress, 'prepare', 0, 1)
+    if not src_path.is_dir():
+        raise DataEditError(f'Datensatz-Ordner nicht gefunden: {src_path.name}', code='not_found')
+    claimed = read_dataset_info(src_path).get('total_episodes')
+    try:
+        intact = V.integrity(src_path)
+    except V.SurgeryError as e:
+        intact = None
+        logger.info(f'repair_dataset_v3: {src_path.name} is broken ({e})')
+    if intact is not None:
+        S.remove_encoder_strays(src_path)
+        S.session_marker_path(src_path).unlink(missing_ok=True)
+        logger.info(f'repair_dataset_v3: {src_path.name} is intact, its crash marker removed')
+        return {'intact': True, 'rebuilt': False, 'kept': len(intact.episodes), 'lost': 0}
+    if not rebuild:
+        return {'intact': False, 'rebuilt': False, 'kept': None, 'lost': None}
+    try:
+        src = V.salvage(src_path)
+    except V.SurgeryError as e:
+        logger.error(f'repair_dataset_v3: nothing provable in {src_path.name} ({e})')
+        raise DataEditError(_texts().REPAIR_IMPOSSIBLE_DE, code='broken') from e
+    kept = len(src.episodes)
+    tmp = src_path.parent / (src_path.name + _TMP_SUFFIX)
+    _clear_stale(tmp, src_path.parent / (src_path.name + _BAK_SUFFIX), logger=logger)
+    _progress(progress, 'prepare', 1, 1)
+    logger.info(f'repair_dataset_v3: rebuilding {kept} readable episodes of {src_path.name} '
+                f'(skipped {src.skipped})')
+    _build(tmp, [(src, e) for e in range(kept)], _derive_repo_id(src_path), progress, logger)
+    rec = _record_with_files(src_path, S.own_record(src_path, S.folder_id(src_path)), S.files_manifest(tmp))
+    _swap(tmp, src_path, rec, logger, progress=progress)
+    lost = max(0, claimed - kept) if isinstance(claimed, int) and not isinstance(claimed, bool) else None
+    logger.info(f'repair_dataset_v3: success, {kept} episodes kept, {lost} lost')
+    return {'intact': False, 'rebuilt': True, 'kept': kept, 'lost': lost}
 
 
 def recover_split(dataset_path) -> Optional[str]:

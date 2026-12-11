@@ -792,6 +792,50 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
                 pass
             self.communicator = None
 
+    def _interrupted_session_names(self):
+        """The datasets whose crash marker is there now (their last recording
+        session never finished), never the one this node records into."""
+        try:
+            markers = sorted(self.DEFAULT_SAVE_ROOT_PATH.glob('*/*.session.json'))
+        except OSError:
+            return []
+        live = None
+        if getattr(self, 'on_recording', False):
+            live = getattr(getattr(self, 'data_manager', None), '_save_path', None)
+        return [m.name[: -len('.session.json')] for m in markers
+                if live is None or m.parent / m.name[: -len('.session.json')] != live]
+
+    def _stale_session_poll(self):
+        """Publish the interrupted-sessions notice once a browser subscribed:
+        the markers read NOW (F1: the boot judgement removed the intact ones
+        meanwhile), nothing when none is left."""
+        self._stale_notice_poll_attempts += 1
+        if self._stale_notice_poll_attempts > self._STALE_NOTICE_POLL_MAX_ATTEMPTS:
+            # No browser attached within the poll budget — stop polling; the
+            # boot-time warning stays in the log.
+            self.get_logger().info(
+                'Stale-session notice poll exhausted without a subscriber — giving up')
+            self._destroy_stale_notice_timer()
+            return
+        comm = self.communicator
+        if comm is None:
+            return
+        try:
+            subs = comm.status_publisher.get_subscription_count()
+        except Exception:
+            subs = 0
+        if subs <= 0:
+            return
+        names = self._interrupted_session_names()
+        self._destroy_stale_notice_timer()
+        if not names:
+            return
+        notice = TaskStatus()
+        notice.phase = TaskStatus.READY
+        notice.error = record_texts_de.interrupted_sessions_de(
+            ', '.join(names[:3]) + (' …' if len(names) > 3 else ''))
+        comm.publish_status(status=notice)
+
     def _destroy_stale_notice_timer(self):
         """Cancel + destroy the stale-session notice poll timer (audit fix 6).
 
@@ -1522,11 +1566,12 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
         # independent of the data-pipeline bring-up. See the comment there.
 
         # One-shot stale-session notice (leLab-comparison PR-3): a
-        # *.session.json sibling marker means a recording crashed mid-
-        # session — the buffered episodes died with the process, so the
-        # dataset on disk is incomplete (the finalize() footer never
-        # wrote). DETECT + INFORM ONLY, never auto-finalize/delete: the
-        # student decides in the Daten tab.
+        # *.session.json sibling marker means a recording session never
+        # finished (a hard end). Since every committed episode is checkpointed
+        # (F1, 2026-12-11) such a dataset is usually intact, and the Daten
+        # service's boot judgement removes the marker of every intact one; the
+        # notice therefore reads the markers when it is PUBLISHED and names
+        # only those still there, pointing to Daten's „Reparieren“.
         #
         # init_ros_params now runs at BOOT (D1), when NO browser is attached and
         # /task/status is VOLATILE — a fixed-delay publish would be silently lost.
@@ -1538,52 +1583,13 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
         # — cancel() alone leaves it registered on the executor forever.
         if not getattr(self, '_stale_session_notice_done', False):
             self._stale_session_notice_done = True
-            try:
-                stale_markers = sorted(
-                    self.DEFAULT_SAVE_ROOT_PATH.glob('*/*.session.json'))
-            except OSError:
-                stale_markers = []
-            if stale_markers:
-                names = [
-                    m.name[: -len('.session.json')] for m in stale_markers
-                ]
-                shown = ', '.join(names[:3]) + (' …' if len(names) > 3 else '')
+            names = self._interrupted_session_names()
+            if names:
                 self.get_logger().warning(
                     f'Stale recording session markers found: {names}')
                 self._stale_notice_poll_attempts = 0
-
-                def _stale_session_poll():
-                    self._stale_notice_poll_attempts += 1
-                    if (self._stale_notice_poll_attempts
-                            > self._STALE_NOTICE_POLL_MAX_ATTEMPTS):
-                        # No browser attached within the poll budget — stop
-                        # polling; the boot-time warning above stays in the log.
-                        self.get_logger().info(
-                            'Stale-session notice poll exhausted without a '
-                            'subscriber — giving up')
-                        self._destroy_stale_notice_timer()
-                        return
-                    comm = self.communicator
-                    if comm is None:
-                        return
-                    try:
-                        subs = comm.status_publisher.get_subscription_count()
-                    except Exception:
-                        subs = 0
-                    if subs <= 0:
-                        return
-                    notice = TaskStatus()
-                    notice.phase = TaskStatus.READY
-                    notice.error = (
-                        f'Eine frühere Aufnahme wurde unterbrochen und ist '
-                        f'unvollständig: {shown}. Bitte im Daten-Tab prüfen '
-                        f'und gegebenenfalls löschen.'
-                    )
-                    comm.publish_status(status=notice)
-                    self._destroy_stale_notice_timer()
-
                 self._stale_notice_timer = self.create_timer(
-                    5.0, _stale_session_poll)
+                    5.0, self._stale_session_poll)
 
         self.inference_manager = InferenceManager()
         self.get_logger().info(

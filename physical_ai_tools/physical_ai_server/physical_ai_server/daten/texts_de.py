@@ -64,6 +64,10 @@ VERIFY_FAILED_DE = ('Das Ergebnis der Bearbeitung war nicht in Ordnung. Der Date
                     'verändert.')
 RUN_EDIT_FAILED_DE = ('Beim Bearbeiten des Datensatzes ist ein unerwarteter Fehler aufgetreten. Der '
                       'Datensatz wurde nicht verändert.')
+# F1 (2026-12-11): „Reparieren“ found nothing it can prove whole (the salvage).
+REPAIR_IMPOSSIBLE_DE = ('Dieser Datensatz lässt sich nicht sicher reparieren – zu viel davon ist '
+                        'nicht mehr lesbar. Es wurde nichts verändert. Du kannst ihn ganz löschen '
+                        'oder die Online-Version laden, falls es eine gibt.')
 UNKNOWN_MODE_DE = 'Diese Bearbeitung kennt der Roboter nicht.'
 
 # The German label of each compatibility check (contract.MERGE_CHECKS order); the

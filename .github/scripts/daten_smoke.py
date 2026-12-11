@@ -22,7 +22,11 @@ video_path); the unaligned refusal on a re-encoded copy; the stats refusal on a
 copy without quantile statistics; the data-file roll-over at a tiny
 data_files_size_in_mb; „Beide behalten"'s three-way plan on two sessions of one
 base plus a deletion; two still takes kept apart by episode_identity; integrity
-refusing a crashed copy; a hint on an injected fault; meta_digest stability.
+refusing a crashed copy; „Reparieren" (F1, 2026-12-11) rebuilding a copy a hard
+end broke from its readable episodes (the P1 full check against the source, the
+crash marker and the encoder's temp folder gone, the result recording on) and
+leaving an intact interrupted copy byte-equal; a hint on an injected fault;
+meta_digest stability.
 Prints ONE JSON line of numbers; exit 0 only when every check holds.
 """
 import io
@@ -441,6 +445,40 @@ def integrity():
         check('integrity_crashed_refused', e.code == 'broken', e.code)
 
 
+def repair():
+    # The shape a hard end left before the per-episode checkpoint: the resumed
+    # second session's data file and its episode file (LeRobot flushes 10 rows,
+    # a kill inside a checkpoint one) without their footers, info.json still
+    # counting its episodes, the crash marker and an encoder temp folder.
+    src = V.Source(BASE)
+    crashed = copy(BASE, ROOT / 'ds' / 'r' / 'omx_f_crashed')
+    for top in ('data', 'meta/episodes'):
+        f = sorted((crashed / top).rglob('*.parquet'))[-1]
+        f.write_bytes(f.read_bytes()[:-200])
+    S.session_marker_path(crashed).write_text('{}', encoding='utf-8')
+    stray = crashed / 'tmpab12cd_9'
+    stray.mkdir()
+    (stray / 'observation.images.scene_streaming.mp4').write_bytes(b'\x00' * 64)
+    result = E.repair_dataset_v3(str(crashed))
+    check('repair_result', result == {'intact': False, 'rebuilt': True, 'kept': 6, 'lost': 4}, str(result))
+    probs, frames, _ = full_check(crashed, [(src, e) for e in range(6)])
+    NUMBERS['repair_frames'] = frames
+    check('repair_full_check', probs == [], str(probs[:3]))
+    check('repair_marker_and_stray_gone', not S.session_marker_path(crashed).exists() and not stray.exists())
+    check('repair_integrity', len(V.integrity(crashed).episodes) == 6)
+    write(crashed, [(30,)], offset=6)                                  # and it records on
+    check('repair_records_on', len(V.integrity(crashed).episodes) == 7)
+    # an intact copy whose session never finished: only the marker and the folder go
+    intact = copy(BASE, ROOT / 'ds' / 'r' / 'omx_f_intact')
+    S.session_marker_path(intact).write_text('{}', encoding='utf-8')
+    (intact / 'tmpab12cd_9').mkdir()
+    before = S.files_manifest(intact)
+    result = E.repair_dataset_v3(str(intact))
+    check('repair_intact', result == {'intact': True, 'rebuilt': False, 'kept': 10, 'lost': 0}
+          and S.files_manifest(intact) == before and not S.session_marker_path(intact).exists()
+          and not (intact / 'tmpab12cd_9').exists(), str(result))
+
+
 def hints():
     d = write(ROOT / 'ds' / 'h' / 'omx_f_hints', [(150, 150, 150, 150, 150)], offset=100,
               faults={102: 'no_grasp'})
@@ -458,7 +496,7 @@ def hints():
 for name, fn in (('fixture', fixture), ('digest', digest), ('delete', delete), ('split', split), ('merge', merge),
                  ('verify', verify_mutations), ('clips', clips), ('r2', r2_refusals), ('unaligned', unaligned),
                  ('stats', stats_refusal), ('rollover', roll_over), ('keep_both', keep_both),
-                 ('still', still_takes), ('integrity', integrity), ('hints', hints)):
+                 ('still', still_takes), ('integrity', integrity), ('repair', repair), ('hints', hints)):
     if name != 'fixture' and FAILED and FAILED[0].startswith('fixture'):
         break
     run(name, fn)

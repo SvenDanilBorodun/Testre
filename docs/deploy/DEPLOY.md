@@ -53,6 +53,22 @@ Before it changes anything, `publish-gui-version.yml` checks that the channel is
 
 ---
 
+## 0c. A cloud-only release from main (spec C, C4-00, 2026-12-08)
+
+Since `release/2.41` was cut from `v2.41.9`, `main` builds no WSL product (owner decisions Q-C1, Q-C13 = b). The Windows installer, the robot images and the Pi tarball ship only from `release/2.41`: a fix there is a pull request into that branch, and a `v2.41.x` tag on it runs that branch's `release.yml` in maintenance mode (W4, W5, W5b; the cloud untouched), followed by the hardware test and W6 (§0b) as before. On `main`:
+
+1. **`VERSION` is 3.0.0 and up** (the four sites move together, as always), so a tag on `main` is `v3.0.N` and can never meet a `v2.41.x` of the branch. `version-preflight` refuses a 2.x VERSION on `main`.
+2. **A tag on `main` is a cloud-only release.** `release.yml` runs W1 (migrations), W2a and W2b (the trainer image and `RUNPOD_TRAINER_IMAGE`), W2 (the cloud API) and W3 (the teacher web), each with its approval where the environment has reviewers, and skips W4, W5, W5b and `next-step`; the summary job `next-step-cloud` says so. What a release from `main` builds is read from the committed marker `.github/release-mode` (`cloud-only`); a missing or unknown marker fails `version-preflight` and nothing runs. The release-channel check runs only for a release that uploads (a tag that builds the clients, owner decision D10b), so a cloud-only release does not need a usable channel.
+3. **W6 (`publish-gui-version.yml`) is never run for a cloud-only tag.** There is no GitHub Release for it (only W5 creates one), and W6 refuses any version whose major is not 2 before it asks anything (until spec C's C7-01 replaces it, owner decision Q5); the fleet keeps what the last W6 of a `release/2.41` release advertised. W6 itself is still dispatched from `main`, for those 2.41.x releases.
+4. **The trainer keeps its release path:** an edit to `training_handler.py` or to the training lock ships only with such a tag, which rebuilds the trainer image and deploys the API that expects its hashes together (`CLAUDE.md` Rule §3); land such an edit with a `v3.0.N` tag, or keep `TRAINING_DISPATCH=legacy` meanwhile.
+5. **A merge to `main` builds no image any more:** `docker-publish.yml` has no `push` trigger, so `:latest` stays at the last build before 3.0.0 (the fleet pins its `IMAGE_TAG`), and its smoke tests (the LeRobot-only server tests, the recorder, Daten and code smokes inside the robot images) no longer run for `main`. Never dispatch `docker-publish.yml` or `release-installer.yml` on `main`: they would build `main`'s frozen WSL sources; dispatch them on `release/2.41`. `docker-publish.yml` refuses a dispatch on `main` itself (its first job fails and nothing is built, owner decision D10a); a dispatch on another ref cut from `main` (a feature branch, a `v3.0.N` tag) is not refused, and `release-installer.yml` refuses nothing.
+6. **The cloud must keep serving the 2.41.x clients.** `robotis_ai_setup/tests/test_legacy_client_contract.py` holds `main` to what the clients of EVERY `v2.41.*` tag send and read, together (a PC not yet updated still runs an older 2.41.x), and to what the newest of those tags' API, cloud protocol and Modal server answered (`tests/fixtures/legacy_client_241/`, each file pinned by its sha256 in the test; written by `python robotis_ai_setup/tests/tools/record_legacy_client_contract.py`, which records every `v2.41.*` tag of the repository). **CI checks out no tags, so the recording is a hand step: before every 2.41.x W6, run the tool and then `--check` in a checkout that has every tag (`git fetch --tags`), commit the fixtures and the test's new hashes to `main`, and only then advertise the release** (in a checkout with the tags the test is red while a `v2.41.*` tag is missing from the fixtures). Also run `--check` whenever the recorder changes. A deliberate break (a key no 2.41.x client reads, say) is an entry in its `DELIBERATE_CHANGES` with the owner decision behind it, never an edited fixture. The boot's version-drift warning now accepts a 2.x `GUI_VERSION` beside a 3.x API and warns on anything else.
+7. **Dependabot:** version updates for the WSL directories go to `release/2.41`. On `main` the manager's Docker folder is scanned for the teacher web's `Dockerfile.web` only (the student and Pi Dockerfiles excluded by path, owner decision D8), and the frozen GUI and Pi folders keep an entry that opens nothing (D9). **Runbook for a security fix in a WSL dependency:** a Dependabot ALERT on a frozen file on `main` (GUI, Pi agent, the student build's npm packages) is fixed on `release/2.41` by hand: a pull request into the branch, then a `v2.41.x` maintenance tag and its hardware test and W6. A security pull request that still targets a frozen file on `main` is closed, never merged (`docs/KNOWN-ISSUES.md`).
+
+Spec C's C7-01 ends this mode: it sets the marker to `native` and replaces the client jobs with the native build.
+
+---
+
 ## 1. Supabase — Postgres migrations
 
 **When:** new table, column, RPC, RLS policy, trigger, or Realtime publication.
@@ -230,6 +246,24 @@ modal app list | grep edubotics
 **Don't break:**
 - LeRobot's pin now lives in `make_training_lock.py` and the generated `training-lock.txt` (CLAUDE.md Rule §5); never edit the lock by hand, regenerate it.
 - `min_containers=0` is correct. Don't "warm" by setting it to 1.
+
+---
+
+## 2b. Modal — Cloud-Inferenz app (`edubotics-inference`)
+
+The deploy itself, its variants, the URL check and the container stop after every deploy are in `CLAUDE.md` Rule §6 („The Cloud-Inferenz app … deploys MANUALLY too"). Since C4-00 one step comes first (owner decision Q19, review CI-9):
+
+**Before any `modal deploy inference_app.py` from `main`, run the two parity tests in the 2.41.9 server image.** The deploy ships `main`'s `cloud_protocol.py` and `chunk_engine.py` to every 2.41.x robot's cloud runs, and since C4-00 no CI job runs these two tests any more (they ran inside the robot images `docker-publish.yml` no longer builds from `main`): `test_chunk_engine_parity.py` (the whole-chunk postprocessing bit-exact with local inference) and `test_cloud_decode_parity.py` (the cloud JPEG decode equal to `cv_bridge`'s rgb8). The checkout's `physical_ai_tools/physical_ai_server` goes FIRST on `PYTHONPATH`, because the image's own package is 2.41.9's, not `main`'s; the command refuses when it is not, and a skip fails it, exactly as in `docker-publish.yml`'s in-image step. From the root of the checkout you deploy from:
+
+```bash
+docker run --rm --platform linux/amd64 --entrypoint bash \
+  -v "$PWD/physical_ai_tools/physical_ai_server:/tmp/pas:ro" \
+  ghcr.io/svendanilborodun/physical-ai-server:2.41.9 \
+  -c 'source /opt/ros/jazzy/setup.bash && source /root/ros2_ws/install/setup.bash && export PYTHONPATH=/tmp/pas:$PYTHONPATH && set -o pipefail && cd /tmp/pas/test && python3 -c "import sys, physical_ai_server as p; print(p.__file__); sys.exit(0 if p.__file__.startswith(\"/tmp/pas/\") else 1)" && HF_HUB_OFFLINE=1 PYTHONDONTWRITEBYTECODE=1 python3 -m pytest -p no:cacheprovider -q -rs test_chunk_engine_parity.py test_cloud_decode_parity.py | tee /tmp/pytest.out && if grep -Eq "[0-9]+ skipped" /tmp/pytest.out; then echo "a parity test skipped: do not deploy"; exit 1; fi'
+echo "exit=$?"   # 0 = deploy; anything else = do not deploy
+```
+
+The first line printed must be `/tmp/pas/physical_ai_server/__init__.py`, the last `N passed` with no `skipped`. `--platform linux/amd64` lets an Apple-silicon Mac run the amd64 image (emulated; about half a minute). Until spec C's C4-01 runs the chunk test on its Linux proof job and the decode test becomes golden hashes (question 19's long term), this is the only gate between an edit to those files and the fleet's cloud runs.
 
 ---
 

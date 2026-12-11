@@ -74,3 +74,9 @@ c4e72e2e8cc7df6559225f46e008b983687d8ec3:robotis_ai_setup/tests/test_servo_stati
 #    commit that added the literal (measured 2026-11-12 with the pinned 8.28.0:
 #    1 leak before this line, 0 after).
 7cf0a70d205da63ced63af656d1c065d3d59779d:robotis_ai_setup/tests/test_pi_login_nginx.py:generic-api-key:239
+#
+# 4. A SHA-256 checksum, not a key: FIXTURE_SHA256 in the legacy-client contract
+#    test pins the recorded fixture `cloud_api.json` byte for byte, and the
+#    generic-api-key rule matched only because that file name contains "api"
+#    before a 64-hex value. Verified benign 2026-12-11 (owner go, C4-00 PR).
+01ab4678f9dbcd2a01b9fa1b3e92e19f8452b370:robotis_ai_setup/tests/test_legacy_client_contract.py:generic-api-key:80

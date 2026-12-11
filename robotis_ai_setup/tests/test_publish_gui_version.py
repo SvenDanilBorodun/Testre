@@ -12,7 +12,8 @@ and a stand-in `railway` that only records its arguments, so what is proven is
 the shipped shell, not a copy of it:
 
 * the check step refuses, before anything changes, a run outside `main`, a
-  malformed version or tested hash, a private channel, a missing, draft or
+  malformed version or tested hash, a version whose major is not 2 (until
+  spec C's C7-01 replaces this workflow), a private channel, a missing, draft or
   incomplete release, an asset that does not download anonymously, a download
   whose SHA-256 differs from GitHub's recorded digest or from the file the
   owner tested, and a Pi tarball that carries another version;
@@ -277,6 +278,29 @@ class W6Steps(unittest.TestCase):
                 code, log, outputs, *_ = self._check(**{**good, field: "not-a-hash"})
                 self.assertNotEqual(code, 0)
                 self.assertEqual(outputs, {})
+
+    def test_only_a_two_x_release_is_advertised_until_c7_01(self):
+        """Owner decision Q5 (CI-7's second barrier): W6 is the fleet's only way
+        to an update and runs from main, so it refuses a version whose major is
+        not 2 until spec C's C7-01 replaces it. Each release here would pass
+        every other check; it is refused before any request and changes nothing."""
+        for version in ("3.0.1", "10.0.0", "1.9.9", "0.2.41", "20.41.9"):
+            with self.subTest(version=version):
+                tgz = self.tmp / f"pi-{version}.tar.gz"
+                tgz.write_bytes(_tarball(version, version))
+                rel = self._release(tag_name="v" + version)
+                rel["assets"][1] = {**rel["assets"][1], "digest": "sha256:" + self._sha(tgz)}
+                cfg = self._config(tag="v" + version, release={"code": 200, "body": rel},
+                                   assets={"EduBotics_Setup.exe": str(self.exe), "edubotics-pi-agent.tar.gz": str(tgz)})
+                code, log, outputs, calls, summary, rlog = self._check(cfg, INPUT_VERSION=version)
+                self.assertNotEqual(code, 0, log)
+                self.assertIn("::error::", log)
+                self.assertIn("C7-01", log)
+                self.assertEqual((outputs, summary, rlog), ({}, "", []))
+                self.assertEqual(calls, [], "refused before any request")
+        code, log, outputs, *_ = self._check(INPUT_VERSION="v2.41.10")
+        self.assertNotEqual(code, 0, "no such release in the stand-in: refused by the release check, not the major")
+        self.assertNotIn("C7-01", log)
 
     def test_every_refusal_changes_nothing(self):
         other = self.tmp / "other.exe"

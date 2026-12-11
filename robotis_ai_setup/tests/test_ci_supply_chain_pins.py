@@ -8,7 +8,10 @@ Pinned here, across every workflow:
   or job level, so no install step runs with the token in scope (security
   review 2026-10-25, P0-2).
 * **Supabase CLI.** ``supabase/setup-cli`` gets one exact version everywhere,
-  never ``latest``.
+  never ``latest``, and Dependabot never proposes its next major (owner
+  decision Q2, review CI-R3: v3 installs the CLI from npm with floating
+  dependencies in the job that holds the production database credentials);
+  that ignore names the major only, so a security update still arrives.
 * **PyInstaller.** The installer build pins it exactly (in
   gui/requirements-build.txt, installed only through the hash-locked
   gui/requirements.lock since E1, 2026-11-11).
@@ -23,6 +26,10 @@ Pinned here, across every workflow:
   name (which would block security updates too). ci.yml installs the same
   versions by hand, and must install exactly what requirements.txt ships, so a
   Dependabot patch PR is red until ci.yml's pins move with it.
+* **Dependabot serves both products (spec C, C4-00; owner R15).** Dependabot
+  reads its file from the default branch only, so main's file holds both: the
+  WSL product's directories target ``release/2.41`` and no entry that targets
+  main names them; the split entries keep their ``ignore`` lists.
 * **The real AprilTag detector (WP-18, 2026-11-20).** ``python-tests`` installs
   the server image's ``pupil-apriltags`` and runs the server tests with
   ``EDUBOTICS_REQUIRE_PUPIL=1``, so a lost detector fails its tests instead of
@@ -183,6 +190,19 @@ class SupabaseCliPin(unittest.TestCase):
                 self.assertRegex(version, r"^\d+\.\d+\.\d+$", "an exact version, never latest")
         self.assertEqual(len({v for _, _, v in versions}), 1, "the same version in every job")
 
+    def test_dependabot_never_proposes_its_next_major(self):
+        """Q2 (CI-R3): setup-cli v3 installs the CLI with `npm install supabase@…`
+        (floating `jose`/`eciesjs` ranges) in the jobs that hold the production
+        access token and database password. The ignore names the major ONLY: an
+        `update-types` ignore never blocks a security update, a bare name would."""
+        (actions,) = _dependabot_entries("github-actions")
+        self.assertNotIn("target-branch", actions)
+        entries = [e for e in actions.get("ignore") or [] if e.get("dependency-name") == "supabase/setup-cli"]
+        self.assertEqual(entries, [{"dependency-name": "supabase/setup-cli",
+                                    "update-types": ["version-update:semver-major"]}])
+        self.assertEqual(actions["groups"]["github-actions"]["patterns"], ["*"],
+                         "every other action keeps its majors in the grouped PR")
+
 
 class PyInstallerPin(unittest.TestCase):
     # E1 (2026-11-11): the build installs PyInstaller from gui/requirements.lock
@@ -196,9 +216,24 @@ class PyInstallerPin(unittest.TestCase):
         self.assertNotRegex(text, r"pip install[^\n]*\bpyinstaller\b", "only through the lock")
 
 
+def _dependabot_entries(ecosystem: str) -> list[dict]:
+    return [u for u in _load(DEPENDABOT)["updates"] if u["package-ecosystem"] == ecosystem]
+
+
+def _directories(entry: dict) -> list[str]:
+    return list(entry.get("directories") or [entry["directory"]])
+
+
+def _main_pip_entry() -> dict:
+    """The pip entry that serves the cloud API on main (C4-00 split pip in two)."""
+    (entry,) = [u for u in _dependabot_entries("pip")
+                if "target-branch" not in u and "/robotis_ai_setup/cloud_training_api" in _directories(u)]
+    return entry
+
+
 class CloudApiPinsFollowRequirements(unittest.TestCase):
     def test_the_api_stack_gets_patch_and_security_updates(self):
-        pip = next(u for u in _load(DEPENDABOT)["updates"] if u["package-ecosystem"] == "pip")
+        pip = _main_pip_entry()
         entries: dict[str, list[dict]] = {}
         for entry in pip.get("ignore") or []:
             entries.setdefault(_norm(entry["dependency-name"]), []).append(entry)
@@ -284,11 +319,132 @@ class PythonTestsPinsEveryPackage(unittest.TestCase):
                 self.assertEqual(versions, python.get(name), "python-tests' version")
 
     def test_dependabot_never_moves_the_lockstep_pins_alone(self):
-        pip = next(u for u in _load(DEPENDABOT)["updates"] if u["package-ecosystem"] == "pip")
-        bare = {_norm(e["dependency-name"]) for e in pip.get("ignore") or [] if set(e) == {"dependency-name"}}
-        for name in (*SERVER_LOCKSTEP, "pyarrow", "av"):
-            with self.subTest(dependency=name):
-                self.assertIn(name, bare)
+        entries = _dependabot_entries("pip")
+        self.assertGreaterEqual(len(entries), 1)
+        for pip in entries:
+            bare = {_norm(e["dependency-name"]) for e in pip.get("ignore") or [] if set(e) == {"dependency-name"}}
+            for name in (*SERVER_LOCKSTEP, "pyarrow", "av"):
+                with self.subTest(target=pip.get("target-branch", "main"), dependency=name):
+                    # a bare "*" (D9's frozen entry) ignores every dependency, these included
+                    self.assertTrue(name in bare or "*" in bare, bare)
+
+
+# Spec C, C4-00 (owner R15): Dependabot reads its file from the default branch
+# only, so main's file serves both products. (ecosystem, directory) -> the
+# branches it targets. The WSL product's directories target release/2.41; the
+# npm and Docker manager directory is shared with the teacher web (owner D8,
+# review CI-5), so it targets both; the frozen GUI and Pi folders keep a main
+# entry that proposes nothing (owner D9, review CI-6) until spec C's C7-06
+# deletes them.
+RELEASE_BRANCH = "release/2.41"
+MANAGER = "/physical_ai_tools/physical_ai_manager"
+DEPENDABOT_TARGETS = {
+    ("github-actions", "/"): {"main"},
+    ("npm", MANAGER): {"main", RELEASE_BRANCH},
+    ("pip", "/robotis_ai_setup/cloud_training_api"): {"main"},
+    ("pip", "/robotis_ai_setup/gui"): {"main", RELEASE_BRANCH},
+    ("pip", "/robotis_ai_setup/pi_agent"): {"main", RELEASE_BRANCH},
+    ("docker", "/robotis_ai_setup/cloud_training_api"): {"main"},
+    ("docker", "/robotis_ai_setup/runpod_training"): {"main"},
+    ("docker", MANAGER): {"main", RELEASE_BRANCH},
+    ("docker", "/physical_ai_tools/physical_ai_server"): {RELEASE_BRANCH},
+    ("docker", "/robotis_ai_setup/docker/code_runner"): {RELEASE_BRANCH},
+    ("docker", "/robotis_ai_setup/docker/open_manipulator"): {RELEASE_BRANCH},
+    ("docker", "/robotis_ai_setup/docker/physical_ai_server"): {RELEASE_BRANCH},
+    ("docker", "/robotis_ai_setup/wsl_rootfs"): {RELEASE_BRANCH},
+}
+WSL_ONLY = {key for key, branches in DEPENDABOT_TARGETS.items() if branches == {RELEASE_BRANCH}}
+# Frozen on main until C7-06 (D9): a main entry that opens no pull request.
+FROZEN_ON_MAIN = {("pip", "/robotis_ai_setup/gui"), ("pip", "/robotis_ai_setup/pi_agent")}
+# The manager's Dockerfiles: only the teacher web's still builds from main (D8).
+MANAGER_DOCKERFILES = {"Dockerfile": "student", "Dockerfile.opi": "pi", "Dockerfile.web": "teacher web"}
+# GitHub's documented rule for a `groups` IDENTIFIER (dependabot options reference).
+GROUP_NAME_RE = r"^[A-Za-z](?:[A-Za-z|_-]*[A-Za-z])?$"
+
+
+class DependabotServesBothProducts(unittest.TestCase):
+    def test_every_directory_targets_exactly_its_branches(self):
+        found: dict[tuple[str, str], set[str]] = {}
+        for entry in _load(DEPENDABOT)["updates"]:
+            branch = entry.get("target-branch", "main")
+            self.assertIn(branch, ("main", RELEASE_BRANCH), entry)
+            for directory in _directories(entry):
+                key = (entry["package-ecosystem"], directory)
+                self.assertNotIn(branch, found.get(key, set()), f"{key} twice for {branch}")
+                found.setdefault(key, set()).add(branch)
+        self.assertEqual(found, DEPENDABOT_TARGETS)
+
+    def test_the_wsl_directories_target_release_2_41_and_main_never_names_them(self):
+        self.assertEqual(len(WSL_ONLY), 5)
+        for entry in _load(DEPENDABOT)["updates"]:
+            names = {(entry["package-ecosystem"], d) for d in _directories(entry)}
+            with self.subTest(entry=sorted(names)):
+                if names & WSL_ONLY:
+                    self.assertEqual(entry.get("target-branch"), RELEASE_BRANCH)
+                if "target-branch" not in entry:
+                    self.assertFalse(names & WSL_ONLY, "an entry that targets main names a WSL directory")
+                if "target-branch" not in entry and names & FROZEN_ON_MAIN:
+                    self.assertEqual(names, names & FROZEN_ON_MAIN, "a frozen folder's main entry names only them")
+
+    def test_the_frozen_python_folders_get_no_pull_request_on_main(self):
+        """D9 (CI-6): limit 0 stops version updates; it is documented as version-
+        updates-only (security updates have their own fixed limit of 10). The
+        bare „*" ignore is the option GitHub also applies to security updates on
+        the default branch, so a main security pull request on these frozen
+        files is not expected either; their Dependabot ALERTS still show
+        (docs/KNOWN-ISSUES.md: the fix goes into release/2.41 by hand)."""
+        mains = [u for u in _load(DEPENDABOT)["updates"] if "target-branch" not in u
+                 and {(u["package-ecosystem"], d) for d in _directories(u)} & FROZEN_ON_MAIN]
+        self.assertEqual(len(mains), 1)
+        (entry,) = mains
+        self.assertEqual({(entry["package-ecosystem"], d) for d in _directories(entry)}, FROZEN_ON_MAIN)
+        self.assertEqual(entry.get("open-pull-requests-limit"), 0)
+        self.assertEqual(entry.get("ignore"), [{"dependency-name": "*"}], "every dependency, every version")
+        self.assertNotIn("groups", entry)
+
+    def test_main_scans_only_the_teacher_webs_dockerfile(self):
+        """D8 (CI-5): the teacher web's base images get proposals on main; the
+        student and Pi Dockerfiles in the same folder are frozen copies there
+        (they ship from release/2.41), so main's entry excludes them by path.
+        A new Dockerfile in the folder fails here until it is decided."""
+        on_disk = {p.name for p in (REPO / MANAGER.lstrip("/")).iterdir() if "dockerfile" in p.name.lower()}
+        self.assertEqual(on_disk, set(MANAGER_DOCKERFILES))
+        (main,) = [u for u in _dependabot_entries("docker") if "target-branch" not in u
+                   and MANAGER in _directories(u)]
+        self.assertEqual(_directories(main), [MANAGER], "exclude-paths is relative to each directory: one only")
+        excluded = set(main.get("exclude-paths") or [])
+        self.assertEqual(excluded, {n for n, use in MANAGER_DOCKERFILES.items() if use != "teacher web"})
+        (release,) = [u for u in _dependabot_entries("docker") if u.get("target-branch") == RELEASE_BRANCH]
+        self.assertIn(MANAGER, _directories(release))
+        self.assertNotIn("exclude-paths", release, "the branch builds the student and the Pi images")
+
+    def test_every_group_name_follows_githubs_identifier_rule(self):
+        """GitHub's options reference, `groups`: the IDENTIFIER „must start and end
+        with a letter, and can contain letters, pipes |, underscores _, or hyphens -"
+        (verification round R1, CI-4: a name with a digit risks the whole file)."""
+        names = [name for entry in _load(DEPENDABOT)["updates"] for name in entry.get("groups") or {}]
+        self.assertGreaterEqual(len(names), 7)
+        for name in names:
+            with self.subTest(group=name):
+                self.assertRegex(name, GROUP_NAME_RE)
+        self.assertEqual(len(names), len(set(names)), "every group name once")
+
+    def test_the_split_entries_keep_their_ignore_lists(self):
+        """Every entry that proposes something (all but D9's frozen one) shares its
+        ecosystem's ignore list, schedule, cooldown and limit, on both branches."""
+        counts = {"npm": 2, "pip": 2, "docker": 3}
+        for ecosystem, count in counts.items():
+            entries = [u for u in _dependabot_entries(ecosystem)
+                       if "target-branch" in u or not {(ecosystem, d) for d in _directories(u)} <= FROZEN_ON_MAIN]
+            with self.subTest(ecosystem=ecosystem):
+                self.assertEqual(len(entries), count)
+                self.assertEqual(sum(u.get("target-branch") == RELEASE_BRANCH for u in entries), 1)
+                first = entries[0]
+                self.assertTrue(first.get("ignore"))
+                for other in entries[1:]:
+                    self.assertEqual(other.get("ignore"), first.get("ignore"))
+                    for key in ("schedule", "cooldown", "open-pull-requests-limit"):
+                        self.assertEqual(other.get(key), first.get(key), key)
 
 
 PUPIL_REQUIRED = REPO / "physical_ai_tools" / "physical_ai_server" / "test" / "pupil_required.py"
@@ -417,7 +573,10 @@ class ReleaseChannel(unittest.TestCase):
         ]
         self.assertEqual(len(steps), 1, "version-preflight checks the channel exactly once")
         step = steps[0]
-        self.assertEqual(step.get("if"), "startsWith(github.ref, 'refs/tags/v')")
+        # Only for a release that uploads (owner decision D10b, review CI-13): a
+        # tag push that builds the clients. A cloud-only release uploads nothing.
+        self.assertEqual(step.get("if"),
+                         "startsWith(github.ref, 'refs/tags/v') && steps.product.outputs.client_build == 'true'")
         self.assertEqual(step["env"].get("RELEASES_REPO"), "${{ vars.RELEASES_REPO }}")
         self.assertEqual(step["env"].get("RELEASES_REPO_TOKEN"), "${{ secrets.RELEASES_REPO_TOKEN }}")
         run = step["run"]

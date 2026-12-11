@@ -26,29 +26,16 @@ name: docker-publish
 # Build time tradeoff (~20 min) is accepted for correctness.
 
 on:
-  push:
-    # NOTE (2026-06-11): the standalone tag-push trigger (tags: ["v*.*.*"]) was
-    # REMOVED. The GHCR dual-push copies image manifests FROM Docker Hub TO GHCR,
-    # which reads from Docker Hub; running the build+retag twice per tag (this
-    # standalone trigger AND release.yml's W4 reusable call) doubled those reads
-    # and hit Docker Hub's authenticated 429 rate limit, failing v2.8.2's retag.
-    # On a tag push, ONLY release.yml now builds — via the workflow_call below.
-    # (This reverses the earlier "keep the dual-fire for faster time-to-image"
-    # maintainer decision: with the GHCR cross-registry copy the dual-fire is a
-    # net liability, not a win.) Main-branch pushes still build :latest here —
-    # and on a RELEASE the commit is pushed to main AND tagged, so this main-push
-    # build AND release.yml's W4 workflow_call BOTH fire on the same sha. The
-    # build therefore runs twice per release — a known, accepted cost (fully
-    # eliminating it would need a `git describe --exact-match` skip, which races
-    # the tag push itself). See the `concurrency` block below for how the two
-    # lanes are separated and what overlap that deliberately leaves.
-    branches: [main]
-    paths:
-      - "robotis_ai_setup/docker/**"
-      - "open_manipulator/**"
-      - "physical_ai_tools/**"
-      - "tools/**"
-      - ".github/workflows/docker-publish.yml"
+  # No `push:` trigger since spec C, C4-00 (owner decisions Q-C1, Q-C13 = b):
+  # `main` no longer builds the WSL product, so a merge rebuilds no robot image
+  # and leaves `:latest` where the last build before 3.0.0 put it. The images
+  # ship only from `release/2.41`, whose tags call this workflow through that
+  # branch's release.yml (maintenance mode). On `main`, a tag is a cloud-only
+  # release that never calls it, and a hand dispatch on `main` (it would build
+  # from main's frozen WSL sources) is refused by the first job,
+  # `refuse-main-dispatch` (owner decision D10a; docs/deploy/DEPLOY.md, 0c).
+  # (The standalone tag trigger was removed earlier, 2026-06-11: it doubled
+  # the Docker Hub reads of every release and hit the 429 rate limit.)
   workflow_call:
     # Allows release.yml to invoke this as a reusable workflow (the tag path).
   workflow_dispatch:
@@ -77,6 +64,11 @@ concurrency:
   # the ONLY way a run carries refs/tags/* is release.yml's workflow_call. (The
   # smoke-test job already relies on the same inheritance for its
   # `REF="${GITHUB_REF#refs/tags/}"` tag derivation.)
+  #
+  # Since 3.0.0 (spec C, C4-00) no push builds here: the `main` lane now holds
+  # only a hand dispatch, and the two race classes below describe the retired
+  # main-push builds. The lanes stay: a dispatch on release/2.41 and a
+  # maintenance tag's W4 must still never evict or race each other.
   #
   # Why the `main` lane is ONE STATIC group. Two race classes need it:
   #   (1) same-sha release race: a release pushes the commit to `main` AND
@@ -121,7 +113,30 @@ permissions:
   contents: read
 
 jobs:
+  # Spec C, C4-00 (owner decision D10a, review CI-13): main's WSL sources are
+  # frozen, so a hand dispatch on main fails here and every other job, which
+  # waits for this one, is skipped. It runs on every arrival and only its step
+  # refuses: a job-level `if:` would leave a SKIPPED ancestor on every other
+  # arrival, and GitHub then skips every later job without a status function of
+  # its own (retag, versions-env, smoke-test). Inside release.yml's call
+  # `github.event_name` and `github.ref` are the CALLER's: a maintenance tag
+  # arrives as a push of refs/tags/v2.41.x (with release.yml dispatched on
+  # release/2.41, as a dispatch of that branch), never as a dispatch of main.
+  # tests/test_deploy_approval_gate.py::DockerPublishRefusesADispatchOnMain.
+  refuse-main-dispatch:
+    name: Refuse a hand dispatch on main
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions: {}
+    steps:
+      - name: Refuse a hand dispatch on main
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+        run: |
+          echo "::error::main no longer builds the WSL product (spec C, C4-00): its robot images ship only from release/2.41. Dispatch docker-publish.yml on release/2.41; nothing was built or pushed."
+          exit 1
+
   dirty-tree-guard:
+    needs: [refuse-main-dispatch]
     # CI checkouts are always clean, but this guard prevents a
     # workflow_dispatch from a maintainer-side branch where someone
     # forgot to commit. Mirrors the "no *-dirty tags" promise.
@@ -129,7 +144,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
       - name: Check tree is clean
@@ -142,6 +157,7 @@ jobs:
           echo "Working tree is clean."
 
   base-digest-check:
+    needs: [refuse-main-dispatch]
     # bump-upstream-digests.sh is read-only — it warns when the upstream
     # robotis/* tags we pin have been re-pushed. This job runs it and
     # opens a tracking issue if drift is detected. Does NOT block deploy.
@@ -150,11 +166,11 @@ jobs:
     timeout-minutes: 10
     continue-on-error: true
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
       - name: Set up buildx (for `buildx imagetools inspect`)
-        uses: docker/setup-buildx-action@4d04d5d9486b7bd6fa91e7baf45bbb4f8b9deedd  # v4.0.0
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4.4.1
       - name: Run digest check
         working-directory: robotis_ai_setup/docker
         run: |
@@ -216,7 +232,7 @@ jobs:
       PLATFORM: ${{ matrix.platform }}
       BUILD_ID: ${{ github.sha }}
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0  # build-images.sh greps git log for BUILD_SHA
@@ -233,7 +249,7 @@ jobs:
         # opi needs it too: the opi leg builds the manager AND runs
         # flatten_image's `docker export | import`, a ~15-18 GB transient peak
         # that needs the same headroom as amd64.
-        uses: jlumbroso/free-disk-space@54081f138730dfa15788a46383842cd2f914a1be  # v1.3.1
+        uses: jlumbroso/free-disk-space@ceedf095f4ec1a097402bc6bd80831f2e1a6fde6  # v2.0.0
         with:
           tool-cache: true         # reclaims ~5 GB (no step needs node/python)
           android: true            # reclaims ~17 GB
@@ -260,7 +276,7 @@ jobs:
       # Removing setup-qemu-action shaves ~30 sec from each build and
       # eliminates emulation-specific failure modes.
       - name: Set up Buildx
-        uses: docker/setup-buildx-action@4d04d5d9486b7bd6fa91e7baf45bbb4f8b9deedd  # v4.0.0
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4.4.1
         with:
           # Route ALL docker.io pulls through Google's pull-through mirror so the
           # build's base images never hit Docker Hub's rate limit. The manager
@@ -274,7 +290,7 @@ jobs:
             [registry."docker.io"]
               mirrors = ["mirror.gcr.io"]
       - name: Docker Hub login
-        uses: docker/login-action@4907a6ddec9925e35a0a9e82d7399ccc52663121  # v4.1.0
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550  # v4.8.0
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
@@ -304,7 +320,7 @@ jobs:
         run: echo "$GIT_SHA" > opi-build-success.txt
       - name: Upload opi build-success marker
         if: success() && matrix.platform == 'opi'
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: opi-build-success
           path: opi-build-success.txt
@@ -341,28 +357,28 @@ jobs:
       contents: read
       packages: write
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
       - name: Docker Hub login
-        uses: docker/login-action@4907a6ddec9925e35a0a9e82d7399ccc52663121  # v4.1.0
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550  # v4.8.0
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
       - name: GHCR login
-        uses: docker/login-action@4907a6ddec9925e35a0a9e82d7399ccc52663121  # v4.1.0
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550  # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Set up Buildx
-        uses: docker/setup-buildx-action@4d04d5d9486b7bd6fa91e7baf45bbb4f8b9deedd  # v4.0.0
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4.4.1
       - name: Download opi build-success marker (if the opi leg produced one)
         # Present only when THIS run's opi build succeeded (see the build job).
         # continue-on-error: a missing artifact (opi build failed/skipped) is
         # the normal decoupled case, not a retag failure. The script below
         # treats an absent/mismatched marker as "opi did not build this run".
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c  # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
         continue-on-error: true
         with:
           name: opi-build-success
@@ -667,7 +683,7 @@ jobs:
           EOF
           cat out/versions.env
       - name: Upload versions.env artifact
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: versions-env
           path: out/versions.env
@@ -720,7 +736,7 @@ jobs:
             manager_repo: physical-ai-manager-opi
             runner_repo: code-runner-opi
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
       - name: Assert GHCR package is PUBLIC (anonymous pull)
@@ -815,7 +831,7 @@ jobs:
             echo "OK: ${IMG} is anonymously reachable (public)."
           done
       - name: GHCR login
-        uses: docker/login-action@4907a6ddec9925e35a0a9e82d7399ccc52663121  # v4.1.0
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550  # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -1185,7 +1201,7 @@ jobs:
       DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
       DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
       - run: bash tools/docker-hub-cleanup.sh --execute --only-dirty

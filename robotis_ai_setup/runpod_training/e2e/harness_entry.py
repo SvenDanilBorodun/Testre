@@ -11,7 +11,7 @@ import sys
 
 import training_handler
 
-training_handler._assert_training_host = lambda: None
+training_handler._assert_training_host = lambda **kw: None
 training_handler.TRAIN_DEVICE = "cpu"
 
 import entry  # noqa: E402

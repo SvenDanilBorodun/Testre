@@ -68,8 +68,11 @@ Follower-only OMX (omx_follower, a flipped omx_full)
     3 s quintic to HOME, then a soft arrival check.
 OMX with a leader
     HOME, then read the leader pose (BOUNDED — the entrypoint's version could
-    block forever), 3 s quintic sync onto it, soft verify, and only then spawn
-    the leader's ``joint_trajectory_command_broadcaster``.
+    block forever), 3 s quintic sync onto the command the broadcaster will make
+    of it, soft verify, the teleop gate (the LIVE leader within RESUME_TELEOP's
+    0.30 rad of the follower on every arm joint; else one more sync, then a
+    refusal), and only then spawn the leader's
+    ``joint_trajectory_command_broadcaster``.
 
     The sync leg is not decoration. That broadcaster republishes the leader's
     live pose at 100 Hz with ``time_from_start = 0``; spawning it while the
@@ -136,11 +139,28 @@ MOVE_POINTS = 50
 
 #: Arrival tolerance, and the joints it is judged on. Carried over verbatim
 #: from entrypoint_omx.sh: 0.30 rad because the arm_controller routinely aborts
-#: the 3 s quintic mid-flight on its own goal tolerance, and the GRIPPER is
-#: exempt because the leader's trigger sits at ~-0.70 rad while the follower's
-#: gripper starts open — a ~1.4 rad error that is expected, not a dropout.
+#: the 3 s quintic mid-flight on its own goal tolerance. The GRIPPER is exempt,
+#: as RESUME_TELEOP exempts it: the trigger is spring-loaded and moves under
+#: the student's finger.
 VERIFY_TOL_RAD = 0.30
 ARM_IDX = (0, 1, 2, 3, 4)
+
+#: How the leader's joint_trajectory_command_broadcaster turns a leader reading
+#: into the follower's command: the reading NEGATED on these joints, then each
+#: offset added (in JOINTS order). The sync glide aims at that command — aimed
+#: at the raw trigger (~-0.70 rad) the follower's gripper stepped by twice the
+#: trigger angle when teleop began. MUST stay equal to `reverse_joints` and
+#: `offsets` in overlays/omx_l_leader_ai_hardware_controller_manager.yaml
+#: (tests/test_activation_agent.py): the broadcaster is not loaded before
+#: activation, so its parameters cannot be asked for here.
+LEADER_REVERSE_JOINTS = ('gripper_joint_1',)
+LEADER_OFFSETS_RAD = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+
+#: RESUME_TELEOP's rule, applied before the broadcaster spawns: every arm joint
+#: of the live leader, mapped like the broadcaster maps it, within this of the
+#: follower, else one more sync and then a refusal. MUST stay equal to
+#: collision_monitor.DEFAULT_RESUME_TOL_RAD (tests/test_activation_agent.py).
+TELEOP_GATE_TOL_RAD = 0.30
 
 #: How long to wait for the first usable /joint_states and /leader/joint_states.
 #: The entrypoint's leader read had NO timeout and would spin forever if the
@@ -211,6 +231,7 @@ MSG_IDLE = ('Der Roboter ist noch nicht aktiviert. Er steht still, '
             'bis du ihn aktivierst.')
 MSG_STEP_HOME = 'Der Roboter fährt in die Grundstellung …'
 MSG_STEP_SYNC = 'Der Follower-Arm gleicht sich an den Leader-Arm an …'
+MSG_STEP_RESYNC = 'Der Follower-Arm gleicht sich noch einmal an den Leader-Arm an …'
 MSG_STEP_TELEOP = 'Die Teleoperation wird eingeschaltet …'
 MSG_ACTIVE = 'Der Roboter ist aktiv.'
 MSG_ACTIVE_TELEOP = ('Der Roboter ist aktiv. Der Follower-Arm folgt jetzt '
@@ -239,6 +260,13 @@ MSG_SYNC_INCOMPLETE = ('[WARNUNG] Der Follower-Arm hat den Leader-Arm nicht '
                        'kann darum größer ausfallen als sonst.')
 MSG_TELEOP_FAILED = ('[FEHLER] Die Teleoperation konnte nicht eingeschaltet '
                      'werden. Bitte starte die Umgebung neu.')
+#: The teleop gate refused twice; ``{joints}`` names the arm joints too far
+#: apart, as RESUME_TELEOP's refusal does.
+MSG_TELEOP_NOT_SYNCED = ('[FEHLER] Der Leader-Arm steht zu weit vom Follower-Arm '
+                         'entfernt (Gelenke: {joints}), die Teleoperation wurde '
+                         'nicht eingeschaltet. Halte den Leader-Arm ruhig, '
+                         'ungefähr in der Stellung des Follower-Arms, und drücke '
+                         'noch einmal auf „Roboter aktivieren".')
 MSG_FEETECH_UNREACHABLE = ('[FEHLER] Der Arm-Treiber antwortet nicht. Bitte '
                            'starte die Umgebung neu.')
 
@@ -338,6 +366,25 @@ def arrival_decision(start_pos, current_pos, target, tol=VERIFY_TOL_RAD,
     max_err = max(err[i] for i in arm_idx) if arm_idx else 0.0
     max_motion = max(motion[i] for i in arm_idx) if arm_idx else 0.0
     return (reached and not stale), stale, max_err, max_motion
+
+
+def leader_command(reading, reversed_joints=LEADER_REVERSE_JOINTS,
+                   offsets=LEADER_OFFSETS_RAD):
+    """The follower command the broadcaster makes of a leader ``reading`` (JOINTS
+    order): negated on ``reversed_joints``, then each offset added — the order of
+    the broadcaster's own update()."""
+    return [(-v if name in reversed_joints else v) + offset
+            for name, v, offset in zip(JOINTS, reading, offsets)]
+
+
+def teleop_gate(leader, follower, tol=TELEOP_GATE_TOL_RAD,
+                offsets=LEADER_OFFSETS_RAD):
+    """The arm joints on which the broadcaster's first command for the leader
+    reading ``leader`` would be more than ``tol`` from ``follower``: empty when
+    teleop may start. RESUME_TELEOP's rule (collision_monitor.resume_teleop),
+    the gripper exempt as there."""
+    command = leader_command(leader, offsets=offsets)
+    return [JOINTS[i] for i in ARM_IDX if abs(command[i] - follower[i]) > tol]
 
 
 def state_payload(state, step, message, robot_type, leader, required, seq):
@@ -612,8 +659,10 @@ class ActivationAgent(Node):
                     ok, message = self._sync_to_leader()
                 elif step == 'teleop':
                     self._set_state(STATE_ACTIVATING, 'teleop', MSG_STEP_TELEOP)
-                    ok = self._start_teleop()
-                    message = '' if ok else MSG_TELEOP_FAILED
+                    ok, message = self._gate_teleop()
+                    if ok:
+                        ok = self._start_teleop()
+                        message = '' if ok else MSG_TELEOP_FAILED
                 else:
                     raise ValueError(f'unknown activation step {step!r}')
                 if not ok:
@@ -694,8 +743,10 @@ class ActivationAgent(Node):
         start = self._wait_for(lambda: self._follower_pos, JOINT_WAIT_S)
         if start is None:
             return False, MSG_NO_JOINTS
-        self._publish_trajectory(start, leader)
-        ok, stale, max_err, max_motion = self._await_arrival(start, leader)
+        # Where the broadcaster will command the follower, not the raw reading.
+        target = leader_command(leader)
+        self._publish_trajectory(start, target)
+        ok, stale, max_err, max_motion = self._await_arrival(start, target)
         self.get_logger().info(
             f'Leader-Abgleich: max. Abweichung {max_err:.3f} rad, '
             f'max. Bewegung {max_motion:.3f} rad.')
@@ -706,6 +757,38 @@ class ActivationAgent(Node):
             # within 0.30 rad of an extreme leader pose.
             return True, MSG_SYNC_INCOMPLETE
         return True, ''
+
+    def _gate_teleop(self):
+        """RESUME_TELEOP's rule before the broadcaster spawns.
+
+        The sync glided to ONE leader reading. A leader moved since (the sync
+        takes 3.5–5.5 s), or a follower that stopped short, would make the
+        follower step to the live leader the moment the broadcaster starts,
+        under a 50 ms time profile — as fast as the motor goes (data-pipeline
+        review D1). So the live leader, mapped like the broadcaster maps it, is
+        judged against the follower; too far, it is synced once more and judged
+        again; too far again, the sequence ends and the student is told to hold
+        the leader still and press again. Returns ``(ok, message)``."""
+        for attempt in (1, 2):
+            leader = self._wait_for(lambda: self._leader_pos, LEADER_WAIT_S)
+            if leader is None:
+                return False, MSG_NO_LEADER
+            follower = self._wait_for(lambda: self._follower_pos, JOINT_WAIT_S)
+            if follower is None:
+                return False, MSG_NO_JOINTS
+            too_far = teleop_gate(leader, follower)
+            if not too_far:
+                return True, ''
+            self.get_logger().warning(
+                f'teleop gate: leader too far on {", ".join(too_far)} '
+                f'(attempt {attempt} of 2)')
+            if attempt == 1:
+                self._set_state(STATE_ACTIVATING, 'sync', MSG_STEP_RESYNC)
+                ok, message = self._sync_to_leader()
+                if not ok:
+                    return False, message
+                self._set_state(STATE_ACTIVATING, 'teleop', MSG_STEP_TELEOP)
+        return False, MSG_TELEOP_NOT_SYNCED.format(joints=', '.join(too_far))
 
     def _publish_trajectory(self, start, target):
         traj = JointTrajectory()

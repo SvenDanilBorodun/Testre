@@ -10,8 +10,13 @@ submitted next wait in the client's queue. A priority command — STOP, TORQUE_O
 and not yet written is answered ``busy`` (superseded): the stop is the latest intent, and nothing submitted
 before it may reach the board after it (a TORQUE_OFF never overtakes an earlier ENERGISE, a STOP is never
 followed by an earlier TRAJ). At most one of each kind is in flight that way, so at most 8 + 3 = 11 commands
-are unanswered, below the board's 16-command queue. Against the soft board (``answer_late`` keeps ACKs from
-the host), and a property run against a scripted board on a frozen clock.
+are unanswered, below the board's 16-command queue. The promise holds for re-sends too (review AL-R7): once a
+priority command is written, no older unanswered command other than a STOP, TORQUE_OFF or MODE HOLD is ever
+sent again — it ends ``busy`` at its deadline, a TRAJ ``superseded`` at once (a STOP, TORQUE_OFF or MODE opens
+a new motion epoch) — so a lost ENERGISE never lands after the TORQUE_OFF, a lost JUMP or APPEND never after the
+STOP. Against the soft board (``answer_late`` keeps ACKs from the host, a wrapped port loses a frame), a
+property run against a scripted board on a frozen clock, and one on a running clock that loses frames and
+answers late, so commands are sent again.
 """
 
 from __future__ import annotations
@@ -32,7 +37,7 @@ from edubotics_armlink import board_client as bc  # noqa: E402
 from edubotics_armlink import clock as C  # noqa: E402
 from edubotics_boardproto import SCHEMA_HASH, arm_spec_gen, frame, pack, unpack  # noqa: E402
 from edubotics_boardproto import _generated as G  # noqa: E402
-from test_native_armlink_board_acks import HOME, LINK_TIMEOUT, AckCase  # noqa: E402
+from test_native_armlink_board_acks import HOME, LINK_TIMEOUT, MS, AckCase  # noqa: E402
 
 IN_FLIGHT_CAP = 11
 TRAJ = {"flags": 0, "purpose": 0, "start_at_us": 0, "points": [{"t_us": 200_000, "tick": HOME}]}
@@ -86,7 +91,7 @@ class FullWindow(AckCase):
         traj = self.queued("TRAJ", dict(TRAJ))
         stop = self.client.submit("STOP", {"kind": 1})
         self.assertEqual(len(self.sent("STOP", stop.cmd_id)), 1)
-        self.assertEqual(traj.result.code, "busy")
+        self.assertEqual(traj.result.code, "superseded", "a TRAJ of an older motion epoch")
         self.wait(stop)
         self.client.heartbeat()
         self.run_for(0.1)
@@ -98,7 +103,7 @@ class FullWindow(AckCase):
         traj = self.queued("TRAJ", dict(TRAJ))
         hold = self.client.submit("MODE", {"mode": G.MODE_HOLD})
         self.assertEqual(len(self.sent("MODE", hold.cmd_id)), 1)
-        self.assertEqual(traj.result.code, "busy")
+        self.assertEqual(traj.result.code, "superseded", "a TRAJ of an older motion epoch")
         self.wait(hold)
         self.run_for(0.1)
         self.assertEqual(self.sent("TRAJ"), [])
@@ -238,6 +243,186 @@ class OrderAndBoundHoldForAnySequence(unittest.TestCase):
         for seed in range(200):
             with self.subTest(seed=seed):
                 self.assertEqual(self.run_seed(seed), [])
+
+
+def lose_first(client, name):
+    """The client's port loses the first ``name`` frame written from now on; answers ``{"cmd_id": …}`` once it
+    has."""
+    port = client._transport.port
+    orig, decoder, lost = port.write, frame.StreamDecoder(), {}
+
+    def write(data):
+        out = bytearray()
+        for packet in decoder.feed(bytes(data)):
+            frame_name, fields = unpack(packet)
+            if frame_name == name and not lost:
+                lost["cmd_id"] = fields["cmd_id"]
+                continue
+            out += frame.encode_frame(packet)
+        if out:
+            orig(bytes(out))
+        return len(data)
+
+    port.write = write
+    return lost
+
+
+class NothingOlderAfterAStop(AckCase):
+    """Review AL-R7: a command whose first send was lost is never sent again behind a later STOP, TORQUE_OFF or
+    MODE HOLD."""
+
+    STOPS = (("TORQUE_OFF", {"mask": 0x3F}), ("STOP", {"kind": 1}), ("MODE", {"mode": G.MODE_HOLD}))
+
+    def received_after(self, stop, name):
+        """Every ``name`` frame the board received after the first frame of ``stop``."""
+        first = min(t for t, _f in self.sent(stop.name, stop.cmd_id))
+        return [(t, f) for t, f in self.sent(name) if t > first]
+
+    def test_a_lost_energise_never_lands_after_the_stop(self):
+        for name, fields in self.STOPS:
+            with self.subTest(name=name, fields=fields):
+                self.setUp()
+                lost = lose_first(self.client, "ENERGISE")
+                energise = self.client.submit("ENERGISE")
+                stop = self.client.submit(name, dict(fields))
+                self.run_for(1.0)
+                self.assertEqual(lost["cmd_id"], energise.cmd_id)
+                self.assertEqual(self.received_after(stop, "ENERGISE"), [], "never re-sent behind it")
+                self.assertEqual(energise.result.code, "busy", "its fate is unknown")
+                self.assertEqual(self.sb.view()["torque_mask"], 0, "the arm is never torqued after the stop")
+
+    def test_a_lost_jump_never_lands_after_the_stop(self):
+        self.energise()
+        for name, fields in self.STOPS:
+            with self.subTest(name=name, fields=fields):
+                lose_first(self.client, "TRAJ")
+                jump = self.client.submit("TRAJ", dict(TRAJ))
+                stop = self.client.submit(name, dict(fields))
+                self.assertEqual(jump.result.code, "superseded", "a STOP, TORQUE_OFF or MODE opens a new epoch")
+                self.run_for(0.5)
+                self.assertEqual(self.received_after(stop, "TRAJ"), [])
+                self.assertEqual(self.sent("TRAJ", jump.cmd_id), [])
+                if name == "TORQUE_OFF":
+                    self.energise()
+
+    def test_a_lost_append_never_lands_after_the_stop(self):
+        self.energise()
+        jump = self.client.submit("TRAJ", {"flags": 0, "purpose": 0, "start_at_us": 0,
+                                           "points": [{"t_us": 2_000_000, "tick": HOME}]})
+        self.wait(jump)
+        self.assertEqual(jump.result.code, "ok")
+        lose_first(self.client, "TRAJ")
+        append = self.client.submit("TRAJ", {"flags": 2, "purpose": 0, "start_at_us": 0,
+                                             "points": [{"t_us": 2_500_000, "tick": HOME}]}, epoch=jump.epoch)
+        stop = self.client.submit("STOP", {"kind": 1})
+        self.assertEqual(append.result.code, "superseded")
+        self.run_for(0.5)
+        self.assertEqual(self.received_after(stop, "TRAJ"), [])
+
+    def test_an_answer_that_is_only_late_still_counts(self):
+        # The first send arrived and only its ACK is slow: it lands before the deadline as always.
+        self.sb.answer_late("ENERGISE", 50_000)
+        energise = self.client.submit("ENERGISE")
+        stop = self.client.submit("TORQUE_OFF", {"mask": 0x3F})
+        self.run_for(0.5)
+        self.assertEqual(energise.result.code, "ok")
+        self.assertEqual(stop.result.code, "ok")
+        self.assertEqual(len(self.sent("ENERGISE")), 1)
+        self.assertEqual(self.sb.view()["torque_mask"], 0)
+
+    def test_a_lost_stop_is_still_sent_again(self):
+        # A STOP, TORQUE_OFF or MODE HOLD is never held back by a later one: each of them only stops.
+        lost = lose_first(self.client, "TORQUE_OFF")
+        off = self.client.submit("TORQUE_OFF", {"mask": 0x3F})
+        self.client.submit("STOP", {"kind": 1})
+        self.wait(off)
+        self.assertEqual(off.result.code, "ok")
+        self.assertEqual(len(self.sent("TORQUE_OFF", lost["cmd_id"])), 1, "the re-send")
+
+
+class LossyBoard(ScriptedBoard):
+    """A ScriptedBoard on a running clock that loses a share of the command frames written to it and ACKs the
+    others ``ok`` after 0–150 ms (beyond the 100 ms deadline sometimes: a re-send, then a late answer).
+    ``received`` is the commands that arrived, ``(cmd_id, name)``, in order; ``written`` every id written, lost or
+    not."""
+
+    def __init__(self, clock, rng, p_lose):
+        super().__init__(clock, self._arrived)
+        self.rng = rng
+        self.p_lose = p_lose
+        self.received = []
+        self.written = set()
+        self.due = []
+
+    def write(self, data):
+        for packet in frame.StreamDecoder().feed(bytes(data)):
+            name, fields = unpack(packet)
+            if "cmd_id" in fields and name not in ("PROBE", "HELLO"):
+                self.written.add(fields["cmd_id"])
+                if self.rng.random() < self.p_lose:
+                    continue
+            super().write(frame.encode_frame(packet))
+
+    def _arrived(self, name, cmd_id):
+        self.received.append((cmd_id, name))
+        at = self.clock.monotonic_ns() + self.rng.randrange(0, 150) * MS
+        self.due.append((at, _wire("ACK", cmd_id=cmd_id)))
+
+    def read_chunk(self):
+        now = self.clock.monotonic_ns()
+        ready = [raw for at, raw in self.due if at <= now]
+        self.due = [(at, raw) for at, raw in self.due if at > now]
+        self.unread += b"".join(ready)
+        return super().read_chunk()
+
+
+class OrderHoldsWithLossesAndReSends(unittest.TestCase):
+    """Random submissions on a running clock with lost frames and late answers: the board never receives a
+    command other than a STOP, TORQUE_OFF or MODE HOLD after a priority command submitted later, and never more
+    than 11 commands are unanswered."""
+
+    KINDS = OrderAndBoundHoldForAnySequence.KINDS
+
+    def run_seed(self, seed):
+        """``(problems, re-sends)`` of one run."""
+        rng = random.Random(seed)
+        clock = C.FakeClock(10 ** 9)
+        board = LossyBoard(clock, rng, p_lose=0.25)
+        client = bc.BoardClient(board, clock=clock)
+        self.assertEqual(client.connect().code, "ok")
+        pendings, problems, next_beat = {}, [], 0
+        for _ in range(300):
+            if clock.monotonic_ns() >= next_beat:
+                client.heartbeat()
+                next_beat = clock.monotonic_ns() + 50 * MS
+            if rng.random() < 0.3:
+                name, fields = rng.choice(self.KINDS)
+                p = client.submit(name, dict(fields))
+                pendings[p.cmd_id] = p
+            clock.advance(rng.randrange(1, 40) / 1000)
+            client.pump()
+            in_flight = [i for i in board.written if i in pendings and not pendings[i].done]
+            if len(in_flight) > IN_FLIGHT_CAP:
+                problems.append(f"{len(in_flight)} unanswered")
+        newest_stop = 0
+        for cmd_id, name in board.received:
+            p = pendings.get(cmd_id)
+            if p is None:
+                continue
+            if bc.priority_kind(p.name, p.fields) is not None:
+                newest_stop = max(newest_stop, cmd_id)
+            elif cmd_id < newest_stop:
+                problems.append(f"{name} {cmd_id} received after the stop {newest_stop}")
+        return problems, client.stats()["resends"]
+
+    def test_one_hundred_lossy_runs(self):
+        resent = 0
+        for seed in range(100):
+            with self.subTest(seed=seed):
+                problems, resends = self.run_seed(seed)
+                resent += resends
+                self.assertEqual(problems, [])
+        self.assertGreater(resent, 100, "the runs do send commands again")
 
 
 if __name__ == "__main__":

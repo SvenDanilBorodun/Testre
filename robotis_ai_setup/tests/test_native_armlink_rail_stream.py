@@ -12,9 +12,11 @@ once (the client's re-send arrives: the path is the driver's), lost for good (``
 (``time_order``): the arm stops ON the driver's path, through a STOP the rail sends, and the rail reports the
 cause — never a straight cut. ``ServoDropsOut``: a servo that protects itself mid-motion (it overheats and
 unloads, review finding AL-9): the board latches the torque loss and holds, the rail ends the message.
-``OneFrameInFlight``: the same rules against a stand-in client, step by step — and the STOP an abort owes is
-cancelled by any MODE, STOP, TORQUE_OFF or TRAJ others submit to the client after the frame that aborted (review
-finding AL-R1). ``WhatTheBoardSays``: the JUMP first, the torque of every servo, the pose of a complete reading,
+``OneFrameInFlight``: the same rules against a stand-in client that keeps the board client's motion epochs,
+step by step — a message ends ``superseded``, quietly, when another MODE, STOP, TORQUE_OFF or JUMP takes the
+board, and the STOP an aborted or superseded message owes is dropped only once a later command took the board
+over: a STOP, TORQUE_OFF or MODE HOLD at once, a MODE or JUMP once the board answered it ``ok`` (review findings
+AL-R1, AL-R6, AL-R8). ``WhatTheBoardSays``: the JUMP first, the torque of every servo, the pose of a complete reading,
 a board restart (review finding AL-10).
 """
 
@@ -23,7 +25,6 @@ from __future__ import annotations
 import math
 import os
 import sys
-import threading
 import unittest
 
 _REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
@@ -214,41 +215,52 @@ class ServoDropsOut(unittest.TestCase):
 
 # ── the same rules against a stand-in client ────────────────────────────────
 class FakeClient:
-    """Answers nothing by itself: a test sets each Pending's result."""
+    """Answers nothing by itself: a test sets each Pending's result. It keeps the board client's motion epochs as
+    ``BoardClient`` does: a MODE, STOP, TORQUE_OFF or JUMP opens a new one (``bc.opens_motion_epoch``) and answers
+    every TRAJ of an older one still unanswered ``superseded``; a command given an epoch that is no longer the
+    current one is answered ``superseded`` and never sent (it is not in ``sent``). ``before_submit``, when set, runs
+    once right before the next ``name`` is submitted (a test's stand-in for another thread)."""
 
     def __init__(self):
         self.sent = []
         self._next = 1
+        self.epoch = 0
+        self.before_submit = None
 
-    def submit(self, name, fields=None):
-        pending = bc.Pending(name, dict(fields or {}), self._next)
+    @property
+    def motion_epoch(self):
+        return self.epoch
+
+    def submit(self, name, fields=None, epoch=None):
+        if self.before_submit is not None and self.before_submit[0] == name:
+            hook, self.before_submit = self.before_submit[1], None
+            hook()
+        fields = dict(fields or {})
+        pending = bc.Pending(name, fields, self._next)
         self._next += 1
+        if epoch is not None and epoch != self.epoch:
+            pending.epoch = epoch
+            pending.result = bc.Result("superseded")
+            return pending
+        if bc.opens_motion_epoch(name, fields):
+            self.epoch += 1
+            for p in self.sent:
+                if p.name == "TRAJ" and p.result is None and p.epoch < self.epoch:
+                    p.result = bc.Result("superseded")
+        pending.epoch = self.epoch
         self.sent.append(pending)
         return pending
 
+    def motion_taken_over(self, epoch):
+        later = [p for p in self.sent if p.epoch > epoch and bc.opens_motion_epoch(p.name, p.fields)]
+        if any(bc.priority_kind(p.name, p.fields) or (p.result is not None and p.result.ok) for p in later):
+            return True
+        if any(p.result is None for p in later):
+            return None
+        return False
+
     def frames(self, name="TRAJ"):
         return [p for p in self.sent if p.name == name]
-
-
-class CountingLock:
-    """A re-entrant lock that counts how often it was taken."""
-
-    def __init__(self):
-        self._lock = threading.RLock()
-        self.entries = 0
-
-    def acquire(self, blocking=True, timeout=-1):
-        taken = self._lock.acquire(blocking, timeout)
-        self.entries += taken
-        return taken
-
-    def release(self):
-        self._lock.release()
-
-    __enter__ = acquire
-
-    def __exit__(self, *exc):
-        self.release()
 
 
 def answer(pending, code="ok"):
@@ -331,15 +343,22 @@ class OneFrameInFlight(unittest.TestCase):
                 self.assertEqual(self.client.frames("STOP"), [])
                 self.assertEqual(self.aborts, ["bad_mode"])
 
-    def test_a_new_message_cancels_a_stop_not_yet_sent(self):
-        first = self.start()
-        answer(first, "busy")
-        self.rail.on_state(state(first.cmd_id - 1))
-        answer(self.client.frames("STOP")[0], "busy")
-        jump = self.rail.submit(NAMES, self.message)
-        self.rail.on_state(state(first.cmd_id - 1))
-        self.assertEqual(len(self.client.frames("STOP")), 1, "the new message's JUMP replaces the queue")
-        self.assertIs(self.client.sent[-1], jump)
+    def test_a_new_message_takes_the_owed_stop_over_once_its_jump_is_answered_ok(self):
+        # A new message's JUMP is a motion command like any other (AL-R8): the STOP the aborted message owes waits
+        # for its answer, is dropped when the board takes it (its queue replaced), and is still sent when the
+        # board refuses it and runs on.
+        for code, stops in (("ok", 1), ("time_order", 2)):
+            with self.subTest(jump=code):
+                self.setUp()
+                self.owe_a_stop()
+                jump = self.rail.submit(NAMES, self.message)
+                self.rail.on_state(state(jump.cmd_id - 1))
+                self.assertEqual(len(self.client.frames("STOP")), 1, "nothing while the JUMP is unanswered")
+                self.assertIs(self.client.sent[-1], jump)
+                answer(jump, code)
+                for _ in range(3):
+                    self.rail.on_state(state(jump.cmd_id - 1))
+                self.assertEqual(len(self.client.frames("STOP")), stops)
 
     def owe_a_stop(self):
         """Abort the detour with a busy APPEND and answer its STOP busy too: the rail owes it again."""
@@ -351,17 +370,73 @@ class OneFrameInFlight(unittest.TestCase):
 
     def test_a_command_submitted_after_the_abort_cancels_the_stop_still_owed(self):
         # AL-R1: the board's queue ran out and the engine started TELEOP; the rail's newest STATE is one cycle
-        # old and still says MOVING. A STOP sent now would land after the MODE and end the teleop at once.
+        # old and still says MOVING. A STOP sent now would land after the MODE and end the teleop at once. A STOP,
+        # TORQUE_OFF or MODE HOLD stops the board itself; a MODE or JUMP takes it over once answered ok (AL-R8).
         for name, fields in (("MODE", {"mode": G.MODE_TELEOP}), ("MODE", {"mode": G.MODE_SETPOINT}),
-                             ("STOP", {"kind": HOLD_COMMANDED}), ("TORQUE_OFF", {}), ("TRAJ", {"flags": 0})):
+                             ("MODE", {"mode": G.MODE_HOLD}), ("STOP", {"kind": HOLD_COMMANDED}), ("TORQUE_OFF", {}),
+                             ("TRAJ", {"flags": 0})):
             with self.subTest(name=name, fields=fields):
                 self.setUp()
                 first = self.owe_a_stop()
                 engine = self.client.submit(name, fields)
                 for _ in range(3):
                     self.rail.on_state(state(first.cmd_id - 1))
+                answer(engine)
+                for _ in range(3):
+                    self.rail.on_state(state(first.cmd_id - 1))
                 after = self.client.sent[self.client.sent.index(engine) + 1:]
                 self.assertEqual([p.name for p in after], [], "nothing of the rail after the engine's command")
+
+    def test_a_mode_the_board_refuses_leaves_the_stop_owed(self):
+        # AL-R8: the board, still running the aborted message, refuses the engine's MODE bad_mode; nobody else
+        # stops it, so the rail still does.
+        for name, fields in (("MODE", {"mode": G.MODE_TELEOP}), ("TRAJ", {"flags": 0})):
+            with self.subTest(name=name):
+                self.setUp()
+                first = self.owe_a_stop()
+                engine = self.client.submit(name, fields)
+                self.rail.on_state(state(first.cmd_id - 1))
+                self.assertEqual(self.client.sent[-1], engine, "nothing while its answer is outstanding")
+                answer(engine, "bad_mode" if name == "MODE" else "busy")
+                self.rail.on_state(state(first.cmd_id - 1))
+                self.assertEqual([(p.name, p.fields) for p in self.client.sent[self.client.sent.index(engine) + 1:]],
+                                 [("STOP", {"kind": HOLD_COMMANDED})])
+
+    def test_a_message_another_command_supersedes_ends_quietly(self):
+        # AL-R6: the engine's command takes the board while the rail streams. Its frame in flight is answered
+        # superseded; nothing more of the message, no abort reported, and a STOP only if nobody took over.
+        for name, fields, stop_owed in (("STOP", {"kind": HOLD_COMMANDED}, False), ("TORQUE_OFF", {}, False),
+                                        ("MODE", {"mode": G.MODE_HOLD}, False), ("TRAJ", {"flags": 0}, False),
+                                        ("MODE", {"mode": G.MODE_TELEOP}, True)):
+            with self.subTest(name=name, fields=fields):
+                self.setUp()
+                first = self.start()
+                engine = self.client.submit(name, fields)
+                self.assertEqual(first.result.code, "superseded")
+                answer(first, "ok")                # a late answer of the frame in flight: ignored
+                answer(engine, "bad_mode" if stop_owed else "ok")
+                for _ in range(3):
+                    self.rail.on_state(state(first.cmd_id))
+                self.assertEqual(self.aborts, [])
+                self.assertEqual(self.rail.last_end, "superseded")
+                self.assertEqual(self.rail.stats["superseded"], 1)
+                after = [p.name for p in self.client.sent[self.client.sent.index(engine) + 1:]]
+                self.assertEqual(after, ["STOP"] if stop_owed else [])
+
+    def test_the_rails_stop_is_written_only_while_its_epoch_is_current(self):
+        # The rail decides on a STOP and the engine's MODE opens a new epoch an instant before the STOP is handed
+        # over: the client answers that STOP superseded and never writes it; the rail decides again — waits for
+        # the MODE's answer, and stops the arm if the board refused it.
+        first = self.owe_a_stop()
+        engine = []
+        self.client.before_submit = ("STOP", lambda: engine.append(self.client.submit("MODE", {"mode": G.MODE_TELEOP})))
+        self.rail.on_state(state(first.cmd_id - 1))
+        self.assertEqual(self.client.sent[-1], engine[0], "the STOP was never written")
+        self.rail.on_state(state(first.cmd_id - 1))
+        self.assertEqual(self.client.sent[-1], engine[0], "nothing while the MODE is unanswered")
+        answer(engine[0], "bad_mode")
+        self.rail.on_state(state(first.cmd_id - 1))
+        self.assertEqual([p.name for p in self.client.sent[self.client.sent.index(engine[0]) + 1:]], ["STOP"])
 
     def test_a_command_submitted_before_the_abort_is_seen_owes_no_stop(self):
         # The same race one step earlier: the engine's MODE goes out after the lost frame but before the STATE
@@ -396,16 +471,6 @@ class OneFrameInFlight(unittest.TestCase):
         self.client.submit("ENERGISE", {})
         self.rail.on_state(state(first.cmd_id - 1))
         self.assertEqual(len(self.client.frames("STOP")), 2, "still owed: sent again")
-
-    def test_the_cancel_waits_for_a_stop_the_rail_is_handing_over(self):
-        # The cancel takes the rail's send lock, so a STOP decided an instant earlier is queued before the
-        # engine's command, never after it.
-        lock = CountingLock()
-        self.rail._send_lock = lock
-        self.owe_a_stop()
-        before = lock.entries
-        self.client.submit("MODE", {"mode": G.MODE_TELEOP})
-        self.assertEqual(lock.entries, before + 1)
 
     def test_a_jump_the_board_refuses_ends_the_message_without_a_stop(self):
         jump = self.rail.submit(NAMES, self.message)

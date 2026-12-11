@@ -39,20 +39,28 @@ out the queued rest (again at the next STATE while it is answered ``busy``). Nev
 in TELEOP or SETPOINT would end that mode. A new board epoch ends the message too, without a STOP or a
 report: the board restarted and says so itself.
 
+**Another motion command ends the message** (review findings AL-R1, AL-R6, AL-R8). The rail's frames ride on
+their message's motion epoch (``board_client``: the JUMP opens it, every APPEND is submitted with it), and any
+MODE, STOP, TORQUE_OFF or JUMP from any caller — the engine, another producer, a second rail — opens a newer
+one: the client answers the rail's frame in flight and every later one ``superseded`` and writes none of them
+again. The message then ends ``superseded``: nothing reported (a student's own Stopp is no ``traj_aborted``),
+``last_end`` and ``stats["superseded"]`` say so. There is no hook in the client's ``submit`` to bypass: an engine
+that holds ``submit`` from before the rail existed, and a second rail, are arbitrated alike.
+
 **A reconnect with a frame in flight ends the message, and it is never resumed** (owner decision, open
 question 20 of review round 1): the client answers that frame ``busy`` and the rail aborts as above, even when
 the board did apply it. A STATE cannot tell: its ``last_cmd_id`` counts every answered command, refused ones
 included, and streaming on behind a refused APPEND would drive the straight line across the gap that one
 APPEND in flight exists to prevent.
 
-**The STOP an abort still owes is cancelled** by a new message and by any MODE, STOP, TORQUE_OFF or TRAJ
-submitted to the client after the frame that aborted (review finding AL-R1) — after the abort, or in the
-moments between the lost frame and the STATE that shows the loss: the rail judges "the board moves" from a
-STATE one cycle old, and the engine may have started TELEOP or SETPOINT in that cycle. The engine commands the
-board from then on. Its hook: building the rail replaces the client's ``submit`` with ``_watched_submit``,
-which counts such a command and cancels such a STOP before it passes the command on — under the rail's send
-lock, so a STOP or a frame the rail is handing over at that instant is queued before the command, never after
-it. The rail's own frames and STOPs go through the client's original ``submit``.
+**The STOP an aborted or superseded message owes** is dropped once a later motion command took the board over
+(``motion_taken_over`` of the message's epoch): a STOP, TORQUE_OFF or MODE HOLD at once — each stops the board
+itself — and a MODE or JUMP, the rail's own next message included, only once the board answered it ``ok``; while
+that answer is outstanding the rail waits, and a MODE or JUMP the board refuses (a ``bad_mode`` while it still
+runs the message) leaves the STOP owed (review AL-R8): the rail judges "the board moves" from a STATE one cycle
+old, and the engine may have started TELEOP or SETPOINT in that cycle. The STOP itself is submitted with the epoch it was
+decided in, so a command that opens a newer one an instant before it is handed over keeps it from being
+written at all; it is then decided again against that command.
 
 Thread use: ``on_state`` runs on the board client's feeding thread, ``submit`` on any thread, a board-client
 callback included (the client's ``submit`` never waits and its callbacks run on the feeding thread only,
@@ -90,7 +98,6 @@ PURPOSES = G.ENUMS["traj_purpose"]
 ABORTED = "traj_aborted"                # the arm-link event of an aborted message
 STOP_KIND = G.ENUMS["stop_kind"]["hold_commanded"]
 _MOVING = frozenset(G.ENUMS["kernel_state"][name] for name in ("moving", "stopping"))
-CANCELS_A_STOP = frozenset({"MODE", "STOP", "TORQUE_OFF", "TRAJ"})   # submitted after an abort (AL-R1)
 
 TORQUE_MASK_ALL = (1 << N) - 1
 _STATE_FLAG_BUS_FAULT = 1 << G.BITS["state_flags"]["bus_fault"]
@@ -224,20 +231,18 @@ def plan(installed) -> list:
 
 
 class _Sent:
-    __slots__ = ("n", "pending", "commands")
+    __slots__ = ("n", "pending")
 
-    def __init__(self, n, commands):
+    def __init__(self, n):
         self.n = n
         self.pending = None
-        self.commands = commands          # the client commands of others counted when it was handed over
 
 
 class Rail:
     """The rail of one board client (spec B, B13): ``submit`` a message, feed ``on_state`` every STATE."""
 
     def __init__(self, client):
-        self._client_submit = client.submit
-        client.submit = self._watched_submit
+        self._client = client
         self.on_abort = None              # called with the cause of every aborted message
         self._lock = threading.RLock()
         self._send_lock = threading.RLock()
@@ -252,12 +257,13 @@ class Rail:
         self._sent = []                   # its frames sent and not yet reflected by a STATE
         self._free = None                 # queue_free of the newest STATE that reflects the JUMP
         self._free_cmd = 0                # that STATE's last_cmd_id
-        self._stop_due = False            # an aborted message's STOP is still to be sent
-        self._commands = 0                # MODE, STOP, TORQUE_OFF and TRAJ others submitted to the client
+        self._epoch = 0                   # the current message's motion epoch (its JUMP opened it)
+        self._stop_due = False            # an aborted or superseded message's STOP may still be owed
+        self._stop_epoch = 0              # the epoch that STOP was decided in (its own once one went out)
         self._stop = None                 # the Pending of the last STOP sent
         self._reports = []                # aborts not yet reported to on_abort
         self.stats = dict.fromkeys(
-            ("messages", "refused", "frames", "appends_dropped", "ended", "aborted", "stops"), 0)
+            ("messages", "refused", "frames", "appends_dropped", "ended", "aborted", "superseded", "stops"), 0)
         self.last_end = None              # why the previous message stopped early (a code), or None
 
     # ── what the board says ────────────────────────────────────────────────
@@ -297,27 +303,18 @@ class Rail:
             with self._lock:
                 self.stats["appends_dropped"] += len(self._frames)
                 self._frames = []
-                self._stop_due = False
-                self._jump = _Sent(len(frames[0]["points"]), self._commands)
+                self._jump = _Sent(len(frames[0]["points"]))
                 self._sent = [self._jump]
                 self._free = None
                 self.stats["messages"] += 1
-            pending = self._client_submit("TRAJ", frames[0])
+            pending = self._client.submit("TRAJ", frames[0])
             with self._lock:
                 self._jump.pending = pending
+                self._epoch = pending.epoch
                 self._frames = frames[1:]
                 self.stats["frames"] += 1
         self.pump()
         return pending
-
-    def _watched_submit(self, name: str, fields: Optional[dict] = None) -> bc.Pending:
-        """The client's ``submit`` for everyone but the rail (see the module docstring, AL-R1)."""
-        if name in CANCELS_A_STOP:
-            with self._send_lock:
-                with self._lock:
-                    self._commands += 1
-                    self._stop_due = False
-        return self._client_submit(name, fields)
 
     def _refused(self, code: str) -> bc.Pending:
         self.stats["refused"] += 1
@@ -349,19 +346,33 @@ class Rail:
                         frame = self._next_frame()
                         if frame is None:
                             break
-                        entry = _Sent(len(frame["points"]), self._commands)
+                        entry = _Sent(len(frame["points"]))
                         self._sent.append(entry)
-                    pending = self._client_submit("TRAJ", frame)
+                        epoch = self._epoch
+                    pending = self._client.submit("TRAJ", frame, epoch=epoch)
                     with self._lock:
                         entry.pending = pending
                         self.stats["frames"] += 1
-                with self._lock:
-                    stop = self._stop_now()
-                if stop:
-                    pending = self._client_submit("STOP", {"kind": STOP_KIND})
+                while True:
                     with self._lock:
-                        self._stop = pending
-                        self.stats["stops"] += 1
+                        due, epoch = self._stop_due, self._stop_epoch
+                    # the epoch the decision is taken in: the STOP is written only while it is still the current one
+                    current = self._client.motion_epoch
+                    taken_over = self._client.motion_taken_over(epoch) if due else None
+                    with self._lock:
+                        if (self._stop_due, self._stop_epoch) == (due, epoch):     # else a frame settled meanwhile
+                            stop = self._stop_now(taken_over)
+                            break
+                if stop:
+                    pending = self._client.submit("STOP", {"kind": STOP_KIND}, epoch=current)
+                    with self._lock:
+                        if pending.done and pending.result.code == "superseded":
+                            if self._stop_epoch == epoch:      # decided again against what superseded it
+                                self._stop_epoch = current
+                        else:
+                            self._stop = pending
+                            self._stop_epoch = pending.epoch
+                            self.stats["stops"] += 1
             finally:
                 self._sending = False
         finally:
@@ -392,17 +403,25 @@ class Rail:
                 continue
             if not pending.result.ok:
                 code = pending.result.code
-                if entry is self._jump and code != "busy":
+                if code == "superseded":
+                    self._superseded()
+                elif entry is self._jump and code != "busy":
                     self._end(code)
                 else:
-                    self._abort(code, owe_stop=entry.commands == self._commands)
+                    self._abort(code)
                 return
             if entry is not self._jump and self._free is not None and applied(pending.cmd_id, self._free_cmd):
                 self._sent.remove(entry)
 
-    def _stop_now(self) -> bool:
-        """Whether to send the aborted message's STOP now (called under the lock)."""
+    def _stop_now(self, taken_over) -> bool:
+        """Whether to send the owed STOP now (called under the lock); ``taken_over``: ``motion_taken_over`` of its
+        epoch."""
         if not self._stop_due:
+            return False
+        if taken_over:
+            self._stop_due = False
+            return False
+        if taken_over is None:              # a later MODE or JUMP is unanswered: its answer decides
             return False
         if self._kernel_state not in _MOVING:
             self._stop_due = False
@@ -412,12 +431,22 @@ class Rail:
             return False
         return self._stop is None or self._stop.done
 
-    def _abort(self, code: str, owe_stop: bool) -> None:
+    def _abort(self, code: str) -> None:
         self._end(code)
         self.stats["aborted"] += 1
-        self._stop_due = owe_stop
-        self._stop = None
+        self._owe_stop()
         self._reports.append(code)
+
+    def _superseded(self) -> None:
+        """Another motion command opened a newer epoch: the message ends, nothing is reported."""
+        self._end("superseded")
+        self.stats["superseded"] += 1
+        self._owe_stop()
+
+    def _owe_stop(self) -> None:
+        self._stop_due = True
+        self._stop_epoch = self._epoch
+        self._stop = None
 
     def _end(self, code: str) -> None:
         if self._frames:

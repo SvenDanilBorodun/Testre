@@ -42,7 +42,21 @@ TELEOP and SETPOINT) never wait behind the window: such a command answers every 
 not yet written ``busy`` — it is the latest intent, so nothing submitted before it reaches the board after it
 (a TORQUE_OFF never overtakes an earlier ENERGISE, a STOP is never followed by an earlier TRAJ) — and is
 written at once, unless one of its kind is still unanswered (then it queues like any command). So at most
-``CMD_WINDOW`` + 3 = 11 ids are unanswered, below the board's 16-command queue and inside its 32-id memory.
+``CMD_WINDOW`` + 3 = 11 ids are unanswered, below the board's 16-command queue and inside its 32-id memory. The
+promise holds for re-sends too (review AL-R7): once a priority command is written, every older command still
+unanswered — but another STOP, TORQUE_OFF or MODE HOLD, which only stops as well — is fenced: it is never sent
+again, and ends ``busy`` (its fate unknown) at its deadline unless its ACK arrives first, so a lost ENERGISE
+never lands after the TORQUE_OFF. (A TRAJ is answered at once, by the motion epoch.)
+
+**Motion epochs** (review AL-R6, AL-R8; the one arbitration point for every producer of motion). Every MODE,
+STOP, TORQUE_OFF and TRAJ JUMP (``opens_motion_epoch``), from any caller, opens a new epoch at its submit, under
+the client's lock; its ``Pending.epoch`` names it, and every other command carries the epoch it was submitted in.
+Opening one answers every TRAJ of an older epoch still unanswered ``superseded`` — never written or never sent
+again, its late answer ignored — and a command submitted with ``epoch=`` an epoch no longer current is answered
+``superseded`` at once and never written (no ``cmd_id``): the rail's APPENDs ride on their message's epoch, its
+owed STOP on the epoch it was decided in. ``motion_taken_over(epoch)``: True once a later STOP, TORQUE_OFF or
+MODE HOLD was submitted (each stops the board itself) or a later MODE or JUMP was answered ``ok``; None while such
+a later MODE or JUMP is unanswered; False when every later one was refused or lost, or there is none.
 
 **Every new session** — after a board reset, a spent budget or any other re-HELLO, and the client's first —
 first re-applies the client's CONFIG (per key the tightest value a CONFIG was accepted with; the collision
@@ -111,6 +125,7 @@ _SCOPE_BITS = G.BITS["collision_scope"]
 _MOTION_MODES = (G.MODE_TELEOP, G.MODE_SETPOINT, G.MODE_TELEOP_ONBOARD)
 _CONFIG_KEYS = G.ENUMS["config_key"]
 _FINAL = ("ready", "refused", "failed", "closed")
+_TRAJ_APPEND = 1 << G.TRAJ_FLAGS_BIT_APPEND
 
 
 def code_name(value: int) -> str:
@@ -125,6 +140,13 @@ def sanitise_log_text(text: str) -> str:
 def _needs_heartbeat(pending) -> bool:
     """The commands the board refuses ``link_stale`` before a heartbeat of the session (appendix protocol §2)."""
     return pending.name == "TRAJ" or (pending.name == "MODE" and pending.fields.get("mode") in _MOTION_MODES)
+
+
+def opens_motion_epoch(name: str, fields) -> bool:
+    """Whether the command opens a new motion epoch: any MODE, STOP or TORQUE_OFF, and a TRAJ JUMP."""
+    if name in ("MODE", "STOP", "TORQUE_OFF"):
+        return True
+    return name == "TRAJ" and not (fields or {}).get("flags", 0) & _TRAJ_APPEND
 
 
 def priority_kind(name: str, fields) -> Optional[str]:
@@ -185,7 +207,7 @@ class Pending:
     """One command on its way: its result is set exactly once."""
 
     __slots__ = ("name", "fields", "cmd_id", "deadline_ms", "deadline_ns", "resends_left", "flash", "config",
-                 "replies", "result")
+                 "replies", "result", "epoch", "fenced")
 
     def __init__(self, name, fields, cmd_id, rule=None, config=None):
         self.name = name
@@ -198,6 +220,8 @@ class Pending:
         self.config = config
         self.replies = []
         self.result = None
+        self.epoch = 0                    # the motion epoch it was submitted in (or opened)
+        self.fenced = False               # written before a priority command: never sent again
 
     @property
     def done(self) -> bool:
@@ -244,6 +268,10 @@ class BoardClient:
         self._unsent = collections.deque()   # submitted, not sent yet, in order
         self._pending = {}                  # sent, unanswered, in send order
         self._hb_sent = False               # a HEARTBEAT of this session went out
+        self._motion_epoch = 0              # the current motion epoch (see the module docstring)
+        self._epoch_stopped = 0             # the newest epoch a STOP, TORQUE_OFF or MODE HOLD opened
+        self._epoch_taken = 0               # the newest epoch a MODE or JUMP opened that the board answered ok
+        self._epoch_open = {}               # epoch → the MODE or JUMP that opened it, while undecided
         self._held_since_ns = None          # since when the queue's head waits for that heartbeat
         self._next_cmd_id = 1
         self._seq = 0
@@ -285,16 +313,38 @@ class BoardClient:
         self._deliver_unless_threaded()
         return result
 
-    def submit(self, name: str, fields: Optional[dict] = None) -> Pending:
+    def submit(self, name: str, fields: Optional[dict] = None, *, epoch: Optional[int] = None) -> Pending:
         """Queue command ``name`` (its ``cmd_id`` is allocated here) and send what the window and the
-        heartbeat rule allow; never waits. Without a ready session it is answered ``busy`` at once."""
+        heartbeat rule allow; never waits. Without a ready session it is answered ``busy`` at once. With
+        ``epoch``: only while that motion epoch is still the current one, else answered ``superseded``."""
         with self._lock:
             if self._phase != "ready":
                 pending = self._refused_now(name, fields)
+            elif epoch is not None and epoch != self._motion_epoch:
+                pending = Pending(name, dict(fields or {}), 0)
+                pending.epoch = epoch
+                pending.result = Result("superseded")
+                self._stats["superseded"] += 1
             else:
                 pending = self._enqueue(name, dict(fields or {}))
         self._deliver_unless_threaded()
         return pending
+
+    @property
+    def motion_epoch(self) -> int:
+        """The current motion epoch."""
+        return self._motion_epoch
+
+    def motion_taken_over(self, epoch: int) -> Optional[bool]:
+        """Whether a motion command after ``epoch`` took the board over (see the module docstring): True, False,
+        or None while a later MODE or JUMP is still unanswered."""
+        with self._lock:
+            self._settle_epochs()
+            if self._epoch_stopped > epoch or self._epoch_taken > epoch:
+                return True
+            if any(opened > epoch for opened in self._epoch_open):
+                return None
+            return False
 
     def command(self, name: str, fields: Optional[dict] = None) -> Result:
         """``submit`` and wait for the answer (an ACK, or ``busy`` once the budget is spent)."""
@@ -517,6 +567,7 @@ class BoardClient:
         if name not in G.ACK_RULES:
             raise ValueError(f"{name} is not a command")
         pending = Pending(name, fields, 0)
+        pending.epoch = self._motion_epoch
         pending.result = Result("busy")
         self._stats["busy"] += 1
         return pending
@@ -530,6 +581,9 @@ class BoardClient:
         fields["cmd_id"] = cmd_id
         pending = Pending(name, fields, cmd_id, rule, config)
         now_ns = self._clock.monotonic_ns()
+        if opens_motion_epoch(name, fields):
+            self._open_epoch(pending)
+        pending.epoch = self._motion_epoch
         kind = priority_kind(name, fields)
         if kind is not None:
             self._supersede_unsent()
@@ -542,6 +596,32 @@ class BoardClient:
         self._send_queued(now_ns)
         return pending
 
+    def _open_epoch(self, opener: Pending) -> None:
+        """A new motion epoch for ``opener``: every TRAJ of an older one still unanswered is ``superseded``."""
+        self._settle_epochs()
+        self._motion_epoch += 1
+        if priority_kind(opener.name, opener.fields) is not None:
+            self._epoch_stopped = self._motion_epoch
+        else:
+            self._epoch_open[self._motion_epoch] = opener
+        superseded = [p for p in self._pending.values() if p.name == "TRAJ"]
+        superseded += [p for p in self._unsent if p.name == "TRAJ"]
+        for p in superseded:
+            self._pending.pop(p.cmd_id, None)
+            p.result = Result("superseded", 0, tuple(p.replies))
+            self._stats["superseded"] += 1
+        self._unsent = collections.deque(p for p in self._unsent if p.name != "TRAJ")
+        if not any(_needs_heartbeat(p) for p in self._unsent):
+            self._held_since_ns = None
+
+    def _settle_epochs(self) -> None:
+        """Decide the epochs whose MODE or JUMP has been answered."""
+        for opened, opener in list(self._epoch_open.items()):
+            if opener.done:
+                del self._epoch_open[opened]
+                if opener.result.ok:
+                    self._epoch_taken = max(self._epoch_taken, opened)
+
     def _supersede_unsent(self) -> None:
         """A priority command is the latest intent: every command queued before it and not yet written ends
         ``busy`` and is never written."""
@@ -552,6 +632,10 @@ class BoardClient:
             self._stats["superseded"] += 1
 
     def _write_command(self, pending: Pending, now_ns: int) -> bool:
+        if priority_kind(pending.name, pending.fields) is not None:
+            for older in self._pending.values():        # never sent again behind it (review AL-R7)
+                if priority_kind(older.name, older.fields) is None:
+                    older.fenced = True
         pending.deadline_ns = now_ns + pending.deadline_ms * _NS_PER_MS
         self._pending[pending.cmd_id] = pending
         return self._send(pending.name, pending.fields)
@@ -615,6 +699,11 @@ class BoardClient:
                 return
         for pending in list(self._pending.values()):
             if now_ns < pending.deadline_ns or pending.cmd_id not in self._pending:
+                continue
+            if pending.fenced:                          # behind a priority command: never sent again
+                del self._pending[pending.cmd_id]
+                pending.result = Result("busy", 0, tuple(pending.replies))
+                self._stats["busy"] += 1
                 continue
             if pending.resends_left > 0:
                 pending.resends_left -= 1

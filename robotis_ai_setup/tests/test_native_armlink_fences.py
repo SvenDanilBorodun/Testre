@@ -14,9 +14,12 @@ carries the read-only bus alone and the bus shows nothing but its reads and ``cl
 package each sending attribute (``.write``, ``.send`` …, called or not, and ``getattr(x, "write")``) is one of the
 five named sends; ``._transport`` is touched only in a method of the class that owns it, through that method's
 own first parameter ``self``, never rebound; no reflection reaches past that (``getattr``/``setattr``/``hasattr``
-only with a literal public name; no ``vars``, ``__dict__``, ``attrgetter``, ``eval`` and the like); the two
-bypasses review AL-R4 wrote are caught by name; and ``_send`` refuses an id or a parameter byte that could frame
-a packet of its own inside its own.
+only with a literal public name; no ``vars``, ``__dict__``, ``attrgetter``, ``eval`` and the like); only
+``discovery.py`` opens a port (review AL-R4b: ``open_serial`` named nowhere else, an injected ``opener`` called
+nowhere else, pyserial imported only by ``transport.py`` and its port list only by discovery); the bypasses review
+AL-R4 and AL-R4b wrote are caught by name; and ``_send`` refuses an id or a parameter byte that could frame a
+packet of its own inside its own. These rules guard against accidental and shortcut writes, not against a
+determined author: a port can always be written past any AST rule (``os.write`` on its file descriptor, for one).
 ``ShippedPackage``: ``edubotics_armlink`` imports neither the dev doubles (``edubotics_devboard``) nor the bench
 tools, and no provisioning (``PROV_``) message is named outside ``passthrough_client.py`` (B10's).
 """
@@ -148,11 +151,43 @@ def _reflection_violations(tree):
     return out
 
 
-def _fence_violations(source: str) -> dict:
-    """What each of the three rules finds in ``source`` (a module of the package, or a would-be one)."""
+OPENERS = {"open_serial"}
+INJECTED_OPENERS = {"opener", "_opener"}
+
+
+def _open_violations(tree, module):
+    """Every way module ``module`` (a file name) could open a port, outside the module allowed it: ``open_serial``
+    named (called, passed or imported) or an injected ``opener`` called anywhere but ``discovery.py``; pyserial
+    imported anywhere but ``transport.py``, its port list (``serial.tools``) anywhere but ``discovery.py``."""
+    out = []
+    for node, _functions, _cls in _walk(tree):
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            names = [a.name for a in node.names] if isinstance(node, ast.Import) else [node.module or ""]
+            for name in names:
+                if name == "serial" and module != "transport.py":
+                    out.append("import serial")
+                elif name.startswith("serial.") and not (module == "discovery.py" and name.startswith("serial.tools")):
+                    out.append(f"import {name}")
+        if module == "discovery.py":
+            continue
+        if isinstance(node, ast.Name) and node.id in OPENERS:
+            out.append(node.id)
+        elif isinstance(node, ast.Attribute) and node.attr in OPENERS:
+            out.append(ast.unparse(node))
+        elif isinstance(node, ast.ImportFrom) and any(a.name in OPENERS for a in node.names):
+            out.append(f"from {node.module} import open_serial")
+        elif isinstance(node, ast.Call) and (
+                (isinstance(node.func, ast.Name) and node.func.id in INJECTED_OPENERS)
+                or (isinstance(node.func, ast.Attribute) and node.func.attr in INJECTED_OPENERS)):
+            out.append(ast.unparse(node.func))
+    return out
+
+
+def _fence_violations(source: str, module: str = "teleop.py") -> dict:
+    """What each of the four rules finds in ``source`` (module ``module`` of the package, or a would-be one)."""
     tree = ast.parse(source)
     return {"writes": _write_attributes(tree), "transport": _transport_violations(tree),
-            "reflection": _reflection_violations(tree)}
+            "reflection": _reflection_violations(tree), "opens": _open_violations(tree, module)}
 
 
 class _RecordingTransport:
@@ -339,6 +374,37 @@ def poke(bus):
 def poke(bus, port):
     setattr(bus, "_port", port)
 """, {"reflection"}),
+    ("review AL-R4b: the leader's port closed and opened again by its public name", """
+import io
+import shutil
+
+from .transport import FEETECH_BAUD, open_serial
+
+
+def energise_c(link, sid):
+    link.bus.close()
+    port = open_serial(link.device, FEETECH_BAUD).port
+    body = bytes([sid, 4, 3, 40, 1])
+    shutil.copyfileobj(io.BytesIO(bytes([255, 255]) + body + bytes([(~sum(body)) & 0xFF])), port)
+""", {"opens"}),
+    ("the transport module's open by its module", """
+from . import transport
+
+
+def poke(link):
+    return transport.open_serial(link.device, 1_000_000)
+""", {"opens"}),
+    ("discovery's injected opener called elsewhere", """
+def poke(opener, link):
+    return opener(link.device, 1_000_000)
+""", {"opens"}),
+    ("pyserial opened directly", """
+import serial
+
+
+def poke(link):
+    return serial.Serial(link.device)
+""", {"opens"}),
 ]
 
 
@@ -367,8 +433,17 @@ class NothingElseReachesTheLeadersPort(unittest.TestCase):
             with self.subTest(os.path.basename(path)):
                 self.assertEqual(_reflection_violations(_tree(path)), [])
 
+    def test_only_discovery_opens_a_port(self):
+        for path in _package_modules():
+            with self.subTest(os.path.basename(path)):
+                self.assertEqual(_open_violations(_tree(path), os.path.basename(path)), [])
+        discovery = _tree(os.path.join(PACKAGE, "discovery.py"))
+        names = [node.id for node, _f, _c in _walk(discovery) if isinstance(node, ast.Name)]
+        self.assertIn("open_serial", names, "discovery does open ports: the rule is not vacuous")
+
     def test_the_bypasses_of_the_review_are_caught(self):
-        # AL-R4 wrote both into a module of the package and switched leader servos on; each now breaks a rule.
+        # AL-R4 and AL-R4b wrote such code into a module of the package and switched leader servos on; each now
+        # breaks a rule.
         for name, source, rules in BYPASSES:
             with self.subTest(name):
                 found = _fence_violations(source)

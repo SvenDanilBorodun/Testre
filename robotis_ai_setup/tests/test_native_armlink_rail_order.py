@@ -178,7 +178,7 @@ class RailAppend(RigCase):
         self.assertEqual(len(old_frames), 5)
         self.assertEqual([f["points"] for f in frames], [old_frames[0]["points"]] + [f["points"] for f in new_frames])
         self.assertEqual(rig.rail.stats["appends_dropped"], 4)
-        self.assertEqual(old.result.code, "ok")
+        self.assertEqual(old.result.code, "superseded", "a newer motion epoch: its answer is not waited for")
         self.assertEqual(new.result.code, "ok")
         self.assert_follows(rig, driver, rig.base_of(new), 0, 900_000 + 1_000_000)
 

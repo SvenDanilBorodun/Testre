@@ -286,10 +286,23 @@ class MotionWaitsForTheHeartbeat(AckCase):
         self.assertEqual([f["mode"] for _t, f in self.sent("MODE")], [G.MODE_HOLD])
         self.assertFalse(setpoint.done)
 
+    def test_a_command_queued_behind_a_held_traj_ends_it_busy(self):
+        # Review N5: nothing overtakes a held motion command, so the one behind it ends it instead of waiting.
+        for name, fields in (("CONFIG", {"key": LINK_TIMEOUT, "value": 900}), ("ENERGISE", {})):
+            with self.subTest(name=name):
+                self.setUp()
+                traj = self.traj()
+                behind = self.client.submit(name, dict(fields))
+                self.assertEqual(traj.result.code, "busy", "ended, never sent after the command behind it")
+                self.assertEqual(len(self.sent(name, behind.cmd_id)), 1, "written at once, not after the hold")
+                self.client.heartbeat()
+                self.run_for(0.05)
+                self.assertEqual(self.sent("TRAJ"), [])
+
     def test_a_stop_while_a_traj_waits_supersedes_the_traj(self):
         traj = self.traj()
         stop = self.client.submit("STOP", {"kind": 1})
-        self.assertEqual(traj.result.code, "busy", "never sent after the stop that followed it")
+        self.assertEqual(traj.result.code, "superseded", "never sent after the stop that followed it")
         self.wait(stop)
         self.client.heartbeat()
         self.run_for(0.05)

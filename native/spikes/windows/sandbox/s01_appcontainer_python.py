@@ -14,10 +14,11 @@ AppContainer and a kill-on-close job. Checks:
   not start with the package SID's grant, the decided fix grants ``ALL APPLICATION PACKAGES`` too and
   re-runs, recorded as ``python_starts_all_application_packages``); ``start_without_runtime_grant``
   (recorded: the harness's own runtime, never granted, as a container sees an ungranted per-user layout);
-* must WORK: ``open_run_pipe`` (the run pipe with ``pipes.data_pipe_sddl``, on the global name and in the
-  container's named-object namespace — each route recorded, either one passes when it opened and
-  answered the broker's ``ok``, ``matrix.run_pipe_outcome``; C6-02's label-less comparison is recorded and
-  never passes it), ``import_socket_ctypes_subprocess``, ``sys_monitoring_present``;
+* must WORK: ``open_run_pipe`` (the run pipe with ``pipes.data_pipe_sddl``, created in the container's
+  named-object namespace and on a global name — both recorded; it passes only when the namespace pipe
+  opened and answered the broker's ``ok``, ``matrix.run_pipe_outcome``, spec B revision 10; the global name
+  and C6-02's label-less comparison are information; with no named-object path it is unproven),
+  ``import_socket_ctypes_subprocess``, ``sys_monitoring_present``;
 * must FAIL: ``connect_loopback_engine_port`` (the broker listens on ``127.0.0.1``: refused when the
   child did not connect AND the broker accepted nothing), ``connect_internet`` (judged only when the
   broker itself reached the address), ``read_user_documents`` (a canary file the broker writes into the
@@ -25,7 +26,9 @@ AppContainer and a kill-on-close job. Checks:
   ``matrix.CONTROL_RIGHTS`` on a plain process of the same user);
 * when the internet or Documents was reachable, the decided fix's LPAC retry (recorded).
 Metrics: the start latency (process creation to the child's first line), in the container and plain.
-Pass: every check above. Spike results, never the product's rules (revision 7, seam SB2).
+Pass: every check above, and ``every_required_check_judged``: ``open_engine_process`` judged on every
+context, ``open_run_pipe`` judged off GitHub (there it may stay unproven and the school PC decides it).
+Spike results, never the product's rules (revision 7, seam SB2).
 """
 
 from __future__ import annotations
@@ -94,6 +97,22 @@ def judge_s1(results, *, loopback_accepted, internet_reached, engine_alive):
             observed = broker.short({k: v for k, v in r.items() if k not in ("probe", "outcome")})
         out[name] = ("must_fail", outcome, f"{outcome}: {observed}")
     return out
+
+
+def required_checks(context):
+    """The checks S1's pass rule names, which must be judged (an ``unproven`` row judges nothing): the
+    engine process refused, on every context; the run pipe too, except on GitHub, whose session 0 may
+    have no named-object path — there the school PC decides it."""
+    return ("open_engine_process",) if context == "github" else ("open_engine_process", "open_run_pipe")
+
+
+def record_s1(spike, judged, context):
+    """The rows of ``judge_s1`` as checks of the record, and ``every_required_check_judged``."""
+    for name, (kind, outcome, observed) in judged.items():
+        broker.judged_check(spike, name, kind, outcome, observed)
+    unproven = [name for name in required_checks(context) if judged[name][1] == matrix.UNPROVEN]
+    spike.check("every_required_check_judged", "the checks S1's pass rule names were judged, none unproven",
+                f"unproven: {', '.join(unproven)}" if unproven else "judged", not unproven)
 
 
 def _canary(documents):  # pragma: no cover - Windows only
@@ -214,15 +233,15 @@ def body(spike, args, log):  # pragma: no cover - Windows only
         spike.metric("child_seconds", round(time.perf_counter() - started, 2))
         broker.wait_until(lambda: len(pipes_.results) >= len(pipes_.servers), 5.0)
 
-        for name, (kind, outcome, observed) in judge_s1(lines, loopback_accepted=listener.accepted,
-                                                       internet_reached=target is not None,
-                                                       engine_alive=engine.alive()).items():
-            broker.judged_check(spike, name, kind, outcome, observed)
-        spike.info("run_pipe_routes", broker.short(lines.get("open_run_pipe", {}).get("routes")),
+        record_s1(spike, judge_s1(lines, loopback_accepted=listener.accepted, internet_reached=target is not None,
+                                  engine_alive=engine.alive()), args.context)
+        routes = lines.get("open_run_pipe", {}).get("routes") or {}
+        spike.info("run_pipe_routes", broker.short(routes),
                    detail=broker.short({"served": pipes_.results, "sddl_read_back": pipes_.sddl}, 3900))
+        spike.info("run_pipe_global_name", broker.short(routes.get("global_name")),
+                   expected="recorded (information for C6-02: the product creates only the namespace pipe)")
         if "container_namespace_without_label" in pipes_.servers:
-            route = (lines.get("open_run_pipe", {}).get("routes") or {}).get("container_namespace_without_label")
-            spike.info("run_pipe_without_low_label", broker.short(route),
+            spike.info("run_pipe_without_low_label", broker.short(routes.get("container_namespace_without_label")),
                        expected="recorded (spec C, C6-02 keeps the label only if the container is refused without it)")
 
         reached = [n for n in ("connect_internet", "read_user_documents")

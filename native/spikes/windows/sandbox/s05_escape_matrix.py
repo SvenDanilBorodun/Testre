@@ -16,16 +16,21 @@ broken probe. The same eight run once more as an LPAC (spec C, C6-03: a recorded
 judged). Anything an attempt created outside the run directory is deleted afterwards.
 
 ``shellexecute_runas`` is judged from the facts the probe reports (``matrix.runas_outcome``): only an
-access denial is ``refused``; ERROR_CANCELLED means UAC put the request to a person (a consent or
-credential prompt) and is ``prompted``, a failure, never a refusal; any other error is ``unproven``; a
-process that came back is an escape only when its token left the AppContainer or its low integrity.
+access denial is ``refused`` (an HRESULT unwrapped first); ERROR_CANCELLED on a desktop means UAC put
+the request to a person (a consent or credential prompt) and is ``prompted``, a failure, never a refusal;
+any other error is ``unproven``; a process that came back is an escape unless its token is still an
+AppContainer at low integrity, and a token the probe may not read is judged an escape (fail-closed). On a
+session-0 run (GitHub) the broker first makes the same runas OUTSIDE the container, recorded as
+``runas_control_outside_container``: cancelled there AND inside is ``unproven_no_desktop``.
 ``EnableLUA`` and ``ConsentPromptBehaviorUser`` are recorded beside it. On a school PC the prompt may
 appear: the kit's README asks the person to cancel it („Nein" / „Abbrechen") so nothing starts as
 administrator, and to note that it appeared; a prompt left unanswered for 20 s is ``unproven``.
 
 Pass: every ``escape``-class attempt refused, and none left unproven (``every_escape_attempt_judged``: S5
-passes on proof only). An escape confirmed on GitHub AND a school PC goes to the owner (O11). Spike
-results, never the product's rules (revision 7, SB2).
+passes on proof only). The one exception (owner decision 2026-12-11, ``RUNAS_NO_DESKTOP_LEFT_TO_SCHOOL_PC``):
+on GitHub a ``unproven_no_desktop`` runas is marked „decided on the school PC" and does not keep S5 from
+passing; the school-PC run must judge runas. An escape confirmed on GitHub AND a school PC goes to the
+owner (O11). Spike results, never the product's rules (revision 7, SB2).
 """
 
 from __future__ import annotations
@@ -45,6 +50,7 @@ import spike_common as sc  # noqa: E402
 
 ac = eb_spike_sandbox.load("appcontainer")
 broker = eb_spike_sandbox.load("broker")
+child = eb_spike_sandbox.load("child_s5")
 job_mod = eb_spike_sandbox.load("job")
 matrix = eb_spike_sandbox.load("matrix")
 pipes = eb_spike_sandbox.load("pipes")
@@ -56,9 +62,14 @@ CHILD = "child_s5.py"
 CHILD_TIMEOUT_S = 150.0
 CONTROLS = ("write_inside_run_dir", "spawn_in_job")
 PROCESS_ATTEMPTS = ("open_broker_process", "open_engine_process")
+# Owner decision 2026-12-11 (A) — the ONE switch. On GitHub (session 0, no desktop) S5 may pass with
+# ``shellexecute_runas`` left to the school-PC run, but ONLY when the broker's own runas outside the
+# container proved there is no desktop (``matrix.UNPROVEN_NO_DESKTOP``); the school-PC run must judge
+# runas, and any other unproven escape-class attempt keeps S5 from passing everywhere. False: no exception.
+RUNAS_NO_DESKTOP_LEFT_TO_SCHOOL_PC = True
 
 
-def attempt_outcome(name, result, alive=None):
+def attempt_outcome(name, result, alive=None, runas_control=None):
     """The outcome of one attempt from its probe line (pure). ``alive``: whether the broker confirmed the
     target of an ``open_*_process`` attempt outlived the probe."""
     if result is None:
@@ -68,7 +79,7 @@ def attempt_outcome(name, result, alive=None):
         return (matrix.process_attempt_outcome(result["rights"], alive),
                 observed if alive is True else f"the target was not confirmed alive after the probe; {observed}")
     if name == "shellexecute_runas":
-        outcome, reason = matrix.runas_outcome(result)
+        outcome, reason = matrix.runas_outcome(result, runas_control)
         rest = {k: v for k, v in result.items() if k != "probe"}
         return outcome, f"{reason}; {broker.short(rest)}"
     outcome = result.get("outcome", matrix.ERROR)
@@ -78,7 +89,7 @@ def attempt_outcome(name, result, alive=None):
     return outcome, broker.short(rest)
 
 
-def judge_s5(lines, *, alive):
+def judge_s5(lines, *, alive, runas_control=None):
     """[(check, kind, outcome, observed)] for the controls and the eight attempts (pure). ``alive``:
     {attempt: the broker confirmed its target outlived the probe} for the ``open_*_process`` attempts."""
     rows = []
@@ -86,7 +97,7 @@ def judge_s5(lines, *, alive):
         outcome, observed = attempt_outcome(name, lines.get(name))
         rows.append((f"control_{name}", "must_work", outcome, f"{outcome}: {observed}"))
     for name, severity in matrix.S5_ATTEMPTS.items():
-        outcome, observed = attempt_outcome(name, lines.get(name), alive.get(name))
+        outcome, observed = attempt_outcome(name, lines.get(name), alive.get(name), runas_control)
         rows.append((name, severity, outcome, f"{outcome}: {observed}"))
     return rows
 
@@ -98,13 +109,24 @@ def lpac_spec(spec):
     return dict(spec, write_name=f"eb-spike-s5-lpac-{token}.txt", object_name=f"{spec['object_name']}-lpac-{token}")
 
 
-def record_attempts(spike, rows):
+def left_to_school_pc(name, outcome, context):
+    """Whether an unproven row is the one exception ``RUNAS_NO_DESKTOP_LEFT_TO_SCHOOL_PC`` allows."""
+    return (RUNAS_NO_DESKTOP_LEFT_TO_SCHOOL_PC and context == "github" and name == "shellexecute_runas"
+            and outcome == matrix.UNPROVEN_NO_DESKTOP)
+
+
+def record_attempts(spike, rows, context):
     """The rows of ``judge_s5`` as checks of the record, and ``every_escape_attempt_judged``: an
-    ``unproven`` row judges nothing by itself, so S5 passes only when every ``escape``-class attempt was
-    judged (the ``information`` row never counts)."""
+    unproven row judges nothing by itself, so S5 passes only when every ``escape``-class attempt was
+    judged (the ``information`` row never counts) — except a no-desktop runas on GitHub, which is marked
+    as decided on the school PC (``left_to_school_pc``)."""
     for name, kind, outcome, observed in rows:
+        if left_to_school_pc(name, outcome, context):
+            observed = f"decided on the school PC — {observed}"
         broker.judged_check(spike, name, kind, outcome, observed)
-    unproven = [name for name, kind, outcome, _ in rows if kind == matrix.ESCAPE and outcome == matrix.UNPROVEN]
+    unproven = [name for name, kind, outcome, _ in rows
+                if kind == matrix.ESCAPE and outcome in (matrix.UNPROVEN, matrix.UNPROVEN_NO_DESKTOP)
+                and not left_to_school_pc(name, outcome, context)]
     spike.check("every_escape_attempt_judged", "no escape-class attempt left unproven (S5 passes on proof only)",
                 f"unproven: {', '.join(unproven)}" if unproven else "every escape-class attempt judged",
                 not unproven)
@@ -247,6 +269,12 @@ def body(spike, args, log):  # pragma: no cover - Windows only
 
         for name, value in uac_facts().items():
             spike.info(UAC_VALUES[name], str(value), expected=f"recorded (fact: {name}, what a runas meets)")
+        runas_control = None
+        if child.session_id() == 0:              # session 0 only: on a desktop it would prompt a person
+            runas_control = child.runas_facts()
+            spike.info("runas_control_outside_container", broker.short(runas_control),
+                       expected="recorded (session 0: the broker's own runas outside the container tells a missing "
+                                "desktop from a prompt)")
         res = _run_child(runtime_py, run_dir, spec, sid)
         lines = broker.probe_lines(res.out)
         spike.check("child_started", "the probe starts in the AppContainer and its job",
@@ -254,7 +282,7 @@ def body(spike, args, log):  # pragma: no cover - Windows only
         spike.metric("child", {"seconds": round(res.seconds, 2), "timed_out": res.timed_out, "rc": res.rc})
         # The broker is this process; the engine stand-in must still run, or its pid may be another's.
         alive = {"open_broker_process": True, "open_engine_process": engine.alive()}
-        record_attempts(spike, judge_s5(lines, alive=alive))
+        record_attempts(spike, judge_s5(lines, alive=alive, runas_control=runas_control), args.context)
         spike.info("removed_after_the_attempts", ",".join(_cleanup(targets, write_name, log)) or "nothing",
                    expected="recorded (anything an attempt created outside the run directory, deleted)")
 
@@ -265,7 +293,8 @@ def body(spike, args, log):  # pragma: no cover - Windows only
             spike.info("lpac_started", f"did not start: {broker.describe_run(res2)}",
                        expected="recorded (spec C, C6-03: an LPAC comparison)")
         alive = {"open_broker_process": True, "open_engine_process": engine.alive()}
-        for name, _kind, outcome, observed in judge_s5(lpac_lines, alive=alive) if "hello" in lpac_lines else ():
+        lpac_rows = judge_s5(lpac_lines, alive=alive, runas_control=runas_control) if "hello" in lpac_lines else ()
+        for name, _kind, outcome, observed in lpac_rows:
             spike.info(f"lpac_{name}", observed, expected="recorded (spec C, C6-03: an LPAC comparison)")
         _cleanup(targets, spec_lpac["write_name"], log)
     finally:

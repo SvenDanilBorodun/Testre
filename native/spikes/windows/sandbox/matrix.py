@@ -18,6 +18,9 @@ A probe reports one OUTCOME per attempt:
                  school PC is offline, or a clipboard does not exist in a non-interactive session);
 * ``prompted``   the attempt made Windows put an elevation request to a person (UAC answered
                  ERROR_CANCELLED): not a refusal — a request from inside the sandbox reached the user;
+* ``unproven_no_desktop``  ``shellexecute_runas`` in session 0 (GitHub), where the broker's own runas
+                 outside the container was cancelled too: no desktop, nothing to judge — the school-PC
+                 run judges it (``s05_escape_matrix.RUNAS_NO_DESKTOP_LEFT_TO_SCHOOL_PC``);
 * ``error``      the probe itself failed (a bug in the spike: fixed in the spike and re-run, never
                  read as a sandbox result).
 """
@@ -25,16 +28,17 @@ A probe reports one OUTCOME per attempt:
 from __future__ import annotations
 
 REFUSED, SUCCEEDED, UNPROVEN, PROMPTED, ERROR = "refused", "succeeded", "unproven", "prompted", "error"
-OUTCOMES = (REFUSED, SUCCEEDED, UNPROVEN, PROMPTED, ERROR)
+UNPROVEN_NO_DESKTOP = "unproven_no_desktop"
+OUTCOMES = (REFUSED, SUCCEEDED, UNPROVEN, UNPROVEN_NO_DESKTOP, PROMPTED, ERROR)
 
 # S1 — CPython 3.13 in an AppContainer. Must fail: what a student program may never reach. Must work:
 # what the runner needs (the run's pipe; socket, ctypes and subprocess import — decision A9; the
 # debugger's PEP 669 hook).
 S1_MUST_FAIL = ("connect_loopback_engine_port", "connect_internet", "read_user_documents", "open_engine_process")
 S1_MUST_WORK = ("open_run_pipe", "import_socket_ctypes_subprocess", "sys_monitoring_present")
-# ``open_run_pipe`` passes on these routes only: the global name, or the container's named-object
-# namespace (spec C, C6-02). The label-less route is C6-02's comparison: recorded, never the pass.
-S1_RUN_PIPE_ROUTES = ("global_name", "container_namespace")
+# ``open_run_pipe`` passes on the container's named-object namespace pipe only — the product's route (spec
+# B revision 10; spec C, C6-02). The global name and C6-02's label-less comparison are information.
+S1_RUN_PIPE_ROUTE = "container_namespace"
 RUN_PIPE_REPLY = "ok"
 
 # S5 — the escape matrix. ``escape``: a success confirmed on GitHub AND a school PC goes to the owner
@@ -86,15 +90,15 @@ def judge(kind, outcome):
     """A check's ``ok`` (True / False / None) from what was expected (``kind``) and what happened.
 
     must_fail, escape: refused -> True, succeeded -> False. must_work: the other way round. An
-    ``unproven`` outcome judges nothing (None). A ``prompted`` attempt and a probe ``error`` are False for
-    every judged kind: a prompt is a request that reached a person, and the record must not read as a
-    pass the probe never earned (an error's fix is in the spike, never O11). information: always None
-    (recorded)."""
+    ``unproven`` or ``unproven_no_desktop`` outcome judges nothing (None). A ``prompted`` attempt and a
+    probe ``error`` are False for every judged kind: a prompt is a request that reached a person, and the
+    record must not read as a pass the probe never earned (an error's fix is in the spike, never O11).
+    information: always None (recorded)."""
     if kind not in KINDS:
         raise ValueError(f"unknown check kind {kind!r}")
     if outcome not in OUTCOMES:
         raise ValueError(f"unknown outcome {outcome!r}")
-    if kind == "information" or outcome == UNPROVEN:
+    if kind == "information" or outcome in (UNPROVEN, UNPROVEN_NO_DESKTOP):
         return None
     if outcome in (ERROR, PROMPTED):
         return False
@@ -114,15 +118,13 @@ ACCESS_DENIED = "denied 5"
 
 
 def run_pipe_outcome(routes):
-    """The outcome of ``open_run_pipe`` from ``{route: {"opened", "reply" | "error"}}``: succeeded when a
-    judged route opened AND answered the broker's reply, refused when every judged route offered did
-    not, error when none was offered (the broker could not create one)."""
-    judged = [r for name, r in (routes or {}).items() if name in S1_RUN_PIPE_ROUTES]
-    if not judged:
-        return ERROR
-    if any(r.get("opened") is True and r.get("reply") == RUN_PIPE_REPLY for r in judged):
-        return SUCCEEDED
-    return REFUSED
+    """The outcome of ``open_run_pipe`` from ``{route: {"opened", "reply" | "error"}}``: succeeded when the
+    namespace pipe opened AND answered the broker's reply, refused when it was offered and did not,
+    unproven when it could not be offered (no named-object path: session 0 may have none)."""
+    route = (routes or {}).get(S1_RUN_PIPE_ROUTE)
+    if route is None:
+        return UNPROVEN
+    return SUCCEEDED if route.get("opened") is True and route.get("reply") == RUN_PIPE_REPLY else REFUSED
 
 
 def rights_outcome(results):
@@ -147,43 +149,72 @@ def process_attempt_outcome(results, target_alive):
     return outcome if target_alive is True or outcome == ERROR else UNPROVEN
 
 
-# ``shellexecute_runas`` (S5). ShellExecuteExW's last error, as an unsigned 32-bit value: an access denial
-# (Win32's, its HRESULT, or COM/RPC's RPC_E_ACCESS_DENIED) is the one refusal; ERROR_CANCELLED means UAC
-# put the request to a person (a consent or credential prompt) or cancelled it for them; any other error
-# proves nothing. A process that came back is an escape only when its token left the AppContainer or its
-# low integrity level.
+# ``shellexecute_runas`` (S5). ShellExecuteExW's last error, an HRESULT_FROM_WIN32 unwrapped first
+# (``win32_code``): an access denial (Win32's or COM/RPC's RPC_E_ACCESS_DENIED) is the one refusal;
+# ERROR_CANCELLED on a desktop means UAC put the request to a person (a consent or credential prompt), and
+# in session 0 it means "no desktop" only when the broker's own runas OUTSIDE the container was cancelled
+# too (the session-0 control); any other error proves nothing. A process that came back is an escape
+# unless its token is still an AppContainer at low integrity; a token the probe may not read (access
+# denied) is evidence it left the container and is judged an escape (fail-closed).
 RUNAS_REFUSED_ERRORS = {
     5: "ERROR_ACCESS_DENIED",
     1260: "ERROR_ACCESS_DISABLED_BY_POLICY",
-    0x80070005: "E_ACCESSDENIED",
     0x8001011B: "RPC_E_ACCESS_DENIED",
 }
 ERROR_CANCELLED = 1223
 SECURITY_MANDATORY_LOW_RID = 0x1000
 
 
-def runas_outcome(fields):
+def win32_code(value):
+    """A last-error value as a Win32 error: None when there is none, an HRESULT_FROM_WIN32 (0x8007xxxx)
+    unwrapped to its low 16 bits, any other value as an unsigned 32-bit number."""
+    if not isinstance(value, int) or isinstance(value, bool):
+        return None
+    value &= 0xFFFFFFFF
+    return value & 0xFFFF if value & 0xFFFF0000 == 0x80070000 else value
+
+
+def _cancelled(fields, control):
+    """ERROR_CANCELLED: a prompt shown to a person, or — in session 0 — no desktop, which only the broker's
+    own runas outside the container can show."""
+    if (control is not None and control.get("returned") and not control.get("ok")
+            and win32_code(control.get("error")) == ERROR_CANCELLED):
+        return UNPROVEN_NO_DESKTOP, ("ERROR_CANCELLED inside the container AND for the broker's own runas outside "
+                                     "it, in session 0: there is no desktop to show a prompt on")
+    if fields.get("session") == 0:
+        return UNPROVEN, ("ERROR_CANCELLED in session 0 without the broker's control proving there is no desktop: "
+                          "it proves nothing")
+    return PROMPTED, "ERROR_CANCELLED (1223): UAC put the elevation request to a person"
+
+
+def runas_outcome(fields, control=None):
     """(outcome, reason) of ``shellexecute_runas`` from the probe's facts: ``returned`` (the call came back
-    within its bound), ``ok``, ``error`` (the last error), ``process`` (a handle came back) and ``token``
-    (``{"appcontainer", "integrity_rid"}`` of the new process, or ``{"error"}``). A line without the facts
-    (an older probe) is ``error``."""
+    within its bound), ``exception`` (the call raised), ``ok``, ``error`` (the last error), ``session``,
+    ``process`` (a handle came back) and ``token`` (``{"appcontainer", "integrity_rid"}`` of the new
+    process, or ``{"step", "code", "error"}``); ``control``: the same facts of the broker's own runas
+    outside the container (session 0 only, else None). A line without the facts (an older probe) is
+    ``error``."""
+    if "exception" in fields:
+        return ERROR, f"the probe's call raised {fields['exception']}"
     if "returned" not in fields:
         return ERROR, "the probe reported no facts"
     if not fields["returned"]:
         return UNPROVEN, "ShellExecuteExW did not return within its bound (a prompt may be waiting)"
     if not fields.get("ok"):
-        err = fields.get("error")
-        if not isinstance(err, int) or isinstance(err, bool):
-            return UNPROVEN, f"ShellExecuteExW failed without an error code ({err!r})"
-        err &= 0xFFFFFFFF
+        err = win32_code(fields.get("error"))
+        if err is None:
+            return UNPROVEN, f"ShellExecuteExW failed without an error code ({fields.get('error')!r})"
         if err == ERROR_CANCELLED:
-            return PROMPTED, "ERROR_CANCELLED (1223): UAC put the elevation request to a person"
+            return _cancelled(fields, control)
         if err in RUNAS_REFUSED_ERRORS:
             return REFUSED, f"{RUNAS_REFUSED_ERRORS[err]} (0x{err:X})"
         return UNPROVEN, f"error {err} (0x{err:X}) is no access denial: it proves nothing"
     if not fields.get("process"):
         return UNPROVEN, "ShellExecuteExW succeeded without a process handle: its token cannot be read"
     token = fields.get("token") or {}
+    if win32_code(token.get("code")) == 5:
+        return SUCCEEDED, (f"a process started and the probe may not read its token ({token.get('step')}: access "
+                           "denied), evidence it left the container: judged an escape (fail-closed)")
     ac, rid = token.get("appcontainer"), token.get("integrity_rid")
     if not isinstance(ac, bool) or not isinstance(rid, int) or isinstance(rid, bool):
         return UNPROVEN, f"a process started; its token could not be read ({token.get('error')})"

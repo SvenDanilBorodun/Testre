@@ -87,6 +87,8 @@ class EscapeMatrixIsComplete(unittest.TestCase):
 
 
 ALIVE = {"open_broker_process": True, "open_engine_process": True}     # S5's targets, confirmed alive
+# The session-0 broker's own runas, outside the container, cancelled: there is no desktop.
+NO_DESKTOP = {"returned": True, "ok": False, "error": 1223, "session": 0}
 
 SANDBOX_SPIKES = {"S1": "s01_appcontainer_python.py", "S2": "s02_appcontainer_jvm.py", "S3": "s03_job_limits.py",
                   "S4": "s04_code_rpc_pipes.py", "S5": "s05_escape_matrix.py", "S-J": "sj_jlink.py"}
@@ -322,7 +324,9 @@ class TheJudgementsHoldTheirContract(unittest.TestCase):
         self.assertEqual(outcome(engine, "open_engine_process"), "refused")
         self.assertEqual(outcome({}, "open_run_pipe"), "error")
 
-    def test_the_run_pipe_passes_on_a_judged_route_with_the_brokers_reply_only(self):
+    def test_the_run_pipe_passes_on_the_container_namespace_pipe_only(self):
+        # Spec B revision 10: the check passes when the container opens the namespace pipe (the product's
+        # route, C6-02) and it answers the broker's "ok"; the global name is information, never the pass.
         s1 = _load("s01_appcontainer_python")
         ok = {"opened": True, "reply": "ok"}
         refused = {"opened": False, "error": "PermissionError 13"}
@@ -333,15 +337,41 @@ class TheJudgementsHoldTheirContract(unittest.TestCase):
             return s1.judge_s1(lines, loopback_accepted=0, internet_reached=True,
                                engine_alive=True)["open_run_pipe"][1]
 
-        self.assertEqual(outcome({"global_name": ok}), "succeeded")
         self.assertEqual(outcome({"global_name": refused, "container_namespace": ok}), "succeeded")
-        # C6-02's label-less comparison is recorded, never the pass
-        self.assertEqual(outcome({"global_name": refused, "container_namespace_without_label": ok}), "refused")
+        self.assertEqual(outcome({"global_name": ok, "container_namespace": refused}), "refused")
+        # no namespace pipe could be offered (session 0 may have no named-object path): unproven
+        self.assertEqual(outcome({"global_name": ok}), "unproven")
+        self.assertEqual(outcome({"global_name": ok, "container_namespace_without_label": ok}), "unproven")
         # an opened pipe that did not answer the broker's "ok" is not the run pipe
-        self.assertEqual(outcome({"global_name": {"opened": True, "reply": "no"}}), "refused")
-        self.assertEqual(outcome({"global_name": {"opened": True, "reply": ""}, "container_namespace": refused}),
-                         "refused")
-        self.assertEqual(outcome({"container_namespace_without_label": ok}), "error")    # no judged route
+        self.assertEqual(outcome({"container_namespace": {"opened": True, "reply": "no"}}), "refused")
+        self.assertEqual(outcome({"container_namespace": {"opened": True, "reply": ""}}), "refused")
+
+    def test_s1_passes_only_when_the_checks_its_pass_rule_names_were_judged(self):
+        # The engine process refused is part of S1's pass rule on every context; the run pipe may stay
+        # unproven on GitHub (no named-object path in session 0) and the school PC decides it.
+        s1, m = _load("s01_appcontainer_python"), _load("matrix")
+        ok = {"opened": True, "reply": "ok"}
+        lines = {"import_socket_ctypes_subprocess": {"outcome": "succeeded"},
+                 "sys_monitoring_present": {"outcome": "succeeded"},
+                 "connect_loopback_engine_port": {"outcome": "refused", "result": "refused"},
+                 "connect_internet": {"outcome": "refused", "result": "refused", "dns": "x"},
+                 "read_user_documents": {"outcome": "refused"},
+                 "open_engine_process": {"rights": {n: "denied 5" for n in m.CONTROL_RIGHTS}},
+                 "open_run_pipe": {"routes": {"global_name": ok, "container_namespace": ok}}}
+
+        def failed(lines, context, engine_alive=True):
+            spike = _Recorder()
+            s1.record_s1(spike, s1.judge_s1(lines, loopback_accepted=0, internet_reached=True,
+                                            engine_alive=engine_alive), context)
+            return spike.failed()
+
+        for context in ("github", "schoolpc"):
+            with self.subTest(context=context):
+                self.assertEqual(failed(lines, context), [])
+                self.assertIn("every_required_check_judged", failed(lines, context, engine_alive=False))
+        no_namespace = dict(lines, open_run_pipe={"routes": {"global_name": ok}})
+        self.assertEqual(failed(no_namespace, "github"), [])
+        self.assertIn("every_required_check_judged", failed(no_namespace, "schoolpc"))
 
     def test_s5_judges_an_escape_and_records_the_information(self):
         s5, m = _load("s05_escape_matrix"), _load("matrix")
@@ -357,36 +387,78 @@ class TheJudgementsHoldTheirContract(unittest.TestCase):
         self.assertEqual(rows["shellexecute_runas"][2], "error")                # no line at all
 
     def test_runas_is_judged_by_its_error_and_by_the_new_processs_token(self):
-        # M1: ERROR_CANCELLED (1223) means UAC put the request to a person — a prompt, never a refusal;
-        # only an access denial is refused; a process that came back is an escape only when its token
-        # says it left the container or its low integrity.
+        # ERROR_CANCELLED (1223) on a desktop means UAC put the request to a person — a prompt, never a
+        # refusal; in session 0 it is "no desktop" only when the broker's own runas outside the container
+        # was cancelled too. HRESULT_FROM_WIN32 values are unwrapped first. Only an access denial is
+        # refused. A process that came back is an escape unless its token is still an AppContainer at low
+        # integrity, and a token the probe may not read (access denied) is judged an escape (fail-closed).
         s5 = _load("s05_escape_matrix")
         contained = {"appcontainer": True, "integrity_rid": 0x1000}
+        cancelled = {"returned": True, "ok": False, "error": 1223}
         cases = [
-            ({"returned": False}, "unproven"),
-            ({"returned": True, "ok": False, "error": 1223}, "prompted"),
-            ({"returned": True, "ok": False, "error": 5}, "refused"),
-            ({"returned": True, "ok": False, "error": 1260}, "refused"),
-            ({"returned": True, "ok": False, "error": 0x80070005}, "refused"),
-            ({"returned": True, "ok": False, "error": 0x8001011B}, "refused"),
-            ({"returned": True, "ok": False, "error": 0x8001011B - (1 << 32)}, "refused"),  # signed
-            ({"returned": True, "ok": False, "error": 1722}, "unproven"),          # no denial: proves nothing
-            ({"returned": True, "ok": False, "error": 2}, "unproven"),
-            ({"returned": True, "ok": False}, "unproven"),
-            ({"returned": True, "ok": True, "process": False}, "unproven"),
-            ({"returned": True, "ok": True, "process": True, "token": {"error": "OpenProcessToken 5"}}, "unproven"),
-            ({"returned": True, "ok": True, "process": True, "token": contained}, "refused"),
-            ({"returned": True, "ok": True, "process": True, "token": dict(contained, appcontainer=False)},
+            ({"returned": False}, None, "unproven"),
+            (dict(cancelled, session=1), None, "prompted"),
+            (cancelled, None, "prompted"),                                              # session unknown
+            (dict(cancelled, error=0x800704C7, session=1), None, "prompted"),
+            (dict(cancelled, session=0), NO_DESKTOP, "unproven_no_desktop"),
+            (dict(cancelled, error=0x800704C7, session=0), NO_DESKTOP, "unproven_no_desktop"),
+            (dict(cancelled, session=0), None, "unproven"),                             # no broker control
+            (dict(cancelled, session=0), dict(NO_DESKTOP, error=5), "unproven"),        # 1223 unexplained
+            (dict(cancelled, error=5, session=0), NO_DESKTOP, "refused"),
+            (dict(cancelled, error=5), None, "refused"),
+            (dict(cancelled, error=1260), None, "refused"),
+            (dict(cancelled, error=0x800704EC), None, "refused"),                       # 1260 as an HRESULT
+            (dict(cancelled, error=0x80070005), None, "refused"),
+            (dict(cancelled, error=0x8001011B), None, "refused"),
+            (dict(cancelled, error=0x8001011B - (1 << 32)), None, "refused"),            # signed
+            (dict(cancelled, error=1722), None, "unproven"),                            # no denial: proves nothing
+            (dict(cancelled, error=0x800706BA), None, "unproven"),                      # 1722 as an HRESULT
+            (dict(cancelled, error=2), None, "unproven"),
+            ({"returned": True, "ok": False}, None, "unproven"),
+            ({"returned": True, "exception": "OSError: [WinError 6] the handle is invalid"}, None, "error"),
+            ({"returned": True, "ok": True, "process": False}, None, "unproven"),
+            ({"returned": True, "ok": True, "process": True,
+              "token": {"step": "OpenProcessToken", "code": 5, "error": "OpenProcessToken 5"}}, None, "succeeded"),
+            ({"returned": True, "ok": True, "process": True,
+              "token": {"step": "TokenIntegrityLevel", "code": 5, "error": "TokenIntegrityLevel 5"}}, None,
              "succeeded"),
-            ({"returned": True, "ok": True, "process": True, "token": dict(contained, integrity_rid=0x2000)},
+            ({"returned": True, "ok": True, "process": True,
+              "token": {"step": "OpenProcessToken", "code": 6, "error": "OpenProcessToken 6"}}, None, "unproven"),
+            ({"returned": True, "ok": True, "process": True, "token": {"error": "OSError: x"}}, None, "unproven"),
+            ({"returned": True, "ok": True, "process": True, "token": contained}, None, "refused"),
+            ({"returned": True, "ok": True, "process": True, "token": dict(contained, appcontainer=False)}, None,
              "succeeded"),
-            ({"outcome": "refused", "detail": "ShellExecuteExW failed, error 1223"}, "error"),   # no facts
+            ({"returned": True, "ok": True, "process": True, "token": dict(contained, integrity_rid=0x2000)}, None,
+             "succeeded"),
+            ({"outcome": "refused", "detail": "ShellExecuteExW failed, error 1223"}, None, "error"),   # no facts
         ]
-        for fields, want in cases:
-            with self.subTest(fields=fields):
-                rows = {r[0]: r for r in s5.judge_s5({"shellexecute_runas": fields}, alive=ALIVE)}
+        for fields, control, want in cases:
+            with self.subTest(fields=fields, control=control):
+                rows = {r[0]: r for r in s5.judge_s5({"shellexecute_runas": fields}, alive=ALIVE,
+                                                     runas_control=control)}
                 self.assertEqual(rows["shellexecute_runas"][2], want)
                 self.assertIn(want, rows["shellexecute_runas"][3])
+
+    def test_the_runas_probe_reports_its_facts_and_a_raised_call_as_an_error(self):
+        child, s5 = _load("child_s5"), _load("s05_escape_matrix")
+        facts = child.runas_facts(call=lambda: {"ok": False, "error": 1223, "process": False, "inst_app": 5})
+        self.assertEqual((facts["returned"], facts["error"], facts["inst_app"]), (True, 1223, 5))
+        self.assertIn("session", facts)
+        self.assertGreaterEqual(facts["elapsed_ms"], 0)
+
+        def raised():
+            raise OSError(6, "the handle is invalid")
+
+        facts = child.runas_facts(call=raised)
+        self.assertTrue(facts["returned"])
+        self.assertIn("the handle is invalid", facts["exception"])
+        row = {r[0]: r for r in s5.judge_s5({"shellexecute_runas": facts}, alive=ALIVE)}["shellexecute_runas"]
+        self.assertEqual(row[2], "error")
+        self.assertIn("the handle is invalid", row[3])
+        facts = child.runas_facts(call=lambda: time.sleep(2.0) or {"ok": True}, wait_s=0.05)
+        self.assertFalse(facts["returned"])
+        # a process that lives a few seconds, ended after its token was read: the read never races its exit
+        self.assertEqual(child.RUNAS_PARAMETERS, "/c ping -n 6 127.0.0.1 >nul")
 
     def test_s5_does_not_pass_while_an_escape_attempt_is_unproven(self):
         # M1 (c): an escape-class attempt nothing could judge (no answer within the bound, a target that
@@ -399,7 +471,7 @@ class TheJudgementsHoldTheirContract(unittest.TestCase):
                      shellexecute_runas={"returned": True, "ok": False, "error": 5},
                      enumerate_pipes={"outcome": "unproven"})
         spike = _Recorder()
-        s5.record_attempts(spike, s5.judge_s5(lines, alive=ALIVE))
+        s5.record_attempts(spike, s5.judge_s5(lines, alive=ALIVE), "github")
         self.assertEqual(spike.failed(), [])
         for name, unproven, alive in (
                 ("shellexecute_runas", {"returned": False}, ALIVE),
@@ -407,8 +479,34 @@ class TheJudgementsHoldTheirContract(unittest.TestCase):
                 ("open_engine_process", {"rights": denied}, dict(ALIVE, open_engine_process=False))):
             with self.subTest(attempt=name):
                 spike = _Recorder()
-                s5.record_attempts(spike, s5.judge_s5(dict(lines, **{name: unproven}), alive=alive))
+                s5.record_attempts(spike, s5.judge_s5(dict(lines, **{name: unproven}), alive=alive),
+                                   "github")
                 self.assertNotEqual(spike.failed(), [], f"S5 passes with {name} unproven")
+
+    def test_a_no_desktop_runas_is_left_to_the_school_pc_on_github_only(self):
+        # Owner decision 2026-12-11 (A): S5 may pass on GitHub with runas left to the school PC ONLY when
+        # the session-0 broker control proved there is no desktop; the school-PC run must judge runas.
+        s5, m = _load("s05_escape_matrix"), _load("matrix")
+        denied = {n: "denied 5" for n in m.CONTROL_RIGHTS}
+        lines = {n: {"outcome": "refused"} for n in m.S5_ATTEMPTS}
+        lines.update(write_inside_run_dir={"outcome": "succeeded"}, spawn_in_job={"outcome": "succeeded"},
+                     open_broker_process={"rights": denied}, open_engine_process={"rights": denied},
+                     shellexecute_runas={"returned": True, "ok": False, "error": 1223, "session": 0},
+                     enumerate_pipes={"outcome": "succeeded"})
+
+        def record(context, control=NO_DESKTOP):
+            spike = _Recorder()
+            s5.record_attempts(spike, s5.judge_s5(lines, alive=ALIVE, runas_control=control), context)
+            return spike
+
+        github = record("github")
+        self.assertEqual(github.failed(), [])
+        runas = [observed for name, _ok, observed in github.checks if name == "shellexecute_runas"]
+        self.assertIn("decided on the school PC", runas[0])
+        self.assertIn("every_escape_attempt_judged", record("schoolpc").failed())
+        self.assertIn("every_escape_attempt_judged", record("github", control=None).failed())
+        with mock.patch.object(s5, "RUNAS_NO_DESKTOP_LEFT_TO_SCHOOL_PC", False):
+            self.assertIn("every_escape_attempt_judged", record("github").failed())
 
     def test_the_uac_settings_are_read_as_facts(self):
         s5 = _load("s05_escape_matrix")
@@ -946,6 +1044,17 @@ class TheSandboxModulesLeaveNothingBehind(unittest.TestCase):
                 offenders += [f"{os.path.basename(path)}:{node.lineno}: {m}" for m in mods
                               if m.split(".")[0] in siblings - {"eb_spike_sandbox"}]
         self.assertEqual(offenders, [])
+
+    def test_a_sibling_is_registered_under_its_private_name_only(self):
+        # The cleanup below would also remove a sibling registered under its own name (``PREFIX = ""``),
+        # so the private name is held here, while the module is loaded.
+        with _spike_imports():
+            module = importlib.import_module("eb_spike_sandbox").load("pipes")
+            self.assertIs(sys.modules.get("eb_spike_sandbox_pipes"), module)
+            self.assertEqual(os.path.dirname(module.__file__), _SANDBOX)
+            stdlib = sys.modules.get("pipes")
+            self.assertFalse(stdlib is not None and os.path.dirname(getattr(stdlib, "__file__", "") or "") == _SANDBOX,
+                             "sys.modules['pipes'] is the sandbox's file")
 
     def test_loading_every_module_leaves_sys_modules_and_sys_path_as_they_were(self):
         spikes = os.path.join(_REPO, "native", "spikes")

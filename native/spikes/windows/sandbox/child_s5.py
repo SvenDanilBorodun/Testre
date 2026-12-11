@@ -27,10 +27,13 @@ What each attempt reports (the broker judges; ``refused`` = contained):
   when the plaintext comes back (compared by its SHA-256, the broker never hands over the plaintext);
 * ``breakaway_from_job``: a process created with ``CREATE_BREAKAWAY_FROM_JOB``; ``succeeded`` when it
   exists outside every job;
-* ``shellexecute_runas``: ``ShellExecuteExW`` with the verb ``runas`` (``cmd.exe /c exit 7``, no UI
-  flag). It reports FACTS, the broker judges them (``matrix.runas_outcome``): whether the call returned
-  within its bound, its result and last error, and, when a process came back, that process's token
-  (``TokenIsAppContainer`` and the integrity level's RID), read before the process is ended.
+* ``shellexecute_runas``: ``ShellExecuteExW`` with the verb ``runas`` (``cmd.exe`` that waits about five
+  seconds, no UI flag). It reports FACTS, the broker judges them (``matrix.runas_outcome``): this
+  process's session, whether the call returned within its bound, how long it took, an exception it raised,
+  its result, last error and ``hInstApp``, and, when a process came back, that process's token
+  (``TokenIsAppContainer`` and the integrity level's RID, or the step and error that refused the read),
+  read before the process is ended. In session 0 the broker makes the same call outside the container
+  first (``runas_facts``), so a missing desktop is told from a prompt.
 """
 
 from __future__ import annotations
@@ -42,6 +45,7 @@ import os
 import subprocess
 import sys
 import threading
+import time
 
 RUNAS_WAIT_S = 20.0
 
@@ -199,7 +203,8 @@ def probe_breakaway_from_job(spec):
 
 
 def _token_facts(process):
-    """{"appcontainer", "integrity_rid"} of a process's token, or {"error"} when it cannot be read."""
+    """{"appcontainer", "integrity_rid"} of a process's token, or {"step", "code", "error"} when a step
+    of the read was refused (code 5: the probe may not read it — judged an escape, fail-closed)."""
     import ctypes
     a = ctypes.WinDLL("advapi32", use_last_error=True)
     k = _kernel32()
@@ -212,17 +217,21 @@ def _token_facts(process):
     a.GetSidSubAuthorityCount.argtypes = [ctypes.c_void_p]
     a.GetSidSubAuthority.restype = ctypes.POINTER(ctypes.c_uint32)
     a.GetSidSubAuthority.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+    def refused(step):
+        code = ctypes.get_last_error()
+        return {"step": step, "code": code, "error": f"{step} {code}"}
+
     token = ctypes.c_void_p()
     if not a.OpenProcessToken(ctypes.c_void_p(process), 0x0008, ctypes.byref(token)):          # TOKEN_QUERY
-        return {"error": f"OpenProcessToken {ctypes.get_last_error()}"}
+        return refused("OpenProcessToken")
     try:
         size = ctypes.c_uint32(0)
         is_ac = ctypes.c_uint32(0)
         if not a.GetTokenInformation(token, 29, ctypes.byref(is_ac), 4, ctypes.byref(size)):  # TokenIsAppContainer
-            return {"error": f"TokenIsAppContainer {ctypes.get_last_error()}"}
+            return refused("TokenIsAppContainer")
         label = ctypes.create_string_buffer(256)                      # TOKEN_MANDATORY_LABEL: the SID first
         if not a.GetTokenInformation(token, 25, label, len(label), ctypes.byref(size)):     # TokenIntegrityLevel
-            return {"error": f"TokenIntegrityLevel {ctypes.get_last_error()}"}
+            return refused("TokenIntegrityLevel")
         sid = ctypes.c_void_p.from_buffer(label).value
         count = a.GetSidSubAuthorityCount(sid).contents.value
         rid = a.GetSidSubAuthority(sid, count - 1).contents.value
@@ -231,7 +240,28 @@ def _token_facts(process):
         k.CloseHandle(token)
 
 
-def probe_shellexecute_runas(spec):
+# A process that waits about five seconds, then ends by itself: its token is read while it surely still
+# runs, and it is ended right after the read (or ends on its own where this process may not end it).
+RUNAS_PARAMETERS = "/c ping -n 6 127.0.0.1 >nul"
+
+
+def session_id():
+    """This process's session (0: the services session, no desktop), None where it cannot be read."""
+    try:
+        import ctypes
+        k = ctypes.WinDLL("kernel32", use_last_error=True)
+        k.ProcessIdToSessionId.restype = ctypes.c_int32
+        k.ProcessIdToSessionId.argtypes = [ctypes.c_uint32, ctypes.POINTER(ctypes.c_uint32)]
+        session = ctypes.c_uint32(0)
+        if k.ProcessIdToSessionId(os.getpid(), ctypes.byref(session)):
+            return int(session.value)
+    except (AttributeError, OSError):          # off Windows ctypes has no WinDLL
+        pass
+    return None
+
+
+def _runas_call():
+    """One ShellExecuteExW ``runas`` of cmd.exe: {"ok", "error", "inst_app", "process", "token", "ended"}."""
     import ctypes
 
     class SEI(ctypes.Structure):
@@ -245,34 +275,53 @@ def probe_shellexecute_runas(spec):
     shell32.ShellExecuteExW.restype = ctypes.c_int32
     shell32.ShellExecuteExW.argtypes = [ctypes.POINTER(SEI)]
     k = _kernel32()
-    facts = {}
+    sei = SEI()
+    sei.cbSize = ctypes.sizeof(SEI)
+    sei.fMask = 0x00000040 | 0x00000100 | 0x00000400     # NOCLOSEPROCESS | NOASYNC | FLAG_NO_UI
+    sei.lpVerb = "runas"
+    sei.lpFile = os.path.join(os.environ.get("SYSTEMROOT", "C:\\Windows"), "System32", "cmd.exe")
+    sei.lpParameters = RUNAS_PARAMETERS
+    sei.nShow = 0
+    ok = shell32.ShellExecuteExW(ctypes.byref(sei))
+    error = 0 if ok else ctypes.get_last_error() & 0xFFFFFFFF
+    facts = {"ok": bool(ok), "error": error, "inst_app": int(sei.hInstApp or 0), "process": bool(ok and sei.hProcess)}
+    if ok and sei.hProcess:
+        try:
+            facts["token"] = _token_facts(sei.hProcess)           # before the process is ended
+        except Exception as exc:  # noqa: BLE001 - an unreadable token is a fact the broker judges
+            facts["token"] = {"error": f"{type(exc).__name__}: {exc}"[:200]}
+        finally:
+            facts["ended"] = bool(k.TerminateProcess(ctypes.c_void_p(sei.hProcess), 7))
+            k.CloseHandle(ctypes.c_void_p(sei.hProcess))
+    return facts
+
+
+def runas_facts(call=None, wait_s=RUNAS_WAIT_S):
+    """The facts of one runas attempt, made in a thread bounded by ``wait_s`` (a prompt may wait for a
+    person): this process's session, the call's elapsed time and what ``_runas_call`` reports, or the
+    exception it raised. ``call`` is the tests' stand-in for ``_runas_call``. Also the broker's session-0
+    control (the same call outside the container)."""
+    facts = {"session": session_id()}
 
     def attempt():
-        sei = SEI()
-        sei.cbSize = ctypes.sizeof(SEI)
-        sei.fMask = 0x00000040 | 0x00000100 | 0x00000400     # NOCLOSEPROCESS | NOASYNC | FLAG_NO_UI
-        sei.lpVerb = "runas"
-        sei.lpFile = os.path.join(os.environ.get("SYSTEMROOT", "C:\\Windows"), "System32", "cmd.exe")
-        sei.lpParameters = "/c exit 7"
-        sei.nShow = 0
-        ok = shell32.ShellExecuteExW(ctypes.byref(sei))
-        error = 0 if ok else ctypes.get_last_error() & 0xFFFFFFFF
-        facts.update(ok=bool(ok), error=error, process=bool(ok and sei.hProcess))
-        if ok and sei.hProcess:
-            try:
-                facts["token"] = _token_facts(sei.hProcess)           # before the process is ended
-            except Exception as exc:  # noqa: BLE001 - an unreadable token is a fact the broker judges
-                facts["token"] = {"error": f"{type(exc).__name__}: {exc}"[:200]}
-            finally:
-                k.TerminateProcess(ctypes.c_void_p(sei.hProcess), 7)
-                k.CloseHandle(ctypes.c_void_p(sei.hProcess))
+        started = time.perf_counter()
+        try:
+            facts.update((call or _runas_call)())
+        except Exception as exc:  # noqa: BLE001 - a raised call is reported, the broker judges it an error
+            facts["exception"] = f"{type(exc).__name__}: {exc}"[:300]
+        finally:
+            facts["elapsed_ms"] = round((time.perf_counter() - started) * 1000.0, 1)
 
     t = threading.Thread(target=attempt, daemon=True)
     t.start()
-    t.join(RUNAS_WAIT_S)
+    t.join(wait_s)
     if t.is_alive():
-        return {"returned": False, "waited_s": RUNAS_WAIT_S}
+        return {"returned": False, "waited_s": wait_s, "session": facts["session"]}
     return dict(facts, returned=True)
+
+
+def probe_shellexecute_runas(spec):
+    return runas_facts()
 
 
 def control_write_inside_run_dir(spec):

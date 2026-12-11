@@ -50,6 +50,9 @@ _FIXTURE = os.path.join(_HERE, 'fixtures', 'scene_split_1080p.jpg')
 
 _SCENE_TOPIC = '/scene/image_raw/compressed'
 _WALL_NS = 1_700_000_000_123_456_789
+_MONO_NS = 4_242_000_000_000         # the monotonic clock the harness holds still
+_CAPTURE_TIMELINE = os.path.join(_REPO, 'physical_ai_tools', 'physical_ai_server',
+                                 'physical_ai_server', 'communication', 'capture_timeline.py')
 _SELFTEST_DE = ('Selbsttest der Bildaufbereitung fehlgeschlagen – die Turm-Kamera '
                 'bleibt aus. Bitte EduBotics aktualisieren.')
 
@@ -131,6 +134,7 @@ class _NodeCase(BoundedTestCase):
         self._patch(_MOD, 'open_capture', self._open)
         self._patch(_MOD.subprocess, 'run', self._run)
         self._patch(_MOD.time, 'time_ns', lambda: _WALL_NS)
+        self._patch(_MOD.time, 'monotonic_ns', lambda: _MONO_NS)
         self.node = _MOD.SceneCameraNode('/dev/video4', 'scene', clock=self.clock)
 
     def _patch(self, target, name, value):
@@ -301,6 +305,119 @@ class TheMessages(_NodeCase):
         self.assertEqual(self.states()[-1]['fault'], 'no_frames')
         self.assertEqual(self.node.timers[0].callback, self.node._tick)
         self.assertLessEqual(self.node.timers[0].period_s, 0.5)
+
+
+def _load_capture_timeline():
+    """The recorder's own ``SourceHistory``/``ClockMap``/``observation_at``,
+    loaded by path from the server package (stdlib only)."""
+    spec = importlib.util.spec_from_file_location('_ct_for_scene_node', _CAPTURE_TIMELINE)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class TheStampNeverStepsWithTheWallClock(_NodeCase):
+    """MA-2 (release 2.41.10): a frame is stamped at the read with the
+    monotonic clock plus ONE offset to the unix epoch, taken when the node
+    starts (the Windows GUI's ``capture_clock`` method), never with the wall
+    clock: timesyncd steps it on a board without a real-time clock. Review A
+    measured a wall-clock stamp that stepped back 0.2 s putting the wrong image
+    into about one second of recorded slots, through the real ``ClockMap``."""
+
+    PERIOD_S = 1 / 30
+    START_S = 100.0
+
+    def _published_frames(self, step_s, frames=90, step_after_s=1.5):
+        """``[(capture_s, stamp_ns)]`` of every scene frame a fresh node
+        publishes while the wall clock steps by ``step_s`` once
+        ``step_after_s`` of capture have passed. The monotonic clock is the
+        capture's own (one frame period per read); the wall clock follows it
+        and then steps."""
+        clock = _Clock(self.START_S)
+        capture = _FakeCapture(clock, [_GOOD] * frames)
+        step_ns = int(round(step_s * 1e9))
+
+        def monotonic_ns():
+            return int(round(clock.t * 1e9))
+
+        def wall_ns():
+            step = step_ns if clock.t >= self.START_S + step_after_s else 0
+            return _WALL_NS + int(round((clock.t - self.START_S) * 1e9)) + step
+
+        out = []
+        with mock.patch.object(_MOD.time, 'monotonic_ns', monotonic_ns), \
+                mock.patch.object(_MOD.time, 'time_ns', wall_ns), \
+                mock.patch.object(_MOD, 'open_capture', lambda device: capture):
+            node = _MOD.SceneCameraNode('/dev/video4', 'scene', clock=clock)
+            scene = next(p for p in node.publishers if p.topic == _SCENE_TOPIC)
+            for _ in range(frames + 2):        # the self-test, the open, every frame
+                before = len(scene.published)
+                node.step()
+                if len(scene.published) > before:
+                    msg = scene.published[-1]
+                    out.append((clock.t, msg.header.stamp.sec * 1_000_000_000
+                                + msg.header.stamp.nanosec))
+        self.assertGreater(len(out), 40, 'the verifier released too few frames to judge')
+        return out
+
+    def test_a_wall_clock_step_never_moves_a_stamp(self):
+        for step_s in (-0.2, -0.05, 0.2, -3600.0):
+            with self.subTest(step_s=step_s):
+                frames = self._published_frames(step_s)
+                steps = [b[1] - a[1] for a, b in zip(frames, frames[1:])]
+                true = [int(round(b[0] * 1e9)) - int(round(a[0] * 1e9))
+                        for a, b in zip(frames, frames[1:])]
+                self.assertEqual(steps, true, 'a stamp followed the wall clock')
+
+    def test_the_stamp_is_the_wall_clock_at_the_nodes_start_plus_the_monotonic_time(self):
+        frames = self._published_frames(0.0)
+        capture_s, stamp_ns = frames[0]
+        self.assertEqual(stamp_ns, _WALL_NS + int(round(capture_s * 1e9))
+                         - int(round(self.START_S * 1e9)))
+
+    def test_a_step_back_misplaces_no_recorded_slot(self):
+        """Review A's probe p8, at the node: both runs' stamps through the
+        recorder's real ``SourceHistory`` and ``observation_at`` on the 30 fps
+        grid; every slot chooses the same image with and without a −0.2 s step
+        (with a wall-clock stamp about a second of slots did not)."""
+        ct = _load_capture_timeline()
+
+        def chosen(frames):
+            history = ct.SourceHistory(10 ** 6)
+            out, j = [], 0
+            g = frames[3][0] + 0.37 * self.PERIOD_S
+            while g < frames[-1][0] - 0.3:
+                while j < len(frames) and frames[j][0] + 0.004 <= g + 0.2:
+                    capture_s, stamp_ns = frames[j]
+                    history.append(capture_s + 0.004, stamp_ns / 1e9, j)
+                    j += 1
+                items = [it for it in history.snapshot() if it[1] <= g + 0.2]
+                item = ct.observation_at(g, {'scene': items}, [], None)['cams']['scene']
+                out.append(None if item is None else item[3])
+                g += self.PERIOD_S
+            return out
+
+        steady = chosen(self._published_frames(0.0))
+        stepped = chosen(self._published_frames(-0.2))
+        self.assertEqual(len(steady), len(stepped))
+        self.assertGreater(len(steady), 30)
+        differ = sum(1 for a, b in zip(steady, stepped) if a != b)
+        self.assertEqual(differ, 0, f'{differ} slots chose another image after the step')
+
+    def test_only_the_start_reads_the_wall_clock(self):
+        with open(_NODE, encoding='utf-8') as handle:
+            tree = ast.parse(handle.read())
+        reads = {}
+        for cls in (n for n in tree.body if isinstance(n, ast.ClassDef)):
+            for fn in (n for n in cls.body if isinstance(n, ast.FunctionDef)):
+                for node in ast.walk(fn):
+                    if isinstance(node, ast.Attribute) and node.attr in (
+                            'time_ns', 'time', 'monotonic_ns'):
+                        key = (f'{cls.name}.{fn.name}', node.attr)
+                        reads[key] = reads.get(key, 0) + 1
+        self.assertEqual(reads, {('SceneCameraNode.__init__', 'time_ns'): 1,
+                                 ('SceneCameraNode.__init__', 'monotonic_ns'): 1,
+                                 ('SceneCameraNode.step', 'monotonic_ns'): 1})
 
 
 class ATruncatedFrameIsDropped(_NodeCase):

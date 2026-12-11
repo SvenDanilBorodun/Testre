@@ -44,6 +44,7 @@ import spike_common as sc  # noqa: E402
 
 EXAMPLES = sorted(glob.glob(os.path.join(_WIN, "schema", "examples", "*.json")))
 B04_SPIKES = {"S7", "S8", "S9", "S10", "S11", "S12", "S13a", "S16"}
+B05_SPIKES = {"S1", "S2", "S3", "S4", "S5", "S-J"}
 STANDARD = sc.TokenFacts("ebspike1", False, False, "Medium", "test")
 GITHUB_FACTS = {"runner_image": "windows-2025 20261130.1.0", "os_build": "10.0.26100.7171",
                 "edition": "ServerDatacenter", "python": "3.13.18", "commit": "a" * 40, "defender_realtime": False}
@@ -317,7 +318,7 @@ class TheGateSelfTestOnWindows(unittest.TestCase):
 
 
 class GroupsAndPins(unittest.TestCase):
-    def test_every_b04_spike_is_in_a_group_with_its_script(self):
+    def test_every_spike_is_in_a_group_with_its_script(self):
         groups = sc.load_groups()
         self.assertEqual(set(groups), {"platform", "stack", "sandbox"})
         seen = {}
@@ -329,8 +330,8 @@ class GroupsAndPins(unittest.TestCase):
                 self.assertGreater(s["timeout_s"], 0)
                 if "companion" in s:
                     self.assertEqual(s["companion"]["user"], sc.COMPANION_USER)
-        self.assertEqual(set(seen), B04_SPIKES)
-        self.assertEqual(groups["sandbox"], [])                 # B05 fills it
+        self.assertEqual(set(seen), B04_SPIKES | B05_SPIKES)
+        self.assertEqual({s["spike"] for s in groups["sandbox"]}, B05_SPIKES)
 
     def test_school_pc_parts_follow_appendix_proofs_3_3(self):
         required = {s["spike"]: set(s["records_required_in"]) for g in sc.load_groups().values() for s in g}
@@ -419,7 +420,10 @@ class SummarizeAndAudit(unittest.TestCase):
         self.assertIn("S12: NO RECORD", out.getvalue())
         self._write(self.dir, "S12", ok=False)
         self.assertEqual(sc.summarize(self.dir, "platform", "github", out), 1)
-        self.assertEqual(sc.summarize(self.dir, "sandbox", "github", out), 4)
+        self.assertEqual(sc.summarize(self.dir, "sandbox", "github", out), 1)       # no sandbox record here
+        self.assertIn("S-J: NO RECORD", out.getvalue())
+        with mock.patch.object(sc, "load_groups", return_value={"sandbox": []}):    # a group with no spike
+            self.assertEqual(sc.summarize(self.dir, "sandbox", "github", out), 4)
 
     def test_a_spike_that_judged_nothing_says_so(self):
         # CI-19: S13a on GitHub records facts only (no USB); its PASS must not read as "the port works".

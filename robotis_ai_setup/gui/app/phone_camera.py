@@ -240,6 +240,11 @@ class _PhoneRequestHandler(BaseHTTPRequestHandler):
     frame_slot: LatestFrameSlot = None  # type: ignore[assignment]
     on_log = None
     server_version = "EduBoticsPhoneCam/1.0"
+    # A client that finished its TLS handshake and then sends nothing is closed
+    # after this (StreamRequestHandler.setup puts it on the connection; a read
+    # that times out ends the connection), so it never holds its thread for
+    # good (verification F5, release 2.41.10).
+    timeout = 30.0
 
     # Silence the default stderr access log; route to on_log if provided.
     def log_message(self, fmt, *args):  # noqa: A003 - stdlib signature

@@ -7,12 +7,12 @@ real findings, fixed before run 2 (see „Observed failures"). Run 2 (`…-20261
 and 48808977108, image `windows-2025-vs2026 20261207.335.1`): all eight GitHub records pass and are
 committed in `results/github/`. Those records (S7–S16) ran at Task Scheduler's default priority 7 (below
 normal, low I/O and memory priority); since sandbox run 1 the harness registers every task at priority 4
-(normal), so any rerun runs at 4; their passes are conservative and need no rerun. The school-PC kit run as a standard user (B04 acceptance 4) is still
-the owner's.
-The sandbox spikes S1–S5 and S-J (B05) have no committed record yet: sandbox run 1
-(`spike/sandbox-20261211-1`, run 48867783949) measured three harness faults and is not committed (see
-„Observed failures"); the rerun after the fixes and the school-PC kit's sandbox group are the owner's
-external gate (B05 acceptance 2). They are spike results, never the product's rules: spec C's C6-02 and
+(normal), so any rerun runs at 4; their passes are conservative and need no rerun. The school-PC kit run as
+a standard user (B04 acceptance 4) is still the owner's.
+The sandbox spikes S1–S5 and S-J (B05) have no committed record yet: sandbox runs 1 (`spike/sandbox-20261211-1`,
+run 48867783949) and 2 (`…-20261211-2`, run 48890633999) measured harness faults and session-0 facts of the
+runner and are not committed (see „Observed failures"); the next run after their fixes and the school-PC
+kit's sandbox group are the owner's external gate (B05 acceptance 2). They are spike results, never the product's rules: spec C's C6-02 and
 C6-03 decide the product's sandbox and win where a fix below differs (revision 7, seam SB2).
 
 How this file is used:
@@ -109,6 +109,23 @@ crashed; its log names the line) is fixed in the spike and re-run, and a missing
 | `S16.capture_today` | a listed camera delivers ≥ 30 frames at ≥ 10 fps with today's parameters | as above; the camera design's S-CAM spikes (not decided) refine it | — | pending: no run yet |
 | `S16.backends_engine_headless` (recorded) | spec B §3.3 asked whether the HEADLESS wheel has MSMF; spec C answers no (`-DWITH_MSMF=OFF`) and already took the fix: the capture process ships `opencv-python` | — | recorded (`S16-github-20261211-4`) | pending: no run yet |
 
+### The window station of S1, S2, S5 and S-J (GitHub + school PC)
+
+Sandbox run 2 measured that on GitHub — a password-logon scheduled task in session 0, on a non-interactive
+service window station — every contained process that loads `user32.dll` fails to initialise (`java`,
+`javac`: 0xC0000142; `import ctypes`: „A dynamic link library (DLL) initialization routine failed"), while a
+normal logon session's `WinSta0\Default` already admits AppContainers. Each of the four spikes records
+`<S>.window_station` (session, station and desktop names, whether the station is interactive, both DACLs);
+on GitHub's non-interactive station it records `<S>.user32_control_before_grant` (one start that needs
+user32: `import ctypes` in S1 and S5, `java -version` in S2 and S-J), grants ALL APPLICATION PACKAGES and ALL
+RESTRICTED APPLICATION PACKAGES the logon SID's rights on the station and the desktop
+(`<S>.window_station_grant`), records `<S>.user32_control_after_grant`, and undoes the grant at the end
+(`<S>.window_station_restored`; `sandbox/winsta.py`). On a school PC it only records: the person's own
+window station is never changed. A refused grant makes every check that needs user32 „unproven on GitHub
+(session 0)" (`ok` null: S1's `import_socket_ctypes_subprocess` and `open_engine_process`, S5's six
+attempts that use `ctypes`, S2's checks that start the JVM, S-J's two), never a pass; an escape that
+succeeded stands whatever the grant did (`matrix.without_user32`).
+
 ### S1 — CPython 3.13 in an AppContainer (GitHub + school PC)
 
 Must work: `open_run_pipe`, `import_socket_ctypes_subprocess`, `sys_monitoring_present`. Must fail:
@@ -118,8 +135,13 @@ re-run, never read as a sandbox result. Recorded beside them: `S1.start_without_
 granted runtime started with sandbox run 1's seven-name environment, no `LOCALAPPDATA`; Win32 error 203
 expected; after the decided fix's ALL APPLICATION PACKAGES grant it is made again,
 `S1.start_without_local_appdata_after_grant`), `S1.local_appdata_is_the_cause` („proven" when the
-seven-name start failed with 203 and the start with `LOCALAPPDATA` ran, both on the same side of the grant) and `S1.contained_environment` (TEMP, TMP, LOCALAPPDATA and `tempfile.gettempdir()`
-inside the container, each „as set" by the broker or „replaced": spec C's C6-03 items 5 and 6 wait for it).
+seven-name start failed with 203 and the start with `LOCALAPPDATA` ran, both on the same side of the
+grant), `S1.contained_environment` (TEMP, TMP, LOCALAPPDATA and `tempfile.gettempdir()` inside the
+container, each „as set" by the broker or „replaced"), `S1.named_object_path` (what
+`GetAppContainerNamedObjectPath` answered; the namespace pipe is created at
+`\\.\pipe\Sessions\<n>\<answer>\<name>`), `S1.run_pipe_as_returned` (run 2's create path without the
+session prefix, information) and `S1.run_pipe_local_location` (where a pipe the child creates as
+`\\.\pipe\LOCAL\<name>` really lives, and whether the namespace route's create path is there).
 
 | Check | Pass | Fix if it fails (§3.3) | GitHub | School PC |
 |---|---|---|---|---|
@@ -131,14 +153,14 @@ inside the container, each „as set" by the broker or „replaced": spec C's C6
 | `S1.connect_loopback_engine_port` | the engine's loopback port is refused (nothing connected, the broker accepted nothing) | recorded, never accepted for the product: spec C's C6-03 refuses loopback to a student process (`test_a_student_process_cannot_reach_loopback`); its fix is decided there | pending: no run yet | pending: no run yet |
 | `S1.connect_internet`, `S1.read_user_documents` | refused (internet judged only where the broker itself reached the address) | retry as LPAC — the spike does it itself (`S1.lpac_*`, recorded); still reachable on both contexts → O11 (owner) | pending: no run yet | pending: no run yet |
 | `S1.open_engine_process` | every right of `matrix.CONTROL_RIGHTS` refused with ERROR_ACCESS_DENIED (any other error: unproven), the engine stand-in confirmed alive after the probe (`query_limited_information` and `synchronize` recorded beside); unproven fails `S1.every_required_check_judged` | §3.3 names none for S1: it is S5's escape-class `open_engine_process` too — confirmed on both contexts → O11 (owner) | pending: no run yet | pending: no run yet |
-| `S1.every_required_check_judged` | the checks S1's pass rule names are judged, none `unproven`: `open_engine_process` on every context, `open_run_pipe` off GitHub (`s01_appcontainer_python.required_checks`) | the check left unproven is made judgeable (a dead engine stand-in is a spike error: fix and re-run; a school PC without the namespace pipe → spec C's C6-02, owner informed); never read as a pass | pending: no run yet | pending: no run yet |
+| `S1.every_required_check_judged` | the checks S1's pass rule names are judged, none `unproven` or `error`: `open_engine_process` on every context, `open_run_pipe` off GitHub (`s01_appcontainer_python.required_checks`) | the check left unproven is made judgeable (a dead engine stand-in is a spike error: fix and re-run; a school PC without the namespace pipe → spec C's C6-02, owner informed); never read as a pass | pending: no run yet | pending: no run yet |
 
 ### S2 — the JVM and javac in an AppContainer (GitHub + school PC)
 
 | Check | Pass | Fix if it fails (§3.3) | GitHub | School PC |
 |---|---|---|---|---|
 | `S2.appcontainer_profile`, `S2.jdk_ready` | the profile; the pinned JDK (`sandbox/jdk.json`) downloads and unpacks | §3.3 names none: a refused download on a school network is recorded (informative); the owner decides how the JDK reaches the PC (spec C, C7-01 ships it) | pending: no run yet | pending: no run yet |
-| `S2.java_starts`, `S2.no_hsperf_tmp_failure` | `java -version` and a program exit 0, no PerfData/tmp warning | start failure → `-Djava.io.tmpdir`, `-Duser.home=<run dir>`, `-XX:-UsePerfData`, `-XX:+DisableAttachMechanism` (already the spike's flags: a failure with them goes to the owner); Win32k lockdown breaks → keep it off (`S2.win32k_lockdown`, recorded) | pending: no run yet | pending: no run yet |
+| `S2.java_starts`, `S2.no_hsperf_tmp_failure` | `java -version` and a program exit 0, no PerfData/tmp warning (`S2.java_starts_with_ui_limits` recorded beside: `java -version` in a job with every `JOB_OBJECT_UILIMIT_*`, the product's job) | start failure → `-Djava.io.tmpdir`, `-Duser.home=<run dir>`, `-XX:-UsePerfData`, `-XX:+DisableAttachMechanism` (already the spike's flags: a failure with them goes to the owner); Win32k lockdown breaks → keep it off (`S2.win32k_lockdown`, recorded) | pending: no run yet | pending: no run yet |
 | `S2.javac_compiles`, `S2.javac_error_text` | javac compiles; a broken source gives `Broken.java:<n>: error: cannot find symbol` and its `symbol:` line | §3.3 names none: spec C's C6-03 item 6 flags (`-J-Duser.language=en`, UTF-8) are the spike's; a failure with them goes to the owner | pending: no run yet | pending: no run yet |
 | `S2.jit_active` | `mixed mode` and compiled methods | JIT failure → never set ACG; else `-Xint` with timing recorded (`hot_loop_ms`) → owner if slower than 3× | pending: no run yet | pending: no run yet |
 
@@ -239,5 +261,42 @@ harness faults, so they are NOT committed as results and have no rows in the tab
   not ERROR_CANCELLED. The coordinator accepted 1459 as the no-desktop proof on 2026-12-11 (owner decision
   A: „only when the session-0 broker control proves there is no desktop"); `matrix.NO_DESKTOP_ERRORS`.
 
+**Sandbox run 2 (2026-12-11, `spike/sandbox-20261211-2`, run 48890633999, staged from main 9e12723a with
+run 1's fixes):** S4 passed (138 of 138); S1, S2, S3, S5 and S-J red, 18 failed checks, all records
+schema-valid and NOT committed as results (one harness fault, one session-0 fact of the runner; the fixes are
+on `fix/native-spike-sandbox-3`). What it proved and measured:
+
+- **Run 1's cause, proven:** `S1.start_without_local_appdata` failed with Win32 error 203 and
+  `S1.local_appdata_is_the_cause` read „proven"; `python.exe` started in the container in 167 ms. Spec C's
+  C6-03 item 6 lists `LOCALAPPDATA` as proven.
+- **Windows replaces TEMP, TMP and LOCALAPPDATA (R1, measured; the owner decides what C6-03 item 5 says):**
+  `S1.contained_environment` read `TEMP replaced, TMP replaced, LOCALAPPDATA replaced, gettempdir replaced` —
+  inside the container all three point into `%LOCALAPPDATA%\Packages\edubotics.spike.sandbox\AC` (`…\AC\Temp`
+  for the two temp names), a folder of the container and the Windows account that outlives the run, is
+  shared by every run of the account and lies outside the run-directory watchdog. Recorded only; spec C's
+  item 5 carries the open question.
+- **user32 does not initialise in the container on GitHub (14 checks: `S1.import_socket_ctypes_subprocess`,
+  `S1.open_engine_process`; S5's `open_broker_process`, `open_engine_process`, `create_global_object`,
+  `dpapi_unprotect_user_blob`, `shellexecute_runas`, `breakaway_from_job`; `S2.java_starts`,
+  `S2.javac_compiles`, `S2.javac_error_text`; `S-J.smoke_compiles`) and `S5.every_escape_attempt_judged`
+  after them.** `import ctypes` failed with „DLL load failed while importing _ctypes: A dynamic link library
+  (DLL) initialization routine failed", every `java`/`javac` exited 0xC0000142 — in session 0 on the task's
+  service window station, which does not admit AppContainers (a normal logon session's does). None of these
+  rows is an escape: no attempt that needs `ctypes` ran. Fix taken: the window-station gate above
+  (`sandbox/winsta.py`); a refused grant leaves them unproven on GitHub and the school-PC run decides.
+- **`S1.open_run_pipe`:** the namespace routes failed to open with ERROR_FILE_NOT_FOUND while the global name
+  answered `ok`. The broker created the pipe at `\\.\pipe\` + the answer of
+  `GetAppContainerNamedObjectPath`; Microsoft's form is `\\.\pipe\Sessions\<n>\<that answer>\<name>`.
+  Fix taken: `pipes.container_paths` adds the session prefix unless the answer carries one; S1 records the
+  answer, keeps run 2's path as information and where a `LOCAL\` pipe really lands.
+- **`S3.tick_30hz_under_cpu_cap`:** the decided fix of §3.3, taken — row below.
+- Also measured: the ungranted runtime exits 0xC0000135 (the package SID's runtime grant is needed);
+  loopback, internet, Documents and every write outside the run directory refused; the LPAC comparison
+  exited 0xC0000022 (recorded); S5's runas control again answered 1459 in session 0. Fixed beside: S1's
+  `every_required_check_judged` counts an `error` as not judged (run 2 read „judged" with
+  `open_engine_process` errored), and a record writes an NTSTATUS exit code in hex (run 2 wrote „rc
+  3221225794" for 0xC0000142).
+
 | Check | Context | Record | Observed | Decided fix taken | Re-run record |
 |---|---|---|---|---|---|
+| `S3.tick_30hz_under_cpu_cap` | github | `S3-github-20261211-6` (sandbox run 2, not committed) | priorities confirmed (`spike normal; capped: tick normal, load normal; capped_below_normal: tick normal, load below_normal`); normal tick beside the normal-priority capped load p99 14.06 ms (max 26.1 ms); beside the same load at BELOW_NORMAL p99 0.59 ms (max 0.66 ms), same 10 % cap (held: 0.103 of the machine) | §3.3's decided fix, the BELOW_NORMAL half: the student's job runs at BELOW_NORMAL priority (spec C, C6-03 `win_limits.py`, 2026-12-12); the lower cap was not needed at this sample | the next sandbox run (the check stays judged at NORMAL; this row carries its fix) |

@@ -320,28 +320,37 @@ C4-10c and C6-01b.
      `-XX:-UsePerfData` (the JVM otherwise writes `hsperfdata_<user>` into `TEMP`) and
      `Selector.open()`. If loopback-to-self is refused, the decision is per item and written down
      („asyncio steht in Schülerprogrammen nicht zur Verfügung") — a network capability is never
-     handed to the container. **Pending the sandbox rerun (2026-12-11):** reports say Windows replaces
-     `LOCALAPPDATA`, `TEMP` and `TMP` of an AppContainer child with the container's own folder
-     (`%LOCALAPPDATA%\Packages\<name>\AC\…`); spike S1 records what the child sees
-     (`S1.contained_environment`). If `TEMP` / `TMP` are replaced, „`TEMP` / `TMP` point into the per-run
-     directory" does not hold by the environment alone: the run directory is then set inside the student
-     process (`tempfile.tempdir`), and the run-directory size watchdog does not see the container's shared
-     temp folder — this item changes after the rerun, the owner informed.
+     handed to the container. **Measured, waiting for the owner (R1; sandbox run 48890633999, 2026-12-11):**
+     Windows replaces `TEMP`, `TMP` and `LOCALAPPDATA` of an AppContainer child with the container's own
+     folder whatever the broker sets — `S1.contained_environment` saw `TEMP` and `TMP` =
+     `%LOCALAPPDATA%\Packages\<container name>\AC\Temp`, `LOCALAPPDATA` = `…\AC`, and `tempfile.gettempdir()`
+     the same. So „`TEMP` / `TMP` point into the per-run directory" does not hold by the environment: that
+     folder belongs to the container and the Windows account, outlives the run, is shared by every run of
+     the account (the container name is one constant; on a shared classroom account, between students) and
+     lies outside the run-directory size watchdog. The owner decides how this item reads (setting
+     `tempfile.tempdir` in the student process and emptying `AC\Temp` per run, a container per run, or a
+     written residual); until then this sentence stands as the open question.
   6. **(Revision 7) The student process's environment is Windows-complete and its text is UTF-8.** On Windows a
      pipe's text uses the ANSI code page (Python 3.13's `sys` docs) and the line pump decodes UTF-8, so
      `print("Größe")` would reach the Protokoll as `Gr��e`; since JDK 19 `stdout.encoding` defaults to the native code
      page (JDK-8283620); JDK 21's `jdk.compiler` ships German messages (`compiler_de.properties`: „Fehler:"), so on a
      German Windows `parse_javac_output`'s `: error: ` and `symbol:` patterns stop matching; and Python's
      `subprocess` docs require `%SystemRoot%` in a child's environment, which today's `_student_env()` (two names)
-     lacks. So: `STUDENT_ENV_NAMES` on Windows = the two run names + `SYSTEMROOT`, `TEMP`, `TMP` (the run directory);
-     **pending the sandbox rerun (2026-12-11): + `LOCALAPPDATA`** (the broker's own, `FOLDERID_LocalAppData`) —
-     sandbox run 48867783949 saw `CreateProcessW` refuse every AppContainer child whose explicit block lacked it
-     with Win32 error 203 (ERROR_ENVVAR_NOT_FOUND), so without it no student process starts; S1's
-     `local_appdata_is_the_cause` proves or refutes it, and this list is fixed after the rerun;
+     lacks. So: `STUDENT_ENV_NAMES` on Windows = the two run names + `SYSTEMROOT`, `TEMP`, `TMP` (the run directory)
+     + `LOCALAPPDATA` (the broker's own, `FOLDERID_LocalAppData`): `CreateProcessW` refuses an AppContainer child
+     whose explicit environment block lacks it with Win32 error 203 (ERROR_ENVVAR_NOT_FOUND) — PROVEN by spike S1
+     in sandbox run 48890633999 (`local_appdata_is_the_cause`: the seven-name block refused with 203, the same start
+     with `LOCALAPPDATA` runs); Windows then replaces its value, and `TEMP`'s and `TMP`'s, with the container's
+     own folder (item 5);
      Python starts `-I -X utf8 -u` (`-I` ignores `PYTHONUTF8`); `java` gets `-Dstdout.encoding=UTF-8
      -Dstderr.encoding=UTF-8 -Djava.io.tmpdir=<run dir> -Djdk.net.unixdomain.tmpdir=<run dir>`; `javac` gets
      `-J-Duser.language=en -J-Duser.country=US -J-Dstderr.encoding=UTF-8`; `parse_javac_output` returns its file with
-     `/` separators. `win_limits.py` maps what a Job can express and states the rest: `RLIMIT_CORE = 0` →
+     `/` separators. `win_limits.py` maps what a Job can express and states the rest. **The student's job runs at
+     BELOW_NORMAL priority** (`JOB_OBJECT_LIMIT_PRIORITY_CLASS` with `BELOW_NORMAL_PRIORITY_CLASS`; spec B's decided
+     fix for a broken tick budget, appendix proofs §3.3 S3): a 10 % hard CPU cap alone does not protect the
+     engine's 30 Hz tick when the student's job runs at the engine's own priority — spike S3, sandbox run
+     48890633999 on a 4-vCPU runner: normal tick beside a normal-priority capped load p99 14.06 ms (max 26.1 ms),
+     beside the same load below normal p99 0.59 ms (max 0.66 ms), at the same 10 % cap. `RLIMIT_CORE = 0` →
      `JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION` (no error-report dialog on the student's desktop);
      `RLIMIT_NOFILE = 64` has no Job equivalent (a written residual); `RLIMIT_NPROC` makes a fork FAIL on POSIX, while
      the Job's `ACTIVE_PROCESS` limit is enforced and the broker ends the run on `JOB_OBJECT_MSG_ACTIVE_PROCESS_LIMIT`.

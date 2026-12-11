@@ -12,7 +12,7 @@
     "gate": {"enum": ["RG-H1", "B1", "B2b", "B2c", "B2d", "B3", "B4", "B5", "B6", "B7", "B9", "B10", "B11", "B12",
                       "B13", "S13c", "VR1", "VR2", "VR3", "VR4", "VR5", "VR6", "VR7", "VR8", "VR9", "VR10", "VR11",
                       "VR12", "VR13", "VR14", "VR15", "VR16", "OMX-LAG", "V1-LAG", "LEADER-LIMP", "P7", "HIL",
-                      "KIT-ASSEMBLY", "PILOT-FW-1", "X1", "X2", "X3", "X4", "X5", "X6", "X7", "X8", "X9", "X10",
+                      "KIT-ASSEMBLY", "PILOT-FW-1", "PULL-IN", "X1", "X2", "X3", "X4", "X5", "X6", "X7", "X8", "X9", "X10",
                       "X11", "X12"]},
     "script": {"type": "string", "pattern": "^native/bench/[A-Za-z0-9_./-]+\\.py$"},
     "script_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},

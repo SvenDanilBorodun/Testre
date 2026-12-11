@@ -17,9 +17,10 @@ Today's driver on the plain adapter (``lib/bench_arm``), one ``--profile`` per r
   Proposed bars: no servo reset, every servo's voltage ≥ 10.8 V, a supply rating ≥ 1.25 × the input current's
   p99.9 (and ≥ 8 A), a connector temperature rise ≤ 30 K.
 - ``blocked`` (B2c): joint 2 or 3 (``--joint``) driven slowly against a padded fixture; the blocked servo's
-  health every tick, the others round robin, for the move and 5 s more; then, after the operator's Enter, the
-  torque goes off. With ``--b2b-p999-a`` the fuse proposal is the next standard value ≥ 1.5 × B2b's p99.9 and
-  below the XT60's rating. Proposed bars: no other servo resets (the blocked servo's flags are recorded, F5),
+  health every tick, the others round robin, for the move and 5 s more; then its goal is set to where it
+  stopped (it no longer presses on the pad) and, after the operator's Enter, the torque goes off. With
+  ``--b2b-p999-a`` the fuse proposal is the next standard value ≥ 1.5 × B2b's p99.9 and below the XT60's
+  rating. Proposed bars: no other servo resets (the blocked servo's flags are recorded, F5),
   and the joint really was blocked (it ended at least 0.05 rad short of its target).
 - ``leader-hotplug`` (B2d): the follower held at HOME while the leader's USB and 12 V are plugged and unplugged
   10 times; type ``plug`` or ``unplug`` and Enter at each event. Every servo's voltage and Torque_Enable every
@@ -52,6 +53,7 @@ BLOCK_MOVE_RAD = 0.4
 BLOCK_MOVE_S = 8.0
 BLOCK_OBSERVE_S = 5.0
 BLOCK_MIN_ERROR_RAD = 0.05          # a joint the fixture really held ends at least this short of its target
+BLOCK_EASE_S = 0.5                  # then its goal is set to where it stopped, so it stops pressing on the pad
 FUSE_FACTOR = 1.5
 FUSE_STANDARD_A = (5, 7.5, 10, 15, 20, 25, 30, 40)   # automotive blade fuses
 XT60_RATING_A = 60.0
@@ -224,6 +226,11 @@ def blocked(arm, args, ask, say):
     if glide.ok:
         arm.hold(BLOCK_OBSERVE_S, on_tick=on_tick)
     final = arm.read_positions()
+    eased = None
+    if final is not None:
+        # Hold where it stopped: the goal set to the measured pose, so the joint stops pressing on the pad
+        # while the operator reads the question below.
+        eased = arm.glide_to(list(final), BLOCK_EASE_S).ok
     ask(bench_arm.LIMP_AT_END)
     arm.torque_off()
     per = _per_servo(rows)
@@ -233,6 +240,7 @@ def blocked(arm, args, ask, say):
     summary = {"joint": joint, "direction": args.direction, "glide": glide.ok, "refused": None if glide.ok else
                glide.message, "target_rad": round(target[index], 4),
                "final_rad": None if final is None else round(final[index], 4), "final_error_rad": error,
+               "eased_to_final": eased,
                "blocked_servo": mine, "others": {k: v for k, v in per.items() if k != str(joint)}}
     failures = [] if glide.ok else [f"the move was refused: {glide.message}"]
     if error is None:

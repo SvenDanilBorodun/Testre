@@ -128,9 +128,33 @@ def hold(arm, args, lines, health_rows, joint_rows, meter_rows):
     return arm.time.monotonic() - t0, interrupted
 
 
+LIFT_PROMPT = "The arm is limp now: lift it a little (lay it forward, clear of the tower), then press Enter "
+
+
+def reposition_prompt(arm, glide):
+    """What the operator does after a refused HOME glide. A joint whose reading lies outside its EEPROM window
+    (the torque-on's pull-in can stop a tick short of it: the servo's dead zone) makes the driver's tower check
+    refuse the glide as unjudgeable, and lifting the arm does not move that joint: name it and say which way."""
+    outside = [] if glide.start is None else [
+        (i, round(ticks), side) for i, (ticks, side) in enumerate(arm.window_excess(glide.start)) if side]
+    if not outside:
+        return LIFT_PROMPT
+    claw = arm.driver["N_ARM_JOINTS"]
+    parts = []
+    for i, ticks, side in outside:
+        unit = "tick" if ticks == 1 else "ticks"
+        if i == claw:
+            action = "open the claw a little" if side == "below" else "close the claw a little"
+            parts.append(f"the claw reads {ticks} {unit} {side} its window: {action} by hand (about 5°)")
+        else:
+            parts.append(f"joint {i + 1} reads {ticks} {unit} {side} its window: turn it a little by hand toward "
+                         "the middle of its range")
+    return "The arm is limp now; " + "; ".join(parts) + ". Then press Enter "
+
+
 def _to_start(arm, name, pose, ask, say):
     """The arm, energised, at ``pose`` (HOME when None): the driver's HOME glide from where it lies, the
-    operator lifting it a little when the floor check refuses. None, or the reason it could not get there."""
+    operator moving it (``reposition_prompt``) when it is refused. None, or the reason it could not get there."""
     for _attempt in range(GLIDE_ATTEMPTS):
         if not arm.node._torque_on:
             energised = arm.energise()
@@ -142,7 +166,7 @@ def _to_start(arm, name, pose, ask, say):
         if not glide.ok:
             say(glide.message)
             arm.torque_off()
-            ask("The arm is limp now: lift it a little (lay it forward, clear of the tower), then press Enter ")
+            ask(reposition_prompt(arm, glide))
             continue
         if pose is None:
             return None

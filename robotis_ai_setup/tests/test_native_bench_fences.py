@@ -34,6 +34,7 @@ HARDWARE_SCRIPTS = {
     "b7_goal_write_autotorque": ["--port", "COM99"],
     "b9_register_dump": ["--port", "COM99", "--servos", "arm"],
     "vr_checks": ["--port", "COM99", "--gate", "VR1"],
+    "pull_in_check": ["--port", "COM99"],
 }
 
 

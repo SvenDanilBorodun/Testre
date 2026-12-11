@@ -231,6 +231,21 @@ class BenchArm:
         is, torque kept."""
         self.node._replace_trajectory([], self.time.monotonic())
 
+    def window_excess(self, reading):
+        """Per joint of ``reading`` (five arm joints and the claw): ``(ticks, side)`` it lies outside its EEPROM
+        window — the windows the driver's tower check judges a pose by (``TOWER_WINDOW_RAD``) — with ``side``
+        ``"below"``, ``"above"`` or ``None`` (inside, 0.0 ticks)."""
+        d = self.driver
+        out = []
+        for value, (lo, hi) in zip(list(reading)[:d["N_ARM_JOINTS"] + 1], d["TOWER_WINDOW_RAD"]):
+            if value < lo:
+                out.append(((lo - value) / d["RAD_PER_TICK"], "below"))
+            elif value > hi:
+                out.append(((value - hi) / d["RAD_PER_TICK"], "above"))
+            else:
+                out.append((0.0, None))
+        return out
+
     def read_positions(self):
         """One fresh reading of the six joints (radians), or None."""
         return self.node._read_positions_once()

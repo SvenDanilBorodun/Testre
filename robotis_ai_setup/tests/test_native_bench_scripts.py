@@ -181,6 +181,32 @@ class RgH1(_Session):
         self.assertNotIn("fall", doc["summary"])
         self.assertEqual([sim.torque(sid) for sid in SIX], [0] * 6)
 
+    def _refused_start(self, present, tower_kit):
+        sim = self.sim_arm(present=present)
+        arm = self.arm(sim, tower_kit=tower_kit)
+        asker = Asker(arm, [])
+        with self.assertRaises(SystemExit), self.quiet():
+            rg.run(arm, _args(self.tmp, part="hold", hold_s=2.0), STARTED, ask=asker,
+                   lines=bench_arm.ScriptedLines())
+        return [prompt for prompt, _torqued in asker.asked]
+
+    def test_a_joint_left_outside_its_window_is_named(self):
+        """A limp claw squeezed 300 ticks below its window: the torque-on pulls it in only to one tick outside
+        (the servo's dead zone), the driver's tower check cannot judge the glide, and the operator is told
+        which joint and what to do — never to lift the arm, which cannot move the claw into its window."""
+        prompts = self._refused_start(arm_cases.HOME_TICKS[:5] + (1748,), tower_kit=True)
+        self.assertEqual(len(prompts), rg.GLIDE_ATTEMPTS)
+        for prompt in prompts:
+            self.assertIn("the claw reads 1 tick below its window", prompt)
+            self.assertIn("open the claw a little", prompt)
+            self.assertNotIn("lift it", prompt)
+
+    def test_a_floor_refusal_still_asks_to_lift_the_arm(self):
+        floor = (0.039, 3.023, 0.019, -1.356, 0.554, 0.90)
+        prompts = self._refused_start(tuple(2048 + int(round(v / fs.TICK_RAD)) for v in floor), tower_kit=False)
+        self.assertTrue(prompts)
+        self.assertIn("lift it a little", prompts[0])
+
     def test_the_judgement(self):
         whole = rg._stats([[0.0, sid, 1, 120, 40, 0, 900.0, 1] for sid in (2, 3, 4)], float("inf"))
         self.assertEqual(rg.judge(whole, 7200.0, 7200.0), [])
@@ -191,10 +217,11 @@ class RgH1(_Session):
 
 
 class B2Power(_Session):
-    def _stress(self, answers, duration_s=12.0, event=None):
+    def _stress(self, answers, duration_s=12.0, event=None, between_legs=False):
         """B2b on the simulated V1; ``event(sim)`` runs once, early in the third leg (its tenth tick: most of
-        the leg still to come), a reset or a silent servo. ``(verdict, record, asker, legs started after the
-        event, goal blocks written after it)``."""
+        the leg still to come) or, ``between_legs``, right after the third leg ended (no health row of the leg
+        can see it), a reset or a silent servo. ``(verdict, record, asker, legs started after the event, goal
+        blocks written after it)``."""
         sim = self.sim_arm()
         arm = self.arm(sim)
         asker = Asker(arm, answers)
@@ -207,14 +234,20 @@ class B2Power(_Session):
             if state["fired"]:
                 state["legs_after"] += 1
 
+            def fire():
+                event(sim)
+                state["fired"], state["mark"] = True, len(sim.packets)
+                state["fired_at"] = self.clock.now_us / 1e6
+
             def tick(a, k, t):
-                if event is not None and not state["fired"] and state["legs"] == 3 and k == 10:
-                    event(sim)
-                    state["fired"], state["mark"] = True, len(sim.packets)
-                    state["fired_at"] = self.clock.now_us / 1e6
+                if event is not None and not between_legs and not state["fired"] and state["legs"] == 3 and k == 10:
+                    fire()
                 if on_tick is not None:
                     on_tick(a, k, t)
-            return real_glide(pose, duration_s, on_tick=tick)
+            glide = real_glide(pose, duration_s, on_tick=tick)
+            if event is not None and between_legs and not state["fired"] and state["legs"] == 3:
+                fire()
+            return glide
 
         arm.glide_to = glide_to
         with self.quiet():
@@ -273,6 +306,17 @@ class B2Power(_Session):
         self.assertTrue(any("stopped" in f for f in doc["summary"]["failures"]))
         self.assertEqual(asker.limp_prompts(), [True])
 
+    def test_a_reset_between_two_legs_starts_no_leg(self):
+        """A reset after a leg's last health row: the Torque_Enable read before the next leg stops the stress."""
+        verdict, doc, asker, legs_after, after = self._stress(["9.6", "12", "12", ""], event=lambda sim:
+                                                              sim.brown_out([4]), between_legs=True)
+        stopped = doc["summary"]["stopped"]
+        self.assertEqual((stopped["sid"], stopped["reason"], stopped["leg"]), (4, "torque_enable 0", 4))
+        self.assertEqual(legs_after, 0, "the fourth leg never starts")
+        self.assertEqual(after, [], "no goal is written after the reset")
+        self.assertEqual(verdict, "fail")
+        self.assertEqual(asker.limp_prompts(), [True])
+
     def test_a_failed_read_stops_the_stress(self):
         verdict, doc, _asker, legs_after, _after = self._stress(
             ["9.6", "12", "12", ""], duration_s=12.0, event=lambda sim: sim.set_silent(5))
@@ -284,6 +328,7 @@ class B2Power(_Session):
     def _blocked(self, load):
         sim = self.sim_arm()
         arm = self.arm(sim)
+        self.at_limp_question = None
         if load is not None:
             # The padded fixture: joint 3 stops 0.2 rad into its move (a hard stop the simulator has not got,
             # applied before every read of the driver's tick) and presses on it (the servo's load).
@@ -298,9 +343,17 @@ class B2Power(_Session):
 
             arm.node._read_tick = tick_against_the_fixture
         asker = Asker(arm, [])
+        real_ask = asker.__call__
+
+        def ask(prompt):
+            if prompt == bench_arm.LIMP_AT_END and self.at_limp_question is None:
+                # what servo 3 is told to do while the operator reads the question
+                self.at_limp_question = (sim.read_register(3, 42, 2), sim.present(3))
+            return real_ask(prompt)
+
         with self.quiet():
             verdict = b2_power.run(arm, _args(self.tmp, profile="blocked", duration_s=600.0, joint=3, direction=1,
-                                              b2b_p999_a=9.6), STARTED, ask=asker)
+                                              b2b_p999_a=9.6), STARTED, ask=ask)
         doc, _folder = self.record("B2c")
         return verdict, doc["summary"], asker, sim
 
@@ -315,6 +368,11 @@ class B2Power(_Session):
         self.assertEqual([sim.torque(sid) for sid in SIX], [0] * 6, "the torque goes off after the observation")
         torqued_prompts = [p for p, torqued in asker.asked if torqued]
         self.assertIn(bench_arm.LIMP_AT_END, torqued_prompts, "asked before the torque goes off")
+        goal, present = self.at_limp_question
+        # Pressing on, the goal would stay at the target, ~130 ticks past the pad; held where it stopped, it
+        # is the measured pose, the servo a few ticks off it under the pad's load.
+        self.assertLessEqual(abs(goal - present), 15, "while the question waits, the joint holds where it "
+                                                      "stopped instead of pressing on toward its target")
 
     def test_no_fixture_is_no_pass(self):
         verdict, summary, _asker, _sim = self._blocked(None)
@@ -447,9 +505,20 @@ class OneReaderOfTheKeyboard(_Session):
         self.assertEqual(found, 2)
 
 
+WAIT_S = 60.0
+
+
 class TheOperatorLines(unittest.TestCase):
     """``OperatorLines`` over a real pipe: lines typed during a run are drained with their time; ``ask`` takes
     only a line typed after its question (type-ahead stays with ``drain``); end of input is ``EOFError``."""
+
+    def wait_until(self, condition, what):
+        """Each step waits for its own condition, never for a fixed time (a loaded CI host may take seconds)."""
+        deadline = time.monotonic() + WAIT_S
+        while not condition():
+            if time.monotonic() > deadline:
+                self.fail(f"waited {WAIT_S} s for {what}")
+            time.sleep(0.01)
 
     def test_ask_and_drain(self):
         read_fd, write_fd = os.pipe()
@@ -460,18 +529,17 @@ class TheOperatorLines(unittest.TestCase):
         try:
             writer.write("plug\n")
             writer.flush()
-            deadline = time.monotonic() + 5
-            while time.monotonic() < deadline and not lines._lines:
-                time.sleep(0.01)
+            self.wait_until(lambda: lines._lines, "the reader thread to queue the first line")
             answers = []
             asking = threading.Thread(target=lambda: answers.append(lines.ask("Ready? ")))
             asking.start()
-            while time.monotonic() < deadline and not printed.getvalue():
-                time.sleep(0.01)
-            time.sleep(0.05)
+            # The prompt is printed after the question's time is taken, so a line written once the prompt is
+            # visible arrives after it — whatever the load.
+            self.wait_until(lambda: printed.getvalue(), "the question to be printed")
             writer.write("yes\n")
             writer.flush()
-            asking.join(5)
+            asking.join(WAIT_S)
+            self.assertFalse(asking.is_alive(), "ask() returned")
             self.assertEqual(answers, ["yes"], "the line typed before the question is no answer to it")
             self.assertEqual(printed.getvalue(), "Ready? ")
             self.assertEqual([text for _t, text in lines.drain()], ["plug"])
@@ -490,6 +558,17 @@ class ValidatedBeforeTheArmMoves(_Session):
         with self.assertRaises(record.RecordRefused), self.quiet():
             rg.run(arm, _args(self.tmp, ram_gb=-1.0, part="hold", hold_s=30.0), STARTED, ask=lambda q: "")
         self.assertEqual(sim.packets, [], "nothing on the bus")
+        self.assertEqual(os.listdir(self.tmp), [])
+
+    def test_b2_refuses_a_bad_rig_before_anything_is_sent(self):
+        for profile in sorted(b2_power.GATES):
+            with self.subTest(profile=profile):
+                sim = self.sim_arm()
+                arm = self.arm(sim)
+                with self.assertRaises(record.RecordRefused), self.quiet():
+                    b2_power.run(arm, _args(self.tmp, ram_gb=-1.0, profile=profile, duration_s=12.0, joint=3,
+                                            direction=1, b2b_p999_a=None), STARTED, ask=lambda q: "")
+                self.assertEqual(sim.packets, [], "nothing on the bus")
         self.assertEqual(os.listdir(self.tmp), [])
 
     def test_a_record_refused_at_the_end_keeps_its_data_and_asks_before_the_torque_goes_off(self):
@@ -515,6 +594,60 @@ class ValidatedBeforeTheArmMoves(_Session):
             self.assertIn("forced at the end", fh.read())
         self.assertEqual([f for f in os.listdir(self.tmp) if f.startswith("RG-H1")], [])
         arm.close()
+
+
+class PullIn(_Session):
+    """The dead-zone step (``pull_in_check.py``): a limp joint resting outside its EEPROM window, the torque-on,
+    the driver's pull-in wait and tower check, measured per joint, with the servos' dead zones."""
+
+    def _run(self, dead_zone=None, skip_joint2=False):
+        import pull_in_check  # noqa: PLC0415
+        sim = self.sim_arm(present=arm_cases.HOME_TICKS[:5] + (1748,))   # the claw squeezed shut, 300 ticks out
+        if dead_zone is not None:
+            for sid in SIX:
+                sim.servo(sid).db = dead_zone
+        arm = self.arm(sim, tower_kit=True)
+        asked = []
+
+        def ask(prompt):
+            asked.append((prompt, bool(arm.node._torque_on)))
+            if "joint 2" in prompt:
+                if skip_joint2:
+                    return "s"
+                sim.force_present(2, 1950)        # laid back on its stop, 98 ticks below its window
+            return ""
+
+        with self.quiet():
+            pull_in_check.run(arm, _args(self.tmp), STARTED, ask=ask)
+        doc, _folder = self.record("PULL-IN")
+        return doc, asked, sim
+
+    def test_one_tick_short_with_the_default_dead_zone(self):
+        doc, asked, sim = self._run(skip_joint2=True)
+        summary = doc["summary"]
+        self.assertEqual(doc["verdict_by_script"], "no_bar")
+        self.assertEqual(summary["dead_zones"], {str(sid): {"cw": 1, "ccw": 1} for sid in SIX})
+        claw = summary["cases"]["claw_closed"]
+        self.assertEqual(claw["before"]["6"]["excess_ticks"], 300)
+        self.assertEqual(claw["after_pull_in"]["6"]["excess_ticks"], 1)
+        self.assertEqual(claw["after_pull_in"]["6"]["side"], "below")
+        self.assertEqual((claw["verdict"], claw["glide_ok"]), ("unjudgeable", False))
+        self.assertEqual(summary["cases"]["joint2_back_stop"], {"skipped": True})
+        self.assertEqual(summary["outside_after_pull_in"], [{"case": "claw_closed", "sid": 6, "excess_ticks": 1}])
+        self.assertIn((bench_arm.LIMP_AT_END, True), asked, "asked before the torque goes off")
+        self.assertEqual([sim.torque(sid) for sid in SIX], [0] * 6)
+        self.assertFalse([w for w in sim.write_log if w.addr < 40], "no EEPROM write")
+
+    def test_without_a_dead_zone_the_glide_is_judged_and_runs(self):
+        doc, _asked, _sim = self._run(dead_zone=0.0)
+        cases = doc["summary"]["cases"]
+        for name in ("claw_closed", "joint2_back_stop"):
+            with self.subTest(case=name):
+                case = cases[name]
+                self.assertEqual((case["verdict"], case["glide_ok"]), ("clear", True))
+                self.assertTrue(all(j["excess_ticks"] == 0 for j in case["after_pull_in"].values()))
+        self.assertEqual(cases["joint2_back_stop"]["before"]["2"]["excess_ticks"], 98)
+        self.assertEqual(doc["summary"]["outside_after_pull_in"], [])
 
 
 class B7(_Session):

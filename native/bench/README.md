@@ -11,8 +11,8 @@ at once; a record that is still refused at the end is not written, its data is k
 `records/phase1/_refused/` (ignored by git — not a record; tell the build session) and the script says where.
 
 Two kinds of session: **the HAT** (sections 1–5: the `diag` firmware, B1, B3, S13c; spec B's B03) and
-**today's V1 on its plain adapter** (sections 6–13: RG-H1, B2, B7, B9, the VR checks; and on today's WSL
-product X7 and the OMX's teleop lag; spec B's B02). The V1 scripts run today's driver code — its probe,
+**today's V1 on its plain adapter** (sections 6–14: RG-H1, B2, B7, B9, the VR checks, PULL-IN; and on today's
+WSL product X7 and the OMX's teleop lag; spec B's B02). The V1 scripts run today's driver code — its probe,
 its torque-on guards, its floor and tower checks, its read tick and its goal writes — extracted from the driver
 file and reused (`lib/driver_ast.py`, `lib/bench_arm.py`), so the bench behaves like the product; the one
 re-typed piece, one iteration of the driver's write loop, is held byte-equal to that loop by a test.
@@ -33,7 +33,7 @@ re-typed piece, one iteration of the driver's write loop, is held byte-equal to 
   then `python -m pip install pyserial esptool==5.6.0` (esptool 5.6.0 is the version in the pinned image); for
   the analysers (`teleop_lag.py`, `x7/x7_analyze.py`) also `numpy==1.26.4`, the server image's.
 - HAT (A) #1, the V1 follower on its bus, the 12 V supply.
-- For sections 6–13: the pilot V1 on its plain adapter (the Waveshare Bus Servo Adapter (A)); for the fall
+- For sections 6–14: the pilot V1 on its plain adapter (the Waveshare Bus Servo Adapter (A)); for the fall
   record and X7 the tower kit; for B7 and B9 a loose STS3215 and a loose STS3250; for OMX-LAG today's OMX
   rig.
 
@@ -147,6 +147,10 @@ floor check; with `--tower-kit` its tower check too: mount the kit for the fall)
 Have the meter on the 12 V input: type its current in amperes and Enter when the script asks (start,
 15 minutes, end) — any line you type during the hold is kept with its time. Ctrl+C ends the hold early;
 the record is still written (and fails the 2-hour bar).
+
+If the HOME glide is refused, the script switches the torque off and says what to do: lift the arm a little
+for the floor or the tower, or — when a joint reads outside its window after the torque-on (section 14) — which
+joint to move and which way (the claw: open it a little).
 
 Then the limp fall, three times (HOME, the observation pose, a far reach at the zone's edge): the script
 drives the arm there, tells you which way the driver expects it to fall, and waits. Start the 60 fps video,
@@ -263,6 +267,34 @@ python native/bench/teleop_lag.py omx-lag/run1 omx-lag/run2 omx-lag/run3 --arm-s
 ```
 
 No bar: the per-joint lag, its median over the joints and the p95 are the baseline the V1's is judged against.
+
+## 14. PULL-IN — a joint left outside its window after the torque-on (`pull_in_check.py`)
+
+Why: a limp joint can rest a few ticks outside its EEPROM window against a hard stop (the claw squeezed shut,
+joint 2 laid back on its stop). The torque-on pulls it in, but a servo stops within its dead zone of its target
+(registers 26/27; provisioning never writes them, the factory value is 1 tick), so it may end **one tick
+outside** the window. On the camera tower today's driver then cannot judge the activation glide and refuses it
+(„die Lage des Arms kann gerade nicht beurteilt werden"). The simulator shows exactly that; this step measures
+whether the real servos do. Do it before RG-H1's falls, with or without the tower kit mounted (the check is
+the driver's, against the tower's contract place).
+
+```
+python native/bench/pull_in_check.py --bench --port COM7 --arm-serial V1-0001
+```
+
+1. When asked, close the claw fully by hand and let it rest squeezed shut; nothing else touches the arm. Enter.
+   The script energises (Goal = Present, the driver's way), lets the driver's pull-in wait run, and asks the
+   driver's tower check. A clear verdict glides to HOME (the activation glide: hand near the 12 V switch).
+2. It asks before the torque goes off; support the arm.
+3. When asked, lay joint 2 back onto its rear stop by hand (the upper arm leaning back) and let it rest; Enter.
+   Type `s` if it cannot reach that stop. The same measurement follows.
+
+What the record holds, and what to look at: every servo's dead zone (registers 26 and 27); per case each
+joint's tick and how many ticks it lies outside its window **before** the torque-on and **after the pull-in**
+(the reading the tower check judged), the goal each servo held after the torque-on, and the verdict (`clear`,
+`unjudgeable`, `refused`, `floor_refused`). `outside_after_pull_in` lists every joint still outside after the
+pull-in: any entry there is the product risk, measured. No bar — tell the build session the result; changing
+the driver is your decision.
 
 ## After the session
 

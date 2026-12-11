@@ -92,8 +92,9 @@ stillness wait and at most two retries are spec C's C5-02) and C3 (a pluggable r
 STATE-clocked, `sys.setswitchinterval(0.0005)`, a `RealProcess` timing test; B17's X12 measures both, BC-4, OD-E4).
 **OD-E6** — no `Acceleration` cell moves to 254 before C1 is in force and the chunk-join fix is in (F2: the shared `chunked_publish` starts every chunk after the first at the previous goal, on `main` for both products — built on `fix/dpr-motion-joins`, `d334791c`, not merged when this was written; spec C's C6-01b then sends one message per move in the app);
 §5, §9 and appendix protocol §5.2 say so.
-**N7 (O10 decided)** — B16's compiled scope becomes {TELEOP, PROGRAM} in the first build after X11 shows 0 false
-trips on 50 grasp and descend legs (BC-6); SETPOINT stays off; B16, §5, §9, appendix proofs X11. **From round 2's
+**N7 (O10 decided; its scope answered by the owner as M5 = (a))** — B16's compiled scope becomes {TELEOP, PROGRAM},
+covering every moving arm motion (programs, the jog, replays of recorded takes (hand-guided contact takes included), the manual home glide, and the activation and sync glides), in the first build after X11 shows 0 false trips on all of
+them (180 legs, BC-6); SETPOINT stays off; B16, §5, §9, appendix proofs X11. **From round 2's
 builders:** B02 (built, `5040a007` on `feat/native-r2-b02`, not merged when this was written) provides
 `test_native_bench_teleop_lag.py::KnownLag::test_recovers_37ms`, so B17 names another failing test; X7's „an
 executed path equal to the commanded one gives 0" holds to the measure's resolution only (`sweep` ≤ 0.5 mm, `d_min` 0
@@ -1748,15 +1749,16 @@ class per test module (`…RealProcess…`) with loose bounds (± 200 ms, p99 on
   |ω| ≤ 0.05 rad/s; simulated, the acceleration it sees while armed in teleop is 6.8 rad/s² at Acc 50, 16.6 at Acc 254,
   29.1 with the tracker under `vc` — TELEOP is where the stop is on by default, O10); **owner sign-off of the collision
   stop and the O10 scope decision**.
-  **Revision 10 — O10 decided (owner N7, 2026-12-11; reviewer E's OD-E3; IDEA-B1 item 5):** programs are where an
-  autonomous arm needs the stop most, so the compiled scope becomes **{TELEOP, PROGRAM}** — the generated constant
+  **Revision 10 — O10 decided (owner N7, 2026-12-11; its scope answered as M5 = (a) the same day; reviewer E's OD-E3;
+  IDEA-B1 item 5):** the stop covers every moving arm motion — programs, the jog, replays of recorded takes (hand-guided contact takes included), the manual home glide, and the activation and sync glides — so the
+  compiled scope becomes **{TELEOP, PROGRAM}**. On the board PROGRAM is MOVING/STOPPING, which every rail message enters — whatever `purpose` the arm link tags a TRAJ with (`program`, `home`, the sync glide's) —, so the scope is keyed on the board's mode and covers every TRAJ. The generated constant
   `arm_spec.COLLISION_SCOPE_COMPILED`, today `('teleop',)`, becomes `('teleop', 'program')` in the first build after
-  X11 has shown **0 false trips on 50 grasp and descend legs** of Roboter-Studio programs (BC-6, appendix proofs
-  X11) and the owner has signed the stop with that record; compiled, so no PC can run a program without it. Until
+  X11 has shown **0 false trips on all of them** (appendix proofs X11: 180 legs in seven classes, BC-6) and the
+  owner has signed the stop with that record; compiled, so no PC can move the arm without it. Until
   then the default stays {TELEOP} and `COLLISION_SCOPE_ADD` may still add PROGRAM. **SETPOINT stays off** (not
   decided: reviewer E recommends it next — a trip there would end the run, R18 —, IDEA-B1 item 5 kept it off
-  because a policy presses objects on purpose; trigger in §5). If the grasp and descend legs cannot reach 0 false
-  trips, the next option is a planned-contact window (the engine marks the end of a descend or a close as planned
+  because a policy presses objects on purpose; trigger in §5). If the contact legs — the programs' grasps and
+  descends, the hand-guided contact replays — cannot reach 0 false trips, the next option is a planned-contact window (the engine marks the end of a descend or a close as planned
   contact): a protocol addition, ask-first, not part of this package. Spec C's C5-03 handles a trip in PROGRAM.
 - **layers** native-firmware/core, native-protocol, native-bench, tests. **files.may** `native/firmware/**`,
   `native/protocol/**` (no bootstrap layout change), `native/bench/b6_*`, `robotis_ai_setup/tests/test_native_collision*.py`,
@@ -1773,7 +1775,8 @@ class per test module (`…RealProcess…`) with loose bounds (± 200 ms, p99 on
   `Latches` extended to `COLLISION`);
   `Names::test_latch_and_event_names_match_spec_c` (`COLLISION`, `collision`; FX-C12);
   revision 10 (N7): `Detector::test_program_scope_follows_the_compiled_constant` (with
-  `COLLISION_SCOPE_COMPILED = ('teleop', 'program')` a contact in MOVING trips at cycle 15 ± 1, the path stops
+  `COLLISION_SCOPE_COMPILED = ('teleop', 'program')` a contact in MOVING — for a TRAJ of every `purpose` the arm link
+  sends (`program`, `home`, the sync glide's; owner M5 = (a)) — trips at cycle 15 ± 1, the path stops
   and relaxes in place, latch `COLLISION`, event `collision`; with today's `('teleop',)` the same contact in MOVING
   does not trip unless CONFIG added PROGRAM; SETPOINT never trips unless CONFIG adds it).
 - **failing test** `GravityModel::test_c_matches_driver_limp_gravity_torques`.
@@ -1959,7 +1962,7 @@ first time the release key signs anything), the committed `SIGNED-MANIFEST.json`
 | `Acceleration` 254 in TELEOP/SETPOINT (revision 6) | X1 finds a `vc`-like planner and X8 passes; then the owner's sign-off (MD5); revision 10 (OD-E6): only after B14's C1 and the chunk-join fix (F2 in the shared `chunked_publish`, both products; spec C's C6-01b in the app) |
 | The relay clocked by the board's STATE (`RELAY_TICK = 'state'`) — revision 10 | B17's X12/BC-4 shows the timer variant failing and the STATE-clocked one passing (OD-E4) |
 | SETPOINT (Cloud-Inferenz) in the collision scope — revision 10 | the owner asks after PROGRAM has run without a false trip (O10's second half; reviewer E recommends it next, IDEA-B1 item 5 kept it off) |
-| A planned-contact window in the collision detector — revision 10 | X11's grasp and descend legs show false trips that the fit cannot remove (N7); ask-first |
+| A planned-contact window in the collision detector — revision 10 | X11's contact legs (the programs' grasps and descends, the hand-guided contact replays) show false trips that the fit cannot remove (N7, M5); ask-first |
 | The tracker switched on in a shipped build (built and verified in B08, off) | X1's rule (`none`-like → on; `vc`-like → on if E0 fails X4, else only with X12 ≤ 1 tick and a clean X11) and the owner's sign-off (MD6) |
 | The tracker brake for MODE HOLD instead of HOLD_COMMANDED | X1 finds `none` and the owner prefers the softer stop (MD7) |
 | A tempo cap near the tower, MOVING at `Acceleration` 254, or a dynamics term in the tower guard's allowance | X7 fails (MD14); each ask-first; MOVING at 254 also only after the chunk-join fix (revision 10, OD-E6: F2 in the shared `chunked_publish`), and with reviewer E's m5 in view: MOVING's points are a 30 fps quintic sampling that the board interpolates linearly at 100 Hz, so at 254 the commanded velocity steps every 33 ms — generate MOVING at 100 fps (or carry velocities) before that cell moves |
@@ -2559,7 +2562,7 @@ owes") at `41d44ded`; this section is the contract B14 and spec C build on (revi
 | A board whose arm spec differs from the app's is refused (`ARM_SPEC`, `schema_mismatch`; `arm_spec_missing` after three misses) | B08, B13a (built) | **Approved: owner D6, 2026-12-08** — a refusal, never a motion |
 | A boot that adopts a torqued arm latches `RESTART_HOLD` | B08 | Architect correction of the review (FX-C3b): it adds a refusal, never a motion; listed for the owner's B09 sign-off |
 | `link_stale` — no TRAJ or MODE TELEOP/SETPOINT without a heartbeat of the current session younger than `T_LINK` | B08 | Architect correction of the review (FX-C5): adds a refusal, never a motion; listed for the owner's B09 sign-off (revision 8) |
-| Collision gating (a V1 collision stop) and its scope | B16 | In principle; **O10 decided 2026-12-11 (N7): {TELEOP, PROGRAM} compiled in once X11 shows 0 false trips on 50 grasp and descend legs (BC-6); SETPOINT stays off.** The stop itself still needs the owner's sign-off on B6's and X11's records |
+| Collision gating (a V1 collision stop) and its scope | B16 | In principle; **O10 decided 2026-12-11 (N7; scope M5 = (a)): {TELEOP, PROGRAM}, i.e. every moving arm motion (programs, the jog, replays of recorded takes (hand-guided contact takes included), the manual home glide, and the activation and sync glides), compiled in once X11 shows 0 false trips on all of them (180 legs, BC-6); SETPOINT stays off.** The stop itself still needs the owner's sign-off on B6's and X11's records |
 | The teleop handover bound tied to TELEOP's register, the leader-stillness rule and the retries (B14 C1, C2; spec C C5-02) | B14 | **Decided: owner N2, 2026-12-11** — a stricter refusal at 254, never a motion; 0.30 rad unchanged while every cell is 50 |
 | Damping mode writes | none | **Dropped** (owner R5 replaced the damped release; register 40 takes {0, 1} in every variant) |
 | Link-loss behaviour | B08/B09 | Decided (PLAN §2.4); sign-off after B4 |
@@ -3156,7 +3159,7 @@ Robotics and AI, 2020) — on a UR10e the accuracy of the identified model matte
 | 2 | Inertia term and a speed-dependent threshold | A momentum-observer-style inertia term (the 5-joint M(q) is cheap in float32) lets the hard 0.05 rad/s gate become a threshold that grows with speed, so an impact while moving is caught. The gate is never dropped without the inertia term (every acceleration would trip) | B6 gains moving-impact runs (spring-gauge contacts at 3 speeds) and the 30-min soak repeated with the gate replaced | B16, appendix protocol §7.4, appendix proofs B6 |
 | 3 | Servo-response tracking stop | B15's fixed rule (300 ticks ≈ 26° of lag for 0.5 s) is replaced by a model of the servo's own position loop (goal, `Goal_Speed` 2840, `Acceleration` 50, its lag) that trips on a speed-dependent deviation within ≈ 100 ms; it covers programs and inference, where the collision stop is off by default. **Revision 6 note (owner 2026-12-02, MD10):** evaluated on bench data under the executor that ships — the register is 50 until X1 and may become 254 in TELEOP/SETPOINT (MD5), and the model must use the planner X1 identifies; it needs a goal that does not race far ahead of the arm, which the tracker gives (goal − arm 60 / 45 ticks at normal timing, 124 / 82 at a far start, simulated) and the board generator at `Acceleration` 254 at normal timing too (120 / 92; 326 at a far start); the simulated figures ignore gravity offsets (X2) | B5/VR12 records; the model fitted per servo model (777, 2825); X1, X2 | B15, appendix protocol §7.2 |
 | 4 | Lower torque caps where gravity allows | Inherent force limiting in every mode, without any detection: a per-joint `Max_Torque_Limit` below 800 on joint 1 (base) and joint 5 (wrist roll), possibly joint 4; the claw's value finished by VR5 | Per-joint torque budgets (peak current in fast teleop and in programs) from B6 and RG-H1. The provisioning tool, `arm_spec.py` and §6.2's exact-equality fingerprint move together | B11, B07a, `arm_spec.py` |
-| 5 | Programs in scope (**decided 2026-12-11, owner N7: after X11's 50 grasp and descend legs show 0 false trips; B16 revision 10**) | The compiled scope becomes {TELEOP, PROGRAM}; SETPOINT (Cloud-Inferenz) stays off, because a policy presses objects on purpose and Rule §2 runs inference raw | B6's soak run with typical Roboter Studio programs (grasps; a Position taught touching the table): 0 false trips | O10 (owner), B16, spec C C5-03's mode table |
+| 5 | Programs in scope (**decided 2026-12-11, owner N7 with M5 = (a): every moving arm motion, after X11's 180 legs show 0 false trips; B16 revision 10**) | The compiled scope becomes {TELEOP, PROGRAM}; SETPOINT (Cloud-Inferenz) stays off, because a policy presses objects on purpose and Rule §2 runs inference raw | B6's soak run with typical Roboter Studio programs (grasps; a Position taught touching the table): 0 false trips | O10 (owner), B16, spec C C5-03's mode table |
 | 6 | A fit per kit | A short fit run at kit assembly re-fits each kit's offsets d and friction b (gears differ from servo to servo) and stores them on the board | The spread of a, b, c, d across at least two arms in B6; where the per-kit values live (NVS, signed record) | B11 (`KIT-ASSEMBLY.md`), B16 |
 
 **Not proposed:** a learning-based detector (not verifiable as a safety function today); external sensing such as a

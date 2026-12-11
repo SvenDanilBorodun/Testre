@@ -45,8 +45,8 @@ raw X‖Y (B03's spec correction); `bench` needs B12 to add the `bt` component. 
 §3.8: `I_REPLY`'s teleop_prepare payload gains `leader_speed f64[6]` (B14's C2, owner N2). §5.2: no cell of the
 per-mode register table moves to 254 before B14's C1 (the handover bound follows the register) and the chunk-join
 fix are in (owner OD-E6). §5.6 and §6.5: the handover bound is B14's C1, one rule (0.30 rad while every cell is 50).
-§7.4: the compiled collision scope becomes {TELEOP, PROGRAM} in the first build after X11 passes on 50 grasp and
-descend legs (owner N7, O10 decided); SETPOINT stays off. No frame layout of protocol 1 changed beyond §3.8's field
+§7.4: the compiled collision scope becomes {TELEOP, PROGRAM} — every rail message, so every moving arm motion — in
+the first build after X11 passes on all 180 legs (owner N7, O10 decided, scope M5 = (a)); SETPOINT stays off. No frame layout of protocol 1 changed beyond §3.8's field
 (B18 has not frozen it).
 
 ---
@@ -1011,8 +1011,10 @@ depends on it any more. **Register 40 receives only {0, 1} in every variant** (t
 - Scope: armed in a mode only if the mode ∈ scope; compiled default {TELEOP}; CONFIG `COLLISION_SCOPE_ADD` may add
   SETPOINT and/or PROGRAM (= MOVING/STOPPING), never remove (O10 decides the compiled default). **Revision 10 (owner
   N7, O10 decided):** the compiled default is the generated `arm_spec.COLLISION_SCOPE_COMPILED`, today `('teleop',)`;
-  it becomes `('teleop', 'program')` in the first build after X11 shows 0 false trips on 50 grasp and descend legs
-  (appendix proofs X11, BC-6) and the owner's sign-off; SETPOINT stays off. A changed constant changes the `ARM_SPEC`
+  it becomes `('teleop', 'program')` in the first build after X11 shows 0 false trips on all 180 legs of every
+  moving arm motion (appendix proofs X11, BC-6; owner M5 = (a)) and the owner's sign-off; SETPOINT stays off.
+  PROGRAM is MOVING/STOPPING, which every TRAJ enters whatever the arm link's `purpose` tag (`program`, `home`, the
+  sync glide's), so the scope covers every rail message: programs, the jog, replays of recorded takes (hand-guided contact takes included), the manual home glide, and the activation and sync glides. A changed constant changes the `ARM_SPEC`
   hash, so the arm link and the board always agree on it.
 - Trip: source frozen (setpoints ignored, queue cleared), goal := measured (torqued joints), re-captured at +0.35 s and
   +0.70 s (the OMX `RELAX_RESEND_EVERY_S`, `RELAX_SENDS` 3, without the DDS delay `RELAX_DELAY_S`, which was a ROS

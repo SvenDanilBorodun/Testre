@@ -2852,8 +2852,9 @@ hold equal; `OWNER-CI-REASK` is gone. The id is kept here only so that older ref
   the limp leader to the follower's pose (the modal's own instruction); within the handover bound (spec B B14's C1)
   on all six joints `teleop_on()` needs no glide, and the student drives the follower clear by teleop; farther
   away the sync glide is planned and, if refused too, answers its sentence and the modal stays.
-- **dependsOn** C5-02 · **externalGates** `B-BENCH-COLLISION`, `O10` (decided 2026-12-11, owner N7: {TELEOP, PROGRAM}
-  compiled into the board once X11 passes on 50 grasp and descend legs — this package does not wait for X11),
+- **dependsOn** C5-02 · **externalGates** `B-BENCH-COLLISION`, `O10` (decided 2026-12-11, owner N7 with M5 = (a):
+  {TELEOP, PROGRAM}, every moving arm motion, compiled into the board once X11 passes on all 180 legs — this package
+  does not wait for X11),
   `OWNER-SIGNOFF-COLLISION`
 - **layers** native-engine, 5 (safety path)
 - **files.may** `PKG/safety/collision_monitor.py`, `PKG/robot_profiles.py` (the one field),
@@ -2866,22 +2867,26 @@ hold equal; `OWNER-CI-REASK` is gone. The id is kept here only so that older ref
 - **acceptance** (1) A board stop during a recording take discards exactly that take and the session
   resumes on the same dataset after recovery (the existing seamless-resume assertions, on the V1
   path). (2) The one-shot timers of the recovery are created with no `callback_group=` (R2). (3) Revision 10
-  (owner N7, O10 decided): a board `collision` event that arrives while a program, a manual drive, an activation or
-  sync glide or a cloud run owns the arm — possible in MOVING once the board's compiled scope holds PROGRAM (spec B
-  B16), never in SETPOINT — is routed to the arm-fault path (C4-09's `events.py`; C6-01's `ArmFaultMixin` then ends
+  (owner N7, O10 decided; scope M5 = (a)): a board `collision` event that arrives while any moving arm motion owns
+  the arm — a program, the jog, a replay of a recorded take (a hand-guided contact take included), the manual home
+  glide, the activation or the sync glide; all are rail messages, so all are the board's PROGRAM (MOVING/STOPPING)
+  once its compiled scope holds PROGRAM (spec B B16); a cloud run is SETPOINT, never in scope — is routed to the
+  arm-fault path (C4-09's `events.py`; C6-01's `ArmFaultMixin` then ends
   the owner in German with spec B's `collision` sentence and every later arm motion is refused `latched` until a new
-  activation, C6-01 acceptance (9)), never into the modal flow, whose step 2 is teleop's (`CollisionModal.js` is not
+  activation, C6-01 acceptance (9); an activation or sync glide ends that activation `failed` with the sentence, C4-09's
+  latch rule and C5-02's `leader-enable` answer), never into the modal flow, whose step 2 is teleop's (`CollisionModal.js` is not
   edited): `test_board_collision_fsm.py::test_a_collision_outside_teleop_is_an_arm_fault_not_the_modal` — on a soft
-  board compiled with `COLLISION_SCOPE_COMPILED = ('teleop', 'program')`, a trip during a fake program reaches
-  `events.py`'s fault path, `COLLISION(7)` is not published and no take is discarded. (4) Nothing here changes a
+  board compiled with `COLLISION_SCOPE_COMPILED = ('teleop', 'program')`, a trip during a fake program, a jog, a
+  replay, the manual home glide, the activation glide and the sync glide (parametrised) reaches `events.py`'s fault
+  path, `COLLISION(7)` is not published and no take is discarded. (4) Nothing here changes a
   sample (the trip discards). (5) `test_board_collision_fsm.py::test_a_refused_recovery_glide_keeps_the_modal_and_force_resume_syncs_from_the_current_pose`
   (F-24): with a start pose the tower rung refuses, `HOME_FOLLOWER` answers the planner's sentence
   and the link sees no `traj`, no `torque_off` and no `clear_latch`; `FORCE_RESUME_TELEOP` with the
   leader within the handover bound (0.30 rad while every register cell is 50; revision 10) sends `clear_latch({'collision'})` and `teleop_on()` and no `traj`; with the
   leader far and the sync glide refused it answers that sentence and clears nothing.
-- **Default / alternative.** Revision 10 (owner N7): the scope is the board's compiled constant — `{TELEOP}` until
-  X11 has shown 0 false trips on 50 grasp and descend legs, `{TELEOP, PROGRAM}` in the first build after it (spec B
-  B16); the bridge sends no `collision_scope_add`, and a trip outside TELEOP takes acceptance (3)'s arm-fault path.
+- **Default / alternative.** Revision 10 (owner N7, scope M5 = (a)): the scope is the board's compiled constant —
+  `{TELEOP}` until X11 has shown 0 false trips on all 180 legs of every moving arm motion, `{TELEOP, PROGRAM}` in the
+  first build after it (spec B B16; PROGRAM covers every rail message); the bridge sends no `collision_scope_add`, and a trip outside TELEOP takes acceptance (3)'s arm-fault path.
   SETPOINT stays out (O10's second half; main file §5's row with its trigger).
 - **Failing test** `SRV/test/test_board_collision_fsm.py::test_a_board_stop_discards_the_take_and_opens_the_modal`.
 - **risk** high · **lenses** correctness, delivery, regression

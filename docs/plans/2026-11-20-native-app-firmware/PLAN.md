@@ -26,8 +26,8 @@ gap, behind a cross-version training fence (N3); a resumed dataset keeps its own
 a per-frame timing column (N5). Cameras are bound to their device link and the capture is made faithful (N1; spec C
 C4-10b, C4-10c). The teleop handover bound follows the servos' acceleration register and the sync glide waits for a
 still leader (N2). A move is one rail message and „Stopp" stops along the path (N4). **O10 is decided:** the collision
-stop also covers programs once the X11 bench run shows no false trips on grasp and descend legs; Cloud-Inferenz stays
-outside it (N7). F-11, device names, exact decode goldens and the Cloud-Inferenz upload rule follow the measurements
+stop also covers every moving arm motion — programs, the jog, replays of recorded takes (hand-guided contact takes included), the manual home glide, and the activation and sync glides — once the X11 bench run
+shows no false trips on all of them; Cloud-Inferenz stays outside it (N7; the scope is the owner's answer (a)). F-11, device names, exact decode goldens and the Cloud-Inferenz upload rule follow the measurements
 (N8). The same day the owner decided F9 without a measurement gate: inference drives the arm exactly as recording
 did, the two-row message on every robot (the OMX in 2.41.10). The fleet (2.41.10) and the cloud (v3.0.1) get their
 own fixes outside this plan.
@@ -138,7 +138,7 @@ Student PC (Windows 11 x64)                               Arm kit
 | Link loss in teleop | Stop and hold after about 1 s; teleop resumes **only by a student action and a sync glide**. [owner] |
 | A goal far from the last one (after a PC stall; teleop and inference) | **Executed as is**, shaped only by the servos' speed and acceleration registers (as the OMX and LeRobot do). The collision stop and the tracking watchdog are the floor. [owner] Kept on 2026-12-02 (`SPEC-DECISIONS.md` MD6) until the board tracker is switched on after hardware gate X1; from then on such a goal is executed through the tracker's per-joint limits. |
 | New firmware guard | Continuous watchdog, thresholds from bench data: a **wrong-way runaway** (error over half a turn the long way) **torques that joint off** (as the post-energise abort today); a **tracking error while moving stops and holds** the arm. [owner] |
-| Collision stop | Gravity-compensated residual on the follower's board; recovery stays the two-step flow, step 1 glides to the **V1 HOME**. [owner] **Scope: decided 2026-12-11 (O10, owner N7) — teleop and recording, and also programs and manual moves once the X11 bench run shows 0 false trips on 50 grasp and descend legs; Cloud-Inferenz stays outside it.** |
+| Collision stop | Gravity-compensated residual on the follower's board; recovery stays the two-step flow, step 1 glides to the **V1 HOME**. [owner] **Scope: decided 2026-12-11 (O10, owner N7, answer (a)) — teleop and recording, and also every moving arm motion — programs, the jog, replays of recorded takes (hand-guided contact takes included), the manual home glide, and the activation and sync glides — once the X11 bench run shows 0 false trips on all of them; Cloud-Inferenz stays outside it.** |
 | Tower and table in teleop and Cloud-Inferenz | **Unguarded, as Rule §2 says for the OMX** (collision stop only). The **sync glide** at teleop start is planned by the engine through the floor ladder and the tower guard, like the home glide. [owner] |
 | Orderly end (app close, „Stoppen“) | The engine **glides the arm to a rest pose on the table, away from the tower, then torques off**; if that glide is refused: the tower question, then torque off. The rest pose joins the fixture contract. [owner] |
 | Damping mode | May be written on the bench only. [owner] |
@@ -214,7 +214,7 @@ No school depends on the product yet (pilot only), school PCs are mostly open, t
 | O5 | Wrist camera | Model, mount, cable route, effect on the claw's reach, the tower guard's arm model and the clip-on calibration target. | Design + bench. |
 | O7 | Follower supply size, HOME pose | Wait for the bench. | Bench power test, RG-H1. |
 | O8 | Teleop lag through the PC | Unmeasured on a slow Windows laptop. | Teleop-lag bench. **Fallback decided: the leader on the follower HAT's bus (ids 11–16), teleop on the board.** [owner] |
-| O10 | Collision-stop scope | Teleop and recording only (as the OMX), or also programs, manual moves, Cloud-Inferenz. | **Decided 2026-12-11 (owner N7):** programs and manual moves join after X11 shows 0 false trips on 50 grasp and descend legs; Cloud-Inferenz stays outside (a later question). |
+| O10 | Collision-stop scope | Teleop and recording only (as the OMX), or also programs, manual moves, Cloud-Inferenz. | **Decided 2026-12-11 (owner N7, answer (a)):** every moving arm motion — programs, the jog, replays of recorded takes (hand-guided contact takes included), the manual home glide, and the activation and sync glides — joins after X11 shows 0 false trips on all of them; Cloud-Inferenz stays outside (a later question). |
 | O11 | Sandbox fallback | Only if S1–S5 fail. | Confirm the failure first, then the owner decides (Blockly only, WASM, …). |
 
 Settled since `VERIFICATION.md`: O3 (plain HTTP accepted), O6 (no custom board), O9 (chunk blending kept).

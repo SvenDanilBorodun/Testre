@@ -112,8 +112,10 @@ C4-10c and C6-01b.
   `latched` until `/edubotics/activate`; an activate while the key is still held fails with the
   sentence of `stop_key_held`. (8) On a kit without a leader (owner R6) every case above passes
   unchanged, and leader-mode Vormachen is not offered (`has_leader` false at the bridge). (9) Revision 10 (owner
-  N7): a `collision` event in the middle of a program, a jog and a replay — in MOVING, once the board's compiled
-  scope holds PROGRAM (spec B B16; tested on a soft board compiled so) — ends each exactly like `stop_key`, with spec
+  N7, scope M5 = (a)): a `collision` event in the middle of a program, a jog, a replay of a recorded take (a
+  hand-guided contact take included) and the manual home glide — every rail message is the board's PROGRAM, in scope
+  once its compiled scope holds PROGRAM (spec B B16; tested on a soft board compiled so) — ends each exactly like
+  `stop_key` (the activation and sync glides fail their activation, C5-03 (3)), with spec
   B's `collision` sentence, every later arm motion refused `latched` until `/edubotics/activate`; the CollisionModal
   does not open (C5-03 acceptance (3)).
 - **Failing test** `native/tests/test_studio_on_bridge.py::test_a_board_abort_fails_the_program_in_german`.

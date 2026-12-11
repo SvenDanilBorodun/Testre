@@ -218,7 +218,7 @@ Five zero-trust reviewers (A cameras, B recording and Daten, C training, D infer
 | N5 | A per-frame timing column `edubotics.timing` in V1 datasets from the first (reviewer B's OD-B3) | — | spec C C5-01 |
 | N6 | A resumed dataset keeps its own encoder profile; no new refusal (reviewer B's OD-B4) | CAMERA-DESIGN §4.3's refusal across profiles | spec C C5-00 |
 | OD-B1 | The per-episode checkpoint (the fleet's F1) proven in the native recorder | — | spec C C5-01 |
-| N7 = O10 | PROGRAM joins the board's compiled collision scope after X11 shows 0 false trips on 50 grasp and descend legs (reviewer E's OD-E3); SETPOINT stays off; a trip outside TELEOP is an arm fault | O10 open | spec B B16, appendix protocol §7.4, appendix proofs X11; spec C C5-03, C6-01 |
+| N7 = O10, scope M5 = (a) | The collision stop covers every moving arm motion — programs, the jog, replays of recorded takes (hand-guided contact takes included), the manual home glide, and the activation and sync glides — through the board's PROGRAM scope (MOVING/STOPPING, which every rail message enters, whatever its `purpose`); it switches on only after X11 shows 0 false trips on all of them (180 legs in seven classes; reviewer E's OD-E3, the owner's answer M5 = (a) of 2026-12-11); SETPOINT stays off; a trip outside TELEOP is an arm fault | O10 open | spec B B16, appendix protocol §7.4, appendix proofs X11; spec C C5-03, C6-01 |
 | N8 | F-11 as spike S12 measured it (wildcards bind beside `127.0.0.1:P` but receive none of its requests; `localhost` tries `::1` first; the host uses `127.0.0.1`); Windows device names refused by `dataset_paths.confine` (S9); exact decode goldens instead of R21's ±1 (reviewer D's Q19, MINOR-3); OD-CAM-2's upload rule with the re-encode off the timer thread (MINOR-1); OD-CAM-6 accepted | R21's ±1; „always q90" | spec C Appendix 4 B2, C5-05, C4-05, Appendix 1 R21, C5-07, C5-00 |
 | OD-E4 | The relay's clock: measure the timer and the STATE-clocked variant in X12/BC-4, ship the one that passes | the timer by spec | spec B B14, B17, appendix proofs X12 |
 | OD-E5 | On-board teleop stays conditional on B17's lag; `O8.json` adds its non-lag gains and its bus-fault cost | — | spec B B17 |
@@ -251,7 +251,7 @@ stands.
   (`teleop_prepare`'s `leader_speed_rad_s`, `teleop_on`'s bound), §9 (two rows changed, one added).
 - **Spec B appendix protocol** — header; §3.8 (`leader_speed f64[6]`), §5.2 (OD-E6 in two cells), §5.6 and §6.5 (the
   bound), §7.4 (the compiled scope).
-- **Spec B appendix proofs** — header; §2.1 X7, X11 (50 grasp and descend legs, BC-6), X12 (BC-4); §3.3 (run 2, run 1's
+- **Spec B appendix proofs** — header; §2.1 X7, X11 (180 legs of every moving arm motion, BC-6, M5 = (a)), X12 (BC-4); §3.3 (run 2, run 1's
   two findings, the `S-CAM` rows); §4.2 (O5's procurement rule).
 - **Spec C main** — header; §3.1 (S7, S16, S12, S10/S9, collision, teleop-lag rows); §4.1 (three gate ids,
   `OWNER-CI-EDIT`'s list); §4.2 (C4-10b, C4-10c, C5-00, C6-01b rows; C4-11, C5-01, C5-03, C7-01 rows); §5 (the stop
@@ -279,13 +279,15 @@ stands.
   C5-00, the garbage frame after the preamble, how CRF 30 is observed and the fixture's tolerance, C7-03's
   loopback measurement, C7-11's and Appendix 3's citations, F9 in progress with the owner's clause and the companion
   commit, reviewer E's m5 in the MOVING row, the counts here and the reset of `last_stop_was_on_path`). M5 (N7's
-  scope) waits for the owner's answer.
+  scope): the owner answered (a) — every moving arm motion (programs, the jog, replays of recorded takes (hand-guided contact takes included), the manual home glide, and the activation and sync glides), on only
+  after X11 shows 0 false trips on all of them; X11's leg list, B16, appendix protocol §7.4, C5-03 (3), C6-01 (9),
+  Appendix 3's collision row, PLAN's row and O10 say so; SETPOINT stays out.
 
 ## Ideas recorded for later (not decisions)
 
 | # | Idea | Where it is | When it is decided | By |
 |---|---|---|---|---|
-| IDEA-B1 | Six upgrades of the V1 collision stop: current as the signal, an inertia term with a speed-dependent threshold, a servo-response tracking stop, lower torque caps where gravity allows, programs in scope (Cloud-Inferenz stays off), a fit per kit. **Item 5 decided 2026-12-11 (owner N7): programs join the compiled scope after X11; Cloud-Inferenz stays off** | spec B §15, pointers in B15 and B16 | when B15/B16 come up, with the B6 data each item names, before B18 freezes protocol 1; each yes is a Rule §2 sign-off. **Item 3 since 2026-12-02 (MD10):** evaluated on bench data (B5, X2's gravity offsets) under the executor that ships; it needs a goal that does not race far ahead of the arm, which the tracker gives, and the board generator at `Acceleration` 254 at normal timing too (research §4.3) | owner recorded it (2026-11-29) |
+| IDEA-B1 | Six upgrades of the V1 collision stop: current as the signal, an inertia term with a speed-dependent threshold, a servo-response tracking stop, lower torque caps where gravity allows, programs in scope (Cloud-Inferenz stays off), a fit per kit. **Item 5 decided 2026-12-11 (owner N7, scope M5 = (a)): every moving arm motion joins the compiled scope after X11; Cloud-Inferenz stays off** | spec B §15, pointers in B15 and B16 | when B15/B16 come up, with the B6 data each item names, before B18 freezes protocol 1; each yes is a Rule §2 sign-off. **Item 3 since 2026-12-02 (MD10):** evaluated on bench data (B5, X2's gravity offsets) under the executor that ships; it needs a goal that does not race far ahead of the arm, which the tracker gives, and the board generator at `Acceleration` 254 at normal timing too (research §4.3) | owner recorded it (2026-11-29) |
 | IDEA-C1 | Reuse rclpy's own scheduler (`executors.py`, `callback_groups.py`, `task.py`, unchanged) over a thin layer of our own, instead of writing one; prove the thin layer against real rcl and the scenarios under load (risk K1) | spec C §15, pointer in C4-04 (Appendix 5) | when C4-04 comes up, after its probe (r01–r11 over a stand-in layer) | owner recorded it (2026-11-29) |
 | IDEA-C2 | One observation rule (LeRobot's) for recording and inference — owner decisions D1–D8 of `docs/plans/2026-11-30-dataset-fidelity/` (leader not interpolated, resume across rules refused, `grid` default after the no-rig test, recording and inference in one release, WP-1 kept, WP-4 its own spec later) | spec C §15, pointer in C5-01 (Appendix 5) | decided; ships in today's product as 2.41.6 (before the `release/2.41` cut, Q1-D), after the critic re-check of proposal revision 3 | owner decided D1–D8 (2026-11-30) |
 | IDEA-B2 | LeRobot's SO-101 leader recipe as O4's default: STS3215 servos with gentler gearing, mapped one-to-one in calibrated joint space, a two-point claw map | spec B §15 | when O4's mechanical design starts, before B11/B13 fix the leader, after the 12 V question and a ticks-per-turn check | recorded by the conductor at the owner's request (2026-11-30) |

@@ -186,6 +186,48 @@ FINALIZE_FAILED_DE = (FINALIZE_FAILED_PREFIX_DE + ' — die Aufnahme ist unvolls
 FINISH_QUEUED_DE = 'Die Aufnahme wird beendet, sobald die verworfene Episode aufgeräumt ist.'
 
 
+# ── a hard end (F1, 2026-12-11, review D-1/D-2) ───────────────────────────────
+
+# The per-episode checkpoint finalized the episodes saved so far but could not
+# open the dataset again for the next take: the session ends like „Beenden“.
+CHECKPOINT_FAILED_DE = (SOURCE_STOP_PREFIX_DE + 'Nach Episode {n} konnte der Datensatz nicht für '
+                        'die nächste Episode geöffnet werden. Gespeicherte Episoden bleiben '
+                        'erhalten.')
+
+# D-2: the Start of a dataset whose last session never finished (its crash
+# marker) and which the Daten integrity gate finds broken.
+DATASET_INTERRUPTED_DE = ('Die letzte Aufnahme von „{name}“ wurde unterbrochen, bevor der Datensatz '
+                          'sauber abgeschlossen war. So kann er nicht fortgesetzt werden. Öffne den '
+                          'Tab Daten und wähle dort „Reparieren“ – oder wähle einen anderen '
+                          'Aufgabennamen.')
+
+# D-2: the Start could not open an existing dataset (LeRobot raised).
+DATASET_UNREADABLE_DE = ('Der Datensatz „{name}“ auf dem Roboter lässt sich nicht öffnen und kann '
+                         'nicht fortgesetzt werden. Sieh ihn dir im Tab Daten an oder wähle einen '
+                         'anderen Aufgabennamen.')
+
+# The node's one-shot notice after a boot: datasets whose crash marker is still
+# there (the boot's integrity check cleared every intact one).
+INTERRUPTED_SESSIONS_DE = ('Eine frühere Aufnahme wurde unterbrochen und nicht sauber abgeschlossen: '
+                           '{names}. Öffne den Tab Daten und wähle dort „Reparieren“.')
+
+
+def checkpoint_failed_de(episode: int) -> str:
+    return CHECKPOINT_FAILED_DE.format(n=int(episode))
+
+
+def dataset_interrupted_de(name) -> str:
+    return DATASET_INTERRUPTED_DE.format(name=name)
+
+
+def dataset_unreadable_de(name) -> str:
+    return DATASET_UNREADABLE_DE.format(name=name)
+
+
+def interrupted_sessions_de(names) -> str:
+    return INTERRUPTED_SESSIONS_DE.format(names=names)
+
+
 # ── dataset existence and resume (D7, D4) ─────────────────────────────────────
 
 # F4/D7 (round 6): the hub answered, and refused the rig's token. Since 042 the

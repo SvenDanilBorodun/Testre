@@ -77,7 +77,23 @@ class _FakeLeRobotDataset:
         obj.init_args = args
         obj.init_kwargs = kwargs
         obj.create_kwargs = kwargs
+        obj.repo_id = kwargs.get('repo_id')
+        obj.root = kwargs.get('root')
         obj.writer = None
+        obj.added_frames = []
+        return obj
+
+    @classmethod
+    def resume(cls, repo_id, root=None, **kwargs):
+        # Upstream v0.5.1 (public): builds the object with cls.__new__ and runs
+        # NO __init__; its vcodec default is libsvtav1, never the recorder's.
+        kwargs.setdefault('vcodec', 'libsvtav1')
+        obj = cls.__new__(cls)
+        obj.resume_args = (repo_id,)
+        obj.resume_kwargs = dict(kwargs, root=root)
+        obj.repo_id = repo_id
+        obj.root = root
+        obj.writer = _FakeWriter()
         obj.added_frames = []
         return obj
 
@@ -217,6 +233,40 @@ class LeRobotDatasetWrapperBridgeTest(unittest.TestCase):
         w.cancel_streaming_episode()
         self.assertEqual(w.clear_calls, [True])
         self.assertEqual(w.writer.episode_buffer['size'], 0)
+
+    # ---- reopen: the per-episode checkpoint's second half (F1) ----
+
+    def test_resume_applies_the_recording_defaults(self):
+        # LeRobot's resume() defaults to libsvtav1 and no streaming; the
+        # recorder's resume must not silently switch codec or encoder.
+        ds = self.Wrapper.resume('u/x', root='/data/u/x')
+        self.assertTrue(ds.resume_kwargs.get('streaming_encoding'))
+        self.assertEqual(ds.resume_kwargs.get('vcodec'), self.mod.EDUBOTICS_VCODEC)
+        self.assertIsInstance(ds, self.Wrapper)
+        self.assertEqual(ds._robot_type, 'default')
+
+    def test_reopen_resumes_with_the_write_settings_the_dataset_was_made_with(self):
+        # The frame-drop smoke makes its dataset with encoder_queue_maxsize=1 and
+        # hevc: every checkpoint must carry exactly those on.
+        ds = self.Wrapper.create(repo_id='u/x', fps=30, features={}, root='/data/u/x',
+                                 vcodec='hevc', encoder_queue_maxsize=1)
+        again = ds.reopen()
+        self.assertIsInstance(again, self.Wrapper)
+        self.assertIsNot(again, ds)
+        self.assertEqual(again.resume_args, ('u/x',))
+        self.assertEqual(again.resume_kwargs, {
+            'root': '/data/u/x', 'vcodec': 'hevc', 'encoder_queue_maxsize': 1,
+            'streaming_encoding': True})
+        # and the next checkpoint again
+        self.assertEqual(again.reopen().resume_kwargs, again.resume_kwargs)
+
+    def test_reopen_of_a_dataset_opened_by_the_start(self):
+        # The Start opens an existing dataset through __init__.
+        ds = self.Wrapper('u/x', '/data/u/x')
+        ds.repo_id, ds.root = 'u/x', '/data/u/x'
+        again = ds.reopen()
+        self.assertEqual(again.resume_kwargs, {
+            'root': '/data/u/x', 'vcodec': self.mod.EDUBOTICS_VCODEC, 'streaming_encoding': True})
 
     # ---- no-op shims used by the data_manager state machine ----
 

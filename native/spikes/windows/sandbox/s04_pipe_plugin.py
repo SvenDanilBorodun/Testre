@@ -11,7 +11,9 @@ from __future__ import annotations
 
 import os
 
-import pipe_socket_adapter as psa
+import eb_spike_sandbox
+
+psa = eb_spike_sandbox.load("pipe_socket_adapter")
 
 if os.environ.get("EB_S4_BACKEND") == "posix-emulation":
     psa.install(psa.PosixEmulationBackend(), force=True)

@@ -36,8 +36,11 @@ import tempfile
 import threading
 import time
 
+import eb_spike_sandbox
+
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, HERE)
+pipes = eb_spike_sandbox.load("pipes")
+win32 = eb_spike_sandbox.load("win32")
 
 AF_UNIX = getattr(_socket_module, "AF_UNIX", 1)
 SOCK_STREAM = _socket_module.SOCK_STREAM
@@ -140,8 +143,6 @@ class WindowsPipeBackend:  # pragma: no cover - Windows only
     """Named pipes through ``pipes.py``."""
 
     def __init__(self):
-        import pipes
-        import win32
         self.pipes = pipes
         self.sddl = pipes.control_pipe_sddl(win32.current_user_sid())
 
@@ -238,14 +239,12 @@ class _WinConn:  # pragma: no cover - Windows only
         self.end = end
 
     def read_into(self, view, timeout_s):
-        import pipes
         try:
             return self.end.read_into(view, timeout_s)
         except pipes.PipeTimeout:
             raise TimeoutError("timed out") from None
 
     def write(self, data, timeout_s):
-        import pipes
         try:
             return self.end.write(data, timeout_s)
         except pipes.PipeTimeout:

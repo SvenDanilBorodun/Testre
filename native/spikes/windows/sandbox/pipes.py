@@ -20,12 +20,11 @@ from __future__ import annotations
 import ctypes
 import os
 import secrets
-import sys
 import threading
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import eb_spike_sandbox
 
-import win32  # noqa: E402
+win32 = eb_spike_sandbox.load("win32")
 
 PIPE_ACCESS_DUPLEX = 0x00000003
 FILE_FLAG_FIRST_PIPE_INSTANCE = 0x00080000

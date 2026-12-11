@@ -21,7 +21,7 @@ the per-run layout and the contained process.
 
 These are spike results, never the product's rules (revision 7, seam SB2). Everything Win32 runs on
 Windows only; the pure helpers (the command line, the environment block, the grant argument) are held by
-the tests off Windows.
+the tests off Windows, and so is ``spawn``'s sequence, against a recording stand-in of the Win32 API.
 """
 
 from __future__ import annotations
@@ -34,9 +34,9 @@ import sys
 import threading
 import time
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import eb_spike_sandbox
 
-import win32  # noqa: E402
+win32 = eb_spike_sandbox.load("win32")
 
 PROFILE_NAME = "EduBotics.Spike.Sandbox"
 PROFILE_DISPLAY = "EduBotics spike sandbox"
@@ -227,10 +227,10 @@ class Contained:
         w.GetExitCodeProcess(self.pi.hProcess, ctypes.byref(code))
         return code.value
 
-    def kill(self):  # pragma: no cover - Windows only
+    def kill(self):
         win32.api().TerminateProcess(self.pi.hProcess, 9)
 
-    def close(self):  # pragma: no cover - Windows only
+    def close(self):
         w = win32.api()
         for h in (self.pi.hProcess, self.pi.hThread):
             if h:
@@ -270,23 +270,29 @@ def _pipe_pair():  # pragma: no cover - Windows only
     return msvcrt.open_osfhandle(r, os.O_RDONLY), w
 
 
-def spawn(argv, *, cwd, env, sid=None, lpac=False, job=None, win32k_lockdown=False):  # pragma: no cover
+def spawn(argv, *, cwd, env, sid=None, lpac=False, job=None, win32k_lockdown=False):
     """Start ``argv`` suspended (in the AppContainer of ``sid`` when given), assign it to ``job``, resume
     it. stdout and stderr go to pipes the caller reads through the returned ``Contained``."""
     w = win32.api()
-    out_fd, out_w = _pipe_pair()
-    err_fd, err_w = _pipe_pair()
-    handles = (win32.HANDLE * 2)(out_w, err_w)
-
-    count = 1 + (1 if sid else 0) + (1 if lpac else 0) + (1 if win32k_lockdown else 0)
-    size = win32.SIZE_T(0)
-    w.InitializeProcThreadAttributeList(None, count, 0, ctypes.byref(size))
-    attr_buf = ctypes.create_string_buffer(size.value)
-    win32.check(w.InitializeProcThreadAttributeList(attr_buf, count, 0, ctypes.byref(size)),
-                "InitializeProcThreadAttributeList")
-    keep = [handles]
-    psid = None
+    read_fds, write_handles = [], []        # every pipe end is closed again unless the child was created
+    attr_buf = psid = None
+    created = False
     try:
+        for _ in range(2):
+            fd, handle = _pipe_pair()
+            read_fds.append(fd)
+            write_handles.append(handle)
+        (out_fd, err_fd), (out_w, err_w) = read_fds, write_handles
+        handles = (win32.HANDLE * 2)(out_w, err_w)
+
+        count = 1 + (1 if sid else 0) + (1 if lpac else 0) + (1 if win32k_lockdown else 0)
+        size = win32.SIZE_T(0)
+        w.InitializeProcThreadAttributeList(None, count, 0, ctypes.byref(size))
+        buf = ctypes.create_string_buffer(size.value)
+        win32.check(w.InitializeProcThreadAttributeList(buf, count, 0, ctypes.byref(size)),
+                    "InitializeProcThreadAttributeList")
+        attr_buf = buf
+        keep = [handles]
         win32.check(w.UpdateProcThreadAttribute(attr_buf, 0, win32.PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
                                                 handles, ctypes.sizeof(handles), None, None),
                     "UpdateProcThreadAttribute(HANDLE_LIST)")
@@ -327,16 +333,20 @@ def spawn(argv, *, cwd, env, sid=None, lpac=False, job=None, win32k_lockdown=Fal
         ok = w.CreateProcessW(None, cmd, None, None, True, flags, block, cwd, ctypes.byref(si), ctypes.byref(pi))
         if not ok:
             err = win32.last_error()
-            os.close(out_fd)
-            os.close(err_fd)
             raise ctypes.WinError(err, f"CreateProcessW failed (Win32 error {err})")
+        created = True
     finally:
-        w.DeleteProcThreadAttributeList(attr_buf)
+        if attr_buf is not None:
+            w.DeleteProcThreadAttributeList(attr_buf)
         if psid:
             win32.free_local(psid)
-        import _winapi
-        _winapi.CloseHandle(out_w)        # the child holds its own copies now
-        _winapi.CloseHandle(err_w)
+        if write_handles:
+            import _winapi
+            for handle in write_handles:          # the child holds its own copies now
+                _winapi.CloseHandle(handle)
+        if not created:
+            for fd in read_fds:
+                os.close(fd)
     proc = Contained(pi, _Reader(out_fd), _Reader(err_fd), started)
     proc.out.start()
     proc.err.start()

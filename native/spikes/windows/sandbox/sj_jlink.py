@@ -26,16 +26,20 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 sys.path.insert(0, HERE)
 
+import eb_spike_sandbox  # noqa: E402
 import spike_common as sc  # noqa: E402
 
-import jdk  # noqa: E402
-import s02_appcontainer_jvm as s2  # noqa: E402
+ac = eb_spike_sandbox.load("appcontainer")
+jdk = eb_spike_sandbox.load("jdk")
+job_mod = eb_spike_sandbox.load("job")
+s2 = eb_spike_sandbox.load("s02_appcontainer_jvm")
+win32 = eb_spike_sandbox.load("win32")
 
 SPIKE = "S-J"
 MODULES = ("java.base", "java.compiler", "jdk.compiler")
 SMOKE_OK = "JAVA SMOKE OK"
 RUN_TIMEOUT_S = 300.0
-RUNNER_JAVA = os.path.join(sc.REPO, "robotis_ai_setup", "docker", "code_runner", "runner", "java")
+RUNNER_JAVA = sc.reference("CODE_RUNNER_JAVA")
 
 
 def java_sources(root):
@@ -60,11 +64,8 @@ def missing_module(text):
 
 
 def body(spike, args, log):  # pragma: no cover - Windows only
-    import win32
     if not win32.IS_WINDOWS:
         raise RuntimeError("S-J measures Windows AppContainers; run it on Windows")
-    import appcontainer as ac
-    import job as job_mod
 
     try:
         sid, how = ac.create_profile()

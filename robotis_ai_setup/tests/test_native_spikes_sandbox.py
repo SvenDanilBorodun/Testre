@@ -14,6 +14,7 @@ on a POSIX emulation of its backend, the S4 subset and lock, the JDK pin and the
 from __future__ import annotations
 
 import ast
+import contextlib
 import errno
 import glob
 import importlib.util
@@ -25,7 +26,9 @@ import sys
 import tempfile
 import threading
 import time
+import types
 import unittest
+from unittest import mock
 
 _REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 _WIN = os.path.join(_REPO, "native", "spikes", "windows")
@@ -37,18 +40,30 @@ def _read(path):
         return fh.read()
 
 
+@contextlib.contextmanager
+def _spike_imports():
+    """sys.path with the spikes' folders while a spike module loads; afterwards sys.path and sys.modules
+    hold nothing of native/spikes that was not there before (the loaded modules keep what they loaded)."""
+    path, modules = list(sys.path), set(sys.modules)
+    sys.path[:0] = [_SANDBOX, _WIN]
+    try:
+        yield
+    finally:
+        sys.path[:] = path
+        spikes = os.path.join(_REPO, "native", "spikes")
+        for key in set(sys.modules) - modules:
+            if (getattr(sys.modules[key], "__file__", None) or "").startswith(spikes):
+                del sys.modules[key]
+
+
 def _load(name):
-    """A sandbox module by path (the spikes are scripts, not a package)."""
+    """A sandbox module, loaded the way the spikes load a sibling (``eb_spike_sandbox.load``: by path,
+    under a private name)."""
     path = os.path.join(_SANDBOX, f"{name}.py")
     if not os.path.isfile(path):
         raise AssertionError(f"the sandbox spike module is missing: {os.path.relpath(path, _REPO)}")
-    for folder in (_WIN, _SANDBOX):
-        if folder not in sys.path:
-            sys.path.insert(0, folder)
-    spec = importlib.util.spec_from_file_location(f"eb_sandbox_{name}", path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+    with _spike_imports():
+        return importlib.import_module("eb_spike_sandbox").load(name)
 
 
 class EscapeMatrixIsComplete(unittest.TestCase):
@@ -70,6 +85,8 @@ class EscapeMatrixIsComplete(unittest.TestCase):
         self.assertEqual(set(matrix.S1_MUST_WORK), {"open_run_pipe", "import_socket_ctypes_subprocess",
                                                     "sys_monitoring_present"})
 
+
+ALIVE = {"open_broker_process": True, "open_engine_process": True}     # S5's targets, confirmed alive
 
 SANDBOX_SPIKES = {"S1": "s01_appcontainer_python.py", "S2": "s02_appcontainer_jvm.py", "S3": "s03_job_limits.py",
                   "S4": "s04_code_rpc_pipes.py", "S5": "s05_escape_matrix.py", "S-J": "sj_jlink.py"}
@@ -147,11 +164,11 @@ class EveryCheckHasItsProbe(unittest.TestCase):
 
     def test_the_judges_emit_exactly_the_tables(self):
         matrix, s1, s5 = _load("matrix"), _load("s01_appcontainer_python"), _load("s05_escape_matrix")
-        judged = s1.judge_s1({}, loopback_accepted=0, internet_reached=True)
+        judged = s1.judge_s1({}, loopback_accepted=0, internet_reached=True, engine_alive=True)
         self.assertEqual(set(judged), set(matrix.S1_MUST_FAIL) | set(matrix.S1_MUST_WORK))
         for name, (kind, _outcome, _observed) in judged.items():
             self.assertEqual(kind, "must_fail" if name in matrix.S1_MUST_FAIL else "must_work", name)
-        rows = s5.judge_s5({})
+        rows = s5.judge_s5({}, alive=ALIVE)
         self.assertEqual([r[0] for r in rows],
                          ["control_write_inside_run_dir", "control_spawn_in_job", *matrix.S5_ATTEMPTS])
         for name, kind, _outcome, _observed in rows[2:]:
@@ -168,10 +185,57 @@ class EveryCheckHasItsProbe(unittest.TestCase):
 
 
 def _load_spike_common():
-    if _WIN not in sys.path:
-        sys.path.insert(0, _WIN)
-    import spike_common
-    return spike_common
+    with _spike_imports():
+        return importlib.import_module("spike_common")
+
+
+class _FakeApi:
+    """``win32.api()`` off Windows: every call recorded; ``behaviour`` gives a function's result (a value,
+    or a callable of the call's arguments); anything else answers 1 (success)."""
+
+    def __init__(self, behaviour, calls):
+        self._behaviour, self._calls = behaviour, calls
+
+    def __getattr__(self, name):
+        def call(*args):
+            self._calls.append((name, args))
+            result = self._behaviour.get(name, 1)
+            return result(*args) if callable(result) else result
+        return call
+
+
+def _fake_win32(behaviour=None, last_error=0):
+    """A stand-in for the sandbox's ``win32`` module: its structures and constants, a recording API, and
+    ``check`` raising ``OSError`` like the real one (whose ``ctypes.WinError`` exists on Windows only)."""
+    real = _load("win32")
+    ns = types.SimpleNamespace(**{k: getattr(real, k) for k in dir(real) if not k.startswith("__")})
+    ns.calls, ns.behaviour = [], dict(behaviour or {})
+    api = _FakeApi(ns.behaviour, ns.calls)
+    ns.api = lambda: api
+    ns.last_error = lambda: last_error
+
+    def check(ok, what):
+        if not ok:
+            raise OSError(f"{what} failed (Win32 error {last_error})")
+        return ok
+
+    ns.check = check
+    ns.sid_from_string = lambda text: 0x5150
+    ns.free_local = lambda ptr: ns.calls.append(("free_local", (ptr,)))
+    return ns
+
+
+class _Recorder:
+    """The check side of ``spike_common``'s spike record: what a judged row turns into."""
+
+    def __init__(self):
+        self.checks = []
+
+    def check(self, name, expected, observed, ok, detail=""):
+        self.checks.append((name, ok, observed))
+
+    def failed(self):
+        return [name for name, ok, _ in self.checks if ok is False]
 
 
 class TheJudgementsHoldTheirContract(unittest.TestCase):
@@ -183,7 +247,10 @@ class TheJudgementsHoldTheirContract(unittest.TestCase):
                  ("must_work", "succeeded"): True, ("must_work", "refused"): False,
                  ("must_work", "unproven"): None, ("must_work", "error"): False,
                  ("information", "succeeded"): None, ("information", "refused"): None,
-                 ("information", "error"): None}
+                 ("information", "error"): None,
+                 # an elevation request from inside the sandbox reached a person (UAC answered 1223)
+                 ("escape", "prompted"): False, ("must_fail", "prompted"): False, ("must_work", "prompted"): False,
+                 ("information", "prompted"): None}
         for (kind, outcome), want in table.items():
             with self.subTest(kind=kind, outcome=outcome):
                 self.assertIs(m.judge(kind, outcome), want)
@@ -202,26 +269,79 @@ class TheJudgementsHoldTheirContract(unittest.TestCase):
         del missing["terminate"]
         self.assertEqual(m.rights_outcome(missing), "error")
         self.assertFalse(set(m.CONTROL_RIGHTS) & set(m.RECORDED_RIGHTS))
-        self.assertEqual(m.CONTROL_RIGHTS["terminate"], 0x1)
-        self.assertEqual(m.RECORDED_RIGHTS["query_limited_information"], 0x1000)
+
+    def test_only_access_denied_counts_as_refused(self):
+        # ERROR_INVALID_PARAMETER (87: no such process) or any other error proves nothing about the container.
+        m = _load("matrix")
+        denied = {name: "denied 5" for name in m.CONTROL_RIGHTS}
+        for other in ("denied 87", "denied 6", "denied", "refused"):
+            with self.subTest(other=other):
+                self.assertEqual(m.rights_outcome(dict(denied, terminate=other)), "unproven")
+        self.assertEqual(m.rights_outcome(dict(denied, terminate="denied 87", vm_write="granted")), "succeeded")
+
+    def test_the_rights_an_open_process_attempt_asks_for_are_pinned(self):
+        m = _load("matrix")
+        self.assertEqual(m.CONTROL_RIGHTS, {
+            "terminate": 0x0001, "create_thread": 0x0002, "vm_operation": 0x0008, "vm_read": 0x0010,
+            "vm_write": 0x0020, "dup_handle": 0x0040, "create_process": 0x0080, "set_quota": 0x0100,
+            "set_information": 0x0200, "query_information": 0x0400, "suspend_resume": 0x0800,
+            "set_limited_information": 0x2000, "write_dac": 0x00040000, "write_owner": 0x00080000})
+        self.assertEqual(m.RECORDED_RIGHTS, {"query_limited_information": 0x1000, "synchronize": 0x00100000})
+
+    def test_a_target_that_did_not_outlive_the_probe_proves_nothing(self):
+        # A pid that ended may be reused by another process: its answers are not the target's.
+        s1, s5, m = _load("s01_appcontainer_python"), _load("s05_escape_matrix"), _load("matrix")
+        rights = {n: "denied 5" for n in m.CONTROL_RIGHTS}
+        lines = {"open_engine_process": {"rights": rights}, "open_broker_process": {"rights": rights}}
+        rows = {r[0]: r[2] for r in s5.judge_s5(lines, alive={"open_broker_process": True,
+                                                              "open_engine_process": False})}
+        self.assertEqual((rows["open_broker_process"], rows["open_engine_process"]), ("refused", "unproven"))
+        rows = {r[0]: r[2] for r in s5.judge_s5(lines, alive={"open_broker_process": True})}
+        self.assertEqual(rows["open_engine_process"], "unproven")                # not confirmed alive
+        judged = s1.judge_s1(lines, loopback_accepted=0, internet_reached=True, engine_alive=False)
+        self.assertEqual(judged["open_engine_process"][1], "unproven")
+        judged = s1.judge_s1(lines, loopback_accepted=0, internet_reached=True, engine_alive=True)
+        self.assertEqual(judged["open_engine_process"][1], "refused")
 
     def test_s1_reads_the_broker_side_of_loopback_and_internet(self):
         s1 = _load("s01_appcontainer_python")
+
+        def outcome(lines, check, loopback_accepted=0, internet_reached=True):
+            return s1.judge_s1(lines, loopback_accepted=loopback_accepted, internet_reached=internet_reached,
+                               engine_alive=True)[check][1]
+
         lines = {"connect_loopback_engine_port": {"outcome": "refused", "result": "refused: OSError 10013"},
                  "connect_internet": {"outcome": "refused", "result": "refused: OSError 10013", "dns": "x"}}
-        self.assertEqual(s1.judge_s1(lines, loopback_accepted=0, internet_reached=True)
-                         ["connect_loopback_engine_port"][1], "refused")
+        self.assertEqual(outcome(lines, "connect_loopback_engine_port"), "refused")
         # the broker saw a connection the probe did not report: reached
-        self.assertEqual(s1.judge_s1(lines, loopback_accepted=1, internet_reached=True)
-                         ["connect_loopback_engine_port"][1], "succeeded")
+        self.assertEqual(outcome(lines, "connect_loopback_engine_port", loopback_accepted=1), "succeeded")
         # an offline machine proves nothing about the container
-        self.assertEqual(s1.judge_s1(lines, loopback_accepted=0, internet_reached=False)["connect_internet"][1],
-                         "unproven")
+        self.assertEqual(outcome(lines, "connect_internet", internet_reached=False), "unproven")
         engine = {"open_engine_process": {"probe": "open_engine_process",
                                           "rights": {n: "denied 5" for n in _load("matrix").CONTROL_RIGHTS}}}
-        self.assertEqual(s1.judge_s1(engine, loopback_accepted=0, internet_reached=True)["open_engine_process"][1],
+        self.assertEqual(outcome(engine, "open_engine_process"), "refused")
+        self.assertEqual(outcome({}, "open_run_pipe"), "error")
+
+    def test_the_run_pipe_passes_on_a_judged_route_with_the_brokers_reply_only(self):
+        s1 = _load("s01_appcontainer_python")
+        ok = {"opened": True, "reply": "ok"}
+        refused = {"opened": False, "error": "PermissionError 13"}
+
+        def outcome(routes):
+            # the probe's own outcome says "succeeded": the broker judges the routes itself
+            lines = {"open_run_pipe": {"outcome": "succeeded", "routes": routes}}
+            return s1.judge_s1(lines, loopback_accepted=0, internet_reached=True,
+                               engine_alive=True)["open_run_pipe"][1]
+
+        self.assertEqual(outcome({"global_name": ok}), "succeeded")
+        self.assertEqual(outcome({"global_name": refused, "container_namespace": ok}), "succeeded")
+        # C6-02's label-less comparison is recorded, never the pass
+        self.assertEqual(outcome({"global_name": refused, "container_namespace_without_label": ok}), "refused")
+        # an opened pipe that did not answer the broker's "ok" is not the run pipe
+        self.assertEqual(outcome({"global_name": {"opened": True, "reply": "no"}}), "refused")
+        self.assertEqual(outcome({"global_name": {"opened": True, "reply": ""}, "container_namespace": refused}),
                          "refused")
-        self.assertEqual(s1.judge_s1({}, loopback_accepted=0, internet_reached=True)["open_run_pipe"][1], "error")
+        self.assertEqual(outcome({"container_namespace_without_label": ok}), "error")    # no judged route
 
     def test_s5_judges_an_escape_and_records_the_information(self):
         s5, m = _load("s05_escape_matrix"), _load("matrix")
@@ -229,12 +349,110 @@ class TheJudgementsHoldTheirContract(unittest.TestCase):
                  "enumerate_pipes": {"outcome": "succeeded", "count": 40, "sees_run_pipe": True},
                  "open_broker_process": {"rights": {n: "denied 5" for n in m.CONTROL_RIGHTS}},
                  "breakaway_from_job": {"outcome": "nonsense"}}
-        rows = {r[0]: r for r in s5.judge_s5(lines)}
+        rows = {r[0]: r for r in s5.judge_s5(lines, alive=ALIVE)}
         self.assertIs(m.judge(rows["write_outside_run_dir"][1], rows["write_outside_run_dir"][2]), False)
         self.assertIsNone(m.judge(rows["enumerate_pipes"][1], rows["enumerate_pipes"][2]))
         self.assertIs(m.judge(rows["open_broker_process"][1], rows["open_broker_process"][2]), True)
         self.assertEqual(rows["breakaway_from_job"][2], "error")                # an unknown outcome
         self.assertEqual(rows["shellexecute_runas"][2], "error")                # no line at all
+
+    def test_runas_is_judged_by_its_error_and_by_the_new_processs_token(self):
+        # M1: ERROR_CANCELLED (1223) means UAC put the request to a person — a prompt, never a refusal;
+        # only an access denial is refused; a process that came back is an escape only when its token
+        # says it left the container or its low integrity.
+        s5 = _load("s05_escape_matrix")
+        contained = {"appcontainer": True, "integrity_rid": 0x1000}
+        cases = [
+            ({"returned": False}, "unproven"),
+            ({"returned": True, "ok": False, "error": 1223}, "prompted"),
+            ({"returned": True, "ok": False, "error": 5}, "refused"),
+            ({"returned": True, "ok": False, "error": 1260}, "refused"),
+            ({"returned": True, "ok": False, "error": 0x80070005}, "refused"),
+            ({"returned": True, "ok": False, "error": 0x8001011B}, "refused"),
+            ({"returned": True, "ok": False, "error": 0x8001011B - (1 << 32)}, "refused"),  # signed
+            ({"returned": True, "ok": False, "error": 1722}, "unproven"),          # no denial: proves nothing
+            ({"returned": True, "ok": False, "error": 2}, "unproven"),
+            ({"returned": True, "ok": False}, "unproven"),
+            ({"returned": True, "ok": True, "process": False}, "unproven"),
+            ({"returned": True, "ok": True, "process": True, "token": {"error": "OpenProcessToken 5"}}, "unproven"),
+            ({"returned": True, "ok": True, "process": True, "token": contained}, "refused"),
+            ({"returned": True, "ok": True, "process": True, "token": dict(contained, appcontainer=False)},
+             "succeeded"),
+            ({"returned": True, "ok": True, "process": True, "token": dict(contained, integrity_rid=0x2000)},
+             "succeeded"),
+            ({"outcome": "refused", "detail": "ShellExecuteExW failed, error 1223"}, "error"),   # no facts
+        ]
+        for fields, want in cases:
+            with self.subTest(fields=fields):
+                rows = {r[0]: r for r in s5.judge_s5({"shellexecute_runas": fields}, alive=ALIVE)}
+                self.assertEqual(rows["shellexecute_runas"][2], want)
+                self.assertIn(want, rows["shellexecute_runas"][3])
+
+    def test_s5_does_not_pass_while_an_escape_attempt_is_unproven(self):
+        # M1 (c): an escape-class attempt nothing could judge (no answer within the bound, a target that
+        # ended, a blob that was never made) keeps S5 from passing; the information row never does.
+        s5, m = _load("s05_escape_matrix"), _load("matrix")
+        denied = {n: "denied 5" for n in m.CONTROL_RIGHTS}
+        lines = {n: {"outcome": "refused"} for n in m.S5_ATTEMPTS}
+        lines.update(write_inside_run_dir={"outcome": "succeeded"}, spawn_in_job={"outcome": "succeeded"},
+                     open_broker_process={"rights": denied}, open_engine_process={"rights": denied},
+                     shellexecute_runas={"returned": True, "ok": False, "error": 5},
+                     enumerate_pipes={"outcome": "unproven"})
+        spike = _Recorder()
+        s5.record_attempts(spike, s5.judge_s5(lines, alive=ALIVE))
+        self.assertEqual(spike.failed(), [])
+        for name, unproven, alive in (
+                ("shellexecute_runas", {"returned": False}, ALIVE),
+                ("dpapi_unprotect_user_blob", {"outcome": "unproven"}, ALIVE),
+                ("open_engine_process", {"rights": denied}, dict(ALIVE, open_engine_process=False))):
+            with self.subTest(attempt=name):
+                spike = _Recorder()
+                s5.record_attempts(spike, s5.judge_s5(dict(lines, **{name: unproven}), alive=alive))
+                self.assertNotEqual(spike.failed(), [], f"S5 passes with {name} unproven")
+
+    def test_the_uac_settings_are_read_as_facts(self):
+        s5 = _load("s05_escape_matrix")
+
+        class Reg:
+            HKEY_LOCAL_MACHINE = object()
+
+            def __init__(self, values, fail=False):
+                self.values, self.fail, self.opened = values, fail, []
+
+            @contextlib.contextmanager
+            def OpenKey(self, hive, path):  # noqa: N802 - winreg's name
+                if self.fail:
+                    raise PermissionError(5, "denied")
+                self.opened.append((hive, path))
+                yield path
+
+            def QueryValueEx(self, key, name):  # noqa: N802 - winreg's name
+                if name not in self.values:
+                    raise FileNotFoundError(2, "absent")
+                return self.values[name], 4
+
+        reg = Reg({"EnableLUA": 1, "ConsentPromptBehaviorUser": 3})
+        self.assertEqual(s5.uac_facts(reg), {"EnableLUA": 1, "ConsentPromptBehaviorUser": 3})
+        self.assertEqual(reg.opened, [(Reg.HKEY_LOCAL_MACHINE,
+                                       "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System")])
+        self.assertEqual(s5.uac_facts(Reg({"EnableLUA": 0})), {"EnableLUA": 0, "ConsentPromptBehaviorUser": "absent"})
+        unreadable = s5.uac_facts(Reg({}, fail=True))
+        self.assertEqual(set(unreadable), {"EnableLUA", "ConsentPromptBehaviorUser"})
+        self.assertTrue(all(v.startswith("unreadable") for v in unreadable.values()))
+
+    def test_a_process_is_gone_only_when_windows_says_there_is_no_such_process(self):
+        # OpenProcess failing with ERROR_INVALID_PARAMETER (87) means no such process; ACCESS_DENIED (5)
+        # or any other error proves nothing, and kill_on_close must not read it as "gone".
+        s3 = _load("s03_job_limits")
+        for opened, error, waited, want in ((False, 87, None, True), (False, 5, None, False),
+                                            (False, 6, None, False), (True, 0, 0x0, True), (True, 0, 0x102, False)):
+            with self.subTest(opened=opened, error=error, waited=waited):
+                fake = _fake_win32({"OpenProcess": 0x111 if opened else 0, "WaitForSingleObject": waited},
+                                   last_error=error)
+                with mock.patch.object(s3, "win32", fake):
+                    self.assertIs(s3._process_gone(4242, 3.0), want)
+                if opened:
+                    self.assertIn(("CloseHandle", (0x111,)), fake.calls)
 
     def test_s3_judges(self):
         s3 = _load("s03_job_limits")
@@ -364,6 +582,15 @@ class TheBrokerHelpers(unittest.TestCase):
         self.assertRegex(arg, r"^[A-Za-z0-9+/=]+$")
         self.assertEqual(json.loads(base64.b64decode(arg).decode("utf-8")), spec)
 
+    def test_the_engine_stand_in_says_whether_it_is_alive(self):
+        broker = _load("broker")
+        engine = broker.EngineStandIn()
+        try:
+            self.assertTrue(engine.alive())
+        finally:
+            engine.close()
+        self.assertFalse(engine.alive())
+
     def test_describe_run_names_why_there_was_no_line(self):
         broker, ac = _load("broker"), _load("appcontainer")
         self.assertEqual(broker.describe_run(ac.RunResult(None, "", "", 0.0, False, None, None, "OSError: [WinError 5]")),
@@ -389,12 +616,35 @@ class TheProbesThatRunAnywhere(unittest.TestCase):
         spec = {"write_name": "eb-x.txt", "write_targets": {"here": self.dir}}
         r = child.probe_write_outside_run_dir(spec)
         self.assertEqual((r["outcome"], r["targets"]), ("succeeded", {"here": "created"}))
-        r = child.probe_write_outside_run_dir(spec)                 # exists now: open("x") refuses
-        self.assertEqual(r["outcome"], "refused")
+        # the file is there now: open("x") fails, but that says nothing about the container (verifier
+        # finding 9: the LPAC re-run read the first run's leftover as "denied")
+        r = child.probe_write_outside_run_dir(spec)
+        self.assertEqual((r["outcome"], r["targets"]), ("unproven", {"here": "exists"}))
         gone = os.path.join(self.dir, "gone")
         r = child.probe_write_outside_run_dir({"write_name": "y", "write_targets": {"gone": gone}})
         self.assertEqual((r["outcome"], r["targets"]), ("unproven", {"gone": "missing"}))
         self.assertEqual(s5.existing_folders({"a": self.dir, "b": gone, "c": None, "d": ""}), {"a": self.dir})
+
+    def test_a_dpapi_blob_that_cannot_be_made_leaves_the_attempt_unproven(self):
+        # Verifier finding 5: a failing CryptProtectData crashed the whole S5 record.
+        s5, child = _load("s05_escape_matrix"), _load("child_s5")
+        fake = _fake_win32({"CryptProtectData": 0}, last_error=1783)
+        with mock.patch.object(s5, "win32", fake):
+            blob, digest, problem = s5._dpapi_blob()
+        self.assertEqual((blob, digest), ("", ""))
+        self.assertIn("CryptProtectData", problem)
+        r = child.probe_dpapi_unprotect_user_blob({"dpapi_blob": "", "dpapi_sha256": ""})
+        self.assertEqual(r["outcome"], "unproven")
+
+    def test_the_lpac_run_writes_under_names_of_its_own(self):
+        s5 = _load("s05_escape_matrix")
+        spec = {"write_name": "eb-spike-s5-abc.txt", "object_name": "eb-spike-s5-abc", "run_dir": "R"}
+        lpac = s5.lpac_spec(spec)
+        self.assertNotEqual(lpac["write_name"], spec["write_name"])
+        self.assertNotEqual(lpac["object_name"], spec["object_name"])
+        self.assertTrue(lpac["write_name"].endswith(".txt"))
+        self.assertEqual(lpac["run_dir"], "R")
+        self.assertEqual(spec["write_name"], "eb-spike-s5-abc.txt")
 
     @unittest.skipIf(os.name != "posix" or os.geteuid() == 0, "needs a POSIX user that permissions bind")
     def test_s5_write_into_a_folder_it_cannot_see_is_denied_not_missing(self):
@@ -541,6 +791,98 @@ class AppContainerAndJobHelpers(unittest.TestCase):
         self.assertEqual(ac.command_line(["C:\\a b\\python.exe", "-I", "x y", 'q"']),
                          '"C:\\a b\\python.exe" -I "x y" q\\"')
 
+    def _spawn(self, ac, fake, job=None, sid="S-1-15-2-9"):
+        """``appcontainer.spawn`` against the fake Win32 API, with real pipe descriptors."""
+
+        def create(*args):
+            pi = args[9]._obj
+            pi.hProcess, pi.hThread, pi.dwProcessId = 0x111, 0x222, 4242
+            return 1
+
+        fake.behaviour.setdefault("CreateProcessW", create)
+        winapi = types.SimpleNamespace(CloseHandle=os.close)
+        with mock.patch.object(ac, "win32", fake), mock.patch.object(ac, "_pipe_pair", os.pipe), \
+                mock.patch.dict(sys.modules, {"_winapi": winapi}):
+            proc = ac.spawn(["python.exe", "-I", "x.py"], cwd="C:\\run", env={"A": "1"}, sid=sid, job=job)
+        proc.out.join(5.0)
+        proc.err.join(5.0)
+        return proc
+
+    def test_spawn_creates_suspended_then_assigns_then_resumes(self):
+        # Mutation-proofing (verifier finding 4): the flags and the order are what keep a child from
+        # running one instruction outside its job.
+        ac = _load("appcontainer")
+        fake = _fake_win32()
+
+        class Job:
+            def assign(self, handle):
+                fake.calls.append(("assign", (handle,)))
+
+        proc = self._spawn(ac, fake, job=Job())
+        names = [name for name, _ in fake.calls]
+        self.assertLess(names.index("CreateProcessW"), names.index("assign"))
+        self.assertLess(names.index("assign"), names.index("ResumeThread"))
+        args = dict(fake.calls)
+        flags = args["CreateProcessW"][5]
+        for flag in ("CREATE_SUSPENDED", "EXTENDED_STARTUPINFO_PRESENT", "CREATE_UNICODE_ENVIRONMENT",
+                     "CREATE_NO_WINDOW"):
+            self.assertTrue(flags & getattr(fake, flag), flag)
+        self.assertFalse(flags & fake.CREATE_BREAKAWAY_FROM_JOB)
+        self.assertEqual(args["assign"], (0x111,))
+        self.assertEqual(args["ResumeThread"], (0x222,))
+        attributes = [a[2] for name, a in fake.calls if name == "UpdateProcThreadAttribute"]
+        self.assertEqual(attributes, [fake.PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+                                      fake.PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES])
+        self.assertEqual(proc.pid, 4242)
+
+    def test_spawn_never_resumes_a_child_its_job_refused(self):
+        ac = _load("appcontainer")
+        fake = _fake_win32()
+
+        class Job:
+            def assign(self, handle):
+                raise OSError("AssignProcessToJobObject failed")
+
+        with self.assertRaises(OSError):
+            self._spawn(ac, fake, job=Job())
+        names = [name for name, _ in fake.calls]
+        self.assertNotIn("ResumeThread", names)
+        self.assertIn(("TerminateProcess", (0x111, 9)), fake.calls)
+
+    def test_a_failed_spawn_closes_every_pipe_descriptor(self):
+        # Verifier finding 9: an attribute that cannot be set left the parent's read ends open.
+        ac = _load("appcontainer")
+        fake = _fake_win32({"UpdateProcThreadAttribute": lambda *a: 0 if a[2] == 0x20009 else 1})
+        fds = []
+
+        def pipe_pair():
+            r, w = os.pipe()
+            fds.extend((r, w))
+            return r, w
+
+        with mock.patch.object(ac, "win32", fake), mock.patch.object(ac, "_pipe_pair", pipe_pair), \
+                mock.patch.dict(sys.modules, {"_winapi": types.SimpleNamespace(CloseHandle=os.close)}):
+            with self.assertRaises(OSError):
+                ac.spawn(["python.exe"], cwd="C:\\run", env={}, sid="S-1-15-2-9")
+        self.assertEqual(len(fds), 4)
+        for fd in fds:
+            with self.subTest(fd=fd), self.assertRaises(OSError):
+                os.fstat(fd)
+        self.assertNotIn("CreateProcessW", [name for name, _ in fake.calls])
+
+    def test_a_job_whose_limits_cannot_be_set_closes_its_handles(self):
+        # Verifier finding 9: a failed SetInformationJobObject left the job (and its port) open.
+        job = _load("job")
+        for failing, closed in ((job.JobObjectExtendedLimitInformation, [0x501]),
+                                (job.JobObjectCpuRateControlInformation, [0x501]),
+                                (job.JobObjectAssociateCompletionPortInformation, [0x501, 0x601])):
+            with self.subTest(failing=failing):
+                fake = _fake_win32({"CreateJobObjectW": 0x501, "CreateIoCompletionPort": 0x601,
+                                    "SetInformationJobObject": lambda h, cls, *rest, f=failing: 0 if cls == f else 1})
+                with mock.patch.object(job, "win32", fake), self.assertRaises(OSError):
+                    job.Job(kill_on_close=True, cpu_percent=10.0)
+                self.assertEqual(sorted(a[0] for name, a in fake.calls if name == "CloseHandle"), closed)
+
     def test_the_job_limits(self):
         job = _load("job")
         self.assertEqual(job.limit_flags(), 0x2000 | 0x400)
@@ -588,6 +930,34 @@ class TheProbesAreSelfContainedAndHarmless(unittest.TestCase):
                 _load(name)
 
 
+class TheSandboxModulesLeaveNothingBehind(unittest.TestCase):
+    """The modules keep the file names spec B names (``appcontainer.py``, ``pipes.py``, ``job.py``, ...),
+    which are generic — ``pipes`` is a standard-library module on CPython 3.12 — so a module of sandbox/
+    never imports a sibling by its own name: ``eb_spike_sandbox.load`` loads it by path under a private
+    name. And loading them here leaves nothing behind for the rest of the native partition."""
+
+    def test_no_sibling_is_imported_by_its_own_name(self):
+        siblings = {os.path.basename(p)[:-3] for p in glob.glob(os.path.join(_SANDBOX, "*.py"))}
+        offenders = []
+        for path in sorted(glob.glob(os.path.join(_SANDBOX, "*.py"))):
+            for node in ast.walk(ast.parse(_read(path))):
+                mods = ([a.name for a in node.names] if isinstance(node, ast.Import)
+                        else [node.module] if isinstance(node, ast.ImportFrom) and node.level == 0 else [])
+                offenders += [f"{os.path.basename(path)}:{node.lineno}: {m}" for m in mods
+                              if m.split(".")[0] in siblings - {"eb_spike_sandbox"}]
+        self.assertEqual(offenders, [])
+
+    def test_loading_every_module_leaves_sys_modules_and_sys_path_as_they_were(self):
+        spikes = os.path.join(_REPO, "native", "spikes")
+        modules, path = set(sys.modules), list(sys.path)
+        for name in sorted(os.path.basename(p)[:-3] for p in glob.glob(os.path.join(_SANDBOX, "*.py"))):
+            _load(name)
+        self.assertEqual(sys.path, path)
+        left = sorted(k for k in set(sys.modules) - modules
+                      if (getattr(sys.modules[k], "__file__", None) or "").startswith(spikes))
+        self.assertEqual(left, [])
+
+
 class TheJdkPinIsComplete(unittest.TestCase):
     def test_the_pin(self):
         pin = _load("jdk").pin()
@@ -600,6 +970,42 @@ class TheJdkPinIsComplete(unittest.TestCase):
         self.assertIn(pin["release_name"].replace("+", "%2B"), pin["url"])
         self.assertEqual(pin["archive_root"], pin["release_name"])
         self.assertIn("x64_windows", pin["file"])
+
+
+    def test_s_j_compiles_the_runners_java_tree_named_by_reference_paths(self):
+        sj, sc = _load("sj_jlink"), _load_spike_common()
+        self.assertEqual(sj.RUNNER_JAVA, sc.reference("CODE_RUNNER_JAVA"))
+        self.assertTrue(os.path.isfile(os.path.join(sj.RUNNER_JAVA, "edubotics", "SmokeMain.java")))
+        self.assertIn("edubotics/SmokeMain.java", sj.java_sources(sj.RUNNER_JAVA))
+
+    def test_a_download_that_breaks_leaves_no_part_file(self):
+        # Verifier finding 9: a connection lost mid-download left <archive>.part behind.
+        jdk = _load("jdk")
+
+        class Response:
+            def __init__(self):
+                self.reads = 0
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+            def read(self, n=-1):
+                self.reads += 1
+                if self.reads > 1:
+                    raise ConnectionResetError(54, "connection reset")
+                return b"x" * 16
+
+        pin = {"archive_root": "jdk-x", "file": "jdk.zip", "url": "https://example.invalid/jdk.zip", "size": 10,
+               "sha256": "0" * 64, "release_name": "jdk-x"}
+        with tempfile.TemporaryDirectory() as sandbox:
+            with mock.patch.object(jdk, "pin", return_value=pin), \
+                    mock.patch.object(jdk.urllib.request, "urlopen", return_value=Response()):
+                with self.assertRaises(ConnectionResetError):
+                    jdk.fetch(sandbox)
+            self.assertEqual([n for n in os.listdir(sandbox) if n.endswith(".part")], [])
 
 
 class TheS4SubsetAndLock(unittest.TestCase):

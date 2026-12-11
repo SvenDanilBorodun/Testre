@@ -102,9 +102,10 @@ def mode_sleeper(a):
 
 
 def mode_holder(a):
-    sys.path.insert(0, HERE)
-    import appcontainer as ac
-    import job as job_mod
+    sys.path.insert(0, HERE)                # -I: the script's folder is not on sys.path
+    import eb_spike_sandbox
+    ac = eb_spike_sandbox.load("appcontainer")
+    job_mod = eb_spike_sandbox.load("job")
     job = job_mod.Job(kill_on_close=True, die_on_unhandled=True, port=False)
     proc = ac.spawn([sys.executable, "-I", os.path.abspath(__file__), "sleeper", "--pids", a.pids],
                     cwd=os.path.dirname(a.pids), env=dict(os.environ), job=job)

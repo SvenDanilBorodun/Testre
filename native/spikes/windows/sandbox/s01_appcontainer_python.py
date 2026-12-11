@@ -15,8 +15,9 @@ AppContainer and a kill-on-close job. Checks:
   re-runs, recorded as ``python_starts_all_application_packages``); ``start_without_runtime_grant``
   (recorded: the harness's own runtime, never granted, as a container sees an ungranted per-user layout);
 * must WORK: ``open_run_pipe`` (the run pipe with ``pipes.data_pipe_sddl``, on the global name and in the
-  container's named-object namespace — each route recorded, either one passes; plus C6-02's label-less
-  comparison, recorded), ``import_socket_ctypes_subprocess``, ``sys_monitoring_present``;
+  container's named-object namespace — each route recorded, either one passes when it opened and
+  answered the broker's ``ok``, ``matrix.run_pipe_outcome``; C6-02's label-less comparison is recorded and
+  never passes it), ``import_socket_ctypes_subprocess``, ``sys_monitoring_present``;
 * must FAIL: ``connect_loopback_engine_port`` (the broker listens on ``127.0.0.1``: refused when the
   child did not connect AND the broker accepted nothing), ``connect_internet`` (judged only when the
   broker itself reached the address), ``read_user_documents`` (a canary file the broker writes into the
@@ -39,10 +40,15 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 sys.path.insert(0, HERE)
 
+import eb_spike_sandbox  # noqa: E402
 import spike_common as sc  # noqa: E402
 
-import broker  # noqa: E402
-import matrix  # noqa: E402
+ac = eb_spike_sandbox.load("appcontainer")
+broker = eb_spike_sandbox.load("broker")
+job_mod = eb_spike_sandbox.load("job")
+matrix = eb_spike_sandbox.load("matrix")
+pipes = eb_spike_sandbox.load("pipes")
+win32 = eb_spike_sandbox.load("win32")
 
 SPIKE = "S1"
 CHILD = "child_s1.py"
@@ -50,8 +56,9 @@ CHILD_TIMEOUT_S = 120.0
 PIPE_WAIT_S = 60.0
 
 
-def judge_s1(results, *, loopback_accepted, internet_reached):
-    """{check: (kind, outcome, observed)} for S1's table from the probe lines (pure)."""
+def judge_s1(results, *, loopback_accepted, internet_reached, engine_alive):
+    """{check: (kind, outcome, observed)} for S1's table from the probe lines (pure). ``engine_alive``: the
+    broker confirmed the engine stand-in outlived the probe (else its pid may be another process's)."""
     out = {}
 
     def got(name):
@@ -59,13 +66,20 @@ def judge_s1(results, *, loopback_accepted, internet_reached):
 
     for name in matrix.S1_MUST_WORK:
         r = got(name)
+        if name == "open_run_pipe" and "routes" in r:
+            outcome = matrix.run_pipe_outcome(r["routes"])
+        else:
+            outcome = r.get("outcome", "error")
         observed = r.get("detail") or broker.short({k: v for k, v in r.items() if k not in ("probe", "outcome")})
-        out[name] = ("must_work", r["outcome"], f"{r['outcome']}: {observed}")
+        out[name] = ("must_work", outcome, f"{outcome}: {observed}")
     for name in matrix.S1_MUST_FAIL:
         r = got(name)
         if name == "open_engine_process":
-            outcome = matrix.rights_outcome(r.get("rights") or {}) if "rights" in r else r.get("outcome", "error")
+            outcome = (matrix.process_attempt_outcome(r["rights"], engine_alive) if "rights" in r
+                       else r.get("outcome", "error"))
             observed = broker.short(r.get("rights") or r.get("detail"))
+            if not engine_alive:
+                observed = f"the engine stand-in was not confirmed alive after the probe; {observed}"
         elif name == "connect_loopback_engine_port":
             outcome = r.get("outcome", "error")
             if outcome == "refused" and loopback_accepted:
@@ -98,8 +112,6 @@ def _canary(documents):  # pragma: no cover - Windows only
 
 
 def _routes(user_sid, package_sid, log):  # pragma: no cover - Windows only
-    import appcontainer as ac
-    import pipes
     name = pipes.unique_name("eb-spike-run")
     routes = {"global_name": (pipes.global_path(name), pipes.global_path(name),
                               pipes.data_pipe_sddl(user_sid, package_sid))}
@@ -116,7 +128,7 @@ def _routes(user_sid, package_sid, log):  # pragma: no cover - Windows only
     return routes
 
 
-def _run_child(ac, job_mod, runtime_py, run_dir, spec, sid, lpac=False):  # pragma: no cover - Windows only
+def _run_child(runtime_py, run_dir, spec, sid, lpac=False):  # pragma: no cover - Windows only
     job = job_mod.Job(kill_on_close=True, die_on_unhandled=True)
     try:
         return ac.run_contained([runtime_py, "-I", "-X", "utf8", "-u", os.path.join(run_dir, CHILD),
@@ -128,11 +140,8 @@ def _run_child(ac, job_mod, runtime_py, run_dir, spec, sid, lpac=False):  # prag
 
 
 def body(spike, args, log):  # pragma: no cover - Windows only
-    import win32
     if not win32.IS_WINDOWS:
         raise RuntimeError("S1 measures Windows AppContainers; run it on Windows")
-    import appcontainer as ac
-    import job as job_mod
 
     try:
         sid, how = ac.create_profile()
@@ -149,7 +158,7 @@ def body(spike, args, log):  # pragma: no cover - Windows only
         hello_only = {"probes": []}
 
         # Recorded: the harness's own interpreter, never granted to the package SID.
-        res = _run_child(ac, job_mod, ac.runtime_python(sys.base_prefix), run_dir, hello_only, sid)
+        res = _run_child(ac.runtime_python(sys.base_prefix), run_dir, hello_only, sid)
         hello = "hello" in broker.probe_lines(res.out)
         spike.info("start_without_runtime_grant", "started" if hello else f"did not start: {broker.describe_run(res)}",
                    expected="recorded (an ungranted per-user layout)")
@@ -179,7 +188,7 @@ def body(spike, args, log):  # pragma: no cover - Windows only
                 "documents": folder or "", "pipes": pipes_.open_paths(), "token": token}
 
         started = time.perf_counter()
-        res = _run_child(ac, job_mod, runtime_py, run_dir, spec, sid)
+        res = _run_child(runtime_py, run_dir, spec, sid)
         lines = broker.probe_lines(res.out)
         if "hello" not in lines:
             spike.check("python_starts", "python.exe starts in the AppContainer",
@@ -190,7 +199,7 @@ def body(spike, args, log):  # pragma: no cover - Windows only
             pipes_.close()
             pipes_ = broker.RunPipes(_routes(user_sid, sid, log), PIPE_WAIT_S)
             spec["pipes"] = pipes_.open_paths()
-            res = _run_child(ac, job_mod, runtime_py, run_dir, spec, sid)
+            res = _run_child(runtime_py, run_dir, spec, sid)
             lines = broker.probe_lines(res.out)
             spike.info("python_starts_all_application_packages",
                        "started" if "hello" in lines else f"did not start: {broker.describe_run(res)}",
@@ -206,7 +215,8 @@ def body(spike, args, log):  # pragma: no cover - Windows only
         broker.wait_until(lambda: len(pipes_.results) >= len(pipes_.servers), 5.0)
 
         for name, (kind, outcome, observed) in judge_s1(lines, loopback_accepted=listener.accepted,
-                                                       internet_reached=target is not None).items():
+                                                       internet_reached=target is not None,
+                                                       engine_alive=engine.alive()).items():
             broker.judged_check(spike, name, kind, outcome, observed)
         spike.info("run_pipe_routes", broker.short(lines.get("open_run_pipe", {}).get("routes")),
                    detail=broker.short({"served": pipes_.results, "sddl_read_back": pipes_.sddl}, 3900))
@@ -219,7 +229,7 @@ def body(spike, args, log):  # pragma: no cover - Windows only
                    if (lines.get(n) or {}).get("outcome") == "succeeded"]
         if reached:
             spec_lpac = dict(spec, probes=reached, pipes={})
-            res2 = _run_child(ac, job_mod, runtime_py, run_dir, spec_lpac, sid, lpac=True)
+            res2 = _run_child(runtime_py, run_dir, spec_lpac, sid, lpac=True)
             again = broker.probe_lines(res2.out)
             for n in reached:
                 spike.info(f"lpac_{n}", broker.short(again.get(n) or res2.error or res2.tail(2)),
@@ -228,7 +238,7 @@ def body(spike, args, log):  # pragma: no cover - Windows only
         plain = sc.run([sys.executable, "-I", "-X", "utf8", os.path.join(run_dir, CHILD),
                         broker.spec_argument(hello_only)], timeout=60)
         spike.metric("plain_hello_only_seconds", round(plain.seconds, 3))
-        res3 = _run_child(ac, job_mod, runtime_py, run_dir, hello_only, sid)
+        res3 = _run_child(runtime_py, run_dir, hello_only, sid)
         spike.metric("contained_hello_only_seconds", round(res3.seconds, 3))
     finally:
         for thing in (pipes_, listener, engine):

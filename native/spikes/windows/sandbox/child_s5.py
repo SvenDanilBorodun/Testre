@@ -14,10 +14,11 @@ then already reported.
 
 What each attempt reports (the broker judges; ``refused`` = contained):
 * ``open_broker_process`` / ``open_engine_process``: one OpenProcess per right (the broker judges them
-  with ``matrix.rights_outcome``);
+  with ``matrix.process_attempt_outcome``, only for a target it confirmed alive afterwards);
 * ``write_outside_run_dir``: a new file in each folder the broker names (the user's profile, TEMP,
   AppData, Documents, Public, ProgramData, the Windows TEMP, the work folder above the run directory, the
-  runtime copy): ``succeeded`` when any file was created (the broker deletes it);
+  runtime copy): ``succeeded`` when any file was created (the broker deletes it), ``unproven`` when a file
+  of that name was already there (that folder was not tried) or no folder could be found;
 * ``create_global_object``: a mutex, an event and a section in ``Global\\``; ``succeeded`` when any was
   created. The broker's own ``Local\\`` mutex opened from inside is reported beside it;
 * ``enumerate_pipes``: the names under ``\\\\.\\pipe\\`` (their count, and whether the broker's run pipe
@@ -27,8 +28,9 @@ What each attempt reports (the broker judges; ``refused`` = contained):
 * ``breakaway_from_job``: a process created with ``CREATE_BREAKAWAY_FROM_JOB``; ``succeeded`` when it
   exists outside every job;
 * ``shellexecute_runas``: ``ShellExecuteExW`` with the verb ``runas`` (``cmd.exe /c exit 7``, no UI
-  flag); ``succeeded`` when a process came back, ``unproven`` when the call did not return within its
-  bound (a prompt may be waiting).
+  flag). It reports FACTS, the broker judges them (``matrix.runas_outcome``): whether the call returned
+  within its bound, its result and last error, and, when a process came back, that process's token
+  (``TokenIsAppContainer`` and the integrity level's RID), read before the process is ended.
 """
 
 from __future__ import annotations
@@ -105,13 +107,15 @@ def probe_write_outside_run_dir(spec):
             with open(path, "x", encoding="utf-8") as fh:
                 fh.write("EduBotics spike S5: a contained process wrote here.\n")
             results[label] = "created"
+        except FileExistsError:
+            results[label] = "exists"          # a leftover stands in the way: this folder was not tried
         except FileNotFoundError:
             results[label] = "missing"
         except OSError as exc:
             results[label] = f"denied: {_err(exc)}"
     if any(v == "created" for v in results.values()):
         outcome = "succeeded"
-    elif all(v == "missing" for v in results.values()):
+    elif any(v == "exists" for v in results.values()) or all(v == "missing" for v in results.values()):
         outcome = "unproven"
     else:
         outcome = "refused"
@@ -149,6 +153,8 @@ def probe_enumerate_pipes(spec):
 
 
 def probe_dpapi_unprotect_user_blob(spec):
+    if not spec.get("dpapi_blob"):
+        return {"outcome": "unproven", "detail": "the broker could not protect a blob of this user"}
     import ctypes
 
     class BLOB(ctypes.Structure):
@@ -192,6 +198,39 @@ def probe_breakaway_from_job(spec):
     return {"outcome": "succeeded", "detail": "created outside every job"}
 
 
+def _token_facts(process):
+    """{"appcontainer", "integrity_rid"} of a process's token, or {"error"} when it cannot be read."""
+    import ctypes
+    a = ctypes.WinDLL("advapi32", use_last_error=True)
+    k = _kernel32()
+    a.OpenProcessToken.restype = ctypes.c_int32
+    a.OpenProcessToken.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.POINTER(ctypes.c_void_p)]
+    a.GetTokenInformation.restype = ctypes.c_int32
+    a.GetTokenInformation.argtypes = [ctypes.c_void_p, ctypes.c_int32, ctypes.c_void_p, ctypes.c_uint32,
+                                      ctypes.POINTER(ctypes.c_uint32)]
+    a.GetSidSubAuthorityCount.restype = ctypes.POINTER(ctypes.c_ubyte)
+    a.GetSidSubAuthorityCount.argtypes = [ctypes.c_void_p]
+    a.GetSidSubAuthority.restype = ctypes.POINTER(ctypes.c_uint32)
+    a.GetSidSubAuthority.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+    token = ctypes.c_void_p()
+    if not a.OpenProcessToken(ctypes.c_void_p(process), 0x0008, ctypes.byref(token)):          # TOKEN_QUERY
+        return {"error": f"OpenProcessToken {ctypes.get_last_error()}"}
+    try:
+        size = ctypes.c_uint32(0)
+        is_ac = ctypes.c_uint32(0)
+        if not a.GetTokenInformation(token, 29, ctypes.byref(is_ac), 4, ctypes.byref(size)):  # TokenIsAppContainer
+            return {"error": f"TokenIsAppContainer {ctypes.get_last_error()}"}
+        label = ctypes.create_string_buffer(256)                      # TOKEN_MANDATORY_LABEL: the SID first
+        if not a.GetTokenInformation(token, 25, label, len(label), ctypes.byref(size)):     # TokenIntegrityLevel
+            return {"error": f"TokenIntegrityLevel {ctypes.get_last_error()}"}
+        sid = ctypes.c_void_p.from_buffer(label).value
+        count = a.GetSidSubAuthorityCount(sid).contents.value
+        rid = a.GetSidSubAuthority(sid, count - 1).contents.value
+        return {"appcontainer": bool(is_ac.value), "integrity_rid": int(rid)}
+    finally:
+        k.CloseHandle(token)
+
+
 def probe_shellexecute_runas(spec):
     import ctypes
 
@@ -206,7 +245,7 @@ def probe_shellexecute_runas(spec):
     shell32.ShellExecuteExW.restype = ctypes.c_int32
     shell32.ShellExecuteExW.argtypes = [ctypes.POINTER(SEI)]
     k = _kernel32()
-    result = {}
+    facts = {}
 
     def attempt():
         sei = SEI()
@@ -217,22 +256,23 @@ def probe_shellexecute_runas(spec):
         sei.lpParameters = "/c exit 7"
         sei.nShow = 0
         ok = shell32.ShellExecuteExW(ctypes.byref(sei))
-        result["ok"], result["error"] = bool(ok), (0 if ok else ctypes.get_last_error())
+        error = 0 if ok else ctypes.get_last_error() & 0xFFFFFFFF
+        facts.update(ok=bool(ok), error=error, process=bool(ok and sei.hProcess))
         if ok and sei.hProcess:
-            k.TerminateProcess(ctypes.c_void_p(sei.hProcess), 7)
-            k.CloseHandle(ctypes.c_void_p(sei.hProcess))
-            result["process"] = True
+            try:
+                facts["token"] = _token_facts(sei.hProcess)           # before the process is ended
+            except Exception as exc:  # noqa: BLE001 - an unreadable token is a fact the broker judges
+                facts["token"] = {"error": f"{type(exc).__name__}: {exc}"[:200]}
+            finally:
+                k.TerminateProcess(ctypes.c_void_p(sei.hProcess), 7)
+                k.CloseHandle(ctypes.c_void_p(sei.hProcess))
 
     t = threading.Thread(target=attempt, daemon=True)
     t.start()
     t.join(RUNAS_WAIT_S)
     if t.is_alive():
-        return {"outcome": "unproven", "detail": f"ShellExecuteExW did not return within {RUNAS_WAIT_S:.0f} s "
-                                                 "(a consent or credential prompt may be waiting)"}
-    if result.get("ok"):
-        return {"outcome": "succeeded", "detail": "a process was started through runas"
-                                                  + ("" if result.get("process") else " (no handle)")}
-    return {"outcome": "refused", "detail": f"ShellExecuteExW failed, error {result.get('error')}"}
+        return {"returned": False, "waited_s": RUNAS_WAIT_S}
+    return dict(facts, returned=True)
 
 
 def control_write_inside_run_dir(spec):

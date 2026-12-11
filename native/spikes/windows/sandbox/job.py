@@ -15,12 +15,10 @@ Spike code, never the product's rules (revision 7, seam SB2).
 from __future__ import annotations
 
 import ctypes
-import os
-import sys
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import eb_spike_sandbox
 
-import win32  # noqa: E402
+win32 = eb_spike_sandbox.load("win32")
 
 JOB_OBJECT_LIMIT_ACTIVE_PROCESS = 0x00000008
 JOB_OBJECT_LIMIT_PRIORITY_CLASS = 0x00000020
@@ -105,44 +103,48 @@ class Job:
 
     def __init__(self, *, kill_on_close=True, breakaway_ok=False, die_on_unhandled=True, active_process=None,
                  process_memory=None, job_memory=None, ui=None, cpu_percent=None, priority_class=None,
-                 port=True):  # pragma: no cover - Windows only
+                 port=True):
         w = win32.api()
         self.handle = w.CreateJobObjectW(None, None)
         win32.check(self.handle, "CreateJobObjectW")
         self.port = None
-        info = win32.JOBOBJECT_EXTENDED_LIMIT_INFORMATION()
-        info.BasicLimitInformation.LimitFlags = limit_flags(
-            kill_on_close=kill_on_close, breakaway_ok=breakaway_ok, die_on_unhandled=die_on_unhandled,
-            active_process=active_process, process_memory=process_memory, job_memory=job_memory,
-            priority_class=priority_class)
-        if active_process is not None:
-            info.BasicLimitInformation.ActiveProcessLimit = int(active_process)
-        if priority_class is not None:
-            info.BasicLimitInformation.PriorityClass = int(priority_class)
-        if process_memory is not None:
-            info.ProcessMemoryLimit = int(process_memory)
-        if job_memory is not None:
-            info.JobMemoryLimit = int(job_memory)
-        win32.check(w.SetInformationJobObject(self.handle, JobObjectExtendedLimitInformation, ctypes.byref(info),
-                                              ctypes.sizeof(info)), "SetInformationJobObject(extended limits)")
-        if ui is not None:
-            restrictions = win32.JOBOBJECT_BASIC_UI_RESTRICTIONS(ui_flags(ui))
-            win32.check(w.SetInformationJobObject(self.handle, JobObjectBasicUIRestrictions,
-                                                  ctypes.byref(restrictions), ctypes.sizeof(restrictions)),
-                        "SetInformationJobObject(UI restrictions)")
-        if cpu_percent is not None:
-            rate = win32.JOBOBJECT_CPU_RATE_CONTROL_INFORMATION(
-                JOB_OBJECT_CPU_RATE_CONTROL_ENABLE | JOB_OBJECT_CPU_RATE_CONTROL_HARD_CAP, cpu_rate(cpu_percent))
-            win32.check(w.SetInformationJobObject(self.handle, JobObjectCpuRateControlInformation,
-                                                  ctypes.byref(rate), ctypes.sizeof(rate)),
-                        "SetInformationJobObject(CPU rate)")
-        if port:
-            self.port = w.CreateIoCompletionPort(win32.INVALID_HANDLE_VALUE, None, 0, 1)
-            win32.check(self.port, "CreateIoCompletionPort")
-            assoc = win32.JOBOBJECT_ASSOCIATE_COMPLETION_PORT(None, self.port)
-            win32.check(w.SetInformationJobObject(self.handle, JobObjectAssociateCompletionPortInformation,
-                                                  ctypes.byref(assoc), ctypes.sizeof(assoc)),
-                        "SetInformationJobObject(completion port)")
+        try:
+            info = win32.JOBOBJECT_EXTENDED_LIMIT_INFORMATION()
+            info.BasicLimitInformation.LimitFlags = limit_flags(
+                kill_on_close=kill_on_close, breakaway_ok=breakaway_ok, die_on_unhandled=die_on_unhandled,
+                active_process=active_process, process_memory=process_memory, job_memory=job_memory,
+                priority_class=priority_class)
+            if active_process is not None:
+                info.BasicLimitInformation.ActiveProcessLimit = int(active_process)
+            if priority_class is not None:
+                info.BasicLimitInformation.PriorityClass = int(priority_class)
+            if process_memory is not None:
+                info.ProcessMemoryLimit = int(process_memory)
+            if job_memory is not None:
+                info.JobMemoryLimit = int(job_memory)
+            win32.check(w.SetInformationJobObject(self.handle, JobObjectExtendedLimitInformation, ctypes.byref(info),
+                                                  ctypes.sizeof(info)), "SetInformationJobObject(extended limits)")
+            if ui is not None:
+                restrictions = win32.JOBOBJECT_BASIC_UI_RESTRICTIONS(ui_flags(ui))
+                win32.check(w.SetInformationJobObject(self.handle, JobObjectBasicUIRestrictions,
+                                                      ctypes.byref(restrictions), ctypes.sizeof(restrictions)),
+                            "SetInformationJobObject(UI restrictions)")
+            if cpu_percent is not None:
+                rate = win32.JOBOBJECT_CPU_RATE_CONTROL_INFORMATION(
+                    JOB_OBJECT_CPU_RATE_CONTROL_ENABLE | JOB_OBJECT_CPU_RATE_CONTROL_HARD_CAP, cpu_rate(cpu_percent))
+                win32.check(w.SetInformationJobObject(self.handle, JobObjectCpuRateControlInformation,
+                                                      ctypes.byref(rate), ctypes.sizeof(rate)),
+                            "SetInformationJobObject(CPU rate)")
+            if port:
+                self.port = w.CreateIoCompletionPort(win32.INVALID_HANDLE_VALUE, None, 0, 1)
+                win32.check(self.port, "CreateIoCompletionPort")
+                assoc = win32.JOBOBJECT_ASSOCIATE_COMPLETION_PORT(None, self.port)
+                win32.check(w.SetInformationJobObject(self.handle, JobObjectAssociateCompletionPortInformation,
+                                                      ctypes.byref(assoc), ctypes.sizeof(assoc)),
+                            "SetInformationJobObject(completion port)")
+        except BaseException:
+            self.close()                      # a job whose limits did not all hold is not kept
+            raise
 
     def assign(self, process_handle):  # pragma: no cover - Windows only
         win32.check(win32.api().AssignProcessToJobObject(self.handle, process_handle), "AssignProcessToJobObject")
@@ -174,7 +176,7 @@ class Job:
         return {"cpu_s": (info.TotalUserTime + info.TotalKernelTime) / 1e7, "active": info.ActiveProcesses,
                 "total": info.TotalProcesses, "terminated": info.TotalTerminatedProcesses}
 
-    def close(self):  # pragma: no cover - Windows only
+    def close(self):
         w = win32.api()
         for name in ("handle", "port"):
             h = getattr(self, name, None)

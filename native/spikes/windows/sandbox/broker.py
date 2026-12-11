@@ -19,10 +19,11 @@ import sys
 import threading
 import time
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, HERE)
+import eb_spike_sandbox
 
-import matrix  # noqa: E402
+HERE = os.path.dirname(os.path.abspath(__file__))
+matrix = eb_spike_sandbox.load("matrix")
+pipes = eb_spike_sandbox.load("pipes")
 
 
 def spec_argument(spec):
@@ -78,6 +79,10 @@ class EngineStandIn:
                                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         self.pid = self.proc.pid
 
+    def alive(self):
+        """Still running: its pid is still its own (a probe's answers about the pid are about it)."""
+        return self.proc.poll() is None
+
     def close(self):
         self.proc.kill()
         self.proc.wait(10)
@@ -128,7 +133,6 @@ class RunPipes:
     """The run pipe on each route the container might open, each served once in a thread of its own."""
 
     def __init__(self, routes, timeout_s):  # pragma: no cover - Windows only
-        import pipes
         self.servers, self.results, self.threads, self.sddl = {}, {}, [], {}
         for route, (create_path, open_path, sddl) in routes.items():
             try:
@@ -143,7 +147,6 @@ class RunPipes:
             self.threads.append(t)
 
     def _serve(self, route, server, timeout_s):  # pragma: no cover - Windows only
-        import pipes
         self.results[route] = dict(pipes.serve_once(server, timeout_s), created=True)
 
     def open_paths(self):

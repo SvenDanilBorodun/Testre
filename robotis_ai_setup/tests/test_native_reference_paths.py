@@ -30,10 +30,11 @@ import reference_paths  # noqa: E402
 
 REQUIRED = ("DRIVER_NODE", "DRIVER_BUS", "DRIVER_GEOMETRY", "PROVISION_TOOL", "CAPTURE_TIMELINE")
 PRODUCT_REQUIRED = ("SERVER_PACKAGE_PARENT", "SERVER_PACKAGE", "SERVER_NODE", "DATA_CONVERTER", "V1_SERVER_CONFIG",
-                    "DATASET_PATHS", "HUB_SYNC", "DATEN_SMOKE", "RECORD_FSM_SMOKE", "WIN_CAMERA")
+                    "DATASET_PATHS", "HUB_SYNC", "DATEN_SMOKE", "RECORD_FSM_SMOKE", "WIN_CAMERA", "CODE_RUNNER_JAVA")
 SKIP_DIRS = {"build", "__pycache__", "node_modules"}
 # The directories a path into today's product is built from, as consecutive path components.
-PRODUCT_ROOTS = (("physical_ai_tools", "physical_ai_server"), ("robotis_ai_setup", "gui", "app"))
+PRODUCT_ROOTS = (("physical_ai_tools", "physical_ai_server"), ("robotis_ai_setup", "gui", "app"),
+                 ("robotis_ai_setup", "docker", "code_runner"))
 KIT = os.path.join(_REPO, "native", "spikes", "windows", "schoolpc", "make_kit.sh")
 SPIKES = os.path.join(_REPO, "native", "spikes")
 
@@ -159,6 +160,7 @@ class ReferencePaths(unittest.TestCase):
             f'p = f"{{d}}/{product}"\n': 1,
             'p = os.path.join(R, "physical_ai_tools", "physical_ai_server", "config")\n': 1,
             'p = "robotis_ai_setup/gui/app"\n': 1,
+            'p = os.path.join(R, "robotis_ai_setup", "docker", "code_runner", "runner", "java")\n': 1,
             'roots = ("robotis_ai_setup", "physical_ai_tools")\n': 0,
             'p = reference_paths.abspath(reference_paths.SERVER_NODE)\n': 0,
         }

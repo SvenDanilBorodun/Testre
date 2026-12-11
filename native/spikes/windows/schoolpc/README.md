@@ -35,8 +35,11 @@ Before you start:
    S11, S12, S13a, then the sandbox spikes S1, S5, S3, S2. Expect 60–100 minutes. During S11 a small
    window appears and minimises itself on purpose: leave it minimised, do not close it. During S5
    Windows may ask for an administrator's password or a „Ja/Nein" consent (the spike tries to start a
-   program „als Administrator" from inside the sandbox): click **„Nein"** / **„Abbrechen"** — that is the
-   answer the spike expects; a prompt left alone for 20 seconds is recorded as unanswered.
+   program „als Administrator" from inside the sandbox). Click **„Nein"** / **„Abbrechen"**, so nothing
+   starts as administrator, and write down that the prompt appeared and which one it was. The prompt
+   appearing at all is the finding: a request from inside the sandbox reached a person, and S5 records
+   it as `prompted` and does not pass — clicking „Nein" does not turn it into a refusal. A prompt left
+   alone for 20 seconds is recorded as unanswered, which also keeps S5 from passing.
 4. Run the platform group a second time with the **network unplugged** and on **battery** (laptops):
    ```
    powershell -ExecutionPolicy Bypass -File native\spikes\windows\schoolpc\run_all.ps1 -Group platform -Network offline -Seq 2

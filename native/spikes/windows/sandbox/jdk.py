@@ -79,14 +79,17 @@ def fetch(sandbox, grant=None, log=None):
     started = time.monotonic()
     if not (os.path.isfile(archive) and os.path.getsize(archive) == p["size"] and sha256_file(archive) == p["sha256"]):
         tmp = archive + ".part"
-        with urllib.request.urlopen(p["url"], timeout=60) as resp, open(tmp, "wb") as out:
-            shutil.copyfileobj(resp, out, CHUNK)
-        got_size, got_sha = os.path.getsize(tmp), sha256_file(tmp)
-        if got_size != p["size"] or got_sha != p["sha256"]:
-            os.remove(tmp)
-            raise OSError(f"the JDK archive is {got_size} bytes with sha256 {got_sha}; the pin says "
-                          f"{p['size']} bytes and {p['sha256']}")
-        os.replace(tmp, archive)
+        try:
+            with urllib.request.urlopen(p["url"], timeout=60) as resp, open(tmp, "wb") as out:
+                shutil.copyfileobj(resp, out, CHUNK)
+            got_size, got_sha = os.path.getsize(tmp), sha256_file(tmp)
+            if got_size != p["size"] or got_sha != p["sha256"]:
+                raise OSError(f"the JDK archive is {got_size} bytes with sha256 {got_sha}; the pin says "
+                              f"{p['size']} bytes and {p['sha256']}")
+            os.replace(tmp, archive)
+        finally:
+            if os.path.exists(tmp):           # a broken or refused download leaves nothing behind
+                os.remove(tmp)
     downloaded = time.monotonic() - started
     with zipfile.ZipFile(archive) as z:
         for member in z.namelist():

@@ -37,10 +37,14 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 sys.path.insert(0, HERE)
 
+import eb_spike_sandbox  # noqa: E402
 import spike_common as sc  # noqa: E402
 
-import broker  # noqa: E402
-import jdk  # noqa: E402
+ac = eb_spike_sandbox.load("appcontainer")
+broker = eb_spike_sandbox.load("broker")
+jdk = eb_spike_sandbox.load("jdk")
+job_mod = eb_spike_sandbox.load("job")
+win32 = eb_spike_sandbox.load("win32")
 
 SPIKE = "S2"
 RUN_TIMEOUT_S = 180.0
@@ -108,11 +112,8 @@ def hot_ms(stdout):
 
 
 def body(spike, args, log):  # pragma: no cover - Windows only
-    import win32
     if not win32.IS_WINDOWS:
         raise RuntimeError("S2 measures Windows AppContainers; run it on Windows")
-    import appcontainer as ac
-    import job as job_mod
 
     try:
         sid, how = ac.create_profile()

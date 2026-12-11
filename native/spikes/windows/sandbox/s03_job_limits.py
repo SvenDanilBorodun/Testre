@@ -41,9 +41,13 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 sys.path.insert(0, HERE)
 
+import eb_spike_sandbox  # noqa: E402
 import spike_common as sc  # noqa: E402
 
-import matrix  # noqa: E402
+ac = eb_spike_sandbox.load("appcontainer")
+job_mod = eb_spike_sandbox.load("job")
+matrix = eb_spike_sandbox.load("matrix")
+win32 = eb_spike_sandbox.load("win32")
 
 SPIKE = "S3"
 CHILD = os.path.join(HERE, "child_s3.py")
@@ -103,7 +107,7 @@ def judge_ui(child, control, key, refused_prefixes, worked):
     return "error", observed
 
 
-def _worker(ac, job, args, work, timeout_s):  # pragma: no cover - Windows only
+def _worker(job, args, work, timeout_s):  # pragma: no cover - Windows only
     res = ac.run_contained([sys.executable, "-I", CHILD, *args], cwd=work, env=dict(os.environ), sid=None,
                            job=job, timeout_s=timeout_s)
     out = sc.last_json_line(res.out)
@@ -111,7 +115,9 @@ def _worker(ac, job, args, work, timeout_s):  # pragma: no cover - Windows only
 
 
 def _tick(state="optout_timer_1ms"):  # pragma: no cover - Windows only
-    """The engine's 30 Hz tick at normal priority, outside every job (S11's timer worker)."""
+    """The engine's 30 Hz tick at normal priority (S11's timer worker), outside the capped load's job. It
+    inherits the spike's own job when the spike runs in one — a scheduled task does (``spike_in_a_job``
+    records it) — so on GitHub the tick shares the task's job, never the load's."""
     import subprocess
     return subprocess.Popen([sys.executable, "-I", S11, "--worker", "timer", "--primitive", "sleep", "--state", state,
                              "--period-ms", f"{1000.0 / 30.0:.4f}", "--seconds", str(TICK_SECONDS)],
@@ -123,7 +129,7 @@ def _tick_result(proc):  # pragma: no cover - Windows only
     return sc.last_json_line(out) or {"error": "no tick result"}
 
 
-def _load(ac, job_mod, work, cap, priority=None):  # pragma: no cover - Windows only
+def _load(work, cap, priority=None):  # pragma: no cover - Windows only
     """Start the busy load in a fresh job (BELOW_NORMAL when asked); (job, process, cpus, start)."""
     ncpu = os.cpu_count() or 1
     job = job_mod.Job(kill_on_close=True, cpu_percent=cap,
@@ -142,19 +148,20 @@ def _finish_load(job, proc, ncpu, started):  # pragma: no cover - Windows only
     return share
 
 
-def _process_gone(pid, wait_s):  # pragma: no cover - Windows only
-    import win32
+def _process_gone(pid, wait_s):
+    """Whether ``pid`` is gone within ``wait_s``: OpenProcess says there is no such process
+    (ERROR_INVALID_PARAMETER), or the opened process ends. Any other refusal proves nothing: not gone."""
     w = win32.api()
     h = w.OpenProcess(0x00100000 | 0x1000, False, int(pid))      # SYNCHRONIZE | QUERY_LIMITED
     if not h:
-        return True                                               # no such process any more
+        return win32.last_error() == win32.ERROR_INVALID_PARAMETER
     try:
         return w.WaitForSingleObject(h, int(wait_s * 1000)) == win32.WAIT_OBJECT_0
     finally:
         w.CloseHandle(h)
 
 
-def _nesting(ac, job_mod, work, outer_ui, inner_ui):  # pragma: no cover - Windows only
+def _nesting(work, outer_ui, inner_ui):  # pragma: no cover - Windows only
     outer = job_mod.Job(kill_on_close=True, ui="all" if outer_ui else None)
     inner = job_mod.Job(kill_on_close=True, ui="all" if inner_ui else None)
     proc = None
@@ -177,11 +184,8 @@ def body(spike, args, log):  # pragma: no cover - Windows only
     import ctypes
     import subprocess
 
-    import win32
     if not win32.IS_WINDOWS:
         raise RuntimeError("S3 measures Windows Job Objects; run it on Windows")
-    import appcontainer as ac
-    import job as job_mod
     work = os.path.join(ac.sandbox_dir(args.work), "s3")
     os.makedirs(work, exist_ok=True)
     spike.info("spike_in_a_job", str(job_mod.in_a_job()), expected="recorded (a scheduled task runs in a job)")
@@ -192,7 +196,7 @@ def body(spike, args, log):  # pragma: no cover - Windows only
                               ("job_memory_limit_trips", {"job_memory": MEMORY_LIMIT_MB * mb}, "job_memory_limit")):
         job = job_mod.Job(kill_on_close=True, **kw)
         try:
-            result = _worker(ac, job, ["alloc", "--chunk-mb", str(CHUNK_MB), "--max-mb", "1024"], work, 120)
+            result = _worker(job, ["alloc", "--chunk-mb", str(CHUNK_MB), "--max-mb", "1024"], work, 120)
             outcome, observed = judge_memory(result, [m for m, _ in job.messages(1.0)], MEMORY_LIMIT_MB,
                                              CHUNK_MB, message)
         finally:
@@ -202,7 +206,7 @@ def body(spike, args, log):  # pragma: no cover - Windows only
 
     job = job_mod.Job(kill_on_close=True, active_process=2)
     try:
-        result = _worker(ac, job, ["spawn", "--count", "2"], work, 120)
+        result = _worker(job, ["spawn", "--count", "2"], work, 120)
         outcome, observed = judge_spawn(result, [m for m, _ in job.messages(1.0)])
     finally:
         job.close()
@@ -210,11 +214,11 @@ def body(spike, args, log):  # pragma: no cover - Windows only
                 observed, matrix.judge("must_fail", outcome))
 
     # CPU: the load alone, uncapped, then capped with the tick beside it.
-    baseline = _finish_load(*_load(ac, job_mod, work, None))
-    loaded = _load(ac, job_mod, work, None)
+    baseline = _finish_load(*_load(work, None))
+    loaded = _load(work, None)
     tick_uncapped = _tick_result(_tick())
     _finish_load(*loaded)
-    loaded = _load(ac, job_mod, work, CPU_CAP_PERCENT)
+    loaded = _load(work, CPU_CAP_PERCENT)
     time.sleep(1.0)
     tick_capped = _tick_result(_tick())
     capped = _finish_load(*loaded)
@@ -226,7 +230,7 @@ def body(spike, args, log):  # pragma: no cover - Windows only
                 f"a 30 Hz tick beside the capped load: p99 lateness <= {TICK_P99_BOUND_US:.0f} us",
                 f"p99 {p99} us, max {tick_capped.get('max_us')} us" if p99 is not None else str(tick_capped)[:300],
                 p99 is not None and p99 <= TICK_P99_BOUND_US)
-    loaded = _load(ac, job_mod, work, CPU_CAP_PERCENT, priority="below_normal")
+    loaded = _load(work, CPU_CAP_PERCENT, priority="below_normal")
     time.sleep(1.0)
     tick_below = _tick_result(_tick())
     _finish_load(*loaded)
@@ -245,7 +249,7 @@ def body(spike, args, log):  # pragma: no cover - Windows only
         control = sc.last_json_line(sc.run([sys.executable, "-I", CHILD, "ui", "--atom", atom_name], timeout=60).out) or {}
         job = job_mod.Job(kill_on_close=True, ui="all")
         try:
-            child = _worker(ac, job, ["ui", "--atom", atom_name], work, 60)
+            child = _worker(job, ["ui", "--atom", atom_name], work, 60)
         finally:
             job.close()
     finally:
@@ -261,7 +265,7 @@ def body(spike, args, log):  # pragma: no cover - Windows only
 
     for name, outer_ui, inner_ui in (("nesting_plain", False, False), ("nesting_ui_inner", False, True),
                                      ("nesting_ui_outer", True, False)):
-        spike.info(name, _nesting(ac, job_mod, work, outer_ui, inner_ui),
+        spike.info(name, _nesting(work, outer_ui, inner_ui),
                    expected="recorded (the decided fix: nesting with UI limits failing is recorded)")
 
     # Kill-on-close: the stand-in holds the only job handle; killing it must end the job's processes.

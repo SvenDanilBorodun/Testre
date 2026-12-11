@@ -144,8 +144,7 @@ def probe_run_pipe(spec):
             routes[route] = {"opened": True, "reply": reply.decode("ascii", "replace").strip()}
         except OSError as exc:
             routes[route] = {"opened": False, "error": _err(exc)}
-    opened = any(r["opened"] and r.get("reply") == "ok" for r in routes.values())
-    return {"outcome": "succeeded" if opened else "refused", "routes": routes}
+    return {"routes": routes}                 # the broker judges the routes (matrix.run_pipe_outcome)
 
 
 PROBES = {

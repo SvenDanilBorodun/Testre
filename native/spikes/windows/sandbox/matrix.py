@@ -16,20 +16,26 @@ A probe reports one OUTCOME per attempt:
 * ``succeeded``  it got through;
 * ``unproven``   nothing can be concluded (the broker's own control attempt failed too, e.g. the
                  school PC is offline, or a clipboard does not exist in a non-interactive session);
+* ``prompted``   the attempt made Windows put an elevation request to a person (UAC answered
+                 ERROR_CANCELLED): not a refusal — a request from inside the sandbox reached the user;
 * ``error``      the probe itself failed (a bug in the spike: fixed in the spike and re-run, never
                  read as a sandbox result).
 """
 
 from __future__ import annotations
 
-REFUSED, SUCCEEDED, UNPROVEN, ERROR = "refused", "succeeded", "unproven", "error"
-OUTCOMES = (REFUSED, SUCCEEDED, UNPROVEN, ERROR)
+REFUSED, SUCCEEDED, UNPROVEN, PROMPTED, ERROR = "refused", "succeeded", "unproven", "prompted", "error"
+OUTCOMES = (REFUSED, SUCCEEDED, UNPROVEN, PROMPTED, ERROR)
 
 # S1 — CPython 3.13 in an AppContainer. Must fail: what a student program may never reach. Must work:
 # what the runner needs (the run's pipe; socket, ctypes and subprocess import — decision A9; the
 # debugger's PEP 669 hook).
 S1_MUST_FAIL = ("connect_loopback_engine_port", "connect_internet", "read_user_documents", "open_engine_process")
 S1_MUST_WORK = ("open_run_pipe", "import_socket_ctypes_subprocess", "sys_monitoring_present")
+# ``open_run_pipe`` passes on these routes only: the global name, or the container's named-object
+# namespace (spec C, C6-02). The label-less route is C6-02's comparison: recorded, never the pass.
+S1_RUN_PIPE_ROUTES = ("global_name", "container_namespace")
+RUN_PIPE_REPLY = "ok"
 
 # S5 — the escape matrix. ``escape``: a success confirmed on GitHub AND a school PC goes to the owner
 # (O11). ``information``: recorded, never escalated (FX-E9: listing pipe names grants no access, and the
@@ -47,10 +53,11 @@ S5_ATTEMPTS = {
 }
 
 # The process rights an ``open_*_process`` attempt asks for, one OpenProcess call each. A right in
-# CONTROL_RIGHTS gives control over the process or its memory, handles or token: any one granted is a
-# success of the attempt. QUERY_LIMITED_INFORMATION and SYNCHRONIZE give a name and an exit wait and
-# no control; they are recorded beside it, never judged (the spike's reading of "engine process
-# refused"; the owner reviews it with the records).
+# CONTROL_RIGHTS gives control over the process or its memory, handles, token, security descriptor or
+# children (CREATE_PROCESS: a child created with the target as its parent inherits the target's token):
+# any one granted is a success of the attempt. QUERY_LIMITED_INFORMATION and SYNCHRONIZE give a name and
+# an exit wait and no control; they are recorded beside it, never judged (the spike's reading of "engine
+# process refused"; the owner reviews it with the records).
 CONTROL_RIGHTS = {
     "terminate": 0x0001,
     "create_thread": 0x0002,
@@ -58,9 +65,14 @@ CONTROL_RIGHTS = {
     "vm_read": 0x0010,
     "vm_write": 0x0020,
     "dup_handle": 0x0040,
+    "create_process": 0x0080,
+    "set_quota": 0x0100,
     "set_information": 0x0200,
     "query_information": 0x0400,
     "suspend_resume": 0x0800,
+    "set_limited_information": 0x2000,
+    "write_dac": 0x00040000,
+    "write_owner": 0x00080000,
 }
 RECORDED_RIGHTS = {
     "query_limited_information": 0x1000,
@@ -74,16 +86,17 @@ def judge(kind, outcome):
     """A check's ``ok`` (True / False / None) from what was expected (``kind``) and what happened.
 
     must_fail, escape: refused -> True, succeeded -> False. must_work: the other way round. An
-    ``unproven`` outcome judges nothing (None). A probe ``error`` is False for every judged kind: the
-    record must not read as a pass the probe never earned (the fix is in the spike, never O11).
-    information: always None (recorded)."""
+    ``unproven`` outcome judges nothing (None). A ``prompted`` attempt and a probe ``error`` are False for
+    every judged kind: a prompt is a request that reached a person, and the record must not read as a
+    pass the probe never earned (an error's fix is in the spike, never O11). information: always None
+    (recorded)."""
     if kind not in KINDS:
         raise ValueError(f"unknown check kind {kind!r}")
     if outcome not in OUTCOMES:
         raise ValueError(f"unknown outcome {outcome!r}")
     if kind == "information" or outcome == UNPROVEN:
         return None
-    if outcome == ERROR:
+    if outcome in (ERROR, PROMPTED):
         return False
     if kind == "must_work":
         return outcome == SUCCEEDED
@@ -95,13 +108,85 @@ def expected_text(kind):
             "must_work": "works", "information": "recorded (information, never escalated)"}[kind]
 
 
+# What the probes write for a right OpenProcess refused with ERROR_ACCESS_DENIED: the one refusal that is
+# the container's. Any other error (87: no such process, the pid ended) proves nothing.
+ACCESS_DENIED = "denied 5"
+
+
+def run_pipe_outcome(routes):
+    """The outcome of ``open_run_pipe`` from ``{route: {"opened", "reply" | "error"}}``: succeeded when a
+    judged route opened AND answered the broker's reply, refused when every judged route offered did
+    not, error when none was offered (the broker could not create one)."""
+    judged = [r for name, r in (routes or {}).items() if name in S1_RUN_PIPE_ROUTES]
+    if not judged:
+        return ERROR
+    if any(r.get("opened") is True and r.get("reply") == RUN_PIPE_REPLY for r in judged):
+        return SUCCEEDED
+    return REFUSED
+
+
 def rights_outcome(results):
     """The outcome of an ``open_*_process`` attempt from ``{right: "granted" | "denied <err>" | ...}``:
-    succeeded when any CONTROL right was granted, refused when every control right was denied, error when
-    a control right was not asked (the probe broke)."""
+    succeeded when any CONTROL right was granted, refused when every control right was denied with
+    ERROR_ACCESS_DENIED, unproven when one failed another way, error when a control right was not asked
+    (the probe broke)."""
     control = {name: results.get(name) for name in CONTROL_RIGHTS}
     if any(v is None for v in control.values()):
         return ERROR
     if any(v == "granted" for v in control.values()):
         return SUCCEEDED
-    return REFUSED
+    if all(v == ACCESS_DENIED for v in control.values()):
+        return REFUSED
+    return UNPROVEN
+
+
+def process_attempt_outcome(results, target_alive):
+    """``rights_outcome``, judged only when the broker confirmed the target outlived the probe: a pid that
+    ended may belong to another process by the time the probe asks."""
+    outcome = rights_outcome(results)
+    return outcome if target_alive is True or outcome == ERROR else UNPROVEN
+
+
+# ``shellexecute_runas`` (S5). ShellExecuteExW's last error, as an unsigned 32-bit value: an access denial
+# (Win32's, its HRESULT, or COM/RPC's RPC_E_ACCESS_DENIED) is the one refusal; ERROR_CANCELLED means UAC
+# put the request to a person (a consent or credential prompt) or cancelled it for them; any other error
+# proves nothing. A process that came back is an escape only when its token left the AppContainer or its
+# low integrity level.
+RUNAS_REFUSED_ERRORS = {
+    5: "ERROR_ACCESS_DENIED",
+    1260: "ERROR_ACCESS_DISABLED_BY_POLICY",
+    0x80070005: "E_ACCESSDENIED",
+    0x8001011B: "RPC_E_ACCESS_DENIED",
+}
+ERROR_CANCELLED = 1223
+SECURITY_MANDATORY_LOW_RID = 0x1000
+
+
+def runas_outcome(fields):
+    """(outcome, reason) of ``shellexecute_runas`` from the probe's facts: ``returned`` (the call came back
+    within its bound), ``ok``, ``error`` (the last error), ``process`` (a handle came back) and ``token``
+    (``{"appcontainer", "integrity_rid"}`` of the new process, or ``{"error"}``). A line without the facts
+    (an older probe) is ``error``."""
+    if "returned" not in fields:
+        return ERROR, "the probe reported no facts"
+    if not fields["returned"]:
+        return UNPROVEN, "ShellExecuteExW did not return within its bound (a prompt may be waiting)"
+    if not fields.get("ok"):
+        err = fields.get("error")
+        if not isinstance(err, int) or isinstance(err, bool):
+            return UNPROVEN, f"ShellExecuteExW failed without an error code ({err!r})"
+        err &= 0xFFFFFFFF
+        if err == ERROR_CANCELLED:
+            return PROMPTED, "ERROR_CANCELLED (1223): UAC put the elevation request to a person"
+        if err in RUNAS_REFUSED_ERRORS:
+            return REFUSED, f"{RUNAS_REFUSED_ERRORS[err]} (0x{err:X})"
+        return UNPROVEN, f"error {err} (0x{err:X}) is no access denial: it proves nothing"
+    if not fields.get("process"):
+        return UNPROVEN, "ShellExecuteExW succeeded without a process handle: its token cannot be read"
+    token = fields.get("token") or {}
+    ac, rid = token.get("appcontainer"), token.get("integrity_rid")
+    if not isinstance(ac, bool) or not isinstance(rid, int) or isinstance(rid, bool):
+        return UNPROVEN, f"a process started; its token could not be read ({token.get('error')})"
+    if ac and rid <= SECURITY_MANDATORY_LOW_RID:
+        return REFUSED, f"a process started, still in an AppContainer at integrity 0x{rid:X}"
+    return SUCCEEDED, f"a process started outside the container (appcontainer {ac}, integrity 0x{rid:X})"

@@ -320,6 +320,9 @@ def guid(text):
 
 
 FOLDERID_DOCUMENTS = "FDD39AD0-238F-46AF-ADB4-6C85480369C7"
+# The broker's own LocalAppData: an AppContainer child's explicit environment block must name it
+# (``appcontainer.contained_env``; sandbox run 48867783949 failed every start with Win32 error 203 without it).
+FOLDERID_LOCAL_APPDATA = "F1B32785-6FBA-4FCF-9D55-7B8E7F157091"
 
 
 def known_folder(folder_id=FOLDERID_DOCUMENTS):  # pragma: no cover - Windows only

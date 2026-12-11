@@ -81,11 +81,24 @@ def environment_block(env):
     return "\0".join(entries) + "\0\0"
 
 
-def contained_env(run_dir, extra=None):
-    """What a contained child gets: the Windows names a process needs and TEMP / TMP in its run
-    directory (spec C, C6-03 item 6), nothing of the user's environment beyond that."""
+# The seven names every contained child got in sandbox run 48867783949 (2026-12-11): CreateProcessW refused
+# every one of those starts with Win32 error 203 (ERROR_ENVVAR_NOT_FOUND), with and without the runtime
+# grants, while the same spawn() started every plain process. An AppContainer child built from an explicit
+# environment block needs LOCALAPPDATA in it. S1 starts one child with exactly these names, expecting 203
+# again (``start_without_local_appdata``): the proof of the cause.
+ENV_NAMES_WITHOUT_LOCAL_APPDATA = ("SYSTEMROOT", "WINDIR", "SYSTEMDRIVE", "COMSPEC", "PATH", "TEMP", "TMP")
+
+
+def local_appdata_folder():  # pragma: no cover - Windows only
+    """The broker's own LocalAppData (``FOLDERID_LocalAppData``), never read from the environment (a
+    scheduled task's or a school PC's environment may lack it or point elsewhere)."""
+    return win32.known_folder(win32.FOLDERID_LOCAL_APPDATA)
+
+
+def contained_env_without_local_appdata(run_dir):
+    """The seven-name block of run 48867783949 (S1's control start, which must fail with 203)."""
     root = os.environ.get("SYSTEMROOT", r"C:\Windows")
-    env = {
+    return {
         "SYSTEMROOT": root,
         "WINDIR": root,
         "SYSTEMDRIVE": os.environ.get("SYSTEMDRIVE", "C:"),
@@ -94,6 +107,17 @@ def contained_env(run_dir, extra=None):
         "TEMP": run_dir,
         "TMP": run_dir,
     }
+
+
+def contained_env(run_dir, extra=None, local_appdata=None):
+    """What a contained child gets: the Windows names a process needs, TEMP / TMP in its run directory
+    (spec C, C6-03 item 6) and LOCALAPPDATA — the broker's own (``local_appdata``, else
+    ``FOLDERID_LocalAppData``), without which CreateProcessW refuses the AppContainer child with
+    ERROR_ENVVAR_NOT_FOUND (203). Reports say Windows then replaces LOCALAPPDATA, TEMP and TMP with the
+    container's own folder; S1 records what the child sees (``contained_environment``). Nothing of the
+    user's environment beyond that."""
+    env = contained_env_without_local_appdata(run_dir)
+    env["LOCALAPPDATA"] = local_appdata if local_appdata is not None else local_appdata_folder()
     env.update(extra or {})
     return env
 

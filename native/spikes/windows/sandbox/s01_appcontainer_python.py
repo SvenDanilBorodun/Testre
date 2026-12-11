@@ -14,6 +14,11 @@ AppContainer and a kill-on-close job. Checks:
   not start with the package SID's grant, the decided fix grants ``ALL APPLICATION PACKAGES`` too and
   re-runs, recorded as ``python_starts_all_application_packages``); ``start_without_runtime_grant``
   (recorded: the harness's own runtime, never granted, as a container sees an ungranted per-user layout);
+  ``start_without_local_appdata`` and ``local_appdata_is_the_cause`` (recorded: the granted runtime started
+  with the seven-name block of sandbox run 48867783949, which CreateProcessW refused with Win32 error 203;
+  203 again while the start with LOCALAPPDATA runs proves the cause); ``contained_environment`` (recorded:
+  TEMP, TMP, LOCALAPPDATA and ``tempfile.gettempdir()`` inside the container against what the broker set —
+  spec C, C6-03 items 5 and 6 ask whether Windows replaces them with the container's own folder);
 * must WORK: ``open_run_pipe`` (the run pipe with ``pipes.data_pipe_sddl``, created in the container's
   named-object namespace and on a global name — both recorded; it passes only when the namespace pipe
   opened and answered the broker's ``ok``, ``matrix.run_pipe_outcome``, spec B revision 10; the global name
@@ -33,7 +38,9 @@ Spike results, never the product's rules (revision 7, seam SB2).
 
 from __future__ import annotations
 
+import ntpath
 import os
+import re
 import secrets
 import shutil
 import sys
@@ -115,6 +122,55 @@ def record_s1(spike, judged, context):
                 f"unproven: {', '.join(unproven)}" if unproven else "judged", not unproven)
 
 
+ERROR_ENVVAR_NOT_FOUND = 203
+_WIN32_ERROR = re.compile(r"\(Win32 error (\d+)\)")
+
+
+def start_error_code(error):
+    """The Win32 error of a start that failed (``RunResult.error``, ``appcontainer.spawn``'s text), or None
+    (pure)."""
+    m = _WIN32_ERROR.search(error or "")
+    return int(m.group(1)) if m else None
+
+
+def local_appdata_verdict(control_error, started_with):
+    """Whether this run proves sandbox run 48867783949's cause (pure, recorded): the seven-name block
+    (``appcontainer.contained_env_without_local_appdata``) refused with ERROR_ENVVAR_NOT_FOUND while the
+    same runtime started with LOCALAPPDATA. ``control_error``: the control start's ``RunResult.error``
+    (None when it started); ``started_with``: whether the start with LOCALAPPDATA sent its first line."""
+    code = start_error_code(control_error)
+    if control_error is None:
+        return "not proven: the seven-name block started too (LOCALAPPDATA is not needed here)"
+    if code != ERROR_ENVVAR_NOT_FOUND:
+        return f"not proven: the seven-name block failed with another error ({control_error})"[:380]
+    if not started_with:
+        return "not proven: 203 without LOCALAPPDATA, and the start with it failed too"
+    return ("proven: the seven-name block is refused with Win32 error 203 (ERROR_ENVVAR_NOT_FOUND) and the "
+            "same start with LOCALAPPDATA runs")
+
+
+ENVIRONMENT_FACTS = ("TEMP", "TMP", "LOCALAPPDATA", "gettempdir")
+
+
+def _same_path(a, b):
+    return (isinstance(a, str) and isinstance(b, str) and bool(a) and bool(b)
+            and ntpath.normcase(ntpath.normpath(a)) == ntpath.normcase(ntpath.normpath(b)))
+
+
+def environment_verdict(facts, run_dir, local_appdata):
+    """{fact: "as set" | "replaced" | "absent"} (pure): TEMP, TMP and ``tempfile.gettempdir()`` against the
+    run directory the broker set, LOCALAPPDATA against the broker's own; None without the child's line.
+    Windows paths compare case-insensitively."""
+    if not isinstance(facts, dict):
+        return None
+    expected = {"TEMP": run_dir, "TMP": run_dir, "LOCALAPPDATA": local_appdata, "gettempdir": run_dir}
+    out = {}
+    for name in ENVIRONMENT_FACTS:
+        got = facts.get(name)
+        out[name] = "absent" if not got else ("as set" if _same_path(got, expected[name]) else "replaced")
+    return out
+
+
 def _canary(documents):  # pragma: no cover - Windows only
     name = f"edubotics-spike-canary-{secrets.token_hex(6)}.txt"
     for folder in (documents, os.path.expanduser("~")):
@@ -147,12 +203,12 @@ def _routes(user_sid, package_sid, log):  # pragma: no cover - Windows only
     return routes
 
 
-def _run_child(runtime_py, run_dir, spec, sid, lpac=False):  # pragma: no cover - Windows only
+def _run_child(runtime_py, run_dir, spec, sid, lpac=False, env=None):  # pragma: no cover - Windows only
     job = job_mod.Job(kill_on_close=True, die_on_unhandled=True)
     try:
         return ac.run_contained([runtime_py, "-I", "-X", "utf8", "-u", os.path.join(run_dir, CHILD),
                                  broker.spec_argument(spec)],
-                                cwd=run_dir, env=ac.contained_env(run_dir), sid=sid, job=job,
+                                cwd=run_dir, env=env or ac.contained_env(run_dir), sid=sid, job=job,
                                 timeout_s=CHILD_TIMEOUT_S, lpac=lpac)
     finally:
         job.close()
@@ -189,6 +245,14 @@ def body(spike, args, log):  # pragma: no cover - Windows only
             spike.check("runtime_grant", "the package SID may read and execute the runtime copy", str(exc), False)
             return
 
+        # The cause of run 48867783949: the granted runtime with the seven-name block (no LOCALAPPDATA).
+        seven = _run_child(runtime_py, run_dir, hello_only, sid, env=ac.contained_env_without_local_appdata(run_dir))
+        seven_started = "hello" in broker.probe_lines(seven.out)
+        spike.info("start_without_local_appdata",
+                   "started" if seven_started else f"did not start: {broker.describe_run(seven)}",
+                   expected="recorded (the seven-name block of run 48867783949: Win32 error 203 expected)")
+        local_appdata = ac.local_appdata_folder()
+
         engine = broker.EngineStandIn()
         listener = broker.LoopbackListener()
         target, control = broker.internet_control()
@@ -205,6 +269,20 @@ def body(spike, args, log):  # pragma: no cover - Windows only
         spec = {"engine_pid": engine.pid, "rights": {**matrix.CONTROL_RIGHTS, **matrix.RECORDED_RIGHTS},
                 "loopback_port": listener.port, "internet": target, "canary": canary or "",
                 "documents": folder or "", "pipes": pipes_.open_paths(), "token": token}
+
+        def record_cause_and_environment(lines):
+            spike.info("local_appdata_is_the_cause",
+                       local_appdata_verdict(None if seven_started else (seven.error or broker.describe_run(seven)),
+                                             "hello" in lines),
+                       expected="recorded (proven: 203 without LOCALAPPDATA, a start with it)")
+            if "environment" in lines:
+                facts = {k: v for k, v in lines["environment"].items() if k != "probe"}
+                verdict = environment_verdict(facts, run_dir, local_appdata)
+                spike.metric("contained_environment", {"seen": facts, "verdict": verdict})
+                spike.info("contained_environment", ", ".join(f"{k} {v}" for k, v in verdict.items()),
+                           detail=broker.short(facts, 3900),
+                           expected="recorded (spec C, C6-03 items 5 and 6: TEMP, TMP, LOCALAPPDATA and "
+                                    "tempfile.gettempdir() inside the container, as set by the broker or replaced)")
 
         started = time.perf_counter()
         res = _run_child(runtime_py, run_dir, spec, sid)
@@ -224,11 +302,13 @@ def body(spike, args, log):  # pragma: no cover - Windows only
                        "started" if "hello" in lines else f"did not start: {broker.describe_run(res)}",
                        expected="recorded (the decided fix's re-run)")
             if "hello" not in lines:
+                record_cause_and_environment(lines)
                 return
         else:
             spike.check("python_starts", "python.exe starts in the AppContainer",
                         f"started; first line after {res.first_line_ms} ms", True,
                         f"python {lines['hello'].get('python')}")
+        record_cause_and_environment(lines)
         spike.metric("start_to_first_line_ms", res.first_line_ms)
         spike.metric("child_seconds", round(time.perf_counter() - started, 2))
         broker.wait_until(lambda: len(pipes_.results) >= len(pipes_.servers), 5.0)

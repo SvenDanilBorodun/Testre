@@ -584,6 +584,38 @@ class TheJudgementsHoldTheirContract(unittest.TestCase):
         self.assertEqual(s3.judge_ui({"clipboard": "not opened 5"}, {"clipboard": "not opened 5"}, "clipboard",
                                      ("not read", "not opened"), "read")[0], "unproven")
 
+    def test_s1_proves_the_local_appdata_cause(self):
+        # Sandbox run 48867783949: every contained start failed with Win32 error 203. S1 starts the granted
+        # runtime once with that run's seven-name block: 203 there while the start with LOCALAPPDATA runs
+        # proves the cause; anything else is recorded as not proven.
+        s1 = _load("s01_appcontainer_python")
+        error = "OSError: [WinError 203] CreateProcessW failed (Win32 error 203)"
+        self.assertEqual(s1.start_error_code(error), 203)
+        self.assertIsNone(s1.start_error_code(None))
+        self.assertIsNone(s1.start_error_code("stopped at its bound; x"))
+        self.assertEqual(s1.start_error_code("OSError: [WinError 5] CreateProcessW failed (Win32 error 5)"), 5)
+        self.assertTrue(s1.local_appdata_verdict(error, True).startswith("proven"))
+        for control, started in ((error, False), (None, True), (None, False),
+                                 ("OSError: [WinError 5] CreateProcessW failed (Win32 error 5)", True),
+                                 ("exited 0xC0000142; no output", True)):
+            with self.subTest(control=control, started=started):
+                self.assertTrue(s1.local_appdata_verdict(control, started).startswith("not proven"))
+
+    def test_s1_reads_what_the_containers_environment_holds(self):
+        # Spec C, C6-03 items 5 and 6: does Windows replace TEMP, TMP and LOCALAPPDATA with the container's
+        # own folder? Compared case-insensitively, as Windows paths.
+        s1 = _load("s01_appcontainer_python")
+        run, lad = "C:\\eb\\runs\\s1", "C:\\Users\\u\\AppData\\Local"
+        ac_temp = lad + "\\Packages\\edubotics.spike.sandbox_x\\AC\\Temp"
+        facts = {"TEMP": "c:\\EB\\runs\\s1\\", "TMP": ac_temp, "LOCALAPPDATA": lad + "\\Packages\\x\\AC",
+                 "gettempdir": None, "gettempdir_error": "FileNotFoundError 2", "names": ["TEMP"]}
+        self.assertEqual(s1.environment_verdict(facts, run, lad),
+                         {"TEMP": "as set", "TMP": "replaced", "LOCALAPPDATA": "replaced", "gettempdir": "absent"})
+        self.assertEqual(s1.environment_verdict({"TEMP": run, "TMP": run, "LOCALAPPDATA": lad, "gettempdir": run},
+                                                run, lad),
+                         {"TEMP": "as set", "TMP": "as set", "LOCALAPPDATA": "as set", "gettempdir": "as set"})
+        self.assertIsNone(s1.environment_verdict(None, run, lad))
+
     def test_s2_and_sj_read_javac_and_the_jvm(self):
         s2, jdk, sj = _load("s02_appcontainer_jvm"), _load("jdk"), _load("sj_jlink")
         report = ("Broken.java:3: error: cannot find symbol\r\n        undefinedName();\r\n        ^\r\n"
@@ -763,6 +795,32 @@ class TheProbesThatRunAnywhere(unittest.TestCase):
         self.assertEqual(r["outcome"], "refused", r)
         self.assertTrue(r["targets"]["hidden"].startswith("denied"))
 
+    def test_s1_reports_the_containers_environment_second(self):
+        # The child's second line: TEMP, TMP, LOCALAPPDATA, tempfile.gettempdir() and the names it holds.
+        child = _load("child_s1")
+        with mock.patch.dict(os.environ, {"TEMP": self.dir, "TMP": self.dir, "LOCALAPPDATA": "L"}):
+            facts = child.environment_facts()
+        self.assertEqual((facts["TEMP"], facts["TMP"], facts["LOCALAPPDATA"]), (self.dir, self.dir, "L"))
+        self.assertIn("TEMP", facts["names"])
+        self.assertIsInstance(facts["gettempdir"], str)
+        with mock.patch("tempfile.gettempdir", side_effect=FileNotFoundError(2, "no usable temporary directory")):
+            facts = child.environment_facts()
+        self.assertIsNone(facts["gettempdir"])
+        self.assertIn("FileNotFoundError", facts["gettempdir_error"])
+        import base64
+        import io
+        out = io.StringIO()
+        with mock.patch("sys.stdout", out):
+            child.main(["child_s1.py", base64.b64encode(b'{"probes": []}').decode("ascii")])
+        names = [json.loads(line)["probe"] for line in out.getvalue().splitlines()]
+        self.assertEqual(names, ["hello", "environment", "done"])          # an empty list runs no probe
+        out = io.StringIO()
+        with mock.patch("sys.stdout", out), mock.patch.dict(child.PROBES, {n: (lambda spec: {"outcome": "x"})
+                                                                          for n in child.PROBES}):
+            child.main(["child_s1.py", base64.b64encode(b"{}").decode("ascii")])
+        names = [json.loads(line)["probe"] for line in out.getvalue().splitlines()]
+        self.assertEqual(names, ["hello", "environment", *child.PROBES, "done"])   # no list: every probe
+
     def test_s1_probes_of_the_runtime(self):
         child = _load("child_s1")
         self.assertEqual(child.probe_imports({})["outcome"], "succeeded")
@@ -885,9 +943,29 @@ class AppContainerAndJobHelpers(unittest.TestCase):
 
     def test_the_contained_environment_carries_nothing_of_the_user(self):
         ac = _load("appcontainer")
-        env = ac.contained_env("RUN", {"EXTRA": "1"})
+        env = ac.contained_env("RUN", {"EXTRA": "1"}, local_appdata="C:\\Users\\u\\AppData\\Local")
         self.assertEqual((env["TEMP"], env["TMP"], env["EXTRA"]), ("RUN", "RUN", "1"))
-        self.assertEqual(set(env) - {"EXTRA"}, {"SYSTEMROOT", "WINDIR", "SYSTEMDRIVE", "COMSPEC", "PATH", "TEMP", "TMP"})
+        self.assertEqual(env["LOCALAPPDATA"], "C:\\Users\\u\\AppData\\Local")
+        self.assertEqual(set(env) - {"EXTRA"}, {"SYSTEMROOT", "WINDIR", "SYSTEMDRIVE", "COMSPEC", "PATH", "TEMP", "TMP",
+                                                "LOCALAPPDATA"})
+
+    def test_the_contained_environment_names_the_brokers_own_local_appdata(self):
+        # Sandbox run 48867783949: CreateProcessW refused every AppContainer child built from the seven-name
+        # block with Win32 error 203 (ERROR_ENVVAR_NOT_FOUND). LOCALAPPDATA comes from FOLDERID_LocalAppData,
+        # never from this process's environment; S1 keeps the seven-name block as its control start.
+        ac, w = _load("appcontainer"), _load("win32")
+        asked = []
+        with mock.patch.object(ac.win32, "known_folder", lambda folder: asked.append(folder) or "C:\\LAD"), \
+                mock.patch.dict(os.environ, {"LOCALAPPDATA": "C:\\from-the-environment"}):
+            env = ac.contained_env("RUN")
+        self.assertEqual((env["LOCALAPPDATA"], asked), ("C:\\LAD", [w.FOLDERID_LOCAL_APPDATA]))
+        seven = ac.contained_env_without_local_appdata("RUN")
+        self.assertEqual(tuple(sorted(seven)), tuple(sorted(ac.ENV_NAMES_WITHOUT_LOCAL_APPDATA)))
+        self.assertEqual(set(seven), {"SYSTEMROOT", "WINDIR", "SYSTEMDRIVE", "COMSPEC", "PATH", "TEMP", "TMP"})
+        self.assertEqual({k: v for k, v in env.items() if k != "LOCALAPPDATA"}, seven)
+        g = w.guid(w.FOLDERID_LOCAL_APPDATA)
+        self.assertEqual((g.Data1, g.Data2, g.Data3, bytes(g.Data4)),
+                         (0xF1B32785, 0x6FBA, 0x4FCF, bytes.fromhex("9D557B8E7F157091")))
 
     def test_the_command_line_quotes_like_subprocess(self):
         ac = _load("appcontainer")

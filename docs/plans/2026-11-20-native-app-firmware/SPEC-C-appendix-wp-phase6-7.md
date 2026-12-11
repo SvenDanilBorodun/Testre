@@ -320,7 +320,13 @@ C4-10c and C6-01b.
      `-XX:-UsePerfData` (the JVM otherwise writes `hsperfdata_<user>` into `TEMP`) and
      `Selector.open()`. If loopback-to-self is refused, the decision is per item and written down
      („asyncio steht in Schülerprogrammen nicht zur Verfügung") — a network capability is never
-     handed to the container.
+     handed to the container. **Pending the sandbox rerun (2026-12-11):** reports say Windows replaces
+     `LOCALAPPDATA`, `TEMP` and `TMP` of an AppContainer child with the container's own folder
+     (`%LOCALAPPDATA%\Packages\<name>\AC\…`); spike S1 records what the child sees
+     (`S1.contained_environment`). If `TEMP` / `TMP` are replaced, „`TEMP` / `TMP` point into the per-run
+     directory" does not hold by the environment alone: the run directory is then set inside the student
+     process (`tempfile.tempdir`), and the run-directory size watchdog does not see the container's shared
+     temp folder — this item changes after the rerun, the owner informed.
   6. **(Revision 7) The student process's environment is Windows-complete and its text is UTF-8.** On Windows a
      pipe's text uses the ANSI code page (Python 3.13's `sys` docs) and the line pump decodes UTF-8, so
      `print("Größe")` would reach the Protokoll as `Gr��e`; since JDK 19 `stdout.encoding` defaults to the native code
@@ -328,6 +334,10 @@ C4-10c and C6-01b.
      German Windows `parse_javac_output`'s `: error: ` and `symbol:` patterns stop matching; and Python's
      `subprocess` docs require `%SystemRoot%` in a child's environment, which today's `_student_env()` (two names)
      lacks. So: `STUDENT_ENV_NAMES` on Windows = the two run names + `SYSTEMROOT`, `TEMP`, `TMP` (the run directory);
+     **pending the sandbox rerun (2026-12-11): + `LOCALAPPDATA`** (the broker's own, `FOLDERID_LocalAppData`) —
+     sandbox run 48867783949 saw `CreateProcessW` refuse every AppContainer child whose explicit block lacked it
+     with Win32 error 203 (ERROR_ENVVAR_NOT_FOUND), so without it no student process starts; S1's
+     `local_appdata_is_the_cause` proves or refutes it, and this list is fixed after the rerun;
      Python starts `-I -X utf8 -u` (`-I` ignores `PYTHONUTF8`); `java` gets `-Dstdout.encoding=UTF-8
      -Dstderr.encoding=UTF-8 -Djava.io.tmpdir=<run dir> -Djdk.net.unixdomain.tmpdir=<run dir>`; `javac` gets
      `-J-Duser.language=en -J-Duser.country=US -J-Dstderr.encoding=UTF-8`; `parse_javac_output` returns its file with

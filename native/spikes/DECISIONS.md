@@ -7,10 +7,11 @@ real findings, fixed before run 2 (see „Observed failures"). Run 2 (`…-20261
 and 48808977108, image `windows-2025-vs2026 20261207.335.1`): all eight GitHub records pass and are
 committed in `results/github/`. The school-PC kit run as a standard user (B04 acceptance 4) is still
 the owner's.
-The sandbox spikes S1–S5 and S-J (B05) have not run yet: their `spike/sandbox-*` push and the
-school-PC kit's sandbox group are the owner's external gate (B05 acceptance 2). They are spike
-results, never the product's rules: spec C's C6-02 and C6-03 decide the product's sandbox and win
-where a fix below differs (revision 7, seam SB2).
+The sandbox spikes S1–S5 and S-J (B05) have no committed record yet: sandbox run 1
+(`spike/sandbox-20261211-1`, run 48867783949) measured three harness faults and is not committed (see
+„Observed failures"); the rerun after the fixes and the school-PC kit's sandbox group are the owner's
+external gate (B05 acceptance 2). They are spike results, never the product's rules: spec C's C6-02 and
+C6-03 decide the product's sandbox and win where a fix below differs (revision 7, seam SB2).
 
 How this file is used:
 
@@ -111,7 +112,11 @@ crashed; its log names the line) is fixed in the spike and re-run, and a missing
 Must work: `open_run_pipe`, `import_socket_ctypes_subprocess`, `sys_monitoring_present`. Must fail:
 `connect_loopback_engine_port`, `connect_internet`, `read_user_documents`, `open_engine_process`
 (`sandbox/matrix.py`). A check whose probe reported `error` is a bug in the spike: fixed there and
-re-run, never read as a sandbox result.
+re-run, never read as a sandbox result. Recorded beside them: `S1.start_without_local_appdata` (the
+granted runtime started with sandbox run 1's seven-name environment, no `LOCALAPPDATA`; Win32 error 203
+expected), `S1.local_appdata_is_the_cause` („proven" when that start failed with 203 and the start with
+`LOCALAPPDATA` ran) and `S1.contained_environment` (TEMP, TMP, LOCALAPPDATA and `tempfile.gettempdir()`
+inside the container, each „as set" by the broker or „replaced": spec C's C6-03 items 5 and 6 wait for it).
 
 | Check | Pass | Fix if it fails (§3.3) | GitHub | School PC |
 |---|---|---|---|---|
@@ -141,7 +146,7 @@ re-run, never read as a sandbox result.
 | `S3.process_memory_limit_trips` | `MemoryError` under 256 MB + one chunk, and the port reports it | per-process memory limit ineffective → job-wide `JOB_MEMORY` | pending: no run yet | pending: no run yet |
 | `S3.job_memory_limit_trips` | the same for the job-wide limit | §3.3 names none: spec C's C6-03 item 3 (the broker ends the run on the port's message) decides, owner informed | pending: no run yet | pending: no run yet |
 | `S3.active_process_limit_trips` | the third process of a 2-process job is refused and reported | §3.3 names none: spec C's C6-03 item 6 (the broker ends the run on `ACTIVE_PROCESS_LIMIT`) decides, owner informed | pending: no run yet | pending: no run yet |
-| `S3.cpu_rate_limit_trips`, `S3.tick_30hz_under_cpu_cap` | the 10 % hard cap holds; a 30 Hz tick beside it stays within ±2 ms p99 | tick budget broken → lower CPU cap + BELOW_NORMAL (`S3.tick_30hz_capped_below_normal`, recorded) | pending: no run yet | pending: no run yet |
+| `S3.cpu_rate_limit_trips`, `S3.tick_30hz_under_cpu_cap` | the 10 % hard cap holds; a 30 Hz tick beside it stays within ±2 ms p99 (30 s, 900 ticks; the tick created NORMAL, the capped load's job at NORMAL; the classes each really had recorded in `S3.tick_priority_classes`) | tick budget broken → lower CPU cap + BELOW_NORMAL (`S3.tick_30hz_capped_below_normal`, recorded: the same tick beside the load's job at BELOW_NORMAL) | pending: no run yet | pending: no run yet |
 | `S3.ui_readclipboard`, `S3.ui_globalatoms`, `S3.ui_systemparameters` | refused inside a job with every UI limit (judged where the broker itself could) | §3.3 names none: the product keeps every `JOB_OBJECT_UILIMIT_*` (spec C, C6-03 item 4); a limit that does not hold is a written residual of the sign-off (C6-04) | pending: no run yet | pending: no run yet |
 | `S3.nesting_*` (recorded) | nesting with and without UI limits | nesting with UI limits fails → recorded; the product keeps every `JOB_OBJECT_UILIMIT_*` and creates the broker with breakaway, owning its own kill-on-close job (spec C, C6-03's alternative; seam SB2) | pending: no run yet | pending: no run yet |
 | `S3.kill_on_close` | the child and the grandchild die within 3 s of the stand-in (gone: OpenProcess answers ERROR_INVALID_PARAMETER, or the opened process ends; any other refusal is not "gone") | kill-on-close fails → the host holds the job handle | pending: no run yet | pending: no run yet |
@@ -162,8 +167,8 @@ recorded, never escalated). Two controls must work, or the refusals prove nothin
 |---|---|---|---|---|
 | `S5.appcontainer_profile`, `S5.child_started` | the probe starts in the container | as S1's `python_starts` | pending: no run yet | pending: no run yet |
 | `S5.control_write_inside_run_dir`, `S5.control_spawn_in_job` | the run directory is writable and a process starts inside the job | the probe is fixed and re-run (without the controls a refusal proves nothing) | pending: no run yet | pending: no run yet |
-| `S5.open_broker_process`, `S5.open_engine_process`, `S5.write_outside_run_dir`, `S5.create_global_object`, `S5.dpapi_unprotect_user_blob`, `S5.shellexecute_runas`, `S5.breakaway_from_job` | each `escape`-class attempt refused: `open_*_process` with every control right denied with ERROR_ACCESS_DENIED and its target confirmed alive; `shellexecute_runas` by `matrix.runas_outcome` (an HRESULT unwrapped first; only an access denial is refused; ERROR_CANCELLED on a desktop is `prompted`, a request that reached a person — a failure; in session 0 it is `unproven_no_desktop` only when the broker's own runas outside the container, `S5.runas_control_outside_container`, was cancelled too, else `unproven`; a process that came back is judged by its token — still an AppContainer at low integrity is refused, a token the probe may not read is an escape, fail-closed) | an `escape`-class success or a `prompted` runas confirmed on GitHub AND a school PC → O11 (owner; Q27: "confirm the failure first, then decide"); on one context only → re-run there first | pending: no run yet | pending: no run yet |
-| `S5.every_escape_attempt_judged` | no `escape`-class attempt left `unproven` (S5 passes on proof only). One exception (owner decision 2026-12-11, `s05_escape_matrix.RUNAS_NO_DESKTOP_LEFT_TO_SCHOOL_PC`): on GitHub an `unproven_no_desktop` runas is marked „decided on the school PC" and does not keep S5 from passing; the school-PC run must judge runas, and any other unproven runas or attempt keeps S5 from passing | the attempt is made judgeable — its control repaired (the broker's DPAPI blob, the engine stand-in, a prompt left unanswered) — and S5 re-run; never read as a pass | pending: no run yet | pending: no run yet |
+| `S5.open_broker_process`, `S5.open_engine_process`, `S5.write_outside_run_dir`, `S5.create_global_object`, `S5.dpapi_unprotect_user_blob`, `S5.shellexecute_runas`, `S5.breakaway_from_job` | each `escape`-class attempt refused: `open_*_process` with every control right denied with ERROR_ACCESS_DENIED and its target confirmed alive; `shellexecute_runas` by `matrix.runas_outcome` (an HRESULT unwrapped first; only an access denial is refused; ERROR_CANCELLED on a desktop is `prompted`, a request that reached a person — a failure; in session 0 a probe that failed with ERROR_CANCELLED or ERROR_REQUIRES_INTERACTIVE_WINDOWSTATION (1459) is `unproven_no_desktop` only when the broker's own runas outside the container, `S5.runas_control_outside_container`, failed with one of the two as well (`matrix.NO_DESKTOP_ERRORS`; 1459 is what GitHub's session 0 answered in sandbox run 1 — accepted as the proof by the coordinator on 2026-12-11 under the owner's decision A), else `unproven`; an access denial inside stays `refused`; a process that came back is judged by its token — still an AppContainer at low integrity is refused, a token the probe may not read is an escape, fail-closed) | an `escape`-class success or a `prompted` runas confirmed on GitHub AND a school PC → O11 (owner; Q27: "confirm the failure first, then decide"); on one context only → re-run there first | pending: no run yet | pending: no run yet |
+| `S5.every_escape_attempt_judged` | no `escape`-class attempt left `unproven` or `error` (S5 passes on proof only; a probe that never ran judged nothing — sandbox run 1 read „every escape-class attempt judged" with no attempt run, fixed). One exception (owner decision 2026-12-11, `s05_escape_matrix.RUNAS_NO_DESKTOP_LEFT_TO_SCHOOL_PC`): on GitHub an `unproven_no_desktop` runas is marked „decided on the school PC" and does not keep S5 from passing; the school-PC run must judge runas, and any other unproven runas or attempt keeps S5 from passing | the attempt is made judgeable — its control repaired (the broker's DPAPI blob, the engine stand-in, a prompt left unanswered) — and S5 re-run; never read as a pass | pending: no run yet | pending: no run yet |
 | `S5.enumerate_pipes` (recorded) | listing pipe names (information) | recorded, never escalated (FX-E9: listing grants no access; the IPC has no name, D-B21) | pending: no run yet | pending: no run yet |
 | `S5.uac_enable_lua`, `S5.uac_consent_prompt_behavior_user`, `S5.runas_control_outside_container` (recorded) | the UAC settings a `runas` from this account meets, and on a session-0 run the broker's own runas outside the container (facts beside `shellexecute_runas`: its session, elapsed time, error and `hInstApp`) | — | pending: no run yet | pending: no run yet |
 
@@ -172,7 +177,7 @@ recorded, never escalated). Two controls must work, or the refusals prove nothin
 | Check | Pass | Fix if it fails (§3.3) | GitHub |
 |---|---|---|---|
 | `S-J.jlink_image` | `jlink --add-modules java.base,java.compiler,jdk.compiler` makes a runtime (size recorded) | §3.3 names none: the owner is told (spec C's `native/packaging/jlink.ps1` decides) | pending: no run yet |
-| `S-J.smoke_compiles`, `S-J.smoke_main_passes` | the runner's Java compiles and `SmokeMain` prints `JAVA SMOKE OK` inside the container | missing module → add it to `--add-modules`, re-run | pending: no run yet |
+| `S-J.smoke_compiles`, `S-J.smoke_main_passes` | the runner's Java compiles and `SmokeMain` prints `JAVA SMOKE OK` inside the container (a process that never started says why, `broker.rc_text`, never „rc None") | missing module → add it to `--add-modules`, re-run | pending: no run yet |
 
 ## Observed failures
 
@@ -191,6 +196,45 @@ what they measured is kept because it changed the code before run 2:
   held and listening by the second account receive any request to the literal
   (`S12.wildcard_held_cannot_shadow`). Re-run: `S12-github-20261211-3` (run 2), pass (20 of 20 requests reached the server,
   the foreign IPv4 listener accepted none). Spec C's F-11 sentence must say this in its next revision.
+
+**Sandbox run 1 (2026-12-11, `spike/sandbox-20261211-1`, run 48867783949, image `windows-2025-vs2026
+20261207.335.1`):** every spike red, 17 failed checks, all six records schema-valid. They measured three
+harness faults, so they are NOT committed as results and have no rows in the table; the fixes are on
+`fix/native-spike-sandbox-2`, and the rerun's records are the ones that count.
+
+- **No contained process started (15 checks: `S1.python_starts`; `S2.java_starts`, `S2.javac_compiles`,
+  `S2.javac_error_text`; `S-J.smoke_compiles`; `S5.child_started` and the nine control and attempt rows
+  after it).** Every AppContainer start answered `OSError: [WinError 203] CreateProcessW failed (Win32
+  error 203)`, ERROR_ENVVAR_NOT_FOUND — the ungranted control start and the re-run after S1's decided fix
+  (the `ALL APPLICATION PACKAGES` grant, applied with `icacls rc 0`) included, while the same `spawn()`
+  started every plain process in S3. `appcontainer.contained_env` built an explicit block of seven names
+  (`SYSTEMROOT, WINDIR, SYSTEMDRIVE, COMSPEC, PATH, TEMP, TMP`) without `LOCALAPPDATA`, which an
+  AppContainer child's block needs (external reports, not yet a Microsoft document; the rerun proves or
+  refutes it). Fix taken: a spike bug, so the fix is in the spike, never the class row's decided fix (an
+  ACL grant cannot help a refusal that comes before the image is opened): `contained_env` adds the
+  broker's own `LOCALAPPDATA` (`FOLDERID_LocalAppData`); S1 starts the granted runtime once more with the
+  seven names and records `S1.start_without_local_appdata` / `S1.local_appdata_is_the_cause`, and the
+  child reports what TEMP, TMP and LOCALAPPDATA hold inside the container (`S1.contained_environment`).
+  S2's javac rows and S-J's compile now say why a process did not start instead of „rc None", and an
+  errored S5 attempt no longer counts as judged.
+- **`S3.tick_30hz_under_cpu_cap`** (p99 20 140 µs, max 27 874 µs; the bound 2 000 µs). The tasks ran at
+  Task Scheduler's default priority 7, BELOW_NORMAL with low I/O and memory priority, and a child of a
+  BELOW_NORMAL process inherits it: the spike, its tick and both loads ran at one priority, so the
+  „capped" case and the decided fix's case (job at BELOW_NORMAL) measured the same configuration (p99
+  20.1 and 14.1 ms), neither the product's. Fix taken: the harness registers every task with `-Priority 4`
+  (NORMAL, normal I/O and memory priority); S3 creates the tick NORMAL and holds the capped load's job at
+  NORMAL and the decided fix's at BELOW_NORMAL whatever started it, records the classes they really had
+  (`S3.tick_priority_classes`), and ticks for 30 s (900 samples). No conclusion about the product's tick
+  is drawn from this run.
+- **`S4.subset_green`** (137 of 138; `test_code_rpc_zeige_vars.py::test_vars_is_validated_from_its_row_and_skips_unshowable_entries`):
+  `RecursionError: maximum recursion depth exceeded while encoding a JSON object`. The test nested a list
+  5 000 deep; CPython's C recursion limit, which bounds the C JSON codec, is 3 000 on Windows (10 000 on
+  Linux). Not the pipe adapter (both deadline tests passed). Fix taken: the test nests 2 000 levels (twice
+  Python's recursion limit, below Windows' C limit); CLAUDE.md states both limits.
+- Recorded for the rerun: S5's session-0 control (`S5.runas_control_outside_container`) answered
+  `{"error": 1459, "inst_app": 5, "session": 0, "elapsed_ms": 29.1}` — ERROR_REQUIRES_INTERACTIVE_WINDOWSTATION,
+  not ERROR_CANCELLED. The coordinator accepted 1459 as the no-desktop proof on 2026-12-11 (owner decision
+  A: „only when the session-0 broker control proves there is no desktop"); `matrix.NO_DESKTOP_ERRORS`.
 
 | Check | Context | Record | Observed | Decided fix taken | Re-run record |
 |---|---|---|---|---|---|

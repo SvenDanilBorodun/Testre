@@ -176,7 +176,7 @@ jobs:
       # only: a release from main); the step fails the job on anything else.
       client_build: ${{ steps.product.outputs.client_build }}
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
           # Full history with every remote branch, so the mode step can ask
@@ -593,7 +593,7 @@ jobs:
     permissions:
       contents: write  # softprops/action-gh-release: attach the tarball asset
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
 
@@ -935,7 +935,7 @@ jobs:
           echo "Release channel: ${RELEASES_REPO}"
 
       - name: Attach pi-agent tarball to GitHub Release (tag pushes only)
-        uses: softprops/action-gh-release@b4309332981a82ec1c5618f44dd2e27cc8bfbfda  # v3.0.0
+        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60  # v3.0.5
         with:
           files: edubotics-pi-agent.tar.gz
           fail_on_unmatched_files: true

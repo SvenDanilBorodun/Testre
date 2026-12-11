@@ -15,8 +15,9 @@ again at its next failed read, so on MSMF after one blocking read (about
 10 s); before its first frame after an open it gets ``_FIRST_FRAME_REOPEN_S``
 (10 s), the tower verifier's first-frame rule, because Media Foundation starts
 the stream at the first read (release 2.41.2 switched working cameras off for
-counting that start-up as silence). A short run of failed reads that ends in a
-frame reopens nothing.
+counting that start-up as silence), and at least two failed reads, because one
+MSMF read alone reaches that grace (verification F1). A short run of failed
+reads that ends in a frame reopens nothing.
 
 The loop runs in the test's own thread on a fake clock (``camera_bridge.time``
 replaced); each scripted read advances it by the time the read took.
@@ -161,6 +162,24 @@ class ASilentCameraIsReopenedByTime(_ReopenCase):
         self.assertEqual(len(self.opens(log)), 1, log)
         self.assertEqual(worker.latest()[1], 5)
 
+    def test_a_first_frame_after_one_full_msmf_read_wait_is_kept(self):
+        # Verification F1: OpenCV's MSMF read waits 10 s itself, so the first
+        # read of a slow-starting camera fails right at the 10 s grace; the
+        # second read of the SAME open has the frame 2 s later. One failed
+        # read never reopens before the first frame.
+        log, worker = self.run_worker([(False, 10.0), (True, 2.0)] + _frames(3))
+        self.assertEqual(len(self.opens(log)), 1, log)
+        self.assertEqual(worker.latest()[1], 4)
+        self.assertEqual(worker.last_error_de, '')
+
+    def test_a_camera_dead_from_the_open_on_msmf_is_reopened_after_two_reads(self):
+        # About 20 s on MSMF (two 10 s reads), accepted (verification F1).
+        log, _worker = self.run_worker(_fails(5, 10.0), _frames(2))
+        opens = self.opens(log)
+        self.assertEqual(len(opens), 2, log)
+        self.assertEqual([kind for kind, _t in log][:4], ['open', 'fail', 'fail', 'release'])
+        self.assertAlmostEqual(opens[1] - 0.5 - opens[0], 20.0, places=6)
+
     def test_a_camera_that_never_delivers_after_an_open_is_reopened_after_10_s(self):
         log, _worker = self.run_worker(_fails(40, 0.5), _frames(2))
         opens = self.opens(log)
@@ -172,6 +191,7 @@ class ASilentCameraIsReopenedByTime(_ReopenCase):
     def test_the_rule_is_3_s_of_silence_and_10_s_before_the_first_frame(self):
         self.assertEqual(getattr(camera_bridge, '_SILENCE_REOPEN_S', None), _SILENCE_S)
         self.assertEqual(getattr(camera_bridge, '_FIRST_FRAME_REOPEN_S', None), _FIRST_S)
+        self.assertEqual(getattr(camera_bridge, '_FIRST_FRAME_MIN_FAILED_READS', None), 2)
         self.assertFalse(hasattr(camera_bridge, '_MAX_READ_FAILURES'),
                          'the count rule is gone; the reopen is time-based')
 

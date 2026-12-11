@@ -279,6 +279,30 @@ class AFailedCheckpointEndsTheSession(F._FsmTestCase):
         self.assertEqual(len(uploads), 1, 'the finalized episodes are uploaded as at any end')
         self.assertTrue(dm._dataset_finalized)
 
+    def test_a_finalize_that_fails_once_still_says_why_the_session_ended(self):
+        # The verifier's probe (fix round 1, m2): a transient finalize failure
+        # in the checkpoint, the finish branch's retry succeeds — the session
+        # ends after episode 1 of 3 and must say why.
+        dm, uploads, chain = make(n=3)
+        ds = chain[0]
+        real = ds.finalize
+        calls = []
+
+        def once():
+            calls.append(1)
+            if len(calls) == 1:
+                ds.events.append(('finalize', F._TICK_NO[0]))
+                raise OSError(28, 'No space left on device')
+            return real()
+        ds.finalize = once
+        latched_save(dm)
+        done, seen = self._warnings_until_done(dm)
+        self.assertTrue(done)
+        self.assertEqual(dm._record_episode_count, 1)
+        self.assertIn(f'[WARNUNG] {FSM.record_texts_de.checkpoint_failed_de(1)}', seen)
+        self.assertEqual(len(uploads), 1, 'the retry finalized the episode: it is uploaded')
+        self.assertFalse(dm._session_marker_path().exists())
+
     def test_a_finalize_that_fails_ends_it_without_an_upload(self):
         dm, uploads, chain = make(n=3)
         chain[0].finalize_raises = True

@@ -132,9 +132,10 @@ LIFT_PROMPT = "The arm is limp now: lift it a little (lay it forward, clear of t
 
 
 def reposition_prompt(arm, glide):
-    """What the operator does after a refused HOME glide. A joint whose reading lies outside its EEPROM window
-    (the torque-on's pull-in can stop a tick short of it: the servo's dead zone) makes the driver's tower check
-    refuse the glide as unjudgeable, and lifting the arm does not move that joint: name it and say which way."""
+    """What the operator does after a refused HOME glide. A joint whose reading lies more than
+    ``TOWER_WINDOW_TOLERANCE_TICKS`` (4) outside its EEPROM window (the torque-on's pull-in stops within the
+    servo's dead zone of it) makes the driver's tower check refuse the glide as unjudgeable, and lifting the arm
+    does not move that joint: name it and say which way."""
     outside = [] if glide.start is None else [
         (i, round(ticks), side) for i, (ticks, side) in enumerate(arm.window_excess(glide.start)) if side]
     if not outside:

@@ -9,7 +9,8 @@ A limp joint can rest a few ticks outside its window against a hard stop: the cl
 back on its stop. The torque-on seeds Goal = Present; the servo pulls the joint in to its window, but stops
 within its dead zone (registers 26/27, never written by provisioning; factory 1 tick) of the target — possibly
 still a tick outside. On the camera tower the driver re-reads until the pull-in should be done and judges that
-reading; a reading outside any window is unjudgeable, and the activation glide is refused.
+reading: a start up to ``TOWER_WINDOW_TOLERANCE_TICKS`` (4) outside its window is judged where it is, so the
+factory dead zone passes; a reading farther outside is unjudgeable, and the activation glide is refused.
 
 Today's driver on the plain adapter (``lib/bench_arm``, always with the tower check: the pull-in only runs
 there), one case after another (``s`` skips one):

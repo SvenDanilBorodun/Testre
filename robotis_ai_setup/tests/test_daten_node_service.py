@@ -32,6 +32,11 @@ worker's line protocol) loaded by path. What is proven:
 * ``start_sync_download``: queued behind a running download, started when it
   ends, cancelled by its handle, shown as a download job while the busy kind
   stays ``record``;
+* ``repair`` (F1, „Reparieren“): only a crashed dataset (its marker, no live
+  session — a live one is ``busy_record`` first), digest, disk, the edit slot;
+  the job runs the edit worker's ``repair`` mode and reports kept/lost; the
+  boot judges every interrupted session with ``rebuild=False`` (never a
+  rewrite), under an edit lease, skipping a dataset someone holds;
 * no ``HfApi`` in the module (no network in a callback).
 """
 
@@ -1147,6 +1152,77 @@ class KeepBoth(ServiceCase):
 
 # ── boot recovery ─────────────────────────────────────────────────────────────
 
+class Repair(ServiceCase):
+
+    def setUp(self):
+        super().setUp()
+        self.path = self.dataset('lena/omx_f_a')
+        S.session_marker_path(self.path).write_text('{}')
+        self.states['omx_f_a'] = 'in_session'
+        self.d = self.digest(self.path)
+
+    def repair(self, **kw):
+        return self.cmd('repair', **{'dataset': 'lena/omx_f_a', 'meta_digest': self.d, **kw})
+
+    def test_validation_in_order(self):
+        self.refused(self.cmd('repair', dataset='lena/omx_f_a'), 'invalid')
+        self.refused(self.repair(dataset='lena/a b'), 'invalid')
+        self.refused(self.repair(dataset='lena/omx_f_gone'), 'not_found', T.NOT_FOUND_DE)
+        self.refused(self.repair(meta_digest='x' * 64), 'stale', T.STALE_ACTION_DE)
+        self.states['omx_f_a'] = 'ok'                   # the boot's judgement cleared it meanwhile
+        self.refused(self.repair(), 'stale', T.STALE_ACTION_DE)
+        self.states['omx_f_a'] = 'in_session'
+        self.free = 0
+        out = self.repair()
+        self.refused(out, 'disk')
+        self.assertIn('GB', out['message'])
+        self.assertEqual(self.procs, [])
+
+    def test_a_live_session_is_busy_record_before_its_marker_counts(self):
+        self.node.on_recording = True
+        self.node.data_manager = types.SimpleNamespace(_save_path=self.path)
+        self.refused(self.repair(), 'busy_record', T.BUSY_RECORD_DE)
+        # the recording saved an episode since the page read the digest: still
+        # „wird aufgenommen“, never „inzwischen geändert“ (R2-4)
+        self.refused(self.repair(meta_digest='x' * 64), 'busy_record', T.BUSY_RECORD_DE)
+        self.assertEqual(self.procs, [])
+
+    def test_the_job_runs_the_workers_repair_under_an_edit_lease(self):
+        def script(proc, payload):
+            req = json.loads(payload)
+            self.assertEqual(req, {'mode': 'repair', 'dataset_path': str(self.path)})
+            self.assertEqual(self.svc.busy_kind(self.path), 'edit')
+            proc.emit(EW.PROGRESS_MARKER + json.dumps({'stage': 'copy', 'done': 1, 'total': 3}))
+            proc.emit(EW.RESULT_MARKER + json.dumps({'success': True, 'code': '', 'intact': False,
+                                                     'rebuilt': True, 'kept': 3, 'lost': 2}))
+            proc.end(0)
+        self.scripts['edit'] = script
+        hold = threading.Event()
+        self.svc._spawn = lambda fn, *a: threading.Thread(target=lambda: (hold.wait(5), fn(*a))).start()
+        out = self.repair()
+        self.assertTrue(out['success'], out)
+        job_id = out['result']['job_id']
+        self.assertEqual(self.job(job_id)['op'], 'repair')
+        self.assertIn('repair', C.JOB_OPS)
+        other = self.dataset('lena/omx_f_b')                         # one edit-class job at a time
+        self.refused(self.cmd('edit', op='delete', dataset='lena/omx_f_b', meta_digest=self.digest(other),
+                              episodes=[0]), 'busy_edit', T.BUSY_EDIT_DE)
+        hold.set()
+        job = self.wait_job(job_id)
+        self.assertEqual((job['state'], job['kept'], job['lost'], job['rebuilt'], job['intact']),
+                         ('done', 3, 2, True, False))
+        self.assertIsNone(self.svc.busy_kind(self.path))
+        self.assertIsNone(self.svc._edit_slot)
+        self.assertEqual(self.procs[0].cmd[:3], ['nice', '-n', '19'])
+
+    def test_a_refused_repair_carries_its_german_message(self):
+        self.scripts['edit'] = lambda proc, payload: (
+            proc.emit(EW.RESULT_MARKER + json.dumps({'success': False, 'code': 'broken',
+                                                     'message': T.REPAIR_IMPOSSIBLE_DE})), proc.end(1))
+        job = self.wait_job(self.repair()['result']['job_id'])
+        self.assertEqual((job['state'], job['code'], job['message']), ('failed', 'broken', T.REPAIR_IMPOSSIBLE_DE))
+
+
 class BootRecovery(ServiceCase):
 
     def tree(self, path, tag):
@@ -1239,6 +1315,46 @@ class BootRecovery(ServiceCase):
         self.assertEqual(seen, [('omx_f_x', 'edit', 'edit')], 'a Start meanwhile is refused (U-5)')
         self.assertTrue(pathlib.Path(f'{y}.tmp_sync').exists())
         self.assertIsNone(self.svc.busy_kind(x))
+
+    def test_every_interrupted_session_is_judged_and_never_rebuilt(self):
+        # F1: a hard end leaves the crash marker; since every episode is
+        # checkpointed the dataset is usually intact. The boot asks the edit
+        # worker (rebuild=False): intact loses its marker there, broken is left
+        # for „Reparieren“. Under an edit lease and the edit slot; a dataset
+        # someone holds is skipped (the next Start judges it as well).
+        ns = self.root / 'lena'
+        ok = self.dataset('lena/omx_f_ok')
+        bad = self.dataset('lena/omx_f_bad')
+        held = self.dataset('lena/omx_f_held')
+        for p in (ok, bad, held, ns / 'omx_f_gone'):
+            S.session_marker_path(p).write_text('{}')
+        self.svc._leases[self.svc._key(held)] = 'download'
+        requests = []
+
+        def script(proc, payload):
+            req = json.loads(payload)
+            target = pathlib.Path(req['dataset_path'])
+            requests.append((target.name, req['mode'], req['rebuild'], self.svc.busy_kind(target),
+                             self.svc._edit_slot))
+            intact = target.name == 'omx_f_ok'
+            if intact:
+                S.session_marker_path(target).unlink()
+            proc.emit(EW.RESULT_MARKER + json.dumps({'success': True, 'code': '', 'intact': intact,
+                                                     'rebuilt': False, 'kept': 5 if intact else None,
+                                                     'lost': 0 if intact else None}))
+            proc.end(0)
+        self.scripts['edit'] = script
+        done = dict(self.svc.recover_all())
+        self.assertEqual(requests, [('omx_f_bad', 'repair', False, 'edit', 'blocking'),
+                                    ('omx_f_ok', 'repair', False, 'edit', 'blocking')])
+        self.assertEqual((done['lena/omx_f_ok'], done['lena/omx_f_bad']), ('intact', 'broken'))
+        self.assertNotIn('lena/omx_f_held', done)
+        self.assertNotIn('lena/omx_f_gone', done)
+        self.assertFalse(S.session_marker_path(ok).exists())
+        self.assertTrue(S.session_marker_path(bad).exists())
+        self.assertTrue(S.session_marker_path(held).exists())
+        self.assertIsNone(self.svc._edit_slot)
+        self.assertEqual(self.svc.busy_kind(ok), None)
 
 
 if __name__ == '__main__':

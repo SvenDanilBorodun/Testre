@@ -1,0 +1,218 @@
+"""F1 (2026-12-11, review D-1, owner OD-B1 c): what Daten's „Reparieren“ rebuilds.
+
+A hard end (power cut, ``wsl --shutdown``, an OOM kill) in a recording session
+from before the per-episode checkpoint left ``info.json`` counting episodes
+whose data and episode parquet files never got their footer. ``salvage`` is the
+provably whole part: the episodes of every READABLE ``meta/episodes`` file, which
+must be the prefix ``0..K-1`` (a hard end only ever loses the newest ones);
+anything it cannot prove — ``info.json`` or the task table unreadable, a layout
+the engine refuses, a symlink out of the dataset, nothing readable, a readable
+episode after an unreadable one — is refused ``broken``. The rebuild itself is
+the engine's lossless ``assemble`` + ``verify`` (``data_editor_v3.repair_dataset_v3``),
+proven with the real LeRobot writer and a real hard kill in the server image.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import textwrap
+
+import pytest
+
+av = pytest.importorskip('av')
+pa = pytest.importorskip('pyarrow')
+pq = pytest.importorskip('pyarrow.parquet')
+np = pytest.importorskip('numpy')
+
+from physical_ai_server.data_processing import v3_surgery as V  # noqa: E402
+from test_v3_surgery_layout import build_dataset, build_real_dataset, tree_digest  # noqa: E402
+
+HAS_LEROBOT = importlib.util.find_spec('lerobot') is not None
+needs_lerobot = pytest.mark.skipif(not HAS_LEROBOT, reason='LeRobot only in the server image')
+EPISODES = Path('meta') / 'episodes' / 'chunk-000'
+
+
+def _crashed_second_session(root, *, extra_episodes=2, extra_frames=40):
+    """What LeRobot 0.5.1 left after a hard end in a resumed session (review E1):
+    a data file without its footer, an episodes file never closed, info.json
+    already counting the lost episodes."""
+    data = root / 'data' / 'chunk-000' / 'file-001.parquet'
+    pq.write_table(pq.read_table(root / 'data' / 'chunk-000' / 'file-000.parquet'), data)
+    data.write_bytes(data.read_bytes()[:-200])
+    (root / EPISODES / 'file-001.parquet').write_bytes(b'PAR1' + b'\x00' * 64)
+    p = root / 'meta' / 'info.json'
+    info = json.loads(p.read_text())
+    info['total_episodes'] += extra_episodes
+    info['total_frames'] += extra_frames
+    p.write_text(json.dumps(info))
+
+
+def _split_episode_file(root, first_rows):
+    """The episode table in two files: rows [0, first_rows) and the rest."""
+    f = root / EPISODES / 'file-000.parquet'
+    t = pq.read_table(f)
+    pq.write_table(t.slice(0, first_rows), f)
+    pq.write_table(t.slice(first_rows), root / EPISODES / 'file-001.parquet')
+
+
+def test_the_readable_prefix_is_kept_and_the_unreadable_files_are_named(tmp_path):
+    root = build_dataset(tmp_path / 'lena' / 'omx_f_crash', lengths=(20, 21, 22))
+    _crashed_second_session(root)
+    with pytest.raises(V.SurgeryError):
+        V.integrity(root)
+    src = V.salvage(root)
+    assert [r['episode_index'] for r in src.episodes] == [0, 1, 2]
+    assert src.skipped == [(EPISODES / 'file-001.parquet').as_posix()]
+    assert [src.data_rows(e).num_rows for e in range(3)] == [20, 21, 22]
+
+
+def test_an_intact_dataset_is_its_own_salvage(tmp_path):
+    root = build_dataset(tmp_path / 'lena' / 'omx_f_ok')
+    src = V.salvage(root)
+    assert len(src.episodes) == 3 and src.skipped == []
+
+
+def test_without_salvage_an_unreadable_episode_file_still_refuses(tmp_path):
+    root = build_dataset(tmp_path / 'lena' / 'omx_f_strict')
+    _crashed_second_session(root)
+    with pytest.raises(V.SurgeryError) as e:
+        V.Source(root)
+    assert e.value.code == 'layout'
+
+
+def test_nothing_readable_is_refused(tmp_path):
+    root = build_dataset(tmp_path / 'lena' / 'omx_f_none')
+    (root / EPISODES / 'file-000.parquet').write_bytes(b'PAR1' + b'\x00' * 64)
+    with pytest.raises(V.SurgeryError) as e:
+        V.salvage(root)
+    assert e.value.code == 'broken'
+
+
+def test_a_readable_episode_after_an_unreadable_one_is_refused(tmp_path):
+    # Never the shape of a hard end: the newest episodes are the ones lost.
+    root = build_dataset(tmp_path / 'lena' / 'omx_f_hole')
+    _split_episode_file(root, 1)
+    (root / EPISODES / 'file-000.parquet').write_bytes(b'PAR1' + b'\x00' * 64)
+    with pytest.raises(V.SurgeryError) as e:
+        V.salvage(root)
+    assert e.value.code == 'broken'
+
+
+@pytest.mark.parametrize('what', ['info', 'tasks'])
+def test_an_unreadable_info_or_task_table_is_refused(tmp_path, what):
+    root = build_dataset(tmp_path / 'lena' / f'omx_f_{what}')
+    target = root / 'meta' / ('info.json' if what == 'info' else 'tasks.parquet')
+    target.write_bytes(target.read_bytes()[: len(target.read_bytes()) // 2])
+    with pytest.raises(V.SurgeryError) as e:
+        V.salvage(root)
+    assert e.value.code == 'broken'
+
+
+def test_a_symlink_out_of_the_dataset_is_refused_never_skipped(tmp_path):
+    root = build_dataset(tmp_path / 'lena' / 'omx_f_link')
+    outside = tmp_path / 'outside.parquet'
+    outside.write_bytes((root / EPISODES / 'file-000.parquet').read_bytes())
+    os.symlink(outside, root / EPISODES / 'file-001.parquet')
+    with pytest.raises(V.SurgeryError) as e:
+        V.salvage(root)
+    assert e.value.code == 'broken'
+
+
+# ── with LeRobot (the server image): a real hard kill, a real rebuild ────────
+
+_HARD_KILLED_SESSION = textwrap.dedent('''
+    import os, sys
+    import numpy as np
+    sys.path.insert(0, {test_dir!r})
+    from test_v3_surgery_layout import JOINT_NAMES, _frame
+    from physical_ai_server.data_processing.lerobot_dataset_wrapper import LeRobotDatasetWrapper
+    def frame(ep, f):
+        out = {{f'observation.images.{{c}}': _frame(ci, 50 + ep, f, 48, 64, 0)
+                for ci, c in enumerate(('gripper', 'scene'))}}
+        out['observation.state'] = np.full(6, f, np.float32)
+        out['action'] = np.full(6, f + 0.5, np.float32)
+        out['task'] = 'Lege den gelben Würfel in die blaue Schale.'
+        return out
+    ds = LeRobotDatasetWrapper({repo!r}, {root!r})
+    for ep in range({episodes}):
+        for f in range({n}):
+            ds.add_frame(frame(ep, f))
+        ds.save_episode()
+    # a third take is running when the process dies: no finalize, no __del__
+    for f in range(5):
+        ds.add_frame(frame(2, f))
+    os._exit(9)
+''')
+
+
+def _hard_killed_resumed_session(root, n=10, episodes=2):
+    """Two saved episodes leave no episode file at all (LeRobot buffers 10
+    rows); twelve leave one whose first ten rows were flushed WITHOUT a footer
+    — the file the salvage must skip."""
+    repo = f'{root.parent.name}/{root.name}'
+    script = _HARD_KILLED_SESSION.format(test_dir=str(Path(__file__).resolve().parent), repo=repo,
+                                         root=str(root), n=n, episodes=episodes)
+    proc = subprocess.run([sys.executable, '-c', script], capture_output=True, text=True, timeout=300)
+    assert proc.returncode == 9, proc.stderr[-2000:]
+
+
+def _repair(root, **kw):
+    from physical_ai_server.data_processing import data_editor_v3
+    return data_editor_v3.repair_dataset_v3(str(root), **kw)
+
+
+def _marker(root):
+    return Path(f'{root}.session.json')
+
+
+@needs_lerobot
+@pytest.mark.parametrize('lost', [2, 12])
+def test_a_dataset_a_hard_end_broke_is_rebuilt_from_its_readable_episodes(tmp_path, lost):
+    from lerobot.datasets.lerobot_dataset import LeRobotDataset
+    root = build_real_dataset(tmp_path / 'lena' / 'omx_f_rebuild', sessions=((12, 13, 12),))
+    first = V.Source(root)
+    before = [V.episode_identity(first, e) for e in range(3)]
+    _hard_killed_resumed_session(root, episodes=lost)
+    _marker(root).write_text('{}', encoding='utf-8')
+    with pytest.raises(V.SurgeryError):
+        V.integrity(root)
+    assert [p.name for p in root.iterdir() if p.name.startswith('tmp')], 'the encoder left its temp folder'
+    episode_files = sorted((root / EPISODES).glob('*.parquet'))
+    assert len(episode_files) == (2 if lost > 10 else 1), 'a footer-less episode file only beyond the buffer'
+
+    result = _repair(root)
+    assert result == {'intact': False, 'rebuilt': True, 'kept': 3, 'lost': lost}
+    src = V.integrity(root)
+    assert [V.episode_identity(src, e) for e in range(3)] == before, 'the kept episodes are bit-identical'
+    assert LeRobotDataset('lena/omx_f_rebuild', root=root).num_episodes == 3
+    assert not _marker(root).exists()
+    assert not [p.name for p in root.iterdir() if p.name.startswith('tmp')]
+    assert not list(tmp_path.joinpath('lena').glob('omx_f_rebuild.*_edit'))
+
+
+@needs_lerobot
+def test_an_intact_interrupted_dataset_only_loses_its_marker_and_temp_folders(tmp_path):
+    root = build_real_dataset(tmp_path / 'lena' / 'omx_f_intact', sessions=((12, 13),))
+    stray = root / 'tmpab12cd_9'
+    stray.mkdir()
+    (stray / 'observation.images.scene_streaming.mp4').write_bytes(b'\x00' * 64)
+    _marker(root).write_text('{}', encoding='utf-8')
+    digest = tree_digest(root / 'data'), tree_digest(root / 'meta'), tree_digest(root / 'videos')
+    assert _repair(root) == {'intact': True, 'rebuilt': False, 'kept': 2, 'lost': 0}
+    assert (tree_digest(root / 'data'), tree_digest(root / 'meta'), tree_digest(root / 'videos')) == digest
+    assert not _marker(root).exists() and not stray.exists()
+
+
+@needs_lerobot
+def test_the_boot_judgement_never_rebuilds(tmp_path):
+    root = build_real_dataset(tmp_path / 'lena' / 'omx_f_boot', sessions=((12,),))
+    _hard_killed_resumed_session(root, n=8)
+    _marker(root).write_text('{}', encoding='utf-8')
+    digest = tree_digest(root)
+    assert _repair(root, rebuild=False) == {'intact': False, 'rebuilt': False, 'kept': None, 'lost': None}
+    assert tree_digest(root) == digest and _marker(root).exists()

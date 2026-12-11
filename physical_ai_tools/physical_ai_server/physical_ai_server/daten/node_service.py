@@ -13,7 +13,7 @@ owns:
 
 * ``/daten/command`` (``DatenCommand.srv``, its own MutuallyExclusive group):
   ``link`` | ``edit`` | ``delete_dataset`` | ``upload`` | ``download`` |
-  ``keep_both`` | ``cancel`` | ``state``. Every action is local and fast — the
+  ``keep_both`` | ``cancel`` | ``state`` | ``repair``. Every action is local and fast — the
   callbacks make no network call; network work runs in the HF worker or the
   download worker, edits in the edit worker, each its own process;
 * ``/edubotics/daten_state`` (``std_msgs/String`` JSON, RELIABLE +
@@ -27,10 +27,11 @@ owns:
   ``download`` (a Daten job). The recorder's ``_dataset_lease`` is
   ``claim_record_lease``; its sync download is ``start_sync_download``;
 * the edit job runner (one edit-class job at a time: edit, delete_dataset,
-  keep_both, and the old ``/dataset/edit`` through ``run_edit_blocking``), the
+  keep_both, repair, and the old ``/dataset/edit`` through ``run_edit_blocking``), the
   download job runner (one download at a time; the recorder's sync downloads
   queue behind a running one), the per-dataset lock files taken by each
-  stage's own process (never by a job across stages, G-3), and boot recovery.
+  stage's own process (never by a job across stages, G-3), and boot recovery
+  (which also judges every interrupted recording session, F1).
 """
 
 from __future__ import annotations
@@ -659,7 +660,8 @@ class DatenService:
                 raise _invalid()
             handler = {'link': self._link, 'edit': self._edit, 'delete_dataset': self._delete_dataset,
                        'upload': self._upload, 'download': self._download, 'keep_both': self._keep_both,
-                       'cancel': self._cancel, 'state': lambda a: self.state_payload()}.get(action)
+                       'cancel': self._cancel, 'state': lambda a: self.state_payload(),
+                       'repair': self._repair}.get(action)
             if handler is None:
                 raise _invalid()
             return {'success': True, 'code': '', 'message': '', 'result': handler(args)}
@@ -804,7 +806,8 @@ class DatenService:
         try:
             res = self.run_edit_process(payload, job_id=job_id)
             if res.get('success'):
-                extra = {k: res[k] for k in ('episodes', 'kept', 'moved') if k in res}
+                extra = {k: res[k] for k in ('episodes', 'kept', 'moved', 'lost', 'rebuilt', 'intact')
+                         if k in res}
                 self._job_finish(job_id, True, **extra)
             else:
                 code = res.get('code') if res.get('code') in C.JOB_FAIL_CODES else 'internal'
@@ -875,6 +878,38 @@ class DatenService:
         finally:
             self._release(keys, slot='edit')
             self.publish_state()
+
+    # repair (F1, 2026-12-11)
+    def _repair(self, args):
+        """„Reparieren“ of a dataset a hard end left with its crash marker: the
+        edit worker's ``repair`` mode (the readable episodes rebuilt by the
+        lossless engine, or — intact — only the marker and the encoder's temp
+        folders removed). A live session is ``busy_record`` before its marker
+        counts (R2-4); a dataset that is no longer crashed (the boot's judgement
+        cleared it meanwhile) is ``stale``."""
+        dataset_id = args.get('dataset')
+        if not valid_id(dataset_id) or not isinstance(args.get('meta_digest'), str) or not args['meta_digest']:
+            raise _invalid()
+        path = self._existing(dataset_id)
+        if self.busy_kind(path) == 'record':
+            raise Refusal(*_BUSY['record'])
+        self._digest_ok(path, args['meta_digest'], T.STALE_ACTION_DE)
+        if self._state(path) != 'in_session':
+            raise Refusal('stale', T.STALE_ACTION_DE)
+        short = self._disk_for([path])
+        if short:
+            raise Refusal('disk', T.disk_edit_de(*short))
+        key = self._key(path)
+        job_id = self._new_job('repair', [dataset_id], [dataset_id])
+        try:
+            self._claim([key], 'edit', slot='edit', job_id=job_id)
+        except Refusal:
+            with self._lock:
+                self._jobs.pop(job_id, None)
+            raise
+        self.publish_state()
+        self._spawn(self._edit_job, job_id, {'mode': 'repair', 'dataset_path': str(path)}, [key])
+        return {'job_id': job_id}
 
     # delete_dataset
     def _delete_dataset(self, args):
@@ -1328,8 +1363,53 @@ class DatenService:
             outcome = self._recover_one(path)
             if outcome:
                 done.append((f'{path.parent.name}/{path.name}', outcome))
+        for path in self._interrupted():
+            outcome = self._judge_interrupted(path)
+            if outcome:
+                done.append((f'{path.parent.name}/{path.name}', outcome))
         self.publish_state()
         return done
+
+    def _interrupted(self):
+        """F1: every dataset folder with a crash marker beside it — its last
+        recording session never finished. At boot no session runs."""
+        out = []
+        for ns in sorted(self.root.iterdir()):
+            if not ns.is_dir() or ns.is_symlink() or not _PART.fullmatch(ns.name):
+                continue
+            for entry in sorted(os.listdir(ns)):
+                if not entry.endswith(S.SESSION_MARKER_SUFFIX):
+                    continue
+                path = ns / entry[:-len(S.SESSION_MARKER_SUFFIX)]
+                if valid_id(f'{ns.name}/{path.name}') and path.is_dir() and not path.is_symlink():
+                    out.append(path)
+        return out
+
+    def _judge_interrupted(self, path):
+        """F1 (2026-12-11): the crash marker means „the take that was running is
+        lost“, not „unusable“ — every committed episode is checkpointed. The edit
+        worker (nice 19) judges it with ``rebuild=False``: intact, it removes the
+        marker and the streaming encoder's temp folders, so the card is an
+        ordinary one again; broken, nothing is touched and the card offers
+        „Reparieren“. Under an edit lease and the edit slot; a dataset someone
+        holds is skipped (the next Start judges it too). Returns 'intact',
+        'broken' or None."""
+        key = self._key(path)
+        try:
+            self._claim([key], 'edit', slot='edit')
+        except Refusal:
+            return None
+        self.publish_state()
+        try:
+            res = self.run_edit_process({'mode': 'repair', 'dataset_path': str(path), 'rebuild': False})
+        finally:
+            self._release([key], slot='edit')
+        if not res.get('success'):
+            self._log(f'interrupted session of {path.parent.name}/{path.name} not judged: {res.get("code")}')
+            return None
+        outcome = 'intact' if res.get('intact') else 'broken'
+        self._log(f'interrupted session of {path.parent.name}/{path.name}: {outcome}')
+        return outcome
 
     @staticmethod
     def _leftover_names(ns):

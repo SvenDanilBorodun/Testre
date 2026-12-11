@@ -40,7 +40,8 @@ owner-confirmed (C4-09).
 inference branch maps a 2-point message to one `setpoint(q = p₀, v_ff = (p₁ − p₀)/(t₁ − t₀), span = t₁ − t₀)` and a
 1-point message to a rest frame `setpoint(p₀)`; acceptance 4 rewritten. (Revision 6 also had the bridge refuse a
 slope beyond V_j before the board; revision 7 withdraws that, below.) C5-07: the V1's cloud tick sends the next row, read through a new public
-`Schedule.next_row()` (critic M8 d), gated to `v1_studio` (the OMX keeps one point at 1.5/fps, MD12). C5-01: the
+`Schedule.next_row()` (critic M8 d), gated to `v1_studio` (the OMX keeps one point at 1.5/fps, MD12 — revision 10:
+superseded by the owner's F9, every profile sends the next row). C5-01: the
 executor stamp is deferred with its rule (MD9). C4-0R is unchanged: its `inference_point` entries are what today's
 producers emit, the input of spec B's `traj` parity, which the V1's inference rows no longer take.
 
@@ -89,6 +90,21 @@ D10b). C4-01: acceptance (3) names `test_chunk_engine_parity.py` as a test that 
 C4-06: the MJPEG source's rate rule (OD-CAM-5), acceptance (1), (6), (6b) and the new (6c). C4-09: a `boot` before the
 bridge's first sample is an attach; every TRAJ the bridge sends goes through spec B's motion epoch (§8.12);
 `superseded` is never shown; codes 74 and 126.
+
+**Revision 10 (2026-12-11, the data-pipeline review and the owner's „take all recommendations" of that day;
+`DATA-PIPELINE-REVIEW-SUMMARY.md`, `DECISIONS-R1.md`; main file revision 10).** New packages: **C4-10b** (capture
+fidelity on OpenCV: cameras by device link, a time-based reopen, the camera's own JPEG with a frame check, read split
+from derivation, the ingest fixes, „zu dunkel", q95 — owner N1, OD-CAM-3 (b), OD-CAM-4, OD-CAM-7), **C4-10c** (the raw
+Media Foundation reader behind the same interface, the default only after the camera spikes — OD-CAM-3 (c), OD-CAM-4)
+and **C5-00** (the native recorder on LeRobot 0.6.1 at CRF 21 `tune=psnr` `veryfast`, a resume keeps its dataset's
+encoder profile, the cross-version fence; Rule §5 as amended — owner N3, N6, OD-CAM-1). Changed: C4-0R (the fleet's
+F2 regenerates the fixture), C4-01 acceptance (3) (the decode goldens; `test_chunk_engine_parity.py` moves to C5-00's
+reference environment), C4-05 acceptance (5) (exact decode goldens instead of R21's ±1 — owner N8, reviewer D's Q19 and
+MINOR-3) and its gate, C4-09 (`rail.py` registers the rail for C6-01b), C4-11 (depends on C4-10b), C5-01 (the timing
+column — N5 —, the per-episode checkpoint on the native stack — OD-B1 —, N6 re-checked, depends on C5-00), C5-02 (the
+leader's stillness and at most two retries; the handover bound follows the register — N2), C5-03 (O10 decided — N7),
+C5-05 (the device-name rule of `confine` — S9), C5-07 (the upload rule off the timer thread — OD-CAM-2, N8 — and the
+OMX's one-point exception dropped: every profile's inference message is the two-row form — owner F9, 2026-12-11).
 
 ---
 
@@ -195,6 +211,22 @@ bridge's first sample is an attach; every TRAJ the bridge sends goes through spe
   `ci.yml`'s one env line (owner D5). Bit-equal on Ubuntu 24.04 and Debian 12 amd64, also with
   `GLIBC_TUNABLES=glibc.cpu.hwcaps=-AVX2,-FMA`; that GitHub's runner reproduces the bytes is proven by the python-tests
   job at the round's merge, not by reading CPU flags.
+- **Revision 10 — the fleet's F2 changes the producers' output (owner 2026-12-11, maintenance release 2.41.10; reviewer
+  E's D2, OD-E1 (a); a Rule §2 note).** `trajectory_builder.chunked_publish` starts every chunk after the first with the
+  previous chunk's last point at t = 0, so no executor applies a chunk's first point as a jump (reviewer E: on the
+  board's 100 Hz executor the goal speed at a join falls from 3.68 to 0.92 rad/s, identical to one message). F2 is
+  written on `main` first (the shared package) and cherry-picked to `release/2.41`; the commit on `main` that changes
+  `chunked_publish` runs `make_rail_fixture.py --write` on Linux x86-64 glibc in the same commit, so `--check` and spec
+  B's `DriverParity` read the new shape (`workflow_chunk` entries after the first then hold 31 points, the first at
+  0 s; the replay and manual-glide chunks likewise; acceptance (3)'s kinds still occur). As built on
+  `fix/dpr-motion-joins` (`d334791c`, `3e7cde4b`; not merged when this was written): seven messages now begin with
+  the head — `workflow_chunk` 2, `replay_lead_in` 2, `replay_chunk` 2 and 3, `manual_home_glide` 2 to 4 (30 → 31,
+  14 → 15, 16 → 17 points) —, a chunk whose first point is already at t ≤ 0 gets none, and `make_rail_fixture.py`
+  strips the heads before it compares a replay with its lead-in (a 7-line edit of the tool, in F2's own commit); every
+  other float is bit-identical. **The owner's F9 (2026-12-11) changes the `inference_point` entries the same way:**
+  once `tensor_array2joint_msgs` sends `[row_e @ 0, row_{e+1} @ 1/fps]` on every profile, F9's commit regenerates
+  those entries (two points) with `--write`. `release/2.41` has no fixture (no `native/`).
+  C6-01b's one-message mode adds a producer row (`workflow_whole`) to the same tool.
 - **risk** medium (test data another spec's proof depends on; no product code) · **lenses** correctness, delivery
 
 ## C4-00 — `main` stops building the WSL product; a tag on `main` is a cloud-only release (owner Q-C1, Q-C13 = b)
@@ -656,7 +688,9 @@ bridge's first sample is an attach; every TRAJ the bridge sends goes through spe
   is an existing `importorskip`, except `test/test_chunk_engine_parity.py`, which must RUN (revision 9, decision
   19: it needs only LeRobot 0.5.1 and torch, both in the lock; since C4-00 nothing else runs it for `main`, whose
   `chunk_engine.py` the Modal inference app ships; `test_cloud_decode_parity.py` needs `cv_bridge` and keeps its
-  skip — its golden-hash replacement is the data-pipeline review's, with OD-CAM-2); the real-detector tests ran (a skip fails) and report
+  skip — revision 10: its replacement is reviewer D's Q19 decode goldens, which RUN on this lock with exact hashes,
+  C4-05 acceptance (5); and from C5-00 on, when the engine lock holds LeRobot 0.6.1, `test_chunk_engine_parity.py`
+  runs in C5-00's LeRobot 0.5.1 reference environment, still never skipped); the real-detector tests ran (a skip fails) and report
   `pupil_apriltags` 1.0.4.post11. (4) On `windows-2025`, on the one base, every failure is a
   registry entry with `closes_by` (expected today: `data_processing/hub_sync` and its importers and the
   Daten sidecar → C5-05, AF_UNIX code-RPC tests → C6-02); the recorder closure imports on it. (5) No test file is
@@ -921,7 +955,8 @@ hold equal; `OWNER-CI-REASK` is gone. The id is kept here only so that older ref
   (`native/tests/tools/dump_lane_table.py` → `native/tests/fixtures/lane_table_step1.json`: every
   `create_service` / `create_timer` / `create_subscription` / guard condition of the package with its
   group, by AST), the snapshot C7-09 is held to.
-- **dependsOn** C4-04 · **externalGates** `PROOF-RUN`
+- **dependsOn** C4-04 · **externalGates** `PROOF-RUN`, `Q19-GOLDENS` (revision 10: the cloud v3.0.1 package's decode
+  fixtures and goldens are on `main`)
 - **layers** native-engine, 5
 - **files.may** `native/engine/edubotics_robot/__init__.py`, `__main__.py`, `bootstrap.py`, `control.py`,
   `native/engine/edubotics_proc/spawn.py`, `channel.py`, `jobs.py`, `native/tests/test_spawn_child.py`,
@@ -941,10 +976,15 @@ hold equal; `OWNER-CI-REASK` is gone. The id is kept here only so that older ref
   an unreadable YAML) leaves the node alive and degraded exactly as today (`communicator is None`, the
   German `[FEHLER]`, the 3 × 30 s retry), and the heartbeat still ticks. (4) `shutdown` on the control
   channel, and closing it (EOF: the parent is gone), both make `spin()` return and the `finally` block
-  run once; the process exits 0 within 5 s when no recording is open. (5) Decode: bit-equal to the reference image's
-  `cv_bridge` result where both sides run the same OpenCV build, else every pixel within 1 level and
-  the channel order exact (fixture JPEGs: `RAS/tests/fixtures/scene_split_1080p.jpg` and two 640 × 480
-  frames). (6) `test_lane_snapshot.py`: the dumped table equals the checked-in snapshot, and it
+  run once; the process exits 0 within 5 s when no recording is open. (5) Decode — revision 10 (owner N8, reviewer D's
+  Q19 and MINOR-3): the engine's decode reproduces Q19's golden hashes EXACTLY — the sha256 of the decoded RGB uint8
+  array plus its shape for each of Q19's committed product JPEGs (the Windows bridge's q80 4:2:0, the Pi's q95, the
+  tower's outside frame at q80 and q95, one camera MJPEG at 4:2:2 without Huffman tables, one progressive), recorded
+  once from the frozen 2.41.9 image's `cv_bridge` rgb8 — on the Linux leg and on T-WIN. Reviewer D measured
+  bit-equality across libjpeg-turbo 2.1.5 and 3.0.3 on aarch64 and x86-64, so R21's „within 1 level" goes; a ±1
+  tolerance comes back only for a platform proven to differ, named in `platform_skips.json` with its measurement. The
+  fixtures and the hash table are Q19's (the cloud v3.0.1 package); this package reads them where Q19 commits them
+  and adds `RAS/tests/fixtures/scene_split_1080p.jpg` and two 640 × 480 frames to its own cases. (6) `test_lane_snapshot.py`: the dumped table equals the checked-in snapshot, and it
   names the default group for the cloud start and stop services, `/task/command`, the inference
   timer, the two 25 Hz samplers and the collision one-shots (R1–R3). (7) `test_spawn_child.py`
   (F-14): a child started by `spawn_child` has a non-`None` `sys.stdout` and `sys.stderr` under a
@@ -1390,7 +1430,10 @@ hold equal; `OWNER-CI-REASK` is gone. The id is kept here only so that older ref
     every message is handed over UNCHANGED as one `traj(joint_names, points, mode='replace',
     purpose='program')` with `joint_names` as published and `points = [(sec + nanosec·1e-9,
     positions), …]`: no clamp, no fill, no reorder, no time shift, no validation — acceptance,
-    filling from the measured pose, clamping and the board mapping are the arm link's (§8.6).
+    filling from the measured pose, clamping and the board mapping are the arm link's (§8.6). Revision 10 (owner N4):
+    C6-01b registers this rail's publisher with `trajectory_builder.register_rail` so that a move is ONE message and
+    „Stopp" sends `stop('path')`; until then each message arrives as today's chunks (with the fleet's F2 once it is on
+    `main`).
     Inference: **decided by the bridge's own state, not by `on_inference` read when a message arrives**
     (revision 7): a message that arrives while the bridge is not in its setpoint state and `on_inference` is true
     switches the board to `mode('setpoint')` (the run's first message); every message that arrives while the bridge
@@ -1816,6 +1859,157 @@ hold equal; `OWNER-CI-REASK` is gone. The id is kept here only so that older ref
   and `native/tests/test_capture_handover.py::test_the_previews_stop_before_the_bridge_claims_a_device`.
 - **risk** high · **lenses** correctness, delivery, regression
 
+## C4-10b — Capture fidelity on OpenCV: cameras by device link, a time-based reopen, the camera's own JPEG with a frame check, read split from derivation, the ingest fixes (revision 10)
+- **Why (owner N1, 2026-12-11; reviewer A's MA-1, MA-3, MA-4, mi-1, mi-2, mi-3, mi-6 and the delegated OD-CAM-3 (b),
+  OD-CAM-4, OD-CAM-7, `VERIFY-DATA-A-cameras.md`; the earlier design `CAMERA-DESIGN-2026-12-07.md` §4.2 with A's
+  corrections).** C4-10 carries today's capture code into the capture process unchanged, so the wrist camera would
+  ride the uncontrolled path: an OpenCV index as its identity (a replug can bring the OTHER camera back in its role,
+  MA-1), a reopen only after 10 failed reads of up to 10 s each (≈ 100 s, MA-4), three JPEG generations and no
+  integrity check (mi-3). This package makes the capture faithful while it stays on OpenCV MSMF (OD-CAM-3's rung (b));
+  the raw Media Foundation reader is C4-10c.
+- **Summary.** Every new behaviour is switched on by the capture process's arguments; with the WSL GUI's arguments
+  (the defaults) `camera_bridge.py` and `win_camera.py` behave byte for byte as today, and their tests stay unedited.
+  (a) **Identity by device link (MA-1).** New `RAS/gui/app/mf_devices.py` (ctypes, stdlib only; Windows; a fake list
+  for the tests elsewhere) enumerates with `MFEnumDeviceSources(MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_GUID)` — the
+  exact list whose positions OpenCV's MSMF index means (`DeviceList::read`, read by the camera design) — and returns
+  each device's symbolic link and friendly name. A role is bound to a symbolic link, never to an index: before every
+  open the worker enumerates, maps its link to the index, opens, and enumerates again; a list that changed in between
+  means close and retry. A lost camera is never reopened by index: its worker reports `lost` with
+  `CAPTURE_LOST_DE` and polls the enumeration once a second for ITS link. `kit.json`'s `camera_roles` and
+  `/cameras/scan`'s `path` carry the link (Appendix 4's camera row, C4-08a); the System page shows the scan's `name`,
+  which becomes „<friendly name> (<USB location>)" — the USB location from the existing PnP details, matched by the
+  link's instance path — so React does not change.
+  (b) **A time-based reopen (MA-4).** Beside `_MAX_READ_FAILURES` (10 failed reads), a worker whose reads delivered no
+  accepted frame for `SILENCE_REOPEN_S` = 3.0 s closes the device and reopens it by its link. The silence is judged when
+  a read returns, and one MSMF read of a silent camera can still block up to OpenCV's 10 s (`reader->Wait(10000)`), so
+  the worst case is ≈ 10 s plus the reopen, never ≈ 100 s; a read that never returns is the station's restart of the
+  capture process (Appendix 4 B1.2). The tower's `CaptureVerifier` keeps its own retries.
+  (c) **The camera's own JPEG, checked (OD-CAM-3 (b), mi-3).** Every camera opens with `CAP_PROP_CONVERT_RGB` 0 first
+  and its format is read back (today only the tower does, `win_camera._scene_mode`; under `gui/app` `win_camera.py`
+  stays the only module that sets a capture property, guard G10). MJPG at the recorded size (640 × 480 for every role
+  but the tower) → the camera's own bytes are sent (passthrough). MJPG at another size → decode,
+  `crop_to_target_aspect`, resize, re-encode. Not MJPG → `CAP_PROP_CONVERT_RGB` 1, the decoded frame, re-encode, and
+  `CAPTURE_UNCOMPRESSED_DE` in `/status.capture` and the Protokoll; whether such a camera may RECORD is S-CAM-1's call
+  (reviewer A's HC-1), until then it records with the warning. Every frame that is sent — passthrough or re-encoded —
+  first passes `scene_split.jpeg_complete` and the SOF size check (both pure, ≈ 1 µs); a refused frame is dropped and
+  counted in the camera's state (`dropped`), never sent. **The re-encode quality of the capture process is 95**
+  (OD-CAM-7: q95 only together with CRF ≤ 23, which C5-00 brings; reviewer A measured +1.1 dB after CRF 21 at 2.1× the
+  bytes per frame): `CameraBridge` takes `jpeg_quality` (default `constants.CAMERA_JPEG_QUALITY`, 80, so the WSL GUI is
+  unchanged), the capture process passes 95, and the tower's outside frame then names the Pi's derivation,
+  `profile_id(95)` = `8b7f72cb250c` (D58 judges the profile NAME, so no resume is refused by the changed id).
+  (d) **Read split from derivation.** A camera's read thread only reads, stamps and checks; the tower's half-decode and
+  any re-encode run on a worker that takes the newest item of a one-slot mailbox, so a slow derivation drops frames
+  visibly (counted, `fps` falls) instead of letting MSMF's 3-deep queue overflow and flush silently.
+  (e) **The wire stamp stays.** `capture_clock.capture_clock_ns()` right after the read, on the read thread, unchanged
+  (reviewer A's p7: the MF sample time would make 2.4–15 % of slots choose differently from inference). The MF sample
+  time (`CAP_PROP_POS_MSEC`) is logged once a second as a diagnostic (HC-2), never sent.
+  (f) **Too dark (OD-CAM-4, the part OpenCV allows).** Once a second the newest frame of each recorded camera is decoded
+  at one eighth in grey (`IMREAD_REDUCED_GRAYSCALE_8`); a mean below `DARK_LUMA` (40 of 255; an ASSUMPTION that HC-8
+  sets) for 3 s in a row sets `dark: true` in the camera's state and shows `CAPTURE_TOO_DARK_DE` once; 3 s above clears
+  it. OpenCV exposes neither the auto-exposure priority nor the power-line frequency (reviewer A, PROVEN), so the
+  constant frame rate and the 50 Hz anti-flicker come with C4-10c's reader; until then the Aufnahme page's amber
+  slow-camera banner stays as it is.
+  (g) **The ingest (mi-1, mi-2).** `NativeCameraIngest._client_handler` (C4-10) sets no idle timeout on a camera
+  connection (TCP keepalive instead): today's `conn.settimeout(5.0)` loses the first frame after 6 s of silence and
+  breaks the pipe on the second (reviewer A's p4), and a tower's first frame may take `FIRST_FRAME_WAIT_S` 10 s. It
+  checks EVERY image payload before it publishes — `jpeg_complete` and the SOF size the id expects (ids 0 and 1:
+  640 × 480; id 16: 1920 × 1080; id 17 is the JSON state, judged as today) — and drops a refused one through
+  `_drop_frame`'s rate-limited warning. It carries both fixes itself, whether or not the fleet's 2.41.10 fix of
+  `camera_ingest_node.py` has reached `main`.
+  (h) `win_camera.open_capture`'s comment on `CAP_PROP_BUFFERSIZE` 1 is corrected: MSMF ignores it (mi-6).
+  **German sentences** (held in the capture package like the probe sentences; the station passes them through, T3's
+  rule), `{role}` being „Turm-Kamera", „Handgelenk-Kamera" or „Szenen-Kamera": `CAPTURE_ABSENT_DE` „Die {role} ist
+  nicht angeschlossen. Bitte das USB-Kabel prüfen.", `CAPTURE_IN_USE_DE` „Die {role} wird gerade von einem anderen
+  Programm benutzt (zum Beispiel Teams oder die Kamera-App). Bitte dieses Programm schließen.", `CAPTURE_LOST_DE` „Die
+  {role} ist ausgefallen — sie wird neu verbunden, sobald sie wieder da ist.", `CAPTURE_UNCOMPRESSED_DE` „Die {role}
+  liefert kein komprimiertes Bild (MJPG) — die Bildrate kann sinken.", `CAPTURE_TOO_DARK_DE` „Die {role} sieht zu
+  wenig Licht. Bitte den Raum heller machen." The privacy cause keeps `win_camera.camera_privacy_blocked`'s sentence;
+  a USB-bandwidth sentence waits for S-CAM-4's signal.
+- **dependsOn** C4-10 · **externalGates** `PROOF-RUN` (the Windows leg), `SCHOOL-PC` (reviewer A's HC-1, HC-4, HC-5 and
+  HC-8 as spec B's `S-CAM` rows: they confirm with real cameras; the software does not wait), `O5` (the wrist camera
+  hardware; the software path does not wait)
+- **layers** native-capture, native-engine, 2 (the capture modules under `RAS/gui/app/`: since 3.0.0 `main` builds no
+  WSL GUI, so on `main` only the native capture process runs them; `release/2.41` is not touched)
+- **files.may** `RAS/gui/app/camera_bridge.py`, `RAS/gui/app/win_camera.py`, `RAS/gui/app/mf_devices.py` (new),
+  `native/capture/edubotics_capture/**`, `native/engine/edubotics_robot/capture_ingest.py`,
+  `native/engine/edubotics_station/capture_adapter.py`, `kit_state.py` (the role key), `system_api.py` (the camera
+  routes' `path` and `name`), `RAS/tests/test_mf_devices.py` (new), `RAS/tests/test_win_camera.py` (new cases only),
+  `native/tests/test_capture_*.py`
+- **files.mustNot** `RAS/gui/app/scene_split.py` and its twin, `RAS/gui/app/capture_clock.py`, `RAS/gui/app/gui_app.py`,
+  `RAS/gui/app/constants.py`, `RAS/docker/open_manipulator/camera_ingest_node.py` (the fleet's file), every existing
+  `RAS/tests/test_camera_bridge*.py` and `test_scene_capture_worker.py` (they must pass unedited), `MGR/**`
+- **testCommands** T-DEPSFREE (`-p "test_camera_*.py"`, `-p "test_win_camera.py"`, `-p "test_mf_devices.py"`,
+  `-p "test_scene_*.py"`), T-NATIVE (`tests/test_capture_*.py`), T-WIN
+- **acceptance** (1) With the defaults `test_camera_bridge*.py`, `test_scene_capture_worker.py`,
+  `test_scene_capture_owner_guard.py` and `test_capture_clock.py` pass unedited. (2)
+  `test_capture_fidelity.py::test_a_640x480_mjpg_frame_reaches_the_bus_unchanged`: with a fake MJPG source of
+  640 × 480 the bytes on the ingest's topic equal the source's bytes. (3)
+  `::test_a_cut_or_wrong_size_jpeg_never_reaches_the_bus`: a cut JPEG (no end-of-image after the scan) and a 1280 × 720
+  JPEG from a 640 × 480 role are never published, each counted (`dropped` on the capture side); 8 bytes of `GARBAGE!`
+  sent raw to the ingest as id 0 are never published (reviewer A's p4). (4)
+  `test_mf_devices.py::test_a_replug_in_another_order_never_binds_a_role_to_another_link` (a fake MF list): roles on
+  links A and B; A unplugged (B moves to index 0) and replugged on another port (A now at index 1): A's worker never
+  opens index 0 while A is absent, reports `lost` with `CAPTURE_LOST_DE`, and reopens A by its link; a list that
+  changes between the two enumerations around an open causes a close and a retry. (5)
+  `test_capture_fidelity.py::test_a_silent_camera_is_reopened_after_three_seconds`: a fake `VideoCapture` whose
+  `read()` fails at once → reopen 3.0 s ± one read after the last accepted frame; one whose `read()` sleeps 10 s and
+  fails → reopen when that read returns, never after ten such reads. (6) `::test_a_slow_derivation_never_delays_the_stamps`
+  (fake clock): a 40 ms derivation per tower frame at 30 fps — the read thread's stamps keep the source's spacing
+  ± 1 ms, the derivation drops frames and counts them, `fps` falls. (7) `::test_the_stamp_is_the_after_read_clock`:
+  every wire `capture_ns` is `capture_clock_ns()` taken after the read; `CAP_PROP_POS_MSEC` never reaches the wire;
+  `TheStampSites`' fence (scan root `native/capture/edubotics_capture`) stays green. (8) `::test_too_dark`: frames of
+  mean luma 20 for 3 s → `dark: true` and `CAPTURE_TOO_DARK_DE` once; luma 120 for 3 s → cleared. (9)
+  `test_capture_ingest.py::test_no_idle_cut`: a sender silent for 12 s that then sends two frames — both published,
+  no reconnect. (10) On the Windows leg `mf_devices.enumerate()` runs as a standard user without raising and its order
+  equals OpenCV's MSMF index order for every device present (none on a runner: an empty list). (11) With the capture
+  process's arguments the tower state's `profile_id` is `8b7f72cb250c`; with the defaults it is today's.
+- **Failing tests** `native/tests/test_capture_fidelity.py::test_a_640x480_mjpg_frame_reaches_the_bus_unchanged` (red
+  today: a 640 × 480 frame is decoded and re-encoded at q80) and
+  `RAS/tests/test_mf_devices.py::test_a_replug_in_another_order_never_binds_a_role_to_another_link` (red today: the
+  module is absent and a role is an index).
+- **risk** high · **lenses** correctness, delivery, regression
+
+## C4-10c — The raw Media Foundation reader behind the same interface (revision 10)
+- **Why (OD-CAM-3 (c) and OD-CAM-4, delegated to reviewer A and standing with the owner's decisions of 2026-12-11).**
+  OpenCV refuses a FOURCC on MSMF, ignores `BUFFERSIZE`, picks a camera mode by size and rate alone, and exposes
+  neither the auto-exposure priority nor the power-line frequency (PROVEN by reviewer A); OBS, Chromium and GStreamer
+  all own their capture path (SOURCED).
+- **Summary.** `native/capture/edubotics_capture/mf_reader.py` (ctypes COM, stdlib only; reviewer A estimates 700–1000
+  lines): an `IMFSourceReader` on the device that C4-10b's `mf_devices.py` finds by its symbolic link; the native MJPG
+  type chosen explicitly by subtype, size and rate (640 × 480 at 30 fps for every role but the tower, 1920 × 1080 at 30
+  for the tower); compressed samples read without the video processor (the camera's own JPEG); its own queue and
+  timeout; HRESULT causes mapped to C4-10b's sentences (`E_ACCESSDENIED` → the privacy sentence, a device another
+  process holds → `CAPTURE_IN_USE_DE`, a removed device → `CAPTURE_LOST_DE`). On the source it sets OD-CAM-4's
+  controls: the auto-exposure priority 0 (`KSPROPERTY_CAMERACONTROL_AUTO_EXPOSURE_PRIORITY` through `IKsControl`, a
+  constant frame rate in a dim room) and the power-line frequency 50 Hz (`IAMVideoProcAmp`), each read back and logged;
+  a camera that refuses a control streams anyway and the refusal is recorded in its state. The reader hands the same
+  items to everything after the read as C4-10b's OpenCV path (the bytes, the after-read `capture_clock` stamp, the
+  checks), so the derivation worker, the senders and the ingest are unchanged; the MF sample time is HC-2's diagnostic,
+  never the wire stamp. `backend.py` chooses per process: `CAPTURE_BACKEND` `opencv` | `mf`. **The default stays
+  `opencv` until reviewer A's HC-1, HC-2, HC-4, HC-5 and HC-8 pass on `SCHOOL-PC`**; then a one-line commit makes `mf`
+  the default and the owner is told. If `mf` fails a spike, PyAV's `dshow` input (explicit MJPG, the camera's packets,
+  the device by name — present in the av 15.1.0 Windows wheel, PROVEN by reviewer A) is the next rung behind the same
+  interface, built only then. With the reader, the darkness warning may also read the gain at its ceiling; the
+  Aufnahme page's amber slow-camera banner stays (it judges delivered rates, which a faulty camera still lowers).
+- **dependsOn** C4-10b · **externalGates** `PROOF-RUN` (the Windows leg), `SCHOOL-PC` (HC-1, HC-2, HC-4, HC-5, HC-8 decide
+  the default; the package merges with `opencv` as the default)
+- **layers** native-capture
+- **files.may** `native/capture/edubotics_capture/mf_reader.py`, `native/capture/edubotics_capture/backend.py`,
+  `native/tests/test_capture_mf_*.py`
+- **files.mustNot** `RAS/gui/app/**` (C4-10b's), the wire format, `capture_clock.py`, spec B's spike harness
+- **testCommands** T-NATIVE (`tests/test_capture_mf_*.py`), T-WIN
+- **acceptance** (1) Off Windows the module imports and its pure parts — choosing the type from a list of native types,
+  the HRESULT → sentence table, the control read-back record — pass with fakes. (2) On the Windows leg, with no camera,
+  opening an unknown link answers `CAPTURE_ABSENT_DE` without raising. (3)
+  `test_capture_mf_parity.py::test_the_reader_delivers_what_the_opencv_path_delivers`: from one fake source the OpenCV
+  path and the reader deliver the same items to the senders (bytes, check verdicts, counters), both stamped after the
+  read. (4) With a fake `IKsControl` / `IAMVideoProcAmp` that accept, the priority reads back 0 and the power line 50 Hz,
+  both logged; with ones that refuse, the camera streams and the refusal is in its state. (5) With `CAPTURE_BACKEND`
+  unset the process uses `opencv`.
+- **Failing test** `native/tests/test_capture_mf_parity.py::test_the_reader_delivers_what_the_opencv_path_delivers`
+  (red today: no reader).
+- **risk** high · **lenses** correctness, delivery, regression
+
 ## C4-11 — The tower kit is whole: inventory gate
 - **Summary.** Tests only, plus the glue they expose as missing: `native/tests/test_tower_kit_inventory.py`
   asserts, for every row T1 … T25 of Appendix 2, that the piece is live where its row says — revision 7: the table
@@ -1944,7 +2138,7 @@ hold equal; `OWNER-CI-REASK` is gone. The id is kept here only so that older ref
   `intrinsics_handheld.json` — it stays its account's (decided in this fold: the owner's answer names the two record
   kinds; an account that adopted a record can skip again with the record's own `kb`, `service._measured_lens`, under
   the same `camera_profile_id`). No file under `PKG` changes: the copy is a file the unchanged store reads.
-- **dependsOn** C4-09, C4-10 · **externalGates** `RIG-V1-HAT` + the kit (the arm check itself)
+- **dependsOn** C4-09, C4-10, C4-10b (revision 10: T2's and T4's rows are carried by C4-10 and C4-10b) · **externalGates** `RIG-V1-HAT` + the kit (the arm check itself)
 - **layers** native-engine, 9
 - **files.may** `native/tests/test_tower_kit_inventory.py`, `native/tests/test_tower_kit_e2e.py`,
   `native/tests/test_stop_flow.py`, `native/tests/characterisation/t06_*`,
@@ -2166,6 +2360,115 @@ hold equal; `OWNER-CI-REASK` is gone. The id is kept here only so that older ref
 
 # Phase 5 — recording, Daten, Cloud-Inferenz on the V1
 
+## C5-00 — The native recorder on LeRobot 0.6.1: CRF 21 `tune=psnr` `veryfast`, a resume keeps its dataset's profile, the cross-version fence (revision 10)
+- **Why (owner N3 and N6, 2026-12-11; reviewer C's delegated OD-CAM-1, reviewer B's OD-B4, `VERIFY-DATA-C-training.md`
+  §6, `VERIFY-DATA-B-recording.md` §3 and §5).** LeRobot 0.5.1 writes every training image at h264 CRF 30, hard-coded in a
+  private static method (`LeRobotDataset._build_streaming_encoder`, PROVEN read by reviewer C; Rule §5 forbids using a
+  private symbol), and that codec is the largest train-versus-run gap of the pipeline: on the simulated ACT policy the
+  image-gap reading falls from 0.00699 (about 2.7 frames of staleness) to 0.00257 (about one frame) at CRF 21
+  `tune=psnr` `veryfast`, while the encoder needs less CPU (2.7 against 4.1 ms per frame), training decodes about 10 %
+  slower per sample and real recordings grow ×1.2–2.0. Reviewer C proved that the training side need not move: the 0.5.1
+  trainer trains a dataset written by LeRobot 0.6.1 at that profile (4 CPU steps, exit 0, loss 77 → 36), the worker's
+  `_regenerate_train_config` reproduces the 29-key contract on it, and the API's preflight and feature rules accept it.
+  No V1 dataset exists yet (`v1_studio` is not `recordable`), so the profile costs no migration if it lands before
+  C5-01's first recording.
+- **Summary.** Only the NATIVE ENGINE LOCK moves to `lerobot==0.6.1` (no extras); the training lock, the Modal inference
+  app and `release/2.41`'s images stay on 0.5.1. The code is the paused port's (`docs/plans/2026-11-15-lerobot-061-av1/`,
+  paused by the owner on 2026-11-16 during WP1): **WP1** (the server package runs on both 0.5.1 and 0.6.1: the wrapper's
+  `encoder_kwargs` and `resume` classmethod, `data_manager.py`'s two import fallbacks and its resume through the wrapper,
+  `dataset_card.py`'s `DatasetInfo`, `inference_manager.py`'s `predict_action` import, `record_fsm_smoke.py`'s
+  frame-drop scenario; WP1's 0.5.1 fixture) and **WP3** (the recording encoder is ours: `record_profiles.py`; a dataset
+  keeps its codec), rebased onto `main`. The port's RESUME note puts its resume refusal after D58's; with 2.41.6's
+  record rule the order is **D14 → D58 → record rule → the codec refusal → D4** (and, when C5-01's deferred executor
+  stamp is built, its refusal after the codec's). Three deliberate differences from the port:
+  (1) `record_profiles.RECORD_PROFILES['h264']` has `preset 'veryfast'` (the port had none; OD-CAM-1), so the V1 records
+  h264 yuv420p, `g` 2, CRF 21, `tune=psnr`, `preset=veryfast`, exactly what `lerobot-record
+  --dataset.rgb_encoder.vcodec=h264 --dataset.rgb_encoder.crf=21 --dataset.rgb_encoder.preset=veryfast` writes.
+  (2) **A resume keeps its DATASET's encoder profile (N6, OD-B4).** LeRobot 0.6.1's `resume()` encodes with the
+  CALLER's encoder, default AV1 (reviewer B, read in 0.6.1), so the wrapper's `resume` always passes the profile read
+  from the dataset's own `info.json`; nothing is refused for a different CRF, preset or tune (reviewer B proved a CRF-30
+  and a CRF-21 session concatenate bit-exactly through LeRobot, and Daten's engine rolls its files on an extradata
+  change). The one refusal kept from the port's OD-7 is a codec this engine cannot encode, before
+  `LeRobotDatasetWrapper` is built, with `record_texts_de.RESUME_CODEC_DE`. A Daten merge follows LeRobot's own rule
+  (codec, pixel format, size and fps equal — today's `video` merge check, `v3_surgery._VIDEO_INFO_KEYS`).
+  `CAMERA-DESIGN-2026-12-07.md` §4.3's „refuse a resume and a merge across encoder profiles like D58" is overruled.
+  Every resume the recorder makes passes that profile: a Start on an existing dataset AND the fleet's per-episode
+  checkpoint (F1, `finalize()` then `resume()` after each committed episode; C5-01 (ii)).
+  (3) No WP2 (the five pins, the images, the training contract stay on 0.5.1), no WP6 and no WP7: the training and
+  inference half waits for a 0.7.x port, gated on upstream PR #4692 (the epoch reset that makes 0.6.1's resume
+  non-identical) and a GPU measurement of the spawned, persistent DataLoader (reviewer C).
+  **The fence (owner N3: „a CI fence: 0.5.1 trains a 0.6.1-written fixture").** `native/tests/tools/make_v1_dataset_fixture.py`
+  writes, with the native recorder on the engine lock, a small V1 dataset — two cameras, two episodes, 25 frames,
+  at most 2 MB, the profile above — into `native/tests/fixtures/v1_dataset_061/`; `--check` regenerates it and compares
+  its `meta/` and its decoded frames (never the MP4 bytes: an x264 build may differ). Two halves: (a)
+  `RAS/cloud_training_api/app/tests/test_native_recorder_dataset.py` (python-tests, no CI edit): `dataset_preflight`'s
+  content rules, `artifact_validation.dataset_policy_features` and `act_feature_rules` accept the fixture read from
+  disk; (b) `native/tests/fence/test_lerobot051_trains_native_dataset.py`, run in a second, hash-locked environment
+  (`native/packaging/requirements-reference-lerobot051.linux.lock`: LeRobot 0.5.1 without extras, `torch==2.7.0` and
+  `torchvision==0.22.0` CPU, and the training lock's versions of the rest where they exist for CPU) on the proof
+  workflow's Linux leg: the worker's own command line (as `training_handler` builds it; ACT, batch 2, 4 steps, CPU)
+  exits 0 with a finite loss on the fixture, and `training_handler._regenerate_train_config` reproduces the dataset's
+  training contract. `test/test_chunk_engine_parity.py` moves into that environment too (C4-01 acceptance (3): it pins
+  `chunk_engine.py` against the Modal app's 0.5.1, and the engine environment no longer has 0.5.1). The fence's one step
+  in `native-proof.yml` is a workflow edit: gate `OWNER-CI-EDIT` (approved in substance by N3; the edit is shown with
+  the package, main file §7).
+  **Rule §5 as amended (owner N3, 2026-12-11; the CLAUDE.md text lands in THIS commit).** Rule §5 gains: „The native
+  app's engine lock may name a newer LeRobot than the training, inference and WSL sites (today 0.6.1, for the recorder
+  and Daten), only while it writes datasets of codebase `v3.0` and the cross-version fence passes: the 0.5.1 trainer
+  trains, and the API's preflight accepts, a dataset the native recorder wrote (`native/tests/fence/`,
+  `cloud_training_api/app/tests/test_native_recorder_dataset.py`)." `test_lerobot_pin_lockstep.py` holds the five sites
+  and the training lock at 0.5.1 and the engine lock at the version its new constant `NATIVE_RECORDER_LEROBOT` names,
+  and fails when either fence file is missing.
+  **Accepted, not changed (OD-CAM-6, reviewer D):** the 0.5.1 trainer decodes through PyAV's direct yuv420p → rgb24
+  conversion, which darkens the channels by about 1.1–1.8 levels (1/11 of the noise floor in the proxy); no
+  compensation; re-measured with the 0.7.x port.
+- **dependsOn** C4-05b · **externalGates** `B-S7-061` (spec B's S7 re-run on GitHub's Windows image with THIS lock —
+  reviewer C's §8 item 6: LeRobot 0.6.1's ranges on cp313 `win_amd64` are an ASSUMPTION until then; spec B's harness
+  runs it on a `spike/stack-*` branch), `OWNER-CI-EDIT` (the fence's step), `PROOF-RUN`
+- **layers** 5 (the recorder and Daten on the new lock), native-engine (the lock), 7 (one API test), CI (one step),
+  `CLAUDE.md` (Rule §5's sentence)
+- **files.may** `native/packaging/requirements-engine.*.lock` and their inputs,
+  `native/packaging/requirements-reference-lerobot051.linux.lock` and its input,
+  `PKG/data_processing/lerobot_dataset_wrapper.py`, `PKG/data_processing/data_manager.py` (WP1's two imports and the
+  resume call, WP3's two hunks, the codec refusal's place in the resume order — not the FSM),
+  `PKG/data_processing/dataset_card.py`, `PKG/data_processing/record_profiles.py` (new),
+  `PKG/data_processing/record_texts_de.py` (`RESUME_CODEC_DE`), `PKG/inference/inference_manager.py` (WP1's import),
+  the server tests the port's WP1 and WP3 name (`test_lerobot_version_tolerance.py`, `test_host_lerobot.py`,
+  `test_record_profiles.py`, `test_lerobot_dataset_wrapper.py`, `test/host_lerobot.py`), `SRV/test/test_resume_refusal_order.py`
+  and `SRV/test/test_merge_across_profiles.py` (new),
+  `.github/scripts/record_fsm_smoke.py` (WP1 step 5; the native smokes run it), `native/tests/tools/make_v1_dataset_fixture.py`,
+  `native/tests/fixtures/v1_dataset_061/**`, `native/tests/fence/**`, `native/tests/test_stack_lock.py`,
+  `RAS/tests/test_lerobot_pin_lockstep.py`, `RAS/cloud_training_api/app/tests/test_native_recorder_dataset.py`,
+  `.github/workflows/native-proof.yml` (the fence's step only; `OWNER-CI-EDIT`), `CLAUDE.md` (Rule §5's sentence only)
+- **files.mustNot** `RAS/modal_training/**` (the training lock and the worker), `RAS/runpod_training/**`,
+  `RAS/modal_inference/**`, `RAS/docker/**`, `PKG/communication/capture_timeline.py`, `daten/**` beyond what WP1 names,
+  every file of `release/2.41`
+- **testCommands** T-NATIVE (`tests/test_stack_lock.py tests/fence/`), T-SERVER on the engine lock, the fence in the
+  reference environment, T-CLOUD (`-p "test_native_recorder_dataset.py"`), T-DEPSFREE (`-p "test_lerobot_pin_lockstep.py"`),
+  C4-05b's recorder and Daten smokes on the engine lock
+- **acceptance** (1) The engine lock pins `lerobot==0.6.1` without extras and no `torchcodec`; the recorder closure
+  imports none of C4-01's excluded packages (`test_stack_lock.py`). (2) The server suite on the engine lock has 0
+  failures, every skip in the registry or an existing `importorskip`; the port's tier-H tests pass there, and the same
+  files pass on 0.5.1 in the reference environment (WP1's both-versions promise, the port's tier I). (3) A dataset the
+  C4-05b recorder smoke writes on the engine lock has `codebase_version` `v3.0`, and per camera `video.codec` h264,
+  `video.pix_fmt` yuv420p and the encoder's CRF 21, `g` 2, `preset` veryfast and `tune` psnr as `info.json` records them.
+  (4) N6: WP1's 0.5.1 fixture (CRF 30) resumed on the engine lock gains episodes at CRF 30 — its own profile — and
+  LeRobot loads every episode; a dataset of a codec this engine cannot encode is refused with `RESUME_CODEC_DE` and
+  zero calls of `LeRobotDatasetWrapper.__init__`, `.resume`, `LeRobotDataset.resume` and
+  `LeRobotDatasetMetadata.__init__` (the D58 test's counting); a CRF-21 and a CRF-30 dataset merge in Daten, `verify`
+  passes and LeRobot loads the result (`test_merge_across_profiles.py`). (5) The fence: halves (a) and (b) green; `make_v1_dataset_fixture.py --check`
+  green. (6) `SRV/test/test_resume_refusal_order.py`: one dataset per refusal — D14, D58, record rule, codec, D4 — is
+  refused by exactly its own rule in that order, each with zero LeRobot calls. (7) `test_lerobot_pin_lockstep.py` is
+  green with the engine lock at 0.6.1, and red when either fence file is deleted or any of the five sites or the
+  training lock names 0.6.1 (both proved by mutation inside the test). (8) Rule §5 carries the sentence above. (9)
+  The disk floors are re-derived for the V1's two cameras at the new byte rate (reviewer B: today's real pair rate
+  0.206 MB/s, ×1.2–2.0) against the 1 MB/s the floors plan with; the numbers go into C5-01's notes, and the floors
+  (3 GB, 1 GB) change only if the arithmetic breaks them (none expected).
+- **Failing tests** `native/tests/fence/test_lerobot051_trains_native_dataset.py::test_the_051_trainer_trains_what_the_native_recorder_wrote`
+  (red today: no fixture, no reference environment) and `SRV/test/test_record_profiles.py::test_the_h264_profile_is_crf21_psnr_veryfast`
+  (red today: no `record_profiles.py`).
+- **risk** high · **lenses** correctness, delivery, regression
+
 ## C5-01 — The V1 records: profile flags, the wrist camera role, the recorded action, source-stamped arm data
 - **Shipped before this package (release 2.41.6, `v2.41.6` = `f7237491`; owner D1–D13; main file §15 IDEA-C2;
   revision 7, CONFIRMED by reading the code at `7822a590`).** The recorder already decides every frame by
@@ -2250,7 +2553,26 @@ hold equal; `OWNER-CI-REASK` is gone. The id is kept here only so that older ref
   START_RECORD is refused with `record_texts_de.TELEOP_OFF_START_DE` while teleop is off, and with
   `record_texts_de.LEADER_MISSING_START_DE` („Zum Aufnehmen brauchst du einen Leader-Arm. An diesem
   Roboter ist keiner angeschlossen.") while the teleop state says the kit has no leader (owner R6).
-- **dependsOn** C4-11 · **externalGates** `B-BENCH-TELEOPLAG` (O8; its bar is set against the OMX
+  **Revision 10 (owner N5, N6 and OD-B1, 2026-12-11; reviewer B's OD-B3, OD-B4 and OD-B1).**
+  (i) **The timing column (N5).** Every frame of a V1 dataset carries ONE float32 feature `edubotics.timing`, outside
+  the `observation.*` and `action` names, so LeRobot's `dataset_to_policy_features` and the API's
+  `artifact_validation.dataset_policy_features` skip it (reviewer B, read) and ACT trains as without it; the key
+  matches `v3_surgery.FEATURE_KEY_RE`. Its values per frame: `slot_s` (the slot instant `g` minus the take's run entry),
+  `state_age_s` and `action_age_s` (`g` minus the chosen follower and leader sample's time), then for every camera in
+  the profile's `camera_roles` order `image_age_s` (`g` minus the chosen frame's time) and `repeat` (1.0 when that
+  camera's chosen frame is the one chosen for the previous slot, else 0.0); the names in `info.json`'s
+  `features['edubotics.timing']['names']`. The node computes it in `_record_decided_slots` from the slot decision (it
+  names each chosen sample, whose `t` the history holds); `GridSampler` and `SlotSampler` are not edited (OQ-C3). It is
+  written only where the robot config names `record_timing_column: true` (`v1_studio_config.yaml`); an OMX dataset gets
+  no such column (a feature change: D4 would refuse resuming every old OMX dataset). Seven floats with the wrist camera,
+  five without — the camera set differs then anyway, so D4 already tells the two apart. The training contract and the
+  fence see it from the first V1 dataset (C5-00's fixture is regenerated with it).
+  (ii) **The per-episode checkpoint on the native stack (OD-B1).** The fleet's F1 (2.41.10: after every committed
+  episode `finalize()`, then `resume()` through LeRobot's public API, so a hard end keeps every committed episode;
+  Daten's „Reparieren"; the crash marker then means „a take may be lost", judged by `integrity`) is written on `main`
+  first, in the shared `DataManager`, the wrapper and `library.dataset_state` (gate `F1-MAIN`). This package proves it
+  on the native stack, whose resume (C5-00) passes the dataset's own encoder (N6).
+- **dependsOn** C4-11, C5-00 (revision 10) · **externalGates** `F1-MAIN` (revision 10: the fleet's per-episode checkpoint on `main`), `B-BENCH-TELEOPLAG` (O8; its bar is set against the OMX
   teleop-lag baseline, which still exists), `B-S11-XPROC` (spec B's S11 proves on Windows that two
   processes' `time.monotonic_ns()` are one clock — the premise of every stamp above), `B-S11`, `O4`
   (mapping), `O5-geometry`, `B-S13`
@@ -2258,7 +2580,11 @@ hold equal; `OWNER-CI-REASK` is gone. The id is kept here only so that older ref
 - **files.may** `PKG/robot_profiles.py`, `SRV/config/v1_studio_config.yaml`,
   `PKG/communication/communicator.py`, `PKG/communication/capture_timeline.py` (ONLY `TakeIntegrity`'s
   `leader_stamped` keyword and its gap rule; `SlotSampler` and `GridSampler` are not edited — OQ-C3),
-  `PKG/physical_ai_server.py` (`init_ros_params`' parameter list, the two constructor calls, the START_RECORD refusal),
+  `PKG/physical_ai_server.py` (`init_ros_params`' parameter list, the two constructor calls, the START_RECORD refusal;
+  revision 10: `_record_decided_slots`' timing hand-over), `PKG/data_processing/data_manager.py` (revision 10: the
+  `edubotics.timing` feature of a dataset whose config names `record_timing_column`, and the frame's value — not the
+  FSM), `SRV/test/test_record_timing_column.py`, `native/tests/smokes/**` (the hard-end scenario),
+  `native/tests/fixtures/v1_dataset_061/**` (regenerated),
   `PKG/data_processing/record_texts_de.py`, `native/engine/edubotics_robot/arm_bridge/leader_action.py`,
   `RAS/gui/app/constants.py` and `RAS/pi_agent/constants.py` (the `v1_studio` rows, kept in lockstep),
   `native/engine/edubotics_station/system_api.py` (the `wrist-camera` route and the profile row),
@@ -2303,7 +2629,16 @@ hold equal; `OWNER-CI-REASK` is gone. The id is kept here only so that older ref
   `test_clock_jump.py` (this package's half): the monotonic clock jumps 60 s between two record ticks
   → the session ends like a stopped source (the saved episodes finalized, one German sentence), the
   sampler decides at most `MAX_SLOTS_PER_TICK` slots and gives the overdue ones up — no burst of
-  frames, no burst of encoder work.
+  frames, no burst of encoder work. (11) Revision 10, `SRV/test/test_record_timing_column.py`: a take from the fake
+  link (two cameras, one at 29.5 fps so it repeats) stores `edubotics.timing` on every frame, seven floats, `slot_s`
+  rising by 1/fps (float32), every `image_age_s` equal to the decision's `g − t` within float32 precision, `repeat`
+  1.0 exactly on the frames the decision repeated; the OMX config writes no such feature and the golden record tests
+  pass unedited; the Daten smoke's delete, split and merge on a dataset with the column pass `verify`. (12) Revision
+  10, the hard end (reviewer B's H1 on the fake stack, through C4-05b's smoke harness on C5-00's lock): record two
+  episodes and finish; Start the same name and record two more; SIGKILL the robot tier during the third take → after
+  a restart all four saved episodes load and decode in LeRobot, and a Start resumes the same name. (13) Revision 10:
+  C5-00's fence fixture, regenerated with the column, still passes both halves of the fence; a resumed V1 dataset
+  keeps its profile (N6).
 - **Failing tests** `SRV/test/test_board_stamps_keep_spacing.py::test_a_three_second_engine_stall_keeps_the_spacing`
   — CONFIRMED red on today's path by my probe with the real `SourceHistory`: after stalls of 0.8,
   1.5 and 3.0 s the burst's smallest spacing is 0.005 ms, and it stays 9.998–10.003 ms when the
@@ -2342,10 +2677,15 @@ hold equal; `OWNER-CI-REASK` is gone. The id is kept here only so that older ref
   arbitrary target), the same tower rung, slow peak velocity, stop handling and German refusals. It is
   NOT a service (rosbridge cannot reach it); the arm bridge, which runs in the same process, calls it
   with `teleop_prepare()`'s `leader_action_q` as the target — all six joints, the claw included,
-  because spec B's `teleop_on()` refuses unless every one of the six is within 0.30 rad and the
-  PREPARE is at most 10 s old. After the glide it prepares again; a leader that moved meanwhile gets
-  ONE more glide, then activation fails with „Bitte den Leader-Arm ruhig halten und erneut aktivieren."
-  Only then `teleop_on()`. `/api/system/roboter-studio/leader-disable` calls `teleop_off()` at once;
+  because spec B's `teleop_on()` refuses unless every one of the six is within the handover bound (spec B B14's C1:
+  0.30 rad while every register cell is 50, 0.10 rad at `Acceleration` 254 without the tracker) and the PREPARE is
+  at most 10 s old. **Revision 10 (owner N2; reviewer E's C2):** the glide is planned only from a STILL leader —
+  every joint of `TeleopPrep.leader_speed_rad_s` at most `LEADER_STILL_RAD_S` 0.05 rad/s; otherwise the bridge shows
+  `LEADER_HOLD_STILL_DE` („Bitte den Leader-Arm ruhig halten.") and prepares again, for at most
+  `LEADER_STILL_WAIT_S` 5 s, then activation fails with „Bitte den Leader-Arm ruhig halten und erneut aktivieren."
+  After the glide it prepares again and calls `teleop_on()`; a `teleop_not_synced` (the leader moved meanwhile)
+  repeats PREPARE + glide + `teleop_on()` at most TWICE more (`SYNC_RETRIES` 2; revision 9 had one), each with
+  `LEADER_HOLD_STILL_DE`, then activation fails with the same sentence. `/api/system/roboter-studio/leader-disable` calls `teleop_off()` at once;
   `leader-enable` is the student's action that runs sync + start. `on_teleop_state(LOST, code)` —
   whatever latch ended the mode: the board's `teleop_lost` / `link_lost`, a collision trip
   (`collision`, C5-03's flow), the HAT's BOOT key (`stop_key`, owner R4), or `tracking_stop`,
@@ -2410,6 +2750,10 @@ hold equal; `OWNER-CI-REASK` is gone. The id is kept here only so that older ref
   the leader, offers no retry loop and adds no sentence of its own
   (`test_teleop_gates.py::test_a_leader_that_is_not_limp_fails_activation_with_spec_b_s_sentence`,
   parametrised over the three codes).
+  Revision 10: `test_sync_glide.py::test_a_moving_leader_is_waited_for_and_retried_twice` — a leader moving at
+  0.2 rad/s for 1 s and then still gets one glide after the wait, with the hint shown; three `teleop_not_synced`
+  answers give exactly three glides (one plus two retries), then `failed` with the sentence; a leader that keeps
+  moving for 5 s fails activation without a glide.
 - **Failing test** `native/tests/test_teleop_gates.py::test_a_real_program_is_refused_while_teleop_is_on`.
   Red today: on the V1 `leader_appears_active()` is always False (the subscription is never created,
   `_init_collision_monitor`'s early return, CONFIRMED).
@@ -2433,10 +2777,12 @@ hold equal; `OWNER-CI-REASK` is gone. The id is kept here only so that older ref
   the second refused attempt, offers „Trotzdem fortsetzen (Notentriegelung)" (both CONFIRMED in
   `CollisionModal.js`, which is NOT edited). `FORCE_RESUME_TELEOP` is unchanged in meaning: it clears
   the `collision` latch and resumes teleop from the follower's CURRENT pose — the student first brings
-  the limp leader to the follower's pose (the modal's own instruction); within 0.30 rad on all six
-  joints `teleop_on()` needs no glide, and the student drives the follower clear by teleop; farther
+  the limp leader to the follower's pose (the modal's own instruction); within the handover bound (spec B B14's C1)
+  on all six joints `teleop_on()` needs no glide, and the student drives the follower clear by teleop; farther
   away the sync glide is planned and, if refused too, answers its sentence and the modal stays.
-- **dependsOn** C5-02 · **externalGates** `B-BENCH-COLLISION`, `O10`, `OWNER-SIGNOFF-COLLISION`
+- **dependsOn** C5-02 · **externalGates** `B-BENCH-COLLISION`, `O10` (decided 2026-12-11, owner N7: {TELEOP, PROGRAM}
+  compiled into the board once X11 passes on 50 grasp and descend legs — this package does not wait for X11),
+  `OWNER-SIGNOFF-COLLISION`
 - **layers** native-engine, 5 (safety path)
 - **files.may** `PKG/safety/collision_monitor.py`, `PKG/robot_profiles.py` (the one field),
   `native/engine/edubotics_robot/arm_bridge/collision.py`, `SRV/test/test_board_collision_fsm.py`,
@@ -2447,21 +2793,24 @@ hold equal; `OWNER-CI-REASK` is gone. The id is kept here only so that older ref
 - **testCommands** T-SERVER, T-DEPSFREE (`-p "test_collision_*.py"`), T-NATIVE (`tests/test_collision_bridge.py`)
 - **acceptance** (1) A board stop during a recording take discards exactly that take and the session
   resumes on the same dataset after recovery (the existing seamless-resume assertions, on the V1
-  path). (2) The one-shot timers of the recovery are created with no `callback_group=` (R2). (3) With
-  O10 = "teleop and recording only" (the default this package builds): a board `collision` event
-  that arrives while a program, a manual drive or a cloud run owns the arm is treated as an arm fault
-  (C4-09's `events.py`: the run ends in German), never as the modal flow. (4) Nothing here changes a
+  path). (2) The one-shot timers of the recovery are created with no `callback_group=` (R2). (3) Revision 10
+  (owner N7, O10 decided): a board `collision` event that arrives while a program, a manual drive, an activation or
+  sync glide or a cloud run owns the arm — possible in MOVING once the board's compiled scope holds PROGRAM (spec B
+  B16), never in SETPOINT — is routed to the arm-fault path (C4-09's `events.py`; C6-01's `ArmFaultMixin` then ends
+  the owner in German with spec B's `collision` sentence and every later arm motion is refused `latched` until a new
+  activation, C6-01 acceptance (9)), never into the modal flow, whose step 2 is teleop's (`CollisionModal.js` is not
+  edited): `test_board_collision_fsm.py::test_a_collision_outside_teleop_is_an_arm_fault_not_the_modal` — on a soft
+  board compiled with `COLLISION_SCOPE_COMPILED = ('teleop', 'program')`, a trip during a fake program reaches
+  `events.py`'s fault path, `COLLISION(7)` is not published and no take is discarded. (4) Nothing here changes a
   sample (the trip discards). (5) `test_board_collision_fsm.py::test_a_refused_recovery_glide_keeps_the_modal_and_force_resume_syncs_from_the_current_pose`
   (F-24): with a start pose the tower rung refuses, `HOME_FOLLOWER` answers the planner's sentence
   and the link sees no `traj`, no `torque_off` and no `clear_latch`; `FORCE_RESUME_TELEOP` with the
-  leader within 0.30 rad sends `clear_latch({'collision'})` and `teleop_on()` and no `traj`; with the
+  leader within the handover bound (0.30 rad while every register cell is 50; revision 10) sends `clear_latch({'collision'})` and `teleop_on()` and no `traj`; with the
   leader far and the sync glide refused it answers that sentence and clears nothing.
-- **Default / alternative.** Default scope: the board's compiled `{TELEOP}`. If the owner widens O10:
-  the bridge sends `config_tighten('collision_scope_add', …)` ONCE per `ArmLinkClient`, at robot-tier
-  start — the arm link itself re-applies every CONFIG the client set after every board boot, before it
-  forwards the next sample (seam §4), so the bridge does not send it again on `boot` —, the same event
-  enters the modal flow in the widened modes and step 2 becomes „Fortsetzen" without teleop; the
-  change is confined to `collision.py`'s mode table and needs a new sign-off.
+- **Default / alternative.** Revision 10 (owner N7): the scope is the board's compiled constant — `{TELEOP}` until
+  X11 has shown 0 false trips on 50 grasp and descend legs, `{TELEOP, PROGRAM}` in the first build after it (spec B
+  B16); the bridge sends no `collision_scope_add`, and a trip outside TELEOP takes acceptance (3)'s arm-fault path.
+  SETPOINT stays out (O10's second half; main file §5's row with its trigger).
 - **Failing test** `SRV/test/test_board_collision_fsm.py::test_a_board_stop_discards_the_take_and_opens_the_modal`.
 - **risk** high · **lenses** correctness, delivery, regression
 
@@ -2564,6 +2913,12 @@ hold equal; `OWNER-CI-REASK` is gone. The id is kept here only so that older ref
   `O_NOFOLLOW` as in `scene_provenance.py`), `dataset_paths.py` (the three
   roots honour `EDUBOTICS_DATA_ROOT`), `inference/cloud_contract.py::ACTIVE_MARKER_PATH`,
   `physical_ai_server.py::_init_code_rpc`'s directory and the four `EDUBOTICS_CALIB_DIR` defaults.
+  **Revision 10 (spike S9, run 1; fixed in `c8386b6d`, PR #108):** on Windows `dataset_paths.confine` accepted
+  `<dataset>\NUL` and `<dataset>\CON`, device names that resolve below the root but open the null device and the
+  console; it now refuses a component below the root whose base name is a Windows device name (CPython 3.13's
+  `os.path.isreserved` table), on Windows only (elsewhere a task named „Con" keeps recording under `…/con`). This
+  package keeps that rule and its cases in `test_dataset_path_confinement.py`; a generation directory's name
+  (`<name>.gen-<n>`) and a trash name never form a device name (a test).
   **Two Windows traps named (F-19, both CONFIRMED in the code, P45):** `daten/download_worker.py`
   line 90 probes its parent with `os.kill(pid, 0)` — on Windows signal 0 is `CTRL_C_EVENT`, so that
   call does not ask, it SENDS (PLAUSIBLE, Python's documentation): `parent_alive` opens the process and
@@ -2762,13 +3117,24 @@ hold equal; `OWNER-CI-REASK` is gone. The id is kept here only so that older ref
   corrected by the next tick's own frame, which replaces it). It is pure: it reads the same plan the tick's own pop
   uses and changes nothing (the research's `sim/pipelines2.py::ScheduleNR.next_row`).
   `_cloud_inference_tick_body`, on `v1_studio` only (keyed on the
-  profile id, never on the width), publishes `[row_e @ 0, row_{e+1} @ 1/fps]` when `next_row()` answers a row, else
+  profile id, never on the width; revision 10, owner F9: on every profile, below), publishes `[row_e @ 0, row_{e+1} @ 1/fps]` when `next_row()` answers a row, else
   `[row_e @ 0]`, through the `tensor_array2joint_msgs` path and `communicator.publish_action` as today (local
   inference's call is unchanged); C4-09's bridge turns that into one setpoint with its slope, or a rest frame — at
   ANY fps: below 10 fps the span exceeds the board's 100 ms (R2) and spec B's arm link sends the row as a rest frame
   (revision 7, seam S1; the tick does not judge the span). The
   tick never reads `Schedule.queue`. On every other profile the message is byte for byte
-  today's one point at `int(1.5e9 / fps)` ns (MD12: no OMX work before the native app). Unchanged: adoption, the
+  today's one point at `int(1.5e9 / fps)` ns (MD12: no OMX work before the native app). **Revision 10 — superseded by
+  the owner's F9 (2026-12-11, a Rule §2 sign-off without a measurement gate: „Drive the arm during inference exactly
+  as during recording."; `DECISIONS-R1.md`):** the exception is dropped — `omx_full` and `omx_follower` send the same
+  `[row_e @ 0, row_{e+1} @ 1/fps]` through `next_row()` (one point when no next row is queued), so every profile's
+  tick is the one form and nothing keys on the profile; MD12 no longer covers inference motion. Reviewer D measured
+  the OMX's JTC interpolating the two points at its 100 Hz to 0.2–0.3 mrad from the demonstration against 78–182 mrad
+  with today's one point restarted from the measured pose (D's MAJOR-1, models); the trial's H-D1 checks the result
+  (inference lag minus teleop lag ≤ 20 ms expected), it decides nothing (OD-D1 closed). The fleet gets the same form
+  in maintenance release 2.41.10, built in the shared package on `main` first (`fix/dpr-motion-joins`): whichever of
+  F9 and this package reaches `main` first carries `Schedule.next_row()` and the two-point `tensor_array2joint_msgs`,
+  and the other rebases onto it; local inference's call (GPU-gated, no shipped target) follows F9, this package does
+  not touch it. Unchanged: adoption, the
   0.3·old + 0.7·new blend (O9), alignment by `obs_e`, the hold, the stall end, the blind cap, the end rules (M18,
   R18); nothing is buffered beyond one row (PLAN §2.5 as amended).
 - **Summary.** A V1 model and an OMX model are both six wide and, with the wrist camera, name the same
@@ -2803,6 +3169,16 @@ hold equal; `OWNER-CI-REASK` is gone. The id is kept here only so that older ref
     auf diesem Roboter nicht."), a known other robot with `cloud_texts_de.OTHER_ROBOT_DE`. On any other
     profile the old rule holds (refuse on proof only); after C7-07 there is none. The page disables
     Start with the same reasons.
+  - **Revision 10 — the upload bytes (OD-CAM-2 as reviewer D decided it; owner N8; D's MINOR-1).** Each camera's JPEG
+    is sent as the recorder has it; only a JPEG over `UPLOAD_JPEG_MAX_BYTES` (96 000 bytes; the review named „96 kB"
+    without a unit base, decided here) is re-encoded once at quality 90 with 4:2:0 subsampling, and the re-encoded
+    one is sent only when it is smaller — never „always q90", which grows a Windows q80 frame by 38–45 % and adds a
+    lossy generation. The re-encode runs on the `CloudClient` thread right before the POST, never in
+    `_cloud_inference_tick_body` before that tick's action publish (on a Pi 10–20 ms per camera, ASSUMED, which would
+    delay the action by up to a period): the tick hands the messages' bytes over as today and the client fits them
+    (`PKG/inference/upload_budget.py::fit_jpeg`, pure, numpy and cv2). The bytes sent and the number re-encoded go
+    into the run's English log line. The served, tighten-only `ready.limits.upload_jpeg_max_bytes` is not built here
+    (a protocol key and a Modal deploy; main file §5's row with its trigger).
 - **dependsOn** C5-01 · **externalGates** `OWNER-MERGE-CLOUD` (a merge to `main` deploys W2)
 - **layers** 7, 8, 6, interfaces
 - **files.may** `RAS/cloud_training_api/app/routes/training.py` (the two keys into `training_params`),
@@ -2815,9 +3191,12 @@ hold equal; `OWNER-CI-REASK` is gone. The id is kept here only so that older ref
   commit between the two merges lets an OMX model start on a V1 before the other-robot refusal exists),
   `PKG/inference/cloud_texts_de.py`, `PKG/inference/cloud_contract.py`, revision 6: `PKG/inference/cloud_schedule.py`
   (`Schedule.next_row` only) and `PKG/data_processing/data_converter.py` (`tensor_array2joint_msgs`: an optional next
-  row, the one-point default unchanged), the files of RC-10, `RAS/tests/test_cloud_inference_lockstep.py`,
+  row, the one-point default unchanged — revision 10, owner F9: the next row on every profile; whichever of F9 and this
+  package lands on `main` first makes the change), the files of RC-10, `RAS/tests/test_cloud_inference_lockstep.py`,
   `RAS/tests/test_managed_training_lockstep.py` (only if it pins the meta's key set),
-  `SRV/test/test_cloud_inference_node.py`, `SRV/test/test_cloud_schedule.py`
+  `SRV/test/test_cloud_inference_node.py`, `SRV/test/test_cloud_schedule.py`, revision 10:
+  `PKG/inference/upload_budget.py` (new), `PKG/inference/cloud_client.py` (the fit before the POST only),
+  `SRV/test/test_upload_budget.py`
 - **files.mustNot** `RAS/modal_inference/**` (no Modal deploy), `RAS/modal_training/**` and the trainer
   image (the worker is untouched: the API writes the meta), any migration, `cloud_protocol.py`
 - **testCommands** T-CLOUD, T-SERVER, T-DEPSFREE (`-p "test_cloud_inference_lockstep.py"`,
@@ -2843,13 +3222,19 @@ hold equal; `OWNER-CI-REASK` is gone. The id is kept here only so that older ref
   `test_cloud_inference_node.py::test_the_v1_tick_sends_the_next_row` — on `v1_studio` a tick with a queued next row
   publishes two points (`row_e` at 0, `row_{e+1}` at `int(1e9/fps)` ns as `tensor_array2joint_msgs` builds them; the
   cloud tick reaches the rail through `communicator.publish_action`, never `_trajectory_publisher`), a tick
-  without one publishes one point; `::test_the_omx_tick_is_unchanged` — on `omx_full` and `omx_follower` the
-  published message equals today's byte for byte; an AST check that the tick's code
-  (`_cloud_inference_tick_body`) never reads `queue` of the schedule (critic M8 d).
+  without one publishes one point; revision 10 (owner F9): `::test_the_omx_tick_sends_the_next_row_too` replaces
+  `::test_the_omx_tick_is_unchanged` — on `omx_full` and `omx_follower` the tick publishes exactly the V1's two
+  points (one point without a next row), through the same `tensor_array2joint_msgs` path; an AST check that the tick's code
+  (`_cloud_inference_tick_body`) never reads `queue` of the schedule (critic M8 d). (6) Revision 10,
+  `test_upload_budget.py`: a 60 kB JPEG is sent byte-identical; a 100 kB q95 JPEG is sent re-encoded — smaller, the
+  same SOF size, 4:2:0; a 100 kB JPEG whose re-encode is larger is sent unchanged; no encoder is called from
+  `_cloud_inference_tick_body` (AST over the node file); with a 20 ms fake encoder in the client the tick publishes
+  its action no later than without it.
 - **Failing tests** `SRV/test/test_cloud_inference_node.py::test_a_model_of_another_robot_is_refused_before_the_claim`
   and `::test_an_unknown_model_is_refused_on_the_v1`; revision 6: `::test_the_v1_tick_sends_the_next_row` and
   `SRV/test/test_cloud_schedule.py::test_next_row_is_the_plan_the_next_tick_pops_or_blends` (red today: no `next_row`, one point
-  on every profile).
+  on every profile; revision 10: if the fleet's F9 reaches `main` first these two are green already, and the first two
+  stay this package's red tests).
 - **risk** high · **lenses** correctness, delivery, regression
 
 ## C5-08 — The recorder and Daten smokes on Windows, as a standard user

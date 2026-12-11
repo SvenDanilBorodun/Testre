@@ -63,6 +63,12 @@ commit) in its permanent form — files.may and acceptance (16); nothing else of
 is refused) and the channel check's `client_build == 'true'` gate (owner D10b) stay as C4-00 merged them
 (acceptance (9)). Acceptance (13)'s version numbers are examples in the native range.
 
+**Revision 10 (2026-12-11, the data-pipeline review and the owner's decisions of that day; main file revision 10).**
+New package **C6-01b** (one rail message per move and a path stop on „Stopp" — owner N4, reviewer E's D2 fix (b)).
+C6-01 acceptance (9): a collision in a program is an arm fault like `stop_key` (owner N7). C6-02 acceptance (6): the
+Windows leg records a data pipe on a global name beside the namespace pipe (spec B's B05 as built). C7-01 depends on
+C4-10c and C6-01b.
+
 # Phase 6 — Roboter Studio and the sandbox
 
 ## C6-01 — Roboter Studio and the manual modes on the arm bridge
@@ -105,8 +111,72 @@ is refused) and the channel check's `client_build == 'true'` gate (owner D10b) s
   `error` with the sentence — and every arm motion stays refused
   `latched` until `/edubotics/activate`; an activate while the key is still held fails with the
   sentence of `stop_key_held`. (8) On a kit without a leader (owner R6) every case above passes
-  unchanged, and leader-mode Vormachen is not offered (`has_leader` false at the bridge).
+  unchanged, and leader-mode Vormachen is not offered (`has_leader` false at the bridge). (9) Revision 10 (owner
+  N7): a `collision` event in the middle of a program, a jog and a replay — in MOVING, once the board's compiled
+  scope holds PROGRAM (spec B B16; tested on a soft board compiled so) — ends each exactly like `stop_key`, with spec
+  B's `collision` sentence, every later arm motion refused `latched` until `/edubotics/activate`; the CollisionModal
+  does not open (C5-03 acceptance (3)).
 - **Failing test** `native/tests/test_studio_on_bridge.py::test_a_board_abort_fails_the_program_in_german`.
+- **risk** high · **lenses** correctness, delivery, regression
+
+## C6-01b — One rail message per move and a path stop on „Stopp" (revision 10)
+- **Why (owner N4, 2026-12-11; reviewer E's D2 and OD-E1 (b), `VERIFY-DATA-E-robot.md` §3; a Rule §2 note: the arm
+  stops sooner).** `trajectory_builder.chunked_publish` cuts every move into 1 s messages and checks `should_stop` only
+  between them, so after „Stopp" the arm finishes the chunk that is playing (≤ 1 s — main file §5's former non-goal),
+  and each join applies the next chunk's first point at once: on the board's 100 Hz executor the goal speed at a join
+  is 3.68 rad/s on a path whose peak is 0.92, and at `Acceleration` 254 the servo's acceleration there is 10.5 against
+  4.0 rad/s² (reviewer E, PROVEN by the real functions, the servo response ASSUMED). The fleet's F2 (2.41.10, on `main`
+  first) prepends the previous goal at t = 0 to every chunk after the first, which removes the jump on every rail
+  (C4-0R's note); this package goes further on the V1 app: one message per move and a stop along the path.
+- **Summary.** `PKG/workflow/trajectory_builder.py` gains `register_rail(publisher, on_cancel)` and
+  `last_stop_was_on_path()`. A registered publisher (matched by equality, so a bound method registers once) puts
+  `chunked_publish` into one-message mode for that publisher only: the whole point list goes out as ONE message (times
+  re-based exactly as the first chunk is today; a replay's 3-tuples keep their velocities), split only where a move
+  exceeds `RAIL_MAX_POINTS` = 6 000 points (200 s at 30 fps, ≈ 340 kB of IPC payload, well under spec B's 1 MiB
+  `traj_too_large`) — each later piece starting at the previous piece's last point at t = 0 (F2's rule) —, its span
+  paced with `should_stop` polled every ≤ 50 ms as today; on a stop it calls `on_cancel()` once (never raising; a
+  `False` or an exception is logged in English), records the answer for `last_stop_was_on_path()` (thread-local) and
+  returns `False`. An unregistered publisher — the simulator's `sim_arm.publish`, every test, `release/2.41` — gets
+  today's chunks byte for byte (with F2 once it is on `main`), so C4-0R's fixture and the simulator are unchanged and a
+  simulator „Stopp" can never reach the real arm. The arm bridge (`rail.py`, C4-09) registers the node's
+  `_trajectory_publisher` at robot-tier start with `stop_on_path`, which sends `ArmLinkClient.stop('path')` (spec B
+  §8.3: decelerate along the remaining trajectory, the board's `PATH_DECEL`) and answers whether the link accepted it.
+  After an aborted manual home glide (`_run_manual_home_glide`'s `if not published:` branch) the node publishes no hold
+  message when `last_stop_was_on_path()` is true — a one-point hold at the measured pose would replace the deceleration
+  by a jump — and answers today's „Fahrt in die Grundstellung gestoppt — der Arm hält seine aktuelle Position."; when
+  the link refused the stop, the hold is published as today. Programs, jog, replay and the manual glide all go through
+  `chunked_publish`; the activation glides (`home.py`) and the cloud tick (`publish_action`) do not, and are unchanged.
+  Spec B's §8.6 note „rail messages are ≤ ~1.2 s chunks" no longer holds for the V1 app; its bound is the 4 294 s
+  `time_range`, far above `MAX_TRAJECTORY_SPAN_S` 600 s.
+- **dependsOn** C6-01 · **externalGates** `B-ARMLINK-API` (`stop('path')` on the soft board), `RIG-V1-HAT` (one real
+  „Stopp" in a program, timed from the key press to rest)
+- **layers** 9, native-engine (safety-adjacent: when the arm stops)
+- **files.may** `PKG/workflow/trajectory_builder.py` (`register_rail`, `last_stop_was_on_path`, the one-message branch;
+  the default branch untouched), `PKG/physical_ai_server.py` (ONLY `_run_manual_home_glide`'s `if not published:`
+  branch), `native/engine/edubotics_robot/arm_bridge/rail.py`, `native/tests/test_one_message_rail.py`,
+  `SRV/test/test_chunked_publish_rail_mode.py`, `native/tests/tools/make_rail_fixture.py` (one producer,
+  `workflow_whole`), `native/tests/fixtures/rail_messages_v1.json` and `.meta.json` (through `--write` only)
+- **files.mustNot** `PKG/workflow/handlers/**`, `PKG/workflow/motion*`, the manual arbiter and every lock order,
+  `motion._hold_motion_lock`, `PKG/safety/**`, `native/armlink/**` (spec B's), `MGR/**`
+- **testCommands** T-NATIVE (`tests/test_one_message_rail.py`), T-SERVER, T-DEPSFREE (`-p "test_native_rail_fixture.py"`,
+  `-p "test_native_armlink_traj.py"` — spec B's `DriverParity`),
+  `python native/tests/tools/make_rail_fixture.py --check`
+- **acceptance** (1) With no publisher registered, `chunked_publish` publishes exactly today's messages: C4-0R's
+  `--check` is green on the entries it had, and the existing trajectory tests pass unedited. (2)
+  `test_one_message_rail.py::test_a_move_is_one_message`: a Blockly „bewege zu" on the fake link sends exactly one
+  `traj` per leg whose points equal the leg's `build_segment` points (count and values); a 300 s replay at 30 fps sends
+  two messages (6 000 points and the rest), the second starting at the first's last point at t = 0. (3)
+  `::test_stopp_stops_on_the_path`: „Stopp" 0.4 s into a 2.5 s leg → the fake link receives `stop('path')` exactly once,
+  within 0.1 s of the stop event on the injected clock, and no further `traj`; on the soft board the arm decelerates
+  along the path (its later samples never reverse the path's direction) and holds; the program ends `stopped` as today;
+  a jog's and a replay's „Stopp" the same; an aborted manual home glide publishes no hold message after an accepted path
+  stop and answers today's sentence; with the link refusing the stop (the fake answers `busy`) the hold message is
+  published as today. (4) `::test_a_simulator_run_never_reaches_the_link`: a simulator run's „Stopp" sends no `stop`
+  to the link, and teleop that was on stays on. (5) Spec B's `DriverParity` passes the fixture's new `workflow_whole`
+  entries (a 2.5 s leg in one message, 75 points). (6) `test_chunked_publish_rail_mode.py`: registering a second
+  publisher leaves the first unchanged; `on_cancel` that raises is logged and `chunked_publish` still returns `False`.
+- **Failing test** `native/tests/test_one_message_rail.py::test_stopp_stops_on_the_path` (red today: the arm finishes the
+  playing chunk and no stop reaches the link).
 - **risk** high · **lenses** correctness, delivery, regression
 
 ## C6-02 — The code RPC over named pipes on Windows
@@ -170,7 +240,10 @@ is refused) and the channel check's `client_build == 'true'` gate (owner D10b) s
   `GetSecurityInfo` on the Windows leg): the data pipe grants the package SID read and write and
   carries the low-integrity label only if the label-less test was refused, the control pipe names the user only;
   the first instance of each name is created with `FILE_FLAG_FIRST_PIPE_INSTANCE`, so a name another process holds
-  fails the run's start in German; a remote client is rejected.
+  fails the run's start in German; a remote client is rejected. (6) Revision 10 (spec B's B05 as built, `5db0deb5`):
+  the Windows leg also records whether the student process can open a data pipe created on a GLOBAL name
+  (`\\.\pipe\<name>`) beside the namespace pipe; the product creates only the namespace pipe (F-26), and a
+  reachable global name is recorded as information — the DACL is the fence either way.
 - **Default / alternative.** Default: named pipes. If S4 shows pipe timeouts cannot be made to hold
   the deadline: loopback TCP bound to `127.0.0.1:0` with the run token as the first frame AND the
   AppContainer's loopback exemption for that one port — which needs the owner (it weakens "no
@@ -526,7 +599,7 @@ is refused) and the channel check's `client_build == 'true'` gate (owner D10b) s
   dependency since the independent check of revision 4: it creates `docs/NATIVE-SCHOOL-PC.md`, the
   per-PC sheet this package writes owner R10's pre-install record into. The V1 pictures
   (C5-09) are a named release condition, not a dependency.
-- **dependsOn** C4-12, C4-13, C5-03, C5-04, C5-07, C5-08, C6-04
+- **dependsOn** C4-12, C4-13, C5-03, C5-04, C5-07, C5-08, C6-04, C4-10c, C6-01b (revision 10)
   · **externalGates** `OWNER-INNO-LICENCE` (owner R11), `B-PROTOCOL-FREEZE` (spec B's B18), `B-S7`,
   `B-S8`, `B-SJ`, `B-FIRMWARE-ARTIFACT` (the first `--channel pilot` image and its
   `SIGNED-MANIFEST.json` — in spec B's final plan that is its release gate `PILOT-FW-1`, after B18

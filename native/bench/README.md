@@ -273,9 +273,10 @@ No bar: the per-joint lag, its median over the joints and the p95 are the baseli
 Why: a limp joint can rest a few ticks outside its EEPROM window against a hard stop (the claw squeezed shut,
 joint 2 laid back on its stop). The torque-on pulls it in, but a servo stops within its dead zone of its target
 (registers 26/27; provisioning never writes them, the factory value is 1 tick), so it may end **one tick
-outside** the window. On the camera tower today's driver then cannot judge the activation glide and refuses it
-(„die Lage des Arms kann gerade nicht beurteilt werden"). The simulator shows exactly that; this step measures
-whether the real servos do. Do it before RG-H1's falls, with or without the tower kit mounted (the check is
+outside** the window. The driver's tower check judges a start up to 4 ticks outside its window where it is
+(`TOWER_WINDOW_TOLERANCE_TICKS`), so the factory dead zone passes; a joint left farther outside makes it refuse
+the activation glide („die Lage des Arms kann gerade nicht beurteilt werden"). This step measures how far
+outside the real servos stop. Do it before RG-H1's falls, with or without the tower kit mounted (the check is
 the driver's, against the tower's contract place).
 
 ```
@@ -293,7 +294,7 @@ What the record holds, and what to look at: every servo's dead zone (registers 2
 joint's tick and how many ticks it lies outside its window **before** the torque-on and **after the pull-in**
 (the reading the tower check judged), the goal each servo held after the torque-on, and the verdict (`clear`,
 `unjudgeable`, `refused`, `floor_refused`). `outside_after_pull_in` lists every joint still outside after the
-pull-in: any entry there is the product risk, measured. No bar — tell the build session the result; changing
+pull-in: an entry more than 4 ticks outside is the product risk, measured. No bar — tell the build session the result; changing
 the driver is your decision.
 
 ## After the session

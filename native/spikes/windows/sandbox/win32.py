@@ -216,6 +216,7 @@ def api():  # pragma: no cover - Windows only
     ns.CreateMutexW = bind(k, "CreateMutexW", HANDLE, PVOID, BOOL, LPCWSTR)
     ns.LocalFree = bind(k, "LocalFree", PVOID, PVOID)
     ns.IsProcessInJob = bind(k, "IsProcessInJob", BOOL, HANDLE, HANDLE, POINTER(BOOL))
+    ns.GetPriorityClass = bind(k, "GetPriorityClass", DWORD, HANDLE)
     ns.CreateProcessW = bind(k, "CreateProcessW", BOOL, LPCWSTR, ctypes.c_wchar_p, PVOID, PVOID, BOOL, DWORD,
                              PVOID, LPCWSTR, POINTER(STARTUPINFOEXW), POINTER(PROCESS_INFORMATION))
     ns.InitializeProcThreadAttributeList = bind(k, "InitializeProcThreadAttributeList", BOOL, PVOID, DWORD,
@@ -320,6 +321,9 @@ def guid(text):
 
 
 FOLDERID_DOCUMENTS = "FDD39AD0-238F-46AF-ADB4-6C85480369C7"
+# The broker's own LocalAppData: an AppContainer child's explicit environment block must name it
+# (``appcontainer.contained_env``; sandbox run 48867783949 failed every start with Win32 error 203 without it).
+FOLDERID_LOCAL_APPDATA = "F1B32785-6FBA-4FCF-9D55-7B8E7F157091"
 
 
 def known_folder(folder_id=FOLDERID_DOCUMENTS):  # pragma: no cover - Windows only

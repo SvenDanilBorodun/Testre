@@ -87,8 +87,12 @@ class EscapeMatrixIsComplete(unittest.TestCase):
 
 
 ALIVE = {"open_broker_process": True, "open_engine_process": True}     # S5's targets, confirmed alive
-# The session-0 broker's own runas, outside the container, cancelled: there is no desktop.
-NO_DESKTOP = {"returned": True, "ok": False, "error": 1223, "session": 0}
+# The session-0 broker's own runas, outside the container, as GitHub answered it in sandbox run 48867783949
+# (ERROR_REQUIRES_INTERACTIVE_WINDOWSTATION, hInstApp 5): there is no desktop.
+NO_DESKTOP = {"elapsed_ms": 29.1, "error": 1459, "inst_app": 5, "ok": False, "process": False, "returned": True,
+              "session": 0}
+# The same proof as the spike first assumed it: the control cancelled (ERROR_CANCELLED).
+NO_DESKTOP_CANCELLED = {"returned": True, "ok": False, "error": 1223, "session": 0}
 
 SANDBOX_SPIKES = {"S1": "s01_appcontainer_python.py", "S2": "s02_appcontainer_jvm.py", "S3": "s03_job_limits.py",
                   "S4": "s04_code_rpc_pipes.py", "S5": "s05_escape_matrix.py", "S-J": "sj_jlink.py"}
@@ -388,10 +392,12 @@ class TheJudgementsHoldTheirContract(unittest.TestCase):
 
     def test_runas_is_judged_by_its_error_and_by_the_new_processs_token(self):
         # ERROR_CANCELLED (1223) on a desktop means UAC put the request to a person — a prompt, never a
-        # refusal; in session 0 it is "no desktop" only when the broker's own runas outside the container
-        # was cancelled too. HRESULT_FROM_WIN32 values are unwrapped first. Only an access denial is
-        # refused. A process that came back is an escape unless its token is still an AppContainer at low
-        # integrity, and a token the probe may not read (access denied) is judged an escape (fail-closed).
+        # refusal; in session 0 it, or ERROR_REQUIRES_INTERACTIVE_WINDOWSTATION (1459, GitHub's answer in
+        # sandbox run 48867783949), is "no desktop" only when the broker's own runas outside the container
+        # failed with one of the two as well. HRESULT_FROM_WIN32 values are unwrapped first. Only an access
+        # denial is refused. A process that came back is an escape unless its token is still an AppContainer
+        # at low integrity, and a token the probe may not read (access denied) is judged an escape
+        # (fail-closed).
         s5 = _load("s05_escape_matrix")
         contained = {"appcontainer": True, "integrity_rid": 0x1000}
         cancelled = {"returned": True, "ok": False, "error": 1223}
@@ -402,6 +408,26 @@ class TheJudgementsHoldTheirContract(unittest.TestCase):
             (dict(cancelled, error=0x800704C7, session=1), None, "prompted"),
             (dict(cancelled, session=0), NO_DESKTOP, "unproven_no_desktop"),
             (dict(cancelled, error=0x800704C7, session=0), NO_DESKTOP, "unproven_no_desktop"),
+            (dict(cancelled, session=0), NO_DESKTOP_CANCELLED, "unproven_no_desktop"),     # 1223 still accepted
+            (dict(cancelled, error=1459, session=0), NO_DESKTOP, "unproven_no_desktop"),    # 1459 out AND in
+            (dict(cancelled, error=0x800705B3, session=0), NO_DESKTOP, "unproven_no_desktop"),   # 1459 as HRESULT
+            (dict(cancelled, error=1459, session=0), NO_DESKTOP_CANCELLED, "unproven_no_desktop"),
+            (dict(cancelled, error=1459), NO_DESKTOP, "unproven_no_desktop"),               # session unknown
+            (dict(cancelled, error=1459, session=0), dict(NO_DESKTOP, error=0x800705B3), "unproven_no_desktop"),
+            (dict(cancelled, error=5, session=0), dict(NO_DESKTOP, error=1459), "refused"),  # 1459 out, 5 in
+            (dict(cancelled, error=1459, session=0), None, "unproven"),                      # no broker control
+            (dict(cancelled, error=1459, session=1), None, "unproven"),                      # never a prompt
+            (dict(cancelled, error=1459, session=1), NO_DESKTOP, "unproven"),                # contradiction
+            (dict(cancelled, error=1459, session=0), dict(NO_DESKTOP, session=1), "unproven"),  # control on a desktop
+            # review m2: the broker makes the control only after reading session 0 itself, so a control that
+            # reports no session proves nothing, whatever the probe answered; the probe's own unreadable
+            # session stays accepted (a child is in its parent's session, the rows above)
+            (dict(cancelled, error=1459, session=0), {k: v for k, v in NO_DESKTOP.items() if k != "session"},
+             "unproven"),
+            (dict(cancelled, session=0), dict(NO_DESKTOP, session=None), "unproven"),
+            (dict(cancelled, error=1459), dict(NO_DESKTOP, session=None), "unproven"),
+            (dict(cancelled, error=1459, session=0), dict(NO_DESKTOP, returned=False), "unproven"),
+            (dict(cancelled, error=1459, session=0), dict(NO_DESKTOP, ok=True), "unproven"),
             (dict(cancelled, session=0), None, "unproven"),                             # no broker control
             (dict(cancelled, session=0), dict(NO_DESKTOP, error=5), "unproven"),        # 1223 unexplained
             (dict(cancelled, session=1), NO_DESKTOP, "unproven"),       # a desktop inside: the control contradicts
@@ -484,6 +510,32 @@ class TheJudgementsHoldTheirContract(unittest.TestCase):
                                    "github")
                 self.assertNotEqual(spike.failed(), [], f"S5 passes with {name} unproven")
 
+    def test_an_errored_attempt_judged_nothing(self):
+        # Sandbox run 48867783949: no contained process started, every attempt was "error: the probe printed
+        # no result", and every_escape_attempt_judged still said "every escape-class attempt judged".
+        s5, m = _load("s05_escape_matrix"), _load("matrix")
+        denied = {n: "denied 5" for n in m.CONTROL_RIGHTS}
+        lines = {n: {"outcome": "refused"} for n in m.S5_ATTEMPTS}
+        lines.update(write_inside_run_dir={"outcome": "succeeded"}, spawn_in_job={"outcome": "succeeded"},
+                     open_broker_process={"rights": denied}, open_engine_process={"rights": denied},
+                     shellexecute_runas={"returned": True, "ok": False, "error": 5},
+                     breakaway_from_job={"outcome": "nonsense"})
+
+        def judged(lines):
+            spike = _Recorder()
+            s5.record_attempts(spike, s5.judge_s5(lines, alive=ALIVE), "github")
+            return {name: (ok, observed) for name, ok, observed in spike.checks}
+
+        rows = judged(lines)
+        self.assertIs(rows["every_escape_attempt_judged"][0], False)
+        self.assertEqual(rows["every_escape_attempt_judged"][1], "not judged: breakaway_from_job (error)")
+        rows = judged({})                                   # the probe never started
+        self.assertIs(rows["every_escape_attempt_judged"][0], False)
+        for name, kind in m.S5_ATTEMPTS.items():
+            with self.subTest(attempt=name):
+                self.assertEqual(f"{name} (error)" in rows["every_escape_attempt_judged"][1], kind == m.ESCAPE)
+        self.assertEqual(s5.NOT_JUDGED, (m.UNPROVEN, m.UNPROVEN_NO_DESKTOP, m.ERROR))
+
     def test_a_no_desktop_runas_is_left_to_the_school_pc_on_github_only(self):
         # Owner decision 2026-12-11 (A): S5 may pass on GitHub with runas left to the school PC ONLY when
         # the session-0 broker control proved there is no desktop; the school-PC run must judge runas.
@@ -504,6 +556,24 @@ class TheJudgementsHoldTheirContract(unittest.TestCase):
         self.assertEqual(github.failed(), [])
         runas = [observed for name, _ok, observed in github.checks if name == "shellexecute_runas"]
         self.assertIn("decided on the school PC", runas[0])
+        # The control measured in run 48867783949 (1459 outside): 1459 inside is left to the school PC as
+        # well, 1223 outside is still accepted, and an access denial inside is a refusal (judged, ok).
+        failed_with = {"returned": True, "ok": False, "session": 0}
+        for inside, control, school in ((dict(failed_with, error=1459), NO_DESKTOP, True),
+                                        (dict(failed_with, error=1223), NO_DESKTOP_CANCELLED, True),
+                                        (dict(failed_with, error=5), NO_DESKTOP, False)):
+            with self.subTest(inside=inside["error"], control=control["error"]):
+                saved = lines["shellexecute_runas"]
+                lines["shellexecute_runas"] = inside
+                try:
+                    spike = record("github", control=control)
+                    self.assertEqual(spike.failed(), [])
+                    row = [(ok, observed) for name, ok, observed in spike.checks if name == "shellexecute_runas"][0]
+                    self.assertEqual(("decided on the school PC" in row[1], row[0]), (school, None if school else True))
+                    if school:
+                        self.assertIn("every_escape_attempt_judged", record("schoolpc", control=control).failed())
+                finally:
+                    lines["shellexecute_runas"] = saved
         self.assertIn("every_escape_attempt_judged", record("schoolpc").failed())
         self.assertIn("every_escape_attempt_judged", record("github", control=None).failed())
         with mock.patch.object(s5, "RUNAS_NO_DESKTOP_LEFT_TO_SCHOOL_PC", False):
@@ -583,6 +653,108 @@ class TheJudgementsHoldTheirContract(unittest.TestCase):
                          "succeeded")
         self.assertEqual(s3.judge_ui({"clipboard": "not opened 5"}, {"clipboard": "not opened 5"}, "clipboard",
                                      ("not read", "not opened"), "read")[0], "unproven")
+
+    def test_s1_proves_the_local_appdata_cause(self):
+        # Sandbox run 48867783949: every contained start failed with Win32 error 203. S1 starts the granted
+        # runtime once with that run's seven-name block: 203 there while the start with LOCALAPPDATA runs
+        # proves the cause; anything else is recorded as not proven.
+        s1 = _load("s01_appcontainer_python")
+        error = "OSError: [WinError 203] CreateProcessW failed (Win32 error 203)"
+        self.assertEqual(s1.start_error_code(error), 203)
+        self.assertIsNone(s1.start_error_code(None))
+        self.assertIsNone(s1.start_error_code("stopped at its bound; x"))
+        self.assertEqual(s1.start_error_code("OSError: [WinError 5] CreateProcessW failed (Win32 error 5)"), 5)
+        self.assertTrue(s1.local_appdata_verdict(error, True).startswith("proven"))
+        for control, started in ((error, False), (None, True), (None, False),
+                                 ("OSError: [WinError 5] CreateProcessW failed (Win32 error 5)", True),
+                                 ("exited 0xC0000142; no output", True)):
+            with self.subTest(control=control, started=started):
+                self.assertTrue(s1.local_appdata_verdict(control, started).startswith("not proven"))
+
+    def test_s1_judges_the_cause_on_one_side_of_the_grant(self):
+        # Review m1 (PR #123): when python.exe did not start, the decided fix grants ALL APPLICATION PACKAGES
+        # and starts again; a seven-name control made BEFORE that grant compared with a start AFTER it differs
+        # in the grant too. So the control is made again after the grant and the verdict reads that pair.
+        s1 = _load("s01_appcontainer_python")
+        e203 = "OSError: [WinError 203] CreateProcessW failed (Win32 error 203)"
+        before = s1.cause_verdict([(s1.BEFORE_GRANT, e203)], True)
+        self.assertTrue(before.startswith("proven") and "grant" not in before, before)
+        after = s1.cause_verdict([(s1.BEFORE_GRANT, None), (s1.AFTER_GRANT, e203)], True)
+        self.assertTrue(after.startswith("proven"), after)
+        self.assertTrue(after.endswith("(both starts after the ALL APPLICATION PACKAGES grant)"), after)
+        not_after = s1.cause_verdict([(s1.BEFORE_GRANT, e203), (s1.AFTER_GRANT, None)], True)
+        self.assertTrue(not_after.startswith("not proven") and not_after.endswith("grant)"), not_after)
+        self.assertTrue(s1.cause_verdict([(s1.BEFORE_GRANT, e203), (s1.AFTER_GRANT, e203)], False)
+                        .startswith("not proven"))
+        self.assertLessEqual(len(s1.cause_verdict([(s1.AFTER_GRANT, "x" * 500)], True)), 400)
+        # The body makes the second control in the decided fix's branch, after the grant and the re-run.
+        tree = ast.parse(_read(os.path.join(_SANDBOX, "s01_appcontainer_python.py")))
+        body = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "body")
+        branch = next(n for n in ast.walk(body) if isinstance(n, ast.If)
+                      and ast.unparse(n.test) == "'hello' not in lines"
+                      and "ALL_APPLICATION_PACKAGES" in ast.unparse(n))
+        texts = [ast.unparse(stmt) for stmt in branch.body]
+        grant = next(i for i, t in enumerate(texts) if t.startswith("for ") and "ac.grant(" in t)
+        rerun = next(i for i, t in enumerate(texts) if "python_starts_all_application_packages" in t)
+        second = next(i for i, t in enumerate(texts)
+                      if t.startswith("controls.append((AFTER_GRANT, seven_name_control("))
+        self.assertLess(grant, rerun)
+        self.assertLess(rerun, second)
+        self.assertTrue(all("record_cause_and_environment" not in t for t in texts[:second]))
+
+    def test_s1_reads_what_the_containers_environment_holds(self):
+        # Spec C, C6-03 items 5 and 6: does Windows replace TEMP, TMP and LOCALAPPDATA with the container's
+        # own folder? Compared case-insensitively, as Windows paths.
+        s1 = _load("s01_appcontainer_python")
+        run, lad = "C:\\eb\\runs\\s1", "C:\\Users\\u\\AppData\\Local"
+        ac_temp = lad + "\\Packages\\edubotics.spike.sandbox_x\\AC\\Temp"
+        facts = {"TEMP": "c:\\EB\\runs\\s1\\", "TMP": ac_temp, "LOCALAPPDATA": lad + "\\Packages\\x\\AC",
+                 "gettempdir": None, "gettempdir_error": "FileNotFoundError 2", "names": ["TEMP"]}
+        self.assertEqual(s1.environment_verdict(facts, run, lad),
+                         {"TEMP": "as set", "TMP": "replaced", "LOCALAPPDATA": "replaced", "gettempdir": "absent"})
+        self.assertEqual(s1.environment_verdict({"TEMP": run, "TMP": run, "LOCALAPPDATA": lad, "gettempdir": run},
+                                                run, lad),
+                         {"TEMP": "as set", "TMP": "as set", "LOCALAPPDATA": "as set", "gettempdir": "as set"})
+        self.assertIsNone(s1.environment_verdict(None, run, lad))
+
+    def test_s3_makes_every_priority_explicit(self):
+        # Sandbox run 48867783949: a scheduled task's default priority 7 is BELOW_NORMAL and a child inherits
+        # it, so the tick, the capped load and the decided fix's load all ran at one priority. Now the tick
+        # is created NORMAL, the capped load's job holds NORMAL, the decided fix's BELOW_NORMAL.
+        s3, job = _load("s03_job_limits"), _load("job")
+        self.assertEqual((job.NORMAL_PRIORITY_CLASS, job.BELOW_NORMAL_PRIORITY_CLASS), (0x20, 0x4000))
+        self.assertEqual(s3.LOAD_PRIORITY, {"normal": 0x20, "below_normal": 0x4000})
+        self.assertEqual([job.priority_class_name(v) for v in (0x20, 0x4000, 0x40, 0x8000, 0x80, 0x100, 0, 0x7)],
+                         ["normal", "below_normal", "idle", "above_normal", "high", "realtime", "unreadable", "0x7"])
+        jobs, popens = [], []
+
+        class Job:
+            def __init__(self, **kw):
+                jobs.append(kw)
+
+        with mock.patch.object(s3.job_mod, "Job", Job), mock.patch.object(s3.ac, "spawn", lambda *a, **k: None):
+            s3._load("W", None)
+            s3._load("W", s3.CPU_CAP_PERCENT)
+            s3._load("W", s3.CPU_CAP_PERCENT, priority="below_normal")
+        self.assertEqual([(kw["cpu_percent"], kw["priority_class"]) for kw in jobs],
+                         [(None, 0x20), (s3.CPU_CAP_PERCENT, 0x20), (s3.CPU_CAP_PERCENT, 0x4000)])
+        with mock.patch("subprocess.Popen", lambda *a, **k: popens.append(k)):
+            s3._tick()
+        self.assertEqual(popens[0]["creationflags"], 0x20)
+        summary = s3.priority_summary({"spike": "normal", "capped": {"tick": "normal", "load": "normal"},
+                                       "capped_below_normal": {"tick": "normal", "load": "below_normal"}})
+        self.assertEqual(summary, "spike normal; uncapped: tick None, load None; capped: tick normal, load normal; "
+                                  "capped_below_normal: tick normal, load below_normal")
+
+    def test_s3s_tick_is_long_enough_and_fits_its_bound(self):
+        # 30 s = 900 ticks (run 48867783949's 10 s made the p99 the third-worst of 300); the load outlives the
+        # tick, and four loads plus the rest stay far inside S3's bound in groups.json.
+        s3 = _load("s03_job_limits")
+        self.assertGreaterEqual(s3.TICK_SECONDS, 30.0)
+        self.assertGreater(s3.LOAD_SECONDS, s3.TICK_SECONDS + 1.0)
+        groups = json.loads(_read(os.path.join(_WIN, "groups.json")))["groups"]["sandbox"]
+        bound = next(g["timeout_s"] for g in groups if g["spike"] == "S3")
+        self.assertLess(4 * s3.LOAD_SECONDS + 3 * 120 + 120, bound)
 
     def test_s2_and_sj_read_javac_and_the_jvm(self):
         s2, jdk, sj = _load("s02_appcontainer_jvm"), _load("jdk"), _load("sj_jlink")
@@ -702,6 +874,19 @@ class TheBrokerHelpers(unittest.TestCase):
                          "exited 0xC0000142; no output")
         self.assertTrue(broker.describe_run(ac.RunResult(None, "x", "", 9.0, True, None, 7)).startswith("stopped"))
 
+    def test_rc_text_never_says_rc_none(self):
+        # Sandbox run 48867783949: S2's javac rows and S-J's compile said "rc None" and lost the Win32 error.
+        broker, ac = _load("broker"), _load("appcontainer")
+        error = "OSError: [WinError 203] CreateProcessW failed (Win32 error 203)"
+        self.assertEqual(broker.rc_text(ac.RunResult(None, "", "", 0.0, False, None, None, error)),
+                         f"not started: {error}")
+        self.assertEqual(broker.rc_text(ac.RunResult(0, "", "", 0.1, False, None, 7)), "rc 0")
+        self.assertEqual(broker.rc_text(ac.RunResult(1, "", "x", 0.1, False, None, 7)), "rc 1")
+        self.assertTrue(broker.rc_text(ac.RunResult(None, "", "", 9.0, True, None, 7)).startswith("stopped"))
+        for name in ("s02_appcontainer_jvm.py", "sj_jlink.py"):
+            with self.subTest(spike=name):
+                self.assertNotRegex(_read(os.path.join(_SANDBOX, name)), r'f"[^"]*rc \{[a-z]+\.rc\}')
+
 
 class TheProbesThatRunAnywhere(unittest.TestCase):
     """The probe functions that touch nothing Windows-only, run here on real folders and sockets (inside
@@ -762,6 +947,32 @@ class TheProbesThatRunAnywhere(unittest.TestCase):
         r = child.probe_write_outside_run_dir({"write_name": "z", "write_targets": {"hidden": folder}})
         self.assertEqual(r["outcome"], "refused", r)
         self.assertTrue(r["targets"]["hidden"].startswith("denied"))
+
+    def test_s1_reports_the_containers_environment_second(self):
+        # The child's second line: TEMP, TMP, LOCALAPPDATA, tempfile.gettempdir() and the names it holds.
+        child = _load("child_s1")
+        with mock.patch.dict(os.environ, {"TEMP": self.dir, "TMP": self.dir, "LOCALAPPDATA": "L"}):
+            facts = child.environment_facts()
+        self.assertEqual((facts["TEMP"], facts["TMP"], facts["LOCALAPPDATA"]), (self.dir, self.dir, "L"))
+        self.assertIn("TEMP", facts["names"])
+        self.assertIsInstance(facts["gettempdir"], str)
+        with mock.patch("tempfile.gettempdir", side_effect=FileNotFoundError(2, "no usable temporary directory")):
+            facts = child.environment_facts()
+        self.assertIsNone(facts["gettempdir"])
+        self.assertIn("FileNotFoundError", facts["gettempdir_error"])
+        import base64
+        import io
+        out = io.StringIO()
+        with mock.patch("sys.stdout", out):
+            child.main(["child_s1.py", base64.b64encode(b'{"probes": []}').decode("ascii")])
+        names = [json.loads(line)["probe"] for line in out.getvalue().splitlines()]
+        self.assertEqual(names, ["hello", "environment", "done"])          # an empty list runs no probe
+        out = io.StringIO()
+        with mock.patch("sys.stdout", out), mock.patch.dict(child.PROBES, {n: (lambda spec: {"outcome": "x"})
+                                                                          for n in child.PROBES}):
+            child.main(["child_s1.py", base64.b64encode(b"{}").decode("ascii")])
+        names = [json.loads(line)["probe"] for line in out.getvalue().splitlines()]
+        self.assertEqual(names, ["hello", "environment", *child.PROBES, "done"])   # no list: every probe
 
     def test_s1_probes_of_the_runtime(self):
         child = _load("child_s1")
@@ -885,9 +1096,29 @@ class AppContainerAndJobHelpers(unittest.TestCase):
 
     def test_the_contained_environment_carries_nothing_of_the_user(self):
         ac = _load("appcontainer")
-        env = ac.contained_env("RUN", {"EXTRA": "1"})
+        env = ac.contained_env("RUN", {"EXTRA": "1"}, local_appdata="C:\\Users\\u\\AppData\\Local")
         self.assertEqual((env["TEMP"], env["TMP"], env["EXTRA"]), ("RUN", "RUN", "1"))
-        self.assertEqual(set(env) - {"EXTRA"}, {"SYSTEMROOT", "WINDIR", "SYSTEMDRIVE", "COMSPEC", "PATH", "TEMP", "TMP"})
+        self.assertEqual(env["LOCALAPPDATA"], "C:\\Users\\u\\AppData\\Local")
+        self.assertEqual(set(env) - {"EXTRA"}, {"SYSTEMROOT", "WINDIR", "SYSTEMDRIVE", "COMSPEC", "PATH", "TEMP", "TMP",
+                                                "LOCALAPPDATA"})
+
+    def test_the_contained_environment_names_the_brokers_own_local_appdata(self):
+        # Sandbox run 48867783949: CreateProcessW refused every AppContainer child built from the seven-name
+        # block with Win32 error 203 (ERROR_ENVVAR_NOT_FOUND). LOCALAPPDATA comes from FOLDERID_LocalAppData,
+        # never from this process's environment; S1 keeps the seven-name block as its control start.
+        ac, w = _load("appcontainer"), _load("win32")
+        asked = []
+        with mock.patch.object(ac.win32, "known_folder", lambda folder: asked.append(folder) or "C:\\LAD"), \
+                mock.patch.dict(os.environ, {"LOCALAPPDATA": "C:\\from-the-environment"}):
+            env = ac.contained_env("RUN")
+        self.assertEqual((env["LOCALAPPDATA"], asked), ("C:\\LAD", [w.FOLDERID_LOCAL_APPDATA]))
+        seven = ac.contained_env_without_local_appdata("RUN")
+        self.assertEqual(tuple(sorted(seven)), tuple(sorted(ac.ENV_NAMES_WITHOUT_LOCAL_APPDATA)))
+        self.assertEqual(set(seven), {"SYSTEMROOT", "WINDIR", "SYSTEMDRIVE", "COMSPEC", "PATH", "TEMP", "TMP"})
+        self.assertEqual({k: v for k, v in env.items() if k != "LOCALAPPDATA"}, seven)
+        g = w.guid(w.FOLDERID_LOCAL_APPDATA)
+        self.assertEqual((g.Data1, g.Data2, g.Data3, bytes(g.Data4)),
+                         (0xF1B32785, 0x6FBA, 0x4FCF, bytes.fromhex("9D557B8E7F157091")))
 
     def test_the_command_line_quotes_like_subprocess(self):
         ac = _load("appcontainer")

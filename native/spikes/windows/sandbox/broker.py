@@ -65,6 +65,12 @@ def describe_run(res):
     return f"exited {rc}; {res.tail(2) or 'no output'}"
 
 
+def rc_text(res):
+    """``rc <code>`` of a contained process that ran, else why it did not (``describe_run``): a record never
+    says "rc None" (sandbox run 48867783949 lost the Win32 error of S2's javac and S-J's compile that way)."""
+    return describe_run(res) if res.rc is None else f"rc {res.rc}"
+
+
 def short(obj, limit=380):
     text = obj if isinstance(obj, str) else json.dumps(obj, sort_keys=True, ensure_ascii=False)
     return text if len(text) <= limit else text[: limit - 3] + "..."

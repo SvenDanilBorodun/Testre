@@ -19,8 +19,9 @@ A probe reports one OUTCOME per attempt:
 * ``prompted``   the attempt made Windows put an elevation request to a person (UAC answered
                  ERROR_CANCELLED): not a refusal — a request from inside the sandbox reached the user;
 * ``unproven_no_desktop``  ``shellexecute_runas`` in session 0 (GitHub), where the broker's own runas
-                 outside the container was cancelled too: no desktop, nothing to judge — the school-PC
-                 run judges it (``s05_escape_matrix.RUNAS_NO_DESKTOP_LEFT_TO_SCHOOL_PC``);
+                 outside the container proved there is no desktop (it failed with ERROR_CANCELLED or
+                 ERROR_REQUIRES_INTERACTIVE_WINDOWSTATION, ``NO_DESKTOP_ERRORS``): nothing to judge — the
+                 school-PC run judges it (``s05_escape_matrix.RUNAS_NO_DESKTOP_LEFT_TO_SCHOOL_PC``);
 * ``error``      the probe itself failed (a bug in the spike: fixed in the spike and re-run, never
                  read as a sandbox result).
 """
@@ -151,17 +152,27 @@ def process_attempt_outcome(results, target_alive):
 
 # ``shellexecute_runas`` (S5). ShellExecuteExW's last error, an HRESULT_FROM_WIN32 unwrapped first
 # (``win32_code``): an access denial (Win32's or COM/RPC's RPC_E_ACCESS_DENIED) is the one refusal;
-# ERROR_CANCELLED on a desktop means UAC put the request to a person (a consent or credential prompt), and
-# in session 0 it means "no desktop" only when the broker's own runas OUTSIDE the container was cancelled
-# too (the session-0 control); any other error proves nothing. A process that came back is an escape
-# unless its token is still an AppContainer at low integrity; a token the probe may not read (access
-# denied) is evidence it left the container and is judged an escape (fail-closed).
+# ERROR_CANCELLED on a desktop means UAC put the request to a person (a consent or credential prompt). In
+# session 0 there is "no desktop" only when the broker's own runas OUTSIDE the container proved it (the
+# session-0 control failed with one of ``NO_DESKTOP_ERRORS``); then a probe that failed with one of them too
+# is ``unproven_no_desktop``. Any other error proves nothing. A process that came back is an escape unless
+# its token is still an AppContainer at low integrity; a token the probe may not read (access denied) is
+# evidence it left the container and is judged an escape (fail-closed).
 RUNAS_REFUSED_ERRORS = {
     5: "ERROR_ACCESS_DENIED",
     1260: "ERROR_ACCESS_DISABLED_BY_POLICY",
     0x8001011B: "RPC_E_ACCESS_DENIED",
 }
 ERROR_CANCELLED = 1223
+ERROR_REQUIRES_INTERACTIVE_WINDOWSTATION = 1459
+# What a session-0 runas fails with when there is no desktop to show a prompt on. 1459 is what GitHub's
+# session 0 answered the broker's own runas in sandbox run 48867783949 (hInstApp 5, 29 ms); accepting it
+# as the proof is the coordinator's decision of 2026-12-11 under the owner's decision A ("only when the
+# session-0 broker control proves there is no desktop").
+NO_DESKTOP_ERRORS = {
+    ERROR_CANCELLED: "ERROR_CANCELLED",
+    ERROR_REQUIRES_INTERACTIVE_WINDOWSTATION: "ERROR_REQUIRES_INTERACTIVE_WINDOWSTATION",
+}
 SECURITY_MANDATORY_LOW_RID = 0x1000
 
 
@@ -174,20 +185,35 @@ def win32_code(value):
     return value & 0xFFFF if value & 0xFFFF0000 == 0x80070000 else value
 
 
-def _cancelled(fields, control):
-    """ERROR_CANCELLED: a prompt shown to a person, or — in session 0 — no desktop, which only the broker's
-    own runas outside the container can show, and only for a probe whose own session is 0 (or unknown)."""
-    if (control is not None and control.get("returned") and not control.get("ok")
-            and win32_code(control.get("error")) == ERROR_CANCELLED):
+def control_proves_no_desktop(control):
+    """Whether the broker's own runas outside the container (the session-0 control) proved there is no
+    desktop: it came back and failed with one of ``NO_DESKTOP_ERRORS``, in session 0 as it reported. The
+    broker makes the control only after reading its own session as 0, so a control without a session proves
+    nothing (review m2, PR #123). The probe inside is different: it may not be able to read its session in
+    the container, and as the broker's child it is in the broker's session, so an unreported session there
+    is accepted (``_no_desktop``)."""
+    return (control is not None and bool(control.get("returned")) and not control.get("ok")
+            and control.get("session") == 0 and win32_code(control.get("error")) in NO_DESKTOP_ERRORS)
+
+
+def _no_desktop(fields, control, err):
+    """A probe that failed with one of ``NO_DESKTOP_ERRORS`` (``err``): no desktop when the broker's control
+    proved it, for a probe whose own session is 0 (or unknown); ERROR_CANCELLED without that proof and off
+    session 0 is a prompt shown to a person; anything else proves nothing."""
+    name = f"{NO_DESKTOP_ERRORS[err]} ({err})"
+    if control_proves_no_desktop(control):
         if fields.get("session") not in (0, None):
-            return UNPROVEN, ("ERROR_CANCELLED on a desktop session while the broker's control says there is no "
-                              "desktop: the two contradict each other, it proves nothing")
-        return UNPROVEN_NO_DESKTOP, ("ERROR_CANCELLED inside the container AND for the broker's own runas outside "
-                                     "it, in session 0: there is no desktop to show a prompt on")
+            return UNPROVEN, (f"{name} on a desktop session while the broker's control says there is no desktop: "
+                              "the two contradict each other, it proves nothing")
+        control_name = NO_DESKTOP_ERRORS[win32_code(control.get("error"))]
+        return UNPROVEN_NO_DESKTOP, (f"{name} inside the container AND {control_name} for the broker's own runas "
+                                     "outside it, in session 0: there is no desktop to show a prompt on")
     if fields.get("session") == 0:
-        return UNPROVEN, ("ERROR_CANCELLED in session 0 without the broker's control proving there is no desktop: "
+        return UNPROVEN, (f"{name} in session 0 without the broker's control proving there is no desktop: "
                           "it proves nothing")
-    return PROMPTED, "ERROR_CANCELLED (1223): UAC put the elevation request to a person"
+    if err == ERROR_CANCELLED:
+        return PROMPTED, "ERROR_CANCELLED (1223): UAC put the elevation request to a person"
+    return UNPROVEN, f"{name} without the broker's control proving there is no desktop: it proves nothing"
 
 
 def runas_outcome(fields, control=None):
@@ -207,8 +233,8 @@ def runas_outcome(fields, control=None):
         err = win32_code(fields.get("error"))
         if err is None:
             return UNPROVEN, f"ShellExecuteExW failed without an error code ({fields.get('error')!r})"
-        if err == ERROR_CANCELLED:
-            return _cancelled(fields, control)
+        if err in NO_DESKTOP_ERRORS:
+            return _no_desktop(fields, control, err)
         if err in RUNAS_REFUSED_ERRORS:
             return REFUSED, f"{RUNAS_REFUSED_ERRORS[err]} (0x{err:X})"
         return UNPROVEN, f"error {err} (0x{err:X}) is no access denial: it proves nothing"

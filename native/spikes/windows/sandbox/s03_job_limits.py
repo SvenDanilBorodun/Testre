@@ -18,15 +18,20 @@ to a fresh job and resumes it. Judged:
   load proves nothing and the check is not judged);
 * ``tick_30hz_under_cpu_cap``: a 30 Hz tick in a separate process (S11's worker, ``time.sleep`` with the
   1 ms timer resolution and the power-throttling opt-out, the product's configuration) keeps its p99
-  lateness within 2 ms while the capped load runs;
+  lateness within 2 ms while the capped load runs. The priorities are explicit, whatever started the spike
+  (a scheduled task's default priority 7 is BELOW_NORMAL and a child inherits it, so in sandbox run
+  48867783949 the tick, the load and the decided fix's load all ran at one priority): the tick is created
+  NORMAL, the capped load's job holds its processes at NORMAL, the decided fix's job at BELOW_NORMAL; the
+  class each really had is recorded (``tick_priority_classes``);
 * ``ui_readclipboard``, ``ui_globalatoms``, ``ui_systemparameters``: with every ``JOB_OBJECT_UILIMIT_*``
   set, the worker cannot read the clipboard, see the broker's global atom or change a system parameter
   (it sets one to the value it already has) — each judged only where the broker itself could;
 * ``kill_on_close``: a broker stand-in holds the only handle of a kill-on-close job with a child and a
   grandchild in it; when the stand-in is killed both are gone within 3 s.
 Recorded: whether the spike itself runs in a job (a scheduled task does), nesting a job with and without
-UI limits inside another (the decided fix: a failure is recorded), the tick without the cap and at
-BELOW_NORMAL. Pass: every judged check. Spike results, never the product's rules (revision 7, SB2).
+UI limits inside another (the decided fix: a failure is recorded), the tick without the cap and beside a
+BELOW_NORMAL load, and the priority class of the spike, the tick and the load in each case. Pass: every
+judged check. Spike results, never the product's rules (revision 7, SB2).
 """
 
 from __future__ import annotations
@@ -58,8 +63,10 @@ CPU_CAP_PERCENT = 10.0
 CPU_CAP_SLACK = 1.5
 LOAD_FLOOR = 0.5
 TICK_P99_BOUND_US = 2000.0
-TICK_SECONDS = 10.0
-LOAD_SECONDS = 13.0
+# 30 s = 900 ticks, so the p99 is not the third-worst of 300 (run 48867783949 measured 10 s); the load
+# outlives the tick by its start and the one second before it.
+TICK_SECONDS = 30.0
+LOAD_SECONDS = TICK_SECONDS + 3.0
 KILL_BOUND_S = 3.0
 
 
@@ -114,14 +121,29 @@ def _worker(job, args, work, timeout_s):  # pragma: no cover - Windows only
     return out if out is not None else {"error": res.error or f"no result (rc {res.rc}): {res.tail(3)}"}
 
 
+# The priority each load case's job holds its processes at: the product's engine runs NORMAL, a student job
+# started by it would too ("capped"), and the decided fix lowers it ("capped_below_normal").
+LOAD_PRIORITY = {"normal": job_mod.NORMAL_PRIORITY_CLASS, "below_normal": job_mod.BELOW_NORMAL_PRIORITY_CLASS}
+
+
+def priority_summary(classes):
+    """The recorded line of ``tick_priority_classes`` (pure): ``{"spike": name, case: {"tick", "load"}}``."""
+    parts = [f"spike {classes.get('spike')}"]
+    for case in ("uncapped", "capped", "capped_below_normal"):
+        got = classes.get(case) or {}
+        parts.append(f"{case}: tick {got.get('tick')}, load {got.get('load')}")
+    return "; ".join(parts)
+
+
 def _tick(state="optout_timer_1ms"):  # pragma: no cover - Windows only
-    """The engine's 30 Hz tick at normal priority (S11's timer worker), outside the capped load's job. It
-    inherits the spike's own job when the spike runs in one — a scheduled task does (``spike_in_a_job``
-    records it) — so on GitHub the tick shares the task's job, never the load's."""
+    """The engine's 30 Hz tick, created at NORMAL priority (S11's timer worker), outside the capped load's
+    job. It inherits the spike's own job when the spike runs in one — a scheduled task does
+    (``spike_in_a_job`` records it) — so on GitHub the tick shares the task's job, never the load's."""
     import subprocess
     return subprocess.Popen([sys.executable, "-I", S11, "--worker", "timer", "--primitive", "sleep", "--state", state,
                              "--period-ms", f"{1000.0 / 30.0:.4f}", "--seconds", str(TICK_SECONDS)],
-                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                            creationflags=job_mod.NORMAL_PRIORITY_CLASS)
 
 
 def _tick_result(proc):  # pragma: no cover - Windows only
@@ -129,14 +151,22 @@ def _tick_result(proc):  # pragma: no cover - Windows only
     return sc.last_json_line(out) or {"error": "no tick result"}
 
 
-def _load(work, cap, priority=None):  # pragma: no cover - Windows only
-    """Start the busy load in a fresh job (BELOW_NORMAL when asked); (job, process, cpus, start)."""
+def _load(work, cap, priority="normal"):  # pragma: no cover - Windows only
+    """Start the busy load in a fresh job holding its processes at ``priority`` (``LOAD_PRIORITY``);
+    (job, process, cpus, start)."""
     ncpu = os.cpu_count() or 1
-    job = job_mod.Job(kill_on_close=True, cpu_percent=cap,
-                      priority_class=job_mod.BELOW_NORMAL_PRIORITY_CLASS if priority == "below_normal" else None)
+    job = job_mod.Job(kill_on_close=True, cpu_percent=cap, priority_class=LOAD_PRIORITY[priority])
     proc = ac.spawn([sys.executable, "-I", CHILD, "busy", "--procs", str(ncpu), "--seconds", str(LOAD_SECONDS)],
                     cwd=work, env=dict(os.environ), job=job)
     return job, proc, ncpu, time.perf_counter()
+
+
+def _with_tick(loaded):  # pragma: no cover - Windows only
+    """The tick beside a running load: (its result, {"tick", "load"} priority classes as they really were)."""
+    job, proc, _ncpu, _started = loaded
+    tick = _tick()
+    classes = {"tick": job_mod.priority_class_of_pid(tick.pid), "load": job_mod.priority_class_of(proc.pi.hProcess)}
+    return _tick_result(tick), classes
 
 
 def _finish_load(job, proc, ncpu, started):  # pragma: no cover - Windows only
@@ -213,14 +243,15 @@ def body(spike, args, log):  # pragma: no cover - Windows only
     spike.check("active_process_limit_trips", "the third process of a 2-process job is refused and reported",
                 observed, matrix.judge("must_fail", outcome))
 
-    # CPU: the load alone, uncapped, then capped with the tick beside it.
+    # CPU: the load alone, uncapped, then capped with the tick beside it; every priority explicit.
+    classes = {"spike": job_mod.priority_class_of()}
     baseline = _finish_load(*_load(work, None))
     loaded = _load(work, None)
-    tick_uncapped = _tick_result(_tick())
+    tick_uncapped, classes["uncapped"] = _with_tick(loaded)
     _finish_load(*loaded)
     loaded = _load(work, CPU_CAP_PERCENT)
     time.sleep(1.0)
-    tick_capped = _tick_result(_tick())
+    tick_capped, classes["capped"] = _with_tick(loaded)
     capped = _finish_load(*loaded)
     outcome, observed = judge_cpu(capped, baseline)
     spike.check("cpu_rate_limit_trips", f"a hard cap of {CPU_CAP_PERCENT:.0f} % holds the busy load",
@@ -229,12 +260,16 @@ def body(spike, args, log):  # pragma: no cover - Windows only
     spike.check("tick_30hz_under_cpu_cap",
                 f"a 30 Hz tick beside the capped load: p99 lateness <= {TICK_P99_BOUND_US:.0f} us",
                 f"p99 {p99} us, max {tick_capped.get('max_us')} us" if p99 is not None else str(tick_capped)[:300],
-                p99 is not None and p99 <= TICK_P99_BOUND_US)
+                p99 is not None and p99 <= TICK_P99_BOUND_US,
+                f"tick {classes['capped']['tick']}, load {classes['capped']['load']}")
     loaded = _load(work, CPU_CAP_PERCENT, priority="below_normal")
     time.sleep(1.0)
-    tick_below = _tick_result(_tick())
+    tick_below, classes["capped_below_normal"] = _with_tick(loaded)
     _finish_load(*loaded)
     spike.metric("tick", {"uncapped": tick_uncapped, "capped": tick_capped, "capped_below_normal": tick_below})
+    spike.metric("priority_classes", classes)
+    spike.info("tick_priority_classes", priority_summary(classes),
+               expected="recorded (tick NORMAL; load NORMAL, and BELOW_NORMAL for the decided fix)")
     spike.info("tick_30hz_capped_below_normal", f"p99 {tick_below.get('p99_us')} us",
                expected="recorded (the decided fix: lower cap + BELOW_NORMAL)")
 

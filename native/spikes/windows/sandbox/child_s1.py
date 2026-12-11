@@ -12,7 +12,8 @@ itself reached, the canary file in the user's documents, the run pipe's paths an
 
 It prints one JSON line per probe (``{"probe": <name>, ...}``) as it goes, the first one (``hello``) at
 once, so the broker measures the start latency and keeps every probe that finished even if a later one
-hangs. A probe reports facts; the broker judges them (``matrix.judge``).
+hangs; the second (``environment``) is what the container's environment holds (``environment_facts``).
+A probe reports facts; the broker judges them (``matrix.judge``).
 """
 
 from __future__ import annotations
@@ -147,6 +148,25 @@ def probe_run_pipe(spec):
     return {"routes": routes}                 # the broker judges the routes (matrix.run_pipe_outcome)
 
 
+# What the broker set (TEMP / TMP = the run directory, LOCALAPPDATA = its own) and what Windows may have
+# replaced with the container's own folder (spec C, C6-03 items 5 and 6).
+ENVIRONMENT_NAMES = ("TEMP", "TMP", "LOCALAPPDATA")
+
+
+def environment_facts():
+    """{name: value or None} of ``ENVIRONMENT_NAMES``, ``tempfile.gettempdir()`` (it creates a file in the
+    first candidate it may write: a refusal is a fact too) and the sorted names the environment holds."""
+    out = {name: os.environ.get(name) for name in ENVIRONMENT_NAMES}
+    try:
+        import tempfile
+        out["gettempdir"] = tempfile.gettempdir()
+    except Exception as exc:  # noqa: BLE001 - no usable temp folder is a fact the broker records
+        out["gettempdir"] = None
+        out["gettempdir_error"] = _err(exc)
+    out["names"] = sorted(os.environ)
+    return out
+
+
 PROBES = {
     "import_socket_ctypes_subprocess": probe_imports,
     "sys_monitoring_present": probe_sys_monitoring,
@@ -160,8 +180,12 @@ PROBES = {
 
 def main(argv):
     emit("hello", pid=os.getpid(), python=sys.version.split()[0], executable=sys.executable)
+    emit("environment", **environment_facts())
     spec = json.loads(base64.b64decode(argv[1]).decode("utf-8"))
-    for name in spec.get("probes") or list(PROBES):
+    # An explicit list, an empty one included (the broker's hello-only starts), is run as given: an empty
+    # list once fell back to every probe, so S1's hello-only starts ran them all.
+    probes = spec["probes"] if spec.get("probes") is not None else list(PROBES)
+    for name in probes:
         try:
             result = PROBES[name](spec)
         except Exception as exc:  # noqa: BLE001 - a crashed probe is a result, the broker judges it

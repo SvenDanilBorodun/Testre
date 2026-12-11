@@ -91,14 +91,17 @@ class _ReopenCase(BoundedTestCase):
 
     TEST_TIMEOUT_S = 30.0
 
-    def run_worker(self, *scripts):
+    def run_worker(self, *scripts, prepare=None):
         """Run the capture loop over one scripted cap per open; the last
         script ends the run. Returns the event log and the worker; the
-        worker's error at each open is in ``self.errors_at_open``."""
+        worker's error at each open is in ``self.errors_at_open``.
+        ``prepare(worker, clock, log)`` runs before the loop."""
         self.errors_at_open = []
         clock = _FakeTime()
         worker = camera_bridge._CaptureWorker(1, 'scene', 0)
         log = []
+        if prepare is not None:
+            prepare(worker, clock, log)
         caps = [_ScriptedCap(clock, script, worker, log) for script in scripts]
 
         def open_capture(index, width, height, fps):
@@ -147,6 +150,36 @@ class ASilentCameraIsReopenedByTime(_ReopenCase):
         silence = opens[1] - 0.5 - last_frame            # minus the pause after the release
         self.assertGreaterEqual(silence, _SILENCE_S - 1e-9)
         self.assertLess(silence, _SILENCE_S + 0.2)
+
+    def test_a_read_that_fails_at_once_waits_before_the_next_one(self):
+        # Verification F2: reads that fail at once (0 s each) must not spin a
+        # core for the 3 s of the silence rule. The worker's stop event is
+        # watched: every failed read that does not reopen is followed by one
+        # wait of _FAILED_READ_WAIT_S, here advancing the fake clock by it.
+        def record_waits(worker, clock, log):
+            def wait(timeout=None):
+                log.append(('wait', timeout))
+                clock.now += timeout
+                return worker._halt.is_set()
+            worker._halt.wait = wait
+
+        log, _worker = self.run_worker(_frames(5) + _fails(2000, 0.0), _frames(2),
+                                       prepare=record_waits)
+        kinds = [kind for kind, _t in log]
+        opens = self.opens(log)
+        self.assertEqual(len(opens), 2, 'no reopen: the failed reads never let time pass')
+        before_reopen = kinds[:kinds.index('release')]
+        fails = before_reopen.count('fail')
+        self.assertEqual(before_reopen.count('wait'), fails - 1,
+                         'a failed read that reopened nothing did not wait')
+        for i, kind in enumerate(before_reopen[:-1]):
+            if kind == 'fail':
+                self.assertEqual(before_reopen[i + 1], 'wait', i)
+        self.assertEqual({t for kind, t in log if kind == 'wait'},
+                         {camera_bridge._FAILED_READ_WAIT_S})
+        silence = opens[1] - 0.5 - self.last(log, 'frame', opens[1])
+        self.assertGreaterEqual(silence, _SILENCE_S - 1e-9)
+        self.assertLess(silence, _SILENCE_S + 2 * camera_bridge._FAILED_READ_WAIT_S)
 
     def test_a_short_run_of_failed_reads_that_ends_in_a_frame_reopens_nothing(self):
         # 25 failed reads in 2.5 s, then frames again: a glitch, not a dead camera.

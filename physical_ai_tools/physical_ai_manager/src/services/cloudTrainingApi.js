@@ -55,13 +55,16 @@ export function newRequestId() {
 // `idempotencyKey` (credit system v2, spec §8.2): one fresh UUID per confirmed
 // start dialog. A replay of the same key answers the row it created
 // (`replay: true`) instead of reserving hours twice.
-export async function startCloudTraining(accessToken, { datasetName, modelType, trainingParams, idempotencyKey }) {
+// `stepsAuto` (D2): the API sets the steps from the dataset's size; the
+// `trainingParams.steps` sent beside it is what an older API trains instead.
+export async function startCloudTraining(accessToken, { datasetName, modelType, trainingParams, idempotencyKey, stepsAuto }) {
   const body = {
     dataset_name: datasetName,
     model_type: modelType,
     training_params: trainingParams,
   };
   if (idempotencyKey) body.idempotency_key = idempotencyKey;
+  if (stepsAuto) body.steps_auto = true;
   return apiRequest('/trainings/start', 'POST', accessToken, body);
 }
 

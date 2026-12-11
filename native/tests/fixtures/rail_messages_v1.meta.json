@@ -7,15 +7,15 @@
     "workflow_short": 1,
     "replay_lead_in": 2,
     "replay_chunk": 2,
-    "inference_point": 2,
+    "inference_point": 4,
     "manual_home_glide": 5,
     "hold_measured": 1,
     "workflow_chunk_while_limp": 1
   },
   "sources": {
     "physical_ai_tools/physical_ai_server/physical_ai_server/__init__.py": "40c25181094c4bcbe74474c7d97391abb2721dbbcdc4aafef73017ed59f8dd85",
-    "physical_ai_tools/physical_ai_server/physical_ai_server/data_processing/data_converter.py": "c6530364a2925cbde43342e1e5057e5e8b52758dd83c6b79c09aa3a574b82741",
-    "physical_ai_tools/physical_ai_server/physical_ai_server/physical_ai_server.py": "811284c7654fdf4ecfc1792fb813b3aa349dadb3941a5277212196d5039600c7",
+    "physical_ai_tools/physical_ai_server/physical_ai_server/data_processing/data_converter.py": "29942211db3bbda1f2933bc45656eab1509b6cc09ad14eb74431765c1bcf9e5f",
+    "physical_ai_tools/physical_ai_server/physical_ai_server/physical_ai_server.py": "ec26e972fa9137b108cbb6a0a29e743e8b8efd0259fd275d0b42fd2171890cd1",
     "physical_ai_tools/physical_ai_server/physical_ai_server/robot_profiles.py": "98b7717d1a96e8a363ed5f1c8e6e9ec4fbe93457202206d5f3fbbc502fe0cdc8",
     "physical_ai_tools/physical_ai_server/physical_ai_server/workflow/__init__.py": "24a4ac78ca09a2d1ddef071e1b9e7649e9150ed7a7bb73f1823c50f09fb3c112",
     "physical_ai_tools/physical_ai_server/physical_ai_server/workflow/arm_geometry.py": "398bc68a2b616beb1e15cfd872c707d25a6b6de23183f284e5db58b86ce26ee7",

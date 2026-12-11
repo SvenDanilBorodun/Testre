@@ -57,6 +57,44 @@ MESSAGES = {
 }
 
 BELOW_NORMAL_PRIORITY_CLASS = 0x00004000
+NORMAL_PRIORITY_CLASS = 0x00000020
+# GetPriorityClass's answers by name (S3 records the class of the spike, its tick and its load: a
+# scheduled task's default priority 7 is BELOW_NORMAL, and a child of a BELOW_NORMAL process inherits it,
+# which made sandbox run 48867783949's "capped" and "capped_below_normal" cases one configuration).
+PRIORITY_CLASS_NAMES = {
+    0x00000040: "idle",
+    BELOW_NORMAL_PRIORITY_CLASS: "below_normal",
+    NORMAL_PRIORITY_CLASS: "normal",
+    0x00008000: "above_normal",
+    0x00000080: "high",
+    0x00000100: "realtime",
+}
+
+
+def priority_class_name(value):
+    """The name of a ``GetPriorityClass`` answer; 0 (the call failed) is ``unreadable`` (pure)."""
+    if not value:
+        return "unreadable"
+    return PRIORITY_CLASS_NAMES.get(value, f"0x{value:x}")
+
+
+def priority_class_of(process_handle=None):  # pragma: no cover - Windows only
+    """The priority class of a process (this one by default), by name."""
+    w = win32.api()
+    return priority_class_name(w.GetPriorityClass(process_handle or w.GetCurrentProcess()))
+
+
+def priority_class_of_pid(pid):  # pragma: no cover - Windows only
+    """The priority class of a running process of this user, by name (``unreadable`` when it cannot be
+    opened for PROCESS_QUERY_LIMITED_INFORMATION)."""
+    w = win32.api()
+    h = w.OpenProcess(0x1000, False, int(pid))
+    if not h:
+        return "unreadable"
+    try:
+        return priority_class_name(w.GetPriorityClass(h))
+    finally:
+        w.CloseHandle(h)
 
 
 def limit_flags(*, kill_on_close=True, breakaway_ok=False, die_on_unhandled=True, active_process=None,

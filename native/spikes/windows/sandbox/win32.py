@@ -216,6 +216,7 @@ def api():  # pragma: no cover - Windows only
     ns.CreateMutexW = bind(k, "CreateMutexW", HANDLE, PVOID, BOOL, LPCWSTR)
     ns.LocalFree = bind(k, "LocalFree", PVOID, PVOID)
     ns.IsProcessInJob = bind(k, "IsProcessInJob", BOOL, HANDLE, HANDLE, POINTER(BOOL))
+    ns.GetPriorityClass = bind(k, "GetPriorityClass", DWORD, HANDLE)
     ns.CreateProcessW = bind(k, "CreateProcessW", BOOL, LPCWSTR, ctypes.c_wchar_p, PVOID, PVOID, BOOL, DWORD,
                              PVOID, LPCWSTR, POINTER(STARTUPINFOEXW), POINTER(PROCESS_INFORMATION))
     ns.InitializeProcThreadAttributeList = bind(k, "InitializeProcThreadAttributeList", BOOL, PVOID, DWORD,

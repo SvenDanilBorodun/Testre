@@ -679,6 +679,45 @@ class TheJudgementsHoldTheirContract(unittest.TestCase):
                          {"TEMP": "as set", "TMP": "as set", "LOCALAPPDATA": "as set", "gettempdir": "as set"})
         self.assertIsNone(s1.environment_verdict(None, run, lad))
 
+    def test_s3_makes_every_priority_explicit(self):
+        # Sandbox run 48867783949: a scheduled task's default priority 7 is BELOW_NORMAL and a child inherits
+        # it, so the tick, the capped load and the decided fix's load all ran at one priority. Now the tick
+        # is created NORMAL, the capped load's job holds NORMAL, the decided fix's BELOW_NORMAL.
+        s3, job = _load("s03_job_limits"), _load("job")
+        self.assertEqual((job.NORMAL_PRIORITY_CLASS, job.BELOW_NORMAL_PRIORITY_CLASS), (0x20, 0x4000))
+        self.assertEqual(s3.LOAD_PRIORITY, {"normal": 0x20, "below_normal": 0x4000})
+        self.assertEqual([job.priority_class_name(v) for v in (0x20, 0x4000, 0x40, 0x8000, 0x80, 0x100, 0, 0x7)],
+                         ["normal", "below_normal", "idle", "above_normal", "high", "realtime", "unreadable", "0x7"])
+        jobs, popens = [], []
+
+        class Job:
+            def __init__(self, **kw):
+                jobs.append(kw)
+
+        with mock.patch.object(s3.job_mod, "Job", Job), mock.patch.object(s3.ac, "spawn", lambda *a, **k: None):
+            s3._load("W", None)
+            s3._load("W", s3.CPU_CAP_PERCENT)
+            s3._load("W", s3.CPU_CAP_PERCENT, priority="below_normal")
+        self.assertEqual([(kw["cpu_percent"], kw["priority_class"]) for kw in jobs],
+                         [(None, 0x20), (s3.CPU_CAP_PERCENT, 0x20), (s3.CPU_CAP_PERCENT, 0x4000)])
+        with mock.patch("subprocess.Popen", lambda *a, **k: popens.append(k)):
+            s3._tick()
+        self.assertEqual(popens[0]["creationflags"], 0x20)
+        summary = s3.priority_summary({"spike": "normal", "capped": {"tick": "normal", "load": "normal"},
+                                       "capped_below_normal": {"tick": "normal", "load": "below_normal"}})
+        self.assertEqual(summary, "spike normal; uncapped: tick None, load None; capped: tick normal, load normal; "
+                                  "capped_below_normal: tick normal, load below_normal")
+
+    def test_s3s_tick_is_long_enough_and_fits_its_bound(self):
+        # 30 s = 900 ticks (run 48867783949's 10 s made the p99 the third-worst of 300); the load outlives the
+        # tick, and four loads plus the rest stay far inside S3's bound in groups.json.
+        s3 = _load("s03_job_limits")
+        self.assertGreaterEqual(s3.TICK_SECONDS, 30.0)
+        self.assertGreater(s3.LOAD_SECONDS, s3.TICK_SECONDS + 1.0)
+        groups = json.loads(_read(os.path.join(_WIN, "groups.json")))["groups"]["sandbox"]
+        bound = next(g["timeout_s"] for g in groups if g["spike"] == "S3")
+        self.assertLess(4 * s3.LOAD_SECONDS + 3 * 120 + 120, bound)
+
     def test_s2_and_sj_read_javac_and_the_jvm(self):
         s2, jdk, sj = _load("s02_appcontainer_jvm"), _load("jdk"), _load("sj_jlink")
         report = ("Broken.java:3: error: cannot find symbol\r\n        undefinedName();\r\n        ^\r\n"

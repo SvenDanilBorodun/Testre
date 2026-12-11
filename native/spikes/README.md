@@ -39,9 +39,10 @@ C6-03 decide the product's sandbox (revision 7, seam SB2).
   record the validator refuses.
 - **On GitHub** `windows/run_as_standard_user.ps1 -Group <g>` (Windows PowerShell 5.1, elevated)
   creates `ebspike1` and `ebspike2` with random passwords (masked, never printed), runs each spike as
-  `ebspike1` through a password-logon scheduled task with `RunLevel Limited`, a companion as
-  `ebspike2` where `windows/groups.json` names one (S11's third process, S12's foreign account),
-  and deletes users, profiles and tasks again. Before it, `spike_common.py gate-self-test` runs the
+  `ebspike1` through a password-logon scheduled task with `RunLevel Limited` and `-Priority 4` (normal
+  priority, as a student's own process; the default 7 is below normal and every child inherits it), a
+  companion as `ebspike2` where `windows/groups.json` names one (S11's third process, S12's foreign
+  account), and deletes users, profiles and tasks again. Before it, `spike_common.py gate-self-test` runs the
   same token reader as the runner's own elevated administrator and fails the job unless the gate
   refuses it (the negative control of the standard-user gate on real Windows). `windows/spike_common.py
   summarize` is the job's verdict; a passing spike that judged nothing (S13a without USB) reads

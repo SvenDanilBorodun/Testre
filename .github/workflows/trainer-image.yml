@@ -39,9 +39,10 @@ jobs:
   build:
     name: Build, smoke-test and push the trainer image
     runs-on: ubuntu-latest
-    # 90: measured p50 12.0 / p90 12.8 / max 19.2 min on 4-vCPU public runners
-    # (Sept–Nov 2026); a private repository's runners have 2 vCPU / 8 GB, so the
-    # CUDA wheel install and the 12 GB layer push take up to about twice as long.
+    # 90: the whole job measured 19.8 min on ubuntu-latest (2026-12-11, workflow_dispatch;
+    # build 7.7, CPU training smoke 1.7, resume proof 7.1, push 0.8), so 90 stays at least
+    # twice it; every step timeout is at least twice its own measurement. Before these two
+    # steps: p50 12.0 / p90 12.8 / max 19.2 min on 4-vCPU public runners (Sept–Nov 2026).
     timeout-minutes: 90
     permissions:
       contents: read
@@ -123,7 +124,7 @@ jobs:
       # every batch through /dev/shm (two 640x480 cameras at batch 8 are 59 MB a batch, Docker's
       # default is 64 MB).
       - name: CPU training smoke (the product's command on the fixture, judged by the worker and the API)
-        timeout-minutes: 25
+        timeout-minutes: 10
         env:
           IMG: ${{ steps.tag.outputs.image }}
         run: |
@@ -135,7 +136,7 @@ jobs:
             "$IMG" /ci/ci_train_smoke.py
 
       - name: Resume proof (the product's resume staging, mid-epoch and at an epoch boundary)
-        timeout-minutes: 30
+        timeout-minutes: 15
         env:
           IMG: ${{ steps.tag.outputs.image }}
         run: |

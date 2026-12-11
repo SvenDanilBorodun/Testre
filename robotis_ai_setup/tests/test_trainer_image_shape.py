@@ -214,7 +214,7 @@ class TrainerImageWorkflow(unittest.TestCase):
         self.assertEqual(self.doc["permissions"], {})
         self.assertEqual(self.job["permissions"], {"contents": "read", "packages": "write"})
         self.assertEqual(self.job["runs-on"], "ubuntu-latest")
-        # 90 since 2026-11-09: private-repository runners have half the cores.
+        # 90: at least twice the 19.8-min job measured with the CPU smoke and the resume proof (2026-12-11).
         self.assertEqual(self.job["timeout-minutes"], 90)
 
     def test_pinned_actions_and_no_persisted_credentials(self):
@@ -268,7 +268,7 @@ class TrainerImageWorkflow(unittest.TestCase):
         self.assertIn('"$IMG"', run)
         self.assertEqual(step["env"], {"IMG": "${{ steps.tag.outputs.image }}"})
         self.assertIsInstance(step.get("timeout-minutes"), int)
-        self.assertLessEqual(step["timeout-minutes"], 30)
+        self.assertLessEqual(step["timeout-minutes"], 15)
         return run
 
     def test_a_cpu_training_smoke_runs_the_products_command_on_the_fixture(self):

@@ -330,6 +330,33 @@ export default function DatenPage() {
     });
   }, [run, trackJob, dispatch, session, refetch]);
 
+  const runRepair = useCallback(async (card) => {
+    const r = await run('repair', {
+      dataset: card.id, meta_digest: card.local ? card.local.meta_digest : '',
+    }, { staleIds: [card.id] });
+    if (!r.ok) return;
+    const name = nameOf(card);
+    const episodes = (n) => plural(n, COPY.count.episodeOne, COPY.count.episodeMany);
+    trackJob(r.result.job_id, {
+      op: 'repair',
+      dialog: true,
+      title: COPY.progress.repairTitle,
+      sub: COPY.progress.wait,
+      steps: COPY.progress.repairSteps,
+      onDone: (row) => {
+        if (row.intact) toastOk(fill(COPY.toast.repairedIntact, { name }));
+        else if (knownNumber(row.lost) > 0) toastOk(fill(COPY.toast.repaired, { name, kept: episodes(row.kept), lost: episodes(row.lost) }));
+        else toastOk(fill(COPY.toast.repairedKept, { name, kept: episodes(row.kept) }));
+        dispatch(clearMarks(card.id));
+        session.loadLibrary({ hub: true, ids: [card.id] });
+      },
+      onFailed: (row) => {
+        toastError(row.message || COPY.http.generic);
+        refetch([card.id]);
+      },
+    });
+  }, [run, trackJob, dispatch, session, refetch]);
+
   const runEdit = useCallback(async (card, payloadArgs, ui) => {
     const r = await run('edit', { ...payloadArgs }, { staleIds: [card.id] });
     if (!r.ok) return;
@@ -435,6 +462,7 @@ export default function DatenPage() {
         break;
       case 'delete_whole':
       case 'delete_dataset': setDialog({ type: 'delete_dataset', card }); break;
+      case 'repair': runRepair(card); break;
       case 'training': toTraining(card); break;
       case 'merge_with': startMerge(card.id); break;
       case 'cancel_upload':
@@ -457,7 +485,7 @@ export default function DatenPage() {
       }
       default: break;
     }
-  }, [models, dispatch, own, runKeepBoth, runDownload, toTraining, startMerge, command, transferRepo, payload]);
+  }, [models, dispatch, own, runKeepBoth, runDownload, runRepair, toTraining, startMerge, command, transferRepo, payload]);
 
   const menuAction = useCallback((item, card) => {
     if (item === 'training') toTraining(card);

@@ -179,6 +179,18 @@ def test_the_smoke_test_function():
     assert "for k in CFG['required'] if not os.environ.get(k)" in body
 
 
+def test_the_smoke_entrypoint_prints_the_smoke_tests_answer():
+    """Run before every deploy as ``modal run inference_app.py::smoke`` (an ephemeral app: the deployed one is
+    untouched). ``modal run`` of the function itself prints no result (KNOWN-ISSUES), so a local entrypoint
+    prints smoke_test's answer, and a differing decode golden raises out of it (a failed run, no deploy)."""
+    fn = next(n for n in TREE.body if isinstance(n, ast.FunctionDef) and n.name == 'smoke')
+    assert [ast.unparse(d) for d in fn.decorator_list] == ['app.local_entrypoint()']
+    assert not fn.args.args
+    body = ast.unparse(fn)
+    assert 'print(json.dumps(smoke_test.remote(), indent=2, sort_keys=True))' in body
+    assert 'modal run inference_app.py::smoke' in APP_SRC
+
+
 GOLDENS_DIR = PKG.parents[1] / 'physical_ai_tools' / 'physical_ai_server' / 'test' / 'fixtures' / 'decode_goldens'
 
 

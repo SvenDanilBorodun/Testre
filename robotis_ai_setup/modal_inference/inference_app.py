@@ -1,4 +1,5 @@
 """Cloud-Inferenz Modal app (ONE file; variant and snapshot baked at deploy). Deploy (Modal CLI >= 1.6):
+    modal run inference_app.py::smoke                                # FIRST: smoke_test on an ephemeral app
     modal deploy inference_app.py                                    # prod
     EDUBOTICS_INFERENCE_VARIANT=dev modal deploy inference_app.py    # dev (static backend, 2 containers;
         # DEV_SESSION_TOKEN + the 16 tokens session_backend.dev_session_token derives from it, one session each)
@@ -36,7 +37,7 @@ _ROOT = HERE.parents[1] if len(HERE.parents) > 1 else Path("/")
 SHARED = _ROOT / "physical_ai_tools" / "physical_ai_server" / "physical_ai_server" / "inference"
 # Question 19: frozen camera JPEGs and the RGB sha256 a robot's cv_bridge rgb8 decode made of them
 # (add_local_dir is lazy like add_local_file).
-GOLDENS =_ROOT / "physical_ai_tools" / "physical_ai_server" / "test" / "fixtures" / "decode_goldens"
+GOLDENS = _ROOT / "physical_ai_tools" / "physical_ai_server" / "test" / "fixtures" / "decode_goldens"
 GOLDENS_REMOTE = "/root/decode_goldens"
 
 
@@ -83,8 +84,9 @@ SECRET = modal.Secret.from_name(CFG["secret"], required_keys=CFG["required"])
 
 # 5 robots per T4 (V1-2, owner): the real engine costs 26-28 ms per chunk under load, 6 put the GPU thread at
 # ~97 %. server_core.LRU_MAX_MODELS = max_concurrency + 2 (D27, tests/test_inference_app_variants.py).
-# OD-D2: Modal tries the GPU list in order, so an L4 serves only while no EU T4 is free (still 5 robots: the
-# T4's measured limit); the region stays "eu". A container idles 900 s before it scales down.
+# OD-D2: Modal tries the GPU list in order, so an L4 is started only while no EU T4 is free, and once started it
+# keeps receiving sessions until it has idled 900 s, like every container (still 5 robots: the T4's measured
+# limit); the region stays "eu".
 @app.server(image=image, gpu=["T4", "L4"], port=SERVER_PORT, routing_region="eu-west", compute_region="eu",
             max_concurrency=5, target_concurrency=4, min_containers=0, max_containers=CFG["max_containers"],
             scaledown_window=900, startup_timeout=300, enable_memory_snapshot=SNAPSHOT, cpu=2.0, secrets=[SECRET])
@@ -153,10 +155,10 @@ def check_decode_goldens(directory) -> dict:
 
 @app.function(image=smoke_image, gpu="T4", region="eu", secrets=[SECRET], timeout=600)
 def smoke_test() -> dict:
-    """Operator check (``modal run inference_app.py::smoke_test``): the decode goldens (question 19; a fixture
-    that decodes otherwise raises), imports, CUDA and the GPU's name, the variant's secrets, and one chunk of a
-    random-init ACT of the trained shape through the real ChunkEngine. Plain types only, so a torch-less Mac
-    can deserialize the answer."""
+    """Operator check, run through ``smoke`` below: the decode goldens (question 19; a fixture that decodes
+    otherwise raises), imports, CUDA and the GPU's name, the variant's secrets, and one chunk of a random-init
+    ACT of the trained shape through the real ChunkEngine. Plain types only, so a torch-less Mac can
+    deserialize the answer."""
     decode_goldens = check_decode_goldens(GOLDENS_REMOTE)
     import json
     import tempfile
@@ -171,7 +173,7 @@ def smoke_test() -> dict:
     import chunk_engine
 
     cuda = bool(torch.cuda.is_available())
-    gpu_name = torch.cuda.get_device_name(0) if cuda else None     # T4, or the L4 fallback (OD-D2)
+    gpu_name = torch.cuda.get_device_name(0) if cuda else None     # a T4: smoke_test never falls back to an L4
     device = "cuda" if cuda else "cpu"
     cams = ("gripper", "scene")
     inputs = {f"observation.images.{c}": PolicyFeature(type=FeatureType.VISUAL, shape=(3, 480, 640)) for c in cams}
@@ -197,3 +199,13 @@ def smoke_test() -> dict:
             "gpu_name": gpu_name, "missing_secrets": [k for k in CFG["required"] if not os.environ.get(k)],
             "chunk_shape": [int(x) for x in actions.shape], "gpu_ms": float(gpu_ms),
             "decode_goldens": decode_goldens}
+
+
+@app.local_entrypoint()
+def smoke():
+    """``modal run inference_app.py::smoke``, BEFORE every deploy: ``modal run`` starts an ephemeral app (the
+    deployed one is untouched) and runs smoke_test there on this checkout's files; its answer is printed here
+    (``modal run`` of smoke_test itself prints none), and a differing decode golden fails the run."""
+    import json
+
+    print(json.dumps(smoke_test.remote(), indent=2, sort_keys=True))

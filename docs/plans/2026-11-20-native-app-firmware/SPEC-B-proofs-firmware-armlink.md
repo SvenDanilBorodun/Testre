@@ -743,6 +743,10 @@ class per test module (`…RealProcess…`) with loose bounds (± 200 ms, p99 on
 - **failing test** `test_native_feetech_sim.py::DriverAgainstSim::test_probe_refuses_unprovisioned_sim_arm` (input: a
   factory-default sim arm; asserts the driver's own refusal text). Fails today: module absent.
 - **risk** medium (never shipped; but it is the oracle of the kernel tests). **lenses** correctness, regression.
+- **Follow-up (revision 11, B14's acceptance 6):** the arm-link logic tests spend most of their time in this
+  simulator's 1 ms physics loop (`_protect`, `_load` and `_gravity_torque` dominate the profile); speeding it up is the
+  way to bring their CI total (≈ 153 s, budget 160 s) back under 90 s. Behaviour must stay byte for byte — it is the
+  kernel tests' oracle.
 
 #### B07a — Firmware core I-a: servo-bus codec, the register-40 rule, the EEPROM fingerprint (split out, FX-B6)
 - **summary.** The pieces B03's boot probe and HELLO_ACK need, so B03 no longer depends on all of B07:
@@ -1695,8 +1699,9 @@ class per test module (`…RealProcess…`) with loose bounds (± 200 ms, p99 on
      `test_native_armlink_zz_suite_time.py` enforces both from the durations `unittest` records (Python ≥ 3.12; the
      last arm-link module in discover's order; a partial run is skipped). Measured: locally logic ≈ 41 s and
      RealProcess ≈ 30 s; main's CI run of 2026-12-12 took 76.9 s for B13's 228 arm-link tests that run in 22.7 s
-     locally (×3.4), so the logic total is expected near 135–140 s on CI — above 90 s, unless the simulator gets
-     faster or the budget moves (open, the coordinator's).
+     locally (×3.4), so the logic total (45 s here) is expected near 153 s on CI. **Decided (the coordinator,
+     2026-12-12):** the logic budget is 160 s on CI (45 s × 3.4 ≈ 153 s, with a margin), the RealProcess classes keep
+     their own ≤ 120 s; the way back under 90 s is a faster `feetech_sim` (B06's follow-up).
   7. Revision 6 (MD1/MD2/MD6), `test_native_armlink_setpoint.py`: `setpoint(q)` reaches the soft board as a rest frame
      (`v_ff` 0, `span_us` 0) and `setpoint(q, v_ff, span_s=1/30)` as one row whose goals follow the generator; a slope
      beyond V_j, a span outside 5–100 ms or a row that R4 would refuse reaches the board as a rest frame at the clamped

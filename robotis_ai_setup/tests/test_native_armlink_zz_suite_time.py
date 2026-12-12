@@ -4,9 +4,11 @@
 # Licence Agreement; see LICENSE at the repository root.
 """The arm link's test time (spec B, B14 acceptance 6, revision 11).
 
-The logic tests of every ``test_native_armlink_*`` module together take at most ``LOGIC_BUDGET_S`` (90 s on CI's
-runner); the classes whose name says ``RealProcess`` (a real child process on a real pipe on the wall clock) are
-excluded from that budget and held to ``REAL_PROCESS_BUDGET_S`` (120 s) of their own. Both are read from the
+The logic tests of every ``test_native_armlink_*`` module together take at most ``LOGIC_BUDGET_S`` (160 s on CI's
+runner: the coordinator's decision of 2026-12-12 — 45 s here × 3.4, main's measured CI factor, ≈ 153 s; back under
+90 s once ``feetech_sim``'s 1 ms physics loop gets faster, spec B B06); the classes whose name says ``RealProcess`` (a
+real child process on a real pipe on the wall clock) are excluded from that budget and held to
+``REAL_PROCESS_BUDGET_S`` (120 s) of their own. Both are read from the
 durations ``unittest`` records for each test of this run (Python 3.12 and later) — the whole set must have run
 before this module, which ``zz`` in its name makes the last of them in discover's sorted order; a run of fewer
 modules (one module alone, a ``-k`` filter) is skipped, never judged.
@@ -18,7 +20,7 @@ import os
 import re
 import unittest
 
-LOGIC_BUDGET_S = 90.0
+LOGIC_BUDGET_S = 160.0
 REAL_PROCESS_BUDGET_S = 120.0
 PREFIX = "test_native_armlink_"
 _TESTS = os.path.dirname(os.path.abspath(__file__))

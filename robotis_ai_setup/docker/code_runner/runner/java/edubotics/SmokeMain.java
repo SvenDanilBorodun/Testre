@@ -182,9 +182,12 @@ public final class SmokeMain {
         }
         check(refusedBoese, "zeige of a failing toString is refused for the SOCKET only");
         // A Path is its text, not the Iterable of its parts; a number too big
-        // for a double its own text, never "Infinity" (nc1).
-        check("/tmp/ordner/datei.txt".equals(RpcClient.shownObject(java.nio.file.Path.of("/tmp/ordner/datei.txt"))),
-              "zeige Path");
+        // for a double its own text, never "Infinity" (nc1). The text is the
+        // platform's own: \tmp\ordner\datei.txt on Windows (spike S-J).
+        java.nio.file.Path pfad = java.nio.file.Path.of("/tmp/ordner/datei.txt");
+        Object pfadGezeigt = RpcClient.shownObject(pfad);
+        check(pfad.toString().equals(pfadGezeigt) && !EduJson.encode(pfadGezeigt).startsWith("["),
+              "zeige Path: " + pfadGezeigt);
         String gross = "1" + "0".repeat(400);
         check(gross.equals(RpcClient.shownObject(new java.math.BigInteger(gross))), "zeige huge BigInteger");
         check("1E+400".equals(RpcClient.shownObject(new java.math.BigDecimal("1e400"))), "zeige huge BigDecimal");

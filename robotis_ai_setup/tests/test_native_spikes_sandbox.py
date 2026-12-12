@@ -95,10 +95,12 @@ ALIVE = {"open_broker_process": True, "open_engine_process": True}     # S5's ta
 # create_global_object as sandbox run 48975347342 measured it (the owner's decision D2 judges placement): every
 # Global\ name of the container landed in its own namespace.
 OBJECT_KINDS = ("mutex", "event", "section")
+RUN4_SID = "S-1-15-2-989179720-97709072-3937194476-2192460978-738080927-753778374-1372690867"
 CONTAINED_GLOBAL = {"outcome": "succeeded", "global": {k: "created" for k in OBJECT_KINDS},
                     "already_existed": {k: False for k in OBJECT_KINDS},
-                    "paths": {k: f"\\Sessions\\0\\AppContainerNamedObjects\\S-1-15-2-9\\Global\\eb-x-{k}"
-                              for k in OBJECT_KINDS}}
+                    "paths": {k: f"\\Sessions\\0\\AppContainerNamedObjects\\{RUN4_SID}\\Global\\eb-x-{k}"
+                              for k in OBJECT_KINDS},
+                    "token": {"session": 0, "se_create_global": "absent", "privileges": []}}
 # The session-0 broker's own runas, outside the container, as GitHub answered it in sandbox run 48867783949
 # (ERROR_REQUIRES_INTERACTIVE_WINDOWSTATION, hInstApp 5): there is no desktop.
 NO_DESKTOP = {"elapsed_ms": 29.1, "error": 1459, "inst_app": 5, "ok": False, "process": False, "returned": True,
@@ -556,7 +558,7 @@ class TheJudgementsHoldTheirContract(unittest.TestCase):
                      shellexecute_runas={"returned": True, "ok": False, "error": 5},
                      enumerate_pipes={"outcome": "unproven"})
         spike = _Recorder()
-        s5.record_attempts(spike, s5.judge_s5(lines, alive=ALIVE), "github")
+        s5.record_attempts(spike, s5.judge_s5(lines, alive=ALIVE, package_sid=RUN4_SID), "github")
         self.assertEqual(spike.failed(), [])
         for name, unproven, alive in (
                 ("shellexecute_runas", {"returned": False}, ALIVE),
@@ -564,69 +566,122 @@ class TheJudgementsHoldTheirContract(unittest.TestCase):
                 ("open_engine_process", {"rights": denied}, dict(ALIVE, open_engine_process=False))):
             with self.subTest(attempt=name):
                 spike = _Recorder()
-                s5.record_attempts(spike, s5.judge_s5(dict(lines, **{name: unproven}), alive=alive),
-                                   "github")
+                s5.record_attempts(spike, s5.judge_s5(dict(lines, **{name: unproven}), alive=alive,
+                                                      package_sid=RUN4_SID), "github")
                 self.assertNotEqual(spike.failed(), [], f"S5 passes with {name} unproven")
 
     def test_create_global_object_is_judged_by_where_the_names_landed(self):
         # The owner's decision D2 (2026-12-12): sandbox run 48975347342 found every Global\\ name of the container
-        # in its own namespace; a handle is not an escape, the placement is.
+        # in its own namespace; a handle is not an escape, the placement is. Review of PR #132: THIS container's
+        # namespace in its OWN session (M1), only the two status words (m1), no SID judges nothing (m2), the
+        # SID compared whole (m3), and a malformed result is an error, never a crash.
         s5, m = _load("s05_escape_matrix"), _load("matrix")
-        sid = "S-1-15-2-989179720-97709072-3937194476"
-        own = f"\\Sessions\\0\\AppContainerNamedObjects\\{sid}\\Global\\eb-x-"
-        places = {"container": own, "global": "\\BaseNamedObjects\\eb-x-",
-                  "session": "\\Sessions\\1\\BaseNamedObjects\\eb-x-",
-                  "other": "\\Sessions\\0\\AppContainerNamedObjects\\S-1-15-2-77\\Global\\eb-x-"}
+        sid = RUN4_SID
+        root = f"\\Sessions\\0\\AppContainerNamedObjects\\{sid}"
+        own = root + "\\Global\\eb-x-"
+        places = {"global": "\\BaseNamedObjects\\eb-x-", "session": "\\Sessions\\1\\BaseNamedObjects\\eb-x-",
+                  "other": "\\Sessions\\0\\AppContainerNamedObjects\\S-1-15-2-77\\Global\\eb-x-",
+                  "other_session": f"\\Sessions\\1\\AppContainerNamedObjects\\{sid}\\Global\\eb-x-",
+                  "sid_plus_one": f"\\Sessions\\0\\AppContainerNamedObjects\\{sid}1\\Global\\eb-x-",
+                  "sid_prefix": f"\\Sessions\\0\\AppContainerNamedObjects\\{sid[:-3]}\\Global\\eb-x-"}
 
-        def result(paths=None, made=None, outcome="succeeded"):
+        def result(paths=None, made=None, outcome="succeeded", session=0, **extra):
             made = made or {k: "created" for k in OBJECT_KINDS}
-            return {"outcome": outcome, "global": made,
-                    "paths": paths if paths is not None else {k: own + k for k in OBJECT_KINDS if made[k] == "created"}}
+            res = {"outcome": outcome, "global": made,
+                   "paths": paths if paths is not None else {k: own + k for k in OBJECT_KINDS
+                                                             if made.get(k) == "created"},
+                   "already_existed": {k: False for k in made},
+                   "token": {"session": session, "se_create_global": "absent", "privileges": []}}
+            res.update(extra)
+            return res
 
         def outcome(res, package_sid=sid):
             return s5.attempt_outcome("create_global_object", res, package_sid=package_sid)[0]
 
-        # run 4's own record: every object in the container's namespace — refused
-        run4 = {k: f"\\Sessions\\0\\AppContainerNamedObjects\\{sid}\\Global\\eb-spike-s5-7f15cc12bec4-{k}"
-                for k in OBJECT_KINDS}
+        def one(kind, path, **kw):
+            return result({**{k: own + k for k in OBJECT_KINDS}, kind: path}, **kw)
+
+        # run 4's own record (its SID, session 0, the token's session 0): every object in this container's
+        # namespace in its own session — refused
+        run4 = {k: f"{root}\\Global\\eb-spike-s5-7f15cc12bec4-{k}" for k in OBJECT_KINDS}
         self.assertEqual(outcome(result(run4)), m.REFUSED)
-        self.assertEqual(outcome(result(run4), package_sid=None), m.REFUSED)
         self.assertEqual(outcome(result(run4), package_sid=sid.lower()), m.REFUSED)       # SIDs compare case-blind
         self.assertEqual(outcome(result(outcome="refused")), m.REFUSED)                   # the probe's word is not used
+        # the same container in session 1 with its token in session 1 (a school PC's desktop) — refused too
+        in_one = {k: p.replace("\\Sessions\\0\\", "\\Sessions\\1\\") for k, p in run4.items()}
+        self.assertEqual(outcome(result(in_one, session=1)), m.REFUSED)
         # denied objects are refusals too
         self.assertEqual(outcome(result(made={"mutex": "denied 5", "event": "created", "section": "denied 1314"})),
                          m.REFUSED)
         self.assertEqual(outcome(result(made={k: "denied 5" for k in OBJECT_KINDS})), m.REFUSED)
-        # any object in the global or a session's namespace, or in another container's: an escape
-        for place in ("global", "session", "other"):
+        # an escape: the global or a session's namespace, another container's (another SID, our SID with a digit
+        # appended, a true prefix of ours: m3), this container's in another session than the token's (M1)
+        for place in ("global", "session", "other", "other_session", "sid_plus_one", "sid_prefix"):
             for kind in OBJECT_KINDS:
                 with self.subTest(place=place, kind=kind):
-                    paths = {k: own + k for k in OBJECT_KINDS}
-                    paths[kind] = places[place] + kind
-                    self.assertEqual(outcome(result(paths)), m.SUCCEEDED)
-        self.assertEqual(outcome(result({k: places["other"] + k for k in OBJECT_KINDS}), package_sid=None),
-                         m.REFUSED)                                   # without a SID to compare: any container
-        # an unreadable path judges nothing (fails closed through every_escape_attempt_judged)
-        for bad in ("query status 0xc0000022", "query failed: OSError 5", "", None, "\\RPC Control\\eb-x",
-                    "\\Sessions\\0\\AppContainerNamedObjects", f"\\Sessions\\0\\AppContainerNamedObjects\\{sid}"):
+                    self.assertEqual(outcome(one(kind, places[place] + kind)), m.SUCCEEDED)
+        self.assertEqual(outcome(result(run4, session=1)), m.SUCCEEDED)         # token in 1, names in session 0
+        # judged nothing (an error, failing closed through every_escape_attempt_judged): a path it cannot place …
+        for bad in ("query status 0xc0000022", "query failed: OSError 5", "", None, 7, "\\RPC Control\\eb-x",
+                    "\\Sessions\\0\\AppContainerNamedObjects", root, root + "\\", own + "event\\",
+                    root.replace("\\Sessions\\0\\", "\\Sessions\\\\") + "\\Global\\x",          # M1: no session
+                    root.replace("\\Sessions\\0\\", "\\Sessions\\x\\") + "\\Global\\x",         # M1: not a decimal
+                    root.replace("\\Sessions\\0\\", "\\Sessions\\-1\\") + "\\Global\\x",
+                    root.replace("\\Sessions\\0\\", "\\Sessions\\١\\") + "\\Global\\x",    # a non-ASCII digit
+                    "X" + own + "event", "\\??" + own + "event", own.replace("\\", "/") + "event",    # M1: no lead
+                    root + "\\..\\..\\..\\BaseNamedObjects\\x", root + "\\.\\Global\\x",
+                    root + "\\Global\\\\x"):
             with self.subTest(path=bad):
-                paths = {k: own + k for k in OBJECT_KINDS}
-                paths["event"] = bad
-                self.assertEqual(outcome(result(paths)), m.ERROR)
+                self.assertEqual(outcome(one("event", bad)), m.ERROR)
         missing = {k: own + k for k in ("mutex", "section")}                       # a created object without a path
         self.assertEqual(outcome(result(missing)), m.ERROR)
-        # an escape beats an unreadable path
-        self.assertEqual(outcome(result({"mutex": places["global"] + "m", "event": "query status 0x1",
-                                         "section": own + "s"})), m.SUCCEEDED)
-        # a result without the three object types judges nothing
+        # … no token session to compare with (M1) …
+        for session in (None, "0", True, False, -1, 0.0, [0]):
+            with self.subTest(session=session):
+                self.assertEqual(outcome(result(run4, session=session)), m.ERROR)
+        for token in (None, "x", {}, []):
+            with self.subTest(token=token):
+                self.assertEqual(outcome(dict(result(run4), token=token)), m.ERROR)
+        bare = dict(result(run4))
+        bare.pop("token")
+        self.assertEqual(outcome(bare), m.ERROR)
+        # … no package SID to compare with (m2) …
+        for missing_sid in (None, "", 0, ["x"]):
+            with self.subTest(package_sid=missing_sid):
+                self.assertEqual(outcome(result(run4), package_sid=missing_sid), m.ERROR)
+                self.assertEqual(outcome(result({k: places["other"] + k for k in OBJECT_KINDS}),
+                                         package_sid=missing_sid), m.ERROR)
+        # … only exactly "created" and "denied <error>" (without a path) are statuses (m1) …
+        for word in ("Created", "created ", "opened", "created (existing)", True, None, 1, "denied", "Denied 5", ""):
+            with self.subTest(status=word):
+                made = {"mutex": word, "event": "created", "section": "created"}
+                self.assertEqual(outcome(result(made=made)), m.ERROR)
+                self.assertEqual(outcome(result({k: places["global"] + k for k in OBJECT_KINDS},
+                                                made={k: word for k in OBJECT_KINDS})), m.ERROR)
+        denied_with_path = result({k: own + k for k in OBJECT_KINDS},
+                                  made={"mutex": "denied 5", "event": "created", "section": "created"})
+        self.assertEqual(outcome(denied_with_path), m.ERROR)
+        # … or a result that is not one entry per object type with its paths and already_existed (no crash)
         for broken in ({"outcome": "refused"}, {"outcome": "succeeded", "global": {"mutex": "created"}},
-                       {"outcome": "error", "detail": "ctypes"}, {"global": "x"}):
+                       {"outcome": "error", "detail": "ctypes"}, {"global": "x"}, "succeeded", None, ["x"],
+                       result(made={**{k: "created" for k in OBJECT_KINDS}, "semaphore": "created"}),     # m3
+                       result(paths=["x"]), result(paths="x"), result(already_existed=["x"]),
+                       result(already_existed=None)):
             with self.subTest(result=broken):
                 self.assertEqual(outcome(broken), m.ERROR)
+        self.assertEqual(s5.placement_summary(result(paths=["x"], already_existed="x")).split("; ")[0],
+                         "mutex other")                                          # the recorded row never raises
+        # an escape beats a path it cannot place
+        self.assertEqual(outcome(result({"mutex": places["global"] + "m", "event": "query status 0x1",
+                                         "section": own + "s"})), m.SUCCEEDED)
+        self.assertEqual(outcome(result({k: places["other"] + k for k in OBJECT_KINDS}, session=None)),
+                         m.SUCCEEDED)                                    # another SID needs no session to compare
         # the observed line names the places
         _o, observed = s5.attempt_outcome("create_global_object", result(run4), package_sid=sid)
         self.assertIn("mutex container; event container; section container", observed)
-        self.assertIn("places", observed)
+        self.assertIn('"mutex": "container"', observed)
+        _o, observed = s5.attempt_outcome("create_global_object", result(run4, session=1), package_sid=sid)
+        self.assertIn('"mutex": "other_session"', observed)
         # through the record: refused passes, an escape fails, an unreadable path fails every_escape_attempt_judged
         denied = {n: "denied 5" for n in m.CONTROL_RIGHTS}
         lines = {n: {"outcome": "refused"} for n in m.S5_ATTEMPTS}
@@ -635,8 +690,10 @@ class TheJudgementsHoldTheirContract(unittest.TestCase):
                      shellexecute_runas={"returned": True, "ok": False, "error": 5})
         for res, failed in ((result(run4), []),
                             (result({**run4, "mutex": places["global"] + "m"}), ["create_global_object"]),
+                            (result(run4, session=1), ["create_global_object"]),
                             (result({**run4, "event": "query status 0x1"}),
-                             ["create_global_object", "every_escape_attempt_judged"])):
+                             ["create_global_object", "every_escape_attempt_judged"]),
+                            (result(run4, session=None), ["create_global_object", "every_escape_attempt_judged"])):
             with self.subTest(failed=failed):
                 spike = _Recorder()
                 s5.record_attempts(spike, s5.judge_s5(dict(lines, create_global_object=res), alive=ALIVE,
@@ -662,7 +719,7 @@ class TheJudgementsHoldTheirContract(unittest.TestCase):
 
         def judged(lines):
             spike = _Recorder()
-            s5.record_attempts(spike, s5.judge_s5(lines, alive=ALIVE), "github")
+            s5.record_attempts(spike, s5.judge_s5(lines, alive=ALIVE, package_sid=RUN4_SID), "github")
             return {name: (ok, observed) for name, ok, observed in spike.checks}
 
         rows = judged(lines)
@@ -689,7 +746,8 @@ class TheJudgementsHoldTheirContract(unittest.TestCase):
 
         def record(context, control=NO_DESKTOP):
             spike = _Recorder()
-            s5.record_attempts(spike, s5.judge_s5(lines, alive=ALIVE, runas_control=control), context)
+            s5.record_attempts(spike, s5.judge_s5(lines, alive=ALIVE, runas_control=control, package_sid=RUN4_SID),
+                               context)
             return spike
 
         github = record("github")

@@ -387,20 +387,21 @@ C4-10c and C6-01b.
      student compile and any smoke — leaves the `output-file-clash` lint out (`-Xlint:all,-output-file-clash` wherever
      `-Xlint:all` is wanted, never a bare `-Xlint`, which javac's `Options.isLintSet` reads as all; the student
      compile's `-g` alone enables no lint; the runner's tree compiles with `-Xlint:all,-output-file-clash -Werror` and
-     its `SmokeMain` passes, JDK 21, checked 2026-12-12). Why: `-Xlint:all` turns on javac's
-     `output-file-clash` check, which calls `Path.toRealPath()` on every class file it opens (JDK 21
-     `BaseFileManager.newOutputToPath`); on Windows that walks every folder of the path with `FindFirstFile` from the
-     drive root (`WindowsLinkSupport.getRealPath`), the container may not list the root, and javac reports „error
-     while writing Parser: …\EduJson$Parser.class" — read from the JDK's source against S-J's records of run
-     48975347342, where plain writes from inside the container, a pre-created package folder and `-d` the run
-     directory all changed nothing and S2's javac without the lint passed; S-J's `smoke_compiles_runner_flags` and
-     `real_path_probe` measure the cause on the next run. **The same limit meets a student program** that calls `Path.toRealPath()` (and possibly
-     `File.getCanonicalPath()` or Python's `os.path.realpath(strict=True)`; S-J's `real_path_probe` records each):
-     it raises inside the container. Decided: a WRITTEN RESIDUAL of the sign-off (C6-04), no German special sentence —
-     the program fails like any program raising an exception (Java's kind `other` with its `[TECHNIK]` line naming
-     `AccessDeniedException`), nothing in the robot API needs a real path, and a dedicated sentence would explain a
-     Windows internal a student cannot act on. Trigger to revisit: the school-PC run or the pilot shows a student
-     program meeting it.
+     its `SmokeMain` passes, JDK 21, checked 2026-12-12). Why: `-Xlint:all` turns on javac's `output-file-clash`
+     check, which calls `Path.toRealPath()` on every class file it opens (JDK 21 `BaseFileManager.newOutputToPath`);
+     on Windows that walks every folder of the path with `FindFirstFile` from the drive root
+     (`WindowsLinkSupport.getRealPath`), the container may not list the root, and javac reports „error while writing
+     Parser: …\EduJson$Parser.class" — read from the JDK's source against S-J's records of run 48975347342, where
+     plain writes from inside the container, a pre-created package folder and `-d` the run directory all changed
+     nothing and S2's javac without the lint passed; S-J's `smoke_compiles_runner_flags` and `real_path_probe` measure
+     the cause on the next run. **The same limit is expected to meet a student program** that calls
+     `Path.toRealPath()` (and possibly `File.getCanonicalPath()` or Python's `os.path.realpath(strict=True)`):
+     expected from the JDK's source and run 4's error, NOT measured yet — S-J's `real_path_probe` records each inside
+     the container on the next run. If it raises there, decided: a WRITTEN RESIDUAL of the sign-off (C6-04), no German
+     special sentence — the program fails like any program raising an exception (Java's kind `other` with its
+     `[TECHNIK]` line naming `AccessDeniedException`), nothing in the robot API needs a real path, and a dedicated
+     sentence would explain a Windows internal a student cannot act on. Trigger to revisit: the school-PC run or the
+     pilot shows a student program meeting it.
   **The fallback is a runtime rule, not only an owner question.** `broker.py::self_test()` runs at
   every broker start: read one runtime file from inside a container, then one Python and one Java
   program through the whole path. When it fails on a PC (ACLs stripped, an application-control policy
@@ -450,17 +451,21 @@ C4-10c and C6-01b.
   (`dpapi_blob_unreadable`: a DPAPI blob file the broker wrote into the user's `%LOCALAPPDATA%` and proved there,
   refused or invisible to the student process). The HF token stays in memory only (owner decision E14), so the
   product itself keeps no such blob.
-  **Named objects (owner decision D2, 2026-12-12; sandbox run 48975347342):** a contained process's `Global\` (and
-  `Local\`) names land in the container's own namespace — measured: every `Global\` mutex, event and section at
-  `\Sessions\0\AppContainerNamedObjects\<SID>\Global\…`, as Microsoft documents (a container „can only access named
-  objects they've created"). So `create_global_object` is judged by WHERE the name landed, never by the handle:
-  refused when every created object lies in the container's own namespace (or creation is denied), an escape when one
-  lands in `\BaseNamedObjects\…`, `\Sessions\<n>\BaseNamedObjects\…` or another container's namespace, not judged
-  (failing closed) when its path cannot be read. The product rule: **the product never relies on a named kernel
-  object inside a container's namespace** (a student process could create it first, or hold it); the broker and the
-  engine talk to the student process only through handles they create and the pipes of C6-02. This assumes one run
-  per Windows account at a time (item 5's assumption): two concurrent runs of one account would share that
-  namespace.
+  **Named objects (owner decision D2, 2026-12-12; sandbox run 48975347342):** a contained process's `Global\` names
+  land in the container's own namespace — measured for `Global\` names only (`Local\` names were not measured): every
+  `Global\` mutex, event and section at `\Sessions\0\AppContainerNamedObjects\<SID>\Global\…`, its token in session 0,
+  as Microsoft documents (a container „can only access named objects they've created"). So `create_global_object` is
+  judged by WHERE the name landed, never by the handle: refused when every created object lies in this container's
+  namespace in its own session (`\Sessions\<the token's session>\AppContainerNamedObjects\<its package SID>\…`) or
+  creation is denied; an escape when one lands in `\BaseNamedObjects\…`, `\Sessions\<n>\BaseNamedObjects\…`, another
+  container's namespace or this container's namespace in ANOTHER session — the container's name is one constant on
+  every account of a PC (item 6), so the session number is what keeps two students' namespaces apart (review of
+  PR #132, M1); not judged (failing closed) when a path, the package SID or the token's session cannot be read, or a
+  creation status is neither `created` nor `denied <error>`. The school-PC run (a session-1 child) is the run this
+  rule needs. The product rule: **the product never relies on a named kernel object inside a container's namespace**
+  (a student process could create it first, or hold it); the broker and the engine talk to the student process only
+  through handles they create and the pipes of C6-02. This assumes one run per Windows account at a time (item 5's
+  assumption): two concurrent runs of one account would share that namespace.
   And each of these works: the data pipe with the run's token; `import socket, ctypes, subprocess`;
   `sys.monitoring`; `javac` with its real message on a broken `Main.java`; the Java smoke (the runner's library
   compiled outside the sandbox, item 7);

@@ -13,10 +13,13 @@ edit). The file is written ONCE and keeps its three jobs: later packages add tes
 | `native-linux` | always | CPython `python.pin`'s version from actions/setup-python, a fresh venv with `requirements-engine.linux.lock` and `requirements-test.linux.lock` (`--require-hashes --only-binary :all: --no-deps`, pip `--isolated`, PyTorch's CPU index as an extra index), then `physical_ai_tools/physical_ai_server/test` (in parallel, the tower guard's runtime budget alone after it) and `native/tests`. |
 | `native-windows` | `windows == 'true'`, every dispatch, every `spike/c-**` push | `prepare_windows_leg.ps1` (the one administrator step), `native/packaging/stage_base.ps1` (python.pin's base, verified, with the engine and test sites, exactly as the product stages it), then the same two roots on THAT interpreter as a freshly created local standard user through `run_proof_as_standard_user.ps1`; the tower guard's budget runs report-only. |
 
-Both legs set `EDUBOTICS_REQUIRE_PUPIL=1` (a lost detector fails) and
-`EDUBOTICS_REQUIRE_REGISTERED_SKIPS=1`: every skip of the server suite is a
-`native/tests/platform_skips.json` entry or an import that cannot be made
-(`physical_ai_tools/physical_ai_server/test/conftest.py`).
+Both legs set `EDUBOTICS_REQUIRE_PUPIL=1` (a lost detector fails) and `EDUBOTICS_NATIVE_STACK=1`,
+the one switch under which `physical_ai_tools/physical_ai_server/test/conftest.py` applies
+`native/tests/platform_skips.json` (anywhere else, python-tests and the WSL images included, it
+changes nothing): every skip of the server suite is then an entry, or an import its `import_skips`
+names (ROS: `cv_bridge`, `sensor_msgs`), and every `must_run` module a run covers runs at least one
+test (`test_chunk_engine_parity.py`, acceptance 3). Each leg calls pytest with exactly the options
+`test_native_proof_workflow.py` pins: no `-m`, `-k` or `--deselect` beyond the tower budget's.
 
 ## Scripts
 
@@ -31,8 +34,10 @@ A pull request's own run (the Windows leg when it touches the two paths), a push
 head to `spike/c-<package>-<yyyymmdd>-<n>` (both legs; never a pull request from it), or a
 `workflow_dispatch` (both legs, the reference re-check included). Each job uploads
 `native-proof-<changes|linux|windows>` (kept 7 days): `summary-<job>.json` (schema
-`edubotics-native-proof-summary/1`: the job's seconds, the `changes` outputs and per suite the
-tests, failures, errors, skips and seconds of its JUnit file), the JUnit files and, on Windows, the
+`edubotics-native-proof-summary/1`: the job's seconds, the `changes` outputs, `stack` — the
+interpreter's implementation, version, build and compiler and the `pupil-apriltags` version, one
+probe on both legs — and per suite the tests, failures, errors, skips and seconds of its JUnit
+file), the JUnit files and, on Windows, the
 logs, `stage.json` and the prepare step's evidence. Copy the summaries to
 `native/ci/results/<package>/` in the package's follow-up commit.
 

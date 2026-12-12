@@ -411,7 +411,7 @@ nothing is open).
 
 | Id | Command (from the repo root unless a `cd` is shown) |
 |---|---|
-| T-NATIVE | `python -m pytest native/tests -q -p no:cacheprovider` (+ the paths a package names); interpreter = Python 3.13 with `native/packaging/requirements-engine.*.lock` and `requirements-test.lock` installed (on a workstation: `bash native/packaging/make_dev_venv.sh`, C4-01 — the one command behind every "a venv with LeRobot 0.5.1" of this spec); the dependency-free subset also runs as `cd robotis_ai_setup && python -m unittest discover -s tests -p "test_native_c_suite.py"` |
+| T-NATIVE | `python -m pytest native/tests -q -p no:cacheprovider` (+ the paths a package names); interpreter = Python 3.13 with `native/packaging/requirements-engine.*.lock` and `requirements-test.lock` installed (on a workstation: `bash native/packaging/make_dev_venv.sh`, C4-01 — the one command behind every "a venv with LeRobot 0.5.1" of this spec); the dependency-free subset also runs as `cd robotis_ai_setup && python -m unittest discover -s tests -p "test_depsfree_native_suite.py"` |
 | T-SERVER | `cd physical_ai_tools/physical_ai_server && python -m pytest test/ -q -n auto --dist loadfile -p no:cacheprovider` |
 | T-DEPSFREE | `cd robotis_ai_setup && python -m unittest discover -s tests` (or `-p "<file>"`) |
 | T-CLOUD | `cd robotis_ai_setup/cloud_training_api && SUPABASE_URL=http://ci.test SUPABASE_SERVICE_ROLE_KEY=ci_test MODAL_TOKEN_ID=ci_test MODAL_TOKEN_SECRET=ci_test EDUBOTICS_HF_TOKEN_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= python -m unittest discover -s app/tests` |

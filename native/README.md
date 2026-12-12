@@ -16,7 +16,9 @@ the runner has none (review CI-20).
 | `devboard/` | Simulated hardware for development and CI: the soft board, the servo bus, the PC's USB ports ([README](devboard/README.md)) | never |
 | `bench/` | The owner's bench scripts and their records ([README](bench/README.md)) | never |
 | `spikes/` | What Windows must do, measured as a standard user ([README](spikes/README.md)) | never |
-| `tests/` | Fixtures and the tools that write them (the tests themselves are under `robotis_ai_setup/tests/`) | never |
+| `packaging/` | Spec C's Python stack (C4-01): `python.pin` (the python-build-standalone base), the hash locks, `stage_base.ps1`, `make_dev_venv.sh` | the base and the locked sites |
+| `ci/` | Spec C's proof workflow `.github/workflows/native-proof.yml`: the Windows leg's scripts ([README](ci/README.md)) | never |
+| `tests/` | Fixtures and their tools (spec B's tests are under `robotis_ai_setup/tests/`), and spec C's pytest root on the native stack | never |
 | `KEYS.md` | The custody runbook of every signing key | — |
 
 ## protocol/ — one source of the wire (B01) and of the arm spec
@@ -72,11 +74,33 @@ records (`results/`) and the decided fixes (`DECISIONS.md`); the school-PC kit i
 the arm link's rail is held to; `tools/make_rail_fixture.py --write | --check` writes and checks them
 (CI requires an exact match, `EDUBOTICS_REQUIRE_EXACT_RAIL_FIXTURE`).
 
+Spec C's tests are a pytest root of their own (C4-01): `native/tests/test_*.py`, each marked
+`depsfree` (any interpreter; `robotis_ai_setup/tests/test_depsfree_native_suite.py` runs them in
+CI's `python-tests`), `stack` (the native locks installed), `windows` or `linux` (one leg only).
+`platform_skips.json` is the server suite's platform-skip registry: what cannot pass on a native
+platform yet, each entry with its reason and the package that closes it. The server suite's
+conftest applies it only under `EDUBOTICS_NATIVE_STACK=1`, which both legs of
+`.github/workflows/native-proof.yml` set (its jobs and scripts: [ci/README.md](ci/README.md)).
+
+## packaging/ — the native Python stack (C4-01)
+
+`python.pin` names the one interpreter: a python-build-standalone CPython 3.13 Windows build, its
+SHA-256 and its patch policy (it moves for a CPython security release and for a rebuild whose bundled
+library carries a security fix). The `requirements-*.in` inputs are resolved by
+`.github/scripts/python_locks.sh` into hash locks per platform (`*.win.lock` the product's sites,
+`*.linux.lock` the proof's Linux leg; the engine's `#! exclude` lines leave packages out on purpose).
+`stage_base.ps1` builds a stage from the pin and the Windows locks (hash-checked, isolated by its
+`._pth`); `make_dev_venv.sh` builds `.venv-native` from the Linux locks for a workstation.
+
 ## Commands (from the repository root)
 
 ```bash
 python3 native/protocol/render.py            # re-render after a schema or arm-spec change
 python3 native/protocol/render.py --check    # what CI's tests also check
+native/packaging/make_dev_venv.sh            # .venv-native: CPython 3.13 with the Linux locks
+.venv-native/bin/python -m pytest native/tests -q
+# The server suite on the native stack; on Linux, EDUBOTICS_NATIVE_STACK=1 judges it as the proof's Linux leg does.
+(cd physical_ai_tools/physical_ai_server && ../../.venv-native/bin/python -m pytest test/ -q -n auto --dist loadfile)
 cd robotis_ai_setup && python3 -m unittest discover -s tests -p 'test_native_*.py' -v
 python3 native/tests/tools/make_rail_fixture.py --check
 native/firmware/host/fuzz/run_fuzz_container.sh frame 10000000   # local, Docker; not CI

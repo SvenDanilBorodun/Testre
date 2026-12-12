@@ -90,7 +90,7 @@ the text: **N2** — B14 gains reviewer E's C1 (the handover bound follows TELEO
 50 or with the tracker, 0.10 rad at 254 without it), C2 (PREPARE reports the leader's speed over 200 ms; the engine's
 stillness wait and at most two retries are spec C's C5-02) and C3 (a pluggable relay tick source, timer or
 STATE-clocked, `sys.setswitchinterval(0.0005)`, a `RealProcess` timing test; B17's X12 measures both, BC-4, OD-E4).
-**OD-E6** — no `Acceleration` cell moves to 254 before C1 is in force and the chunk-join fix is in (F2: the shared `chunked_publish` starts every chunk after the first at the previous goal, on `main` for both products — built on `fix/dpr-motion-joins`, `d334791c`, not merged when this was written; spec C's C6-01b then sends one message per move in the app);
+**OD-E6** — (revision 11, B14's verification MINOR-6: before any TELEOP cell moves to 254, also a board-side soft entry or a re-check of the first relayed setpoint against the newest STATE, because a leader still moving at `teleop_on` makes the first step exceed the bound by its travel meanwhile) no `Acceleration` cell moves to 254 before C1 is in force and the chunk-join fix is in (F2: the shared `chunked_publish` starts every chunk after the first at the previous goal, on `main` for both products — built on `fix/dpr-motion-joins`, `d334791c`, not merged when this was written; spec C's C6-01b then sends one message per move in the app);
 §5, §9 and appendix protocol §5.2 say so.
 **N7 (O10 decided; its scope answered by the owner as M5 = (a))** — B16's compiled scope becomes {TELEOP, PROGRAM},
 covering every moving arm motion (programs, the jog, replays of recorded takes (hand-guided contact takes included), the manual home glide, and the activation and sync glides), in the first build after X11 shows 0 false trips on all of
@@ -623,7 +623,11 @@ class per test module (`…RealProcess…`) with loose bounds (± 200 ms, p99 on
   and C4-01's five exclusions. Not built: S11's occluded window (minimised only), S12 on a second school-PC account
   (recorded, not run), S10's reader as another account. For B14: CPython's Windows `PipeConnection` raises
   `ValueError` on concurrent `send_bytes` from two threads, so ONE writer thread is required (§8.2), and S11 is re-run
-  with B14's real client. Defender's real-time scan is off on GitHub's image: S10's school-PC run is the only real
+  with B14's real client. Revision 11 (B14's verification): MMCSS raises a thread's priority by the task's category,
+  and how much the scheduler grants depends on the foreground state — S11 measures the relay with the window
+  minimised; the power-throttling opt-out is probably a no-op for the relay (CPython ≥ 3.11 sleeps on a high-resolution
+  waitable timer) but harmless, and stays; a later refinement stamps each heartbeat with the engine's send time, so
+  the board's silence clock and the arm link's can be told apart. Defender's real-time scan is off on GitHub's image: S10's school-PC run is the only real
   Defender answer. The draft reaches a spike branch through `stage_workflow.py` (§3.4).
 - **dependsOn** [] (FX-B6: S13b/S13c, the two spikes that need the `diag` firmware, are B03's scripts and run in B03's
   bench session; nothing else here waits for firmware). **externalGates** the build session pushes
@@ -1582,6 +1586,47 @@ class per test module (`…RealProcess…`) with loose bounds (± 200 ms, p99 on
   policy branch, too, records `robot_action_to_send` BEFORE `send_action`'s `max_relative_target` clip, and 0.6.1's
   `record_loop` has no policy branch at all (policies run in `lerobot-rollout`). Inference rows pass the same arm-link clamp as teleop setpoints, so training and run keep one convention
   (spec C's C5-01 owns the dataset seam).
+  **Revision 11 (B14's verification, 2026-12-12; the coordinator decides residuals, owner rule).** What the first build
+  got wrong and how the fix round answers it (no path moved the follower; the promises broke):
+  - **The handover is one step** (MAJOR-1). `teleop_on` sets ON only if nothing changed teleop while its MODE TELEOP was
+    on its way — a generation counter, checked with the state in one hold of the core's lock; a latch, a lost link or
+    leader, or the engine's stop during that wait leaves teleop as it left it (`teleop_on` then answers the LOST code, or
+    `busy`). Latch bits are judged against the bits at PREPARE, less every bit cleared since — never against a later
+    STATE, which would take a latch that arrived meanwhile in. Test `HandoverRace` (the verifier's probe A).
+  - **The stop class never waits** (MAJOR-2; B13a's priority lane, spec C's C6-01b). STOP, TORQUE_OFF, MODE HOLD and
+    `teleop_off` are handled on receipt by the IPC reader: teleop ends OFF, the board command is submitted at once
+    (never waiting), and only its answer is waited for (by the timers; the reply carries its request id, which the
+    client matches). Each moves a **fence**: a motion request (`energise`, `traj`, MODE SETPOINT, `teleop_prepare`,
+    `teleop_on`) the engine sent before it and that has not reached the board is answered and never sent — `busy`, a
+    traj `ok` with `detail` 1 —, checked and submitted in one hold of the core's lock, so nothing the engine sent before
+    a stop ever lands after it. `teleop_off` holds the board also while a `teleop_on`'s MODE TELEOP is on its way.
+    Tests `PriorityLane` (each stop at the board within one 10 ms cycle of its receipt, behind a traj whose ACK is
+    0, 50, 300 ms late or never comes, behind `teleop_prepare` and behind a MODE TELEOP) and `Fence`.
+  - **Engine setpoints never in TELEOP** (MINOR-3). Dropped while teleop is PREPARED or ON, while a MODE TELEOP no STATE
+    reflects yet is on its way, and while the newest STATE says TELEOP (after teleop ended the board stays in TELEOP until
+    its stream watchdog latches); decided and sent in one lock hold, as the relay does. Test
+    `EngineSetpointsAroundTeleop`.
+  - **The process ends after its shutdown reply is written** (MINOR-7): the reply is queued before the process may end,
+    and the outbound queue counts the body the sender holds (`Outbound.idle`). Test `Outbound`.
+  - **The leader's seam** (the leader design review, O4 §6.3, B13's `mapping.py`; Rule §2). The follower's joint-2 and
+    joint-3 windows end at tick 4095 (+π), where a limp V1 laid forward rests, and one tick further a single-turn servo
+    reads 0. The map takes every reading as the representative nearest its window's centre: unchanged for every tick
+    inside every window, and up to half a turn past either end it stays past THAT end — 0 on joint 2 is π plus one tick,
+    never −π, which the relay sent as the shoulder's goal 0 in one step (a full backward sweep, unguarded against the
+    camera tower) and the recorder kept as the action. Tests `Seam` (B13's module) and `RelayAtTheSeam`. The jump rule
+    the design review offers (a reading jumping more than 0.5 rad in 10 ms sends nothing) is NOT built: a new safety
+    rule awaiting the owner (O4 Q4).
+  - **A leader moving at the handover** (MINOR-6, not live at `Acceleration` 50): the bound is judged on the newest
+    reading at `teleop_on`, so the first relayed setpoint may lie further away by the leader's travel meanwhile (0.314
+    against 0.30 rad at 2 rad/s in the rig; up to v × 70 ms threaded). **Before any TELEOP cell moves to 254**, a
+    board-side soft entry or a re-check of the first relayed setpoint against the newest STATE is required (OD-E6).
+  - **`superseded`** (MINOR-8): a traj overtaken by a newer motion command, or fenced by a stop, answers `ok` with
+    `detail` 1 — **not executed, no `traj_done` follows** — a stopgap of the dev IPC, because a code of its own would
+    change the hashed schema and with it `native/firmware/core/generated/`. B18 gives it a non-displayed code (B18).
+  - **Smaller:** every op layout lives in `ipc.py` (outside the firmware's hash); a reply's sentence parameters ride
+    after its op payload as a `u16`-length JSON object; a PREPARE while ON is refused `bad_mode`; a board restart is
+    LOST `link_lost`, then `restart_hold` once the new session's boot names it; EOF from the engine ends the process (exit
+    0 after a session, 4 before one).
 - **dependsOn** [B13]. **externalGates** S11 (timer primitive) and S13c (latency) results inform the relay loop
   primitive; the slow-laptop runs happen in B17.
 - **layers** native-armlink, tests. **files.may** `native/armlink/**` (except `dfu.py`, B10's),
@@ -1645,7 +1690,13 @@ class per test module (`…RealProcess…`) with loose bounds (± 200 ms, p99 on
      `action_rad[1] == 3.30…`, written goal clamped).
   5. `LeaderNeverWritten::test_leader_sim_write_log_empty` after 60 s (injected) of teleop and every command.
   6. Suite time: `test_native_armlink_*` together take ≤ 90 s on CI's runner (recorded; part of the 6-minute budget of
-     §3).
+     §3). **Revision 11 (the coordinator's decision, 2026-12-12):** the 90 s apply to the arm-link LOGIC tests; the
+     classes whose name says `RealProcess` are excluded and held to 120 s of their own, each total reported.
+     `test_native_armlink_zz_suite_time.py` enforces both from the durations `unittest` records (Python ≥ 3.12; the
+     last arm-link module in discover's order; a partial run is skipped). Measured: locally logic ≈ 41 s and
+     RealProcess ≈ 30 s; main's CI run of 2026-12-12 took 76.9 s for B13's 228 arm-link tests that run in 22.7 s
+     locally (×3.4), so the logic total is expected near 135–140 s on CI — above 90 s, unless the simulator gets
+     faster or the budget moves (open, the coordinator's).
   7. Revision 6 (MD1/MD2/MD6), `test_native_armlink_setpoint.py`: `setpoint(q)` reaches the soft board as a rest frame
      (`v_ff` 0, `span_us` 0) and `setpoint(q, v_ff, span_s=1/30)` as one row whose goals follow the generator; a slope
      beyond V_j, a span outside 5–100 ms or a row that R4 would refuse reaches the board as a rest frame at the clamped
@@ -1874,7 +1925,11 @@ class per test module (`…RealProcess…`) with loose bounds (± 200 ms, p99 on
   SETPOINT2 (a new type id) under the N / N−1 rule. **Revision 7:** HELLO_ACK `features` (bit 0 `BP_TRACKER`,
   bit 1 `BP_FEATURE_ONBOARD_TELEOP`; a bootstrap field, frozen with HELLO_ACK at B01),
   CONFIG key 4 `TRACKER_SCALE_PCT`, the `setpoint_refused` rule numbers (0–5) and `I_SETPOINT`'s slope fields are
-  part of protocol 1 and IPC 1.
+  part of protocol 1 and IPC 1. **Revision 11 (B14's verification, MINOR-8):** before the freeze, split the schema
+  hash: the board family alone in the board's hash, an IPC hash of its own carried in `I_HELLO` — then move B14's op
+  layouts (`ipc.py`) and the sentence parameters into the IPC part, and give `superseded` (today `ok` with `detail` 1:
+  not executed, no `traj_done` follows) a non-displayed code of its own; none of that may touch the firmware's
+  generated files or its hash.
 - **dependsOn** [B10, B11, B12, B15, B16, B17]. **externalGates** Phase-2 and Phase-3 sign-offs recorded (ported guards,
   link loss, runaway, tracking, collision + O10, teleop lag/O8, update path, LEADER-LIMP).
   **releaseGate (not a merge gate) `OWNER-FW-CI`** (Q-B1, D-B18): when B18 merges — the protocol is then frozen and

@@ -168,6 +168,13 @@ mode the same way (HOLD in that cycle, later setpoints refused `latched`, in tel
   214 `lock` (FX-C9).
 - `teleop_on()` answers `teleop_prepare_stale` (65) for a PREPARE older than 10 s and `teleop_not_synced` (51) for a
   fresh PREPARE beyond 0.30 rad.
+- **`traj` answered `ok` with `detail` 1 means NOT EXECUTED, and no `traj_done` follows** (spec B revision 11, B14's
+  verification MINOR-8): a newer motion command overtook the message, or a stop the engine sent after it fenced it
+  before it reached the board. A stopgap of the dev IPC: B18 gives it a non-displayed code of its own. C treats it like
+  a refusal that shows nothing (the program's motion did not happen; the stop that caused it is C's own).
+- STOP, TORQUE_OFF, MODE HOLD and `teleop_off` reach the board within one cycle of their receipt, whatever request the
+  arm link is answering; their replies may overtake an earlier request's (C matches replies by request id). A motion
+  request C sent before one of them and that had not reached the board is answered and never sent (spec B revision 11).
 - Not displayed (C shows nothing for them; `codes.py` carries a `displayed` flag): exactly `empty_trajectory`,
   `traj_done`, `stop_done`, `probe_result`, `boot`, `leader_ok`, `ipc_overflow` and the probe sub-code `ok`. Every
   other code is displayed with its spec-B sentence (appendix protocol §4.1).

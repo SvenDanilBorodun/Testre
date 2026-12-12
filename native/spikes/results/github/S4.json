@@ -1,0 +1,80 @@
+{
+ "schema": "edubotics-spike-record/1",
+ "spike": "S4",
+ "record_id": "S4-github-20261212-10",
+ "context": {
+  "kind": "github",
+  "runner_image": "windows-2025-vs2026 20261207.335.1",
+  "os_build": "10.0.26100.33828",
+  "edition": "ServerDatacenter",
+  "user": "ebspike1",
+  "user_is_admin": false,
+  "integrity": "Medium",
+  "python": "3.13.18",
+  "commit": "2f42f6a74c875a0e7ce7dc9335d60606b0262a8e",
+  "defender_realtime": false
+ },
+ "checks": [
+  {
+   "id": "S4.standard_user",
+   "expected": "standard_user (no Administrators group in the token, Medium integrity)",
+   "observed": "standard_user",
+   "ok": true,
+   "detail": "user ebspike1; Administrators in token: no; integrity RID 0x2000"
+  },
+  {
+   "id": "S4.venv_install",
+   "expected": "pip install --require-hashes --only-binary :all: --no-deps of the S4 lock",
+   "observed": "installed",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "id": "S4.subset_green",
+   "expected": "every test of the listed subset passes over named pipes",
+   "observed": "138 passed, 0 failed, 0 errors, 0 skipped of 138 run (listed 138)",
+   "ok": true,
+   "detail": "[]"
+  },
+  {
+   "id": "S4.stop_deadline_holds",
+   "expected": "the tests that prove CODE_STOP_DEADLINE_S pass over named pipes",
+   "observed": "{\"test_code_program_stop.py::test_stop_deadline_is_the_sum_of_its_three_bounds\": \"passed\", \"test_code_program_stop.py::test_stop_returns_within_the_derived_deadline_and_releases_the_manager_when_the_runner_never_answers\": \"passed\"}",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "id": "S4.spike_completed",
+   "expected": "the spike ran to its end",
+   "observed": "completed",
+   "ok": true,
+   "detail": ""
+  }
+ ],
+ "metrics": {
+  "venv_install_seconds": 10.3,
+  "pytest": {
+   "rc": 0,
+   "seconds": 85.3,
+   "timed_out": false
+  },
+  "subset": {
+   "files": [
+    "test_code_rpc.py",
+    "test_code_rpc_register_object.py",
+    "test_code_rpc_stub_client.py",
+    "test_code_rpc_zeige_vars.py",
+    "test_code_program_stop.py"
+   ],
+   "excluded": {
+    "test_code_rpc.py::test_ungreeted_connections_are_capped_and_the_rest_closed_at_accept": "select.select on the client sockets: a named pipe has no socket descriptor",
+    "test_code_rpc.py::test_control_framing_round_trips_a_start_envelope_at_MAX_CODE_PROJECT_BYTES": "setsockopt(SO_SNDBUF) shrinks an AF_UNIX send buffer; a pipe's buffer is fixed when it is created (nOutBufferSize 65536)"
+   },
+   "ran": 138,
+   "listed": 138
+  },
+  "spike_seconds": 99.227
+ },
+ "verdict": "pass",
+ "failed_checks": []
+}

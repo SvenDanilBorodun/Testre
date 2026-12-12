@@ -380,11 +380,11 @@ C4-10c and C6-01b.
      (the site directories are added by each product process's bootstrap), so `import numpy` fails inside the sandbox
      — parity with today's runner, which has no pip.
   7. **The Java path compiles nothing of the product inside the sandbox, and no sandbox compile uses
-     `output-file-clash` (owner decision 2026-12-12; sandbox runs 48964016014, 48975347342 and 48985872451, spike
-     S-J).** The runner's own Java library (`RUN/java`: `Robot`, `RpcClient`, `EduJson`, `Launcher`, …) is compiled at
-     BUILD time, outside the sandbox, with the runner Dockerfile's `-Xlint:all -Werror`, and ships as classes next to
-     the jlinked runtime; inside the sandbox only the student's sources are compiled. Any `javac` run inside the
-     sandbox — the student compile and any smoke — leaves the `output-file-clash` lint out
+     `output-file-clash` (owner decision 2026-12-12; sandbox runs 48964016014, 48975347342, 48985872451 and
+     48994265357, spike S-J).** The runner's own Java library (`RUN/java`: `Robot`, `RpcClient`, `EduJson`,
+     `Launcher`, …) is compiled at BUILD time, outside the sandbox, with the runner Dockerfile's `-Xlint:all -Werror`,
+     and ships as classes next to the jlinked runtime; inside the sandbox only the student's sources are compiled. Any
+     `javac` run inside the sandbox — the student compile and any smoke — leaves the `output-file-clash` lint out
      (`-Xlint:all,-output-file-clash` wherever `-Xlint:all` is wanted, never a bare `-Xlint`, which javac's
      `Options.isLintSet` reads as all; the student compile's `-g` alone enables no lint; the runner's tree compiles
      with `-Xlint:all,-output-file-clash -Werror` and its `SmokeMain` passes, JDK 21, checked 2026-12-12). Why:
@@ -396,14 +396,22 @@ C4-10c and C6-01b.
      the run directory all changed nothing and S2's javac without the lint passed; MEASURED in run 48985872451: the
      runner's own flags fail inside the container with that error (`smoke_compiles_runner_flags`, `javac_verbose`)
      while `-Xlint:all,-output-file-clash -Werror` compiles (`smoke_compiles`), and the container may not list the
-     drive root (`real_path_probe`). **The same limit meets a student program — MEASURED in run 48985872451**
-     (`real_path_probe`, inside the container on a file of the run directory): Java's `Path.toRealPath()` raises
-     `AccessDeniedException`, `File.getCanonicalPath()` works, and Python's `os.path.realpath(strict=True)` and a
-     listing of the drive root raise `PermissionError` (Win32 error 5). Decided: a WRITTEN RESIDUAL of the sign-off
-     (C6-04), no German special sentence — the program fails like any program raising an exception (kind `other`, its
-     `[TECHNIK]` line naming `AccessDeniedException` or `PermissionError`), nothing in the robot API needs a real
-     path, and a dedicated sentence would explain a Windows internal a student cannot act on. Trigger to revisit: the
-     school-PC run or the pilot shows a student program meeting it.
+     drive root (`real_path_probe`). **The same limit meets a student program — MEASURED in runs 48985872451 and
+     48994265357** (`real_path_probe`, inside the container on a file of the run directory): Java's
+     `Path.toRealPath()` raises `AccessDeniedException`, `File.getCanonicalPath()` works, and Python's
+     `os.path.realpath(strict=True)` and a listing of the drive root raise `PermissionError` (Win32 error 5). Decided:
+     a WRITTEN RESIDUAL of the sign-off (C6-04), no German special sentence — the program fails like any program
+     raising an exception (kind `other`, its `[TECHNIK]` line naming `AccessDeniedException` or `PermissionError`),
+     nothing in the robot API needs a real path, and a dedicated sentence would explain a Windows internal a student
+     cannot act on. Trigger to revisit: the school-PC run or the pilot shows a student program meeting it. **A path's
+     text is the platform's own — MEASURED in run 48994265357** (`path_text_probe`, inside the container): Java's
+     `Path.of("/tmp/ordner/datei.txt")` is `\tmp\ordner\datei.txt` with `File.separator` `\`, Python's
+     `str(pathlib.Path("/tmp/ordner/datei.txt"))` the same, its `repr` `WindowsPath('/tmp/ordner/datei.txt')`. A
+     Java student therefore sees `\tmp\ordner\datei.txt` in a shown Path (`RpcClient` shows a Path as its own text),
+     a Python student `WindowsPath('/tmp/ordner/datei.txt')` (the stub shows a `pathlib` value through its `repr`,
+     with forward slashes), both correctly; every smoke or test that compares a path's text compares with
+     the platform's own (the runner's SmokeMain since attempt 6, which run 48985872451 failed on a literal `/`), and
+     C6-03's Windows port of `edubotics_debug.project_relpath` (its files.may, below) compares with `os.sep`.
   **The fallback is a runtime rule, not only an owner question.** `broker.py::self_test()` runs at
   every broker start: read one runtime file from inside a container, then one Python and one Java
   program through the whole path. When it fails on a PC (ACLs stripped, an application-control policy

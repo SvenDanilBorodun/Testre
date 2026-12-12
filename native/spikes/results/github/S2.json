@@ -1,0 +1,186 @@
+{
+ "schema": "edubotics-spike-record/1",
+ "spike": "S2",
+ "record_id": "S2-github-20261212-10",
+ "context": {
+  "kind": "github",
+  "runner_image": "windows-2025-vs2026 20261207.335.1",
+  "os_build": "10.0.26100.33828",
+  "edition": "ServerDatacenter",
+  "user": "ebspike1",
+  "user_is_admin": false,
+  "integrity": "Medium",
+  "python": "3.13.18",
+  "commit": "2f42f6a74c875a0e7ce7dc9335d60606b0262a8e",
+  "defender_realtime": false
+ },
+ "checks": [
+  {
+   "id": "S2.standard_user",
+   "expected": "standard_user (no Administrators group in the token, Medium integrity)",
+   "observed": "standard_user",
+   "ok": true,
+   "detail": "user ebspike1; Administrators in token: no; integrity RID 0x2000"
+  },
+  {
+   "id": "S2.appcontainer_profile",
+   "expected": "created or reused by a standard user",
+   "observed": "created",
+   "ok": true,
+   "detail": "package SID S-1-15-2-989179720-97709072-3937194476-2192460978-738080927-753778374-1372690867"
+  },
+  {
+   "id": "S2.jdk_ready",
+   "expected": "the pinned JDK downloaded, sha256 checked, unpacked",
+   "observed": "jdk-21.0.13.1+2 fetched and unpacked in 5 s",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "id": "S2.window_station",
+   "expected": "recorded (session, station, desktop, whether interactive, both DACLs)",
+   "observed": "session 0, station Service-0x0-29be90$ (not interactive), desktop Default, logon SID S-1-5-5-0-2735757",
+   "ok": null,
+   "detail": "{\"station_dacl\": \"D:(A;;DCLCSWWPDTSDRCWDWO;;;S-1-5-21-305700462-3032579219-2959144209-1003)(A;OINPIO;CCDCLCSWDTLOSDRCWDWO;;;S-1-5-21-305700462-3032579219-2959144209-1003)(A;;CR;;;BA)(A;OINPIO;CCDTLO;;;BA)\", \"desktop_dacl\": \"D:(A;;CCDCLCSWDTLOSDRCWDWO;;;S-1-5-21-305700462-3032579219-2959144209-1003)(A;;CCDTLO;;;BA)\"}"
+  },
+  {
+   "id": "S2.window_station_package_rights",
+   "expected": "recorded (the package SIDs' own rights on the station and the desktop, before any grant)",
+   "observed": "station: ALL APPLICATION PACKAGES none, ALL RESTRICTED APPLICATION PACKAGES none; desktop: ALL APPLICATION PACKAGES none, ALL RESTRICTED APPLICATION PACKAGES none",
+   "ok": null,
+   "detail": ""
+  },
+  {
+   "id": "S2.user32_control_before_grant",
+   "expected": "recorded (a process that loads user32 on session 0's service station: 0xC0000142 or 'DLL initialization routine failed' expected)",
+   "observed": "exited 0xC0000142; no output",
+   "ok": null,
+   "detail": ""
+  },
+  {
+   "id": "S2.window_station_grant",
+   "expected": "recorded (ALL APPLICATION PACKAGES and ALL RESTRICTED APPLICATION PACKAGES get 0x20123 on the station and 0x200c7 on the desktop)",
+   "observed": "granted: station Service-0x0-29be90$ 0x20123; desktop Default 0x200c7",
+   "ok": null,
+   "detail": ""
+  },
+  {
+   "id": "S2.user32_control_after_grant",
+   "expected": "recorded (the same start after the grant)",
+   "observed": "started: exit 0, 'version' written",
+   "ok": null,
+   "detail": ""
+  },
+  {
+   "id": "S2.user32_available",
+   "expected": "user32 initialises in the AppContainer on this window station (GitHub: the control start succeeds, before the grant or after it); otherwise the checks that need user32 judged nothing",
+   "observed": "started after the grant",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "id": "S2.java_starts_bare",
+   "expected": "recorded (no flags, the user's own TEMP)",
+   "observed": "exited 0x00000000; OpenJDK Runtime Environment Temurin-21.0.13.1+2 (build 21.0.13.1+2-LTS)\nOpenJDK 64-Bit Server VM Temurin-21.0.13.1+2 (build 21.0.13.1+2-LTS, mixed mode, sharing)",
+   "ok": null,
+   "detail": ""
+  },
+  {
+   "id": "S2.java_starts",
+   "expected": "java -version exits 0 in the AppContainer",
+   "observed": "exited 0x00000000; OpenJDK Runtime Environment Temurin-21.0.13.1+2 (build 21.0.13.1+2-LTS)\nOpenJDK 64-Bit Server VM Temurin-21.0.13.1+2 (build 21.0.13.1+2-LTS, mixed mode, sharing)",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "id": "S2.java_starts_with_ui_limits",
+   "expected": "recorded (the product's job: every JOB_OBJECT_UILIMIT_*, spec C C6-03 item 4)",
+   "observed": "exited 0x00000000; OpenJDK Runtime Environment Temurin-21.0.13.1+2 (build 21.0.13.1+2-LTS)\nOpenJDK 64-Bit Server VM Temurin-21.0.13.1+2 (build 21.0.13.1+2-LTS, mixed mode, sharing)",
+   "ok": null,
+   "detail": ""
+  },
+  {
+   "id": "S2.javac_compiles",
+   "expected": "javac compiles in the AppContainer and the program prints UTF-8",
+   "observed": "javac rc 0; program printed „Größe ok“",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "id": "S2.no_hsperf_tmp_failure",
+   "expected": "exit 0 and no JVM warning about PerfData or tmp",
+   "observed": "rc 0; 0 warning line(s)",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "id": "S2.javac_error_text",
+   "expected": "javac's real report: Broken.java:<n>: error: cannot find symbol + symbol:",
+   "observed": "rc 1; Broken.java:3: error: cannot find symbol; symbol line yes",
+   "ok": true,
+   "detail": "Broken.java:3: error: cannot find symbol\r\n        undefinedName();\r\n        ^\r\n  symbol:   method undefinedName()\r\n  location: class Broken\r\n1 error\r\n"
+  },
+  {
+   "id": "S2.javac_error_text_default_locale",
+   "expected": "recorded (javac in this machine's language; spec C passes -J-Duser.language=en)",
+   "observed": "Broken.java:3: error: cannot find symbol",
+   "ok": null,
+   "detail": ""
+  },
+  {
+   "id": "S2.jit_active",
+   "expected": "mixed mode and compiled methods of a hot loop",
+   "observed": "mixed mode yes; 165 compilation lines",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "id": "S2.win32k_lockdown",
+   "expected": "recorded (the decided fix: keep the Win32k lockdown off if it breaks the JVM)",
+   "observed": "exited 0xC0000142; no output",
+   "ok": null,
+   "detail": ""
+  },
+  {
+   "id": "S2.window_station_restored",
+   "expected": "the grant undone: the station and the desktop have the DACL they had before the run",
+   "observed": "station restored; desktop restored",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "id": "S2.profile_deleted",
+   "expected": "recorded (cleanup)",
+   "observed": "deleted",
+   "ok": null,
+   "detail": ""
+  },
+  {
+   "id": "S2.spike_completed",
+   "expected": "the spike ran to its end",
+   "observed": "completed",
+   "ok": true,
+   "detail": ""
+  }
+ ],
+ "metrics": {
+  "window_station": {
+   "session": 0,
+   "station": "Service-0x0-29be90$",
+   "desktop": "Default",
+   "interactive": false,
+   "logon_sid": "S-1-5-5-0-2735757",
+   "station_dacl": "D:(A;;DCLCSWWPDTSDRCWDWO;;;S-1-5-21-305700462-3032579219-2959144209-1003)(A;OINPIO;CCDCLCSWDTLOSDRCWDWO;;;S-1-5-21-305700462-3032579219-2959144209-1003)(A;;CR;;;BA)(A;OINPIO;CCDTLO;;;BA)",
+   "desktop_dacl": "D:(A;;CCDCLCSWDTLOSDRCWDWO;;;S-1-5-21-305700462-3032579219-2959144209-1003)(A;;CCDTLO;;;BA)"
+  },
+  "program_first_line_ms": 77.2,
+  "hot_loop_ms": {
+   "jit": 87,
+   "xint": 1555,
+   "iterations": 50000000
+  },
+  "spike_seconds": 9.212
+ },
+ "verdict": "pass",
+ "failed_checks": []
+}

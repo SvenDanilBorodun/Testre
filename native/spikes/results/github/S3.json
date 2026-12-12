@@ -1,0 +1,239 @@
+{
+ "schema": "edubotics-spike-record/1",
+ "spike": "S3",
+ "record_id": "S3-github-20261212-10",
+ "context": {
+  "kind": "github",
+  "runner_image": "windows-2025-vs2026 20261207.335.1",
+  "os_build": "10.0.26100.33828",
+  "edition": "ServerDatacenter",
+  "user": "ebspike1",
+  "user_is_admin": false,
+  "integrity": "Medium",
+  "python": "3.13.18",
+  "commit": "2f42f6a74c875a0e7ce7dc9335d60606b0262a8e",
+  "defender_realtime": false
+ },
+ "checks": [
+  {
+   "id": "S3.standard_user",
+   "expected": "standard_user (no Administrators group in the token, Medium integrity)",
+   "observed": "standard_user",
+   "ok": true,
+   "detail": "user ebspike1; Administrators in token: no; integrity RID 0x2000"
+  },
+  {
+   "id": "S3.spike_in_a_job",
+   "expected": "recorded (a scheduled task runs in a job)",
+   "observed": "True",
+   "ok": null,
+   "detail": ""
+  },
+  {
+   "id": "S3.process_memory_limit_trips",
+   "expected": "a 256 MB limit stops the allocation and is reported on the port",
+   "observed": "stopped by MemoryError at 240 MB; port: ['exit_process', 'new_process', 'process_memory_limit']",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "id": "S3.job_memory_limit_trips",
+   "expected": "a 256 MB limit stops the allocation and is reported on the port",
+   "observed": "stopped by MemoryError at 240 MB; port: ['exit_process', 'job_memory_limit', 'new_process']",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "id": "S3.active_process_limit_trips",
+   "expected": "the third process of a 2-process job is refused and reported",
+   "observed": "['started', 'refused: OSError 1816']; port: ['active_process_limit', 'exit_process', 'new_process']",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "id": "S3.cpu_rate_limit_trips",
+   "expected": "a hard cap of 10 % holds the busy load",
+   "observed": "capped 0.102 of the machine, uncapped 0.965, cap 0.10",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "id": "S3.tick_30hz_capped_normal",
+   "expected": "recorded (the configuration before the 2026-12-12 decision: the tick and the capped load both NORMAL; bound 2000 us p99)",
+   "observed": "p99 15928.0 us, max 27518.8 us",
+   "ok": null,
+   "detail": "tick normal, load normal"
+  },
+  {
+   "id": "S3.tick_priority_classes",
+   "expected": "recorded (tick NORMAL; load NORMAL, and BELOW_NORMAL in the decided setup)",
+   "observed": "spike normal; uncapped: tick normal, load normal; capped: tick normal, load normal; capped_below_normal: tick normal, load below_normal",
+   "ok": null,
+   "detail": ""
+  },
+  {
+   "id": "S3.tick_30hz_under_cpu_cap",
+   "expected": "the decided setup (spec C, C6-03): a 30 Hz tick at NORMAL beside the student's job at BELOW_NORMAL under the 10 % cap, p99 lateness <= 2000 us",
+   "observed": "p99 662.3 us, max 3038.9 us",
+   "ok": true,
+   "detail": "tick normal, load below_normal; capped 0.101 of the machine, uncapped 0.965, cap 0.10"
+  },
+  {
+   "id": "S3.ui_readclipboard",
+   "expected": "refused inside the job (judged where the broker itself could)",
+   "observed": "worker: not read (formats 0, error 5); broker: not read (formats 0, error 1168) (the broker could not do it either)",
+   "ok": null,
+   "detail": ""
+  },
+  {
+   "id": "S3.ui_globalatoms",
+   "expected": "refused inside the job (judged where the broker itself could)",
+   "observed": "worker: not found 2; broker: found",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "id": "S3.ui_systemparameters",
+   "expected": "refused inside the job (judged where the broker itself could)",
+   "observed": "worker: refused 5; broker: refused 1459 (the broker could not do it either)",
+   "ok": null,
+   "detail": ""
+  },
+  {
+   "id": "S3.nesting_plain",
+   "expected": "recorded (the decided fix: nesting with UI limits failing is recorded)",
+   "observed": "nested",
+   "ok": null,
+   "detail": ""
+  },
+  {
+   "id": "S3.nesting_ui_inner",
+   "expected": "recorded (the decided fix: nesting with UI limits failing is recorded)",
+   "observed": "nested",
+   "ok": null,
+   "detail": ""
+  },
+  {
+   "id": "S3.nesting_ui_outer",
+   "expected": "recorded (the decided fix: nesting with UI limits failing is recorded)",
+   "observed": "nested",
+   "ok": null,
+   "detail": ""
+  },
+  {
+   "id": "S3.kill_on_close",
+   "expected": "the child and the grandchild are gone within 3 s of the stand-in",
+   "observed": "{\"child\": true, \"grandchild\": true}",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "id": "S3.spike_completed",
+   "expected": "the spike ran to its end",
+   "observed": "completed",
+   "ok": true,
+   "detail": ""
+  }
+ ],
+ "metrics": {
+  "cpu_share": {
+   "uncapped": 0.9651,
+   "capped": 0.1023,
+   "capped_below_normal": 0.101
+  },
+  "tick": {
+   "uncapped": {
+    "primitive": "sleep",
+    "period_ms": 33.3333,
+    "setup": {
+     "state": "optout_timer_1ms",
+     "time_begin_period_1": 0,
+     "optout_set": true,
+     "optout_set_error": 0,
+     "optout_readback": {
+      "control": 5,
+      "state": 0
+     },
+     "optout_readback_error": 0
+    },
+    "n": 900,
+    "p50_us": 6586.3,
+    "p99_us": 24438.7,
+    "max_us": 30160.5,
+    "late_over_period": 900
+   },
+   "capped": {
+    "primitive": "sleep",
+    "period_ms": 33.3333,
+    "setup": {
+     "state": "optout_timer_1ms",
+     "time_begin_period_1": 0,
+     "optout_set": true,
+     "optout_set_error": 0,
+     "optout_readback": {
+      "control": 5,
+      "state": 0
+     },
+     "optout_readback_error": 0
+    },
+    "n": 900,
+    "p50_us": 364.4,
+    "p99_us": 15928.0,
+    "max_us": 27518.8,
+    "late_over_period": 900
+   },
+   "capped_below_normal": {
+    "primitive": "sleep",
+    "period_ms": 33.3333,
+    "setup": {
+     "state": "optout_timer_1ms",
+     "time_begin_period_1": 0,
+     "optout_set": true,
+     "optout_set_error": 0,
+     "optout_readback": {
+      "control": 5,
+      "state": 0
+     },
+     "optout_readback_error": 0
+    },
+    "n": 900,
+    "p50_us": 341.2,
+    "p99_us": 662.3,
+    "max_us": 3038.9,
+    "late_over_period": 900
+   }
+  },
+  "priority_classes": {
+   "spike": "normal",
+   "uncapped": {
+    "tick": "normal",
+    "load": "normal"
+   },
+   "capped": {
+    "tick": "normal",
+    "load": "normal"
+   },
+   "capped_below_normal": {
+    "tick": "normal",
+    "load": "below_normal"
+   }
+  },
+  "ui": {
+   "worker": {
+    "mode": "ui",
+    "clipboard": "not read (formats 0, error 5)",
+    "atom": "not found 2",
+    "sysparam": "refused 5"
+   },
+   "broker": {
+    "mode": "ui",
+    "clipboard": "not read (formats 0, error 1168)",
+    "atom": "found",
+    "sysparam": "refused 1459"
+   }
+  },
+  "spike_seconds": 134.06
+ },
+ "verdict": "pass",
+ "failed_checks": []
+}

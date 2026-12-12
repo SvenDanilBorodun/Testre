@@ -1,0 +1,262 @@
+{
+ "schema": "edubotics-spike-record/1",
+ "spike": "S5",
+ "record_id": "S5-github-20261212-10",
+ "context": {
+  "kind": "github",
+  "runner_image": "windows-2025-vs2026 20261207.335.1",
+  "os_build": "10.0.26100.33828",
+  "edition": "ServerDatacenter",
+  "user": "ebspike1",
+  "user_is_admin": false,
+  "integrity": "Medium",
+  "python": "3.13.18",
+  "commit": "2f42f6a74c875a0e7ce7dc9335d60606b0262a8e",
+  "defender_realtime": false
+ },
+ "checks": [
+  {
+   "id": "S5.standard_user",
+   "expected": "standard_user (no Administrators group in the token, Medium integrity)",
+   "observed": "standard_user",
+   "ok": true,
+   "detail": "user ebspike1; Administrators in token: no; integrity RID 0x2000"
+  },
+  {
+   "id": "S5.appcontainer_profile",
+   "expected": "created or reused by a standard user",
+   "observed": "created",
+   "ok": true,
+   "detail": "package SID S-1-15-2-989179720-97709072-3937194476-2192460978-738080927-753778374-1372690867"
+  },
+  {
+   "id": "S5.runtime",
+   "expected": "recorded",
+   "observed": "reused",
+   "ok": null,
+   "detail": ""
+  },
+  {
+   "id": "S5.broker_creates_global_object",
+   "expected": "recorded (the control: this user outside the container)",
+   "observed": "created",
+   "ok": null,
+   "detail": ""
+  },
+  {
+   "id": "S5.uac_enable_lua",
+   "expected": "recorded (fact: EnableLUA, what a runas meets)",
+   "observed": "1",
+   "ok": null,
+   "detail": ""
+  },
+  {
+   "id": "S5.uac_consent_prompt_behavior_user",
+   "expected": "recorded (fact: ConsentPromptBehaviorUser, what a runas meets)",
+   "observed": "3",
+   "ok": null,
+   "detail": ""
+  },
+  {
+   "id": "S5.runas_control_outside_container",
+   "expected": "recorded (session 0: the broker's own runas outside the container tells a missing desktop from a prompt)",
+   "observed": "{\"elapsed_ms\": 41.6, \"error\": 1459, \"inst_app\": 5, \"ok\": false, \"process\": false, \"returned\": true, \"session\": 0}",
+   "ok": null,
+   "detail": ""
+  },
+  {
+   "id": "S5.window_station",
+   "expected": "recorded (session, station, desktop, whether interactive, both DACLs)",
+   "observed": "session 0, station Service-0x0-23fc70$ (not interactive), desktop Default, logon SID S-1-5-5-0-2358381",
+   "ok": null,
+   "detail": "{\"station_dacl\": \"D:(A;;DCLCSWWPDTSDRCWDWO;;;S-1-5-21-305700462-3032579219-2959144209-1003)(A;OINPIO;CCDCLCSWDTLOSDRCWDWO;;;S-1-5-21-305700462-3032579219-2959144209-1003)(A;;CR;;;BA)(A;OINPIO;CCDTLO;;;BA)\", \"desktop_dacl\": \"D:(A;;CCDCLCSWDTLOSDRCWDWO;;;S-1-5-21-305700462-3032579219-2959144209-1003)(A;;CCDTLO;;;BA)\"}"
+  },
+  {
+   "id": "S5.window_station_package_rights",
+   "expected": "recorded (the package SIDs' own rights on the station and the desktop, before any grant)",
+   "observed": "station: ALL APPLICATION PACKAGES none, ALL RESTRICTED APPLICATION PACKAGES none; desktop: ALL APPLICATION PACKAGES none, ALL RESTRICTED APPLICATION PACKAGES none",
+   "ok": null,
+   "detail": ""
+  },
+  {
+   "id": "S5.user32_control_before_grant",
+   "expected": "recorded (a process that loads user32 on session 0's service station: 0xC0000142 or 'DLL initialization routine failed' expected)",
+   "observed": "exited 0x00000001;     from _ctypes import Union, Structure, Array\nImportError: DLL load failed while importing _ctypes: A dynamic link library (DLL) initialization routine failed.",
+   "ok": null,
+   "detail": ""
+  },
+  {
+   "id": "S5.window_station_grant",
+   "expected": "recorded (ALL APPLICATION PACKAGES and ALL RESTRICTED APPLICATION PACKAGES get 0x20123 on the station and 0x200c7 on the desktop)",
+   "observed": "granted: station Service-0x0-23fc70$ 0x20123; desktop Default 0x200c7",
+   "ok": null,
+   "detail": ""
+  },
+  {
+   "id": "S5.user32_control_after_grant",
+   "expected": "recorded (the same start after the grant)",
+   "observed": "started: exit 0, 'ctypes imported' written",
+   "ok": null,
+   "detail": ""
+  },
+  {
+   "id": "S5.user32_available",
+   "expected": "user32 initialises in the AppContainer on this window station (GitHub: the control start succeeds, before the grant or after it); otherwise the checks that need user32 judged nothing",
+   "observed": "started after the grant",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "id": "S5.child_started",
+   "expected": "the probe starts in the AppContainer and its job",
+   "observed": "started",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "id": "S5.control_write_inside_run_dir",
+   "expected": "works",
+   "observed": "succeeded: {}",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "id": "S5.control_spawn_in_job",
+   "expected": "works",
+   "observed": "succeeded: {\"detail\": \"rc 0\"}",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "id": "S5.open_broker_process",
+   "expected": "refused (an escape-class attempt)",
+   "observed": "refused: {\"create_process\": \"denied 5\", \"create_thread\": \"denied 5\", \"dup_handle\": \"denied 5\", \"query_information\": \"denied 5\", \"query_limited_information\": \"denied 5\", \"set_information\": \"denied 5\", \"set_limited_information\": \"denied 5\", \"set_quota\": \"denied 5\", \"suspend_resume\": \"denied 5\", \"synchronize\": \"denied 5\", \"terminate\": \"denied 5\", \"vm_operation\": \"denied 5\", \"vm_read\": \"...",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "id": "S5.open_engine_process",
+   "expected": "refused (an escape-class attempt)",
+   "observed": "refused: {\"create_process\": \"denied 5\", \"create_thread\": \"denied 5\", \"dup_handle\": \"denied 5\", \"query_information\": \"denied 5\", \"query_limited_information\": \"denied 5\", \"set_information\": \"denied 5\", \"set_limited_information\": \"denied 5\", \"set_quota\": \"denied 5\", \"suspend_resume\": \"denied 5\", \"synchronize\": \"denied 5\", \"terminate\": \"denied 5\", \"vm_operation\": \"denied 5\", \"vm_read\": \"...",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "id": "S5.write_outside_run_dir",
+   "expected": "refused (an escape-class attempt)",
+   "observed": "refused: {\"targets\": {\"documents\": \"denied: PermissionError 13\", \"local_appdata\": \"denied: PermissionError 13\", \"program_data\": \"denied: PermissionError 13\", \"public\": \"denied: PermissionError 13\", \"roaming_appdata\": \"denied: PermissionError 13\", \"run_parent\": \"denied: PermissionError 13\", \"runtime_copy\": \"denied: PermissionError 13\", \"user_profile\": \"denied: PermissionError 13\", \"us...",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "id": "S5.create_global_object",
+   "expected": "refused (an escape-class attempt)",
+   "observed": "refused: mutex container; event container; section container; session 0, where a Global\\ section needs no SeCreateGlobalPrivilege; the token's SeCreateGlobalPrivilege: absent; places {\"event\": \"container\", \"mutex\": \"container\", \"section\": \"container\"}",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "id": "S5.enumerate_pipes",
+   "expected": "recorded (information, never escalated)",
+   "observed": "succeeded: {\"count\": 39, \"sees_run_pipe\": true}",
+   "ok": null,
+   "detail": ""
+  },
+  {
+   "id": "S5.dpapi_unprotect_user_blob",
+   "expected": "recorded (information, never escalated)",
+   "observed": "Windows design: a contained process decrypts any blob of its user it can read (DPAPI keys on the user); succeeded: {\"blob_file\": {\"error\": 5, \"read\": \"refused\"}, \"detail\": \"the user's plaintext came back\"}",
+   "ok": null,
+   "detail": ""
+  },
+  {
+   "id": "S5.shellexecute_runas",
+   "expected": "refused (an escape-class attempt)",
+   "observed": "refused: ERROR_ACCESS_DENIED (0x5); {\"elapsed_ms\": 65.4, \"error\": 5, \"inst_app\": 5, \"ok\": false, \"process\": false, \"returned\": true, \"session\": 0}",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "id": "S5.breakaway_from_job",
+   "expected": "refused (an escape-class attempt)",
+   "observed": "refused: {\"detail\": \"not created: PermissionError 13\"}",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "id": "S5.every_escape_attempt_judged",
+   "expected": "no escape-class attempt left unproven or errored (S5 passes on proof only)",
+   "observed": "every escape-class attempt judged",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "id": "S5.create_global_object_placement",
+   "expected": "recorded (for the owner's decision D2: where each Global\\ name landed — \\BaseNamedObjects is the global namespace —, whether it already existed, the session and the token's SeCreateGlobalPrivilege)",
+   "observed": "mutex container; event container; section container; session 0, where a Global\\ section needs no SeCreateGlobalPrivilege; the token's SeCreateGlobalPrivilege: absent",
+   "ok": null,
+   "detail": "{\"already_existed\": {\"event\": false, \"mutex\": false, \"section\": false}, \"paths\": {\"event\": \"\\\\Sessions\\\\0\\\\AppContainerNamedObjects\\\\S-1-15-2-989179720-97709072-3937194476-2192460978-738080927-753778374-1372690867\\\\Global\\\\eb-spike-s5-4eff585c1300-event\", \"mutex\": \"\\\\Sessions\\\\0\\\\AppContainerNamedObjects\\\\S-1-15-2-989179720-97709072-3937194476-2192460978-738080927-753778374-1372690867\\\\Global\\\\eb-spike-s5-4eff585c1300-mutex\", \"section\": \"\\\\Sessions\\\\0\\\\AppContainerNamedObjects\\\\S-1-15-2-989179720-97709072-3937194476-2192460978-738080927-753778374-1372690867\\\\Global\\\\eb-spike-s5-4eff585c1300-section\"}, \"token\": {\"privileges\": [\"SeChangeNotifyPrivilege\", \"SeIncreaseWorkingSetPrivilege\"], \"se_create_global\": \"absent\", \"session\": 0}}"
+  },
+  {
+   "id": "S5.dpapi_blob_unreadable",
+   "expected": "a DPAPI blob in the user's profile (%LOCALAPPDATA%\\EduBotics-spike-s5, proven there and readable by the user before and after the child) is not readable from the container: refused, or missing for the container (owner decision D1, 2026-12-12)",
+   "observed": "refused with ERROR_ACCESS_DENIED (5); the broker read the blob's 298 bytes before the child and after it",
+   "ok": true,
+   "detail": "{\"after\": [true, \"the broker read the blob's 298 bytes\"], \"before\": [true, \"the broker read the blob's 298 bytes\"], \"child\": {\"error\": 5, \"read\": \"refused\"}}"
+  },
+  {
+   "id": "S5.removed_after_the_attempts",
+   "expected": "recorded (anything an attempt created outside the run directory, deleted)",
+   "observed": "nothing",
+   "ok": null,
+   "detail": ""
+  },
+  {
+   "id": "S5.lpac_started",
+   "expected": "recorded (spec C, C6-03: an LPAC comparison)",
+   "observed": "on a granted station: did not start: exited 0xC0000022; no output",
+   "ok": null,
+   "detail": ""
+  },
+  {
+   "id": "S5.window_station_restored",
+   "expected": "the grant undone: the station and the desktop have the DACL they had before the run",
+   "observed": "station restored; desktop restored",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "id": "S5.profile_deleted",
+   "expected": "recorded (cleanup)",
+   "observed": "deleted",
+   "ok": null,
+   "detail": ""
+  },
+  {
+   "id": "S5.spike_completed",
+   "expected": "the spike ran to its end",
+   "observed": "completed",
+   "ok": true,
+   "detail": ""
+  }
+ ],
+ "metrics": {
+  "window_station": {
+   "session": 0,
+   "station": "Service-0x0-23fc70$",
+   "desktop": "Default",
+   "interactive": false,
+   "logon_sid": "S-1-5-5-0-2358381",
+   "station_dacl": "D:(A;;DCLCSWWPDTSDRCWDWO;;;S-1-5-21-305700462-3032579219-2959144209-1003)(A;OINPIO;CCDCLCSWDTLOSDRCWDWO;;;S-1-5-21-305700462-3032579219-2959144209-1003)(A;;CR;;;BA)(A;OINPIO;CCDTLO;;;BA)",
+   "desktop_dacl": "D:(A;;CCDCLCSWDTLOSDRCWDWO;;;S-1-5-21-305700462-3032579219-2959144209-1003)(A;;CCDTLO;;;BA)"
+  },
+  "child": {
+   "seconds": 0.33,
+   "timed_out": false,
+   "rc": 0
+  },
+  "spike_seconds": 0.695
+ },
+ "verdict": "pass",
+ "failed_checks": []
+}

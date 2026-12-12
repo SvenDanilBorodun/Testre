@@ -106,6 +106,58 @@ describe('unknown numbers (T2-5)', () => {
   });
 });
 
+// F1 (2026-12-11): a dataset a hard end left with its crash marker. Since every
+// episode is checkpointed it is usually intact; „Reparieren" makes the robot
+// judge it and, where needed, rebuild its last consistent state.
+describe('„Reparieren" on the crashed card (F1)', () => {
+  const ID = 'lena/omx_f_k';
+  const crashed = (hub) => ({
+    id: ID, ns: 'lena', name: 'omx_f_k',
+    local: { id: ID, state: 'in_session', meta_digest: 'd', total_episodes: 5 },
+    hub: hub ? { id: ID, head: 'h', total_episodes: 4 } : null,
+    sync: hub ? { state: 'current', head: 'h' } : { state: 'local', head: null },
+  });
+  const ctx = (patch = {}) => ({
+    own: 'lena', ownerNames: {}, busyKinds: [], job: null, uploadPct: null, stateSeen: true,
+    lib: { stamps: { [ID]: 1 }, entrySeq: { [ID]: 2 } }, inSync: true, ...patch,
+  });
+
+  it('is the first action, with or without a hub copy, and needs no Hugging Face token', () => {
+    const plain = cardModel(crashed(false), ctx({ inSync: false }));
+    expect(plain.kind).toBe('crashed');
+    expect(plain.actions.map((a) => a.id)).toEqual(['repair', 'delete_whole']);
+    expect(plain.actions[0]).toMatchObject({ label: COPY.card.repair, variant: 'primary', title: COPY.card.repairTitle });
+    expect(plain.actions[0].disabled).toBeFalsy();
+    expect(cardModel(crashed(true), ctx()).actions.map((a) => a.id)).toEqual(['repair', 'load_online', 'delete_whole']);
+  });
+
+  it('the crashed line names it', () => {
+    expect(COPY.card.repair).toBe('Reparieren');
+    expect(COPY.card.crashed).toContain('„Reparieren“');
+  });
+
+  it('a running repair shows its progress instead of the crashed line and its actions', () => {
+    const m = cardModel(crashed(true), ctx({
+      busyKinds: ['edit'], job: { job_id: 'j', op: 'repair', state: 'running', stage: 'copy', done: 1, total: 4 },
+    }));
+    expect(m.kind).toBe('busy');
+    expect(m.actions).toEqual([]);
+    expect(m.progress).toMatchObject({ label: COPY.card.repairing, pct: 25, cancel: null });
+    expect(m.hint.text).not.toBe(COPY.card.crashed);
+  });
+
+  it('the robot\'s own check at boot (an edit lease, no job of this page) shows „Wird bearbeitet"', () => {
+    const m = cardModel(crashed(false), ctx({ busyKinds: ['edit'] }));
+    expect(m.kind).toBe('busy');
+    expect(m.progress.label).toBe(COPY.card.editing);
+  });
+
+  it('the contract carries the action and its job', () => {
+    expect(CONTRACT.ACTIONS).toContain('repair');
+    expect(CONTRACT.JOB_OPS).toContain('repair');
+  });
+});
+
 describe('the shared contract (§J.2)', () => {
   it('carries the codes and states the page switches on', () => {
     expect(CONTRACT.HTTP_PORT).toBe(8095);

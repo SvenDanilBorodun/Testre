@@ -135,7 +135,11 @@ const DATEN_COPY = deepFreeze({
     mergePick: 'Zum Zusammenführen auswählen',
     mergePickBlocked: 'Erst laden',
     refreshing: 'Wird aktualisiert …',
-    crashed: 'Die Aufnahme wurde unterbrochen und nicht sauber beendet. Ansehen, Bearbeiten und Hochladen gehen nicht.',
+    crashed: 'Die Aufnahme wurde unterbrochen und nicht sauber beendet. Ansehen, Bearbeiten und Hochladen gehen erst wieder nach „Reparieren“.',
+    // F1 (2026-12-11): the robot judges the dataset and rebuilds its last consistent state
+    repair: 'Reparieren',
+    repairTitle: 'Stellt den letzten sauber gespeicherten Stand wieder her. Was bei der Unterbrechung nicht mehr fertig gespeichert wurde, ist verloren.',
+    repairing: 'Wird repariert …',
     deleteWhole: 'Ganzen Datensatz löschen',
     incomplete: 'Unvollständig – die Aufnahme wurde unterbrochen.',
     old_format: 'Altes Format (v2.1) – kann hier nicht angesehen werden.',
@@ -397,6 +401,8 @@ const DATEN_COPY = deepFreeze({
     splitTitle: 'Datensatz wird aufgeteilt …',
     splitSteps: ['Daten aufteilen', 'Videos kopieren – ohne Qualitätsverlust', 'Beide Teile prüfen'],
     deleteDatasetTitle: 'Datensatz wird gelöscht …',
+    repairTitle: 'Datensatz wird repariert …',
+    repairSteps: ['Lesbare Episoden finden', 'Daten und Videos neu schreiben – ohne Qualitätsverlust', 'Ergebnis prüfen'],
   },
 
   confirm: {
@@ -510,6 +516,9 @@ const DATEN_COPY = deepFreeze({
     mergedAction: 'Ansehen',
     datasetDeleted: 'Gelöscht. {size} sind wieder frei.',
     datasetDeletedNoSize: 'Gelöscht.',
+    repaired: '„{name}“ ist repariert und hat jetzt {kept}. Nicht mehr lesbar und entfernt: {lost} aus der unterbrochenen Aufnahme.',
+    repairedKept: '„{name}“ ist repariert und hat jetzt {kept}.',
+    repairedIntact: '„{name}“ ist wieder in Ordnung. Nur die Episode, die bei der Unterbrechung lief, fehlt.',
   },
 
   marks: {

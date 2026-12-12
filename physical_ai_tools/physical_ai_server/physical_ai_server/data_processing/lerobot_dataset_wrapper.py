@@ -82,6 +82,17 @@ def _apply_edubotics_defaults(kwargs: dict) -> dict:
     return kwargs
 
 
+# The PUBLIC write settings a dataset is made, opened or resumed with. reopen()
+# resumes with exactly these, so a checkpoint never changes the session's codec
+# or encoder (LeRobot's own resume() defaults to libsvtav1 without streaming).
+_WRITE_SETTINGS = ('vcodec', 'streaming_encoding', 'encoder_queue_maxsize', 'encoder_threads',
+                   'batch_encoding_size')
+
+
+def _write_settings(kwargs: dict) -> dict:
+    return {k: kwargs[k] for k in _WRITE_SETTINGS if k in kwargs}
+
+
 class LeRobotDatasetWrapper(LeRobotDataset):
     """LeRobotDataset with EduBotics recording defaults pre-applied.
 
@@ -92,13 +103,34 @@ class LeRobotDatasetWrapper(LeRobotDataset):
 
     def __init__(self, *args, **kwargs):
         _apply_edubotics_defaults(kwargs)
+        self._edubotics_write = _write_settings(kwargs)
         super().__init__(*args, **kwargs)
         self._robot_type = 'default'
 
     @classmethod
     def create(cls, *args, **kwargs):
         _apply_edubotics_defaults(kwargs)
-        return super().create(*args, **kwargs)
+        obj = super().create(*args, **kwargs)
+        obj._edubotics_write = _write_settings(kwargs)
+        return obj
+
+    @classmethod
+    def resume(cls, repo_id, root=None, **kwargs):
+        """LeRobot's public resume() with the recording defaults (it builds the
+        object without __init__, so the wrapper's own attributes are set here)."""
+        _apply_edubotics_defaults(kwargs)
+        obj = super().resume(repo_id, root=root, **kwargs)
+        obj._edubotics_write = _write_settings(kwargs)
+        obj._robot_type = 'default'
+        return obj
+
+    def reopen(self):
+        """This dataset resumed for appending, as a NEW object, with the write
+        settings it was made or opened with (F1, 2026-12-11: the per-episode
+        checkpoint; DataManager calls finalize() first and then records into
+        the object this returns). Only LeRobot's public resume()."""
+        return type(self).resume(self.repo_id, root=self.root,
+                                 **getattr(self, '_edubotics_write', {}))
 
     # ---------- EduBotics shim methods (data_manager.py call sites) ----------
 

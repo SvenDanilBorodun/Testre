@@ -128,7 +128,7 @@ class EditWorkerTest(unittest.TestCase):
         # reached ONLY when is_v21_dataset is positively True; everything else
         # (v3 / missing / corrupt) routes to the v3 module.
         for name in ('is_v3_dataset', 'is_v21_dataset', 'dataset_dir_missing', 'delete_episodes_v3',
-                     'merge_datasets_v3', 'split_episodes_v3', 'union_episodes_v3'):
+                     'merge_datasets_v3', 'split_episodes_v3', 'union_episodes_v3', 'repair_dataset_v3'):
             self.addCleanup(setattr, self.v3, name, getattr(self.v3, name))
         self.v3.is_v3_dataset = lambda p: False
         self.v3.is_v21_dataset = lambda p: False
@@ -138,6 +138,8 @@ class EditWorkerTest(unittest.TestCase):
         self.v3.split_episodes_v3 = mock.Mock(name='split_episodes_v3', return_value=(3, 2))
         self.v3.union_episodes_v3 = mock.Mock(name='union_episodes_v3',
                                               return_value={'episodes': 6, 'three_way': True})
+        self.v3.repair_dataset_v3 = mock.Mock(name='repair_dataset_v3', return_value={
+            'intact': False, 'rebuilt': True, 'kept': 3, 'lost': 2})
 
     def _run(self, payload):
         """run_edit against this test's confined root."""
@@ -291,6 +293,38 @@ class EditWorkerTest(unittest.TestCase):
         res = self._run({'mode': 'union', 'dataset_path': self.DS, 'hub_copy_path': '/tmp/x',
                          'base_copy_path': None})
         self.assertFalse(res['success'])
+
+    def test_repair_routes_to_the_v3_editor_confined(self):
+        # F1: Daten's „Reparieren“ (rebuild) and the boot's judgement (rebuild=False).
+        res = self._run({'mode': 'repair', 'dataset_path': self.DS})
+        self.assertTrue(res['success'], res)
+        self.assertEqual((res['intact'], res['rebuilt'], res['kept'], res['lost']), (False, True, 3, 2))
+        args, kwargs = self.v3.repair_dataset_v3.call_args
+        self.assertEqual(args[:1], (self.DS,))
+        self.assertTrue(kwargs['rebuild'])
+        self._run({'mode': 'repair', 'dataset_path': self.DS, 'rebuild': False})
+        self.assertFalse(self.v3.repair_dataset_v3.call_args.kwargs['rebuild'])
+        res = self._run({'mode': 'repair', 'dataset_path': '/etc/x'})
+        self.assertFalse(res['success'])
+        self.assertIn('außerhalb', res['message'])
+
+    def test_a_repair_holds_the_datasets_lock(self):
+        (self.root / 'u').mkdir(parents=True, exist_ok=True)
+        hs = self.worker._hub_sync()
+        held = []
+        self.v3.repair_dataset_v3 = mock.Mock(side_effect=lambda *a, **k: held.append(
+            self._lock_is_held(hs, self.DS)) or {'intact': True, 'rebuilt': False, 'kept': 1, 'lost': 0})
+        self.assertTrue(self._run({'mode': 'repair', 'dataset_path': self.DS})['success'])
+        self.assertEqual(held, [True])
+
+    @staticmethod
+    def _lock_is_held(hs, path):
+        try:
+            fd = hs.stage_lock(path, wait_s=0)
+        except BlockingIOError:
+            return True
+        hs.release_lock(fd)
+        return False
 
     def test_a_lock_held_by_another_process_refuses_busy(self):
         import subprocess

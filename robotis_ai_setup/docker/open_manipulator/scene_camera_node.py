@@ -18,13 +18,15 @@ derivation, ``scene_split.py`` (COPY'd next to this file):
   so a frame arrives as the camera's own JPEG. Before every open the node asks
   the driver not to lower the frame rate in a dim room
   (``exposure_dynamic_framerate=0``, the older kernels' name
-  ``exposure_auto_priority=0``); a missing tool or control is one log line.
+  ``exposure_auto_priority=0``) and to filter 50 Hz flicker
+  (``power_line_frequency=1``); a missing tool or control is one log line.
 * Every frame goes through ``scene_split.CaptureVerifier`` (platform ``pi``);
   only a frame it releases (in ``streaming``) leaves: the 640x480 outside frame,
   encoded at ``--quality`` (95; the profile id names it), on
   ``/<name>/image_raw/compressed`` exactly as the ingest node publishes a
   camera (``format='jpeg'``, ``frame_id=<name>``, RELIABLE depth 5, stamped
-  with the wall clock at the read), and the camera's own JPEG at most
+  at the read with the monotonic clock plus one epoch offset taken when the
+  node starts, never with the wall clock), and the camera's own JPEG at most
   ``STUDIO_MAX_HZ`` times a second on ``STUDIO_TOPIC`` for Roboter Studio. A
   frame the check refuses — a truncated JPEG among them (decision D59) — is
   published on neither topic and counted in the state's ``dropped``.
@@ -61,9 +63,13 @@ STATE_TIMER_S = 0.5                  # keeps the state alive while a read blocks
 FAILED_READ_WAIT_S = 0.05
 IDLE_WAIT_S = 0.2
 V4L2_CTL_TIMEOUT_S = 3.0
-# Tried in this order before every open; the first the driver takes ends the
-# attempt. Linux 5.x renamed the UVC control exposure_auto_priority.
-V4L2_CONTROLS = ('exposure_dynamic_framerate=0', 'exposure_auto_priority=0')
+# Asked for before every open, one row per goal; within a row the spellings are
+# tried in order and the first the driver takes ends the row. A constant frame
+# rate in a dim room (Linux 5.x renamed the UVC control exposure_auto_priority)
+# and 50 Hz anti-flicker (OD-CAM-4, release 2.41.10; one name in both kernel
+# generations, 1 = 50 Hz).
+V4L2_CONTROLS = (('exposure_dynamic_framerate=0', 'exposure_auto_priority=0'),
+                 ('power_line_frequency=1',))
 SELFTEST_FAILED_DE = ('Selbsttest der Bildaufbereitung fehlgeschlagen – die Turm-Kamera '
                       'bleibt aus. Bitte EduBotics aktualisieren.')
 
@@ -132,6 +138,14 @@ class SceneCameraNode(Node):
         self._state_at = None
         self._announced = False
         self._controls_warned = False
+        # The capture stamp's clock (MA-2, release 2.41.10), the Windows GUI's
+        # capture_clock method: the monotonic clock plus ONE offset to the
+        # unix epoch, taken here once. The stamp stays unix-epoch nanoseconds
+        # on the wire, but a step of the wall clock (timesyncd on a board
+        # without a real-time clock) no longer moves it: a wall-clock stamp
+        # that stepped back 0.2 s put a wrong image into about a second of
+        # recorded slots.
+        self._epoch_offset_ns = time.time_ns() - time.monotonic_ns()
 
         self._scene_pub = self.create_publisher(
             CompressedImage, f'/{name}/image_raw/compressed',
@@ -204,7 +218,7 @@ class SceneCameraNode(Node):
         except Exception:  # noqa: BLE001 — a read that raises returned nothing (X-K1PI)
             ok, frame = False, None
         now = self._monotonic()
-        stamp_ns = time.time_ns()
+        stamp_ns = time.monotonic_ns() + self._epoch_offset_ns
         if not ok:
             frame = None
         with self._lock:
@@ -244,24 +258,33 @@ class SceneCameraNode(Node):
         return cap
 
     def _try_v4l2_controls(self):
-        """Ask the driver for a constant frame rate (``V4L2_CONTROLS``, the
-        first one it takes wins). Never fails the camera; the first attempt
-        nothing took is one log line."""
-        failure = None
-        for control in V4L2_CONTROLS:
+        """Ask the driver for a constant frame rate and 50 Hz anti-flicker
+        (``V4L2_CONTROLS``, the first spelling it takes ends a row). Never
+        fails the camera; the first attempt where a row took nothing is one
+        log line."""
+        failures = []
+        for row in V4L2_CONTROLS:
             try:
-                result = subprocess.run(['v4l2-ctl', '-d', self.device, '-c', control],
-                                        capture_output=True, timeout=V4L2_CTL_TIMEOUT_S)
+                taken = self._take_one(row)
             except (OSError, subprocess.SubprocessError) as exc:
-                failure = f'the tool is not usable ({type(exc).__name__})'
+                failures = [f'the tool is not usable ({type(exc).__name__})']
                 break
-            if result.returncode == 0:
-                return
-            failure = 'the driver takes neither ' + ' nor '.join(V4L2_CONTROLS)
-        if not self._controls_warned:
+            if not taken:
+                failures.append('the driver takes neither ' + ' nor '.join(row))
+        if failures and not self._controls_warned:
             self._controls_warned = True
             self.get_logger().warn(
-                f'scene_camera: v4l2-ctl could not set a constant frame rate: {failure}')
+                'scene_camera: v4l2-ctl could not set the camera controls: '
+                + '; '.join(failures))
+
+    def _take_one(self, row):
+        """True once the driver takes one spelling of ``row``, tried in order."""
+        for control in row:
+            result = subprocess.run(['v4l2-ctl', '-d', self.device, '-c', control],
+                                    capture_output=True, timeout=V4L2_CTL_TIMEOUT_S)
+            if result.returncode == 0:
+                return True
+        return False
 
     def _hand_over(self, now, frame, stamp_ns):
         """A frame the verifier released: the outside frame and, at most

@@ -20,6 +20,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import DatenPage from '../DatenPage';
 import COPY from '../../../features/editDataset/datenCopy';
+import { fill, plural } from '../../../features/editDataset/model/format';
 import {
   FP, OWN, PARTNER, hubEntry, installSidecar, local, makeCommand, makeStore, wrap,
 } from './datenHarness';
@@ -560,6 +561,62 @@ describe('the crashed card (H-1, T-1, U-3, U-4)', () => {
     const dlg = await screen.findByRole('dialog');
     fireEvent.click(within(dlg).getByRole('button', { name: COPY.confirm.deleteDatasetButton }));
     await waitFor(() => expect(commandCalls('delete_dataset')).toEqual([{ dataset: K, meta_digest: `d-${K}` }]));
+  });
+});
+
+describe('„Reparieren" (F1): the crashed card asks the robot to rebuild its last consistent state', () => {
+  const K = `${OWN}/omx_f_kaputt`;
+  beforeEach(() => {
+    world.local = [local(K, { state: 'in_session', display_name: 'Würfel' })];
+    world.hub = [];
+    world.sync = { [K]: { state: 'local', head: null } };
+  });
+
+  const crashedCard = async () => {
+    await mount();
+    await waitFor(() => expect(card(K)).not.toBeNull());
+    act(() => setDaten({ busy: [] }));
+    await waitFor(() => expect(cardText(K)).toContain(COPY.card.crashed));
+  };
+
+  const finish = (row) => act(() => setDaten({
+    jobs: [{ job_id: 'job-r', op: 'repair', datasets: [K], outputs: [K], stage: 'swap', done: 1, total: 1, unit: 'steps', ...row }],
+  }));
+
+  it('sends the card\'s digest, follows the job in a dialog and says what was kept and what was lost', async () => {
+    mockCommand = makeCommand({ repair: () => ({ ok: true, code: '', message: '', result: { job_id: 'job-r' } }) });
+    await crashedCard();
+    fireEvent.click(within(card(K)).getByText(COPY.card.repair));
+    await waitFor(() => expect(commandCalls('repair')).toEqual([{ dataset: K, meta_digest: `d-${K}` }]));
+    act(() => setDaten({ busy: [{ id: K, kind: 'edit' }], jobs: [{ job_id: 'job-r', op: 'repair', state: 'running', datasets: [K], outputs: [K], stage: 'copy', done: 1, total: 3, unit: 'steps' }] }));
+    expect((await screen.findByRole('dialog')).textContent).toContain(COPY.progress.repairTitle);
+    world.local = [local(K, { display_name: 'Würfel', total_episodes: 3 })];
+    finish({ state: 'done', rebuilt: true, intact: false, kept: 3, lost: 2 });
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith(
+      fill(COPY.toast.repaired, { name: 'Würfel', kept: plural(3, COPY.count.episodeOne, COPY.count.episodeMany), lost: plural(2, COPY.count.episodeOne, COPY.count.episodeMany) }),
+      expect.anything(),
+    ));
+    await waitFor(() => expect(cardText(K)).not.toContain(COPY.card.crashed));
+  });
+
+  it('an intact dataset: nothing was lost but the take that was running', async () => {
+    mockCommand = makeCommand({ repair: () => ({ ok: true, code: '', message: '', result: { job_id: 'job-r' } }) });
+    await crashedCard();
+    fireEvent.click(within(card(K)).getByText(COPY.card.repair));
+    await waitFor(() => expect(commandCalls('repair')).toHaveLength(1));
+    world.local = [local(K, { display_name: 'Würfel' })];
+    finish({ state: 'done', rebuilt: false, intact: true, kept: 12, lost: 0 });
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith(fill(COPY.toast.repairedIntact, { name: 'Würfel' }), expect.anything()));
+  });
+
+  it('a refusal shows the robot\'s sentence', async () => {
+    const NOPE = 'Dieser Datensatz lässt sich nicht sicher reparieren – zu viel davon ist nicht mehr lesbar. Es wurde nichts verändert. Du kannst ihn ganz löschen oder die Online-Version laden, falls es eine gibt.';
+    mockCommand = makeCommand({ repair: () => ({ ok: true, code: '', message: '', result: { job_id: 'job-r' } }) });
+    await crashedCard();
+    fireEvent.click(within(card(K)).getByText(COPY.card.repair));
+    await waitFor(() => expect(commandCalls('repair')).toHaveLength(1));
+    finish({ state: 'failed', code: 'broken', message: NOPE });
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith(NOPE));
   });
 });
 

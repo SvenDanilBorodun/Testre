@@ -456,3 +456,84 @@ def test_facts_shape():
     f = s.facts(0.0)
     assert f['executed'] == 0 and f['holding'] is True and f['hold_s'] is None and f['plan_age_ms'] is None
     assert set(f) >= {'sent', 'adopted', 'stale', 'failed', 'overdue', 'holds', 'queued'}
+
+
+# ── next_row: the plan's row for the next timestep (F9) ─────────────────────
+
+def _ticks_with_next_rows(latency, ends_without_chunk=lambda seq: False, ticks=400, read=True):
+    """Drive a Schedule; per tick: (StepResult, e before the step, the chunk the step adopted as
+    (obs_e, rows) or None, next_row() read after the step or None when ``read`` is False)."""
+    s = make()
+    pending, out = [], []
+    for w in range(ticks):
+        due = sorted(p for p in pending if p[0] <= w)
+        pending = [p for p in pending if p[0] > w]
+        chunks = [(seq, obs_e, None if ends_without_chunk(seq) else chunk_of(obs_e, s.n_expected))
+                  for _, seq, obs_e in due]
+        inflight, adopted_before, e_before = s.inflight, s.counters['adopted'], s.e
+        r = s.step(w * DT, chunks, True)
+        adopted = None
+        if s.counters['adopted'] > adopted_before:
+            adopted = next((obs_e, rows) for seq, obs_e, rows in chunks if seq == inflight.seq)
+        out.append((r, e_before, adopted, s.next_row() if read else None))
+        if r.end is not None:
+            break
+        if r.ticket is not None:
+            lat = latency(r.ticket.seq, w)
+            if lat is not None:
+                pending.append((w + lat, r.ticket.seq, r.ticket.obs_e))
+    return out
+
+
+_NEXT_ROW_RUNS = {
+    'blended overlaps': dict(latency=lambda seq, w: 3),
+    'slow, with holds': dict(latency=lambda seq, w: 2 if seq == 0 else 30),
+    'ends without a chunk': dict(latency=lambda seq, w: {0: 2, 1: 90}.get(seq, 2),
+                                 ends_without_chunk=lambda seq: seq == 1),
+    'one chunk, then an empty queue': dict(latency=lambda seq, w: 2 if seq == 0 else None),
+}
+
+
+@pytest.mark.parametrize('run', sorted(_NEXT_ROW_RUNS))
+def test_next_row_is_the_plan_the_next_tick_pops_or_blends(run):
+    """(P1) a tick that adopts nothing pops exactly the row next_row() answered after the tick
+    before (None ⇔ None); (P2) a tick that adopts a chunk covering its timestep pops that chunk's
+    row, blended with next_row()'s as every overlap is."""
+    out = _ticks_with_next_rows(**_NEXT_ROW_RUNS[run])
+    w = cs.clamp_limits({}).aggregate_new_weight
+    seen = {'p1': 0, 'p2': 0, 'none': 0}
+    for (_r0, _e0, _a0, nxt), (r, e, adopted, _n) in zip(out, out[1:]):
+        if adopted is not None and adopted[0] <= e < adopted[0] + len(adopted[1]):
+            row = adopted[1][e - adopted[0]]
+            want = row if nxt is None else ((1.0 - w) * nxt + w * row).astype(np.float32)
+            assert np.array_equal(r.action, want)
+            seen['p2'] += 1
+        elif nxt is None:
+            assert r.action is None
+            seen['none'] += 1
+        else:
+            assert np.array_equal(r.action, nxt)
+            seen['p1'] += 1
+    assert seen['p1'] > 0 and seen['p2'] > 0, seen
+    if run != 'blended overlaps':
+        assert seen['none'] > 0, seen
+
+
+def test_reading_next_row_changes_nothing():
+    """(P3) the same run with and without next_row() calls gives identical step results, and the
+    row it answers is a copy of the plan's, never the plan itself."""
+    kwargs = _NEXT_ROW_RUNS['slow, with holds']
+    read = _ticks_with_next_rows(**kwargs)
+    unread = _ticks_with_next_rows(**kwargs, read=False)
+    assert len(read) == len(unread)
+    for (a, *_), (b, *_) in zip(read, unread):
+        assert (a.action is None) == (b.action is None)
+        assert a.action is None or np.array_equal(a.action, b.action)
+        assert a.ticket == b.ticket and a.end == b.end
+    s = make()
+    s.step(0.0, [], True)
+    s.step(DT, [(0, 0, chunk_of(0))], True)
+    row = s.next_row()
+    assert np.array_equal(row, chunk_of(0)[1])
+    row[:] = 99.0
+    assert np.array_equal(s.queue[s.e], chunk_of(0)[1])

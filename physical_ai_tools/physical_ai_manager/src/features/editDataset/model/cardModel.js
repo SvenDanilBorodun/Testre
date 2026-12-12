@@ -9,8 +9,10 @@
 // Kinds, in the order they win:
 //   refreshing  a busy change is newer than the reply shown (T-1 a): no action
 //   live        the robot records into it: „Wird gerade aufgenommen"
-//   crashed     a session left it unfinished (H-1): its line, „Online-Version
-//               laden" (only with a proven hub copy) and „Ganzen Datensatz löschen"
+//   crashed     a session left it unfinished (H-1): its line, „Reparieren" (F1:
+//               the robot rebuilds its last consistent state), „Online-Version
+//               laden" (only with a proven hub copy) and „Ganzen Datensatz löschen";
+//               while the robot works on it (an edit lease) its progress instead
 //   broken      incomplete / old format / unsupported: its line, delete only
 //   online      only on Hugging Face: „Laden und ansehen"
 //   ok          the seven sync states, with the busy overlays of daten_state
@@ -204,9 +206,28 @@ export function cardModel(card, ctx) {
     };
   }
 
-  // ---- crashed (H-1)
+  // ---- crashed (H-1); „Reparieren" and the robot's own check at boot (F1) hold
+  // an edit lease while they work: their progress, not the crashed line
+  if (phase === 'crashed' && busyKind === 'edit') {
+    const repairing = !!job && job.op === 'repair';
+    const total = repairing ? num(job.total) : null;
+    const pct = total ? Math.max(0, Math.min(100, Math.round((Number(job.done) / total) * 100))) : 0;
+    return {
+      ...base,
+      kind: 'busy',
+      badge: null,
+      thumb: 'none',
+      progress: {
+        label: repairing ? COPY.card.repairing : COPY.card.editing,
+        right: total ? fill(COPY.card.percent, { pct }) : '',
+        pct,
+        cancel: null,
+      },
+      mergePick: mergePick(COPY.card.editing),
+    };
+  }
   if (phase === 'crashed') {
-    const actions = [];
+    const actions = [{ id: 'repair', label: COPY.card.repair, icon: 'refresh', variant: 'primary', title: COPY.card.repairTitle }];
     if (card.hub && sync.head) {
       actions.push({ id: 'load_online', label: COPY.card.loadOnline, icon: 'cloudDownload', disabled: hfOff, title: hfTitle });
     }

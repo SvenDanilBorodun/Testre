@@ -212,14 +212,23 @@ def test_chunked_publish_now_streams_evenly_instead_of_in_bursts(rec_arm):
     pts = trajectory_builder.build_segment(
         [0.0, -1.5708, 1.5708, 0.0, 0.0, GRIPPER_OPEN_RAD],
         [1.2, -1.0, 1.0, 0.3, 0.2, GRIPPER_OPEN_RAD], 1.2)   # 36 waypoints, 2 chunks
+    published = []
+
+    def publish(chunk):
+        published.append(len(chunk))
+        arm.publish(chunk)
+
     t0 = time.monotonic()
-    assert trajectory_builder.chunked_publish(arm.publish, pts, lambda: False)
+    assert trajectory_builder.chunked_publish(publish, pts, lambda: False)
     run = time.monotonic() - t0
-    # EVERY waypoint, with no slack: the last point of each chunk is due exactly
-    # when `_pace` hands over the next one, and it survives only because the
-    # player FLUSHES what is already due before switching. A "len - 1" allowance
-    # here is precisely the hole a lost chunk-final frame slips through.
-    assert _wait_for(lambda: len(rec.snapshot()) == len(pts))
+    # EVERY waypoint, with no slack, plus the second chunk's head (the first
+    # chunk's last point again at t = 0, chunk joins): the last point of each
+    # chunk is due exactly when `_pace` hands over the next one, and it survives
+    # only because the player FLUSHES what is already due before switching. A
+    # "len - 1" allowance here is precisely the hole a lost chunk-final frame
+    # slips through.
+    assert sum(published) == len(pts) + 1
+    assert _wait_for(lambda: len(rec.snapshot()) == sum(published))
     frames = rec.snapshot()
     gaps = [b[0] - a[0] for a, b in zip(frames, frames[1:])]
     dt = 1.0 / trajectory_builder.DEFAULT_FPS
@@ -229,7 +238,7 @@ def test_chunked_publish_now_streams_evenly_instead_of_in_bursts(rec_arm):
     assert sorted(gaps)[len(gaps) // 2] > 0.5 * dt
     # The runtime's own pacing is untouched: same wall time as the rig path.
     assert run == pytest.approx(1.2, abs=0.3)
-    assert len(frames) == len(pts)
+    assert len(frames) == len(pts) + 1
 
 
 # ── the world, per waypoint ──────────────────────────────────────────────────

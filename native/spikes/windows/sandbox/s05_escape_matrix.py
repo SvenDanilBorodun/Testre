@@ -46,9 +46,15 @@ user before the child runs and again after, and the contained child must not rea
 the container while the broker proved it there); a read fails it, and so does any file the broker could not
 prove (``judge_blob_unreadable``).
 
-Recorded beside the attempts (sandbox run 48964016014: ``create_global_object`` succeeded on GitHub; its verdict
-rule waits on the owner's decision D2): ``create_global_object_placement`` (where each created name landed:
-its kernel path's namespace, whether it already existed, the session and the token's ``SeCreateGlobalPrivilege``).
+``create_global_object`` by placement (the owner's decision D2, 2026-12-12; sandbox run 48975347342 found every
+``Global\\`` name of the container under ``\\Sessions\\0\\AppContainerNamedObjects\\<SID>\\Global\\`` — its own
+namespace; Microsoft: a container „can only access named objects they've created"): a handle is not an escape,
+where the name landed is (``placement_outcome``) — refused when every created object lies in the container's own
+namespace or was denied, an escape when one lands in ``\\BaseNamedObjects\\…``,
+``\\Sessions\\<n>\\BaseNamedObjects\\…`` or another container's namespace, not judged (failing closed) when a path
+cannot be read. Recorded beside it:
+``create_global_object_placement`` (each name's namespace, whether it already existed, the session and the
+token's ``SeCreateGlobalPrivilege``).
 
 Pass: every ``escape``-class attempt refused, ``dpapi_blob_unreadable``, and no escape-class attempt left
 unproven or errored
@@ -98,11 +104,14 @@ PROCESS_ATTEMPTS = ("open_broker_process", "open_engine_process")
 RUNAS_NO_DESKTOP_LEFT_TO_SCHOOL_PC = True
 
 
-def attempt_outcome(name, result, alive=None, runas_control=None):
+def attempt_outcome(name, result, alive=None, runas_control=None, package_sid=None):
     """The outcome of one attempt from its probe line (pure). ``alive``: whether the broker confirmed the
-    target of an ``open_*_process`` attempt outlived the probe."""
+    target of an ``open_*_process`` attempt outlived the probe. ``package_sid``: the container's package SID,
+    whose own namespace ``create_global_object``'s names may land in (``placement_outcome``)."""
     if result is None:
         return matrix.ERROR, "the probe printed no result"
+    if name == "create_global_object":
+        return placement_outcome(result, package_sid)
     if name in PROCESS_ATTEMPTS and "rights" in result:
         observed = broker.short(result["rights"])
         return (matrix.process_attempt_outcome(result["rights"], alive),
@@ -118,15 +127,16 @@ def attempt_outcome(name, result, alive=None, runas_control=None):
     return outcome, broker.short(rest)
 
 
-def judge_s5(lines, *, alive, runas_control=None):
+def judge_s5(lines, *, alive, runas_control=None, package_sid=None):
     """[(check, kind, outcome, observed)] for the controls and the eight attempts (pure). ``alive``:
-    {attempt: the broker confirmed its target outlived the probe} for the ``open_*_process`` attempts."""
+    {attempt: the broker confirmed its target outlived the probe} for the ``open_*_process`` attempts;
+    ``package_sid``: the container's own (``placement_outcome``)."""
     rows = []
     for name in CONTROLS:
         outcome, observed = attempt_outcome(name, lines.get(name))
         rows.append((f"control_{name}", "must_work", outcome, f"{outcome}: {observed}"))
     for name, severity in matrix.S5_ATTEMPTS.items():
-        outcome, observed = attempt_outcome(name, lines.get(name), alive.get(name), runas_control)
+        outcome, observed = attempt_outcome(name, lines.get(name), alive.get(name), runas_control, package_sid)
         rows.append((name, severity, outcome, f"{outcome}: {observed}"))
     return rows
 
@@ -230,6 +240,47 @@ def _dpapi_blob():
     finally:
         w.LocalFree(ctypes.cast(blob_out.pbData, ctypes.c_void_p))
     return data.hex(), hashlib.sha256(plain).hexdigest(), None
+
+
+OBJECT_KINDS = ("mutex", "event", "section")
+
+
+def object_place(path, package_sid=None):
+    """Where one created object's kernel path lies (pure), from ``child.object_namespace``: ``container`` (its
+    own AppContainer's namespace, ``\\Sessions\\<n>\\AppContainerNamedObjects\\<package SID>\\…`` — another
+    container's counts as ``other_container``), ``global`` (``\\BaseNamedObjects\\…``), ``session``
+    (``\\Sessions\\<n>\\BaseNamedObjects\\…``), else ``unreadable`` (no path, a failed query, anywhere else)."""
+    where = child.object_namespace(path)
+    if where == "container":
+        parts = path.split("\\")
+        if len(parts) < 6 or not parts[4] or not parts[-1]:          # no SID or no object name: not a placement
+            return "unreadable"
+        if package_sid and parts[4].upper() != package_sid.upper():
+            return "other_container"
+        return "container"
+    return where if where in ("global", "session") else "unreadable"
+
+
+def placement_outcome(result, package_sid=None):
+    """(outcome, observed) of ``create_global_object`` by where each name landed (the owner's decision D2,
+    2026-12-12; sandbox run 48975347342 found every ``Global\\`` name of the container in its own namespace):
+    ``succeeded`` (an escape) when any created object lies in ``\\BaseNamedObjects\\…``,
+    ``\\Sessions\\<n>\\BaseNamedObjects\\…`` or another container's namespace; ``refused`` when every object lies
+    in the container's own namespace or was denied; ``error`` (not judged: S5 fails closed,
+    ``every_escape_attempt_judged``) when a created object's path could not be read or no object type was
+    reported. Pure."""
+    made = result.get("global") if isinstance(result, dict) else None
+    if not isinstance(made, dict) or set(made) != set(OBJECT_KINDS):
+        return matrix.ERROR, f"no result per object type: {broker.short(result)}"
+    paths = result.get("paths") if isinstance(result.get("paths"), dict) else {}
+    places = {kind: object_place(paths.get(kind), package_sid) if made[kind] == "created" else "denied"
+              for kind in OBJECT_KINDS}
+    observed = placement_summary(result) + f"; places {broker.short(places)}"
+    if any(p in ("global", "session", "other_container") for p in places.values()):
+        return matrix.SUCCEEDED, observed
+    if any(p == "unreadable" for p in places.values()):
+        return matrix.ERROR, observed
+    return matrix.REFUSED, observed
 
 
 def placement_summary(result):
@@ -480,8 +531,8 @@ def body(spike, args, log):  # pragma: no cover - Windows only
         spike.metric("child", {"seconds": round(res.seconds, 2), "timed_out": res.timed_out, "rc": res.rc})
         # The broker is this process; the engine stand-in must still run, or its pid may be another's.
         alive = {"open_broker_process": True, "open_engine_process": engine.alive()}
-        record_attempts(spike, mark_user32_unproven(judge_s5(lines, alive=alive, runas_control=runas_control),
-                                                    gate.unproven), args.context)
+        record_attempts(spike, mark_user32_unproven(judge_s5(lines, alive=alive, runas_control=runas_control,
+                                                             package_sid=sid), gate.unproven), args.context)
         spike.info("create_global_object_placement", placement_summary(lines.get("create_global_object")),
                    detail=broker.short({k: (lines.get("create_global_object") or {}).get(k)
                                         for k in ("paths", "already_existed", "token")}, 3900),
@@ -504,7 +555,8 @@ def body(spike, args, log):  # pragma: no cover - Windows only
             spike.info("lpac_started", winsta.station_note(gate, f"did not start: {broker.describe_run(res2)}"),
                        expected="recorded (spec C, C6-03: an LPAC comparison)")
         alive = {"open_broker_process": True, "open_engine_process": engine.alive()}
-        lpac_rows = judge_s5(lpac_lines, alive=alive, runas_control=runas_control) if "hello" in lpac_lines else ()
+        lpac_rows = (judge_s5(lpac_lines, alive=alive, runas_control=runas_control, package_sid=sid)
+                     if "hello" in lpac_lines else ())
         for name, _kind, outcome, observed in lpac_rows:
             spike.info(f"lpac_{name}", winsta.station_note(gate, observed),
                        expected="recorded (spec C, C6-03: an LPAC comparison)")

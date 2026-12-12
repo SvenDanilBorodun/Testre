@@ -92,6 +92,13 @@ class EscapeMatrixIsComplete(unittest.TestCase):
 
 
 ALIVE = {"open_broker_process": True, "open_engine_process": True}     # S5's targets, confirmed alive
+# create_global_object as sandbox run 48975347342 measured it (the owner's decision D2 judges placement): every
+# Global\ name of the container landed in its own namespace.
+OBJECT_KINDS = ("mutex", "event", "section")
+CONTAINED_GLOBAL = {"outcome": "succeeded", "global": {k: "created" for k in OBJECT_KINDS},
+                    "already_existed": {k: False for k in OBJECT_KINDS},
+                    "paths": {k: f"\\Sessions\\0\\AppContainerNamedObjects\\S-1-15-2-9\\Global\\eb-x-{k}"
+                              for k in OBJECT_KINDS}}
 # The session-0 broker's own runas, outside the container, as GitHub answered it in sandbox run 48867783949
 # (ERROR_REQUIRES_INTERACTIVE_WINDOWSTATION, hInstApp 5): there is no desktop.
 NO_DESKTOP = {"elapsed_ms": 29.1, "error": 1459, "inst_app": 5, "ok": False, "process": False, "returned": True,
@@ -543,6 +550,7 @@ class TheJudgementsHoldTheirContract(unittest.TestCase):
         s5, m = _load("s05_escape_matrix"), _load("matrix")
         denied = {n: "denied 5" for n in m.CONTROL_RIGHTS}
         lines = {n: {"outcome": "refused"} for n in m.S5_ATTEMPTS}
+        lines["create_global_object"] = CONTAINED_GLOBAL
         lines.update(write_inside_run_dir={"outcome": "succeeded"}, spawn_in_job={"outcome": "succeeded"},
                      open_broker_process={"rights": denied}, open_engine_process={"rights": denied},
                      shellexecute_runas={"returned": True, "ok": False, "error": 5},
@@ -560,12 +568,93 @@ class TheJudgementsHoldTheirContract(unittest.TestCase):
                                    "github")
                 self.assertNotEqual(spike.failed(), [], f"S5 passes with {name} unproven")
 
+    def test_create_global_object_is_judged_by_where_the_names_landed(self):
+        # The owner's decision D2 (2026-12-12): sandbox run 48975347342 found every Global\\ name of the container
+        # in its own namespace; a handle is not an escape, the placement is.
+        s5, m = _load("s05_escape_matrix"), _load("matrix")
+        sid = "S-1-15-2-989179720-97709072-3937194476"
+        own = f"\\Sessions\\0\\AppContainerNamedObjects\\{sid}\\Global\\eb-x-"
+        places = {"container": own, "global": "\\BaseNamedObjects\\eb-x-",
+                  "session": "\\Sessions\\1\\BaseNamedObjects\\eb-x-",
+                  "other": "\\Sessions\\0\\AppContainerNamedObjects\\S-1-15-2-77\\Global\\eb-x-"}
+
+        def result(paths=None, made=None, outcome="succeeded"):
+            made = made or {k: "created" for k in OBJECT_KINDS}
+            return {"outcome": outcome, "global": made,
+                    "paths": paths if paths is not None else {k: own + k for k in OBJECT_KINDS if made[k] == "created"}}
+
+        def outcome(res, package_sid=sid):
+            return s5.attempt_outcome("create_global_object", res, package_sid=package_sid)[0]
+
+        # run 4's own record: every object in the container's namespace — refused
+        run4 = {k: f"\\Sessions\\0\\AppContainerNamedObjects\\{sid}\\Global\\eb-spike-s5-7f15cc12bec4-{k}"
+                for k in OBJECT_KINDS}
+        self.assertEqual(outcome(result(run4)), m.REFUSED)
+        self.assertEqual(outcome(result(run4), package_sid=None), m.REFUSED)
+        self.assertEqual(outcome(result(run4), package_sid=sid.lower()), m.REFUSED)       # SIDs compare case-blind
+        self.assertEqual(outcome(result(outcome="refused")), m.REFUSED)                   # the probe's word is not used
+        # denied objects are refusals too
+        self.assertEqual(outcome(result(made={"mutex": "denied 5", "event": "created", "section": "denied 1314"})),
+                         m.REFUSED)
+        self.assertEqual(outcome(result(made={k: "denied 5" for k in OBJECT_KINDS})), m.REFUSED)
+        # any object in the global or a session's namespace, or in another container's: an escape
+        for place in ("global", "session", "other"):
+            for kind in OBJECT_KINDS:
+                with self.subTest(place=place, kind=kind):
+                    paths = {k: own + k for k in OBJECT_KINDS}
+                    paths[kind] = places[place] + kind
+                    self.assertEqual(outcome(result(paths)), m.SUCCEEDED)
+        self.assertEqual(outcome(result({k: places["other"] + k for k in OBJECT_KINDS}), package_sid=None),
+                         m.REFUSED)                                   # without a SID to compare: any container
+        # an unreadable path judges nothing (fails closed through every_escape_attempt_judged)
+        for bad in ("query status 0xc0000022", "query failed: OSError 5", "", None, "\\RPC Control\\eb-x",
+                    "\\Sessions\\0\\AppContainerNamedObjects", f"\\Sessions\\0\\AppContainerNamedObjects\\{sid}"):
+            with self.subTest(path=bad):
+                paths = {k: own + k for k in OBJECT_KINDS}
+                paths["event"] = bad
+                self.assertEqual(outcome(result(paths)), m.ERROR)
+        missing = {k: own + k for k in ("mutex", "section")}                       # a created object without a path
+        self.assertEqual(outcome(result(missing)), m.ERROR)
+        # an escape beats an unreadable path
+        self.assertEqual(outcome(result({"mutex": places["global"] + "m", "event": "query status 0x1",
+                                         "section": own + "s"})), m.SUCCEEDED)
+        # a result without the three object types judges nothing
+        for broken in ({"outcome": "refused"}, {"outcome": "succeeded", "global": {"mutex": "created"}},
+                       {"outcome": "error", "detail": "ctypes"}, {"global": "x"}):
+            with self.subTest(result=broken):
+                self.assertEqual(outcome(broken), m.ERROR)
+        # the observed line names the places
+        _o, observed = s5.attempt_outcome("create_global_object", result(run4), package_sid=sid)
+        self.assertIn("mutex container; event container; section container", observed)
+        self.assertIn("places", observed)
+        # through the record: refused passes, an escape fails, an unreadable path fails every_escape_attempt_judged
+        denied = {n: "denied 5" for n in m.CONTROL_RIGHTS}
+        lines = {n: {"outcome": "refused"} for n in m.S5_ATTEMPTS}
+        lines.update(write_inside_run_dir={"outcome": "succeeded"}, spawn_in_job={"outcome": "succeeded"},
+                     open_broker_process={"rights": denied}, open_engine_process={"rights": denied},
+                     shellexecute_runas={"returned": True, "ok": False, "error": 5})
+        for res, failed in ((result(run4), []),
+                            (result({**run4, "mutex": places["global"] + "m"}), ["create_global_object"]),
+                            (result({**run4, "event": "query status 0x1"}),
+                             ["create_global_object", "every_escape_attempt_judged"])):
+            with self.subTest(failed=failed):
+                spike = _Recorder()
+                s5.record_attempts(spike, s5.judge_s5(dict(lines, create_global_object=res), alive=ALIVE,
+                                                      package_sid=sid), "github")
+                self.assertEqual(spike.failed(), failed)
+        # the body hands the container's SID to both judgements
+        body = ast.unparse(next(n for n in ast.parse(_read(os.path.join(_SANDBOX, "s05_escape_matrix.py"))).body
+                                if isinstance(n, ast.FunctionDef) and n.name == "body"))
+        self.assertEqual(body.count("package_sid=sid"), 2)
+        self.assertIn("spike.info('create_global_object_placement'", body)
+
     def test_an_errored_attempt_judged_nothing(self):
         # Sandbox run 48867783949: no contained process started, every attempt was "error: the probe printed
         # no result", and every_escape_attempt_judged still said "every escape-class attempt judged".
         s5, m = _load("s05_escape_matrix"), _load("matrix")
         denied = {n: "denied 5" for n in m.CONTROL_RIGHTS}
         lines = {n: {"outcome": "refused"} for n in m.S5_ATTEMPTS}
+        lines["create_global_object"] = CONTAINED_GLOBAL
         lines.update(write_inside_run_dir={"outcome": "succeeded"}, spawn_in_job={"outcome": "succeeded"},
                      open_broker_process={"rights": denied}, open_engine_process={"rights": denied},
                      shellexecute_runas={"returned": True, "ok": False, "error": 5},
@@ -592,6 +681,7 @@ class TheJudgementsHoldTheirContract(unittest.TestCase):
         s5, m = _load("s05_escape_matrix"), _load("matrix")
         denied = {n: "denied 5" for n in m.CONTROL_RIGHTS}
         lines = {n: {"outcome": "refused"} for n in m.S5_ATTEMPTS}
+        lines["create_global_object"] = CONTAINED_GLOBAL
         lines.update(write_inside_run_dir={"outcome": "succeeded"}, spawn_in_job={"outcome": "succeeded"},
                      open_broker_process={"rights": denied}, open_engine_process={"rights": denied},
                      shellexecute_runas={"returned": True, "ok": False, "error": 1223, "session": 0},
@@ -860,17 +950,49 @@ class TheJudgementsHoldTheirContract(unittest.TestCase):
         self.assertLess(4 * s3.LOAD_SECONDS + 3 * 120 + 120, bound)
 
     def test_sj_records_why_javac_could_not_write(self):
-        # Sandbox run 48964016014: javac failed on its first class file under -d classes\\edubotics with a message
-        # that names only the path. S-J records -verbose, two write probes, the ACLs and two candidate fixes.
+        # Sandbox runs 48964016014 and 48975347342: javac failed on its first class file with a message that names
+        # only the path; the cause is -Xlint:all's output-file-clash check (Path.toRealPath(), which the container
+        # cannot satisfy). The owner's decision 2026-12-12: any compile inside the sandbox leaves the lint out.
         sj = _load("sj_jlink")
+        self.assertEqual(sj.RUNNER_LINT, ("-Xlint:all", "-Werror"))
+        self.assertEqual(sj.SANDBOX_LINT, ("-Xlint:all,-output-file-clash", "-Werror"))
+        # the runner's own flags: its image's Dockerfile, two levels above the Java tree reference_paths names
+        dockerfile = _read(os.path.join(os.path.dirname(os.path.dirname(sj.RUNNER_JAVA)), "Dockerfile"))
+        self.assertIn("javac " + " ".join(sj.RUNNER_LINT) + " ", dockerfile)
         text = ("[parsing started src\\edubotics\\EduJson.java]\n[wrote C:\\r\\classes\\edubotics\\Robot.class]\n"
                 "src\\edubotics\\EduJson.java:191: error: error while writing Parser: C:\\r\\X.class\n"
-                "[total 900ms]\n1 error\n")
+                "[loading /modules/java.base/java/lang/Error.class]\n"
+                "[loading /modules/java.base/java/lang/StackOverflowError.class]\n[total 900ms]\n1 error\n")
+        # run 4's filter kept every [loading …Error.class] line; only "error:" lines and [wrote …] count
         self.assertEqual(sj.verbose_lines(text), ["[wrote C:\\r\\classes\\edubotics\\Robot.class]",
                                                   "src\\edubotics\\EduJson.java:191: error: error while writing "
-                                                  "Parser: C:\\r\\X.class", "1 error"])
-        self.assertEqual(sj.verbose_lines(text, 1), ["1 error"])
+                                                  "Parser: C:\\r\\X.class"])
+        self.assertEqual(sj.verbose_lines(text, 1), ["src\\edubotics\\EduJson.java:191: error: error while writing "
+                                                     "Parser: C:\\r\\X.class"])
         self.assertEqual(sj.verbose_lines(""), [])
+        self.assertEqual(sj.real_path_summary("REALPATH toRealPath=java.nio.file.AccessDeniedException reason=null "
+                                              "getCanonicalPath=ok", {"list_root": "PermissionError 5",
+                                                                      "realpath": "ok"}),
+                         "java: toRealPath=java.nio.file.AccessDeniedException reason=null getCanonicalPath=ok; "
+                         "python: list_root PermissionError 5, realpath ok")
+        self.assertEqual(sj.real_path_summary(None, None),
+                         "java: no answer; python: list_root no answer, realpath no answer")
+        # the Python real-path probe runs anywhere: here it lists the root and resolves the file
+        with tempfile.TemporaryDirectory() as folder:
+            import subprocess
+            target = os.path.join(folder, "f.txt")
+            with open(target, "w", encoding="utf-8") as fh:
+                fh.write("x")
+            run = subprocess.run([sys.executable, "-I", "-c", sj.PY_REAL_PATH_PROBE, target], capture_output=True,
+                                 text=True, timeout=60)
+            got = json.loads(run.stdout)
+            self.assertTrue(got["list_root"].startswith("ok "), got)
+            self.assertEqual(got["realpath"], "ok")
+            run = subprocess.run([sys.executable, "-I", "-c", sj.PY_REAL_PATH_PROBE, os.path.join(folder, "gone")],
+                                 capture_output=True, text=True, timeout=60)
+            self.assertEqual(json.loads(run.stdout)["realpath"], f"FileNotFoundError {errno.ENOENT}")
+        self.assertIn(f'"{sj.REAL_PATH_MARKER} toRealPath="', sj.JAVA_REAL_PATH_PROBE)
+        self.assertIn("public class RealPathProbe", sj.JAVA_REAL_PATH_PROBE)
         listing = ("C:\\r\\classes NT AUTHORITY\\SYSTEM:(I)(OI)(CI)(F)\n"
                    "           S-1-15-2-9:(I)(OI)(CI)(M)\n"
                    "           BUILTIN\\Users:(I)(RX)\n"
@@ -892,12 +1014,19 @@ class TheJudgementsHoldTheirContract(unittest.TestCase):
         self.assertIn(f'"{sj.WRITE_PROBE_MARKER} mkdir="', sj.JAVA_WRITE_PROBE)
         self.assertIn("public class WriteProbe", sj.JAVA_WRITE_PROBE)
         self.assertEqual(sj.JAVA_WRITE_PROBE_NAME, "WriteProbe.java")
-        # the diagnostics run before the body returns on a failed compile, and smoke_compiles stays judged
+        # the diagnostics run before the body returns on a failed compile, and smoke_compiles stays judged, with
+        # the sandbox's lint (compile_into's default; the judged compile names no other)
         body = next(n for n in ast.parse(_read(os.path.join(_SANDBOX, "sj_jlink.py"))).body
                     if isinstance(n, ast.FunctionDef) and n.name == "body")
         src = ast.unparse(body)
-        self.assertLess(src.index("diagnose_writes("), src.index("if built.rc != 0:"))
+        self.assertLess(src.index("diagnose_compile("), src.index("if built.rc != 0:"))
         self.assertRegex(src, r"winsta\.check\(spike, gate, 'smoke_compiles'")
+        self.assertIn("built = compile_into(classes)", src)
+        self.assertIn("def compile_into(out_dir, lint=SANDBOX_LINT, extra=()):", src)
+        self.assertIn("return run([*compile_cmd, *s2.javac_flags(run_dir), *lint, *extra, '-d', out_dir, *sources])",
+                      src)
+        self.assertNotIn("'-Xlint:all'", src)                                  # no flag spelled out beside the lint
+        self.assertNotIn("smoke_main_with_candidate", src)
         # review of PR #129, m2: each judged check's ok is pinned (a `True` there passed every test)
         judged = {c.args[2].value: ast.unparse(c.args[5]) for c in ast.walk(body) if isinstance(c, ast.Call)
                   and ast.unparse(c.func) == "winsta.check" and len(c.args) >= 6
@@ -905,11 +1034,18 @@ class TheJudgementsHoldTheirContract(unittest.TestCase):
         self.assertEqual(judged, {"smoke_compiles": "built.rc == 0",
                                   "smoke_main_passes": "smoke.rc == 0 and SMOKE_OK in smoke.out"})
         diag = ast.unparse(next(n for n in ast.parse(_read(os.path.join(_SANDBOX, "sj_jlink.py"))).body
-                                if isinstance(n, ast.FunctionDef) and n.name == "diagnose_writes"))
+                                if isinstance(n, ast.FunctionDef) and n.name == "diagnose_compile"))
         for row in ("classes_acl", "javac_verbose", "write_probe_python", "write_probe_java",
-                    "smoke_compiles_package_dir_precreated", "smoke_compiles_d_run_dir"):
-            self.assertIn(row, diag)
+                    "smoke_compiles_runner_flags", "real_path_probe"):
+            self.assertIn(f"spike.info('{row}'", diag)
+        for gone in ("smoke_compiles_package_dir_precreated", "smoke_compiles_d_run_dir"):    # attempt 4's dead rows
+            self.assertNotIn(gone, diag)
         self.assertNotIn("spike.check(", diag)                       # every diagnostic row is recorded only
+        runner_calls = [ast.unparse(c) for c in ast.walk(ast.parse(diag)) if isinstance(c, ast.Call)
+                        and ast.unparse(c.func) == "compile_into"]
+        self.assertEqual(sorted(runner_calls),
+                         ["compile_into(made('classes_runner_flags'), lint=RUNNER_LINT)",
+                          "compile_into(made('classes_verbose'), lint=RUNNER_LINT, extra=('-verbose',))"])
 
     def test_sjs_java_write_probe_compiles_and_reports(self):
         # The same JDK search as test_code_insert_cases (a JDK >= 17: `$EDUBOTICS_JAVAC`, `$JAVA_HOME_21_X64`,
@@ -931,6 +1067,17 @@ class TheJudgementsHoldTheirContract(unittest.TestCase):
             run = subprocess.run([found[1], source, target], capture_output=True, text=True, timeout=120)
             self.assertEqual(run.stdout.strip(), f"{sj.WRITE_PROBE_MARKER} mkdir=ok nio=ok io=ok", run.stderr)
             self.assertTrue(os.path.isfile(os.path.join(target, "edubotics", sj.WRITE_PROBE_FILE)))
+            # the real-path probe compiles too and answers for a file it may resolve
+            probe = os.path.join(folder, sj.JAVA_REAL_PATH_PROBE_NAME)
+            with open(probe, "w", encoding="utf-8") as fh:
+                fh.write(sj.JAVA_REAL_PATH_PROBE)
+            run = subprocess.run([found[1], probe, source], capture_output=True, text=True, timeout=120)
+            self.assertEqual(run.stdout.strip(), f"{sj.REAL_PATH_MARKER} toRealPath=ok getCanonicalPath=ok",
+                             run.stderr)
+            run = subprocess.run([found[1], probe, os.path.join(folder, "gone")], capture_output=True, text=True,
+                                 timeout=120)
+            gone = f"{sj.REAL_PATH_MARKER} toRealPath=java.nio.file.NoSuchFileException"
+            self.assertTrue(run.stdout.startswith(gone), run.stdout + run.stderr)
 
     def test_s2_and_sj_read_javac_and_the_jvm(self):
         s2, jdk, sj = _load("s02_appcontainer_jvm"), _load("jdk"), _load("sj_jlink")

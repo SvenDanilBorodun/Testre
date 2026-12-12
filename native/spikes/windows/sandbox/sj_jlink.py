@@ -11,24 +11,30 @@ the package SID was granted read and execute on, its size recorded (and, recorde
 with ``--strip-debug --no-header-files --no-man-pages``). Then, inside the AppContainer
 ``EduBotics.Spike.Sandbox`` and a job, with S2's flags: the runner's Java tree
 (``robotis_ai_setup/docker/code_runner/runner/java``, read only, copied into the run directory) compiles
-with the image's javac (``-Xlint:all -Werror``, as the runner's Dockerfile) and ``edubotics.SmokeMain``
-prints ``JAVA SMOKE OK``. Judged: ``jlink_image``, ``smoke_compiles``, ``smoke_main_passes``. A missing
-module → the decided fix adds it to ``--add-modules`` and re-runs. The image's ``java`` loads user32:
+with the image's javac (``SANDBOX_LINT``: the runner Dockerfile's ``-Xlint:all -Werror`` less the
+``output-file-clash`` lint, below) and ``edubotics.SmokeMain`` prints ``JAVA SMOKE OK``. Judged: ``jlink_image``,
+``smoke_compiles``, ``smoke_main_passes``. A missing module → the decided fix adds it to ``--add-modules`` and
+re-runs. The image's ``java`` loads user32:
 ``winsta.user32_gate`` (as in S2) grants on GitHub's session-0 station for the run; a refused grant makes the
 two smoke checks unproven and the gate's ``user32_available`` a failure, so S-J never passes on checks nothing
 judged. Spike results, never the product's rules.
 
-Recorded beside ``smoke_compiles`` (sandbox run 48964016014: javac failed on its FIRST class file, „error while
-writing Parser: …\\classes\\edubotics\\EduJson$Parser.class", a message that names only the path — access denied
-or not found — while S2's javac, which writes into the run directory itself, passed): ``javac_verbose`` (the
-same compile with ``-verbose`` into a fresh folder: the files it wrote and its error); ``write_probe_python``
-and ``write_probe_java`` (a contained Python and a contained Java program — the image's ``java`` running a
-single source file — each creating a package subfolder and an ``X$Y.class`` file in a broker-made folder of
-the run directory, with the exception class and its Windows error); ``classes_acl`` (``icacls`` of the run
-directory, ``classes`` and ``classes\\edubotics`` after the failing compile: the package SID's ACEs and the
-mandatory label); and two candidate fixes, ``smoke_compiles_package_dir_precreated`` (the broker creates
-``edubotics`` first) and ``smoke_compiles_d_run_dir`` (``-d`` the run directory), with
-``smoke_main_with_candidate`` when the judged compile failed and a candidate compiled.
+Why ``output-file-clash`` is left out (sandbox runs 48964016014 and 48975347342; the owner's decision 2026-12-12:
+the runner's own library is compiled at build time, outside the sandbox, and any compile inside it leaves out the
+lint): ``-Xlint:all`` turns on javac's ``output-file-clash`` check, which calls ``Path.toRealPath()`` on every class
+file it opens (JDK 21 ``BaseFileManager.newOutputToPath``); on Windows that walks every folder of the path with
+``FindFirstFile`` from the drive root, and the container may not list the root, so javac reported „error while
+writing Parser: …\\EduJson$Parser.class" (an access denial naming only the path) while plain writes, S2's javac
+without the lint, a pre-created package folder and ``-d`` the run directory changed nothing.
+
+Recorded beside ``smoke_compiles``: ``smoke_compiles_runner_flags`` (the same compile with the runner's own
+``-Xlint:all -Werror``: expected to fail, the cause's proof) and ``javac_verbose`` (that compile with ``-verbose``:
+the files it wrote and its ``error:`` lines); ``real_path_probe`` (inside the container, the image's ``java`` calls
+``Path.toRealPath()`` and ``File.getCanonicalPath()`` on a run-directory file and Python lists the drive root and
+calls ``os.path.realpath(strict=True)``: each answer or exception class); ``write_probe_python`` and
+``write_probe_java`` (a package subfolder and an ``X$Y.class`` file created from inside the container) and
+``classes_acl`` (``icacls`` of the run directory, ``classes`` and ``classes\\edubotics``: the package SID's ACEs
+and the mandatory label).
 """
 
 from __future__ import annotations
@@ -69,6 +75,10 @@ def java_sources(root):
     return sorted(out)
 
 
+# The runner Dockerfile's lint, and the lint of any compile inside the sandbox (the owner's decision 2026-12-12):
+# ``output-file-clash`` calls Path.toRealPath(), which the container cannot satisfy (module docstring).
+RUNNER_LINT = ("-Xlint:all", "-Werror")
+SANDBOX_LINT = ("-Xlint:all,-output-file-clash", "-Werror")
 WRITE_PROBE_FILE = "X$Y.class"
 WRITE_PROBE_MARKER = "WRITEPROBE"
 # A contained Python: create <target>\edubotics and the class file in it; one JSON line.
@@ -135,10 +145,71 @@ public class WriteProbe {
 
 def verbose_lines(text, limit=12):
     """The lines of ``javac -verbose`` that say what it wrote or why it failed (pure): ``[wrote …]`` and every
-    line with ``error``, the last ``limit`` of them."""
+    line with ``error:`` (never ``[loading …/Error.class]``), the last ``limit`` of them."""
     keep = [ln.strip() for ln in (text or "").splitlines()
-            if ln.strip().startswith("[wrote") or "error" in ln.lower()]
+            if ln.strip().startswith("[wrote") or "error:" in ln.lower()]
     return keep[-limit:]
+
+
+REAL_PATH_MARKER = "REALPATH"
+JAVA_REAL_PATH_PROBE_NAME = "RealPathProbe.java"
+JAVA_REAL_PATH_PROBE = """import java.io.File;
+import java.nio.file.FileSystemException;
+import java.nio.file.Path;
+
+public class RealPathProbe {
+    static String why(Throwable e) {
+        if (e instanceof FileSystemException fse) {
+            return e.getClass().getName() + " reason=" + fse.getReason();
+        }
+        return e.getClass().getName() + " message=" + e.getMessage();
+    }
+
+    public static void main(String[] args) {
+        String real, canonical;
+        try {
+            Path.of(args[0]).toRealPath();
+            real = "ok";
+        } catch (Throwable e) {
+            real = why(e);
+        }
+        try {
+            new File(args[0]).getCanonicalPath();
+            canonical = "ok";
+        } catch (Throwable e) {
+            canonical = why(e);
+        }
+        System.out.println("REALPATH toRealPath=" + real + " getCanonicalPath=" + canonical);
+    }
+}
+"""
+# A contained Python: list the drive root of a run-directory file (what toRealPath's FindFirstFile walk needs) and
+# os.path.realpath(strict=True) on it; one JSON line.
+PY_REAL_PATH_PROBE = (
+    "import json, os, sys\n"
+    "path = sys.argv[1]\n"
+    "root = os.path.splitdrive(path)[0] + os.sep\n"
+    "out = {}\n"
+    "def err(exc):\n"
+    "    return f\"{type(exc).__name__} {getattr(exc, 'winerror', None) or getattr(exc, 'errno', None)}\"\n"
+    "try:\n"
+    "    out['list_root'] = f'ok {len(os.listdir(root))} entries'\n"
+    "except OSError as exc:\n"
+    "    out['list_root'] = err(exc)\n"
+    "try:\n"
+    "    os.path.realpath(path, strict=True)\n"
+    "    out['realpath'] = 'ok'\n"
+    "except OSError as exc:\n"
+    "    out['realpath'] = err(exc)\n"
+    "print(json.dumps(out))\n")
+
+
+def real_path_summary(java_line, python_facts):
+    """The recorded line of ``real_path_probe`` (pure)."""
+    java = (java_line or "").replace(f"{REAL_PATH_MARKER} ", "", 1) or "no answer"
+    py = python_facts if isinstance(python_facts, dict) else {}
+    return (f"java: {java}; python: list_root {py.get('list_root', 'no answer')}, "
+            f"realpath {py.get('realpath', 'no answer')}")
 
 
 def acl_lines(icacls_text, package_sid):
@@ -232,9 +303,8 @@ def body(spike, args, log):  # pragma: no cover - Windows only
                    expected="recorded (how the image's compiler is started)")
         sources = [os.path.join("src", f.replace("/", os.sep)) for f in files]
 
-        def compile_into(out_dir, extra=()):
-            return run([*compile_cmd, *s2.javac_flags(run_dir), "-Xlint:all", "-Werror", *extra, "-d", out_dir,
-                        *sources])
+        def compile_into(out_dir, lint=SANDBOX_LINT, extra=()):
+            return run([*compile_cmd, *s2.javac_flags(run_dir), *lint, *extra, "-d", out_dir, *sources])
 
         built = compile_into(classes)
         missing = missing_module(built.err + built.out)
@@ -242,14 +312,8 @@ def body(spike, args, log):  # pragma: no cover - Windows only
                      "the runner's Java tree compiles with the image's javac in the AppContainer",
                      broker.rc_text(built)[:300] + (f"; missing: {missing}" if missing else ""), built.rc == 0,
                      built.tail(8)[:3900])
-        candidate = diagnose_writes(spike, run, run_dir, classes, compile_into, image, sid, args.work, log)
+        diagnose_compile(spike, run, run_dir, classes, compile_into, image, sid, args.work, log)
         if built.rc != 0:
-            if candidate is not None:
-                smoke = run([jdk.exe(image, "java"), *s2.java_flags(run_dir), "-cp", candidate, "edubotics.SmokeMain"])
-                spike.info("smoke_main_with_candidate",
-                           f"{broker.rc_text(smoke)[:300]}; {'printed' if SMOKE_OK in smoke.out else 'not printed'}",
-                           detail=smoke.tail(8)[:3900],
-                           expected=f"recorded (SmokeMain from the first candidate that compiled: {SMOKE_OK} expected)")
             return
         smoke = run([jdk.exe(image, "java"), *s2.java_flags(run_dir), "-cp", classes, "edubotics.SmokeMain"])
         missing = missing_module(smoke.err + smoke.out)
@@ -264,10 +328,10 @@ def body(spike, args, log):  # pragma: no cover - Windows only
         shutil.rmtree(os.path.join(ac.sandbox_dir(args.work), "runs", "sj"), ignore_errors=True)
 
 
-def diagnose_writes(spike, run, run_dir, classes, compile_into, image, sid, work, log):  # pragma: no cover
-    """The recorded rows on javac's write (Windows only): the ACLs of ``classes`` after the judged compile,
-    ``javac -verbose``, the Python and Java write probes and the two candidate fixes. Returns the folder of
-    the first candidate that compiled, or None."""
+def diagnose_compile(spike, run, run_dir, classes, compile_into, image, sid, work, log):  # pragma: no cover
+    """The recorded rows beside ``smoke_compiles`` (Windows only): the runner's own flags (the cause's proof) and
+    their ``-verbose`` run, the real-path probe, the ACLs of ``classes`` after the judged compile and the two write
+    probes."""
     def made(name):
         path = os.path.join(run_dir, name)
         os.makedirs(path)
@@ -283,11 +347,38 @@ def diagnose_writes(spike, run, run_dir, classes, compile_into, image, sid, work
                detail=broker.short(listings, 3900),
                expected="recorded (the package SID's ACEs and the mandatory label of the run directory, classes and "
                         "classes\\edubotics after the judged compile, read back with icacls)")
-    verbose = compile_into(made("classes_verbose"), extra=("-verbose",))
+    runner = compile_into(made("classes_runner_flags"), lint=RUNNER_LINT)
+    first = next((ln.strip() for ln in (runner.err + runner.out).splitlines() if "error:" in ln.lower()), "")
+    spike.info("smoke_compiles_runner_flags", f"{broker.rc_text(runner)[:200]}; {first}"[:380],
+               detail=runner.tail(8)[:3900],
+               expected="recorded (the runner's own -Xlint:all -Werror inside the sandbox: fails, its "
+                        "output-file-clash check calls Path.toRealPath(), which the container cannot satisfy — the "
+                        "cause's proof)")
+    verbose = compile_into(made("classes_verbose"), lint=RUNNER_LINT, extra=("-verbose",))
     spike.info("javac_verbose", f"{broker.rc_text(verbose)[:200]}; " + " | ".join(verbose_lines(verbose.err +
                                                                                              verbose.out, 4))[:170],
                detail="\n".join(verbose_lines(verbose.err + verbose.out))[:3900],
-               expected="recorded (the same compile with -verbose into a fresh folder: what javac wrote, its error)")
+               expected="recorded (the runner's flags with -verbose into a fresh folder: what javac wrote, its error:)")
+    target = os.path.join(run_dir, "real-path-probe.txt")
+    with open(target, "w", encoding="utf-8") as fh:
+        fh.write("EduBotics spike S-J: a file of the run directory.\n")
+    source = os.path.join(run_dir, JAVA_REAL_PATH_PROBE_NAME)
+    with open(source, "w", encoding="utf-8", newline="\n") as fh:
+        fh.write(JAVA_REAL_PATH_PROBE)
+    jr = run([jdk.exe(image, "java"), *s2.java_flags(run_dir), source, target])
+    java_line = next((ln for ln in (jr.out or "").splitlines() if ln.startswith(REAL_PATH_MARKER)), None)
+    python_facts = None
+    try:
+        runtime_py, _detail = ac.prepare_runtime(work, sid, log)
+        pr = run([runtime_py, "-I", "-c", PY_REAL_PATH_PROBE, target])
+        python_facts = sc.last_json_line(pr.out) or {"list_root": broker.rc_text(pr)[:120]}
+    except OSError as exc:
+        python_facts = {"list_root": f"no runtime: {exc}"[:120]}
+    spike.info("real_path_probe", real_path_summary(java_line or broker.rc_text(jr), python_facts)[:380],
+               detail=broker.short({"java": jr.tail(4), "python": python_facts}, 3900),
+               expected="recorded (inside the container: Path.toRealPath() and File.getCanonicalPath() on a run-"
+                        "directory file, a listing of the drive root and os.path.realpath(strict=True): what a student "
+                        "program meets, spec C's C6-03)")
     try:
         runtime_py, _detail = ac.prepare_runtime(work, sid, log)
         py = run([runtime_py, "-I", "-c", PY_WRITE_PROBE, made("probe_py")])
@@ -304,16 +395,6 @@ def diagnose_writes(spike, run, run_dir, classes, compile_into, image, sid, work
     spike.info("write_probe_java", line or broker.rc_text(jv)[:380], detail=jv.tail(8)[:3900],
                expected="recorded (the image's java creates a package subfolder and a class file with java.nio and "
                         "java.io: the exception class and its reason)")
-    candidate = None
-    pre = made("classes_pre")
-    os.makedirs(os.path.join(pre, "edubotics"))
-    for name, out_dir in (("smoke_compiles_package_dir_precreated", pre), ("smoke_compiles_d_run_dir", run_dir)):
-        res = compile_into(out_dir)
-        spike.info(name, broker.rc_text(res)[:380], detail=res.tail(8)[:3900],
-                   expected="recorded (a candidate fix for smoke_compiles)")
-        if res.rc == 0 and candidate is None:
-            candidate = out_dir
-    return candidate
 
 
 def main(argv=None):

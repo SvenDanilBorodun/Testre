@@ -141,7 +141,10 @@ container, each „as set" by the broker or „replaced"), `S1.named_object_path
 `GetAppContainerNamedObjectPath` answered; the namespace pipe is created at
 `\\.\pipe\Sessions\<n>\<answer>\<name>`), `S1.run_pipe_as_returned` (run 2's create path without the
 session prefix, information) and `S1.run_pipe_local_location` (where a pipe the child creates as
-`\\.\pipe\LOCAL\<name>` really lives, and whether the namespace route's create path is there).
+`\\.\pipe\LOCAL\<name>` really lives, and whether the namespace route's create path is there) and
+`S1.temp_redirect` (the owner's decision R1 tried inside the container: Python's temp folder pointed at the
+run directory by `tempfile.tempdir` and by `TMPDIR`/`TEMP`/`TMP` set in the process, each with where
+`tempfile.gettempdir()` and `tempfile.mkstemp()` land).
 
 | Check | Pass | Fix if it fails (§3.3) | GitHub | School PC |
 |---|---|---|---|---|
@@ -269,12 +272,11 @@ on `fix/native-spike-sandbox-3`). What it proved and measured:
 - **Run 1's cause, proven:** `S1.start_without_local_appdata` failed with Win32 error 203 and
   `S1.local_appdata_is_the_cause` read „proven"; `python.exe` started in the container in 167 ms. Spec C's
   C6-03 item 6 lists `LOCALAPPDATA` as proven.
-- **Windows replaces TEMP, TMP and LOCALAPPDATA (R1, measured; the owner decides what C6-03 item 5 says):**
+- **Windows replaces TEMP, TMP and LOCALAPPDATA (R1, measured; decided by the owner on 2026-12-12, row below):**
   `S1.contained_environment` read `TEMP replaced, TMP replaced, LOCALAPPDATA replaced, gettempdir replaced` —
   inside the container all three point into `%LOCALAPPDATA%\Packages\edubotics.spike.sandbox\AC` (`…\AC\Temp`
   for the two temp names), a folder of the container and the Windows account that outlives the run, is
-  shared by every run of the account and lies outside the run-directory watchdog. Recorded only; spec C's
-  item 5 carries the open question.
+  shared by every run of the account and lies outside the run-directory watchdog.
 - **user32 does not initialise in the container on GitHub (14 checks: `S1.import_socket_ctypes_subprocess`,
   `S1.open_engine_process`; S5's `open_broker_process`, `open_engine_process`, `create_global_object`,
   `dpapi_unprotect_user_blob`, `shellexecute_runas`, `breakaway_from_job`; `S2.java_starts`,
@@ -299,4 +301,5 @@ on `fix/native-spike-sandbox-3`). What it proved and measured:
 
 | Check | Context | Record | Observed | Decided fix taken | Re-run record |
 |---|---|---|---|---|---|
+| `S1.contained_environment` (recorded; R1) | github | `S1-github-20261211-6` (sandbox run 2, not committed) | `TEMP replaced, TMP replaced, LOCALAPPDATA replaced, gettempdir replaced`: inside the container TEMP and TMP point at `%LOCALAPPDATA%\Packages\edubotics.spike.sandbox\AC\Temp` and LOCALAPPDATA at `…\AC`, whatever the broker set — a folder of the container and the Windows account, outliving the run, shared by every run of the account | owner decision 2026-12-12, „redirect + clean" (spec C, C6-03 item 5): the runner points Python's temp folder at the run directory before the student's code runs (`tempfile.tempdir`, or `TMPDIR`/`TEMP`/`TMP` in the process); Java keeps `-Djava.io.tmpdir` on the run directory; the broker empties the container's `AC\Temp` before and after each run and the run's size watchdog counts it | the next sandbox run (`S1.temp_redirect` records the redirect inside the container) |
 | `S3.tick_30hz_under_cpu_cap` | github | `S3-github-20261211-6` (sandbox run 2, not committed) | priorities confirmed (`spike normal; capped: tick normal, load normal; capped_below_normal: tick normal, load below_normal`); normal tick beside the normal-priority capped load p99 14.06 ms (max 26.1 ms); beside the same load at BELOW_NORMAL p99 0.59 ms (max 0.66 ms), same 10 % cap (held: 0.103 of the machine) | §3.3's decided fix, the BELOW_NORMAL half: the student's job runs at BELOW_NORMAL priority (spec C, C6-03 `win_limits.py`, 2026-12-12); the lower cap was not needed at this sample | the next sandbox run (the check stays judged at NORMAL; this row carries its fix) |

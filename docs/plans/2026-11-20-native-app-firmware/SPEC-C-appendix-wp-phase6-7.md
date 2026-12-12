@@ -212,7 +212,11 @@ C4-10c and C6-01b.
   timeout semantics, and its S1/S3 decided fixes differ from C6-03 in two places, a seam item for spec B):** an
   AppContainer process reaches named pipes through its own
   named-object namespace, so the DATA pipe — the one the student process opens — is created by the
-  server at the path `GetAppContainerNamedObjectPath` gives for the sandbox's package SID
+  server at `\\.\pipe\Sessions\<n>\` (the session) followed by the path `GetAppContainerNamedObjectPath` gives
+  for the sandbox's package SID, which answers `AppContainerNamedObjects\<package SID>` — the `Sessions\<n>\`
+  prefix is ADDED unless the answer already carries one (pending run 3's confirmation: sandbox run 48890633999
+  created the pipe without the prefix and the container's open found nothing; Microsoft's form is
+  `\\.\pipe\Sessions\SessionNumber\AppContainerNamedObjectPath\name`)
   (`\\.\pipe\Sessions\<n>\AppContainerNamedObjects\<package SID>\edubotics-rpc-<run id>`) and opened
   by the client as `\\.\pipe\LOCAL\edubotics-rpc-<run id>`; its security descriptor is the constant
   `DATA_PIPE_SDDL` = `D:P(A;;GA;;;<user SID>)(A;;GRGW;;;<package SID>)S:(ML;;NW;;;LW)`. The CONTROL pipe
@@ -320,16 +324,19 @@ C4-10c and C6-01b.
      `-XX:-UsePerfData` (the JVM otherwise writes `hsperfdata_<user>` into `TEMP`) and
      `Selector.open()`. If loopback-to-self is refused, the decision is per item and written down
      („asyncio steht in Schülerprogrammen nicht zur Verfügung") — a network capability is never
-     handed to the container. **Measured, waiting for the owner (R1; sandbox run 48890633999, 2026-12-11):**
-     Windows replaces `TEMP`, `TMP` and `LOCALAPPDATA` of an AppContainer child with the container's own
-     folder whatever the broker sets — `S1.contained_environment` saw `TEMP` and `TMP` =
-     `%LOCALAPPDATA%\Packages\<container name>\AC\Temp`, `LOCALAPPDATA` = `…\AC`, and `tempfile.gettempdir()`
-     the same. So „`TEMP` / `TMP` point into the per-run directory" does not hold by the environment: that
-     folder belongs to the container and the Windows account, outlives the run, is shared by every run of
-     the account (the container name is one constant; on a shared classroom account, between students) and
-     lies outside the run-directory size watchdog. The owner decides how this item reads (setting
-     `tempfile.tempdir` in the student process and emptying `AC\Temp` per run, a container per run, or a
-     written residual); until then this sentence stands as the open question.
+     handed to the container. **The temp folder is redirected and the container's own one cleaned (owner
+     decision R1, 2026-12-12, „redirect + clean").** Windows replaces `TEMP`, `TMP` and `LOCALAPPDATA` of an
+     AppContainer child with the container's own folder whatever the broker sets (sandbox run 48890633999,
+     `S1.contained_environment`: `TEMP` and `TMP` = `%LOCALAPPDATA%\Packages\<container name>\AC\Temp`,
+     `LOCALAPPDATA` = `…\AC`, `tempfile.gettempdir()` the same) — a folder of the container and the Windows
+     account that outlives the run and is shared by every run of the account (the container name is one
+     constant; on a shared classroom account, between students). So: (a) **Python** — the runner points the
+     student process's temp folder at the run directory before the student's code runs, by setting
+     `tempfile.tempdir` (or `TMPDIR`, `TEMP` and `TMP` inside the process: `tempfile` reads `TMPDIR` first);
+     (b) **Java** keeps `-Djava.io.tmpdir=<run dir>` (item 6); (c) **the shared folder** — the broker empties
+     `%LOCALAPPDATA%\Packages\<container name>\AC\Temp` before and after every run, and the run-directory size
+     watchdog counts it with the run directory. Spike S1's `temp_redirect` records both Python ways inside the
+     container (where `tempfile.gettempdir()` and `tempfile.mkstemp()` land), pending the next sandbox run.
   6. **(Revision 7) The student process's environment is Windows-complete and its text is UTF-8.** On Windows a
      pipe's text uses the ANSI code page (Python 3.13's `sys` docs) and the line pump decodes UTF-8, so
      `print("Größe")` would reach the Protokoll as `Gr��e`; since JDK 19 `stdout.encoding` defaults to the native code

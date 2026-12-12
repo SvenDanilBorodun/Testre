@@ -493,12 +493,18 @@ class PythonTestsRunTheRealDetector(unittest.TestCase):
 
 
 class TheGuardBudgetIsMeasuredAlone(unittest.TestCase):
-    """D72's runtime budget (p99 <= 75 ms of process time per leg, D98) is measured on
-    an otherwise idle runner: the parallel server run (D92) leaves it out and a
-    serial run of exactly that test follows in the same step. Measured under
-    ``-n auto`` it failed at p99 61.5 ms with the guard unchanged (d212c6ff)."""
+    """The tower guard's two budgets of process time are measured on an otherwise
+    idle runner: the parallel server run (D92) leaves them out and a serial run of
+    exactly each test follows in the same step. D72's runtime budget (p99 <= 75 ms
+    per leg, D98) failed under ``-n auto`` at p99 61.5 ms with the guard unchanged
+    (d212c6ff); the wiring's 1.5 s per 120 s take at 1.54 s (release/2.41, run
+    48978299539). The id of the wiring test carries no parameter, so both arms go
+    (``--deselect`` matches a node id prefix)."""
 
-    BUDGET = "test/test_tower_guard.py::test_runtime_budget_here"
+    BUDGETS = (
+        "test/test_tower_guard.py::test_runtime_budget_here",
+        "test/test_tower_guard.py::test_wiring_a_replay_is_one_polyline_with_the_rules_own_verdict_within_the_budget",
+    )
 
     def _server_lines(self):
         job = _load(WF / "ci.yml")["jobs"]["python-tests"]
@@ -509,13 +515,18 @@ class TheGuardBudgetIsMeasuredAlone(unittest.TestCase):
     def test_the_parallel_run_leaves_the_budget_out(self):
         parallel = [line for line in self._server_lines() if " -n " in f" {line} "]
         self.assertEqual(len(parallel), 1, "one parallel server run")
-        self.assertIn(f"--deselect {self.BUDGET}", parallel[0])
+        for budget in self.BUDGETS:
+            with self.subTest(budget=budget):
+                self.assertIn(f"--deselect {budget} ", f"{parallel[0]} ")
 
     def test_the_budget_runs_alone_after_it(self):
         lines = self._server_lines()
-        alone = [line for line in lines if line.split()[3:4] == [self.BUDGET]]
-        self.assertEqual(alone, [f"python -m pytest {self.BUDGET} -q"], "exactly the budget test, serially")
-        self.assertGreater(lines.index(alone[0]), next(i for i, l in enumerate(lines) if " -n " in f" {l} "))
+        start = next(i for i, l in enumerate(lines) if " -n " in f" {l} ")
+        for budget in self.BUDGETS:
+            with self.subTest(budget=budget):
+                alone = [line for line in lines if line.split()[3:4] == [budget]]
+                self.assertEqual(alone, [f"python -m pytest {budget} -q"], "exactly the budget test, serially")
+                self.assertGreater(lines.index(alone[0]), start)
 
 
 class ReleaseChannel(unittest.TestCase):

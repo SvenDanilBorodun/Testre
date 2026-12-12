@@ -183,6 +183,7 @@ class ArmLink:
         self._sp_seq = 0
         self.tick = T.make_tick(relay_tick or T.RELAY_TICK)
         self.relay_paused = False           # dev/test hook: the relay thread stalls (B14 acceptance 1)
+        self.before_mode_teleop = None      # dev/test hook: runs between teleop_on's checks and its MODE submit
         self.stats = collections.Counter()
 
     # ── the follower and the leader ────────────────────────────────────────
@@ -219,6 +220,11 @@ class ArmLink:
                 self._rail.on_abort = self._on_rail_abort
             self._forwarding = client is not None and not self._config
             self._state = self._state_any = None
+            # A new client numbers its commands from 1 and its board's latches start over: whatever was pending on the
+            # old one (a MODE TELEOP on its way, the latch baseline, ON's MODE) means nothing here, whenever the new
+            # board's boot event arrives.
+            self._teleop_cmd_pending = self._on_cmd_id = 0
+            self._latch_base = 0
             boot = self._boot_of.get(client)
             if boot is not None:
                 self._boot_id = boot.boot_id
@@ -960,6 +966,8 @@ class ArmLink:
             if abs(f - q) > bound:
                 return Reply("teleop_not_synced", j + 1)
         self._ema.reset()
+        if self.before_mode_teleop is not None:
+            self.before_mode_teleop()
         client = self._client
         if client is None:
             return Reply(self._follower_code)

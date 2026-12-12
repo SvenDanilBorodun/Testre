@@ -100,6 +100,60 @@ class Rediscovery(RigCase):
         self.assertTrue(rig.engine.energise().ok, "the new client serves the engine")
 
 
+class ReplugDuringTheHandover(RigCase):
+    """A MODE TELEOP on its way when the follower's cable is pulled (verification of B14, round 2; the verifier's
+    probe G): the re-discovered client numbers its commands from 1, so no STATE of it would ever reflect the old id.
+    ``attach_follower`` forgets the pending MODE TELEOP and the latch baseline itself, whatever the boot event's
+    timing: afterwards the engine's setpoints in mode SETPOINT move the arm again."""
+
+    def test_the_new_follower_takes_engine_setpoints(self):
+        pulled = []
+
+        def rediscover(rig):
+            if not pulled or rig.now_s() < pulled[0] + 0.5:
+                return None
+            client, result = rig.new_port_client()
+            # Its EVENT boot is delivered BEFORE the attach (discovery read it), so no boot event can reset anything
+            # afterwards: the attach itself must.
+            for _ in range(200):
+                if client in rig.link._boot_of:              # noqa: SLF001
+                    break
+                client.pump()
+            self.assertIn(client, rig.link._boot_of)          # noqa: SLF001
+            return D.FollowerLink("follower-sim-2", client, result.hello_ack)
+
+        rig = self.rig(rediscover=rediscover)
+        for _ in range(400):                                # the old client's command ids run far ahead of the
+            rig.engine.config_tighten("teleop_timeout_ms", 900)   # new client's, which start from 1
+        prep = rig.engine.teleop_prepare()
+        self.assertTrue(rig.sync_glide(prep.leader_action_q).ok)
+        self.assertTrue(rig.engine.teleop_prepare().result.ok)
+        rig.sb.answer_late("MODE", None)                    # the MODE TELEOP's answer never comes on this cable
+        old = rig.board
+        own_wait = old.wait
+
+        def wait(pending, timeout_s=None):
+            if pending.name == "MODE" and not pulled:
+                rig.sb.advance_to(rig.sb.now_us + 5_000)
+                pulled.append(rig.now_s())
+                rig.port.failed = True                       # the cable is pulled while the MODE is on its way
+            return own_wait(pending, timeout_s)
+
+        old.wait = wait
+        self.assertFalse(rig.engine.teleop_on().ok)
+        rig.run_until(lambda: rig.board is not old, limit_s=8.0)
+        rig.run_for(0.3)
+        self.assertEqual(rig.link._teleop_cmd_pending, 0)                # noqa: SLF001
+        for latch in ("teleop_lost", "setpoint_lost", "link_lost", "restart_hold"):
+            rig.engine.clear_latch({latch})
+        self.assertTrue(rig.engine.mode("setpoint").ok)
+        start = rig.follower_q()[0]
+        rig.setpoint_q = moved(rig.follower_q(), 0, 0.2)
+        rig.setpoint_hz = 30
+        rig.run_for(2.0)
+        self.assertAlmostEqual(rig.follower_q()[0] - start, 0.2, delta=0.01, msg="the engine moves the arm")
+
+
 class RediscoveryThreaded(RigCase):
     def test_a_rediscovered_follower_reads_on_its_own_thread(self):
         # The process's own run(): its threads, the soft board on the paced wall clock. The first port is pulled; the
@@ -461,3 +515,55 @@ class Fence(RigCase):
         self.assertEqual(rig.teleop_state(), ("off", "ok"))
         self.assertNotIn("on", [state for state, _code in rig.teleop_states])
         self.assertEqual([f for _t, f in rig.board_frames("MODE", since_s=t0) if f["mode"] == G.MODE_TELEOP], [])
+
+
+class FenceAtTheModeSubmit(RigCase):
+    """A stop that arrives after ``teleop_on``'s first checks and before its MODE TELEOP is submitted (verification of
+    B14, round 2, N09): the second check, in the same lock hold as the submit, answers ``busy`` and sends nothing.
+    ``ArmLink.before_mode_teleop`` is the dev/test hook that runs in exactly that gap."""
+
+    def test_a_stop_in_the_gap_keeps_the_mode_off_the_board(self):
+        rig = self.rig()
+        prep = rig.engine.teleop_prepare()
+        self.assertTrue(rig.sync_glide(prep.leader_action_q).ok)
+        self.assertTrue(rig.engine.teleop_prepare().result.ok)
+        stop = ipc.encode_op_fields("stop", {"value": G.ENUMS["stop_kind"]["hold_commanded"]})
+
+        def stop_in_the_gap():
+            rig.raw_request(9701, "stop", stop)
+            rig.link.read_ipc()                              # the IPC reader takes it on receipt
+
+        rig.link.before_mode_teleop = stop_in_the_gap
+        t0 = rig.now_s()
+        result = rig.engine.teleop_on()
+        self.assertEqual((result.ok, result.code), (False, "busy"))
+        rig.run_for(0.3)
+        self.assertEqual([f for _t, f in rig.board_frames("MODE", since_s=t0) if f["mode"] == G.MODE_TELEOP], [])
+        self.assertEqual(len(rig.board_frames("STOP", since_s=t0)), 1)
+        self.assertEqual(rig.teleop_state(), ("off", "ok"))
+
+
+class StopDeadline(RigCase):
+    """A stop-class request the board never answers is answered ``busy`` at the arm link's deadline
+    (``REQUEST_WAIT_S``), never later and never not at all (verification of B14, round 2, N15)."""
+
+    def test_a_stop_never_answered_by_the_board(self):
+        rig = self.rig(leader_pose=None)
+        rig.sb.answer_late("STOP", None)
+        t0 = rig.now_s()
+        rig.raw_request(9801, "stop", ipc.encode_op_fields("stop", {"value": G.ENUMS["stop_kind"]["hold_commanded"]}))
+        reply = []
+        rig.run_until(lambda: reply.append(rig.raw_reply(9801)) or reply[-1] is not None, limit_s=3.0)
+        self.assertEqual(reply[-1], ("busy", 0))
+        self.assertLessEqual(rig.now_s() - t0, K.REQUEST_WAIT_S + 0.02, "inside the client's 2.0 s")
+
+    def test_the_arm_links_own_deadline(self):
+        # A board command whose answer never arrives at all (not even the board client's busy): the arm link's
+        # deadline answers it.
+        rig = self.rig(leader_pose=None)
+        never = bc.Pending("STOP", {}, 0)
+        rig.link._priority.append((9802, never, rig.now_ns() + int(K.REQUEST_WAIT_S * 1e9)))   # noqa: SLF001
+        rig.run_for(K.REQUEST_WAIT_S - 0.05)
+        self.assertIsNone(rig.raw_reply(9802), "not before the deadline")
+        rig.run_for(0.07)
+        self.assertEqual(rig.raw_reply(9802), ("busy", 0))

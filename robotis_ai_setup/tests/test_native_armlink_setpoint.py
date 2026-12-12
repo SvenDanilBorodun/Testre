@@ -268,6 +268,22 @@ class EngineSetpointsAroundTeleop(RigCase):
         self.assertTrue(all(tick < far - 100 for _t, sid, tick in rig.goal_writes() if sid == 1))
         self.assertGreater(rig.link.stats["sp_dropped_teleop"], 10)
 
+    def test_after_teleop_the_engine_moves_the_arm_again(self):
+        # The MODE TELEOP's pending id is forgotten once a STATE reflects it (verification of B14, round 2, N20):
+        # after teleop_off and MODE SETPOINT the engine's setpoints reach the board again (Cloud-Inferenz's path).
+        rig = self.rig()
+        self.assertTrue(rig.activate_teleop().ok)
+        rig.run_for(0.2)
+        self.assertTrue(rig.engine.teleop_off().ok)
+        self.assertTrue(rig.engine.mode("setpoint").ok)
+        rig.run_for(0.1)
+        start = rig.follower_q()[0]
+        rig.setpoint_q = moved(rig.follower_q(), 0, 0.2)
+        rig.setpoint_hz = 30
+        rig.run_for(2.0)
+        self.assertAlmostEqual(rig.follower_q()[0] - start, 0.2, delta=0.01)
+        self.assertEqual(rig.link.stats["sp_dropped_teleop"], 0)
+
     def test_never_while_the_board_still_says_teleop(self):
         rig = self.rig()
         self.assertTrue(rig.activate_teleop().ok)

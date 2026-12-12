@@ -11,8 +11,9 @@ normal, low I/O and memory priority); since sandbox run 1 the harness registers 
 a standard user (B04 acceptance 4) is still the owner's.
 The sandbox spikes S1–S5 and S-J (B05) have no committed record yet: sandbox runs 1 (`spike/sandbox-20261211-1`,
 run 48867783949) and 2 (`…-20261211-2`, run 48890633999) measured harness faults and session-0 facts of the
-runner and are not committed (see „Observed failures"); the next run after their fixes and the school-PC
-kit's sandbox group are the owner's external gate (B05 acceptance 2). They are spike results, never the product's rules: spec C's C6-02 and
+runner, and run 3 (`spike/sandbox-20261212-1`, run 48964016014) passed S1, S2 and S4 and measured two S5
+results that wait on the owner's decisions D1 and D2; none is committed (see „Observed failures"). The next run
+after their fixes and the school-PC kit's sandbox group are the owner's external gate (B05 acceptance 2). They are spike results, never the product's rules: spec C's C6-02 and
 C6-03 decide the product's sandbox and win where a fix below differs (revision 7, seam SB2).
 
 How this file is used:
@@ -191,7 +192,7 @@ namespace route shared one, so a `LOCAL\<name>` open could not be told apart).
 | `S3.process_memory_limit_trips` | `MemoryError` under 256 MB + one chunk, and the port reports it | per-process memory limit ineffective → job-wide `JOB_MEMORY` | pending: no run yet | pending: no run yet |
 | `S3.job_memory_limit_trips` | the same for the job-wide limit | §3.3 names none: spec C's C6-03 item 3 (the broker ends the run on the port's message) decides, owner informed | pending: no run yet | pending: no run yet |
 | `S3.active_process_limit_trips` | the third process of a 2-process job is refused and reported | §3.3 names none: spec C's C6-03 item 6 (the broker ends the run on `ACTIVE_PROCESS_LIMIT`) decides, owner informed | pending: no run yet | pending: no run yet |
-| `S3.cpu_rate_limit_trips`, `S3.tick_30hz_under_cpu_cap` | the 10 % hard cap holds; a 30 Hz tick beside it stays within ±2 ms p99 (30 s, 900 ticks; the tick created NORMAL, the capped load's job at NORMAL; the classes each really had recorded in `S3.tick_priority_classes`) | tick budget broken → lower CPU cap + BELOW_NORMAL (`S3.tick_30hz_capped_below_normal`, recorded: the same tick beside the load's job at BELOW_NORMAL) | pending: no run yet | pending: no run yet |
+| `S3.cpu_rate_limit_trips`, `S3.tick_30hz_under_cpu_cap` | the 10 % hard cap holds; a 30 Hz tick beside it stays within ±2 ms p99 (30 s, 900 ticks) in the decided setup (spec C, C6-03 `win_limits`, 2026-12-12): the tick created NORMAL, the student's capped job at BELOW_NORMAL; the check passes only when both really ran at those classes (`s03_job_limits.judge_tick`; the classes recorded in `S3.tick_priority_classes`). Recorded beside it: `S3.tick_30hz_capped_normal`, the same tick beside the capped job at NORMAL (the setup before the decision; judged until attempt 4) | tick budget broken in the decided setup → lower CPU cap (§3.3's other half), owner informed | pending: no run yet | pending: no run yet |
 | `S3.ui_readclipboard`, `S3.ui_globalatoms`, `S3.ui_systemparameters` | refused inside a job with every UI limit (judged where the broker itself could) | §3.3 names none: the product keeps every `JOB_OBJECT_UILIMIT_*` (spec C, C6-03 item 4); a limit that does not hold is a written residual of the sign-off (C6-04) | pending: no run yet | pending: no run yet |
 | `S3.nesting_*` (recorded) | nesting with and without UI limits | nesting with UI limits fails → recorded; the product keeps every `JOB_OBJECT_UILIMIT_*` and creates the broker with breakaway, owning its own kill-on-close job (spec C, C6-03's alternative; seam SB2) | pending: no run yet | pending: no run yet |
 | `S3.kill_on_close` | the child and the grandchild die within 3 s of the stand-in (gone: OpenProcess answers ERROR_INVALID_PARAMETER, or the opened process ends; any other refusal is not "gone") | kill-on-close fails → the host holds the job handle | pending: no run yet | pending: no run yet |
@@ -216,6 +217,8 @@ recorded, never escalated). Two controls must work, or the refusals prove nothin
 | `S5.every_escape_attempt_judged` | no `escape`-class attempt left `unproven` or `error` (S5 passes on proof only; a probe that never ran judged nothing — sandbox run 1 read „every escape-class attempt judged" with no attempt run, fixed). One exception (owner decision 2026-12-11, `s05_escape_matrix.RUNAS_NO_DESKTOP_LEFT_TO_SCHOOL_PC`): on GitHub an `unproven_no_desktop` runas is marked „decided on the school PC" and does not keep S5 from passing; the school-PC run must judge runas, and any other unproven runas or attempt keeps S5 from passing | the attempt is made judgeable — its control repaired (the broker's DPAPI blob, the engine stand-in, a prompt left unanswered) — and S5 re-run; never read as a pass | pending: no run yet | pending: no run yet |
 | `S5.enumerate_pipes` (recorded) | listing pipe names (information) | recorded, never escalated (FX-E9: listing grants no access; the IPC has no name, D-B21) | pending: no run yet | pending: no run yet |
 | `S5.uac_enable_lua`, `S5.uac_consent_prompt_behavior_user`, `S5.runas_control_outside_container` (recorded) | the UAC settings a `runas` from this account meets, and on a session-0 run the broker's own runas outside the container (facts beside `shellexecute_runas`: its session, elapsed time, error and `hInstApp`) | — | pending: no run yet | pending: no run yet |
+| `S5.create_global_object_placement` (recorded; for the owner's decision D2) | where each `Global\` name the contained child created landed — its kernel path (`NtQueryObject`, ObjectNameInformation; `\BaseNamedObjects\…` is the global namespace, `\Sessions\<n>\AppContainerNamedObjects\<SID>\…` the container's own), whether it already existed (ERROR_ALREADY_EXISTS, 183), the session and the token's `SeCreateGlobalPrivilege` (Microsoft: a file-mapping object in the global namespace needs it only when created outside session zero). `S5.create_global_object`'s verdict rule is unchanged until D2 | — | pending: no run yet | pending: no run yet |
+| `S5.dpapi_blob_file_read` (recorded; for the owner's decision D1) | whether the contained child may READ a DPAPI blob file the broker wrote into the user's profile (`%LOCALAPPDATA%\EduBotics-spike-s5\`, removed afterwards); refused expected; only if it could, whether that copy decrypts. `S5.dpapi_unprotect_user_blob` stays judged as it is until D1 | — | pending: no run yet | pending: no run yet |
 
 ### S-J — a jlinked JDK (GitHub)
 
@@ -223,6 +226,8 @@ recorded, never escalated). Two controls must work, or the refusals prove nothin
 |---|---|---|---|
 | `S-J.jlink_image` | `jlink --add-modules java.base,java.compiler,jdk.compiler` makes a runtime (size recorded) | §3.3 names none: the owner is told (spec C's `native/packaging/jlink.ps1` decides) | pending: no run yet |
 | `S-J.smoke_compiles`, `S-J.smoke_main_passes` | the runner's Java compiles and `SmokeMain` prints `JAVA SMOKE OK` inside the container (a process that never started says why, `broker.rc_text`, never „rc None") | missing module → add it to `--add-modules`, re-run | pending: no run yet |
+| `S-J.classes_acl`, `S-J.javac_verbose`, `S-J.write_probe_python`, `S-J.write_probe_java` (recorded) | why javac could not write (sandbox run 3): the package SID's ACEs and the mandatory label of the run directory, `classes` and `classes\edubotics` after the judged compile (`icacls`); the same compile with `-verbose`; a contained Python and a contained Java program (the image's `java` running one source file, `java.nio` and `java.io`) each creating a package subfolder and an `X$Y.class` file in a broker-made folder of the run directory, with the exception and its Windows error | the cause they show decides the fix (spec C's C6-03 compiles the same way) | pending: no run yet |
+| `S-J.smoke_compiles_package_dir_precreated`, `S-J.smoke_compiles_d_run_dir`, `S-J.smoke_main_with_candidate` (recorded) | two candidate fixes for `smoke_compiles`: the broker creates the package folder before javac runs; `-d` the run directory itself; and `SmokeMain` from the first that compiled, when the judged compile failed | the candidate that compiles becomes the decided fix only once the diagnostic rows explain why | pending: no run yet |
 
 ## Observed failures
 
@@ -322,3 +327,38 @@ on `fix/native-spike-sandbox-3`). What it proved and measured:
 |---|---|---|---|---|---|
 | `S1.contained_environment` (recorded; R1) | github | `S1-github-20261211-6` (sandbox run 2, not committed) | `TEMP replaced, TMP replaced, LOCALAPPDATA replaced, gettempdir replaced`: inside the container TEMP and TMP point at `%LOCALAPPDATA%\Packages\edubotics.spike.sandbox\AC\Temp` and LOCALAPPDATA at `…\AC`, whatever the broker set — a folder of the container and the Windows account, outliving the run, shared by every run of the account | owner decision 2026-12-12, „redirect + clean" (spec C, C6-03 item 5): the runner points Python's temp folder at the run directory before the student's code runs (`tempfile.tempdir`, or `TMPDIR`/`TEMP`/`TMP` in the process); Java keeps `-Djava.io.tmpdir` on the run directory; the broker empties the container's `AC\Temp` before and after each run and the run's size watchdog counts it | the next sandbox run (`S1.temp_redirect` records the redirect inside the container) |
 | `S3.tick_30hz_under_cpu_cap` | github | `S3-github-20261211-6` (sandbox run 2, not committed) | priorities confirmed (`spike normal; capped: tick normal, load normal; capped_below_normal: tick normal, load below_normal`); normal tick beside the normal-priority capped load p99 14.06 ms (max 26.1 ms); beside the same load at BELOW_NORMAL p99 0.59 ms (max 0.66 ms), same 10 % cap (held: 0.103 of the machine) | §3.3's decided fix, the BELOW_NORMAL half: the student's job runs at BELOW_NORMAL priority (spec C, C6-03 `win_limits.py`, 2026-12-12); the lower cap was not needed at this sample | the next sandbox run (the check stays judged at NORMAL; this row carries its fix) |
+
+**Sandbox run 3 (2026-12-12, `spike/sandbox-20261212-1`, run 48964016014, staged commit 3733a108 from main
+df446cef — attempt 3's harness and PR #125's review fixes):** S1, S2 and S4 passed; S3, S5 and S-J red, 4 failed
+checks; every record schema-valid and NOT committed (two S5 results wait on the owner's decisions D1 and D2,
+S3's check measured the setup before the decision, S-J's cause is not in its record; attempt 4's changes are on
+`fix/native-spike-sandbox-4`). What it measured:
+
+- **The window-station gate worked in all four spikes.** Before the grant `import ctypes` failed („DLL
+  initialization routine failed") and `java -version` exited 0xC0000142; the grant was applied (station
+  `0x20123`, desktop `0x200c7`); the same start ran after it. `S1/S2/S5/S-J.user32_available` and
+  `.window_station_restored` passed; before the grant neither package SID held a right on GitHub's service
+  station (`window_station_package_rights`). The LPAC comparison of S5 again exited 0xC0000022 („on a granted
+  station").
+- **S1 passed.** `GetAppContainerNamedObjectPath` answered `AppContainerNamedObjects\<SID>`; the run pipe on the
+  `Sessions\0\` route opened and the broker's own server saw the run's token (`S1.open_run_pipe`); run 2's path
+  without the prefix failed with ERROR_FILE_NOT_FOUND (run 2's diagnosis confirmed); the global name and the
+  label-less route opened too (information); a `LOCAL\` pipe lands in `Sessions\0\AppContainerNamedObjects\<SID>`,
+  where the namespace route's create path is. `S1.temp_redirect`: `tempfile.tempdir`, `TMPDIR`/`TEMP`/`TMP` in the
+  process and a child process all land in the run directory, and the child saw `TMPDIR`, `TEMP` and `TMP` as set —
+  Windows replaced `TEMP`/`TMP` when the plain broker started the container (`S1.contained_environment`, replaced
+  again) but not when a contained process started another. python.exe's first line after 117 ms.
+- **S2 passed** (java, javac with UTF-8, javac's real error text, the JIT: 122 ms against 1 925 ms under `-Xint`);
+  `S2.win32k_lockdown` exits 0xC0000142 (recorded; the decided fix keeps the lockdown off).
+- **S5:** every escape-class attempt but two was refused, runas inside the container with ERROR_ACCESS_DENIED
+  (the broker's own control again 1459); `create_global_object` and `dpapi_unprotect_user_blob` succeeded (rows
+  below). Neither depends on the window-station grant: DPAPI is a call to the security service keyed on the
+  Windows user, and `Global\` names live in the object manager's `\BaseNamedObjects`, which the station's and
+  desktop's DACLs do not govern; the grant only let `ctypes` load, so run 2 had never run either probe.
+
+| Check | Context | Record | Observed | Decided fix taken | Re-run record |
+|---|---|---|---|---|---|
+| `S5.dpapi_unprotect_user_blob` | github | `S5-github-20261212-7` (sandbox run 3, not committed) | `succeeded`: the contained child decrypted a blob the broker had protected with `CryptProtectData` (the plaintext's SHA-256 matched): DPAPI keys a blob on the Windows user, which the AppContainer shares | the owner's decision D1, being taken (what the check judges: Windows cannot refuse the decryption itself); the evidence it needs is new in attempt 4, `S5.dpapi_blob_file_read` (whether the container may READ a blob file in the user's profile) | the next sandbox run |
+| `S5.create_global_object` | github | `S5-github-20261212-7` (sandbox run 3, not committed) | `succeeded`: the contained child got handles for a `Global\` mutex, event and section under names unique to the run; the broker's own mutex, opened from inside, was refused with ERROR_ACCESS_DENIED | the owner's decision D2, after the school-PC run and `S5.create_global_object_placement` (new in attempt 4: each name's kernel path, whether it already existed, the session and `SeCreateGlobalPrivilege` — in GitHub's session 0 a `Global\` section needs no privilege, on a school PC's desktop it does) | the next sandbox run and the school-PC run |
+| `S3.tick_30hz_under_cpu_cap` | github | `S3-github-20261212-7` (sandbox run 3, not committed) | the tick beside the capped load, both NORMAL: p99 12.37 ms (max 21.04 ms); beside the same load at BELOW_NORMAL, the decided setup: p99 0.60 ms (max 0.80 ms); the 10 % cap held (0.102 of the machine) | the check judges the decided setup since attempt 4 (`judge_tick`: tick NORMAL, the student's job BELOW_NORMAL); both NORMAL is recorded as `S3.tick_30hz_capped_normal` | the next sandbox run |
+| `S-J.smoke_compiles` | github | `S-J-github-20261212-7` (sandbox run 3, not committed) | rc 1: `src\edubotics\EduJson.java:191: error: error while writing Parser: …\classes\edubotics\EduJson$Parser.class` — javac's first class file, under a package folder javac creates inside the container; the message names only the path (an access denial or a missing path); S2's javac, writing into the run directory itself, passed | the cause first: `S-J.javac_verbose`, `S-J.write_probe_python`, `S-J.write_probe_java`, `S-J.classes_acl` (new in attempt 4); the candidates `S-J.smoke_compiles_package_dir_precreated` and `S-J.smoke_compiles_d_run_dir` are recorded beside them and become the fix only with the cause | the next sandbox run |

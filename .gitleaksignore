@@ -80,3 +80,9 @@ c4e72e2e8cc7df6559225f46e008b983687d8ec3:robotis_ai_setup/tests/test_servo_stati
 #    generic-api-key rule matched only because that file name contains "api"
 #    before a 64-hex value. Verified benign 2026-12-11 (owner go, C4-00 PR).
 01ab4678f9dbcd2a01b9fa1b3e92e19f8452b370:robotis_ai_setup/tests/test_legacy_client_contract.py:generic-api-key:80
+#
+# 5. The same checksum line after the v2.41.11 re-recording (2026-12-12): a new
+#    SHA-256 of the fixture `cloud_api.json`, matched again only because the
+#    file name contains "api". Not a secret. The line now carries
+#    `gitleaks:allow`, so later re-recordings need no further entry.
+67359c75d449145e730c0614490c233e277de51b:robotis_ai_setup/tests/test_legacy_client_contract.py:generic-api-key:80

@@ -1,0 +1,59 @@
+# native/ci — the native app's proof in CI (spec C, C4-01)
+
+`.github/workflows/native-proof.yml` proves the native stack on every pull request and push that
+`ci.yml` runs for (its one job `native-proof` calls the file; owner R13 pre-approved exactly that
+edit). The file is written ONCE and keeps its three jobs: later packages add tests under
+`native/tests` and extend the scripts here, never a job, a step or a path
+(`robotis_ai_setup/tests/test_native_proof_workflow.py` pins them; a change is the owner's,
+`OWNER-CI-EDIT`).
+
+| Job | Runs | What |
+|---|---|---|
+| `changes` | always | `git diff --name-only` against the merge base: `windows` (R13's two paths `native/**` and `physical_ai_tools/physical_ai_server/**`), `packaging` (`native/packaging/**`, `python_locks.sh`, the uv pins), `differential` (C4-04's reference re-check). An unknown base turns all three on; a dispatch too. |
+| `native-linux` | always | CPython `python.pin`'s version from actions/setup-python, a fresh venv with `requirements-engine.linux.lock` and `requirements-test.linux.lock` (`--require-hashes --only-binary :all: --no-deps`, pip `--isolated`, PyTorch's CPU index as an extra index), then `physical_ai_tools/physical_ai_server/test` (in parallel, the tower guard's runtime budget alone after it) and `native/tests`. |
+| `native-windows` | `windows == 'true'`, every dispatch, every `spike/c-**` push | `prepare_windows_leg.ps1` (the one administrator step), `native/packaging/stage_base.ps1` (python.pin's base, verified, with the engine and test sites, exactly as the product stages it), then the same two roots on THAT interpreter as a freshly created local standard user through `run_proof_as_standard_user.ps1`; the tower guard's budget runs report-only. |
+
+Both legs set `EDUBOTICS_REQUIRE_PUPIL=1` (a lost detector fails) and
+`EDUBOTICS_REQUIRE_REGISTERED_SKIPS=1`: every skip of the server suite is a
+`native/tests/platform_skips.json` entry or an import that cannot be made
+(`physical_ai_tools/physical_ai_server/test/conftest.py`).
+
+## Scripts
+
+| Script | Runs as | What |
+|---|---|---|
+| `prepare_windows_leg.ps1` | the runner's administrator | creates `C:\ebproof` (`stage`, `results`, `work`, `evidence`) with its own ACL (Administrators and SYSTEM full, Users read) and writes `evidence\windows-leg.json`, which `native/tests/test_stack_lock.py` reads as the standard user. Later packages extend it for what else needs administrator rights before the standard-user run (C4-08a: the two-account kit probe, owner R17). |
+| `run_proof_as_standard_user.ps1` | the runner's administrator, for one command | creates the local standard user `ebproof1` (random password, masked, never on a command line), runs the command through a password-logon scheduled task (RunLevel Limited, normal priority) via a generated `.cmd` launcher, prints its log, returns its exit code and deletes the user, its profile, its processes and the task. Spec B's `native/spikes/windows/run_as_standard_user.ps1` runs spike groups only (main spec §3.1: "C writes native/ci/run_as_standard_user.ps1"); this is that script, under its own name so the two never shadow each other. |
+
+## A proof run
+
+A pull request's own run (the Windows leg when it touches the two paths), a push of the package
+head to `spike/c-<package>-<yyyymmdd>-<n>` (both legs; never a pull request from it), or a
+`workflow_dispatch` (both legs, the reference re-check included). Each job uploads
+`native-proof-<changes|linux|windows>` (kept 7 days): `summary-<job>.json` (schema
+`edubotics-native-proof-summary/1`: the job's seconds, the `changes` outputs and per suite the
+tests, failures, errors, skips and seconds of its JUnit file), the JUnit files and, on Windows, the
+logs, `stage.json` and the prepare step's evidence. Copy the summaries to
+`native/ci/results/<package>/` in the package's follow-up commit.
+
+## Budget (R13)
+
+`timeout-minutes`: `changes` 5, `native-linux` 60, `native-windows` 90. A leg that comes within
+15 minutes of its bound is a finding for the owner: splitting it is a workflow edit
+(`OWNER-CI-EDIT`), never something a package does.
+
+| | Linux leg | Windows leg | Source |
+|---|---|---|---|
+| Estimate (spec C, C4-01) | about 30 runner-minutes | about 50 (billed at 2×, about 100) | estimate |
+| Run 1 | — | — | not run yet (gate `PROOF-RUN`) |
+| Run 2 | — | — | not run yet |
+| Run 3 | — | — | not run yet |
+
+Measured on a workstation, not on a runner (2026-12-12, Apple M5 Pro, 8 xdist workers, the
+workstation venv of `make_dev_venv.sh`): the server suite on the native stack as the Linux leg runs
+it 246 s (4 777 passed, 3 skipped, 0 failed), the tower budget alone 4 s, `native/tests` 10 s. The first three runs' durations replace the
+table's dashes. What the legs will hold by the end of Phase 6 (estimates, spec C, C4-01): the
+recorder and Daten smokes on the native stack, about 6 minutes on each leg (C4-05b, C5-08); the
+code end-to-end smoke as a standard user, about 4 on the Windows leg (C6-04); the reference
+re-check, about 10 on the Linux leg and only when its files change (C4-04). Each of those
+packages writes its measured minutes here.

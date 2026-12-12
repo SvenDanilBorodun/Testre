@@ -11,6 +11,9 @@
 #   .github/workflows/railway-deploy-cloud-api.yml        (W2's import probe)
 #   .github/workflows/release-installer.yml               (the EduBotics.exe build)
 #   .github/workflows/ci.yml::python-locks                (uv itself)
+#   native/packaging/stage_base.ps1                       (the native app's site directories,
+#                                                          C7-01's build and the proof's Windows leg)
+#   .github/workflows/native-proof.yml                    (the proof's Linux leg)
 #
 #   .github/scripts/python_locks.sh write   regenerate the locks after an input changed
 #   .github/scripts/python_locks.sh check   ci.yml::python-locks: fail when a lock differs
@@ -86,5 +89,37 @@ lock robotis_ai_setup/gui/requirements-build-backend.lock 3.11 x86_64-pc-windows
 # uv itself, for ci.yml::python-locks (ubuntu-latest, Python 3.12).
 lock .github/scripts/uv-requirements.lock 3.12 x86_64-manylinux_2_28 "" \
   .github/scripts/uv-requirements.txt
+
+# The native app (spec C, C4-01): CPython 3.13, wheels only. The product's site directories
+# are the Windows locks; the Linux locks serve the proof workflow's Linux leg
+# (.github/workflows/native-proof.yml). The engine is a CURATED set: every `#! exclude <name>:`
+# line of requirements-engine.in leaves that package, and every dependency only it pulls in,
+# out of the resolution (`--excludes`), so its locks install with `pip install --no-deps`.
+# On Linux `--torch-backend cpu` takes torch and torchvision (and nothing else) from PyTorch's
+# CPU index; PyPI's Linux torch is the CUDA build. A test lock is resolved with its platform's
+# engine lock as constraints, so the packages both need share one version; it is written after
+# the engine lock it reads.
+excludes="$(mktemp)"
+trap 'rm -f "$excludes"' EXIT
+sed -n 's/^#! exclude \([A-Za-z0-9][A-Za-z0-9._-]*\):.*$/\1/p' native/packaging/requirements-engine.in > "$excludes"
+if [ ! -s "$excludes" ]; then
+  echo "python_locks.sh: no '#! exclude <name>:' line in native/packaging/requirements-engine.in" >&2
+  exit 1
+fi
+
+lock native/packaging/requirements-engine.win.lock 3.13 x86_64-pc-windows-msvc \
+  "--only-binary :all: --excludes $excludes" \
+  native/packaging/requirements-engine.in
+lock native/packaging/requirements-engine.linux.lock 3.13 x86_64-manylinux_2_28 \
+  "--only-binary :all: --excludes $excludes --torch-backend cpu" \
+  native/packaging/requirements-engine.in
+lock native/packaging/requirements-capture.win.lock 3.13 x86_64-pc-windows-msvc "--only-binary :all:" \
+  native/packaging/requirements-capture.in
+lock native/packaging/requirements-test.win.lock 3.13 x86_64-pc-windows-msvc \
+  "--only-binary :all: --constraints native/packaging/requirements-engine.win.lock" \
+  native/packaging/requirements-test.in
+lock native/packaging/requirements-test.linux.lock 3.13 x86_64-manylinux_2_28 \
+  "--only-binary :all: --constraints native/packaging/requirements-engine.linux.lock" \
+  native/packaging/requirements-test.in
 
 exit "$failed"

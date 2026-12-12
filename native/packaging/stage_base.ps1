@@ -1,0 +1,155 @@
+﻿# Copyright 2026 Sven Danil Borodun (EduBotics). All rights reserved.
+#
+# Proprietary and confidential. Licensed under the EduBotics End-User
+# Licence Agreement; see LICENSE at the repository root.
+#
+# Stages the native app's ONE interpreter base and its site directories (spec C, C4-01), the way
+# C7-01's build.ps1 stages the product and the proof workflow's Windows leg stages it for the tests:
+#
+#   <Destination>\python\         python-build-standalone, exactly native\packaging\python.pin's
+#                                 archive: downloaded, refused unless its SHA-256 equals the pin's,
+#                                 unpacked with Windows' tar.exe
+#   <Destination>\site\           the engine: pip install --require-hashes --only-binary :all:
+#                                 --no-deps --target, from requirements-engine.win.lock
+#   <Destination>\site-test\      only with -TestLock: the proof's test tools, the same way
+#   <Destination>\python\python313._pth
+#                                 Lib, DLLs and ..\site: the interpreter sees the standard library
+#                                 and the engine, never the base's own Lib\site-packages (which holds
+#                                 the pip that staged the sites) and nothing the environment names.
+#                                 -ProofPath appends the proof's own lines after a comment (the test
+#                                 site and the source roots the tests import); a product stage has none.
+#   <Destination>\stage.json      what was staged: the pin, each lock's SHA-256, the _pth lines.
+#
+# C4-10 and C4-12 add their site directories (capture, host) here; C7-01's build.ps1 calls this.
+#
+#   stage_base.ps1 -Destination <dir> [-TestLock <lock>] [-ProofPath <path>[,<path>...]]
+#                  [-Archive <tar.gz>]
+#
+# Windows PowerShell 5.1. Exit codes: 0 staged; 1 refused or failed (the reason is printed).
+
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory = $true)][string]$Destination,
+    [string]$EngineLock = '',
+    [string]$TestLock = '',
+    [string[]]$ProofPath = @(),
+    [string]$Archive = ''
+)
+
+$ErrorActionPreference = 'Continue'
+# Windows PowerShell 5.1 draws a progress bar per received block, which slows a download tenfold.
+$ProgressPreference = 'SilentlyContinue'
+Set-StrictMode -Version 2.0
+
+$Packaging = $PSScriptRoot
+$PinPath = Join-Path $Packaging 'python.pin'
+if (-not $EngineLock) { $EngineLock = Join-Path $Packaging 'requirements-engine.win.lock' }
+# The product's three lines; the order is the import order.
+$ProductPth = @('Lib', 'DLLs', '..\site')
+
+function Say([string]$text) { Write-Host ("[stage_base] " + $text) }
+
+function Get-Sha256([string]$Path) {
+    return (Get-FileHash -Algorithm SHA256 -LiteralPath $Path).Hash.ToLowerInvariant()
+}
+
+function Write-Utf8NoBom([string]$Path, [string[]]$Lines) {
+    # getpath reads python313._pth as UTF-8: a BOM would become part of its first line.
+    [IO.File]::WriteAllLines($Path, $Lines, (New-Object System.Text.UTF8Encoding $false))
+}
+
+function Read-Pin {
+    $pin = Get-Content -Raw -LiteralPath $PinPath | ConvertFrom-Json
+    if ($pin.schema -ne 'edubotics-python-pin/1') { throw "python.pin: unknown schema '$($pin.schema)'" }
+    if ($pin.sha256 -notmatch '^[0-9a-f]{64}$') { throw 'python.pin: sha256 is not 64 hex digits' }
+    if (-not ([string]$pin.url).StartsWith('https://github.com/astral-sh/python-build-standalone/releases/download/')) {
+        throw 'python.pin: the url is not a python-build-standalone release asset'
+    }
+    return $pin
+}
+
+function Install-Site([string]$Python, [string]$Lock, [string]$Target) {
+    if (-not (Test-Path -LiteralPath $Lock -PathType Leaf)) { throw "no lock at $Lock" }
+    Say ("{0} -> {1}" -f (Split-Path -Leaf $Lock), $Target)
+    # pip's own --isolated: no PIP_* variable and no pip.ini decides anything here.
+    & $Python -I -m pip --isolated install --no-input --disable-pip-version-check --no-cache-dir --require-hashes --only-binary ':all:' --no-deps --target $Target -r $Lock
+    if ($LASTEXITCODE -ne 0) { throw "pip could not install $Lock ($LASTEXITCODE)" }
+}
+
+try {
+    $pin = Read-Pin
+    $Destination = [IO.Path]::GetFullPath($Destination)
+    if ((Test-Path -LiteralPath $Destination) -and @(Get-ChildItem -Force -LiteralPath $Destination).Count -gt 0) {
+        throw "$Destination is not empty: a stage is built from nothing"
+    }
+    New-Item -ItemType Directory -Force -Path $Destination | Out-Null
+
+    if (-not $Archive) {
+        $downloads = $Destination + '.download'
+        New-Item -ItemType Directory -Force -Path $downloads | Out-Null
+        $Archive = Join-Path $downloads $pin.file
+        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+        Say "downloading $($pin.implementation) $($pin.version) ($($pin.release))"
+        Invoke-WebRequest -UseBasicParsing -Uri $pin.url -OutFile $Archive -ErrorAction Stop
+    }
+    $hash = Get-Sha256 $Archive
+    if ($hash -ne $pin.sha256) { throw "the interpreter archive hashes to $hash, python.pin says $($pin.sha256)" }
+    Say "archive verified: sha256 $hash"
+    & tar.exe -xzf $Archive -C $Destination
+    if ($LASTEXITCODE -ne 0) { throw "tar.exe could not unpack the interpreter ($LASTEXITCODE)" }
+
+    $baseDir = Join-Path $Destination $pin.archive_root
+    $python = Join-Path $baseDir 'python.exe'
+    if (-not (Test-Path -LiteralPath $python -PathType Leaf)) { throw "the archive holds no $($pin.archive_root)\python.exe" }
+    $pth = Join-Path $baseDir 'python313._pth'
+    if (Test-Path -LiteralPath $pth) { throw 'the archive already holds a python313._pth' }
+    $version = (& $python -I -c 'import platform; print(platform.python_version())' | Out-String).Trim()
+    if ($LASTEXITCODE -ne 0) { throw "the staged python.exe does not start ($LASTEXITCODE)" }
+    if ($version -ne $pin.version) { throw "the staged interpreter is $version, python.pin says $($pin.version)" }
+
+    # The sites are filled by the base's own pip BEFORE the _pth exists: afterwards the base's
+    # Lib\site-packages, where that pip lives, is no longer on sys.path.
+    $sites = [ordered]@{ engine = @{ lock = $EngineLock; dir = (Join-Path $Destination 'site') } }
+    if ($TestLock) { $sites['test'] = @{ lock = $TestLock; dir = (Join-Path $Destination 'site-test') } }
+    foreach ($name in $sites.Keys) { Install-Site $python $sites[$name].lock $sites[$name].dir }
+
+    $lines = @('# The native app''s interpreter path (native/packaging/stage_base.ps1): the standard library and the engine.') + $ProductPth
+    if ($TestLock -or $ProofPath.Count -gt 0) {
+        $lines += '# Proof only (stage_base.ps1 -TestLock/-ProofPath): the test tools and the source roots the tests import.'
+        if ($TestLock) { $lines += '..\site-test' }
+        foreach ($p in $ProofPath) {
+            if (-not [IO.Path]::IsPathRooted($p)) { throw "-ProofPath takes absolute paths: $p" }
+            $lines += [IO.Path]::GetFullPath($p)
+        }
+    }
+    Write-Utf8NoBom $pth $lines
+
+    $probe = (& $python -I -c 'import os, sys; print(sys.flags.isolated); print(*[os.path.abspath(p) for p in sys.path[:3]], sep=chr(10))' | Out-String).Trim() -split "`r?`n"
+    if ($LASTEXITCODE -ne 0) { throw "the staged interpreter does not start with its _pth ($LASTEXITCODE)" }
+    $expected = @('1') + ($ProductPth | ForEach-Object { [IO.Path]::GetFullPath((Join-Path $baseDir $_)) })
+    for ($i = 0; $i -lt $expected.Count; $i++) {
+        if ($probe.Count -le $i -or $probe[$i] -ne $expected[$i]) {
+            throw ("the staged interpreter's sys.path starts {0}, not {1}" -f ($probe -join ' | '), ($expected -join ' | '))
+        }
+    }
+
+    $manifest = [ordered]@{
+        schema   = 'edubotics-stage/1'
+        python   = [ordered]@{ version = $pin.version; release = $pin.release; file = $pin.file; sha256 = $pin.sha256 }
+        sites    = [ordered]@{}
+        pth      = $lines
+    }
+    foreach ($name in $sites.Keys) {
+        $manifest.sites[$name] = [ordered]@{
+            dir         = $sites[$name].dir
+            lock        = (Split-Path -Leaf $sites[$name].lock)
+            lock_sha256 = (Get-Sha256 $sites[$name].lock)
+        }
+    }
+    Write-Utf8NoBom (Join-Path $Destination 'stage.json') @(($manifest | ConvertTo-Json -Depth 5))
+    Say "staged $($pin.implementation) $($pin.version) with $($sites.Keys -join ', ') at $Destination"
+} catch {
+    Say "refused: $($_.Exception.Message)"
+    exit 1
+}
+exit 0

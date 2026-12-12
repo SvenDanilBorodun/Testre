@@ -33,6 +33,14 @@ scipy — which every one of these files also pins explicitly, so the mistake is
 invisible until someone "tidies up" the redundant-looking scipy pin and
 pi0_fast inference starts raising TypeError on idct=None.
 
+The native app's engine (spec C, C4-01) is one more site, read by
+``NativeEngineSite``: ``native/packaging/requirements-engine.in`` pins plain
+``lerobot==<version>`` (the recorder needs no extra) and its two generated hash
+locks must hold that version, Rule §5's torch / torchvision on the CPU build,
+a numpy 2.x inside LeRobot's range (no cv_bridge, so no 1.26.4 floor) and no
+torchcodec. Spec C's C5-00 moves this site to LeRobot 0.6.1 with its own fence;
+until then it moves with the other five.
+
 Comment lines are stripped before scraping. That is not cosmetic: these files
 carry comments that mention `lerobot[pi]`, `scipy>=1.14.0,<2.0.0` and
 `numpy==1.26.4` while describing history, and a naive grep matches those and
@@ -78,6 +86,10 @@ EXPECTED_EXTRAS_BY_SITE = {name: ("" if name == INFERENCE_SITE else EXPECTED_EXT
 EXPECTED_ACCELERATE = "accelerate>=1.10.0,<2.0.0"
 EXPECTED_SCIPY = "scipy>=1.14.0,<1.18"
 EXPECTED_NUMPY = "numpy==1.26.4"
+
+NATIVE = _REPO_ROOT / "native" / "packaging"
+NATIVE_SITE = NATIVE / "requirements-engine.in"
+NATIVE_LOCKS = (NATIVE / "requirements-engine.win.lock", NATIVE / "requirements-engine.linux.lock")
 
 _RULE5 = (
     "CLAUDE.md Rule §5: the LeRobot pin must agree across all five sites and "
@@ -276,6 +288,42 @@ class LeRobotPinLockstepTest(unittest.TestCase):
             self.code[INFERENCE_SITE], r'f"lerobot==\{LEROBOT_VERSION\}"',
             f"{INFERENCE_SITE}: the pin must be the plain f\"lerobot=={{LEROBOT_VERSION}}\" (no extras).",
         )
+
+
+def _lock_versions(path: Path) -> dict:
+    """name -> version of a uv-written hash lock (PEP 503 names)."""
+    found = {}
+    for line in path.read_text(encoding="utf-8").splitlines():
+        m = re.match(r"^([A-Za-z0-9][A-Za-z0-9_.-]*)==(\S+) \\$", line)
+        if m:
+            found[re.sub(r"[-_.]+", "-", m.group(1)).lower()] = m.group(2)
+    return found
+
+
+class NativeEngineSite(unittest.TestCase):
+    """The native engine's input and its two locks (spec C, C4-01) at Rule §5's LeRobot."""
+
+    def test_the_input_pins_plain_lerobot_at_the_rule5_version(self):
+        code = _code_text(NATIVE_SITE)
+        self.assertIsNone(_LEROBOT_RE.search(code), "the native engine pins lerobot without extras")
+        plain = _LEROBOT_PLAIN_RE.findall(code)
+        self.assertEqual(plain, [EXPECTED_LEROBOT_VERSION], f"{NATIVE_SITE.name}. {_RULE5}")
+
+    def test_both_locks_hold_rule5s_lerobot_and_pytorch_on_the_cpu(self):
+        for path in NATIVE_LOCKS:
+            pins = _lock_versions(path)
+            with self.subTest(lock=path.name):
+                self.assertEqual(pins["lerobot"], EXPECTED_LEROBOT_VERSION, _RULE5)
+                self.assertEqual(pins["torch"].split("+")[0], "2.7.0", _RULE5)
+                self.assertEqual(pins["torchvision"].split("+")[0], "0.22.0", _RULE5)
+                self.assertIn(pins["torch"].partition("+")[2], ("", "cpu"), "the CPU build, never CUDA")
+                major, minor = (int(p) for p in pins["numpy"].split(".")[:2])
+                self.assertTrue((2, 0) <= (major, minor) < (2, 3),
+                                f"numpy {pins['numpy']}: LeRobot 0.5.1 requires >=2.0,<2.3; the 1.26.4 "
+                                f"floor is the WSL images' cv_bridge's, which the native stack has not")
+                self.assertNotIn("torchcodec", pins, "Rule §5: no torchcodec on a robot stack")
+                if "scipy" in pins:
+                    self.assertLess(tuple(int(p) for p in pins["scipy"].split(".")[:2]), (1, 18))
 
 
 if __name__ == "__main__":

@@ -87,7 +87,8 @@
 #   of those files are frozen;
 # - main keeps github-actions, npm for the manager (also proposed to
 #   release/2.41: the teacher web on main and the student build on the branch
-#   share it), pip and docker for the cloud API, docker for the trainer, and
+#   share it), pip and docker for the cloud API, pip for the native app's
+#   package inputs (native/packaging, spec C, C4-01), docker for the trainer, and
 #   docker for the manager's folder with the student and Pi Dockerfiles
 #   excluded by path (owner D8, review CI-5: Dockerfile.web, the teacher web
 #   W3 builds from main, gets the same proposals as the other main images);
@@ -177,9 +178,18 @@ updates:
       - dependency-name: react-icons
       - dependency-name: espree
 
+  # The cloud API, and the native app's package inputs (spec C, C4-01; owner R15):
+  # native/packaging/requirements-*.in. Their hash locks are written by
+  # .github/scripts/python_locks.sh, which Dependabot cannot run, so a proposal
+  # to an .in file is red in ci.yml::python-locks until `python_locks.sh write`
+  # runs in the same PR (the cloud API's requirements.lock has the same price).
+  # The ignore list below holds for both: Rule §5's LeRobot, PyTorch and numpy,
+  # the OpenCV wheels the capture site shares with the WSL GUI, and PyAV and
+  # pyarrow move by hand.
   - package-ecosystem: pip
     directories:
       - /robotis_ai_setup/cloud_training_api
+      - /native/packaging
     schedule:
       interval: monthly
     cooldown:

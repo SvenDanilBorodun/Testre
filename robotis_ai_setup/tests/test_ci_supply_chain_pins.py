@@ -37,6 +37,11 @@ Pinned here, across every workflow:
 * **The native tests' own job (2026-12-11).** ``native-tests`` pins every
   package it installs with ``==`` too, each at python-tests' version, so the
   two halves of the deps-free suite run against one stack.
+* **The native app's packages (spec C, C4-01).** ``native/packaging`` joins the
+  cloud API's pip entry on main and shares its ignore list (Rule §5's LeRobot,
+  PyTorch and numpy, the OpenCV wheels, PyAV and pyarrow move by hand); the
+  proof workflow ``native-proof.yml`` installs only its hash locks
+  (tests/test_python_hash_locks.py).
 """
 
 from __future__ import annotations
@@ -231,6 +236,16 @@ def _main_pip_entry() -> dict:
     return entry
 
 
+class TheNativePackagesShareTheCloudApisEntry(unittest.TestCase):
+    def test_native_packaging_is_proposed_on_main_with_the_lockstep_ignores(self):
+        entry = _main_pip_entry()
+        self.assertEqual(_directories(entry), ["/robotis_ai_setup/cloud_training_api", "/native/packaging"])
+        bare = {_norm(e["dependency-name"]) for e in entry["ignore"] if set(e) == {"dependency-name"}}
+        # Rule §5 and the locksteps the native locks keep: never a lone bump.
+        self.assertTrue({"lerobot", "torch", "torchvision", "numpy", "opencv-python", "opencv-python-headless",
+                         "av", "pyarrow"} <= bare, bare)
+
+
 class CloudApiPinsFollowRequirements(unittest.TestCase):
     def test_the_api_stack_gets_patch_and_security_updates(self):
         pip = _main_pip_entry()
@@ -342,6 +357,8 @@ DEPENDABOT_TARGETS = {
     ("github-actions", "/"): {"main"},
     ("npm", MANAGER): {"main", RELEASE_BRANCH},
     ("pip", "/robotis_ai_setup/cloud_training_api"): {"main"},
+    # The native app's package inputs (spec C, C4-01; owner R15): main only, the cloud API's entry.
+    ("pip", "/native/packaging"): {"main"},
     ("pip", "/robotis_ai_setup/gui"): {"main", RELEASE_BRANCH},
     ("pip", "/robotis_ai_setup/pi_agent"): {"main", RELEASE_BRANCH},
     ("docker", "/robotis_ai_setup/cloud_training_api"): {"main"},

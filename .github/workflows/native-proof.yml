@@ -1,0 +1,342 @@
+# Copyright 2026 Sven Danil Borodun (EduBotics). All rights reserved.
+#
+# Proprietary and confidential. Licensed under the EduBotics End-User
+# Licence Agreement; see LICENSE at the repository root.
+#
+# The native app's proof (spec C, C4-01; owner R13, 2026-11-28, which pre-approved exactly this
+# file and the one ci.yml job that calls it). Three jobs, and only these three:
+#
+#   changes         which legs run: a plain `git diff --name-only` against the merge base
+#   native-linux    EVERY run: the engine and test locks on CPython python.pin's version, then the
+#                   two test roots, physical_ai_tools/physical_ai_server/test and native/tests
+#   native-windows  only when the change touches native/** or physical_ai_tools/physical_ai_server/**
+#                   (R13's two paths), and always on a dispatch and on a spike/c-** push: python.pin's
+#                   base staged exactly as the product stages it (native/packaging/stage_base.ps1),
+#                   the same two roots run on THAT interpreter as a freshly created local standard user
+#
+# The file is written ONCE (owner R13, revision 4's independent check): later packages add TESTS
+# under native/tests and extend the scripts this file calls, never a job, a step or a path here.
+# robotis_ai_setup/tests/test_native_proof_workflow.py pins the triggers, the jobs, every step's
+# name, the path condition and the timeouts; changing them is an owner decision (OWNER-CI-EDIT).
+# No secret is used; contents: read is all it may do. Each job writes its summary (durations,
+# test counts) as an artifact, kept 7 days: native/ci/README.md says where they are copied.
+
+name: native-proof
+
+on:
+  workflow_call:
+  workflow_dispatch:
+  push:
+    branches: ["spike/c-**"]
+
+permissions:
+  contents: read
+
+concurrency:
+  # A newer run for the same pull request or ref replaces this one (ci.yml's own group cancels
+  # the calling run the same way; this group's name is distinct from ci.yml's, so the caller never
+  # waits on itself).
+  group: native-proof-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  changes:
+    name: Which legs run
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      windows: ${{ steps.decide.outputs.windows }}
+      packaging: ${{ steps.decide.outputs.packaging }}
+      differential: ${{ steps.decide.outputs.differential }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0   # the merge base needs the history
+
+      - name: Start the clock
+        run: date -u +%s > "$RUNNER_TEMP/native-proof-started"
+
+      - name: Decide which legs run
+        id: decide
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          HEAD_SHA: ${{ github.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          # windows: R13's two paths. packaging: the stack's own files. differential: C4-04's
+          # reference re-check (EDUBOTICS_REFERENCE_CHECK on the Linux leg).
+          windows=false packaging=false differential=false base=""
+          case "$EVENT_NAME" in
+            workflow_dispatch)
+              windows=true packaging=true differential=true ;;
+            pull_request)
+              base="$(git merge-base "$BASE_SHA" "$HEAD_SHA" 2>/dev/null || true)" ;;
+            push)
+              if [[ "$REF_NAME" == spike/c-* ]]; then
+                windows=true
+                base="$(git merge-base origin/main "$HEAD_SHA" 2>/dev/null || true)"
+              elif [[ -n "$BEFORE_SHA" && ! "$BEFORE_SHA" =~ ^0+$ ]] && git cat-file -e "$BEFORE_SHA^{commit}" 2>/dev/null; then
+                base="$BEFORE_SHA"
+              fi ;;
+            *)
+              echo "::error::native-proof does not run on '$EVENT_NAME'"
+              exit 1 ;;
+          esac
+          if [[ "$EVENT_NAME" != workflow_dispatch ]]; then
+            if [[ -z "$base" ]]; then
+              # No base to diff against (a new branch, a force push): every leg runs.
+              echo "::notice::no merge base for $EVENT_NAME on $REF_NAME: every leg runs"
+              windows=true packaging=true differential=true
+            else
+              files="$(git diff --name-only "$base" "$HEAD_SHA")"
+              if grep -Eq '^(native/|physical_ai_tools/physical_ai_server/)' <<<"$files"; then windows=true; fi
+              if grep -Eq '^(native/packaging/|\.github/scripts/python_locks\.sh$|\.github/scripts/uv-requirements\.)' <<<"$files"; then packaging=true; fi
+              if grep -Eq '^(native/engine/edubotics_runtime/|native/engine/compat_ros/|native/engine/edubotics_robot/rosbridge\.py$|native/tests/differential/)' <<<"$files"; then differential=true; fi
+              echo "$(grep -c . <<<"$files" || true) files changed since $base"
+            fi
+          fi
+          {
+            echo "windows=$windows"
+            echo "packaging=$packaging"
+            echo "differential=$differential"
+          } >> "$GITHUB_OUTPUT"
+          echo "windows=$windows packaging=$packaging differential=$differential"
+
+      - name: Write the run summary
+        if: ${{ always() }}
+        env:
+          JOB_STATUS: ${{ job.status }}
+          CHANGES_WINDOWS: ${{ steps.decide.outputs.windows }}
+          CHANGES_PACKAGING: ${{ steps.decide.outputs.packaging }}
+          CHANGES_DIFFERENTIAL: ${{ steps.decide.outputs.differential }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/native-proof"
+          python3 -I - "$RUNNER_TEMP/native-proof" changes <<'PY'
+          import json, os, sys, time
+          out, job = sys.argv[1], sys.argv[2]
+          started = int(open(os.path.join(os.environ["RUNNER_TEMP"], "native-proof-started")).read())
+          summary = {
+              "schema": "edubotics-native-proof-summary/1", "job": job,
+              "run_id": os.environ["GITHUB_RUN_ID"], "run_attempt": os.environ["GITHUB_RUN_ATTEMPT"],
+              "sha": os.environ["GITHUB_SHA"], "event": os.environ["GITHUB_EVENT_NAME"],
+              "ref": os.environ["GITHUB_REF"], "status": os.environ["JOB_STATUS"],
+              "seconds": int(time.time()) - started,
+              "changes": {k: os.environ.get("CHANGES_" + k.upper()) for k in ("windows", "packaging", "differential")},
+          }
+          with open(os.path.join(out, f"summary-{job}.json"), "w", encoding="utf-8") as fh:
+              json.dump(summary, fh, indent=2)
+          print(json.dumps(summary))
+          PY
+
+      - name: Upload the run summary
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: native-proof-changes
+          path: ${{ runner.temp }}/native-proof/
+          retention-days: 7
+          if-no-files-found: warn
+
+  native-linux:
+    name: The native stack on Linux
+    needs: changes
+    runs-on: ubuntu-latest
+    # Estimate (spec C, C4-01): about 30 minutes on a 2-vCPU runner; native/ci/README.md holds the
+    # measured ones. Within 15 minutes of this bound is a finding for the owner.
+    timeout-minutes: 60
+    env:
+      # The server suite's real-detector tests: a lost detector fails, never skips.
+      EDUBOTICS_REQUIRE_PUPIL: "1"
+      # physical_ai_server/test/conftest.py: every skip is a native/tests/platform_skips.json entry
+      # or an import that cannot be made.
+      EDUBOTICS_REQUIRE_REGISTERED_SKIPS: "1"
+      # C4-04's reference re-check runs only when its files changed, and on a dispatch.
+      EDUBOTICS_REFERENCE_CHECK: ${{ needs.changes.outputs.differential == 'true' && '1' || '0' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Start the clock
+        run: |
+          date -u +%s > "$RUNNER_TEMP/native-proof-started"
+          mkdir -p "$RUNNER_TEMP/native-proof"
+
+      - name: Read the CPython version python.pin names
+        id: pin
+        run: python3 -I -c 'import json; print("version=" + json.load(open("native/packaging/python.pin"))["version"])' >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: ${{ steps.pin.outputs.version }}
+
+      - name: Install the engine and test locks into a fresh venv (hash-checked wheels, no deps, nothing else)
+        id: install
+        run: |
+          python -m venv "$RUNNER_TEMP/native-stack"
+          # torch and torchvision are PyTorch's +cpu builds; every file must match a hash of the lock,
+          # whichever index serves it.
+          "$RUNNER_TEMP/native-stack/bin/python" -m pip --isolated install --no-input --disable-pip-version-check --no-cache-dir --require-hashes --only-binary :all: --no-deps -r native/packaging/requirements-engine.linux.lock -r native/packaging/requirements-test.linux.lock --extra-index-url https://download.pytorch.org/whl/cpu
+
+      - name: Run the server suite on the native stack
+        working-directory: physical_ai_tools/physical_ai_server
+        run: |
+          py="$RUNNER_TEMP/native-stack/bin/python"
+          "$py" -m pytest test/ -q -rfEs -n auto --dist loadfile -p no:cacheprovider --deselect test/test_tower_guard.py::test_runtime_budget_here --junitxml="$RUNNER_TEMP/native-proof/server.xml"
+          "$py" -m pytest test/test_tower_guard.py::test_runtime_budget_here -q -p no:cacheprovider --junitxml="$RUNNER_TEMP/native-proof/budget.xml"
+
+      - name: Run the native tests on the native stack
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: |
+          "$RUNNER_TEMP/native-stack/bin/python" -m pytest native/tests -q -rfEs -p no:cacheprovider --junitxml="$RUNNER_TEMP/native-proof/native.xml"
+
+      - name: Write the run summary
+        if: ${{ always() }}
+        env:
+          JOB_STATUS: ${{ job.status }}
+          CHANGES_WINDOWS: ${{ needs.changes.outputs.windows }}
+          CHANGES_PACKAGING: ${{ needs.changes.outputs.packaging }}
+          CHANGES_DIFFERENTIAL: ${{ needs.changes.outputs.differential }}
+        run: |
+          python3 -I - "$RUNNER_TEMP/native-proof" native-linux <<'PY'
+          import json, os, sys, time
+          import xml.etree.ElementTree as ET
+          out, job = sys.argv[1], sys.argv[2]
+          started = int(open(os.path.join(os.environ["RUNNER_TEMP"], "native-proof-started")).read())
+          suites = []
+          for name in ("server", "budget", "native"):
+              path = os.path.join(out, name + ".xml")
+              if not os.path.isfile(path):
+                  suites.append({"name": name, "ran": False})
+                  continue
+              root = ET.parse(path).getroot()
+              suite = root if root.tag == "testsuite" else root.find("testsuite")
+              counts = {k: int(suite.get(k, 0)) for k in ("tests", "failures", "errors", "skipped")}
+              suites.append({"name": name, "ran": True, **counts, "seconds": round(float(suite.get("time", 0)), 1)})
+          summary = {
+              "schema": "edubotics-native-proof-summary/1", "job": job,
+              "run_id": os.environ["GITHUB_RUN_ID"], "run_attempt": os.environ["GITHUB_RUN_ATTEMPT"],
+              "sha": os.environ["GITHUB_SHA"], "event": os.environ["GITHUB_EVENT_NAME"],
+              "ref": os.environ["GITHUB_REF"], "status": os.environ["JOB_STATUS"],
+              "seconds": int(time.time()) - started,
+              "changes": {k: os.environ.get("CHANGES_" + k.upper()) for k in ("windows", "packaging", "differential")},
+              "suites": suites,
+          }
+          with open(os.path.join(out, f"summary-{job}.json"), "w", encoding="utf-8") as fh:
+              json.dump(summary, fh, indent=2)
+          print(json.dumps(summary))
+          PY
+
+      - name: Upload the run summary
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: native-proof-linux
+          path: ${{ runner.temp }}/native-proof/
+          retention-days: 7
+          if-no-files-found: warn
+
+  native-windows:
+    name: The native stack on Windows as a standard user
+    needs: changes
+    if: ${{ needs.changes.outputs.windows == 'true' }}
+    runs-on: windows-2025
+    # Estimate (spec C, C4-01): about 50 minutes, billed at the Windows rate; native/ci/README.md
+    # holds the measured ones. Within 15 minutes of this bound is a finding for the owner.
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Start the clock
+        run: |
+          [IO.File]::WriteAllText("$env:RUNNER_TEMP\native-proof-started", [string][DateTimeOffset]::UtcNow.ToUnixTimeSeconds())
+          New-Item -ItemType Directory -Force -Path "$env:RUNNER_TEMP\native-proof" | Out-Null
+
+      - name: Prepare the Windows leg (the one administrator step)
+        run: |
+          & "$env:GITHUB_WORKSPACE\native\ci\prepare_windows_leg.ps1" -Root C:\ebproof
+          exit $LASTEXITCODE
+
+      - name: Stage python.pin's base with the engine and test sites
+        id: stage
+        run: |
+          & "$env:GITHUB_WORKSPACE\native\packaging\stage_base.ps1" -Destination C:\ebproof\stage -TestLock "$env:GITHUB_WORKSPACE\native\packaging\requirements-test.win.lock" -ProofPath "$env:GITHUB_WORKSPACE\physical_ai_tools\physical_ai_server"
+          exit $LASTEXITCODE
+
+      - name: Run the server suite as a standard user
+        run: |
+          & "$env:GITHUB_WORKSPACE\native\ci\run_proof_as_standard_user.ps1" -Name server-suite -Python C:\ebproof\stage\python\python.exe -WorkingDirectory "$env:GITHUB_WORKSPACE\physical_ai_tools\physical_ai_server" -Log C:\ebproof\results\server.log -Work C:\ebproof\work -TimeoutSeconds 3600 -Environment 'EDUBOTICS_REQUIRE_PUPIL=1','EDUBOTICS_REQUIRE_REGISTERED_SKIPS=1' -Arguments '-m','pytest','test/','-q','-rfEs','-n','auto','--dist','loadfile','-p','no:cacheprovider','--deselect','test/test_tower_guard.py::test_runtime_budget_here','--junitxml=C:\ebproof\results\server.xml'
+          exit $LASTEXITCODE
+
+      - name: Run the native tests as a standard user
+        if: ${{ !cancelled() && steps.stage.outcome == 'success' }}
+        run: |
+          & "$env:GITHUB_WORKSPACE\native\ci\run_proof_as_standard_user.ps1" -Name native-tests -Python C:\ebproof\stage\python\python.exe -WorkingDirectory "$env:GITHUB_WORKSPACE" -Log C:\ebproof\results\native.log -Work C:\ebproof\work -TimeoutSeconds 1200 -Environment 'EDUBOTICS_WINDOWS_LEG_EVIDENCE=C:\ebproof\evidence\windows-leg.json' -Arguments '-m','pytest','native/tests','-q','-rfEs','-p','no:cacheprovider','--junitxml=C:\ebproof\results\native.xml'
+          exit $LASTEXITCODE
+
+      - name: The tower guard's runtime budget as a standard user (report-only)
+        if: ${{ !cancelled() && steps.stage.outcome == 'success' }}
+        run: |
+          & "$env:GITHUB_WORKSPACE\native\ci\run_proof_as_standard_user.ps1" -Name tower-budget -Python C:\ebproof\stage\python\python.exe -WorkingDirectory "$env:GITHUB_WORKSPACE\physical_ai_tools\physical_ai_server" -Log C:\ebproof\results\budget.log -Work C:\ebproof\work -TimeoutSeconds 900 -Arguments '-m','pytest','test/test_tower_guard.py::test_runtime_budget_here','-q','-p','no:cacheprovider','--junitxml=C:\ebproof\results\budget.xml'
+          Write-Host "::notice::The tower guard's runtime budget on Windows ended with exit code $LASTEXITCODE (report-only on this leg, spec C, C4-01)."
+          exit 0
+
+      - name: Write the run summary
+        if: ${{ always() }}
+        env:
+          JOB_STATUS: ${{ job.status }}
+          CHANGES_WINDOWS: ${{ needs.changes.outputs.windows }}
+          CHANGES_PACKAGING: ${{ needs.changes.outputs.packaging }}
+          CHANGES_DIFFERENTIAL: ${{ needs.changes.outputs.differential }}
+        run: |
+          $out = "$env:RUNNER_TEMP\native-proof"
+          New-Item -ItemType Directory -Force -Path $out | Out-Null
+          $started = [int64](Get-Content -Raw -LiteralPath "$env:RUNNER_TEMP\native-proof-started")
+          $suites = @()
+          foreach ($name in @('server', 'native', 'budget')) {
+              foreach ($ext in @('xml', 'log')) {
+                  $file = "C:\ebproof\results\$name.$ext"
+                  if (Test-Path -LiteralPath $file) { Copy-Item -LiteralPath $file -Destination $out -Force }
+              }
+              $junit = Join-Path $out "$name.xml"
+              if (-not (Test-Path -LiteralPath $junit)) { $suites += [ordered]@{ name = $name; ran = $false }; continue }
+              $doc = [xml](Get-Content -Raw -LiteralPath $junit)
+              $suite = if ($doc.DocumentElement.Name -eq 'testsuite') { $doc.DocumentElement } else { $doc.DocumentElement.testsuite }
+              $suites += [ordered]@{
+                  name = $name; ran = $true
+                  tests = [int]$suite.tests; failures = [int]$suite.failures; errors = [int]$suite.errors
+                  skipped = [int]$suite.skipped; seconds = [math]::Round([double]$suite.time, 1)
+              }
+          }
+          foreach ($extra in @('C:\ebproof\stage\stage.json', 'C:\ebproof\evidence\windows-leg.json')) {
+              if (Test-Path -LiteralPath $extra) { Copy-Item -LiteralPath $extra -Destination $out -Force }
+          }
+          $summary = [ordered]@{
+              schema = 'edubotics-native-proof-summary/1'; job = 'native-windows'
+              run_id = $env:GITHUB_RUN_ID; run_attempt = $env:GITHUB_RUN_ATTEMPT
+              sha = $env:GITHUB_SHA; event = $env:GITHUB_EVENT_NAME; ref = $env:GITHUB_REF; status = $env:JOB_STATUS
+              seconds = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() - $started
+              changes = [ordered]@{ windows = $env:CHANGES_WINDOWS; packaging = $env:CHANGES_PACKAGING; differential = $env:CHANGES_DIFFERENTIAL }
+              suites = $suites
+          }
+          $json = $summary | ConvertTo-Json -Depth 5
+          [IO.File]::WriteAllText((Join-Path $out 'summary-native-windows.json'), $json, (New-Object System.Text.UTF8Encoding $false))
+          Write-Host $json
+
+      - name: Upload the run summary
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: native-proof-windows
+          path: ${{ runner.temp }}/native-proof/
+          retention-days: 7
+          if-no-files-found: warn

@@ -264,6 +264,61 @@ class RelayAtTheSeam(RigCase):
         self.assertEqual(rig.teleop_state(), ("on", "ok"))
 
 
+class ContinuousLeader(RigCase):
+    """Every joint of the leader turned through ±180° during TELEOP (verification of B14, round 2): the relayed goal
+    never jumps — it follows to the window end, stays there while the leader is past it, and follows again on the way
+    back; teleop stays ON and nothing latches. (Both signs and the gap and session rules: the leader module.)"""
+
+    STEP = 80                                                 # ticks per 20 ms: 6.1 rad/s
+    TURN = 2560                                               # ticks: 225°, a multiple of STEP
+
+    def test_every_joint_through_half_a_turn_and_back(self):
+        rig = self.rig()
+        self.assertTrue(rig.activate_teleop().ok)
+        pose = TR.ticks_of(POSE)
+        for joint in range(6):
+            with self.subTest(joint=joint + 1):
+                lo_q, hi_q = spec.JOINT_LIMITS_RAD[joint]
+                ends = sorted(TR.convert.rad_to_command_tick(q, TR.convert.JOINT_SIGNS[joint]) for q in (lo_q, hi_q))
+                t = rig.now_s()
+                path = list(range(0, self.TURN + 1, self.STEP)) + \
+                    list(range(self.TURN, -self.TURN - 1, -self.STEP)) + list(range(-self.TURN, 1, self.STEP))
+                far = {}
+                for k in path:
+                    ticks = list(pose)
+                    ticks[joint] = (pose[joint] + k) % 4096
+                    rig.set_leader_ticks(ticks)
+                    rig.run_for(0.02)
+                    if abs(k) == self.TURN:
+                        far[k] = rig.board_frames("SETPOINT")[-1][1]["tick"][joint]
+                rig.run_for(0.05)
+                goals = [f["tick"][joint] for _t, f in rig.board_frames("SETPOINT", since_s=t)]
+                steps = [abs(b - a) for a, b in zip(goals, goals[1:])]
+                self.assertLessEqual(max(steps), self.STEP, "the goal never jumps")
+                self.assertEqual((far[-self.TURN], far[self.TURN]), (ends[0], ends[1]), "held at the window ends")
+                self.assertEqual(goals[-1], TR.convert.command_ticks(POSE)[joint], "and follows back")
+                self.assertEqual(rig.teleop_state(), ("on", "ok"))
+                self.assertEqual(rig.latch_mask(), 0)
+
+    def test_prepare_starts_from_the_window_centre(self):
+        # A session turned past +180° on joint 1 ends; the next PREPARE takes the leader by the window-centre rule
+        # again (here 225° turns into −135°: beyond the window, so leader_out_of_range), never the old session's.
+        rig = self.rig()
+        self.assertTrue(rig.activate_teleop().ok)
+        ticks = TR.ticks_of(POSE)
+        start = ticks[0]
+        for k in range(0, self.TURN + 1, self.STEP):
+            ticks[0] = (start + k) % 4096
+            rig.set_leader_ticks(ticks)
+            rig.run_for(0.02)
+        self.assertGreater(rig.leaders[-1].action_rad[0], math.pi, "continuous within the session")
+        self.assertTrue(rig.engine.teleop_off().ok)
+        prep = rig.engine.teleop_prepare()
+        self.assertEqual(prep.code, "leader_out_of_range")
+        self.assertAlmostEqual(prep.leader_action_q[0], TR.convert.tick_to_rad(ticks[0], 1), places=9)
+        self.assertLess(prep.leader_action_q[0], 0)
+
+
 # ── 2, 10 ─────────────────────────────────────────────────────────────────────
 class Proximity(RigCase):
     def _prepared(self, claw_offset, **kw):

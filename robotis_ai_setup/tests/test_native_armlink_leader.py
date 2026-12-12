@@ -13,6 +13,7 @@ arm link reads, it never repairs. Time is the simulated bus's own clock.
 
 from __future__ import annotations
 
+import contextlib
 import math
 import os
 import sys
@@ -223,6 +224,24 @@ class Mapping(unittest.TestCase):
                 self.assertEqual([convert.rad_to_tick(q, s) for q, s in zip(rad, convert.JOINT_SIGNS)], ticks)
 
 
+def mirrored_windows() -> tuple:
+    """The follower's windows for joint signs −1: the same radians, so the ticks mirrored about 2048."""
+    return tuple((4096 - hi, 4096 - lo) for lo, hi in spec.WINDOWS)
+
+
+@contextlib.contextmanager
+def signs_and_windows(sign: int):
+    """Every joint at ``sign``, with the windows that sign's provisioning writes (mirrored for −1)."""
+    signs = (sign,) * len(convert.JOINT_SIGNS)
+    windows = spec.WINDOWS if sign == 1 else mirrored_windows()
+    with mock.patch.object(convert, "JOINT_SIGNS", signs), mock.patch.object(spec, "WINDOWS", windows):
+        yield
+
+
+def centre_ticks() -> list:
+    return [(lo + hi) // 2 for lo, hi in spec.WINDOWS]
+
+
 class Seam(unittest.TestCase):
     """A leader reading just past a window end stays past that end (leader design O4 §6.3; verification of B14). The
     follower's joint-2 and joint-3 windows end at tick 4095 (+π), where a limp V1 laid forward rests; one tick further
@@ -248,8 +267,7 @@ class Seam(unittest.TestCase):
 
     def test_every_tick_inside_every_window_maps_unchanged(self):
         for sign in (1, -1):
-            signs = (sign,) * len(convert.JOINT_SIGNS)
-            with self.subTest(sign=sign), mock.patch.object(convert, "JOINT_SIGNS", signs):
+            with self.subTest(sign=sign), signs_and_windows(sign):
                 for joint, (lo, hi) in enumerate(spec.WINDOWS):
                     for tick in range(lo, hi + 1):
                         ticks = list(HOME_TICKS)
@@ -276,6 +294,89 @@ class Seam(unittest.TestCase):
         self.assertGreater(action[1], 3.14)
         self.assertEqual(convert.command_ticks(action)[1], 3967, "the relay's frame: clamped at the window end")
         self.assertEqual(bus.write_log, [])
+
+
+class ContinuousLeader(unittest.TestCase):
+    """The leader map of one session is continuous at every joint (verification of B14, round 2; the owner's rollover
+    fix extended): each reading is taken as the representative nearest the previous accepted one — numpy.unwrap's
+    rule, a step beyond half a turn is ±4096 —, the first of a session and the first after a gap longer than the
+    arm link's leader freshness (``teleop.FRESH_S``) by the window-centre rule. A leader turned through ±180° then
+    never flips the follower's goal; the follower-window clamp holds it at the window end instead."""
+
+    STEP = 40                                                # ticks per 10 ms: 2.4 rad/s
+    TURN = 3000                                              # ticks: about 264°, past ±180° from every centre
+    DT_NS = 10_000_000
+
+    def _turn(self, joint, sign):
+        """Turn ``joint`` from its window's centre to +TURN, back, to −TURN and back: the unwrapped ticks, the actions
+        and the relay's goals at each reading."""
+        cmap = mapping.ContinuousMap(teleop.FRESH_S)
+        start = centre_ticks()
+        path = list(range(0, self.TURN + 1, self.STEP)) + list(range(self.TURN, -self.TURN - 1, -self.STEP)) + \
+            list(range(-self.TURN, 1, self.STEP))
+        out = []
+        for i, k in enumerate(path):
+            ticks = list(start)
+            ticks[joint] = (start[joint] + k) % 4096          # what a single-turn servo reads
+            action = cmap.follower_radians(ticks, i * self.DT_NS)
+            out.append((start[joint] + k, action[joint], convert.command_ticks(action)[joint]))
+        return out
+
+    def test_turning_through_half_a_turn_never_jumps(self):
+        for sign in (1, -1):
+            for joint in range(6):
+                with self.subTest(sign=sign, joint=joint + 1), signs_and_windows(sign):
+                    lo_q, hi_q = convert.JOINT_LIMITS_RAD[joint]
+                    ends = sorted(convert.rad_to_command_tick(q, sign) for q in (lo_q, hi_q))
+                    lo_t, hi_t = spec.WINDOWS[joint]
+                    out = self._turn(joint, sign)
+                    for unwrapped, q, goal in out:
+                        self.assertEqual(q, convert.tick_to_rad(unwrapped, sign), "the reading, unwrapped")
+                        self.assertGreaterEqual(goal, ends[0])
+                        self.assertLessEqual(goal, ends[1])
+                        if unwrapped > hi_t + 200 or unwrapped < lo_t - 200:    # past an end (ticks and goals
+                            self.assertEqual(goal, ends[1] if unwrapped > hi_t else ends[0],   # rise together)
+                                             "held at the window end")
+                    for (_u0, q0, g0), (_u1, q1, g1) in zip(out, out[1:]):
+                        self.assertLessEqual(abs(q1 - q0), self.STEP * convert.RAD_PER_TICK + 1e-12)
+                        self.assertLessEqual(abs(g1 - g0), self.STEP, "the goal never jumps")
+                    self.assertEqual(out[-1][2], out[0][2], "and follows the leader back")
+
+    def test_a_gap_restarts_from_the_window_centre(self):
+        joint, centre = 0, centre_ticks()[0]
+        for gap_ns, expected in ((int(teleop.FRESH_S * 1e9), centre + 2100),
+                                 (int(teleop.FRESH_S * 1e9) + 1, centre + 2100 - 4096)):
+            with self.subTest(gap_ms=gap_ns / 1e6):
+                cmap = mapping.ContinuousMap(teleop.FRESH_S)
+                ticks, t = centre_ticks(), 0
+                for k in range(0, 2101, 100):                  # turned past half a turn, continuously
+                    ticks[joint] = (centre + k) % 4096
+                    q = cmap.follower_radians(ticks, t)[joint]
+                    t += self.DT_NS
+                self.assertEqual(q, convert.tick_to_rad(centre + 2100, 1))
+                q = cmap.follower_radians(ticks, t - self.DT_NS + gap_ns)[joint]
+                self.assertEqual(q, convert.tick_to_rad(expected, 1))
+
+    def test_a_partial_reading_is_not_accepted(self):
+        cmap = mapping.ContinuousMap(teleop.FRESH_S)
+        ticks = centre_ticks()
+        ticks[0] = (ticks[0] + 2100) % 4096
+        cmap.follower_radians(centre_ticks(), 0)
+        missing = list(ticks)
+        missing[3] = None
+        self.assertIsNone(cmap.follower_radians(missing, 10_000_000))
+        self.assertEqual(cmap.follower_radians(ticks, 20_000_000)[0],
+                         convert.tick_to_rad(centre_ticks()[0] + 2100 - 4096, 1),
+                         "judged against the last ACCEPTED reading (the centre), not the partial one")
+
+    def test_a_session_starts_from_the_window_centre(self):
+        cmap = mapping.ContinuousMap(teleop.FRESH_S)
+        ticks = centre_ticks()
+        for k in range(0, 2101, 100):
+            ticks[0] = (centre_ticks()[0] + k) % 4096
+            cmap.follower_radians(ticks, k * 100_000)
+        cmap.reset()
+        self.assertEqual(cmap.follower_radians(ticks, 3_000_000_000), mapping.follower_radians(ticks))
 
 
 if __name__ == "__main__":

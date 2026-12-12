@@ -166,6 +166,7 @@ class ArmLink:
         self._leader_lock = threading.Lock()  # one leader transaction at a time (PREPARE, a relay read)
         self._leader_state = "absent"
         self._leader_reading = None         # (t_ns, action_q or None, ok_mask) of the newest relay read
+        self._leader_map = mapping.ContinuousMap(T.FRESH_S)   # continuous per session; under _leader_lock
         self._leader_seq = 0
         # teleop
         self.teleop_state = T.OFF
@@ -583,12 +584,12 @@ class ArmLink:
             return                                        # PREPARE holds the bus
         try:
             sample = L.sample(link.bus, self._clock)
+            action = self._leader_map.follower_radians(sample.ticks, sample.arrival_mono_ns)
         except OSError as exc:
             self._leader_lost(exc)
             return
         finally:
             self._leader_lock.release()
-        action = mapping.follower_radians(sample.ticks)
         self._publish_leader(sample, action)
         with self._lock:
             if self.teleop_state != T.ON or action is None or self.engine_silent(sample.arrival_mono_ns):
@@ -888,6 +889,7 @@ class ArmLink:
             try:
                 verdict = L.fingerprint(link.bus)
                 readings, times, last = [], [], None
+                self._leader_map.reset()        # a session starts from the window-centre rule
                 if verdict.code == "ok":
                     start = self._clock.monotonic_ns()
                     for i in range(T.PREPARE_READS):
@@ -895,7 +897,7 @@ class ArmLink:
                         if wait > 0:
                             self._sleep(wait / _NS_PER_S)
                         last = L.sample(link.bus, self._clock)
-                        action = mapping.follower_radians(last.ticks)
+                        action = self._leader_map.follower_radians(last.ticks, last.arrival_mono_ns)
                         self._publish_leader(last, action)
                         if action is None:
                             missing = next(sid for sid, t in zip(L.LEADER_IDS, last.ticks) if t is None)

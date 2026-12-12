@@ -663,6 +663,87 @@ class ATwoFortyOneClientBreaks(_Mutation):
         self._assert_named(protocol_problems(tree), "cloud_protocol.CONNECT_AUTH_HEADER")
 
 
+class TheRecorderReadsTheBodyAClientSends(unittest.TestCase):
+    """``js_calls`` on a module of its own: a body bound to a variable is its
+    literal plus every key assigned to it before the call (review MINOR-2)."""
+
+    @staticmethod
+    def _body(source: str, route: str = "/trainings/start") -> list | None:
+        (call,) = [c for c in rec.js_calls(source) if c["route"] == route]
+        return call["body"]
+
+    def test_keys_assigned_after_the_literal_are_sent(self):
+        source = """
+const STEPS_KEY = 'steps_from_constant';
+export async function startCloudTraining(accessToken, { datasetName, idempotencyKey, stepsAuto }) {
+  const body = {
+    dataset_name: datasetName,
+    training_params: {},
+  };
+  if (idempotencyKey) body.idempotency_key = idempotencyKey;
+  if (stepsAuto) body.steps_auto = true;
+  body['quoted_single'] = 1;
+  body["quoted_double"] = 2;
+  body[`quoted_template`] = 3;
+  body[STEPS_KEY] = 4;
+  body.compound ??= 5;
+  Object.assign(body, { assigned: 6, 'assigned_quoted': 7 });
+  return apiRequest('/trainings/start', 'POST', accessToken, body);
+}
+"""
+        self.assertEqual(self._body(source), sorted([
+            "assigned", "assigned_quoted", "compound", "dataset_name", "idempotency_key", "quoted_double",
+            "quoted_single", "quoted_template", "steps_auto", "steps_from_constant", "training_params"]))
+
+    def test_reads_comparisons_nested_writes_and_later_writes_add_nothing(self):
+        source = """
+export async function startCloudTraining(accessToken, other) {
+  const body = { dataset_name: 'x' };
+  if (body.dataset_name === 'y' || body.dataset_name == 'z' || body.n >= 1 || body.n != 2) return null;
+  body.training_params.steps = 3;
+  body['training_params'].seed = 4;
+  somebody.not_this = 5;
+  other.body.not_that = 6;
+  const answer = apiRequest('/trainings/start', 'POST', accessToken, body);
+  body.after_the_call = 7;
+  return answer;
+}
+"""
+        self.assertEqual(self._body(source), ["dataset_name"])
+
+    def test_the_fetch_shape_reads_the_same_way(self):
+        source = """
+export async function mint(accessToken, piId, extra) {
+  const payload = { pi_id: piId };
+  if (extra) payload.extra = extra;
+  return fetch(`${CLOUD_API_URL}/pi/tickets`, { method: 'POST', body: JSON.stringify(payload) });
+}
+"""
+        self.assertEqual(self._body(source, "/pi/tickets"), ["extra", "pi_id"])
+
+    def test_a_key_the_recorder_cannot_read_stops_the_recording(self):
+        computed = """
+export async function startCloudTraining(accessToken, name) {
+  const body = { dataset_name: 'x' };
+  body[name] = true;
+  return apiRequest('/trainings/start', 'POST', accessToken, body);
+}
+"""
+        with self.assertRaisesRegex(rec.Unresolved, r"body\[name\]"):
+            rec.js_calls(computed)
+        merged = computed.replace("body[name] = true;", "Object.assign(body, defaults);")
+        with self.assertRaisesRegex(rec.Unresolved, "Object.assign"):
+            rec.js_calls(merged)
+
+    def test_the_start_dialog_the_review_named(self):
+        """The real ``startCloudTraining`` (main's copy; v2.41.11's is the same
+        file): both keys are assigned, neither is in the literal."""
+        source = (REPO / rec.SPA_SRC / "services" / "cloudTrainingApi.js").read_text(encoding="utf-8")
+        body = self._body(source)
+        self.assertIn("steps_auto", body)
+        self.assertIn("idempotency_key", body)
+
+
 class TheRecordingUnitesEveryTag(_Mutation):
     """The union rule (owner decision D7, review CI-3), on two working trees:
     an „older tag" patched in memory, then the newest. The clients of every

@@ -194,17 +194,18 @@ class Source:
     will make us open — all checked before any output exists. Every error is a
     ``SurgeryError``: ``unsupported`` for a layout we refuse to open, ``layout``
     for anything unreadable (a footer-less parquet, a missing key — never a raw
-    exception, G-15)."""
+    exception, G-15). ``salvage=True`` (see :func:`salvage`) skips an episode
+    file that does not read and names it in ``skipped``."""
 
-    def __init__(self, root):
+    def __init__(self, root, *, salvage=False):
         try:
-            self._open(root)
+            self._open(root, salvage)
         except SurgeryError:
             raise
         except Exception as e:  # noqa: BLE001 — G-15: production never lets a raw error out
             raise SurgeryError('layout', type(e).__name__) from e
 
-    def _open(self, root):
+    def _open(self, root, salvage=False):
         self.root = Path(root)
         self.info = read_info(self.root)
         base = self.root.resolve()
@@ -213,8 +214,18 @@ class Source:
         if not files:
             raise SurgeryError('layout', 'no meta/episodes')
         rows = []
+        self.skipped = []
         for f in files:
-            rows.extend(pq.read_table(confine(self.root, f.relative_to(base))).to_pylist())
+            rel = f.relative_to(base)
+            path = confine(self.root, rel)            # a symlink out of the dataset refuses, never skips
+            try:
+                table = pq.read_table(path)
+            except Exception:  # noqa: BLE001 — a footer-less file: skipped only when salvaging
+                if not salvage:
+                    raise
+                self.skipped.append(rel.as_posix())
+                continue
+            rows.extend(table.to_pylist())
         rows.sort(key=lambda r: r['episode_index'])
         if [r['episode_index'] for r in rows] != list(range(len(rows))):
             raise SurgeryError('layout', 'episode indices not contiguous')
@@ -730,6 +741,27 @@ def verify_or_raise(out_root, parts):
     problems = verify(out_root, parts)
     if problems:
         raise SurgeryError('verify_failed', str(problems[:5]))
+
+
+def salvage(root) -> 'Source':
+    """The provably whole part of a dataset a hard end left broken (Daten
+    „Reparieren“, F1 2026-12-11, review D-1): the episodes of every READABLE
+    ``meta/episodes`` file, which must be ``0..K-1`` — a hard end only ever
+    loses the newest episodes (LeRobot 0.5.1 closes a session's episode file at
+    its finalize; a resumed session starts a new one). Their data rows and video
+    packets are proven by the ``assemble`` + ``verify`` that rebuild them; the
+    unreadable files are named in ``skipped``. Raises
+    ``SurgeryError('broken', <what>)`` when nothing can be proven: ``info.json``
+    or the task table unreadable, a layout the engine refuses, a path out of
+    the dataset, no readable episode, a readable episode after an unreadable
+    one (never a hard end's shape)."""
+    try:
+        src = Source(root, salvage=True)
+    except SurgeryError as e:
+        raise SurgeryError('broken', f'{e.code}: {e.detail}') from e
+    if not src.episodes:
+        raise SurgeryError('broken', 'no readable episode')
+    return src
 
 
 def integrity(root, *, known_good=frozenset()) -> 'Source':

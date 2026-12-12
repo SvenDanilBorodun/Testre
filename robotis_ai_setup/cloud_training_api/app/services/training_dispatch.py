@@ -43,6 +43,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
 import os
 import re
 import threading
@@ -107,6 +108,11 @@ DISPATCH_INTERVAL_S = 10
 SWEEP_INTERVAL_S = 30
 REAPER_INTERVAL_S = 60
 REAPER_GRACE_S = 1800
+# m4 (2026-12-11): every pod carries RunPod's own stop time (stopAt), a backstop that holds
+# while this API is down: the reaper's maximum age of the row's pods plus this margin, so it
+# never stops a pod the reaper still keeps. It covers the create's retries (≤ 6 requests of
+# ≤ 20 s plus ≤ 96 s of waits between this body and RunPod's createdAt) and the reaper's round.
+POD_STOP_MARGIN_S = 600
 PUBLISH_LEASE_S = 900
 PUBLISH_RENEW_S = 60
 PUBLISH_RETRY_S = 21600
@@ -599,6 +605,7 @@ class _State:
     overdue_first: dict = field(default_factory=dict)      # (tid, attempt) -> (first_seen, ref_then), R3-3
     janitor_done: set = field(default_factory=set)
     loops_started: bool = False
+    stop_at_refused: bool = False    # RunPod refused stopAt once: pod_body omits it from then on
 
 
 STATE = _State()
@@ -1093,9 +1100,16 @@ def placement_steps(rungs) -> list:
     return [(r, sc) for r in rungs if r in RUNPOD_RUNGS for sc in RUNG_SCOPES[r]]
 
 
+def pod_max_age_s(row, settings: Settings) -> int:
+    """§9.4: a pod's maximum age is its ROW's limit (a pre-052 row keeps 12 600 s), so a
+    lower global cap never kills an older training; the reaper deletes it past this age."""
+    return limit_of(row) + settings.start_deadline_s + REAPER_GRACE_S
+
+
 def pod_body(row, attempt_no: int, token: str, cloud: str, gpu: dict, dcs: list, settings: Settings) -> dict:
-    """POST /v2/pods, exactly §3.6 call 3."""
-    return {
+    """POST /v2/pods, exactly §3.6 call 3, plus RunPod's stop time (m4): RFC 3339 in UTC,
+    whole seconds rounded up; left out once RunPod refused it (``_refuses_stop_at``)."""
+    body = {
         "name": f"{settings.pod_prefix}-{int(row['id'])}-a{int(attempt_no)}",
         "image": settings.trainer_image,
         "cloud": cloud,
@@ -1116,6 +1130,18 @@ def pod_body(row, attempt_no: int, token: str, cloud: str, gpu: dict, dcs: list,
         "startJupyter": False,
         "globalNetworking": False,
     }
+    if not STATE.stop_at_refused:
+        stop_at = math.ceil(_now() + pod_max_age_s(row, settings) + POD_STOP_MARGIN_S)
+        body["stopAt"] = datetime.fromtimestamp(stop_at, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return body
+
+
+def _refuses_stop_at(resp) -> bool:
+    """A create refused FOR the stop time (400 or 422 whose answer names stopAt): not „no
+    capacity", which would cache every candidate and end the training S18."""
+    if resp is None or resp.status not in (400, 422):
+        return False
+    return "stopat" in json.dumps(resp.body, default=str).lower()
 
 
 async def _sleep(seconds: float) -> None:
@@ -1194,6 +1220,12 @@ async def _try_runpod(row, attempt_no: int, token: str, rung: str, now: float, t
             continue
         body = pod_body(row, attempt_no, token, cloud, gpu, dcs, s)
         kind, resp = await _create_one(body, tick)
+        if kind == "answer" and "stopAt" in body and _refuses_stop_at(resp):
+            STATE.stop_at_refused = True
+            logger.error("RunPod refused the pod's stopAt (%s: %s); every pod is now created without it, "
+                         "the reaper and the spend limit are its backstops", resp.status, resp.detail)
+            body = pod_body(row, attempt_no, token, cloud, gpu, dcs, s)
+            kind, resp = await _create_one(body, tick)
         if kind == "budget":
             return "none"
         if kind == "next":
@@ -1803,11 +1835,7 @@ async def reaper_tick(settings: Settings | None = None) -> dict:
         logger.warning("reaper: pod list failed: %s", type(exc).__name__)
         return out
 
-    # §9.4: a pod's maximum age is its ROW's limit (a pre-052 row keeps 12 600 s), so a
-    # lower global cap never kills an older training; the window covers the largest.
-    def max_age_of(row) -> int:
-        return limit_of(row) + s.start_deadline_s + REAPER_GRACE_S
-
+    # A pod's maximum age is its row's (pod_max_age_s, §9.4); the window covers the largest.
     window_age = max(PRE_LEDGER_CAP_S, s.cap_s) + s.start_deadline_s + REAPER_GRACE_S
 
     def _db():
@@ -1869,7 +1897,7 @@ async def reaper_tick(settings: Settings | None = None) -> dict:
             cur = attempt_by_key.get((a["training_id"], a["attempt_no"]))
             if (row and int(row.get("current_attempt") or 0) == a["attempt_no"] and cur
                     and cur.get("state") in ("starting", "running") and cur.get("cloud_ref") == pod_id
-                    and age < max_age_of(row)):
+                    and age < pod_max_age_s(row, s)):
                 keep = True
         if not keep and m:
             tid, att = int(m.group(1)), int(m.group(2))

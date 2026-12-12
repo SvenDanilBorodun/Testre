@@ -1,0 +1,12 @@
+# Copyright 2026 Sven Danil Borodun (EduBotics). All rights reserved.
+#
+# Proprietary and confidential. Licensed under the EduBotics End-User
+# Licence Agreement; see LICENSE at the repository root.
+#
+# Spike S4's test site (spec B, B05): what the code-RPC tests import, on CPython 3.13 for Windows.
+# pytest and opencv-contrib-python-headless at ci.yml's python-tests pins (the server image's opencv);
+# numpy at the GUI's / S16's cp313 pin (numpy 1.26.4, the server image's, has no cp313 wheel).
+# SPIKE-ONLY, like stack/spike-lock-cp313-win.txt.
+pytest==9.2.0
+numpy==2.4.6
+opencv-contrib-python-headless==4.10.0.84

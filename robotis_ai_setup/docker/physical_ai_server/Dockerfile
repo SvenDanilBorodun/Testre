@@ -620,6 +620,12 @@ RUN set -e && \
 #      through sanity_check_dataset_robot_compatibility, the dataset README is
 #      create_lerobot_dataset_card (O5), and the CI smoke forces drops through
 #      the public create(encoder_queue_maxsize=...).
+#   5. every committed episode is checkpointed (F1, 2026-12-11): finalize(),
+#      then resume(root=..., vcodec=..., streaming_encoding=...,
+#      encoder_queue_maxsize=..., encoder_threads=..., batch_encoding_size=...)
+#      through lerobot_dataset_wrapper.reopen. A renamed resume() parameter
+#      raises only at the first checkpoint, i.e. it would build green and end
+#      every recording after its first episode — fail the BUILD instead.
 RUN python3 -c "\
 import inspect; \
 import lerobot; print(f'lerobot=={lerobot.__version__}'); \
@@ -666,7 +672,10 @@ assert callable(getattr(LeRobotDataset, 'clear_episode_buffer', None)), \
     'lerobot dropped LeRobotDataset.clear_episode_buffer: every discarded take would stay in the writer'; \
 assert 'encoder_queue_maxsize' in inspect.signature(LeRobotDataset.create).parameters, \
     'lerobot dropped LeRobotDataset.create(encoder_queue_maxsize=...): the CI frame-drop smoke can no longer force a drop'; \
-print('all v0.5.1 imports OK; codebase_version=v3.0; public API intact (metadata writer, decode, drop warning, clear_episode_buffer, card, resume check); no torchcodec, default decoder pyav')"
+assert {'root', 'vcodec', 'streaming_encoding', 'encoder_queue_maxsize', 'encoder_threads', 'batch_encoding_size'} <= set(inspect.signature(LeRobotDataset.resume).parameters), \
+    f'lerobot changed LeRobotDataset.resume: the per-episode checkpoint (lerobot_dataset_wrapper.reopen) passes parameters it no longer takes ({sorted(inspect.signature(LeRobotDataset.resume).parameters)})'; \
+assert callable(LeRobotDataset.finalize), 'lerobot dropped LeRobotDataset.finalize: the per-episode checkpoint closes the dataset through it'; \
+print('all v0.5.1 imports OK; codebase_version=v3.0; public API intact (metadata writer, decode, drop warning, clear_episode_buffer, card, resume check, checkpoint resume and finalize); no torchcodec, default decoder pyav')"
 
 # Build-time NODE-import smoke test (v2.5.1 audit). The policy smoke test above
 # imports lerobot.policies.* but NEVER imports physical_ai_server itself, so it
@@ -798,3 +807,16 @@ ENV PYTHONPATH= \
     SCP_UPLOAD_PASS= \
     SCP_UPLOAD_USER= \
     SCP_UPLOAD_URL=
+
+# The HF `datasets` reader's cache lives in the container, never in the
+# persistent huggingface_cache volume (F1 follow-up, 2026-12-11). Every
+# per-episode checkpoint (LeRobot's resume()) and every integrity check loads
+# the episode table through datasets.Dataset.from_parquet, which writes an
+# Arrow copy here keyed by the file set; a checkpoint always sees a new file
+# set, so the copies are never reused (about 1.5 KB x N^2 for a dataset grown
+# to N episodes). In the container's writable layer they go with the container
+# (`compose down` on Windows, stop + rm -f on the Pi); a miss only rebuilds the
+# copy from the dataset's own files. Not under /root/.cache/huggingface (the
+# volume) and not on a tmpfs (RAM under mem_limit). An image ENV, never a
+# compose key; tests/test_datasets_cache_container_local.py holds both.
+ENV HF_DATASETS_CACHE=/var/cache/edubotics/hf-datasets

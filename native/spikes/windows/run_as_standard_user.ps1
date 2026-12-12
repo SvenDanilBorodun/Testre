@@ -180,8 +180,12 @@ function Quote([string]$s) { return '"' + $s + '"' }
 function Start-SpikeTask([string]$Name, [string]$User, [string]$Password, [string]$Python, [string[]]$Arguments, [int]$TimeoutS, [string]$WorkDir) {
     $argLine = (@('-I', '-X', 'utf8') + $Arguments | ForEach-Object { Quote $_ }) -join ' '
     $action = New-ScheduledTaskAction -Execute $Python -Argument $argLine -WorkingDirectory $WorkDir
+    # -Priority 4: NORMAL_PRIORITY_CLASS with normal I/O and memory priority, what a student's own process
+    # has. The default (7) is BELOW_NORMAL with low I/O and memory priority, and a child inherits it: in
+    # sandbox run 48867783949 S3's tick and both its loads ran at one priority (Task Scheduler's Priority
+    # element).
     $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Seconds ($TimeoutS + 60)) `
-        -MultipleInstances IgnoreNew -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
+        -MultipleInstances IgnoreNew -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -Priority 4
     # -User with -Password is TASK_LOGON_PASSWORD (LogonType Password); RunLevel Limited = no elevation.
     Register-ScheduledTask -TaskName $Name -TaskPath $TaskPath -Action $action -Settings $settings `
         -User $User -Password $Password -RunLevel Limited -Force -ErrorAction Stop | Out-Null

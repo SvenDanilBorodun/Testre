@@ -1,0 +1,12 @@
+{
+  "executor": "today",
+  "messages": {
+    "joint_states": 4784,
+    "rail": 55
+  },
+  "planner": "vc",
+  "servo": "nominal",
+  "tempo": 2.0,
+  "tool": "x7/make_x7_fixture",
+  "v": 1
+}

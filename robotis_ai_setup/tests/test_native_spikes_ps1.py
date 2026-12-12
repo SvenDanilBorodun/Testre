@@ -152,6 +152,16 @@ class TheHarnessKeepsItsCredentials(unittest.TestCase):
         self.assertNotIn("RunLevel Highest", text)
         self.assertRegex(text, r"Register-ScheduledTask [^\n]*\n[^\n]*-User \$User -Password \$Password")
 
+    def test_tasks_run_at_normal_priority(self):
+        # Task Scheduler's default priority 7 is BELOW_NORMAL with low I/O and memory priority, inherited by
+        # every child: in sandbox run 48867783949 S3's tick and both its loads ran at one priority. 4 is
+        # NORMAL_PRIORITY_CLASS with normal I/O and memory priority, what a student's own process has.
+        code = "\n".join(line for _n, line in _code_lines(_HARNESS))
+        statements = re.findall(r"New-ScheduledTaskSettingsSet (?:[^\n]*`\n)*[^\n]*", code)
+        self.assertEqual(len(statements), 1)
+        self.assertRegex(statements[0], r"(?<![\w-])-Priority 4(?!\d)")
+        self.assertIn("-Settings $settings", code)
+
     def test_users_are_removed_in_a_finally(self):
         text = _read(_HARNESS, "utf-8-sig")
         self.assertRegex(text, r"\} finally \{\s*\n(?:.*\n){0,6}?\s*foreach \(\$name in \$Users\) \{ Remove-SpikeUser \$name \}")

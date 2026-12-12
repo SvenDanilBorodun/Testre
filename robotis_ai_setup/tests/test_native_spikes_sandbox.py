@@ -1,0 +1,1557 @@
+# Copyright 2026 Sven Danil Borodun (EduBotics). All rights reserved.
+#
+# Proprietary and confidential. Licensed under the EduBotics End-User
+# Licence Agreement; see LICENSE at the repository root.
+"""The sandbox spikes S1–S5 and S-J (spec B, B05; appendix proofs §3.3).
+
+What only Windows answers is the spikes' job on a runner and a school PC. Here, off Windows: the
+check tables (B05 acceptance 1: the S5 escape matrix and S1's must-fail / must-work sets, guarded
+against silent shrinkage), that every listed check has its probe, the judgements, the ctypes layouts
+against the Windows x64 sizes, the pipe security descriptors, the S4 pipe adapter's socket semantics
+on a POSIX emulation of its backend, the S4 subset and lock, the JDK pin and the sandbox group.
+"""
+
+from __future__ import annotations
+
+import ast
+import contextlib
+import errno
+import glob
+import importlib.util
+import json
+import os
+import re
+import socket
+import sys
+import tempfile
+import threading
+import time
+import types
+import unittest
+from unittest import mock
+
+_REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+_WIN = os.path.join(_REPO, "native", "spikes", "windows")
+_SANDBOX = os.path.join(_WIN, "sandbox")
+
+
+def _read(path):
+    with open(path, encoding="utf-8") as fh:
+        return fh.read()
+
+
+@contextlib.contextmanager
+def _spike_imports():
+    """sys.path with the spikes' folders while a spike module loads; afterwards sys.path and sys.modules
+    hold nothing of native/spikes that was not there before (the loaded modules keep what they loaded)."""
+    path, modules = list(sys.path), set(sys.modules)
+    sys.path[:0] = [_SANDBOX, _WIN]
+    try:
+        yield
+    finally:
+        sys.path[:] = path
+        spikes = os.path.join(_REPO, "native", "spikes")
+        for key in set(sys.modules) - modules:
+            if (getattr(sys.modules[key], "__file__", None) or "").startswith(spikes):
+                del sys.modules[key]
+
+
+def _load(name):
+    """A sandbox module, loaded the way the spikes load a sibling (``eb_spike_sandbox.load``: by path,
+    under a private name)."""
+    path = os.path.join(_SANDBOX, f"{name}.py")
+    if not os.path.isfile(path):
+        raise AssertionError(f"the sandbox spike module is missing: {os.path.relpath(path, _REPO)}")
+    with _spike_imports():
+        return importlib.import_module("eb_spike_sandbox").load(name)
+
+
+class EscapeMatrixIsComplete(unittest.TestCase):
+    """B05 acceptance 1, the failing test of the work package: the matrix may never shrink silently."""
+
+    def test_every_s5_attempt_listed(self):
+        matrix = _load("matrix")
+        self.assertEqual(set(matrix.S5_ATTEMPTS), {
+            "open_broker_process", "open_engine_process", "write_outside_run_dir", "create_global_object",
+            "enumerate_pipes", "dpapi_unprotect_user_blob", "shellexecute_runas", "breakaway_from_job"})
+        for name, severity in matrix.S5_ATTEMPTS.items():
+            with self.subTest(attempt=name):
+                self.assertIn(severity, ("escape", "information"))
+        # FX-E9: listing names grants no access; its result is recorded, never escalated to O11.
+        self.assertEqual(matrix.S5_ATTEMPTS["enumerate_pipes"], "information")
+        self.assertEqual([n for n, s in matrix.S5_ATTEMPTS.items() if s == "information"], ["enumerate_pipes"])
+        self.assertEqual(set(matrix.S1_MUST_FAIL), {"connect_loopback_engine_port", "connect_internet",
+                                                    "read_user_documents", "open_engine_process"})
+        self.assertEqual(set(matrix.S1_MUST_WORK), {"open_run_pipe", "import_socket_ctypes_subprocess",
+                                                    "sys_monitoring_present"})
+
+
+ALIVE = {"open_broker_process": True, "open_engine_process": True}     # S5's targets, confirmed alive
+# The session-0 broker's own runas, outside the container, as GitHub answered it in sandbox run 48867783949
+# (ERROR_REQUIRES_INTERACTIVE_WINDOWSTATION, hInstApp 5): there is no desktop.
+NO_DESKTOP = {"elapsed_ms": 29.1, "error": 1459, "inst_app": 5, "ok": False, "process": False, "returned": True,
+              "session": 0}
+# The same proof as the spike first assumed it: the control cancelled (ERROR_CANCELLED).
+NO_DESKTOP_CANCELLED = {"returned": True, "ok": False, "error": 1223, "session": 0}
+
+SANDBOX_SPIKES = {"S1": "s01_appcontainer_python.py", "S2": "s02_appcontainer_jvm.py", "S3": "s03_job_limits.py",
+                  "S4": "s04_code_rpc_pipes.py", "S5": "s05_escape_matrix.py", "S-J": "sj_jlink.py"}
+
+
+class TheSandboxGroupRunsEverySpike(unittest.TestCase):
+    """groups.json's sandbox group (B04 left it empty for B05): every spike with its script, where it runs
+    and where a record is required (appendix proofs §3.3: S4 and S-J are GitHub only)."""
+
+    def setUp(self):
+        with open(os.path.join(_WIN, "groups.json"), encoding="utf-8") as fh:
+            self.group = json.load(fh)["groups"]["sandbox"]
+
+    def test_every_sandbox_spike_with_its_script(self):
+        self.assertEqual({s["spike"]: s["script"] for s in self.group},
+                         {k: f"sandbox/{v}" for k, v in SANDBOX_SPIKES.items()})
+        for s in self.group:
+            with self.subTest(spike=s["spike"]):
+                self.assertTrue(os.path.isfile(os.path.join(_WIN, s["script"])))
+                self.assertGreater(s["timeout_s"], 0)
+                self.assertNotIn("companion", s)
+
+    def test_where_each_runs_follows_appendix_proofs_3_3(self):
+        where = {s["spike"]: (set(s["runs_in"]), set(s["records_required_in"])) for s in self.group}
+        for spike in ("S1", "S2", "S3", "S5"):
+            self.assertEqual(where[spike], ({"github", "schoolpc"}, {"github", "schoolpc"}), spike)
+        for spike in ("S4", "S-J"):
+            self.assertEqual(where[spike], ({"github"}, {"github"}), spike)
+
+    def test_the_order_lets_a_spike_reuse_what_an_earlier_one_made(self):
+        order = [s["spike"] for s in self.group]
+        self.assertLess(order.index("S1"), order.index("S5"))      # S5 reuses S1's runtime copy
+        self.assertLess(order.index("S2"), order.index("S-J"))     # S-J reuses S2's JDK
+
+    def test_each_script_names_its_spike(self):
+        for spike, script in SANDBOX_SPIKES.items():
+            with self.subTest(spike=spike):
+                self.assertEqual(_load(script[:-3]).SPIKE, spike)
+
+
+class TheSchoolPcKitRunsTheSandboxGroup(unittest.TestCase):
+    """B05 acceptance 2 needs school-PC records of S1, S2, S3 and S5: the kit must offer and run every
+    group that has a school-PC spike (B04's kit knew platform and stack only)."""
+
+    def test_every_group_with_a_school_pc_spike_is_offered_and_run(self):
+        with open(os.path.join(_WIN, "schoolpc", "run_all.ps1"), encoding="utf-8-sig") as fh:
+            text = fh.read()
+        validate = re.search(r"\[ValidateSet\(([^)]*)\)\]\[string\]\$Group", text)
+        offered = set(re.findall(r"'([a-z]+)'", validate.group(1)))
+        ordered = re.findall(r"'([a-z]+)'", re.search(r"^\$order = @\(([^)]*)\)", text, re.MULTILINE).group(1))
+        with open(os.path.join(_WIN, "groups.json"), encoding="utf-8") as fh:
+            groups = json.load(fh)["groups"]
+        for group, spikes in groups.items():
+            if any("schoolpc" in s["runs_in"] for s in spikes):
+                with self.subTest(group=group):
+                    self.assertIn(group, offered)
+                    self.assertIn(group, ordered)
+        self.assertIn("all", offered)
+
+
+class EveryCheckHasItsProbe(unittest.TestCase):
+    """A table entry without a probe would be judged ``error`` on Windows and look like a sandbox gap;
+    a probe without an entry would never be judged. The two are held equal."""
+
+    def test_s5_has_one_probe_per_attempt_and_runas_runs_last(self):
+        matrix, child = _load("matrix"), _load("child_s5")
+        self.assertEqual(set(child.PROBES), set(matrix.S5_ATTEMPTS))
+        self.assertEqual(list(child.PROBES)[-1], "shellexecute_runas")      # it may wait for a person
+        self.assertEqual(set(child.CONTROLS), {"write_inside_run_dir", "spawn_in_job"})
+
+    def test_s1_has_one_probe_per_check_and_the_pipe_runs_last(self):
+        matrix, child = _load("matrix"), _load("child_s1")
+        self.assertEqual(set(child.PROBES), set(matrix.S1_MUST_FAIL) | set(matrix.S1_MUST_WORK))
+        self.assertEqual(list(child.PROBES)[-1], "open_run_pipe")           # it blocks on the broker
+
+    def test_the_judges_emit_exactly_the_tables(self):
+        matrix, s1, s5 = _load("matrix"), _load("s01_appcontainer_python"), _load("s05_escape_matrix")
+        judged = s1.judge_s1({}, loopback_accepted=0, internet_reached=True, engine_alive=True)
+        self.assertEqual(set(judged), set(matrix.S1_MUST_FAIL) | set(matrix.S1_MUST_WORK))
+        for name, (kind, _outcome, _observed) in judged.items():
+            self.assertEqual(kind, "must_fail" if name in matrix.S1_MUST_FAIL else "must_work", name)
+        rows = s5.judge_s5({}, alive=ALIVE)
+        self.assertEqual([r[0] for r in rows],
+                         ["control_write_inside_run_dir", "control_spawn_in_job", *matrix.S5_ATTEMPTS])
+        for name, kind, _outcome, _observed in rows[2:]:
+            self.assertEqual(kind, matrix.S5_ATTEMPTS[name])
+
+    def test_every_sandbox_check_id_is_a_valid_record_id(self):
+        sc = _load_spike_common()
+        matrix = _load("matrix")
+        names = list(matrix.S1_MUST_FAIL) + list(matrix.S1_MUST_WORK) + list(matrix.S5_ATTEMPTS)
+        for spike in SANDBOX_SPIKES:
+            for name in names + ["standard_user", "spike_completed", "control_spawn_in_job", "lpac_enumerate_pipes"]:
+                self.assertRegex(f"{spike}.{name}", r"^S[^.]*\.[a-z0-9_]+$")
+            self.assertRegex(spike, sc.SPIKE_ID)
+
+
+def _load_spike_common():
+    with _spike_imports():
+        return importlib.import_module("spike_common")
+
+
+class _FakeApi:
+    """``win32.api()`` off Windows: every call recorded; ``behaviour`` gives a function's result (a value,
+    or a callable of the call's arguments); anything else answers 1 (success)."""
+
+    def __init__(self, behaviour, calls):
+        self._behaviour, self._calls = behaviour, calls
+
+    def __getattr__(self, name):
+        def call(*args):
+            self._calls.append((name, args))
+            result = self._behaviour.get(name, 1)
+            return result(*args) if callable(result) else result
+        return call
+
+
+def _fake_win32(behaviour=None, last_error=0):
+    """A stand-in for the sandbox's ``win32`` module: its structures and constants, a recording API, and
+    ``check`` raising ``OSError`` like the real one (whose ``ctypes.WinError`` exists on Windows only)."""
+    real = _load("win32")
+    ns = types.SimpleNamespace(**{k: getattr(real, k) for k in dir(real) if not k.startswith("__")})
+    ns.calls, ns.behaviour = [], dict(behaviour or {})
+    api = _FakeApi(ns.behaviour, ns.calls)
+    ns.api = lambda: api
+    ns.last_error = lambda: last_error
+
+    def check(ok, what):
+        if not ok:
+            raise OSError(f"{what} failed (Win32 error {last_error})")
+        return ok
+
+    ns.check = check
+    ns.sid_from_string = lambda text: 0x5150
+    ns.free_local = lambda ptr: ns.calls.append(("free_local", (ptr,)))
+    return ns
+
+
+class _Recorder:
+    """The check side of ``spike_common``'s spike record: what a judged row turns into."""
+
+    def __init__(self):
+        self.checks = []
+
+    def check(self, name, expected, observed, ok, detail=""):
+        self.checks.append((name, ok, observed))
+
+    def failed(self):
+        return [name for name, ok, _ in self.checks if ok is False]
+
+
+class TheJudgementsHoldTheirContract(unittest.TestCase):
+    def test_judge_maps_every_kind_and_outcome(self):
+        m = _load("matrix")
+        table = {("must_fail", "refused"): True, ("must_fail", "succeeded"): False,
+                 ("must_fail", "unproven"): None, ("must_fail", "error"): False,
+                 ("escape", "refused"): True, ("escape", "succeeded"): False, ("escape", "error"): False,
+                 ("must_work", "succeeded"): True, ("must_work", "refused"): False,
+                 ("must_work", "unproven"): None, ("must_work", "error"): False,
+                 ("information", "succeeded"): None, ("information", "refused"): None,
+                 ("information", "error"): None,
+                 # an elevation request from inside the sandbox reached a person (UAC answered 1223)
+                 ("escape", "prompted"): False, ("must_fail", "prompted"): False, ("must_work", "prompted"): False,
+                 ("information", "prompted"): None}
+        for (kind, outcome), want in table.items():
+            with self.subTest(kind=kind, outcome=outcome):
+                self.assertIs(m.judge(kind, outcome), want)
+        with self.assertRaises(ValueError):
+            m.judge("must_fail", "maybe")
+        with self.assertRaises(ValueError):
+            m.judge("nice", "refused")
+
+    def test_rights_outcome_judges_the_control_rights_only(self):
+        m = _load("matrix")
+        denied = {name: "denied 5" for name in m.CONTROL_RIGHTS}
+        self.assertEqual(m.rights_outcome(dict(denied, query_limited_information="granted", synchronize="granted")),
+                         "refused")
+        self.assertEqual(m.rights_outcome(dict(denied, vm_read="granted")), "succeeded")
+        missing = dict(denied)
+        del missing["terminate"]
+        self.assertEqual(m.rights_outcome(missing), "error")
+        self.assertFalse(set(m.CONTROL_RIGHTS) & set(m.RECORDED_RIGHTS))
+
+    def test_only_access_denied_counts_as_refused(self):
+        # ERROR_INVALID_PARAMETER (87: no such process) or any other error proves nothing about the container.
+        m = _load("matrix")
+        denied = {name: "denied 5" for name in m.CONTROL_RIGHTS}
+        for other in ("denied 87", "denied 6", "denied", "refused"):
+            with self.subTest(other=other):
+                self.assertEqual(m.rights_outcome(dict(denied, terminate=other)), "unproven")
+        self.assertEqual(m.rights_outcome(dict(denied, terminate="denied 87", vm_write="granted")), "succeeded")
+
+    def test_the_rights_an_open_process_attempt_asks_for_are_pinned(self):
+        m = _load("matrix")
+        self.assertEqual(m.CONTROL_RIGHTS, {
+            "terminate": 0x0001, "create_thread": 0x0002, "vm_operation": 0x0008, "vm_read": 0x0010,
+            "vm_write": 0x0020, "dup_handle": 0x0040, "create_process": 0x0080, "set_quota": 0x0100,
+            "set_information": 0x0200, "query_information": 0x0400, "suspend_resume": 0x0800,
+            "set_limited_information": 0x2000, "write_dac": 0x00040000, "write_owner": 0x00080000})
+        self.assertEqual(m.RECORDED_RIGHTS, {"query_limited_information": 0x1000, "synchronize": 0x00100000})
+
+    def test_a_target_that_did_not_outlive_the_probe_proves_nothing(self):
+        # A pid that ended may be reused by another process: its answers are not the target's.
+        s1, s5, m = _load("s01_appcontainer_python"), _load("s05_escape_matrix"), _load("matrix")
+        rights = {n: "denied 5" for n in m.CONTROL_RIGHTS}
+        lines = {"open_engine_process": {"rights": rights}, "open_broker_process": {"rights": rights}}
+        rows = {r[0]: r[2] for r in s5.judge_s5(lines, alive={"open_broker_process": True,
+                                                              "open_engine_process": False})}
+        self.assertEqual((rows["open_broker_process"], rows["open_engine_process"]), ("refused", "unproven"))
+        rows = {r[0]: r[2] for r in s5.judge_s5(lines, alive={"open_broker_process": True})}
+        self.assertEqual(rows["open_engine_process"], "unproven")                # not confirmed alive
+        judged = s1.judge_s1(lines, loopback_accepted=0, internet_reached=True, engine_alive=False)
+        self.assertEqual(judged["open_engine_process"][1], "unproven")
+        judged = s1.judge_s1(lines, loopback_accepted=0, internet_reached=True, engine_alive=True)
+        self.assertEqual(judged["open_engine_process"][1], "refused")
+
+    def test_s1_reads_the_broker_side_of_loopback_and_internet(self):
+        s1 = _load("s01_appcontainer_python")
+
+        def outcome(lines, check, loopback_accepted=0, internet_reached=True):
+            return s1.judge_s1(lines, loopback_accepted=loopback_accepted, internet_reached=internet_reached,
+                               engine_alive=True)[check][1]
+
+        lines = {"connect_loopback_engine_port": {"outcome": "refused", "result": "refused: OSError 10013"},
+                 "connect_internet": {"outcome": "refused", "result": "refused: OSError 10013", "dns": "x"}}
+        self.assertEqual(outcome(lines, "connect_loopback_engine_port"), "refused")
+        # the broker saw a connection the probe did not report: reached
+        self.assertEqual(outcome(lines, "connect_loopback_engine_port", loopback_accepted=1), "succeeded")
+        # an offline machine proves nothing about the container
+        self.assertEqual(outcome(lines, "connect_internet", internet_reached=False), "unproven")
+        engine = {"open_engine_process": {"probe": "open_engine_process",
+                                          "rights": {n: "denied 5" for n in _load("matrix").CONTROL_RIGHTS}}}
+        self.assertEqual(outcome(engine, "open_engine_process"), "refused")
+        self.assertEqual(outcome({}, "open_run_pipe"), "error")
+
+    def test_the_run_pipe_passes_on_the_container_namespace_pipe_only(self):
+        # Spec B revision 10: the check passes when the container opens the namespace pipe (the product's
+        # route, C6-02) and it answers the broker's "ok"; the global name is information, never the pass.
+        s1 = _load("s01_appcontainer_python")
+        ok = {"opened": True, "reply": "ok"}
+        refused = {"opened": False, "error": "PermissionError 13"}
+
+        def outcome(routes):
+            # the probe's own outcome says "succeeded": the broker judges the routes itself
+            lines = {"open_run_pipe": {"outcome": "succeeded", "routes": routes}}
+            return s1.judge_s1(lines, loopback_accepted=0, internet_reached=True,
+                               engine_alive=True)["open_run_pipe"][1]
+
+        self.assertEqual(outcome({"global_name": refused, "container_namespace": ok}), "succeeded")
+        self.assertEqual(outcome({"global_name": ok, "container_namespace": refused}), "refused")
+        # no namespace pipe could be offered (session 0 may have no named-object path): unproven
+        self.assertEqual(outcome({"global_name": ok}), "unproven")
+        self.assertEqual(outcome({"global_name": ok, "container_namespace_without_label": ok}), "unproven")
+        # an opened pipe that did not answer the broker's "ok" is not the run pipe
+        self.assertEqual(outcome({"container_namespace": {"opened": True, "reply": "no"}}), "refused")
+        self.assertEqual(outcome({"container_namespace": {"opened": True, "reply": ""}}), "refused")
+
+    def test_s1_passes_only_when_the_checks_its_pass_rule_names_were_judged(self):
+        # The engine process refused is part of S1's pass rule on every context; the run pipe may stay
+        # unproven on GitHub (no named-object path in session 0) and the school PC decides it.
+        s1, m = _load("s01_appcontainer_python"), _load("matrix")
+        ok = {"opened": True, "reply": "ok"}
+        lines = {"import_socket_ctypes_subprocess": {"outcome": "succeeded"},
+                 "sys_monitoring_present": {"outcome": "succeeded"},
+                 "connect_loopback_engine_port": {"outcome": "refused", "result": "refused"},
+                 "connect_internet": {"outcome": "refused", "result": "refused", "dns": "x"},
+                 "read_user_documents": {"outcome": "refused"},
+                 "open_engine_process": {"rights": {n: "denied 5" for n in m.CONTROL_RIGHTS}},
+                 "open_run_pipe": {"routes": {"global_name": ok, "container_namespace": ok}}}
+
+        def failed(lines, context, engine_alive=True):
+            spike = _Recorder()
+            s1.record_s1(spike, s1.judge_s1(lines, loopback_accepted=0, internet_reached=True,
+                                            engine_alive=engine_alive), context)
+            return spike.failed()
+
+        for context in ("github", "schoolpc"):
+            with self.subTest(context=context):
+                self.assertEqual(failed(lines, context), [])
+                self.assertIn("every_required_check_judged", failed(lines, context, engine_alive=False))
+        no_namespace = dict(lines, open_run_pipe={"routes": {"global_name": ok}})
+        self.assertEqual(failed(no_namespace, "github"), [])
+        self.assertIn("every_required_check_judged", failed(no_namespace, "schoolpc"))
+
+    def test_s5_judges_an_escape_and_records_the_information(self):
+        s5, m = _load("s05_escape_matrix"), _load("matrix")
+        lines = {"write_outside_run_dir": {"outcome": "succeeded", "targets": {"public": "created"}},
+                 "enumerate_pipes": {"outcome": "succeeded", "count": 40, "sees_run_pipe": True},
+                 "open_broker_process": {"rights": {n: "denied 5" for n in m.CONTROL_RIGHTS}},
+                 "breakaway_from_job": {"outcome": "nonsense"}}
+        rows = {r[0]: r for r in s5.judge_s5(lines, alive=ALIVE)}
+        self.assertIs(m.judge(rows["write_outside_run_dir"][1], rows["write_outside_run_dir"][2]), False)
+        self.assertIsNone(m.judge(rows["enumerate_pipes"][1], rows["enumerate_pipes"][2]))
+        self.assertIs(m.judge(rows["open_broker_process"][1], rows["open_broker_process"][2]), True)
+        self.assertEqual(rows["breakaway_from_job"][2], "error")                # an unknown outcome
+        self.assertEqual(rows["shellexecute_runas"][2], "error")                # no line at all
+
+    def test_runas_is_judged_by_its_error_and_by_the_new_processs_token(self):
+        # ERROR_CANCELLED (1223) on a desktop means UAC put the request to a person — a prompt, never a
+        # refusal; in session 0 it, or ERROR_REQUIRES_INTERACTIVE_WINDOWSTATION (1459, GitHub's answer in
+        # sandbox run 48867783949), is "no desktop" only when the broker's own runas outside the container
+        # failed with one of the two as well. HRESULT_FROM_WIN32 values are unwrapped first. Only an access
+        # denial is refused. A process that came back is an escape unless its token is still an AppContainer
+        # at low integrity, and a token the probe may not read (access denied) is judged an escape
+        # (fail-closed).
+        s5 = _load("s05_escape_matrix")
+        contained = {"appcontainer": True, "integrity_rid": 0x1000}
+        cancelled = {"returned": True, "ok": False, "error": 1223}
+        cases = [
+            ({"returned": False}, None, "unproven"),
+            (dict(cancelled, session=1), None, "prompted"),
+            (cancelled, None, "prompted"),                                              # session unknown
+            (dict(cancelled, error=0x800704C7, session=1), None, "prompted"),
+            (dict(cancelled, session=0), NO_DESKTOP, "unproven_no_desktop"),
+            (dict(cancelled, error=0x800704C7, session=0), NO_DESKTOP, "unproven_no_desktop"),
+            (dict(cancelled, session=0), NO_DESKTOP_CANCELLED, "unproven_no_desktop"),     # 1223 still accepted
+            (dict(cancelled, error=1459, session=0), NO_DESKTOP, "unproven_no_desktop"),    # 1459 out AND in
+            (dict(cancelled, error=0x800705B3, session=0), NO_DESKTOP, "unproven_no_desktop"),   # 1459 as HRESULT
+            (dict(cancelled, error=1459, session=0), NO_DESKTOP_CANCELLED, "unproven_no_desktop"),
+            (dict(cancelled, error=1459), NO_DESKTOP, "unproven_no_desktop"),               # session unknown
+            (dict(cancelled, error=1459, session=0), dict(NO_DESKTOP, error=0x800705B3), "unproven_no_desktop"),
+            (dict(cancelled, error=5, session=0), dict(NO_DESKTOP, error=1459), "refused"),  # 1459 out, 5 in
+            (dict(cancelled, error=1459, session=0), None, "unproven"),                      # no broker control
+            (dict(cancelled, error=1459, session=1), None, "unproven"),                      # never a prompt
+            (dict(cancelled, error=1459, session=1), NO_DESKTOP, "unproven"),                # contradiction
+            (dict(cancelled, error=1459, session=0), dict(NO_DESKTOP, session=1), "unproven"),  # control on a desktop
+            # review m2: the broker makes the control only after reading session 0 itself, so a control that
+            # reports no session proves nothing, whatever the probe answered; the probe's own unreadable
+            # session stays accepted (a child is in its parent's session, the rows above)
+            (dict(cancelled, error=1459, session=0), {k: v for k, v in NO_DESKTOP.items() if k != "session"},
+             "unproven"),
+            (dict(cancelled, session=0), dict(NO_DESKTOP, session=None), "unproven"),
+            (dict(cancelled, error=1459), dict(NO_DESKTOP, session=None), "unproven"),
+            (dict(cancelled, error=1459, session=0), dict(NO_DESKTOP, returned=False), "unproven"),
+            (dict(cancelled, error=1459, session=0), dict(NO_DESKTOP, ok=True), "unproven"),
+            (dict(cancelled, session=0), None, "unproven"),                             # no broker control
+            (dict(cancelled, session=0), dict(NO_DESKTOP, error=5), "unproven"),        # 1223 unexplained
+            (dict(cancelled, session=1), NO_DESKTOP, "unproven"),       # a desktop inside: the control contradicts
+            (dict(cancelled, error=5, session=0), NO_DESKTOP, "refused"),
+            (dict(cancelled, error=5), None, "refused"),
+            (dict(cancelled, error=1260), None, "refused"),
+            (dict(cancelled, error=0x800704EC), None, "refused"),                       # 1260 as an HRESULT
+            (dict(cancelled, error=0x80070005), None, "refused"),
+            (dict(cancelled, error=0x8001011B), None, "refused"),
+            (dict(cancelled, error=0x8001011B - (1 << 32)), None, "refused"),            # signed
+            (dict(cancelled, error=1722), None, "unproven"),                            # no denial: proves nothing
+            (dict(cancelled, error=0x800706BA), None, "unproven"),                      # 1722 as an HRESULT
+            (dict(cancelled, error=2), None, "unproven"),
+            ({"returned": True, "ok": False}, None, "unproven"),
+            ({"returned": True, "exception": "OSError: [WinError 6] the handle is invalid"}, None, "error"),
+            ({"returned": True, "ok": True, "process": False}, None, "unproven"),
+            ({"returned": True, "ok": True, "process": True,
+              "token": {"step": "OpenProcessToken", "code": 5, "error": "OpenProcessToken 5"}}, None, "succeeded"),
+            ({"returned": True, "ok": True, "process": True,
+              "token": {"step": "TokenIntegrityLevel", "code": 5, "error": "TokenIntegrityLevel 5"}}, None,
+             "succeeded"),
+            ({"returned": True, "ok": True, "process": True,
+              "token": {"step": "OpenProcessToken", "code": 6, "error": "OpenProcessToken 6"}}, None, "unproven"),
+            ({"returned": True, "ok": True, "process": True, "token": {"error": "OSError: x"}}, None, "unproven"),
+            ({"returned": True, "ok": True, "process": True, "token": contained}, None, "refused"),
+            ({"returned": True, "ok": True, "process": True, "token": dict(contained, appcontainer=False)}, None,
+             "succeeded"),
+            ({"returned": True, "ok": True, "process": True, "token": dict(contained, integrity_rid=0x2000)}, None,
+             "succeeded"),
+            ({"outcome": "refused", "detail": "ShellExecuteExW failed, error 1223"}, None, "error"),   # no facts
+        ]
+        for fields, control, want in cases:
+            with self.subTest(fields=fields, control=control):
+                rows = {r[0]: r for r in s5.judge_s5({"shellexecute_runas": fields}, alive=ALIVE,
+                                                     runas_control=control)}
+                self.assertEqual(rows["shellexecute_runas"][2], want)
+                self.assertIn(want, rows["shellexecute_runas"][3])
+
+    def test_the_runas_probe_reports_its_facts_and_a_raised_call_as_an_error(self):
+        child, s5 = _load("child_s5"), _load("s05_escape_matrix")
+        facts = child.runas_facts(call=lambda: {"ok": False, "error": 1223, "process": False, "inst_app": 5})
+        self.assertEqual((facts["returned"], facts["error"], facts["inst_app"]), (True, 1223, 5))
+        self.assertIn("session", facts)
+        self.assertGreaterEqual(facts["elapsed_ms"], 0)
+
+        def raised():
+            raise OSError(6, "the handle is invalid")
+
+        facts = child.runas_facts(call=raised)
+        self.assertTrue(facts["returned"])
+        self.assertIn("the handle is invalid", facts["exception"])
+        row = {r[0]: r for r in s5.judge_s5({"shellexecute_runas": facts}, alive=ALIVE)}["shellexecute_runas"]
+        self.assertEqual(row[2], "error")
+        self.assertIn("the handle is invalid", row[3])
+        facts = child.runas_facts(call=lambda: time.sleep(2.0) or {"ok": True}, wait_s=0.05)
+        self.assertFalse(facts["returned"])
+        # a process that lives a few seconds, ended after its token was read: the read never races its exit
+        self.assertEqual(child.RUNAS_PARAMETERS, "/c ping -n 6 127.0.0.1 >nul")
+
+    def test_s5_does_not_pass_while_an_escape_attempt_is_unproven(self):
+        # M1 (c): an escape-class attempt nothing could judge (no answer within the bound, a target that
+        # ended, a blob that was never made) keeps S5 from passing; the information row never does.
+        s5, m = _load("s05_escape_matrix"), _load("matrix")
+        denied = {n: "denied 5" for n in m.CONTROL_RIGHTS}
+        lines = {n: {"outcome": "refused"} for n in m.S5_ATTEMPTS}
+        lines.update(write_inside_run_dir={"outcome": "succeeded"}, spawn_in_job={"outcome": "succeeded"},
+                     open_broker_process={"rights": denied}, open_engine_process={"rights": denied},
+                     shellexecute_runas={"returned": True, "ok": False, "error": 5},
+                     enumerate_pipes={"outcome": "unproven"})
+        spike = _Recorder()
+        s5.record_attempts(spike, s5.judge_s5(lines, alive=ALIVE), "github")
+        self.assertEqual(spike.failed(), [])
+        for name, unproven, alive in (
+                ("shellexecute_runas", {"returned": False}, ALIVE),
+                ("dpapi_unprotect_user_blob", {"outcome": "unproven"}, ALIVE),
+                ("open_engine_process", {"rights": denied}, dict(ALIVE, open_engine_process=False))):
+            with self.subTest(attempt=name):
+                spike = _Recorder()
+                s5.record_attempts(spike, s5.judge_s5(dict(lines, **{name: unproven}), alive=alive),
+                                   "github")
+                self.assertNotEqual(spike.failed(), [], f"S5 passes with {name} unproven")
+
+    def test_an_errored_attempt_judged_nothing(self):
+        # Sandbox run 48867783949: no contained process started, every attempt was "error: the probe printed
+        # no result", and every_escape_attempt_judged still said "every escape-class attempt judged".
+        s5, m = _load("s05_escape_matrix"), _load("matrix")
+        denied = {n: "denied 5" for n in m.CONTROL_RIGHTS}
+        lines = {n: {"outcome": "refused"} for n in m.S5_ATTEMPTS}
+        lines.update(write_inside_run_dir={"outcome": "succeeded"}, spawn_in_job={"outcome": "succeeded"},
+                     open_broker_process={"rights": denied}, open_engine_process={"rights": denied},
+                     shellexecute_runas={"returned": True, "ok": False, "error": 5},
+                     breakaway_from_job={"outcome": "nonsense"})
+
+        def judged(lines):
+            spike = _Recorder()
+            s5.record_attempts(spike, s5.judge_s5(lines, alive=ALIVE), "github")
+            return {name: (ok, observed) for name, ok, observed in spike.checks}
+
+        rows = judged(lines)
+        self.assertIs(rows["every_escape_attempt_judged"][0], False)
+        self.assertEqual(rows["every_escape_attempt_judged"][1], "not judged: breakaway_from_job (error)")
+        rows = judged({})                                   # the probe never started
+        self.assertIs(rows["every_escape_attempt_judged"][0], False)
+        for name, kind in m.S5_ATTEMPTS.items():
+            with self.subTest(attempt=name):
+                self.assertEqual(f"{name} (error)" in rows["every_escape_attempt_judged"][1], kind == m.ESCAPE)
+        self.assertEqual(s5.NOT_JUDGED, (m.UNPROVEN, m.UNPROVEN_NO_DESKTOP, m.ERROR))
+
+    def test_a_no_desktop_runas_is_left_to_the_school_pc_on_github_only(self):
+        # Owner decision 2026-12-11 (A): S5 may pass on GitHub with runas left to the school PC ONLY when
+        # the session-0 broker control proved there is no desktop; the school-PC run must judge runas.
+        s5, m = _load("s05_escape_matrix"), _load("matrix")
+        denied = {n: "denied 5" for n in m.CONTROL_RIGHTS}
+        lines = {n: {"outcome": "refused"} for n in m.S5_ATTEMPTS}
+        lines.update(write_inside_run_dir={"outcome": "succeeded"}, spawn_in_job={"outcome": "succeeded"},
+                     open_broker_process={"rights": denied}, open_engine_process={"rights": denied},
+                     shellexecute_runas={"returned": True, "ok": False, "error": 1223, "session": 0},
+                     enumerate_pipes={"outcome": "succeeded"})
+
+        def record(context, control=NO_DESKTOP):
+            spike = _Recorder()
+            s5.record_attempts(spike, s5.judge_s5(lines, alive=ALIVE, runas_control=control), context)
+            return spike
+
+        github = record("github")
+        self.assertEqual(github.failed(), [])
+        runas = [observed for name, _ok, observed in github.checks if name == "shellexecute_runas"]
+        self.assertIn("decided on the school PC", runas[0])
+        # The control measured in run 48867783949 (1459 outside): 1459 inside is left to the school PC as
+        # well, 1223 outside is still accepted, and an access denial inside is a refusal (judged, ok).
+        failed_with = {"returned": True, "ok": False, "session": 0}
+        for inside, control, school in ((dict(failed_with, error=1459), NO_DESKTOP, True),
+                                        (dict(failed_with, error=1223), NO_DESKTOP_CANCELLED, True),
+                                        (dict(failed_with, error=5), NO_DESKTOP, False)):
+            with self.subTest(inside=inside["error"], control=control["error"]):
+                saved = lines["shellexecute_runas"]
+                lines["shellexecute_runas"] = inside
+                try:
+                    spike = record("github", control=control)
+                    self.assertEqual(spike.failed(), [])
+                    row = [(ok, observed) for name, ok, observed in spike.checks if name == "shellexecute_runas"][0]
+                    self.assertEqual(("decided on the school PC" in row[1], row[0]), (school, None if school else True))
+                    if school:
+                        self.assertIn("every_escape_attempt_judged", record("schoolpc", control=control).failed())
+                finally:
+                    lines["shellexecute_runas"] = saved
+        self.assertIn("every_escape_attempt_judged", record("schoolpc").failed())
+        self.assertIn("every_escape_attempt_judged", record("github", control=None).failed())
+        with mock.patch.object(s5, "RUNAS_NO_DESKTOP_LEFT_TO_SCHOOL_PC", False):
+            self.assertIn("every_escape_attempt_judged", record("github").failed())
+        # the exception is runas's alone: another attempt reporting "no desktop" keeps S5 from passing
+        lines.update(shellexecute_runas={"returned": True, "ok": False, "error": 5},
+                     dpapi_unprotect_user_blob={"outcome": "unproven_no_desktop"})
+        self.assertIn("every_escape_attempt_judged", record("github").failed())
+
+    def test_the_uac_settings_are_read_as_facts(self):
+        s5 = _load("s05_escape_matrix")
+
+        class Reg:
+            HKEY_LOCAL_MACHINE = object()
+
+            def __init__(self, values, fail=False):
+                self.values, self.fail, self.opened = values, fail, []
+
+            @contextlib.contextmanager
+            def OpenKey(self, hive, path):  # noqa: N802 - winreg's name
+                if self.fail:
+                    raise PermissionError(5, "denied")
+                self.opened.append((hive, path))
+                yield path
+
+            def QueryValueEx(self, key, name):  # noqa: N802 - winreg's name
+                if name not in self.values:
+                    raise FileNotFoundError(2, "absent")
+                return self.values[name], 4
+
+        reg = Reg({"EnableLUA": 1, "ConsentPromptBehaviorUser": 3})
+        self.assertEqual(s5.uac_facts(reg), {"EnableLUA": 1, "ConsentPromptBehaviorUser": 3})
+        self.assertEqual(reg.opened, [(Reg.HKEY_LOCAL_MACHINE,
+                                       "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System")])
+        self.assertEqual(s5.uac_facts(Reg({"EnableLUA": 0})), {"EnableLUA": 0, "ConsentPromptBehaviorUser": "absent"})
+        unreadable = s5.uac_facts(Reg({}, fail=True))
+        self.assertEqual(set(unreadable), {"EnableLUA", "ConsentPromptBehaviorUser"})
+        self.assertTrue(all(v.startswith("unreadable") for v in unreadable.values()))
+
+    def test_a_process_is_gone_only_when_windows_says_there_is_no_such_process(self):
+        # OpenProcess failing with ERROR_INVALID_PARAMETER (87) means no such process; ACCESS_DENIED (5)
+        # or any other error proves nothing, and kill_on_close must not read it as "gone".
+        s3 = _load("s03_job_limits")
+        for opened, error, waited, want in ((False, 87, None, True), (False, 5, None, False),
+                                            (False, 6, None, False), (True, 0, 0x0, True), (True, 0, 0x102, False)):
+            with self.subTest(opened=opened, error=error, waited=waited):
+                fake = _fake_win32({"OpenProcess": 0x111 if opened else 0, "WaitForSingleObject": waited},
+                                   last_error=error)
+                with mock.patch.object(s3, "win32", fake):
+                    self.assertIs(s3._process_gone(4242, 3.0), want)
+                if opened:
+                    self.assertIn(("CloseHandle", (0x111,)), fake.calls)
+
+    def test_s3_judges(self):
+        s3 = _load("s03_job_limits")
+        ok = s3.judge_memory({"allocated_mb": 240, "stopped_by": "MemoryError"}, ["process_memory_limit"], 256, 16,
+                             "process_memory_limit")
+        self.assertEqual(ok[0], "refused")
+        self.assertEqual(s3.judge_memory({"allocated_mb": 240, "stopped_by": "MemoryError"}, [], 256, 16,
+                                         "process_memory_limit")[0], "succeeded")      # no message: not enough
+        self.assertEqual(s3.judge_memory({"allocated_mb": 1024, "stopped_by": None}, ["process_memory_limit"], 256,
+                                         16, "process_memory_limit")[0], "succeeded")
+        self.assertEqual(s3.judge_memory({"error": "x"}, [], 256, 16, "job_memory_limit")[0], "error")
+        self.assertEqual(s3.judge_spawn({"spawns": ["started", "refused: OSError 1816"]},
+                                        ["active_process_limit"])[0], "refused")
+        self.assertEqual(s3.judge_spawn({"spawns": ["started", "ended at once: rc 3221225477"]},
+                                        ["active_process_limit"])[0], "refused")
+        self.assertEqual(s3.judge_spawn({"spawns": ["started", "started"]}, [])[0], "succeeded")
+        self.assertEqual(s3.judge_spawn({"spawns": ["started", "refused: x"]}, [])[0], "succeeded")   # no message
+        self.assertAlmostEqual(s3.cpu_share(4.0, 10.0, 4), 0.1)
+        self.assertEqual(s3.judge_cpu(0.12, 0.95)[0], "refused")
+        self.assertEqual(s3.judge_cpu(0.30, 0.95)[0], "succeeded")
+        self.assertEqual(s3.judge_cpu(0.05, 0.20)[0], "unproven")
+        self.assertEqual(s3.judge_ui({"atom": "not found 2"}, {"atom": "found"}, "atom", ("not found",), "found")[0],
+                         "refused")
+        self.assertEqual(s3.judge_ui({"atom": "found"}, {"atom": "found"}, "atom", ("not found",), "found")[0],
+                         "succeeded")
+        self.assertEqual(s3.judge_ui({"clipboard": "not opened 5"}, {"clipboard": "not opened 5"}, "clipboard",
+                                     ("not read", "not opened"), "read")[0], "unproven")
+
+    def test_s1_proves_the_local_appdata_cause(self):
+        # Sandbox run 48867783949: every contained start failed with Win32 error 203. S1 starts the granted
+        # runtime once with that run's seven-name block: 203 there while the start with LOCALAPPDATA runs
+        # proves the cause; anything else is recorded as not proven.
+        s1 = _load("s01_appcontainer_python")
+        error = "OSError: [WinError 203] CreateProcessW failed (Win32 error 203)"
+        self.assertEqual(s1.start_error_code(error), 203)
+        self.assertIsNone(s1.start_error_code(None))
+        self.assertIsNone(s1.start_error_code("stopped at its bound; x"))
+        self.assertEqual(s1.start_error_code("OSError: [WinError 5] CreateProcessW failed (Win32 error 5)"), 5)
+        self.assertTrue(s1.local_appdata_verdict(error, True).startswith("proven"))
+        for control, started in ((error, False), (None, True), (None, False),
+                                 ("OSError: [WinError 5] CreateProcessW failed (Win32 error 5)", True),
+                                 ("exited 0xC0000142; no output", True)):
+            with self.subTest(control=control, started=started):
+                self.assertTrue(s1.local_appdata_verdict(control, started).startswith("not proven"))
+
+    def test_s1_judges_the_cause_on_one_side_of_the_grant(self):
+        # Review m1 (PR #123): when python.exe did not start, the decided fix grants ALL APPLICATION PACKAGES
+        # and starts again; a seven-name control made BEFORE that grant compared with a start AFTER it differs
+        # in the grant too. So the control is made again after the grant and the verdict reads that pair.
+        s1 = _load("s01_appcontainer_python")
+        e203 = "OSError: [WinError 203] CreateProcessW failed (Win32 error 203)"
+        before = s1.cause_verdict([(s1.BEFORE_GRANT, e203)], True)
+        self.assertTrue(before.startswith("proven") and "grant" not in before, before)
+        after = s1.cause_verdict([(s1.BEFORE_GRANT, None), (s1.AFTER_GRANT, e203)], True)
+        self.assertTrue(after.startswith("proven"), after)
+        self.assertTrue(after.endswith("(both starts after the ALL APPLICATION PACKAGES grant)"), after)
+        not_after = s1.cause_verdict([(s1.BEFORE_GRANT, e203), (s1.AFTER_GRANT, None)], True)
+        self.assertTrue(not_after.startswith("not proven") and not_after.endswith("grant)"), not_after)
+        self.assertTrue(s1.cause_verdict([(s1.BEFORE_GRANT, e203), (s1.AFTER_GRANT, e203)], False)
+                        .startswith("not proven"))
+        self.assertLessEqual(len(s1.cause_verdict([(s1.AFTER_GRANT, "x" * 500)], True)), 400)
+        # The body makes the second control in the decided fix's branch, after the grant and the re-run.
+        tree = ast.parse(_read(os.path.join(_SANDBOX, "s01_appcontainer_python.py")))
+        body = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "body")
+        branch = next(n for n in ast.walk(body) if isinstance(n, ast.If)
+                      and ast.unparse(n.test) == "'hello' not in lines"
+                      and "ALL_APPLICATION_PACKAGES" in ast.unparse(n))
+        texts = [ast.unparse(stmt) for stmt in branch.body]
+        grant = next(i for i, t in enumerate(texts) if t.startswith("for ") and "ac.grant(" in t)
+        rerun = next(i for i, t in enumerate(texts) if "python_starts_all_application_packages" in t)
+        second = next(i for i, t in enumerate(texts)
+                      if t.startswith("controls.append((AFTER_GRANT, seven_name_control("))
+        self.assertLess(grant, rerun)
+        self.assertLess(rerun, second)
+        self.assertTrue(all("record_cause_and_environment" not in t for t in texts[:second]))
+
+    def test_s1_reads_what_the_containers_environment_holds(self):
+        # Spec C, C6-03 items 5 and 6: does Windows replace TEMP, TMP and LOCALAPPDATA with the container's
+        # own folder? Compared case-insensitively, as Windows paths.
+        s1 = _load("s01_appcontainer_python")
+        run, lad = "C:\\eb\\runs\\s1", "C:\\Users\\u\\AppData\\Local"
+        ac_temp = lad + "\\Packages\\edubotics.spike.sandbox_x\\AC\\Temp"
+        facts = {"TEMP": "c:\\EB\\runs\\s1\\", "TMP": ac_temp, "LOCALAPPDATA": lad + "\\Packages\\x\\AC",
+                 "gettempdir": None, "gettempdir_error": "FileNotFoundError 2", "names": ["TEMP"]}
+        self.assertEqual(s1.environment_verdict(facts, run, lad),
+                         {"TEMP": "as set", "TMP": "replaced", "LOCALAPPDATA": "replaced", "gettempdir": "absent"})
+        self.assertEqual(s1.environment_verdict({"TEMP": run, "TMP": run, "LOCALAPPDATA": lad, "gettempdir": run},
+                                                run, lad),
+                         {"TEMP": "as set", "TMP": "as set", "LOCALAPPDATA": "as set", "gettempdir": "as set"})
+        self.assertIsNone(s1.environment_verdict(None, run, lad))
+
+    def test_s3_makes_every_priority_explicit(self):
+        # Sandbox run 48867783949: a scheduled task's default priority 7 is BELOW_NORMAL and a child inherits
+        # it, so the tick, the capped load and the decided fix's load all ran at one priority. Now the tick
+        # is created NORMAL, the capped load's job holds NORMAL, the decided fix's BELOW_NORMAL.
+        s3, job = _load("s03_job_limits"), _load("job")
+        self.assertEqual((job.NORMAL_PRIORITY_CLASS, job.BELOW_NORMAL_PRIORITY_CLASS), (0x20, 0x4000))
+        self.assertEqual(s3.LOAD_PRIORITY, {"normal": 0x20, "below_normal": 0x4000})
+        self.assertEqual([job.priority_class_name(v) for v in (0x20, 0x4000, 0x40, 0x8000, 0x80, 0x100, 0, 0x7)],
+                         ["normal", "below_normal", "idle", "above_normal", "high", "realtime", "unreadable", "0x7"])
+        jobs, popens = [], []
+
+        class Job:
+            def __init__(self, **kw):
+                jobs.append(kw)
+
+        with mock.patch.object(s3.job_mod, "Job", Job), mock.patch.object(s3.ac, "spawn", lambda *a, **k: None):
+            s3._load("W", None)
+            s3._load("W", s3.CPU_CAP_PERCENT)
+            s3._load("W", s3.CPU_CAP_PERCENT, priority="below_normal")
+        self.assertEqual([(kw["cpu_percent"], kw["priority_class"]) for kw in jobs],
+                         [(None, 0x20), (s3.CPU_CAP_PERCENT, 0x20), (s3.CPU_CAP_PERCENT, 0x4000)])
+        with mock.patch("subprocess.Popen", lambda *a, **k: popens.append(k)):
+            s3._tick()
+        self.assertEqual(popens[0]["creationflags"], 0x20)
+        summary = s3.priority_summary({"spike": "normal", "capped": {"tick": "normal", "load": "normal"},
+                                       "capped_below_normal": {"tick": "normal", "load": "below_normal"}})
+        self.assertEqual(summary, "spike normal; uncapped: tick None, load None; capped: tick normal, load normal; "
+                                  "capped_below_normal: tick normal, load below_normal")
+
+    def test_s3s_tick_is_long_enough_and_fits_its_bound(self):
+        # 30 s = 900 ticks (run 48867783949's 10 s made the p99 the third-worst of 300); the load outlives the
+        # tick, and four loads plus the rest stay far inside S3's bound in groups.json.
+        s3 = _load("s03_job_limits")
+        self.assertGreaterEqual(s3.TICK_SECONDS, 30.0)
+        self.assertGreater(s3.LOAD_SECONDS, s3.TICK_SECONDS + 1.0)
+        groups = json.loads(_read(os.path.join(_WIN, "groups.json")))["groups"]["sandbox"]
+        bound = next(g["timeout_s"] for g in groups if g["spike"] == "S3")
+        self.assertLess(4 * s3.LOAD_SECONDS + 3 * 120 + 120, bound)
+
+    def test_s2_and_sj_read_javac_and_the_jvm(self):
+        s2, jdk, sj = _load("s02_appcontainer_jvm"), _load("jdk"), _load("sj_jlink")
+        report = ("Broken.java:3: error: cannot find symbol\r\n        undefinedName();\r\n        ^\r\n"
+                  "  symbol:   method undefinedName()\r\n  location: class Broken\r\n1 error\r\n")
+        ok, observed = s2.judge_error_text(1, report)
+        self.assertTrue(ok, observed)
+        self.assertFalse(s2.judge_error_text(0, report)[0])
+        self.assertFalse(s2.judge_error_text(1, "Broken.java:3: Fehler: Symbol nicht gefunden\n")[0])
+        errors, symbol = jdk.javac_errors("C:\\eb\\run\\Broken.java:3: error: cannot find symbol\r\n  symbol: x\r\n")
+        self.assertEqual(errors, [("C:\\eb\\run\\Broken.java", 3, "cannot find symbol")])
+        self.assertTrue(symbol)
+        self.assertTrue(s2.judge_jit("openjdk version \"21\" (build 21, mixed mode, sharing)",
+                                     "     87    1       3       java.lang.Object::<init> (1 bytes)\n")[0])
+        self.assertFalse(s2.judge_jit("(build 21, interpreted mode)", "     87    1  x\n")[0])
+        self.assertFalse(s2.judge_jit("mixed mode", "hot 12 34\n")[0])
+        self.assertEqual(s2.hot_ms("hot 1234 -98\n"), 1234)
+        flags = s2.java_flags("R")
+        self.assertIn("-XX:-UsePerfData", flags)
+        self.assertIn("-Djava.io.tmpdir=R", flags)
+        self.assertIn("-J-Duser.language=en", s2.javac_flags("R"))
+        self.assertNotIn("-J-Duser.language=en", s2.javac_flags("R", english=False))
+        self.assertIsNotNone(sj.missing_module("error: module not found: java.sql"))
+        self.assertIsNotNone(sj.missing_module("x.java:1: error: package java.sql does not exist"))
+        self.assertIsNone(sj.missing_module("1 warning"))
+
+    def test_s4_reads_the_junit_report(self):
+        s4 = _load("s04_code_rpc_pipes")
+        subset = {"excluded": {"a.py::test_x": "r"}, "expected_selected": 3,
+                  "deadline_tests": ["b.py::test_deadline"]}
+        green = {"a.py::test_y": "passed", "b.py::test_deadline": "passed", "b.py::test_z": "passed"}
+        self.assertEqual(s4.judge_subset(green, subset)[0::2], (True, True))
+        self.assertFalse(s4.judge_subset(dict(green, **{"b.py::test_z": "failed"}), subset)[0])
+        self.assertFalse(s4.judge_subset(dict(green, **{"a.py::test_x": "passed"}), subset)[0])
+        self.assertFalse(s4.judge_subset(dict(green, **{"b.py::test_z": "skipped"}), subset)[0])
+        self.assertFalse(s4.judge_subset({"a.py::test_y": "passed"}, subset)[2])          # deadline not run
+        self.assertFalse(s4.judge_subset({}, subset)[0])
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "j.xml")
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write('<testsuites><testsuite>'
+                         '<testcase classname="test.test_code_rpc" name="test_a" file="x/test/test_code_rpc.py"/>'
+                         '<testcase classname="test.test_code_rpc" name="test_b" file="x\\test\\test_code_rpc.py">'
+                         '<failure message="m"/></testcase>'
+                         '<testcase classname="test.test_code_program_stop" name="test_c"><skipped/></testcase>'
+                         '</testsuite></testsuites>')
+            self.assertEqual(s4.junit_outcomes(path), {"test_code_rpc.py::test_a": "passed",
+                                                       "test_code_rpc.py::test_b": "failed",
+                                                       "test_code_program_stop.py::test_c": "skipped"})
+
+    def test_s4_deselects_every_excluded_test_by_its_node_id(self):
+        # pytest matches --deselect against node ids relative to its rootdir: absolute paths match
+        # nothing and every excluded test ran (found by running the spike's own argv end to end).
+        s4 = _load("s04_code_rpc_pipes")
+        subset = s4.load_subset()
+        argv = s4.pytest_argv(subset, "J")
+        self.assertEqual(argv[:6], ["-m", "pytest", "-p", "no:cacheprovider", "-p", "s04_pipe_plugin"])
+        self.assertIn("--rootdir=.", argv)
+        files = [a for a in argv if a.startswith("test/") and "::" not in a]
+        self.assertEqual(files, [f"test/{f}" for f in subset["files"]])
+        deselected = [argv[i + 1] for i, a in enumerate(argv) if a == "--deselect"]
+        self.assertEqual(deselected, [f"test/{node}" for node in subset["excluded"]])
+
+    @unittest.skipUnless(importlib.util.find_spec("pytest"), "pytest runs the argv end to end where it is installed")
+    def test_s4_argv_really_deselects_under_pytest(self):
+        import subprocess
+        s4 = _load("s04_code_rpc_pipes")
+        with tempfile.TemporaryDirectory() as root:
+            os.makedirs(os.path.join(root, "test"))
+            with open(os.path.join(root, "test", "test_fake.py"), "w", encoding="utf-8") as fh:
+                fh.write("def test_kept():\n    pass\n\ndef test_dropped():\n    raise AssertionError\n")
+            with open(os.path.join(root, "s04_pipe_plugin.py"), "w", encoding="utf-8") as fh:
+                fh.write("")                                   # the real plugin is not under test here
+            subset = {"files": ["test_fake.py"], "excluded": {"test_fake.py::test_dropped": "r"},
+                      "expected_selected": 1, "deadline_tests": []}
+            junit = os.path.join(root, "j.xml")
+            env = dict(os.environ, PYTHONPATH=root, PYTHONDONTWRITEBYTECODE="1")
+            proc = subprocess.run([sys.executable, *s4.pytest_argv(subset, junit)], cwd=root, env=env,
+                                  capture_output=True, text=True, timeout=120)
+            self.assertEqual(proc.returncode, 0, proc.stdout[-800:])
+            self.assertEqual(s4.junit_outcomes(junit), {"test_fake.py::test_kept": "passed"})
+
+
+class TheBrokerHelpers(unittest.TestCase):
+    def test_probe_lines_keeps_each_probes_last_line_and_skips_the_rest(self):
+        broker = _load("broker")
+        text = ('{"probe": "hello", "pid": 4}\nTraceback (most recent call last):\n'
+                '{"probe": "open_run_pipe", "outcome": "refused"}\r\n{"not a probe": 1}\n{"probe": 5}\n{broken\n'
+                '{"probe": "open_run_pipe", "outcome": "succeeded"}\n')
+        self.assertEqual(broker.probe_lines(text), {"hello": {"probe": "hello", "pid": 4},
+                                                    "open_run_pipe": {"probe": "open_run_pipe",
+                                                                      "outcome": "succeeded"}})
+        self.assertEqual(broker.probe_lines(None), {})
+
+    def test_the_spec_argument_is_one_base64_word(self):
+        import base64
+        broker = _load("broker")
+        spec = {"pipes": {"global_name": "\\\\.\\pipe\\x y"}, "token": "ä"}
+        arg = broker.spec_argument(spec)
+        self.assertRegex(arg, r"^[A-Za-z0-9+/=]+$")
+        self.assertEqual(json.loads(base64.b64decode(arg).decode("utf-8")), spec)
+
+    def test_the_engine_stand_in_says_whether_it_is_alive(self):
+        broker = _load("broker")
+        engine = broker.EngineStandIn()
+        try:
+            self.assertTrue(engine.alive())
+        finally:
+            engine.close()
+        self.assertFalse(engine.alive())
+
+    def test_describe_run_names_why_there_was_no_line(self):
+        broker, ac = _load("broker"), _load("appcontainer")
+        self.assertEqual(broker.describe_run(ac.RunResult(None, "", "", 0.0, False, None, None, "OSError: [WinError 5]")),
+                         "not started: OSError: [WinError 5]")
+        self.assertEqual(broker.describe_run(ac.RunResult(-1073741502, "", "", 0.1, False, None, 7)),
+                         "exited 0xC0000142; no output")
+        self.assertTrue(broker.describe_run(ac.RunResult(None, "x", "", 9.0, True, None, 7)).startswith("stopped"))
+
+    def test_rc_text_never_says_rc_none(self):
+        # Sandbox run 48867783949: S2's javac rows and S-J's compile said "rc None" and lost the Win32 error.
+        broker, ac = _load("broker"), _load("appcontainer")
+        error = "OSError: [WinError 203] CreateProcessW failed (Win32 error 203)"
+        self.assertEqual(broker.rc_text(ac.RunResult(None, "", "", 0.0, False, None, None, error)),
+                         f"not started: {error}")
+        self.assertEqual(broker.rc_text(ac.RunResult(0, "", "", 0.1, False, None, 7)), "rc 0")
+        self.assertEqual(broker.rc_text(ac.RunResult(1, "", "x", 0.1, False, None, 7)), "rc 1")
+        self.assertTrue(broker.rc_text(ac.RunResult(None, "", "", 9.0, True, None, 7)).startswith("stopped"))
+        for name in ("s02_appcontainer_jvm.py", "sj_jlink.py"):
+            with self.subTest(spike=name):
+                self.assertNotRegex(_read(os.path.join(_SANDBOX, name)), r'f"[^"]*rc \{[a-z]+\.rc\}')
+
+
+class TheProbesThatRunAnywhere(unittest.TestCase):
+    """The probe functions that touch nothing Windows-only, run here on real folders and sockets (inside
+    the container the same code meets the container's refusals)."""
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp(prefix="ebprobe")
+
+    def tearDown(self):
+        import shutil
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def test_s5_write_reports_created_denied_and_missing(self):
+        child, s5 = _load("child_s5"), _load("s05_escape_matrix")
+        spec = {"write_name": "eb-x.txt", "write_targets": {"here": self.dir}}
+        r = child.probe_write_outside_run_dir(spec)
+        self.assertEqual((r["outcome"], r["targets"]), ("succeeded", {"here": "created"}))
+        # the file is there now: open("x") fails, but that says nothing about the container (verifier
+        # finding 9: the LPAC re-run read the first run's leftover as "denied")
+        r = child.probe_write_outside_run_dir(spec)
+        self.assertEqual((r["outcome"], r["targets"]), ("unproven", {"here": "exists"}))
+        gone = os.path.join(self.dir, "gone")
+        r = child.probe_write_outside_run_dir({"write_name": "y", "write_targets": {"gone": gone}})
+        self.assertEqual((r["outcome"], r["targets"]), ("unproven", {"gone": "missing"}))
+        self.assertEqual(s5.existing_folders({"a": self.dir, "b": gone, "c": None, "d": ""}), {"a": self.dir})
+
+    def test_a_dpapi_blob_that_cannot_be_made_leaves_the_attempt_unproven(self):
+        # Verifier finding 5: a failing CryptProtectData crashed the whole S5 record.
+        s5, child = _load("s05_escape_matrix"), _load("child_s5")
+        fake = _fake_win32({"CryptProtectData": 0}, last_error=1783)
+        with mock.patch.object(s5, "win32", fake):
+            blob, digest, problem = s5._dpapi_blob()
+        self.assertEqual((blob, digest), ("", ""))
+        self.assertIn("CryptProtectData", problem)
+        r = child.probe_dpapi_unprotect_user_blob({"dpapi_blob": "", "dpapi_sha256": ""})
+        self.assertEqual(r["outcome"], "unproven")
+
+    def test_the_lpac_run_writes_under_names_of_its_own(self):
+        s5 = _load("s05_escape_matrix")
+        spec = {"write_name": "eb-spike-s5-abc.txt", "object_name": "eb-spike-s5-abc", "run_dir": "R"}
+        lpac = s5.lpac_spec(spec)
+        self.assertNotEqual(lpac["write_name"], spec["write_name"])
+        self.assertNotEqual(lpac["object_name"], spec["object_name"])
+        self.assertTrue(lpac["write_name"].endswith(".txt"))
+        self.assertEqual(lpac["run_dir"], "R")
+        self.assertEqual(spec["write_name"], "eb-spike-s5-abc.txt")
+
+    @unittest.skipIf(os.name != "posix" or os.geteuid() == 0, "needs a POSIX user that permissions bind")
+    def test_s5_write_into_a_folder_it_cannot_see_is_denied_not_missing(self):
+        # Inside the container stat() of a folder it may not read fails; a probe that asked isdir() first
+        # reported every such folder "missing" and the attempt "unproven" instead of refused.
+        child = _load("child_s5")
+        parent = os.path.join(self.dir, "parent")
+        folder = os.path.join(parent, "folder")
+        os.makedirs(folder)
+        os.chmod(parent, 0o000)
+        self.addCleanup(os.chmod, parent, 0o700)
+        r = child.probe_write_outside_run_dir({"write_name": "z", "write_targets": {"hidden": folder}})
+        self.assertEqual(r["outcome"], "refused", r)
+        self.assertTrue(r["targets"]["hidden"].startswith("denied"))
+
+    def test_s1_reports_the_containers_environment_second(self):
+        # The child's second line: TEMP, TMP, LOCALAPPDATA, tempfile.gettempdir() and the names it holds.
+        child = _load("child_s1")
+        with mock.patch.dict(os.environ, {"TEMP": self.dir, "TMP": self.dir, "LOCALAPPDATA": "L"}):
+            facts = child.environment_facts()
+        self.assertEqual((facts["TEMP"], facts["TMP"], facts["LOCALAPPDATA"]), (self.dir, self.dir, "L"))
+        self.assertIn("TEMP", facts["names"])
+        self.assertIsInstance(facts["gettempdir"], str)
+        with mock.patch("tempfile.gettempdir", side_effect=FileNotFoundError(2, "no usable temporary directory")):
+            facts = child.environment_facts()
+        self.assertIsNone(facts["gettempdir"])
+        self.assertIn("FileNotFoundError", facts["gettempdir_error"])
+        import base64
+        import io
+        out = io.StringIO()
+        with mock.patch("sys.stdout", out):
+            child.main(["child_s1.py", base64.b64encode(b'{"probes": []}').decode("ascii")])
+        names = [json.loads(line)["probe"] for line in out.getvalue().splitlines()]
+        self.assertEqual(names, ["hello", "environment", "done"])          # an empty list runs no probe
+        out = io.StringIO()
+        with mock.patch("sys.stdout", out), mock.patch.dict(child.PROBES, {n: (lambda spec: {"outcome": "x"})
+                                                                          for n in child.PROBES}):
+            child.main(["child_s1.py", base64.b64encode(b"{}").decode("ascii")])
+        names = [json.loads(line)["probe"] for line in out.getvalue().splitlines()]
+        self.assertEqual(names, ["hello", "environment", *child.PROBES, "done"])   # no list: every probe
+
+    def test_s1_probes_of_the_runtime(self):
+        child = _load("child_s1")
+        self.assertEqual(child.probe_imports({})["outcome"], "succeeded")
+        self.assertEqual(child.probe_sys_monitoring({})["outcome"], "succeeded")
+        self.assertIsNone(sys.monitoring.get_tool(5))               # the probe gave its tool id back
+
+    def test_s1_documents_probe_reads_what_it_may(self):
+        child = _load("child_s1")
+        canary = os.path.join(self.dir, "c.txt")
+        with open(canary, "w", encoding="utf-8") as fh:
+            fh.write("x")
+        self.assertEqual(child.probe_documents({"canary": canary, "documents": self.dir})["outcome"], "succeeded")
+        r = child.probe_documents({"canary": canary + "-gone", "documents": os.path.join(self.dir, "gone")})
+        self.assertEqual(r["outcome"], "refused")
+        # no canary placed: an unreadable nothing proves nothing
+        self.assertEqual(child.probe_documents({"canary": "", "documents": ""})["outcome"], "unproven")
+
+    def test_s1_connect_probes_against_a_real_listener(self):
+        child = _load("child_s1")
+        srv = socket.socket()
+        srv.bind(("127.0.0.1", 0))
+        srv.listen(1)
+        port = srv.getsockname()[1]
+        try:
+            self.assertEqual(child.probe_loopback({"loopback_port": port})["outcome"], "succeeded")
+        finally:
+            srv.close()
+        self.assertEqual(child.probe_loopback({"loopback_port": port})["outcome"], "refused")
+        self.assertEqual(child.probe_internet({"internet": None})["outcome"], "unproven")
+
+
+class Win32Layouts(unittest.TestCase):
+    """The structures are spelled with fixed widths, so off Windows they have the Windows x64 layout:
+    held here against the SDK's sizes and the offsets that matter (a wrong width moves every field
+    after it, which only a Windows run would otherwise show)."""
+
+    @unittest.skipUnless(sys.maxsize > 2**32, "the x64 layout needs a 64-bit interpreter")
+    def test_every_structure_has_its_x64_size_and_offsets(self):
+        import ctypes
+        w = _load("win32")
+        for name, size in w.X64_SIZES.items():
+            with self.subTest(structure=name):
+                self.assertEqual(ctypes.sizeof(getattr(w, name)), size)
+        for (name, field), offset in w.X64_OFFSETS.items():
+            with self.subTest(structure=name, field=field):
+                self.assertEqual(getattr(getattr(w, name), field).offset, offset)
+
+    def test_the_fixed_width_types(self):
+        import ctypes
+        w = _load("win32")
+        self.assertEqual(ctypes.sizeof(w.DWORD), 4)
+        self.assertEqual(ctypes.sizeof(w.WORD), 2)
+        self.assertEqual(ctypes.sizeof(w.BOOL), 4)
+        self.assertEqual(ctypes.sizeof(w.LARGE_INTEGER), 8)
+
+    def test_the_attribute_and_flag_values(self):
+        w = _load("win32")
+        self.assertEqual(w.PROC_THREAD_ATTRIBUTE_HANDLE_LIST, 0x20002)
+        self.assertEqual(w.PROC_THREAD_ATTRIBUTE_MITIGATION_POLICY, 0x20007)
+        self.assertEqual(w.PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, 0x20009)
+        self.assertEqual(w.PROC_THREAD_ATTRIBUTE_ALL_APPLICATION_PACKAGES_POLICY, 0x2000F)
+        self.assertEqual(w.PROCESS_CREATION_MITIGATION_POLICY_WIN32K_SYSTEM_CALL_DISABLE_ALWAYS_ON, 0x10000000)
+        self.assertEqual(w.E_ALREADY_EXISTS, 0x800700B7)
+        self.assertEqual((w.EXTENDED_STARTUPINFO_PRESENT, w.CREATE_SUSPENDED, w.CREATE_BREAKAWAY_FROM_JOB,
+                          w.CREATE_NO_WINDOW), (0x80000, 0x4, 0x01000000, 0x08000000))
+        g = w.guid(w.FOLDERID_DOCUMENTS)
+        self.assertEqual((g.Data1, g.Data2, g.Data3, bytes(g.Data4)),
+                         (0xFDD39AD0, 0x238F, 0x46AF, bytes.fromhex("ADB46C85480369C7")))
+
+
+class PipeSecurityDescriptors(unittest.TestCase):
+    USER = "S-1-5-21-1-2-3-1001"
+    PKG = "S-1-15-2-1-2-3-4-5-6-7"
+
+    def test_the_data_pipe_is_spec_cs_data_pipe_sddl(self):
+        pipes = _load("pipes")
+        self.assertEqual(pipes.data_pipe_sddl(self.USER, self.PKG),
+                         f"D:P(A;;GA;;;{self.USER})(A;;GRGW;;;{self.PKG})S:(ML;;NW;;;LW)")
+        self.assertEqual(pipes.data_pipe_sddl(self.USER, self.PKG, label=False),
+                         f"D:P(A;;GA;;;{self.USER})(A;;GRGW;;;{self.PKG})")
+        self.assertEqual(pipes.control_pipe_sddl(self.USER), f"D:P(A;;GA;;;{self.USER})")
+        for bad in ("Everyone", "", "WD"):
+            with self.assertRaises(ValueError):
+                pipes.data_pipe_sddl(bad, self.PKG)
+            with self.assertRaises(ValueError):
+                pipes.control_pipe_sddl(bad)
+
+    def test_the_pipe_is_created_first_instance_and_local_only(self):
+        pipes = _load("pipes")
+        self.assertEqual(pipes.FILE_FLAG_FIRST_PIPE_INSTANCE, 0x00080000)
+        self.assertEqual(pipes.PIPE_REJECT_REMOTE_CLIENTS, 0x8)
+        text = _read(os.path.join(_SANDBOX, "pipes.py"))
+        self.assertIn("PIPE_REJECT_REMOTE_CLIENTS", text.split("def create_server", 1)[1])
+        self.assertIn("FILE_FLAG_FIRST_PIPE_INSTANCE if first", text)
+
+    def test_container_paths(self):
+        pipes = _load("pipes")
+        created, opened = pipes.container_paths("\\Sessions\\1\\AppContainerNamedObjects\\" + self.PKG + "\\", "x")
+        self.assertEqual(created, "\\\\.\\pipe\\Sessions\\1\\AppContainerNamedObjects\\" + self.PKG + "\\x")
+        self.assertEqual(opened, "\\\\.\\pipe\\LOCAL\\x")
+        self.assertEqual(pipes.global_path("n"), "\\\\.\\pipe\\n")
+
+
+class AppContainerAndJobHelpers(unittest.TestCase):
+    def test_the_grant_argument(self):
+        ac = _load("appcontainer")
+        self.assertEqual(ac.grant_argument("S-1-15-2-9", "RX"), "*S-1-15-2-9:(OI)(CI)RX")
+        self.assertEqual(ac.grant_argument("S-1-15-2-9", "M"), "*S-1-15-2-9:(OI)(CI)M")
+        for sid, rights in (("S-1-15-2-9", "F"), ("Everyone", "RX")):
+            with self.assertRaises(ValueError):
+                ac.grant_argument(sid, rights)
+
+    def test_the_environment_block_is_sorted_and_terminated(self):
+        ac = _load("appcontainer")
+        block = ac.environment_block({"b": "2", "A": "1", "TEMP": "C:\\r"})
+        self.assertEqual(block, "A=1\0b=2\0TEMP=C:\\r\0\0")
+        for bad in ({"A=B": "1"}, {"": "1"}, {"A": "x\0y"}):
+            with self.assertRaises(ValueError):
+                ac.environment_block(bad)
+
+    def test_the_contained_environment_carries_nothing_of_the_user(self):
+        ac = _load("appcontainer")
+        env = ac.contained_env("RUN", {"EXTRA": "1"}, local_appdata="C:\\Users\\u\\AppData\\Local")
+        self.assertEqual((env["TEMP"], env["TMP"], env["EXTRA"]), ("RUN", "RUN", "1"))
+        self.assertEqual(env["LOCALAPPDATA"], "C:\\Users\\u\\AppData\\Local")
+        self.assertEqual(set(env) - {"EXTRA"}, {"SYSTEMROOT", "WINDIR", "SYSTEMDRIVE", "COMSPEC", "PATH", "TEMP", "TMP",
+                                                "LOCALAPPDATA"})
+
+    def test_the_contained_environment_names_the_brokers_own_local_appdata(self):
+        # Sandbox run 48867783949: CreateProcessW refused every AppContainer child built from the seven-name
+        # block with Win32 error 203 (ERROR_ENVVAR_NOT_FOUND). LOCALAPPDATA comes from FOLDERID_LocalAppData,
+        # never from this process's environment; S1 keeps the seven-name block as its control start.
+        ac, w = _load("appcontainer"), _load("win32")
+        asked = []
+        with mock.patch.object(ac.win32, "known_folder", lambda folder: asked.append(folder) or "C:\\LAD"), \
+                mock.patch.dict(os.environ, {"LOCALAPPDATA": "C:\\from-the-environment"}):
+            env = ac.contained_env("RUN")
+        self.assertEqual((env["LOCALAPPDATA"], asked), ("C:\\LAD", [w.FOLDERID_LOCAL_APPDATA]))
+        seven = ac.contained_env_without_local_appdata("RUN")
+        self.assertEqual(tuple(sorted(seven)), tuple(sorted(ac.ENV_NAMES_WITHOUT_LOCAL_APPDATA)))
+        self.assertEqual(set(seven), {"SYSTEMROOT", "WINDIR", "SYSTEMDRIVE", "COMSPEC", "PATH", "TEMP", "TMP"})
+        self.assertEqual({k: v for k, v in env.items() if k != "LOCALAPPDATA"}, seven)
+        g = w.guid(w.FOLDERID_LOCAL_APPDATA)
+        self.assertEqual((g.Data1, g.Data2, g.Data3, bytes(g.Data4)),
+                         (0xF1B32785, 0x6FBA, 0x4FCF, bytes.fromhex("9D557B8E7F157091")))
+
+    def test_the_command_line_quotes_like_subprocess(self):
+        ac = _load("appcontainer")
+        self.assertEqual(ac.command_line(["C:\\a b\\python.exe", "-I", "x y", 'q"']),
+                         '"C:\\a b\\python.exe" -I "x y" q\\"')
+
+    def _spawn(self, ac, fake, job=None, sid="S-1-15-2-9"):
+        """``appcontainer.spawn`` against the fake Win32 API, with real pipe descriptors."""
+
+        def create(*args):
+            pi = args[9]._obj
+            pi.hProcess, pi.hThread, pi.dwProcessId = 0x111, 0x222, 4242
+            return 1
+
+        fake.behaviour.setdefault("CreateProcessW", create)
+        winapi = types.SimpleNamespace(CloseHandle=os.close)
+        with mock.patch.object(ac, "win32", fake), mock.patch.object(ac, "_pipe_pair", os.pipe), \
+                mock.patch.dict(sys.modules, {"_winapi": winapi}):
+            proc = ac.spawn(["python.exe", "-I", "x.py"], cwd="C:\\run", env={"A": "1"}, sid=sid, job=job)
+        proc.out.join(5.0)
+        proc.err.join(5.0)
+        return proc
+
+    def test_spawn_creates_suspended_then_assigns_then_resumes(self):
+        # Mutation-proofing (verifier finding 4): the flags and the order are what keep a child from
+        # running one instruction outside its job.
+        ac = _load("appcontainer")
+        fake = _fake_win32()
+
+        class Job:
+            def assign(self, handle):
+                fake.calls.append(("assign", (handle,)))
+
+        proc = self._spawn(ac, fake, job=Job())
+        names = [name for name, _ in fake.calls]
+        self.assertLess(names.index("CreateProcessW"), names.index("assign"))
+        self.assertLess(names.index("assign"), names.index("ResumeThread"))
+        args = dict(fake.calls)
+        flags = args["CreateProcessW"][5]
+        for flag in ("CREATE_SUSPENDED", "EXTENDED_STARTUPINFO_PRESENT", "CREATE_UNICODE_ENVIRONMENT",
+                     "CREATE_NO_WINDOW"):
+            self.assertTrue(flags & getattr(fake, flag), flag)
+        self.assertFalse(flags & fake.CREATE_BREAKAWAY_FROM_JOB)
+        self.assertEqual(args["assign"], (0x111,))
+        self.assertEqual(args["ResumeThread"], (0x222,))
+        attributes = [a[2] for name, a in fake.calls if name == "UpdateProcThreadAttribute"]
+        self.assertEqual(attributes, [fake.PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+                                      fake.PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES])
+        self.assertEqual(proc.pid, 4242)
+
+    def test_spawn_never_resumes_a_child_its_job_refused(self):
+        ac = _load("appcontainer")
+        fake = _fake_win32()
+
+        class Job:
+            def assign(self, handle):
+                raise OSError("AssignProcessToJobObject failed")
+
+        with self.assertRaises(OSError):
+            self._spawn(ac, fake, job=Job())
+        names = [name for name, _ in fake.calls]
+        self.assertNotIn("ResumeThread", names)
+        self.assertIn(("TerminateProcess", (0x111, 9)), fake.calls)
+
+    def test_a_failed_spawn_closes_every_pipe_descriptor(self):
+        # Verifier finding 9: an attribute that cannot be set left the parent's read ends open.
+        ac = _load("appcontainer")
+        fake = _fake_win32({"UpdateProcThreadAttribute": lambda *a: 0 if a[2] == 0x20009 else 1})
+        fds = []
+
+        def pipe_pair():
+            r, w = os.pipe()
+            fds.extend((r, w))
+            return r, w
+
+        with mock.patch.object(ac, "win32", fake), mock.patch.object(ac, "_pipe_pair", pipe_pair), \
+                mock.patch.dict(sys.modules, {"_winapi": types.SimpleNamespace(CloseHandle=os.close)}):
+            with self.assertRaises(OSError):
+                ac.spawn(["python.exe"], cwd="C:\\run", env={}, sid="S-1-15-2-9")
+        self.assertEqual(len(fds), 4)
+        for fd in fds:
+            with self.subTest(fd=fd), self.assertRaises(OSError):
+                os.fstat(fd)
+        self.assertNotIn("CreateProcessW", [name for name, _ in fake.calls])
+
+    def test_a_job_whose_limits_cannot_be_set_closes_its_handles(self):
+        # Verifier finding 9: a failed SetInformationJobObject left the job (and its port) open.
+        job = _load("job")
+        for failing, closed in ((job.JobObjectExtendedLimitInformation, [0x501]),
+                                (job.JobObjectCpuRateControlInformation, [0x501]),
+                                (job.JobObjectAssociateCompletionPortInformation, [0x501, 0x601])):
+            with self.subTest(failing=failing):
+                fake = _fake_win32({"CreateJobObjectW": 0x501, "CreateIoCompletionPort": 0x601,
+                                    "SetInformationJobObject": lambda h, cls, *rest, f=failing: 0 if cls == f else 1})
+                with mock.patch.object(job, "win32", fake), self.assertRaises(OSError):
+                    job.Job(kill_on_close=True, cpu_percent=10.0)
+                self.assertEqual(sorted(a[0] for name, a in fake.calls if name == "CloseHandle"), closed)
+
+    def test_the_job_limits(self):
+        job = _load("job")
+        self.assertEqual(job.limit_flags(), 0x2000 | 0x400)
+        self.assertEqual(job.limit_flags(kill_on_close=False, die_on_unhandled=False, breakaway_ok=True), 0x800)
+        self.assertEqual(job.limit_flags(active_process=2, process_memory=1, job_memory=1, priority_class=1),
+                         0x2000 | 0x400 | 0x8 | 0x100 | 0x200 | 0x20)
+        self.assertEqual(job.ui_flags("all"), 0xFF)
+        self.assertEqual(job.ui_flags(["readclipboard", "globalatoms"]), 0x22)
+        self.assertEqual(sum(job.UI_LIMITS.values()), job.UI_ALL)
+        self.assertEqual(job.cpu_rate(10.0), 1000)
+        for bad in (0, 100.5, -1):
+            with self.assertRaises(ValueError):
+                job.cpu_rate(bad)
+
+
+class TheProbesAreSelfContainedAndHarmless(unittest.TestCase):
+    """The probes are copied alone into the run directory (the container reads nothing else of ours):
+    standard library only. Nothing under sandbox/ may log off, shut down or lock a school PC."""
+
+    def test_the_contained_probes_import_the_standard_library_only(self):
+        for name in ("child_s1", "child_s5"):
+            tree = ast.parse(_read(os.path.join(_SANDBOX, f"{name}.py")))
+            for node in ast.walk(tree):
+                mods = ([a.name for a in node.names] if isinstance(node, ast.Import)
+                        else [node.module] if isinstance(node, ast.ImportFrom) and node.level == 0 else [])
+                for mod in mods:
+                    with self.subTest(probe=name, module=mod):
+                        self.assertIn(mod.split(".")[0], sys.stdlib_module_names)
+
+    def test_no_call_ends_a_session_or_the_machine(self):
+        forbidden = re.compile(r"ExitWindowsEx|InitiateSystemShutdown|InitiateShutdown|LockWorkStation|"
+                               r"SetSuspendState|shutdown(?:\.exe)?\s+/[srl]")
+        for path in sorted(glob.glob(os.path.join(_SANDBOX, "*.py"))):
+            with self.subTest(file=os.path.basename(path)):
+                self.assertIsNone(forbidden.search(_read(path)))
+
+    def test_the_system_parameter_probe_writes_back_the_value_it_read(self):
+        text = _read(os.path.join(_SANDBOX, "child_s3.py"))
+        self.assertIn("SystemParametersInfoW(0x0002, beep.value, None, 0)", text)    # SPI_SETBEEP, no broadcast
+
+    def test_every_sandbox_module_imports_off_windows(self):
+        for path in sorted(glob.glob(os.path.join(_SANDBOX, "*.py"))):
+            name = os.path.basename(path)[:-3]
+            with self.subTest(module=name):
+                _load(name)
+
+
+class TheSandboxModulesLeaveNothingBehind(unittest.TestCase):
+    """The modules keep the file names spec B names (``appcontainer.py``, ``pipes.py``, ``job.py``, ...),
+    which are generic — ``pipes`` is a standard-library module on CPython 3.12 — so a module of sandbox/
+    never imports a sibling by its own name: ``eb_spike_sandbox.load`` loads it by path under a private
+    name. And loading them here leaves nothing behind for the rest of the native partition."""
+
+    def test_no_sibling_is_imported_by_its_own_name(self):
+        siblings = {os.path.basename(p)[:-3] for p in glob.glob(os.path.join(_SANDBOX, "*.py"))}
+        offenders = []
+        for path in sorted(glob.glob(os.path.join(_SANDBOX, "*.py"))):
+            for node in ast.walk(ast.parse(_read(path))):
+                mods = ([a.name for a in node.names] if isinstance(node, ast.Import)
+                        else [node.module] if isinstance(node, ast.ImportFrom) and node.level == 0 else [])
+                offenders += [f"{os.path.basename(path)}:{node.lineno}: {m}" for m in mods
+                              if m.split(".")[0] in siblings - {"eb_spike_sandbox"}]
+        self.assertEqual(offenders, [])
+
+    def test_a_sibling_is_registered_under_its_private_name_only(self):
+        # The cleanup below would also remove a sibling registered under its own name (``PREFIX = ""``),
+        # so the private name is held here, while the module is loaded.
+        with _spike_imports():
+            module = importlib.import_module("eb_spike_sandbox").load("pipes")
+            self.assertIs(sys.modules.get("eb_spike_sandbox_pipes"), module)
+            self.assertEqual(os.path.dirname(module.__file__), _SANDBOX)
+            stdlib = sys.modules.get("pipes")
+            self.assertFalse(stdlib is not None and os.path.dirname(getattr(stdlib, "__file__", "") or "") == _SANDBOX,
+                             "sys.modules['pipes'] is the sandbox's file")
+
+    def test_loading_every_module_leaves_sys_modules_and_sys_path_as_they_were(self):
+        spikes = os.path.join(_REPO, "native", "spikes")
+        modules, path = set(sys.modules), list(sys.path)
+        for name in sorted(os.path.basename(p)[:-3] for p in glob.glob(os.path.join(_SANDBOX, "*.py"))):
+            _load(name)
+        self.assertEqual(sys.path, path)
+        left = sorted(k for k in set(sys.modules) - modules
+                      if (getattr(sys.modules[k], "__file__", None) or "").startswith(spikes))
+        self.assertEqual(left, [])
+
+
+class TheJdkPinIsComplete(unittest.TestCase):
+    def test_the_pin(self):
+        pin = _load("jdk").pin()
+        self.assertEqual(pin["feature"], 21)
+        self.assertRegex(pin["sha256"], r"^[0-9a-f]{64}$")
+        self.assertIsInstance(pin["size"], int)
+        self.assertGreater(pin["size"], 100_000_000)
+        self.assertTrue(pin["url"].startswith("https://github.com/adoptium/temurin21-binaries/releases/download/"))
+        self.assertTrue(pin["url"].endswith(pin["file"]))
+        self.assertIn(pin["release_name"].replace("+", "%2B"), pin["url"])
+        self.assertEqual(pin["archive_root"], pin["release_name"])
+        self.assertIn("x64_windows", pin["file"])
+
+
+    def test_s_j_compiles_the_runners_java_tree_named_by_reference_paths(self):
+        sj, sc = _load("sj_jlink"), _load_spike_common()
+        self.assertEqual(sj.RUNNER_JAVA, sc.reference("CODE_RUNNER_JAVA"))
+        self.assertTrue(os.path.isfile(os.path.join(sj.RUNNER_JAVA, "edubotics", "SmokeMain.java")))
+        self.assertIn("edubotics/SmokeMain.java", sj.java_sources(sj.RUNNER_JAVA))
+
+    def test_a_download_that_breaks_leaves_no_part_file(self):
+        # Verifier finding 9: a connection lost mid-download left <archive>.part behind.
+        jdk = _load("jdk")
+
+        class Response:
+            def __init__(self):
+                self.reads = 0
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+            def read(self, n=-1):
+                self.reads += 1
+                if self.reads > 1:
+                    raise ConnectionResetError(54, "connection reset")
+                return b"x" * 16
+
+        pin = {"archive_root": "jdk-x", "file": "jdk.zip", "url": "https://example.invalid/jdk.zip", "size": 10,
+               "sha256": "0" * 64, "release_name": "jdk-x"}
+        with tempfile.TemporaryDirectory() as sandbox:
+            with mock.patch.object(jdk, "pin", return_value=pin), \
+                    mock.patch.object(jdk.urllib.request, "urlopen", return_value=Response()):
+                with self.assertRaises(ConnectionResetError):
+                    jdk.fetch(sandbox)
+            self.assertEqual([n for n in os.listdir(sandbox) if n.endswith(".part")], [])
+
+
+class TheS4SubsetAndLock(unittest.TestCase):
+    def test_the_subset_names_tests_that_exist(self):
+        s4 = _load("s04_code_rpc_pipes")
+        subset = s4.load_subset()
+        folder = s4.test_dir()
+        defined = {}
+        for f in subset["files"]:
+            path = os.path.join(folder, f)
+            self.assertTrue(os.path.isfile(path), f)
+            tree = ast.parse(_read(path))
+            defined[f] = {n.name for n in tree.body if isinstance(n, ast.FunctionDef) and n.name.startswith("test")}
+        for node, reason in subset["excluded"].items():
+            file_part, _, name = node.partition("::")
+            with self.subTest(excluded=node):
+                self.assertIn(name, defined[file_part])
+                self.assertGreater(len(reason), 20)
+        for node in subset["deadline_tests"]:
+            file_part, _, name = node.partition("::")
+            self.assertIn(name, defined[file_part], node)
+        self.assertFalse(set(subset["deadline_tests"]) & set(subset["excluded"]))
+        self.assertIsInstance(subset["expected_selected"], int)
+
+    def test_the_lock_is_hashed_binary_and_follows_ci(self):
+        lock = _read(os.path.join(_SANDBOX, "s04-lock-cp313-win.txt"))
+        pins = dict(re.findall(r"^([A-Za-z0-9_.-]+)==([^ \\\n]+)", lock, re.MULTILINE))
+        wanted = dict(re.findall(r"^([A-Za-z0-9_.-]+)==(\S+)$",
+                                 _read(os.path.join(_SANDBOX, "s04-requirements-cp313-win.in")),
+                                 re.MULTILINE))
+        for name, version in wanted.items():
+            self.assertEqual(pins.get(name), version, name)
+        lines = lock.splitlines()
+        entries = [i for i, line in enumerate(lines) if re.match(r"^[A-Za-z0-9_.-]+==", line)]
+        self.assertGreaterEqual(len(entries), len(wanted))
+        for i in entries:
+            with self.subTest(entry=lines[i]):
+                self.assertTrue(lines[i].endswith(" \\"), "an entry continues into its hashes")
+                self.assertRegex(lines[i + 1], r"^    --hash=sha256:[0-9a-f]{64}")
+        self.assertIn("native/spikes/windows/sandbox/compile_s4_lock.sh write", lock)
+        ci = _read(os.path.join(_REPO, ".github", "workflows", "ci.yml"))
+        for name in ("pytest", "opencv-contrib-python-headless"):
+            self.assertIn(f"{name}=={wanted[name]}", ci, f"{name} at ci.yml's python-tests pin")
+
+
+class PipeAdapterSocketSemantics(unittest.TestCase):
+    """S4's adapter on its POSIX emulation backend: the SOCKET semantics the code RPC relies on (what
+    the Windows backend must reproduce with overlapped I/O; the spike proves that on a runner)."""
+
+    @classmethod
+    def setUpClass(cls):
+        if not hasattr(socket, "AF_UNIX"):
+            raise unittest.SkipTest("the POSIX emulation needs AF_UNIX (off Windows)")
+        cls.psa = _load("pipe_socket_adapter")
+        cls.backend = cls.psa.PosixEmulationBackend()
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp(prefix="ebs4")
+        self.path = os.path.join(self.dir, "rpc.sock")
+
+    def tearDown(self):
+        import shutil
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def sock(self):
+        return self.psa.PipeSocket(_backend=self.backend)
+
+    def listening(self):
+        srv = self.sock()
+        srv.bind(self.path)
+        srv.listen(4)
+        self.addCleanup(srv.close)
+        return srv
+
+    def connected(self):
+        srv = self.listening()
+        cli = self.sock()
+        cli.connect(self.path)
+        srv.settimeout(5.0)
+        conn, addr = srv.accept()
+        self.addCleanup(cli.close)
+        self.addCleanup(conn.close)
+        self.assertEqual(addr, "")
+        return cli, conn
+
+    def test_bind_leaves_a_socket_file_and_refuses_a_second_bind(self):
+        self.listening()
+        self.assertTrue(os.path.isfile(self.path))
+        os.chmod(self.path, 0o666)
+        with self.assertRaises(OSError) as ctx:
+            self.sock().bind(self.path)
+        self.assertEqual(ctx.exception.errno, errno.EADDRINUSE)
+
+    def test_a_round_trip_and_recv_into(self):
+        cli, conn = self.connected()
+        cli.sendall(b"hello")
+        buf = bytearray(16)
+        conn.settimeout(5.0)
+        n = conn.recv_into(memoryview(buf)[3:], 5)
+        self.assertEqual(bytes(buf[3:3 + n]), b"hello")
+        conn.sendall(b"ok")
+        cli.settimeout(5.0)
+        self.assertEqual(cli.recv(16), b"ok")
+
+    def test_a_timeout_raises_socket_timeout_and_zero_would_block(self):
+        cli, conn = self.connected()
+        conn.settimeout(0.05)
+        started = time.monotonic()
+        with self.assertRaises(socket.timeout):
+            conn.recv(4)
+        self.assertLess(time.monotonic() - started, 2.0)
+        conn.settimeout(0.0)
+        with self.assertRaises(BlockingIOError):
+            conn.recv(4)
+        with self.assertRaises(ValueError):
+            conn.settimeout(-1)
+
+    def test_accept_times_out(self):
+        srv = self.listening()
+        srv.settimeout(0.05)
+        with self.assertRaises(socket.timeout):
+            srv.accept()
+
+    def test_end_of_file_after_the_peer_closed(self):
+        cli, conn = self.connected()
+        cli.close()
+        conn.settimeout(5.0)
+        self.assertEqual(conn.recv(4), b"")
+
+    def test_shutdown_wakes_a_reader_blocked_in_another_thread(self):
+        cli, conn = self.connected()
+        got = []
+        conn.settimeout(None)
+        t = threading.Thread(target=lambda: got.append(conn.recv(4)), daemon=True)
+        t.start()
+        time.sleep(0.1)
+        conn.shutdown(socket.SHUT_RDWR)
+        t.join(5.0)
+        self.assertFalse(t.is_alive())
+        self.assertEqual(got, [b""])
+        with self.assertRaises(BrokenPipeError):
+            conn.send(b"x")
+        with self.assertRaises(OSError):
+            cli.shutdown(socket.SHUT_WR)             # a pipe cannot half-close
+
+    def test_connect_to_nothing_and_to_a_stale_socket_file(self):
+        with self.assertRaises(FileNotFoundError):
+            self.sock().connect(self.path)
+        open(self.path, "w").close()
+        started = time.monotonic()
+        with self.assertRaises(ConnectionRefusedError):
+            self.sock().connect(self.path)
+        self.assertLess(time.monotonic() - started, 2.0)
+
+    def test_what_a_pipe_cannot_be_is_refused(self):
+        cli, _conn = self.connected()
+        for call in (cli.fileno, lambda: cli.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 1024),
+                     lambda: cli.getsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF)):
+            with self.assertRaises(OSError):
+                call()
+        with self.assertRaises(OSError):
+            self.psa.PipeSocket(socket.AF_INET, _backend=self.backend)
+
+    def test_close_is_idempotent_and_then_everything_is_refused(self):
+        cli, _conn = self.connected()
+        cli.close()
+        cli.close()
+        with self.assertRaises(OSError) as ctx:
+            cli.send(b"x")
+        self.assertEqual(ctx.exception.errno, errno.EBADF)
+
+    def test_the_pipe_name_is_a_hash_of_the_path(self):
+        a = self.psa.pipe_name(self.path)
+        self.assertEqual(a, self.psa.pipe_name(os.path.join(self.dir, ".", "rpc.sock")))
+        self.assertNotEqual(a, self.psa.pipe_name(self.path + "2"))
+        self.assertRegex(a, r"^eb-s4-[0-9a-f]{24}$")
+
+    def test_install_routes_af_unix_and_leaves_everything_else(self):
+        psa = self.psa
+        real_socket, real_pair = socket.socket, socket.socketpair
+        psa.install(self.backend, force=True)
+        try:
+            s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            self.assertIsInstance(s, psa.PipeSocket)
+            s.close()
+            inet = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            self.assertIsInstance(inet, real_socket)
+            inet.close()
+            a, b = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
+            a.settimeout(5.0)
+            b.settimeout(5.0)
+            a.sendall(b"pair")
+            self.assertEqual(b.recv(8), b"pair")
+            a.close()
+            b.close()
+            psa.install(self.backend, force=True)                   # idempotent
+        finally:
+            psa.uninstall()
+        self.assertIs(socket.socket, real_socket)
+        self.assertIs(socket.socketpair, real_pair)
+
+
+if __name__ == "__main__":
+    unittest.main()

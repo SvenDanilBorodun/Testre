@@ -137,12 +137,22 @@ class Session:
         # DataManager builds its LeRobot dataset lazily, exactly like the node's
         # record tick does before calling record().
         assert self.dm.check_lerobot_dataset(self.frame_fn(0), JOINTS), 'dataset init failed'
-        # Count the frames the writer really receives (recording path only),
-        # and when: (tick number, monotonic time the feed started, returned).
         self.fed = 0
         self.frame_log = []
         self.tick_log = []        # (tick number, started, ended)
+        self._counted = None
+        self._count_frames()
+        self._next_tick = time.monotonic()
+
+    def _count_frames(self):
+        """Count the frames the writer really receives (recording path only),
+        and when: (tick number, monotonic time the feed started, returned). F1:
+        every per-episode checkpoint hands DataManager a reopened dataset
+        object (in the save-completion step, which feeds no frame), so the
+        counter wraps the object the next tick records into."""
         dataset = self.dm._lerobot_dataset
+        if dataset is None or dataset is self._counted:
+            return
         add_frame = dataset.add_frame_without_write_image
 
         def counted(*args, **kwargs):
@@ -153,10 +163,11 @@ class Session:
             return result
 
         dataset.add_frame_without_write_image = counted
-        self._next_tick = time.monotonic()
+        self._counted = dataset
 
     def tick(self, paced=True):
         self.i += 1
+        self._count_frames()
         started = time.monotonic()
         state = [0.01 * self.i] * len(JOINTS)
         r = self.dm.record(images=self.frame_fn(self.i), state=state, action=state)
@@ -417,7 +428,9 @@ def redo_then_keep(attempt):
     passed = (accepted and outcomes == ['save', 'save'] and ok
               and s.dm._record_episode_count == 2 and d['episodes'] == 2
               and d['frames'] == sum(kept)
-              and len(d['mp4_sizes']) == 2 and min(d['mp4_sizes']) > 0
+              # F1: every committed episode is checkpointed, so each has its own
+              # video file per camera (a resume starts new files)
+              and len(d['mp4_sizes']) == 2 * d['episodes'] and min(d['mp4_sizes']) > 0
               and frame0_ok and later_ok)
     return True, passed, (
         f'accepted={accepted} outcomes={outcomes} kept={kept} completed={ok} '
@@ -1040,6 +1053,108 @@ def _shutdown_scenario(sig_name):
     return body
 
 
+HARD_KILL_CHILD_FLAG = '--hard-kill-child'
+HARD_KILL_READY = 'HARD_KILL_CHILD_READY'
+
+
+def hard_kill_child(name):
+    """Session 2 of hard_kill_after_resume: RESUMES the dataset session 1 made,
+    saves 2 episodes and prints READY once a third take holds frames, then keeps
+    recording until the parent's SIGKILL ends it (no finally, no finalize)."""
+    s = Session(ROOT, name, warmup=0, episode=SHUTDOWN_EPISODE_S, reset=0, n=5)
+    ready = False
+    end = time.monotonic() + SHUTDOWN_READY_LIMIT_S
+    while time.monotonic() < end and not s.completed:
+        s.tick()
+        if (not ready and s.dm._record_episode_count >= 2
+                and s.dm.get_status() == 'run' and s.dm._buffer_size() >= 10):
+            ready = True
+            print(HARD_KILL_READY, flush=True)
+    os._exit(3)                 # never reached when the parent killed it
+
+
+def _encoder_strays(root):
+    """LeRobot's streaming-encoder temp folders in the dataset root."""
+    return sorted(p.name for p in Path(root).iterdir() if p.is_dir() and p.name.startswith('tmp'))
+
+
+def hard_kill_after_resume(attempt):
+    # F1 (2026-12-11, review D-1): a hard end (SIGKILL: a power cut, `wsl
+    # --shutdown`, an OOM kill) in the third take of a RESUMED session. Before,
+    # info.json already counted the resumed session's episodes while their data
+    # and episode files had no footer, so LeRobot could not load the dataset at
+    # all — the first session's episodes included — and the next Start of that
+    # name failed. Now every committed episode is checkpointed (finalize, then
+    # LeRobot's public resume()): all 4 saved episodes load and pass the Daten
+    # integrity gate, and the next Start resumes the dataset, removing the
+    # encoder's temp folders and the crash marker the kill left.
+    import subprocess
+
+    from physical_ai_server.data_processing import v3_surgery
+
+    name = f'smoke hard kill {attempt}'
+    per_episode = int(round(SHUTDOWN_EPISODE_S * FPS))
+    first = Session(ROOT, name, warmup=0, episode=SHUTDOWN_EPISODE_S, reset=0, n=2)
+    end = time.monotonic() + 30
+    while not first.completed and time.monotonic() < end:
+        first.tick()
+    if not first.completed or first.on_disk()['episodes'] != 2:
+        return False, False, f'session 1 did not save 2 episodes: {first.on_disk()}'
+    root = Path(first.dm._save_path)
+
+    env = dict(os.environ, EDUBOTICS_SMOKE_ROOT=str(ROOT))
+    proc = subprocess.Popen([sys.executable, os.path.abspath(__file__), HARD_KILL_CHILD_FLAG, name],
+                            stdout=subprocess.PIPE, text=True, env=env)
+    ready = False
+    for line in proc.stdout:
+        if line.strip() == HARD_KILL_READY:
+            ready = True
+            break
+    proc.kill()                                       # SIGKILL: nothing runs after it
+    proc.wait(10)
+    if not ready:
+        return False, False, f'the child never reached its third take (exit {proc.returncode})'
+
+    marker_left = Path(f'{root}.session.json').exists()
+    strays_left = _encoder_strays(root)
+    loaded = {}
+    try:
+        from lerobot.datasets.lerobot_dataset import LeRobotDataset
+        ds = LeRobotDataset(first.dm._save_repo_name, root=root)
+        last = ds[ds.num_frames - 1]
+        loaded = {'episodes': ds.num_episodes, 'frames': ds.num_frames,
+                  'last_scene': tuple(last['observation.images.scene'].shape)}
+    except Exception as e:  # noqa: BLE001 — reported as a failure below
+        loaded = {'error': f'{type(e).__name__}: {str(e)[:200]}'}
+    try:
+        v3_surgery.integrity(root)
+        intact = 'ok'
+    except Exception as e:  # noqa: BLE001
+        intact = f'{type(e).__name__}: {getattr(e, "detail", "") or e}'
+
+    # The next Start of the same name resumes the dataset and adds an episode.
+    resumed_ok, resumed_fed, after, strays_after = False, 0, {}, None
+    try:
+        third = Session(ROOT, name, warmup=0, episode=SHUTDOWN_EPISODE_S, reset=0, n=1)
+        strays_after = _encoder_strays(root)
+        end = time.monotonic() + 20
+        while not third.completed and time.monotonic() < end:
+            third.tick()
+        resumed_ok, resumed_fed, after = third.completed, third.fed, third.on_disk()
+    except Exception as e:  # noqa: BLE001 — an AssertionError too: reported as a failure
+        after = {'error': f'{type(e).__name__}: {e}'}
+    marker_after = Path(f'{root}.session.json').exists()
+
+    passed = (marker_left and bool(strays_left)
+              and loaded.get('episodes') == 4 and loaded.get('frames') == 4 * per_episode
+              and loaded.get('last_scene') == (3, H, W) and intact == 'ok'
+              and resumed_ok and strays_after == [] and not marker_after
+              and after.get('episodes') == 5 and after.get('frames') == 4 * per_episode + resumed_fed)
+    return True, passed, (f'marker_left={marker_left} strays_left={strays_left} loaded={loaded} '
+                          f'integrity={intact} resumed={resumed_ok} strays_after={strays_after} '
+                          f'marker_after={marker_after} after={after}')
+
+
 def main():
     # LeRobot's encoder warnings must reach the frame-drop watch (WARNING).
     logging.getLogger('lerobot.datasets.video_utils').setLevel(logging.WARNING)
@@ -1059,6 +1174,7 @@ def main():
     scenario('frame_drop_rerecord', frame_drop_rerecord)
     scenario('shutdown_sigint_after_two_episodes', _shutdown_scenario('SIGINT'))
     scenario('shutdown_sigterm_after_two_episodes', _shutdown_scenario('SIGTERM'))
+    scenario('hard_kill_after_resume', hard_kill_after_resume)
     print('SMOKE RESULT:', 'PASS' if not FAILURES else f'FAIL {FAILURES}', flush=True)
     return 0 if not FAILURES else 1
 
@@ -1066,4 +1182,6 @@ def main():
 if __name__ == '__main__':
     if len(sys.argv) == 3 and sys.argv[1] == SHUTDOWN_CHILD_FLAG:
         sys.exit(shutdown_child(sys.argv[2]))
+    if len(sys.argv) == 3 and sys.argv[1] == HARD_KILL_CHILD_FLAG:
+        sys.exit(hard_kill_child(sys.argv[2]))
     sys.exit(main())

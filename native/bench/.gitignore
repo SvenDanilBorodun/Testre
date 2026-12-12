@@ -1,0 +1,2 @@
+# A refused record's data (lib/record.py keeps it for the build session); never a record itself.
+records/*/_refused/

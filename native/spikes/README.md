@@ -16,9 +16,16 @@ check that failed.
 | S12 | `windows/s12_session_cookie.py` | a loopback server's cookie against the same user and a second account; nobody takes or shadows its port | GitHub + school PC |
 | S13a | `windows/s13_serial.py` | the CH343P without admin: driver, COM port, install policy, exclusive open | school PC (GitHub: the PC-side facts) |
 | S16 | `windows/s16_msmf.py` | Media Foundation in the headless and the full OpenCV wheel; today's capture parameters on a real camera | GitHub + school PC |
+| S1 | `windows/sandbox/s01_appcontainer_python.py` | CPython 3.13 in an AppContainer: the run pipe, `socket`/`ctypes`/`subprocess`, `sys.monitoring` work; loopback, the internet, the user's Documents and the engine process are refused; the start latency | GitHub + school PC |
+| S2 | `windows/sandbox/s02_appcontainer_jvm.py` | the pinned Temurin 21 JDK (`sandbox/jdk.json`) in an AppContainer: `java` starts, `javac` compiles and reports real errors, the JIT runs, no PerfData/tmp failure | GitHub + school PC |
+| S3 | `windows/sandbox/s03_job_limits.py` | Job Objects: the memory, process-count, CPU-rate and UI limits trip, a 30 Hz tick beside a capped load, nesting, kill-on-close | GitHub + school PC |
+| S4 | `windows/sandbox/s04_code_rpc_pipes.py` | the server's code-RPC tests (`sandbox/s04_subset.json`) over named pipes through `sandbox/pipe_socket_adapter.py`, outside any container; `CODE_STOP_DEADLINE_S` holds | GitHub |
+| S5 | `windows/sandbox/s05_escape_matrix.py` | the escape matrix (`sandbox/matrix.py`): eight attempts from inside the container and its job, an LPAC comparison | GitHub + school PC |
+| S-J | `windows/sandbox/sj_jlink.py` | a jlinked runtime (`java.base,java.compiler,jdk.compiler`): its size; the runner's Java and `SmokeMain` inside the AppContainer | GitHub |
 
 S13b and S13c need the `diag` firmware and are B03's bench scripts (`native/bench/`); S14 was dropped
-(owner Q-C3); the sandbox spikes S1–S5 and S-J are B05's.
+(owner Q-C3). The sandbox spikes (B05) are spike results, never the product's rules: spec C's C6-02 and
+C6-03 decide the product's sandbox (revision 7, seam SB2).
 
 ## How a spike runs
 
@@ -32,9 +39,10 @@ S13b and S13c need the `diag` firmware and are B03's bench scripts (`native/benc
   record the validator refuses.
 - **On GitHub** `windows/run_as_standard_user.ps1 -Group <g>` (Windows PowerShell 5.1, elevated)
   creates `ebspike1` and `ebspike2` with random passwords (masked, never printed), runs each spike as
-  `ebspike1` through a password-logon scheduled task with `RunLevel Limited`, a companion as
-  `ebspike2` where `windows/groups.json` names one (S11's third process, S12's foreign account),
-  and deletes users, profiles and tasks again. Before it, `spike_common.py gate-self-test` runs the
+  `ebspike1` through a password-logon scheduled task with `RunLevel Limited` and `-Priority 4` (normal
+  priority, as a student's own process; the default 7 is below normal and every child inherits it), a
+  companion as `ebspike2` where `windows/groups.json` names one (S11's third process, S12's foreign
+  account), and deletes users, profiles and tasks again. Before it, `spike_common.py gate-self-test` runs the
   same token reader as the runner's own elevated administrator and fails the job unless the gate
   refuses it (the negative control of the standard-user gate on real Windows). `windows/spike_common.py
   summarize` is the job's verdict; a passing spike that judged nothing (S13a without USB) reads
@@ -66,8 +74,8 @@ workflows every week but never the draft, whose own SHAs may be stale and never 
 refuses an action the repository does not pin, or pins with more than one commit (merge the open
 Dependabot pull request first). Never copy the draft by hand.
 
-Then the same for `spike/stack-…` (`spike/all-…` also runs the sandbox job, which ends red until B05
-lands). **Never open a pull request from a spike branch** (it would wake supabase-migrate.yml's
+Then the same for `spike/stack-…` and `spike/sandbox-…` (`spike/all-…` runs all three jobs).
+**Never open a pull request from a spike branch** (it would wake supabase-migrate.yml's
 branch-preview jobs). A public repository's Actions logs are public: the harness writes no school data
 on a runner and masks the generated passwords. When a run ends, download its artifact
 `spike-records-<group>` (kept 3 days) and **delete the spike branch at once** (a live workflow sits on
@@ -92,7 +100,9 @@ python3 native/spikes/github/stage_workflow.py "$d/.github/workflows/windows-spi
 
 zizmor at CI's pin (1.25.2, `ci.yml::actions-security`). `robotis_ai_setup/tests/test_native_spikes_*.py`
 fence the draft, the staged copy and its pins, the PowerShell encoding, the record schema and the
-spikes' logic.
+spikes' logic; `test_native_spikes_sandbox.py` the sandbox spikes' tables, judgements, ctypes layouts and
+the pipe adapter's socket semantics. S4's lock is `windows/sandbox/s04-lock-cp313-win.txt`
+(`windows/sandbox/compile_s4_lock.sh write`, `check`, with the same pinned uv).
 
 ## Adding a spike
 

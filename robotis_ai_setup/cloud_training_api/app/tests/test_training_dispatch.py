@@ -293,6 +293,91 @@ class DispatcherPlacement(Base):
         self.assertEqual(catalog_call[2]["minCudaVersion"], "12.6")
         self.assertNotIn("countryCodes", catalog_call[2])  # owner E42: Community is asked worldwide
 
+    async def test_every_pod_carries_runpods_own_stop_time(self):
+        # m4 (2026-12-11): RunPod stops the pod at stopAt even when this API is down; the
+        # time is the reaper's maximum age of the row's pods plus a margin, so it never
+        # stops a pod the reaper still keeps. RFC 3339 in UTC, whole seconds, rounded up.
+        self.clock.t = 1_800_000_000.25
+        for hours, base in ((1, 3600), (3, 10800), (None, D.PRE_LEDGER_CAP_S)):
+            with self.subTest(reserved_hours=hours):
+                self.rp.calls.clear()
+                extra = {"credit_scheme": "ledger", "reserved_hours": hours} if hours else {}
+                row = self.queued(**extra)
+                self.stock()
+                await D.dispatch_tick()
+                (create,) = self.rp.creates()
+                stop = create[3]["stopAt"]
+                self.assertRegex(stop, r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
+                want = base + self.s.start_deadline_s + D.REAPER_GRACE_S + D.POD_STOP_MARGIN_S
+                self.assertEqual(D.ts(stop), 1_800_000_001 + want)
+                self.assertEqual(D.pod_max_age_s(self.db.row(row["id"]), self.s),
+                                 base + self.s.start_deadline_s + D.REAPER_GRACE_S)
+
+    async def test_the_stop_time_outlasts_every_pod_the_reaper_keeps(self):
+        # The pod is the attached current attempt; RunPod's createdAt lags the body by the
+        # create's retries. At the reaper's last keeping round the stop time is still ahead.
+        self.stock()
+        row = self.queued(credit_scheme="ledger", reserved_hours=1)
+        await D.dispatch_tick()
+        (create,) = self.rp.creates()
+        stop = D.ts(create[3]["stopAt"])
+        pod_id = self.db.attempt(row["id"], 1)["cloud_ref"]
+        self.rp.pods[pod_id]["createdAt"] = self.clock.iso(self.clock.t + 120)  # 429/5xx retries
+        self.clock.advance(120 + D.pod_max_age_s(self.db.row(row["id"]), self.s) - 1)
+        await D.reaper_tick()
+        self.assertEqual(self.rp.deletes(), [], "the reaper still keeps it")
+        self.clock.advance(2)
+        await D.reaper_tick()
+        self.assertEqual(self.rp.deletes(), [pod_id])
+        self.assertLess(self.clock.t + D.REAPER_INTERVAL_S, stop, "the reaper is first by more than a round")
+
+    async def test_a_refused_stop_time_is_dropped_and_the_candidate_retried(self):
+        # Verifier finding 1: a create refused FOR stopAt is not „no capacity". Without this
+        # rule six such 400s cached every candidate and the training ended S18.
+        for status in (400, 422):
+            with self.subTest(status=status), self.assertLogs(D.logger, "ERROR") as logs:
+                D.reset_state_for_tests()
+                D.STATE.hf_check = True
+                D.STATE.last_failed_round_at = self.clock.t - 10_000
+                self.rp.calls.clear()
+                self.rp.create_answers = [(status, {"detail": "body.STOPAT: must be in the future"},  # english-ok: RunPod's answer
+                                           None)]
+                self.stock()
+                row = self.queued()
+                out = await D.dispatch_tick()
+                self.assertEqual(out["placed"], 1)
+                first, second = self.rp.creates()
+                self.assertIn("stopAt", first[3])
+                self.assertNotIn("stopAt", second[3])
+                self.assertEqual({k: v for k, v in first[3].items() if k != "stopAt"}, second[3],
+                                 "the same candidate, retried")
+                self.assertEqual(self.db.attempt(row["id"], 1)["state"], "starting")
+                self.assertEqual(D.STATE.create_400, {}, "not cached as „no capacity“")
+                self.assertFalse(D.STATE.runpod_402_until)
+                self.assertEqual(sum("stopAt" in m for m in logs.output), 1)
+                # the flag persists: the next pod is created without it, and nothing is logged again
+                self.rp.calls.clear()
+                self.queued()
+                with self.assertNoLogs(D.logger, "ERROR"):
+                    await D.dispatch_tick()
+                (third,) = self.rp.creates()
+                self.assertNotIn("stopAt", third[3])
+                self.assertNotIn("stopAt", D.pod_body(row, 1, "t", "COMMUNITY", {"id": "x", "min_vcpu": 8}, [],
+                                                      self.s))
+
+    async def test_an_ordinary_capacity_400_is_cached_as_before(self):
+        self.rp.create_answers = [(400, {"detail": "There are no longer any instances available with the "  # english-ok: RunPod's own 400 answer, quoted verbatim
+                                                   "requested specifications."}, None)]
+        self.stock()
+        row = self.queued()
+        out = await D.dispatch_tick()
+        (create,) = self.rp.creates()
+        self.assertIn("stopAt", create[3])
+        self.assertEqual(out["placed"], 0)
+        self.assertEqual(list(D.STATE.create_400), [("COMMUNITY", "NVIDIA RTX A5000", "")])
+        self.assertFalse(D.STATE.stop_at_refused)
+        self.assertEqual(self.db.row(row["id"])["status"], "queued")
+
     async def test_the_allowed_dcs_write_precedes_the_create(self):
         self.stock()
         self.queued()

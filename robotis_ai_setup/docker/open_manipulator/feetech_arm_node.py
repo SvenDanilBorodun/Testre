@@ -1233,8 +1233,9 @@ def _eeprom_window_rad(limits, sign):
     return min(a, b), max(a, b)
 
 
-# A reading outside its window cannot be judged (a wrapped or unprovisioned
-# joint): the tower check refuses it.
+# A reading further outside its window than the servo's dead zone explains
+# (fg.TOWER_WINDOW_TOLERANCE_TICKS) cannot be judged (a wrapped or
+# unprovisioned joint): the tower check refuses it.
 TOWER_WINDOW_RAD = tuple(_eeprom_window_rad(limits, sign)
                          for limits, sign in zip(JOINT_LIMITS_RAD, JOINT_SIGNS))
 # A limp joint may rest a few ticks OUTSIDE its window against a hard stop (a
@@ -1245,9 +1246,12 @@ TOWER_WINDOW_RAD = tuple(_eeprom_window_rad(limits, sign)
 # run_home re-reads, every TOWER_PULL_IN_POLL_S, until every joint is inside
 # its window, for at most the pull-in that reading needs (its distance at
 # SEED_SPEED_STEPS plus TOWER_PULL_IN_SLACK_S), and judges that reading. The
-# rule is unchanged: a reading still outside then is refused as before, and
-# one further out than the boot band (_DEFAULT_BOOT_POSITION_TOLERANCE_TICKS)
-# or non-finite is no pull-in and is judged at once.
+# servo stops within its dead zone, so a joint may stay a tick or so outside
+# (the claw at 2047): such a reading is judged where it stands, up to
+# fg.TOWER_WINDOW_TOLERANCE_TICKS out, and one further out is refused as
+# before; one further out than the boot band
+# (_DEFAULT_BOOT_POSITION_TOLERANCE_TICKS) or non-finite is no pull-in and is
+# judged at once.
 TOWER_PULL_IN_SLACK_S = 0.25
 TOWER_PULL_IN_POLL_S = 0.02
 
@@ -1297,9 +1301,9 @@ def boot_home_tower_decision(current, env=None, profile=ARM_PROFILE):
 
     Without the tower the check does not exist: ``(True, '', None)``. On the
     tower a refused glide answers TOWER_GLIDE_REFUSAL_DE and one that cannot
-    be judged (a non-finite reading, a joint outside its EEPROM window, an
-    unknown profile) TOWER_GLIDE_UNJUDGEABLE_DE — refused alike, never
-    passed."""
+    be judged (a non-finite reading, a joint further outside its EEPROM window
+    than fg.TOWER_WINDOW_TOLERANCE_TICKS, an unknown profile)
+    TOWER_GLIDE_UNJUDGEABLE_DE — refused alike, never passed."""
     if not tower_check_on(env):
         return True, '', None
     judged = tower_glide_from(current, profile)

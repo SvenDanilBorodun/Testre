@@ -5,7 +5,7 @@
 # Proprietary and confidential. Licensed under the EduBotics End-User
 # Licence Agreement; see LICENSE at the repository root.
 
-"""Out-of-process runner for dataset edits (delete / split / merge / union).
+"""Out-of-process runner for dataset edits (delete / split / merge / union / repair).
 
 WHY A PROCESS (2026-06-07): an edit used to run inside the ``/dataset/edit``
 ROS callback and could saturate every core for minutes (a LeRobot re-encode),
@@ -58,6 +58,7 @@ MODE_MERGE = 'merge'
 MODE_DELETE = 'delete'
 MODE_SPLIT = 'split'
 MODE_UNION = 'union'
+MODE_REPAIR = 'repair'
 
 
 def _default_logger() -> logging.Logger:
@@ -223,6 +224,15 @@ def run_edit(
                 res = data_editor_v3.union_episodes_v3(
                     path, hub_copy, base, logger=logger, progress=progress,
                     hub_sha=payload.get('hub_sha') or None, hub_trees=payload.get('hub_trees') or None)
+            return {'success': True, 'message': 'Bearbeitung abgeschlossen.', 'code': '', **res}
+
+        if mode == MODE_REPAIR:
+            # F1: Daten's „Reparieren“ (rebuild) and the node's boot judgement
+            # of an interrupted session (rebuild=False: never rewrites).
+            path = str(dataset_paths.confine(payload.get('dataset_path') or '', root))
+            with _stage_locks([path], []):
+                res = data_editor_v3.repair_dataset_v3(
+                    path, logger=logger, progress=progress, rebuild=payload.get('rebuild', True) is not False)
             return {'success': True, 'message': 'Bearbeitung abgeschlossen.', 'code': '', **res}
 
         return {'success': False, 'message': t.UNKNOWN_MODE_DE, 'code': 'internal'}

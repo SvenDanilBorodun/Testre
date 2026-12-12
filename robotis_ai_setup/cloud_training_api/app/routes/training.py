@@ -69,6 +69,26 @@ MAX_STEPS = int(os.environ.get("MAX_TRAINING_STEPS", "500000"))
 MAX_BATCH_SIZE = int(os.environ.get("MAX_TRAINING_BATCH_SIZE", "256"))
 MAX_TIMEOUT_HOURS = float(os.environ.get("MAX_TRAINING_TIMEOUT_HOURS", "12.0"))
 
+# D2 (data-pipeline review, owner 2026-12-11): a start with ``steps_auto`` trains about
+# AUTO_EPOCHS passes over the pinned dataset's frames (LeRobot: imitation learning converges
+# in 5–10 epochs), rounded up to whole thousands and clamped to [AUTO_STEPS_MIN,
+# AUTO_STEPS_MAX] and MAX_STEPS, and LAST to what fits in the hours this start reserves
+# (whole thousands, at least AUTO_STEPS_ROUND; below AUTO_STEPS_MIN for one hour). The
+# client's ``steps`` stays the fallback: an older API ignores the key, and a dataset without
+# a usable ``total_frames`` keeps it.
+AUTO_EPOCHS = 8
+AUTO_STEPS_MIN = 10_000
+AUTO_STEPS_MAX = 100_000
+AUTO_STEPS_ROUND = 1_000
+# Steps per second the reservation clamp plans with: below every managed card measured in the
+# E41 production test (RTX 3090 8.2, RTX A4500 6.3, RTX 4000 Ada 5.5, Modal L4 3.9 steps/s), with
+# headroom for the default ladder's unmeasured RTX A4000 and data-heavy datasets (legacy Modal
+# L4 logs: 2.22–4.19, review C §8a). A faster card finishes early and the unused hours go back
+# (docs/KNOWN-ISSUES.md).
+AUTO_STEPS_RATE_PER_S = 3.5
+# Seconds of a reservation that train nothing: LeRobot's start and the checkpoint uploads.
+AUTO_STEPS_OVERHEAD_S = 600
+
 # 052 (decision 12, H4): the cloud trains managed ACT and nothing else. The
 # ALLOWED_POLICIES variable is gone; start_training_safe refuses any other type
 # again in the database (P0061), so a direct API or PostgREST call cannot bypass it.
@@ -140,6 +160,8 @@ class StartTrainingRequest(BaseModel):
     # 052 §8.2: one fresh UUID per confirmed start dialog; a retry of the same send
     # reuses it, and start_training_safe answers the same row (replay).
     idempotency_key: uuid.UUID | None = None
+    # D2: set the steps from the dataset's size (auto_steps); training_params.steps is the fallback.
+    steps_auto: bool = False
 
     @field_validator("dataset_name")
     @classmethod
@@ -353,18 +375,55 @@ def _hours_refusal(user_id: str, request_kind: str, model_type, q: dict | None =
                          detail=credit_texts.MEMBER_LIMIT_DE if member else credit_texts.NO_HOURS_DE)
 
 
-def _same_start(row: dict, dataset_name: str, model_type: str, steps) -> bool:
-    """§4.3 step 4 / §8.2 step 4: the same dataset, policy and step count."""
+def _same_start(row: dict, dataset_name: str, model_type: str, steps, steps_auto: bool) -> bool:
+    """§4.3 step 4 / §8.2 step 4: the same dataset, policy and step count; an automatic
+    start (D2) is the same as an automatic row whatever steps the dataset gave it."""
     params = row.get("training_params")
     if isinstance(params, str):
         try:
             params = json.loads(params)
         except ValueError:
             params = None
-    row_steps = params.get("steps") if isinstance(params, dict) else None
+    params = params if isinstance(params, dict) else {}
+    row_auto = params.get("steps_auto") is True
     return (row.get("dataset_name") == dataset_name
             and str(row.get("model_type") or "").lower() == str(model_type).lower()
-            and row_steps == steps)
+            and row_auto == steps_auto
+            and (steps_auto or params.get("steps") == steps))
+
+
+def auto_steps(info: dict | None, batch_size, reserved_hours: int) -> int | None:
+    """D2: the step count for a ``steps_auto`` start from the pinned ``meta/info.json`` and
+    the hours it reserves, or None when the file holds no usable ``total_frames`` (the
+    client's steps then stand)."""
+    frames = (info or {}).get("total_frames")
+    if not isinstance(frames, int) or isinstance(frames, bool) or frames < 1:
+        return None
+    if not isinstance(batch_size, int) or isinstance(batch_size, bool) or batch_size < 1:
+        batch_size = training_dispatch.ACT_BATCH
+    unit = batch_size * AUTO_STEPS_ROUND
+    steps = -(-AUTO_EPOCHS * frames // unit) * AUTO_STEPS_ROUND  # ceil, in integers
+    steps = min(max(steps, AUTO_STEPS_MIN), AUTO_STEPS_MAX, MAX_STEPS)
+    fits = math.floor((reserved_hours * 3600 - AUTO_STEPS_OVERHEAD_S) * AUTO_STEPS_RATE_PER_S / AUTO_STEPS_ROUND)
+    return min(steps, max(fits * AUTO_STEPS_ROUND, AUTO_STEPS_ROUND))
+
+
+def _key_replay(supabase, user_id: str, key: str, dataset_name: str, model_type: str, steps,
+                steps_auto: bool) -> StartTrainingResponse | None:
+    """The start ``key`` already made: its replay answer, 409 for another start, None for none."""
+    rows = (
+        supabase.table("trainings").select("id, model_name, status, dataset_name, model_type, "
+                                           "training_params, reserved_hours")
+        .eq("user_id", user_id).eq("idempotency_key", key).execute()
+    ).data or []
+    if not rows:
+        return None
+    row = rows[0]
+    if not _same_start(row, dataset_name, model_type, steps, steps_auto):
+        raise HTTPException(status_code=409, detail=credit_texts.REQUEST_REUSED_DE)
+    logger.info("start replay: training %s for user=%s", row["id"], user_id)
+    return StartTrainingResponse(training_id=row["id"], model_name=row["model_name"],
+                                 status=row["status"], reserved_hours=row.get("reserved_hours"), replay=True)
 
 
 def _parse_iso(s: str | None) -> datetime | None:
@@ -561,6 +620,10 @@ def _find_recent_duplicate(
         # A managed row stores the dataset commit (E17) AFTER this compare runs
         # on the request (§4.1 step 4), so a repeated request still matches.
         params = {k: v for k, v in params.items() if k != "dataset_revision"}
+        # The same holds for an automatic start's steps (D2): the row holds the dataset's
+        # count, the request the client's fallback; steps_auto itself is compared.
+        if params.get("steps_auto") is True:
+            params.pop("steps", None)
         return json.dumps(params, sort_keys=True, default=str)
 
     want = _canonical(training_params)
@@ -628,10 +691,11 @@ async def start_training(req: StartTrainingRequest, user=Depends(get_current_use
     model_type = req.model_type
     key = getattr(req, "idempotency_key", None)
     key = str(key) if key is not None else None
+    steps_auto = getattr(req, "steps_auto", False) is True
 
     logger.info(
-        "POST /trainings/start user=%s group=%s dataset=%s model_type=%s steps=%s",
-        user_id, workgroup_id, req.dataset_name, model_type, req.training_params.steps,
+        "POST /trainings/start user=%s group=%s dataset=%s model_type=%s steps=%s steps_auto=%s",
+        user_id, workgroup_id, req.dataset_name, model_type, req.training_params.steps, steps_auto,
     )
 
     # 1. Students only (H6): teachers and admins have no start path.
@@ -650,20 +714,10 @@ async def start_training(req: StartTrainingRequest, user=Depends(get_current_use
     # 4. A key already used: the same start answers the same row; another one is a 409
     #    (review 3 m10: the database's P0071 is the second line, not the only one).
     if key is not None:
-        rows = (
-            await asyncio.to_thread(
-                supabase.table("trainings").select("id, model_name, status, dataset_name, model_type, "
-                                                   "training_params, reserved_hours")
-                .eq("user_id", user_id).eq("idempotency_key", key).execute
-            )
-        ).data or []
-        if rows:
-            row = rows[0]
-            if not _same_start(row, req.dataset_name, model_type, req.training_params.steps):
-                raise HTTPException(status_code=409, detail=credit_texts.REQUEST_REUSED_DE)
-            logger.info("start replay: training %s for user=%s", row["id"], user_id)
-            return StartTrainingResponse(training_id=row["id"], model_name=row["model_name"],
-                                         status=row["status"], reserved_hours=row.get("reserved_hours"), replay=True)
+        replay = await asyncio.to_thread(_key_replay, supabase, user_id, key, req.dataset_name, model_type,
+                                         req.training_params.steps, steps_auto)
+        if replay is not None:
+            return replay
     # 5. Hours: fail fast, before the dataset check (§4.2's one rule, via credit_quota).
     q = await asyncio.to_thread(credit_quota_row, user_id)
     if q is None:
@@ -684,6 +738,8 @@ async def start_training(req: StartTrainingRequest, user=Depends(get_current_use
     training_params_dict["save_freq"] = settings.save_freq
     training_params_dict["mirror_every"] = settings.mirror_every
     training_params_dict.pop("num_workers", None)
+    if steps_auto:  # kept in the row: the dedupe and the key replay compare it (D2)
+        training_params_dict["steps_auto"] = True
 
     # The 60 s dedupe (unchanged; group-scoped when grouped): a hit answers the existing
     # row exactly like a key replay.
@@ -717,6 +773,20 @@ async def start_training(req: StartTrainingRequest, user=Depends(get_current_use
         raise HTTPException(status_code=502, detail=texts.HF_UNREACHABLE_DE)
     if revision:
         training_params_dict["dataset_revision"] = revision
+    if steps_auto:
+        # Sized for the hours credit_quota names NOW (start_training_safe's own rule), read
+        # again after the dataset check: another start may have taken hours meanwhile. A
+        # failed read keeps step 5's answer.
+        try:
+            q = await asyncio.to_thread(credit_quota_row, user_id) or q
+        except Exception as e:  # noqa: BLE001
+            logger.warning("credit_quota re-read failed for user=%s: %s", user_id, type(e).__name__)
+        steps = auto_steps(info, training_params_dict.get("batch_size"), int(q.get("o_next_hours") or 0))
+        if steps is None:
+            logger.info("steps_auto: no usable total_frames in %s, keeping %s steps",
+                        req.dataset_name, training_params_dict["steps"])
+        else:
+            training_params_dict["steps"] = steps
 
     # 7. The reservation and the row, in ONE transaction (§4.3). A managed row gets its
     #    worker token per attempt from claim_training_attempt.
@@ -756,6 +826,14 @@ async def start_training(req: StartTrainingRequest, user=Depends(get_current_use
             await asyncio.to_thread(record_refusal, user_id, "start", "policy", model_type)
             raise HTTPException(status_code=400, detail=credit_texts.POLICY_REFUSED_DE)
         if code == "P0071":
+            # A second send of the same automatic start that met the first one's row here
+            # (both passed the key lookup) and saw fewer free hours, so other steps: still
+            # the same start. Anything else is 409 (_key_replay's rule).
+            if key is not None:
+                replay = await asyncio.to_thread(_key_replay, supabase, user_id, key, req.dataset_name,
+                                                 model_type, req.training_params.steps, steps_auto)
+                if replay is not None:
+                    return replay
             raise HTTPException(status_code=409, detail=credit_texts.REQUEST_REUSED_DE)
         if code == "P0002":
             logger.warning("User profile not found: %s", user_id)

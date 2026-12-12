@@ -5,8 +5,8 @@
 # Licence Agreement; see LICENSE at the repository root.
 #
 # Build the school-PC spike kit (spec B, B04): ONE zip of a COMMIT — the spikes and exactly the
-# repository files they read (the server package, the two smoke scripts, the GUI's camera module, and
-# native/protocol/reference_paths.py, which names them) —
+# repository files they read (the server package, the two smoke scripts, the GUI's camera module, the code
+# runner's Java tree, and native/protocol/reference_paths.py, which names them) —
 # with the commit written into it as native/spikes/windows/schoolpc/KIT-COMMIT, so every school-PC
 # record names the code it ran. Needs git >= 2.39 (--add-virtual-file) and python3 (the check).
 #
@@ -34,7 +34,8 @@ git archive --format=zip --prefix=edubotics-spikes/ \
   physical_ai_tools/physical_ai_server/physical_ai_server \
   .github/scripts/daten_smoke.py \
   .github/scripts/record_fsm_smoke.py \
-  robotis_ai_setup/gui/app
+  robotis_ai_setup/gui/app \
+  robotis_ai_setup/docker/code_runner/runner/java
 
 python3 - "$out" "$kit_commit" "$commit" <<'PY'
 import sys, zipfile

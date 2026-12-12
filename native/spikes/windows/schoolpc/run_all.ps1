@@ -9,7 +9,7 @@
 # record made by one proves nothing about a school PC (the spikes refuse it too).
 #
 #   powershell -ExecutionPolicy Bypass -File native\spikes\windows\schoolpc\run_all.ps1
-#       [-Group platform|stack|all] [-Network online|offline|unknown] [-Seq <n>] [-NoDevice]
+#       [-Group platform|stack|sandbox|all] [-Network online|offline|unknown] [-Seq <n>] [-NoDevice]
 #
 # Downloads the pinned interpreter (stack\runtime.json, sha256 checked) into
 # %LOCALAPPDATA%\EduBoticsSpikes\, runs every spike whose groups.json row says it runs on a school PC,
@@ -19,7 +19,7 @@
 
 [CmdletBinding()]
 param(
-    [ValidateSet('platform', 'stack', 'all')][string]$Group = 'all',
+    [ValidateSet('platform', 'stack', 'sandbox', 'all')][string]$Group = 'all',
     [ValidateSet('online', 'offline', 'unknown')][string]$Network = 'unknown',
     [int]$Seq = 1,
     [switch]$NoDevice
@@ -101,8 +101,8 @@ $factsPath = Join-Path $Records 'context.json'
 if (-not $facts.commit) { Say 'no KIT-COMMIT and no git: the records will be invalid (they must name their commit)' }
 
 $groups = (Get-Content -Raw -LiteralPath (Join-Path $SpikeDir 'groups.json') | ConvertFrom-Json).groups
-# The stack spikes first: S10 and S16 run in the stack S7 builds.
-$order = @('stack', 'platform')
+# The stack spikes first: S10 and S16 run in the stack S7 builds. The sandbox spikes (B05) last.
+$order = @('stack', 'platform', 'sandbox')
 if ($Group -ne 'all') { $order = @($Group) }
 foreach ($g in $order) {
     foreach ($s in @($groups.$g | Where-Object { $_.runs_in -contains 'schoolpc' })) {

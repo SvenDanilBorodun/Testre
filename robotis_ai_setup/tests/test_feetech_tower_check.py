@@ -85,6 +85,16 @@ def _decide(glide, exact=False):
     return _api('tower_glide_decision')(start, TARGET, 'v1_studio', RANGE, exact=exact)
 
 
+def _window_ticks(joint):
+    """The driver's EEPROM window of ``joint`` (the claw is 5) in ticks, as the boot probe verifies it."""
+    return DRIVER.fb.position_limit_window(*DRIVER.JOINT_LIMITS_RAD[joint], DRIVER.JOINT_SIGNS[joint])
+
+
+def _rad(joint, tick):
+    """The reading of ``joint`` at servo tick ``tick``, by the driver's own rule."""
+    return DRIVER.tick_to_rad(tick, DRIVER.JOINT_SIGNS[joint])
+
+
 class TheFixtureIsTheAcceptanceSet(unittest.TestCase):
     """the data itself (spec 40, the revision-4 amendment of WP-T1)."""
 
@@ -238,11 +248,14 @@ class WhatCannotBeJudgedIsRefused(unittest.TestCase):
         self.assertEqual(self._decide(list(HOME) + [0.9], target=list(HOME) + [1.7]), ('unjudgeable', None, None))
 
     def test_a_value_outside_its_eeprom_window(self):
-        """joint 2 at 3.1416 is beyond tick 4095 (3.14006 rad): out of the driver's EEPROM window, while the
-        fixture's own range admits it."""
-        start = [0.3, 3.1416, 3.0, 0.4, 0.0, 0.0]
+        """joint 2 five ticks beyond tick 4095 (3.14006 rad) is out of the driver's EEPROM window by more than the
+        dead-zone tolerance, while a window that admits it judges the same pose; the claw at −0.01 rad is 6.5 ticks
+        below its window."""
+        start = [0.3, _rad(1, _window_ticks(1)[1] + 5), 3.0, 0.4, 0.0, 0.0]
         self.assertEqual(self._decide(start, window=DRIVER.TOWER_WINDOW_RAD), ('unjudgeable', None, None))
-        self.assertNotEqual(self._decide(start)[0], 'unjudgeable')
+        wide = list(DRIVER.TOWER_WINDOW_RAD)
+        wide[1] = (0.0, 3.2)
+        self.assertNotEqual(self._decide(start, window=wide)[0], 'unjudgeable')
         self.assertEqual(self._decide(list(HOME) + [-0.01], window=DRIVER.TOWER_WINDOW_RAD),
                          ('unjudgeable', None, None))
 
@@ -252,6 +265,119 @@ class WhatCannotBeJudgedIsRefused(unittest.TestCase):
         for profile in ('omx_full', 'omx_follower', 'edu6_studio', 'V1_STUDIO', '', None, 5):
             with self.subTest(profile=profile):
                 self.assertEqual(self._decide(start, profile=profile), ('unjudgeable', None, None))
+
+
+class AReadingTheDeadZoneLeavesOutsideItsWindowIsJudged(unittest.TestCase):
+    """Owner decision 2026-12-11 (Rule §2): an STS servo stops within its dead zone (registers 26/27, factory default
+    1 tick; provisioning never writes them), so the torque-on pulls a limp joint resting outside its EEPROM window in
+    only to about a tick outside it — the closed claw reads 2047 against its edge 2048. The check judges a START
+    reading up to ``TOWER_WINDOW_TOLERANCE_TICKS`` (4) outside its window where the arm really is, never clamped
+    into it; further out stays unjudgeable, and the glide's end, a command, gets no tolerance."""
+
+    # a clear limp start of the acceptance set, joint 2 on its window's lower edge (margin 69 mm)
+    EDGE = list(GLIDES[2]['start']) + [FIXTURE['claw_start']]
+
+    def _decide(self, start, target=TARGET, window=None, exact=False):
+        window = DRIVER.TOWER_WINDOW_RAD if window is None else window
+        return _api('tower_glide_decision')(start, target, 'v1_studio', window, exact=exact)
+
+    @staticmethod
+    def _with(pose, joint, tick):
+        out = list(pose)
+        out[joint] = _rad(joint, tick)
+        return out
+
+    def test_the_tolerance_is_four_ticks_by_the_drivers_tick_rule(self):
+        self.assertEqual(_api('TOWER_WINDOW_TOLERANCE_TICKS'), 4)
+        self.assertEqual(_api('TOWER_WINDOW_TOLERANCE_RAD'), 4 * DRIVER.RAD_PER_TICK)
+        self.assertAlmostEqual(_api('TOWER_WINDOW_TOLERANCE_RAD'), 0.0061, delta=0.00005)
+
+    def test_a_closed_claw_one_tick_below_its_window_is_judged(self):
+        self.assertEqual(_window_ticks(5)[0], 2048)
+        self.assertEqual(self._decide(self._with(list(HOME) + [0.0], 5, 2047)), ('clear', None, None))
+
+    def test_joint_2_up_to_four_ticks_below_its_window_is_judged_five_is_not(self):
+        lo = _window_ticks(1)[0]
+        self.assertEqual((lo, self.EDGE[1], GLIDES[2]['refused']), (2048, 0.0, False))
+        for k in (1, 2, 3, 4):
+            with self.subTest(ticks=k):
+                self.assertEqual(self._decide(self._with(self.EDGE, 1, lo - k)), ('clear', None, None))
+        verdict, margin, part = self._decide(self._with(FALLEN_BACK, 1, lo - 1))
+        self.assertEqual(verdict, 'refused')
+        self.assertLess(margin, 0.0)
+        self.assertIn(part, T1_PARTS)
+        self.assertEqual(self._decide(self._with(self.EDGE, 1, lo - 5)), ('unjudgeable', None, None))
+
+    def test_every_joint_at_both_edges_four_ticks_out_is_judged_five_is_not(self):
+        home = list(HOME) + [0.9]
+        for joint in range(6):
+            lo, hi = _window_ticks(joint)
+            for tick, judged in ((lo - 4, True), (lo - 5, False), (hi + 4, True), (hi + 5, False)):
+                with self.subTest(joint=joint, tick=tick):
+                    verdict = self._decide(self._with(home, joint, tick))[0]
+                    if judged:
+                        self.assertIn(verdict, ('clear', 'refused'))
+                    else:
+                        self.assertEqual(verdict, 'unjudgeable')
+
+    def test_exactly_four_ticks_out_is_judged_at_any_window_edge(self):
+        """a reading exactly four ticks out sits on the tolerance's edge in floating point: at some window edges (a
+        claw window starting at tick 2061, as a re-provisioned window might) it lands a hair beyond it, and is
+        judged all the same."""
+        window = list(DRIVER.TOWER_WINDOW_RAD)
+        window[5] = (_rad(5, 2061), window[5][1])
+        start = list(HOME) + [_rad(5, 2061 - 4)]
+        self.assertGreater(window[5][0] - start[5], _api('TOWER_WINDOW_TOLERANCE_RAD'))
+        self.assertEqual(self._decide(start, window=window), ('clear', None, None))
+
+    def test_the_reading_is_judged_where_it_is_never_clamped(self):
+        """the exact smallest margin of a reading four ticks out equals its margin under a window that holds it,
+        and differs from the margin at the window edge (where a clamped reading would be judged)."""
+        out = self._with(FALLEN_BACK, 1, _window_ticks(1)[0] - 4)
+        wide = list(DRIVER.TOWER_WINDOW_RAD)
+        wide[1] = (-0.1, wide[1][1])
+        judged = self._decide(out, exact=True)
+        self.assertEqual(judged, self._decide(out, window=wide, exact=True))
+        self.assertNotAlmostEqual(judged[1], self._decide(list(FALLEN_BACK), exact=True)[1], delta=1e-6)
+
+    def test_a_non_finite_reading_is_still_unjudgeable(self):
+        for bad in (math.nan, math.inf, -math.inf):
+            with self.subTest(value=bad):
+                self.assertEqual(self._decide(list(HOME) + [bad]), ('unjudgeable', None, None))
+                self.assertEqual(self._decide([0.0, bad] + list(HOME[2:]) + [0.0]), ('unjudgeable', None, None))
+
+    def test_the_end_of_the_glide_is_a_command_and_gets_no_tolerance(self):
+        claw_lo = _window_ticks(5)[0]
+        for target in (self._with(TARGET, 5, claw_lo - 1), self._with(TARGET, 1, _window_ticks(1)[0] - 1)):
+            with self.subTest(target=target):
+                self.assertEqual(self._decide(list(HOME) + [0.9], target=target), ('unjudgeable', None, None))
+
+
+class TheAcceptanceSetThroughTheDriversWindow(unittest.TestCase):
+    """The acceptance set is judged against the fixture's range; the driver judges against its EEPROM window. Every
+    start lies within that window or within its dead-zone tolerance of it, so the window decides no verdict: the
+    16 starts lying with joint 2 at 3.1416, the fixture's rounding of π and a tick beyond tick 4095, get the
+    fixture's verdict from the driver's window too (before the tolerance they were unjudgeable there). No field
+    effect: a real servo reads at most tick 4095 (provisioning clears phase bit 4) and past it wraps to about −π,
+    still refused, and a limp V1 resting on its +π stop (tick ≥ 4056) is refused by the torque-on edge refusal
+    before the tower check runs."""
+
+    def test_every_start_outside_the_window_gets_the_fixtures_verdict(self):
+        tol = _api('TOWER_WINDOW_TOLERANCE_RAD')
+        target = list(DRIVER.HOME_JOINTS_RAD) + [DRIVER.GRIPPER_OPEN_RAD]
+        self.assertEqual(target, TARGET)
+        outside = []
+        for n, glide in enumerate(GLIDES):
+            start = list(glide['start']) + [FIXTURE['claw_start']]
+            pairs = list(zip(start, DRIVER.TOWER_WINDOW_RAD))
+            self.assertTrue(all(lo - tol <= v <= hi + tol for v, (lo, hi) in pairs), (n, start))
+            if not all(lo <= v <= hi for v, (lo, hi) in pairs):
+                outside.append((n, start))
+        self.assertEqual(len(outside), 16)
+        for n, start in outside:
+            with self.subTest(start=n):
+                verdict = _api('tower_glide_decision')(start, target, 'v1_studio', DRIVER.TOWER_WINDOW_RAD)[0]
+                self.assertEqual(verdict, 'refused' if GLIDES[n]['refused'] else 'clear')
 
 
 class TheClaw(unittest.TestCase):
@@ -462,10 +588,11 @@ class _PullIn:
     """A limp V1 at rest with ``ticks`` (one per servo, possibly outside its EEPROM window), energised by
     ``energise`` at the clock's time then: every reading after it is that rest pulled toward the window edge at
     SEED_SPEED_STEPS — the servo's clamp of the seeded goal (``_seed_goal_from_present_locked``) — or, with
-    ``pulls=False``, the rest unchanged (a joint the torque-on cannot move)."""
+    ``pulls=False``, the rest unchanged (a joint the torque-on cannot move). ``dead_zone``: the servo stops that
+    many ticks short of the edge (an STS servo stops within its dead zone, registers 26/27)."""
 
-    def __init__(self, clock, ticks, pulls=True):
-        self.clock, self.ticks, self.pulls = clock, list(ticks), pulls
+    def __init__(self, clock, ticks, pulls=True, dead_zone=0):
+        self.clock, self.ticks, self.pulls, self.dead_zone = clock, list(ticks), pulls, dead_zone
         self.energised_at = None
         self.reads = 0
 
@@ -486,7 +613,9 @@ class _PullIn:
         out = []
         for t, limits, sign in zip(self.ticks, DRIVER.JOINT_LIMITS_RAD, DRIVER.JOINT_SIGNS):
             lo, hi = DRIVER.fb.position_limit_window(*limits, sign)
-            out.append(min(lo, t + moved) if t < lo else max(hi, t - moved) if t > hi else t)
+            stop_lo, stop_hi = lo - self.dead_zone, hi + self.dead_zone
+            out.append(min(max(t, stop_lo), t + moved) if t < lo else max(min(t, stop_hi), t - moved) if t > hi
+                       else t)
         return self._reading(out)
 
 
@@ -497,11 +626,11 @@ class RunHomeJudgesThePoseAfterThePullIn(BoundedTestCase):
 
     HOME_TICKS = [_tick(j, q) for j, q in enumerate(list(HOME) + [0.90])]
 
-    def _run(self, profile, ticks, pulls=True):
+    def _run(self, profile, ticks, pulls=True, dead_zone=0):
         node = make_node(profile)
         node._boot_home_verify = lambda _gen: None    # the verifier would advance the shared clock
         clock = _Clock()
-        arm = _PullIn(clock, ticks, pulls)
+        arm = _PullIn(clock, ticks, pulls, dead_zone)
         node.boot_energise = arm.energise(node)
         node._read_positions_once = arm.read
         start = clock.now
@@ -547,12 +676,48 @@ class RunHomeJudgesThePoseAfterThePullIn(BoundedTestCase):
         self.assertTrue(node._torque_on)
 
     def test_a_reading_the_torque_on_cannot_pull_in_is_refused_after_a_bounded_wait(self):
-        node, (ok, message), arm, waited = self._run('tower_v1', self.HOME_TICKS[:5] + [2047], pulls=False)
+        # five ticks below the window: beyond the dead-zone tolerance (four), so still unjudgeable
+        node, (ok, message), arm, waited = self._run('tower_v1', self.HOME_TICKS[:5] + [2043], pulls=False)
         self.assertEqual((ok, message), (False, DRIVER.TOWER_GLIDE_UNJUDGEABLE_DE))
         self.assertEqual(node._traj_gen, 0)
         self.assertGreater(arm.reads, 2)
-        self.assertLessEqual(waited, 1 / DRIVER.SEED_SPEED_STEPS + DRIVER.TOWER_PULL_IN_SLACK_S
+        self.assertLessEqual(waited, 5 / DRIVER.SEED_SPEED_STEPS + DRIVER.TOWER_PULL_IN_SLACK_S
                              + DRIVER.TOWER_PULL_IN_POLL_S + 1e-9)
+
+    def test_a_claw_the_dead_zone_stops_a_tick_short_glides_from_where_it_stands(self):
+        """the owner's case (2026-12-11): the closed claw pulled in only to 2047 against its edge 2048 glides,
+        from that reading, after the bounded wait — whether it rested further out or right there."""
+        for claw, dead_zone in ((2030, 1), (2047, 1), (2047, 0)):
+            with self.subTest(claw=claw, dead_zone=dead_zone):
+                ticks = self.HOME_TICKS[:5] + [claw]
+                node, result, arm, waited = self._run('tower_v1', ticks, pulls=dead_zone > 0, dead_zone=dead_zone)
+                self.assertEqual(result, (True, ''))
+                reading = arm._reading(self.HOME_TICKS[:5] + [2047])
+                self.assertEqual(node._traj_points, DRIVER.build_boot_home(reading))
+                self.assertLessEqual(waited, (2048 - claw) / DRIVER.SEED_SPEED_STEPS + DRIVER.TOWER_PULL_IN_SLACK_S
+                                     + DRIVER.TOWER_PULL_IN_POLL_S + 1e-9)
+
+    def test_joint_2_the_dead_zone_stops_short_of_its_back_stop_gets_a_verdict(self):
+        """joint 2 pulled in to one to four ticks below its window is judged: a fallen-back arm gets the
+        lay-forward sentence, a clear one glides from where it stands; five ticks short stays unjudgeable."""
+        fallen = [_tick(j, q) for j, q in enumerate(FALLEN_BACK)]
+        fallen[1] = 2030
+        node, (ok, message), _arm, _waited = self._run('tower_v1', fallen, dead_zone=1)
+        self.assertEqual((ok, message), (False, DRIVER.TOWER_GLIDE_REFUSAL_DE))
+        self.assertEqual(node._traj_gen, 0)
+        self.assertTrue(node._torque_on)
+        edge = [_tick(j, q) for j, q in enumerate(AReadingTheDeadZoneLeavesOutsideItsWindowIsJudged.EDGE)]
+        edge[1] = 2030
+        for dead_zone in (1, 4):
+            with self.subTest(dead_zone=dead_zone):
+                node, result, arm, _waited = self._run('tower_v1', edge, dead_zone=dead_zone)
+                self.assertEqual(result, (True, ''))
+                stood = list(edge)
+                stood[1] = 2048 - dead_zone
+                self.assertEqual(node._traj_points, DRIVER.build_boot_home(arm._reading(stood)))
+        node, result, _arm, _waited = self._run('tower_v1', edge, dead_zone=5)
+        self.assertEqual(result, (False, DRIVER.TOWER_GLIDE_UNJUDGEABLE_DE))
+        self.assertEqual(node._traj_gen, 0)
 
     def test_a_reading_no_pull_in_explains_is_judged_at_once(self):
         far = self.HOME_TICKS[:5] + [2048 - DRIVER._DEFAULT_BOOT_POSITION_TOLERANCE_TICKS - 1]
@@ -566,6 +731,29 @@ class RunHomeJudgesThePoseAfterThePullIn(BoundedTestCase):
                 with scene_profile('tower_v1'):
                     self.assertEqual(node.run_home(), (False, DRIVER.TOWER_GLIDE_UNJUDGEABLE_DE))
                 self.assertEqual(len(reads), 1)
+
+    def test_the_tower_state_agrees_with_the_press_on_a_reading_outside_the_window(self):
+        """/edubotics/tower_state judges the live pose with run_home's own rule: for a reading the dead zone leaves
+        outside its window it publishes the verdict the press then gets."""
+        edge = [_tick(j, q) for j, q in enumerate(AReadingTheDeadZoneLeavesOutsideItsWindowIsJudged.EDGE)]
+        fallen = [_tick(j, q) for j, q in enumerate(FALLEN_BACK)]
+        cases = {
+            'claw at 2047': (self.HOME_TICKS[:5] + [2047], 'clear'),
+            'joint 2 four ticks out': (edge[:1] + [2044] + edge[2:], 'clear'),
+            'fallen back, joint 2 a tick out': (fallen[:1] + [2047] + fallen[2:], 'refused'),
+            'joint 2 five ticks out': (edge[:1] + [2043] + edge[2:], 'unjudgeable'),
+        }
+        press = {(True, ''): 'clear', (False, DRIVER.TOWER_GLIDE_REFUSAL_DE): 'refused',
+                 (False, DRIVER.TOWER_GLIDE_UNJUDGEABLE_DE): 'unjudgeable'}
+        for name, (ticks, expected) in cases.items():
+            with self.subTest(case=name):
+                node = make_node('tower_v1')
+                node._last_positions = _PullIn(_Clock(), ticks).read()
+                with scene_profile('tower_v1'):
+                    node._publish_tower_state()
+                state = json.loads(node.publishers_on('/edubotics/tower_state')[0].published[-1].data)
+                _node, result, _arm, _waited = self._run('tower_v1', ticks, pulls=False)
+                self.assertEqual((state['glide'], press[result]), (expected, expected))
 
     def test_under_legacy_the_first_reading_glides_as_today(self):
         ticks = self.HOME_TICKS[:5] + [2047]
@@ -583,6 +771,8 @@ class TheVerifiersResendIsJudged(BoundedTestCase):
     STALL = (1.0472, 0.33, 0.64, 0.0, 0.0, 0.90)
     # the floor half: a re-send line that would press a link into the table
     DIP = (0.039, 3.023, 0.019, -1.356, 0.554, 0.90)
+    # joint 2 stalled 0.34 rad short of HOME with joint 1 turned away from the tower: a re-send the tower passes
+    CLEAR_STALL = (-1.0472, 0.30, 0.64, 0.0, 0.0, 0.90)
 
     def _verify(self, profile, stall):
         node = make_node(profile)
@@ -614,6 +804,18 @@ class TheVerifiersResendIsJudged(BoundedTestCase):
         self.assertEqual(node._traj_gen, gen)
         self.assertEqual(len(warnings), 1, warnings)
         self.assertIn('Tischplatte', warnings[0])
+
+    def test_a_re_send_from_a_reading_the_dead_zone_left_outside_its_window_runs(self):
+        """a stall whose claw reads 2047, a tick below its window, is re-sent like any other: the re-send is judged
+        with the tolerance, not skipped as unjudgeable."""
+        stall = list(self.CLEAR_STALL[:5]) + [_rad(5, 2047)]
+        verdict, off = DRIVER.boot_home_verify_decision(stall, HOME, DRIVER.BOOT_HOME_VERIFY_TOL_RAD, 0, 1)
+        self.assertEqual((verdict, off), ('resend', [1, 2]))
+        self.assertTrue(DRIVER.boot_home_floor_decision(stall)[0])
+        node, gen, warnings = self._verify('tower_v1', stall)
+        self.assertEqual(node._traj_gen, gen + 1, warnings)
+        self.assertIn('erneuter Anlauf', warnings[0])
+        self.assertNotIn('Kameraturm', ' '.join(warnings))
 
     def test_under_legacy_the_re_send_runs_as_today(self):
         node, gen, warnings = self._verify('legacy', self.STALL)

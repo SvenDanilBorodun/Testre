@@ -1,0 +1,208 @@
+# Copyright 2026 Sven Danil Borodun (EduBotics). All rights reserved.
+#
+# Proprietary and confidential. Licensed under the EduBotics End-User
+# Licence Agreement; see LICENSE at the repository root.
+"""The bench's Feetech bus (spec B, B02): today's driver's ``FeetechBus`` with the bench's extra reads.
+
+``BenchBus`` subclasses the driver bus module's ``FeetechBus`` (``bench_bus_type``; the module is loaded per
+clock by ``driver_ast.load_bus``), so every packet it frames is the driver's own. It adds reads — a servo's
+health block (registers 62..70 and 40), a register dump — and LEADER-LIMP's one-servo enable (the driver's
+seed rule, then ``Torque_Enable`` 1). It writes nothing the driver would not: the register-40 rule is the
+driver's {0, 1} (``assert_safe_torque_enable``, inherited; 2 and 128 refused, and there is no damping method,
+owner R5), and a write into the EEPROM (registers 0..39) or ``Lock`` (55) is refused before anything is framed
+unless the bus was opened for exactly those servo ids (``eeprom_ids``: bench B7's window on a proven loose
+servo).
+
+``open_bus`` opens a real port with the arm link's own open (``edubotics_armlink.transport.open_serial``:
+exclusive, DTR and RTS deasserted before the open) at the bus's baud and the driver's timeouts; a test hands
+a simulator's ``serial_factory`` instead.
+"""
+
+from __future__ import annotations
+
+import os
+import sys
+from dataclasses import dataclass
+
+_NATIVE = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
+for _p in (os.path.join(_NATIVE, "protocol"), os.path.join(_NATIVE, "armlink")):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
+
+from . import driver_ast  # noqa: E402
+
+DRIVER_TIMEOUT_S = 0.02        # FeetechBus's default reply timeout (the driver's)
+DRIVER_WRITE_TIMEOUT_S = 0.1   # the driver's serial write_timeout (FeetechBus.__init__)
+HEALTH_ADDR, HEALTH_LEN = 62, 9  # Present_Voltage .. Present_Current (62..70)
+DUMP_BLOCK = 16
+
+
+class BenchRefused(ValueError):
+    """A write the bench refuses before anything reaches the wire."""
+
+
+@dataclass(frozen=True)
+class Health:
+    """One servo's health block. ``ok`` False when a read got no valid reply (every value None then)."""
+    sid: int
+    ok: bool
+    voltage_dv: int | None = None     # Present_Voltage, 0.1 V
+    temperature_c: int | None = None  # Present_Temperature
+    status: int | None = None         # the status register (65): the error flags
+    moving: int | None = None         # register 66
+    current_raw: int | None = None    # Present_Current (69), 6.5 mA per count, signed
+    torque_enable: int | None = None  # register 40
+    error_byte: int | None = None     # the reply's own error byte
+
+    @property
+    def current_ma(self):
+        return None if self.current_raw is None else self.current_raw * 6.5
+
+
+_TYPES = {}
+
+
+def bench_bus_type(fb):
+    """The ``BenchBus`` class over the bus module ``fb`` (one class per loaded module)."""
+    cls = _TYPES.get(id(fb))
+    if cls is not None:
+        return cls
+
+    class BenchBus(fb.FeetechBus):
+        def __init__(self, port, *, timeout_s=DRIVER_TIMEOUT_S, serial_factory=None, eeprom_ids=()):
+            super().__init__(port, timeout_s=timeout_s, serial_factory=serial_factory)
+            self.fb = fb
+            self.eeprom_ids = frozenset(int(i) for i in eeprom_ids)
+
+        # ── writes: the driver's, plus the EEPROM fence ─────────────────────
+        def _refuse_eeprom(self, addr, length, ids):
+            """The EEPROM (0..39) and ``Lock`` (55, which makes an EEPROM write persist) only for ``eeprom_ids``."""
+            touches = length > 0 and (addr < fb.REG_TORQUE_ENABLE or addr <= fb.REG_LOCK < addr + length)
+            if touches and not all(sid in self.eeprom_ids and sid != fb.BROADCAST_ID for sid in ids):
+                raise BenchRefused(
+                    f"refusing a write to register {addr} (EEPROM or Lock) of servo(s) {sorted(ids)}: the bench "
+                    "writes the EEPROM only where its step says so (bench B7's window on a proven loose servo)")
+
+        def write(self, servo_id, addr, data, await_status=True):
+            self._refuse_eeprom(addr, len(data), (servo_id,))
+            return super().write(servo_id, addr, data, await_status)
+
+        def sync_write(self, addr, per_servo):
+            if per_servo:
+                lengths = {len(v) for v in per_servo.values()}
+                self._refuse_eeprom(addr, max(lengths), tuple(per_servo))
+            return super().sync_write(addr, per_servo)
+
+        # ── the bench's reads ────────────────────────────────────────────────
+        def health(self, sid) -> Health:
+            """READ 62..70 and READ 40 of one servo (the board's health round robin, main spec D-B5)."""
+            try:
+                error, data = self.read(sid, HEALTH_ADDR, HEALTH_LEN)
+                _err40, torque = self.read(sid, fb.REG_TORQUE_ENABLE, 1)
+            except fb.FeetechBusError:
+                return Health(sid, False)
+            current = fb.decode_sign_magnitude(fb.from_le16(data[7], data[8]), 15)
+            return Health(sid, True, voltage_dv=data[0], temperature_c=data[1], status=data[3], moving=data[4],
+                          current_raw=current, torque_enable=torque[0], error_byte=error)
+
+        def dump(self, sid, start, count):
+            """``count`` registers of one servo from ``start``: one READ, else blocks of ``DUMP_BLOCK``, else one
+            register at a time; a register that gets no valid reply is ``None``."""
+            out = self._read_or_none(sid, start, count)
+            if out is not None:
+                return out
+            values = []
+            for block in range(start, start + count, DUMP_BLOCK):
+                n = min(DUMP_BLOCK, start + count - block)
+                got = self._read_or_none(sid, block, n)
+                if got is None:
+                    got = []
+                    for addr in range(block, block + n):
+                        one = self._read_or_none(sid, addr, 1)
+                        got.append(None if one is None else one[0])
+                values += got
+            return values
+
+        def voltages(self, ids):
+            """``{sid: Present_Voltage}`` (0.1 V) of every servo that answered one SYNC_READ of register 62."""
+            return {sid: data[0] for sid, (_e, data) in self.sync_read(HEALTH_ADDR, 1, list(ids)).items()}
+
+        def torques(self, ids):
+            """``{sid: Torque_Enable}`` of every servo that answered one SYNC_READ of register 40."""
+            return {sid: data[0] for sid, (_e, data) in self.sync_read(fb.REG_TORQUE_ENABLE, 1, list(ids)).items()}
+
+        def _read_or_none(self, sid, addr, n):
+            try:
+                _error, data = self.read(sid, addr, n)
+            except fb.FeetechBusError:
+                return None
+            return list(data)
+
+        # ── LEADER-LIMP's one-servo enable (bench only; the product never writes the leader) ─────
+        def seed_and_enable(self, sid, driver):
+            """The driver's seed rule for one servo, then ``Torque_Enable`` 1: read Present_Position, refuse
+            (nothing written) on a failed read or a tick inside the driver's edge band, write the driver's
+            7-byte block at 41 (``WRITE_ACCELERATION``, Goal = Present, Goal_Time 0, ``SEED_SPEED_STEPS``),
+            then 40 = 1. ``driver`` is ``driver_ast.load_driver``'s namespace. Returns the seeded tick."""
+            try:
+                _error, data = self.read(sid, fb.REG_PRESENT_POSITION, 2)
+            except fb.FeetechBusError as exc:
+                raise BenchRefused(f"servo {sid}: Present_Position unreadable, torque stays off") from exc
+            tick = fb.decode_sign_magnitude(fb.from_le16(data[0], data[1]), 15)
+            # The driver's edge rule judges one reading keyed by a follower id (the key only names it).
+            if driver["edge_parked_joints"]({driver["SERVO_IDS"][0]: tick}):
+                raise BenchRefused(f"servo {sid}: tick {tick} lies in the driver's edge band, torque stays off")
+            clamped = max(0, min(fb.TICKS_PER_REV - 1, tick))
+            block = (bytes([driver["WRITE_ACCELERATION"]]) + fb.le16(clamped) + fb.le16(0)
+                     + fb.le16(driver["SEED_SPEED_STEPS"]))
+            self.write(sid, fb.REG_ACCELERATION, block)
+            self.write(sid, fb.REG_TORQUE_ENABLE, b"\x01")
+            return clamped
+
+        def torque_off_one(self, sid):
+            """``Torque_Enable`` 0 on one servo, read back; True when it reads 0."""
+            self.write(sid, fb.REG_TORQUE_ENABLE, b"\x00")
+            try:
+                _error, data = self.read(sid, fb.REG_TORQUE_ENABLE, 1)
+            except fb.FeetechBusError:
+                return False
+            return data[0] == 0
+
+    _TYPES[id(fb)] = BenchBus
+    return BenchBus
+
+
+BENCH_FLAG_REFUSAL = ("This script drives real hardware. Run it at the bench, with a hand near the arm's 12 V "
+                      "switch, and say so with --bench (native/bench/README.md). Nothing was opened.")
+
+
+def add_port_arguments(parser):
+    parser.add_argument("--port", required=True, help="the plain adapter's port (Windows: COMn)")
+    parser.add_argument("--bench", action="store_true",
+                        help="I am at the bench, a hand near the 12 V switch (required to touch hardware)")
+
+
+def require_bench(args):
+    """Refuses (exit status 1, the reason printed) before anything is opened unless the operator passed ``--bench``."""
+    if not getattr(args, "bench", False):
+        raise SystemExit(BENCH_FLAG_REFUSAL)
+
+
+def exclusive_serial(port, baudrate, timeout_s):
+    """The ``serial_factory`` of a real port: the arm link's own open (exclusive, DTR and RTS deasserted
+    before ``open()``), then the driver's reply and write timeouts."""
+    from edubotics_armlink import transport  # noqa: PLC0415 - pyserial only where a real port opens
+
+    ser = transport.open_serial(port, baudrate).port
+    ser.timeout = timeout_s
+    ser.write_timeout = DRIVER_WRITE_TIMEOUT_S
+    return ser
+
+
+def open_bus(port, *, fb=None, serial_factory=None, timeout_s=DRIVER_TIMEOUT_S, eeprom_ids=()):
+    """A ``BenchBus`` on ``port``: the driver's bus module (``fb``, the wall clock by default) over the arm
+    link's exclusive open, or over ``serial_factory``."""
+    fb = driver_ast.load_bus() if fb is None else fb
+    return bench_bus_type(fb)(port, timeout_s=timeout_s,
+                              serial_factory=exclusive_serial if serial_factory is None else serial_factory,
+                              eeprom_ids=eeprom_ids)

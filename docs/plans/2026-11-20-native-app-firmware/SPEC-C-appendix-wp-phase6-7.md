@@ -330,13 +330,22 @@ C4-10c and C6-01b.
      `S1.contained_environment`: `TEMP` and `TMP` = `%LOCALAPPDATA%\Packages\<container name>\AC\Temp`,
      `LOCALAPPDATA` = `…\AC`, `tempfile.gettempdir()` the same) — a folder of the container and the Windows
      account that outlives the run and is shared by every run of the account (the container name is one
-     constant; on a shared classroom account, between students). So: (a) **Python** — the runner points the
-     student process's temp folder at the run directory before the student's code runs, by setting
-     `tempfile.tempdir` (or `TMPDIR`, `TEMP` and `TMP` inside the process: `tempfile` reads `TMPDIR` first);
-     (b) **Java** keeps `-Djava.io.tmpdir=<run dir>` (item 6); (c) **the shared folder** — the broker empties
+     constant; on a shared classroom account, between students). So: (a) **Python** — before the student's
+     code runs, the runner sets `TMPDIR`, `TEMP` and `TMP` to the run directory inside the student process AND
+     sets `tempfile.tempdir` to it. The environment names are the preferred half: they reach Windows' own
+     temp-path lookup (`GetTempPath2W` reads `TMP`, then `TEMP`) and every child process the student's program
+     starts, while `tempfile.tempdir` reaches only this interpreter's `tempfile`; `tempfile` reads `TMPDIR`
+     first, a name Windows is not known to rewrite, so a child's Python should land in the run directory even
+     where Windows rewrites the child's `TEMP`/`TMP` when it starts it. (b) **Java** keeps
+     `-Djava.io.tmpdir=<run dir>` (item 6). (c) **the shared folder** — the broker empties
      `%LOCALAPPDATA%\Packages\<container name>\AC\Temp` before and after every run, and the run-directory size
-     watchdog counts it with the run directory. Spike S1's `temp_redirect` records both Python ways inside the
-     container (where `tempfile.gettempdir()` and `tempfile.mkstemp()` land), pending the next sandbox run.
+     watchdog counts it with the run directory. **Assumption: one run per Windows account at a time** — only
+     then is the container's `AC\Temp` clean between runs and the clean deletes nothing of another run; were
+     two runs of one account ever concurrent, one run's clean would delete the other's files, and (c) is
+     decided again. Spike S1's `temp_redirect` records both Python ways inside the container (where
+     `tempfile.gettempdir()` and `tempfile.mkstemp()` land) and what a child process started with the redirect
+     sees (its `TMPDIR`, `TEMP`, `TMP` and where its own `tempfile` lands; recorded only), pending the next
+     sandbox run.
   6. **(Revision 7) The student process's environment is Windows-complete and its text is UTF-8.** On Windows a
      pipe's text uses the ANSI code page (Python 3.13's `sys` docs) and the line pump decodes UTF-8, so
      `print("Größe")` would reach the Protokoll as `Gr��e`; since JDK 19 `stdout.encoding` defaults to the native code

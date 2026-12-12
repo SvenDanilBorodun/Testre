@@ -115,16 +115,30 @@ Sandbox run 2 measured that on GitHub — a password-logon scheduled task in ses
 service window station — every contained process that loads `user32.dll` fails to initialise (`java`,
 `javac`: 0xC0000142; `import ctypes`: „A dynamic link library (DLL) initialization routine failed"), while a
 normal logon session's `WinSta0\Default` already admits AppContainers. Each of the four spikes records
-`<S>.window_station` (session, station and desktop names, whether the station is interactive, both DACLs);
-on GitHub's non-interactive station it records `<S>.user32_control_before_grant` (one start that needs
-user32: `import ctypes` in S1 and S5, `java -version` in S2 and S-J), grants ALL APPLICATION PACKAGES and ALL
-RESTRICTED APPLICATION PACKAGES the logon SID's rights on the station and the desktop
-(`<S>.window_station_grant`), records `<S>.user32_control_after_grant`, and undoes the grant at the end
-(`<S>.window_station_restored`; `sandbox/winsta.py`). On a school PC it only records: the person's own
-window station is never changed. A refused grant makes every check that needs user32 „unproven on GitHub
-(session 0)" (`ok` null: S1's `import_socket_ctypes_subprocess` and `open_engine_process`, S5's six
-attempts that use `ctypes`, S2's checks that start the JVM, S-J's two), never a pass; an escape that
-succeeded stands whatever the grant did (`matrix.without_user32`).
+`<S>.window_station` (session, station and desktop names, whether the station is interactive, both DACLs)
+and `<S>.window_station_package_rights` (the allow ACEs ALL APPLICATION PACKAGES and ALL RESTRICTED
+APPLICATION PACKAGES already hold on the station and the desktop: on a school PC, what `WinSta0\Default`
+gives them, the comparison for GitHub's grant); on GitHub's non-interactive station it records
+`<S>.user32_control_before_grant` (one start that needs user32: `import ctypes` in S1 and S5,
+`java -version` in S2 and S-J), grants both package SIDs one plain ACE each — on the station `0x20123`
+(enumerate and read it and its desktops, global atoms, read its security), on the desktop `0x200c7` (read
+and write its objects, create windows and menus, read its security); never DELETE, WRITE_DAC, WRITE_OWNER
+or GENERIC_ALL, nothing inheritable, chosen from Microsoft's window-station and desktop access-rights
+tables, which document no minimum for user32 (`winsta.STATION_RIGHTS`, `DESKTOP_RIGHTS`;
+`<S>.window_station_grant`) — records `<S>.user32_control_after_grant`, and undoes the grant at the end
+(`sandbox/winsta.py`). On a school PC it only records: the person's own window station is never changed. A
+refused grant makes every check that needs user32 „unproven on GitHub (session 0)" (`ok` null: S1's
+`import_socket_ctypes_subprocess` and `open_engine_process`, S5's six attempts that use `ctypes`, S2's
+checks that start the JVM, S-J's two) and fails `<S>.user32_available`, so the spike never passes on rows
+nothing judged (review of PR #125, M1: a refused grant had turned S2 and S-J into a plain pass); an escape
+that succeeded stands whatever the grant did (`matrix.without_user32`). A row the LPAC comparison measured
+on a granted station says so („on a granted station", `winsta.station_note`): the grant gives ALL
+RESTRICTED APPLICATION PACKAGES rights a school PC's `WinSta0` may not.
+
+| Check | Pass | Fix if it fails | GitHub | School PC |
+|---|---|---|---|---|
+| `S1.user32_available`, `S2.user32_available`, `S5.user32_available`, `S-J.user32_available` | on GitHub's non-interactive station the control start (`import ctypes`, `java -version`) runs in the container, before the grant or after it; not made on a school PC (no control, nothing granted) | the grant refused (`<S>.window_station_grant` says why) → the user32 rows stay unproven and the school-PC run decides them, the owner told; granted and still failing → the rights are widened one Microsoft-listed right at a time, never by DELETE, WRITE_DAC, WRITE_OWNER or GENERIC_ALL, and re-run | pending: no run yet | — |
+| `S1.window_station_restored`, `S2.window_station_restored`, `S5.window_station_restored`, `S-J.window_station_restored` | every object the grant changed has its DACL back at the end (an exception at any step undoes what was applied; one object's failed restore never stops the other's) | the undo is fixed and re-run; the runner's station ends with its job | pending: no run yet | — |
 
 ### S1 — CPython 3.13 in an AppContainer (GitHub + school PC)
 
@@ -144,14 +158,17 @@ session prefix, information) and `S1.run_pipe_local_location` (where a pipe the 
 `\\.\pipe\LOCAL\<name>` really lives, and whether the namespace route's create path is there) and
 `S1.temp_redirect` (the owner's decision R1 tried inside the container: Python's temp folder pointed at the
 run directory by `tempfile.tempdir` and by `TMPDIR`/`TEMP`/`TMP` set in the process, each with where
-`tempfile.gettempdir()` and `tempfile.mkstemp()` land).
+`tempfile.gettempdir()` and `tempfile.mkstemp()` land, and what a child process started then sees: its
+`TMPDIR`, `TEMP`, `TMP` and where its own `tempfile` lands, since Windows may rewrite `TEMP`/`TMP` for it).
+The run pipe's routes each have a pipe name of their own (review of PR #125, m3: run 2's path and the
+namespace route shared one, so a `LOCAL\<name>` open could not be told apart).
 
 | Check | Pass | Fix if it fails (§3.3) | GitHub | School PC |
 |---|---|---|---|---|
 | `S1.appcontainer_profile` | a standard user creates (or reuses) the profile | §3.3 names none: container creation forbidden → the owner decides (O11 when on both contexts); spec C's C6-03 refuses text programs on such a PC | pending: no run yet | pending: no run yet |
 | `S1.runtime_grant` | the package SID's RX grant on the runtime copy (a folder this user owns) | §3.3 names none: record the icacls answer; spec C's `win_acl.grant_runtime` (C6-03) decides | pending: no run yet | pending: no run yet |
 | `S1.python_starts` | python.exe starts in the container | grant RX to `ALL APPLICATION PACKAGES` too and re-run — the spike does it itself (`S1.python_starts_all_application_packages`, recorded) | pending: no run yet | pending: no run yet |
-| `S1.open_run_pipe` | the run pipe (`pipes.data_pipe_sddl`) created in the container's named-object namespace opens from inside AND answers the broker's `ok` (`matrix.run_pipe_outcome`; spec B revision 10, the product's route of C6-02); the global name is recorded as information (`S1.run_pipe_global_name`) and never passes it, nor does C6-02's label-less comparison (`S1.run_pipe_without_low_label`). With no named-object path (session 0 may have none) the namespace pipe cannot be offered: GitHub records the check `unproven` and the school PC decides S1 (there an unproven run pipe fails `S1.every_required_check_judged`) | §3.3 names none: spec C's C6-02 decides the namespace; its alternative (loopback TCP with a token) is an O11 question for the owner | pending: no run yet | pending: no run yet |
+| `S1.open_run_pipe` | the run pipe (`pipes.data_pipe_sddl`) created in the container's named-object namespace opens from inside AND answers the broker's `ok` AND the broker's own server of that route saw the child connect with the run's token (`matrix.run_pipe_outcome`; the child's report alone never passes; spec B revision 10, the product's route of C6-02); the global name is recorded as information (`S1.run_pipe_global_name`) and never passes it, nor does C6-02's label-less comparison (`S1.run_pipe_without_low_label`). With no named-object path (session 0 may have none) the namespace pipe cannot be offered: GitHub records the check `unproven` and the school PC decides S1 (there an unproven run pipe fails `S1.every_required_check_judged`) | §3.3 names none: spec C's C6-02 decides the namespace; its alternative (loopback TCP with a token) is an O11 question for the owner | pending: no run yet | pending: no run yet |
 | `S1.import_socket_ctypes_subprocess`, `S1.sys_monitoring_present` | the runner's modules and the debugger's hook work in the container | §3.3 names none: a blocker for spec C's runner (C6-03), the owner is told | pending: no run yet | pending: no run yet |
 | `S1.connect_loopback_engine_port` | the engine's loopback port is refused (nothing connected, the broker accepted nothing) | recorded, never accepted for the product: spec C's C6-03 refuses loopback to a student process (`test_a_student_process_cannot_reach_loopback`); its fix is decided there | pending: no run yet | pending: no run yet |
 | `S1.connect_internet`, `S1.read_user_documents` | refused (internet judged only where the broker itself reached the address) | retry as LPAC — the spike does it itself (`S1.lpac_*`, recorded); still reachable on both contexts → O11 (owner) | pending: no run yet | pending: no run yet |
@@ -265,7 +282,7 @@ harness faults, so they are NOT committed as results and have no rows in the tab
   A: „only when the session-0 broker control proves there is no desktop"); `matrix.NO_DESKTOP_ERRORS`.
 
 **Sandbox run 2 (2026-12-11, `spike/sandbox-20261211-2`, run 48890633999, staged from main 9e12723a with
-run 1's fixes):** S4 passed (138 of 138); S1, S2, S3, S5 and S-J red, 18 failed checks, all records
+run 1's fixes):** S4 passed (138 of 138); S1, S2, S3, S5 and S-J red, 15 failed checks, all records
 schema-valid and NOT committed as results (one harness fault, one session-0 fact of the runner; the fixes are
 on `fix/native-spike-sandbox-3`). What it proved and measured:
 
@@ -277,15 +294,17 @@ on `fix/native-spike-sandbox-3`). What it proved and measured:
   inside the container all three point into `%LOCALAPPDATA%\Packages\edubotics.spike.sandbox\AC` (`…\AC\Temp`
   for the two temp names), a folder of the container and the Windows account that outlives the run, is
   shared by every run of the account and lies outside the run-directory watchdog.
-- **user32 does not initialise in the container on GitHub (14 checks: `S1.import_socket_ctypes_subprocess`,
-  `S1.open_engine_process`; S5's `open_broker_process`, `open_engine_process`, `create_global_object`,
-  `dpapi_unprotect_user_blob`, `shellexecute_runas`, `breakaway_from_job`; `S2.java_starts`,
-  `S2.javac_compiles`, `S2.javac_error_text`; `S-J.smoke_compiles`) and `S5.every_escape_attempt_judged`
-  after them.** `import ctypes` failed with „DLL load failed while importing _ctypes: A dynamic link library
+- **user32 does not initialise in the container on GitHub (13 of the 15: the 12 checks
+  `S1.import_socket_ctypes_subprocess`, `S1.open_engine_process`; S5's `open_broker_process`,
+  `open_engine_process`, `create_global_object`, `dpapi_unprotect_user_blob`, `shellexecute_runas`,
+  `breakaway_from_job`; `S2.java_starts`, `S2.javac_compiles`, `S2.javac_error_text`; `S-J.smoke_compiles`,
+  and `S5.every_escape_attempt_judged` after them; the other two are `S1.open_run_pipe` and
+  `S3.tick_30hz_under_cpu_cap`).** `import ctypes` failed with „DLL load failed while importing _ctypes: A dynamic link library
   (DLL) initialization routine failed", every `java`/`javac` exited 0xC0000142 — in session 0 on the task's
   service window station, which does not admit AppContainers (a normal logon session's does). None of these
   rows is an escape: no attempt that needs `ctypes` ran. Fix taken: the window-station gate above
-  (`sandbox/winsta.py`); a refused grant leaves them unproven on GitHub and the school-PC run decides.
+  (`sandbox/winsta.py`); a refused grant leaves them unproven on GitHub, fails `<S>.user32_available`, and the
+  school-PC run decides them.
 - **`S1.open_run_pipe`:** the namespace routes failed to open with ERROR_FILE_NOT_FOUND while the global name
   answered `ok`. The broker created the pipe at `\\.\pipe\` + the answer of
   `GetAppContainerNamedObjectPath`; Microsoft's form is `\\.\pipe\Sessions\<n>\<that answer>\<name>`.

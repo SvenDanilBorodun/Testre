@@ -12,6 +12,7 @@
 // warnings, and neither may change what the document saves.
 
 import * as Blockly from 'blockly/core';
+import { BLOCKLY_TEST_INJECT_OPTIONS } from '../../__tests__/blocklyTestInject';
 import 'blockly/blocks';
 import * as De from 'blockly/msg/de';
 import { registerDestinationBlocks } from '../destinations';
@@ -48,7 +49,7 @@ beforeAll(() => {
 beforeEach(() => {
   const host = document.createElement('div');
   document.body.appendChild(host);
-  workspace = Blockly.inject(host, {});
+  workspace = Blockly.inject(host, { ...BLOCKLY_TEST_INJECT_OPTIONS });
   dispose = attachSavedValueWarnings(workspace);
 });
 

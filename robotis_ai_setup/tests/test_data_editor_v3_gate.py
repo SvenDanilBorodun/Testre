@@ -98,6 +98,9 @@ class _Engine:
         self.on_assemble = None          # hook(out, parts) -> may raise
         self.verify_fail = set()         # output names whose verify fails
         self.incompatible = []           # failing MERGE_CHECKS ids
+        self.broken = set()              # dataset names integrity() refuses
+        self.unsalvageable = set()       # dataset names salvage() refuses
+        self.salvage_keep = {}           # dataset name -> episodes salvage() proves whole
 
 
 ENGINE = _Engine()
@@ -115,6 +118,23 @@ class _FakeSource:
         self.ids = json.loads((self.root / 'ids.json').read_text())
         self.episodes = [{'episode_index': i} for i in range(info['total_episodes'])]
         self.video_keys = ['observation.images.gripper']
+
+
+def _fake_integrity(root):
+    if Path(root).name in ENGINE.broken:
+        raise _SurgeryError('broken', 'fake')
+    return _FakeSource(root)
+
+
+def _fake_salvage(root):
+    name = Path(root).name
+    if name in ENGINE.unsalvageable:
+        raise _SurgeryError('broken', 'fake')
+    src = _FakeSource(root)
+    keep = ENGINE.salvage_keep.get(name, len(src.episodes))
+    src.episodes, src.ids = src.episodes[:keep], src.ids[:keep]
+    src.skipped = ['meta/episodes/chunk-000/file-001.parquet']
+    return src
 
 
 def _fake_check_compatible(sources):
@@ -158,6 +178,8 @@ def _install_engine_stub():
     eng.episode_identity = _fake_episode_identity
     eng.assemble = _fake_assemble
     eng.verify_or_raise = _fake_verify_or_raise
+    eng.integrity = _fake_integrity
+    eng.salvage = _fake_salvage
     eng.MERGE_CHECKS = MERGE_CHECKS
     sys.modules[ENGINE_NAME] = eng
     return eng
@@ -591,6 +613,97 @@ class DataEditorV3ModuleTest(_Base):
         # with the base: deleted here stays deleted (b, d), added on either side kept
         self.assertEqual(S.plan_keep_both(['a', 'c', 'l1'], ['a', 'b', 'c', 'd', 'h1'], ['a', 'b', 'c', 'd']),
                          [('L', 0), ('L', 1), ('L', 2), ('H', 4)])
+
+    # -- repair (F1, 2026-12-11) -------------------------------------------------------
+
+    def _crashed(self, n=5, keep=3):
+        """A dataset with the crash marker and an encoder temp folder a hard end
+        left; integrity() refuses it, salvage() proves its first ``keep``."""
+        src = _make_v3_tree(self.tmpdir / 'student' / 'ds', n, marker='ORIGINAL')
+        S.session_marker_path(src).write_text('{}')
+        stray = src / 'tmpab12cd_9'
+        stray.mkdir()
+        (stray / 'observation.images.gripper_streaming.mp4').write_text('x')
+        ENGINE.broken.add('ds')
+        ENGINE.salvage_keep['ds'] = keep
+        return src
+
+    def _untouched(self, src, ids):
+        self.assertTrue((src / 'ORIGINAL').exists())
+        self.assertEqual(_ids(src), ids)
+        self.assertTrue(S.session_marker_path(src).exists())
+        self.assertTrue((src / 'tmpab12cd_9').exists())
+        self.assertFalse((src.parent / 'ds.tmp_edit').exists())
+        self.assertFalse((src.parent / 'ds.bak_edit').exists())
+
+    def test_repair_of_an_intact_dataset_only_clears_the_marker_and_the_temp_folders(self):
+        src = self._crashed()
+        ENGINE.broken.clear()
+        files = _files(src)
+        self.assertEqual(self.v3.repair_dataset_v3(str(src)),
+                         {'intact': True, 'rebuilt': False, 'kept': 5, 'lost': 0})
+        self.assertEqual(ENGINE.assemble_calls, [])
+        self.assertEqual(_files(src), files)
+        self.assertTrue((src / 'ORIGINAL').exists())
+        self.assertFalse(S.session_marker_path(src).exists())
+        self.assertFalse((src / 'tmpab12cd_9').exists())
+
+    def test_repair_rebuilds_a_broken_dataset_from_its_readable_prefix(self):
+        src = self._crashed(n=5, keep=3)
+        S.write_record(src, {'v': 1, 'repo_id': 'student/ds', 'hub_sha': 'a' * 40, 'display_name': 'Würfel'})
+        progress = []
+        out = self.v3.repair_dataset_v3(str(src), progress=lambda *a: progress.append(a))
+        self.assertEqual(out, {'intact': False, 'rebuilt': True, 'kept': 3, 'lost': 2})
+        call = ENGINE.assemble_calls[0]
+        self.assertEqual(call['out'], src.parent / 'ds.tmp_edit')
+        self.assertEqual(call['repo_id'], 'student/ds')
+        self.assertEqual([e for _, e in call['parts']], [0, 1, 2])
+        self.assertEqual(_ids(src), ['ds:0', 'ds:1', 'ds:2'])
+        self.assertFalse((src / 'ORIGINAL').exists(), 'the old tree goes, its temp folders with it')
+        self.assertFalse((src / 'tmpab12cd_9').exists())
+        self.assertFalse(S.session_marker_path(src).exists())
+        self.assertFalse((src.parent / 'ds.tmp_edit').exists())
+        self.assertFalse((src.parent / 'ds.bak_edit').exists())
+        rec = S.read_record(src)
+        self.assertEqual(rec['files'], _files(src))
+        self.assertEqual((rec['hub_sha'], rec['display_name']), ('a' * 40, 'Würfel'))
+        self.assertEqual({p[0] for p in progress}, {'prepare', 'copy', 'verify', 'swap'})
+
+    def test_repair_refuses_what_it_cannot_prove_and_touches_nothing(self):
+        src = self._crashed()
+        ENGINE.unsalvageable.add('ds')
+        with self.assertRaises(self.v3.DataEditError) as ctx:
+            self.v3.repair_dataset_v3(str(src))
+        self.assertEqual(str(ctx.exception), T.REPAIR_IMPOSSIBLE_DE)
+        self.assertEqual(ctx.exception.code, 'broken')
+        self.assertEqual(ENGINE.assemble_calls, [])
+        self._untouched(src, [f'ds:{i}' for i in range(5)])
+
+    def test_a_repair_whose_result_does_not_verify_keeps_the_dataset_as_it_was(self):
+        src = self._crashed()
+        ENGINE.verify_fail.add('ds.tmp_edit')
+        with self.assertRaises(self.v3.DataEditError) as ctx:
+            self.v3.repair_dataset_v3(str(src))
+        self.assertEqual((str(ctx.exception), ctx.exception.code), (T.VERIFY_FAILED_DE, 'verify_failed'))
+        self._untouched(src, [f'ds:{i}' for i in range(5)])
+
+    def test_the_boot_judgement_never_rebuilds(self):
+        src = self._crashed()
+        self.assertEqual(self.v3.repair_dataset_v3(str(src), rebuild=False),
+                         {'intact': False, 'rebuilt': False, 'kept': None, 'lost': None})
+        self.assertEqual(ENGINE.assemble_calls, [])
+        self._untouched(src, [f'ds:{i}' for i in range(5)])
+        ENGINE.broken.clear()
+        self.assertEqual(self.v3.repair_dataset_v3(str(src), rebuild=False),
+                         {'intact': True, 'rebuilt': False, 'kept': 5, 'lost': 0})
+        self.assertFalse(S.session_marker_path(src).exists())
+        self.assertFalse((src / 'tmpab12cd_9').exists())
+
+    def test_repair_of_a_missing_dataset_is_german(self):
+        with self.assertRaises(self.v3.DataEditError) as ctx:
+            self.v3.repair_dataset_v3(str(self.tmpdir / 'student' / 'nope'))
+        self.assertEqual(ctx.exception.code, 'not_found')
+        self.assertIn('nicht gefunden', str(ctx.exception))
 
     # -- fences ----------------------------------------------------------------------
 

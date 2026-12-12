@@ -67,6 +67,11 @@ def _all_texts():
         out[f'source_gap_finish_de({kind})'] = t.source_gap_finish_de(kind, name, 2)
     out['frame_loss_finish_de'] = t.frame_loss_finish_de(2)
     out['saved_length_mismatch_de'] = t.saved_length_mismatch_de(3, ['gripper', 'scene'])
+    # F1 (2026-12-11): a hard end
+    out['checkpoint_failed_de'] = t.checkpoint_failed_de(3)
+    out['dataset_interrupted_de'] = t.dataset_interrupted_de('Würfel')
+    out['dataset_unreadable_de'] = t.dataset_unreadable_de('Würfel')
+    out['interrupted_sessions_de'] = t.interrupted_sessions_de('omx_f_Wuerfel, omx_f_Becher')
     return out
 
 

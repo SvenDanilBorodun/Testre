@@ -1,0 +1,461 @@
+#!/usr/bin/env python3
+"""F1 (2026-12-11, review D-1/D-2/D-3): a recording survives a hard end.
+
+LeRobot 0.5.1 writes ``info.json``/``stats.json`` at every saved episode but
+the footers of its data and episode parquet files only when they are closed,
+so a hard end (power cut, ``wsl --shutdown``, an OOM kill, SIGKILL) in a
+RESUMED session left a dataset nobody could load — the earlier, cleanly
+finalized sessions included. The recorder now checkpoints every committed
+episode it keeps recording after: LeRobot's public ``finalize()``, then the
+wrapper's ``reopen()`` (LeRobot's public ``resume()`` with the session's own
+write settings). The real writer's proof is ``.github/scripts/record_fsm_smoke.py``
+(``hard_kill_after_resume``); here the state machine with the record-FSM test's
+fake writer and clock:
+
+* a checkpoint after every committed episode the session continues after, in
+  the save-completion step (no frame there), never after the last one (the
+  finish finalizes it) and never as a „finished" dataset for the shutdown path;
+* the collision's count in the save window (Q7) never checkpoints inside the
+  trip; the next record step (or the resync's cancel) does, before any frame,
+  re-stamping a run that „Jetzt starten" opened meanwhile;
+* an ending session (FINISH, STOP, an error stop, the shutdown) never reopens;
+* a reopen that fails ends the session like „Beenden" with its German sentence,
+  a finalize that fails ends it with the finalize failure (no upload);
+* the Start (D-2, D-3): a crash marker is judged by the Daten integrity gate —
+  intact: the encoder's temp folders and the marker go and the dataset resumes;
+  broken: a sentence that names the interruption and the Daten tab, nothing
+  opened; a resume that raises says the dataset cannot be opened.
+
+``data_manager`` is loaded by path with the record-FSM test's stubs (A18).
+"""
+
+import os
+import pathlib
+import shutil
+import tempfile
+import unittest
+
+from timeout_guard import BoundedTestCase  # V1-3: a hang fails within the limit
+
+import test_data_manager_d14 as D
+import test_data_manager_record_fsm as F
+
+FSM = None          # the record-FSM test's module copy (its _Clock is the time)
+START = None        # a fresh copy with the real time (the Start path sleeps)
+
+
+def setUpModule():
+    global FSM, START
+    FSM = F._ensure_loaded()
+    START = F._load_data_manager_module()
+    START.DataManager._rig_hf_namespaces = classmethod(lambda cls: None)
+
+
+class _Dataset(F._FakeDataset):
+    """The fake writer plus the two calls a checkpoint makes: finalize() and the
+    wrapper's reopen(), which returns the NEXT object of the same dataset (all
+    objects of a session share ``chain`` and one event timeline)."""
+
+    def __init__(self, chain, events=None, reopen_cost_s=0.0):
+        super().__init__()
+        self.chain = chain
+        chain.append(self)
+        if events is not None:
+            self.events = events
+        self.reopen_raises = False
+        self.reopen_cost_s = reopen_cost_s
+        self.robot_type = None
+        self.image_writer = []
+
+    def add_frame_without_write_image(self, frame, task):
+        assert not self.finalized, 'a frame was added to a finalized dataset object'
+        super().add_frame_without_write_image(frame, task)
+
+    add_frame = add_frame_without_write_image
+
+    def save_episode(self):
+        self.save_episode_without_write_image()
+
+    def finalize(self):
+        self.events.append(('finalize', F._TICK_NO[0]))
+        super().finalize()
+
+    def reopen(self):
+        assert self.finalized, 'reopen() before finalize()'
+        self.events.append(('reopen', F._TICK_NO[0]))
+        if self.reopen_raises:
+            raise RuntimeError('meta/episodes unreadable')
+        F._Clock.t += self.reopen_cost_s
+        return _Dataset(self.chain, self.events, self.reopen_cost_s)
+
+    def set_robot_type(self, robot_type):
+        self.robot_type = robot_type
+
+    def start_image_writer(self, num_processes=0, num_threads=4):
+        self.image_writer.append((num_processes, num_threads))
+
+
+def make(**kw):
+    dm, uploads = F.make(**kw)
+    chain = []
+    dm._lerobot_dataset = _Dataset(chain)
+    dm._session_marker_enabled = True
+    return dm, uploads, chain
+
+
+def run_to_end(dm, limit=4000):
+    for _ in range(limit):
+        if F.tick(dm):
+            return True
+    return False
+
+
+def latched_save(dm):
+    """Run to the tick after save() committed the episode (_on_saving latched)."""
+    assert F.run_until(dm, 'save')
+    F.tick(dm)
+    assert dm._on_saving and dm.get_status() == 'save'
+
+
+def kinds(chain):
+    return [e[0] for e in chain[0].events if e[0] in ('save', 'finalize', 'reopen')]
+
+
+class CheckpointAfterEveryEpisode(F._FsmTestCase):
+
+    def test_every_episode_the_session_continues_after_is_checkpointed(self):
+        dm, uploads, chain = make(n=3)
+        self.assertTrue(run_to_end(dm))
+        # two checkpoints (after episodes 1 and 2), the last episode is finalized
+        # by the finish, never reopened
+        self.assertEqual(kinds(chain), ['save', 'finalize', 'reopen', 'save', 'finalize', 'reopen',
+                                        'save', 'finalize'])
+        self.assertEqual(len(chain), 3)
+        self.assertEqual([d.committed for d in chain], [1, 1, 1])
+        self.assertTrue(all(d.finalized for d in chain))
+        self.assertIs(dm._lerobot_dataset, chain[-1])
+        self.assertEqual(dm._record_episode_count, 3)
+        self.assertEqual(len(uploads), 1)
+
+    def test_the_checkpoint_lands_in_the_save_completion_step(self):
+        # In the step that counts the episode (no frame there), so a hard end
+        # one tick later already finds the episode durable on disk.
+        dm, _, chain = make(n=3)
+        latched_save(dm)
+        self.assertEqual(len(chain), 1)
+        F.tick(dm)                                   # the save completes: counted + checkpoint
+        self.assertEqual(dm._record_episode_count, 1)
+        self.assertEqual(dm.get_status(), 'reset')
+        self.assertEqual(len(chain), 2)
+        self.assertTrue(chain[0].finalized)
+        self.assertIs(dm._lerobot_dataset, chain[1])
+        self.assertEqual(chain[1].committed, 0)
+
+    def test_a_single_episode_session_is_never_reopened(self):
+        dm, uploads, chain = make(n=1)
+        self.assertTrue(run_to_end(dm))
+        self.assertEqual(kinds(chain), ['save', 'finalize'])
+        self.assertEqual(len(uploads), 1)
+
+    def test_the_reopened_dataset_is_prepared_like_the_starts(self):
+        # The image writer (non-optimized save mode) and the robot type the
+        # Start gives its dataset, again on every reopened object.
+        for optimized, writers in ((True, []), (False, [(1, 1)])):
+            with self.subTest(optimized=optimized):
+                dm, _, chain = make(n=2)
+                dm._task_info.use_optimized_save_mode = optimized
+                latched_save(dm)
+                F.tick(dm)
+                self.assertEqual(chain[1].image_writer, writers)
+                self.assertEqual(chain[1].robot_type, 'omx_f')
+
+    def test_a_checkpoint_is_no_finished_dataset_for_the_shutdown(self):
+        # end_for_shutdown leaves a session alone whose dataset it believes
+        # finalized for good; a checkpoint's finalize is not that.
+        dm, uploads, chain = make(n=3)
+        latched_save(dm)
+        F.tick(dm)
+        self.assertTrue(F.run_until(dm, 'run'))
+        F.ticks(dm, 5)
+        self.assertFalse(dm._dataset_finalized)
+        self.assertEqual(dm.end_for_shutdown(), FSM.DataManager.SHUTDOWN_FINALIZED)
+        self.assertTrue(chain[1].finalized)
+        self.assertEqual(uploads, [])
+        self.assertEqual(sum(d.committed for d in chain), 1)
+
+
+class TheCollisionsCountChecksPointsLater(F._FsmTestCase):
+    """Q7: a collision between save()'s commit and the count counts the episode
+    in the trip's own call (request_collision_discard → re_record). The trip
+    never waits for a checkpoint; the next record step does it."""
+
+    def _collided(self, n=3):
+        dm, uploads, chain = make(n=n)
+        latched_save(dm)
+        self.assertTrue(dm.request_collision_discard())        # lock free: applied now
+        self.assertEqual(dm._record_episode_count, 1)
+        return dm, uploads, chain
+
+    def test_never_inside_the_trip_then_at_the_next_record_step(self):
+        dm, _, chain = self._collided()
+        self.assertEqual(dm.get_status(), 'reset')
+        self.assertEqual(len(chain), 1, 'no checkpoint inside the collision trip')
+        self.assertFalse(chain[0].finalized)
+        F.tick(dm)
+        self.assertEqual(len(chain), 2)
+        self.assertTrue(chain[0].finalized)
+        self.assertIs(dm._lerobot_dataset, chain[1])
+
+    def test_the_resyncs_cancel_runs_it_while_the_arm_is_still_frozen(self):
+        dm, _, chain = self._collided()
+        dm.cancel_pending_discard()                  # collision_monitor._on_resync_complete
+        self.assertEqual(len(chain), 2)
+        F.tick(dm)
+        self.assertEqual(len(chain), 2, 'checkpointed once')
+
+    def test_a_take_jetzt_starten_opened_meanwhile_starts_after_it(self):
+        dm, _, chain = self._collided()
+        for d in chain:
+            d.reopen_cost_s = 0.2
+        self.assertEqual(dm.record_early_save(), 'run')
+        opened_at = dm.run_entered_mono
+        F.tick(dm)                                   # checkpoint first, then the take's frame
+        self.assertEqual(len(chain), 2)
+        self.assertGreaterEqual(dm.run_entered_mono, opened_at + 0.2)
+        self.assertEqual(chain[1].committed + chain[1]._buf['size'], 1)
+
+    def test_the_last_episode_finishes_instead(self):
+        dm, uploads, chain = self._collided(n=1)
+        self.assertEqual(dm.get_status(), 'finish')
+        self.assertTrue(run_to_end(dm))
+        self.assertEqual(len(chain), 1)
+        self.assertEqual(len(uploads), 1)
+
+    def test_an_ending_session_never_reopens(self):
+        for end in ('finish', 'stop', 'error', 'shutdown'):
+            with self.subTest(end=end):
+                dm, uploads, chain = self._collided()
+                if end == 'finish':
+                    dm.record_finish()
+                    self.assertTrue(run_to_end(dm))
+                elif end == 'stop':
+                    dm.record_stop()
+                    self.assertTrue(run_to_end(dm))
+                elif end == 'error':
+                    self.assertTrue(dm.end_after_error())
+                else:
+                    self.assertEqual(dm.end_for_shutdown(), FSM.DataManager.SHUTDOWN_FINALIZED)
+                self.assertEqual(len(chain), 1, end)
+                self.assertNotIn('reopen', kinds(chain), end)
+                self.assertTrue(chain[0].finalized, end)
+                self.assertEqual(len(uploads), 1 if end in ('finish', 'stop') else 0, end)
+
+
+class AFailedCheckpointEndsTheSession(F._FsmTestCase):
+
+    def _warnings_until_done(self, dm):
+        seen = []
+        for _ in range(400):
+            done = F.tick(dm)
+            error = dm.get_current_record_status().error
+            if error:
+                seen.append(error)
+            if done:
+                return True, seen
+        return False, seen
+
+    def test_a_reopen_that_fails_finishes_with_the_saved_episodes(self):
+        dm, uploads, chain = make(n=3)
+        chain[0].reopen_raises = True
+        latched_save(dm)
+        done, seen = self._warnings_until_done(dm)
+        self.assertTrue(done)
+        sentence = FSM.record_texts_de.checkpoint_failed_de(1)
+        self.assertIn(f'[WARNUNG] {sentence}', seen)
+        self.assertTrue(sentence.startswith(FSM.record_texts_de.SOURCE_STOP_PREFIX_DE))
+        self.assertEqual(len(chain), 1)
+        self.assertEqual(dm._record_episode_count, 1)
+        self.assertEqual(chain[0].committed, 1)
+        self.assertEqual(len(uploads), 1, 'the finalized episodes are uploaded as at any end')
+        self.assertTrue(dm._dataset_finalized)
+
+    def test_a_finalize_that_fails_once_still_says_why_the_session_ended(self):
+        # The verifier's probe (fix round 1, m2): a transient finalize failure
+        # in the checkpoint, the finish branch's retry succeeds — the session
+        # ends after episode 1 of 3 and must say why.
+        dm, uploads, chain = make(n=3)
+        ds = chain[0]
+        real = ds.finalize
+        calls = []
+
+        def once():
+            calls.append(1)
+            if len(calls) == 1:
+                ds.events.append(('finalize', F._TICK_NO[0]))
+                raise OSError(28, 'No space left on device')
+            return real()
+        ds.finalize = once
+        latched_save(dm)
+        done, seen = self._warnings_until_done(dm)
+        self.assertTrue(done)
+        self.assertEqual(dm._record_episode_count, 1)
+        self.assertIn(f'[WARNUNG] {FSM.record_texts_de.checkpoint_failed_de(1)}', seen)
+        self.assertEqual(len(uploads), 1, 'the retry finalized the episode: it is uploaded')
+        self.assertFalse(dm._session_marker_path().exists())
+
+    def test_a_finalize_that_fails_ends_it_without_an_upload(self):
+        dm, uploads, chain = make(n=3)
+        chain[0].finalize_raises = True
+        latched_save(dm)
+        done, seen = self._warnings_until_done(dm)
+        self.assertTrue(done)
+        self.assertNotIn('reopen', kinds(chain))
+        self.assertEqual(uploads, [])
+        self.assertEqual(dm._upload_blocked_reason_de, FSM.record_texts_de.FINALIZE_FAILED_DE)
+        self.assertTrue(dm._session_marker_path().exists(), 'the crash marker stays (F3)')
+
+
+STREAMING_MP4 = 'observation.images.scene_streaming.mp4'
+
+
+class _StartCase(BoundedTestCase):
+    """The Start of a dataset that already exists on the robot (no hub: upload
+    off unless a test turns it on with the D14 fake hub)."""
+
+    def setUp(self):
+        saved = (START.HfApi, START.LeRobotDatasetWrapper, START._resume_compatibility_check)
+        self.addCleanup(self._restore, saved)
+        self.hub = D.FakeHub()
+        START.HfApi = self.hub
+        self.opened = []
+        self.open_raises = None
+
+        def opener(repo, root):
+            if self.open_raises is not None:
+                raise self.open_raises
+            self.opened.append(repo)
+            return F._OpenedDataset()
+        START.LeRobotDatasetWrapper = opener
+        START._resume_compatibility_check = lambda *a, **k: None
+        self.root = pathlib.Path(tempfile.mkdtemp(prefix='dm_hard_end_'))
+        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+        self.dm = START.DataManager(self.root, 'omx_f', F._TaskInfo(push=False),
+                                    upload_callback=lambda *a: None)
+        self.judged = []
+        self.intact = True
+        self.dm._dataset_intact = lambda root: self.judged.append(pathlib.Path(root)) or self.intact
+        self.path = self.dm._save_path
+        D.write_tree(self.path, D.SESSION1)
+        self.marker = pathlib.Path(f'{self.path}.session.json')
+        self.name = self.dm._task_info.task_name
+
+    @staticmethod
+    def _restore(saved):
+        START.HfApi, START.LeRobotDatasetWrapper, START._resume_compatibility_check = saved
+
+    def check(self):
+        return self.dm.check_lerobot_dataset({'scene': F._Img()}, ['j1'])
+
+    def crash_marker(self):
+        self.marker.write_text('{"episodes_saved": 2}', encoding='utf-8')
+
+    def stray(self, name, files=(STREAMING_MP4,)):
+        d = self.path / name
+        d.mkdir()
+        for f in files:
+            (d / f).write_bytes(b'\x00' * 64)
+        return d
+
+    def texts(self):
+        return START.record_texts_de
+
+
+class TheStartJudgesACrashMarker(_StartCase):
+
+    def test_an_intact_dataset_loses_its_marker_and_temp_folders_and_resumes(self):
+        self.crash_marker()
+        tmp = self.stray('tmpab12cd_9')
+        self.assertTrue(self.check())
+        self.assertEqual(self.judged, [self.path])
+        self.assertEqual(self.opened, [self.dm._save_repo_name])
+        self.assertFalse(self.marker.exists())
+        self.assertFalse(tmp.exists())
+
+    def test_a_broken_dataset_is_refused_with_the_interruption_and_the_daten_tab(self):
+        self.crash_marker()
+        self.intact = False
+        digest = START.dataset_sync.meta_digest(self.path)
+        self.assertFalse(self.check())
+        sentence = self.texts().dataset_interrupted_de(self.name)
+        self.assertEqual(self.dm._last_warning_message, sentence)
+        self.assertIn('Tab Daten', sentence)
+        self.assertIn('„Reparieren“', sentence)
+        self.assertNotIn('Internetverbindung', sentence)
+        self.assertEqual(self.opened, [])
+        self.assertIsNone(self.dm._lerobot_dataset)
+        self.assertTrue(self.marker.exists(), 'the Start never repairs; Daten does')
+        self.assertEqual(START.dataset_sync.meta_digest(self.path), digest)
+
+    def test_a_broken_dataset_is_refused_before_the_hub_is_asked(self):
+        self.dm._task_info.push_to_hub = True
+        self.crash_marker()
+        self.intact = False
+        self.assertFalse(self.check())
+        self.assertEqual(self.dm._last_warning_message, self.texts().dataset_interrupted_de(self.name))
+        self.assertEqual(self.hub.calls, [])
+
+    def test_without_a_marker_nothing_is_judged(self):
+        self.assertTrue(self.check())
+        self.assertEqual(self.judged, [])
+        self.assertEqual(self.opened, [self.dm._save_repo_name])
+
+    def test_a_resume_that_raises_names_the_dataset_that_cannot_be_opened(self):
+        self.open_raises = RuntimeError('An error occurred while generating the dataset')
+        self.assertFalse(self.check())
+        sentence = self.texts().dataset_unreadable_de(self.name)
+        self.assertEqual(self.dm._last_warning_message, sentence)
+        self.assertIn('Tab Daten', sentence)
+        self.assertNotIn('Internetverbindung', sentence)
+
+
+class TheStartRemovesTheEncodersTempFolders(_StartCase):
+    """D-3: LeRobot's streaming encoder makes ``tempfile.mkdtemp(dir=<dataset
+    root>)`` per camera and take; a hard end leaves them. Only exactly those
+    go: a directory ``tmp`` + 8 of mkdtemp's characters directly in the root,
+    no symlink, holding nothing but ``*_streaming.mp4`` files (or nothing)."""
+
+    def test_only_the_encoders_folders_go(self):
+        gone = [self.stray('tmpab12cd_9'), self.stray('tmp_zz00yy1', files=()),
+                self.stray('tmpqrstuvwx', files=(STREAMING_MP4, 'observation.images.gripper_streaming.mp4'))]
+        kept = [self.stray('tmpkeep0001', files=(STREAMING_MP4, 'notes.txt')),
+                self.stray('tmpShort1'), self.stray('tmpUPPER001'), self.stray('temp1234567')]
+        deep = self.stray('tmpdeep0001', files=())
+        (deep / 'sub').mkdir()
+        (self.path / 'tmpfile0001').write_bytes(b'x')
+        target = self.stray('elsewhere')
+        os.symlink(target, self.path / 'tmplink0001')
+        self.assertTrue(self.check())
+        self.assertEqual([d.exists() for d in gone], [False, False, False])
+        self.assertEqual([d.exists() for d in kept], [True] * len(kept))
+        self.assertTrue(deep.exists())
+        self.assertTrue((self.path / 'tmpfile0001').exists())
+        self.assertTrue((self.path / 'tmplink0001').is_symlink())
+        self.assertTrue((target / STREAMING_MP4).exists())
+        for top in ('data', 'meta', 'videos'):
+            self.assertTrue((self.path / top).is_dir(), top)
+
+    def test_they_go_at_a_start_without_a_marker_too(self):
+        tmp = self.stray('tmpab12cd_9')
+        self.assertTrue(self.check())
+        self.assertFalse(tmp.exists())
+
+    def test_a_refused_start_touches_nothing(self):
+        self.crash_marker()
+        self.intact = False
+        tmp = self.stray('tmpab12cd_9')
+        self.assertFalse(self.check())
+        self.assertTrue(tmp.exists())
+
+
+if __name__ == '__main__':
+    unittest.main()

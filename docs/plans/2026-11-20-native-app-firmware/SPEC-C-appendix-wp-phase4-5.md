@@ -106,6 +106,14 @@ leader's stillness and at most two retries; the handover bound follows the regis
 C5-05 (the device-name rule of `confine` — S9), C5-07 (the upload rule off the timer thread — OD-CAM-2, N8 — and the
 OMX's one-point exception dropped: every profile's inference message is the two-row form — owner F9, 2026-12-11).
 
+**Revision 11 (2026-12-12, the owner's decisions on the V1 leader (O4), the boards and the wrist camera (O5); main
+file revision 11).** C4-10 and C4-10b: `O5` names the camera (the Innomaker U20CAM 720p on the owner's mount; the
+software path still does not wait). C5-01: `O4` means the built leader past its benches; its mapping is decided (the
+identity), so the dataset stamp carries no leader field. C5-02: the remedy of `torque_limit_ram` names the leader's
+own supply (6 V on a barrel plug); spec B adds the `voltage` fingerprint code with the leader's first build; the
+leader's holder at HOME keeps the sync glide short. C5-09: the leader's look differs from a V1; the V1's pictures
+stand in until the leader's CAD exists.
+
 ---
 
 # Phase 4 — engine step 1
@@ -1809,7 +1817,7 @@ hold equal; `OWNER-CI-REASK` is gone. The id is kept here only so that older ref
   503 of the camera routes; simulator and cloud pages keep working. The IT sheet names it (C7-03).
 - **dependsOn** C4-08a · **externalGates** `B-S16` (now a CONFIRMATION, not a decision: Media
   Foundation is in the full wheel on a standard-user Windows 11), `PROOF-RUN`, `O5` (wrist camera
-  hardware; the software path does not wait), `SCHOOL-PC` (a real tower camera streams on the capture
+  hardware; the software path does not wait; revision 11: the Innomaker U20CAM 720p on the owner's mount), `SCHOOL-PC` (a real tower camera streams on the capture
   site's OpenCV; the N-edition sentence)
 - **layers** native-capture, native-engine, 2 (one constant in the old GUI's bridge)
 - **files.may** `native/capture/edubotics_capture/**`, `native/engine/edubotics_robot/capture_ingest.py`,
@@ -1958,7 +1966,7 @@ hold equal; `OWNER-CI-REASK` is gone. The id is kept here only so that older ref
   a USB-bandwidth sentence waits for S-CAM-4's signal.
 - **dependsOn** C4-10 · **externalGates** `PROOF-RUN` (the Windows leg), `SCHOOL-PC` (reviewer A's HC-1, HC-4, HC-5 and
   HC-8 as spec B's S-CAM rows: they confirm with real cameras; the software does not wait), `O5` (the wrist camera
-  hardware; the software path does not wait)
+  hardware; the software path does not wait; revision 11: the Innomaker U20CAM 720p on the owner's mount)
 - **layers** native-capture, native-engine, 2 (the capture modules under `RAS/gui/app/`: since 3.0.0 `main` builds no
   WSL GUI, so on `main` only the native capture process runs them; `release/2.41` is not touched)
 - **files.may** `RAS/gui/app/camera_bridge.py`, `RAS/gui/app/win_camera.py`, `RAS/gui/app/mf_devices.py` (new),
@@ -2644,7 +2652,10 @@ hold equal; `OWNER-CI-REASK` is gone. The id is kept here only so that older ref
 - **dependsOn** C4-11, C5-00 (revision 10) · **externalGates** `F1-MAIN` (revision 10: the fleet's per-episode checkpoint on `main`), `B-BENCH-TELEOPLAG` (O8; its bar is set against the OMX
   teleop-lag baseline, which still exists), `B-S11-XPROC` (spec B's S11 proves on Windows that two
   processes' `time.monotonic_ns()` are one clock — the premise of every stamp above), `B-S11`, `O4`
-  (mapping), `O5-geometry`, `B-S13`
+  (mapping; revision 11: decided by the owner on 2026-12-12 — the identity in calibrated joint space, nothing stored
+  per kit — so the gate is the built leader of `LEADER-DESIGN-O4.md` past its benches; the dataset stamp carries NO
+  leader field: the action is defined in follower radians and every leader shares one map, and a future non-identity
+  map would put its hash into MD9's stamp), `O5-geometry`, `B-S13`
 - **layers** 5, native-engine, 2/3 (the two thin registries until C7-06)
 - **files.may** `PKG/robot_profiles.py`, `SRV/config/v1_studio_config.yaml`,
   `PKG/communication/communicator.py`, `PKG/communication/capture_timeline.py` (ONLY `TakeIntegrity`'s
@@ -2816,12 +2827,18 @@ hold equal; `OWNER-CI-REASK` is gone. The id is kept here only so that older ref
   `teleop_prepare()` refused with `leader_fingerprint` (`fp_code` 209 `max_torque` or 218
   `torque_limit_ram`) or `leader_torqued` ends activation `failed` and answers `leader-enable` 409,
   both with exactly spec B's sentence from `texts_de.sentence(code, **params)`, parameters filled by
-  spec B (for 218 it names the servo and asks to switch the leader's 12 V supply off and on again,
+  spec B (for 218 it names the servo and asks to switch the leader's own supply off and on again — revision 11: 6 V on
+  a barrel plug, owner 2026-12-12, so spec B's sentence names no voltage once the leader is built —,
   SPEC-B appendix protocol §4.3); the same sentence stands in the leader row of the System page's
   `/status` (C4-09's generic path). The engine sends nothing to
   the leader, offers no retry loop and adds no sentence of its own
   (`test_teleop_gates.py::test_a_leader_that_is_not_limp_fails_activation_with_spec_b_s_sentence`,
   parametrised over the three codes).
+  Revision 11 (owner, 2026-12-12; `LEADER-DESIGN-O4.md` §4.2, §9.2): with the leader's first build spec B adds the
+  `fp_code` `voltage` (a leader servo's `Present_Voltage` outside 5.0–8.4 V: the follower's 12 V supply on the leader,
+  or a dying 6 V one), shown exactly like the codes above with its own spec-B sentence; the parametrisation gains it
+  then. The leader's printed holder keeps it at HOME when not in use, so after the home glide the sync glide is
+  usually near zero.
   Revision 10: `test_sync_glide.py::test_a_moving_leader_is_waited_for_and_retried_twice` — a leader moving at
   0.2 rad/s for 1 s and then still gets one glide after the wait, with the hint shown; three `teleop_not_synced`
   answers give exactly three glides (one plus two retries), then `failed` with the sentence; a leader that keeps
@@ -3351,7 +3368,9 @@ hold equal; `OWNER-CI-REASK` is gone. The id is kept here only so that older ref
 ## C5-09 — V1 pictures for the Aufnahme page and the collision modal (RC-9)
 - **Summary.** Render the three V1 strips and the V1 leader glyph with the existing renderer, register
   them in `robotAssets.js`.
-- **dependsOn** C5-01 · **externalGates** `O4` (the leader's look, if it differs from a V1),
+- **dependsOn** C5-01 · **externalGates** `O4` (the leader's look, if it differs from a V1 — revision 11: it does, a
+  lighter copy with the same geometry, thin links and a spring counterbalance, `LEADER-DESIGN-O4.md`; its glyph needs
+  the leader's meshes, so the V1's pictures stand in until the leader's CAD exists),
   `OWNER-RENDER-TOOL` (CLAUDE.md names the untracked renderer `tools/frontend-harness/render-robot-pictures.sh`;
   it is ABSENT from this checkout, CONFIRMED — the owner provides it, and this package commits it under
   `tools/frontend-harness/` so the pictures are reproducible)

@@ -11,6 +11,7 @@
 // The label is a non-serializable field_label set without an event.
 
 import * as Blockly from 'blockly/core';
+import { BLOCKLY_TEST_INJECT_OPTIONS } from '../../__tests__/blocklyTestInject';
 import {
   DESTINATIONS_CHANGE_EVENT_TYPE,
   registerDestinationBlocks,
@@ -64,9 +65,10 @@ afterEach(() => {
 function inject(toolboxContents = null) {
   host = document.createElement('div');
   document.body.appendChild(host);
-  ws = Blockly.inject(host, toolboxContents
-    ? { toolbox: { kind: 'categoryToolbox', contents: toolboxContents } }
-    : {});
+  ws = Blockly.inject(host, {
+    ...BLOCKLY_TEST_INJECT_OPTIONS,
+    toolbox: toolboxContents ? { kind: 'categoryToolbox', contents: toolboxContents } : null,
+  });
   return ws;
 }
 

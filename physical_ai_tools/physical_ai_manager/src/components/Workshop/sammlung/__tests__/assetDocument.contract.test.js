@@ -17,6 +17,7 @@
 
 import { describe, it, expect, beforeAll, afterEach, vi } from 'vitest';
 import * as Blockly from 'blockly/core';
+import { BLOCKLY_TEST_INJECT_OPTIONS } from '../../__tests__/blocklyTestInject';
 import 'blockly/blocks';
 import * as De from 'blockly/msg/de';
 import { registerTrajectoryBlocks } from '../../blocks/trajectories';
@@ -451,7 +452,7 @@ describe('the Blockly document: flashInserted', () => {
   function rendered() {
     const host = document.createElement('div');
     document.body.appendChild(host);
-    const ws = Blockly.inject(host, {});
+    const ws = Blockly.inject(host, { ...BLOCKLY_TEST_INJECT_OPTIONS });
     const head = Blockly.serialization.blocks.append({ ...moveTo('Ablage'), x: 0, y: 0 }, ws);
     const ids = head.getDescendants(false).map((b) => b.id);
     return { ws, host, ids, doc: createBlocklyAssetDocument(ws) };

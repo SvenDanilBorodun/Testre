@@ -201,12 +201,15 @@ jobs:
         # parallel run: with every core busy, process time inflates (+49 % measured
         # on 18 saturated cores) and the test failed at p99 61.5 ms on this runner
         # (d212c6ff) while the guard itself was unchanged; alone it read 52.4 ms
-        # against the old 50 ms (58e1c484), so the owner set 75 ms (D98). Its own run fails if the
-        # test is gone (pytest exits 4 on an unknown node id).
+        # against the old 50 ms (58e1c484), so the owner set 75 ms (D98). The wiring's budget
+        # (1.5 s of process time per 120 s take, both arms) is measured alone too: under -n auto
+        # it failed at 1.54 s on release/2.41 (run 48978299539). Each own run fails if its test
+        # is gone (pytest exits 4 on an unknown node id).
         run: |
           cd physical_ai_tools/physical_ai_server
-          python -m pytest test/ -q -n auto --dist loadfile --deselect test/test_tower_guard.py::test_runtime_budget_here
+          python -m pytest test/ -q -n auto --dist loadfile --deselect test/test_tower_guard.py::test_runtime_budget_here --deselect test/test_tower_guard.py::test_wiring_a_replay_is_one_polyline_with_the_rules_own_verdict_within_the_budget
           python -m pytest test/test_tower_guard.py::test_runtime_budget_here -q
+          python -m pytest test/test_tower_guard.py::test_wiring_a_replay_is_one_polyline_with_the_rules_own_verdict_within_the_budget -q
 
       - name: The Pi firewall in a real kernel (as root, SA-05)
         # VB-05 (2026-11-15): tests/test_pi_firewall_netns.py builds three

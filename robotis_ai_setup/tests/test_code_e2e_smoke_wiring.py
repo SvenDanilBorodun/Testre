@@ -11,6 +11,7 @@ through ``env:`` (the zizmor baseline). The script covers the three parts of
 the spec (m13) and imports the rig-emulation fixture from next to itself.
 """
 
+import ast
 import pathlib
 import re
 import unittest
@@ -98,6 +99,67 @@ class SmokeScript(unittest.TestCase):
         # The examples come from the image's own robot_api (the column's lines).
         self.assertIn('robot_api.export_docs_json()', self.src)
         self.assertIn('import rig_emulation as rig_mod', self.src)
+
+    def test_every_worker_thread_ends_with_its_program(self):
+        """A program that starts a thread looping robot calls stops that loop as its
+        LAST statement. The stub's RPC lock is not fair (docs/KNOWN-ISSUES.md), and a
+        perception call waits out its rate floor while holding it, so the launcher's
+        ``__exit`` behind a worker that never stops waits as long as it loses the race
+        for the lock: step_with_a_worker_thread timed out that way in the v2.41.11
+        amd64 smoke (run 48967693283)."""
+        threaded = {}
+        for node in ast.parse(self.src).body:
+            if (isinstance(node, ast.Assign) and len(node.targets) == 1
+                    and isinstance(node.targets[0], ast.Name)
+                    and node.targets[0].id.endswith('_PROGRAM')
+                    and isinstance(node.value, ast.Constant) and isinstance(node.value.value, str)
+                    and 'threading.Thread(' in node.value.value):
+                threaded[node.targets[0].id] = ast.parse(node.value.value)
+        self.assertEqual(sorted(threaded), ['_LIVE_WORKER_PROGRAM', '_STEP_WORKER_PROGRAM'])
+        for name, program in threaded.items():
+            last = program.body[-1]
+            stopped = ({t.id for t in last.targets if isinstance(t, ast.Name)}
+                       if isinstance(last, ast.Assign) and isinstance(last.value, ast.Constant)
+                       and last.value.value is True else set())
+            loops = [n for n in ast.walk(program) if isinstance(n, ast.While)]
+            self.assertTrue(loops, name)
+            for loop in loops:
+                with self.subTest(program=name, line=loop.lineno):
+                    read = {n.id for n in ast.walk(loop.test) if isinstance(n, ast.Name)}
+                    self.assertTrue(read & stopped,
+                                    f'{name}: the loop at line {loop.lineno} must end on a flag '
+                                    f'the program sets to True as its last statement')
+
+    def test_the_worker_step_case_names_the_lines_of_its_program(self):
+        """step_with_a_worker_thread sets its breakpoint on the program's ``x = 0``
+        line and expects the step to pause on its ``x = 1`` line: both ids are
+        checked against the lines of _STEP_WORKER_PROGRAM itself, so a line added
+        to the program (the stop flag moved them from L6/L7 to L7/L8) cannot leave
+        the case judging another line."""
+        tree = ast.parse(self.src)
+        program = next(n.value.value for n in tree.body
+                       if isinstance(n, ast.Assign) and len(n.targets) == 1
+                       and isinstance(n.targets[0], ast.Name)
+                       and n.targets[0].id == '_STEP_WORKER_PROGRAM')
+        lines = program.splitlines()
+        self.assertEqual(lines.count('x = 0'), 1)
+        self.assertEqual(lines.count('x = 1'), 1)
+        x0 = f"main.py:L{lines.index('x = 0') + 1}"
+        x1 = f"main.py:L{lines.index('x = 1') + 1}"
+        debugger = next(n for n in tree.body
+                        if isinstance(n, ast.FunctionDef) and n.name == 'run_debugger')
+        step = [c for c in ast.walk(debugger)
+                if isinstance(c, ast.Call) and isinstance(c.func, ast.Name) and c.func.id == '_step_once'
+                and isinstance(c.args[1], ast.Name) and c.args[1].id == '_STEP_WORKER_PROGRAM']
+        self.assertEqual(len(step), 1)
+        self.assertEqual(step[0].args[2].value, x0, 'the breakpoint')
+        case = [i for i in ast.walk(debugger)
+                if isinstance(i, ast.If) and "'step_with_a_worker_thread'" in ast.unparse(i.body[0])]
+        self.assertEqual(len(case), 1)
+        expected = case[0].test.comparators[0]
+        self.assertIsInstance(expected, ast.Tuple)
+        self.assertEqual(expected.elts[0].value, x0, 'the first pause')
+        self.assertEqual(expected.elts[2].value, x1, 'the pause after the step')
 
 
 if __name__ == '__main__':

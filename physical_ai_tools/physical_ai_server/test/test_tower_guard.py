@@ -1385,27 +1385,55 @@ def _take(arm, rng, seconds, amp_hi, fr_hi):
     return np.clip(q0[None] + amp[None] * np.sin(2 * math.pi * fr[None] * t[:, None] + ph[None]), lim[:, 0], lim[:, 1])
 
 
+# Timed like test_runtime_budget_here, in a child interpreter with ONE BLAS thread: measured in a fresh process (18
+# cores, numpy 1.26.4's OpenBLAS), the V1's first take read 1.59-1.96 s of process time for 0.28 s of wall time with
+# the default pool and 0.23 s either way with one thread, so the in-process time was the pool's, not the rule's.
+_WIRING_CHILD = textwrap.dedent('''
+    import json
+    import sys
+    import time
+
+    import numpy as np
+
+    import test_tower_guard as T
+
+    arm = sys.argv[1]
+    g = T._guard_on(arm, T._arm_ik(arm))
+    grip = T.H.GR[arm]['holding']
+    rng = np.random.default_rng(81 + (0 if arm == 'v1' else 1))
+    out = []
+    for _ in range(3):
+        W = T._take(arm, rng, 120.0, 0.35, 0.4)
+        full = np.concatenate([W, np.full((len(W), 1), grip)], axis=1)
+        t0 = time.process_time()
+        got = T.M.tower_path_verdict(g, full, 5)
+        took = time.process_time() - t0
+        want = g.judge_polyline(W, grip)
+        out.append({'process_s': took, 'got': None if got is None else got.sentence_de,
+                    'want_refused': bool(want.refused), 'want': want.sentence_de})
+    print(json.dumps(out))
+''')
+
+
 @pytest.mark.parametrize('arm', ['v1', 'omx'])
 def test_wiring_a_replay_is_one_polyline_with_the_rules_own_verdict_within_the_budget(arm):
     """R5 (D70): a replay is judged as ONE polyline by the travel-bound rule: the wiring's path verdict with a still
     claw is the guard's own judge_polyline verdict on the same waypoints, and a 120 s take of the p81-like model is
-    judged within revision 4's 1.5 s of process time here (p12b worst 1.28 s; RG-GT holds the Pi budget). A claw
-    that moves is judged per 0.1 rad band, never as one interval."""
-    ik = _arm_ik(arm)
-    g = _guard_on(arm, ik)
-    grip = H.GR[arm]['holding']
-    rng = np.random.default_rng(81 + (0 if arm == 'v1' else 1))
-    times = []
-    for _ in range(3):
-        W = _take(arm, rng, 120.0, 0.35, 0.4)
-        full = np.concatenate([W, np.full((len(W), 1), grip)], axis=1)
-        t0 = time.process_time()
-        got = M.tower_path_verdict(g, full, 5)
-        times.append(time.process_time() - t0)
-        want = g.judge_polyline(W, grip)
-        assert (got is not None) == want.refused
-        if got is not None:
-            assert got.sentence_de == want.sentence_de
+    judged within revision 4's 1.5 s of process time here (p12b worst 1.28 s; RG-GT holds the Pi budget), in a fresh
+    interpreter with one BLAS thread (CI runs it alone, after the parallel server run). A claw that moves is judged
+    per 0.1 rad band, never as one interval."""
+    env = dict(os.environ, **_ONE_BLAS_THREAD)
+    env['PYTHONPATH'] = os.pathsep.join([str(Path(__file__).resolve().parent), str(_PKG.parent)] + sys.path)
+    child = subprocess.run([sys.executable, '-c', _WIRING_CHILD, arm], env=env, capture_output=True, text=True,
+                           timeout=600, cwd=str(_PKG.parent))
+    assert child.returncode == 0, child.stderr
+    takes = json.loads(child.stdout.strip().splitlines()[-1])
+    assert len(takes) == 3
+    for take in takes:
+        assert (take['got'] is not None) == take['want_refused']
+        if take['got'] is not None:
+            assert take['got'] == take['want']
+    times = [take['process_s'] for take in takes]
     print(f'{arm} 120 s takes, wiring path verdict: process time ' + ', '.join(f'{t:.2f} s' for t in times))
     assert max(times) <= 1.5, times
     # a claw that closes during the take: judged in bands of at most TOWER_CLAW_BAND_RAD

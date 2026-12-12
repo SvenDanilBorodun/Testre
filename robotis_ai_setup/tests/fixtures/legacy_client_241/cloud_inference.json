@@ -1,5 +1,5 @@
 {
-  "about": "Recorded from v2.41.0, v2.41.1, v2.41.2, v2.41.3, v2.41.4, v2.41.5, v2.41.6, v2.41.7, v2.41.8, v2.41.9 (cloud_protocol.py, inference/cloud_client.py, modal_inference/server_core.py and session_backend.py; the frames are the robot's requests, the JPEG payloads length-only stand-ins). The clients of every tag together, the servers of v2.41.9 (the newest tag: every 2.41.x client talks to the API deployed today, never to its own tag's); never edit by hand.",
+  "about": "Recorded from v2.41.0, v2.41.1, v2.41.2, v2.41.3, v2.41.4, v2.41.5, v2.41.6, v2.41.7, v2.41.8, v2.41.9, v2.41.10, v2.41.11 (cloud_protocol.py, inference/cloud_client.py, modal_inference/server_core.py and session_backend.py; the frames are the robot's requests, the JPEG payloads length-only stand-ins). The clients of every tag together, the servers of v2.41.11 (the newest tag: every 2.41.x client talks to the API deployed today, never to its own tag's); never edit by hand.",
   "anon_rpcs": {
     "inference_session_connect": [
       "p_conn_id",
@@ -275,6 +275,8 @@
     "v2.41.6",
     "v2.41.7",
     "v2.41.8",
-    "v2.41.9"
+    "v2.41.9",
+    "v2.41.10",
+    "v2.41.11"
   ]
 }

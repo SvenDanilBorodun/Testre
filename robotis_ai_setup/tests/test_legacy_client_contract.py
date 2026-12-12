@@ -77,9 +77,9 @@ DELIBERATE_CHANGES: dict[str, str] = {}
 # The recorded fixtures, byte for byte (owner decision D7). A re-recording
 # changes them only deliberately: update these together with the files.
 FIXTURE_SHA256 = {
-    "cloud_api.json": "ffaea8485ee7dacb6bdd3c1504649b2787f65b5022cda5284f1b5fa8b8cf5a15",
-    "cloud_inference.json": "eed13ecd1db152620b2e78eb2ee1c25007316319a1ed69376e31971a4886a6b9",
-    "supabase_reads.json": "415d727063fd2394f8194d137056111f5a0ec5feabfdbad638c5ed1b94c0948c",
+    "cloud_api.json": "77540f5ef7d602e007f90e579e25a1e71cdfa321b4765d2caf6cd61e7e13d916",
+    "cloud_inference.json": "3f975febdc8cca44e843268b1fe8fd3416c833fccf33f41bd8f0c99aa71f5371",
+    "supabase_reads.json": "96c9c869954761d0dab410029d887637cae3be8b9a13ada6eaa09d870607c607",
 }
 
 # Constants of cloud_protocol whose rule is not „equal to the tag's".
@@ -508,6 +508,9 @@ class MainServesTheTwoFortyOneClients(unittest.TestCase):
         self.assertIn(401, redeem["client_statuses"])
         self.assertEqual(routes[("GET", "/workflows/{workflow_id}/versions")]["client_query"], {"limit": 20})
         self.assertIn("hint", routes[("GET", "/me/hf-token")]["client_reads"])
+        # Review MINOR-2: the start dialog adds both keys by assignment after the literal.
+        self.assertEqual(routes[("POST", "/trainings/start")]["client_body"],
+                         ["dataset_name", "idempotency_key", "model_type", "steps_auto", "training_params"])
         self.assertIn("gpu_not_started", fixture("cloud_api.json")["client_codes"])
         inference = fixture("cloud_inference.json")
         self.assertTrue({"HELLO_PATH", "INFER_PATH", "BYE_PATH", "CLOUD_BASE_URL", "CONNECT_AUTH_HEADER",
@@ -630,6 +633,13 @@ class ATwoFortyOneClientBreaks(_Mutation):
     def test_a_body_key_the_client_sends_no_longer_read(self):
         tree = self._patched(rec.API_ROUTES + "/pi_tickets.py", 'body.get("pi_id")', 'body.get("pi")')
         self.assertIn("POST /pi/tickets/redeem: no longer reads body key 'pi_id'", api_problems(tree))
+
+    def test_a_body_key_a_client_assigns_no_longer_read(self):
+        """Review MINOR-2: a 2.41.11 student's start sends ``steps_auto`` by
+        assignment; a main that dropped it would silently train the fallback
+        step count."""
+        tree = self._patched(rec.API_ROUTES + "/training.py", "    steps_auto: bool = False\n", "", 1)
+        self.assertIn("POST /trainings/start: no longer reads body key 'steps_auto'", api_problems(tree))
 
     def test_a_status_a_client_branches_on_no_longer_answered(self):
         # The Pi agent reads 401 from the redeem as „the cloud judged the ticket";

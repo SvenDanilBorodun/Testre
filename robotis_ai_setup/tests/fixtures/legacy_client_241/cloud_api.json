@@ -1,5 +1,5 @@
 {
-  "about": "Recorded from v2.41.0, v2.41.1, v2.41.2, v2.41.3, v2.41.4, v2.41.5, v2.41.6, v2.41.7, v2.41.8, v2.41.9 by robotis_ai_setup/tests/tools/record_legacy_client_contract.py (the client_* fields are what the clients send and read, the rest is the API, by AST). The clients of every tag together, the servers of v2.41.9 (the newest tag: every 2.41.x client talks to the API deployed today, never to its own tag's); never edit by hand.",
+  "about": "Recorded from v2.41.0, v2.41.1, v2.41.2, v2.41.3, v2.41.4, v2.41.5, v2.41.6, v2.41.7, v2.41.8, v2.41.9, v2.41.10, v2.41.11 by robotis_ai_setup/tests/tools/record_legacy_client_contract.py (the client_* fields are what the clients send and read, the rest is the API, by AST). The clients of every tag together, the servers of v2.41.11 (the newest tag: every 2.41.x client talks to the API deployed today, never to its own tag's); never edit by hand.",
   "client_codes": [
     "gpu_not_started",
     "mfa_required"
@@ -1443,7 +1443,9 @@
     {
       "client_body": [
         "dataset_name",
+        "idempotency_key",
         "model_type",
+        "steps_auto",
         "training_params"
       ],
       "client_query": {},
@@ -4745,7 +4747,9 @@
     "v2.41.6",
     "v2.41.7",
     "v2.41.8",
-    "v2.41.9"
+    "v2.41.9",
+    "v2.41.10",
+    "v2.41.11"
   ],
   "trajectory_robot_profiles": {
     "omx_f": 7,

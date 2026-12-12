@@ -461,14 +461,22 @@ def run_putback(server):
 STEP_PAUSE_WITHIN_S = 5.0
 LIVE_VALUE_RUNS = 4
 _STEP_PROGRAM = ('import robot\nx = 0\nrobot.home()\nx = 1\nrobot.home()\nx = 2\n')
+# The worker stops when main.py's last line sets ``stop``: the stub's RPC lock is
+# not fair and a perception call waits out its rate floor while holding it, so
+# the launcher's __exit behind a worker that NEVER stops waits as long as it
+# keeps losing the race for that lock (docs/KNOWN-ISSUES.md; the v2.41.11 amd64
+# smoke, run 48967693283, timed out so). The worker still loops robot calls
+# without a pause during the step, which is what this case is about.
 _STEP_WORKER_PROGRAM = ('import robot, threading\n'
+                        'stop = False\n'
                         'def w():\n'
-                        '    while True:\n'
+                        '    while not stop:\n'
                         '        robot.count("wuerfel")\n'
                         'threading.Thread(target=w, daemon=True).start()\n'
                         'x = 0\n'
                         'x = 1\n'
-                        'x = 2\n')
+                        'x = 2\n'
+                        'stop = True\n')
 _LIVE_WORKER_PROGRAM = ('import robot, threading\nstop = False\ndef w():\n'
                         '    while not stop:\n        robot.count("wuerfel")\n'
                         't = threading.Thread(target=w, daemon=True)\nt.start()\n'
@@ -530,9 +538,9 @@ def run_debugger(server):
             ('main.py:L3', True, 'main.py:L4', [], 'finished'):
         failures['step_over_a_robot_call'] = r
     # M4: a worker thread making robot calls never wedges the step.
-    r = _step_once(server, _STEP_WORKER_PROGRAM, 'main.py:L6', objects=[CUBE])
+    r = _step_once(server, _STEP_WORKER_PROGRAM, 'main.py:L7', objects=[CUBE])
     if (r['first'], r['stepped'], r['after_step'], r['phase']) != \
-            ('main.py:L6', True, 'main.py:L7', 'finished'):
+            ('main.py:L7', True, 'main.py:L8', 'finished'):
         failures['step_with_a_worker_thread'] = r
     # M5: the last live value arrives although a worker loops robot calls.
     finals = []

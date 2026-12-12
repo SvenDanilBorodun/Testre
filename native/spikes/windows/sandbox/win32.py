@@ -131,6 +131,10 @@ class DATA_BLOB(ctypes.Structure):
     _fields_ = [("cbData", DWORD), ("pbData", ctypes.POINTER(ctypes.c_ubyte))]
 
 
+class USEROBJECTFLAGS(ctypes.Structure):
+    _fields_ = [("fInherit", BOOL), ("fReserved", BOOL), ("dwFlags", DWORD)]
+
+
 class SHELLEXECUTEINFOW(ctypes.Structure):
     _fields_ = [("cbSize", DWORD), ("fMask", ULONG), ("hwnd", HANDLE), ("lpVerb", LPCWSTR),
                 ("lpFile", LPCWSTR), ("lpParameters", LPCWSTR), ("lpDirectory", LPCWSTR),
@@ -145,7 +149,7 @@ X64_SIZES = {
     "JOBOBJECT_BASIC_LIMIT_INFORMATION": 64, "IO_COUNTERS": 48, "JOBOBJECT_EXTENDED_LIMIT_INFORMATION": 144,
     "JOBOBJECT_BASIC_UI_RESTRICTIONS": 4, "JOBOBJECT_CPU_RATE_CONTROL_INFORMATION": 8,
     "JOBOBJECT_ASSOCIATE_COMPLETION_PORT": 16, "JOBOBJECT_BASIC_ACCOUNTING_INFORMATION": 48,
-    "DATA_BLOB": 16, "SHELLEXECUTEINFOW": 112, "GUID": 16,
+    "DATA_BLOB": 16, "SHELLEXECUTEINFOW": 112, "GUID": 16, "USEROBJECTFLAGS": 12,
 }
 X64_OFFSETS = {
     ("OVERLAPPED", "hEvent"): 24,
@@ -194,6 +198,7 @@ def api():  # pragma: no cover - Windows only
     a = ctypes.WinDLL("advapi32", use_last_error=True)
     u = ctypes.WinDLL("userenv", use_last_error=True)
     c = ctypes.WinDLL("crypt32", use_last_error=True)
+    us = ctypes.WinDLL("user32", use_last_error=True)
     POINTER = ctypes.POINTER
 
     def bind(dll, name, res, *args):
@@ -206,6 +211,9 @@ def api():  # pragma: no cover - Windows only
     # kernel32: handles, processes, events
     ns.CloseHandle = bind(k, "CloseHandle", BOOL, HANDLE)
     ns.GetCurrentProcess = bind(k, "GetCurrentProcess", HANDLE)
+    ns.GetCurrentProcessId = bind(k, "GetCurrentProcessId", DWORD)
+    ns.GetCurrentThreadId = bind(k, "GetCurrentThreadId", DWORD)
+    ns.ProcessIdToSessionId = bind(k, "ProcessIdToSessionId", BOOL, DWORD, POINTER(DWORD))
     ns.OpenProcess = bind(k, "OpenProcess", HANDLE, DWORD, BOOL, DWORD)
     ns.TerminateProcess = bind(k, "TerminateProcess", BOOL, HANDLE, ctypes.c_uint32)
     ns.GetExitCodeProcess = bind(k, "GetExitCodeProcess", BOOL, HANDLE, POINTER(DWORD))
@@ -260,6 +268,9 @@ def api():  # pragma: no cover - Windows only
         POINTER(ctypes.c_void_p), POINTER(ULONG))
     ns.GetSecurityInfo = bind(a, "GetSecurityInfo", DWORD, HANDLE, ctypes.c_int, DWORD, POINTER(PVOID),
                               POINTER(PVOID), POINTER(PVOID), POINTER(PVOID), POINTER(PVOID))
+    ns.SetSecurityInfo = bind(a, "SetSecurityInfo", DWORD, HANDLE, ctypes.c_int, DWORD, PVOID, PVOID, PVOID, PVOID)
+    ns.GetSecurityDescriptorDacl = bind(a, "GetSecurityDescriptorDacl", BOOL, PVOID, POINTER(BOOL), POINTER(PVOID),
+                                        POINTER(BOOL))
     ns.OpenProcessToken = bind(a, "OpenProcessToken", BOOL, HANDLE, DWORD, POINTER(HANDLE))
     ns.GetTokenInformation = bind(a, "GetTokenInformation", BOOL, HANDLE, ctypes.c_int, PVOID, DWORD, POINTER(DWORD))
     # userenv: AppContainer profiles
@@ -268,6 +279,15 @@ def api():  # pragma: no cover - Windows only
     ns.DeriveAppContainerSidFromAppContainerName = bind(u, "DeriveAppContainerSidFromAppContainerName", HRESULT,
                                                         LPCWSTR, POINTER(PSID))
     ns.DeleteAppContainerProfile = bind(u, "DeleteAppContainerProfile", HRESULT, LPCWSTR)
+    # user32: this process's window station and desktop (the sandbox spikes' session-0 grant, ``winsta.py``)
+    ns.GetProcessWindowStation = bind(us, "GetProcessWindowStation", HANDLE)
+    ns.GetThreadDesktop = bind(us, "GetThreadDesktop", HANDLE, DWORD)
+    ns.GetUserObjectInformationW = bind(us, "GetUserObjectInformationW", BOOL, HANDLE, ctypes.c_int, PVOID, DWORD,
+                                        POINTER(DWORD))
+    ns.OpenWindowStationW = bind(us, "OpenWindowStationW", HANDLE, LPCWSTR, BOOL, DWORD)
+    ns.OpenDesktopW = bind(us, "OpenDesktopW", HANDLE, LPCWSTR, DWORD, BOOL, DWORD)
+    ns.CloseWindowStation = bind(us, "CloseWindowStation", BOOL, HANDLE)
+    ns.CloseDesktop = bind(us, "CloseDesktop", BOOL, HANDLE)
     # crypt32: DPAPI (S5's blob of this user)
     ns.CryptProtectData = bind(c, "CryptProtectData", BOOL, POINTER(DATA_BLOB), LPCWSTR, POINTER(DATA_BLOB),
                                PVOID, PVOID, DWORD, POINTER(DATA_BLOB))
@@ -342,6 +362,47 @@ def known_folder(folder_id=FOLDERID_DOCUMENTS):  # pragma: no cover - Windows on
     finally:
         if ptr:
             ole32.CoTaskMemFree(ptr)
+
+
+def session_id():  # pragma: no cover - Windows only
+    """This process's session (``ProcessIdToSessionId``; 0 is the services session)."""
+    w = api()
+    out = DWORD(0)
+    check(w.ProcessIdToSessionId(w.GetCurrentProcessId(), ctypes.byref(out)), "ProcessIdToSessionId")
+    return int(out.value)
+
+
+SE_GROUP_LOGON_ID = 0xC0000000
+
+
+def token_groups_offset():
+    """Where ``TOKEN_GROUPS.Groups`` starts: after the DWORD count, aligned for SID_AND_ATTRIBUTES (8 on
+    x64). Pure, held by the tests."""
+    size = ctypes.sizeof(DWORD)
+    return size + (-size) % ctypes.alignment(SID_AND_ATTRIBUTES)
+
+
+def logon_sid():  # pragma: no cover - Windows only
+    """``S-1-5-5-x-y``: the logon SID of this process's token (the group whose attributes carry
+    ``SE_GROUP_LOGON_ID``), or None. A window station and desktop grant it their rights."""
+    w = api()
+    token = HANDLE()
+    check(w.OpenProcessToken(w.GetCurrentProcess(), 0x0008, ctypes.byref(token)), "OpenProcessToken")
+    try:
+        need = DWORD(0)
+        w.GetTokenInformation(token, 2, None, 0, ctypes.byref(need))        # TokenGroups
+        buf = ctypes.create_string_buffer(need.value)
+        check(w.GetTokenInformation(token, 2, buf, need, ctypes.byref(need)), "GetTokenInformation")
+        count = DWORD.from_buffer(buf).value
+        groups = (SID_AND_ATTRIBUTES * count).from_buffer(buf, token_groups_offset())
+        for group in groups:
+            if group.Attributes & SE_GROUP_LOGON_ID == SE_GROUP_LOGON_ID:
+                text = ctypes.c_void_p()
+                check(w.ConvertSidToStringSidW(group.Sid, ctypes.byref(text)), "ConvertSidToStringSidW")
+                return wide_string_at(text)
+        return None
+    finally:
+        w.CloseHandle(token)
 
 
 def current_user_sid():  # pragma: no cover - Windows only

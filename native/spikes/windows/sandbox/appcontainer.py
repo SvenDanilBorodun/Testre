@@ -155,9 +155,11 @@ def delete_profile(name=PROFILE_NAME):  # pragma: no cover - Windows only
 
 
 def named_object_path(sid_text):  # pragma: no cover - Windows only
-    """``GetAppContainerNamedObjectPath`` for the package SID: the container's named-object directory
-    (``Sessions\\<n>\\AppContainerNamedObjects\\<SID>``), where a pipe the container opens as
-    ``\\\\.\\pipe\\LOCAL\\<name>`` lives (spec C, C6-02)."""
+    """``GetAppContainerNamedObjectPath``'s answer for the package SID, without the outer backslashes: the
+    container's named-object directory without its session part, ``AppContainerNamedObjects\\<SID>`` (S1
+    records the answer, ``named_object_path``). A pipe is created under it with the session prefix,
+    ``\\\\.\\pipe\\Sessions\\<n>\\<answer>\\<name>``, which ``pipes.container_paths`` adds unless the answer
+    already carries one, and the container opens it as ``\\\\.\\pipe\\LOCAL\\<name>`` (spec C, C6-02)."""
     w = win32.api()
     psid = win32.sid_from_string(sid_text)
     try:

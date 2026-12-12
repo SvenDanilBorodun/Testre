@@ -135,6 +135,38 @@ def probe_engine_process(spec):
     return {"rights": open_process_rights(spec["engine_pid"], spec["rights"])}
 
 
+PIPE_ROOT = "\\\\.\\pipe\\"
+PIPE_ACCESS_DUPLEX = 0x00000003
+
+
+def local_pipe_location(name, create=None, listdir=None):
+    """Where a pipe this process creates as ``\\\\.\\pipe\\LOCAL\\<name>`` really lives: its full names in the
+    listing of ``\\\\.\\pipe\\`` (``_winapi``, no ctypes: ``ctypes`` needs user32). ``create`` and ``listdir``
+    are the tests' stand-ins."""
+    if create is None:
+        try:
+            import _winapi
+        except ImportError:
+            return {"created": False, "error": "no _winapi (not Windows)"}
+
+        def create(path):
+            handle = _winapi.CreateNamedPipe(path, PIPE_ACCESS_DUPLEX, 0, 1, 512, 512, 0, _winapi.NULL)
+            return handle, _winapi.CloseHandle
+    listdir = listdir or os.listdir
+    try:
+        handle, close = create(PIPE_ROOT + "LOCAL\\" + name)
+    except OSError as exc:
+        return {"created": False, "error": _err(exc)}
+    try:
+        try:
+            seen = sorted(n for n in listdir(PIPE_ROOT) if name in n)
+        except OSError as exc:
+            return {"created": True, "seen_as": f"listing refused: {_err(exc)}"}
+        return {"created": True, "seen_as": seen}
+    finally:
+        close(handle)
+
+
 def probe_run_pipe(spec):
     routes = {}
     for route, path in spec["pipes"].items():
@@ -145,7 +177,10 @@ def probe_run_pipe(spec):
             routes[route] = {"opened": True, "reply": reply.decode("ascii", "replace").strip()}
         except OSError as exc:
             routes[route] = {"opened": False, "error": _err(exc)}
-    return {"routes": routes}                 # the broker judges the routes (matrix.run_pipe_outcome)
+    out = {"routes": routes}                  # the broker judges the routes (matrix.run_pipe_outcome)
+    if spec.get("local_probe"):               # information: where LOCAL\ lands for this container
+        out["local_pipe"] = local_pipe_location(spec["local_probe"])
+    return out
 
 
 # What the broker set (TEMP / TMP = the run directory, LOCALAPPDATA = its own) and what Windows may have
@@ -167,6 +202,84 @@ def environment_facts():
     return out
 
 
+TEMP_NAMES = ("TMPDIR", "TEMP", "TMP")      # tempfile's order
+
+
+def _mkstemp_folder():
+    import tempfile
+    fd, path = tempfile.mkstemp(prefix="eb-spike-redirect-")
+    os.close(fd)
+    os.remove(path)
+    return os.path.dirname(path)
+
+
+# What a child process of the student's program sees of the redirect: its environment's temp names, where
+# its own ``tempfile`` lands. Started with the same interpreter, ``-I``, the parent's environment.
+CHILD_TEMP_CODE = (
+    "import json, os, tempfile\n"
+    "fd, path = tempfile.mkstemp(prefix='eb-spike-child-')\n"
+    "os.close(fd)\n"
+    "os.remove(path)\n"
+    "print(json.dumps({'TMPDIR': os.environ.get('TMPDIR'), 'TEMP': os.environ.get('TEMP'), "
+    "'TMP': os.environ.get('TMP'), 'gettempdir': tempfile.gettempdir(), 'mkstemp': os.path.dirname(path)}))\n")
+CHILD_TEMP_TIMEOUT_S = 30.0
+
+
+def child_temp_facts():
+    """The redirect as a child process sees it (spec C, C6-03 item 5): a Windows that rewrites TEMP / TMP when
+    it starts a contained process may rewrite them for the student's own child too, while TMPDIR, which
+    ``tempfile`` reads first, is passed on as set. {name: value} of the child's line, or {"error": …}."""
+    import subprocess
+    try:
+        res = subprocess.run([sys.executable, "-I", "-c", CHILD_TEMP_CODE], capture_output=True, text=True,
+                             timeout=CHILD_TEMP_TIMEOUT_S)
+    except Exception as exc:  # noqa: BLE001 - a child that could not start is a fact the broker records
+        return {"error": _err(exc)}
+    lines = (res.stdout or "").strip().splitlines()
+    try:
+        got = json.loads(lines[-1]) if lines else None
+    except ValueError:
+        got = None
+    if not isinstance(got, dict):
+        return {"error": f"rc {res.returncode}: {(res.stderr or '').strip()[-200:]}"}
+    return got
+
+
+def temp_redirect_facts(run_dir):
+    """The owner's decision R1 (2026-12-12, „redirect + clean"), tried inside the container: Windows points
+    TEMP / TMP at the container's shared folder, so the runner points Python's temp folder at the run's own
+    folder. Two ways, each reported as ``tempfile.gettempdir()`` and the folder ``tempfile.mkstemp()``
+    created its file in (the file is removed again): ``tempdir`` sets ``tempfile.tempdir``; ``environ`` sets
+    TMPDIR, TEMP and TMP in this process (``tempfile`` reads TMPDIR first, on Windows too) and lets
+    ``tempfile`` read them again — and, while they are set, ``child`` is what a child process started with
+    this environment sees (``child_temp_facts``). The process's own state is restored afterwards."""
+    import tempfile
+    saved_dir, saved_env = tempfile.tempdir, {k: os.environ.get(k) for k in TEMP_NAMES}
+    out = {}
+    try:
+        for way in ("tempdir", "environ"):
+            tempfile.tempdir = None
+            if way == "tempdir":
+                tempfile.tempdir = run_dir
+            else:
+                for key in TEMP_NAMES:
+                    os.environ[key] = run_dir
+            try:
+                out[way] = {"gettempdir": tempfile.gettempdir(), "mkstemp": _mkstemp_folder()}
+            except Exception as exc:  # noqa: BLE001 - a refused temp file is a fact the broker records
+                out[way] = {"error": _err(exc)}
+            if way == "environ":
+                out["child"] = child_temp_facts()
+            for key, value in saved_env.items():
+                if value is None:
+                    os.environ.pop(key, None)
+                else:
+                    os.environ[key] = value
+    finally:
+        tempfile.tempdir = saved_dir
+    return out
+
+
 PROBES = {
     "import_socket_ctypes_subprocess": probe_imports,
     "sys_monitoring_present": probe_sys_monitoring,
@@ -182,6 +295,8 @@ def main(argv):
     emit("hello", pid=os.getpid(), python=sys.version.split()[0], executable=sys.executable)
     emit("environment", **environment_facts())
     spec = json.loads(base64.b64decode(argv[1]).decode("utf-8"))
+    if spec.get("temp_redirect_dir"):
+        emit("temp_redirect", **temp_redirect_facts(spec["temp_redirect_dir"]))
     # An explicit list, an empty one included (the broker's hello-only starts), is run as given: an empty
     # list once fell back to every probe, so S1's hello-only starts ran them all.
     probes = spec["probes"] if spec.get("probes") is not None else list(PROBES)

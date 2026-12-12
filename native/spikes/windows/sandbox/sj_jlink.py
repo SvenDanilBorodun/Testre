@@ -13,7 +13,10 @@ with ``--strip-debug --no-header-files --no-man-pages``). Then, inside the AppCo
 (``robotis_ai_setup/docker/code_runner/runner/java``, read only, copied into the run directory) compiles
 with the image's javac (``-Xlint:all -Werror``, as the runner's Dockerfile) and ``edubotics.SmokeMain``
 prints ``JAVA SMOKE OK``. Judged: ``jlink_image``, ``smoke_compiles``, ``smoke_main_passes``. A missing
-module → the decided fix adds it to ``--add-modules`` and re-runs. Spike results, never the product's rules.
+module → the decided fix adds it to ``--add-modules`` and re-runs. The image's ``java`` loads user32:
+``winsta.user32_gate`` (as in S2) grants on GitHub's session-0 station for the run; a refused grant makes the
+two smoke checks unproven and the gate's ``user32_available`` a failure, so S-J never passes on checks nothing
+judged. Spike results, never the product's rules.
 """
 
 from __future__ import annotations
@@ -35,6 +38,7 @@ jdk = eb_spike_sandbox.load("jdk")
 job_mod = eb_spike_sandbox.load("job")
 s2 = eb_spike_sandbox.load("s02_appcontainer_jvm")
 win32 = eb_spike_sandbox.load("win32")
+winsta = eb_spike_sandbox.load("winsta")
 
 SPIKE = "S-J"
 MODULES = ("java.base", "java.compiler", "jdk.compiler")
@@ -74,6 +78,7 @@ def body(spike, args, log):  # pragma: no cover - Windows only
         spike.check("appcontainer_profile", "created or reused by a standard user", f"failed: {exc}", False)
         return
     spike.check("appcontainer_profile", "created or reused by a standard user", how, True, f"package SID {sid}")
+    gate = None
     try:
         sandbox = ac.sandbox_dir(args.work)
         os.makedirs(sandbox, exist_ok=True)
@@ -121,6 +126,10 @@ def body(spike, args, log):  # pragma: no cover - Windows only
             finally:
                 job.close()
 
+        # The image's java loads user32, which session 0's service window station refuses to the container
+        # (sandbox run 48890633999): the gate records it and, on GitHub, grants and undoes in the finally.
+        gate = winsta.user32_gate(spike, args.context, lambda: broker.control_result(
+            run([jdk.exe(image, "java"), "-version"]), s2.VERSION_MARKER))
         javac = jdk.exe(image, "javac")
         if os.path.isfile(javac):
             compile_cmd = [javac]
@@ -131,18 +140,21 @@ def body(spike, args, log):  # pragma: no cover - Windows only
         built = run([*compile_cmd, *s2.javac_flags(run_dir), "-Xlint:all", "-Werror", "-d", classes,
                      *[os.path.join("src", f.replace("/", os.sep)) for f in files]])
         missing = missing_module(built.err + built.out)
-        spike.check("smoke_compiles", "the runner's Java tree compiles with the image's javac in the AppContainer",
-                    broker.rc_text(built)[:300] + (f"; missing: {missing}" if missing else ""), built.rc == 0,
-                    built.tail(8)[:3900])
+        winsta.check(spike, gate, "smoke_compiles",
+                     "the runner's Java tree compiles with the image's javac in the AppContainer",
+                     broker.rc_text(built)[:300] + (f"; missing: {missing}" if missing else ""), built.rc == 0,
+                     built.tail(8)[:3900])
         if built.rc != 0:
             return
         smoke = run([jdk.exe(image, "java"), *s2.java_flags(run_dir), "-cp", classes, "edubotics.SmokeMain"])
         missing = missing_module(smoke.err + smoke.out)
-        spike.check("smoke_main_passes", f"edubotics.SmokeMain prints {SMOKE_OK} in the AppContainer",
-                    f"{broker.rc_text(smoke)[:300]}; {'printed' if SMOKE_OK in smoke.out else 'not printed'}"
-                    + (f"; missing: {missing}" if missing else ""),
-                    smoke.rc == 0 and SMOKE_OK in smoke.out, smoke.tail(8)[:3900])
+        winsta.check(spike, gate, "smoke_main_passes", f"edubotics.SmokeMain prints {SMOKE_OK} in the AppContainer",
+                     f"{broker.rc_text(smoke)[:300]}; {'printed' if SMOKE_OK in smoke.out else 'not printed'}"
+                     + (f"; missing: {missing}" if missing else ""),
+                     smoke.rc == 0 and SMOKE_OK in smoke.out, smoke.tail(8)[:3900])
     finally:
+        if gate is not None:
+            gate.close(spike)
         spike.info("profile_deleted", ac.delete_profile(), expected="recorded (cleanup)")
         shutil.rmtree(os.path.join(ac.sandbox_dir(args.work), "runs", "sj"), ignore_errors=True)
 

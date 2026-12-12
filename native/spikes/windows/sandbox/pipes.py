@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import ctypes
 import os
+import re
 import secrets
 import threading
 
@@ -75,11 +76,51 @@ def global_path(name):
     return PIPE_PREFIX + name
 
 
-def container_paths(named_object_path, name):
+_SESSIONS = re.compile(r"(?i)^sessions\\\d+\\")
+
+
+def container_paths(named_object_path, name, session):
     """(the broker's path, the container's path) of a pipe in the container's named-object namespace
-    (spec C, C6-02): created at ``\\\\.\\pipe\\<Sessions\\n\\AppContainerNamedObjects\\SID>\\<name>`` and
-    opened from inside as ``\\\\.\\pipe\\LOCAL\\<name>``."""
-    return PIPE_PREFIX + named_object_path.strip("\\") + "\\" + name, LOCAL_PREFIX + name
+    (spec C, C6-02): created at ``\\\\.\\pipe\\Sessions\\<session>\\<named object path>\\<name>`` — Microsoft's
+    form ``\\\\.\\pipe\\Sessions\\SessionNumber\\AppContainerNamedObjectPath\\name``: ``GetAppContainerNamedObjectPath``
+    answers ``AppContainerNamedObjects\\<SID>`` and the session prefix is added unless the answer already
+    carries one — and opened from inside as ``\\\\.\\pipe\\LOCAL\\<name>``. Sandbox run 48890633999 created the pipe
+    without the prefix and the container's open found nothing (ERROR_FILE_NOT_FOUND)."""
+    path = named_object_path.strip("\\")
+    if not _SESSIONS.match(path):
+        path = f"Sessions\\{int(session)}\\{path}"
+    return PIPE_PREFIX + path + "\\" + name, LOCAL_PREFIX + name
+
+
+def as_returned_path(named_object_path, name):
+    """Run 2's create path: the named-object path as ``GetAppContainerNamedObjectPath`` answered it, with no
+    session prefix (kept as an information route)."""
+    return PIPE_PREFIX + named_object_path.strip("\\") + "\\" + name
+
+
+def pipe_directory(path):
+    """The folder part of a pipe's name, relative to ``\\\\.\\pipe\\``, lower case (pipe names are
+    case-insensitive)."""
+    rel = path[len(PIPE_PREFIX):] if path.lower().startswith(PIPE_PREFIX.lower()) else path
+    return rel.rsplit("\\", 1)[0].lower() if "\\" in rel else ""
+
+
+def local_location_verdict(create_path, local):
+    """The recorded line of ``run_pipe_local_location`` (pure): where the pipe the child created as
+    ``\\\\.\\pipe\\LOCAL\\<name>`` really lives (the child's own listing of ``\\\\.\\pipe\\``), and whether the
+    namespace route's create path is that folder."""
+    if not isinstance(local, dict):
+        return "no result"
+    if not local.get("created"):
+        return f"not created: {local.get('error')}"
+    seen = local.get("seen_as")
+    if not isinstance(seen, list) or not seen:
+        return f"created, not found in the pipe listing ({seen})"
+    folder = pipe_directory(PIPE_PREFIX + seen[0])
+    if create_path is None:
+        return f"LOCAL lands in {folder or '(top level)'}; no namespace route was created"
+    where = "is" if folder == pipe_directory(create_path) else "is NOT"
+    return f"LOCAL lands in {folder or '(top level)'}; the namespace route's create path {where} there"
 
 
 class SecurityDescriptor:

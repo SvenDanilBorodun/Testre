@@ -1149,11 +1149,53 @@ def _balanced(text: str, i: int) -> str | None:
 _API_REQUEST_HEAD = re.compile(r"\bapiRequest\(")
 _FETCH_HEAD = re.compile(r"\b(?:fetch|fetchImpl)\(")
 _JS_CONST = re.compile(r"^(?:export\s+)?const\s+([A-Za-z_$][\w$]*)\s*=\s*'([^']*)'\s*;", re.M)
+# An assignment operator (plain or compound), never a comparison (``==``, ``===``).
+_JS_ASSIGN_OP = re.compile(r"\s*(?:\*\*|<<|>>>?|\?\?|\|\||&&|[-+*/%&|^])?=(?!=)")
+_JS_KEY_LITERAL = re.compile(r"""^(?:'([^']*)'|"([^"]*)"|`([^`$\\]*)`)$""")
+
+
+def _assigned_keys(segment: str, name: str, constants: dict) -> set[str]:
+    """Top-level keys ``segment`` adds to the object bound to ``name``:
+    ``name.key = …``, ``name['key'] = …`` (a quoted key or a module string
+    constant), ``Object.assign(name, {key: …})``; compound assignments count,
+    a nested write (``name.key.sub = …``) adds no top-level key. A key the
+    tool cannot read (``name[expr] = …``, ``Object.assign(name, other)``)
+    stops the recording (``Unresolved``): a client would send a key no record
+    names (review MINOR-2: ``body.steps_auto = true`` was invisible)."""
+    ident = r"(?<![\w$.])" + re.escape(name)
+    keys = set()
+    for m in re.finditer(ident + r"\s*\.\s*([A-Za-z_$][\w$]*)", segment):
+        if _JS_ASSIGN_OP.match(segment, m.end()):
+            keys.add(m.group(1))
+    for m in re.finditer(ident + r"\s*\[", segment):
+        bracket = _balanced(segment, m.end() - 1)
+        if bracket is None or not _JS_ASSIGN_OP.match(segment, m.end() - 1 + len(bracket)):
+            continue
+        inner = bracket[1:-1].strip()
+        literal = _JS_KEY_LITERAL.match(inner)
+        if literal:
+            keys.add(next(g for g in literal.groups() if g is not None))
+        elif inner in constants:
+            keys.add(constants[inner])
+        else:
+            raise Unresolved(f"a request body {name}[{inner}] = … names a key the recorder cannot read; "
+                             "decide by hand")
+    for m in re.finditer(r"\bObject\s*\.\s*assign\(\s*" + re.escape(name) + r"\s*,", segment):
+        for source in _js_args(segment, segment.index("(", m.start()))[0][1:]:
+            added = _object_keys(source)
+            if added is None:
+                raise Unresolved(f"Object.assign({name}, {source[:40]}…) adds keys the recorder cannot read; "
+                                 "decide by hand")
+            keys.update(added)
+    return keys
 
 
 def js_calls(text: str) -> list[dict]:
     """Every cloud call of one SPA module: ``apiRequest(<url>, '<METHOD>', token,
-    <body>)`` and ``fetch(`${<base>}<path>`, {method, body: JSON.stringify(<body>)})``."""
+    <body>)`` and ``fetch(`${<base>}<path>`, {method, body: JSON.stringify(<body>)})``.
+    A body named by a variable is the ``const``/``let`` object literal it was
+    bound to in the same function, plus every key assigned to it between that
+    literal and the call (``_assigned_keys``)."""
     constants = dict(_JS_CONST.findall(text))
     out = []
     for head, kind in [(m, "api") for m in _API_REQUEST_HEAD.finditer(text)] + \
@@ -1189,15 +1231,21 @@ def js_calls(text: str) -> list[dict]:
             if b:
                 body = _js_args(args[1], b.end() - 1)[0][0]
         params, start = _enclosing_params(text, head.start())
+        keys = _object_keys(body) if body else None
         if body is not None and re.fullmatch(r"[A-Za-z_$][\w$]*", body):
-            m = None
-            for m in re.finditer(r"(?:const|let)\s+" + re.escape(body) + r"\s*=\s*\{", text[start:head.start()]):
+            name, m, keys = body, None, None
+            for m in re.finditer(r"(?:const|let)\s+" + re.escape(name) + r"\s*=\s*\{", text[start:head.start()]):
                 pass
-            body = _balanced(text, start + m.end() - 1) if m else None
+            literal_at = start + m.end() - 1 if m else None
+            literal = _balanced(text, literal_at) if m else None
+            keys = _object_keys(literal) if literal else None
+            if keys is not None:
+                after = text[literal_at + len(literal):head.start()]
+                keys = sorted(set(keys) | _assigned_keys(after, name, constants))
         out.append({"method": method, "route": route,
                     "query": {k: (_query_value(v, params, constants) if t == "expr" else _coerce(v))
                               for k, (t, v) in query.items()},
-                    "body": _object_keys(body) if body else None})
+                    "body": keys})
     return out
 
 

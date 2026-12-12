@@ -16,6 +16,7 @@ import { describe, it, expect, beforeAll, beforeEach, afterEach, vi } from 'vite
 import fs from 'fs';
 import path from 'path';
 import * as Blockly from 'blockly/core';
+import { BLOCKLY_TEST_INJECT_OPTIONS } from '../../__tests__/blocklyTestInject';
 import 'blockly/blocks';
 import * as De from 'blockly/msg/de';
 import { buildToolbox, SAMMLUNG_TOOLBOX_IDS } from '../../blocks/toolbox';
@@ -89,7 +90,7 @@ beforeEach(() => {
   }
   host = document.createElement('div');
   document.body.appendChild(host);
-  ws = Blockly.inject(host, { toolbox: buildToolbox() });
+  ws = Blockly.inject(host, { ...BLOCKLY_TEST_INJECT_OPTIONS, toolbox: buildToolbox() });
   dispatched = [];
   provider = createSammlungProvider({
     capabilities: { hardware: true, teach: true, drawer: true, preview: true, pinCamera: true },

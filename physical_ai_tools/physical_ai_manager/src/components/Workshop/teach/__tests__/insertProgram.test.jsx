@@ -9,6 +9,7 @@
 
 import { describe, it, expect, beforeAll, beforeEach, afterEach } from 'vitest';
 import * as Blockly from 'blockly/core';
+import { BLOCKLY_TEST_INJECT_OPTIONS } from '../../__tests__/blocklyTestInject';
 import 'blockly/blocks';
 import * as De from 'blockly/msg/de';
 import { registerTrajectoryBlocks } from '../../blocks/trajectories';
@@ -231,7 +232,7 @@ describe('insertProgram (real Blockly)', () => {
     }
     host = document.createElement('div');
     document.body.appendChild(host);
-    ws = Blockly.inject(host, {});
+    ws = Blockly.inject(host, { ...BLOCKLY_TEST_INJECT_OPTIONS });
   });
 
   afterEach(() => {

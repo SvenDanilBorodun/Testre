@@ -10,6 +10,6 @@ failed check must have its row in `../DECISIONS.md` (`spike_common.py audit`; `-
 requires every record `windows/groups.json` names). Example records (not results) live in
 `windows/schema/examples/`.
 
-`github/` holds run 2's records of B04's eight spikes (2026-12-11; `../DECISIONS.md` has the status).
-`schoolpc/` stays empty until the school-PC kit runs, and the sandbox spikes S1–S5 and S-J (B05) have
-no record until their `spike/sandbox-*` run: the rest of B04's and B05's external gates.
+`github/` holds run 2's records of B04's eight spikes (2026-12-11) and sandbox run 6's records of B05's six
+spikes S1–S5 and S-J (2026-12-12; `../DECISIONS.md` has the status). `schoolpc/` stays empty until the
+school-PC kit runs: the rest of B04's and B05's external gates.

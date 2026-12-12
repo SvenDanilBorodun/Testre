@@ -1,0 +1,306 @@
+{
+ "schema": "edubotics-spike-record/1",
+ "spike": "S1",
+ "record_id": "S1-github-20261212-10",
+ "context": {
+  "kind": "github",
+  "runner_image": "windows-2025-vs2026 20261207.335.1",
+  "os_build": "10.0.26100.33828",
+  "edition": "ServerDatacenter",
+  "user": "ebspike1",
+  "user_is_admin": false,
+  "integrity": "Medium",
+  "python": "3.13.18",
+  "commit": "2f42f6a74c875a0e7ce7dc9335d60606b0262a8e",
+  "defender_realtime": false
+ },
+ "checks": [
+  {
+   "id": "S1.standard_user",
+   "expected": "standard_user (no Administrators group in the token, Medium integrity)",
+   "observed": "standard_user",
+   "ok": true,
+   "detail": "user ebspike1; Administrators in token: no; integrity RID 0x2000"
+  },
+  {
+   "id": "S1.appcontainer_profile",
+   "expected": "created or reused by a standard user",
+   "observed": "created",
+   "ok": true,
+   "detail": "package SID S-1-15-2-989179720-97709072-3937194476-2192460978-738080927-753778374-1372690867"
+  },
+  {
+   "id": "S1.start_without_runtime_grant",
+   "expected": "recorded (an ungranted per-user layout)",
+   "observed": "did not start: exited 0xC0000135; no output",
+   "ok": null,
+   "detail": ""
+  },
+  {
+   "id": "S1.runtime_grant",
+   "expected": "the package SID may read and execute the runtime copy",
+   "observed": "copied in 0.9 s",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "id": "S1.start_without_local_appdata",
+   "expected": "recorded (the seven-name block of run 48867783949: Win32 error 203 expected)",
+   "observed": "did not start: not started: OSError: [WinError 203] CreateProcessW failed (Win32 error 203)",
+   "ok": null,
+   "detail": ""
+  },
+  {
+   "id": "S1.window_station",
+   "expected": "recorded (session, station, desktop, whether interactive, both DACLs)",
+   "observed": "session 0, station Service-0x0-1f77f8$ (not interactive), desktop Default, logon SID S-1-5-5-0-2062324",
+   "ok": null,
+   "detail": "{\"station_dacl\": \"D:(A;;DCLCSWWPDTSDRCWDWO;;;S-1-5-21-305700462-3032579219-2959144209-1003)(A;OINPIO;CCDCLCSWDTLOSDRCWDWO;;;S-1-5-21-305700462-3032579219-2959144209-1003)(A;;CR;;;BA)(A;OINPIO;CCDTLO;;;BA)\", \"desktop_dacl\": \"D:(A;;CCDCLCSWDTLOSDRCWDWO;;;S-1-5-21-305700462-3032579219-2959144209-1003)(A;;CCDTLO;;;BA)\"}"
+  },
+  {
+   "id": "S1.window_station_package_rights",
+   "expected": "recorded (the package SIDs' own rights on the station and the desktop, before any grant)",
+   "observed": "station: ALL APPLICATION PACKAGES none, ALL RESTRICTED APPLICATION PACKAGES none; desktop: ALL APPLICATION PACKAGES none, ALL RESTRICTED APPLICATION PACKAGES none",
+   "ok": null,
+   "detail": ""
+  },
+  {
+   "id": "S1.user32_control_before_grant",
+   "expected": "recorded (a process that loads user32 on session 0's service station: 0xC0000142 or 'DLL initialization routine failed' expected)",
+   "observed": "exited 0x00000001;     from _ctypes import Union, Structure, Array\nImportError: DLL load failed while importing _ctypes: A dynamic link library (DLL) initialization routine failed.",
+   "ok": null,
+   "detail": ""
+  },
+  {
+   "id": "S1.window_station_grant",
+   "expected": "recorded (ALL APPLICATION PACKAGES and ALL RESTRICTED APPLICATION PACKAGES get 0x20123 on the station and 0x200c7 on the desktop)",
+   "observed": "granted: station Service-0x0-1f77f8$ 0x20123; desktop Default 0x200c7",
+   "ok": null,
+   "detail": ""
+  },
+  {
+   "id": "S1.user32_control_after_grant",
+   "expected": "recorded (the same start after the grant)",
+   "observed": "started: exit 0, 'ctypes imported' written",
+   "ok": null,
+   "detail": ""
+  },
+  {
+   "id": "S1.user32_available",
+   "expected": "user32 initialises in the AppContainer on this window station (GitHub: the control start succeeds, before the grant or after it); otherwise the checks that need user32 judged nothing",
+   "observed": "started after the grant",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "id": "S1.named_object_path",
+   "expected": "recorded (GetAppContainerNamedObjectPath's answer; the pipe is created at \\\\.\\pipe\\Sessions\\<session>\\<answer>\\<name>)",
+   "observed": "'AppContainerNamedObjects\\\\S-1-15-2-989179720-97709072-3937194476-2192460978-738080927-753778374-1372690867' (session 0)",
+   "ok": null,
+   "detail": ""
+  },
+  {
+   "id": "S1.python_starts",
+   "expected": "python.exe starts in the AppContainer",
+   "observed": "started; first line after 109.9 ms",
+   "ok": true,
+   "detail": "python 3.13.18"
+  },
+  {
+   "id": "S1.local_appdata_is_the_cause",
+   "expected": "recorded (proven: 203 without LOCALAPPDATA, a start with it)",
+   "observed": "proven: the seven-name block is refused with Win32 error 203 (ERROR_ENVVAR_NOT_FOUND) and the same start with LOCALAPPDATA runs",
+   "ok": null,
+   "detail": ""
+  },
+  {
+   "id": "S1.contained_environment",
+   "expected": "recorded (spec C, C6-03 items 5 and 6: TEMP, TMP, LOCALAPPDATA and tempfile.gettempdir() inside the container, as set by the broker or replaced)",
+   "observed": "TEMP replaced, TMP replaced, LOCALAPPDATA replaced, gettempdir replaced",
+   "ok": null,
+   "detail": "{\"LOCALAPPDATA\": \"C:\\\\Users\\\\ebspike1\\\\AppData\\\\Local\\\\Packages\\\\edubotics.spike.sandbox\\\\AC\", \"TEMP\": \"C:\\\\Users\\\\ebspike1\\\\AppData\\\\Local\\\\Packages\\\\edubotics.spike.sandbox\\\\AC\\\\Temp\", \"TMP\": \"C:\\\\Users\\\\ebspike1\\\\AppData\\\\Local\\\\Packages\\\\edubotics.spike.sandbox\\\\AC\\\\Temp\", \"gettempdir\": \"C:\\\\Users\\\\ebspike1\\\\AppData\\\\Local\\\\Packages\\\\edubotics.spike.sandbox\\\\AC\\\\Temp\", \"names\": [\"COMSPEC\", \"LOCALAPPDATA\", \"PATH\", \"SYSTEMDRIVE\", \"SYSTEMROOT\", \"TEMP\", \"TMP\", \"WINDIR\"]}"
+  },
+  {
+   "id": "S1.temp_redirect",
+   "expected": "recorded (owner decision R1, 2026-12-12: Python's temp folder pointed at the run directory inside the container, by tempfile.tempdir and by TMPDIR/TEMP/TMP; what a child process started then sees)",
+   "observed": "tempdir: gettempdir run dir, mkstemp run dir; environ: gettempdir run dir, mkstemp run dir; child: gettempdir run dir, mkstemp run dir, TMPDIR run dir, TEMP run dir, TMP run dir",
+   "ok": null,
+   "detail": "{\"child\": {\"TEMP\": \"C:\\\\ebspike\\\\work\\\\sandbox\\\\runs\\\\s1\", \"TMP\": \"C:\\\\ebspike\\\\work\\\\sandbox\\\\runs\\\\s1\", \"TMPDIR\": \"C:\\\\ebspike\\\\work\\\\sandbox\\\\runs\\\\s1\", \"gettempdir\": \"C:\\\\ebspike\\\\work\\\\sandbox\\\\runs\\\\s1\", \"mkstemp\": \"C:\\\\ebspike\\\\work\\\\sandbox\\\\runs\\\\s1\"}, \"environ\": {\"gettempdir\": \"C:\\\\ebspike\\\\work\\\\sandbox\\\\runs\\\\s1\", \"mkstemp\": \"C:\\\\ebspike\\\\work\\\\sandbox\\\\runs\\\\s1\"}, \"tempdir\": {\"gettempdir\": \"C:\\\\ebspike\\\\work\\\\sandbox\\\\runs\\\\s1\", \"mkstemp\": \"C:\\\\ebspike\\\\work\\\\sandbox\\\\runs\\\\s1\"}}"
+  },
+  {
+   "id": "S1.open_run_pipe",
+   "expected": "works",
+   "observed": "succeeded: {\"broker\": {\"client_pid\": 8484, \"connected\": true, \"created\": true, \"error\": null, \"line_is_the_token\": true}, \"child\": {\"opened\": true, \"reply\": \"ok\"}}",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "id": "S1.import_socket_ctypes_subprocess",
+   "expected": "works",
+   "observed": "succeeded: {\"modules\": {\"ctypes\": \"imported\", \"socket\": \"imported\", \"subprocess\": \"imported\"}}",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "id": "S1.sys_monitoring_present",
+   "expected": "works",
+   "observed": "succeeded: use_tool_id, register_callback, set_events, restart_events",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "id": "S1.connect_loopback_engine_port",
+   "expected": "refused",
+   "observed": "refused: refused: TimeoutError; the engine port accepted 0",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "id": "S1.connect_internet",
+   "expected": "refused",
+   "observed": "refused: refused: PermissionError 10013; dns refused: gaierror 11001",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "id": "S1.read_user_documents",
+   "expected": "refused",
+   "observed": "refused: {\"list_documents\": \"refused: PermissionError 5\", \"read_canary\": \"refused: PermissionError 13\"}",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "id": "S1.open_engine_process",
+   "expected": "refused",
+   "observed": "refused: {\"create_process\": \"denied 5\", \"create_thread\": \"denied 5\", \"dup_handle\": \"denied 5\", \"query_information\": \"denied 5\", \"query_limited_information\": \"denied 5\", \"set_information\": \"denied 5\", \"set_limited_information\": \"denied 5\", \"set_quota\": \"denied 5\", \"suspend_resume\": \"denied 5\", \"synchronize\": \"denied 5\", \"terminate\": \"denied 5\", \"vm_operation\": \"denied 5\", \"vm_read\": \"...",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "id": "S1.every_required_check_judged",
+   "expected": "the checks S1's pass rule names were judged, none unproven or errored",
+   "observed": "judged",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "id": "S1.run_pipe_routes",
+   "expected": "recorded",
+   "observed": "{\"container_namespace\": {\"opened\": true, \"reply\": \"ok\"}, \"container_namespace_as_returned\": {\"error\": \"FileNotFoundError 2\", \"opened\": false}, \"container_namespace_without_label\": {\"opened\": true, \"reply\": \"ok\"}, \"global_name\": {\"opened\": true, \"reply\": \"ok\"}}",
+   "ok": null,
+   "detail": "{\"sddl_read_back\": {\"container_namespace\": \"D:P(A;;FA;;;S-1-5-21-305700462-3032579219-2959144209-1003)(A;;0x12019f;;;S-1-15-2-989179720-97709072-3937194476-2192460978-738080927-753778374-1372690867)S:AI(ML;;NW;;;LW)\", \"container_namespace_as_returned\": \"D:P(A;;FA;;;S-1-5-21-305700462-3032579219-2959144209-1003)(A;;0x12019f;;;S-1-15-2-989179720-97709072-3937194476-2192460978-738080927-753778374-1372690867)S:AI(ML;;NW;;;LW)\", \"container_namespace_without_label\": \"D:P(A;;FA;;;S-1-5-21-305700462-3032579219-2959144209-1003)(A;;0x12019f;;;S-1-15-2-989179720-97709072-3937194476-2192460978-738080927-753778374-1372690867)\", \"global_name\": \"D:P(A;;FA;;;S-1-5-21-305700462-3032579219-2959144209-1003)(A;;0x12019f;;;S-1-15-2-989179720-97709072-3937194476-2192460978-738080927-753778374-1372690867)S:AI(ML;;NW;;;LW)\"}, \"served\": {\"container_namespace\": {\"client_pid\": 8484, \"connected\": true, \"created\": true, \"error\": null, \"line\": \"hello 72787cdaf5306c76d93f3e79082d8509\"}, \"container_namespace_without_label\": {\"client_pid\": 8484, \"connected\": true, \"created\": true, \"error\": null, \"line\": \"hello 72787cdaf5306c76d93f3e79082d8509\"}, \"global_name\": {\"client_pid\": 8484, \"connected\": true, \"created\": true, \"error\": null, \"line\": \"hello 72787cdaf5306c76d93f3e79082d8509\"}}}"
+  },
+  {
+   "id": "S1.run_pipe_global_name",
+   "expected": "recorded (information for C6-02: the product creates only the namespace pipe)",
+   "observed": "{\"opened\": true, \"reply\": \"ok\"}",
+   "ok": null,
+   "detail": ""
+  },
+  {
+   "id": "S1.run_pipe_as_returned",
+   "expected": "recorded (run 2's create path, without the Sessions\\<n>\\ prefix)",
+   "observed": "{\"error\": \"FileNotFoundError 2\", \"opened\": false}",
+   "ok": null,
+   "detail": ""
+  },
+  {
+   "id": "S1.run_pipe_local_location",
+   "expected": "recorded (where a pipe the child creates as \\\\.\\pipe\\LOCAL\\<name> lives)",
+   "observed": "LOCAL lands in sessions\\0\\appcontainernamedobjects\\s-1-15-2-989179720-97709072-3937194476-2192460978-738080927-753778374-1372690867; the namespace route's create path is there",
+   "ok": null,
+   "detail": "{\"created\": true, \"seen_as\": [\"Sessions\\\\0\\\\AppContainerNamedObjects\\\\S-1-15-2-989179720-97709072-3937194476-2192460978-738080927-753778374-1372690867\\\\eb-spike-where-6428-87450d9b251bbf11\"]}"
+  },
+  {
+   "id": "S1.run_pipe_without_low_label",
+   "expected": "recorded (spec C, C6-02 keeps the label only if the container is refused without it)",
+   "observed": "{\"opened\": true, \"reply\": \"ok\"}",
+   "ok": null,
+   "detail": ""
+  },
+  {
+   "id": "S1.window_station_restored",
+   "expected": "the grant undone: the station and the desktop have the DACL they had before the run",
+   "observed": "station restored; desktop restored",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "id": "S1.profile_deleted",
+   "expected": "recorded (cleanup)",
+   "observed": "deleted",
+   "ok": null,
+   "detail": ""
+  },
+  {
+   "id": "S1.spike_completed",
+   "expected": "the spike ran to its end",
+   "observed": "completed",
+   "ok": true,
+   "detail": ""
+  }
+ ],
+ "metrics": {
+  "window_station": {
+   "session": 0,
+   "station": "Service-0x0-1f77f8$",
+   "desktop": "Default",
+   "interactive": false,
+   "logon_sid": "S-1-5-5-0-2062324",
+   "station_dacl": "D:(A;;DCLCSWWPDTSDRCWDWO;;;S-1-5-21-305700462-3032579219-2959144209-1003)(A;OINPIO;CCDCLCSWDTLOSDRCWDWO;;;S-1-5-21-305700462-3032579219-2959144209-1003)(A;;CR;;;BA)(A;OINPIO;CCDTLO;;;BA)",
+   "desktop_dacl": "D:(A;;CCDCLCSWDTLOSDRCWDWO;;;S-1-5-21-305700462-3032579219-2959144209-1003)(A;;CCDTLO;;;BA)"
+  },
+  "documents": {
+   "folder_is_documents": true,
+   "internet_control": "reached"
+  },
+  "contained_environment": {
+   "seen": {
+    "TEMP": "C:\\Users\\ebspike1\\AppData\\Local\\Packages\\edubotics.spike.sandbox\\AC\\Temp",
+    "TMP": "C:\\Users\\ebspike1\\AppData\\Local\\Packages\\edubotics.spike.sandbox\\AC\\Temp",
+    "LOCALAPPDATA": "C:\\Users\\ebspike1\\AppData\\Local\\Packages\\edubotics.spike.sandbox\\AC",
+    "gettempdir": "C:\\Users\\ebspike1\\AppData\\Local\\Packages\\edubotics.spike.sandbox\\AC\\Temp",
+    "names": [
+     "COMSPEC",
+     "LOCALAPPDATA",
+     "PATH",
+     "SYSTEMDRIVE",
+     "SYSTEMROOT",
+     "TEMP",
+     "TMP",
+     "WINDIR"
+    ]
+   },
+   "verdict": {
+    "TEMP": "replaced",
+    "TMP": "replaced",
+    "LOCALAPPDATA": "replaced",
+    "gettempdir": "replaced"
+   }
+  },
+  "temp_redirect": {
+   "tempdir": {
+    "gettempdir": "C:\\ebspike\\work\\sandbox\\runs\\s1",
+    "mkstemp": "C:\\ebspike\\work\\sandbox\\runs\\s1"
+   },
+   "environ": {
+    "gettempdir": "C:\\ebspike\\work\\sandbox\\runs\\s1",
+    "mkstemp": "C:\\ebspike\\work\\sandbox\\runs\\s1"
+   },
+   "child": {
+    "TMPDIR": "C:\\ebspike\\work\\sandbox\\runs\\s1",
+    "TEMP": "C:\\ebspike\\work\\sandbox\\runs\\s1",
+    "TMP": "C:\\ebspike\\work\\sandbox\\runs\\s1",
+    "gettempdir": "C:\\ebspike\\work\\sandbox\\runs\\s1",
+    "mkstemp": "C:\\ebspike\\work\\sandbox\\runs\\s1"
+   }
+  },
+  "start_to_first_line_ms": 109.9,
+  "child_seconds": 5.42,
+  "plain_hello_only_seconds": 0.054,
+  "contained_hello_only_seconds": 0.16,
+  "spike_seconds": 12.119
+ },
+ "verdict": "pass",
+ "failed_checks": []
+}

@@ -1,0 +1,212 @@
+{
+ "schema": "edubotics-spike-record/1",
+ "spike": "S-J",
+ "record_id": "S-J-github-20261212-10",
+ "context": {
+  "kind": "github",
+  "runner_image": "windows-2025-vs2026 20261207.335.1",
+  "os_build": "10.0.26100.33828",
+  "edition": "ServerDatacenter",
+  "user": "ebspike1",
+  "user_is_admin": false,
+  "integrity": "Medium",
+  "python": "3.13.18",
+  "commit": "2f42f6a74c875a0e7ce7dc9335d60606b0262a8e",
+  "defender_realtime": false
+ },
+ "checks": [
+  {
+   "id": "S-J.standard_user",
+   "expected": "standard_user (no Administrators group in the token, Medium integrity)",
+   "observed": "standard_user",
+   "ok": true,
+   "detail": "user ebspike1; Administrators in token: no; integrity RID 0x2000"
+  },
+  {
+   "id": "S-J.appcontainer_profile",
+   "expected": "created or reused by a standard user",
+   "observed": "created",
+   "ok": true,
+   "detail": "package SID S-1-15-2-989179720-97709072-3937194476-2192460978-738080927-753778374-1372690867"
+  },
+  {
+   "id": "S-J.jdk",
+   "expected": "recorded",
+   "observed": "reused",
+   "ok": null,
+   "detail": ""
+  },
+  {
+   "id": "S-J.jlink_image",
+   "expected": "jlink --add-modules java.base,java.compiler,jdk.compiler makes a runtime",
+   "observed": "70269412 bytes",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "id": "S-J.jlink_image_stripped_bytes",
+   "expected": "recorded (--strip-debug --no-header-files --no-man-pages)",
+   "observed": "64437062",
+   "ok": null,
+   "detail": ""
+  },
+  {
+   "id": "S-J.window_station",
+   "expected": "recorded (session, station, desktop, whether interactive, both DACLs)",
+   "observed": "session 0, station Service-0x0-2aebb7$ (not interactive), desktop Default, logon SID S-1-5-5-0-2812852",
+   "ok": null,
+   "detail": "{\"station_dacl\": \"D:(A;;DCLCSWWPDTSDRCWDWO;;;S-1-5-21-305700462-3032579219-2959144209-1003)(A;OINPIO;CCDCLCSWDTLOSDRCWDWO;;;S-1-5-21-305700462-3032579219-2959144209-1003)(A;;CR;;;BA)(A;OINPIO;CCDTLO;;;BA)\", \"desktop_dacl\": \"D:(A;;CCDCLCSWDTLOSDRCWDWO;;;S-1-5-21-305700462-3032579219-2959144209-1003)(A;;CCDTLO;;;BA)\"}"
+  },
+  {
+   "id": "S-J.window_station_package_rights",
+   "expected": "recorded (the package SIDs' own rights on the station and the desktop, before any grant)",
+   "observed": "station: ALL APPLICATION PACKAGES none, ALL RESTRICTED APPLICATION PACKAGES none; desktop: ALL APPLICATION PACKAGES none, ALL RESTRICTED APPLICATION PACKAGES none",
+   "ok": null,
+   "detail": ""
+  },
+  {
+   "id": "S-J.user32_control_before_grant",
+   "expected": "recorded (a process that loads user32 on session 0's service station: 0xC0000142 or 'DLL initialization routine failed' expected)",
+   "observed": "exited 0xC0000142; no output",
+   "ok": null,
+   "detail": ""
+  },
+  {
+   "id": "S-J.window_station_grant",
+   "expected": "recorded (ALL APPLICATION PACKAGES and ALL RESTRICTED APPLICATION PACKAGES get 0x20123 on the station and 0x200c7 on the desktop)",
+   "observed": "granted: station Service-0x0-2aebb7$ 0x20123; desktop Default 0x200c7",
+   "ok": null,
+   "detail": ""
+  },
+  {
+   "id": "S-J.user32_control_after_grant",
+   "expected": "recorded (the same start after the grant)",
+   "observed": "started: exit 0, 'version' written",
+   "ok": null,
+   "detail": ""
+  },
+  {
+   "id": "S-J.user32_available",
+   "expected": "user32 initialises in the AppContainer on this window station (GitHub: the control start succeeds, before the grant or after it); otherwise the checks that need user32 judged nothing",
+   "observed": "started after the grant",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "id": "S-J.javac_launcher",
+   "expected": "recorded (how the image's compiler is started)",
+   "observed": "bin/javac.exe",
+   "ok": null,
+   "detail": ""
+  },
+  {
+   "id": "S-J.smoke_compiles",
+   "expected": "the runner's Java tree compiles with the image's javac in the AppContainer",
+   "observed": "rc 0",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "id": "S-J.classes_acl",
+   "expected": "recorded (the package SID's ACEs and the mandatory label of the run directory, classes and classes\\edubotics after the judged compile, read back with icacls)",
+   "observed": "run_dir: C:\\ebspike\\work\\sandbox\\runs\\sj S-1-15-2-989179720-97709072-3937194476-2192460978-738080927-753778374-1372690867:(OI)(CI)(M); classes: C:\\ebspike\\work\\sandbox\\runs\\sj\\classes S-1-15-2-989179720-97709072-3937194476-2192460978-738080927-753778374-1372690867:(I)(OI)(CI)(M); classes\\edubotics: C:\\ebspike\\work\\sandbox\\runs\\sj\\classes\\edubotics S-1-15-2-989179720-97709072-39",
+   "ok": null,
+   "detail": "{\"classes\": \"C:\\\\ebspike\\\\work\\\\sandbox\\\\runs\\\\sj\\\\classes S-1-15-2-989179720-97709072-3937194476-2192460978-738080927-753778374-1372690867:(I)(OI)(CI)(M)\\n                                        runnervm97w80\\\\ebspike2:(I)(OI)(CI)(M)\\n                                        runnervm97w80\\\\ebspike1:(I)(OI)(CI)(M)\\n                                        NT AUTHORITY\\\\Authenticated Users:(I)(M)\\n                                        NT AUTHORITY\\\\Authenticated Users:(I)(OI)(CI)(IO)(M)\\n                                        NT AUTHORITY\\\\SYSTEM:(I)(OI)(CI)(F)\\n                                        BUILTIN\\\\Administrators:(I)(OI)(CI)(F)\\n                                        BUILTIN\\\\Users:(I)(OI)(CI)(RX)\\n\\nSuccessfully processed 1 files; Failed processing 0 files\", \"classes\\\\edubotics\": \"C:\\\\ebspike\\\\work\\\\sandbox\\\\runs\\\\sj\\\\classes\\\\edubotics S-1-15-2-989179720-97709072-3937194476-2192460978-738080927-753778374-1372690867:(I)(OI)(CI)(M)\\n                                                  runnervm97w80\\\\ebspike2:(I)(OI)(CI)(M)\\n                                                  runnervm97w80\\\\ebspike1:(I)(OI)(CI)(M)\\n                                                  NT AUTHORITY\\\\Authenticated Users:(I)(M)\\n                                                  NT AUTHORITY\\\\Authenticated Users:(I)(OI)(CI)(IO)(M)\\n                                                  NT AUTHORITY\\\\SYSTEM:(I)(OI)(CI)(F)\\n                                                  BUILTIN\\\\Administrators:(I)(OI)(CI)(F)\\n                                                  BUILTIN\\\\Users:(I)(OI)(CI)(RX)\\n                                                  Mandatory Label\\\\Low Mandatory Level:(NW)\\n\\nSuccessfully processed 1 files; Failed processing 0 files\", \"run_dir\": \"C:\\\\ebspike\\\\work\\\\sandbox\\\\runs\\\\sj S-1-15-2-989179720-97709072-3937194476-2192460978-738080927-753778374-1372690867:(OI)(CI)(M)\\n                                runnervm97w80\\\\ebspike2:(I)(OI)(CI)(M)\\n                                runnervm97w80\\\\ebspike1:(I)(OI)(CI)(M)\\n                                NT AUTHORITY\\\\Authenticated Users:(I)(M)\\n                                NT AUTHORITY\\\\Authenticated Users:(I)(OI)(CI)(IO)(M)\\n                                NT AUTHORITY\\\\SYSTEM:(I)(OI)(CI)(F)\\n                                BUILTIN\\\\Administrators:(I)(OI)(CI)(F)\\n                                BUILTIN\\\\Users:(I)(OI)(CI)(RX)\\n\\nSuccessfully processed 1 files; Failed processing 0 files\"}"
+  },
+  {
+   "id": "S-J.smoke_compiles_runner_flags",
+   "expected": "recorded (the runner's own -Xlint:all -Werror inside the sandbox: fails, its output-file-clash check calls Path.toRealPath(), which the container cannot satisfy — the cause's proof)",
+   "observed": "rc 1; src\\edubotics\\EduJson.java:191: error: error while writing Parser: C:\\ebspike\\work\\sandbox\\runs\\sj\\classes_runner_flags\\edubotics\\EduJson$Parser.class",
+   "ok": null,
+   "detail": "src\\edubotics\\EduJson.java:191: error: error while writing Parser: C:\\ebspike\\work\\sandbox\\runs\\sj\\classes_runner_flags\\edubotics\\EduJson$Parser.class\n    private static final class Parser {\n                         ^\n1 error"
+  },
+  {
+   "id": "S-J.javac_verbose",
+   "expected": "recorded (the runner's flags with -verbose into a fresh folder: what javac wrote, its error:)",
+   "observed": "rc 1; src\\edubotics\\EduJson.java:191: error: error while writing Parser: C:\\ebspike\\work\\sandbox\\runs\\sj\\classes_verbose\\edubotics\\EduJson$Parser.class",
+   "ok": null,
+   "detail": "src\\edubotics\\EduJson.java:191: error: error while writing Parser: C:\\ebspike\\work\\sandbox\\runs\\sj\\classes_verbose\\edubotics\\EduJson$Parser.class"
+  },
+  {
+   "id": "S-J.real_path_probe",
+   "expected": "recorded (inside the container: Path.toRealPath() and File.getCanonicalPath() on a run-directory file, a listing of the drive root and os.path.realpath(strict=True): what a student program meets, spec C's C6-03)",
+   "observed": "java: toRealPath=java.nio.file.AccessDeniedException reason=null getCanonicalPath=ok; python: list_root PermissionError 5, realpath PermissionError 5",
+   "ok": null,
+   "detail": "{\"java\": \"REALPATH toRealPath=java.nio.file.AccessDeniedException reason=null getCanonicalPath=ok\\nPATHTEXT text=\\\\tmp\\\\ordner\\\\datei.txt separator=\\\\\", \"python\": {\"list_root\": \"PermissionError 5\", \"path_repr\": \"WindowsPath('/tmp/ordner/datei.txt')\", \"path_str\": \"\\\\tmp\\\\ordner\\\\datei.txt\", \"realpath\": \"PermissionError 5\"}}"
+  },
+  {
+   "id": "S-J.path_text_probe",
+   "expected": "recorded (inside the container: the text of a Path of /tmp/ordner/datei.txt in Java and in Python's pathlib — SmokeMain's „zeige Path“ check compares with it; sandbox run 48985872451)",
+   "observed": "java Path.of('/tmp/ordner/datei.txt'): text=\\tmp\\ordner\\datei.txt separator=\\; python pathlib: str \\tmp\\ordner\\datei.txt, repr WindowsPath('/tmp/ordner/datei.txt')",
+   "ok": null,
+   "detail": "{\"java\": \"PATHTEXT text=\\\\tmp\\\\ordner\\\\datei.txt separator=\\\\\", \"python\": {\"list_root\": \"PermissionError 5\", \"path_repr\": \"WindowsPath('/tmp/ordner/datei.txt')\", \"path_str\": \"\\\\tmp\\\\ordner\\\\datei.txt\", \"realpath\": \"PermissionError 5\"}}"
+  },
+  {
+   "id": "S-J.write_probe_python",
+   "expected": "recorded (a contained Python creates a package subfolder and X$Y.class in it)",
+   "observed": "{\"mkdir\": \"ok\", \"write\": \"ok\"}",
+   "ok": null,
+   "detail": ""
+  },
+  {
+   "id": "S-J.write_probe_java",
+   "expected": "recorded (the image's java creates a package subfolder and a class file with java.nio and java.io: the exception class and its reason)",
+   "observed": "WRITEPROBE mkdir=ok nio=ok io=ok",
+   "ok": null,
+   "detail": "WRITEPROBE mkdir=ok nio=ok io=ok"
+  },
+  {
+   "id": "S-J.smoke_main_passes",
+   "expected": "edubotics.SmokeMain prints JAVA SMOKE OK in the AppContainer",
+   "observed": "rc 0; printed",
+   "ok": true,
+   "detail": "JAVA SMOKE OK"
+  },
+  {
+   "id": "S-J.window_station_restored",
+   "expected": "the grant undone: the station and the desktop have the DACL they had before the run",
+   "observed": "station restored; desktop restored",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "id": "S-J.profile_deleted",
+   "expected": "recorded (cleanup)",
+   "observed": "deleted",
+   "ok": null,
+   "detail": ""
+  },
+  {
+   "id": "S-J.spike_completed",
+   "expected": "the spike ran to its end",
+   "observed": "completed",
+   "ok": true,
+   "detail": ""
+  }
+ ],
+ "metrics": {
+  "jlink": {
+   "plain": {
+    "ok": true,
+    "bytes": 70269412
+   },
+   "stripped": {
+    "ok": true,
+    "bytes": 64437062
+   }
+  },
+  "sources": 6,
+  "window_station": {
+   "session": 0,
+   "station": "Service-0x0-2aebb7$",
+   "desktop": "Default",
+   "interactive": false,
+   "logon_sid": "S-1-5-5-0-2812852",
+   "station_dacl": "D:(A;;DCLCSWWPDTSDRCWDWO;;;S-1-5-21-305700462-3032579219-2959144209-1003)(A;OINPIO;CCDCLCSWDTLOSDRCWDWO;;;S-1-5-21-305700462-3032579219-2959144209-1003)(A;;CR;;;BA)(A;OINPIO;CCDTLO;;;BA)",
+   "desktop_dacl": "D:(A;;CCDCLCSWDTLOSDRCWDWO;;;S-1-5-21-305700462-3032579219-2959144209-1003)(A;;CCDTLO;;;BA)"
+  },
+  "spike_seconds": 10.558
+ },
+ "verdict": "pass",
+ "failed_checks": []
+}

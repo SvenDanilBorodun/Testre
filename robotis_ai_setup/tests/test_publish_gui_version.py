@@ -224,7 +224,7 @@ class W6Steps(unittest.TestCase):
             "RAILWAY_LOG": str(rlog),
         }
         full.update(env)
-        r = subprocess.run(["bash", "-c", self.steps[step]["run"]], env=full,
+        r = subprocess.run(["bash", "-e", "-c", self.steps[step]["run"]], env=full,
                            capture_output=True, text=True, timeout=60)
         outputs = dict(line.split("=", 1) for line in out.read_text(encoding="utf-8").splitlines() if "=" in line)
         calls = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]

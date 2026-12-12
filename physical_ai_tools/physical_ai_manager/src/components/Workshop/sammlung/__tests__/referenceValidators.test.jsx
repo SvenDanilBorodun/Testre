@@ -9,6 +9,7 @@
 
 import { describe, it, expect, beforeAll, beforeEach, afterEach } from 'vitest';
 import * as Blockly from 'blockly/core';
+import { BLOCKLY_TEST_INJECT_OPTIONS } from '../../__tests__/blocklyTestInject';
 import 'blockly/blocks';
 import * as De from 'blockly/msg/de';
 import { registerTrajectoryBlocks } from '../../blocks/trajectories';
@@ -55,7 +56,7 @@ beforeAll(() => {
 beforeEach(() => {
   host = document.createElement('div');
   document.body.appendChild(host);
-  ws = Blockly.inject(host, {});
+  ws = Blockly.inject(host, { ...BLOCKLY_TEST_INJECT_OPTIONS });
   provider = createSammlungProvider({ trajectories: { status: 'ready', items: [] } });
   dispose = attachAssetReferenceValidators(ws, { current: provider });
 });

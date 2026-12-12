@@ -22,6 +22,7 @@
 // assertions vacuous.
 
 import * as Blockly from 'blockly/core';
+import { BLOCKLY_TEST_INJECT_OPTIONS } from '../../__tests__/blocklyTestInject';
 import 'blockly/blocks';
 import * as De from 'blockly/msg/de';
 import { registerProcedureCallArgumentFix } from '../procedures';
@@ -55,7 +56,7 @@ beforeAll(async () => {
 beforeEach(() => {
   const host = document.createElement('div');
   document.body.appendChild(host);
-  workspace = Blockly.inject(host, {});
+  workspace = Blockly.inject(host, { ...BLOCKLY_TEST_INJECT_OPTIONS });
 });
 
 afterEach(() => {

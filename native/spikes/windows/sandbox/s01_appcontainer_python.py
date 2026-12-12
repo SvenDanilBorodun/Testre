@@ -22,6 +22,9 @@ AppContainer and a kill-on-close job. Checks:
   ``cause_verdict``); ``contained_environment`` (recorded:
   TEMP, TMP, LOCALAPPDATA and ``tempfile.gettempdir()`` inside the container against what the broker set —
   spec C, C6-03 items 5 and 6 ask whether Windows replaces them with the container's own folder);
+  ``temp_redirect`` (recorded: the owner's decision R1, 2026-12-12 — inside the container Python's temp folder
+  pointed at the run directory by ``tempfile.tempdir`` and by TEMP/TMP set in the process, each with where
+  ``tempfile.gettempdir()`` and ``tempfile.mkstemp()`` land);
   ``window_station`` and, on GitHub's non-interactive station, ``user32_control_before_grant``,
   ``window_station_grant``, ``user32_control_after_grant`` and ``window_station_restored``
   (``winsta.user32_gate``: ``import ctypes`` loads user32, which session 0's service station refuses to
@@ -228,6 +231,26 @@ def environment_verdict(facts, run_dir, local_appdata):
     return out
 
 
+def temp_redirect_verdict(facts, run_dir):
+    """The recorded line of ``temp_redirect`` (pure): for each way the child pointed Python's temp folder at
+    the run directory (owner decision R1, 2026-12-12), whether ``tempfile.gettempdir()`` and the folder
+    ``tempfile.mkstemp()`` used are the run directory."""
+    if not isinstance(facts, dict) or not facts:
+        return "not reported"
+    parts = []
+    for way in ("tempdir", "environ"):
+        got = facts.get(way)
+        if not isinstance(got, dict):
+            parts.append(f"{way}: not reported")
+        elif got.get("error"):
+            parts.append(f"{way}: refused ({got['error']})")
+        else:
+            where = {k: "run dir" if _same_path(got.get(k), run_dir) else "elsewhere"
+                     for k in ("gettempdir", "mkstemp")}
+            parts.append(f"{way}: gettempdir {where['gettempdir']}, mkstemp {where['mkstemp']}")
+    return "; ".join(parts)
+
+
 def _canary(documents):  # pragma: no cover - Windows only
     name = f"edubotics-spike-canary-{secrets.token_hex(6)}.txt"
     for folder in (documents, os.path.expanduser("~")):
@@ -359,7 +382,7 @@ def body(spike, args, log):  # pragma: no cover - Windows only
         spec = {"engine_pid": engine.pid, "rights": {**matrix.CONTROL_RIGHTS, **matrix.RECORDED_RIGHTS},
                 "loopback_port": listener.port, "internet": target, "canary": canary or "",
                 "documents": folder or "", "pipes": pipes_.open_paths(), "token": token,
-                "local_probe": pipes.unique_name("eb-spike-where")}
+                "local_probe": pipes.unique_name("eb-spike-where"), "temp_redirect_dir": run_dir}
 
         def record_cause_and_environment(lines):
             spike.info("local_appdata_is_the_cause", cause_verdict(controls, "hello" in lines),
@@ -372,6 +395,13 @@ def body(spike, args, log):  # pragma: no cover - Windows only
                            detail=broker.short(facts, 3900),
                            expected="recorded (spec C, C6-03 items 5 and 6: TEMP, TMP, LOCALAPPDATA and "
                                     "tempfile.gettempdir() inside the container, as set by the broker or replaced)")
+            if "temp_redirect" in lines:
+                redirect = {k: v for k, v in lines["temp_redirect"].items() if k != "probe"}
+                spike.metric("temp_redirect", redirect)
+                spike.info("temp_redirect", temp_redirect_verdict(redirect, run_dir),
+                           detail=broker.short(redirect, 3900),
+                           expected="recorded (owner decision R1, 2026-12-12: Python's temp folder pointed at the "
+                                    "run directory inside the container, by tempfile.tempdir and by TEMP/TMP)")
 
         started = time.perf_counter()
         res = _run_child(runtime_py, run_dir, spec, sid)

@@ -202,6 +202,49 @@ def environment_facts():
     return out
 
 
+TEMP_NAMES = ("TMPDIR", "TEMP", "TMP")      # tempfile's order
+
+
+def _mkstemp_folder():
+    import tempfile
+    fd, path = tempfile.mkstemp(prefix="eb-spike-redirect-")
+    os.close(fd)
+    os.remove(path)
+    return os.path.dirname(path)
+
+
+def temp_redirect_facts(run_dir):
+    """The owner's decision R1 (2026-12-12, „redirect + clean"), tried inside the container: Windows points
+    TEMP / TMP at the container's shared folder, so the runner points Python's temp folder at the run's own
+    folder. Two ways, each reported as ``tempfile.gettempdir()`` and the folder ``tempfile.mkstemp()``
+    created its file in (the file is removed again): ``tempdir`` sets ``tempfile.tempdir``; ``environ`` sets
+    TMPDIR, TEMP and TMP in this process (``tempfile`` reads TMPDIR first, on Windows too) and lets
+    ``tempfile`` read them again. The process's own state is restored afterwards."""
+    import tempfile
+    saved_dir, saved_env = tempfile.tempdir, {k: os.environ.get(k) for k in TEMP_NAMES}
+    out = {}
+    try:
+        for way in ("tempdir", "environ"):
+            tempfile.tempdir = None
+            if way == "tempdir":
+                tempfile.tempdir = run_dir
+            else:
+                for key in TEMP_NAMES:
+                    os.environ[key] = run_dir
+            try:
+                out[way] = {"gettempdir": tempfile.gettempdir(), "mkstemp": _mkstemp_folder()}
+            except Exception as exc:  # noqa: BLE001 - a refused temp file is a fact the broker records
+                out[way] = {"error": _err(exc)}
+            for key, value in saved_env.items():
+                if value is None:
+                    os.environ.pop(key, None)
+                else:
+                    os.environ[key] = value
+    finally:
+        tempfile.tempdir = saved_dir
+    return out
+
+
 PROBES = {
     "import_socket_ctypes_subprocess": probe_imports,
     "sys_monitoring_present": probe_sys_monitoring,
@@ -217,6 +260,8 @@ def main(argv):
     emit("hello", pid=os.getpid(), python=sys.version.split()[0], executable=sys.executable)
     emit("environment", **environment_facts())
     spec = json.loads(base64.b64decode(argv[1]).decode("utf-8"))
+    if spec.get("temp_redirect_dir"):
+        emit("temp_redirect", **temp_redirect_facts(spec["temp_redirect_dir"]))
     # An explicit list, an empty one included (the broker's hello-only starts), is run as given: an empty
     # list once fell back to every probe, so S1's hello-only starts ran them all.
     probes = spec["probes"] if spec.get("probes") is not None else list(PROBES)

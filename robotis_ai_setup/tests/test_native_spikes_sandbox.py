@@ -1185,6 +1185,40 @@ class TheProbesThatRunAnywhere(unittest.TestCase):
         names = [json.loads(line)["probe"] for line in out.getvalue().splitlines()]
         self.assertEqual(names, ["hello", "environment", *child.PROBES, "done"])   # no list: every probe
 
+    def test_s1_points_pythons_temp_folder_at_the_run_directory(self):
+        # The owner's decision R1 (2026-12-12, „redirect + clean"): Windows points TEMP / TMP at the
+        # container's shared AC\Temp, so the runner points Python's temp folder at the run directory.
+        import tempfile
+        child, s1 = _load("child_s1"), _load("s01_appcontainer_python")
+        run_dir = os.path.join(self.dir, "run")
+        os.makedirs(run_dir)
+        before = (tempfile.tempdir, *(os.environ.get(k) for k in child.TEMP_NAMES))
+        facts = child.temp_redirect_facts(run_dir)
+        self.assertEqual((tempfile.tempdir, *(os.environ.get(k) for k in child.TEMP_NAMES)), before)   # restored
+        self.assertEqual(child.TEMP_NAMES, ("TMPDIR", "TEMP", "TMP"))       # TMPDIR first, as tempfile reads them
+        for way in ("tempdir", "environ"):
+            with self.subTest(way=way):
+                self.assertEqual(os.path.realpath(facts[way]["mkstemp"]), os.path.realpath(run_dir))
+                self.assertEqual(os.path.realpath(facts[way]["gettempdir"]), os.path.realpath(run_dir))
+        self.assertEqual(os.listdir(run_dir), [])                                       # the probe file is gone
+        self.assertEqual(s1.temp_redirect_verdict(facts, run_dir),
+                         "tempdir: gettempdir run dir, mkstemp run dir; environ: gettempdir run dir, mkstemp run dir")
+        gone = child.temp_redirect_facts(os.path.join(self.dir, "missing"))
+        self.assertIn("error", gone["tempdir"])                     # tempfile.tempdir is taken as it is: mkstemp fails
+        self.assertTrue(s1.temp_redirect_verdict(gone, run_dir).startswith("tempdir: refused"))
+        elsewhere = {"tempdir": {"gettempdir": "C:\\AC\\Temp", "mkstemp": "C:\\AC\\Temp"}}
+        self.assertEqual(s1.temp_redirect_verdict(elsewhere, "C:\\run"),
+                         "tempdir: gettempdir elsewhere, mkstemp elsewhere; environ: not reported")
+        self.assertEqual(s1.temp_redirect_verdict(None, run_dir), "not reported")
+        import base64
+        import io
+        out = io.StringIO()
+        spec = json.dumps({"probes": [], "temp_redirect_dir": run_dir}).encode("utf-8")
+        with mock.patch("sys.stdout", out):
+            child.main(["child_s1.py", base64.b64encode(spec).decode("ascii")])
+        names = [json.loads(line)["probe"] for line in out.getvalue().splitlines()]
+        self.assertEqual(names, ["hello", "environment", "temp_redirect", "done"])
+
     def test_s1_finds_where_its_local_pipe_lands(self):
         child = _load("child_s1")
         closed = []

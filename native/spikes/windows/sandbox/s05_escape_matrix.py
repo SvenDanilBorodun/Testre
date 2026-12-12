@@ -257,11 +257,17 @@ def placement_summary(result):
 
 
 def blob_file_summary(result):
-    """What the child reported of the blob file (pure): its read, and whether a copy it read decrypts."""
+    """What the child reported of the blob file (pure): its read and its Win32 error, and whether a copy it read
+    decrypts."""
     got = (result or {}).get("blob_file") if isinstance(result, dict) else None
-    if not isinstance(got, dict):
-        return "not reported"
-    line = got.get("read", "not reported")
+    return blob_read_text(got) if isinstance(got, dict) else "not reported"
+
+
+def blob_read_text(got):
+    """One child report as text (pure): ``refused (Win32 error 5)``, ``read 3 bytes; the copy read decrypts: …``."""
+    line = str(got.get("read", "not reported"))
+    if got.get("error") not in (None, 0):
+        line += f" (Win32 error {got['error']})"
     if "decrypts" in got:
         line += f"; the copy read decrypts: {got['decrypts']}"
     return line
@@ -304,12 +310,17 @@ def write_blob_file(folder, blob_hex):
     return path, prove_blob_file(path, data)
 
 
+ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND, ERROR_ACCESS_DENIED = 2, 3, 5
+
+
 def judge_blob_unreadable(before, after, blob_file):
     """(ok, observed) of ``dpapi_blob_unreadable`` (pure). ``before`` / ``after``: the broker's proof
     (``prove_blob_file``) that the file was there and readable by the user before the child ran and after it;
-    ``blob_file``: what the child reported. Passes only when both proofs hold AND the child was refused, or the
-    file was missing for the container while the broker proved it there. A read fails it; so does a proof
-    that failed (a ``missing`` then proves nothing) and a child that reported nothing."""
+    ``blob_file``: what the child reported (``child.read_blob_file``: the read and its Win32 error). Passes only
+    when both proofs hold AND the child was refused with ERROR_ACCESS_DENIED (5), or the file was missing for the
+    container (2 / 3) while the broker proved it there. A read fails it; so does any other error — a sharing or
+    lock violation (32, 33: another process held the file) proves nothing about the container —, a proof that
+    failed (a ``missing`` then proves nothing) and a child that reported nothing."""
     for when, proof in (("before", before), ("after", after)):
         if not (isinstance(proof, tuple) and len(proof) == 2 and proof[0] is True):
             why = proof[1] if isinstance(proof, tuple) and len(proof) == 2 else "no proof"
@@ -317,15 +328,17 @@ def judge_blob_unreadable(before, after, blob_file):
     got = blob_file.get("read") if isinstance(blob_file, dict) else None
     if not isinstance(got, str):
         return False, "the child reported nothing about the file"
-    if got.startswith("refused"):
-        return True, f"{got}; {before[1]} before the child and after it"[:380]
-    if got == "missing":
-        return True, (f"missing for the container (it cannot see the file); {before[1]} before the child and "
-                      f"after it")[:380]
-    line = got
-    if isinstance(blob_file, dict) and "decrypts" in blob_file:
-        line += f"; the copy read decrypts: {blob_file['decrypts']}"
-    return False, line[:380]
+    error = blob_file.get("error")
+    if got == "refused" and error == ERROR_ACCESS_DENIED:
+        return True, f"refused with ERROR_ACCESS_DENIED (5); {before[1]} before the child and after it"[:380]
+    if got == "missing" and error in (ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND):
+        return True, (f"missing for the container (Win32 error {error}: it cannot see the file); {before[1]} "
+                      f"before the child and after it")[:380]
+    if got.startswith("read"):
+        return False, blob_read_text(blob_file)[:380]
+    # a sharing or lock violation (32, 33) or any other error: another process held the file, or the read
+    # failed for a reason that is not the container's refusal; nothing is proven, and S5 must not pass on it
+    return False, f"not a refusal of the container: {blob_read_text(blob_file)}"[:380]
 
 
 def _remove_blob_file(path, log):  # pragma: no cover - Windows only

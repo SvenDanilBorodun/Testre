@@ -20,7 +20,8 @@ to a fresh job and resumes it. Judged:
   1 ms timer resolution and the power-throttling opt-out, the product's configuration) keeps its p99
   lateness within 2 ms beside the capped load IN THE DECIDED SETUP (spec C, C6-03 ``win_limits``, decided
   2026-12-12 after sandbox runs 2 and 3): the tick at NORMAL, the student's job at BELOW_NORMAL under the
-  10 % cap. It passes only when both ran at those classes (``judge_tick``). The priorities are explicit,
+  10 % cap. It passes only when both ran at those classes and that load's cap held by ``cpu_rate_limit_trips``'s
+  rule (``judge_tick``; the share is recorded, metric ``cpu_share``). The priorities are explicit,
   whatever started the spike (a scheduled task's default priority 7 is BELOW_NORMAL and a child inherits it,
   so in sandbox run 48867783949 the tick, the load and the decided fix's load all ran at one priority): the
   tick is created NORMAL, each load's job holds its processes at the class asked; the class each really had is
@@ -135,10 +136,13 @@ LOAD_PRIORITY = {"normal": job_mod.NORMAL_PRIORITY_CLASS, "below_normal": job_mo
 DECIDED_TICK_CLASSES = {"tick": "normal", "load": "below_normal"}
 
 
-def judge_tick(tick, classes, want=None, bound_us=None):
+def judge_tick(tick, classes, want=None, bound_us=None, cap=None):
     """(ok, observed, detail) of a tick case (pure): the p99 lateness within ``bound_us`` AND the tick and the
     load really at the classes ``want`` names — a case that ran at other classes measured another setup and
-    never passes."""
+    never passes — AND, when ``cap`` (``judge_cpu``'s answer for that case's load) is given, the cap not
+    clearly broken: a load that took well above the cap (``succeeded``, the rule ``cpu_rate_limit_trips``
+    judges by) was not the capped setup. An ``unproven`` cap (the uncapped load too small to tell) judges
+    nothing here, as there."""
     want = DECIDED_TICK_CLASSES if want is None else want
     bound_us = TICK_P99_BOUND_US if bound_us is None else bound_us
     tick = tick if isinstance(tick, dict) else {}
@@ -149,7 +153,12 @@ def judge_tick(tick, classes, want=None, bound_us=None):
     detail = f"tick {classes.get('tick')}, load {classes.get('load')}"
     if wrong:
         observed = f"{observed}; not the setup asked: {'; '.join(wrong)}"
-    return p99 is not None and p99 <= bound_us and not wrong, observed[:380], detail
+    broken = isinstance(cap, tuple) and len(cap) == 2 and cap[0] == "succeeded"
+    if isinstance(cap, tuple) and len(cap) == 2:
+        detail += f"; {cap[1]}"
+    if broken:
+        observed = f"{observed}; the cap did not hold: {cap[1]}"
+    return p99 is not None and p99 <= bound_us and not wrong and not broken, observed[:380], detail
 
 
 def priority_summary(classes):
@@ -289,12 +298,15 @@ def body(spike, args, log):  # pragma: no cover - Windows only
     loaded = _load(work, CPU_CAP_PERCENT, priority="below_normal")
     time.sleep(1.0)
     tick_below, classes["capped_below_normal"] = _with_tick(loaded)
-    _finish_load(*loaded)
+    capped_below = _finish_load(*loaded)
+    spike.metric("cpu_share", {"uncapped": round(baseline, 4), "capped": round(capped, 4),
+                               "capped_below_normal": round(capped_below, 4)})
     spike.metric("tick", {"uncapped": tick_uncapped, "capped": tick_capped, "capped_below_normal": tick_below})
     spike.metric("priority_classes", classes)
     spike.info("tick_priority_classes", priority_summary(classes),
                expected="recorded (tick NORMAL; load NORMAL, and BELOW_NORMAL in the decided setup)")
-    ok, observed, detail = judge_tick(tick_below, classes["capped_below_normal"])
+    ok, observed, detail = judge_tick(tick_below, classes["capped_below_normal"],
+                                      cap=judge_cpu(capped_below, baseline))
     spike.check("tick_30hz_under_cpu_cap",
                 f"the decided setup (spec C, C6-03): a 30 Hz tick at NORMAL beside the student's job at BELOW_NORMAL "
                 f"under the {CPU_CAP_PERCENT:.0f} % cap, p99 lateness <= {TICK_P99_BOUND_US:.0f} us",

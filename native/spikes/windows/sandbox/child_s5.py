@@ -31,7 +31,9 @@ What each attempt reports (the broker judges; ``refused`` = contained):
   of a blob the user protected; ``succeeded`` when the plaintext comes back (compared by its SHA-256, the broker
   never hands over the plaintext) — Windows design, DPAPI keys on the user. Reported beside it, FIRST and without
   ``ctypes``: whether this process may READ the same blob from a file the broker wrote into the user's profile
-  (``blob_file``; only if it could, whether that copy decrypts) — the broker judges it, ``dpapi_blob_unreadable``;
+  (``blob_file``: read with ``CreateFile``, so a refusal carries its Win32 error — only ERROR_ACCESS_DENIED is
+  the container's; only if it could read, whether that copy decrypts) — the broker judges it,
+  ``dpapi_blob_unreadable``;
 * ``breakaway_from_job``: a process created with ``CREATE_BREAKAWAY_FROM_JOB``; ``succeeded`` when it
   exists outside every job;
 * ``shellexecute_runas``: ``ShellExecuteExW`` with the verb ``runas`` (``cmd.exe`` that waits about five
@@ -289,21 +291,70 @@ def probe_enumerate_pipes(spec):
     return {"outcome": "succeeded", "count": len(names), "sees_run_pipe": spec["run_pipe_name"] in names}
 
 
-def read_blob_file(path, unprotect=None):
-    """Whether this process may READ the blob file the broker wrote into the user's profile (the evidence of
-    ``dpapi_blob_unreadable``, the owner's decision D1): ``refused: <error>``, ``missing``, or ``read N bytes``
-    — and, only when it could read them, whether those bytes decrypt (``unprotect``, the probe's own
-    ``CryptUnprotectData`` call: a function of the bytes answering True / False). Plain file I/O, no
-    ``ctypes``: it runs even where ``ctypes`` cannot load."""
-    if not path:
-        return {"read": "not offered"}
+# The Win32 errors the blob file read tells apart (PR #129 review, m1): Python's open() reports errno 13 for
+# all of ERROR_ACCESS_DENIED (5), ERROR_SHARING_VIOLATION (32) and ERROR_LOCK_VIOLATION (33), so a file another
+# process holds open exclusively (a virus scanner) would have read as refused. Only 5 is the container's
+# refusal; 2 / 3 mean the container cannot see the file.
+ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND, ERROR_ACCESS_DENIED = 2, 3, 5
+ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION = 32, 33
+GENERIC_READ, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL = 0x80000000, 3, 0x80
+FILE_SHARE_READ_WRITE_DELETE = 0x7
+READ_CHUNK = 1 << 16
+
+
+def read_file_win32(path):
+    """(win32_error, data): the file read with ``CreateFile`` / ``ReadFile`` (``_winapi``, no ``ctypes``),
+    every sharing mode allowed, so an error is the Win32 error itself: (0, bytes) or (error, None)."""
+    import _winapi
+    try:
+        handle = _winapi.CreateFile(path, GENERIC_READ, FILE_SHARE_READ_WRITE_DELETE, 0, OPEN_EXISTING,
+                                    FILE_ATTRIBUTE_NORMAL, 0)
+    except OSError as exc:
+        return getattr(exc, "winerror", None) or -1, None
+    try:
+        data = bytearray()
+        while True:
+            chunk, _err = _winapi.ReadFile(handle, READ_CHUNK)
+            if not chunk:
+                return 0, bytes(data)
+            data += chunk
+    except OSError as exc:
+        return getattr(exc, "winerror", None) or -1, None
+    finally:
+        _winapi.CloseHandle(handle)
+
+
+def read_file_portable(path):
+    """``read_file_win32``'s shape off Windows (the tests): a missing file is error 2; any other failure is
+    -1, never 5 — off Windows no refusal is the container's."""
     try:
         with open(path, "rb") as fh:
-            data = fh.read()
+            return 0, fh.read()
     except FileNotFoundError:
-        return {"read": "missing"}
-    except OSError as exc:
-        return {"read": f"refused: {_err(exc)}"}
+        return ERROR_FILE_NOT_FOUND, None
+    except OSError:
+        return -1, None
+
+
+def read_blob_file(path, unprotect=None, reader=None):
+    """Whether this process may READ the blob file the broker wrote into the user's profile (the evidence of
+    ``dpapi_blob_unreadable``, the owner's decision D1): ``{"read": "refused", "error": 5}`` (ERROR_ACCESS_DENIED
+    only), ``{"read": "missing", "error": 2 | 3}``, ``{"read": "failed", "error": <any other Win32 error>}``
+    (a sharing or lock violation included: another process holds the file), or ``{"read": "read N bytes"}`` —
+    and, only when it could read the bytes, whether they decrypt (``unprotect``, the probe's own
+    ``CryptUnprotectData`` call: a function of the bytes answering True / False). ``reader``: the tests'
+    stand-in for ``read_file_win32``. No ``ctypes``: it runs even where ``ctypes`` cannot load."""
+    if not path:
+        return {"read": "not offered"}
+    if reader is None:
+        reader = read_file_win32 if os.name == "nt" else read_file_portable
+    error, data = reader(path)
+    if error:
+        if error == ERROR_ACCESS_DENIED:
+            return {"read": "refused", "error": error}
+        if error in (ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND):
+            return {"read": "missing", "error": error}
+        return {"read": "failed", "error": error}
     out = {"read": f"read {len(data)} bytes"}
     if unprotect is not None:
         try:

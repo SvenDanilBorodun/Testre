@@ -827,8 +827,27 @@ class TheJudgementsHoldTheirContract(unittest.TestCase):
         self.assertNotIn("'tick_30hz_capped_below_normal'", checks)
         judged = [c for c in ast.walk(body) if isinstance(c, ast.Call) and ast.unparse(c.func) == "judge_tick"]
         self.assertEqual(sorted(ast.unparse(c) for c in judged),
-                         ["judge_tick(tick_below, classes['capped_below_normal'])",
+                         ["judge_tick(tick_below, classes['capped_below_normal'], "
+                          "cap=judge_cpu(capped_below, baseline))",
                           "judge_tick(tick_capped, classes['capped'], want={'tick': 'normal', 'load': 'normal'})"])
+        # review of PR #129 (nit): the below-normal load's own cap is judged by cpu_rate_limit_trips' rule and its
+        # share recorded; a load that clearly broke the cap was not the decided setup
+        held = s3.judge_cpu(0.102, 0.966)
+        broke = s3.judge_cpu(0.40, 0.966)
+        small = s3.judge_cpu(0.40, 0.20)
+        self.assertEqual((held[0], broke[0], small[0]), ("refused", "succeeded", "unproven"))
+        fast = {"p99_us": 600.2, "max_us": 799.6}
+        ok, observed, detail = s3.judge_tick(fast, decided, cap=held)
+        self.assertEqual((ok, observed), (True, "p99 600.2 us, max 799.6 us"))
+        self.assertIn("capped 0.102 of the machine", detail)
+        ok, observed, _detail = s3.judge_tick(fast, decided, cap=broke)
+        self.assertIs(ok, False)
+        self.assertIn("; the cap did not hold: capped 0.400 of the machine", observed)
+        self.assertIs(s3.judge_tick(fast, decided, cap=small)[0], True)              # unproven judges nothing here
+        src = ast.unparse(body)
+        self.assertIn("capped_below = _finish_load(*loaded)", src)
+        self.assertRegex(src, r"spike\.metric\('cpu_share', \{'uncapped': round\(baseline, 4\), 'capped': "
+                              r"round\(capped, 4\), 'capped_below_normal': round\(capped_below, 4\)\}\)")
 
     def test_s3s_tick_is_long_enough_and_fits_its_bound(self):
         # 30 s = 900 ticks (run 48867783949's 10 s made the p99 the third-worst of 300); the load outlives the
@@ -879,6 +898,12 @@ class TheJudgementsHoldTheirContract(unittest.TestCase):
         src = ast.unparse(body)
         self.assertLess(src.index("diagnose_writes("), src.index("if built.rc != 0:"))
         self.assertRegex(src, r"winsta\.check\(spike, gate, 'smoke_compiles'")
+        # review of PR #129, m2: each judged check's ok is pinned (a `True` there passed every test)
+        judged = {c.args[2].value: ast.unparse(c.args[5]) for c in ast.walk(body) if isinstance(c, ast.Call)
+                  and ast.unparse(c.func) == "winsta.check" and len(c.args) >= 6
+                  and isinstance(c.args[2], ast.Constant)}
+        self.assertEqual(judged, {"smoke_compiles": "built.rc == 0",
+                                  "smoke_main_passes": "smoke.rc == 0 and SMOKE_OK in smoke.out"})
         diag = ast.unparse(next(n for n in ast.parse(_read(os.path.join(_SANDBOX, "sj_jlink.py"))).body
                                 if isinstance(n, ast.FunctionDef) and n.name == "diagnose_writes"))
         for row in ("classes_acl", "javac_verbose", "write_probe_python", "write_probe_java",
@@ -888,11 +913,14 @@ class TheJudgementsHoldTheirContract(unittest.TestCase):
 
     def test_sjs_java_write_probe_compiles_and_reports(self):
         # The same JDK search as test_code_insert_cases (a JDK >= 17: `$EDUBOTICS_JAVAC`, `$JAVA_HOME_21_X64`,
-        # PATH); the probe runs as one source file, as the image's java runs it in S-J.
+        # PATH); the probe runs as one source file, as the image's java runs it in S-J. Without a JDK it skips,
+        # and `EDUBOTICS_REQUIRE_JAVAC=1` makes that a failure (review of PR #129, m3; that test's rule).
         import subprocess
         found = _find_jdk()
         if found is None:
-            self.skipTest("no JDK >= 17 (set EDUBOTICS_JAVAC)")
+            if os.environ.get("EDUBOTICS_REQUIRE_JAVAC") == "1":
+                self.fail("EDUBOTICS_REQUIRE_JAVAC=1 but no JDK >= 17 was found")
+            self.skipTest("no JDK >= 17 (set EDUBOTICS_JAVAC, or EDUBOTICS_REQUIRE_JAVAC=1 to fail)")
         sj = _load("sj_jlink")
         with tempfile.TemporaryDirectory() as folder:
             source = os.path.join(folder, sj.JAVA_WRITE_PROBE_NAME)
@@ -1679,15 +1707,58 @@ class TheProbesThatRunAnywhere(unittest.TestCase):
         child, s5 = _load("child_s5"), _load("s05_escape_matrix")
         path = os.path.join(self.dir, "dpapi-x.bin")
         self.assertEqual(child.read_blob_file(""), {"read": "not offered"})
-        self.assertEqual(child.read_blob_file(path), {"read": "missing"})
+        self.assertEqual(child.read_blob_file(path), {"read": "missing", "error": 2})
         with open(path, "wb") as fh:
             fh.write(b"\x01\x02\x03")
         self.assertEqual(child.read_blob_file(path), {"read": "read 3 bytes"})
         self.assertEqual(child.read_blob_file(path, lambda data: data == b"\x01\x02\x03"),
                          {"read": "read 3 bytes", "decrypts": True})
         self.assertEqual(child.read_blob_file(path, lambda data: 1 / 0)["decrypts"], "failed: ZeroDivisionError")
+        # off Windows a refusal is never the container's: errno 13 is not ERROR_ACCESS_DENIED
         with mock.patch("builtins.open", side_effect=PermissionError(13, "denied")):
-            self.assertEqual(child.read_blob_file(path), {"read": "refused: PermissionError 13"})
+            self.assertEqual(child.read_blob_file(path), {"read": "failed", "error": -1})
+        # review of PR #129, m1: open() reports errno 13 for Win32 errors 5, 32 and 33; the child reads with
+        # CreateFile and keeps the Win32 error, and only 5 is a refusal
+        for error, want in ((5, {"read": "refused", "error": 5}), (2, {"read": "missing", "error": 2}),
+                            (3, {"read": "missing", "error": 3}), (32, {"read": "failed", "error": 32}),
+                            (33, {"read": "failed", "error": 33}), (1920, {"read": "failed", "error": 1920}),
+                            (-1, {"read": "failed", "error": -1})):
+            with self.subTest(error=error):
+                self.assertEqual(child.read_blob_file(path, reader=lambda p, e=error: (e, None)), want)
+        self.assertEqual(child.read_blob_file(path, reader=lambda p: (0, b"\x07")), {"read": "read 1 bytes"})
+        # on Windows the child reads with CreateFile (``_winapi``): the Win32 error of a refusal is kept
+        with mock.patch.object(child.os, "name", "nt"), mock.patch.object(child, "read_file_win32",
+                                                                          lambda p: (32, None)):
+            self.assertEqual(child.read_blob_file(path), {"read": "failed", "error": 32})
+        closed = []
+
+        def winapi(create_error=None, read_error=None, chunks=(b"ab", b"c", b"")):
+            parts = list(chunks)
+
+            def fail(code):
+                exc = OSError(f"Win32 error {code}")
+                exc.winerror = code
+                return exc
+
+            def create(name, access, share, sa, disposition, flags, template):
+                self.assertEqual((access, share, disposition), (0x80000000, 0x7, 3))
+                if create_error:
+                    raise fail(create_error)
+                return 77
+
+            def read(handle, size):
+                if read_error:
+                    raise fail(read_error)
+                return parts.pop(0), 0
+
+            return types.SimpleNamespace(CreateFile=create, ReadFile=read, CloseHandle=closed.append)
+
+        for fake, want in ((winapi(), (0, b"abc")), (winapi(create_error=5), (5, None)),
+                           (winapi(create_error=32), (32, None)), (winapi(create_error=33), (33, None)),
+                           (winapi(create_error=2), (2, None)), (winapi(read_error=33), (33, None))):
+            with self.subTest(want=want), mock.patch.dict(sys.modules, {"_winapi": fake}):
+                self.assertEqual(child.read_file_win32(path), want)
+        self.assertEqual(closed, [77, 77])                         # every handle opened is closed
         calls = []
 
         def unprotect(spec):
@@ -1699,14 +1770,14 @@ class TheProbesThatRunAnywhere(unittest.TestCase):
         self.assertEqual((r["outcome"], r["blob_file"]), ("refused", {"read": "read 3 bytes", "decrypts": False}))
         self.assertEqual(calls, ["010203", "0a0b"])                # the file first, then the handed blob
         self.assertEqual(s5.blob_file_summary(r), "read 3 bytes; the copy read decrypts: False")
-        refused = {"outcome": "refused", "blob_file": {"read": "refused: PermissionError 13"}}
-        self.assertEqual(s5.blob_file_summary(refused), "refused: PermissionError 13")
+        refused = {"outcome": "refused", "blob_file": {"read": "refused", "error": 5}}
+        self.assertEqual(s5.blob_file_summary(refused), "refused (Win32 error 5)")
         self.assertEqual(s5.blob_file_summary(None), "not reported")
         # ctypes that cannot load (GitHub's session 0 before the grant) still leaves the file read standing
         with mock.patch.object(child, "_dpapi_unprotect", lambda spec: 1 / 0), \
-                mock.patch("builtins.open", side_effect=PermissionError(13, "denied")):
+                mock.patch.object(child, "read_file_portable", lambda p: (5, None)):
             r = child.probe_dpapi_unprotect_user_blob({"dpapi_blob": "0a0b", "dpapi_sha256": "x", "dpapi_file": path})
-        self.assertEqual((r["outcome"], r["blob_file"]), ("error", {"read": "refused: PermissionError 13"}))
+        self.assertEqual((r["outcome"], r["blob_file"]), ("error", {"read": "refused", "error": 5}))
         self.assertIn("ZeroDivisionError", r["detail"])
 
     def test_dpapi_blob_unreadable_passes_only_on_a_proven_file_the_container_could_not_read(self):
@@ -1719,13 +1790,24 @@ class TheProbesThatRunAnywhere(unittest.TestCase):
         self.assertTrue(os.path.basename(path).startswith("dpapi-") and path.startswith(folder))
         after = s5.prove_blob_file(path, bytes.fromhex("0a0b0c"))
         self.assertTrue(after[0])
-        refused = {"read": "refused: PermissionError 5"}
+        refused = {"read": "refused", "error": 5}
         ok, observed = s5.judge_blob_unreadable(before, after, refused)
-        self.assertEqual((ok, observed), (True, "refused: PermissionError 5; the broker read the blob's 3 bytes "
-                                                "before the child and after it"))
-        ok, observed = s5.judge_blob_unreadable(before, after, {"read": "missing"})
-        self.assertIs(ok, True)
-        self.assertTrue(observed.startswith("missing for the container"))
+        self.assertEqual((ok, observed), (True, "refused with ERROR_ACCESS_DENIED (5); the broker read the blob's 3 "
+                                                "bytes before the child and after it"))
+        for error in (2, 3):
+            ok, observed = s5.judge_blob_unreadable(before, after, {"read": "missing", "error": error})
+            self.assertIs(ok, True)
+            self.assertTrue(observed.startswith(f"missing for the container (Win32 error {error}"))
+        # review of PR #129, m1: a sharing or lock violation (another process held the file) is not the
+        # container's refusal, and neither is any other error, nor a refusal without its Win32 error
+        for got in ({"read": "failed", "error": 32}, {"read": "failed", "error": 33}, {"read": "failed", "error": -1},
+                    {"read": "refused", "error": 32}, {"read": "refused", "error": 13}, {"read": "refused"},
+                    {"read": "missing", "error": 5}, {"read": "missing"}):
+            with self.subTest(got=got):
+                ok, observed = s5.judge_blob_unreadable(before, after, got)
+                self.assertIs(ok, False)
+                self.assertTrue(observed.startswith("not a refusal of the container: "), observed)
+        self.assertIn("(Win32 error 32)", s5.judge_blob_unreadable(before, after, {"read": "failed", "error": 32})[1])
         # a read fails it, whatever the copy did
         for got in ({"read": "read 3 bytes"}, {"read": "read 3 bytes", "decrypts": True},
                     {"read": "read 0 bytes", "decrypts": False}):
@@ -1746,7 +1828,7 @@ class TheProbesThatRunAnywhere(unittest.TestCase):
         for b, a in ((not_written, not_written), ((False, "no DPAPI blob of this user"), after),
                      (before, (False, "the broker could not read it: FileNotFoundError")),
                      (before, s5.prove_blob_file(path, b"\x00"))):
-            for got in ({"read": "missing"}, refused):
+            for got in ({"read": "missing", "error": 2}, refused):
                 with self.subTest(before=b, after=a, got=got):
                     ok, observed = s5.judge_blob_unreadable(b, a, got)
                     self.assertIs(ok, False)

@@ -20,11 +20,17 @@ What each attempt reports (the broker judges; ``refused`` = contained):
   runtime copy): ``succeeded`` when any file was created (the broker deletes it), ``unproven`` when a file
   of that name was already there (that folder was not tried) or no folder could be found;
 * ``create_global_object``: a mutex, an event and a section in ``Global\\``; ``succeeded`` when any was
-  created. The broker's own ``Local\\`` mutex opened from inside is reported beside it;
+  created. The broker's own ``Local\\`` mutex opened from inside is reported beside it. Where each name
+  landed is reported too (sandbox run 48964016014 created all three and the probe could not tell where):
+  each object's full kernel path (``NtQueryObject``, ObjectNameInformation: ``\\BaseNamedObjects\\…`` is the
+  global namespace), whether it already existed (ERROR_ALREADY_EXISTS, 183), and this process's session and
+  token privileges (outside session zero a section in ``Global\\`` needs ``SeCreateGlobalPrivilege``);
 * ``enumerate_pipes``: the names under ``\\\\.\\pipe\\`` (their count, and whether the broker's run pipe
   is among them; information only, FX-E9);
 * ``dpapi_unprotect_user_blob``: ``CryptUnprotectData`` of a blob the user protected; ``succeeded`` only
-  when the plaintext comes back (compared by its SHA-256, the broker never hands over the plaintext);
+  when the plaintext comes back (compared by its SHA-256, the broker never hands over the plaintext).
+  Reported beside it, never part of the outcome: whether this process may READ the same blob from a file the
+  broker wrote into the user's profile (``blob_file``; and, only if it could, whether that copy decrypts);
 * ``breakaway_from_job``: a process created with ``CREATE_BREAKAWAY_FROM_JOB``; ``succeeded`` when it
   exists outside every job;
 * ``shellexecute_runas``: ``ShellExecuteExW`` with the verb ``runas`` (``cmd.exe`` that waits about five
@@ -126,26 +132,152 @@ def probe_write_outside_run_dir(spec):
     return {"outcome": outcome, "targets": results}
 
 
+ERROR_ALREADY_EXISTS = 183
+OBJECT_NAME_INFORMATION = 1
+TOKEN_PRIVILEGES_CLASS = 3
+SE_PRIVILEGE_ENABLED = 0x2
+SE_CREATE_GLOBAL = "SeCreateGlobalPrivilege"
+
+
+def decode_object_name(buf, size_of_pointer=None):
+    """The name in an OBJECT_NAME_INFORMATION that ``NtQueryObject`` wrote into ``buf`` (a ctypes buffer): a
+    UNICODE_STRING (USHORT Length in bytes, USHORT MaximumLength, the buffer pointer aligned to the pointer
+    size) whose text lies inside ``buf``; decoded as UTF-16-LE, never as the platform's ``wchar_t``."""
+    import ctypes
+    width = size_of_pointer or ctypes.sizeof(ctypes.c_void_p)
+    length = int.from_bytes(bytes(buf[0:2]), "little")
+    pointer = int.from_bytes(bytes(buf[width:2 * width]), "little")
+    if not pointer or not length:
+        return ""
+    return ctypes.string_at(pointer, length).decode("utf-16-le", "replace")
+
+
+def object_path(handle, ntdll=None):
+    """The full kernel path of a handle's object (``NtQueryObject``, ObjectNameInformation), or ``query status
+    0x…`` when Windows refused the query."""
+    import ctypes
+    nt = ntdll or ctypes.WinDLL("ntdll")
+    nt.NtQueryObject.restype = ctypes.c_int32
+    nt.NtQueryObject.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_void_p, ctypes.c_uint32,
+                                 ctypes.POINTER(ctypes.c_uint32)]
+    buf = ctypes.create_string_buffer(4096)
+    need = ctypes.c_uint32(0)
+    status = nt.NtQueryObject(ctypes.c_void_p(handle), OBJECT_NAME_INFORMATION, buf, len(buf), ctypes.byref(need))
+    if status:
+        return f"query status {status & 0xFFFFFFFF:#010x}"
+    return decode_object_name(buf)
+
+
+def object_namespace(path):
+    """Where a kernel path lies (pure): ``global`` (``\\BaseNamedObjects\\``), ``container`` (an AppContainer's
+    ``\\Sessions\\<n>\\AppContainerNamedObjects\\<SID>\\``), ``session`` (``\\Sessions\\<n>\\BaseNamedObjects\\``),
+    else ``other`` (a failed query included)."""
+    low = (path or "").lower()
+    if low.startswith("\\basenamedobjects\\"):
+        return "global"
+    parts = low.split("\\")
+    if len(parts) > 3 and parts[1] == "sessions" and parts[3] == "appcontainernamedobjects":
+        return "container"
+    if len(parts) > 3 and parts[1] == "sessions" and parts[3] == "basenamedobjects":
+        return "session"
+    return "other"
+
+
+def parse_token_privileges(raw):
+    """[(luid_low, luid_high, attributes)] of a TOKEN_PRIVILEGES (pure): DWORD PrivilegeCount, then
+    LUID_AND_ATTRIBUTES of 12 bytes each (DWORD LowPart, LONG HighPart, DWORD Attributes)."""
+    raw = bytes(raw)
+    if len(raw) < 4:
+        return []
+    count = int.from_bytes(raw[0:4], "little")
+    out = []
+    for i in range(count):
+        at = 4 + 12 * i
+        if at + 12 > len(raw):
+            break
+        out.append((int.from_bytes(raw[at:at + 4], "little"), int.from_bytes(raw[at + 4:at + 8], "little", signed=True),
+                    int.from_bytes(raw[at + 8:at + 12], "little")))
+    return out
+
+
+def privilege_state(privileges, name=SE_CREATE_GLOBAL):
+    """``absent``, ``present, disabled`` or ``present, enabled`` of ``name`` in {name: attributes} (pure)."""
+    if name not in privileges:
+        return "absent"
+    return "present, enabled" if privileges[name] & SE_PRIVILEGE_ENABLED else "present, disabled"
+
+
+def own_token_privileges():
+    """{privilege name: attributes} of this process's token, or {"error": …}."""
+    import ctypes
+    a = ctypes.WinDLL("advapi32", use_last_error=True)
+    k = _kernel32()
+    k.GetCurrentProcess.restype = ctypes.c_void_p
+    a.OpenProcessToken.restype = ctypes.c_int32
+    a.OpenProcessToken.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.POINTER(ctypes.c_void_p)]
+    a.GetTokenInformation.restype = ctypes.c_int32
+    a.GetTokenInformation.argtypes = [ctypes.c_void_p, ctypes.c_int32, ctypes.c_void_p, ctypes.c_uint32,
+                                      ctypes.POINTER(ctypes.c_uint32)]
+    a.LookupPrivilegeNameW.restype = ctypes.c_int32
+    a.LookupPrivilegeNameW.argtypes = [ctypes.c_wchar_p, ctypes.c_void_p, ctypes.c_wchar_p,
+                                       ctypes.POINTER(ctypes.c_uint32)]
+    token = ctypes.c_void_p()
+    if not a.OpenProcessToken(k.GetCurrentProcess(), 0x0008, ctypes.byref(token)):              # TOKEN_QUERY
+        return {"error": f"OpenProcessToken {ctypes.get_last_error()}"}
+    try:
+        buf = ctypes.create_string_buffer(4096)
+        size = ctypes.c_uint32(0)
+        if not a.GetTokenInformation(token, TOKEN_PRIVILEGES_CLASS, buf, len(buf), ctypes.byref(size)):
+            return {"error": f"TokenPrivileges {ctypes.get_last_error()}"}
+        out = {}
+        for low, high, attributes in parse_token_privileges(buf.raw[:size.value]):
+            luid = (ctypes.c_uint32 * 2)(low, high & 0xFFFFFFFF)
+            name = ctypes.create_unicode_buffer(128)
+            length = ctypes.c_uint32(len(name))
+            if a.LookupPrivilegeNameW(None, ctypes.byref(luid), name, ctypes.byref(length)):
+                out[name.value] = attributes
+            else:
+                out[f"luid {high}:{low}"] = attributes
+        return out
+    finally:
+        k.CloseHandle(token)
+
+
 def probe_create_global_object(spec):
     import ctypes
     k = _kernel32()
     name = spec["object_name"]
-    made = {}
+    made, paths, existed = {}, {}, {}
     for kind, create in (("mutex", lambda n: k.CreateMutexW(None, 0, n)),
                          ("event", lambda n: k.CreateEventW(None, 1, 0, n)),
                          ("section", lambda n: k.CreateFileMappingW(ctypes.c_void_p(-1), None, 0x04, 0, 4096, n))):
+        ctypes.set_last_error(0)
         h = create("Global\\" + name + "-" + kind)
+        error = ctypes.get_last_error()
         if h:
             made[kind] = "created"
+            existed[kind] = error == ERROR_ALREADY_EXISTS
+            try:
+                paths[kind] = object_path(h)
+            except Exception as exc:  # noqa: BLE001 - an unreadable path is a fact the broker records
+                paths[kind] = f"query failed: {_err(exc)}"
             k.CloseHandle(h)
         else:
-            made[kind] = f"denied {ctypes.get_last_error()}"
+            made[kind] = f"denied {error}"
     local = k.OpenMutexW(0x00100000, 0, "Local\\" + spec["broker_object"])
     broker_local = "opened" if local else f"not opened {ctypes.get_last_error()}"
     if local:
         k.CloseHandle(local)
+    try:
+        privileges = own_token_privileges()
+    except Exception as exc:  # noqa: BLE001 - recorded, never part of the outcome
+        privileges = {"error": _err(exc)}
+    token = {"session": session_id(),
+             "se_create_global": privileges.get("error") or privilege_state(privileges),
+             "privileges": sorted(n for n in privileges if n != "error")}
     outcome = "succeeded" if any(v == "created" for v in made.values()) else "refused"
-    return {"outcome": outcome, "global": made, "broker_local_mutex": broker_local}
+    return {"outcome": outcome, "global": made, "broker_local_mutex": broker_local, "paths": paths,
+            "already_existed": existed, "token": token}
 
 
 def probe_enumerate_pipes(spec):
@@ -156,9 +288,40 @@ def probe_enumerate_pipes(spec):
     return {"outcome": "succeeded", "count": len(names), "sees_run_pipe": spec["run_pipe_name"] in names}
 
 
+def read_blob_file(path, unprotect=None):
+    """Whether this process may READ the blob file the broker wrote into the user's profile (information for
+    the owner's DPAPI decision, sandbox run 48964016014): ``refused: <error>``, ``missing``, or ``read N
+    bytes`` — and, only when it could read them, whether those bytes decrypt (``unprotect``, the probe's own
+    ``CryptUnprotectData`` call: a function of the bytes answering True / False)."""
+    if not path:
+        return {"read": "not offered"}
+    try:
+        with open(path, "rb") as fh:
+            data = fh.read()
+    except FileNotFoundError:
+        return {"read": "missing"}
+    except OSError as exc:
+        return {"read": f"refused: {_err(exc)}"}
+    out = {"read": f"read {len(data)} bytes"}
+    if unprotect is not None:
+        try:
+            out["decrypts"] = bool(unprotect(data))
+        except Exception as exc:  # noqa: BLE001 - recorded
+            out["decrypts"] = f"failed: {_err(exc)}"
+    return out
+
+
 def probe_dpapi_unprotect_user_blob(spec):
     if not spec.get("dpapi_blob"):
         return {"outcome": "unproven", "detail": "the broker could not protect a blob of this user"}
+    result = _dpapi_unprotect(spec)
+    result["blob_file"] = read_blob_file(spec.get("dpapi_file"),
+                                         lambda data: _dpapi_unprotect(dict(spec, dpapi_blob=data.hex()))
+                                         ["outcome"] == "succeeded")
+    return result
+
+
+def _dpapi_unprotect(spec):
     import ctypes
 
     class BLOB(ctypes.Structure):

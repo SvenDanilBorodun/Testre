@@ -22,6 +22,7 @@ import io
 import json
 import os
 import re
+import shutil
 import socket
 import sys
 import tempfile
@@ -190,6 +191,29 @@ class EveryCheckHasItsProbe(unittest.TestCase):
             for name in names + ["standard_user", "spike_completed", "control_spawn_in_job", "lpac_enumerate_pipes"]:
                 self.assertRegex(f"{spike}.{name}", r"^S[^.]*\.[a-z0-9_]+$")
             self.assertRegex(spike, sc.SPIKE_ID)
+
+
+def _find_jdk():
+    """(javac, java) of a JDK >= 17 — `$EDUBOTICS_JAVAC`, `$JAVA_HOME_21_X64`, PATH (test_code_insert_cases'
+    order) — or None."""
+    import subprocess
+    candidates = [os.environ.get("EDUBOTICS_JAVAC")]
+    home = os.environ.get("JAVA_HOME_21_X64")
+    if home:
+        candidates.append(os.path.join(home, "bin", "javac"))
+    candidates.append(shutil.which("javac"))
+    for javac in candidates:
+        if not javac or not os.path.isfile(javac):
+            continue
+        java = os.path.join(os.path.dirname(javac), "java")
+        try:
+            out = subprocess.run([javac, "-version"], capture_output=True, text=True, timeout=30)
+            major = int((out.stdout + out.stderr).strip().split()[1].split(".")[0])
+        except (OSError, subprocess.SubprocessError, IndexError, ValueError):
+            continue
+        if out.returncode == 0 and major >= 17 and os.path.isfile(java):
+            return javac, java
+    return None
 
 
 def _load_spike_common():
@@ -769,6 +793,40 @@ class TheJudgementsHoldTheirContract(unittest.TestCase):
         self.assertEqual(summary, "spike normal; uncapped: tick None, load None; capped: tick normal, load normal; "
                                   "capped_below_normal: tick normal, load below_normal")
 
+    def test_s3_judges_the_decided_setup_and_records_the_old_one(self):
+        # Sandbox runs 2 and 3: the tick beside a NORMAL capped load had p99 14.06 / 12.37 ms, beside the same
+        # load at BELOW_NORMAL 0.59 / 0.60 ms. The owner's decision (spec C, C6-03, 2026-12-12) runs the student's
+        # job at BELOW_NORMAL, so the judged check measures that setup; the old one is recorded.
+        s3 = _load("s03_job_limits")
+        self.assertEqual(s3.DECIDED_TICK_CLASSES, {"tick": "normal", "load": "below_normal"})
+        decided = {"tick": "normal", "load": "below_normal"}
+        ok, observed, detail = s3.judge_tick({"p99_us": 600.2, "max_us": 799.6}, decided)
+        self.assertEqual((ok, observed, detail), (True, "p99 600.2 us, max 799.6 us", "tick normal, load below_normal"))
+        self.assertFalse(s3.judge_tick({"p99_us": 2000.1, "max_us": 3000}, decided)[0])
+        self.assertTrue(s3.judge_tick({"p99_us": 2000.0, "max_us": 3000}, decided)[0])    # the bound is inclusive
+        self.assertFalse(s3.judge_tick({"error": "no tick result"}, decided)[0])
+        self.assertFalse(s3.judge_tick(None, decided)[0])
+        # a case that ran at other classes measured another setup: never a pass, and it says so
+        ok, observed, _detail = s3.judge_tick({"p99_us": 500.0, "max_us": 700}, {"tick": "normal", "load": "normal"})
+        self.assertFalse(ok)
+        self.assertIn("not the setup asked: load ran normal, not below_normal", observed)
+        self.assertFalse(s3.judge_tick({"p99_us": 500.0}, {"tick": "below_normal", "load": "below_normal"})[0])
+        both_normal = {"tick": "normal", "load": "normal"}
+        ok, observed, _detail = s3.judge_tick({"p99_us": 12370.7, "max_us": 21035.4}, both_normal, want=both_normal)
+        self.assertEqual((ok, observed), (False, "p99 12370.7 us, max 21035.4 us"))
+        # the body judges the below-normal case and records the normal one
+        body = next(n for n in ast.parse(_read(os.path.join(_SANDBOX, "s03_job_limits.py"))).body
+                    if isinstance(n, ast.FunctionDef) and n.name == "body")
+        checks = {ast.unparse(c.args[0]): c for c in ast.walk(body) if isinstance(c, ast.Call)
+                  and ast.unparse(c.func) in ("spike.check", "spike.info") and c.args}
+        self.assertEqual(ast.unparse(checks["'tick_30hz_under_cpu_cap'"].func), "spike.check")
+        self.assertEqual(ast.unparse(checks["'tick_30hz_capped_normal'"].func), "spike.info")
+        self.assertNotIn("'tick_30hz_capped_below_normal'", checks)
+        judged = [c for c in ast.walk(body) if isinstance(c, ast.Call) and ast.unparse(c.func) == "judge_tick"]
+        self.assertEqual(sorted(ast.unparse(c) for c in judged),
+                         ["judge_tick(tick_below, classes['capped_below_normal'])",
+                          "judge_tick(tick_capped, classes['capped'], want={'tick': 'normal', 'load': 'normal'})"])
+
     def test_s3s_tick_is_long_enough_and_fits_its_bound(self):
         # 30 s = 900 ticks (run 48867783949's 10 s made the p99 the third-worst of 300); the load outlives the
         # tick, and four loads plus the rest stay far inside S3's bound in groups.json.
@@ -778,6 +836,70 @@ class TheJudgementsHoldTheirContract(unittest.TestCase):
         groups = json.loads(_read(os.path.join(_WIN, "groups.json")))["groups"]["sandbox"]
         bound = next(g["timeout_s"] for g in groups if g["spike"] == "S3")
         self.assertLess(4 * s3.LOAD_SECONDS + 3 * 120 + 120, bound)
+
+    def test_sj_records_why_javac_could_not_write(self):
+        # Sandbox run 48964016014: javac failed on its first class file under -d classes\\edubotics with a message
+        # that names only the path. S-J records -verbose, two write probes, the ACLs and two candidate fixes.
+        sj = _load("sj_jlink")
+        text = ("[parsing started src\\edubotics\\EduJson.java]\n[wrote C:\\r\\classes\\edubotics\\Robot.class]\n"
+                "src\\edubotics\\EduJson.java:191: error: error while writing Parser: C:\\r\\X.class\n"
+                "[total 900ms]\n1 error\n")
+        self.assertEqual(sj.verbose_lines(text), ["[wrote C:\\r\\classes\\edubotics\\Robot.class]",
+                                                  "src\\edubotics\\EduJson.java:191: error: error while writing "
+                                                  "Parser: C:\\r\\X.class", "1 error"])
+        self.assertEqual(sj.verbose_lines(text, 1), ["1 error"])
+        self.assertEqual(sj.verbose_lines(""), [])
+        listing = ("C:\\r\\classes NT AUTHORITY\\SYSTEM:(I)(OI)(CI)(F)\n"
+                   "           S-1-15-2-9:(I)(OI)(CI)(M)\n"
+                   "           BUILTIN\\Users:(I)(RX)\n"
+                   "           Mandatory Label\\Low Mandatory Level:(OI)(CI)(NW)\n\n"
+                   "Successfully processed 1 files; Failed processing 0 files\n")
+        self.assertEqual(sj.acl_lines(listing, "S-1-15-2-9"),
+                         ["S-1-15-2-9:(I)(OI)(CI)(M)", "Mandatory Label\\Low Mandatory Level:(OI)(CI)(NW)"])
+        self.assertEqual(sj.acl_lines("x edubotics.spike.sandbox:(M)", "S-1-15-2-9"), ["x edubotics.spike.sandbox:(M)"])
+        # the Python probe really creates the package folder and the class file, and says why when it cannot
+        with tempfile.TemporaryDirectory() as folder:
+            import subprocess
+            run = subprocess.run([sys.executable, "-I", "-c", sj.PY_WRITE_PROBE, folder], capture_output=True,
+                                 text=True, timeout=60)
+            self.assertEqual(json.loads(run.stdout), {"mkdir": "ok", "write": "ok"})
+            self.assertTrue(os.path.isfile(os.path.join(folder, "edubotics", sj.WRITE_PROBE_FILE)))
+            run = subprocess.run([sys.executable, "-I", "-c", sj.PY_WRITE_PROBE, folder], capture_output=True,
+                                 text=True, timeout=60)
+            self.assertEqual(json.loads(run.stdout)["mkdir"], f"FileExistsError {errno.EEXIST}")
+        self.assertIn(f'"{sj.WRITE_PROBE_MARKER} mkdir="', sj.JAVA_WRITE_PROBE)
+        self.assertIn("public class WriteProbe", sj.JAVA_WRITE_PROBE)
+        self.assertEqual(sj.JAVA_WRITE_PROBE_NAME, "WriteProbe.java")
+        # the diagnostics run before the body returns on a failed compile, and smoke_compiles stays judged
+        body = next(n for n in ast.parse(_read(os.path.join(_SANDBOX, "sj_jlink.py"))).body
+                    if isinstance(n, ast.FunctionDef) and n.name == "body")
+        src = ast.unparse(body)
+        self.assertLess(src.index("diagnose_writes("), src.index("if built.rc != 0:"))
+        self.assertRegex(src, r"winsta\.check\(spike, gate, 'smoke_compiles'")
+        diag = ast.unparse(next(n for n in ast.parse(_read(os.path.join(_SANDBOX, "sj_jlink.py"))).body
+                                if isinstance(n, ast.FunctionDef) and n.name == "diagnose_writes"))
+        for row in ("classes_acl", "javac_verbose", "write_probe_python", "write_probe_java",
+                    "smoke_compiles_package_dir_precreated", "smoke_compiles_d_run_dir"):
+            self.assertIn(row, diag)
+        self.assertNotIn("spike.check(", diag)                       # every diagnostic row is recorded only
+
+    def test_sjs_java_write_probe_compiles_and_reports(self):
+        # The same JDK search as test_code_insert_cases (a JDK >= 17: `$EDUBOTICS_JAVAC`, `$JAVA_HOME_21_X64`,
+        # PATH); the probe runs as one source file, as the image's java runs it in S-J.
+        import subprocess
+        found = _find_jdk()
+        if found is None:
+            self.skipTest("no JDK >= 17 (set EDUBOTICS_JAVAC)")
+        sj = _load("sj_jlink")
+        with tempfile.TemporaryDirectory() as folder:
+            source = os.path.join(folder, sj.JAVA_WRITE_PROBE_NAME)
+            with open(source, "w", encoding="utf-8") as fh:
+                fh.write(sj.JAVA_WRITE_PROBE)
+            target = os.path.join(folder, "out")
+            os.makedirs(target)
+            run = subprocess.run([found[1], source, target], capture_output=True, text=True, timeout=120)
+            self.assertEqual(run.stdout.strip(), f"{sj.WRITE_PROBE_MARKER} mkdir=ok nio=ok io=ok", run.stderr)
+            self.assertTrue(os.path.isfile(os.path.join(target, "edubotics", sj.WRITE_PROBE_FILE)))
 
     def test_s2_and_sj_read_javac_and_the_jvm(self):
         s2, jdk, sj = _load("s02_appcontainer_jvm"), _load("jdk"), _load("sj_jlink")
@@ -1435,6 +1557,158 @@ class TheProbesThatRunAnywhere(unittest.TestCase):
         self.assertIn("CryptProtectData", problem)
         r = child.probe_dpapi_unprotect_user_blob({"dpapi_blob": "", "dpapi_sha256": ""})
         self.assertEqual(r["outcome"], "unproven")
+
+    def test_s5_reads_where_a_global_name_landed(self):
+        # Sandbox run 48964016014: the contained child got handles for a Global\\ mutex, event and section; the
+        # probe could not tell where the names landed. Now each object's kernel path, whether it already
+        # existed, and the session and the token's SeCreateGlobalPrivilege.
+        import ctypes
+        child, s5 = _load("child_s5"), _load("s05_escape_matrix")
+        text = "\\BaseNamedObjects\\eb-spike-s5-abc-mutex"
+
+        def fill(out, name):
+            # OBJECT_NAME_INFORMATION as Windows writes it: a UNICODE_STRING whose text lies in the same buffer
+            raw = name.encode("utf-16-le")
+            width, start = ctypes.sizeof(ctypes.c_void_p), 2 * ctypes.sizeof(ctypes.c_void_p)
+            ctypes.memmove(ctypes.addressof(out) + start, raw, len(raw))
+            out[0:2] = len(raw).to_bytes(2, "little")
+            out[2:4] = (len(raw) + 2).to_bytes(2, "little")
+            out[width:2 * width] = (ctypes.addressof(out) + start).to_bytes(width, "little")
+
+        buf = ctypes.create_string_buffer(256)
+        fill(buf, text)
+        self.assertEqual(child.decode_object_name(buf), text)
+        self.assertEqual(child.decode_object_name(ctypes.create_string_buffer(64)), "")
+
+        class Nt:
+            """ntdll's NtQueryObject off Windows: a status, and on 0 the object's name written into the buffer."""
+
+            def __init__(self, status, name=text):
+                self.status, self.name, self.NtQueryObject = status, name, self
+
+            def __call__(self, handle, info_class, out, size, need):
+                self.info_class = info_class
+                if not self.status:
+                    fill(out, self.name)
+                return self.status
+
+        nt = Nt(0)
+        self.assertEqual(child.object_path(7, nt), text)
+        self.assertEqual(nt.info_class, 1)                                   # ObjectNameInformation
+        self.assertEqual(child.object_path(7, Nt(-1073741790)), "query status 0xc0000022")
+        table = {"\\BaseNamedObjects\\eb-x": "global",
+                 "\\Sessions\\0\\AppContainerNamedObjects\\S-1-15-2-9\\eb-x": "container",
+                 "\\Sessions\\1\\BaseNamedObjects\\eb-x": "session",
+                 "query status 0xc0000022": "other", "": "other", None: "other"}
+        for path, where in table.items():
+            self.assertEqual(child.object_namespace(path), where, path)
+        raw = b"".join(n.to_bytes(4, "little") for n in (2, 30, 0, 3, 23, 0, 0))
+        self.assertEqual(child.parse_token_privileges(raw), [(30, 0, 3), (23, 0, 0)])
+        self.assertEqual(child.parse_token_privileges(raw[:10]), [])
+        self.assertEqual(child.parse_token_privileges(b""), [])
+        self.assertEqual(child.privilege_state({}), "absent")
+        self.assertEqual(child.privilege_state({"SeCreateGlobalPrivilege": 0}), "present, disabled")
+        self.assertEqual(child.privilege_state({"SeCreateGlobalPrivilege": 3}), "present, enabled")
+        result = {"global": {"mutex": "created", "event": "created", "section": "denied 1314"},
+                  "paths": {"mutex": "\\BaseNamedObjects\\eb-x-mutex",
+                            "event": "\\Sessions\\1\\AppContainerNamedObjects\\S\\eb-x-event"},
+                  "already_existed": {"mutex": False, "event": True},
+                  "token": {"session": 1, "se_create_global": "absent", "privileges": ["SeChangeNotifyPrivilege"]}}
+        self.assertEqual(s5.placement_summary(result),
+                         "mutex global; event container (already existed); section denied 1314; session 1, where a "
+                         "Global\\ section needs SeCreateGlobalPrivilege; the token's SeCreateGlobalPrivilege: absent")
+        zero = dict(result, token={"session": 0, "se_create_global": "absent"})
+        self.assertIn("session 0, where a Global\\ section needs no SeCreateGlobalPrivilege",
+                      s5.placement_summary(zero))
+        self.assertEqual(s5.placement_summary(None), "not reported")
+        self.assertEqual(s5.placement_summary({"outcome": "error"}), "not reported")
+        # the verdict rule is unchanged until the owner's decision D2: any handle is "succeeded"
+        self.assertEqual(s5.attempt_outcome("create_global_object", {"outcome": "succeeded", **result})[0], "succeeded")
+
+        # the probe itself, on a fake kernel32: the mutex already existed (183), the event is new, the section
+        # is refused for want of the privilege (1314); each created handle's path is read before it is closed
+        state = {"error": 0}
+        closed, queried = [], []
+
+        class K:
+            def CreateMutexW(self, sa, owner, name):
+                state["error"] = 183
+                return 11
+
+            def CreateEventW(self, sa, manual, initial, name):
+                state["error"] = 0
+                return 12
+
+            def CreateFileMappingW(self, f, sa, protect, high, low, name):
+                state["error"] = 1314
+                return 0
+
+            def OpenMutexW(self, access, inherit, name):
+                state["error"] = 5
+                return 0
+
+            def CloseHandle(self, h):
+                closed.append(h)
+
+        def path_of(h):
+            queried.append((h, h in closed))
+            return {11: "\\BaseNamedObjects\\eb-x-mutex", 12: "\\BaseNamedObjects\\eb-x-event"}[h]
+
+        with mock.patch.object(child, "_kernel32", K), mock.patch.object(child, "object_path", path_of), \
+                mock.patch.object(child, "session_id", lambda: 1), \
+                mock.patch.object(child, "own_token_privileges", lambda: {"SeChangeNotifyPrivilege": 3}), \
+                mock.patch("ctypes.get_last_error", lambda: state["error"], create=True), \
+                mock.patch("ctypes.set_last_error", lambda v: state.update(error=v), create=True):
+            r = child.probe_create_global_object({"object_name": "eb-x", "broker_object": "b"})
+        self.assertEqual(r["global"], {"mutex": "created", "event": "created", "section": "denied 1314"})
+        self.assertEqual(r["already_existed"], {"mutex": True, "event": False})
+        self.assertEqual(queried, [(11, False), (12, False)])               # read while the handle is open
+        self.assertEqual(r["token"], {"session": 1, "se_create_global": "absent",
+                                      "privileges": ["SeChangeNotifyPrivilege"]})
+        self.assertEqual((r["outcome"], r["broker_local_mutex"]), ("succeeded", "not opened 5"))
+        self.assertEqual(s5.placement_summary(r),
+                         "mutex global (already existed); event global; section denied 1314; session 1, where a "
+                         "Global\\ section needs SeCreateGlobalPrivilege; the token's SeCreateGlobalPrivilege: absent")
+
+    def test_s5_records_whether_the_container_may_read_a_dpapi_blob_file(self):
+        # The owner's decision D1 needs it: DPAPI decrypts any blob of the user (run 48964016014), so what
+        # protects a blob is whether the container may READ it. Recorded, never part of the judged outcome.
+        child, s5 = _load("child_s5"), _load("s05_escape_matrix")
+        path = os.path.join(self.dir, "dpapi-x.bin")
+        self.assertEqual(child.read_blob_file(""), {"read": "not offered"})
+        self.assertEqual(child.read_blob_file(path), {"read": "missing"})
+        with open(path, "wb") as fh:
+            fh.write(b"\x01\x02\x03")
+        self.assertEqual(child.read_blob_file(path), {"read": "read 3 bytes"})
+        self.assertEqual(child.read_blob_file(path, lambda data: data == b"\x01\x02\x03"),
+                         {"read": "read 3 bytes", "decrypts": True})
+        self.assertEqual(child.read_blob_file(path, lambda data: 1 / 0)["decrypts"], "failed: ZeroDivisionError")
+        with mock.patch("builtins.open", side_effect=PermissionError(13, "denied")):
+            self.assertEqual(child.read_blob_file(path), {"read": "refused: PermissionError 13"})
+        calls = []
+
+        def unprotect(spec):
+            calls.append(spec["dpapi_blob"])
+            return {"outcome": "refused", "detail": "CryptUnprotectData error 5"}
+
+        with mock.patch.object(child, "_dpapi_unprotect", unprotect):
+            r = child.probe_dpapi_unprotect_user_blob({"dpapi_blob": "0a0b", "dpapi_sha256": "x", "dpapi_file": path})
+        self.assertEqual((r["outcome"], r["blob_file"]), ("refused", {"read": "read 3 bytes", "decrypts": False}))
+        self.assertEqual(calls, ["0a0b", "010203"])                       # the file's own bytes are tried too
+        self.assertEqual(s5.blob_file_summary(r), "read 3 bytes; the copy read decrypts: False")
+        refused = {"outcome": "refused", "blob_file": {"read": "refused: PermissionError 13"}}
+        self.assertEqual(s5.blob_file_summary(refused), "refused: PermissionError 13")
+        self.assertEqual(s5.blob_file_summary(None), "not reported")
+        # the judged outcome is still the unprotect of the handed blob alone
+        self.assertEqual(s5.attempt_outcome("dpapi_unprotect_user_blob", r)[0], "refused")
+        text = _read(os.path.join(_SANDBOX, "s05_escape_matrix.py"))
+        body = next(n for n in ast.parse(text).body if isinstance(n, ast.FunctionDef) and n.name == "body")
+        src = ast.unparse(body)
+        for row in ("'create_global_object_placement'", "'dpapi_blob_file_read'"):
+            self.assertIn(f"spike.info({row}", src)
+        self.assertIn("'dpapi_file': blob_file or ''", src)
+        self.assertIn("_remove_blob_file(blob_file, log)", "\n".join(ast.unparse(n) for t_ in ast.walk(body)
+                                                                    if isinstance(t_, ast.Try) for n in t_.finalbody))
 
     def test_the_lpac_run_writes_under_names_of_its_own(self):
         s5 = _load("s05_escape_matrix")

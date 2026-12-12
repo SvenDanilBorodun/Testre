@@ -18,11 +18,15 @@ to a fresh job and resumes it. Judged:
   load proves nothing and the check is not judged);
 * ``tick_30hz_under_cpu_cap``: a 30 Hz tick in a separate process (S11's worker, ``time.sleep`` with the
   1 ms timer resolution and the power-throttling opt-out, the product's configuration) keeps its p99
-  lateness within 2 ms while the capped load runs. The priorities are explicit, whatever started the spike
-  (a scheduled task's default priority 7 is BELOW_NORMAL and a child inherits it, so in sandbox run
-  48867783949 the tick, the load and the decided fix's load all ran at one priority): the tick is created
-  NORMAL, the capped load's job holds its processes at NORMAL, the decided fix's job at BELOW_NORMAL; the
-  class each really had is recorded (``tick_priority_classes``);
+  lateness within 2 ms beside the capped load IN THE DECIDED SETUP (spec C, C6-03 ``win_limits``, decided
+  2026-12-12 after sandbox runs 2 and 3): the tick at NORMAL, the student's job at BELOW_NORMAL under the
+  10 % cap. It passes only when both ran at those classes (``judge_tick``). The priorities are explicit,
+  whatever started the spike (a scheduled task's default priority 7 is BELOW_NORMAL and a child inherits it,
+  so in sandbox run 48867783949 the tick, the load and the decided fix's load all ran at one priority): the
+  tick is created NORMAL, each load's job holds its processes at the class asked; the class each really had is
+  recorded (``tick_priority_classes``). Recorded beside it: ``tick_30hz_capped_normal``, the same tick beside
+  the same capped load at NORMAL (the configuration before the decision: p99 14.06 ms in run 2, 12.37 ms in
+  run 3);
 * ``ui_readclipboard``, ``ui_globalatoms``, ``ui_systemparameters``: with every ``JOB_OBJECT_UILIMIT_*``
   set, the worker cannot read the clipboard, see the broker's global atom or change a system parameter
   (it sets one to the value it already has) — each judged only where the broker itself could;
@@ -30,7 +34,7 @@ to a fresh job and resumes it. Judged:
   grandchild in it; when the stand-in is killed both are gone within 3 s.
 Recorded: whether the spike itself runs in a job (a scheduled task does), nesting a job with and without
 UI limits inside another (the decided fix: a failure is recorded), the tick without the cap and beside a
-BELOW_NORMAL load, and the priority class of the spike, the tick and the load in each case. Pass: every
+NORMAL capped load, and the priority class of the spike, the tick and the load in each case. Pass: every
 judged check. Spike results, never the product's rules (revision 7, SB2).
 """
 
@@ -124,6 +128,28 @@ def _worker(job, args, work, timeout_s):  # pragma: no cover - Windows only
 # The priority each load case's job holds its processes at: the product's engine runs NORMAL, a student job
 # started by it would too ("capped"), and the decided fix lowers it ("capped_below_normal").
 LOAD_PRIORITY = {"normal": job_mod.NORMAL_PRIORITY_CLASS, "below_normal": job_mod.BELOW_NORMAL_PRIORITY_CLASS}
+
+
+# The decided setup ``tick_30hz_under_cpu_cap`` judges (spec C, C6-03, 2026-12-12): the engine's tick at
+# NORMAL, the student's job at BELOW_NORMAL.
+DECIDED_TICK_CLASSES = {"tick": "normal", "load": "below_normal"}
+
+
+def judge_tick(tick, classes, want=None, bound_us=None):
+    """(ok, observed, detail) of a tick case (pure): the p99 lateness within ``bound_us`` AND the tick and the
+    load really at the classes ``want`` names — a case that ran at other classes measured another setup and
+    never passes."""
+    want = DECIDED_TICK_CLASSES if want is None else want
+    bound_us = TICK_P99_BOUND_US if bound_us is None else bound_us
+    tick = tick if isinstance(tick, dict) else {}
+    classes = classes if isinstance(classes, dict) else {}
+    p99 = tick.get("p99_us")
+    observed = f"p99 {p99} us, max {tick.get('max_us')} us" if p99 is not None else str(tick)[:300]
+    wrong = [f"{role} ran {classes.get(role)}, not {cls}" for role, cls in want.items() if classes.get(role) != cls]
+    detail = f"tick {classes.get('tick')}, load {classes.get('load')}"
+    if wrong:
+        observed = f"{observed}; not the setup asked: {'; '.join(wrong)}"
+    return p99 is not None and p99 <= bound_us and not wrong, observed[:380], detail
 
 
 def priority_summary(classes):
@@ -256,12 +282,10 @@ def body(spike, args, log):  # pragma: no cover - Windows only
     outcome, observed = judge_cpu(capped, baseline)
     spike.check("cpu_rate_limit_trips", f"a hard cap of {CPU_CAP_PERCENT:.0f} % holds the busy load",
                 observed, matrix.judge("must_fail", outcome))
-    p99 = tick_capped.get("p99_us")
-    spike.check("tick_30hz_under_cpu_cap",
-                f"a 30 Hz tick beside the capped load: p99 lateness <= {TICK_P99_BOUND_US:.0f} us",
-                f"p99 {p99} us, max {tick_capped.get('max_us')} us" if p99 is not None else str(tick_capped)[:300],
-                p99 is not None and p99 <= TICK_P99_BOUND_US,
-                f"tick {classes['capped']['tick']}, load {classes['capped']['load']}")
+    _ok, observed, detail = judge_tick(tick_capped, classes["capped"], want={"tick": "normal", "load": "normal"})
+    spike.info("tick_30hz_capped_normal", observed, detail=detail,
+               expected=f"recorded (the configuration before the 2026-12-12 decision: the tick and the capped load "
+                        f"both NORMAL; bound {TICK_P99_BOUND_US:.0f} us p99)")
     loaded = _load(work, CPU_CAP_PERCENT, priority="below_normal")
     time.sleep(1.0)
     tick_below, classes["capped_below_normal"] = _with_tick(loaded)
@@ -269,9 +293,12 @@ def body(spike, args, log):  # pragma: no cover - Windows only
     spike.metric("tick", {"uncapped": tick_uncapped, "capped": tick_capped, "capped_below_normal": tick_below})
     spike.metric("priority_classes", classes)
     spike.info("tick_priority_classes", priority_summary(classes),
-               expected="recorded (tick NORMAL; load NORMAL, and BELOW_NORMAL for the decided fix)")
-    spike.info("tick_30hz_capped_below_normal", f"p99 {tick_below.get('p99_us')} us",
-               expected="recorded (the decided fix: lower cap + BELOW_NORMAL)")
+               expected="recorded (tick NORMAL; load NORMAL, and BELOW_NORMAL in the decided setup)")
+    ok, observed, detail = judge_tick(tick_below, classes["capped_below_normal"])
+    spike.check("tick_30hz_under_cpu_cap",
+                f"the decided setup (spec C, C6-03): a 30 Hz tick at NORMAL beside the student's job at BELOW_NORMAL "
+                f"under the {CPU_CAP_PERCENT:.0f} % cap, p99 lateness <= {TICK_P99_BOUND_US:.0f} us",
+                observed, ok, detail)
 
     # UI limits: the worker in a job with every UI limit; the broker does the same outside.
     atom_name = f"eb-spike-{secrets.token_hex(6)}"

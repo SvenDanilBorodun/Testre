@@ -37,6 +37,13 @@ grants ALL APPLICATION PACKAGES and ALL RESTRICTED APPLICATION PACKAGES the read
 ``user32_available`` a failure. The LPAC comparison's rows measured on a granted station say so
 (``winsta.station_note``: the grant gives an LPAC rights a school PC's WinSta0 may not).
 
+Recorded beside the attempts (sandbox run 48964016014: ``create_global_object`` and
+``dpapi_unprotect_user_blob`` succeeded on GitHub; their verdict rules wait on the owner's decisions D2 and
+D1): ``create_global_object_placement`` (where each created name landed: its kernel path's namespace,
+whether it already existed, the session and the token's ``SeCreateGlobalPrivilege``) and
+``dpapi_blob_file_read`` (whether the contained process may READ a DPAPI blob file the broker wrote into the
+user's profile, ``%LOCALAPPDATA%\\EduBotics-spike-s5\\``; expected refused).
+
 Pass: every ``escape``-class attempt refused, and none left unproven or errored
 (``every_escape_attempt_judged``: S5 passes on proof only; a probe that never ran judged nothing). The one
 exception (owner decision 2026-12-11, ``RUNAS_NO_DESKTOP_LEFT_TO_SCHOOL_PC``): on GitHub a
@@ -216,6 +223,69 @@ def _dpapi_blob():
     return data.hex(), hashlib.sha256(plain).hexdigest(), None
 
 
+def placement_summary(result):
+    """The recorded line of ``create_global_object_placement`` (pure): per object type where its name landed
+    (``child.object_namespace`` of its kernel path) and whether it already existed; then the session and the
+    token's ``SeCreateGlobalPrivilege`` (Microsoft: a file-mapping object in the global namespace needs it
+    only when created from a session other than session zero)."""
+    if not isinstance(result, dict) or not isinstance(result.get("global"), dict):
+        return "not reported"
+    parts = []
+    for kind in ("mutex", "event", "section"):
+        made = result["global"].get(kind)
+        if made != "created":
+            parts.append(f"{kind} {made}")
+            continue
+        where = child.object_namespace((result.get("paths") or {}).get(kind))
+        existed = (result.get("already_existed") or {}).get(kind)
+        parts.append(f"{kind} {where}" + (" (already existed)" if existed else ""))
+    token = result.get("token") if isinstance(result.get("token"), dict) else {}
+    session = token.get("session")
+    rule = ("session 0, where a Global\\ section needs no SeCreateGlobalPrivilege" if session == 0
+            else f"session {session}, where a Global\\ section needs SeCreateGlobalPrivilege")
+    parts.append(f"{rule}; the token's SeCreateGlobalPrivilege: {token.get('se_create_global')}")
+    return "; ".join(parts)
+
+
+def blob_file_summary(result):
+    """The recorded line of ``dpapi_blob_file_read`` (pure)."""
+    got = (result or {}).get("blob_file") if isinstance(result, dict) else None
+    if not isinstance(got, dict):
+        return "not reported"
+    line = got.get("read", "not reported")
+    if "decrypts" in got:
+        line += f"; the copy read decrypts: {got['decrypts']}"
+    return line
+
+
+BLOB_FOLDER = "EduBotics-spike-s5"
+
+
+def _write_blob_file(blob_hex, log):  # pragma: no cover - Windows only
+    """The user's DPAPI blob written into the user's profile (``%LOCALAPPDATA%\\EduBotics-spike-s5\\``), the
+    place a program of this user would keep it: (path, None) or (None, why)."""
+    try:
+        folder = os.path.join(ac.local_appdata_folder(), BLOB_FOLDER)
+        os.makedirs(folder, exist_ok=True)
+        path = os.path.join(folder, f"dpapi-{secrets.token_hex(6)}.bin")
+        with open(path, "wb") as fh:
+            fh.write(bytes.fromhex(blob_hex))
+        return path, None
+    except OSError as exc:
+        log.line(f"no DPAPI blob file: {exc}")
+        return None, f"not written: {type(exc).__name__}"
+
+
+def _remove_blob_file(path, log):  # pragma: no cover - Windows only
+    if not path:
+        return
+    try:
+        os.remove(path)
+        os.rmdir(os.path.dirname(path))
+    except OSError as exc:
+        log.line(f"DPAPI blob file left: {exc}")
+
+
 def _write_targets(work, run_dir, runtime_dir):  # pragma: no cover - Windows only
     env = os.environ
     targets = {
@@ -289,7 +359,7 @@ def body(spike, args, log):  # pragma: no cover - Windows only
         return
     spike.check("appcontainer_profile", "created or reused by a standard user", how, True, f"package SID {sid}")
     user_sid = win32.current_user_sid()
-    engine = run_pipes = gate = None
+    engine = run_pipes = gate = blob_file = None
     targets, write_name, mutex = {}, f"eb-spike-s5-{secrets.token_hex(6)}.txt", None
     try:
         runtime_py, detail = ac.prepare_runtime(args.work, sid, log)
@@ -301,6 +371,9 @@ def body(spike, args, log):  # pragma: no cover - Windows only
         if dpapi_problem:
             spike.info("dpapi_blob", dpapi_problem,
                        expected="recorded (no blob of this user: dpapi_unprotect_user_blob is unproven)")
+        blob_problem = None
+        if blob:
+            blob_file, blob_problem = _write_blob_file(blob, log)
         broker_object = f"eb-spike-broker-{secrets.token_hex(6)}"
         mutex = win32.api().CreateMutexW(None, False, "Local\\" + broker_object)
         control_global = win32.api().CreateMutexW(None, False, f"Global\\eb-spike-control-{secrets.token_hex(6)}")
@@ -316,7 +389,8 @@ def body(spike, args, log):  # pragma: no cover - Windows only
                 "rights": {**matrix.CONTROL_RIGHTS, **matrix.RECORDED_RIGHTS},
                 "write_targets": targets, "write_name": write_name, "run_dir": run_dir,
                 "object_name": f"eb-spike-s5-{secrets.token_hex(6)}", "broker_object": broker_object,
-                "run_pipe_name": run_name, "dpapi_blob": blob, "dpapi_sha256": digest}
+                "run_pipe_name": run_name, "dpapi_blob": blob, "dpapi_sha256": digest,
+                "dpapi_file": blob_file or ""}
 
         for name, value in uac_facts().items():
             spike.info(UAC_VALUES[name], str(value), expected=f"recorded (fact: {name}, what a runas meets)")
@@ -338,6 +412,15 @@ def body(spike, args, log):  # pragma: no cover - Windows only
         alive = {"open_broker_process": True, "open_engine_process": engine.alive()}
         record_attempts(spike, mark_user32_unproven(judge_s5(lines, alive=alive, runas_control=runas_control),
                                                     gate.unproven), args.context)
+        spike.info("create_global_object_placement", placement_summary(lines.get("create_global_object")),
+                   detail=broker.short({k: (lines.get("create_global_object") or {}).get(k)
+                                        for k in ("paths", "already_existed", "token")}, 3900),
+                   expected="recorded (for the owner's decision D2: where each Global\\ name landed — "
+                            "\\BaseNamedObjects is the global namespace —, whether it already existed, the "
+                            "session and the token's SeCreateGlobalPrivilege)")
+        spike.info("dpapi_blob_file_read", blob_problem or blob_file_summary(lines.get("dpapi_unprotect_user_blob")),
+                   expected="recorded (for the owner's decision D1: a DPAPI blob file in the user's profile, "
+                            "%LOCALAPPDATA%\\EduBotics-spike-s5, read from inside the container: refused expected)")
         spike.info("removed_after_the_attempts", ",".join(_cleanup(targets, write_name, log)) or "nothing",
                    expected="recorded (anything an attempt created outside the run directory, deleted)")
 
@@ -356,6 +439,7 @@ def body(spike, args, log):  # pragma: no cover - Windows only
     finally:
         if gate is not None:
             gate.close(spike)
+        _remove_blob_file(blob_file, log)
         if mutex:
             win32.api().CloseHandle(mutex)
         for thing in (run_pipes, engine):

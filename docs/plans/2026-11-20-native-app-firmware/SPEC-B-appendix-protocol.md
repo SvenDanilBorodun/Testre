@@ -829,7 +829,7 @@ target = the mapped leader tick, `v_t` = EMA 0.5 of the on-board differences of 
 frame. Recordings made this way are then the training data; inference rows interpolated on the same board differ from
 them by less than from a relay recording. B17's lag bench and X3 measure it.
 **The O4 leader on the HAT's bus (owner, 2026-12-12; `LEADER-DESIGN-O4.md` §8.2; main file B17, §17).** The leader's
-servos are 7.4 V parts and the HAT's bus carries 12 V, so the leader joins it only through a leader bus cable with a
+servos are 7.4 V parts (ST3215-C001, owner, revision 3 of the design; operating 6–7.4 V) and the HAT's bus carries 12 V, so the leader joins it only through a leader bus cable with a
 12 V → 6 V step-down in its power line (data and ground straight through). The generated per-joint table applies the
 same window-centred unwrap as the arm link's `mapping.py` (B14's fix round): each leader tick is read as the
 representative nearest its window's centre, so a reading a few ticks past an end stays past that end; with the O4
@@ -952,8 +952,8 @@ never writes to fix anything. Ids 1–6 answering on the leader port → `follow
 leader pose is also compared with the follower's windows: a joint whose mapped value lies outside its follower window
 by more than the handover bound (main spec B14's C1; 0.30 rad while every cell is 50 — no sync glide could close it) → `leader_out_of_range` with that joint
 (FX-E10). **The O4 leader (owner, 2026-12-12; `LEADER-DESIGN-O4.md` §9.2; main file §17):** with the leader's first
-build `LEADER_ACCEPTED_MODELS` narrows to {777} (STS3215 C044/C046 on every joint; no second V1 as leader is planned,
-so an STS3250 there means a stiff servo and is refused), the leader windows stay the follower's — deliberately, the
+build `LEADER_ACCEPTED_MODELS` narrows to {777} (ST3215-C001 on every joint, owner; its model number 777 is PLAUSIBLE,
+confirmed by the sample ping; no second V1 as leader is planned, so an STS3250 there is refused), the leader windows stay the follower's — deliberately, the
 leader is zeroed on the follower's jig pose —, and one more READ per servo at PREPARE checks the supply:
 `Present_Voltage` (62, × 0.1 V) must lie in `LEADER_VOLTAGE_RANGE_DV` (50, 84), else `leader_fingerprint` /
 `voltage` (a new probe sub-code, numbered before B18; §4.3 has its sentence) — the follower's 12 V supply on the

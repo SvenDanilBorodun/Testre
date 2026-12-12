@@ -283,7 +283,7 @@ stands.
   after X11 shows 0 false trips on all of them; X11's leg list, B16, appendix protocol §7.4, C5-03 (3), C6-01 (9),
   Appendix 3's collision row, PLAN's row and O10 say so; SETPOINT stays out.
 
-## Owner decisions 2026-12-12 (leader, boards, wrist camera) (`DECISIONS-R1.md` „Owner answers 2026-12-12 (evening)", `LEADER-DESIGN-O4.md` revision 2)
+## Owner decisions 2026-12-12 (leader, boards, wrist camera) (`DECISIONS-R1.md` „Owner answers 2026-12-12 (evening)", `LEADER-DESIGN-O4.md` revision 3)
 
 The owner asked for the lighter leader's design only (no stand-in), answered the design's questions Q1–Q4 and its
 remaining supply question the same day, confirmed the two boards and chose the wrist camera. The evening's other
@@ -292,7 +292,7 @@ branches and are not repeated here.
 
 | # | Decision | Replaces / amends | Where it is folded |
 |---|---|---|---|
-| O4-Q1 | **The leader's servos are Feetech STS3215 on every joint, used only as position sensors** (torque off forever, chosen to turn easily). The design turns that into ST3215-C044 (7.4 V, 1:191) on joints 1–3 and C046 (7.4 V, 1:147) on joints 4, 5 and the claw — 7.4 V because no easy-turning STS3215 is made for 12 V; both report Model_Number 777, so `LEADER_ACCEPTED_MODELS` narrows to {777}. Two zero-free-length springs (shoulder ≈ 0.65 N·m, elbow ≈ 0.81 N·m through a belt) carry the arm's weight, an overhead spring reel is the fallback. Zero on the follower's jig pose, identity mapping (the claw too), nothing stored per kit | PLAN §2.1's „easier-turning 12 V servos"; IDEA-B2 (adopted, below) | PLAN §1 note, §2.1, §4 O4; spec B §17 (B11, §6.2, §8.4, §15, appendix protocol §6.5, appendix proofs §2, §4.1); spec C revision 11 (§3.1, §4.1, C5-01, C5-09) |
+| O4-Q1 | **The leader's servos are Feetech STS3215 on every joint, used only as position sensors** (torque off forever; the owner asked for easy turning). **The variant (owner, the same night): „note down for the leader only C001 servos" — ST3215-C001 on all six** (it supersedes the design's revision-2 C044/C046). CONFIRMED from Feetech's C001 page: 7.4 V class, operating 6–7.4 V, stall torque 19.5 kg·cm @ 6 V (its own list says 16.5), a 12-bit magnetic encoder, 4096 per 360°; PLAUSIBLE, not on that page: gear ratio 1:345 and Model_Number 777 (the sample ping confirms it), so `LEADER_ACCEPTED_MODELS` narrows to {777}. 1:345 is the stiffest STS3215 gearing: the feel of the base, wrist and claw is a risk, LEADER-FEEL its bar, the owner's call if it fails (removing the gears, SO-100's method, is his option; default „gears in"); more friction may let LEADER-STAY shrink the springs. C001 shares the follower's housing and, PLAUSIBLY, its model number, so the voltage-class check, one leader dot colour, the id label and separate spares matter more. The sample bench: 2 × C001 beside a follower 12 V part. Two zero-free-length springs (shoulder ≈ 0.65 N·m, elbow ≈ 0.81 N·m through a belt) carry the arm's weight, an overhead spring reel is the fallback. Zero on the follower's jig pose, identity mapping (the claw too), nothing stored per kit | PLAN §2.1's „easier-turning 12 V servos"; IDEA-B2 (adopted, below) | PLAN §1 note, §2.1, §4 O4; spec B §17 (B11, §6.2, §8.4, §15, appendix protocol §6.5, appendix proofs §2, §4.1); spec C revision 11 (§3.1, §4.1, C5-01, C5-09) |
 | O4-Q2 = the rollover fix, option 1 | `mapping.py` reads each leader tick relative to its window's centre, so a few ticks past an end count as „at the end" (clamped, no motion); a mechanical stop a few degrees before the end stays a possible extra layer (option 5) | — | spec B B14's fix round, on its branch `feat/native-r2-b14` (B13's `mapping.py`, test `Seam`); referenced from spec B §17 and appendix protocol §5.6 |
 | O4-Q3 | **No calibration step:** a read-only „Leader prüfen“ with the leader in its printed holder (the fingerprint and one sample, the mapped pose against HOME within 0.05 rad per joint; no motion, nothing written; a leader that fails is re-provisioned by EduBotics) | spec C's O4 row („a calibration step on the System page") | spec C §3.1, revision 11 |
 | O4-Q4 | **No glitch rule now** (dropping a reading that jumps more than 0.5 rad in 10 ms); decided after the 2-hour LEADER-GLITCH bench records real leader glitches | — | spec B appendix proofs §2 (LEADER-GLITCH) |
@@ -302,11 +302,12 @@ branches and are not repeated here.
 | O5 | **The wrist camera is the Innomaker U20CAM 720p; the owner designs its mount.** Its mount, cable route and effect on the claw's reach and the tower guard's arm model are still to be designed (C5-01's `O5-geometry`) | PLAN O5's „model" | PLAN §1 note, §2.1, §4 O5; spec B appendix proofs §4.2; spec C revision 11 (§3.1, §4.1, C4-10, C4-10b, the tower-kit appendix) |
 
 **IDEA-B2 adopted (2026-12-12, owner O4), with four deviations from LeRobot's SO-101 recipe:** the servos are
-sensors only (torque off forever, structurally limp as Q-B2 already required); the 7.4 V parts, since the „12 V
-question" of the idea's check (1) has no easy-turning answer; SO-101's 1:345 shoulder is replaced by the
-counterbalance springs; and the leader has its own 6 V supply. The claw map is the identity (the follower's claw
-mechanics copied), the general form of the idea's two-point map. Checks (2) ticks per output turn and (3) LEADER-LIMP
-per variant run in the design's sample bench; check (4) holding at rest is LEADER-STAY.
+sensors only (torque off forever, structurally limp as Q-B2 already required); one variant on every joint, the
+owner's ST3215-C001 — SO-101's own 1:345 shoulder part (PLAUSIBLE ratio) — instead of SO-101's per-joint gearing, so
+the 12 V question of the idea's check (1) is answered by a 7.4 V part; the counterbalance springs carry the weight;
+and the leader has its own 6 V supply. The claw map is the identity (the follower's claw mechanics copied), the general
+form of the idea's two-point map. Checks (2) ticks per output turn and (3) LEADER-LIMP run on C001 in the design's
+sample bench; check (4) holding at rest is LEADER-STAY.
 
 ## Ideas recorded for later (not decisions)
 

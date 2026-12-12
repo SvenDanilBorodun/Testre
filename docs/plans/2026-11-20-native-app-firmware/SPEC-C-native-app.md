@@ -106,10 +106,11 @@ in round 2; its dependency on C4-10 (the capture process it changes) places it a
 C5-01's wrist camera.
 
 **Revision 11 (2026-12-12, the owner's decisions on the V1 leader (O4), the boards and the wrist camera (O5):
-`DECISIONS-R1.md` „Owner answers 2026-12-12 (evening)", `LEADER-DESIGN-O4.md` revision 2, `SPEC-DECISIONS.md`
+`DECISIONS-R1.md` „Owner answers 2026-12-12 (evening)", `LEADER-DESIGN-O4.md` revision 3, `SPEC-DECISIONS.md`
 „Owner decisions 2026-12-12 (leader, boards, wrist camera)"; spec B §17).** O4 is decided: the leader's servos are
-Feetech STS3215 used only as position sensors, torque off forever (ST3215-C044 on joints 1–3, C046 on joints 4, 5
-and the claw, 7.4 V parts), two springs carry its weight, it is zeroed on the follower's jig pose and mapped by the
+Feetech STS3215 used only as position sensors, torque off forever — ST3215-C001 on all six joints (owner, the same
+night: „note down for the leader only C001 servos"; a 7.4 V part, CONFIRMED by Feetech's page, PLAUSIBLY 1:345 and
+Model 777, so its feel is LEADER-FEEL's risk; nothing in this spec depends on the variant) —, two springs carry its weight, it is zeroed on the follower's jig pose and mapped by the
 identity (nothing stored per kit), it has its own 6 V 2 A supply on a barrel plug into its own Bus Servo Adapter
 (A), and there is no stand-in second V1. **No calibration step:** a read-only „Leader prüfen“ with the leader in its
 printed holder (spec B's fingerprint and one sample — `teleop_prepare()`'s reads, no motion, nothing written —, the

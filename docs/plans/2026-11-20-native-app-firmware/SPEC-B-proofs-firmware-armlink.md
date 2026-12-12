@@ -1199,18 +1199,21 @@ class per test module (`…RealProcess…`) with loose bounds (± 200 ms, p99 on
   record checksum differs from a follower's of the same arm, §12 P28); fix the comment at `PROTECTION_CURRENT`
   (registers 34/35 untouched; 36 `Overload_Torque` IS written 80) and docstring step 7 (§11 C2–C3).
   `native/bench/leader_limp_check.py` (bench only, B02's `BenchBus`): the LEADER-LIMP bench of appendix proofs §2.
-  **The O4 leader (owner, 2026-12-12; `LEADER-DESIGN-O4.md` §9; §17).** The leader's servos are STS3215 C044 (joints
-  1–3) and C046 (joints 4, 5, the claw), 7.4 V parts used only as position sensors, on their own Bus Servo Adapter (A)
-  with their own 6 V supply; the role's sequence above is unchanged (it already makes the servo a sensor:
+  **The O4 leader (owner, 2026-12-12; `LEADER-DESIGN-O4.md` revision 3, §9; §17).** The leader's servos are ST3215-C001
+  on all six joints (owner: „note down for the leader only C001 servos"): 7.4 V class, operating 6–7.4 V (CONFIRMED,
+  Feetech's C001 page), gear ratio 1:345 and Model_Number 777 PLAUSIBLE (not on that page; the sample ping confirms the
+  model number), used only as position sensors, on their own Bus Servo Adapter (A) with their own 6 V supply; the role's sequence above is unchanged (it already makes the servo a sensor:
   `Max_Torque_Limit` 0, `Torque_Enable` only ever 0). Added to the leader role: **the supply-voltage refusal** — before
   any write the tool READs `Present_Voltage` (register 62, × 0.1 V) of every leader servo and refuses unless each lies
   in `LEADER_VOLTAGE_RANGE_DV` (50, 84), a literal in `native/protocol/arm_spec.py`, with a German sentence naming the
   follower's 12 V supply as the likely cause (a READ, so the byte stream of the follower role is untouched);
-  **the voltage class**, only if the sample bench (`LEADER-SAMPLES`, appendix proofs §2) shows a different factory
-  `Max_Voltage_Limit` (register 14) for 7.4 V and 12 V parts: a 7.4 V servo is refused in the follower role
-  (`--arm v1`) and a 12 V servo in the leader role, before any write (that READ of register 14 then joins acceptance
-  1's allowed READs); `LEADER_ACCEPTED_MODELS` = {777} (no second V1
-  as leader is planned, so an STS3250 on the leader is refused); the record gains a top-level `leader_design` key (e.g.
+  **the voltage class**, only if the sample bench (`LEADER-SAMPLES`, appendix proofs §2: a C001 beside a follower 12 V
+  part) shows a different factory `Max/Min_Voltage_Limit` (registers 14/15): a C001 is refused in the follower role
+  (`--arm v1`) and a 12 V part in the leader role, before any write (that READ then joins acceptance 1's allowed READs).
+  It matters more with C001, which shares the follower's housing and, PLAUSIBLY, its model number 777 and 1:345 gearing;
+  if the registers are equal, the bus cannot tell them apart, only the leader's one dot colour, the id label and
+  separate spares do, and the owner is told. `LEADER_ACCEPTED_MODELS` = {777} (C001's, PLAUSIBLE until the sample
+  ping; no second V1 as leader is planned, so an STS3250 on the leader is refused); the record gains a top-level `leader_design` key (e.g.
   `"a"`) and each servo's model and firmware, outside `record_checksum` like `role`; `assign-id` gives each new servo
   its id 11–16 BEFORE assembly. New tests: `LeaderRole::test_leader_refused_on_a_12_volt_bus_before_any_write` (sim
   servos reading 12.0 V: refused, empty write log). There is no stand-in leader (owner: no second V1 for now): B11's
@@ -1828,7 +1831,7 @@ class per test module (`…RealProcess…`) with loose bounds (± 200 ms, p99 on
   (0.30 rad while every cell is 50; revision 10) checked on board at MODE TELEOP_ONBOARD; revision 6: the goal is the mapped leader tick, and with `BP_TRACKER` on the tracker follows it
   with `v_t` = EMA 0.5 of the on-board `action_tick` differences and brakes after 3 failed leader reads, appendix
   protocol §5.6) and the arm-link switch (no leader COM port). **Since the owner's leader decisions of 2026-12-12
-  (7.4 V leader servos, §17)** the leader's chain reaches the HAT's 12 V bus only through a leader bus cable with a
+  (7.4 V class C001 leader servos, §17)** the leader's chain reaches the HAT's 12 V bus only through a leader bus cable with a
   small 12 V → 6 V step-down (≈ 1 A) in its power line, data and ground straight through, keyed or coloured at its
   HAT end (a plain servo cable from the leader to the HAT must never be used); the leader's adapter, USB cable and 6 V
   supply are then left out; the O8 runbook says „connect the leader only with the 12 V off", and B2d gains its O8
@@ -3228,16 +3231,19 @@ backdrives under gravity; whether the leader then needs no holding at rest is a 
 `mapping.py` table, and in any case before B18. The owner raised it on 2026-11-29 and left recording it to the
 conductor on 2026-11-30.
 
-**Adopted 2026-12-12 (owner O4; `LEADER-DESIGN-O4.md` revision 2; §17), with four deviations.** (a) The servos are
-position sensors only — torque off forever, as Q-B2's structurally limp leader already required. (b) Check (1): no
-easy-turning STS3215 is made for 12 V, so the leader takes 7.4 V parts — ST3215-C044 (1:191) on joints 1–3, C046
-(1:147) on joints 4, 5 and the claw — and its own 6 V supply on a barrel plug; PLAN's „12 V" row is changed. (c)
-SO-101's 1:345 shoulder is replaced by two zero-free-length springs (shoulder ≈ 0.65 N·m, elbow ≈ 0.81 N·m through a
-belt; an overhead spring reel the fallback). (d) The claw map is the identity (the follower's claw mechanics copied),
-the general two-point form's special case. Check (2): the resolution is specified at the output (0.088° per count
-over 360°), so ratio 1 holds — the sample bench measures 4096 ticks per output turn on each variant. Check (3):
-LEADER-LIMP runs on each variant in the sample bench and on the built leader. Check (4): the springs carry the
-weight; LEADER-STAY proves the friction holds the residual. The interim (a second V1 provisioned `--role leader`) is
+**Adopted 2026-12-12 (owner O4; `LEADER-DESIGN-O4.md` revision 3; §17), with four deviations.** (a) The servos are
+position sensors only — torque off forever, as Q-B2's structurally limp leader already required. (b) One variant on
+every joint, the owner's ST3215-C001 — SO-101's own shoulder part, 7.4 V class (CONFIRMED, Feetech's page), PLAUSIBLY
+1:345 — instead of SO-101's per-joint gearing; check (1)'s 12 V question is answered by a 7.4 V part with its own 6 V
+supply on a barrel plug; PLAN's „12 V" row is changed. 1:345 is the stiffest gearing, so LEADER-FEEL judges the base,
+wrist and claw (the owner decides on a fail; removing the gears, SO-100's method, is his option). (c) Two
+zero-free-length springs carry the weight (shoulder ≈ 0.65 N·m, elbow ≈ 0.81 N·m through a belt; an overhead spring
+reel the fallback); C001's friction may let LEADER-STAY shrink them. (d) The claw map is the identity (the follower's
+claw mechanics copied), the general two-point form's special case. Check (2): Feetech gives C001 a 12-bit encoder,
+4096 per 360°, and an STS3215's resolution is specified at the output (C044's 0.088° per count), so ratio 1 holds
+(PLAUSIBLE for C001) — the sample bench measures 4096 ticks per output turn. Check (3): LEADER-LIMP runs on C001 in the
+sample bench and on the built leader. Check (4): the springs carry the weight; LEADER-STAY proves the friction holds
+the residual. The interim (a second V1 provisioned `--role leader`) is
 dropped: the owner wants no stand-in for now.
 
 ---
@@ -3318,8 +3324,9 @@ fold is not numbered as a revision of its own: B14's fix round carries revision 
 OD-E6, B06's notes, §3.4's S11 notes, B14's acceptance 6), so the two merge without a conflict.
 
 **What was decided.** O4: the leader's servos are Feetech STS3215 used only as position sensors (torque off
-forever) — ST3215-C044 (7.4 V, 1:191) on joints 1–3, C046 (7.4 V, 1:147) on joints 4, 5 and the claw, both Model 777
-—, two zero-free-length springs carry the arm's weight, the zero is the follower's jig pose and the mapping the
+forever) — ST3215-C001 on all six (owner: „note down for the leader only C001 servos"; `LEADER-DESIGN-O4.md` revision
+3 supersedes revision 2's C044/C046): 7.4 V class, operating 6–7.4 V (CONFIRMED, Feetech's C001 page), 1:345 and
+Model 777 PLAUSIBLE (the sample ping confirms the model number), the feel of its 1:345 judged by LEADER-FEEL —, two zero-free-length springs carry the arm's weight, the zero is the follower's jig pose and the mapping the
 identity (nothing stored per kit), no calibration step (spec C's read-only „Leader prüfen“), no glitch rule until the
 LEADER-GLITCH bench, no stand-in second V1 for now. The leader has its own regulated 6 V 2 A supply on a 5.5 × 2.1 mm
 barrel plug into its own Bus Servo Adapter (A), never XT60. Boards: the follower on the HAT (A) with our firmware,
@@ -3338,7 +3345,7 @@ provisioning tool writes it). O5: the wrist camera is the Innomaker U20CAM 720p,
   on-board table's unwrap and the step-down cable), §6.5 (`{777}`, the follower windows deliberately, the `voltage`
   check).
 - Appendix proofs: §1.1's gate list; §2 (B2d with the 6 V supply and its O8 variant; LEADER-LIMP on the built
-  leader; the new rows LEADER-SAMPLES (≈ 1 h), LEADER-MASS, LEADER-BALANCE, LEADER-FEEL, LEADER-STAY (released, it
+  leader; the new rows LEADER-SAMPLES (≈ 1 h, 2 × C001 beside a follower 12 V part), LEADER-MASS, LEADER-BALANCE, LEADER-FEEL, LEADER-STAY (released, it
   stays), LEADER-MAP (mapping accuracy against the follower), LEADER-SEAM (the seam in teleop), LEADER-GLITCH (2 h,
   a record) and VR1/VR3 on ids 11–16); §2.1 X11's sync glides on the built leader; §4.1 (O4 delivered, no interim);
   §4.2 (O5's camera chosen).

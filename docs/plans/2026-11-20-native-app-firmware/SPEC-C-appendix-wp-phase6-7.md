@@ -407,8 +407,9 @@ C4-10c and C6-01b.
      text is the platform's own — MEASURED in run 48994265357** (`path_text_probe`, inside the container): Java's
      `Path.of("/tmp/ordner/datei.txt")` is `\tmp\ordner\datei.txt` with `File.separator` `\`, Python's
      `str(pathlib.Path("/tmp/ordner/datei.txt"))` the same, its `repr` `WindowsPath('/tmp/ordner/datei.txt')`. A
-     Windows student therefore sees backslashes in a shown Path (`RpcClient` shows a Path as its own text, the Python
-     stub a `pathlib` value through `repr`), correctly; every smoke or test that compares a path's text compares with
+     Java student therefore sees `\tmp\ordner\datei.txt` in a shown Path (`RpcClient` shows a Path as its own text),
+     a Python student `WindowsPath('/tmp/ordner/datei.txt')` (the stub shows a `pathlib` value through its `repr`,
+     with forward slashes), both correctly; every smoke or test that compares a path's text compares with
      the platform's own (the runner's SmokeMain since attempt 6, which run 48985872451 failed on a literal `/`), and
      C6-03's Windows port of `edubotics_debug.project_relpath` (its files.may, below) compares with `os.sep`.
   **The fallback is a runtime rule, not only an owner question.** `broker.py::self_test()` runs at

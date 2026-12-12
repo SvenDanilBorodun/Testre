@@ -21,10 +21,13 @@ in the middle of each joint's unreachable arc (joints 2/3 at tick 1023, the arm 
 **Continuity within a session** (verification of B14, round 2: the owner's rollover fix extended to every joint). The
 centre rule still flips where a joint's own reading crosses half a turn from its centre — joints 1 and 5 at ±180°,
 which a student can turn the leader through. ``ContinuousMap`` therefore unwraps each reading against the previous
-ACCEPTED one (numpy.unwrap's rule: a step larger than half a turn is taken as the step the other way), and uses the
-centre rule only for the first reading of a session (``reset``, at PREPARE) and for the first after a gap longer than
-its ``max_gap_s`` (the arm link passes its leader freshness, ``teleop.FRESH_S``), when the motion in between is
-unknown. The follower-window clamp then holds a leader turned past a window end at that end; nothing sweeps.
+ACCEPTED one (numpy.unwrap's rule: a step larger than half a turn is taken as the step the other way), however long
+the time between them, and uses the centre rule only for the first reading of a session (``reset``, at PREPARE). It
+never re-centres inside a session: every real discontinuity already ends the session (a failed leader port, the
+engine's silence, the board's stream watchdog after 1 s), and re-centring after a stall with a joint more than half a
+turn from its centre would jump the goal to the other window end. Only a hand turning a joint more than half a turn
+inside one stall shorter than a second defeats it, and then the clamp holds a window end — a still mismatch, never
+a sweep. The follower-window clamp holds a leader turned past a window end at that end.
 """
 
 from __future__ import annotations
@@ -66,26 +69,24 @@ class ContinuousMap:
     """The leader map of one session, continuous at every joint (see the module docstring). Not thread-safe: the arm
     link calls it under the leader's lock, from PREPARE and from the relay."""
 
-    def __init__(self, max_gap_s: float, design: Optional[str] = None):
-        self.max_gap_ns = int(round(max_gap_s * 1e9))
+    def __init__(self, design: Optional[str] = None):
         self.design = design
         self.reset()
 
     def reset(self) -> None:
-        """A new session: the next reading is taken by the window-centre rule."""
+        """A new session (PREPARE): the next reading is taken by the window-centre rule."""
         self._ticks: Optional[list] = None          # the follower ticks of the last accepted reading, unwrapped
-        self._t_ns: Optional[int] = None
 
-    def follower_radians(self, leader_ticks, t_ns: int) -> Optional[list]:
-        """The follower joint values of six leader ticks read at ``t_ns``; None (nothing accepted, the state kept)
-        when one is missing."""
+    def follower_radians(self, leader_ticks) -> Optional[list]:
+        """The follower joint values of six leader ticks; None (nothing accepted, the state kept) when one is
+        missing."""
         if leader_ticks is None or len(leader_ticks) != len(convert.JOINT_SIGNS) or None in leader_ticks:
             return None
         rows = MAPS[ACTIVE if self.design is None else self.design]
         raw = [scale * tick + offset for tick, (scale, offset) in zip(leader_ticks, rows)]
-        if self._ticks is None or t_ns - self._t_ns > self.max_gap_ns:
+        if self._ticks is None:
             ticks = [unwrap_tick(r, joint) for joint, r in enumerate(raw)]
         else:
             ticks = [nearest_tick(r, prev) for r, prev in zip(raw, self._ticks)]
-        self._ticks, self._t_ns = ticks, t_ns
+        self._ticks = ticks
         return [convert.tick_to_rad(t, sign) for t, sign in zip(ticks, convert.JOINT_SIGNS)]

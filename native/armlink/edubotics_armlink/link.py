@@ -166,7 +166,7 @@ class ArmLink:
         self._leader_lock = threading.Lock()  # one leader transaction at a time (PREPARE, a relay read)
         self._leader_state = "absent"
         self._leader_reading = None         # (t_ns, action_q or None, ok_mask) of the newest relay read
-        self._leader_map = mapping.ContinuousMap(T.FRESH_S)   # continuous per session; under _leader_lock
+        self._leader_map = mapping.ContinuousMap()   # continuous per session (reset at PREPARE); under _leader_lock
         self._leader_seq = 0
         # teleop
         self.teleop_state = T.OFF
@@ -590,7 +590,7 @@ class ArmLink:
             return                                        # PREPARE holds the bus
         try:
             sample = L.sample(link.bus, self._clock)
-            action = self._leader_map.follower_radians(sample.ticks, sample.arrival_mono_ns)
+            action = self._leader_map.follower_radians(sample.ticks)
         except OSError as exc:
             self._leader_lost(exc)
             return
@@ -903,7 +903,7 @@ class ArmLink:
                         if wait > 0:
                             self._sleep(wait / _NS_PER_S)
                         last = L.sample(link.bus, self._clock)
-                        action = self._leader_map.follower_radians(last.ticks, last.arrival_mono_ns)
+                        action = self._leader_map.follower_radians(last.ticks)
                         self._publish_leader(last, action)
                         if action is None:
                             missing = next(sid for sid, t in zip(L.LEADER_IDS, last.ticks) if t is None)

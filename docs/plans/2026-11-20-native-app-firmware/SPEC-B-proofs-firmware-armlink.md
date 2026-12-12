@@ -1619,9 +1619,11 @@ class per test module (`…RealProcess…`) with loose bounds (± 200 ms, p99 on
     never −π, which the relay sent as the shoulder's goal 0 in one step (a full backward sweep, unguarded against the
     camera tower) and the recorder kept as the action. Tests `Seam` (B13's module) and `RelayAtTheSeam`. Round 2 (the
     coordinator, extending the owner's rollover fix to every joint): within a session the map is CONTINUOUS — each
-    reading unwrapped against the previous accepted one (numpy.unwrap's rule), the centre rule only at PREPARE and after
-    a gap longer than `teleop.FRESH_S` —, so joints 1 and 5 turned through ±180° hold the follower at the window end
-    instead of sweeping it (`ContinuousLeader`, the verifier's `probe_flip_j1_j5`). The jump rule
+    reading unwrapped against the previous accepted one (numpy.unwrap's rule), the centre rule only at PREPARE —, so
+    joints 1 and 5 turned through ±180° hold the follower at the window end instead of sweeping it (`ContinuousLeader`,
+    the verifier's `probe_flip_j1_j5`). It never re-centres inside a session, however long a stall (the coordinator's
+    decision): every real discontinuity already ends the session, and a re-centring after a stall with a joint more
+    than half a turn from its centre swept the goal to the other window end. The jump rule
     the design review offers (a reading jumping more than 0.5 rad in 10 ms sends nothing) is NOT built: a new safety
     rule awaiting the owner (O4 Q4).
   - **A leader moving at the handover** (MINOR-6, not live at `Acceleration` 50): the bound is judged on the newest

@@ -267,7 +267,9 @@ class RelayAtTheSeam(RigCase):
 class ContinuousLeader(RigCase):
     """Every joint of the leader turned through ±180° during TELEOP (verification of B14, round 2): the relayed goal
     never jumps — it follows to the window end, stays there while the leader is past it, and follows again on the way
-    back; teleop stays ON and nothing latches. (Both signs and the gap and session rules: the leader module.)"""
+    back; teleop stays ON and nothing latches. A gap in the relay's reads inside a session (a stall, shorter than the
+    board's 1 s stream watchdog) never re-centres the map (the coordinator's decision): only PREPARE does. (Both signs:
+    the leader module.)"""
 
     STEP = 80                                                 # ticks per 20 ms: 6.1 rad/s
     TURN = 2560                                               # ticks: 225°, a multiple of STEP
@@ -299,6 +301,80 @@ class ContinuousLeader(RigCase):
                 self.assertEqual(goals[-1], TR.convert.command_ticks(POSE)[joint], "and follows back")
                 self.assertEqual(rig.teleop_state(), ("on", "ok"))
                 self.assertEqual(rig.latch_mask(), 0)
+
+    def _turned_past_the_end(self, rig, degrees=225):
+        """Joint 1 turned continuously to ``degrees`` from its pose (past +180°: the goal held at the window end)."""
+        ticks = TR.ticks_of(POSE)
+        start = ticks[0]
+        turn = round(degrees / 360 * 4096)
+        for k in list(range(0, turn, self.STEP)) + [turn]:
+            ticks[0] = (start + k) % 4096
+            rig.set_leader_ticks(ticks)
+            rig.run_for(0.02)
+        return ticks, start + turn
+
+    def _stall(self, rig, seconds):
+        rig.relay_paused = True                                # no leader read, no setpoint: a relay stall
+        rig.run_for(seconds)
+        rig.relay_paused = False
+
+    def test_a_gap_within_a_session_keeps_continuity(self):
+        # The leader moves on during each gap, less than half a turn: the first reading after it continues from the
+        # last one before it, past +180°, never re-centred. One session, three gaps.
+        rig = self.rig()
+        self.assertTrue(rig.activate_teleop().ok)
+        ticks, unwrapped = self._turned_past_the_end(rig)
+        for gap_s in (0.060, 0.300, 0.900):
+            with self.subTest(gap_ms=gap_s * 1000):
+                rig.relay_paused = True
+                rig.run_for(gap_s / 2)
+                unwrapped += 300                                 # 26° further while nothing reads
+                ticks[0] = unwrapped % 4096
+                rig.set_leader_ticks(ticks)
+                rig.run_for(gap_s / 2)
+                leaders = len(rig.leaders)
+                rig.relay_paused = False
+                rig.run_for(0.05)
+                after = rig.leaders[leaders].action_rad[0]
+                self.assertAlmostEqual(after, TR.convert.tick_to_rad(unwrapped, 1), places=9)
+                self.assertEqual(rig.teleop_state(), ("on", "ok"))
+
+    def test_a_stall_with_the_leader_past_half_a_turn_never_sweeps(self):
+        # The case a re-centring would get wrong: the leader 225° from its window centre, a stall, the next reading —
+        # re-centred it would be −135° and the goal would sweep to the OTHER window end. 0.97 s is the longest stall a
+        # session survives (the board's stream watchdog ends it at 1 s), so no re-centring threshold can hide below it.
+        rig = self.rig()
+        self.assertTrue(rig.activate_teleop().ok)
+        self._turned_past_the_end(rig)
+        end = rig.goal_ticks()[0]
+        self.assertEqual(end, TR.convert.command_ticks([math.pi] * 6)[0], "held at the +90° end")
+        for gap_s in (0.200, 0.900, 0.970):                     # one session, three stalls
+            with self.subTest(gap_ms=gap_s * 1000):
+                t = rig.now_s()
+                self._stall(rig, gap_s)
+                rig.run_for(0.3)
+                self.assertEqual({f["tick"][0] for _t, f in rig.board_frames("SETPOINT", since_s=t)}, {end})
+                self.assertEqual(min(tk for _t, sid, tk in rig.goal_writes() if sid == 1 and _t / 1e6 >= t), end)
+                self.assertEqual(rig.teleop_state(), ("on", "ok"))
+
+    def test_more_than_half_a_turn_inside_one_gap_holds_an_end(self):
+        # The one case no rule can see: during one stall the hand turns the joint more than half a turn (225° → 25°,
+        # 200° back). The reading is taken the short way (385°), so the goal stays at the window end it held: a still
+        # mismatch the student sees, never a sweep to the opposite end.
+        rig = self.rig()
+        self.assertTrue(rig.activate_teleop().ok)
+        ticks, unwrapped = self._turned_past_the_end(rig)
+        end = rig.goal_ticks()[0]
+        rig.relay_paused = True
+        rig.run_for(0.1)
+        ticks[0] = (unwrapped - round(200 / 360 * 4096)) % 4096
+        rig.set_leader_ticks(ticks)
+        t = rig.now_s()
+        rig.run_for(0.2)
+        rig.relay_paused = False
+        rig.run_for(0.3)
+        self.assertEqual({f["tick"][0] for _t, f in rig.board_frames("SETPOINT", since_s=t)}, {end})
+        self.assertGreater(rig.leaders[-1].action_rad[0], math.pi)
 
     def test_prepare_starts_from_the_window_centre(self):
         # A session turned past +180° on joint 1 ends; the next PREPARE takes the leader by the window-centre rule

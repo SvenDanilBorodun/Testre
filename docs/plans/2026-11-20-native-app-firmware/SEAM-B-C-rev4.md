@@ -174,8 +174,8 @@ mode the same way (HOLD in that cycle, later setpoints refused `latched`, in tel
   a refusal that shows nothing (the program's motion did not happen; the stop that caused it is C's own).
 - `LeaderSample.action_rad` is continuous within a teleop session (spec B revision 11, round 2): each reading is
   unwrapped against the previous one, so a leader joint turned past ±π reads beyond ±π (e.g. 3.2 rad), never a jump to
-  the other sign; a session (PREPARE) and a gap in leader samples start again from the window centre. C records it as
-  it comes (the unclamped action); the relay's follower goal stays clamped to the window.
+  the other sign; only a new session (PREPARE) starts again from the window centre, never a gap inside one. C records
+  it as it comes (the unclamped action); the relay's follower goal stays clamped to the window.
 - STOP, TORQUE_OFF, MODE HOLD and `teleop_off` reach the board within one cycle of their receipt, whatever request the
   arm link is answering; their replies may overtake an earlier request's (C matches replies by request id). A motion
   request C sent before one of them and that had not reached the board is answered and never sent (spec B revision 11).

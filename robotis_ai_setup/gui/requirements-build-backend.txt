@@ -7,7 +7,10 @@
 # (proxy_tools, a dependency of pywebview), installed hash-checked BEFORE it
 # so that requirements.lock installs with --no-build-isolation: in an isolated
 # build pip fetches setuptools/wheel WITHOUT hash checks. The build uses the
-# runner's own setuptools (65.5.0, bundled with Python 3.11, as v2.37.0 did);
-# wheel 0.45.1 is the last release with its own bdist_wheel, which a
-# setuptools older than 70.1 needs. Locked by .github/scripts/python_locks.sh.
-wheel==0.45.1
+# runner's own setuptools (65.5.0, bundled with Python 3.11, as v2.37.0 did).
+# A setuptools older than 70.1 has no bdist_wheel of its own and takes
+# wheel's: 0.46.0 alone dropped it, 0.46.1 restored it as the fallback for old
+# setuptools (and made wheel depend on packaging), and 0.48.0 still ships it
+# (rehearsed 2026-12-11 with Python 3.11 + setuptools 65.5.0).
+# Locked by .github/scripts/python_locks.sh.
+wheel==0.48.0

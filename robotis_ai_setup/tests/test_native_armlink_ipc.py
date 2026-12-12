@@ -89,10 +89,12 @@ class Ipc(unittest.TestCase):
         self.assertFalse(reader.read_once(timeout_s=0.0), "the reader does not wait on a begun frame")
         begun = clock.monotonic_ns()
         code = None
-        while code is None:
+        for _ in range(200):                                      # 10 s of injected time at most
             clock.advance(0.05)
             reader.read_once(timeout_s=0.0)
             code = core.poll(clock.monotonic_ns())
+            if code is not None:
+                break
         self.assertEqual(code, 4)
         waited = (clock.monotonic_ns() - begun) / 1e9
         self.assertGreaterEqual(waited, ipc.FRAME_COMPLETE_S)

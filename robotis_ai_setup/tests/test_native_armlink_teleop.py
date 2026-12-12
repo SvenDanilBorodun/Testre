@@ -306,6 +306,23 @@ class EngineSilence(RigCase):
                 rig.run_for(0.5)
                 self.assertEqual(rig.goal_ticks(), goals, "the goal stays")
 
+    def test_a_prepared_teleop_ends_engine_silent_without_a_board_latch(self):
+        # PREPARED has no board mode to latch: the arm link's own clock is the one that ends it, and the relay stops.
+        rig = self.rig()
+        self.assertTrue(rig.engine.teleop_prepare().result.ok)
+        rig.run_for(0.3)
+        rig.heartbeats = False
+        rig.run_for(0.02)
+        last_hb_ns = rig.link._last_hb_ns                              # noqa: SLF001 - its receipt stamp
+        rig.run_until(lambda: rig.teleop_state()[0] == "lost", limit_s=2.0)
+        lost_ns = rig.now_ns()
+        self.assertEqual(rig.teleop_state(), ("lost", "engine_silent"))
+        self.assertAlmostEqual((lost_ns - last_hb_ns) / 1e9, 1.0, delta=0.011)
+        self.assertEqual(rig.latch_mask(), 0, "nothing for the board to latch in HOLD")
+        reads = len(rig.leader_packets())
+        rig.run_for(0.5)
+        self.assertEqual(len(rig.leader_packets()), reads, "the relay stopped reading")
+
     def test_setpoints_are_dropped_while_engine_silent(self):
         rig = self.rig()
         self.assertTrue(rig.engine.mode("setpoint").ok)
@@ -339,19 +356,23 @@ class EngineSilence(RigCase):
 
 class Heartbeat(RigCase):
     def test_one_board_heartbeat_per_engine_heartbeat(self):
-        rig = self.rig()
-        t0 = rig.now_s()
-        sent_before = rig.engine.stats().get("hb_sent", 0)
-        rig.run_for(2.0)
-        sent = rig.engine.stats()["hb_sent"] - sent_before
-        board = len(rig.board_frames("HEARTBEAT", since_s=t0))
-        self.assertEqual(board, sent)
-        self.assertAlmostEqual(board / 2.0, 20, delta=1)
-        rig.heartbeats = False
-        rig.run_for(0.01)
-        t1 = rig.now_s()
-        rig.run_for(2.0)
-        self.assertEqual(rig.board_frames("HEARTBEAT", since_s=t1), [], "never one of its own")
+        for teleop_on in (False, True):
+            with self.subTest(teleop_on=teleop_on):
+                rig = self.rig()
+                if teleop_on:
+                    self.assertTrue(rig.activate_teleop().ok)   # the relay runs: it sends none either
+                t0 = rig.now_s()
+                sent_before = rig.engine.stats().get("hb_sent", 0)
+                rig.run_for(2.0)
+                sent = rig.engine.stats()["hb_sent"] - sent_before
+                board = len(rig.board_frames("HEARTBEAT", since_s=t0))
+                self.assertEqual(board, sent)
+                self.assertAlmostEqual(board / 2.0, 20, delta=1)
+                rig.heartbeats = False
+                rig.run_for(0.01)
+                t1 = rig.now_s()
+                rig.run_for(2.0)
+                self.assertEqual(rig.board_frames("HEARTBEAT", since_s=t1), [], "never one of its own")
 
     def test_gap_of_950ms_never_trips(self):
         for mode in ("teleop", "setpoint"):

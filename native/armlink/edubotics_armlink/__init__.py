@@ -6,7 +6,9 @@
 
 ``transport`` opens a COM port the arm link's way and reads it on a thread of its own; ``board_client``
 holds the session with the HAT (A) firmware over it; ``clock`` is the one source of time, injectable so
-every logic test runs on simulated time. Stdlib only (pyserial is imported where a real port is opened).
+every logic test runs on simulated time. B14: ``ipc`` (the engine's pipe), ``teleop`` (the relay's rules),
+``link`` (the core), ``client`` (``ArmLinkClient``, the engine's side) and ``__main__`` (the process). Stdlib only
+(pyserial is imported where a real port is opened).
 """
 
 import logging

@@ -10,6 +10,9 @@ the provisioning tool's board transport (B11) and the bench tools (B02) can be p
 | `driver_harness.py` | Today's V1 driver node and provisioning tool, unchanged and read-only (the files `native/protocol/reference_paths.py` names), on a simulated clock. |
 | `softboard.py` | The soft board (B08; appendix protocol §9.3): the firmware core with the kernel (`libbpkernel`, a plain `-O1 -g` build, through ctypes) on a `SimBus` (or a real plain adapter through pyserial), on the bus's injected clock; a test host, a pyserial-shaped port, `socket://127.0.0.1:<port>`; injected IO0, flash durations, a hung bus task and resets with a fresh `boot_id`; every scenario can record a `*.bptrace` that `native/firmware/host/trace_replay.c` replays in the sanitised build. For a host program under test (B13a's board client): the log of every frame the board received, ACKs delivered late or never (`answer_late`), an injected LOG frame, the host's clock on the board's time line and `ShiftedSoftBoardSerial` (the board as a firmware of another protocol range); none of them enters the trace. |
 | `rig.py` | A test rig around the soft board: a host session, a heartbeat that runs by itself, commands with their ACKs, the goal and torque writes the bus saw, the trace replay. |
+| `armlink_rig.py` | B13's rail on the soft board, and today's driver as its oracle (`DriverRail`). |
+| `teleop_rig.py` | B14's world on one injected time line: the engine (the real `ArmLinkClient` without threads), the arm link's core (`ArmLink`, stepped), the soft board on the simulated V1 and a simulated leader whose bus runs on the board's clock (`BoardDrivenClock`); a port that can be pulled or that rewrites HELLO_ACK `features` (a firmware update). |
+| `armlink_child.py` | The arm link's real `main` as a child process on a real pipe end, the soft board in it on a `PacedClock` (simulated time paced by the wall clock: a `RealClock` makes every tick look overrun) behind a thread-safe `WallPort`; reports its switch interval, open files and temp directory. B14's `RealProcess` tests. |
 
 Every simulator value the vendor does not document is marked ASSUMPTION where it is set; the bench
 records (B1 bus timing, B7 the goal-write auto-torque, B9 the register dump, LEADER-LIMP) and the
@@ -19,4 +22,5 @@ motion gates X1, X2 and X10 replace them.
 cd robotis_ai_setup && python3 -m unittest discover -s tests -p 'test_native_feetech_sim*.py' -v
 cd robotis_ai_setup && python3 -m unittest discover -s tests -p 'test_native_kernel_*.py' -v
 cd robotis_ai_setup && python3 -m unittest discover -s tests -p 'test_native_armlink_board_*.py' -v
+cd robotis_ai_setup && python3 -m unittest discover -s tests -p 'test_native_armlink_*.py' -v
 ```

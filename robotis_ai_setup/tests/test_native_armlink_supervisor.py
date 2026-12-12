@@ -273,6 +273,20 @@ class Requests(RigCase):
         self.assertEqual(stamps, sorted(stamps), "oldest first, in order")
         self.assertTrue(all(b - a == 10_000 for a, b in zip(stamps, stamps[1:])), "every cycle, none twice")
 
+    def test_engine_setpoints_are_dropped_while_teleop_is_on(self):
+        # In TELEOP the board takes every SETPOINT as a teleop frame: an engine row would fight the relay's.
+        rig = self.rig()
+        self.assertTrue(rig.activate_teleop().ok)
+        rig.setpoint_q = moved(POSE, 0, 0.4)
+        rig.setpoint_hz = 30
+        t = rig.now_s()
+        rig.run_for(0.5)
+        rows = TR.ticks_of(moved(POSE, 0, 0.4))
+        frames = [f for _t, f in rig.board_frames("SETPOINT", since_s=t)]
+        self.assertTrue(frames and all(f["tick"][0] != rows[0] for f in frames),
+                        "only the relay's frames reach the board")
+        self.assertGreater(rig.link.stats["sp_dropped_teleop"], 10)
+
     def test_a_superseded_traj_is_ok_without_a_code(self):
         rig = self.rig(leader_pose=None)
         rig.sb.answer_late("TRAJ", None)                    # the JUMP's ACK never comes back

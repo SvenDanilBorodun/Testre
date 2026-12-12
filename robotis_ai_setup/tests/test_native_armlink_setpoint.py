@@ -170,13 +170,18 @@ class RelaySetpoints(RigCase):
         rig.run_for(0.05)
         self.assertTrue(all(f["span_us"] == 0 for f in frames))
         # Recompute the EMA from the relay's own readings since TELEOP began: commanded ticks at arrival stamps.
+        self.assertEqual(teleop.VFF_EMA, 0.5, "a compiled constant (X12 re-tunes it)")
         on_at = order.index(("teleop", "on"))
-        ema = teleop.SlopeEma()
-        expected = []
+        expected, v, prev = [], [0.0] * 6, None              # v ← 0.5·v + 0.5·Δtick/Δt, from scratch
         for kind, s in order[on_at + 1:]:
             if kind == "leader":
-                v = ema.update(convert.command_ticks(s.action_rad), s.arrival_mono_ns)
-                expected.append(convert.setpoint_frame(s.action_rad, teleop.slope_rad_s(v), 0, mode="teleop").v_ff)
+                ticks = convert.command_ticks(s.action_rad)
+                if prev is not None:
+                    dt = (s.arrival_mono_ns - prev[1]) / 1e9
+                    v = [0.5 * a + 0.5 * (b - c) / dt for a, b, c in zip(v, ticks, prev[0])]
+                prev = (ticks, s.arrival_mono_ns)
+                rad = [x * spec.RAD_PER_TICK * sign for x, sign in zip(v, convert.JOINT_SIGNS)]
+                expected.append(convert.setpoint_frame(s.action_rad, rad, 0, mode="teleop").v_ff)
         got = [f["v_ff"] for _t, f in rig.board_frames("SETPOINT")]
         self.assertGreater(len(got), 40)
         self.assertEqual(got, expected, "the EMA-0.5 slope of the commanded ticks, frame by frame")

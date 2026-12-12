@@ -80,6 +80,8 @@ class Outbound(RigCase):
         first, leaders = len(rig.followers), len(rig.leaders)
         setpoints = len(rig.board_frames("SETPOINT"))
         rig.engine_paused = True                            # the engine stops reading; its heartbeats go on
+        paused_board_us = rig.latest_state()["board_us"]
+        rig.bus.force_status_bits(2, 0x01)                  # a board event at the very start of the backlog
         rig.run_for(6.0)
         relayed = len(rig.board_frames("SETPOINT")) - setpoints
         self.assertGreater(relayed, 590, "the relay never blocked")
@@ -97,6 +99,8 @@ class Outbound(RigCase):
         dropped = rig.link.outbound.stats["dropped"]
         self.assertGreater(dropped, 0)
         self.assertEqual(sum(h.ipc_dropped for h in rig.healths), dropped, "every drop counted in I_HEALTH")
+        opening = [e for e in rig.events if e.code == "status_bits" and e.board_us < paused_board_us + 100_000]
+        self.assertEqual(len(opening), 1, "an event is never dropped, not even the backlog's oldest")
         overflow = [e for e in rig.events if e.code == "ipc_overflow"]
         self.assertEqual(len(overflow), 1, "one ipc_overflow per episode")
         self.assertEqual(overflow[0].source, "armlink")

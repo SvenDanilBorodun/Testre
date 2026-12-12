@@ -1617,7 +1617,11 @@ class per test module (`…RealProcess…`) with loose bounds (± 200 ms, p99 on
     reads 0. The map takes every reading as the representative nearest its window's centre: unchanged for every tick
     inside every window, and up to half a turn past either end it stays past THAT end — 0 on joint 2 is π plus one tick,
     never −π, which the relay sent as the shoulder's goal 0 in one step (a full backward sweep, unguarded against the
-    camera tower) and the recorder kept as the action. Tests `Seam` (B13's module) and `RelayAtTheSeam`. The jump rule
+    camera tower) and the recorder kept as the action. Tests `Seam` (B13's module) and `RelayAtTheSeam`. Round 2 (the
+    coordinator, extending the owner's rollover fix to every joint): within a session the map is CONTINUOUS — each
+    reading unwrapped against the previous accepted one (numpy.unwrap's rule), the centre rule only at PREPARE and after
+    a gap longer than `teleop.FRESH_S` —, so joints 1 and 5 turned through ±180° hold the follower at the window end
+    instead of sweeping it (`ContinuousLeader`, the verifier's `probe_flip_j1_j5`). The jump rule
     the design review offers (a reading jumping more than 0.5 rad in 10 ms sends nothing) is NOT built: a new safety
     rule awaiting the owner (O4 Q4).
   - **A leader moving at the handover** (MINOR-6, not live at `Acceleration` 50): the bound is judged on the newest
@@ -1701,7 +1705,9 @@ class per test module (`…RealProcess…`) with loose bounds (± 200 ms, p99 on
      RealProcess ≈ 30 s; main's CI run of 2026-12-12 took 76.9 s for B13's 228 arm-link tests that run in 22.7 s
      locally (×3.4), so the logic total (45 s here) is expected near 153 s on CI. **Decided (the coordinator,
      2026-12-12):** the logic budget is 160 s on CI (45 s × 3.4 ≈ 153 s, with a margin), the RealProcess classes keep
-     their own ≤ 120 s; the way back under 90 s is a faster `feetech_sim` (B06's follow-up).
+     their own ≤ 120 s; the way back under 90 s is a faster `feetech_sim` (B06's follow-up). **Round 2:** both are CPU
+     time (the test process's `process_time` plus its reaped children), never wall time, which read 43.7–84.6 s for the
+     same logic tests with the machine's load; the RealProcess bar is 60 s CPU (8.4 s here, ≈ 29 s expected on CI).
   7. Revision 6 (MD1/MD2/MD6), `test_native_armlink_setpoint.py`: `setpoint(q)` reaches the soft board as a rest frame
      (`v_ff` 0, `span_us` 0) and `setpoint(q, v_ff, span_s=1/30)` as one row whose goals follow the generator; a slope
      beyond V_j, a span outside 5–100 ms or a row that R4 would refuse reaches the board as a rest frame at the clamped

@@ -1398,12 +1398,14 @@ class ReleaseModeIsDecidedByAncestry(unittest.TestCase):
         return d
 
     def _run(self, checkout, sha):
+        # `bash -e`, as GitHub runs a step with no `shell:` (`bash -e {0}`): without -e the
+        # step passed here while every maintenance tag stopped at it (v2.41.10, 2026-12-12).
         self.assertIsNotNone(self.step, f'version-preflight has no step {_MODE_STEP!r}')
         out = os.path.join(tempfile.mkdtemp(dir=self.root), 'github_output')
         open(out, 'w').close()
         env = {**os.environ, 'GITHUB_SHA': sha, 'GITHUB_OUTPUT': out,
                'GIT_CONFIG_GLOBAL': os.devnull, 'GIT_CONFIG_NOSYSTEM': '1'}
-        proc = subprocess.run(['bash', '-c', self.step['run']], cwd=checkout, env=env,
+        proc = subprocess.run(['bash', '-e', '-c', self.step['run']], cwd=checkout, env=env,
                               capture_output=True, text=True)
         with open(out) as fh:
             return proc.returncode, proc.stdout + proc.stderr, fh.read()
@@ -1497,7 +1499,7 @@ class ReleaseProductIsDecidedByTheMarker(unittest.TestCase):
         open(out, 'w').close()
         env = {'PATH': os.environ.get('PATH', ''), 'GITHUB_OUTPUT': out,
                'MAINTENANCE': maintenance, 'FILE_VERSION': file_version}
-        proc = subprocess.run(['bash', '-c', self.step['run']], cwd=root, env=env,
+        proc = subprocess.run(['bash', '-e', '-c', self.step['run']], cwd=root, env=env,
                               capture_output=True, text=True)
         with open(out, encoding='utf-8') as fh:
             return proc.returncode, proc.stdout + proc.stderr, fh.read()

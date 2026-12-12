@@ -241,6 +241,10 @@ jobs:
       - name: Decide the release mode (main or maintenance)
         id: mode
         run: |
+          # GitHub runs this step as `bash -e {0}`: errexit would end it at the first
+          # `git merge-base` that answers "not an ancestor" (exit 1), silently, before
+          # any message. This step reads every exit code itself, so errexit is off.
+          set +e
           set -uo pipefail
           on_branch() {  # 0 = the commit is in $1, 1 = it is not, 2 = git could not tell
             git merge-base --is-ancestor "$GITHUB_SHA" "$1"; rc=$?

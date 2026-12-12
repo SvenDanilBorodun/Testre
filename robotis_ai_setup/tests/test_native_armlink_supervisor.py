@@ -393,24 +393,29 @@ class PriorityLane(RigCase):
         self.assertEqual(replies[9402][0], "ok")
 
     def test_teleop_off_behind_the_mode_teleop_wait(self):
-        rig = self.rig()
-        prep = rig.engine.teleop_prepare()
-        self.assertTrue(rig.sync_glide(prep.leader_action_q).ok)
-        self.assertTrue(rig.engine.teleop_prepare().result.ok)
-        rig.sb.answer_late("MODE", 300_000)
-        t0 = rig.now_s()
-        rig.raw_request(9501, "teleop_on")
-        sent = self._sent_at(rig, 9502, "teleop_off", b"", 0.020)
-        replies = self._answered(rig, 9501, 9502)
-        self.assertEqual(replies[9502][0], "ok")
-        self.assertNotEqual(replies[9501][0], "ok", "teleop never began")
-        holds = [(t, f) for t, f in rig.board_frames("MODE", since_s=t0) if f["mode"] == G.MODE_HOLD]
-        self.assertEqual(len(holds), 1)
-        self.assertLessEqual(holds[0][0] - sent[0], self.CYCLE_S)
-        rig.run_for(0.3)
-        self.assertNotIn("on", [state for state, _code in rig.teleop_states])
-        self.assertEqual(rig.teleop_state(), ("off", "ok"))
-        self.assertEqual(rig.board_frames("SETPOINT", since_s=t0), [])
+        # 20 ms in, the board's STATE already says TELEOP; 1 ms in, none does yet and only the MODE TELEOP on its way
+        # tells that the board is entering TELEOP: teleop_off holds it in both.
+        for delay_s in (0.001, 0.020):
+            with self.subTest(teleop_off_after_ms=delay_s * 1000):
+                rig = self.rig()
+                prep = rig.engine.teleop_prepare()
+                self.assertTrue(rig.sync_glide(prep.leader_action_q).ok)
+                self.assertTrue(rig.engine.teleop_prepare().result.ok)
+                rig.sb.answer_late("MODE", 300_000)
+                t0 = rig.now_s()
+                rig.raw_request(9501, "teleop_on")
+                sent = self._sent_at(rig, 9502, "teleop_off", b"", delay_s)
+                replies = self._answered(rig, 9501, 9502)
+                self.assertEqual(replies[9502][0], "ok")
+                self.assertNotEqual(replies[9501][0], "ok", "teleop never began")
+                holds = [(t, f) for t, f in rig.board_frames("MODE", since_s=t0) if f["mode"] == G.MODE_HOLD]
+                self.assertEqual(len(holds), 1)
+                self.assertLessEqual(holds[0][0] - sent[0], self.CYCLE_S)
+                rig.run_for(1.3)
+                self.assertNotIn("on", [state for state, _code in rig.teleop_states])
+                self.assertEqual(rig.teleop_state(), ("off", "ok"))
+                self.assertEqual(rig.board_frames("SETPOINT", since_s=t0), [])
+                self.assertEqual(rig.latch_mask(), 0, "held by the engine's teleop_off, no stream watchdog latch")
 
 
 class Fence(RigCase):

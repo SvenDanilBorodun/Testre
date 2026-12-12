@@ -200,7 +200,7 @@ train-and-run success bar is the owner's judgement at the trial gate (Q-B4). Spe
 native/
   protocol/                      ONE source of the wire
     bp_schema.py                 message tables (board family 0x01–0x7F, IPC family 0x80–0xBF), codes, versions
-    arm_spec.py                  V1 follower + interim leader: ids, names, limits, signs, windows, models,
+    arm_spec.py                  V1 follower + the O4 leader (§17): ids, names, limits, signs, windows, models,
                                  safety-EEPROM values, guard constants (lockstep with the driver's literals)
     render.py                    renders every generated artifact below; `--check` fails on drift
     reference_paths.py           the ONE place naming today's driver/tool/ClockMap files read by B's tests (§8.8)
@@ -1176,7 +1176,8 @@ class per test module (`…RealProcess…`) with loose bounds (± 200 ms, p99 on
   (`sign_challenge` for `BoardPassthroughBus`; openssl prompts for the passphrase on the terminal) — never logged,
   copied or passed to a container; the DER it returns is converted to the raw r‖s that PROV_UNLOCK carries);
   `--role follower|leader`. **The leader role (Q-B2 = (a), structurally limp):**
-  `servo_ids` 11–16, the leader spec of `native/protocol/arm_spec.py` (interim = the follower windows and jig), and
+  `servo_ids` 11–16, the leader spec of `native/protocol/arm_spec.py` (= the follower's windows and jig, deliberately:
+  the O4 leader is zeroed on the follower's jig pose, owner 2026-12-12, §17), and
   **the same provisioning sequence as the follower with exactly one value changed**: `Max_Torque_Limit` (register 16)
   = `LEADER_MAX_TORQUE = 0` on all six servos, the claw included, where the follower writes `ARM_MAX_TORQUE` 800 /
   `GRIPPER_MAX_TORQUE` 150. `LEADER_MAX_TORQUE` is a module literal next to those two, under the same rule ("a safety
@@ -1185,8 +1186,9 @@ class per test module (`…RealProcess…`) with loose bounds (± 200 ms, p99 on
   `Angular_Resolution 1`, jig `Homing_Offset`, the designed windows, `Protection_Current` 310, `Overload_Torque` 80,
   `Lock 1`; `Torque_Enable` is only ever written 0, and RAM `Torque_Limit` (register 48) is never written (the servo
   copies register 16 into it at power-on, `feetech_bus.py`'s "R2-verify" comment, ASSUMPTION until LEADER-LIMP). The
-  leader run ends with the German line „[OK] Leader-Arm provisioniert. Bitte das 12-V-Netzteil des Leader-Arms einmal
-  aus- und wieder einschalten, damit die Drehmomentgrenze 0 auch im Arbeitsspeicher gilt.“ (until that power cycle
+  leader run ends with the German line „[OK] Leader-Arm provisioniert. Bitte das Netzteil des Leader-Arms einmal
+  aus- und wieder einschalten, damit die Drehmomentgrenze 0 auch im Arbeitsspeicher gilt.“ (2026-12-12: the leader
+  has its own 6 V supply, so the line names no voltage) (until that power cycle
   register 48 still holds the factory value, and the arm link's leader fingerprint refuses with `torque_limit_ram`,
   appendix protocol §6.5 — the power cycle is enforced, not just asked for). `--role leader` is refused with
   `--transport board` (a leader is provisioned on its own plain adapter) and when ids 1–6 answer (a follower), before
@@ -1197,9 +1199,26 @@ class per test module (`…RealProcess…`) with loose bounds (± 200 ms, p99 on
   record checksum differs from a follower's of the same arm, §12 P28); fix the comment at `PROTECTION_CURRENT`
   (registers 34/35 untouched; 36 `Overload_Torque` IS written 80) and docstring step 7 (§11 C2–C3).
   `native/bench/leader_limp_check.py` (bench only, B02's `BenchBus`): the LEADER-LIMP bench of appendix proofs §2.
+  **The O4 leader (owner, 2026-12-12; `LEADER-DESIGN-O4.md` §9; §17).** The leader's servos are STS3215 C044 (joints
+  1–3) and C046 (joints 4, 5, the claw), 7.4 V parts used only as position sensors, on their own Bus Servo Adapter (A)
+  with their own 6 V supply; the role's sequence above is unchanged (it already makes the servo a sensor:
+  `Max_Torque_Limit` 0, `Torque_Enable` only ever 0). Added to the leader role: **the supply-voltage refusal** — before
+  any write the tool READs `Present_Voltage` (register 62, × 0.1 V) of every leader servo and refuses unless each lies
+  in `LEADER_VOLTAGE_RANGE_DV` (50, 84), a literal in `native/protocol/arm_spec.py`, with a German sentence naming the
+  follower's 12 V supply as the likely cause (a READ, so the byte stream of the follower role is untouched);
+  **the voltage class**, only if the sample bench (`LEADER-SAMPLES`, appendix proofs §2) shows a different factory
+  `Max_Voltage_Limit` (register 14) for 7.4 V and 12 V parts: a 7.4 V servo is refused in the follower role
+  (`--arm v1`) and a 12 V servo in the leader role, before any write (that READ of register 14 then joins acceptance
+  1's allowed READs); `LEADER_ACCEPTED_MODELS` = {777} (no second V1
+  as leader is planned, so an STS3250 on the leader is refused); the record gains a top-level `leader_design` key (e.g.
+  `"a"`) and each servo's model and firmware, outside `record_checksum` like `role`; `assign-id` gives each new servo
+  its id 11–16 BEFORE assembly. New tests: `LeaderRole::test_leader_refused_on_a_12_volt_bus_before_any_write` (sim
+  servos reading 12.0 V: refused, empty write log). There is no stand-in leader (owner: no second V1 for now): B11's
+  bench session provisions the built O4 leader.
 - **dependsOn** [B02, B06, B10]. **externalGates** `OWNER-KEYS` (for `--transport board` only); one kit set up per
   `KIT-ASSEMBLY.md` (record: the probe after gluing is `ok`); the owner provisions the
-  interim leader (a second V1 on its own plain adapter) at the bench and power-cycles it; the LEADER-LIMP record
+  built O4 leader (`LEADER-DESIGN-O4.md`; no stand-in second V1, owner 2026-12-12) on its own plain adapter with its
+  6 V supply at the bench and power-cycles it; the LEADER-LIMP record
   (registers 16 and 48 read 0 on all six after the power cycle; each joint moves freely by hand with `Torque_Enable 1`)
   and its sign-off. (Q-B2 itself is answered: (a), owner, 2026-11-25.)
 - **layers** tools (provisioning), native-protocol, native-bench, tests. **files.may** `tools/feetech_provision.py`,
@@ -1808,10 +1827,18 @@ class per test module (`…RealProcess…`) with loose bounds (± 200 ms, p99 on
   carries the leader positions and the mapped action with the same board stamp; the handover bound of B14's C1
   (0.30 rad while every cell is 50; revision 10) checked on board at MODE TELEOP_ONBOARD; revision 6: the goal is the mapped leader tick, and with `BP_TRACKER` on the tracker follows it
   with `v_t` = EMA 0.5 of the on-board `action_tick` differences and brakes after 3 failed leader reads, appendix
-  protocol §5.6) and the arm-link switch (no leader COM port).
+  protocol §5.6) and the arm-link switch (no leader COM port). **Since the owner's leader decisions of 2026-12-12
+  (7.4 V leader servos, §17)** the leader's chain reaches the HAT's 12 V bus only through a leader bus cable with a
+  small 12 V → 6 V step-down (≈ 1 A) in its power line, data and ground straight through, keyed or coloured at its
+  HAT end (a plain servo cable from the leader to the HAT must never be used); the leader's adapter, USB cable and 6 V
+  supply are then left out; the O8 runbook says „connect the leader only with the 12 V off", and B2d gains its O8
+  variant (appendix proofs §2); `O8.json`'s cost column names the cable and its ≈ 0.2 A from the follower's supply
+  (`LEADER-DESIGN-O4.md` §8.2). Which HAT connector takes the cable is read off the board at the bench.
 - **dependsOn** [B02, B09, B14] (B09: V1-LAG and the conditional on-board teleop run on the HAT firmware, FX-B6).
   **externalGates** owner bench runs; the OMX teleop-lag baseline (OMX-LAG, B02) and the approved lag bar; the O8
-  trigger confirmation; X1 and X8 recorded before any `Acceleration` cell moves (MD5); X3 and X12 (revision 6).
+  trigger confirmation; X1 and X8 recorded before any `Acceleration` cell moves (MD5); X3 and X12 (revision 6); the
+  built O4 leader past its own benches (owner 2026-12-12: no stand-in second V1, so V1-LAG, X3 and X12 run on the
+  leader of `LEADER-DESIGN-O4.md` once its build sequence §11.2 steps 1–7 are done; §17).
 - **layers** native-bench, native-firmware (conditional), native-armlink (conditional), tests. **files.may**
   `native/bench/**`, `robotis_ai_setup/tests/test_native_bench_v1_lag.py` (revision 10, its failing test), and only if O8 triggers: `native/firmware/**`, `native/armlink/**`, `native/protocol/**`,
   `robotis_ai_setup/tests/test_native_onboard_teleop*.py`. **files.mustNot** `COMMON_MUSTNOT`, `tools/**`.
@@ -1975,7 +2002,7 @@ first time the release key signs anything), the committed `SIGNED-MANIFEST.json`
 | The next ESP-IDF line | Before v6.1's end of support (≈ 2029-02) or a security fix v6.1 does not get: its own WP that re-runs §12 P42–P44 on the new digest |
 | Espressif QEMU runs of the whole firmware image (the guard vectors already run under QEMU, FX-B4) | HIL turnaround becomes the bottleneck |
 | HOME changes | RG-H1 → owner (D49); not in spec B |
-| The lighter leader's mechanics (O4), the wrist camera (O5) | Design tasks; software needs listed in appendix proofs §4 |
+| The lighter leader's mechanics (O4), the wrist camera (O5) | Design tasks; software needs listed in appendix proofs §4. O4 is decided (owner, 2026-12-12, `LEADER-DESIGN-O4.md`; §17): its CAD and springs are built outside this spec; O5's camera is chosen (the Innomaker U20CAM 720p), its mount is the owner's design |
 | Changes to today's driver/WSL product | `release/2.41` (spec A) |
 | iPad remote / BLE control | O1 + the Bluetooth track |
 
@@ -2045,6 +2072,11 @@ first time the release key signs anything), the committed `SIGNED-MANIFEST.json`
 - **SW1 glued after provisioning (R1), XT60-only supply (the HAT's 5.5 × 2.5 mm DC jack and its screw terminal stay
   unused; the leader's Adapter (A) has a 5.5 × 2.1 mm jack and no XT60), inline fuse** are kit assembly facts
   (`KIT-ASSEMBLY.md`); firmware only names `board_bus_silent`, discovery `port_silent` / `unconverted_follower`.
+  **The leader's own supply (owner, 2026-12-12; `LEADER-DESIGN-O4.md` §8.1)** is one too: a regulated 6 V 2 A supply
+  with a 5.5 × 2.1 mm barrel plug, only into the leader adapter's jack (its screw terminal stays empty; jumper B =
+  USB), so the follower's 12 V XT60 supply fits no leader input; the HAT's own jack, which would loosely take the
+  leader's plug, gets a blanking plug; both supplies are labelled with their board. Software sees a wrong leader
+  supply only through the leader's `Present_Voltage` READs (B11's refusal, appendix protocol §6.5's `voltage`).
 - **DTR/RTS behaviour on real Windows drivers** (S13b/B3) and **F3 goal-write auto-torque** (B7) are bench facts;
   the simulator only mirrors the recorded outcome.
 - **The HAT's own circuits (revision 7, CONFIRMED by the Waveshare schematic and wiki, §12 P49)** are assembly facts no
@@ -2102,7 +2134,7 @@ Per work package — what CI (or the local container) proves, and what only the 
 | B08 | kernel scenarios against the simulator on injected time (restart latch, stop key, idle torque-off, read-back, flash rule); sanitised trace replay | — |
 | B09 | static fences; host build of the same core | HIL checklist, B4, B5, B10 |
 | B10 | DFU (512-B resume, fault-state installs, update-only session, confirm, rejected builds, variants, 400 ms erases) and passthrough (fault-state unlock, allowlist, nonce, commit delay); key fence; the pilot gate (`OWNER-FW-CI`, manifest checks incl. QEMU) | `OWNER-KEYS`; P7 power cuts on the HAT with bench-key images (the release-signed update is `PILOT-FW-1`, after B18) |
-| B11 | tool byte stream unchanged; leader role (Max_Torque 0 written and read back) and board transport on the simulator/soft board | provisioning the interim leader; LEADER-LIMP |
+| B11 | tool byte stream unchanged; leader role (Max_Torque 0 written and read back) and board transport on the simulator/soft board | provisioning the built O4 leader (no stand-in second V1, owner 2026-12-12, §17); LEADER-LIMP |
 | B12 | `prod` radio-free config | B11 radio jitter |
 | B13a / B13 / B14 | board session, discovery, conversion parity, teleop rules, the pre-connected IPC, outbound queue, partial samples — on the soft board, injected time | Windows COM/driver behaviour and the handle-inheritance leg (S11–S13, B13 soak in B17) |
 | B15 | runaway and tracking vectors and scenarios; no variant writes 2 | thresholds from B5/VR12/VR14 |
@@ -2230,7 +2262,10 @@ is delivered before the first sample of a new `boot_id`.
   all six and refuses — never repairs — a leader that is not limp: `leader_fingerprint` with `fp_code` `max_torque`
   or `torque_limit_ram` (the latter also right after provisioning until the power cycle), or `leader_torqued`; each
   has its German sentence in `texts_de.py`. C never provisions, writes or "fixes" the leader; its UI shows the
-  sentence (the remedy of `torque_limit_ram` and `leader_torqued` is a power cycle of the leader's 12 V supply).
+  sentence (the remedy of `torque_limit_ram` and `leader_torqued` is a power cycle of the leader's own supply — 6 V
+  on a barrel plug since the owner's decision of 2026-12-12, §17). With the O4 leader's first build the fingerprint
+  also refuses `leader_fingerprint` / `voltage` when a servo's `Present_Voltage` lies outside 5.0–8.4 V (the leader on
+  the wrong supply, or a dying one; one more READ per servo, at PREPARE only; appendix protocol §6.5).
 - **The firmware image** C embeds for a pilot is the one `sign_release.sh --channel pilot` produced, identified by its
   `SIGNED-MANIFEST.json` and fetched and verified as §8.11 says; every image the arm link **installs** by DFU on a
   school kit is signed by the owner's offline release key (D-B12, Q-B3). What **boots** is not checked (owner R2:
@@ -3193,6 +3228,18 @@ backdrives under gravity; whether the leader then needs no holding at rest is a 
 `mapping.py` table, and in any case before B18. The owner raised it on 2026-11-29 and left recording it to the
 conductor on 2026-11-30.
 
+**Adopted 2026-12-12 (owner O4; `LEADER-DESIGN-O4.md` revision 2; §17), with four deviations.** (a) The servos are
+position sensors only — torque off forever, as Q-B2's structurally limp leader already required. (b) Check (1): no
+easy-turning STS3215 is made for 12 V, so the leader takes 7.4 V parts — ST3215-C044 (1:191) on joints 1–3, C046
+(1:147) on joints 4, 5 and the claw — and its own 6 V supply on a barrel plug; PLAN's „12 V" row is changed. (c)
+SO-101's 1:345 shoulder is replaced by two zero-free-length springs (shoulder ≈ 0.65 N·m, elbow ≈ 0.81 N·m through a
+belt; an overhead spring reel the fallback). (d) The claw map is the identity (the follower's claw mechanics copied),
+the general two-point form's special case. Check (2): the resolution is specified at the output (0.088° per count
+over 360°), so ratio 1 holds — the sample bench measures 4096 ticks per output turn on each variant. Check (3):
+LEADER-LIMP runs on each variant in the sample bench and on the built leader. Check (4): the springs carry the
+weight; LEADER-STAY proves the friction holds the residual. The interim (a second V1 provisioned `--role leader`) is
+dropped: the owner wants no stand-in for now.
+
 ---
 
 ## 16. Revision 9 (2026-12-11): round 1 as built — every place where the code and this specification differed
@@ -3259,3 +3306,51 @@ Not settled by round 1 (the owner's or a later package's): the real bus (turnaro
 the 2 Mbaud CH343 link's frame-loss rate that drives AL-1, AL-R2 and decision 20) — B09 and S13; whether a real STS
 servo ever leaves `Torque_Enable` 0 unapplied while answering reads (the input of the idle retry) — B9; GitHub's x86-64
 runner reproducing the rail fixture bit for bit — the python-tests job proves it at the round's merge.
+
+---
+
+## 17. The O4 leader, the boards and the wrist camera folded (owner, 2026-12-12)
+
+Source: `DECISIONS-R1.md` („Owner answers 2026-12-12 (evening)") and `LEADER-DESIGN-O4.md` revision 2, which the
+owner decided the same day; `SPEC-DECISIONS.md` „Owner decisions 2026-12-12 (leader, boards, wrist camera)". This
+fold is not numbered as a revision of its own: B14's fix round carries revision 11 on its branch
+(`feat/native-r2-b14`), and this section stays out of the places that branch edits (the header, B14, B18's notes,
+OD-E6, B06's notes, §3.4's S11 notes, B14's acceptance 6), so the two merge without a conflict.
+
+**What was decided.** O4: the leader's servos are Feetech STS3215 used only as position sensors (torque off
+forever) — ST3215-C044 (7.4 V, 1:191) on joints 1–3, C046 (7.4 V, 1:147) on joints 4, 5 and the claw, both Model 777
+—, two zero-free-length springs carry the arm's weight, the zero is the follower's jig pose and the mapping the
+identity (nothing stored per kit), no calibration step (spec C's read-only „Leader prüfen“), no glitch rule until the
+LEADER-GLITCH bench, no stand-in second V1 for now. The leader has its own regulated 6 V 2 A supply on a 5.5 × 2.1 mm
+barrel plug into its own Bus Servo Adapter (A), never XT60. Boards: the follower on the HAT (A) with our firmware,
+the leader on the Adapter (A) (USB serial; jumper B = USB; its own USB port; the PC only reads it, only the
+provisioning tool writes it). O5: the wrist camera is the Innomaker U20CAM 720p, its mount the owner's design.
+
+**Where it is folded.**
+- §2's tree (`arm_spec.py` carries the O4 leader); B11 (the windows and jig are the follower's deliberately; the
+  provisioning end line names the leader's own supply; the O4 paragraph: the supply-voltage refusal before any write,
+  the voltage-class check if the sample bench shows one, `LEADER_ACCEPTED_MODELS` = {777}, `leader_design` and the
+  per-servo model and firmware in the record, `assign-id` before assembly, the new test; externalGates: the built O4
+  leader, no stand-in); §5's O4/O5 row; §6.2 (the leader's supply as a kit assembly fact); §7's B11 row; §8.4 (the
+  remedy names the leader's own supply; the `voltage` fingerprint code); §15 IDEA-B2 (adopted, its four deviations and
+  checks); B17 (it waits for the built leader; the O8 leader bus cable with its 12 V → 6 V step-down).
+- Appendix protocol: §4.3 (the leader sentences name the leader's own supply, the `voltage` sentence), §5.6 (the
+  on-board table's unwrap and the step-down cable), §6.5 (`{777}`, the follower windows deliberately, the `voltage`
+  check).
+- Appendix proofs: §1.1's gate list; §2 (B2d with the 6 V supply and its O8 variant; LEADER-LIMP on the built
+  leader; the new rows LEADER-SAMPLES (≈ 1 h), LEADER-MASS, LEADER-BALANCE, LEADER-FEEL, LEADER-STAY (released, it
+  stays), LEADER-MAP (mapping accuracy against the follower), LEADER-SEAM (the seam in teleop), LEADER-GLITCH (2 h,
+  a record) and VR1/VR3 on ids 11–16); §2.1 X11's sync glides on the built leader; §4.1 (O4 delivered, no interim);
+  §4.2 (O5's camera chosen).
+
+**The seam (rollover) fix** — `mapping.py` reads each leader tick relative to its window's centre, so a few ticks past
+an end count as „at the end" (owner: option 1) — is B14's fix round's and is documented in B14 on its branch; this
+section only references it. The same rule in the on-board table if O8 triggers (appendix protocol §5.6).
+
+**What lands with the leader's first build, not before** (`LEADER-DESIGN-O4.md` §10.1): `LEADER_ACCEPTED_MODELS` =
+{777} and `LEADER_VOLTAGE_RANGE_DV` (50, 84) in `arm_spec.py` — both are constants ARM_SPEC's hash covers (owner D6),
+so the change goes with a render and a firmware build like every `arm_spec.py` change —; the `voltage` READ in
+`leader.py` (a follow-up of B13, which is built) and its probe sub-code, which must be numbered before B18 freezes
+protocol 1 (the 200–219 range has 219 free); the sentences of appendix protocol §4.3's note in `texts_de.py`; B11's
+voltage refusal and record keys. Today's code still names the leader's „12-V-Netzteil" in four sentences and accepts
+{777, 2825}.

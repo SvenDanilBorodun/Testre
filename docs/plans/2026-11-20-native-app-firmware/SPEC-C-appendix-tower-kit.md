@@ -96,7 +96,8 @@ module names.
   Foundation link, the camera's own MJPG passed through after `jpeg_complete` and the SOF check, reopened after 3 s of
   silence, and on C4-10c's reader at a constant frame rate with 50 Hz anti-flicker.
 - The tower guard's arm model, the clip-on calibration target and the claw's reach are **not** changed
-  by this spec. Open point O5 (model, mount, cable route) may change `V1_LINK_BOXES`, `arm_cells` or the
+  by this spec. Open point O5 (model, mount, cable route; revision 11, owner 2026-12-12: the model is the Innomaker
+  U20CAM 720p, the mount and cable route are the owner's design) may change `V1_LINK_BOXES`, `arm_cells` or the
   contract; each of those is an ask-first safety change (CLAUDE.md "When to ask the user") and is not
   pre-approved. C5-01 therefore carries the external gate `O5-geometry`: until the owner states that
   the mounted camera stays inside box 5 of `V1_LINK_BOXES` (or approves new boxes), the V1 profile's

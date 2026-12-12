@@ -283,6 +283,31 @@ stands.
   after X11 shows 0 false trips on all of them; X11's leg list, B16, appendix protocol §7.4, C5-03 (3), C6-01 (9),
   Appendix 3's collision row, PLAN's row and O10 say so; SETPOINT stays out.
 
+## Owner decisions 2026-12-12 (leader, boards, wrist camera) (`DECISIONS-R1.md` „Owner answers 2026-12-12 (evening)", `LEADER-DESIGN-O4.md` revision 2)
+
+The owner asked for the lighter leader's design only (no stand-in), answered the design's questions Q1–Q4 and its
+remaining supply question the same day, confirmed the two boards and chose the wrist camera. The evening's other
+answers (the HAT bench, C4-01's `urdf-parser-py` skip and Python pin, B14's acceptance 6) are folded by their own
+branches and are not repeated here.
+
+| # | Decision | Replaces / amends | Where it is folded |
+|---|---|---|---|
+| O4-Q1 | **The leader's servos are Feetech STS3215 on every joint, used only as position sensors** (torque off forever, chosen to turn easily). The design turns that into ST3215-C044 (7.4 V, 1:191) on joints 1–3 and C046 (7.4 V, 1:147) on joints 4, 5 and the claw — 7.4 V because no easy-turning STS3215 is made for 12 V; both report Model_Number 777, so `LEADER_ACCEPTED_MODELS` narrows to {777}. Two zero-free-length springs (shoulder ≈ 0.65 N·m, elbow ≈ 0.81 N·m through a belt) carry the arm's weight, an overhead spring reel is the fallback. Zero on the follower's jig pose, identity mapping (the claw too), nothing stored per kit | PLAN §2.1's „easier-turning 12 V servos"; IDEA-B2 (adopted, below) | PLAN §1 note, §2.1, §4 O4; spec B §17 (B11, §6.2, §8.4, §15, appendix protocol §6.5, appendix proofs §2, §4.1); spec C revision 11 (§3.1, §4.1, C5-01, C5-09) |
+| O4-Q2 = the rollover fix, option 1 | `mapping.py` reads each leader tick relative to its window's centre, so a few ticks past an end count as „at the end" (clamped, no motion); a mechanical stop a few degrees before the end stays a possible extra layer (option 5) | — | spec B B14's fix round, on its branch `feat/native-r2-b14` (B13's `mapping.py`, test `Seam`); referenced from spec B §17 and appendix protocol §5.6 |
+| O4-Q3 | **No calibration step:** a read-only „Leader prüfen“ with the leader in its printed holder (the fingerprint and one sample, the mapped pose against HOME within 0.05 rad per joint; no motion, nothing written; a leader that fails is re-provisioned by EduBotics) | spec C's O4 row („a calibration step on the System page") | spec C §3.1, revision 11 |
+| O4-Q4 | **No glitch rule now** (dropping a reading that jumps more than 0.5 rad in 10 ms); decided after the 2-hour LEADER-GLITCH bench records real leader glitches | — | spec B appendix proofs §2 (LEADER-GLITCH) |
+| Leader supply | **The leader's own regulated 6 V 2 A supply on a 5.5 × 2.1 mm barrel plug into its own Bus Servo Adapter (A), never XT60** (the follower's 12 V XT60 supply cannot reach the 7.4 V leader servos); a supply-voltage READ (`Present_Voltage` 5.0–8.4 V) refuses a leader on the wrong supply at provisioning (before any write) and at every PREPARE (new fp code `voltage`); the O8 fallback onto the HAT's bus needs a leader bus cable with a 12 V → 6 V step-down | PLAN §2.1 „One 12 V XT60 supply per board" for the leader | PLAN §1, §2.1, §4 O8; spec B B11, B17, §6.2, §8.4, appendix protocol §4.3, §5.6, §6.5, appendix proofs §2 (B2d, LEADER-LIMP); spec C C5-02 |
+| No stand-in | No second V1 as a stand-in leader for now | spec B's interim leader (B11's gate, LEADER-LIMP, X11's sync glides, appendix proofs §4.1) | PLAN Phase 3; spec B B11, B17, §7, appendix proofs §2, §2.1 X11, §4.1 |
+| Boards | The follower on the Waveshare Bus Servo Driver HAT (A) (ESP32 and servo bus circuit, our firmware); the leader on the Waveshare Bus Servo Adapter (A) (USB serial, about 5 USD) | confirms PLAN §2.1 | PLAN §2.1 |
+| O5 | **The wrist camera is the Innomaker U20CAM 720p; the owner designs its mount.** Its mount, cable route and effect on the claw's reach and the tower guard's arm model are still to be designed (C5-01's `O5-geometry`) | PLAN O5's „model" | PLAN §1 note, §2.1, §4 O5; spec B appendix proofs §4.2; spec C revision 11 (§3.1, §4.1, C4-10, C4-10b, the tower-kit appendix) |
+
+**IDEA-B2 adopted (2026-12-12, owner O4), with four deviations from LeRobot's SO-101 recipe:** the servos are
+sensors only (torque off forever, structurally limp as Q-B2 already required); the 7.4 V parts, since the „12 V
+question" of the idea's check (1) has no easy-turning answer; SO-101's 1:345 shoulder is replaced by the
+counterbalance springs; and the leader has its own 6 V supply. The claw map is the identity (the follower's claw
+mechanics copied), the general form of the idea's two-point map. Checks (2) ticks per output turn and (3) LEADER-LIMP
+per variant run in the design's sample bench; check (4) holding at rest is LEADER-STAY.
+
 ## Ideas recorded for later (not decisions)
 
 | # | Idea | Where it is | When it is decided | By |
@@ -290,7 +315,7 @@ stands.
 | IDEA-B1 | Six upgrades of the V1 collision stop: current as the signal, an inertia term with a speed-dependent threshold, a servo-response tracking stop, lower torque caps where gravity allows, programs in scope (Cloud-Inferenz stays off), a fit per kit. **Item 5 decided 2026-12-11 (owner N7, scope M5 = (a)): every moving arm motion joins the compiled scope after X11; Cloud-Inferenz stays off** | spec B §15, pointers in B15 and B16 | when B15/B16 come up, with the B6 data each item names, before B18 freezes protocol 1; each yes is a Rule §2 sign-off. **Item 3 since 2026-12-02 (MD10):** evaluated on bench data (B5, X2's gravity offsets) under the executor that ships; it needs a goal that does not race far ahead of the arm, which the tracker gives, and the board generator at `Acceleration` 254 at normal timing too (research §4.3) | owner recorded it (2026-11-29) |
 | IDEA-C1 | Reuse rclpy's own scheduler (`executors.py`, `callback_groups.py`, `task.py`, unchanged) over a thin layer of our own, instead of writing one; prove the thin layer against real rcl and the scenarios under load (risk K1) | spec C §15, pointer in C4-04 (Appendix 5) | when C4-04 comes up, after its probe (r01–r11 over a stand-in layer) | owner recorded it (2026-11-29) |
 | IDEA-C2 | One observation rule (LeRobot's) for recording and inference — owner decisions D1–D8 of `docs/plans/2026-11-30-dataset-fidelity/` (leader not interpolated, resume across rules refused, `grid` default after the no-rig test, recording and inference in one release, WP-1 kept, WP-4 its own spec later) | spec C §15, pointer in C5-01 (Appendix 5) | decided; ships in today's product as 2.41.6 (before the `release/2.41` cut, Q1-D), after the critic re-check of proposal revision 3 | owner decided D1–D8 (2026-11-30) |
-| IDEA-B2 | LeRobot's SO-101 leader recipe as O4's default: STS3215 servos with gentler gearing, mapped one-to-one in calibrated joint space, a two-point claw map | spec B §15 | when O4's mechanical design starts, before B11/B13 fix the leader, after the 12 V question and a ticks-per-turn check | recorded by the conductor at the owner's request (2026-11-30) |
+| IDEA-B2 | LeRobot's SO-101 leader recipe as O4's default: STS3215 servos with gentler gearing, mapped one-to-one in calibrated joint space, a two-point claw map | spec B §15 | when O4's mechanical design starts, before B11/B13 fix the leader, after the 12 V question and a ticks-per-turn check. **Adopted 2026-12-12 (owner O4) with deviations** — „Owner decisions 2026-12-12" above | recorded by the conductor at the owner's request (2026-11-30) |
 | IDEA-C3 | Camera streams that recover on their own (`mjpeg.py` ends a silent stream, the page reconnects, the capture reopens a dropped camera) plus an hours-long soak on `SCHOOL-PC` (revision 10: item 3 answered by C4-10b's 3 s reopen and C4-10c's reader) | spec C §15 | when C4-06 / C4-10 come up, after today's freeze (KNOWN-ISSUES) is investigated (the page half shipped in 2.41.9) | recorded by the conductor at the owner's request (2026-11-30) |
 
 ## Facts found while specifying (not decisions)

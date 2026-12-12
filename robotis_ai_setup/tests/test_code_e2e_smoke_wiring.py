@@ -130,6 +130,37 @@ class SmokeScript(unittest.TestCase):
                                     f'{name}: the loop at line {loop.lineno} must end on a flag '
                                     f'the program sets to True as its last statement')
 
+    def test_the_worker_step_case_names_the_lines_of_its_program(self):
+        """step_with_a_worker_thread sets its breakpoint on the program's ``x = 0``
+        line and expects the step to pause on its ``x = 1`` line: both ids are
+        checked against the lines of _STEP_WORKER_PROGRAM itself, so a line added
+        to the program (the stop flag moved them from L6/L7 to L7/L8) cannot leave
+        the case judging another line."""
+        tree = ast.parse(self.src)
+        program = next(n.value.value for n in tree.body
+                       if isinstance(n, ast.Assign) and len(n.targets) == 1
+                       and isinstance(n.targets[0], ast.Name)
+                       and n.targets[0].id == '_STEP_WORKER_PROGRAM')
+        lines = program.splitlines()
+        self.assertEqual(lines.count('x = 0'), 1)
+        self.assertEqual(lines.count('x = 1'), 1)
+        x0 = f"main.py:L{lines.index('x = 0') + 1}"
+        x1 = f"main.py:L{lines.index('x = 1') + 1}"
+        debugger = next(n for n in tree.body
+                        if isinstance(n, ast.FunctionDef) and n.name == 'run_debugger')
+        step = [c for c in ast.walk(debugger)
+                if isinstance(c, ast.Call) and isinstance(c.func, ast.Name) and c.func.id == '_step_once'
+                and isinstance(c.args[1], ast.Name) and c.args[1].id == '_STEP_WORKER_PROGRAM']
+        self.assertEqual(len(step), 1)
+        self.assertEqual(step[0].args[2].value, x0, 'the breakpoint')
+        case = [i for i in ast.walk(debugger)
+                if isinstance(i, ast.If) and "'step_with_a_worker_thread'" in ast.unparse(i.body[0])]
+        self.assertEqual(len(case), 1)
+        expected = case[0].test.comparators[0]
+        self.assertIsInstance(expected, ast.Tuple)
+        self.assertEqual(expected.elts[0].value, x0, 'the first pause')
+        self.assertEqual(expected.elts[2].value, x1, 'the pause after the step')
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -13,13 +13,16 @@ station and desktop; a normal logon session's ``WinSta0\\Default`` already admit
 window station's DACL names the logon SID only.
 
 ``user32_gate`` is the one flow the spikes S1, S2, S5 and S-J share: it records the session, the station
-and desktop names, whether the station is interactive and both DACLs; on a non-interactive station on
-GitHub it makes one control start (expected to fail), grants ALL APPLICATION PACKAGES and ALL RESTRICTED
-APPLICATION PACKAGES exactly the logon SID's rights on both objects, and makes the control start again;
-``Gate.close`` undoes the grant (a later launch on this station meets the DACL it had; a leftover grant
-broke later launches elsewhere). On a school PC it only records — the person's own window station is never
-changed. A grant that is refused makes every check that needs ``user32`` "unproven on GitHub (session 0)"
-(``check``; ``matrix.without_user32``), never a pass. Spike code, never the product's rules.
+and desktop names, whether the station is interactive, both DACLs and the rights the package SIDs already
+hold there (``package_aces``: a school PC's ``WinSta0\\Default`` is the comparison); on a non-interactive
+station on GitHub it makes one control start (expected to fail), grants ALL APPLICATION PACKAGES and ALL
+RESTRICTED APPLICATION PACKAGES the read, atom and window rights of ``STATION_RIGHTS`` and ``DESKTOP_RIGHTS``
+(never DELETE, WRITE_DAC or WRITE_OWNER), makes the control start again and judges
+``user32_available``; ``Gate.close`` undoes the grant, so a later launch on this station meets the DACL it
+had, and judges ``window_station_restored``. On a school PC it only records — the person's own window
+station is never changed. A grant that is refused makes every check that needs ``user32`` "unproven on
+GitHub (session 0)" (``check``; ``matrix.without_user32``) and ``user32_available`` a failure, so a spike
+whose user32 checks judged nothing never passes. Spike code, never the product's rules.
 """
 
 from __future__ import annotations
@@ -43,11 +46,41 @@ UOI_NAME = 2
 WSF_VISIBLE = 0x0001
 SE_WINDOW_OBJECT = 7
 DACL_SECURITY_INFORMATION = 0x00000004
+DELETE = 0x00010000
 READ_CONTROL = 0x00020000
 WRITE_DAC = 0x00040000
+WRITE_OWNER = 0x00080000
 SDDL_REVISION_1 = 1
 
+# The rights the grant gives each package SID, from Microsoft Learn's "Window Station Security and Access
+# Rights" and "Desktop Security and Access Rights". A process connects to its station and desktop when it
+# first calls a USER32 function ("Process Connection to a Window Station", opened for MAXIMUM_ALLOWED); no
+# documented minimum exists, so the grant is chosen as what such a process reads and uses there, and
+# ``user32_available`` says whether it was enough. Station: enumerate and read it, its desktops and global atoms
+# (GENERIC_READ and GENERIC_EXECUTE of a noninteractive station, less WINSTA_EXITWINDOWS). Desktop: read and
+# write its objects, create windows and menus (GENERIC_READ and the window rights of GENERIC_WRITE, less
+# hooks, journal record and playback and SwitchDesktop). READ_CONTROL on both; never DELETE, WRITE_DAC or
+# WRITE_OWNER, and nothing inheritable.
+WINSTA_ENUMDESKTOPS, WINSTA_READATTRIBUTES, WINSTA_ACCESSGLOBALATOMS, WINSTA_ENUMERATE = 0x0001, 0x0002, 0x0020, 0x0100
+DESKTOP_READOBJECTS, DESKTOP_CREATEWINDOW, DESKTOP_CREATEMENU = 0x0001, 0x0002, 0x0004
+DESKTOP_ENUMERATE, DESKTOP_WRITEOBJECTS = 0x0040, 0x0080
+STATION_RIGHTS = (WINSTA_ENUMDESKTOPS | WINSTA_READATTRIBUTES | WINSTA_ACCESSGLOBALATOMS | WINSTA_ENUMERATE
+                  | READ_CONTROL)
+DESKTOP_RIGHTS = (DESKTOP_READOBJECTS | DESKTOP_CREATEWINDOW | DESKTOP_CREATEMENU | DESKTOP_ENUMERATE
+                  | DESKTOP_WRITEOBJECTS | READ_CONTROL)
+GRANT_RIGHTS = {"station": STATION_RIGHTS, "desktop": DESKTOP_RIGHTS}
+# DELETE, WRITE_DAC, WRITE_OWNER, ACCESS_SYSTEM_SECURITY, MAXIMUM_ALLOWED and GENERIC_ALL (which maps to
+# all three standard rights).
+NEVER_GRANTED = DELETE | WRITE_DAC | WRITE_OWNER | 0x01000000 | 0x02000000 | 0x10000000
+
 UNPROVEN_NOTE = "unproven on GitHub (session 0)"
+# A row measured on GitHub's station after the grant: the grant gives ALL RESTRICTED APPLICATION PACKAGES
+# (an LPAC) rights a school PC's WinSta0 may not, so such a row does not say what a school PC answers.
+GRANTED_NOTE = "on a granted station"
+USER32_AVAILABLE_EXPECTED = ("user32 initialises in the AppContainer on this window station (GitHub: the control "
+                             "start succeeds, before the grant or after it); otherwise the checks that need user32 "
+                             "judged nothing")
+RESTORED_EXPECTED = "the grant undone: the station and the desktop have the DACL they had before the run"
 # Gate states: nothing to do on an interactive station; a school PC records only; the control started
 # before any grant; the grant was applied; the grant was refused (user32 checks unproven); the station
 # could not be read.
@@ -80,28 +113,61 @@ def _dacl_part(sddl):
     return sddl[start:] if end < 0 else sddl[start:end]
 
 
-def logon_aces(sddl, logon_sid):
-    """The allow ACEs of ``logon_sid`` (the rights a grant copies)."""
-    out = []
+# SDDL's two-letter rights (Microsoft Learn, "ACE Strings"): Windows writes a mask it can spell this way in
+# letters, so a grant read back as SDDL may read "CCDCWPCRRC" for 0x20123.
+_SDDL_RIGHTS = {"GA": 0x10000000, "GR": 0x80000000, "GW": 0x40000000, "GX": 0x20000000, "RC": 0x00020000,
+                "SD": 0x00010000, "WD": 0x00040000, "WO": 0x00080000, "CC": 0x1, "DC": 0x2, "LC": 0x4, "SW": 0x8,
+                "RP": 0x10, "WP": 0x20, "DT": 0x40, "LO": 0x80, "CR": 0x100, "FA": 0x1F01FF, "FR": 0x120089,
+                "FW": 0x120116, "FX": 0x1200A0, "KA": 0xF003F, "KR": 0x20019, "KW": 0x20006, "KX": 0x20019}
+
+
+def rights_mask(text):
+    """The access mask of an ACE's rights field (``0x…`` or SDDL letters), or None when unreadable. Pure."""
+    text = (text or "").strip()
+    if text.lower().startswith("0x"):
+        try:
+            return int(text, 16)
+        except ValueError:
+            return None
+    if not text or len(text) % 2:
+        return None
+    mask = 0
+    for i in range(0, len(text), 2):
+        bit = _SDDL_RIGHTS.get(text[i:i + 2].upper())
+        if bit is None:
+            return None
+        mask |= bit
+    return mask
+
+
+def package_aces(sddl, sids=GRANTED_SIDS):
+    """{sid: [the rights of each allow ACE of ``sid`` (``flags:rights`` when it has flags; letters followed by
+    their mask)]} for each SID of ``sids`` (an SDDL alias counted as its SID). Pure."""
+    out = {sid: [] for sid in sids}
     for ace in aces(sddl):
         parts = ace.split(";")
-        if len(parts) == 6 and parts[0].upper() == "A" and _sid(parts[5]) == _sid(logon_sid):
-            out.append(parts)
+        if len(parts) == 6 and parts[0].upper() == "A" and _sid(parts[5]) in out:
+            mask = rights_mask(parts[2])
+            rights = parts[2] if mask is None or parts[2].lower().startswith("0x") else f"{parts[2]}={mask:#x}"
+            out[_sid(parts[5])].append(f"{parts[1]}:{rights}" if parts[1] else rights)
     return out
 
 
-def grant_like(sddl, logon_sid, to_sids=GRANTED_SIDS):
-    """``sddl`` with every allow ACE of ``logon_sid`` copied, flags and rights unchanged, for each SID of
-    ``to_sids``, appended at the end of the DACL (after every deny ACE). An ACE already there (also as its
-    SDDL alias) is not added twice. Pure."""
-    present = {tuple(p[:5]) + (_sid(p[5]),) for p in (a.split(";") for a in aces(sddl)) if len(p) == 6}
-    new = []
-    for parts in logon_aces(sddl, logon_sid):
-        for sid in to_sids:
-            key = tuple(parts[:5]) + (_sid(sid),)
-            if key not in present:
-                present.add(key)
-                new.append("(" + ";".join(parts[:5] + [sid]) + ")")
+def with_package_grant(sddl, rights, to_sids=GRANTED_SIDS):
+    """``sddl`` with one allow ACE of exactly ``rights`` (no flags: nothing inheritable) for each SID of
+    ``to_sids``, appended at the end of the DACL (after every deny ACE). A SID that already holds an allow
+    ACE without flags covering ``rights`` (in hex or SDDL letters, also as its SDDL alias) gets none.
+    Refuses a right of ``NEVER_GRANTED``. Pure."""
+    if rights & NEVER_GRANTED:
+        raise ValueError(f"the grant never gives DELETE, WRITE_DAC, WRITE_OWNER or GENERIC_ALL ({rights:#x})")
+    covered = set()
+    for ace in aces(sddl):
+        parts = ace.split(";")
+        if len(parts) == 6 and parts[0].upper() == "A" and not parts[1]:
+            mask = rights_mask(parts[2])
+            if mask is not None and mask & rights == rights:
+                covered.add(_sid(parts[5]))
+    new = [f"(A;;{rights:#x};;;{sid})" for sid in to_sids if _sid(sid) not in covered]
     if not new:
         return sddl
     start = sddl.find("D:")
@@ -122,6 +188,29 @@ def summary(facts):
             f"desktop {facts.get('desktop')}, logon SID {facts.get('logon_sid')}")
 
 
+def package_rights_summary(facts):
+    """The recorded line of ``window_station_package_rights`` (pure): the allow ACEs ALL APPLICATION PACKAGES
+    and ALL RESTRICTED APPLICATION PACKAGES hold on the station and the desktop before anything is granted
+    (a school PC's ``WinSta0\\Default`` against GitHub's granted station)."""
+    names = {ALL_APPLICATION_PACKAGES: "ALL APPLICATION PACKAGES", ALL_RESTRICTED_APPLICATION_PACKAGES:
+             "ALL RESTRICTED APPLICATION PACKAGES"}
+    parts = []
+    for kind in ("station", "desktop"):
+        sddl = facts.get(f"{kind}_dacl") or ""
+        if not sddl.startswith("D:"):
+            parts.append(f"{kind}: DACL not read")
+            continue
+        held = package_aces(sddl)
+        parts.append(f"{kind}: " + ", ".join(f"{names[sid]} {' '.join(held[sid]) or 'none'}" for sid in GRANTED_SIDS))
+    return "; ".join(parts)
+
+
+def station_note(gate, observed):
+    """``observed`` marked ``GRANTED_NOTE`` when it was measured on GitHub's station after the grant (the
+    LPAC rows). Pure."""
+    return f"{GRANTED_NOTE}: {observed}" if gate is not None and gate.state == GRANTED else observed
+
+
 # ---------------------------------------------------------------------------------------------
 # The gate
 # ---------------------------------------------------------------------------------------------
@@ -138,13 +227,16 @@ class Gate:
         return self.state == REFUSED
 
     def close(self, spike):
-        """Undo the grant (recorded); idempotent."""
-        if self.grant is None:
+        """Undo the grant and judge ``window_station_restored`` (a failed restore fails the spike); idempotent.
+        Never raises: the caller's ``finally`` still deletes the profile."""
+        grant, self.grant = self.grant, None
+        if grant is None:
             return
-        ok, detail = self.grant.undo()
-        spike.info("window_station_restored", detail,
-                   expected="recorded (the grant undone: a later launch on this station meets the DACL it had)")
-        self.grant = None
+        try:
+            ok, detail = grant.undo()
+        except Exception as exc:  # noqa: BLE001 - a restore that raised is a failed restore, recorded
+            ok, detail = False, f"undo raised {type(exc).__name__}: {exc}"
+        spike.check("window_station_restored", RESTORED_EXPECTED, detail[:380], bool(ok))
 
 
 def user32_gate(spike, context, control, *, read_facts=None, make_grant=None):
@@ -162,6 +254,8 @@ def user32_gate(spike, context, control, *, read_facts=None, make_grant=None):
                detail=json.dumps({k: found.get(k) for k in ("station_dacl", "desktop_dacl")}, ensure_ascii=False),
                expected="recorded (session, station, desktop, whether interactive, both DACLs)")
     spike.metric("window_station", found)
+    spike.info("window_station_package_rights", package_rights_summary(found)[:380],
+               expected="recorded (the package SIDs' own rights on the station and the desktop, before any grant)")
     if not needs_grant(found, context):
         return Gate(INTERACTIVE if found.get("interactive") else RECORD_ONLY, found)
     started, text = control()
@@ -169,17 +263,32 @@ def user32_gate(spike, context, control, *, read_facts=None, make_grant=None):
                expected="recorded (a process that loads user32 on session 0's service station: 0xC0000142 or "
                         "'DLL initialization routine failed' expected)")
     if started:
+        spike.check("user32_available", USER32_AVAILABLE_EXPECTED, "started before any grant", True)
         return Gate(NOT_NEEDED, found)
     grant = make_grant(found)
-    granted, detail = grant.apply()
+    try:
+        granted, detail = grant.apply()
+    except BaseException:
+        if getattr(grant, "applied", None):        # apply's own undo left a part granted
+            Gate(REFUSED, found, grant).close(spike)
+        raise
     spike.info("window_station_grant", detail[:380],
-               expected="recorded (ALL APPLICATION PACKAGES and ALL RESTRICTED APPLICATION PACKAGES get the logon "
-                        "SID's rights on the station and the desktop)")
+               expected=f"recorded (ALL APPLICATION PACKAGES and ALL RESTRICTED APPLICATION PACKAGES get "
+                        f"{STATION_RIGHTS:#x} on the station and {DESKTOP_RIGHTS:#x} on the desktop)")
     if not granted:
-        return Gate(REFUSED, found)
-    started, text = control()
+        spike.check("user32_available", USER32_AVAILABLE_EXPECTED,
+                    f"the grant was refused, the checks that need user32 judged nothing: {detail}"[:380], False)
+        return Gate(REFUSED, found, grant if getattr(grant, "applied", None) else None)
+    gate = Gate(GRANTED, found, grant)             # holds the grant before anything else can fail
+    try:
+        started, text = control()
+    except BaseException:
+        gate.close(spike)
+        raise
     spike.info("user32_control_after_grant", text[:380], expected="recorded (the same start after the grant)")
-    return Gate(GRANTED, found, grant)
+    spike.check("user32_available", USER32_AVAILABLE_EXPECTED,
+                "started after the grant" if started else f"did not start after the grant: {text}"[:380], bool(started))
+    return gate
 
 
 def check(spike, gate, name, expected, observed, ok, detail=""):
@@ -294,31 +403,50 @@ class Grant:
             if close is not None:
                 close(handle)
 
-    def apply(self):  # pragma: no cover - Windows only
-        """(ok, detail). A part that failed is undone: either both objects carry the grant or neither."""
-        logon = self.facts.get("logon_sid")
-        if not logon:
-            return False, "refused: the token has no logon SID"
+    def apply(self):
+        """(ok, detail). A part that failed is undone: either both objects carry the grant or neither; an
+        exception (any, ``KeyboardInterrupt`` too) undoes whatever part was applied and goes on. A part whose
+        undo failed stays in ``applied`` for ``Gate.close``."""
+        try:
+            return self._apply()
+        except BaseException:
+            self.undo()
+            raise
+
+    def _apply(self):
+        done = []
         for kind in ("station", "desktop"):
             original = self.facts.get(f"{kind}_dacl") or ""
             if not original.startswith("D:"):
-                self.undo()
-                return False, f"refused: the {kind}'s DACL could not be read ({original[:200]})"
-            if not logon_aces(original, logon):
-                self.undo()
-                return False, f"refused: the logon SID has no allow ACE on the {kind}"
-            err = self._write(kind, grant_like(original, logon))
+                return self._refused(f"the {kind}'s DACL could not be read ({original[:200]})")
+            granted = with_package_grant(original, GRANT_RIGHTS[kind])
+            if granted == original:
+                done.append(f"{kind} {self.facts.get(kind)} already granted")
+                continue
+            self.applied[kind] = original              # recorded before the write: an interrupted write is undone
+            err = self._write(kind, granted)
             if err:
-                self.undo()
-                return False, f"refused: SetSecurityInfo on the {kind} answered Win32 error {err}"
-            self.applied[kind] = original
-        return True, f"granted on station {self.facts.get('station')} and desktop {self.facts.get('desktop')}"
+                del self.applied[kind]                 # SetSecurityInfo failed: that object kept its DACL
+                return self._refused(f"SetSecurityInfo on the {kind} answered Win32 error {err}")
+            done.append(f"{kind} {self.facts.get(kind)} {GRANT_RIGHTS[kind]:#x}")
+        return True, "granted: " + "; ".join(done)
 
-    def undo(self):  # pragma: no cover - Windows only
-        """(ok, detail): every object the grant changed gets the DACL it had."""
+    def _refused(self, why):
+        if not self.applied:
+            return False, f"refused: {why}"
+        _ok, undone = self.undo()
+        return False, f"refused: {why}; {undone}"
+
+    def undo(self):
+        """(ok, detail): every object the grant changed gets the DACL it had. One object's failure (an error or
+        an exception) never stops the other's restore; what was not restored stays in ``applied``."""
         out = []
         for kind, original in list(self.applied.items()):
-            err = self._write(kind, original)
+            try:
+                err = self._write(kind, original)
+            except Exception as exc:  # noqa: BLE001 - recorded, and the other object is still restored
+                out.append(f"{kind} not restored (raised {type(exc).__name__}: {exc})")
+                continue
             out.append(f"{kind} {'restored' if not err else f'not restored (Win32 error {err})'}")
             if not err:
                 del self.applied[kind]

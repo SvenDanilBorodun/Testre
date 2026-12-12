@@ -13,7 +13,10 @@ with ``--strip-debug --no-header-files --no-man-pages``). Then, inside the AppCo
 (``robotis_ai_setup/docker/code_runner/runner/java``, read only, copied into the run directory) compiles
 with the image's javac (``-Xlint:all -Werror``, as the runner's Dockerfile) and ``edubotics.SmokeMain``
 prints ``JAVA SMOKE OK``. Judged: ``jlink_image``, ``smoke_compiles``, ``smoke_main_passes``. A missing
-module → the decided fix adds it to ``--add-modules`` and re-runs. Spike results, never the product's rules.
+module → the decided fix adds it to ``--add-modules`` and re-runs. The image's ``java`` loads user32:
+``winsta.user32_gate`` (as in S2) grants on GitHub's session-0 station for the run; a refused grant makes the
+two smoke checks unproven and the gate's ``user32_available`` a failure, so S-J never passes on checks nothing
+judged. Spike results, never the product's rules.
 """
 
 from __future__ import annotations

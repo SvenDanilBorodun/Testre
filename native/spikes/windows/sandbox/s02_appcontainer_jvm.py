@@ -27,7 +27,8 @@ Win32k lockdown (the decided fix: keep it off if it breaks), ``java -version`` i
 ``JOB_OBJECT_UILIMIT_*`` (the product's job, spec C C6-03 item 4). ``java`` loads user32, which session 0's
 service window station refuses to the container (sandbox run 48890633999, 0xC0000142): ``winsta.user32_gate``
 records the station and, on GitHub, grants for the run and undoes it; a refused grant makes every check that
-starts the JVM unproven (``winsta.check``), never a pass. Spike results, never the product's rules.
+starts the JVM unproven (``winsta.check``) and the gate's ``user32_available`` a failure, so S2 never passes on
+checks nothing judged. Spike results, never the product's rules.
 """
 
 from __future__ import annotations

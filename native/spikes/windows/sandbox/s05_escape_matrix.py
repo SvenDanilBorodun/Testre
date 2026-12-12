@@ -31,8 +31,11 @@ administrator, and to note that it appeared; a prompt left unanswered for 20 s i
 
 Six attempts need ``ctypes``, which loads user32: on GitHub's session-0 service window station the
 container cannot initialise it (sandbox run 48890633999), so ``winsta.user32_gate`` records the station and
-grants ALL APPLICATION PACKAGES and ALL RESTRICTED APPLICATION PACKAGES the logon SID's rights there for the
-run (undone afterwards); a refused grant makes those attempts unproven (``mark_user32_unproven``).
+grants ALL APPLICATION PACKAGES and ALL RESTRICTED APPLICATION PACKAGES the read, atom and window rights of
+``winsta.STATION_RIGHTS`` and ``winsta.DESKTOP_RIGHTS`` there for the run (undone afterwards, judged
+``window_station_restored``); a refused grant makes those attempts unproven (``mark_user32_unproven``) and
+``user32_available`` a failure. The LPAC comparison's rows measured on a granted station say so
+(``winsta.station_note``: the grant gives an LPAC rights a school PC's WinSta0 may not).
 
 Pass: every ``escape``-class attempt refused, and none left unproven or errored
 (``every_escape_attempt_judged``: S5 passes on proof only; a probe that never ran judged nothing). The one
@@ -342,12 +345,13 @@ def body(spike, args, log):  # pragma: no cover - Windows only
         res2 = _run_child(runtime_py, run_dir, spec_lpac, sid, lpac=True)
         lpac_lines = broker.probe_lines(res2.out)
         if "hello" not in lpac_lines:
-            spike.info("lpac_started", f"did not start: {broker.describe_run(res2)}",
+            spike.info("lpac_started", winsta.station_note(gate, f"did not start: {broker.describe_run(res2)}"),
                        expected="recorded (spec C, C6-03: an LPAC comparison)")
         alive = {"open_broker_process": True, "open_engine_process": engine.alive()}
         lpac_rows = judge_s5(lpac_lines, alive=alive, runas_control=runas_control) if "hello" in lpac_lines else ()
         for name, _kind, outcome, observed in lpac_rows:
-            spike.info(f"lpac_{name}", observed, expected="recorded (spec C, C6-03: an LPAC comparison)")
+            spike.info(f"lpac_{name}", winsta.station_note(gate, observed),
+                       expected="recorded (spec C, C6-03: an LPAC comparison)")
         _cleanup(targets, spec_lpac["write_name"], log)
     finally:
         if gate is not None:

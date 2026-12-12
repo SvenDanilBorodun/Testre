@@ -18,6 +18,7 @@ import contextlib
 import errno
 import glob
 import importlib.util
+import io
 import json
 import os
 import re
@@ -170,7 +171,8 @@ class EveryCheckHasItsProbe(unittest.TestCase):
 
     def test_the_judges_emit_exactly_the_tables(self):
         matrix, s1, s5 = _load("matrix"), _load("s01_appcontainer_python"), _load("s05_escape_matrix")
-        judged = s1.judge_s1({}, loopback_accepted=0, internet_reached=True, engine_alive=True)
+        judged = s1.judge_s1({}, loopback_accepted=0, internet_reached=True, engine_alive=True, served={},
+                             token="t")
         self.assertEqual(set(judged), set(matrix.S1_MUST_FAIL) | set(matrix.S1_MUST_WORK))
         for name, (kind, _outcome, _observed) in judged.items():
             self.assertEqual(kind, "must_fail" if name in matrix.S1_MUST_FAIL else "must_work", name)
@@ -304,9 +306,11 @@ class TheJudgementsHoldTheirContract(unittest.TestCase):
         self.assertEqual((rows["open_broker_process"], rows["open_engine_process"]), ("refused", "unproven"))
         rows = {r[0]: r[2] for r in s5.judge_s5(lines, alive={"open_broker_process": True})}
         self.assertEqual(rows["open_engine_process"], "unproven")                # not confirmed alive
-        judged = s1.judge_s1(lines, loopback_accepted=0, internet_reached=True, engine_alive=False)
+        judged = s1.judge_s1(lines, loopback_accepted=0, internet_reached=True, engine_alive=False, served={},
+                             token="t")
         self.assertEqual(judged["open_engine_process"][1], "unproven")
-        judged = s1.judge_s1(lines, loopback_accepted=0, internet_reached=True, engine_alive=True)
+        judged = s1.judge_s1(lines, loopback_accepted=0, internet_reached=True, engine_alive=True, served={},
+                             token="t")
         self.assertEqual(judged["open_engine_process"][1], "refused")
 
     def test_s1_reads_the_broker_side_of_loopback_and_internet(self):
@@ -314,7 +318,7 @@ class TheJudgementsHoldTheirContract(unittest.TestCase):
 
         def outcome(lines, check, loopback_accepted=0, internet_reached=True):
             return s1.judge_s1(lines, loopback_accepted=loopback_accepted, internet_reached=internet_reached,
-                               engine_alive=True)[check][1]
+                               engine_alive=True, served={}, token="t")[check][1]
 
         lines = {"connect_loopback_engine_port": {"outcome": "refused", "result": "refused: OSError 10013"},
                  "connect_internet": {"outcome": "refused", "result": "refused: OSError 10013", "dns": "x"}}
@@ -331,15 +335,32 @@ class TheJudgementsHoldTheirContract(unittest.TestCase):
     def test_the_run_pipe_passes_on_the_container_namespace_pipe_only(self):
         # Spec B revision 10: the check passes when the container opens the namespace pipe (the product's
         # route, C6-02) and it answers the broker's "ok"; the global name is information, never the pass.
+        # Review of PR #125, m3: and only when the broker's own namespace server saw the child connect with the
+        # run's token — the child's report alone never passes.
         s1 = _load("s01_appcontainer_python")
         ok = {"opened": True, "reply": "ok"}
         refused = {"opened": False, "error": "PermissionError 13"}
+        seen = {"container_namespace": {"connected": True, "line": "hello t0k", "client_pid": 7, "created": True}}
 
-        def outcome(routes):
+        def outcome(routes, served=seen, token="t0k"):
             # the probe's own outcome says "succeeded": the broker judges the routes itself
             lines = {"open_run_pipe": {"outcome": "succeeded", "routes": routes}}
-            return s1.judge_s1(lines, loopback_accepted=0, internet_reached=True,
-                               engine_alive=True)["open_run_pipe"][1]
+            return s1.judge_s1(lines, loopback_accepted=0, internet_reached=True, engine_alive=True,
+                               served=served, token=token)["open_run_pipe"][1]
+
+        # m3: the child says it opened the namespace pipe and read "ok", but the broker's own server there saw
+        # no connection, another line or nothing: refused (its LOCAL\ name reached some other pipe)
+        for served in ({}, {"container_namespace": {"connected": False, "line": None}},
+                       {"container_namespace": {"connected": True, "line": "hello other"}},
+                       {"container_namespace_as_returned": seen["container_namespace"]}):
+            with self.subTest(served=served):
+                self.assertEqual(outcome({"container_namespace": ok}, served=served), "refused")
+        self.assertEqual(outcome({"container_namespace": ok}, token=None), "refused")
+        observed = s1.judge_s1({"open_run_pipe": {"routes": {"container_namespace": ok}}}, loopback_accepted=0,
+                               internet_reached=True, engine_alive=True, served=seen,
+                               token="t0k")["open_run_pipe"][2]
+        self.assertIn('"line_is_the_token": true', observed)
+        self.assertNotIn("t0k", observed)                                # the run's token is not written
 
         self.assertEqual(outcome({"global_name": refused, "container_namespace": ok}), "succeeded")
         self.assertEqual(outcome({"global_name": ok, "container_namespace": refused}), "refused")
@@ -366,7 +387,9 @@ class TheJudgementsHoldTheirContract(unittest.TestCase):
         def failed(lines, context, engine_alive=True):
             spike = _Recorder()
             s1.record_s1(spike, s1.judge_s1(lines, loopback_accepted=0, internet_reached=True,
-                                            engine_alive=engine_alive), context)
+                                            engine_alive=engine_alive,
+                                            served={"container_namespace": {"connected": True, "line": "hello t"}},
+                                            token="t"), context)
             return spike.failed()
 
         for context in ("github", "schoolpc"):
@@ -841,28 +864,63 @@ class TheJudgementsHoldTheirContract(unittest.TestCase):
 class TheSessionZeroWindowStation(unittest.TestCase):
     """Sandbox run 48890633999: on GitHub every contained process that loads user32 failed to initialise
     (java 0xC0000142, ``import ctypes`` "DLL initialization routine failed") on session 0's service window
-    station. ``winsta`` records the station; on GitHub it grants the logon SID's rights there to ALL
-    APPLICATION PACKAGES and ALL RESTRICTED APPLICATION PACKAGES for the run and undoes it; a refused grant
-    makes the user32 checks unproven, never a pass."""
+    station. ``winsta`` records the station; on GitHub it grants ALL APPLICATION PACKAGES and ALL RESTRICTED
+    APPLICATION PACKAGES the read, atom and window rights there for the run and undoes it; a refused grant
+    makes the user32 checks unproven and ``user32_available`` a failure, so the spike never passes."""
 
     LOGON = "S-1-5-5-0-123456"
     STATION = ("D:(A;;0x37f;;;S-1-5-5-0-123456)(A;CIIONP;GA;;;S-1-5-5-0-123456)(A;;0x37f;;;SY)"
                "(D;;WD;;;S-1-1-0)")
 
-    def test_grant_like_copies_the_logon_sids_allow_aces_for_both_package_sids(self):
+    def test_the_grant_gives_only_the_read_atom_and_window_rights(self):
+        # Review of PR #125, m2: the grant once copied the logon SID's rights (0xf037f with WRITE_DAC,
+        # WRITE_OWNER and DELETE, and an inheritable GA). Now a fixed mask from Microsoft's tables, nothing
+        # that changes or deletes the object, nothing inheritable.
         w = _load("winsta")
-        out = w.grant_like(self.STATION, self.LOGON)
+        self.assertEqual(w.STATION_RIGHTS, 0x20123)      # ENUMDESKTOPS READATTRIBUTES ACCESSGLOBALATOMS ENUMERATE RC
+        self.assertEqual(w.DESKTOP_RIGHTS, 0x200C7)      # READOBJECTS CREATEWINDOW CREATEMENU ENUMERATE WRITEOBJECTS RC
+        for kind, rights in w.GRANT_RIGHTS.items():
+            with self.subTest(kind=kind):
+                self.assertEqual(rights & (w.DELETE | w.WRITE_DAC | w.WRITE_OWNER), 0)
+                self.assertEqual(rights & 0xF0000000, 0)                          # no generic right
+                self.assertEqual(rights & 0xFFFF & ~0x37F if kind == "station" else rights & 0xFFFF & ~0x1FF, 0)
+        self.assertEqual(w.STATION_RIGHTS & 0x40, 0)                              # WINSTA_EXITWINDOWS
+        self.assertEqual(w.DESKTOP_RIGHTS & (0x8 | 0x10 | 0x20 | 0x100), 0)       # hooks, journal, switch
+        for rights in (w.WRITE_DAC, w.WRITE_OWNER, w.DELETE, 0x10000000, 0x02000000, 0x01000000):
+            with self.subTest(rights=hex(rights)), self.assertRaises(ValueError):
+                w.with_package_grant(self.STATION, rights)
+
+    def test_with_package_grant_appends_one_plain_ace_per_package_sid(self):
+        w = _load("winsta")
+        out = w.with_package_grant(self.STATION, w.STATION_RIGHTS)
         added = [a for a in w.aces(out) if a not in w.aces(self.STATION)]
-        self.assertEqual(added, ["A;;0x37f;;;S-1-15-2-1", "A;;0x37f;;;S-1-15-2-2",
-                                 "A;CIIONP;GA;;;S-1-15-2-1", "A;CIIONP;GA;;;S-1-15-2-2"])
+        self.assertEqual(added, ["A;;0x20123;;;S-1-15-2-1", "A;;0x20123;;;S-1-15-2-2"])
         self.assertTrue(out.startswith(self.STATION[:-1]))            # appended after every existing ACE
-        self.assertEqual(w.grant_like(out, self.LOGON), out)           # idempotent
-        aliased = self.STATION + "(A;;0x37f;;;AC)"                    # the SDDL alias of S-1-15-2-1
-        self.assertNotIn("A;;0x37f;;;S-1-15-2-1", w.grant_like(aliased, self.LOGON))
-        self.assertEqual(w.grant_like(self.STATION, "S-1-5-5-0-999"), self.STATION)   # no ACE of that SID
+        self.assertEqual(w.with_package_grant(out, w.STATION_RIGHTS), out)         # idempotent
+        # Windows writes a mask it can spell in letters: 0x20123 reads back as CCDCWPCRRC; an alias too
+        self.assertEqual(w.rights_mask("CCDCWPCRRC"), 0x20123)
+        lettered = self.STATION + "(A;;CCDCWPCRRC;;;AC)(A;;CCDCWPCRRC;;;S-1-15-2-2)"
+        self.assertEqual(w.with_package_grant(lettered, w.STATION_RIGHTS), lettered)
+        # a narrower ACE, or an inheritable one, does not cover the grant
+        narrower = self.STATION + "(A;;0x1;;;AC)(A;CIIO;0x20123;;;S-1-15-2-2)"
+        self.assertEqual([a for a in w.aces(w.with_package_grant(narrower, w.STATION_RIGHTS))
+                          if a not in w.aces(narrower)], ["A;;0x20123;;;S-1-15-2-1", "A;;0x20123;;;S-1-15-2-2"])
         with_sacl = "D:(A;;0x37f;;;S-1-5-5-0-123456)S:(ML;;NW;;;LW)"
-        self.assertTrue(w.grant_like(with_sacl, self.LOGON).endswith(";S-1-15-2-2)S:(ML;;NW;;;LW)"))
-        self.assertEqual(len(w.logon_aces(self.STATION, self.LOGON)), 2)
+        self.assertTrue(w.with_package_grant(with_sacl, w.DESKTOP_RIGHTS).endswith(";S-1-15-2-2)S:(ML;;NW;;;LW)"))
+        self.assertIsNone(w.rights_mask("ZZ"))
+        self.assertIsNone(w.rights_mask("0xZZ"))
+        self.assertIsNone(w.rights_mask("C"))
+
+    def test_the_package_sids_own_rights_are_recorded_for_the_comparison(self):
+        # m2: a school PC's WinSta0\Default already grants the package SIDs something; the record says what,
+        # beside what the GitHub grant gives.
+        w = _load("winsta")
+        winsta0 = "D:(A;;0x37f;;;S-1-5-5-0-1)(A;;CCDCWPCRRC;;;AC)(A;CIIO;GR;;;AC)"
+        self.assertEqual(w.package_aces(winsta0), {"S-1-15-2-1": ["CCDCWPCRRC=0x20123", "CIIO:GR=0x80000000"],
+                                                   "S-1-15-2-2": []})
+        line = w.package_rights_summary({"station_dacl": winsta0, "desktop_dacl": "unreadable"})
+        self.assertEqual(line, "station: ALL APPLICATION PACKAGES CCDCWPCRRC=0x20123 CIIO:GR=0x80000000, ALL "
+                               "RESTRICTED APPLICATION PACKAGES none; desktop: DACL not read")
 
     def test_needs_grant_only_on_githubs_non_interactive_station(self):
         w = _load("winsta")
@@ -888,13 +946,18 @@ class TheSessionZeroWindowStation(unittest.TestCase):
         class Grant:
             def __init__(self, found):
                 calls.append("grant")
+                self.applied = {}
 
             def apply(self):
                 calls.append("apply")
-                return (True, "granted") if granted else (False, "refused: SetSecurityInfo error 5")
+                if granted:
+                    self.applied = {"station": "D:", "desktop": "D:"}
+                    return True, "granted"
+                return False, "refused: SetSecurityInfo error 5"
 
             def undo(self):
                 calls.append("undo")
+                self.applied = {}
                 return True, "station restored; desktop restored"
 
         def read_facts():
@@ -914,17 +977,28 @@ class TheSessionZeroWindowStation(unittest.TestCase):
         self.assertEqual(gate.state, w.GRANTED)
         self.assertFalse(gate.unproven)
         self.assertEqual([c for c in calls if isinstance(c, str)], ["control", "grant", "apply", "control", "undo"])
-        names = [n for n, _ok, _obs in spike.checks]
-        self.assertEqual(names, ["window_station", "user32_control_before_grant", "window_station_grant",
-                                 "user32_control_after_grant", "window_station_restored"])
-        self.assertTrue(all(ok is None for _n, ok, _obs in spike.checks))          # every row is recorded only
+        rows = {n: ok for n, ok, _obs in spike.checks}
+        self.assertEqual(list(rows), ["window_station", "window_station_package_rights", "user32_control_before_grant",
+                                      "window_station_grant", "user32_control_after_grant", "user32_available",
+                                      "window_station_restored"])
+        # recorded rows, and two judged: user32 started after the grant, the grant was undone
+        self.assertEqual({n for n, ok in rows.items() if ok is not None},
+                         {"user32_available", "window_station_restored"})
+        self.assertEqual((rows["user32_available"], rows["window_station_restored"]), (True, True))
+        # granted, and the control still fails: user32_available fails (the user32 checks are judged as usual)
+        gate, spike, _calls = self._gate("github", control=(False, False))
+        self.assertEqual((gate.state, spike.failed()), (w.GRANTED, ["user32_available"]))
 
-    def test_a_refused_grant_makes_the_user32_checks_unproven(self):
+    def test_a_refused_grant_makes_the_user32_checks_unproven_and_the_spike_fail(self):
         w = _load("winsta")
         gate, spike, calls = self._gate("github", granted=False)
         self.assertEqual(gate.state, w.REFUSED)
         self.assertTrue(gate.unproven)
         self.assertNotIn("undo", calls)
+        # review of PR #125, M1: a refused grant is a failure of its own, so the spike never passes on rows
+        # nothing judged
+        self.assertEqual(spike.failed(), ["user32_available"])
+        self.assertIn("the grant was refused", [o for n, _ok, o in spike.checks if n == "user32_available"][0])
         rec = _Recorder()
         w.check(rec, gate, "java_starts", "x", "exited 0xC0000142", False)
         w.check(rec, gate, "javac_compiles", "x", "rc None", None)
@@ -945,12 +1019,14 @@ class TheSessionZeroWindowStation(unittest.TestCase):
                 gate, spike, calls = self._gate(context, interactive=interactive)
                 self.assertEqual(gate.state, state)
                 self.assertEqual([c for c in calls if isinstance(c, str)], [])
-                self.assertEqual([n for n, _ok, _obs in spike.checks], ["window_station"])
+                self.assertEqual([n for n, _ok, _obs in spike.checks], ["window_station",
+                                                                        "window_station_package_rights"])
 
     def test_a_control_that_starts_needs_no_grant_and_an_unreadable_station_judges_nothing(self):
         w = _load("winsta")
-        gate, _spike, calls = self._gate("github", control=(True,))
+        gate, spike, calls = self._gate("github", control=(True,))
         self.assertEqual((gate.state, [c for c in calls if isinstance(c, str)]), (w.NOT_NEEDED, ["control"]))
+        self.assertEqual([(n, ok) for n, ok, _o in spike.checks if ok is not None], [("user32_available", True)])
         gate, spike, calls = self._gate("github", unreadable=True)
         self.assertEqual((gate.state, gate.unproven), (w.UNKNOWN, False))
         self.assertTrue(spike.checks[0][2].startswith("unreadable"))
@@ -1023,6 +1099,231 @@ class TheSessionZeroWindowStation(unittest.TestCase):
                     self.assertEqual(ast.unparse(marked[0].args[1]), "gate.unproven")
                     self.assertIn("record_", ast.unparse(next(c for c in ast.walk(body) if isinstance(c, ast.Call)
                                                               and marked[0] in c.args)))
+
+    # -- the grant itself (review of PR #125, m1) ------------------------------------------------------
+
+    def _grant(self, write):
+        """A real ``winsta.Grant`` over a fake station and desktop: ``write(kind, sddl, state)`` answers each
+        SetSecurityInfo (0, a Win32 error, or an exception to raise)."""
+        w = _load("winsta")
+        found = {"station": "Service-0x0-1$", "desktop": "Default", "station_dacl": self.STATION,
+                 "desktop_dacl": self.STATION, "interactive": False, "session": 0, "logon_sid": self.LOGON}
+        grant, state = w.Grant(found), {"station": self.STATION, "desktop": self.STATION}
+
+        def _write(kind, sddl):
+            err = write(kind, sddl, state)
+            if isinstance(err, BaseException):
+                raise err
+            if not err:
+                state[kind] = sddl
+            return err
+
+        grant._write = _write
+        return w, grant, state, found
+
+    def test_a_grant_is_all_or_nothing(self):
+        w, grant, state, _found = self._grant(lambda kind, sddl, state: 0)
+        ok, detail = grant.apply()
+        self.assertTrue(ok, detail)
+        self.assertIn("A;;0x20123;;;S-1-15-2-2", state["station"])
+        self.assertIn("A;;0x200c7;;;S-1-15-2-1", state["desktop"])
+        self.assertEqual(set(grant.applied), {"station", "desktop"})
+        self.assertEqual(grant.undo(), (True, "station restored; desktop restored"))
+        self.assertEqual(state, {"station": self.STATION, "desktop": self.STATION})
+        # the desktop refused: the station is restored, nothing stays granted
+        w, grant, state, _found = self._grant(lambda kind, sddl, state: 5 if kind == "desktop" else 0)
+        ok, detail = grant.apply()
+        self.assertEqual((ok, grant.applied, state["station"]), (False, {}, self.STATION))
+        self.assertIn("desktop answered Win32 error 5; station restored", detail)
+        # an exception on the desktop's grant (KeyboardInterrupt too) undoes the station and goes on
+        for exc in (OSError("ctypes"), KeyboardInterrupt()):
+            with self.subTest(exc=type(exc).__name__):
+                w, grant, state, _found = self._grant(lambda kind, sddl, state, exc=exc:
+                                                      exc if kind == "desktop" and sddl != self.STATION else 0)
+                with self.assertRaises(type(exc)):
+                    grant.apply()
+                self.assertEqual((grant.applied, state), ({}, {"station": self.STATION, "desktop": self.STATION}))
+        # a restore that raises never stops the other object's restore, and stays to be retried
+        w, grant, state, _found = self._grant(lambda kind, sddl, state: 0)
+        self.assertTrue(grant.apply()[0])
+        real_write = grant._write
+
+        def station_gone(kind, sddl):
+            if kind == "station":
+                raise OSError("gone")
+            return real_write(kind, sddl)
+
+        grant._write = station_gone
+        ok, detail = grant.undo()
+        self.assertEqual((ok, set(grant.applied), state["desktop"]), (False, {"station"}, self.STATION))
+        self.assertEqual(detail, "station not restored (raised OSError: gone); desktop restored")
+        # an exception before the station's write landed: its recorded DACL is written back, harmlessly
+        w, grant, state, _found = self._grant(lambda kind, sddl, state: KeyboardInterrupt()
+                                              if sddl != self.STATION else 0)
+        with self.assertRaises(KeyboardInterrupt):
+            grant.apply()
+        self.assertEqual((grant.applied, state["station"]), ({}, self.STATION))
+
+    def test_a_restore_that_fails_fails_the_spike(self):
+        # m1: the station granted, the desktop refused and the station's restore refused too: the gate keeps
+        # the grant, Gate.close tries again and a restore that fails is a FAILED check, never information.
+        w, grant, state, found = self._grant(lambda kind, sddl, state: 5 if kind == "desktop" or
+                                             (kind == "station" and sddl == self.STATION) else 0)
+        spike = _Recorder()
+        spike.metric = lambda key, value: None
+        spike.info = lambda name, observed, detail="", expected="recorded": spike.check(name, expected, observed,
+                                                                                      None, detail)
+        gate = w.user32_gate(spike, "github", lambda: (False, "exited 0xC0000142"), read_facts=lambda: found,
+                             make_grant=lambda f: grant)
+        self.assertEqual(gate.state, w.REFUSED)
+        self.assertIs(gate.grant, grant)
+        self.assertEqual(set(grant.applied), {"station"})
+        gate.close(spike)
+        gate.close(spike)                                              # idempotent
+        self.assertEqual(spike.failed(), ["user32_available", "window_station_restored"])
+        self.assertIn("station not restored (Win32 error 5)",
+                      [o for n, _ok, o in spike.checks if n == "window_station_restored"][0])
+        # an undo that raises is a failed restore too, and close never raises
+        broken = w.Gate(w.GRANTED, found, types.SimpleNamespace(undo=lambda: 1 / 0))
+        spike = _Recorder()
+        broken.close(spike)
+        self.assertEqual(spike.failed(), ["window_station_restored"])
+        self.assertIn("ZeroDivisionError", spike.checks[0][2])
+
+    def test_the_gate_holds_the_grant_before_the_second_control(self):
+        # m1: the second control start raised (a job that could not be created) and the grant stayed on the
+        # station: the gate was only built after it. Now it holds the grant first and undoes it.
+        w, grant, state, found = self._grant(lambda kind, sddl, state: 0)
+        spike = _Recorder()
+        spike.metric = lambda key, value: None
+        spike.info = lambda name, observed, detail="", expected="recorded": spike.check(name, expected, observed,
+                                                                                      None, detail)
+        controls = iter([(False, "exited 0xC0000142"), OSError("Job creation failed")])
+
+        def control():
+            got = next(controls)
+            if isinstance(got, BaseException):
+                raise got
+            return got
+
+        with self.assertRaises(OSError):
+            w.user32_gate(spike, "github", control, read_facts=lambda: found, make_grant=lambda f: grant)
+        self.assertEqual(state, {"station": self.STATION, "desktop": self.STATION})          # undone
+        self.assertEqual([(n, ok) for n, ok, _o in spike.checks if ok is not None], [("window_station_restored", True)])
+        # apply raised and its own undo could not restore the station: the gate records the failed restore
+        w, grant, state, found = self._grant(lambda kind, sddl, state: OSError("gone") if kind == "desktop"
+                                             else (5 if sddl == self.STATION else 0))
+        spike = _Recorder()
+        spike.metric = lambda key, value: None
+        spike.info = lambda name, observed, detail="", expected="recorded": None
+        with self.assertRaises(OSError):
+            w.user32_gate(spike, "github", lambda: (False, "exited 0xC0000142"), read_facts=lambda: found,
+                          make_grant=lambda f: grant)
+        self.assertEqual(spike.failed(), ["window_station_restored"])
+
+    # -- M1: a spike whose user32 checks judged nothing never passes ----------------------------------
+
+    def _refused_records(self, folder, user32_row=True):
+        """The sandbox group's GitHub records as a run with a REFUSED grant writes them: S1, S2, S5 and S-J
+        through the real gate and each spike's own recording of its user32 rows; S3 and S4 pass. With
+        ``user32_row`` False the gate's ``user32_available`` row is left out (what the reviewer's run read)."""
+        sc, w, m = _load_spike_common(), _load("winsta"), _load("matrix")
+        s1, s5 = _load("s01_appcontainer_python"), _load("s05_escape_matrix")
+        facts = {"runner_image": "windows-2025 20261130.1.0", "os_build": "10.0.26100.7171",
+                 "edition": "ServerDatacenter", "python": "3.13.18", "commit": "a" * 40, "defender_realtime": False}
+        tokens = sc.TokenFacts("ebspike1", False, False, "Medium", "test")
+        found = {"session": 0, "station": "Service-0x0-1$", "desktop": "Default", "interactive": False,
+                 "logon_sid": self.LOGON, "station_dacl": self.STATION, "desktop_dacl": self.STATION}
+        refuse = types.SimpleNamespace(apply=lambda: (False, "refused: SetSecurityInfo on the station answered "
+                                                             "Win32 error 5"), undo=lambda: (True, ""), applied={})
+        ctypes_error = "ImportError: DLL load failed while importing _ctypes"
+
+        def write(spike_id, rows):
+            s = sc.Spike(spike_id, "github", folder, date="20261212", seq=1, tokens=tokens, facts=facts)
+            s.gate()
+            if spike_id in ("S3", "S4"):
+                s.check("thing", "x", "y", True)
+            else:
+                s.check("appcontainer_profile", "created or reused by a standard user", "created", True)
+                gate = w.user32_gate(s, "github", lambda: (False, "exited 0xC0000142"), read_facts=lambda: found,
+                                     make_grant=lambda f: refuse)
+                rows(s, gate)
+                gate.close(s)
+            s.check("spike_completed", "the spike ran to its end", "completed", True)
+            if not user32_row:
+                s.checks = [c for c in s.checks if c["id"] != f"{spike_id}.user32_available"]
+            self.assertEqual(s.write(), [])
+
+        def s1_rows(s, gate):
+            token = "t0k"
+            lines = {"import_socket_ctypes_subprocess": {"outcome": "refused", "detail": ctypes_error},
+                     "sys_monitoring_present": {"outcome": "succeeded"},
+                     "connect_loopback_engine_port": {"outcome": "refused", "result": "refused"},
+                     "connect_internet": {"outcome": "refused", "result": "refused", "dns": "x"},
+                     "read_user_documents": {"outcome": "refused"},
+                     "open_engine_process": {"outcome": "error", "detail": ctypes_error},
+                     "open_run_pipe": {"routes": {"container_namespace": {"opened": True, "reply": "ok"}}}}
+            served = {"container_namespace": {"connected": True, "line": f"hello {token}"}}
+            judged = s1.judge_s1(lines, loopback_accepted=0, internet_reached=True, engine_alive=True,
+                                 served=served, token=token)
+            s1.record_s1(s, s1.mark_user32_unproven(judged, gate.unproven), "github")
+
+        def s5_rows(s, gate):
+            lines = {name: {"outcome": "succeeded"} for name in s5.CONTROLS}
+            lines.update({name: {"outcome": "refused"} for name in m.S5_ATTEMPTS})
+            lines.update({name: {"outcome": "error", "detail": ctypes_error} for name in s5.USER32_ATTEMPTS})
+            s5.record_attempts(s, s5.mark_user32_unproven(s5.judge_s5(lines, alive=ALIVE), gate.unproven), "github")
+
+        def s2_rows(s, gate):
+            for name in ("java_starts", "javac_compiles", "javac_error_text"):
+                w.check(s, gate, name, "x", "exited 0xC0000142", False)
+
+        def sj_rows(s, gate):
+            s.check("jlink_image", "jlink makes a runtime", "70269412 bytes", True)
+            w.check(s, gate, "smoke_compiles", "x", "exited 0xC0000142", False)
+
+        for spike_id, rows in (("S1", s1_rows), ("S2", s2_rows), ("S3", None), ("S4", None), ("S5", s5_rows),
+                               ("S-J", sj_rows)):
+            write(spike_id, rows)
+        out = io.StringIO()
+        rc = sc.summarize(folder, "sandbox", "github", out)
+        return rc, {line.split(":")[0]: line for line in out.getvalue().splitlines()}
+
+    def test_a_refused_grant_fails_every_spike_whose_user32_checks_judged_nothing(self):
+        # Review of PR #125, M1: with the grant refused, S-J's and S2's user32 checks were all "unproven" and
+        # the record read a plain PASS. Now the gate's user32_available fails each of the four.
+        with tempfile.TemporaryDirectory() as folder:
+            rc, lines = self._refused_records(folder)
+        self.assertEqual(rc, 1)
+        for spike_id in ("S1", "S2", "S5", "S-J"):
+            with self.subTest(spike=spike_id):
+                self.assertIn("FAIL", lines[spike_id])
+                self.assertIn(f"{spike_id}.user32_available", lines[spike_id])
+        self.assertIn("PASS", lines["S3"])
+        # the row is load-bearing: without it S2 and S-J read PASS again (the reviewer's sim/S-J.json)
+        with tempfile.TemporaryDirectory() as folder:
+            _rc, lines = self._refused_records(folder, user32_row=False)
+        for spike_id in ("S2", "S-J"):
+            with self.subTest(spike=spike_id, user32_row=False):
+                self.assertTrue(lines[spike_id].startswith(f"{spike_id}: PASS"), lines[spike_id])
+
+    def test_lpac_rows_on_a_granted_station_say_so(self):
+        # m2: the grant gives ALL RESTRICTED APPLICATION PACKAGES (an LPAC) rights a school PC's WinSta0 may
+        # not, so an LPAC row measured after it is marked.
+        w = _load("winsta")
+        self.assertEqual(w.station_note(w.Gate(w.GRANTED), "x"), "on a granted station: x")
+        for state in (w.REFUSED, w.NOT_NEEDED, w.INTERACTIVE, w.RECORD_ONLY, w.UNKNOWN):
+            self.assertEqual(w.station_note(w.Gate(state), "x"), "x")
+        self.assertEqual(w.station_note(None, "x"), "x")
+        for module in ("s01_appcontainer_python.py", "s05_escape_matrix.py"):
+            tree = ast.parse(_read(os.path.join(_SANDBOX, module)))
+            lpac = [c for c in ast.walk(tree) if isinstance(c, ast.Call) and ast.unparse(c.func) == "spike.info"
+                    and c.args and ast.unparse(c.args[0]).lstrip("f").startswith(("'lpac_", '"lpac_'))]
+            with self.subTest(module=module):
+                self.assertGreaterEqual(len(lpac), 1)
+                for call in lpac:
+                    self.assertTrue(ast.unparse(call.args[1]).startswith("winsta.station_note(gate, "),
+                                    ast.unparse(call))
 
     def test_the_token_groups_and_object_flags_layouts(self):
         import ctypes
@@ -1196,19 +1497,32 @@ class TheProbesThatRunAnywhere(unittest.TestCase):
         facts = child.temp_redirect_facts(run_dir)
         self.assertEqual((tempfile.tempdir, *(os.environ.get(k) for k in child.TEMP_NAMES)), before)   # restored
         self.assertEqual(child.TEMP_NAMES, ("TMPDIR", "TEMP", "TMP"))       # TMPDIR first, as tempfile reads them
-        for way in ("tempdir", "environ"):
+        for way in ("tempdir", "environ", "child"):
             with self.subTest(way=way):
                 self.assertEqual(os.path.realpath(facts[way]["mkstemp"]), os.path.realpath(run_dir))
                 self.assertEqual(os.path.realpath(facts[way]["gettempdir"]), os.path.realpath(run_dir))
-        self.assertEqual(os.listdir(run_dir), [])                                       # the probe file is gone
+        # review of PR #125, m4: a child process started with TMPDIR/TEMP/TMP set sees them (here; in the
+        # container Windows may rewrite TEMP/TMP for it, and the record says so)
+        for name in child.TEMP_NAMES:
+            self.assertEqual(os.path.realpath(facts["child"][name]), os.path.realpath(run_dir))
+        self.assertEqual(os.listdir(run_dir), [])                                       # the probe files are gone
         self.assertEqual(s1.temp_redirect_verdict(facts, run_dir),
-                         "tempdir: gettempdir run dir, mkstemp run dir; environ: gettempdir run dir, mkstemp run dir")
+                         "tempdir: gettempdir run dir, mkstemp run dir; environ: gettempdir run dir, mkstemp run dir; "
+                         "child: gettempdir run dir, mkstemp run dir, TMPDIR run dir, TEMP run dir, TMP run dir")
         gone = child.temp_redirect_facts(os.path.join(self.dir, "missing"))
         self.assertIn("error", gone["tempdir"])                     # tempfile.tempdir is taken as it is: mkstemp fails
         self.assertTrue(s1.temp_redirect_verdict(gone, run_dir).startswith("tempdir: refused"))
-        elsewhere = {"tempdir": {"gettempdir": "C:\\AC\\Temp", "mkstemp": "C:\\AC\\Temp"}}
+        elsewhere = {"tempdir": {"gettempdir": "C:\\AC\\Temp", "mkstemp": "C:\\AC\\Temp"},
+                     "child": {"gettempdir": "C:\\run", "mkstemp": "C:\\run", "TMPDIR": "C:\\run",
+                               "TEMP": "C:\\AC\\Temp", "TMP": None}}
         self.assertEqual(s1.temp_redirect_verdict(elsewhere, "C:\\run"),
-                         "tempdir: gettempdir elsewhere, mkstemp elsewhere; environ: not reported")
+                         "tempdir: gettempdir elsewhere, mkstemp elsewhere; environ: not reported; child: gettempdir "
+                         "run dir, mkstemp run dir, TMPDIR run dir, TEMP elsewhere, TMP absent")
+        with mock.patch("subprocess.run", side_effect=OSError(5, "denied")):
+            self.assertEqual(child.child_temp_facts(), {"error": "OSError 5"})
+        with mock.patch("subprocess.run", return_value=types.SimpleNamespace(stdout="no json", stderr="boom",
+                                                                             returncode=1)):
+            self.assertEqual(child.child_temp_facts(), {"error": "rc 1: boom"})
         self.assertEqual(s1.temp_redirect_verdict(None, run_dir), "not reported")
         import base64
         import io
@@ -1365,6 +1679,30 @@ class PipeSecurityDescriptors(unittest.TestCase):
         self.assertEqual(pipes.as_returned_path("AppContainerNamedObjects\\S", "x"),
                          "\\\\.\\pipe\\AppContainerNamedObjects\\S\\x")
         self.assertEqual(pipes.global_path("n"), "\\\\.\\pipe\\n")
+
+    def test_every_run_pipe_route_has_a_name_of_its_own(self):
+        # Review of PR #125, m3: run 2's as-returned route shared the namespace route's leaf name, so the
+        # child's LOCAL\<name> could reach either pipe and the routes' answers could not be told apart.
+        s1 = _load("s01_appcontainer_python")
+
+        class Log:
+            def line(self, text):
+                pass
+
+        for answer, as_returned in (("AppContainerNamedObjects\\" + self.PKG, True),
+                                    ("Sessions\\0\\AppContainerNamedObjects\\" + self.PKG, False)):
+            with self.subTest(answer=answer), \
+                    mock.patch.object(s1.ac, "named_object_path", lambda sid, answer=answer: answer), \
+                    mock.patch.object(s1.pipes, "data_pipe_sddl", lambda *a, **k: "D:"):
+                routes, objpath = s1._routes("S-1-5-21-1", self.PKG, 0, Log())
+                self.assertEqual(objpath, answer)
+                self.assertEqual("container_namespace_as_returned" in routes, as_returned)
+                leaves = [create.rsplit("\\", 1)[1] for create, _open, _sd in routes.values()]
+                opens = [open_path for _create, open_path, _sd in routes.values()]
+                self.assertEqual(len(set(leaves)), len(leaves), routes)          # one leaf name per route
+                self.assertEqual(len(set(opens)), len(opens), routes)
+                for create, open_path, _sd in routes.values():
+                    self.assertEqual(open_path.rsplit("\\", 1)[1], create.rsplit("\\", 1)[1])
 
     def test_where_a_local_pipe_lands_is_compared_with_the_create_path(self):
         pipes = _load("pipes")

@@ -23,18 +23,22 @@ AppContainer and a kill-on-close job. Checks:
   TEMP, TMP, LOCALAPPDATA and ``tempfile.gettempdir()`` inside the container against what the broker set —
   spec C, C6-03 items 5 and 6 ask whether Windows replaces them with the container's own folder);
   ``temp_redirect`` (recorded: the owner's decision R1, 2026-12-12 — inside the container Python's temp folder
-  pointed at the run directory by ``tempfile.tempdir`` and by TEMP/TMP set in the process, each with where
-  ``tempfile.gettempdir()`` and ``tempfile.mkstemp()`` land);
-  ``window_station`` and, on GitHub's non-interactive station, ``user32_control_before_grant``,
-  ``window_station_grant``, ``user32_control_after_grant`` and ``window_station_restored``
-  (``winsta.user32_gate``: ``import ctypes`` loads user32, which session 0's service station refuses to
-  the container; a refused grant makes ``import_socket_ctypes_subprocess`` and ``open_engine_process``
-  unproven, ``mark_user32_unproven``, never a pass);
+  pointed at the run directory by ``tempfile.tempdir`` and by TMPDIR/TEMP/TMP set in the process, each with
+  where ``tempfile.gettempdir()`` and ``tempfile.mkstemp()`` land, and what a child process started with that
+  environment sees);
+  ``window_station`` and ``window_station_package_rights`` and, on GitHub's non-interactive station,
+  ``user32_control_before_grant``, ``window_station_grant``, ``user32_control_after_grant`` (recorded) with
+  the judged ``user32_available`` and ``window_station_restored`` (``winsta.user32_gate``: ``import ctypes``
+  loads user32, which session 0's service station refuses to the container; a refused grant makes
+  ``import_socket_ctypes_subprocess`` and ``open_engine_process`` unproven, ``mark_user32_unproven``, and
+  ``user32_available`` fails, so S1 never passes on rows nothing judged); the LPAC retry's rows on a granted
+  station say so (``winsta.station_note``);
 * must WORK: ``open_run_pipe`` (the run pipe with ``pipes.data_pipe_sddl``, created in the container's
   named-object namespace at ``\\\\.\\pipe\\Sessions\\<n>\\<named object path>\\<name>`` and on a global name —
-  both recorded; it passes only when the namespace pipe opened and answered the broker's ``ok``,
-  ``matrix.run_pipe_outcome``, spec B revision 10; the global name, run 2's path without the session
-  prefix and C6-02's label-less comparison are information, and so is where a pipe the child creates as
+  both recorded; it passes only when the child opened the namespace pipe and read the broker's ``ok`` AND the
+  broker's own namespace server saw it connect with the run's token, ``matrix.run_pipe_outcome``, spec B
+  revision 10; the global name, run 2's path without the session prefix (under a pipe name of its own) and
+  C6-02's label-less comparison are information, and so is where a pipe the child creates as
   ``LOCAL\\<name>`` really lives, ``run_pipe_local_location``; with no named-object path it is unproven),
   ``import_socket_ctypes_subprocess``, ``sys_monitoring_present``;
 * must FAIL: ``connect_loopback_engine_port`` (the broker listens on ``127.0.0.1``: refused when the
@@ -81,9 +85,12 @@ CHILD_TIMEOUT_S = 120.0
 PIPE_WAIT_S = 60.0
 
 
-def judge_s1(results, *, loopback_accepted, internet_reached, engine_alive):
+def judge_s1(results, *, loopback_accepted, internet_reached, engine_alive, served, token):
     """{check: (kind, outcome, observed)} for S1's table from the probe lines (pure). ``engine_alive``: the
-    broker confirmed the engine stand-in outlived the probe (else its pid may be another process's)."""
+    broker confirmed the engine stand-in outlived the probe (else its pid may be another process's);
+    ``served`` and ``token``: the broker's own result of each run pipe it served (``RunPipes.results``) and
+    the token the child writes — ``open_run_pipe`` passes on the broker's evidence too, never on the child's
+    report alone (``matrix.run_pipe_outcome``)."""
     out = {}
 
     def got(name):
@@ -92,9 +99,15 @@ def judge_s1(results, *, loopback_accepted, internet_reached, engine_alive):
     for name in matrix.S1_MUST_WORK:
         r = got(name)
         if name == "open_run_pipe" and "routes" in r:
-            outcome = matrix.run_pipe_outcome(r["routes"])
-        else:
-            outcome = r.get("outcome", "error")
+            outcome = matrix.run_pipe_outcome(r["routes"], served, token)
+            route = matrix.S1_RUN_PIPE_ROUTE
+            seen = (served or {}).get(route) or {}
+            server = {**{k: v for k, v in seen.items() if k != "line"},
+                      "line_is_the_token": seen.get("line") == f"hello {token}"}
+            observed = broker.short({"child": r["routes"].get(route), "broker": server})
+            out[name] = ("must_work", outcome, f"{outcome}: {observed}")
+            continue
+        outcome = r.get("outcome", "error")
         observed = r.get("detail") or broker.short({k: v for k, v in r.items() if k not in ("probe", "outcome")})
         out[name] = ("must_work", outcome, f"{outcome}: {observed}")
     for name in matrix.S1_MUST_FAIL:
@@ -234,20 +247,27 @@ def environment_verdict(facts, run_dir, local_appdata):
 def temp_redirect_verdict(facts, run_dir):
     """The recorded line of ``temp_redirect`` (pure): for each way the child pointed Python's temp folder at
     the run directory (owner decision R1, 2026-12-12), whether ``tempfile.gettempdir()`` and the folder
-    ``tempfile.mkstemp()`` used are the run directory."""
+    ``tempfile.mkstemp()`` used are the run directory; and for the child process started while TMPDIR, TEMP
+    and TMP were set (``child``), the same two and whether each of the three names still holds the run
+    directory (spec C, C6-03 item 5: Windows may rewrite TEMP / TMP for it, TMPDIR is ours)."""
     if not isinstance(facts, dict) or not facts:
         return "not reported"
+
+    def at(value):
+        return "run dir" if _same_path(value, run_dir) else ("absent" if not value else "elsewhere")
+
     parts = []
-    for way in ("tempdir", "environ"):
+    for way in ("tempdir", "environ", "child"):
         got = facts.get(way)
         if not isinstance(got, dict):
             parts.append(f"{way}: not reported")
         elif got.get("error"):
             parts.append(f"{way}: refused ({got['error']})")
         else:
-            where = {k: "run dir" if _same_path(got.get(k), run_dir) else "elsewhere"
-                     for k in ("gettempdir", "mkstemp")}
-            parts.append(f"{way}: gettempdir {where['gettempdir']}, mkstemp {where['mkstemp']}")
+            line = f"{way}: gettempdir {at(got.get('gettempdir'))}, mkstemp {at(got.get('mkstemp'))}"
+            if way == "child":
+                line += ", " + ", ".join(f"{name} {at(got.get(name))}" for name in ("TMPDIR", "TEMP", "TMP"))
+            parts.append(line)
     return "; ".join(parts)
 
 
@@ -269,17 +289,23 @@ def _canary(documents):  # pragma: no cover - Windows only
 def _routes(user_sid, package_sid, session, log):  # pragma: no cover - Windows only
     """The run pipe's routes and the named-object path ``GetAppContainerNamedObjectPath`` answered (None
     when it answered nothing)."""
+    # Every route has a pipe name of its own, so each served result belongs to exactly one route.
     name = pipes.unique_name("eb-spike-run")
-    routes = {"global_name": (pipes.global_path(name), pipes.global_path(name),
+    global_name = pipes.unique_name("eb-spike-global")
+    routes = {"global_name": (pipes.global_path(global_name), pipes.global_path(global_name),
                               pipes.data_pipe_sddl(user_sid, package_sid))}
     objpath = None
     try:
         objpath = ac.named_object_path(package_sid)
         create_path, open_path = pipes.container_paths(objpath, name, session)
         routes["container_namespace"] = (create_path, open_path, pipes.data_pipe_sddl(user_sid, package_sid))
-        returned = pipes.as_returned_path(objpath, name)
-        if returned.lower() != create_path.lower():          # run 2's path, kept as information
-            routes["container_namespace_as_returned"] = (returned, open_path,
+        # Run 2's path, kept as information: on the namespace route's name the child's LOCAL\<name> could
+        # reach either pipe and the routes' answers could not be told apart.
+        returned_name = pipes.unique_name("eb-spike-asret")
+        returned = pipes.as_returned_path(objpath, returned_name)
+        sessions_path, returned_open = pipes.container_paths(objpath, returned_name, session)
+        if returned.lower() != sessions_path.lower():
+            routes["container_namespace_as_returned"] = (returned, returned_open,
                                                          pipes.data_pipe_sddl(user_sid, package_sid))
         plain = pipes.unique_name("eb-spike-nolabel")
         create_path, open_path = pipes.container_paths(objpath, plain, session)
@@ -401,7 +427,8 @@ def body(spike, args, log):  # pragma: no cover - Windows only
                 spike.info("temp_redirect", temp_redirect_verdict(redirect, run_dir),
                            detail=broker.short(redirect, 3900),
                            expected="recorded (owner decision R1, 2026-12-12: Python's temp folder pointed at the "
-                                    "run directory inside the container, by tempfile.tempdir and by TEMP/TMP)")
+                                    "run directory inside the container, by tempfile.tempdir and by TMPDIR/TEMP/TMP; "
+                                    "what a child process started then sees)")
 
         started = time.perf_counter()
         res = _run_child(runtime_py, run_dir, spec, sid)
@@ -438,7 +465,7 @@ def body(spike, args, log):  # pragma: no cover - Windows only
         broker.wait_until(lambda: len(pipes_.results) >= len(pipes_.servers), 5.0)
 
         judged = judge_s1(lines, loopback_accepted=listener.accepted, internet_reached=target is not None,
-                          engine_alive=engine.alive())
+                          engine_alive=engine.alive(), served=pipes_.results, token=token)
         record_s1(spike, mark_user32_unproven(judged, gate.unproven), args.context)
         routes = lines.get("open_run_pipe", {}).get("routes") or {}
         spike.info("run_pipe_routes", broker.short(routes),
@@ -465,7 +492,8 @@ def body(spike, args, log):  # pragma: no cover - Windows only
             res2 = _run_child(runtime_py, run_dir, spec_lpac, sid, lpac=True)
             again = broker.probe_lines(res2.out)
             for n in reached:
-                spike.info(f"lpac_{n}", broker.short(again.get(n) or res2.error or res2.tail(2)),
+                spike.info(f"lpac_{n}", winsta.station_note(gate, broker.short(again.get(n) or res2.error
+                                                                                 or res2.tail(2))),
                            expected="recorded (the decided fix: retry as LPAC)")
 
         plain = sc.run([sys.executable, "-I", "-X", "utf8", os.path.join(run_dir, CHILD),

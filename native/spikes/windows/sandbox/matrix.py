@@ -128,14 +128,20 @@ def expected_text(kind):
 ACCESS_DENIED = "denied 5"
 
 
-def run_pipe_outcome(routes):
-    """The outcome of ``open_run_pipe`` from ``{route: {"opened", "reply" | "error"}}``: succeeded when the
-    namespace pipe opened AND answered the broker's reply, refused when it was offered and did not,
-    unproven when it could not be offered (no named-object path: session 0 may have none)."""
+def run_pipe_outcome(routes, served, token):
+    """The outcome of ``open_run_pipe`` from the child's ``{route: {"opened", "reply" | "error"}}`` AND the
+    broker's own ``served`` result (``pipes.serve_once``: ``{route: {"connected", "line", ...}}``): succeeded
+    when the child opened the namespace pipe and read the broker's reply AND the broker's namespace server
+    itself saw it connect and write ``hello <token>`` — the child's report alone never passes (a ``LOCAL\\``
+    name the child opened may be another route's pipe); refused when it was offered and not both; unproven
+    when it could not be offered (no named-object path: session 0 may have none)."""
     route = (routes or {}).get(S1_RUN_PIPE_ROUTE)
     if route is None:
         return UNPROVEN
-    return SUCCEEDED if route.get("opened") is True and route.get("reply") == RUN_PIPE_REPLY else REFUSED
+    child = route.get("opened") is True and route.get("reply") == RUN_PIPE_REPLY
+    got = (served or {}).get(S1_RUN_PIPE_ROUTE) or {}
+    broker = got.get("connected") is True and token is not None and got.get("line") == f"hello {token}"
+    return SUCCEEDED if child and broker else REFUSED
 
 
 def rights_outcome(results):

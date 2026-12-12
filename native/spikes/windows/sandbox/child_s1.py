@@ -213,13 +213,46 @@ def _mkstemp_folder():
     return os.path.dirname(path)
 
 
+# What a child process of the student's program sees of the redirect: its environment's temp names, where
+# its own ``tempfile`` lands. Started with the same interpreter, ``-I``, the parent's environment.
+CHILD_TEMP_CODE = (
+    "import json, os, tempfile\n"
+    "fd, path = tempfile.mkstemp(prefix='eb-spike-child-')\n"
+    "os.close(fd)\n"
+    "os.remove(path)\n"
+    "print(json.dumps({'TMPDIR': os.environ.get('TMPDIR'), 'TEMP': os.environ.get('TEMP'), "
+    "'TMP': os.environ.get('TMP'), 'gettempdir': tempfile.gettempdir(), 'mkstemp': os.path.dirname(path)}))\n")
+CHILD_TEMP_TIMEOUT_S = 30.0
+
+
+def child_temp_facts():
+    """The redirect as a child process sees it (spec C, C6-03 item 5): a Windows that rewrites TEMP / TMP when
+    it starts a contained process may rewrite them for the student's own child too, while TMPDIR, which
+    ``tempfile`` reads first, is passed on as set. {name: value} of the child's line, or {"error": …}."""
+    import subprocess
+    try:
+        res = subprocess.run([sys.executable, "-I", "-c", CHILD_TEMP_CODE], capture_output=True, text=True,
+                             timeout=CHILD_TEMP_TIMEOUT_S)
+    except Exception as exc:  # noqa: BLE001 - a child that could not start is a fact the broker records
+        return {"error": _err(exc)}
+    lines = (res.stdout or "").strip().splitlines()
+    try:
+        got = json.loads(lines[-1]) if lines else None
+    except ValueError:
+        got = None
+    if not isinstance(got, dict):
+        return {"error": f"rc {res.returncode}: {(res.stderr or '').strip()[-200:]}"}
+    return got
+
+
 def temp_redirect_facts(run_dir):
     """The owner's decision R1 (2026-12-12, „redirect + clean"), tried inside the container: Windows points
     TEMP / TMP at the container's shared folder, so the runner points Python's temp folder at the run's own
     folder. Two ways, each reported as ``tempfile.gettempdir()`` and the folder ``tempfile.mkstemp()``
     created its file in (the file is removed again): ``tempdir`` sets ``tempfile.tempdir``; ``environ`` sets
     TMPDIR, TEMP and TMP in this process (``tempfile`` reads TMPDIR first, on Windows too) and lets
-    ``tempfile`` read them again. The process's own state is restored afterwards."""
+    ``tempfile`` read them again — and, while they are set, ``child`` is what a child process started with
+    this environment sees (``child_temp_facts``). The process's own state is restored afterwards."""
     import tempfile
     saved_dir, saved_env = tempfile.tempdir, {k: os.environ.get(k) for k in TEMP_NAMES}
     out = {}
@@ -235,6 +268,8 @@ def temp_redirect_facts(run_dir):
                 out[way] = {"gettempdir": tempfile.gettempdir(), "mkstemp": _mkstemp_folder()}
             except Exception as exc:  # noqa: BLE001 - a refused temp file is a fact the broker records
                 out[way] = {"error": _err(exc)}
+            if way == "environ":
+                out["child"] = child_temp_facts()
             for key, value in saved_env.items():
                 if value is None:
                     os.environ.pop(key, None)

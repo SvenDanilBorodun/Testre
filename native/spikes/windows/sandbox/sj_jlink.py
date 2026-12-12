@@ -34,7 +34,9 @@ the files it wrote and its ``error:`` lines); ``real_path_probe`` (inside the co
 calls ``os.path.realpath(strict=True)``: each answer or exception class); ``write_probe_python`` and
 ``write_probe_java`` (a package subfolder and an ``X$Y.class`` file created from inside the container) and
 ``classes_acl`` (``icacls`` of the run directory, ``classes`` and ``classes\\edubotics``: the package SID's ACEs
-and the mandatory label).
+and the mandatory label); ``path_text_probe`` (the text a Path has on this platform: the same two programs print
+``Path.of("/tmp/ordner/datei.txt")`` — the path of SmokeMain's „zeige Path“ check, which sandbox run 48985872451
+failed — and ``File.separator``, and Python ``str`` and ``repr`` of ``pathlib.Path`` of it).
 """
 
 from __future__ import annotations
@@ -152,6 +154,8 @@ def verbose_lines(text, limit=12):
 
 
 REAL_PATH_MARKER = "REALPATH"
+PATH_TEXT_MARKER = "PATHTEXT"
+PATH_TEXT_INPUT = "/tmp/ordner/datei.txt"       # SmokeMain's „zeige Path“ path (sandbox run 48985872451)
 JAVA_REAL_PATH_PROBE_NAME = "RealPathProbe.java"
 JAVA_REAL_PATH_PROBE = """import java.io.File;
 import java.nio.file.FileSystemException;
@@ -180,6 +184,7 @@ public class RealPathProbe {
             canonical = why(e);
         }
         System.out.println("REALPATH toRealPath=" + real + " getCanonicalPath=" + canonical);
+        System.out.println("PATHTEXT text=" + Path.of("/tmp/ordner/datei.txt") + " separator=" + File.separator);
     }
 }
 """
@@ -201,7 +206,18 @@ PY_REAL_PATH_PROBE = (
     "    out['realpath'] = 'ok'\n"
     "except OSError as exc:\n"
     "    out['realpath'] = err(exc)\n"
+    "import pathlib\n"
+    "out['path_str'] = str(pathlib.Path('/tmp/ordner/datei.txt'))\n"
+    "out['path_repr'] = repr(pathlib.Path('/tmp/ordner/datei.txt'))\n"
     "print(json.dumps(out))\n")
+
+
+def path_text_summary(java_line, python_facts):
+    """The recorded line of ``path_text_probe`` (pure): the text Java and Python give ``PATH_TEXT_INPUT``."""
+    java = (java_line or "").replace(f"{PATH_TEXT_MARKER} ", "", 1) or "no answer"
+    py = python_facts if isinstance(python_facts, dict) else {}
+    return (f"java Path.of({PATH_TEXT_INPUT!r}): {java}; python pathlib: str {py.get('path_str', 'no answer')}, "
+            f"repr {py.get('path_repr', 'no answer')}")
 
 
 def real_path_summary(java_line, python_facts):
@@ -367,6 +383,7 @@ def diagnose_compile(spike, run, run_dir, classes, compile_into, image, sid, wor
         fh.write(JAVA_REAL_PATH_PROBE)
     jr = run([jdk.exe(image, "java"), *s2.java_flags(run_dir), source, target])
     java_line = next((ln for ln in (jr.out or "").splitlines() if ln.startswith(REAL_PATH_MARKER)), None)
+    text_line = next((ln for ln in (jr.out or "").splitlines() if ln.startswith(PATH_TEXT_MARKER)), None)
     python_facts = None
     try:
         runtime_py, _detail = ac.prepare_runtime(work, sid, log)
@@ -379,6 +396,11 @@ def diagnose_compile(spike, run, run_dir, classes, compile_into, image, sid, wor
                expected="recorded (inside the container: Path.toRealPath() and File.getCanonicalPath() on a run-"
                         "directory file, a listing of the drive root and os.path.realpath(strict=True): what a student "
                         "program meets, spec C's C6-03)")
+    spike.info("path_text_probe", path_text_summary(text_line, python_facts)[:380],
+               detail=broker.short({"java": text_line, "python": python_facts}, 3900),
+               expected=f"recorded (inside the container: the text of a Path of {PATH_TEXT_INPUT} in Java and in "
+                        "Python's pathlib — SmokeMain's „zeige Path“ check compares with it; sandbox run "
+                        "48985872451)")
     try:
         runtime_py, _detail = ac.prepare_runtime(work, sid, log)
         py = run([runtime_py, "-I", "-c", PY_WRITE_PROBE, made("probe_py")])

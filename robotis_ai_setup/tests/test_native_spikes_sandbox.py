@@ -1035,6 +1035,19 @@ class TheJudgementsHoldTheirContract(unittest.TestCase):
                          "python: list_root PermissionError 5, realpath ok")
         self.assertEqual(sj.real_path_summary(None, None),
                          "java: no answer; python: list_root no answer, realpath no answer")
+        # Sandbox run 48985872451: SmokeMain failed „zeige Path" on Windows; path_text_probe records the text a
+        # Path has there (expected from WindowsPathParser: \tmp\ordner\datei.txt)
+        self.assertEqual(sj.PATH_TEXT_INPUT, "/tmp/ordner/datei.txt")
+        smoke = _read(os.path.join(sj.RUNNER_JAVA, "edubotics", "SmokeMain.java"))
+        self.assertIn(f'java.nio.file.Path.of("{sj.PATH_TEXT_INPUT}")', smoke)          # the path SmokeMain checks
+        self.assertEqual(sj.path_text_summary("PATHTEXT text=\\tmp\\ordner\\datei.txt separator=\\",
+                                              {"path_str": "\\tmp\\ordner\\datei.txt",
+                                               "path_repr": "WindowsPath('/tmp/ordner/datei.txt')"}),
+                         "java Path.of('/tmp/ordner/datei.txt'): text=\\tmp\\ordner\\datei.txt separator=\\; "
+                         "python pathlib: str \\tmp\\ordner\\datei.txt, repr WindowsPath('/tmp/ordner/datei.txt')")
+        self.assertEqual(sj.path_text_summary(None, {"list_root": "no runtime"}),
+                         "java Path.of('/tmp/ordner/datei.txt'): no answer; python pathlib: str no answer, "
+                         "repr no answer")
         # the Python real-path probe runs anywhere: here it lists the root and resolves the file
         with tempfile.TemporaryDirectory() as folder:
             import subprocess
@@ -1046,10 +1059,14 @@ class TheJudgementsHoldTheirContract(unittest.TestCase):
             got = json.loads(run.stdout)
             self.assertTrue(got["list_root"].startswith("ok "), got)
             self.assertEqual(got["realpath"], "ok")
+            import pathlib
+            self.assertEqual(got["path_str"], str(pathlib.Path(sj.PATH_TEXT_INPUT)))     # this platform's own text
+            self.assertEqual(got["path_repr"], repr(pathlib.Path(sj.PATH_TEXT_INPUT)))
             run = subprocess.run([sys.executable, "-I", "-c", sj.PY_REAL_PATH_PROBE, os.path.join(folder, "gone")],
                                  capture_output=True, text=True, timeout=60)
             self.assertEqual(json.loads(run.stdout)["realpath"], f"FileNotFoundError {errno.ENOENT}")
         self.assertIn(f'"{sj.REAL_PATH_MARKER} toRealPath="', sj.JAVA_REAL_PATH_PROBE)
+        self.assertIn(f'"{sj.PATH_TEXT_MARKER} text=" + Path.of("{sj.PATH_TEXT_INPUT}")', sj.JAVA_REAL_PATH_PROBE)
         self.assertIn("public class RealPathProbe", sj.JAVA_REAL_PATH_PROBE)
         listing = ("C:\\r\\classes NT AUTHORITY\\SYSTEM:(I)(OI)(CI)(F)\n"
                    "           S-1-15-2-9:(I)(OI)(CI)(M)\n"
@@ -1094,7 +1111,7 @@ class TheJudgementsHoldTheirContract(unittest.TestCase):
         diag = ast.unparse(next(n for n in ast.parse(_read(os.path.join(_SANDBOX, "sj_jlink.py"))).body
                                 if isinstance(n, ast.FunctionDef) and n.name == "diagnose_compile"))
         for row in ("classes_acl", "javac_verbose", "write_probe_python", "write_probe_java",
-                    "smoke_compiles_runner_flags", "real_path_probe"):
+                    "smoke_compiles_runner_flags", "real_path_probe", "path_text_probe"):
             self.assertIn(f"spike.info('{row}'", diag)
         for gone in ("smoke_compiles_package_dir_precreated", "smoke_compiles_d_run_dir"):    # attempt 4's dead rows
             self.assertNotIn(gone, diag)
@@ -1130,12 +1147,69 @@ class TheJudgementsHoldTheirContract(unittest.TestCase):
             with open(probe, "w", encoding="utf-8") as fh:
                 fh.write(sj.JAVA_REAL_PATH_PROBE)
             run = subprocess.run([found[1], probe, source], capture_output=True, text=True, timeout=120)
-            self.assertEqual(run.stdout.strip(), f"{sj.REAL_PATH_MARKER} toRealPath=ok getCanonicalPath=ok",
-                             run.stderr)
+            self.assertEqual(run.stdout.splitlines(),
+                             [f"{sj.REAL_PATH_MARKER} toRealPath=ok getCanonicalPath=ok",
+                              f"{sj.PATH_TEXT_MARKER} text={sj.PATH_TEXT_INPUT} separator=/"], run.stderr)
             run = subprocess.run([found[1], probe, os.path.join(folder, "gone")], capture_output=True, text=True,
                                  timeout=120)
             gone = f"{sj.REAL_PATH_MARKER} toRealPath=java.nio.file.NoSuchFileException"
             self.assertTrue(run.stdout.startswith(gone), run.stdout + run.stderr)
+
+    def test_sjs_smoke_main_shows_a_path_as_its_own_text(self):
+        # Sandbox run 48985872451: SmokeMain failed „zeige Path" inside the container. On Windows a Path of
+        # "/tmp/ordner/datei.txt" has the text \tmp\ordner\datei.txt (WindowsPathParser forces every slash into
+        # a backslash), and the check compared with the literal "/tmp/ordner/datei.txt". The check now compares
+        # with the Path's own text and refuses a JSON list (the Iterable of its parts). Here: the runner's tree
+        # compiles with S-J's SANDBOX_LINT, SmokeMain passes, and a Path whose text is the Windows one is shown as
+        # that text. JDK as in the test above; RpcClient itself is unchanged (a Windows student sees backslashes).
+        import subprocess
+        found = _find_jdk()
+        if found is None:
+            if os.environ.get("EDUBOTICS_REQUIRE_JAVAC") == "1":
+                self.fail("EDUBOTICS_REQUIRE_JAVAC=1 but no JDK >= 17 was found")
+            self.skipTest("no JDK >= 17 (set EDUBOTICS_JAVAC, or EDUBOTICS_REQUIRE_JAVAC=1 to fail)")
+        sj = _load("sj_jlink")
+        smoke = _read(os.path.join(sj.RUNNER_JAVA, "edubotics", "SmokeMain.java"))
+        self.assertNotIn('"/tmp/ordner/datei.txt".equals(', smoke)                      # the literal slash is gone
+        self.assertIn('check(pfad.toString().equals(pfadGezeigt) && !EduJson.encode(pfadGezeigt).startsWith("["),',
+                      smoke)
+        harness = (
+            "package edubotics;\n\n"
+            "public final class PathTextCheck {\n"
+            "    public static void main(String[] args) {\n"
+            "        String text = \"\\\\tmp\\\\ordner\\\\datei.txt\";\n"
+            "        java.nio.file.Path p = (java.nio.file.Path) java.lang.reflect.Proxy.newProxyInstance(\n"
+            "            java.nio.file.Path.class.getClassLoader(), new Class<?>[] {java.nio.file.Path.class},\n"
+            "            (proxy, m, a) -> switch (m.getName()) {\n"
+            "                case \"toString\" -> text;\n"
+            "                case \"iterator\" -> java.util.List.of(java.nio.file.Path.of(\"tmp\"),\n"
+            "                    java.nio.file.Path.of(\"ordner\"), java.nio.file.Path.of(\"datei.txt\")).iterator();\n"
+            "                case \"hashCode\" -> 1;\n"
+            "                case \"equals\" -> proxy == a[0];\n"
+            "                default -> throw new UnsupportedOperationException(m.getName());\n"
+            "            });\n"
+            "        Object shown = RpcClient.shownObject(p);\n"
+            "        System.out.println(\"SHOWN \" + shown + \" list=\" + EduJson.encode(shown).startsWith(\"[\"));\n"
+            "    }\n"
+            "}\n")
+        with tempfile.TemporaryDirectory() as folder:
+            out = os.path.join(folder, "classes")
+            sources = [os.path.join(sj.RUNNER_JAVA, *rel.split("/")) for rel in sj.java_sources(sj.RUNNER_JAVA)]
+            built = subprocess.run([found[0], *sj.SANDBOX_LINT, "-encoding", "UTF-8", "-d", out, *sources],
+                                   capture_output=True, text=True, timeout=300)
+            self.assertEqual(built.returncode, 0, built.stderr[-2000:])
+            smoked = subprocess.run([found[1], "-cp", out, "edubotics.SmokeMain"], capture_output=True, text=True,
+                                    timeout=300)
+            self.assertEqual((smoked.returncode, smoked.stdout.strip()), (0, sj.SMOKE_OK), smoked.stderr[-2000:])
+            check = os.path.join(folder, "PathTextCheck.java")
+            with open(check, "w", encoding="utf-8") as fh:
+                fh.write(harness)
+            built = subprocess.run([found[0], "-encoding", "UTF-8", "-cp", out, "-d", out, check],
+                                   capture_output=True, text=True, timeout=120)
+            self.assertEqual(built.returncode, 0, built.stderr[-2000:])
+            shown = subprocess.run([found[1], "-cp", out, "edubotics.PathTextCheck"], capture_output=True, text=True,
+                                   timeout=120)
+            self.assertEqual(shown.stdout.strip(), "SHOWN \\tmp\\ordner\\datei.txt list=false", shown.stderr)
 
     def test_s2_and_sj_read_javac_and_the_jvm(self):
         s2, jdk, sj = _load("s02_appcontainer_jvm"), _load("jdk"), _load("sj_jlink")

@@ -46,11 +46,17 @@ below are silent wherever no GUI sends them:
     frame_id "scene_studio", stamped like the cameras.
   * 17 -> STATE_TOPIC: the camera's state, UTF-8 JSON (one object, at most
     STATE_MAX_BYTES), latched; anything else is dropped.
+Every image payload (the camera ids and id 16) must be a complete JPEG
+(scene_split.jpeg_complete) of 1 to 4096 pixels per side, or it is dropped
+(mi-2, release 2.41.10).
 With EDUBOTICS_SCENE_CAMERA_PROFILE=tower_v1 the recorded scene picture on
 id 1 must be exactly 640x480 (read from its JPEG header) or it is dropped
 (guard G7b); with legacy, the default and every other value, id 1 is
-published as before. A dropped frame and an unknown id are logged on the
+published at any such size. A dropped frame and an unknown id are logged on the
 first occurrence and then at most once per 10 s per id, with the count.
+
+A connection has no idle cut: a sender may be silent for as long as its
+camera has no frame (TCP keepalive reaps a peer that is gone; mi-1).
 
 The published CompressedImage uses RELIABLE / KEEP_LAST QoS. A RELIABLE
 publisher is the only one compatible with BOTH consumers: web_video_server
@@ -90,9 +96,22 @@ _HEADER_LEN = _HEADER.size
 # Reject absurd frame sizes early — a 640x480 JPEG is ~30-60 KB; cap at 8 MB
 # so a desynced/garbage stream can't make us allocate gigabytes.
 _MAX_JPEG_BYTES = 8 * 1024 * 1024
-# A dropped frame (an id with no publisher, a refused size or state) is warned
-# about on its first occurrence, then at most once per id in this interval,
-# with the count.
+# An image payload must be a complete JPEG of 1.._MAX_IMAGE_SIDE pixels per
+# side (mi-2): every decoder downstream allocates what the header names. The
+# largest picture on the wire is the tower's 1920x1080 studio frame; a phone
+# may send up to 4K.
+_MAX_IMAGE_SIDE = 4096
+# A connection has no receive timeout (mi-1): a sender writes only when its
+# camera has a frame, and a tower camera's first frame may take 10 s (a sender
+# is silent through a camera fault too); a 5 s timeout closed such a connection
+# and the sender's next frame went into the closed socket. TCP keepalive reaps
+# a peer that is gone: probes after this idle time, this often, this many.
+_KEEPALIVE_IDLE_S = 30
+_KEEPALIVE_INTERVAL_S = 10
+_KEEPALIVE_PROBES = 3
+# A dropped frame (an id with no publisher, a payload that is no whole JPEG, a
+# refused size or state) is warned about on its first occurrence, then at most
+# once per id in this interval, with the count.
 _DROP_WARN_INTERVAL_S = 10.0
 # The studio picture's header.frame_id (the server's StudioCamera camera name).
 _STUDIO_FRAME_ID = 'scene_studio'
@@ -205,9 +224,16 @@ class CameraIngestNode(Node):
             pass
 
     def _client_handler(self, conn, addr):
-        """Serve one client connection until it closes or stops."""
+        """Serve one client connection until it closes or stops (no idle cut,
+        see _KEEPALIVE_IDLE_S)."""
         try:
-            conn.settimeout(5.0)
+            conn.settimeout(None)
+            conn.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+            for option, value in (('TCP_KEEPIDLE', _KEEPALIVE_IDLE_S),
+                                  ('TCP_KEEPINTVL', _KEEPALIVE_INTERVAL_S),
+                                  ('TCP_KEEPCNT', _KEEPALIVE_PROBES)):
+                if hasattr(socket, option):     # Linux has all three
+                    conn.setsockopt(socket.IPPROTO_TCP, getattr(socket, option), value)
             # Disable Nagle — we want each JPEG frame out immediately.
             conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
             self._handle_client(conn)
@@ -253,7 +279,8 @@ class CameraIngestNode(Node):
 
     def _publish(self, cam_id, jpeg_bytes, capture_ns=0):
         if cam_id == scene_split.STUDIO_CAM_ID:
-            self._studio_pub.publish(self._image_msg(_STUDIO_FRAME_ID, jpeg_bytes, capture_ns))
+            if self._whole_jpeg_size(cam_id, jpeg_bytes) is not None:
+                self._studio_pub.publish(self._image_msg(_STUDIO_FRAME_ID, jpeg_bytes, capture_ns))
             return
         if cam_id == scene_split.STATE_CAM_ID:
             self._publish_state(jpeg_bytes)
@@ -265,17 +292,32 @@ class CameraIngestNode(Node):
             self._drop_frame(cam_id, f'unknown cam_id={cam_id}')
             return
         name, pub = entry
+        size = self._whole_jpeg_size(cam_id, jpeg_bytes)
+        if size is None:
+            return
         if cam_id == scene_split.SCENE_CAM_ID and self.scene_profile == scene_split.PROFILE_TOWER:
             # G7b: the tower profile records only the GUI's 640x480 cut of the
             # tower camera; any other size is not that picture.
-            size = scene_split.jpeg_size(jpeg_bytes)
             if size != (scene_split.OUT_W, scene_split.OUT_H):
-                shown = 'size unreadable' if size is None else f'{size[0]}x{size[1]}'
-                self._drop_frame(cam_id, f'cam_id={cam_id} ({shown}; the tower profile '
-                                         f'records {scene_split.OUTSIDE} only)')
+                self._drop_frame(cam_id, f'cam_id={cam_id} ({size[0]}x{size[1]}; the tower '
+                                         f'profile records {scene_split.OUTSIDE} only)')
                 return
         pub.publish(self._image_msg(name, jpeg_bytes, capture_ns))
         self._frame_counts[cam_id] += 1
+
+    def _whole_jpeg_size(self, cam_id, data):
+        """``(width, height)`` of an image payload that is a complete JPEG
+        (``scene_split.jpeg_complete``, the tower's rule, decision D59) of
+        1.._MAX_IMAGE_SIDE pixels per side; None for any other, which is
+        dropped and counted (mi-2)."""
+        size = scene_split.jpeg_size(data) if scene_split.jpeg_complete(data) else None
+        if size is None:
+            self._drop_frame(cam_id, f'cam_id={cam_id} (not a complete JPEG with a readable size)')
+            return None
+        if not (1 <= size[0] <= _MAX_IMAGE_SIDE and 1 <= size[1] <= _MAX_IMAGE_SIDE):
+            self._drop_frame(cam_id, f'cam_id={cam_id} (a JPEG of {size[0]}x{size[1]})')
+            return None
+        return size
 
     def _image_msg(self, frame_id, jpeg_bytes, capture_ns):
         msg = CompressedImage()

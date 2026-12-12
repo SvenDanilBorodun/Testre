@@ -30,8 +30,9 @@ when ``e`` actions were published carries ``obs_e = e``; chunk row i is the acti
 6. obs — the robot's data is ready, nothing is in flight, an observation is due (the first one, a
    hold, or ``cadence_steps`` executed since the last one) and ``1 / max_obs_per_s`` has passed: a
    Ticket — the caller builds and sends that observation.
-7. pop — the action for ``e`` is published and ``e`` advances; otherwise nothing is published (the arm
-   holds its last commanded pose; torque stays on).
+7. pop — the action for ``e`` is published and ``e`` advances (the tick sends it with ``next_row()``,
+   the plan's row for the new ``e``, one frame later); otherwise nothing is published (the arm holds its
+   last commanded pose; torque stays on).
 
 Consequences: at most one observation in flight; the cadence self-slows when the round trip exceeds
 ``cadence_steps`` ticks; the first chunk is executed from its index 0 (``e`` is still 0 when it lands);
@@ -195,6 +196,14 @@ class Schedule:
         self.last_adopt = now
         self.counters['adopted'] += 1
         return 'adopted'
+
+    def next_row(self):
+        """A COPY of the plan's row for the next timestep (read after this tick's ``step()``), or
+        None: what the next tick pops, unless a chunk adopted at its start blends that row or, after
+        a hold, supplies one. The tick sends it one frame after the row it pops, so the controller
+        interpolates between the two (F9). Pure: it reads the plan the pop uses and changes nothing."""
+        row = self.queue.get(self.e)
+        return None if row is None else row.copy()
 
     def facts(self, now):
         return {'executed': self.e, 'queued': len(self.queue), 'holding': self.holding,

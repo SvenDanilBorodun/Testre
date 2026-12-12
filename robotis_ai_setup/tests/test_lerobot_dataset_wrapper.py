@@ -77,7 +77,23 @@ class _FakeLeRobotDataset:
         obj.init_args = args
         obj.init_kwargs = kwargs
         obj.create_kwargs = kwargs
+        obj.repo_id = kwargs.get('repo_id')
+        obj.root = kwargs.get('root')
         obj.writer = None
+        obj.added_frames = []
+        return obj
+
+    @classmethod
+    def resume(cls, repo_id, root=None, **kwargs):
+        # Upstream v0.5.1 (public): builds the object with cls.__new__ and runs
+        # NO __init__; its vcodec default is libsvtav1, never the recorder's.
+        kwargs.setdefault('vcodec', 'libsvtav1')
+        obj = cls.__new__(cls)
+        obj.resume_args = (repo_id,)
+        obj.resume_kwargs = dict(kwargs, root=root)
+        obj.repo_id = repo_id
+        obj.root = root
+        obj.writer = _FakeWriter()
         obj.added_frames = []
         return obj
 
@@ -218,6 +234,40 @@ class LeRobotDatasetWrapperBridgeTest(unittest.TestCase):
         self.assertEqual(w.clear_calls, [True])
         self.assertEqual(w.writer.episode_buffer['size'], 0)
 
+    # ---- reopen: the per-episode checkpoint's second half (F1) ----
+
+    def test_resume_applies_the_recording_defaults(self):
+        # LeRobot's resume() defaults to libsvtav1 and no streaming; the
+        # recorder's resume must not silently switch codec or encoder.
+        ds = self.Wrapper.resume('u/x', root='/data/u/x')
+        self.assertTrue(ds.resume_kwargs.get('streaming_encoding'))
+        self.assertEqual(ds.resume_kwargs.get('vcodec'), self.mod.EDUBOTICS_VCODEC)
+        self.assertIsInstance(ds, self.Wrapper)
+        self.assertEqual(ds._robot_type, 'default')
+
+    def test_reopen_resumes_with_the_write_settings_the_dataset_was_made_with(self):
+        # The frame-drop smoke makes its dataset with encoder_queue_maxsize=1 and
+        # hevc: every checkpoint must carry exactly those on.
+        ds = self.Wrapper.create(repo_id='u/x', fps=30, features={}, root='/data/u/x',
+                                 vcodec='hevc', encoder_queue_maxsize=1)
+        again = ds.reopen()
+        self.assertIsInstance(again, self.Wrapper)
+        self.assertIsNot(again, ds)
+        self.assertEqual(again.resume_args, ('u/x',))
+        self.assertEqual(again.resume_kwargs, {
+            'root': '/data/u/x', 'vcodec': 'hevc', 'encoder_queue_maxsize': 1,
+            'streaming_encoding': True})
+        # and the next checkpoint again
+        self.assertEqual(again.reopen().resume_kwargs, again.resume_kwargs)
+
+    def test_reopen_of_a_dataset_opened_by_the_start(self):
+        # The Start opens an existing dataset through __init__.
+        ds = self.Wrapper('u/x', '/data/u/x')
+        ds.repo_id, ds.root = 'u/x', '/data/u/x'
+        again = ds.reopen()
+        self.assertEqual(again.resume_kwargs, {
+            'root': '/data/u/x', 'vcodec': self.mod.EDUBOTICS_VCODEC, 'streaming_encoding': True})
+
     # ---- no-op shims used by the data_manager state machine ----
 
     def test_video_encoding_shims(self):
@@ -226,6 +276,36 @@ class LeRobotDatasetWrapperBridgeTest(unittest.TestCase):
         self.assertTrue(w.check_video_encoding_completed())
         self.assertTrue(w.check_append_buffer_completed())
         self.assertIsNone(w.reset_buffer_accounting())
+
+
+
+THIN_DOCKERFILE = REPO_ROOT / 'robotis_ai_setup' / 'docker' / 'physical_ai_server' / 'Dockerfile'
+
+
+class TheBuildAssertsTheCheckpointSurface(unittest.TestCase):
+    """F1 (2026-12-11): every checkpoint is LeRobot's public finalize() and
+    resume() with the write settings the wrapper carries. A LeRobot bump that
+    renames a resume() parameter would build green and stop every recording
+    after its first episode (the reopen raises), so the thin Dockerfile's seam
+    step must assert exactly that surface — the names taken from the wrapper,
+    so a write setting added there without the assertion fails here."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.mod = _load_wrapper_module()
+        text = THIN_DOCKERFILE.read_text(encoding='utf-8')
+        start = text.index('RUN python3 -c "\\\nimport inspect; \\\nimport lerobot;')
+        cls.seam = text[start:text.index('\n\n', start)]
+
+    def test_resume_takes_the_root_and_every_write_setting(self):
+        line = next((ln for ln in self.seam.splitlines()
+                     if 'inspect.signature(LeRobotDataset.resume).parameters' in ln), None)
+        self.assertIsNotNone(line, 'the seam step does not assert LeRobotDataset.resume\'s parameters')
+        for name in ('root',) + self.mod._WRITE_SETTINGS:
+            self.assertIn(f"'{name}'", line, f'the seam step does not assert resume({name}=...)')
+
+    def test_finalize_is_asserted(self):
+        self.assertIn('callable(LeRobotDataset.finalize)', self.seam)
 
 
 if __name__ == '__main__':

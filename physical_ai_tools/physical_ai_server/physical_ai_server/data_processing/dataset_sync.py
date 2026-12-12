@@ -104,6 +104,53 @@ def journal_path(root) -> Path:
     return root.parent / f'.{root.name}.journal.json'
 
 
+# D-3 (F1, 2026-12-11): LeRobot's streaming encoder makes one
+# tempfile.mkdtemp(dir=<dataset root>) per camera and take ('tmp' + 8 of
+# mkdtemp's characters) holding '<key>_streaming.mp4'; a take that ends cleanly
+# removes it, a hard end leaves it behind. Exactly such a folder is an encoder
+# stray, nothing else (no symlink, no subfolder, no other file).
+_ENCODER_TMP_RE = re.compile(r'^tmp[a-z0-9_]{8}$')
+_ENCODER_TMP_FILE_SUFFIX = '_streaming.mp4'
+
+
+def encoder_strays(root) -> list:
+    """The streaming encoder's temp folders directly in the dataset root."""
+    root = Path(root)
+    out = []
+    try:
+        names = sorted(os.listdir(root))
+    except OSError:
+        return out
+    for name in names:
+        p = root / name
+        if not _ENCODER_TMP_RE.fullmatch(name) or p.is_symlink() or not p.is_dir():
+            continue
+        try:
+            entries = list(p.iterdir())
+        except OSError:
+            continue
+        if all(e.name.endswith(_ENCODER_TMP_FILE_SUFFIX) and e.is_file() and not e.is_symlink()
+               for e in entries):
+            out.append(p)
+    return out
+
+
+def remove_encoder_strays(root) -> int:
+    """Remove the streaming encoder's temp folders a hard end left in the dataset
+    root; only when nothing records into it (the caller holds the dataset). Never
+    raises; returns how many went."""
+    removed = 0
+    for p in encoder_strays(root):
+        try:
+            for f in p.iterdir():
+                f.unlink()
+            p.rmdir()
+            removed += 1
+        except OSError:
+            continue
+    return removed
+
+
 def listed_names(base) -> list:
     """R-28: the folder names under ``base`` a list may show, in directory
     order — a valid dataset/namespace name only: no hidden sibling (a lock, a

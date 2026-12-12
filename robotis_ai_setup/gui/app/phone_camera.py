@@ -240,6 +240,11 @@ class _PhoneRequestHandler(BaseHTTPRequestHandler):
     frame_slot: LatestFrameSlot = None  # type: ignore[assignment]
     on_log = None
     server_version = "EduBoticsPhoneCam/1.0"
+    # A client that finished its TLS handshake and then sends nothing is closed
+    # after this (StreamRequestHandler.setup puts it on the connection; a read
+    # that times out ends the connection), so it never holds its thread for
+    # good (verification F5, release 2.41.10).
+    timeout = 30.0
 
     # Silence the default stderr access log; route to on_log if provided.
     def log_message(self, fmt, *args):  # noqa: A003 - stdlib signature
@@ -295,6 +300,29 @@ class _PhoneRequestHandler(BaseHTTPRequestHandler):
         self.end_headers()
 
 
+# mi-4 (release 2.41.10): the TLS handshake of a connection runs in that
+# connection's own thread, bounded by this. Wrapped the default way, the
+# listening socket ran every handshake inside accept() on the one serving
+# thread, so one TCP client that never sent a ClientHello blocked every phone
+# until it closed. The receiver stays LAN-reachable and unauthenticated.
+HANDSHAKE_TIMEOUT_S = 10.0
+
+
+class _HandshakePerConnectionServer(ThreadingHTTPServer):
+    """A ThreadingHTTPServer whose TLS handshake runs in each request's
+    thread; the listening socket is wrapped with
+    ``do_handshake_on_connect=False``."""
+
+    def finish_request(self, request, client_address):
+        request.settimeout(HANDSHAKE_TIMEOUT_S)
+        try:
+            request.do_handshake()
+        except OSError:     # ssl.SSLError, a timeout, a reset
+            return          # shutdown_request closes the connection
+        request.settimeout(None)
+        super().finish_request(request, client_address)
+
+
 def _make_handler(frame_slot, on_log):
     """Bind the slot + logger onto a fresh handler subclass (one per server)."""
     return type(
@@ -337,11 +365,12 @@ class PhoneCameraServer:
         """Bind the HTTPS socket and serve in a daemon thread. Raises on a bind
         failure (e.g. port in use) so the caller can surface a German error."""
         handler = _make_handler(self.frame_slot, self._log)
-        httpd = ThreadingHTTPServer((self.host, self.port), handler)
+        httpd = _HandshakePerConnectionServer((self.host, self.port), handler)
         httpd.daemon_threads = True
         try:
             ctx = self._build_ssl_context()
-            httpd.socket = ctx.wrap_socket(httpd.socket, server_side=True)
+            httpd.socket = ctx.wrap_socket(httpd.socket, server_side=True,
+                                           do_handshake_on_connect=False)
         except Exception:
             # Don't leak the listening socket if TLS setup fails.
             try:

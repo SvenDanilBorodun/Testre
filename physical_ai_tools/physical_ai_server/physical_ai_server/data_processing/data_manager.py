@@ -388,6 +388,9 @@ class DataManager:
         self._upload_off_notice_de = ''
         self._commit_count = 0
         self._frame_added = False
+        # F1 (2026-12-11): a checkpoint (_checkpoint_dataset) owed by a count the
+        # collision trip made (Q7); the next record step runs it.
+        self._checkpoint_pending = False
         # Daten 2.0 (spec §C4, D14). Every reader uses getattr with these
         # defaults (the contract tests build DataManager via __new__).
         #   _sync_base         the hub head the Start decision saw, None (no
@@ -457,14 +460,17 @@ class DataManager:
     # ── Crash-recoverable session marker (leLab-comparison PR-3) ─────────
     # A tiny SIBLING json next to the dataset dir (never inside it —
     # push_to_hub uploads the folder verbatim) that exists exactly while a
-    # recording session is in flight. A crash/power-cut leaves it behind;
-    # the node surfaces a one-shot German notice at the next start so the
-    # student knows the dataset is incomplete and can delete it in the
-    # Daten tab. DETECT + INFORM ONLY: the buffered (<10) episodes died
-    # with the process — finalizing a crashed session is impossible, so
-    # nothing here ever auto-finalizes or auto-deletes. An ORDERLY end of the
-    # node (an environment stop) is not a crash: it finalizes first
-    # (end_for_shutdown, launch plan step 8), which clears the marker.
+    # recording session is in flight; only a successful finalize at the end of
+    # the session removes it. A hard end (power cut, `wsl --shutdown`, an OOM
+    # kill) leaves it behind. Since every committed episode is checkpointed
+    # (F1, 2026-12-11, _checkpoint_dataset), it means „the take that was running
+    # is lost, and — if the end fell into the short save/checkpoint window — the
+    # last episode may be damaged“, never „the dataset is unusable“: whether it
+    # is decides the Daten integrity gate (v3_surgery.integrity), at the next
+    # Start of the dataset (_settle_interrupted_session), at the node's next boot
+    # (DatenService) and in Daten's „Reparieren“. An ORDERLY end of the node (an
+    # environment stop) is not a crash: it finalizes first (end_for_shutdown,
+    # launch plan step 8), which clears the marker.
 
     SESSION_MARKER_SUFFIX = '.session.json'
 
@@ -607,6 +613,10 @@ class DataManager:
                         # Not finished yet, go to reset for next episode
                         self._status = 'reset'
                         self._start_time_s = 0
+                        if committed:
+                            # F1: the episode just counted is durable before the
+                            # next take (this step records no frame).
+                            self._checkpoint_dataset()
                     else:
                         # Finished! Set status to 'finish' to skip reset
                         self._status = 'finish'
@@ -930,6 +940,86 @@ class DataManager:
             print(f'[FEHLER] {warning} ({e})', file=sys.stderr, flush=True)
             return False
 
+    def _checkpoint_dataset(self) -> bool:
+        """F1 (2026-12-11, review D-1, owner OD-B1 b): make every episode saved
+        so far durable before the next take, through LeRobot's PUBLIC API only:
+        finalize() (the data and episode parquet files get their footers), then
+        the wrapper's reopen() (LeRobot's resume() with this session's own write
+        settings), whose object records the next take.
+
+        Why: LeRobot 0.5.1 writes info.json and stats.json at every saved
+        episode but a parquet footer only when its writer closes, so a hard end
+        (power cut, `wsl --shutdown`, an OOM kill) before the session's finalize
+        left a dataset LeRobot could not load — in a resumed session the earlier
+        sessions' episodes too. A checkpoint gives every episode its own files
+        (about four per episode with two cameras); a hard end now loses only the
+        take that was running, or — inside this short window — the last episode.
+
+        Runs in a step that records no frame: the save-completion step, or the
+        next record step for a count the collision trip made (Q7,
+        _run_pending_checkpoint). Never for the last episode (the finish
+        finalizes it) and never sets _dataset_finalized (the session goes on).
+        A failure ends the session like „Beenden“ with CHECKPOINT_FAILED_DE: a
+        failed reopen with the finalized episodes kept and uploaded; a failed
+        finalize through the finish branch's own finalize, whose second failure
+        is FINALIZE_FAILED_DE with the upload blocked."""
+        self._checkpoint_pending = False
+        ds = getattr(self, '_lerobot_dataset', None)
+        reopen = getattr(ds, 'reopen', None) if ds is not None else None
+        if reopen is None:
+            return False
+        episode = self._record_episode_count
+        started = time.perf_counter()
+        try:
+            ds.finalize()
+        except Exception as e:  # noqa: BLE001 — the finish branch retries the finalize
+            print(f'[FEHLER] checkpoint after episode {episode}: finalize failed ({e!r}); '
+                  f'the session ends', file=sys.stderr, flush=True)
+            self._end_after_failed_checkpoint(record_texts_de.checkpoint_failed_de(episode))
+            return False
+        try:
+            reopened = reopen()
+            self._prepare_dataset(reopened)
+        except Exception as e:  # noqa: BLE001 — the saved episodes are finalized: end with them
+            print(f'[FEHLER] checkpoint after episode {episode}: reopen failed ({e!r}); '
+                  f'the session ends', file=sys.stderr, flush=True)
+            self._end_after_failed_checkpoint(record_texts_de.checkpoint_failed_de(episode))
+            return False
+        self._lerobot_dataset = reopened
+        print(f'checkpoint after episode {episode}: '
+              f'{1000.0 * (time.perf_counter() - started):.0f} ms', flush=True)
+        return True
+
+    def _end_after_failed_checkpoint(self, warning) -> None:
+        self._last_warning_message = warning
+        self._status = 'finish'
+        self._finish_count_pending = False
+        self._finish_drops_run = False
+        self._proceed_time = 0
+        self._on_saving = True
+
+    def _run_pending_checkpoint(self) -> bool:
+        """The checkpoint a collision's count deferred (Q7), or nothing. An
+        ending session never reopens: its finish, stop or error stop finalizes
+        the dataset itself."""
+        if not getattr(self, '_checkpoint_pending', False):
+            return False
+        if self._status in ('finish', 'stop') or getattr(self, '_lerobot_dataset', None) is None:
+            self._checkpoint_pending = False
+            return False
+        return self._checkpoint_dataset()
+
+    def _prepare_dataset(self, dataset) -> None:
+        """What the Start gives a dataset it records into, and every checkpoint
+        again to the reopened object: the image writer (non-optimized save mode
+        only) and the robot type."""
+        if not self._task_info.use_optimized_save_mode:
+            dataset.start_image_writer(
+                    num_processes=1,
+                    num_threads=1
+                )
+        dataset.set_robot_type(self._robot_type)
+
     def _verify_saved_video_files(self):
         """After save_episode() returns, verify each camera produced a
         non-empty video file on disk.
@@ -1206,6 +1296,7 @@ class DataManager:
         self._stop_count_pending = False
         self._finish_drops_run = False
         self._on_saving = False
+        self._checkpoint_pending = False      # the finalize below makes it durable
         self._episode_reset()
         self.cancel_pending_discard()
         self._status = 'stop'
@@ -1431,6 +1522,10 @@ class DataManager:
                 self._episode_reset()
                 self._status = 'finish'
                 return
+            # F1: the episode just counted is checkpointed by the next record
+            # step (cancel_pending_discard), never here — this runs in the
+            # collision trip, which must not wait for it.
+            self._checkpoint_pending = True
         self._stop_save_completed = False
         # Abandon any in-flight save: re_record means "discard the current episode and
         # restart it". If a collision (or a manual Wiederholen) fires while _status=='save'
@@ -1657,7 +1752,8 @@ class DataManager:
 
     @_recorder_locked
     def cancel_pending_discard(self) -> bool:
-        """Cancel a discarded take's streaming encoder now, if one is pending.
+        """Cancel a discarded take's streaming encoder now, if one is pending —
+        and run the checkpoint a collision's count deferred (F1, Q7).
 
         Called at the top of every record tick, and by the collision monitor in
         _on_resync_complete BEFORE it releases the arm (/collision_flag=False),
@@ -1665,21 +1761,23 @@ class DataManager:
         the collision detector share one callback group. Idempotent: returns
         True only when it cancelled; a second call (the next tick) is a no-op.
         """
-        if not getattr(self, '_discard_pending', False):
-            return False
-        self._discard_pending = False
-        self._discarding = True
-        try:
-            self._cancel_discarded_take()
-        finally:
-            self._discarding = False
+        cancelled = False
+        if getattr(self, '_discard_pending', False):
+            self._discard_pending = False
+            self._discarding = True
+            try:
+                self._cancel_discarded_take()
+            finally:
+                self._discarding = False
+            cancelled = True
+        checkpointed = self._run_pending_checkpoint()
         # „Jetzt starten“ may have entered 'run' between the discard and now:
         # the take really starts after the cancel, so its clock starts here —
         # else Q3 (< 1 s is dropped) and 'too_early' see a run ~1 s too old,
         # and the slot sampler's take boundary would include the cancel.
-        if self._status == 'run':
+        if (cancelled or checkpointed) and self._status == 'run':
             self._stamp_run_entry()
-        return True
+        return cancelled
 
     def _cancel_discarded_take(self) -> None:
         """Cancel a discarded take's streaming encoder the way LeRobot's own
@@ -1799,6 +1897,7 @@ class DataManager:
         if os.path.exists(root):
             missing = [f for f in ('meta', 'videos', 'data') if not os.path.exists(os.path.join(root, f))]
             if not missing:
+                self._settle_interrupted_session(repo_id, root)
                 if not self._task_info.push_to_hub:
                     return True
                 return self._resume_against_hub(repo_id, root)
@@ -1842,6 +1941,42 @@ class DataManager:
                 return True
             self._sync_base = None                        # absent: the hub holds no dataset
         return False
+
+    def _settle_interrupted_session(self, repo_id, root):
+        """F1 (2026-12-11, review D-1/D-2/D-3), before the hub is asked and
+        before anything opens the dataset: a crash marker (its last session
+        never finished) is judged by the Daten integrity gate. Intact: the
+        marker goes and the Start goes on. Broken (a hard end from before the
+        per-episode checkpoint, or in its short window): refused with
+        DATASET_INTERRUPTED_DE, nothing touched — Daten's „Reparieren“ rebuilds
+        it. Unless refused, LeRobot's streaming-encoder temp folders a hard end
+        left in the dataset root go too (nothing records into it yet)."""
+        marker = dataset_sync.session_marker_path(root)
+        if marker.exists():
+            if not self._dataset_intact(root):
+                name = str(getattr(self._task_info, 'task_name', '') or '').strip() or repo_id
+                print(f'Start refused for {repo_id}: an interrupted session left it broken',
+                      file=sys.stderr, flush=True)
+                self._last_warning_message = record_texts_de.dataset_interrupted_de(name)
+                raise HubCheckRefused(repo_id)
+            marker.unlink(missing_ok=True)
+            print(f'Dataset {repo_id}: an interrupted session left it intact, its crash marker '
+                  f'is removed', flush=True)
+        removed = dataset_sync.remove_encoder_strays(root)
+        if removed:
+            print(f'Dataset {repo_id}: removed {removed} streaming-encoder temp folder(s)', flush=True)
+
+    @staticmethod
+    def _dataset_intact(root) -> bool:
+        """The Daten integrity gate (v3_surgery.integrity: LeRobot loads the
+        dataset, its totals equal its episode table, every data file reads,
+        every video holds its episodes' frames). Never raises."""
+        try:
+            _sibling('v3_surgery').integrity(root)
+            return True
+        except Exception as e:  # noqa: BLE001 — anything that does not prove intact is broken
+            print(f'Integrity check of {root}: {e!r}', file=sys.stderr, flush=True)
+            return False
 
     def _lease_reason(self, root):
         """The busy kind of this dataset from the injected Daten lease, or None.
@@ -2129,10 +2264,16 @@ class DataManager:
                     if rule_then is None or rule_now is None:
                         print(f'Record rule of {self._save_repo_name} not judged (dataset: {rule_then}, '
                               f'robot: {rule_now}); resuming', file=sys.stderr, flush=True)
-                    dataset = LeRobotDatasetWrapper(
-                        self._save_repo_name,
-                        self._save_path
-                    )
+                    try:
+                        dataset = LeRobotDatasetWrapper(
+                            self._save_repo_name,
+                            self._save_path
+                        )
+                    except Exception:
+                        # D-2 (F1): the generic „Prüfe die Internetverbindung …“
+                        # was wrong for a dataset LeRobot cannot open.
+                        self._last_warning_message = record_texts_de.dataset_unreadable_de(name)
+                        raise
                     # D4 (round 5): resuming an existing dataset is checked by
                     # LeRobot's own compatibility check BEFORE the robot type is
                     # stamped — another fps, another camera/joint set or another
@@ -2173,12 +2314,7 @@ class DataManager:
                               file=sys.stderr, flush=True)
                     self._write_create_record()
 
-                if not self._task_info.use_optimized_save_mode:
-                    dataset.start_image_writer(
-                            num_processes=1,
-                            num_threads=1
-                        )
-                dataset.set_robot_type(self._robot_type)
+                self._prepare_dataset(dataset)
                 with self.locked():
                     if self._lerobot_dataset is None:
                         self._lerobot_dataset = dataset

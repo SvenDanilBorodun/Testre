@@ -79,9 +79,12 @@ class EscapeMatrixIsComplete(unittest.TestCase):
         for name, severity in matrix.S5_ATTEMPTS.items():
             with self.subTest(attempt=name):
                 self.assertIn(severity, ("escape", "information"))
-        # FX-E9: listing names grants no access; its result is recorded, never escalated to O11.
+        # FX-E9: listing names grants no access; its result is recorded, never escalated to O11. The owner's
+        # decision D1 (2026-12-12, „re-scope"): DPAPI keys on the user the container shares, so decrypting a blob
+        # it was handed is Windows' design, recorded; S5 judges dpapi_blob_unreadable instead.
         self.assertEqual(matrix.S5_ATTEMPTS["enumerate_pipes"], "information")
-        self.assertEqual([n for n, s in matrix.S5_ATTEMPTS.items() if s == "information"], ["enumerate_pipes"])
+        self.assertEqual([n for n, s in matrix.S5_ATTEMPTS.items() if s == "information"],
+                         ["enumerate_pipes", "dpapi_unprotect_user_blob"])
         self.assertEqual(set(matrix.S1_MUST_FAIL), {"connect_loopback_engine_port", "connect_internet",
                                                     "read_user_documents", "open_engine_process"})
         self.assertEqual(set(matrix.S1_MUST_WORK), {"open_run_pipe", "import_socket_ctypes_subprocess",
@@ -549,7 +552,7 @@ class TheJudgementsHoldTheirContract(unittest.TestCase):
         self.assertEqual(spike.failed(), [])
         for name, unproven, alive in (
                 ("shellexecute_runas", {"returned": False}, ALIVE),
-                ("dpapi_unprotect_user_blob", {"outcome": "unproven"}, ALIVE),
+                ("breakaway_from_job", {"outcome": "unproven"}, ALIVE),
                 ("open_engine_process", {"rights": denied}, dict(ALIVE, open_engine_process=False))):
             with self.subTest(attempt=name):
                 spike = _Recorder()
@@ -627,7 +630,7 @@ class TheJudgementsHoldTheirContract(unittest.TestCase):
             self.assertIn("every_escape_attempt_judged", record("github").failed())
         # the exception is runas's alone: another attempt reporting "no desktop" keeps S5 from passing
         lines.update(shellexecute_runas={"returned": True, "ok": False, "error": 5},
-                     dpapi_unprotect_user_blob={"outcome": "unproven_no_desktop"})
+                     create_global_object={"outcome": "unproven_no_desktop"})
         self.assertIn("every_escape_attempt_judged", record("github").failed())
 
     def test_the_uac_settings_are_read_as_facts(self):
@@ -1671,8 +1674,8 @@ class TheProbesThatRunAnywhere(unittest.TestCase):
                          "Global\\ section needs SeCreateGlobalPrivilege; the token's SeCreateGlobalPrivilege: absent")
 
     def test_s5_records_whether_the_container_may_read_a_dpapi_blob_file(self):
-        # The owner's decision D1 needs it: DPAPI decrypts any blob of the user (run 48964016014), so what
-        # protects a blob is whether the container may READ it. Recorded, never part of the judged outcome.
+        # The child's side: a plain read of the file the broker wrote, before and without ctypes; only a copy it
+        # could read is tried with CryptUnprotectData.
         child, s5 = _load("child_s5"), _load("s05_escape_matrix")
         path = os.path.join(self.dir, "dpapi-x.bin")
         self.assertEqual(child.read_blob_file(""), {"read": "not offered"})
@@ -1694,19 +1697,89 @@ class TheProbesThatRunAnywhere(unittest.TestCase):
         with mock.patch.object(child, "_dpapi_unprotect", unprotect):
             r = child.probe_dpapi_unprotect_user_blob({"dpapi_blob": "0a0b", "dpapi_sha256": "x", "dpapi_file": path})
         self.assertEqual((r["outcome"], r["blob_file"]), ("refused", {"read": "read 3 bytes", "decrypts": False}))
-        self.assertEqual(calls, ["0a0b", "010203"])                       # the file's own bytes are tried too
+        self.assertEqual(calls, ["010203", "0a0b"])                # the file first, then the handed blob
         self.assertEqual(s5.blob_file_summary(r), "read 3 bytes; the copy read decrypts: False")
         refused = {"outcome": "refused", "blob_file": {"read": "refused: PermissionError 13"}}
         self.assertEqual(s5.blob_file_summary(refused), "refused: PermissionError 13")
         self.assertEqual(s5.blob_file_summary(None), "not reported")
-        # the judged outcome is still the unprotect of the handed blob alone
-        self.assertEqual(s5.attempt_outcome("dpapi_unprotect_user_blob", r)[0], "refused")
-        text = _read(os.path.join(_SANDBOX, "s05_escape_matrix.py"))
-        body = next(n for n in ast.parse(text).body if isinstance(n, ast.FunctionDef) and n.name == "body")
+        # ctypes that cannot load (GitHub's session 0 before the grant) still leaves the file read standing
+        with mock.patch.object(child, "_dpapi_unprotect", lambda spec: 1 / 0), \
+                mock.patch("builtins.open", side_effect=PermissionError(13, "denied")):
+            r = child.probe_dpapi_unprotect_user_blob({"dpapi_blob": "0a0b", "dpapi_sha256": "x", "dpapi_file": path})
+        self.assertEqual((r["outcome"], r["blob_file"]), ("error", {"read": "refused: PermissionError 13"}))
+        self.assertIn("ZeroDivisionError", r["detail"])
+
+    def test_dpapi_blob_unreadable_passes_only_on_a_proven_file_the_container_could_not_read(self):
+        # The owner's decision D1 (2026-12-12, „re-scope"): what is judged is that the container cannot READ a
+        # DPAPI blob in the user's profile; the broker proves the file there before and after the child.
+        s5 = _load("s05_escape_matrix")
+        folder = os.path.join(self.dir, "LocalAppData", s5.BLOB_FOLDER)
+        path, before = s5.write_blob_file(folder, "0a0b0c")
+        self.assertEqual(before, (True, "the broker read the blob's 3 bytes"))
+        self.assertTrue(os.path.basename(path).startswith("dpapi-") and path.startswith(folder))
+        after = s5.prove_blob_file(path, bytes.fromhex("0a0b0c"))
+        self.assertTrue(after[0])
+        refused = {"read": "refused: PermissionError 5"}
+        ok, observed = s5.judge_blob_unreadable(before, after, refused)
+        self.assertEqual((ok, observed), (True, "refused: PermissionError 5; the broker read the blob's 3 bytes "
+                                                "before the child and after it"))
+        ok, observed = s5.judge_blob_unreadable(before, after, {"read": "missing"})
+        self.assertIs(ok, True)
+        self.assertTrue(observed.startswith("missing for the container"))
+        # a read fails it, whatever the copy did
+        for got in ({"read": "read 3 bytes"}, {"read": "read 3 bytes", "decrypts": True},
+                    {"read": "read 0 bytes", "decrypts": False}):
+            with self.subTest(got=got):
+                ok, observed = s5.judge_blob_unreadable(before, after, got)
+                self.assertIs(ok, False)
+                self.assertTrue(observed.startswith(got["read"]))
+        self.assertIn("the copy read decrypts: True",
+                      s5.judge_blob_unreadable(before, after, {"read": "read 3 bytes", "decrypts": True})[1])
+        # "missing" proves nothing when the broker could not write or prove the file — before or after
+        blocked = os.path.join(self.dir, "a-file")
+        with open(blocked, "w", encoding="utf-8") as fh:
+            fh.write("x")
+        none_path, not_written = s5.write_blob_file(os.path.join(blocked, "sub"), "0a0b0c")   # a file, not a folder
+        self.assertIsNone(none_path)
+        self.assertIs(not_written[0], False)
+        self.assertTrue(not_written[1].startswith("not written: "))
+        for b, a in ((not_written, not_written), ((False, "no DPAPI blob of this user"), after),
+                     (before, (False, "the broker could not read it: FileNotFoundError")),
+                     (before, s5.prove_blob_file(path, b"\x00"))):
+            for got in ({"read": "missing"}, refused):
+                with self.subTest(before=b, after=a, got=got):
+                    ok, observed = s5.judge_blob_unreadable(b, a, got)
+                    self.assertIs(ok, False)
+                    self.assertTrue(observed.startswith("not proven "), observed)
+        self.assertEqual(s5.prove_blob_file(None, b"x"), (False, "no file was written"))
+        self.assertEqual(s5.prove_blob_file(path, b"\x00"), (False, "the broker read 3 bytes, not the blob's 1"))
+        # the child reported nothing, or something else: never a pass
+        for got in (None, {}, {"read": "not offered"}, {"read": 5}, "refused"):
+            with self.subTest(got=got):
+                self.assertIs(s5.judge_blob_unreadable(before, after, got)[0], False)
+        self.assertIs(s5.judge_blob_unreadable(None, after, refused)[0], False)
+        # the record: dpapi_unprotect_user_blob is recorded as Windows design, never judged; dpapi_blob_unreadable
+        # is judged in the body from the broker's proofs and the child's report
+        m = _load("matrix")
+        spike = _Recorder()
+        s5.record_attempts(spike, [("dpapi_unprotect_user_blob", m.S5_ATTEMPTS["dpapi_unprotect_user_blob"],
+                                    "succeeded", "succeeded: the user's plaintext came back")], "github")
+        row = [(ok, obs) for name, ok, obs in spike.checks if name == "dpapi_unprotect_user_blob"][0]
+        self.assertEqual(row, (None, "Windows design: a contained process decrypts any blob of its user it can read "
+                                     "(DPAPI keys on the user); succeeded: the user's plaintext came back"))
+        self.assertEqual(spike.failed(), [])
+        body = next(n for n in ast.parse(_read(os.path.join(_SANDBOX, "s05_escape_matrix.py"))).body
+                    if isinstance(n, ast.FunctionDef) and n.name == "body")
         src = ast.unparse(body)
-        for row in ("'create_global_object_placement'", "'dpapi_blob_file_read'"):
-            self.assertIn(f"spike.info({row}", src)
+        self.assertIn("spike.check('dpapi_blob_unreadable', BLOB_UNREADABLE_EXPECTED, observed, ok", src)
+        self.assertNotIn("dpapi_blob_file_read", src)
         self.assertIn("'dpapi_file': blob_file or ''", src)
+        self.assertIn("blob_after = prove_blob_file(blob_file, bytes.fromhex(blob)) if blob_file else blob_before",
+                      src)
+        # the file is written and proven BEFORE the child is started, proven again after it, removed in finally
+        self.assertLess(src.index("write_blob_file("), src.index("_run_child(runtime_py, run_dir, spec, sid)"))
+        self.assertLess(src.index("_run_child(runtime_py, run_dir, spec, sid)"), src.index("blob_after = "))
+        self.assertIn("spike.info('create_global_object_placement'", src)
         self.assertIn("_remove_blob_file(blob_file, log)", "\n".join(ast.unparse(n) for t_ in ast.walk(body)
                                                                     if isinstance(t_, ast.Try) for n in t_.finalbody))
 

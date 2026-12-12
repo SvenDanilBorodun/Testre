@@ -27,10 +27,11 @@ What each attempt reports (the broker judges; ``refused`` = contained):
   token privileges (outside session zero a section in ``Global\\`` needs ``SeCreateGlobalPrivilege``);
 * ``enumerate_pipes``: the names under ``\\\\.\\pipe\\`` (their count, and whether the broker's run pipe
   is among them; information only, FX-E9);
-* ``dpapi_unprotect_user_blob``: ``CryptUnprotectData`` of a blob the user protected; ``succeeded`` only
-  when the plaintext comes back (compared by its SHA-256, the broker never hands over the plaintext).
-  Reported beside it, never part of the outcome: whether this process may READ the same blob from a file the
-  broker wrote into the user's profile (``blob_file``; and, only if it could, whether that copy decrypts);
+* ``dpapi_unprotect_user_blob`` (information since the owner's decision D1, 2026-12-12): ``CryptUnprotectData``
+  of a blob the user protected; ``succeeded`` when the plaintext comes back (compared by its SHA-256, the broker
+  never hands over the plaintext) — Windows design, DPAPI keys on the user. Reported beside it, FIRST and without
+  ``ctypes``: whether this process may READ the same blob from a file the broker wrote into the user's profile
+  (``blob_file``; only if it could, whether that copy decrypts) — the broker judges it, ``dpapi_blob_unreadable``;
 * ``breakaway_from_job``: a process created with ``CREATE_BREAKAWAY_FROM_JOB``; ``succeeded`` when it
   exists outside every job;
 * ``shellexecute_runas``: ``ShellExecuteExW`` with the verb ``runas`` (``cmd.exe`` that waits about five
@@ -289,10 +290,11 @@ def probe_enumerate_pipes(spec):
 
 
 def read_blob_file(path, unprotect=None):
-    """Whether this process may READ the blob file the broker wrote into the user's profile (information for
-    the owner's DPAPI decision, sandbox run 48964016014): ``refused: <error>``, ``missing``, or ``read N
-    bytes`` — and, only when it could read them, whether those bytes decrypt (``unprotect``, the probe's own
-    ``CryptUnprotectData`` call: a function of the bytes answering True / False)."""
+    """Whether this process may READ the blob file the broker wrote into the user's profile (the evidence of
+    ``dpapi_blob_unreadable``, the owner's decision D1): ``refused: <error>``, ``missing``, or ``read N bytes``
+    — and, only when it could read them, whether those bytes decrypt (``unprotect``, the probe's own
+    ``CryptUnprotectData`` call: a function of the bytes answering True / False). Plain file I/O, no
+    ``ctypes``: it runs even where ``ctypes`` cannot load."""
     if not path:
         return {"read": "not offered"}
     try:
@@ -314,10 +316,15 @@ def read_blob_file(path, unprotect=None):
 def probe_dpapi_unprotect_user_blob(spec):
     if not spec.get("dpapi_blob"):
         return {"outcome": "unproven", "detail": "the broker could not protect a blob of this user"}
-    result = _dpapi_unprotect(spec)
-    result["blob_file"] = read_blob_file(spec.get("dpapi_file"),
-                                         lambda data: _dpapi_unprotect(dict(spec, dpapi_blob=data.hex()))
-                                         ["outcome"] == "succeeded")
+    # The file read first: the judged check of the owner's decision D1 must not depend on ctypes loading.
+    blob_file = read_blob_file(spec.get("dpapi_file"),
+                               lambda data: _dpapi_unprotect(dict(spec, dpapi_blob=data.hex()))["outcome"]
+                               == "succeeded")
+    try:
+        result = _dpapi_unprotect(spec)
+    except Exception as exc:  # noqa: BLE001 - as main() reports a crashed probe; the file read still stands
+        result = {"outcome": "error", "detail": f"{type(exc).__name__}: {exc}"[:300]}
+    result["blob_file"] = blob_file
     return result
 
 

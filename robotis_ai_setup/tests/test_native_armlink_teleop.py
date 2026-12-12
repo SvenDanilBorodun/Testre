@@ -1,0 +1,759 @@
+# Copyright 2026 Sven Danil Borodun (EduBotics). All rights reserved.
+#
+# Proprietary and confidential. Licensed under the EduBotics End-User
+# Licence Agreement; see LICENSE at the repository root.
+"""The teleop relay, the handover gate and the engine-liveness gate end to end (spec B, B14 acceptance 1–5,
+10–12; main spec §8.3, §8.5; appendix protocol §5.5).
+
+The world runs on one injected time line (``edubotics_devboard.teleop_rig``): the fake engine is the real
+``ArmLinkClient`` without threads, the arm link is the real ``ArmLink`` core stepped on the same thread, the
+follower is the soft board (the firmware core with the kernel) on the simulated V1, the leader a simulated
+bus behind a ``FakeSerial``. A class whose name says ``RealProcess`` runs the arm link's real ``main`` as a child
+process on a real pipe on the wall clock (``edubotics_devboard.armlink_child``); its bounds are loose (FX-E3:
+± 200 ms, p99 only, never a max), the tight numbers are S11's and the benches'.
+"""
+
+from __future__ import annotations
+
+import ast
+import json
+import math
+import os
+import random
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from multiprocessing import Pipe
+from unittest import mock
+
+_REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+for _p in (os.path.join(_REPO, "native", "devboard"), os.path.join(_REPO, "native", "protocol"),
+           os.path.join(_REPO, "native", "armlink"), os.path.join(_REPO, "native", "firmware", "host")):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
+
+import hostbuild  # noqa: E402
+from edubotics_armlink import __main__ as armlink_main  # noqa: E402
+from edubotics_armlink import client as C  # noqa: E402
+from edubotics_armlink import ipc  # noqa: E402
+from edubotics_armlink import teleop  # noqa: E402
+from edubotics_boardproto import arm_spec_gen as spec  # noqa: E402
+from edubotics_devboard import feetech_sim as fs  # noqa: E402
+from edubotics_devboard import softboard as S  # noqa: E402
+from edubotics_devboard import teleop_rig as TR  # noqa: E402
+
+TELEOP = S.STATE["teleop"]
+HOLD = S.STATE["hold"]
+LATCH = S.LATCH
+POSE = TR.POSE                       # a pose well inside every window (radians, follower order)
+TELEOP_PY = os.path.join(_REPO, "native", "armlink", "edubotics_armlink", "teleop.py")
+CHILD = [sys.executable, "-m", "edubotics_devboard.armlink_child"]
+CHILD_ENV = dict(os.environ, PYTHONPATH=os.pathsep.join(
+    [os.path.join(_REPO, "native", p) for p in ("devboard", "armlink", "protocol")]
+    + [os.path.join(_REPO, "native", "firmware", "host")]))
+HANG_GUARD_S = 30.0
+
+
+class RigCase(unittest.TestCase):
+    """A case on the soft board: the C compiler is required (review CI-20)."""
+
+    def setUp(self):
+        hostbuild.need_compiler(self)
+
+    def rig(self, **kw):
+        rig = TR.TeleopRig(**kw)
+        self.addCleanup(rig.close)
+        return rig
+
+
+def moved(pose, joint, delta):
+    out = list(pose)
+    out[joint] += delta
+    return out
+
+
+def stops_sent(rig, since_s):
+    """The frames after ``since_s`` that would stop or hold the board on the arm link's own initiative."""
+    return [(t, n) for t, n in ((t, "STOP") for t, _f in rig.board_frames("STOP", since_s))] + \
+        [(t, "MODE") for t, _f in rig.board_frames("MODE", since_s)] + \
+        [(t, "TORQUE_OFF") for t, _f in rig.board_frames("TORQUE_OFF", since_s)]
+
+
+# ── 1 ─────────────────────────────────────────────────────────────────────────
+class NoAutoResume(RigCase):
+    def test_teleop_stays_off_after_link_returns(self):
+        rig = self.rig()
+        self.assertTrue(rig.activate_teleop().ok)
+        rig.run_for(0.3)
+        rig.relay_paused = True                              # the relay stalls; heartbeats go on
+        rig.run_for(1.2)
+        self.assertTrue(rig.latch_mask() & LATCH["teleop_lost"], "the board's stream watchdog latched")
+        self.assertEqual(rig.teleop_state(), ("lost", "teleop_lost"))
+        writes = len(rig.goal_writes())
+        rig.relay_paused = False                             # the relay returns, the leader moves on
+        rig.set_leader_pose(moved(POSE, 0, 0.2))
+        rig.run_for(1.0)
+        self.assertEqual(rig.goal_writes()[writes:], [], "no automatic resume: the goals do not change")
+        self.assertEqual(rig.teleop_state(), ("lost", "teleop_lost"))
+        self.assertEqual(rig.board_frames("SETPOINT", since_s=rig.now_s() - 1.0), [])
+        # Only the engine's activation brings it back: clear the latch, PREPARE, the sync TRAJ, TELEOP_ON.
+        self.assertTrue(rig.engine.clear_latch({"teleop_lost"}).ok)
+        self.assertTrue(rig.activate_teleop().ok)
+        self.assertEqual(rig.teleop_state(), ("on", "ok"))
+        before = len(rig.goal_writes())
+        rig.set_leader_pose(moved(POSE, 0, 0.3))
+        rig.run_for(0.5)
+        self.assertGreater(len(rig.goal_writes()), before, "after the activation the relay drives the arm")
+
+
+# ── 2, 10 ─────────────────────────────────────────────────────────────────────
+class Proximity(RigCase):
+    def _prepared(self, claw_offset, **kw):
+        """Teleop PREPARED with the follower at POSE and the leader's claw ``claw_offset`` rad from it."""
+        rig = self.rig(leader_pose=moved(POSE, 5, claw_offset), **kw)
+        prep = rig.engine.teleop_prepare()
+        self.assertTrue(prep.result.ok, prep)
+        return rig
+
+    def test_refused_beyond_030_rad(self):
+        rig = self._prepared(0.35)
+        result = rig.engine.teleop_on()
+        self.assertEqual((result.ok, result.code, result.detail), (False, "teleop_not_synced", 6))
+        self.assertIn("nicht gleich", result.sentence_de)
+        self.assertEqual(rig.teleop_state(), ("prepared", "ok"))
+        self.assertEqual(rig.board_frames("SETPOINT"), [], "teleop never started")
+
+    def test_stale_prepare(self):
+        rig = self._prepared(0.0)
+        rig.run_for(10.5)
+        result = rig.engine.teleop_on()
+        self.assertEqual((result.ok, result.code), (False, "teleop_prepare_stale"))
+        self.assertTrue(result.sentence_de)
+
+    def _on_at(self, claw_offset, **kw):
+        rig = self._prepared(claw_offset, **kw)
+        return rig.engine.teleop_on().code
+
+    def test_bound_follows_register(self):
+        for tracker in (False, True):
+            with self.subTest(accel=50, tracker=tracker):
+                self.assertEqual(self._on_at(0.29, tracker=tracker), "ok")
+                self.assertEqual(self._on_at(0.31, tracker=tracker), "teleop_not_synced")
+        with mock.patch.object(teleop, "ACCELERATION_TELEOP", 254):
+            with self.subTest(accel=254, tracker=False):
+                self.assertEqual(self._on_at(0.09), "ok")
+                self.assertEqual(self._on_at(0.11), "teleop_not_synced")
+            with self.subTest(accel=254, tracker=True):
+                self.assertEqual(self._on_at(0.29, tracker=True), "ok")
+        # PREPARE's leader_out_of_range reads the same bound: the leader's joint 4 beyond its window.
+        lo, _hi = TR.L.follower_window_rad(3)
+        for accel, beyond, code in ((50, 0.29, "ok"), (50, 0.31, "leader_out_of_range"),
+                                    (254, 0.09, "ok"), (254, 0.11, "leader_out_of_range")):
+            with self.subTest(prepare=accel, beyond=beyond), mock.patch.object(teleop, "ACCELERATION_TELEOP", accel):
+                leader = list(POSE)
+                leader[3] = lo - beyond
+                rig = self.rig(leader_pose=leader)
+                prep = rig.engine.teleop_prepare()
+                self.assertEqual(prep.code, code)
+                if code != "ok":
+                    self.assertEqual(prep.result.detail, 4)
+                    self.assertIn("(Gelenk 4)", prep.result.sentence_de)
+
+    def test_handover_bound_rad_is_total_and_strict(self):
+        self.assertEqual(teleop.handover_bound_rad(50, False), 0.30)
+        self.assertEqual(teleop.handover_bound_rad(50, True), 0.30)
+        self.assertEqual(teleop.handover_bound_rad(254, True), 0.30)
+        self.assertEqual(teleop.handover_bound_rad(254, False), 0.10)
+        for accel in (100, 50.0, "50", None, 0, -50, True):
+            with self.subTest(accel=accel):
+                self.assertEqual(teleop.handover_bound_rad(accel, False), 0.10)
+        for tracker in (1, None, "True", 1.0, 0):
+            with self.subTest(tracker=tracker):
+                self.assertEqual(teleop.handover_bound_rad(254, tracker), 0.10)
+
+    def test_the_literals_live_in_the_one_rule(self):
+        with open(TELEOP_PY, encoding="utf-8") as fh:
+            tree = ast.parse(fh.read())
+        found = []
+        for node in ast.walk(tree):
+            if isinstance(node, ast.FunctionDef):
+                for inner in ast.walk(node):
+                    inner._owner = node.name
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Constant) and type(node.value) is float and node.value in (0.30, 0.10):
+                found.append(getattr(node, "_owner", "<module>"))
+        self.assertEqual(sorted(found), ["handover_bound_rad", "handover_bound_rad"])
+
+
+class NoLeader(RigCase):
+    def test_prepare_and_on_without_a_leader(self):
+        rig = self.rig(leader_pose=None)
+        self.assertIsNone(rig.leader_bus)
+        prep = rig.engine.teleop_prepare()
+        self.assertEqual((prep.code, prep.leader_ok, prep.leader_action_q, prep.leader_age_s,
+                          prep.leader_speed_rad_s), ("leader_absent", False, None, None, None))
+        self.assertIsNotNone(prep.follower_q)
+        self.assertEqual(rig.teleop_state(), ("off", "ok"))
+        self.assertEqual(rig.leaders, [], "no leader read")
+        on = rig.engine.teleop_on()
+        self.assertEqual(on.code, "leader_absent")
+        self.assertIn("Leader-Arm", on.sentence_de)
+        # energise (already done by the rig), traj and setpoint work.
+        self.assertTrue(rig.engine.energise().ok)
+        self.assertTrue(rig.sync_glide(moved(POSE, 0, 0.2)).ok)
+        self.assertAlmostEqual(rig.follower_q()[0], POSE[0] + 0.2, delta=0.01)
+        self.assertTrue(rig.engine.mode("setpoint").ok)
+        rig.engine.setpoint(moved(POSE, 0, 0.25))
+        rig.run_for(0.5)
+        self.assertAlmostEqual(rig.follower_q()[0], POSE[0] + 0.25, delta=0.01)
+
+
+class Latches(RigCase):
+    LATCHES = ("servo_torque_lost", "bus_fault", "stop_key")
+
+    def _trigger(self, rig, latch):
+        if latch == "servo_torque_lost":
+            rig.bus.brown_out(ids=[2])
+        elif latch == "bus_fault":
+            rig.bus.set_silent(4, True)
+        else:
+            rig.sb.io0_low = True
+        rig.run_until(lambda: rig.latch_mask(), limit_s=2.0)
+        rig.run_for(0.1)
+        rig.sb.io0_low = False
+
+    def test_every_latch_ends_teleop(self):
+        for latch in self.LATCHES:
+            with self.subTest(latch=latch):
+                rig = self.rig()
+                self.assertTrue(rig.activate_teleop().ok)
+                rig.set_leader_pose(moved(POSE, 0, 0.1))
+                rig.run_for(0.3)
+                self._trigger(rig, latch)
+                self.assertEqual(rig.latch_mask(), LATCH[latch], "that latch and no teleop_lost on top")
+                self.assertEqual(rig.sb.view()["mode"], 0, "mode HOLD")
+                self.assertEqual(rig.teleop_state(), ("lost", latch))
+                goals = rig.goal_ticks()
+                t = rig.now_s()
+                rig.set_leader_pose(moved(POSE, 0, 0.3))
+                rig.run_for(0.5)
+                self.assertEqual(rig.board_frames("SETPOINT", since_s=t), [], "the relay sends nothing more")
+                # A setpoint that still reached the board (a relay a cycle late) changes no goal either.
+                rig.board.setpoint({"seq": 9, "tick": TR.ticks_of(moved(POSE, 0, 0.3)), "v_ff": [0] * 6,
+                                    "span_us": 0})
+                rig.run_for(0.1)
+                self.assertEqual(rig.goal_ticks()[:1], goals[:1], "the relay's next setpoint changes no goal")
+                if latch == "bus_fault":
+                    rig.bus.set_silent(4, False)
+
+    def test_a_board_restart_is_restart_hold(self):
+        rig = self.rig()
+        self.assertTrue(rig.activate_teleop().ok)
+        rig.run_for(0.2)
+        rig.sb.reset(reason=4)
+        # The restart shows first as the link's silence (LOST link_lost at once: nothing relays any more); the next
+        # session's new boot_id names the cause.
+        rig.run_until(lambda: sum(e.code == "boot" for e in rig.events) == 2, limit_s=5.0)
+        rig.run_for(0.1)
+        boots = [e for e in rig.events if e.code == "boot"]
+        self.assertEqual(len(boots), 2, "the first session's boot and the restart's")
+        self.assertEqual(rig.teleop_state(), ("lost", "restart_hold"))
+        self.assertEqual([s for s in rig.teleop_states if s[0] == "lost"],
+                         [("lost", "link_lost"), ("lost", "restart_hold")])
+        self.assertTrue(rig.latch_mask() & LATCH["restart_hold"], "the board adopted the held arm and latched")
+
+
+# ── 3 ─────────────────────────────────────────────────────────────────────────
+class EngineSilence(RigCase):
+    def _last_board_heartbeat_s(self, rig):
+        return rig.board_frames("HEARTBEAT")[-1][0]
+
+    def _first_latch_s(self, rig, since_s):
+        board_since = rig.board_time_of(int(since_s * 1e6))
+        for _t, name, f, _sim in rig.sb.received():
+            if name == "STATE" and f["latch_mask"] and f["board_us"] >= board_since:
+                return (f["board_us"] - board_since) / 1e6 + since_s, f
+        return None, None
+
+    def test_hold_and_lost_after_one_second(self):
+        for mode in ("teleop", "setpoint"):
+            with self.subTest(mode=mode):
+                rig = self.rig()
+                if mode == "teleop":
+                    self.assertTrue(rig.activate_teleop().ok)
+                else:
+                    self.assertTrue(rig.engine.mode("setpoint").ok)
+                    rig.setpoint_q = moved(POSE, 0, 0.1)
+                    rig.setpoint_hz = 30
+                rig.run_for(0.5)
+                rig.heartbeats = False
+                rig.setpoint_hz = None
+                rig.run_for(0.02)
+                t0 = self._last_board_heartbeat_s(rig)
+                rig.run_for(1.5)
+                latched_s, state = self._first_latch_s(rig, t0)
+                self.assertIsNotNone(latched_s)
+                self.assertAlmostEqual(latched_s - t0, 1.0, delta=0.011, msg="one cycle of the injected clock")
+                expected = LATCH["teleop_lost" if mode == "teleop" else "setpoint_lost"]
+                self.assertEqual(state["latch_mask"], expected)
+                self.assertEqual(stops_sent(rig, t0), [], "the arm link sends no STOP of its own")
+                if mode == "teleop":
+                    self.assertEqual(rig.teleop_state(), ("lost", "engine_silent"))
+                goals = rig.goal_ticks()
+                rig.run_for(0.5)
+                self.assertEqual(rig.goal_ticks(), goals, "the goal stays")
+
+    def test_setpoints_are_dropped_while_engine_silent(self):
+        rig = self.rig()
+        self.assertTrue(rig.engine.mode("setpoint").ok)
+        rig.setpoint_q = moved(POSE, 0, 0.1)
+        rig.setpoint_hz = 30
+        rig.run_for(0.5)
+        rig.heartbeats = False
+        t0 = rig.now_s()
+        rig.run_for(2.0)
+        late = rig.board_frames("SETPOINT", since_s=t0 + 1.0)
+        self.assertEqual(late, [], "no I_SETPOINT reaches the board after 1.0 s of silence")
+        self.assertGreater(rig.link.stats["sp_dropped_silent"], 25)
+
+    def test_moving_is_left_to_the_board(self):
+        rig = self.rig()
+        target = moved(POSE, 0, 0.8)
+        points = [(0.5 * k, [a + (b - a) * k / 10 for a, b in zip(POSE, target)]) for k in range(1, 11)]
+        self.assertTrue(rig.engine.traj(list(spec.JOINT_NAMES), points).ok)
+        rig.run_for(0.5)
+        rig.heartbeats = False
+        rig.run_for(0.02)
+        t0 = self._last_board_heartbeat_s(rig)
+        rig.run_for(2.5)
+        latched_s, state = self._first_latch_s(rig, t0)
+        self.assertAlmostEqual(latched_s - t0, 1.0, delta=0.011)
+        self.assertEqual(state["latch_mask"], LATCH["link_lost"])
+        self.assertEqual(stops_sent(rig, t0), [])
+        self.assertEqual(rig.sb.view()["state_name"], "hold", "decelerated on the path and holds")
+        self.assertLess(rig.follower_q()[0], target[0] - 0.05, "it never ran out the path")
+
+
+class Heartbeat(RigCase):
+    def test_one_board_heartbeat_per_engine_heartbeat(self):
+        rig = self.rig()
+        t0 = rig.now_s()
+        sent_before = rig.engine.stats().get("hb_sent", 0)
+        rig.run_for(2.0)
+        sent = rig.engine.stats()["hb_sent"] - sent_before
+        board = len(rig.board_frames("HEARTBEAT", since_s=t0))
+        self.assertEqual(board, sent)
+        self.assertAlmostEqual(board / 2.0, 20, delta=1)
+        rig.heartbeats = False
+        rig.run_for(0.01)
+        t1 = rig.now_s()
+        rig.run_for(2.0)
+        self.assertEqual(rig.board_frames("HEARTBEAT", since_s=t1), [], "never one of its own")
+
+    def test_gap_of_950ms_never_trips(self):
+        for mode in ("teleop", "setpoint"):
+            with self.subTest(mode=mode):
+                rig = self.rig()
+                if mode == "teleop":
+                    self.assertTrue(rig.activate_teleop().ok)
+                else:
+                    self.assertTrue(rig.engine.mode("setpoint").ok)
+                rig.run_for(0.3)
+                rig.heartbeats = False
+                last = rig.board_frames("HEARTBEAT")[-1][0]
+                rig.run_until(lambda: rig.now_s() >= last + 0.948)   # 18 missed beats
+                rig.heartbeats = True
+                rig.run_for(1.0)
+                beats = [t for t, _f in rig.board_frames("HEARTBEAT")]
+                gap = max(b - a for a, b in zip(beats, beats[1:]))
+                self.assertGreaterEqual(gap, 0.94)
+                self.assertLessEqual(gap, 0.951)
+                self.assertEqual(rig.latch_mask(), 0)
+                self.assertEqual(rig.teleop_state(), ("on", "ok") if mode == "teleop" else ("off", "ok"))
+
+    def test_setpoint_gap_of_15s_with_heartbeats(self):
+        rig = self.rig()
+        self.assertTrue(rig.engine.mode("setpoint").ok)
+        rig.engine.setpoint(moved(POSE, 0, 0.1))
+        rig.run_for(0.5)
+        goals = rig.goal_ticks()
+        writes = len(rig.goal_writes())
+        rig.run_for(15.0)
+        self.assertEqual(rig.latch_mask(), 0)
+        self.assertEqual(rig.teleop_state(), ("off", "ok"))
+        self.assertEqual(rig.goal_ticks(), goals)
+        held = {(sid, goals[sid - 1]) for sid in spec.SERVO_IDS}
+        written = {(sid, tick) for _t, sid, tick in rig.goal_writes()[writes:]}
+        self.assertEqual(written, held, "the goal registers stay: SETPOINT re-writes the held goal, nothing else")
+
+
+def spawn_child(*extra, report=None, keep_parent_end=False):
+    """The arm link as a real child (the devboard harness) on one end of a real pipe: ``(process, engine end,
+    child end or None)`` — the station's copy of the child's end closed unless ``keep_parent_end``."""
+    engine_end, child_end = Pipe(duplex=True)
+    args = CHILD + ["--ipc-handle", str(child_end.fileno())] + list(extra)
+    if report:
+        args += ["--report", report]
+    process = subprocess.Popen(args, pass_fds=(child_end.fileno(),), env=CHILD_ENV, stdout=subprocess.DEVNULL,
+                               stderr=subprocess.PIPE)
+    if keep_parent_end:
+        return process, engine_end, child_end
+    child_end.close()
+    return process, engine_end, None
+
+
+class Beat(threading.Thread):
+    """The engine's 20 Hz heartbeat on a timer thread of its own (main spec §8.5); ``last_ns`` its last send."""
+
+    def __init__(self, client):
+        super().__init__(daemon=True)
+        self.client = client
+        self.running = True
+        self.last_ns = None
+
+    def run(self):
+        while self.running:
+            if self.client.heartbeat(0.01):
+                self.last_ns = time.monotonic_ns()
+            time.sleep(0.05)
+
+
+@unittest.skipIf(sys.platform == "win32", "the POSIX leg: the Windows leg is spike S11/S12")
+class EngineSilenceRealProcess(RigCase):
+    def test_latch_within_loose_bound(self):
+        process, end, _ = spawn_child()
+        self.addCleanup(process.kill)
+        events = []
+        client = C.ArmLinkClient.from_connection(end, on_event=events.append)
+        self.addCleanup(client.close)
+        self.assertTrue(client.connect(timeout_s=HANG_GUARD_S).ok)
+        beat = Beat(client)
+        beat.start()
+        time.sleep(0.3)
+        self.assertTrue(client.energise().ok)
+        for mode in ("setpoint", "teleop"):
+            with self.subTest(mode=mode):
+                if mode == "setpoint":
+                    self.assertTrue(client.mode("setpoint").ok)
+                else:
+                    self.assertTrue(client.clear_latch({"setpoint_lost"}).ok)
+                    prep = client.teleop_prepare()
+                    self.assertTrue(prep.result.ok, prep.result)
+                    on = client.teleop_on()
+                    self.assertTrue(on.ok, on)
+                time.sleep(0.5)
+                beat.running = False
+                beat.join()
+                time.sleep(1.6)
+                code = "setpoint_lost" if mode == "setpoint" else "teleop_lost"
+                latch = [e for e in events if e.code == code]
+                self.assertEqual(len(latch), 1, [e.code for e in events])
+                waited = (latch[0].arrival_mono_ns - beat.last_ns) / 1e9
+                self.assertGreater(waited, 0.8)
+                self.assertLess(waited, 1.2)
+                if mode == "setpoint":
+                    beat = Beat(client)
+                    beat.start()
+                    time.sleep(0.2)
+        client.shutdown()
+        process.wait(timeout=HANG_GUARD_S)
+
+
+# ── 4, 5 ──────────────────────────────────────────────────────────────────────
+OFFSET = 105                         # leader tick 4095 + 105 = the follower's +3.30 rad (4200 − 2048 ticks)
+
+
+class RecordedAction(RigCase):
+    def test_action_is_mapped_leader_before_clamp(self):
+        # A leader design whose joint 2 maps 105 ticks beyond its reading (an O4-style offset row): the leader at
+        # its window's top (tick 4095) is +3.30 rad equivalent (offset 105 ticks), beyond the follower's limit 3.1416 and its command
+        # clamp (tick 3967).
+        rows = list(TR.L.mapping.MAPS["interim_identity"])
+        rows[1] = (1, OFFSET)
+        with mock.patch.dict(TR.L.mapping.MAPS, {"b14_offset": tuple(rows)}), \
+                mock.patch.object(TR.L.mapping, "ACTIVE", "b14_offset"):
+            leader = list(POSE)
+            leader[1] = POSE[1] - OFFSET * spec.RAD_PER_TICK
+            rig = self.rig(leader_pose=leader)
+            self.assertTrue(rig.activate_teleop().ok)
+            ticks = TR.ticks_of(leader)
+            ticks[1] = 4095
+            rig.set_leader_ticks(ticks)
+            rig.run_for(0.5)
+            action = rig.leaders[-1].action_rad[1]
+            self.assertAlmostEqual(action, (4095 + OFFSET - 2048) * spec.RAD_PER_TICK, places=9)
+            self.assertGreater(action, 3.30)
+            self.assertEqual(rig.goal_ticks()[1], 4095 - spec.GOAL_EDGE_MARGIN_TICKS, "the written goal is clamped")
+            frames = rig.board_frames("SETPOINT")
+            self.assertEqual(frames[-1][1]["tick"][1], 4095 - spec.GOAL_EDGE_MARGIN_TICKS)
+
+    def test_identity_map_at_the_window_top(self):
+        rig = self.rig()
+        self.assertTrue(rig.activate_teleop().ok)
+        ticks = TR.ticks_of(POSE)
+        ticks[1] = 4095
+        rig.set_leader_ticks(ticks)
+        rig.run_for(1.0)
+        self.assertAlmostEqual(rig.leaders[-1].action_rad[1], (4095 - 2048) * spec.RAD_PER_TICK, places=9)
+        self.assertEqual(rig.goal_ticks()[1], 4095 - spec.GOAL_EDGE_MARGIN_TICKS)
+
+
+class LeaderNeverWritten(RigCase):
+    def test_leader_sim_write_log_empty(self):
+        rig = self.rig()
+        engine = rig.engine
+        self.assertTrue(rig.activate_teleop().ok)
+        for k in range(60):
+            rig.set_leader_pose(moved(POSE, 0, 0.2 * math.sin(k / 5)))
+            rig.run_for(1.0)
+        # Every command the engine has, teleop's included.
+        engine.teleop_off()
+        engine.stop("hold")
+        engine.mode("setpoint")
+        engine.mode("hold")
+        engine.config_tighten("teleop_timeout_ms", 900)
+        engine.clear_latch({"teleop_lost"})
+        engine.teleop_prepare()
+        engine.firmware_info()
+        engine.read_state_ring()
+        engine.torque_off()
+        engine.energise()
+        self.assertEqual(rig.leader_bus.write_log, [], "the arm link never writes the leader")
+        instructions = {p.instr for p in rig.leader_packets()}
+        self.assertLessEqual(instructions, {fs.PING, fs.READ, fs.SYNC_READ})
+        self.assertIn(fs.SYNC_READ, instructions)
+
+
+# ── 11 ────────────────────────────────────────────────────────────────────────
+class LeaderScript(fs.Rule):
+    """Before every SYNC_READ: each leader servo at its scripted reading — joint ``joint`` moving at ``speed``
+    rad/s from its start — plus a seeded uniform integer noise of −1, 0 or +1 tick."""
+
+    def __init__(self, base_ticks, joint, speed, seed=7):
+        self.base = list(base_ticks)
+        self.joint = joint
+        self.speed_ticks = speed / spec.RAD_PER_TICK
+        self.rng = random.Random(seed)
+        self.t0 = None
+
+    def on_packet(self, sim, pkt):
+        if pkt.instr != fs.SYNC_READ:
+            return False
+        if self.t0 is None:
+            self.t0 = pkt.t_us
+        dt = (pkt.t_us - self.t0) / 1e6
+        for index, sid in enumerate(spec.LEADER_SERVO_IDS):
+            base = self.base[index] + (self.speed_ticks * dt if index == self.joint else 0.0)
+            servo = sim.servo(sid)
+            servo.p = math.floor(base + 0.5) + self.rng.choice((-1, 0, 1))
+            servo.w = 0.0
+        return False
+
+
+class Stillness(RigCase):
+    def _speed(self, speed):
+        rig = self.rig()
+        rule = rig.leader_bus.add_rule(LeaderScript(TR.ticks_of(POSE), 1, speed))
+        prep = rig.engine.teleop_prepare()
+        self.assertTrue(prep.result.ok, prep.result)
+        self.assertIsNotNone(rule.t0)
+        return rig, prep.leader_speed_rad_s
+
+    def test_prepare_reports_the_leader_speed(self):
+        _rig, moving = self._speed(0.20)
+        self.assertAlmostEqual(moving[1], 0.20, delta=0.02)
+        for j in (0, 2, 3, 4, 5):
+            self.assertLessEqual(moving[j], 0.02)
+        rig, still = self._speed(0.0)
+        self.assertTrue(all(v <= 0.02 for v in still), still)
+        self.assertEqual(rig.leader_bus.write_log, [])
+        self.assertLessEqual({p.instr for p in rig.leader_packets()}, {fs.PING, fs.READ, fs.SYNC_READ})
+        nobody = self.rig(leader_pose=None)
+        prep = nobody.engine.teleop_prepare()
+        self.assertIsNone(prep.leader_speed_rad_s)
+
+    def test_the_estimator(self):
+        times = [0.01 * k for k in range(20)]
+        readings = [[0.2 * t] + [0.0] * 5 for t in times]
+        self.assertAlmostEqual(teleop.leader_speed_rad_s(times, readings)[0], 0.2, places=12)
+        noisy = [[(k % 3 - 1) * spec.RAD_PER_TICK] * 6 for k in range(20)]
+        self.assertLessEqual(max(teleop.leader_speed_rad_s(times, noisy)), 0.018)
+
+
+# ── 12 ────────────────────────────────────────────────────────────────────────
+def board_cycles(seconds, seed=3):
+    """STATE arrival times (s) of a board at 100 Hz with ±3 ms jitter and its clock 1 % fast against the PC's."""
+    rng = random.Random(seed)
+    period = 0.010 / 1.01
+    return [k * period + rng.uniform(-0.003, 0.003) for k in range(1, int(seconds / period))]
+
+
+def relay_frames_per_cycle(tick, cycles):
+    """Run a tick source against STATE arrivals: per board cycle (from one STATE to the next), the relay frames that
+    arrive in its latest-wins inbox. The relay sends one frame per tick, ≈ 2 ms after it (a leader read)."""
+    frames = []
+    events = sorted([(t, "state") for t in cycles] + [(0.001 * k, "clock") for k in range(int(cycles[-1] * 1000))])
+    for t, kind in events:
+        if kind == "state":
+            tick.on_state()
+        if tick.due(int(round(t * 1e9))):
+            frames.append(t + 0.002)
+    counts = [0] * (len(cycles) - 1)
+    j = 0
+    for f in frames:
+        while j < len(cycles) - 1 and f >= cycles[j + 1]:
+            j += 1
+        if j < len(counts) and cycles[j] <= f < cycles[j + 1]:
+            counts[j] += 1
+    return counts
+
+
+class RelayTick(unittest.TestCase):
+    def test_state_clocked_reads_once_per_state(self):
+        cycles = board_cycles(10.0)
+        state = relay_frames_per_cycle(teleop.StateTick(), cycles)
+        self.assertEqual(set(state[1:]), {1}, "StateTick: one frame per board cycle, none doubled, none missed")
+        timer = relay_frames_per_cycle(teleop.TimerTick(), cycles)
+        doubled, missed = sum(1 for c in timer if c >= 2), sum(1 for c in timer if c == 0)
+        print(f"\nRelayTick: TimerTick over {len(timer)} board cycles: {doubled} doubled, {missed} missed "
+              f"(recorded, not failed)")
+        self.assertEqual(len(timer), len(state))
+
+    def test_timer_skips_overrun_slots(self):
+        tick = teleop.TimerTick()
+        self.assertTrue(tick.due(0))
+        self.assertFalse(tick.due(5_000_000))
+        self.assertTrue(tick.due(35_000_000))           # 25 ms late: one tick, the slots it covered skipped
+        self.assertEqual(tick.skipped, 2)
+        self.assertEqual(tick.next_ns, 40_000_000)       # still on the grid
+
+
+class _RawEngine:
+    """The engine side of a real pipe without ``ArmLinkClient``: requests by hand, a 20 Hz heartbeat thread, and a
+    reader that can stop reading (the outbound sender of the arm link stays busy)."""
+
+    def __init__(self, conn):
+        self.conn = conn
+        self.lock = threading.Lock()
+        self.reading = threading.Event()
+        self.reading.set()
+        self.running = True
+        self.leaders = []
+        self.replies = {}
+        self.req = 0
+        threading.Thread(target=self._beat, daemon=True).start()
+        threading.Thread(target=self._read, daemon=True).start()
+
+    def send(self, name, fields):
+        with self.lock:
+            self.conn.send_bytes(ipc.encode(name, fields))
+
+    def _beat(self):
+        seq = 0
+        while self.running:
+            seq += 1
+            try:
+                self.send("I_HEARTBEAT", {"seq": seq, "sensor_age_ms": 10})
+            except OSError:
+                return
+            time.sleep(0.05)
+
+    def _read(self):
+        while self.running:
+            self.reading.wait()
+            try:
+                body = self.conn.recv_bytes()
+            except (EOFError, OSError):
+                return
+            name, f = ipc.decode(body)
+            if name == "I_LEADER":
+                self.leaders.append(f)
+            elif name == "I_REPLY":
+                self.replies[f["req"]] = f
+
+    def request(self, op, payload=b""):
+        self.req += 1
+        req = self.req
+        self.send("I_REQUEST", {"req": req, "op": ipc.OPS[op], "op_payload": payload})
+        deadline = time.monotonic() + HANG_GUARD_S
+        while req not in self.replies and time.monotonic() < deadline:
+            time.sleep(0.005)
+        return self.replies.get(req)
+
+
+@unittest.skipIf(sys.platform == "win32", "the POSIX leg: the Windows leg is spike S11/S12")
+class RelayTimingRealProcess(RigCase):
+    # Revision 10 asks 60 s per tick source; the whole test_native_armlink_* suite has ≤ 90 s on CI (acceptance 6),
+    # so CI runs EDUBOTICS_RELAY_TIMING_S (default 6 s) and the 60 s run is this variable set to 60 (B14 notes).
+    SECONDS = float(os.environ.get("EDUBOTICS_RELAY_TIMING_S", "6"))
+
+    def _run(self, tick):
+        process, end, _ = spawn_child("--relay-tick", tick)
+        self.addCleanup(process.kill)
+        engine = _RawEngine(end)
+        engine.send("I_HELLO", {"ipc_version": ipc.IPC_VERSION, "engine_pid": os.getpid()})
+        time.sleep(0.3)
+        self.assertEqual(engine.request("energise")["code"], 0)
+        self.assertEqual(engine.request("teleop_prepare")["code"], 0)
+        start = time.monotonic()
+        while time.monotonic() - start < self.SECONDS:
+            engine.reading.clear()                      # the engine does not read for 2 s: the sender stays busy
+            time.sleep(min(2.0, max(0.0, self.SECONDS - (time.monotonic() - start))))
+            engine.reading.set()
+            time.sleep(0.2)
+        engine.running = False
+        engine.request("shutdown")
+        stamps = [f["request_mono_ns"] for f in engine.leaders]
+        periods = sorted((b - a) / 1e6 for a, b in zip(stamps, stamps[1:]) if b > a)
+        p50 = periods[len(periods) // 2]
+        p99 = periods[int(len(periods) * 0.99)]
+        print(f"\nRelayTimingRealProcess[{tick}]: {len(periods)} periods over {self.SECONDS:.0f} s, "
+              f"p50 {p50:.2f} ms, p99 {p99:.2f} ms (recorded; fails only beyond 50 ms)")
+        self.assertLess(p99, 50.0)
+        process.wait(timeout=HANG_GUARD_S)
+
+    def test_period_with_reader_and_sender_busy(self):
+        for tick in ("timer", "state"):
+            with self.subTest(tick=tick):
+                self._run(tick)
+
+
+class Process(unittest.TestCase):
+    def test_switch_interval_first(self):
+        with open(armlink_main.__file__, encoding="utf-8") as fh:
+            tree = ast.parse(fh.read())
+        main = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "main")
+        body = [s for s in main.body if not (isinstance(s, ast.Expr) and isinstance(s.value, ast.Constant))]
+        self.assertEqual(ast.unparse(body[0]), "sys.setswitchinterval(SWITCH_INTERVAL_S)")
+        self.assertEqual(armlink_main.SWITCH_INTERVAL_S, 0.0005)
+        # Nothing in the package starts a thread when it is imported: the first thread comes after main's first line.
+        for name in ("client", "link", "ipc", "teleop", "board_client", "rail", "discovery", "transport"):
+            with self.subTest(module=name):
+                path = os.path.join(_REPO, "native", "armlink", "edubotics_armlink", name + ".py")
+                with open(path, encoding="utf-8") as fh:
+                    module = ast.parse(fh.read())
+                top = [n for n in module.body if not isinstance(n, (ast.FunctionDef, ast.ClassDef))]
+                calls = [ast.unparse(c.func) for s in top for c in ast.walk(s) if isinstance(c, ast.Call)]
+                self.assertFalse([c for c in calls if c.endswith(".start") or "Thread" in c], calls)
+
+    @unittest.skipIf(sys.platform == "win32", "the POSIX leg")
+    def test_a_child_started_through_main_reports_it(self):
+        hostbuild.need_compiler(self)
+        with tempfile.TemporaryDirectory() as tmp:
+            report = os.path.join(tmp, "report.jsonl")
+            process, end, _ = spawn_child("--no-leader", report=report)
+            self.addCleanup(process.kill)
+            client = C.ArmLinkClient.from_connection(end)
+            self.assertTrue(client.connect(timeout_s=HANG_GUARD_S).ok)
+            self.assertTrue(client.shutdown().ok)
+            self.assertEqual(process.wait(timeout=HANG_GUARD_S), 0)
+            with open(report, encoding="utf-8") as fh:
+                up = json.loads(fh.readline())
+            self.assertEqual(up["switch_interval"], 0.0005)
+
+
+if __name__ == "__main__":
+    unittest.main()

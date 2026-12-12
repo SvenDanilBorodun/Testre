@@ -1,0 +1,213 @@
+# Copyright 2026 Sven Danil Borodun (EduBotics). All rights reserved.
+#
+# Proprietary and confidential. Licensed under the EduBotics End-User
+# Licence Agreement; see LICENSE at the repository root.
+"""Setpoints end to end: the engine's rows and the relay's frames (spec B, B14 acceptance 7; revision 6/7, MD1/MD2/MD6;
+main spec §8.3 ``setpoint``; appendix protocol §3.8 ``I_SETPOINT``, §5.4).
+
+``setpoint(q)`` is a rest frame; ``setpoint(q, v_ff, span_s)`` one row with its slope, which the board extrapolates.
+A slope the board's R1–R4 would refuse, or a span outside 5–100 ms, reaches the board as a rest frame at the clamped
+``q`` (never dropped, counted ``sp_slope_dropped``); a ``q`` beyond a joint's limit arrives clamped like the driver's
+samples. The relay's setpoints carry ``v_ff`` 0 with the board's tracker off (HELLO_ACK ``features`` bit 0 clear) and
+the EMA-0.5 slope with it on, ``span_us`` 0 in both; a new board session that changes the bit changes the relay's
+frames from then on.
+"""
+
+from __future__ import annotations
+
+import os
+import sys
+import unittest
+
+_REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+for _p in (os.path.join(_REPO, "native", "devboard"), os.path.join(_REPO, "native", "protocol"),
+           os.path.join(_REPO, "native", "armlink"), os.path.join(_REPO, "native", "firmware", "host")):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
+
+import hostbuild  # noqa: E402
+from edubotics_armlink import client as C  # noqa: E402
+from edubotics_armlink import ipc  # noqa: E402
+from edubotics_armlink import teleop  # noqa: E402
+from edubotics_boardproto import arm_spec_gen as spec  # noqa: E402
+from edubotics_boardproto import convert  # noqa: E402
+from edubotics_devboard import teleop_rig as TR  # noqa: E402
+
+POSE = TR.POSE
+SPAN = 1 / 30
+
+
+def moved(pose, joint, delta):
+    out = list(pose)
+    out[joint] += delta
+    return out
+
+
+class RigCase(unittest.TestCase):
+    def setUp(self):
+        hostbuild.need_compiler(self)
+
+    def rig(self, **kw):
+        rig = TR.TeleopRig(**kw)
+        self.addCleanup(rig.close)
+        return rig
+
+    def setpoint_rig(self):
+        rig = self.rig(leader_pose=None)
+        self.assertTrue(rig.engine.mode("setpoint").ok)
+        rig.run_for(0.1)
+        return rig
+
+    def last_frame(self, rig, since):
+        frames = rig.board_frames("SETPOINT", since_s=since)
+        self.assertEqual(len(frames), 1, frames)
+        return frames[0][1]
+
+
+class EngineSetpoints(RigCase):
+    def test_one_argument_is_a_rest_frame(self):
+        rig = self.setpoint_rig()
+        q = moved(POSE, 0, 0.05)
+        t = rig.now_s()
+        self.assertTrue(rig.engine.setpoint(q))
+        rig.run_for(0.2)
+        frame = self.last_frame(rig, t)
+        self.assertEqual((frame["v_ff"], frame["span_us"]), ([0] * 6, 0))
+        self.assertEqual(frame["tick"], convert.command_ticks(q))
+        self.assertEqual(rig.goal_ticks(), convert.command_ticks(q))
+
+    def test_a_row_with_its_slope_follows_the_generator(self):
+        rig = self.setpoint_rig()
+        q = moved(POSE, 0, 0.05)
+        v = [0.6, 0, 0, 0, 0, 0]
+        t = rig.now_s()
+        writes = len(rig.goal_writes())
+        self.assertTrue(rig.engine.setpoint(q, v, SPAN))
+        rig.run_for(0.2)
+        frame = self.last_frame(rig, t)
+        expected = convert.setpoint_frame(q, v, SPAN)
+        self.assertEqual((frame["tick"], frame["v_ff"], frame["span_us"]),
+                         (expected.tick, expected.v_ff, expected.span_us))
+        self.assertGreater(frame["v_ff"][0], 0)
+        joint1 = [tick for _t, sid, tick in rig.goal_writes()[writes:] if sid == 1]
+        end = expected.tick[0] + round(expected.v_ff[0] * expected.span_us / 1e6)
+        self.assertEqual(joint1, sorted(joint1), "the goal moves along the slope")
+        self.assertLessEqual(abs(joint1[-1] - end), 1, "and stops at q + v_ff·span")
+        self.assertGreater(len(set(joint1)), 2, "interpolated over the span, not a jump")
+
+    def test_refused_slopes_go_as_rest_frames(self):
+        rig = self.setpoint_rig()
+        q = moved(POSE, 0, 0.05)
+        too_fast = [spec.SETPOINT_V_TICKS_S[0] * spec.RAD_PER_TICK * 1.5] + [0.0] * 5
+        lo_edge = list(POSE)
+        lo_edge[0] = convert.tick_to_rad(spec.SETPOINT_WINDOWS[0][0] + 2, 1)
+        cases = [("a slope beyond V_j", q, too_fast, SPAN), ("a span of 200 ms (a 5 fps model)", q, [0.3] + [0] * 5, 0.2),
+                 ("a span of 2 ms", q, [0.3] + [0] * 5, 0.002),
+                 ("a row R4 would refuse", lo_edge, [-0.9] + [0] * 5, 0.1)]
+        for label, row, slope, span in cases:
+            with self.subTest(label):
+                dropped = rig.link.stats["sp_slope_dropped"]
+                t = rig.now_s()
+                self.assertTrue(rig.engine.setpoint(row, slope, span))
+                rig.run_for(0.1)
+                frame = self.last_frame(rig, t)
+                self.assertEqual((frame["v_ff"], frame["span_us"]), ([0] * 6, 0), "never dropped: a rest frame")
+                self.assertEqual(frame["tick"], convert.command_ticks(row))
+                self.assertEqual(rig.link.stats["sp_slope_dropped"], dropped + 1)
+
+    def test_beyond_a_limit_is_clamped_never_refused(self):
+        rig = self.setpoint_rig()
+        q = list(POSE)
+        q[0] = spec.JOINT_LIMITS_RAD[0][1] + 0.01
+        t = rig.now_s()
+        self.assertTrue(rig.engine.setpoint(q))
+        rig.run_for(0.2)
+        frame = self.last_frame(rig, t)
+        self.assertEqual(frame["tick"], convert.command_ticks(q))
+        self.assertEqual(frame["tick"][0], convert.rad_to_command_tick(spec.JOINT_LIMITS_RAD[0][1], 1))
+        self.assertEqual(rig.goal_ticks()[1:], convert.command_ticks(q)[1:], "the other five follow")
+
+    def test_i_setpoint_carries_the_slope(self):
+        armlink_end, engine_end = ipc.in_process_pair(blocking=False)
+        client = C.ArmLinkClient(engine_end, threads=False)
+        q, v = moved(POSE, 0, 0.05), [0.1, -0.2, 0.0, 0.3, 0.0, 0.05]
+        self.assertTrue(client.setpoint(q, v, SPAN))
+        client.pump_io(read=False)
+        name, fields = ipc.decode(armlink_end.recv_bytes())
+        self.assertEqual(name, "I_SETPOINT")
+        self.assertEqual((fields["q"], fields["v_ff"], fields["span_us"]), (q, v, 33333))
+        self.assertTrue(client.setpoint(q))
+        client.pump_io(read=False)
+        _name, rest = ipc.decode(armlink_end.recv_bytes())
+        self.assertEqual((rest["v_ff"], rest["span_us"]), ([0.0] * 6, 0))
+
+
+class RelaySetpoints(RigCase):
+    def _moving(self, rig, speed=0.3, seconds=0.5):
+        """The leader's joint 1 moving at ``speed`` rad/s for ``seconds``; the relay's frames meanwhile."""
+        t = rig.now_s()
+        start = rig.now_s()
+        while rig.now_s() < t + seconds:
+            rig.set_leader_pose(moved(POSE, 0, speed * (rig.now_s() - start)))
+            rig.run_for(0.005)
+        return [f for _t, f in rig.board_frames("SETPOINT", since_s=t)]
+
+    def test_tracker_off_sends_no_slope(self):
+        rig = self.rig()
+        self.assertTrue(rig.activate_teleop().ok)
+        frames = self._moving(rig)
+        self.assertGreater(len(frames), 40)
+        self.assertTrue(all(f["v_ff"] == [0] * 6 and f["span_us"] == 0 for f in frames))
+
+    def test_tracker_on_sends_the_ema_slope(self):
+        rig = self.rig(tracker=True)
+        order = []                                         # I_TELEOP_STATE and I_LEADER share one queue: in order
+        rig.engine.on_leader = lambda s: order.append(("leader", s))
+        rig.engine.on_teleop_state = lambda state, code: (order.append(("teleop", state)),
+                                                          rig.teleop_states.append((state, code)))
+        self.assertTrue(rig.activate_teleop().ok)
+        frames = self._moving(rig, speed=0.3)
+        rig.run_for(0.05)
+        self.assertTrue(all(f["span_us"] == 0 for f in frames))
+        # Recompute the EMA from the relay's own readings since TELEOP began: commanded ticks at arrival stamps.
+        on_at = order.index(("teleop", "on"))
+        ema = teleop.SlopeEma()
+        expected = []
+        for kind, s in order[on_at + 1:]:
+            if kind == "leader":
+                v = ema.update(convert.command_ticks(s.action_rad), s.arrival_mono_ns)
+                expected.append(convert.setpoint_frame(s.action_rad, teleop.slope_rad_s(v), 0, mode="teleop").v_ff)
+        got = [f["v_ff"] for _t, f in rig.board_frames("SETPOINT")]
+        self.assertGreater(len(got), 40)
+        self.assertEqual(got, expected, "the EMA-0.5 slope of the commanded ticks, frame by frame")
+        moving = [v[0] for v in got[len(got) // 4:len(frames)]]   # the readings quantise to whole ticks: a mean
+        self.assertAlmostEqual(sum(moving) / len(moving), 0.3 / spec.RAD_PER_TICK, delta=15,
+                               msg="≈ the leader's speed in ticks/s")
+
+    def test_a_slope_the_board_would_refuse_is_zero(self):
+        rig = self.rig(tracker=True)
+        self.assertTrue(rig.activate_teleop().ok)
+        t = rig.now_s()
+        dropped = rig.link.stats["sp_slope_dropped"]
+        rig.set_leader_pose(moved(POSE, 0, 0.25))          # a jump: Δ/Δt far beyond V_j
+        rig.run_for(0.03)
+        frames = [f for _t, f in rig.board_frames("SETPOINT", since_s=t)]
+        self.assertEqual(frames[0]["v_ff"], [0] * 6)
+        self.assertGreater(rig.link.stats["sp_slope_dropped"], dropped)
+
+    def test_a_new_session_that_changes_the_bit_changes_the_relay(self):
+        rig = self.rig()
+        self.assertTrue(rig.activate_teleop().ok)
+        self.assertTrue(all(f["v_ff"] == [0] * 6 for f in self._moving(rig, seconds=0.3)))
+        rig.port.features_override = 1                     # the firmware after an update: the tracker on
+        self.assertEqual(rig.board.connect().code, "ok")
+        rig.run_for(0.1)
+        self.assertEqual(rig.teleop_state()[0], "lost", "a new board session ends teleop")
+        self.assertTrue(rig.engine.mode("hold").ok)
+        self.assertTrue(rig.activate_teleop().ok)
+        frames = self._moving(rig, seconds=0.3)
+        self.assertTrue(any(f["v_ff"][0] != 0 for f in frames), "the relay sends the slope from then on")
+
+
+if __name__ == "__main__":
+    unittest.main()

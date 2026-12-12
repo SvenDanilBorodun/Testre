@@ -1,0 +1,222 @@
+# Copyright 2026 Sven Danil Borodun (EduBotics). All rights reserved.
+#
+# Proprietary and confidential. Licensed under the EduBotics End-User
+# Licence Agreement; see LICENSE at the repository root.
+"""The arm link as a real child process on a real pipe, with the soft board in it (spec B, B14; dev/CI only, never
+shipped).
+
+    python -m edubotics_devboard.armlink_child --ipc-handle <fd> [--no-leader] [--report <path>]
+                                               [--relay-tick timer|state]
+
+The arm link's own ``__main__.main`` runs exactly as the station starts it; only discovery is replaced: the follower
+is the soft board (the firmware core with the kernel) on the simulated V1 on the WALL clock behind a thread-safe
+port (``WallPort``: every call into the core under one lock, the board's ticks run by whichever read polls, never a
+sleep under the lock), the leader a simulated bus on the wall clock. ``--report`` writes one JSON line when the arm
+link is up — its switch interval, the open file descriptors before ``main`` and once discovery ran, and whether any
+listener, bound socket or FIFO was created (``bind``/``listen``/``mkfifo`` are watched) — and a second one when it
+ends. Used by the ``RealProcess`` classes of ``test_native_armlink_*.py``; their bounds are loose (FX-E3).
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import socket
+import sys
+import tempfile
+import threading
+import time
+
+_HERE = os.path.dirname(os.path.abspath(__file__))
+for _p in (os.path.abspath(os.path.join(_HERE, "..")), os.path.abspath(os.path.join(_HERE, "..", "..", "armlink")),
+           os.path.abspath(os.path.join(_HERE, "..", "..", "protocol"))):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
+
+POSE = [0.1, 0.95, 1.05, -0.4, 0.1, 0.6]
+POLL_S = 0.0005
+
+
+class PacedClock:
+    """Simulated time paced by the wall clock: ``now_us`` moves only by ``advance``/``advance_to``, which wait until
+    the wall clock is there. A ``RealClock`` reads the wall clock itself, so every tick the soft board runs a moment
+    after its slot looks like an overrun to it and the slot is skipped (the board then ran at 50 Hz)."""
+
+    def __init__(self):
+        self._t0 = time.monotonic_ns()
+        self.now_us = 0
+
+    def wall_us(self) -> int:
+        return (time.monotonic_ns() - self._t0) // 1000
+
+    def monotonic(self) -> float:
+        return self.now_us / 1e6
+
+    def advance(self, dt_us: int) -> None:
+        self.advance_to(self.now_us + max(0, int(dt_us)))
+
+    def advance_to(self, t_us: int) -> None:
+        if t_us <= self.now_us:
+            return
+        wait = t_us - self.wall_us()
+        if wait > 0:
+            time.sleep(wait / 1e6)
+        self.now_us = int(t_us)
+
+
+class WallPort:
+    """The soft board's link, pyserial-shaped, for real threads on the wall clock (the board on a ``PacedClock``)."""
+
+    def __init__(self, sb, timeout: float = 0.01, lock=None):
+        self.sb = sb
+        self.timeout = timeout
+        self.lock = lock if lock is not None else threading.Lock()   # one lock per soft board, shared by its ports
+        self.baudrate = 2_000_000
+        self.dtr = self.rts = False
+        self.is_open = True
+        self.failed = False                                   # True: the cable is pulled, every call raises
+
+    def _check(self) -> None:
+        if self.failed:
+            raise OSError("the device was removed")
+
+    @property
+    def in_waiting(self) -> int:
+        self._check()
+        with self.lock:
+            return len(self.sb._unread)                       # noqa: SLF001 - the board's outgoing bytes
+
+    def write(self, data) -> int:
+        self._check()
+        with self.lock:
+            self.sb.link_rx(bytes(data))
+        return len(data)
+
+    def _run_due(self) -> None:
+        """Every tick whose slot the wall clock has passed (lock held)."""
+        sb = self.sb
+        epoch = sb.clock.now_us - sb.now_us
+        while sb._next_tick + epoch <= sb.clock.wall_us():         # noqa: SLF001
+            sb.advance_to(sb._next_tick)                           # noqa: SLF001
+
+    def read(self, size: int = 1) -> bytes:
+        deadline = time.monotonic() + (self.timeout or 0.0)
+        while True:
+            self._check()
+            with self.lock:
+                self._run_due()
+                pending = self.sb._unread                     # noqa: SLF001
+                if len(pending) >= max(1, size) or (pending and time.monotonic() >= deadline):
+                    out = bytes(pending[:size])
+                    del pending[:size]
+                    return out
+            if time.monotonic() >= deadline:
+                return b""
+            time.sleep(POLL_S)
+
+    def reset_input_buffer(self) -> None:
+        with self.lock:
+            self.sb._unread.clear()                           # noqa: SLF001
+
+    def close(self) -> None:
+        self.is_open = False
+
+
+def _fds() -> list:
+    try:
+        return sorted(int(n) for n in os.listdir("/dev/fd"))
+    except OSError:
+        return []
+
+
+_CREATED = []
+
+
+def _watch_creations() -> None:
+    """Record every bind, listen and mkfifo of this process (the arm link must create none)."""
+    bind, listen = socket.socket.bind, socket.socket.listen
+
+    def watched_bind(self, *a, **kw):
+        _CREATED.append("bind")
+        return bind(self, *a, **kw)
+
+    def watched_listen(self, *a, **kw):
+        _CREATED.append("listen")
+        return listen(self, *a, **kw)
+
+    socket.socket.bind = watched_bind
+    socket.socket.listen = watched_listen
+    if hasattr(os, "mkfifo"):
+        mkfifo = os.mkfifo
+
+        def watched_mkfifo(*a, **kw):
+            _CREATED.append("mkfifo")
+            return mkfifo(*a, **kw)
+
+        os.mkfifo = watched_mkfifo
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--ipc-handle", type=int, required=True)
+    parser.add_argument("--no-leader", action="store_true")
+    parser.add_argument("--report", default=None)
+    parser.add_argument("--relay-tick", default=None)
+    args = parser.parse_args(argv)
+    from edubotics_devboard import softboard as S  # noqa: PLC0415
+
+    S.load_library()                       # the harness's own build (a temp directory of hostbuild's) comes first
+    temp_before = sorted(os.listdir(tempfile.gettempdir()))
+    fds_before = _fds()
+    _watch_creations()
+
+    from edubotics_armlink import __main__ as armlink_main  # noqa: PLC0415
+    from edubotics_armlink import leader_bus as lb  # noqa: PLC0415
+    from edubotics_armlink.discovery import LeaderLink  # noqa: PLC0415
+    from edubotics_armlink.transport import Transport  # noqa: PLC0415
+    from edubotics_boardproto import arm_spec_gen as spec  # noqa: PLC0415
+    from edubotics_boardproto import convert  # noqa: PLC0415
+
+    from edubotics_devboard import feetech_sim as fs  # noqa: PLC0415
+
+    ticks = [convert.rad_to_tick(q, s) for q, s in zip(POSE, convert.JOINT_SIGNS)]
+    keep = {}
+
+    def report(**fields):
+        if args.report:
+            with open(args.report, "a", encoding="utf-8") as fh:
+                fh.write(json.dumps(fields) + "\n")
+
+    def discover(core):
+        sb = S.SoftBoard(fs.v1_arm(present=ticks, clock=PacedClock()))
+        keep["sb"] = sb
+        port = WallPort(sb)
+        client = core.board_client_factory(Transport(port))
+        result = client.connect()
+        if result.code != "ok":
+            return None, None, result.code
+        leader = None
+        if not args.no_leader:
+            leader_sim = fs.leader_arm(state="provisioned", present=ticks, clock=fs.RealClock())
+            keep["leader"] = leader_sim
+            leader = LeaderLink("leader-sim", lb.LeaderBus(Transport(leader_sim.serial(timeout=0.01))))
+        from edubotics_armlink.discovery import FollowerLink  # noqa: PLC0415
+
+        report(stage="up", switch_interval=sys.getswitchinterval(), fds_before=fds_before, fds_up=_fds(),
+               created=list(_CREATED), pid=os.getpid(), spec_hash=spec.ARM_SPEC_HASH.hex(), temp_before=temp_before)
+        return FollowerLink("follower-sim", client, result.hello_ack), leader, "ok"
+
+    argv_main = ["--ipc-handle", str(args.ipc_handle)]
+    if args.relay_tick:
+        argv_main += ["--relay-tick", args.relay_tick]
+    code = armlink_main.main(argv_main, discover=discover)
+    report(stage="end", code=code, fds_end=_fds(), created=list(_CREATED),
+           temp_end=sorted(os.listdir(tempfile.gettempdir())))
+    return code
+
+
+if __name__ == "__main__":
+    code = main()
+    sys.stdout.flush()
+    os._exit(code)

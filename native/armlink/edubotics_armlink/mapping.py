@@ -24,9 +24,11 @@ MAPS = {
 ACTIVE = "interim_identity"
 
 
-def follower_radians(leader_ticks, design: str = ACTIVE) -> Optional[list]:
-    """The follower joint values (radians, follower joint order) of six leader ticks; None when one is missing."""
+def follower_radians(leader_ticks, design: Optional[str] = None) -> Optional[list]:
+    """The follower joint values (radians, follower joint order) of six leader ticks; None when one is missing.
+    ``design`` None: the row ``ACTIVE`` names when the call is made."""
     if leader_ticks is None or len(leader_ticks) != len(convert.JOINT_SIGNS) or None in leader_ticks:
         return None
+    rows = MAPS[ACTIVE if design is None else design]
     return [convert.tick_to_rad(scale * tick + offset, sign)
-            for tick, (scale, offset), sign in zip(leader_ticks, MAPS[design], convert.JOINT_SIGNS)]
+            for tick, (scale, offset), sign in zip(leader_ticks, rows, convert.JOINT_SIGNS)]

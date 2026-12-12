@@ -26,11 +26,14 @@ for _p in (os.path.join(_REPO, "native", "devboard"), os.path.join(_REPO, "nativ
 from edubotics_armlink import leader as L  # noqa: E402
 from edubotics_armlink import leader_bus as lb  # noqa: E402
 from edubotics_armlink import mapping  # noqa: E402
+from edubotics_armlink import teleop  # noqa: E402
 from edubotics_armlink.transport import Transport  # noqa: E402
 from edubotics_boardproto import arm_spec_gen as spec  # noqa: E402
 from edubotics_boardproto import convert, texts_de  # noqa: E402
 from edubotics_devboard import feetech_sim as fs  # noqa: E402
 
+# The handover bound in force (B14 C1: 0.30 rad while every register cell is 50): the one rule's answer.
+BOUND = teleop.handover_bound_rad(spec.ACCELERATION_TELEOP, False)
 HOME_TICKS = [convert.rad_to_tick(q, s) for q, s in zip(list(spec.HOME_JOINTS_RAD) + [spec.GRIPPER_OPEN_RAD],
                                                          convert.JOINT_SIGNS)]
 
@@ -61,7 +64,7 @@ class LeaderFingerprint(unittest.TestCase):
             self.assertEqual(sim.read_register(sid, 16, 2), 0)
             self.assertEqual(sim.read_register(sid, 48, 2), 0)
             self.assertEqual(sim.read_register(sid, 40), 0)
-        verdict, sample, action = L.prepare(bus, clock=clock)
+        verdict, sample, action = L.prepare(bus, bound_rad=BOUND, clock=clock)
         self.assertEqual(verdict, L.OK)
         self.assertEqual(sample.ok_mask, 0x3F)
         self.assertEqual(list(sample.ticks), HOME_TICKS)
@@ -131,9 +134,9 @@ class LeaderFingerprint(unittest.TestCase):
         present[3] = convert.rad_to_tick(lo - 0.5, convert.JOINT_SIGNS[3])
         sim, bus, clock = leader(present)
         self.assertEqual(L.fingerprint(bus), L.OK)
-        verdict, _sample, action = L.prepare(bus, clock=clock)
+        verdict, _sample, action = L.prepare(bus, bound_rad=BOUND, clock=clock)
         self.assertEqual((verdict.code, verdict.joint), ("leader_out_of_range", 4))
-        self.assertLess(action[3], lo - 0.30)
+        self.assertLess(action[3], lo - BOUND)
         self.assertIn("(Gelenk 4)", texts_de.sentence("leader_out_of_range", joint=verdict.joint))
         self.assertEqual(sim.write_log, [])
 
@@ -142,7 +145,7 @@ class LeaderFingerprint(unittest.TestCase):
         present = list(HOME_TICKS)
         present[3] = convert.rad_to_tick(lo - 0.25, convert.JOINT_SIGNS[3])
         _sim, bus, clock = leader(present)
-        self.assertEqual(L.prepare(bus, clock=clock)[0], L.OK)
+        self.assertEqual(L.prepare(bus, bound_rad=BOUND, clock=clock)[0], L.OK)
 
 
 class LeaderSampling(unittest.TestCase):

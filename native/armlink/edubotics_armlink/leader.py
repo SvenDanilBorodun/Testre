@@ -18,8 +18,9 @@ power-on, so right after provisioning 48 holds the factory value until the leade
 
 **Sampling** (``sample``): one SYNC_READ of ``Present_Position`` of ids 11–16, stamped before the request
 and after the reply on the injected clock; ``prepare`` adds the mapped pose and the range check of FX-E10 —
-a joint whose mapped value lies more than 0.30 rad beyond the follower's window (no sync glide could close
-it) is ``leader_out_of_range`` with that joint.
+a joint whose mapped value lies more than the handover bound beyond the follower's window (no sync glide
+could close it) is ``leader_out_of_range`` with that joint. The bound is the caller's: ``teleop.
+handover_bound_rad`` is the one rule (B14 C1), and this module holds no value of its own.
 """
 
 from __future__ import annotations
@@ -34,7 +35,6 @@ from . import mapping
 
 LEADER_IDS = spec.LEADER_SERVO_IDS
 FOLLOWER_IDS = spec.SERVO_IDS
-OUT_OF_RANGE_RAD = 0.30                  # the proximity bound of teleop_on (main spec §8.3)
 _REG = {name: addr for name, (addr, _size) in spec.STS_REGISTERS.items()}
 _PRESENT = spec.STS_REGISTERS["PRESENT_POSITION"]
 
@@ -159,20 +159,21 @@ def follower_window_rad(joint: int) -> tuple:
     return min(a, b), max(a, b)
 
 
-def out_of_range_joint(action_q) -> int:
-    """The first joint (1–6) whose mapped value lies more than 0.30 rad beyond the follower's window, else 0."""
+def out_of_range_joint(action_q, bound_rad: float) -> int:
+    """The first joint (1–6) whose mapped value lies more than ``bound_rad`` beyond the follower's window, else 0."""
     for j, q in enumerate(action_q):
         lo, hi = follower_window_rad(j)
-        if q < lo - OUT_OF_RANGE_RAD or q > hi + OUT_OF_RANGE_RAD:
+        if q < lo - bound_rad or q > hi + bound_rad:
             return j + 1
     return 0
 
 
-def prepare(bus, *, clock=_clock.SYSTEM, design: str = mapping.ACTIVE,
+def prepare(bus, *, bound_rad: float, clock=_clock.SYSTEM, design: Optional[str] = None,
             check_return_delay: bool = spec.RETURN_DELAY_CHECKED):
     """The leader's part of ``teleop_prepare``: ``(verdict, sample, action_q)`` — the fingerprint, then one
-    sample mapped to follower radians and its range check. ``action_q`` is None when the sample is not whole
-    (``verdict`` then ``leader_fingerprint`` / ``read_failed`` for the first servo missing)."""
+    sample mapped to follower radians and its range check against ``bound_rad`` (the handover bound). ``action_q``
+    is None when the sample is not whole (``verdict`` then ``leader_fingerprint`` / ``read_failed`` for the first
+    servo missing)."""
     verdict = fingerprint(bus, check_return_delay=check_return_delay)
     if verdict.code != "ok":
         return verdict, None, None
@@ -181,7 +182,7 @@ def prepare(bus, *, clock=_clock.SYSTEM, design: str = mapping.ACTIVE,
     if action_q is None:
         missing = next(sid for sid, tick in zip(LEADER_IDS, taken.ticks) if tick is None)
         return _fp("read_failed", missing, _PRESENT[0]), taken, None
-    joint = out_of_range_joint(action_q)
+    joint = out_of_range_joint(action_q, bound_rad)
     if joint:
         return LeaderVerdict("leader_out_of_range", joint=joint), taken, action_q
     return OK, taken, action_q

@@ -77,7 +77,7 @@ DELIBERATE_CHANGES: dict[str, str] = {}
 # The recorded fixtures, byte for byte (owner decision D7). A re-recording
 # changes them only deliberately: update these together with the files.
 FIXTURE_SHA256 = {
-    "cloud_api.json": "77540f5ef7d602e007f90e579e25a1e71cdfa321b4765d2caf6cd61e7e13d916",
+    "cloud_api.json": "77540f5ef7d602e007f90e579e25a1e71cdfa321b4765d2caf6cd61e7e13d916",  # gitleaks:allow (a checksum)
     "cloud_inference.json": "3f975febdc8cca44e843268b1fe8fd3416c833fccf33f41bd8f0c99aa71f5371",
     "supabase_reads.json": "96c9c869954761d0dab410029d887637cae3be8b9a13ada6eaa09d870607c607",
 }

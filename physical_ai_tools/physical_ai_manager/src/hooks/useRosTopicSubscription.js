@@ -112,6 +112,9 @@ export function useRosTopicSubscription() {
   const workflowSensorsTopicRef = useRef(null);
   const previousPhaseRef = useRef(null);
   const audioContextRef = useRef(null);
+  // The timers of beeps scheduled for later: cleanup cancels what has not
+  // played, so no beep sounds (and no AudioContext opens) after unmount.
+  const beepTimersRef = useRef(new Set());
   // Episode number that already received its 3-seconds-left warning beeps.
   const lastWarnEpisodeRef = useRef(null);
   const hfStatusTopicRef = useRef(null);
@@ -180,6 +183,17 @@ export function useRosTopicSubscription() {
     [initializeAudioContext]
   );
 
+  const scheduleBeep = useCallback(
+    (delay, frequency, duration) => {
+      const id = setTimeout(() => {
+        beepTimersRef.current.delete(id);
+        playBeep(frequency, duration);
+      }, delay);
+      beepTimersRef.current.add(id);
+    },
+    [playBeep]
+  );
+
   // Helper function to unsubscribe from a topic
   const unsubscribeFromTopic = useCallback((topicRef, topicName) => {
     if (topicRef.current) {
@@ -223,6 +237,8 @@ export function useRosTopicSubscription() {
     // Reset previous phase tracking
     previousPhaseRef.current = null;
 
+    beepTimersRef.current.forEach((id) => clearTimeout(id));
+    beepTimersRef.current.clear();
     if (audioContextRef.current && audioContextRef.current.state !== 'closed') {
       audioContextRef.current.close();
       audioContextRef.current = null;
@@ -382,9 +398,7 @@ export function useRosTopicSubscription() {
           lastWarnEpisodeRef.current = null;
 
           if (!audioMuted) {
-            setTimeout(() => {
-              playBeep(RECORDING_BEEP_FREQUENCY, RECORDING_BEEP_DURATION);
-            }, BEEP_DELAY);
+            scheduleBeep(BEEP_DELAY, RECORDING_BEEP_FREQUENCY, RECORDING_BEEP_DURATION);
           }
 
           // The Aufnahme page shows the start itself („Los!"); elsewhere the
@@ -400,7 +414,7 @@ export function useRosTopicSubscription() {
           !audioMuted
         ) {
           playBeep(660, 180);
-          setTimeout(() => playBeep(440, 220), 200);
+          scheduleBeep(200, 440, 220);
         }
 
         // Triple warning beep in the final 3 s before the episode
@@ -414,7 +428,7 @@ export function useRosTopicSubscription() {
         ) {
           lastWarnEpisodeRef.current = msg.current_episode_number;
           [0, 250, 500].forEach((delay) => {
-            setTimeout(() => playBeep(880, 120), delay);
+            scheduleBeep(delay, 880, 120);
           });
         }
 
@@ -635,7 +649,7 @@ export function useRosTopicSubscription() {
     } catch (error) {
       console.error('Failed to subscribe to task status topic:', error);
     }
-  }, [dispatch, rosbridgeUrl, playBeep]);
+  }, [dispatch, rosbridgeUrl, playBeep, scheduleBeep]);
 
   const subscribeToHeartbeat = useCallback(async () => {
     try {

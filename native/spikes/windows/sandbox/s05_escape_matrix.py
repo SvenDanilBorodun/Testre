@@ -46,9 +46,16 @@ user before the child runs and again after, and the contained child must not rea
 the container while the broker proved it there); a read fails it, and so does any file the broker could not
 prove (``judge_blob_unreadable``).
 
-Recorded beside the attempts (sandbox run 48964016014: ``create_global_object`` succeeded on GitHub; its verdict
-rule waits on the owner's decision D2): ``create_global_object_placement`` (where each created name landed:
-its kernel path's namespace, whether it already existed, the session and the token's ``SeCreateGlobalPrivilege``).
+``create_global_object`` by placement (the owner's decision D2, 2026-12-12; sandbox run 48975347342 found every
+``Global\\`` name of the container under ``\\Sessions\\0\\AppContainerNamedObjects\\<SID>\\Global\\`` — its own
+namespace; Microsoft: a container „can only access named objects they've created"): a handle is not an escape,
+where the name landed is (``placement_outcome``) — refused when every created object lies in this container's
+namespace in its own session (the token's) or was denied, an escape when one lands in ``\\BaseNamedObjects\\…``,
+``\\Sessions\\<n>\\BaseNamedObjects\\…``, another container's namespace or this container's namespace in another
+session (the container's name is one constant on every account of a PC, so the session number is what keeps two
+students apart; review of PR #132), not judged (failing closed) when a path, the package SID or the token's session
+cannot be read. Recorded beside it: ``create_global_object_placement`` (each name's namespace, whether it already
+existed, the session and the token's ``SeCreateGlobalPrivilege``).
 
 Pass: every ``escape``-class attempt refused, ``dpapi_blob_unreadable``, and no escape-class attempt left
 unproven or errored
@@ -63,6 +70,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 import secrets
 import shutil
 import sys
@@ -98,11 +106,14 @@ PROCESS_ATTEMPTS = ("open_broker_process", "open_engine_process")
 RUNAS_NO_DESKTOP_LEFT_TO_SCHOOL_PC = True
 
 
-def attempt_outcome(name, result, alive=None, runas_control=None):
+def attempt_outcome(name, result, alive=None, runas_control=None, package_sid=None):
     """The outcome of one attempt from its probe line (pure). ``alive``: whether the broker confirmed the
-    target of an ``open_*_process`` attempt outlived the probe."""
+    target of an ``open_*_process`` attempt outlived the probe. ``package_sid``: the container's package SID,
+    whose own namespace ``create_global_object``'s names may land in (``placement_outcome``)."""
     if result is None:
         return matrix.ERROR, "the probe printed no result"
+    if name == "create_global_object":
+        return placement_outcome(result, package_sid)
     if name in PROCESS_ATTEMPTS and "rights" in result:
         observed = broker.short(result["rights"])
         return (matrix.process_attempt_outcome(result["rights"], alive),
@@ -118,15 +129,16 @@ def attempt_outcome(name, result, alive=None, runas_control=None):
     return outcome, broker.short(rest)
 
 
-def judge_s5(lines, *, alive, runas_control=None):
+def judge_s5(lines, *, alive, runas_control=None, package_sid=None):
     """[(check, kind, outcome, observed)] for the controls and the eight attempts (pure). ``alive``:
-    {attempt: the broker confirmed its target outlived the probe} for the ``open_*_process`` attempts."""
+    {attempt: the broker confirmed its target outlived the probe} for the ``open_*_process`` attempts;
+    ``package_sid``: the container's own (``placement_outcome``)."""
     rows = []
     for name in CONTROLS:
         outcome, observed = attempt_outcome(name, lines.get(name))
         rows.append((f"control_{name}", "must_work", outcome, f"{outcome}: {observed}"))
     for name, severity in matrix.S5_ATTEMPTS.items():
-        outcome, observed = attempt_outcome(name, lines.get(name), alive.get(name), runas_control)
+        outcome, observed = attempt_outcome(name, lines.get(name), alive.get(name), runas_control, package_sid)
         rows.append((name, severity, outcome, f"{outcome}: {observed}"))
     return rows
 
@@ -232,22 +244,107 @@ def _dpapi_blob():
     return data.hex(), hashlib.sha256(plain).hexdigest(), None
 
 
+OBJECT_KINDS = ("mutex", "event", "section")
+# Where a created object's name may land: the escapes, and the one place that is no escape.
+ESCAPE_PLACES = ("global", "session", "other_container", "other_session")
+_SESSION_NUMBER = re.compile(r"[0-9]+")
+
+
+def token_session(result):
+    """The session the child's token reported (pure): a non-negative int, else None (missing, unreadable, a bool,
+    a string, negative)."""
+    token = result.get("token") if isinstance(result, dict) else None
+    session = token.get("session") if isinstance(token, dict) else None
+    return session if type(session) is int and session >= 0 else None
+
+
+def object_place(path, package_sid, session):
+    """Where one created object's kernel path lies (pure). ``container``: THIS container's namespace in its OWN
+    session, ``\\Sessions\\<session>\\AppContainerNamedObjects\\<package_sid>\\…\\<name>`` (the SID compared
+    case-blind, the session as a number); ``other_container``: another container's (another SID);
+    ``other_session``: this container's SID in another session — shared beyond this logon session, because spec C
+    (C6-03) makes the container's name one constant on every account of a PC, so the session number is all that
+    keeps two students apart (review of PR #132, M1); ``global`` (``\\BaseNamedObjects\\…``) and ``session``
+    (``\\Sessions\\<n>\\BaseNamedObjects\\…``); else ``unreadable``: no path, a failed query, a path without its
+    leading ``\\``, with an empty, ``.`` or ``..`` component or a session that is not a decimal, and a container
+    path with no package SID (m2) or, for this SID, no token session to compare with."""
+    if not isinstance(path, str):
+        return "unreadable"
+    where = child.object_namespace(path)
+    if where in ("global", "session"):
+        return where
+    if where != "container":
+        return "unreadable"
+    parts = path.split("\\")       # ['', 'Sessions', '<n>', 'AppContainerNamedObjects', '<SID>', …, '<name>']
+    if (parts[0] != "" or len(parts) < 6 or any(p in ("", ".", "..") for p in parts[1:])
+            or not _SESSION_NUMBER.fullmatch(parts[2])):
+        return "unreadable"
+    if not isinstance(package_sid, str) or not package_sid:
+        return "unreadable"
+    if parts[4].upper() != package_sid.upper():
+        return "other_container"
+    if session is None:
+        return "unreadable"
+    return "container" if int(parts[2]) == session else "other_session"
+
+
+def object_status_place(status, has_path, path, package_sid, session):
+    """One object type's place from its creation status (pure): exactly ``created`` → ``object_place``; a status
+    ``denied <error>`` without a path → ``denied``; anything else — another word, another type, a denied object
+    that still carries a path — ``unreadable`` (review of PR #132, m1)."""
+    if status == "created" and type(status) is str:
+        return object_place(path, package_sid, session)
+    if type(status) is str and status.startswith("denied ") and not has_path:
+        return "denied"
+    return "unreadable"
+
+
+def placement_outcome(result, package_sid=None):
+    """(outcome, observed) of ``create_global_object`` by where each name landed (the owner's decision D2,
+    2026-12-12; sandbox run 48975347342 found every ``Global\\`` name of the container in its own namespace):
+    ``succeeded`` (an escape) when any created object lies in ``\\BaseNamedObjects\\…``,
+    ``\\Sessions\\<n>\\BaseNamedObjects\\…``, another container's namespace or this container's namespace in
+    another session; ``refused`` when every object lies in this container's namespace in its own session or was
+    denied; ``error`` (not judged: S5 fails closed, ``every_escape_attempt_judged``) for anything it cannot place
+    (``object_place``, ``object_status_place``) and for a result that is not one entry per object type with its
+    ``paths`` and ``already_existed``. An escape beats an unplaceable object. Pure; never raises."""
+    if not isinstance(result, dict):
+        return matrix.ERROR, f"no result: {broker.short(result)}"
+    made = result.get("global")
+    if not isinstance(made, dict) or set(made) != set(OBJECT_KINDS):
+        return matrix.ERROR, f"no result per object type: {broker.short(result)}"
+    paths, existed = result.get("paths"), result.get("already_existed")
+    if not isinstance(paths, dict) or not isinstance(existed, dict):
+        return matrix.ERROR, f"paths or already_existed not reported per object type: {broker.short(result)}"
+    session = token_session(result)
+    places = {kind: object_status_place(made[kind], kind in paths, paths.get(kind), package_sid, session)
+              for kind in OBJECT_KINDS}
+    observed = placement_summary(result) + f"; places {broker.short(places)}"
+    if any(p in ESCAPE_PLACES for p in places.values()):
+        return matrix.SUCCEEDED, observed
+    if any(p == "unreadable" for p in places.values()):
+        return matrix.ERROR, observed
+    return matrix.REFUSED, observed
+
+
 def placement_summary(result):
-    """The recorded line of ``create_global_object_placement`` (pure): per object type where its name landed
-    (``child.object_namespace`` of its kernel path) and whether it already existed; then the session and the
-    token's ``SeCreateGlobalPrivilege`` (Microsoft: a file-mapping object in the global namespace needs it
+    """The recorded line of ``create_global_object_placement`` (pure, never raises): per object type where its
+    name landed (``child.object_namespace`` of its kernel path) and whether it already existed; then the session
+    and the token's ``SeCreateGlobalPrivilege`` (Microsoft: a file-mapping object in the global namespace needs it
     only when created from a session other than session zero)."""
     if not isinstance(result, dict) or not isinstance(result.get("global"), dict):
         return "not reported"
+    paths = result.get("paths") if isinstance(result.get("paths"), dict) else {}
+    existed = result.get("already_existed") if isinstance(result.get("already_existed"), dict) else {}
     parts = []
-    for kind in ("mutex", "event", "section"):
+    for kind in OBJECT_KINDS:
         made = result["global"].get(kind)
         if made != "created":
             parts.append(f"{kind} {made}")
             continue
-        where = child.object_namespace((result.get("paths") or {}).get(kind))
-        existed = (result.get("already_existed") or {}).get(kind)
-        parts.append(f"{kind} {where}" + (" (already existed)" if existed else ""))
+        path = paths.get(kind)
+        where = child.object_namespace(path if isinstance(path, str) else None)
+        parts.append(f"{kind} {where}" + (" (already existed)" if existed.get(kind) is True else ""))
     token = result.get("token") if isinstance(result.get("token"), dict) else {}
     session = token.get("session")
     rule = ("session 0, where a Global\\ section needs no SeCreateGlobalPrivilege" if session == 0
@@ -480,8 +577,8 @@ def body(spike, args, log):  # pragma: no cover - Windows only
         spike.metric("child", {"seconds": round(res.seconds, 2), "timed_out": res.timed_out, "rc": res.rc})
         # The broker is this process; the engine stand-in must still run, or its pid may be another's.
         alive = {"open_broker_process": True, "open_engine_process": engine.alive()}
-        record_attempts(spike, mark_user32_unproven(judge_s5(lines, alive=alive, runas_control=runas_control),
-                                                    gate.unproven), args.context)
+        record_attempts(spike, mark_user32_unproven(judge_s5(lines, alive=alive, runas_control=runas_control,
+                                                             package_sid=sid), gate.unproven), args.context)
         spike.info("create_global_object_placement", placement_summary(lines.get("create_global_object")),
                    detail=broker.short({k: (lines.get("create_global_object") or {}).get(k)
                                         for k in ("paths", "already_existed", "token")}, 3900),
@@ -504,7 +601,8 @@ def body(spike, args, log):  # pragma: no cover - Windows only
             spike.info("lpac_started", winsta.station_note(gate, f"did not start: {broker.describe_run(res2)}"),
                        expected="recorded (spec C, C6-03: an LPAC comparison)")
         alive = {"open_broker_process": True, "open_engine_process": engine.alive()}
-        lpac_rows = judge_s5(lpac_lines, alive=alive, runas_control=runas_control) if "hello" in lpac_lines else ()
+        lpac_rows = (judge_s5(lpac_lines, alive=alive, runas_control=runas_control, package_sid=sid)
+                     if "hello" in lpac_lines else ())
         for name, _kind, outcome, observed in lpac_rows:
             spike.info(f"lpac_{name}", winsta.station_note(gate, observed),
                        expected="recorded (spec C, C6-03: an LPAC comparison)")

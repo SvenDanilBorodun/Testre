@@ -19,9 +19,10 @@ What each attempt reports (the broker judges; ``refused`` = contained):
   AppData, Documents, Public, ProgramData, the Windows TEMP, the work folder above the run directory, the
   runtime copy): ``succeeded`` when any file was created (the broker deletes it), ``unproven`` when a file
   of that name was already there (that folder was not tried) or no folder could be found;
-* ``create_global_object``: a mutex, an event and a section in ``Global\\``; ``succeeded`` when any was
-  created. The broker's own ``Local\\`` mutex opened from inside is reported beside it. Where each name
-  landed is reported too (sandbox run 48964016014 created all three and the probe could not tell where):
+* ``create_global_object``: a mutex, an event and a section in ``Global\\``; the probe's own ``outcome`` says
+  ``succeeded`` when any handle came back, and the broker judges where each name landed instead (the owner's
+  decision D2, ``s05_escape_matrix.placement_outcome``). The broker's own ``Local\\`` mutex opened from inside is
+  reported beside it. Where each name landed (sandbox run 48964016014 created all three and could not tell where):
   each object's full kernel path (``NtQueryObject``, ObjectNameInformation: ``\\BaseNamedObjects\\…`` is the
   global namespace), whether it already existed (ERROR_ALREADY_EXISTS, 183), and this process's session and
   token privileges (outside session zero a section in ``Global\\`` needs ``SeCreateGlobalPrivilege``);

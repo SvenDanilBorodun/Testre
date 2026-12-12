@@ -416,10 +416,18 @@ C4-10c and C6-01b.
 - **acceptance** The matrix is exactly spec B's S1 and S5 tables (B05), now against the PRODUCT
   code. From INSIDE a student process on `windows-2025`, running as a non-admin user, each of
   these is refused (one test each, `native/tests/test_sandbox_escape_matrix.py`; plus
-  `create_global_object`, `enumerate_pipes`, `dpapi_unprotect_user_blob`, `shellexecute_runas`): TCP connect to the
+  `create_global_object`, `enumerate_pipes`, `shellexecute_runas`): TCP connect to the
   station's port; TCP connect to a public host; reading a file in the user's Documents; `OpenProcess`
   on the broker and on the robot tier; writing outside the run directory; creating a process that
   breaks away from the job; opening the broker's control pipe; opening the data pipe of another run.
+  **DPAPI (owner decision D1, 2026-12-12, „re-scope"; sandbox run 48964016014):** a contained process decrypts
+  any DPAPI blob of its Windows user it can read — DPAPI keys on the user, whom the container shares — so
+  decrypting a blob is Windows' design, recorded (`dpapi_unprotect_user_blob`), never a refusal the product could
+  meet. The product rule instead: **the product never keeps a DPAPI-protected (or otherwise user-keyed) secret
+  anywhere the student container can read; the check proves a profile blob is unreadable from the container**
+  (`dpapi_blob_unreadable`: a DPAPI blob file the broker wrote into the user's `%LOCALAPPDATA%` and proved there,
+  refused or invisible to the student process). The HF token stays in memory only (owner decision E14), so the
+  product itself keeps no such blob.
   And each of these works: the data pipe with the run's token; `import socket, ctypes, subprocess`;
   `sys.monitoring`; `javac` with its real message on a broken `Main.java`; the Java smoke;
   `asyncio.run()`, `socket.socketpair()`, `tempfile.TemporaryFile()`, a thread, `multiprocessing.Pipe()` /

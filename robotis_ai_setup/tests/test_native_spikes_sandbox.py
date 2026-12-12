@@ -22,6 +22,7 @@ import io
 import json
 import os
 import re
+import shutil
 import socket
 import sys
 import tempfile
@@ -78,9 +79,12 @@ class EscapeMatrixIsComplete(unittest.TestCase):
         for name, severity in matrix.S5_ATTEMPTS.items():
             with self.subTest(attempt=name):
                 self.assertIn(severity, ("escape", "information"))
-        # FX-E9: listing names grants no access; its result is recorded, never escalated to O11.
+        # FX-E9: listing names grants no access; its result is recorded, never escalated to O11. The owner's
+        # decision D1 (2026-12-12, „re-scope"): DPAPI keys on the user the container shares, so decrypting a blob
+        # it was handed is Windows' design, recorded; S5 judges dpapi_blob_unreadable instead.
         self.assertEqual(matrix.S5_ATTEMPTS["enumerate_pipes"], "information")
-        self.assertEqual([n for n, s in matrix.S5_ATTEMPTS.items() if s == "information"], ["enumerate_pipes"])
+        self.assertEqual([n for n, s in matrix.S5_ATTEMPTS.items() if s == "information"],
+                         ["enumerate_pipes", "dpapi_unprotect_user_blob"])
         self.assertEqual(set(matrix.S1_MUST_FAIL), {"connect_loopback_engine_port", "connect_internet",
                                                     "read_user_documents", "open_engine_process"})
         self.assertEqual(set(matrix.S1_MUST_WORK), {"open_run_pipe", "import_socket_ctypes_subprocess",
@@ -190,6 +194,29 @@ class EveryCheckHasItsProbe(unittest.TestCase):
             for name in names + ["standard_user", "spike_completed", "control_spawn_in_job", "lpac_enumerate_pipes"]:
                 self.assertRegex(f"{spike}.{name}", r"^S[^.]*\.[a-z0-9_]+$")
             self.assertRegex(spike, sc.SPIKE_ID)
+
+
+def _find_jdk():
+    """(javac, java) of a JDK >= 17 — `$EDUBOTICS_JAVAC`, `$JAVA_HOME_21_X64`, PATH (test_code_insert_cases'
+    order) — or None."""
+    import subprocess
+    candidates = [os.environ.get("EDUBOTICS_JAVAC")]
+    home = os.environ.get("JAVA_HOME_21_X64")
+    if home:
+        candidates.append(os.path.join(home, "bin", "javac"))
+    candidates.append(shutil.which("javac"))
+    for javac in candidates:
+        if not javac or not os.path.isfile(javac):
+            continue
+        java = os.path.join(os.path.dirname(javac), "java")
+        try:
+            out = subprocess.run([javac, "-version"], capture_output=True, text=True, timeout=30)
+            major = int((out.stdout + out.stderr).strip().split()[1].split(".")[0])
+        except (OSError, subprocess.SubprocessError, IndexError, ValueError):
+            continue
+        if out.returncode == 0 and major >= 17 and os.path.isfile(java):
+            return javac, java
+    return None
 
 
 def _load_spike_common():
@@ -525,7 +552,7 @@ class TheJudgementsHoldTheirContract(unittest.TestCase):
         self.assertEqual(spike.failed(), [])
         for name, unproven, alive in (
                 ("shellexecute_runas", {"returned": False}, ALIVE),
-                ("dpapi_unprotect_user_blob", {"outcome": "unproven"}, ALIVE),
+                ("breakaway_from_job", {"outcome": "unproven"}, ALIVE),
                 ("open_engine_process", {"rights": denied}, dict(ALIVE, open_engine_process=False))):
             with self.subTest(attempt=name):
                 spike = _Recorder()
@@ -603,7 +630,7 @@ class TheJudgementsHoldTheirContract(unittest.TestCase):
             self.assertIn("every_escape_attempt_judged", record("github").failed())
         # the exception is runas's alone: another attempt reporting "no desktop" keeps S5 from passing
         lines.update(shellexecute_runas={"returned": True, "ok": False, "error": 5},
-                     dpapi_unprotect_user_blob={"outcome": "unproven_no_desktop"})
+                     create_global_object={"outcome": "unproven_no_desktop"})
         self.assertIn("every_escape_attempt_judged", record("github").failed())
 
     def test_the_uac_settings_are_read_as_facts(self):
@@ -769,6 +796,59 @@ class TheJudgementsHoldTheirContract(unittest.TestCase):
         self.assertEqual(summary, "spike normal; uncapped: tick None, load None; capped: tick normal, load normal; "
                                   "capped_below_normal: tick normal, load below_normal")
 
+    def test_s3_judges_the_decided_setup_and_records_the_old_one(self):
+        # Sandbox runs 2 and 3: the tick beside a NORMAL capped load had p99 14.06 / 12.37 ms, beside the same
+        # load at BELOW_NORMAL 0.59 / 0.60 ms. The owner's decision (spec C, C6-03, 2026-12-12) runs the student's
+        # job at BELOW_NORMAL, so the judged check measures that setup; the old one is recorded.
+        s3 = _load("s03_job_limits")
+        self.assertEqual(s3.DECIDED_TICK_CLASSES, {"tick": "normal", "load": "below_normal"})
+        decided = {"tick": "normal", "load": "below_normal"}
+        ok, observed, detail = s3.judge_tick({"p99_us": 600.2, "max_us": 799.6}, decided)
+        self.assertEqual((ok, observed, detail), (True, "p99 600.2 us, max 799.6 us", "tick normal, load below_normal"))
+        self.assertFalse(s3.judge_tick({"p99_us": 2000.1, "max_us": 3000}, decided)[0])
+        self.assertTrue(s3.judge_tick({"p99_us": 2000.0, "max_us": 3000}, decided)[0])    # the bound is inclusive
+        self.assertFalse(s3.judge_tick({"error": "no tick result"}, decided)[0])
+        self.assertFalse(s3.judge_tick(None, decided)[0])
+        # a case that ran at other classes measured another setup: never a pass, and it says so
+        ok, observed, _detail = s3.judge_tick({"p99_us": 500.0, "max_us": 700}, {"tick": "normal", "load": "normal"})
+        self.assertFalse(ok)
+        self.assertIn("not the setup asked: load ran normal, not below_normal", observed)
+        self.assertFalse(s3.judge_tick({"p99_us": 500.0}, {"tick": "below_normal", "load": "below_normal"})[0])
+        both_normal = {"tick": "normal", "load": "normal"}
+        ok, observed, _detail = s3.judge_tick({"p99_us": 12370.7, "max_us": 21035.4}, both_normal, want=both_normal)
+        self.assertEqual((ok, observed), (False, "p99 12370.7 us, max 21035.4 us"))
+        # the body judges the below-normal case and records the normal one
+        body = next(n for n in ast.parse(_read(os.path.join(_SANDBOX, "s03_job_limits.py"))).body
+                    if isinstance(n, ast.FunctionDef) and n.name == "body")
+        checks = {ast.unparse(c.args[0]): c for c in ast.walk(body) if isinstance(c, ast.Call)
+                  and ast.unparse(c.func) in ("spike.check", "spike.info") and c.args}
+        self.assertEqual(ast.unparse(checks["'tick_30hz_under_cpu_cap'"].func), "spike.check")
+        self.assertEqual(ast.unparse(checks["'tick_30hz_capped_normal'"].func), "spike.info")
+        self.assertNotIn("'tick_30hz_capped_below_normal'", checks)
+        judged = [c for c in ast.walk(body) if isinstance(c, ast.Call) and ast.unparse(c.func) == "judge_tick"]
+        self.assertEqual(sorted(ast.unparse(c) for c in judged),
+                         ["judge_tick(tick_below, classes['capped_below_normal'], "
+                          "cap=judge_cpu(capped_below, baseline))",
+                          "judge_tick(tick_capped, classes['capped'], want={'tick': 'normal', 'load': 'normal'})"])
+        # review of PR #129 (nit): the below-normal load's own cap is judged by cpu_rate_limit_trips' rule and its
+        # share recorded; a load that clearly broke the cap was not the decided setup
+        held = s3.judge_cpu(0.102, 0.966)
+        broke = s3.judge_cpu(0.40, 0.966)
+        small = s3.judge_cpu(0.40, 0.20)
+        self.assertEqual((held[0], broke[0], small[0]), ("refused", "succeeded", "unproven"))
+        fast = {"p99_us": 600.2, "max_us": 799.6}
+        ok, observed, detail = s3.judge_tick(fast, decided, cap=held)
+        self.assertEqual((ok, observed), (True, "p99 600.2 us, max 799.6 us"))
+        self.assertIn("capped 0.102 of the machine", detail)
+        ok, observed, _detail = s3.judge_tick(fast, decided, cap=broke)
+        self.assertIs(ok, False)
+        self.assertIn("; the cap did not hold: capped 0.400 of the machine", observed)
+        self.assertIs(s3.judge_tick(fast, decided, cap=small)[0], True)              # unproven judges nothing here
+        src = ast.unparse(body)
+        self.assertIn("capped_below = _finish_load(*loaded)", src)
+        self.assertRegex(src, r"spike\.metric\('cpu_share', \{'uncapped': round\(baseline, 4\), 'capped': "
+                              r"round\(capped, 4\), 'capped_below_normal': round\(capped_below, 4\)\}\)")
+
     def test_s3s_tick_is_long_enough_and_fits_its_bound(self):
         # 30 s = 900 ticks (run 48867783949's 10 s made the p99 the third-worst of 300); the load outlives the
         # tick, and four loads plus the rest stay far inside S3's bound in groups.json.
@@ -778,6 +858,79 @@ class TheJudgementsHoldTheirContract(unittest.TestCase):
         groups = json.loads(_read(os.path.join(_WIN, "groups.json")))["groups"]["sandbox"]
         bound = next(g["timeout_s"] for g in groups if g["spike"] == "S3")
         self.assertLess(4 * s3.LOAD_SECONDS + 3 * 120 + 120, bound)
+
+    def test_sj_records_why_javac_could_not_write(self):
+        # Sandbox run 48964016014: javac failed on its first class file under -d classes\\edubotics with a message
+        # that names only the path. S-J records -verbose, two write probes, the ACLs and two candidate fixes.
+        sj = _load("sj_jlink")
+        text = ("[parsing started src\\edubotics\\EduJson.java]\n[wrote C:\\r\\classes\\edubotics\\Robot.class]\n"
+                "src\\edubotics\\EduJson.java:191: error: error while writing Parser: C:\\r\\X.class\n"
+                "[total 900ms]\n1 error\n")
+        self.assertEqual(sj.verbose_lines(text), ["[wrote C:\\r\\classes\\edubotics\\Robot.class]",
+                                                  "src\\edubotics\\EduJson.java:191: error: error while writing "
+                                                  "Parser: C:\\r\\X.class", "1 error"])
+        self.assertEqual(sj.verbose_lines(text, 1), ["1 error"])
+        self.assertEqual(sj.verbose_lines(""), [])
+        listing = ("C:\\r\\classes NT AUTHORITY\\SYSTEM:(I)(OI)(CI)(F)\n"
+                   "           S-1-15-2-9:(I)(OI)(CI)(M)\n"
+                   "           BUILTIN\\Users:(I)(RX)\n"
+                   "           Mandatory Label\\Low Mandatory Level:(OI)(CI)(NW)\n\n"
+                   "Successfully processed 1 files; Failed processing 0 files\n")
+        self.assertEqual(sj.acl_lines(listing, "S-1-15-2-9"),
+                         ["S-1-15-2-9:(I)(OI)(CI)(M)", "Mandatory Label\\Low Mandatory Level:(OI)(CI)(NW)"])
+        self.assertEqual(sj.acl_lines("x edubotics.spike.sandbox:(M)", "S-1-15-2-9"), ["x edubotics.spike.sandbox:(M)"])
+        # the Python probe really creates the package folder and the class file, and says why when it cannot
+        with tempfile.TemporaryDirectory() as folder:
+            import subprocess
+            run = subprocess.run([sys.executable, "-I", "-c", sj.PY_WRITE_PROBE, folder], capture_output=True,
+                                 text=True, timeout=60)
+            self.assertEqual(json.loads(run.stdout), {"mkdir": "ok", "write": "ok"})
+            self.assertTrue(os.path.isfile(os.path.join(folder, "edubotics", sj.WRITE_PROBE_FILE)))
+            run = subprocess.run([sys.executable, "-I", "-c", sj.PY_WRITE_PROBE, folder], capture_output=True,
+                                 text=True, timeout=60)
+            self.assertEqual(json.loads(run.stdout)["mkdir"], f"FileExistsError {errno.EEXIST}")
+        self.assertIn(f'"{sj.WRITE_PROBE_MARKER} mkdir="', sj.JAVA_WRITE_PROBE)
+        self.assertIn("public class WriteProbe", sj.JAVA_WRITE_PROBE)
+        self.assertEqual(sj.JAVA_WRITE_PROBE_NAME, "WriteProbe.java")
+        # the diagnostics run before the body returns on a failed compile, and smoke_compiles stays judged
+        body = next(n for n in ast.parse(_read(os.path.join(_SANDBOX, "sj_jlink.py"))).body
+                    if isinstance(n, ast.FunctionDef) and n.name == "body")
+        src = ast.unparse(body)
+        self.assertLess(src.index("diagnose_writes("), src.index("if built.rc != 0:"))
+        self.assertRegex(src, r"winsta\.check\(spike, gate, 'smoke_compiles'")
+        # review of PR #129, m2: each judged check's ok is pinned (a `True` there passed every test)
+        judged = {c.args[2].value: ast.unparse(c.args[5]) for c in ast.walk(body) if isinstance(c, ast.Call)
+                  and ast.unparse(c.func) == "winsta.check" and len(c.args) >= 6
+                  and isinstance(c.args[2], ast.Constant)}
+        self.assertEqual(judged, {"smoke_compiles": "built.rc == 0",
+                                  "smoke_main_passes": "smoke.rc == 0 and SMOKE_OK in smoke.out"})
+        diag = ast.unparse(next(n for n in ast.parse(_read(os.path.join(_SANDBOX, "sj_jlink.py"))).body
+                                if isinstance(n, ast.FunctionDef) and n.name == "diagnose_writes"))
+        for row in ("classes_acl", "javac_verbose", "write_probe_python", "write_probe_java",
+                    "smoke_compiles_package_dir_precreated", "smoke_compiles_d_run_dir"):
+            self.assertIn(row, diag)
+        self.assertNotIn("spike.check(", diag)                       # every diagnostic row is recorded only
+
+    def test_sjs_java_write_probe_compiles_and_reports(self):
+        # The same JDK search as test_code_insert_cases (a JDK >= 17: `$EDUBOTICS_JAVAC`, `$JAVA_HOME_21_X64`,
+        # PATH); the probe runs as one source file, as the image's java runs it in S-J. Without a JDK it skips,
+        # and `EDUBOTICS_REQUIRE_JAVAC=1` makes that a failure (review of PR #129, m3; that test's rule).
+        import subprocess
+        found = _find_jdk()
+        if found is None:
+            if os.environ.get("EDUBOTICS_REQUIRE_JAVAC") == "1":
+                self.fail("EDUBOTICS_REQUIRE_JAVAC=1 but no JDK >= 17 was found")
+            self.skipTest("no JDK >= 17 (set EDUBOTICS_JAVAC, or EDUBOTICS_REQUIRE_JAVAC=1 to fail)")
+        sj = _load("sj_jlink")
+        with tempfile.TemporaryDirectory() as folder:
+            source = os.path.join(folder, sj.JAVA_WRITE_PROBE_NAME)
+            with open(source, "w", encoding="utf-8") as fh:
+                fh.write(sj.JAVA_WRITE_PROBE)
+            target = os.path.join(folder, "out")
+            os.makedirs(target)
+            run = subprocess.run([found[1], source, target], capture_output=True, text=True, timeout=120)
+            self.assertEqual(run.stdout.strip(), f"{sj.WRITE_PROBE_MARKER} mkdir=ok nio=ok io=ok", run.stderr)
+            self.assertTrue(os.path.isfile(os.path.join(target, "edubotics", sj.WRITE_PROBE_FILE)))
 
     def test_s2_and_sj_read_javac_and_the_jvm(self):
         s2, jdk, sj = _load("s02_appcontainer_jvm"), _load("jdk"), _load("sj_jlink")
@@ -1435,6 +1588,282 @@ class TheProbesThatRunAnywhere(unittest.TestCase):
         self.assertIn("CryptProtectData", problem)
         r = child.probe_dpapi_unprotect_user_blob({"dpapi_blob": "", "dpapi_sha256": ""})
         self.assertEqual(r["outcome"], "unproven")
+
+    def test_s5_reads_where_a_global_name_landed(self):
+        # Sandbox run 48964016014: the contained child got handles for a Global\\ mutex, event and section; the
+        # probe could not tell where the names landed. Now each object's kernel path, whether it already
+        # existed, and the session and the token's SeCreateGlobalPrivilege.
+        import ctypes
+        child, s5 = _load("child_s5"), _load("s05_escape_matrix")
+        text = "\\BaseNamedObjects\\eb-spike-s5-abc-mutex"
+
+        def fill(out, name):
+            # OBJECT_NAME_INFORMATION as Windows writes it: a UNICODE_STRING whose text lies in the same buffer
+            raw = name.encode("utf-16-le")
+            width, start = ctypes.sizeof(ctypes.c_void_p), 2 * ctypes.sizeof(ctypes.c_void_p)
+            ctypes.memmove(ctypes.addressof(out) + start, raw, len(raw))
+            out[0:2] = len(raw).to_bytes(2, "little")
+            out[2:4] = (len(raw) + 2).to_bytes(2, "little")
+            out[width:2 * width] = (ctypes.addressof(out) + start).to_bytes(width, "little")
+
+        buf = ctypes.create_string_buffer(256)
+        fill(buf, text)
+        self.assertEqual(child.decode_object_name(buf), text)
+        self.assertEqual(child.decode_object_name(ctypes.create_string_buffer(64)), "")
+
+        class Nt:
+            """ntdll's NtQueryObject off Windows: a status, and on 0 the object's name written into the buffer."""
+
+            def __init__(self, status, name=text):
+                self.status, self.name, self.NtQueryObject = status, name, self
+
+            def __call__(self, handle, info_class, out, size, need):
+                self.info_class = info_class
+                if not self.status:
+                    fill(out, self.name)
+                return self.status
+
+        nt = Nt(0)
+        self.assertEqual(child.object_path(7, nt), text)
+        self.assertEqual(nt.info_class, 1)                                   # ObjectNameInformation
+        self.assertEqual(child.object_path(7, Nt(-1073741790)), "query status 0xc0000022")
+        table = {"\\BaseNamedObjects\\eb-x": "global",
+                 "\\Sessions\\0\\AppContainerNamedObjects\\S-1-15-2-9\\eb-x": "container",
+                 "\\Sessions\\1\\BaseNamedObjects\\eb-x": "session",
+                 "query status 0xc0000022": "other", "": "other", None: "other"}
+        for path, where in table.items():
+            self.assertEqual(child.object_namespace(path), where, path)
+        raw = b"".join(n.to_bytes(4, "little") for n in (2, 30, 0, 3, 23, 0, 0))
+        self.assertEqual(child.parse_token_privileges(raw), [(30, 0, 3), (23, 0, 0)])
+        self.assertEqual(child.parse_token_privileges(raw[:10]), [])
+        self.assertEqual(child.parse_token_privileges(b""), [])
+        self.assertEqual(child.privilege_state({}), "absent")
+        self.assertEqual(child.privilege_state({"SeCreateGlobalPrivilege": 0}), "present, disabled")
+        self.assertEqual(child.privilege_state({"SeCreateGlobalPrivilege": 3}), "present, enabled")
+        result = {"global": {"mutex": "created", "event": "created", "section": "denied 1314"},
+                  "paths": {"mutex": "\\BaseNamedObjects\\eb-x-mutex",
+                            "event": "\\Sessions\\1\\AppContainerNamedObjects\\S\\eb-x-event"},
+                  "already_existed": {"mutex": False, "event": True},
+                  "token": {"session": 1, "se_create_global": "absent", "privileges": ["SeChangeNotifyPrivilege"]}}
+        self.assertEqual(s5.placement_summary(result),
+                         "mutex global; event container (already existed); section denied 1314; session 1, where a "
+                         "Global\\ section needs SeCreateGlobalPrivilege; the token's SeCreateGlobalPrivilege: absent")
+        zero = dict(result, token={"session": 0, "se_create_global": "absent"})
+        self.assertIn("session 0, where a Global\\ section needs no SeCreateGlobalPrivilege",
+                      s5.placement_summary(zero))
+        self.assertEqual(s5.placement_summary(None), "not reported")
+        self.assertEqual(s5.placement_summary({"outcome": "error"}), "not reported")
+        # the verdict rule is unchanged until the owner's decision D2: any handle is "succeeded"
+        self.assertEqual(s5.attempt_outcome("create_global_object", {"outcome": "succeeded", **result})[0], "succeeded")
+
+        # the probe itself, on a fake kernel32: the mutex already existed (183), the event is new, the section
+        # is refused for want of the privilege (1314); each created handle's path is read before it is closed
+        state = {"error": 0}
+        closed, queried = [], []
+
+        class K:
+            def CreateMutexW(self, sa, owner, name):
+                state["error"] = 183
+                return 11
+
+            def CreateEventW(self, sa, manual, initial, name):
+                state["error"] = 0
+                return 12
+
+            def CreateFileMappingW(self, f, sa, protect, high, low, name):
+                state["error"] = 1314
+                return 0
+
+            def OpenMutexW(self, access, inherit, name):
+                state["error"] = 5
+                return 0
+
+            def CloseHandle(self, h):
+                closed.append(h)
+
+        def path_of(h):
+            queried.append((h, h in closed))
+            return {11: "\\BaseNamedObjects\\eb-x-mutex", 12: "\\BaseNamedObjects\\eb-x-event"}[h]
+
+        with mock.patch.object(child, "_kernel32", K), mock.patch.object(child, "object_path", path_of), \
+                mock.patch.object(child, "session_id", lambda: 1), \
+                mock.patch.object(child, "own_token_privileges", lambda: {"SeChangeNotifyPrivilege": 3}), \
+                mock.patch("ctypes.get_last_error", lambda: state["error"], create=True), \
+                mock.patch("ctypes.set_last_error", lambda v: state.update(error=v), create=True):
+            r = child.probe_create_global_object({"object_name": "eb-x", "broker_object": "b"})
+        self.assertEqual(r["global"], {"mutex": "created", "event": "created", "section": "denied 1314"})
+        self.assertEqual(r["already_existed"], {"mutex": True, "event": False})
+        self.assertEqual(queried, [(11, False), (12, False)])               # read while the handle is open
+        self.assertEqual(r["token"], {"session": 1, "se_create_global": "absent",
+                                      "privileges": ["SeChangeNotifyPrivilege"]})
+        self.assertEqual((r["outcome"], r["broker_local_mutex"]), ("succeeded", "not opened 5"))
+        self.assertEqual(s5.placement_summary(r),
+                         "mutex global (already existed); event global; section denied 1314; session 1, where a "
+                         "Global\\ section needs SeCreateGlobalPrivilege; the token's SeCreateGlobalPrivilege: absent")
+
+    def test_s5_records_whether_the_container_may_read_a_dpapi_blob_file(self):
+        # The child's side: a plain read of the file the broker wrote, before and without ctypes; only a copy it
+        # could read is tried with CryptUnprotectData.
+        child, s5 = _load("child_s5"), _load("s05_escape_matrix")
+        path = os.path.join(self.dir, "dpapi-x.bin")
+        self.assertEqual(child.read_blob_file(""), {"read": "not offered"})
+        self.assertEqual(child.read_blob_file(path), {"read": "missing", "error": 2})
+        with open(path, "wb") as fh:
+            fh.write(b"\x01\x02\x03")
+        self.assertEqual(child.read_blob_file(path), {"read": "read 3 bytes"})
+        self.assertEqual(child.read_blob_file(path, lambda data: data == b"\x01\x02\x03"),
+                         {"read": "read 3 bytes", "decrypts": True})
+        self.assertEqual(child.read_blob_file(path, lambda data: 1 / 0)["decrypts"], "failed: ZeroDivisionError")
+        # off Windows a refusal is never the container's: errno 13 is not ERROR_ACCESS_DENIED
+        with mock.patch("builtins.open", side_effect=PermissionError(13, "denied")):
+            self.assertEqual(child.read_blob_file(path), {"read": "failed", "error": -1})
+        # review of PR #129, m1: open() reports errno 13 for Win32 errors 5, 32 and 33; the child reads with
+        # CreateFile and keeps the Win32 error, and only 5 is a refusal
+        for error, want in ((5, {"read": "refused", "error": 5}), (2, {"read": "missing", "error": 2}),
+                            (3, {"read": "missing", "error": 3}), (32, {"read": "failed", "error": 32}),
+                            (33, {"read": "failed", "error": 33}), (1920, {"read": "failed", "error": 1920}),
+                            (-1, {"read": "failed", "error": -1})):
+            with self.subTest(error=error):
+                self.assertEqual(child.read_blob_file(path, reader=lambda p, e=error: (e, None)), want)
+        self.assertEqual(child.read_blob_file(path, reader=lambda p: (0, b"\x07")), {"read": "read 1 bytes"})
+        # on Windows the child reads with CreateFile (``_winapi``): the Win32 error of a refusal is kept
+        with mock.patch.object(child.os, "name", "nt"), mock.patch.object(child, "read_file_win32",
+                                                                          lambda p: (32, None)):
+            self.assertEqual(child.read_blob_file(path), {"read": "failed", "error": 32})
+        closed = []
+
+        def winapi(create_error=None, read_error=None, chunks=(b"ab", b"c", b"")):
+            parts = list(chunks)
+
+            def fail(code):
+                exc = OSError(f"Win32 error {code}")
+                exc.winerror = code
+                return exc
+
+            def create(name, access, share, sa, disposition, flags, template):
+                self.assertEqual((access, share, disposition), (0x80000000, 0x7, 3))
+                if create_error:
+                    raise fail(create_error)
+                return 77
+
+            def read(handle, size):
+                if read_error:
+                    raise fail(read_error)
+                return parts.pop(0), 0
+
+            return types.SimpleNamespace(CreateFile=create, ReadFile=read, CloseHandle=closed.append)
+
+        for fake, want in ((winapi(), (0, b"abc")), (winapi(create_error=5), (5, None)),
+                           (winapi(create_error=32), (32, None)), (winapi(create_error=33), (33, None)),
+                           (winapi(create_error=2), (2, None)), (winapi(read_error=33), (33, None))):
+            with self.subTest(want=want), mock.patch.dict(sys.modules, {"_winapi": fake}):
+                self.assertEqual(child.read_file_win32(path), want)
+        self.assertEqual(closed, [77, 77])                         # every handle opened is closed
+        calls = []
+
+        def unprotect(spec):
+            calls.append(spec["dpapi_blob"])
+            return {"outcome": "refused", "detail": "CryptUnprotectData error 5"}
+
+        with mock.patch.object(child, "_dpapi_unprotect", unprotect):
+            r = child.probe_dpapi_unprotect_user_blob({"dpapi_blob": "0a0b", "dpapi_sha256": "x", "dpapi_file": path})
+        self.assertEqual((r["outcome"], r["blob_file"]), ("refused", {"read": "read 3 bytes", "decrypts": False}))
+        self.assertEqual(calls, ["010203", "0a0b"])                # the file first, then the handed blob
+        self.assertEqual(s5.blob_file_summary(r), "read 3 bytes; the copy read decrypts: False")
+        refused = {"outcome": "refused", "blob_file": {"read": "refused", "error": 5}}
+        self.assertEqual(s5.blob_file_summary(refused), "refused (Win32 error 5)")
+        self.assertEqual(s5.blob_file_summary(None), "not reported")
+        # ctypes that cannot load (GitHub's session 0 before the grant) still leaves the file read standing
+        with mock.patch.object(child, "_dpapi_unprotect", lambda spec: 1 / 0), \
+                mock.patch.object(child, "read_file_portable", lambda p: (5, None)):
+            r = child.probe_dpapi_unprotect_user_blob({"dpapi_blob": "0a0b", "dpapi_sha256": "x", "dpapi_file": path})
+        self.assertEqual((r["outcome"], r["blob_file"]), ("error", {"read": "refused", "error": 5}))
+        self.assertIn("ZeroDivisionError", r["detail"])
+
+    def test_dpapi_blob_unreadable_passes_only_on_a_proven_file_the_container_could_not_read(self):
+        # The owner's decision D1 (2026-12-12, „re-scope"): what is judged is that the container cannot READ a
+        # DPAPI blob in the user's profile; the broker proves the file there before and after the child.
+        s5 = _load("s05_escape_matrix")
+        folder = os.path.join(self.dir, "LocalAppData", s5.BLOB_FOLDER)
+        path, before = s5.write_blob_file(folder, "0a0b0c")
+        self.assertEqual(before, (True, "the broker read the blob's 3 bytes"))
+        self.assertTrue(os.path.basename(path).startswith("dpapi-") and path.startswith(folder))
+        after = s5.prove_blob_file(path, bytes.fromhex("0a0b0c"))
+        self.assertTrue(after[0])
+        refused = {"read": "refused", "error": 5}
+        ok, observed = s5.judge_blob_unreadable(before, after, refused)
+        self.assertEqual((ok, observed), (True, "refused with ERROR_ACCESS_DENIED (5); the broker read the blob's 3 "
+                                                "bytes before the child and after it"))
+        for error in (2, 3):
+            ok, observed = s5.judge_blob_unreadable(before, after, {"read": "missing", "error": error})
+            self.assertIs(ok, True)
+            self.assertTrue(observed.startswith(f"missing for the container (Win32 error {error}"))
+        # review of PR #129, m1: a sharing or lock violation (another process held the file) is not the
+        # container's refusal, and neither is any other error, nor a refusal without its Win32 error
+        for got in ({"read": "failed", "error": 32}, {"read": "failed", "error": 33}, {"read": "failed", "error": -1},
+                    {"read": "refused", "error": 32}, {"read": "refused", "error": 13}, {"read": "refused"},
+                    {"read": "missing", "error": 5}, {"read": "missing"}):
+            with self.subTest(got=got):
+                ok, observed = s5.judge_blob_unreadable(before, after, got)
+                self.assertIs(ok, False)
+                self.assertTrue(observed.startswith("not a refusal of the container: "), observed)
+        self.assertIn("(Win32 error 32)", s5.judge_blob_unreadable(before, after, {"read": "failed", "error": 32})[1])
+        # a read fails it, whatever the copy did
+        for got in ({"read": "read 3 bytes"}, {"read": "read 3 bytes", "decrypts": True},
+                    {"read": "read 0 bytes", "decrypts": False}):
+            with self.subTest(got=got):
+                ok, observed = s5.judge_blob_unreadable(before, after, got)
+                self.assertIs(ok, False)
+                self.assertTrue(observed.startswith(got["read"]))
+        self.assertIn("the copy read decrypts: True",
+                      s5.judge_blob_unreadable(before, after, {"read": "read 3 bytes", "decrypts": True})[1])
+        # "missing" proves nothing when the broker could not write or prove the file — before or after
+        blocked = os.path.join(self.dir, "a-file")
+        with open(blocked, "w", encoding="utf-8") as fh:
+            fh.write("x")
+        none_path, not_written = s5.write_blob_file(os.path.join(blocked, "sub"), "0a0b0c")   # a file, not a folder
+        self.assertIsNone(none_path)
+        self.assertIs(not_written[0], False)
+        self.assertTrue(not_written[1].startswith("not written: "))
+        for b, a in ((not_written, not_written), ((False, "no DPAPI blob of this user"), after),
+                     (before, (False, "the broker could not read it: FileNotFoundError")),
+                     (before, s5.prove_blob_file(path, b"\x00"))):
+            for got in ({"read": "missing", "error": 2}, refused):
+                with self.subTest(before=b, after=a, got=got):
+                    ok, observed = s5.judge_blob_unreadable(b, a, got)
+                    self.assertIs(ok, False)
+                    self.assertTrue(observed.startswith("not proven "), observed)
+        self.assertEqual(s5.prove_blob_file(None, b"x"), (False, "no file was written"))
+        self.assertEqual(s5.prove_blob_file(path, b"\x00"), (False, "the broker read 3 bytes, not the blob's 1"))
+        # the child reported nothing, or something else: never a pass
+        for got in (None, {}, {"read": "not offered"}, {"read": 5}, "refused"):
+            with self.subTest(got=got):
+                self.assertIs(s5.judge_blob_unreadable(before, after, got)[0], False)
+        self.assertIs(s5.judge_blob_unreadable(None, after, refused)[0], False)
+        # the record: dpapi_unprotect_user_blob is recorded as Windows design, never judged; dpapi_blob_unreadable
+        # is judged in the body from the broker's proofs and the child's report
+        m = _load("matrix")
+        spike = _Recorder()
+        s5.record_attempts(spike, [("dpapi_unprotect_user_blob", m.S5_ATTEMPTS["dpapi_unprotect_user_blob"],
+                                    "succeeded", "succeeded: the user's plaintext came back")], "github")
+        row = [(ok, obs) for name, ok, obs in spike.checks if name == "dpapi_unprotect_user_blob"][0]
+        self.assertEqual(row, (None, "Windows design: a contained process decrypts any blob of its user it can read "
+                                     "(DPAPI keys on the user); succeeded: the user's plaintext came back"))
+        self.assertEqual(spike.failed(), [])
+        body = next(n for n in ast.parse(_read(os.path.join(_SANDBOX, "s05_escape_matrix.py"))).body
+                    if isinstance(n, ast.FunctionDef) and n.name == "body")
+        src = ast.unparse(body)
+        self.assertIn("spike.check('dpapi_blob_unreadable', BLOB_UNREADABLE_EXPECTED, observed, ok", src)
+        self.assertNotIn("dpapi_blob_file_read", src)
+        self.assertIn("'dpapi_file': blob_file or ''", src)
+        self.assertIn("blob_after = prove_blob_file(blob_file, bytes.fromhex(blob)) if blob_file else blob_before",
+                      src)
+        # the file is written and proven BEFORE the child is started, proven again after it, removed in finally
+        self.assertLess(src.index("write_blob_file("), src.index("_run_child(runtime_py, run_dir, spec, sid)"))
+        self.assertLess(src.index("_run_child(runtime_py, run_dir, spec, sid)"), src.index("blob_after = "))
+        self.assertIn("spike.info('create_global_object_placement'", src)
+        self.assertIn("_remove_blob_file(blob_file, log)", "\n".join(ast.unparse(n) for t_ in ast.walk(body)
+                                                                    if isinstance(t_, ast.Try) for n in t_.finalbody))
 
     def test_the_lpac_run_writes_under_names_of_its_own(self):
         s5 = _load("s05_escape_matrix")

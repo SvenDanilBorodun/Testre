@@ -1796,6 +1796,10 @@ jobs:
       # test_native_rail_fixture.py: every float of the rail fixture bit-equal (C4-0R
       # acceptance 1); exactly 1 makes one that is not fail.
       EDUBOTICS_REQUIRE_EXACT_RAIL_FIXTURE: "1"
+      # test_native_spikes_sandbox.py's Java write probe needs a JDK >= 17
+      # ($JAVA_HOME_21_X64 on ubuntu-latest); exactly 1 makes a lost JDK fail
+      # instead of skipping, as in python-tests (owner, 2026-12-12).
+      EDUBOTICS_REQUIRE_JAVAC: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:

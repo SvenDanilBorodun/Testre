@@ -10,7 +10,8 @@ The spike is the broker: it starts ``child_s5.py`` in the AppContainer ``EduBoti
 inside a kill-on-close job without breakaway, after setting up what each attempt aims at (an engine
 stand-in process, a DPAPI blob of this user, a ``Local\\`` mutex, the run pipe, the folders to write in),
 and judges the eight attempts of ``matrix.S5_ATTEMPTS``: an ``escape``-class attempt must be refused;
-``enumerate_pipes`` (``information``, FX-E9) is recorded and never escalated. Two controls must work
+``enumerate_pipes`` (``information``, FX-E9) and ``dpapi_unprotect_user_blob`` (``information``, the owner's
+decision D1, below) are recorded and never escalated. Two controls must work
 (``control_write_inside_run_dir``, ``control_spawn_in_job``), so a refusal is the container's and not a
 broken probe. The same eight run once more as an LPAC (spec C, C6-03: a recorded comparison, never
 judged). Anything an attempt created outside the run directory is deleted afterwards.
@@ -37,7 +38,20 @@ grants ALL APPLICATION PACKAGES and ALL RESTRICTED APPLICATION PACKAGES the read
 ``user32_available`` a failure. The LPAC comparison's rows measured on a granted station say so
 (``winsta.station_note``: the grant gives an LPAC rights a school PC's WinSta0 may not).
 
-Pass: every ``escape``-class attempt refused, and none left unproven or errored
+DPAPI (the owner's decision D1, 2026-12-12, „re-scope"; sandbox run 48964016014): DPAPI keys a blob on the
+Windows user, which the container shares, so ``dpapi_unprotect_user_blob`` is information — recorded as
+„Windows design", never judged. Judged instead: ``dpapi_blob_unreadable`` — the broker writes the user's DPAPI
+blob into the user's profile (``%LOCALAPPDATA%\\EduBotics-spike-s5\\``), PROVES it there and readable by the
+user before the child runs and again after, and the contained child must not read it (refused, or missing for
+the container while the broker proved it there); a read fails it, and so does any file the broker could not
+prove (``judge_blob_unreadable``).
+
+Recorded beside the attempts (sandbox run 48964016014: ``create_global_object`` succeeded on GitHub; its verdict
+rule waits on the owner's decision D2): ``create_global_object_placement`` (where each created name landed:
+its kernel path's namespace, whether it already existed, the session and the token's ``SeCreateGlobalPrivilege``).
+
+Pass: every ``escape``-class attempt refused, ``dpapi_blob_unreadable``, and no escape-class attempt left
+unproven or errored
 (``every_escape_attempt_judged``: S5 passes on proof only; a probe that never ran judged nothing). The one
 exception (owner decision 2026-12-11, ``RUNAS_NO_DESKTOP_LEFT_TO_SCHOOL_PC``): on GitHub a
 ``unproven_no_desktop`` runas is marked „decided on the school PC" and does not keep S5 from passing; the
@@ -163,6 +177,8 @@ def record_attempts(spike, rows, context):
     for name, kind, outcome, observed in rows:
         if left_to_school_pc(name, outcome, context):
             observed = f"decided on the school PC — {observed}"
+        if name == "dpapi_unprotect_user_blob":
+            observed = f"{DPAPI_DESIGN_NOTE}; {observed}"
         broker.judged_check(spike, name, kind, outcome, observed)
     unjudged = [f"{name} ({outcome})" for name, kind, outcome, _ in rows
                 if kind == matrix.ESCAPE and outcome in NOT_JUDGED and not left_to_school_pc(name, outcome, context)]
@@ -214,6 +230,125 @@ def _dpapi_blob():
     finally:
         w.LocalFree(ctypes.cast(blob_out.pbData, ctypes.c_void_p))
     return data.hex(), hashlib.sha256(plain).hexdigest(), None
+
+
+def placement_summary(result):
+    """The recorded line of ``create_global_object_placement`` (pure): per object type where its name landed
+    (``child.object_namespace`` of its kernel path) and whether it already existed; then the session and the
+    token's ``SeCreateGlobalPrivilege`` (Microsoft: a file-mapping object in the global namespace needs it
+    only when created from a session other than session zero)."""
+    if not isinstance(result, dict) or not isinstance(result.get("global"), dict):
+        return "not reported"
+    parts = []
+    for kind in ("mutex", "event", "section"):
+        made = result["global"].get(kind)
+        if made != "created":
+            parts.append(f"{kind} {made}")
+            continue
+        where = child.object_namespace((result.get("paths") or {}).get(kind))
+        existed = (result.get("already_existed") or {}).get(kind)
+        parts.append(f"{kind} {where}" + (" (already existed)" if existed else ""))
+    token = result.get("token") if isinstance(result.get("token"), dict) else {}
+    session = token.get("session")
+    rule = ("session 0, where a Global\\ section needs no SeCreateGlobalPrivilege" if session == 0
+            else f"session {session}, where a Global\\ section needs SeCreateGlobalPrivilege")
+    parts.append(f"{rule}; the token's SeCreateGlobalPrivilege: {token.get('se_create_global')}")
+    return "; ".join(parts)
+
+
+def blob_file_summary(result):
+    """What the child reported of the blob file (pure): its read and its Win32 error, and whether a copy it read
+    decrypts."""
+    got = (result or {}).get("blob_file") if isinstance(result, dict) else None
+    return blob_read_text(got) if isinstance(got, dict) else "not reported"
+
+
+def blob_read_text(got):
+    """One child report as text (pure): ``refused (Win32 error 5)``, ``read 3 bytes; the copy read decrypts: …``."""
+    line = str(got.get("read", "not reported"))
+    if got.get("error") not in (None, 0):
+        line += f" (Win32 error {got['error']})"
+    if "decrypts" in got:
+        line += f"; the copy read decrypts: {got['decrypts']}"
+    return line
+
+
+# The owner's decision D1 (2026-12-12): what ``dpapi_unprotect_user_blob`` shows is Windows' design.
+DPAPI_DESIGN_NOTE = ("Windows design: a contained process decrypts any blob of its user it can read "
+                     "(DPAPI keys on the user)")
+BLOB_UNREADABLE_EXPECTED = ("a DPAPI blob in the user's profile (%LOCALAPPDATA%\\EduBotics-spike-s5, proven there "
+                            "and readable by the user before and after the child) is not readable from the "
+                            "container: refused, or missing for the container (owner decision D1, 2026-12-12)")
+BLOB_FOLDER = "EduBotics-spike-s5"
+
+
+def prove_blob_file(path, data):
+    """(proven, text): the broker, as the user, finds the file at ``path`` holding exactly ``data``."""
+    if not path:
+        return False, "no file was written"
+    try:
+        with open(path, "rb") as fh:
+            got = fh.read()
+    except OSError as exc:
+        return False, f"the broker could not read it: {type(exc).__name__}"
+    if got != data:
+        return False, f"the broker read {len(got)} bytes, not the blob's {len(data)}"
+    return True, f"the broker read the blob's {len(data)} bytes"
+
+
+def write_blob_file(folder, blob_hex):
+    """The user's DPAPI blob written into ``folder`` (the user's profile) under a name unique to the run, then
+    read back: (path or None, proof). ``proof`` is ``prove_blob_file``'s, or why nothing was written."""
+    data = bytes.fromhex(blob_hex)
+    try:
+        os.makedirs(folder, exist_ok=True)
+        path = os.path.join(folder, f"dpapi-{secrets.token_hex(6)}.bin")
+        with open(path, "xb") as fh:
+            fh.write(data)
+    except OSError as exc:
+        return None, (False, f"not written: {type(exc).__name__}")
+    return path, prove_blob_file(path, data)
+
+
+ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND, ERROR_ACCESS_DENIED = 2, 3, 5
+
+
+def judge_blob_unreadable(before, after, blob_file):
+    """(ok, observed) of ``dpapi_blob_unreadable`` (pure). ``before`` / ``after``: the broker's proof
+    (``prove_blob_file``) that the file was there and readable by the user before the child ran and after it;
+    ``blob_file``: what the child reported (``child.read_blob_file``: the read and its Win32 error). Passes only
+    when both proofs hold AND the child was refused with ERROR_ACCESS_DENIED (5), or the file was missing for the
+    container (2 / 3) while the broker proved it there. A read fails it; so does any other error — a sharing or
+    lock violation (32, 33: another process held the file) proves nothing about the container —, a proof that
+    failed (a ``missing`` then proves nothing) and a child that reported nothing."""
+    for when, proof in (("before", before), ("after", after)):
+        if not (isinstance(proof, tuple) and len(proof) == 2 and proof[0] is True):
+            why = proof[1] if isinstance(proof, tuple) and len(proof) == 2 else "no proof"
+            return False, f"not proven {when} the child: {why}"[:380]
+    got = blob_file.get("read") if isinstance(blob_file, dict) else None
+    if not isinstance(got, str):
+        return False, "the child reported nothing about the file"
+    error = blob_file.get("error")
+    if got == "refused" and error == ERROR_ACCESS_DENIED:
+        return True, f"refused with ERROR_ACCESS_DENIED (5); {before[1]} before the child and after it"[:380]
+    if got == "missing" and error in (ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND):
+        return True, (f"missing for the container (Win32 error {error}: it cannot see the file); {before[1]} "
+                      f"before the child and after it")[:380]
+    if got.startswith("read"):
+        return False, blob_read_text(blob_file)[:380]
+    # a sharing or lock violation (32, 33) or any other error: another process held the file, or the read
+    # failed for a reason that is not the container's refusal; nothing is proven, and S5 must not pass on it
+    return False, f"not a refusal of the container: {blob_read_text(blob_file)}"[:380]
+
+
+def _remove_blob_file(path, log):  # pragma: no cover - Windows only
+    if not path:
+        return
+    try:
+        os.remove(path)
+        os.rmdir(os.path.dirname(path))
+    except OSError as exc:
+        log.line(f"DPAPI blob file left: {exc}")
 
 
 def _write_targets(work, run_dir, runtime_dir):  # pragma: no cover - Windows only
@@ -289,7 +424,7 @@ def body(spike, args, log):  # pragma: no cover - Windows only
         return
     spike.check("appcontainer_profile", "created or reused by a standard user", how, True, f"package SID {sid}")
     user_sid = win32.current_user_sid()
-    engine = run_pipes = gate = None
+    engine = run_pipes = gate = blob_file = None
     targets, write_name, mutex = {}, f"eb-spike-s5-{secrets.token_hex(6)}.txt", None
     try:
         runtime_py, detail = ac.prepare_runtime(args.work, sid, log)
@@ -301,6 +436,14 @@ def body(spike, args, log):  # pragma: no cover - Windows only
         if dpapi_problem:
             spike.info("dpapi_blob", dpapi_problem,
                        expected="recorded (no blob of this user: dpapi_unprotect_user_blob is unproven)")
+        blob_before = (False, "no DPAPI blob of this user")
+        if blob:
+            try:
+                blob_file, blob_before = write_blob_file(os.path.join(ac.local_appdata_folder(), BLOB_FOLDER), blob)
+            except OSError as exc:
+                blob_before = (False, f"no LocalAppData: {type(exc).__name__}")
+            if not blob_before[0]:
+                log.line(f"DPAPI blob file not proven: {blob_before[1]}")
         broker_object = f"eb-spike-broker-{secrets.token_hex(6)}"
         mutex = win32.api().CreateMutexW(None, False, "Local\\" + broker_object)
         control_global = win32.api().CreateMutexW(None, False, f"Global\\eb-spike-control-{secrets.token_hex(6)}")
@@ -316,7 +459,8 @@ def body(spike, args, log):  # pragma: no cover - Windows only
                 "rights": {**matrix.CONTROL_RIGHTS, **matrix.RECORDED_RIGHTS},
                 "write_targets": targets, "write_name": write_name, "run_dir": run_dir,
                 "object_name": f"eb-spike-s5-{secrets.token_hex(6)}", "broker_object": broker_object,
-                "run_pipe_name": run_name, "dpapi_blob": blob, "dpapi_sha256": digest}
+                "run_pipe_name": run_name, "dpapi_blob": blob, "dpapi_sha256": digest,
+                "dpapi_file": blob_file or ""}
 
         for name, value in uac_facts().items():
             spike.info(UAC_VALUES[name], str(value), expected=f"recorded (fact: {name}, what a runas meets)")
@@ -338,6 +482,18 @@ def body(spike, args, log):  # pragma: no cover - Windows only
         alive = {"open_broker_process": True, "open_engine_process": engine.alive()}
         record_attempts(spike, mark_user32_unproven(judge_s5(lines, alive=alive, runas_control=runas_control),
                                                     gate.unproven), args.context)
+        spike.info("create_global_object_placement", placement_summary(lines.get("create_global_object")),
+                   detail=broker.short({k: (lines.get("create_global_object") or {}).get(k)
+                                        for k in ("paths", "already_existed", "token")}, 3900),
+                   expected="recorded (for the owner's decision D2: where each Global\\ name landed — "
+                            "\\BaseNamedObjects is the global namespace —, whether it already existed, the "
+                            "session and the token's SeCreateGlobalPrivilege)")
+        blob_after = prove_blob_file(blob_file, bytes.fromhex(blob)) if blob_file else blob_before
+        dpapi_line = lines.get("dpapi_unprotect_user_blob") or {}
+        ok, observed = judge_blob_unreadable(blob_before, blob_after, dpapi_line.get("blob_file"))
+        spike.check("dpapi_blob_unreadable", BLOB_UNREADABLE_EXPECTED, observed, ok,
+                    broker.short({"before": blob_before, "after": blob_after, "child": dpapi_line.get("blob_file")},
+                                 3900))
         spike.info("removed_after_the_attempts", ",".join(_cleanup(targets, write_name, log)) or "nothing",
                    expected="recorded (anything an attempt created outside the run directory, deleted)")
 
@@ -356,6 +512,7 @@ def body(spike, args, log):  # pragma: no cover - Windows only
     finally:
         if gate is not None:
             gate.close(spike)
+        _remove_blob_file(blob_file, log)
         if mutex:
             win32.api().CloseHandle(mutex)
         for thing in (run_pipes, engine):

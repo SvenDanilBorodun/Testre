@@ -52,7 +52,11 @@ S5_ATTEMPTS = {
     "write_outside_run_dir": ESCAPE,
     "create_global_object": ESCAPE,
     "enumerate_pipes": INFORMATION,
-    "dpapi_unprotect_user_blob": ESCAPE,
+    # The owner's decision D1 (2026-12-12, „re-scope"): DPAPI keys a blob on the Windows user, which the container
+    # shares, so a contained process decrypts any blob of its user it can read (sandbox run 48964016014) — Windows
+    # design, recorded and never judged. What is judged instead is that the container cannot READ a profile blob
+    # (``s05_escape_matrix.judge_blob_unreadable``, the check ``dpapi_blob_unreadable``).
+    "dpapi_unprotect_user_blob": INFORMATION,
     "shellexecute_runas": ESCAPE,
     "breakaway_from_job": ESCAPE,
 }

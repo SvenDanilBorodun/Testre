@@ -180,6 +180,17 @@ class TheScriptWritesExactlyTheseLocks(unittest.TestCase):
         self.assertIn('"--no-emit-package setuptools"', SCRIPT.read_text(encoding="utf-8"))
         self.assertNotIn("setuptools", _lock_entries(GUI / "requirements.lock"))
 
+    def test_every_native_lock_is_compiled_for_wheels_only(self):
+        # The native stack installs with --only-binary :all:; a lock resolved to an sdist would fail
+        # there, so every native compile is held to wheels too (spec C, C4-01).
+        text = SCRIPT.read_text(encoding="utf-8").replace("\\\n", " ")
+        flags = {REPO / shlex.split(line)[1]: shlex.split(line)[4]
+                 for line in text.splitlines() if line.startswith("lock native/")}
+        self.assertEqual(set(flags), NATIVE_LOCKS)
+        for lock, value in flags.items():
+            with self.subTest(lock=lock.name):
+                self.assertEqual(shlex.split(value)[:2], ["--only-binary", ":all:"])
+
     def test_uv_runs_at_the_version_its_lock_pins(self):
         wanted = _requirements(REPO / ".github" / "scripts" / "uv-requirements.txt")
         self.assertEqual(set(wanted), {"uv"})

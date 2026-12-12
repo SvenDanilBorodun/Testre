@@ -21,11 +21,11 @@ The node never frees its detector while it runs: it builds one Perception for it
 tests, however, build and drop many. Here, and only here, a Detector is freed in the order the
 AprilTag C examples use and the fix PRs propose: the detector first, then its families, each once.
 
-The registry (spec C, C4-01), ``native/tests/platform_skips.json``: the server suite also runs on
-the native stack, on Linux and on Windows (the two legs of ``.github/workflows/native-proof.yml``).
-What cannot pass on a platform yet is never skipped in its test file (acceptance 5) but is a
-registry entry — a module, the platforms, the reason and the package that closes it — of one of
-two kinds:
+The registry (spec C, C4-01), ``native/tests/platform_skips.json``, applies ONLY on the native stack:
+both legs of ``.github/workflows/native-proof.yml`` set ``EDUBOTICS_NATIVE_STACK=1`` (exactly ``1``);
+anywhere else (python-tests, the WSL images) the registry is not even read. What cannot pass on a
+native platform yet is never skipped in its test file (acceptance 5) but is a registry entry — a
+module, the platforms, the reason and the package that closes it — of one of two kinds:
 
 * ``raises``: the module cannot be imported there. It must fail to import with exactly that text
   and is then reported skipped; a module that imports after all is a collection error (the entry
@@ -33,17 +33,19 @@ two kinds:
 * ``tests``: these tests of the module (a name, ``Class::name``, or the base name of a
   parametrised test) are skipped there with the entry's reason.
 
-The run FAILS when the set of tests skipped for the platform differs from the registry: a listed
-test its module no longer holds fails as a test of its own, a ``raises`` module that imports fails
-its collection, and an entry whose module is gone fails the run. Under ``EDUBOTICS_REQUIRE_REGISTERED_SKIPS=1`` (both proof legs; exactly ``1``) any
-other skip fails the run too, unless it is an import that cannot be made (``pytest.importorskip``'s
-own reason): a proof that skipped proves nothing. The header names the detector's version.
+On the native stack the run FAILS when a listed test its module no longer holds (it fails as a
+test of its own), a ``raises`` module imports, or an entry's module is gone; when any other test
+skips, unless it is ``pytest.importorskip`` of a module the registry's ``import_skips`` names (ROS,
+which the native stack does not have); and when a ``must_run`` module the run was asked to cover ran
+no test (``test_chunk_engine_parity.py``, acceptance 3): a proof that skipped proves nothing. The
+header names the detector's version.
 """
 
 from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 from importlib import metadata
 from pathlib import Path
@@ -83,33 +85,41 @@ _install_safe_detector_destructor()
 
 
 # ---------------------------------------------------------------------------------------------
-# The platform-skip registry (see the module docstring).
+# The platform-skip registry (see the module docstring): only on the native stack.
 
 SERVER_ROOT = Path(__file__).resolve().parents[1]
 REGISTRY = SERVER_ROOT.parents[1] / 'native' / 'tests' / 'platform_skips.json'
-REQUIRE_REGISTERED_ENV = 'EDUBOTICS_REQUIRE_REGISTERED_SKIPS'
+NATIVE_STACK_ENV = 'EDUBOTICS_NATIVE_STACK'
+NATIVE = os.environ.get(NATIVE_STACK_ENV) == '1'
 _TAG = 'platform_skips.json[{}]: '
-_IMPORT_SKIP = 'could not import '   # pytest.importorskip's reason
+_IMPORT_SKIP = re.compile(r"could not import '([^']+)'")   # pytest.importorskip's reason
 
 
-def _load_registry() -> list:
+def _load_registry() -> dict:
+    if not NATIVE:
+        return {'entries': [], 'import_skips': {}, 'must_run': {}}
     if not REGISTRY.is_file():
-        if os.environ.get(REQUIRE_REGISTERED_ENV) == '1':
-            raise pytest.UsageError(f'{REQUIRE_REGISTERED_ENV}=1 but {REGISTRY} is missing')
-        return []
-    entries = json.loads(REGISTRY.read_text(encoding='utf-8'))['entries']
-    return [e for e in entries if sys.platform in e['platforms']]
+        raise pytest.UsageError(f'{NATIVE_STACK_ENV}=1 but {REGISTRY} is missing')
+    doc = json.loads(REGISTRY.read_text(encoding='utf-8'))
+    doc['entries'] = [e for e in doc['entries'] if sys.platform in e['platforms']]
+    return doc
 
 
-_ENTRIES = _load_registry()
+_REGISTRY = _load_registry()
+_ENTRIES = _REGISTRY['entries']
 _MODULE_ENTRIES = {e['module']: e for e in _ENTRIES if 'raises' in e}
 _TEST_ENTRIES = {f"{e['module']}::{t}": e for e in _ENTRIES for t in e.get('tests', ())}
+_IMPORT_SKIPS = _REGISTRY['import_skips']
+_MUST_RUN = _REGISTRY['must_run']
 _unregistered: list = []
+_ran: dict = {}
 _rootpath: list = []
+_asked: list = []
 
 
 def pytest_configure(config):
     _rootpath.append(config.rootpath)
+    _asked.extend(Path(config.invocation_params.dir, a.split('::', 1)[0]).resolve() for a in config.args)
 
 
 def _reason(entry: dict) -> str:
@@ -189,25 +199,33 @@ def _skip_reason(report) -> str:
     return message[len('Skipped: '):] if message.startswith('Skipped: ') else message
 
 
+def _file_of(nodeid: str) -> str:
+    root = Path(_rootpath[0]) if _rootpath else SERVER_ROOT
+    return _rel(root / nodeid.split('::', 1)[0])
+
+
 def _registered(nodeid: str) -> bool:
     """Is this test (or its module) a registry entry for this platform? A registered test may also
     skip by its own marker first (a `skipif` wins over the registry's `skip`)."""
     file, _, name = nodeid.partition('::')
-    file = _rel(_root_path() / file)
+    file = _file_of(nodeid)
     test = f'{file}::{name}'
     return file in _MODULE_ENTRIES or test in _TEST_ENTRIES or test.split('[', 1)[0] in _TEST_ENTRIES
 
 
-def _root_path() -> Path:
-    return Path(_rootpath[0]) if _rootpath else SERVER_ROOT
-
-
 def _judge(report) -> None:
+    if not NATIVE:
+        return
+    if getattr(report, 'when', None) == 'call' and report.outcome in ('passed', 'failed'):
+        file = _file_of(report.nodeid)
+        _ran[file] = _ran.get(file, 0) + 1
     if not report.skipped or hasattr(report, 'wasxfail'):
         return
     reason = _skip_reason(report)
-    if not (_registered(report.nodeid) or reason.startswith(_IMPORT_SKIP)):
-        _unregistered.append(f'{report.nodeid}: {reason}')
+    imported = _IMPORT_SKIP.match(reason)
+    if _registered(report.nodeid) or (imported and imported[1].split('.')[0] in _IMPORT_SKIPS):
+        return
+    _unregistered.append(f'{report.nodeid}: {reason}')
 
 
 def pytest_collectreport(report):
@@ -218,11 +236,19 @@ def pytest_runtest_logreport(report):
     _judge(report)
 
 
+def _asked_for(module: str) -> bool:
+    path = (SERVER_ROOT / module).resolve()
+    return any(path == asked or asked in path.parents for asked in _asked)
+
+
 def _problems() -> list:
+    if not NATIVE:
+        return []
     found = [f"platform_skips.json names {e['module']} for {sys.platform}, and there is no such file"
              for e in _ENTRIES if not (SERVER_ROOT / e['module']).is_file()]
-    if os.environ.get(REQUIRE_REGISTERED_ENV) == '1':
-        found += [f'skipped without a platform_skips.json entry: {s}' for s in _unregistered]
+    found += [f'skipped without a platform_skips.json entry: {s}' for s in _unregistered]
+    found += [f'{module} must run on the native stack ({why}), and no test of it ran'
+              for module, why in sorted(_MUST_RUN.items()) if _asked_for(module) and not _ran.get(module)]
     return found
 
 
@@ -246,5 +272,6 @@ def pytest_report_header(config):
         detector = metadata.version('pupil-apriltags')
     except metadata.PackageNotFoundError:
         detector = 'not installed'
-    return [f'pupil_apriltags: {detector}',
-            f'platform_skips.json: {len(_ENTRIES)} entries for {sys.platform}']
+    registry = (f'{len(_ENTRIES)} entries for {sys.platform}' if NATIVE
+                else f'off ({NATIVE_STACK_ENV} is not 1)')
+    return [f'pupil_apriltags: {detector}', f'platform_skips.json: {registry}']

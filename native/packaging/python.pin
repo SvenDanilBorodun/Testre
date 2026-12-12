@@ -2,12 +2,77 @@
   "schema": "edubotics-python-pin/1",
   "implementation": "python-build-standalone",
   "version": "3.13.18",
-  "release": "20261201",
-  "file": "cpython-3.13.18+20261201-x86_64-pc-windows-msvc-install_only_stripped.tar.gz",
-  "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261201/cpython-3.13.18%2B20261201-x86_64-pc-windows-msvc-install_only_stripped.tar.gz",
-  "sha256": "cf57a88854708ab4db73fbc025cad94bc690edf199302e64c6dcad5723417382",
+  "release": "20261211",
+  "file": "cpython-3.13.18+20261211-x86_64-pc-windows-msvc-install_only_stripped.tar.gz",
+  "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261211/cpython-3.13.18%2B20261211-x86_64-pc-windows-msvc-install_only_stripped.tar.gz",
+  "sha256": "4a00e4412e88a7fd2ca85331432f975f1da007e125b304a36c5b21a7a443bdfc",
   "archive_root": "python",
   "verify": "native/packaging/stage_base.ps1 downloads `url` and refuses to unpack unless the archive's SHA-256 equals `sha256` (Get-FileHash); nothing else is trusted at build time. When this pin moves, by hand and once: the release's SHA256SUMS line for `file` must equal `sha256`, AND the archive's build provenance must verify (`gh attestation verify <archive> --repo astral-sh/python-build-standalone --signer-workflow astral-sh/python-build-standalone/.github/workflows/release.yml`: a Sigstore-signed SLSA v1 statement that the project's own release workflow built exactly these bytes; SHA256SUMS alone comes from the same release page as the archive). The archive is unsigned as a PE; a signed release signs every PE of the stage (C7-01). The proof workflow's Linux leg runs `version` from actions/setup-python, so both legs test one CPython patch.",
-  "patch_policy": "This pin moves with every CPython 3.13 security release python-build-standalone publishes, at the next app release, signed or not (owner R10 as amended by OQ-C1, 2026-12-06): the release checklist (docs/deploy/NATIVE-RELEASE.md, C7-02; monthly while a pilot runs) lists every 3.13 security release newer than `version`, rates each advisory against what the app reaches on a network path (ssl and the bundled OpenSSL, http, urllib, email, zipfile and tarfile on downloaded data, asyncio, socket) in docs/KNOWN-ISSUES.md, and moves the pin then; one rated exploitable before that release is an owner question about an out-of-cycle release. The checklist also lists every newer python-build-standalone release of `version` itself whose bundled OpenSSL, SQLite, zlib, libffi or Tcl/Tk moved (those fixes ship without a CPython release; C4-01's addition, an owner question). The residual is the main spec's risk K21. A move is this file alone (version, release, file, url, sha256, checked) and a green proof run.",
-  "checked": "2026-12-12: the archive (22 395 253 bytes) hashes to `sha256`, the value the release's SHA256SUMS names for `file`; its provenance verifies (`gh attestation verify` as above: built by release.yml on refs/heads/main, run 46702320369; a 1000-byte prefix of it fails the same check); it holds python.exe, python313.dll, vcruntime140.dll, vcruntime140_1.dll, Lib, DLLs and Lib/site-packages/pip 26.3, and no msvcp140.dll. Release 20261211 rebuilds the same 3.13.18 with the same OpenSSL 3.5.10: no reason to move."
+  "patch_policy": {
+    "rule": "The pin moves, through a green proof run, at the next app release after EITHER a CPython 3.13 security release python-build-standalone publishes OR a python-build-standalone rebuild of `version` whose bundled library (a row of `moves_for`) carries a security fix, signed or not (owner R10 as amended by OQ-C1, 2026-12-06; the bundled libraries by the owner's answer of 2026-12-12). The release checklist (docs/deploy/NATIVE-RELEASE.md, C7-02; monthly while a pilot runs) lists every such release newer than `release` and rates each advisory in docs/KNOWN-ISSUES.md against the row's `reach`: a fix in a `network` row, or in a `downloaded data` row, rated exploitable before that release is an owner question about an out-of-cycle release; every other fix waits for the next app release. A move is this file alone (release, file, url, sha256, checked; version for a CPython release) and a green proof run. The residual is the main spec's risk K21.",
+    "moves_for": [
+      {
+        "what": "cpython",
+        "in_archive": "python313.dll, python.exe, Lib, DLLs\\*.pyd (with CPython's own vendored expat in pyexpat.pyd)",
+        "reach": "network",
+        "why": "ssl, http, urllib, email, asyncio and socket carry every request the app makes, and zipfile, tarfile and xml parse what it downloads"
+      },
+      {
+        "what": "openssl",
+        "in_archive": "DLLs\\libssl-3-x64.dll, DLLs\\libcrypto-3-x64.dll (OpenSSL 3.5)",
+        "reach": "network",
+        "why": "every HTTPS connection: the Hugging Face hub, the cloud API, the Cloud-Inferenz server, the update check"
+      },
+      {
+        "what": "zlib",
+        "in_archive": "DLLs\\zlib1.dll",
+        "reach": "network",
+        "why": "decompresses HTTP response bodies (urllib3, httpx and aiohttp import zlib) and the zip and gzip data the app downloads"
+      },
+      {
+        "what": "xz",
+        "in_archive": "DLLs\\_lzma.pyd (liblzma, static)",
+        "reach": "downloaded data",
+        "why": "lzma is imported by fsspec, datasets, pandas, numpy and torchvision for xz-compressed files a dataset or model download may hold"
+      },
+      {
+        "what": "bzip2",
+        "in_archive": "DLLs\\_bz2.pyd (libbz2, static)",
+        "reach": "downloaded data",
+        "why": "bz2 is imported by fsspec, pandas, numpy and torchvision for bzip2-compressed files a download may hold"
+      },
+      {
+        "what": "libffi",
+        "in_archive": "DLLs\\libffi-8.dll",
+        "reach": "local",
+        "why": "every ctypes call (pyserial's Windows backend on the arm's port, torch, filelock, numpy), with arguments the code itself builds, never network data"
+      },
+      {
+        "what": "sqlite",
+        "in_archive": "DLLs\\sqlite3.dll, DLLs\\_sqlite3.pyd",
+        "reach": "local",
+        "why": "sqlite3 is imported by filelock, datasets, pandas, dill and torch, which open only databases the stack itself creates on disk"
+      },
+      {
+        "what": "mpdecimal",
+        "in_archive": "DLLs\\_decimal.pyd (libmpdec, static)",
+        "reach": "local",
+        "why": "the decimal module, imported by pandas, sympy, pyarrow and a few others for numbers the stack itself computes"
+      },
+      {
+        "what": "tcl-tk",
+        "in_archive": "DLLs\\tcl86t.dll, DLLs\\tk86t.dll, DLLs\\_tkinter.pyd, tcl\\ (Tcl/Tk 8.6 and Tix from CPython's prebuilt bundle)",
+        "reach": "unused",
+        "why": "no engine code imports tkinter; only optional helpers in PIL, tqdm and imageio do, and the engine never calls them"
+      },
+      {
+        "what": "pip",
+        "in_archive": "Lib\\site-packages\\pip, Lib\\ensurepip\\_bundled\\pip-*.whl",
+        "reach": "build",
+        "why": "stage_base.ps1 installs the hash-checked locks with the archive's own pip; a running app never calls pip"
+      }
+    ],
+    "not_bundled": "In the 3.13 Windows archive there is no setuptools (site-packages holds pip alone), no zstd (CPython 3.14+) and no libuuid (_uuid.pyd uses Windows' own rpcrt4); expat is no python-build-standalone download on Windows but CPython's vendored copy, so it moves with a CPython release."
+  },
+  "checked": "2026-12-12, re-judged in C4-01's fix round: release 20261208 moved libffi 3.8.2 -> libffi 3.8.3 and xz 5.8.4 -> xz 5.8.5, both with security fixes (GitHub security advisories: libffi's closure allocators, stale stack bytes in struct results and out-of-bounds marshalling; xz's encoder and multithreaded fixes), and SQLite 3.54.1 -> SQLite 3.55.0 (hardening, no advisory); 20261210 moved pip 26.3 -> pip 26.3.1 (two bug fixes); 20261211 changed only a macOS build script (compare 20261210...20261211). By the policy above the pin moved from 20261201 to 20261211, the newest release holding those fixes. The archive (22 421 509 bytes) hashes to `sha256`, the value the release's SHA256SUMS names for `file`; its provenance verifies (`gh attestation verify` as in `verify`: built by release.yml on refs/heads/main at 8e4de408f392, run 48818104354; a 1000-byte prefix of it fails the same check). It holds python.exe, python313.dll, vcruntime140.dll, vcruntime140_1.dll, Lib, DLLs, tcl and Lib/site-packages/pip 26.3.1, and no msvcp140.dll; read from its binaries: OpenSSL 3.5.10, SQLite 3.55.0 (source id 2026-12-07 c63252be05c6), libffi 3.8.3, zlib 1.3.1, mpdecimal 4.0.0, Tcl/Tk 8.6.15, expat 2.9.0; xz 5.8.5 by the release notes and downloads.json. Against 20261201 the two archives differ in python.exe, python313.dll, every .pyd, both OpenSSL DLLs, libffi-8.dll, sqlite3.dll and pip; the 3.13.18 version is unchanged and the native locks with it."
 }

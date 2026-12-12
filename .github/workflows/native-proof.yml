@@ -151,9 +151,9 @@ jobs:
     env:
       # The server suite's real-detector tests: a lost detector fails, never skips.
       EDUBOTICS_REQUIRE_PUPIL: "1"
-      # physical_ai_server/test/conftest.py: every skip is a native/tests/platform_skips.json entry
-      # or an import that cannot be made.
-      EDUBOTICS_REQUIRE_REGISTERED_SKIPS: "1"
+      # physical_ai_server/test/conftest.py applies native/tests/platform_skips.json only with this:
+      # every skip is then an entry or an allowed ROS import, and the parity tests must run.
+      EDUBOTICS_NATIVE_STACK: "1"
       # C4-04's reference re-check runs only when its files changed, and on a dispatch.
       EDUBOTICS_REFERENCE_CHECK: ${{ needs.changes.outputs.differential == 'true' && '1' || '0' }}
     steps:
@@ -203,9 +203,17 @@ jobs:
           CHANGES_DIFFERENTIAL: ${{ needs.changes.outputs.differential }}
         run: |
           python3 -I - "$RUNNER_TEMP/native-proof" native-linux <<'PY'
-          import json, os, sys, time
+          import json, os, subprocess, sys, time
           import xml.etree.ElementTree as ET
           out, job = sys.argv[1], sys.argv[2]
+          # The interpreter build and the detector the run used (the same probe as the Windows leg's).
+          PROBE = "import json, platform, sys; from importlib import metadata; print(json.dumps(dict(implementation=sys.implementation.name, version=platform.python_version(), build=platform.python_build(), compiler=platform.python_compiler(), pupil_apriltags=metadata.version('pupil-apriltags'))))"
+          stack_python = os.path.join(os.environ["RUNNER_TEMP"], "native-stack", "bin", "python")
+          try:
+              probe = subprocess.run([stack_python, "-I", "-c", PROBE], capture_output=True, text=True, timeout=120)
+              stack = json.loads(probe.stdout) if probe.returncode == 0 else {"error": f"exit {probe.returncode}"}
+          except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
+              stack = {"error": type(exc).__name__}
           started = int(open(os.path.join(os.environ["RUNNER_TEMP"], "native-proof-started")).read())
           suites = []
           for name in ("server", "budget", "native"):
@@ -224,6 +232,7 @@ jobs:
               "ref": os.environ["GITHUB_REF"], "status": os.environ["JOB_STATUS"],
               "seconds": int(time.time()) - started,
               "changes": {k: os.environ.get("CHANGES_" + k.upper()) for k in ("windows", "packaging", "differential")},
+              "stack": stack,
               "suites": suites,
           }
           with open(os.path.join(out, f"summary-{job}.json"), "w", encoding="utf-8") as fh:
@@ -274,19 +283,19 @@ jobs:
 
       - name: Run the server suite as a standard user
         run: |
-          & "$env:GITHUB_WORKSPACE\native\ci\run_proof_as_standard_user.ps1" -Name server-suite -Python C:\ebproof\stage\python\python.exe -WorkingDirectory "$env:GITHUB_WORKSPACE\physical_ai_tools\physical_ai_server" -Log C:\ebproof\results\server.log -Work C:\ebproof\work -TimeoutSeconds 3600 -Environment 'EDUBOTICS_REQUIRE_PUPIL=1','EDUBOTICS_REQUIRE_REGISTERED_SKIPS=1' -Arguments '-m','pytest','test/','-q','-rfEs','-n','auto','--dist','loadfile','-p','no:cacheprovider','--deselect','test/test_tower_guard.py::test_runtime_budget_here','--junitxml=C:\ebproof\results\server.xml'
+          & "$env:GITHUB_WORKSPACE\native\ci\run_proof_as_standard_user.ps1" -Name server-suite -Python C:\ebproof\stage\python\python.exe -WorkingDirectory "$env:GITHUB_WORKSPACE\physical_ai_tools\physical_ai_server" -Log C:\ebproof\results\server.log -Work C:\ebproof\work -TimeoutSeconds 3600 -Environment 'EDUBOTICS_NATIVE_STACK=1','EDUBOTICS_REQUIRE_PUPIL=1' -Arguments '-m','pytest','test/','-q','-rfEs','-n','auto','--dist','loadfile','-p','no:cacheprovider','--deselect','test/test_tower_guard.py::test_runtime_budget_here','--junitxml=C:\ebproof\results\server.xml'
           exit $LASTEXITCODE
 
       - name: Run the native tests as a standard user
         if: ${{ !cancelled() && steps.stage.outcome == 'success' }}
         run: |
-          & "$env:GITHUB_WORKSPACE\native\ci\run_proof_as_standard_user.ps1" -Name native-tests -Python C:\ebproof\stage\python\python.exe -WorkingDirectory "$env:GITHUB_WORKSPACE" -Log C:\ebproof\results\native.log -Work C:\ebproof\work -TimeoutSeconds 1200 -Environment 'EDUBOTICS_WINDOWS_LEG_EVIDENCE=C:\ebproof\evidence\windows-leg.json' -Arguments '-m','pytest','native/tests','-q','-rfEs','-p','no:cacheprovider','--junitxml=C:\ebproof\results\native.xml'
+          & "$env:GITHUB_WORKSPACE\native\ci\run_proof_as_standard_user.ps1" -Name native-tests -Python C:\ebproof\stage\python\python.exe -WorkingDirectory "$env:GITHUB_WORKSPACE" -Log C:\ebproof\results\native.log -Work C:\ebproof\work -TimeoutSeconds 1200 -Environment 'EDUBOTICS_NATIVE_STACK=1','EDUBOTICS_WINDOWS_LEG_EVIDENCE=C:\ebproof\evidence\windows-leg.json' -Arguments '-m','pytest','native/tests','-q','-rfEs','-p','no:cacheprovider','--junitxml=C:\ebproof\results\native.xml'
           exit $LASTEXITCODE
 
       - name: The tower guard's runtime budget as a standard user (report-only)
         if: ${{ !cancelled() && steps.stage.outcome == 'success' }}
         run: |
-          & "$env:GITHUB_WORKSPACE\native\ci\run_proof_as_standard_user.ps1" -Name tower-budget -Python C:\ebproof\stage\python\python.exe -WorkingDirectory "$env:GITHUB_WORKSPACE\physical_ai_tools\physical_ai_server" -Log C:\ebproof\results\budget.log -Work C:\ebproof\work -TimeoutSeconds 900 -Arguments '-m','pytest','test/test_tower_guard.py::test_runtime_budget_here','-q','-p','no:cacheprovider','--junitxml=C:\ebproof\results\budget.xml'
+          & "$env:GITHUB_WORKSPACE\native\ci\run_proof_as_standard_user.ps1" -Name tower-budget -Python C:\ebproof\stage\python\python.exe -WorkingDirectory "$env:GITHUB_WORKSPACE\physical_ai_tools\physical_ai_server" -Log C:\ebproof\results\budget.log -Work C:\ebproof\work -TimeoutSeconds 900 -Environment 'EDUBOTICS_NATIVE_STACK=1' -Arguments '-m','pytest','test/test_tower_guard.py::test_runtime_budget_here','-q','-p','no:cacheprovider','--junitxml=C:\ebproof\results\budget.xml'
           Write-Host "::notice::The tower guard's runtime budget on Windows ended with exit code $LASTEXITCODE (report-only on this leg, spec C, C4-01)."
           exit 0
 
@@ -320,12 +329,20 @@ jobs:
           foreach ($extra in @('C:\ebproof\stage\stage.json', 'C:\ebproof\evidence\windows-leg.json')) {
               if (Test-Path -LiteralPath $extra) { Copy-Item -LiteralPath $extra -Destination $out -Force }
           }
+          # The interpreter build and the detector the run used (the same probe as the Linux leg's).
+          $probe = 'import json, platform, sys; from importlib import metadata; print(json.dumps(dict(implementation=sys.implementation.name, version=platform.python_version(), build=platform.python_build(), compiler=platform.python_compiler(), pupil_apriltags=metadata.version(''pupil-apriltags''))))'
+          $stack = [ordered]@{ error = 'no staged interpreter' }
+          if (Test-Path -LiteralPath C:\ebproof\stage\python\python.exe) {
+              $raw = & C:\ebproof\stage\python\python.exe -I -c $probe
+              $stack = if ($LASTEXITCODE -eq 0) { $raw | ConvertFrom-Json } else { [ordered]@{ error = "exit $LASTEXITCODE" } }
+          }
           $summary = [ordered]@{
               schema = 'edubotics-native-proof-summary/1'; job = 'native-windows'
               run_id = $env:GITHUB_RUN_ID; run_attempt = $env:GITHUB_RUN_ATTEMPT
               sha = $env:GITHUB_SHA; event = $env:GITHUB_EVENT_NAME; ref = $env:GITHUB_REF; status = $env:JOB_STATUS
               seconds = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() - $started
               changes = [ordered]@{ windows = $env:CHANGES_WINDOWS; packaging = $env:CHANGES_PACKAGING; differential = $env:CHANGES_DIFFERENTIAL }
+              stack = $stack
               suites = $suites
           }
           $json = $summary | ConvertTo-Json -Depth 5

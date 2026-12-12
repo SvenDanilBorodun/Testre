@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -72,6 +73,12 @@ STEPS = {
 }
 WINDOWS_CONDITION = "${{ needs.changes.outputs.windows == 'true' }}"
 BUDGET = "test/test_tower_guard.py::test_runtime_budget_here"
+# The whole selection of each call: a -m, -k or --deselect beyond the budget's would choose tests away.
+SERVER_OPTIONS = ["-q", "-rfEs", "-n", "auto", "--dist", "loadfile", "-p", "no:cacheprovider", "--deselect", BUDGET]
+NATIVE_OPTIONS = ["-q", "-rfEs", "-p", "no:cacheprovider"]
+BUDGET_OPTIONS = ["-q", "-p", "no:cacheprovider"]
+WINDOWS_RUNS = ("Run the server suite as a standard user", "Run the native tests as a standard user",
+                "The tower guard's runtime budget as a standard user (report-only)")
 
 
 def _load(path: Path) -> dict:
@@ -91,6 +98,29 @@ def _step_id(step: dict) -> str:
 
 def _steps(job: dict) -> dict[str, dict]:
     return {_step_id(step): step for step in job.get("steps") or []}
+
+
+def _pytest_calls(run: str) -> list[list[str]]:
+    """Every pytest call of a bash `run:`, as the arguments after `-m pytest`."""
+    calls = []
+    for line in run.splitlines():
+        words = shlex.split(line, comments=True)
+        if "pytest" in words:
+            at = words.index("pytest")
+            assert words[at - 1] == "-m", line
+            calls.append(words[at + 1:])
+    return calls
+
+
+def _runner_call(run: str) -> dict[str, list[str] | str]:
+    """The one run_proof_as_standard_user.ps1 call of a PowerShell `run:`: each parameter's value,
+    a comma list of single-quoted words as its list."""
+    lines = [ln.strip() for ln in run.splitlines() if "run_proof_as_standard_user.ps1" in ln]
+    assert len(lines) == 1, run
+    params: dict[str, list[str] | str] = {}
+    for name, value in re.findall(r" -(\w+) ((?:'[^']*'(?:,'[^']*')*)|\S+)", lines[0]):
+        params[name] = re.findall(r"'([^']*)'", value) if value.startswith("'") else value
+    return params
 
 
 def _repository_pins() -> dict[str, set[str]]:
@@ -356,23 +386,71 @@ class BothLegsRunTheLocksAndTheTwoRoots(unittest.TestCase):
     def test_the_linux_leg_runs_the_two_roots_and_the_budget_alone(self):
         server = self.linux["Run the server suite on the native stack"]
         self.assertEqual(server["working-directory"], SERVER)
-        lines = [ln.strip() for ln in server["run"].splitlines() if "pytest" in ln]
-        self.assertEqual(len(lines), 2)
-        self.assertIn(" test/ ", lines[0])
-        self.assertIn("-n auto --dist loadfile", lines[0])
-        self.assertIn(f"--deselect {BUDGET}", lines[0])
-        self.assertIn(f"-m pytest {BUDGET} ", lines[1])
+        self.assertEqual(_pytest_calls(server["run"]), [
+            ["test/", *SERVER_OPTIONS, "--junitxml=$RUNNER_TEMP/native-proof/server.xml"],
+            [BUDGET, *BUDGET_OPTIONS, "--junitxml=$RUNNER_TEMP/native-proof/budget.xml"],
+        ])
         native = self.linux["Run the native tests on the native stack"]["run"]
-        self.assertIn("-m pytest native/tests ", native)
+        self.assertEqual(_pytest_calls(native),
+                         [["native/tests", *NATIVE_OPTIONS, "--junitxml=$RUNNER_TEMP/native-proof/native.xml"]])
+
+    def test_the_windows_leg_runs_exactly_the_same_selection(self):
+        """The same tests as the Linux leg, nothing chosen away: no -m, -k or other --deselect."""
+        calls = {name: _runner_call(self.windows[name]["run"]) for name in WINDOWS_RUNS}
+        self.assertEqual(calls["Run the server suite as a standard user"]["Arguments"],
+                         ["-m", "pytest", "test/", *SERVER_OPTIONS, r"--junitxml=C:\ebproof\results\server.xml"])
+        self.assertEqual(calls["Run the native tests as a standard user"]["Arguments"],
+                         ["-m", "pytest", "native/tests", *NATIVE_OPTIONS, r"--junitxml=C:\ebproof\results\native.xml"])
+        self.assertEqual(calls["The tower guard's runtime budget as a standard user (report-only)"]["Arguments"],
+                         ["-m", "pytest", BUDGET, *BUDGET_OPTIONS, r"--junitxml=C:\ebproof\results\budget.xml"])
+
+    def test_nothing_chooses_tests_behind_the_command_lines(self):
+        # PYTEST_ADDOPTS or an ini file's addopts would choose tests the command lines do not show.
+        self.assertNotIn("PYTEST_", PROOF.read_text(encoding="utf-8"))
+        for root in (REPO, REPO / SERVER, REPO / "native", REPO / "native" / "tests"):
+            for name in ("pytest.ini", ".pytest.ini", "tox.ini", "setup.cfg", "pyproject.toml"):
+                path = root / name
+                if path.is_file():
+                    with self.subTest(path=str(path.relative_to(REPO))):
+                        text = path.read_text(encoding="utf-8")
+                        self.assertNotIn("addopts", text)
+                        self.assertNotIn("[pytest]", text)
+                        self.assertNotIn("tool:pytest", text)
+                        self.assertNotIn("tool.pytest", text)
 
     def test_the_legs_judge_their_skips_and_the_detector(self):
         env = self.jobs["native-linux"]["env"]
-        self.assertEqual(env["EDUBOTICS_REQUIRE_PUPIL"], "1")
-        self.assertEqual(env["EDUBOTICS_REQUIRE_REGISTERED_SKIPS"], "1")
-        self.assertEqual(env["EDUBOTICS_REFERENCE_CHECK"],
-                         "${{ needs.changes.outputs.differential == 'true' && '1' || '0' }}")
-        server = self.windows["Run the server suite as a standard user"]["run"]
-        self.assertIn("'EDUBOTICS_REQUIRE_PUPIL=1','EDUBOTICS_REQUIRE_REGISTERED_SKIPS=1'", server)
+        self.assertEqual(env, {
+            "EDUBOTICS_REQUIRE_PUPIL": "1",
+            # The server suite's conftest applies native/tests/platform_skips.json only with this.
+            "EDUBOTICS_NATIVE_STACK": "1",
+            "EDUBOTICS_REFERENCE_CHECK": "${{ needs.changes.outputs.differential == 'true' && '1' || '0' }}",
+        })
+        calls = {name: _runner_call(self.windows[name]["run"]) for name in WINDOWS_RUNS}
+        self.assertEqual(calls["Run the server suite as a standard user"]["Environment"],
+                         ["EDUBOTICS_NATIVE_STACK=1", "EDUBOTICS_REQUIRE_PUPIL=1"])
+        self.assertEqual(calls["Run the native tests as a standard user"]["Environment"],
+                         ["EDUBOTICS_NATIVE_STACK=1", r"EDUBOTICS_WINDOWS_LEG_EVIDENCE=C:\ebproof\evidence\windows-leg.json"])
+        self.assertEqual(calls["The tower guard's runtime budget as a standard user (report-only)"]["Environment"],
+                         ["EDUBOTICS_NATIVE_STACK=1"])
+
+    def test_both_summaries_name_the_interpreter_build_and_the_detector(self):
+        linux = self.linux["Write the run summary"]["run"]
+        windows = self.windows["Write the run summary"]["run"]
+        probes = []
+        for leg, run, pattern in (("linux", linux, r'^PROBE = "(.+)"$'), ("windows", windows, r"^\s*\$probe = '(.+)'$")):
+            found = re.findall(pattern, run, re.M)
+            self.assertEqual(len(found), 1, leg)
+            probes.append(found[0].replace("''", "'"))
+        self.assertEqual(probes[0], probes[1], "one probe on both legs")
+        for fact in ("platform.python_build()", "platform.python_compiler()", "platform.python_version()",
+                     "metadata.version('pupil-apriltags')", "sys.implementation.name"):
+            self.assertIn(fact, probes[0])
+        self.assertNotIn('"', probes[0])   # Windows PowerShell 5.1 drops a double quote from a native argument
+        self.assertIn('"stack": stack', linux)
+        self.assertIn("stack = $stack", windows)
+        self.assertIn(r"& C:\ebproof\stage\python\python.exe -I -c $probe", windows)
+        self.assertIn('os.path.join(os.environ["RUNNER_TEMP"], "native-stack", "bin", "python")', linux)
 
     def test_the_windows_leg_prepares_stages_and_runs_as_a_standard_user(self):
         self.assertEqual(self.jobs["native-windows"]["defaults"], {"run": {"shell": "powershell"}})

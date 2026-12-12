@@ -59,12 +59,18 @@ function Write-Utf8NoBom([string]$Path, [string[]]$Lines) {
 }
 
 function Read-Pin {
+    # Every field the stage acts on is checked against the ONE shape a python-build-standalone
+    # release asset has; the archive's bytes are then checked against `sha256`.
     $pin = Get-Content -Raw -LiteralPath $PinPath | ConvertFrom-Json
-    if ($pin.schema -ne 'edubotics-python-pin/1') { throw "python.pin: unknown schema '$($pin.schema)'" }
-    if ($pin.sha256 -notmatch '^[0-9a-f]{64}$') { throw 'python.pin: sha256 is not 64 hex digits' }
-    if (-not ([string]$pin.url).StartsWith('https://github.com/astral-sh/python-build-standalone/releases/download/')) {
-        throw 'python.pin: the url is not a python-build-standalone release asset'
+    if ($pin.schema -cne 'edubotics-python-pin/1') { throw "python.pin: unknown schema '$($pin.schema)'" }
+    if ($pin.sha256 -cnotmatch '^[0-9a-f]{64}$') { throw 'python.pin: sha256 is not 64 hex digits' }
+    if ($pin.version -cnotmatch '^3\.13\.[0-9]+$' -or $pin.release -cnotmatch '^[0-9]{8}$' -or $pin.archive_root -cne 'python') {
+        throw 'python.pin: version, release or archive_root is not a python-build-standalone 3.13 build'
     }
+    $expectedFile = 'cpython-{0}+{1}-x86_64-pc-windows-msvc-install_only_stripped.tar.gz' -f $pin.version, $pin.release
+    if ($pin.file -cne $expectedFile) { throw "python.pin: file is not $expectedFile" }
+    $expectedUrl = 'https://github.com/astral-sh/python-build-standalone/releases/download/{0}/{1}' -f $pin.release, $expectedFile.Replace('+', '%2B')
+    if ($pin.url -cne $expectedUrl) { throw 'python.pin: the url is not the python-build-standalone release asset of its release and file' }
     return $pin
 }
 
@@ -93,7 +99,7 @@ try {
         Invoke-WebRequest -UseBasicParsing -Uri $pin.url -OutFile $Archive -ErrorAction Stop
     }
     $hash = Get-Sha256 $Archive
-    if ($hash -ne $pin.sha256) { throw "the interpreter archive hashes to $hash, python.pin says $($pin.sha256)" }
+    if ($hash -cne $pin.sha256) { throw "the interpreter archive hashes to $hash, python.pin says $($pin.sha256)" }
     Say "archive verified: sha256 $hash"
     & tar.exe -xzf $Archive -C $Destination
     if ($LASTEXITCODE -ne 0) { throw "tar.exe could not unpack the interpreter ($LASTEXITCODE)" }

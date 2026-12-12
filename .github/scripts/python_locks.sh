@@ -96,9 +96,13 @@ lock .github/scripts/uv-requirements.lock 3.12 x86_64-manylinux_2_28 "" \
 # line of requirements-engine.in leaves that package, and every dependency only it pulls in,
 # out of the resolution (`--excludes`), so its locks install with `pip install --no-deps`.
 # On Linux `--torch-backend cpu` takes torch and torchvision (and nothing else) from PyTorch's
-# CPU index; PyPI's Linux torch is the CUDA build. A test lock is resolved with its platform's
-# engine lock as constraints, so the packages both need share one version; it is written after
-# the engine lock it reads.
+# CPU index; PyPI's Linux torch is the CUDA build. `--torch-backend` is a uv PREVIEW option ("This
+# option is in preview and may change in any future release", uv 0.13.13's CLI source): the pinned uv
+# (.github/scripts/uv-requirements.txt) and `check` bound the risk, since a uv bump that changes it
+# fails `check` before a lock moves. The stable fallback is a pyproject.toml with the CPU index as
+# an explicit `[[tool.uv.index]]` and `[tool.uv.sources]` naming torch and torchvision on it.
+# A test lock is resolved with its platform's engine lock as constraints, so the packages both
+# need share one version; it is written after the engine lock it reads.
 excludes="$(mktemp)"
 trap 'rm -f "$excludes"' EXIT
 sed -n 's/^#! exclude \([A-Za-z0-9][A-Za-z0-9._-]*\):.*$/\1/p' native/packaging/requirements-engine.in > "$excludes"

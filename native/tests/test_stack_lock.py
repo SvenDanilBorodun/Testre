@@ -27,9 +27,11 @@ tests check each leg's interpreter against ``python.pin``.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import textwrap
@@ -48,6 +50,7 @@ CAPTURE_IN = PACKAGING / "requirements-capture.in"
 TEST_IN = PACKAGING / "requirements-test.in"
 PYTHON_PIN = PACKAGING / "python.pin"
 LOCK_SCRIPT = REPO / ".github" / "scripts" / "python_locks.sh"
+STAGE_BASE = PACKAGING / "stage_base.ps1"
 GUI_LOCK = REPO / "robotis_ai_setup" / "gui" / "requirements.lock"
 MAKE_DEV_VENV = PACKAGING / "make_dev_venv.sh"
 
@@ -250,10 +253,144 @@ def test_python_pin_names_one_current_base():
     assert re.fullmatch(r"[0-9a-f]{64}", pin["sha256"])
     assert pin["archive_root"] == "python"
     assert "sha256" in pin["verify"] and "build" in pin["verify"]
-    assert "security release" in pin["patch_policy"] and "K21" in pin["patch_policy"]
     text = PYTHON_PIN.read_text(encoding="utf-8")
     assert "python.org" not in text and "embed" not in text.lower()
     assert "stage" not in json.dumps(sorted(pin)), "no stage and no active_stage key"
+
+
+# Every library python-build-standalone bundles into the 3.13 Windows archive (its
+# cpython-windows/build.py: the extension -> download table, tk-windows-bin-8615 and mpdecimal for
+# 3.13; expat is CPython's own vendored copy), and pip as the archive ships it.
+BUNDLED = {"cpython", "openssl", "zlib", "xz", "bzip2", "libffi", "sqlite", "mpdecimal", "tcl-tk", "pip"}
+REACH = {"network", "downloaded data", "local", "build", "unused"}
+
+
+@pytest.mark.depsfree
+def test_the_pin_moves_for_every_security_fix_it_carries():
+    """Owner, 2026-12-12: the pin moves, through the proof run, for a CPython 3.13 security release AND for
+    a python-build-standalone rebuild whose bundled library carries a security fix; every bundled library
+    is named and rated by how the app reaches it."""
+    policy = read_pin()["patch_policy"]
+    assert set(policy) == {"rule", "moves_for", "not_bundled"}
+    for word in ("security release", "security fix", "proof run", "next app release", "K21", "owner question"):
+        assert word in policy["rule"], word
+    rows = {row["what"]: row for row in policy["moves_for"]}
+    assert set(rows) == BUNDLED
+    for name, row in rows.items():
+        assert set(row) == {"what", "in_archive", "reach", "why"}, name
+        assert row["reach"] in REACH, name
+        assert row["in_archive"] and len(row["why"].split()) >= 8, name
+    # What the app reaches over a network decides an out-of-cycle question first.
+    assert {n for n, r in rows.items() if r["reach"] == "network"} == {"cpython", "openssl", "zlib"}
+    for absent in ("setuptools", "zstd", "libuuid"):
+        assert absent in policy["not_bundled"]
+
+
+@pytest.mark.depsfree
+def test_the_pin_is_the_newest_release_with_a_security_fix():
+    """Re-judged 2026-12-12: 20261208 moved libffi 3.8.2 -> 3.8.3 and xz 5.8.4 -> 5.8.5, both with
+    security fixes (GHSA), so the pin moved; 20261211 is that build plus pip 26.3.1 and a macOS-only change."""
+    pin = read_pin()
+    assert int(pin["release"]) >= 20261208
+    for fact in ("libffi 3.8.3", "xz 5.8.5", "SQLite 3.55.0", "pip 26.3.1", "OpenSSL 3.5.10", "SHA256SUMS",
+                 "gh attestation verify", "1000-byte prefix"):
+        assert fact in pin["checked"], fact
+
+
+def _powershell():
+    """Windows PowerShell 5.1 on Windows (what the stage runs under), pwsh elsewhere; $EDUBOTICS_PWSH first."""
+    explicit = os.environ.get("EDUBOTICS_PWSH")
+    if explicit:
+        return explicit
+    found = (shutil.which("powershell") if sys.platform == "win32" else None) or shutil.which("pwsh")
+    if found is None:
+        if os.environ.get("GITHUB_ACTIONS") == "true":
+            pytest.fail("no PowerShell on this GitHub runner: the stage's refusals cannot be run")
+        pytest.skip("no PowerShell here (install pwsh, or set EDUBOTICS_PWSH)")
+    return found
+
+
+def _stage(script: Path, *args: str) -> subprocess.CompletedProcess:
+    return subprocess.run([_powershell(), "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File",
+                           str(script), *args], capture_output=True, text=True, timeout=180)
+
+
+def _sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+@pytest.mark.depsfree
+def test_the_stage_refuses_an_archive_whose_sha256_is_not_the_pins(tmp_path):
+    """stage_base.ps1, RUN: an archive that is not python.pin's is refused before anything is unpacked."""
+    archive = tmp_path / "bogus.tar.gz"
+    archive.write_bytes(b"not the interpreter")
+    destination = tmp_path / "stage"
+    result = _stage(STAGE_BASE, "-Destination", str(destination), "-Archive", str(archive))
+    out = result.stdout + result.stderr
+    assert result.returncode == 1, out
+    assert (f"[stage_base] refused: the interpreter archive hashes to {_sha256(archive)}, "
+            f"python.pin says {read_pin()['sha256']}") in out, out
+    assert list(destination.iterdir()) == [], "nothing was unpacked"
+
+
+def _pin_variants():
+    pin = read_pin()
+    base = "https://github.com/astral-sh/python-build-standalone/releases/download/"
+    other = pin["file"].replace(pin["release"], "20261124")
+    return {
+        "a python.org embeddable": (
+            {"url": "https://www.python.org/ftp/python/3.13.17/python-3.13.17-embed-amd64.zip"}, "the url is not"),
+        "another host under the project's prefix text": (
+            {"url": "https://github.com.evil.example/astral-sh/python-build-standalone/releases/download/"
+                    + pin["release"] + "/" + pin["file"]}, "the url is not"),
+        "another release's asset": ({"url": base + "20261124/" + other.replace("+", "%2B")}, "the url is not"),
+        "a file that leaves the download directory": ({"file": "..\\..\\" + pin["file"]}, "file is not"),
+        "a sha256 that is no digest": ({"sha256": "0" * 63}, "sha256 is not"),
+        "another CPython minor": ({"version": "3.14.2"}, "version, release or archive_root"),
+        "another schema": ({"schema": "edubotics-python-pin/2"}, "unknown schema"),
+    }
+
+
+@pytest.mark.depsfree
+@pytest.mark.parametrize("case", sorted(_pin_variants()))
+def test_the_stage_refuses_a_pin_that_is_not_a_python_build_standalone_asset(tmp_path, case):
+    """stage_base.ps1, RUN with a python.pin it must refuse — even when the archive matches the pin's sha256,
+    so only the pin check can stop it."""
+    change, reason = _pin_variants()[case]
+    packaging = tmp_path / "packaging"
+    packaging.mkdir()
+    shutil.copy(STAGE_BASE, packaging / STAGE_BASE.name)
+    archive = tmp_path / "archive.tar.gz"
+    archive.write_bytes(b"an archive whose sha256 the pin names")
+    pin = {**read_pin(), "sha256": _sha256(archive), **change}
+    (packaging / "python.pin").write_text(json.dumps(pin, indent=2), encoding="utf-8")
+    result = _stage(packaging / STAGE_BASE.name, "-Destination", str(tmp_path / "stage"), "-Archive", str(archive))
+    out = result.stdout + result.stderr
+    assert result.returncode == 1, out
+    assert f"[stage_base] refused: python.pin: {reason}" in out, out
+
+
+@pytest.mark.depsfree
+def test_the_stage_keeps_both_refusals_in_their_place():
+    """The two lines the run tests above exercise, as they are written (a mutation of either fails here too)."""
+    stage = STAGE_BASE.read_text(encoding="utf-8-sig")
+    assert ("    if ($hash -cne $pin.sha256) { throw \"the interpreter archive hashes to $hash, python.pin says "
+            "$($pin.sha256)\" }") in stage
+    assert ("    if ($pin.url -cne $expectedUrl) { throw 'python.pin: the url is not the python-build-standalone "
+            "release asset of its release and file' }") in stage
+    # The hash is checked before tar.exe ever sees the archive.
+    assert stage.index("if ($hash -cne $pin.sha256)") < stage.index("& tar.exe -xzf $Archive")
+
+
+@pytest.mark.depsfree
+def test_the_stage_writes_its_path_file_and_proves_the_interpreter_reads_it():
+    """The product's _pth: the standard library first, then the engine site; and the probe holds the staged
+    interpreter to exactly that, isolated (the Windows leg's own test runs it; this keeps the lines)."""
+    stage = STAGE_BASE.read_text(encoding="utf-8-sig")
+    assert "$ProductPth = @('Lib', 'DLLs', '..\\site')" in stage
+    assert ("$expected = @('1') + ($ProductPth | ForEach-Object { [IO.Path]::GetFullPath((Join-Path $baseDir $_)) })"
+            in stage)
+    assert "print(sys.flags.isolated)" in stage
 
 
 @pytest.mark.depsfree
@@ -446,7 +583,15 @@ PACKAGE_ID = re.compile(r"^C\d-\d{2}[a-z]?$")
 @pytest.mark.depsfree
 def test_the_platform_skip_registry_is_well_formed():
     doc = json.loads(REGISTRY.read_text(encoding="utf-8"))
+    assert set(doc) == {"schema", "$comment", "entries", "import_skips", "must_run"}
     assert doc["schema"] == "edubotics-platform-skips/1"
+    # The only imports a native leg may skip: ROS, which the native stack does not have.
+    assert set(doc["import_skips"]) == {"cv_bridge", "sensor_msgs"}
+    assert all(len(why.split()) >= 6 for why in doc["import_skips"].values())
+    # Acceptance (3): the chunk engine's parity runs on the native stack, never skipped.
+    assert "test/test_chunk_engine_parity.py" in doc["must_run"]
+    for module, why in doc["must_run"].items():
+        assert (SERVER_ROOT / module).is_file() and len(why.split()) >= 6, module
     seen = set()
     for entry in doc["entries"]:
         module = entry["module"]
@@ -474,7 +619,7 @@ def test_the_platform_skip_registry_is_well_formed():
                 seen.add((platform, key))
 
 
-def _registry_project(tmp_path, entries, files):
+def _registry_project(tmp_path, entries, files, import_skips=None, must_run=None):
     """A scratch repository with the server suite's real conftest, a registry and test files."""
     test_dir = tmp_path / "physical_ai_tools" / "physical_ai_server" / "test"
     test_dir.mkdir(parents=True)
@@ -482,19 +627,21 @@ def _registry_project(tmp_path, entries, files):
     (test_dir / "conftest.py").write_bytes(SERVER_CONFTEST.read_bytes())
     registry = tmp_path / "native" / "tests" / "platform_skips.json"
     registry.parent.mkdir(parents=True)
-    registry.write_text(json.dumps({"schema": "edubotics-platform-skips/1", "entries": entries}), encoding="utf-8")
+    registry.write_text(json.dumps({"schema": "edubotics-platform-skips/1", "entries": entries,
+                                    "import_skips": import_skips or {}, "must_run": must_run or {}}),
+                        encoding="utf-8")
     for name, text in files.items():
         (test_dir / name).write_text(textwrap.dedent(text), encoding="utf-8")
     return test_dir.parent
 
 
-def _run(root, *args, strict=True, quiet=True):
+def _run(root, *args, native=True, quiet=True, paths=("test/",)):
     env = {k: v for k, v in os.environ.items() if not k.startswith(("EDUBOTICS_", "PYTEST_"))}
-    if strict:
-        env["EDUBOTICS_REQUIRE_REGISTERED_SKIPS"] = "1"
-    command = [sys.executable, "-m", "pytest", "test/", "-rfEs", "-p", "no:cacheprovider", *args]
+    if native:
+        env["EDUBOTICS_NATIVE_STACK"] = "1"
+    command = [sys.executable, "-m", "pytest", *paths, "-rfEs", "-p", "no:cacheprovider", *args]
     if quiet:
-        command.insert(4, "-q")
+        command.insert(3, "-q")
     return subprocess.run(command, cwd=root, env=env, capture_output=True, text=True, timeout=300)
 
 
@@ -546,6 +693,29 @@ def test_registered_skips_pass_and_the_header_names_them(tmp_path, workers):
 
 
 @pytest.mark.depsfree
+def test_off_the_native_stack_the_registry_changes_nothing(tmp_path):
+    """python-tests and the WSL images: without EDUBOTICS_NATIVE_STACK=1 no entry skips anything and
+    no skip is judged (the registry once skipped 40 code-RPC tests in python-tests)."""
+    files = {**_FILES, "test_plain_skip.py": """
+        import pytest
+        def test_skips():
+            pytest.skip("for no registered reason")
+    """}
+    root = _registry_project(tmp_path, _GOOD, files, must_run={"test/test_ok.py": "a must-run module"})
+    off = _run(root, "-v", "--continue-on-collection-errors", native=False, quiet=False)
+    assert off.returncode == 1, off.stdout
+    # The registered module fails to import and the registered tests fail, as without a registry.
+    assert "ERROR test/test_unimportable.py" in off.stdout
+    assert "test_broken_here.py::test_fails_here FAILED" in off.stdout
+    assert "test_broken_here.py::test_param[1] FAILED" in off.stdout
+    assert "platform_skips.json[" not in off.stdout and "skipped without" not in off.stdout
+    assert _run(root, native=False, paths=("test/test_ok.py", "test/test_plain_skip.py")).returncode == 0
+    header = _run(root, native=False, quiet=False, paths=("test/test_ok.py",))
+    assert "platform_skips.json: off (EDUBOTICS_NATIVE_STACK is not 1)" in header.stdout
+    assert header.returncode == 0
+
+
+@pytest.mark.depsfree
 @pytest.mark.parametrize("workers", [[], ["-n", "2"]], ids=["serial", "xdist"])
 def test_the_run_fails_on_a_stale_or_a_missing_entry(tmp_path, workers):
     if workers:
@@ -563,21 +733,59 @@ def test_the_run_fails_on_a_stale_or_a_missing_entry(tmp_path, workers):
         assert result.returncode in (1, 2), (case, result.returncode, result.stdout + result.stderr)
 
 
+_SKIPPING = {**_FILES, "test_plain_skip.py": """
+    import pytest
+    def test_skips():
+        pytest.skip("for no registered reason")
+""", "test_import_skip.py": """
+    import pytest
+    def test_allowed():
+        pytest.importorskip("ros_module_not_here")
+    def test_not_allowed():
+        pytest.importorskip("lerobot_not_here")
+"""}
+
+
 @pytest.mark.depsfree
-def test_an_unregistered_skip_fails_only_a_strict_run(tmp_path):
-    files = {**_FILES, "test_plain_skip.py": """
+@pytest.mark.parametrize("workers", [[], ["-n", "2"]], ids=["serial", "xdist"])
+def test_on_the_native_stack_only_registered_and_allowed_import_skips_pass(tmp_path, workers):
+    if workers:
+        pytest.importorskip("xdist")
+    root = _registry_project(tmp_path, _GOOD, _SKIPPING, import_skips={"ros_module_not_here": "ROS"})
+    result = _run(root, *workers)
+    assert result.returncode == 1, result.stdout
+    report = "\n".join(line for line in result.stdout.splitlines() if line.startswith("skipped without"))
+    assert "test_plain_skip.py::test_skips" in report
+    assert "test_import_skip.py::test_not_allowed" in report
+    assert "test_import_skip.py::test_allowed" not in report
+    assert "test_broken_here.py" not in report
+
+
+@pytest.mark.depsfree
+@pytest.mark.parametrize("workers", [[], ["-n", "2"]], ids=["serial", "xdist"])
+def test_a_must_run_module_that_ran_no_test_fails_the_run(tmp_path, workers):
+    if workers:
+        pytest.importorskip("xdist")
+    files = {**_FILES, "test_parity.py": """
         import pytest
-        def test_skips():
-            pytest.skip("for no registered reason")
-        def test_import():
-            pytest.importorskip("module_that_is_not_here")
+        torch = pytest.importorskip("ros_module_not_here")
+        def test_parity():
+            assert True
+    """, "test_parity_ok.py": """
+        def test_parity():
+            assert True
     """}
-    root = _registry_project(tmp_path, _GOOD, files)
-    strict = _run(root)
-    assert strict.returncode == 1 and "skipped without a platform_skips.json entry" in strict.stdout
-    assert "test_plain_skip.py::test_skips" in strict.stdout and "::test_import" not in strict.stdout.split(
-        "native/tests/platform_skips.json", 1)[1]
-    assert _run(root, strict=False).returncode == 0
+    allow = {"ros_module_not_here": "an allowed import skip"}
+    skipped = _registry_project(tmp_path / "s", _GOOD, files, allow, {"test/test_parity.py": "acceptance (3)"})
+    result = _run(skipped, *workers)
+    assert result.returncode == 1 and "test/test_parity.py must run on the native stack" in result.stdout, \
+        result.stdout
+    runs = _registry_project(tmp_path / "r", _GOOD, files, allow, {"test/test_parity_ok.py": "acceptance (3)"})
+    assert _run(runs, *workers).returncode == 0
+    deselected = _run(runs, "-k", "not test_parity_ok", *workers)
+    assert deselected.returncode == 1 and "must run on the native stack" in deselected.stdout
+    # A run not asked to cover the module (the tower budget alone) does not judge it.
+    assert _run(runs, *workers, paths=("test/test_ok.py",)).returncode == 0
 
 
 @pytest.mark.depsfree

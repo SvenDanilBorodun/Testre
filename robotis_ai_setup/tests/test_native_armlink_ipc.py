@@ -169,6 +169,57 @@ class Ipc(unittest.TestCase):
 
 
 @unittest.skipIf(sys.platform == "win32", "the POSIX leg: the Windows leg is spike S11/S12")
+class Outbound(unittest.TestCase):
+    """What the bounded queue never drops, and when the process may end (verification of B14, X32, MINOR-7)."""
+
+    def test_states_events_and_replies_are_never_dropped(self):
+        out = ipc.Outbound(10, _clock.FakeClock())
+        kept = [("I_TELEOP_STATE", {"state": 3, "code": 0}),
+                ("I_LINK_STATE", {"follower": 1, "leader": 0, "code": 0}),
+                ("I_EVENT", ipc.armlink_event("leader_lost", 0)),
+                ("I_REPLY", {"req": 7, "code": 0, "detail": 0, "op_payload": b""})]
+        for name, fields in kept:
+            out.put(name, fields)
+        sample = {"request_mono_ns": 0, "arrival_mono_ns": 0, "seq": 0, "ok_mask": 63, "leader_tick": [0] * 6,
+                  "action_q": [0.0] * 6, "status": [0] * 6}
+        for _ in range(100):
+            out.put("I_LEADER", sample)
+        names = []
+        while True:
+            body = out.take(0)
+            if body is None:
+                break
+            names.append(ipc.decode(body)[0])
+        for name, _fields in kept:
+            self.assertIn(name, names)
+        self.assertEqual(names[:4], [name for name, _f in kept], "in order, the oldest kept")
+
+    def test_shutdown_ends_only_after_its_reply_is_on_the_pipe(self):
+        hostbuild.need_compiler(self)
+        rig = TR.TeleopRig(leader_pose=None)
+        self.addCleanup(rig.close)
+        link = rig.link
+        seen = []
+        put = link.outbound.put
+
+        def watching_put(name, fields):
+            if name == "I_REPLY":
+                seen.append(link.poll(rig.now_ns()))        # the process must not end before the reply is queued
+            put(name, fields)
+
+        link.outbound.put = watching_put
+        rig.raw_request(9601, "shutdown")
+        link.read_ipc()
+        link.run_requests()
+        self.assertEqual(seen, [None])
+        body = link.outbound.take(0)                         # the sender holds the reply: not yet on the pipe
+        self.assertEqual(ipc.decode(body)[0], "I_REPLY")
+        self.assertIsNone(link.poll(rig.now_ns()), "a reply in flight keeps the process")
+        link.send_body(body)
+        link.outbound.sent()
+        self.assertEqual(link.poll(rig.now_ns()), 0)
+
+
 class IpcRealProcess(unittest.TestCase):
     def setUp(self):
         hostbuild.need_compiler(self)

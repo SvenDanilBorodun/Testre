@@ -30,10 +30,13 @@ a PREPARE at most 10 s old (``teleop_prepare_stale``), a whole follower STATE (`
 (``leader_lost``) at most 50 ms old, every joint — the claw included — within the bound of the mapped leader
 (``teleop_not_synced``, ``detail`` the first joint), then the board's MODE TELEOP → ON: every relay read sends one
 SETPOINT of the clamped mapped leader (a read with a servo missing sends nothing: the board holds and its stream
-watchdog latches after ``T_STREAM``). ``teleop_off``, a MODE HOLD, a STOP or a TORQUE_OFF from the engine end it
-OFF. Every latch newly set while PREPARED or ON ends it LOST with that latch's code (no automatic resume, ever); so
-do a board restart (``restart_hold``), the board link leaving ``ok`` (``link_lost``), the leader's port failing
-(``leader_lost``) and the engine's silence (``engine_silent``). Recovery is the engine's: CLEAR_LATCH, PREPARE, the
+watchdog latches after ``T_STREAM``). ON is set only when nothing changed teleop while the MODE was on its way (a
+generation counter): a latch, a lost link or the engine's stop during that wait leaves teleop as it left it. The
+engine's setpoints never reach the board while teleop is PREPARED or ON, while a MODE TELEOP is on its way or while
+the newest STATE says TELEOP: the relay owns them. ``teleop_off``, a MODE HOLD, a STOP or a TORQUE_OFF from the
+engine end it OFF. Every latch set while PREPARED or ON that was not set at PREPARE (a bit cleared since counts as
+new) ends it LOST with that latch's code (no automatic resume, ever); so do a board restart (``restart_hold``),
+the board link leaving ``ok`` (``link_lost``), the leader's port failing (``leader_lost``) and the engine's silence (``engine_silent``). Recovery is the engine's: CLEAR_LATCH, PREPARE, the
 sync glide (a ``traj`` of purpose ``sync_glide``: a JUMP under the board client's motion epoch, which ends a rail
 message in flight ``superseded``), ``teleop_on``.
 
@@ -44,11 +47,21 @@ of its ``boot_id``). A rail message's abort is the arm-link event ``traj_aborted
 never put on the pipe. The CONFIG the engine tightened is remembered per key and applied to a re-discovered
 follower before its first sample is forwarded (FX-E8; the board client re-applies it within its own sessions).
 
+**The stop class.** The engine's STOP, TORQUE_OFF, MODE HOLD and ``teleop_off`` never wait behind another request
+(B13a's priority lane, spec C's C6-01b): the IPC reader handles each on receipt — teleop ends OFF, the board command
+is submitted at once (never waiting) — and only its answer is waited for, by the timers (``finish_priority``),
+the reply matched to its request id. Each one moves a fence: a motion request (``energise``, ``traj``, MODE SETPOINT,
+``teleop_prepare``, ``teleop_on``) the engine sent before it and that has not reached the board is answered and
+never sent (``busy``; a traj ``ok`` with ``detail`` 1, not executed), checked and submitted in one hold of the core's
+lock so it can never land after the stop.
+
 **Threads and stepping.** The same methods run on the process's threads (``run``) and stepped on one thread under
-an injected clock (the logic tests): ``on_frame`` (the IPC reader), ``run_requests`` (the request worker: one at a
-time, in order, so replies keep request order; a request that waits for the board never holds back a heartbeat),
-``relay_tick`` (the relay), the board client's callbacks (its reader), ``poll`` (the supervisor's timers),
-``flush_outbound`` (the sender). Nothing here holds the core's lock across a wait for the board or the leader.
+an injected clock (the logic tests): ``on_frame`` (the IPC reader: heartbeats, setpoints, the stop class),
+``run_requests`` (the request worker: every other request, one at a time, in order; one that waits for the board
+never holds back a heartbeat or a stop), ``relay_tick`` (the relay), the board client's callbacks (its reader),
+``poll`` (the supervisor's timers and the stop class's replies), ``flush_outbound`` (the sender; the process ends
+after ``shutdown`` only once its reply is written, ``Outbound.idle``). Nothing here holds the core's lock across a
+wait for the board or the leader.
 """
 
 from __future__ import annotations
@@ -89,6 +102,7 @@ _KERNEL_TELEOP = G.ENUMS["kernel_state"]["teleop"]
 _CODE_NAME = {c.value: c.name for c in _codes.CODES}
 _CODE_NAME[_codes.RESULT_OK] = "ok"
 _SUPERSEDED_DETAIL = 1              # a traj whose JUMP a newer motion command overtook: ok, never shown
+_STOP_CLASS = frozenset({"stop", "torque_off", "teleop_off"})   # and mode HOLD: handled on receipt (MAJOR-2)
 
 
 def code_value(name: str) -> int:
@@ -97,15 +111,18 @@ def code_value(name: str) -> int:
 
 
 class Reply:
-    """What one request answers: a code, its detail, the op payload and the sentence's parameters."""
+    """What one request answers: a code, its detail, the op payload and the sentence's parameters; ``after`` runs
+    once the reply is queued (shutdown: the process may end only then)."""
 
-    __slots__ = ("code", "detail", "payload", "params")
+    __slots__ = ("code", "detail", "payload", "params", "after")
 
-    def __init__(self, code: str = "ok", detail: int = 0, payload: bytes = b"", params: Optional[dict] = None):
+    def __init__(self, code: str = "ok", detail: int = 0, payload: bytes = b"", params: Optional[dict] = None,
+                 after=None):
         self.code = code
         self.detail = detail
         self.payload = payload
         self.params = params
+        self.after = after
 
 
 class ArmLink:
@@ -139,7 +156,7 @@ class ArmLink:
         self._config = {}                   # key name → the tightest value the board accepted
         self._state = None                  # the newest whole STATE (board_client.Received)
         self._state_any = None              # the newest STATE, a partial one too
-        self._prev_latch = 0
+        self._latch_base = 0               # the latch bits at PREPARE, less every bit cleared since (MAJOR-1)
         self._boot_id = None
         self._boot_of = {}                  # board client → its newest EVENT boot (Received), also before attach
         self._sent_boot_id = None           # the boot_id the engine last heard EVENT boot of
@@ -154,7 +171,13 @@ class ArmLink:
         self.teleop_state = T.OFF
         self.teleop_code = "ok"
         self._prepared_at: Optional[int] = None
+        self._teleop_gen = 0                # moves with every change of the teleop state
         self._on_cmd_id = 0                 # the MODE TELEOP that began ON: STATEs before it are never judged
+        self._teleop_cmd_pending = 0        # a MODE TELEOP no STATE reflects yet: the board may be entering TELEOP
+        # the engine's stop-class requests (stop, torque_off, mode hold, teleop_off): handled on receipt
+        self._fence = 0                     # moves with each; a motion request received before it is never sent
+        self._req_fence = 0                 # the fence the request being answered was received under
+        self._priority = []                 # (req, pending, deadline_ns): sent, the answer not yet replied
         self._ema = T.SlopeEma()
         self._sp_seq = 0
         self.tick = T.make_tick(relay_tick or T.RELAY_TICK)
@@ -249,9 +272,7 @@ class ArmLink:
         elif name == "I_SETPOINT":
             self._on_setpoint(fields, arrival_ns)
         elif name == "I_REQUEST":
-            with self._lock:
-                self._requests.append((fields["req"], fields["op"], bytes(fields["op_payload"])))
-                self._requests_ready.notify()
+            self._on_request(fields["req"], fields["op"], bytes(fields["op_payload"]))
         else:
             self.stats["unexpected_frames"] += 1
 
@@ -290,22 +311,121 @@ class ArmLink:
         if self.engine_silent(arrival_ns):
             self.stats["sp_dropped_silent"] += 1
             return
-        with self._lock:
-            if self.teleop_state == T.ON:
+        span_us = fields["span_us"]
+        v_ff = None if span_us == 0 else fields["v_ff"]
+        with self._lock:                                      # decided and sent in one hold, as the relay does
+            if self.teleop_state in T.RELAYING or self._board_may_be_in_teleop():
                 self.stats["sp_dropped_teleop"] += 1           # the relay owns the board's setpoints
                 return
             client = self._client
-        if client is None:
-            self.stats["sp_dropped_no_board"] += 1
-            return
-        span_us = fields["span_us"]
-        v_ff = None if span_us == 0 else fields["v_ff"]
-        made = convert.setpoint_frame(fields["q"], v_ff, span_us / 1e6, mode="setpoint", stats=self.stats)
-        if made is None:
-            return
-        self._sp_seq = (self._sp_seq + 1) & 0xFFFFFFFF
-        if client.setpoint({"seq": self._sp_seq, "tick": made.tick, "v_ff": made.v_ff, "span_us": made.span_us}):
+            if client is None:
+                self.stats["sp_dropped_no_board"] += 1
+                return
+            made = convert.setpoint_frame(fields["q"], v_ff, span_us / 1e6, mode="setpoint", stats=self.stats)
+            if made is None:
+                return
+            self._sp_seq = (self._sp_seq + 1) & 0xFFFFFFFF
+            sent = client.setpoint({"seq": self._sp_seq, "tick": made.tick, "v_ff": made.v_ff,
+                                    "span_us": made.span_us})
+        if sent:
             self.stats["sp_sent"] += 1
+
+    def _board_may_be_in_teleop(self) -> bool:
+        """The board is in TELEOP or may be entering it: the newest STATE says TELEOP, or a MODE TELEOP no STATE
+        reflects yet is on its way (with the core's lock held)."""
+        state = self._state_any
+        if state is not None and state.fields["kernel_state"] == _KERNEL_TELEOP:
+            return True
+        return self._teleop_cmd_pending != 0
+
+    # ── the engine's requests: the stop class on receipt, the rest in order ─
+    def _on_request(self, req: int, op: int, payload: bytes) -> None:
+        """A request as it arrives (the IPC reader). STOP, TORQUE_OFF, MODE HOLD and ``teleop_off`` are handled here
+        and now, never behind another request: teleop ends, the command goes onto the board client's priority lane,
+        and only its answer is waited for (``finish_priority``). Every other request queues for the worker, with the
+        fence it arrived under."""
+        name = ipc.OP_NAMES.get(op)
+        if name == "mode":
+            try:
+                mode = ipc.decode_op_fields("mode", payload)["value"]
+            except ipc.OpError:
+                self._reply(req, Reply("bad_length"))
+                return
+            if mode == G.MODE_HOLD:
+                self._stop_class(req, name, payload)
+                return
+            if mode != G.MODE_SETPOINT:
+                self._reply(req, Reply("bad_mode"))           # teleop only through teleop_on
+                return
+        elif name in _STOP_CLASS:
+            self._stop_class(req, name, payload)
+            return
+        with self._lock:
+            self._requests.append((req, op, payload, self._fence))
+            self._requests_ready.notify()
+
+    def _stop_class(self, req: int, name: str, payload: bytes) -> None:
+        """One stop-class request (see ``_on_request``). In one hold of the core's lock: the fence moves (a motion
+        request received before this one is answered and never sent), teleop PREPARED or ON ends OFF (the relay sends
+        nothing after), and the board command is submitted — never waiting (B13a's priority lane)."""
+        try:
+            if name == "stop":
+                command = ("STOP", {"kind": ipc.decode_op_fields("stop", payload)["value"]})
+            elif name == "torque_off":
+                command = ("TORQUE_OFF", {"mask": ipc.decode_op_fields("torque_off", payload)["value"] & _ALL})
+            else:
+                command = ("MODE", {"mode": G.MODE_HOLD})    # mode hold; teleop_off only when TELEOP may be on
+        except ipc.OpError:
+            self._reply(req, Reply("bad_length"))
+            return
+        reply = None
+        with self._lock:
+            self._fence += 1
+            # teleop_off holds the board when TELEOP is on or may be coming (a teleop_on's MODE on its way)
+            teleop_may_run = self.teleop_state == T.ON or self._board_may_be_in_teleop()
+            if self.teleop_state in T.RELAYING:
+                self._set_teleop(T.OFF, "ok")
+            client = self._client
+            if name == "teleop_off" and not teleop_may_run:
+                reply = Reply("ok")
+            elif client is None:
+                reply = Reply(self._follower_code)
+            else:
+                pending = client.submit(*command)
+                self._priority.append((req, pending, self._clock.monotonic_ns() + int(REQUEST_WAIT_S * _NS_PER_S)))
+        if reply is not None:
+            self._reply(req, reply)
+        else:
+            self.finish_priority(self._clock.monotonic_ns())
+
+    def finish_priority(self, now_ns: int) -> None:
+        """Reply to every stop-class request the board answered, or ``busy`` at its deadline (never waits)."""
+        ready = []
+        with self._lock:
+            waiting = []
+            for req, pending, deadline in self._priority:
+                if pending.done:
+                    ready.append((req, self._result_reply(pending.result)))
+                elif now_ns >= deadline:
+                    ready.append((req, Reply("busy")))
+                else:
+                    waiting.append((req, pending, deadline))
+            self._priority = waiting
+        for req, reply in ready:
+            self._reply(req, reply)
+
+    def _reply(self, req: int, reply: Reply) -> None:
+        self.outbound.put("I_REPLY", {"req": req, "code": code_value(reply.code), "detail": reply.detail & 0xFFFF,
+                                      "op_payload": ipc.with_params(reply.payload, reply.params)})
+        if reply.after is not None:
+            reply.after()
+
+    def _result_reply(self, result) -> Reply:
+        """The reply of a board command's result (a TRAJ or MODE overtaken by a newer motion command: ``ok``,
+        ``detail`` 1 — not executed, no ``traj_done`` follows)."""
+        if result.code == "superseded":
+            return Reply("ok", _SUPERSEDED_DETAIL)
+        return Reply(result.code, result.detail, params=self._refusal_params(result.code, result.detail))
 
     # ── the board client's callbacks (its feeding thread; never block) ─────
     def _on_board_state(self, client, received) -> None:
@@ -320,8 +440,10 @@ class ArmLink:
             self._state_any = received
             if f["missed_mask"] == 0:
                 self._state = received
-            new_bits = f["latch_mask"] & ~self._prev_latch
-            self._prev_latch = f["latch_mask"]
+            # A latch bit is judged against the bits at PREPARE (a bit cleared since leaves the baseline, so setting
+            # it again is new): never against a later STATE, which would take a latch that arrived meanwhile in.
+            new_bits = f["latch_mask"] & ~self._latch_base
+            self._latch_base &= f["latch_mask"]
             if new_bits and self.teleop_state in T.RELAYING:
                 code = T.lost_code(new_bits, self._silent_for(received.arrival_mono_ns) >= _ATTRIBUTE_NS)
                 if code is not None:
@@ -329,6 +451,8 @@ class ArmLink:
             elif (self.teleop_state == T.ON and f["kernel_state"] != _KERNEL_TELEOP and not f["latch_mask"]
                   and R.applied(self._on_cmd_id, f["last_cmd_id"])):
                 lost = "teleop_lost"            # TELEOP ended without a latch and without the engine asking
+            if self._teleop_cmd_pending and R.applied(self._teleop_cmd_pending, f["last_cmd_id"]):
+                self._teleop_cmd_pending = 0    # the board answered it: from here the STATE's kernel_state tells
             forward = self._forwarding and self._session
         if lost is not None:
             self._lose(lost)
@@ -362,7 +486,8 @@ class ArmLink:
                         or (self.teleop_state == T.LOST and self.teleop_code == "link_lost")):
                     restart = True
                 self._boot_id = received.boot_id
-                self._prev_latch = 0
+                self._latch_base = 0
+                self._teleop_cmd_pending = 0
         if restart:
             # A board restart shows first as the link's silence; the new session's boot_id names the cause, and a
             # teleop the link loss ended LOST is reported again with it (main spec §8.3: restart_hold).
@@ -405,6 +530,7 @@ class ArmLink:
             if (state, code) == (self.teleop_state, self.teleop_code):
                 return
             self.teleop_state, self.teleop_code = state, code
+            self._teleop_gen += 1
             if state != T.PREPARED:
                 self._prepared_at = None if state != T.ON else self._prepared_at
         log.info("teleop %s (%s)", state, code)
@@ -526,7 +652,8 @@ class ArmLink:
         """The timers (see the module docstring): the exit code when the process must end, else None."""
         if self._exit is not None:
             return self._exit
-        if self._shutdown_due and not len(self.outbound):
+        self.finish_priority(now_ns)
+        if self._shutdown_due and self.outbound.idle():   # the shutdown reply written, none in the sender's hands
             return 0
         if not self._session and now_ns - self._started_ns >= int(ipc.IPC_HELLO_WAIT_S * _NS_PER_S):
             log.error("no valid I_HELLO within %.0f s", ipc.IPC_HELLO_WAIT_S)
@@ -578,7 +705,10 @@ class ArmLink:
             body = self.outbound.take(0)
             if body is None:
                 return sent
-            self.send_body(body)
+            try:
+                self.send_body(body)
+            finally:
+                self.outbound.sent()
             sent += 1
 
     def read_ipc(self) -> int:
@@ -609,10 +739,10 @@ class ArmLink:
             with self._lock:
                 if not self._requests:
                     return n
-                req, op, payload = self._requests.popleft()
+                req, op, payload, fence = self._requests.popleft()
             self._in_request = True
             try:
-                self.answer(req, op, payload)
+                self.answer(req, op, payload, fence)
             finally:
                 self._in_request = False
             n += 1
@@ -624,7 +754,9 @@ class ArmLink:
                 self._requests_ready.wait(timeout_s)
             return self._requests.popleft() if self._requests else None
 
-    def answer(self, req: int, op: int, payload: bytes) -> None:
+    def answer(self, req: int, op: int, payload: bytes, fence: Optional[int] = None) -> None:
+        """One queued request, answered (``fence``: the stop-class count it arrived under; None: now's)."""
+        self._req_fence = self._fence if fence is None else fence
         name = ipc.OP_NAMES.get(op)
         handler = self._ops().get(name)
         if handler is None:
@@ -638,16 +770,19 @@ class ArmLink:
             except Exception:  # noqa: BLE001 - one broken request never ends the arm link
                 log.exception("request %s failed", name)
                 reply = Reply("busy")
-        self.outbound.put("I_REPLY", {"req": req, "code": code_value(reply.code), "detail": reply.detail & 0xFFFF,
-                                      "op_payload": ipc.with_params(reply.payload, reply.params)})
+        self._reply(req, reply)
 
     def _ops(self) -> dict:
-        """The ops this arm link answers (the update ops are B10's: ``unknown_type`` until then)."""
-        return {"energise": self.op_energise, "torque_off": self.op_torque_off, "traj": self.op_traj,
-                "mode": self.op_mode, "stop": self.op_stop, "clear_latch": self.op_clear_latch,
-                "config": self.op_config, "teleop_prepare": self.op_teleop_prepare,
-                "teleop_on": self.op_teleop_on, "teleop_off": self.op_teleop_off, "fw_info": self.op_fw_info,
+        """The ops the worker answers (the stop class is answered on receipt, ``_on_request``; the update ops are
+        B10's: ``unknown_type`` until then)."""
+        return {"energise": self.op_energise, "traj": self.op_traj, "mode": self.op_mode,
+                "clear_latch": self.op_clear_latch, "config": self.op_config,
+                "teleop_prepare": self.op_teleop_prepare, "teleop_on": self.op_teleop_on, "fw_info": self.op_fw_info,
                 "read_state_ring": self.op_read_state_ring, "shutdown": self.op_shutdown}
+
+    def _fenced(self) -> bool:
+        """A stop-class request arrived after the request being answered (with the core's lock held)."""
+        return self._fence != self._req_fence
 
     def _board(self):
         """``(client, rail)`` or a refusal: the follower's verdict while there is none."""
@@ -657,42 +792,31 @@ class ArmLink:
             return None, None, Reply(code)
         return client, rail, None
 
-    def _command(self, name: str, fields: Optional[dict] = None):
+    def _command(self, name: str, fields: Optional[dict] = None, *, fenced_reply: Optional[Reply] = None):
+        """One board command, its answer waited for. With ``fenced_reply`` it is a motion command: refused with that
+        reply, and never sent, once a stop-class request arrived after the request being answered (checked and sent
+        in one hold of the core's lock, so it can never land after that stop)."""
         client, _rail, refused = self._board()
         if refused is not None:
             return refused, None
-        pending = client.submit(name, fields)
+        with self._lock:
+            if fenced_reply is not None and self._fenced():
+                return fenced_reply, None
+            pending = client.submit(name, fields)
         client.wait(pending, REQUEST_WAIT_S)
         if not pending.done:
             return Reply("busy"), pending
-        result = pending.result
-        if result.code == "superseded":
-            return Reply("ok", _SUPERSEDED_DETAIL), pending
-        return Reply(result.code, result.detail, params=self._refusal_params(result.code, result.detail)), pending
+        return self._result_reply(pending.result), pending
 
     def op_energise(self, payload: bytes) -> Reply:
-        reply, _p = self._command("ENERGISE")
-        return reply
-
-    def op_torque_off(self, payload: bytes) -> Reply:
-        mask = ipc.decode_op_fields("torque_off", payload)["value"]
-        self._end_teleop_by_engine()
-        reply, _p = self._command("TORQUE_OFF", {"mask": mask & _ALL})
+        reply, _p = self._command("ENERGISE", fenced_reply=Reply("busy"))
         return reply
 
     def op_mode(self, payload: bytes) -> Reply:
         mode = ipc.decode_op_fields("mode", payload)["value"]
-        if mode not in (G.MODE_HOLD, G.MODE_SETPOINT):
-            return Reply("bad_mode")                      # teleop only through teleop_on
-        if mode == G.MODE_HOLD:
-            self._end_teleop_by_engine()
-        reply, _p = self._command("MODE", {"mode": mode})
-        return reply
-
-    def op_stop(self, payload: bytes) -> Reply:
-        kind = ipc.decode_op_fields("stop", payload)["value"]
-        self._end_teleop_by_engine()
-        reply, _p = self._command("STOP", {"kind": kind})
+        if mode != G.MODE_SETPOINT:
+            return Reply("bad_mode")                      # HOLD is answered on receipt, teleop only by teleop_on
+        reply, _p = self._command("MODE", {"mode": mode}, fenced_reply=Reply("busy"))
         return reply
 
     def op_clear_latch(self, payload: bytes) -> Reply:
@@ -728,7 +852,10 @@ class ArmLink:
         client, rail, refused = self._board()
         if refused is not None:
             return refused
-        pending = rail.submit(names, points, purpose=purpose_name)
+        with self._lock:                                  # never after a stop that arrived after it
+            if self._fenced():
+                return Reply("ok", _SUPERSEDED_DETAIL)
+            pending = rail.submit(names, points, purpose=purpose_name)
         client.wait(pending, REQUEST_WAIT_S)
         if not pending.done:
             return Reply("busy")
@@ -750,9 +877,11 @@ class ArmLink:
             return Reply("leader_absent", payload=ipc.encode_prepare(follower_q, None, follower_age, None, False,
                                                                      None))
         with self._lock:
-            on = self.teleop_state == T.ON
+            on, fenced = self.teleop_state == T.ON, self._fenced()
         if on:                                  # a PREPARE would hold the leader's bus the relay streams from
             return Reply("bad_mode", payload=ipc.encode_prepare(follower_q, None, follower_age, None, False, None))
+        if fenced:                              # a stop arrived after it
+            return Reply("busy", payload=ipc.encode_prepare(follower_q, None, follower_age, None, False, None))
         bound = self._bound()
         lost = None
         with self._leader_lock:
@@ -798,15 +927,22 @@ class ArmLink:
         if joint:
             return Reply("leader_out_of_range", joint, prep, {"joint": joint})
         with self._lock:
+            if self._fenced():                  # a stop arrived during the reads: the PREPARE takes no effect
+                return Reply("busy", payload=prep)
             self._prepared_at = now
-            self._prev_latch = 0 if self._state_any is None else self._state_any.fields["latch_mask"]
-        self._set_teleop(T.PREPARED, "ok")
+            self._latch_base = 0 if self._state_any is None else self._state_any.fields["latch_mask"]
+            self._set_teleop(T.PREPARED, "ok")
         return Reply("ok", payload=prep)
 
     def op_teleop_on(self, payload: bytes) -> Reply:
         now = self._clock.monotonic_ns()
         with self._lock:
             link, prepared, state, reading = self._leader, self._prepared_at, self._state, self._leader_reading
+            gen, on, fenced = self._teleop_gen, self.teleop_state == T.ON, self._fenced()
+        if fenced:
+            return Reply("busy")
+        if on:
+            return Reply("ok")
         if link is None:
             return Reply("leader_absent")
         if prepared is None or now - prepared > int(T.PREPARE_MAX_AGE_S * _NS_PER_S):
@@ -822,30 +958,26 @@ class ArmLink:
             if abs(f - q) > bound:
                 return Reply("teleop_not_synced", j + 1)
         self._ema.reset()
-        reply, pending = self._command("MODE", {"mode": G.MODE_TELEOP})
-        if reply.code == "ok":
-            with self._lock:
+        client = self._client
+        if client is None:
+            return Reply(self._follower_code)
+        with self._lock:
+            if self._fenced() or self._teleop_gen != gen:
+                return Reply("busy")
+            pending = client.submit("MODE", {"mode": G.MODE_TELEOP})
+            self._teleop_cmd_pending = pending.cmd_id
+        client.wait(pending, REQUEST_WAIT_S)
+        reply = self._result_reply(pending.result) if pending.done else Reply("busy")
+        with self._lock:
+            if reply.code != "ok":
+                return reply
+            # ON only if nothing happened to teleop during the wait (MAJOR-1): a latch, a lost link or leader, the
+            # engine's stop — each changed the state, and teleop stays as that left it.
+            if self.teleop_state == T.PREPARED and self._teleop_gen == gen and not self._fenced():
                 self._on_cmd_id = pending.cmd_id
-                self._prev_latch = 0 if self._state_any is None else self._state_any.fields["latch_mask"]
-            self._set_teleop(T.ON, "ok")
-        return reply
-
-    def op_teleop_off(self, payload: bytes) -> Reply:
-        with self._lock:
-            state = self.teleop_state
-        if state == T.ON:
-            self._set_teleop(T.OFF, "ok")
-            reply, _p = self._command("MODE", {"mode": G.MODE_HOLD})
-            return reply
-        self._set_teleop(T.OFF, "ok")
-        return Reply("ok")
-
-    def _end_teleop_by_engine(self) -> None:
-        """The engine's own MODE HOLD, STOP or TORQUE_OFF ends teleop OFF (no latch, nothing lost)."""
-        with self._lock:
-            relaying = self.teleop_state in T.RELAYING
-        if relaying:
-            self._set_teleop(T.OFF, "ok")
+                self._set_teleop(T.ON, "ok")
+                return reply
+            return Reply(self.teleop_code) if self.teleop_state == T.LOST else Reply("busy")
 
     def op_fw_info(self, payload: bytes) -> Reply:
         client, _rail, refused = self._board()
@@ -880,11 +1012,14 @@ class ArmLink:
     def op_shutdown(self, payload: bytes) -> Reply:
         with self._lock:
             on = self.teleop_state == T.ON
+            if self.teleop_state in T.RELAYING:
+                self._set_teleop(T.OFF, "ok")
         if on:
-            self._set_teleop(T.OFF, "ok")
             self._command("MODE", {"mode": G.MODE_HOLD})
+        return Reply("ok", after=self._mark_shutdown)     # the process ends once this reply is on the pipe
+
+    def _mark_shutdown(self) -> None:
         self._shutdown_due = True
-        return Reply("ok")
 
     # ── the German sentence's parameters ───────────────────────────────────
     def _refusal_params(self, code: str, detail: int) -> Optional[dict]:

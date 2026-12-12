@@ -15,8 +15,17 @@ other's clock past it).
 ``setpoint_hz`` setpoints of ``setpoint_q``), the frames the arm link received, its queued requests (never nested),
 one read of the board's port (at most ``quantum_s``), the relay when its tick is due, the supervisor's timers,
 and — unless ``engine_paused`` — the arm link's outbound queue onto the pipe. A paused engine still sends (its
-heartbeat timer runs) but reads nothing: its full pipe holds the arm link's sender, as on a real pipe. A request the engine makes from the
-test waits by stepping the world; a PREPARE's 10 ms waits step it too (``sleep``).
+heartbeat timer runs) but reads nothing: its full pipe holds the arm link's sender, as on a real pipe. A request
+the engine makes from the test waits by stepping the world; a PREPARE's 10 ms waits step it too (``sleep``).
+
+**The other threads run while a request waits.** In the process the request worker waits for the board's answer
+while the IPC reader, the relay, the sender and the timers go on. Here a request's wait pumps the board client, so
+the rig hooks that pump: while a request is being answered each pump also runs the world's other parts — the
+engine's timers and pipe, the frames the arm link received, the relay, the supervisor's timers and the outbound
+queue (never the requests again, never a second board read). ``after(delay_s, fn)`` runs ``fn`` at a moment of
+simulated time, also inside such a wait; ``board_paused`` keeps the host from reading the board (its STATEs age, the
+board runs on); ``raw_request`` puts an ``I_REQUEST`` on the pipe the way the engine's client would, and
+``raw_reply`` reads its answer.
 
 What the tests read: the engine's callbacks (``followers``, ``leaders``, ``healths``, ``events``, ``link_states``,
 ``teleop_states``), the board's received frames (``board_frames``), the goal blocks written on the follower's bus
@@ -25,6 +34,8 @@ What the tests read: the engine's callbacks (``followers``, ``leaders``, ``healt
 
 from __future__ import annotations
 
+import heapq
+import itertools
 import math
 import os
 import sys
@@ -152,7 +163,11 @@ class TeleopRig:
         self.link = K.ArmLink(armlink_end, clock=self.clock, relay_tick=relay_tick,
                               outbound_capacity=outbound_capacity,
                               rediscover=None if rediscover is None else (lambda: rediscover(self)))
-        board = self.link.board_client_factory(Transport(self.port, self.clock))
+        self._scheduled = []
+        self._order = itertools.count()
+        self._in_others = False
+        self.board_paused = False
+        board = self._hook_pump(self.link.board_client_factory(Transport(self.port, self.clock)))
         result = board.connect()
         if result.code != "ok":
             raise RuntimeError(f"the soft board refused the session: {result.code}")
@@ -190,9 +205,42 @@ class TeleopRig:
     def new_port_client(self):
         """A fresh port to the same soft board and a connected board client on it (a re-plugged cable)."""
         self.port = RigSerial(self.sb, self.quantum_s)
-        client = self.link.board_client_factory(Transport(self.port, self.clock))
+        client = self._hook_pump(self.link.board_client_factory(Transport(self.port, self.clock)))
         result = client.connect()
         return client, result
+
+    def _hook_pump(self, client):
+        """While a request is answered, every pump of ``client`` also runs the world's other threads (see the module
+        docstring)."""
+        own_pump = client.pump
+
+        def pump():
+            own_pump()
+            if self.link._in_request and not self._in_others:              # noqa: SLF001 - the worker is waiting
+                self._others()
+
+        client.pump = pump
+        return client
+
+    def after(self, delay_s: float, fn) -> None:
+        """Run ``fn()`` once ``delay_s`` of simulated time has passed (inside a request's wait too)."""
+        heapq.heappush(self._scheduled, (self.now_ns() + int(delay_s * 1e9), next(self._order), fn))
+
+    def _run_scheduled(self) -> None:
+        while self._scheduled and self._scheduled[0][0] <= self.now_ns():
+            heapq.heappop(self._scheduled)[2]()
+
+    def raw_request(self, req: int, op: str, payload: bytes = b"") -> None:
+        """An ``I_REQUEST`` on the pipe as the engine's client writes it (``req`` ≥ 9000: never the client's own)."""
+        self.engine_end.send_bytes(ipc.encode("I_REQUEST", {"req": req, "op": ipc.OPS[op], "op_payload": payload}))
+
+    def raw_reply(self, req: int):
+        """``(code name, detail)`` of the answer to a raw request, or None while there is none."""
+        reply = self.engine._replies.pop(req, None)                       # noqa: SLF001 - the client's reply table
+        if reply is None:
+            return None
+        code, detail, _payload = reply
+        return K._CODE_NAME.get(code, code), detail                       # noqa: SLF001
 
     # ── time ───────────────────────────────────────────────────────────────
     def now_ns(self) -> int:
@@ -210,6 +258,29 @@ class TeleopRig:
         self.link.relay_paused = value
 
     def step(self) -> None:
+        self._run_scheduled()
+        self._engine_side()
+        self.link.read_ipc()
+        self.link.run_requests()
+        board = self.link.client
+        if board is not None and not board.failed and not self.board_paused:
+            board.pump()
+        else:
+            self.sb.advance_to(self.sb.now_us + int(self.quantum_s * 1e6))   # the board runs on without the host
+        self._after_board()
+
+    def _others(self) -> None:
+        """What the process's other threads do while the request worker waits (see the module docstring)."""
+        self._in_others = True
+        try:
+            self._run_scheduled()
+            self._engine_side()
+            self.link.read_ipc()
+            self._after_board()
+        finally:
+            self._in_others = False
+
+    def _engine_side(self) -> None:
         now = self.now_ns()
         if self.heartbeats:
             if self._next_hb is None or now >= self._next_hb:
@@ -222,13 +293,8 @@ class TeleopRig:
                 self.engine.setpoint(self.setpoint_q)
                 self._next_sp = now + int(1e9 / self.setpoint_hz)
         self.engine.pump_io(read=not self.engine_paused)       # a paused engine still sends, it does not read
-        self.link.read_ipc()
-        self.link.run_requests()
-        board = self.link.client
-        if board is not None and not board.failed:
-            board.pump()
-        else:
-            self.sb.advance_to(self.sb.now_us + int(self.quantum_s * 1e6))   # the board runs on without the host
+
+    def _after_board(self) -> None:
         now = self.now_ns()
         if self.link.tick.due(now):
             self.link.relay_tick(now)

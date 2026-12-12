@@ -20,6 +20,7 @@ import json
 import math
 import os
 import random
+import re
 import subprocess
 import sys
 import tempfile
@@ -41,6 +42,7 @@ from edubotics_armlink import client as C  # noqa: E402
 from edubotics_armlink import ipc  # noqa: E402
 from edubotics_armlink import teleop  # noqa: E402
 from edubotics_boardproto import arm_spec_gen as spec  # noqa: E402
+from edubotics_boardproto import texts_de  # noqa: E402
 from edubotics_devboard import feetech_sim as fs  # noqa: E402
 from edubotics_devboard import softboard as S  # noqa: E402
 from edubotics_devboard import teleop_rig as TR  # noqa: E402
@@ -75,6 +77,16 @@ def moved(pose, joint, delta):
     return out
 
 
+def prepared_rig(case):
+    """A rig with teleop PREPARED next to the leader: PREPARE, the sync glide, PREPARE again."""
+    rig = case.rig()
+    prep = rig.engine.teleop_prepare()
+    case.assertTrue(prep.result.ok, prep)
+    case.assertTrue(rig.sync_glide(prep.leader_action_q).ok)
+    case.assertTrue(rig.engine.teleop_prepare().result.ok)
+    return rig
+
+
 def stops_sent(rig, since_s):
     """The frames after ``since_s`` that would stop or hold the board on the arm link's own initiative."""
     return [(t, n) for t, n in ((t, "STOP") for t, _f in rig.board_frames("STOP", since_s))] + \
@@ -107,6 +119,149 @@ class NoAutoResume(RigCase):
         rig.set_leader_pose(moved(POSE, 0, 0.3))
         rig.run_for(0.5)
         self.assertGreater(len(rig.goal_writes()), before, "after the activation the relay drives the arm")
+
+
+    def test_teleop_on_after_lost_needs_a_new_prepare(self):
+        # The PREPARE before the LOST is spent: teleop_on without a new one is refused and nothing moves.
+        rig = self.rig()
+        self.assertTrue(rig.activate_teleop().ok)
+        rig.relay_paused = True
+        rig.run_for(1.2)
+        self.assertEqual(rig.teleop_state(), ("lost", "teleop_lost"))
+        rig.relay_paused = False
+        self.assertTrue(rig.engine.clear_latch({"teleop_lost"}).ok)
+        rig.run_for(0.1)
+        t = rig.now_s()
+        result = rig.engine.teleop_on()
+        self.assertEqual((result.ok, result.code), (False, "teleop_prepare_stale"))
+        rig.run_for(0.3)
+        self.assertEqual(rig.teleop_state(), ("lost", "teleop_lost"))
+        self.assertEqual(rig.board_frames("MODE", since_s=t), [], "no MODE TELEOP")
+        self.assertEqual(rig.board_frames("SETPOINT", since_s=t), [])
+
+
+class HandoverRace(RigCase):
+    """A latch while ``teleop_on`` waits for its MODE answer (verification of B14, MAJOR-1): the board latched and
+    holds; teleop is LOST with that latch's code and never ON without a new PREPARE, glide and ``teleop_on``."""
+
+    def _prepared(self):
+        return prepared_rig(self)
+
+    def test_a_latch_during_the_mode_wait_ends_it_lost(self):
+        for ack_delay_us in (80_000, 150_000):
+            with self.subTest(ack_delay_ms=ack_delay_us / 1000):
+                rig = self._prepared()
+                rig.sb.answer_late("MODE", ack_delay_us)         # the board applies it at once, answers late
+                # The stop key, pressed meanwhile (held past the board's debounce: latched before the ACK arrives).
+                rig.after(0.005, lambda r=rig: setattr(r.sb, "io0_low", True))
+                rig.after(0.095, lambda r=rig: setattr(r.sb, "io0_low", False))
+                result = rig.engine.teleop_on()
+                self.assertEqual((result.ok, result.code), (False, "stop_key"))
+                rig.run_for(1.0)
+                self.assertNotIn("on", [state for state, _code in rig.teleop_states], "never ON")
+                self.assertEqual(rig.teleop_state(), ("lost", "stop_key"))
+                self.assertEqual(rig.latch_mask(), LATCH["stop_key"])
+                self.assertEqual(rig.link.stats["relay_setpoints"], 0, "the relay sent nothing")
+                rig.run_for(2.0)
+                self.assertEqual(rig.teleop_state(), ("lost", "stop_key"))
+                self.assertEqual(rig.link.stats["relay_setpoints"], 0)
+                self.assertEqual(rig.board_frames("SETPOINT"), [])
+
+    def test_an_engine_stop_during_the_mode_wait_ends_it_off(self):
+        rig = self._prepared()
+        rig.sb.answer_late("MODE", 150_000)
+        rig.after(0.020, lambda: rig.raw_request(9301, "teleop_off"))
+        result = rig.engine.teleop_on()
+        self.assertFalse(result.ok)
+        rig.run_for(0.5)
+        self.assertNotIn("on", [state for state, _code in rig.teleop_states])
+        self.assertEqual(rig.teleop_state(), ("off", "ok"))
+        self.assertEqual(rig.raw_reply(9301), ("ok", 0))
+        self.assertEqual(rig.board_frames("SETPOINT"), [])
+
+
+class TeleopOnFreshness(RigCase):
+    def test_a_stale_follower_state_is_busy(self):
+        rig = prepared_rig(self)
+        rig.board_paused = True                                  # the host reads nothing: the newest STATE ages
+        rig.run_for(0.1)
+        t = rig.now_s()
+        result = rig.engine.teleop_on()
+        rig.board_paused = False
+        self.assertEqual((result.ok, result.code), (False, "busy"))
+        rig.run_for(0.2)
+        self.assertEqual(rig.teleop_state(), ("prepared", "ok"))
+        self.assertEqual(rig.board_frames("MODE", since_s=t), [], "the board was not asked")
+
+    def test_a_stale_leader_sample_is_leader_lost(self):
+        rig = prepared_rig(self)
+        rig.relay_paused = True                                  # no leader read for 100 ms
+        rig.run_for(0.1)
+        t = rig.now_s()
+        result = rig.engine.teleop_on()
+        self.assertEqual((result.ok, result.code), (False, "leader_lost"))
+        self.assertEqual(rig.teleop_state(), ("prepared", "ok"))
+        self.assertEqual(rig.board_frames("MODE", since_s=t), [])
+
+
+class EngineEnds(RigCase):
+    """The engine's MODE HOLD, STOP, TORQUE_OFF and ``teleop_off`` end PREPARED and ON as OFF (nothing lost): the
+    relay stops, and from ON the board leaves TELEOP (verification of B14, X04–X06)."""
+
+    CASES = (("mode hold", lambda e: e.mode("hold")), ("stop path", lambda e: e.stop("path")),
+             ("stop hold", lambda e: e.stop("hold")), ("torque_off", lambda e: e.torque_off()),
+             ("teleop_off", lambda e: e.teleop_off()))
+
+    def test_each_ends_teleop_off(self):
+        for label, call in self.CASES:
+            for start in ("prepared", "on"):
+                with self.subTest(label, start=start):
+                    rig = self.rig()
+                    if start == "on":
+                        self.assertTrue(rig.activate_teleop().ok)
+                    else:
+                        self.assertTrue(rig.engine.teleop_prepare().result.ok)
+                    rig.run_for(0.1)
+                    self.assertTrue(call(rig.engine).ok)
+                    rig.run_for(0.05)
+                    self.assertEqual(rig.teleop_state(), ("off", "ok"))
+                    self.assertNotEqual(rig.sb.view()["state_name"], "teleop")
+                    t = rig.now_s()
+                    reads = len(rig.leader_packets())
+                    rig.set_leader_pose(moved(POSE, 0, 0.2))
+                    rig.run_for(0.3)
+                    self.assertEqual(rig.board_frames("SETPOINT", since_s=t), [], "the relay sends nothing")
+                    self.assertEqual(len(rig.leader_packets()), reads, "nor reads the leader")
+                    self.assertEqual(rig.latch_mask() & ~LATCH["teleop_lost"], 0)
+
+
+class RelayAtTheSeam(RigCase):
+    """A leader laid forward one tick past +π on joints 2 and 3 during TELEOP (leader design O4 §6.3): the relayed
+    setpoint stays at the window end (the command clamp), never a step of the shoulder back towards 0, and the
+    recorded action is π past one tick, never −π."""
+
+    def test_one_tick_past_4095_never_sends_the_shoulder_back(self):
+        follower = list(POSE)
+        leader = list(POSE)
+        for j in (1, 2):
+            follower[j] = (3967 - 2048) * spec.RAD_PER_TICK                 # at the command clamp
+            leader[j] = (4095 - 2048) * spec.RAD_PER_TICK                   # on the +π stop
+        rig = self.rig(follower_pose=follower, leader_pose=leader)
+        self.assertTrue(rig.activate_teleop().ok)
+        rig.run_for(0.2)
+        ticks = TR.ticks_of(leader)
+        ticks[1] = ticks[2] = 0                                             # one tick past 4095: the servo reads 0
+        t = rig.now_s()
+        rig.set_leader_ticks(ticks)
+        rig.run_for(0.3)
+        frames = [f for _t, f in rig.board_frames("SETPOINT", since_s=t)]
+        self.assertGreater(len(frames), 20)
+        self.assertEqual({(f["tick"][1], f["tick"][2]) for f in frames}, {(3967, 3967)},
+                         "the shoulder and elbow stay at the window end")
+        self.assertGreaterEqual(min(tick for _t, sid, tick in rig.goal_writes() if sid in (2, 3)), 3960)
+        after = [s for s in rig.leaders if s.arrival_mono_ns / 1e9 > t + 0.02]
+        self.assertTrue(all(abs(s.action_rad[1] - math.pi) < 0.01 for s in after), "the recorded action: π")
+        self.assertEqual(rig.teleop_state(), ("on", "ok"))
 
 
 # ── 2, 10 ─────────────────────────────────────────────────────────────────────
@@ -161,6 +316,13 @@ class Proximity(RigCase):
                 if code != "ok":
                     self.assertEqual(prep.result.detail, 4)
                     self.assertIn("(Gelenk 4)", prep.result.sentence_de)
+
+    def test_the_sentence_names_the_bound(self):
+        # The sentence of teleop_not_synced names the bound in degrees: it must be today's (verification Q3; before
+        # a TELEOP cell moves to Acc 254 without the tracker, the bound and so this sentence change).
+        text = texts_de.sentence("teleop_not_synced")
+        degrees = [int(n) for n in re.findall(r"(\d+)\s*°", text)]
+        self.assertEqual(degrees, [round(math.degrees(teleop.current_bound_rad(False)))], text)
 
     def test_handover_bound_rad_is_total_and_strict(self):
         self.assertEqual(teleop.handover_bound_rad(50, False), 0.30)
@@ -248,6 +410,32 @@ class Latches(RigCase):
                 self.assertEqual(rig.goal_ticks()[:1], goals[:1], "the relay's next setpoint changes no goal")
                 if latch == "bus_fault":
                     rig.bus.set_silent(4, False)
+
+    def test_a_latch_while_prepared_ends_it_lost(self):
+        rig = self.rig()
+        self.assertTrue(rig.engine.teleop_prepare().result.ok)
+        rig.run_for(0.2)
+        self._trigger(rig, "stop_key")
+        self.assertEqual(rig.teleop_state(), ("lost", "stop_key"))
+        reads = len(rig.leader_packets())
+        rig.run_for(0.3)
+        self.assertEqual(len(rig.leader_packets()), reads, "the relay stopped reading the leader")
+        self.assertTrue(rig.engine.clear_latch({"stop_key"}).ok)
+        result = rig.engine.teleop_on()
+        self.assertEqual(result.code, "teleop_prepare_stale", "the PREPARE is spent")
+
+    def test_a_latch_cleared_and_set_again_while_prepared_ends_it(self):
+        # The baseline is the latch bits at PREPARE less every bit cleared since: a bit set again is new.
+        rig = self.rig()
+        self._trigger(rig, "stop_key")                      # latched before the PREPARE
+        self.assertTrue(rig.engine.teleop_prepare().result.ok)
+        self.assertEqual(rig.teleop_state(), ("prepared", "ok"))
+        self.assertTrue(rig.engine.clear_latch({"stop_key"}).ok)
+        rig.run_until(lambda: not rig.latch_mask(), limit_s=1.0)
+        rig.run_for(0.05)
+        self.assertEqual(rig.teleop_state(), ("prepared", "ok"))
+        self._trigger(rig, "stop_key")
+        self.assertEqual(rig.teleop_state(), ("lost", "stop_key"))
 
     def test_a_board_restart_is_restart_hold(self):
         rig = self.rig()
@@ -490,8 +678,8 @@ OFFSET = 105                         # leader tick 4095 + 105 = the follower's +
 class RecordedAction(RigCase):
     def test_action_is_mapped_leader_before_clamp(self):
         # A leader design whose joint 2 maps 105 ticks beyond its reading (an O4-style offset row): the leader at
-        # its window's top (tick 4095) is +3.30 rad equivalent (offset 105 ticks), beyond the follower's limit 3.1416 and its command
-        # clamp (tick 3967).
+        # its window's top (tick 4095) is +3.30 rad equivalent (offset 105 ticks), beyond the follower's limit
+        # 3.1416 and its command clamp (tick 3967).
         rows = list(TR.L.mapping.MAPS["interim_identity"])
         rows[1] = (1, OFFSET)
         with mock.patch.dict(TR.L.mapping.MAPS, {"b14_offset": tuple(rows)}), \
@@ -725,8 +913,8 @@ class RelayTimingRealProcess(RigCase):
             time.sleep(min(2.0, max(0.0, self.SECONDS - (time.monotonic() - start))))
             engine.reading.set()
             time.sleep(0.2)
+        self.assertEqual(engine.request("shutdown")["code"], 0, "the reply is read before the engine stops")
         engine.running = False
-        engine.request("shutdown")
         stamps = [f["request_mono_ns"] for f in engine.leaders]
         periods = sorted((b - a) / 1e6 for a, b in zip(stamps, stamps[1:]) if b > a)
         p50 = periods[len(periods) // 2]

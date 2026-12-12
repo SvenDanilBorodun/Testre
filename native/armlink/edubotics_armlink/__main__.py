@@ -181,6 +181,8 @@ def run(core, clock) -> int:
                 log.warning("the engine's end does not take frames (%s)", type(exc).__name__)
                 core.end_of_engine()
                 return
+            finally:
+                core.outbound.sent()
 
     def relay():
         token = teleop.mmcss_enter()

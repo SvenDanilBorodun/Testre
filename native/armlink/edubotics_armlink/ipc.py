@@ -32,7 +32,9 @@ relay and every other thread only ``put``, which never blocks. At most ``IPC_OUT
 ``I_LEADER`` or ``I_HEALTH`` is dropped (never an event, a reply, a link or a teleop state), counted, and one
 ``I_EVENT ipc_overflow`` is queued per overflow episode (an episode ends when the queue has drained). The
 sender encodes each item when it sends it, so ``I_HEALTH``'s ``partial_samples`` and ``ipc_dropped`` count
-everything since the previous I_HEALTH that was really SENT: a dropped I_HEALTH loses no count.
+everything since the previous I_HEALTH that was really SENT: a dropped I_HEALTH loses no count. A body the
+sender took counts as in flight until it reports ``sent()``; ``idle()`` (nothing queued, nothing in flight) is
+when the process may end after ``shutdown``.
 
 **The in-process pipe** (``in_process_pair``) is the same surface for logic tests (FX-E3): a blocking pair for
 real threads (``capacity_bytes`` makes ``send_bytes`` block like a full pipe) and a non-blocking one for the
@@ -362,6 +364,7 @@ class Outbound:
         self._closed = False
         self._partial = 0                  # partial board STATEs since the last I_HEALTH SENT
         self._dropped = 0                  # items dropped since the last I_HEALTH SENT
+        self._in_flight = 0                # taken by the sender, not yet reported ``sent``
         self._seq = 0
         self.stats = {"queued": 0, "sent": 0, "dropped": 0, "overflow_events": 0, "partial_samples": 0}
 
@@ -401,9 +404,19 @@ class Outbound:
         with self._cond:
             return len(self._items)
 
+    def idle(self) -> bool:
+        """Nothing queued and nothing in the sender's hands: every message taken was reported ``sent``."""
+        with self._cond:
+            return not self._items and self._in_flight == 0
+
+    def sent(self) -> None:
+        """The sender is done with the body it took (written, or failed)."""
+        with self._cond:
+            self._in_flight = max(0, self._in_flight - 1)
+
     def take(self, timeout_s: Optional[float] = None):
         """The next body to send (encoded now), or None when nothing came within ``timeout_s`` or the queue is
-        closed and empty."""
+        closed and empty. The taker reports ``sent()`` once it is written."""
         with self._cond:
             if not self._items and timeout_s != 0 and not self._closed:
                 self._cond.wait(timeout_s)
@@ -417,6 +430,7 @@ class Outbound:
                               ipc_dropped=min(self._dropped, U16_MAX))
                 self._partial = self._dropped = 0
             seq, self._seq = self._seq, (self._seq + 1) & 0xFFFF
+            self._in_flight += 1
         self.stats["sent"] += 1
         return encode(name, fields, seq)
 

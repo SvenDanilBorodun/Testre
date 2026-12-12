@@ -101,7 +101,8 @@ class EngineSetpoints(RigCase):
         too_fast = [spec.SETPOINT_V_TICKS_S[0] * spec.RAD_PER_TICK * 1.5] + [0.0] * 5
         lo_edge = list(POSE)
         lo_edge[0] = convert.tick_to_rad(spec.SETPOINT_WINDOWS[0][0] + 2, 1)
-        cases = [("a slope beyond V_j", q, too_fast, SPAN), ("a span of 200 ms (a 5 fps model)", q, [0.3] + [0] * 5, 0.2),
+        cases = [("a slope beyond V_j", q, too_fast, SPAN),
+                 ("a span of 200 ms (a 5 fps model)", q, [0.3] + [0] * 5, 0.2),
                  ("a span of 2 ms", q, [0.3] + [0] * 5, 0.002),
                  ("a row R4 would refuse", lo_edge, [-0.9] + [0] * 5, 0.1)]
         for label, row, slope, span in cases:
@@ -192,6 +193,7 @@ class RelaySetpoints(RigCase):
     def test_a_slope_the_board_would_refuse_is_zero(self):
         rig = self.rig(tracker=True)
         self.assertTrue(rig.activate_teleop().ok)
+        rig.run_for(0.05)                                   # the EMA has its first readings (still: slope 0)
         t = rig.now_s()
         dropped = rig.link.stats["sp_slope_dropped"]
         rig.set_leader_pose(moved(POSE, 0, 0.25))          # a jump: Δ/Δt far beyond V_j
@@ -199,6 +201,23 @@ class RelaySetpoints(RigCase):
         frames = [f for _t, f in rig.board_frames("SETPOINT", since_s=t)]
         self.assertEqual(frames[0]["v_ff"], [0] * 6)
         self.assertGreater(rig.link.stats["sp_slope_dropped"], dropped)
+
+    def test_the_slope_starts_fresh_at_every_teleop_on(self):
+        # A second TELEOP never inherits the first one's slope (the EMA is reset at every teleop_on): its first
+        # frame carries v_ff 0 though the leader moved fast before the first ended.
+        rig = self.rig(tracker=True)
+        self.assertTrue(rig.activate_teleop().ok)
+        self._moving(rig, speed=0.4, seconds=0.4)
+        self.assertTrue(rig.engine.teleop_off().ok)
+        self.assertTrue(rig.engine.mode("hold").ok)
+        rig.set_leader_pose(moved(POSE, 0, 0.3))
+        rig.run_for(0.2)
+        t = rig.now_s()
+        self.assertTrue(rig.activate_teleop().ok)       # PREPARE, glide, PREPARE: no SETPOINT before ON
+        rig.run_for(0.05)
+        frames = [f for _t, f in rig.board_frames("SETPOINT", since_s=t)]
+        self.assertTrue(frames)
+        self.assertEqual(frames[0]["v_ff"], [0] * 6, "the first frame of a TELEOP has no inherited slope")
 
     def test_a_new_session_that_changes_the_bit_changes_the_relay(self):
         rig = self.rig()
@@ -216,3 +235,52 @@ class RelaySetpoints(RigCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class EngineSetpointsAroundTeleop(RigCase):
+    """The relay owns the board's setpoints from PREPARE on: an engine setpoint (a faulty engine's) never reaches the
+    board while teleop is PREPARED or ON, while a MODE TELEOP is on its way, nor while the board still says TELEOP
+    after teleop ended (verification of B14, MINOR-3)."""
+
+    FAR = moved(POSE, 0, 0.6)
+
+    def _engine_streams(self, rig):
+        rig.setpoint_q = self.FAR
+        rig.setpoint_hz = 30
+
+    def _far_frames(self, rig, since_s=0.0):
+        far = convert.command_ticks(self.FAR)[0]
+        return [f for _t, f in rig.board_frames("SETPOINT", since_s=since_s) if f["tick"][0] == far]
+
+    def test_never_from_prepare_through_the_handover(self):
+        rig = self.rig()
+        prep = rig.engine.teleop_prepare()
+        self.assertTrue(prep.result.ok)
+        self._engine_streams(rig)
+        t = rig.now_s()
+        self.assertTrue(rig.sync_glide(prep.leader_action_q).ok)
+        self.assertTrue(rig.engine.teleop_prepare().result.ok)
+        rig.sb.answer_late("MODE", 40_000)                  # the MODE TELEOP on its way for 40 ms
+        self.assertTrue(rig.engine.teleop_on().ok)
+        rig.run_for(0.3)
+        self.assertEqual(self._far_frames(rig, t), [], "no engine setpoint reached the board")
+        far = convert.command_ticks(self.FAR)[0]
+        self.assertTrue(all(tick < far - 100 for _t, sid, tick in rig.goal_writes() if sid == 1))
+        self.assertGreater(rig.link.stats["sp_dropped_teleop"], 10)
+
+    def test_never_while_the_board_still_says_teleop(self):
+        rig = self.rig()
+        self.assertTrue(rig.activate_teleop().ok)
+        rig.run_for(0.2)
+
+        def pulled(data):
+            raise OSError("the leader's adapter was removed")
+
+        rig.leader_port.write = pulled                     # LOST leader_lost; the board stays in TELEOP until its
+        rig.run_until(lambda: rig.teleop_state()[0] == "lost", limit_s=1.0)   # stream watchdog latches
+        self._engine_streams(rig)
+        t = rig.now_s()
+        rig.run_until(lambda: rig.latch_mask(), limit_s=2.0)
+        latched = rig.now_s()
+        self.assertEqual(self._far_frames(rig, t), [], "none while the board was in TELEOP")
+        self.assertGreater(latched - t, 0.02)

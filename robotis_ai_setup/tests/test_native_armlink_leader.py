@@ -13,9 +13,11 @@ arm link reads, it never repairs. Time is the simulated bus's own clock.
 
 from __future__ import annotations
 
+import math
 import os
 import sys
 import unittest
+from unittest import mock
 
 _REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 for _p in (os.path.join(_REPO, "native", "devboard"), os.path.join(_REPO, "native", "protocol"),
@@ -219,6 +221,61 @@ class Mapping(unittest.TestCase):
             with self.subTest(ticks=ticks):
                 rad = mapping.follower_radians(ticks)
                 self.assertEqual([convert.rad_to_tick(q, s) for q, s in zip(rad, convert.JOINT_SIGNS)], ticks)
+
+
+class Seam(unittest.TestCase):
+    """A leader reading just past a window end stays past that end (leader design O4 §6.3; verification of B14). The
+    follower's joint-2 and joint-3 windows end at tick 4095 (+π), where a limp V1 laid forward rests; one tick further
+    a single-turn servo reads 0. The map takes each reading as the representative nearest its window's centre, so
+    ``0`` is π + one tick, never −π."""
+
+    THREE_DEG = 34                                           # ticks: 3° (0.0879°/tick)
+
+    def test_readings_past_the_seam_stay_past_the_window_end(self):
+        for joint in (1, 2):
+            for raw in list(range(4060, 4096)) + list(range(0, 34)):
+                with self.subTest(joint=joint + 1, raw=raw):
+                    ticks = list(HOME_TICKS)
+                    ticks[joint] = raw
+                    q = mapping.follower_radians(ticks)[joint]
+                    self.assertEqual(q, convert.tick_to_rad(raw if raw >= 4060 else raw + 4096, 1))
+                    self.assertGreater(q, 3.08, "within 3° of π on either side, never below 0")
+                    self.assertLess(q, math.pi + math.radians(3.0))
+        ticks = list(HOME_TICKS)
+        ticks[1] = 0
+        self.assertAlmostEqual(mapping.follower_radians(ticks)[1], 4096 / 2 * convert.RAD_PER_TICK, places=9,
+                               msg="one tick past 4095 is π (4096 ticks from the centre's 2048), never −π")
+
+    def test_every_tick_inside_every_window_maps_unchanged(self):
+        for sign in (1, -1):
+            signs = (sign,) * len(convert.JOINT_SIGNS)
+            with self.subTest(sign=sign), mock.patch.object(convert, "JOINT_SIGNS", signs):
+                for joint, (lo, hi) in enumerate(spec.WINDOWS):
+                    for tick in range(lo, hi + 1):
+                        ticks = list(HOME_TICKS)
+                        ticks[joint] = tick
+                        self.assertEqual(mapping.follower_radians(ticks)[joint], convert.tick_to_rad(tick, sign),
+                                         f"joint {joint + 1} tick {tick}")
+
+    def test_three_degrees_past_either_end(self):
+        for joint, (lo, hi) in enumerate(spec.WINDOWS):
+            for over in range(1, self.THREE_DEG + 1):
+                for raw, expected in (((hi + over) % 4096, hi + over), ((lo - over) % 4096, lo - over)):
+                    with self.subTest(joint=joint + 1, raw=raw):
+                        ticks = list(HOME_TICKS)
+                        ticks[joint] = raw
+                        self.assertEqual(mapping.follower_radians(ticks)[joint],
+                                         convert.tick_to_rad(expected, convert.JOINT_SIGNS[joint]))
+
+    def test_prepare_at_tick_30_is_in_range(self):
+        present = list(HOME_TICKS)
+        present[1] = 30                                      # joint 2 laid forward one degree past +π
+        bus, leader_bus, clock = leader(present)
+        verdict, _sample, action = L.prepare(leader_bus, bound_rad=BOUND, clock=clock)
+        self.assertEqual(verdict, L.OK)
+        self.assertGreater(action[1], 3.14)
+        self.assertEqual(convert.command_ticks(action)[1], 3967, "the relay's frame: clamped at the window end")
+        self.assertEqual(bus.write_log, [])
 
 
 if __name__ == "__main__":

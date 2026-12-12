@@ -309,3 +309,150 @@ class Requests(RigCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PriorityLane(RigCase):
+    """The engine's STOP, TORQUE_OFF, MODE HOLD and ``teleop_off`` reach the board within one cycle of their receipt,
+    whatever request the worker is answering (verification of B14, MAJOR-2; B13a's priority lane, spec C's C6-01b).
+    The rig runs the process's other threads while a request waits (``teleop_rig``); the stop is sent from inside
+    that wait. Every request is answered, matched by its id."""
+
+    CYCLE_S = 0.010
+
+    def _traj(self, delta=1.0):
+        target = moved(POSE, 0, delta)
+        points = [(0.2 * k, [a + (b - a) * k / 20 for a, b in zip(POSE, target)]) for k in range(1, 21)]
+        return ipc.encode_traj(list(spec.JOINT_NAMES), points, 0, 0)
+
+    def _sent_at(self, rig, req, op, payload, delay_s):
+        sent = []
+
+        def send():
+            sent.append(rig.now_s())
+            rig.raw_request(req, op, payload)
+
+        rig.after(delay_s, send)
+        return sent
+
+    def _answered(self, rig, *reqs):
+        replies = {}
+
+        def done():
+            for req in reqs:
+                if req not in replies:
+                    reply = rig.raw_reply(req)
+                    if reply is not None:
+                        replies[req] = reply
+            return len(replies) == len(reqs)
+
+        self.assertTrue(rig.run_until(done, limit_s=3.0), "every request answered")
+        return replies
+
+    def test_a_stop_behind_a_waiting_traj_reaches_the_board_at_once(self):
+        stop = ipc.encode_op_fields("stop", {"value": G.ENUMS["stop_kind"]["path_decel"]})
+        for delay_us in (0, 50_000, 300_000, None):
+            with self.subTest(traj_ack_delay_ms=None if delay_us is None else delay_us / 1000):
+                rig = self.rig(leader_pose=None)
+                rig.sb.answer_late("TRAJ", delay_us)
+                t0 = rig.now_s()
+                rig.raw_request(9001, "traj", self._traj())
+                sent = self._sent_at(rig, 9002, "stop", stop, 0.005)
+                replies = self._answered(rig, 9001, 9002)
+                stops = rig.board_frames("STOP", since_s=t0)
+                self.assertEqual(len(stops), 1)
+                self.assertLessEqual(stops[0][0] - sent[0], self.CYCLE_S, "at the board within one cycle")
+                self.assertEqual(replies[9002][0], "ok")
+                self.assertIn(replies[9001], (("ok", 0), ("ok", 1)))
+                self.assertTrue(rig.run_until(lambda: rig.sb.view()["state_name"] == "hold", limit_s=3.0),
+                                "the arm decelerates on its path and holds")
+
+    def test_torque_off_behind_teleop_prepare(self):
+        rig = self.rig()
+        t0 = rig.now_s()
+        rig.raw_request(9101, "teleop_prepare")
+        sent = self._sent_at(rig, 9102, "torque_off", ipc.encode_op_fields("torque_off", {"value": 0x3F}), 0.030)
+        replies = self._answered(rig, 9101, 9102)
+        frames = rig.board_frames("TORQUE_OFF", since_s=t0)
+        self.assertEqual(len(frames), 1)
+        self.assertLessEqual(frames[0][0] - sent[0], self.CYCLE_S)
+        self.assertEqual(replies[9102][0], "ok")
+        self.assertEqual(replies[9101][0], "busy", "the PREPARE the TORQUE_OFF overtook did not take effect")
+        self.assertNotIn("prepared", [state for state, _code in rig.teleop_states])
+        self.assertEqual(rig.sb.view()["torque_mask"], 0)
+
+    def test_mode_hold_behind_a_waiting_traj(self):
+        rig = self.rig(leader_pose=None)
+        rig.sb.answer_late("TRAJ", 300_000)
+        t0 = rig.now_s()
+        rig.raw_request(9401, "traj", self._traj())
+        sent = self._sent_at(rig, 9402, "mode", ipc.encode_op_fields("mode", {"value": G.MODE_HOLD}), 0.005)
+        replies = self._answered(rig, 9401, 9402)
+        modes = rig.board_frames("MODE", since_s=t0)
+        self.assertEqual(len(modes), 1)
+        self.assertLessEqual(modes[0][0] - sent[0], self.CYCLE_S)
+        self.assertEqual(replies[9402][0], "ok")
+
+    def test_teleop_off_behind_the_mode_teleop_wait(self):
+        rig = self.rig()
+        prep = rig.engine.teleop_prepare()
+        self.assertTrue(rig.sync_glide(prep.leader_action_q).ok)
+        self.assertTrue(rig.engine.teleop_prepare().result.ok)
+        rig.sb.answer_late("MODE", 300_000)
+        t0 = rig.now_s()
+        rig.raw_request(9501, "teleop_on")
+        sent = self._sent_at(rig, 9502, "teleop_off", b"", 0.020)
+        replies = self._answered(rig, 9501, 9502)
+        self.assertEqual(replies[9502][0], "ok")
+        self.assertNotEqual(replies[9501][0], "ok", "teleop never began")
+        holds = [(t, f) for t, f in rig.board_frames("MODE", since_s=t0) if f["mode"] == G.MODE_HOLD]
+        self.assertEqual(len(holds), 1)
+        self.assertLessEqual(holds[0][0] - sent[0], self.CYCLE_S)
+        rig.run_for(0.3)
+        self.assertNotIn("on", [state for state, _code in rig.teleop_states])
+        self.assertEqual(rig.teleop_state(), ("off", "ok"))
+        self.assertEqual(rig.board_frames("SETPOINT", since_s=t0), [])
+
+
+class Fence(RigCase):
+    """A stop-class request fences every motion request the engine sent before it that has not reached the board: it
+    is answered and never sent (B13a's priority lane, one step earlier; a traj ``ok`` with ``detail`` 1, the rest
+    ``busy``)."""
+
+    def test_a_traj_queued_before_a_stop_never_reaches_the_board(self):
+        rig = self.rig(leader_pose=None)
+        t0 = rig.now_s()
+        rig.raw_request(9201, "traj", PriorityLane._traj(self))
+        rig.raw_request(9202, "stop", ipc.encode_op_fields("stop", {"value": G.ENUMS["stop_kind"]["path_decel"]}))
+        replies = PriorityLane._answered(self, rig, 9201, 9202)
+        rig.run_for(0.5)
+        self.assertEqual(rig.board_frames("TRAJ", since_s=t0), [])
+        self.assertEqual(replies[9201], ("ok", 1), "superseded: not executed, no traj_done follows")
+        self.assertEqual(replies[9202][0], "ok")
+        self.assertFalse([e for e in rig.events if e.code == "traj_done"])
+
+    def test_an_energise_queued_before_a_torque_off_never_lands_after_it(self):
+        rig = self.rig(leader_pose=None, energise=False)
+        t0 = rig.now_s()
+        rig.raw_request(9211, "energise")
+        rig.raw_request(9212, "torque_off", ipc.encode_op_fields("torque_off", {"value": 0x3F}))
+        replies = PriorityLane._answered(self, rig, 9211, 9212)
+        rig.run_for(0.3)
+        self.assertEqual(rig.board_frames("ENERGISE", since_s=t0), [])
+        self.assertEqual(replies[9211][0], "busy")
+        self.assertEqual(replies[9212][0], "ok")
+        self.assertEqual(rig.sb.view()["torque_mask"], 0)
+
+    def test_a_teleop_on_queued_before_teleop_off_never_begins(self):
+        rig = self.rig()
+        prep = rig.engine.teleop_prepare()
+        self.assertTrue(rig.sync_glide(prep.leader_action_q).ok)
+        self.assertTrue(rig.engine.teleop_prepare().result.ok)
+        t0 = rig.now_s()
+        rig.raw_request(9221, "teleop_on")
+        rig.raw_request(9222, "teleop_off")
+        replies = PriorityLane._answered(self, rig, 9221, 9222)
+        rig.run_for(0.3)
+        self.assertEqual(replies[9221][0], "busy")
+        self.assertEqual(rig.teleop_state(), ("off", "ok"))
+        self.assertNotIn("on", [state for state, _code in rig.teleop_states])
+        self.assertEqual([f for _t, f in rig.board_frames("MODE", since_s=t0) if f["mode"] == G.MODE_TELEOP], [])

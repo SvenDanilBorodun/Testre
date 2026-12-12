@@ -39,9 +39,10 @@ jobs:
   build:
     name: Build, smoke-test and push the trainer image
     runs-on: ubuntu-latest
-    # 90: measured p50 12.0 / p90 12.8 / max 19.2 min on 4-vCPU public runners
-    # (Sept–Nov 2026); a private repository's runners have 2 vCPU / 8 GB, so the
-    # CUDA wheel install and the 12 GB layer push take up to about twice as long.
+    # 90: the whole job measured 19.8 min on ubuntu-latest (2026-12-11, workflow_dispatch;
+    # build 7.7, CPU training smoke 1.7, resume proof 7.1, push 0.8), so 90 stays at least
+    # twice it; every step timeout is at least twice its own measurement. Before these two
+    # steps: p50 12.0 / p90 12.8 / max 19.2 min on 4-vCPU public runners (Sept–Nov 2026).
     timeout-minutes: 90
     permissions:
       contents: read
@@ -65,9 +66,9 @@ jobs:
               echo "::error::version '${INPUT_VERSION}' is not X.Y.Z"
               exit 1
             fi
-            TAG="$INPUT_VERSION"; MODE=release
+            TAG="$INPUT_VERSION"; MODE="release"
           else
-            TAG="test-${GITHUB_SHA}"; MODE=test
+            TAG="test-${GITHUB_SHA}"; MODE="test"
           fi
           IMG="ghcr.io/svendanilborodun/edubotics-trainer:${TAG}"
           echo "image=${IMG}" >> "$GITHUB_OUTPUT"
@@ -117,6 +118,32 @@ jobs:
             -c "import lerobot.scripts.lerobot_train, lerobot.policies.act.modeling_act, av, cv2; print('imports OK')"
           docker run --rm --entrypoint python "$IMG" -m lerobot.scripts.lerobot_train --help > /dev/null
           echo "lerobot_train --help OK"
+
+      # Data-pipeline review M1: the command a pod runs, not only --help. Offline, on CPU, with
+      # the image's own handler and lock; --shm-size because LeRobot's DataLoader workers pass
+      # every batch through /dev/shm (two 640x480 cameras at batch 8 are 59 MB a batch, Docker's
+      # default is 64 MB).
+      - name: CPU training smoke (the product's command on the fixture, judged by the worker and the API)
+        timeout-minutes: 10
+        env:
+          IMG: ${{ steps.tag.outputs.image }}
+        run: |
+          set -euo pipefail
+          docker run --rm --network none --shm-size=2g --entrypoint python \
+            -v "$PWD/robotis_ai_setup/runpod_training/ci_train_smoke.py:/ci/ci_train_smoke.py:ro" \
+            -v "$PWD/robotis_ai_setup/runpod_training/ci_fixture:/ci/fixture:ro" \
+            -v "$PWD/robotis_ai_setup/cloud_training_api/app/services/artifact_validation.py:/ci/artifact_validation.py:ro" \
+            "$IMG" /ci/ci_train_smoke.py
+
+      - name: Resume proof (the product's resume staging, mid-epoch and at an epoch boundary)
+        timeout-minutes: 15
+        env:
+          IMG: ${{ steps.tag.outputs.image }}
+        run: |
+          set -euo pipefail
+          docker run --rm --network none --shm-size=2g -e HF_HUB_OFFLINE=1 --entrypoint python \
+            -v "$PWD/robotis_ai_setup/runpod_training/proof:/app/proof:ro" \
+            "$IMG" /app/proof/resume_proof.py resume --work /tmp/work
 
       - name: Size gate (uncompressed layer bytes ≤ 12 GB)
         env:

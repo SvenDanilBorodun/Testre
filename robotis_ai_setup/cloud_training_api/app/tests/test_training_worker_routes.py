@@ -804,6 +804,16 @@ class Finish(WorkerBase):
         self.assertTrue(D._dc_skipped("COMMUNITY", self.att.get("gpu_type"), "EU-RO-1", self.clock.t))
         self.assertIn("pod1", self.rp.deletes())
 
+    async def test_a_host_without_shared_memory_is_requeued_like_any_unfit_host(self):
+        # Data-pipeline review M2: the worker's /dev/shm floor reports host_unfit/shm.
+        self.assertIn("shm", route.FINISH_REASONS["host_unfit"])
+        self.assertEqual(await self.call("finish", {"outcome": "host_unfit", "reason": "shm",
+                                                    "detail": "/dev/shm free 67108864 B < 2147483648 B"}),
+                         (200, {"status": "requeued"}))
+        self.assertEqual((self.att["state"], self.att["end_reason"]), ("lost", "host_unfit:shm"))
+        self.assertEqual(self.db.row(self.tid)["status"], "queued")
+        self.assertTrue(D._dc_skipped("COMMUNITY", self.att.get("gpu_type"), "EU-RO-1", self.clock.t))
+
     async def test_resume_crashes_refuse_the_checkpoint_after_two_attempts(self):
         self.db.add_checkpoint(self.tid, 1, 2500, state="ready", manifest={})
         self.att.update(resume_from_step=2500, resume_from_attempt=1)

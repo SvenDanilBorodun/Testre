@@ -35,6 +35,9 @@ SELF_STOP_TRIES = 3
 SELF_STOP_TIMEOUT_S = 20
 DEFAULT_RUNPOD_API_BASE = "https://api.runpod.io"
 WATCHDOG_EXIT_CODE = 3
+# The container's cgroup: a pod sees the HOST's cores (owner's RunPod check 2026-12-11: nproc 144
+# and free 755 GiB on a 16-vCPU / 83 GB Community pod), its CPU quota is the pod's own.
+CGROUP_ROOT = "/sys/fs/cgroup"
 
 REQUIRED_ENV = (
     "EDUBOTICS_TRAINING_ID",
@@ -53,8 +56,31 @@ def log(msg: str) -> None:
     print(f"[edubotics-entry] {msg}", flush=True)
 
 
-def cpu_budget(env=None) -> int:
-    env = os.environ if env is None else env
+def cgroup_cpu_quota(root=None) -> int | None:
+    """The cgroup's CPU limit in whole CPUs, rounded up (v2 cpu.max, else v1's CFS quota and
+    period); None for no limit or one that cannot be read."""
+    root = CGROUP_ROOT if root is None else root
+    try:
+        with open(os.path.join(root, "cpu.max"), encoding="ascii") as f:
+            fields = f.read().split()
+    except OSError:
+        fields = []
+        try:
+            for name in ("cpu.cfs_quota_us", "cpu.cfs_period_us"):
+                with open(os.path.join(root, "cpu", name), encoding="ascii") as f:
+                    fields.append(f.read().strip())
+        except OSError:
+            return None
+    try:
+        quota, period = int(fields[0]), int(fields[1])
+    except (IndexError, ValueError):   # v2's "max": no limit
+        return None
+    if quota <= 0 or period <= 0:      # v1's -1: no limit
+        return None
+    return -(-quota // period)
+
+
+def _visible_cpus(env) -> int:
     try:
         n = int(str(env.get("RUNPOD_CPU_COUNT", "")).strip())
         if n >= 1:
@@ -65,6 +91,14 @@ def cpu_budget(env=None) -> int:
         return len(os.sched_getaffinity(0))
     except (AttributeError, OSError):
         return os.cpu_count() or 1
+
+
+def cpu_budget(env=None) -> int:
+    """RUNPOD_CPU_COUNT, else the cores the process may run on, bounded by the cgroup's quota."""
+    env = os.environ if env is None else env
+    n = _visible_cpus(env)
+    quota = cgroup_cpu_quota()
+    return min(n, quota) if quota is not None else n
 
 
 def self_stop(env=None) -> bool:
@@ -148,11 +182,14 @@ def main(env=None) -> int:
         log(f"missing environment: {', '.join(missing)}")
     else:
         import training_handler
+        budget = cpu_budget(env)
+        log(f"cpu budget {budget} (RUNPOD_CPU_COUNT {env.get('RUNPOD_CPU_COUNT') or '-'}, "
+            f"cgroup quota {cgroup_cpu_quota() or '-'})")
         try:
             result = training_handler.run_managed(
                 env["EDUBOTICS_API_URL"], env["SUPABASE_URL"], env["SUPABASE_ANON_KEY"],
                 int(env["EDUBOTICS_TRAINING_ID"]), int(env["EDUBOTICS_ATTEMPT"]),
-                env["EDUBOTICS_WORKER_TOKEN"], cpu_budget=cpu_budget(env),
+                env["EDUBOTICS_WORKER_TOKEN"], cpu_budget=budget,
                 on_budget=watchdog.rearm)
             log(f"run_managed returned {json.dumps(result, sort_keys=True)}")
         except Exception as e:  # noqa: BLE001  (SystemExit from SIGTERM passes through)

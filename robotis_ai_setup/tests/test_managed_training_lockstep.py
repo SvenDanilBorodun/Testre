@@ -59,6 +59,7 @@ ARTIFACT_VALIDATION_PY = SERVICES / "artifact_validation.py"
 TEXTS_PY = SERVICES / "training_texts_de.py"
 MODAL_TRAINING = SETUP / "modal_training"
 HANDLER_PY = MODAL_TRAINING / "training_handler.py"
+WORKER_ROUTES_PY = API_ROOT / "app" / "routes" / "training_worker.py"
 MIGRATIONS = SETUP / "supabase" / "migrations"
 MIGRATION_047 = MIGRATIONS / "20261020120000_047_hide_worker_token.sql"
 MIGRATION_049 = MIGRATIONS / "20261020130000_049_managed_training.sql"
@@ -73,7 +74,7 @@ GERMAN_LINT_PY = REPO_ROOT / ".github" / "scripts" / "german_detail_lint.py"
 OWNERS = {
     ARTIFACT_VALIDATION_PY: "WP-A", TEXTS_PY: "WP-A", MIGRATION_047: "WP-A", MIGRATION_049: "WP-A",
     MIGRATION_050: "v2.33.0 WP-B", MIGRATION_052: "credit ledger implementer A",
-    HANDLER_PY: "WP-B", CHUNK_ENGINE_PY: "WP-C", CLOUD_PROTOCOL_PY: "Cloud-Inferenz",
+    WORKER_ROUTES_PY: "WP-A", HANDLER_PY: "WP-B", CHUNK_ENGINE_PY: "WP-C", CLOUD_PROTOCOL_PY: "Cloud-Inferenz",
     LIVE_JS: "WP-C", MY_MODELS_JS: "WP-C", GERMAN_LINT_PY: "CI",
 }
 
@@ -918,6 +919,13 @@ class TheCheckpointContractIsOneOnBothSides(unittest.TestCase):
             self.assertIn("OUTPUT_DIR", consts, f"{side}: no OUTPUT_DIR constant (§3.9)")
             self.assertEqual(_decode(consts["OUTPUT_DIR"]), OUTPUT_DIR, side)
 
+    def test_lerobots_default_log_freq(self):
+        # The worker's exact-step cadence without a spec log_freq (data-pipeline review m1) is
+        # the log_freq the API's train_config check expects then.
+        worker, api = (consts for _, consts in self._sides())
+        self.assertEqual(worker.get("LEROBOT_DEFAULT_LOG_FREQ"), 200)
+        self.assertEqual(worker.get("LEROBOT_DEFAULT_LOG_FREQ"), api.get("DEFAULT_LOG_FREQ"))
+
     def test_the_four_keys_lerobot_sets_on_resume(self):
         for side, consts in self._sides():
             found = [name for name, value in _collections(consts) if _as_key_set(value) == RESUME_KEYS]
@@ -1105,6 +1113,45 @@ class TheWorkerWritesNoGermanForTheDatabase(unittest.TestCase):
                                           f"training_handler defines {n.id}: the cadence comes from the spec (FR-12)")
         for text in _string_literals(source):
             self.assertIsNone(re.fullmatch(r"--save_freq=\d+", text), f"a hard-coded {text}")
+
+
+def worker_finish_reasons(source):
+    """Every (outcome, reason) the worker can send to `finish`: its literal payloads and, as
+    host_unfit, the reason of every ``HostUnfit("<reason>", …)`` it raises (run() forwards it)."""
+    pairs = set()
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Call) and getattr(node.func, "id", None) == "HostUnfit" and node.args \
+                and isinstance(node.args[0], ast.Constant) and isinstance(node.args[0].value, str):
+            pairs.add(("host_unfit", node.args[0].value))
+        if isinstance(node, ast.Dict):
+            items = {k.value: v for k, v in zip(node.keys, node.values)
+                     if isinstance(k, ast.Constant) and isinstance(k.value, str)}
+            outcome, reason = items.get("outcome"), items.get("reason")
+            if isinstance(outcome, ast.Constant) and isinstance(reason, ast.Constant):
+                pairs.add((outcome.value, reason.value))
+    return pairs
+
+
+def api_finish_reasons(source):
+    for node in ast.parse(source).body:
+        if isinstance(node, ast.Assign) and any(getattr(t, "id", None) == "FINISH_REASONS" for t in node.targets):
+            return ast.literal_eval(node.value)
+    raise AssertionError("routes/training_worker.py has no literal FINISH_REASONS")
+
+
+class EveryFinishReasonTheWorkerSendsIsOneTheApiTakes(unittest.TestCase):
+    """§3.2: `finish` refuses an (outcome, reason) outside routes/training_worker.py::FINISH_REASONS
+    as a bad request (422), which the worker retries until it gives up (the attempt is then lost to
+    the sweep, never requeued with its reason). So a new host-check reason (data-pipeline review M2:
+    `shm`) must reach the API in the same change."""
+
+    def test_the_api_takes_every_reason_of_the_worker(self):
+        api = api_finish_reasons(_text(WORKER_ROUTES_PY))
+        sent = worker_finish_reasons(_text(HANDLER_PY))
+        self.assertIn(("host_unfit", "disk"), sent, "the reason scan finds the host check's HostUnfit")
+        self.assertIn(("failed", "lerobot_error"), sent, "the reason scan finds the literal payloads")
+        self.assertEqual(sorted((o, r) for o, r in sent if r not in api.get(o, ())), [],
+                         "the worker sends a finish reason the API refuses with 400")
 
 
 class TheLiveColumnsAreGranted(unittest.TestCase):

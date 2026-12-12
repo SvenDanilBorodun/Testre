@@ -22,6 +22,7 @@ _SETUP = Path(__file__).resolve().parents[1]
 _REPO = _SETUP.parent
 TRAINER = _SETUP / "runpod_training" / "Dockerfile"
 PROOF = _SETUP / "runpod_training" / "proof" / "Dockerfile.proof"
+CI_FIXTURE = _SETUP / "runpod_training" / "ci_fixture"
 LOCK = _SETUP / "modal_training" / "training-lock.txt"
 API_REQUIREMENTS = _SETUP / "cloud_training_api" / "requirements.txt"
 WF = _REPO / ".github" / "workflows"
@@ -213,7 +214,7 @@ class TrainerImageWorkflow(unittest.TestCase):
         self.assertEqual(self.doc["permissions"], {})
         self.assertEqual(self.job["permissions"], {"contents": "read", "packages": "write"})
         self.assertEqual(self.job["runs-on"], "ubuntu-latest")
-        # 90 since 2026-11-09: private-repository runners have half the cores.
+        # 90: at least twice the 19.8-min job measured with the CPU smoke and the resume proof (2026-12-11).
         self.assertEqual(self.job["timeout-minutes"], 90)
 
     def test_pinned_actions_and_no_persisted_credentials(self):
@@ -249,12 +250,82 @@ class TrainerImageWorkflow(unittest.TestCase):
         self.assertIn("::warning::", runs)
         names = [s.get("name", "") for s in self.job["steps"]]
         order = [next(i for i, n in enumerate(names) if n.startswith(p))
-                 for p in ("Build", "Smoke", "Size", "Push", "Anonymous")]
+                 for p in ("Build", "Smoke", "CPU training smoke", "Resume proof", "Size", "Push", "Anonymous")]
         self.assertEqual(order, sorted(order))
+
+    def _step(self, prefix):
+        steps = [s for s in self.job["steps"] if s.get("name", "").startswith(prefix)]
+        self.assertEqual(len(steps), 1, f"exactly one step named {prefix}…")
+        return steps[0]
+
+    def _offline_run_with_shared_memory(self, step):
+        run = step["run"].replace("\\\n", " ")
+        self.assertIn("set -euo pipefail", run)
+        self.assertIn("docker run --rm --network none", run)
+        # Data-pipeline review M2: two 640x480 cameras at batch 8 are 59 MB a batch; LeRobot's
+        # DataLoader workers die on Docker's 64 MB default.
+        self.assertRegex(run, r"--shm-size=[2-9]g ")
+        self.assertIn('"$IMG"', run)
+        self.assertEqual(step["env"], {"IMG": "${{ steps.tag.outputs.image }}"})
+        self.assertIsInstance(step.get("timeout-minutes"), int)
+        self.assertLessEqual(step["timeout-minutes"], 15)
+        return run
+
+    def test_a_cpu_training_smoke_runs_the_products_command_on_the_fixture(self):
+        # Data-pipeline review M1: --help proved nothing about the command a pod runs.
+        run = self._offline_run_with_shared_memory(self._step("CPU training smoke"))
+        for mount in ('"$PWD/robotis_ai_setup/runpod_training/ci_train_smoke.py:/ci/ci_train_smoke.py:ro"',
+                      '"$PWD/robotis_ai_setup/runpod_training/ci_fixture:/ci/fixture:ro"',
+                      '"$PWD/robotis_ai_setup/cloud_training_api/app/services/artifact_validation.py:'
+                      '/ci/artifact_validation.py:ro"'):
+            self.assertIn(f"-v {mount}", run)
+        self.assertIn('"$IMG" /ci/ci_train_smoke.py', run)
+        self.assertNotIn("/app/training_handler.py", run, "the image's own handler runs, never a mounted one")
+
+    def test_the_resume_proof_runs_against_the_built_image(self):
+        run = self._offline_run_with_shared_memory(self._step("Resume proof"))
+        self.assertIn("-e HF_HUB_OFFLINE=1", run)
+        self.assertIn('-v "$PWD/robotis_ai_setup/runpod_training/proof:/app/proof:ro"', run)
+        self.assertIn('"$IMG" /app/proof/resume_proof.py resume --work /tmp/work', run)
+        self.assertNotIn("/app/training_handler.py", run, "the image's own handler runs, never a mounted one")
 
     def test_the_mode_comes_from_the_input_not_the_event_name(self):
         self.assertNotIn("github.event_name", self.text.split("jobs:", 1)[1])
         self.assertIn('TAG="test-${GITHUB_SHA}"', self.text)
+
+
+class TheCiFixture(unittest.TestCase):
+    """runpod_training/ci_fixture: a v3.0 dataset as the robots record it (ci_train_smoke.py make)."""
+
+    @classmethod
+    def setUpClass(cls):
+        import json
+        cls.info = json.loads((CI_FIXTURE / "meta" / "info.json").read_text(encoding="utf-8"))
+
+    def test_it_is_a_v3_dataset_of_two_640x480_h264_cameras(self):
+        info = self.info
+        self.assertEqual((info["codebase_version"], info["robot_type"], info["fps"]), ("v3.0", "omx_f", 30))
+        cams = {k: v for k, v in info["features"].items() if v["dtype"] == "video"}
+        self.assertEqual(set(cams), {"observation.images.gripper", "observation.images.scene"})
+        for cam in cams.values():
+            self.assertEqual(cam["shape"], [480, 640, 3])
+            self.assertEqual((cam["info"]["video.codec"], cam["info"]["video.pix_fmt"]), ("h264", "yuv420p"))
+        self.assertEqual(info["features"]["observation.state"]["shape"], [6])
+        self.assertEqual(info["features"]["action"]["shape"], [6])
+        self.assertGreaterEqual(info["total_frames"], 8, "one full ACT batch of 8")
+        self.assertGreaterEqual(info["total_episodes"], 2, "an episode boundary inside one video file")
+
+    def test_every_file_the_layout_names_is_there(self):
+        rel = ["meta/info.json", "meta/stats.json", "meta/tasks.parquet",
+               "meta/episodes/chunk-000/file-000.parquet", "data/chunk-000/file-000.parquet",
+               "videos/observation.images.gripper/chunk-000/file-000.mp4",
+               "videos/observation.images.scene/chunk-000/file-000.mp4"]
+        found = sorted(str(p.relative_to(CI_FIXTURE)) for p in CI_FIXTURE.rglob("*") if p.is_file())
+        self.assertEqual(found, sorted(rel))
+
+    def test_it_stays_small(self):
+        size = sum(p.stat().st_size for p in CI_FIXTURE.rglob("*") if p.is_file())
+        self.assertLess(size, 256 * 1024, f"{size} bytes")
 
 
 class ReleaseWorkflow(unittest.TestCase):

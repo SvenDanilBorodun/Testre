@@ -25,6 +25,7 @@ import os
 import re
 import shutil
 import signal
+import statistics
 import subprocess
 import sys
 import threading
@@ -1392,6 +1393,16 @@ HEARTBEAT_INTERVAL_S = 15
 UPLOAD_TICK_S = 15
 NUM_WORKERS_MAX = 12
 MIN_FREE_DISK_B = 30 * 1024 ** 3
+# /dev/shm floor (data-pipeline review M2). LeRobot's DataLoader workers hand every batch to the
+# trainer through shared memory: one ACT batch of two 640x480 float cameras at batch 8 is 59 MB,
+# and up to NUM_WORKERS_MAX workers x prefetch_factor 2 batches are in flight (12 x 2 x 59 MB
+# = 1.4 GB), so Docker's 64 MB default kills the workers at the very first batch. 2 GiB covers
+# the worst case with headroom. Measured on RunPod (owner's check 2, 2026-12-11, a Community
+# RTX 4090 pod of 16 vCPU / 83 GB): /dev/shm 40,039,064 KiB (about 38 GiB, half the pod's RAM),
+# so the floor refuses only a host set up like Docker's default; the "Host check:" line prints
+# the free bytes on every host.
+MIN_FREE_SHM_B = 2 * 1024 ** 3
+SHM_PATH = "/dev/shm"
 MIN_GPU_MEMORY_B = int(9.5e9)
 GPU_CAPABILITY_MIN = (8, 0)
 GPU_CAPABILITY_MAX = (9, 0)
@@ -1432,6 +1443,16 @@ _monotonic = time.monotonic
 
 _STEP_ID_RE = re.compile(r"^\d{6,}$")
 
+# LeRobot 0.5.1's progress lines (lerobot_train.py): the metric line
+# "step:<format_big_number(step)> smpl:… loss:…" at every multiple of log_freq, and
+# "Checkpoint policy after step <step>" at every checkpoint (exact).
+_LOGGED_STEP_RE = re.compile(r"\bstep:(\d+(?:\.\d+)?[KMBTQ]?)\s")
+_SAVED_STEP_RE = re.compile(r"\bCheckpoint policy after step (\d+)\b")
+_UPDATE_S_RE = re.compile(r"\bupdt_s:([\d.]+)")
+_DATA_S_RE = re.compile(r"\bdata_s:([\d.]+)")
+# TrainPipelineConfig.log_freq, used when the spec passes none (= artifact_validation.DEFAULT_LOG_FREQ).
+LEROBOT_DEFAULT_LOG_FREQ = 200
+
 
 class HostUnfit(Exception):
     """The host cannot train (§4.7 step 1). `reason` is a §3.2 host_unfit reason."""
@@ -1442,15 +1463,20 @@ class HostUnfit(Exception):
         self.detail = detail
 
 
-def _assert_training_host(*, disk_floor: bool = True) -> None:
-    """CUDA, capability (8,0)-(9,0), >= 9.5 GB, a finite synchronised matmul, >= 30 GiB at /tmp.
+def _assert_training_host(*, disk_floor: bool = True, cpu_budget: int | None = None, log=None) -> dict:
+    """CUDA, capability (8,0)-(9,0), >= 9.5 GB, a finite synchronised matmul, >= 30 GiB at /tmp,
+    >= 2 GiB at /dev/shm.
 
-    The free /tmp bytes are measured and printed on the "Host check:" line of every host
-    that gets that far (the P2 record, SR-24 i). Only managed mode (`disk_floor`, the
-    default) refuses below MIN_FREE_DISK_B; the legacy Modal functions pass
-    disk_floor=False (V2-2: nobody measured the /tmp of Modal's L4 / A100-80GB, and the
-    floor must not turn a path that works today into S16).
+    The free /tmp and /dev/shm bytes are measured and printed on the "Host check:" line of
+    every host that gets that far (the P2 record, SR-24 i; an unreadable /dev/shm prints
+    None). Only managed mode (`disk_floor`, the default) refuses below MIN_FREE_DISK_B
+    ("disk") or MIN_FREE_SHM_B or an unreadable /dev/shm ("shm"); the legacy Modal functions
+    pass disk_floor=False (V2-2: nobody measured the /tmp or /dev/shm of Modal's L4 /
+    A100-80GB, and a floor must not turn a path that works today into S16). Managed mode
+    passes its `cpu_budget`, printed with the worker count it gives, and its `log`, so the line
+    reaches the published training_log.txt (data-pipeline review m8). Returns what it measured.
     """
+    say = log or (lambda msg: print(msg, flush=True))
     measured = {}
     try:
         import torch
@@ -1462,7 +1488,7 @@ def _assert_training_host(*, disk_floor: bool = True) -> None:
         raise HostUnfit("no_cuda", f"cuda probe failed: {type(e).__name__}")
     measured["cuda"] = available
     if not available:
-        print(f"Host check: {measured}", flush=True)
+        say(f"Host check: {measured}")
         raise HostUnfit("no_cuda", "torch.cuda.is_available() is False")
     try:
         cap = tuple(int(x) for x in torch.cuda.get_device_capability(0))
@@ -1472,10 +1498,10 @@ def _assert_training_host(*, disk_floor: bool = True) -> None:
     except Exception as e:  # noqa: BLE001
         raise HostUnfit("no_cuda", f"device query failed: {type(e).__name__}")
     if not (GPU_CAPABILITY_MIN <= cap <= GPU_CAPABILITY_MAX):
-        print(f"Host check: {measured}", flush=True)
+        say(f"Host check: {measured}")
         raise HostUnfit("gpu_capability", f"capability {cap[0]}.{cap[1]} outside 8.0-9.0")
     if total_memory < MIN_GPU_MEMORY_B:
-        print(f"Host check: {measured}", flush=True)
+        say(f"Host check: {measured}")
         raise HostUnfit("gpu_memory", f"total_memory {total_memory} B < {MIN_GPU_MEMORY_B} B")
     try:
         a = torch.randn(1024, 1024, device="cuda:0", dtype=torch.float32)
@@ -1484,17 +1510,30 @@ def _assert_training_host(*, disk_floor: bool = True) -> None:
         torch.cuda.synchronize(0)
         finite = bool(torch.isfinite(c).all().item())
     except Exception as e:  # noqa: BLE001
-        print(f"Host check: {measured}", flush=True)
+        say(f"Host check: {measured}")
         raise HostUnfit("matmul", f"matmul failed: {type(e).__name__}")
     measured["matmul_finite"] = finite
     if not finite:
-        print(f"Host check: {measured}", flush=True)
+        say(f"Host check: {measured}")
         raise HostUnfit("matmul", "1024x1024 fp32 matmul produced a non-finite value")
     free = shutil.disk_usage("/tmp").free
     measured["tmp_free_b"] = int(free)
-    print(f"Host check: {measured}", flush=True)
+    try:
+        shm_free = int(shutil.disk_usage(SHM_PATH).free)
+        shm_error = ""
+    except OSError as e:
+        shm_free, shm_error = None, type(e).__name__
+    measured["shm_free_b"] = shm_free
+    if cpu_budget is not None:
+        measured.update(cpu_budget=cpu_budget, num_workers=_num_workers(cpu_budget))
+    say(f"Host check: {measured}")
     if disk_floor and free < MIN_FREE_DISK_B:
         raise HostUnfit("disk", f"/tmp free {free} B < {MIN_FREE_DISK_B} B")
+    if disk_floor and shm_free is None:
+        raise HostUnfit("shm", f"{SHM_PATH} unreadable: {shm_error}")
+    if disk_floor and shm_free < MIN_FREE_SHM_B:
+        raise HostUnfit("shm", f"{SHM_PATH} free {shm_free} B < {MIN_FREE_SHM_B} B")
+    return measured
 
 
 # ---- small helpers ----
@@ -1594,6 +1633,53 @@ def _lerobot_env() -> dict:
     for key in ("EDUBOTICS_WORKER_TOKEN", "SUPABASE_ANON_KEY", "RUNPOD_API_KEY", "HF_TOKEN"):
         env.pop(key, None)
     return env
+
+
+def _format_big_number(num, precision=0):
+    """LeRobot 0.5.1's lerobot/utils/utils.py::format_big_number, verbatim (the trainer image's
+    CI smoke compares the two): what LeRobot prints after `step:`, rounded to whole thousands."""
+    suffixes = ["", "K", "M", "B", "T", "Q"]
+    divisor = 1000.0
+
+    for suffix in suffixes:
+        if abs(num) < divisor:
+            return f"{num:.{precision}f}{suffix}"
+        num /= divisor
+
+    return num
+
+
+def _log_every(training_params: dict) -> int:
+    """The cadence LeRobot logs `step:` at: the spec's log_freq exactly as the command passes it,
+    LeRobot's default without one; 1 (every step possible) for a value LeRobot would not take."""
+    value = training_params.get("log_freq")
+    if value is None:
+        return LEROBOT_DEFAULT_LOG_FREQ
+    return value if type(value) is int and value > 0 else 1
+
+
+def _exact_logged_step(shown: str, after: int, every: int) -> int | None:
+    """The exact step of a `step:<shown>` line that follows the exact step `after`.
+
+    LeRobot logs exactly at the multiples of `every` (step % log_freq == 0), so the line after
+    `after` is the next multiple, taken when LeRobot's own formatting of it reads `shown`
+    (data-pipeline review m1: "50K" is any step from 49,500 to 50,500). Otherwise lines were
+    missed: the smallest later multiple that reads `shown`, a lower bound of the truth, never
+    the rounded value above it. None when no later multiple reads `shown`.
+    """
+    first = (after // every + 1) * every
+    if _format_big_number(first) == shown:
+        return first
+    m = re.fullmatch(r"(\d+)([KMBTQ]?)", shown)
+    if m is None:
+        return None
+    unit = 1000 ** ("", "K", "M", "B", "T", "Q").index(m.group(2))
+    low = max(int(m.group(1)) * unit - unit // 2, unit if unit > 1 else 0)
+    floor = next((n for n in (low, low + 1) if _format_big_number(n) == shown), None)
+    if floor is None:
+        return None
+    step = max(first, -(-floor // every) * every)
+    return step if _format_big_number(step) == shown else None
 
 
 def _num_workers(cpu_budget: int) -> int:
@@ -1925,6 +2011,8 @@ class _ManagedRun:
         self.ck_state: dict[int, str] = {}     # step -> "put" | "uploaded" | "skipped"
         self.ck_manifest: dict[int, dict] = {}
         self.points = None
+        self.host: dict = {}
+        self.metrics: list[tuple] = []         # (step, monotonic, updt_s, data_s) per metric line
         self.threads: list[threading.Thread] = []
         self.client = _http_client()
 
@@ -2131,16 +2219,22 @@ class _ManagedRun:
 
     # ---------- LeRobot output ----------
     def _read_output(self, proc) -> None:
-        step_pattern = re.compile(r"step[:\s]+(\d+\.?\d*[KMBkmb]?)")
         loss_pattern = re.compile(r"loss[:\s]+([\d.]+(?:e[+-]?\d+)?)")
+        every = _log_every(self.spec.get("training_params") or {})
         try:
             for line in proc.stdout:
                 print(line, end="", flush=True)
                 self.log.add(line)
-                m = step_pattern.search(line)
-                if not m:
+                saved = _SAVED_STEP_RE.search(line)
+                logged = None if saved else _LOGGED_STEP_RE.search(line)
+                if saved:
+                    step = int(saved.group(1))
+                elif logged:
+                    with self.state_lock:
+                        after = self.last_step
+                    step = _exact_logged_step(logged.group(1), after, every)
+                else:
                     continue
-                step = _parse_abbreviated_number(m.group(1))
                 if step is None:
                     continue
                 step = min(step, self.total_steps)
@@ -2152,6 +2246,10 @@ class _ManagedRun:
                     self.last_step = step
                     if step > self.resume_step:
                         self.new_step_logged = True
+                if logged:
+                    upd, dat = _UPDATE_S_RE.search(line), _DATA_S_RE.search(line)
+                    self.metrics.append((step, _monotonic(), upd and _safe_float(upd.group(1)),
+                                         dat and _safe_float(dat.group(1))))
                 try:
                     self.points.put_nowait((step, loss))
                 except Exception:  # noqa: BLE001  (queue full: the heartbeat still carries the step)
@@ -2331,9 +2429,29 @@ class _ManagedRun:
         return self.ck_state.get(self.total_steps) == "skipped"
 
     # ---------- the log ----------
+    def summary(self) -> str:
+        """The run's closing line (data-pipeline review m8): the GPU, the worker count, LeRobot's
+        median updt_s and data_s and the steps per second over the steady state, i.e. every
+        metric line after the run's first, whose interval carries the warm-up."""
+        lines = list(self.metrics)
+        steady = lines[1:]
+
+        def median(i):
+            values = [m[i] for m in steady if m[i] is not None]
+            return f"{statistics.median(values):.3f}" if values else "-"
+        rate = "-"
+        if steady and steady[-1][1] > lines[0][1]:
+            rate = f"{(steady[-1][0] - lines[0][0]) / (steady[-1][1] - lines[0][1]):.2f}"
+        span = f"{lines[0][0]}-{lines[-1][0]}" if lines else "-"
+        return (f"run summary: gpu={(self.host or {}).get('gpu') or '-'} "
+                f"num_workers={_num_workers(self.cpu_budget)} updt_s_median={median(2)} "
+                f"data_s_median={median(3)} steps_per_s={rate} (steps {span}, {len(lines)} metric lines)")
+
     def upload_log(self) -> None:
-        """Best effort: upload-url {kind: log} and one PUT. Never changes the outcome."""
+        """Best effort: the closing summary line, then upload-url {kind: log} and one PUT. Never
+        changes the outcome."""
         try:
+            self.wlog(self.summary())
             data = self.log.to_bytes()
             meta = _hash_bytes(data)
             a = self.api("upload-url", {"kind": "log", "files": {"training_log.txt": meta}})
@@ -2362,9 +2480,9 @@ class _ManagedRun:
 
     # ---------- the run ----------
     def run(self) -> dict:
-        # 1. Host check.
+        # 1. Host check (its line goes into the published log too).
         try:
-            _assert_training_host()
+            self.host = _assert_training_host(cpu_budget=self.cpu_budget, log=self.wlog)
         except HostUnfit as e:
             self.wlog(f"host check failed: {e.reason} ({e.detail})")
             status = self.call_finish({"outcome": "host_unfit", "reason": e.reason,

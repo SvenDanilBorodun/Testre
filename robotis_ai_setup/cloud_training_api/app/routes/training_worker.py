@@ -64,8 +64,8 @@ CKPT_BAD_REASONS = DETERMINISTIC_BAD + ("sha256",)
 FINISH_REASONS = {
     "succeeded": (None,),
     "failed": ("lerobot_error", "time_cap"),
-    "host_unfit": ("no_cuda", "gpu_capability", "gpu_memory", "matmul", "disk", "download", "resume_crash",
-                   "lerobot_crash"),
+    "host_unfit": ("no_cuda", "gpu_capability", "gpu_memory", "matmul", "disk", "shm", "download",
+                   "resume_crash", "lerobot_crash"),
 }
 MIN_BUDGET_S = 300
 # §9.6: a host's `finish failed/time_cap` while the API's own budget still has more than

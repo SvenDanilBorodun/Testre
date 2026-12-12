@@ -83,6 +83,7 @@ def make_cfg(opts):
         "dataset": {"repo_id": opts.get("dataset.repo_id"), "revision": opts.get("dataset.revision")},
         "output_dir": opts["output_dir"], "steps": int(opts["steps"]), "save_freq": int(opts["save_freq"]),
         "seed": int(opts.get("seed", 1000)), "batch_size": int(opts.get("batch_size", 8)),
+        "log_freq": int(opts.get("log_freq", 200)),
         "num_workers": int(opts.get("num_workers", 0)), "resume": resume, "checkpoint_path": None,
         "policy": {"type": "act", "device": opts.get("policy.device"), "pretrained_path": None},
     }
@@ -134,6 +135,18 @@ def write_ckpt(out, step, steps, cfg, resumed_from=None):
     _os.replace(tmp, _Path(out) / "checkpoints" / "last")
 
 
+# LeRobot 0.5.1's lerobot/utils/utils.py::format_big_number, the TEST's own copy (the fake prints
+# with it; the handler keeps another, compared with the real one in the trainer image's CI smoke).
+def lerobot_format_big_number(num, precision=0):
+    suffixes = ["", "K", "M", "B", "T", "Q"]
+    divisor = 1000.0
+    for suffix in suffixes:
+        if abs(num) < divisor:
+            return f"{num:.{precision}f}{suffix}"
+        num /= divisor
+    return num
+
+
 FAKE_MAIN = '''
 import json, os, sys, time
 from pathlib import Path
@@ -158,14 +171,22 @@ if opts.get("resume") == "true":
 else:
     cfg = make_cfg(opts)
     out, steps, sf, start = opts["output_dir"], cfg["steps"], cfg["save_freq"], 0
-print("INFO cfg.steps=%d (%d)" % (steps, steps), flush=True)
+lf = int(cfg.get("log_freq", 200))
+big = lerobot_format_big_number
+print("INFO cfg.steps=%d (%s)" % (steps, big(steps)), flush=True)
 crash_at = mode.get("crash_at")
 for step in range(start + 1, steps + 1):
     if crash_at is not None and step >= start + crash_at:
         sys.exit(int(mode.get("rc", 1)))
     time.sleep(float(mode.get("delay", 0.02)))
-    print("INFO 2026-10-18 ot_train.py:451 step:%d smpl:%d ep:0 epch:0.07 loss:%.4f grdn:1.0" % (step, 8 * step, 1.0 / step), flush=True)
+    if step % lf == 0:
+        warm = step <= start + lf      # the run's first interval carries the warm-up, like LeRobot's
+        print("INFO 2026-10-18 ot_train.py:451 step:%s smpl:%s ep:0 epch:0.07 loss:%.4f grdn:1.0 "
+              "lr:1.0e-05 updt_s:%.3f data_s:%.3f"
+              % (big(step), big(8 * step), 1.0 / step, 2.0 if warm else 0.05, 0.5 if warm else 0.004),
+              flush=True)
     if step % sf == 0 or step == steps:
+        print("INFO 2026-10-18 ot_train.py:471 Checkpoint policy after step %d" % step, flush=True)
         write_ckpt(out, step, steps, cfg, resumed_from)
 sys.exit(int(mode.get("exit_rc", 0)))
 '''
@@ -188,7 +209,7 @@ def fake_regenerate(fresh_args):
 class World:
     """MockTransport handler: the worker API at https://api.test, R2 at https://r2.test."""
 
-    def __init__(self, steps=6, save_freq=2, mirror_every=4, budget_s=3600, resume=None):
+    def __init__(self, steps=6, save_freq=2, mirror_every=4, budget_s=3600, resume=None, log_freq=1):
         self.lock = threading.Lock()
         self.calls: list[tuple[str, dict]] = []
         self.puts: list[dict] = []
@@ -198,6 +219,7 @@ class World:
         self.put_script: list = []
         self.get_script: list = []
         self.steps, self.save_freq, self.mirror_every = steps, save_freq, mirror_every
+        self.log_freq = log_freq
         self.budget_s = budget_s
         self.resume = resume
         self.ready: set = set()
@@ -209,7 +231,7 @@ class World:
 
     def spec(self):
         return {"dataset_name": DATASET, "model_name": MODEL, "model_type": "act",
-                "training_params": {"seed": 1000, "batch_size": 8, "steps": self.steps, "log_freq": 1,
+                "training_params": {"seed": 1000, "batch_size": 8, "steps": self.steps, "log_freq": self.log_freq,
                                     "save_freq": self.save_freq, "mirror_every": self.mirror_every,
                                     "dataset_revision": REVISION},
                 "total_steps": self.steps, "save_freq": self.save_freq, "mirror_every": self.mirror_every,
@@ -324,7 +346,7 @@ class ManagedTestBase(unittest.TestCase):
         self.lock_sha = hashlib.sha256(lock.read_bytes()).hexdigest()
         self.fake = self.tmp / "fake_lerobot_train.py"
         self.fake.write_text(inspect.getsource(make_cfg) + "\n" + textwrap.dedent(inspect.getsource(write_ckpt))
-                             + FAKE_MAIN)
+                             + "\n" + inspect.getsource(lerobot_format_big_number) + FAKE_MAIN)
         self.record = self.tmp / "argv.jsonl"
         self.world = World()
         self.rpc = Rpc()
@@ -343,7 +365,7 @@ class ManagedTestBase(unittest.TestCase):
             "_HTTP_TRANSPORT": httpx.MockTransport(lambda r: self.world(r)),
             "_call_progress_rpc": self.rpc,
             "_spawn_lerobot": spawn,
-            "_assert_training_host": lambda: None,
+            "_assert_training_host": lambda **kw: None,
             "_regenerate_train_config": fake_regenerate,
             "_sleep": fast_sleep,
             "HEARTBEAT_INTERVAL_S": 0.05,
@@ -966,11 +988,11 @@ class ResumeAndCkptBad(ManagedTestBase):
 # ======================================================================= host check, budget, E12
 class HostCheck(ManagedTestBase):
     def test_every_host_check_reason_reaches_finish(self):
-        for reason in ("no_cuda", "gpu_capability", "gpu_memory", "matmul", "disk"):
+        for reason in ("no_cuda", "gpu_capability", "gpu_memory", "matmul", "disk", "shm"):
             with self.subTest(reason=reason):
                 self.world.calls.clear()
 
-                def unfit(reason=reason):
+                def unfit(reason=reason, **kw):
                     raise th.HostUnfit(reason, "measured")
                 with mock.patch.object(th, "_assert_training_host", unfit):
                     result = self.run_managed()
@@ -993,6 +1015,77 @@ class HostCheck(ManagedTestBase):
         self.assertEqual(self.world.finish()["reason"], "disk")
         self.assertEqual(result["reason"], "disk")
         self.assertIn(f"'tmp_free_b': {free}", buf.getvalue())
+
+    def test_the_attempts_cpu_budget_reaches_the_host_check(self):
+        seen = []
+        with mock.patch.object(th, "_assert_training_host", lambda **kw: seen.append(kw)):
+            self.run_managed(cpu_budget=16)
+        self.assertEqual([kw["cpu_budget"] for kw in seen], [16])
+
+    def published_log(self):
+        puts = [p for p in self.world.puts if p["path"].startswith("/log/")]
+        self.assertTrue(puts, "the run uploaded its training_log.txt")
+        return puts[-1]["body"].decode("utf-8")
+
+    def test_the_published_log_names_the_host(self):
+        # Data-pipeline review m8: no published training_log.txt named its GPU; the host check
+        # printed to the pod's stdout only.
+        with mock.patch.object(th, "_assert_training_host", _REAL_ASSERT_HOST), \
+                mock.patch.dict(sys.modules, {"torch": _FakeCuda().module()}), \
+                mock.patch.object(th.shutil, "disk_usage", _free_by_path(tmp=100 * 1024 ** 3, shm=8 * 1024 ** 3)):
+            self.assertEqual(self.run_managed(cpu_budget=4)["outcome"], "succeeded")
+        line = next(ln for ln in self.published_log().splitlines() if "Host check: " in ln)
+        for fact in ("'gpu': 'Fake GPU'", "'capability': (8, 6)", "'total_memory_b': 24000000000",
+                     f"'tmp_free_b': {100 * 1024 ** 3}", f"'shm_free_b': {8 * 1024 ** 3}",
+                     "'cpu_budget': 4, 'num_workers': 3"):
+            self.assertIn(fact, line)
+
+    def test_the_published_log_ends_with_a_run_summary(self):
+        with mock.patch.object(th, "_assert_training_host", _REAL_ASSERT_HOST), \
+                mock.patch.dict(sys.modules, {"torch": _FakeCuda().module()}), \
+                mock.patch.object(th.shutil, "disk_usage", _free_by_path()):
+            self.run_managed(cpu_budget=4)
+        last = self.published_log().rstrip("\n").splitlines()[-1]
+        # The first logged interval (the warm-up) is left out of the medians.
+        self.assertRegex(last, r"^\[edubotics-worker\] run summary: gpu=Fake GPU num_workers=3 "
+                               r"updt_s_median=0\.050 data_s_median=0\.004 steps_per_s=\d+\.\d\d "
+                               r"\(steps 1-6, 6 metric lines\)$")
+
+    def test_a_run_without_a_steady_state_says_so(self):
+        self.world = World(steps=1, save_freq=1, mirror_every=1)
+        self.run_managed(cpu_budget=4)
+        last = self.published_log().rstrip("\n").splitlines()[-1]
+        self.assertRegex(last, r"run summary: gpu=- num_workers=3 updt_s_median=- data_s_median=- "
+                               r"steps_per_s=- \(steps 1-1, 1 metric lines\)$")
+
+    def test_managed_mode_refuses_docker_s_default_shm_and_prints_its_free_bytes(self):
+        # Data-pipeline review M2: with Docker's 64 MB /dev/shm LeRobot's DataLoader workers die at
+        # the first batch of two 640x480 cameras (59 MB at batch 8), before any logged step.
+        shm = 64 * 1024 ** 2
+        buf = io.StringIO()
+        with mock.patch.object(th, "_assert_training_host", _REAL_ASSERT_HOST), \
+                mock.patch.dict(sys.modules, {"torch": _FakeCuda().module()}), \
+                mock.patch.object(th.shutil, "disk_usage", _free_by_path(shm=shm)), \
+                contextlib.redirect_stdout(buf):
+            result = self.run_managed()
+        self.assertEqual(self.world.actions(), ["finish"])
+        self.assertEqual(self.world.finish()["outcome"], "host_unfit")
+        self.assertEqual(self.world.finish()["reason"], "shm")
+        self.assertEqual(result["reason"], "shm")
+        self.assertIn(f"'shm_free_b': {shm}", buf.getvalue())
+
+
+def _free_by_path(tmp=100 * 1024 ** 3, shm=16 * 1024 ** 3):
+    """shutil.disk_usage for the host check: /tmp and /dev/shm each with their own free bytes;
+    an exception instance as a value is raised for that path."""
+    frees = {"/tmp": tmp, "/dev/shm": shm}
+
+    def disk_usage(path):
+        value = frees[str(path)]
+        if isinstance(value, BaseException):
+            raise value
+        return types.SimpleNamespace(free=value)
+    return disk_usage
 
 
 class _FakeCuda:
@@ -1077,6 +1170,62 @@ class AssertTrainingHost(unittest.TestCase):
         line = next(ln for ln in buf.getvalue().splitlines() if ln.startswith("Host check: "))
         self.assertIn(f"'tmp_free_b': {free}", line)
 
+    def shm_check(self, fake=None, **kw):
+        tmp, shm = kw.pop("tmp", 100 * 1024 ** 3), kw.pop("shm")
+        buf = io.StringIO()
+        with mock.patch.dict(sys.modules, {"torch": (fake or _FakeCuda()).module()}), \
+                mock.patch.object(th.shutil, "disk_usage", _free_by_path(tmp=tmp, shm=shm)), \
+                contextlib.redirect_stdout(buf):
+            try:
+                th._assert_training_host(**kw)
+                reason = None
+            except th.HostUnfit as e:
+                reason = e.reason
+        line = next(ln for ln in buf.getvalue().splitlines() if ln.startswith("Host check: "))
+        return reason, line
+
+    def test_shm_below_the_floor_is_shm(self):
+        self.assertEqual(th.MIN_FREE_SHM_B, 2 * 1024 ** 3)
+        reason, line = self.shm_check(shm=64 * 1024 ** 2)
+        self.assertEqual(reason, "shm")
+        self.assertIn(f"'shm_free_b': {64 * 1024 ** 2}", line)
+        self.assertEqual(self.shm_check(shm=th.MIN_FREE_SHM_B - 1)[0], "shm")
+        self.assertIsNone(self.shm_check(shm=th.MIN_FREE_SHM_B)[0])
+
+    def test_the_host_check_line_names_the_free_shm_bytes_beside_tmp(self):
+        reason, line = self.shm_check(tmp=123 * 1024 ** 3, shm=7 * 1024 ** 3)
+        self.assertIsNone(reason)
+        self.assertIn(f"'tmp_free_b': {123 * 1024 ** 3}", line)
+        self.assertIn(f"'shm_free_b': {7 * 1024 ** 3}", line)
+
+    def test_the_tmp_floor_is_judged_before_the_shm_floor(self):
+        self.assertEqual(self.shm_check(tmp=29 * 1024 ** 3, shm=64 * 1024 ** 2)[0], "disk")
+
+    def test_an_unreadable_shm_is_refused_in_managed_mode(self):
+        reason, line = self.shm_check(shm=FileNotFoundError(2, "No such file or directory"))
+        self.assertEqual(reason, "shm")
+        self.assertIn("'shm_free_b': None", line)
+
+    def test_without_the_floors_a_small_or_unreadable_shm_passes_and_is_still_printed(self):
+        # Legacy mode (disk_floor=False) prints /dev/shm like /tmp and refuses on neither.
+        reason, line = self.shm_check(shm=64 * 1024 ** 2, disk_floor=False)
+        self.assertIsNone(reason)
+        self.assertIn(f"'shm_free_b': {64 * 1024 ** 2}", line)
+        reason, line = self.shm_check(shm=PermissionError(13, "denied"), disk_floor=False)
+        self.assertIsNone(reason)
+        self.assertIn("'shm_free_b': None", line)
+
+    def test_the_host_check_line_names_the_cpu_budget_and_the_worker_count(self):
+        # Owner's RunPod check 2026-12-11: the visible core count is the host's (144 on a
+        # 16-vCPU pod), so the record shows what the worker count was derived from.
+        reason, line = self.shm_check(shm=16 * 1024 ** 3, cpu_budget=8)
+        self.assertIsNone(reason)
+        self.assertIn("'cpu_budget': 8, 'num_workers': 7", line)
+        self.assertNotIn("cpu_budget", self.shm_check(shm=16 * 1024 ** 3)[1], "legacy mode has no budget")
+
+    def test_a_refused_gpu_is_judged_before_any_free_space(self):
+        self.assertEqual(self.shm_check(_FakeCuda(memory=8 * 1024 ** 3), shm=64 * 1024 ** 2)[0], "gpu_memory")
+
 
 class BudgetAndExit(ManagedTestBase):
     def test_budget_kills_lerobot_and_finishes_failed_time_cap(self):
@@ -1153,6 +1302,69 @@ class BudgetAndExit(ManagedTestBase):
         threading.Timer(0.6, count).start()
         self.run_managed()
         self.assertGreater(len(self.rpc.calls), before)
+
+
+class ExactSteps(unittest.TestCase):
+    """Data-pipeline review m1: LeRobot logs `step:` rounded to whole thousands ("50K" at steps
+    49,500-50,500); the worker reports the exact step from the cadence."""
+
+    def test_the_handlers_formatter_is_lerobots(self):
+        for n in [0, 1, 999, 1000, 1499, 1500, 2500, 2501, 3500, 49_499, 49_500, 49_900, 50_000,
+                  50_500, 50_501, 499_999, 999_499, 999_500, 1_000_000, 1_499_999, 2_500_000]:
+            self.assertEqual(th._format_big_number(n), lerobot_format_big_number(n), n)
+        self.assertEqual([th._format_big_number(n) for n in (2500, 3500, 49_900)], ["2K", "4K", "50K"])
+
+    def test_the_next_line_is_the_next_multiple_of_the_cadence(self):
+        x = th._exact_logged_step
+        self.assertEqual(x("100", 0, 100), 100)
+        self.assertEqual(x("50K", 49_400, 100), 49_500)
+        self.assertEqual(x("50K", 49_800, 100), 49_900)
+        self.assertEqual(x("50K", 50_400, 100), 50_500)
+        self.assertEqual(x("51K", 50_500, 100), 50_600)
+        self.assertEqual(x("5K", 5_000, 100), 5_100)            # the first line after a resume at 5,000
+        self.assertEqual(x("3K", 2_500, 300), 2_700)            # a cadence the resume step is no multiple of
+
+    def test_missed_lines_resync_to_a_lower_bound_never_above_the_truth(self):
+        x = th._exact_logged_step
+        self.assertEqual(x("2K", 1_000, 100), 1_500)            # the smallest multiple that reads "2K"
+        self.assertEqual(x("3K", 1_000, 100), 2_600)            # 2,500 reads "2K" (ties to even)
+        self.assertEqual(x("1K", 900, 1), 1_000)                # "1K" never reads below 1,000
+        self.assertEqual(x("1000K", 0, 100), 999_500)
+
+    def test_a_line_no_later_multiple_can_read_is_none(self):
+        x = th._exact_logged_step
+        self.assertIsNone(x("2K", 2_500, 1_000))                # 3,000 reads "3K"
+        self.assertIsNone(x("2K", 3_000, 100))                  # behind the step already reported
+        self.assertIsNone(x("abc", 0, 100))
+        self.assertIsNone(x("1.5K", 0, 100))
+
+    def test_the_cadence_is_the_specs_log_freq_else_lerobots_default(self):
+        self.assertEqual(th._log_every({"log_freq": 100}), 100)
+        self.assertEqual(th._log_every({}), 200)
+        self.assertEqual(th.LEROBOT_DEFAULT_LOG_FREQ, 200)
+        for junk in (0, -5, True, "100", 1.5):
+            self.assertEqual(th._log_every({"log_freq": junk}), 1, junk)
+
+
+class ExactStepsInARun(ManagedTestBase):
+    def test_every_reported_step_is_exact_past_one_thousand(self):
+        self.world = World(steps=3000, save_freq=1000, mirror_every=2000, log_freq=100)
+        self.lr_mode = {"delay": 0}
+        self.assertEqual(self.run_managed()["outcome"], "succeeded")
+        logged = [c["current_step"] for c in self.rpc.calls if c.get("current_loss") is not None]
+        self.assertEqual(logged, list(range(100, 3001, 100)))
+        self.assertLessEqual(max(c.get("current_step", 0) for c in self.rpc.calls), 3000)
+
+    def test_a_crash_after_a_new_step_that_still_reads_the_resume_thousand_is_lerobot_crash(self):
+        # Resumed at 5,000; step 5,100 is logged as "5K", then LeRobot dies. The rounded parse
+        # read 5,000 (no new step) and sent resume_crash, which counts against the checkpoint.
+        self.world = World(steps=8000, save_freq=2500, mirror_every=5000, log_freq=100)
+        self.world.resume = self.source_checkpoint(5000)
+        self.lr_mode = {"crash_at": 101, "delay": 0}
+        self.run_managed()
+        self.assertEqual(self.world.finish(), {"outcome": "host_unfit", "reason": "lerobot_crash",
+                                               "detail": "returncode=1"})
+        self.assertIn(5100, [c.get("current_step") for c in self.rpc.calls])
 
 
 # ======================================================================= the commands, constants, signals
@@ -1242,6 +1454,85 @@ class LegacyHostCheck(unittest.TestCase):
         self.assertNotIn(th.LEGACY_HOST_UNFIT_DE, [w[5] for w in writes if len(w) > 5])
         self.assertIn(f"'tmp_free_b': {free}", buf.getvalue())
 
+    def test_legacy_mode_has_no_shm_floor(self):
+        # Data-pipeline review M2: like /tmp, the legacy Modal functions only print /dev/shm.
+        env = {"SUPABASE_URL": "http://sb.test", "SUPABASE_ANON_KEY": "anon"}
+        shm = 64 * 1024 ** 2
+        writes = []
+        buf = io.StringIO()
+        with mock.patch.dict(os.environ, env), \
+                mock.patch.dict(sys.modules, {"torch": _FakeCuda().module()}), \
+                mock.patch.object(th.shutil, "disk_usage", _free_by_path(shm=shm)), \
+                mock.patch.object(th, "_preflight_dataset", return_value={"fps": 30}), \
+                mock.patch.object(th, "_cleanup_output"), \
+                mock.patch.object(th, "_update_status_with_retry",
+                                  side_effect=lambda *a, **k: writes.append(a) or True), \
+                mock.patch.object(th, "_update_supabase_status",
+                                  side_effect=RuntimeError("past the host check")) as running, \
+                contextlib.redirect_stdout(buf):
+            th.run_training("u/d", "u/m", "pi0", {}, 5, TOKEN)
+        running.assert_called_once()
+        self.assertNotIn(th.LEGACY_HOST_UNFIT_DE, [w[5] for w in writes if len(w) > 5])
+        self.assertIn(f"'shm_free_b': {shm}", buf.getvalue())
+
+
+class EntryCpuBudget(unittest.TestCase):
+    """entry.cpu_budget: a pod sees the HOST's cores (owner's RunPod check 2026-12-11: nproc 144 on
+    a 16-vCPU pod), so the cgroup's CPU quota bounds the budget the worker count comes from."""
+
+    def setUp(self):
+        import entry
+        self.entry = entry
+        self.root = Path(tempfile.mkdtemp(prefix="cgroup-"))
+        self.addCleanup(shutil.rmtree, self.root, True)
+
+    def write(self, rel, text):
+        path = self.root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+
+    def quota(self):
+        return self.entry.cgroup_cpu_quota(str(self.root))
+
+    def test_cgroup_v2_cpu_max(self):
+        self.write("cpu.max", "1600000 100000\n")
+        self.assertEqual(self.quota(), 16)
+
+    def test_a_fractional_quota_rounds_up(self):
+        self.write("cpu.max", "150000 100000\n")
+        self.assertEqual(self.quota(), 2)
+
+    def test_no_limit_is_none(self):
+        self.write("cpu.max", "max 100000\n")
+        self.assertIsNone(self.quota())
+
+    def test_cgroup_v1_quota_and_period(self):
+        self.write("cpu/cpu.cfs_quota_us", "800000\n")
+        self.write("cpu/cpu.cfs_period_us", "100000\n")
+        self.assertEqual(self.quota(), 8)
+        self.write("cpu/cpu.cfs_quota_us", "-1\n")
+        self.assertIsNone(self.quota())
+
+    def test_missing_or_malformed_is_none(self):
+        self.assertIsNone(self.quota())
+        self.write("cpu.max", "garbage\n")
+        self.assertIsNone(self.quota())
+
+    def test_the_quota_bounds_the_visible_cores_and_the_runpod_count(self):
+        self.write("cpu.max", "1600000 100000\n")
+        with mock.patch.object(self.entry, "CGROUP_ROOT", str(self.root)), \
+                mock.patch.object(self.entry.os, "sched_getaffinity", lambda pid: set(range(144)), create=True):
+            self.assertEqual(self.entry.cpu_budget({}), 16)
+            self.assertEqual(self.entry.cpu_budget({"RUNPOD_CPU_COUNT": "32"}), 16)
+            self.assertEqual(self.entry.cpu_budget({"RUNPOD_CPU_COUNT": "8"}), 8)
+        self.assertEqual(th._num_workers(16), 12)
+
+    def test_without_a_quota_the_rule_is_unchanged(self):
+        with mock.patch.object(self.entry, "CGROUP_ROOT", str(self.root)), \
+                mock.patch.object(self.entry.os, "sched_getaffinity", lambda pid: set(range(4)), create=True):
+            self.assertEqual(self.entry.cpu_budget({"RUNPOD_CPU_COUNT": "6"}), 6)
+            self.assertEqual(self.entry.cpu_budget({}), 4)
+
 
 class EntrySelfStop(unittest.TestCase):
     """entry.py: after run_managed, sleep, best-effort self-stop, then EXIT_AFTER_FAILED_SELF_STOP."""
@@ -1249,6 +1540,9 @@ class EntrySelfStop(unittest.TestCase):
     def setUp(self):
         import entry
         self.entry = entry
+        no_cgroup = mock.patch.object(entry, "CGROUP_ROOT", tempfile.mkdtemp(prefix="no-cgroup-"))
+        no_cgroup.start()
+        self.addCleanup(no_cgroup.stop)
         self.env = {"EDUBOTICS_TRAINING_ID": "7", "EDUBOTICS_ATTEMPT": "2", "EDUBOTICS_WORKER_TOKEN": TOKEN,
                     "EDUBOTICS_API_URL": "https://api.test", "SUPABASE_URL": "http://sb.test",
                     "SUPABASE_ANON_KEY": "anon", "RUNPOD_POD_ID": "pod1", "RUNPOD_API_KEY": "k",

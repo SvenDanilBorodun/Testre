@@ -33,7 +33,6 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useDispatch, useSelector, useStore } from 'react-redux';
 
 import useRefetchOnFocus from './useRefetchOnFocus';
-import useRosConnectionGeneration from './useRosConnectionGeneration';
 import {
   identityChanged,
   kicked,
@@ -96,9 +95,6 @@ export default function useHfTokenSync({ onRobotTokenReady } = {}) {
   const role = useSelector((s) => s.auth?.role ?? null);
   const heartbeatStatus = useSelector((s) => s.tasks?.heartbeatStatus);
   const rosbridgeUrl = useSelector((s) => s.ros?.rosbridgeUrl ?? '');
-  // The robot's token state is subscribed again on every new robot link
-  // (utils/rosConnectionGeneration): this hook lives for the whole app.
-  const rosGeneration = useRosConnectionGeneration();
 
   const accountStatus = useSelector((s) => selectHfAccount(s).status);
   const accountFailures = useSelector((s) => selectHfAccount(s).failures);
@@ -230,7 +226,7 @@ export default function useHfTokenSync({ onRobotTokenReady } = {}) {
       }
       dispatch(robotStateLost());
     };
-  }, [robotEnabled, rosbridgeUrl, rosGeneration, dispatch, store]);
+  }, [robotEnabled, rosbridgeUrl, dispatch, store]);
 
   // ── 3. the reconcile ──────────────────────────────────────────────────────
   useEffect(() => {

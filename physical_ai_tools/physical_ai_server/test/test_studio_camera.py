@@ -598,6 +598,80 @@ def test_the_latest_camera_state_is_kept_and_malformed_ones_are_ignored(kit):
     assert kit.cam.camera_state() == good               # a copy, never the cache
 
 
+# ── the camera state follows its owner (release 2.41.12) ─────────────────────
+# The camera state is latched: after the arm container stopped, its last
+# `streaming` stood with no owner behind it, so a mat check read `camera_missing`
+# under a state that said `streaming`, and nothing changed for the page to react
+# to when the camera came back. `streaming` holds only while the studio picture
+# has a publisher and its owner stated it since that publisher (re)appeared; a
+# change of what the state reads is told at once.
+
+class _CountingNode(FakeNode):
+    def __init__(self, name, **kwargs):
+        super().__init__(name, **kwargs)
+        self.publishers = {SC.STUDIO_TOPIC: 1}
+
+    def count_publishers(self, topic):
+        return self.publishers.get(topic, 0)
+
+
+def _owner_kit(monkeypatch):
+    made = []
+
+    def factory(name, **kwargs):
+        node = _CountingNode(name, **kwargs)
+        made.append(node)
+        return node
+    kit = make_kit(monkeypatch, node_factory=factory)
+    kit.nodes.extend(made)
+    return kit, made[0]
+
+
+def _spin(kit, *steps):
+    """The spin loop over ``steps`` (one per spin), then its end."""
+    kit.executors[0].script = list(steps) + [FakeShutdown()]
+    kit.cam._spin_loop()
+
+
+_STREAMING = {'v': 1, 'profile': 'tower_v1', 'state': 'streaming', 'fault': '', 'profile_id': 'abcdef012345'}
+
+
+def test_streaming_holds_only_while_the_studio_picture_has_a_publisher_that_stated_it(monkeypatch):
+    kit, node = _owner_kit(monkeypatch)
+    _spin(kit, lambda: kit.state(_STREAMING))
+    assert kit.cam.camera_state()['state'] == 'streaming'
+    _spin(kit, lambda: node.publishers.update({SC.STUDIO_TOPIC: 0}))       # the arm container stopped
+    gone = kit.cam.camera_state()
+    assert gone['state'] == 'closed'
+    assert gone['profile_id'] == 'abcdef012345'                             # the stamp's facts stay
+    _spin(kit, lambda: node.publishers.update({SC.STUDIO_TOPIC: 1}))       # a new ingest node, nothing said yet
+    assert kit.cam.camera_state()['state'] == 'closed'
+    _spin(kit, lambda: kit.state(_STREAMING))                              # its owner states the camera
+    assert kit.cam.camera_state()['state'] == 'streaming'
+
+
+def test_a_change_of_what_the_state_reads_is_told_at_once_and_only_then(monkeypatch):
+    kit, node = _owner_kit(monkeypatch)
+    told = []
+
+    def broken():
+        raise RuntimeError('a broken listener')
+    kit.cam.add_state_listener(broken)
+    kit.cam.add_state_listener(lambda: told.append((kit.cam.camera_state() or {}).get('state')))
+    _spin(kit, lambda: kit.state(_STREAMING), None, lambda: kit.state(_STREAMING))
+    assert told == ['streaming']                                           # a re-send changes nothing
+    _spin(kit, lambda: node.publishers.update({SC.STUDIO_TOPIC: 0}), None)
+    assert told == ['streaming', 'closed']
+    _spin(kit, lambda: node.publishers.update({SC.STUDIO_TOPIC: 1}), lambda: kit.state(_STREAMING))
+    assert told == ['streaming', 'closed', 'streaming']
+    assert sum('state listener' in line for line in node.log.lines) == 1  # logged once, never into the loop
+
+
+def test_a_node_that_cannot_count_publishers_keeps_the_state_as_it_came(kit):
+    _spin(kit, lambda: kit.state(_STREAMING), None)
+    assert kit.cam.camera_state()['state'] == 'streaming'
+
+
 # ── the ROS pieces the default start uses ────────────────────────────────────
 
 def test_the_default_interfaces_are_best_effort_keep_last_1_and_latched_depth_1(monkeypatch):

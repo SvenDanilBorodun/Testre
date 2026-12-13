@@ -200,8 +200,8 @@ class RosConnectionManager {
             console.error('Error calling onConnected callback:', error);
           }
         }
-        // Every topic a page keeps open was bound to the previous Ros: its
-        // hooks subscribe again on this one (utils/rosConnectionGeneration).
+        // Every topic a page keeps open was bound to the previous Ros:
+        // hooks/useRosTopic subscribes it again on this one.
         noteRosConnected();
       });
 

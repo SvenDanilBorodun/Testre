@@ -9,18 +9,16 @@
 // Daten page, the Training banner's hook and the Aufnahme page's STARTING-only
 // wait (useDatenStartWait). The subscription ends with its last reader and the
 // snapshot is forgotten then, so a page that mounts again starts from „no
-// message yet" (the crashed card waits for a fresh message, T-1 a). A new
-// robot link opens the topic again for the readers it has (a topic of the old
-// connection hears nothing; release 2.41.12), from „no message yet" too.
+// message yet" (the crashed card waits for a fresh message, T-1 a).
+// hooks/useRosTopic subscribes it again on every new robot link; the last
+// snapshot stands until the new link's first message.
 //
 // Local state, not Redux: nothing outside the readers must re-render on it.
 
 import { useCallback, useSyncExternalStore } from 'react';
 import { useSelector } from 'react-redux';
-import ROSLIB from 'roslib';
 
-import rosConnectionManager from '../../../utils/rosConnectionManager';
-import { subscribeRosConnectionGeneration } from '../../../utils/rosConnectionGeneration';
+import { subscribeRosTopic } from '../../../hooks/useRosTopic';
 import { BUSY_KINDS, JOB_OPS, JOB_STATES, STATE_TOPIC } from '../datenContract';
 
 export const EMPTY_DATEN_STATE = Object.freeze({ received: false, payload: null, receivedAt: null });
@@ -74,10 +72,9 @@ export function busyKindsById(payload) {
 
 const shared = {
   url: null,
-  topic: null,
+  stop: null,
   listeners: new Set(),
   snapshot: EMPTY_DATEN_STATE,
-  generation: 0,
 };
 
 function emit() {
@@ -87,47 +84,22 @@ function emit() {
 }
 
 function closeTopic() {
-  shared.generation += 1;
-  if (shared.topic) {
-    try { shared.topic.unsubscribe(); } catch { /* the socket may already be gone */ }
-  }
-  shared.topic = null;
+  if (shared.stop) shared.stop();
+  shared.stop = null;
   shared.url = null;
   shared.snapshot = EMPTY_DATEN_STATE;
 }
 
-async function openTopic(url) {
+function openTopic(url) {
   closeTopic();
   shared.url = url;
-  const gen = shared.generation;
-  let ros;
-  try {
-    ros = await rosConnectionManager.getConnection(url);
-  } catch {
-    return;
-  }
-  if (gen !== shared.generation || !ros) return;
-  const topic = new ROSLIB.Topic({
-    ros,
-    name: STATE_TOPIC,
-    messageType: 'std_msgs/msg/String',
-    queue_length: 1,
-  });
-  shared.topic = topic;
-  topic.subscribe((msg) => {
-    if (gen !== shared.generation) return;
+  shared.stop = subscribeRosTopic(url, STATE_TOPIC, 'std_msgs/msg/String', { queue_length: 1 }, (msg) => {
     const payload = parseDatenState(msg && msg.data);
     if (!payload) return;
     shared.snapshot = { received: true, payload, receivedAt: Date.now() };
     emit();
-  });
+  }).stop;
 }
-
-subscribeRosConnectionGeneration(() => {
-  if (shared.listeners.size === 0 || !shared.url) return;
-  openTopic(shared.url);
-  emit();
-});
 
 /**
  * Listen to `/edubotics/daten_state` on `url`. Returns the unsubscribe; the

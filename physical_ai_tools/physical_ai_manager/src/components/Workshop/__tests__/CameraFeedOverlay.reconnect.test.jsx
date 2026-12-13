@@ -24,7 +24,11 @@ vi.mock('roslib', async () => (await import('../../../utils/__tests__/fakeRoslib
 
 vi.mock('react-redux', () => ({
   __esModule: true,
-  useSelector: (sel) => sel({ ros: { rosHost: 'localhost' }, workshop: { detections: [] } }),
+  useSelector: (sel) => sel({
+    ros: { rosHost: 'localhost', rosbridgeUrl: 'ws://localhost/rosbridge' },
+    tasks: { heartbeatStatus: 'connected' },
+    workshop: { detections: [] },
+  }),
 }));
 vi.mock('../../../utils/piMode', async () => {
   const actual = await vi.importActual('../../../utils/piMode');

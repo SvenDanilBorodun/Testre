@@ -7,14 +7,16 @@
 
 // The reconnect fence (release 2.41.12). utils/rosConnectionManager opens a
 // NEW ROSLIB.Ros for every connection and a ROSLIB.Topic stays bound to the
-// Ros it was made with, so a subscription that is not made again on a new
-// connection hears nothing after a reconnect: the page then said a working
-// camera or arm delivered nothing until a tab switch remounted it (field report
-// 2026-12-13). From the source: every file that makes a ROSLIB.Topic reads the
-// robot link's generation (useRosConnectionGeneration, or the store's
-// subscribeRosConnectionGeneration), or is one of the reviewed files below,
-// each with its reason. hooks/__tests__/rosReconnect.test.jsx proves the
-// behaviour of the long-lived ones.
+// Ros it was made with, so a subscription that is not made again on the new
+// connection hears nothing after a reconnect: a page then said a working camera
+// or arm delivered nothing until a tab switch remounted it (field report
+// 2026-12-13). hooks/useRosTopic.js (`useRosTopic`, `subscribeRosTopic`) is the
+// ONE place a ROSLIB.Topic is made, and it follows every new connection; from
+// the source, every other file uses roslib only for `Ros`, `Service`,
+// `ServiceRequest` and `Message` — no `Topic` by member, index, destructuring,
+// alias, named import, `require` or `import()` — except the two short-lived
+// subscriptions reviewed below, each with its reason.
+// hooks/__tests__/rosReconnect.test.jsx proves the behaviour.
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -23,32 +25,17 @@ import { describe, expect, it } from 'vitest';
 
 const SRC = path.resolve(__dirname, '../..');
 const OPTIONS = { ecmaVersion: 'latest', sourceType: 'module', ecmaFeatures: { jsx: true } };
-const GENERATION_READERS = new Set(['useRosConnectionGeneration', 'subscribeRosConnectionGeneration']);
+const TOPIC_FACTORY = 'hooks/useRosTopic.js';
+// What a roslib binding may be used for outside the factory.
+const ALLOWED_MEMBERS = new Set(['Ros', 'Service', 'ServiceRequest', 'Message']);
 
-// A file that makes a ROSLIB.Topic without reading the generation, and why
-// that is right. `caller`: the file is a function library whose one caller
-// must read the generation instead.
+// A file that makes its own ROSLIB.Topic, and why that is right.
 const REVIEWED = Object.freeze({
-  'hooks/useRosTopicSubscription.js': {
-    reason: 'its core topics are made again by initializeSubscriptions, which the manager calls on every '
-      + 'connection (StudentApp: setOnConnected); its program-status topics by WorkshopPage on every new link',
-    caller: 'pages/WorkshopPage.js',
-  },
-  'components/Workshop/LeaderToggle.jsx': {
-    reason: 'the preparation overlay\'s two topics live for one leader switch, which recreates only the arm '
-      + 'container and keeps rosbridge up; a lost link ends in the overlay\'s own „Trotzdem fortfahren"',
-  },
-  'components/Workshop/teach/TeachOverlay.jsx': {
-    reason: 'the follower feed lives for one Vormachen preview and is opened on the link of its moment',
-  },
-  'features/cloudInference/robotCalls.js': {
-    reason: 'subscribeCloudState is a function: its hook subscribes again on every new link',
-    caller: 'hooks/useCloudInferenceState.js',
-  },
-  'features/hfToken/robotChannel.js': {
-    reason: 'subscribeTokenState is a function: its hook subscribes again on every new link',
-    caller: 'hooks/useHfTokenSync.js',
-  },
+  'components/Workshop/LeaderToggle.jsx':
+    'the preparation overlay\'s two topics live for one leader switch, which recreates only the arm container '
+    + 'and keeps rosbridge up; a lost link ends in the overlay\'s own „Trotzdem fortfahren"',
+  'components/Workshop/teach/TeachOverlay.jsx':
+    'the follower feed lives for one Vormachen preview and is opened on the link of its moment',
 });
 
 function sourceFiles(dir) {
@@ -63,61 +50,83 @@ const FILES = sourceFiles(SRC).map((file) => ({
   rel: path.relative(SRC, file).split(path.sep).join('/'),
   source: fs.readFileSync(file, 'utf8'),
 }));
+const byRel = new Map(FILES.map((f) => [f.rel, f]));
 
-function walk(node, visit) {
+function walk(node, parent, visit) {
   if (!node || typeof node.type !== 'string') return;
-  visit(node);
+  visit(node, parent);
   Object.keys(node).forEach((key) => {
     const child = node[key];
-    if (Array.isArray(child)) child.forEach((c) => walk(c, visit));
-    else if (child && typeof child.type === 'string') walk(child, visit);
+    if (Array.isArray(child)) child.forEach((c) => walk(c, node, visit));
+    else if (child && typeof child.type === 'string') walk(child, node, visit);
   });
 }
 
-function makesTopic(source) {
-  let found = false;
-  walk(espree.parse(source, OPTIONS), (node) => {
-    if (node.type === 'NewExpression' && node.callee.type === 'MemberExpression'
-      && node.callee.object.name === 'ROSLIB' && node.callee.property.name === 'Topic') found = true;
+const isRoslib = (node) => node && node.type === 'Literal' && node.value === 'roslib';
+
+// Every use of roslib in `source` that is not one of ALLOWED_MEMBERS, as short descriptions.
+function roslibViolations(source) {
+  const ast = espree.parse(source, OPTIONS);
+  const bindings = new Set();
+  const found = [];
+  walk(ast, null, (node) => {
+    if (node.type === 'ImportDeclaration' && isRoslib(node.source)) {
+      node.specifiers.forEach((s) => {
+        if (s.type === 'ImportSpecifier') found.push(`named import ${s.imported.name}`);
+        else bindings.add(s.local.name);
+      });
+    }
+    if (node.type === 'CallExpression' && node.callee.type === 'Identifier' && node.callee.name === 'require'
+      && isRoslib(node.arguments[0])) found.push('require(\'roslib\')');
+    if (node.type === 'ImportExpression' && isRoslib(node.source)) found.push('import(\'roslib\')');
+  });
+  walk(ast, null, (node, parent) => {
+    if (node.type !== 'Identifier' || !bindings.has(node.name)) return;
+    if (parent && (parent.type === 'ImportDefaultSpecifier' || parent.type === 'ImportNamespaceSpecifier')) return;
+    const member = parent && parent.type === 'MemberExpression' && parent.object === node;
+    if (member && !parent.computed && ALLOWED_MEMBERS.has(parent.property.name)) return;
+    found.push(member && !parent.computed ? `${node.name}.${parent.property.name}` : `${node.name} used as a value`);
   });
   return found;
 }
 
-// An identifier in the code, never a comment.
-function readsGeneration(source) {
-  return espree.tokenize(source, OPTIONS).some((t) => t.type === 'Identifier' && GENERATION_READERS.has(t.value));
+function makesTopic(source) {
+  return roslibViolations(source).some((v) => /\.Topic$/.test(v));
 }
 
-const byRel = new Map(FILES.map((f) => [f.rel, f]));
-const TOPIC_FILES = FILES.filter((f) => makesTopic(f.source));
-
-describe('every ROSLIB.Topic follows the robot link', () => {
-  it('finds the topic makers (the scan is not empty)', () => {
-    expect(TOPIC_FILES.length).toBeGreaterThanOrEqual(10);
+describe('a ROSLIB.Topic is made only by hooks/useRosTopic.js', () => {
+  it('finds the roslib users (the scan is not empty)', () => {
+    expect(FILES.filter((f) => /from 'roslib'/.test(f.source)).length).toBeGreaterThanOrEqual(8);
   });
 
-  it.each(TOPIC_FILES.map((f) => [f.rel]))('%s reads the link generation or is reviewed', (rel) => {
-    const reviewed = Object.prototype.hasOwnProperty.call(REVIEWED, rel);
-    expect(readsGeneration(byRel.get(rel).source) || reviewed).toBe(true);
+  it('the factory makes the topic', () => {
+    expect(makesTopic(byRel.get(TOPIC_FACTORY).source)).toBe(true);
   });
 
-  it.each(Object.entries(REVIEWED))('the reviewed %s still makes a topic, without the generation, for a reason',
-    (rel, entry) => {
-      expect(byRel.has(rel)).toBe(true);
-      expect(makesTopic(byRel.get(rel).source)).toBe(true);
-      expect(readsGeneration(byRel.get(rel).source)).toBe(false);
-      expect(entry.reason.length).toBeGreaterThan(20);
-    });
+  it('no other file makes one, by any spelling', () => {
+    const offenders = FILES
+      .filter((f) => f.rel !== TOPIC_FACTORY && !Object.prototype.hasOwnProperty.call(REVIEWED, f.rel))
+      .map((f) => [f.rel, roslibViolations(f.source)])
+      .filter(([, found]) => found.length > 0);
+    expect(offenders).toEqual([]);
+  });
 
-  it.each(Object.entries(REVIEWED).filter(([, entry]) => entry.caller).map(([rel, entry]) => [rel, entry.caller]))(
-    'the caller of the reviewed %s (%s) reads the generation', (_rel, caller) => {
-      expect(readsGeneration(byRel.get(caller).source)).toBe(true);
-    },
-  );
+  it.each(Object.entries(REVIEWED))('the reviewed %s still makes a short-lived topic of its own', (rel, reason) => {
+    expect(makesTopic(byRel.get(rel).source)).toBe(true);
+    expect(reason.length).toBeGreaterThan(20);
+  });
 
-  it('the connection manager moves the generation on every new connection', () => {
-    const manager = byRel.get('utils/rosConnectionManager.js').source;
-    expect(espree.tokenize(manager, OPTIONS).some((t) => t.type === 'Identifier' && t.value === 'noteRosConnected'))
-      .toBe(true);
+  it.each([
+    ['a member', "import ROSLIB from 'roslib';\nnew ROSLIB.Topic({});", ['ROSLIB.Topic']],
+    ['a destructured alias', "import ROSLIB from 'roslib';\nconst { Topic } = ROSLIB;\nnew Topic({});",
+      ['ROSLIB used as a value']],
+    ['an index', "import R from 'roslib';\nnew R['Topic']({});", ['R used as a value']],
+    ['a call', "import ROSLIB from 'roslib';\nROSLIB.Topic.call(null, {});", ['ROSLIB.Topic']],
+    ['a named import', "import { Topic } from 'roslib';\nnew Topic({});", ['named import Topic']],
+    ['a namespace', "import * as R from 'roslib';\nnew R.Topic({});", ['R.Topic']],
+    ['require', "const R = require('roslib');\nnew R.Topic({});", ["require('roslib')"]],
+    ['the services', "import ROSLIB from 'roslib';\nnew ROSLIB.Service({});\nnew ROSLIB.ServiceRequest({});", []],
+  ])('the scan reads %s', (_what, source, expected) => {
+    expect(roslibViolations(source)).toEqual(expected);
   });
 });

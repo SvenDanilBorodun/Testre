@@ -42,12 +42,24 @@ vi.mock('../../../utils/cloudMode', () => ({
 }));
 
 // No live rosbridge by default → the F24 liveness subscription short-circuits.
-// A test that needs the ROS-side liveness ping sets `mockRos`.
+// A test that needs the ROS-side liveness ping opens the robot link (`linkUp`):
+// the store names the rosbridge, the heartbeat is up and the manager answers.
 let mockRos = null;
 vi.mock('../../../utils/rosConnectionManager', () => ({
   __esModule: true,
-  default: { get ros() { return mockRos; } },
+  default: {
+    get ros() { return mockRos; },
+    getConnection: () => (mockRos ? Promise.resolve(mockRos) : Promise.reject(new Error('no robot link'))),
+  },
 }));
+function linkUp() {
+  mockRos = { isConnected: true };
+  mockState = {
+    ...mockState,
+    ros: { ...mockState.ros, rosbridgeUrl: 'ws://192.168.0.5/rosbridge' },
+    tasks: { heartbeatStatus: 'connected' },
+  };
+}
 
 // roslib Topic: delivers nothing by itself (a camera topic gone quiet); a test
 // delivers a message through `mockTopicMessage()`.
@@ -142,7 +154,7 @@ describe('CameraFeedOverlay — the stream reader (2.41.9)', () => {
 
   it('a camera topic silent on the ROS side (F24) is reconnected after F25\'s wait', async () => {
     vi.useFakeTimers();
-    mockRos = { isConnected: true };
+    linkUp();
     render(<CameraFeedOverlay camera="scene" />);
     await tick();
     fake.pushFrames(1);
@@ -173,7 +185,7 @@ describe('CameraFeedOverlay — the stream reader (2.41.9)', () => {
     fake.restore();
     let failing = true;
     fake = installFakeMjpegFetch({ respond: () => (failing ? { status: 502 } : null) });
-    mockRos = { isConnected: true };
+    linkUp();
     render(<CameraFeedOverlay camera="scene" />);
     await tick(70000);
     expect(screen.getByText(STREAM_RECONNECTING_DE)).toBeInTheDocument();

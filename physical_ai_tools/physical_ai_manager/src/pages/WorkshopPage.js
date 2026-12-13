@@ -587,8 +587,8 @@ function WorkshopPage({ isActive }) {
   // Batch 2b: rosbridge liveness gates the real-arm jog panel and Vormachen (the same
   // signal the rest of the app uses for „Roboter verbunden").
   const heartbeatStatus = useSelector((s) => s.tasks?.heartbeatStatus);
-  // Which robot link the page holds (utils/rosConnectionGeneration): a new one
-  // re-subscribes the program status and asks for the entry mat check again.
+  // Which robot link the page holds (utils/rosConnectionGeneration): on a new
+  // one the entry mat check may be asked again (below).
   const rosGeneration = useRosConnectionGeneration();
   const caps = useSelector((s) => (s.tasks && s.tasks.taskStatus ? s.tasks.taskStatus.capabilities : null) || null);
   // Vormachen (teach/TeachHost) owns the arm while open: JogPanel, the
@@ -807,24 +807,27 @@ function WorkshopPage({ isActive }) {
   // Entering Roboter Studio on the real robot asks the robot for a mat check
   // ONCE (spec 40 S8; no motion, three frames): its result arrives as the
   // calibration state. It waits for a live robot link, and never runs over a
-  // program (whose own start gate checks the mat); leaving the page re-arms it,
-  // and so does a new robot link (it may be a new server, whose state is
-  // „unknown" until a mat check runs; release 2.41.12).
-  const entryMatCheckLinkRef = useRef(null); // the robot link the entry check ran on
+  // program (whose own start gate checks the mat); leaving the page re-arms it.
+  // A new robot link asks once more only when the robot says it has checked
+  // nothing (`unknown`: a new server after an environment restart; release
+  // 2.41.12): a Wi-Fi blip keeps the running server's verdict and the editor.
+  const calibrationStateName = useSelector((s) => (s.workshop.calibration ? s.workshop.calibration.state : null));
+  const entryMatCheckLinkRef = useRef(null); // the robot link the last such check was asked on
   const missingCameraWasDownRef = useRef(false); // under `camera_missing`, the camera was seen not streaming
   useEffect(() => {
     if (!isActive) {
       entryMatCheckLinkRef.current = null;
       return;
     }
-    if (entryMatCheckLinkRef.current === rosGeneration || simMode || heartbeatStatus !== 'connected'
-      || workflowRunning) return;
+    if (simMode || heartbeatStatus !== 'connected' || workflowRunning) return;
+    const asked = entryMatCheckLinkRef.current;
+    if (asked !== null && (asked === rosGeneration || calibrationStateName !== 'unknown')) return;
     entryMatCheckLinkRef.current = rosGeneration;
     missingCameraWasDownRef.current = false; // a fresh check answers an earlier absence too
     startCalibration('scene', CALIBRATION_STEPS.MAT_CHECK).catch(() => {
       // Unanswered: the panel offers „Erneut prüfen" and says why.
     });
-  }, [isActive, simMode, heartbeatStatus, workflowRunning, startCalibration, rosGeneration]);
+  }, [isActive, simMode, heartbeatStatus, workflowRunning, startCalibration, rosGeneration, calibrationStateName]);
 
   // A mat check that found no camera picture is a snapshot: the camera may
   // still have been starting or re-opening (release 2.41.12, field report
@@ -875,12 +878,24 @@ function WorkshopPage({ isActive }) {
   // VIRTUAL arm — plan §WS-D), so simMode opens the editor regardless.
   const showEditor = simMode || (!calibPanelOpen && (calibrated || editorHeldForRun));
 
-  // Re-subscribe to /workflow/status whenever this page is active OR
-  // the robot link is new. The v1 ship subscribed once on mount and lost the
-  // feed after any rosbridge reconnect (audit §3.8); `connected` alone does not
-  // move on a reconnect (the hook sets it false and true again in one batch),
-  // so the link's generation does (release 2.41.12). The hook's subscribe call
-  // is re-entrant: it tears down a stale topic before binding a new one.
+  // The Blockly canvas unmounts while the calibration panel or the gallery is
+  // shown (or the robot's state leaves `ok`) and mounts again from
+  // `initialJsonForEditor`: while it is away, that follows the document's
+  // LATEST content — its last edit, else the store's copy, else what it opened
+  // with, the save's own order (release 2.41.12, verification B1: it mounted
+  // the JSON the document OPENED with, and the next edit saved over the
+  // student's work).
+  const blocklyShown = showEditor && view !== 'gallery' && !hydrating && !isCodeWorkflow;
+  useEffect(() => {
+    if (blocklyShown) return;
+    const latest = editorJsonRef.current || unsavedJsonRef.current || initialJsonRef.current;
+    if (latest !== initialJsonRef.current) setInitialJsonForEditor(latest);
+  }, [blocklyShown, setInitialJsonForEditor]);
+
+  // Subscribe to /workflow/status and /workflow/sensors whenever this page is
+  // active or the rosbridge connection state flips back to connected; the
+  // subscription follows every new robot link by itself (hooks/useRosTopic,
+  // release 2.41.12), and a second call while it stands changes nothing.
   useEffect(() => {
     if (!isActive) return undefined;
     if (subscriptions && typeof subscriptions.subscribeToWorkflowStatus === 'function') {
@@ -890,7 +905,7 @@ function WorkshopPage({ isActive }) {
       subscriptions.subscribeToWorkflowSensors();
     }
     return undefined;
-  }, [isActive, subscriptions, subscriptions?.connected, rosGeneration]);
+  }, [isActive, subscriptions, subscriptions?.connected]);
 
   // Hydrate the editor with: (a) selected cloud workflow, then
   // (b) unsavedBlocklyJson from Redux, then (c) blank workspace.

@@ -18,7 +18,6 @@
 import { useRef, useEffect, useState, useCallback, useMemo } from 'react';
 import toast from 'react-hot-toast';
 import { useDispatch, useSelector } from 'react-redux';
-import ROSLIB from 'roslib';
 import TaskPhase from '../constants/taskPhases';
 import PageType from '../constants/pageType';
 import {
@@ -62,6 +61,7 @@ import {
 import HFStatus from '../constants/HFStatus';
 import store from '../store/store';
 import rosConnectionManager from '../utils/rosConnectionManager';
+import { subscribeRosTopic } from './useRosTopic';
 // The [VAR:name=json] name gate. Shared verbatim with
 // `workshopSlice::setVariable`, which is the SECOND gate the same sentinel has
 // to pass — see utils/variableName.js for why it lives there and not here.
@@ -119,11 +119,6 @@ export function useRosTopicSubscription() {
   const lastWarnEpisodeRef = useRef(null);
   const hfStatusTopicRef = useRef(null);
   const lastTrainingUpdateRef = useRef(0);
-  // Track the per-ros-instance reconnect listener so we don't double-bind
-  // when the caller re-invokes the subscribe function. The refs are hoisted
-  // here so `cleanup` (defined below) can detach the listeners on unmount.
-  const workflowSensorsRebindRef = useRef(null);
-  const workflowStatusRebindRef = useRef(null);
 
   const dispatch = useDispatch();
   const rosbridgeUrl = useSelector((state) => state.ros.rosbridgeUrl);
@@ -194,10 +189,12 @@ export function useRosTopicSubscription() {
     [playBeep]
   );
 
-  // Helper function to unsubscribe from a topic
+  // Helper function to unsubscribe from a topic. Every ref holds the
+  // subscription hooks/useRosTopic made ({stop, ready}): it follows every new
+  // robot link by itself until it is stopped.
   const unsubscribeFromTopic = useCallback((topicRef, topicName) => {
     if (topicRef.current) {
-      topicRef.current.unsubscribe();
+      topicRef.current.stop();
       topicRef.current = null;
       console.log(`${topicName} topic unsubscribed`);
     }
@@ -217,22 +214,6 @@ export function useRosTopicSubscription() {
     // parallel listeners. Audit round-3 §A / §NF-1.
     unsubscribeFromTopic(workflowStatusTopicRef, 'Workflow status');
     unsubscribeFromTopic(workflowSensorsTopicRef, 'Workflow sensors');
-    // Detach the on('connection', rebind) listeners we wired in the
-    // subscribe paths so they don't double-bind on the next mount.
-    // Best-effort — `rosConnectionManager.ros` may be torn down already.
-    try {
-      const ros = rosConnectionManager.ros;
-      if (ros && typeof ros.off === 'function') {
-        if (workflowStatusRebindRef.current) {
-          ros.off('connection', workflowStatusRebindRef.current);
-        }
-        if (workflowSensorsRebindRef.current) {
-          ros.off('connection', workflowSensorsRebindRef.current);
-        }
-      }
-    } catch (_) { /* ignored */ }
-    workflowStatusRebindRef.current = null;
-    workflowSensorsRebindRef.current = null;
 
     // Reset previous phase tracking
     previousPhaseRef.current = null;
@@ -292,13 +273,8 @@ export function useRosTopicSubscription() {
       }
 
       setConnected(true);
-      taskStatusTopicRef.current = new ROSLIB.Topic({
-        ros,
-        name: '/task/status',
-        messageType: 'physical_ai_interfaces/msg/TaskStatus',
-      });
-
-      taskStatusTopicRef.current.subscribe((msg) => {
+      taskStatusTopicRef.current = subscribeRosTopic(rosbridgeUrl, '/task/status',
+        'physical_ai_interfaces/msg/TaskStatus', {}, (msg) => {
         console.log('Received task status:', msg);
 
         let progress = 0;
@@ -646,6 +622,7 @@ export function useRosTopicSubscription() {
           }
         }
       });
+      await taskStatusTopicRef.current.ready;
     } catch (error) {
       console.error('Failed to subscribe to task status topic:', error);
     }
@@ -662,16 +639,11 @@ export function useRosTopicSubscription() {
         return;
       }
 
-      heartbeatTopicRef.current = new ROSLIB.Topic({
-        ros,
-        name: '/heartbeat',
-        messageType: 'std_msgs/msg/Empty',
-      });
-
-      heartbeatTopicRef.current.subscribe(() => {
+      heartbeatTopicRef.current = subscribeRosTopic(rosbridgeUrl, '/heartbeat', 'std_msgs/msg/Empty', {}, () => {
         dispatch(setHeartbeatStatus('connected'));
         dispatch(setLastHeartbeatTime(Date.now()));
       });
+      await heartbeatTopicRef.current.ready;
 
       console.log('Heartbeat subscription established');
     } catch (error) {
@@ -729,13 +701,8 @@ export function useRosTopicSubscription() {
       }
 
       setConnected(true);
-      trainingStatusTopicRef.current = new ROSLIB.Topic({
-        ros,
-        name: '/training/status',
-        messageType: 'physical_ai_interfaces/msg/TrainingStatus',
-      });
-
-      trainingStatusTopicRef.current.subscribe((msg) => {
+      trainingStatusTopicRef.current = subscribeRosTopic(rosbridgeUrl, '/training/status',
+        'physical_ai_interfaces/msg/TrainingStatus', {}, (msg) => {
         // Errors always pass through immediately
         if (msg.error !== '') {
           console.log('error:', msg.error);
@@ -775,6 +742,7 @@ export function useRosTopicSubscription() {
         dispatch(setTopicReceived(true));
         dispatch(setLastUpdate(now));
       });
+      await trainingStatusTopicRef.current.ready;
     } catch (error) {
       console.error('Failed to subscribe to training status topic:', error);
     }
@@ -887,13 +855,8 @@ export function useRosTopicSubscription() {
         return;
       }
 
-      hfStatusTopicRef.current = new ROSLIB.Topic({
-        ros,
-        name: '/huggingface/status',
-        messageType: 'physical_ai_interfaces/msg/HFOperationStatus',
-      });
-
-      hfStatusTopicRef.current.subscribe((msg) => {
+      hfStatusTopicRef.current = subscribeRosTopic(rosbridgeUrl, '/huggingface/status',
+        'physical_ai_interfaces/msg/HFOperationStatus', {}, (msg) => {
         console.log('Received HF status:', msg);
 
         const status = msg.status;
@@ -984,6 +947,7 @@ export function useRosTopicSubscription() {
           );
         }
       });
+      await hfStatusTopicRef.current.ready;
 
       console.log('HF status subscription established');
     } catch (error) {
@@ -1168,14 +1132,8 @@ export function useRosTopicSubscription() {
 
   const subscribeToWorkflowSensors = useCallback(async () => {
     if (!rosbridgeUrl) return;
-    if (workflowSensorsTopicRef.current) {
-      const existingRos = workflowSensorsTopicRef.current.ros;
-      if (existingRos && existingRos.isConnected) return;
-      try {
-        workflowSensorsTopicRef.current.unsubscribe();
-      } catch (_) { /* topic already torn down */ }
-      workflowSensorsTopicRef.current = null;
-    }
+    // Subscribed already: hooks/useRosTopic keeps it on every new robot link.
+    if (workflowSensorsTopicRef.current) return;
     try {
       const ros = await rosConnectionManager.getConnection(rosbridgeUrl);
       if (!ros || !ros.isConnected) return;
@@ -1183,39 +1141,16 @@ export function useRosTopicSubscription() {
       // only mount /workflow/sensors (e.g. WorkshopPage entering the
       // editor view before /task/status fires) get an accurate flag.
       setConnected(true);
-      const topic = new ROSLIB.Topic({
-        ros,
-        name: '/workflow/sensors',
-        messageType: 'physical_ai_interfaces/msg/SensorSnapshot',
-      });
-      topic.subscribe((msg) => {
+      const sub = subscribeRosTopic(rosbridgeUrl, '/workflow/sensors',
+        'physical_ai_interfaces/msg/SensorSnapshot', {}, (msg) => {
         dispatch(setSensorSnapshot({
           follower_joints: Array.from(msg.follower_joints || []),
           gripper_opening: Number(msg.gripper_opening || 0),
           visible_apriltag_ids: Array.from(msg.visible_apriltag_ids || []),
         }));
       });
-      workflowSensorsTopicRef.current = topic;
-      // Auto-rebind on rosbridge reconnect. ROSLIB.Ros emits 'connection'
-      // every time the socket reattaches; without a rebind, a Wi-Fi blip
-      // silently kills the SensorPanel forever. Drop the old listener
-      // first so multiple re-subscribes don't pile up.
-      if (workflowSensorsRebindRef.current && typeof ros.off === 'function') {
-        try {
-          ros.off('connection', workflowSensorsRebindRef.current);
-        } catch (_) { /* listener already gone */ }
-      }
-      const rebind = () => {
-        // Clear the topic ref so the re-entrant subscribe path doesn't
-        // short-circuit on a stale Topic bound to the dead socket.
-        if (workflowSensorsTopicRef.current) {
-          try { workflowSensorsTopicRef.current.unsubscribe(); } catch (_) { /* ignored */ }
-          workflowSensorsTopicRef.current = null;
-        }
-        subscribeToWorkflowSensors();
-      };
-      workflowSensorsRebindRef.current = rebind;
-      if (typeof ros.on === 'function') ros.on('connection', rebind);
+      workflowSensorsTopicRef.current = sub;
+      await sub.ready;
     } catch (e) {
       console.error('subscribeToWorkflowSensors failed:', e);
     }
@@ -1223,31 +1158,19 @@ export function useRosTopicSubscription() {
 
   const subscribeToWorkflowStatus = useCallback(async () => {
     if (!rosbridgeUrl) return;
-    // Re-entrant: if a previous topic is bound to a now-dead ros
-    // connection (after a rosbridge reconnect), drop it and re-subscribe.
-    // Audit §3.8 — the v1 ship returned early on the first subscribe
-    // attempt and never re-subscribed after a reconnect, so the
-    // workflow status feed silently went dark.
-    if (workflowStatusTopicRef.current) {
-      const existingRos = workflowStatusTopicRef.current.ros;
-      if (existingRos && existingRos.isConnected) return;
-      try {
-        workflowStatusTopicRef.current.unsubscribe();
-      } catch (_) { /* topic already torn down */ }
-      workflowStatusTopicRef.current = null;
-    }
+    // Subscribed already: hooks/useRosTopic keeps it on every new robot link
+    // (audit §3.8: the v1 ship subscribed once and the feed went dark after a
+    // reconnect; release 2.41.12: so did its own rebind, which listened on the
+    // dead Ros the manager had replaced).
+    if (workflowStatusTopicRef.current) return;
     try {
       const ros = await rosConnectionManager.getConnection(rosbridgeUrl);
       if (!ros || !ros.isConnected) return;
       // Audit §A.r3: flip `connected` truthiness on every subscribe path
       // (was only set in /task/status before).
       setConnected(true);
-      const topic = new ROSLIB.Topic({
-        ros,
-        name: '/workflow/status',
-        messageType: 'physical_ai_interfaces/msg/WorkflowStatus',
-      });
-      topic.subscribe((msg) => {
+      const sub = subscribeRosTopic(rosbridgeUrl, '/workflow/status',
+        'physical_ai_interfaces/msg/WorkflowStatus', {}, (msg) => {
         // Inline token interception for [SOUND], [TONE:..], [SPEAK:..],
         // [VAR:..]. None of these should appear in the user-visible
         // log strip — they are control channels for browser-side audio
@@ -1308,26 +1231,8 @@ export function useRosTopicSubscription() {
           }));
         }
       });
-      workflowStatusTopicRef.current = topic;
-      // Auto-rebind on rosbridge reconnect (audit §A.r3) — the v1 ship
-      // returned early on the first subscribe attempt's `if existingRos
-      // && existingRos.isConnected` guard, but never re-subscribed after
-      // a brief socket drop, so the WorkflowStatus feed silently went
-      // dark. Drop any previous listener first to avoid double-binding.
-      if (workflowStatusRebindRef.current && typeof ros.off === 'function') {
-        try {
-          ros.off('connection', workflowStatusRebindRef.current);
-        } catch (_) { /* listener already gone */ }
-      }
-      const rebind = () => {
-        if (workflowStatusTopicRef.current) {
-          try { workflowStatusTopicRef.current.unsubscribe(); } catch (_) { /* ignored */ }
-          workflowStatusTopicRef.current = null;
-        }
-        subscribeToWorkflowStatus();
-      };
-      workflowStatusRebindRef.current = rebind;
-      if (typeof ros.on === 'function') ros.on('connection', rebind);
+      workflowStatusTopicRef.current = sub;
+      await sub.ready;
     } catch (e) {
       console.error('subscribeToWorkflowStatus failed:', e);
     }

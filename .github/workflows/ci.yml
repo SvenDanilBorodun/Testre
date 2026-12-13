@@ -1825,3 +1825,11 @@ jobs:
         run: |
           cd robotis_ai_setup
           python ../.github/scripts/unit_test_partition.py native
+
+  native-proof:
+    # The native app's proof (spec C, C4-01; owner R13, 2026-11-28, which pre-approved exactly
+    # this job and the workflow it calls). Every pull request and push this file runs for: the
+    # Linux leg always, the Windows leg when the change touches native/** or
+    # physical_ai_tools/physical_ai_server/**. Its jobs, steps and paths live in that file alone;
+    # robotis_ai_setup/tests/test_native_proof_workflow.py holds this job to the one `uses:`.
+    uses: ./.github/workflows/native-proof.yml

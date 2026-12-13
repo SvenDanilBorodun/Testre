@@ -656,8 +656,9 @@ stand in until the leader's CAD exists.
   comes within 15 minutes of its timeout is a finding for the owner: splitting it into shards is a
   workflow edit (`OWNER-CI-EDIT`), not something a package does.
 
-  Also here: the bridge test `RAS/tests/test_native_c_suite.py` (runs `python -m pytest native/tests -m
-  depsfree` in a child process, so today's `python-tests` job proves the dependency-free part too);
+  Also here: the bridge test `RAS/tests/test_depsfree_native_suite.py` (runs `python -m pytest native/tests -m
+  depsfree` in a child process, so today's `python-tests` job proves the dependency-free part too; built as
+  that name, owner 2026-12-12: a `test_native_*` module runs in `native-tests`, which installs no pytest);
   the registry `native/tests/platform_skips.json` (test id → reason → the package that closes it) and
   `SRV/test/conftest.py` failing the run when the set of tests skipped for the platform differs from
   the registry; `test_tower_guard.py::test_runtime_budget_here` on Windows report-only; and the
@@ -675,17 +676,17 @@ stand in until the leader's CAD exists.
   `.github/workflows/native-proof.yml` (new), `.github/workflows/ci.yml` (the ONE job `native-proof`),
   `.github/dependabot.yml` (the `/native/packaging` entry), `native/ci/README.md`,
   `native/ci/results/**`, `native/tests/conftest.py`, `native/tests/test_stack_lock.py`,
-  `native/tests/platform_skips.json`, `SRV/test/conftest.py`, `RAS/tests/test_native_c_suite.py`,
+  `native/tests/platform_skips.json`, `SRV/test/conftest.py`, `RAS/tests/test_depsfree_native_suite.py`,
   `RAS/tests/test_native_proof_workflow.py`, `RAS/tests/test_lerobot_pin_lockstep.py`,
   `RAS/tests/test_python_hash_locks.py`, `RAS/tests/test_ci_supply_chain_pins.py`
 - **files.mustNot** every other workflow and every other job of `ci.yml`; `PKG/**` (no source change
   here), `RAS/cloud_training_api/**`, `RAS/modal_*/**`, `native/spikes/**` (spec B's)
 - **testCommands** T-NATIVE (`tests/test_stack_lock.py`), T-SERVER on the native lock, T-DEPSFREE
-  (`-p "test_native_c_suite.py"`, `-p "test_native_proof_workflow.py"`, `-p "test_lerobot_pin_lockstep.py"`,
+  (`-p "test_depsfree_native_suite.py"`, `-p "test_native_proof_workflow.py"`, `-p "test_lerobot_pin_lockstep.py"`,
   `-p "test_python_hash_locks.py"`, `-p "test_ci_supply_chain_pins.py"`),
   `bash .github/scripts/python_locks.sh check`, `zizmor --offline --no-progress --min-severity low .github/workflows/`, T-WIN
 - **acceptance** (0) (revision 7) `native/tests` tests marked `depsfree` import and pass on the `python-tests`
-  interpreter (Python 3.12, numpy 1.26.4), which hosts `test_native_c_suite.py`. (1) The engine lock pins
+  interpreter (Python 3.12, numpy 1.26.4), which hosts `test_depsfree_native_suite.py`. (1) The engine lock pins
   `lerobot==0.5.1` (no extras), a numpy 2.x inside LeRobot's
   `>=2.0,<2.3`, `torch==2.7.0` (CPU) and `torchvision==0.22.0` (CPU; `lerobot.datasets.lerobot_dataset` imports it,
   with `datasets`, `pandas` and `fsspec` — CONFIRMED in the 2.41.2 image), `pupil-apriltags==1.0.4.post11`, no

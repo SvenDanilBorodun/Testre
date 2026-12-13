@@ -1,0 +1,14 @@
+# Copyright 2026 Sven Danil Borodun (EduBotics). All rights reserved.
+#
+# Proprietary and confidential. Licensed under the EduBotics End-User
+# Licence Agreement; see LICENSE at the repository root.
+#
+# The capture process's own site directory (spec C, C4-01; installed by C4-10): the FULL
+# opencv-python, because the headless wheel the engine carries is built without Media Foundation
+# (opencv-python's setup.py: `-DWITH_MSMF=OFF` for headless) and the capture opens cv2.CAP_MSMF.
+# Exactly the WSL GUI's pins at the cut (robotis_ai_setup/gui/requirements.lock), because release
+# 2.41.2's tower-camera probe was derived from that OpenCV; native/tests/test_stack_lock.py holds
+# them equal to that lock while it exists. Locked by .github/scripts/python_locks.sh for cp313
+# x86_64-pc-windows-msvc only (requirements-capture.win.lock): the capture process runs on Windows.
+opencv-python==5.0.0.93
+numpy==2.4.6

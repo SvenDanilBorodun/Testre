@@ -29,6 +29,7 @@ import pytest
 pytest.importorskip('huggingface_hub')
 pytest.importorskip('httpx')
 
+from child_path import with_path  # noqa: E402
 from daten_timeout import per_test_time_limit  # noqa: E402,F401 — V1-3: a hang fails within the limit
 
 PKG_PARENT = Path(__file__).resolve().parents[1]
@@ -106,8 +107,8 @@ def run_probe(hole, call, install, tmp_path, timeout):
     for k in ('HF_HUB_OFFLINE', 'HF_TOKEN', 'HF_TOKEN_PATH', 'HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY'):
         env.pop(k, None)
     env.update({'HF_ENDPOINT': f'http://127.0.0.1:{hole.port}', 'HF_HUB_DISABLE_TELEMETRY': '1',
-                'HF_HOME': str(tmp_path), 'NO_PROXY': '*', 'PYTHONPATH': str(PKG_PARENT)})
-    code = PROBE.format(install=install, bound=BOUND_S, call=call)
+                'HF_HOME': str(tmp_path), 'NO_PROXY': '*'})
+    code = with_path(PROBE.format(install=install, bound=BOUND_S, call=call), PKG_PARENT)
     return subprocess.run([sys.executable, '-c', code], capture_output=True, text=True, env=env,
                           timeout=timeout, cwd=str(PKG_PARENT))
 

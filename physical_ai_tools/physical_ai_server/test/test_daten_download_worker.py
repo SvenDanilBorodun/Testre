@@ -49,6 +49,7 @@ pytest.importorskip('httpx')
 pytest.importorskip('av')
 pytest.importorskip('pyarrow')
 
+from child_path import with_path  # noqa: E402
 from daten_timeout import per_test_time_limit  # noqa: E402,F401 — V1-3: a hang fails within the limit
 
 from physical_ai_server.daten import node_service as NS  # noqa: E402
@@ -447,16 +448,19 @@ def test_the_tmp_goes_although_the_writers_run_until_the_exit(tmp_path):
     soon after the process ended. An rmtree from inside the process lost this race
     every time (8 writers: 200 of 200 trials left the tmp), which is what the
     dead-parent test caught 1 in 30 runs under load."""
-    env = dict(os.environ, PYTHONPATH=os.pathsep.join([str(PKG_PARENT), os.environ.get('PYTHONPATH', '')]))
     for n in range(5):
         tmp = tmp_path / f'ds{n}.tmp_sync'
-        r = subprocess.run([sys.executable, '-c', RACE, str(tmp)], env=env, capture_output=True, text=True,
-                           timeout=60)
+        r = subprocess.run([sys.executable, '-c', with_path(RACE, PKG_PARENT), str(tmp)], capture_output=True,
+                           text=True, timeout=60)
         assert r.returncode == 3, r.stderr[-2000:]
         t0 = time.monotonic()
         while tmp.exists() and time.monotonic() - t0 < 5:
             time.sleep(0.02)
-        assert not tmp.exists(), f'trial {n}: the tmp survived the writers'
+        # The cleaner creates the stage lock's file only once it judged the process ended.
+        lock = S.lock_path(Path(str(tmp)[:-len('.tmp_sync')]))
+        assert not tmp.exists(), (f'trial {n}: the tmp survived the writers with '
+                                  f'{sum(len(f) for _d, _s, f in os.walk(tmp))} files; the cleaner '
+                                  f'{"took" if lock.exists() else "never reached"} the stage lock')
 
 
 
@@ -539,7 +543,6 @@ def test_a_cleaner_from_download_a_never_removes_download_bs_tmp(tmp_path):
     """End to end through _remove_after_exit: A ends, B already holds the
     dataset's stage lock and writes into the same deterministic tmp. Before
     VA-06 the cleaner removed B's tmp the moment A had ended."""
-    env = dict(os.environ, PYTHONPATH=os.pathsep.join([str(PKG_PARENT), os.environ.get('PYTHONPATH', '')]))
     for mode in ('new', 'keep', 'base'):
         target = tmp_path / mode / 'lena-schmidt' / 'omx_f_a'
         target.parent.mkdir(parents=True)
@@ -548,8 +551,8 @@ def test_a_cleaner_from_download_a_never_removes_download_bs_tmp(tmp_path):
         fd = HS.stage_lock(target, wait_s=0)
         try:
             _fill(tmp, 'b-is-writing')
-            r = subprocess.run([sys.executable, '-c', A_THEN_EXIT, str(tmp)], env=env, capture_output=True,
-                               text=True, timeout=60)
+            r = subprocess.run([sys.executable, '-c', with_path(A_THEN_EXIT, PKG_PARENT), str(tmp)],
+                               capture_output=True, text=True, timeout=60)
             assert r.returncode == 3, r.stderr[-2000:]
             time.sleep(W.CLEANUP_LOCK_WAIT_S + 1.0)         # the cleaner gave up on the lock
         finally:

@@ -1,0 +1,90 @@
+# native/ci — the native app's proof in CI (spec C, C4-01)
+
+`.github/workflows/native-proof.yml` proves the native stack on every pull request and push that
+`ci.yml` runs for (its one job `native-proof` calls the file; owner R13 pre-approved exactly that
+edit). The file is written ONCE and keeps its three jobs: later packages add tests under
+`native/tests` and extend the scripts here, never a job, a step or a path
+(`robotis_ai_setup/tests/test_native_proof_workflow.py` pins them; a change is the owner's,
+`OWNER-CI-EDIT`).
+
+| Job | Runs | What |
+|---|---|---|
+| `changes` | always | `git diff --name-only` against the merge base: `windows` (R13's two paths `native/**` and `physical_ai_tools/physical_ai_server/**`), `packaging` (`native/packaging/**`, `python_locks.sh`, the uv pins), `differential` (C4-04's reference re-check). An unknown base turns all three on; a dispatch too. |
+| `native-linux` | always | CPython `python.pin`'s version from actions/setup-python, a fresh venv with `requirements-engine.linux.lock` and `requirements-test.linux.lock` (`--require-hashes --only-binary :all: --no-deps`, pip `--isolated`, PyTorch's CPU index as an extra index), then `physical_ai_tools/physical_ai_server/test` (in parallel, the tower guard's runtime budget alone after it) and `native/tests`. |
+| `native-windows` | `windows == 'true'`, every dispatch, every `spike/c-**` push | `prepare_windows_leg.ps1` (the one administrator step), `native/packaging/stage_base.ps1` (python.pin's base, verified, with the engine and test sites, exactly as the product stages it), then the same two roots on THAT interpreter as a freshly created local standard user through `run_proof_as_standard_user.ps1`; the tower guard's budget runs report-only. |
+
+Both legs set `EDUBOTICS_REQUIRE_PUPIL=1` (a lost detector fails) and `EDUBOTICS_NATIVE_STACK=1`,
+the one switch under which `physical_ai_tools/physical_ai_server/test/conftest.py` applies
+`native/tests/platform_skips.json` (anywhere else, python-tests and the WSL images included, it
+changes nothing): every skip of the server suite is then an entry, or an import its `import_skips`
+names (ROS: `cv_bridge`, `sensor_msgs`), and every `must_run` module a run covers runs at least one
+test (`test_chunk_engine_parity.py`, acceptance 3). A predicted failure is a strict `xfail` entry:
+it runs, and one that passes fails the run; only a test that would hang the leg or kill its worker
+is a `skip` entry, which runs nothing (the conftest's docstring defines the four kinds). Each leg
+calls pytest with exactly the options `test_native_proof_workflow.py` pins: no `-m`, `-k` or
+`--deselect` beyond the tower budget's.
+
+## Scripts
+
+| Script | Runs as | What |
+|---|---|---|
+| `prepare_windows_leg.ps1` | the runner's administrator | creates `C:\ebproof` (`stage`, `results`, `work`, `evidence`) with its own ACL (Administrators and SYSTEM full, Users read) and writes `evidence\windows-leg.json`, which `native/tests/test_stack_lock.py` reads as the standard user. Later packages extend it for what else needs administrator rights before the standard-user run (C4-08a: the two-account kit probe, owner R17). |
+| `run_proof_as_standard_user.ps1` | the runner's administrator, for one command | creates the local standard user `ebproof1` (random password, masked, never on a command line), runs the command through a password-logon scheduled task (RunLevel Limited, normal priority) via a generated `.cmd` launcher that first runs `probe_stage.py` with the command's own interpreter and flags (exit 122, the command never run, when that account cannot read a file on the stage's `sys.path` or `-m NAME` resolves only to an unreadable package), prints its log, returns its exit code and deletes the user, its profile, its processes and the task. Spec B's `native/spikes/windows/run_as_standard_user.ps1` runs spike groups only (main spec §3.1: "C writes native/ci/run_as_standard_user.ps1"); this is that script, under its own name so the two never shadow each other. |
+| `probe_stage.py` | the standard user, before every command | walks every directory and opens every file on `sys.path` and, for `-m NAME`, looks NAME and its `__main__` up without importing them; names the first 20 paths it cannot read. Standard library only, so it runs where pytest itself cannot be read (run 49098577330). |
+
+## A proof run
+
+A pull request's own run (the Windows leg when it touches the two paths), a push of the package
+head to `spike/c-<package>-<yyyymmdd>-<n>` (both legs; never a pull request from it), or a
+`workflow_dispatch` (both legs, the reference re-check included). Each job uploads
+`native-proof-<changes|linux|windows>` (kept 7 days): `summary-<job>.json` (schema
+`edubotics-native-proof-summary/1`: the job's seconds, the `changes` outputs, `stack` — the
+interpreter's implementation, version, build and compiler and the `pupil-apriltags` version, one
+probe on both legs — and per suite the tests, failures, errors, skips and seconds of its JUnit
+file), the JUnit files and, on Windows, the
+logs, `stage.json`, the prepare step's evidence and the server suite's diagnostics. Copy the
+summaries to `native/ci/results/<package>/` in the package's follow-up commit.
+
+**The diagnostics** (`server-diagnostics/` and `budget-diagnostics/`, Windows only): the Windows
+leg sets `EDUBOTICS_PROOF_DIAGNOSTICS` for its two server-suite steps, and the server suite's
+conftest (only with `EDUBOTICS_NATIVE_STACK=1` too) then writes, as the run goes, `failures.txt`:
+the timeline (the session started, all N tests finished, the test loop ended, the session
+finished, pytest unconfigured, each with its seconds since the start) and every failure, error,
+unexpected pass and refused skip the moment its report arrives, with its traceback's head and tail.
+Once a process's tests are done it writes `session-end-<controller|main|gwN>.txt`: its threads, its
+child processes and then, every 30 s until it ends, every thread's stack. So a run the runner stops
+at its bound (run 49104414649: the dots to [100%], no summary) still says what failed and where it
+waits: the timeline's last line names the stage, the newest stack the call. A test's child
+interpreter gets its import path in its own code (`physical_ai_tools/physical_ai_server/test/child_path.py`),
+never through PYTHONPATH, which the staged interpreter's `._pth` makes it ignore.
+
+## Budget (R13)
+
+`timeout-minutes`: `changes` 5, `native-linux` 60, `native-windows` 120. A leg that comes within
+15 minutes of its bound is a finding for the owner: splitting it is a workflow edit
+(`OWNER-CI-EDIT`), never something a package does.
+
+Every bound is at least twice its measured worst case on the runner it runs on (owner rule,
+2026-12-13), and the workflow's comment beside it names the measurement. The Windows server suite's
+`-TimeoutSeconds` is 4 200: in run 49115332483 its two xdist workers were busy 1 334 s and 615 s
+(1 949 s of work; the second then hung in one test until the old 3 600 s bound) and the account took
+22 s to set up. `-n auto` gives that runner 2 workers, psutil's physical cores of its 4 vCPUs; the
+suite stays on them, since its timing tests (the wiring budget's 1.5 s of process time failed at
+1.54 s under python-tests' 4 workers, run 48978299539) would share a core's two threads. The job's 120
+minutes hold every step's own bound, so a step's bound fires first and the summary is still uploaded.
+
+| | Linux leg | Windows leg | Source |
+|---|---|---|---|
+| Estimate (spec C, C4-01) | about 30 runner-minutes | about 50 (billed at 2×, about 100) | estimate |
+| Run 1 | — | — | not run yet (gate `PROOF-RUN`) |
+| Run 2 | — | — | not run yet |
+| Run 3 | — | — | not run yet |
+
+Measured on a workstation, not on a runner (2026-12-12, Apple M5 Pro, 8 xdist workers, the
+workstation venv of `make_dev_venv.sh`): the server suite on the native stack as the Linux leg runs
+it 246 s (4 777 passed, 3 skipped, 0 failed), the tower budget alone 4 s, `native/tests` 10 s. The first three runs' durations replace the
+table's dashes. What the legs will hold by the end of Phase 6 (estimates, spec C, C4-01): the
+recorder and Daten smokes on the native stack, about 6 minutes on each leg (C4-05b, C5-08); the
+code end-to-end smoke as a standard user, about 4 on the Windows leg (C6-04); the reference
+re-check, about 10 on the Linux leg and only when its files change (C4-04). Each of those
+packages writes its measured minutes here.

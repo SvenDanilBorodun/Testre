@@ -29,6 +29,15 @@ robotis_ai_setup/wsl_rootfs/ROOTFS_VERSION  text eol=lf
 # wrong_image on every attempt.
 robotis_ai_setup/modal_training/training_handler.py  text eol=lf
 robotis_ai_setup/modal_training/training-lock.txt    text eol=lf
+# Compared byte for byte or by sha256 with what a generator renders (test_robot_api_generated.py,
+# test/fixtures/arm_cells.sha256, test/fixtures/v1_urdf_assets.sha256): a Windows checkout under
+# text=auto materializes CRLF, and every one of those checks failed on the native proof's Windows
+# leg (run 49115332483). robot.py is LF through robotis_ai_setup/.gitattributes.
+robotis_ai_setup/docker/code_runner/runner/java/edubotics/*.java                   text eol=lf
+physical_ai_tools/physical_ai_manager/src/components/Workshop/code/robot_api*.json  text eol=lf
+physical_ai_tools/physical_ai_manager/public/omx-urdf/omx_f.urdf                    text eol=lf
+physical_ai_tools/physical_ai_manager/public/v1-urdf/v1.urdf                        text eol=lf
+physical_ai_tools/physical_ai_server/physical_ai_server/workflow/arm_cells.py        text eol=lf
 
 # PowerShell scripts on Windows should stay CRLF or UTF-8+BOM (the scripts
 # are explicitly saved with BOM to survive Windows PowerShell 5.1 parsing).

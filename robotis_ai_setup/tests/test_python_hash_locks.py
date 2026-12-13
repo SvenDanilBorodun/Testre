@@ -6,16 +6,20 @@
 
 The cloud API image, W2's import probe, the EduBotics.exe build and
 ci.yml::python-locks install ONLY a lock written by
-.github/scripts/python_locks.sh, with ``pip install --require-hashes``. This
+.github/scripts/python_locks.sh, with ``pip install --require-hashes``. So do
+the native app's stage and its proof (spec C, C4-01): native/packaging's locks,
+installed with ``--no-deps`` as well (the engine is a curated set). This
 module holds the shape of that arrangement; ci.yml::python-locks regenerates
 every lock with the pinned uv and fails when one differs from its input.
 
 * every lock entry is ``name==version`` with at least one sha256 hash, and
   nothing else (no URL, no editable, no index option);
-* every exact pin of an input appears in its lock at that version, and every
-  other requirement of an input appears in its lock at all;
+* every exact pin of an input appears in its lock at that version (PEP 440: a
+  pin without a local label also matches PyTorch's ``+cpu``), and every other
+  requirement of an input appears in its lock at all;
 * every install site names a lock the script writes, with ``--require-hashes``
-  and ``--only-binary :all:``, and none of them installs an unlocked file;
+  and ``--only-binary :all:``, and none of them installs an unlocked file; the
+  native sites also install with ``--no-deps`` and pip's ``--isolated``;
 * uv's version in uv-requirements.txt is the version its lock pins.
 """
 
@@ -33,6 +37,7 @@ WF = REPO / ".github" / "workflows"
 SCRIPT = REPO / ".github" / "scripts" / "python_locks.sh"
 API = REPO / "robotis_ai_setup" / "cloud_training_api"
 GUI = REPO / "robotis_ai_setup" / "gui"
+NATIVE = REPO / "native" / "packaging"
 
 # lock -> its inputs (exactly the `lock` calls of python_locks.sh).
 LOCKS = {
@@ -40,7 +45,14 @@ LOCKS = {
     GUI / "requirements.lock": [GUI / "requirements.txt", GUI / "requirements-build.txt"],
     GUI / "requirements-build-backend.lock": [GUI / "requirements-build-backend.txt"],
     REPO / ".github" / "scripts" / "uv-requirements.lock": [REPO / ".github" / "scripts" / "uv-requirements.txt"],
+    # The native app (spec C, C4-01).
+    NATIVE / "requirements-engine.win.lock": [NATIVE / "requirements-engine.in"],
+    NATIVE / "requirements-engine.linux.lock": [NATIVE / "requirements-engine.in"],
+    NATIVE / "requirements-capture.win.lock": [NATIVE / "requirements-capture.in"],
+    NATIVE / "requirements-test.win.lock": [NATIVE / "requirements-test.in"],
+    NATIVE / "requirements-test.linux.lock": [NATIVE / "requirements-test.in"],
 }
+NATIVE_LOCKS = {path for path in LOCKS if path.parent == NATIVE}
 
 _ENTRY = re.compile(r"^([A-Za-z0-9][A-Za-z0-9_.-]*)(?:\[[^\]]*\])?==([0-9][0-9A-Za-z.+!-]*) \\$")
 _HASH = re.compile(r"^    --hash=sha256:[0-9a-f]{64}( \\)?$")
@@ -168,6 +180,17 @@ class TheScriptWritesExactlyTheseLocks(unittest.TestCase):
         self.assertIn('"--no-emit-package setuptools"', SCRIPT.read_text(encoding="utf-8"))
         self.assertNotIn("setuptools", _lock_entries(GUI / "requirements.lock"))
 
+    def test_every_native_lock_is_compiled_for_wheels_only(self):
+        # The native stack installs with --only-binary :all:; a lock resolved to an sdist would fail
+        # there, so every native compile is held to wheels too (spec C, C4-01).
+        text = SCRIPT.read_text(encoding="utf-8").replace("\\\n", " ")
+        flags = {REPO / shlex.split(line)[1]: shlex.split(line)[4]
+                 for line in text.splitlines() if line.startswith("lock native/")}
+        self.assertEqual(set(flags), NATIVE_LOCKS)
+        for lock, value in flags.items():
+            with self.subTest(lock=lock.name):
+                self.assertEqual(shlex.split(value)[:2], ["--only-binary", ":all:"])
+
     def test_uv_runs_at_the_version_its_lock_pins(self):
         wanted = _requirements(REPO / ".github" / "scripts" / "uv-requirements.txt")
         self.assertEqual(set(wanted), {"uv"})
@@ -185,16 +208,21 @@ class EveryInputIsInItsLock(unittest.TestCase):
                     with self.subTest(lock=lock.relative_to(REPO), requirement=name):
                         self.assertIn(name, entries)
                         if op == "==":
-                            self.assertEqual(entries[name][0], version)
+                            # PEP 440: `==2.7.0` matches 2.7.0 and every local label of it (2.7.0+cpu).
+                            locked = entries[name][0]
+                            self.assertEqual(locked if "+" in version else locked.split("+", 1)[0], version)
 
     def test_the_inputs_pin_what_matters_exactly(self):
         # The API ships its requirements.txt pins (CloudApiPinsFollowRequirements);
         # the GUI build pins PyInstaller; the build backend pins wheel. The one
         # range is modal's `>=1.6,<2` (app/tests/test_modal_pin_1_6.py), which
         # the lock pins exactly like every other package.
-        ranged = {API / "requirements.txt": {"modal"}}
+        # The native test tools take PyYAML at their engine lock's version (the test locks are
+        # resolved with the engine lock as constraints).
+        ranged = {API / "requirements.txt": {"modal"}, NATIVE / "requirements-test.in": {"pyyaml"}}
         for path in (API / "requirements.txt", GUI / "requirements-build.txt",
-                     GUI / "requirements-build-backend.txt"):
+                     GUI / "requirements-build-backend.txt", NATIVE / "requirements-engine.in",
+                     NATIVE / "requirements-capture.in", NATIVE / "requirements-test.in"):
             with self.subTest(input=path.relative_to(REPO)):
                 for name, (op, _version) in _requirements(path).items():
                     if name not in ranged.get(path, set()):
@@ -242,6 +270,72 @@ class EveryInstallSiteUsesALock(unittest.TestCase):
         self.assertIn("--no-build-isolation", gui)
         self.assertIn("proxy-tools", _lock_entries(GUI / "requirements.lock"))
         self.assertIn("wheel", _lock_entries(GUI / "requirements-build-backend.lock"))
+
+
+# A native install: the interpreter (a venv's or the staged base's) runs pip as a module with
+# pip's own --isolated, then `install` and its arguments.
+_NATIVE_PIP = re.compile(r"-m pip --isolated install (.*)$")
+
+
+def _native_installs(text: str) -> list[list[str]]:
+    installs = []
+    for line in text.splitlines():
+        if line.lstrip().startswith("#"):
+            continue
+        match = _NATIVE_PIP.search(line)
+        if match:
+            installs.append(shlex.split(match[1]))
+    return installs
+
+
+class EveryNativeInstallSiteUsesItsLocks(unittest.TestCase):
+    """The proof's Linux leg and the stage (the Windows leg and C7-01's build) install the native
+    locks and nothing else: hash-checked wheels without dependencies, pip ignoring its environment."""
+
+    SITES = {
+        "native-proof.yml": (_workflow_runs(WF / "native-proof.yml"),
+                             ["native/packaging/requirements-engine.linux.lock",
+                              "native/packaging/requirements-test.linux.lock"]),
+        "stage_base.ps1": ((NATIVE / "stage_base.ps1").read_text(encoding="utf-8-sig"), ["$Lock"]),
+    }
+
+    def test_hashes_wheels_no_deps_and_only_the_written_locks(self):
+        written = {str(p.relative_to(REPO)) for p in NATIVE_LOCKS}
+        for site, (text, locks) in self.SITES.items():
+            installs = _native_installs(text)
+            with self.subTest(site=site):
+                self.assertEqual(len(installs), 1, "one install command")
+                (args,) = installs
+                for flag in ("--require-hashes", "--no-deps", "--no-input", "--disable-pip-version-check"):
+                    self.assertIn(flag, args)
+                self.assertIn(args[args.index("--only-binary") + 1], (":all:", "':all:'"))
+                self.assertEqual([args[i + 1] for i, a in enumerate(args) if a == "-r"], locks)
+                rest = list(args)
+                for valued in ("--target", "--extra-index-url"):   # options whose value is the next argument
+                    if valued in rest:
+                        del rest[rest.index(valued):rest.index(valued) + 2]
+                self.assertEqual(_positional(rest), [], "nothing beside the locks")
+                for lock in locks:
+                    if not lock.startswith("$"):
+                        self.assertIn(lock, written)
+        # The stage's $Lock is the engine's Windows lock by default (the proof names the test lock
+        # with -TestLock, test_native_proof_workflow.py), and it refuses a path that is no file.
+        stage = self.SITES["stage_base.ps1"][0]
+        self.assertIn("$EngineLock = Join-Path $Packaging 'requirements-engine.win.lock'", stage)
+        self.assertIn("if (-not (Test-Path -LiteralPath $Lock -PathType Leaf)) { throw", stage)
+
+    def test_the_linux_leg_reaches_pytorchs_cpu_index_only_as_an_extra_index(self):
+        (args,) = _native_installs(self.SITES["native-proof.yml"][0])
+        self.assertNotIn("--index-url", args)
+        self.assertEqual(args[args.index("--extra-index-url") + 1], "https://download.pytorch.org/whl/cpu")
+        self.assertIn("--torch-backend cpu", SCRIPT.read_text(encoding="utf-8"))
+
+    def test_no_index_option_and_no_marker_in_a_native_lock(self):
+        for lock in NATIVE_LOCKS:
+            text = lock.read_text(encoding="utf-8")
+            with self.subTest(lock=lock.name):
+                self.assertNotRegex(text, r"(?m)^--")
+                self.assertNotIn(" ; ", text)
 
 
 class PythonLocksJobRunsTheCheck(unittest.TestCase):

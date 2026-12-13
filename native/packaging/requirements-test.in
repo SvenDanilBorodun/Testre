@@ -1,0 +1,17 @@
+# Copyright 2026 Sven Danil Borodun (EduBotics). All rights reserved.
+#
+# Proprietary and confidential. Licensed under the EduBotics End-User
+# Licence Agreement; see LICENSE at the repository root.
+#
+# The proof's test tools (spec C, C4-01), installed beside the engine lock and never shipped.
+# .github/scripts/python_locks.sh writes one hash lock per platform, each resolved with that
+# platform's engine lock as its constraints (requirements-test.win.lock, requirements-test.linux.lock),
+# so a package both need (packaging, PyYAML, colorama) is pinned in both at the engine's version.
+# pytest, pytest-xdist and execnet at python-tests' versions (.github/workflows/ci.yml).
+pytest==9.2.0
+pytest-xdist==3.8.0
+execnet==2.1.2
+# The suites' YAML reads; its version is the engine lock's (datasets and accelerate need it too).
+PyYAML
+# C7-01's import walk of every PE file in the stage.
+pefile==2024.8.26

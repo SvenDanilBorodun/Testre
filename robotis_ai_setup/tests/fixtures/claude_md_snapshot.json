@@ -33,7 +33,7 @@
     "fcc59a7cf4da944f",
     "b8534ffe1f14dafb",
     "a4262198a78865dc",
-    "975ee07c3ddc9376",
+    "133445d0f05150c7",
     "31ad12eadd5c1734",
     "8fcfc7396d0585d2",
     "ce58adfe96fe7566",
@@ -180,7 +180,7 @@
     "5057910e110a2058",
     "a7f270e3d4f0bb98",
     "4fa56313306de558",
-    "98b866a1e216c6be",
+    "c66cfe16e16fe81c",
     "6bfc4bd7ee27e84b",
     "b483a168643d1f7a",
     "a35338893c49ad60",
@@ -274,7 +274,8 @@
    "paths": [
     ".github/**",
     "robotis_ai_setup/tests/test_ci_*.py",
-    "robotis_ai_setup/tests/test_deploy_approval_gate.py"
+    "robotis_ai_setup/tests/test_deploy_approval_gate.py",
+    "robotis_ai_setup/tests/test_native_proof_workflow.py"
    ],
    "mentions": [
     "native/firmware/host/hostbuild.py",
@@ -322,7 +323,7 @@
    "lines": [
     "c7419229df5381a8",
     "64dee103ffa16158",
-    "818395d9defba4c7",
+    "3407c89d9aa55ad4",
     "a3d802c1504cb10b",
     "14ff6de45c56fda1",
     "ac421326d270d7b5",
@@ -340,6 +341,7 @@
     "a86ae7783f77cda0",
     "bb8b8b36a0f3b7ce",
     "ba0d0362a1e778eb",
+    "f3772ff38435da8a",
     "17bbe4f177d84a46",
     "76c29ee1582debb4",
     "803248a1e662279d",
@@ -1453,7 +1455,13 @@
     "robotis_ai_setup/cloud_training_api/Dockerfile",
     "robotis_ai_setup/gui/requirements*",
     "robotis_ai_setup/tests/tools/**",
+    "native/ci/**",
+    "native/packaging/**",
+    "native/tests/**",
+    ".gitattributes",
     "physical_ai_tools/physical_ai_manager/scripts/railway-deploy.sh",
+    "physical_ai_tools/physical_ai_server/test/child_path.py",
+    "physical_ai_tools/physical_ai_server/test/conftest.py",
     "robotis_ai_setup/cloud_training_api/app/main.py",
     "robotis_ai_setup/cloud_training_api/app/tests/test_legacy_version_keys.py",
     "robotis_ai_setup/docker/build-images.sh",
@@ -1473,17 +1481,21 @@
     "robotis_ai_setup/tests/test_deploy_approval_gate.py",
     "robotis_ai_setup/tests/test_legacy_client_contract.py",
     "robotis_ai_setup/tests/test_main_cloud_only_release.py",
+    "robotis_ai_setup/tests/test_native_proof_workflow.py",
     "robotis_ai_setup/tests/test_publish_gui_version.py",
     "robotis_ai_setup/tests/test_python_hash_locks.py"
    ],
-   "mentions": [],
+   "mentions": [
+    "physical_ai_tools/physical_ai_server/test/test_chunk_engine_parity.py"
+   ],
    "lines": [
     "74f9c9b2c9a51483",
-    "634fbe250d9023af",
+    "175ac9742fcc1e9c",
     "105d9c144102be7b",
     "bffe531637dd33ee",
-    "5f5efd935dd25640",
-    "d7a76eeec650bd80",
+    "2e2a4da9e7c6fd06",
+    "8ae9c0fe74bdb906",
+    "ef851fb882dba5c5",
     "6dd2619882b385e0",
     "e2e9edcc1556d565",
     "7786c20b410cca7e",
@@ -2367,6 +2379,18 @@
    "date": "2026-12-13",
    "reason": "CLAUDE.md split into the root and the path-scoped rule files under .claude/rules/ (docs/CLAUDE-CHANGELOG.md, 2026-12-13).",
    "changes": []
+  },
+  {
+   "date": "2026-12-13",
+   "reason": "C4-01: the native proof workflow, the stack, the platform registry and the Windows leg",
+   "changes": [
+    ".claude/rules/ci-guardrails.md: paths added ['robotis_ai_setup/tests/test_native_proof_workflow.py']",
+    ".claude/rules/ci-guardrails.md: 1 line(s) removed or changed, 2 added or changed (see git diff)",
+    ".claude/rules/rule-6-ci-cd-pipeline.md: paths added ['native/ci/**', 'native/packaging/**', 'native/tests/**', '.gitattributes', 'physical_ai_tools/physical_ai_server/test/child_path.py', 'physical_ai_tools/physical_ai_server/test/conftest.py', 'robotis_ai_setup/tests/test_native_proof_workflow.py']",
+    ".claude/rules/rule-6-ci-cd-pipeline.md: mentions added ['physical_ai_tools/physical_ai_server/test/test_chunk_engine_parity.py']",
+    ".claude/rules/rule-6-ci-cd-pipeline.md: 3 line(s) removed or changed, 4 added or changed (see git diff)",
+    "CLAUDE.md: 2 line(s) removed or changed, 2 added or changed (see git diff)"
+   ]
   }
  ]
 }

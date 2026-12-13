@@ -7,7 +7,13 @@ paths:
   - "robotis_ai_setup/cloud_training_api/Dockerfile"
   - "robotis_ai_setup/gui/requirements*"
   - "robotis_ai_setup/tests/tools/**"
+  - "native/ci/**"
+  - "native/packaging/**"
+  - "native/tests/**"
+  - ".gitattributes"
   - "physical_ai_tools/physical_ai_manager/scripts/railway-deploy.sh"
+  - "physical_ai_tools/physical_ai_server/test/child_path.py"
+  - "physical_ai_tools/physical_ai_server/test/conftest.py"
   - "robotis_ai_setup/cloud_training_api/app/main.py"
   - "robotis_ai_setup/cloud_training_api/app/tests/test_legacy_version_keys.py"
   - "robotis_ai_setup/docker/build-images.sh"
@@ -27,21 +33,26 @@ paths:
   - "robotis_ai_setup/tests/test_deploy_approval_gate.py"
   - "robotis_ai_setup/tests/test_legacy_client_contract.py"
   - "robotis_ai_setup/tests/test_main_cloud_only_release.py"
+  - "robotis_ai_setup/tests/test_native_proof_workflow.py"
   - "robotis_ai_setup/tests/test_publish_gui_version.py"
   - "robotis_ai_setup/tests/test_python_hash_locks.py"
+# Named in this rule but governed by another one: no load from these.
+mentions:
+  - "physical_ai_tools/physical_ai_server/test/test_chunk_engine_parity.py"
 ---
 
 # rule-6-ci-cd-pipeline
 
-_Rule §6, workflows: W1–W6, the two shipping branches, release.yml, production gates, the release channel, hash locks, the Pi tarball; the release steps and the version bump. Loaded automatically when a file matching this rule's `paths:` is read, written or edited; the index is in the root `CLAUDE.md`._
+_Rule §6, workflows: W1–W6, the two shipping branches, release.yml, production gates, the release channel, hash locks, the Pi tarball, the native app's proof workflow; the release steps and the version bump. Loaded automatically when a file matching this rule's `paths:` is read, written or edited; the index is in the root `CLAUDE.md`._
 
 ## Six non-negotiable rules
 
 ### 6. CI/CD deploys
 
-Nine workflows in `.github/workflows/`:
+Ten workflows in `.github/workflows/`:
 
-- `ci.yml`: 28 validator jobs on every push/PR to `main` and to `release/**` (the maintenance branches, below).
+- `ci.yml`: 29 validator jobs on every push/PR to `main` and to `release/**` (the maintenance branches, below).
+- `native-proof.yml` (spec C, C4-01; owner R13): the native app's proof, never a deploy (`contents: read`, no secret). Called by ci.yml's job `native-proof`, dispatched by hand, or by a push to `spike/c-**`. Three jobs: `changes` (which legs a merge-base diff starts), `native-linux` (python.pin's CPython with `native/packaging/`'s hash-checked Linux locks: the server suite, its tower budget alone, and `native/tests`) and `native-windows` (only for `native/**` or the server package: the pinned python-build-standalone base staged by `stage_base.ps1`, the suites run as a standard user). Both legs set `EDUBOTICS_NATIVE_STACK=1`, under which the server suite's conftest applies `native/tests/platform_skips.json` (any other skip fails, `test_chunk_engine_parity.py` must run). The Windows leg's two server-suite steps also set `EDUBOTICS_PROOF_DIAGNOSTICS`: the conftest then writes every failure the moment its report arrives and, once a process's tests are done, its threads, its children and every 30 s every thread's stack (the artifact's `*-diagnostics/`, `native/ci/README.md`). A server test's child interpreter gets its import path in its own code (`test/child_path.py`), never through PYTHONPATH, which the staged interpreter's `._pth` makes it ignore; and every text file the server suite compares by its bytes is pinned `text eol=lf` in `.gitattributes`, since the Windows checkout gives `text=auto` files CRLF. Later packages add tests and scripts, never a job or a step (`tests/test_native_proof_workflow.py`).
 - **A push to `main` is a production deploy of the cloud API and the teacher web, never of the database**: W2 and W3 below fire on it by path, in no fixed order and without a tag, so the owner steps of a change that needs them come BEFORE the merge (`docs/deploy/MERGE-CHECKLIST.md`, VA-08). W1 does not fire (owner decision 2026-11-10, next bullet): a merge that carries migrations is followed, once W2's `/health` answers, by the owner's „Run workflow" of W1.
 - `supabase-migrate.yml` (**W1**): `supabase db push --linked --include-all` (password extracted with `urllib.parse`) against project `fnnbysrjkfugsqzwcksd`; project-scoped concurrency group `supabase-migrate-production`. **No `push` trigger** (owner decision 2026-11-10, verification round B VB-02): production changes only from `release.yml` (`workflow_call`: a tag, or `release.yml` dispatched by hand) or the „Run workflow" button (`workflow_dispatch`); the PR branch-preview jobs are unchanged. Inside a reusable workflow `github.event_name`/`github.ref` are the CALLER's, so apply-production accepts the event `push` only with a `refs/tags/v` ref. **Every way in acts on `production` only** (verification round C, VC-07/VC-11): apply-production and rollback both demand `inputs.target == 'production'`, and `refuse-unsupported-target` fails the run for any other target outside a pull request (a Supabase branch exists only per PR), so a wrong target is never a silent skip and never production. `tests/test_deploy_approval_gate.py::MigrationsAreManual` evaluates the gated `if:`s (with GitHub's precedence, `!` tightest), fails on a regained push trigger, and proves for a tag and a dispatched release that `release.yml` calls W1 from its `supabase` job and passes no input that would skip apply-production. The one deliberate skip is `release.yml`'s `workflow_dispatch` input `skip_supabase` (its own description: „use only if no schema change“; never for this release, which brings 053–059). Its evaluator is strict: a name the scenario does not state (a `needs.*.outputs` value, say) is an error, never null. **`ProductionJobsCannotBeSkippedSilently`** (review of 2026-11-15, VD-03 closed) simulates the job graph of every production workflow (W1, `release.yml`, W2, W3, W6) for each way a production run arrives, with GitHub's rules (no status function ⇒ implicit `success()`; a skipped or failed need skips the job), and fails when a production job or any of its steps would be skipped, when a production job or a `release.yml` deploy call still runs after a job it needs failed (W2 never tolerates a failed W1), on any `continue-on-error` in a production job, its upstream jobs or `refuse-unsupported-target`, on a checkout `ref:`/`repository:` or a git command that changes the checked-out tree (`checkout`, `switch`, `reset`, `pull`, `merge`, …; `fetch` and `merge-base` stay allowed) inside a production job, and on `cancel-in-progress: true` for a workflow that writes production (`release.yml`'s `cancel-in-progress: true` is the one exception: its group is keyed by the tag ref, so it cancels only a re-pushed run of the same tag, and the W1 that run is running, never another tag's release); its negative controls are the review's mutations. A `workflow_dispatch` `rollback_to` input applies `rollback/<name>.sql` via psql. `supabase/setup-cli` is pinned to ONE exact version in all four jobs, never `latest` (they hold the access token and the database password; `latest` once jumped a major version hours after a production apply).
 - `railway-deploy-cloud-api.yml` (**W2**): pre-deploy import probe → `railway up` → `/health` gate asserting `body.commit == github.sha` (never a bare 200; blue-green keeps the old pod serving 200). The probe and the production image install only the hash-locked `cloud_training_api/requirements.lock`. The production image builds on `python:3.12.14-slim@sha256:2f17…06a9` (`cloud_training_api/Dockerfile`, digest-pinned, today the trainer's base; Dependabot ignores `python` bases, so it moves by hand), and the probe runs on 3.12, the minor CI's python-tests runs the API's suite on (`tests/test_cloud_api_base_image.py`). **Its `schema-probe` job does not probe the schema**, whatever its name and comment say: `python -c "from app import main"` never fires the `@app.on_event("startup")` that schedules `_validate_required_schema`, so it proves only that the requirements install, every router imports and `_validate_required_secrets` passes; it therefore carries a DUMMY service-role key, never the real one. Schema drift is still caught, later and with a worse message, by the app SIGTERM-ing itself and failing the `/health` gate (`docs/KNOWN-ISSUES.md`). The same blind spot covers the encryption key of the per-student token: the CI probe carries no Railway variables, so a malformed `EDUBOTICS_HF_TOKEN_KEY` is judged only at the Railway boot (`main.py::_validate_hf_token_key`), where it fails the `/health` gate while the old pod keeps serving; set the key BEFORE W2 (`docs/deploy/DEPLOY.md`).

@@ -36,6 +36,7 @@ import pytest
 
 import autocal_sim as S
 import handheld_sim as HS
+from child_path import with_path
 from physical_ai_server.workflow import scene_fixture as SF
 from physical_ai_server.workflow.autocal import arm_check as AC
 from physical_ai_server.workflow.autocal import handheld as HH
@@ -1347,8 +1348,8 @@ def test_the_autocal_solves_keep_to_their_own_thread():
     threads' CPU, about 20 × the capture's own (now ``_null_vector``)."""
     env = {k: v for k, v in os.environ.items() if k not in _BLAS_THREAD_VARS}
     here = Path(__file__).resolve().parent
-    env['PYTHONPATH'] = os.pathsep.join([str(here), str(here.parent)] + sys.path)
-    child = subprocess.run([sys.executable, '-c', _SOLVE_CPU_CHILD], env=env, capture_output=True, text=True,
+    code = with_path(_SOLVE_CPU_CHILD, here, here.parent, *sys.path)
+    child = subprocess.run([sys.executable, '-c', code], env=env, capture_output=True, text=True,
                            timeout=300, cwd=str(here.parent))
     assert child.returncode == 0, child.stderr
     measured = json.loads(child.stdout.strip().splitlines()[-1])

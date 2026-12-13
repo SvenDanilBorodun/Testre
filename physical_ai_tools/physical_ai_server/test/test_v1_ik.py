@@ -135,7 +135,7 @@ def test_shipped_v1_assets_match_the_generator_checksums():
              if ln.strip()]
     assert len(lines) == 10, lines
     listed = {rel for _digest, rel in lines}
-    shipped = {str(p.relative_to(_ASSET)) for p in _ASSET.rglob('*') if p.is_file()}
+    shipped = {p.relative_to(_ASSET).as_posix() for p in _ASSET.rglob('*') if p.is_file()}   # the fixture's '/'
     assert shipped == listed, (sorted(shipped ^ listed))
     for digest, rel in lines:
         got = hashlib.sha256((_ASSET / rel).read_bytes()).hexdigest()

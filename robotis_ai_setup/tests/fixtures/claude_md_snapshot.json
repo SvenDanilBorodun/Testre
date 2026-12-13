@@ -796,7 +796,7 @@
     "2dda0787206680c3",
     "50adcdfd3b993370",
     "7d36739f680df9de",
-    "87a63a01ee74fcfc",
+    "e998b6e941fd12be",
     "d80a00f12ce88d67",
     "8352024073508633"
    ]
@@ -2508,6 +2508,13 @@
    "changes": [
     ".claude/rules/rule-6-ci-cd-pipeline.md: paths added ['native/engine/**', 'physical_ai_tools/physical_ai_manager/src/__tests__/wireInventory.test.js']",
     ".claude/rules/rule-6-ci-cd-pipeline.md: 0 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-13",
+   "reason": "C4-03 re-check nit: the abort comes from the C conversion rosidl_generator_py 0.22.1 generated (geometry_msgs' _vector3_s.c), not from rclpy",
+   "changes": [
+    ".claude/rules/native-engine.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
    ]
   }
  ]

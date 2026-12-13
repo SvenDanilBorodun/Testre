@@ -26,6 +26,7 @@ for _p in (os.path.join(_REPO, "native", "devboard"), os.path.join(_REPO, "nativ
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
+import arm_spec  # noqa: E402
 from edubotics_armlink import leader as L  # noqa: E402
 from edubotics_armlink import leader_bus as lb  # noqa: E402
 from edubotics_armlink import mapping  # noqa: E402
@@ -166,6 +167,18 @@ class LeaderFingerprint(unittest.TestCase):
         self.assertLess(action[3] - L.follower_window_rad(3)[1], BOUND)
         self.assertEqual(sim.write_log, [])
 
+    def test_below_the_margin_the_bound_decides(self):
+        # The bound the caller passes still decides inside the 10° margin: at 0.10 rad (Acc 254 without the tracker)
+        # a leader 0.11 rad (6.3°) past the window is out of range, 0.09 rad past is not.
+        lo, _hi = L.follower_window_rad(3)
+        for past, out in ((0.09, False), (0.11, True)):
+            with self.subTest(past=past):
+                present = list(HOME_TICKS)
+                present[3] = convert.rad_to_tick(lo - past, convert.JOINT_SIGNS[3])
+                _sim, bus, clock = leader(present)
+                verdict = L.prepare(bus, bound_rad=0.10, clock=clock)[0]
+                self.assertEqual((verdict.code, verdict.joint), ("leader_out_of_range", 4) if out else ("ok", 0))
+
 
 class LeaderSampling(unittest.TestCase):
     def test_one_sync_read_with_its_stamps(self):
@@ -240,16 +253,17 @@ class Mapping(unittest.TestCase):
                 self.assertEqual([convert.rad_to_tick(q, s) for q, s in zip(rad, convert.JOINT_SIGNS)], ticks)
 
 
-def mirrored_windows() -> tuple:
-    """The follower's windows for joint signs −1: the same radians, so the ticks mirrored about 2048."""
-    return tuple((4096 - hi, 4096 - lo) for lo, hi in spec.WINDOWS)
+def provisioned_windows(sign: int) -> tuple:
+    """The follower's windows that provisioning writes with every joint at ``sign`` (``arm_spec``'s formula): for −1
+    the same radians mirrored about 2048, clamped to 0–4095 (joints 2 and 3 then 0–2048)."""
+    return tuple(arm_spec.position_limit_window(lo, hi, sign) for lo, hi in arm_spec.JOINT_LIMITS_RAD)
 
 
 @contextlib.contextmanager
 def signs_and_windows(sign: int):
-    """Every joint at ``sign``, with the windows that sign's provisioning writes (mirrored for −1)."""
+    """Every joint at ``sign``, with the windows that sign's provisioning writes."""
     signs = (sign,) * len(convert.JOINT_SIGNS)
-    windows = spec.WINDOWS if sign == 1 else mirrored_windows()
+    windows = provisioned_windows(sign)
     with mock.patch.object(convert, "JOINT_SIGNS", signs), mock.patch.object(spec, "WINDOWS", windows):
         yield
 
@@ -316,7 +330,7 @@ class LeaderRange(unittest.TestCase):
     """The leader's range (owner decision A, 2026-12-13): each whole reading mapped on its own by the window-centre rule
     and judged against the follower's window: up to 10° past an end it is mapped as it is (the relay's clamp holds the
     end), beyond 10° it is ``leader_out_of_range`` with the first such joint. Every joint, the claw included, both
-    ends, both signs (the windows mirrored for −1). The relay's own tests: ``test_native_armlink_teleop``'s
+    ends, both signs (the windows provisioning writes for each). The relay's own tests: ``test_native_armlink_teleop``'s
     ``LeaderRange`` and ``RelayBothSigns``."""
 
     def test_the_margin_is_ten_degrees(self):

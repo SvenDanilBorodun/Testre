@@ -1622,13 +1622,18 @@ class per test module (`…RealProcess…`) with loose bounds (± 200 ms, p99 on
     partial one never accepted — and a whole reading with a joint more than 10° past the follower's window
     (`teleop.LEADER_RANGE_MARGIN_TICKS`, 114 ticks; the leader's end stops sit at a window end + about 3°) ends PREPARED
     or ON LOST `leader_out_of_range` with that joint (on an arm-link `I_EVENT`; `I_TELEOP_STATE` has no detail),
-    nothing sent for it, and PREPARE refuses such a reading among its 20; up to 10° the clamp holds the window end
-    (tests `LeaderRange`, `RelayBothSigns`, the verifier's probes as relay tests). It replaces round 2's continuous map,
-    which the final verification showed unsafe: the end stops span more than half a turn, so a flick during a stall
-    slipped it by a turn, a run of partial reads swept the goal to the opposite end and one half-turn glitch poisoned
-    the session, each silently with teleop ON. The jump rule
+    nothing sent for it, and PREPARE refuses such a reading among its 20 — run while PREPARED (spec C's PREPARE → sync
+    glide → PREPARE) it ends that PREPARED LOST the same way, event included (round 3's verification, MINOR-1); up to
+    10° the clamp holds the window end (tests `LeaderRange`, `RelayBothSigns`, the verifier's probes as relay tests).
+    It replaces round 2's continuous map, which the final verification showed unsafe: the end stops span more than
+    half a turn, so a flick during a stall slipped it by a turn, a run of partial reads swept the goal to the opposite
+    end and one half-turn glitch poisoned the session, each silently with teleop ON. The jump rule
     the design review offers (a reading jumping more than 0.5 rad in 10 ms sends nothing) is NOT built: a new safety
-    rule awaiting the owner (O4 Q4).
+    rule awaiting the owner (O4 Q4). **The B18 consequence** (round 3's verification): `I_TELEOP_STATE` freezes as
+    {state, code}, so every LOST code whose sentence takes a parameter (`leader_out_of_range`, and the board's
+    `collision`, `runaway_torque_off`, `tracking_stop`) must ride an `I_EVENT` of the same code that carries it, and
+    spec C must show that event's sentence, because `client.sentence('leader_out_of_range')` without a joint renders
+    `''`.
   - **A leader moving at the handover** (MINOR-6, not live at `Acceleration` 50): the bound is judged on the newest
     reading at `teleop_on`, so the first relayed setpoint may lie further away by the leader's travel meanwhile (0.314
     against 0.30 rad at 2 rad/s in the rig; up to v × 70 ms threaded). **Before any TELEOP cell moves to 254**, a

@@ -178,7 +178,8 @@ mode the same way (HOLD in that cycle, later setpoints refused `latched`, in tel
   follower goal stays clamped to the window. A whole reading with a joint more than 10° past the follower's window ends
   PREPARED or ON LOST `leader_out_of_range` (72), nothing sent for it, the joint in the `joint_mask` of an arm-link
   `I_EVENT` of that code (C shows that event's sentence; `I_TELEOP_STATE` carries no joint); `teleop_prepare` refuses
-  such a reading too. Recovery is the usual CLEAR_LATCH → PREPARE → sync glide → `teleop_on`.
+  such a reading too, and run while PREPARED (PREPARE → sync glide → PREPARE) it also ends that PREPARED LOST with the
+  same event. Recovery is the usual CLEAR_LATCH → PREPARE → sync glide → `teleop_on`.
 - STOP, TORQUE_OFF, MODE HOLD and `teleop_off` reach the board within one cycle of their receipt, whatever request the
   arm link is answering; their replies may overtake an earlier request's (C matches replies by request id). A motion
   request C sent before one of them and that had not reached the board is answered and never sent (spec B revision 11).

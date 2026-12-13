@@ -26,7 +26,8 @@ watchdog latch while the engine has been silent half the window is reported ``en
 ``leader_absent`` at once and reads nothing (owner R6); else the leader's fingerprint (read-only, never repaired),
 then ``PREPARE_READS`` readings at the relay's period, the stillness estimate and the range check (every reading
 within ``LEADER_RANGE_MARGIN_TICKS`` of the follower's window, the last within the handover bound) → PREPARED, the
-leader read ≈ 100 Hz from then on (``I_LEADER``) and no setpoint. ``teleop_on``:
+leader read ≈ 100 Hz from then on (``I_LEADER``) and no setpoint. A reading past the margin also ends a PREPARED that
+an earlier PREPARE left (spec C's PREPARE → glide → PREPARE), as the relay would. ``teleop_on``:
 a PREPARE at most 10 s old (``teleop_prepare_stale``), a whole follower STATE (``busy``) and a whole leader sample
 (``leader_lost``) at most 50 ms old, every joint — the claw included — within the bound of the mapped leader
 (``teleop_not_synced``, ``detail`` the first joint), then the board's MODE TELEOP → ON: every relay read sends one
@@ -604,10 +605,8 @@ class ArmLink:
         ticks = mapping.follower_ticks(sample.ticks)
         action = mapping.radians(ticks)
         beyond = 0 if ticks is None else T.beyond_margin_joint(ticks)
-        if beyond and self._lose("leader_out_of_range"):
-            # I_TELEOP_STATE has no detail: the joint rides an arm-link event, as a latch's joints ride the board's.
-            self.outbound.put("I_EVENT", ipc.armlink_event("leader_out_of_range", sample.arrival_mono_ns,
-                                                           joint_mask=1 << (beyond - 1)))
+        if beyond:
+            self._lose_out_of_range(beyond, sample.arrival_mono_ns)
         self._publish_leader(sample, action)
         with self._lock:
             if self.teleop_state != T.ON or action is None or self.engine_silent(sample.arrival_mono_ns):
@@ -621,6 +620,13 @@ class ArmLink:
             self._sp_seq = (self._sp_seq + 1) & 0xFFFFFFFF
             sent = client.setpoint({"seq": self._sp_seq, "tick": made.tick, "v_ff": made.v_ff, "span_us": 0})
         self.stats["relay_setpoints" if sent else "relay_setpoints_dropped"] += 1
+
+    def _lose_out_of_range(self, joint: int, t_ns: int) -> None:
+        """A whole leader reading with ``joint`` past the margin while PREPARED or ON (the relay's, or a PREPARE's while
+        PREPARED): teleop ends LOST ``leader_out_of_range`` and, only when this call ended it, the joint rides an
+        arm-link event of that code — ``I_TELEOP_STATE`` has no detail, as a latch's joints ride the board's event."""
+        if self._lose("leader_out_of_range"):
+            self.outbound.put("I_EVENT", ipc.armlink_event("leader_out_of_range", t_ns, joint_mask=1 << (joint - 1)))
 
     def _relay_frame(self, action, t_ns: int):
         """The SETPOINT of a mapped leader reading: clamped like a driver sample, the EMA slope with the tracker on."""
@@ -945,6 +951,8 @@ class ArmLink:
         prep = ipc.encode_prepare(follower_q, action, follower_age, (now - last.arrival_mono_ns) / _NS_PER_S, True,
                                   speed)
         joint = beyond or L.out_of_range_joint(action, bound)       # a reading past the margin, else the bound
+        if beyond:                              # PREPARE → glide → PREPARE: a running PREPARED ends, as on the relay
+            self._lose_out_of_range(beyond, now)
         if joint:
             return Reply("leader_out_of_range", joint, prep, {"joint": joint})
         with self._lock:

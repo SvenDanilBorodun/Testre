@@ -36,6 +36,7 @@ for _p in (os.path.join(_REPO, "native", "devboard"), os.path.join(_REPO, "nativ
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
+import arm_spec  # noqa: E402
 import hostbuild  # noqa: E402
 from edubotics_armlink import __main__ as armlink_main  # noqa: E402
 from edubotics_armlink import client as C  # noqa: E402
@@ -386,23 +387,67 @@ class LeaderRange(RigCase):
 
     def test_prepare_refuses_a_reading_beyond_the_margin(self):
         lo, hi = spec.WINDOWS[3]
-        for label, tick, glitch, code in (("9° past the last reading", lo - NINE_DEG, None, "ok"),
-                                          ("11° past the last reading", hi + ELEVEN_DEG, None, "leader_out_of_range"),
-                                          ("one reading of 20 11° past", None, lo - ELEVEN_DEG, "leader_out_of_range")):
+        base = TR.ticks_of(POSE)[3]
+        cases = [("9° past the last reading", lo - NINE_DEG, None, "ok"),
+                 ("11° past the last reading", hi + ELEVEN_DEG, None, "leader_out_of_range")]
+        # Every one of PREPARE's readings is judged: one reading 11° past, at each position in turn (verification of
+        # round 3: skipping the check at reading 1, 5 or 19 went unnoticed while only readings 10 and 20 were pinned).
+        cases += [(f"reading {at + 1} of {teleop.PREPARE_READS} 11° past", None, [base] * at + [lo - ELEVEN_DEG],
+                   "leader_out_of_range") for at in range(teleop.PREPARE_READS)]
+        for label, tick, glitch, code in cases:
             with self.subTest(label):
                 leader = list(POSE)
                 if tick is not None:
                     leader[3] = TR.convert.tick_to_rad(tick, 1)
                 rig = self.rig(leader_pose=leader)
                 if glitch is not None:
-                    base = TR.ticks_of(POSE)[3]
-                    rig.leader_bus.add_rule(LeaderGlitch(3, [base] * 9 + [glitch], base))
+                    rig.leader_bus.add_rule(LeaderGlitch(3, glitch, base))
                 prep = rig.engine.teleop_prepare()
                 self.assertEqual(prep.code, code)
                 self.assertEqual(rig.teleop_state(), ("prepared" if code == "ok" else "off", "ok"))
                 if code != "ok":
                     self.assertEqual(prep.result.detail, 4)
                     self.assertIn("(Gelenk 4)", prep.result.sentence_de)
+
+    def test_a_second_prepare_beyond_the_margin_ends_the_first(self):
+        # Spec C's flow is PREPARE → sync glide → PREPARE → teleop_on, so the second PREPARE runs while PREPARED. One of
+        # its readings 11° past the window ends that PREPARED LOST, as the relay would (the verifier's probe (c), round
+        # 3): the PREPARE is refused naming the joint, the arm-link event names it too, and teleop_on finds no PREPARE.
+        rig = prepared_rig(self)
+        lo, _hi = spec.WINDOWS[3]
+        base = TR.ticks_of(POSE)[3]
+        t, mode = rig.now_s(), len(rig.board_frames("MODE"))
+        rig.leader_bus.add_rule(LeaderGlitch(3, [base] * 9 + [lo - ELEVEN_DEG], base))
+        prep = rig.engine.teleop_prepare()
+        self.assertEqual((prep.code, prep.result.detail), ("leader_out_of_range", 4))
+        self.assertLostBeyond(rig, 3, t, 0)
+        self.assertEqual(rig.engine.teleop_on().code, "teleop_prepare_stale", "the first PREPARE is spent")
+        self.assertEqual(len(rig.board_frames("MODE")), mode, "the board was never asked for TELEOP")
+        rig.set_leader_pose(POSE)
+        self.assertTrue(rig.activate_teleop().ok, "PREPARE again: nothing on the board to clear")
+
+    def test_a_partial_reading_is_never_judged(self):
+        # A reading with a servo missing sends nothing and changes nothing (the board's stream watchdog decides), even
+        # when a joint it DID read lies beyond the margin. The claw's servo is the last in the SYNC_READ chain, so with
+        # it silent joints 1–5 are present.
+        rig = self.rig()
+        self.assertTrue(rig.activate_teleop().ok)
+        rig.run_for(0.2)
+        t, sent = rig.now_s(), rig.link.stats["relay_setpoints"]
+        rig.leader_bus.set_silent(spec.LEADER_SERVO_IDS[5], True)
+        self._set(rig, 0, spec.WINDOWS[0][1] + ELEVEN_DEG)
+        rig.run_for(0.3)
+        partial = [s for s in rig.leaders if s.arrival_mono_ns / 1e9 > t + 0.02]
+        self.assertTrue(partial)
+        self.assertEqual({s.ok_mask for s in partial}, {0x1F}, "joints 1–5 present, the claw missing")
+        self.assertEqual(rig.teleop_state(), ("on", "ok"))
+        self.assertEqual([e for e in rig.events if e.code == "leader_out_of_range"], [])
+        self.assertEqual(rig.link.stats["relay_setpoints"], sent, "nothing sent for a partial reading")
+        rig.leader_bus.set_silent(spec.LEADER_SERVO_IDS[5], False)
+        self._set(rig, 0, TR.ticks_of(POSE)[0] + 300)
+        rig.run_for(0.3)
+        self.assertEqual(rig.goal_ticks()[0], TR.ticks_of(POSE)[0] + 300, "the next whole reading is followed")
+        self.assertEqual(rig.teleop_state(), ("on", "ok"))
 
     def test_a_flick_between_the_end_stops_during_a_stall(self):
         # The O4 leader's end stops (window + 3°: joints 1/5 ±93°, joint 4 ±113°) span more than half a turn. A
@@ -544,10 +589,16 @@ class Recorder:
         self.out.append((name, fields))
 
 
+def provisioned_windows(sign: int) -> tuple:
+    """The follower's windows that provisioning writes with every joint at ``sign`` (``arm_spec``'s formula)."""
+    return tuple(arm_spec.position_limit_window(lo, hi, sign) for lo, hi in arm_spec.JOINT_LIMITS_RAD)
+
+
 class RelayBothSigns(unittest.TestCase):
-    """The relay's judgement of a leader reading under both joint signs, the follower windows mirrored for −1: the arm
-    link's real ``relay_tick`` reading a simulated leader bus, a recorder in the board client's and the outbound queue's
-    place (the soft board is compiled for sign +1). Every joint, the claw included, both window ends."""
+    """The relay's judgement of a leader reading under both joint signs, with the follower windows provisioning writes
+    for each (for −1 the radians mirrored, joints 2 and 3 then 0–2048): the arm link's real ``relay_tick`` reading a
+    simulated leader bus, a recorder in the board client's and the outbound queue's place (the soft board is compiled
+    for sign +1). Every joint, the claw included, both window ends."""
 
     def _relay(self, ticks):
         """A relay ON with the leader at ``ticks``: ``(arm link, recorder, read)``."""
@@ -571,7 +622,7 @@ class RelayBothSigns(unittest.TestCase):
 
     def test_every_joint_both_signs(self):
         for sign in (1, -1):
-            windows = spec.WINDOWS if sign == 1 else tuple((4096 - hi, 4096 - lo) for lo, hi in spec.WINDOWS)
+            windows = provisioned_windows(sign)
             signs = (sign,) * len(spec.JOINT_SIGNS)
             with mock.patch.object(TR.convert, "JOINT_SIGNS", signs), mock.patch.object(spec, "WINDOWS", windows):
                 centres = [(lo + hi) // 2 for lo, hi in windows]

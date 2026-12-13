@@ -84,6 +84,18 @@ class CpuClock(unittest.TestCase):
         self.assertGreaterEqual(children, 0.0)
         self.assertGreaterEqual(wall, 0.05, "one thread's 50 ms of CPU take at least 50 ms of wall time")
 
+        # The wall time is the wall clock's, not the CPU's: a test that sleeps uses next to no CPU and is recorded
+        # with its full wall time (verification of round 3: a CPU clock in the wall's place went unnoticed).
+        class Sleep(unittest.TestCase):
+            def test_sleep(self):
+                time.sleep(0.1)
+
+        result = unittest.TestResult()
+        install(result)
+        Sleep("test_sleep").run(result)
+        _own, _children, wall = next(iter(getattr(result, CPU_ATTR).values()))
+        self.assertGreaterEqual(wall, 0.1)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,3 +1,8 @@
+# Copyright 2026 Sven Danil Borodun (EduBotics). All rights reserved.
+#
+# Proprietary and confidential. Licensed under the EduBotics End-User
+# Licence Agreement; see LICENSE at the repository root.
+
 """Every Cloud-Inferenz sentence the robot shows a student (spec §5.3, Rule §1, F-4, R-15, D38).
 
 german-strings-lint's grep only looks at [FEHLER]/[WARNUNG]/[STOPP] lines and its AST walker only
@@ -54,12 +59,14 @@ def _rendered():
     out['image_too_big_de'] = t.image_too_big_de('scene')
     out['state_dim_de'] = t.state_dim_de(7, 6)
     out['action_dim_de'] = t.action_dim_de(7, 6)
+    out['source_stopped_de_cam'] = t.source_stopped_de('camera', 'Die Greifer-Kamera')
+    out['source_stopped_de_arm'] = t.source_stopped_de('follower', 'Der Follower-Arm')
     return out
 
 
 def test_every_sentence_is_german_without_transliteration_token_or_url():
     texts = _rendered()
-    assert len(texts) == 41          # 33 constants + 8 rendered helpers (4 since VC-06)
+    assert len(texts) == 43          # 33 constants + 10 rendered helpers (4 since VC-06, 2 since 2.41.12)
     for name, text in texts.items():
         assert text and text == text.strip(), name
         assert not _LINT.TRANSLITERATIONS.search(text), (name, text)
@@ -94,6 +101,13 @@ def test_the_spec_sentences_verbatim():
         'Vom Roboter kamen keine vollständigen Daten: Der Follower-Arm liefert nichts. '
         'Bitte prüfen und erneut starten.')
     assert t.state_dim_de(7, 6) == 'Das Modell erwartet 7 Gelenkwerte, der Roboter hat 6.'
+    # owner decision 2026-12-13: a source the model depends on sent nothing new for 2 s
+    assert t.source_stopped_de('camera', 'Die Greifer-Kamera') == (
+        'Cloud-Inferenz beendet: Die Greifer-Kamera sendet keine Bilder mehr. '
+        'Prüfe das Kabel der Kamera und starte die Inferenz neu.')
+    assert t.source_stopped_de('follower', 'Der Follower-Arm') == (
+        'Cloud-Inferenz beendet: Der Follower-Arm sendet keine Daten mehr. '
+        'Prüfe Kabel und Stromversorgung des Follower-Arms und starte die Inferenz neu.')
     assert t.action_dim_de(7, 6) == 'Das Modell liefert 7 Gelenkwerte, der Roboter erwartet 6.'
     # verification round C (VC-06): the tokens in the robot envelope
     assert t.ENC_STALE_DE == 'Der Roboter wurde inzwischen neu gestartet. Bitte starte die Inferenz noch einmal.'

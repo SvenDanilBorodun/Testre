@@ -456,7 +456,11 @@ def test_the_tmp_goes_although_the_writers_run_until_the_exit(tmp_path):
         t0 = time.monotonic()
         while tmp.exists() and time.monotonic() - t0 < 5:
             time.sleep(0.02)
-        assert not tmp.exists(), f'trial {n}: the tmp survived the writers'
+        # The cleaner creates the stage lock's file only once it judged the process ended.
+        lock = S.lock_path(Path(str(tmp)[:-len('.tmp_sync')]))
+        assert not tmp.exists(), (f'trial {n}: the tmp survived the writers with '
+                                  f'{sum(len(f) for _d, _s, f in os.walk(tmp))} files; the cleaner '
+                                  f'{"took" if lock.exists() else "never reached"} the stage lock')
 
 
 

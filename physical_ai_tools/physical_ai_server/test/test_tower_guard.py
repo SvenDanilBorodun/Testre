@@ -1424,8 +1424,8 @@ def test_wiring_a_replay_is_one_polyline_with_the_rules_own_verdict_within_the_b
     interpreter with one BLAS thread (CI runs it alone, after the parallel server run). A claw that moves is judged
     per 0.1 rad band, never as one interval."""
     env = dict(os.environ, **_ONE_BLAS_THREAD)
-    env['PYTHONPATH'] = os.pathsep.join([str(Path(__file__).resolve().parent), str(_PKG.parent)] + sys.path)
-    child = subprocess.run([sys.executable, '-c', _WIRING_CHILD, arm], env=env, capture_output=True, text=True,
+    code = with_path(_WIRING_CHILD, Path(__file__).resolve().parent, _PKG.parent, *sys.path)
+    child = subprocess.run([sys.executable, '-c', code, arm], env=env, capture_output=True, text=True,
                            timeout=600, cwd=str(_PKG.parent))
     assert child.returncode == 0, child.stderr
     takes = json.loads(child.stdout.strip().splitlines()[-1])

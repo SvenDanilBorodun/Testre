@@ -25,7 +25,8 @@ the owner's, OWNER-CI-EDIT). This module pins (acceptance 6):
 * the Windows leg's two server-suite steps each name a diagnostics directory beside their log, and
   its run summary uploads them; no server test hands a child interpreter its path through
   PYTHONPATH, which that leg's ``._pth`` interpreter ignores (the download worker's ``-m``
-  children aside).
+  children aside);
+* every text file the server suite compares by its bytes is checked out LF on that leg too.
 
 ``test_deploy_approval_gate.py`` stays green unchanged: the proof is no production workflow.
 """
@@ -61,7 +62,7 @@ PROBE = REPO / "native" / "ci" / "probe_stage.py"
 PROOF_CALL = "./.github/workflows/native-proof.yml"
 
 JOBS = ["changes", "native-linux", "native-windows"]
-TIMEOUTS = {"changes": 5, "native-linux": 60, "native-windows": 90}
+TIMEOUTS = {"changes": 5, "native-linux": 60, "native-windows": 120}
 CHECKOUT, SETUP_PYTHON, UPLOAD = "uses actions/checkout", "uses actions/setup-python", "Upload the run summary"
 STEPS = {
     "changes": [CHECKOUT, "Start the clock", "Decide which legs run", "Write the run summary", UPLOAD],
@@ -558,6 +559,45 @@ class NoServerTestHandsAChildItsPathThroughPythonpath(unittest.TestCase):
         for path in files:
             visit(ast.parse(path.read_text(encoding="utf-8")), path.name, "<module>")
         self.assertEqual(found, self.ALLOWED)
+
+
+class EveryFileTheServerSuiteComparesByItsBytesChecksOutLf(unittest.TestCase):
+    """The Windows leg's checkout gives CRLF to every text file ``.gitattributes`` leaves at
+    ``text=auto``, and run 49115332483 failed every byte or sha256 comparison of a generated file
+    there. So each text file the server suite compares by its bytes is pinned LF: the six of
+    ``robot_api.GENERATED_PATHS`` (``test_robot_api_generated.py``) and the files the checksum
+    fixtures ``arm_cells.sha256`` and ``v1_urdf_assets.sha256`` list (a binary mesh git leaves
+    alone)."""
+
+    V1_ASSETS = "physical_ai_tools/physical_ai_manager/public/v1-urdf/"   # test_v1_ik.py's _ASSET
+
+    def _compared_files(self) -> list[str]:
+        robot_api = REPO / SERVER / "physical_ai_server" / "workflow" / "robot_api.py"
+        tree = ast.parse(robot_api.read_text(encoding="utf-8"))
+        generated = [ast.literal_eval(node.value) for node in tree.body if isinstance(node, ast.Assign)
+                     and [getattr(t, "id", None) for t in node.targets] == ["GENERATED_PATHS"]]
+        self.assertEqual(len(generated), 1)
+        fixtures = REPO / SERVER / "test" / "fixtures"
+        arm_cells = [line.split("  ", 1)[1] for line in
+                     (fixtures / "arm_cells.sha256").read_text(encoding="utf-8").splitlines() if line.strip()]
+        v1 = [self.V1_ASSETS + line.split()[1] for line in
+              (fixtures / "v1_urdf_assets.sha256").read_text(encoding="ascii").splitlines() if line.strip()]
+        self.assertEqual((len(generated[0]), len(arm_cells), len(v1)), (6, 14, 10))
+        return sorted(set(generated[0].values()) | set(arm_cells) | set(v1))
+
+    def test_each_is_lf_in_every_checkout_or_binary(self):
+        files = self._compared_files()
+        listing = subprocess.run(["git", "-C", str(REPO), "ls-files", "--eol", "-z", "--", *files],
+                                 check=True, capture_output=True, text=True, timeout=60).stdout
+        eol = {}
+        for entry in filter(None, listing.split("\0")):
+            info, path = entry.split("\t", 1)
+            eol[path] = info
+        self.assertEqual(sorted(eol), files, "every compared file is tracked")
+        not_lf = [path for path, info in eol.items()
+                  if not info.startswith("i/-text") and "eol=lf" not in info.split("attr/", 1)[1]]
+        self.assertEqual(not_lf, [], "pin them `text eol=lf` in .gitattributes")
+        self.assertTrue(any(info.startswith("i/-text") for info in eol.values()), "the meshes are binary")
 
 
 def _code_lines(path: Path):

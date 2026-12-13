@@ -59,10 +59,24 @@
       ],
       "kind": "xfail",
       "tests": [
+        "test_every_hub_call_raises_within_the_bound_on_its_first_call",
         "test_the_factory_keeps_the_library_client_and_appends_one_hook",
-        "test_the_hook_lowers_and_never_raises"
+        "test_the_hook_lowers_and_never_raises",
+        "test_without_the_factory_a_listing_hangs_past_three_bounds"
       ],
-      "reason": "imports the Daten library at run time, which imports data_processing/hub_sync.py and its POSIX-only fcntl",
+      "reason": "imports the Daten library at run time, in the test or in its probe child, which imports data_processing/hub_sync.py and its POSIX-only fcntl",
+      "closes_by": "C5-05"
+    },
+    {
+      "module": "test/test_v3_surgery_salvage.py",
+      "platforms": [
+        "win32"
+      ],
+      "kind": "xfail",
+      "tests": [
+        "test_a_dataset_a_hard_end_broke_is_rebuilt_from_its_readable_episodes"
+      ],
+      "reason": "its repair rebuilds the dataset through the edit engine, which loads data_processing/hub_sync.py and its POSIX-only fcntl at run time",
       "closes_by": "C5-05"
     },
     {
@@ -100,6 +114,20 @@
       "closes_by": "C5-05"
     },
     {
+      "module": "test/test_record_rule.py",
+      "platforms": [
+        "win32"
+      ],
+      "kind": "xfail",
+      "tests": [
+        "test_one_source_is_copied_byte_for_byte",
+        "test_several_sources_carry_their_common_rule",
+        "test_write_stamp_writes_exactly_the_grid_bytes"
+      ],
+      "reason": "writes the stamp through _write_into_meta, whose directory fsync opens meta/ with os.open, which Windows refuses for a directory (PermissionError); C5-05 routes it through the portability helper (spec C, appendix T18)",
+      "closes_by": "C5-05"
+    },
+    {
       "module": "test/test_scene_provenance.py",
       "platforms": [
         "win32"
@@ -112,6 +140,21 @@
       "closes_by": "C5-05"
     },
     {
+      "module": "test/test_scene_provenance.py",
+      "platforms": [
+        "win32"
+      ],
+      "kind": "xfail",
+      "tests": [
+        "test_one_source_is_copied_byte_for_byte_whatever_it_says",
+        "test_several_sources_carry_their_common_stamp",
+        "test_the_temp_file_lives_in_the_root_and_is_fsynced",
+        "test_the_writer_keeps_the_key_order_compact"
+      ],
+      "reason": "writes the stamp through _write_into_meta, whose directory fsync opens meta/ with os.open, which Windows refuses for a directory (PermissionError); C5-05 routes it through the portability helper (spec C, appendix T18)",
+      "closes_by": "C5-05"
+    },
+    {
       "module": "test/test_hf_token_crypto.py",
       "platforms": [
         "win32"
@@ -121,6 +164,18 @@
         "TestKeyFile::test_it_holds_exactly_the_advertisement_and_its_schema"
       ],
       "reason": "asserts the robot key file's POSIX mode 0o644, which Windows does not keep (a writable file reads 0o666); the file holds the PUBLIC key only, and C5-06 moves it under the user root",
+      "closes_by": "C5-06"
+    },
+    {
+      "module": "test/test_hf_token_crypto.py",
+      "platforms": [
+        "win32"
+      ],
+      "kind": "xfail",
+      "tests": [
+        "TestScrubber::test_the_state_payload_advertises_only_with_a_slot"
+      ],
+      "reason": "hands the state payload the POSIX slot path /nonexistent/token: Python 3.13's os.path.isabs on Windows calls a path that starts with one slash relative (gh-44626), so it is no slot there and accepts() answers False; in the native app the token lives in memory only and no file holds it",
       "closes_by": "C5-06"
     },
     {
@@ -146,6 +201,19 @@
         "TestWriteReadClear::test_write_then_read_with_the_documented_modes"
       ],
       "reason": "asserts the POSIX mode of the token slot's files (0o600, 0o700); Windows' os.chmod sets only the read-only flag, so a written file reads 0o666. In the native app the token lives in memory only and no file holds it",
+      "closes_by": "C5-06"
+    },
+    {
+      "module": "test/test_hf_token_store.py",
+      "platforms": [
+        "win32"
+      ],
+      "kind": "xfail",
+      "tests": [
+        "TestAcceptsAndPath::test_default_reads_the_process_environment",
+        "TestAcceptsAndPath::test_matrix"
+      ],
+      "reason": "asserts that the robot image's slot path /run/edubotics-hf/token is accepted: Python 3.13's os.path.isabs on Windows calls a path that starts with one slash relative (gh-44626), so it is no slot there and accepts() answers False; in the native app the token lives in memory only and no file holds it",
       "closes_by": "C5-06"
     },
     {
@@ -326,6 +394,18 @@
         "test_code_payload_routes_to_code_program_not_the_interpreter"
       ],
       "reason": "the code RPC serves a unix-domain socket (socket.AF_UNIX), which CPython on Windows does not offer; C6-02 carries it over named pipes",
+      "closes_by": "C6-02"
+    },
+    {
+      "module": "test/test_robot_api_generated.py",
+      "platforms": [
+        "win32"
+      ],
+      "kind": "xfail",
+      "tests": [
+        "test_stub_connects_to_a_missing_socket_path_with_a_german_error"
+      ],
+      "reason": "the code runner's Python stub connects over a unix-domain socket (socket.AF_UNIX), which CPython on Windows does not offer; C6-02 carries it over named pipes",
       "closes_by": "C6-02"
     },
     {

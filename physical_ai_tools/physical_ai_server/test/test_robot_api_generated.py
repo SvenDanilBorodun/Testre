@@ -474,9 +474,19 @@ def test_the_java_zeige_list_shares_one_character_budget():
 
 def test_stub_compiles_under_the_runner_python_floor():
     """B12: the runner is Python ≥ 3.12; the stub must at least compile on the
-    interpreter running this suite (3.12 in the lerobot env, 3.14 on the host)."""
+    interpreter running this suite (3.12 in the lerobot env, 3.14 on the host).
+
+    The child gets the stub's UTF-8 bytes and parses them as a source file is
+    read (PEP 263), never text in this process's locale encoding: on the native
+    proof's Windows leg the xdist workers are not in UTF-8 mode (the staged
+    interpreter's ._pth ignores PYTHONUTF8, and xdist starts them without
+    -X utf8), and their ANSI code page cannot encode the stub's 'ẞ' and '→'.
+    CPython 3.13's Windows communicate() writes stdin from a thread, which died
+    there before closing stdin, and the child waited for EOF until the leg's
+    bound (runs 49104414649 and 49115332483: its exit status was the console's
+    close, 0xC000013A)."""
     assert sys.version_info >= (3, 12)
     compile(_STUB, 'robot.py', 'exec')
-    proc = subprocess.run([sys.executable, '-c', 'import ast, sys; ast.parse(sys.stdin.read())'],
-                          input=_STUB, text=True, capture_output=True)
-    assert proc.returncode == 0, proc.stderr
+    proc = subprocess.run([sys.executable, '-c', 'import ast, sys; ast.parse(sys.stdin.buffer.read())'],
+                          input=_STUB.encode('utf-8'), capture_output=True, timeout=60)
+    assert proc.returncode == 0, proc.stderr.decode('utf-8', 'replace')

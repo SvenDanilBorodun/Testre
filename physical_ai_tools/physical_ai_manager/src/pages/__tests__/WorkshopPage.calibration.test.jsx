@@ -17,6 +17,8 @@ import React from 'react';
 import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import WorkshopPage from '../WorkshopPage';
+import rosConnectionManager from '../../utils/rosConnectionManager';
+import { fakeRoslib } from '../../utils/__tests__/fakeRoslib';
 
 let mockState;
 const mockDispatch = vi.fn();
@@ -96,14 +98,19 @@ vi.mock('../../hooks/useRosServiceCaller', () => ({
   __esModule: true,
   useRosServiceCaller: () => mockRos,
 }));
+// One object for every render, like the real hook's memoized answer: an effect
+// keyed on it re-runs only when something it reads changes.
+const mockSubscriptions = vi.hoisted(() => ({
+  subscribeToWorkflowStatus: vi.fn(),
+  subscribeToWorkflowSensors: vi.fn(),
+  connected: true,
+}));
 vi.mock('../../hooks/useRosTopicSubscription', () => ({
   __esModule: true,
-  useRosTopicSubscription: () => ({
-    subscribeToWorkflowStatus: vi.fn(),
-    subscribeToWorkflowSensors: vi.fn(),
-    connected: true,
-  }),
+  useRosTopicSubscription: () => mockSubscriptions,
 }));
+// The robot link: the REAL connection manager over a roslib double.
+vi.mock('roslib', async () => (await import('../../utils/__tests__/fakeRoslib')).fakeRoslib.module);
 vi.mock('../../components/Workshop/useAutosave', () => ({ __esModule: true, useAutosave: () => ({ lastSavedAt: null }) }));
 vi.mock('../../services/workflowApi', () => ({
   __esModule: true,
@@ -147,9 +154,33 @@ beforeEach(() => {
   mockState = baseState();
   mockDispatch.mockClear();
   mockRos.startCalibration.mockClear();
+  mockSubscriptions.subscribeToWorkflowStatus.mockClear();
+  mockSubscriptions.subscribeToWorkflowSensors.mockClear();
   mockTwin.props = null;
   mockPanel.props = null;
+  rosConnectionManager.disconnect();
+  fakeRoslib.reset();
 });
+
+afterEach(() => {
+  rosConnectionManager.disconnect();
+});
+
+const LINK_URL = 'ws://localhost/rosbridge';
+
+// The robot link comes up (rosbridge accepts the socket the manager opens).
+async function openLink() {
+  const pending = rosConnectionManager.getConnection(LINK_URL);
+  await act(async () => { fakeRoslib.open(); await pending; });
+}
+
+// The link drops and comes back: the manager opens a NEW socket (what its own
+// reconnect timer runs), which rosbridge accepts.
+async function relink() {
+  await act(async () => { fakeRoslib.drop(); });
+  const pending = rosConnectionManager.getConnection(LINK_URL);
+  await act(async () => { fakeRoslib.open(); await pending; });
+}
 
 const matChecks = () => mockRos.startCalibration.mock.calls.filter(([, step]) => step === 'mat_check');
 
@@ -239,6 +270,139 @@ describe('WorkshopPage — the mat check on entering', () => {
   test('an inactive page asks nothing', () => {
     render(<WorkshopPage isActive={false} />);
     expect(mockRos.startCalibration).not.toHaveBeenCalled();
+  });
+
+  // Release 2.41.12: a new robot link may be a new server (an environment
+  // restart), whose calibration state is „unknown" until a mat check runs: the
+  // page asks again, once. A Wi-Fi blip keeps the running server's verdict
+  // (and the editor it opened): nothing is asked.
+  test('a new robot link to a robot that has checked nothing asks again, once', async () => {
+    await openLink();
+    const { rerender } = render(<WorkshopPage isActive />);
+    await screen.findByTestId('run-controls');
+    expect(matChecks()).toHaveLength(1);
+    await relink();
+    rerender(<WorkshopPage isActive />);
+    expect(matChecks()).toHaveLength(1);
+    mockState = baseState({ calibration: { state: 'unknown', code: 'unknown' } });
+    rerender(<WorkshopPage isActive />);
+    expect(matChecks()).toHaveLength(2);
+    // Still „unknown" while that check runs, and the heartbeat blinks: no second ask on this link.
+    mockState = baseState({ calibration: { state: 'unknown', code: 'unknown' }, tasks: { heartbeatStatus: 'timeout' } });
+    rerender(<WorkshopPage isActive />);
+    mockState = baseState({ calibration: { state: 'unknown', code: 'unknown' } });
+    rerender(<WorkshopPage isActive />);
+    expect(matChecks()).toHaveLength(2);
+  });
+
+  test('a new robot link to the running robot (a Wi-Fi blip) asks nothing', async () => {
+    await openLink();
+    const { rerender } = render(<WorkshopPage isActive />);
+    await screen.findByTestId('run-controls');
+    await relink();
+    mockState = baseState();
+    rerender(<WorkshopPage isActive />);
+    rerender(<WorkshopPage isActive />);
+    expect(matChecks()).toHaveLength(1);
+    expect(screen.getByTestId('run-controls')).toBeInTheDocument();
+  });
+});
+
+// Release 2.41.12 (field report 2026-12-13): a mat check that found no camera
+// picture is a snapshot. The panel said „Die Turm-Kamera liefert kein Bild."
+// over a camera that had started meanwhile, until a tab switch entered the page
+// again. The robot's state carries the camera's own state at every re-send.
+describe('WorkshopPage — the camera that was missing at the mat check', () => {
+  const missing = (cameraState) => ({
+    state: 'blocked', code: 'camera_missing', camera: cameraState ? { state: cameraState } : null,
+  });
+
+  test.each([['verifying'], ['opening'], ['fault'], [null]])(
+    'camera %s at the check, then streaming: the mat check is asked once more', async (before) => {
+      mockState = baseState({ calibration: missing(before) });
+      const { rerender } = render(<WorkshopPage isActive />);
+      await screen.findByTestId('calib-panel');
+      expect(matChecks()).toHaveLength(1);
+      mockState = baseState({ calibration: missing('streaming') });
+      rerender(<WorkshopPage isActive />);
+      expect(matChecks()).toHaveLength(2);
+      rerender(<WorkshopPage isActive />);
+      expect(matChecks()).toHaveLength(2);
+    },
+  );
+
+  test('a camera that said streaming at the check and still sends nothing: no second ask (no loop)', async () => {
+    mockState = baseState({ calibration: missing('streaming') });
+    const { rerender } = render(<WorkshopPage isActive />);
+    await screen.findByTestId('calib-panel');
+    mockState = baseState({ calibration: { ...missing('streaming'), message_de: 'again' } });
+    rerender(<WorkshopPage isActive />);
+    expect(matChecks()).toHaveLength(1);
+  });
+
+  test('another refusal is not asked again when the camera turns streaming', async () => {
+    mockState = baseState({ calibration: { state: 'blocked', code: 'too_dark', camera: { state: 'verifying' } } });
+    const { rerender } = render(<WorkshopPage isActive />);
+    await screen.findByTestId('calib-panel');
+    mockState = baseState({ calibration: { state: 'blocked', code: 'too_dark', camera: { state: 'streaming' } } });
+    rerender(<WorkshopPage isActive />);
+    expect(matChecks()).toHaveLength(1);
+  });
+
+  test('not over a running program, and not without a robot link', async () => {
+    mockState = baseState({ calibration: missing('verifying'), workshop: { runState: 'running' } });
+    const { rerender } = render(<WorkshopPage isActive />);
+    await screen.findByTestId('calib-panel');
+    mockState = baseState({ calibration: missing('streaming'), workshop: { runState: 'running' } });
+    rerender(<WorkshopPage isActive />);
+    mockState = baseState({ calibration: missing('verifying'), tasks: { heartbeatStatus: 'disconnected' } });
+    rerender(<WorkshopPage isActive />);
+    mockState = baseState({ calibration: missing('streaming'), tasks: { heartbeatStatus: 'disconnected' } });
+    rerender(<WorkshopPage isActive />);
+    expect(matChecks()).toHaveLength(0);
+  });
+
+  test('a camera that came back while a program ran is asked about once, when the program has ended', async () => {
+    mockState = baseState({ calibration: missing('verifying') });
+    const { rerender } = render(<WorkshopPage isActive />);
+    await screen.findByTestId('calib-panel');
+    expect(matChecks()).toHaveLength(1);
+    mockState = baseState({ calibration: missing('verifying'), workshop: { runState: 'running' } });
+    rerender(<WorkshopPage isActive />);
+    mockState = baseState({ calibration: missing('streaming'), workshop: { runState: 'running' } });
+    rerender(<WorkshopPage isActive />);
+    expect(matChecks()).toHaveLength(1);
+    mockState = baseState({ calibration: missing('streaming') });
+    rerender(<WorkshopPage isActive />);
+    expect(matChecks()).toHaveLength(2);
+    rerender(<WorkshopPage isActive />);
+    expect(matChecks()).toHaveLength(2);
+  });
+
+  test('not in the simulator; the camera that came back meanwhile is asked about on leaving it', async () => {
+    mockState = baseState({ calibration: missing('verifying') });
+    const { rerender } = render(<WorkshopPage isActive />);
+    await screen.findByTestId('calib-panel');
+    expect(matChecks()).toHaveLength(1);
+    await userEvent.click(screen.getByRole('button', { name: 'Test im Simulator' }));
+    await screen.findByTestId('run-controls');
+    mockState = baseState({ calibration: missing('streaming') });
+    rerender(<WorkshopPage isActive />);
+    expect(matChecks()).toHaveLength(1);
+    await userEvent.click(screen.getByRole('button', { name: 'Simulator beenden' }));
+    expect(matChecks()).toHaveLength(2);
+  });
+
+  test('an entry check held back until the camera came back is the one fresh ask', async () => {
+    mockState = baseState({ calibration: missing('verifying'), workshop: { runState: 'running' } });
+    const { rerender } = render(<WorkshopPage isActive />);
+    await screen.findByTestId('calib-panel');
+    mockState = baseState({ calibration: missing('streaming'), workshop: { runState: 'running' } });
+    rerender(<WorkshopPage isActive />);
+    expect(matChecks()).toHaveLength(0);
+    mockState = baseState({ calibration: missing('streaming') });
+    rerender(<WorkshopPage isActive />);
+    expect(matChecks()).toHaveLength(1);
   });
 });
 

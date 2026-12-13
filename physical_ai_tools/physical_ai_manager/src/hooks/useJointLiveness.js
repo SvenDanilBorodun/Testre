@@ -18,17 +18,18 @@
 //
 // THREE-STATE ON PURPOSE:
 //   null  — not observing (no bridge URL / disabled). UNKNOWN, not "no".
-//   false — subscribed, and nothing has arrived for STALE_MS.
+//   false — observing, and nothing has arrived for STALE_MS.
 //   true  — a JointState arrived inside the window.
 // The middle value is the one that matters: `false` is a finding about the
 // arm, `null` is the absence of one, and collapsing them is how a disconnected
-// rig ends up accused of a dead arm.
+// rig ends up accused of a dead arm — so its readers judge it only while the
+// robot link is up (utils/homeHealth.js, RobotHero); while it is down the
+// subscription waits for the next connection (hooks/useRosTopic).
 
 import { useEffect, useRef, useState } from 'react';
 import { useSelector } from 'react-redux';
-import ROSLIB from 'roslib';
 
-import rosConnectionManager from '../utils/rosConnectionManager';
+import useRosTopic from './useRosTopic';
 
 // Matches UrdfTwin's JOINT_STALE_MS so the two surfaces agree on what "live"
 // means. The real /joint_states runs at 100 Hz, so 3 s is ~300 missed messages
@@ -45,19 +46,24 @@ const THROTTLE_MS = 1000;
  */
 export default function useJointLiveness({ enabled = true, topic = '/joint_states' } = {}) {
   const rosbridgeUrl = useSelector((s) => s.ros.rosbridgeUrl);
+  const on = enabled && !!rosbridgeUrl;
   const [live, setLive] = useState(null);
   const lastAtRef = useRef(0);
 
+  // hooks/useRosTopic subscribes it again on every new robot link.
+  useRosTopic(topic, 'sensor_msgs/msg/JointState',
+    { enabled: on, url: rosbridgeUrl, throttle_rate: THROTTLE_MS, queue_length: 1 },
+    () => {
+      lastAtRef.current = Date.now();
+      setLive(true);
+    });
+
   useEffect(() => {
-    if (!enabled || !rosbridgeUrl) {
-      lastAtRef.current = 0;
+    lastAtRef.current = 0;
+    if (!on) {
       setLive(null);
       return undefined;
     }
-
-    let cancelled = false;
-    let subscription = null;
-    lastAtRef.current = 0;
     // Subscribed but nothing heard yet is already a finding: the bridge is up
     // and the arm is silent. Start at false rather than null so a rig whose
     // controller never came up does not sit on „—" forever.
@@ -66,47 +72,14 @@ export default function useJointLiveness({ enabled = true, topic = '/joint_state
     // A plain interval rather than a per-message timeout: re-arming a timer on
     // every message is the pattern UrdfTwin avoided for the same reason.
     const staleTimer = window.setInterval(() => {
-      if (cancelled) return;
       const last = lastAtRef.current;
       if (last && Date.now() - last > STALE_MS) {
         lastAtRef.current = 0;
         setLive(false);
       }
     }, CHECK_MS);
-
-    (async () => {
-      let ros;
-      try {
-        ros = await rosConnectionManager.getConnection(rosbridgeUrl);
-      } catch (err) {
-        // Not reachable is the heartbeat's story to tell, not this hook's.
-        if (!cancelled) setLive(null);
-        return;
-      }
-      if (cancelled) return;
-      subscription = new ROSLIB.Topic({
-        ros,
-        name: topic,
-        messageType: 'sensor_msgs/msg/JointState',
-        throttle_rate: THROTTLE_MS,
-        queue_length: 1,
-      });
-      subscription.subscribe(() => {
-        if (cancelled) return;
-        lastAtRef.current = Date.now();
-        setLive(true);
-      });
-    })();
-
-    return () => {
-      cancelled = true;
-      window.clearInterval(staleTimer);
-      if (subscription) {
-        try { subscription.unsubscribe(); } catch (_) { /* swallow */ }
-        subscription = null;
-      }
-    };
-  }, [enabled, rosbridgeUrl, topic]);
+    return () => window.clearInterval(staleTimer);
+  }, [on, rosbridgeUrl, topic]);
 
   return live;
 }

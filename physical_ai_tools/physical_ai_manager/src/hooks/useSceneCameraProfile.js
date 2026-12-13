@@ -19,9 +19,8 @@
 
 import { useEffect, useState } from 'react';
 import { useSelector } from 'react-redux';
-import ROSLIB from 'roslib';
 
-import rosConnectionManager from '../utils/rosConnectionManager';
+import useRosTopic from './useRosTopic';
 
 export const SCENE_CAMERA_PROFILE_TOPIC = '/edubotics/scene_camera_profile';
 export const SCENE_CAMERA_PROFILES = Object.freeze(['legacy', 'tower_v1']);
@@ -58,45 +57,21 @@ export function parseSceneCameraStatement(data) {
  */
 export default function useSceneCameraProfile({ enabled = true } = {}) {
   const rosbridgeUrl = useSelector((s) => s.ros.rosbridgeUrl);
+  const on = enabled && !!rosbridgeUrl;
   const [profile, setProfile] = useState(null);
 
+  // hooks/useRosTopic subscribes it again on every new robot link.
+  useRosTopic(SCENE_CAMERA_PROFILE_TOPIC, 'std_msgs/msg/String',
+    { enabled: on, url: rosbridgeUrl, throttle_rate: THROTTLE_MS, queue_length: 1 },
+    (msg) => setProfile(parseSceneCameraStatement(msg?.data)));
+
   useEffect(() => {
-    if (!enabled || !rosbridgeUrl) {
+    if (!on) {
       setProfile(null);
       return undefined;
     }
-    let cancelled = false;
-    let topic = null;
+    return () => setProfile(null);
+  }, [on, rosbridgeUrl]);
 
-    (async () => {
-      let ros;
-      try {
-        ros = await rosConnectionManager.getConnection(rosbridgeUrl);
-      } catch {
-        return; // unreachable is the heartbeat chip's story
-      }
-      if (cancelled || !ros) return;
-      topic = new ROSLIB.Topic({
-        ros,
-        name: SCENE_CAMERA_PROFILE_TOPIC,
-        messageType: 'std_msgs/msg/String',
-        throttle_rate: THROTTLE_MS,
-        queue_length: 1,
-      });
-      topic.subscribe((msg) => {
-        if (!cancelled) setProfile(parseSceneCameraStatement(msg?.data));
-      });
-    })();
-
-    return () => {
-      cancelled = true;
-      if (topic) {
-        try { topic.unsubscribe(); } catch { /* the socket may already be gone */ }
-        topic = null;
-      }
-      setProfile(null);
-    };
-  }, [enabled, rosbridgeUrl]);
-
-  return enabled ? profile : null;
+  return profile;
 }

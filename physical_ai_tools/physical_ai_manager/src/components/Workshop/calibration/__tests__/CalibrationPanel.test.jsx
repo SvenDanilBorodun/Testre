@@ -197,6 +197,23 @@ describe('CalibrationPanel — the way to the Grundstellung (X-TARGETSTART)', ()
     expect(screen.queryByText(going)).toBeNull();
   });
 
+  // Release 2.41.12 (field report 2026-12-13): the answer to a press stood until
+  // the state or its code changed, so „liefert kein Bild" outlived a camera that
+  // was only starting; a tab switch (a remount) was the only way to clear it.
+  it('a „liefert kein Bild" answer goes when the robot\'s camera turns streaming, not on a re-send', async () => {
+    const missing = pyConstant('workflow/autocal/texts_de.py', 'CAMERA_MISSING_DE');
+    expect(missing).toBe('Die Turm-Kamera liefert kein Bild. Bitte das USB-Kabel der Kamera prüfen.');
+    const camera = (state) => calib('needs_arm_check', 'needs_arm_check/none', { camera: { state } });
+    mockRos.startCalibration.mockResolvedValueOnce({ success: false, message: missing });
+    const { store } = renderPanel(camera('verifying'));
+    fireEvent.click(screen.getByRole('button', { name: HOME }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(missing);
+    act(() => { store.dispatch(setCalibrationState(camera('verifying'))); });
+    expect(screen.getByRole('alert')).toHaveTextContent(missing);
+    act(() => { store.dispatch(setCalibrationState(camera('streaming'))); });
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
   it('a start away from the Grundstellung reads the robot\'s sentence, which names this button', async () => {
     vi.useFakeTimers();
     const needsHome = pyConstant('workflow/autocal/texts_de.py', 'ARM_CHECK_NEEDS_HOME_DE');

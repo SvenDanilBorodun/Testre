@@ -15,7 +15,9 @@ rclpy's ``__init__`` (unknown keywords ignored), ``__repr__``, ``__eq__`` (so no
 ``r20_message_field_types`` holds all of it against real rclpy.
 
 ``REGISTRY`` builds each type once per process, from ``std/`` (the standard definitions, copied as text) and
-from the repository's ``physical_ai_interfaces``; ``export`` fills a shim package of ``compat_ros``.
+from the interface package ``edubotics_sources.INTERFACES`` names; ``export`` fills a shim package of
+``compat_ros`` and registers each type's own module, as rclpy lays them out (``sensor_msgs.msg._joint_state``),
+so ``__module__`` imports and pickle finds the class.
 """
 
 from __future__ import annotations
@@ -24,12 +26,15 @@ import array
 import os
 from pathlib import Path
 import re
+import sys
 import threading
+import types
 
 from edubotics_idl.parser import IdlError, MessageSpec, NUMERIC, ServiceSpec, parse_message, parse_service
+import edubotics_sources
 
 STD_DIR = Path(__file__).resolve().parent / "std"
-INTERFACES_DIR = Path(__file__).resolve().parents[3] / "physical_ai_tools" / "physical_ai_interfaces"
+INTERFACES_DIR = Path(edubotics_sources.abspath(edubotics_sources.INTERFACES))
 
 # rosidl_generator_py's storage of a numeric sequence (array.array type code) and a fixed array (numpy dtype).
 TYPE_CODES = {"float": "f", "double": "d", "int8": "b", "uint8": "B", "int16": "h", "uint16": "H",
@@ -272,6 +277,14 @@ REGISTRY = Registry({**{p.name: p for p in STD_DIR.iterdir() if p.is_dir()},
 
 
 def export(namespace: dict) -> None:
-    """Fill the shim module ``<package>.<kind>`` whose globals are ``namespace`` with every type it defines."""
+    """Fill the shim module ``<package>.<kind>`` whose globals are ``namespace`` with every type it defines, and
+    register each type's own module ``<package>.<kind>._<snake_name>`` (holding the class, and a service's
+    request and response), bound on the shim as an import binds a submodule."""
     package, kind = namespace["__name__"].split(".")
-    namespace.update(REGISTRY.interfaces(package, kind))
+    for name, cls in REGISTRY.interfaces(package, kind).items():
+        module = types.ModuleType(cls.__module__)
+        for member in (cls, ) if kind == "msg" else (cls, cls.Request, cls.Response):
+            setattr(module, member.__name__, member)
+        sys.modules[cls.__module__] = module
+        namespace[cls.__module__.rpartition(".")[2]] = module
+        namespace[name] = cls

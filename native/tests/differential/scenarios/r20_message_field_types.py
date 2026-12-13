@@ -28,8 +28,10 @@ import array
 import copy
 import hashlib
 import importlib
+import importlib.util
 import json
 from pathlib import Path
+import pickle
 import re
 import struct
 import subprocess
@@ -38,8 +40,21 @@ import numpy
 
 REPO = Path(__file__).resolve().parents[4]
 STD = REPO / "native" / "engine" / "edubotics_idl" / "std"
-INTERFACES = REPO / "physical_ai_tools" / "physical_ai_interfaces"
-FIXTURE = REPO / "native" / "tests" / "fixtures" / "rclpy_reference" / "r20_message_field_types.json"
+FIXTURES = REPO / "native" / "tests" / "fixtures"
+FIXTURE = FIXTURES / "rclpy_reference" / "r20_message_field_types.json"
+
+
+def _sources():
+    """``native/engine/edubotics_sources.py``, the table of repo paths, loaded by path (both sides)."""
+    spec = importlib.util.spec_from_file_location(
+        "edubotics_sources", REPO / "native" / "engine" / "edubotics_sources.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+_SOURCES = _sources()
+INTERFACES = Path(_SOURCES.abspath(_SOURCES.INTERFACES))
 _CONSTANT = re.compile(r"[A-Z][A-Z0-9_]*")
 _WALL_CLOCK_S = 1_000_000_000   # a stamp after 2001-09-09 is a reading of the wall clock
 
@@ -91,6 +106,13 @@ def attempt(action):
         return {"raises": type(error).__name__, "text": str(error)}
 
 
+def _module_holds(cls) -> bool:
+    """rclpy's layout: ``<pkg>.<kind>._<snake_name>`` imports, is bound on ``<pkg>.<kind>`` and holds the class."""
+    parent, _, own = cls.__module__.rpartition(".")
+    module = importlib.import_module(cls.__module__)
+    return getattr(module, cls.__name__) is cls and getattr(importlib.import_module(parent), own) is module
+
+
 def _class(cls) -> dict:
     names = sorted(name for name in vars(cls) if _CONSTANT.fullmatch(name) and name != "SLOT_TYPES")
     instance = cls()
@@ -108,6 +130,7 @@ def _class(cls) -> dict:
         "repr": repr(instance),
         "eq_fresh": instance == cls(), "ne_fresh": instance != cls(), "eq_object": instance == object(),
         "hash": attempt(lambda: hash(instance)),
+        "module_holds_class": attempt(lambda: _module_holds(cls)),
     }
 
 
@@ -124,6 +147,7 @@ def observe_types() -> dict:
                         "metaclass": type(cls).__name__,
                         "public": sorted(name for name in dir(cls) if not name.startswith("_")),
                         "instantiate": attempt(cls),
+                        "module_holds_class": attempt(lambda: _module_holds(cls)),
                         "request": _class(cls.Request), "response": _class(cls.Response)}
     return out
 
@@ -170,7 +194,8 @@ ASSIGNMENTS = [
      "object_height_m", {"list": lambda: [0.1, 0.25], "tuple": lambda: (0.1, )}),
     ("PoseWithCovariance.covariance", "geometry_msgs/msg/PoseWithCovariance", "covariance", {
         "list_36": lambda: [float(i) for i in range(36)], "tuple_36": lambda: tuple(range(36)),
-        "list_35": lambda: [0.0] * 35, "numpy_float32": lambda: numpy.ones(36, dtype=numpy.float32)}),
+        "list_35": lambda: [0.0] * 35, "numpy_float32": lambda: numpy.ones(36, dtype=numpy.float32),
+        "numpy_float64": lambda: numpy.arange(36.0)}),
     ("JointTrajectory.points", "trajectory_msgs/msg/JointTrajectory", "points", {
         "list": lambda: [load("trajectory_msgs/msg/JointTrajectoryPoint")(positions=[1.0])],
         "tuple": lambda: (load("trajectory_msgs/msg/JointTrajectoryPoint")(), )}),
@@ -181,6 +206,13 @@ ASSIGNMENTS = [
     ("Bool.data", "std_msgs/msg/Bool", "data", {"int": lambda: 1, "str": lambda: "yes"}),
     ("String.data", "std_msgs/msg/String", "data", {"bytes": lambda: b"x", "int": lambda: 5}),
     ("TaskInfo.fps", "physical_ai_interfaces/msg/TaskInfo", "fps", {"too_big": lambda: 300, "float": lambda: 2.5}),
+    ("Detection.confidence", "physical_ai_interfaces/msg/Detection", "confidence", {
+        "float": lambda: 0.1, "int": lambda: 1, "bool": lambda: True, "numpy_float32": lambda: numpy.float32(0.5)}),
+    ("TaskInfo.warmup_time_s", "physical_ai_interfaces/msg/TaskInfo", "warmup_time_s", {
+        "too_big": lambda: 1_000_000, "negative": lambda: -1, "float": lambda: 2.5,
+        "numpy_int64": lambda: numpy.int64(5)}),
+    ("WorkshopRecordControl_Response.sample_count", "physical_ai_interfaces/srv/WorkshopRecordControl.Response",
+     "sample_count", {"too_big": lambda: 2 ** 32, "negative": lambda: -1, "numpy_uint32": lambda: numpy.uint32(7)}),
     ("Time.sec", "builtin_interfaces/msg/Time", "sec", {"float": lambda: 1.5}),
     ("Header.stamp", "std_msgs/msg/Header", "stamp", {"int": lambda: 5}),
 ]
@@ -275,6 +307,30 @@ def observe_attributes() -> dict:
     }
 
 
+def observe_pickle() -> dict:
+    """A pickle round trip: a message, a nested message, a message list, a service request and response, and
+    fixed arrays."""
+    task_info = load("physical_ai_interfaces/msg/TaskInfo")
+    point = load("trajectory_msgs/msg/JointTrajectoryPoint")
+    cases = {
+        "message": lambda: load("sensor_msgs/msg/JointState")(name=["a"], position=[1.0, 2.5]),
+        "nested message": lambda: load("physical_ai_interfaces/msg/TaskStatus")(task_info=task_info(fps=30)),
+        "message list": lambda: load("trajectory_msgs/msg/JointTrajectory")(points=[point(positions=[1.0])]),
+        "service request": lambda: load("physical_ai_interfaces/srv/SendCommand").Request(
+            command=1, task_info=task_info(private_mode=False)),
+        "service response": lambda: load("physical_ai_interfaces/srv/GetObjectCatalog").Response(
+            type_names=["a"], object_height_m=[0.1]),
+        "fixed arrays": lambda: load("nav_msgs/msg/Odometry")(),
+    }
+
+    def round_trip(make):
+        original = make()
+        restored = pickle.loads(pickle.dumps(original))
+        return {"equal": restored == original, "same_type": type(restored) is type(original),
+                "restored": restored}
+    return {label: attempt(lambda make=make: round_trip(make)) for label, make in cases.items()}
+
+
 def _mask_wall_clock(described):
     """A ``builtin_interfaces/Time`` stamped from the wall clock is replaced by ``{"now": true}``."""
     if isinstance(described, dict):
@@ -329,6 +385,8 @@ POPULATE = [
     ("dict for bytes", "sensor_msgs/msg/CompressedImage", '{"data": {}}'),
     ("bad base64 padding", "sensor_msgs/msg/CompressedImage", '{"data": "AQ"}'),
     ("non-alphabet base64", "sensor_msgs/msg/CompressedImage", '{"data": "!!"}'),
+    ("url-safe base64 characters", "sensor_msgs/msg/CompressedImage", '{"data": "AQL_"}'),
+    ("only url-safe base64 characters", "sensor_msgs/msg/CompressedImage", '{"data": "-_-_"}'),
     ("duration", "trajectory_msgs/msg/JointTrajectoryPoint", '{"time_from_start": {"sec": 1, "nanosec": 5}}'),
     ("duration ros1 keys", "trajectory_msgs/msg/JointTrajectoryPoint", '{"time_from_start": {"secs": 2, "nsecs": 6}}'),
     ("duration unknown key", "trajectory_msgs/msg/JointTrajectoryPoint", '{"time_from_start": {"x": 1}}'),
@@ -369,6 +427,7 @@ def _extract_cases() -> dict:
         "tuple in a string list": lambda: task_info(tags=("a", "b")),
         "int in a string field": lambda: task_info(task_name=5),
         "string list with an int": lambda: task_info(tags=["a", 2]),
+        "string list with a None": lambda: task_info(tags=["a", None]),
     }
 
 
@@ -393,6 +452,9 @@ def observe_conversion(convert) -> dict:
     joint_state = load("sensor_msgs/msg/JointState")
     populate["into a filled message"] = attempt(lambda: convert.populate_instance(
         {"position": [1.0], "name": ["n"]}, joint_state(position=[5.0, 6.0], name=["a", "b"])))
+    task_info = load("physical_ai_interfaces/msg/TaskInfo")
+    populate["a list into a string field holding a list"] = attempt(lambda: convert.populate_instance(
+        {"task_name": ["x"]}, task_info(task_name=["a"])))
     extract = {label: attempt(lambda make=make: convert.extract_values(make()))
                for label, make in _extract_cases().items()}
     return {"from_empty": from_empty, "to_json": to_json, "populate": populate, "extract": extract}
@@ -400,7 +462,7 @@ def observe_conversion(convert) -> dict:
 
 def observe(convert) -> dict:
     return {"types": observe_types(), "assignments": observe_assignments(), "attributes": observe_attributes(),
-            "conversion": observe_conversion(convert)}
+            "pickle": observe_pickle(), "conversion": observe_conversion(convert)}
 
 
 # The ROS packages whose files decide a message class's behaviour, and rosbridge's converter.
@@ -415,6 +477,7 @@ def provenance() -> dict:
     import os
     import platform
     from ament_index_python.packages import get_package_share_directory
+    from rosidl_generator_py.generate_py_impl import SPECIAL_NESTED_BASIC_TYPES
 
     def run(*command):
         return subprocess.run(command, capture_output=True, text=True, check=False)
@@ -437,6 +500,7 @@ def provenance() -> dict:
         "python": platform.python_version(),
         "numpy": numpy.__version__,
         "ROS_PYTHON_CHECK_FIELDS": os.environ.get("ROS_PYTHON_CHECK_FIELDS"),
+        "special_nested_basic_types": SPECIAL_NESTED_BASIC_TYPES,
         "definitions_sha256": definitions,
     }
 
@@ -447,8 +511,20 @@ def _observe_reference() -> None:
     print(json.dumps({"provenance": provenance(), "observations": observe(message_conversion)}))
 
 
+def dirty_outside_fixtures(repo: Path) -> list[str]:
+    """What ``git status`` reports changed or untracked in ``repo`` outside ``native/tests/fixtures/``."""
+    status = subprocess.run(["git", "status", "--porcelain", "--untracked-files=all"], cwd=repo,
+                            capture_output=True, text=True, check=True)
+    fixtures = FIXTURES.relative_to(REPO).as_posix() + "/"
+    return sorted(line[3:] for line in status.stdout.splitlines() if not line[3:].startswith(fixtures))
+
+
 def record(image: str, out: Path) -> None:
-    """Run the scenario in the local ``image`` (never pulled) and write the fixture."""
+    """Run the scenario in the local ``image`` (never pulled) and write the fixture, from committed code only
+    (Appendix 1 A6: the tree may differ from its commit in the fixtures alone)."""
+    dirty = dirty_outside_fixtures(REPO)
+    if dirty:
+        raise SystemExit("commit first: the tree differs outside the fixtures in " + ", ".join(dirty))
     inspected = subprocess.run(["docker", "image", "inspect", image], capture_output=True, text=True, check=False)
     if inspected.returncode != 0:
         raise SystemExit(f"{image} is not a local image: this recorder never pulls ({inspected.stderr.strip()})")

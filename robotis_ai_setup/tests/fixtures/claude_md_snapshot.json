@@ -795,12 +795,12 @@
     "7ef463d70baa9b08",
     "a08e59354a3d10cc",
     "3b238e7082067da6",
-    "3e8e09f211462ea0",
+    "886696d0b5ad853b",
     "2dda0787206680c3",
     "50adcdfd3b993370",
     "7d36739f680df9de",
-    "55c0e82e92bb30ad",
-    "54b33dd180c00c31",
+    "87a63a01ee74fcfc",
+    "d80a00f12ce88d67",
     "8352024073508633"
    ]
   },
@@ -2478,6 +2478,13 @@
     ".claude/rules/native-engine.md: new file",
     ".claude/rules/react-app-core.md: mentions added ['native/engine/edubotics_idl/build.py']",
     "CLAUDE.md: 0 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-13",
+   "reason": "C4-03 fix round: native-engine.md states what real ROS does with a mistyped field (rclpy 7.1.4 aborts on apt-built types, corrupts colcon-built ones; never converts) instead of implying the copy converts it (B-1); the interface path comes from edubotics_sources.py::INTERFACES (B-3); export registers each type's module so pickle and __module__ work (B-2); --record refuses a dirty tree and the canonical reference is pinned (B-6)",
+   "changes": [
+    ".claude/rules/native-engine.md: 3 line(s) removed or changed, 3 added or changed (see git diff)"
    ]
   }
  ]

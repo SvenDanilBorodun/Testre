@@ -24,11 +24,13 @@ import ast
 import hashlib
 import importlib.util
 import json
+import math
 from pathlib import Path
 import re
 import subprocess
 import sys
 import threading
+import time
 
 import pytest
 
@@ -67,7 +69,12 @@ CPYTHON_TEXTS = {
 }
 # Definitions whose text moved on after the reference image was built: type key -> why (none today).
 CHANGED_SINCE_REFERENCE: dict[str, str] = {}
+# Appendix 1 A6's reference: the released 2.41.11 amd64 server image. Held here until C4-04's REFERENCE_IMAGE and
+# record_reference.sh take r20 over.
+CANONICAL_REFERENCE = ("ghcr.io/svendanilborodun/physical-ai-server"
+                       "@sha256:5efe0cc2caf63bf799ab0f12595098996cadfbc6a76bc463a65295a04c64308c")
 CHILD_TIMEOUT_S = 120   # a child measured 0.1 s on a workstation: far above twice any runner's worst case
+BUILD_DELAY_S = 0.2     # far longer than eight threads take to leave a barrier, even on a loaded runner
 
 
 @pytest.fixture(scope="module")
@@ -119,6 +126,15 @@ def test_the_engine_builds_what_colcon_builds():
     on_disk = sorted(p.relative_to(build.INTERFACES_DIR).as_posix() for kind in ("msg", "srv")
                      for p in (build.INTERFACES_DIR / kind).glob(f"*.{kind}"))
     assert listed and listed == on_disk
+
+
+@pytest.mark.depsfree
+def test_the_interfaces_directory_comes_from_the_sources_table():
+    """C7-06's move and the packaging change ``edubotics_sources.py`` alone (its docstring's rule)."""
+    assert build.INTERFACES_DIR == Path(edubotics_sources.abspath(edubotics_sources.INTERFACES))
+    assert (build.INTERFACES_DIR / "CMakeLists.txt").is_file()
+    for module in (ENGINE / "edubotics_idl").glob("*.py"):
+        assert "physical_ai_tools" not in module.read_text(encoding="utf-8"), module.name
 
 
 def _imported_types() -> set[str]:
@@ -187,7 +203,7 @@ def test_the_reference_recording_is_clean():
     fixture = json.loads(FIXTURE.read_text(encoding="utf-8"))
     provenance = fixture["provenance"]
     assert fixture["image"]["architecture"] == "amd64"
-    assert "@sha256:" in fixture["image"]["ref"] and fixture["image"]["ref"] in fixture["image"]["repo_digests"]
+    assert fixture["image"]["ref"] == CANONICAL_REFERENCE and CANONICAL_REFERENCE in fixture["image"]["repo_digests"]
     assert "ros-jazzy-rclpy 7.1.4-1noble.20250623.172252" in provenance["ros_packages"]
     assert provenance["dpkg_verify"] == {"exit": 0, "lines": []}, "a later layer changed a ROS message package"
     assert provenance["apt_ros_package_changes"] == []
@@ -273,12 +289,15 @@ uint8 TOP = 255
 int8 LOW = -128
 bool ON = 1
 bool OFF = FALSE
+uint16 HEX = 0x10
 int32\tx
 float32[] samples     # unbounded
 float64[36] grid
 string[]  names
 bool flag true
 float64 w 1
+float32 wild nan
+float64 far -inf
 Inner inner
 std_msgs/Header header
 Inner[] inners
@@ -291,7 +310,7 @@ def test_the_parser_reads_the_grammar_the_repo_uses():
     spec = parser.parse_message("pkg_a", "Thing", GRAMMAR)
     assert [(c.name, c.type, c.value) for c in spec.constants] == [
         ("READY", "uint8", 0), ("BUSY", "uint8", 7), ("TOP", "uint8", 255), ("LOW", "int8", -128),
-        ("ON", "boolean", True), ("OFF", "boolean", False)]
+        ("ON", "boolean", True), ("OFF", "boolean", False), ("HEX", "uint16", 16)]
     assert [(f.name, f.type.rosidl(), f.has_default, f.default) for f in spec.fields] == [
         ("x", "int32", False, None),
         ("samples", "sequence<float>", False, None),
@@ -299,11 +318,13 @@ def test_the_parser_reads_the_grammar_the_repo_uses():
         ("names", "sequence<string>", False, None),
         ("flag", "boolean", True, True),
         ("w", "double", True, 1.0),
+        ("wild", "float", True, spec.fields[6].default),
+        ("far", "double", True, float("-inf")),
         ("inner", "pkg_a/Inner", False, None),
         ("header", "std_msgs/Header", False, None),
         ("inners", "sequence<pkg_a/Inner>", False, None),
     ]
-    assert type(spec.fields[5].default) is float
+    assert type(spec.fields[5].default) is float and math.isnan(spec.fields[6].default)
     service = parser.parse_service("pkg_a", "Do", "int32 a\n---\nbool ok\n")
     assert (service.request.name, service.response.name) == ("Do_Request", "Do_Response")
     assert [f.name for f in service.request.fields] == ["a"] and [f.name for f in service.response.fields] == ["ok"]
@@ -374,28 +395,40 @@ def test_the_registry_refuses_a_missing_nested_type(tmp_path):
 
 
 @pytest.mark.depsfree
-def test_a_type_first_used_from_many_threads_is_one_class():
-    """A second class object of one type would fail every ``isinstance`` against the first (the sensor, studio
-    and executor threads all build messages)."""
-    interval = sys.getswitchinterval()
-    sys.setswitchinterval(1e-6)   # hand the GIL over between bytecodes, so an unlocked build interleaves
-    try:
-        for _ in range(20):
-            registry = build.Registry({"std_msgs": build.STD_DIR / "std_msgs"})
-            barrier = threading.Barrier(8)
-            seen = []
+def test_a_type_missing_two_packages_down_is_refused_too(tmp_path):
+    """``pkg_a/Outer`` nests ``pkg_b/Middle``, which exists and nests the missing ``pkg_b/Missing``."""
+    for package, name, text in (("pkg_a", "Outer", "pkg_b/Middle middle\n"), ("pkg_b", "Middle", "Missing inner\n")):
+        (tmp_path / package / "msg").mkdir(parents=True)
+        (tmp_path / package / "msg" / f"{name}.msg").write_text(text, encoding="utf-8")
+    registry = build.Registry({"pkg_a": tmp_path / "pkg_a", "pkg_b": tmp_path / "pkg_b"})
+    with pytest.raises(IdlError, match="unknown type pkg_b/msg/Missing"):
+        registry.interfaces("pkg_a", "msg")
 
-            def first_use():
-                barrier.wait()
-                seen.append(registry.message("std_msgs", "String"))
-            threads = [threading.Thread(target=first_use) for _ in range(8)]
-            for thread in threads:
-                thread.start()
-            for thread in threads:
-                thread.join()
-            assert len(seen) == 8 and len({id(cls) for cls in seen}) == 1
-    finally:
-        sys.setswitchinterval(interval)
+
+@pytest.mark.depsfree
+def test_a_type_first_used_from_many_threads_is_one_class(monkeypatch):
+    """A second class object of one type would fail every ``isinstance`` against the first (the sensor, studio
+    and executor threads all build messages). Each build is slowed to BUILD_DELAY_S, so eight threads released
+    together overlap it on any runner: with the lock one builds and seven wait."""
+    build_class = build.message_class
+
+    def slow_build(*args):
+        time.sleep(BUILD_DELAY_S)
+        return build_class(*args)
+    monkeypatch.setattr(build, "message_class", slow_build)
+    registry = build.Registry({"std_msgs": build.STD_DIR / "std_msgs"})
+    barrier = threading.Barrier(8)
+    seen = []
+
+    def first_use():
+        barrier.wait()
+        seen.append(registry.message("std_msgs", "String"))
+    threads = [threading.Thread(target=first_use) for _ in range(8)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=CHILD_TIMEOUT_S)
+    assert len(seen) == 8 and len({id(cls) for cls in seen}) == 1
 
 
 @pytest.mark.stack
@@ -417,6 +450,80 @@ def test_every_shim_package_serves_its_definitions_and_nothing_else():
     served = json.loads(result.stdout)
     for module in modules:
         assert served[module] == build.REGISTRY.names(*module.split("."))
+
+
+PICKLE_CHILD = """\
+import importlib, json, pickle, sys
+sys.path[:0] = sys.argv[1:3]
+from nav_msgs.msg import Odometry
+from physical_ai_interfaces.msg import TaskInfo, TaskStatus
+from physical_ai_interfaces.srv import GetObjectCatalog, SendCommand
+from sensor_msgs.msg import JointState
+from trajectory_msgs.msg import JointTrajectory, JointTrajectoryPoint
+messages = {
+    "message": JointState(name=["a"], position=[1.0, 2.5]),
+    "nested message": TaskStatus(task_info=TaskInfo(fps=30, tags=["t"])),
+    "message list": JointTrajectory(points=[JointTrajectoryPoint(positions=[1.0])]),
+    "service request": SendCommand.Request(command=1, task_info=TaskInfo(private_mode=False)),
+    "service response": GetObjectCatalog.Response(type_names=["a"], object_height_m=[0.1]),
+    "fixed arrays": Odometry(),
+}
+out = {}
+for label, message in messages.items():
+    restored = pickle.loads(pickle.dumps(message))
+    module = importlib.import_module(type(message).__module__)
+    out[label] = [restored == message, type(restored) is type(message),
+                  getattr(module, type(message).__name__) is type(message)]
+print(json.dumps(out))
+"""
+
+
+@pytest.mark.stack
+def test_messages_pickle_and_their_modules_import_like_rclpy():
+    """rclpy's classes live in ``<pkg>.<kind>._<snake_name>``: pickle finds them there, so the engine's must too
+    (the server package pickles no message today; its workers pass dicts and JSON)."""
+    result = subprocess.run([sys.executable, "-c", PICKLE_CHILD, str(COMPAT), str(ENGINE)],
+                            capture_output=True, text=True, timeout=CHILD_TIMEOUT_S, check=False)
+    assert result.returncode == 0, result.stderr[-2000:]
+    assert json.loads(result.stdout) == {label: [True, True, True] for label in (
+        "message", "nested message", "message list", "service request", "service response", "fixed arrays")}
+
+
+@pytest.mark.depsfree
+def test_the_type_codes_and_dtypes_are_rosidls():
+    """``rosidl_generator_py``'s table, recorded in the reference image (on Windows 'l' would be 32 bits)."""
+    table = json.loads(FIXTURE.read_text(encoding="utf-8"))["provenance"]["special_nested_basic_types"]
+    assert build.TYPE_CODES == {name: entry["type_code"] for name, entry in table.items()}
+    assert {name: f"numpy.{dtype}" for name, dtype in build.DTYPES.items()} == {
+        name: entry["dtype"] for name, entry in table.items()}
+
+
+@pytest.mark.stack
+def test_record_refuses_a_dirty_tree_outside_the_fixtures(tmp_path):
+    """Appendix 1 A6: a recording comes from committed code; only the fixtures may differ."""
+    sys.path.insert(0, str(SCENARIOS))
+    try:
+        import r20_message_field_types as r20
+    finally:
+        sys.path.remove(str(SCENARIOS))
+
+    def git(*args):
+        subprocess.run(["git", "-c", "user.email=t@example.invalid", "-c", "user.name=t", *args], cwd=tmp_path,
+                       check=True, capture_output=True, timeout=CHILD_TIMEOUT_S)
+    fixtures = tmp_path / "native" / "tests" / "fixtures"
+    fixtures.mkdir(parents=True)
+    (fixtures / "old.json").write_text("{}", encoding="utf-8")
+    (tmp_path / "code.py").write_text("", encoding="utf-8")
+    git("init", "-q")
+    git("add", "-A")
+    git("commit", "-q", "-m", "base")
+    assert r20.dirty_outside_fixtures(tmp_path) == []
+    (fixtures / "old.json").write_text("[]", encoding="utf-8")
+    (fixtures / "new.json").write_text("{}", encoding="utf-8")
+    assert r20.dirty_outside_fixtures(tmp_path) == []
+    (tmp_path / "code.py").write_text("x = 1\n", encoding="utf-8")
+    (tmp_path / "stray.txt").write_text("", encoding="utf-8")
+    assert r20.dirty_outside_fixtures(tmp_path) == ["code.py", "stray.txt"]
 
 
 def _engine_observations() -> dict:

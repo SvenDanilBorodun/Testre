@@ -24,8 +24,9 @@ watchdog latch while the engine has been silent half the window is reported ``en
 
 **Teleop** (OFF → PREPARED → ON → LOST; ``teleop.py`` holds the rules). ``teleop_prepare``: without a leader it answers
 ``leader_absent`` at once and reads nothing (owner R6); else the leader's fingerprint (read-only, never repaired),
-then ``PREPARE_READS`` readings at the relay's period, the stillness estimate and the range check against the
-handover bound → PREPARED, the leader read ≈ 100 Hz from then on (``I_LEADER``) and no setpoint. ``teleop_on``:
+then ``PREPARE_READS`` readings at the relay's period, the stillness estimate and the range check (every reading
+within ``LEADER_RANGE_MARGIN_TICKS`` of the follower's window, the last within the handover bound) → PREPARED, the
+leader read ≈ 100 Hz from then on (``I_LEADER``) and no setpoint. ``teleop_on``:
 a PREPARE at most 10 s old (``teleop_prepare_stale``), a whole follower STATE (``busy``) and a whole leader sample
 (``leader_lost``) at most 50 ms old, every joint — the claw included — within the bound of the mapped leader
 (``teleop_not_synced``, ``detail`` the first joint), then the board's MODE TELEOP → ON: every relay read sends one
@@ -36,7 +37,10 @@ engine's setpoints never reach the board while teleop is PREPARED or ON, while a
 the newest STATE says TELEOP: the relay owns them. ``teleop_off``, a MODE HOLD, a STOP or a TORQUE_OFF from the
 engine end it OFF. Every latch set while PREPARED or ON that was not set at PREPARE (a bit cleared since counts as
 new) ends it LOST with that latch's code (no automatic resume, ever); so do a board restart (``restart_hold``),
-the board link leaving ``ok`` (``link_lost``), the leader's port failing (``leader_lost``) and the engine's silence (``engine_silent``). Recovery is the engine's: CLEAR_LATCH, PREPARE, the
+the board link leaving ``ok`` (``link_lost``), the leader's port failing (``leader_lost``), the engine's silence
+(``engine_silent``) and a whole leader reading with a joint more than ``LEADER_RANGE_MARGIN_TICKS`` (10°) past the
+follower's window (``leader_out_of_range``, owner decision A: nothing is sent for it, and the joint rides an arm-link
+``I_EVENT`` of that code, since ``I_TELEOP_STATE`` has no detail). Recovery is the engine's: CLEAR_LATCH, PREPARE, the
 sync glide (a ``traj`` of purpose ``sync_glide``: a JUMP under the board client's motion epoch, which ends a rail
 message in flight ``superseded``), ``teleop_on``.
 
@@ -166,7 +170,6 @@ class ArmLink:
         self._leader_lock = threading.Lock()  # one leader transaction at a time (PREPARE, a relay read)
         self._leader_state = "absent"
         self._leader_reading = None         # (t_ns, action_q or None, ok_mask) of the newest relay read
-        self._leader_map = mapping.ContinuousMap()   # continuous per session (reset at PREPARE); under _leader_lock
         self._leader_seq = 0
         # teleop
         self.teleop_state = T.OFF
@@ -543,11 +546,14 @@ class ArmLink:
         log.info("teleop %s (%s)", state, code)
         self._send_teleop_state()
 
-    def _lose(self, code: str) -> None:
-        """PREPARED or ON ends LOST with ``code``; the first cause wins (one lock hold: check and set)."""
+    def _lose(self, code: str) -> bool:
+        """PREPARED or ON ends LOST with ``code``; the first cause wins (one lock hold: check and set). True when this
+        call ended it."""
         with self._lock:
             if self.teleop_state in T.RELAYING:
                 self._set_teleop(T.LOST, code)
+                return True
+        return False
 
     def _send_teleop_state(self) -> None:
         if not self._session:
@@ -590,16 +596,22 @@ class ArmLink:
             return                                        # PREPARE holds the bus
         try:
             sample = L.sample(link.bus, self._clock)
-            action = self._leader_map.follower_radians(sample.ticks)
         except OSError as exc:
             self._leader_lost(exc)
             return
         finally:
             self._leader_lock.release()
+        ticks = mapping.follower_ticks(sample.ticks)
+        action = mapping.radians(ticks)
+        beyond = 0 if ticks is None else T.beyond_margin_joint(ticks)
+        if beyond and self._lose("leader_out_of_range"):
+            # I_TELEOP_STATE has no detail: the joint rides an arm-link event, as a latch's joints ride the board's.
+            self.outbound.put("I_EVENT", ipc.armlink_event("leader_out_of_range", sample.arrival_mono_ns,
+                                                           joint_mask=1 << (beyond - 1)))
         self._publish_leader(sample, action)
         with self._lock:
             if self.teleop_state != T.ON or action is None or self.engine_silent(sample.arrival_mono_ns):
-                return
+                return                                    # a reading beyond the margin has just ended it
             client = self._client
             if client is None:
                 return
@@ -894,8 +906,7 @@ class ArmLink:
         with self._leader_lock:
             try:
                 verdict = L.fingerprint(link.bus)
-                readings, times, last = [], [], None
-                self._leader_map.reset()        # a session starts from the window-centre rule
+                readings, times, last, beyond = [], [], None, 0
                 if verdict.code == "ok":
                     start = self._clock.monotonic_ns()
                     for i in range(T.PREPARE_READS):
@@ -903,13 +914,15 @@ class ArmLink:
                         if wait > 0:
                             self._sleep(wait / _NS_PER_S)
                         last = L.sample(link.bus, self._clock)
-                        action = self._leader_map.follower_radians(last.ticks)
+                        ticks = mapping.follower_ticks(last.ticks)
+                        action = mapping.radians(ticks)
                         self._publish_leader(last, action)
                         if action is None:
                             missing = next(sid for sid, t in zip(L.LEADER_IDS, last.ticks) if t is None)
                             verdict = L.LeaderVerdict("leader_fingerprint", "read_failed", missing,
                                                       spec.STS_REGISTERS["PRESENT_POSITION"][0])
                             break
+                        beyond = beyond or T.beyond_margin_joint(ticks)
                         readings.append(action)
                         times.append((last.request_mono_ns + last.arrival_mono_ns) / 2e9)
             except OSError as exc:
@@ -931,7 +944,7 @@ class ArmLink:
             state_q(state.fields), (now - state.arrival_mono_ns) / _NS_PER_S)
         prep = ipc.encode_prepare(follower_q, action, follower_age, (now - last.arrival_mono_ns) / _NS_PER_S, True,
                                   speed)
-        joint = L.out_of_range_joint(action, bound)
+        joint = beyond or L.out_of_range_joint(action, bound)       # a reading past the margin, else the bound
         if joint:
             return Reply("leader_out_of_range", joint, prep, {"joint": joint})
         with self._lock:

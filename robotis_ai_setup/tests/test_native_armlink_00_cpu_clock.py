@@ -8,9 +8,10 @@ Acceptance 6 judges CPU time, not wall time: the wall clock of the same tests re
 native partition and 84.6 s beside a parallel job (verification of B14, round 2), while the CPU they use does not
 depend on what else the machine runs. This module — ``00`` in its name makes it the first arm-link module in
 discover's sorted order — puts a clock on THIS run's result object: for every test from here on, the CPU time of
-the test process (``time.process_time()``, every thread) and of the children it reaped (``RUSAGE_CHILDREN``),
-under ``result.<CPU_ATTR>[test id]``. ``test_native_armlink_zz_suite_time`` (the last one) judges the totals. Only
-the result object of this run is touched; nothing global.
+the test process (``time.process_time()``, every thread), of the children it reaped (``RUSAGE_CHILDREN``) and its
+wall time (``time.perf_counter()``; reported and held only to a loose ceiling), under ``result.<CPU_ATTR>[test id]``.
+``test_native_armlink_zz_suite_time`` (the last one) judges the totals. Only the result object of this run is
+touched; nothing global.
 """
 
 from __future__ import annotations
@@ -35,7 +36,8 @@ def children_cpu_s() -> float:
 
 
 def install(result) -> None:
-    """Record ``(own CPU s, children's CPU s)`` per test on ``result`` from the next test on (once per result)."""
+    """Record ``(own CPU s, children's CPU s, wall s)`` per test on ``result`` from the next test on (once per
+    result)."""
     if result is None or hasattr(result, CPU_ATTR):
         return
     times = {}
@@ -44,14 +46,15 @@ def install(result) -> None:
     started = {}
 
     def start(test):
-        started[test.id()] = (time.process_time(), children_cpu_s())
+        started[test.id()] = (time.process_time(), children_cpu_s(), time.perf_counter())
         own_start(test)
 
     def stop(test):
         own_stop(test)
         begun = started.pop(test.id(), None)
         if begun is not None:
-            times[test.id()] = (time.process_time() - begun[0], children_cpu_s() - begun[1])
+            times[test.id()] = (time.process_time() - begun[0], children_cpu_s() - begun[1],
+                                time.perf_counter() - begun[2])
 
     result.startTest, result.stopTest = start, stop
 
@@ -76,9 +79,10 @@ class CpuClock(unittest.TestCase):
         Burn("test_burn").run(result)
         recorded = getattr(result, CPU_ATTR)
         self.assertEqual(len(recorded), 1)
-        own, children = next(iter(recorded.values()))
+        own, children, wall = next(iter(recorded.values()))
         self.assertGreaterEqual(own, 0.05)
         self.assertGreaterEqual(children, 0.0)
+        self.assertGreaterEqual(wall, 0.05, "one thread's 50 ms of CPU take at least 50 ms of wall time")
 
 
 if __name__ == "__main__":

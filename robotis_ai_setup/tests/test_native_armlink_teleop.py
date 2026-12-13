@@ -40,7 +40,11 @@ import hostbuild  # noqa: E402
 from edubotics_armlink import __main__ as armlink_main  # noqa: E402
 from edubotics_armlink import client as C  # noqa: E402
 from edubotics_armlink import ipc  # noqa: E402
+from edubotics_armlink import leader_bus as lb  # noqa: E402
+from edubotics_armlink import link as K  # noqa: E402
 from edubotics_armlink import teleop  # noqa: E402
+from edubotics_armlink.discovery import LeaderLink  # noqa: E402
+from edubotics_armlink.transport import Transport  # noqa: E402
 from edubotics_boardproto import arm_spec_gen as spec  # noqa: E402
 from edubotics_boardproto import texts_de  # noqa: E402
 from edubotics_devboard import feetech_sim as fs  # noqa: E402
@@ -264,135 +268,339 @@ class RelayAtTheSeam(RigCase):
         self.assertEqual(rig.teleop_state(), ("on", "ok"))
 
 
-class ContinuousLeader(RigCase):
-    """Every joint of the leader turned through ±180° during TELEOP (verification of B14, round 2): the relayed goal
-    never jumps — it follows to the window end, stays there while the leader is past it, and follows again on the way
-    back; teleop stays ON and nothing latches. A gap in the relay's reads inside a session (a stall, shorter than the
-    board's 1 s stream watchdog) never re-centres the map (the coordinator's decision): only PREPARE does. (Both signs:
+NINE_DEG = round(9 / 360 * 4096)                       # 102 ticks: inside the owner's 10° margin (decision A)
+ELEVEN_DEG = round(11 / 360 * 4096)                    # 125 ticks: beyond it
+STEP = 40                                              # ticks per 20 ms walk step: 3 rad/s
+
+
+def command_end(joint, high, sign=1):
+    """The command tick the follower-window clamp holds at the window's high (or low) TICK end."""
+    ends = sorted(TR.convert.rad_to_command_tick(q, sign) for q in TR.convert.JOINT_LIMITS_RAD[joint])
+    return ends[1] if high else ends[0]
+
+
+class LeaderGlitch(fs.Rule):
+    """The next SYNC_READs read ``values`` in turn on leader joint ``joint`` (0-based), then ``back``, then the rule
+    rests: a corrupt reading the bus accepted (the STS checksum is an 8-bit sum)."""
+
+    def __init__(self, joint, values, back):
+        self.joint, self.values, self.back = joint, list(values), back
+        self.reads = 0
+
+    def on_packet(self, sim, pkt):
+        if pkt.instr != fs.SYNC_READ or self.reads > len(self.values):
+            return False
+        servo = sim.servo(spec.LEADER_SERVO_IDS[self.joint])
+        servo.p = (self.values[self.reads] if self.reads < len(self.values) else self.back) % 4096
+        servo.w = 0.0
+        self.reads += 1
+        return False
+
+
+class LeaderRange(RigCase):
+    """The leader's range end to end (owner decision A, 2026-12-13): every whole leader reading is mapped on its own;
+    up to 10° past a window end the relay follows it and the clamp holds the end, beyond 10° teleop ends LOST
+    ``leader_out_of_range`` with the joint on an arm-link event and nothing is sent for that reading; CLEAR_LATCH,
+    PREPARE and the sync glide bring it back. The verifier's probes against round 2's continuous map — a flick between
+    the end stops during a stall, partial reads while turning, glitches, ±180° on joints 1 and 5 — each end exactly
+    right or LOST, never with a sweep to the opposite end and never silently ON. (Both signs: ``RelayBothSigns`` and
     the leader module.)"""
 
-    STEP = 80                                                 # ticks per 20 ms: 6.1 rad/s
-    TURN = 2560                                               # ticks: 225°, a multiple of STEP
-
-    def test_every_joint_through_half_a_turn_and_back(self):
-        rig = self.rig()
-        self.assertTrue(rig.activate_teleop().ok)
-        pose = TR.ticks_of(POSE)
-        for joint in range(6):
-            with self.subTest(joint=joint + 1):
-                lo_q, hi_q = spec.JOINT_LIMITS_RAD[joint]
-                ends = sorted(TR.convert.rad_to_command_tick(q, TR.convert.JOINT_SIGNS[joint]) for q in (lo_q, hi_q))
-                t = rig.now_s()
-                path = list(range(0, self.TURN + 1, self.STEP)) + \
-                    list(range(self.TURN, -self.TURN - 1, -self.STEP)) + list(range(-self.TURN, 1, self.STEP))
-                far = {}
-                for k in path:
-                    ticks = list(pose)
-                    ticks[joint] = (pose[joint] + k) % 4096
-                    rig.set_leader_ticks(ticks)
-                    rig.run_for(0.02)
-                    if abs(k) == self.TURN:
-                        far[k] = rig.board_frames("SETPOINT")[-1][1]["tick"][joint]
-                rig.run_for(0.05)
-                goals = [f["tick"][joint] for _t, f in rig.board_frames("SETPOINT", since_s=t)]
-                steps = [abs(b - a) for a, b in zip(goals, goals[1:])]
-                self.assertLessEqual(max(steps), self.STEP, "the goal never jumps")
-                self.assertEqual((far[-self.TURN], far[self.TURN]), (ends[0], ends[1]), "held at the window ends")
-                self.assertEqual(goals[-1], TR.convert.command_ticks(POSE)[joint], "and follows back")
-                self.assertEqual(rig.teleop_state(), ("on", "ok"))
-                self.assertEqual(rig.latch_mask(), 0)
-
-    def _turned_past_the_end(self, rig, degrees=225):
-        """Joint 1 turned continuously to ``degrees`` from its pose (past +180°: the goal held at the window end)."""
+    def _set(self, rig, joint, tick):
+        """The leader at POSE but ``joint`` at ``tick`` (unwrapped)."""
         ticks = TR.ticks_of(POSE)
-        start = ticks[0]
-        turn = round(degrees / 360 * 4096)
-        for k in list(range(0, turn, self.STEP)) + [turn]:
-            ticks[0] = (start + k) % 4096
-            rig.set_leader_ticks(ticks)
-            rig.run_for(0.02)
-        return ticks, start + turn
-
-    def _stall(self, rig, seconds):
-        rig.relay_paused = True                                # no leader read, no setpoint: a relay stall
-        rig.run_for(seconds)
-        rig.relay_paused = False
-
-    def test_a_gap_within_a_session_keeps_continuity(self):
-        # The leader moves on during each gap, less than half a turn: the first reading after it continues from the
-        # last one before it, past +180°, never re-centred. One session, three gaps.
-        rig = self.rig()
-        self.assertTrue(rig.activate_teleop().ok)
-        ticks, unwrapped = self._turned_past_the_end(rig)
-        for gap_s in (0.060, 0.300, 0.900):
-            with self.subTest(gap_ms=gap_s * 1000):
-                rig.relay_paused = True
-                rig.run_for(gap_s / 2)
-                unwrapped += 300                                 # 26° further while nothing reads
-                ticks[0] = unwrapped % 4096
-                rig.set_leader_ticks(ticks)
-                rig.run_for(gap_s / 2)
-                leaders = len(rig.leaders)
-                rig.relay_paused = False
-                rig.run_for(0.05)
-                after = rig.leaders[leaders].action_rad[0]
-                self.assertAlmostEqual(after, TR.convert.tick_to_rad(unwrapped, 1), places=9)
-                self.assertEqual(rig.teleop_state(), ("on", "ok"))
-
-    def test_a_stall_with_the_leader_past_half_a_turn_never_sweeps(self):
-        # The case a re-centring would get wrong: the leader 225° from its window centre, a stall, the next reading —
-        # re-centred it would be −135° and the goal would sweep to the OTHER window end. 0.97 s is the longest stall a
-        # session survives (the board's stream watchdog ends it at 1 s), so no re-centring threshold can hide below it.
-        rig = self.rig()
-        self.assertTrue(rig.activate_teleop().ok)
-        self._turned_past_the_end(rig)
-        end = rig.goal_ticks()[0]
-        self.assertEqual(end, TR.convert.command_ticks([math.pi] * 6)[0], "held at the +90° end")
-        for gap_s in (0.200, 0.900, 0.970):                     # one session, three stalls
-            with self.subTest(gap_ms=gap_s * 1000):
-                t = rig.now_s()
-                self._stall(rig, gap_s)
-                rig.run_for(0.3)
-                self.assertEqual({f["tick"][0] for _t, f in rig.board_frames("SETPOINT", since_s=t)}, {end})
-                self.assertEqual(min(tk for _t, sid, tk in rig.goal_writes() if sid == 1 and _t / 1e6 >= t), end)
-                self.assertEqual(rig.teleop_state(), ("on", "ok"))
-
-    def test_more_than_half_a_turn_inside_one_gap_holds_an_end(self):
-        # The one case no rule can see: during one stall the hand turns the joint more than half a turn (225° → 25°,
-        # 200° back). The reading is taken the short way (385°), so the goal stays at the window end it held: a still
-        # mismatch the student sees, never a sweep to the opposite end.
-        rig = self.rig()
-        self.assertTrue(rig.activate_teleop().ok)
-        ticks, unwrapped = self._turned_past_the_end(rig)
-        end = rig.goal_ticks()[0]
-        rig.relay_paused = True
-        rig.run_for(0.1)
-        ticks[0] = (unwrapped - round(200 / 360 * 4096)) % 4096
+        ticks[joint] = tick % 4096                       # what a single-turn servo reads
         rig.set_leader_ticks(ticks)
-        t = rig.now_s()
-        rig.run_for(0.2)
-        rig.relay_paused = False
-        rig.run_for(0.3)
-        self.assertEqual({f["tick"][0] for _t, f in rig.board_frames("SETPOINT", since_s=t)}, {end})
-        self.assertGreater(rig.leaders[-1].action_rad[0], math.pi)
 
-    def test_prepare_starts_from_the_window_centre(self):
-        # A session turned past +180° on joint 1 ends; the next PREPARE takes the leader by the window-centre rule
-        # again (here 225° turns into −135°: beyond the window, so leader_out_of_range), never the old session's.
-        rig = self.rig()
-        self.assertTrue(rig.activate_teleop().ok)
-        ticks = TR.ticks_of(POSE)
-        start = ticks[0]
-        for k in range(0, self.TURN + 1, self.STEP):
-            ticks[0] = (start + k) % 4096
-            rig.set_leader_ticks(ticks)
+    def _walk(self, rig, joint, start, stop):
+        """The leader's ``joint`` moved by hand from ``start`` to ``stop`` (unwrapped ticks), STEP per 20 ms."""
+        step = STEP if stop > start else -STEP
+        for tick in list(range(start, stop, step)) + [stop]:
+            self._set(rig, joint, tick)
             rig.run_for(0.02)
-        self.assertGreater(rig.leaders[-1].action_rad[0], math.pi, "continuous within the session")
-        self.assertTrue(rig.engine.teleop_off().ok)
-        prep = rig.engine.teleop_prepare()
-        self.assertEqual(prep.code, "leader_out_of_range")
-        self.assertAlmostEqual(prep.leader_action_q[0], TR.convert.tick_to_rad(ticks[0], 1), places=9)
-        self.assertLess(prep.leader_action_q[0], 0)
+
+    def assertLostBeyond(self, rig, joint, since_s, sent_before):
+        """Teleop ended LOST ``leader_out_of_range`` naming ``joint`` on an arm-link event, and the relay sent nothing
+        since the reading (``sent_before``: its setpoint count then)."""
+        self.assertEqual(rig.teleop_state(), ("lost", "leader_out_of_range"))
+        events = [e for e in rig.events if e.code == "leader_out_of_range" and e.arrival_mono_ns / 1e9 >= since_s]
+        self.assertEqual([(e.source, e.joint_mask) for e in events], [("armlink", 1 << joint)])
+        self.assertIn(f"(Gelenk {joint + 1})", events[0].sentence_de)
+        self.assertEqual(rig.link.stats["relay_setpoints"], sent_before, "nothing sent for the reading or after it")
+
+    def _beyond(self, rig, joint, tick):
+        """The leader's ``joint`` set to ``tick`` (beyond the margin): LOST, nothing sent, the goal never moved."""
+        goal = rig.goal_ticks()[joint]
+        t, sent = rig.now_s(), rig.link.stats["relay_setpoints"]
+        self._set(rig, joint, tick)
+        rig.run_for(0.2)
+        self.assertLostBeyond(rig, joint, t, sent)
+        self.assertEqual({f["tick"][joint] for _t, f in rig.board_frames("SETPOINT", since_s=t)} - {goal}, set())
+        self.assertEqual(rig.goal_ticks()[joint], goal)
+
+    def _recover(self, rig):
+        """The engine's recovery: the board's stream watchdog latched teleop_lost; CLEAR_LATCH, PREPARE, the sync glide,
+        teleop_on — and the relay drives the follower again."""
+        self.assertTrue(rig.run_until(lambda: rig.latch_mask() & LATCH["teleop_lost"], limit_s=1.5))
+        self.assertTrue(rig.engine.clear_latch({"teleop_lost"}).ok)
+        rig.set_leader_pose(POSE)
+        self.assertTrue(rig.activate_teleop().ok)
+        self.assertEqual(rig.teleop_state(), ("on", "ok"))
+        t = rig.now_s()
+        rig.set_leader_pose(moved(POSE, 0, 0.2))
+        rig.run_for(0.3)
+        self.assertEqual(rig.board_frames("SETPOINT", since_s=t)[-1][1]["tick"][0],
+                         TR.convert.command_ticks(moved(POSE, 0, 0.2))[0], "the relay drives the follower again")
+
+    def test_each_joint_followed_to_nine_degrees_lost_beyond_eleven(self):
+        for joint, (lo, hi) in enumerate(spec.WINDOWS):
+            with self.subTest(joint=joint + 1):
+                rig = self.rig()
+                self.assertTrue(rig.activate_teleop().ok)
+                for tick, high in ((hi + NINE_DEG, True), (lo - NINE_DEG, False)):
+                    t = rig.now_s()
+                    self._set(rig, joint, tick)
+                    rig.run_for(0.3)
+                    self.assertEqual(rig.board_frames("SETPOINT", since_s=t)[-1][1]["tick"][joint],
+                                     command_end(joint, high), "followed: the clamp holds the window end")
+                    self.assertAlmostEqual(rig.leaders[-1].action_rad[joint], TR.convert.tick_to_rad(tick, 1),
+                                           places=9, msg="the recorded action: the reading, unclamped")
+                    self.assertEqual(rig.teleop_state(), ("on", "ok"))
+                self._set(rig, joint, TR.ticks_of(POSE)[joint])
+                rig.run_for(0.3)
+                self._beyond(rig, joint, hi + ELEVEN_DEG)
+                self._recover(rig)
+                self._beyond(rig, joint, lo - ELEVEN_DEG)
+                self._recover(rig)
+
+    def test_prepared_ends_lost_too(self):
+        rig = prepared_rig(self)
+        t, mode = rig.now_s(), len(rig.board_frames("MODE"))
+        self._set(rig, 5, spec.WINDOWS[5][1] + ELEVEN_DEG)       # the claw
+        rig.run_for(0.2)
+        self.assertLostBeyond(rig, 5, t, 0)
+        self.assertEqual(len(rig.board_frames("MODE")), mode, "the board was never asked for TELEOP")
+        self.assertEqual(rig.engine.teleop_on().code, "teleop_prepare_stale", "the PREPARE is spent")
+        rig.set_leader_pose(POSE)
+        self.assertTrue(rig.activate_teleop().ok, "PREPARE again: nothing on the board to clear")
+
+    def test_prepare_refuses_a_reading_beyond_the_margin(self):
+        lo, hi = spec.WINDOWS[3]
+        for label, tick, glitch, code in (("9° past the last reading", lo - NINE_DEG, None, "ok"),
+                                          ("11° past the last reading", hi + ELEVEN_DEG, None, "leader_out_of_range"),
+                                          ("one reading of 20 11° past", None, lo - ELEVEN_DEG, "leader_out_of_range")):
+            with self.subTest(label):
+                leader = list(POSE)
+                if tick is not None:
+                    leader[3] = TR.convert.tick_to_rad(tick, 1)
+                rig = self.rig(leader_pose=leader)
+                if glitch is not None:
+                    base = TR.ticks_of(POSE)[3]
+                    rig.leader_bus.add_rule(LeaderGlitch(3, [base] * 9 + [glitch], base))
+                prep = rig.engine.teleop_prepare()
+                self.assertEqual(prep.code, code)
+                self.assertEqual(rig.teleop_state(), ("prepared" if code == "ok" else "off", "ok"))
+                if code != "ok":
+                    self.assertEqual(prep.result.detail, 4)
+                    self.assertIn("(Gelenk 4)", prep.result.sentence_de)
+
+    def test_a_flick_between_the_end_stops_during_a_stall(self):
+        # The O4 leader's end stops (window + 3°: joints 1/5 ±93°, joint 4 ±113°) span more than half a turn. A
+        # stop-to-stop flick during a relay stall (shorter than the board's 1 s stream watchdog) is taken as it reads:
+        # the goal lands exactly where the leader is, never at the opposite end, and follows it on.
+        deg = 4096 / 360
+        for joint, start_deg, stop_deg, stall in ((0, -92, 92, 0.40), (3, -112, 80, 0.50), (4, 92, -92, 0.40)):
+            with self.subTest(joint=joint + 1):
+                rig = self.rig()
+                self.assertTrue(rig.activate_teleop().ok)
+                lo, hi = spec.WINDOWS[joint]
+                centre = (lo + hi) // 2
+                start, stop = centre + round(start_deg * deg), centre + round(stop_deg * deg)
+                self._walk(rig, joint, TR.ticks_of(POSE)[joint], start)
+                rig.relay_paused = True
+                rig.run_for(stall / 2)
+                self._set(rig, joint, stop)
+                rig.run_for(stall / 2)
+                rig.relay_paused = False
+                rig.run_for(0.3)
+                expected = TR.convert.command_ticks([TR.convert.tick_to_rad(stop, 1)] * 6)[joint]
+                self.assertEqual(rig.goal_ticks()[joint], expected)
+                self._walk(rig, joint, stop, centre)
+                rig.run_for(0.5)
+                self.assertEqual(rig.goal_ticks()[joint], centre)
+                self.assertAlmostEqual(rig.leaders[-1].action_rad[joint], TR.convert.tick_to_rad(centre, 1), places=9)
+                self.assertEqual((rig.teleop_state(), rig.latch_mask()), (("on", "ok"), 0))
+
+    def test_glitches_end_it_a_jump_within_range_does_not(self):
+        pose = TR.ticks_of(POSE)
+        for label, glitches in (("one reading half a turn off", [pose[0] - 2048]),
+                                ("two big glitches", [pose[0] + 1500, pose[0] + 3000])):
+            with self.subTest(label):
+                rig = self.rig()
+                self.assertTrue(rig.activate_teleop().ok)
+                rig.run_for(0.2)
+                goal, t, sent = rig.goal_ticks()[0], rig.now_s(), rig.link.stats["relay_setpoints"]
+                rig.leader_bus.add_rule(LeaderGlitch(0, glitches, pose[0]))
+                rig.run_for(0.1)
+                self.assertLostBeyond(rig, 0, t, sent)
+                rig.run_for(1.0)
+                self.assertEqual(rig.goal_ticks()[0], goal, "the follower never left the pose")
+                self.assertEqual(rig.teleop_state(), ("lost", "leader_out_of_range"))
+        # The control: a reading 2047 ticks from the last one that lies inside the window is followed — the rule
+        # judges where a reading lies, never how far it jumped.
+        at = 900                                                  # joint 4 near the low end of 796–3300
+        start = list(POSE)
+        start[3] = TR.convert.tick_to_rad(at, 1)
+        rig = self.rig(follower_pose=start, leader_pose=start)
+        self.assertTrue(rig.activate_teleop().ok)
+        rig.run_for(0.2)
+        t = rig.now_s()
+        rig.leader_bus.add_rule(LeaderGlitch(3, [at + 2047], at))
+        rig.run_for(0.3)
+        self.assertIn(at + 2047, {f["tick"][3] for _t, f in rig.board_frames("SETPOINT", since_s=t)})
+        self.assertEqual(rig.board_frames("SETPOINT")[-1][1]["tick"][3], at, "and back")
+        self.assertEqual((rig.teleop_state(), rig.latch_mask()), (("on", "ok"), 0))
+
+    def test_partial_reads_while_turning_end_it(self):
+        # One leader servo silent (servo 14, a flaky cable) while the hand turns joint 5 by 190°: the partial readings
+        # send nothing; the first whole one lies far beyond the window and ends teleop LOST — or the board's 1 s stream
+        # watchdog has ended it already. Never a sweep: the goal never moved.
+        for gap, code in ((0.6, "leader_out_of_range"), (0.9, "leader_out_of_range"), (1.2, "teleop_lost")):
+            with self.subTest(gap_s=gap):
+                rig = self.rig()
+                self.assertTrue(rig.activate_teleop().ok)
+                rig.run_for(0.2)
+                pose = TR.ticks_of(POSE)
+                goal, t = rig.goal_ticks()[4], rig.now_s()
+                rig.leader_bus.set_silent(spec.LEADER_SERVO_IDS[3], True)
+                rig.run_for(gap / 2)
+                self._set(rig, 4, pose[4] + round(190 / 360 * 4096))
+                sent = rig.link.stats["relay_setpoints"]
+                rig.run_for(gap / 2)
+                rig.leader_bus.set_silent(spec.LEADER_SERVO_IDS[3], False)
+                rig.run_for(0.4)
+                self.assertEqual(rig.teleop_state(), ("lost", code))
+                self.assertEqual(rig.link.stats["relay_setpoints"], sent, "nothing sent since the turn")
+                self.assertEqual({f["tick"][4] for _t, f in rig.board_frames("SETPOINT", since_s=t)} - {goal}, set())
+                self.assertEqual(rig.goal_ticks()[4], goal)
+
+    def test_turned_past_half_a_turn_ends_at_the_margin(self):
+        # Joints 1 and 5 turned on towards ±180° and on to 225°, then a run of partial reads (the verifier's
+        # probe_flip_j1_j5 and probe_partial_past_half): teleop ends at the first reading 10° past the window, the goal
+        # held at the window end it followed to — never the other end, nothing sent afterwards.
+        for joint in (0, 4):
+            with self.subTest(joint=joint + 1):
+                rig = self.rig()
+                self.assertTrue(rig.activate_teleop().ok)
+                start = TR.ticks_of(POSE)[joint]
+                hi = spec.WINDOWS[joint][1]
+                for tick in range(start, start + 2561, STEP * 2):              # to 225° from the pose
+                    sent = rig.link.stats["relay_setpoints"]
+                    self._set(rig, joint, tick)
+                    rig.run_for(0.02)
+                    if rig.teleop_state()[0] == "lost":
+                        break
+                self.assertLostBeyond(rig, joint, 0.0, sent)
+                self.assertGreater(tick, hi + teleop.LEADER_RANGE_MARGIN_TICKS)
+                self.assertLessEqual(tick, hi + teleop.LEADER_RANGE_MARGIN_TICKS + STEP * 2)
+                self.assertEqual(rig.goal_ticks()[joint], command_end(joint, True), "held at the window end")
+                t, sent = rig.now_s(), rig.link.stats["relay_setpoints"]
+                rig.leader_bus.set_silent(spec.LEADER_SERVO_IDS[3], True)
+                rig.run_for(0.3)
+                rig.leader_bus.set_silent(spec.LEADER_SERVO_IDS[3], False)
+                self._set(rig, joint, start + 2560)
+                rig.run_for(0.5)
+                self.assertEqual(rig.link.stats["relay_setpoints"], sent)
+                self.assertEqual(rig.board_frames("SETPOINT", since_s=t), [])
+                self.assertEqual(rig.goal_ticks()[joint], command_end(joint, True))
+
+
+class LeaderBusClock:
+    """The injected clock on a simulated leader bus's own time line."""
+
+    def __init__(self, bus):
+        self.bus = bus
+
+    def monotonic_ns(self):
+        return self.bus.clock.now_us * 1000
+
+    def sleep(self, seconds):
+        self.bus.clock.advance(int(round(seconds * 1e6)))
+
+
+class Recorder:
+    """The board client's place in the relay (``setpoint``, ``session``) and the outbound queue's (``put``)."""
+
+    session = None                                          # no board session: the tracker is off
+
+    def __init__(self):
+        self.setpoints, self.out = [], []
+
+    def setpoint(self, fields):
+        self.setpoints.append(fields)
+        return True
+
+    def put(self, name, fields):
+        self.out.append((name, fields))
+
+
+class RelayBothSigns(unittest.TestCase):
+    """The relay's judgement of a leader reading under both joint signs, the follower windows mirrored for −1: the arm
+    link's real ``relay_tick`` reading a simulated leader bus, a recorder in the board client's and the outbound queue's
+    place (the soft board is compiled for sign +1). Every joint, the claw included, both window ends."""
+
+    def _relay(self, ticks):
+        """A relay ON with the leader at ``ticks``: ``(arm link, recorder, read)``."""
+        sim = fs.leader_arm(state="provisioned", present=[t % 4096 for t in ticks])
+        clock = LeaderBusClock(sim)
+        bus = lb.LeaderBus(Transport(sim.serial(timeout=0.01), clock), clock=clock)
+        rec = Recorder()
+        link = K.ArmLink(ipc.in_process_pair(blocking=False)[0], clock=clock)
+        link.outbound = rec
+        link.attach_leader(LeaderLink("leader-sim", bus))
+        link._session, link._client = True, rec                # noqa: SLF001 - a session and a board stood in
+        link._set_teleop(teleop.ON, "ok")                      # noqa: SLF001
+
+        def read(tick_of_joint=None):
+            if tick_of_joint is not None:
+                joint, tick = tick_of_joint
+                sim.force_present(spec.LEADER_SERVO_IDS[joint], tick % 4096)
+            link._last_hb_ns = clock.monotonic_ns()            # noqa: SLF001 - the engine is alive
+            link.relay_tick(clock.monotonic_ns())
+        return link, rec, read
+
+    def test_every_joint_both_signs(self):
+        for sign in (1, -1):
+            windows = spec.WINDOWS if sign == 1 else tuple((4096 - hi, 4096 - lo) for lo, hi in spec.WINDOWS)
+            signs = (sign,) * len(spec.JOINT_SIGNS)
+            with mock.patch.object(TR.convert, "JOINT_SIGNS", signs), mock.patch.object(spec, "WINDOWS", windows):
+                centres = [(lo + hi) // 2 for lo, hi in windows]
+                for joint, (lo, hi) in enumerate(windows):
+                    with self.subTest(sign=sign, joint=joint + 1):
+                        link, rec, read = self._relay(centres)
+                        for tick in (lo, centres[joint], hi):                       # inside: the reading itself
+                            read((joint, tick))
+                            action = rec.out[-1][1]["action_q"]
+                            self.assertEqual(action[joint], TR.convert.tick_to_rad(tick, sign))
+                            self.assertEqual(rec.setpoints[-1]["tick"][joint], TR.convert.command_ticks(action)[joint])
+                        for tick, high in ((hi + NINE_DEG, True), (lo - NINE_DEG, False)):   # followed, clamped
+                            read((joint, tick))
+                            self.assertEqual(rec.out[-1][1]["action_q"][joint], TR.convert.tick_to_rad(tick, sign))
+                            self.assertEqual(rec.setpoints[-1]["tick"][joint], command_end(joint, high, sign))
+                        self.assertEqual((link.teleop_state, link.teleop_code), (teleop.ON, "ok"))
+                        for tick in (hi + ELEVEN_DEG, lo - ELEVEN_DEG):             # beyond: LOST, nothing sent
+                            link, rec, read = self._relay(centres)
+                            read()
+                            sent = len(rec.setpoints)
+                            read((joint, tick))
+                            self.assertEqual((link.teleop_state, link.teleop_code),
+                                             (teleop.LOST, "leader_out_of_range"))
+                            self.assertEqual(len(rec.setpoints), sent)
+                            names = [name for name, _f in rec.out]
+                            self.assertEqual(names[-3:], ["I_TELEOP_STATE", "I_EVENT", "I_LEADER"])
+                            self.assertEqual(rec.out[-2][1]["joint_mask"], 1 << joint)
+                            read((joint, centres[joint]))
+                            self.assertEqual(len(rec.setpoints), sent, "and nothing after it")
 
 
 # ── 2, 10 ─────────────────────────────────────────────────────────────────────
@@ -434,9 +642,10 @@ class Proximity(RigCase):
                 self.assertEqual(self._on_at(0.11), "teleop_not_synced")
             with self.subTest(accel=254, tracker=True):
                 self.assertEqual(self._on_at(0.29, tracker=True), "ok")
-        # PREPARE's leader_out_of_range reads the same bound: the leader's joint 4 beyond its window.
+        # PREPARE's leader_out_of_range reads the same bound: the leader's joint 4 beyond its window. At 50 the bound
+        # (0.30 rad, 17°) is wider than the 10° margin of owner decision A (0.175 rad), which then decides.
         lo, _hi = TR.L.follower_window_rad(3)
-        for accel, beyond, code in ((50, 0.29, "ok"), (50, 0.31, "leader_out_of_range"),
+        for accel, beyond, code in ((50, 0.15, "ok"), (50, 0.20, "leader_out_of_range"),
                                     (254, 0.09, "ok"), (254, 0.11, "leader_out_of_range")):
             with self.subTest(prepare=accel, beyond=beyond), mock.patch.object(teleop, "ACCELERATION_TELEOP", accel):
                 leader = list(POSE)

@@ -1617,13 +1617,16 @@ class per test module (`…RealProcess…`) with loose bounds (± 200 ms, p99 on
     reads 0. The map takes every reading as the representative nearest its window's centre: unchanged for every tick
     inside every window, and up to half a turn past either end it stays past THAT end — 0 on joint 2 is π plus one tick,
     never −π, which the relay sent as the shoulder's goal 0 in one step (a full backward sweep, unguarded against the
-    camera tower) and the recorder kept as the action. Tests `Seam` (B13's module) and `RelayAtTheSeam`. Round 2 (the
-    coordinator, extending the owner's rollover fix to every joint): within a session the map is CONTINUOUS — each
-    reading unwrapped against the previous accepted one (numpy.unwrap's rule), the centre rule only at PREPARE —, so
-    joints 1 and 5 turned through ±180° hold the follower at the window end instead of sweeping it (`ContinuousLeader`,
-    the verifier's `probe_flip_j1_j5`). It never re-centres inside a session, however long a stall (the coordinator's
-    decision): every real discontinuity already ends the session, and a re-centring after a stall with a joint more
-    than half a turn from its centre swept the goal to the other window end. The jump rule
+    camera tower) and the recorder kept as the action. Tests `Seam` (B13's module) and `RelayAtTheSeam`. **Owner
+    decision A (2026-12-13)**: the map is STATELESS — every whole reading mapped on its own by the centre rule, a
+    partial one never accepted — and a whole reading with a joint more than 10° past the follower's window
+    (`teleop.LEADER_RANGE_MARGIN_TICKS`, 114 ticks; the leader's end stops sit at a window end + about 3°) ends PREPARED
+    or ON LOST `leader_out_of_range` with that joint (on an arm-link `I_EVENT`; `I_TELEOP_STATE` has no detail),
+    nothing sent for it, and PREPARE refuses such a reading among its 20; up to 10° the clamp holds the window end
+    (tests `LeaderRange`, `RelayBothSigns`, the verifier's probes as relay tests). It replaces round 2's continuous map,
+    which the final verification showed unsafe: the end stops span more than half a turn, so a flick during a stall
+    slipped it by a turn, a run of partial reads swept the goal to the opposite end and one half-turn glitch poisoned
+    the session, each silently with teleop ON. The jump rule
     the design review offers (a reading jumping more than 0.5 rad in 10 ms sends nothing) is NOT built: a new safety
     rule awaiting the owner (O4 Q4).
   - **A leader moving at the handover** (MINOR-6, not live at `Acceleration` 50): the bound is judged on the newest
@@ -1710,6 +1713,9 @@ class per test module (`…RealProcess…`) with loose bounds (± 200 ms, p99 on
      their own ≤ 120 s; the way back under 90 s is a faster `feetech_sim` (B06's follow-up). **Round 2:** both are CPU
      time (the test process's `process_time` plus its reaped children), never wall time, which read 43.7–84.6 s for the
      same logic tests with the machine's load; the RealProcess bar is 60 s CPU (8.4 s here, ≈ 29 s expected on CI).
+     **Round 3:** the wall total is reported beside them and held to a loose ceiling (`WALL_CEILING_S`, 3 × the wall
+     measured here × 3.4), and a run that cannot be judged (no clock module, no clock record, a module missing) fails
+     under GitHub Actions instead of skipping; the clock module runs first and the budget last (`ModuleOrder`).
   7. Revision 6 (MD1/MD2/MD6), `test_native_armlink_setpoint.py`: `setpoint(q)` reaches the soft board as a rest frame
      (`v_ff` 0, `span_us` 0) and `setpoint(q, v_ff, span_s=1/30)` as one row whose goals follow the generator; a slope
      beyond V_j, a span outside 5–100 ms or a row that R4 would refuse reaches the board as a rest frame at the clamped

@@ -2,8 +2,8 @@
 #
 # Proprietary and confidential. Licensed under the EduBotics End-User
 # Licence Agreement; see LICENSE at the repository root.
-"""Teleop's rules: the handover bound, the leader's stillness, the relay's slope, its clock, the teleop states and the
-Windows scheduling of the relay (spec B, B14; main spec §8.3, §8.5; appendix protocol §5.4–§5.6).
+"""Teleop's rules: the handover bound, the leader's stillness and range, the relay's slope, its clock, the teleop states
+and the Windows scheduling of the relay (spec B, B14; main spec §8.3, §8.5; appendix protocol §5.4–§5.6).
 
 **The handover bound** (revision 10, C1) is ONE rule, ``handover_bound_rad(accel, tracker_on)``: 0.30 rad while
 TELEOP's ``Acceleration`` is 50 or the board's tracker is on; 0.10 rad otherwise. It is total and fails strict:
@@ -18,6 +18,12 @@ period and reports per joint |mean of the newest three − mean of the oldest th
 (``leader_speed_rad_s``): an end-to-end estimate, which uniform ±1-tick noise keeps at ≤ 0.018 rad/s where
 consecutive differences would read 0.3. The engine plans the sync glide only from a still leader (its bar and wait
 are spec C's, ASSUMPTIONS until B17's X12).
+
+**The leader's range** (owner decision A, 2026-12-13): a whole leader reading in which a joint, mapped by the
+window-centre rule (``mapping.py``), lies more than ``LEADER_RANGE_MARGIN_TICKS`` (10°) past the follower's window is
+``leader_out_of_range`` with the first such joint (``beyond_margin_joint``): PREPARE refuses it, and while PREPARED or
+ON it ends teleop LOST and nothing is sent for it. Up to the margin the reading is relayed and the follower-window
+clamp holds a window end.
 
 **The relay's slope** (MD1/MD6): with the board's tracker on (HELLO_ACK ``features`` bit 0, re-read in every
 session) the relay sends ``v_ff = VFF_EMA·v_ff + (1 − VFF_EMA)·Δtick/Δt`` of its commanded ticks, with no span; with
@@ -78,6 +84,9 @@ PREPARE_PERIOD_S = 0.010
 PREPARE_MAX_AGE_S = 10.0                           # teleop_on refuses an older PREPARE (FX-C12)
 FRESH_S = 0.050                                    # the follower STATE and the leader sample teleop_on judges
 STILL_WINDOW = 3                                   # C2: the newest and the oldest three readings
+# Owner decision A, 2026-12-13: the leader's end stops sit at a window end + about 3°, so a healthy leader never
+# reaches this margin; a reading beyond it is a corrupt value or a leader past its stops.
+LEADER_RANGE_MARGIN_TICKS = round(10 / 360 * spec.TICKS_PER_REV)   # 114 ticks = 10°
 
 # The latch → the code teleop reports LOST with, most specific first (main spec §8.3; appendix protocol §5.5).
 LATCH_CODES = (
@@ -112,6 +121,17 @@ def latch_mask(names) -> int:
     for name in names:
         mask |= _LATCH_BIT[name]
     return mask
+
+
+# ── the leader's range (owner decision A) ────────────────────────────────────
+def beyond_margin_joint(follower_ticks) -> int:
+    """The first joint (1–6) whose mapped leader tick lies more than ``LEADER_RANGE_MARGIN_TICKS`` past the follower's
+    window, else 0."""
+    for joint, tick in enumerate(follower_ticks):
+        lo, hi = spec.WINDOWS[joint]
+        if tick < lo - LEADER_RANGE_MARGIN_TICKS or tick > hi + LEADER_RANGE_MARGIN_TICKS:
+            return joint + 1
+    return 0
 
 
 # ── the leader's stillness (C2) ──────────────────────────────────────────────

@@ -183,7 +183,7 @@ def event_sentence(code: str, joint_mask: int, data) -> str:
     params = {}
     if code == "collision":
         params = {"joints": ", ".join(str(j) for j in joints)}
-    elif code in ("runaway_torque_off", "tracking_stop"):
+    elif code in ("runaway_torque_off", "tracking_stop", "leader_out_of_range"):
         params = {"joint": joints[0] if joints else ""}
     elif code in ("servo_torque_lost", "servo_torque_unexpected"):
         params = {"ids": _ids(joint_mask)}

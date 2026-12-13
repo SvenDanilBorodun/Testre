@@ -37,6 +37,10 @@ from edubotics_devboard import feetech_sim as fs  # noqa: E402
 
 # The handover bound in force (B14 C1: 0.30 rad while every register cell is 50): the one rule's answer.
 BOUND = teleop.handover_bound_rad(spec.ACCELERATION_TELEOP, False)
+# Owner decision A (2026-12-13): a leader reading more than 10° past the follower's window ends teleop. The tests
+# judge 9° and 11° in ticks of their own, never through the constant they check.
+NINE_DEG = round(9 / 360 * 4096)                       # 102 ticks
+ELEVEN_DEG = round(11 / 360 * 4096)                    # 125 ticks
 HOME_TICKS = [convert.rad_to_tick(q, s) for q, s in zip(list(spec.HOME_JOINTS_RAD) + [spec.GRIPPER_OPEN_RAD],
                                                          convert.JOINT_SIGNS)]
 
@@ -146,9 +150,21 @@ class LeaderFingerprint(unittest.TestCase):
     def test_within_the_proximity_bound_is_in_range(self):
         lo, _hi = L.follower_window_rad(3)
         present = list(HOME_TICKS)
-        present[3] = convert.rad_to_tick(lo - 0.25, convert.JOINT_SIGNS[3])
+        present[3] = convert.rad_to_tick(lo - 0.15, convert.JOINT_SIGNS[3])        # 8.6°: inside the 10° margin too
         _sim, bus, clock = leader(present)
         self.assertEqual(L.prepare(bus, bound_rad=BOUND, clock=clock)[0], L.OK)
+
+    def test_beyond_the_margin_is_out_of_range_within_the_bound(self):
+        # Owner decision A: 11° past the window is out of range although the handover bound (0.30 rad, 17°) is wider —
+        # the relay would end teleop on that reading.
+        _lo, hi = spec.WINDOWS[3]
+        present = list(HOME_TICKS)
+        present[3] = hi + ELEVEN_DEG
+        sim, bus, clock = leader(present)
+        verdict, _sample, action = L.prepare(bus, bound_rad=BOUND, clock=clock)
+        self.assertEqual((verdict.code, verdict.joint), ("leader_out_of_range", 4))
+        self.assertLess(action[3] - L.follower_window_rad(3)[1], BOUND)
+        self.assertEqual(sim.write_log, [])
 
 
 class LeaderSampling(unittest.TestCase):
@@ -296,71 +312,71 @@ class Seam(unittest.TestCase):
         self.assertEqual(bus.write_log, [])
 
 
-class ContinuousLeader(unittest.TestCase):
-    """The leader map of one session is continuous at every joint (verification of B14, round 2; the owner's rollover
-    fix extended): each reading is taken as the representative nearest the previous accepted one — numpy.unwrap's
-    rule, a step beyond half a turn is ±4096 —, however long the time between them; only the first reading of a
-    session (PREPARE) is taken by the window-centre rule. A leader turned through ±180° then never flips the follower's
-    goal; the follower-window clamp holds it at the window end instead. (Gaps inside a session: the relay's tests,
-    ``test_native_armlink_teleop.ContinuousLeader``.)"""
+class LeaderRange(unittest.TestCase):
+    """The leader's range (owner decision A, 2026-12-13): each whole reading mapped on its own by the window-centre rule
+    and judged against the follower's window: up to 10° past an end it is mapped as it is (the relay's clamp holds the
+    end), beyond 10° it is ``leader_out_of_range`` with the first such joint. Every joint, the claw included, both
+    ends, both signs (the windows mirrored for −1). The relay's own tests: ``test_native_armlink_teleop``'s
+    ``LeaderRange`` and ``RelayBothSigns``."""
 
-    STEP = 40                                                # ticks per reading
-    TURN = 3000                                              # ticks: about 264°, past ±180° from every centre
+    def test_the_margin_is_ten_degrees(self):
+        self.assertEqual(teleop.LEADER_RANGE_MARGIN_TICKS, 114)
+        self.assertEqual(teleop.LEADER_RANGE_MARGIN_TICKS, round(10 / 360 * spec.TICKS_PER_REV))
 
-    def _turn(self, joint, sign):
-        """Turn ``joint`` from its window's centre to +TURN, back, to −TURN and back: the unwrapped ticks, the actions
-        and the relay's goals at each reading."""
-        cmap = mapping.ContinuousMap()
-        start = centre_ticks()
-        path = list(range(0, self.TURN + 1, self.STEP)) + list(range(self.TURN, -self.TURN - 1, -self.STEP)) + \
-            list(range(-self.TURN, 1, self.STEP))
-        out = []
-        for k in path:
-            ticks = list(start)
-            ticks[joint] = (start[joint] + k) % 4096          # what a single-turn servo reads
-            action = cmap.follower_radians(ticks)
-            out.append((start[joint] + k, action[joint], convert.command_ticks(action)[joint]))
-        return out
-
-    def test_turning_through_half_a_turn_never_jumps(self):
+    def test_every_joint_both_ends_both_signs(self):
         for sign in (1, -1):
-            for joint in range(6):
-                with self.subTest(sign=sign, joint=joint + 1), signs_and_windows(sign):
-                    lo_q, hi_q = convert.JOINT_LIMITS_RAD[joint]
-                    ends = sorted(convert.rad_to_command_tick(q, sign) for q in (lo_q, hi_q))
-                    lo_t, hi_t = spec.WINDOWS[joint]
-                    out = self._turn(joint, sign)
-                    for unwrapped, q, goal in out:
-                        self.assertEqual(q, convert.tick_to_rad(unwrapped, sign), "the reading, unwrapped")
-                        self.assertGreaterEqual(goal, ends[0])
-                        self.assertLessEqual(goal, ends[1])
-                        if unwrapped > hi_t + 200 or unwrapped < lo_t - 200:    # past an end (ticks and goals
-                            self.assertEqual(goal, ends[1] if unwrapped > hi_t else ends[0],   # rise together)
-                                             "held at the window end")
-                    for (_u0, q0, g0), (_u1, q1, g1) in zip(out, out[1:]):
-                        self.assertLessEqual(abs(q1 - q0), self.STEP * convert.RAD_PER_TICK + 1e-12)
-                        self.assertLessEqual(abs(g1 - g0), self.STEP, "the goal never jumps")
-                    self.assertEqual(out[-1][2], out[0][2], "and follows the leader back")
+            with signs_and_windows(sign):
+                for joint, (lo, hi) in enumerate(spec.WINDOWS):
+                    ends = sorted(convert.rad_to_command_tick(q, sign) for q in convert.JOINT_LIMITS_RAD[joint])
+                    for end, step, clamped in ((hi, 1, ends[1]), (lo, -1, ends[0])):
+                        for past in (0, 1, NINE_DEG, 114, 115, ELEVEN_DEG, 300):
+                            with self.subTest(sign=sign, joint=joint + 1, end=end, past=past):
+                                ticks = centre_ticks()
+                                ticks[joint] = (end + step * past) % 4096          # what a single-turn servo reads
+                                mapped = mapping.follower_ticks(ticks)
+                                self.assertEqual(mapped[joint], end + step * past, "mapped on its own, unwrapped")
+                                beyond = teleop.beyond_margin_joint(mapped)
+                                if past <= 114:
+                                    self.assertEqual(beyond, 0)
+                                    action = mapping.follower_radians(ticks)
+                                    self.assertEqual(action[joint], convert.tick_to_rad(end + step * past, sign))
+                                    self.assertEqual(convert.command_ticks(action)[joint], clamped,
+                                                     "followed: the clamp holds the window end")
+                                else:
+                                    self.assertEqual(beyond, joint + 1)
 
-    def test_a_partial_reading_is_not_accepted(self):
-        cmap = mapping.ContinuousMap()
+    def test_every_tick_inside_every_window_is_in_range(self):
+        for sign in (1, -1):
+            with self.subTest(sign=sign), signs_and_windows(sign):
+                for joint, (lo, hi) in enumerate(spec.WINDOWS):
+                    for tick in range(lo, hi + 1):
+                        ticks = centre_ticks()
+                        ticks[joint] = tick
+                        mapped = mapping.follower_ticks(ticks)
+                        self.assertEqual(mapped, [tick if j == joint else c for j, c in enumerate(centre_ticks())])
+                        self.assertEqual(teleop.beyond_margin_joint(mapped), 0, f"joint {joint + 1} tick {tick}")
+
+    def test_the_first_joint_is_named(self):
         ticks = centre_ticks()
-        ticks[0] = (ticks[0] + 2100) % 4096
-        cmap.follower_radians(centre_ticks())
-        missing = list(ticks)
+        for joint in (5, 3, 1):
+            _lo, hi = spec.WINDOWS[joint]
+            ticks[joint] = (hi + ELEVEN_DEG) % 4096
+            self.assertEqual(teleop.beyond_margin_joint(mapping.follower_ticks(ticks)), joint + 1)
+
+    def test_nothing_is_carried_between_readings(self):
+        # A half-turn glitch, two big ones, then the pose: the pose maps exactly as it does alone.
+        pose = centre_ticks()
+        for glitch in ((2048,), (1500, 3000), (2047,)):
+            for g in glitch:
+                bad = list(pose)
+                bad[0] = (pose[0] + g) % 4096
+                mapping.follower_ticks(bad)
+            self.assertEqual(mapping.follower_ticks(pose), pose)
+        missing = list(pose)
         missing[3] = None
-        self.assertIsNone(cmap.follower_radians(missing))
-        self.assertEqual(cmap.follower_radians(ticks)[0], convert.tick_to_rad(centre_ticks()[0] + 2100 - 4096, 1),
-                         "judged against the last ACCEPTED reading (the centre), not the partial one")
+        self.assertIsNone(mapping.follower_ticks(missing), "a partial reading is never mapped")
+        self.assertIsNone(mapping.follower_radians(missing))
 
-    def test_a_session_starts_from_the_window_centre(self):
-        cmap = mapping.ContinuousMap()
-        ticks = centre_ticks()
-        for k in range(0, 2101, 100):
-            ticks[0] = (centre_ticks()[0] + k) % 4096
-            self.assertEqual(cmap.follower_radians(ticks)[0], convert.tick_to_rad(centre_ticks()[0] + k, 1))
-        cmap.reset()
-        self.assertEqual(cmap.follower_radians(ticks), mapping.follower_radians(ticks), "re-centred at PREPARE")
 
 if __name__ == "__main__":
     unittest.main()

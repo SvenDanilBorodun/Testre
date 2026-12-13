@@ -20,7 +20,9 @@ power-on, so right after provisioning 48 holds the factory value until the leade
 and after the reply on the injected clock; ``prepare`` adds the mapped pose and the range check of FX-E10 —
 a joint whose mapped value lies more than the handover bound beyond the follower's window (no sync glide
 could close it) is ``leader_out_of_range`` with that joint. The bound is the caller's: ``teleop.
-handover_bound_rad`` is the one rule (B14 C1), and this module holds no value of its own.
+handover_bound_rad`` is the one rule (B14 C1), and this module holds no value of its own. A joint more than
+``teleop.LEADER_RANGE_MARGIN_TICKS`` past the window is ``leader_out_of_range`` whatever the bound (owner
+decision A: the relay would end teleop on that reading).
 """
 
 from __future__ import annotations
@@ -32,6 +34,7 @@ from edubotics_boardproto import convert
 
 from . import clock as _clock
 from . import mapping
+from . import teleop as T
 
 LEADER_IDS = spec.LEADER_SERVO_IDS
 FOLLOWER_IDS = spec.SERVO_IDS
@@ -171,18 +174,19 @@ def out_of_range_joint(action_q, bound_rad: float) -> int:
 def prepare(bus, *, bound_rad: float, clock=_clock.SYSTEM, design: Optional[str] = None,
             check_return_delay: bool = spec.RETURN_DELAY_CHECKED):
     """The leader's part of ``teleop_prepare``: ``(verdict, sample, action_q)`` — the fingerprint, then one
-    sample mapped to follower radians and its range check against ``bound_rad`` (the handover bound). ``action_q``
-    is None when the sample is not whole (``verdict`` then ``leader_fingerprint`` / ``read_failed`` for the first
-    servo missing)."""
+    sample mapped to follower radians and its range check against the margin (``teleop.beyond_margin_joint``, first)
+    and ``bound_rad`` (the handover bound). ``action_q`` is None when the sample is not whole (``verdict`` then
+    ``leader_fingerprint`` / ``read_failed`` for the first servo missing)."""
     verdict = fingerprint(bus, check_return_delay=check_return_delay)
     if verdict.code != "ok":
         return verdict, None, None
     taken = sample(bus, clock)
-    action_q = mapping.follower_radians(taken.ticks, design)
+    ticks = mapping.follower_ticks(taken.ticks, design)
+    action_q = mapping.radians(ticks)
     if action_q is None:
         missing = next(sid for sid, tick in zip(LEADER_IDS, taken.ticks) if tick is None)
         return _fp("read_failed", missing, _PRESENT[0]), taken, None
-    joint = out_of_range_joint(action_q, bound_rad)
+    joint = T.beyond_margin_joint(ticks) or out_of_range_joint(action_q, bound_rad)
     if joint:
         return LeaderVerdict("leader_out_of_range", joint=joint), taken, action_q
     return OK, taken, action_q

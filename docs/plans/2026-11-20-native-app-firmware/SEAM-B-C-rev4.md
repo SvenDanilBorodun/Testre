@@ -161,13 +161,28 @@ mode the same way (HOLD in that cycle, later setpoints refused `latched`, in tel
   after the last), `stop_key_held` (35), `dfu_rejected` (36: a build that rolled back on this board), `wrong_variant`
   (37), `update_only_session` (38), `challenge_expired` (39), `schema_mismatch` (70), `traj_too_large` (71: a rail
   message whose IPC payload exceeds 1 MiB — refused before sending, the running trajectory continues),
-  `leader_out_of_range` (72: the mapped leader lies outside the follower's window; from `teleop_prepare`),
+  `leader_out_of_range` (72: the mapped leader lies outside the follower's window; from `teleop_prepare`, and since
+  owner decision A also teleop's LOST code, below),
   `port_silent` (73: a CH343 port that answers neither PROBE nor PING — „the other USB socket"). New events:
   `stop_key` (121), `idle_torque_off` (122), `restart_hold` (123), `dfu_aborted` (124), `ipc_overflow` (125, not
   displayed). Retired, never reused: 120 `idle_release` (the bench damping release is dropped, R5), probe sub-code
   214 `lock` (FX-C9).
 - `teleop_on()` answers `teleop_prepare_stale` (65) for a PREPARE older than 10 s and `teleop_not_synced` (51) for a
   fresh PREPARE beyond 0.30 rad.
+- **`traj` answered `ok` with `detail` 1 means NOT EXECUTED, and no `traj_done` follows** (spec B revision 11, B14's
+  verification MINOR-8): a newer motion command overtook the message, or a stop the engine sent after it fenced it
+  before it reached the board. A stopgap of the dev IPC: B18 gives it a non-displayed code of its own. C treats it like
+  a refusal that shows nothing (the program's motion did not happen; the stop that caused it is C's own).
+- `LeaderSample.action_rad` is each whole reading mapped on its own by the window-centre rule (owner decision A,
+  2026-12-13; nothing is carried between readings); C records it as it comes (the unclamped action), and the relay's
+  follower goal stays clamped to the window. A whole reading with a joint more than 10° past the follower's window ends
+  PREPARED or ON LOST `leader_out_of_range` (72), nothing sent for it, the joint in the `joint_mask` of an arm-link
+  `I_EVENT` of that code (C shows that event's sentence; `I_TELEOP_STATE` carries no joint); `teleop_prepare` refuses
+  such a reading too, and run while PREPARED (PREPARE → sync glide → PREPARE) it also ends that PREPARED LOST with the
+  same event. Recovery is the usual CLEAR_LATCH → PREPARE → sync glide → `teleop_on`.
+- STOP, TORQUE_OFF, MODE HOLD and `teleop_off` reach the board within one cycle of their receipt, whatever request the
+  arm link is answering; their replies may overtake an earlier request's (C matches replies by request id). A motion
+  request C sent before one of them and that had not reached the board is answered and never sent (spec B revision 11).
 - Not displayed (C shows nothing for them; `codes.py` carries a `displayed` flag): exactly `empty_trajectory`,
   `traj_done`, `stop_done`, `probe_result`, `boot`, `leader_ok`, `ipc_overflow` and the probe sub-code `ok`. Every
   other code is displayed with its spec-B sentence (appendix protocol §4.1).

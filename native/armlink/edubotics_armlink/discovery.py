@@ -206,16 +206,19 @@ def _classify(device, opener, clock, client_factory) -> _Found:
 
 
 def discover(*, ports: Optional[Callable] = None, opener: Optional[Callable] = None, clock=_clock.SYSTEM,
-             bench: bool = False, client_factory: Optional[Callable] = None) -> DiscoveryResult:
+             bench: bool = False, client_factory: Optional[Callable] = None, skip=()) -> DiscoveryResult:
     """Find the follower's board and the leader's adapter (see the module docstring). ``ports()`` lists the
     machine's serial ports, ``opener(device, baudrate)`` opens one as a ``Transport``; ``client_factory``
     builds the board client on a board's transport. The kept board (a session, also when its bus is silent
     or carries the leader: the board re-probes and heals) and the kept leader stay open; every other port
-    is closed."""
+    is closed. ``skip`` names devices the arm link already holds (the leader's, at a follower re-discovery,
+    B14): they are never opened."""
     ports = ports or list_usb_ports
     opener = opener or (lambda device, baudrate: open_serial(device, baudrate, clock))
     client_factory = client_factory or (lambda transport: bc.BoardClient(transport, clock=clock))
-    found = [_classify(device, opener, clock, client_factory) for device in candidates(ports())]
+    skip = set(skip)
+    found = [_classify(device, opener, clock, client_factory) for device in candidates(ports())
+             if device not in skip]
     kinds = [f.verdict.kind for f in found]
     boards = [f for f in found if f.verdict.kind in ("board", "board_refused")]
     leaders = [f for f in found if f.verdict.kind == "leader"]

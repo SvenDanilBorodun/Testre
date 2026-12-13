@@ -38,7 +38,7 @@ Every claim is tagged **CONFIRMED** (a source read, a derivation checked numeric
 | Gravity | **A torque-free arm does not hold the V1's long links by gear friction alone, so the counterbalance is the primary answer:** two zero-free-length springs (joint 2 and joint 3) with a belt-held vertical reference at the elbow — balances the arm exactly in every pose (CONFIRMED numerically), sized k·a·b = 0.65 N·m (joint 2) and 0.81 N·m (joint 3), adjustable at the bench. Gear friction covers only the residual; C001's 1:345 holds more than revision 2's gearing, so LEADER-STAY may show the springs can be smaller — the spring design is not changed now, the bench decides. Overhead retractor (ALOHA 2) is the fallback. |
 | Geometry | The V1's kinematic chain unchanged (the URDF's frames), every link printed thin; ≈ 0.33 kg beyond the elbow and ≈ 0.44 kg beyond the shoulder (follower 1.27 kg). |
 | Zero and mapping | The follower's own jig pose and provisioning (`Homing_Offset` so the jig reads 2048, the follower's windows) → **identity in calibrated joint space**; no per-kit file; **no calibration step for students** (owner Q3 = yes): a read-only „Leader prüfen“ with the leader in its printed holder. |
-| Seam | The window-centred unwrap in `mapping.py` (§6.3) — **sent to B14's fix round** (owner). No glitch refusal now; a bench records real read glitches first (owner Q4: decide after the bench). |
+| Seam | The window-centred unwrap in `mapping.py` (§6.3) — **sent to B14's fix round** (owner). Owner decision A (2026-12-13): each reading mapped on its own; more than 10° past a window ends teleop LOST `leader_out_of_range` (§6.4). A rule for implausible jumps waits for a bench that records real read glitches first (owner Q4). |
 | Claw | Limp blades moved by hand (owner), the follower's claw mechanics copied without the camera mount, a finger tab, a handle, an open stop at ≈ 0.92 rad; map = identity. |
 | Provisioning | B11's `--role leader` (ids 11–16, `Max_Torque_Limit` 0, `Torque_Enable` only ever 0, read-back, power cycle); plus voltage-class checks so a C001 (7.4 V) never sits on the follower's 12 V bus — the mixing risk is larger with C001, which shares the follower's housing and, PLAUSIBLY, its model number (§9). |
 | Cost | ≈ €135 per leader, 6 × C001 at ≈ €13 each (PLAUSIBLE, the SO-ARM100 BOM's $13.89) plus spares (vs ≈ €330+ for a second V1 as leader). |
@@ -321,10 +321,15 @@ j2 tick 30 → 3.188 rad → clamped to 3967. The flip moves to the middle of ea
 1023, the arm folded into its own base). Same rule in the on-board table if O8 triggers.
 
 ### 6.4 Clamp or refuse
-Spec B's rule stays: the relay **clamps**, the recorded action stays **unclamped**, PREPARE **refuses** beyond the
-handover bound (`leader_out_of_range`). The end stops keep a healthy leader within 3° of every window, so a refusal
-marks a fault. **No glitch refusal now** (owner Q4: decide after the bench): LEADER-GLITCH (§10.4) records how often a
-real leader read fails, arrives corrupt or jumps, and the owner decides a rule from that record.
+**Owner decision A (2026-12-13; spec B B14):** the map is **stateless** — each whole reading mapped on its own by
+§6.3's rule, a reading with a servo missing never used. Up to 10° (`LEADER_RANGE_MARGIN_TICKS`, 114 ticks) past a
+window end the relay **clamps** (the follower's goal held at the end) and the recorded action stays **unclamped**;
+a whole reading with a joint **more than 10° past** ends teleop (PREPARED or ON) **LOST `leader_out_of_range`** naming
+the joint, and nothing is sent for it. PREPARE **refuses** such a reading among its 20 (and ends a PREPARED an
+earlier PREPARE left), and beyond the handover bound on its last. The end stops keep a healthy leader within 3° of
+every window, so the 10° stop, like a refusal, marks a fault (a corrupt reading, a leader forced past its stop). A
+rule for implausible jumps WITHIN the range is not built (owner Q4: decide after the bench): LEADER-GLITCH (§10.4)
+records how often a real leader read fails, arrives corrupt or jumps, and the owner decides that rule from the record.
 
 ### 6.5 Signs and order
 Leader id 10 + k ↔ follower joint k; signs +1 by mounting; checked per leader with VR1 (order) and VR3 (signs) on

@@ -13,9 +13,12 @@ arm link reads, it never repairs. Time is the simulated bus's own clock.
 
 from __future__ import annotations
 
+import contextlib
+import math
 import os
 import sys
 import unittest
+from unittest import mock
 
 _REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 for _p in (os.path.join(_REPO, "native", "devboard"), os.path.join(_REPO, "native", "protocol"),
@@ -23,14 +26,22 @@ for _p in (os.path.join(_REPO, "native", "devboard"), os.path.join(_REPO, "nativ
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
+import arm_spec  # noqa: E402
 from edubotics_armlink import leader as L  # noqa: E402
 from edubotics_armlink import leader_bus as lb  # noqa: E402
 from edubotics_armlink import mapping  # noqa: E402
+from edubotics_armlink import teleop  # noqa: E402
 from edubotics_armlink.transport import Transport  # noqa: E402
 from edubotics_boardproto import arm_spec_gen as spec  # noqa: E402
 from edubotics_boardproto import convert, texts_de  # noqa: E402
 from edubotics_devboard import feetech_sim as fs  # noqa: E402
 
+# The handover bound in force (B14 C1: 0.30 rad while every register cell is 50): the one rule's answer.
+BOUND = teleop.handover_bound_rad(spec.ACCELERATION_TELEOP, False)
+# Owner decision A (2026-12-13): a leader reading more than 10° past the follower's window ends teleop. The tests
+# judge 9° and 11° in ticks of their own, never through the constant they check.
+NINE_DEG = round(9 / 360 * 4096)                       # 102 ticks
+ELEVEN_DEG = round(11 / 360 * 4096)                    # 125 ticks
 HOME_TICKS = [convert.rad_to_tick(q, s) for q, s in zip(list(spec.HOME_JOINTS_RAD) + [spec.GRIPPER_OPEN_RAD],
                                                          convert.JOINT_SIGNS)]
 
@@ -61,7 +72,7 @@ class LeaderFingerprint(unittest.TestCase):
             self.assertEqual(sim.read_register(sid, 16, 2), 0)
             self.assertEqual(sim.read_register(sid, 48, 2), 0)
             self.assertEqual(sim.read_register(sid, 40), 0)
-        verdict, sample, action = L.prepare(bus, clock=clock)
+        verdict, sample, action = L.prepare(bus, bound_rad=BOUND, clock=clock)
         self.assertEqual(verdict, L.OK)
         self.assertEqual(sample.ok_mask, 0x3F)
         self.assertEqual(list(sample.ticks), HOME_TICKS)
@@ -131,18 +142,42 @@ class LeaderFingerprint(unittest.TestCase):
         present[3] = convert.rad_to_tick(lo - 0.5, convert.JOINT_SIGNS[3])
         sim, bus, clock = leader(present)
         self.assertEqual(L.fingerprint(bus), L.OK)
-        verdict, _sample, action = L.prepare(bus, clock=clock)
+        verdict, _sample, action = L.prepare(bus, bound_rad=BOUND, clock=clock)
         self.assertEqual((verdict.code, verdict.joint), ("leader_out_of_range", 4))
-        self.assertLess(action[3], lo - 0.30)
+        self.assertLess(action[3], lo - BOUND)
         self.assertIn("(Gelenk 4)", texts_de.sentence("leader_out_of_range", joint=verdict.joint))
         self.assertEqual(sim.write_log, [])
 
     def test_within_the_proximity_bound_is_in_range(self):
         lo, _hi = L.follower_window_rad(3)
         present = list(HOME_TICKS)
-        present[3] = convert.rad_to_tick(lo - 0.25, convert.JOINT_SIGNS[3])
+        present[3] = convert.rad_to_tick(lo - 0.15, convert.JOINT_SIGNS[3])        # 8.6°: inside the 10° margin too
         _sim, bus, clock = leader(present)
-        self.assertEqual(L.prepare(bus, clock=clock)[0], L.OK)
+        self.assertEqual(L.prepare(bus, bound_rad=BOUND, clock=clock)[0], L.OK)
+
+    def test_beyond_the_margin_is_out_of_range_within_the_bound(self):
+        # Owner decision A: 11° past the window is out of range although the handover bound (0.30 rad, 17°) is wider —
+        # the relay would end teleop on that reading.
+        _lo, hi = spec.WINDOWS[3]
+        present = list(HOME_TICKS)
+        present[3] = hi + ELEVEN_DEG
+        sim, bus, clock = leader(present)
+        verdict, _sample, action = L.prepare(bus, bound_rad=BOUND, clock=clock)
+        self.assertEqual((verdict.code, verdict.joint), ("leader_out_of_range", 4))
+        self.assertLess(action[3] - L.follower_window_rad(3)[1], BOUND)
+        self.assertEqual(sim.write_log, [])
+
+    def test_below_the_margin_the_bound_decides(self):
+        # The bound the caller passes still decides inside the 10° margin: at 0.10 rad (Acc 254 without the tracker)
+        # a leader 0.11 rad (6.3°) past the window is out of range, 0.09 rad past is not.
+        lo, _hi = L.follower_window_rad(3)
+        for past, out in ((0.09, False), (0.11, True)):
+            with self.subTest(past=past):
+                present = list(HOME_TICKS)
+                present[3] = convert.rad_to_tick(lo - past, convert.JOINT_SIGNS[3])
+                _sim, bus, clock = leader(present)
+                verdict = L.prepare(bus, bound_rad=0.10, clock=clock)[0]
+                self.assertEqual((verdict.code, verdict.joint), ("leader_out_of_range", 4) if out else ("ok", 0))
 
 
 class LeaderSampling(unittest.TestCase):
@@ -216,6 +251,145 @@ class Mapping(unittest.TestCase):
             with self.subTest(ticks=ticks):
                 rad = mapping.follower_radians(ticks)
                 self.assertEqual([convert.rad_to_tick(q, s) for q, s in zip(rad, convert.JOINT_SIGNS)], ticks)
+
+
+def provisioned_windows(sign: int) -> tuple:
+    """The follower's windows that provisioning writes with every joint at ``sign`` (``arm_spec``'s formula): for −1
+    the same radians mirrored about 2048, clamped to 0–4095 (joints 2 and 3 then 0–2048)."""
+    return tuple(arm_spec.position_limit_window(lo, hi, sign) for lo, hi in arm_spec.JOINT_LIMITS_RAD)
+
+
+@contextlib.contextmanager
+def signs_and_windows(sign: int):
+    """Every joint at ``sign``, with the windows that sign's provisioning writes."""
+    signs = (sign,) * len(convert.JOINT_SIGNS)
+    windows = provisioned_windows(sign)
+    with mock.patch.object(convert, "JOINT_SIGNS", signs), mock.patch.object(spec, "WINDOWS", windows):
+        yield
+
+
+def centre_ticks() -> list:
+    return [(lo + hi) // 2 for lo, hi in spec.WINDOWS]
+
+
+class Seam(unittest.TestCase):
+    """A leader reading just past a window end stays past that end (leader design O4 §6.3; verification of B14). The
+    follower's joint-2 and joint-3 windows end at tick 4095 (+π), where a limp V1 laid forward rests; one tick further
+    a single-turn servo reads 0. The map takes each reading as the representative nearest its window's centre, so
+    ``0`` is π + one tick, never −π."""
+
+    THREE_DEG = 34                                           # ticks: 3° (0.0879°/tick)
+
+    def test_readings_past_the_seam_stay_past_the_window_end(self):
+        for joint in (1, 2):
+            for raw in list(range(4060, 4096)) + list(range(0, 34)):
+                with self.subTest(joint=joint + 1, raw=raw):
+                    ticks = list(HOME_TICKS)
+                    ticks[joint] = raw
+                    q = mapping.follower_radians(ticks)[joint]
+                    self.assertEqual(q, convert.tick_to_rad(raw if raw >= 4060 else raw + 4096, 1))
+                    self.assertGreater(q, 3.08, "within 3° of π on either side, never below 0")
+                    self.assertLess(q, math.pi + math.radians(3.0))
+        ticks = list(HOME_TICKS)
+        ticks[1] = 0
+        self.assertAlmostEqual(mapping.follower_radians(ticks)[1], 4096 / 2 * convert.RAD_PER_TICK, places=9,
+                               msg="one tick past 4095 is π (4096 ticks from the centre's 2048), never −π")
+
+    def test_every_tick_inside_every_window_maps_unchanged(self):
+        for sign in (1, -1):
+            with self.subTest(sign=sign), signs_and_windows(sign):
+                for joint, (lo, hi) in enumerate(spec.WINDOWS):
+                    for tick in range(lo, hi + 1):
+                        ticks = list(HOME_TICKS)
+                        ticks[joint] = tick
+                        self.assertEqual(mapping.follower_radians(ticks)[joint], convert.tick_to_rad(tick, sign),
+                                         f"joint {joint + 1} tick {tick}")
+
+    def test_three_degrees_past_either_end(self):
+        for joint, (lo, hi) in enumerate(spec.WINDOWS):
+            for over in range(1, self.THREE_DEG + 1):
+                for raw, expected in (((hi + over) % 4096, hi + over), ((lo - over) % 4096, lo - over)):
+                    with self.subTest(joint=joint + 1, raw=raw):
+                        ticks = list(HOME_TICKS)
+                        ticks[joint] = raw
+                        self.assertEqual(mapping.follower_radians(ticks)[joint],
+                                         convert.tick_to_rad(expected, convert.JOINT_SIGNS[joint]))
+
+    def test_prepare_at_tick_30_is_in_range(self):
+        present = list(HOME_TICKS)
+        present[1] = 30                                      # joint 2 laid forward one degree past +π
+        bus, leader_bus, clock = leader(present)
+        verdict, _sample, action = L.prepare(leader_bus, bound_rad=BOUND, clock=clock)
+        self.assertEqual(verdict, L.OK)
+        self.assertGreater(action[1], 3.14)
+        self.assertEqual(convert.command_ticks(action)[1], 3967, "the relay's frame: clamped at the window end")
+        self.assertEqual(bus.write_log, [])
+
+
+class LeaderRange(unittest.TestCase):
+    """The leader's range (owner decision A, 2026-12-13): each whole reading mapped on its own by the window-centre rule
+    and judged against the follower's window: up to 10° past an end it is mapped as it is (the relay's clamp holds the
+    end), beyond 10° it is ``leader_out_of_range`` with the first such joint. Every joint, the claw included, both
+    ends, both signs (the windows provisioning writes for each). The relay's own tests: ``test_native_armlink_teleop``'s
+    ``LeaderRange`` and ``RelayBothSigns``."""
+
+    def test_the_margin_is_ten_degrees(self):
+        self.assertEqual(teleop.LEADER_RANGE_MARGIN_TICKS, 114)
+        self.assertEqual(teleop.LEADER_RANGE_MARGIN_TICKS, round(10 / 360 * spec.TICKS_PER_REV))
+
+    def test_every_joint_both_ends_both_signs(self):
+        for sign in (1, -1):
+            with signs_and_windows(sign):
+                for joint, (lo, hi) in enumerate(spec.WINDOWS):
+                    ends = sorted(convert.rad_to_command_tick(q, sign) for q in convert.JOINT_LIMITS_RAD[joint])
+                    for end, step, clamped in ((hi, 1, ends[1]), (lo, -1, ends[0])):
+                        for past in (0, 1, NINE_DEG, 114, 115, ELEVEN_DEG, 300):
+                            with self.subTest(sign=sign, joint=joint + 1, end=end, past=past):
+                                ticks = centre_ticks()
+                                ticks[joint] = (end + step * past) % 4096          # what a single-turn servo reads
+                                mapped = mapping.follower_ticks(ticks)
+                                self.assertEqual(mapped[joint], end + step * past, "mapped on its own, unwrapped")
+                                beyond = teleop.beyond_margin_joint(mapped)
+                                if past <= 114:
+                                    self.assertEqual(beyond, 0)
+                                    action = mapping.follower_radians(ticks)
+                                    self.assertEqual(action[joint], convert.tick_to_rad(end + step * past, sign))
+                                    self.assertEqual(convert.command_ticks(action)[joint], clamped,
+                                                     "followed: the clamp holds the window end")
+                                else:
+                                    self.assertEqual(beyond, joint + 1)
+
+    def test_every_tick_inside_every_window_is_in_range(self):
+        for sign in (1, -1):
+            with self.subTest(sign=sign), signs_and_windows(sign):
+                for joint, (lo, hi) in enumerate(spec.WINDOWS):
+                    for tick in range(lo, hi + 1):
+                        ticks = centre_ticks()
+                        ticks[joint] = tick
+                        mapped = mapping.follower_ticks(ticks)
+                        self.assertEqual(mapped, [tick if j == joint else c for j, c in enumerate(centre_ticks())])
+                        self.assertEqual(teleop.beyond_margin_joint(mapped), 0, f"joint {joint + 1} tick {tick}")
+
+    def test_the_first_joint_is_named(self):
+        ticks = centre_ticks()
+        for joint in (5, 3, 1):
+            _lo, hi = spec.WINDOWS[joint]
+            ticks[joint] = (hi + ELEVEN_DEG) % 4096
+            self.assertEqual(teleop.beyond_margin_joint(mapping.follower_ticks(ticks)), joint + 1)
+
+    def test_nothing_is_carried_between_readings(self):
+        # A half-turn glitch, two big ones, then the pose: the pose maps exactly as it does alone.
+        pose = centre_ticks()
+        for glitch in ((2048,), (1500, 3000), (2047,)):
+            for g in glitch:
+                bad = list(pose)
+                bad[0] = (pose[0] + g) % 4096
+                mapping.follower_ticks(bad)
+            self.assertEqual(mapping.follower_ticks(pose), pose)
+        missing = list(pose)
+        missing[3] = None
+        self.assertIsNone(mapping.follower_ticks(missing), "a partial reading is never mapped")
+        self.assertIsNone(mapping.follower_radians(missing))
 
 
 if __name__ == "__main__":

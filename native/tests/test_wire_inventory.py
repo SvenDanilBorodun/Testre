@@ -21,9 +21,18 @@ of every ``callService`` call, never every ``'/…'`` literal. Both sides are eq
 * ``ARM_SIDE``: the SEVEN names React uses that the arm and camera side serve, derived from the
   ``create_publisher`` / ``create_service`` names of the files ``native/engine/edubotics_sources.py`` lists
   (an f-string segment matches one ROS name segment); the test fails when that set changes;
-* ``ALLOWLIST``: exactly three names the package serves and React names nowhere, each with its reason;
-* ``RUNTIME_SITES``: React call sites whose name only exists at run time; any other site whose name cannot be
-  resolved fails the test.
+* ``ALLOWLIST``: exactly three names the package serves and React names nowhere, each with its reason.
+
+The camera topics ``useCameraLiveness`` subscribes to are config-made too: its one site (``CAMERA_SITES``) is
+resolved to the config's ``camera_topic_list``, every hop from the config to the site pinned
+(``camera_list_topics``), and met exactly once. Any other site whose name cannot be resolved fails the test.
+
+Fail closed, never narrow: a name bound more than once or other than by one plain assignment (a parameter, a
+loop variable, ``+=``, ``let`` written again), the service table mutated or handed on, a config publisher's
+topic other than its loop variable, ``create_publisher`` / ``create_service`` reached through ``getattr`` or an
+alias, an action server, ROSLIB reached other than as ``new ROSLIB.X(…)`` (a Topic or Service with an object
+literal), a function with a ROS-name parameter handed on as a value, imported under another name, as a
+namespace, re-exported or imported at run time: each fails the test instead of being read as nothing.
 
 A ``stack`` test: PyYAML reads the config files.
 """
@@ -72,10 +81,11 @@ ARM_SIDE = frozenset({
 })
 # (module under REACT_SRC, exported constant): topics React streams through /video/stream.
 STREAM_TOPICS = (("components/Workshop/calibration/calibrationCopy.js", "CALIBRATION_PREVIEW_TOPIC"),)
-# (module under REACT_SRC, the name expression at the site): why its value exists only at run time.
-RUNTIME_SITES = {
-    ("hooks/useCameraLiveness.js", "fullTopic"): "the camera topics /image/get_available_list answers",
-}
+# (module under REACT_SRC, the name expression at the site): the site whose names are the robot's camera list.
+CAMERA_SITES = (("hooks/useCameraLiveness.js", "fullTopic"),)
+# ROSLIB classes React may construct: the two that name a ROS endpoint (``ros_sites`` reads them) and three that
+# name none.
+ROSLIB_CLASSES = frozenset({"Topic", "Service", "Ros", "ServiceRequest", "Message"})
 
 WILDCARD = "\0"   # one ROS name segment an f-string fills at run time
 
@@ -93,6 +103,68 @@ def _union(sets):
 
 def _absolute(name):
     return name if name.startswith("/") else "/" + name
+
+
+def _binders(nodes, name):
+    """The nodes among ``nodes`` that bind ``name``, whichever way Python binds it."""
+    out = []
+    for n in nodes:
+        if isinstance(n, ast.Name) and n.id == name and isinstance(n.ctx, (ast.Store, ast.Del)):
+            out.append(n)
+        elif isinstance(n, ast.arg) and n.arg == name:
+            out.append(n)
+        elif isinstance(n, (ast.Global, ast.Nonlocal)) and name in n.names:
+            out.append(n)
+        elif isinstance(n, ast.alias) and (n.asname or n.name.split(".")[0]) == name:
+            out.append(n)
+        elif isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and n.name == name:
+            out.append(n)
+        elif isinstance(n, ast.ExceptHandler) and n.name == name:
+            out.append(n)
+        elif isinstance(n, (ast.MatchAs, ast.MatchStar)) and n.name == name:
+            out.append(n)
+    return out
+
+
+def _plain_value(module, binders):
+    """The value of ONE plain ``name = value`` statement, else None."""
+    if len(binders) != 1 or not isinstance(binders[0], ast.Name):
+        return None
+    statement = module.parent.get(binders[0])
+    if isinstance(statement, ast.Assign) and statement.targets == [binders[0]]:
+        return statement.value
+    return None
+
+
+SERVING = frozenset({"create_publisher", "create_service"})
+
+
+def plain_serving_calls(module):
+    """Refuse every way of serving a name the inventory cannot follow: ``create_publisher`` / ``create_service``
+    reached other than by calling it where it is named (``getattr``, an alias, a method of that name) and any
+    action server."""
+    for node in ast.walk(module.tree):
+        parent = module.parent.get(node)
+        if isinstance(node, ast.Attribute) and node.attr in SERVING:
+            evasive = not (isinstance(parent, ast.Call) and parent.func is node)
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+            evasive = node.value in SERVING
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            evasive = node.name in SERVING
+        elif isinstance(node, ast.Name):
+            evasive = node.id in SERVING or node.id == "ActionServer"
+        elif isinstance(node, ast.Attribute):
+            evasive = node.attr == "ActionServer"
+        elif isinstance(node, ast.ImportFrom):
+            evasive = (node.module or "").startswith("rclpy.action")
+        elif isinstance(node, ast.Import):
+            evasive = any(a.name.startswith("rclpy.action") for a in node.names)
+        else:
+            continue
+        if evasive:
+            shown = node if isinstance(node, ast.stmt) or parent is None else parent
+            raise AssertionError(f"{module.path.name}:{node.lineno}: serves in a way this inventory cannot follow: "
+                                 f"{ast.unparse(shown)[:120]}")
 
 
 # ── the Python side: names a module creates ─────────────────────────────────────────────────────
@@ -113,12 +185,15 @@ class PyModule:
         self.path = path
         self.tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
         self.parent = {c: p for p in ast.walk(self.tree) for c in ast.iter_child_nodes(p)}
-        self.constants = {}   # module-level name -> the values assigned to it
-        for node in self.tree.body:
-            targets = node.targets if isinstance(node, ast.Assign) else []
-            for target in targets:
-                if isinstance(target, ast.Name):
-                    self.constants.setdefault(target.id, []).append(node.value)
+        # The nodes that bind a module-level name: everything outside function and class bodies, and every
+        # `global` statement (a function rebinding a module name).
+        self.module_level, todo = [], list(ast.iter_child_nodes(self.tree))
+        while todo:
+            node = todo.pop()
+            self.module_level.append(node)
+            if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)):
+                todo.extend(ast.iter_child_nodes(node))
+        self.module_level += [n for n in ast.walk(self.tree) if isinstance(n, ast.Global)]
         self.modules = {}     # local name -> path of the module it stands for
         self.imported = {}    # local name -> (module path, name in that module)
         for node in ast.walk(self.tree):
@@ -190,21 +265,29 @@ class PyModule:
             return frozenset(a + b for a in self.names(node.left, func) for b in self.names(node.right, func))
         if isinstance(node, ast.Name):
             if func is not None:
-                local = [n.value for n in ast.walk(func) if isinstance(n, ast.Assign)
-                         and any(isinstance(t, ast.Name) and t.id == node.id for t in n.targets)]
-                if local:
-                    return _union(self.names(v, func) for v in local)
+                binders = _binders([n for n in ast.walk(func) if n is not func], node.id)
+                if binders:
+                    return self.names(self._only_assignment(binders, node), func)
             return self.constant(node.id, node)
         if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id in self.modules:
             return PyModule.of(self.modules[node.value.id]).constant(node.attr, node)
         raise Unresolvable(f"{self.path.name}:{node.lineno}: {ast.unparse(node)}")
 
+    def _only_assignment(self, binders, at):
+        """The value of ``binders`` when they are ONE plain ``name = value``; a name bound twice, augmented, a
+        parameter, a loop variable or bound any other way has no value this inventory can read."""
+        value = _plain_value(self, binders)
+        if value is None:
+            raise Unresolvable(f"{self.path.name}:{at.lineno}: {ast.unparse(at)} is not bound once by `=`")
+        return value
+
     def constant(self, name, at):
-        if name in self.constants:
-            return _union(self.names(v) for v in self.constants[name])
-        if name in self.imported:
+        binders = _binders(self.module_level, name)
+        if len(binders) == 1 and isinstance(binders[0], ast.alias) and name in self.imported:
             path, attr = self.imported[name]
             return PyModule.of(path).constant(attr, at)
+        if binders:
+            return self.names(self._only_assignment(binders, at))
         raise Unresolvable(f"{self.path.name}:{at.lineno}: {name}")
 
 
@@ -214,22 +297,79 @@ def _name_argument(call):
     raise AssertionError(f"{ast.unparse(call)}: no name argument")
 
 
-def config_made_topics():
-    """The ``leader`` entries of every config's ``joint_topic_list``: the topics ``init_publishers`` publishes."""
+def _config_topics(key, pick):
     import yaml
 
-    rule = ast.unparse(PyModule.of(COMMUNICATOR_PY).method(*CONFIG_PUBLISHERS[1:]))
-    assert "'leader' in name.lower()" in rule, "init_publishers no longer picks the leader entries"
     topics = set()
     for path in sorted(CONFIG_DIR.glob("*.yaml")):
         robots = yaml.safe_load(path.read_text(encoding="utf-8"))["physical_ai_server"]["ros__parameters"]
         for params in robots.values():
-            for entry in params.get("joint_topic_list", []):
+            for entry in params.get(key, []):
                 name, topic = entry.split(":", 1)
-                if "leader" in name.lower():
+                if pick(name):
                     topics.add(topic)
-    assert topics, "no config names a leader topic"
+    assert topics, f"no config names a {key} topic"
     return frozenset(topics)
+
+
+def _one_assignment(module, target, value):
+    """``target = value`` is the module's only assignment to ``target`` (both as source text)."""
+    found = [ast.unparse(n.value) if n.value else "" for n in ast.walk(module.tree)
+             if isinstance(n, (ast.Assign, ast.AugAssign, ast.AnnAssign))
+             and any(ast.unparse(t) == target for t in (n.targets if isinstance(n, ast.Assign) else [n.target]))]
+    assert found == [value], f"{module.path.name}: {target} is assigned {found}, not only {value}"
+
+
+def config_made_topics():
+    """The ``leader`` entries of every config's ``joint_topic_list``: the topics ``init_publishers`` publishes."""
+    module = PyModule.of(COMMUNICATOR_PY)
+    rule = ast.unparse(module.method(*CONFIG_PUBLISHERS[1:]))
+    assert "'leader' in name.lower()" in rule, "init_publishers no longer picks the leader entries"
+    _one_assignment(module, "self.joint_topics", "parse_topic_list_with_names(self.params['joint_topic_list'])")
+    return _config_topics("joint_topic_list", lambda name: "leader" in name.lower())
+
+
+def config_publisher_ok(module, call, func):
+    """Whether ``call`` publishes the loop variable of ``for name, topic_name in self.joint_topics.items()``,
+    bound nowhere else: the one publisher whose topic comes from the config files."""
+    arg = _name_argument(call)
+    if func is None or not (isinstance(arg, ast.Name) and arg.id == "topic_name"):
+        return False
+    binders = _binders([n for n in ast.walk(func) if n is not func], "topic_name")
+    if len(binders) != 1 or not isinstance(module.parent.get(binders[0]), ast.Tuple):
+        return False
+    loop = module.parent.get(module.parent[binders[0]])
+    return (isinstance(loop, ast.For) and loop.target is module.parent[binders[0]]
+            and [getattr(e, "id", None) for e in loop.target.elts] == ["name", "topic_name"]
+            and ast.unparse(loop.iter) == "self.joint_topics.items()")
+
+
+def service_table_names(module, func):
+    """The names of ``_init_ros_service``'s table: ONE list literal, only ever iterated by
+    ``for entry in service_definitions``, every entry unpacked into ``service_name`` (bound in no other way),
+    the name each ``create_service`` there is handed."""
+    inside = [n for n in ast.walk(func) if n is not func]
+    table = _plain_value(module, _binders(inside, "service_definitions"))
+    assert isinstance(table, ast.List), "service_definitions is not bound once, to one list literal"
+    for n in inside:
+        if isinstance(n, ast.Name) and n.id == "service_definitions" and isinstance(n.ctx, ast.Load):
+            loop = module.parent.get(n)
+            assert (isinstance(loop, ast.For) and loop.iter is n and isinstance(loop.target, ast.Name)
+                    and loop.target.id == "entry"), "service_definitions is mutated or handed on"
+    assert len(_binders(inside, "entry")) == 1, "entry is bound more than once"
+    for b in _binders(inside, "service_name"):
+        unpack = module.parent.get(module.parent.get(b))
+        assert (isinstance(module.parent.get(b), ast.Tuple) and module.parent[b].elts[0] is b
+                and isinstance(unpack, ast.Assign) and ast.unparse(unpack.value) == "entry"), \
+            "service_name is bound other than from the table entry"
+    for call, _, f in module.calls("create_service"):
+        if f is func:
+            assert ast.unparse(_name_argument(call)) == "service_name", ast.unparse(call)
+    names = set()
+    for entry in table.elts:
+        assert isinstance(entry, ast.Tuple) and entry.elts, ast.unparse(entry)
+        names |= module.names(entry.elts[0], func)
+    return frozenset(names)
 
 
 def served_names():
@@ -237,28 +377,22 @@ def served_names():
     names, sites = set(), set()
     for path in sorted(PKG.rglob("*.py")):
         module = PyModule.of(path)
+        plain_serving_calls(module)
         for call, cls, func in module.calls("create_service"):
             site = (path, cls, func.name if func else None)
             assert site in SERVICE_SITES, f"{path.name}:{call.lineno}: a service outside the three scanned sites"
             sites.add(site)
-            if func.name == "_init_ros_service":
-                assert ast.unparse(_name_argument(call)) == "service_name", ast.unparse(call)
-            else:
+            if func.name != "_init_ros_service":
                 names |= module.names(_name_argument(call), func)
         for call, cls, func in module.calls("create_publisher"):
-            try:
-                names |= module.names(_name_argument(call), func)
-            except Unresolvable:
-                if (path, cls, func.name if func else None) != CONFIG_PUBLISHERS:
-                    raise
+            site = (path, cls, func.name if func else None)
+            if site == CONFIG_PUBLISHERS and config_publisher_ok(module, call, func):
                 names |= config_made_topics()
+            else:
+                names |= module.names(_name_argument(call), func)
     assert sites == SERVICE_SITES, sorted(f"{p.name}::{c}.{f}" for p, c, f in SERVICE_SITES - sites)
     node = PyModule.of(NODE_PY)
-    func = node.method("PhysicalAIServer", "_init_ros_service")
-    (table,) = [n.value for n in ast.walk(func) if isinstance(n, ast.Assign)
-                and [ast.unparse(t) for t in n.targets] == ["service_definitions"]]
-    for entry in table.elts:
-        names |= node.names(entry.elts[0], func)
+    names |= service_table_names(node, node.method("PhysicalAIServer", "_init_ros_service"))
     served = {_absolute(n) for n in names}
     assert not [n for n in served if WILDCARD in n], "the package serves a name only known at run time"
     return frozenset(served)
@@ -269,6 +403,7 @@ def arm_side_names():
     names = set()
     for rel in edubotics_sources.ARM_CONTAINER_FILES.values():
         module = PyModule.of(edubotics_sources.abspath(rel))
+        plain_serving_calls(module)
         for attr in ("create_publisher", "create_service"):
             for call, _, func in module.calls(attr):
                 names |= {_absolute(n) for n in module.names(_name_argument(call), func)}
@@ -294,6 +429,8 @@ _JSX_NAME = re.compile(r"[A-Za-z_$][\w$.:-]*")
 _JSX_ATTR = re.compile(r"[A-Za-z_$][\w$:-]*")
 _ESCAPES = {"n": "\n", "t": "\t", "r": "\r", "b": "\b", "f": "\f", "v": "\v", "0": "\0"}
 _FUNCTION_WRAPPERS = frozenset({"useCallback", "useMemo", "memo", "forwardRef"})
+_HOOKS = frozenset({"useCallback", "useMemo", "useEffect", "useLayoutEffect", "useImperativeHandle"})
+_ASSIGN_OPS = frozenset("= += -= *= /= %= **= <<= >>= >>>= &= |= ^= &&= ||= ??=".split())
 
 
 class JsSource:
@@ -637,30 +774,154 @@ class JsSource:
 
     def bindings(self, name):
         """Every place ``name`` is bound: (kind, scope, info)."""
+        return [b for k, t in enumerate(self.toks) if t.kind == "id" and t.value == name
+                for b in [self._binding_at(k)] if b]
+
+    def _binding_at(self, k):
+        """(kind, scope, info) when the identifier at ``k`` declares a binding, else None."""
+        if self.is_(k - 1, "."):
+            return None
+        p = self.parent[k]
+        if any(self.is_(k - 1, w) for w in ("const", "let", "var")):
+            init = (k + 2, self.expression_end(k + 2)) if self.is_(k + 1, "=") else None
+            return ("const", self.scope(k), init)
+        if self.is_(k - 1, "function"):
+            return ("function", self.scope(k), None)
+        if p >= 0 and self.parameter_list(p) and self._starts_segment(p, k):
+            default = (k + 2, self.expression_end(k + 2)) if self.is_(k + 1, "=") else None
+            index = sum(1 for s in self.segments(p) if s[1] <= k)
+            return ("param", self.body(p), (self.function_name(p), index, None, default))
+        if (p >= 0 and self.toks[p].value == "{" and self.parent[p] >= 0
+                and self.parameter_list(self.parent[p]) and self._pattern_binding(p, k)):
+            o = self.parent[p]
+            key, default = self._pattern_binding(p, k)
+            index = sum(1 for s in self.segments(o) if s[1] <= p)
+            return ("param", self.body(o), (self.function_name(o), index, key, default))
+        if self.is_(k + 1, "=>"):
+            return ("param", self.body_of_bare_arrow(k), (None, 0, None, None))
+        if p >= 0 and self._declared_pattern(p):
+            return ("runtime", self.scope(p), None)
+        return None
+
+    def reassigned(self, name, scope):
+        """Whether ``name`` is written anywhere in ``scope`` other than where it is declared: an assignment
+        operator, ``++``/``--``, a destructuring assignment or a ``for (name of …)`` head."""
+        for k in range(max(scope[0], 0), min(scope[1], len(self.toks))):
+            t = self.toks[k]
+            if t.kind != "id" or t.value != name or self.is_(k - 1, ".") or self._binding_at(k):
+                continue
+            after = self.toks[k + 1].value if k + 1 < len(self.toks) else None
+            if after in _ASSIGN_OPS or after in ("++", "--") or self.is_(k - 1, "++") or self.is_(k - 1, "--"):
+                return True
+            p = self.parent[k]
+            if after in ("of", "in") and p >= 0 and self.is_(p - 1, "for"):
+                return True
+            while p >= 0 and self.toks[p].value in ("[", "{"):
+                if self.is_(self.close[p] + 1, "="):
+                    return True
+                p = self.parent[p]
+        return False
+
+    def mentions(self, name):
+        """Where the identifier ``name`` occurs (never a property after ``.``)."""
+        return [k for k, t in enumerate(self.toks) if t.kind == "id" and t.value == name and not self.is_(k - 1, ".")]
+
+    def only_called(self, function):
+        """Refuse ``function`` handed on as a value: every mention is a call, its declaration, an import or
+        export of it under its own name, or an entry of a hook's dependency list."""
+        for k in self.mentions(function):
+            if (self.is_(k + 1, "(") or self._binding_at(k) or self._in_hook_deps(k)
+                    or self._plain_import_export(k)):
+                continue
+            raise Unresolvable(f"{self.line(k)}: {function} is handed on as a value")
+
+    def _in_hook_deps(self, k):
+        p = self.parent[k]
+        o = self.parent[p] if p >= 0 else -1
+        return (p >= 0 and self.toks[p].value == "[" and o > 0 and self.toks[o].value == "("
+                and self.toks[o - 1].value in _HOOKS and self.segments(o)[-1][0] == p)
+
+    def _plain_import_export(self, k):
+        """An ``import { f }`` / ``export { f }`` / ``export default f`` entry of ``f`` under its own name."""
+        if self.is_(k - 2, "export", "default") and self.parent[k] == -1:
+            return True
+        p = self.parent[k]
+        if (p < 0 or self.parent[p] != -1 or self.toks[p].value != "{"
+                or self.is_(k + 1, "as") or self.is_(k - 1, "as")):
+            return False
+        q = p - 3 if self.is_(p - 1, ",") else p - 1      # `import Default, { f }`
+        return q >= 0 and self.toks[q].value in ("import", "export")
+
+    def exported_as(self, function):
+        """The names this module exports ``function`` under (``function`` and/or ``"default"``); an export under
+        another name cannot be followed."""
+        out = set()
+        for k in self.mentions(function):
+            p = self.parent[k]
+            if p == -1:
+                if self.is_(k - 2, "export", "default") or self.is_(k - 3, "export", "default", "function"):
+                    out.add("default")
+                elif (any(self.is_(k - 2, "export", w) for w in ("function", "const", "let", "var"))
+                      or self.is_(k - 3, "export", "async", "function")):
+                    out.add(function)
+            elif self.toks[p].value == "{" and self.parent[p] == -1 and self.is_(p - 1, "export"):
+                if self.is_(k + 1, "as"):
+                    raise Unresolvable(f"{self.line(k)}: {function} is exported under another name")
+                out.add(function)
+        return out
+
+    def module_path(self, spec):
+        """The file a relative import ``spec`` names, else None."""
+        if not spec.startswith("."):
+            return None
+        base = (self.path.parent / spec).resolve()
+        for candidate in (base, *(base.with_name(base.name + e) for e in (".js", ".jsx")),
+                          base / "index.js", base / "index.jsx"):
+            if candidate.is_file():
+                return candidate
+        return None
+
+    def specifiers(self):
+        """(how, specifier) of every module this one reads: ``import`` (a static import), ``export`` (a
+        re-export) or ``dynamic`` (``import(…)``)."""
         out = []
         for k, t in enumerate(self.toks):
-            if t.kind != "id" or t.value != name or self.is_(k - 1, "."):
+            if t.kind != "str":
                 continue
-            p = self.parent[k]
-            if any(self.is_(k - 1, w) for w in ("const", "let", "var")):
-                init = (k + 2, self.expression_end(k + 2)) if self.is_(k + 1, "=") else None
-                out.append(("const", self.scope(k), init))
-            elif self.is_(k - 1, "function"):
-                out.append(("function", self.scope(k), None))
-            elif p >= 0 and self.parameter_list(p) and self._starts_segment(p, k):
-                default = (k + 2, self.expression_end(k + 2)) if self.is_(k + 1, "=") else None
-                index = sum(1 for s in self.segments(p) if s[1] <= k)
-                out.append(("param", self.body(p), (self.function_name(p), index, None, default)))
-            elif (p >= 0 and self.toks[p].value == "{" and self.parent[p] >= 0
-                  and self.parameter_list(self.parent[p]) and self._pattern_binding(p, k)):
-                o = self.parent[p]
-                key, default = self._pattern_binding(p, k)
-                index = sum(1 for s in self.segments(o) if s[1] <= p)
-                out.append(("param", self.body(o), (self.function_name(o), index, key, default)))
-            elif self.is_(k + 1, "=>"):
-                out.append(("param", self.body_of_bare_arrow(k), (None, 0, None, None)))
-            elif p >= 0 and self._declared_pattern(p):
-                out.append(("runtime", self.scope(p), None))
+            if self.is_(k - 2, "import", "("):
+                out.append(("dynamic", t.value))
+            elif self.is_(k - 1, "import") and self.parent[k] == -1:
+                out.append(("import", t.value))
+            elif self.is_(k - 1, "from") and self.parent[k] == -1:
+                j = k - 2
+                while j >= 0 and (self.parent[j] != -1 or self.toks[j].value not in ("import", "export")):
+                    j -= 1
+                out.append((self.toks[j].value if j >= 0 else "?", t.value))
+        return out
+
+    def importers(self, function):
+        """The other modules that call ``function`` of this one: every module importing it under its own name.
+        Importing it under another name, as a namespace or the default, re-exporting this module or importing
+        it at run time cannot be followed."""
+        names = self.exported_as(function)
+        if not names:
+            return []
+        stem = self.path.parent.name if self.path.stem == "index" else self.path.stem
+        out = []
+        for p in react_sources(self.root):
+            if p == self.path or stem not in p.read_text(encoding="utf-8"):
+                continue
+            src = JsSource.of(p, self.root)
+            for local, (spec, exported) in src.imports().items():
+                if src.module_path(spec) != self.path:
+                    continue
+                if exported == function and local == function:
+                    out.append(src)
+                elif exported in names or exported == "*":
+                    raise Unresolvable(f"{src.rel}: imports {exported} of {self.rel} as {local}")
+            for how, spec in src.specifiers():
+                if how != "import" and src.module_path(spec) == self.path:
+                    raise Unresolvable(f"{src.rel}: reaches {self.rel} through a re-export or a run-time import")
         return out
 
     def body_of_bare_arrow(self, k):
@@ -721,12 +982,10 @@ class JsSource:
     def module(self, spec):
         if not spec.startswith("."):
             raise Unresolvable(f"{self.rel}: package import {spec}")
-        base = (self.path.parent / spec).resolve()
-        for candidate in (base, *(base.with_name(base.name + e) for e in (".js", ".jsx")),
-                          base / "index.js", base / "index.jsx"):
-            if candidate.is_file():
-                return JsSource.of(candidate, self.root)
-        raise Unresolvable(f"{self.rel}: no module {spec}")
+        path = self.module_path(spec)
+        if path is None:
+            raise Unresolvable(f"{self.rel}: no module {spec}")
+        return JsSource.of(path, self.root)
 
     # -- resolving --
 
@@ -801,7 +1060,11 @@ class JsSource:
         visible = [b for b in self.bindings(name) if b[1][0] < at < b[1][1] or b[1][0] == -1]
         if visible:
             kind, scope, info = max(visible, key=lambda b: b[1][0])
+            if sum(1 for b in visible if b[1] == scope) > 1:
+                raise Unresolvable(f"{self.rel}: {name} is declared twice in one scope")
             if kind == "const" and info is not None:
+                if self.reassigned(name, scope):
+                    raise Unresolvable(f"{self.rel}: {name} is assigned again after its declaration")
                 return self.value(*info)
             if kind == "param":
                 return self.parameter(name, *info)
@@ -828,8 +1091,13 @@ class JsSource:
         if function is None:
             raise Unresolvable(f"{self.rel}: {name} is a parameter of an unnamed function")
         out = set(self.strings(*default)) if default else set()
-        sources = [self] if key is None else [JsSource.of(p, self.root) for p in react_sources(self.root)
-                                              if function in p.read_text(encoding="utf-8")]
+        if key is None:
+            sources = [self, *self.importers(function)]
+            for src in sources:
+                src.only_called(function)
+        else:
+            sources = [JsSource.of(p, self.root) for p in react_sources(self.root)
+                       if function in p.read_text(encoding="utf-8")]
         for src in sources:
             for o in src.calls_of(function):
                 args = src.segments(o)
@@ -864,14 +1132,29 @@ def react_sources(root=REACT_SRC):
             yield path
 
 
+def check_roslib(src):
+    """ROSLIB is imported only as ``import ROSLIB from 'roslib'`` and used only as ``new ROSLIB.X(``: a Topic or
+    Service with an object literal (the sites ``ros_sites`` reads), any other class of ``ROSLIB_CLASSES``, which
+    names no ROS endpoint, with any argument (``useRosServiceCaller`` builds a ``ServiceRequest`` from a
+    variable). So no Topic or Service is made where the inventory does not look."""
+    for k, t in enumerate(src.toks):
+        if t.kind == "str" and t.value == "roslib":
+            if not (src.is_(k - 3, "import", "ROSLIB", "from") and src.parent[k] == -1):
+                raise AssertionError(f"{src.line(max(k - 3, 0))}: roslib reached other than `import ROSLIB from`")
+        elif t.kind == "id" and t.value == "ROSLIB" and not src.is_(k - 1, "import"):
+            cls = src.toks[k + 2].value if k + 2 < len(src.toks) else None
+            if not (src.is_(k - 1, "new") and src.is_(k + 1, ".") and cls in ROSLIB_CLASSES and src.is_(k + 3, "(")
+                    and (cls not in ("Topic", "Service") or src.is_(k + 4, "{"))):
+                raise AssertionError(f"{src.line(k - 1)}: ROSLIB used other than `new ROSLIB.X(`")
+
+
 def ros_sites(src):
     """(lo, hi) of every ROS name React hands rosbridge in ``src``."""
+    check_roslib(src)
     for k, t in enumerate(src.toks):
         if t.kind != "id":
             continue
         if t.value == "new" and src.is_(k + 1, "ROSLIB", ".") and src.toks[k + 3].value in ("Topic", "Service"):
-            if not src.is_(k + 4, "(", "{"):
-                raise AssertionError(f"{src.line(k)}: a ROSLIB {src.toks[k + 3].value} without an object literal")
             names = [(a, b) for a, b in src.segments(k + 5) if src.is_(a, "name")]
             if len(names) != 1:
                 raise AssertionError(f"{src.line(k)}: a ROSLIB {src.toks[k + 3].value} without one name")
@@ -888,13 +1171,65 @@ def ros_sites(src):
             yield a, b
 
 
-def used_names(root=REACT_SRC, runtime_sites=None, stream_topics=STREAM_TOPICS):
-    """(names React uses, the RUNTIME_SITES met)."""
-    runtime_sites = RUNTIME_SITES if runtime_sites is None else runtime_sites
-    names, runtime = set(), set()
+def config_camera_topics():
+    """The ``camera_topic_list`` topics of every config, each as the ``/compressed`` topic it is published on."""
+    return frozenset(t if t.endswith("/compressed") else t + "/compressed"
+                     for t in _config_topics("camera_topic_list", lambda name: True))
+
+
+def _flat(rel):
+    return " ".join((REACT_SRC / rel).read_text(encoding="utf-8").split())
+
+
+def camera_list_topics():
+    """The names ``useCameraLiveness`` subscribes to, the robot's camera list: ``config_camera_topics()``.
+
+    The list reaches the hook at run time, so each hop is pinned here instead: the robot answers
+    ``/image/get_available_list`` with ``Communicator.camera_topics`` (the config's ``camera_topic_list``) minus
+    ``/compressed``; React keeps only that answer (or ``[]``) as ``state.ros.imageTopicList``; the one caller of
+    ``useCameraLiveness`` hands it that list; the hook subscribes to each entry plus ``/compressed``. A change on
+    the way fails here instead of widening what counts as used."""
+    comm = PyModule.of(COMMUNICATOR_PY)
+    answer = comm.method("Communicator", "get_image_topic_list_callback")
+    statements = [ast.unparse(n) for n in answer.body if not isinstance(n, ast.If)]
+    assert statements[:2] == ["camera_topic_list = []", "for topic_name in self.camera_topics.values():\n"
+                              "    topic = topic_name\n    if topic.endswith('/compressed'):\n"
+                              "        topic = topic[:-11]\n    camera_topic_list.append(topic)"], statements
+    written = [ast.unparse(n.value) for n in ast.walk(answer) if isinstance(n, ast.Assign)
+               and [ast.unparse(t) for t in n.targets] == ["response.image_topic_list"]]
+    assert sorted(written) == ["[]", "camera_topic_list"], f"the camera list answered is {written}"
+    _one_assignment(comm, "self.camera_topics", "parse_topic_list_with_names(self.params['camera_topic_list'])")
+    asks = _flat("hooks/useRosServiceCaller.js")
+    assert "const getImageTopicList = useCallback(async () => { try { const result = await callService( " \
+           "'/image/get_available_list'," in asks, "getImageTopicList no longer asks /image/get_available_list"
+    writers = [p for p in react_sources() if "setImageTopicList(" in p.read_text(encoding="utf-8")]
+    assert [p.relative_to(REACT_SRC).as_posix() for p in writers] == ["components/ImageGrid.js"], writers
+    grid = _flat("components/ImageGrid.js")
+    assert set(re.findall(r"setImageTopicList\(([^()]*)\)", grid)) == {"imageTopics", "[]"}, "another list is kept"
+    assert grid.count("const imageTopics = result.image_topic_list || [];") == grid.count("const imageTopics =") == 2
+    assert grid.count("const result = await getImageTopicList();") == grid.count("const result =") == 2
+    hook = _flat("hooks/useCameraLiveness.js")
+    assert "export function useCameraLiveness({ topics, rosbridgeUrl, enabled }) {" in hook
+    assert "topics.forEach((bareTopic) => {" in hook
+    assert ("const fullTopic = bareTopic.endsWith('/compressed') ? bareTopic : `${bareTopic}/compressed`;"
+            in hook), "the hook subscribes to another name"
+    callers = [p.relative_to(REACT_SRC).as_posix() for p in react_sources()
+               if "useCameraLiveness(" in p.read_text(encoding="utf-8")]
+    assert callers == ["components/CloudInference/CloudInferenceView.jsx", "hooks/useCameraLiveness.js"], callers
+    view = _flat("components/CloudInference/CloudInferenceView.jsx")
+    assert "const imageTopicList = useSelector((s) => s.ros.imageTopicList);" in view
+    assert view.count("useCameraLiveness(") == view.count("useCameraLiveness({ topics: imageTopicList,") == 1
+    return config_camera_topics()
+
+
+def used_names(root=REACT_SRC, stream_topics=STREAM_TOPICS, camera_sites=None):
+    """(names React uses, the camera sites met): every ``ros_sites`` name resolved, a ``CAMERA_SITES`` site
+    to its camera list, each camera site met exactly once."""
+    camera_sites = {site: camera_list_topics for site in CAMERA_SITES} if camera_sites is None else camera_sites
+    names, met = set(), []
     for path in react_sources(root):
         text = path.read_text(encoding="utf-8")
-        if "ROSLIB" not in text and "callService" not in text:
+        if "ROSLIB" not in text and "callService" not in text and "roslib" not in text:
             continue
         src = JsSource.of(path, root)
         for lo, hi in ros_sites(src):
@@ -902,12 +1237,15 @@ def used_names(root=REACT_SRC, runtime_sites=None, stream_topics=STREAM_TOPICS):
                 names |= src.strings(lo, hi)
             except Unresolvable as e:
                 site = (src.rel, src.text(lo, hi))
-                if site not in runtime_sites:
+                if site not in camera_sites:
                     raise AssertionError(f"{site}: {e}") from None
-                runtime.add(site)
+                met.append(site)
+                names |= camera_sites[site]()
+    for site in camera_sites:
+        assert met.count(site) == 1, f"{site}: a camera site met {met.count(site)} times, not once"
     for rel, constant in stream_topics:
         names |= {t + "/compressed" for t in JsSource.of(root / rel, root).export(constant)}
-    return frozenset(names), runtime
+    return frozenset(names), frozenset(met)
 
 
 # ── the tests ─────────────────────────────────────────────────────────────────────────────────────
@@ -915,12 +1253,11 @@ def used_names(root=REACT_SRC, runtime_sites=None, stream_topics=STREAM_TOPICS):
 @pytest.mark.stack
 def test_served_equals_used():
     served = served_names()
-    used, runtime = used_names()
+    used, _ = used_names()
     created = arm_side_names()
     arm = frozenset(n for n in used if served_by(n, created))
     problems = {
         "the arm and camera side's names React uses changed": sorted(arm ^ ARM_SIDE),
-        "RUNTIME_SITES differs from the run-time sites met": sorted(runtime ^ set(RUNTIME_SITES)),
         "allowlisted, the package does not serve it": sorted(set(ALLOWLIST) - served),
         "allowlisted, React names it": sorted(set(ALLOWLIST) & used),
         "served, React names it nowhere": sorted(served - set(ALLOWLIST) - used),
@@ -993,15 +1330,156 @@ def test_the_react_reader_sees_each_naming_form(tmp_path):
         "  listen('/l/1');\n"
         "  return <div title=\"it's\">{camera && <Twin jointTopic={SIM} />} don't</div>;\n}\n",
         encoding="utf-8")
-    names, runtime = used_names(tmp_path, runtime_sites={}, stream_topics=(("contract.js", "STATE_TOPIC"),))
+    names, met = used_names(tmp_path, stream_topics=(("contract.js", "STATE_TOPIC"),), camera_sites={})
     assert names == {"/joint_states", "/sim/joint_states", "/s/state", "/sim/joint_states/x", "/scene/c",
                      "/gripper/c", "/a/b", "/a/c", "/l/1", "/s/state/compressed"}
-    assert runtime == set()
+    assert met == set()
     (tmp_path / "Live.js").write_text(
         "export function useLive(topics) {\n"
         "  topics.forEach((bare) => { const full = `${bare}/compressed`; new ROSLIB.Topic({ ros, name: full }); });\n"
         "}\n", encoding="utf-8")
     with pytest.raises(AssertionError, match="Live.js"):
-        used_names(tmp_path, runtime_sites={}, stream_topics=())
-    _, runtime = used_names(tmp_path, runtime_sites={("Live.js", "full"): "why"}, stream_topics=())
-    assert runtime == {("Live.js", "full")}
+        used_names(tmp_path, stream_topics=(), camera_sites={})
+    names, met = used_names(tmp_path, stream_topics=(), camera_sites={("Live.js", "full"): lambda: {"/c/x"}})
+    assert met == {("Live.js", "full")} and "/c/x" in names
+
+
+@pytest.mark.stack
+def test_the_python_reader_refuses_what_it_cannot_follow(tmp_path):
+    module = _py(tmp_path, "twice.py", (
+        "class N:\n"
+        "    def f(self, n):\n"
+        "        hb = '/heartbeat'\n"
+        "        hb += '_x'\n"
+        "        n.create_publisher(T, hb, 1)\n"
+        "    def g(self, n):\n"
+        "        t = '/a'\n"
+        "        t = '/b'\n"
+        "        n.create_publisher(T, t, 1)\n"
+        "    def h(self, n, topic):\n"
+        "        n.create_publisher(T, topic, 1)\n"))
+    for call, func in [(c, f) for c, _, f in module.calls("create_publisher")]:
+        with pytest.raises(Unresolvable):
+            module.names(_name_argument(call), func)
+    for text in ("class A:\n    def f(self):\n        getattr(self, 'create_publisher')(T, '/g', 1)\n",
+                 "class A:\n    def f(self):\n        make = self.create_service\n        make(T, '/m', cb)\n",
+                 "from rclpy.action import ActionServer\n"
+                 "class A:\n    def f(self):\n        ActionServer(self, Act, '/a', cb)\n"):
+        with pytest.raises(AssertionError, match="cannot follow"):
+            plain_serving_calls(_py(tmp_path, "evasive.py", text))
+        PyModule._cache.clear()
+
+
+@pytest.mark.stack
+def test_the_service_table_is_one_literal_only_iterated(tmp_path):
+    base = (
+        "class P:\n"
+        "    def _init_ros_service(self):\n"
+        "        service_definitions = [('/a', T, cb), ('/b', T, cb, g)]\n"
+        "{extra}"
+        "        for entry in service_definitions:\n"
+        "            if len(entry) == 4:\n"
+        "                service_name, service_type, callback, cb_group = entry\n"
+        "                self.create_service(service_type, service_name, callback, callback_group=cb_group)\n"
+        "            else:\n"
+        "                service_name, service_type, callback = entry\n"
+        "                self.create_service(service_type, service_name, callback)\n")
+    module = _py(tmp_path, "ok.py", base.format(extra=""))
+    assert service_table_names(module, module.method("P", "_init_ros_service")) == {"/a", "/b"}
+    for extra in ("        service_definitions.append(('/c', T, cb))\n",
+                  "        service_definitions += [('/c', T, cb)]\n",
+                  "        service_definitions[0] = ('/c', T, cb)\n",
+                  "        service_definitions = service_definitions + [('/c', T, cb)]\n",
+                  "        register(service_definitions)\n",
+                  "        service_name = '/c'\n"):
+        PyModule._cache.clear()
+        module = _py(tmp_path, "mutated.py", base.format(extra=extra))
+        with pytest.raises(AssertionError, match="service_definitions|service_name"):
+            service_table_names(module, module.method("P", "_init_ros_service"))
+
+
+@pytest.mark.stack
+def test_a_config_publisher_takes_only_the_loop_topic(tmp_path):
+    base = (
+        "class C:\n"
+        "    def init_publishers(self):\n"
+        "        for name, topic_name in self.joint_topics.items():\n"
+        "            if 'leader' in name.lower():\n"
+        "                self.node.create_publisher(J, topic_name, 1)\n"
+        "{extra}")
+    module = _py(tmp_path, "ok.py", base.format(extra=""))
+    calls = [(c, f) for c, _, f in module.calls("create_publisher")]
+    assert config_publisher_ok(module, *calls[0])
+    for extra in ("        self.node.create_publisher(J, self.extra_topic, 1)\n",
+                  "        topic_name = '/x'\n        self.node.create_publisher(J, topic_name, 1)\n"):
+        PyModule._cache.clear()
+        module = _py(tmp_path, "extra.py", base.format(extra=extra))
+        calls = [(c, f) for c, _, f in module.calls("create_publisher")]
+        assert not all(config_publisher_ok(module, *c) for c in calls)
+
+
+def _write(tmp_path, files):
+    JsSource._cache.clear()
+    for name in [p.name for p in tmp_path.glob("*.js*")]:
+        (tmp_path / name).unlink()
+    for name, text in files.items():
+        (tmp_path / name).write_text(text, encoding="utf-8")
+
+
+@pytest.mark.stack
+def test_a_positional_parameter_reads_its_callers_in_every_file(tmp_path):
+    hook = ("import ROSLIB from 'roslib';\n"
+            "export function useT(topicName, other) { return new ROSLIB.Topic({ ros, name: topicName }); }\n"
+            "export function useA() { return useT('/a/own', 1); }\n")
+    _write(tmp_path, {
+        "Hook.js": hook,
+        "Other.js": "import { useT } from './Hook';\nexport const B = () => useT('/b/other', 2);\n",
+        "Same.js": "const useT = (img) => img;\nexport const C = () => useT(null);\n",
+    })
+    names, _ = used_names(tmp_path, stream_topics=(), camera_sites={})
+    assert names == {"/a/own", "/b/other"}
+    for other in ("import { useT as u } from './Hook';\nexport const B = () => u('/b');\n",
+                  "import * as H from './Hook';\nexport const B = () => H.useT('/b');\n",
+                  "import { useT } from './Hook';\nexport const B = [useT].map((f) => f('/b'));\n",
+                  "export { useT } from './Hook';\n"):
+        _write(tmp_path, {"Hook.js": hook, "Other.js": other})
+        with pytest.raises((AssertionError, Unresolvable)):
+            used_names(tmp_path, stream_topics=(), camera_sites={})
+
+
+@pytest.mark.stack
+def test_the_react_reader_refuses_what_it_cannot_follow(tmp_path):
+    for text in (
+            "import ROSLIB from 'roslib';\n"
+            "export const z = (ros) => { let topic = '/a'; topic = '/b';\n"
+            "  return new ROSLIB.Topic({ ros, name: topic }); };\n",
+            "import ROSLIB from 'roslib';\n"
+            "export const z = (ros) => { let topic = '/a'; topic += 'x';\n"
+            "  return new ROSLIB.Topic({ ros, name: topic }); };\n",
+            "import ROSLIB from 'roslib';\nconst { Topic } = ROSLIB;\n"
+            "export const z = (ros) => new Topic({ ros, name: '/a' });\n",
+            "import ROSLIB from 'roslib';\nexport const z = (ros) => ROSLIB.Topic.call(null, { ros, name: '/a' });\n",
+            "import R from 'roslib';\nexport const z = (ros) => new R.Topic({ ros, name: '/a' });\n",
+            "import { Topic } from 'roslib';\nexport const z = (ros) => new Topic({ ros, name: '/a' });\n"):
+        _write(tmp_path, {"Bad.js": text})
+        with pytest.raises((AssertionError, Unresolvable)):
+            used_names(tmp_path, stream_topics=(), camera_sites={})
+
+
+@pytest.mark.stack
+def test_the_camera_site_resolves_to_the_config_cameras_once(tmp_path):
+    assert config_camera_topics() == {"/gripper/image_raw/compressed", "/scene/image_raw/compressed"}
+    live = ("import ROSLIB from 'roslib';\n"
+            "export function useLive({ topics }) {\n"
+            "  topics.forEach((bareTopic) => {\n"
+            "    const fullTopic = bareTopic.endsWith('/compressed') ? bareTopic : `${bareTopic}/compressed`;\n"
+            "    new ROSLIB.Topic({ ros, name: fullTopic });\n"
+            "  });\n}\n")
+    site = ("Live.js", "fullTopic")
+    _write(tmp_path, {"Live.js": live})
+    names, _ = used_names(tmp_path, stream_topics=(), camera_sites={site: lambda: {"/c/image_raw/compressed"}})
+    assert names == {"/c/image_raw/compressed"}
+    second = "export const z = (ros, fullTopic) => new ROSLIB.Topic({ ros, name: fullTopic });\n"
+    _write(tmp_path, {"Live.js": live + second})
+    with pytest.raises(AssertionError, match="Live.js"):
+        used_names(tmp_path, stream_topics=(), camera_sites={site: lambda: {"/c/image_raw/compressed"}})

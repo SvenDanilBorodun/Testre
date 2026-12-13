@@ -7,16 +7,22 @@ paths:
   - "robotis_ai_setup/runpod_training/**"
   - "physical_ai_tools/physical_ai_server/physical_ai_server/data_processing/lerobot_dataset_wrapper.py"
   - "physical_ai_tools/physical_ai_server/physical_ai_server/data_processing/v3_surgery.py"
+  - ".github/scripts/daten_smoke.py"
+  - ".github/scripts/record_fsm_smoke.py"
+  - "native/spikes/windows/probes/fsm_smoke_attempt.py"
+  - "physical_ai_tools/physical_ai_server/physical_ai_server/inference/inference_manager.py"
+  - "physical_ai_tools/physical_ai_server/test/test_daten_hub_timeout.py"
+  - "robotis_ai_setup/cloud_training_api/app/services/dataset_preflight.py"
+  - "robotis_ai_setup/cloud_training_api/app/services/training_handler_hash.py"
   - "robotis_ai_setup/cloud_training_api/app/services/training_lock_hash.py"
   - "robotis_ai_setup/docker/build-images.sh"
+  - "robotis_ai_setup/tests/test_data_manager_drop_rerecord.py"
+  - "robotis_ai_setup/tests/test_data_manager_hard_end.py"
   - "robotis_ai_setup/tests/test_data_manager_record_fsm.py"
+  - "robotis_ai_setup/tests/test_daten_sidecar_no_ros.py"
   - "robotis_ai_setup/tests/test_lerobot_dataset_wrapper.py"
   - "robotis_ai_setup/tests/test_lerobot_pin_lockstep.py"
   - "robotis_ai_setup/tests/test_training_lock.py"
-# Named in this rule but governed by another one: no load from these.
-mentions:
-  - ".github/scripts/daten_smoke.py"
-  - ".github/scripts/record_fsm_smoke.py"
 ---
 
 # rule-5-lerobot-pins

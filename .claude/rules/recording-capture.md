@@ -6,10 +6,19 @@ paths:
   - "physical_ai_tools/physical_ai_server/physical_ai_server/data_processing/encoder_drop_watch.py"
   - "physical_ai_tools/physical_ai_server/physical_ai_server/data_processing/data_manager.py"
   - "physical_ai_tools/physical_ai_manager/src/utils/datasetName.js"
+  - "physical_ai_tools/physical_ai_manager/src/features/tasks/recordSession.js"
   - "physical_ai_tools/physical_ai_manager/src/utils/signalStatus.js"
+  - "physical_ai_tools/physical_ai_server/physical_ai_server/data_processing/hub_sync.py"
+  - "physical_ai_tools/physical_ai_server/physical_ai_server/data_processing/record_texts_de.py"
   - "physical_ai_tools/physical_ai_server/physical_ai_server/physical_ai_server.py"
+  - "physical_ai_tools/physical_ai_server/test/test_cloud_inference_node.py"
   - "physical_ai_tools/physical_ai_server/test/test_grid_sampler.py"
+  - "physical_ai_tools/physical_ai_server/test/test_record_slot_tick.py"
+  - "robotis_ai_setup/cloud_training_api/app/tests/test_start_dataset_check.py"
+  - "robotis_ai_setup/docker/open_manipulator/activation_agent.py"
+  - "robotis_ai_setup/tests/test_dataset_preflight_twin.py"
   - "robotis_ai_setup/tests/test_record_r5_lockstep.py"
+  - "robotis_ai_setup/tests/test_upload_namespace_guard.py"
 ---
 
 # recording-capture

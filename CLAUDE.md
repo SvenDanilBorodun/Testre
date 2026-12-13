@@ -6,6 +6,7 @@ Guidance for Claude Code (claude.ai/code) working in this repository.
 - **A file changed only through another Bash command (`sed -i`, a script, a heredoc) loads nothing**: read it with the Read tool first, so its rules arrive before the change.
 - **To plan or answer before touching code, read the rule file itself**: the index at the end of this file says which one covers what.
 - **After `/compact` this file is re-read at once, a rule file at the next matching read or edit.**
+- **Rule files reach only files inside this checkout**, `.claude/worktrees/<name>/` included (the documented place for an agent's worktree). Work in a git worktree anywhere else (a session scratchpad, a sibling folder) gets this file but no rule file, and a session STARTED inside a scratchpad gets no memory at all: create worktrees under `.claude/worktrees/`, or Read the rule files the index names for the area before changing code there.
 
 Three companion files carry what does not belong in the memory:
 
@@ -17,8 +18,8 @@ Three companion files carry what does not belong in the memory:
 
 **Maintenance rules for this memory.**
 - Fold a new invariant into the rule file whose `paths:` cover the code it governs; only what every session needs goes into this file. A rule that governs code in several places lists every place in its `paths:` (one file, several globs), never a copy per directory. A new rule file needs a `paths:` list (a rule without one would load into every session) and a row in the index; keep it under 38,000 characters (Claude reads only the start of a longer on-demand file in a 200K-token window).
-- `robotis_ai_setup/tests/test_claude_md_system.py` holds the set whole: this file under 40,000 characters, every rule file under 38,000 with a parseable `paths:` list whose every glob matches a tracked file, every rule file in the index and every index row a file, every repository file a rule names inside that rule's own `paths:`, no line twice across the set, and every line of the frozen 2026-12-13 CLAUDE.md present exactly once unless `robotis_ai_setup/tests/fixtures/claude_md_changes.json` records why it changed or left (the failing test prints the entry to add).
-- The dated story goes to `docs/CLAUDE-CHANGELOG.md`, living status to `docs/KNOWN-ISSUES.md`; never stack dated sections in the memory. State the rule and just enough "why" to stop someone undoing it. **Cite symbols, never line numbers** (`gui_app.py::_on_cameras_changed`). If the memory disagrees with the code, the code wins: fix the memory in the same change.
+- `robotis_ai_setup/tests/test_claude_md_system.py` holds the set whole: this file under 40,000 characters, every rule file under 38,000 with frontmatter that YAML parses into a `paths:` list whose every glob matches a tracked file (and not most of the repository), every rule file in the index and every index row a file, every repository file a rule names (a path, a `module.symbol` or a distinctive name defined in the code) inside that rule's own `paths:` or its `mentions:`, and no line twice across the set. The memory must also equal `robotis_ai_setup/tests/fixtures/claude_md_snapshot.json` (per file: paths, mentions, ordered line hashes): after a deliberate change, run `python3 robotis_ai_setup/tests/tools/claude_md_snapshot.py --accept "<why>"`, which records the reason beside the change.
+- **Present-tense invariants only.** The dated story goes to `docs/CLAUDE-CHANGELOG.md`, living status to `docs/KNOWN-ISSUES.md`; never stack dated sections in the memory. State the rule and just enough "why" to stop someone undoing it. **Cite symbols, never line numbers** (`gui_app.py::_on_cameras_changed`). If the memory disagrees with the code, the code wins: fix the memory in the same change.
 
 ## What this is
 
@@ -46,7 +47,7 @@ Never treat as source: `robotis_ai_setup/gui/dist/` and `installer/output/` (bui
 
 ### Licence headers (every new or changed file)
 
-The licence files, the manifests and the generated licence lists: `.claude/rules/licensing.md`.
+The licensing principle (EduBotics' own code proprietary, ROBOTIS-derived code Apache-2.0), the not-yet-settled licensor placeholders the bullets below refer to, the licence files, the manifests and the generated licence lists: `.claude/rules/licensing.md`.
 
 - **A new EduBotics file's header** reads `Copyright <year> Sven Danil Borodun (EduBotics). All rights reserved.` (owner decision 2026-11-09: the source headers keep this name; only the legal documents and installer texts carry the placeholders above) followed by `Proprietary and confidential. Licensed under the EduBotics End-User Licence Agreement; see LICENSE at the repository root.`
 - **A ROBOTIS file** keeps its ROBOTIS copyright, its whole Apache notice and its `Author:` lines. Once EduBotics changes its CONTENT relative to the absorbed upstream (`b0b601fa`), it gains `Modifications copyright 2026 Sven Danil Borodun (EduBotics)` directly under the copyright line (Apache-2.0 §4(b)/(c)).
@@ -93,7 +94,8 @@ Windows GUI ─wsl→ EduBotics distro (Docker; images from GHCR, Hub fallback)
 ## Six non-negotiable rules
 
 These exist because we paid for the lesson. Don't undo without explicit user agreement.
-Each rule below is the binding statement; its full text, with every sanctioned exception and the tests that fence it, is the rule file named after it, which loads by itself when you touch the code it governs. These exist because we paid for the lesson. Don't undo without explicit user agreement.
+
+Each rule below is the binding statement; its full text, with every sanctioned exception and the tests that fence it, is the rule file named after it, which loads by itself when you touch the code it governs.
 
 ### 1. German UI / English code
 
@@ -101,7 +103,7 @@ German, with literal `ä ö ü ß`, for everything a student, teacher or admin r
 
 ### 2. Hardware safety lives in xacro + entrypoint, not software overlays
 
-Inference runs upstream `predict()` raw: protection is hardware-enforced (the xacro limits, the gripper current limits, torque-off on shutdown) or warning-only. The sanctioned exceptions are exactly the activation gate (nothing moves at container start), the teleop force/collision e-stop, the code runner's four conditions, Cloud-Inferenz's owner-decided hold and end rules, and the two camera-tower guards. **Any OTHER software safety guard that modifies the pipeline: stop and ask the user.** Full rule: `.claude/rules/rule-2-hardware-safety.md`.
+Inference runs upstream `predict()` raw: protection is hardware-enforced (the xacro limits, the gripper current limits, torque-off on shutdown) or warning-only. The sanctioned exceptions are the activation gate (nothing moves at container start), the teleop force/collision e-stop, the code runner's four conditions, Cloud-Inferenz's owner-decided hold and end rules, and the two camera-tower guards; further owner sign-offs under this rule (the arrival trim, the Position floor check, the grasp height, a few more) live in the rule file of the code they govern. **Any OTHER software safety guard that modifies the pipeline: stop and ask the user.** Full rule: `.claude/rules/rule-2-hardware-safety.md`.
 
 ### 3. The shipped image must reflect the repo
 
@@ -109,15 +111,15 @@ physical-ai-server and code-runner are COPY-wholesale, open-manipulator ships th
 
 ### 4. Service-role key bypasses RLS: authorization is your job
 
-Every cloud-API query runs as service-role, so every endpoint touching another user's data calls an ownership assert (a German 404, never a 403). The request roles are default-deny in the database since 057: a new table, column, sequence or function is invisible to them until its own migration grants it and `supabase/request_role_allowlist.json` names it. Full rule: `.claude/rules/rule-4-authz-database.md`.
+Every cloud-API query runs as service-role, so every endpoint touching another user's data calls an ownership assert (the teacher, workgroup and workflow helpers answer a German 404, never a 403, so existence never leaks). The request roles are default-deny in the database since 057: a new table, column, sequence or function is invisible to them until its own migration grants it and `supabase/request_role_allowlist.json` names it. Full rule: `.claude/rules/rule-4-authz-database.md`.
 
 ### 5. Don't introduce drift between the LeRobot pinning sites
 
-`lerobot==0.5.1` agrees across its pin sites and the generated training lock; a bump is one PR across every site; `numpy==1.26.4` and `scipy<1.18` cap every server image; no server image carries torchcodec. Full rule: `.claude/rules/rule-5-lerobot-pins.md`.
+`lerobot[pi,smolvla,peft]==0.5.1` agrees across its pin sites (the inference app's plain `lerobot==0.5.1` is one of them) and the generated training lock; a bump is one PR across every site; `numpy==1.26.4` and `scipy<1.18` cap every server image; no server image carries torchcodec. Full rule: `.claude/rules/rule-5-lerobot-pins.md`.
 
 ### 6. CI/CD deploys
 
-A push to `main` deploys the cloud API (W2) and the teacher web (W3), never the database; migrations (W1) and advertising a client release (W6, `publish-gui-version.yml`) run only by hand; since 3.0.0 a tag on `main` is cloud-only and the WSL product ships from `release/2.41`; the Modal apps and the Orange Pi bases deploy manually. Full rules: `.claude/rules/rule-6-ci-cd-pipeline.md` (with the release steps and the four-site version bump), `.claude/rules/rule-6-manual-deploys.md`, `.claude/rules/ci-guardrails.md`; building images by hand: `.claude/rules/rule-3-image-reflects-repo.md`.
+A push to `main` deploys the cloud API (W2) and the teacher web (W3), never the database; migrations (W1) run only from `release.yml` on a tag (or that workflow dispatched by hand) or by the „Run workflow" button; advertising a client release (W6, `publish-gui-version.yml`) runs only by hand; since 3.0.0 a tag on `main` is cloud-only and the WSL product ships from `release/2.41`; the Modal apps and the Orange Pi bases deploy manually. Full rules: `.claude/rules/rule-6-ci-cd-pipeline.md` (with the release steps and the four-site version bump), `.claude/rules/rule-6-manual-deploys.md`, `.claude/rules/ci-guardrails.md`; building images by hand: `.claude/rules/rule-3-image-reflects-repo.md`.
 
 ## Common commands
 

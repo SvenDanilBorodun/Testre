@@ -5,13 +5,19 @@ paths:
   - "robotis_ai_setup/scripts/bootstrap_admin.py"
   - "robotis_ai_setup/modal_training/training_handler.py"
   - "robotis_ai_setup/modal_inference/**"
+  - ".github/scripts/supabase_replay_stub.sql"
+  - ".github/scripts/supabase_request_role_check.py"
+  - "native/spikes/windows/sandbox/child_s5.py"
+  - "native/spikes/windows/sandbox/win32.py"
+  - "native/spikes/windows/sandbox/winsta.py"
+  - "physical_ai_tools/physical_ai_manager/src/components/admin/AdminMfaGate.jsx"
+  - "physical_ai_tools/physical_ai_manager/src/hooks/useSupabaseTrainings.js"
+  - "robotis_ai_setup/gui/main.py"
+  - "robotis_ai_setup/modal_training/modal_app.py"
   - "robotis_ai_setup/tests/test_managed_training_lockstep.py"
   - "robotis_ai_setup/tests/test_supabase_057.py"
   - "robotis_ai_setup/tests/test_supabase_058.py"
-# Named in this rule but governed by another one: no load from these.
-mentions:
-  - ".github/scripts/supabase_replay_stub.sql"
-  - ".github/scripts/supabase_request_role_check.py"
+  - "tools/export_arm_cells.py"
 ---
 
 # rule-4-authz-database

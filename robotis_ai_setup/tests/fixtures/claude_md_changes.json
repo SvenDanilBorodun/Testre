@@ -12,146 +12,175 @@
  "e6fffd93ee978b9a": {
   "line": 17,
   "kind": "duplicate",
-  "reason": "The same clause is stated in the next paragraph (orig line 19), which keeps it."
+  "reason": "The same clause is stated in the next paragraph (orig line 19), which keeps it.",
+  "now": "228353e8abf25894"
  },
  "7d53e73b52a79c80": {
   "line": 34,
   "kind": "wrong",
-  "reason": ".github/workflows/ holds ci.yml plus 8 deploy/build workflows (9 files); Rule §6 says nine."
+  "reason": ".github/workflows/ holds ci.yml plus 8 deploy/build workflows (9 files); Rule §6 says nine.",
+  "now": "975ee07c3ddc9376"
  },
  "fe0242e640039d3f": {
   "line": 122,
   "kind": "wrong",
-  "reason": "code_rpc.py charges the 200/s bucket before handle(); the perception bucket is taken later, after validation."
+  "reason": "code_rpc.py charges the 200/s bucket before handle(); the perception bucket is taken later, after validation.",
+  "now": "7d1640493f93f5ce"
  },
  "3deef3f64a323978": {
   "line": 141,
   "kind": "stale",
-  "reason": "docker/physical_ai_server/Dockerfile carries an eighth gate, the Rule §5 [TORCH] gate (ARG TORCH_EXPECT_CPU), not named."
+  "reason": "docker/physical_ai_server/Dockerfile carries an eighth gate, the Rule §5 [TORCH] gate (ARG TORCH_EXPECT_CPU), not named.",
+  "now": "42441f9f244852ba"
  },
  "7b3d1aa821a05f37": {
   "line": 161,
   "kind": "stale",
-  "reason": "jwt_auth.verify_cached requires exp, iat, sub, aud, iss; a token without iat is refused."
+  "reason": "jwt_auth.verify_cached requires exp, iat, sub, aud, iss; a token without iat is refused.",
+  "now": "03a69bba6155b8c9"
  },
  "563991923e042e58": {
   "line": 169,
   "kind": "stale",
-  "reason": "tests/test_managed_training_lockstep.py unions g047 | g049 | g050 | g052; the Managed-training bullet already says 047/049/050/052."
+  "reason": "tests/test_managed_training_lockstep.py unions g047 | g049 | g050 | g052; the Managed-training bullet already says 047/049/050/052.",
+  "now": "34a010ad0180d40d"
  },
  "0f0649482947907f": {
   "line": 177,
   "kind": "wrong",
-  "reason": "scripts/bootstrap_admin.py defines its own PROVISIONED_KEY literal; test_supabase_058.py asserts both equal."
+  "reason": "scripts/bootstrap_admin.py defines its own PROVISIONED_KEY literal; test_supabase_058.py asserts both equal.",
+  "now": "0623356c4c36cc58"
  },
  "e98be943fa1321ff": {
   "line": 195,
   "kind": "stale",
-  "reason": "make_training_lock.py runs REPIN_SPECS from PyPI after the torch swap and before the torchcodec uninstall; the recipe omitted it."
+  "reason": "make_training_lock.py runs REPIN_SPECS from PyPI after the torch swap and before the torchcodec uninstall; the recipe omitted it.",
+  "now": "005a78ecae833b80"
  },
  "9ee81c6535156533": {
   "line": 199,
   "kind": "stale",
-  "reason": "Dockerfile.amd64:77 and Dockerfile.arm64cpu:188 uninstall torchcodec before the lerobot install, the order the bullet calls undone; appended as a latent-trap note."
+  "reason": "Dockerfile.amd64:77 and Dockerfile.arm64cpu:188 uninstall torchcodec before the lerobot install, the order the bullet calls undone; appended as a latent-trap note.",
+  "now": "ab6f80febbbd9fbb"
  },
  "5b7c59aa29f4a03e": {
   "line": 209,
   "kind": "contradiction",
-  "reason": "release.yml concurrency is `group: release-${{ github.ref }}` + cancel-in-progress true; the Concurrency bullet (orig 947) states it correctly."
+  "reason": "release.yml concurrency is `group: release-${{ github.ref }}` + cancel-in-progress true; the Concurrency bullet (orig 947) states it correctly.",
+  "now": "e2e9edcc1556d565"
  },
  "0442d741ff8ca761": {
   "line": 286,
   "kind": "stale",
-  "reason": "docker_manager.py has a second caller, pull_images, which prunes after its pulls (an early return on any failure)."
+  "reason": "docker_manager.py has a second caller, pull_images, which prunes after its pulls (an early return on any failure).",
+  "now": "9ad1be85c11eb89f"
  },
  "e707aff82b50f3fc": {
   "line": 348,
   "kind": "stale",
-  "reason": "robotis_ai_setup/docker/docker-compose.yml forwards EDUBOTICS_ROBOT_TYPE and the five EDUBOTICS_FEETECH_* keys too."
+  "reason": "robotis_ai_setup/docker/docker-compose.yml forwards EDUBOTICS_ROBOT_TYPE and the five EDUBOTICS_FEETECH_* keys too.",
+  "now": "94d84b77990b8baf"
  },
  "b222d5a13f7f5069": {
   "line": 355,
   "kind": "wrong",
-  "reason": "physical_ai_server.py sets operation_mode as the first statement of _init_robot_profile, outside its try; __init__ calls _init_robot_profile last."
+  "reason": "physical_ai_server.py sets operation_mode as the first statement of _init_robot_profile, outside its try; __init__ calls _init_robot_profile last.",
+  "now": "75444bded3e820ff"
  },
  "be065b34e12ee298": {
   "line": 429,
   "kind": "contradiction",
-  "reason": "The 40 bearer routes also answer `*` to an unlisted origin (AnyOriginBearerCorsMiddleware), as the same bullet and the CORS bullet say."
+  "reason": "The 40 bearer routes also answer `*` to an unlisted origin (AnyOriginBearerCorsMiddleware), as the same bullet and the CORS bullet say.",
+  "now": "09c3c96125ad4884"
  },
  "e22e2e5d58852c49": {
   "line": 449,
   "kind": "wrong",
-  "reason": "code_errors_de.ERROR_KINDS has 14 kinds; killed and runner_down are SENTENCES keys only."
+  "reason": "code_errors_de.ERROR_KINDS has 14 kinds; killed and runner_down are SENTENCES keys only.",
+  "now": "155ed7438c7d687b"
  },
  "05a50042fa5cd7fa": {
   "line": 497,
   "kind": "wrong",
-  "reason": "motion._hold_motion_lock raises WorkflowError('Workflow wurde gestoppt.') when stopped (stop_raises); never on the wait itself."
+  "reason": "motion._hold_motion_lock raises WorkflowError('Workflow wurde gestoppt.') when stopped (stop_raises); never on the wait itself.",
+  "now": "9d947d675a628f69"
  },
  "c061ff69477bde23": {
   "line": 625,
   "kind": "wrong",
-  "reason": "11 of the 12 WorkshopPage.*.test.jsx files carry vi.mock('blockly/core', …)."
+  "reason": "11 of the 12 WorkshopPage.*.test.jsx files carry vi.mock('blockly/core', …).",
+  "now": "09c74f494df13835"
  },
  "b8f230a1beee0635": {
   "line": 726,
   "kind": "wrong",
-  "reason": "TowerActivationHint is an export of components/TowerHint/TowerHint.jsx; no file of that name exists."
+  "reason": "TowerActivationHint is an export of components/TowerHint/TowerHint.jsx; no file of that name exists.",
+  "now": "2838cbc0cc4fb481"
  },
  "5086400d9777991f": {
   "line": 728,
   "kind": "wrong",
-  "reason": "components/Record/ holds 16 .jsx files; the count drifts, so it is dropped."
+  "reason": "components/Record/ holds 16 .jsx files; the count drifts, so it is dropped.",
+  "now": "31850849fc4d2f13"
  },
  "4e301668bdcc2c47": {
   "line": 766,
   "kind": "contradiction",
-  "reason": "docker-compose.opi.yml and its twin publish no 9090/8080 (SA-05), as the Pi-agent and Port-80 bullets say."
+  "reason": "docker-compose.opi.yml and its twin publish no 9090/8080 (SA-05), as the Pi-agent and Port-80 bullets say.",
+  "now": "6092b6368b285c18"
  },
  "aa80bbde42c8bf51": {
   "line": 795,
   "kind": "stale",
-  "reason": "main.py::_PER_USER_RATE_LIMIT_PREFIXES has 11 prefixes; /datasets, /me/tutorial-progress and /me/export were never named. Also: edge.rate_limit_key: in local mode a verified sub keys `user:`, a UUID on /trainings/worker `wtok:`, else the address; only remote mode hashes any bearer."
+  "reason": "main.py::_PER_USER_RATE_LIMIT_PREFIXES has 11 prefixes; /datasets, /me/tutorial-progress and /me/export were never named. Also: edge.rate_limit_key: in local mode a verified sub keys `user:`, a UUID on /trainings/worker `wtok:`, else the address; only remote mode hashes any bearer.",
+  "now": "f96646db342761ef"
  },
  "2879fa0a25af23b3": {
   "line": 804,
   "kind": "stale",
-  "reason": "docs/plans/eigene-objekte-sql/ exists neither in the tree nor in the gitignored local docs/plans/."
+  "reason": "docs/plans/eigene-objekte-sql/ exists neither in the tree nor in the gitignored local docs/plans/.",
+  "now": "103880a66b200577"
  },
  "ef5fc2ea1d77b245": {
   "line": 825,
   "kind": "contradiction",
-  "reason": "The same block gives ~35 s here and ~65 s on the command line below."
+  "reason": "The same block gives ~35 s here and ~65 s on the command line below.",
+  "now": "ec4c52482cf781b7"
  },
  "ed9a479a7b5d78a2": {
   "line": 838,
   "kind": "wrong",
-  "reason": "ci.yml pins boto3/botocore 1.43.127, not 1.43.107; the number is dropped in favour of the pointer."
+  "reason": "ci.yml pins boto3/botocore 1.43.127, not 1.43.107; the number is dropped in favour of the pointer.",
+  "now": "0ee9051b6dab5707"
  },
  "56f46401f9034411": {
   "line": 848,
   "kind": "wrong",
-  "reason": "ci.yml installs fastapi==0.115.14 and uvicorn[standard]==0.34.3; the numbers are dropped in favour of the pointer."
+  "reason": "ci.yml installs fastapi==0.115.14 and uvicorn[standard]==0.34.3; the numbers are dropped in favour of the pointer.",
+  "now": "b17631c676924b47"
  },
  "98cc6e880220496f": {
   "line": 922,
   "kind": "wrong",
-  "reason": "ci.yml:85 installs fastapi 0.115.14 and uvicorn 0.34.3. Also: ci.yml:86 installs boto3/botocore 1.43.127."
+  "reason": "ci.yml:85 installs fastapi 0.115.14 and uvicorn 0.34.3. Also: ci.yml:86 installs boto3/botocore 1.43.127.",
+  "now": "a3d802c1504cb10b"
  },
  "975c669696e10378": {
   "line": 929,
   "kind": "wrong",
-  "reason": "ci.yml:1082 installs boto3/botocore 1.43.127."
+  "reason": "ci.yml:1082 installs boto3/botocore 1.43.127.",
+  "now": "1c4aede0b831407b"
  },
  "54ef51b5045648aa": {
   "line": 933,
   "kind": "stale",
-  "reason": "ci.yml nginx-validate sources nginx.web.csp.envsh and substitutes the two CSP variables too."
+  "reason": "ci.yml nginx-validate sources nginx.web.csp.envsh and substitutes the two CSP variables too.",
+  "now": "cbc53515e7a3b50b"
  },
  "a5ea1646cc0655f5": {
   "line": 949,
   "kind": "stale",
-  "reason": ".github/dependabot.yml ignores only semver-minor for pyjwt too. Also: .github/dependabot.yml ignores semver-major for supabase/setup-cli."
+  "reason": ".github/dependabot.yml ignores only semver-minor for pyjwt too. Also: .github/dependabot.yml ignores semver-major for supabase/setup-cli.",
+  "now": "d6eda760099ec272"
  }
 }

@@ -1,6 +1,8 @@
 ---
 paths:
   - "robotis_ai_setup/supabase/**"
+  - "physical_ai_tools/physical_ai_manager/src/utils/__tests__/recordTaskInfo.test.js"
+  - "robotis_ai_setup/cloud_training_api/app/routes/workflows.py"
   - "robotis_ai_setup/tests/test_supabase_056.py"
   - "robotis_ai_setup/tests/test_supabase_assertion_headers.py"
 ---

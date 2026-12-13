@@ -2,8 +2,19 @@
 paths:
   - "physical_ai_tools/physical_ai_manager/src/components/Workshop/code/**"
   - "physical_ai_tools/physical_ai_manager/src/components/Workshop/sammlung/assetDocument*.js"
+  - "physical_ai_tools/physical_ai_manager/src/components/Workshop/MenuButton.jsx"
+  - "physical_ai_tools/physical_ai_manager/src/components/Workshop/RunControls.jsx"
   - "physical_ai_tools/physical_ai_manager/src/components/Workshop/sammlung/__tests__/assetDocument.contract.test.js"
   - "physical_ai_tools/physical_ai_manager/src/components/Workshop/sammlung/destinationStore.js"
+  - "physical_ai_tools/physical_ai_manager/src/components/Workshop/sammlung/newActions.js"
+  - "physical_ai_tools/physical_ai_manager/src/components/Workshop/teach/TeachHost.jsx"
+  - "physical_ai_tools/physical_ai_manager/src/components/Workshop/teach/TeachOverlay.jsx"
+  - "physical_ai_tools/physical_ai_manager/src/components/Workshop/useAutosave.js"
+  - "physical_ai_tools/physical_ai_manager/src/pages/WorkshopPage.js"
+  - "physical_ai_tools/physical_ai_manager/src/utils/blocklyPayload.js"
+  - "physical_ai_tools/physical_ai_server/physical_ai_server/workflow/handlers/motion.py"
+  - "physical_ai_tools/physical_ai_server/physical_ai_server/workflow/robot_api.py"
+  - "robotis_ai_setup/docker/code_runner/runner/lib/robot.py"
   - "robotis_ai_setup/tests/test_code_insert_cases.py"
 ---
 

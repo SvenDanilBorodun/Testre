@@ -8,12 +8,15 @@ paths:
   - "robotis_ai_setup/cloud_training_api/app/routes/pi_tickets.py"
   - "robotis_ai_setup/cloud_training_api/app/services/pi_tickets.py"
   - "physical_ai_tools/physical_ai_manager/src/pages/SystemPage.js"
+  - ".github/scripts/pi_shipped_compose_relpath.py"
+  - "physical_ai_tools/physical_ai_manager/src/components/PiUpdateGate.jsx"
+  - "robotis_ai_setup/gui/app/config_generator.py"
+  - "robotis_ai_setup/gui/app/docker_manager.py"
+  - "robotis_ai_setup/gui/app/gui_app.py"
+  - "robotis_ai_setup/tests/test_datasets_cache_container_local.py"
   - "robotis_ai_setup/tests/test_pi_firewall_netns.py"
   - "robotis_ai_setup/tests/test_pi_login_nginx.py"
   - "robotis_ai_setup/tests/test_shutdown_teardown.py"
-# Named in this rule but governed by another one: no load from these.
-mentions:
-  - ".github/scripts/pi_shipped_compose_relpath.py"
 ---
 
 # orange-pi-agent

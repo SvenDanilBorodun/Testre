@@ -13,6 +13,7 @@ paths:
   - "tools/**"
   - ".github/scripts/german_detail_lint.py"
   - "physical_ai_tools/physical_ai_server/test/test_code_errors_de.py"
+  - "physical_ai_tools/physical_ai_server/test/test_record_texts_de.py"
   - "robotis_ai_setup/tests/test_feetech_bus.py"
   - "robotis_ai_setup/tests/test_managed_training_lockstep.py"
 ---

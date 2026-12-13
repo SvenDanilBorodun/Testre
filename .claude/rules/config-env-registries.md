@@ -10,11 +10,16 @@ paths:
   - "physical_ai_tools/physical_ai_manager/nginx.conf"
   - "physical_ai_tools/physical_ai_manager/src/utils/authGate.js"
   - "physical_ai_tools/physical_ai_server/physical_ai_server/data_processing/data_converter.py"
+  - "physical_ai_tools/physical_ai_server/physical_ai_server/record_rule.py"
+  - "physical_ai_tools/physical_ai_server/physical_ai_server/robot_profiles.py"
+  - "physical_ai_tools/physical_ai_server/physical_ai_server/workflow/robot_api.py"
   - "physical_ai_tools/physical_ai_server/test/test_inference_rail_message.py"
   - "robotis_ai_setup/docker/open_manipulator/entrypoint_omx.sh"
+  - "robotis_ai_setup/gui/app/docker_manager.py"
   - "robotis_ai_setup/pi_agent/docker_manager.py"
   - "robotis_ai_setup/pi_agent/setup.sh"
   - "robotis_ai_setup/tests/test_cloud_inference_dockerfile.py"
+  - "robotis_ai_setup/tests/test_native_keys.py"
   - "robotis_ai_setup/tests/test_ros_domain_twin_lockstep.py"
 ---
 

@@ -4,10 +4,18 @@ paths:
   - "physical_ai_tools/physical_ai_manager/src/utils/recordingCleanup.js"
   - "physical_ai_tools/physical_ai_manager/src/utils/trajectoryCompact.js"
   - "physical_ai_tools/physical_ai_manager/src/components/Workshop/MenuButton.jsx"
+  - "physical_ai_tools/physical_ai_manager/src/components/Workshop/ModeBadge.jsx"
   - "physical_ai_tools/physical_ai_manager/src/components/Workshop/OpenWorkflowPopover.jsx"
   - "physical_ai_tools/physical_ai_manager/src/components/Workshop/__tests__/MenuButton.blockly.test.jsx"
+  - "physical_ai_tools/physical_ai_manager/src/components/Workshop/code/CodeEditor.jsx"
+  - "physical_ai_tools/physical_ai_manager/src/components/Workshop/sammlung/assetDocument.js"
   - "physical_ai_tools/physical_ai_manager/src/components/Workshop/usePopoverDismiss.js"
+  - "physical_ai_tools/physical_ai_manager/src/features/workshop/studioAssetsSlice.js"
+  - "physical_ai_tools/physical_ai_manager/src/hooks/useRobotActivation.js"
   - "physical_ai_tools/physical_ai_manager/src/utils/armProfile.js"
+  - "physical_ai_tools/physical_ai_server/physical_ai_server/daten/library.py"
+  - "physical_ai_tools/physical_ai_server/physical_ai_server/workflow/scene_fixture.py"
+  - "robotis_ai_setup/docker/open_manipulator/activation_agent.py"
 ---
 
 # studio-vormachen

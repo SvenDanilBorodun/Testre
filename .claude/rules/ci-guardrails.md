@@ -5,6 +5,7 @@ paths:
   - "robotis_ai_setup/tests/test_deploy_approval_gate.py"
 # Named in this rule but governed by another one: no load from these.
 mentions:
+  - "native/firmware/host/hostbuild.py"
   - "physical_ai_tools/physical_ai_manager/nginx.conf"
   - "physical_ai_tools/physical_ai_manager/nginx.opi.conf.template"
   - "physical_ai_tools/physical_ai_manager/nginx.web.conf.template"
@@ -12,9 +13,13 @@ mentions:
   - "physical_ai_tools/physical_ai_manager/src/constants/taskCommand.js"
   - "physical_ai_tools/physical_ai_manager/src/constants/taskPhases.js"
   - "physical_ai_tools/physical_ai_manager/src/features/hfToken/__tests__/hfTokenCrypto.test.js"
+  - "physical_ai_tools/physical_ai_manager/src/utils/productVersion.js"
   - "physical_ai_tools/physical_ai_server/Dockerfile.arm64cpu"
+  - "physical_ai_tools/physical_ai_server/physical_ai_server/communication/capture_timeline.py"
+  - "physical_ai_tools/physical_ai_server/physical_ai_server/workflow/interpreter.py"
   - "physical_ai_tools/physical_ai_server/test/pupil_required.py"
   - "physical_ai_tools/physical_ai_server/test/rig_emulation.py"
+  - "physical_ai_tools/physical_ai_server/test/test_blockly_conformance.py"
   - "physical_ai_tools/physical_ai_server/test/test_chunk_engine_parity.py"
   - "physical_ai_tools/physical_ai_server/test/test_cloud_decode_parity.py"
   - "physical_ai_tools/physical_ai_server/test/test_dataset_card.py"
@@ -24,6 +29,7 @@ mentions:
   - "physical_ai_tools/physical_ai_server/test/test_v3_surgery_salvage.py"
   - "robotis_ai_setup/cloud_training_api/app/routes/inference.py"
   - "robotis_ai_setup/cloud_training_api/app/routes/training.py"
+  - "robotis_ai_setup/cloud_training_api/app/routes/version.py"
   - "robotis_ai_setup/cloud_training_api/app/services/inference_edge.py"
   - "robotis_ai_setup/cloud_training_api/app/services/runpod_client.py"
   - "robotis_ai_setup/cloud_training_api/app/services/training_dispatch.py"
@@ -37,6 +43,7 @@ mentions:
   - "robotis_ai_setup/tests/test_code_e2e_smoke_wiring.py"
   - "robotis_ai_setup/tests/test_pi_firewall_netns.py"
   - "robotis_ai_setup/tests/test_ps_guard_scripts.py"
+  - "robotis_ai_setup/tests/test_publish_gui_version.py"
   - "robotis_ai_setup/tests/test_refuse_rollback.py"
   - "robotis_ai_setup/tests/test_trainer_image_shape.py"
 ---

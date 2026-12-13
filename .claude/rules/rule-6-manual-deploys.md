@@ -11,9 +11,14 @@ paths:
   - "robotis_ai_setup/docker/build-images.sh"
   - "physical_ai_tools/physical_ai_server/Dockerfile.arm64cpu"
   - "open_manipulator/docker/Dockerfile"
+  - "physical_ai_tools/physical_ai_server/physical_ai_server/inference/cloud_protocol.py"
   - "physical_ai_tools/physical_ai_server/test/test_chunk_engine_parity.py"
   - "physical_ai_tools/physical_ai_server/test/test_cloud_decode_parity.py"
   - "physical_ai_tools/physical_ai_server/test/test_decode_goldens.py"
+  - "robotis_ai_setup/cloud_training_api/app/services/training_handler_hash.py"
+  - "robotis_ai_setup/cloud_training_api/app/services/training_lock_hash.py"
+  - "robotis_ai_setup/tests/test_hub_sync_upload.py"
+  - "robotis_ai_setup/tests/test_publish_gui_version.py"
 ---
 
 # rule-6-manual-deploys

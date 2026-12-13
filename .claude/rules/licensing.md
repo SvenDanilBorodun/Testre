@@ -8,6 +8,8 @@ paths:
   - "physical_ai_tools/physical_ai_manager/scripts/write-third-party-licenses.mjs"
   - ".github/scripts/third_party_python_notices.py"
   - "physical_ai_tools/physical_ai_manager/public/fonts/**"
+  - "native/protocol/vectors/gen_guard_vectors.py"
+  - "native/protocol/vectors/gen_kernel_vectors.py"
   - "robotis_ai_setup/tests/test_third_party_notices.py"
 ---
 

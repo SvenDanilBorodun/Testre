@@ -13,14 +13,20 @@ paths:
   - "robotis_ai_setup/docker/code_runner/**"
   - "robotis_ai_setup/docker/docker-compose*.yml"
   - "robotis_ai_setup/pi_agent/docker/docker-compose.opi.yml"
+  - "physical_ai_tools/physical_ai_manager/src/components/Workshop/blocks/motion.js"
+  - "physical_ai_tools/physical_ai_manager/src/features/tasks/recordSession.js"
+  - "physical_ai_tools/physical_ai_server/physical_ai_server/data_processing/record_texts_de.py"
+  - "physical_ai_tools/physical_ai_server/test/test_cloud_inference_node.py"
   - "physical_ai_tools/physical_ai_server/test/test_code_program_stop.py"
   - "physical_ai_tools/physical_ai_server/test/test_code_rpc_zeige_vars.py"
   - "physical_ai_tools/physical_ai_server/test/test_tower_guard.py"
   - "robotis_ai_setup/tests/test_code_runner_limits_lockstep.py"
+  - "robotis_ai_setup/tests/test_feetech_bus.py"
   - "robotis_ai_setup/tests/test_feetech_geometry.py"
   - "robotis_ai_setup/tests/test_scene_fixture_lockstep.py"
   - "tools/export_arm_cells.py"
   - "tools/feetech_provision.py"
+  - "tools/generate_calibration_target.py"
 ---
 
 # rule-2-hardware-safety

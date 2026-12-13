@@ -4,12 +4,21 @@ paths:
   - "open_manipulator/**"
   - "physical_ai_tools/physical_ai_server/physical_ai_server/safety/**"
   - "physical_ai_tools/physical_ai_server/physical_ai_server/physical_ai_server.py"
+  - "native/protocol/edubotics_boardproto/codes.py"
   - "physical_ai_tools/physical_ai_manager/src/utils/authGate.js"
+  - "physical_ai_tools/physical_ai_server/physical_ai_server/communication/communicator.py"
+  - "physical_ai_tools/physical_ai_server/physical_ai_server/data_processing/data_manager.py"
+  - "physical_ai_tools/physical_ai_server/physical_ai_server/scene_provenance.py"
   - "physical_ai_tools/physical_ai_server/test/test_collision_workflow_gate_c1_high6.py"
+  - "physical_ai_tools/physical_ai_server/test/test_workshop_manual_callbacks.py"
+  - "robotis_ai_setup/gui/app/config_generator.py"
+  - "robotis_ai_setup/pi_agent/config_generator.py"
   - "robotis_ai_setup/tests/test_activation_agent.py"
+  - "robotis_ai_setup/tests/test_collision_c1a.py"
   - "robotis_ai_setup/tests/test_collision_detector.py"
   - "robotis_ai_setup/tests/test_collision_discard_contract.py"
   - "robotis_ai_setup/tests/test_collision_monitor_contract.py"
+  - "robotis_ai_setup/tests/test_feetech_tower_check.py"
 ---
 
 # robot-activation-collision

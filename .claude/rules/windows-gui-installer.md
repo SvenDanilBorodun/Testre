@@ -9,6 +9,13 @@ paths:
   - "robotis_ai_setup/tests/test_installer_*.py"
   - ".github/scripts/ps_*.py"
   - "physical_ai_tools/physical_ai_manager/src/features/hfToken/robotChannel.js"
+  - "physical_ai_tools/physical_ai_server/physical_ai_server/inference/cloud_contract.py"
+  - "robotis_ai_setup/docker/open_manipulator/identify_arm.py"
+  - "robotis_ai_setup/pi_agent/constants.py"
+  - "robotis_ai_setup/pi_agent/docker_manager.py"
+  - "robotis_ai_setup/pi_agent/identify_arm.py"
+  - "robotis_ai_setup/pi_agent/update_checker.py"
+  - "robotis_ai_setup/tests/test_hub_sync_upload.py"
 ---
 
 # windows-gui-installer

@@ -25,14 +25,21 @@ The registry (spec C, C4-01), ``native/tests/platform_skips.json``, applies ONLY
 both legs of ``.github/workflows/native-proof.yml`` set ``EDUBOTICS_NATIVE_STACK=1`` (exactly ``1``);
 anywhere else (python-tests, the WSL images) the registry is not even read. What cannot pass on a
 native platform yet is never skipped in its test file (acceptance 5) but is a registry entry — a
-module, the platforms, the reason and the package that closes it — of one of two kinds:
+module, the platforms, its ``kind``, the reason and the package that closes it. Every kind but
+``skip`` checks its own prediction, so a wrong one fails the run instead of hiding a test:
 
 * ``raises``: the module cannot be imported there. It must fail to import with exactly that text
   and is then reported skipped; a module that imports after all is a collection error (the entry
   is stale and goes);
-* ``tests``: these tests of the module (a name, ``Class::name``, or the base name of a
-  parametrised test) are skipped there with the entry's reason.
+* ``xfail``: these ``tests`` of the module (a name, ``Class::name``, or the base name of a
+  parametrised test) run and must FAIL there (strict): one that passes or skips fails the run;
+* ``skips_itself``: these ``tests`` skip themselves there (their own ``skipif`` or ``pytest.skip``);
+  the registry adds nothing and admits that skip, and one that runs and passes fails the run;
+* ``skip``: these ``tests`` are not run there at all, ONLY because running them would cost the leg:
+  ``skip_because`` is ``hangs`` or ``kills_the_worker`` (a test that ends its own process takes
+  the pytest-xdist worker with it).
 
+An entry of any other kind, or with a field its kind does not have, stops the run before any test.
 On the native stack the run FAILS when a listed test its module no longer holds (it fails as a
 test of its own), a ``raises`` module imports, or an entry's module is gone; when any other test
 skips, unless it is ``pytest.importorskip`` of a module the registry's ``import_skips`` names (ROS,
@@ -93,6 +100,26 @@ NATIVE_STACK_ENV = 'EDUBOTICS_NATIVE_STACK'
 NATIVE = os.environ.get(NATIVE_STACK_ENV) == '1'
 _TAG = 'platform_skips.json[{}]: '
 _IMPORT_SKIP = re.compile(r"could not import '([^']+)'")   # pytest.importorskip's reason
+# What an entry of each kind carries beyond module, platforms, kind, reason and closes_by.
+_KIND_FIELDS = {'raises': {'raises'}, 'xfail': {'tests'}, 'skip': {'tests', 'skip_because'},
+                'skips_itself': {'tests'}}
+_SKIP_BECAUSE = ('hangs', 'kills_the_worker')
+
+
+def _checked(entry: dict) -> dict:
+    """The entry, or a UsageError when its kind is unknown or its fields are not its kind's."""
+    module, kind = entry.get('module'), entry.get('kind')
+    if kind not in _KIND_FIELDS:
+        raise pytest.UsageError(f'platform_skips.json: {module}: unknown kind {kind!r}; '
+                                f'the kinds are {", ".join(_KIND_FIELDS)}')
+    fields = {'module', 'platforms', 'kind', 'reason', 'closes_by'} | _KIND_FIELDS[kind]
+    if set(entry) != fields:
+        raise pytest.UsageError(f'platform_skips.json: {module}: a {kind} entry holds exactly '
+                                f'{", ".join(sorted(fields))}')
+    if kind == 'skip' and entry['skip_because'] not in _SKIP_BECAUSE:
+        raise pytest.UsageError(f'platform_skips.json: {module}: skip_because is '
+                                f'{" or ".join(_SKIP_BECAUSE)}, not {entry["skip_because"]!r}')
+    return entry
 
 
 def _load_registry() -> dict:
@@ -101,7 +128,7 @@ def _load_registry() -> dict:
     if not REGISTRY.is_file():
         raise pytest.UsageError(f'{NATIVE_STACK_ENV}=1 but {REGISTRY} is missing')
     doc = json.loads(REGISTRY.read_text(encoding='utf-8'))
-    doc['entries'] = [e for e in doc['entries'] if sys.platform in e['platforms']]
+    doc['entries'] = [e for e in map(_checked, doc['entries']) if sys.platform in e['platforms']]
     return doc
 
 
@@ -112,6 +139,7 @@ _TEST_ENTRIES = {f"{e['module']}::{t}": e for e in _ENTRIES for t in e.get('test
 _IMPORT_SKIPS = _REGISTRY['import_skips']
 _MUST_RUN = _REGISTRY['must_run']
 _unregistered: list = []
+_mispredicted: list = []
 _ran: dict = {}
 _rootpath: list = []
 _asked: list = []
@@ -181,9 +209,13 @@ def pytest_collection_modifyitems(config, items):
         modules.setdefault(file, item.getparent(pytest.Module))
         name = file + '::' + item.nodeid.split('::', 1)[1]
         for test in (name, name.split('[', 1)[0]):
-            if test in _TEST_ENTRIES:
+            entry = _TEST_ENTRIES.get(test)
+            if entry is not None:
                 seen.add(test)
-                item.add_marker(pytest.mark.skip(reason=_reason(_TEST_ENTRIES[test])))
+                if entry['kind'] == 'xfail':
+                    item.add_marker(pytest.mark.xfail(reason=_reason(entry), strict=True))
+                elif entry['kind'] == 'skip':
+                    item.add_marker(pytest.mark.skip(reason=_reason(entry)))
                 break
     for number, test in enumerate(sorted(_TEST_ENTRIES.keys() - seen)):
         module = modules.get(test.split('::', 1)[0])
@@ -204,26 +236,34 @@ def _file_of(nodeid: str) -> str:
     return _rel(root / nodeid.split('::', 1)[0])
 
 
-def _registered(nodeid: str) -> bool:
-    """Is this test (or its module) a registry entry for this platform? A registered test may also
-    skip by its own marker first (a `skipif` wins over the registry's `skip`)."""
-    file, _, name = nodeid.partition('::')
+def _entry_of(nodeid: str):
+    """The registry entry of this test (or of its module) for this platform, or None. A registered
+    `skip` test may also skip by its own marker first (a `skipif` wins over the registry's `skip`)."""
     file = _file_of(nodeid)
-    test = f'{file}::{name}'
-    return file in _MODULE_ENTRIES or test in _TEST_ENTRIES or test.split('[', 1)[0] in _TEST_ENTRIES
+    test = f"{file}::{nodeid.partition('::')[2]}"
+    return (_MODULE_ENTRIES.get(file) or _TEST_ENTRIES.get(test)
+            or _TEST_ENTRIES.get(test.split('[', 1)[0]))
 
 
 def _judge(report) -> None:
     if not NATIVE:
         return
+    entry = _entry_of(report.nodeid)
     if getattr(report, 'when', None) == 'call' and report.outcome in ('passed', 'failed'):
         file = _file_of(report.nodeid)
         _ran[file] = _ran.get(file, 0) + 1
+        if report.passed and entry is not None and entry['kind'] == 'skips_itself':
+            _mispredicted.append(f'{report.nodeid}: registered to skip itself on {sys.platform}, and it '
+                                 'passed: remove the entry')
     if not report.skipped or hasattr(report, 'wasxfail'):
         return
     reason = _skip_reason(report)
+    if entry is not None and entry['kind'] == 'xfail':
+        _mispredicted.append(f'{report.nodeid}: registered to fail on {sys.platform}, and it skipped: '
+                             f'{reason}')
+        return
     imported = _IMPORT_SKIP.match(reason)
-    if _registered(report.nodeid) or (imported and imported[1].split('.')[0] in _IMPORT_SKIPS):
+    if entry is not None or (imported and imported[1].split('.')[0] in _IMPORT_SKIPS):
         return
     _unregistered.append(f'{report.nodeid}: {reason}')
 
@@ -247,6 +287,7 @@ def _problems() -> list:
     found = [f"platform_skips.json names {e['module']} for {sys.platform}, and there is no such file"
              for e in _ENTRIES if not (SERVER_ROOT / e['module']).is_file()]
     found += [f'skipped without a platform_skips.json entry: {s}' for s in _unregistered]
+    found += [f'platform_skips.json mispredicts {s}' for s in _mispredicted]
     found += [f'{module} must run on the native stack ({why}), and no test of it ran'
               for module, why in sorted(_MUST_RUN.items()) if _asked_for(module) and not _ran.get(module)]
     return found

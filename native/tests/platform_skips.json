@@ -1,6 +1,6 @@
 {
-  "schema": "edubotics-platform-skips/1",
-  "$comment": "What the server suite (physical_ai_tools/physical_ai_server/test) cannot pass yet on a native leg, by platform (sys.platform: linux, win32), with the package that closes it (spec C, C4-01). Applied by that suite's conftest.py: a `raises` entry is a module that must fail to import with exactly that text and is then skipped; a `tests` entry skips those tests. Applied ONLY under EDUBOTICS_NATIVE_STACK=1, which both proof legs set: the run then fails on a stale entry, on any other skip but an import `import_skips` names, and on a `must_run` module that ran no test. The win32 entries were PREDICTED on 2026-12-12 by running the suite on macOS with what CPython does differently on Windows given to the server package and its tests: no fcntl, resource, pwd, grp or termios; no socket.AF_UNIX; none of the POSIX-only signal names; os.chmod keeping only the read-only flag and os.stat reporting 0o666/0o444/0o777; os.kill with any other signal than CTRL_C/CTRL_BREAK terminating the process; os.symlink refused (WinError 1314); no os.killpg, os.getuid or os.geteuid. The first Windows proof run confirms or corrects them. A package that closes an entry removes it.",
+  "schema": "edubotics-platform-skips/2",
+  "$comment": "What the server suite (physical_ai_tools/physical_ai_server/test) cannot pass yet on a native leg, by platform (sys.platform: linux, win32), with the package that closes it (spec C, C4-01). Applied by that suite's conftest.py ONLY under EDUBOTICS_NATIVE_STACK=1, which both proof legs set; its docstring defines the kinds: `raises` (the module must fail to import with exactly that text, then it is skipped), `xfail` (the tests run and must fail: strict, one that passes or skips fails the run), `skips_itself` (the tests skip themselves there; one that passes fails the run) and `skip` (not run at all, only with `skip_because` hangs or kills_the_worker). The run also fails on a stale entry, on any other skip but an import `import_skips` names, and on a `must_run` module that ran no test. The win32 entries were PREDICTED on 2026-12-12 and re-predicted in C4-01's second fix round by running the suite on macOS with what CPython does differently on Windows given to the server package and its tests: no fcntl, resource, pwd, grp or termios; no socket.AF_UNIX; none of the POSIX-only signal names; os.chmod keeping only the read-only flag and os.stat reporting 0o666/0o444/0o777; os.kill with any other signal than CTRL_C/CTRL_BREAK terminating the process; no os.killpg, os.getuid or os.geteuid. Symbolic links are allowed, as on the proof's windows-2025 runner, whose image turns Developer Mode on (actions/runner-images, Configure-DeveloperMode.ps1). The first Windows proof run confirms or corrects them: an xfail that passes there fails the run. A package that closes an entry removes it.",
   "import_skips": {
     "cv_bridge": "ROS's image bridge; the native stack decodes with OpenCV, and the decode goldens hold that decode to cv_bridge's",
     "sensor_msgs": "ROS's message package; the native stack generates its messages from the IDL text (C4-03), not from ROS"
@@ -10,22 +10,12 @@
   },
   "entries": [
     {
-      "module": "test/test_validate_processor_steps.py",
-      "platforms": [
-        "win32"
-      ],
-      "tests": [
-        "test_a_symlink_leaving_the_repo_root_is_refused",
-        "test_an_hf_cache_snapshot_passes"
-      ],
-      "reason": "builds a Hugging Face cache snapshot of symbolic links with os.symlink, which on Windows needs SeCreateSymbolicLinkPrivilege or Developer Mode; the processor allowlist is local GPU inference, which C4-02 removes with its tests",
-      "closes_by": "C4-02"
-    },
-    {
       "module": "test/test_recording_shutdown.py",
       "platforms": [
         "win32"
       ],
+      "kind": "skip",
+      "skip_because": "kills_the_worker",
       "tests": [
         "test_a_keyboardinterrupt_in_the_waiting_thread_never_cuts_the_finalize"
       ],
@@ -37,6 +27,7 @@
       "platforms": [
         "win32"
       ],
+      "kind": "raises",
       "raises": "ModuleNotFoundError: No module named 'fcntl'",
       "reason": "imports data_processing/hub_sync.py, which locks a dataset's stage with fcntl, a POSIX-only module",
       "closes_by": "C5-05"
@@ -46,6 +37,7 @@
       "platforms": [
         "win32"
       ],
+      "kind": "raises",
       "raises": "ModuleNotFoundError: No module named 'fcntl'",
       "reason": "imports data_processing/hub_sync.py, which locks a dataset's stage with fcntl, a POSIX-only module",
       "closes_by": "C5-05"
@@ -55,6 +47,7 @@
       "platforms": [
         "win32"
       ],
+      "kind": "raises",
       "raises": "ModuleNotFoundError: No module named 'fcntl'",
       "reason": "imports data_processing/hub_sync.py, which locks a dataset's stage with fcntl, a POSIX-only module",
       "closes_by": "C5-05"
@@ -64,6 +57,7 @@
       "platforms": [
         "win32"
       ],
+      "kind": "xfail",
       "tests": [
         "test_the_factory_keeps_the_library_client_and_appends_one_hook",
         "test_the_hook_lowers_and_never_raises"
@@ -76,6 +70,7 @@
       "platforms": [
         "win32"
       ],
+      "kind": "raises",
       "raises": "ModuleNotFoundError: No module named 'fcntl'",
       "reason": "imports data_processing/hub_sync.py, which locks a dataset's stage with fcntl, a POSIX-only module",
       "closes_by": "C5-05"
@@ -85,10 +80,11 @@
       "platforms": [
         "win32"
       ],
+      "kind": "skips_itself",
       "tests": [
         "test_a_wait_that_never_ends_fails_within_the_limit"
       ],
-      "reason": "the Daten tests' hang guard (test/daten_timeout.py) is a SIGALRM timer, and Windows has no SIGALRM",
+      "reason": "the Daten tests' hang guard (test/daten_timeout.py) is a SIGALRM timer and Windows has no SIGALRM: the test skips itself there (its own skipif), and without the guard its child pytest's waits would never end before the test's 60 s subprocess timeout",
       "closes_by": "C5-05"
     },
     {
@@ -96,6 +92,7 @@
       "platforms": [
         "win32"
       ],
+      "kind": "xfail",
       "tests": [
         "test_every_local_entry_names_its_record_rule"
       ],
@@ -103,22 +100,11 @@
       "closes_by": "C5-05"
     },
     {
-      "module": "test/test_record_rule.py",
-      "platforms": [
-        "win32"
-      ],
-      "tests": [
-        "test_a_meta_folder_outside_the_dataset_is_unreadable_and_never_written",
-        "test_a_symlink_a_directory_and_a_fifo_are_unreadable"
-      ],
-      "reason": "creates a symbolic link with os.symlink to prove the refusal; on Windows that needs SeCreateSymbolicLinkPrivilege or Developer Mode, which nothing shows the proof's standard user to hold (an OSError, WinError 1314); C5-05's platform layer judges Windows reparse points (is_reparse_point), and its tests prove the refusal with a junction",
-      "closes_by": "C5-05"
-    },
-    {
       "module": "test/test_scene_provenance.py",
       "platforms": [
         "win32"
       ],
+      "kind": "xfail",
       "tests": [
         "test_every_local_entry_names_its_scene_camera_profile"
       ],
@@ -126,46 +112,11 @@
       "closes_by": "C5-05"
     },
     {
-      "module": "test/test_scene_provenance.py",
-      "platforms": [
-        "win32"
-      ],
-      "tests": [
-        "test_a_meta_folder_outside_the_dataset_is_unknown",
-        "test_a_symlinked_source_stamp_is_never_followed",
-        "test_a_symlinked_stamp_is_unknown"
-      ],
-      "reason": "creates a symbolic link with os.symlink to prove the refusal; on Windows that needs SeCreateSymbolicLinkPrivilege or Developer Mode, which nothing shows the proof's standard user to hold (an OSError, WinError 1314); C5-05's platform layer judges Windows reparse points (is_reparse_point), and its tests prove the refusal with a junction",
-      "closes_by": "C5-05"
-    },
-    {
-      "module": "test/test_v3_surgery_layout.py",
-      "platforms": [
-        "win32"
-      ],
-      "tests": [
-        "test_P19_every_attack_is_refused_unsupported_before_any_output[symlinked_video_file]",
-        "test_a_symlinked_meta_dir_is_refused_too"
-      ],
-      "reason": "creates a symbolic link with os.symlink to prove the refusal; on Windows that needs SeCreateSymbolicLinkPrivilege or Developer Mode, which nothing shows the proof's standard user to hold (an OSError, WinError 1314); C5-05's platform layer judges Windows reparse points (is_reparse_point), and its tests prove the refusal with a junction",
-      "closes_by": "C5-05"
-    },
-    {
-      "module": "test/test_v3_surgery_salvage.py",
-      "platforms": [
-        "win32"
-      ],
-      "tests": [
-        "test_a_symlink_out_of_the_dataset_is_refused_never_skipped"
-      ],
-      "reason": "creates a symbolic link with os.symlink to prove the refusal; on Windows that needs SeCreateSymbolicLinkPrivilege or Developer Mode, which nothing shows the proof's standard user to hold (an OSError, WinError 1314); C5-05's platform layer judges Windows reparse points (is_reparse_point), and its tests prove the refusal with a junction",
-      "closes_by": "C5-05"
-    },
-    {
       "module": "test/test_hf_token_crypto.py",
       "platforms": [
         "win32"
       ],
+      "kind": "xfail",
       "tests": [
         "TestKeyFile::test_it_holds_exactly_the_advertisement_and_its_schema"
       ],
@@ -177,6 +128,7 @@
       "platforms": [
         "win32"
       ],
+      "kind": "xfail",
       "tests": [
         "TestEncryptedToken::test_the_init_writes_the_key_file_before_any_publish"
       ],
@@ -188,6 +140,7 @@
       "platforms": [
         "win32"
       ],
+      "kind": "xfail",
       "tests": [
         "TestStagingFile::test_a_write_never_reuses_a_stale_staging_file",
         "TestWriteReadClear::test_write_then_read_with_the_documented_modes"
@@ -200,6 +153,7 @@
       "platforms": [
         "win32"
       ],
+      "kind": "xfail",
       "tests": [
         "test_an_empty_named_hat_does_not_spin"
       ],
@@ -211,6 +165,7 @@
       "platforms": [
         "win32"
       ],
+      "kind": "xfail",
       "tests": [
         "test_a_breakpoint_change_with_no_runner_listening_never_raises",
         "test_a_breakpoint_set_mid_run_reaches_the_runner_on_its_own_connection",
@@ -237,6 +192,7 @@
       "platforms": [
         "win32"
       ],
+      "kind": "xfail",
       "tests": [
         "test_a_call_with_a_position_emits_running_from_the_worker",
         "test_a_deeply_nested_frame_is_a_bad_frame",
@@ -254,6 +210,7 @@
         "test_arity_and_kind_are_validated",
         "test_close_run_closes_connections_and_joins_the_worker",
         "test_close_run_releases_a_reader_waiting_on_a_slow_handler",
+        "test_control_framing_round_trips_a_start_envelope_at_MAX_CODE_PROJECT_BYTES",
         "test_data_frame_over_64kib_closes_the_connection",
         "test_exit_info_is_recorded_on_the_session",
         "test_fifth_connection_of_a_run_is_closed",
@@ -269,6 +226,8 @@
         "test_paused_answers_stop_when_the_run_was_stopped",
         "test_paused_blocks_until_resume_and_emits_vars_and_status",
         "test_perception_calls_have_their_own_bucket",
+        "test_read_frame_polls_should_continue_between_timeouts",
+        "test_read_frame_returns_none_on_clean_eof_and_raises_on_garbage",
         "test_real_counter_handlers_round_trip_through_the_wire",
         "test_register_object_is_validated_and_registers",
         "test_the_hello_read_is_bounded_as_a_whole_not_per_byte",
@@ -277,6 +236,7 @@
         "test_ungreeted_connections_are_capped_and_the_rest_closed_at_accept",
         "test_unknown_method_is_refused_in_german",
         "test_unowned_handle_is_refused",
+        "test_write_frame_encodes_umlauts_raw_and_compact",
         "test_wrong_token_is_closed_before_dispatch"
       ],
       "reason": "the code RPC serves a unix-domain socket (socket.AF_UNIX), which CPython on Windows does not offer; C6-02 carries it over named pipes",
@@ -287,6 +247,7 @@
       "platforms": [
         "win32"
       ],
+      "kind": "xfail",
       "tests": [
         "test_a_registered_type_is_graspable_through_the_split_blocks",
         "test_a_tag_id_reserved_for_the_calibration_is_refused_by_the_validator",
@@ -308,6 +269,7 @@
       "platforms": [
         "win32"
       ],
+      "kind": "xfail",
       "tests": [
         "test_a_bad_reply_closes_the_socket_too",
         "test_a_greifziel_as_a_target_is_refused_in_german",
@@ -322,6 +284,7 @@
       "platforms": [
         "win32"
       ],
+      "kind": "xfail",
       "tests": [
         "test_a_breakpoint_shows_every_variable_again",
         "test_a_coalesced_zeige_is_flushed_on_the_next_tick",
@@ -355,6 +318,7 @@
       "platforms": [
         "win32"
       ],
+      "kind": "xfail",
       "tests": [
         "test_a_java_payload_also_routes_to_code_program",
         "test_a_payload_with_an_unknown_language_takes_the_blockly_path",
@@ -370,10 +334,11 @@
         "linux",
         "win32"
       ],
+      "kind": "skips_itself",
       "tests": [
         "test_urdf_constants_verify_clean_on_matching_urdf"
       ],
-      "reason": "urdf-parser-py, the OMX IK's advisory URDF check, is an sdist only and the engine lock takes wheels only (--only-binary :all:); the native kit is the V1, whose IK reads no URDF",
+      "reason": "urdf-parser-py, the OMX IK's advisory URDF check, is an sdist only and the engine lock takes wheels only (--only-binary :all:), so the test skips itself (urdf_parser_py not installed); the native kit is the V1, whose IK reads no URDF",
       "closes_by": "owner"
     }
   ]

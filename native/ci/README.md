@@ -18,8 +18,11 @@ the one switch under which `physical_ai_tools/physical_ai_server/test/conftest.p
 `native/tests/platform_skips.json` (anywhere else, python-tests and the WSL images included, it
 changes nothing): every skip of the server suite is then an entry, or an import its `import_skips`
 names (ROS: `cv_bridge`, `sensor_msgs`), and every `must_run` module a run covers runs at least one
-test (`test_chunk_engine_parity.py`, acceptance 3). Each leg calls pytest with exactly the options
-`test_native_proof_workflow.py` pins: no `-m`, `-k` or `--deselect` beyond the tower budget's.
+test (`test_chunk_engine_parity.py`, acceptance 3). A predicted failure is a strict `xfail` entry:
+it runs, and one that passes fails the run; only a test that would hang the leg or kill its worker
+is a `skip` entry, which runs nothing (the conftest's docstring defines the four kinds). Each leg
+calls pytest with exactly the options `test_native_proof_workflow.py` pins: no `-m`, `-k` or
+`--deselect` beyond the tower budget's.
 
 ## Scripts
 

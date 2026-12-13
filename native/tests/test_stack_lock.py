@@ -282,6 +282,10 @@ def test_the_pin_moves_for_every_security_fix_it_carries():
         assert row["in_archive"] and len(row["why"].split()) >= 8, name
     # What the app reaches over a network decides an out-of-cycle question first.
     assert {n for n, r in rows.items() if r["reach"] == "network"} == {"cpython", "openssl", "zlib"}
+    # The zlib the network reaches is CPython's built-in module, linked into python313.dll (build.py's
+    # "zlib" download for 3.13); DLLs\zlib1.dll is the Tcl/Tk bundle's own copy, imported by tcl86t.dll only.
+    assert "python313.dll" in rows["zlib"]["in_archive"] and "zlib1.dll" not in rows["zlib"]["in_archive"]
+    assert "zlib1.dll" in rows["tcl-tk"]["in_archive"]
     for absent in ("setuptools", "zstd", "libuuid"):
         assert absent in policy["not_bundled"]
 
@@ -293,7 +297,8 @@ def test_the_pin_is_the_newest_release_with_a_security_fix():
     pin = read_pin()
     assert int(pin["release"]) >= 20261208
     for fact in ("libffi 3.8.3", "xz 5.8.5", "SQLite 3.55.0", "pip 26.3.1", "OpenSSL 3.5.10", "SHA256SUMS",
-                 "gh attestation verify", "1000-byte prefix"):
+                 "gh attestation verify", "1000-byte prefix", "zlib 1.4 (built into python313.dll)",
+                 "zlib1.dll 1.3.1 belongs to Tcl/Tk", "bzip2 1.0.8"):
         assert fact in pin["checked"], fact
 
 
@@ -578,13 +583,18 @@ def test_the_windows_leg_runs_as_a_standard_user_on_the_prepared_root():
 REGISTRY = REPO / "native" / "tests" / "platform_skips.json"
 SERVER_CONFTEST = SERVER_ROOT / "test" / "conftest.py"
 PACKAGE_ID = re.compile(r"^C\d-\d{2}[a-z]?$")
+# What an entry of each kind carries beyond module, platforms, kind, reason and closes_by.
+KIND_FIELDS = {"raises": {"raises"}, "xfail": {"tests"}, "skip": {"tests", "skip_because"},
+               "skips_itself": {"tests"}}
+# A registry skip runs nothing, so it proves nothing: only for a test whose run would cost the leg.
+SKIP_BECAUSE = {"hangs", "kills_the_worker"}
 
 
 @pytest.mark.depsfree
 def test_the_platform_skip_registry_is_well_formed():
     doc = json.loads(REGISTRY.read_text(encoding="utf-8"))
     assert set(doc) == {"schema", "$comment", "entries", "import_skips", "must_run"}
-    assert doc["schema"] == "edubotics-platform-skips/1"
+    assert doc["schema"] == "edubotics-platform-skips/2"
     # The only imports a native leg may skip: ROS, which the native stack does not have.
     assert set(doc["import_skips"]) == {"cv_bridge", "sensor_msgs"}
     assert all(len(why.split()) >= 6 for why in doc["import_skips"].values())
@@ -595,8 +605,11 @@ def test_the_platform_skip_registry_is_well_formed():
     seen = set()
     for entry in doc["entries"]:
         module = entry["module"]
-        kind = "raises" if "raises" in entry else "tests"
-        assert set(entry) == {"module", "platforms", kind, "reason", "closes_by"}, module
+        kind = entry.get("kind")
+        assert kind in KIND_FIELDS, (module, kind)
+        assert set(entry) == {"module", "platforms", "kind", "reason", "closes_by"} | KIND_FIELDS[kind], module
+        if kind == "skip":
+            assert entry["skip_because"] in SKIP_BECAUSE, module
         assert re.fullmatch(r"test/test_\w+\.py", module), module
         assert (SERVER_ROOT / module).is_file(), module
         assert entry["platforms"] and set(entry["platforms"]) <= {"linux", "win32"}, module
@@ -627,7 +640,7 @@ def _registry_project(tmp_path, entries, files, import_skips=None, must_run=None
     (test_dir / "conftest.py").write_bytes(SERVER_CONFTEST.read_bytes())
     registry = tmp_path / "native" / "tests" / "platform_skips.json"
     registry.parent.mkdir(parents=True)
-    registry.write_text(json.dumps({"schema": "edubotics-platform-skips/1", "entries": entries,
+    registry.write_text(json.dumps({"schema": "edubotics-platform-skips/2", "entries": entries,
                                     "import_skips": import_skips or {}, "must_run": must_run or {}}),
                         encoding="utf-8")
     for name, text in files.items():
@@ -645,9 +658,9 @@ def _run(root, *args, native=True, quiet=True, paths=("test/",)):
     return subprocess.run(command, cwd=root, env=env, capture_output=True, text=True, timeout=300)
 
 
-def _entry(module, **kind):
-    return {"module": module, "platforms": [sys.platform], "reason": "a reason of six words or more",
-            "closes_by": "C5-05", **kind}
+def _entry(module, kind, **fields):
+    return {"module": module, "platforms": [sys.platform], "kind": kind, "reason": "a reason of six words or more",
+            "closes_by": "C5-05", **fields}
 
 
 _FILES = {
@@ -670,11 +683,15 @@ _FILES = {
         @pytest.mark.skipif(True, reason="its own skipif")
         def test_skips_itself():
             assert False
+        def test_never_run_here():
+            assert False
     """,
 }
 _GOOD = [
-    _entry("test/test_unimportable.py", raises="ModuleNotFoundError: No module named 'fcntl_not_here'"),
-    _entry("test/test_broken_here.py", tests=["test_fails_here", "test_param", "test_skips_itself"]),
+    _entry("test/test_unimportable.py", "raises", raises="ModuleNotFoundError: No module named 'fcntl_not_here'"),
+    _entry("test/test_broken_here.py", "xfail", tests=["test_fails_here", "test_param"]),
+    _entry("test/test_broken_here.py", "skip", tests=["test_never_run_here"], skip_because="hangs"),
+    _entry("test/test_broken_here.py", "skips_itself", tests=["test_skips_itself"]),
 ]
 
 
@@ -685,10 +702,12 @@ def test_registered_skips_pass_and_the_header_names_them(tmp_path, workers):
         pytest.importorskip("xdist")
     result = _run(_registry_project(tmp_path, _GOOD, _FILES), *workers)
     assert result.returncode == 0, result.stdout + result.stderr
-    assert "1 passed" in result.stdout and "5 skipped" in result.stdout, result.stdout
+    summary = result.stdout.strip().splitlines()[-1]
+    for count in ("1 passed", "3 skipped", "3 xfailed"):
+        assert count in summary, result.stdout
     assert "platform_skips.json[test/test_unimportable.py]" in result.stdout
     header = _run(_registry_project(tmp_path / "h", _GOOD, _FILES), quiet=False)
-    assert f"platform_skips.json: 2 entries for {sys.platform}" in header.stdout
+    assert f"platform_skips.json: 4 entries for {sys.platform}" in header.stdout
     assert "pupil_apriltags: " in header.stdout
 
 
@@ -721,16 +740,76 @@ def test_the_run_fails_on_a_stale_or_a_missing_entry(tmp_path, workers):
     if workers:
         pytest.importorskip("xdist")
     cases = {
-        "a module that imports now": [*_GOOD, _entry("test/test_ok.py", raises="ModuleNotFoundError: x")],
-        "a module failing for another reason": [_entry("test/test_unimportable.py", raises="No module named 'other'"),
-                                                *_GOOD[1:]],
-        "a test its module no longer holds": [*_GOOD, _entry("test/test_ok.py", tests=["test_renamed"])],
-        "a module that is gone": [*_GOOD, _entry("test/test_gone.py", tests=["test_x"])],
+        "a module that imports now": [*_GOOD, _entry("test/test_ok.py", "raises", raises="ModuleNotFoundError: x")],
+        "a module failing for another reason": [
+            _entry("test/test_unimportable.py", "raises", raises="No module named 'other'"), *_GOOD[1:]],
+        "a test its module no longer holds": [*_GOOD, _entry("test/test_ok.py", "xfail", tests=["test_renamed"])],
+        "a module that is gone": [*_GOOD, _entry("test/test_gone.py", "skips_itself", tests=["test_x"])],
     }
     for number, (case, entries) in enumerate(cases.items()):
         result = _run(_registry_project(tmp_path / str(number), entries, _FILES), *workers)
         # 1: a test failed; 2: a collection error interrupted the run.
         assert result.returncode in (1, 2), (case, result.returncode, result.stdout + result.stderr)
+
+
+_WRONG = {
+    "test_now_passes.py": """
+        def test_was_failing():
+            assert True
+    """,
+    "test_now_skips.py": """
+        import pytest
+        def test_was_failing():
+            pytest.skip("it skips instead")
+    """,
+    "test_runs_now.py": """
+        def test_skipped_itself():
+            assert True
+    """,
+}
+
+
+@pytest.mark.depsfree
+@pytest.mark.parametrize("workers", [[], ["-n", "2"]], ids=["serial", "xdist"])
+def test_a_registered_prediction_that_does_not_hold_fails_the_run(tmp_path, workers):
+    """An `xfail` entry is strict: its tests must FAIL there, and one that passes or skips fails the run.
+    A `skips_itself` entry admits only the test's own skip: one that runs and passes fails the run."""
+    if workers:
+        pytest.importorskip("xdist")
+    cases = {
+        "an xfail test that passes": (_entry("test/test_now_passes.py", "xfail", tests=["test_was_failing"]),
+                                      "[XPASS(strict)]"),
+        "an xfail test that skips": (_entry("test/test_now_skips.py", "xfail", tests=["test_was_failing"]),
+                                     "registered to fail on"),
+        "a skips_itself test that passes": (_entry("test/test_runs_now.py", "skips_itself",
+                                                   tests=["test_skipped_itself"]), "registered to skip itself on"),
+    }
+    for number, (case, (entry, words)) in enumerate(cases.items()):
+        name = entry["module"].split("/")[1]
+        files = {**_FILES, name: _WRONG[name]}
+        result = _run(_registry_project(tmp_path / str(number), [*_GOOD, entry], files), *workers)
+        assert result.returncode == 1, (case, result.stdout + result.stderr)
+        assert words in result.stdout, (case, result.stdout)
+
+
+@pytest.mark.depsfree
+def test_an_entry_the_conftest_cannot_read_stops_the_run(tmp_path):
+    """Unknown kinds are refused before any test runs, and so is a skip that does not say why."""
+    test = "test/test_broken_here.py"
+    xfail = _entry(test, "xfail", tests=["test_fails_here", "test_param"])
+    cases = {
+        "an unknown kind": _entry(test, "xpass", tests=["test_fails_here"]),
+        "no kind": {k: v for k, v in xfail.items() if k != "kind"},
+        "a skip without skip_because": _entry(test, "skip", tests=["test_never_run_here"]),
+        "a skip for another reason": _entry(test, "skip", tests=["test_never_run_here"], skip_because="slow"),
+        "a field of another kind": {**xfail, "raises": "ModuleNotFoundError: x"},
+    }
+    for number, (case, entry) in enumerate(cases.items()):
+        result = _run(_registry_project(tmp_path / str(number), [*_GOOD[:1], entry], _FILES))
+        output = result.stdout + result.stderr
+        assert result.returncode == pytest.ExitCode.USAGE_ERROR, (case, result.returncode, output)
+        assert f"platform_skips.json: {test}" in output, (case, output)
+        assert "passed" not in output and "failed" not in output, (case, output)
 
 
 _SKIPPING = {**_FILES, "test_plain_skip.py": """
@@ -786,6 +865,25 @@ def test_a_must_run_module_that_ran_no_test_fails_the_run(tmp_path, workers):
     assert deselected.returncode == 1 and "must run on the native stack" in deselected.stdout
     # A run not asked to cover the module (the tower budget alone) does not judge it.
     assert _run(runs, *workers, paths=("test/test_ok.py",)).returncode == 0
+
+
+@pytest.mark.depsfree
+@pytest.mark.parametrize("workers", [[], ["-n", "2"]], ids=["serial", "xdist"])
+def test_a_must_run_test_that_skips_in_its_body_has_not_run(tmp_path, workers):
+    """An allowed import skip INSIDE a test body reports a skipped call phase: that is no run."""
+    if workers:
+        pytest.importorskip("xdist")
+    files = {**_FILES, "test_parity.py": """
+        import pytest
+        def test_parity():
+            pytest.importorskip("ros_module_not_here")
+    """}
+    root = _registry_project(tmp_path, _GOOD, files, {"ros_module_not_here": "an allowed import skip"},
+                             {"test/test_parity.py": "acceptance (3)"})
+    result = _run(root, *workers)
+    assert result.returncode == 1, result.stdout
+    assert "test/test_parity.py must run on the native stack" in result.stdout, result.stdout
+    assert "skipped without" not in result.stdout, result.stdout
 
 
 @pytest.mark.depsfree

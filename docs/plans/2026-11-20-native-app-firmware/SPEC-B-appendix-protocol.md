@@ -348,7 +348,7 @@ Ordering guarantees: I_EVENT `boot` precedes the first I_FOLLOWER of a new `boot
 | range | codes |
 |---|---|
 | 1–49 refusals (ACK result / I_REPLY code) | 1 `torque_off`, 2 `bus_fault`, 3 `bad_mode`, 4 `out_of_window`, 5 `time_order`, 6 `queue_full`, 7 `collision_latched`, 8 `latched`, 9 `edge`, 10 `read` (the seed read, before any write), 11 `wrongway`, 12 `read_after_energise` (the post-energise read; torque already dropped), 13 `provision_fault` (`detail` = the probe sub-code), 14 `not_probed`, 15 `not_limp`, 16 `not_unlocked`, 17 `bad_signature`, 18 `downgrade`, 19 `busy`, 20 `session`, 21 `config_loosen`, 22 `bad_length`, 23 `unknown_type`, 24 `dfu_state`, 25 `dfu_sha_mismatch`, 26 `dfu_signature`, 27 `dfu_offset`, 28 `passthrough_forbidden`, 29 `not_in_variant`, 30 `executing`, 31 `app_too_old`, 32 `firmware_too_old`, 33 `torque_off_failed` (also raised as an EVENT when an autonomous torque-off does not read back, §5.3), **34 `link_stale`**, **35 `stop_key_held`**, **36 `dfu_rejected`**, **37 `wrong_variant`**, **38 `update_only_session`**, **39 `challenge_expired`** |
-| 50–99 arm-link refusals | 50 `non_finite`, 51 `teleop_not_synced`, 52 `leader_absent`, 53 `leader_fingerprint`, 54 `leader_torqued`, 55 `engine_silent`, 56 `port_busy`, 57 `no_board`, 58 `multiple_followers`, 59 `follower_on_leader_port`, 60 `leader_on_follower_bus`, 61 `board_bus_silent`, 62 `unconverted_follower`, 63 `bench_firmware`, 64 `ipc_version`, 65 `teleop_prepare_stale` (`teleop_on` with a PREPARE older than 10 s), 66 `unknown_joints`, 67 `empty_trajectory`, 68 `time_range`, 69 `armlink_gone` (client side: the arm-link process ended or its pipe broke, main spec §8.9), **70 `schema_mismatch`** (revision 9: also a RECEIVED ARM_SPEC with another hash), **71 `traj_too_large`**, **72 `leader_out_of_range`**, **73 `port_silent`**, **74 `arm_spec_missing`** (revision 9, owner D6, decision O5: three ARM_SPECs missing in a row at one connect) |
+| 50–99 arm-link refusals | 50 `non_finite`, 51 `teleop_not_synced`, 52 `leader_absent`, 53 `leader_fingerprint`, 54 `leader_torqued`, 55 `engine_silent`, 56 `port_busy`, 57 `no_board`, 58 `multiple_followers`, 59 `follower_on_leader_port`, 60 `leader_on_follower_bus`, 61 `board_bus_silent`, 62 `unconverted_follower`, 63 `bench_firmware`, 64 `ipc_version`, 65 `teleop_prepare_stale` (`teleop_on` with a PREPARE older than 10 s), 66 `unknown_joints`, 67 `empty_trajectory`, 68 `time_range`, 69 `armlink_gone` (client side: the arm-link process ended or its pipe broke, main spec §8.9), **70 `schema_mismatch`** (revision 9: also a RECEIVED ARM_SPEC with another hash), **71 `traj_too_large`**, **72 `leader_out_of_range`** (also teleop's LOST code, and then raised as an arm-link EVENT whose `joint_mask` names the joint, since `I_TELEOP_STATE` carries no detail: a whole leader reading more than 10° past the follower's window while PREPARED or ON, or in a PREPARE while PREPARED; B14, owner decision A), **73 `port_silent`**, **74 `arm_spec_missing`** (revision 9, owner D6, decision O5: three ARM_SPECs missing in a row at one connect) |
 | 100–199 events | 100 `boot`, 101 `traj_done`, 102 `stop_done`, 103 `link_lost`, 104 `teleop_lost`, 105 `setpoint_lost`, 106 `bus_fault_latched`, 107 `bus_ok`, 108 `servo_torque_lost`, 109 `servo_torque_unexpected`, 110 `collision`, 111 `runaway_torque_off`, 112 `tracking_stop`, 113 `status_bits`, 114 `health_warn`, 115 `probe_result`, 116 `fw_note`, 117 `setpoint_refused`, 118 `leader_lost`, 119 `leader_ok`, 120 *(retired: `idle_release`, never reused)*, **121 `stop_key`**, **122 `idle_torque_off`**, **123 `restart_hold`**, **124 `dfu_aborted`**, **125 `ipc_overflow`** (arm link), **126 `traj_aborted`** (arm link, revision 9: a rail message ended because one of its frames was refused or its fate is unknown; displayed) |
 | 200–219 probe sub-codes (`fp_code`, `probe_code`) | 200 `ok`, 201 `missing`, 202 `model`, 203 `read_failed`, 204 `mode`, 205 `phase`, 206 `window`, 207 `band`, 208 `edge_at_boot`, 209 `max_torque`, 210 `protection_current`, 211 `overload_torque`, 212 `return_delay`, 213 `response_level`, 214 *(retired: `lock`, FX-C9)*, 215 `all_silent`, 216 `leader_ids_present`, 217 `extra_ids_present`, 218 `torque_limit_ram` (leader only: RAM `Torque_Limit` (48) ≠ 0) |
 
@@ -464,6 +464,15 @@ byte-equal (its „die Umgebung startet dann von selbst weiter" holds for the sa
 - `armlink_gone`: „Die Verbindung zur Armsteuerung ist unterbrochen. Der Arm hält seine Stellung.“
 Every other displayed code (§4.1's `displayed` flag) gets a sentence in the same style; the lint test fails on a
 missing one and on a sentence for a non-displayed code (FX-G5).
+
+**The O4 leader's own supply (owner, 2026-12-12; `LEADER-DESIGN-O4.md` §8.1, §10.1; main file §17).** The leader has
+its own 6 V supply on a barrel plug, so with the leader's first build every leader sentence that names a „12-V-Netzteil"
+names the leader's own one without a voltage: `leader_absent` and `leader_lost` „… Bitte sein USB-Kabel und sein
+Netzteil prüfen.“, `leader_torqued` and `torque_limit_ram` „… Bitte das Netzteil des Leader-Arms kurz aus- und wieder
+einschalten.“ (the rest of each sentence unchanged). The new leader `fp_code` `voltage` (§6.5) gets its own sentence,
+like `torque_limit_ram`: „Am Leader-Arm liegt die falsche Spannung an. Bitte nur das Netzteil des Leader-Arms
+anschließen.“ — so `leader_fingerprint`'s generic sentence is then shown for every leader `fp_code` except
+`torque_limit_ram` and `voltage`. Until that build `texts_de.py` keeps today's „12-V-Netzteil" in those four sentences.
 
 ---
 
@@ -819,6 +828,16 @@ target = the mapped leader tick, `v_t` = EMA 0.5 of the on-board differences of 
 ≈ 0), and BRAKE when the leader read fails (`leader_ok_mask` bit clear) for 3 cycles — the same law as a stale relay
 frame. Recordings made this way are then the training data; inference rows interpolated on the same board differ from
 them by less than from a relay recording. B17's lag bench and X3 measure it.
+**The O4 leader on the HAT's bus (owner, 2026-12-12; `LEADER-DESIGN-O4.md` §8.2; main file B17, §17).** The leader's
+servos are 7.4 V parts (ST3215-C001, owner, revision 3 of the design; operating 6–7.4 V) and the HAT's bus carries 12 V, so the leader joins it only through a leader bus cable with a
+12 V → 6 V step-down in its power line (data and ground straight through). The generated per-joint table applies the
+same window-centred unwrap as the arm link's `mapping.py` (B14's fix round): each leader tick is read as the
+representative nearest its window's centre, so a reading a few ticks past an end stays past that end; with the O4
+leader the table is the identity apart from that unwrap, the claw's 16-point table too. **The relay's range rule
+holds here too (B14, owner decision A, 2026-12-13):** each reading is mapped on its own (stateless); up to
+`LEADER_RANGE_MARGIN_TICKS` (114 ticks, 10°) past a window end the goal clamps at that end, and a reading with a joint
+beyond it is never followed: it ends MODE 3 naming the joint, as the relay's LOST `leader_out_of_range` does. Which
+latch or EVENT code carries that on the board is B17's to fix before B18 freezes the protocol.
 
 ---
 
@@ -934,9 +953,19 @@ ASSUMPTION until LEADER-LIMP — so after provisioning 48 still holds the factor
 power-cycled, and a foreign RAM write shows here too); `Torque_Enable` reads 0 on all six (else `leader_torqued`).
 Three READs per servo (16 2 B, 48 2 B, 40 1 B), at every PREPARE only, never on the 100 Hz relay path; the arm link
 never writes to fix anything. Ids 1–6 answering on the leader port → `follower_on_leader_port`. At PREPARE the mapped
-leader pose is also compared with the follower's windows: a joint whose mapped value lies outside its follower window
+leader pose is also compared with the follower's windows, the margin first: a joint more than
+`LEADER_RANGE_MARGIN_TICKS` (114 ticks, 10°; B14, owner decision A, 2026-12-13) past its follower window in ANY of the
+PREPARE's readings → `leader_out_of_range` with that joint, and a PREPARED an earlier PREPARE left (spec C's PREPARE →
+sync glide → PREPARE) ends LOST `leader_out_of_range`, the joint on an arm-link EVENT, as the relay's; below the margin,
+a joint whose mapped value in the last reading lies outside its follower window
 by more than the handover bound (main spec B14's C1; 0.30 rad while every cell is 50 — no sync glide could close it) → `leader_out_of_range` with that joint
-(FX-E10). **The leader bus cannot write (FX-E5):** `leader_bus.py` has one send function, whose first statement
+(FX-E10). **The O4 leader (owner, 2026-12-12; `LEADER-DESIGN-O4.md` §9.2; main file §17):** with the leader's first
+build `LEADER_ACCEPTED_MODELS` narrows to {777} (ST3215-C001 on every joint, owner; its model number 777 is PLAUSIBLE,
+confirmed by the sample ping; no second V1 as leader is planned, so an STS3250 there is refused), the leader windows stay the follower's — deliberately, the
+leader is zeroed on the follower's jig pose —, and one more READ per servo at PREPARE checks the supply:
+`Present_Voltage` (62, × 0.1 V) must lie in `LEADER_VOLTAGE_RANGE_DV` (50, 84), else `leader_fingerprint` /
+`voltage` (a new probe sub-code, numbered before B18; §4.3 has its sentence) — the follower's 12 V supply on the
+leader, or a dying 6 V one. **The leader bus cannot write (FX-E5):** `leader_bus.py` has one send function, whose first statement
 refuses every instruction byte other than PING 0x01, READ 0x02 and SYNC_READ 0x82 (a runtime check like
 `assert_safe_torque_enable`), and an AST test holds that function the only place in `edubotics_armlink` that writes
 to a leader port (a numeric literal 3 = WRITE is refused at run time, not only a name).

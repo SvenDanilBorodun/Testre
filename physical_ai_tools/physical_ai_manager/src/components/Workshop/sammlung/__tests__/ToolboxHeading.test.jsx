@@ -10,6 +10,7 @@
 // and registering it twice changes nothing.
 
 import * as Blockly from 'blockly/core';
+import { BLOCKLY_TEST_INJECT_OPTIONS } from '../../__tests__/blocklyTestInject';
 import { registerToolboxHeading, TOOLBOX_HEADING_KIND } from '../ToolboxHeading';
 
 const BLOCK_TYPE = 'edu_heading_test_block';
@@ -30,6 +31,7 @@ beforeEach(() => {
   host = document.createElement('div');
   document.body.appendChild(host);
   ws = Blockly.inject(host, {
+    ...BLOCKLY_TEST_INJECT_OPTIONS,
     toolbox: {
       kind: 'categoryToolbox',
       contents: [

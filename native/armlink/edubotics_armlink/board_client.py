@@ -279,7 +279,8 @@ class BoardClient:
         self._last_rx_ns = 0
         self._stats = dict.fromkeys(("bad_frames", "bad_messages", "stale_acks", "stale_hello_acks", "resends",
                                      "busy", "motion_unsent", "samples_dropped", "heartbeats_dropped", "sessions",
-                                     "boot_made", "config_refused", "arm_spec_missed", "superseded"), 0)
+                                     "boot_made", "config_refused", "arm_spec_missed", "superseded",
+                                     "setpoints_dropped"), 0)
 
     # ── public ─────────────────────────────────────────────────────────────
     def start(self) -> None:
@@ -384,6 +385,30 @@ class BoardClient:
                 self._send_queued(self._clock.monotonic_ns())
         self._deliver_unless_threaded()
         return sent
+
+    def setpoint(self, fields: dict) -> bool:
+        """One SETPOINT of this session (appendix protocol §3.2: no ACK, the board takes the newest per cycle);
+        ``False`` (counted ``setpoints_dropped``) without a ready session. Never waits for the board (B14)."""
+        with self._lock:
+            if self._phase != "ready" or self.session is None:
+                self._stats["setpoints_dropped"] += 1
+                return False
+            sent = self._send("SETPOINT", fields)
+        self._deliver_unless_threaded()
+        return sent
+
+    def wait(self, pending: Pending, timeout_s: Optional[float] = None) -> bool:
+        """Until ``pending`` is answered (``True``) or ``timeout_s`` passed on the injected clock (``False``);
+        refused inside a callback like every call that waits for the board."""
+        self._refuse_inside_callback("wait")
+        deadline = None if timeout_s is None else self._clock.monotonic_ns() + int(timeout_s * _NS_PER_S)
+        return self._wait_for(lambda: pending.done, deadline)
+
+    @property
+    def failed(self) -> bool:
+        """The port raised (a cable pulled, a write blocked past ``WRITE_TIMEOUT_S``): terminal for this client
+        (spec B §8.12 (e), O3); the arm link's supervisor runs discovery again."""
+        return self._phase == "failed"
 
     def pump(self) -> None:
         """One read of the transport (at most its read timeout) and everything it completes."""

@@ -15,6 +15,7 @@
 import React from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import * as Blockly from 'blockly/core';
+import { BLOCKLY_TEST_INJECT_OPTIONS } from './blocklyTestInject';
 import 'blockly/blocks';
 import MenuButton from '../MenuButton';
 
@@ -32,7 +33,7 @@ beforeEach(() => {
   if (!SVGElement.prototype.getBBox) SVGElement.prototype.getBBox = () => ({ x: 0, y: 0, width: 40, height: 16 });
   host = document.createElement('div');
   document.body.appendChild(host);
-  ws = Blockly.inject(host, {});
+  ws = Blockly.inject(host, { ...BLOCKLY_TEST_INJECT_OPTIONS });
 });
 
 afterEach(() => {

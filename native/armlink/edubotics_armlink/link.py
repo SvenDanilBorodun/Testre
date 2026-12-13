@@ -1,0 +1,1171 @@
+# Copyright 2026 Sven Danil Borodun (EduBotics). All rights reserved.
+#
+# Proprietary and confidential. Licensed under the EduBotics End-User
+# Licence Agreement; see LICENSE at the repository root.
+"""The arm link's core: the engine's requests, the engine-liveness gate, the teleop relay and the board's stream
+(spec B, B14; main spec §8.2–§8.5, §8.7, §8.9, §8.12; appendix protocol §3.8, §5.5).
+
+**The session with the engine.** Nothing is done before the first valid ``I_HELLO`` (``IPC_VERSION`` equal): it is
+answered ``I_HELLO_ACK`` with this version, and from then on the engine's frames are taken. A hello of another
+version is answered with this version (the engine refuses ``ipc_version``) and the wait goes on; a second hello
+after the session began is answered with ``ipc_version`` 0 — refused — and changes nothing (one client per
+process). No valid hello within ``IPC_HELLO_WAIT_S`` (120 s), a frame begun and not completed within
+``FRAME_COMPLETE_S`` (2.0 s), or a frame beyond ``IPC_MAX_BODY`` is exit 4. The engine's end closing is the end:
+exit 0 after a session (the station restarts the pair), 4 before one.
+
+**The engine-liveness gate** (main spec §8.5). Every ``I_HEARTBEAT`` makes exactly one board HEARTBEAT, at once,
+and the arm link never sends one of its own. Its receipt (the arm link's clock, right after ``recv_bytes``) is the
+engine's last sign of life: ``ENGINE_SILENT_S`` (1.0 s) after it, the relay stops — teleop LOST ``engine_silent`` —
+and every ``I_SETPOINT`` is dropped until a fresh heartbeat (none before the first). The arm link sends NO stop of its
+own in any mode: the board's heartbeat watchdog latches ``link_lost`` / ``teleop_lost`` / ``setpoint_lost`` by mode,
+once and deterministically, 1.0 s after the last heartbeat it received — which the arm link forwarded on receipt, so
+its own clock runs out first. Should the board's latch reach the arm link first anyway (two threads, one race), a
+watchdog latch while the engine has been silent half the window is reported ``engine_silent`` all the same.
+
+**Teleop** (OFF → PREPARED → ON → LOST; ``teleop.py`` holds the rules). ``teleop_prepare``: without a leader it answers
+``leader_absent`` at once and reads nothing (owner R6); else the leader's fingerprint (read-only, never repaired),
+then ``PREPARE_READS`` readings at the relay's period, the stillness estimate and the range check (every reading
+within ``LEADER_RANGE_MARGIN_TICKS`` of the follower's window, the last within the handover bound) → PREPARED, the
+leader read ≈ 100 Hz from then on (``I_LEADER``) and no setpoint. A reading past the margin also ends a PREPARED that
+an earlier PREPARE left (spec C's PREPARE → glide → PREPARE), as the relay would. ``teleop_on``:
+a PREPARE at most 10 s old (``teleop_prepare_stale``), a whole follower STATE (``busy``) and a whole leader sample
+(``leader_lost``) at most 50 ms old, every joint — the claw included — within the bound of the mapped leader
+(``teleop_not_synced``, ``detail`` the first joint), then the board's MODE TELEOP → ON: every relay read sends one
+SETPOINT of the clamped mapped leader (a read with a servo missing sends nothing: the board holds and its stream
+watchdog latches after ``T_STREAM``). ON is set only when nothing changed teleop while the MODE was on its way (a
+generation counter): a latch, a lost link or the engine's stop during that wait leaves teleop as it left it. The
+engine's setpoints never reach the board while teleop is PREPARED or ON, while a MODE TELEOP is on its way or while
+the newest STATE says TELEOP: the relay owns them. ``teleop_off``, a MODE HOLD, a STOP or a TORQUE_OFF from the
+engine end it OFF. Every latch set while PREPARED or ON that was not set at PREPARE (a bit cleared since counts as
+new) ends it LOST with that latch's code (no automatic resume, ever); so do a board restart (``restart_hold``),
+the board link leaving ``ok`` (``link_lost``), the leader's port failing (``leader_lost``), the engine's silence
+(``engine_silent``) and a whole leader reading with a joint more than ``LEADER_RANGE_MARGIN_TICKS`` (10°) past the
+follower's window (``leader_out_of_range``, owner decision A: nothing is sent for it, and the joint rides an arm-link
+``I_EVENT`` of that code, since ``I_TELEOP_STATE`` has no detail). Recovery is the engine's: CLEAR_LATCH, PREPARE, the
+sync glide (a ``traj`` of purpose ``sync_glide``: a JUMP under the board client's motion epoch, which ends a rail
+message in flight ``superseded``), ``teleop_on``.
+
+**The board's stream.** A STATE whose ``missed_mask`` is 0 is forwarded as ``I_FOLLOWER`` (``arrival_mono_ns`` the
+transport's stamp); one with a servo missing never is (counted in ``I_HEALTH.partial_samples``, FX-E2). Events,
+health and link states are forwarded in the order the board client delivers them (``boot`` before the first sample
+of its ``boot_id``). A rail message's abort is the arm-link event ``traj_aborted``; ``superseded`` has no code and is
+never put on the pipe. The CONFIG the engine tightened is remembered per key and applied to a re-discovered
+follower before its first sample is forwarded (FX-E8; the board client re-applies it within its own sessions).
+
+**The stop class.** The engine's STOP, TORQUE_OFF, MODE HOLD and ``teleop_off`` never wait behind another request
+(B13a's priority lane, spec C's C6-01b): the IPC reader handles each on receipt — teleop ends OFF, the board command
+is submitted at once (never waiting) — and only its answer is waited for, by the timers (``finish_priority``),
+the reply matched to its request id. Each one moves a fence: a motion request (``energise``, ``traj``, MODE SETPOINT,
+``teleop_prepare``, ``teleop_on``) the engine sent before it and that has not reached the board is answered and
+never sent (``busy``; a traj ``ok`` with ``detail`` 1, not executed), checked and submitted in one hold of the core's
+lock so it can never land after the stop.
+
+**Threads and stepping.** The same methods run on the process's threads (``run``) and stepped on one thread under
+an injected clock (the logic tests): ``on_frame`` (the IPC reader: heartbeats, setpoints, the stop class),
+``run_requests`` (the request worker: every other request, one at a time, in order; one that waits for the board
+never holds back a heartbeat or a stop), ``relay_tick`` (the relay), the board client's callbacks (its reader),
+``poll`` (the supervisor's timers and the stop class's replies), ``flush_outbound`` (the sender; the process ends
+after ``shutdown`` only once its reply is written, ``Outbound.idle``). Nothing here holds the core's lock across a
+wait for the board or the leader.
+"""
+
+from __future__ import annotations
+
+import collections
+import logging
+import math
+import threading
+from typing import Optional
+
+from edubotics_boardproto import _generated as G
+from edubotics_boardproto import arm_spec_gen as spec
+from edubotics_boardproto import codes as _codes
+from edubotics_boardproto import convert
+
+from . import board_client as bc
+from . import clock as _clock
+from . import ipc
+from . import leader as L
+from . import mapping
+from . import rail as R
+from . import teleop as T
+
+log = logging.getLogger("edubotics_armlink.link")
+
+ENGINE_SILENT_S = 1.0               # main spec §8.5
+REDISCOVER_S = 2.0                  # O3: a failed follower link is searched for again this often
+REQUEST_WAIT_S = 1.8                # the arm link's own wait for one board answer (inside REQUEST_TIMEOUT_S 2.0)
+RING_CHUNK = 50                     # read_state_ring: snapshots per DIAG_STATE_RING command
+RING_ITEMS = 1000                   # the board's ring (10 s at 100 Hz)
+_NS_PER_S = 1_000_000_000
+_SILENT_NS = int(ENGINE_SILENT_S * _NS_PER_S)
+_ATTRIBUTE_NS = _SILENT_NS // 2     # a watchdog latch after this much engine silence is the engine's
+_ALL = (1 << len(spec.SERVO_IDS)) - 1
+LINK_NUMBER = G.ENUMS["link_state"]
+_PURPOSE_NAME = {number: name for name, number in G.ENUMS["traj_purpose"].items()}
+_KERNEL_TELEOP = G.ENUMS["kernel_state"]["teleop"]
+_CODE_NAME = {c.value: c.name for c in _codes.CODES}
+_CODE_NAME[_codes.RESULT_OK] = "ok"
+_SUPERSEDED_DETAIL = 1              # a traj whose JUMP a newer motion command overtook: ok, never shown
+_STOP_CLASS = frozenset({"stop", "torque_off", "teleop_off"})   # and mode HOLD: handled on receipt (MAJOR-2)
+
+
+def code_value(name: str) -> int:
+    """A code's number (``ok`` 0)."""
+    return 0 if name == "ok" else _codes.BY_NAME[name].value
+
+
+class Reply:
+    """What one request answers: a code, its detail, the op payload and the sentence's parameters; ``after`` runs
+    once the reply is queued (shutdown: the process may end only then)."""
+
+    __slots__ = ("code", "detail", "payload", "params", "after")
+
+    def __init__(self, code: str = "ok", detail: int = 0, payload: bytes = b"", params: Optional[dict] = None,
+                 after=None):
+        self.code = code
+        self.detail = detail
+        self.payload = payload
+        self.params = params
+        self.after = after
+
+
+class ArmLink:
+    """The arm link of one engine client (see the module docstring)."""
+
+    def __init__(self, conn, *, clock=_clock.SYSTEM, sleep=None, relay_tick: Optional[str] = None,
+                 leader_scan=None, rediscover=None, outbound_capacity: int = ipc.IPC_OUT_QUEUE_ITEMS):
+        self._conn = conn
+        self._clock = clock
+        self._sleep = sleep if sleep is not None else clock.sleep
+        self.frame_watch = ipc.FrameWatch()
+        self.reader = ipc.FrameReader(conn, clock, self.on_frame, self.frame_watch)
+        self.outbound = ipc.Outbound(outbound_capacity, clock)
+        self._lock = threading.RLock()
+        self._requests = collections.deque()
+        self._requests_ready = threading.Condition(self._lock)
+        self._in_request = False
+        self._started_ns = clock.monotonic_ns()
+        self._session = False
+        self._exit: Optional[int] = None
+        self._shutdown_due = False
+        self._last_hb_ns: Optional[int] = None
+        # the follower
+        self._client: Optional[bc.BoardClient] = None
+        self._rail: Optional[R.Rail] = None
+        self._follower_code = "no_board"
+        self.reader_threads = False         # run(): every board client reads on a thread of its own
+        self._forwarding = False            # False while the remembered CONFIG is applied to a new client
+        self._rediscover = rediscover
+        self._next_rediscover_ns: Optional[int] = None
+        self._config = {}                   # key name → the tightest value the board accepted
+        self._state = None                  # the newest whole STATE (board_client.Received)
+        self._state_any = None              # the newest STATE, a partial one too
+        self._latch_base = 0               # the latch bits at PREPARE, less every bit cleared since (MAJOR-1)
+        self._boot_id = None
+        self._boot_of = {}                  # board client → its newest EVENT boot (Received), also before attach
+        self._sent_boot_id = None           # the boot_id the engine last heard EVENT boot of
+        # the leader
+        self._leader: Optional[L.LeaderLink] = None if leader_scan is None else leader_scan.leader
+        self._leader_scan = leader_scan
+        self._leader_lock = threading.Lock()  # one leader transaction at a time (PREPARE, a relay read)
+        self._leader_state = "absent"
+        self._leader_reading = None         # (t_ns, action_q or None, ok_mask) of the newest relay read
+        self._leader_seq = 0
+        # teleop
+        self.teleop_state = T.OFF
+        self.teleop_code = "ok"
+        self._prepared_at: Optional[int] = None
+        self._teleop_gen = 0                # moves with every change of the teleop state
+        self._on_cmd_id = 0                 # the MODE TELEOP that began ON: STATEs before it are never judged
+        self._teleop_cmd_pending = 0        # a MODE TELEOP no STATE reflects yet: the board may be entering TELEOP
+        # the engine's stop-class requests (stop, torque_off, mode hold, teleop_off): handled on receipt
+        self._fence = 0                     # moves with each; a motion request received before it is never sent
+        self._req_fence = 0                 # the fence the request being answered was received under
+        self._priority = []                 # (req, pending, deadline_ns): sent, the answer not yet replied
+        self._ema = T.SlopeEma()
+        self._sp_seq = 0
+        self.tick = T.make_tick(relay_tick or T.RELAY_TICK)
+        self.relay_paused = False           # dev/test hook: the relay thread stalls (B14 acceptance 1)
+        self.before_mode_teleop = None      # dev/test hook: runs between teleop_on's checks and its MODE submit
+        self.stats = collections.Counter()
+
+    # ── the follower and the leader ────────────────────────────────────────
+    def board_client_factory(self, transport) -> bc.BoardClient:
+        """A board client whose callbacks reach this core while it is the current one."""
+        holder = []
+
+        def on_state(received):
+            self._on_board_state(holder[0], received)
+
+        def on_health(received):
+            self._on_board_health(holder[0], received)
+
+        def on_event(received):
+            self._on_board_event(holder[0], received)
+
+        def on_link_state(state, code):
+            self._on_board_link(holder[0], state, code)
+
+        client = bc.BoardClient(transport, clock=self._clock, on_state=on_state, on_health=on_health,
+                                on_event=on_event, on_link_state=on_link_state)
+        holder.append(client)
+        return client
+
+    def attach_follower(self, device: Optional[str], client: Optional[bc.BoardClient], code: str = "ok") -> None:
+        """The follower's board client (already connected) or none (``code``: discovery's verdict). A client that
+        replaces another (O3) reads on its own thread from here on when the process runs threaded."""
+        log.info("follower %s on %s", code if client is None else "ok", device)
+        with self._lock:
+            self._client = client
+            self._follower_code = code if client is None else "ok"
+            self._rail = None if client is None else R.Rail(client)
+            if self._rail is not None:
+                self._rail.on_abort = self._on_rail_abort
+            self._forwarding = client is not None and not self._config
+            self._state = self._state_any = None
+            # A new client numbers its commands from 1 and its board's latches start over: whatever was pending on the
+            # old one (a MODE TELEOP on its way, the latch baseline, ON's MODE) means nothing here, whenever the new
+            # board's boot event arrives.
+            self._teleop_cmd_pending = self._on_cmd_id = 0
+            self._latch_base = 0
+            boot = self._boot_of.get(client)
+            if boot is not None:
+                self._boot_id = boot.boot_id
+        if boot is not None:
+            self._send_boot(boot)
+        if client is not None and self.reader_threads:
+            client.start()
+        if client is not None and self._config:
+            for key, value in self._config.items():       # FX-E8: before the first sample is forwarded
+                result = client.config_tighten(key, value)
+                if not result.ok and result.code != "config_loosen":
+                    log.warning("re-applying CONFIG %s=%s to the new follower was refused: %s", key, value,
+                                result.code)
+            with self._lock:
+                self._forwarding = True
+        self._send_link_state()
+
+    def attach_leader(self, link: Optional[L.LeaderLink]) -> None:
+        with self._lock:
+            self._leader = link
+            self._leader_state = "ok" if link is not None else "absent"
+        self._send_link_state()
+
+    @property
+    def client(self) -> Optional[bc.BoardClient]:
+        return self._client
+
+    @property
+    def rail(self) -> Optional[R.Rail]:
+        return self._rail
+
+    @property
+    def leader(self) -> Optional[L.LeaderLink]:
+        return self._leader
+
+    # ── frames from the engine ─────────────────────────────────────────────
+    def on_frame(self, body: bytes, arrival_ns: int) -> None:
+        """One frame from the engine, stamped ``arrival_ns`` right after it was received."""
+        try:
+            name, fields = ipc.decode(body)
+        except ValueError:
+            self.stats["bad_frames"] += 1
+            return
+        if name == "I_HELLO":
+            self._on_hello(fields)
+            return
+        if not self._session:
+            self.stats["before_hello"] += 1
+            return
+        if name == "I_HEARTBEAT":
+            self._on_heartbeat(arrival_ns)
+        elif name == "I_SETPOINT":
+            self._on_setpoint(fields, arrival_ns)
+        elif name == "I_REQUEST":
+            self._on_request(fields["req"], fields["op"], bytes(fields["op_payload"]))
+        else:
+            self.stats["unexpected_frames"] += 1
+
+    def _on_hello(self, fields: dict) -> None:
+        if self._session:
+            log.warning("a second I_HELLO on the pipe (engine pid %d) was refused", fields["engine_pid"])
+            self.stats["hellos_refused"] += 1
+            self.outbound.put("I_HELLO_ACK", {"ipc_version": ipc.REFUSED_VERSION,
+                                              "armlink_version": ipc.ARMLINK_VERSION})
+            return
+        self.outbound.put("I_HELLO_ACK", {"ipc_version": ipc.IPC_VERSION, "armlink_version": ipc.ARMLINK_VERSION})
+        if fields["ipc_version"] != ipc.IPC_VERSION:
+            log.warning("I_HELLO of IPC version %d (this arm link speaks %d)", fields["ipc_version"], ipc.IPC_VERSION)
+            return
+        log.info("engine session (pid %d)", fields["engine_pid"])
+        self._session = True
+        self._send_link_state()
+        self._send_teleop_state()
+        boot = self._boot_of.get(self._client)
+        if boot is not None:
+            self._send_boot(boot)                  # before the first sample of its boot_id (FX-A6)
+
+    def _on_heartbeat(self, arrival_ns: int) -> None:
+        with self._lock:
+            self._last_hb_ns = arrival_ns
+            client = self._client
+        self.stats["heartbeats_in"] += 1
+        if client is not None and client.heartbeat():
+            self.stats["heartbeats_out"] += 1
+
+    def engine_silent(self, now_ns: int) -> bool:
+        last = self._last_hb_ns
+        return last is None or now_ns - last >= _SILENT_NS
+
+    def _on_setpoint(self, fields: dict, arrival_ns: int) -> None:
+        if self.engine_silent(arrival_ns):
+            self.stats["sp_dropped_silent"] += 1
+            return
+        span_us = fields["span_us"]
+        v_ff = None if span_us == 0 else fields["v_ff"]
+        with self._lock:                                      # decided and sent in one hold, as the relay does
+            if self.teleop_state in T.RELAYING or self._board_may_be_in_teleop():
+                self.stats["sp_dropped_teleop"] += 1           # the relay owns the board's setpoints
+                return
+            client = self._client
+            if client is None:
+                self.stats["sp_dropped_no_board"] += 1
+                return
+            made = convert.setpoint_frame(fields["q"], v_ff, span_us / 1e6, mode="setpoint", stats=self.stats)
+            if made is None:
+                return
+            self._sp_seq = (self._sp_seq + 1) & 0xFFFFFFFF
+            sent = client.setpoint({"seq": self._sp_seq, "tick": made.tick, "v_ff": made.v_ff,
+                                    "span_us": made.span_us})
+        if sent:
+            self.stats["sp_sent"] += 1
+
+    def _board_may_be_in_teleop(self) -> bool:
+        """The board is in TELEOP or may be entering it: the newest STATE says TELEOP, or a MODE TELEOP no STATE
+        reflects yet is on its way (with the core's lock held)."""
+        state = self._state_any
+        if state is not None and state.fields["kernel_state"] == _KERNEL_TELEOP:
+            return True
+        return self._teleop_cmd_pending != 0
+
+    # ── the engine's requests: the stop class on receipt, the rest in order ─
+    def _on_request(self, req: int, op: int, payload: bytes) -> None:
+        """A request as it arrives (the IPC reader). STOP, TORQUE_OFF, MODE HOLD and ``teleop_off`` are handled here
+        and now, never behind another request: teleop ends, the command goes onto the board client's priority lane,
+        and only its answer is waited for (``finish_priority``). Every other request queues for the worker, with the
+        fence it arrived under."""
+        name = ipc.OP_NAMES.get(op)
+        if name == "mode":
+            try:
+                mode = ipc.decode_op_fields("mode", payload)["value"]
+            except ipc.OpError:
+                self._reply(req, Reply("bad_length"))
+                return
+            if mode == G.MODE_HOLD:
+                self._stop_class(req, name, payload)
+                return
+            if mode != G.MODE_SETPOINT:
+                self._reply(req, Reply("bad_mode"))           # teleop only through teleop_on
+                return
+        elif name in _STOP_CLASS:
+            self._stop_class(req, name, payload)
+            return
+        with self._lock:
+            self._requests.append((req, op, payload, self._fence))
+            self._requests_ready.notify()
+
+    def _stop_class(self, req: int, name: str, payload: bytes) -> None:
+        """One stop-class request (see ``_on_request``). In one hold of the core's lock: the fence moves (a motion
+        request received before this one is answered and never sent), teleop PREPARED or ON ends OFF (the relay sends
+        nothing after), and the board command is submitted — never waiting (B13a's priority lane)."""
+        try:
+            if name == "stop":
+                command = ("STOP", {"kind": ipc.decode_op_fields("stop", payload)["value"]})
+            elif name == "torque_off":
+                command = ("TORQUE_OFF", {"mask": ipc.decode_op_fields("torque_off", payload)["value"] & _ALL})
+            else:
+                command = ("MODE", {"mode": G.MODE_HOLD})    # mode hold; teleop_off only when TELEOP may be on
+        except ipc.OpError:
+            self._reply(req, Reply("bad_length"))
+            return
+        reply = None
+        with self._lock:
+            self._fence += 1
+            # teleop_off holds the board when TELEOP is on or may be coming (a teleop_on's MODE on its way)
+            teleop_may_run = self.teleop_state == T.ON or self._board_may_be_in_teleop()
+            if self.teleop_state in T.RELAYING:
+                self._set_teleop(T.OFF, "ok")
+            client = self._client
+            if name == "teleop_off" and not teleop_may_run:
+                reply = Reply("ok")
+            elif client is None:
+                reply = Reply(self._follower_code)
+            else:
+                pending = client.submit(*command)
+                self._priority.append((req, pending, self._clock.monotonic_ns() + int(REQUEST_WAIT_S * _NS_PER_S)))
+        if reply is not None:
+            self._reply(req, reply)
+        else:
+            self.finish_priority(self._clock.monotonic_ns())
+
+    def finish_priority(self, now_ns: int) -> None:
+        """Reply to every stop-class request the board answered, or ``busy`` at its deadline (never waits)."""
+        ready = []
+        with self._lock:
+            waiting = []
+            for req, pending, deadline in self._priority:
+                if pending.done:
+                    ready.append((req, self._result_reply(pending.result)))
+                elif now_ns >= deadline:
+                    ready.append((req, Reply("busy")))
+                else:
+                    waiting.append((req, pending, deadline))
+            self._priority = waiting
+        for req, reply in ready:
+            self._reply(req, reply)
+
+    def _reply(self, req: int, reply: Reply) -> None:
+        self.outbound.put("I_REPLY", {"req": req, "code": code_value(reply.code), "detail": reply.detail & 0xFFFF,
+                                      "op_payload": ipc.with_params(reply.payload, reply.params)})
+        if reply.after is not None:
+            reply.after()
+
+    def _result_reply(self, result) -> Reply:
+        """The reply of a board command's result (a TRAJ or MODE overtaken by a newer motion command: ``ok``,
+        ``detail`` 1 — not executed, no ``traj_done`` follows)."""
+        if result.code == "superseded":
+            return Reply("ok", _SUPERSEDED_DETAIL)
+        return Reply(result.code, result.detail, params=self._refusal_params(result.code, result.detail))
+
+    # ── the board client's callbacks (its feeding thread; never block) ─────
+    def _on_board_state(self, client, received) -> None:
+        if client is not self._client:
+            return
+        f = received.fields
+        self.tick.on_state()
+        if self._rail is not None:
+            self._rail.on_state(received)
+        lost = None
+        with self._lock:
+            self._state_any = received
+            if f["missed_mask"] == 0:
+                self._state = received
+            # A latch bit is judged against the bits at PREPARE (a bit cleared since leaves the baseline, so setting
+            # it again is new): never against a later STATE, which would take a latch that arrived meanwhile in.
+            new_bits = f["latch_mask"] & ~self._latch_base
+            self._latch_base &= f["latch_mask"]
+            if new_bits and self.teleop_state in T.RELAYING:
+                code = T.lost_code(new_bits, self._silent_for(received.arrival_mono_ns) >= _ATTRIBUTE_NS)
+                if code is not None:
+                    lost = code
+            elif (self.teleop_state == T.ON and f["kernel_state"] != _KERNEL_TELEOP and not f["latch_mask"]
+                  and R.applied(self._on_cmd_id, f["last_cmd_id"])):
+                lost = "teleop_lost"            # TELEOP ended without a latch and without the engine asking
+            if self._teleop_cmd_pending and R.applied(self._teleop_cmd_pending, f["last_cmd_id"]):
+                self._teleop_cmd_pending = 0    # the board answered it: from here the STATE's kernel_state tells
+            forward = self._forwarding and self._session
+        if lost is not None:
+            self._lose(lost)
+        if f["missed_mask"]:
+            self.outbound.count_partial()
+        elif forward:
+            self.outbound.put("I_FOLLOWER", follower_fields(received))
+
+    def _silent_for(self, now_ns: int) -> int:
+        last = self._last_hb_ns
+        return now_ns if last is None else now_ns - last
+
+    def _on_board_health(self, client, received) -> None:
+        if client is not self._client or not (self._forwarding and self._session):
+            return
+        fields = dict(received.fields)
+        fields.update(arrival_mono_ns=received.arrival_mono_ns, partial_samples=0, ipc_dropped=0)
+        self.outbound.put("I_HEALTH", fields)
+
+    def _on_board_event(self, client, received) -> None:
+        f = received.fields
+        if f["code"] == _codes.BOOT:
+            self._boot_of[client] = received
+        if client is not self._client:
+            return
+        restart = False
+        with self._lock:
+            if f["code"] == _codes.BOOT:
+                if self._boot_id is not None and received.boot_id != self._boot_id and (
+                        self.teleop_state in T.RELAYING
+                        or (self.teleop_state == T.LOST and self.teleop_code == "link_lost")):
+                    restart = True
+                self._boot_id = received.boot_id
+                self._latch_base = 0
+                self._teleop_cmd_pending = 0
+        if restart:
+            # A board restart shows first as the link's silence; the new session's boot_id names the cause, and a
+            # teleop the link loss ended LOST is reported again with it (main spec §8.3: restart_hold).
+            self._set_teleop(T.LOST, "restart_hold")
+        if f["code"] == _codes.BOOT:
+            self._send_boot(received)
+        elif self._session:
+            self.outbound.put("I_EVENT", board_event_fields(received))
+
+    def _send_boot(self, received) -> None:
+        """EVENT boot to the engine, once per boot_id it has not heard of (before that boot_id's first sample)."""
+        if not self._session or received.boot_id == self._sent_boot_id:
+            return
+        self._sent_boot_id = received.boot_id
+        self.outbound.put("I_EVENT", board_event_fields(received))
+
+    def _on_board_link(self, client, state: str, code: str) -> None:
+        if client is not self._client:
+            return
+        if state != "ok":
+            with self._lock:
+                relaying = self.teleop_state in T.RELAYING
+            if relaying:
+                self._lose("link_lost")
+        if client.failed:
+            log.warning("the follower's port failed; looking for it again every %.1f s", REDISCOVER_S)
+            self._next_rediscover_ns = self._clock.monotonic_ns()
+        self._send_link_state(code)
+
+    def _on_rail_abort(self, cause: str) -> None:
+        """A rail message aborted (its frame refused or lost): the arm-link event ``traj_aborted``. Never blocks,
+        never submits (``rail.on_abort``'s rule)."""
+        cause_value = 0 if cause == "superseded" else code_value(cause) if cause in _codes.BY_NAME else 0
+        self.outbound.put("I_EVENT", ipc.armlink_event("traj_aborted", self._clock.monotonic_ns(),
+                                                       data=(cause_value, 0, 0, 0)))
+
+    # ── teleop ─────────────────────────────────────────────────────────────
+    def _set_teleop(self, state: str, code: str = "ok") -> None:
+        with self._lock:
+            if (state, code) == (self.teleop_state, self.teleop_code):
+                return
+            self.teleop_state, self.teleop_code = state, code
+            self._teleop_gen += 1
+            if state != T.PREPARED:
+                self._prepared_at = None if state != T.ON else self._prepared_at
+        log.info("teleop %s (%s)", state, code)
+        self._send_teleop_state()
+
+    def _lose(self, code: str) -> bool:
+        """PREPARED or ON ends LOST with ``code``; the first cause wins (one lock hold: check and set). True when this
+        call ended it."""
+        with self._lock:
+            if self.teleop_state in T.RELAYING:
+                self._set_teleop(T.LOST, code)
+                return True
+        return False
+
+    def _send_teleop_state(self) -> None:
+        if not self._session:
+            return
+        self.outbound.put("I_TELEOP_STATE", {"state": T.STATE_NUMBER[self.teleop_state],
+                                             "code": code_value(self.teleop_code)})
+
+    def _send_link_state(self, code: str = "ok") -> None:
+        if not self._session:
+            return
+        client = self._client
+        if client is None:
+            follower, code = LINK_NUMBER["absent"], self._follower_code
+        else:
+            follower = LINK_NUMBER[client.link_state]
+        leader = LINK_NUMBER[self._leader_state]
+        try:
+            value = code_value(code)
+        except KeyError:
+            value = 0
+        self.outbound.put("I_LINK_STATE", {"follower": follower, "leader": leader, "code": value})
+
+    def _tracker_on(self) -> bool:
+        client = self._client
+        session = None if client is None else client.session
+        return T.tracker_on(None if session is None else session.hello_ack)
+
+    def _bound(self) -> float:
+        return T.current_bound_rad(self._tracker_on())
+
+    def relay_tick(self, now_ns: int) -> None:
+        """One relay read: the leader sampled once, ``I_LEADER``, and while ON one SETPOINT (see the docstring)."""
+        with self._lock:
+            if self.teleop_state not in T.RELAYING or self._leader is None or self.relay_paused:
+                return
+            if self.engine_silent(now_ns):
+                return                                    # the supervisor ends it LOST engine_silent
+            link = self._leader
+        if not self._leader_lock.acquire(blocking=False):
+            return                                        # PREPARE holds the bus
+        try:
+            sample = L.sample(link.bus, self._clock)
+        except OSError as exc:
+            self._leader_lost(exc)
+            return
+        finally:
+            self._leader_lock.release()
+        ticks = mapping.follower_ticks(sample.ticks)
+        action = mapping.radians(ticks)
+        beyond = 0 if ticks is None else T.beyond_margin_joint(ticks)
+        if beyond:
+            self._lose_out_of_range(beyond, sample.arrival_mono_ns)
+        self._publish_leader(sample, action)
+        with self._lock:
+            if self.teleop_state != T.ON or action is None or self.engine_silent(sample.arrival_mono_ns):
+                return                                    # a reading beyond the margin has just ended it
+            client = self._client
+            if client is None:
+                return
+            made = self._relay_frame(action, sample.arrival_mono_ns)
+            if made is None:
+                return
+            self._sp_seq = (self._sp_seq + 1) & 0xFFFFFFFF
+            sent = client.setpoint({"seq": self._sp_seq, "tick": made.tick, "v_ff": made.v_ff, "span_us": 0})
+        self.stats["relay_setpoints" if sent else "relay_setpoints_dropped"] += 1
+
+    def _lose_out_of_range(self, joint: int, t_ns: int) -> None:
+        """A whole leader reading with ``joint`` past the margin while PREPARED or ON (the relay's, or a PREPARE's while
+        PREPARED): teleop ends LOST ``leader_out_of_range`` and, only when this call ended it, the joint rides an
+        arm-link event of that code — ``I_TELEOP_STATE`` has no detail, as a latch's joints ride the board's event."""
+        if self._lose("leader_out_of_range"):
+            self.outbound.put("I_EVENT", ipc.armlink_event("leader_out_of_range", t_ns, joint_mask=1 << (joint - 1)))
+
+    def _relay_frame(self, action, t_ns: int):
+        """The SETPOINT of a mapped leader reading: clamped like a driver sample, the EMA slope with the tracker on."""
+        if not self._tracker_on():
+            return convert.setpoint_frame(action, None, 0, mode="teleop", stats=self.stats)
+        ticks = convert.command_ticks(action)
+        slope = T.slope_rad_s(self._ema.update(ticks, t_ns))
+        return convert.setpoint_frame(action, slope, 0, mode="teleop", stats=self.stats)
+
+    def _publish_leader(self, sample, action) -> None:
+        with self._lock:
+            self._leader_reading = (sample.arrival_mono_ns, action, sample.ok_mask)
+            self._leader_seq = (self._leader_seq + 1) & 0xFFFFFFFF
+            seq = self._leader_seq
+        ticks = [0 if t is None else t for t in sample.ticks]
+        if action is None:
+            action_q = [math.nan if t is None else convert.tick_to_rad(t, s)
+                        for t, s in zip(sample.ticks, convert.JOINT_SIGNS)]
+        else:
+            action_q = list(action)
+        self.outbound.put("I_LEADER", {"request_mono_ns": sample.request_mono_ns,
+                                       "arrival_mono_ns": sample.arrival_mono_ns, "seq": seq,
+                                       "ok_mask": sample.ok_mask, "leader_tick": ticks, "action_q": action_q,
+                                       "status": list(sample.status)})
+
+    def _leader_lost(self, exc) -> None:
+        log.warning("the leader's port failed: %s", exc)
+        with self._lock:
+            link, self._leader = self._leader, None
+            self._leader_state = "lost"
+            self._leader_reading = None
+        if self._leader_scan is not None:
+            self._leader_scan.leader = link
+            self._leader_scan.lost()                       # closes the bus, event leader_lost
+        elif link is not None:
+            try:
+                link.bus.close()
+            except OSError:
+                pass
+        self._lose("leader_lost")
+        self.outbound.put("I_EVENT", ipc.armlink_event("leader_lost", self._clock.monotonic_ns()))
+        self._send_link_state("leader_lost")
+        with self._lock:
+            self._leader_state = "absent"
+
+    # ── the supervisor's timers ────────────────────────────────────────────
+    def poll(self, now_ns: int) -> Optional[int]:
+        """The timers (see the module docstring): the exit code when the process must end, else None."""
+        if self._exit is not None:
+            return self._exit
+        self.finish_priority(now_ns)
+        if self._shutdown_due and self.outbound.idle():   # the shutdown reply written, none in the sender's hands
+            return 0
+        if not self._session and now_ns - self._started_ns >= int(ipc.IPC_HELLO_WAIT_S * _NS_PER_S):
+            log.error("no valid I_HELLO within %.0f s", ipc.IPC_HELLO_WAIT_S)
+            return 4
+        if self.frame_watch.overdue(now_ns):
+            log.error("a frame from the engine was begun and not completed within %.1f s", ipc.FRAME_COMPLETE_S)
+            return 4
+        with self._lock:
+            silent = self.teleop_state in T.RELAYING and self.engine_silent(now_ns)
+        if silent:
+            self._lose("engine_silent")
+        return None
+
+    def supervise(self, now_ns: int) -> None:
+        """The slow duties: a failed follower searched for again (O3), a missing leader scanned for (R6)."""
+        client = self._client
+        if (self._rediscover is not None and client is not None and client.failed
+                and self._next_rediscover_ns is not None and now_ns >= self._next_rediscover_ns):
+            self._next_rediscover_ns = now_ns + int(REDISCOVER_S * _NS_PER_S)
+            found = self._rediscover()
+            if found is not None:
+                log.info("the follower is back on %s", found.device)
+                client.close()
+                self.attach_follower(found.device, found.client)
+                self._next_rediscover_ns = None
+        if self._leader is None and self._leader_scan is not None:
+            found = self._leader_scan.poll()
+            if found is not None:
+                self.attach_leader(found)
+                self.outbound.put("I_EVENT", ipc.armlink_event("leader_ok", self._clock.monotonic_ns()))
+
+    def set_leader_scan(self, scan) -> None:
+        """The leader re-scan of owner R6 (``discovery.LeaderScan``), wired once discovery has run."""
+        self._leader_scan = scan
+
+    def fail(self, code: int) -> None:
+        """End the process with ``code`` at the next ``poll`` (a broken stream from the engine)."""
+        if self._exit is None:
+            self._exit = code
+
+    def send_body(self, body: bytes) -> None:
+        """One encoded frame onto the pipe (the one sender's call)."""
+        self._conn.send_bytes(body)
+
+    def flush_outbound(self) -> int:
+        """Send what waits (the sender's work, stepped): the number of frames sent."""
+        sent = 0
+        while True:
+            body = self.outbound.take(0)
+            if body is None:
+                return sent
+            try:
+                self.send_body(body)
+            finally:
+                self.outbound.sent()
+            sent += 1
+
+    def read_ipc(self) -> int:
+        """Every whole frame the engine's end holds now (stepped; the IPC reader's work)."""
+        n = 0
+        try:
+            while self.reader.read_once(0.0):
+                n += 1
+        except EOFError:
+            self.end_of_engine()
+        except ipc.FrameTooLarge:
+            self.fail(4)
+        return n
+
+    def end_of_engine(self) -> None:
+        """The engine's end closed: exit 0 after a session, 4 before one."""
+        log.warning("the engine's end of the pipe closed")
+        self.fail(0 if self._session else 4)
+        self._lose("engine_silent")
+
+    # ── requests ───────────────────────────────────────────────────────────
+    def run_requests(self) -> int:
+        """Answer every queued request, in order (the request worker's work). Never nested."""
+        if self._in_request:
+            return 0
+        n = 0
+        while True:
+            with self._lock:
+                if not self._requests:
+                    return n
+                req, op, payload, fence = self._requests.popleft()
+            self._in_request = True
+            try:
+                self.answer(req, op, payload, fence)
+            finally:
+                self._in_request = False
+            n += 1
+
+    def next_request(self, timeout_s: float):
+        """The next queued request (the worker thread's wait), or None."""
+        with self._lock:
+            if not self._requests:
+                self._requests_ready.wait(timeout_s)
+            return self._requests.popleft() if self._requests else None
+
+    def answer(self, req: int, op: int, payload: bytes, fence: Optional[int] = None) -> None:
+        """One queued request, answered (``fence``: the stop-class count it arrived under; None: now's)."""
+        self._req_fence = self._fence if fence is None else fence
+        name = ipc.OP_NAMES.get(op)
+        handler = self._ops().get(name)
+        if handler is None:
+            reply = Reply("unknown_type")
+        else:
+            try:
+                reply = handler(payload)
+            except ipc.OpError as exc:
+                log.warning("request %s did not parse: %s", name, exc)
+                reply = Reply("bad_length")
+            except Exception:  # noqa: BLE001 - one broken request never ends the arm link
+                log.exception("request %s failed", name)
+                reply = Reply("busy")
+        self._reply(req, reply)
+
+    def _ops(self) -> dict:
+        """The ops the worker answers (the stop class is answered on receipt, ``_on_request``; the update ops are
+        B10's: ``unknown_type`` until then)."""
+        return {"energise": self.op_energise, "traj": self.op_traj, "mode": self.op_mode,
+                "clear_latch": self.op_clear_latch, "config": self.op_config,
+                "teleop_prepare": self.op_teleop_prepare, "teleop_on": self.op_teleop_on, "fw_info": self.op_fw_info,
+                "read_state_ring": self.op_read_state_ring, "shutdown": self.op_shutdown}
+
+    def _fenced(self) -> bool:
+        """A stop-class request arrived after the request being answered (with the core's lock held)."""
+        return self._fence != self._req_fence
+
+    def _board(self):
+        """``(client, rail)`` or a refusal: the follower's verdict while there is none."""
+        with self._lock:
+            client, rail, code = self._client, self._rail, self._follower_code
+        if client is None:
+            return None, None, Reply(code)
+        return client, rail, None
+
+    def _command(self, name: str, fields: Optional[dict] = None, *, fenced_reply: Optional[Reply] = None):
+        """One board command, its answer waited for. With ``fenced_reply`` it is a motion command: refused with that
+        reply, and never sent, once a stop-class request arrived after the request being answered (checked and sent
+        in one hold of the core's lock, so it can never land after that stop)."""
+        client, _rail, refused = self._board()
+        if refused is not None:
+            return refused, None
+        with self._lock:
+            if fenced_reply is not None and self._fenced():
+                return fenced_reply, None
+            pending = client.submit(name, fields)
+        client.wait(pending, REQUEST_WAIT_S)
+        if not pending.done:
+            return Reply("busy"), pending
+        return self._result_reply(pending.result), pending
+
+    def op_energise(self, payload: bytes) -> Reply:
+        reply, _p = self._command("ENERGISE", fenced_reply=Reply("busy"))
+        return reply
+
+    def op_mode(self, payload: bytes) -> Reply:
+        mode = ipc.decode_op_fields("mode", payload)["value"]
+        if mode != G.MODE_SETPOINT:
+            return Reply("bad_mode")                      # HOLD is answered on receipt, teleop only by teleop_on
+        reply, _p = self._command("MODE", {"mode": mode}, fenced_reply=Reply("busy"))
+        return reply
+
+    def op_clear_latch(self, payload: bytes) -> Reply:
+        mask = ipc.decode_op_fields("clear_latch", payload)["value"]
+        reply, _p = self._command("CLEAR_LATCH", {"mask": mask})
+        return reply
+
+    def op_config(self, payload: bytes) -> Reply:
+        fields = ipc.decode_op_fields("config", payload)
+        names = {number: name for name, number in G.ENUMS["config_key"].items()}
+        key = names.get(fields["key"])
+        if key is None:
+            return Reply("out_of_window")
+        client, _rail, refused = self._board()
+        if refused is not None:
+            return refused
+        result = client.config_tighten(key, fields["value"])
+        if result.ok:
+            old = self._config.get(key)
+            if key == "collision_scope_add":
+                self._config[key] = fields["value"] | (old or 0)
+            else:
+                self._config[key] = fields["value"] if old is None else min(old, fields["value"])
+        return Reply(result.code, result.detail)
+
+    def op_traj(self, payload: bytes) -> Reply:
+        flags, purpose, names, points = ipc.decode_traj(payload)
+        if flags != 0:
+            return Reply("out_of_window")                 # replace only (main spec §8.3, revision 9)
+        purpose_name = _PURPOSE_NAME.get(purpose)
+        if purpose_name is None:
+            return Reply("out_of_window")
+        client, rail, refused = self._board()
+        if refused is not None:
+            return refused
+        with self._lock:                                  # never after a stop that arrived after it
+            if self._fenced():
+                return Reply("ok", _SUPERSEDED_DETAIL)
+            pending = rail.submit(names, points, purpose=purpose_name)
+        client.wait(pending, REQUEST_WAIT_S)
+        if not pending.done:
+            return Reply("busy")
+        code = pending.result.code
+        if code == "superseded":
+            return Reply("ok", _SUPERSEDED_DETAIL)
+        params = {"names": list(names)} if code == "unknown_joints" else self._refusal_params(code,
+                                                                                               pending.result.detail)
+        return Reply(code, pending.result.detail, params=params)
+
+    def op_teleop_prepare(self, payload: bytes) -> Reply:
+        now = self._clock.monotonic_ns()
+        with self._lock:
+            link = self._leader
+            state = self._state
+        follower_q, follower_age = (None, None) if state is None else (
+            state_q(state.fields), (now - state.arrival_mono_ns) / _NS_PER_S)
+        if link is None:
+            return Reply("leader_absent", payload=ipc.encode_prepare(follower_q, None, follower_age, None, False,
+                                                                     None))
+        with self._lock:
+            on, fenced = self.teleop_state == T.ON, self._fenced()
+        if on:                                  # a PREPARE would hold the leader's bus the relay streams from
+            return Reply("bad_mode", payload=ipc.encode_prepare(follower_q, None, follower_age, None, False, None))
+        if fenced:                              # a stop arrived after it
+            return Reply("busy", payload=ipc.encode_prepare(follower_q, None, follower_age, None, False, None))
+        bound = self._bound()
+        lost = None
+        with self._leader_lock:
+            try:
+                verdict = L.fingerprint(link.bus)
+                readings, times, last, beyond = [], [], None, 0
+                if verdict.code == "ok":
+                    start = self._clock.monotonic_ns()
+                    for i in range(T.PREPARE_READS):
+                        wait = start + i * int(T.PREPARE_PERIOD_S * _NS_PER_S) - self._clock.monotonic_ns()
+                        if wait > 0:
+                            self._sleep(wait / _NS_PER_S)
+                        last = L.sample(link.bus, self._clock)
+                        ticks = mapping.follower_ticks(last.ticks)
+                        action = mapping.radians(ticks)
+                        self._publish_leader(last, action)
+                        if action is None:
+                            missing = next(sid for sid, t in zip(L.LEADER_IDS, last.ticks) if t is None)
+                            verdict = L.LeaderVerdict("leader_fingerprint", "read_failed", missing,
+                                                      spec.STS_REGISTERS["PRESENT_POSITION"][0])
+                            break
+                        beyond = beyond or T.beyond_margin_joint(ticks)
+                        readings.append(action)
+                        times.append((last.request_mono_ns + last.arrival_mono_ns) / 2e9)
+            except OSError as exc:
+                lost = exc
+        if lost is not None:
+            self._leader_lost(lost)
+            return Reply("leader_absent", payload=ipc.encode_prepare(follower_q, None, follower_age, None, False,
+                                                                     None))
+        if verdict.code != "ok":
+            return Reply(verdict.code, _codes.BY_NAME[verdict.fp_code].value if verdict.fp_code else 0,
+                         ipc.encode_prepare(follower_q, None, follower_age, None, False, None),
+                         self._leader_params(verdict))
+        action = readings[-1]
+        speed = T.leader_speed_rad_s(times, readings)
+        now = self._clock.monotonic_ns()
+        with self._lock:
+            state = self._state
+        follower_q, follower_age = (None, None) if state is None else (
+            state_q(state.fields), (now - state.arrival_mono_ns) / _NS_PER_S)
+        prep = ipc.encode_prepare(follower_q, action, follower_age, (now - last.arrival_mono_ns) / _NS_PER_S, True,
+                                  speed)
+        joint = beyond or L.out_of_range_joint(action, bound)       # a reading past the margin, else the bound
+        if beyond:                              # PREPARE → glide → PREPARE: a running PREPARED ends, as on the relay
+            self._lose_out_of_range(beyond, now)
+        if joint:
+            return Reply("leader_out_of_range", joint, prep, {"joint": joint})
+        with self._lock:
+            if self._fenced():                  # a stop arrived during the reads: the PREPARE takes no effect
+                return Reply("busy", payload=prep)
+            self._prepared_at = now
+            self._latch_base = 0 if self._state_any is None else self._state_any.fields["latch_mask"]
+            self._set_teleop(T.PREPARED, "ok")
+        return Reply("ok", payload=prep)
+
+    def op_teleop_on(self, payload: bytes) -> Reply:
+        now = self._clock.monotonic_ns()
+        with self._lock:
+            link, prepared, state, reading = self._leader, self._prepared_at, self._state, self._leader_reading
+            gen, on, fenced = self._teleop_gen, self.teleop_state == T.ON, self._fenced()
+        if fenced:
+            return Reply("busy")
+        if on:
+            return Reply("ok")
+        if link is None:
+            return Reply("leader_absent")
+        if prepared is None or now - prepared > int(T.PREPARE_MAX_AGE_S * _NS_PER_S):
+            return Reply("teleop_prepare_stale")
+        fresh = int(T.FRESH_S * _NS_PER_S)
+        if state is None or now - state.arrival_mono_ns > fresh:
+            return Reply("busy")
+        if reading is None or reading[1] is None or now - reading[0] > fresh:
+            return Reply("leader_lost")
+        bound = self._bound()
+        follower = state_q(state.fields)
+        for j, (f, q) in enumerate(zip(follower, reading[1])):
+            if abs(f - q) > bound:
+                return Reply("teleop_not_synced", j + 1)
+        self._ema.reset()
+        if self.before_mode_teleop is not None:
+            self.before_mode_teleop()
+        client = self._client
+        if client is None:
+            return Reply(self._follower_code)
+        with self._lock:
+            if self._fenced() or self._teleop_gen != gen:
+                return Reply("busy")
+            pending = client.submit("MODE", {"mode": G.MODE_TELEOP})
+            self._teleop_cmd_pending = pending.cmd_id
+        client.wait(pending, REQUEST_WAIT_S)
+        reply = self._result_reply(pending.result) if pending.done else Reply("busy")
+        with self._lock:
+            if reply.code != "ok":
+                return reply
+            # ON only if nothing happened to teleop during the wait (MAJOR-1): a latch, a lost link or leader, the
+            # engine's stop — each changed the state, and teleop stays as that left it.
+            if self.teleop_state == T.PREPARED and self._teleop_gen == gen and not self._fenced():
+                self._on_cmd_id = pending.cmd_id
+                self._set_teleop(T.ON, "ok")
+                return reply
+            return Reply(self.teleop_code) if self.teleop_state == T.LOST else Reply("busy")
+
+    def op_fw_info(self, payload: bytes) -> Reply:
+        client, _rail, refused = self._board()
+        if refused is not None:
+            return refused
+        session = client.session
+        if session is None:
+            return Reply("busy")
+        return Reply("ok", payload=ipc.encode_hello_ack(session.hello_ack))
+
+    def op_read_state_ring(self, payload: bytes) -> Reply:
+        """The board's last 10 s (FX-D4): two probes find the oldest snapshot held, then chunks from it on."""
+        oldest = None
+        for probe in (0, 0x8000):
+            reply, pending = self._command("DIAG_STATE_RING", {"from_index": probe, "count": 1})
+            if reply.code != "ok":
+                return reply
+            items = [f for name, f in pending.result.replies if name == "DIAG_STATE_RING_ITEM"]
+            if items and (oldest is None or items[0]["board_us"] < oldest["board_us"]):
+                oldest = items[0]
+        out = []
+        index = None if oldest is None else oldest["index"]
+        while index is not None and len(out) < RING_ITEMS:
+            reply, pending = self._command("DIAG_STATE_RING", {"from_index": index, "count": RING_CHUNK})
+            if reply.code != "ok":
+                return reply
+            items = [f for name, f in pending.result.replies if name == "DIAG_STATE_RING_ITEM"]
+            out.extend(items)
+            index = None if len(items) < RING_CHUNK else (items[-1]["index"] + 1) & 0xFFFF
+        return Reply("ok", payload=ipc.encode_ring(out[:RING_ITEMS]))
+
+    def op_shutdown(self, payload: bytes) -> Reply:
+        with self._lock:
+            on = self.teleop_state == T.ON
+            if self.teleop_state in T.RELAYING:
+                self._set_teleop(T.OFF, "ok")
+        if on:
+            self._command("MODE", {"mode": G.MODE_HOLD})
+        return Reply("ok", after=self._mark_shutdown)     # the process ends once this reply is on the pipe
+
+    def _mark_shutdown(self) -> None:
+        self._shutdown_due = True
+
+    # ── the German sentence's parameters ───────────────────────────────────
+    def _refusal_params(self, code: str, detail: int) -> Optional[dict]:
+        """What ``texts_de.sentence(code, **params)`` needs for a board refusal (main spec §8.3)."""
+        with self._lock:
+            state_any, state = self._state_any, self._state
+        client = self._client
+        if code in ("edge", "wrongway"):
+            pos = None if state_any is None else state_any.fields["pos"]
+            goal = None if state_any is None else state_any.fields["goal"]
+            joints = [j for j in range(len(spec.SERVO_IDS)) if detail & (1 << j)]
+            if pos is None:
+                return None
+            if code == "edge":
+                return {"offenders": [[spec.SERVO_IDS[j], pos[j]] for j in joints]}
+            return {"offenders": [[spec.SERVO_IDS[j], goal[j], pos[j], 0] for j in joints]}
+        if code == "read_after_energise":
+            return {"missing": [spec.SERVO_IDS[j] for j in range(len(spec.SERVO_IDS)) if detail & (1 << j)]}
+        if code == "read":
+            missed = 0 if state_any is None else state_any.fields["missed_mask"]
+            if not missed and state is not None and state is not state_any:
+                missed = state_any.fields["missed_mask"]
+            return {"missing": [spec.SERVO_IDS[j] for j in range(len(spec.SERVO_IDS)) if missed & (1 << j)]
+                    or list(spec.SERVO_IDS)}
+        if code == "provision_fault":
+            session = None if client is None else client.session
+            return probe_params(detail, None if session is None else session.hello_ack)
+        return None
+
+    @staticmethod
+    def _leader_params(verdict) -> dict:
+        if verdict.code == "leader_fingerprint":
+            if verdict.fp_code == "torque_limit_ram":
+                return {"sentence": "torque_limit_ram", "sid": verdict.sid, "read": verdict.read}
+            return {"sid": verdict.sid}
+        return {}
+
+    # ── shutdown ───────────────────────────────────────────────────────────
+    def close(self) -> None:
+        """Ports closed, no torque change (main spec §8.3 ``shutdown``)."""
+        self.outbound.close()
+        client, link = self._client, self._leader
+        if client is not None:
+            client.close()
+        if link is not None:
+            try:
+                link.bus.close()
+            except OSError:
+                pass
+
+
+def board_event_fields(received) -> dict:
+    """``I_EVENT`` of a board EVENT (``source`` 1)."""
+    f = received.fields
+    return {"board_us": f["board_us"], "arrival_mono_ns": received.arrival_mono_ns, "code": f["code"],
+            "source": G.ENUMS["event_source"]["board"], "joint_mask": f["joint_mask"], "cmd_id": f["cmd_id"],
+            "data": list(f["data"])}
+
+
+def state_q(fields) -> list:
+    """A STATE's measured pose in radians, follower joint order."""
+    return [convert.tick_to_rad(t, s) for t, s in zip(fields["pos"], convert.JOINT_SIGNS)]
+
+
+def follower_fields(received) -> dict:
+    """``I_FOLLOWER`` of a whole STATE (main spec §8.3 ``FollowerSample``)."""
+    f = received.fields
+    signs = convert.JOINT_SIGNS
+    return {"board_us": f["board_us"], "arrival_mono_ns": received.arrival_mono_ns, "boot_id": received.boot_id,
+            "cycle": f["cycle"], "kernel_state": f["kernel_state"], "mode": f["mode"], "torque_mask": f["torque_mask"],
+            "latch_mask": f["latch_mask"], "flags": f["flags"], "missed_mask": 0, "last_cmd_id": f["last_cmd_id"],
+            "queue_free": f["queue_free"], "q": state_q(f),
+            "dq": [v * spec.RAD_PER_TICK * s for v, s in zip(f["vel"], signs)],
+            "load_frac": [ld / 1000.0 * s for ld, s in zip(f["load"], signs)],
+            "goal_tick": list(f["goal"]), "goal_q": [convert.tick_to_rad(t, s) for t, s in zip(f["goal"], signs)],
+            "status": list(f["status"])}
+
+
+def probe_params(probe_code: int, hello_ack: Optional[dict]) -> dict:
+    """The sentence of a probe sub-code with its servo's fingerprint fields (main spec §8.12 (g)); ``fp_read`` is
+    the RAW register word, sign-magnitude decoded for a position."""
+    name = _CODE_NAME.get(probe_code)
+    params = {"probe_code": name} if name and name != "ok" else {}
+    if hello_ack is None or not params:
+        return params
+    servos = hello_ack.get("servos", [])
+    bad = [s for s in servos if s.get("fp_code") == probe_code]
+    first = bad[0] if bad else None
+    sid = None if first is None else first["id"]
+    if name == "missing":
+        params["missing"] = [s["id"] for s in servos if not s.get("present")]
+    elif name == "model":
+        params["wrong"] = [[s["id"], s["model"]] for s in bad]
+    elif name in ("read_failed", "phase"):
+        params["sid"] = sid
+    elif name == "mode" and first is not None:
+        params.update(sid=sid, mode=first["fp_read"])
+    elif name == "window" and first is not None:
+        index = list(spec.SERVO_IDS).index(sid) if sid in spec.SERVO_IDS else 0
+        lo_exp, hi_exp = spec.WINDOWS[index]
+        lo = first["fp_read"] if first["fp_register"] == 9 else lo_exp
+        hi = first["fp_read"] if first["fp_register"] == 11 else hi_exp
+        params.update(sid=sid, lo=lo, hi=hi, lo_exp=lo_exp, hi_exp=hi_exp)
+    elif name == "band" and first is not None:
+        index = list(spec.SERVO_IDS).index(sid) if sid in spec.SERVO_IDS else 0
+        lo_exp, hi_exp = spec.WINDOWS[index]
+        raw = first["fp_read"]
+        present = -(raw & 0x7FFF) if raw & 0x8000 else raw
+        params.update(sid=sid, present=present, lo_exp=lo_exp, hi_exp=hi_exp)
+    elif name == "edge_at_boot":
+        params["offenders"] = [[s["id"], s["fp_read"]] for s in bad]
+    elif name in ("max_torque", "protection_current", "overload_torque", "return_delay", "response_level") \
+            and first is not None:
+        params.update(sid=sid, reg=first["fp_register"], read=first["fp_read"], expected=first["fp_expected"])
+    elif name == "extra_ids_present":
+        seen = hello_ack.get("seen_ids", 0)
+        params["ids"] = [i for i in range(32) if seen & (1 << i) and i not in spec.SERVO_IDS]
+    return params

@@ -32,6 +32,17 @@ shows no false trips on all of them; Cloud-Inferenz stays outside it (N7; the sc
 did, the two-row message on every robot (the OMX in 2.41.10). The fleet (2.41.10) and the cloud (v3.0.1) get their
 own fixes outside this plan.
 
+**Leader, boards and wrist camera (owner, 2026-12-12; `LEADER-DESIGN-O4.md` revision 3, `SPEC-DECISIONS.md` „Owner
+decisions 2026-12-12 (leader, boards, wrist camera)"):** O4 is decided (§2.1 „Leader arm", §4): the leader's servos
+are Feetech STS3215 used only as position sensors, torque off forever — **ST3215-C001 on all six** (owner, the same
+night: „note down for the leader only C001 servos"), a 7.4 V class part (CONFIRMED, Feetech's page), PLAUSIBLY 1:345,
+the stiffest STS3215 gearing, so how easily it turns is the risk LEADER-FEEL judges —; two zero-free-length springs
+carry the arm's weight; zero on the follower's jig, identity mapping, nothing stored per
+kit; no calibration step, a read-only „Leader prüfen“ instead; no stand-in second V1 for now. **The leader gets its own
+6 V supply on a barrel plug, not XT60** (§1, §2.1 „Power"), so the O8 fallback needs a 12 V → 6 V step-down cable
+(§4). The boards are confirmed (§2.1). O5's camera is the Innomaker U20CAM 720p; the owner designs its mount (§2.1
+„Cameras", §4). Where they differ from this plan, they win.
+
 **Release numbers, final (2026-11-30, owner: „2.41.5 after the other release“ and „Hold the cut, ship 2.41.6“, `SPEC-DECISIONS.md` Q1-D; for reading this file it replaces every older release-number note below):** 2.41.1 was the arm check's stillness fix, 2.41.2 the tower-camera probe fix, 2.41.3 the skippable arm check, 2.41.4 the Kamera-Tafel hand lens step, each shipped alone. **Phase 0 (spec A) is 2.41.5.** The dataset-timing change (`docs/plans/2026-11-30-dataset-fidelity/`, D6) ships from `main` as **2.41.6**, and **`release/2.41` is cut from `v2.41.6`**. Wherever the text below names a number for Phase 0's release or tag, read 2.41.5; wherever it names the cut, the cut tag or something recorded from that tag (`A-BRANCH-CUT`, C4-00's legacy-client recording, the transcripts' reference image), read 2.41.6; wherever it names the release before Phase 0, read 2.41.4. WP-A8 ships in 2.41.5 and so is in `v2.41.6`.
 
 **Release numbers amended a third time 2026-11-29 (owner: „do a new release“, `SPEC-DECISIONS.md` Q1-C):** the skippable arm check (the camera measured alone) shipped alone as **2.41.3** (PR #72); Phase 0 ships as **2.41.4**, and `release/2.41` is cut from `v2.41.4`. In the notes and text below, read every „2.41.3“ that names Phase 0's release, its tag or the cut as „2.41.4“, and every release they name before Phase 0 as „2.41.3“.
@@ -53,7 +64,8 @@ Windows PC for bench work.
 One arm family, the EduBotics **V1**: a follower and a **lighter leader copy** [owner]. The **follower**
 sits on a **Waveshare Bus Servo Driver HAT (A) running our firmware**; the **leader** sits on a **plain
 Waveshare Bus Servo Adapter (A)**, has no firmware and is read by the PC [owner]. Both are on USB to the
-PC, each with its own 12 V supply [owner]. A **native Windows 11 app** [owner] (no WSL, no Docker, no ROS)
+PC, each with its own supply: the follower 12 V through its XT60, the leader its own 6 V through a barrel plug
+[owner, 2026-12-12]. A **native Windows 11 app** [owner] (no WSL, no Docker, no ROS)
 shows the React interface in a WebView2 window hosted by Python (pywebview) [owner] and runs a ROS-free
 Python engine that reuses today's recorder, Daten, Roboter Studio and Cloud-Inferenz code. Teleop goes
 **leader adapter → PC → follower board** [owner]. All **real-time** arm safety (limits, watchdogs,
@@ -92,17 +104,17 @@ Student PC (Windows 11 x64)                               Arm kit
 | Topic | Decision |
 |---|---|
 | Follower board | **The Waveshare Bus Servo Driver HAT (A) is the final follower board. There is no custom-board track.** [owner] Its weak points are permanent and get fixed mitigations: the bus-bypass slide switch SW1 glued to the ESP32 position; an inline fuse and an XT60-only supply (never the barrel jack); firmware that keeps holding when opening the COM port resets the chip. Bluetooth stays 4.2. |
-| Leader board | **A plain Waveshare Bus Servo Adapter (A)** (CH343, today's V1 adapter), no MCU, no firmware. The arm-link process reads the leader bus directly; it never writes to it. Only the EduBotics provisioning tool writes there. [owner] |
+| Leader board | **A plain Waveshare Bus Servo Adapter (A)** (CH343, today's V1 adapter), no MCU, no firmware. The arm-link process reads the leader bus directly; it never writes to it. Only the EduBotics provisioning tool writes there. [owner] Both boards confirmed by the owner on 2026-12-12 (the follower on the HAT (A) with our firmware, the leader on its own Adapter (A), about 5 USD, jumper B = USB, its own USB port). |
 | Roles | Follower ids 1–6 on the HAT; leader ids 11–16 on the adapter. The arm link tells the ports apart by protocol (the HAT answers our HELLO; the adapter's servos answer a Feetech ping of 11–16), never by COM number. A HAT that finds ids 11–16 on its bus runs teleop on the board only in the O8 fallback (§4). |
-| Leader arm | A lighter copy with the same geometry and easier-turning **12 V** servos; claw blades limp, moved by hand. [owner] Servo model, gear ratio, joint offsets and the angle mapping to the follower: O4. |
-| Power | **One 12 V XT60 supply per board** (follower HAT, leader adapter); the follower's size after the bench power test. [owner] |
+| Leader arm | A lighter copy with the same geometry and easier-turning servos (the aim of 2026-11-24; with the C001 below, how easily it turns is the risk named below); claw blades limp, moved by hand. [owner] **O4 decided 2026-12-12 (`LEADER-DESIGN-O4.md` revision 3):** Feetech STS3215 on every joint, used only as position sensors, torque off forever [owner] — **ST3215-C001 on all six** [owner]: 7.4 V class, operating 6–7.4 V (CONFIRMED, Feetech's C001 page), gear ratio 1:345 and Model_Number 777 PLAUSIBLE (not on Feetech's page; the sample ping confirms the model number); 1:345 is the stiffest STS3215 gearing, so the feel of the base, wrist and claw is a risk LEADER-FEEL judges (if it fails, the owner decides — removing the gears, SO-100's method, is his option) (the „12 V" of this row is dropped: C001 is a 7.4 V part); two zero-free-length springs carry its weight (shoulder ≈ 0.65 N·m, elbow ≈ 0.81 N·m through a belt), an overhead spring reel the fallback; zeroed on the follower's jig pose, identity mapping to the follower, nothing stored per kit; no calibration step — a read-only „Leader prüfen“ with the leader in a printed holder [owner]; no stand-in second V1 for now [owner]. |
+| Power | **The follower: one 12 V supply through its XT60 only**; its size after the bench power test. [owner] **The leader (2026-12-12): its own regulated 6 V 2 A supply on a 5.5 × 2.1 mm barrel plug into its adapter, never XT60**, so the follower's 12 V supply cannot reach the 7.4 V leader servos (C001: 6–7.4 V; the 6 V supply sits at the bottom of that range, so the sample bench checks it and a 7–7.4 V supply on the same plug is the owner's alternative); a voltage read refuses a leader on the wrong supply at provisioning and before every teleop start (`LEADER-DESIGN-O4.md` §8.1, §9.2). [owner] |
 | Teleop path | Through the PC, about 100 times a second, in the arm-link process. A bench test on a slow laptop must confirm the lag (numbers: §5). [owner] |
 | Stop button | **None.** The on-screen stop and the firmware link watchdog. [owner] |
 | Flashing | **EduBotics flashes every HAT before shipping**; the app updates it later over our own protocol. [owner] |
 | Provisioning | Follower: a **gated firmware passthrough**, used only by an EduBotics provisioning tool (never the student app). Leader: the same tool, directly on the adapter's bus (`--role leader`, ids 11–16, `Return_Delay` 0). [owner] |
 | Soft board | Our board protocol in Python over a plain adapter: **development and CI only, never shipped.** Today's pilot V1 followers are converted to a HAT. [owner] |
 | HOME / joint 3 | Decided after measuring rig gate RG-H1. [owner] |
-| Cameras | Tower camera plus a wrist camera (role `gripper`). [owner] |
+| Cameras | Tower camera plus a wrist camera (role `gripper`). [owner] The wrist camera is the Innomaker U20CAM 720p; the owner designs its mount (2026-12-12). [owner] |
 | Kit cost | No hard ceiling. [owner] |
 | Rejected | The Waveshare "Servo Driver with ESP32" (CP2102 driver, 5 A barrel-jack supply) except as an optional second test target; a custom ESP32-S3 board. |
 
@@ -210,10 +222,10 @@ No school depends on the product yet (pilot only), school PCs are mostly open, t
 |---|---|---|---|
 | O1 | iPad remote jog and the camera-tower guard | A tablet that jogs the board directly would bypass the engine's tower guard. | Owner (Rule §2) when the remote is specified: route jog through a PC engine, or limit the remote to hand-guide, stop and identify. |
 | O2 | Touch gaps and iPad-as-screen | Touch work was deferred, but the screen mode ships in the first release. | The iPad test checklist; then the owner decides which fixes are in. |
-| O4 | Lighter leader design | Servo model (12 V), gear ratio, joint offsets, angle mapping to the follower, claw mapping. | Mechanical design + bench. |
-| O5 | Wrist camera | Model, mount, cable route, effect on the claw's reach, the tower guard's arm model and the clip-on calibration target. | Design + bench. |
+| O4 | Lighter leader design | **Decided 2026-12-12 [owner]** (`LEADER-DESIGN-O4.md`): servo model and gearing (ST3215-C001 on all six as sensors, 7.4 V class, PLAUSIBLY 1:345), zeros (the follower's jig), angle mapping (identity), claw mapping (identity), its own 6 V supply. Open only: the sample bench (2 × C001 beside a follower 12 V part), the CAD, the springs' rates; after the bench, the owner's calls if needed (a 7–7.4 V supply if 6 V is marginal; the gears out if LEADER-FEEL fails). | Sample bench, CAD, then the built leader's benches (LEADER-LIMP, -BALANCE, -FEEL, -STAY, -MAP, -SEAM, the LEADER-GLITCH record) and the teleop-lag bench on it. |
+| O5 | Wrist camera | **Model chosen 2026-12-12 [owner]: the Innomaker U20CAM 720p; the owner designs its mount.** Open: the mount, cable route, effect on the claw's reach, the tower guard's arm model and the clip-on calibration target. | The owner's mount design + bench. |
 | O7 | Follower supply size, HOME pose | Wait for the bench. | Bench power test, RG-H1. |
-| O8 | Teleop lag through the PC | Unmeasured on a slow Windows laptop. | Teleop-lag bench. **Fallback decided: the leader on the follower HAT's bus (ids 11–16), teleop on the board.** [owner] |
+| O8 | Teleop lag through the PC | Unmeasured on a slow Windows laptop. | Teleop-lag bench. **Fallback decided: the leader on the follower HAT's bus (ids 11–16), teleop on the board.** [owner] Since 2026-12-12 (7.4 V leader servos) through a leader bus cable with a 12 V → 6 V step-down in its power line, not a plain cable (`LEADER-DESIGN-O4.md` §8.2). |
 | O10 | Collision-stop scope | Teleop and recording only (as the OMX), or also programs, manual moves, Cloud-Inferenz. | **Decided 2026-12-11 (owner N7, answer (a)):** every moving arm motion — programs, the jog, replays of recorded takes (hand-guided contact takes included), the manual home glide, and the activation and sync glides — joins after X11 shows 0 false trips on all of them; Cloud-Inferenz stays outside (a later question). |
 | O11 | Sandbox fallback | Only if S1–S5 fail. | Confirm the failure first, then the owner decides (Blockly only, WASM, …). |
 
@@ -263,8 +275,8 @@ rollback (no eFuses), the gated provisioning passthrough, a Python soft board an
 Bluetooth: transport and security layer designed, loop jitter with the radio on measured. Gates:
 link-loss, stall smoothness, guard vectors, fuzzing.
 
-**Phase 3 — leader, teleop, new guards.** Lighter leader designed and built (a second V1 on a plain
-adapter stands in meanwhile); the arm-link process with the leader reader and the teleop relay; the sync
+**Phase 3 — leader, teleop, new guards.** Lighter leader built to `LEADER-DESIGN-O4.md` (decided 2026-12-12;
+no stand-in second V1 for now [owner]); the arm-link process with the leader reader and the teleop relay; the sync
 glide; tracking-error / wrong-way watchdog; gravity-compensated collision stop; damping-mode bench.
 Gates: teleop lag, collision bench, owner sign-off per guard and of O10.
 

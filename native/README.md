@@ -51,7 +51,10 @@ the open; the EN pulse), `board_client.py` (PROBE, HELLO, the arm-spec check, AC
 command window, CONFIG re-application, boot epochs), `discovery.py` (which port is the follower's board
 and which the leader's adapter), `rail.py` (the command rail), `leader.py` / `leader_bus.py` /
 `mapping.py` (the read-only leader and its mapping to follower radians), `clock.py` (the injectable
-clock). pyserial is imported only where a real port opens.
+clock); B14: `ipc.py` (the pre-connected pipe, the IPC frames and the outbound queue), `teleop.py` (the
+handover bound, the leader's stillness, the relay's slope and clock), `link.py` (the core: the engine's
+requests, the liveness gate, the relay), `client.py` (`ArmLinkClient`, the engine's side) and `__main__.py`
+(`python -I -m edubotics_armlink --ipc-handle <int>`). pyserial is imported only where a real port opens.
 
 ## bench/ and spikes/
 

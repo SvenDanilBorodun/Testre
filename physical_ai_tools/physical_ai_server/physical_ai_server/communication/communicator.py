@@ -224,6 +224,13 @@ class Communicator:
         # clear_latest_data() — the rate is measured across the whole boot.
         self._source_counts: Dict[str, int] = {}
         self._source_last_mono: Dict[str, Optional[float]] = {}
+        # Cloud-Inferenz (owner decision 2026-12-13): the arrival of each
+        # source's last NEW message — a header stamp other than the previous
+        # message's, or any message of a stamp-less source — and that previous
+        # stamp. usb_cam 0.8.1 re-sends its last frame under its old stamp after
+        # an interrupted or empty read: an arrival, never a new message.
+        self._source_new_mono: Dict[str, Optional[float]] = {}
+        self._source_last_stamp: Dict[str, float] = {}
         self._source_meta: Dict[str, Tuple[str, str, str]] = {}
         # Round 5 (spec §2.3): the timestamped history of every registered
         # source, PRE-created at registration (never lazily inside a callback,
@@ -543,26 +550,33 @@ class Communicator:
         source_id = f'{kind}:{name}'
         self._source_counts[source_id] = 0
         self._source_last_mono[source_id] = None
+        self._source_new_mono[source_id] = None
         self._source_meta[source_id] = (kind, name, topic)
         histories = getattr(self, '_histories', None)
         if histories is not None and source_id not in histories:
             histories[source_id] = SourceHistory(
                 CAMERA_HISTORY_LEN if kind == self.SOURCE_CAMERA else JOINT_HISTORY_LEN)
 
-    def _note_arrival(self, source_id: str) -> None:
+    def _note_arrival(self, source_id: str, stamp_s: float = 0.0) -> None:
         # Guarded: tests (and helpers) build a Communicator via __new__ without
         # the counters; a callback there must keep doing its real job.
         counts = getattr(self, '_source_counts', None)
         if counts is None or source_id not in counts:
             return
         counts[source_id] += 1
-        self._source_last_mono[source_id] = time.monotonic()
+        now = time.monotonic()
+        self._source_last_mono[source_id] = now
+        # _stamp_seconds' float resolves 0.24 µs at today's epoch: two frames always differ.
+        if not stamp_s or stamp_s != self._source_last_stamp.get(source_id):
+            self._source_new_mono[source_id] = now
+        self._source_last_stamp[source_id] = stamp_s
 
     def source_counters(self) -> List[Dict[str, Any]]:
         """Arrival counters for /edubotics/signal_status, registration order.
 
-        Each entry: {'id', 'kind', 'name', 'topic', 'count', 'last_mono'}
-        (last_mono is time.monotonic() of the last message, None until one
+        Each entry: {'id', 'kind', 'name', 'topic', 'count', 'last_mono',
+        'new_mono'} (last_mono is time.monotonic() of the last message,
+        new_mono of the last NEW message, see _note_arrival; None until one
         arrived). Returns fresh dicts; the caller may keep or mutate them.
         """
         counts = getattr(self, '_source_counts', None) or {}
@@ -576,6 +590,7 @@ class Communicator:
                 'topic': topic,
                 'count': int(count),
                 'last_mono': self._source_last_mono.get(source_id),
+                'new_mono': self._source_new_mono.get(source_id),
             })
         return out
 
@@ -615,8 +630,9 @@ class Communicator:
         # Round 5: the arrival time FIRST, then the timestamped history, then
         # the existing work (latest cache, counters).
         arrival = time.monotonic()
-        self._append_history(f'{self.SOURCE_CAMERA}:{name}', arrival, _stamp_seconds(msg), msg)
-        self._note_arrival(f'{self.SOURCE_CAMERA}:{name}')
+        stamp_s = _stamp_seconds(msg)
+        self._append_history(f'{self.SOURCE_CAMERA}:{name}', arrival, stamp_s, msg)
+        self._note_arrival(f'{self.SOURCE_CAMERA}:{name}', stamp_s)
         self.camera_topic_msgs[name] = msg
         # Audit F18: track receive monotonic time + header stamp so
         # workflow / recording can detect a stale or low-fps stream
@@ -673,9 +689,9 @@ class Communicator:
 
     def _follower_callback_body(self, name: str, msg: JointState) -> None:
         arrival = time.monotonic()
-        self._append_history(
-            f'{self.SOURCE_FOLLOWER}:{name}', arrival, _stamp_seconds(msg), msg)
-        self._note_arrival(f'{self.SOURCE_FOLLOWER}:{name}')
+        stamp_s = _stamp_seconds(msg)
+        self._append_history(f'{self.SOURCE_FOLLOWER}:{name}', arrival, stamp_s, msg)
+        self._note_arrival(f'{self.SOURCE_FOLLOWER}:{name}', stamp_s)
         self.follower_topic_msgs[name] = msg
         self._follower_last_arrival_mono = time.monotonic()
 

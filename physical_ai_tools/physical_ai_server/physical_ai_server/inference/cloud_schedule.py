@@ -42,6 +42,9 @@ round trip is at most ``actions_per_chunk / (2 · fps)`` (0.83 s at 30 fps); abo
 once per round trip, and a round trip of ``resend_after_s`` (2 s) or more never adopts a chunk (Q-D).
 Robot ceilings (D7): ``actions_per_chunk`` ≤ 50 and ``stall_end_s`` ≤ 15 s; a served ``ready.limits``
 value can only tighten them (``clamp_limits``).
+
+``data_ready`` includes ``SourceWatch``'s verdict (owner decision 2026-12-13): no observation while a
+watched source sent nothing new for SOURCE_FRESH_S, and the caller ends the run once one stops.
 """
 from dataclasses import dataclass
 import math
@@ -51,6 +54,7 @@ import numpy as np
 ACTIONS_PER_CHUNK_MAX = 50        # O9': blind cap; a server value can only lower it
 STALL_END_S_MAX = 15.0            # O4': end after 15 s without an adopted plan; can only be lowered
 LOADING_BUDGET_S = 120.0          # O3': budget from the start until the first adopted chunk
+SOURCE_FRESH_S = 0.5              # owner 2026-12-13: no observation from a watched source older than this
 DEFAULTS = {'cadence_steps': 5, 'actions_per_chunk': 50, 'aggregate_new_weight': 0.7,
             'max_obs_per_s': 8.0, 'stall_end_s': 15.0, 'resend_after_s': 2.0}
 BOUNDS = {'cadence_steps': (1, 30), 'actions_per_chunk': (1, ACTIONS_PER_CHUNK_MAX),
@@ -210,3 +214,61 @@ class Schedule:
                 'hold_s': round(now - self.hold_since, 2) if self.holding and self.last_adopt is not None else None,
                 'plan_age_ms': None if self.last_adopt is None else round((now - self.last_adopt) * 1000.0, 1),
                 **self.counters}
+
+
+class SourceWatch:
+    """The robot drives only from data that still arrives (owner decision 2026-12-13, Rule §2).
+
+    ``sources``: the watched ``(kind, name)`` pairs, the cameras the MODEL uses and every follower
+    (an unused configured camera and the leader are never watched). ``step(now, arrivals)`` takes
+    each one's ``time.monotonic()`` of its last NEW message (``Communicator.source_counters()``'s
+    ``new_mono``) or None; a source counts only once it delivered after ``since`` (the run's start;
+    a source that never did is R-13's) and returns ``(fresh, stale, stopped)``:
+
+    - ``fresh``: every watched source delivered within SOURCE_FRESH_S; else the schedule gets
+      ``data_ready`` False and sends no new observation (what it has adopted drains, then it holds).
+    - ``stale``: the watched source whose last new message is oldest, once beyond SOURCE_FRESH_S.
+    - ``stopped``: the source silent longest, once that silence reaches ``stopped_s``, judged only on
+      an ON-TIME tick (started at most ``on_time_s`` after the previous one); the caller ends the run.
+
+    Silence counts only over tick intervals that were on time: a late interval (the process or the
+    timer's callback group stood still) is unseen and subtracted, so a stall never fakes a death,
+    whatever runs first afterwards (the late tick, an on-time tick right after it, or the burst of
+    messages that waited in DDS). With every tick on time the silence is exactly ``now - arrival``.
+    """
+
+    def __init__(self, sources, since, stopped_s, on_time_s):
+        self.sources = tuple(sources)
+        self.since = float(since)
+        self.stopped_s = float(stopped_s)
+        self.on_time_s = float(on_time_s)
+        self._prev = None
+        self._arrival = {}
+        self._unseen = {}
+
+    def step(self, now, arrivals):
+        prev, self._prev = self._prev, now
+        on_time = prev is not None and now - prev <= self.on_time_s
+        fresh, stale, stopped = True, None, None
+        oldest = longest = 0.0
+        for key in self.sources:
+            arrival = arrivals.get(key)
+            if arrival is not None and arrival < self.since:
+                arrival = None
+            if key not in self._arrival or arrival != self._arrival[key]:
+                self._arrival[key] = arrival
+                self._unseen[key] = 0.0
+            if arrival is None:
+                fresh = False
+                continue
+            if not on_time:
+                self._unseen[key] += max(0.0, now - (arrival if prev is None else max(prev, arrival)))
+            age = now - arrival
+            if age > SOURCE_FRESH_S:
+                fresh = False
+                if stale is None or age > oldest:
+                    stale, oldest = key, age
+            silent = age - self._unseen[key]
+            if on_time and silent >= self.stopped_s and (stopped is None or silent > longest):
+                stopped, longest = key, silent
+        return fresh, stale, stopped

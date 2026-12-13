@@ -1,3 +1,8 @@
+# Copyright 2026 Sven Danil Borodun (EduBotics). All rights reserved.
+#
+# Proprietary and confidential. Licensed under the EduBotics End-User
+# Licence Agreement; see LICENSE at the repository root.
+
 """Communicator source counters feeding `/edubotics/signal_status` (Aufnahme 2.0).
 
 Every camera / follower / leader subscription the Communicator actually creates
@@ -15,6 +20,7 @@ THAT copy's globals, so nothing leaks into other tests.
 
 from __future__ import annotations
 
+import ast
 import importlib.util
 import sys
 import types
@@ -180,13 +186,13 @@ def test_every_subscribed_source_is_registered_in_order():
     c = _comm('collection')
     assert c.source_counters() == [
         {'id': 'camera:gripper', 'kind': 'camera', 'name': 'gripper',
-         'topic': '/gripper/image_raw', 'count': 0, 'last_mono': None},
+         'topic': '/gripper/image_raw', 'count': 0, 'last_mono': None, 'new_mono': None},
         {'id': 'camera:scene', 'kind': 'camera', 'name': 'scene',
-         'topic': '/scene/image_raw', 'count': 0, 'last_mono': None},
+         'topic': '/scene/image_raw', 'count': 0, 'last_mono': None, 'new_mono': None},
         {'id': 'follower:follower', 'kind': 'follower', 'name': 'follower',
-         'topic': '/joint_states', 'count': 0, 'last_mono': None},
+         'topic': '/joint_states', 'count': 0, 'last_mono': None, 'new_mono': None},
         {'id': 'leader:leader', 'kind': 'leader', 'name': 'leader',
-         'topic': '/leader/joint_trajectory', 'count': 0, 'last_mono': None},
+         'topic': '/leader/joint_trajectory', 'count': 0, 'last_mono': None, 'new_mono': None},
     ]
 
 
@@ -211,7 +217,7 @@ def test_callbacks_count_arrivals_and_stamp_the_time():
     assert by_id['camera:gripper']['count'] == 0
     assert by_id['follower:follower'] == {
         'id': 'follower:follower', 'kind': 'follower', 'name': 'follower',
-        'topic': '/joint_states', 'count': 1, 'last_mono': 601.5}
+        'topic': '/joint_states', 'count': 1, 'last_mono': 601.5, 'new_mono': 601.5}
     assert by_id['leader:leader']['count'] == 1
     # The callbacks still do their original job.
     assert c.follower_topic_msgs['follower'] is not None
@@ -252,3 +258,80 @@ def test_camera_topic_drops_only_a_trailing_compressed(topic, expected):
     params['camera_topic_list'] = [f'scene:{topic}']
     c = COMM.Communicator(node=_Node(), operation_mode='inference', params=params)
     assert c.source_counters()[0]['topic'] == expected
+
+
+# ── the last NEW message (Cloud-Inferenz, owner decision 2026-12-13) ─────────
+
+def _stamped(sec, nanosec=0):
+    return types.SimpleNamespace(header=types.SimpleNamespace(
+        stamp=types.SimpleNamespace(sec=sec, nanosec=nanosec)))
+
+
+def _new_mono(c, source_id):
+    return {s['id']: s for s in c.source_counters()}[source_id]['new_mono']
+
+
+@pytest.mark.parametrize('kind,name,callback', [
+    ('camera', 'gripper', '_camera_callback'), ('follower', 'follower', '_follower_callback')])
+def test_a_resend_under_the_old_stamp_is_an_arrival_never_a_new_message(kind, name, callback):
+    c = _comm()
+    _Clock.t = 700.0
+    getattr(c, callback)(name, _stamped(1_700_000_000, 5_000_000))
+    _Clock.t = 700.5
+    getattr(c, callback)(name, _stamped(1_700_000_000, 5_000_000))   # usb_cam 0.8.1 after an EINTR
+    entry = {s['id']: s for s in c.source_counters()}[f'{kind}:{name}']
+    assert (entry['count'], entry['last_mono'], entry['new_mono']) == (2, 700.5, 700.0)
+    _Clock.t = 701.0
+    getattr(c, callback)(name, _stamped(1_700_000_000, 5_001_000))   # 1 µs later: a new frame
+    assert _new_mono(c, f'{kind}:{name}') == 701.0
+
+
+def test_any_other_stamp_is_new_even_an_older_one():
+    # A restarted publisher takes a new epoch offset: its stamps may step back.
+    c = _comm()
+    _Clock.t = 710.0
+    c._camera_callback('scene', _stamped(1_700_000_100))
+    _Clock.t = 710.2
+    c._camera_callback('scene', _stamped(1_700_000_050))
+    assert _new_mono(c, 'camera:scene') == 710.2
+
+
+def test_a_stamp_less_message_is_new_on_every_arrival():
+    c = _comm()
+    for t in (720.0, 720.1):
+        _Clock.t = t
+        c._camera_callback('gripper', _stamped(0, 0))
+        c._leader_callback('leader', _stamped(1, 0))        # the leader's time is its arrival
+    assert _new_mono(c, 'camera:gripper') == 720.1
+    assert _new_mono(c, 'leader:leader') == 720.1
+
+
+def test_clear_latest_data_keeps_the_last_new_message():
+    c = _comm()
+    _Clock.t = 730.0
+    c._follower_callback('follower', _stamped(1_700_000_000))
+    c.clear_latest_data()
+    assert _new_mono(c, 'follower:follower') == 730.0
+
+
+def test_only_the_subscription_callbacks_write_the_arrivals():
+    """The arrival times SourceWatch judges come from the subscription callbacks themselves (the
+    sensor node's thread): _note_arrival is called from the three callback bodies alone, and it,
+    _register_source and the constructor are the only writers of the arrival dicts."""
+    tree = ast.parse(COMM_PATH.read_text(encoding='utf-8'))
+    cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == 'Communicator')
+    callers, writers = set(), set()
+    for fn in (n for n in cls.body if isinstance(n, ast.FunctionDef)):
+        for node in ast.walk(fn):
+            if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                    and node.func.attr == '_note_arrival'):
+                callers.add(fn.name)
+            targets = (node.targets if isinstance(node, ast.Assign)
+                       else [node.target] if isinstance(node, (ast.AnnAssign, ast.AugAssign)) else [])
+            for target in targets:
+                base = target.value if isinstance(target, ast.Subscript) else target
+                if (isinstance(base, ast.Attribute)
+                        and base.attr in ('_source_last_mono', '_source_new_mono', '_source_last_stamp')):
+                    writers.add(fn.name)
+    assert callers == {'_camera_callback_body', '_follower_callback_body', '_leader_callback_body'}
+    assert writers == {'__init__', '_register_source', '_note_arrival'}

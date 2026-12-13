@@ -2989,8 +2989,34 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
                 run.max_end_in_s = None
             run.schedule = cloud_schedule.Schedule(lim, lim.actions_per_chunk, policy['action_dim'],
                                                    start=run.started)
+            run.sources = cloud_schedule.SourceWatch(
+                [('camera', n) for n in policy['expected_cameras']]
+                + [('follower', c['name']) for c in self.communicator.source_counters()
+                   if c['kind'] == 'follower'],
+                since=run.started, stopped_s=signal_status.SOURCE_STOPPED_S,
+                on_time_s=ON_TIME_TICK_PERIODS / float(run.task_info.fps))
+        # Owner decision 2026-12-13: the arrival of each watched source's last NEW message (the
+        # subscription callbacks', on the sensor thread) decides; a cached message proves nothing.
+        fresh, run.stale_source, stopped = run.sources.step(
+            now, {(c['kind'], c['name']): c['new_mono'] for c in self.communicator.source_counters()})
+        if stopped is not None:                 # silent SOURCE_STOPPED_S: ends like „Stoppen“
+            kind, name = stopped
+            self.get_logger().warning(
+                f'Cloud inference ended: {kind} {name!r} sent no new message for '
+                f'{signal_status.SOURCE_STOPPED_S:.0f} s')
+            self._end_inference(cloud_texts_de.source_stopped_de(
+                kind, record_texts_de.source_subject_de(kind, name)), end_reason='robot_error')
+            return
+        if (run.stale_source is not None) != run.withholding:   # logged on change only
+            run.withholding = run.stale_source is not None
+            if run.withholding:
+                kind, name = run.stale_source
+                self.get_logger().info(f'Cloud inference: no new observation, {kind} {name!r} sent no '
+                                       f'new message for {cloud_schedule.SOURCE_FRESH_S} s')
+            else:
+                self.get_logger().info('Cloud inference: observations resume')
         camera_msgs, follower_msgs, _ = self.communicator.get_latest_data()   # each camera's newest frame; no decode
-        data_ready = (camera_msgs is not None and follower_msgs is not None
+        data_ready = (fresh and camera_msgs is not None and follower_msgs is not None
                       and all(camera_msgs.get(n) is not None for n in run.policy['expected_cameras'])
                       and all(v is not None for v in follower_msgs.values()))
         run.data_ever_ready = run.data_ever_ready or data_ready
@@ -3036,12 +3062,15 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
     def _cloud_missing_source(self, run, camera_msgs, follower_msgs):
         """F-7 / R-13: which robot source is missing. Reads the Communicator's per-camera cache
         (every CONFIGURED camera), never ``camera_msgs``: get_latest_data returns (None, None,
-        None) as soon as ANY configured camera — also one the model does not use — has nothing."""
+        None) as soon as ANY configured camera — also one the model does not use — has nothing.
+        With every cache filled, the watched source that sends nothing new (SourceWatch)."""
         cams = getattr(self.communicator, 'camera_topic_msgs', None) or {}
         expected = list(run.policy['expected_cameras']) if run.policy else []
         for name in expected + [n for n in cams if n not in expected]:
             if name in cams and cams[name] is None:
                 return f'Kamera „{name}“'
+        if run.stale_source is not None and run.stale_source[0] == 'camera':
+            return f'Kamera „{run.stale_source[1]}“'
         return 'Der Follower-Arm'
 
     def _cloud_preflight(self, run, ready):
@@ -3094,14 +3123,15 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
             if len(data) > cloud_protocol.MAX_JPEG_BYTES:
                 return None, cloud_texts_de.image_too_big_de(name)
             cams[name] = data
-            # Stale camera: warn only (local inference's rule), from the header stamp alone.
-            # Every frozen camera is named in the log, each at most every 5 s on its own
-            # throttle, so a second frozen camera is never swallowed by the first one's.
-            stamp = getattr(getattr(msg, 'header', None), 'stamp', None)
-            key = (getattr(stamp, 'sec', None), getattr(stamp, 'nanosec', None))
-            seen = run.camera_stamps.get(name)
-            if seen is None or seen[0] != key:
-                run.camera_stamps[name] = (key, now)
+            # A frozen PICTURE: warn only (local inference's and recording's rule), from the JPEG
+            # bytes. New messages that carry the same picture are a still scene or a driver
+            # re-emitting its buffer under fresh stamps; a camera that sends nothing new is
+            # SourceWatch's (owner decision 2026-12-13). Every frozen camera is named in the log,
+            # each at most every 5 s on its own throttle, so a second frozen camera is never
+            # swallowed by the first one's.
+            seen = run.camera_pictures.get(name)
+            if seen is None or seen[0] != data:
+                run.camera_pictures[name] = (data, now)
             elif now - seen[1] > thr:
                 stale.append(name)
                 if now - run.stale_warned_at.get(name, -math.inf) >= 5.0:
@@ -8542,8 +8572,11 @@ class _CloudRun:
         self.ready_at = None
         self.max_end_in_s = None
         self.last_holding = True
+        self.sources = None                # cloud_schedule.SourceWatch, built with the schedule
+        self.stale_source = None           # (kind, name) delivering nothing new beyond SOURCE_FRESH_S
+        self.withholding = False           # observations withheld for a stale source (logged on change)
         self.stale_camera = None           # the FIRST frozen expected camera, or None
-        self.camera_stamps = {}            # expected camera -> (header stamp, time it last changed)
+        self.camera_pictures = {}          # expected camera -> (JPEG bytes, time they last changed)
         self.stale_warned_at = {}          # expected camera -> time its stale line was last logged
         self.extra_cameras_warned = False
         self.last_leader_check = -math.inf

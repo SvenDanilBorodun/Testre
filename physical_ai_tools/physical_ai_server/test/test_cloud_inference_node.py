@@ -1,3 +1,8 @@
+# Copyright 2026 Sven Danil Borodun (EduBotics). All rights reserved.
+#
+# Proprietary and confidential. Licensed under the EduBotics End-User
+# Licence Agreement; see LICENSE at the repository root.
+
 """The node's Cloud-Inferenz path (spec §5.5, §5.11; D2, D18, D20, D23, D38; R-1, R-13, R-14, R-15, F-7, F-14).
 
 physical_ai_server.py imports rclpy and cannot be imported here. As in test_record_command_dispatch.py,
@@ -24,6 +29,7 @@ import numpy as np
 import pytest
 
 from physical_ai_server import robot_profiles as rp
+from physical_ai_server import signal_status
 from physical_ai_server.data_processing import hf_token_crypto, record_texts_de
 from physical_ai_server.inference import cloud_client as real_cloud_client
 from physical_ai_server.inference import cloud_contract, cloud_protocol, cloud_schedule, cloud_texts_de
@@ -81,6 +87,7 @@ def _jpeg(w=640, h=480, quality=80):
 
 
 JPEG_640 = _jpeg()
+JPEG_640_B = _jpeg(quality=90)                  # the same size, another picture
 JPEG_1280 = _jpeg(1280, 720)
 
 
@@ -105,9 +112,19 @@ class FakeComm:
     def __init__(self, cams=('gripper', 'scene')):
         self.camera_topic_msgs = {n: CamMsg(JPEG_640) for n in cams}
         self.follower_topic_msgs = {'follower': JointMsg([0.1 * i for i in range(6)])}
+        self.last_new = {}
         self.actions = []
         self.statuses = []
         self.raise_on_latest = None
+
+    def source_counters(self):
+        """A healthy rig: every source with a cached message sent a NEW one just now, unless a test
+        set ``last_new[source id]`` (the stopped sources on the real Communicator are
+        test_cloud_inference_stale_source's)."""
+        return [{'id': f'{kind}:{name}', 'kind': kind, 'name': name,
+                 'new_mono': None if msg is None else self.last_new.get(f'{kind}:{name}', CLOCK.t)}
+                for kind, msgs in (('camera', self.camera_topic_msgs), ('follower', self.follower_topic_msgs))
+                for name, msg in msgs.items()]
 
     def get_latest_data(self):
         if self.raise_on_latest is not None:
@@ -303,6 +320,7 @@ NS = {
     'json': json, 'contextlib': contextlib, 'TaskStatus': TaskStatus,
     'SendCommand': types.SimpleNamespace(Request=_Req), 'record_texts_de': record_texts_de,
     'COMMAND_LOCK_TIMEOUT_S': _module_constant('COMMAND_LOCK_TIMEOUT_S'),
+    'ON_TIME_TICK_PERIODS': _module_constant('ON_TIME_TICK_PERIODS'), 'signal_status': signal_status,
     'parse_topic_list_with_names': _parse_topic_list_with_names,
     'DataManager': FakeDataManager, 'SlotSampler': None, 'TakeIntegrity': None,
     'MutuallyExclusiveCallbackGroup': Group, 'QoSProfile': QoSProfile, 'String': String,
@@ -926,18 +944,22 @@ def _state(node):
 
 
 def _run_for(node, c, seconds, live=()):
-    """Tick for ``seconds``; every camera in ``live`` gets a new header stamp on every tick."""
+    """Tick for ``seconds``; every camera delivers a new message on every tick, and every camera in
+    ``live`` a new PICTURE in it (the others keep their JPEG bytes: frozen pictures under fresh
+    stamps, the warn-only case of the owner's 2026-12-13 decision)."""
     for _ in range(int(round(30 * seconds))):
-        for cam in live:
-            msg = node.communicator.camera_topic_msgs[cam]
-            node.communicator.camera_topic_msgs[cam] = CamMsg(JPEG_640, sec=msg.header.stamp.sec + 1)
+        for cam, msg in list(node.communicator.camera_topic_msgs.items()):
+            data = bytes(msg.data)
+            if cam in live:
+                data = JPEG_640_B if data == JPEG_640 else JPEG_640
+            node.communicator.camera_topic_msgs[cam] = CamMsg(data, sec=msg.header.stamp.sec + 1)
         answer_all(c)
         tick(node)
 
 
 def test_stale_camera_warns_and_the_run_continues(capsys):
-    node, c = running_node()                        # the fake cameras never change their stamp
-    _run_for(node, c, 7)
+    node, c = running_node()
+    _run_for(node, c, 7)                            # new messages, both pictures frozen
     assert node._cloud_run is not None
     lines = _stale_lines(capsys)
     # V2-4: BOTH frozen cameras are named, each at most once per 5 s (7 s of frozen
@@ -1197,6 +1219,19 @@ def test_stall_with_robot_data_missing_names_the_source():
     while node._cloud_run is not None:
         tick(node)
     assert end_status(node) == cloud_texts_de.no_data_de('Der Follower-Arm')
+
+
+def test_a_stall_with_a_stale_camera_names_that_camera():
+    """F-7 with every cache filled: the camera that sends nothing new (SourceWatch) is named. Here
+    the ticks are 0.5 s apart (never on time), so the 2 s end never judges and the 15 s stall ends."""
+    node, c = running_node()
+    t0 = node.communicator.last_new['camera:scene'] = CLOCK.t
+    while node._cloud_run is not None and CLOCK.t - t0 < 20.0:
+        answer_all(c)
+        tick(node, dt=0.5)
+    assert node._cloud_run is None
+    assert end_status(node) == cloud_texts_de.no_data_de('Kamera „scene“')
+    assert c.closed[0][0] == 'robot_error'
 
 
 def test_missing_source_when_get_latest_data_is_none():

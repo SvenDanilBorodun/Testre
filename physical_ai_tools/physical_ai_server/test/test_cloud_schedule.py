@@ -1,3 +1,8 @@
+# Copyright 2026 Sven Danil Borodun (EduBotics). All rights reserved.
+#
+# Proprietary and confidential. Licensed under the EduBotics End-User
+# Licence Agreement; see LICENSE at the repository root.
+
 """Cloud-Inferenz robot action schedule (spec §2.4, D7, D8, D43, M1, Q-D, F-6, R-11, R-22).
 
 The schedule is pure (stdlib + numpy, no clock of its own), so every test drives
@@ -537,3 +542,144 @@ def test_reading_next_row_changes_nothing():
     assert np.array_equal(row, chunk_of(0)[1])
     row[:] = 99.0
     assert np.array_equal(s.queue[s.e], chunk_of(0)[1])
+
+
+# ── SourceWatch (owner decision 2026-12-13) ─────────────────────────────────
+# The 2 s and the on-time bound are the node's (signal_status.SOURCE_STOPPED_S, ON_TIME_TICK_PERIODS
+# 1.5 / fps); the integration on the real Communicator is test_cloud_inference_stale_source.py.
+
+CAM, FOL = ('camera', 'gripper'), ('follower', 'follower')
+ON_TIME_S = 1.5 / FPS
+
+
+def watch(sources=(CAM, FOL), since=0.0):
+    return cs.SourceWatch(sources, since=since, stopped_s=2.0, on_time_s=ON_TIME_S)
+
+
+def until_stopped(w, t, arrivals, limit_s=10.0):
+    """Step ``w`` on time every DT from ``t`` (``arrivals(t)`` per step) until a source stops;
+    ``(time, source)``."""
+    t0 = t
+    while t - t0 < limit_s:
+        t += DT
+        stopped = w.step(t, arrivals(t))[2]
+        if stopped is not None:
+            return t, stopped
+    raise AssertionError('nothing stopped')
+
+
+def test_fresh_is_every_watched_source_within_half_a_second():
+    assert cs.SOURCE_FRESH_S == 0.5
+    w = watch()
+    w.step(10.0, {CAM: 9.9, FOL: 9.99})
+    t1 = 10.0 + DT
+    assert w.step(t1, {CAM: t1 - 0.5, FOL: 10.0}) == (True, None, None)          # exactly 0.5 s
+    assert w.step(t1 + DT, {CAM: t1 - 0.5, FOL: 10.0})[:2] == (False, CAM)       # 0.533 s
+    assert w.step(t1 + 2 * DT, {CAM: 10.0, FOL: 10.0 - 0.6})[:2] == (False, FOL)
+
+
+def test_the_stale_source_is_the_one_whose_last_new_message_is_oldest():
+    w = watch()
+    w.step(20.0, {CAM: 19.0, FOL: 19.3})
+    assert w.step(20.0 + DT, {CAM: 19.0, FOL: 19.3})[1] == CAM
+    assert w.step(20.0 + 2 * DT, {CAM: 20.0, FOL: 19.3})[1] == FOL
+
+
+def test_a_source_silent_two_seconds_stops_within_one_tick():
+    w = watch()
+    w.step(30.0, {CAM: 30.0, FOL: 30.0})
+    t, stopped = until_stopped(w, 30.0, lambda t: {CAM: 30.0, FOL: t})
+    assert stopped == CAM
+    assert 2.0 <= t - 30.0 <= 2.0 + DT + 1e-9
+    assert w.step(t + DT, {CAM: 30.0, FOL: t})[:2] == (False, CAM)
+
+
+def test_exactly_two_seconds_stops_and_a_hair_less_does_not():
+    w = watch()
+    t = 50.0
+    w.step(t, {CAM: 50.0, FOL: 50.0})
+    while t < 51.98:
+        t = min(t + DT, 51.98)
+        assert w.step(t, {CAM: 50.0, FOL: t})[2] is None
+    assert w.step(51.999, {CAM: 50.0, FOL: 51.999})[2] is None
+    assert w.step(52.0, {CAM: 50.0, FOL: 52.0})[2] == CAM
+
+
+def test_a_late_tick_never_judges():
+    w = watch()
+    w.step(40.0, {CAM: 40.0, FOL: 40.0})
+    assert w.step(40.0 + ON_TIME_S, {CAM: 40.0, FOL: 40.0})[2] is None              # on time, 0.05 s
+    assert w.step(43.0, {CAM: 40.0, FOL: 43.0}) == (False, CAM, None)             # 3 s silent, late
+    # the unseen 2.95 s are no silence either: 2 s more of on-time ticks are needed
+    t, stopped = until_stopped(w, 43.0, lambda t: {CAM: 40.0, FOL: t})
+    assert stopped == CAM and 2.0 <= t - 43.0 + ON_TIME_S <= 2.0 + DT + 1e-9
+
+
+def test_a_stall_never_fakes_a_death_whatever_runs_first_afterwards():
+    """The race a stall leaves behind: the first tick after it is late, the next one may follow it
+    within a millisecond, before the sensor thread has delivered what waited in DDS."""
+    w = watch()
+    t = 60.0
+    while t < 61.0:
+        w.step(t, {CAM: t, FOL: t})
+        t += DT
+    last = t - DT
+    late = t + 2.5
+    assert w.step(late, {CAM: last, FOL: last}) == (False, CAM, None)              # late: no judge
+    fresh, stale, stopped = w.step(late + 0.0006, {CAM: last, FOL: last})         # on time again
+    assert (fresh, stopped) == (False, None)
+    burst = late + 0.002                                                            # the burst lands
+    assert w.step(late + 0.0006 + DT, {CAM: burst, FOL: burst}) == (True, None, None)
+
+
+def test_a_stall_s_span_is_never_silence_the_on_time_silence_before_it_is():
+    w = watch()
+    t = last = 70.0
+    while t < 71.0:
+        w.step(t, {CAM: 70.0, FOL: t})
+        last, t = t, t + DT
+    w.step(73.5, {CAM: 70.0, FOL: 73.5})                     # late: the stall's span is unseen
+    t, stopped = until_stopped(w, 73.5, lambda t: {CAM: 70.0, FOL: t})
+    # the on-time silence before the stall (70.0 → last) counts, the stall does not
+    assert stopped == CAM
+    assert 2.0 - 1e-9 <= (t - 73.5) + (last - 70.0) <= 2.0 + DT + 1e-9
+
+
+def test_the_longest_silent_source_is_named():
+    w = watch()
+    w.step(80.0, {CAM: 80.0, FOL: 80.0})
+    t = 80.0
+    while t < 81.98:
+        t = min(t + DT, 81.98)
+        assert w.step(t, {CAM: min(t, 80.01), FOL: 80.0})[2] is None
+    # one on-time step crosses both at once: the follower, silent longer, is named, not the
+    # first in order
+    assert w.step(82.02, {CAM: 80.01, FOL: 80.0})[2] == FOL
+
+
+def test_a_source_that_never_delivered_in_this_run_is_not_judged():
+    """R-13's case: no new message since the run's start (``since``), or none at all."""
+    w = watch(since=100.0)
+    t = 100.0
+    for _ in range(200):
+        fresh, stale, stopped = w.step(t, {CAM: 99.0, FOL: None})
+        assert (fresh, stale, stopped) == (False, None, None)
+        t += DT
+
+
+def test_only_the_watched_sources_count():
+    w = watch(sources=(CAM,))
+    t = 110.0
+    while t < 115.0:
+        out = w.step(t, {CAM: t, ('camera', 'wrist'): 100.0, ('leader', 'leader'): None, FOL: 100.0})
+        assert out == (True, None, None)
+        t += DT
+
+
+def test_a_new_arrival_resets_what_was_unseen():
+    w = watch()
+    w.step(120.0, {CAM: 120.0, FOL: 120.0})
+    w.step(124.0, {CAM: 120.0, FOL: 120.0})                  # 4 s late: unseen
+    w.step(124.0 + DT, {CAM: 124.0, FOL: 124.0})             # both deliver again
+    t, stopped = until_stopped(w, 124.0 + DT, lambda t: {CAM: 124.0, FOL: t})
+    assert stopped == CAM and 2.0 <= t - 124.0 <= 2.0 + DT + 1e-9

@@ -215,15 +215,15 @@ export function stopCloudInference() {
 
 /**
  * Subscribe to the robot's cloud state (latched + 1 Hz). Resolves to an
- * unsubscribe function; rejects when the connection cannot be made.
+ * unsubscribe function once the first attempt settled; never rejects for the
+ * link (a link that is down subscribes when it comes up).
  *
  * @param {string} rosbridgeUrl
  * @param {(state: object) => void} onState called with every VALID payload
  * @returns {Promise<() => void>}
  */
 export async function subscribeCloudState(rosbridgeUrl, onState) {
-  await rosConnectionManager.getConnection(rosbridgeUrl);
-  // hooks/useRosTopic subscribes it again on every new robot link.
+  // hooks/useRosTopic subscribes it on the link open now and on every later one.
   const { stop, ready } = subscribeRosTopic(rosbridgeUrl, STATE_TOPIC, 'std_msgs/msg/String',
     { throttle_rate: THROTTLE_MS, queue_length: 1 },
     (msg) => {

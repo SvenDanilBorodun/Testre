@@ -20,6 +20,11 @@
 // (a reconnect once cleared the calibration state and remounted the editor,
 // verification B1). Reusing one Ros across connections instead would replay
 // every send queued while the link was down, motion included.
+//
+// The factory is the ONLY code that asks for the link for a subscription
+// (verification round 2, M1): a caller that checked the connection first
+// (`getConnection`, `isConnected`) and handed over only while it was up never
+// subscribed when it first asked while the link was down.
 
 import { useEffect, useRef } from 'react';
 import ROSLIB from 'roslib';
@@ -29,18 +34,19 @@ import { subscribeRosConnectionGeneration } from '../utils/rosConnectionGenerati
 
 /**
  * Subscribe `name` (`messageType`) on the rosbridge at `url` until `stop()`,
- * on the connection open now and on every one the manager opens after it.
+ * on the connection open now and on every later one the manager opens.
  * `options` carries the two roslib Topic options this app sets,
  * `throttle_rate` and `queue_length`; the Topic is built from named keys,
  * never a spread, so the wire inventory (src/__tests__/wireInventory.test.js)
  * reads the one name it gets. `onMessage(msg)` hears only the connection the
- * subscription is on.
+ * subscription is on; `onSubscribed()`, when given, is called each time the
+ * topic is made on a connection.
  *
  * @returns {{stop: () => void, ready: Promise<void>}} `ready` settles once the
  *   first attempt subscribed or found no connection (then the next one the
  *   manager opens subscribes it).
  */
-export function subscribeRosTopic(url, name, messageType, options, onMessage) {
+export function subscribeRosTopic(url, name, messageType, options, onMessage, onSubscribed) {
   const { throttle_rate: throttleRate, queue_length: queueLength } = options || {};
   let stopped = false;
   let topic = null;
@@ -67,15 +73,16 @@ export function subscribeRosTopic(url, name, messageType, options, onMessage) {
     const made = new ROSLIB.Topic({
       ros, name, messageType, throttle_rate: throttleRate, queue_length: queueLength,
     });
+    // A newer connection's topic and stop() both retire `made`.
     made.subscribe((msg) => {
-      if (!stopped && topic === made) onMessage(msg);
+      if (topic === made) onMessage(msg);
     });
     topic = made;
+    if (typeof onSubscribed === 'function') onSubscribed();
   };
 
-  const unlisten = subscribeRosConnectionGeneration(() => {
-    if (!stopped) open();
-  });
+  // stop() removes it: nothing else keeps a stopped subscription listening.
+  const unlisten = subscribeRosConnectionGeneration(() => { open(); });
   const ready = open();
   return {
     ready,

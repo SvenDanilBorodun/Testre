@@ -60,7 +60,6 @@ import {
 } from '../features/workshop/workshopSlice';
 import HFStatus from '../constants/HFStatus';
 import store from '../store/store';
-import rosConnectionManager from '../utils/rosConnectionManager';
 import { subscribeRosTopic } from './useRosTopic';
 // The [VAR:name=json] name gate. Shared verbatim with
 // `workshopSlice::setVariable`, which is the SECOND gate the same sentinel has
@@ -263,8 +262,8 @@ export function useRosTopicSubscription() {
       const RECORDING_BEEP_DURATION = 400;
       const BEEP_DELAY = 100;
 
-      const ros = await rosConnectionManager.getConnection(rosbridgeUrl);
-      if (!ros) return;
+      // hooks/useRosTopic alone asks for the link; `connected` follows the subscription.
+      if (!rosbridgeUrl) return;
 
       // Skip if already subscribed
       if (taskStatusTopicRef.current) {
@@ -272,7 +271,6 @@ export function useRosTopicSubscription() {
         return;
       }
 
-      setConnected(true);
       taskStatusTopicRef.current = subscribeRosTopic(rosbridgeUrl, '/task/status',
         'physical_ai_interfaces/msg/TaskStatus', {}, (msg) => {
         console.log('Received task status:', msg);
@@ -621,7 +619,7 @@ export function useRosTopicSubscription() {
             dispatch(setUseMultiTaskMode(false));
           }
         }
-      });
+      }, () => setConnected(true));
       await taskStatusTopicRef.current.ready;
     } catch (error) {
       console.error('Failed to subscribe to task status topic:', error);
@@ -630,8 +628,8 @@ export function useRosTopicSubscription() {
 
   const subscribeToHeartbeat = useCallback(async () => {
     try {
-      const ros = await rosConnectionManager.getConnection(rosbridgeUrl);
-      if (!ros) return;
+      // hooks/useRosTopic alone asks for the link; `connected` follows the subscription.
+      if (!rosbridgeUrl) return;
 
       // Skip if already subscribed
       if (heartbeatTopicRef.current) {
@@ -642,7 +640,7 @@ export function useRosTopicSubscription() {
       heartbeatTopicRef.current = subscribeRosTopic(rosbridgeUrl, '/heartbeat', 'std_msgs/msg/Empty', {}, () => {
         dispatch(setHeartbeatStatus('connected'));
         dispatch(setLastHeartbeatTime(Date.now()));
-      });
+      }, () => setConnected(true));
       await heartbeatTopicRef.current.ready;
 
       console.log('Heartbeat subscription established');
@@ -691,8 +689,8 @@ export function useRosTopicSubscription() {
 
   const subscribeToTrainingStatus = useCallback(async () => {
     try {
-      const ros = await rosConnectionManager.getConnection(rosbridgeUrl);
-      if (!ros) return;
+      // hooks/useRosTopic alone asks for the link; `connected` follows the subscription.
+      if (!rosbridgeUrl) return;
 
       // Skip if already subscribed
       if (trainingStatusTopicRef.current) {
@@ -700,7 +698,6 @@ export function useRosTopicSubscription() {
         return;
       }
 
-      setConnected(true);
       trainingStatusTopicRef.current = subscribeRosTopic(rosbridgeUrl, '/training/status',
         'physical_ai_interfaces/msg/TrainingStatus', {}, (msg) => {
         // Errors always pass through immediately
@@ -741,7 +738,7 @@ export function useRosTopicSubscription() {
         dispatch(setCurrentLoss(msg.current_loss));
         dispatch(setTopicReceived(true));
         dispatch(setLastUpdate(now));
-      });
+      }, () => setConnected(true));
       await trainingStatusTopicRef.current.ready;
     } catch (error) {
       console.error('Failed to subscribe to training status topic:', error);
@@ -846,8 +843,8 @@ export function useRosTopicSubscription() {
 
   const subscribeHFStatus = useCallback(async () => {
     try {
-      const ros = await rosConnectionManager.getConnection(rosbridgeUrl);
-      if (!ros) return;
+      // hooks/useRosTopic alone asks for the link; `connected` follows the subscription.
+      if (!rosbridgeUrl) return;
 
       // Skip if already subscribed
       if (hfStatusTopicRef.current) {
@@ -946,7 +943,7 @@ export function useRosTopicSubscription() {
             })
           );
         }
-      });
+      }, () => setConnected(true));
       await hfStatusTopicRef.current.ready;
 
       console.log('HF status subscription established');
@@ -1135,12 +1132,9 @@ export function useRosTopicSubscription() {
     // Subscribed already: hooks/useRosTopic keeps it on every new robot link.
     if (workflowSensorsTopicRef.current) return;
     try {
-      const ros = await rosConnectionManager.getConnection(rosbridgeUrl);
-      if (!ros || !ros.isConnected) return;
-      // Audit §A.r3: flip `connected` truthiness here too so callers that
-      // only mount /workflow/sensors (e.g. WorkshopPage entering the
-      // editor view before /task/status fires) get an accurate flag.
-      setConnected(true);
+      // Audit §A.r3: `connected` here too, so a caller that mounts only
+      // /workflow/sensors gets an accurate flag — set by the subscription
+      // itself once it is on a connection (hooks/useRosTopic alone asks).
       const sub = subscribeRosTopic(rosbridgeUrl, '/workflow/sensors',
         'physical_ai_interfaces/msg/SensorSnapshot', {}, (msg) => {
         dispatch(setSensorSnapshot({
@@ -1148,7 +1142,7 @@ export function useRosTopicSubscription() {
           gripper_opening: Number(msg.gripper_opening || 0),
           visible_apriltag_ids: Array.from(msg.visible_apriltag_ids || []),
         }));
-      });
+      }, () => setConnected(true));
       workflowSensorsTopicRef.current = sub;
       await sub.ready;
     } catch (e) {
@@ -1164,11 +1158,8 @@ export function useRosTopicSubscription() {
     // dead Ros the manager had replaced).
     if (workflowStatusTopicRef.current) return;
     try {
-      const ros = await rosConnectionManager.getConnection(rosbridgeUrl);
-      if (!ros || !ros.isConnected) return;
-      // Audit §A.r3: flip `connected` truthiness on every subscribe path
-      // (was only set in /task/status before).
-      setConnected(true);
+      // Audit §A.r3: `connected` on every subscribe path, set by the
+      // subscription itself once it is on a connection.
       const sub = subscribeRosTopic(rosbridgeUrl, '/workflow/status',
         'physical_ai_interfaces/msg/WorkflowStatus', {}, (msg) => {
         // Inline token interception for [SOUND], [TONE:..], [SPEAK:..],
@@ -1230,7 +1221,7 @@ export function useRosTopicSubscription() {
             })),
           }));
         }
-      });
+      }, () => setConnected(true));
       workflowStatusTopicRef.current = sub;
       await sub.ready;
     } catch (e) {

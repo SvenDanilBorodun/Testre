@@ -14,8 +14,13 @@
 // ONE place a ROSLIB.Topic is made, and it follows every new connection; from
 // the source, every other file uses roslib only for `Ros`, `Service`,
 // `ServiceRequest` and `Message` — no `Topic` by member, index, destructuring,
-// alias, named import, `require` or `import()` — except the two short-lived
-// subscriptions reviewed below, each with its reason.
+// alias, named or deep import (`roslib/…`), re-export, `export *`, `require`,
+// `import()` or a global `ROSLIB` — except the two short-lived subscriptions
+// reviewed below, each with its reason. And the factory is the only code that
+// asks for the link (verification round 2, M1): a function that hands a
+// subscription to it never checks the connection first (`getConnection`,
+// `getCurrentConnection`, `isConnected`, the manager's `ros`), because a caller
+// that did never subscribed when it first asked while the link was down.
 // hooks/__tests__/rosReconnect.test.jsx proves the behaviour.
 
 import fs from 'node:fs';
@@ -62,7 +67,10 @@ function walk(node, parent, visit) {
   });
 }
 
-const isRoslib = (node) => node && node.type === 'Literal' && node.value === 'roslib';
+// The package and any module inside it (`roslib/src/core/Topic`).
+const isRoslib = (node) => node && node.type === 'Literal' && typeof node.value === 'string'
+  && /^roslib(\/|$)/.test(node.value);
+const isRoslibRoot = (node) => isRoslib(node) && node.value === 'roslib';
 
 // Every use of roslib in `source` that is not one of ALLOWED_MEMBERS, as short descriptions.
 function roslibViolations(source) {
@@ -71,22 +79,78 @@ function roslibViolations(source) {
   const found = [];
   walk(ast, null, (node) => {
     if (node.type === 'ImportDeclaration' && isRoslib(node.source)) {
-      node.specifiers.forEach((s) => {
-        if (s.type === 'ImportSpecifier') found.push(`named import ${s.imported.name}`);
-        else bindings.add(s.local.name);
-      });
+      if (!isRoslibRoot(node.source)) found.push(`deep import ${node.source.value}`);
+      else {
+        node.specifiers.forEach((s) => {
+          if (s.type === 'ImportSpecifier') found.push(`named import ${s.imported.name}`);
+          else bindings.add(s.local.name);
+        });
+      }
+    }
+    if ((node.type === 'ExportNamedDeclaration' || node.type === 'ExportAllDeclaration') && isRoslib(node.source)) {
+      found.push(`re-export of ${node.source.value}`);
     }
     if (node.type === 'CallExpression' && node.callee.type === 'Identifier' && node.callee.name === 'require'
       && isRoslib(node.arguments[0])) found.push('require(\'roslib\')');
     if (node.type === 'ImportExpression' && isRoslib(node.source)) found.push('import(\'roslib\')');
+    if (node.type === 'MemberExpression' && !node.computed && node.property.name === 'ROSLIB') {
+      found.push('a global ROSLIB');
+    }
   });
   walk(ast, null, (node, parent) => {
-    if (node.type !== 'Identifier' || !bindings.has(node.name)) return;
+    if (node.type !== 'Identifier') return;
+    if (node.name === 'ROSLIB' && !bindings.has('ROSLIB') && parent
+      && !(parent.type === 'MemberExpression' && parent.property === node)) {
+      found.push('a global ROSLIB');
+      return;
+    }
+    if (!bindings.has(node.name)) return;
     if (parent && (parent.type === 'ImportDefaultSpecifier' || parent.type === 'ImportNamespaceSpecifier')) return;
     const member = parent && parent.type === 'MemberExpression' && parent.object === node;
     if (member && !parent.computed && ALLOWED_MEMBERS.has(parent.property.name)) return;
     found.push(member && !parent.computed ? `${node.name}.${parent.property.name}` : `${node.name} used as a value`);
   });
+  return found;
+}
+
+const SUBSCRIBE_CALLS = new Set(['subscribeRosTopic', 'useRosTopic']);
+const LINK_CHECKS = new Set(['getConnection', 'getCurrentConnection', 'isConnected']);
+const FUNCTIONS = new Set(['FunctionDeclaration', 'FunctionExpression', 'ArrowFunctionExpression']);
+
+// The link checks inside the function that hands a subscription to the factory
+// (its own body; a nested function — a service call beside it — is its own).
+function linkChecksBeforeSubscribing(source) {
+  const found = [];
+  const visit = (node, fn, state) => {
+    if (!node || typeof node.type !== 'string') return;
+    if (FUNCTIONS.has(node.type) && node !== fn) {
+      const own = { checks: [], subscribes: false };
+      Object.keys(node).forEach((k) => {
+        const c = node[k];
+        if (Array.isArray(c)) c.forEach((x) => visit(x, node, own));
+        else if (c && typeof c.type === 'string') visit(c, node, own);
+      });
+      if (own.subscribes) own.checks.forEach((c) => found.push(c));
+      return;
+    }
+    if (node.type === 'CallExpression') {
+      const callee = node.callee.type === 'Identifier' ? node.callee.name : null;
+      if (callee && SUBSCRIBE_CALLS.has(callee)) state.subscribes = true;
+    }
+    if (node.type === 'Identifier' && LINK_CHECKS.has(node.name)) state.checks.push(node.name);
+    if (node.type === 'MemberExpression' && !node.computed && node.property.name === 'ros'
+      && node.object.type === 'Identifier' && node.object.name === 'rosConnectionManager') {
+      state.checks.push('rosConnectionManager.ros');
+    }
+    Object.keys(node).forEach((k) => {
+      const c = node[k];
+      if (Array.isArray(c)) c.forEach((x) => visit(x, fn, state));
+      else if (c && typeof c.type === 'string') visit(c, fn, state);
+    });
+  };
+  const top = { checks: [], subscribes: false };
+  visit(espree.parse(source, OPTIONS), null, top);
+  if (top.subscribes) top.checks.forEach((c) => found.push(c));
   return found;
 }
 
@@ -111,6 +175,25 @@ describe('a ROSLIB.Topic is made only by hooks/useRosTopic.js', () => {
     expect(offenders).toEqual([]);
   });
 
+  it('no function that hands a subscription to the factory checks the link first', () => {
+    const offenders = FILES
+      .filter((f) => f.rel !== TOPIC_FACTORY)
+      .map((f) => [f.rel, linkChecksBeforeSubscribing(f.source)])
+      .filter(([, found]) => found.length > 0);
+    expect(offenders).toEqual([]);
+  });
+
+  it.each([
+    ['an await of the connection', "async function f(u) { await rosConnectionManager.getConnection(u); subscribeRosTopic(u, '/x', 't', {}, g); }",
+      ['getConnection']],
+    ['an isConnected guard', "function H() { const r = rosConnectionManager.ros; useRosTopic('/x', 't', { enabled: r.isConnected }, g); }",
+      ['rosConnectionManager.ros', 'isConnected']],
+    ['a service call beside it', "function H() { useRosTopic('/x', 't', {}, g); const call = async () => { await rosConnectionManager.getConnection(u); }; }",
+      []],
+  ])('the link-check scan reads %s', (_what, source, expected) => {
+    expect(linkChecksBeforeSubscribing(source)).toEqual(expected);
+  });
+
   it.each(Object.entries(REVIEWED))('the reviewed %s still makes a short-lived topic of its own', (rel, reason) => {
     expect(makesTopic(byRel.get(rel).source)).toBe(true);
     expect(reason.length).toBeGreaterThan(20);
@@ -125,6 +208,11 @@ describe('a ROSLIB.Topic is made only by hooks/useRosTopic.js', () => {
     ['a named import', "import { Topic } from 'roslib';\nnew Topic({});", ['named import Topic']],
     ['a namespace', "import * as R from 'roslib';\nnew R.Topic({});", ['R.Topic']],
     ['require', "const R = require('roslib');\nnew R.Topic({});", ["require('roslib')"]],
+    ['a deep import', "import Topic from 'roslib/src/core/Topic';\nnew Topic({});", ['deep import roslib/src/core/Topic']],
+    ['a re-export', "export { default as RL } from 'roslib';", ['re-export of roslib']],
+    ['export *', "export * from 'roslib';", ['re-export of roslib']],
+    ['a global', 'new window.ROSLIB.Topic({});', ['a global ROSLIB']],
+    ['a bare global', 'new ROSLIB.Topic({});', ['a global ROSLIB']],
     ['the services', "import ROSLIB from 'roslib';\nnew ROSLIB.Service({});\nnew ROSLIB.ServiceRequest({});", []],
   ])('the scan reads %s', (_what, source, expected) => {
     expect(roslibViolations(source)).toEqual(expected);

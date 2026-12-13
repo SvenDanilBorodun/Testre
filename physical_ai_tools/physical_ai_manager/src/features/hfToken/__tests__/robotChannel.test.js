@@ -12,6 +12,7 @@
 
 import ROSLIB from 'roslib';
 import rosConnectionManager from '../../../utils/rosConnectionManager';
+import { noteRosConnected } from '../../../utils/rosConnectionGeneration';
 import {
   CALL_TIMEOUT_MS,
   CLEAR_BOUND_MS,
@@ -190,9 +191,19 @@ describe('subscribeTokenState', () => {
     expect(seen).toEqual([]);
   });
 
-  it('rejects when the connection cannot be made', async () => {
+  // Release 2.41.12 (verification round 2, M1): it rejected here, and a caller
+  // that first asked while the link was down never subscribed.
+  it('a link that is down at the call: it resolves, and the next link subscribes it', async () => {
     rosConnectionManager.getConnection.mockRejectedValueOnce(new Error('down'));
-    await expect(subscribeTokenState('ws://localhost/rosbridge', () => {})).rejects.toThrow('down');
+    const seen = [];
+    const stop = await subscribeTokenState('ws://localhost/rosbridge', (s) => seen.push(s));
+    expect(typeof stop).toBe('function');
+    expect(mockTopics).toHaveLength(0);
+    noteRosConnected(); // (the earlier tests' subscriptions answer it too)
+    await vi.waitFor(() => expect(mockTopics.length).toBeGreaterThan(0));
+    mockTopics.forEach((t) => t.cb({ data: payload() }));
+    expect(seen).toHaveLength(1);
+    stop();
   });
 });
 

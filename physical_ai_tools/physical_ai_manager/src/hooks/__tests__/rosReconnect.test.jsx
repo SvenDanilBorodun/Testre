@@ -37,6 +37,9 @@ import useCloudInferenceState from '../useCloudInferenceState';
 import { STATE_TOPIC as CLOUD_STATE_TOPIC } from '../../features/cloudInference/robotContract';
 import useDatenState, { resetDatenStateForTests } from '../../features/editDataset/hooks/useDatenState';
 import { subscribeTokenState } from '../../features/hfToken/robotChannel';
+import { store as appStore } from '../../store/store';
+import { setRosHost } from '../../features/ros/rosSlice';
+import { useRosTopicSubscription } from '../useRosTopicSubscription';
 import { STATE_TOPIC as DATEN_STATE_TOPIC } from '../../features/editDataset/datenContract';
 
 vi.mock('roslib', async () => (await import('../../utils/__tests__/fakeRoslib')).fakeRoslib.module);
@@ -234,5 +237,54 @@ describe('a reconnect: every robot fact a page holds comes from the new connecti
     await reconnect();
     say(DATEN_STATE_TOPIC, { v: 1, seq: 2, busy: [], jobs: [] });
     expect(result.current.payload && result.current.payload.seq).toBe(2);
+  });
+});
+
+// Release 2.41.12, verification round 2 (M1): a subscriber that first asks while
+// the link is DOWN — the page mounted during an environment restart, the first
+// attempt refused — must still subscribe once the manager's own reconnect loop
+// brings the link up, with nobody switching tabs. A caller that checked the link
+// before handing the subscription to hooks/useRosTopic never subscribed.
+describe('mounted while the link is down for longer than one attempt', () => {
+  // The first socket is refused (rosbridge not up yet), the loop's next one opens.
+  async function refusedThenUp() {
+    await flush();
+    await act(async () => { fakeRoslib.current().emit('error', new Error('502')); await vi.advanceTimersByTimeAsync(0); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+    await act(async () => { fakeRoslib.open(); await vi.advanceTimersByTimeAsync(0); });
+  }
+
+  test('the Cloud-Inferenz state (the Inferenz page)', async () => {
+    const { result } = mount(() => useCloudInferenceState({ enabled: true }));
+    await refusedThenUp();
+    say(CLOUD_STATE_TOPIC, cloud(1));
+    expect(result.current && result.current.seq).toBe(1);
+  });
+
+  test('the program status and the sensors (Roboter Studio\'s own subscription)', async () => {
+    appStore.dispatch(setRosHost('localhost'));
+    const wrapper = ({ children }) => <Provider store={appStore}>{children}</Provider>;
+    const { result } = renderHook(() => useRosTopicSubscription(), { wrapper });
+    await flush();
+    act(() => {
+      result.current.subscribeToWorkflowStatus();
+      result.current.subscribeToWorkflowSensors();
+    });
+    expect(result.current.connected).toBe(false);
+    await refusedThenUp();
+    await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+    expect(fakeRoslib.live('/workflow/status')).toHaveLength(1);
+    expect(fakeRoslib.live('/workflow/sensors')).toHaveLength(1);
+    // `connected` comes from the subscription itself, never from a check of the link.
+    expect(result.current.connected).toBe(true);
+  });
+
+  test('the robot\'s token state', async () => {
+    const seen = [];
+    const pending = subscribeTokenState(URL, (state) => seen.push(state.seq));
+    await refusedThenUp();
+    say('/edubotics/hf_token_state', { v: 1, seq: 7, accepts: true, present: false, fp: null, busy: false });
+    expect(seen).toEqual([7]);
+    (await pending)();
   });
 });

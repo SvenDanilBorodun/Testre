@@ -667,6 +667,47 @@ def test_a_change_of_what_the_state_reads_is_told_at_once_and_only_then(monkeypa
     assert sum('state listener' in line for line in node.log.lines) == 1  # logged once, never into the loop
 
 
+def test_a_state_unheard_for_STATE_STALE_S_reads_closed_until_its_owner_speaks_again(monkeypatch):
+    """A killed arm container (``docker kill``): its DDS participant lingers until the lease expires, so the
+    studio picture may keep a publisher while nobody states the camera any more (verification round 2, m3)."""
+    kit, node = _owner_kit(monkeypatch)
+    told = []
+    kit.cam.add_state_listener(lambda: told.append((kit.cam.camera_state() or {}).get('state')))
+    _spin(kit, lambda: kit.state(_STREAMING))
+    kit.clock.t += SC.STATE_STALE_S - 0.1
+    _spin(kit, None)
+    assert kit.cam.camera_state()['state'] == 'streaming'                  # inside the bound: the owner's own state
+    kit.clock.t += 0.2
+    _spin(kit, None)
+    assert kit.cam.camera_state()['state'] == 'closed'                     # the publisher still counted, nobody speaks
+    _spin(kit, lambda: kit.state(_STREAMING))
+    assert kit.cam.camera_state()['state'] == 'streaming'
+    assert told == ['streaming', 'closed', 'streaming']
+
+
+def _owner_constant(path, name):
+    """A module-level number of a camera owner's source (read, never imported: the GUI and the arm container)."""
+    tree = ast.parse(path.read_text(encoding='utf-8'))
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and any(getattr(t, 'id', None) == name for t in node.targets):
+            return float(ast.literal_eval(node.value))
+    raise AssertionError(f'{name} not found in {path}')
+
+
+@pytest.mark.parametrize('owner', [
+    _REPO / 'robotis_ai_setup' / 'gui' / 'app' / 'camera_bridge.py',
+    _REPO / 'robotis_ai_setup' / 'docker' / 'open_manipulator' / 'scene_camera_node.py',
+])
+def test_the_owners_restate_the_camera_as_often_as_the_server_counts_on(owner):
+    """THE CADENCE LOCKSTEP: a returning owner reads `streaming` again with its next state message, which both
+    owners send at least every OWNER_STATE_RESEND_S; their worst gap (the re-send plus the timer that keeps the
+    state alive while a read blocks) stays below half of STATE_STALE_S, so a living owner never reads `closed`."""
+    resend = _owner_constant(owner, 'STATE_RESEND_S')
+    timer = _owner_constant(owner, 'STATE_TIMER_S')
+    assert resend == SC.OWNER_STATE_RESEND_S
+    assert SC.STATE_STALE_S >= 2 * (resend + timer)
+
+
 def test_a_node_that_cannot_count_publishers_keeps_the_state_as_it_came(kit):
     _spin(kit, lambda: kit.state(_STREAMING), None)
     assert kit.cam.camera_state()['state'] == 'streaming'
@@ -740,6 +781,9 @@ def test_the_shipped_numbers_are_the_ones_spec_40_chose():
     assert SC.SPIN_TIMEOUT_S == 0.1
     assert SC.STATE_MAX_BYTES == 4096
     assert SC.STATEMENT_VERSION == 1
+    # release 2.41.12: the owners' re-send, and the silence after which their state reads `closed`
+    assert SC.OWNER_STATE_RESEND_S == 1.0
+    assert SC.STATE_STALE_S == 5.0
 
 
 def test_the_studio_camera_never_touches_the_communicator():

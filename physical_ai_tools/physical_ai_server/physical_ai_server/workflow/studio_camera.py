@@ -22,9 +22,14 @@ runs on fakes in the tests.
 * THE CAMERA STATE FOLLOWS ITS OWNER (release 2.41.12): the state is latched,
   so after the arm container stopped its last ``streaming`` stood with nobody
   behind it. ``camera_state()`` reads ``closed`` while the studio picture has
-  no publisher, and after a publisher (re)appears until its owner states the
-  camera again; every change of what it reads is told at once to the
-  listeners (``add_state_listener``), which the calibration service publishes.
+  no publisher, after a publisher (re)appears until its owner states the
+  camera again, and when no state came for ``STATE_STALE_S`` (a killed
+  container's DDS participant lingers until its lease expires, so its
+  publisher may still be counted); every change of what it reads is told at
+  once to the listeners (``add_state_listener``), which the calibration
+  service publishes. Both owners re-send their state at least every
+  ``OWNER_STATE_RESEND_S``, which bounds how long a returning owner reads
+  ``closed`` (pinned to both owners by test).
 * The picture is subscribed only while it is wanted: between ``hold()`` and
   ``release()`` (a real program run, an arm check), and after a frame request
   until ``IDLE_RELEASE_S`` after the last one. The first request after a
@@ -62,6 +67,12 @@ PROFILE_TOWER = 'tower_v1'
 STATEMENT_VERSION = 1
 
 IDLE_RELEASE_S = 10.0       # a requested picture is unsubscribed this long after the last request
+# The camera's owner re-sends its state at least this often (camera_bridge.STATE_RESEND_S on Windows,
+# scene_camera_node.STATE_RESEND_S on the Pi; test_studio_camera.py holds them equal).
+OWNER_STATE_RESEND_S = 1.0
+# No state for this long: its owner is gone and the state reads `closed`. The owners' worst gap is their re-send
+# plus the timer that keeps the state alive while a read blocks (1.5 s); this is more than twice that.
+STATE_STALE_S = 5.0
 FIRST_FRAME_WAIT_S = 2.0    # a request waits this long after a (re)subscription for its first frame
 WAIT_POLL_S = 0.02
 SPIN_TIMEOUT_S = 0.1
@@ -178,6 +189,7 @@ class StudioCamera:
         self._publishers = None
         self._state_seq = 0
         self._state_seq_at_owner = 0
+        self._state_at = None
         self._listeners = []
         self._told = None
         self._listener_logged = False
@@ -380,13 +392,20 @@ class StudioCamera:
         with self._lock:
             self._state = state
             self._state_seq += 1
+            self._state_at = self._clock()
             if state.get('profile') == PROFILE_TOWER:
                 self._tower = _tower_ids(state)
 
     def _owned_locked(self):
-        """True when the latest state has its owner behind it: the picture
-        has a publisher that stated the camera since it (re)appeared, or the
-        publishers were never counted."""
+        """True when the latest state has its owner behind it: it came within
+        ``STATE_STALE_S``, and the picture has a publisher that stated the
+        camera since it (re)appeared (or the publishers were never counted).
+        A returning owner reads ``closed`` until its next state message, which
+        both owners send at least every ``OWNER_STATE_RESEND_S``: the latched
+        state can arrive before discovery shows the studio publisher, and the
+        bound holds only while that cadence does."""
+        if self._state_at is None or self._clock() - self._state_at > STATE_STALE_S:
+            return False
         if self._publishers is None:
             return True
         return self._publishers > 0 and self._state_seq > self._state_seq_at_owner

@@ -1475,8 +1475,10 @@
     "robotis_ai_setup/gui/requirements*",
     "robotis_ai_setup/tests/tools/**",
     "native/ci/**",
+    "native/engine/**",
     "native/packaging/**",
     "native/tests/**",
+    "physical_ai_tools/physical_ai_manager/src/__tests__/wireInventory.test.js",
     ".gitattributes",
     "physical_ai_tools/physical_ai_manager/scripts/railway-deploy.sh",
     "physical_ai_tools/physical_ai_server/test/child_path.py",
@@ -1515,6 +1517,7 @@
     "2e2a4da9e7c6fd06",
     "8ae9c0fe74bdb906",
     "ef851fb882dba5c5",
+    "1ebb954b89e218f2",
     "6dd2619882b385e0",
     "e2e9edcc1556d565",
     "7786c20b410cca7e",
@@ -2489,6 +2492,22 @@
     ".claude/rules/studio-mode-arbiter.md: paths removed ['physical_ai_tools/physical_ai_manager/src/components/Workshop/blocks/motion.js']",
     ".claude/rules/studio-perception-replay.md: paths removed ['physical_ai_tools/physical_ai_manager/src/components/Workshop/blocks/motion.js']",
     ".claude/rules/studio-simulation.md: paths removed ['physical_ai_tools/physical_ai_manager/src/components/Workshop/blocks/motion.js']"
+   ]
+  },
+  {
+   "date": "2026-12-13",
+   "reason": "C4-02 fix round 2: the wire inventory checks one truth (native/engine/wire_manifest.json) from both sides; React's half is a real parser and scope analyser in react-tests",
+   "changes": [
+    ".claude/rules/rule-6-ci-cd-pipeline.md: paths added ['native/engine/**', 'physical_ai_tools/physical_ai_manager/src/__tests__/wireInventory.test.js']",
+    ".claude/rules/rule-6-ci-cd-pipeline.md: 0 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-13",
+   "reason": "C4-03 on C4-02's fix round 2 head (35490584)",
+   "changes": [
+    ".claude/rules/rule-6-ci-cd-pipeline.md: paths added ['native/engine/**', 'physical_ai_tools/physical_ai_manager/src/__tests__/wireInventory.test.js']",
+    ".claude/rules/rule-6-ci-cd-pipeline.md: 0 line(s) removed or changed, 1 added or changed (see git diff)"
    ]
   }
  ]

@@ -1,3 +1,8 @@
+# Copyright 2026 Sven Danil Borodun (EduBotics). All rights reserved.
+#
+# Proprietary and confidential. Licensed under the EduBotics End-User
+# Licence Agreement; see LICENSE at the repository root.
+
 """The record tick with the slot sampler (Aufnahme 2.0 round 5, spec §3.3, §6).
 
 ``physical_ai_server.py`` imports rclpy and cannot be imported here, so the tick
@@ -13,8 +18,9 @@ test_record_timer_finishing idiom). Covers:
   handed to the DataManager after every frame, and its German C5 warning rides
   only the tick that committed the take and only when no other warning waits;
 * R5-2 rule 1: a required source silent >= SOURCE_STOPPED_S ends the session,
-  judged only on an ON-TIME tick in warm-up/run/reset; rule 3: the data-gate
-  timeout once a dataset exists ends it the same way.
+  judged only on an ON-TIME tick in warm-up/run/reset, a late interval never
+  counted as silence; rule 3: the data-gate timeout once a dataset exists ends
+  it the same way.
 """
 
 from __future__ import annotations
@@ -523,6 +529,112 @@ def test_saving_is_not_judged():
     _with_stopped_camera(node)
     node.tick()
     assert dm.source_stops == []
+
+
+def _deliver_all(node, last):
+    node.communicator.counters = [
+        {'id': 'camera:scene', 'kind': 'camera', 'name': 'scene', 'last_mono': last},
+        {'id': 'follower:follower', 'kind': 'follower', 'name': 'follower', 'last_mono': last},
+        {'id': 'leader:leader', 'kind': 'leader', 'name': 'leader', 'last_mono': last},
+    ]
+
+
+def _record_one_second(node):
+    for _ in range(30):                              # every source delivers before each tick
+        _deliver_all(node, _Clock.t + 1 / 30)
+        node.tick()
+
+
+def test_a_process_stall_never_ends_a_recording_whose_sources_deliver():
+    """After a stall of this process rcl fires the missed record timer once, late, then at its next
+    grid point, which may be well under a millisecond later; when the sensor thread delivers the
+    burst that waited in DDS only after both ticks ran, every source still looks 2.5 s silent on an
+    ON-TIME tick. A late interval is subtracted from every source's silence, so it never counts."""
+    dm, node = _running(n_target=1000, scripts=[[]] * 200)
+    _record_one_second(node)
+    _deliver_all(node, _Clock.t)
+    node.tick(dt=2.5)                                # the late tick: judges nothing
+    node.tick(dt=0.0006)                             # the next grid point: on time, before the burst
+    _deliver_all(node, _Clock.t)                     # the burst
+    _record_one_second(node)
+    assert dm.source_stops == []
+
+
+@pytest.mark.parametrize('index,kind,name', [(0, 'camera', 'scene'), (1, 'follower', 'follower'),
+                                             (2, 'leader', 'leader')])
+def test_a_source_that_really_stops_ends_the_session_2_s_after_its_last_message(index, kind, name):
+    """On on-time ticks the silence is exactly the time since the last message: the trigger lands
+    at most one tick after 2 s, as before the late-interval rule. With the official discard of the
+    running take behind it (DataManager.end_for_source_stop, measured 1.04 s) that keeps the owner's
+    bound of 3.5 s after the source's last message (round 7)."""
+    dm, node = _running(n_target=1000, scripts=[[]] * 200)
+    _record_one_second(node)
+    last = _Clock.t
+    t_end = None
+    for _ in range(90):
+        for k, counter in enumerate(node.communicator.counters):
+            if k != index:
+                counter['last_mono'] = _Clock.t + 1 / 30
+        node.tick()
+        if dm.source_stops:
+            t_end = _Clock.t
+            break
+    assert dm.source_stops == [record_texts_de.source_stop_de(kind, name, take_dropped=True)]
+    assert 2.0 <= t_end - last <= 2.0 + 1 / 30 + 1e-6
+
+
+def test_exactly_2_s_of_silence_ends_the_session_and_a_tick_less_does_not():
+    dm, node = _running(n_target=1000, scripts=[[]] * 100)
+    _deliver_all(node, 1000.0)                       # the camera's last message
+    for k in range(64):                              # 1/32 s steps land on 1002.0 exactly
+        node.communicator.counters[1]['last_mono'] = _Clock.t + 1 / 32
+        node.communicator.counters[2]['last_mono'] = _Clock.t + 1 / 32
+        node.tick(dt=1 / 32)
+        assert dm.source_stops == ([] if k < 63 else [record_texts_de.source_stop_de(
+            'camera', 'scene', take_dropped=True)]), (k, _Clock.t)
+    assert _Clock.t == 1002.0
+
+
+def test_a_last_message_inside_a_late_interval_leaves_only_the_rest_unseen():
+    """A source whose last message lands inside a late interval: only the late span AFTER that
+    message is unseen, so the session ends 2 on-time seconds after the late tick, never later."""
+    dm, node = _running(n_target=1000, scripts=[[]] * 300)
+    _record_one_second(node)
+    previous = _Clock.t
+    _deliver_all(node, previous + 2.5)               # follower and leader deliver up to the late tick
+    node.communicator.counters[0]['last_mono'] = previous + 1.0    # the camera's last, mid-interval
+    node.tick(dt=2.5)
+    late = _Clock.t
+    t_end = None
+    for _ in range(120):
+        node.communicator.counters[1]['last_mono'] = _Clock.t + 1 / 30
+        node.communicator.counters[2]['last_mono'] = _Clock.t + 1 / 30
+        node.tick()
+        if dm.source_stops:
+            t_end = _Clock.t
+            break
+    assert t_end is not None and 2.0 <= t_end - late <= 2.0 + 1 / 30 + 1e-6
+
+
+def test_after_a_stall_a_later_stop_counts_from_its_own_last_message():
+    """What a stall left unseen belongs to the message before it: a new message starts the count
+    afresh, so a source that stops after the stall ends the session 2 s after ITS last message."""
+    dm, node = _running(n_target=1000, scripts=[[]] * 200)
+    _record_one_second(node)
+    _deliver_all(node, _Clock.t)
+    node.tick(dt=2.5)
+    _deliver_all(node, _Clock.t)
+    _record_one_second(node)
+    last = _Clock.t
+    t_end = None
+    for _ in range(90):
+        node.communicator.counters[1]['last_mono'] = _Clock.t + 1 / 30
+        node.communicator.counters[2]['last_mono'] = _Clock.t + 1 / 30
+        node.tick()
+        if dm.source_stops:
+            t_end = _Clock.t
+            break
+    assert t_end is not None and 2.0 <= t_end - last <= 2.0 + 1 / 30 + 1e-6
 
 
 def test_a_short_silence_is_not_a_stop():

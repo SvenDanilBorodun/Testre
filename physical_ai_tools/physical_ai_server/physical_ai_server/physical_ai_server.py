@@ -1626,6 +1626,7 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
         self._take_open = False
         self._take_commits = 0
         self._last_record_tick_mono = None
+        self._record_unseen = {}
         self._record_fps = float(getattr(task_info, 'fps', 0) or 0)
         if self.operation_mode == 'collection' and self._record_fps > 0:
             cameras = list(self.communicator.camera_topic_msgs.keys())
@@ -2003,10 +2004,10 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
     def _record_tick_on_time(self, now) -> bool:
         """R5-2: is this tick ON TIME (started at most ON_TIME_TICK_PERIODS
         periods after the previous record tick)? Only on-time ticks judge a
-        stopped source, so a stall of this process (a VM hiccup, a long
-        callback) is never mistaken for a silent source: by the next tick the
-        sensor thread has refreshed the ages, while a real death keeps them
-        growing."""
+        stopped source, and the span of a late interval never counts as
+        silence (_stopped_required_source), so a stall of this process (a VM
+        hiccup, a long callback) is never mistaken for a silent source, even
+        when the next tick comes before the sensor thread refreshed the ages."""
         previous = getattr(self, '_last_record_tick_mono', None)
         self._last_record_tick_mono = now
         fps = float(getattr(self, '_record_fps', 0) or 0)
@@ -2032,20 +2033,34 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
                 self.get_logger().error(f'slot sampler failed: {e!r}')
             return None
 
-    def _stopped_required_source(self, now):
+    def _stopped_required_source(self, now, previous_tick, on_time):
         """(kind, name) of the required source silent longest, when that is
         at least signal_status.SOURCE_STOPPED_S (by server-side arrival); else
-        None. Required = every registered camera, follower and leader."""
+        None. Required = every registered camera, follower and leader. Called
+        on EVERY record tick and judged only on an on-time one: the span of a
+        late interval (this process stood still) is subtracted from each
+        source's silence, so a stall never fakes a stop, even when rcl's next
+        tick runs on time before the sensor thread delivered the burst that
+        waited in DDS (R5-2)."""
+        unseen = getattr(self, '_record_unseen', None)
+        if unseen is None:
+            unseen = self._record_unseen = {}
         stopped = None
         for counter in self.communicator.source_counters():
             kind = counter.get('kind')
             last = counter.get('last_mono')
             if kind not in ('camera', 'follower', 'leader') or last is None:
                 continue
-            age = now - float(last)
-            if age >= signal_status.SOURCE_STOPPED_S and (
-                    stopped is None or age > stopped[2]):
-                stopped = (kind, counter.get('name'), age)
+            key = (kind, counter.get('name'))
+            entry = unseen.get(key)
+            if entry is None or entry[0] != last:            # a new message: nothing unseen yet
+                entry = unseen[key] = [last, 0.0]
+            if previous_tick is not None and not on_time:
+                entry[1] += max(0.0, now - max(previous_tick, float(last)))
+            silent = now - float(last) - entry[1]
+            if on_time and silent >= signal_status.SOURCE_STOPPED_S and (
+                    stopped is None or silent > stopped[2]):
+                stopped = (kind, counter.get('name'), silent)
         return None if stopped is None else stopped[:2]
 
     def _missing_source_name(self, kind):
@@ -2185,7 +2200,10 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
         if data_manager is None:
             return
         tick_mono = time.monotonic()
+        previous_tick = getattr(self, '_last_record_tick_mono', None)
         on_time = self._record_tick_on_time(tick_mono)
+        # R5-2: every tick, so a late interval is subtracted before any on-time tick judges.
+        stopped = self._stopped_required_source(tick_mono, previous_tick, on_time)
         decisions = self._decide_due_slots(tick_mono)
         error_msg = ''
         source_stop = None
@@ -2330,11 +2348,11 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
 
                 # R5-2 rule 1: a required source silent for SOURCE_STOPPED_S
                 # ends the session like „Beenden“ — judged only on an on-time
-                # tick, only in warm-up/run/reset. The end lands ≤ 3.5 s after
-                # the source fell silent (owner bound; 2 s + the ~1 s discard).
+                # tick (``stopped``, above), only in warm-up/run/reset. The end
+                # lands ≤ 3.5 s after the source fell silent (owner bound; 2 s +
+                # the ~1 s discard).
                 current = data_manager.get_status()
                 if on_time and current in ('warmup', 'run', 'reset'):
-                    stopped = self._stopped_required_source(tick_mono)
                     if stopped is not None and data_manager.end_for_source_stop(
                             record_texts_de.source_stop_de(
                                 stopped[0], stopped[1], take_dropped=current == 'run')):
@@ -2738,7 +2756,7 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
                 on_time_s=ON_TIME_TICK_PERIODS / float(run.task_info.fps))
         # Owner decision 2026-12-13: the arrival of each watched source's last NEW message (the
         # subscription callbacks', on the sensor thread) decides; a cached message proves nothing.
-        fresh, run.stale_source, stopped = run.sources.step(
+        fresh, stale, stopped = run.sources.step(
             now, {(c['kind'], c['name']): c['new_mono'] for c in self.communicator.source_counters()})
         if stopped is not None:                 # silent SOURCE_STOPPED_S: ends like „Stoppen“
             kind, name = stopped
@@ -2748,22 +2766,23 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
             self._end_inference(cloud_texts_de.source_stopped_de(
                 kind, record_texts_de.source_subject_de(kind, name)), end_reason='robot_error')
             return
-        if (run.stale_source is not None) != run.withholding:   # logged on change only
-            run.withholding = run.stale_source is not None
+        if (stale is not None) != run.withholding:   # logged on change only
+            run.withholding = stale is not None
             if run.withholding:
-                kind, name = run.stale_source
-                self.get_logger().info(f'Cloud inference: no new observation, {kind} {name!r} sent no '
-                                       f'new message for {cloud_schedule.SOURCE_FRESH_S} s')
+                self.get_logger().info(f'Cloud inference: no new observation, {stale[0]} {stale[1]!r} sent '
+                                       f'no new message for {cloud_schedule.SOURCE_FRESH_S} s')
             else:
                 self.get_logger().info('Cloud inference: observations resume')
         camera_msgs, follower_msgs, _ = self.communicator.get_latest_data()   # each camera's newest frame; no decode
-        data_ready = (fresh and camera_msgs is not None and follower_msgs is not None
+        data_ready = (camera_msgs is not None and follower_msgs is not None
                       and all(camera_msgs.get(n) is not None for n in run.policy['expected_cameras'])
                       and all(v is not None for v in follower_msgs.values()))
         run.data_ever_ready = run.data_ever_ready or data_ready
         if data_ready:
             run.last_data_ready_at = now
-        r = run.schedule.step(now, run.client.take_chunks(), data_ready)   # chunks may carry None (M1)
+        # R-13 and F-7 below judge a source with NOTHING cached; one that delivered and fell silent
+        # is SourceWatch's alone (on-time ticks only), so a stall never makes them blame it.
+        r = run.schedule.step(now, run.client.take_chunks(), data_ready and fresh)   # chunks may carry None (M1)
         if r.end == 'loading_timeout' and not run.data_ever_ready:        # R-13: the robot never had data
             self._end_inference(
                 cloud_texts_de.no_data_de(self._cloud_missing_source(run, camera_msgs, follower_msgs)),
@@ -2803,15 +2822,12 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
     def _cloud_missing_source(self, run, camera_msgs, follower_msgs):
         """F-7 / R-13: which robot source is missing. Reads the Communicator's per-camera cache
         (every CONFIGURED camera), never ``camera_msgs``: get_latest_data returns (None, None,
-        None) as soon as ANY configured camera — also one the model does not use — has nothing.
-        With every cache filled, the watched source that sends nothing new (SourceWatch)."""
+        None) as soon as ANY configured camera — also one the model does not use — has nothing."""
         cams = getattr(self.communicator, 'camera_topic_msgs', None) or {}
         expected = list(run.policy['expected_cameras']) if run.policy else []
         for name in expected + [n for n in cams if n not in expected]:
             if name in cams and cams[name] is None:
                 return f'Kamera „{name}“'
-        if run.stale_source is not None and run.stale_source[0] == 'camera':
-            return f'Kamera „{run.stale_source[1]}“'
         return 'Der Follower-Arm'
 
     def _cloud_preflight(self, run, ready):
@@ -8047,7 +8063,6 @@ class _CloudRun:
         self.max_end_in_s = None
         self.last_holding = True
         self.sources = None                # cloud_schedule.SourceWatch, built with the schedule
-        self.stale_source = None           # (kind, name) delivering nothing new beyond SOURCE_FRESH_S
         self.withholding = False           # observations withheld for a stale source (logged on change)
         self.stale_camera = None           # the FIRST frozen expected camera, or None
         self.camera_pictures = {}          # expected camera -> (JPEG bytes, time they last changed)

@@ -1221,17 +1221,18 @@ def test_stall_with_robot_data_missing_names_the_source():
     assert end_status(node) == cloud_texts_de.no_data_de('Der Follower-Arm')
 
 
-def test_a_stall_with_a_stale_camera_names_that_camera():
-    """F-7 with every cache filled: the camera that sends nothing new (SourceWatch) is named. Here
-    the ticks are 0.5 s apart (never on time), so the 2 s end never judges and the 15 s stall ends."""
+def test_a_stall_with_every_cache_filled_never_blames_a_source():
+    """F-7 names only a source with NOTHING cached (its trigger before 2.41.12). A camera that sends
+    nothing new is SourceWatch's and judged only on on-time ticks; here every tick is 0.5 s late,
+    so nothing proves it silent and the 15 s stall ends the run with its own sentence."""
     node, c = running_node()
     t0 = node.communicator.last_new['camera:scene'] = CLOCK.t
     while node._cloud_run is not None and CLOCK.t - t0 < 20.0:
         answer_all(c)
         tick(node, dt=0.5)
     assert node._cloud_run is None
-    assert end_status(node) == cloud_texts_de.no_data_de('Kamera „scene“')
-    assert c.closed[0][0] == 'robot_error'
+    assert end_status(node) == cloud_texts_de.stall_de(15.0)
+    assert c.closed[0][0] == 'stall'
 
 
 def test_missing_source_when_get_latest_data_is_none():

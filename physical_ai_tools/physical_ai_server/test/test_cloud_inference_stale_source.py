@@ -83,6 +83,18 @@ class FollowerMsg:
         self.header = _header(stamp_s)
 
 
+class TimedLog(base.Log):
+    """The node's logger, with each line's time (what a ROS log line is stamped with)."""
+
+    def __init__(self):
+        super().__init__()
+        self.times = []
+
+    def _add(self, level, m):
+        self.times.append(CLOCK.t)
+        super()._add(level, m)
+
+
 def _real_communicator(cams):
     params = {'camera_topic_list': [f'{c}:/{c}/image_raw/compressed' for c in cams],
               'joint_topic_list': ['follower:/joint_states', 'leader:/leader/joint_trajectory'],
@@ -129,6 +141,7 @@ class Rig:
 
     def __init__(self, cams=CAMS, policy_cams=CAMS, limits=None):
         self.node = base.Node(cams=cams)
+        self.node.log = TimedLog()
         self.comm = _real_communicator(cams)
         self.node.communicator = self.comm
         self.cams = cams
@@ -279,6 +292,10 @@ class Rig:
     def log(self, needle):
         return [m for _, m in self.node.log.lines if needle in m]
 
+    def log_time(self, needle):
+        """When the first log line holding ``needle`` was written (the ROS log stamp)."""
+        return next(t for t, (_, m) in zip(self.node.log.times, self.node.log.lines) if needle in m)
+
 
 def _running(**kw):
     CLOCK.t = 1000.0
@@ -318,11 +335,38 @@ def test_a_stopped_source_gets_no_new_observation_and_ends_the_run(source):
     assert base.end_status(rig.node) == SENTENCE[source]
     assert base._state(rig.node)['end_text_de'] == SENTENCE[source]
     assert rig.client.closed[0][0] == 'robot_error'
-    assert rig.actions_in(rig.ended_at, math.inf) == []        # the arm holds its last pose
+    # the arm holds its last pose: nothing published or offered in the ending tick or after it
+    assert [t for t, _ in rig.comm.actions if t >= rig.ended_at] == []
+    assert [t for t in rig.offer_times if t >= rig.ended_at] == []
     kind = 'follower' if source == 'follower' else 'camera'
     assert rig.log(f"Cloud inference ended: {kind} '{source}' sent no new message for 2 s")
     assert rig.log(f"Cloud inference: no new observation, {kind} '{source}' sent no new message for 0.5 s")
     assert rig.log('Cloud inference ended (robot_error)')
+    # the acceptance sheet's exact bar (rows C1/C2): the two log lines 1.5 s ± 0.05 s apart
+    apart = rig.log_time('Cloud inference ended:') - rig.log_time('no new observation')
+    assert abs(apart - 1.5) <= 0.05, apart
+
+
+def test_a_camera_that_stopped_while_the_gpu_loaded_ends_the_run_2_s_after_ready():
+    """A source counts from the run's START: a camera that delivered after the start and fell
+    silent before the cloud answered ready has stopped; the 2 s are counted from the first tick
+    that judges (ready), since nothing before it was watched on time."""
+    CLOCK.t = 1000.0
+    rig = Rig().start()
+    rig.client.ready = None                          # the GPU is still loading
+    rig.silent['gripper'] = (CLOCK.t + 0.5, math.inf)
+    rig.run_until(CLOCK.t + 3.0)
+    assert rig.ended_at is None
+    last = rig.last_new_arrival('gripper')
+    assert rig.node._cloud_run.started < last < CLOCK.t - 2.0
+    rig.client.ready = (rig.policy, rig.limits)
+    t_set = CLOCK.t
+    rig.run_until(CLOCK.t + 3.0)
+    t_ready = min(t for t in rig.tick_times if t > t_set)
+    assert rig.ended_at is not None
+    assert 2.0 <= rig.ended_at - t_ready <= 2.0 + 1.0 / FPS + 1e-6
+    assert base.end_status(rig.node) == SENTENCE['gripper']
+    assert rig.offer_times == []                     # never observed from the old picture
 
 
 def test_a_camera_silent_0_4_s_changes_nothing():
@@ -392,6 +436,7 @@ def test_a_source_resending_its_last_message_under_the_old_stamp_has_stopped(sou
     assert rig.offers_in(new + 0.5, math.inf) == []
     assert rig.ended_at is not None and 2.0 <= rig.ended_at - new <= 2.0 + 1.0 / FPS + 1e-6
     assert base.end_status(rig.node) == SENTENCE[source]
+    assert [t for t, _ in rig.comm.actions if t >= rig.ended_at] == []
     assert rig.last_new_arrival(source) == new
     assert rig.last_arrival(source) >= rig.ended_at - 1.0 / CAM_HZ - 1e-6   # it kept arriving
 
@@ -475,6 +520,21 @@ def test_a_death_inside_a_busy_default_group_ends_two_on_time_seconds_later():
     assert base.end_status(rig.node) == SENTENCE['gripper']
 
 
+def test_a_last_frame_inside_a_busy_default_group_leaves_only_the_rest_unseen():
+    """The camera's last frame arrives in the middle of a 2.5 s busy default group: only the part
+    of that late interval AFTER the frame is unseen, so the run ends 2 on-time seconds after the
+    group frees, never later."""
+    rig = _running()
+    t_s = CLOCK.t
+    rig.silent['gripper'] = (t_s + 1.0, math.inf)
+    rig.block(t_s, t_s + 2.5)
+    rig.run_until(t_s + 6.0)
+    last = rig.last_arrival('gripper')
+    assert t_s + 0.9 < last < t_s + 1.0
+    assert rig.ended_at is not None
+    assert 2.0 <= rig.ended_at - (t_s + 2.5004) <= 2.0 + 1.0 / FPS + 1e-6
+
+
 @pytest.mark.parametrize('race', [False, True])
 def test_a_process_stall_with_a_late_burst_never_ends_the_run(race):
     """Nothing runs for 2.5 s; every source's messages wait in DDS and arrive in one burst. With
@@ -493,6 +553,22 @@ def test_a_process_stall_with_a_late_burst_never_ends_the_run(race):
     else:
         assert after[0] > burst
     _still_running(rig, t_s + 3.0, t_s + 6.0)
+
+
+@pytest.mark.parametrize('race', [False, True])
+def test_a_stall_longer_than_the_stall_rule_ends_with_the_stall_sentence_never_blaming_a_source(race):
+    """The whole process stands still 16 s (the request in flight is lost meanwhile). The first tick
+    after it ends the run by the 15 s stall rule, as before 2.41.12 — with the stall sentence and
+    the reason 'stall', never a camera that was delivering all along, even when that tick runs
+    before the burst that waited in DDS (F-7 names only a source with nothing cached)."""
+    rig = _running()
+    t_s = CLOCK.t
+    rig.answered = set(range(10 ** 5))               # the cloud answers nothing from here on
+    rig.block(t_s, t_s + 16.0, stall=True, race=race)
+    rig.run_until(t_s + 20.0)
+    assert rig.ended_at == t_s + 16.0004             # the late tick
+    assert rig.client.closed[0][0] == 'stall'
+    assert base.end_status(rig.node) == base.cloud_texts_de.stall_de(15.0)
 
 
 def test_a_camera_reopen_back_within_2_s_never_ends_the_run():

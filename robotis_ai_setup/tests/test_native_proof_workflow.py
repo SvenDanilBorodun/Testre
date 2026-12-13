@@ -28,6 +28,7 @@ the owner's, OWNER-CI-EDIT). This module pins (acceptance 6):
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import shlex
@@ -51,6 +52,7 @@ CI = WF / "ci.yml"
 RUNNER = REPO / "native" / "ci" / "run_proof_as_standard_user.ps1"
 PREPARE = REPO / "native" / "ci" / "prepare_windows_leg.ps1"
 STAGE = REPO / "native" / "packaging" / "stage_base.ps1"
+PROBE = REPO / "native" / "ci" / "probe_stage.py"
 PROOF_CALL = "./.github/workflows/native-proof.yml"
 
 JOBS = ["changes", "native-linux", "native-windows"]
@@ -517,7 +519,7 @@ class TheRunnerKeepsItsCredentials(unittest.TestCase):
     def test_every_value_reaches_the_launcher_checked(self):
         text = RUNNER.read_text(encoding="utf-8-sig")
         self.assertIn("Assert-CmdSafe '-Environment' $pair", text)
-        self.assertIn("foreach ($value in @($Python, $WorkingDirectory, $Log, $Work) + $Arguments) "
+        self.assertIn("foreach ($value in @($Python, $WorkingDirectory, $Log, $Work, $ProbeScript) + $Arguments) "
                       "{ Assert-CmdSafe 'an argument' $value }", text)
         self.assertIn("'-I', '-X', 'utf8'", text, "the base runs isolated, its output as UTF-8")
 
@@ -526,7 +528,275 @@ class TheRunnerKeepsItsCredentials(unittest.TestCase):
         self.assertIn("/inheritance:r", prepare)
         self.assertIn("S-1-5-32-545", prepare)
         self.assertNotIn("/inheritance:r", RUNNER.read_text(encoding="utf-8-sig"))
-        self.assertNotIn("icacls", STAGE.read_text(encoding="utf-8-sig"))
+        # The stage sets no ACE of its own: its one icacls call hands every site back to the root's
+        # inheritance (TheStageResetsEverySiteItFills).
+        stage = "\n".join(line for _n, line in _code_lines(STAGE))
+        self.assertEqual(re.findall(r"^\s*&?\s*icacls\b.*$", stage, re.M),
+                         ['    & icacls.exe $Target /reset /T /Q | ForEach-Object { Say "icacls: $_" }'])
+        for forbidden in ("/grant", "/deny", "/inheritance", "/setowner", "/restore", "Set-Acl", "SetAccessControl"):
+            self.assertNotIn(forbidden, stage)
+
+
+def _find_pwsh() -> str | None:
+    explicit = os.environ.get("EDUBOTICS_PWSH")
+    if explicit:
+        return explicit if os.path.isfile(explicit) else None
+    return shutil.which("pwsh")
+
+
+# Loads functions out of a script by its PowerShell AST and runs them under test, never the
+# script's own top level (which needs an elevated Windows).
+_PS_HARNESS_HEAD = r'''
+param([string]$Script, [string]$Data, [string]$Out)
+$ErrorActionPreference = 'Continue'
+Set-StrictMode -Version 2.0
+$parseErrors = $null
+$ast = [System.Management.Automation.Language.Parser]::ParseFile($Script, [ref]$null, [ref]$parseErrors)
+if (@($parseErrors).Count -gt 0) { throw "$Script does not parse" }
+function Get-ScriptFunction([string]$Name) {
+    $found = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $Name }.GetNewClosure(), $true)
+    if ($null -eq $found) { throw "no function $Name in $Script" }
+    return [scriptblock]::Create($found.Extent.Text)
+}
+$d = Get-Content -Raw -LiteralPath $Data | ConvertFrom-Json
+'''
+
+
+class _PwshCase(unittest.TestCase):
+    """Runs a script's own functions under pwsh: skipped where there is none, FAILED on a GitHub
+    runner without one (ubuntu-latest ships PowerShell 7; the executed fence must not evaporate)."""
+
+    def setUp(self):
+        self.pwsh = _find_pwsh()
+        if self.pwsh is None:
+            if os.environ.get("GITHUB_ACTIONS") == "true":
+                self.fail("no pwsh on this GitHub runner: the stage's and the launcher's fences cannot run")
+            self.skipTest("pwsh not installed (set EDUBOTICS_PWSH to a pwsh binary)")
+        self.tmp = Path(tempfile.mkdtemp(prefix="native-proof-ps-"))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+
+    def _run_ps(self, script: Path, body: str, data: dict, env: dict | None = None) -> Path:
+        harness = self.tmp / "harness.ps1"
+        harness.write_text(_PS_HARNESS_HEAD + body, encoding="utf-8")
+        data_path, out = self.tmp / "data.json", self.tmp / "out.txt"
+        data_path.write_text(json.dumps(data), encoding="utf-8")
+        result = subprocess.run([self.pwsh, "-NoProfile", "-NonInteractive", "-File", str(harness), str(script),
+                                 str(data_path), str(out)], capture_output=True, text=True, timeout=120,
+                                env={**os.environ, **(env or {})})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        return out
+
+
+class TheStageResetsEverySiteItFills(_PwshCase):
+    """stage_base.ps1's Install-Site, RUN with a stand-in pip and icacls (run 49098577330).
+
+    pip --target installs into tempfile.mkdtemp() and MOVES each package into the site; on Windows
+    mkdtemp's folder has a protected DACL for SYSTEM, Administrators and its owner alone, and a move
+    within one volume keeps it, so the standard user saw `site-test\\pytest` and could read nothing in
+    it: `No module named pytest.__main__; 'pytest' is a package and cannot be directly executed`. Every
+    site must go back to inheriting the stage's ACL, right after pip filled it."""
+
+    BODY = r'''
+. (Get-ScriptFunction 'Say')
+. (Get-ScriptFunction 'Install-Site')
+$global:calls = New-Object System.Collections.Generic.List[string]
+function fake-python { $global:calls.Add('python ' + ($args -join ' ')); $global:LASTEXITCODE = [int]$env:FAKE_PIP_EXIT }
+function icacls.exe { $global:calls.Add('icacls ' + ($args -join ' ')); 'Successfully processed 3 files; Failed processing 0 files'; $global:LASTEXITCODE = [int]$env:FAKE_ICACLS_EXIT }
+$threw = ''
+try { Install-Site 'fake-python' ([string]$d.lock) ([string]$d.target) } catch { $threw = $_.Exception.Message }
+[IO.File]::WriteAllText($Out, (@{ threw = $threw; calls = @($global:calls) } | ConvertTo-Json -Depth 3))
+'''
+
+    def _install(self, pip_exit: int, icacls_exit: int) -> dict:
+        lock = self.tmp / "requirements-test.win.lock"
+        lock.write_text("pytest==9.2.0\n", encoding="utf-8")
+        data = {"lock": str(lock), "target": r"C:\ebproof\stage\site-test"}
+        out = self._run_ps(STAGE, self.BODY, data, env={"FAKE_PIP_EXIT": str(pip_exit), "FAKE_ICACLS_EXIT": str(icacls_exit)})
+        return json.loads(out.read_text(encoding="utf-8-sig"))
+
+    def test_every_site_inherits_again_right_after_pip_filled_it(self):
+        result = self._install(0, 0)
+        self.assertEqual(result["threw"], "")
+        self.assertEqual(len(result["calls"]), 2, f"pip, then the reset: {result['calls']}")
+        pip, reset = result["calls"]
+        self.assertIn(r"--target C:\ebproof\stage\site-test -r ", pip)
+        self.assertEqual(reset, r"icacls C:\ebproof\stage\site-test /reset /T /Q")
+
+    def test_a_reset_that_fails_stops_the_stage(self):
+        result = self._install(0, 5)
+        self.assertEqual(result["threw"], r"icacls could not reset the ACL of C:\ebproof\stage\site-test (5)")
+
+    def test_a_failed_pip_is_never_reset_over(self):
+        result = self._install(1, 0)
+        self.assertTrue(result["threw"].startswith("pip could not install "), result["threw"])
+        self.assertEqual(len(result["calls"]), 1, result["calls"])
+
+    def test_every_site_goes_through_install_site(self):
+        """A site filled by a pip call of its own would skip the reset."""
+        code = [line for _n, line in _code_lines(STAGE)]
+        self.assertEqual(sum("--target" in line for line in code), 1)
+        self.assertEqual(sum(re.search(r"\bInstall-Site \$python\b", line) is not None for line in code), 1)
+
+
+class TheLauncherProbesTheStageFirst(_PwshCase):
+    """run_proof_as_standard_user.ps1's Write-Launcher, RUN for each of the workflow's three calls:
+    native/ci/probe_stage.py runs first, with the command's own interpreter and flags, and the command
+    only when the probe passed (else exit 122, its report in the log)."""
+
+    BODY = r'''
+. (Get-ScriptFunction 'Assert-CmdSafe')
+. (Get-ScriptFunction 'Write-Launcher')
+$UserName = 'ebproof1'
+$ProbeScript = [string]$d.probe
+$Python = [string]$d.python
+$WorkingDirectory = [string]$d.cwd
+$Log = [string]$d.log
+[string[]]$Environment = @($d.environment)
+[string[]]$Arguments = @($d.arguments)
+Write-Launcher $Out
+'''
+    WORKSPACE = r"D:\a\Testre\Testre"
+    PROBE_PATH = WORKSPACE + r"\native\ci\probe_stage.py"
+
+    def _launcher(self, call: dict) -> list[str]:
+        workspace = lambda v: v.strip('"').replace("$env:GITHUB_WORKSPACE", self.WORKSPACE)  # noqa: E731
+        data = {"probe": self.PROBE_PATH, "python": call["Python"], "cwd": workspace(call["WorkingDirectory"]),
+                "log": call["Log"], "environment": call["Environment"], "arguments": call["Arguments"]}
+        return self._run_ps(RUNNER, self.BODY, data).read_text(encoding="utf-8").splitlines()
+
+    @staticmethod
+    def _words(line: str) -> list[str]:
+        return re.findall(r'"([^"]*)"', line.split(" 1>", 1)[0])
+
+    def test_each_call_probes_with_its_own_interpreter_before_the_command(self):
+        windows = _steps(_load(PROOF)["jobs"]["native-windows"])
+        for name in WINDOWS_RUNS:
+            call = _runner_call(windows[name]["run"])
+            with self.subTest(step=name):
+                lines = self._launcher(call)
+                probes = [i for i, ln in enumerate(lines) if "probe_stage.py" in ln]
+                self.assertEqual(len(probes), 1, f"one probe line in {lines}")
+                probe_at = probes[0]
+                command_at = len(lines) - 2
+                self.assertEqual(lines[probe_at - 1], "if errorlevel 1 exit /b 121")
+                self.assertEqual(lines[probe_at + 1], "if errorlevel 1 exit /b 122")
+                self.assertEqual(command_at, probe_at + 2)
+                self.assertEqual(lines[-1], "exit /b %ERRORLEVEL%")
+                probe, command = self._words(lines[probe_at]), self._words(lines[command_at])
+                self.assertEqual(probe[:4], [call["Python"], "-I", "-X", "utf8"])
+                self.assertEqual(command, [call["Python"], "-I", "-X", "utf8", *call["Arguments"]])
+                self.assertEqual(probe[4:], [self.PROBE_PATH, "--module", "pytest"])
+                # The probe starts the log, the command appends to it: one log holds both.
+                self.assertTrue(lines[probe_at].endswith(f' 1> "{call["Log"]}" 2>&1'), lines[probe_at])
+                self.assertTrue(lines[command_at].endswith(f' 1>> "{call["Log"]}" 2>&1'), lines[command_at])
+
+    def test_a_command_without_dash_m_is_probed_without_a_module(self):
+        lines = self._launcher({"Python": r"C:\ebproof\stage\python\python.exe", "WorkingDirectory": self.WORKSPACE,
+                                "Log": r"C:\ebproof\results\x.log", "Environment": ["EDUBOTICS_NATIVE_STACK=1"],
+                                "Arguments": ["native/tools/x.py", "-m"]})
+        probes = [ln for ln in lines if "probe_stage.py" in ln]
+        self.assertEqual(len(probes), 1, f"one probe line in {lines}")
+        probe = self._words(probes[0])
+        self.assertEqual(probe, [r"C:\ebproof\stage\python\python.exe", "-I", "-X", "utf8", self.PROBE_PATH])
+
+    def test_the_runner_names_the_probe_beside_itself_and_checks_it(self):
+        text = RUNNER.read_text(encoding="utf-8-sig")
+        self.assertIn("$ProbeScript = Join-Path $PSScriptRoot 'probe_stage.py'", text)
+        self.assertIn("foreach ($path in @($Python, $WorkingDirectory, $Work, $ProbeScript))", text)
+        self.assertTrue(PROBE.is_file())
+
+
+class TheStageProbe(unittest.TestCase):
+    """native/ci/probe_stage.py, RUN: what an account that cannot read part of the stage sees."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="native-proof-probe-"))
+        self.addCleanup(self._cleanup)
+
+    def _cleanup(self):
+        for root, dirs, files in os.walk(self.tmp):
+            for name in dirs + files:
+                try:
+                    os.chmod(os.path.join(root, name), 0o755)
+                except OSError:
+                    pass
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def _site(self, files: dict[str, str]) -> Path:
+        site = self.tmp / "site-test"
+        for rel, text in files.items():
+            path = site / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8")
+        site.mkdir(exist_ok=True)
+        return site
+
+    def _probe(self, paths: list[Path], module: str | None) -> subprocess.CompletedProcess:
+        # The probe's own function over the given paths, in a fresh isolated interpreter (so no import
+        # cache of this process is involved).
+        code = ("import importlib.util, sys; spec = importlib.util.spec_from_file_location('probe_stage', sys.argv[1]); "
+                "m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m); "
+                "sys.exit(m.probe(sys.argv[3:], sys.argv[2] or None))")
+        return subprocess.run([sys.executable, "-I", "-c", code, str(PROBE), module or "", *map(str, paths)],
+                              capture_output=True, text=True, timeout=120)
+
+    def _needs_permissions(self):
+        if sys.platform == "win32" or os.geteuid() == 0:
+            self.skipTest("a POSIX account that file modes bind (not root, not Windows)")
+
+    PYTEST = {"pytest/__init__.py": "", "pytest/__main__.py": "", "_pytest/__init__.py": "", "py.py": ""}
+
+    def test_a_readable_stage_passes_and_names_what_runs(self):
+        site = self._site(self.PYTEST)
+        result = self._probe([site, self.tmp / "missing"], "pytest")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn(f"-m pytest: runs {site / 'pytest' / '__main__.py'}", result.stdout)
+        self.assertIn(f"sys.path[0] {site}: 4 files", result.stdout)
+        self.assertIn("missing: not there", result.stdout)
+
+    def test_a_package_directory_it_cannot_read_is_named(self):
+        """Run 49098577330's state: the directory is listed in the site, its content is not readable."""
+        self._needs_permissions()
+        site = self._site(self.PYTEST)
+        os.chmod(site / "pytest", 0)
+        result = self._probe([site], "pytest")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn(f"cannot read {site / 'pytest'} (", result.stdout)
+        self.assertIn("FAILED: pytest is found only as a namespace package", result.stdout)
+
+    def test_a_file_it_cannot_open_is_named(self):
+        self._needs_permissions()
+        site = self._site(self.PYTEST)
+        os.chmod(site / "py.py", 0)
+        result = self._probe([site], "pytest")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn(f"cannot read {site / 'py.py'} (", result.stdout)
+        self.assertIn("FAILED: 1 path on sys.path this account cannot read", result.stdout)
+
+    def test_a_namespace_package_is_refused_whatever_the_reason(self):
+        site = self._site({"pytest/README": ""})
+        result = self._probe([site], "pytest")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("FAILED: pytest is found only as a namespace package", result.stdout)
+
+    def test_a_package_without_main_or_no_module_at_all_is_refused(self):
+        site = self._site({"pytest/__init__.py": ""})
+        self.assertIn("FAILED: pytest has no __main__", self._probe([site], "pytest").stdout)
+        self.assertIn("FAILED: nothere is not on sys.path", self._probe([site], "nothere").stdout)
+
+    def test_a_dotted_module_is_looked_up_package_by_package(self):
+        site = self._site({"pkg/__init__.py": "", "pkg/tool/__init__.py": "", "pkg/tool/__main__.py": ""})
+        result = self._probe([site], "pkg.tool")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn(f"-m pkg.tool: runs {site / 'pkg' / 'tool' / '__main__.py'}", result.stdout)
+
+    def test_the_script_probes_its_own_sys_path(self):
+        """As the launcher calls it: no module of the stage is imported to find -m NAME."""
+        result = subprocess.run([sys.executable, "-I", str(PROBE), "--module", "unittest"], capture_output=True,
+                                text=True, timeout=300)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("-m unittest: runs ", result.stdout)
+        self.assertNotIn(str(PROBE.parent) + ":", result.stdout, "-I: the script's own folder is not on sys.path")
 
 
 if __name__ == "__main__":

@@ -90,7 +90,8 @@ library carries a security fix). The `requirements-*.in` inputs are resolved by
 `.github/scripts/python_locks.sh` into hash locks per platform (`*.win.lock` the product's sites,
 `*.linux.lock` the proof's Linux leg; the engine's `#! exclude` lines leave packages out on purpose).
 `stage_base.ps1` builds a stage from the pin and the Windows locks (hash-checked, isolated by its
-`._pth`); `make_dev_venv.sh` builds `.venv-native` from the Linux locks for a workstation.
+`._pth`, every site reset to inherit the stage's ACL after pip moved it in); `make_dev_venv.sh`
+builds `.venv-native` from the Linux locks for a workstation.
 
 ## Commands (from the repository root)
 

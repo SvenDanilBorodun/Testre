@@ -17,17 +17,20 @@
 #
 # The task runs a generated launcher, <Work>\<name>.cmd, that sets the -Environment variables (and
 # EDUBOTICS_PROOF_USER, the account's name),
-# changes to -WorkingDirectory and runs `<Python> -I -X utf8 <Arguments>` with stdout and stderr in
-# -Log; this runner prints the log and exits with the command's exit code. Every value is checked
-# against the characters cmd.exe would interpret, so the launcher runs exactly what was asked.
+# changes to -WorkingDirectory, runs native\ci\probe_stage.py with the same interpreter and flags
+# (can this account read every file on that sys.path, and where does `-m NAME` resolve) and only
+# then `<Python> -I -X utf8 <Arguments>`, both with stdout and stderr in -Log; this runner prints
+# the log and exits with the command's exit code. Every value is checked against the characters
+# cmd.exe would interpret, so the launcher runs exactly what was asked.
 #
 #   run_proof_as_standard_user.ps1 -Name <task> -Python <exe> -WorkingDirectory <dir>
 #       -Arguments <arg>[,<arg>...] -Log <file> -Work <dir> -TimeoutSeconds <n>
 #       [-Environment NAME=value[,...]] [-ReadPath <dir>[,...]]
 #
 # Windows PowerShell 5.1, elevated. Exit codes: the command's own; 120 a bad argument or not
-# elevated; 121 the working directory could not be entered; 124 the command passed its bound
-# (it and every process of the user are stopped);
+# elevated; 121 the working directory could not be entered; 122 the account cannot use the
+# interpreter's stage (the probe's report is in the log; the command never ran); 124 the command
+# passed its bound (it and every process of the user are stopped);
 # 125 the user or the task could not be set up; 126 the task never started.
 
 [CmdletBinding()]
@@ -48,6 +51,7 @@ Set-StrictMode -Version 2.0
 
 $TaskPath = '\EduBoticsProof\'
 $UserName = 'ebproof1'
+$ProbeScript = Join-Path $PSScriptRoot 'probe_stage.py'
 
 # Write-Host, never Write-Output: a function's output is its return value, and a log line must not
 # become part of one.
@@ -158,8 +162,15 @@ function Write-Launcher([string]$Path) {
     }
     $lines += ('cd /d "{0}"' -f $WorkingDirectory)
     $lines += 'if errorlevel 1 exit /b 121'
+    # The stage probe first, with the command's own interpreter and flags (so the same sys.path): an
+    # account that cannot read the stage ends here with the paths named (exit 122), never as a puzzling
+    # import error inside the command (run 49098577330).
+    $probe = @($Python, '-I', '-X', 'utf8', $ProbeScript)
+    if ($Arguments.Count -ge 2 -and $Arguments[0] -ceq '-m') { $probe += @('--module', $Arguments[1]) }
+    $lines += ((($probe | ForEach-Object { '"' + $_ + '"' }) -join ' ') + (' 1> "{0}" 2>&1' -f $Log))
+    $lines += 'if errorlevel 1 exit /b 122'
     $quoted = @($Python, '-I', '-X', 'utf8') + $Arguments | ForEach-Object { '"' + $_ + '"' }
-    $lines += (($quoted -join ' ') + (' 1> "{0}" 2>&1' -f $Log))
+    $lines += (($quoted -join ' ') + (' 1>> "{0}" 2>&1' -f $Log))
     $lines += 'exit /b %ERRORLEVEL%'
     [IO.File]::WriteAllLines($Path, [string[]]$lines, (New-Object System.Text.UTF8Encoding $false))
 }
@@ -187,8 +198,8 @@ function Wait-ProofTask([string]$Task, [datetime]$Started, [datetime]$Deadline) 
 
 if (-not (Test-Elevated)) { Write-Error 'run_proof_as_standard_user.ps1 creates a user: run it elevated (the GitHub runner is).'; exit 120 }
 try {
-    foreach ($value in @($Python, $WorkingDirectory, $Log, $Work) + $Arguments) { Assert-CmdSafe 'an argument' $value }
-    foreach ($path in @($Python, $WorkingDirectory, $Work)) {
+    foreach ($value in @($Python, $WorkingDirectory, $Log, $Work, $ProbeScript) + $Arguments) { Assert-CmdSafe 'an argument' $value }
+    foreach ($path in @($Python, $WorkingDirectory, $Work, $ProbeScript)) {
         if (-not (Test-Path -LiteralPath $path)) { throw "no such path: $path" }
     }
 } catch {
@@ -237,6 +248,7 @@ try {
     $result = Wait-ProofTask $Name $started $started.AddSeconds($TimeoutSeconds)
     if ($null -eq $result) { Say "$Name passed its bound and was stopped"; $exitCode = 124 }
     elseif ($result -eq -1) { $exitCode = 126 }
+    elseif ($result -eq 122) { Say "$Name did not run: $UserName cannot use the interpreter's stage (the probe's report follows)"; $exitCode = 122 }
     else { Say "$Name ended with exit code $result"; $exitCode = [int]$result }
 } catch {
     Say "setup failed: $($_.Exception.Message)"

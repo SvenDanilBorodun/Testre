@@ -10,7 +10,9 @@
 #                                 archive: downloaded, refused unless its SHA-256 equals the pin's,
 #                                 unpacked with Windows' tar.exe
 #   <Destination>\site\           the engine: pip install --require-hashes --only-binary :all:
-#                                 --no-deps --target, from requirements-engine.win.lock
+#                                 --no-deps --target, from requirements-engine.win.lock; then
+#                                 icacls /reset /T, so every file inherits the stage's ACL (pip
+#                                 moves the packages out of a temporary folder only its owner reads)
 #   <Destination>\site-test\      only with -TestLock: the proof's test tools, the same way
 #   <Destination>\python\python313._pth
 #                                 Lib, DLLs and ..\site: the interpreter sees the standard library
@@ -80,6 +82,13 @@ function Install-Site([string]$Python, [string]$Lock, [string]$Target) {
     # pip's own --isolated: no PIP_* variable and no pip.ini decides anything here.
     & $Python -I -m pip --isolated install --no-input --disable-pip-version-check --no-cache-dir --require-hashes --only-binary ':all:' --no-deps --target $Target -r $Lock
     if ($LASTEXITCODE -ne 0) { throw "pip could not install $Lock ($LASTEXITCODE)" }
+    # pip --target installs into tempfile.mkdtemp() (os.mkdir(path, 0o700): on Windows a protected
+    # DACL for SYSTEM, Administrators and the owner alone, inherited by all it holds) and then MOVES
+    # each package into $Target. A move within one volume keeps an item's ACL, so every other account
+    # would see the packages and read none of them (run 49098577330: a standard user found `pytest`
+    # only as an empty namespace package). Every item goes back to inheriting the stage's ACL.
+    & icacls.exe $Target /reset /T /Q | ForEach-Object { Say "icacls: $_" }
+    if ($LASTEXITCODE -ne 0) { throw "icacls could not reset the ACL of $Target ($LASTEXITCODE)" }
 }
 
 try {

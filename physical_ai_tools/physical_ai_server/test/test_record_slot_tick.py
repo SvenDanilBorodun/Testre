@@ -647,6 +647,63 @@ def test_after_a_stall_a_later_stop_counts_from_its_own_last_message():
     assert t_end is not None and 2.0 <= t_end - last <= 2.0 + 1 / 30 + 1e-6
 
 
+def test_two_cameras_a_process_stall_never_ends_the_session():
+    """The product records gripper AND scene: what a stall left unseen is kept per SOURCE, so two
+    cameras never overwrite each other's bookkeeping and the race stays closed for both."""
+    dm, node = _running(n_target=1000, scripts=[[]] * 200)
+
+    def deliver(last):
+        node.communicator.counters = [
+            {'id': f'camera:{n}', 'kind': 'camera', 'name': n, 'last_mono': last + k * 0.004}
+            for k, n in enumerate(('gripper', 'scene'))] + [
+            {'id': 'follower:follower', 'kind': 'follower', 'name': 'follower', 'last_mono': last},
+            {'id': 'leader:leader', 'kind': 'leader', 'name': 'leader', 'last_mono': last}]
+
+    for _ in range(30):
+        deliver(_Clock.t + 1 / 30)
+        node.tick()
+    deliver(_Clock.t)
+    node.tick(dt=2.5)                                # the late tick
+    node.tick(dt=0.0006)                             # on time, before the burst
+    deliver(_Clock.t)
+    for _ in range(30):
+        deliver(_Clock.t + 1 / 30)
+        node.tick()
+    assert dm.source_stops == []
+
+
+@pytest.mark.parametrize('comes_back', [True, False])
+def test_a_source_already_silent_before_a_stall(comes_back):
+    """The camera has been silent 1.5 s (on time) when the process stalls 2.5 s. Back in the burst,
+    nothing ends; still dead, the session ends once its ON-TIME silence reaches 2 s — the 1.5 s
+    before the stall count, only the stall's own span does not (0.5 s more after it)."""
+    dm, node = _running(n_target=1000, scripts=[[]] * 300)
+    _record_one_second(node)
+    last = _Clock.t
+    for _ in range(45):                              # 1.5 s: follower and leader deliver
+        node.communicator.counters[1]['last_mono'] = _Clock.t + 1 / 30
+        node.communicator.counters[2]['last_mono'] = _Clock.t + 1 / 30
+        node.tick()
+    assert dm.source_stops == []
+    node.tick(dt=2.5)                                # the late tick: 2.5 s unseen
+    node.tick(dt=0.0006)                             # on time, before the burst
+    for k in (1, 2) + ((0,) if comes_back else ()):  # the burst
+        node.communicator.counters[k]['last_mono'] = _Clock.t
+    t_end = None
+    for _ in range(90):
+        for k in (1, 2) + ((0,) if comes_back else ()):
+            node.communicator.counters[k]['last_mono'] = _Clock.t + 1 / 30
+        node.tick()
+        if dm.source_stops:
+            t_end = _Clock.t
+            break
+    if comes_back:
+        assert dm.source_stops == []
+    else:
+        on_time_silence = (t_end - last) - 2.5
+        assert 2.0 - 1e-6 <= on_time_silence <= 2.0 + 1 / 30 + 1e-6, on_time_silence
+
+
 def test_a_short_silence_is_not_a_stop():
     dm, node = _running(n_target=100, scripts=[[], []])
     node.tick()

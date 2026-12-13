@@ -22,9 +22,6 @@ import { Provider } from 'react-redux';
 import trainingReducer from '../../features/training/trainingSlice';
 import MyModels, { ERROR_MESSAGE_MAX_CHARS, cardErrorText } from '../MyModels';
 
-vi.mock('../../hooks/useRosServiceCaller', () => ({
-  useRosServiceCaller: () => ({ controlHfServer: vi.fn() }),
-}));
 vi.mock('../../services/cloudTrainingApi', () => ({ cancelCloudTraining: vi.fn(), getStopPreview: vi.fn() }));
 
 // training_texts_de.py after 052 (spec §8.1), verbatim.

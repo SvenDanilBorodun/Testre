@@ -143,7 +143,6 @@ class _Comm:
         self.get_latest_data_calls = 0
         self.camera_topic_msgs = {'gripper': None, 'scene': None}
         self.observed_hz = None
-        self.joystick_state = {'updated': False, 'mode': None}
 
     def get_latest_data(self):
         self.get_latest_data_calls += 1
@@ -221,9 +220,6 @@ class _DM:
         st.error = '[WARNUNG] vorher' if self.completes else ''
         return st
 
-    def should_record_rosbag2(self):
-        return False
-
     def finish_for_low_disk(self, message_de):
         self.low_disk.append(message_de)
         return True
@@ -254,12 +250,6 @@ class _Node:
 
     def get_logger(self):
         return self.logger
-
-    def handle_joystick_trigger(self, joystick_mode):
-        pass
-
-    def handle_rosbag_recording(self):
-        pass
 
 
 def _tick(node):

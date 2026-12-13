@@ -294,9 +294,10 @@ class DataManager:
         # Belt as well as braces: prove it, rather than trusting the sanitiser.
         # A raise here is correct — refusing to record beats deleting a tree.
         self._save_path = dataset_paths.confine(self._save_path, save_root_path)
-        self._save_rosbag_path = '/workspace/rosbag2/' + self._save_repo_name
         self._on_saving = False
         self._single_task = len(task_info.task_instruction) == 1
+        # TaskInfo.record_rosbag2 stays on the wire (pages still send it) and is
+        # read by nothing: rosbag recording is gone (spec C, C4-02).
         self._task_info = task_info
         # Wired by the node to HfApiWorker.send_request so the
         # end-of-recording auto-push runs out-of-process, surfaces errors
@@ -308,8 +309,8 @@ class DataManager:
         # sites that can both reach _upload_dataset on the same tick
         # (the 'finish' branch and the post-loop cap-reached check); the
         # timer also normally stops on RECORD_COMPLETED, but we belt-
-        # and-suspenders against a future refactor that loses that stop,
-        # plus the joystick re-entry path. Reset to False is intentional
+        # and-suspenders against a future refactor that loses that stop.
+        # Reset to False is intentional
         # only at construction — a new DataManager is built for every
         # recording (see init_robot_control_parameters_from_user_task).
         self._upload_enqueued = False
@@ -318,8 +319,9 @@ class DataManager:
         self._record_episode_count = 0
         # Session-marker state (leLab-comparison PR-3). DISARMED by
         # default; the node arms it for START_RECORD sessions only.
-        # (record_inference_mode is refused at START_INFERENCE — the
-        # inference timer has no record() path, so such a session would
+        # (record_inference_mode is refused by the cloud start's
+        # _preflight_contract — the inference timer has no record() path,
+        # so such a session would
         # arm the marker while writing nothing.)
         self._session_marker_enabled = False
         self._session_marker_written = False
@@ -429,8 +431,8 @@ class DataManager:
         # renders a banner after the truncated episode saves. Cleared on the
         # next episode reset.
         self._last_warning_message: str = ''
-        # Stale-camera detection at recording time (mirrors the inference
-        # path's overlay/inference_manager.py:_check_stale_cameras). Without
+        # Stale-camera detection at recording time (the removed inference
+        # overlay's stale-camera halt used the same rule). Without
         # this a frozen USB camera silently writes the same frame to every
         # tick of the dataset — the trained model then learns from a static
         # observation. Hashing 4 sparse 256-byte slices is cheap (~µs per
@@ -447,15 +449,6 @@ class DataManager:
 
     def get_status(self):
         return self._status
-
-    def get_save_rosbag_path(self):
-        episode_index = self._lerobot_dataset.get_episode_index()
-        if episode_index is None:
-            return None
-        return self._save_rosbag_path + f'/{episode_index}'
-
-    def should_record_rosbag2(self):
-        return self._task_info.record_rosbag2
 
     # ── Crash-recoverable session marker (leLab-comparison PR-3) ─────────
     # A tiny SIBLING json next to the dataset dir (never inside it —
@@ -1347,7 +1340,7 @@ class DataManager:
 
     @_recorder_locked
     def record_early_save(self) -> str:
-        """MOVE_TO_NEXT (single task) and the joystick right tact.
+        """MOVE_TO_NEXT (single task).
 
         Returns what happened, for the node's German answer:
           'run'       a warm-up/reset was skipped, the next run starts now;
@@ -1631,8 +1624,8 @@ class DataManager:
 
     def _check_stale_cameras(self, camera_data: dict) -> str | None:
         """Hash sparse byte slices of each decoded camera frame to detect
-        a frozen feed. Mirrors overlays/inference_manager.py logic so
-        recording and inference treat dead cameras the same way. Returns
+        a frozen feed (the rule of the removed inference overlay's
+        stale-camera halt). Returns
         the camera name once it has been frozen >_stale_halt_threshold_s,
         or None when fresh.
         """

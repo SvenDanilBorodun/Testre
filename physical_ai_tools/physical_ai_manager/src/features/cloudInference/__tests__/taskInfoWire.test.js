@@ -116,7 +116,7 @@ describe('taskInfoWire', () => {
       ros: { rosbridgeUrl: 'ws://localhost/rosbridge' },
     };
     const { result } = renderHook(() => useRosServiceCaller());
-    await result.current.sendRecordCommand('start_inference');
+    await result.current.sendRecordCommand('finish');
     const sent = mockRequests[0].req.task_info;
     expect(taskInfoWire(FORM, { task_type: 'inference' })).toEqual(sent);
   });

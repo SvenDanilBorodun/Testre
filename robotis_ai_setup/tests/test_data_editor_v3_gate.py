@@ -1,4 +1,4 @@
-"""data_editor_v3 on the Daten 2.0 engine + dataset_edit_callback routing (deps-free).
+"""data_editor_v3 on the Daten 2.0 engine (deps-free).
 
 The engine (``v3_surgery``: pyarrow/PyAV, LeRobot inside its functions) is
 STUBBED here by a fake with the same surface (``Source``, ``assemble``,
@@ -12,11 +12,6 @@ renames (the journal recovery); the three-way union's parts are exactly
 ``dataset_sync.plan_keep_both``'s; every promoted output's record carries
 ``files``. The real engine is tested in ``physical_ai_server/test/test_v3_*.py``
 and, with LeRobot, in the image (``.github/scripts/daten_smoke.py``).
-
-The callback routing: ``dataset_edit_callback`` hands the edit to the node's
-Daten service when there is one (``run_edit_blocking``), else routes v3.0 to
-data_editor_v3 and v2.1 to the legacy DataEditor, refuses mixed versions in
-German, and maps DataEditError to a German response.message.
 """
 
 import ast
@@ -27,7 +22,6 @@ from pathlib import Path
 import shutil
 import sys
 import tempfile
-import threading
 import types
 import unittest
 from unittest import mock
@@ -37,9 +31,7 @@ from timeout_guard import BoundedTestCase  # V1-3: a hang fails within the limit
 REPO_ROOT = Path(__file__).resolve().parents[2]
 PKG_ROOT = REPO_ROOT / 'physical_ai_tools' / 'physical_ai_server' / 'physical_ai_server'
 V3_PATH = PKG_ROOT / 'data_processing' / 'data_editor_v3.py'
-WORKER_PATH = PKG_ROOT / 'data_processing' / 'edit_worker.py'
 DATASET_PATHS_PATH = PKG_ROOT / 'data_processing' / 'dataset_paths.py'
-COMMUNICATOR_PATH = PKG_ROOT / 'communication' / 'communicator.py'
 SYNC_PATH = PKG_ROOT / 'data_processing' / 'dataset_sync.py'
 TEXTS_PATH = PKG_ROOT / 'daten' / 'texts_de.py'
 
@@ -264,19 +256,6 @@ def _load_dataset_paths_module():
         _exec_or_unregister(spec, module, canonical)
     module = sys.modules[canonical]
     sys.modules['physical_ai_server.data_processing'].dataset_paths = module
-    return module
-
-
-def _load_worker_module():
-    canonical = 'physical_ai_server.data_processing.edit_worker'
-    _load_dataset_paths_module()
-    if canonical in sys.modules:
-        return sys.modules[canonical]
-    spec = importlib.util.spec_from_file_location(canonical, str(WORKER_PATH))
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[canonical] = module
-    _exec_or_unregister(spec, module, canonical)
-    sys.modules['physical_ai_server.data_processing'].edit_worker = module
     return module
 
 
@@ -736,226 +715,6 @@ class DataEditorV3ModuleTest(_Base):
             if isinstance(node, (ast.Import, ast.ImportFrom, ast.Assign, ast.Expr)):
                 self.assertNotIn('v3_surgery', text, 'v3_surgery is imported inside functions only (A18)')
                 self.assertNotIn('lerobot', text)
-
-
-# ---- callback routing ---------------------------------------------------------
-
-class _FakeLogger:
-    def error(self, *_a, **_k):
-        pass
-
-    def info(self, *_a, **_k):
-        pass
-
-    def warning(self, *_a, **_k):
-        pass
-
-
-class _FakeNode:
-    def get_logger(self):
-        return _FakeLogger()
-
-
-class _FakeLegacyEditor:
-    calls = []
-
-    def merge_datasets(self, paths, output):
-        _FakeLegacyEditor.calls.append(('merge', list(paths), output))
-
-    def delete_episode(self, path, idx):
-        _FakeLegacyEditor.calls.append(('delete_one', path, idx))
-
-    def delete_episodes_batch(self, path, indices):
-        _FakeLegacyEditor.calls.append(('delete_batch', path, list(indices)))
-
-
-class _EditRequest:
-    def __init__(self, mode, merge_list=(), delete_path='', episodes=(), output_path=''):
-        self.mode = mode
-        self.merge_dataset_list = list(merge_list)
-        self.delete_dataset_path = delete_path
-        self.delete_episode_num = list(episodes)
-        self.output_path = output_path
-        self.upload_huggingface = False
-
-
-class _EditResponse:
-    def __init__(self):
-        self.success = False
-        self.message = ''
-
-
-def _install_ros_stubs():
-    placeholder = type('_Placeholder', (), {})
-
-    class _EditDatasetRequest:
-        MERGE = 0
-        DELETE = 1
-
-    class _EditDataset:
-        Request = _EditDatasetRequest
-
-    _stub('geometry_msgs')
-    _stub('geometry_msgs.msg', Twist=placeholder)
-    _stub('nav_msgs')
-    _stub('nav_msgs.msg', Odometry=placeholder)
-    _stub('physical_ai_interfaces')
-    _stub('physical_ai_interfaces.msg', BrowserItem=placeholder, DatasetInfo=placeholder,
-          TaskStatus=placeholder)
-    _stub('physical_ai_interfaces.srv', BrowseFile=placeholder, EditDataset=_EditDataset,
-          GetDatasetInfo=placeholder, GetImageTopicList=placeholder)
-    _stub('rclpy')
-    _stub('rclpy.node', Node=placeholder)
-    _stub('rclpy.qos',
-          DurabilityPolicy=types.SimpleNamespace(TRANSIENT_LOCAL=1, VOLATILE=2),
-          HistoryPolicy=types.SimpleNamespace(KEEP_LAST=1),
-          QoSProfile=lambda **kw: kw,
-          ReliabilityPolicy=types.SimpleNamespace(RELIABLE=1, BEST_EFFORT=2))
-    _stub('rosbag_recorder')
-    _stub('rosbag_recorder.srv', SendCommand=placeholder)
-    _stub('sensor_msgs')
-    _stub('sensor_msgs.msg', CompressedImage=placeholder, JointState=placeholder)
-    _stub('std_msgs')
-    _stub('std_msgs.msg', Empty=placeholder, String=placeholder)
-    _stub('trajectory_msgs')
-    _stub('trajectory_msgs.msg', JointTrajectory=placeholder)
-    _stub('physical_ai_server.communication')
-    _stub('physical_ai_server.communication.multi_subscriber', MultiSubscriber=placeholder)
-    _stub('physical_ai_server.data_processing.data_editor', DataEditor=_FakeLegacyEditor)
-    _stub('physical_ai_server.utils')
-    _stub('physical_ai_server.utils.file_browse_utils', FileBrowseUtils=placeholder)
-    _stub('physical_ai_server.utils.parameter_utils',
-          parse_topic_list=lambda *a, **k: [],
-          parse_topic_list_with_names=lambda *a, **k: {})
-    return _EditDataset
-
-
-class DatasetEditCallbackRoutingTest(_Base):
-
-    @classmethod
-    def setUpClass(cls):
-        super().setUpClass()
-        cls.EditDataset = _install_ros_stubs()
-        cls.worker = _load_worker_module()
-        canonical = 'physical_ai_server.communication.communicator'
-        spec = importlib.util.spec_from_file_location(canonical, str(COMMUNICATOR_PATH))
-        module = importlib.util.module_from_spec(spec)
-        sys.modules[canonical] = module
-        spec.loader.exec_module(module)
-        cls.communicator_mod = module
-
-    def setUp(self):
-        super().setUp()
-        dp = _load_dataset_paths_module()
-        original_root = dp.dataset_root
-        dp.dataset_root = lambda: self.tmpdir
-        self.addCleanup(setattr, dp, 'dataset_root', original_root)
-        comm_cls = self.communicator_mod.Communicator
-        self.comm = comm_cls.__new__(comm_cls)
-        self.comm.node = _FakeNode()
-        self.comm.data_editor = _FakeLegacyEditor()
-        self.comm._edit_lock = threading.Lock()
-        self.comm._edit_use_subprocess = False
-        self.comm._edit_timeout_s = 3600
-        _FakeLegacyEditor.calls = []
-
-    def _call(self, request):
-        return self.communicator_mod.Communicator.dataset_edit_callback(self.comm, request, _EditResponse())
-
-    def test_with_a_daten_service_the_edit_is_its_job(self):
-        calls = []
-
-        class _Daten:
-            def run_edit_blocking(self, payload):
-                calls.append(payload)
-                return {'success': False, 'message': 'Deutsch', 'code': 'busy_record'}
-        self.comm.node.daten = _Daten()
-        try:
-            resp = self._call(_EditRequest(self.EditDataset.Request.DELETE, delete_path='/x/y', episodes=[2]))
-        finally:
-            del self.comm.node.daten
-        self.assertEqual((resp.success, resp.message), (False, 'Deutsch'))
-        self.assertEqual(calls, [{'mode': 'delete', 'merge_dataset_list': [], 'delete_dataset_path': '/x/y',
-                                  'delete_episode_num': [2], 'output_path': ''}])
-        self.assertEqual(ENGINE.assemble_calls, [])
-
-    def test_v3_delete_routes_to_the_engine(self):
-        src = _make_v3_tree(self.tmpdir / 'student' / 'ds', 3)
-        resp = self._call(_EditRequest(self.EditDataset.Request.DELETE, delete_path=str(src), episodes=[1]))
-        self.assertTrue(resp.success, resp.message)
-        self.assertEqual(len(ENGINE.assemble_calls), 1, 'the v3 path is used')
-        self.assertEqual(_FakeLegacyEditor.calls, [])
-
-    def test_v21_delete_routes_to_legacy_path(self):
-        src = self.tmpdir / 'student' / 'ds21'
-        _make_v21_tree(src, 3)
-        resp = self._call(_EditRequest(self.EditDataset.Request.DELETE, delete_path=str(src), episodes=[1]))
-        self.assertTrue(resp.success, resp.message)
-        self.assertEqual(ENGINE.assemble_calls, [])
-        self.assertEqual(_FakeLegacyEditor.calls, [('delete_one', str(src), 1)])
-
-    def test_empty_delete_selection_is_german(self):
-        src = _make_v3_tree(self.tmpdir / 'student' / 'ds', 3)
-        resp = self._call(_EditRequest(self.EditDataset.Request.DELETE, delete_path=str(src), episodes=[]))
-        self.assertFalse(resp.success)
-        self.assertIn('Keine Episoden', resp.message)
-
-    def test_mixed_version_merge_rejected_german(self):
-        a = _make_v3_tree(self.tmpdir / 'student' / 'a3', 2)
-        b = self.tmpdir / 'student' / 'b21'
-        _make_v21_tree(b, 2)
-        resp = self._call(_EditRequest(self.EditDataset.Request.MERGE, merge_list=[str(a), str(b)],
-                                       output_path=str(self.tmpdir / 'out')))
-        self.assertFalse(resp.success)
-        self.assertIn('unterschiedliche', resp.message)
-        self.assertEqual(ENGINE.assemble_calls, [])
-        self.assertEqual(_FakeLegacyEditor.calls, [])
-
-    def test_v3_merge_routes_to_the_engine_and_v21_merge_to_legacy(self):
-        a = _make_v3_tree(self.tmpdir / 'student' / 'a', 2)
-        b = _make_v3_tree(self.tmpdir / 'student' / 'b', 1)
-        resp = self._call(_EditRequest(self.EditDataset.Request.MERGE, merge_list=[str(a), str(b)],
-                                       output_path=str(self.tmpdir / 'student' / 'merged')))
-        self.assertTrue(resp.success, resp.message)
-        self.assertEqual(len(ENGINE.assemble_calls), 1)
-        self.assertEqual(_FakeLegacyEditor.calls, [])
-        c, d = self.tmpdir / 'student' / 'c21', self.tmpdir / 'student' / 'd21'
-        _make_v21_tree(c, 1)
-        _make_v21_tree(d, 1)
-        resp = self._call(_EditRequest(self.EditDataset.Request.MERGE, merge_list=[str(c), str(d)],
-                                       output_path=str(self.tmpdir / 'out21')))
-        self.assertTrue(resp.success, resp.message)
-        self.assertEqual(len(ENGINE.assemble_calls), 1, 'no new v3 merge call')
-        self.assertEqual(_FakeLegacyEditor.calls, [('merge', [str(c), str(d)], str(self.tmpdir / 'out21'))])
-
-    def test_dataediterror_maps_to_german_response(self):
-        src = _make_v3_tree(self.tmpdir / 'student' / 'ds', 3)
-        resp = self._call(_EditRequest(self.EditDataset.Request.DELETE, delete_path=str(src), episodes=[0, 1, 2]))
-        self.assertFalse(resp.success)
-        self.assertIn('Alle Episoden', resp.message)
-        self.assertNotIn('Error:', resp.message)
-
-    def test_v3_corrupt_info_delete_routes_to_v3_not_legacy(self):
-        src = self.tmpdir / 'student' / 'ds'
-        _make_corrupt_info_tree(src, 3)
-        before = (src / 'meta' / 'info.json').read_text()
-        for episodes in ([1], [1, 2]):
-            _FakeLegacyEditor.calls = []
-            resp = self._call(_EditRequest(self.EditDataset.Request.DELETE, delete_path=str(src),
-                                           episodes=episodes))
-            self.assertFalse(resp.success)
-            self.assertIn('beschädigt', resp.message)
-            self.assertNotIn('Error:', resp.message)
-            self.assertEqual(_FakeLegacyEditor.calls, [])
-            self.assertEqual(ENGINE.assemble_calls, [])
-        self.assertEqual((src / 'meta' / 'info.json').read_text(), before)
-
-    def test_an_unexpected_error_answers_german_never_the_exception(self):
-        src = _make_v3_tree(self.tmpdir / 'student' / 'ds', 3)
-        with mock.patch.object(self.worker, 'run_edit', side_effect=ValueError('secret detail')):
-            resp = self._call(_EditRequest(self.EditDataset.Request.DELETE, delete_path=str(src), episodes=[1]))
-        self.assertFalse(resp.success)
-        self.assertEqual(resp.message, T.RUN_EDIT_FAILED_DE)
 
 
 if __name__ == '__main__':

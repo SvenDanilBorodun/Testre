@@ -92,7 +92,9 @@ class LicenceHeaders(unittest.TestCase):
         # renders was deleted (ControlPanel, InferencePanel, PolicyDownloadModal,
         # the file browser and its modal, CompactSystemStatus, SystemStatus,
         # EpisodeStatus, FullTaskStatus, ProgressBar, constants/paths.js).
-        self.assertGreaterEqual(count, 51)
+        # 2026-12-13: 49 — spec C's C4-02 deleted inference/inference_manager.py
+        # and utils/file_browse_utils.py with local inference and /browse_file.
+        self.assertGreaterEqual(count, 49)
 
     def test_proprietary_headers_are_complete_and_never_mixed(self):
         count = 0
@@ -169,7 +171,8 @@ class ModificationLinesAreTrue(unittest.TestCase):
                 self.assertNotEqual(without, old, "byte-identical to upstream: no modification line")
         # 2026-11-09: 47 — the deleted local-inference UI took eleven modified
         # upstream files with it (see test_modification_lines_… above).
-        self.assertGreaterEqual(checked, 47)
+        # 2026-12-13: 45 — C4-02's two deleted upstream files (see above).
+        self.assertGreaterEqual(checked, 45)
 
 
 class FontLicences(unittest.TestCase):

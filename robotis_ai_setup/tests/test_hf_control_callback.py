@@ -1,4 +1,4 @@
-"""`ControlHfServer` — repository deletion is refused, and cancel unwinds cleanly.
+"""`ControlHfServer` — repository deletion and downloads are refused, and cancel unwinds cleanly.
 
 `physical_ai_server.control_hf_server_callback` is reached over the
 UNAUTHENTICATED rosbridge. (The SPA's student login gate,
@@ -11,9 +11,12 @@ in it:
     mode — the `local_dir` confine is explicitly scoped to `mode == 'upload'`.
     The chain was callback -> `hf_api_worker` -> `DataManager
     .delete_huggingface_repo` -> `HfApi().delete_repo(repo_id, ...)`. The mode
-    has ZERO callers anywhere in the repo (the only `controlHfServer` call
-    site left is `MyModels`' download), and a wrong delete is irreversible,
+    has ZERO callers anywhere in the repo, and a wrong delete is irreversible,
     so it is refused outright rather than namespace-checked.
+
+The `download` mode is refused the same way since spec C, C4-02: its one caller,
+„Meine Modelle"'s download onto the robot, is gone with local inference, and the
+Daten tab fetches datasets through `/daten/command`.
 
     **NOT the same 'delete' as `edit_worker.MODE_DELETE`**, which is EPISODE
     deletion in the Daten tab and a live student feature. Nothing here touches
@@ -254,20 +257,35 @@ class DeletionIsRefusedAtTheWire(unittest.TestCase):
         self.assertNotIn('busy', resp.message)
 
 
+class DownloadIsRefusedAtTheWire(unittest.TestCase):
+    """`mode='download'` never reaches the worker, in any node state, and says
+    where datasets and models are now (spec C, C4-02)."""
+
+    def test_download_is_refused_in_every_node_state(self):
+        for node in (_Node(worker=_Worker()), _Node(worker=_Worker(busy=True)),
+                     _Node(worker=_Worker(), cancel_in_progress=True), _Node(worker=None)):
+            with self.subTest(worker=node.hf_api_worker, cancel=node.hf_cancel_on_progress):
+                resp = _call(node, _request('download', repo_id='alice/satz', repo_type='model'))
+                self.assertFalse(resp.success)
+                self.assertIn('Datensätze', resp.message)
+                self.assertEqual(node.init_calls, 0, 'a refused download started a worker')
+                if node.hf_api_worker is not None:
+                    self.assertEqual(node.hf_api_worker.requests, [])
+
+    def test_the_refusal_is_german_and_does_not_echo_the_repo_id(self):
+        resp = _call(_Node(worker=_Worker()), _request('download', repo_id='geheim-org/internes-modell'))
+        # Rule §1: literal umlauts, never ae/oe/ue/ss transliterations.
+        self.assertNotIn('Datensaetze', resp.message)
+        self.assertNotIn('geheim-org', resp.message)
+        self.assertNotIn('internes-modell', resp.message)
+
+
 class TheOtherModesStillDispatch(unittest.TestCase):
     """Not vacuous: the refusal must be distinguishable from a dead service."""
 
     def setUp(self):
         self.root = pathlib.Path(tempfile.mkdtemp(prefix='hfctl_')).resolve()
         self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
-
-    def test_download_dispatches(self):
-        worker = _Worker()
-        node = _Node(worker=worker)
-        resp = _call(node, _request('download', repo_id='alice/satz'))
-        self.assertTrue(resp.success)
-        self.assertEqual(len(worker.requests), 1)
-        self.assertEqual(worker.requests[0]['mode'], 'download')
 
     def test_upload_dispatches_with_a_confined_local_dir(self):
         worker = _Worker()
@@ -351,7 +369,7 @@ class TheUploadTakesTheDatenLease(unittest.TestCase):
         worker = _Worker()
         node = _Node(worker=worker)
         node.daten = _Daten(refusal='nein')
-        self.assertTrue(_call(node, _request('download', repo_id='alice/satz')).success)
+        self.assertTrue(_call(node, _request('get_model_list', repo_id='alice')).success)
         self.assertEqual((node.daten.calls, len(worker.requests)), ([], 1))
 
 
@@ -433,7 +451,7 @@ def _returns_in_finally(path):
 
 class EveryAnswerIsGerman(unittest.TestCase):
     """Review round 1 (owner decision R1-O2): the callback's `message` reaches
-    the student (the Daten tab and the model download toast it), so every
+    the student (an older page toasts it), so every
     branch answers in German. The logger lines stay English (Rule §1)."""
 
     _ENGLISH = ('HF API', 'Worker', 'currently', 'busy', 'canceling',
@@ -446,7 +464,7 @@ class EveryAnswerIsGerman(unittest.TestCase):
 
     def test_a_busy_worker_answers_in_german(self):
         node = _Node(worker=_Worker(alive=True, busy=True))
-        resp = _call(node, _request('download'))
+        resp = _call(node, _request('get_model_list'))
         self.assertFalse(resp.success)
         self._assert_german(resp.message)
         self.assertIn('beschäftigt', resp.message)
@@ -455,7 +473,7 @@ class EveryAnswerIsGerman(unittest.TestCase):
 
     def test_a_cancel_in_progress_answers_in_german(self):
         node = _Node(worker=_Worker(), cancel_in_progress=True)
-        resp = _call(node, _request('download'))
+        resp = _call(node, _request('get_model_list'))
         self.assertFalse(resp.success)
         self._assert_german(resp.message)
 
@@ -466,10 +484,10 @@ class EveryAnswerIsGerman(unittest.TestCase):
         self._assert_german(resp.message)
 
     def test_a_dispatch_answers_in_german_either_way(self):
-        ok = _call(_Node(worker=_Worker(accept=True)), _request('download'))
+        ok = _call(_Node(worker=_Worker(accept=True)), _request('get_model_list'))
         self.assertTrue(ok.success)
         self._assert_german(ok.message)
-        refused = _call(_Node(worker=_Worker(accept=False)), _request('download'))
+        refused = _call(_Node(worker=_Worker(accept=False)), _request('get_model_list'))
         self.assertFalse(refused.success)
         self._assert_german(refused.message)
 
@@ -479,7 +497,7 @@ class EveryAnswerIsGerman(unittest.TestCase):
                 raise RuntimeError('internal detail xyz')
 
         node = _Node(worker=_Exploding())
-        resp = _call(node, _request('download'))
+        resp = _call(node, _request('get_model_list'))
         self.assertFalse(resp.success)
         self._assert_german(resp.message)
         self.assertNotIn('internal detail xyz', resp.message)

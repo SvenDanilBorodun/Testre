@@ -66,7 +66,7 @@ The licensing principle (EduBotics' own code proprietary, ROBOTIS-derived code A
 5. **Dataset recording (LeRobot 0.5.1, dataset codebase v3.0)**: `physical_ai_tools/physical_ai_server/`
 6. **React 19 SPA (student + web dashboard)**: `physical_ai_manager/`; `Dockerfile` (student), `Dockerfile.web` (Railway), `Dockerfile.opi` (Orange Pi)
 7. **Cloud training (Railway + RunPod + Modal + Cloudflare R2 + Supabase)**: `cloud_training_api/`, `modal_training/`, `runpod_training/`, `supabase/` (see „Managed ACT training")
-8. **Inference**: `physical_ai_server/inference/inference_manager.py` (local; GPU-gated, so no shipped image runs it); Cloud-Inferenz = `physical_ai_server/inference/cloud_*.py` + `chunk_engine.py`, `robotis_ai_setup/modal_inference/`, `cloud_training_api/app/routes/inference.py` + migration 048 (see „Cloud-Inferenz")
+8. **Inference**: Cloud-Inferenz only (`main` has no local inference since spec C's C4-02; `release/2.41` keeps its GPU-gated one) = `physical_ai_server/inference/cloud_*.py` + `chunk_engine.py`, `robotis_ai_setup/modal_inference/`, `cloud_training_api/app/routes/inference.py` + migration 048 (see „Cloud-Inferenz")
 9. **Roboter Studio**: `physical_ai_server/workflow/` (Blockly and the Python/Java coding suite; the camera tower's fixture contract `scene_fixture.py`, its guard `fixture_guard.py`, the arm model `arm_model.py` and the automatic calibration `autocal/`) + `robotis_ai_setup/docker/code_runner/` + `cloud_training_api/app/routes/workflows.py` + migrations 008→041
 
 The tenth layer, the classroom Jetson Orin Nano (a shared remote inference target), was retired on 2026-11-09: its agent, its cloud routes and its React flow are deleted and migration 053 drops its database objects; old `inference_runs` rows with `backend = 'jetson'` stay readable.
@@ -103,7 +103,7 @@ German, with literal `ä ö ü ß`, for everything a student, teacher or admin r
 
 ### 2. Hardware safety lives in xacro + entrypoint, not software overlays
 
-Inference runs upstream `predict()` raw: protection is hardware-enforced (the xacro limits, the gripper current limits, torque-off on shutdown) or warning-only. The sanctioned exceptions are the activation gate (nothing moves at container start), the teleop force/collision e-stop, the code runner's four conditions, Cloud-Inferenz's owner-decided hold and end rules, and the two camera-tower guards; further owner sign-offs under this rule (the arrival trim, the Position floor check, the grasp height, a few more) live in the rule file of the code they govern. **Any OTHER software safety guard that modifies the pipeline: stop and ask the user.** Full rule: `.claude/rules/rule-2-hardware-safety.md`.
+Inference runs the upstream policy's actions raw: protection is hardware-enforced (the xacro limits, the gripper current limits, torque-off on shutdown) or warning-only. The sanctioned exceptions are the activation gate (nothing moves at container start), the teleop force/collision e-stop, the code runner's four conditions, Cloud-Inferenz's owner-decided hold and end rules, and the two camera-tower guards; further owner sign-offs under this rule (the arrival trim, the Position floor check, the grasp height, a few more) live in the rule file of the code they govern. **Any OTHER software safety guard that modifies the pipeline: stop and ask the user.** Full rule: `.claude/rules/rule-2-hardware-safety.md`.
 
 ### 3. The shipped image must reflect the repo
 
@@ -266,7 +266,7 @@ Every file under `.claude/rules/` loads by itself when a session reads, writes o
 | `.claude/rules/recording-session.md` | Recording: path confinement, private uploads, the FSM, environment-stop finalize, checkpoints, the recorder lock |
 | `.claude/rules/recording-capture.md` | Capture: decided slots, the record rules, never overwriting a dataset, names and disk floors, signal status |
 | `.claude/rules/dataset-provenance.md` | D14 and the scene-camera and record-rule stamps of a dataset |
-| `.claude/rules/inference-hf-worker.md` | The processor allowlist, local inference, the HF upload worker |
+| `.claude/rules/inference-hf-worker.md` | The processor allowlist, local inference's removal, the HF upload worker |
 | `.claude/rules/cloud-inference.md` | Cloud-Inferenz end to end: contract, Modal server, reserve/arm/connect, robot schedule, node, page |
 | `.claude/rules/managed-training.md` | Managed ACT training on RunPod: ladder, worker, resume, artifact judging, lost GPUs, cap and continuation, the Training tab |
 | `.claude/rules/studio-code-runtime.md` | Roboter Studio overview; the coding suite's runtime: `robot_api.py`, sockets, debugger, errors, output bounds, live values, sandbox |

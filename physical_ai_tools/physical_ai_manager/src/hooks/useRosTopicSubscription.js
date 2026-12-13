@@ -35,16 +35,6 @@ import {
   recordRegisterStatus,
 } from '../features/tasks/taskSlice';
 import {
-  setIsTraining,
-  setTopicReceived,
-  setTrainingInfo,
-  setCurrentStep,
-  setLastUpdate,
-  setSelectedUser,
-  setSelectedDataset,
-  setCurrentLoss,
-} from '../features/training/trainingSlice';
-import {
   setHFStatus,
   setTransferResult,
   removeTransfer,
@@ -107,7 +97,6 @@ function finishCardShowsRepo(state, repoId) {
 export function useRosTopicSubscription() {
   const taskStatusTopicRef = useRef(null);
   const heartbeatTopicRef = useRef(null);
-  const trainingStatusTopicRef = useRef(null);
   const workflowStatusTopicRef = useRef(null);
   const workflowSensorsTopicRef = useRef(null);
   const previousPhaseRef = useRef(null);
@@ -118,7 +107,6 @@ export function useRosTopicSubscription() {
   // Episode number that already received its 3-seconds-left warning beeps.
   const lastWarnEpisodeRef = useRef(null);
   const hfStatusTopicRef = useRef(null);
-  const lastTrainingUpdateRef = useRef(0);
   // Track the per-ros-instance reconnect listener so we don't double-bind
   // when the caller re-invokes the subscribe function. The refs are hoisted
   // here so `cleanup` (defined below) can detach the listeners on unmount.
@@ -209,7 +197,6 @@ export function useRosTopicSubscription() {
     // Unsubscribe from all topics
     unsubscribeFromTopic(taskStatusTopicRef, 'Task status');
     unsubscribeFromTopic(heartbeatTopicRef, 'Heartbeat');
-    unsubscribeFromTopic(trainingStatusTopicRef, 'Training status');
     unsubscribeFromTopic(hfStatusTopicRef, 'HF status');
     // Workshop subscribers added in Phase-2/3 — without these the
     // /workflow/status and /workflow/sensors subscriptions leak onto
@@ -690,7 +677,6 @@ export function useRosTopicSubscription() {
       try {
         await subscribeToTaskStatus();
         await subscribeToHeartbeat();
-        await subscribeToTrainingStatus();
         await subscribeHFStatus();
       } catch (error) {
         console.error('Failed to initialize ROS subscriptions:', error);
@@ -716,69 +702,6 @@ export function useRosTopicSubscription() {
     };
     return phaseNames[phase] || 'UNKNOWN';
   }, []);
-
-  const subscribeToTrainingStatus = useCallback(async () => {
-    try {
-      const ros = await rosConnectionManager.getConnection(rosbridgeUrl);
-      if (!ros) return;
-
-      // Skip if already subscribed
-      if (trainingStatusTopicRef.current) {
-        console.log('Training status already subscribed, skipping...');
-        return;
-      }
-
-      setConnected(true);
-      trainingStatusTopicRef.current = new ROSLIB.Topic({
-        ros,
-        name: '/training/status',
-        messageType: 'physical_ai_interfaces/msg/TrainingStatus',
-      });
-
-      trainingStatusTopicRef.current.subscribe((msg) => {
-        // Errors always pass through immediately
-        if (msg.error !== '') {
-          console.log('error:', msg.error);
-          toast.error(msg.error);
-          return;
-        }
-
-        // Throttle progress updates to max 1/sec to avoid excessive re-renders
-        const now = Date.now();
-        if (now - lastTrainingUpdateRef.current < 1000) return;
-        lastTrainingUpdateRef.current = now;
-
-        console.log('Received training status:', msg);
-
-        // ROS message to React state
-        dispatch(
-          setTrainingInfo({
-            datasetRepoId: msg.training_info.dataset || '',
-            policyType: msg.training_info.policy_type || '',
-            outputFolderName: msg.training_info.output_folder_name || '',
-            seed: msg.training_info.seed || 0,
-            numWorkers: msg.training_info.num_workers || 0,
-            batchSize: msg.training_info.batch_size || 0,
-            steps: msg.training_info.steps || 0,
-            evalFreq: msg.training_info.eval_freq || 0,
-            logFreq: msg.training_info.log_freq || 0,
-            saveFreq: msg.training_info.save_freq || 0,
-          })
-        );
-
-        const datasetParts = msg.training_info.dataset.split('/');
-        dispatch(setSelectedUser(datasetParts[0] || ''));
-        dispatch(setSelectedDataset(datasetParts[1] || ''));
-        dispatch(setIsTraining(msg.is_training));
-        dispatch(setCurrentStep(msg.current_step || 0));
-        dispatch(setCurrentLoss(msg.current_loss));
-        dispatch(setTopicReceived(true));
-        dispatch(setLastUpdate(now));
-      });
-    } catch (error) {
-      console.error('Failed to subscribe to training status topic:', error);
-    }
-  }, [dispatch, rosbridgeUrl]);
 
   // Register a freshly-uploaded HF dataset in the cloud registry, with one
   // retry on a transient failure and a German warning toast on final
@@ -1006,7 +929,6 @@ export function useRosTopicSubscription() {
     try {
       await subscribeToTaskStatus();
       await subscribeToHeartbeat();
-      await subscribeToTrainingStatus();
       await subscribeHFStatus();
       console.log('ROS subscriptions initialized successfully');
     } catch (error) {
@@ -1017,7 +939,6 @@ export function useRosTopicSubscription() {
     cleanup,
     subscribeToTaskStatus,
     subscribeToHeartbeat,
-    subscribeToTrainingStatus,
     subscribeHFStatus,
   ]);
 
@@ -1344,7 +1265,6 @@ export function useRosTopicSubscription() {
       subscribeToTaskStatus,
       cleanup,
       getPhaseName,
-      subscribeToTrainingStatus,
       subscribeHFStatus,
       subscribeToWorkflowStatus,
       subscribeToWorkflowSensors,
@@ -1355,7 +1275,6 @@ export function useRosTopicSubscription() {
       subscribeToTaskStatus,
       cleanup,
       getPhaseName,
-      subscribeToTrainingStatus,
       subscribeHFStatus,
       subscribeToWorkflowStatus,
       subscribeToWorkflowSensors,

@@ -110,4 +110,21 @@ describe('sendRecordCommand', () => {
       record_inference_mode: true,
     });
   });
+
+  it('knows no start_inference any more and sends nothing for it (spec C, C4-02)', async () => {
+    mockState = stateFor(PageType.INFERENCE);
+    const { result } = renderHook(() => useRosServiceCaller());
+    await expect(result.current.sendRecordCommand('start_inference')).rejects.toThrow('Unknown command: start_inference');
+    expect(mockRequests).toEqual([]);
+  });
+});
+
+describe('the robot is asked for no training and no model download (spec C, C4-02)', () => {
+  it('offers no training command, training info or Hugging Face control', () => {
+    mockState = stateFor(PageType.TRAINING);
+    const { result } = renderHook(() => useRosServiceCaller());
+    expect(result.current).not.toHaveProperty('sendTrainingCommand');
+    expect(result.current).not.toHaveProperty('getTrainingInfo');
+    expect(result.current).not.toHaveProperty('controlHfServer');
+  });
 });

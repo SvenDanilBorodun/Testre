@@ -289,7 +289,7 @@ NAMES = ('start_cloud_inference_callback', '_cloud_inference_tick', '_cloud_infe
          '_cloud_preflight', '_cloud_build_obs', '_cloud_publish_status', '_end_inference',
          'cloud_inference_stop_callback', '_preflight_contract', '_available_camera_names',
          'user_interaction_callback', '_record_command_lock', '_request_record_end',
-         'init_robot_control_parameters_from_user_task', '_inference_timer_callback',
+         'init_robot_control_parameters_from_user_task',
          '_cloud_leader_active', '_cloud_missing_source', '_cloud_hello_fields', '_publish_cloud_state',
          '_write_cloud_marker', '_remove_cloud_marker', '_shutdown_cloud_client',
          '_init_cloud_inference_state', '_assert_no_other_active', '_setup_timer_callbacks',
@@ -308,7 +308,6 @@ NS = {
     'MutuallyExclusiveCallbackGroup': Group, 'QoSProfile': QoSProfile, 'String': String,
     'ReliabilityPolicy': types.SimpleNamespace(RELIABLE='RELIABLE'),
     'DurabilityPolicy': types.SimpleNamespace(TRANSIENT_LOCAL='TRANSIENT_LOCAL'),
-    'InferenceManager': None,
     'print': print,
 }
 exec(compile(textwrap.dedent(next(
@@ -1294,9 +1293,9 @@ def test_on_inference_cleared_elsewhere_ends_the_run():
 def test_no_timer_callback_dict_entry():
     fn = next(n for n in _cls.body if isinstance(n, ast.FunctionDef) and n.name == '_setup_timer_callbacks')
     d = next(n for n in ast.walk(fn) if isinstance(n, ast.Dict))
-    assert [k.value for k in d.keys] == ['collection', 'inference']
+    assert [k.value for k in d.keys] == ['collection']
     node, _ = running_node()
-    assert set(node.timer_callback_dict) == {'collection', 'inference'}
+    assert set(node.timer_callback_dict) == {'collection'}
     assert node.timers[0].callback == node._cloud_inference_tick
 
 

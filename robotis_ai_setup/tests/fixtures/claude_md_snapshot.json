@@ -51,7 +51,7 @@
     "dbd998607ee5c682",
     "e54e8111b04feb36",
     "9bb047574f5217f6",
-    "147b359a05c08f02",
+    "cca608880b7d7f98",
     "181e5e5dad627d57",
     "6cbc4bf3cf1a0215",
     "6968458523483897",
@@ -77,7 +77,7 @@
     "b0e38b098c617445",
     "b71b4a13eca3b11b",
     "b43a8cc317b99204",
-    "542a0445f743ddbb",
+    "4aa44caea34ee987",
     "8f0c34a268b85059",
     "fee3434f30265bfc",
     "150ffd768e2c685a",
@@ -197,7 +197,7 @@
     "d2650def6b93b160",
     "43d81a242962e903",
     "4cb53f5843195582",
-    "7a4cf8eb0197c33f",
+    "7b3efde407a1f5cd",
     "9d44055b4578a5bd",
     "875a82c37c083dc2",
     "e43f86b938d19b8d",
@@ -346,7 +346,7 @@
     "76c29ee1582debb4",
     "803248a1e662279d",
     "df0f2051da897aa9",
-    "dd26965e50cdd410",
+    "5f9ed7c82081a380",
     "ae7910ea760ed54a",
     "25b754a5dd50bdd3",
     "d6eda760099ec272",
@@ -476,10 +476,10 @@
     "2bfe9b8925e0b6d4",
     "fd8adbc17b23868c",
     "ec7ecf8f9148deb4",
-    "9c72190b47520a5f",
+    "0e3519872bba574b",
     "9670ec04030a04fa",
     "16a6afaaa8fca3e3",
-    "af41a68e7ba44159",
+    "e3aa730733beb2b7",
     "d5bb55b5126d3e9c",
     "5cb89d117bbbf390"
    ]
@@ -550,7 +550,10 @@
     "robotis_ai_setup/tests/test_record_rule_daten.py",
     "robotis_ai_setup/tests/test_record_rule_lockstep.py"
    ],
-   "mentions": [],
+   "mentions": [
+    "physical_ai_tools/physical_ai_server/physical_ai_server/physical_ai_server.py",
+    "physical_ai_tools/physical_ai_server/test/test_record_command_dispatch.py"
+   ],
    "lines": [
     "667f7489cce4d01c",
     "1a9b53ccec36c553",
@@ -607,7 +610,7 @@
     "e9f6d08911eae0d9",
     "b40f09367f1b9dce",
     "f603cbca6de24400",
-    "e0171ba5f77da3d4",
+    "9374d179d301949f",
     "1b948e2806c7a89b",
     "d082183e5769675b",
     "c0a5d41f13b78f09",
@@ -658,7 +661,6 @@
   },
   ".claude/rules/inference-hf-worker.md": {
    "paths": [
-    "physical_ai_tools/physical_ai_server/physical_ai_server/inference/inference_manager.py",
     "physical_ai_tools/physical_ai_server/physical_ai_server/inference/chunk_engine.py",
     "physical_ai_tools/physical_ai_server/physical_ai_server/data_processing/hf_api_worker.py",
     "physical_ai_tools/physical_ai_server/physical_ai_server/data_processing/progress_tracker.py",
@@ -672,6 +674,8 @@
     "physical_ai_tools/physical_ai_server/physical_ai_server/safety/collision_monitor.py",
     "physical_ai_tools/physical_ai_server/physical_ai_server/timer/timer_manager.py",
     "physical_ai_tools/physical_ai_server/test/test_chunk_engine_validate.py",
+    "physical_ai_tools/physical_ai_server/test/test_node_import_has_no_local_inference.py",
+    "physical_ai_tools/physical_ai_server/test/test_record_command_dispatch.py",
     "physical_ai_tools/physical_ai_server/test/test_validate_processor_steps.py",
     "robotis_ai_setup/cloud_training_api/app/services/training_texts_de.py",
     "robotis_ai_setup/pi_agent/constants.py",
@@ -682,11 +686,11 @@
    "mentions": [],
    "lines": [
     "32e9cd7a1afef185",
-    "0a658bb4e2e69473",
+    "57dc65dc99142567",
     "e9f6d08911eae0d9",
-    "ee3579ec783a6c85",
-    "0ad4576bc03c027f",
-    "2444cc2ffa57a54b",
+    "98af907a13664f5b",
+    "c57b0aa5d4c7f6bd",
+    "c430b1c12528decf",
     "fe6362713eec94a9"
    ]
   },
@@ -1023,7 +1027,9 @@
     "robotis_ai_setup/tests/test_record_r5_lockstep.py",
     "robotis_ai_setup/tests/test_upload_namespace_guard.py"
    ],
-   "mentions": [],
+   "mentions": [
+    "physical_ai_tools/physical_ai_server/test/test_record_command_dispatch.py"
+   ],
    "lines": [
     "428fb9ff8066bddc",
     "dd05172b29aa8c61",
@@ -1058,7 +1064,6 @@
     "physical_ai_tools/physical_ai_server/physical_ai_server/data_processing/v3_surgery.py",
     "physical_ai_tools/physical_ai_server/physical_ai_server/daten/node_service.py",
     "physical_ai_tools/physical_ai_server/physical_ai_server/daten/texts_de.py",
-    "physical_ai_tools/physical_ai_server/physical_ai_server/inference/inference_manager.py",
     "physical_ai_tools/physical_ai_server/physical_ai_server/ros_shutdown.py",
     "physical_ai_tools/physical_ai_server/physical_ai_server/safety/collision_monitor.py",
     "physical_ai_tools/physical_ai_server/physical_ai_server/training/training_manager.py",
@@ -1089,9 +1094,9 @@
     "69178577336e751d",
     "cf64bab99088d42b",
     "e9f6d08911eae0d9",
-    "677bb7ad454951ca",
+    "54a1337f36937ac1",
     "6e32d012dbb056ac",
-    "02067db7cc059031",
+    "db815deea53c69b8",
     "b9375fead2de714f",
     "18782945ff8661eb",
     "ce71baf5ed050928",
@@ -1275,7 +1280,7 @@
     "507442017e6bfe4f",
     "105d9c144102be7b",
     "b43a8cc317b99204",
-    "655ec9501b9b5e76",
+    "b1a2ddc265a28f27",
     "35c5b6530f06912a",
     "22bf1f923e126569",
     "2bdceebfb416f956",
@@ -1291,7 +1296,7 @@
     "bf2c5e7265666bf1",
     "db9d87b15ccfe196",
     "e49b8b4e213e4a65",
-    "c52efedfaf230ede",
+    "18c739004f67a14e",
     "d6d7734ab13c5af4",
     "a372e809579139d7",
     "17b71e08d7a1bb99",
@@ -1419,7 +1424,6 @@
     ".github/scripts/daten_smoke.py",
     ".github/scripts/record_fsm_smoke.py",
     "native/spikes/windows/probes/fsm_smoke_attempt.py",
-    "physical_ai_tools/physical_ai_server/physical_ai_server/inference/inference_manager.py",
     "physical_ai_tools/physical_ai_server/test/test_daten_hub_timeout.py",
     "robotis_ai_setup/cloud_training_api/app/services/dataset_preflight.py",
     "robotis_ai_setup/cloud_training_api/app/services/training_handler_hash.py",
@@ -1443,7 +1447,7 @@
     "005a78ecae833b80",
     "d0410f488cf2d942",
     "ab6f80febbbd9fbb",
-    "8b3c646b0878845f"
+    "e77ff756e77ad7e1"
    ]
   },
   ".claude/rules/rule-6-ci-cd-pipeline.md": {
@@ -1648,7 +1652,7 @@
     "a7915e4751e6cbb2",
     "d12b132fcc27db0b",
     "95e4ff0ed483b753",
-    "962f504ecbe11d7b",
+    "b9a8336b384941d0",
     "ab400853fb6cdb08",
     "71d9c1042ae170ec",
     "001db7725a6bf286",
@@ -2390,6 +2394,27 @@
     ".claude/rules/rule-6-ci-cd-pipeline.md: mentions added ['physical_ai_tools/physical_ai_server/test/test_chunk_engine_parity.py']",
     ".claude/rules/rule-6-ci-cd-pipeline.md: 3 line(s) removed or changed, 4 added or changed (see git diff)",
     "CLAUDE.md: 2 line(s) removed or changed, 2 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-13",
+   "reason": "C4-02: local inference, rosbag recording, the unserved robot services, the calibration srv files and the robot model download are gone from main; the memory states their removal, names the new fences, and lists the two files init_robot_control_parameters_from_user_task now resolves to",
+   "changes": [
+    ".claude/rules/ci-guardrails.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+    ".claude/rules/cloud-inference.md: 2 line(s) removed or changed, 2 added or changed (see git diff)",
+    ".claude/rules/dataset-provenance.md: mentions added ['physical_ai_tools/physical_ai_server/physical_ai_server/physical_ai_server.py', 'physical_ai_tools/physical_ai_server/test/test_record_command_dispatch.py']",
+    ".claude/rules/daten-datasets.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+    ".claude/rules/inference-hf-worker.md: paths removed ['physical_ai_tools/physical_ai_server/physical_ai_server/inference/inference_manager.py']",
+    ".claude/rules/inference-hf-worker.md: paths added ['physical_ai_tools/physical_ai_server/test/test_node_import_has_no_local_inference.py', 'physical_ai_tools/physical_ai_server/test/test_record_command_dispatch.py']",
+    ".claude/rules/inference-hf-worker.md: 4 line(s) removed or changed, 4 added or changed (see git diff)",
+    ".claude/rules/recording-capture.md: mentions added ['physical_ai_tools/physical_ai_server/test/test_record_command_dispatch.py']",
+    ".claude/rules/recording-session.md: paths removed ['physical_ai_tools/physical_ai_server/physical_ai_server/inference/inference_manager.py']",
+    ".claude/rules/recording-session.md: 2 line(s) removed or changed, 2 added or changed (see git diff)",
+    ".claude/rules/rule-2-hardware-safety.md: 2 line(s) removed or changed, 2 added or changed (see git diff)",
+    ".claude/rules/rule-5-lerobot-pins.md: paths removed ['physical_ai_tools/physical_ai_server/physical_ai_server/inference/inference_manager.py']",
+    ".claude/rules/rule-5-lerobot-pins.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+    ".claude/rules/studio-calibration.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+    "CLAUDE.md: 3 line(s) removed or changed, 3 added or changed (see git diff)"
    ]
   }
  ]

@@ -15,9 +15,6 @@ import trainingReducer from '../../features/training/trainingSlice';
 import MyModels from '../MyModels';
 import { CONTINUE_DE } from '../../features/training/continuation';
 
-vi.mock('../../hooks/useRosServiceCaller', () => ({
-  useRosServiceCaller: () => ({ controlHfServer: vi.fn() }),
-}));
 vi.mock('../../services/cloudTrainingApi', () => ({ cancelCloudTraining: vi.fn(), continueCloudTraining: vi.fn() }));
 
 function base(over = {}) {

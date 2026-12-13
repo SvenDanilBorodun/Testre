@@ -24,6 +24,10 @@ paths:
   - "robotis_ai_setup/tests/test_data_manager_scene_provenance.py"
   - "robotis_ai_setup/tests/test_record_rule_daten.py"
   - "robotis_ai_setup/tests/test_record_rule_lockstep.py"
+# Named in this rule but governed by another one: no load from these.
+mentions:
+  - "physical_ai_tools/physical_ai_server/physical_ai_server/physical_ai_server.py"
+  - "physical_ai_tools/physical_ai_server/test/test_record_command_dispatch.py"
 ---
 
 # dataset-provenance

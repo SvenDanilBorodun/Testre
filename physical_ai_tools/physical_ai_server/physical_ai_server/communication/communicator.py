@@ -18,12 +18,8 @@
 # Author: Dongyun Kim, Seongwoo Kim, Kiwoong Park
 
 import importlib.util
-import json
 import math
 import os
-import subprocess
-import sys
-import threading
 import time
 from collections import deque
 from functools import partial
@@ -31,35 +27,17 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 
 from geometry_msgs.msg import Twist
 from nav_msgs.msg import Odometry
-from physical_ai_interfaces.msg import (
-    BrowserItem,
-    DatasetInfo,
-    TaskStatus
-)
-from physical_ai_interfaces.srv import (
-    BrowseFile,
-    EditDataset,
-    GetDatasetInfo,
-    GetImageTopicList
-)
+from physical_ai_interfaces.msg import TaskStatus
+from physical_ai_interfaces.srv import GetImageTopicList
 from physical_ai_server.communication.multi_subscriber import MultiSubscriber
-from physical_ai_server.data_processing import dataset_paths
-from physical_ai_server.data_processing import edit_worker
-from physical_ai_server.data_processing.data_editor import DataEditor
-from physical_ai_server.utils.file_browse_utils import FileBrowseUtils
-from physical_ai_server.utils.parameter_utils import (
-    parse_topic_list,
-    parse_topic_list_with_names,
-)
+from physical_ai_server.utils.parameter_utils import parse_topic_list_with_names
 from rclpy.node import Node
 from rclpy.qos import (
     HistoryPolicy,
     QoSProfile,
     ReliabilityPolicy
 )
-from rosbag_recorder.srv import SendCommand
 from sensor_msgs.msg import CompressedImage, JointState
-from std_msgs.msg import String
 from trajectory_msgs.msg import JointTrajectory
 
 
@@ -123,14 +101,6 @@ class Communicator:
 
     PUB_QOS_SIZE = 100
 
-    # Rosbag-service probe retry (T2). The Communicator is now constructed at
-    # BOOT (physical_ai_server._init_robot_profile), so the one-shot ctor probe
-    # races the rosbag node starting in the same bringup. On a boot-time miss we
-    # arm a low-rate background retry instead of disabling record_rosbag2 for the
-    # whole session. ~18 attempts × 10 s ≈ 3 min covers a slow bringup.
-    _ROSBAG_PROBE_RETRY_PERIOD_S = 10.0
-    _ROSBAG_PROBE_MAX_ATTEMPTS = 18
-
     def __init__(
         self,
         node: Node,
@@ -142,8 +112,8 @@ class Communicator:
         self.node = node
         # The node the recorder's camera/follower/leader subscriptions are
         # created on: the sensor-ingest node when the server has one (round 5),
-        # else the main node. Everything else (publishers, services, the
-        # joystick subscription) stays on the main node.
+        # else the main node. Everything else (publishers, services) stays on
+        # the main node.
         self.sensor_node = sensor_node if sensor_node is not None else node
         self.operation_mode = operation_mode
         self.params = params
@@ -156,16 +126,10 @@ class Communicator:
             names = tuple(str(n) for n in follower_joint_order if str(n).strip())
             if names:
                 self.FOLLOWER_JOINT_ORDER = names
-        self.file_browse_utils = FileBrowseUtils(
-            max_workers=8,
-            logger=self.node.get_logger())
 
         # Parse topic lists for more convenient access
         self.camera_topics = parse_topic_list_with_names(self.params['camera_topic_list'])
         self.joint_topics = parse_topic_list_with_names(self.params['joint_topic_list'])
-        self.rosbag_extra_topics = parse_topic_list(
-            self.params['rosbag_extra_topic_list']
-        )
 
         # Determine which sources to enable based on operation mode
         self.enabled_sources = self._get_enabled_sources_for_mode(self.operation_mode)
@@ -173,30 +137,12 @@ class Communicator:
         # Initialize MultiSubscriber with enabled sources, on the sensor node.
         self.multi_subscriber = MultiSubscriber(self.sensor_node, self.enabled_sources)
 
-        # Initialize DataEditor for dataset editing
-        self.data_editor = DataEditor()
-
-        # Dataset edits (delete/merge) re-encode video and can peg every CPU
-        # core for minutes on legacy AV1 datasets. Run them out-of-process at
-        # nice 19 (see edit_worker) so they can't starve the ROS executor; a
-        # single-flight lock blocks a client-timeout retry from stacking a
-        # second encode. EDUBOTICS_DATASET_EDIT_SUBPROCESS=0 reverts to the
-        # in-process call (same routing) for debugging.
-        self._edit_lock = threading.Lock()
-        self._edit_use_subprocess = (
-            os.environ.get('EDUBOTICS_DATASET_EDIT_SUBPROCESS', '1') != '0'
-        )
-        # Backstop so a wedged worker can't hold the single-flight lock forever
-        # (1 h is far above any real student-dataset edit).
-        self._edit_timeout_s = 3600
-
         # Initialize joint publishers
         self.joint_publishers = {}
 
         # Log topic information
         node.get_logger().info(f'Parsed camera topics: {self.camera_topics}')
         node.get_logger().info(f'Parsed joint topics: {self.joint_topics}')
-        node.get_logger().info(f'Parsed rosbag extra topics: {self.rosbag_extra_topics}')
 
         self.camera_topic_msgs = {}
         # Audit F17/F18: per-camera wall-clock arrival deque (length 30
@@ -214,8 +160,6 @@ class Communicator:
         # jog / replay refuse when this readback is stale (a frozen joint stream)
         # so a driven move never seeds from a stale pose.
         self._follower_last_arrival_mono: float = 0.0
-
-        self.rosbag_service_available = False
 
         # Aufnahme 2.0 — per-source arrival counters for /edubotics/signal_status
         # (the node's 1 Hz tick turns them into rates and ages). One entry per
@@ -255,20 +199,6 @@ class Communicator:
                 # cleanup failure.
                 pass
             raise
-
-        self.joystick_state = {
-            'updated': False,
-            'mode': None
-        }
-
-    def get_all_topics(self):
-        result = []
-        for name, topic in self.camera_topics.items():
-            result.append(topic)
-        for name, topic in self.joint_topics.items():
-            result.append(topic)
-        result.extend(self.rosbag_extra_topics)
-        return result
 
     def _get_enabled_sources_for_mode(self, mode: str) -> Set[str]:
         enabled_sources = set()
@@ -354,13 +284,6 @@ class Communicator:
             self.node.get_logger().info(
                 f'Joint subscriber: {name} -> {topic} ({msg_type.__name__})')
 
-        self.joystick_trigger_subscriber = self.node.create_subscription(
-            String,
-            '/leader/joystick_controller/tact_trigger',
-            self.joystick_trigger_callback,
-            10
-        )
-
     def init_publishers(self):
         self.node.get_logger().info('Initializing joint publishers...')
         for name, topic_name in self.joint_topics.items():
@@ -395,145 +318,6 @@ class Communicator:
             GetImageTopicList,
             '/image/get_available_list',
             self.get_image_topic_list_callback
-        )
-
-        self.file_browser_service = self.node.create_service(
-            BrowseFile,
-            '/browse_file',
-            self.browse_file_callback
-        )
-
-        # Own callback group: a dataset edit blocks its callback thread for the
-        # whole (possibly multi-minute) edit. On the node's default
-        # MutuallyExclusiveCallbackGroup that serialized out heartbeat / status /
-        # every node-default service — the dashboard went dead. A dedicated group
-        # lets the blocking wait run concurrently with the default group.
-        from rclpy.callback_groups import MutuallyExclusiveCallbackGroup
-        self._edit_cb_group = MutuallyExclusiveCallbackGroup()
-        self.data_editor_service = self.node.create_service(
-            EditDataset,
-            '/dataset/edit',
-            self.dataset_edit_callback,
-            callback_group=self._edit_cb_group
-        )
-
-        self.get_dataset_info_service = self.node.create_service(
-            GetDatasetInfo,
-            '/dataset/get_info',
-            self.get_dataset_info_callback
-        )
-
-        self._rosbag_send_command_client = self.node.create_client(
-            SendCommand,
-            'rosbag_recorder/send_command')
-
-        # Background retry bookkeeping (armed only on a boot-time probe miss).
-        self._rosbag_probe_timer = None
-        self._rosbag_probe_attempts = 0
-
-        if self._check_rosbag_services_available():
-            self.rosbag_service_available = True
-            self.node.get_logger().info('Rosbag service is available')
-        else:
-            # Boot-init constructs the Communicator at STARTUP, racing the rosbag
-            # node in the same bringup — so a miss here is expected on a cold boot,
-            # not a hard failure. Arm a low-rate background retry (own callback
-            # group) so record_rosbag2 comes online once the recorder is up
-            # instead of staying silently disabled for the whole session.
-            self.rosbag_service_available = False
-            self.node.get_logger().warning(
-                'Rosbag service not yet available — retrying in the background')
-            self._start_rosbag_probe_retry()
-
-    def _check_rosbag_services_available(self):
-        return self._rosbag_send_command_client.wait_for_service(timeout_sec=3.0)
-
-    def _start_rosbag_probe_retry(self):
-        from rclpy.callback_groups import MutuallyExclusiveCallbackGroup
-        self._rosbag_probe_timer = self.node.create_timer(
-            self._ROSBAG_PROBE_RETRY_PERIOD_S,
-            self._rosbag_probe_retry_cb,
-            callback_group=MutuallyExclusiveCallbackGroup(),
-        )
-
-    def _rosbag_probe_retry_cb(self):
-        self._rosbag_probe_attempts += 1
-        # Short per-attempt wait — the retry cadence is the timer period.
-        if self._rosbag_send_command_client.wait_for_service(timeout_sec=0.5):
-            self.rosbag_service_available = True
-            self.node.get_logger().info('Rosbag service is available (retry)')
-            self._cancel_rosbag_probe_timer()
-            return
-        if self._rosbag_probe_attempts >= self._ROSBAG_PROBE_MAX_ATTEMPTS:
-            self.node.get_logger().error(
-                'Rosbag service still unavailable after retries — '
-                'record_rosbag2 disabled until restart')
-            self._cancel_rosbag_probe_timer()
-
-    def _cancel_rosbag_probe_timer(self):
-        timer = getattr(self, '_rosbag_probe_timer', None)
-        if timer is None:
-            return
-        try:
-            timer.cancel()
-        except Exception:
-            pass
-        try:
-            self.node.destroy_timer(timer)
-        except Exception:
-            pass
-        self._rosbag_probe_timer = None
-
-    def prepare_rosbag(self, topics: List[str]):
-        self._send_rosbag_command(
-            command=SendCommand.Request.PREPARE,
-            topics=topics
-        )
-
-    def start_rosbag(self, rosbag_uri: str):
-        self._send_rosbag_command(
-            command=SendCommand.Request.START,
-            uri=rosbag_uri
-        )
-
-    def stop_rosbag(self):
-        self._send_rosbag_command(
-            command=SendCommand.Request.STOP
-        )
-
-    def stop_and_delete_rosbag(self):
-        self._send_rosbag_command(
-            command=SendCommand.Request.STOP_AND_DELETE
-        )
-
-    def finish_rosbag(self):
-        self._send_rosbag_command(
-            command=SendCommand.Request.FINISH
-        )
-
-    def _send_rosbag_command(self,
-                             command: int,
-                             topics: List[str] = None,
-                             uri: str = None):
-
-        if not self.rosbag_service_available:
-            self.node.get_logger().error('Rosbag service is not available')
-            raise RuntimeError('Rosbag service is not available')
-
-        req = SendCommand.Request()
-        req.command = command
-        req.topics = topics if topics is not None else []
-        req.uri = uri if uri is not None else ''
-
-        # Asynchronous service call - fire and forget
-        future = self._rosbag_send_command_client.call_async(req)
-        future.add_done_callback(
-            lambda f: self.node.get_logger().info(
-                f'Sent rosbag record command: {command} {f.result().message}'
-                if f.done() and f.result().success
-                else 'Failed to send command: '
-                     f'{command} {f.result().message if f.done() else "timeout"}'
-            )
         )
 
     def _register_source(self, kind: str, name: str, topic: str) -> None:
@@ -896,289 +680,6 @@ class Communicator:
         response.message = 'Image topic list retrieved successfully'
         return response
 
-    def browse_file_callback(self, request, response):
-        try:
-            if request.action == 'get_path':
-                result = self.file_browse_utils.handle_get_path_action(
-                    request.current_path)
-            elif request.action == 'go_parent':
-                # Check if target_files or target_folders are provided
-                target_files = None
-                target_folders = None
-
-                if hasattr(request, 'target_files') and request.target_files:
-                    target_files = set(request.target_files)
-                if hasattr(request, 'target_folders') and request.target_folders:
-                    target_folders = set(request.target_folders)
-
-                if target_files or target_folders:
-                    # Use parallel target checking for go_parent
-                    result = self.file_browse_utils.handle_go_parent_with_target_check(
-                        request.current_path,
-                        target_files,
-                        target_folders)
-                else:
-                    # Use standard go_parent (no targets specified)
-                    result = self.file_browse_utils.handle_go_parent_action(
-                        request.current_path)
-            elif request.action == 'browse':
-                # Check if target_files or target_folders are provided
-                target_files = None
-                target_folders = None
-
-                if hasattr(request, 'target_files') and request.target_files:
-                    target_files = set(request.target_files)
-                if hasattr(request, 'target_folders') and request.target_folders:
-                    target_folders = set(request.target_folders)
-
-                if target_files or target_folders:
-                    # Use parallel target checking
-                    result = self.file_browse_utils.handle_browse_with_target_check(
-                        request.current_path,
-                        request.target_name,
-                        target_files,
-                        target_folders)
-                else:
-                    # Use standard browsing (no targets specified)
-                    result = self.file_browse_utils.handle_browse_action(
-                        request.current_path, request.target_name)
-            else:
-                result = {
-                    'success': False,
-                    'message': f'Unknown action: {request.action}',
-                    'current_path': '',
-                    'parent_path': '',
-                    'selected_path': '',
-                    'items': []
-                }
-
-            # Convert result dict to response object
-            response.success = result['success']
-            response.message = result['message']
-            response.current_path = result['current_path']
-            response.parent_path = result['parent_path']
-            response.selected_path = result['selected_path']
-
-            # Convert item dicts to BrowserItem objects
-            response.items = []
-            for item_dict in result['items']:
-                item = BrowserItem()
-                item.name = item_dict['name']
-                item.full_path = item_dict['full_path']
-                item.is_directory = item_dict['is_directory']
-                item.size = item_dict['size']
-                item.modified_time = item_dict['modified_time']
-                # Set has_target_file field (default False for files)
-                item.has_target_file = item_dict.get('has_target_file', False)
-                response.items.append(item)
-
-        except Exception as e:
-            self.node.get_logger().error(f'Error in browse file handler: {e!r}')
-            response.success = False
-            # German (R-27): the English exception stays in the log.
-            response.message = self._record_texts_de().BROWSE_FAILED_DE
-            response.current_path = ''
-            response.parent_path = ''
-            response.selected_path = ''
-            response.items = []
-
-        return response
-
-    def dataset_edit_callback(self, request, response):
-        # The old page's /dataset/edit (delete/merge). Daten 2.0: when the node
-        # runs the Daten service it does the edit — the same single-flight,
-        # the same leases (a dataset that records, uploads or downloads is
-        # refused), the same lossless engine — and answers German. Asked for as
-        # getattr(self.node, 'daten', None): the node may run without Daten
-        # (then the old path below runs), and the deps-free tests build a bare
-        # node. Without it the edit runs out-of-process at nice 19 (or
-        # in-process when EDUBOTICS_DATASET_EDIT_SUBPROCESS=0); the routing
-        # (v3-vs-legacy / delete-vs-merge) lives in edit_worker.run_edit.
-        daten = getattr(self.node, 'daten', None)
-        if daten is not None:
-            try:
-                payload = self._build_edit_payload(request)
-                result = daten.run_edit_blocking(payload)
-                response.success = bool(result.get('success'))
-                response.message = str(result.get('message', ''))
-            except Exception as e:  # noqa: BLE001
-                self.node.get_logger().error(f'Error in dataset_edit_callback (Daten): {e!r}')
-                response.success = False
-                response.message = self._texts_de().RUN_EDIT_FAILED_DE
-            return response
-
-        # Single-flight: a long edit can outlive the React client timeout; reject
-        # a concurrent retry instead of stacking a second edit.
-        if not self._edit_lock.acquire(blocking=False):
-            response.success = False
-            response.message = (
-                'Es läuft bereits eine Bearbeitung. Bitte warten, bis sie '
-                'abgeschlossen ist.'
-            )
-            return response
-
-        try:
-            payload = self._build_edit_payload(request)
-            if self._edit_use_subprocess:
-                result = self._run_edit_subprocess(payload)
-            else:
-                result = edit_worker.run_edit(
-                    payload, logger=self.node.get_logger())
-            response.success = bool(result.get('success'))
-            response.message = str(result.get('message', ''))
-            return response
-        except Exception as e:
-            self.node.get_logger().error(f'Error in dataset_edit_callback: {e!r}')
-            response.success = False
-            response.message = self._texts_de().RUN_EDIT_FAILED_DE
-            return response
-        finally:
-            self._edit_lock.release()
-
-    @staticmethod
-    def _texts_de():
-        """The Daten sentences, loaded on first use (A18, H-14 a: the deps-free
-        loaders exec this file with a package stub that has no __path__)."""
-        try:
-            from physical_ai_server.daten import texts_de
-            return texts_de
-        except ImportError:
-            path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                                'daten', 'texts_de.py')
-            spec = importlib.util.spec_from_file_location('_edubotics_daten_texts_de', path)
-            module = importlib.util.module_from_spec(spec)
-            spec.loader.exec_module(module)
-            return module
-
-    @staticmethod
-    def _record_texts_de():
-        """record_texts_de, loaded on first use (A18, H-14 a)."""
-        try:
-            from physical_ai_server.data_processing import record_texts_de
-            return record_texts_de
-        except ImportError:
-            path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                                'data_processing', 'record_texts_de.py')
-            spec = importlib.util.spec_from_file_location('_edubotics_record_texts_de', path)
-            module = importlib.util.module_from_spec(spec)
-            spec.loader.exec_module(module)
-            return module
-
-    def _build_edit_payload(self, request):
-        """Translate an EditDataset request into edit_worker's JSON payload.
-
-        The wire mode int is mapped to edit_worker's string constants so the
-        worker stays ROS-interface-free.
-        """
-        if request.mode == EditDataset.Request.MERGE:
-            mode = edit_worker.MODE_MERGE
-        elif request.mode == EditDataset.Request.DELETE:
-            mode = edit_worker.MODE_DELETE
-        else:
-            mode = str(request.mode)
-        return {
-            'mode': mode,
-            'merge_dataset_list': list(request.merge_dataset_list),
-            'delete_dataset_path': request.delete_dataset_path,
-            'delete_episode_num': [int(i) for i in request.delete_episode_num],
-            'output_path': request.output_path,
-            # upload_huggingface is accepted on the wire but not yet implemented
-            # (TODO carried over from the original callback).
-        }
-
-    def _run_edit_subprocess(self, payload):
-        """Run edit_worker as a nice'd subprocess and parse its result line.
-
-        Inherits the node env so the colcon overlay PYTHONPATH resolves the
-        ``-m`` module. stderr is folded into stdout so all lerobot/ffmpeg/SVT
-        noise is in one stream we grep for the RESULT_MARKER line. The blocking
-        wait is safe: this callback is on its own callback group (does not block
-        heartbeat) and the child is nice 19 (does not starve the executor).
-        """
-        cmd = edit_worker.build_command(sys.executable)
-        self.node.get_logger().info(
-            f'Dataset edit subprocess (nice 19): {" ".join(cmd)}')
-        try:
-            proc = subprocess.run(
-                cmd,
-                input=json.dumps(payload),
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                env=os.environ.copy(),
-                text=True,
-                timeout=self._edit_timeout_s,
-            )
-        except subprocess.TimeoutExpired:
-            self.node.get_logger().error(
-                'Dataset edit worker exceeded the time limit and was killed.')
-            return {
-                'success': False,
-                'message': (
-                    'Die Bearbeitung hat zu lange gedauert und wurde '
-                    'abgebrochen. Der Datensatz wurde nicht verändert.'
-                ),
-            }
-
-        result = edit_worker.parse_output(proc.stdout)
-        if result is None:
-            tail = '\n'.join((proc.stdout or '').splitlines()[-15:])
-            self.node.get_logger().error(
-                f'Dataset edit worker exited {proc.returncode} with no result. '
-                f'Tail:\n{tail}'
-            )
-            return {
-                'success': False,
-                'message': (
-                    'Beim Bearbeiten des Datensatzes ist ein unerwarteter '
-                    'Fehler aufgetreten. Der Datensatz wurde nicht verändert.'
-                ),
-            }
-        return result
-
-    def get_dataset_info_callback(self, request, response):
-        try:
-            # Client-supplied and reachable from the unauthenticated rosbridge.
-            # Unconfined it read any `<dir>/meta/info.json` on the container and
-            # doubled as a directory-existence oracle (measured 2026-08-08:
-            # five fields returned from a planted file outside every root, and
-            # `/etc/ssh` distinguishable from a nonexistent path by the message
-            # alone). Read-only, so the dataset root is the right confinement —
-            # narrower than `browsable_roots`, which exists for the BROWSER.
-            try:
-                dataset_path = str(dataset_paths.confine(
-                    request.dataset_path, dataset_paths.dataset_root()))
-            except dataset_paths.DatasetPathError as e:
-                self.node.get_logger().warning(f'Refused dataset_path: {e}')
-                response.success = False
-                response.message = str(e)
-                return response
-            dataset_info = self.data_editor.get_dataset_info(dataset_path)
-
-            info = DatasetInfo()
-            info.codebase_version = dataset_info.get('codebase_version', 'unknown') if isinstance(
-                dataset_info.get('codebase_version'), str) else 'unknown'
-            info.robot_type = dataset_info.get('robot_type', 'unknown') if isinstance(
-                dataset_info.get('robot_type'), str) else 'unknown'
-            info.total_episodes = dataset_info.get('total_episodes', 0) if isinstance(
-                dataset_info.get('total_episodes'), int) else 0
-            info.total_tasks = dataset_info.get('total_tasks', 0) if isinstance(
-                dataset_info.get('total_tasks'), int) else 0
-            info.fps = dataset_info.get('fps', 0) if isinstance(
-                dataset_info.get('fps'), int) else 0
-
-            response.dataset_info = info
-            response.success = True
-            response.message = 'Dataset info retrieved successfully'
-            return response
-
-        except Exception as e:
-            self.node.get_logger().error(f'Error in get_dataset_info_callback: {e!r}')
-            response.success = False
-            # German (R-27): the English exception stays in the log.
-            response.message = self._record_texts_de().DATASET_INFO_FAILED_DE
-            response.dataset_info = DatasetInfo()
-            return response
-
     def get_publisher_msg_types(self):
         msg_types = {}
         for publisher_name, publisher in self.joint_publishers.items():
@@ -1192,13 +693,6 @@ class Communicator:
                 self.node.destroy_service(service)
                 setattr(self, service_attr_name, None)
 
-    def _destroy_client_if_exists(self, client_attr_name: str):
-        if hasattr(self, client_attr_name):
-            client = getattr(self, client_attr_name)
-            if client is not None:
-                self.node.destroy_client(client)
-                setattr(self, client_attr_name, None)
-
     def _destroy_publisher_if_exists(self, publisher_attr_name: str):
         if hasattr(self, publisher_attr_name):
             publisher = getattr(self, publisher_attr_name)
@@ -1208,10 +702,6 @@ class Communicator:
 
     def cleanup(self):
         self.node.get_logger().info('Cleaning up Communicator resources...')
-
-        # Cancel any in-flight rosbag-probe retry so a degraded-boot teardown
-        # (physical_ai_server._init_robot_profile) doesn't leak a live timer.
-        self._cancel_rosbag_probe_timer()
 
         self._cleanup_publishers()
         self._cleanup_subscribers()
@@ -1242,30 +732,9 @@ class Communicator:
             self.multi_subscriber.cleanup()
             self.multi_subscriber = None
 
-        # Clean up joystick trigger subscriber
-        if hasattr(self, 'joystick_trigger_subscriber') and \
-           self.joystick_trigger_subscriber is not None:
-            self.node.destroy_subscription(self.joystick_trigger_subscriber)
-            self.joystick_trigger_subscriber = None
-
     def _cleanup_services(self):
         service_names = [
             'image_topic_list_service',
-            'file_browser_service',
-            'data_editor_service',
-            'get_dataset_info_service'
         ]
         for service_name in service_names:
             self._destroy_service_if_exists(service_name)
-
-    def _cleanup_clients(self):
-        client_names = [
-            '_rosbag_send_command_client'
-        ]
-        for client_name in client_names:
-            self._destroy_client_if_exists(client_name)
-
-    def joystick_trigger_callback(self, msg: String):
-        self.node.get_logger().info(f'Received joystick trigger: {msg.data}')
-        self.joystick_state['updated'] = True
-        self.joystick_state['mode'] = msg.data

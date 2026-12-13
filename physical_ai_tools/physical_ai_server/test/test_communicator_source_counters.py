@@ -42,28 +42,20 @@ def _install_stubs():
     _stub('nav_msgs')
     _stub('nav_msgs.msg', Odometry=_ph)
     _stub('physical_ai_interfaces')
-    _stub('physical_ai_interfaces.msg', BrowserItem=_ph, DatasetInfo=_ph, TaskStatus=_ph)
-    _stub('physical_ai_interfaces.srv',
-          BrowseFile=_ph, EditDataset=_ph, GetDatasetInfo=_ph, GetImageTopicList=_ph)
+    _stub('physical_ai_interfaces.msg', TaskStatus=_ph)
+    _stub('physical_ai_interfaces.srv', GetImageTopicList=_ph)
     _stub('rclpy')
     _stub('rclpy.node', Node=_ph)
     _stub('rclpy.qos',
           HistoryPolicy=types.SimpleNamespace(KEEP_LAST=1),
           QoSProfile=lambda **kw: kw,
           ReliabilityPolicy=types.SimpleNamespace(RELIABLE=1, BEST_EFFORT=2))
-    _stub('rclpy.callback_groups', MutuallyExclusiveCallbackGroup=_ph)
-    _stub('rosbag_recorder')
-    _stub('rosbag_recorder.srv', SendCommand=_ph)
     _stub('sensor_msgs')
     _stub('sensor_msgs.msg', CompressedImage=_ph, JointState=_ph)
-    _stub('std_msgs')
-    _stub('std_msgs.msg', String=_ph)
     _stub('trajectory_msgs')
     _stub('trajectory_msgs.msg', JointTrajectory=_ph)
     _stub('physical_ai_server.communication.multi_subscriber', MultiSubscriber=_ph)
-    _stub('physical_ai_server.data_processing.data_editor', DataEditor=_ph)
     _stub('physical_ai_server.utils.parameter_utils',
-          parse_topic_list=lambda *_a, **_k: [],
           parse_topic_list_with_names=lambda *_a, **_k: {})
 
 
@@ -72,11 +64,6 @@ class _Logger:
         pass
 
     debug = warning = warn = error = info
-
-
-class _Client:
-    def wait_for_service(self, timeout_sec=None):
-        return True
 
 
 class _Node:
@@ -94,12 +81,6 @@ class _Node:
         return object()
 
     def create_service(self, *a, **k):
-        return object()
-
-    def create_client(self, *a, **k):
-        return _Client()
-
-    def create_timer(self, *a, **k):
         return object()
 
 
@@ -148,10 +129,7 @@ def _load():
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     module.MultiSubscriber = _FakeMultiSubscriber
-    module.DataEditor = lambda *a, **k: object()
-    module.FileBrowseUtils = lambda *a, **k: object()
     module.parse_topic_list_with_names = _parse_with_names
-    module.parse_topic_list = lambda topic_list: list(topic_list or [])
     module.time = types.SimpleNamespace(monotonic=_Clock.monotonic,
                                         time=_Clock.monotonic,
                                         perf_counter=_Clock.monotonic)
@@ -164,7 +142,6 @@ _PARAMS = {
     'camera_topic_list': ['gripper:/gripper/image_raw/compressed',
                           'scene:/scene/image_raw/compressed'],
     'joint_topic_list': ['follower:/joint_states', 'leader:/leader/joint_trajectory'],
-    'rosbag_extra_topic_list': [],
 }
 
 

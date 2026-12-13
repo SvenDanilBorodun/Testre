@@ -1,11 +1,15 @@
-import React, { useState } from 'react';
+// Copyright 2026 Sven Danil Borodun (EduBotics). All rights reserved.
+//
+// Proprietary and confidential. Licensed under the EduBotics End-User
+// Licence Agreement; see LICENSE at the repository root.
+
+import React, { useRef, useState } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import clsx from 'clsx';
 import toast from 'react-hot-toast';
 import { cancelCloudTraining } from '../services/cloudTrainingApi';
 import CancelTrainingDialog, { cancelResultToast } from './CancelTrainingDialog';
 import { chargeSentence, hourLines, lostTimeLine } from '../utils/hoursDe';
-import { useRosServiceCaller } from '../hooks/useRosServiceCaller';
 import { setSelectedTrainingId } from '../features/training/trainingSlice';
 import ContinueTrainingButton from './ContinueTrainingButton';
 import { CONTINUE_DE } from '../features/training/continuation';
@@ -30,6 +34,30 @@ export function cardErrorText(message) {
     : message;
 }
 
+// „Modell-ID kopieren" without navigator.clipboard (a plain-HTTP origin such as a
+// robot's LAN page has none) or with a write the browser refuses: the model ID
+// is selected for the student to copy by hand (spec C, C4-02, RC-11).
+export const MODEL_ID_SELECTED_DE = 'Die Modell-ID ist markiert – kopiere sie mit Strg+C.';
+
+function copyModelId(modelName, nameElement) {
+  const selectByHand = () => {
+    const selection = typeof window.getSelection === 'function' ? window.getSelection() : null;
+    if (selection && nameElement) {
+      const range = document.createRange();
+      range.selectNodeContents(nameElement);
+      selection.removeAllRanges();
+      selection.addRange(range);
+    }
+    toast(MODEL_ID_SELECTED_DE);
+  };
+  const clipboard = typeof navigator !== 'undefined' ? navigator.clipboard : null;
+  if (!clipboard || typeof clipboard.writeText !== 'function') {
+    selectByHand();
+    return;
+  }
+  clipboard.writeText(modelName).then(() => toast.success('Modell-ID kopiert'), selectByHand);
+}
+
 const STATUS_CONFIG = {
   queued: { icon: 'hourglass', color: 'text-gray-500', bg: 'bg-gray-100', label: 'In Warteschlange' },
   running: { icon: 'loading', color: 'text-teal-600', bg: 'bg-teal-50', label: 'Training läuft', spin: true },
@@ -38,7 +66,8 @@ const STATUS_CONFIG = {
   canceled: { icon: 'cancel', color: 'text-gray-400', bg: 'bg-gray-50', label: 'Abgebrochen' },
 };
 
-function ModelCard({ job, jobs, nextReservationHours, onContinued, rosConnected, onDownload, downloadingModel, onCancel, selected, onSelect }) {
+function ModelCard({ job, jobs, nextReservationHours, onContinued, onCancel, selected, onSelect }) {
+  const nameRef = useRef(null);
   const config = STATUS_CONFIG[job.status] || STATUS_CONFIG.queued;
   const isActive = job.status === 'queued' || job.status === 'running';
   const isSucceeded = job.status === 'succeeded';
@@ -90,7 +119,7 @@ function ModelCard({ job, jobs, nextReservationHours, onContinued, rosConnected,
             className="su-model__title su-model__title--link"
             title={job.model_name}
           >
-            <span className="truncate">{job.model_name}</span>
+            <span className="truncate" ref={nameRef}>{job.model_name}</span>
             <Icon name="externalLink" size={13} className="flex-shrink-0" />
           </a>
         ) : (
@@ -169,16 +198,6 @@ function ModelCard({ job, jobs, nextReservationHours, onContinued, rosConnected,
         {isSucceeded && (
           <>
             <ContinueTrainingButton job={job} jobs={jobs} nextReservationHours={nextReservationHours} onContinued={onContinued} />
-            <button
-              type="button"
-              onClick={(e) => { releasePointerFocus(e); onDownload(job.model_name); }}
-              disabled={downloadingModel === job.model_name || !rosConnected}
-              className="su-key su-key--signal su-key--sm"
-              title={rosConnected ? 'Modell auf Roboter herunterladen' : 'Roboter-Umgebung muss gestartet sein'}
-            >
-              <Icon name="download" size={16} className={downloadingModel === job.model_name ? 'animate-pulse' : ''} />
-              {downloadingModel === job.model_name ? 'Lädt...' : 'Herunterladen'}
-            </button>
             <a
               href={`https://huggingface.co/${job.model_name}`}
               target="_blank"
@@ -192,8 +211,7 @@ function ModelCard({ job, jobs, nextReservationHours, onContinued, rosConnected,
               type="button"
               onClick={(e) => {
                 releasePointerFocus(e);
-                navigator.clipboard.writeText(job.model_name);
-                toast.success('Modell-ID kopiert');
+                copyModelId(job.model_name, nameRef.current);
               }}
               className="su-rkey"
               title="Modell-ID kopieren"
@@ -225,16 +243,12 @@ export default function MyModels({
 }) {
   const dispatch = useDispatch();
   const session = useSelector((state) => state.auth.session);
-  const heartbeatStatus = useSelector((state) => state.tasks.heartbeatStatus);
-  const rosConnected = heartbeatStatus === 'connected';
   const selectedTrainingId = useSelector((state) => state.training.selectedTrainingId);
-  const [downloadingModel, setDownloadingModel] = useState(null);
   const [filter, setFilter] = useState('all');
   // The training „Abbrechen" was pressed for: the dialog first asks the API
   // what a stop would do now (spec §10.2), then cancels on „Ja, abbrechen".
   const [cancelJob, setCancelJob] = useState(null);
   const [canceling, setCanceling] = useState(false);
-  const { controlHfServer } = useRosServiceCaller();
 
   const handleCancel = (job) => {
     setCancelJob(job);
@@ -253,22 +267,6 @@ export default function MyModels({
     } finally {
       setCanceling(false);
       setCancelJob(null);
-    }
-  };
-
-  const handleDownload = async (modelName) => {
-    if (!rosConnected) {
-      toast.error('Roboter-Umgebung muss gestartet sein, um Modelle herunterzuladen');
-      return;
-    }
-    setDownloadingModel(modelName);
-    try {
-      await controlHfServer('download', modelName, 'model');
-      toast.success(`Download gestartet: ${modelName}\nNach dem Download kann das Modell auf der Inferenz-Seite verwendet werden.`, { duration: 6000 });
-    } catch (error) {
-      toast.error(`Download fehlgeschlagen: ${error.message}`);
-    } finally {
-      setDownloadingModel(null);
     }
   };
 
@@ -361,13 +359,6 @@ export default function MyModels({
         )}
       </div>
 
-      {/* Info banner */}
-      {!rosConnected && succeededCount > 0 && (
-        <div className="text-[13px] text-[color:var(--amber)] bg-[var(--amber-wash)] rounded-[14px] p-3 mb-4">
-          Starte die Roboter-Umgebung, um Modelle herunterzuladen und auf der Inferenz-Seite zu verwenden.
-        </div>
-      )}
-
       {/* Model cards grid */}
       {filteredJobs.length === 0 ? (
         <div className="text-center py-8 text-[var(--ink-2)]">
@@ -385,9 +376,6 @@ export default function MyModels({
               jobs={jobs}
               nextReservationHours={nextReservationHours}
               onContinued={onContinued}
-              rosConnected={rosConnected}
-              onDownload={handleDownload}
-              downloadingModel={downloadingModel}
               onCancel={handleCancel}
               selected={selectedTrainingId === job.id}
               onSelect={handleSelect}

@@ -35,6 +35,7 @@ import ROSLIB from 'roslib';
 
 import rosConnectionManager from '../utils/rosConnectionManager';
 import { parseSceneCameraStatement, SCENE_CAMERA_PROFILE_TOPIC } from './useSceneCameraProfile';
+import useRosConnectionGeneration from './useRosConnectionGeneration';
 
 export const TOWER_STATE_TOPIC = '/edubotics/tower_state';
 export const HOME_GLIDE_STATE_TOPIC = '/edubotics/home_glide_state';
@@ -141,6 +142,8 @@ function sameVerdict(prev, next) {
 function useVerdictTopic(topicName, parse, enabled, rosbridgeUrl) {
   const [state, setState] = useState(null);
   const active = !!enabled && !!rosbridgeUrl;
+  // Subscribed again on every new robot link (utils/rosConnectionGeneration).
+  const rosGeneration = useRosConnectionGeneration();
 
   useEffect(() => {
     if (!active) {
@@ -186,7 +189,7 @@ function useVerdictTopic(topicName, parse, enabled, rosbridgeUrl) {
       }
       setState(null);
     };
-  }, [active, topicName, parse, rosbridgeUrl]);
+  }, [active, topicName, parse, rosbridgeUrl, rosGeneration]);
 
   return active ? state : null;
 }

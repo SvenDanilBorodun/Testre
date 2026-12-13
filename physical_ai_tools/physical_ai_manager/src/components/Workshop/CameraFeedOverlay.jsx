@@ -14,6 +14,7 @@ import { isCloudOnlyMode } from '../../utils/cloudMode';
 import rosConnectionManager from '../../utils/rosConnectionManager';
 import { STREAM_QUALITY, STREAM_RECONNECTING_DE } from '../../constants/streamConfig';
 import useMjpegStream from '../../hooks/useMjpegStream';
+import useRosConnectionGeneration from '../../hooks/useRosConnectionGeneration';
 import { videoStreamUrl } from '../../utils/mjpegStream';
 import { usePiMode, videoStreamBase } from '../../utils/piMode';
 import { destinationNameErrorDe } from './blocks/destinations';
@@ -71,6 +72,7 @@ function CameraFeedOverlay({
   const imgRef = useRef(null);
   const detections = useSelector((s) => s.workshop.detections);
   const { callService } = useRosServiceCaller();
+  const rosGeneration = useRosConnectionGeneration();
   const [naturalSize, setNaturalSize] = useState({ w: 0, h: 0 });
   const naturalSizeRef = useRef(naturalSize);
   const [isFrozen, setIsFrozen] = useState(false);
@@ -115,7 +117,9 @@ function CameraFeedOverlay({
 
   // Audit F24: ROS-side liveness ping. Subscribe to the same compressed
   // image topic at 1 Hz throttle so a quiet topic doesn't fool us. If
-  // no message arrives for FROZEN_THRESHOLD_MS, flip the badge.
+  // no message arrives for FROZEN_THRESHOLD_MS, flip the badge. Made again on
+  // every new robot link: a ping bound to the old connection hears nothing and
+  // put „Kamera eingefroren" over a live picture (release 2.41.12).
   useEffect(() => {
     if (cloudOnly) return undefined;
     if (!topic) return undefined;
@@ -148,7 +152,7 @@ function CameraFeedOverlay({
         /* roslib throws if already torn down */
       }
     };
-  }, [topic, cloudOnly]);
+  }, [topic, cloudOnly, rosGeneration]);
 
   // Audit F25: when a sustained freeze is detected on the ROS side, ask the
   // reader for a fresh connection (it knows only the stream, which a quiet

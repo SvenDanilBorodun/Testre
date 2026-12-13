@@ -105,6 +105,7 @@ import { STLLoader } from 'three/examples/jsm/loaders/STLLoader';
 import URDFLoader from 'urdf-loader';
 import ROSLIB from 'roslib';
 import rosConnectionManager from '../utils/rosConnectionManager';
+import useRosConnectionGeneration from '../hooks/useRosConnectionGeneration';
 import { createJointStateInterpolator } from '../utils/jointStateInterpolator';
 import {
   reachAnnulus,
@@ -422,6 +423,9 @@ export default function UrdfTwin({
   fixture = null,
 }) {
   const rosbridgeUrl = useSelector((state) => state.ros.rosbridgeUrl);
+  // The joint states are subscribed again on every new robot link
+  // (utils/rosConnectionGeneration): a topic of the old one hears nothing.
+  const rosGeneration = useRosConnectionGeneration();
   // Read by the release handler, which must land a mesh on the SERVER's released
   // coordinates rather than wherever the carry happened to leave it.
   const simPositionsRef = useRef(simPositions);
@@ -1741,7 +1745,7 @@ export default function UrdfTwin({
         subscription = null;
       }
     };
-  }, [rosbridgeUrl, jointTopic, jointThrottleMs, stepPose, poseDriven]);
+  }, [rosbridgeUrl, jointTopic, jointThrottleMs, stepPose, poseDriven, rosGeneration]);
 
   // Student build („Sucher"): the same chrome, same texts and conditions, as
   // glass Readout-sm chips on the Screen colour (sucher.css `.su-twin`). The

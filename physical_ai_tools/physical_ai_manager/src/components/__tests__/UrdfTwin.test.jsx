@@ -21,6 +21,7 @@
 import React from 'react';
 import { render, screen, waitFor, act, cleanup } from '@testing-library/react';
 import UrdfTwin from '../UrdfTwin';
+import { noteRosConnected } from '../../utils/rosConnectionGeneration';
 import { fixtureLayout } from '../Workshop/simConstants';
 import sceneFixture from '../Workshop/fixture/sceneFixture.json';
 import { SUCHER_HEMI_GROUND, SUCHER_LINK_COLOR, SUCHER_LINK_METALNESS } from '../sucher/twinPalette';
@@ -1476,6 +1477,25 @@ describe('UrdfTwin — the liveness chip is not a latch', () => {
 
     act(() => { vi.advanceTimersByTime(4000); });
     expect(screen.getByText(WAITING)).toBeInTheDocument();
+  });
+
+  // Release 2.41.12: a reconnect opens a new ROSLIB.Ros, and a subscription of
+  // the old one hears nothing: the twin said „Wartet auf Gelenkdaten …" over a
+  // working arm until a tab switch remounted it.
+  test('a new robot link subscribes again, and its joint states clear „Wartet …"', async () => {
+    const onOld = await mountWithFakeClock();
+    act(() => onOld({ name: ['joint1'], position: [0.1] }));
+    act(() => { vi.advanceTimersByTime(4000); });
+    expect(screen.getByText(WAITING)).toBeInTheDocument();
+    await act(async () => { noteRosConnected(); });
+    for (let i = 0; i < 8 && mockSubscribe.mock.calls.length < 2; i += 1) {
+      // eslint-disable-next-line no-await-in-loop
+      await act(async () => { await Promise.resolve(); });
+    }
+    expect(mockUnsubscribe).toHaveBeenCalledTimes(1);
+    expect(mockSubscribe).toHaveBeenCalledTimes(2);
+    act(() => mockSubscribe.mock.calls[1][0]({ name: ['joint1'], position: [0.2] }));
+    expect(screen.queryByText(WAITING)).not.toBeInTheDocument();
   });
 
   test('a feed that keeps ticking never trips the watchdog', async () => {

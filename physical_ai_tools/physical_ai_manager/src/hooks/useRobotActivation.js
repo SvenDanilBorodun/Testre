@@ -30,6 +30,7 @@ import { useSelector } from 'react-redux';
 import ROSLIB from 'roslib';
 
 import rosConnectionManager from '../utils/rosConnectionManager';
+import useRosConnectionGeneration from './useRosConnectionGeneration';
 
 export const ACTIVATION_TOPIC = '/edubotics/activation_state';
 export const ACTIVATION_SERVICE = '/edubotics/activate';
@@ -93,6 +94,8 @@ export function parseActivationState(data) {
  */
 export default function useRobotActivation({ enabled = true } = {}) {
   const rosbridgeUrl = useSelector((s) => s.ros.rosbridgeUrl);
+  // Subscribed again on every new robot link (utils/rosConnectionGeneration).
+  const rosGeneration = useRosConnectionGeneration();
   const [status, setStatus] = useState(null);
   const [calling, setCalling] = useState(false);
   const [error, setError] = useState(null);
@@ -142,7 +145,7 @@ export default function useRobotActivation({ enabled = true } = {}) {
         subscription = null;
       }
     };
-  }, [enabled, rosbridgeUrl]);
+  }, [enabled, rosbridgeUrl, rosGeneration]);
 
   const activate = useCallback(async () => {
     if (!rosbridgeUrl) return false;

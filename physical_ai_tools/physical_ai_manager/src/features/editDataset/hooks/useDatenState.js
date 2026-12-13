@@ -9,7 +9,9 @@
 // Daten page, the Training banner's hook and the Aufnahme page's STARTING-only
 // wait (useDatenStartWait). The subscription ends with its last reader and the
 // snapshot is forgotten then, so a page that mounts again starts from „no
-// message yet" (the crashed card waits for a fresh message, T-1 a).
+// message yet" (the crashed card waits for a fresh message, T-1 a). A new
+// robot link opens the topic again for the readers it has (a topic of the old
+// connection hears nothing; release 2.41.12), from „no message yet" too.
 //
 // Local state, not Redux: nothing outside the readers must re-render on it.
 
@@ -18,6 +20,7 @@ import { useSelector } from 'react-redux';
 import ROSLIB from 'roslib';
 
 import rosConnectionManager from '../../../utils/rosConnectionManager';
+import { subscribeRosConnectionGeneration } from '../../../utils/rosConnectionGeneration';
 import { BUSY_KINDS, JOB_OPS, JOB_STATES, STATE_TOPIC } from '../datenContract';
 
 export const EMPTY_DATEN_STATE = Object.freeze({ received: false, payload: null, receivedAt: null });
@@ -119,6 +122,12 @@ async function openTopic(url) {
     emit();
   });
 }
+
+subscribeRosConnectionGeneration(() => {
+  if (shared.listeners.size === 0 || !shared.url) return;
+  openTopic(shared.url);
+  emit();
+});
 
 /**
  * Listen to `/edubotics/daten_state` on `url`. Returns the unsubscribe; the

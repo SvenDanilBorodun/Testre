@@ -84,6 +84,11 @@ function CalibrationPanel({ onClose = null }) {
   // (the 1 Hz re-send of the same state does not).
   const stateKey = state ? `${state.state}/${state.code}` : '';
   useEffect(() => { setAnswer(null); setNotice(null); }, [stateKey]);
+  // A refusal belongs to the camera's own state too: „Die Turm-Kamera liefert
+  // kein Bild." is not true any more once a starting camera streams (release
+  // 2.41.12); before, only a tab switch cleared it.
+  const cameraState = state && state.camera && typeof state.camera.state === 'string' ? state.camera.state : '';
+  useEffect(() => { setAnswer(null); }, [cameraState]);
 
   // The three status flags once per mount (/calibration/status: „a valid arm
   // check exists"). Read through a ref so a re-bound caller never re-asks.

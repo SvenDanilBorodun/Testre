@@ -22,6 +22,7 @@ import { useSelector } from 'react-redux';
 import ROSLIB from 'roslib';
 
 import rosConnectionManager from '../utils/rosConnectionManager';
+import useRosConnectionGeneration from './useRosConnectionGeneration';
 
 export const SCENE_CAMERA_PROFILE_TOPIC = '/edubotics/scene_camera_profile';
 export const SCENE_CAMERA_PROFILES = Object.freeze(['legacy', 'tower_v1']);
@@ -58,6 +59,8 @@ export function parseSceneCameraStatement(data) {
  */
 export default function useSceneCameraProfile({ enabled = true } = {}) {
   const rosbridgeUrl = useSelector((s) => s.ros.rosbridgeUrl);
+  // Subscribed again on every new robot link (utils/rosConnectionGeneration).
+  const rosGeneration = useRosConnectionGeneration();
   const [profile, setProfile] = useState(null);
 
   useEffect(() => {
@@ -96,7 +99,7 @@ export default function useSceneCameraProfile({ enabled = true } = {}) {
       }
       setProfile(null);
     };
-  }, [enabled, rosbridgeUrl]);
+  }, [enabled, rosbridgeUrl, rosGeneration]);
 
   return enabled ? profile : null;
 }

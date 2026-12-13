@@ -342,9 +342,10 @@ def test_a_stopped_source_gets_no_new_observation_and_ends_the_run(source):
     assert rig.log(f"Cloud inference ended: {kind} '{source}' sent no new message for 2 s")
     assert rig.log(f"Cloud inference: no new observation, {kind} '{source}' sent no new message for 0.5 s")
     assert rig.log('Cloud inference ended (robot_error)')
-    # the acceptance sheet's exact bar (rows C1/C2): the two log lines 1.5 s ± 0.05 s apart
+    # on injected time the two log lines are exactly 45 ticks (1.5 s) apart, both counted from the
+    # same last message (the rig's bar, rows C1/C2, is 1.45-1.60 s: tick quantisation and jitter)
     apart = rig.log_time('Cloud inference ended:') - rig.log_time('no new observation')
-    assert abs(apart - 1.5) <= 0.05, apart
+    assert abs(apart - 1.5) <= 1e-6, apart
 
 
 def test_a_camera_that_stopped_while_the_gpu_loaded_ends_the_run_2_s_after_ready():

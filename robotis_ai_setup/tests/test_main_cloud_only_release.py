@@ -107,7 +107,10 @@ class MainBuildsNoWslProduct(unittest.TestCase):
         """Verification round R1, CI-12: the sentences that described a `main`
         that builds images are gone, and release.yml's header says a release
         from main is cloud-only (in a paragraph of its own: WP-A8's lines stay)."""
-        claude = (REPO / "CLAUDE.md").read_text(encoding="utf-8")
+        # The whole project memory: the root CLAUDE.md and every path-scoped rule file.
+        claude = "\n".join(p.read_text(encoding="utf-8") for p in
+                            [REPO / "CLAUDE.md", *sorted((REPO / ".claude" / "rules").glob("*.md"))])
+        self.assertGreater(len(claude), len((REPO / "CLAUDE.md").read_text(encoding="utf-8")))
         for stale in ("Push to `main` with changes under the docker paths and `docker-publish.yml` builds",
                       "until the next `main` push", "Tag set: `:latest` (main)", "one shared `main` lane",
                       # O7 (2026-12-10): the rest of CI-12

@@ -9,8 +9,8 @@
 
 WHY A PROCESS (2026-06-07): an edit used to run inside the ``/dataset/edit``
 ROS callback and could saturate every core for minutes (a LeRobot re-encode),
-starving the node's executor so the whole dashboard went dead. The Daten
-service (``daten/node_service.py``) and the old ``/dataset/edit`` path both run
+starving the node's executor so the whole dashboard went dead (that service
+went with spec C's C4-02). The Daten service (``daten/node_service.py``) runs
 this module as a ``nice -n 19`` subprocess (payload on stdin, one
 ``EDIT_RESULT::`` line on stdout) — the Daten 2.0 engine is a stream copy now
 (seconds, not minutes), but the edit still reads and writes gigabytes, and the
@@ -51,9 +51,9 @@ from physical_ai_server.data_processing.dataset_paths import DatasetPathError
 RESULT_MARKER = 'EDIT_RESULT::'
 PROGRESS_MARKER = 'EDIT_PROGRESS::'
 
-# Mirrors EditDataset.srv mode constants (the old page), as strings so this
-# module never imports the ROS interface; ``split`` and ``union`` are the Daten
-# service's.
+# The edit modes the Daten service sends (``merge`` and ``delete`` were the
+# removed EditDataset.srv's too), as strings so this module never imports a
+# ROS interface.
 MODE_MERGE = 'merge'
 MODE_DELETE = 'delete'
 MODE_SPLIT = 'split'
@@ -128,11 +128,11 @@ def run_edit(
     'code': str}`` (+ op-specific numbers). ``message`` is German (Rule §1); the
     technical cause is logged.
 
-    PATH CONFINEMENT (2026-08-06). Every path below arrives from the wire (the
-    old page's ``/dataset/edit`` copies them verbatim; the Daten service builds
-    them from validated ids), and rosbridge is unauthenticated — so every input
-    and every output is confined here, the single choke point shared by the
-    subprocess and the in-process rollback.
+    PATH CONFINEMENT (2026-08-06). A path below may come from the wire (the old
+    page's ``/dataset/edit`` copied them verbatim until spec C's C4-02; the
+    Daten service builds them from validated ids), and rosbridge is
+    unauthenticated — so every input and every output is confined here, the
+    single choke point every edit passes.
 
     ``root`` is a PARAMETER, never read from ``payload``: tests relocate it,
     nothing reachable from the wire may. Production always leaves it None."""

@@ -303,7 +303,7 @@ export default function MyModels({
       <div className="flex items-start justify-between gap-4 mb-4">
         <div className="flex items-baseline gap-4 flex-wrap min-w-0">
           <h2 className="su-serif su-models__title">Meine <em>Modelle</em></h2>
-          <span className="su-lab">Lokal + in der Cloud</span>
+          <span className="su-lab">In der Cloud trainiert</span>
         </div>
         <div className="flex items-center gap-4 shrink-0">
           {isRealtime && (

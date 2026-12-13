@@ -689,7 +689,7 @@
     "57dc65dc99142567",
     "e9f6d08911eae0d9",
     "98af907a13664f5b",
-    "c57b0aa5d4c7f6bd",
+    "0bb51ce4ba4d0cf5",
     "c430b1c12528decf",
     "fe6362713eec94a9"
    ]
@@ -1096,7 +1096,7 @@
     "e9f6d08911eae0d9",
     "54a1337f36937ac1",
     "6e32d012dbb056ac",
-    "db815deea53c69b8",
+    "0dc2687bfc398866",
     "b9375fead2de714f",
     "18782945ff8661eb",
     "ce71baf5ed050928",
@@ -2428,6 +2428,14 @@
    "date": "2026-12-13",
    "reason": "C4-02 on main 77a2da01",
    "changes": []
+  },
+  {
+   "date": "2026-12-13",
+   "reason": "C4-02 fix round: START_INFERENCE's answers stated exactly (idle, during a recording or a cloud run, busy); the download refusal is two sentences",
+   "changes": [
+    ".claude/rules/inference-hf-worker.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+    ".claude/rules/recording-session.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
   }
  ]
 }

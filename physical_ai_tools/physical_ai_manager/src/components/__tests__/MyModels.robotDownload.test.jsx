@@ -83,6 +83,12 @@ describe('MyModels offers nothing onto the robot', () => {
     renderModels('disconnected');
     expect(screen.queryByText(/Starte die Roboter-Umgebung/)).toBeNull();
   });
+
+  test('the subtitle says where the models are: trained in the cloud, nothing on the robot', () => {
+    renderModels('connected');
+    expect(screen.getByText('In der Cloud trainiert')).toBeInTheDocument();
+    expect(screen.queryByText(/Lokal/)).toBeNull();
+  });
 });
 
 describe('„Modell-ID kopieren"', () => {

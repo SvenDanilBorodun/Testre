@@ -6,6 +6,7 @@
 import { useEffect, useRef, useState } from 'react';
 import ROSLIB from 'roslib';
 import rosConnectionManager from '../utils/rosConnectionManager';
+import useRosConnectionGeneration from './useRosConnectionGeneration';
 
 // True liveness for camera topics. The `/image/get_available_list` ROS
 // service reports CONFIGURED cameras (from omx_f_config.yaml) regardless
@@ -37,8 +38,10 @@ export function useCameraLiveness({ topics, rosbridgeUrl, enabled }) {
   const lastMsgRef = useRef(new Map()); // topic -> ms
   const subsRef = useRef([]);           // active ROSLIB.Topic handles
   const [liveTopics, setLiveTopics] = useState([]);
+  const rosGeneration = useRosConnectionGeneration();
 
-  // (Re)bind subscriptions when topic list, URL, or enable flag changes.
+  // (Re)bind subscriptions when topic list, URL, or enable flag changes, and on
+  // every new robot link (a topic of the old connection hears nothing again).
   useEffect(() => {
     if (!enabled || !rosbridgeUrl || !topics || topics.length === 0) {
       // Tear down any leftover subscriptions and reset state.
@@ -103,7 +106,7 @@ export function useCameraLiveness({ topics, rosbridgeUrl, enabled }) {
       subsRef.current = [];
       lastMsgRef.current = new Map();
     };
-  }, [enabled, rosbridgeUrl, topics]);
+  }, [enabled, rosbridgeUrl, topics, rosGeneration]);
 
   // Tick: derive liveTopics from refs. Done separately from subscription
   // setup so a quiet camera doesn't keep the state stuck on a stale value.

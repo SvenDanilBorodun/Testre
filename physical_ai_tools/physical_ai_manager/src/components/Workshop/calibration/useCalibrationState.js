@@ -16,12 +16,14 @@
 // A message this page cannot read is dropped (the last good one stays); leaving
 // the page forgets both, so the next entry starts from „wird geprüft". The
 // store read of the robot link is guarded: the page's tests mount it with a
-// partial store.
+// partial store. Both are subscribed again on every new robot link (a
+// reconnect leaves a topic of the old connection deaf; release 2.41.12).
 
 import { useEffect } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import ROSLIB from 'roslib';
 
+import useRosConnectionGeneration from '../../../hooks/useRosConnectionGeneration';
 import rosConnectionManager from '../../../utils/rosConnectionManager';
 import {
   SCENE_CAMERA_PROFILE_TOPIC,
@@ -42,6 +44,7 @@ const THROTTLE_MS = 500;
 export default function useCalibrationState({ enabled = true } = {}) {
   const dispatch = useDispatch();
   const rosbridgeUrl = useSelector((s) => (s.ros ? s.ros.rosbridgeUrl : null));
+  const rosGeneration = useRosConnectionGeneration();
 
   useEffect(() => {
     if (!enabled || !rosbridgeUrl) return undefined;
@@ -84,5 +87,5 @@ export default function useCalibrationState({ enabled = true } = {}) {
       dispatch(setCalibrationState(null));
       dispatch(setSceneCameraProfile(null));
     };
-  }, [enabled, rosbridgeUrl, dispatch]);
+  }, [enabled, rosbridgeUrl, rosGeneration, dispatch]);
 }

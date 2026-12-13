@@ -29,6 +29,7 @@ import { useSelector } from 'react-redux';
 import ROSLIB from 'roslib';
 
 import rosConnectionManager from '../utils/rosConnectionManager';
+import useRosConnectionGeneration from './useRosConnectionGeneration';
 
 // Matches UrdfTwin's JOINT_STALE_MS so the two surfaces agree on what "live"
 // means. The real /joint_states runs at 100 Hz, so 3 s is ~300 missed messages
@@ -45,6 +46,8 @@ const THROTTLE_MS = 1000;
  */
 export default function useJointLiveness({ enabled = true, topic = '/joint_states' } = {}) {
   const rosbridgeUrl = useSelector((s) => s.ros.rosbridgeUrl);
+  // Subscribed again on every new robot link (utils/rosConnectionGeneration).
+  const rosGeneration = useRosConnectionGeneration();
   const [live, setLive] = useState(null);
   const lastAtRef = useRef(0);
 
@@ -106,7 +109,7 @@ export default function useJointLiveness({ enabled = true, topic = '/joint_state
         subscription = null;
       }
     };
-  }, [enabled, rosbridgeUrl, topic]);
+  }, [enabled, rosbridgeUrl, topic, rosGeneration]);
 
   return live;
 }

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import ROSLIB from 'roslib';
 import rosConnectionManager from '../utils/rosConnectionManager';
+import useRosConnectionGeneration from './useRosConnectionGeneration';
 
 // Subscribe to the simulation runtime's scene topic.
 //
@@ -70,6 +71,8 @@ function onlyTheHeldObjectMoved(prev, next) {
 
 export default function useSimObjects(rosbridgeUrl, enabled = true, { delayMs = 0 } = {}) {
   const [scene, setScene] = useState(null);
+  // Subscribed again on every new robot link (utils/rosConnectionGeneration).
+  const rosGeneration = useRosConnectionGeneration();
   // Keep the latest scene readable from stable callbacks without re-subscribing.
   const sceneRef = useRef(null);
 
@@ -166,7 +169,7 @@ export default function useSimObjects(rosbridgeUrl, enabled = true, { delayMs = 
         subscription = null;
       }
     };
-  }, [rosbridgeUrl, enabled, delayMs]);
+  }, [rosbridgeUrl, enabled, delayMs, rosGeneration]);
 
   return scene;
 }

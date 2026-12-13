@@ -17,6 +17,8 @@
 
 import ROSLIB from 'roslib';
 
+import { noteRosConnected } from './rosConnectionGeneration';
+
 /**
  * The longest wait between two reconnect attempts to the LOCAL rosbridge
  * (spec-r5 §2.3-3). Local = the same-origin nginx proxy `ws(s)://<host>/rosbridge`
@@ -198,6 +200,9 @@ class RosConnectionManager {
             console.error('Error calling onConnected callback:', error);
           }
         }
+        // Every topic a page keeps open was bound to the previous Ros: its
+        // hooks subscribe again on this one (utils/rosConnectionGeneration).
+        noteRosConnected();
       });
 
       ros.on('error', (error) => {

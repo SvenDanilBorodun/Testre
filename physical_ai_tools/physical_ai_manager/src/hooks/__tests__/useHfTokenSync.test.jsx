@@ -24,6 +24,7 @@ import hfReducer, {
 } from '../../features/hfToken/hfTokenSlice';
 import * as api from '../../services/hfTokenApi';
 import { setRobotToken, subscribeTokenState } from '../../features/hfToken/robotChannel';
+import { noteRosConnected } from '../../utils/rosConnectionGeneration';
 import {
   SYNC_WATCHDOG_MS,
   WAIT_RECHECK_MS,
@@ -197,6 +198,21 @@ describe('useHfTokenSync — when it is allowed to act', () => {
     await act(async () => { store.dispatch(setHeartbeatStatus('connected')); });
     await settle();
     expect(subscriptions).toHaveLength(2);
+  });
+
+  // Release 2.41.12: a reconnect faster than the heartbeat's 3 s never leaves
+  // `connected`, and the subscription of the old connection heard nothing.
+  it('re-subscribes on a new robot link while the heartbeat stayed connected', async () => {
+    const store = makeStore();
+    mount(store);
+    await settle();
+    expect(subscriptions).toHaveLength(1);
+    await act(async () => { noteRosConnected(); });
+    await settle();
+    expect(subscriptions[0].stop).toHaveBeenCalledTimes(1);
+    expect(subscriptions).toHaveLength(2);
+    await emit(robotSays({ present: true, fp: OTHER }));
+    expect(hf(store).robot).toMatchObject({ known: true, present: true, fp: OTHER });
   });
 });
 

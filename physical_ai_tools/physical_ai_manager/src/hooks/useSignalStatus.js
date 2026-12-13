@@ -18,6 +18,7 @@ import ROSLIB from 'roslib';
 
 import rosConnectionManager from '../utils/rosConnectionManager';
 import { SIGNAL_STATUS_TOPIC, parseSignalStatus } from '../utils/signalStatus';
+import useRosConnectionGeneration from './useRosConnectionGeneration';
 
 const THROTTLE_MS = 500;
 const EMPTY = Object.freeze({ payload: null, receivedAt: null });
@@ -28,6 +29,8 @@ const EMPTY = Object.freeze({ payload: null, receivedAt: null });
  */
 export default function useSignalStatus({ enabled = true } = {}) {
   const rosbridgeUrl = useSelector((s) => s.ros.rosbridgeUrl);
+  // Subscribed again on every new robot link (utils/rosConnectionGeneration).
+  const rosGeneration = useRosConnectionGeneration();
   const [state, setState] = useState(EMPTY);
 
   useEffect(() => {
@@ -68,7 +71,7 @@ export default function useSignalStatus({ enabled = true } = {}) {
       }
       setState(EMPTY);
     };
-  }, [enabled, rosbridgeUrl]);
+  }, [enabled, rosbridgeUrl, rosGeneration]);
 
   return state;
 }

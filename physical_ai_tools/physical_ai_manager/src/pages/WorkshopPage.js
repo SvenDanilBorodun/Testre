@@ -102,6 +102,7 @@ import {
 import useRefetchOnFocus from '../hooks/useRefetchOnFocus';
 import { useRosTopicSubscription } from '../hooks/useRosTopicSubscription';
 import { useRosServiceCaller } from '../hooks/useRosServiceCaller';
+import useRosConnectionGeneration from '../hooks/useRosConnectionGeneration';
 import useRsBridgeStatus from '../hooks/useRsBridgeStatus';
 import useSimPreview from '../hooks/useSimPreview';
 import {
@@ -586,6 +587,9 @@ function WorkshopPage({ isActive }) {
   // Batch 2b: rosbridge liveness gates the real-arm jog panel and Vormachen (the same
   // signal the rest of the app uses for „Roboter verbunden").
   const heartbeatStatus = useSelector((s) => s.tasks?.heartbeatStatus);
+  // Which robot link the page holds (utils/rosConnectionGeneration): a new one
+  // re-subscribes the program status and asks for the entry mat check again.
+  const rosGeneration = useRosConnectionGeneration();
   const caps = useSelector((s) => (s.tasks && s.tasks.taskStatus ? s.tasks.taskStatus.capabilities : null) || null);
   // Vormachen (teach/TeachHost) owns the arm while open: JogPanel, the
   // LeaderToggle, the „fahre dorthin" drive-to and the sim entry are locked, since
@@ -803,19 +807,54 @@ function WorkshopPage({ isActive }) {
   // Entering Roboter Studio on the real robot asks the robot for a mat check
   // ONCE (spec 40 S8; no motion, three frames): its result arrives as the
   // calibration state. It waits for a live robot link, and never runs over a
-  // program (whose own start gate checks the mat); leaving the page re-arms it.
-  const entryMatCheckDoneRef = useRef(false);
+  // program (whose own start gate checks the mat); leaving the page re-arms it,
+  // and so does a new robot link (it may be a new server, whose state is
+  // „unknown" until a mat check runs; release 2.41.12).
+  const entryMatCheckLinkRef = useRef(null); // the robot link the entry check ran on
+  const missingCameraWasDownRef = useRef(false); // under `camera_missing`, the camera was seen not streaming
   useEffect(() => {
     if (!isActive) {
-      entryMatCheckDoneRef.current = false;
+      entryMatCheckLinkRef.current = null;
       return;
     }
-    if (entryMatCheckDoneRef.current || simMode || heartbeatStatus !== 'connected' || workflowRunning) return;
-    entryMatCheckDoneRef.current = true;
+    if (entryMatCheckLinkRef.current === rosGeneration || simMode || heartbeatStatus !== 'connected'
+      || workflowRunning) return;
+    entryMatCheckLinkRef.current = rosGeneration;
+    missingCameraWasDownRef.current = false; // a fresh check answers an earlier absence too
     startCalibration('scene', CALIBRATION_STEPS.MAT_CHECK).catch(() => {
       // Unanswered: the panel offers „Erneut prüfen" and says why.
     });
-  }, [isActive, simMode, heartbeatStatus, workflowRunning, startCalibration]);
+  }, [isActive, simMode, heartbeatStatus, workflowRunning, startCalibration, rosGeneration]);
+
+  // A mat check that found no camera picture is a snapshot: the camera may
+  // still have been starting or re-opening (release 2.41.12, field report
+  // 2026-12-13: „Die Turm-Kamera liefert kein Bild." stood over a camera that
+  // worked until a tab switch entered the page again). The robot's state carries
+  // the camera's own state at every re-send, so the check is asked once more
+  // when that turns to `streaming` (as soon as nothing holds the entry check
+  // back). Only an observed change asks: a camera that said `streaming` at the
+  // check and still delivered nothing keeps the verdict, and nothing loops.
+  const calibrationCode = useSelector((s) => (s.workshop.calibration ? s.workshop.calibration.code : ''));
+  const calibrationCameraState = useSelector((s) => {
+    const camera = s.workshop.calibration ? s.workshop.calibration.camera : null;
+    return camera && typeof camera.state === 'string' ? camera.state : null;
+  });
+  useEffect(() => {
+    if (!isActive || calibrationCode !== 'camera_missing') {
+      missingCameraWasDownRef.current = false;
+      return;
+    }
+    if (calibrationCameraState !== 'streaming') {
+      missingCameraWasDownRef.current = true;
+      return;
+    }
+    if (!missingCameraWasDownRef.current || simMode || heartbeatStatus !== 'connected' || workflowRunning) return;
+    missingCameraWasDownRef.current = false;
+    startCalibration('scene', CALIBRATION_STEPS.MAT_CHECK).catch(() => {
+      // Unanswered: the panel offers „Erneut prüfen" and says why.
+    });
+  }, [isActive, calibrationCode, calibrationCameraState, simMode, heartbeatStatus, workflowRunning,
+    startCalibration]);
 
   // A real program that started under `ok` keeps its editor — and RunControls
   // with its Stopp — until it ends, even when a mat check meanwhile leaves
@@ -837,10 +876,11 @@ function WorkshopPage({ isActive }) {
   const showEditor = simMode || (!calibPanelOpen && (calibrated || editorHeldForRun));
 
   // Re-subscribe to /workflow/status whenever this page is active OR
-  // the rosbridge connection state flips back to connected. The v1
-  // ship subscribed once on mount and lost the feed after any
-  // rosbridge reconnect (audit §3.8). The hook's subscribe call is
-  // re-entrant: it tears down a stale topic before binding a new one.
+  // the robot link is new. The v1 ship subscribed once on mount and lost the
+  // feed after any rosbridge reconnect (audit §3.8); `connected` alone does not
+  // move on a reconnect (the hook sets it false and true again in one batch),
+  // so the link's generation does (release 2.41.12). The hook's subscribe call
+  // is re-entrant: it tears down a stale topic before binding a new one.
   useEffect(() => {
     if (!isActive) return undefined;
     if (subscriptions && typeof subscriptions.subscribeToWorkflowStatus === 'function') {
@@ -850,7 +890,7 @@ function WorkshopPage({ isActive }) {
       subscriptions.subscribeToWorkflowSensors();
     }
     return undefined;
-  }, [isActive, subscriptions, subscriptions?.connected]);
+  }, [isActive, subscriptions, subscriptions?.connected, rosGeneration]);
 
   // Hydrate the editor with: (a) selected cloud workflow, then
   // (b) unsavedBlocklyJson from Redux, then (c) blank workspace.

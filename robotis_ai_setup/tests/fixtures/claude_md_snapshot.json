@@ -1510,7 +1510,7 @@
     "954cf04aa2e0f64a",
     "214d763f5a99e9e9",
     "3e11bc85576af1a6",
-    "933720ea04dd824b",
+    "0440e519b3d06810",
     "d41f9a6be5f7dcfe",
     "0099040c849afd6f",
     "46c1375183fa4f10",
@@ -2398,6 +2398,13 @@
   },
   {
    "date": "2026-12-13",
+   "reason": "Dependabot reads native/packaging/.python-version: the native pip directory resolves with python.pin's minor",
+   "changes": [
+    ".claude/rules/rule-6-ci-cd-pipeline.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-13",
    "reason": "C4-02: local inference, rosbag recording, the unserved robot services, the calibration srv files and the robot model download are gone from main; the memory states their removal, names the new fences, and lists the two files init_robot_control_parameters_from_user_task now resolves to",
    "changes": [
     ".claude/rules/ci-guardrails.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
@@ -2416,6 +2423,11 @@
     ".claude/rules/studio-calibration.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
     "CLAUDE.md: 3 line(s) removed or changed, 3 added or changed (see git diff)"
    ]
+  },
+  {
+   "date": "2026-12-13",
+   "reason": "C4-02 on main 77a2da01",
+   "changes": []
   }
  ]
 }

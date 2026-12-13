@@ -41,12 +41,15 @@ Pinned here, across every workflow:
   cloud API's pip entry on main and shares its ignore list (Rule §5's LeRobot,
   PyTorch and numpy, the OpenCV wheels, PyAV and pyarrow move by hand); the
   proof workflow ``native-proof.yml`` installs only its hash locks
-  (tests/test_python_hash_locks.py).
+  (tests/test_python_hash_locks.py). Its directory carries a ``.python-version``
+  naming python.pin's minor, because Dependabot otherwise resolves it with the
+  newest CPython it carries, where the pinned torch has no wheel (2026-12-13).
 """
 
 from __future__ import annotations
 
 import ast
+import json
 import os
 import re
 import shlex
@@ -244,6 +247,19 @@ class TheNativePackagesShareTheCloudApisEntry(unittest.TestCase):
         # Rule §5 and the locksteps the native locks keep: never a lone bump.
         self.assertTrue({"lerobot", "torch", "torchvision", "numpy", "opencv-python", "opencv-python-headless",
                          "av", "pyarrow"} <= bare, bare)
+
+    def test_dependabot_resolves_the_native_inputs_with_the_pinned_python(self):
+        """dependabot-core reads ``.python-version`` in an entry's directory (first line, comments
+        dropped) and resolves with its own CPython of that minor; without the file it resolves with
+        the newest it carries (3.15.2 on 2026-12-13), where torch 2.7.0 has no wheel, and the monthly
+        pip job failed for both directories of this entry. A minor it does not carry falls back to the
+        newest without a word, so the file names python.pin's minor exactly, alone on one line."""
+        native = REPO / "native" / "packaging"
+        self.assertIn("/native/packaging", _directories(_main_pip_entry()))
+        pin = json.loads((native / "python.pin").read_text(encoding="utf-8"))
+        major_minor = ".".join(pin["version"].split(".")[:2])
+        self.assertRegex(major_minor, r"\A3\.\d+\Z")
+        self.assertEqual((native / ".python-version").read_bytes(), (major_minor + "\n").encode("ascii"))
 
 
 class CloudApiPinsFollowRequirements(unittest.TestCase):

@@ -36,8 +36,10 @@ __pycache__/
 # Node
 node_modules/
 
-# Claude Code agent metadata (per-checkout, not project code)
-.claude/
+# Claude Code agent metadata (per-checkout, not project code). The one exception
+# is .claude/rules/: the project memory's path-scoped rule files (see CLAUDE.md).
+.claude/*
+!.claude/rules/
 .audit-cache/
 
 # Local audit scratch notes — per-session in-flight handoff docs that

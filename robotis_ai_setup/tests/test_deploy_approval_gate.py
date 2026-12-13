@@ -1717,8 +1717,11 @@ class W6IsManual(unittest.TestCase):
 
     def test_the_runbooks_say_w6_is_run_by_hand(self):
         root = _WF.parents[1]
+        # CLAUDE.md states Rule §6 as a rule; its W6 bullet lives in the path-scoped
+        # rule file .claude/rules/rule-6-ci-cd-pipeline.md (2026-12-13).
         for rel in ('docs/deploy/DEPLOY.md', 'docs/deploy/MERGE-CHECKLIST.md',
-                    'docs/deploy/PRIVATE-REPOSITORY.md', 'CLAUDE.md'):
+                    'docs/deploy/PRIVATE-REPOSITORY.md', 'CLAUDE.md',
+                    '.claude/rules/rule-6-ci-cd-pipeline.md'):
             with self.subTest(doc=rel):
                 self.assertIn('publish-gui-version.yml', (root / rel).read_text(encoding='utf-8'))
 

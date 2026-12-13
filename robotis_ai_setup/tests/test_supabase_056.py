@@ -35,7 +35,8 @@ M056 = _MIG / '20261112120000_056_admin_requires_aal2.sql'
 R056 = _SUPABASE / 'rollback' / '20261112120000_056_admin_requires_aal2_rollback.sql'
 A056 = _SUPABASE / 'tests' / '056_admin_requires_aal2_assertions.sql'
 MAIN = _REPO / 'robotis_ai_setup' / 'cloud_training_api' / 'app' / 'main.py'
-CLAUDE = _REPO / 'CLAUDE.md'
+# The migration list moved out of the root CLAUDE.md into its path-scoped rule file (2026-12-13).
+CLAUDE = _REPO / '.claude' / 'rules' / 'supabase-migrations.md'
 
 # policy name -> (table, the migration that last wrote its USING)
 POLICIES = {

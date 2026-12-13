@@ -7,6 +7,8 @@ paths:
   - "robotis_ai_setup/pi_agent/constants.py"
   - "robotis_ai_setup/tests/test_breakpoint_log_prefix_lockstep.py"
   - "robotis_ai_setup/tests/test_no_icon_glyphs.py"
+mentions:
+  - "native/engine/edubotics_idl/build.py"
 ---
 
 # react-app-core

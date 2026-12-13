@@ -214,7 +214,8 @@
     "a125bb5268fefb93",
     "afd24f439ac8616a",
     "c12bc365680bb0d5",
-    "5953967e6a8323c1"
+    "5953967e6a8323c1",
+    "9b590c41ebdb0cae"
    ]
   },
   ".claude/rules/cameras.md": {
@@ -781,6 +782,28 @@
     "9f0af8b791b75144"
    ]
   },
+  ".claude/rules/native-engine.md": {
+   "paths": [
+    "native/engine/**",
+    "native/tests/test_idl.py",
+    "native/tests/differential/**",
+    "native/tests/fixtures/rclpy_reference/**",
+    "physical_ai_tools/physical_ai_interfaces/**"
+   ],
+   "mentions": [],
+   "lines": [
+    "7ef463d70baa9b08",
+    "a08e59354a3d10cc",
+    "3b238e7082067da6",
+    "3e8e09f211462ea0",
+    "2dda0787206680c3",
+    "50adcdfd3b993370",
+    "7d36739f680df9de",
+    "55c0e82e92bb30ad",
+    "54b33dd180c00c31",
+    "8352024073508633"
+   ]
+  },
   ".claude/rules/orange-pi-agent.md": {
    "paths": [
     "robotis_ai_setup/pi_agent/**",
@@ -832,7 +855,9 @@
     "robotis_ai_setup/tests/test_breakpoint_log_prefix_lockstep.py",
     "robotis_ai_setup/tests/test_no_icon_glyphs.py"
    ],
-   "mentions": [],
+   "mentions": [
+    "native/engine/edubotics_idl/build.py"
+   ],
    "lines": [
     "a6eba7065d39b745",
     "457da7013017e794",
@@ -2415,6 +2440,15 @@
     ".claude/rules/rule-5-lerobot-pins.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
     ".claude/rules/studio-calibration.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
     "CLAUDE.md: 3 line(s) removed or changed, 3 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-13",
+   "reason": "C4-03: new rule native-engine.md (paths native/engine/**, the r20 scenario and fixture, test_idl.py, physical_ai_interfaces/**) states how the engine builds messages from the IDL text, the std/ copy rule, rclpy's class behaviour with checks off, rosbridge 2.4.2's conversion and r20's re-record; its index row in CLAUDE.md; react-app-core.md mentions edubotics_idl/build.py because the fence reads its Vite token build.outDir as the module build",
+   "changes": [
+    ".claude/rules/native-engine.md: new file",
+    ".claude/rules/react-app-core.md: mentions added ['native/engine/edubotics_idl/build.py']",
+    "CLAUDE.md: 0 line(s) removed or changed, 1 added or changed (see git diff)"
    ]
   }
  ]

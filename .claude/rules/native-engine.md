@@ -1,0 +1,22 @@
+---
+paths:
+  - "native/engine/**"
+  - "native/tests/test_idl.py"
+  - "native/tests/differential/**"
+  - "native/tests/fixtures/rclpy_reference/**"
+  - "physical_ai_tools/physical_ai_interfaces/**"
+---
+
+# native-engine
+
+_Spec C's native engine (`native/engine/`): messages built from the IDL text, the `compat_ros` shim packages, rosbridge's JSON conversion, scenario r20. Loaded automatically when a file matching this rule's `paths:` is read, written or edited; the index is in the root `CLAUDE.md`._
+
+## Messages built from the IDL text (C4-03)
+
+- **Nothing generated is checked in.** `edubotics_idl/build.py::REGISTRY` builds each message and service class once per process, at first use and under a lock (two class objects of one type would break every `isinstance`), from the `.msg`/`.srv` text of `physical_ai_tools/physical_ai_interfaces/` and of `native/engine/edubotics_idl/std/`. Each shim package `native/engine/compat_ros/<package>/{msg,srv}/__init__.py` (`std_msgs`, `std_srvs`, `sensor_msgs`, `trajectory_msgs`, `builtin_interfaces`, `geometry_msgs`, `nav_msgs`, `physical_ai_interfaces`; `compat_ros/rclpy/` is C4-04's) only calls `export(globals())`, which serves every definition of its directory.
+- **`std/` is a byte-for-byte copy of the reference image's definitions** (common_interfaces 5.3.6, builtin_interfaces 2.0.2; Apache-2.0, unmodified, its `LICENSE` and provenance `README.md` beside them): never edit a file there. It holds exactly the standard types the server package, the arm side (`edubotics_sources.py`) and React's wire name, plus the types they nest (`test_idl.py::test_the_standard_set_is_what_the_code_names_and_what_it_nests`); a new one is copied from the reference image, never written.
+- **A built class behaves like rclpy's generated class with `ROS_PYTHON_CHECK_FIELDS` unset**, as the product runs: `__slots__`, so assigning or reading a misspelt field raises `AttributeError` while an unknown constructor keyword is silently ignored; a numeric sequence is stored as an `array.array` of its type code (`bytes` are read as raw items), a fixed numeric array as a numpy array, every other value as given, so an int in a float field stays an int; constants and `<FIELD>__DEFAULT` are read-only; messages are unhashable. Not served: `SLOT_TYPES`, a service's `Event`, the C type support; `check_fields=True` raises `NotImplementedError`.
+- **The grammar is `rosidl_adapter`'s, narrowed** (`edubotics_idl/parser.py`): primitives, `T[]`, numeric `T[N]`, a nested `pkg/Name` or own-package `Name`, constants, scalar bool, int and float defaults, with rosidl's name and range checks. `byte`, `char`, `wstring`, bounded strings and sequences, string or array defaults and non-numeric fixed arrays raise `IdlError` naming the definition and its line: extend the parser and scenario r20 before an interface uses one.
+- **`edubotics_idl/convert.py` is rosbridge 2.4.2's JSON conversion with its texts** (Appendix 1 A5 rows 3 and 4: `<root> message requires a <type> for field <path>, but got a <class '…'>` and `Message type <root> does not have a field <path>`; `null` or a list in a primitive field: `msg is not a primitive type, …`). On the way back a float field holding an `int` or a numpy float32 is refused (`inst is not a float, …`): real rosbridge never meets one because it receives a deserialised copy, while an in-process subscriber receives the publisher's own object.
+- **Scenario r20** (`native/tests/differential/scenarios/r20_message_field_types.py`) runs the same observations under real rclpy 7.1.4 and rosbridge 2.4.2 in the A6 reference image and under the engine; `native/tests/fixtures/rclpy_reference/r20_message_field_types.json` holds the reference run with the image digest, `dpkg --verify` and each definition's sha256, and `test_idl.py` holds the engine to it. Re-record with `python native/tests/differential/scenarios/r20_message_field_types.py --record <image by digest>`, which never pulls. An interface edited after the reference image was built goes into `test_idl.py::CHANGED_SINCE_REFERENCE` until a reference carries it; `REFERENCE_ONLY_PUBLIC` and `CPYTHON_TEXTS` are the only accepted differences, and each must still occur.
+- **Line endings:** a Windows checkout gives the `.msg`/`.srv` files CRLF (`text=auto`); the parser, the scenario and the hash check read them with `read_text`, which yields LF, so the engine and the reference see one text.

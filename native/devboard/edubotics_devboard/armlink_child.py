@@ -12,17 +12,21 @@ The arm link's own ``__main__.main`` runs exactly as the station starts it; only
 is the soft board (the firmware core with the kernel) on the simulated V1 on the WALL clock behind a thread-safe
 port (``WallPort``: every call into the core under one lock, the board's ticks run by whichever read polls, never a
 sleep under the lock), the leader a simulated bus on the wall clock. ``--report`` writes one JSON line when the arm
-link is up — its switch interval, the open file descriptors before ``main`` and once discovery ran, and whether any
-listener, bound socket or FIFO was created (``bind``/``listen``/``mkfifo`` are watched) — and a second one when it
-ends. Used by the ``RealProcess`` classes of ``test_native_armlink_*.py``; their bounds are loose (FX-E3).
+link is up — its switch interval, the open file descriptors before ``main`` and once discovery ran (each with what
+it is: its ``/proc/self/fd`` target on Linux, else its kind), and whether any listener, bound socket or FIFO was
+created (``bind``/``listen``/``mkfifo`` are watched) — and a second one when it ends. What the harness itself holds
+is taken before that baseline: its library build and libffi's closure set-up (``_set_up_libffi``). Used by the
+``RealProcess`` classes of ``test_native_armlink_*.py``; their bounds are loose (FX-E3).
 """
 
 from __future__ import annotations
 
 import argparse
+import ctypes
 import json
 import os
 import socket
+import stat
 import sys
 import tempfile
 import threading
@@ -130,6 +134,42 @@ def _fds() -> list:
         return []
 
 
+_KINDS = ((stat.S_ISSOCK, "socket"), (stat.S_ISFIFO, "pipe"), (stat.S_ISREG, "file"), (stat.S_ISDIR, "directory"),
+          (stat.S_ISCHR, "character device"), (stat.S_ISBLK, "block device"))
+
+
+def _fd_targets(fds) -> dict:
+    """What each listed descriptor is: its ``/proc/self/fd`` target (Linux), else its kind; None for one no longer
+    open (the listing's own). Neither ``readlink`` nor ``fstat`` opens a descriptor."""
+    out = {}
+    for n in fds:
+        try:
+            out[str(n)] = os.readlink(f"/proc/self/fd/{n}")
+            continue
+        except OSError:
+            pass
+        try:
+            mode = os.fstat(n).st_mode
+        except OSError:
+            out[str(n)] = None
+            continue
+        out[str(n)] = next((kind for test, kind in _KINDS if test(mode)), "other")
+    return out
+
+
+_LIBFFI = []
+
+
+def _set_up_libffi() -> None:
+    """One ctypes callback before the baseline, kept for the process's life. The soft board — this harness, never
+    the arm link — hands the firmware core its HAL as ctypes callbacks, and libffi's first closure in a process
+    opens the file its trampolines are mapped from and keeps it open: with static trampolines (libffi built without
+    ``--disable-exec-static-tramp``, e.g. Ubuntu 26.04's 3.5.2) its own shared object, else, under SELinux or where
+    a writable and executable mapping is refused, a temporary executable file. Taken in discovery, that descriptor
+    was counted as one the arm link opened."""
+    _LIBFFI.append(ctypes.CFUNCTYPE(None)(lambda: None))
+
+
 _CREATED = []
 
 
@@ -167,8 +207,10 @@ def main(argv=None) -> int:
     from edubotics_devboard import softboard as S  # noqa: PLC0415
 
     S.load_library()                       # the harness's own build (a temp directory of hostbuild's) comes first
+    _set_up_libffi()                       # and so does libffi's closure file (the soft board's callbacks)
     temp_before = sorted(os.listdir(tempfile.gettempdir()))
     fds_before = _fds()
+    fd_targets_before = _fd_targets(fds_before)
     _watch_creations()
 
     from edubotics_armlink import __main__ as armlink_main  # noqa: PLC0415
@@ -203,8 +245,10 @@ def main(argv=None) -> int:
             leader = LeaderLink("leader-sim", lb.LeaderBus(Transport(leader_sim.serial(timeout=0.01))))
         from edubotics_armlink.discovery import FollowerLink  # noqa: PLC0415
 
-        report(stage="up", switch_interval=sys.getswitchinterval(), fds_before=fds_before, fds_up=_fds(),
-               created=list(_CREATED), pid=os.getpid(), spec_hash=spec.ARM_SPEC_HASH.hex(), temp_before=temp_before)
+        fds_up = _fds()
+        report(stage="up", switch_interval=sys.getswitchinterval(), fds_before=fds_before, fds_up=fds_up,
+               fd_targets_before=fd_targets_before, fd_targets_up=_fd_targets(fds_up), created=list(_CREATED),
+               pid=os.getpid(), spec_hash=spec.ARM_SPEC_HASH.hex(), temp_before=temp_before)
         return FollowerLink("follower-sim", client, result.hello_ack), leader, "ok"
 
     argv_main = ["--ipc-handle", str(args.ipc_handle)]

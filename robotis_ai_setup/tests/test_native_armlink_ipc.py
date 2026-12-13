@@ -63,6 +63,15 @@ def armlink_child(fd, *extra, report=None, env=None):
     return spawn(args, (fd,), env)
 
 
+def opened_fds(up) -> str:
+    """Each descriptor open once the arm link was up that was not open before (or was something else), with what
+    the child saw it to be: its /proc/self/fd target on Linux, else its kind."""
+    before, after = up.get("fd_targets_before", {}), up.get("fd_targets_up", {})
+    extra = [f"fd {n} -> {target}" for n, target in sorted(after.items(), key=lambda item: int(item[0]))
+             if target is not None and before.get(n) != target]
+    return "; ".join(extra) or "none named"
+
+
 class Ipc(unittest.TestCase):
     def test_silent_peer_does_not_block(self):
         # A peer that holds the other end and never writes: exit 4 after 120 s of injected time.
@@ -242,7 +251,8 @@ class IpcRealProcess(unittest.TestCase):
             with open(report, encoding="utf-8") as fh:
                 up, end = (json.loads(line) for line in fh)
             self.assertEqual(up["created"] + end["created"], [], "no bind, no listen, no FIFO")
-            self.assertEqual(up["fds_up"], up["fds_before"], "the arm link opened no file, socket or pipe")
+            self.assertEqual(up["fds_up"], up["fds_before"],
+                             "the arm link opened no file, socket or pipe; opened: " + opened_fds(up))
             self.assertEqual(end["temp_end"], up["temp_before"], "the temp directory is unchanged")
             self.assertEqual(sorted(os.listdir(temp)), up["temp_before"])
 

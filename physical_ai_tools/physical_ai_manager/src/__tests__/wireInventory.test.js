@@ -6,7 +6,7 @@
  */
 
 // The wire inventory, React's half (spec C, C4-02, acceptance 1): every ROS name this app hands rosbridge,
-// derived from the source and held equal to `used` in native/engine/wire_manifest.json. The Python half
+// derived from the source and held equal to `used` in native/tests/fixtures/wire_manifest.json. The Python half
 // (native/tests/test_wire_inventory.py) derives what the robot serves and holds it to `served` in the same file,
 // and asserts that served equals used up to the manifest's named exceptions: ONE truth, checked from both sides.
 //
@@ -19,20 +19,26 @@
 //   * through any function parameter that flows to one of those (callService, a hook, a component's prop).
 // Every value at such a position must resolve, through scope analysis, to a string literal or a module constant:
 // a literal, a template or `+` of them, a conditional's both branches, a const bound once, a member of an
-// object-literal table, an import of such a constant, or a parameter, whose values are its default and what
-// every caller hands it. FAIL CLOSED: anything else fails the test instead of being read as nothing, notably
+// object-literal table, an import of such a constant, or a parameter, whose values are its default (a
+// pattern's whole-object default included) and what every caller hands it. FAIL CLOSED: anything else fails
+// the test instead of being read as nothing, notably
 //   * a binding written again (`let` reassigned, `export let` reassigned), declared twice or destructured;
-//   * a table a site reads whose members are written (`T.k =`, `T[k] =`, `delete`), or that is handed on
-//     (`Object.assign(T, …)`, `f(T)`, `const U = T`);
-//   * a spread inside the Topic or Service options or among a call's arguments or a JSX element's props;
+//   * a table a site reads whose members are written (`T.k =`, `T[k] =`, `delete`, `[T.k] = …`,
+//     `({ a: T.k } = …)`, `for (T.k of …)`), or that is handed on (`Object.assign(T, …)`, `f(T)`, `const U = T`);
+//   * a spread or a computed key inside the Topic or Service options, a spread among a call's arguments or a
+//     JSX element's props;
 //   * a function with a ROS-name parameter that is handed on as a value (an alias, `.call`, `.apply`,
 //     `.bind`, an argument), destructured from a hook's result under another name, imported under another
-//     name or as a namespace, re-exported, or imported at run time other than as `lazy(() => import(…))`;
-//   * ROSLIB reached other than as the default import of 'roslib' constructed as `new ROSLIB.X(…)`.
+//     name or as a namespace, re-exported, or imported at run time other than as react's
+//     `lazy(() => import(…))`;
+//   * ROSLIB reached other than as the default import of 'roslib' constructed as `new ROSLIB.X(…)`, and any
+//     roslib operation the inventory does not read (ROS_OPERATIONS: a raw `callOnConnection`, the rosapi
+//     helpers, `ros.Topic(…)`, a `.constructor`), on whatever object.
 // Six positions carry a value the robot answers at run time; each is named in RUNTIME_SITES, resolved to what
 // it can carry (the robot's camera list, the manifest's `camera_topics`, which the Python half derives from the
-// server's config; or the calibration preview's constant), its provenance pinned hop by hop, and met exactly
-// once. Any other unresolvable position fails.
+// server's config; or the calibration preview's constant), and met exactly once. Each hop from the robot's
+// answer to the position is pinned (pinProvenance), and no function on that chain (CHAIN) writes a ROS name of
+// its own. Any other unresolvable position fails.
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -41,7 +47,7 @@ import { Linter } from 'eslint';
 import { describe, expect, test } from 'vitest';
 
 const SRC = path.resolve(__dirname, '..');
-const MANIFEST_PATH = path.resolve(SRC, '../../../native/engine/wire_manifest.json');
+const MANIFEST_PATH = path.resolve(SRC, '../../../native/tests/fixtures/wire_manifest.json');
 const MANIFEST = JSON.parse(fs.readFileSync(MANIFEST_PATH, 'utf8'));
 
 const PARSER_OPTIONS = { ecmaVersion: 'latest', sourceType: 'module', ecmaFeatures: { jsx: true } };
@@ -55,6 +61,13 @@ const PREVIEW_CONSTANT = {
   name: 'CALIBRATION_PREVIEW_TOPIC',
 };
 
+// What a roslib connection or endpoint does with a name the inventory does not read: raw operations, rosapi
+// helpers, the factories that make a Topic or Service without `new ROSLIB.X`, and a constructor read back.
+const ROS_OPERATIONS = new Set(['authenticate', 'sendEncodedMessage', 'callOnConnection', 'setStatusLevel',
+  'getActionServers', 'getTopics', 'getTopicsForType', 'getServices', 'getServicesForType', 'getServiceRequestDetails',
+  'getServiceResponseDetails', 'getNodes', 'getNodeDetails', 'getParams', 'getTopicType', 'getServiceType',
+  'getMessageDetails', 'decodeTypeDefs', 'getTopicsAndRawTypes', 'Param', 'Service', 'Topic', 'ActionClient',
+  'SimpleActionServer', 'TFClient', 'constructor']);
 const MEMBER_BY_MEMBER = 'a ref holding a function with a ROS-name parameter read other than member by member';
 
 const bare = (t) => (t.endsWith('/compressed') ? t.slice(0, -'/compressed'.length) : t);
@@ -276,11 +289,28 @@ function analyse(files, { runtimeSites = [], cameraTopics = [] } = {}) {
       }
       if (p.type === 'ExportSpecifier') return;
       const member = p.type === 'MemberExpression' && p.object === id;
-      const written = member && ((p.parent.type === 'AssignmentExpression' && p.parent.left === p)
-        || p.parent.type === 'UpdateExpression'
+      const written = member && (assignedTo(p) || p.parent.type === 'UpdateExpression'
         || (p.parent.type === 'UnaryExpression' && p.parent.operator === 'delete'));
       if (!member || written) refuse(mod, id, 'a table whose members are written or that is handed on');
     });
+  }
+
+  // Whether a member expression is the target of an assignment: `T.a = …`, `[T.a] = …`, `({ x: T.a } = …)`,
+  // `for (T.a of …)`, `T.a += …`.
+  function assignedTo(node) {
+    let n = node;
+    for (;;) {
+      const p = n.parent;
+      if ((p.type === 'AssignmentExpression' && p.left === n) || ((p.type === 'ForOfStatement'
+          || p.type === 'ForInStatement') && p.left === n)) {
+        return true;
+      }
+      const inPattern = p.type === 'ArrayPattern' || p.type === 'RestElement' || p.type === 'ObjectPattern'
+        || (p.type === 'AssignmentPattern' && p.left === n)
+        || (p.type === 'Property' && p.value === n && p.parent.type === 'ObjectPattern');
+      if (!inPattern) return false;
+      n = p;
+    }
   }
 
   function exportedBinding(mod, name) {
@@ -322,10 +352,15 @@ function analyse(files, { runtimeSites = [], cameraTopics = [] } = {}) {
   function parameterValues(mod, variable, def, trail) {
     const fn = def.node;
     let position = null;
+    let whole = null;
     fn.params.forEach((param, index) => {
       const outer = param.type === 'AssignmentPattern' ? param.left : param;
       if (outer === def.name) {
         position = { index, key: null, fallback: param.type === 'AssignmentPattern' ? param.right : null };
+      }
+      if (outer.type === 'ObjectPattern' && outer.properties.some((p) => p.type !== 'RestElement'
+          && (p.value.type === 'AssignmentPattern' ? p.value.left : p.value) === def.name)) {
+        whole = param.type === 'AssignmentPattern' ? param.right : null;
       }
       if (outer.type === 'ObjectPattern') {
         outer.properties.forEach((p) => {
@@ -350,6 +385,14 @@ function analyse(files, { runtimeSites = [], cameraTopics = [] } = {}) {
     if (trail.includes(key)) refuse(mod, fn, 'a parameter that reaches itself');
     const next = [...trail, key];
     const out = position.fallback ? [values(mod, position.fallback, next)] : [];
+    if (whole) {
+      // `({ topic = d } = { topic: w })`: a call without the argument takes w.
+      if (whole.type !== 'ObjectExpression'
+          || whole.properties.some((p) => p.type !== 'Property' || propName(p) === null)) {
+        refuse(mod, whole, 'a whole-object default that is not a plain object literal');
+      }
+      whole.properties.filter((p) => propName(p) === position.key).forEach((p) => out.push(values(mod, p.value, next)));
+    }
     callSites(mod, fn).forEach((site) => {
       if (site.kind === 'jsx') {
         if (position.index !== 0 || position.key === null) {
@@ -582,13 +625,25 @@ function analyse(files, { runtimeSites = [], cameraTopics = [] } = {}) {
     const arrow = importExpr.parent;
     const call = arrow && arrow.parent;
     const decl = call && call.parent;
-    const callee = call && call.type === 'CallExpression' ? text(mod, call.callee) : '';
     if (arrow.type !== 'ArrowFunctionExpression' || arrow.body !== importExpr || arrow.params.length
-        || !(callee === 'lazy' || callee === tokens('React.lazy')) || call.arguments.length !== 1
+        || !call || call.type !== 'CallExpression' || !reactsLazy(mod, call.callee) || call.arguments.length !== 1
         || decl.type !== 'VariableDeclarator' || decl.id.type !== 'Identifier' || decl.parent.kind !== 'const') {
       return null;
     }
     return mod.sm.getDeclaredVariables(decl)[0];
+  }
+
+  // `lazy` imported from 'react', or `React.lazy` with React the default or namespace import of 'react'.
+  function reactsLazy(mod, callee) {
+    const fromReact = (id, kinds, imported) => {
+      const v = id.type === 'Identifier' ? variableOf(mod, id) : null;
+      const d = v && v.defs.length === 1 ? v.defs[0] : null;
+      return Boolean(d && d.type === 'ImportBinding' && d.parent.source.value === 'react' && kinds.includes(d.node.type)
+        && (imported === null || (d.node.imported && d.node.imported.name === imported)));
+    };
+    if (callee.type === 'Identifier') return fromReact(callee, ['ImportSpecifier'], 'lazy');
+    return callee.type === 'MemberExpression' && !callee.computed && callee.property.name === 'lazy'
+      && fromReact(callee.object, ['ImportDefaultSpecifier', 'ImportNamespaceSpecifier'], null);
   }
 
   // A hook returns a function in `return { f, … }`: every caller must take it as `const { f } = hook()`.
@@ -639,6 +694,17 @@ function analyse(files, { runtimeSites = [], cameraTopics = [] } = {}) {
     mod.sm.globalScope.through.forEach((r) => {
       if (r.identifier.name === 'ROSLIB') refuse(mod, r.identifier, 'ROSLIB used without importing roslib');
     });
+    const roslib = new Set(mod.ast.body.filter((n) => n.type === 'ImportDeclaration' && n.source.value === 'roslib')
+      .flatMap((imp) => imp.specifiers.flatMap((sp) => mod.sm.getDeclaredVariables(sp))));
+    mod.nodes.forEach((n) => {
+      if (n.type !== 'MemberExpression') return;
+      const key = n.property;
+      const name = !n.computed ? key.name : (key.type === 'Literal' ? key.value
+        : (key.type === 'TemplateLiteral' && !key.expressions.length ? key.quasis[0].value.cooked : null));
+      if (!ROS_OPERATIONS.has(name)) return;
+      if (!n.computed && n.object.type === 'Identifier' && roslib.has(variableOf(mod, n.object))) return;
+      refuse(mod, n, 'a roslib operation the inventory does not read');
+    });
     mod.ast.body.filter((n) => n.type === 'ImportDeclaration' && n.source.value === 'roslib').forEach((imp) => {
       if (imp.specifiers.length !== 1 || imp.specifiers[0].type !== 'ImportDefaultSpecifier') {
         refuse(mod, imp, 'roslib imported other than as its default');
@@ -658,6 +724,9 @@ function analyse(files, { runtimeSites = [], cameraTopics = [] } = {}) {
         }
         if (options.properties.some((p) => p.type === 'SpreadElement')) {
           refuse(mod, options, 'a spread inside Topic or Service options');
+        }
+        if (options.properties.some((p) => p.computed)) {
+          refuse(mod, options, 'a computed key in Topic or Service options');
         }
         const names = options.properties.filter((p) => propName(p) === 'name');
         if (names.length !== 1) refuse(mod, options, 'a Topic or Service without exactly one name');
@@ -688,6 +757,57 @@ function analyse(files, { runtimeSites = [], cameraTopics = [] } = {}) {
   return { used, met, mods, text };
 }
 
+// Every string literal or template inside `fn` that is or can become a ROS name: a literal starting with `/`,
+// a template whose text starts with `/`, or starts with an expression followed by `/` (`${a}/x`).
+function rosNameLiterals(mod, fn) {
+  const found = [];
+  mod.nodes.filter((n) => n.range[0] >= fn.range[0] && n.range[1] <= fn.range[1]).forEach((n) => {
+    if (n.type === 'Literal' && typeof n.value === 'string' && n.value.startsWith('/')) {
+      found.push(mod.source.slice(n.range[0], n.range[1]));
+    }
+    if (n.type === 'TemplateLiteral') {
+      const q = n.quasis.map((x) => x.value.cooked);
+      if (q[0].startsWith('/') || (q[0] === '' && q.slice(1).some((x) => x.startsWith('/')))) {
+        found.push(mod.source.slice(n.range[0], n.range[1]));
+      }
+    }
+  });
+  return found;
+}
+
+// The functions every run-time value passes through, from the robot's answer to its position. None may write a
+// ROS name of its own (rosNameLiterals), except the named texts below, each of which is no such name.
+const CHAIN = [
+  ['hooks/useRosServiceCaller.js', 'getImageTopicList'],
+  ['components/ImageGrid.js', 'ImageGrid'],
+  ['components/ImageTopicSelectModal.js', 'ImageTopicSelectModal'],
+  ['components/CloudInference/CloudInferenceView.jsx', 'CloudInferenceView'],
+  ['hooks/useCameraLiveness.js', 'useCameraLiveness'],
+  ['pages/RecordPage.js', 'RecordPage'],
+  ['components/Record/CameraTiles.jsx', 'CameraTiles'],
+  ['components/Record/CameraTiles.jsx', 'cameraTiles'],
+  ['components/Record/CameraTiles.jsx', 'Tile'],
+  ['hooks/useRobotImageTopics.js', 'useRobotImageTopics'],
+  ['pages/HomePage.js', 'HomePage'],
+  ['components/Home/RobotHero.jsx', 'RobotHero'],
+  ['components/Home/RobotHero.jsx', 'pickSceneTopic'],
+  ['components/Home/RobotHero.jsx', 'streamUrlFor'],
+  ['components/Workshop/calibration/calibrationModel.js', 'calibrationView'],
+  ['components/Workshop/calibration/calibrationModel.js', 'previewOf'],
+  ['components/Workshop/calibration/CalibrationPanel.jsx', 'CalibrationPanel'],
+  ['components/Workshop/calibration/HandheldView.jsx', 'HandheldView'],
+  ['components/Workshop/calibration/TablePlanView.jsx', 'TablePlanView'],
+  ['components/Workshop/calibration/usePreviewStream.js', 'usePreviewStream'],
+];
+const CHAIN_EXEMPT = {
+  // the robot is asked for the list: the service name, itself a position this inventory reads
+  'hooks/useRosServiceCaller.js': [/^'\/image\/get_available_list'$/],
+  // the pinned fullTopic expression
+  'hooks/useCameraLiveness.js': [/^'\/compressed'$/, /^`\$\{bareTopic\}\/compressed`$/],
+  // stateKey, a dependency of one effect and nothing else (pinned below)
+  'components/Workshop/calibration/CalibrationPanel.jsx': [/^`\$\{state\.state\}\/\$\{state\.code\}`$/],
+};
+
 // ── the provenance of the run-time positions ───────────────────────────────────────────────────────
 
 function only(list, what) {
@@ -700,10 +820,30 @@ function declarators(mod, name) {
 }
 
 function pinProvenance({ mods, text }) {
+  const isFn = (n) => n && /^(FunctionDeclaration|FunctionExpression|ArrowFunctionExpression)$/.test(n.type);
+  const wrapsFn = (n) => isFn(n) || (n && n.type === 'CallExpression' && isFn(n.arguments[0]));
+  const fnOf = (m, name) => only(m.nodes.filter((n) => (n.type === 'FunctionDeclaration' && n.id && n.id.name === name)
+    || (n.type === 'VariableDeclarator' && n.id.type === 'Identifier' && n.id.name === name && wrapsFn(n.init))),
+  `${m.rel}: ${name}`);
+  const elements = (name) => [...mods.values()].flatMap((m) => m.nodes
+    .filter((n) => n.type === 'JSXOpeningElement' && n.name.name === name).map((el) => ({ m, el })));
+  const attr = (m, el, name) => text(m, el.attributes.find((a) => a.name && a.name.name === name).value.expression);
+
   const mod = (rel) => mods.get(rel) || expect.unreachable(`no ${rel}`);
   const initOf = (rel, name) => text(mod(rel), only(declarators(mod(rel), name), `${rel}: one ${name}`).init);
   const calls = (m, name) => m.nodes.filter((n) => n.type === 'CallExpression' && n.callee.type === 'Identifier'
     && n.callee.name === name);
+
+  // No function on a chain writes a ROS name of its own.
+  CHAIN.forEach(([rel, name]) => {
+    const m = mod(rel);
+    const stray = rosNameLiterals(m, fnOf(m, name)).filter((t) => !(CHAIN_EXEMPT[rel] || []).some((re) => re.test(t)));
+    expect([rel, name, stray]).toEqual([rel, name, []]);
+  });
+  const panel = mod('components/Workshop/calibration/CalibrationPanel.jsx');
+  const stateKey = panel.sm.getDeclaredVariables(only(declarators(panel, 'stateKey'), 'one stateKey'))[0];
+  expect(stateKey.references.filter((r) => !r.init).map((r) => text(panel, r.identifier.parent.parent.callee)))
+    .toEqual(['useEffect']);
 
   // The camera list: the robot's answer to /image/get_available_list (the Python half pins the robot side).
   const asks = only(declarators(mod('hooks/useRosServiceCaller.js'), 'getImageTopicList'), 'one getImageTopicList');
@@ -711,8 +851,19 @@ function pinProvenance({ mods, text }) {
     && n.callee.name === 'callService' && n.range[0] > asks.range[0] && n.range[1] < asks.range[1]);
   expect(asked.map((c) => c.arguments[0].value)).toEqual(['/image/get_available_list']);
 
-  // state.ros.imageTopicList holds only that answer (ImageGrid writes it) or [].
-  const writers = [...mods.values()].filter((m) => calls(m, 'setImageTopicList').length);
+  // state.ros.imageTopicList holds only that answer (ImageGrid writes it) or []: the slice's one reducer takes
+  // the payload, and no other module names the action or writes the field.
+  const slice = mod('features/ros/rosSlice.js');
+  const keyed = (n, name) => n.type === 'Property' && !n.computed && n.key.name === name;
+  expect(slice.nodes.filter((n) => keyed(n, 'imageTopicList') || (keyed(n, 'setImageTopicList') && isFn(n.value)))
+    .map((n) => text(slice, n)))
+    .toEqual([tokens('imageTopicList: []'),
+      tokens('setImageTopicList: (state, action) => { state.imageTopicList = action.payload; }')]);
+  expect([...mods.values()].flatMap((m) => m.nodes.filter((n) => n.type === 'AssignmentExpression'
+    && n.left.type === 'MemberExpression' && text(m, n.left.property) === 'imageTopicList')
+    .map((n) => [m.rel, text(m, n)])))
+    .toEqual([['features/ros/rosSlice.js', tokens('state.imageTopicList = action.payload')]]);
+  const writers = [...mods.values()].filter((m) => m !== slice && m.source.includes('setImageTopicList'));
   expect(writers.map((m) => m.rel)).toEqual(['components/ImageGrid.js']);
   const grid = mod('components/ImageGrid.js');
   expect(new Set(calls(grid, 'setImageTopicList').map((c) => text(grid, c.arguments[0]))))
@@ -791,6 +942,74 @@ function pinProvenance({ mods, text }) {
       && n.id.properties.some((p) => p.key && p.key.name === 'preview')), `${file}: one preview`);
     expect(text(m, preview.init)).toBe('handheld');
   });
+
+  // Each hop, pinned: the helpers, the list derivations, the props that carry a value.
+  const robotHero = mod('components/Home/RobotHero.jsx');
+  expect(text(robotHero, fnOf(robotHero, 'pickSceneTopic')))
+    .toBe(tokens("function pickSceneTopic(topics) { const list = Array.isArray(topics) ? topics.filter((t) => "
+      + "typeof t === 'string' && t) : []; return list.find((t) => t.includes('scene')) || list[0] || ''; }"));
+  expect(text(tiles, fnOf(tiles, 'cameraTiles'))).toBe(tokens('function cameraTiles(topics, roles) { const list = '
+    + "Array.isArray(topics) ? topics.filter((t) => typeof t === 'string' && t.trim()) : []; const byRole = new Map(); "
+    + 'list.forEach((t) => { if (!byRole.has(topicRole(t))) byRole.set(topicRole(t), t); }); if (Array.isArray(roles) '
+    + '&& roles.length) { return roles.map((role) => ({ role, topic: byRole.get(role) || null })); } return '
+    + '[...byRole.entries()].map(([role, topic]) => ({ role, topic })); }'));
+  expect(text(model, fnOf(model, 'previewOf')))
+    .toBe(tokens('function previewOf(raw) { if (!isObject(raw) || raw.topic !== CALIBRATION_PREVIEW_TOPIC) return null; '
+      + 'return { topic: raw.topic, width: finite(raw.width) ? raw.width : 960, '
+      + 'height: finite(raw.height) ? raw.height : 540 }; }'));
+  // autoAssignTopics fills autoTopics from imageTopics alone and hands it only to the cell list (and the log).
+  const auto = fnOf(grid, 'autoAssignTopics');
+  const autoTopics = grid.sm.getDeclaredVariables(only(declarators(grid, 'autoTopics'), 'one autoTopics'))[0];
+  expect(text(grid, autoTopics.defs[0].node.init)).toBe(tokens('Array(layout.length).fill(null)'));
+  expect(autoTopics.references.filter((r) => !r.init).map((r) => {
+    const use = r.identifier.parent;
+    if (use.type === 'MemberExpression') return text(grid, use.parent);
+    return text(grid, use.callee);
+  }).sort()).toEqual([tokens('autoTopics[assignmentOrder[i]] = imageTopics[i]'), tokens('console.log'),
+    'setAsignedImageTopicList']);
+  const filled = autoTopics.defs[0].node;
+  expect(auto.range[0] < filled.range[0] && filled.range[1] < auto.range[1]).toBe(true);
+  // A picked cell takes the topic the modal hands back, one of the topicList it was given.
+  expect(text(grid, fnOf(grid, 'handleTopicSelect'))).toBe(tokens('handleTopicSelect = (topic) => { '
+    + 'setAsignedImageTopicList(asignedImageTopicList.map((t, i) => (i === selectedIdx ? topic : t))); '
+    + 'setModalOpen(false); setSelectedIdx(null); }'));
+  expect(elements('ImageTopicSelectModal')
+    .map(({ m, el }) => [m.rel, attr(m, el, 'topicList'), attr(m, el, 'onSelect')]))
+    .toEqual([['components/ImageGrid.js', 'imageTopicList', 'handleTopicSelect']]);
+  const modal = mod('components/ImageTopicSelectModal.js');
+  expect(calls(modal, 'onSelect').map((c) => {
+    const v = modal.sm.getDeclaredVariables(modal.refs.get(c.arguments[0]).resolved.defs[0].node)
+      .find((x) => x.name === 'topic');
+    return [text(modal, c.arguments[0]), text(modal, v.defs[0].node.parent.callee)];
+  })).toEqual([['topic', tokens('topicList.map')]]);
+  expect(elements('ImageGridCell').filter(({ m }) => m.rel === 'components/ImageGrid.js')
+    .map(({ m, el }) => attr(m, el, 'topic')))
+    .toEqual([tokens('asignedImageTopicList[idx]')]);
+  // The two list derivations: the robot's answer, or nothing.
+  const LISTS = [['hooks/useRobotImageTopics.js', 'askRef'], ['components/Record/CameraTiles.jsx', 'fetchRef']];
+  LISTS.forEach(([rel, ref]) => {
+    const m = mod(rel);
+    const decl = only(declarators(m, 'list').filter((d) => d.init && d.init.type === 'Literal'),
+      `${rel}: one let list`);
+    const list = m.sm.getDeclaredVariables(decl)[0];
+    expect(list.references.filter((r) => r.isWrite() && !r.init).map((r) => text(m, r.identifier.parent.right)).sort())
+      .toEqual([tokens('Array.isArray(res.image_topic_list) ? res.image_topic_list : []'), 'null']);
+    expect(declarators(m, 'res').map((d) => text(m, d.init))).toEqual([tokens(`await ${ref}.current()`)]);
+  });
+  // The tiles: each tile a cameraTiles entry, handed to its Tile.
+  expect(elements('Tile').map(({ m, el }) => [m.rel, attr(m, el, 'tile')]))
+    .toEqual([['components/Record/CameraTiles.jsx', 'tile']]);
+  const tileArg = only(tiles.nodes.filter((n) => n.type === 'ArrowFunctionExpression' && n.params[0]
+    && n.params[0].name === 'tile'), 'one tile =>');
+  expect(text(tiles, tileArg.parent.callee)).toBe(tokens('tiles.map'));
+  // The preview: the panel hands the model's view on, the view hands its table plan view the same object.
+  const PANEL = 'components/Workshop/calibration/CalibrationPanel.jsx';
+  expect(initOf(PANEL, 'view')).toBe(tokens('useMemo(() => calibrationView(state), [state])'));
+  expect(initOf(PANEL, 'state')).toBe(tokens('useSelector((s) => s.workshop.calibration)'));
+  expect(elements('HandheldView').map(({ m, el }) => [m.rel, attr(m, el, 'handheld')]))
+    .toEqual([['components/Workshop/calibration/CalibrationPanel.jsx', tokens('view.handheld')]]);
+  expect(elements('TablePlanView').map(({ m, el }) => [m.rel, attr(m, el, 'handheld')]))
+    .toEqual([['components/Workshop/calibration/HandheldView.jsx', 'handheld']]);
 }
 
 // ── the tests ──────────────────────────────────────────────────────────────────────────────────────
@@ -837,7 +1056,8 @@ describe('the reader follows every form it accepts', () => {
       'caller.js': CALLER,
       'Twin.jsx': TWIN,
       'useLive.js': LIVE,
-      'Page.jsx': `${ROS}import { STATE, CAMS } from './contract';
+      'Page.jsx': `${ROS}import React from 'react';
+import { STATE, CAMS } from './contract';
 import * as N from './names';
 import { useCaller } from './caller';
 import Twin from './Twin';
@@ -871,8 +1091,14 @@ export default function Page({ camera, ok }) {
     expect([...used]).toEqual(['/scene/image_raw/compressed']);
   });
 
+  test('a whole-object default of a pattern parameter is read', () => {
+    const live = LIVE.replace("= {}) {", "= { topic: '/w/default' }) {");
+    const use = "import useLive from './useLive';\nexport const Z = () => useLive();\n";
+    expect([...run({ 'useLive.js': live, 'Z.js': use })].sort()).toEqual(['/joint_states', '/w/default']);
+  });
+
   test('a lazy import is followed under whatever name it is bound to', () => {
-    const use = "const LazyTwin = React.lazy(() => import('./Twin'));\n"
+    const use = "import React from 'react';\nconst LazyTwin = React.lazy(() => import('./Twin'));\n"
       + 'export const Z = () => <LazyTwin jointTopic="/not/x" />;\n';
     expect([...run({ 'Twin.jsx': TWIN, 'Z.jsx': use })]).toContain('/not/x');
   });
@@ -944,10 +1170,38 @@ export function Z() { const api = useCaller(); api.callService('/not/x'); }
       /other than as its default/],
     ['a name from a package', `${ROS}import { NAME } from 'somewhere';\n${topicOf('NAME')}`, /package/],
     ['a name computed at run time', `${ROS}${topicOf("['', 'a'].join('/')")}`, /neither a literal/],
+    ['a computed key in the options',
+      `${ROS}export const z = (ros) => new ROSLIB.Topic({ ros, name: '/a', ['na' + 'me']: '/b' });\n`, /computed key/],
+    ['a template key in the options',
+      `${ROS}export const z = (ros) => new ROSLIB.Topic({ ros, name: '/a', [\`name\`]: '/b' });\n`, /computed key/],
+    ['a table member written by destructuring', `${ROS}const T = { a: '/a' };\n[T.a] = ['/not/x'];\n${topicOf('T.a')}`,
+      /members are written/],
+    ['a table member written by for-of', `${ROS}const T = { a: '/a' };\nfor (T.a of ['/not/x']);\n${topicOf('T.a')}`,
+      /members are written/],
+    ['a table member written by an object pattern',
+      `${ROS}const T = { a: '/a' };\n({ a: T.a } = { a: '/not/x' });\n${topicOf('T.a')}`, /members are written/],
+    ['a raw operation on a connection',
+      "export const z = (ros) => ros.callOnConnection({ op: 'call_service', service: '/x' });\n", /roslib operation/],
+    ['a rosapi helper', "export const z = (ros) => ros.getServiceType('/x', () => {});\n", /roslib operation/],
+    ['a factory on a connection', "export const z = (ros) => ros.Topic({ name: '/x' });\n", /roslib operation/],
+    ['an operation by a template key', 'export const z = (ros) => ros[`getTopics`](() => {});\n', /roslib operation/],
+    ['a constructor read back', `${ROS}export const z = (ros) => { const t = new ROSLIB.Topic({ ros, name: '/a' });
+  return new t.constructor({ ros, name: '/x' }); };\n`, /roslib operation/],
     ['a parameter of an unnamed function',
       `${ROS}export const z = (ros, list) => list.forEach((t) => new ROSLIB.Topic({ ros, name: t }));\n`,
       /nothing names/],
   ])('%s', (_, text, match) => refused({ 'Z.js': text }, match));
+
+  test('a home-made lazy is a run-time import', () => {
+    const use = "const lazy = (load) => () => load();\nconst Twin = lazy(() => import('./Twin'));\n"
+      + 'export const Z = () => <Twin jointTopic="/not/x" />;\n';
+    refused({ 'Twin.jsx': TWIN, 'Z.jsx': use }, /at run time/);
+  });
+
+  test('a whole-object default that is not an object literal', () => {
+    const live = LIVE.replace("= {}) {", '= OPTS) {');
+    refused({ 'useLive.js': `const OPTS = { topic: '/x' };\n${live}` }, /whole-object default/);
+  });
 
   test('an export let that is reassigned', () => {
     refused({
@@ -962,6 +1216,19 @@ export function Z() { const api = useCaller(); api.callService('/not/x'); }
       'Y.js': "import { T } from './contract';\nT.a = '/not/x';\n",
       'Z.js': `${ROS}import { T } from './contract';\n${topicOf('T.a')}`,
     }, /members are written/);
+  });
+
+  test('a ROS name may not be written in a function on a run-time chain', () => {
+    const { mods } = analyse(new Map([['C.js', `export function pick(list) { return list[0] || ''; }
+export function bad(list) { return list[0] || '/not/x'; }
+export function tpl(list, a) { return \`\${a}/x\`; }
+export function ok(list, a) { return \`\${a}-x\`; }
+`]]));
+    const fn = (name) => mods.get('C.js').nodes.find((n) => n.type === 'FunctionDeclaration' && n.id.name === name);
+    expect(rosNameLiterals(mods.get('C.js'), fn('pick'))).toEqual([]);
+    expect(rosNameLiterals(mods.get('C.js'), fn('bad'))).toEqual(["'/not/x'"]);
+    expect(rosNameLiterals(mods.get('C.js'), fn('tpl'))).toEqual([expect.stringMatching(/^`\$\{a\}\/x`$/)]);
+    expect(rosNameLiterals(mods.get('C.js'), fn('ok'))).toEqual([]);
   });
 
   test('a run-time position not named, or met twice', () => {

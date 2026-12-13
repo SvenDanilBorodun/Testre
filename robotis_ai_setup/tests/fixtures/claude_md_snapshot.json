@@ -1475,7 +1475,6 @@
     "robotis_ai_setup/gui/requirements*",
     "robotis_ai_setup/tests/tools/**",
     "native/ci/**",
-    "native/engine/**",
     "native/packaging/**",
     "native/tests/**",
     "physical_ai_tools/physical_ai_manager/src/__tests__/wireInventory.test.js",
@@ -1507,6 +1506,7 @@
     "robotis_ai_setup/tests/test_python_hash_locks.py"
    ],
    "mentions": [
+    "native/engine/edubotics_sources.py",
     "physical_ai_tools/physical_ai_server/test/test_chunk_engine_parity.py"
    ],
    "lines": [
@@ -1517,7 +1517,7 @@
     "2e2a4da9e7c6fd06",
     "8ae9c0fe74bdb906",
     "ef851fb882dba5c5",
-    "1ebb954b89e218f2",
+    "5c6928ab091796e1",
     "6dd2619882b385e0",
     "e2e9edcc1556d565",
     "7786c20b410cca7e",
@@ -2515,6 +2515,24 @@
    "reason": "C4-03 re-check nit: the abort comes from the C conversion rosidl_generator_py 0.22.1 generated (geometry_msgs' _vector3_s.c), not from rclpy",
    "changes": [
     ".claude/rules/native-engine.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "C4-02 fix round 3: the wire manifest is test data in native/tests/fixtures; rule-6 no longer loads for native/engine; the wire bullet states exactly what each half refuses",
+   "changes": [
+    ".claude/rules/rule-6-ci-cd-pipeline.md: paths removed ['native/engine/**']",
+    ".claude/rules/rule-6-ci-cd-pipeline.md: mentions added ['native/engine/edubotics_sources.py']",
+    ".claude/rules/rule-6-ci-cd-pipeline.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "C4-03 on C4-02's fix round 3 head (6c81215a)",
+   "changes": [
+    ".claude/rules/rule-6-ci-cd-pipeline.md: paths removed ['native/engine/**']",
+    ".claude/rules/rule-6-ci-cd-pipeline.md: mentions added ['native/engine/edubotics_sources.py']",
+    ".claude/rules/rule-6-ci-cd-pipeline.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
    ]
   }
  ]

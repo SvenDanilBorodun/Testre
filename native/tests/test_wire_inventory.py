@@ -5,7 +5,7 @@
 """The wire inventory, the robot's half (spec C, C4-02, acceptance 1; F-17): the server package serves what
 React uses.
 
-ONE truth, ``native/engine/wire_manifest.json``, checked from both sides: this test derives what the package
+ONE truth, ``native/tests/fixtures/wire_manifest.json``, checked from both sides: this test derives what the package
 SERVES and holds it to the manifest's ``served``; ``physical_ai_manager/src/__tests__/wireInventory.test.js``
 (React's half, a real parser and scope analyser, run by ci.yml's react-tests) derives what React USES and holds
 it to ``used``; ``test_served_equals_used`` asserts that served equals used up to the manifest's named
@@ -30,9 +30,11 @@ anywhere else fails here), and the topic of every ``create_publisher``, with the
 Fail closed, never narrow: a name bound more than once or other than by one plain assignment (a parameter, a
 loop variable, ``+=``, a ``global`` rebinding), the service table mutated, handed on, skipped in its loop or
 beside a ROS name outside it, a config publisher's topic other than its loop variable, ``create_publisher`` /
-``create_service`` reached through ``getattr`` or an alias, an action server or a lifecycle publisher, and a
-module a served name is read from written through ``<module>.<name> =``, ``setattr``, ``sys.modules`` or
-``globals()``: each fails the test instead of being read as nothing.
+``create_service`` reached through ``getattr`` or an alias, an action server or a lifecycle publisher, and the
+ways ``untouched_modules`` names of writing a module a served name is read from: each fails the test instead of
+being read as nothing. Not refused: ``setattr`` with a computed name on an object reached through a variable.
+React's half is pinned where it loads the manifest and asserts on the real tree, and refused when a vitest
+modifier, a block comment, the vitest config or a condition on ci.yml's react-tests could switch it off.
 
 A ``stack`` test: PyYAML reads the config files and ci.yml.
 """
@@ -43,6 +45,7 @@ import ast
 import json
 from pathlib import Path
 import re
+import shutil
 import sys
 
 import pytest
@@ -59,7 +62,7 @@ NODE_PY = Path(reference_paths.abspath(reference_paths.SERVER_NODE))
 COMMUNICATOR_PY = PKG / "communication" / "communicator.py"
 DATEN_SERVICE_PY = PKG / "daten" / "node_service.py"
 CONFIG_DIR = SERVER_PARENT / "config"
-MANIFEST = json.loads((REPO / "native" / "engine" / "wire_manifest.json").read_text(encoding="utf-8"))
+MANIFEST = json.loads((REPO / "native" / "tests" / "fixtures" / "wire_manifest.json").read_text(encoding="utf-8"))
 REACT_TEST = REPO / "physical_ai_tools" / "physical_ai_manager" / "src" / "__tests__" / "wireInventory.test.js"
 
 # The three functions that create the package's services: (file, class, function).
@@ -73,6 +76,7 @@ CONFIG_PUBLISHERS = (COMMUNICATOR_PY, "Communicator", "init_publishers")
 
 WILDCARD = "\0"   # one ROS name segment an f-string fills at run time
 READ_FROM = set()  # every module whose constants a served name was read from
+READ_NAMES = set()  # and the names of those constants
 
 
 class Unresolvable(Exception):
@@ -118,6 +122,8 @@ SERVING = frozenset({"create_publisher", "create_service"})
 # What serves a name the inventory does not read at all: actions and lifecycle publishers.
 UNREAD = frozenset({"ActionServer", "create_lifecycle_publisher", "LifecycleNode", "LifecyclePublisher"})
 UNREAD_MODULES = ("rclpy.action", "rclpy.lifecycle")
+# What runs or writes code the inventory cannot read, refused in every module it scans (none uses one).
+DYNAMIC = frozenset({"exec", "eval", "compile", "builtins", "__setattr__", "__delattr__"})
 
 
 def plain_serving_calls(module):
@@ -264,6 +270,7 @@ class PyModule:
 
     def constant(self, name, at):
         READ_FROM.add(self.path)
+        READ_NAMES.add(name)
         binders = _binders(self.module_level, name)
         if len(binders) == 1 and isinstance(binders[0], ast.alias) and name in self.imported:
             path, attr = self.imported[name]
@@ -371,26 +378,34 @@ def service_table_names(module, func):
     return frozenset(names)
 
 
-def untouched_modules(paths, read_from):
-    """No module a served name was read from is written behind the inventory's back: no ``<module>.<name> =``,
-    ``+=`` or ``del``, no ``setattr`` / ``delattr`` on it, no write through ``sys.modules[…]`` anywhere, and no
-    ``globals()`` / ``vars()`` inside it."""
+def untouched_modules(paths, read_from, read_names):
+    """No module a served name was read from is written behind the inventory's back. Refused in every module of
+    ``paths``: a write (``=``, ``+=``, ``del``, a ``for`` or ``with`` target) through a module alias or
+    ``sys.modules[…]``, or of an attribute named like a constant the inventory read (``read_names``), whatever
+    the object; ``setattr`` / ``delattr`` on an alias or ``sys.modules``; a string literal equal to such a
+    constant's name (``vars(C)['X']``, ``setattr(m, 'X', …)``); ``exec``, ``eval``, ``compile``, ``builtins``,
+    ``__setattr__`` and ``__delattr__``; and ``globals()`` / ``vars()`` inside a module the inventory reads. Not
+    refused: ``setattr`` with a computed name on an object reached through a variable."""
     for path in paths:
         module = PyModule.of(path)
         aliases = {name for name, target in module.modules.items() if Path(target).resolve() in read_from}
         for node in ast.walk(module.tree):
-            if isinstance(node, (ast.Assign, ast.Delete)):
-                targets = node.targets
-            elif isinstance(node, (ast.AugAssign, ast.AnnAssign)):
-                targets = [node.target]
-            else:
-                targets = []
-            for target in (t for root in targets for t in ast.walk(root)):
+            written = isinstance(node, (ast.Attribute, ast.Subscript)) and isinstance(node.ctx, (ast.Store, ast.Del))
+            for target in ast.walk(node) if written else ():
                 if isinstance(target, ast.Attribute) and (
                         (isinstance(target.value, ast.Name) and target.value.id in aliases)
-                        or (isinstance(target.value, ast.Subscript) and ast.unparse(target.value.value) == "sys.modules")):
+                        or (isinstance(target.value, ast.Subscript)
+                            and ast.unparse(target.value.value) == "sys.modules")
+                        or (target is node and target.attr in read_names)):
                     raise AssertionError(f"{module.path.name}:{node.lineno}: writes a module the inventory reads: "
-                                         f"{ast.unparse(node)[:120]}")
+                                         f"{ast.unparse(module.parent[node])[:120]}")
+            if isinstance(node, ast.Constant) and node.value in read_names:
+                raise AssertionError(f"{module.path.name}:{node.lineno}: names a constant the inventory reads: "
+                                     f"{ast.unparse(module.parent[node])[:120]}")
+            if (isinstance(node, ast.Name) and node.id in DYNAMIC) or (
+                    isinstance(node, ast.Attribute) and node.attr in ("__setattr__", "__delattr__")):
+                raise AssertionError(f"{module.path.name}:{node.lineno}: runs or writes code in a way this inventory "
+                                     f"cannot follow: {ast.unparse(module.parent[node])[:120]}")
             if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
                 if node.func.id in ("setattr", "delattr") and node.args and (
                         (isinstance(node.args[0], ast.Name) and node.args[0].id in aliases)
@@ -423,7 +438,7 @@ def served_names():
     assert sites == SERVICE_SITES, sorted(f"{p.name}::{c}.{f}" for p, c, f in SERVICE_SITES - sites)
     node = PyModule.of(NODE_PY)
     names |= service_table_names(node, node.method("PhysicalAIServer", "_init_ros_service"))
-    untouched_modules(sorted(PKG.rglob("*.py")), READ_FROM)
+    untouched_modules(sorted(PKG.rglob("*.py")), READ_FROM, READ_NAMES)
     served = {_absolute(n) for n in names}
     assert not [n for n in served if WILDCARD in n], "the package serves a name only known at run time"
     return frozenset(served)
@@ -439,8 +454,75 @@ def arm_side_names():
             for call, _, func in module.calls(attr):
                 names |= {_absolute(n) for n in module.names(_name_argument(call), func)}
     untouched_modules([edubotics_sources.abspath(rel) for rel in edubotics_sources.ARM_CONTAINER_FILES.values()],
-                      READ_FROM)
+                      READ_FROM, READ_NAMES)
     return frozenset(names)
+
+
+# React's half, verbatim where it loads this manifest and runs on the real tree: a vitest modifier, a weaker
+# matcher or a renamed test changes one of these.
+REACT_PINNED = (
+    "import { describe, expect, test } from 'vitest';\n",
+    "const MANIFEST_PATH = path.resolve(SRC, '../../../native/tests/fixtures/wire_manifest.json');\n"
+    "const MANIFEST = JSON.parse(fs.readFileSync(MANIFEST_PATH, 'utf8'));\n",
+    "const REAL = analyse(new Map(sourceFiles(SRC)), "
+    "{ runtimeSites: RUNTIME_SITES, cameraTopics: MANIFEST.camera_topics });\n"
+    "\n"
+    "describe('the wire inventory, React half', () => {\n"
+    "  test('React uses exactly the names the manifest lists', () => {\n"
+    "    expect([...REAL.used].sort()).toEqual([...MANIFEST.used].sort());\n"
+    "  });\n"
+    "\n"
+    "  test('every run-time position is met exactly once', () => {\n"
+    "    expect([...REAL.met].sort()).toEqual(RUNTIME_SITES.map((s) => `${s.rel} ${s.expr}`).sort());\n"
+    "  });\n"
+    "\n"
+    "  test('the run-time positions carry what their provenance says', () => {\n"
+    "    pinProvenance(REAL);\n"
+    "  });\n"
+    "});\n",
+)
+# Every vitest way of not running a test, or of running only some: none is used anywhere in React's half.
+VITEST_MODIFIER = re.compile(r"\b(?:describe|test|it|suite)\s*\.\s*(?:skip|todo|skipIf|runIf|fails|only|concurrent)\b"
+                             r"|\b(?:xit|xtest|xdescribe|fit|fdescribe)\s*\(|\.skip\s*\(")
+# vite.config.js's test block, its code lines, the config's last: the whole of src/, nothing excluded.
+VITE_TEST_BLOCK = [
+    "  test: {",
+    "    environment: 'jsdom',",
+    "    globals: true,",
+    "    setupFiles: path.resolve(srcDir, 'setupTests.js'),",
+    "    include: ['src/**/*.{test,spec}.{js,jsx}'],",
+    "  },",
+    "}));",
+]
+
+
+def react_half_runs(source, manager, ci):
+    """React's half, ``source``, reads this manifest, asserts on the real tree exactly as pinned, and runs in
+    ci.yml's react-tests (``ci``), which runs the whole vitest suite of ``manager``: no vitest modifier, no
+    block comment past the licence header, no other vitest config, nothing the config excludes or narrows, no
+    ``if:``, ``continue-on-error`` or ``needs`` on the job or its steps."""
+    import yaml
+
+    for piece in REACT_PINNED:
+        assert ("\n" + source).count("\n" + piece) == 1, f"React's half does not read, once: {piece[:90]}"
+    rest = source[source.index("*/") + 2:] if source.startswith("/*") else source
+    assert "/*" not in rest and "*/" not in rest, "a block comment past React's half's licence header"
+    modifier = VITEST_MODIFIER.search(source)
+    assert modifier is None, f"a vitest modifier in React's half: {modifier and modifier.group(0)}"
+    assert json.loads((manager / "package.json").read_text(encoding="utf-8"))["scripts"]["test"] == "vitest run"
+    configs = sorted(p.name for p in manager.iterdir() if re.match(r"vite(st)?\.(config|workspace|projects)\.", p.name))
+    assert configs == ["vite.config.js"], configs
+    code = [line for line in (manager / "vite.config.js").read_text(encoding="utf-8").splitlines()
+            if line.strip() and not line.strip().startswith("//")]
+    assert code.count("  test: {") == 1 and code[code.index("  test: {"):] == VITE_TEST_BLOCK, "the vitest config"
+    other = [line for line in code[:code.index("  test: {")]
+             if re.search(r"\b(?:root|dir|test|include|exclude|testNamePattern|projects|workspace)\s*:", line)]
+    assert other == [], other
+    job = yaml.safe_load(ci)["jobs"]["react-tests"]
+    gates = [key for part in [job, *job["steps"]] for key in ("if", "continue-on-error", "needs") if key in part]
+    assert gates == [], f"react-tests runs conditionally: {gates}"
+    runs = [(step.get("working-directory"), step.get("run")) for step in job["steps"] if "run" in step]
+    assert ("physical_ai_tools/physical_ai_manager", "npm test") in runs, runs
 
 
 def served_by(name, created):
@@ -500,16 +582,69 @@ def test_the_camera_list_is_the_configs():
 def test_the_react_half_runs_in_react_tests():
     """React's half derives `used`; it must exist, read this manifest, and run in ci.yml's react-tests, which runs
     the whole vitest suite, so the half cannot silently disappear."""
-    import yaml
+    react_half_runs(REACT_TEST.read_text(encoding="utf-8"), REACT_TEST.parents[2],
+                    (REPO / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8"))
 
+
+@pytest.mark.stack
+def test_the_react_half_cannot_be_switched_off(tmp_path):
+    """Each way of keeping React's half from running, or from asserting, fails here."""
     source = REACT_TEST.read_text(encoding="utf-8")
-    assert "native/engine/wire_manifest.json" in source and "MANIFEST.used" in source
-    manager = REACT_TEST.parents[2]
-    assert json.loads((manager / "package.json").read_text(encoding="utf-8"))["scripts"]["test"] == "vitest run"
-    assert "include: ['src/**/*.{test,spec}.{js,jsx}']" in (manager / "vite.config.js").read_text(encoding="utf-8")
-    job = yaml.safe_load((REPO / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8"))["jobs"]["react-tests"]
-    runs = [(step.get("working-directory"), step.get("run")) for step in job["steps"] if "run" in step]
-    assert ("physical_ai_tools/physical_ai_manager", "npm test") in runs, runs
+    ci = (REPO / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    config = (REACT_TEST.parents[2] / "vite.config.js").read_text(encoding="utf-8")
+    first = "  test('React uses exactly the names the manifest lists', () => {"
+    assertion = "expect([...REAL.used].sort()).toEqual([...MANIFEST.used].sort());"
+    include = "include: ['src/**/*.{test,spec}.{js,jsx}'],"
+    step = "      - name: vitest (whole suite)\n"
+    pinned, modifier, comment = "does not read, once", "a vitest modifier", "a block comment"
+    config_pin, conditional = "the vitest config", "runs conditionally"
+    cases = {  # what: (the change, why it is refused)
+        **{f"test.{m}": ({"source": source.replace(first, first.replace("test(", f"test.{m}("))}, pinned)
+           for m in ("skip", "todo", "only", "fails", "concurrent")},
+        **{f"test.{m}": ({"source": source.replace(first, first.replace("test(", f"test.{m}(true)("))}, pinned)
+           for m in ("skipIf", "runIf")},
+        "describe.skip": ({"source": source.replace("describe('the wire inventory, React half'",
+                                                    "describe.skip('the wire inventory, React half'")}, pinned),
+        "a weakened assertion": ({"source": source.replace(assertion, assertion.replace(
+            ".toEqual([...MANIFEST.used].sort())", ".toEqual(expect.arrayContaining([...MANIFEST.used].sort()))"))},
+            pinned),
+        "an only elsewhere": ({"source": source.replace("describe('the reader follows every form it accepts'",
+                                                        "describe.only('the reader follows every form it accepts'")},
+                              modifier),
+        "a skip from a hook": ({"source": source.replace("from 'vitest';\n",
+                                                         "from 'vitest';\nbeforeEach((c) => { c.skip(); });\n")},
+                               modifier),
+        "commented out": ({"source": source.replace("const REAL = analyse", "/*\nconst REAL = analyse").replace(
+            "\nconst run = (files", "\n*/\nconst run = (files")}, comment),
+        "a vite exclude": ({"vite.config.js": config.replace(
+            include, include + "\n    exclude: ['src/__tests__/wireInventory.test.js'],")}, config_pin),
+        "a narrower include": ({"vite.config.js": config.replace(include, include.replace("src/**", "src/hooks/**"))},
+                               config_pin),
+        "another root": ({"vite.config.js": config.replace("  server: {", "  root: 'src/hooks',\n  server: {")},
+                         "root"),
+        "a vitest config": ({"vitest.config.js": "export default { test: { include: ['x'] } };\n"}, "vitest.config"),
+        "a step continue-on-error": ({"ci": ci.replace(step, step + "        continue-on-error: true\n")}, conditional),
+        "a step if": ({"ci": ci.replace(step, step + "        if: false\n")}, conditional),
+        "the job if": ({"ci": ci.replace("  react-tests:\n", "  react-tests:\n    if: false\n")}, conditional),
+        "the job continue-on-error": ({"ci": ci.replace("  react-tests:\n",
+                                                        "  react-tests:\n    continue-on-error: true\n")}, conditional),
+    }
+    for what, (change, why) in [("nothing", ({}, None))] + list(cases.items()):
+        manager = tmp_path / what.replace(" ", "_")
+        manager.mkdir()
+        for name in ("package.json", "vite.config.js"):
+            shutil.copy(REACT_TEST.parents[2] / name, manager / name)
+        for name, text in change.items():
+            if name not in ("source", "ci"):
+                (manager / name).write_text(text, encoding="utf-8")
+        args = (change.get("source", source), manager, change.get("ci", ci))
+        if why is None:
+            react_half_runs(*args)
+            continue
+        assert all(text != {"source": source, "ci": ci, "vite.config.js": config}.get(name)
+                   for name, text in change.items()), f"{what}: the change does not apply"
+        with pytest.raises(AssertionError, match=re.escape(why)):
+            react_half_runs(*args)
 
 
 @pytest.mark.stack
@@ -617,21 +752,30 @@ def test_a_module_the_inventory_reads_is_written_nowhere(tmp_path):
                  "import contract\ncontract.STATE += 'x'\n",
                  "import contract\nsetattr(contract, 'STATE', '/x')\n",
                  "import contract\ndel contract.STATE\n",
-                 "import sys\nsys.modules['contract'].STATE = '/x'\n"):
+                 "import sys\nsys.modules['contract'].STATE = '/x'\n",
+                 "import sys\nm = sys.modules['contract']\nm.STATE = '/x'\n",
+                 "import importlib\nimportlib.import_module('contract').STATE = '/x'\n",
+                 "import contract\nfor contract.STATE in ['/x']:\n    pass\n",
+                 "import contract\nvars(contract)['STATE'] = '/x'\n",
+                 "import contract\ncontract.__setattr__('STATE', '/x')\n",
+                 "import contract\nobject.__setattr__(contract, 'ST' 'ATE', '/x')\n",
+                 "import contract\nexec(\"contract.STATE = '/x'\")\n",
+                 "import contract\neval(compile(\"setattr(contract, 'ST' + 'ATE', '/x')\", 'f', 'eval'))\n"):
         PyModule._cache.clear()
         contract.write_text("STATE = '/s'\n", encoding="utf-8")
         user.write_text(code, encoding="utf-8")
-        with pytest.raises(AssertionError, match="writes"):
-            untouched_modules([user, contract], {contract.resolve()})
+        with pytest.raises(AssertionError, match="writes|names a constant|cannot follow"):
+            untouched_modules([user, contract], {contract.resolve()}, {"STATE"})
     PyModule._cache.clear()
     contract.write_text("STATE = '/s'\nglobals()['STATE'] = '/x'\n", encoding="utf-8")
     user.write_text("import contract\n", encoding="utf-8")
-    with pytest.raises(AssertionError, match="globals"):
-        untouched_modules([user, contract], {contract.resolve()})
+    with pytest.raises(AssertionError, match="globals|names a constant"):
+        untouched_modules([user, contract], {contract.resolve()}, {"STATE"})
     PyModule._cache.clear()
     contract.write_text("STATE = '/s'\n", encoding="utf-8")
-    user.write_text("import contract\nimport other\nother.X = 1\nsetattr(self, 'y', 2)\n", encoding="utf-8")
-    untouched_modules([user, contract], {contract.resolve()})
+    user.write_text("import contract\nimport other\nother.X = 1\nsetattr(self, 'y', 2)\nself.state = 3\n",
+                    encoding="utf-8")
+    untouched_modules([user, contract], {contract.resolve()}, {"STATE"})
 
 
 @pytest.mark.stack

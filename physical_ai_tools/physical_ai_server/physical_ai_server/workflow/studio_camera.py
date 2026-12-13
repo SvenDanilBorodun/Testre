@@ -70,9 +70,10 @@ IDLE_RELEASE_S = 10.0       # a requested picture is unsubscribed this long afte
 # The camera's owner re-sends its state at least this often (camera_bridge.STATE_RESEND_S on Windows,
 # scene_camera_node.STATE_RESEND_S on the Pi; test_studio_camera.py holds them equal).
 OWNER_STATE_RESEND_S = 1.0
-# No state for this long: its owner is gone and the state reads `closed`. The owners' worst gap is their re-send
-# plus the timer that keeps the state alive while a read blocks (1.5 s); this is more than twice that.
-STATE_STALE_S = 5.0
+# No state for this long: its owner is gone and the state reads `closed`. By design the owners' gap is their
+# re-send plus the timer that keeps the state alive while a read blocks (1.5 s); measured at the server it was
+# 1.62 s under heavy load and 2.70 s at 0.25 CPU (2.41.12 verification); this is 2.2 times that worst case.
+STATE_STALE_S = 6.0
 FIRST_FRAME_WAIT_S = 2.0    # a request waits this long after a (re)subscription for its first frame
 WAIT_POLL_S = 0.02
 SPIN_TIMEOUT_S = 0.1

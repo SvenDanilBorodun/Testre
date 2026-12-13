@@ -31,6 +31,8 @@ import { describe, expect, it } from 'vitest';
 const SRC = path.resolve(__dirname, '../..');
 const OPTIONS = { ecmaVersion: 'latest', sourceType: 'module', ecmaFeatures: { jsx: true } };
 const TOPIC_FACTORY = 'hooks/useRosTopic.js';
+// The one other place that may speak rosbridge itself (callOnConnection).
+const CONNECTION_MANAGER = 'utils/rosConnectionManager.js';
 // What a roslib binding may be used for outside the factory.
 const ALLOWED_MEMBERS = new Set(['Ros', 'Service', 'ServiceRequest', 'Message']);
 
@@ -93,9 +95,14 @@ function roslibViolations(source) {
     if (node.type === 'CallExpression' && node.callee.type === 'Identifier' && node.callee.name === 'require'
       && isRoslib(node.arguments[0])) found.push('require(\'roslib\')');
     if (node.type === 'ImportExpression' && isRoslib(node.source)) found.push('import(\'roslib\')');
-    if (node.type === 'MemberExpression' && !node.computed && node.property.name === 'ROSLIB') {
+    if (node.type === 'ImportExpression' && node.source.type !== 'Literal') found.push('a computed import()');
+    if (node.type === 'MemberExpression' && (node.computed
+      ? node.property.type === 'Literal' && node.property.value === 'ROSLIB'
+      : node.property.name === 'ROSLIB')) {
       found.push('a global ROSLIB');
     }
+    // rosbridge's own subscribe op, past roslib's Topic.
+    if (node.type === 'Identifier' && node.name === 'callOnConnection') found.push('a raw rosbridge op (callOnConnection)');
   });
   walk(ast, null, (node, parent) => {
     if (node.type !== 'Identifier') return;
@@ -113,44 +120,88 @@ function roslibViolations(source) {
   return found;
 }
 
-const SUBSCRIBE_CALLS = new Set(['subscribeRosTopic', 'useRosTopic']);
+const SUBSCRIBE_EXPORTS = new Set(['subscribeRosTopic', 'useRosTopic', 'default']);
 const LINK_CHECKS = new Set(['getConnection', 'getCurrentConnection', 'isConnected']);
 const FUNCTIONS = new Set(['FunctionDeclaration', 'FunctionExpression', 'ArrowFunctionExpression']);
+const isFactoryModule = (node) => node && node.type === 'Literal' && typeof node.value === 'string'
+  && /(^|\/)useRosTopic(\.js)?$/.test(node.value);
 
-// The link checks inside the function that hands a subscription to the factory
-// (its own body; a nested function — a service call beside it — is its own).
-function linkChecksBeforeSubscribing(source) {
-  const found = [];
-  const visit = (node, fn, state) => {
+// The nodes of a scope's own body: a nested function is its own scope.
+function ownNodes(scope) {
+  const out = [];
+  const visit = (node) => {
     if (!node || typeof node.type !== 'string') return;
-    if (FUNCTIONS.has(node.type) && node !== fn) {
-      const own = { checks: [], subscribes: false };
-      Object.keys(node).forEach((k) => {
-        const c = node[k];
-        if (Array.isArray(c)) c.forEach((x) => visit(x, node, own));
-        else if (c && typeof c.type === 'string') visit(c, node, own);
-      });
-      if (own.subscribes) own.checks.forEach((c) => found.push(c));
-      return;
-    }
-    if (node.type === 'CallExpression') {
-      const callee = node.callee.type === 'Identifier' ? node.callee.name : null;
-      if (callee && SUBSCRIBE_CALLS.has(callee)) state.subscribes = true;
-    }
-    if (node.type === 'Identifier' && LINK_CHECKS.has(node.name)) state.checks.push(node.name);
-    if (node.type === 'MemberExpression' && !node.computed && node.property.name === 'ros'
-      && node.object.type === 'Identifier' && node.object.name === 'rosConnectionManager') {
-      state.checks.push('rosConnectionManager.ros');
-    }
+    if (node !== scope && FUNCTIONS.has(node.type)) return;
+    out.push(node);
     Object.keys(node).forEach((k) => {
       const c = node[k];
-      if (Array.isArray(c)) c.forEach((x) => visit(x, fn, state));
-      else if (c && typeof c.type === 'string') visit(c, fn, state);
+      if (Array.isArray(c)) c.forEach(visit);
+      else if (c && typeof c.type === 'string') visit(c);
     });
   };
-  const top = { checks: [], subscribes: false };
-  visit(espree.parse(source, OPTIONS), null, top);
-  if (top.subscribes) top.checks.forEach((c) => found.push(c));
+  visit(scope);
+  return out;
+}
+
+function directChecks(nodes) {
+  const found = [];
+  nodes.forEach((node) => {
+    if (node.type === 'Identifier' && LINK_CHECKS.has(node.name)) found.push(node.name);
+    if (node.type === 'MemberExpression' && !node.computed && node.property.name === 'ros'
+      && node.object.type === 'Identifier' && node.object.name === 'rosConnectionManager') {
+      found.push('rosConnectionManager.ros');
+    }
+  });
+  return found;
+}
+
+// The link checks in every scope that hands a subscription to the factory —
+// the factory reached by any name its import gives it (an alias, the default,
+// a namespace) — and every call there of a local helper that checks the link
+// (at any depth). A nested function, a service call beside it, is its own.
+function linkChecksBeforeSubscribing(source) {
+  const ast = espree.parse(source, OPTIONS);
+  const names = new Set(['subscribeRosTopic', 'useRosTopic']);
+  const namespaces = new Set();
+  const helpers = new Map();
+  const scopes = [ast];
+  walk(ast, null, (node) => {
+    if (node.type === 'ImportDeclaration' && isFactoryModule(node.source)) {
+      node.specifiers.forEach((sp) => {
+        if (sp.type === 'ImportNamespaceSpecifier') namespaces.add(sp.local.name);
+        else names.add(sp.local.name);
+      });
+    }
+    if (FUNCTIONS.has(node.type)) scopes.push(node);
+    if (node.type === 'FunctionDeclaration' && node.id) helpers.set(node.id.name, node);
+    if (node.type === 'VariableDeclarator' && node.id.type === 'Identifier' && node.init
+      && FUNCTIONS.has(node.init.type)) helpers.set(node.id.name, node.init);
+  });
+  const calls = (node, set) => node.type === 'CallExpression' && node.callee.type === 'Identifier'
+    && set.has(node.callee.name);
+  const isFactoryCall = (node) => calls(node, names) || (node.type === 'CallExpression'
+    && node.callee.type === 'MemberExpression' && !node.callee.computed
+    && node.callee.object.type === 'Identifier' && namespaces.has(node.callee.object.name)
+    && SUBSCRIBE_EXPORTS.has(node.callee.property.name));
+  const checking = new Set();
+  for (let grew = true; grew;) {
+    grew = false;
+    helpers.forEach((fn, name) => {
+      if (checking.has(name)) return;
+      const nodes = ownNodes(fn);
+      if (directChecks(nodes).length || nodes.some((n) => calls(n, checking))) {
+        checking.add(name);
+        grew = true;
+      }
+    });
+  }
+  const found = [];
+  scopes.forEach((scope) => {
+    const nodes = ownNodes(scope);
+    if (!nodes.some(isFactoryCall)) return;
+    directChecks(nodes).forEach((c) => found.push(c));
+    nodes.filter((n) => calls(n, checking)).forEach((n) => found.push(`${n.callee.name}()`));
+  });
   return found;
 }
 
@@ -170,7 +221,8 @@ describe('a ROSLIB.Topic is made only by hooks/useRosTopic.js', () => {
   it('no other file makes one, by any spelling', () => {
     const offenders = FILES
       .filter((f) => f.rel !== TOPIC_FACTORY && !Object.prototype.hasOwnProperty.call(REVIEWED, f.rel))
-      .map((f) => [f.rel, roslibViolations(f.source)])
+      .map((f) => [f.rel, roslibViolations(f.source)
+        .filter((v) => !(f.rel === CONNECTION_MANAGER && v.startsWith('a raw rosbridge op')))])
       .filter(([, found]) => found.length > 0);
     expect(offenders).toEqual([]);
   });
@@ -190,6 +242,16 @@ describe('a ROSLIB.Topic is made only by hooks/useRosTopic.js', () => {
       ['rosConnectionManager.ros', 'isConnected']],
     ['a service call beside it', "function H() { useRosTopic('/x', 't', {}, g); const call = async () => { await rosConnectionManager.getConnection(u); }; }",
       []],
+    ['an aliased import', "import { subscribeRosTopic as srt } from './useRosTopic';\nasync function f(u) { await rosConnectionManager.getConnection(u); srt(u, '/x', 't', {}, g); }",
+      ['getConnection']],
+    ['a namespace call', "import * as T from '../hooks/useRosTopic';\nasync function f(u) { await rosConnectionManager.getConnection(u); T.subscribeRosTopic(u, '/x', 't', {}, g); }",
+      ['getConnection']],
+    ['a default import under another name', "import watch from '../../hooks/useRosTopic';\nfunction H() { const up = rosConnectionManager.isConnected(); watch('/x', 't', { enabled: up }, g); }",
+      ['isConnected']],
+    ['a check moved into a helper', "const linkUp = () => rosConnectionManager.isConnected();\nfunction H() { useRosTopic('/x', 't', { enabled: linkUp() }, g); }",
+      ['linkUp()']],
+    ['a check two helpers deep', "function a() { return rosConnectionManager.isConnected(); }\nfunction b() { return a(); }\nfunction H() { useRosTopic('/x', 't', { enabled: b() }, g); }",
+      ['b()']],
   ])('the link-check scan reads %s', (_what, source, expected) => {
     expect(linkChecksBeforeSubscribing(source)).toEqual(expected);
   });
@@ -213,6 +275,10 @@ describe('a ROSLIB.Topic is made only by hooks/useRosTopic.js', () => {
     ['export *', "export * from 'roslib';", ['re-export of roslib']],
     ['a global', 'new window.ROSLIB.Topic({});', ['a global ROSLIB']],
     ['a bare global', 'new ROSLIB.Topic({});', ['a global ROSLIB']],
+    ['an indexed global', "new window['ROSLIB'].Topic({});", ['a global ROSLIB']],
+    ['a computed import()', "const m = 'ros' + 'lib';\nimport(m).then((R) => new R.default.Topic({}));", ['a computed import()']],
+    ['raw rosbridge', "export function raw(ros) { ros.callOnConnection({ op: 'subscribe', topic: '/x' }); ros.on('/x', () => {}); }",
+      ['a raw rosbridge op (callOnConnection)']],
     ['the services', "import ROSLIB from 'roslib';\nnew ROSLIB.Service({});\nnew ROSLIB.ServiceRequest({});", []],
   ])('the scan reads %s', (_what, source, expected) => {
     expect(roslibViolations(source)).toEqual(expected);

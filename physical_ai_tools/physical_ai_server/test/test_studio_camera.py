@@ -685,6 +685,12 @@ def test_a_state_unheard_for_STATE_STALE_S_reads_closed_until_its_owner_speaks_a
     assert told == ['streaming', 'closed', 'streaming']
 
 
+# The owner's camera-state send gap measured at the server (2.41.12 verification, 2026-12-13, the
+# physical-ai-server-opi:2.41.2 image on arm64): 1.51 s light load, 1.62 s heavy load, 2.70 s at 0.25 CPU with
+# 3 hog threads and 3 busy processes. Rig row 5 measures it on a school's rig.
+MEASURED_WORST_STATE_GAP_S = 2.70
+
+
 def _owner_constant(path, name):
     """A module-level number of a camera owner's source (read, never imported: the GUI and the arm container)."""
     tree = ast.parse(path.read_text(encoding='utf-8'))
@@ -700,12 +706,14 @@ def _owner_constant(path, name):
 ])
 def test_the_owners_restate_the_camera_as_often_as_the_server_counts_on(owner):
     """THE CADENCE LOCKSTEP: a returning owner reads `streaming` again with its next state message, which both
-    owners send at least every OWNER_STATE_RESEND_S; their worst gap (the re-send plus the timer that keeps the
-    state alive while a read blocks) stays below half of STATE_STALE_S, so a living owner never reads `closed`."""
+    owners send at least every OWNER_STATE_RESEND_S; their gap by design (the re-send plus the timer that keeps
+    the state alive while a read blocks) and the MEASURED worst gap stay below half of STATE_STALE_S, so a living
+    owner never reads `closed` (the owner's rule: a bound is at least twice the measured worst case)."""
     resend = _owner_constant(owner, 'STATE_RESEND_S')
     timer = _owner_constant(owner, 'STATE_TIMER_S')
     assert resend == SC.OWNER_STATE_RESEND_S
     assert SC.STATE_STALE_S >= 2 * (resend + timer)
+    assert SC.STATE_STALE_S >= 2 * MEASURED_WORST_STATE_GAP_S
 
 
 def test_a_node_that_cannot_count_publishers_keeps_the_state_as_it_came(kit):
@@ -783,7 +791,7 @@ def test_the_shipped_numbers_are_the_ones_spec_40_chose():
     assert SC.STATEMENT_VERSION == 1
     # release 2.41.12: the owners' re-send, and the silence after which their state reads `closed`
     assert SC.OWNER_STATE_RESEND_S == 1.0
-    assert SC.STATE_STALE_S == 5.0
+    assert SC.STATE_STALE_S == 6.0
 
 
 def test_the_studio_camera_never_touches_the_communicator():

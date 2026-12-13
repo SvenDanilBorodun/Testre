@@ -203,12 +203,23 @@ def _indexes(tracked):
     return suffix, stem, defs
 
 
+@functools.lru_cache(maxsize=None)
+def _mentions_symbol(path, symbol):
+    """Whether the tracked file `path` contains `symbol` as a whole word."""
+    try:
+        text = (REPO / path).read_text(encoding='utf-8', errors='replace')
+    except OSError:
+        return False
+    return re.search(r'(?<!\w)%s(?!\w)' % re.escape(symbol), text) is not None
+
+
 def _named_files(body, indexes):
     """Every tracked file a rule names: a backticked path (`dir/file.py`, `file.py`,
-    `file.py::symbol`), a module-qualified symbol (`module.symbol`), or a distinctive
-    name (`_fixture_guard`, `RunSession`, `MAX_LOOP_ITERATIONS`) defined in the code,
-    each resolving to one file or a twin pair (two files of one name, e.g. the GUI's
-    and the Pi's `config_generator.py`)."""
+    `file.py::symbol`), a module-qualified symbol (`module.symbol`, only where the
+    symbol occurs in the module: Vite's `build.outDir` names no `build.py`), or a
+    distinctive name (`_fixture_guard`, `RunSession`, `MAX_LOOP_ITERATIONS`) defined
+    in the code, each resolving to one file or a twin pair (two files of one name,
+    e.g. the GUI's and the Pi's `config_generator.py`)."""
     suffix, stem, defs = indexes
     found = set()
     for tok in re.findall(r'`([^`\n]+)`', body):
@@ -220,9 +231,9 @@ def _named_files(body, indexes):
                 t.rsplit('.', 1)[1] not in DATA_EXT or t.startswith(TOP_DIRS)):
             cands = suffix.get(t, set())
         if not cands:
-            m = re.match(r'^([A-Za-z_]\w*)\.[A-Za-z_]', raw)
+            m = re.match(r'^([A-Za-z_]\w*)\.([A-Za-z_]\w*)', raw)
             if m:
-                cands = stem.get(m.group(1), set())
+                cands = {f for f in stem.get(m.group(1), set()) if _mentions_symbol(f, m.group(2))}
         if 1 <= len(cands) <= 2:
             found |= cands
         for name in re.findall(r'(?<![\w.])([A-Za-z_]\w*)', re.sub(r'^[\w./\-]+\.[A-Za-z0-9]+(::)?', '', raw)):
@@ -307,6 +318,17 @@ class TheMemorySet(unittest.TestCase):
     def test_the_index_and_the_files_agree(self):
         indexed = set(re.findall(r'^\| `\.claude/rules/([\w.\-]+\.md)` \|', self.root, re.M))
         self.assertEqual(indexed, set(self.rules))
+
+    def test_a_module_symbol_names_a_file_only_where_the_symbol_occurs(self):
+        """`build.outDir='build'` is Vite's option and `robot.keyMismatch` a React text key: neither names
+        the build scripts or the code runner's `robot.py`; `scene_fixture.HANDHELD_BOARD` does name its file."""
+        scene_fixture = 'physical_ai_tools/physical_ai_server/physical_ai_server/workflow/scene_fixture.py'
+        self.assertIn(scene_fixture, _named_files('`scene_fixture.HANDHELD_BOARD`', self.indexes))
+        for token in ("`build.outDir='build'`", '`robot.keyMismatch`'):
+            with self.subTest(token=token):
+                named = _named_files(token, self.indexes)
+                self.assertFalse({f for f in named if f.rsplit('/', 1)[-1].startswith(('build.', 'robot.'))},
+                                 named)
 
     def test_a_rule_reaches_every_repository_file_it_names(self):
         for name, (_, keys, body) in self.rules.items():

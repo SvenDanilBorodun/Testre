@@ -10,7 +10,6 @@ paths:
   - "physical_ai_tools/physical_ai_manager/src/components/TowerHint/towerHintCopy.js"
   - "physical_ai_tools/physical_ai_manager/src/components/Workshop/__tests__/HomeGlidePrompt.towerHint.test.jsx"
   - "physical_ai_tools/physical_ai_manager/src/components/Workshop/__tests__/LeaderToggle.origin.test.js"
-  - "physical_ai_tools/physical_ai_manager/src/components/Workshop/blocks/motion.js"
   - "physical_ai_tools/physical_ai_server/physical_ai_server/communication/communicator.py"
   - "physical_ai_tools/physical_ai_server/physical_ai_server/daten/library.py"
   - "physical_ai_tools/physical_ai_server/physical_ai_server/safety/collision_monitor.py"

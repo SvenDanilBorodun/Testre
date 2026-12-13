@@ -13,7 +13,6 @@ paths:
   - "robotis_ai_setup/docker/code_runner/**"
   - "robotis_ai_setup/docker/docker-compose*.yml"
   - "robotis_ai_setup/pi_agent/docker/docker-compose.opi.yml"
-  - "physical_ai_tools/physical_ai_manager/src/components/Workshop/blocks/motion.js"
   - "physical_ai_tools/physical_ai_manager/src/features/tasks/recordSession.js"
   - "physical_ai_tools/physical_ai_server/physical_ai_server/data_processing/record_texts_de.py"
   - "physical_ai_tools/physical_ai_server/test/test_cloud_inference_node.py"

@@ -16,7 +16,6 @@ paths:
   - "physical_ai_tools/physical_ai_server/physical_ai_server/data_processing/record_texts_de.py"
   - "physical_ai_tools/physical_ai_server/physical_ai_server/physical_ai_server.py"
   - "physical_ai_tools/physical_ai_server/test/test_hf_token_crypto.py"
-  - "robotis_ai_setup/docker/code_runner/runner/lib/robot.py"
   - "robotis_ai_setup/gui/app/config_generator.py"
   - "robotis_ai_setup/gui/app/docker_manager.py"
   - "robotis_ai_setup/gui/app/webview_window.py"

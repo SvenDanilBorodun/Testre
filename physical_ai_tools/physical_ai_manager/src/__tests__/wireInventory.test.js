@@ -882,7 +882,7 @@ function pinProvenance({ mods, text }) {
     .toEqual([['', '/compressed'], ['bareTopic']]);
   const each = only(live.nodes.filter((n) => n.type === 'ArrowFunctionExpression' && n.params.length === 1
     && n.params[0].name === 'bareTopic'), 'one bareTopic');
-  expect(text(live, each.parent.callee)).toBe(tokens('topics.forEach'));
+  expect(text(live, each.parent.callee)).toBe(tokens('topics.map'));
   const view = mod('components/CloudInference/CloudInferenceView.jsx');
   const liveCalls = [...mods.values()].flatMap((m) => calls(m, 'useCameraLiveness').map((c) => ({ m, c })));
   expect(liveCalls.map(({ m }) => m.rel)).toEqual(['components/CloudInference/CloudInferenceView.jsx']);

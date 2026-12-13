@@ -33,6 +33,7 @@
 import ROSLIB from 'roslib';
 
 import rosConnectionManager, { isLocalRosbridgeUrl } from '../../utils/rosConnectionManager';
+import { subscribeRosTopic } from '../../hooks/useRosTopic';
 import { robotIsRemote } from '../../utils/robotLocality';
 import { cloudCopy } from '../../components/CloudInference/cloudCopy';
 import { readAgentRobotKey } from '../hfToken/robotChannel';
@@ -221,22 +222,14 @@ export function stopCloudInference() {
  * @returns {Promise<() => void>}
  */
 export async function subscribeCloudState(rosbridgeUrl, onState) {
-  const ros = await rosConnectionManager.getConnection(rosbridgeUrl);
-  let live = true;
-  const topic = new ROSLIB.Topic({
-    ros,
-    name: STATE_TOPIC,
-    messageType: 'std_msgs/msg/String',
-    throttle_rate: THROTTLE_MS,
-    queue_length: 1,
-  });
-  topic.subscribe((msg) => {
-    if (!live) return;
-    const parsed = parseCloudState(msg?.data);
-    if (parsed) onState(parsed);
-  });
-  return () => {
-    live = false;
-    try { topic.unsubscribe(); } catch { /* swallow */ }
-  };
+  await rosConnectionManager.getConnection(rosbridgeUrl);
+  // hooks/useRosTopic subscribes it again on every new robot link.
+  const { stop, ready } = subscribeRosTopic(rosbridgeUrl, STATE_TOPIC, 'std_msgs/msg/String',
+    { throttle_rate: THROTTLE_MS, queue_length: 1 },
+    (msg) => {
+      const parsed = parseCloudState(msg?.data);
+      if (parsed) onState(parsed);
+    });
+  await ready;
+  return stop;
 }

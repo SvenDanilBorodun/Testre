@@ -103,9 +103,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls';
 import { STLLoader } from 'three/examples/jsm/loaders/STLLoader';
 import URDFLoader from 'urdf-loader';
-import ROSLIB from 'roslib';
-import rosConnectionManager from '../utils/rosConnectionManager';
-import useRosConnectionGeneration from '../hooks/useRosConnectionGeneration';
+import { subscribeRosTopic } from '../hooks/useRosTopic';
 import { createJointStateInterpolator } from '../utils/jointStateInterpolator';
 import {
   reachAnnulus,
@@ -423,9 +421,6 @@ export default function UrdfTwin({
   fixture = null,
 }) {
   const rosbridgeUrl = useSelector((state) => state.ros.rosbridgeUrl);
-  // The joint states are subscribed again on every new robot link
-  // (utils/rosConnectionGeneration): a topic of the old one hears nothing.
-  const rosGeneration = useRosConnectionGeneration();
   // Read by the release handler, which must land a mesh on the SERVER's released
   // coordinates rather than wherever the carry happened to leave it.
   const simPositionsRef = useRef(simPositions);
@@ -1683,7 +1678,6 @@ export default function UrdfTwin({
     if (!rosbridgeUrl || poseDriven) return undefined;
 
     let cancelled = false;
-    let subscription = null;
     // A fresh timeline per subscription: a different topic (or a reconnect to a
     // different bridge) must not be blended with the previous one's samples.
     const interp = createJointStateInterpolator();
@@ -1700,26 +1694,10 @@ export default function UrdfTwin({
       }
     }, JOINT_STALE_CHECK_MS);
 
-    const run = async () => {
-      let ros;
-      try {
-        ros = await rosConnectionManager.getConnection(rosbridgeUrl);
-      } catch (err) {
-        if (!cancelled) {
-          console.warn(`UrdfTwin: rosbridge not connectable for ${jointTopic}:`, err.message);
-        }
-        return;
-      }
-      if (cancelled) return;
-
-      subscription = new ROSLIB.Topic({
-        ros,
-        name: jointTopic,
-        messageType: 'sensor_msgs/msg/JointState',
-        throttle_rate: jointThrottleMs,
-        queue_length: JOINT_QUEUE_LENGTH,
-      });
-      subscription.subscribe((msg) => {
+    // hooks/useRosTopic subscribes it again on every new robot link.
+    const { stop } = subscribeRosTopic(rosbridgeUrl, jointTopic, 'sensor_msgs/msg/JointState',
+      { throttle_rate: jointThrottleMs, queue_length: JOINT_QUEUE_LENGTH },
+      (msg) => {
         if (cancelled) return;
         const now = performance.now();
         interp.push(msg, now);
@@ -1731,21 +1709,14 @@ export default function UrdfTwin({
         // animation frames are paused — keeps doing.
         if (stepPose(now)) requestRenderRef.current();
       });
-    };
-    run().catch((err) => {
-      console.error(`UrdfTwin: error subscribing to ${jointTopic}:`, err);
-    });
 
     return () => {
       cancelled = true;
       if (interpRef.current === interp) interpRef.current = null;
       window.clearInterval(staleTimer);
-      if (subscription) {
-        try { subscription.unsubscribe(); } catch (_) { /* swallow */ }
-        subscription = null;
-      }
+      stop();
     };
-  }, [rosbridgeUrl, jointTopic, jointThrottleMs, stepPose, poseDriven, rosGeneration]);
+  }, [rosbridgeUrl, jointTopic, jointThrottleMs, stepPose, poseDriven]);
 
   // Student build („Sucher"): the same chrome, same texts and conditions, as
   // glass Readout-sm chips on the Screen colour (sucher.css `.su-twin`). The

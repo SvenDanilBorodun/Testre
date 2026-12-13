@@ -12,7 +12,7 @@
 import { act, renderHook } from '@testing-library/react';
 
 import rosConnectionManager from '../rosConnectionManager';
-import { rosConnectionGeneration, subscribeRosConnectionGeneration } from '../rosConnectionGeneration';
+import { noteRosConnected, rosConnectionGeneration, subscribeRosConnectionGeneration } from '../rosConnectionGeneration';
 import useRosConnectionGeneration from '../../hooks/useRosConnectionGeneration';
 import { fakeRoslib } from './fakeRoslib';
 
@@ -55,6 +55,24 @@ test('one step per opened connection, none for a close or an error', async () =>
   expect(rosConnectionGeneration()).toBe(start + 2);
   expect(seen).toEqual([start + 1, start + 2]);
   stop();
+});
+
+test('a listener that throws costs only itself: every other one still hears the new connection', () => {
+  const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+  const heard = [];
+  const stops = [
+    subscribeRosConnectionGeneration(() => heard.push('first')),
+    subscribeRosConnectionGeneration(() => { throw new Error('a broken listener'); }),
+    subscribeRosConnectionGeneration(() => heard.push('third')),
+  ];
+  try {
+    noteRosConnected();
+    expect(heard).toEqual(['first', 'third']);
+    expect(error).toHaveBeenCalledTimes(1);
+  } finally {
+    stops.forEach((stop) => stop());
+    error.mockRestore();
+  }
 });
 
 test('the hook re-renders with the new generation', async () => {

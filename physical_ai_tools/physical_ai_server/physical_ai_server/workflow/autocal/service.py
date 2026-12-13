@@ -555,6 +555,11 @@ class SceneCalibration:
         self._gate_hold = None       # the workflow id of the real run holding the studio picture
         self._last_ok = None         # the last ok mat check of this boot
         self._state = self._state_dict('unknown', 'unknown', '')
+        # The camera's own state rides the state: a change of it is published at once (release 2.41.12), so the
+        # page sees a camera that was missing at a mat check come back without waiting for the 1 Hz re-send.
+        listen = getattr(camera, 'add_state_listener', None)
+        if callable(listen):
+            listen(lambda: self._on_state(self.state()))
 
     # ── the state ────────────────────────────────────────────────────────────
     def _state_dict(self, state, code, message, *, notes=(), arm_check=None, quality=None, droop=None,

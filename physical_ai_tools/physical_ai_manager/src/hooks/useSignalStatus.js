@@ -14,11 +14,9 @@
 
 import { useEffect, useState } from 'react';
 import { useSelector } from 'react-redux';
-import ROSLIB from 'roslib';
 
-import rosConnectionManager from '../utils/rosConnectionManager';
 import { SIGNAL_STATUS_TOPIC, parseSignalStatus } from '../utils/signalStatus';
-import useRosConnectionGeneration from './useRosConnectionGeneration';
+import useRosTopic from './useRosTopic';
 
 const THROTTLE_MS = 500;
 const EMPTY = Object.freeze({ payload: null, receivedAt: null });
@@ -29,49 +27,24 @@ const EMPTY = Object.freeze({ payload: null, receivedAt: null });
  */
 export default function useSignalStatus({ enabled = true } = {}) {
   const rosbridgeUrl = useSelector((s) => s.ros.rosbridgeUrl);
-  // Subscribed again on every new robot link (utils/rosConnectionGeneration).
-  const rosGeneration = useRosConnectionGeneration();
+  const on = enabled && !!rosbridgeUrl;
   const [state, setState] = useState(EMPTY);
 
+  // hooks/useRosTopic subscribes it again on every new robot link.
+  useRosTopic(SIGNAL_STATUS_TOPIC, 'std_msgs/msg/String',
+    { enabled: on, url: rosbridgeUrl, throttle_rate: THROTTLE_MS, queue_length: 1 },
+    (msg) => {
+      const payload = parseSignalStatus(msg?.data);
+      if (payload) setState({ payload, receivedAt: performance.now() });
+    });
+
   useEffect(() => {
-    if (!enabled || !rosbridgeUrl) {
+    if (!on) {
       setState(EMPTY);
       return undefined;
     }
-    let cancelled = false;
-    let topic = null;
-
-    (async () => {
-      let ros;
-      try {
-        ros = await rosConnectionManager.getConnection(rosbridgeUrl);
-      } catch {
-        return;
-      }
-      if (cancelled || !ros) return;
-      topic = new ROSLIB.Topic({
-        ros,
-        name: SIGNAL_STATUS_TOPIC,
-        messageType: 'std_msgs/msg/String',
-        throttle_rate: THROTTLE_MS,
-        queue_length: 1,
-      });
-      topic.subscribe((msg) => {
-        if (cancelled) return;
-        const payload = parseSignalStatus(msg?.data);
-        if (payload) setState({ payload, receivedAt: performance.now() });
-      });
-    })();
-
-    return () => {
-      cancelled = true;
-      if (topic) {
-        try { topic.unsubscribe(); } catch { /* the socket may already be gone */ }
-        topic = null;
-      }
-      setState(EMPTY);
-    };
-  }, [enabled, rosbridgeUrl, rosGeneration]);
+    return () => setState(EMPTY);
+  }, [on, rosbridgeUrl]);
 
   return state;
 }

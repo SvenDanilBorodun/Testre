@@ -6,10 +6,10 @@
  */
 
 // The robot link's generation (utils/rosConnectionGeneration) as a React
-// value: a component re-renders on each new rosbridge connection. An effect
-// that subscribes a ROSLIB.Topic lists it among its dependencies, so its
-// subscription is made again on the new connection instead of staying bound to
-// the dead one (release 2.41.12).
+// value: a component re-renders on each new rosbridge connection, for a
+// component that must act on a new link itself (WorkshopPage's entry mat
+// check). Topics follow every new link through hooks/useRosTopic (release
+// 2.41.12).
 
 import { useSyncExternalStore } from 'react';
 

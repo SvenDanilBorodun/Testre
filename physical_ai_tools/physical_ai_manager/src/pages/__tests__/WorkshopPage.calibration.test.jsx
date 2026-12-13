@@ -273,33 +273,38 @@ describe('WorkshopPage — the mat check on entering', () => {
   });
 
   // Release 2.41.12: a new robot link may be a new server (an environment
-  // restart), whose calibration state is „unknown" until a mat check runs; the
-  // page asks again, as it does on entering.
-  test('a new robot link (a reconnect) asks again, once', async () => {
+  // restart), whose calibration state is „unknown" until a mat check runs: the
+  // page asks again, once. A Wi-Fi blip keeps the running server's verdict
+  // (and the editor it opened): nothing is asked.
+  test('a new robot link to a robot that has checked nothing asks again, once', async () => {
     await openLink();
     const { rerender } = render(<WorkshopPage isActive />);
     await screen.findByTestId('run-controls');
     expect(matChecks()).toHaveLength(1);
     await relink();
     rerender(<WorkshopPage isActive />);
+    expect(matChecks()).toHaveLength(1);
+    mockState = baseState({ calibration: { state: 'unknown', code: 'unknown' } });
+    rerender(<WorkshopPage isActive />);
     expect(matChecks()).toHaveLength(2);
+    // Still „unknown" while that check runs, and the heartbeat blinks: no second ask on this link.
+    mockState = baseState({ calibration: { state: 'unknown', code: 'unknown' }, tasks: { heartbeatStatus: 'timeout' } });
+    rerender(<WorkshopPage isActive />);
+    mockState = baseState({ calibration: { state: 'unknown', code: 'unknown' } });
     rerender(<WorkshopPage isActive />);
     expect(matChecks()).toHaveLength(2);
   });
-});
 
-describe('WorkshopPage — the program status follows the robot link', () => {
-  test('a new robot link subscribes the program status and the sensors again', async () => {
+  test('a new robot link to the running robot (a Wi-Fi blip) asks nothing', async () => {
     await openLink();
     const { rerender } = render(<WorkshopPage isActive />);
     await screen.findByTestId('run-controls');
-    const status = mockSubscriptions.subscribeToWorkflowStatus.mock.calls.length;
-    const sensors = mockSubscriptions.subscribeToWorkflowSensors.mock.calls.length;
-    expect(status).toBeGreaterThan(0);
     await relink();
+    mockState = baseState();
     rerender(<WorkshopPage isActive />);
-    expect(mockSubscriptions.subscribeToWorkflowStatus.mock.calls.length).toBe(status + 1);
-    expect(mockSubscriptions.subscribeToWorkflowSensors.mock.calls.length).toBe(sensors + 1);
+    rerender(<WorkshopPage isActive />);
+    expect(matChecks()).toHaveLength(1);
+    expect(screen.getByTestId('run-controls')).toBeInTheDocument();
   });
 });
 
@@ -371,6 +376,20 @@ describe('WorkshopPage — the camera that was missing at the mat check', () => 
     rerender(<WorkshopPage isActive />);
     expect(matChecks()).toHaveLength(2);
     rerender(<WorkshopPage isActive />);
+    expect(matChecks()).toHaveLength(2);
+  });
+
+  test('not in the simulator; the camera that came back meanwhile is asked about on leaving it', async () => {
+    mockState = baseState({ calibration: missing('verifying') });
+    const { rerender } = render(<WorkshopPage isActive />);
+    await screen.findByTestId('calib-panel');
+    expect(matChecks()).toHaveLength(1);
+    await userEvent.click(screen.getByRole('button', { name: 'Test im Simulator' }));
+    await screen.findByTestId('run-controls');
+    mockState = baseState({ calibration: missing('streaming') });
+    rerender(<WorkshopPage isActive />);
+    expect(matChecks()).toHaveLength(1);
+    await userEvent.click(screen.getByRole('button', { name: 'Simulator beenden' }));
     expect(matChecks()).toHaveLength(2);
   });
 

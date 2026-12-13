@@ -60,6 +60,7 @@
 import ROSLIB from 'roslib';
 
 import rosConnectionManager, { isLocalRosbridgeUrl } from '../../utils/rosConnectionManager';
+import { subscribeRosTopic } from '../../hooks/useRosTopic';
 import { robotIsRemote } from '../../utils/robotLocality';
 import { noteUnauthorized } from '../piAuth/piAuth';
 import { hfCopy } from './hfTokenCopy';
@@ -219,27 +220,19 @@ async function readAgentRobotKeyOnce(signal) {
  * @returns {Promise<() => void>}
  */
 export async function subscribeTokenState(rosbridgeUrl, onState) {
-  const ros = await rosConnectionManager.getConnection(rosbridgeUrl);
-  let live = true;
-  const topic = new ROSLIB.Topic({
-    ros,
-    name: STATE_TOPIC,
-    messageType: 'std_msgs/msg/String',
-    throttle_rate: THROTTLE_MS,
-    queue_length: 1,
-  });
-  topic.subscribe((msg) => {
-    if (!live) return;
-    const parsed = parseTokenState(msg?.data);
-    if (parsed) {
-      robotKey = parseRobotKey(msg?.data);
-      onState(parsed);
-    }
-  });
-  return () => {
-    live = false;
-    try { topic.unsubscribe(); } catch { /* swallow */ }
-  };
+  await rosConnectionManager.getConnection(rosbridgeUrl);
+  // hooks/useRosTopic subscribes it again on every new robot link.
+  const { stop, ready } = subscribeRosTopic(rosbridgeUrl, STATE_TOPIC, 'std_msgs/msg/String',
+    { throttle_rate: THROTTLE_MS, queue_length: 1 },
+    (msg) => {
+      const parsed = parseTokenState(msg?.data);
+      if (parsed) {
+        robotKey = parseRobotKey(msg?.data);
+        onState(parsed);
+      }
+    });
+  await ready;
+  return stop;
 }
 
 // ── the write side ────────────────────────────────────────────────────────────

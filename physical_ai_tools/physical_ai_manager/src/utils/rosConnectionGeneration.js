@@ -13,9 +13,9 @@
 // Wi-Fi blip or a sleeping PC, a subscription made on the old connection hears
 // nothing ever again (roslib re-subscribes only on the SAME Ros reconnecting).
 // A page then said the camera or the arm delivered nothing while both worked,
-// until a tab switch remounted it (field report 2026-12-13). So every
-// subscription a page keeps open names this generation among its inputs
-// (hooks/useRosConnectionGeneration) and is made again on each new connection.
+// until a tab switch remounted it (field report 2026-12-13). So
+// hooks/useRosTopic makes every subscription again on each new connection,
+// and hooks/useRosConnectionGeneration hands the number to a component.
 //
 // Its own module, not a field of the manager: the hooks' tests stand the
 // manager in with `getConnection` alone, and the generation must still read.

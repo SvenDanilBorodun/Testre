@@ -14,7 +14,6 @@ import { useSelector } from 'react-redux';
 
 import { subscribeCloudState } from '../features/cloudInference/robotCalls';
 import { STATE_STALE_MS } from '../features/cloudInference/robotContract';
-import useRosConnectionGeneration from './useRosConnectionGeneration';
 
 const TICK_MS = 1000;
 
@@ -25,8 +24,6 @@ const TICK_MS = 1000;
  */
 export default function useCloudInferenceState({ enabled = true } = {}) {
   const rosbridgeUrl = useSelector((s) => s.ros.rosbridgeUrl);
-  // Subscribed again on every new robot link (utils/rosConnectionGeneration).
-  const rosGeneration = useRosConnectionGeneration();
   const [entry, setEntry] = useState(null);
   const [now, setNow] = useState(() => Date.now());
 
@@ -50,7 +47,7 @@ export default function useCloudInferenceState({ enabled = true } = {}) {
       cancelled = true;
       if (unsubscribe) unsubscribe();
     };
-  }, [enabled, rosbridgeUrl, rosGeneration]);
+  }, [enabled, rosbridgeUrl]);
 
   useEffect(() => {
     if (!enabled) return undefined;

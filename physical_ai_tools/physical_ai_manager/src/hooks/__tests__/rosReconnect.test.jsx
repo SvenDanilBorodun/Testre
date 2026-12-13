@@ -36,6 +36,7 @@ import useSimObjects from '../useSimObjects';
 import useCloudInferenceState from '../useCloudInferenceState';
 import { STATE_TOPIC as CLOUD_STATE_TOPIC } from '../../features/cloudInference/robotContract';
 import useDatenState, { resetDatenStateForTests } from '../../features/editDataset/hooks/useDatenState';
+import { subscribeTokenState } from '../../features/hfToken/robotChannel';
 import { STATE_TOPIC as DATEN_STATE_TOPIC } from '../../features/editDataset/datenContract';
 
 vi.mock('roslib', async () => (await import('../../utils/__tests__/fakeRoslib')).fakeRoslib.module);
@@ -108,6 +109,8 @@ describe('a reconnect: every robot fact a page holds comes from the new connecti
     say(CALIBRATION_STATE_TOPIC, calibration('blocked', 'camera_missing'));
     expect(store.getState().workshop.calibration.code).toBe('camera_missing');
     await reconnect();
+    // A new link forgets nothing: the robot's last word stands until its next one (B1).
+    expect(store.getState().workshop.calibration.code).toBe('camera_missing');
     say(CALIBRATION_STATE_TOPIC, calibration('ok', 'ok'));
     expect(store.getState().workshop.calibration.state).toBe('ok');
     say(SCENE_CAMERA_PROFILE_TOPIC, { v: 1, profile: 'tower_v1' });
@@ -207,6 +210,20 @@ describe('a reconnect: every robot fact a page holds comes from the new connecti
     await reconnect();
     say(CLOUD_STATE_TOPIC, cloud(2));
     expect(result.current && result.current.seq).toBe(2);
+  });
+
+  test('the robot\'s token state (the Startseite\'s Hugging-Face-Token card, the upload)', async () => {
+    const seen = [];
+    let stop = null;
+    const pending = subscribeTokenState(URL, (state) => seen.push(state.seq));
+    await connect();
+    stop = await pending;
+    const token = (seq) => ({ v: 1, seq, accepts: true, present: false, fp: null, busy: false });
+    say('/edubotics/hf_token_state', token(1));
+    await reconnect();
+    say('/edubotics/hf_token_state', token(2));
+    expect(seen).toEqual([1, 2]);
+    stop();
   });
 
   test('the Daten state (the Daten tab\'s busy datasets)', async () => {

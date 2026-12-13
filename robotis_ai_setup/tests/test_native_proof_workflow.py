@@ -21,13 +21,18 @@ the owner's, OWNER-CI-EDIT). This module pins (acceptance 6):
   dispatch and on a spike push; an unknown base runs every leg;
 * both legs install the two locks and nothing else and run the two test roots; the Windows leg
   runs them as a standard user through ``native/ci/run_proof_as_standard_user.ps1``, whose
-  credentials never reach an output, a file or a command line.
+  credentials never reach an output, a file or a command line;
+* the Windows leg's two server-suite steps each name a diagnostics directory beside their log, and
+  its run summary uploads them; no server test hands a child interpreter its path through
+  PYTHONPATH, which that leg's ``._pth`` interpreter ignores (the download worker's ``-m``
+  children aside).
 
 ``test_deploy_approval_gate.py`` stays green unchanged: the proof is no production workflow.
 """
 
 from __future__ import annotations
 
+import ast
 import json
 import os
 import re
@@ -430,11 +435,12 @@ class BothLegsRunTheLocksAndTheTwoRoots(unittest.TestCase):
         })
         calls = {name: _runner_call(self.windows[name]["run"]) for name in WINDOWS_RUNS}
         self.assertEqual(calls["Run the server suite as a standard user"]["Environment"],
-                         ["EDUBOTICS_NATIVE_STACK=1", "EDUBOTICS_REQUIRE_PUPIL=1"])
+                         ["EDUBOTICS_NATIVE_STACK=1", "EDUBOTICS_REQUIRE_PUPIL=1",
+                          r"EDUBOTICS_PROOF_DIAGNOSTICS=C:\ebproof\results\server-diagnostics"])
         self.assertEqual(calls["Run the native tests as a standard user"]["Environment"],
                          ["EDUBOTICS_NATIVE_STACK=1", r"EDUBOTICS_WINDOWS_LEG_EVIDENCE=C:\ebproof\evidence\windows-leg.json"])
         self.assertEqual(calls["The tower guard's runtime budget as a standard user (report-only)"]["Environment"],
-                         ["EDUBOTICS_NATIVE_STACK=1"])
+                         ["EDUBOTICS_NATIVE_STACK=1", r"EDUBOTICS_PROOF_DIAGNOSTICS=C:\ebproof\results\budget-diagnostics"])
 
     def test_both_summaries_name_the_interpreter_build_and_the_detector(self):
         linux = self.linux["Write the run summary"]["run"]
@@ -473,6 +479,85 @@ class BothLegsRunTheLocksAndTheTwoRoots(unittest.TestCase):
         self.assertIn(f"'--deselect','{BUDGET}'", runs["Run the server suite as a standard user"])
         self.assertIn("'native/tests'", runs["Run the native tests as a standard user"])
         self.assertIn(f"'{BUDGET}'", runs["The tower guard's runtime budget as a standard user (report-only)"])
+
+
+class TheWindowsLegUploadsTheServerSuitesDiagnostics(unittest.TestCase):
+    """Run 49104414649 printed the server suite's dots to [100%], never its summary, and was stopped
+    at its bound: every failure's details went with it. The server suite's conftest writes them as
+    the run goes, and each process's threads, children and stacks once its tests are done, into the
+    directory EDUBOTICS_PROOF_DIAGNOSTICS names (native/tests/test_stack_lock.py runs that); the
+    Windows leg names one per server-suite step and its run summary uploads them."""
+
+    STEPS = {"server": "Run the server suite as a standard user",
+             "budget": "The tower guard's runtime budget as a standard user (report-only)"}
+
+    def setUp(self):
+        self.windows = _steps(_load(PROOF)["jobs"]["native-windows"])
+
+    def _directories(self) -> dict[str, tuple[str, str]]:
+        found = {}
+        for name, step in self.STEPS.items():
+            call = _runner_call(self.windows[step]["run"])
+            values = [pair.split("=", 1)[1] for pair in call["Environment"]
+                      if pair.startswith("EDUBOTICS_PROOF_DIAGNOSTICS=")]
+            self.assertEqual(len(values), 1, step)
+            found[name] = (values[0], call["Log"])
+        return found
+
+    def test_each_server_suite_step_names_a_directory_of_its_own_beside_its_log(self):
+        # Beside the log: the runner grants the standard user write access to the log's folder only.
+        # Its own: each step runs as a new account, which must not have to append to the last one's files.
+        for name, (directory, log) in self._directories().items():
+            with self.subTest(step=name):
+                self.assertEqual(directory, f"C:\\ebproof\\results\\{name}-diagnostics")
+                self.assertEqual(directory.rsplit("\\", 1)[0], log.rsplit("\\", 1)[0])
+
+    def test_the_variable_is_the_one_the_conftest_reads(self):
+        source = (REPO / SERVER / "test" / "conftest.py").read_text(encoding="utf-8")
+        self.assertEqual(re.findall(r"^DIAGNOSTICS_ENV = '([A-Z_]+)'$", source, re.M), ["EDUBOTICS_PROOF_DIAGNOSTICS"])
+        self.assertIn("DIAGNOSTICS_DIR = os.environ.get(DIAGNOSTICS_ENV, '') if NATIVE else ''", source)
+
+    def test_the_run_summary_uploads_every_diagnostics_directory(self):
+        run = self.windows["Write the run summary"]["run"]
+        loop = re.search(r"foreach \(\$name in @\(([^)]*)\)\) \{\s*\n\s*\$diag = \"([^\"]+)\"\s*\n\s*"
+                         r"if \(Test-Path -LiteralPath \$diag\) \{ Copy-Item -LiteralPath \$diag -Destination \$out "
+                         r"-Recurse -Force \}", run)
+        self.assertIsNotNone(loop, run)
+        names = re.findall(r"'([a-z]+)'", loop.group(1))
+        copied = {name: loop.group(2).replace("$name", name) for name in names}
+        self.assertEqual(copied, {name: directory for name, (directory, _log) in self._directories().items()})
+        # Copied into the folder the upload takes, before the upload.
+        self.assertIn('$out = "$env:RUNNER_TEMP\\native-proof"', run)
+        self.assertEqual(self.windows[UPLOAD]["with"]["path"], "${{ runner.temp }}/native-proof/")
+
+
+class NoServerTestHandsAChildItsPathThroughPythonpath(unittest.TestCase):
+    """The Windows leg's interpreter has a ``._pth`` file, and with one "all registry and environment
+    variables are ignored, isolated mode is enabled" (docs.python.org/3.13/library/sys_path_init.html,
+    "._pth files"): run 49104414649's tower budget child found no ``test_fixture_guard``. A child gets
+    its path in the code it runs (``test/child_path.py``). The one exception: the Daten download
+    worker's ``-m`` children, which the product's own launcher starts as well; that module cannot run
+    on Windows yet (``platform_skips.json``: fcntl)."""
+
+    ALLOWED = {("test_daten_download_worker.py", "child_env"), ("test_daten_download_worker.py", "_stub_process")}
+
+    def test_only_the_download_workers_module_children_read_pythonpath(self):
+        found = set()
+
+        def visit(node, file, where):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                where = node.name
+            if ((isinstance(node, ast.Constant) and node.value == "PYTHONPATH")
+                    or (isinstance(node, ast.keyword) and node.arg == "PYTHONPATH")):
+                found.add((file, where))
+            for child in ast.iter_child_nodes(node):
+                visit(child, file, where)
+
+        files = sorted((REPO / SERVER / "test").glob("*.py"))
+        self.assertGreater(len(files), 100)
+        for path in files:
+            visit(ast.parse(path.read_text(encoding="utf-8")), path.name, "<module>")
+        self.assertEqual(found, self.ALLOWED)
 
 
 def _code_lines(path: Path):

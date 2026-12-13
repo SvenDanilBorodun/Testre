@@ -16,7 +16,9 @@ hash-checked install site is ``robotis_ai_setup/tests/test_python_hash_locks.py`
 * the capture lock is the WSL GUI's OpenCV and numpy;
 * ``python.pin`` names exactly one base (acceptance 8);
 * ``platform_skips.json`` is well formed, and the server suite's conftest applies it as its
-  docstring says (scratch projects, serially and under pytest-xdist).
+  docstring says (scratch projects, serially and under pytest-xdist);
+* with ``EDUBOTICS_PROOF_DIAGNOSTICS`` that conftest writes every failure while the run goes and
+  dumps the stacks of a process that does not end after its tests (the same scratch projects).
 
 ``stack`` tests need the stack itself (both legs of the proof workflow; a workstation's
 ``make_dev_venv.sh`` venv): the recorder closure imports in a child interpreter and loads none of
@@ -35,6 +37,7 @@ import shutil
 import subprocess
 import sys
 import textwrap
+import time
 from pathlib import Path
 
 import pytest
@@ -648,14 +651,21 @@ def _registry_project(tmp_path, entries, files, import_skips=None, must_run=None
     return test_dir.parent
 
 
-def _run(root, *args, native=True, quiet=True, paths=("test/",)):
+def _run_env(native=True, diagnostics=None):
     env = {k: v for k, v in os.environ.items() if not k.startswith(("EDUBOTICS_", "PYTEST_"))}
     if native:
         env["EDUBOTICS_NATIVE_STACK"] = "1"
+    if diagnostics is not None:
+        env["EDUBOTICS_PROOF_DIAGNOSTICS"] = str(diagnostics)
+    return env
+
+
+def _run(root, *args, native=True, quiet=True, paths=("test/",), diagnostics=None):
     command = [sys.executable, "-m", "pytest", *paths, "-rfEs", "-p", "no:cacheprovider", *args]
     if quiet:
         command.insert(3, "-q")
-    return subprocess.run(command, cwd=root, env=env, capture_output=True, text=True, timeout=300)
+    return subprocess.run(command, cwd=root, env=_run_env(native, diagnostics), capture_output=True, text=True,
+                          timeout=300)
 
 
 def _entry(module, kind, **fields):
@@ -892,3 +902,168 @@ def test_a_partial_run_judges_only_what_it_ran(tmp_path):
     for args in (["-k", "test_passes"], ["--deselect", "test/test_broken_here.py::test_fails_here"]):
         result = _run(root, *args)
         assert result.returncode == 0, (args, result.stdout + result.stderr)
+
+
+# ---------------------------------------------------------------------------------------------
+# depsfree: the server suite's diagnostics (EDUBOTICS_PROOF_DIAGNOSTICS, the Windows leg's): run
+# 49104414649 printed its dots to [100%], never its summary, and was stopped at its bound, so every
+# failure's details went with it. The conftest writes them as the run goes, and dumps the stacks of a
+# process whose tests are done but which does not end.
+
+_DIAGNOSED = {
+    "test_a_failing.py": """
+        import pytest
+
+        @pytest.fixture
+        def broken():
+            raise RuntimeError("a planted setup error")
+
+        def test_fails():
+            assert 1 + 1 == 3, "a planted failure"
+
+        def test_errors(broken):
+            pass
+
+        @pytest.mark.xfail(strict=True, reason="planted")
+        def test_passes_although_strict():
+            pass
+
+        @pytest.mark.xfail(reason="planted")
+        def test_passes_although_expected_to_fail():
+            pass
+
+        def test_skips_unregistered():
+            pytest.skip("a planted skip")
+
+        def test_subtest_fails(subtests):
+            with subtests.test(msg="planted"):
+                assert False, "a planted subtest failure"
+
+        def test_passes():
+            pass
+    """,
+    "test_b_written_already.py": """
+        import os, pathlib, time
+
+        WANTED = ("::test_fails [", "::test_errors [", "::test_passes_although_strict [",
+                  "::test_passes_although_expected_to_fail [", "::test_skips_unregistered [", "[planted]")
+
+        def test_every_earlier_failure_is_written_already():
+            path = pathlib.Path(os.environ["EDUBOTICS_PROOF_DIAGNOSTICS"]) / "failures.txt"
+            deadline, text = time.monotonic() + 60, ""
+            while time.monotonic() < deadline:
+                text = path.read_text(encoding="utf-8") if path.is_file() else ""
+                if all(name in text for name in WANTED):
+                    return
+                time.sleep(0.05)
+            raise AssertionError("not written while the run goes:\\n" + text)
+    """,
+}
+
+
+def _summary_counts(output: str) -> str:
+    return re.sub(r" in [\d.]+s.*$", "", output.strip().splitlines()[-1])
+
+
+@pytest.mark.depsfree
+@pytest.mark.parametrize("workers", [[], ["-n", "2"]], ids=["serial", "xdist"])
+def test_every_failure_is_written_the_moment_it_happens(tmp_path, workers):
+    """A failure, an error, an unexpected pass and a skip the registry refuses are in failures.txt
+    while the run still goes (the planted test of the second file waits for them), with the outcome
+    and the traceback; a passing test is not; the timeline says how far the session came."""
+    if workers:
+        pytest.importorskip("xdist")
+    diag = tmp_path / "diag"
+    root = _registry_project(tmp_path / "p", [], _DIAGNOSED)
+    result = _run(root, *workers, diagnostics=diag)
+    output = result.stdout + result.stderr
+    assert result.returncode == 1, output
+    assert "FAILED test/test_b_written_already.py" not in output, output
+    text = (diag / "failures.txt").read_text(encoding="utf-8")
+    for line, detail in (
+            ("failed: test/test_a_failing.py::test_fails [", "a planted failure"),
+            ("error in setup: test/test_a_failing.py::test_errors [", "a planted setup error"),
+            ("passed although expected to fail (strict xfail): test/test_a_failing.py::test_passes_although_strict [",
+             "[XPASS(strict)] planted"),
+            ("passed although expected to fail: test/test_a_failing.py::test_passes_although_expected_to_fail [",
+             "planted"),
+            ("refused by platform_skips.json: test/test_a_failing.py::test_skips_unregistered [", "a planted skip"),
+            ("subtest failed: test_subtest_fails [planted]: test/test_a_failing.py::test_subtest_fails [",
+             "a planted subtest failure")):
+        assert line in text and detail in text.split(line, 1)[1], (line, text)
+    assert "::test_passes [" not in text and "test_b_written_already" not in text, text
+    events = [ln.split(" ", 2)[2] for ln in text.splitlines() if ln.startswith("== ") and ": test/" not in ln]
+    expected = ["the session started", "all 8 tests finished",
+                *(["the test loop ended: every worker finished its session"] if workers else []),
+                "the session finished (exit status 1)", "pytest unconfigured"]
+    assert len(events) == len(expected) and all(map(str.startswith, events, expected)), events
+    ends = sorted(p.name for p in diag.glob("session-end-*.txt"))
+    assert ends == (["session-end-controller.txt", "session-end-gw0.txt", "session-end-gw1.txt"] if workers
+                    else ["session-end-main.txt"]), ends
+    # The diagnostics change no outcome.
+    failing = ("test/test_a_failing.py",)
+    plain = _run(root, *workers, paths=failing)
+    diagnosed = _run(root, *workers, paths=failing, diagnostics=tmp_path / "again")
+    assert _summary_counts(plain.stdout) == _summary_counts(diagnosed.stdout), (plain.stdout, diagnosed.stdout)
+
+
+@pytest.mark.depsfree
+def test_the_diagnostics_are_off_without_the_directory_or_the_native_stack(tmp_path):
+    root = _registry_project(tmp_path / "p", [], _DIAGNOSED)
+    diag = tmp_path / "diag"
+    result = _run(root, native=False, diagnostics=diag, paths=("test/test_a_failing.py",))
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert not diag.exists()
+
+
+_HANGING = {
+    "test_hangs.py": """
+        import sys, threading
+
+        def planted_wait_forever(event=threading.Event()):
+            event.wait()
+
+        def test_leaves_a_thread_that_never_ends():
+            sys.modules["conftest"]._HANG_DUMP_EVERY_S = 0.5
+            threading.Thread(target=planted_wait_forever, name="planted-forever").start()
+    """,
+}
+
+
+@pytest.mark.depsfree
+@pytest.mark.parametrize("workers", [[], ["-n", "2"]], ids=["serial", "xdist"])
+def test_a_process_that_does_not_end_after_its_tests_is_dumped(tmp_path, workers):
+    """A non-daemon thread keeps the interpreter from exiting after pytest is done: its process lists
+    the thread and then dumps every thread's stack, a run without workers from inside its interpreter's
+    exit (threading._shutdown), which never ends. A worker so stuck is stopped by pytest-xdist's node
+    teardown, and its dumps are kept."""
+    if workers:
+        pytest.importorskip("xdist")
+    diag = tmp_path / "diag"
+    root = _registry_project(tmp_path / "p", [], _HANGING)
+    command = [sys.executable, "-m", "pytest", "test/", "-q", "-p", "no:cacheprovider", *workers]
+    wanted = ("in planted_wait_forever",) + (() if workers else ("in _shutdown",))
+
+    def dumped():
+        found = [p for p in diag.glob("session-end-*.txt") if "planted-forever" in p.read_text(encoding="utf-8")]
+        return found, found[0].read_text(encoding="utf-8") if found else ""
+
+    with open(tmp_path / "out.txt", "wb") as out:
+        proc = subprocess.Popen(command, cwd=root, env=_run_env(diagnostics=diag), stdout=out,
+                                stderr=subprocess.STDOUT)
+    try:
+        deadline = time.monotonic() + 120
+        while time.monotonic() < deadline and not all(w in dumped()[1] for w in wanted):
+            time.sleep(0.1)
+        if workers:
+            proc.wait(timeout=120)   # pytest-xdist's node teardown stops the stuck worker after its own wait
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+        proc.wait(timeout=60)
+    files, text = dumped()
+    names = {"session-end-gw0.txt", "session-end-gw1.txt"} if workers else {"session-end-main.txt"}
+    assert len(files) == 1 and files[0].name in names, files
+    assert "NON-DAEMON 'planted-forever'" in text and "Timeout (" in text, text
+    assert all(w in text for w in wanted), text
+    assert "pytest unconfigured" in (diag / "failures.txt").read_text(encoding="utf-8")

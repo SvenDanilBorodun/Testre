@@ -39,6 +39,7 @@ import types
 import numpy as np
 import pytest
 
+from child_path import with_path
 from physical_ai_server.workflow import trajectory_builder
 from physical_ai_server.workflow.handlers import motion
 from physical_ai_server.workflow.handlers.motion import (
@@ -126,7 +127,6 @@ def test_dispatch_imports_clean_with_malformed_env():
     env = dict(os.environ)
     env['EDUBOTICS_GRASP_CLEARANCE_M'] = '12mm'
     env['EDUBOTICS_GRASP_ROLL_DEG'] = 'tilt'
-    env['PYTHONPATH'] = os.pathsep.join(sys.path)
     code = (
         'import math; '
         'from physical_ai_server.workflow.handlers import '
@@ -140,7 +140,7 @@ def test_dispatch_imports_clean_with_malformed_env():
         "print('OK')"
     )
     result = subprocess.run(
-        [sys.executable, '-c', code],
+        [sys.executable, '-c', with_path(code, *sys.path)],
         env=env, capture_output=True, text=True,
     )
     assert result.returncode == 0, (
@@ -1009,7 +1009,6 @@ def test_the_env_value_actually_goes_THROUGH_the_clamp():
     reload of the live ``motion`` module rebinds ``WorkflowError`` out from
     under the rest of the suite."""
     env = dict(os.environ)
-    env['PYTHONPATH'] = os.pathsep.join(sys.path)
     code = (
         'from physical_ai_server.workflow.handlers import motion as m; '
         'import os; '
@@ -1019,7 +1018,7 @@ def test_the_env_value_actually_goes_THROUGH_the_clamp():
     seen = {}
     for raw in ('10', 'inf', '-1', '0.25', 'nonsense'):
         env['EDUBOTICS_GRASP_SETTLE_S'] = raw
-        out = subprocess.run([sys.executable, '-c', code], env=env,
+        out = subprocess.run([sys.executable, '-c', with_path(code, *sys.path)], env=env,
                              capture_output=True, text=True, timeout=120)
         assert out.returncode == 0, out.stderr
         seen[raw] = float(out.stdout.strip().split('->')[1])

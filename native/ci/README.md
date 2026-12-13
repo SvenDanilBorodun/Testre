@@ -42,8 +42,21 @@ head to `spike/c-<package>-<yyyymmdd>-<n>` (both legs; never a pull request from
 interpreter's implementation, version, build and compiler and the `pupil-apriltags` version, one
 probe on both legs — and per suite the tests, failures, errors, skips and seconds of its JUnit
 file), the JUnit files and, on Windows, the
-logs, `stage.json` and the prepare step's evidence. Copy the summaries to
-`native/ci/results/<package>/` in the package's follow-up commit.
+logs, `stage.json`, the prepare step's evidence and the server suite's diagnostics. Copy the
+summaries to `native/ci/results/<package>/` in the package's follow-up commit.
+
+**The diagnostics** (`server-diagnostics/` and `budget-diagnostics/`, Windows only): the Windows
+leg sets `EDUBOTICS_PROOF_DIAGNOSTICS` for its two server-suite steps, and the server suite's
+conftest (only with `EDUBOTICS_NATIVE_STACK=1` too) then writes, as the run goes, `failures.txt`:
+the timeline (the session started, all N tests finished, the test loop ended, the session
+finished, pytest unconfigured, each with its seconds since the start) and every failure, error,
+unexpected pass and refused skip the moment its report arrives, with its traceback's head and tail.
+Once a process's tests are done it writes `session-end-<controller|main|gwN>.txt`: its threads, its
+child processes and then, every 30 s until it ends, every thread's stack. So a run the runner stops
+at its bound (run 49104414649: the dots to [100%], no summary) still says what failed and where it
+waits: the timeline's last line names the stage, the newest stack the call. A test's child
+interpreter gets its import path in its own code (`physical_ai_tools/physical_ai_server/test/child_path.py`),
+never through PYTHONPATH, which the staged interpreter's `._pth` makes it ignore.
 
 ## Budget (R13)
 

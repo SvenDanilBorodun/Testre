@@ -44,6 +44,7 @@ import numpy as np
 import pytest
 
 import test_fixture_guard as H
+from child_path import with_path
 from physical_ai_server import robot_profiles as RP
 from physical_ai_server.workflow import arm_model
 from physical_ai_server.workflow import scene_fixture as SF
@@ -602,8 +603,8 @@ def test_runtime_budget_here():
     75 ms (D72 as the owner raised it in D98 for GitHub's runner class; never loosened by a coder, R31). The
     runner's own times are printed first."""
     env = dict(os.environ, **_ONE_BLAS_THREAD)
-    env['PYTHONPATH'] = os.pathsep.join([str(Path(__file__).resolve().parent), str(_PKG.parent)] + sys.path)
-    child = subprocess.run([sys.executable, '-c', _RUNTIME_CHILD], env=env, capture_output=True, text=True,
+    code = with_path(_RUNTIME_CHILD, Path(__file__).resolve().parent, _PKG.parent, *sys.path)
+    child = subprocess.run([sys.executable, '-c', code], env=env, capture_output=True, text=True,
                            timeout=600, cwd=str(_PKG.parent))
     assert child.returncode == 0, child.stderr
     measured = json.loads(child.stdout.strip().splitlines()[-1])

@@ -5,7 +5,7 @@
 # Proprietary and confidential. Licensed under the EduBotics End-User
 # Licence Agreement; see LICENSE at the repository root.
 """pytest setup of the server suite: a safe destructor for pupil_apriltags' Detector (in tests only),
-and the native stack's platform-skip registry.
+the native stack's platform-skip registry, and the proof's diagnostics.
 
 The destructor:
 
@@ -46,14 +46,31 @@ skips, unless it is ``pytest.importorskip`` of a module the registry's ``import_
 which the native stack does not have); and when a ``must_run`` module the run was asked to cover ran
 no test (``test_chunk_engine_parity.py``, acceptance 3): a proof that skipped proves nothing. The
 header names the detector's version.
+
+The diagnostics (spec C, C4-01) are on only on the native stack AND where the leg names a directory in
+``EDUBOTICS_PROOF_DIAGNOSTICS`` (the Windows leg does). Run 49104414649 printed its dots to [100%] and
+never its summary; the runner stopped it at its bound, and the details of every failure went with it.
+So the controller (or a run without workers) writes ``failures.txt`` there as the run goes: a line when
+the session starts, every failure, error, unexpected pass and skip the registry refuses the moment its
+report arrives (node id, outcome, the traceback's head and tail), and a line when every test has
+finished, when the controller's test loop ends, when the session finishes and when pytest unconfigures,
+each with its seconds since the start. And once a process's tests are done (a worker's test loop
+ended; the controller's or a lone run's last test finished) it writes ``session-end-<process>.txt``:
+its threads (a non-daemon one keeps the interpreter from exiting), its child processes, and from then
+on every ``_HANG_DUMP_EVERY_S`` every thread's stack (``faulthandler``, which needs no GIL) until the
+process ends. Every step is guarded: the diagnostics never change an outcome.
 """
 
 from __future__ import annotations
 
+import faulthandler
 import json
 import os
 import re
+import struct
 import sys
+import threading
+import time
 from importlib import metadata
 from pathlib import Path
 
@@ -245,9 +262,10 @@ def _entry_of(nodeid: str):
             or _TEST_ENTRIES.get(test.split('[', 1)[0]))
 
 
-def _judge(report) -> None:
+def _judge(report):
+    """The registry's verdict on one report: the problem it recorded, or None."""
     if not NATIVE:
-        return
+        return None
     entry = _entry_of(report.nodeid)
     if getattr(report, 'when', None) == 'call' and report.outcome in ('passed', 'failed'):
         file = _file_of(report.nodeid)
@@ -255,25 +273,27 @@ def _judge(report) -> None:
         if report.passed and entry is not None and entry['kind'] == 'skips_itself':
             _mispredicted.append(f'{report.nodeid}: registered to skip itself on {sys.platform}, and it '
                                  'passed: remove the entry')
+            return _mispredicted[-1]
     if not report.skipped or hasattr(report, 'wasxfail'):
-        return
+        return None
     reason = _skip_reason(report)
     if entry is not None and entry['kind'] == 'xfail':
         _mispredicted.append(f'{report.nodeid}: registered to fail on {sys.platform}, and it skipped: '
                              f'{reason}')
-        return
+        return _mispredicted[-1]
     imported = _IMPORT_SKIP.match(reason)
     if entry is not None or (imported and imported[1].split('.')[0] in _IMPORT_SKIPS):
-        return
+        return None
     _unregistered.append(f'{report.nodeid}: {reason}')
+    return _unregistered[-1]
 
 
 def pytest_collectreport(report):
-    _judge(report)
+    _note_report(report, _judge(report))
 
 
 def pytest_runtest_logreport(report):
-    _judge(report)
+    _note_report(report, _judge(report))
 
 
 def _asked_for(module: str) -> bool:
@@ -294,6 +314,10 @@ def _problems() -> list:
 
 
 def pytest_sessionfinish(session, exitstatus):
+    # pytest-xdist's own hook (it stops the workers) and the JUnit writer's run before this one.
+    done = 'pytest-xdist has stopped its workers, ' if _diag['role'] == 'controller' else ''
+    _timeline(f'the session finished (exit status {int(exitstatus)}): {done}any JUnit file is written; '
+              'the summary comes next')
     if hasattr(session.config, 'workerinput') or exitstatus not in (0, 1):
         return   # a worker judges nothing; an interrupted or broken run says why itself
     if _problems():
@@ -316,3 +340,188 @@ def pytest_report_header(config):
     registry = (f'{len(_ENTRIES)} entries for {sys.platform}' if NATIVE
                 else f'off ({NATIVE_STACK_ENV} is not 1)')
     return [f'pupil_apriltags: {detector}', f'platform_skips.json: {registry}']
+
+
+# ---------------------------------------------------------------------------------------------
+# The proof's diagnostics (see the module docstring): only on the native stack, and only where the
+# leg names a directory. The controller of a pytest-xdist run, or a run without workers, writes
+# failures.txt; every process writes its own session-end-<process>.txt.
+
+DIAGNOSTICS_ENV = 'EDUBOTICS_PROOF_DIAGNOSTICS'
+DIAGNOSTICS_DIR = os.environ.get(DIAGNOSTICS_ENV, '') if NATIVE else ''
+FAILURES_FILE = 'failures.txt'
+_HANG_DUMP_EVERY_S = 30.0
+_TRACEBACK_HEAD, _TRACEBACK_TAIL = 12, 40
+# faulthandler names a thread by its ident in hex, as wide as a C unsigned long (8 digits on Windows).
+_IDENT_DIGITS = struct.calcsize('L') * 2
+_diag: dict = {'role': None, 'start': None, 'session': None, 'timeline': None, 'finished': set(),
+               'dump': None}
+
+
+def _utc() -> str:
+    return time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
+
+
+def _elapsed() -> str:
+    return '?' if _diag['start'] is None else f'{time.monotonic() - _diag["start"]:.1f} s'
+
+
+def _diag_open(name: str):
+    try:
+        os.makedirs(DIAGNOSTICS_DIR, exist_ok=True)
+        return open(os.path.join(DIAGNOSTICS_DIR, name), 'a', encoding='utf-8')
+    except OSError as exc:
+        sys.stderr.write(f'{DIAGNOSTICS_ENV}: cannot write {name} in {DIAGNOSTICS_DIR}: {exc}\n')
+        return None
+
+
+def _write(fh, text: str) -> bool:
+    try:
+        fh.write(text)
+        fh.flush()
+        return True
+    except Exception:  # noqa: BLE001 — a diagnostic must not end the run
+        return False
+
+
+def _timeline(event: str) -> None:
+    fh = _diag['timeline']
+    if fh is not None and not _write(fh, f'== {_utc()} {event} [{_elapsed()}]\n'):
+        _diag['timeline'] = None
+
+
+def pytest_sessionstart(session):
+    if not DIAGNOSTICS_DIR:
+        return
+    config = session.config
+    worker = getattr(config, 'workerinput', None)
+    if worker is not None:
+        _diag['role'] = worker.get('workerid', 'worker')
+    else:
+        _diag['role'] = 'controller' if config.pluginmanager.has_plugin('dsession') else 'main'
+    _diag['start'] = time.monotonic()
+    _diag['session'] = session
+    if worker is None:
+        _diag['timeline'] = _diag_open(FAILURES_FILE)
+        _timeline(f'the session started: pid {os.getpid()} ({_diag["role"]}), {" ".join(sys.argv)}')
+
+
+def _trimmed(text: str) -> str:
+    lines = text.splitlines()
+    cut = len(lines) - _TRACEBACK_HEAD - _TRACEBACK_TAIL
+    if cut > 0:
+        lines = lines[:_TRACEBACK_HEAD] + [f'[... {cut} lines cut ...]'] + lines[-_TRACEBACK_TAIL:]
+    return '\n'.join(lines)
+
+
+def _failure_entry(report, problem):
+    """What failures.txt says about one report, or None when it is no failure."""
+    when = getattr(report, 'when', None)
+    if report.failed:
+        if when in (None, 'collect'):
+            outcome = 'collection error'
+        elif isinstance(report.longrepr, str) and report.longrepr.startswith('[XPASS(strict)]'):
+            outcome = 'passed although expected to fail (strict xfail)'
+        else:
+            outcome = 'failed' if when == 'call' else f'error in {when}'
+        if getattr(report, 'context', None) is not None:   # a subtest: pytest prints `u` for one under -q
+            outcome = f'subtest {outcome}: {report.head_line}'
+        detail = _trimmed(report.longreprtext)
+    elif report.passed and when == 'call' and hasattr(report, 'wasxfail'):
+        outcome, detail = 'passed although expected to fail', report.wasxfail
+    elif problem is not None:
+        outcome, detail = 'refused by platform_skips.json', problem
+    else:
+        return None
+    where = getattr(getattr(getattr(report, 'node', None), 'gateway', None), 'id', None) or _diag['role']
+    return f'== {_utc()} {outcome}: {report.nodeid} [{where}, {_elapsed()}]\n{detail}\n'
+
+
+def _note_report(report, problem) -> None:
+    fh = _diag['timeline']
+    if fh is None:
+        return
+    try:
+        entry = _failure_entry(report, problem)
+    except Exception as exc:  # noqa: BLE001 — a diagnostic must not end the run
+        entry = f'== {report.nodeid}: no description ({type(exc).__name__}: {exc})\n'
+    if entry is not None and not _write(fh, entry):
+        _diag['timeline'] = None
+
+
+def _thread_lines() -> list:
+    threads = threading.enumerate()
+    lines = [f'threads ({len(threads)} that threading knows; a NON-DAEMON one keeps the interpreter from '
+             'exiting):']
+    for t in threads:
+        kind = 'main' if t is threading.main_thread() else ('daemon' if t.daemon else 'NON-DAEMON')
+        lines.append(f'  Thread 0x{t.ident or 0:0{_IDENT_DIGITS}x} {kind} {t.name!r}')
+    return lines
+
+
+def _child_lines() -> list:
+    try:
+        import psutil
+    except ImportError:
+        return ['child processes: not listed (psutil is not installed)']
+    children = psutil.Process().children(recursive=True)
+    lines = [f'child processes ({len(children)}, every generation):']
+    for child in children:
+        try:
+            with child.oneshot():
+                command = ' '.join(child.cmdline())[:300]
+                lines.append(f'  pid {child.pid} parent {child.ppid()} {child.status()} {child.name()}: {command}')
+        except psutil.Error as exc:
+            lines.append(f'  pid {child.pid}: {type(exc).__name__}')
+    return lines
+
+
+def _arm_hang_dump(stage: str) -> None:
+    """Once per process: the threads and the child processes now, then every thread's stack every
+    _HANG_DUMP_EVERY_S until the process ends (repeat: a hang shows as the same stack again and again)."""
+    if not DIAGNOSTICS_DIR or _diag['dump'] is not None:
+        return
+    role = _diag['role'] or 'main'
+    fh = _diag_open(f'session-end-{role}.txt')
+    if fh is None:
+        return
+    _diag['dump'] = fh   # faulthandler holds the file too; this keeps it open for Python's own writes
+    lines = [f'== {_utc()} {stage} [{_elapsed()}]: pid {os.getpid()} ({role}), parent {os.getppid()}']
+    for part in (_thread_lines, _child_lines):
+        try:
+            lines += part()
+        except Exception as exc:  # noqa: BLE001 — a diagnostic must not end the run
+            lines.append(f'{part.__name__}: {type(exc).__name__}: {exc}')
+    lines.append(f"faulthandler: every thread's stack every {_HANG_DUMP_EVERY_S:g} s from now until this "
+                 'process ends')
+    if _write(fh, '\n'.join(lines) + '\n'):
+        try:
+            faulthandler.dump_traceback_later(_HANG_DUMP_EVERY_S, repeat=True, file=fh)
+        except Exception as exc:  # noqa: BLE001 — a diagnostic must not end the run
+            _write(fh, f'faulthandler: not armed ({type(exc).__name__}: {exc})\n')
+
+
+def pytest_runtest_logfinish(nodeid, location):
+    # The controller's own test loop is the wait for its workers, so it arms when the last test of the
+    # run has finished, not when that loop ends.
+    if _diag['timeline'] is None or _diag['dump'] is not None:
+        return
+    _diag['finished'].add(nodeid)
+    collected = _diag['session'].testscollected
+    if len(_diag['finished']) >= collected:
+        _timeline(f'all {collected} tests finished; session-end-{_diag["role"]}.txt follows')
+        _arm_hang_dump('every test finished')
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtestloop(session):
+    try:
+        return (yield)
+    finally:
+        if _diag['role'] == 'controller':   # pytest prints [100%] right after this
+            _timeline('the test loop ended: every worker finished its session')
+        _arm_hang_dump('the test loop ended')
+
+
+def pytest_unconfigure(config):
+    _timeline('pytest unconfigured; the interpreter exits next')

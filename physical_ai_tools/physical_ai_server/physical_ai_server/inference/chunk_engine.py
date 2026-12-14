@@ -340,8 +340,9 @@ def decode_jpeg_rgb(data, want_w, want_h):
     file announcing 8192 x 8192 never reaches the decoder; then ``cv2.imdecode`` inside ``try``
     (the Modal image sets OPENCV_IO_MAX_IMAGE_PIXELS, under which a bigger image raises cv2.error
     instead of allocating); a None or differently shaped result is refused too. An EXIF orientation is
-    ignored, like the robot's own decode (cv_bridge's ``IMREAD_UNCHANGED``), so the model sees the
-    picture it was trained on, never one turned or mirrored by a tag (question 19's EXIF golden).
+    ignored, as both robot decodes ignore it (the fleet's ``cv_bridge``, ``IMREAD_UNCHANGED``; main's
+    recorder, these flags), so the model sees the picture it was trained on, never one turned or
+    mirrored by a tag (question 19's EXIF golden).
     """
     if _protocol().jpeg_size(data) != (want_w, want_h):
         return None

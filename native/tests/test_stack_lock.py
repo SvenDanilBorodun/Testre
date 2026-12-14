@@ -48,6 +48,8 @@ import reference_paths  # noqa: E402  (spec B §8.8: the one place naming today'
 
 SERVER_ROOT = Path(reference_paths.abspath(reference_paths.SERVER_PACKAGE_PARENT))
 PACKAGING = REPO / "native" / "packaging"
+sys.path.insert(0, str(PACKAGING))
+import import_roots  # noqa: E402
 ENGINE_IN = PACKAGING / "requirements-engine.in"
 CAPTURE_IN = PACKAGING / "requirements-capture.in"
 TEST_IN = PACKAGING / "requirements-test.in"
@@ -392,12 +394,13 @@ def test_the_stage_keeps_both_refusals_in_their_place():
 
 @pytest.mark.depsfree
 def test_the_stage_writes_its_path_file_and_proves_the_interpreter_reads_it():
-    """The product's _pth: the standard library first, then the engine site; and the probe holds the staged
-    interpreter to exactly that, isolated (the Windows leg's own test runs it; this keeps the lines)."""
+    """The product's _pth: the standard library first, then the engine site, then the import roots
+    (test_import_roots.py); and the probe holds the staged interpreter to exactly that, isolated (the Windows
+    leg's own test runs it; this keeps the lines)."""
     stage = STAGE_BASE.read_text(encoding="utf-8-sig")
     assert "$ProductPth = @('Lib', 'DLLs', '..\\site')" in stage
     assert ("$expected = @('1') + ($ProductPth | ForEach-Object { [IO.Path]::GetFullPath((Join-Path $baseDir $_)) })"
-            in stage)
+            " + ($rootLines | ForEach-Object { [IO.Path]::GetFullPath($_) })" in stage)
     assert "print(sys.flags.isolated)" in stage
 
 
@@ -541,13 +544,16 @@ def test_the_linux_leg_runs_the_pinned_cpython():
 @pytest.mark.windows
 def test_the_windows_leg_runs_the_pinned_base_isolated_on_its_pth():
     """The staged base is python.pin's build, and it sees only what its python313._pth lists:
-    the standard library, the engine's site directory, then the proof's own paths (never the
-    base's own site-packages, which holds the pip that staged it)."""
+    the standard library, the engine's site directory, the native app's import roots in this checkout
+    (native/packaging/import_roots.py), then the proof's own paths (never the base's own site-packages,
+    which holds the pip that staged it)."""
     assert ".".join(map(str, sys.version_info[:3])) == read_pin()["version"]
     home = Path(sys.executable).parent
     pth = (home / "python313._pth").read_text(encoding="utf-8").splitlines()
-    product = [line for line in pth if line and not line.startswith("#")][:3]
+    entries = [line for line in pth if line and not line.startswith("#")]
+    product, roots = entries[:3], entries[3:3 + len(import_roots.ROOTS)]
     assert product == ["Lib", "DLLs", r"..\site"]
+    assert roots == import_roots.pth_lines(REPO)
     # A fresh interpreter (pytest and this module have put their own directories in front here).
     result = subprocess.run([sys.executable, "-I", "-c", "import importlib.util, json, os, sys; print(json.dumps("
                              "[sys.flags.isolated, sys.flags.no_user_site, importlib.util.find_spec('pip') is None,"
@@ -557,7 +563,7 @@ def test_the_windows_leg_runs_the_pinned_base_isolated_on_its_pth():
     isolated, no_user_site, no_pip, path = json.loads(result.stdout)
     assert (isolated, no_user_site) == (1, 1)
     assert no_pip, "the base's own Lib\\site-packages (the pip that staged the sites) is not on sys.path"
-    assert path[:3] == [os.path.normcase(os.path.abspath(home / entry)) for entry in product]
+    assert path[:3 + len(roots)] == [os.path.normcase(os.path.abspath(home / entry)) for entry in product + roots]
 
 
 @pytest.mark.windows

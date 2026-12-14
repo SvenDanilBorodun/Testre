@@ -15,9 +15,14 @@
 #                                 moves the packages out of a temporary folder only its owner reads)
 #   <Destination>\site-test\      only with -TestLock: the proof's test tools, the same way
 #   <Destination>\python\python313._pth
-#                                 Lib, DLLs and ..\site: the interpreter sees the standard library
-#                                 and the engine, never the base's own Lib\site-packages (which holds
-#                                 the pip that staged the sites) and nothing the environment names.
+#                                 Lib, DLLs and ..\site, then the native app's import roots
+#                                 (native\packaging\import_roots.py prints them under -SourceRoot, by
+#                                 default the checkout holding this script): the interpreter sees the
+#                                 standard library, the engine's packages and the app's own, never the
+#                                 base's own Lib\site-packages (which holds the pip that staged the
+#                                 sites) and nothing the environment names, so `python -I -m
+#                                 edubotics_robot` resolves. The root lines are absolute paths until
+#                                 C7-01's build copies the roots into the stage it ships.
 #                                 -ProofPath appends the proof's own lines after a comment (the test
 #                                 site and the source roots the tests import); a product stage has none.
 #   <Destination>\stage.json      what was staged: the pin, each lock's SHA-256, the _pth lines.
@@ -25,7 +30,7 @@
 # C4-10 and C4-12 add their site directories (capture, host) here; C7-01's build.ps1 calls this.
 #
 #   stage_base.ps1 -Destination <dir> [-TestLock <lock>] [-ProofPath <path>[,<path>...]]
-#                  [-Archive <tar.gz>]
+#                  [-Archive <tar.gz>] [-SourceRoot <checkout>]
 #
 # Windows PowerShell 5.1. Exit codes: 0 staged; 1 refused or failed (the reason is printed).
 
@@ -35,7 +40,8 @@ param(
     [string]$EngineLock = '',
     [string]$TestLock = '',
     [string[]]$ProofPath = @(),
-    [string]$Archive = ''
+    [string]$Archive = '',
+    [string]$SourceRoot = ''
 )
 
 $ErrorActionPreference = 'Continue'
@@ -46,6 +52,7 @@ Set-StrictMode -Version 2.0
 $Packaging = $PSScriptRoot
 $PinPath = Join-Path $Packaging 'python.pin'
 if (-not $EngineLock) { $EngineLock = Join-Path $Packaging 'requirements-engine.win.lock' }
+if (-not $SourceRoot) { $SourceRoot = [IO.Path]::GetFullPath((Join-Path $Packaging '..\..')) }
 # The product's three lines; the order is the import order.
 $ProductPth = @('Lib', 'DLLs', '..\site')
 
@@ -128,7 +135,13 @@ try {
     if ($TestLock) { $sites['test'] = @{ lock = $TestLock; dir = (Join-Path $Destination 'site-test') } }
     foreach ($name in $sites.Keys) { Install-Site $python $sites[$name].lock $sites[$name].dir }
 
+    # The import roots, from the ONE list both writers read (make_dev_venv.sh writes them into a .pth).
+    $rootLines = @(& $python -I (Join-Path $Packaging 'import_roots.py') --pth-lines $SourceRoot)
+    if ($LASTEXITCODE -ne 0 -or $rootLines.Count -eq 0) { throw "import_roots.py refused the import roots under $SourceRoot ($LASTEXITCODE)" }
+
     $lines = @('# The native app''s interpreter path (native/packaging/stage_base.ps1): the standard library and the engine.') + $ProductPth
+    $lines += '# The native app''s import roots (native/packaging/import_roots.py).'
+    $lines += $rootLines
     if ($TestLock -or $ProofPath.Count -gt 0) {
         $lines += '# Proof only (stage_base.ps1 -TestLock/-ProofPath): the test tools and the source roots the tests import.'
         if ($TestLock) { $lines += '..\site-test' }
@@ -139,9 +152,9 @@ try {
     }
     Write-Utf8NoBom $pth $lines
 
-    $probe = (& $python -I -c 'import os, sys; print(sys.flags.isolated); print(*[os.path.abspath(p) for p in sys.path[:3]], sep=chr(10))' | Out-String).Trim() -split "`r?`n"
+    $probe = (& $python -I -c 'import os, sys; print(sys.flags.isolated); print(*[os.path.abspath(p) for p in sys.path[:int(sys.argv[1])]], sep=chr(10))' ($ProductPth.Count + $rootLines.Count) | Out-String).Trim() -split "`r?`n"
     if ($LASTEXITCODE -ne 0) { throw "the staged interpreter does not start with its _pth ($LASTEXITCODE)" }
-    $expected = @('1') + ($ProductPth | ForEach-Object { [IO.Path]::GetFullPath((Join-Path $baseDir $_)) })
+    $expected = @('1') + ($ProductPth | ForEach-Object { [IO.Path]::GetFullPath((Join-Path $baseDir $_)) }) + ($rootLines | ForEach-Object { [IO.Path]::GetFullPath($_) })
     for ($i = 0; $i -lt $expected.Count; $i++) {
         if ($probe.Count -le $i -or $probe[$i] -ne $expected[$i]) {
             throw ("the staged interpreter's sys.path starts {0}, not {1}" -f ($probe -join ' | '), ($expected -join ' | '))

@@ -8,7 +8,7 @@
     "bf15c79d2dacdadb",
     "2988ab1de7e7951b",
     "c47e3131376f2e05",
-    "99df4e6420a335d6",
+    "dd760763175f0752",
     "eb4985ded0ce1cb0",
     "37ac2d0c95c70354",
     "5d95e3ab13bf4522",
@@ -2455,6 +2455,13 @@
     ".claude/rules/rule-6-ci-cd-pipeline.md: paths removed ['native/engine/**']",
     ".claude/rules/rule-6-ci-cd-pipeline.md: mentions added ['native/engine/edubotics_sources.py']",
     ".claude/rules/rule-6-ci-cd-pipeline.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "CLAUDE.md: the copy of the memory that loads is the checkout's, never a worktree's (measured 2026-12-14 in a session and a subagent)",
+   "changes": [
+    "CLAUDE.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
    ]
   }
  ]

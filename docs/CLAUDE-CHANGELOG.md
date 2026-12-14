@@ -6,6 +6,13 @@ For future sessions: do not stack new dated release narratives into `CLAUDE.md` 
 
 ## Dated stories (post-rewrite, newest-first)
 
+### 2026-12-14: every runner label pinned
+
+- **What moved.** `ubuntu-latest` served the `ubuntu-24.04` image until 2026-11-12 (the last such CI run, 43171613286, image 20261101.360.1) and `ubuntu-26.04` from 2026-11-15 (the first one found, 43700630448, image 20261111.82.6): GitHub's announced migration of the label (changelog of 2026-09-17, rolled out 2026-10-19 to 2026-11-19), with no commit here. v2.37.0 (2026-11-02) was the last release run on 24.04; every release run from v2.38.0 (2026-11-15) on, all of 2.41.x and v3.0.1 included, ran its Linux jobs on 26.04 (read in each run's job logs: the preflight and, where the release had them, W1's apply, W2's `railway up`, W4's amd64 build and W5's rootfs build). On 2026-12-14 every Linux job of CI on both branches, of releases v2.41.12 and v3.0.1 and of W2, W3 and W6 logged `Image: ubuntu-26.04` (Ubuntu 26.04.1, image 20261129.15.1). The opi legs already named `ubuntu-24.04-arm` and stayed on 24.04.5.
+- **The decision.** The owner first chose `ubuntu-24.04` on the premise that the label still served it; the job logs showed it did not, and the owner decided again (2026-12-14): every x86 Linux job pins `ubuntu-26.04`, today's image, so nothing changes now; the arm legs stay as they are; the installer build moves from `windows-latest` to `windows-2025`, which served the same image to both labels that day (`windows-2025-vs2026` 20261207.335.1: W5's build-installer in release v2.41.12 and native-proof's Windows leg in CI run 49287394891). Both shipping branches, each in one commit.
+- **The fence.** `robotis_ai_setup/tests/test_ci_runner_labels.py` (rule in `ci-guardrails.md`): red on the tree before the change (every workflow listed), its negative controls plant a moving label, a matrix entry and four expression forms; 25 code mutants of the fence, all killed.
+- **A tool gap.** actionlint 1.7.12, the newest release, does not know the `ubuntu-26.04` label (its list stops at 24.04); it is not part of CI and was run locally with the label declared in a scratch config: no finding beyond the seven shellcheck notes the tree already had.
+
 ### 2026-12-13: CLAUDE.md split into a root file and path-scoped rules
 
 - **Why.** `CLAUDE.md` had grown to 741,896 bytes (about 300,000 tokens). Claude Code loads it into every session and every subagent (Explore, Plan and web-fetch excepted) and carries it through every step, which made it the largest single cost of the owner's weekly usage.

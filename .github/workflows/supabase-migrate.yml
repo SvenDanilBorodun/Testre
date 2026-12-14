@@ -90,7 +90,7 @@ permissions:
 jobs:
   validate:
     name: Lint + parse migrations
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -136,7 +136,7 @@ jobs:
     # procedure.
     if: ${{ github.event_name == 'pull_request' && vars.SUPABASE_BRANCHING_ENABLED == 'true' && (github.event.action == 'opened' || github.event.action == 'synchronize' || github.event.action == 'reopened') }}
     needs: [validate]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 20
     permissions:
       contents: read
@@ -235,7 +235,7 @@ jobs:
     # dashboard AND vars.SUPABASE_BRANCHING_ENABLED == 'true', there
     # is no PR branch to tear down. Skipping is safe + idempotent.
     if: ${{ github.event_name == 'pull_request' && vars.SUPABASE_BRANCHING_ENABLED == 'true' && github.event.action == 'closed' }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     env:
       SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
@@ -282,7 +282,7 @@ jobs:
     # Pro or Team gets no such gate; the missing push trigger is what keeps a
     # merge from applying migrations there.
     environment: production
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 20
     env:
       SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
@@ -360,7 +360,7 @@ jobs:
     # PRODUCTION. Now apply-production and rollback both demand
     # target == production, and any other target fails the run here, loudly.
     if: github.event_name != 'pull_request' && inputs.target != 'production'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 2
     steps:
       - name: Refuse
@@ -378,7 +378,7 @@ jobs:
     # production environment's required reviewers approve this job before it
     # runs (docs/deploy/DEPLOY.md, section 0).
     environment: production
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 15
     env:
       PGPASSWORD: dummy  # psql reads from SUPABASE_DB_URL; this just silences a warning

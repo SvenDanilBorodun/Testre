@@ -86,7 +86,7 @@ jobs:
     # section 0). On a private repository under Free, Pro or Team there are
     # none; the manual start is the stop.
     environment: production
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     # Budget: the 256 MB installer download (well under a minute), the -opi
     # gate (≤ 150 s + one probe, ~184 s worst case) and the /version wait
     # (300 s) fit with room to spare.

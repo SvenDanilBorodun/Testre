@@ -41,7 +41,7 @@ jobs:
     # placeholder secrets + grep assertion. If this passes, the real build
     # below will too (Webpack treats secrets as opaque strings).
     name: Validate Dockerfile.web build path
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -81,7 +81,7 @@ jobs:
     # SA-13 (2026-11-13): the production environment's required reviewers
     # approve this job before it runs (docs/deploy/DEPLOY.md, section 0).
     environment: production
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 20
     # RAILWAY_TOKEN is set on the steps that call `railway`, never on the job:
     # nothing that downloads or installs code runs with the token in scope.
@@ -140,7 +140,7 @@ jobs:
   health-gate:
     name: Health probe
     needs: [deploy]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     steps:
       - name: Poll /version.json until buildId matches this SHA

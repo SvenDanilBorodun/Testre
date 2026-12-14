@@ -30,8 +30,10 @@ on what they DO:
     verdict; a WSL that does not answer is not a missing distro.
 
 WHERE IT RUNS. ci.yml's python-tests job runs `unittest discover -s tests` on
-ubuntu-latest, and the GitHub Ubuntu 24.04 runner image ships PowerShell 7.x
-(`pwsh`), so this module EXECUTES in CI with no workflow change. Locally it
+ubuntu-26.04, and that GitHub runner image ships PowerShell 7.x (`pwsh`; 7.6.10
+in image 20261129.15), so this module EXECUTES in CI with no workflow change
+(with no skip in CI runs 49287394891 on main and 49233680855 on release/2.41,
+2026-12-14). Locally it
 uses `pwsh` from PATH or $EDUBOTICS_PWSH, and SKIPS when neither exists — but
 under GitHub Actions a missing pwsh FAILS instead, so the executed coverage
 cannot silently evaporate if the runner image changes.
@@ -224,7 +226,7 @@ class _PwshCase(unittest.TestCase):
             if IN_CI:
                 self.fail("pwsh is not on PATH on this GitHub runner — the "
                           "executed installer tests would silently skip. The "
-                          "ubuntu-latest image ships PowerShell; if that changed, "
+                          "ubuntu-26.04 image ships PowerShell; if that changed, "
                           "install it in ci.yml rather than losing this coverage.")
             self.skipTest("pwsh not installed (set EDUBOTICS_PWSH to a pwsh binary)")
 

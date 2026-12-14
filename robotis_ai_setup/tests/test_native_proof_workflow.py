@@ -232,7 +232,7 @@ class ExactlyThreeJobs(unittest.TestCase):
 
     def test_the_runners(self):
         self.assertEqual({j: self.jobs[j]["runs-on"] for j in JOBS},
-                         {"changes": "ubuntu-latest", "native-linux": "ubuntu-latest",
+                         {"changes": "ubuntu-26.04", "native-linux": "ubuntu-26.04",
                           "native-windows": "windows-2025"})
 
     def test_the_linux_leg_has_no_condition_and_the_windows_leg_r13s(self):
@@ -699,7 +699,7 @@ $d = Get-Content -Raw -LiteralPath $Data | ConvertFrom-Json
 
 class _PwshCase(unittest.TestCase):
     """Runs a script's own functions under pwsh: skipped where there is none, FAILED on a GitHub
-    runner without one (ubuntu-latest ships PowerShell 7; the executed fence must not evaporate)."""
+    runner without one (ubuntu-26.04 ships PowerShell 7; the executed fence must not evaporate)."""
 
     def setUp(self):
         self.pwsh = _find_pwsh()

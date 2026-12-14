@@ -484,7 +484,7 @@
     "2bfe9b8925e0b6d4",
     "fd8adbc17b23868c",
     "ec7ecf8f9148deb4",
-    "0e3519872bba574b",
+    "70d0fec379cb04da",
     "9670ec04030a04fa",
     "1f54e476fa04b77c",
     "16a6afaaa8fca3e3",
@@ -2664,6 +2664,13 @@
     ".claude/rules/studio-perception-replay.md: paths removed ['physical_ai_tools/physical_ai_manager/src/components/Workshop/blocks/motion.js']",
     ".claude/rules/studio-simulation.md: paths removed ['physical_ai_tools/physical_ai_manager/src/components/Workshop/blocks/motion.js']",
     "CLAUDE.md: 0 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "cloud-inference: test_chunk_engine_parity.py runs each test on one intra-op thread (a forward's bits depend on the thread split; CI run 49278965641 saw two forwards differ in the 7th digit); where the test runs on main corrected",
+   "changes": [
+    ".claude/rules/cloud-inference.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
    ]
   }
  ]

@@ -27,6 +27,9 @@ paths:
   - "robotis_ai_setup/pi_agent/config_generator.py"
   - "robotis_ai_setup/pi_agent/docker_manager.py"
   - "robotis_ai_setup/tests/test_roboter_studio_control.py"
+# Named in this rule but governed by another one: no load from these.
+mentions:
+  - "native/engine/compat_ros/rclpy/executors.py"
 ---
 
 # studio-mode-arbiter

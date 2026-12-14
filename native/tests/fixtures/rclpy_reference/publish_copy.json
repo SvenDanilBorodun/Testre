@@ -1,0 +1,450 @@
+{
+ "image": {
+  "architecture": "amd64",
+  "id": "sha256:5efe0cc2caf63bf799ab0f12595098996cadfbc6a76bc463a65295a04c64308c",
+  "ref": "ghcr.io/svendanilborodun/physical-ai-server@sha256:5efe0cc2caf63bf799ab0f12595098996cadfbc6a76bc463a65295a04c64308c",
+  "repo_digests": [
+   "ghcr.io/svendanilborodun/physical-ai-server@sha256:5efe0cc2caf63bf799ab0f12595098996cadfbc6a76bc463a65295a04c64308c"
+  ]
+ },
+ "observations": {
+  "delivered": [
+   {
+    "case": [
+     "physical_ai_interfaces",
+     "HFOperationStatus",
+     "progress_percentage",
+     "0.1"
+    ],
+    "delivered": "0.10000000149011612",
+    "type": "float"
+   },
+   {
+    "case": [
+     "physical_ai_interfaces",
+     "TaskInfo",
+     "fps",
+     "True"
+    ],
+    "delivered": "1",
+    "type": "int"
+   },
+   {
+    "case": [
+     "geometry_msgs",
+     "Vector3",
+     "x",
+     "numpy.float64(0.5)"
+    ],
+    "delivered": "0.5",
+    "type": "float"
+   },
+   {
+    "case": [
+     "std_msgs",
+     "String",
+     "data",
+     "'a\\x00b'"
+    ],
+    "delivered": "'a'",
+    "type": "str"
+   },
+   {
+    "case": [
+     "sensor_msgs",
+     "JointState",
+     "name",
+     "'ab'"
+    ],
+    "delivered": "['a', 'b']",
+    "type": "list"
+   },
+   {
+    "case": [
+     "sensor_msgs",
+     "JointState",
+     "name",
+     "('a', 'b')"
+    ],
+    "delivered": "['a', 'b']",
+    "type": "list"
+   },
+   {
+    "case": [
+     "sensor_msgs",
+     "JointState",
+     "position",
+     "[1.0, 2.5]"
+    ],
+    "delivered": "array('d', [1.0, 2.5])",
+    "type": "array"
+   },
+   {
+    "case": [
+     "sensor_msgs",
+     "CompressedImage",
+     "data",
+     "b'\\xff\\xd8'"
+    ],
+    "delivered": "array('B', [255, 216])",
+    "type": "array"
+   },
+   {
+    "case": [
+     "nav_msgs",
+     "Odometry",
+     "pose",
+     "__import__('geometry_msgs.msg', fromlist=['PoseWithCovariance']).PoseWithCovariance()"
+    ],
+    "delivered": "geometry_msgs.msg.PoseWithCovariance(pose=geometry_msgs.msg.Pose(position=geometry_msgs.msg.Point(x=0.0, y=0.0, z=0.0), orientation=geometry_msgs.msg.Quaternion(x=0.0, y=0.0, z=0.0, w=1.0)), covariance=array([0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0.,\n       0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0.,\n       0., 0.]))",
+    "type": "PoseWithCovariance"
+   },
+   {
+    "case": [
+     "physical_ai_interfaces",
+     "TaskInfo",
+     "num_episodes",
+     "65_535"
+    ],
+    "delivered": "65535",
+    "type": "int"
+   },
+   {
+    "case": [
+     "physical_ai_interfaces",
+     "Detection",
+     "cx",
+     "-2 ** 31"
+    ],
+    "delivered": "-2147483648",
+    "type": "int"
+   }
+  ],
+  "identity": {
+   "a late latched reader gets": [
+    "before",
+    [
+     "a"
+    ]
+   ],
+   "is_the_published_object": false,
+   "mutated in place after publish": {
+    "JointState": {
+     "first": {
+      "position[0]": 1.0
+     },
+     "late latched reader": {
+      "position[0]": 1.0
+     },
+     "second": {
+      "position[0]": 1.0
+     }
+    },
+    "Odometry": {
+     "first": {
+      "pose.covariance[0]": 1.0,
+      "pose.pose.position.x": 1.0
+     },
+     "late latched reader": {
+      "pose.covariance[0]": 1.0,
+      "pose.pose.position.x": 1.0
+     },
+     "second": {
+      "pose.covariance[0]": 1.0,
+      "pose.pose.position.x": 1.0
+     }
+    }
+   },
+   "tags": [
+    "a"
+   ],
+   "task_name": "before",
+   "two subscribers share one object": false
+  },
+  "mistyped": [
+   {
+    "case": [
+     "geometry_msgs",
+     "Vector3",
+     "x",
+     "1"
+    ],
+    "exit": -6
+   },
+   {
+    "case": [
+     "geometry_msgs",
+     "Vector3",
+     "x",
+     "True"
+    ],
+    "exit": -6
+   },
+   {
+    "case": [
+     "geometry_msgs",
+     "Vector3",
+     "x",
+     "numpy.float32(0.5)"
+    ],
+    "exit": -6
+   },
+   {
+    "case": [
+     "std_msgs",
+     "Bool",
+     "data",
+     "1"
+    ],
+    "exit": -6
+   },
+   {
+    "case": [
+     "std_msgs",
+     "Bool",
+     "data",
+     "numpy.True_"
+    ],
+    "exit": -6
+   },
+   {
+    "case": [
+     "std_msgs",
+     "String",
+     "data",
+     "b'x'"
+    ],
+    "exit": -6
+   },
+   {
+    "case": [
+     "physical_ai_interfaces",
+     "HFOperationStatus",
+     "progress_percentage",
+     "100"
+    ],
+    "count": 1,
+    "delivered": "0.0",
+    "exit": 0,
+    "intended": "100.0",
+    "type": "float"
+   },
+   {
+    "case": [
+     "physical_ai_interfaces",
+     "TaskInfo",
+     "private_mode",
+     "1"
+    ],
+    "count": 1,
+    "delivered": "False",
+    "exit": 0,
+    "intended": "True",
+    "type": "bool"
+   },
+   {
+    "case": [
+     "physical_ai_interfaces",
+     "TaskInfo",
+     "fps",
+     "2.5"
+    ],
+    "exit": 0,
+    "intended": "2",
+    "raised": "SystemError"
+   },
+   {
+    "case": [
+     "physical_ai_interfaces",
+     "TaskInfo",
+     "fps",
+     "-1"
+    ],
+    "exit": 0,
+    "intended": "-1",
+    "raised": "SystemError"
+   },
+   {
+    "case": [
+     "physical_ai_interfaces",
+     "TaskInfo",
+     "fps",
+     "numpy.int64(30)"
+    ],
+    "exit": 0,
+    "intended": "30",
+    "raised": "SystemError"
+   },
+   {
+    "case": [
+     "physical_ai_interfaces",
+     "Detection",
+     "cx",
+     "numpy.int64(5)"
+    ],
+    "count": 1,
+    "delivered": "5",
+    "exit": 0,
+    "intended": "5",
+    "type": "int"
+   },
+   {
+    "case": [
+     "physical_ai_interfaces",
+     "Detection",
+     "cx",
+     "2 ** 63"
+    ],
+    "exit": 0,
+    "intended": "9223372036854775808",
+    "raised": "SystemError"
+   },
+   {
+    "case": [
+     "physical_ai_interfaces",
+     "TaskInfo",
+     "num_episodes",
+     "2 ** 64"
+    ],
+    "exit": 0,
+    "intended": "18446744073709551616",
+    "raised": "SystemError"
+   },
+   {
+    "case": [
+     "physical_ai_interfaces",
+     "TaskInfo",
+     "fps",
+     "2.5",
+     "nobody subscribes"
+    ],
+    "exit": 0,
+    "intended": "2",
+    "raised": "SystemError"
+   },
+   {
+    "case": [
+     "physical_ai_interfaces",
+     "TaskInfo",
+     "num_episodes",
+     "1_000_000"
+    ],
+    "count": 1,
+    "delivered": "16960",
+    "exit": 0,
+    "intended": "1000000",
+    "type": "int"
+   },
+   {
+    "case": [
+     "physical_ai_interfaces",
+     "TaskInfo",
+     "episode_time_s",
+     "65_536 + 7"
+    ],
+    "count": 1,
+    "delivered": "7",
+    "exit": 0,
+    "intended": "65543",
+    "type": "int"
+   },
+   {
+    "case": [
+     "physical_ai_interfaces",
+     "TaskInfo",
+     "fps",
+     "300"
+    ],
+    "count": 1,
+    "delivered": "44",
+    "exit": 0,
+    "intended": "300",
+    "type": "int"
+   },
+   {
+    "case": [
+     "physical_ai_interfaces",
+     "Detection",
+     "cx",
+     "2 ** 31"
+    ],
+    "count": 1,
+    "delivered": "-2147483648",
+    "exit": 0,
+    "intended": "2147483648",
+    "type": "int"
+   },
+   {
+    "case": [
+     "builtin_interfaces",
+     "Time",
+     "sec",
+     "numpy.int32(1)"
+    ],
+    "exit": -6
+   },
+   {
+    "case": [
+     "sensor_msgs",
+     "JointState",
+     "header",
+     "__import__('std_msgs.msg', fromlist=['String']).String()"
+    ],
+    "exit": -6
+   },
+   {
+    "case": [
+     "physical_ai_interfaces",
+     "TaskInfo",
+     "num_episodes",
+     "65_536"
+    ],
+    "count": 1,
+    "delivered": "0",
+    "exit": 0,
+    "intended": "65536",
+    "type": "int"
+   },
+   {
+    "case": [
+     "physical_ai_interfaces",
+     "Detection",
+     "cx",
+     "-2 ** 31 - 1"
+    ],
+    "count": 1,
+    "delivered": "2147483647",
+    "exit": 0,
+    "intended": "-2147483649",
+    "type": "int"
+   }
+  ],
+  "side": "reference"
+ },
+ "provenance": {
+  "dpkg_verify": {
+   "exit": 0,
+   "lines": []
+  },
+  "python": "3.12.3",
+  "ros_packages": [
+   "ros-jazzy-rcl 9.2.7-1noble.20250623.171853",
+   "ros-jazzy-rclpy 7.1.4-1noble.20250623.172252",
+   "ros-jazzy-rosbridge-server 2.4.2-1noble.20260126.202430",
+   "ros-jazzy-web-video-server 2.1.1-1noble.20260126.190945"
+  ],
+  "vendored_sha256": {
+   "callback_groups.py": "da1314ac295f427aa8191ae8a86425bbfe62e512fa3678d3d401375b369cf557",
+   "executors.py": "ea8ae986d2d3a76069f8085769ffd3feeab5f34d8ba7ed4f9de8af9cd045af7e",
+   "task.py": "7749870334f1ed148307b4c79558ca712fa60c89c433cb356342593f6442db12",
+   "waitable.py": "10fc380ccbb63e3e3635bdb993e81027c46a50646316fe7bb003724f9a933613"
+  }
+ },
+ "recorded_by": "native/tests/differential/record_reference.sh",
+ "recorded_on": {
+  "amd64_emulated": true,
+  "machine": "arm64",
+  "system": "Darwin"
+ },
+ "scenario": "publish_copy"
+}

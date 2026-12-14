@@ -9,7 +9,7 @@ edit). The file is written ONCE and keeps its three jobs: later packages add tes
 
 | Job | Runs | What |
 |---|---|---|
-| `changes` | always | `git diff --name-only` against the merge base: `windows` (R13's two paths `native/**` and `physical_ai_tools/physical_ai_server/**`), `packaging` (`native/packaging/**`, `python_locks.sh`, the uv pins), `differential` (C4-04's reference re-check). An unknown base turns all three on; a dispatch too. |
+| `changes` | always | `git diff --name-only` against the merge base: `windows` (R13's two paths `native/**` and `physical_ai_tools/physical_ai_server/**`), `packaging` (`native/packaging/**`, `python_locks.sh`, the uv pins), `differential` (C4-04's reference re-check: the runtime, the shim, the rosbridge subset, `native/tests/differential/`, the fixtures `native/tests/fixtures/rclpy_reference/`, `test_differential.py`, `test_reference_drift.py`, `native/engine/edubotics_idl/`). An unknown base turns all three on; a dispatch too. |
 | `native-linux` | always | CPython `python.pin`'s version from actions/setup-python, a fresh venv with `requirements-engine.linux.lock` and `requirements-test.linux.lock` (`--require-hashes --only-binary :all: --no-deps`, pip `--isolated`, PyTorch's CPU index as an extra index), then `physical_ai_tools/physical_ai_server/test` (in parallel, the tower guard's runtime budget alone after it) and `native/tests`. |
 | `native-windows` | `windows == 'true'`, every dispatch, every `spike/c-**` push | `prepare_windows_leg.ps1` (the one administrator step), `native/packaging/stage_base.ps1` (python.pin's base, verified, with the engine and test sites, exactly as the product stages it), then the same two roots on THAT interpreter as a freshly created local standard user through `run_proof_as_standard_user.ps1`; the tower guard's budget runs report-only. |
 
@@ -88,3 +88,10 @@ recorder and Daten smokes on the native stack, about 6 minutes on each leg (C4-0
 code end-to-end smoke as a standard user, about 4 on the Windows leg (C6-04); the reference
 re-check, about 10 on the Linux leg and only when its files change (C4-04). Each of those
 packages writes its measured minutes here.
+
+C4-04, measured on the same workstation (2026-12-14, the reference image already local, its amd64 code
+emulated): `native/tests/test_differential.py` (30 scenarios under the runtime) 37 s, the whole of `native/tests`
+88 s; `record_reference.sh` (every scenario, `rclpy_api.json` and r20 in the image) 66 s, and
+`test_reference_drift.py` with `EDUBOTICS_REFERENCE_CHECK=1`, which records the same into a temporary directory,
+65 s. The pull of the 7.2 GB image before it, the bulk of the re-check on a runner, is not measured yet: the
+first proof run with `EDUBOTICS_REFERENCE_CHECK=1` measures it and replaces this sentence.

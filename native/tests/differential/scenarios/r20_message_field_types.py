@@ -519,12 +519,14 @@ def dirty_outside_fixtures(repo: Path) -> list[str]:
     return sorted(line[3:] for line in status.stdout.splitlines() if not line[3:].startswith(fixtures))
 
 
-def record(image: str, out: Path) -> None:
+def record(image: str, out: Path, require_clean: bool = True) -> None:
     """Run the scenario in the local ``image`` (never pulled) and write the fixture, from committed code only
-    (Appendix 1 A6: the tree may differ from its commit in the fixtures alone)."""
-    dirty = dirty_outside_fixtures(REPO)
-    if dirty:
-        raise SystemExit("commit first: the tree differs outside the fixtures in " + ", ".join(dirty))
+    (Appendix 1 A6: the tree may differ from its commit in the fixtures alone). ``require_clean=False`` (the
+    reference re-check, which writes to a temporary directory) skips that check and so never asks git."""
+    if require_clean:
+        dirty = dirty_outside_fixtures(REPO)
+        if dirty:
+            raise SystemExit("commit first: the tree differs outside the fixtures in " + ", ".join(dirty))
     inspected = subprocess.run(["docker", "image", "inspect", image], capture_output=True, text=True, check=False)
     if inspected.returncode != 0:
         raise SystemExit(f"{image} is not a local image: this recorder never pulls ({inspected.stderr.strip()})")

@@ -22,6 +22,7 @@ paths:
 # Named in this rule but governed by another one: no load from these.
 mentions:
   - "physical_ai_tools/physical_ai_server/test/test_record_command_dispatch.py"
+  - "native/engine/compat_ros/rclpy/callback_groups.py"
 ---
 
 # recording-capture

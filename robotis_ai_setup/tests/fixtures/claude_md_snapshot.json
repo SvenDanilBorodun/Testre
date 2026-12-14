@@ -856,7 +856,7 @@
     "3478a839e7340127",
     "08a2f0de0104c431",
     "ea1f063735516ee0",
-    "5514eaec211b7e93",
+    "8564a6ac10f71712",
     "680b72ab917772b5",
     "97027acb4cc2396d",
     "2d6a23def3ce9c83"
@@ -2872,6 +2872,13 @@
     ".claude/rules/ci-guardrails.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
     ".claude/rules/cloud-inference.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
     ".claude/rules/rule-6-manual-deploys.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "C4-05 re-check MINOR-A: the exit-0 mapping holds only for an exception that left main() before its teardown",
+   "changes": [
+    ".claude/rules/native-engine.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
    ]
   }
  ]

@@ -97,7 +97,14 @@ if options.get("stop_at") == "node":         # before the node's own Node.__init
         held_until_the_stop("node")
         real_init(self, *args, **kwargs)
     node_file.PhysicalAIServer.__init__ = held_init
-elif options.get("stop_at") == "timer":      # the sensor snapshot timer, after the HF worker's process started
+if options.get("finally_raises"):              # the node's finally fails after the stop (the verifier's probe)
+    from edubotics_runtime.errors import RCLError
+    real_cleanup = node_file.PhysicalAIServer._cleanup_hf_api_worker
+    def failing_cleanup(self, *args, **kwargs):
+        real_cleanup(self, *args, **kwargs)
+        raise (RCLError if options["finally_raises"] == "rcl" else ValueError)("a failure in the node's finally")
+    node_file.PhysicalAIServer._cleanup_hf_api_worker = failing_cleanup
+if options.get("stop_at") == "timer":        # the sensor snapshot timer, after the HF worker's process started
     real_create_timer = node_file.PhysicalAIServer.create_timer
     def held_create_timer(self, period, callback, *args, **kwargs):
         if getattr(callback, "__name__", "") == "_sensor_snapshot_timer_callback":
@@ -387,6 +394,82 @@ def test_a_stop_while_the_node_is_built_ends_the_tier_with_exit_0(tmp_path, poin
             f"({raised})") in tier.stderr, tier.tail()
     assert not any("Traceback" in line for line in tier.stderr), tier.tail()
     assert stop_s <= STOP_BUDGET_S, stop_s
+
+
+@pytest.mark.stack
+@pytest.mark.parametrize("raised", ["rcl", "value"])
+def test_a_failure_after_the_node_was_up_is_never_the_stop(tmp_path, raised):
+    """Only a stop that lands while the node is being built is mapped to exit 0. Once the node had its executor
+    (``ready`` arrived), a failure in its ``finally`` after the stop is a failure: exit 1 with its traceback, also
+    for an ``RCLError`` on the dead context (the verifier's ``finally_probe.py``, which exited 0)."""
+    tier = Tier(tmp_path, driver_options={"finally_raises": raised})
+    tier.wait_ready()
+    tier.stop("shutdown")
+    assert tier.process.returncode == 1, tier.tail()
+    assert not any("while the node was being built" in line for line in tier.stderr), tier.tail()
+    assert any("a failure in the node's finally" in line for line in tier.stderr), tier.tail()
+
+
+FAKE_NODE_FILE = """
+class Executor:
+    def __init__(self, where):
+        self.where = where
+
+    def add_node(self, node):
+        if self.where == "add_node":
+            raise RuntimeError("add_node")
+
+    def spin(self):
+        if self.where == "spin":
+            raise RuntimeError("spin")
+
+
+def main(where):
+    if where == "before":
+        raise RuntimeError("before")
+    executor = Executor(where)
+    executor.add_node(None)
+    try:
+        executor.spin()
+    finally:
+        if where == "finally":
+            raise RuntimeError("finally")
+"""
+NO_TEARDOWN_FILE = """
+def main(where):
+    raise RuntimeError(where)
+"""
+
+
+@pytest.mark.depsfree
+def test_left_main_before_its_teardown_reads_where_the_exception_left_main(tmp_path, monkeypatch):
+    """``__main__._left_main_before_its_teardown``, on node files written here: True only for an exception that
+    left ``main()`` before the ``try`` around ``spin()`` (raised there or in ``add_node``), False from ``spin()``
+    and from the ``finally``, and False for a ``main()`` without such a ``try`` (the failure stands)."""
+    import importlib.util
+    import types
+    from edubotics_robot import __main__ as tier
+
+    def load(name, text):
+        path = tmp_path / f"{name}.py"
+        path.write_text(text, encoding="utf-8")
+        spec = importlib.util.spec_from_file_location(name, path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
+    def judged(module, where):
+        package = types.ModuleType("physical_ai_server")
+        package.physical_ai_server = module
+        monkeypatch.setitem(sys.modules, "physical_ai_server", package)
+        monkeypatch.setitem(sys.modules, "physical_ai_server.physical_ai_server", module)
+        with pytest.raises(RuntimeError) as raised:
+            module.main(where)
+        return tier._left_main_before_its_teardown(raised.value)
+    node_file = load("fake_node_file", FAKE_NODE_FILE)
+    assert {where: judged(node_file, where) for where in ("before", "add_node", "spin", "finally")} == {
+        "before": True, "add_node": True, "spin": False, "finally": False}
+    assert judged(load("no_teardown", NO_TEARDOWN_FILE), "before") is False
 
 
 DEGRADED_PARAMS = "physical_ai_server:\n  ros__parameters:\n    v1_studio:\n      camera_topic_list: 5\n"

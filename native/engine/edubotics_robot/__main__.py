@@ -10,12 +10,14 @@ channel (exit 3). Then ``win_timing.apply()`` and ``bootstrap.boot``: today's no
 compatibility runtime until its control channel says ``shutdown`` or ends. The runtime's log sink writes from a
 thread of its own, so before the exit the tier waits until it has written every line (``LOG_DRAIN_S`` at most:
 longer only when nobody reads its stderr) - the node's last lines, its ``finally`` block's, reach the parent.
-Exit 0 when the node's ``main()`` returned, and when the station's stop landed before ``main()`` reached
-``spin()`` (``_stopped_while_building``: the node's ``main()`` judges a stop during ``spin()`` itself); then the
-processes the half-built node started are ended first, since its ``finally`` never ran. Any other exception out
-of ``main()`` ends the tier with its traceback (exit 1). A station that is gone before the tier checked its end
-of the channel is refused like any end that is no channel's (exit 3) where the platform reports the peer gone
-(macOS); on Linux the end still names its peer, the tier starts, and the stop lands while it builds the node.
+Exit 0 when the node's ``main()`` returned, and when the station's stop landed while the node was being built:
+the exception left ``main()`` before the ``try`` whose ``finally`` tears the node down, the statement after
+``executor.add_node(node)`` (``_stopped_while_building``; ``main()`` judges a stop during ``spin()`` itself); then
+the processes the half-built node started are ended first, since its ``finally`` never ran. Any other exception
+out of ``main()``, a failure in that ``finally`` after the stop included, ends the tier with its traceback
+(exit 1). A station that is gone before the tier checked its end of the channel is refused like any end that is
+no channel's (exit 3) where the platform reports the peer gone (macOS); on Linux the end still names its peer,
+the tier starts, and the stop lands while it builds the node.
 
 Everything runs inside ``main()``. The server package's ``multiprocessing`` spawn workers never re-run this module
 (``multiprocessing.spawn`` skips a package's ``__main__``) and inherit ``-X utf8 -I``
@@ -25,9 +27,12 @@ Everything runs inside ``main()``. The server package's ``multiprocessing`` spaw
 from __future__ import annotations
 
 import argparse
+import ast
+import inspect
 import multiprocessing
 import os
 import sys
+import textwrap
 import time
 
 from edubotics_proc import win_timing
@@ -55,13 +60,41 @@ def _drain_log() -> None:
         time.sleep(LOG_DRAIN_POLL_S)
 
 
+def _left_main_before_its_teardown(error: BaseException) -> bool:
+    """``error`` passed through the node file's ``main()`` at a statement before the ``try`` that holds
+    ``executor.spin()`` and whose ``finally`` tears the node down: the node never had its executor
+    (``executor.add_node(node)`` is the statement before that ``try``). Read from the traceback and the source of
+    ``main()``, so no timing decides it; a ``main()`` without that ``try`` answers False (the failure stands)."""
+    from physical_ai_server import physical_ai_server as node_file
+
+    code = node_file.main.__code__
+    lines = [entry.tb_lineno for entry in _traceback_entries(error) if entry.tb_frame.f_code is code]
+    if not lines:
+        return False
+    source, first = inspect.getsourcelines(node_file.main)
+    tree = ast.parse(textwrap.dedent("".join(source)))
+    starts = [node.lineno for node in ast.walk(tree) if isinstance(node, ast.Try) and node.finalbody
+              and any(isinstance(call, ast.Call) and isinstance(call.func, ast.Attribute) and call.func.attr == "spin"
+                      for statement in node.body for call in ast.walk(statement))]
+    return len(starts) == 1 and lines[-1] < first + starts[0] - 1
+
+
+def _traceback_entries(error: BaseException):
+    entry = error.__traceback__
+    while entry is not None:
+        yield entry
+        entry = entry.tb_next
+
+
 def _stopped_while_building(error: BaseException, control: Control) -> bool:
     """``error`` out of the boot is the station's stop landing while the node was being built: the station asked
-    for it, the default context is down, and ``error`` is rclpy's refusal to build on such a context - one of
-    ``ros_shutdown.ended_by_shutdown``'s types (an ``RCLError`` from a timer, a guard condition or the executor)
-    or the node constructor's ``NotInitializedException``. Every other failure stays one: a parameter file rcl
-    refuses also leaves the context down with an ``RCLError``, but no stop was asked for."""
-    if not control.stopped.is_set():
+    for it, the exception left the node file's ``main()`` before its teardown's ``try``
+    (``_left_main_before_its_teardown``), the default context is down, and ``error`` is rclpy's refusal to build
+    on such a context - one of ``ros_shutdown.ended_by_shutdown``'s types (an ``RCLError`` from a timer, a guard
+    condition or the executor) or the node constructor's ``NotInitializedException``. Every other failure stays
+    one: a parameter file rcl refuses also leaves the context down with an ``RCLError``, but no stop was asked
+    for; an ``RCLError`` in the node's ``finally`` after a stop comes from inside that ``try``."""
+    if not control.stopped.is_set() or not _left_main_before_its_teardown(error):
         return False
     from edubotics_runtime.context import get_default_context
     from edubotics_runtime.errors import NotInitializedException

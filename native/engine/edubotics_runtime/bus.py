@@ -280,6 +280,11 @@ class Bus:
         with self._lock:
             return sum(1 for p in self._publishers[subscription.topic] if self._match(p, subscription))
 
+    def topic_publisher_count(self, topic: str) -> int:
+        """Every live publisher of ``topic``, whatever its QoS (rcl's ``rcl_count_publishers`` over the graph)."""
+        with self._lock:
+            return len(self._publishers.get(topic, ()))
+
     def add_service(self, service) -> None:
         with self._lock:
             self._services[service.name].append(service)

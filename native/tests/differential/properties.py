@@ -171,6 +171,14 @@ def r22_name_resolution(o):
     return dict(o)
 
 
+def count_publishers(o):
+    return dict(o)
+
+
+def r21_decode_parity(o):
+    return dict(o)
+
+
 def rcl_timer_rules(o):
     return dict(o)
 
@@ -234,8 +242,8 @@ def load_distributions(o):
 
 
 # Appendix 1 A3's differential rows, IDEA-C1 step 3 (rcl_timer_rules) and step 4 (load_distributions, reported only),
-# A4's ready order, the publish contract, and what rcl refuses after a shutdown, for a second type on a topic and
-# for a response's routing.
+# A4's ready order, the publish contract, what rcl refuses after a shutdown, for a second type on a topic and
+# for a response's routing, and (C4-05) a node's count of a topic's publishers and the recorder's decode (R21).
 SCENARIOS = (
     "r01_default_group", "r02_oneshot_vs_service", "r03_sampler_vs_service", "r04_record_group",
     "r05_guard_and_timer_one_group", "r06_ticker_during_block", "r07_single_thread_order",
@@ -244,7 +252,7 @@ SCENARIOS = (
     "r12_node_names", "r13_exception_propagates", "r14_spin_ends_on_shutdown", "r16_parameters",
     "r17_clock_is_wall", "r18_subscribe_before_publish", "r19_subscription_count", "r22_name_resolution",
     "rcl_timer_rules", "ready_order", "publish_copy", "after_shutdown", "topic_type_mismatch", "service_routing",
-    "untimed_wakes", "load_distributions",
+    "untimed_wakes", "load_distributions", "count_publishers", "r21_decode_parity",
 )
 PROPERTIES = {name: globals()[name] for name in SCENARIOS}
 
@@ -288,6 +296,7 @@ EXPECTED = {
     "r17_clock_is_wall": {"within_50_ms": True, "to_msg": "builtin_interfaces/Time", "to_msg_is_the_instant": True},
     "r18_subscribe_before_publish": {"matched": True, "received": ["after"]},
     "r19_subscription_count": {"counts": [0, 1, 0], "best_effort_writer_counts": [0, 1]},
+    "count_publishers": {"counts": [0, 1, 2, 1, 0], "relative_name": 2, "other_topic": 0},
     "r22_name_resolution": {"received": {"relative_to_absolute": ["tick"], "absolute_to_relative": ["tick"]},
                             "topic_names": {"relative": "/r22_heartbeat", "absolute": "/r22_beat"}},
     "ready_order": {"order": ["tmr1", "tmr2", "sub1", "sub2", "gc1", "srv1", "srv2"]},

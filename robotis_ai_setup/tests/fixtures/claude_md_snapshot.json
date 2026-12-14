@@ -215,7 +215,7 @@
     "afd24f439ac8616a",
     "c12bc365680bb0d5",
     "5953967e6a8323c1",
-    "77735c213882e95e"
+    "0e61d0592e2c4989"
    ]
   },
   ".claude/rules/cameras.md": {
@@ -484,7 +484,7 @@
     "23dec0f0bfe3edba",
     "2bfe9b8925e0b6d4",
     "fd8adbc17b23868c",
-    "ec7ecf8f9148deb4",
+    "494f8535ea3b9fb7",
     "70d0fec379cb04da",
     "9670ec04030a04fa",
     "1f54e476fa04b77c",
@@ -802,6 +802,17 @@
     "native/tests/test_node_file_is_where_tests_expect.py",
     "native/tests/test_reference_drift.py",
     "native/tests/test_win_timing.py",
+    "native/tests/test_spawn_child.py",
+    "native/tests/test_robot_tier_boot.py",
+    "native/tests/test_bootstrap_order.py",
+    "native/tests/test_decode_parity.py",
+    "native/tests/test_lane_snapshot.py",
+    "native/tests/test_import_roots.py",
+    "native/tests/tools/dump_lane_table.py",
+    "native/tests/tools/sink_report.py",
+    "native/tests/tools/ast_fence.py",
+    "native/tests/fixtures/lane_table_step1.json",
+    "native/tests/fixtures/decode/**",
     "native/tests/fixtures/shim_callers.json",
     "native/tests/differential/**",
     "native/tests/fixtures/rclpy_reference/**",
@@ -810,11 +821,20 @@
    "mentions": [
     "physical_ai_tools/physical_ai_manager/src/features/cloudInference/taskInfoWire.js",
     "physical_ai_tools/physical_ai_server/physical_ai_server/data_processing/data_manager.py",
-    "physical_ai_tools/physical_ai_server/physical_ai_server/ros_shutdown.py"
+    "physical_ai_tools/physical_ai_server/physical_ai_server/data_processing/data_converter.py",
+    "physical_ai_tools/physical_ai_server/physical_ai_server/ros_shutdown.py",
+    "physical_ai_tools/physical_ai_server/physical_ai_server/workflow/studio_camera.py",
+    "native/tests/platform_skips.json",
+    "native/packaging/import_roots.py",
+    "native/protocol/reference_paths.py",
+    "native/packaging/make_dev_venv.sh",
+    "native/packaging/stage_base.ps1",
+    "robotis_ai_setup/gui/app/camera_bridge.py",
+    "robotis_ai_setup/docker/open_manipulator/camera_ingest_node.py"
    ],
    "lines": [
     "7ef463d70baa9b08",
-    "f4bbc6266d730650",
+    "b30658d148f832cc",
     "3b238e7082067da6",
     "886696d0b5ad853b",
     "2dda0787206680c3",
@@ -827,15 +847,22 @@
     "cbf79b1f5ef5f0d4",
     "d9bbdb56dc7157bf",
     "cedf05705877eed6",
-    "b3a8fbc767a8aacb",
+    "0af2dfc40359c8b0",
     "8ce8f84938a10cb6",
-    "c18d1e252d425edb",
-    "55f3093f8cee2058",
+    "4a43b83ec413c6cd",
+    "69446306c4941e3e",
     "cd8699569a231cad",
     "381f1ef5b1b32a2e",
     "376bf0a42bcd44a1",
-    "242b9ec9949dee75",
-    "3478a839e7340127"
+    "316e3f27c57a68a7",
+    "3478a839e7340127",
+    "08a2f0de0104c431",
+    "aa1fda51d5cc80f6",
+    "8564a6ac10f71712",
+    "85061a36aae99aee",
+    "ca3cc4cbaa946222",
+    "97027acb4cc2396d",
+    "2d6a23def3ce9c83"
    ]
   },
   ".claude/rules/orange-pi-agent.md": {
@@ -1558,7 +1585,7 @@
     "bffe531637dd33ee",
     "2e2a4da9e7c6fd06",
     "8ae9c0fe74bdb906",
-    "a3f166b5ae87459e",
+    "d25690bac12fe9bf",
     "5c6928ab091796e1",
     "6dd2619882b385e0",
     "e2e9edcc1556d565",
@@ -2825,6 +2852,97 @@
    "reason": "daten-datasets: a refused link token is re-minted once per episode of a player tile; a re-mint without a new token ends in Erneut versuchen (Stage keys tiles by camera and episode, PlayerView onTokenError resolves whether the token changed)",
    "changes": [
     ".claude/rules/daten-datasets.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "C4-05: native-engine.md gains the robot tier, its boot order, the control channel, spawn_child and the Job, the decode, the lane snapshot; the runtime's count_publishers, log-sink drain and the stronger compat fence; the _init_task_limits clamp in the present tense; cloud-inference.md's decode sentence names the native engine's flags; CLAUDE.md's index row",
+   "changes": [
+    ".claude/rules/cloud-inference.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+    ".claude/rules/native-engine.md: paths added ['native/tests/test_spawn_child.py', 'native/tests/test_robot_tier_boot.py', 'native/tests/test_bootstrap_order.py', 'native/tests/test_decode_parity.py', 'native/tests/test_lane_snapshot.py', 'native/tests/tools/dump_lane_table.py', 'native/tests/fixtures/lane_table_step1.json', 'native/tests/fixtures/decode/**']",
+    ".claude/rules/native-engine.md: mentions added ['physical_ai_tools/physical_ai_server/physical_ai_server/data_processing/data_converter.py', 'physical_ai_tools/physical_ai_server/physical_ai_server/workflow/studio_camera.py', 'native/tests/platform_skips.json']",
+    ".claude/rules/native-engine.md: 5 line(s) removed or changed, 11 added or changed (see git diff)",
+    "CLAUDE.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "C4-05: spawn_child's parameter is inherit_handles, the spec's name (M21)",
+   "changes": [
+    ".claude/rules/native-engine.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "C4-05 fix round: the sink's atomic accounting, the import roots, the boot-window stop, spawn's bound and release, the fences, the decode's scope",
+   "changes": [
+    ".claude/rules/native-engine.md: paths added ['native/tests/test_import_roots.py', 'native/tests/tools/sink_report.py', 'native/tests/tools/ast_fence.py']",
+    ".claude/rules/native-engine.md: mentions added ['native/packaging/import_roots.py', 'native/packaging/make_dev_venv.sh', 'native/packaging/stage_base.ps1', 'robotis_ai_setup/gui/app/camera_bridge.py', 'robotis_ai_setup/docker/open_manipulator/camera_ingest_node.py']",
+    ".claude/rules/native-engine.md: 6 line(s) removed or changed, 6 added or changed (see git diff)",
+    ".claude/rules/rule-6-ci-cd-pipeline.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "C4-05 fix round: the sink's atomic accounting, the import roots, the boot-window stop, spawn's bound and release, the fences, the decode's scope",
+   "changes": [
+    ".claude/rules/native-engine.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "merge of main (#151, #153: the chunk-parity determinism, the 2.41.12 legacy recording) into C4-05: both memory changes kept",
+   "changes": [
+    ".claude/rules/ci-guardrails.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+    ".claude/rules/cloud-inference.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+    ".claude/rules/rule-6-manual-deploys.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "C4-05 re-check MINOR-A: the exit-0 mapping holds only for an exception that left main() before its teardown",
+   "changes": [
+    ".claude/rules/native-engine.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "C4-05 re-check MINOR-5 residual: both fences fail closed; the unseen forms named exactly",
+   "changes": [
+    ".claude/rules/native-engine.md: 2 line(s) removed or changed, 2 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "C4-05 re-check MINOR-5 residual: both fences fail closed; the unseen forms named exactly",
+   "changes": [
+    ".claude/rules/native-engine.md: mentions added ['native/protocol/reference_paths.py']"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "C4-05 re-check: the sink race's measured rates instead of 'nearly every run'",
+   "changes": [
+    ".claude/rules/native-engine.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "C4-05 Windows leg: the line-end rule; a venv from a ._pth base is inert",
+   "changes": [
+    ".claude/rules/native-engine.md: 1 line(s) removed or changed, 2 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "merge of main (C4-05, #154) into the Daten player fix: both memory changes kept",
+   "changes": [
+    ".claude/rules/cloud-inference.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+    ".claude/rules/native-engine.md: paths added ['native/tests/test_spawn_child.py', 'native/tests/test_robot_tier_boot.py', 'native/tests/test_bootstrap_order.py', 'native/tests/test_decode_parity.py', 'native/tests/test_lane_snapshot.py', 'native/tests/test_import_roots.py', 'native/tests/tools/dump_lane_table.py', 'native/tests/tools/sink_report.py', 'native/tests/tools/ast_fence.py', 'native/tests/fixtures/lane_table_step1.json', 'native/tests/fixtures/decode/**']",
+    ".claude/rules/native-engine.md: mentions added ['physical_ai_tools/physical_ai_server/physical_ai_server/data_processing/data_converter.py', 'physical_ai_tools/physical_ai_server/physical_ai_server/workflow/studio_camera.py', 'native/tests/platform_skips.json', 'native/packaging/import_roots.py', 'native/protocol/reference_paths.py', 'native/packaging/make_dev_venv.sh', 'native/packaging/stage_base.ps1', 'robotis_ai_setup/gui/app/camera_bridge.py', 'robotis_ai_setup/docker/open_manipulator/camera_ingest_node.py']",
+    ".claude/rules/native-engine.md: 5 line(s) removed or changed, 12 added or changed (see git diff)",
+    ".claude/rules/rule-6-ci-cd-pipeline.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+    "CLAUDE.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
    ]
   }
  ]

@@ -816,7 +816,7 @@
     "cbf79b1f5ef5f0d4",
     "d9bbdb56dc7157bf",
     "cedf05705877eed6",
-    "765215ca91b93ecc",
+    "7be12918127bd6f6",
     "8ce8f84938a10cb6",
     "c18d1e252d425edb",
     "55f3093f8cee2058",
@@ -2664,6 +2664,13 @@
    "reason": "C4-04 fix round: native-engine.md states the out-of-width refusal (INTENTIONAL), the alias fence, the logger's drained report, the stop's on_shutdown callbacks and unique node names (INTENTIONAL), mixed YAML lists at init, the recording host, a git-free re-check, and mentions data_manager.py; rule-6 names the differential filter's paths (owner approved 2026-12-14, MAJOR-3)",
    "changes": [
     ".claude/rules/native-engine.md: mentions added ['physical_ai_tools/physical_ai_server/physical_ai_server/data_processing/data_manager.py']"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "C4-04 fix round: native-engine.md says each integer width's own bounds pass the refusal",
+   "changes": [
+    ".claude/rules/native-engine.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
    ]
   }
  ]

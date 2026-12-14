@@ -290,6 +290,16 @@ def verify_record_folder(folder):
     return problems
 
 
+def read_record(folder):
+    """The document of a written record folder, verified first (``verify_record_folder``); a ValueError names every
+    problem."""
+    problems = verify_record_folder(folder)
+    if problems:
+        raise ValueError(f"{folder}: " + "; ".join(problems))
+    with open(os.path.join(folder, "record.json"), encoding="utf-8") as fh:
+        return json.load(fh)
+
+
 def validate_signoff(doc):
     """The problems of an owner sign-off document (appendix proofs §1.3)."""
     return validate(doc, load_schema(SIGNOFF_SCHEMA))

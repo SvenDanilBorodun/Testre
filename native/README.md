@@ -60,8 +60,8 @@ requests, the liveness gate, the relay), `client.py` (`ArmLinkClient`, the engin
 ## bench/ and spikes/
 
 `bench/` holds the owner's bench scripts and their runbook: for the HAT (B03: B1 bus timing, B3 port-open
-resets, S13c echo latency; B16: B6 and X11, the collision stop's load maps, trip force and soak, and their fit)
-and for today's V1 on its plain adapter (B02: RG-H1, B2b–d, B7, B9, the VR checks, PULL-IN),
+resets, S13c echo latency; B16: B6 and X11's re-run of it, the collision stop's load maps, trip force and soak,
+and their fit) and for today's V1 on its plain adapter (B02: RG-H1, B2b–d, B7, B9, the VR checks, PULL-IN),
 plus X7 and the OMX's teleop lag recorded on today's WSL product (`x7/`, `omx/`, `teleop_lag.py`). Its `lib/`:
 `hat_link.py` speaks the board protocol frame by frame; `driver_ast.py` loads today's V1 driver read-only, and
 `bench_arm.py` / `bench_bus.py` compose the driver's own functions over its bus module (the bench's energise is

@@ -329,7 +329,7 @@
     "64dee103ffa16158",
     "3407c89d9aa55ad4",
     "a3d802c1504cb10b",
-    "14ff6de45c56fda1",
+    "180b4ff362bf40ba",
     "ac421326d270d7b5",
     "14b3ac597ac2472a",
     "72d1ece433920d6a",
@@ -2819,6 +2819,13 @@
     ".claude/rules/robot-activation-collision.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
     ".claude/rules/v1-studio-feetech.md: mentions added ['native/firmware/core/generated/bp_arm_spec.h']",
     ".claude/rules/v1-studio-feetech.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "B16 fix round: native-tests timeout 50 min (owner-pre-approved CI validation edit, verifier MAJOR 3)",
+   "changes": [
+    ".claude/rules/ci-guardrails.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
    ]
   }
  ]

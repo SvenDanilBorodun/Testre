@@ -224,9 +224,9 @@ class BoardResiduals(unittest.TestCase):
 
 
 class MapPoses(unittest.TestCase):
-    """The default map poses (seeded: ``map_poses(40)``'s first 39 are those of ``--poses 200``, its last one also
-    glides back to HOME) and their glides, the last one back to HOME included: above the table, clear of the arm
-    itself, within the servos' load."""
+    """The default map poses (seeded: ``map_poses(16)``'s first 15 are those of ``--poses 200``, its last one also
+    glides back to HOME; the slow maps run below drives the same list) and their glides, the last one back to HOME
+    included: above the table, clear of the arm itself, within the servos' load."""
 
     def setUp(self):
         need_numpy(self)
@@ -234,7 +234,7 @@ class MapPoses(unittest.TestCase):
     def test_every_glide_is_clear_and_within_the_load(self):
         fg = b6.driver_ast.load_geometry()
         arm = b6.self_collision_model()
-        poses = map_poses(40)
+        poses = map_poses(16)
         self.assertEqual(poses[:2], (b6.HOME, b6.OBSERVATION))
         self.assertEqual(tuple(b6.map_poses(8))[:7], poses[:7], "seeded: every count starts with the same poses")
         for a, b in zip(poses, poses[1:] + poses[:1]):

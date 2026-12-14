@@ -100,8 +100,9 @@ class Refused(Exception):
     """A refusal of the hub side; ``code`` is the machine code (``namespace``,
     ``hub_changed``, ``hub_differs``, ``in_session``, ``local_broken`` or a
     download code: ``exists``, ``stale``, ``invalid``, ``disk``, ``broken``,
-    ``old_format``, ``other_robot``, ``unsupported``, ``not_found``); ``extra``
-    carries numbers a caller may show (``free``/``need``)."""
+    ``old_format``, ``other_robot``, ``unsupported``, ``not_found``,
+    ``tmp_stuck``); ``extra`` carries numbers a caller may show
+    (``free``/``need``)."""
 
     def __init__(self, code, detail='', **extra):
         super().__init__(f'{code}: {detail}' if detail else code)
@@ -719,14 +720,17 @@ def download(api, repo, revision, target, *, mode, robot_type=None, display_name
     the swap of a swapping mode (the worker's exit guard: a token watch that
     fires then waits for the swap instead of removing a tmp mid-rename);
     ``on_tmp(tmp)`` right after this stage made its tmp, under the dataset's lock
-    (the worker's claim on that directory, VA-06).
+    (the worker's claim on that directory, VA-06). The tmp is always made anew: an
+    old one the cleanup could not remove refuses the stage (``tmp_stuck``), so a
+    claim never names a directory another stage made.
 
     Returns ``{'revision', 'dir', 'files', 'trees', 'private', 'fetched'}`` (+
     ``'no_base': True`` for a base the hub no longer has). Raises ``Refused``
     (``invalid``, ``exists``, ``stale``, ``not_found``, ``disk`` (with
     ``free``/``need``), ``broken``, ``old_format``, ``other_robot``,
-    ``unsupported``, ``in_session``, ``local_broken``, ``namespace``) or the
-    library's own error; the tmp is always removed on failure."""
+    ``unsupported``, ``in_session``, ``local_broken``, ``namespace``,
+    ``tmp_stuck``) or the library's own error; the tmp is always removed on
+    failure."""
     from huggingface_hub import snapshot_download
     from huggingface_hub.errors import RepositoryNotFoundError, RevisionNotFoundError
     V = _sibling('v3_surgery')
@@ -768,7 +772,10 @@ def download(api, repo, revision, target, *, mode, robot_type=None, display_name
         if on_total is not None:
             on_total(need)
         shutil.rmtree(tmp, ignore_errors=True)
-        tmp.mkdir(exist_ok=True)
+        try:
+            tmp.mkdir()
+        except FileExistsError as e:                      # never taken over: it may be another stage's
+            raise Refused('tmp_stuck', 'an old tmp could not be removed') from e
         if on_tmp is not None:
             on_tmp(tmp)
         listing = _listing(api, repo, revision, allow)

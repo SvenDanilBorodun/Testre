@@ -615,7 +615,7 @@
     "4e465c7cb6c9041a",
     "829fb6b2b9a9b795",
     "d21dc0c1efce5392",
-    "9baa5fd19491a96c",
+    "f77ab6af6650a740",
     "bb3f7353b6fb15a8",
     "e9f6d08911eae0d9",
     "b40f09367f1b9dce",
@@ -2815,6 +2815,13 @@
   {
    "date": "2026-12-14",
    "reason": "daten-datasets: the download cleaner removes only the directory the worker's stage made, through the handle the worker took under its lock (on_tmp/_claim_tmp, pass_fds, dir_fd); never by the path or a recorded dev/ino",
+   "changes": [
+    ".claude/rules/daten-datasets.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-15",
+   "reason": "daten-datasets: a download stage never takes over a tmp it could not clear (bare mkdir, tmp_stuck refused as the download failure); the verifier's round",
    "changes": [
     ".claude/rules/daten-datasets.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
    ]

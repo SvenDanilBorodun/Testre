@@ -72,8 +72,8 @@ TOKENS = {LENA: {'name': 'lena-schmidt', 'orgs': []},
 WRAPPER = textwrap.dedent('''
     """TEST-ONLY: the download worker with LeRobot's final load check stubbed
     (LeRobot is image-only), two optional narrowings and, for the cleaner's tests, a
-    stage held before its check and the processes it starts started stopped; the
-    worker is unchanged."""
+    stage held before its check, an old tmp its cleanup cannot remove and the processes
+    it starts started stopped; the worker is unchanged."""
     import os, pathlib, sys, types
     def _load(repo_id, root=None, **kw):
         if (pathlib.Path(root) / 'meta' / 'NOLOAD').exists():
@@ -95,6 +95,15 @@ WRAPPER = textwrap.dedent('''
     if os.environ.get('D2_HOLD_CHECK'):              # held with its tmp written, until its watch ends it
         import time
         H._verify_against_listing = lambda *a, **k: time.sleep(3600)
+    if os.environ.get('D2_TMP_STAYS'):               # the cleanup cannot remove an old tmp (EACCES, a held handle)
+        import shutil
+        _stays = types.ModuleType('shutil')
+        _stays.__dict__.update(vars(shutil))
+        def _rmtree(path, *a, **k):
+            if not str(path).endswith(H.TMP_SUFFIXES):
+                shutil.rmtree(path, *a, **k)
+        _stays.rmtree = _rmtree
+        H.shutil = _stays
     if os.environ.get('D2_STOP_CLEANER'):
         import json, signal, subprocess
         class _Stopped(subprocess.Popen):
@@ -807,6 +816,23 @@ def test_a_cleaner_from_download_a_never_removes_download_bs_tmp(tmp_path):
             assert _soon(lambda: not _running(pid)), mode
         assert (tmp / 'data' / 'b-is-writing').exists(), mode
         assert spawned == [], mode                          # no tmp of its own, no cleaner
+
+
+def test_a_stage_never_takes_over_a_tmp_it_could_not_clear(hub, tmp_path):
+    """A stage claims only a directory it made itself. An old tmp its cleanup could not
+    remove (a parent it may not write; on Windows a handle open without
+    FILE_SHARE_DELETE) refuses the stage, the student reading the download failure,
+    and nothing lands in it: taken over, it could be the directory a stalled earlier
+    cleaner holds, which would then empty this stage's copy."""
+    head, _ = seed(hub, 'omx_f_a', tmp_path)
+    target = hub.root / 'lena-schmidt/omx_f_a'
+    tmp = HS.tmp_path_of(target, 'new')
+    _fill(tmp, 'a-left-this')
+    r = run_worker(hub, request(hub, 'lena-schmidt/omx_f_a', target, 'new', head), D2_TMP_STAYS=1)
+    assert sorted(p.relative_to(tmp).as_posix() for p in tmp.rglob('*')) == ['data', 'data/a-left-this']
+    assert r == {'ok': False, 'code': 'tmp_stuck'}
+    assert NS.DatenService._download_failure(r) == ('internal', NS.T.DOWNLOAD_FAILED_DE)
+    assert not target.exists()
 
 
 def test_the_cleaners_lock_is_the_stage_lock():

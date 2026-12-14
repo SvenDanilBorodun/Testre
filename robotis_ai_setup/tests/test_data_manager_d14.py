@@ -377,6 +377,7 @@ class TheSyncDownload(D14Case):
             ({'ok': False, 'code': 'token_changed'}, texts().SYNC_DOWNLOAD_FAILED_DE),
             ({'ok': False, 'code': 'broken'}, texts().SYNC_DOWNLOAD_FAILED_DE),
             ({'ok': False, 'code': 'cancelled'}, texts().SYNC_DOWNLOAD_FAILED_DE),
+            ({'ok': False, 'code': 'tmp_stuck'}, texts().SYNC_DOWNLOAD_FAILED_DE),   # an old tmp it could not clear
         ]
         self.assertIn('1,2 GB', cases[0][1])
         for result, message in cases:

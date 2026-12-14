@@ -16,9 +16,11 @@ aborts on (an apt-built standard type), corrupts (a colcon-built ``physical_ai_i
 later - also with nobody subscribed - which the runtime refuses at ``publish``.
 
 INTENTIONAL difference (``REFUSED_WHERE_ROS_CORRUPTS``; the owner's copy-and-refuse contract, the conductor's
-ruling of 2026-12-14): an ``int`` outside its field's width - uint16 ``1_000_000`` and ``65_543``, uint8 ``300``,
-int32 ``2 ** 31`` - is cut by real ROS's C cast and delivered corrupted (``16960``, ``7``, ``44``,
-``-2147483648``); the runtime refuses it with an ``OverflowError`` naming the field and its range.
+ruling of 2026-12-14): an ``int`` outside its field's width - uint16 ``1_000_000``, ``65_543`` and ``65_536``,
+uint8 ``300``, int32 ``2 ** 31`` and ``-2 ** 31 - 1`` - is cut by real ROS's C cast and delivered corrupted
+(``16960``, ``7``, ``0``, ``44``, ``-2147483648``, ``2147483647``); the runtime refuses it with an
+``OverflowError`` naming the field and its range, and delivers each width's own bounds (uint16 ``65_535``, int32
+``-2 ** 31``) as they are.
 """
 
 from pathlib import Path
@@ -37,6 +39,8 @@ DELIVERED = [
     ("sensor_msgs", "CompressedImage", "data", "b'\\xff\\xd8'"),
     ("nav_msgs", "Odometry", "pose", "__import__('geometry_msgs.msg', fromlist=['PoseWithCovariance'])"
                                      ".PoseWithCovariance()"),
+    ("physical_ai_interfaces", "TaskInfo", "num_episodes", "65_535"),
+    ("physical_ai_interfaces", "Detection", "cx", "-2 ** 31"),
 ]
 MISTYPED = [
     ("geometry_msgs", "Vector3", "x", "1"),
@@ -60,6 +64,8 @@ MISTYPED = [
     ("physical_ai_interfaces", "Detection", "cx", "2 ** 31"),
     ("builtin_interfaces", "Time", "sec", "numpy.int32(1)"),
     ("sensor_msgs", "JointState", "header", "__import__('std_msgs.msg', fromlist=['String']).String()"),
+    ("physical_ai_interfaces", "TaskInfo", "num_episodes", "65_536"),
+    ("physical_ai_interfaces", "Detection", "cx", "-2 ** 31 - 1"),
 ]
 CHILD_TIMEOUT_S = 60
 

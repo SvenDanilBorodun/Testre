@@ -863,3 +863,54 @@ def test_lines_dropped_while_the_sink_drains_are_reported_once_it_has_drained(mo
     assert overflow == written[-1:], "reported only once the queue had drained"
     dropped = int(overflow[0].split("]: ")[1].split()[0])
     assert dropped + len(written) - 1 == sent
+
+
+@pytest.mark.stack
+def test_a_destroyed_handle_reads_as_rclpys(context):
+    """As rclpy 7.1.4 in the reference image (probed there): a destroyed timer's ``handle.pointer`` is 0, entering
+    its handle raises ``InvalidHandle`` with rclpy's words, and the node keeps it in ``timers``."""
+    import rclpy
+    from rclpy.exceptions import InvalidHandle
+    node = rclpy.create_node("destroyed_handle", context=context)
+    timer = node.create_timer(1.0, lambda: None)
+    assert timer.handle.pointer != 0
+    timer.destroy()
+    assert timer.handle.pointer == 0
+    with pytest.raises(InvalidHandle, match="cannot use Destroyable because destruction was requested"):
+        with timer.handle:
+            pass
+    assert timer in list(node.timers)
+    node.destroy_node()
+
+
+@pytest.mark.stack
+def test_a_cancelled_timer_sets_no_deadline(context, monkeypatch):
+    """rcl's ``rcl_wait`` drops a cancelled timer from the wait (jazzy ``wait.c``: ``RCL_RET_TIMER_CANCELED`` clears
+    its slot, so it adds no timeout): an untimed ``spin_once`` with only a cancelled timer stays blocked, never
+    waking at the timer's old time and then again and again (a busy loop of thousands of waits)."""
+    import rclpy
+    from rclpy.executors import SingleThreadedExecutor
+    from edubotics_runtime import wait_set
+    waits = []
+    real_wait = wait_set.WaitSet.wait
+
+    def counted(self, timeout_ns):
+        waits.append(timeout_ns)
+        return real_wait(self, timeout_ns)
+    monkeypatch.setattr(wait_set.WaitSet, "wait", counted)
+    node = rclpy.create_node("cancelled_deadline", context=context)
+    timer = node.create_timer(0.02, lambda: None)
+    timer.cancel()
+    executor = SingleThreadedExecutor(context=context)
+    executor.add_node(node)
+    ended = threading.Event()
+    threading.Thread(target=lambda: (executor.spin_once(), ended.set()), daemon=True).start()
+    time.sleep(0.3)                    # fifteen of the timer's old periods
+    assert not ended.is_set()
+    # The first wait ends at once on the executor's own guard condition, which add_node triggered (vendored
+    # executors.py); the second blocks.
+    assert len(waits) == 2, len(waits)
+    timer.reset()                      # ends the wait, so the thread does not outlive the test
+    assert ended.wait(5.0)
+    executor.shutdown()
+    node.destroy_node()

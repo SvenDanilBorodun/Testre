@@ -314,7 +314,7 @@ EXPECTED = {
 # How real ROS ended each mistyped publish of publish_copy (measured in the reference image, C4-03 and C4-04): the
 # runtime refuses every one that does not deliver, and delivers the one that does.
 MISTYPED_OUTCOMES = (["aborts"] * 6 + ["corrupts"] * 2 + ["raises"] * 3 + ["delivers"] + ["raises"] * 3
-                     + ["corrupts"] * 4 + ["aborts"] * 2)
+                     + ["corrupts"] * 4 + ["aborts"] * 2 + ["corrupts"] * 2)
 # INTENTIONAL difference (owner's copy-and-refuse contract, conductor's ruling 2026-12-14): an int outside its
 # field's width, which real ROS cuts and delivers corrupted, is refused by the runtime with an OverflowError.
 REFUSED_WHERE_ROS_CORRUPTS = [
@@ -322,6 +322,8 @@ REFUSED_WHERE_ROS_CORRUPTS = [
     ["physical_ai_interfaces", "TaskInfo", "episode_time_s", "65_536 + 7"],
     ["physical_ai_interfaces", "TaskInfo", "fps", "300"],
     ["physical_ai_interfaces", "Detection", "cx", "2 ** 31"],
+    ["physical_ai_interfaces", "TaskInfo", "num_episodes", "65_536"],
+    ["physical_ai_interfaces", "Detection", "cx", "-2 ** 31 - 1"],
 ]
 # The values the wire delivers for publish_copy's well-typed cases (measured there too): float32 rounding, True as
 # 1, NUL truncation, a str in a string sequence as its characters.

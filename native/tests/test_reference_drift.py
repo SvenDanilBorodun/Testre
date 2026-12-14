@@ -122,8 +122,8 @@ def recheck(out: Path) -> list[str]:
 
 @pytest.mark.depsfree
 def test_the_recheck_never_calls_git(tmp_path, monkeypatch):
-    """The re-check's every command, with Docker answered from the checked-in fixtures: none is git, and the
-    fixtures answer themselves without drift."""
+    """The re-check's every command, with Docker answered from the checked-in fixtures: none is git, the fixtures
+    answer themselves without drift, and every fresh recording names the host it ran on."""
     recorded = _load(FIXTURES)
     any_fixture = recorded["r01_default_group.json"]
     commands = []
@@ -147,6 +147,8 @@ def test_the_recheck_never_calls_git(tmp_path, monkeypatch):
     monkeypatch.setattr(subprocess, "run", fake_run)
     assert recheck(tmp_path) == []
     assert [command[:3] for command in commands if command[1] == "run"] == [["docker", "run", "--rm"]] * 2
+    fresh = _load(tmp_path)
+    assert all("recorded_on" in fixture for name, fixture in fresh.items() if name != f"{R20}.json")
 
 
 @pytest.mark.stack

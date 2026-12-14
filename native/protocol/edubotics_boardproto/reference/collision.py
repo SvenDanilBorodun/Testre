@@ -15,12 +15,12 @@ joint sign turns the joint-frame torque into it): ``pred = a·τ + b·sign(ω)·
 consecutive candidates trip; the overload status bit of a joint that answered trips at once. A limp joint is not
 judged and its count restarts. A missed reply (owner decision 2026-12-14): the gravity model reads each joint's
 last answered position, at most ``STALE`` cycles old and only from a joint last read within the gate (a faster one
-is too far from it: coordinator 2026-12-14); a joint's own missed reply pauses its count (held, not judged), and more
-than ``STALE`` missed in a row restart it; a joint with a gravity torque (``GRAVITY_JOINTS``, 2–4, each read from
-every joint's angle) pauses while a position fails that (joints 1 and 5 carry none and stay judged); a joint never
-seen since the last reset fails it. A pause never counts, so the 15 candidates
-of a trip still span at least 150 ms. Both speed comparisons are integer: |ω| ≤ g ⇔ |vel| ≤ ⌊g / RAD_PER_TICK⌋
-for an integer vel.
+is too far from it: coordinator 2026-12-14); a torqued joint is not judged while its own reply is missed or, for a
+joint with a gravity torque (``GRAVITY_JOINTS``, 2–4, each read from every joint's angle), while a position fails
+that (joints 1 and 5 carry none and stay judged; a joint never seen since the last reset fails it): its count is
+held, and more than ``STALE`` such cycles in a row restart it (coordinator 2026-12-14). A pause never counts, so the
+15 candidates of a trip still span at least 150 ms. Both speed comparisons are integer: |ω| ≤ g ⇔
+|vel| ≤ ⌊g / RAD_PER_TICK⌋ for an integer vel.
 
 ``in_scope`` is the scope rule: TELEOP always (compiled), SETPOINT and PROGRAM (MOVING/STOPPING) when the
 compiled scope or CONFIG key 1 has their bit; ``event_data`` packs a trip into EVENT ``collision``'s four
@@ -143,6 +143,7 @@ class Detector:
         self.age = [AGE_UNKNOWN] * N
         self.last_pos = [0] * N
         self.last_vel = [0] * N
+        self.idle = [0] * N
 
     def step(self, pos, vel, load, status, torqued, missed) -> Step:
         """One armed cycle over this cycle's reading (six entries each; the claw's are ignored, and so are those of
@@ -158,17 +159,18 @@ class Detector:
         for j in range(N):
             bit = 1 << j
             if not (torqued & bit):
-                self.count[j] = 0
+                self.count[j], self.idle[j] = 0, 0
                 continue
             if missed & bit:
-                if self.age[j] > STALE:
-                    self.count[j] = 0
+                self._not_judged(j)
                 continue
             if status[j] & OVERLOAD_BIT:
                 out.trip |= bit
                 out.overload |= bit
             if (GRAVITY_JOINTS & bit) and not fed:
+                self._not_judged(j)
                 continue
+            self.idle[j] = 0
             out.judged |= bit
             r = load[j] - predicted_load(self.model, j, tau[j], vel[j])
             out.residual[j] = r
@@ -180,6 +182,13 @@ class Detector:
             if self.count[j] >= DEBOUNCE:
                 out.trip |= bit
         return out
+
+    def _not_judged(self, j):
+        """A torqued joint not judged this cycle: its count is held, and more than STALE such cycles in a row restart
+        it."""
+        self.idle[j] = min(self.idle[j] + 1, AGE_UNKNOWN)
+        if self.idle[j] > STALE:
+            self.count[j] = 0
 
 
 # ── the scope and the event ─────────────────────────────────────────────────

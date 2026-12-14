@@ -13,7 +13,7 @@
 #include "gravity.h"
 
 /* Mutants exist only in the host mutant tests (-DBP_MUTANT=<n> with -DBP_HOST_BUILD); a firmware build that
- * defines BP_MUTANT does not compile. Here 160–173, 176–184 and 190 (test_native_collision.py::Mutants). */
+ * defines BP_MUTANT does not compile. Here 160–173, 176–184, 190 and 192 (test_native_collision.py::Mutants). */
 #if defined(BP_MUTANT) && !defined(BP_HOST_BUILD)
 #error "BP_MUTANT is for the host mutant tests only"
 #endif
@@ -57,7 +57,20 @@ void bp_collision_reset(bp_collision_t *c)
 #endif
         c->last_pos[j] = 0;
         c->last_vel[j] = 0;
+        c->idle[j] = 0;
     }
+}
+
+/* A torqued joint not judged this cycle: its count is held, and more than BP_COLLISION_STALE_CYCLES such cycles in a
+ * row restart it. */
+static void not_judged(bp_collision_t *c, int j)
+{
+    if (c->idle[j] < BP_COLLISION_AGE_UNKNOWN) c->idle[j]++;
+#if BP_MUTANT_IS(180)
+    if (c->idle[j] >= BP_COLLISION_STALE_CYCLES) c->count[j] = 0;
+#else
+    if (c->idle[j] > BP_COLLISION_STALE_CYCLES) c->count[j] = 0;
+#endif
 }
 
 static float predicted(const bp_collision_model_t *m, int j, float tau, int32_t vel)
@@ -131,16 +144,15 @@ void bp_collision_step(bp_collision_t *c, const bp_collision_model_t *m, const i
 #else
         if (!(torqued & bit)) {
             c->count[j] = 0;
+            c->idle[j] = 0;
             continue;
         }
 #endif
         if (missed & bit) {
 #if BP_MUTANT_IS(179)
             c->count[j] = 0;
-#elif BP_MUTANT_IS(180)
-            if (c->age[j] >= BP_COLLISION_STALE_CYCLES) c->count[j] = 0;
 #else
-            if (c->age[j] > BP_COLLISION_STALE_CYCLES) c->count[j] = 0;
+            not_judged(c, j);
 #endif
             continue;
         }
@@ -153,15 +165,24 @@ void bp_collision_step(bp_collision_t *c, const bp_collision_model_t *m, const i
         }
 #endif
 #if BP_MUTANT_IS(182)
-        if (!fed) continue;
+        if (!fed) {
+            not_judged(c, j);
+            continue;
+        }
 #elif BP_MUTANT_IS(184)
         if ((BP_GRAVITY_JOINT_MASK & bit) && !fed) {
             c->count[j] = 0;
             continue;
         }
+#elif BP_MUTANT_IS(192)
+        if ((BP_GRAVITY_JOINT_MASK & bit) && !fed) continue; /* held without a bound */
 #else
-        if ((BP_GRAVITY_JOINT_MASK & bit) && !fed) continue; /* paused: the count is held */
+        if ((BP_GRAVITY_JOINT_MASK & bit) && !fed) {
+            not_judged(c, j);
+            continue;
+        }
 #endif
+        c->idle[j] = 0;
         r = (float)load[j] - predicted(m, j, tau[j], vel[j]);
         out->residual[j] = r;
 #if BP_MUTANT_IS(160)

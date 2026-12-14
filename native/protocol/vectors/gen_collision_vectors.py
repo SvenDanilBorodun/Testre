@@ -228,6 +228,12 @@ def scenario_sequences():
     for v in (32, 33):
         new().add(vel=(0, 0, 0, v, 0, 0), extra=c2, count=6).add(extra=c2, missed=0x08, count=2) \
             .add(extra=c2, count=10)
+    # a pause is bounded like a joint's own missed replies (coordinator 2026-12-14): more than STALE paused cycles in
+    # a row restart the count. Joint 3 last read at 652 steps/s, then silent: two contacts 0.9 s apart stay two
+    fast = (0, 0, 652, 0, 0, 0)
+    new().add(vel=fast, extra=c2, count=10).add(missed=0x04, count=90).add(extra=c2, count=5)
+    for paused in (C.STALE, C.STALE + 1):
+        new().add(vel=fast, extra=c2, count=10).add(extra=c2, missed=0x04, count=paused).add(extra=c2, count=16)
     return seqs
 
 

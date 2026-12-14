@@ -1208,7 +1208,7 @@
     "f867df770c2df063",
     "7c08c32fee9b10d1",
     "0cecaa8cecbebf92",
-    "4be9d2d789714fb7",
+    "d88ece94e78cea9e",
     "2abdd4563603452d",
     "46196133c725de3c"
    ]
@@ -2847,6 +2847,13 @@
    "reason": "B16: native-tests timeout 60 min (coordinator 2026-12-14, owner-pre-approved CI validation edit)",
    "changes": [
     ".claude/rules/ci-guardrails.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "B16: a pause is bounded like a missed reply (coordinator 2026-12-14, verifier re-check MINOR 1)",
+   "changes": [
+    ".claude/rules/robot-activation-collision.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
    ]
   }
  ]

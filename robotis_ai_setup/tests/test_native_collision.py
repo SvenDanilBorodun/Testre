@@ -387,6 +387,9 @@ class DetectorVectors(unittest.TestCase):
         self.assertEqual(trips[39], (16, 2, 0), "after a reset a joint not yet seen is older than any")
         self.assertEqual(trips[40], (14, 2, 0), "joint 4 last read at the gate (32 steps/s): its position feeds")
         self.assertEqual(trips[41], (16, 2, 0), "last read beyond the gate (33): joint 2 pauses while it is stale")
+        self.assertEqual(trips[42], None, "two contacts 0.9 s apart, joint 3 silent between: the count restarted")
+        self.assertEqual(trips[43], (17, 2, 0), "STALE paused cycles in a row: the count held")
+        self.assertEqual(trips[44], (28, 2, 0), "one more: restarted at the last of them")
 
 
 class TheBoardsComparison(unittest.TestCase):
@@ -530,6 +533,26 @@ class Dropout(unittest.TestCase):
                 self.assertEqual(det.count[1], 6 if used else 5, "a pause holds the count")
         self.assertEqual(fast, (652, 2840), "1 rad/s and the goal-speed cap, in steps/s")
 
+    def test_a_pause_is_bounded_like_a_missed_reply(self):
+        # The verifier's case: a 10-cycle press, joint 3 (last read at 652 steps/s) silent for 90 cycles, a 5-cycle
+        # press. Joints 2–4 pause while joint 3's position is unusable, and more than STALE paused cycles in a row
+        # restart their count, the bound a joint's own missed replies have (coordinator's decision 2026-12-14): two
+        # short contacts 0.9 s apart are not one trip.
+        tau = ref.gravity_tau(ref.joint_angles(gcv.HOME_TICKS))
+        rest = [round(ref.predicted_load(ref.COMPILED, j, tau[j], 0)) for j in range(5)] + [0]
+        pressed = list(rest)
+        pressed[1] += 400
+        for silent, count_after in ((90, 0), (ref.STALE + 1, 0), (ref.STALE, 10)):
+            with self.subTest(silent_cycles=silent):
+                det = ref.Detector()
+                for _ in range(10):
+                    det.step(gcv.HOME_TICKS, (0, 0, 652, 0, 0, 0), pressed, (0,) * 6, 0x3F, 0)
+                for _ in range(silent):
+                    self.assertFalse(det.step(gcv.HOME_TICKS, (0,) * 6, pressed, (0,) * 6, 0x3F, 0x04).judged & 0x0A)
+                self.assertEqual(det.count[1], count_after, "more than STALE paused cycles restart, STALE hold")
+                trips = [det.step(gcv.HOME_TICKS, (0,) * 6, pressed, (0,) * 6, 0x3F, 0).trip for _ in range(5)]
+                self.assertEqual(any(trips), count_after + 5 >= DEBOUNCE)
+
     def test_the_monte_carlo(self):
         # Seeded, so exact: (median, 99th percentile) of the trip cycles of 2 000 trials per loss rate. The debounce is
         # never shortened (≥ 15 cycles = 150 ms in every trial).
@@ -572,6 +595,7 @@ class Mutants(unittest.TestCase):
         183: ("a reset leaves every joint's position fresh", "collision"),
         184: ("a pause on an old position restarts the count", "collision"),
         190: ("a stale position of a joint read beyond the gate still feeds the model", "collision"),
+        192: ("a pause on another joint's position never restarts the count", "collision"),
     }
 
     def test_the_unmutated_core_passes(self):
@@ -678,7 +702,7 @@ PURPOSES = ("program", "sync_glide", "recovery", "jog", "replay", "home", "rest"
 DROPOUT_LOSS_PCT = (1, 5, 10, 20)   # per servo and cycle, after the in-cycle retry (the verifier's Monte Carlo)
 DROPOUT_SOFTBOARD_TRIALS = 50
 # p % → (median, 99th percentile) of the trip cycles (10 ms each): Dropout.test_the_monte_carlo's seeded result
-DROPOUT_MONTE_CARLO = {1: (15, 16), 5: (16, 19), 10: (17, 20), 20: (19, 34)}
+DROPOUT_MONTE_CARLO = {1: (15, 16), 5: (16, 19), 10: (17, 20), 20: (19, 36)}
 
 
 def replayed_trip(states):

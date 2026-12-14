@@ -62,6 +62,27 @@ vi.mock('react-hot-toast', () => {
   fn.dismiss = vi.fn();
   return { __esModule: true, default: fn, useToasterStore: () => ({ toasts: [] }) };
 });
+// React's Scheduler posts each of its slices with the setImmediate it finds
+// when it loads (in this file nothing else calls it; act() uses the `timers`
+// module's own). This hoisted wrapper is in place before any import: it passes
+// every call through, and holds them while `slices.holdWhen()` is true, so a
+// test can make React's next slice late at will (openPlayerView's fence).
+const slices = vi.hoisted(() => {
+  const realSetImmediate = globalThis.setImmediate;
+  const s = { holdWhen: null, held: [] };
+  globalThis.setImmediate = (fn, ...args) => {
+    if (s.holdWhen && s.holdWhen()) {
+      s.held.push(() => fn(...args));
+      return undefined;
+    }
+    return realSetImmediate(fn, ...args);
+  };
+  s.release = () => {
+    s.holdWhen = null;
+    s.held.splice(0).forEach((run) => realSetImmediate(run));
+  };
+  return s;
+});
 
 const W = `${OWN}/omx_f_w`;
 let world;
@@ -102,14 +123,24 @@ afterEach(() => {
   delete HTMLVideoElement.prototype.requestVideoFrameCallback;
   delete HTMLVideoElement.prototype.cancelVideoFrameCallback;
   setRenderProbeForTests(false);
+  slices.release();
 });
 
 async function openPlayerView(storeOpts = {}) {
   const store = makeStore(storeOpts);
   store.dispatch(openPlayer(W));
-  const utils = render(wrap(store, <DatenPage />));
+  const ui = wrap(store, <DatenPage />);
+  const utils = render(ui);
   await screen.findByText(COPY.player.eyebrow);
   await waitFor(() => expect(document.querySelectorAll('.dat-ep-row').length).toBe(3));
+  // The commit that showed the rows still owes its passive effects (each
+  // tile's reset, the frame readout) until React's Scheduler runs its next
+  // slice, and on a loaded runner the 0 ms timer that ends Testing Library's
+  // waitFor fires first: a test then fired its clip error before the tile's
+  // reset, which put the failed clip back to loading for good (CI on PR #154).
+  // React flushes the effects a previous render owes before it starts a new
+  // one, and act() runs its own, so rendering again leaves nothing owed.
+  utils.rerender(ui);
   return { store, ...utils };
 }
 const frameText = () => document.querySelector('[data-frame]').textContent;
@@ -195,10 +226,7 @@ describe('the player (§F)', () => {
     await openPlayerView();
     const grip = document.querySelector('[data-camera="gripper"] video');
     fireEvent.error(grip);
-    // The tile learns the status from a fetch (classifyMedia); under a loaded CI runner that once took 1.1 s,
-    // past waitFor's 1 s default (CI at d212c6ff, and #66). The assertion is unchanged.
-    await waitFor(() => expect(document.querySelector('[data-camera="gripper"]').textContent).toContain(COPY.player.unplayable),
-      { timeout: 5000 });
+    await waitFor(() => expect(document.querySelector('[data-camera="gripper"]').textContent).toContain(COPY.player.unplayable));
     expect(document.querySelector('[data-camera="scene"] video')).not.toBeNull();
   });
 
@@ -206,10 +234,24 @@ describe('the player (§F)', () => {
     world.clip = () => ({ status: 500, code: 'internal' });
     await openPlayerView();
     fireEvent.error(document.querySelector('[data-camera="scene"] video'));
-    await waitFor(() => expect(document.querySelector('[data-camera="scene"]').textContent).toContain(COPY.player.loadFailed),
-      { timeout: 5000 });
+    await waitFor(() => expect(document.querySelector('[data-camera="scene"]').textContent).toContain(COPY.player.loadFailed));
     fireEvent.click(within(document.querySelector('[data-camera="scene"]')).getByText(COPY.player.retry));
     expect(document.querySelector('[data-camera="scene"] video')).not.toBeNull();
+  });
+
+  // CI's order, every time: React's slice that runs the effects of the commit
+  // that showed the rows is held until the clip's failure has been classified.
+  it('openPlayerView leaves no effect owed, even when React\'s next slice comes late', async () => {
+    world.clip = () => ({ status: 500, code: 'internal' });
+    slices.holdWhen = () => document.querySelectorAll('.dat-ep-row').length === 3;
+    await openPlayerView();
+    expect(slices.held.length).toBeGreaterThan(0); // the slice was really held: no vacuous pass
+    expect(frameText()).toBe('Bild 1 / 60');
+    fireEvent.error(sceneVideo());
+    // classifyMedia answers from the mocked fetch in microtasks; one timer turn lands it.
+    await new Promise((r) => { setTimeout(r, 0); });
+    slices.release();
+    await waitFor(() => expect(document.querySelector('[data-camera="scene"]').textContent).toContain(COPY.player.loadFailed));
   });
 
   it('the 3D twin is posed from the recording: follower state as the arm, leader action as a violet ghost', async () => {

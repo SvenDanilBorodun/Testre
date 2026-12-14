@@ -33,7 +33,7 @@
     "fcc59a7cf4da944f",
     "b8534ffe1f14dafb",
     "a4262198a78865dc",
-    "133445d0f05150c7",
+    "1e77c43a0b18fb7b",
     "31ad12eadd5c1734",
     "8fcfc7396d0585d2",
     "ce58adfe96fe7566",
@@ -356,7 +356,8 @@
     "d6eda760099ec272",
     "59c5c868c1f7949e",
     "9b6638313ccea587",
-    "5417246631f73fc9",
+    "5b6411a1b934a2ea",
+    "93ba99087f95a090",
     "3a20e0a998b8fe4c",
     "c0dfe8a5122e893b"
    ]
@@ -1556,10 +1557,11 @@
     "175ac9742fcc1e9c",
     "105d9c144102be7b",
     "bffe531637dd33ee",
-    "2e2a4da9e7c6fd06",
+    "8be5ba0e52a38331",
     "8ae9c0fe74bdb906",
     "a3f166b5ae87459e",
     "5c6928ab091796e1",
+    "21e2a9b6fa9f4226",
     "6dd2619882b385e0",
     "e2e9edcc1556d565",
     "7786c20b410cca7e",
@@ -2811,6 +2813,15 @@
    "reason": "2026-12-14: every runner label pinned (owner): ci-guardrails names ubuntu-26.04 for native-tests and docker-publish's amd64 leg, and gains the pinned-runner rule with its fence tests/test_ci_runner_labels.py",
    "changes": [
     ".claude/rules/ci-guardrails.md: 2 line(s) removed or changed, 3 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "2026-12-14: the weekly canary on the newest runner images (owner): ci-guardrails gains its rule and the handling of a red run, rule-6 counts eleven workflows and names it, the root's .github row names it",
+   "changes": [
+    ".claude/rules/ci-guardrails.md: 1 line(s) removed or changed, 2 added or changed (see git diff)",
+    ".claude/rules/rule-6-ci-cd-pipeline.md: 1 line(s) removed or changed, 2 added or changed (see git diff)",
+    "CLAUDE.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
    ]
   }
  ]

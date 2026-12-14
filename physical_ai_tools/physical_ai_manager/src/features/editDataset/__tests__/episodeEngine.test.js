@@ -131,6 +131,39 @@ describe('seek, step, end', () => {
     expect(engine.isPlaying()).toBe(true);
   });
 
+  it('play from the last frame, then a step before the restart landed: the step wins, nothing plays', async () => {
+    const { engine, vids } = setup();
+    engine.seekFrame(59);
+    engine.play();
+    engine.step(1);
+    await vi.advanceTimersByTimeAsync(SEEK_TIMEOUT_MS + 1);
+    expect(engine.isPlaying()).toBe(false);
+    expect(engine.getIdx()).toBe(1);
+    vids.forEach((v) => expect(v.play).not.toHaveBeenCalled());
+  });
+
+  it('play from the last frame, then play and pause before the restart landed: it stays paused', async () => {
+    const { engine } = setup();
+    engine.seekFrame(59);
+    engine.play();
+    engine.play();
+    expect(engine.isPlaying()).toBe(true);
+    engine.pause();
+    await vi.advanceTimersByTimeAsync(SEEK_TIMEOUT_MS + 1);
+    expect(engine.isPlaying()).toBe(false);
+  });
+
+  it('play from the last frame, then a new episode before the restart landed: the new episode does not start', async () => {
+    const { engine, vids } = setup();
+    engine.seekFrame(59);
+    engine.play();
+    engine.setEpisode({ fps: FPS, length: 90, keepPlaying: true });
+    await vi.advanceTimersByTimeAsync(SEEK_TIMEOUT_MS + 1);
+    vids[1].fire('loadeddata');
+    expect(engine.isPlaying()).toBe(false);
+    vids.forEach((v) => expect(v.play).not.toHaveBeenCalled());
+  });
+
   it('the speed is playbackRate on every video', () => {
     const { engine, vids } = setup();
     engine.setRate(0.25);

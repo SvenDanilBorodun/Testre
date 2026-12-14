@@ -6,6 +6,14 @@ For future sessions: do not stack new dated release narratives into `CLAUDE.md` 
 
 ## Dated stories (post-rewrite, newest-first)
 
+### 2026-12-13, release 2.41.12 (maintenance, `release/2.41`): a stopped camera or arm ends a cloud run; the false „liefert kein Bild"
+
+**What 2.41.12 is** (owner decisions 2026-12-13): 2.41.11 plus two fixes, because 2.41.11 was tagged and built but never advertised (no W6). 2.41.11's acceptance sheet carries over with the version changed, plus the rows the two fixes add.
+
+- **The stale-source rule (#143, Rule §2, owner-approved as proposed).** Cloud-Inferenz drove on from the cached last message of a camera or the follower that had stopped delivering. Now a source counts as delivering only with a NEW header stamp: after 0.5 s without one the run holds, and after 2 s it ends with the German sentence naming the source. Time lost to late ticks is subtracted, so a process stall never blames a source that is delivering. Recording's own stopped-source rule had the same race (9 of 44 false stops measured under the old rule) and now uses the same bookkeeping.
+- **The false „liefert kein Bild" (#144, the owner's field report).** Roboter Studio's calibration tab said the camera delivered nothing while it worked; switching to Inferenz and back cleared it. Root cause: every reconnect makes a new `ROSLIB.Ros`, and topics stayed bound to the dead one. Now one factory, `hooks/useRosTopic.js`, makes every topic and follows the link. In the same fix: the Blockly canvas mounts the latest content (no lost edits), the mat check asks again only while unknown or when the camera starts streaming, and the server reads a silent camera owner as closed after 6 s.
+- **Not in it yet:** F3 (the OMX activation gripper sign) waits for the owner's rig check BC-1. Nothing of 2.41.12 has run on a robot; the acceptance sheet lists what the hardware test must show before W6.
+
 ### 2026-12-11, release 2.41.11 (maintenance, `release/2.41`): the data-pipeline review's fleet fixes
 
 **The version number.** 2.41.10 was tagged on `c9e67973` (2026-12-12) but its release run stopped at version-preflight: the release-mode step ended silently under GitHub's `bash -e` for every commit not on `main` (fixed in #126/#127). Nothing was built, uploaded or advertised; the tag is protected (`protect-release-tags`) and cannot move, so the same content ships as 2.41.11 (owner decision 2026-12-12).

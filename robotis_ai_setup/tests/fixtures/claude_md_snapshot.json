@@ -351,7 +351,7 @@
     "76c29ee1582debb4",
     "803248a1e662279d",
     "df0f2051da897aa9",
-    "cafd0fc283ce2e54",
+    "60d711e10a50e8f6",
     "ae7910ea760ed54a",
     "25b754a5dd50bdd3",
     "d6eda760099ec272",
@@ -825,6 +825,7 @@
     "physical_ai_tools/physical_ai_server/physical_ai_server/ros_shutdown.py",
     "physical_ai_tools/physical_ai_server/physical_ai_server/workflow/studio_camera.py",
     "native/tests/platform_skips.json",
+    ".github/scripts/record_fsm_smoke.py",
     "native/packaging/import_roots.py",
     "native/protocol/reference_paths.py",
     "native/packaging/make_dev_venv.sh",
@@ -858,7 +859,7 @@
     "3478a839e7340127",
     "08a2f0de0104c431",
     "aa1fda51d5cc80f6",
-    "8564a6ac10f71712",
+    "d9ca14546b290e93",
     "85061a36aae99aee",
     "ca3cc4cbaa946222",
     "97027acb4cc2396d",
@@ -1231,7 +1232,7 @@
     "b9375fead2de714f",
     "18782945ff8661eb",
     "ce71baf5ed050928",
-    "69ab6c2488061054",
+    "4ae5b83329bacfce",
     "4db5cfaa363c44ab",
     "bebfa2e3db1418ea",
     "b44084230b3bc9c3"
@@ -1573,7 +1574,7 @@
     "efd467218bce5092",
     "105d9c144102be7b",
     "92046fcb69f8478d",
-    "f7af9320a0a6e2a2",
+    "5c7448d8c8d47b02",
     "005a78ecae833b80",
     "d0410f488cf2d942",
     "ab6f80febbbd9fbb",
@@ -1620,7 +1621,9 @@
     "robotis_ai_setup/tests/test_python_hash_locks.py"
    ],
    "mentions": [
-    "physical_ai_tools/physical_ai_server/test/test_chunk_engine_parity.py"
+    "physical_ai_tools/physical_ai_server/test/test_chunk_engine_parity.py",
+    "native/engine/edubotics_robot/bootstrap.py",
+    "native/engine/edubotics_proc/spawn.py"
    ],
    "lines": [
     "74f9c9b2c9a51483",
@@ -1631,6 +1634,7 @@
     "8ae9c0fe74bdb906",
     "d25690bac12fe9bf",
     "48aa124e08efef75",
+    "6c406a11a79c7fe3",
     "6dd2619882b385e0",
     "e2e9edcc1556d565",
     "7786c20b410cca7e",
@@ -3019,6 +3023,19 @@
     ".claude/rules/native-engine.md: 5 line(s) removed or changed, 12 added or changed (see git diff)",
     ".claude/rules/rule-6-ci-cd-pipeline.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
     "CLAUDE.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "spec C C4-05b: the recorder and Daten smokes run on the native stack (rule-6 native-proof sub-bullet; ci-guardrails, recording-session, native-engine and rule-5 name the native mode; mentions for bootstrap.py, spawn.py and the recorder smoke)",
+   "changes": [
+    ".claude/rules/ci-guardrails.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+    ".claude/rules/native-engine.md: mentions added ['.github/scripts/record_fsm_smoke.py']",
+    ".claude/rules/native-engine.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+    ".claude/rules/recording-session.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+    ".claude/rules/rule-5-lerobot-pins.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+    ".claude/rules/rule-6-ci-cd-pipeline.md: mentions added ['native/engine/edubotics_robot/bootstrap.py', 'native/engine/edubotics_proc/spawn.py']",
+    ".claude/rules/rule-6-ci-cd-pipeline.md: 0 line(s) removed or changed, 1 added or changed (see git diff)"
    ]
   }
  ]

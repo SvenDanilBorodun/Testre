@@ -6,6 +6,13 @@ For future sessions: do not stack new dated release narratives into `CLAUDE.md` 
 
 ## Dated stories (post-rewrite, newest-first)
 
+### 2026-12-14: the Daten download cleaner removes only the worker's own tmp, through the handle the worker took
+
+- **Why.** A once-only failure of `test_a_cleaner_from_download_a_never_removes_download_bs_tmp` (macOS, whole server run) was the test's own fixed sleep, but its analysis found the product race behind it: VA-06's cleaner noted which directory the tmp was only once it ran, after the worker had ended and its stage lock was gone, so a cleaner the scheduler stalled until the next download of the same dataset had made its tmp anew took that tmp for the worker's. With the cleaner stopped by SIGSTOP and the product unchanged, it removed a real `keep` worker's verified copy (6 of 6) and, with a killed sync stage, made `hub_sync.recover` promote that stage's record onto the old copy and drop its crash marker (9 of 9).
+- **What.** `hub_sync.download` makes the tmp under the stage lock and hands it to `on_tmp`; the worker's `_claim_tmp` keeps a handle on that directory, and the cleaner inherits it (`pass_fds`) and empties the directory through it (`dir_fd`), under the lock and only while it is still at the path. The tests wait for the cleaner itself, never a sleep; two scratch harnesses became the regression tests.
+- **Why a handle and not the recorded device and inode.** On ext4 and overlayfs `rmtree` then `mkdir` gave the new directory the old (dev, ino) 50 of 50 times; with a handle open, 0 of 50. A (dev, ino) mutant passed every test on macOS (APFS never reuses an inode number) and failed both regression tests in a Linux container.
+- **Open.** `release/2.41` (the 2.41.12 fleet) still carries the old cleaner (its four Daten files equal `main` before the fix); the Windows port (C5-05) has no `pass_fds` or `dir_fd` and must carry the handle another way (`docs/KNOWN-ISSUES.md`).
+
 ### 2026-12-13: CLAUDE.md split into a root file and path-scoped rules
 
 - **Why.** `CLAUDE.md` had grown to 741,896 bytes (about 300,000 tokens). Claude Code loads it into every session and every subagent (Explore, Plan and web-fetch excepted) and carries it through every step, which made it the largest single cost of the owner's weekly usage.

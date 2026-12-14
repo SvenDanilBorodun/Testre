@@ -704,7 +704,7 @@ def _link_base_videos(api, repo, base, root, keep_dir, bdir, token):
 
 def download(api, repo, revision, target, *, mode, robot_type=None, display_name=None, progress=None,
              meta_digest=None, token=None, disk_floor=DISK_START_FLOOR_BYTES, after_check=None,
-             on_total=None, before_swap=None):
+             on_total=None, before_swap=None, on_tmp=None):
     """The ONE dataset download. ``mode``: the page's ``new`` | ``replace`` |
     ``copy``; the recorder's ``sync`` (D14 „newer", D7 „exists":
     replace-or-create, record written); „Beide behalten"'s ``keep`` (the hub copy
@@ -717,7 +717,9 @@ def download(api, repo, revision, target, *, mode, robot_type=None, display_name
     made with ``token``. ``after_check(tmp)`` (tests) runs after the check;
     ``on_total(bytes)`` once the size is known; ``before_swap()`` right before
     the swap of a swapping mode (the worker's exit guard: a token watch that
-    fires then waits for the swap instead of removing a tmp mid-rename).
+    fires then waits for the swap instead of removing a tmp mid-rename);
+    ``on_tmp(tmp)`` right after this stage made its tmp, under the dataset's lock
+    (the worker's claim on that directory, VA-06).
 
     Returns ``{'revision', 'dir', 'files', 'trees', 'private', 'fetched'}`` (+
     ``'no_base': True`` for a base the hub no longer has). Raises ``Refused``
@@ -766,6 +768,9 @@ def download(api, repo, revision, target, *, mode, robot_type=None, display_name
         if on_total is not None:
             on_total(need)
         shutil.rmtree(tmp, ignore_errors=True)
+        tmp.mkdir(exist_ok=True)
+        if on_tmp is not None:
+            on_tmp(tmp)
         listing = _listing(api, repo, revision, allow)
         snapshot_download(repo, repo_type='dataset', revision=revision, local_dir=str(tmp),
                           allow_patterns=['data/**', 'meta/**'] if allow else None, token=token)

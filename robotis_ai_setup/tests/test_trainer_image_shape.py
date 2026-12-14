@@ -213,7 +213,7 @@ class TrainerImageWorkflow(unittest.TestCase):
     def test_permissions_runner_timeout(self):
         self.assertEqual(self.doc["permissions"], {})
         self.assertEqual(self.job["permissions"], {"contents": "read", "packages": "write"})
-        self.assertEqual(self.job["runs-on"], "ubuntu-latest")
+        self.assertEqual(self.job["runs-on"], "ubuntu-26.04")
         # 90: at least twice the 19.8-min job measured with the CPU smoke and the resume proof (2026-12-11).
         self.assertEqual(self.job["timeout-minutes"], 90)
 

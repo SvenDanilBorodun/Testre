@@ -26,7 +26,7 @@ permissions:
 
 jobs:
   python-tests:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     # 45: measured p50 12.8 / p90 18.0 / max 20.2 min on 4-vCPU public runners
     # (Sept–Nov 2026). A private repository's runners have 2 vCPU / 8 GB and the
     # pytest suites are CPU-bound, so 25 would cut a slow run short.
@@ -169,7 +169,7 @@ jobs:
 
       - name: Orange Pi agent unit tests (Phase 2 host-side lifecycle)
         # Cross-platform — every subprocess/docker/socket/HTTP call is
-        # mocked (deps-free), so this runs on the same ubuntu-latest runner
+        # mocked (deps-free), so this runs on the same ubuntu-26.04 runner
         # as the rest. Covers the pi_agent port of the GUI config-generator
         # + docker-manager (ARM64 digest pre-check, targeted robot-tier
         # lifecycle, no-`compose down` rule) and the management HTTP API
@@ -238,7 +238,7 @@ jobs:
             || { echo "::error::test_pi_firewall_netns.py ran no test"; exit 1; }
 
   shell-lint:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -267,7 +267,7 @@ jobs:
     # WITHOUT a version bump would therefore never install on upgrades —
     # the inverse failure of the silent-volume-wipe bug the gate fixed.
     # Fail any change under wsl_rootfs/ that doesn't touch ROOTFS_VERSION.
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -327,7 +327,7 @@ jobs:
     # comment fix is how a guard earns a reputation for being worth routing
     # around. The diff below is filtered to added/removed lines that are
     # neither blank nor pure `#` comments.
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -445,7 +445,7 @@ jobs:
     # PowerShell 7.x (pwsh) defaults to UTF-8 even without BOM, but we cannot
     # assume pwsh on student PCs — they run the bundled Windows PowerShell.
     # Enforce BOM here so the regression cannot recur.
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -486,7 +486,7 @@ jobs:
     # pattern is EAP=Continue + explicit $LASTEXITCODE checks (verify_system.ps1).
     # This guard rejects any .ps1 that pairs a file-level EAP=Stop with a native
     # wsl/docker call whose stderr is captured. Static text lint → Linux, no Win rig.
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -515,7 +515,7 @@ jobs:
     # (the true-positive each was written for). A guard that only ever runs
     # against a green tree is not tested — ps_cleanup_exit_guard silently could
     # not catch its own documented regression for exactly that reason.
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -536,7 +536,7 @@ jobs:
         run: python3 .github/scripts/ps_temp_path_normalize_lint.py
 
   compose-validate:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -706,7 +706,7 @@ jobs:
     # rather than a release-time copy because the versions.env precedent shows
     # generated files are easy to forget and impossible for a source reader to
     # see. `cmp` is what makes the duplication safe.
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -786,7 +786,7 @@ jobs:
     # satisfies this job (it is in the union) AND compose-env-parity (absent
     # from student and opi alike, so they agree). Such a key reaches neither
     # Windows nor the Pi. Nothing today is in that state.
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -869,7 +869,7 @@ jobs:
     # one legitimate value divergence exists and must stay (the opi compose
     # pins EDUBOTICS_CAMERA_SOURCE=usb_cam where the student compose
     # interpolates).
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -879,7 +879,7 @@ jobs:
         run: python3 .github/scripts/compose_env_parity.py
 
   overlay-guard:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -1004,7 +1004,7 @@ jobs:
     # Secret.from_name(...) are deferred references that don't reach
     # the Modal API until deploy time. We install the SDK from PyPI
     # and verify the modules import cleanly.
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -1106,7 +1106,7 @@ jobs:
     # --path-as-root .` build does — with only physical_ai_manager/ as
     # the build context — so any path-scope regression surfaces in CI
     # instead of as a failed Railway deploy.
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -1192,7 +1192,7 @@ jobs:
     # blank page. Build the manager image with placeholder secrets and
     # assert those exact strings made it into main.*.js — if they didn't,
     # Webpack didn't see the env vars and the image is broken.
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -1251,7 +1251,7 @@ jobs:
     # arch-independent (node:22 and nginx:alpine are multi-arch), so
     # validating on the native amd64 runner avoids QEMU for no coverage
     # loss — the real arm64 build is exercised by docker-publish's opi leg.
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -1318,7 +1318,7 @@ jobs:
     # the allowlist from STATEMENT_HANDLERS + VALUE_EVALUATORS keys
     # (handlers/__init__.py), HAT_BLOCK_TYPES (interpreter.py), and
     # the static set of Blockly built-ins the interpreter dispatches.
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -1420,7 +1420,7 @@ jobs:
     # exactly one --- separator per srv, every file listed in
     # CMakeLists.txt. No actual rosidl run (requires the full ROS
     # toolchain) but the file-level invariants catch typos.
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -1459,7 +1459,7 @@ jobs:
           PY
 
   nginx-validate:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -1533,7 +1533,7 @@ jobs:
     # error_message= strings for English + transliterations — the
     # surface the grep step never covered (which is how auth.py shipped
     # English until 788287e and main.py's 429 detail until today).
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -1594,7 +1594,7 @@ jobs:
     # storage policy for one, any public bucket, and any default privilege that
     # grants a request role or PUBLIC anything. --teeth-before also runs the
     # check right before 057 and requires it to FAIL there.
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 15
     services:
       postgres:
@@ -1631,7 +1631,7 @@ jobs:
     # write` (a Dependabot bump of requirements.txt included) stays red until
     # its lock is regenerated in the same change. uv itself comes from its own
     # hash-locked file.
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -1657,7 +1657,7 @@ jobs:
     # the names already diverge (MOVE_TO_NEXT vs NEXT share int 4), and
     # until this job nothing asserted the ints agree. leLab-comparison
     # finding (2026-06-07): the getattr scar had no guardrail.
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -1675,7 +1675,7 @@ jobs:
     # Known-benign historical hits are fingerprinted in .gitleaksignore
     # (an expired GitHub presigned URL in the old vendored lerobot README
     # + one generic-api-key false positive in a deleted doc).
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -1706,7 +1706,7 @@ jobs:
     # eslintConfig extends the config, so `npx eslint` resolves after npm ci.
     # BLOCKING from day one: the pre-existing backlog (19 problems) was
     # fixed in the same PR that added this job.
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -1741,7 +1741,7 @@ jobs:
     #
     # 20: measured p90 4.4 / max 4.7 min on 4-vCPU public runners; vitest's
     # worker pool follows the core count, and private runners have 2 vCPU.
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -1767,7 +1767,7 @@ jobs:
     # the one accepted deviation (release.yml secrets:inherit to its five
     # same-repo callees). Gate at LOW so the suite stays at today's
     # zero-findings baseline.
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -1790,7 +1790,7 @@ jobs:
     # the two parts to every module once. A branch without native modules passes the part
     # with a notice (release/2.41's own ci.yml has no such job). At the end of the file:
     # tests/test_pi_firewall_netns.py reads python-tests as the text up to shell-lint.
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     # 40: these modules took ~16 min on the 4-vCPU public runner (PR #106's 26.6-min step
     # minus main's ~10.5) and 292 s on an Apple M-series; 2.5x. One process runs them, so a
     # 2-vCPU private runner costs little more.
@@ -1800,7 +1800,7 @@ jobs:
       # acceptance 1); exactly 1 makes one that is not fail.
       EDUBOTICS_REQUIRE_EXACT_RAIL_FIXTURE: "1"
       # test_native_spikes_sandbox.py's Java write probe needs a JDK >= 17
-      # ($JAVA_HOME_21_X64 on ubuntu-latest); exactly 1 makes a lost JDK fail
+      # ($JAVA_HOME_21_X64 on ubuntu-26.04); exactly 1 makes a lost JDK fail
       # instead of skipping, as in python-tests (owner, 2026-12-12).
       EDUBOTICS_REQUIRE_JAVAC: "1"
     steps:

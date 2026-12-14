@@ -158,7 +158,7 @@ jobs:
   # == 'success', so a skipped W2 cascades the skip through the rest.
   version-preflight:
     name: Preflight. Assert tag == VERSION file
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 5
     # Inline job (not a `uses:` callee), so the caller-permissions-superset rule
     # does not apply — it just needs contents: read to check out and read VERSION.
@@ -462,7 +462,7 @@ jobs:
     # SA-13 (2026-11-13): the production environment's required reviewers
     # approve this job before it runs (docs/deploy/DEPLOY.md, section 0).
     environment: production
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions: {}  # talks only to Railway via RAILWAY_TOKEN
     # RAILWAY_TOKEN is set on the steps that call `railway`, never on the job:
@@ -592,7 +592,7 @@ jobs:
     name: W5b. Build + attach pi-agent tarball
     needs: [installer]
     if: always() && needs.installer.result == 'success' && startsWith(github.ref, 'refs/tags/v')
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
       contents: write  # softprops/action-gh-release: attach the tarball asset
@@ -967,7 +967,7 @@ jobs:
     name: Next. Test the .exe and Pi tarball, then run W6 by hand
     needs: [version-preflight, installer, pi-agent-tarball]
     if: always() && needs.installer.result == 'success' && startsWith(github.ref, 'refs/tags/v')
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 2
     permissions: {}
     steps:
@@ -1012,7 +1012,7 @@ jobs:
       && needs.version-preflight.result == 'success'
       && needs.version-preflight.outputs.client_build == 'false'
       && needs.teacher-web.result == 'success'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 2
     permissions: {}
     steps:

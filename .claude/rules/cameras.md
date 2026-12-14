@@ -37,6 +37,9 @@ paths:
   - "robotis_ai_setup/tests/test_scene_provenance_lockstep.py"
   - "robotis_ai_setup/tests/test_scene_split.py"
   - "robotis_ai_setup/tests/test_scene_split_twin_lockstep.py"
+# Named in this rule but governed by another one: no load from these.
+mentions:
+  - "native/engine/compat_ros/rclpy/executors.py"
 ---
 
 # cameras

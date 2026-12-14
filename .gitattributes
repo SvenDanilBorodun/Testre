@@ -38,6 +38,12 @@ physical_ai_tools/physical_ai_manager/src/components/Workshop/code/robot_api*.js
 physical_ai_tools/physical_ai_manager/public/omx-urdf/omx_f.urdf                    text eol=lf
 physical_ai_tools/physical_ai_manager/public/v1-urdf/v1.urdf                        text eol=lf
 physical_ai_tools/physical_ai_server/physical_ai_server/workflow/arm_cells.py        text eol=lf
+# The four rclpy 7.1.4 files spec C's engine vendors byte for byte (C4-04, IDEA-C1 condition a):
+# native/tests/test_vendored_scheduler.py holds their sha256 to the reference image's on every leg.
+native/engine/compat_ros/rclpy/executors.py         text eol=lf
+native/engine/compat_ros/rclpy/callback_groups.py   text eol=lf
+native/engine/compat_ros/rclpy/task.py              text eol=lf
+native/engine/compat_ros/rclpy/waitable.py          text eol=lf
 
 # PowerShell scripts on Windows should stay CRLF or UTF-8+BOM (the scripts
 # are explicitly saved with BOM to survive Windows PowerShell 5.1 parsing).

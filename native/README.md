@@ -16,6 +16,7 @@ the runner has none (review CI-20).
 | `devboard/` | Simulated hardware for development and CI: the soft board, the servo bus, the PC's USB ports ([README](devboard/README.md)) | never |
 | `bench/` | The owner's bench scripts and their records ([README](bench/README.md)) | never |
 | `spikes/` | What Windows must do, measured as a standard user ([README](spikes/README.md)) | never |
+| `engine/` | Spec C's robot-tier engine: `edubotics_idl` (messages built from the IDL text, C4-03), `compat_ros` (the ROS import names: the message packages and `rclpy`, whose scheduler is rclpy 7.1.4's own four files), `edubotics_runtime` (the thin layer beneath them, C4-04), `edubotics_proc` (process helpers: `win_timing`), `edubotics_sources.py` (today's files the engine imports); the invariants are `.claude/rules/native-engine.md` | in the app |
 | `packaging/` | Spec C's Python stack (C4-01): `python.pin` (the python-build-standalone base), the hash locks, `stage_base.ps1`, `make_dev_venv.sh` | the base and the locked sites |
 | `ci/` | Spec C's proof workflow `.github/workflows/native-proof.yml`: the Windows leg's scripts ([README](ci/README.md)) | never |
 | `tests/` | Fixtures and their tools (spec B's tests are under `robotis_ai_setup/tests/`), and spec C's pytest root on the native stack | never |
@@ -80,6 +81,9 @@ the arm link's rail is held to; `tools/make_rail_fixture.py --write | --check` w
 Spec C's tests are a pytest root of their own (C4-01): `native/tests/test_*.py`, each marked
 `depsfree` (any interpreter; `robotis_ai_setup/tests/test_depsfree_native_suite.py` runs them in
 CI's `python-tests`), `stack` (the native locks installed), `windows` or `linux` (one leg only).
+The compatibility runtime is proven against real rclpy (C4-04): `differential/scenarios/*.py` run under the runtime
+(`test_differential.py`) and were recorded from the reference image (`differential/record_reference.sh`, never a
+pull, into `fixtures/rclpy_reference/`); `test_reference_drift.py` re-records when `EDUBOTICS_REFERENCE_CHECK=1`.
 `platform_skips.json` is the server suite's platform-skip registry: what cannot pass on a native
 platform yet, each entry with its reason and the package that closes it. The server suite's
 conftest applies it only under `EDUBOTICS_NATIVE_STACK=1`, which both legs of

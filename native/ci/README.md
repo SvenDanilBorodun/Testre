@@ -88,3 +88,10 @@ recorder and Daten smokes on the native stack, about 6 minutes on each leg (C4-0
 code end-to-end smoke as a standard user, about 4 on the Windows leg (C6-04); the reference
 re-check, about 10 on the Linux leg and only when its files change (C4-04). Each of those
 packages writes its measured minutes here.
+
+C4-04, measured on the same workstation (2026-12-14, the reference image already local, its amd64 code
+emulated): `native/tests/test_differential.py` (30 scenarios under the runtime) 37 s, the whole of `native/tests`
+88 s; `record_reference.sh` (every scenario, `rclpy_api.json` and r20 in the image) 66 s, and
+`test_reference_drift.py` with `EDUBOTICS_REFERENCE_CHECK=1`, which records the same into a temporary directory,
+65 s. The pull of the 7.2 GB image before it, the bulk of the re-check on a runner, is not measured yet: the
+first proof run with `EDUBOTICS_REFERENCE_CHECK=1` measures it and replaces this sentence.

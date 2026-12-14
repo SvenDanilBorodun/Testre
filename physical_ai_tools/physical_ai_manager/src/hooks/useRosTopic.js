@@ -32,11 +32,18 @@ import ROSLIB from 'roslib';
 import rosConnectionManager from '../utils/rosConnectionManager';
 import { subscribeRosConnectionGeneration } from '../utils/rosConnectionGeneration';
 
+// The roslib Topic options the factory forwards. Any other key is refused at the
+// call, in every build, never dropped: a dropped option (`compression`, `latch`)
+// would subscribe differently than its caller wrote, and nothing would say so.
+// src/hooks/__tests__/rosTopicTypes.test.js holds every call's keys to this list.
+export const TOPIC_OPTION_KEYS = Object.freeze(['throttle_rate', 'queue_length']);
+
 /**
  * Subscribe `name` (`messageType`) on the rosbridge at `url` until `stop()`,
  * on the connection open now and on every later one the manager opens.
  * `options` carries the two roslib Topic options this app sets,
- * `throttle_rate` and `queue_length`; the Topic is built from named keys,
+ * `throttle_rate` and `queue_length` (TOPIC_OPTION_KEYS; any other key throws
+ * a TypeError before anything is subscribed); the Topic is built from named keys,
  * never a spread, so the wire inventory (src/__tests__/wireInventory.test.js)
  * reads the one name it gets. `onMessage(msg)` hears only the connection the
  * subscription is on; `onSubscribed()`, when given, is called each time the
@@ -47,6 +54,11 @@ import { subscribeRosConnectionGeneration } from '../utils/rosConnectionGenerati
  *   manager opens subscribes it).
  */
 export function subscribeRosTopic(url, name, messageType, options, onMessage, onSubscribed) {
+  const unsupported = Object.keys(options || {}).filter((key) => !TOPIC_OPTION_KEYS.includes(key));
+  if (unsupported.length) {
+    throw new TypeError(`subscribeRosTopic: unsupported Topic option(s) ${unsupported.join(', ')}; `
+      + `only ${TOPIC_OPTION_KEYS.join(' and ')} are forwarded`);
+  }
   const { throttle_rate: throttleRate, queue_length: queueLength } = options || {};
   let stopped = false;
   let topic = null;

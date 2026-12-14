@@ -9,8 +9,9 @@
 // an older attempt still waiting for its connection makes no topic; only the
 // current topic delivers; a new link drops the old topic; stop() ends the
 // listening and every delivery; a change of options re-subscribes; the Topic
-// gets the two options the app sets by name; and the factory itself is the
-// only code that asks for the connection.
+// gets the two options the app sets by name, and any other option is refused
+// at the call; and the factory itself is the only code that asks for the
+// connection.
 
 import { act, renderHook } from '@testing-library/react';
 
@@ -85,6 +86,14 @@ test('the Topic gets exactly the name, the type and the two options the app sets
     ros: { id: 'one' }, name: '/x', messageType: 'std_msgs/msg/String', throttle_rate: 500, queue_length: 1,
   });
   stop();
+});
+
+test('an option the factory does not forward is refused at the call, never dropped', () => {
+  expect(() => subscribeRosTopic(URL, '/x', 'std_msgs/msg/String', { throttle_rate: 500, compression: 'cbor' },
+    () => {})).toThrow('subscribeRosTopic: unsupported Topic option(s) compression; only throttle_rate and '
+    + 'queue_length are forwarded');
+  expect(mockLink.asks).toHaveLength(0);
+  expect(mockTopics).toHaveLength(0);
 });
 
 test('stop() ends the listening to new links and every delivery', async () => {

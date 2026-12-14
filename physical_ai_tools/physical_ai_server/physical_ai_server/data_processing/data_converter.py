@@ -22,7 +22,6 @@ from typing import Any, Dict, List
 
 from builtin_interfaces.msg import Duration
 import cv2
-from cv_bridge import CvBridge
 from geometry_msgs.msg import Twist
 from nav_msgs.msg import Odometry
 import numpy as np
@@ -43,7 +42,6 @@ def next_row_enabled() -> bool:
 class DataConverter:
 
     def __init__(self):
-        self._image_converter = CvBridge()  # Image converter using CVBridge
         self._joint_converter = None  # Joint data converter
         # The inference rail message (F9, see tensor_array2joint_msgs): one
         # frame period between an action and the plan's next row, set from
@@ -75,18 +73,28 @@ class DataConverter:
             self,
             msg: CompressedImage,
             desired_encoding: str = 'bgr8') -> np.ndarray:
-        # Audit F5: 'passthrough' returned whatever cv_bridge decoded,
-        # then callers (data_manager.convert_msgs_to_raw_datas) ran an
-        # unconditional BGR2RGB swap on the result. usb_cam MJPEG
-        # happens to decode BGR today so it works — but any future
-        # driver/kernel returning a non-BGR decode would silently
-        # mis-train. 'bgr8' makes cv_bridge raise on a mismatch.
+        # Audit F5: 'passthrough' returned whatever the decoder made, then
+        # callers (data_manager.convert_msgs_to_raw_datas) ran an
+        # unconditional BGR2RGB swap on the result; the colour order is
+        # always named, and any other encoding is refused.
+        #
+        # Spec C, C4-05 (Appendix 1 R21): the decode of
+        # inference/chunk_engine.decode_jpeg_rgb (the cloud's), without its
+        # size check, in place of cv_bridge's rgb8 (no cv_bridge in the native
+        # engine). IMREAD_IGNORE_ORIENTATION: cv_bridge decoded with
+        # IMREAD_UNCHANGED, which ignores an EXIF orientation, so a tag never
+        # turns or mirrors a recorded picture (question 19's goldens, held
+        # bit for bit by native/tests/test_decode_parity.py).
         try:
-            cv_image = self._image_converter.compressed_imgmsg_to_cv2(
-                    msg,
-                    desired_encoding=desired_encoding)
+            if desired_encoding not in ('bgr8', 'rgb8'):
+                raise ValueError(f'unsupported encoding {desired_encoding!r}')
+            cv_image = cv2.imdecode(
+                    np.frombuffer(msg.data, dtype=np.uint8),
+                    cv2.IMREAD_COLOR | cv2.IMREAD_IGNORE_ORIENTATION)
             if cv_image is None:
-                raise RuntimeError('cv_bridge returned None')
+                raise RuntimeError('the image could not be decoded')
+            if desired_encoding == 'rgb8':
+                cv_image = cv2.cvtColor(cv_image, cv2.COLOR_BGR2RGB)
             if cv_image.dtype == np.uint16:
                 cv_image = cv2.normalize(
                         cv_image,

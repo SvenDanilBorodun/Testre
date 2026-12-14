@@ -14,6 +14,12 @@ a record never raises into its caller and never blocks it. It queues at most ``Q
 not fit while ``stderr`` is not read is dropped, counted and reported as ONE line once the writer has drained
 the queue (a flood that goes on while it drains adds to that one count). Where a line goes after that (the
 rotating log, the German Protokoll) is the parent's business (Appendix 4 B1.3).
+
+The writer is a daemon thread, so what it has not written when the interpreter ends is lost (measured: of 10
+lines logged just before a normal exit, 1 reached ``stderr``). ``pending()`` counts the lines emitted and not yet
+written, the overflow report included; the robot tier waits for it to reach 0 before it exits
+(``edubotics_robot.__main__``). Nothing here waits for it: the runtime's only pacing wait is the deadline
+thread's (R11).
 """
 
 from __future__ import annotations
@@ -33,13 +39,22 @@ class _Sink:
         self._lines: queue.Queue = queue.Queue(maxsize=QUEUE_LINES)
         self._lock = threading.Lock()
         self._dropped = 0
+        self._pending = 0
         self._writer = None
 
+    def pending(self) -> int:
+        """Lines emitted and not yet written (0 once the writer has drained the queue and reported an overflow)."""
+        with self._lock:
+            return self._pending
+
     def emit(self, line: str) -> None:
+        with self._lock:
+            self._pending += 1
         try:
             self._lines.put_nowait(line)
         except queue.Full:
             with self._lock:
+                self._pending -= 1
                 self._dropped += 1
         if self._writer is None:
             with self._lock:
@@ -51,12 +66,13 @@ class _Sink:
         while True:
             line = self._lines.get()
             self._put(line)
-            if not self._lines.empty():
-                continue                 # report what was dropped once, when the queue has drained
+            if self._lines.empty():      # report what was dropped once, when the queue has drained
+                with self._lock:
+                    dropped, self._dropped = self._dropped, 0
+                if dropped:
+                    self._put(f"[WARN] [{OVERFLOW_LOGGER}]: {dropped} log lines were dropped while stderr was not read")
             with self._lock:
-                dropped, self._dropped = self._dropped, 0
-            if dropped:
-                self._put(f"[WARN] [{OVERFLOW_LOGGER}]: {dropped} log lines were dropped while stderr was not read")
+                self._pending -= 1
 
     @staticmethod
     def _put(line: str) -> None:

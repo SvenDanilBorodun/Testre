@@ -6,10 +6,11 @@
 
 ``native/engine/compat_ros`` serves the ROS import names (``rclpy`` and the message packages); on a ROS image it
 would shadow the real rclpy. Only ``edubotics_robot.bootstrap.install()`` (C4-05) puts it on ``sys.path``: no
-``.pth`` names it, no workflow sets a PYTHONPATH with it, no ``conftest.py`` sits at the repository root, and no
-module of ``native/engine`` adds it. A fresh interpreter with only the server package on its path cannot import
-``rclpy``. And neither ``build-images.sh``'s staging nor ``image_source_parity.sh`` names ``native/``, so the shim
-never reaches a ROS image (both files are only READ here).
+``.pth`` names it, no workflow sets a PYTHONPATH with it, no ``conftest.py`` sits at the repository root, no module
+of ``native/engine`` but ``bootstrap.py`` names it in code, and no function of ``native/engine`` but
+``bootstrap.install`` changes ``sys.path`` at all. A fresh interpreter with only the server package on its path
+cannot import ``rclpy``. And neither ``build-images.sh``'s staging nor ``image_source_parity.sh`` names ``native/``,
+so the shim never reaches a ROS image (both files are only READ here).
 """
 
 from __future__ import annotations
@@ -28,6 +29,7 @@ sys.path.insert(0, str(REPO / "native" / "protocol"))
 import reference_paths  # noqa: E402
 
 ENGINE = REPO / "native" / "engine"
+BOOTSTRAP = ENGINE / "edubotics_robot" / "bootstrap.py"
 BUILD_IMAGES = REPO / "robotis_ai_setup" / "docker" / "build-images.sh"
 IMAGE_PARITY = REPO / ".github" / "scripts" / "image_source_parity.sh"
 CHILD_TIMEOUT_S = 120   # an interpreter start measured 0.05 s on a workstation
@@ -77,7 +79,48 @@ def test_nothing_but_the_bootstrap_puts_the_shim_on_the_path():
                 docstrings = {id(n.body[0].value) for n in ast.walk(tree)
                               if isinstance(n, (ast.Module, ast.ClassDef, ast.FunctionDef)) and n.body
                               and isinstance(n.body[0], ast.Expr)}
-                assert id(node) in docstrings, f"{path.relative_to(REPO)}:{node.lineno} names compat_ros in code"
+                assert id(node) in docstrings or path == BOOTSTRAP, \
+                    f"{path.relative_to(REPO)}:{node.lineno} names compat_ros in code"
+        writes = sys_path_writes(tree)
+        if path == BOOTSTRAP:
+            install = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "install"]
+            inside = {id(n) for n in ast.walk(install[0])} if install else set()
+            assert writes and all(id(node) in inside for node in writes), \
+                "bootstrap.py changes sys.path outside install(), or not at all"
+        else:
+            assert not writes, \
+                f"{path.relative_to(REPO)}:{writes[0].lineno} changes sys.path (only bootstrap.install may)"
+
+
+SYS_PATH_MUTATORS = ("insert", "append", "extend", "remove", "pop", "clear", "reverse", "sort", "__setitem__",
+                     "__delitem__", "__iadd__")
+
+
+def sys_path_writes(tree: ast.AST) -> list:
+    """Every node that changes ``sys.path``: a mutating method call on it, an assignment to it, to an item or a
+    slice of it, an augmented assignment, a ``del`` of an item."""
+    def is_sys_path(node) -> bool:
+        node = node.value if isinstance(node, ast.Subscript) else node
+        return ast.unparse(node) == "sys.path"
+    found = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in SYS_PATH_MUTATORS \
+                and ast.unparse(node.func.value) == "sys.path":
+            found.append(node)
+        elif isinstance(node, ast.Assign) and any(is_sys_path(target) for target in node.targets):
+            found.append(node)
+        elif isinstance(node, (ast.AugAssign, ast.AnnAssign)) and is_sys_path(node.target):
+            found.append(node)
+        elif isinstance(node, ast.Delete) and any(is_sys_path(target) for target in node.targets):
+            found.append(node)
+    return found
+
+
+@pytest.mark.depsfree
+def test_the_sys_path_scan_sees_every_way_to_change_it():
+    tree = ast.parse("import sys\nsys.path.insert(0, 'a')\nsys.path[:0] = ['b']\nsys.path = []\nsys.path += ['c']\n"
+                     "del sys.path[0]\nsys.path.append('d')\nsys.path.index('a')\nx = sys.path[:]\n")
+    assert sorted(node.lineno for node in sys_path_writes(tree)) == [2, 3, 4, 5, 6, 7]
 
 
 @pytest.mark.depsfree

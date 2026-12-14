@@ -303,6 +303,11 @@ class Node:
     def destroy_guard_condition(self, guard) -> bool:
         return self.__destroy(self._guards, guard)
 
+    def count_publishers(self, topic_name: str) -> int:
+        """The publishers of ``topic_name`` (resolved like every name) in this context, of every node, this one's
+        included (scenario ``count_publishers``)."""
+        return self._context.handle.bus.topic_publisher_count(_names.resolve(topic_name))
+
     def destroy_node(self) -> None:
         for collection in (self._publishers, self._subscriptions, self._clients, self._services, self._timers,
                            self._guards):

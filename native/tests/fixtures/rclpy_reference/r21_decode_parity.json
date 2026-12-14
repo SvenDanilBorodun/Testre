@@ -1,0 +1,200 @@
+{
+ "image": {
+  "architecture": "amd64",
+  "id": "sha256:5efe0cc2caf63bf799ab0f12595098996cadfbc6a76bc463a65295a04c64308c",
+  "ref": "ghcr.io/svendanilborodun/physical-ai-server@sha256:5efe0cc2caf63bf799ab0f12595098996cadfbc6a76bc463a65295a04c64308c",
+  "repo_digests": [
+   "ghcr.io/svendanilborodun/physical-ai-server@sha256:5efe0cc2caf63bf799ab0f12595098996cadfbc6a76bc463a65295a04c64308c"
+  ]
+ },
+ "observations": {
+  "bridge_q80_exif_orientation_3": {
+   "dtype": "uint8",
+   "rgb_sha256": "5e62b335843be72b8c0ffd0da7a571e90c8e505f4e5bece05d4dd3d3d4e5d31f",
+   "shape": [
+    480,
+    640,
+    3
+   ]
+  },
+  "bridge_q80_exif_orientation_3@1": {
+   "dtype": "uint8",
+   "rgb_sha256": "5e62b335843be72b8c0ffd0da7a571e90c8e505f4e5bece05d4dd3d3d4e5d31f",
+   "shape": [
+    480,
+    640,
+    3
+   ]
+  },
+  "bridge_q80_exif_orientation_3@2": {
+   "dtype": "uint8",
+   "rgb_sha256": "5e62b335843be72b8c0ffd0da7a571e90c8e505f4e5bece05d4dd3d3d4e5d31f",
+   "shape": [
+    480,
+    640,
+    3
+   ]
+  },
+  "bridge_q80_exif_orientation_3@3": {
+   "dtype": "uint8",
+   "rgb_sha256": "5e62b335843be72b8c0ffd0da7a571e90c8e505f4e5bece05d4dd3d3d4e5d31f",
+   "shape": [
+    480,
+    640,
+    3
+   ]
+  },
+  "bridge_q80_exif_orientation_3@4": {
+   "dtype": "uint8",
+   "rgb_sha256": "5e62b335843be72b8c0ffd0da7a571e90c8e505f4e5bece05d4dd3d3d4e5d31f",
+   "shape": [
+    480,
+    640,
+    3
+   ]
+  },
+  "bridge_q80_exif_orientation_3@5": {
+   "dtype": "uint8",
+   "rgb_sha256": "5e62b335843be72b8c0ffd0da7a571e90c8e505f4e5bece05d4dd3d3d4e5d31f",
+   "shape": [
+    480,
+    640,
+    3
+   ]
+  },
+  "bridge_q80_exif_orientation_3@6": {
+   "dtype": "uint8",
+   "rgb_sha256": "5e62b335843be72b8c0ffd0da7a571e90c8e505f4e5bece05d4dd3d3d4e5d31f",
+   "shape": [
+    480,
+    640,
+    3
+   ]
+  },
+  "bridge_q80_exif_orientation_3@7": {
+   "dtype": "uint8",
+   "rgb_sha256": "5e62b335843be72b8c0ffd0da7a571e90c8e505f4e5bece05d4dd3d3d4e5d31f",
+   "shape": [
+    480,
+    640,
+    3
+   ]
+  },
+  "bridge_q80_exif_orientation_3@8": {
+   "dtype": "uint8",
+   "rgb_sha256": "5e62b335843be72b8c0ffd0da7a571e90c8e505f4e5bece05d4dd3d3d4e5d31f",
+   "shape": [
+    480,
+    640,
+    3
+   ]
+  },
+  "camera_mjpeg_q90_422_nodht": {
+   "dtype": "uint8",
+   "rgb_sha256": "d3a089cbab736e5b10214472ebd94e88c8dc10850d5293a26932753eb9e8da1e",
+   "shape": [
+    480,
+    640,
+    3
+   ]
+  },
+  "pi_image_transport_q95": {
+   "dtype": "uint8",
+   "rgb_sha256": "38f0fe136af0eee8b720129d90fee0ca5caa8b4d672e26fd6db107af0b36b78f",
+   "shape": [
+    480,
+    640,
+    3
+   ]
+  },
+  "progressive_q80": {
+   "dtype": "uint8",
+   "rgb_sha256": "0438f3892956e2ee67b895e497fdea465977f07553bacf7074e7a8f6d9f93eff",
+   "shape": [
+    480,
+    640,
+    3
+   ]
+  },
+  "r21_q80_420_restart": {
+   "dtype": "uint8",
+   "rgb_sha256": "c0a2296c58daddd799807713d5c0a4658f5618e60f8959eeac98a228972053a8",
+   "shape": [
+    480,
+    640,
+    3
+   ]
+  },
+  "r21_q80_444": {
+   "dtype": "uint8",
+   "rgb_sha256": "1cfd293a6d60d0390751f61ff496e3e356d3058204e01e6e415177a34d64768a",
+   "shape": [
+    480,
+    640,
+    3
+   ]
+  },
+  "scene_split_1080p": {
+   "dtype": "uint8",
+   "rgb_sha256": "3554f1dd2c0895e92ea0a17af50b170bff0da18b51338e65bb56d83823a76589",
+   "shape": [
+    1080,
+    1920,
+    3
+   ]
+  },
+  "tower_outside_q80": {
+   "dtype": "uint8",
+   "rgb_sha256": "08f92fda1ae0dccdebf1d02ddbc6810e9d59fe9659a7222121f439eb4c91fc83",
+   "shape": [
+    480,
+    640,
+    3
+   ]
+  },
+  "tower_outside_q95": {
+   "dtype": "uint8",
+   "rgb_sha256": "7f0eb9dc9bf834ba70bfc88ab244f0e100e0d21f2207608ecf110b3ea3396c82",
+   "shape": [
+    480,
+    640,
+    3
+   ]
+  },
+  "windows_bridge_q80": {
+   "dtype": "uint8",
+   "rgb_sha256": "5e62b335843be72b8c0ffd0da7a571e90c8e505f4e5bece05d4dd3d3d4e5d31f",
+   "shape": [
+    480,
+    640,
+    3
+   ]
+  }
+ },
+ "provenance": {
+  "dpkg_verify": {
+   "exit": 0,
+   "lines": []
+  },
+  "python": "3.12.3",
+  "ros_packages": [
+   "ros-jazzy-rcl 9.2.7-1noble.20250623.171853",
+   "ros-jazzy-rclpy 7.1.4-1noble.20250623.172252",
+   "ros-jazzy-rosbridge-server 2.4.2-1noble.20260126.202430",
+   "ros-jazzy-web-video-server 2.1.1-1noble.20260126.190945"
+  ],
+  "vendored_sha256": {
+   "callback_groups.py": "da1314ac295f427aa8191ae8a86425bbfe62e512fa3678d3d401375b369cf557",
+   "executors.py": "ea8ae986d2d3a76069f8085769ffd3feeab5f34d8ba7ed4f9de8af9cd045af7e",
+   "task.py": "7749870334f1ed148307b4c79558ca712fa60c89c433cb356342593f6442db12",
+   "waitable.py": "10fc380ccbb63e3e3635bdb993e81027c46a50646316fe7bb003724f9a933613"
+  }
+ },
+ "recorded_by": "native/tests/differential/record_reference.sh",
+ "recorded_on": {
+  "amd64_emulated": true,
+  "machine": "arm64",
+  "system": "Darwin"
+ },
+ "scenario": "r21_decode_parity"
+}

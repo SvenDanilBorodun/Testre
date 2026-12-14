@@ -16,7 +16,7 @@ the runner has none (review CI-20).
 | `devboard/` | Simulated hardware for development and CI: the soft board, the servo bus, the PC's USB ports ([README](devboard/README.md)) | never |
 | `bench/` | The owner's bench scripts and their records ([README](bench/README.md)) | never |
 | `spikes/` | What Windows must do, measured as a standard user ([README](spikes/README.md)) | never |
-| `engine/` | Spec C's robot-tier engine: `edubotics_idl` (messages built from the IDL text, C4-03), `compat_ros` (the ROS import names: the message packages and `rclpy`, whose scheduler is rclpy 7.1.4's own four files), `edubotics_runtime` (the thin layer beneath them, C4-04), `edubotics_proc` (process helpers: `win_timing`), `edubotics_sources.py` (today's files the engine imports); the invariants are `.claude/rules/native-engine.md` | in the app |
+| `engine/` | Spec C's robot-tier engine: `edubotics_idl` (messages built from the IDL text, C4-03), `compat_ros` (the ROS import names: the message packages and `rclpy`, whose scheduler is rclpy 7.1.4's own four files), `edubotics_runtime` (the thin layer beneath them, C4-04), `edubotics_robot` (the robot tier: `python -X utf8 -I -m edubotics_robot --control <n>`, today's node on the runtime, C4-05), `edubotics_proc` (process helpers: `spawn_child`, the control channel, the kill-on-close Job, `win_timing`), `edubotics_sources.py` (today's files the engine imports); the invariants are `.claude/rules/native-engine.md` | in the app |
 | `packaging/` | Spec C's Python stack (C4-01): `python.pin` (the python-build-standalone base), the hash locks, `stage_base.ps1`, `make_dev_venv.sh` | the base and the locked sites |
 | `ci/` | Spec C's proof workflow `.github/workflows/native-proof.yml`: the Windows leg's scripts ([README](ci/README.md)) | never |
 | `tests/` | Fixtures and their tools (spec B's tests are under `robotis_ai_setup/tests/`), and spec C's pytest root on the native stack | never |
@@ -76,7 +76,8 @@ records (`results/`) and the decided fixes (`DECISIONS.md`); the school-PC kit i
 
 `fixtures/rail_messages_v1.json` (+ `.meta.json`) holds the rail messages today's driver produces, which
 the arm link's rail is held to; `tools/make_rail_fixture.py --write | --check` writes and checks them
-(CI requires an exact match, `EDUBOTICS_REQUIRE_EXACT_RAIL_FIXTURE`).
+(CI requires an exact match, `EDUBOTICS_REQUIRE_EXACT_RAIL_FIXTURE`). `tools/dump_lane_table.py --write | --check` dumps
+the server node's callback groups into `fixtures/lane_table_step1.json`, the snapshot engine step 2's lane table is held to.
 
 Spec C's tests are a pytest root of their own (C4-01): `native/tests/test_*.py`, each marked
 `depsfree` (any interpreter; `robotis_ai_setup/tests/test_depsfree_native_suite.py` runs them in

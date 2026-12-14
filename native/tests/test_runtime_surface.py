@@ -320,6 +320,41 @@ def test_no_attribute_call_on_a_shimmed_name_that_the_runtime_lacks(surface):
     assert not missing, f"rclpy calls the runtime does not implement: {dict(missing)}"
 
 
+# The rclpy entities whose names the package reads by a literal ``getattr``/``hasattr`` (``Logger`` is left out:
+# its ``info``, ``error``, ``log`` and ``name`` are read off messages and workflow contexts too).
+ENTITY_OWNERS = ("Node", "Publisher", "Subscription", "Service", "Client", "Timer", "GuardCondition")
+
+
+def literal_attribute_reads(tree: ast.AST) -> list[str]:
+    """The names ``getattr(x, '<name>'[, default])`` and ``hasattr(x, '<name>')`` read, in source order."""
+    return [node.args[1].value for node in ast.walk(tree)
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in ("getattr", "hasattr")
+            and len(node.args) >= 2 and isinstance(node.args[1], ast.Constant) and isinstance(node.args[1].value, str)]
+
+
+@pytest.mark.depsfree
+def test_the_literal_attribute_scan_sees_getattr_and_hasattr():
+    tree = ast.parse("getattr(node, 'count_publishers', None)\nhasattr(pub, 'get_subscription_count')\n"
+                     "getattr(node, name)\nnode.getattr('x', 'y')\n")
+    assert literal_attribute_reads(tree) == ["count_publishers", "get_subscription_count"]
+
+
+@pytest.mark.stack
+def test_no_rclpy_entity_name_read_by_getattr_that_the_runtime_lacks(surface):
+    """A1 rule 3 for a name the package reads by a string: ``StudioCamera._watch_owner`` reads
+    ``getattr(self._node, 'count_publishers', None)`` (release 2.41.12) and falls back on ``None``; the runtime's
+    ``Node`` answered rclpy's unserved name with ``NotImplementedError``, which killed the studio camera's thread at
+    boot (C4-05). Every such name of the roots that an rclpy entity has must be served by that entity here."""
+    api, served = surface
+    missing = collections.defaultdict(list)
+    for path in root_files():
+        for name in literal_attribute_reads(ast.parse(path.read_text(encoding="utf-8"))):
+            for owner in ENTITY_OWNERS:
+                if name in api.get(owner, ()) and name not in served[owner]:
+                    missing[f"{owner}.{name}"].append(_relative(path))
+    assert not missing, f"rclpy names read by getattr/hasattr that the runtime does not serve: {dict(missing)}"
+
+
 @pytest.mark.stack
 def test_the_shim_callers_are_recorded_per_root(surface):
     """Appendix 1 A1 rule 3: the call sites of shimmed names per root; from C5-10 on the count may only fall."""
@@ -511,6 +546,42 @@ def test_3000_records_while_stderr_is_not_read_block_nobody_and_overflow_is_one_
     numbers = [int(line.split(": ", 1)[1][:4]) for line in kept]
     assert numbers == sorted(numbers)
     assert all(line.startswith(("[INFO] [flood]: ", "[WARN] [edubotics_runtime]: ")) for line in lines)
+
+
+PENDING_CHILD = """
+    import json, sys, time
+    from edubotics_runtime.logger import SINK, Logger
+    log = Logger("pending")
+    for number in range(int(sys.argv[1])):
+        log.info(f"{number:04d} " + "x" * 200)
+    emitted = SINK.pending()
+    end = time.monotonic() + 10
+    while SINK.pending() and time.monotonic() < end:
+        time.sleep(0.01)
+    print(json.dumps({"emitted": emitted, "drained": SINK.pending()}), flush=True)
+"""
+
+
+@pytest.mark.stack
+@pytest.mark.parametrize("lines", [300, 3000])
+def test_pending_counts_every_line_the_sink_has_not_written(lines):
+    """The writer is a daemon thread: a line it has not written when the interpreter ends is lost, so the robot tier
+    waits for ``SINK.pending()`` to reach 0 before it exits. Counted: every line emitted and not yet written, and
+    the overflow report of 3 000 lines (more than ``QUEUE_LINES``) until it is written too. Once the count is 0,
+    every kept line and the report are on ``stderr`` although the child exits at once."""
+    prelude = f"import sys\nsys.path[:0] = [{str(COMPAT)!r}, {str(ENGINE)!r}]\n"
+    result = subprocess.run([sys.executable, "-X", "utf8", "-I", "-c", prelude + textwrap.dedent(PENDING_CHILD),
+                             str(lines)], capture_output=True, timeout=CHILD_TIMEOUT_S)
+    assert result.returncode == 0, result.stderr.decode()[-2000:]
+    counts = json.loads(result.stdout)
+    assert counts["drained"] == 0 and 0 < counts["emitted"] <= lines, counts
+    err = result.stderr.decode("utf-8").splitlines()
+    kept = [line for line in err if line.startswith("[INFO] [pending]: ")]
+    overflow = [line for line in err if "log lines were dropped" in line]
+    dropped = int(overflow[0].split("]: ")[1].split()[0]) if overflow else 0
+    assert len(overflow) <= 1 and len(kept) + dropped == lines, (len(kept), overflow)
+    assert [int(line.split(": ", 1)[1][:4]) for line in kept] == sorted(int(line.split(": ", 1)[1][:4])
+                                                                      for line in kept)
 
 
 CONTROL_CHILD = """

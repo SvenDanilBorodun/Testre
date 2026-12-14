@@ -93,6 +93,23 @@ def _local_rows(path, images, state, rows=15):
     return np.stack([row() for _ in range(rows)])
 
 
+@pytest.fixture(autouse=True)
+def _one_intra_op_thread():
+    """Every test here compares the bits of separate forwards, so each forward runs on ONE intra-op thread.
+
+    A forward's bits depend on how MKL, oneDNN and ATen split its reductions across threads (each thread
+    count gives other bits), and oneMKL promises run-to-run equality only with CNR on and a fixed thread
+    count, while PyTorch runs it with CNR off and MKL choosing its threads. With more than one thread, two
+    forwards of one model in one process differed in the 7th digit on a CI runner. One thread leaves no
+    split to differ. ``set_num_threads`` also turns MKL's dynamic thread choice off for the whole process,
+    and the restore leaves it off.
+    """
+    threads = torch.get_num_threads()
+    torch.set_num_threads(1)
+    yield
+    torch.set_num_threads(threads)
+
+
 @pytest.fixture(scope='module')
 def mean_std_model(tmp_path_factory):
     return _save_model(tmp_path_factory.mktemp('act_mean_std'))
@@ -107,6 +124,20 @@ def test_whole_chunk_equals_15_predict_calls(mean_std_model):
     assert gpu_ms > 0
     assert np.array_equal(actions[:15], local.astype('<f4'))
     assert engine.summary['expected_cameras'] == list(CAMS) and engine.summary['trained_fps'] == 30
+
+
+def test_both_paths_run_on_one_thread(mean_std_model):
+    """Every module forward of the local path and of the engine runs on one intra-op thread."""
+    seen = []
+    hook = torch.nn.modules.module.register_module_forward_pre_hook(
+        lambda module, args: seen.append(torch.get_num_threads()))
+    try:
+        images, state = _observation()
+        _local_rows(mean_std_model, images, state, rows=1)
+        CE.ChunkEngine.load(mean_std_model, 'cpu').chunk(images, state, 1)
+    finally:
+        hook.remove()
+    assert seen and set(seen) == {1}
 
 
 @pytest.mark.parametrize('mode', MODES, ids=[m.value for m in MODES])

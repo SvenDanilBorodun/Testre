@@ -17,6 +17,11 @@
 #if defined(BP_MUTANT) && !defined(BP_HOST_BUILD)
 #error "BP_MUTANT is for the host mutant tests only"
 #endif
+/* A production build carries the stop fitted from a B6 record (arm_spec.py's COLLISION_FIT_RECORD), never the design
+ * values; the bench variant, on which B6 itself runs before any fit, and the host builds are exempt. */
+#if defined(BP_VARIANT) && BP_VARIANT == BP_VARIANT_PROD && !defined(BP_HOST_BUILD) && !BP_COLLISION_FITTED
+#error "a production build needs the collision stop fitted from a B6 record (arm_spec.py COLLISION_FIT_RECORD)"
+#endif
 #if defined(BP_MUTANT)
 #define BP_MUTANT_IS(n) (BP_MUTANT == (n))
 #else

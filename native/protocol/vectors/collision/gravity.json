@@ -4,6 +4,7 @@
 "columns": "q1..q5 (µrad), tau1..tau5 (nN·m, the driver's limp_gravity_torques; tau1 = tau5 = 0)",
 "oracle": "reference/collision.py gravity_tau (the driver's, bit for bit)",
 "count": 290,
+"hash": "c60ed64d",
 "poses": [
 [0,640000,640000,0,0,0,933576017,-2211114456,-413178999,0],
 [0,100000,2200000,-1610000,0,0,-2349877658,559782045,-347899929,0],

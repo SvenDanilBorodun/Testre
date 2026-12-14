@@ -7,7 +7,8 @@
 
 - ``gravity``: HOME, the camera tower's observation pose, the 32 corners of the joint box and 256 seeded poses over
   the whole joint range → τ1..τ5, the driver's ``limp_gravity_torques`` (which the reference equals bit for bit).
-  q in µrad, τ in nN·m. The C core (float32) must match within 1·10⁻⁴ N·m: compared by value, never by hash.
+  q in µrad, τ in nN·m. The C core (float32) must match within 1·10⁻⁴ N·m: compared by value; the file's ``hash``
+  is FNV-1a over each pose's verdict (0: within the tolerance), the form B09's comparison reads.
 - ``detector``: models (a, b, c, d, θ ×10⁶, ω0 in steps/s), sequences of cycles (the readings of all six servos,
   the torque and missed masks; a servo that did not answer carries ``UNREAD`` values, which the detector must never
   read) → each cycle's candidate, trip and overload masks (exact; the file's ``hash`` is FNV-1a over them) and
@@ -102,8 +103,12 @@ def gravity_poses(seeded=256):
 
 def render_gravity():
     rows = [gravity_row(q) for q in gravity_poses()]
+    verdicts = Fnv1a()
+    for _row in rows:
+        verdicts.mix(0)
     meta = {"columns": "q1..q5 (µrad), tau1..tau5 (nN·m, the driver's limp_gravity_torques; tau1 = tau5 = 0)",
-            "oracle": "reference/collision.py gravity_tau (the driver's, bit for bit)", "count": len(rows)}
+            "oracle": "reference/collision.py gravity_tau (the driver's, bit for bit)", "count": len(rows),
+            "hash": verdicts.hex()}
     return _dump("gravity", meta, [("poses", rows)])
 
 

@@ -15,7 +15,7 @@
 #include "guards.h"
 
 /* Mutants exist only in the host mutant tests (-DBP_MUTANT=<n> with -DBP_HOST_BUILD); a firmware build that
- * defines BP_MUTANT does not compile. Here 185–187 (test_native_collision.py::PathEnd). */
+ * defines BP_MUTANT does not compile. Here 185–189 (test_native_collision.py::PathEnd and Detector). */
 #if defined(BP_MUTANT) && !defined(BP_HOST_BUILD)
 #error "BP_MUTANT is for the host mutant tests only"
 #endif
@@ -245,7 +245,8 @@ static void latch_set(bp_kernel_t *k, uint16_t bit, int kind)
     if (mode_state(k->state)) hold(k, kind);
 }
 
-/* The collision stop is disarmed for its settle window after ENERGISE, a mode entry and CLEAR_LATCH (§7.4). */
+/* The collision stop is disarmed for its settle window after ENERGISE, a mode entry and a CLEAR_LATCH that
+ * clears a latch (§7.4). */
 static void settle(bp_kernel_t *k)
 {
     k->settle_until_us = k->board_us + BP_COLLISION_SETTLE_US;
@@ -512,7 +513,9 @@ static uint16_t do_energise(bp_kernel_t *k, uint16_t *detail, uint8_t bus_fault_
     k->mode_accel = BP_WRITE_ACCELERATION;
     k->latch = (uint16_t)(k->latch & ~(L_RUNAWAY | L_SERVO_TORQUE_LOST | L_IDLE_TORQUE_OFF));
     k->state = S_HOLD;
+#if !BP_MUTANT_IS(189)
     settle(k);
+#endif
     lock(k);
     bp_watch_energised(&k->watch, k->board_us); /* the idle torque-off counts from here (R5, D1) */
     unlock(k);
@@ -656,8 +659,12 @@ static uint16_t cmd_clear_latch(bp_kernel_t *k, const bp_clear_latch_t *c)
     /* BUS_FAULT clears itself on the first full read and has no key */
     uint16_t mask = (uint16_t)(c->mask & L_DEFINED & ~L_BUS_FAULT);
     if ((mask & L_STOP_KEY) && (k->latch & L_STOP_KEY) && k->key_down) return BP_CODE_STOP_KEY_HELD;
-    k->latch = (uint16_t)(k->latch & ~mask);
+#if BP_MUTANT_IS(188)
     settle(k);
+#else
+    if (k->latch & mask) settle(k); /* one that clears nothing never opens the stop */
+#endif
+    k->latch = (uint16_t)(k->latch & ~mask);
     return BP_RESULT_OK;
 }
 

@@ -52,10 +52,11 @@ import reference_paths  # noqa: E402
 import render  # noqa: E402
 from edubotics_boardproto import arm_spec_gen as spec  # noqa: E402
 from edubotics_boardproto.reference import collision as ref  # noqa: E402
-from edubotics_boardproto.reference.rng import SplitMix64  # noqa: E402
+from edubotics_boardproto.reference.rng import Fnv1a, SplitMix64  # noqa: E402
 from edubotics_devboard import feetech_sim as fs  # noqa: E402
 
 CORE = os.path.join(_REPO, "native", "firmware", "core")
+FWBUILD = os.path.join(_REPO, "native", "firmware", "hat_a", "tools", "fwbuild.py")
 VECTORS = os.path.join(_REPO, "native", "protocol", "vectors", "collision")
 TAU_TOL_NNM = 100_000            # 1·10⁻⁴ N·m: the spec's tolerance (appendix protocol §7.4)
 HOME_Q = (0.0, 0.64, 0.64, 0.0, 0.0)
@@ -302,10 +303,13 @@ class GravityModel(unittest.TestCase):
             q_urad = [round(v * 1e6) for v in q]
             tau = self.g.limp_gravity_torques(tuple(v / 1e6 for v in q_urad))
             rows.append(q_urad + [0] + [round(t * 1e9) for t in tau] + [0])
+        verdicts = Fnv1a()
+        for _row in rows:
+            verdicts.mix(0)                                 # every pose within the tolerance
         with tempfile.TemporaryDirectory() as tmp:
             path = os.path.join(tmp, "gravity.json")
             with open(path, "w", encoding="utf-8") as fh:
-                fh.write('{\n"family": "gravity",\n"poses": [\n'
+                fh.write(f'{{\n"family": "gravity",\n"hash": "{verdicts.hex()}",\n"poses": [\n'
                          + ",\n".join(json.dumps(r, separators=(",", ":")) for r in rows) + "\n]\n}\n")
             for flags in ((), ("-funsigned-char",)):
                 with self.subTest(flags=flags):
@@ -326,6 +330,12 @@ class GravityModel(unittest.TestCase):
         self.assertEqual(doc["count"], 2 + 32 + 256)
         got = run_family("gravity", os.path.join(VECTORS, "gravity.json"))
         self.assertEqual((got["rc"], got["cases"], got["mismatches"]), (0, doc["count"], 0), got["stderr"][-2000:])
+        self.assertEqual(got["hash"], doc["hash"], "the file's hash is the run's: every verdict 0")
+        with tempfile.TemporaryDirectory() as tmp:          # a file whose hash is not the verdicts' fails the run
+            wrong = os.path.join(tmp, "gravity.json")
+            with open(wrong, "w", encoding="utf-8") as fh:
+                fh.write(text.replace(f'"hash": "{doc["hash"]}"', '"hash": "00000000"'))
+            self.assertNotEqual(run_family("gravity", wrong)["rc"], 0)
 
 
 # ── the detector ────────────────────────────────────────────────────────────
@@ -375,6 +385,28 @@ class DetectorVectors(unittest.TestCase):
         self.assertEqual(trips[37], (16, 2, 0), "older: joint 2 pauses those cycles and keeps its count")
         self.assertEqual(trips[38], (14, 0x11, 0), "joints 1 and 5 carry no gravity torque: never paused")
         self.assertEqual(trips[39], (16, 2, 0), "after a reset a joint not yet seen is older than any")
+
+
+class TheBoardsComparison(unittest.TestCase):
+    def test_fwbuild_accepts_both_collision_families(self):
+        # B09's --qemu-vectors compares each family's run with its file's hash and count (fwbuild.compare_vector_runs):
+        # both files carry them, and the host runner's output passes that comparison.
+        hostbuild.need_compiler(self)
+        loader = importlib.util.spec_from_file_location("_fwbuild_b16", FWBUILD)
+        fw = importlib.util.module_from_spec(loader)
+        loader.loader.exec_module(fw)
+        binary = hostbuild.build_kernel_vectors()
+        files, text = {}, []
+        for family, name in (("gravity", "gravity.json"), ("collision", "detector.json")):
+            path = os.path.join(VECTORS, name)
+            with open(path, encoding="utf-8") as fh:
+                files[family] = json.load(fh)
+            out = hostbuild.run(binary, family, path)
+            self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+            text.append(out.stdout)
+        run = fw.parse_vector_run("".join(text))
+        self.assertEqual(sorted(run["families"]), ["collision", "gravity"])
+        self.assertEqual([p for p in fw.compare_vector_runs(run, run, files) if not p.startswith("unit checks")], [])
 
 
 class EventWords(unittest.TestCase):
@@ -530,6 +562,27 @@ class Mutants(unittest.TestCase):
                 self.assertGreaterEqual(got["mismatches"] or 0, 1, got["stdout"][-500:])
                 self.assertNotEqual(got["rc"], 0)
 
+    def test_a_production_build_needs_a_fitted_model(self):
+        # No production firmware carries the design values: collision.c refuses to compile for BP_VARIANT prod (1)
+        # outside the host builds until COLLISION_FIT_RECORD names a B6 record; the bench variant (2), on which B6
+        # runs before any fit, compiles.
+        hostbuild.need_compiler(self, "the scratch build of a fitted arm spec")
+
+        def compile_collision(core, variant):
+            with tempfile.TemporaryDirectory() as tmp:
+                return subprocess.run([hostbuild.compiler(), "-std=c11", "-c", f"-DBP_VARIANT={variant}", "-I", core,
+                                       os.path.join(core, "collision.c"), "-o", os.path.join(tmp, "x.o")],
+                                      capture_output=True, text=True)
+
+        self.assertIsNone(arm_spec.COLLISION_FIT_RECORD, "the design values until B6")
+        prod = compile_collision(CORE, 1)
+        self.assertNotEqual(prod.returncode, 0)
+        self.assertIn("a production build needs the collision stop fitted from a B6 record", prod.stderr)
+        self.assertEqual(compile_collision(CORE, 2).returncode, 0, "the bench variant builds")
+        fitted = _scratch_tree(self, "COLLISION_FIT_RECORD = None", 'COLLISION_FIT_RECORD = "B6-20270115-1"')
+        done = compile_collision(os.path.join(fitted, "native", "firmware", "core"), 1)
+        self.assertEqual(done.returncode, 0, done.stderr)
+
     def test_a_mutant_cannot_reach_a_firmware_build(self):
         # Without BP_HOST_BUILD a mutant does not compile (the #error guard of each file that carries B16's mutants).
         hostbuild.need_compiler(self)
@@ -632,9 +685,9 @@ class CollisionCase(KernelCase):
             stream(r, HOME, SETTLE_US + 100_000)
         return r
 
-    def moving(self, scope=0, purpose=0, span_us=4_000_000):
+    def moving(self, scope=0, purpose=0, span_us=4_000_000, defines=()):
         """An energised rig MOVING along a long TRAJ that holds HOME, past its settle window."""
-        r = self.energised(fs.v1_arm(present=HOME))
+        r = self.energised(fs.v1_arm(present=HOME), defines=defines)
         if scope:
             self.assertEqual(r.do("CONFIG", key=1, reserved=0, value=scope), "ok")
         self.assertEqual(r.do("TRAJ", flags=0, purpose=purpose, start_at_us=0,
@@ -771,18 +824,39 @@ class Detector(CollisionCase):
         event = r.events("collision")[0]
         self.assertEqual((event["joint_mask"], ref.event_residuals(event["data"])[1]), (0x08, 0x08))
 
-    def test_settle_window_after_clear_latch(self):
-        # A CLEAR_LATCH accepted while MOVING (PROGRAM added) disarms the detector for 0.5 s.
-        r = self.moving(SCOPE["program"])
+    def clear_latch_window(self, defines=()):
+        """PROGRAM added, MOVING: (armed in every cycle after a CLEAR_LATCH that clears nothing, armed in the tail of
+        the path the stop key stopped, the disarmed STATEs after a CLEAR_LATCH of its latch there, that clear's
+        time)."""
+        r = self.moving(SCOPE["program"], defines=defines)
         self.assertTrue(r.last_state()["flags"] & ARMED)
-        self.assertEqual(r.do("CLEAR_LATCH", mask=0), "ok")
+        empty = r.now
+        for mask in (0, COLLISION):                         # nothing latched: these clear nothing
+            self.assertEqual(r.do("CLEAR_LATCH", mask=mask), "ok")
+        r.run_us(100_000)
+        kept = all(st["flags"] & ARMED for st in r.states() if st["board_us"] > empty)
+        r.sb.io0_low = True                                 # the stop key: latched, the path stops, its tail judged
+        r.cycles(4)
+        r.sb.io0_low = False
+        r.cycles(4)
+        self.assertEqual((r.latch, r.state), (LATCH["stop_key"], "hold"))
+        in_tail = bool(r.last_state()["flags"] & ARMED)
+        self.assertEqual(r.do("CLEAR_LATCH", mask=LATCH["stop_key"]), "ok")
         cleared = r.now
         r.run_us(SETTLE_US + 100_000)
-        states = [st for st in r.states() if st["board_us"] >= cleared]
-        disarmed = [st for st in states if not st["flags"] & ARMED]
-        self.assertTrue(disarmed)
-        self.assertLess(disarmed[-1]["board_us"] - cleared, SETTLE_US + 10_000)
-        self.assertGreaterEqual(disarmed[-1]["board_us"] - cleared, SETTLE_US - 20_000)
+        disarmed = [st for st in r.states() if st["board_us"] > cleared and not st["flags"] & ARMED]
+        return kept, in_tail, disarmed, cleared
+
+    def test_settle_window_after_clear_latch(self):
+        # A CLEAR_LATCH that clears a latch disarms the stop for its settle window; one that clears nothing changes
+        # nothing (it never opens the stop: verifier MINOR 7). Mutant 188 settles on every CLEAR_LATCH.
+        kept, in_tail, disarmed, cleared = self.clear_latch_window()
+        self.assertTrue(kept, "a CLEAR_LATCH that clears nothing leaves the stop armed")
+        self.assertTrue(in_tail, "the stopped path's tail is judged")
+        self.assertTrue(disarmed, "clearing a latch settles")
+        self.assertLess(disarmed[0]["board_us"] - cleared, 20_000, "from the next cycle")
+        with self.subTest(mutant=188):
+            self.assertFalse(self.clear_latch_window(defines=("BP_MUTANT=188",))[0])
 
     def test_settle_window_after_a_program_entry(self):
         # PROGRAM added: a TRAJ from HOLD enters it, and a contact present from the entry waits out the window.
@@ -1241,6 +1315,23 @@ class PathEnd(CollisionCase):
                 if trips:
                     contact, trip = contact_cycles(self, r, since)
                     self.assertIn(trip["cycle"] - contact["cycle"] + 1, (DEBOUNCE - 1, DEBOUNCE, DEBOUNCE + 1))
+
+    def energise_in_the_tail(self, defines=()):
+        """A stationary path's tail, ENERGISE 50 ms after its end: (armed before it, armed in any cycle after it)."""
+        r, end = self.path(defines=defines)
+        r.run_until(end + 50_000)
+        before = bool(r.last_state()["flags"] & ARMED)
+        self.assertEqual(r.do("ENERGISE"), "ok")
+        energised = r.now
+        r.run_us(400_000)
+        return before, any(st["flags"] & ARMED for st in r.states() if st["board_us"] > energised)
+
+    def test_energise_settles_the_tail(self):
+        # The settle window after ENERGISE, unobservable before the tail (every arming needed a mode entry, which
+        # settles too): an ENERGISE in a tail disarms the stop for its window. Mutant 189 does not settle there.
+        self.assertEqual(self.energise_in_the_tail(), (True, False))
+        with self.subTest(mutant=189):
+            self.assertEqual(self.energise_in_the_tail(defines=("BP_MUTANT=189",)), (True, True))
 
     def test_each_tail_mutant_fails(self):
         # Kernel mutants (host builds only): 185 no tail, 186 the tail ends at the first cycle at rest, 187 no hard

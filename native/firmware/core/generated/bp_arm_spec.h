@@ -222,6 +222,7 @@
  * bits compiled in.
  * Speeds compare as integers: |ω| ≤ g ⇔ |vel| ≤ ⌊g / RAD_PER_TICK⌋. */
 #define BP_COLLISION_JOINTS 5
+#define BP_COLLISION_FITTED 0 /* a production build refuses 0 (collision.c): the model must be a B6 record's */
 #define BP_COLLISION_SCOPE_COMPILED_ADD 0x0u /* COLLISION_SCOPE_COMPILED teleop */
 #define BP_COLLISION_GATE_STEPS 32 /* 0.05 rad/s */
 #define BP_COLLISION_DEBOUNCE_CYCLES 15

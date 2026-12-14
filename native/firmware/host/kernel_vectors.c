@@ -30,8 +30,8 @@
  * beside guard_vectors.c with `#define main kernel_vectors_host_main`, as it does that one.
  * The collision stop's two families (B16) are float32 models: gravity's torques (nN·m) and the detector's
  * residuals (10⁻³ load units) are compared within a tolerance and their worst deviation printed as
- * "<family> max_err=<n>"; the hash covers only what is exact — each pose's verdict, and the detector's
- * candidate, trip and overload masks (the file's hash), the scope rows checked one by one.
+ * "<family> max_err=<n>"; the hash covers only what is exact — each pose's verdict (the gravity file's hash), and
+ * the detector's candidate, trip and overload masks (the detector file's hash), the scope rows checked one by one.
  */
 #include <inttypes.h>
 #include <limits.h>
@@ -997,12 +997,18 @@ static int kv_gravity_row(const int64_t *r, int n, unsigned long index, void *ct
 
 static int kv_run_gravity(const char *text)
 {
+    uint32_t want;
     kv_begin();
     kv_worst = 0;
     if (kv_rows(text, "poses", kv_gravity_row, NULL) < 0) {
         fprintf(stderr, "gravity: unreadable vector file\n");
         return 2;
     }
+    if (!kv_get_hex(text, "hash", &want)) {
+        fprintf(stderr, "gravity: no hash in the file\n");
+        return 2;
+    }
+    if (want != kv_hash) kv_report("gravity", 0, "the verdicts' hash differs from the file's");
     printf("gravity max_err=%" PRId64 "\n", kv_worst);
     return kv_end("gravity");
 }

@@ -2136,6 +2136,8 @@ def render_arm_spec_h(a):
     scope_bits = load()["bits"]["collision_scope"]
     compiled_add = sum(1 << scope_bits[name] for name in a.COLLISION_SCOPE_COMPILED if name != "teleop")
     define("BP_COLLISION_JOINTS", a.COLLISION_JOINTS)
+    define("BP_COLLISION_FITTED", 0 if a.COLLISION_FIT_RECORD is None else 1,
+           "a production build refuses 0 (collision.c): the model must be a B6 record's")
     define("BP_COLLISION_SCOPE_COMPILED_ADD", f"0x{compiled_add:X}u",
            "COLLISION_SCOPE_COMPILED " + " ".join(a.COLLISION_SCOPE_COMPILED))
     define("BP_COLLISION_GATE_STEPS", speed_steps(a.COLLISION_VELOCITY_GATE_RAD_S, a, "gate"),

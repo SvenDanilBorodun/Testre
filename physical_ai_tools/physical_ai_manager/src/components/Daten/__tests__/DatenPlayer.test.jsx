@@ -221,6 +221,12 @@ describe('the player (§F)', () => {
     document.querySelectorAll('video').forEach((v) => expect(v.playbackRate).toBe(0.5));
   });
 
+  // Both clip tests wait with waitFor's 1 s default. With openPlayerView
+  // settled, the error-to-sentence time measured p99 210 ms, max 314 ms over
+  // 480 runs, 24 at a time on 18 cores (1.33 per core). That is a heavier load
+  // than CI's react-tests: GitHub's runner for a public repository has 4 vCPUs
+  // and vitest run starts one worker fewer than the cores. 1 s is still more
+  // than three times the worst case.
   it('a clip the cutter refuses shows the unplayable sentence in its tile; the other camera stays', async () => {
     world.clip = (rest) => (rest.endsWith('/video/0.mp4') ? { status: 409, code: 'unplayable' } : null);
     await openPlayerView();

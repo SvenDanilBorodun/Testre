@@ -236,6 +236,7 @@
     "physical_ai_tools/physical_ai_server/physical_ai_server/scene_provenance.py",
     "physical_ai_tools/physical_ai_server/physical_ai_server/workflow/autocal/service.py",
     "physical_ai_tools/physical_ai_server/test/test_scene_isolation_guards.py",
+    "physical_ai_tools/physical_ai_server/test/test_studio_camera.py",
     "robotis_ai_setup/docker/open_manipulator/activation_agent.py",
     "robotis_ai_setup/docker/open_manipulator/feetech_arm_node.py",
     "robotis_ai_setup/gui/app/config_generator.py",
@@ -257,7 +258,9 @@
     "robotis_ai_setup/tests/test_scene_split.py",
     "robotis_ai_setup/tests/test_scene_split_twin_lockstep.py"
    ],
-   "mentions": [],
+   "mentions": [
+    "physical_ai_tools/physical_ai_server/test/test_autocal_service.py"
+   ],
    "lines": [
     "2a6c812f327a093a",
     "0542f7cd8a4cde87",
@@ -265,7 +268,7 @@
     "6bccb308fe86ba6d",
     "b37d09b19f1f5f6e",
     "8a5f4213d7449c67",
-    "0065ebc9cbeb9d94",
+    "3168697adfda3f8e",
     "d5fe68499bf66596",
     "cce60b2ea6bd8d99"
    ]
@@ -439,13 +442,17 @@
     "physical_ai_tools/physical_ai_manager/src/hooks/useSceneCameraProfile.js",
     "physical_ai_tools/physical_ai_manager/src/pages/__tests__/SystemPage.towerStop.test.js",
     "physical_ai_tools/physical_ai_manager/src/utils/robotLocality.js",
+    "physical_ai_tools/physical_ai_server/physical_ai_server/communication/communicator.py",
     "physical_ai_tools/physical_ai_server/physical_ai_server/data_processing/hf_token_crypto.py",
     "physical_ai_tools/physical_ai_server/physical_ai_server/data_processing/record_texts_de.py",
     "physical_ai_tools/physical_ai_server/physical_ai_server/physical_ai_server.py",
     "physical_ai_tools/physical_ai_server/physical_ai_server/record_rule.py",
     "physical_ai_tools/physical_ai_server/physical_ai_server/scene_provenance.py",
     "physical_ai_tools/physical_ai_server/test/test_chunk_engine_parity.py",
+    "physical_ai_tools/physical_ai_server/test/test_cloud_inference_stale_source.py",
+    "physical_ai_tools/physical_ai_server/test/test_cloud_schedule.py",
     "physical_ai_tools/physical_ai_server/test/test_cloud_token_crypto.py",
+    "physical_ai_tools/physical_ai_server/test/test_communicator_source_counters.py",
     "physical_ai_tools/physical_ai_server/test/test_decode_goldens.py",
     "robotis_ai_setup/cloud_training_api/app/main.py",
     "robotis_ai_setup/cloud_training_api/app/tests/test_inference_edge.py",
@@ -462,7 +469,9 @@
     "robotis_ai_setup/tests/test_cloud_inference_lockstep.py",
     "robotis_ai_setup/tests/test_scene_provenance_lockstep.py"
    ],
-   "mentions": [],
+   "mentions": [
+    "physical_ai_tools/physical_ai_server/physical_ai_server/signal_status.py"
+   ],
    "lines": [
     "25e365e8a84b74a7",
     "df0c1f446b302693",
@@ -478,8 +487,9 @@
     "ec7ecf8f9148deb4",
     "0e3519872bba574b",
     "9670ec04030a04fa",
+    "1f54e476fa04b77c",
     "16a6afaaa8fca3e3",
-    "e3aa730733beb2b7",
+    "b91baeea800db086",
     "d5bb55b5126d3e9c",
     "5cb89d117bbbf390"
    ]
@@ -848,6 +858,7 @@
     "74349a86023b92a0",
     "199c9fb00e4d2b2d",
     "2a94e32352801e9a",
+    "a80ce98d0915f8fa",
     "eaca53fc1f479b15",
     "73eb82a7b33ff749",
     "c84c60cbca413dbe",
@@ -1285,7 +1296,7 @@
     "22bf1f923e126569",
     "2bdceebfb416f956",
     "95eb9a22771b4275",
-    "1e03ac91dfa89889",
+    "f976cfdff890e514",
     "127fe14b6e2a25b2",
     "7a3babce6917e428",
     "e21e8c2917e5f126",
@@ -1296,7 +1307,7 @@
     "bf2c5e7265666bf1",
     "db9d87b15ccfe196",
     "e49b8b4e213e4a65",
-    "18c739004f67a14e",
+    "b75cb4eb2728d20c",
     "d6d7734ab13c5af4",
     "a372e809579139d7",
     "17b71e08d7a1bb99",
@@ -1626,6 +1637,7 @@
     "physical_ai_tools/physical_ai_manager/src/components/Workshop/code/__tests__/codeInsert.test.js",
     "physical_ai_tools/physical_ai_manager/src/features/workshop/workshopSlice.js",
     "physical_ai_tools/physical_ai_manager/src/hooks/useMjpegStream.js",
+    "physical_ai_tools/physical_ai_manager/src/pages/WorkshopPage.js",
     "physical_ai_tools/physical_ai_manager/src/store/store.js",
     "physical_ai_tools/physical_ai_server/physical_ai_server/physical_ai_server.py",
     "physical_ai_tools/physical_ai_server/physical_ai_server/workflow/code_rpc.py",
@@ -1649,7 +1661,9 @@
     "robotis_ai_setup/tests/test_scene_fixture_lockstep.py",
     "robotis_ai_setup/tests/test_scene_mat_generator.py"
    ],
-   "mentions": [],
+   "mentions": [
+    "physical_ai_tools/physical_ai_manager/src/hooks/useRosTopic.js"
+   ],
    "lines": [
     "d0cba81beb99531a",
     "a7915e4751e6cbb2",
@@ -1657,7 +1671,7 @@
     "95e4ff0ed483b753",
     "b9a8336b384941d0",
     "ab400853fb6cdb08",
-    "71d9c1042ae170ec",
+    "905bd61527b015f2",
     "001db7725a6bf286",
     "5f95718636bf6c94",
     "8f07fb8fef278b76",
@@ -1672,7 +1686,7 @@
     "368ace648009dddb",
     "41e38498ec02ac3c",
     "2578c8d8b1bc1e95",
-    "01aa5760e1d9068a"
+    "e3628ce23f84f55c"
    ]
   },
   ".claude/rules/studio-code-editor.md": {
@@ -1893,6 +1907,7 @@
     "physical_ai_tools/physical_ai_manager/src/hooks/useRosTopicSubscription.js",
     "physical_ai_tools/physical_ai_manager/src/hooks/useSimObjects.js",
     "physical_ai_tools/physical_ai_manager/src/pages/__tests__/WorkshopPage.documentIdentity.test.jsx",
+    "physical_ai_tools/physical_ai_manager/src/pages/__tests__/WorkshopPage.editorRemount.test.jsx",
     "physical_ai_tools/physical_ai_manager/src/pages/__tests__/WorkshopPage.hydrate.test.jsx",
     "physical_ai_tools/physical_ai_manager/src/pages/__tests__/WorkshopPage.switchLock.test.jsx",
     "physical_ai_tools/physical_ai_manager/src/pages/teacher/WorkflowTemplatesPage.js",
@@ -1927,6 +1942,7 @@
     "c091854b923acade",
     "60da293cdee1ecd3",
     "1457327056605271",
+    "f0accf3ba0311f35",
     "96df1ec952b9c81f",
     "09c0be144f3ae873"
    ]
@@ -2455,6 +2471,25 @@
     ".claude/rules/rule-6-ci-cd-pipeline.md: paths removed ['native/engine/**']",
     ".claude/rules/rule-6-ci-cd-pipeline.md: mentions added ['native/engine/edubotics_sources.py']",
     ".claude/rules/rule-6-ci-cd-pipeline.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "Port of release/2.41's 2.41.12 fixes (PR #143 stale-source rule, PR #144 camera state and topic factory) to main: the release memory's hunks moved into rule-2-hardware-safety, cloud-inference, cameras, studio-calibration, react-app-core and studio-editor-state, with the paths and mentions the named files need",
+   "changes": [
+    ".claude/rules/cameras.md: paths added ['physical_ai_tools/physical_ai_server/test/test_studio_camera.py']",
+    ".claude/rules/cameras.md: mentions added ['physical_ai_tools/physical_ai_server/test/test_autocal_service.py']",
+    ".claude/rules/cameras.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+    ".claude/rules/cloud-inference.md: paths added ['physical_ai_tools/physical_ai_server/physical_ai_server/communication/communicator.py', 'physical_ai_tools/physical_ai_server/test/test_cloud_inference_stale_source.py', 'physical_ai_tools/physical_ai_server/test/test_cloud_schedule.py', 'physical_ai_tools/physical_ai_server/test/test_communicator_source_counters.py']",
+    ".claude/rules/cloud-inference.md: mentions added ['physical_ai_tools/physical_ai_server/physical_ai_server/signal_status.py']",
+    ".claude/rules/cloud-inference.md: 1 line(s) removed or changed, 2 added or changed (see git diff)",
+    ".claude/rules/react-app-core.md: 0 line(s) removed or changed, 1 added or changed (see git diff)",
+    ".claude/rules/rule-2-hardware-safety.md: 2 line(s) removed or changed, 2 added or changed (see git diff)",
+    ".claude/rules/studio-calibration.md: paths added ['physical_ai_tools/physical_ai_manager/src/pages/WorkshopPage.js']",
+    ".claude/rules/studio-calibration.md: mentions added ['physical_ai_tools/physical_ai_manager/src/hooks/useRosTopic.js']",
+    ".claude/rules/studio-calibration.md: 2 line(s) removed or changed, 2 added or changed (see git diff)",
+    ".claude/rules/studio-editor-state.md: paths added ['physical_ai_tools/physical_ai_manager/src/pages/__tests__/WorkshopPage.editorRemount.test.jsx']",
+    ".claude/rules/studio-editor-state.md: 0 line(s) removed or changed, 1 added or changed (see git diff)"
    ]
   }
  ]

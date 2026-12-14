@@ -235,7 +235,10 @@ class MapPoses(unittest.TestCase):
         fg = b6.driver_ast.load_geometry()
         arm = b6.self_collision_model()
         poses = map_poses(16)
-        self.assertEqual(poses[:2], (b6.HOME, b6.OBSERVATION))
+        self.assertEqual(poses[0], b6.HOME)
+        self.assertNotIn(b6.OBSERVATION, poses, "above 95 % of the ceiling until the V1 mass update")
+        for q in poses:
+            self.assertLessEqual(b6.load_fraction(q), b6.MAPS_POSE_FRACTION, "a held pose keeps 5 % below the ceiling")
         self.assertEqual(tuple(b6.map_poses(8))[:7], poses[:7], "seeded: every count starts with the same poses")
         for a, b in zip(poses, poses[1:] + poses[:1]):
             with self.subTest(glide=(poses.index(a), poses.index(b))):
@@ -256,8 +259,9 @@ class MapPoses(unittest.TestCase):
         for j in range(5):
             overload = spec.OVERLOAD_TORQUE / 100 * spec.MAX_TORQUE_EXPECTED[j]
             self.assertAlmostEqual(overload / (b6.MAPS_LOAD_FRACTION * spec.MAX_TORQUE_EXPECTED[j]), 4 / 3)
-        self.assertLessEqual(b6.load_fraction(b6.HOME), b6.MAPS_LOAD_FRACTION)
-        self.assertLessEqual(b6.glide_load_fraction(b6.HOME, b6.OBSERVATION), b6.MAPS_LOAD_FRACTION)
+        self.assertAlmostEqual(b6.MAPS_POSE_FRACTION, 0.95 * b6.MAPS_LOAD_FRACTION)
+        self.assertLessEqual(b6.load_fraction(b6.HOME), b6.MAPS_POSE_FRACTION, "HOME: 451 of 456")
+        self.assertGreater(b6.load_fraction(b6.OBSERVATION), b6.MAPS_POSE_FRACTION, "the observation pose: 479")
 
 
 # ── the capture runs on the soft board ──────────────────────────────────────
@@ -352,6 +356,24 @@ class OnTheSoftBoard(unittest.TestCase):
                           {"states": (b6.STATE_COLUMNS, b6.state_rows(self.board.states))}, {"poses": 5})
         doc = record.read_record(folder)
         self.assertEqual((doc["verdict_by_script"], doc["summary"]["partial"]), ("fail", "KeyboardInterrupt: "))
+
+    def test_a_start_pose_the_first_glide_would_overload_is_refused(self):
+        # Joints 2 and 3 near +π (gravity asks joint 2 for 826 of 1000): the glide from there to HOME breaks the map's
+        # load ceiling, so the run refuses before anything moves, with the operator's sentence.
+        need_numpy(self)
+        pose = list(HOME)
+        pose[1] = pose[2] = 3967
+        sb = S.SoftBoard(fs.v1_arm(present=pose), variant=2)
+        self.addCleanup(sb.close)
+        sb.run_cycles(2)
+        clock = lambda: sb.now_us / 1e6  # noqa: E731
+        board = b6.Board(hat_link.HatLink(S.SoftBoardSerial(sb, timeout=0.02), clock=clock), clock=clock)
+        board.hello()
+        with self.assertRaises(b6.StartRefused) as ctx:
+            b6.run_maps(board, map_poses(5), speeds=(0.8,), hold_s=0.3, say=lambda _t: None)
+        self.assertIn("bring the arm near HOME by hand", str(ctx.exception))
+        self.assertEqual([sb.bus.torque(sid) for sid in spec.SERVO_IDS], [0] * 6, "never energised")
+        self.assertFalse(any(f["kernel_state"] == S.STATE["moving"] for _t, f in board.states), "no TRAJ")
 
     def test_a_board_of_another_arm_spec_is_refused(self):
         board = b6.Board(self.link, clock=lambda: self.sb.now_us / 1e6)

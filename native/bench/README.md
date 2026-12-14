@@ -327,11 +327,14 @@ not armed there), then the fit, then — with the fitted values in a new `bench`
    seeded poses at three speeds and holds each pose for a second; nothing touches it. Every glide, the last one back
    to HOME included, stays at least 30 mm above the table (the driver's box model), clear of the arm itself (the
    product's box model, `workflow/arm_geometry.py`) and asks no joint for more than 60 % of its `Max_Torque_Limit` in
-   the board's model (the servo's overload protection acts above 80 %). The stop is not armed here (HOLD and MOVING
-   without PROGRAM). The record holds every STATE (position, speed, `Present_Load`, status) and every HEALTH
-   (`Present_Current` beside it) and the residual of the board's current model per joint, at rest and moving. A
-   collision event here is a failure; a servo's protection bit (overload, overcurrent, overheat) stops the run at once
-   and torques the arm off (hold it: it falls), a failure too. Ctrl+C or an error ends the run with a partial record.
+   the board's model (the servo's overload protection acts above 80 %), and every held pose no more than 95 % of
+   that (the observation pose, at 479 of 480, is left out until the V1 mass update). The first glide, from where the
+   arm stands, must pass the same rules: otherwise the run refuses to start; bring the arm near HOME by hand. The
+   stop is not armed here (HOLD and MOVING without PROGRAM). The record holds every STATE (position, speed,
+   `Present_Load`, status) and every HEALTH (`Present_Current` beside it) and the residual of the board's current
+   model per joint, at rest and moving. A collision event here is a failure; a servo's protection bit (overload,
+   overcurrent, overheat) stops the run at once and torques the arm off (hold it: it falls), a failure too. Ctrl+C
+   or an error ends the run with a partial record.
 2. **The fit**: `b6_fit.py` reads the maps record (and later soak records too; a contact record is refused there) and,
    leaving out every cycle with a missed reply or a status bit, fits each joint's a and d on the cycles at rest
    (a only for joints 2–4, the ones with a gravity torque), then b and c on the moving ones, with ω0 the arm spec's,

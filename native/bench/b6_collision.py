@@ -11,7 +11,9 @@ fingertip and pinch force (appendix proofs X11) are not driven by these tools:
 
   maps     the load model's data: ``--poses`` poses (``map_poses``: every glide at least ``FLOOR_CLEARANCE_M`` above
            the table in the driver's box model, clear of the arm itself in the product's, and asking no joint for
-           more than ``MAPS_LOAD_FRACTION`` of its Max_Torque_Limit in the board's model) at each of
+           more than ``MAPS_LOAD_FRACTION`` of its Max_Torque_Limit in the board's model, every held pose no more
+           than ``MAPS_POSE_FRACTION``; the first glide, from where the arm stands, too, else the run refuses to
+           start) at each of
            ``SPEEDS_RAD_S``; every STATE of each glide and of a hold at its pose (100 Hz: position, speed,
            ``Present_Load``, status) and every HEALTH (10 Hz: ``Present_Current`` beside it, the better torque proxy
            for a later in-motion detector) go to the raw tables b6_fit.py reads. The board's stop is not armed (HOLD
@@ -69,6 +71,12 @@ FLOOR_CLEARANCE_M = 0.030
 # model's gain (until B6 fits it, the design value: about 1000 / the rated stall torque, ASSUMPTION) and for the
 # friction and acceleration the gravity model leaves out.
 MAPS_LOAD_FRACTION = 0.60
+# A held pose keeps 5 % below that ceiling (the coordinator's decision of 2026-12-14): the observation pose asks 479
+# of the 480 the ceiling allows at the design gain with the URDF masses B16 renders, which the V1 mass update
+# (feat/v1-cad-masses) cuts by about 40 %; until that render the maps run leaves it out.
+MAPS_POSE_FRACTION = 0.95 * MAPS_LOAD_FRACTION
+START_REFUSAL = ("The arm cannot glide from where it stands to HOME within the map's rules (the servos' load, the "
+                 "table, the arm itself): bring the arm near HOME by hand, then start again.")
 LOAD_STEP_RAD = 0.01             # along a glide: a 0.0005 rad step finds the same maxima within 0.01 load units
 POSE_MARGIN_RAD = 0.15
 POSE_SEED = 0xB6
@@ -178,6 +186,10 @@ class Board:
         return duration
 
 
+class StartRefused(RuntimeError):
+    """The first glide, from the arm's start pose, breaks the map's rules: the run refuses before anything moves."""
+
+
 # ── poses ───────────────────────────────────────────────────────────────────
 def load_fraction(q):
     """The largest share of its Max_Torque_Limit the board's model asks of a joint 1–5 holding ``q`` at rest."""
@@ -215,14 +227,19 @@ def glide_ok(a, b, fg, arm):
 
 
 def map_poses(count, seed=POSE_SEED, geometry=None):
-    """HOME, the observation pose and seeded poses inside every joint's limits (``POSE_MARGIN_RAD`` in), each
+    """HOME, the observation pose while it asks no more than ``MAPS_POSE_FRACTION`` (left out until the V1 mass
+    update) and seeded poses inside every joint's limits (``POSE_MARGIN_RAD`` in) that ask no more either, each
     reached from the one before along a joint-space line ``glide_ok`` accepts, and the last glide back to HOME too
     (every speed's pass starts there); the claw open."""
     fg = geometry or driver_ast.load_geometry()
     arm = self_collision_model()
-    if not glide_ok(HOME, OBSERVATION, fg, arm):
-        raise RuntimeError("the glide from HOME to the observation pose is not a map glide")
-    poses, r = [HOME, OBSERVATION], SplitMix64(seed)
+    if load_fraction(HOME) > MAPS_POSE_FRACTION:
+        raise RuntimeError("HOME asks more than a map pose may")
+    poses, r = [HOME], SplitMix64(seed)
+    if load_fraction(OBSERVATION) <= MAPS_POSE_FRACTION:
+        if not glide_ok(HOME, OBSERVATION, fg, arm):
+            raise RuntimeError("the glide from HOME to the observation pose is not a map glide")
+        poses.append(OBSERVATION)
     lim = [(lo + POSE_MARGIN_RAD, hi - POSE_MARGIN_RAD) for lo, hi in spec.JOINT_LIMITS_RAD[:5]]
     tries = 0
     while len(poses) < count:
@@ -230,7 +247,7 @@ def map_poses(count, seed=POSE_SEED, geometry=None):
         if tries > 200 * count:
             raise RuntimeError("too few map poses")
         q = tuple(lo + (hi - lo) * r.below(1_000_001) / 1_000_000 for lo, hi in lim) + (spec.GRIPPER_OPEN_RAD,)
-        if not glide_ok(poses[-1], q, fg, arm):
+        if load_fraction(q) > MAPS_POSE_FRACTION or not glide_ok(poses[-1], q, fg, arm):
             continue
         if len(poses) == count - 1 and not glide_ok(q, HOME, fg, arm):
             continue
@@ -305,8 +322,12 @@ def health_rows(healths):
 
 # ── the runs ────────────────────────────────────────────────────────────────
 def run_maps(board, poses, speeds=SPEEDS_RAD_S, hold_s=HOLD_S, say=print):
-    """The maps run; a servo protection bit stops it at once (torque off, a failure), and Ctrl+C or an error ends it
-    with what was recorded so far, marked partial."""
+    """The maps run: it refuses to start (``StartRefused``, nothing energised) unless the glide from where the arm
+    stands to the first pose is a map glide; a servo protection bit stops it at once (torque off, a failure), and
+    Ctrl+C or an error ends it with what was recorded so far, marked partial."""
+    start = tuple(convert.tick_to_rad(t, s) for t, s in zip(board.state()["pos"], spec.JOINT_SIGNS))
+    if not glide_ok(start, poses[0], driver_ast.load_geometry(), self_collision_model()):
+        raise StartRefused(START_REFUSAL)
     if board.command("ENERGISE") != "ok":
         raise RuntimeError("ENERGISE was refused")
     checked, found = [0], []
@@ -616,7 +637,10 @@ def main(argv=None):
             raise SystemExit("B6 needs the bench firmware (the kernel with the collision stop)")
         try:
             if args.run == "maps":
-                summary = run_maps(board, map_poses(args.poses))
+                try:
+                    summary = run_maps(board, map_poses(args.poses))
+                except StartRefused as exc:
+                    raise SystemExit(str(exc)) from None
                 tables = {"states": (STATE_COLUMNS, state_rows(board.states)),
                           "health": (HEALTH_COLUMNS, health_rows(board.healths))}
                 bar = {"collision_events": 0}

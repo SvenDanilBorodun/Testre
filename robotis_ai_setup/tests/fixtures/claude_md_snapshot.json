@@ -16,7 +16,7 @@
     "ea4fececf8b658d8",
     "87918d1602823da3",
     "b8abaf62bec68f17",
-    "1ef1170ccaf19e0b",
+    "5caa1364768e6f67",
     "5fc2f0a86b659645",
     "b4bdc62f88deb89d",
     "228353e8abf25894",
@@ -2824,6 +2824,13 @@
     ".claude/rules/studio-simulation.md: mentions added ['physical_ai_tools/physical_ai_interfaces/srv/StartWorkflow.srv']",
     ".claude/rules/studio-simulation.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
     "CLAUDE.md: 2 line(s) removed or changed, 2 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "memory-truth fence: CLAUDE.md's fence bullet states the accepted limit, a name spelled only in a Python docstring still counts (coordinator decision 2026-12-14)",
+   "changes": [
+    "CLAUDE.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
    ]
   }
  ]

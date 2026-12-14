@@ -41,7 +41,8 @@ A span with whitespace (a command, a snippet, prose) is read only for its callee
 route and its path-shaped words. „The code" is every tracked text file outside
 `docs/`, `.claude/`, Markdown and this fence's own files, read without its comments
 (strip_comments), so neither the memory, its exemptions nor a comment that still echoes
-a renamed name proves a citation.
+a renamed name proves a citation. A stated limit: a docstring is a string, not a comment,
+so a name spelled only in a Python docstring still counts.
 
 A citation that legitimately resolves to nothing (a deleted file the memory names AS
 deleted, a dependency's function, a run-time file, a module-shaped SQL column) is an

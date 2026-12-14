@@ -632,6 +632,27 @@ def test_the_cleaner_removes_only_through_its_handle(tmp_path):
     assert list(Path(f'{tmp}.moved').iterdir()) == []
 
 
+def test_the_cleaner_leaves_its_directory_once_it_is_the_dataset(tmp_path):
+    """The emptying happens only while the handle's directory is still at the tmp's
+    path: a directory renamed onto the dataset while the cleaner waited for the lock,
+    as a swap renames it, stays whole."""
+    target = tmp_path / 'lena-schmidt' / 'omx_f_a'
+    target.parent.mkdir(parents=True)
+    tmp = HS.tmp_path_of(target, 'sync')
+    _fill(tmp, 'the-dataset')
+    looked = tmp_path / 'cleaner-looked'
+    own = _claim(tmp)
+    fd = HS.stage_lock(target, wait_s=0)
+    try:
+        proc = _cleaner(_dead_pid(), tmp, own, lock_wait_s=10, before=_told_when_looked(looked))
+        assert _soon(looked.exists), 'the cleaner never reached the stage lock'   # it has seen its directory
+        os.rename(tmp, target)                              # promoted while the cleaner waits
+    finally:
+        HS.release_lock(fd)
+    assert proc.wait(timeout=CLEANER_BOUND_S) == 0
+    assert (target / 'data' / 'the-dataset').exists()
+
+
 def test_the_cleaner_waits_for_the_lock_exactly_as_long_as_it_is_told(tmp_path):
     """The lock wait is the cleaner's argument (``CLEANUP_LOCK_WAIT_S``, pinned below),
     never a number in its text: told 0 s while the lock is held, it tries once and leaves."""

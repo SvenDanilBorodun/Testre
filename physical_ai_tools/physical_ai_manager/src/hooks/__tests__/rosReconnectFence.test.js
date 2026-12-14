@@ -24,6 +24,7 @@
 // hooks/__tests__/rosReconnect.test.jsx proves the behaviour.
 
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import * as espree from 'espree';
 import { describe, expect, it } from 'vitest';
@@ -49,6 +50,8 @@ function sourceFiles(dir) {
   return fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
     const full = path.join(dir, entry.name);
     if (entry.isDirectory()) return entry.name === '__tests__' ? [] : sourceFiles(full);
+    // Vite builds these too; this scan does not parse them, so one fails it instead of going unread.
+    if (/\.(mjs|cjs|ts|tsx|mts|cts)$/.test(entry.name)) throw new Error(`${full}: a code file this fence does not parse`);
     return /\.(js|jsx)$/.test(entry.name) && !/\.(test|spec)\.jsx?$/.test(entry.name) ? [full] : [];
   });
 }
@@ -67,6 +70,20 @@ function walk(node, parent, visit) {
     if (Array.isArray(child)) child.forEach((c) => walk(c, node, visit));
     else if (child && typeof child.type === 'string') walk(child, node, visit);
   });
+}
+
+// The relative imports of `source` (the module `rel` under src) that resolve outside src, data (`.json`) aside:
+// Vite builds such a module too, and this fence would not read it.
+function importsFromOutside(rel, source) {
+  const found = [];
+  walk(espree.parse(source, OPTIONS), null, (node) => {
+    const spec = node.source && node.source.type === 'Literal' ? node.source.value : null;
+    if (typeof spec === 'string' && spec.startsWith('.') && !spec.endsWith('.json')
+        && /^\.\.(\/|$)/.test(path.posix.normalize(path.posix.join(path.posix.dirname(rel), spec)))) {
+      found.push(`${rel}: ${spec}`);
+    }
+  });
+  return found;
 }
 
 // The package and any module inside it (`roslib/src/core/Topic`).
@@ -208,6 +225,36 @@ function linkChecksBeforeSubscribing(source) {
 function makesTopic(source) {
   return roslibViolations(source).some((v) => /\.Topic$/.test(v));
 }
+
+describe('the fence reads every code file under src', () => {
+  it.each(['mjs', 'cjs', 'ts', 'tsx', 'mts', 'cts'])('a .%s file fails the scan, never goes unread', (ext) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'reconnect-fence-'));
+    try {
+      fs.writeFileSync(path.join(dir, 'ok.js'), 'export const a = 1;\n');
+      expect(sourceFiles(dir)).toEqual([path.join(dir, 'ok.js')]);
+      fs.writeFileSync(path.join(dir, `probe.${ext}`), 'export const b = 2;\n');
+      expect(() => sourceFiles(dir)).toThrow(`probe.${ext}`);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('the fence reads every module the app builds', () => {
+  it.each([
+    ["import { probe } from '../../shared/probe';\n"],
+    ["export const z = () => import('../../shared/probe');\n"],
+    ["export { probe } from '../../shared/probe';\n"],
+  ])('a module imported from outside src fails the scan: %s', (source) => {
+    expect(importsFromOutside('hooks/x.js', source)).not.toEqual([]);
+  });
+
+  it('data from outside src is no module, and no file of the app imports code from there', () => {
+    expect(importsFromOutside('components/x.js', "import pkg from '../../package.json';\n")).toEqual([]);
+    expect(importsFromOutside('hooks/x.js', "import { probe } from '../shared/probe';\n")).toEqual([]);
+    expect(FILES.flatMap((f) => importsFromOutside(f.rel, f.source))).toEqual([]);
+  });
+});
 
 describe('a ROSLIB.Topic is made only by hooks/useRosTopic.js', () => {
   it('finds the roslib users (the scan is not empty)', () => {

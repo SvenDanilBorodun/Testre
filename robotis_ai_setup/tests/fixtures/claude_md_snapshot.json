@@ -849,7 +849,7 @@
     "0af2dfc40359c8b0",
     "8ce8f84938a10cb6",
     "4a43b83ec413c6cd",
-    "54e948140a9eea73",
+    "69446306c4941e3e",
     "cd8699569a231cad",
     "381f1ef5b1b32a2e",
     "376bf0a42bcd44a1",
@@ -2894,6 +2894,13 @@
    "reason": "C4-05 re-check MINOR-5 residual: both fences fail closed; the unseen forms named exactly",
    "changes": [
     ".claude/rules/native-engine.md: mentions added ['native/protocol/reference_paths.py']"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "C4-05 re-check: the sink race's measured rates instead of 'nearly every run'",
+   "changes": [
+    ".claude/rules/native-engine.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
    ]
   }
  ]

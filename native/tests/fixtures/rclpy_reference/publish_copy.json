@@ -98,6 +98,26 @@
     ],
     "delivered": "geometry_msgs.msg.PoseWithCovariance(pose=geometry_msgs.msg.Pose(position=geometry_msgs.msg.Point(x=0.0, y=0.0, z=0.0), orientation=geometry_msgs.msg.Quaternion(x=0.0, y=0.0, z=0.0, w=1.0)), covariance=array([0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0.,\n       0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0., 0.,\n       0., 0.]))",
     "type": "PoseWithCovariance"
+   },
+   {
+    "case": [
+     "physical_ai_interfaces",
+     "TaskInfo",
+     "num_episodes",
+     "65_535"
+    ],
+    "delivered": "65535",
+    "type": "int"
+   },
+   {
+    "case": [
+     "physical_ai_interfaces",
+     "Detection",
+     "cx",
+     "-2 ** 31"
+    ],
+    "delivered": "-2147483648",
+    "type": "int"
    }
   ],
   "identity": {
@@ -371,6 +391,32 @@
      "__import__('std_msgs.msg', fromlist=['String']).String()"
     ],
     "exit": -6
+   },
+   {
+    "case": [
+     "physical_ai_interfaces",
+     "TaskInfo",
+     "num_episodes",
+     "65_536"
+    ],
+    "count": 1,
+    "delivered": "0",
+    "exit": 0,
+    "intended": "65536",
+    "type": "int"
+   },
+   {
+    "case": [
+     "physical_ai_interfaces",
+     "Detection",
+     "cx",
+     "-2 ** 31 - 1"
+    ],
+    "count": 1,
+    "delivered": "2147483647",
+    "exit": 0,
+    "intended": "-2147483649",
+    "type": "int"
    }
   ],
   "side": "reference"

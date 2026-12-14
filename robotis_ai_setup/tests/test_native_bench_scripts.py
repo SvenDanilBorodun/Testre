@@ -13,11 +13,14 @@ from __future__ import annotations
 import argparse
 import ast
 import contextlib
+import csv
+import gzip
 import io
 import itertools
 import json
 import math
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -285,8 +288,11 @@ class HoldPose(_Session):
         self.assertEqual({m: kgf_cm for _j, m, kgf_cm in rg.HOLD_SERVOS}, {"STS3250": 16.0, "STS3215": 10.0})
 
     def test_the_stretched_preset_is_its_rule(self):
-        """The upper arm upright, the claw level as at HOME, and the elbow bent as far as 100 g allows at half the
-        shoulder's rated torque by the central CAD masses (0.01 rad steps)."""
+        """The upper arm upright, the claw level as at HOME, and the elbow bent as far as 100 g allows (0.01 rad
+        steps) while every joint stays below 60 % of its rated torque in the worst case the repository can state:
+        every link at its outer-high CAD mass and the arm sagged by the V1's design droop (``feetech_geometry``'s
+        ``TOWER_DROOP_DESIGN_ENV_V1_RAD`` at ``TOWER_DROOP_TAU_AC_V1_NM``, taken as each joint's compliance) to the
+        pose where the sag and the load it carries agree (conductor decision 2026-12-14)."""
         fg = driver_ast.load_geometry()
         q1, q2, q3, q4, q5 = rg.STRETCHED_ARM_RAD
         self.assertEqual((q1, q2, q5), (0.0, 1.5708, 0.0))
@@ -295,12 +301,20 @@ class HoldPose(_Session):
         for pose in (rg.STRETCHED_ARM_RAD, bench_arm.HOME_ARM_RAD):
             rot, _pos = fg.link_frames(pose)[5]
             self.assertAlmostEqual(rot[2][2], 0.0, places=4, msg="the claw's axis lies level")
+        compliance = [env / tau for env, tau in zip(fg.TOWER_DROOP_DESIGN_ENV_V1_RAD, fg.TOWER_DROOP_TAU_AC_V1_NM)]
 
-        def shoulder(elbow):
-            return rg.torque_budget(fg, (0.0, 1.5708, elbow, 1.5708 - elbow, 0.0), 100.0)[0][4]
+        def worst(elbow):
+            pose = [0.0, 1.5708, elbow, 1.5708 - elbow, 0.0]
+            sagged = list(pose)
+            for _ in range(50):          # converges to 1e-9 rad within ten steps
+                torques = rg.holding_torques(fg, sagged, 100.0, rg.CAD_MASSES_HIGH)
+                sagged = pose[:1] + [q + c * t for q, c, t in zip(pose[1:4], compliance, torques)] + pose[4:]
+            return max(pct for *_head, pct in rg.torque_budget(fg, sagged, 100.0, rg.CAD_MASSES_HIGH))
 
-        self.assertLessEqual(shoulder(q3), 50.0)
-        self.assertGreater(shoulder(round(q3 - 0.01, 2)), 50.0)
+        self.assertLess(worst(q3), 60.0)
+        self.assertGreaterEqual(worst(round(q3 - 0.01, 2)), 60.0)
+        # the central masses, unsagged, at 100 g: the shoulder below half its rated torque
+        self.assertLess(rg.torque_budget(fg, rg.STRETCHED_ARM_RAD, 100.0)[0][4], 50.0)
 
     def test_the_stretched_budget(self):
         """Every number of ``STRETCHED_BUDGET`` recomputed; C1b's bound (60 % of each servo's rated torque, joints
@@ -412,51 +426,360 @@ class HoldPose(_Session):
                                          driver["TOWER_WINDOW_RAD"])
         self.assertEqual(closed[0], fg.TOWER_CLEAR)
 
-    def _hold(self, pose, payload_g):
-        """A hold of two seconds at ``pose`` with the tower kit; ``(record, the targets glide_to drove, stdout,
-        the simulated arm)``. Its own records folder and clock."""
-        self.tmp = tempfile.mkdtemp(prefix="bench_pose_")
-        self.addCleanup(shutil.rmtree, self.tmp, True)
-        self.clock = fs.SimClock()
-        sim = self.sim_arm(present=(2048, 2465, 3011, 2635, 2048, 2635))   # the old upright HOME
-        arm = self.arm(sim, tower_kit=True)
-        glides = []
-        real = arm.glide_to
-
-        def glide_to(target, duration_s, on_tick=None):
-            glides.append(tuple(target))
-            return real(target, duration_s, on_tick)
-
-        arm.glide_to = glide_to
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out):
-            verdict = rg.run(arm, _args(self.tmp, part="hold", hold_s=2.0, pose=pose, payload_g=payload_g), STARTED,
-                             ask=lambda q: "", lines=bench_arm.ScriptedLines())
-        doc, _folder = self.record("RG-H1")
-        self.assertEqual(doc["verdict_by_script"], verdict)
-        return doc, glides, out.getvalue(), sim
-
     def test_the_hold_at_each_pose_and_its_record(self):
+        """Each pose is held where it was asked for, the record says which pose and which load, the estimate is
+        printed first, and a pose other than HOME ends with the glide back to HOME before today's end."""
         claw = bench_arm.CLAW_OPEN_RAD
         fg = driver_ast.load_geometry()
         for pose, payload_g in ((("stretched", rg.STRETCHED_ARM_RAD), 50.0), (("explicit", SAFE_EXPLICIT), 20.0),
                                 (("home", bench_arm.HOME_ARM_RAD), 0.0)):
             with self.subTest(pose=pose[0]):
-                doc, glides, out, sim = self._hold(pose, payload_g)
+                session = HoldSession(self, pose, payload_g, answers=[""] * 3)
+                session.run()
+                doc = session.record()
                 name, arm_rad = pose
                 self.assertEqual(doc["parameters"]["pose"], {"name": name, "arm_rad": list(arm_rad), "claw_rad": claw})
                 self.assertEqual(doc["parameters"]["payload_g"], payload_g)
-                self.assertEqual(glides, [] if name == "home" else [tuple(arm_rad) + (claw,)],
+                self.assertEqual(session.of("glide_to"), [] if name == "home" else [(tuple(arm_rad) + (claw,),)],
                                  "HOME is today's glide alone; any other pose one program leg from HOME")
                 self.assertGreaterEqual(doc["summary"]["held_s"], 2.0)
-                for sid, q in zip(SIX, tuple(arm_rad) + (claw,)):
-                    self.assertAlmostEqual((sim.present(sid) - 2048) * fs.TICK_RAD, q, delta=0.03)
+                (held,) = session.of("held")
+                for reading, q in zip(held[0], tuple(arm_rad) + (claw,)):
+                    self.assertAlmostEqual(reading, q, delta=0.03)
                 where = "HOME" if name == "home" else f"the {name} pose"
-                self.assertIn(f"Holding {where}.", out)
-                budget = rg.torque_budget(fg, arm_rad, payload_g)
-                self.assertIn(f"{payload_g:g} g at the fingertip", out)
-                for joint, _model, _rated, tau, pct in budget:
-                    self.assertIn(f"joint {joint} {abs(tau):.2f} N·m ({pct:.0f} %", out)
+                self.assertIn(f"Holding {where}.", session.out)
+                self.assertIn(f"{payload_g:g} g at the fingertip", session.out)
+                for joint, model, _rated, tau, pct in rg.torque_budget(fg, arm_rad, payload_g):
+                    self.assertIn(f"joint {joint}: {abs(tau):.2f} N·m, {pct:.0f} % of the {model}'s rated", session.out)
+                self.assertLess(session.out.index("THE HOLD:"), session.out.index(f"Holding {where}."))
+
+    def test_a_typed_pose_is_confirmed_after_its_estimate_before_anything_is_sent(self):
+        """A typed pose (``explicit``): its estimate first, then a question, answered before one byte reaches the
+        bus. Above 60 % of a servo's rated torque the estimate says WARNING and names the joints; nothing is refused
+        on torque (HOME holds its elbow at 77 % with 100 g). A preset is not asked."""
+        steep = (0.0, 1.7, 2.3, -0.6, 0.0)      # 100 g: joints 2 and 3 above 60 %; unloaded, every joint below
+        cases = ((("explicit", steep), 100.0, True, [2, 3]), (("explicit", steep), 0.0, True, []),
+                 (("stretched", rg.STRETCHED_ARM_RAD), 100.0, False, []),
+                 (("home", bench_arm.HOME_ARM_RAD), 100.0, False, [3]))
+        fg = driver_ast.load_geometry()
+        for pose, payload_g, confirmed, warned in cases:
+            with self.subTest(pose=pose[0], payload_g=payload_g):
+                session = HoldSession(self, pose, payload_g, answers=[""] * 4)
+                session.run()
+                asks = session.of("ask")
+                first = asks[0]
+                self.assertEqual(first[0] == rg.CONFIRM_TYPED_POSE, confirmed)
+                if confirmed:
+                    self.assertEqual(first[2], 0, "asked before anything was sent to the arm")
+                    self.assertLess(session.out.index("THE HOLD:"), session.printed_before_ask(0))
+                budget = {joint: pct for joint, _m, _r, _t, pct in rg.torque_budget(fg, pose[1], payload_g)}
+                if warned:
+                    named = ", ".join(f"joint {j} ({budget[j]:.0f} %)" for j in warned)
+                    self.assertIn(f"WARNING: above 60 % of the rated torque: {named}.", session.out)
+                else:
+                    self.assertNotIn("WARNING: above 60 %", session.out)
+                self.assertGreaterEqual(session.record()["summary"]["held_s"], 2.0, "warned, never refused")
+
+    def test_ctrl_c_at_the_question_of_a_typed_pose_sends_nothing(self):
+        session = HoldSession(self, ("explicit", SAFE_EXPLICIT), 20.0, answers=[KeyboardInterrupt])
+        with self.assertRaises(KeyboardInterrupt):
+            session.run()
+        self.assertEqual(session.sim.packets, [], "nothing on the bus")
+        self.assertEqual(os.listdir(session.records), [], "no record")
+
+
+class HoldSession:
+    """One RG-H1 session with the tower kit on a simulated V1 that starts at the old upright HOME, every step logged
+    in order: ``("glide_home", ok)``, ``("glide_to", target)``, ``("held", six readings as the hold begins)``,
+    ``("ask", prompt, torqued, packets on the bus so far)``, ``("torque_off",)``. ``events`` maps a call of the
+    operator lines' ``drain`` (50 a second during the hold) to ``f(sim)``; ``end_refused`` refuses the glide back
+    to HOME after a hold away from it; an answer that is an exception class is raised. The session is not left:
+    ``leave()`` is ``main``'s ``with`` block ending. Each has its own clock and records folder."""
+
+    def __init__(self, case, pose, payload_g, *, hold_s=2.0, part="hold", events=None, end_refused=False,
+                 answers=(), out=None):
+        self.case = case
+        case.clock = fs.SimClock()
+        self.sim = case.sim_arm(present=(2048, 2465, 3011, 2635, 2048, 2635))   # the old upright HOME
+        self.arm = case.arm(self.sim, tower_kit=True)
+        self.records = tempfile.mkdtemp(prefix="bench_hold_")
+        case.addCleanup(shutil.rmtree, self.records, True)
+        self.args = _args(self.records, part=part, hold_s=hold_s, pose=pose, payload_g=payload_g)
+        self.events, self.end_refused, self.answers, self.live_out = dict(events or {}), end_refused, list(answers), out
+        self.log, self.out, self.err, self.verdict, self._drains, self._stdout = [], "", "", None, 0, io.StringIO()
+        arm = self.arm
+        real_home, real_to, real_hold, real_off = arm.glide_home, arm.glide_to, arm.hold, arm.torque_off
+
+        def glide_home(on_tick=None):
+            if self.end_refused and self.of("held"):
+                current = arm.read_positions()
+                glide = bench_arm.Glide(False, arm.driver["TOWER_GLIDE_REFUSAL_DE"], tuple(current), None,
+                                        ("refused", -0.01, "column"))
+            else:
+                glide = real_home(on_tick)
+            self.log.append(("glide_home", glide.ok))
+            return glide
+
+        def glide_to(target, duration_s, on_tick=None):
+            self.log.append(("glide_to", tuple(target)))
+            return real_to(target, duration_s, on_tick)
+
+        def hold(seconds, on_tick=None):
+            self.log.append(("held", tuple(arm.read_positions())))
+            return real_hold(seconds, on_tick)
+
+        def torque_off():
+            self.log.append(("torque_off",))
+            return real_off()
+
+        arm.glide_home, arm.glide_to, arm.hold, arm.torque_off = glide_home, glide_to, hold, torque_off
+
+    def drain(self):
+        self._drains += 1
+        action = self.events.get(self._drains)
+        if action is not None:
+            action(self.sim)
+        return []
+
+    def ask(self, prompt):
+        self.log.append(("ask", prompt, bool(self.arm.node._torque_on), len(self.sim.packets)))
+        self.log.append(("printed", len(self._stdout.getvalue())))
+        answer = self.answers.pop(0) if self.answers else ""
+        if isinstance(answer, type) and issubclass(answer, BaseException):
+            raise answer
+        return answer
+
+    def run(self):
+        try:
+            with contextlib.redirect_stdout(self._stdout):
+                self.verdict = rg.run(self.arm, self.args, STARTED, ask=self.ask, lines=self, out=self.live_out)
+        finally:
+            self.out = self._stdout.getvalue()
+        return self.verdict
+
+    def leave(self):
+        """``main``'s ``with arm:`` ending; what it said on stderr."""
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.arm.close()
+        self.err += err.getvalue()
+
+    def of(self, kind):
+        return [entry[1:] for entry in self.log if entry[0] == kind]
+
+    def kinds(self):
+        return [entry[0] if entry[0] != "ask" else ("ask", entry[1]) for entry in self.log if entry[0] != "printed"]
+
+    def printed_before_ask(self, n):
+        return [entry[1] for entry in self.log if entry[0] == "printed"][n]
+
+    def record(self):
+        folders = [os.path.join(self.records, f) for f in sorted(os.listdir(self.records)) if f.startswith("RG-H1-")]
+        self.case.assertEqual(len(folders), 1, os.listdir(self.records))
+        self.case.assertEqual(record.verify_record_folder(folders[0]), [])
+        with open(os.path.join(folders[0], "record.json"), encoding="utf-8") as fh:
+            doc = json.load(fh)
+        doc["_raw"] = {name: _raw_table(folders[0], name) for name in ("hold", "stop_rules")}
+        return doc
+
+
+def _raw_table(folder, name):
+    path = os.path.join(folder, "raw", f"{name}.csv.gz")
+    if not os.path.exists(path):
+        return None
+    with gzip.open(path, "rt", encoding="utf-8", newline="") as fh:
+        return list(csv.reader(fh))
+
+
+def _health(sid, current_raw=100, temperature_c=40, status=0, ok=True):
+    if not ok:
+        return bench_bus.Health(sid, False)
+    return bench_bus.Health(sid, True, voltage_dv=120, temperature_c=temperature_c, status=status, moving=0,
+                            current_raw=current_raw, torque_enable=1, error_byte=0)
+
+
+_SERVO_ON_THE_LINE = r"\d+\.\d\d A \d+ °C (\S+)"
+LIVE_LINE = re.compile(rf"^ *(\d+) s \| s2 {_SERVO_ON_THE_LINE} \| s3 {_SERVO_ON_THE_LINE} \| s4 {_SERVO_ON_THE_LINE}$")
+
+
+class HoldStopRules(_Session):
+    """C1b's stop rules, live (conductor decision 2026-12-14): one line a second for servos 2–4, and a WARNING with
+    the terminal bell the moment a reading crosses a rule on ANY loaded servo — its current above 90 % of ITS
+    provisioned over-current trip, above 60 °C, an overload or over-current flag. The script never switches off or
+    moves on a crossing (the operator's 12 V switch is the stop); it keeps recording, and the judgement fails."""
+
+    def test_the_stop_currents_are_the_provisioned_trips(self):
+        tool = driver_ast.load_tool()
+        self.assertEqual(tool.PROTECTION_CURRENT, 310)
+        self.assertEqual(rg.stop_currents_ma(), {2: 0.9 * 310 * 6.5, 3: 0.9 * 310 * 6.5, 4: 0.9 * 310 * 6.5})
+        self.assertAlmostEqual(rg.stop_currents_ma()[3], 1813.5, msg="the bench sheet's 1.8 A for servos 2 and 3")
+        with mock.patch.object(tool, "PROTECTION_CURRENT", 200):
+            self.assertEqual(rg.stop_currents_ma(), {sid: 0.9 * 200 * 6.5 for sid in (2, 3, 4)},
+                             "read from the provisioning table, never a copy of its number")
+
+    def test_each_rule_on_its_own(self):
+        stop = 1813.5
+        rules = lambda h: [rule for rule, _value, _text in rg.stop_rule_crossings(h, stop)]   # noqa: E731
+        self.assertEqual(rules(_health(2, current_raw=279)), [], "1813.5 mA is the line, not above it")
+        self.assertEqual(rules(_health(2, current_raw=280)), ["current_ma"])
+        self.assertEqual(rules(_health(2, current_raw=-280)), ["current_ma"], "a current read with its sign")
+        self.assertEqual(rules(_health(4, temperature_c=60)), [])
+        self.assertEqual(rules(_health(4, temperature_c=61)), ["temperature_c"])
+        self.assertEqual(rules(_health(3, status=0x20)), ["flags"])
+        self.assertEqual(rules(_health(3, status=0x08)), ["flags"])
+        self.assertEqual(rules(_health(3, status=0x04)), [], "overheat is not one of C1b's flags")
+        self.assertEqual(rules(_health(2, ok=False)), [], "no reply is no crossing (the line says it)")
+        self.assertEqual(rules(_health(2, current_raw=300, temperature_c=70, status=0x28)),
+                         ["current_ma", "temperature_c", "flags"])
+
+    def test_a_quiet_hold_prints_one_line_a_second_and_no_warning(self):
+        session = HoldSession(self, ("home", bench_arm.HOME_ARM_RAD), 0.0, hold_s=4.0)
+        session.run()
+        lines = [m for m in (LIVE_LINE.match(line) for line in session.out.splitlines()) if m]
+        self.assertEqual([int(m.group(1)) for m in lines], [0, 1, 2, 3])
+        self.assertTrue(all(m.group(i) == "-" for m in lines for i in (2, 3, 4)))
+        self.assertNotIn("STOP RULE", session.out)
+        self.assertNotIn("\a", session.out)
+        doc = session.record()
+        self.assertEqual(doc["summary"]["stop_rules"], {"crossings": 0, "first": None})
+        self.assertEqual(doc["parameters"]["stop_rules"]["current_ma"], {"2": 1813.5, "3": 1813.5, "4": 1813.5})
+        self.assertEqual(doc["verdict_by_script"], "pass")
+
+    def _crossing(self, sid, act, rule, words):
+        """A crossing on servo ``sid`` from the 1.5 s mark of a 4 s hold at the stretched pose."""
+        session = HoldSession(self, ("stretched", rg.STRETCHED_ARM_RAD), 0.0, hold_s=4.0, events={75: act})
+        session.run()
+        warnings = [line for line in session.out.splitlines() if "STOP RULE" in line]
+        self.assertEqual(len(warnings), 2, "the samples at 2 s and 3 s cross it")
+        for line in warnings:
+            self.assertTrue(line.startswith("\a"), "the terminal bell")
+            self.assertIn("SWITCH THE 12 V OFF NOW", line)
+            self.assertIn(f"servo {sid} {words}", line)
+        doc = session.record()
+        self.assertEqual(doc["summary"]["held_s"], 4.0, "the hold went on to its end")
+        self.assertEqual(doc["summary"]["whole"]["2"]["samples"], 4, "and kept recording")
+        self.assertEqual(session.of("torque_off"), [], "the script switched nothing off")
+        self.assertEqual([w for w in _torque_writes(session.sim) if w[1] == 0], [])
+        crossings = doc["_raw"]["stop_rules"][1:]
+        self.assertTrue(crossings and all(row[1] == str(sid) and row[2] == rule for row in crossings), crossings)
+        self.assertEqual(doc["summary"]["stop_rules"]["first"][1:3], [sid, rule])
+        self.assertEqual(doc["verdict_by_script"], "fail")
+        self.assertTrue(any(f.startswith(f"servo {sid}:") for f in doc["summary"]["failures"]), doc["summary"])
+        return session
+
+    def test_a_shoulder_current_above_its_stop_line(self):
+        # servo 2's own load at the pose (about 255 per mille in the simulator) and 465 more: about 1.87 A, above
+        # the 1.81 A stop line and under the 2.0 A trip that would cut it
+        self._crossing(2, lambda sim: sim.set_external_load(2, 465), "current_ma", "current")
+
+    def test_a_wrist_too_hot(self):
+        self._crossing(4, lambda sim: sim.set_temperature(4, 61), "temperature_c", "61 °C")
+
+    def test_an_overload_flag_on_the_shoulder(self):
+        self._crossing(2, lambda sim: sim.force_status_bits(2, 0x20), "flags", "flag overload")
+
+    def test_the_judgement_checks_every_loaded_servo(self):
+        quiet = [[0.0, sid, 1, 120, 40, 0, 900.0, 1] for sid in (2, 3, 4)]
+        self.assertEqual(rg.judge(rg._stats(quiet, float("inf")), 7200.0, 7200.0), [])
+        for sid, current in ((2, 1600.0), (4, -1600.0), (3, -1600.0)):
+            with self.subTest(sid=sid, current=current):
+                rows = [row if row[1] != sid else row[:6] + [current, 1] for row in quiet]
+                failures = rg.judge(rg._stats(rows, float("inf")), 7200.0, 7200.0)
+                self.assertEqual(failures, [f"servo {sid}: {abs(current):.0f} mA > 1500 mA"])
+
+    def test_a_terminal_that_takes_no_output_never_holds_up_the_hold(self):
+        """A Windows console in selection mode blocks every write: the live lines wait on their own thread, and
+        the hold samples once a second on time all the same."""
+        gate = threading.Event()
+
+        class Blocked(io.StringIO):
+            def write(self, text):
+                gate.wait()
+                return super().write(text)
+
+        blocked = Blocked()
+        session = HoldSession(self, ("home", bench_arm.HOME_ARM_RAD), 0.0, hold_s=5.0, out=blocked)
+        worker = threading.Thread(target=session.run, daemon=True)
+        worker.start()
+        worker.join(WAIT_S)
+        finished = not worker.is_alive()
+        gate.set()
+        worker.join(WAIT_S)
+        self.assertTrue(finished, "the hold waited for the terminal")
+        hold = session.record()["_raw"]["hold"][1:]
+        times = sorted({float(row[0]) for row in hold})
+        self.assertEqual(len(hold), 15, "servos 2-4 read once a second for 5 s")
+        self.assertEqual(len(times), 5)
+        for a, b in zip(times, times[1:]):
+            self.assertAlmostEqual(b - a, 1.0, delta=0.05)
+
+
+class HoldEnd(_Session):
+    """The end of a hold away from HOME (conductor decision 2026-12-14): the existing glide back to HOME first, then
+    today's end at HOME; a refused glide, or Ctrl+C away from HOME, leaves the arm energised for the operator, who
+    supports the forearm and switches the 12 V off — the script never drops it there."""
+
+    def test_away_from_home_the_hold_ends_with_the_glide_home_then_todays_end(self):
+        session = HoldSession(self, ("stretched", rg.STRETCHED_ARM_RAD), 0.0, answers=[""] * 3)
+        session.run()
+        before_release = [(session.sim.present(sid) - 2048) * fs.TICK_RAD for sid in SIX]
+        session.leave()
+        self.assertEqual(session.kinds(), [
+            "glide_home", "glide_to", "held", ("ask", rg.HOLD_DONE_AWAY), "glide_home",
+            ("ask", bench_arm.LIMP_AT_END), "torque_off"])
+        self.assertEqual(session.of("glide_home"), [(True,), (True,)])
+        self.assertTrue([entry for entry in session.of("ask") if entry[0] == bench_arm.LIMP_AT_END][0][1],
+                        "asked while the arm still held")
+        for q, home in zip(before_release, bench_arm.HOME_ARM_RAD + (bench_arm.CLAW_OPEN_RAD,)):
+            self.assertAlmostEqual(q, home, delta=0.03)
+        self.assertEqual([session.sim.torque(sid) for sid in SIX], [0] * 6)
+        doc = session.record()
+        self.assertEqual(doc["summary"]["end_glide"], {"ok": True, "message": ""})
+        self.assertIsNone(doc["summary"]["left_energised"])
+
+    def test_at_home_the_end_is_todays(self):
+        session = HoldSession(self, ("home", bench_arm.HOME_ARM_RAD), 0.0, answers=[""] * 2)
+        session.run()
+        session.leave()
+        self.assertEqual(session.kinds(), ["glide_home", "held", ("ask", rg.HOLD_DONE), ("ask", bench_arm.LIMP_AT_END),
+                                           "torque_off"])
+        self.assertNotIn("end_glide", session.record()["summary"])
+
+    def test_a_refused_glide_home_leaves_the_arm_energised(self):
+        session = HoldSession(self, ("stretched", rg.STRETCHED_ARM_RAD), 0.0, end_refused=True, answers=[""] * 3)
+        session.run()
+        session.leave()
+        self.assertEqual(session.kinds()[:5], ["glide_home", "glide_to", "held", ("ask", rg.HOLD_DONE_AWAY),
+                                               "glide_home"])
+        self.assertEqual(session.of("glide_home")[-1], (False,))
+        self.assertEqual(session.of("torque_off"), [], "the script never switches the torque off")
+        self.assertNotIn(bench_arm.LIMP_AT_END, [entry[0] for entry in session.of("ask")])
+        self.assertEqual([w for w in _torque_writes(session.sim) if w[1] == 0], [])
+        self.assertEqual([session.sim.torque(sid) for sid in SIX], [1] * 6, "energised, where it stands")
+        self.assertIn(rg.LEFT_AWAY_FROM_HOME, session.out)
+        self.assertIn(session.arm.driver["TOWER_GLIDE_REFUSAL_DE"], session.out)
+        self.assertEqual(session.of("ask")[-1][0], rg.LIFT_PROMPT, "then how to lay it down")
+        self.assertIn(bench_arm.LEFT_ENERGISED, session.err)
+        doc = session.record()
+        self.assertEqual(doc["summary"]["end_glide"]["ok"], False)
+        self.assertEqual(doc["summary"]["left_energised"], "the glide back to HOME was refused")
+
+    def test_ctrl_c_away_from_home_leaves_the_arm_energised(self):
+        session = HoldSession(self, ("stretched", rg.STRETCHED_ARM_RAD), 0.0, hold_s=10.0,
+                              events={120: _interrupt})
+        with self.assertRaises(KeyboardInterrupt):
+            session.run()
+        session.leave()
+        self.assertEqual(session.of("torque_off"), [])
+        self.assertEqual([session.sim.torque(sid) for sid in SIX], [1] * 6)
+        self.assertIn(rg.LEFT_AWAY_FROM_HOME, session.out)
+        doc = session.record()
+        self.assertTrue(doc["summary"]["interrupted"])
+        self.assertEqual(doc["summary"]["left_energised"], "Ctrl+C away from HOME")
+
+
+def _interrupt(_sim):
+    raise KeyboardInterrupt
 
 
 class B2Power(_Session):

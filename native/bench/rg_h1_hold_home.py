@@ -17,16 +17,28 @@ fall is read at 50 Hz, the final pose read back, and the driver's ``limp_fall_di
 recorded beside what happened and whether the arm touched the tower kit. Between two falls the arm is laid
 forward by hand and glided back by the driver's own HOME glide.
 
-Proposed bars (the owner approves or changes them, D49): servo 3 ≤ 1.5 A (about 75 % of its trip); servos
-2–4 ≤ 60 °C, no overload or over-current flag and no unexpected Torque_Enable 0 over the whole hold. The fall
-has no bar: it is a record the owner reads before signing off the idle torque-off.
+Proposed bars (the owner approves or changes them, D49), for each of servos 2–4: ≤ 1.5 A (about 75 % of the
+2.0 A over-current trip provisioning writes to each), ≤ 60 °C, no overload or over-current flag and no unexpected
+Torque_Enable 0 over the whole hold. The fall has no bar: it is a record the owner reads before signing off the
+idle torque-off.
+
+Live, every hold (C1b's stop rules, conductor decision 2026-12-14): one line a second with servos 2–4's current,
+temperature and flags, and a WARNING with the terminal bell whenever a reading crosses a stop rule — a servo's
+current above 90 % of its own trip (``stop_currents_ma``), above 60 °C, an overload or over-current flag. The
+script never switches off or moves on a crossing (the operator's 12 V switch is the stop); it keeps recording,
+and every crossing also fails the bars above. The lines are printed by a thread of their own (``LivePrinter``),
+so a terminal that takes no output never holds up the 1 Hz record.
 
 C1b (owner 2026-12-14): ``--pose`` sets the hold's pose — ``home`` (the default), ``stretched``
 (``STRETCHED_ARM_RAD``: the upper arm upright, the claw level; it loads the shoulder where HOME loads the elbow) or
 five joint values in radians — and ``--payload-g`` names the grams taped at the claw's fingertip. The pose is judged
 before anything is sent to the arm (``pose_refusal``); the hold glides to HOME as above, then to the pose along a
 program leg's path (``BenchArm.glide_to``, judged again from the real reading), and holds it with the same reads and
-bars. The record's parameters carry the pose and the payload.
+bars. The record's parameters carry the pose and the payload. A typed pose is asked about after its estimate,
+before anything is sent to the arm. A hold away from HOME ends with the driver's HOME glide, then as at HOME; if
+that glide is refused, or Ctrl+C comes away from HOME, the script leaves the arm energised
+(``BenchArm.leave_energised``) and tells the operator to support the forearm and switch the 12 V off: switching the
+torque off there would drop the arm.
 
     python native/bench/rg_h1_hold_home.py --bench --port COM7 --arm-serial V1-0001 --tower-kit
     python native/bench/rg_h1_hold_home.py --bench --port COM7 --part hold --hold-s 120 --pose stretched --payload-g 50
@@ -35,18 +47,19 @@ bars. The record's parameters carry the pose and the payload.
 from __future__ import annotations
 
 import argparse
+import collections
 import math
 import os
 import sys
+import threading
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from lib import bench_arm, bench_bus, record  # noqa: E402
+from lib import bench_arm, bench_bus, driver_ast, record  # noqa: E402
 
 GATE = "RG-H1"
 HEALTH_SERVOS = (2, 3, 4)
-BAR_SERVO = 3
-BAR_CURRENT_MA = 1500.0
+BAR_CURRENT_MA = 1500.0            # each of HEALTH_SERVOS
 BAR_TEMPERATURE_C = 60
 FLAGS = {0x20: "overload", 0x08: "overcurrent"}
 HOLD_S = 7200.0
@@ -68,15 +81,15 @@ def _joint_rows(arm, t_s, positions):
 
 
 def _stats(rows, until_s):
-    """Per servo of ``HEALTH_SERVOS``: the largest current and temperature, the flags and Torque_Enable 0
-    seen in the health rows up to ``until_s``."""
+    """Per servo of ``HEALTH_SERVOS``: the largest current (its size: a reading carries the direction as its sign)
+    and temperature, the flags and Torque_Enable 0 seen in the health rows up to ``until_s``."""
     out = {}
     for sid in HEALTH_SERVOS:
         mine = [r for r in rows if r[1] == sid and r[0] <= until_s]
         good = [r for r in mine if r[2]]
         out[str(sid)] = {
             "samples": len(mine), "read_failures": len(mine) - len(good),
-            "max_current_ma": max((r[6] for r in good), default=None),
+            "max_current_ma": max((abs(r[6]) for r in good), default=None),
             "max_temperature_c": max((r[4] for r in good), default=None),
             "min_voltage_dv": min((r[3] for r in good), default=None),
             "flags": sorted({name for r in good for bit, name in FLAGS.items() if r[5] & bit}),
@@ -94,21 +107,121 @@ def judge(whole, hold_s, wanted_s):
             failures.append(f"servo {sid}: no health read")
         elif s["read_failures"]:
             failures.append(f"servo {sid}: {s['read_failures']} of {s['samples']} health reads failed")
+        if s["max_current_ma"] is not None and s["max_current_ma"] > BAR_CURRENT_MA:
+            failures.append(f"servo {sid}: {s['max_current_ma']:.0f} mA > {BAR_CURRENT_MA:.0f} mA")
         if s["max_temperature_c"] is not None and s["max_temperature_c"] > BAR_TEMPERATURE_C:
             failures.append(f"servo {sid}: {s['max_temperature_c']} °C > {BAR_TEMPERATURE_C} °C")
         if s["flags"]:
             failures.append(f"servo {sid}: flags {s['flags']}")
         if s["torque_off_samples"]:
             failures.append(f"servo {sid}: Torque_Enable read 0 {s['torque_off_samples']} times while held")
-    current = whole[str(BAR_SERVO)]["max_current_ma"]
-    if current is not None and current > BAR_CURRENT_MA:
-        failures.append(f"servo {BAR_SERVO}: {current:.0f} mA > {BAR_CURRENT_MA:.0f} mA")
     return failures
 
 
-def hold(arm, args, lines, health_rows, joint_rows, meter_rows):
-    """The hold: ``(seconds held, interrupted)``; Ctrl+C ends it early and is reported, never swallowed."""
+# ── C1b's stop rules, live ─────────────────────────────────────────────────────
+# A loaded servo's current above this share of ITS over-current trip is a stop rule (beside BAR_TEMPERATURE_C and
+# FLAGS): the operator switches the 12 V off. For servos 2 and 3 it is the bench sheet's 1.8 A.
+STOP_CURRENT_FRACTION = 0.9
+STOP_WARNING = ("\a!!! STOP RULE CROSSED: {}. SWITCH THE 12 V OFF NOW, a hand under the forearm. The script does "
+                "not switch off or move by itself; it keeps recording. !!!")
+# The live lines wait for the terminal on a thread of their own: at most LIVE_BACKLOG of them (ten minutes; the
+# oldest go first, and their count is printed), and at the end of a hold at most LIVE_CLOSE_S for the last ones.
+LIVE_BACKLOG = 600
+LIVE_CLOSE_S = 2.0
+
+
+def stop_currents_ma():
+    """``{servo id: mA}`` for ``HEALTH_SERVOS``: the current above which C1b's stop rule fires,
+    ``STOP_CURRENT_FRACTION`` of the over-current trip provisioning writes to every servo (the provisioning
+    tool's ``PROTECTION_CURRENT``, register 28, read through ``driver_ast.load_tool``), in the unit the readings
+    come in."""
+    trip = bench_bus.Health(0, True, current_raw=driver_ast.load_tool().PROTECTION_CURRENT).current_ma
+    return {sid: STOP_CURRENT_FRACTION * trip for sid in HEALTH_SERVOS}
+
+
+def stop_rule_crossings(h, stop_ma):
+    """``[(rule, value, text)]``: the stop rules the reading ``h`` of one servo crosses, given its stop current
+    ``stop_ma``; none for a servo that did not answer (the live line says so)."""
+    if not h.ok:
+        return []
+    out = []
+    if abs(h.current_ma) > stop_ma:
+        trip_a = stop_ma / STOP_CURRENT_FRACTION / 1000
+        out.append(("current_ma", abs(h.current_ma),
+                    f"servo {h.sid} current {abs(h.current_ma) / 1000:.2f} A above {stop_ma / 1000:.2f} A "
+                    f"({100 * STOP_CURRENT_FRACTION:.0f} % of its {trip_a:.2f} A trip)"))
+    if h.temperature_c > BAR_TEMPERATURE_C:
+        out.append(("temperature_c", h.temperature_c,
+                    f"servo {h.sid} {h.temperature_c} °C above {BAR_TEMPERATURE_C} °C"))
+    flags = "+".join(name for bit, name in FLAGS.items() if h.status & bit)
+    if flags:
+        out.append(("flags", flags, f"servo {h.sid} flag {flags}"))
+    return out
+
+
+def live_line(t_s, healths):
+    """One sample's line: the hold's time, then per servo its current (A, its size), temperature and flags."""
+    parts = []
+    for h in healths:
+        if not h.ok:
+            parts.append(f"s{h.sid} no reply")
+            continue
+        flags = "+".join(name for bit, name in FLAGS.items() if h.status & bit) or "-"
+        parts.append(f"s{h.sid} {abs(h.current_ma) / 1000:.2f} A {h.temperature_c} °C {flags}")
+    return f"{t_s:5.0f} s | " + " | ".join(parts)
+
+
+class LivePrinter:
+    """The hold's live lines, written by a thread of their own: ``put`` never waits for the terminal (a Windows
+    console in selection mode blocks every write until the selection ends), so a stalled terminal holds up this
+    thread and never the hold's 50 Hz loop or its 1 Hz record."""
+
+    def __init__(self, out=None):
+        self._out = sys.stdout if out is None else out
+        self._lines = collections.deque()
+        self._dropped = 0
+        self._closed = False
+        self._changed = threading.Condition()
+        self._thread = threading.Thread(target=self._write, name="rg-h1-live", daemon=True)
+        self._thread.start()
+
+    def put(self, text):
+        with self._changed:
+            if len(self._lines) >= LIVE_BACKLOG:
+                self._lines.popleft()
+                self._dropped += 1
+            self._lines.append(text)
+            self._changed.notify()
+
+    def _write(self):
+        while True:
+            with self._changed:
+                while not self._lines and not self._closed:
+                    self._changed.wait()
+                if not self._lines:
+                    return
+                text = self._lines.popleft()
+                dropped, self._dropped = self._dropped, 0
+            if dropped:
+                self._out.write(f"({dropped} live lines dropped while the terminal took no output)\n")
+            self._out.write(text + "\n")
+            self._out.flush()
+
+    def close(self):
+        """The lines still waiting are written, for at most ``LIVE_CLOSE_S``."""
+        with self._changed:
+            self._closed = True
+            self._changed.notify()
+        self._thread.join(LIVE_CLOSE_S)
+
+
+def hold(arm, args, lines, health_rows, joint_rows, meter_rows, stop_rows, out=None):
+    """The hold: ``(seconds held, interrupted)``; Ctrl+C ends it early and is reported, never swallowed. Every
+    second a live line (``out``, default stdout) and, for each stop rule a reading crosses, a ``stop_rows`` row and
+    a WARNING; nothing else happens on a crossing."""
     told = {"first": False}
+    stop_ma = stop_currents_ma()
+    live = LivePrinter(out)
 
     def on_tick(a, k, t_s):
         for t_line, text in lines.drain():
@@ -116,15 +229,22 @@ def hold(arm, args, lines, health_rows, joint_rows, meter_rows):
         if k % SAMPLE_EVERY_TICKS:
             return
         t = round(t_s, 3)
-        for sid in HEALTH_SERVOS:
-            h = a.health(sid)
-            health_rows.append([t, sid, int(h.ok), h.voltage_dv, h.temperature_c, h.status, h.current_ma,
+        healths = [a.health(sid) for sid in HEALTH_SERVOS]
+        crossed = []
+        for h in healths:
+            health_rows.append([t, h.sid, int(h.ok), h.voltage_dv, h.temperature_c, h.status, h.current_ma,
                                 h.torque_enable])
+            for rule, value, text in stop_rule_crossings(h, stop_ma[h.sid]):
+                stop_rows.append([t, h.sid, rule, value])
+                crossed.append(text)
+        live.put(live_line(t_s, healths))
+        if crossed:
+            live.put(STOP_WARNING.format("; ".join(crossed)))
         if a.node._last_positions is not None:
             joint_rows.extend(_joint_rows(a, t, a.node._last_positions))
         if not told["first"] and t_s >= FIRST_PART_S:
             told["first"] = True
-            print("15 minutes held: type the meter's 12 V input current (A) and Enter.", flush=True)
+            live.put("15 minutes held: type the meter's 12 V input current (A) and Enter.")
 
     t0 = arm.time.monotonic()
     interrupted = False
@@ -132,6 +252,8 @@ def hold(arm, args, lines, health_rows, joint_rows, meter_rows):
         arm.hold(args.hold_s, on_tick=on_tick)
     except KeyboardInterrupt:
         interrupted = True
+    finally:
+        live.close()
     for t_line, text in lines.drain():
         meter_rows.append([t_line, text])
     return arm.time.monotonic() - t0, interrupted
@@ -243,20 +365,23 @@ CAD_MASSES_HIGH = tuple((frame, high, com) for frame, _kg, high, com in CAD_LINK
 # as at both presets, no point of a blade has a longer lever, so a bag taped to one is judged a little heavy.
 FINGERTIP_IN_FRAME5_M = (0.0, 0.0, 0.1086)
 # The stretched pose: the upper arm upright (joint 2 at the URDF's right angle), the claw level as at HOME (joint 4 =
-# joint 2 − joint 3), the elbow bent as far as 100 g allows at half the shoulder's rated torque by the central
-# masses (the smallest joint 3 in 0.01 rad steps). It loads the shoulder where HOME loads the elbow, and C1b's bound
-# (each of joints 2–4 below 60 % of its rated torque) holds with every link at its outer-high mass too: 100 g gives
-# 57.5 / 44.7 / 38.4 % there. Leaning further out costs the shoulder fast: with the arm stretched level straight
-# ahead it holds 1.63 N·m unloaded, 104 % of its rated torque.
-STRETCHED_ARM_RAD = (0.0, 1.5708, 2.82, -1.2492, 0.0)
+# joint 2 − joint 3), the elbow bent as far as 100 g allows (the smallest joint 3 in 0.01 rad steps) while each of
+# joints 2–4 stays below 60 % of its rated torque (C1b's bound) in the worst case the repository states: every link
+# at its outer-high mass, and the arm sagged by the V1's design droop (feetech_geometry's
+# TOWER_DROOP_DESIGN_ENV_V1_RAD at TOWER_DROOP_TAU_AC_V1_NM, taken as each joint's compliance) to the pose where the
+# sag and the load it carries agree. There 100 g gives 59.4 / 45.2 / 38.4 % (2.84 would give 60.1 % on joint 2);
+# the outer-high masses alone 55.6 / 42.8 / 38.4 %, the central masses sagged 50.8 / 39.0 / 34.2 %. It loads the
+# shoulder where HOME loads the elbow. Leaning further out costs the shoulder fast: with the arm stretched level
+# straight ahead it holds 1.63 N·m unloaded, 104 % of its rated torque.
+STRETCHED_ARM_RAD = (0.0, 1.5708, 2.85, -1.2792, 0.0)
 # (payload g, then joints 2, 3 and 4: gravity's torque in N·m, positive toward a larger joint value — the servo holds
 # the opposite — and its share of the servo's rated torque in %), by the central masses. HOME for comparison: joint
 # 3 holds 51.6 % unloaded and 76.8 % with 100 g. test_native_bench_scripts.py::HoldPose recomputes every number.
 STRETCHED_BUDGET = (
-    (0, (0.501, 31.9), (-0.364, 23.2), (-0.158, 16.1)),
-    (20, (0.557, 35.5), (-0.413, 26.3), (-0.193, 19.7)),
-    (50, (0.640, 40.8), (-0.487, 31.0), (-0.246, 25.1)),
-    (100, (0.779, 49.6), (-0.610, 38.9), (-0.335, 34.1)),
+    (0, (0.483, 30.8), (-0.345, 22.0), (-0.158, 16.1)),
+    (20, (0.537, 34.2), (-0.393, 25.1), (-0.193, 19.7)),
+    (50, (0.618, 39.4), (-0.465, 29.6), (-0.246, 25.1)),
+    (100, (0.754, 48.0), (-0.585, 37.3), (-0.335, 34.1)),
 )
 HOLD_POSES = {"home": bench_arm.HOME_ARM_RAD, "stretched": STRETCHED_ARM_RAD}
 # Every link box at least this far above the table on the way to a hold's pose (the driver's own glide tolerates
@@ -353,12 +478,33 @@ def pose_refusal(arm, arm_rad):
     return None
 
 
-def _pose_line(arm, name, arm_rad, payload_g):
-    """The hold's first line: the pose, the payload and the holding torque the central CAD masses give."""
-    joints = "; ".join(f"joint {joint} {abs(tau):.2f} N·m ({pct:.0f} % of the {model}'s rated {rated:.2f} N·m)"
-                       for joint, model, rated, tau, pct in torque_budget(arm.geometry, arm_rad, payload_g))
-    return (f"Pose {name} {tuple(arm_rad)}, claw {bench_arm.CLAW_OPEN_RAD}, {payload_g:g} g at the fingertip; "
-            f"holding torque by the CAD weight calculation: {joints}.")
+# The estimate WARNs above C1b's bound and never refuses (HOME holds its elbow at 77 % with 100 g): the stop rules
+# watch the real currents.
+ESTIMATE_WARN_PCT = 60.0
+CONFIRM_TYPED_POSE = ("A pose you typed: check it and its estimate above. Press Enter to go on (the arm energises, "
+                      "glides to HOME, then to the pose), or Ctrl+C to stop ")
+HOLD_DONE = "Hold done: the meter's 12 V input current (A), or Enter "
+HOLD_DONE_AWAY = "Hold done: the meter's 12 V input current (A), or Enter; the arm then glides back to HOME "
+LEFT_AWAY_FROM_HOME = ("THE ARM STAYS ENERGISED AWAY FROM HOME: this script does not switch the torque off here, "
+                       "where the arm would drop. Put a hand under the forearm and switch the arm's 12 V supply off.")
+
+
+def _pose_block(arm, name, arm_rad, payload_g):
+    """What the operator reads before the hold: the pose, the payload and the holding torque the central CAD masses
+    give, and a WARNING naming every joint above ``ESTIMATE_WARN_PCT`` of its rated torque."""
+    budget = torque_budget(arm.geometry, arm_rad, payload_g)
+    over = [f"joint {joint} ({pct:.0f} %)" for joint, _model, _rated, _tau, pct in budget if pct > ESTIMATE_WARN_PCT]
+    rule = "=" * 100
+    lines = [rule, f"THE HOLD: pose {name} {tuple(arm_rad)}, claw {bench_arm.CLAW_OPEN_RAD}, {payload_g:g} g at the "
+                   "fingertip",
+             "Holding torque by the CAD weight calculation (central masses), against each servo's rated torque "
+             "at 12 V:"]
+    lines += [f"  joint {joint}: {abs(tau):.2f} N·m, {pct:.0f} % of the {model}'s rated {rated:.2f} N·m"
+              for joint, model, rated, tau, pct in budget]
+    if over:
+        lines.append(f"WARNING: above {ESTIMATE_WARN_PCT:.0f} % of the rated torque: {', '.join(over)}. Not refused: "
+                     "watch the live line, the stop rules apply.")
+    return "\n".join(lines + [rule])
 
 
 def _pose_record(pose):
@@ -366,16 +512,27 @@ def _pose_record(pose):
     return {"name": name, "arm_rad": list(arm_rad), "claw_rad": bench_arm.CLAW_OPEN_RAD}
 
 
+def _stop_rules_record():
+    return {"current_ma": {str(sid): ma for sid, ma in stop_currents_ma().items()},
+            "fraction_of_trip": STOP_CURRENT_FRACTION, "temperature_c": BAR_TEMPERATURE_C,
+            "flags": list(FLAGS.values())}
+
+
 def _parameters(arm, args):
     return {"hold_s": args.hold_s, "first_part_s": FIRST_PART_S, "part": args.part, "tower_kit": arm.tower_kit,
-            "pose": _pose_record(args.pose), "payload_g": args.payload_g,
+            "pose": _pose_record(args.pose), "payload_g": args.payload_g, "stop_rules": _stop_rules_record(),
             "health_servos": list(HEALTH_SERVOS), "sample_hz": 1, "fall_record_s": FALL_RECORD_S,
             "port": args.port}
 
 
-def run(arm, args, started_at, ask=input, lines=None, say=print, script=__file__):
+def run(arm, args, started_at, ask=input, lines=None, say=print, script=__file__, out=None):
     """One RG-H1 session on ``arm``; returns the verdict (the record is written, also after Ctrl+C). The hold's
-    pose (``pose_refusal``) and the record's fixed fields are judged first, before anything is sent to the arm."""
+    pose (``pose_refusal``) and the record's fixed fields are judged first, and a typed pose is confirmed after its
+    estimate, before anything is sent to the arm. ``out``: the live lines' stream (default stdout).
+
+    Away from HOME the script never switches the torque off: the hold ends with the driver's HOME glide and then as
+    at HOME; after a refused glide, or Ctrl+C away from HOME, it leaves the arm energised (``leave_energised``) for
+    the operator, who supports the forearm and switches the 12 V off."""
     lines = lines or bench_arm.ScriptedLines()
     name, arm_rad = args.pose
     refusal = pose_refusal(arm, arm_rad) if args.part in ("hold", "both") else None
@@ -383,39 +540,63 @@ def run(arm, args, started_at, ask=input, lines=None, say=print, script=__file__
         raise SystemExit(f"--pose {name}: {refusal}. Nothing was sent to the arm.")
     record.preflight(GATE, script, started_at=started_at, rig=record.rig(args), parameters=_parameters(arm, args),
                      notes=args.notes)
+    if args.part in ("hold", "both"):
+        print(_pose_block(arm, name, arm_rad, args.payload_g), flush=True)
+        if name == "explicit":
+            ask(CONFIRM_TYPED_POSE)
     probe = arm.probe()
     if not probe.ok:
         raise SystemExit(probe.message)
-    health_rows, joint_rows, meter_rows, fall_tables = [], [], [], {}
+    health_rows, joint_rows, meter_rows, stop_rows, fall_tables = [], [], [], [], {}
     summary = {"probe_notes": list(probe.notes), "tower_kit": arm.tower_kit}
     interrupted = False
+    away = False           # the arm on its way to, at or back from a pose other than HOME
+    left = None            # why the arm is left energised for the operator's 12 V switch
+    refused_end = None
     try:
         if args.part in ("hold", "both"):
-            print(_pose_line(arm, name, arm_rad, args.payload_g), flush=True)
             target = None if name == "home" else tuple(arm_rad) + (bench_arm.CLAW_OPEN_RAD,)
+            away = target is not None
             refused = _to_start(arm, name, target, ask, say)
             if refused is not None:
                 raise SystemExit(refused)
             where = "HOME" if name == "home" else f"the {name} pose"
             print(f"Holding {where}. Type the meter's 12 V input current (A) and Enter now, at 15 minutes and at "
                   "the end; Ctrl+C ends the hold early (the record is still written).", flush=True)
-            held, interrupted = hold(arm, args, lines, health_rows, joint_rows, meter_rows)
+            held, interrupted = hold(arm, args, lines, health_rows, joint_rows, meter_rows, stop_rows, out)
             summary["held_s"] = round(held, 1)
             if not interrupted:
-                reading = ask("Hold done: the meter's 12 V input current (A), or Enter ").strip()
+                reading = ask(HOLD_DONE_AWAY if away else HOLD_DONE).strip()
                 if reading:
                     meter_rows.append([round(held, 3), reading])
-        if args.part in ("fall", "both") and not interrupted:
+                if away:
+                    glide = arm.glide_home()
+                    summary["end_glide"] = {"ok": glide.ok, "message": glide.message}
+                    if glide.ok:
+                        away = False
+                    else:
+                        arm.leave_energised()
+                        left, refused_end = "the glide back to HOME was refused", glide
+                        say(glide.message)
+                        print(LEFT_AWAY_FROM_HOME, flush=True)
+        if args.part in ("fall", "both") and not interrupted and left is None:
             summary["fall"] = falls(arm, ask, say, fall_tables)
     except KeyboardInterrupt:
         interrupted = True
     if interrupted:
-        arm.torque_off()
+        if away and arm.node._torque_on:
+            arm.leave_energised()
+            left = "Ctrl+C away from HOME"
+            print(LEFT_AWAY_FROM_HOME, flush=True)
+        else:
+            arm.torque_off()
     summary["interrupted"] = interrupted
+    summary["left_energised"] = left
     if args.part in ("hold", "both"):
         held = summary.get("held_s", 0.0)
         summary["first_15_min"] = _stats(health_rows, FIRST_PART_S)
         summary["whole"] = _stats(health_rows, float("inf"))
+        summary["stop_rules"] = {"crossings": len(stop_rows), "first": stop_rows[0] if stop_rows else None}
         summary["failures"] = judge(summary["whole"], held, args.hold_s)
         verdict = "fail" if summary["failures"] else "pass"
     else:
@@ -423,14 +604,23 @@ def run(arm, args, started_at, ask=input, lines=None, say=print, script=__file__
     tables = {"hold": (["t_s", "sid", "ok", "voltage_dv", "temperature_c", "status", "current_ma",
                         "torque_enable"], health_rows),
               "hold_joints": (["t_s", "sid", "tick", "rad"], joint_rows),
+              "stop_rules": (["t_s", "sid", "rule", "value"], stop_rows),
               "meter": (["t_s", "text"], meter_rows), **fall_tables}
-    folder = bench_arm.write_then_release(arm, ask, lambda: record.write_record(
-        GATE, script, started_at=started_at, rig=record.rig(args), firmware=None, parameters=_parameters(arm, args),
-        summary=summary,
-        proposed_bar={"servo": BAR_SERVO, "current_ma_max": BAR_CURRENT_MA, "temperature_c_max": BAR_TEMPERATURE_C,
-                      "flags": [], "unexpected_torque_off": 0, "hold_s": args.hold_s},
-        verdict=verdict, raw_tables=tables, notes=args.notes, records_dir=args.records_dir))
+
+    def write():
+        return record.write_record(
+            GATE, script, started_at=started_at, rig=record.rig(args), firmware=None,
+            parameters=_parameters(arm, args), summary=summary,
+            proposed_bar={"servos": list(HEALTH_SERVOS), "current_ma_max": BAR_CURRENT_MA,
+                          "temperature_c_max": BAR_TEMPERATURE_C, "flags": [], "unexpected_torque_off": 0,
+                          "hold_s": args.hold_s},
+            verdict=verdict, raw_tables=tables, notes=args.notes, records_dir=args.records_dir)
+
+    # Left energised, the torque does not go off after the record, so the question before it is not asked.
+    folder = write() if left else bench_arm.write_then_release(arm, ask, write)
     print(f"verdict by script: {verdict}\nrecord: {folder}", flush=True)
+    if refused_end is not None:
+        ask(reposition_prompt(arm, refused_end))
     if interrupted:
         raise KeyboardInterrupt
     return verdict

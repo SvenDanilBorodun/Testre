@@ -10,7 +10,8 @@ backticked span (and every path-shaped word of a fenced block) and holds each fo
 to the code:
 
 - `path`: a tracked file or directory (a path suffix, a module path without its
-  extension, or a file name a tracked name ends in: `ros2_control.xacro`);
+  extension, or a file name a tracked name ends in: `ros2_control.xacro`); any
+  slash-separated word is a path, so `datasetEditorX/hooks/useEpisodePlayer` fails;
 - `path pattern` (`*`, `<x>`, `{x}`, `NNN`, `…`): matches a tracked path; a pattern of
   anything but a source file may instead have each literal fragment named in the code
   (a run-time file such as `<name>.sync.json`);
@@ -29,14 +30,18 @@ to the code:
 - `name` (an identifier, a call `f(…)`, `NAME[…]`, `NAME=value`, `$NAME`): a word of
   the code, or for ALL_CAPS the tail of one (`EDUBOTICS_FEETECH_*`'s `JOINT_SIGNS`);
   `name pattern` (`ARM_*`, `…_DE`): some word of the code matches;
-- `route/topic` (`/edubotics/activation_state`, `POST /trainings/start`), `ROS type`
-  (`std_msgs/String`), `alternatives` (`DOCKERHUB_USERNAME/TOKEN`), `literal` (a flag,
-  a CSS class, a header, a decorator, a package, `a|b`): named in the code.
+- `HTTP route` (`POST /trainings/start`): a server in the code declares that method on
+  that route, segment by segment (Index.serves);
+- `route/topic` (`/edubotics/activation_state`), `ROS type` (`std_msgs/String`),
+  `alternatives` (`DOCKERHUB_USERNAME/TOKEN`), `tag` (`<Icon name>`), `literal` (a flag,
+  a CSS class, a header, a decorator, a package, `a|b`): named in the code, a route as a
+  whole (never as the prefix of a longer one).
 
 A span with whitespace (a command, a snippet, prose) is read only for its callee, its
 route and its path-shaped words. „The code" is every tracked text file outside
-`docs/`, `.claude/`, Markdown and this fence's own files, so a name the memory or its
-exemptions spell never proves itself.
+`docs/`, `.claude/`, Markdown and this fence's own files, read without its comments
+(strip_comments), so neither the memory, its exemptions nor a comment that still echoes
+a renamed name proves a citation.
 
 A citation that legitimately resolves to nothing (a deleted file the memory names AS
 deleted, a dependency's function, a run-time file, a module-shaped SQL column) is an
@@ -50,8 +55,10 @@ import ast
 import collections
 import functools
 import importlib.util
+import io
 import json
 import re
+import tokenize
 import unittest
 import warnings
 from pathlib import Path
@@ -68,12 +75,14 @@ KINDS = {
     'absent': 'the memory says it does not exist (deleted, never made, refused); it must stay absent',
     'external': "a dependency's, the platform's or a tool's name, not this repository's",
     'not-tracked': 'exists outside git by design: generated, build output, gitignored, run time, a student file',
+    'placeholder': 'a placeholder or an example spelling, not a name (`XXXX-XXXX`)',
     'elsewhere': 'real, but not where its shape points (a SQL column of Supabase, a library option, an attribute '
                  'set from outside its class); its words must stay in the code',
 }
 # Per form, at least this many citations: a reader that goes blind fails here, not silently.
 FLOORS = {'path': 900, 'name': 3500, 'file::symbol': 200, 'module.symbol': 200, 'Class.member': 60,
-          'route/topic': 150, 'literal': 300, 'object.path': 200, 'artifact': 50, 'path pattern': 30}
+          'route/topic': 150, 'HTTP route': 35, 'literal': 300, 'object.path': 200, 'artifact': 50,
+          'path pattern': 30, 'name pattern': 30, 'alternatives': 10, 'tag': 20, 'ROS type': 3}
 
 SOURCE_EXT = {'py', 'js', 'jsx', 'mjs', 'cjs', 'ts', 'tsx', 'sh', 'ps1', 'java', 'c', 'h', 'cpp', 'hpp', 'sql', 'iss',
               'srv', 'msg', 'xacro', 'urdf', 'css', 'html', 'md', 'yml', 'service'}
@@ -161,6 +170,59 @@ def _python_definitions(tree):
     return names, members
 
 
+_C_LIKE = {'js', 'jsx', 'mjs', 'cjs', 'ts', 'tsx', 'java', 'c', 'h', 'cpp', 'hpp', 'css'}
+# Whole-line comments only, so a marker inside a string (`'src/**/*.css'`, a regex literal) is never
+# taken for one: a `//` line, and a `/* */` (or JSX `{/* */}`) block that opens a line.
+_C_COMMENTS = r'(?m)^[ \t]*(?://.*$|\{?/\*[\s\S]*?\*/)'
+
+
+def _blank(text):
+    return '\n' * text.count('\n')
+
+
+def _blank_all(pattern, text):
+    return re.sub(pattern, lambda m: _blank(m.group(0)), text)
+
+
+def _strip_python(text):
+    """Python's COMMENT tokens removed; a file tokenize refuses loses its whole-line `#` comments."""
+    try:
+        spans = [(t.start, t.end) for t in tokenize.generate_tokens(io.StringIO(text).readline)
+                 if t.type == tokenize.COMMENT]
+    except (tokenize.TokenError, SyntaxError):
+        return _blank_all(r'(?m)^[ \t]*#.*$', text)
+    lines = text.split('\n')  # as tokenize counts rows: never at U+2028 or a form feed
+    for (row, col), (_, end) in spans:
+        line = lines[row - 1]
+        lines[row - 1] = line[:col] + line[end:]
+    return '\n'.join(lines)
+
+
+def strip_comments(path, text):
+    """`text` with its comments removed (their newlines kept, so a line's number and a `^`
+    anchor stay true): a code comment names nothing, it only echoes. Python by its COMMENT tokens;
+    C-like languages their whole-line `//` and line-opening `/* */`; SQL whole-line `--` and
+    `/* */`; XML `<!-- -->`; PowerShell `<# #>` and whole-line `#`; Inno Setup whole-line `;`
+    and `//`; JSON nothing; everything else (shell, YAML, Dockerfile, ROS interfaces)
+    whole-line `#`. A comment that follows code on its line stays (a string can hold its marker)."""
+    ext = _ext(path)
+    if ext == 'py':
+        return _strip_python(text)
+    if ext in _C_LIKE:
+        return _blank_all(_C_COMMENTS, text)
+    if ext == 'sql':
+        return _blank_all(r'(?m)^[ \t]*(?:--.*$|/\*[\s\S]*?\*/)', text)
+    if ext in ('xml', 'xacro', 'urdf', 'html', 'launch', 'svg'):
+        return _blank_all(r'<!--[\s\S]*?-->', text)
+    if ext == 'ps1':
+        return _blank_all(r'(?m)^[ \t]*#.*$', _blank_all(r'<#[\s\S]*?#>', text))
+    if ext == 'iss':
+        return _blank_all(r'(?m)^[ \t]*(?:;|//).*$', text)
+    if ext == 'json':
+        return text
+    return _blank_all(r'(?m)^[ \t]*#.*$', text)
+
+
 class Index:
     """What a citation resolves against: the tracked paths, and the code."""
 
@@ -189,7 +251,7 @@ class Index:
             except OSError:
                 continue
             if b'\0' not in raw[:8000]:
-                self.texts[f] = raw.decode('utf-8', 'replace')
+                self.texts[f] = strip_comments(f, raw.decode('utf-8', 'replace'))
         self.stems = collections.defaultdict(set)
         for f in self.texts:
             if _ext(f) in DEFINERS:
@@ -257,18 +319,71 @@ class Index:
 
     @functools.lru_cache(maxsize=None)
     def route(self, r):
-        """Whether the code names route `r` whole (`/me` is not `/media`); with wildcards, every
-        literal part of it."""
+        """Whether the code names route `r` whole (`/me` is neither `/media` nor `/me/export`);
+        with wildcards, every literal part of it."""
         frags = [x for x in WILD.split(r) if re.search(r'\w', x)]
         if len(frags) > 1 or WILD.search(r):
             return bool(frags) and all(self.named(x) for x in frags)
         needle = r.encode('utf-8')
         at = self.blob.find(needle)
         while at >= 0:
-            if not re.match(rb'[\w\-]', self.blob[at + len(needle):at + len(needle) + 1]):
+            if not re.match(rb'[\w\-/]', self.blob[at + len(needle):at + len(needle) + 1]):
                 return True
             at = self.blob.find(needle, at + 1)
         return False
+
+    @functools.cached_property
+    def served(self):
+        """Every (METHOD, route) a server in the code declares: a FastAPI decorator under its
+        file's `APIRouter(prefix=…)` (a path constant read by its name), a `path == '/x'` in an
+        http.server `do_METHOD`, and a `("METHOD", "/x"` pair (the rate limiter's pinned rules).
+        Tests and fakes serve nothing."""
+        texts = {f: t for f, t in self.texts.items() if _ext(f) == 'py'
+                 and not re.search(r'(?:^|/)(?:tests?/|test_|fake_)', f)}
+        consts = dict(m for t in texts.values()
+                      for m in re.findall(r'^([A-Z_][A-Z0-9_]*)\s*(?::[^=\n]+)?=\s*[\'"](/[^\'"]*)[\'"]', t, re.M))
+        out = set()
+        for t in texts.values():
+            prefix = re.search(r'APIRouter\([^)]*prefix\s*=\s*[\'"]([^\'"]*)[\'"]', t)
+            for method, path, const in re.findall(
+                    r'@\w+\.(get|post|put|patch|delete|head|options)\(\s*(?:[\'"]([^\'"]*)[\'"]|(?:\w+\.)*(\w+))', t):
+                out.add((method.upper(), (prefix.group(1) if prefix else '') + (consts.get(const, '?') if const else path)))
+            out.update(re.findall(r'\(\s*[\'"](GET|POST|PUT|PATCH|DELETE)[\'"]\s*,\s*[\'"](/[^\'"]*)[\'"]', t))
+            for handler in re.split(r'\n[ \t]*def (?=do_[A-Z]+\b)', t)[1:]:
+                method = handler[3:handler.index('(')]
+                for eq, group in re.findall(r'path\s*(?:==\s*[\'"](/[^\'"]*)[\'"]|in\s*\(([^)]*)\))', handler):
+                    out.update((method, r) for r in ([eq] if eq else re.findall(r'[\'"](/[^\'"]*)[\'"]', group)))
+        return out
+
+    @functools.cached_property
+    def locations(self):
+        """The prefix `location`s of the nginx configs (`/api/system/`)."""
+        return {loc for f, t in self.texts.items() if 'nginx' in f
+                for loc in re.findall(r'^[ \t]*location[ \t]+(/[^\s{]*/)[ \t]*\{', t, re.M)}
+
+    def serves(self, method, route):
+        """Whether a server declares `METHOD route`, segment by segment. A route the servers spell
+        literally (`/trainings/worker`) answers only its own methods; only where none does may a
+        server's `{param}` take the memory's segment (one of the memory's needs a `{param}`). A
+        leading `…` or `<x>` names the route by its tail; an nginx `location /x/` written in front
+        is the proxy's (`/api/system/…` reaches the Pi agent)."""
+        tail = route.startswith(('…', '<x>'))
+        want = [x for x in re.sub(r'^(?:…|<x>)+', '', route).split('/') if x]
+        exact, loose = set(), set()
+        for m, served in self.served:
+            have = [x for x in served.split('/') if x]
+            mine = want
+            if tail:
+                have = have[len(have) - len(want):]
+            elif len(want) > len(have) and '/%s/' % '/'.join(want[:len(want) - len(have)]) in self.locations:
+                mine = want[len(want) - len(have):]
+            if not mine or len(mine) != len(have):
+                continue
+            if all(a == b or a.startswith('{') and b.startswith('{') for a, b in zip(mine, have)):
+                exact.add(m)
+            elif all(a == b or b.startswith('{') for a, b in zip(mine, have)):
+                loose.add(m)
+        return method in (exact or loose)
 
     @functools.lru_cache(maxsize=None)
     def named(self, s):
@@ -355,12 +470,15 @@ def extract(body):
 def resolve(span, idx):
     """[(form, problem)] for one citation span: what each thing it cites is, and why that does
     not resolve (None when it does). Empty when the span cites nothing."""
+    tag = re.fullmatch(r'<([A-Za-z][\w\-.]*)(?:\s[^<>]*)?/?>', span)  # an HTML or JSX tag: `<Icon name>`
+    if tag:
+        return [('tag', None if idx.named('<' + tag.group(1)) else 'is named nowhere in the code')]
     span = re.sub(r'<[^<>\n]*>', '<x>', span)  # a placeholder is one wildcard, spaces and all
     if '::' in span and not span.startswith(('::', '[')) and not re.match(r'\.[\w]+-', span):  # not CSS `.a-b::after`
         return [_symbol(span, idx)]
     m = HTTP.match(span)
     if m:
-        return [_route(m.group(1), idx)]
+        return [_http_route(m.group(0).split()[0], m.group(1), idx)]
     call = re.match(r'([\w$./]+)\(', span)
     out = [_word(call.group(1) if call else span.split()[0], idx)]
     for w in span.split()[1:]:  # a command's path-shaped arguments
@@ -396,6 +514,14 @@ def _route(path, idx):
     paths = [path[:m.start()] + alt + path[m.end():] for alt in m.group(0).split('|')] if m else [path]
     missing = [p for p in paths if not (idx.route(p) or (p.count('/') == 1 and p[1:] in idx.words))]
     return 'route/topic', None if not missing else '%s: named nowhere in the code' % missing
+
+
+def _http_route(method, path, idx):
+    """`METHOD /route`: served by a server in the code; `{a|b}` or `a|b` in a segment is each."""
+    m = re.search(r'\{?([\w\-]+(?:\|[\w\-]+)+)\}?', path)
+    paths = [path[:m.start()] + alt + path[m.end():] for alt in m.group(1).split('|')] if m else [path]
+    missing = [p for p in paths if not idx.serves(method, p)]
+    return 'HTTP route', None if not missing else '%s: no server declares %s' % (missing, method)
 
 
 def _word(word, idx):
@@ -461,8 +587,9 @@ def _dotted(head, rest, word, idx):
 def _literal(word):
     """The strings a code-shaped word must be found as: a flag (`--skip-deploys`, `-InstallRoot`),
     a decorator or package (`@modal.method`, `@noble/ciphers`), a hyphenated name (a header, a
-    PowerShell command, a CSS class or variable, an image), a quoted value, a `[TAG]`, an HTML or
-    JSX tag, or `a|b` alternatives; None for any other shape (an expression, a JSON shape)."""
+    PowerShell command, a CSS class or variable, an image), a quoted value, a `[TAG]`, `a|b`
+    alternatives, a version pin, an image, a URL or a storage key; None for any other shape (an
+    expression, a JSON shape)."""
     m = re.fullmatch(r'(-{1,2}[A-Za-z][\w.\-]*)(?:=.*)?', word)
     if m:
         return [m.group(1), '$' + m.group(1).lstrip('-')] if not word.startswith('--') else [m.group(1)]
@@ -473,8 +600,6 @@ def _literal(word):
         return [m.group(2)]
     if re.fullmatch(r'\[[A-Z][A-Za-z]+:?\]', word):
         return [word]
-    if re.fullmatch(r'<[A-Za-z][\w\-]*>', word):
-        return [word[:-1]]
     if re.fullmatch(r'[\w\-.]+(?:\|[\w\-.]+)+', word):
         return None if any(not p for p in word.split('|')) else word.split('|')
     if re.fullmatch(r'[\w\-.]+(?:\[[\w,]+\])?(?:[=<>~!]=|[<>])[\w.*]+(?:,[<>=!~]+[\w.*]+)*', word):
@@ -490,7 +615,6 @@ def _path(word, idx):
     if re.fullmatch(r'\.[\w\-]+|v\d+(?:\.(?:\d+|[xXN*]))+', word):  # an extension or attribute; a version
         return None, None
     t = word.rstrip('/')
-    source = _ext(t) in SOURCE_EXT or (not _ext(t) and t.split('/')[0] in idx.dirnames)
     if WILD.search(t):  # a source-file pattern must match tracked files; any other may be named by the code
         ok = idx.glob(t) or (_ext(t) not in SOURCE_EXT and idx.literal(t))
         return 'path pattern', None if ok else 'matches no tracked path and is named nowhere in the code'
@@ -501,16 +625,14 @@ def _path(word, idx):
         rx = re.compile(r'(?:^|/)%s/(?:msg|srv|action)/%s\.(?:msg|srv|action)$' % m.groups())
         ok = any(rx.search(f) for f in idx.files) or idx.literal(t)
         return 'ROS type', None if ok else 'no interface file and named nowhere in the code'
-    if source:
-        if not _ext(t) and idx.literal(t):  # `session/signedOut`, `pi_agent/VERSION`: named in the code
-            return 'path', None
+    if _ext(t) in SOURCE_EXT:
         return 'path', 'is not a tracked file or directory'
     alts = _alternatives(t, idx)
     if alts:
         missing = [a for a in alts if not (idx.path(a) or idx.word(a) or idx.literal(a))]
         return 'alternatives', None if not missing else '%s resolve to nothing' % missing
-    if re.fullmatch(r'[A-Za-z]+(?:/[A-Za-z]+)+', t):
-        return None, None  # prose: `PUT/GET`, `Dynamixel/Feetech`
+    if not _ext(t):  # `session/signedOut`, `pi_agent/VERSION`: named whole in the code
+        return 'path', None if idx.literal(t) else 'is not a tracked path and named nowhere in the code'
     ok = idx.literal(t) or all(idx.literal(seg) for seg in t.split('/'))  # or composed: SUBDIR + FILE
     return 'artifact', None if ok else 'is neither tracked nor named in the code'
 
@@ -624,6 +746,9 @@ class TheMemoryCitesWhatExists(unittest.TestCase):
     def test_every_form_is_still_read(self):
         self.assertEqual(blind_forms(self.forms), [], dict(self.forms))
 
+    def test_every_form_has_a_floor(self):
+        self.assertEqual(set(self.forms) - set(FLOORS), set())
+
 
 class TheFenceCatchesAStaleCitation(unittest.TestCase):
     """Planted citations against the real repository: each stale form fails, each live one holds."""
@@ -648,7 +773,10 @@ class TheFenceCatchesAStaleCitation(unittest.TestCase):
                      'std_msgs/String', 'tests/test_native_*.py', 'ros2_control.xacro', 'calibration/camera_only.json',
                      'native/engine/compat_ros/rclpy/{executors,callback_groups,task,waitable}.py',
                      'DOCKERHUB_USERNAME/TOKEN', 'EDUBOTICS_COLLISION_EFFORT_J1..J5', '--skip-deploys',
-                     'pupil-apriltags==1.0.4', 'physical_ai_tools/**/scene_fixture.py'):
+                     'pupil-apriltags==1.0.4', 'physical_ai_tools/**/scene_fixture.py', 'PATCH /workflows',
+                     'POST /v1/infer', 'GET /api/system/update/check', 'POST …/arm', 'POST <cloud>/pi/tickets',
+                     'POST /trainings/worker/{training_id}/{attempt}/{start|upload-url|ckpt-done|ckpt-bad|finish}',
+                     '<Icon name="loading">', '<section>'):
             with self.subTest(span=span):
                 self.assertEqual(self.problems(span), [])
 
@@ -663,9 +791,45 @@ class TheFenceCatchesAStaleCitation(unittest.TestCase):
                      'get_current_profile/_lock', 'pupil-apriltags==9.9.9', '$NO_SUCH_SHELL_VAR', 'std_msgs/NoSuchType',
                      'v1_no_such_module.py', 'physical_ai_tools/**/no_such_file.py', 'no_such_record.json',
                      'calibration/no_such_record.json', 'nosuchdir/nosuchfile.json', 'meta/<name>/no_such_record.json',
-                     'physical_ai_tools/**/gui_app.py'):
+                     'physical_ai_tools/**/gui_app.py', 'POST /trainings', 'GET /trainings/worker',
+                     'GET /me/no-such-route', 'POST /trainings/{id}', 'GET /nosuchproxy/me', '/api/system/cameras',
+                     '<NoSuchTag>', '<NoSuchTag prop="x">', 'datasetEditorX/hooks/useEpisodePlayer'):
             with self.subTest(span=span):
                 self.assertNotEqual(self.problems(span), [])
+
+    def test_a_name_only_a_comment_names_is_stale(self):
+        """workflow_manager.py's comment still says `unreachable_blocks`; the code returns
+        {block_id, message} and StartWorkflow.srv answers unreachable_block_ids / unreachable_messages."""
+        self.assertNotEqual(self.problems('unreachable_blocks'), [])
+        self.assertEqual(self.problems('unreachable_block_ids'), [])
+
+    def test_comments_are_stripped_and_strings_kept(self):
+        for path, text, kept, gone in (
+                ('m.py', "x = '# s'  # t\n# u\ny = 1\n", ("'# s'", 'y = 1'), ('t', 'u')),
+                ('m.js', "// a\nconst b = '// c';\n  /* d\n   d2 */\nconst e = 'src/**/*.css';\n{/* j */}\n",
+                 ("'// c'", "'src/**/*.css'"), ('a', 'd', 'd2', 'j')),
+                ('m.sh', 'echo "#k" # l\n  # m\nn=1\n', ('"#k"', 'n=1'), ('m',)),
+                ('m.sql', "-- p\n/* r\n r2 */\nselect 'q--' from s;\n", ("'q--'", 'from s'), ('p', 'r', 'r2')),
+                ('m.ps1', '<# v\nw #>\n$x = 1 # y\n# z\n', ('$x = 1',), ('v', 'w', 'z')),
+                ('m.xml', '<a/><!-- b --><c/>\n', ('<a/>', '<c/>'), ('b',)),
+                ('m.iss', '; d\n// e\nName: "{app}"\n', ('{app}',), ('d', 'e'))):
+            with self.subTest(path=path):
+                out = strip_comments(path, text)
+                self.assertEqual(out.count('\n'), text.count('\n'), 'line numbers stay')
+                for k in kept:
+                    self.assertIn(k, out)
+                for g in gone:
+                    self.assertNotRegex(out, r'(?<![\w$])%s(?![\w$])' % g)
+
+    def test_a_definition_in_a_comment_is_none(self):
+        idx = Index(fence.REPO, ())
+        for path, text in (('m.js', '// export function oldName() {}\nexport function newName() {}\n'),
+                           ('m.sh', '# oldName() {\nnewName() {\n'),
+                           ('m.sql', '-- create function oldName()\ncreate function newName()\n')):
+            idx.texts[path] = strip_comments(path, text)
+            with self.subTest(path=path):
+                self.assertFalse(idx.defines(path, 'oldName'))
+                self.assertTrue(idx.defines(path, 'newName'))
 
     def test_a_citation_a_code_comment_echoes_is_still_stale(self):
         """wsl_distro_state.ps1's comment still names `wsl_bridge.py::lxss_disk_path`, a twin that never

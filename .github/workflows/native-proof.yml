@@ -42,7 +42,7 @@ concurrency:
 jobs:
   changes:
     name: Which legs run
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 5
     outputs:
       windows: ${{ steps.decide.outputs.windows }}
@@ -144,7 +144,7 @@ jobs:
   native-linux:
     name: The native stack on Linux
     needs: changes
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     # Estimate (spec C, C4-01): about 30 minutes on a 2-vCPU runner; native/ci/README.md holds the
     # measured ones. Within 15 minutes of this bound is a finding for the owner.
     timeout-minutes: 60

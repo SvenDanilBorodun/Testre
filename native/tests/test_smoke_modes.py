@@ -18,7 +18,12 @@ on every interpreter (``depsfree``):
   held to its ``ast.unparse`` text at ``5dc691c3`` (the same text on Python 3.12, 3.13 and 3.14), the shutdown
   scenario with its native branches folded away; a deliberate change re-pins it here, with its reason;
 * the shim is installed before the first ROS or server import, an unknown value of the variable is refused, and the
-  mode reaches nothing but its preamble, ``main()``, the shutdown scenario and the script's entry.
+  mode reaches nothing but its preamble, ``main()``, the shutdown scenario and the script's entry;
+* the run tests take each smoke's own verdicts, so a smoke whose verdict code is weakened (a ``check`` that never
+  fails) would pass them with a broken stop: every statement of both smokes is pinned. The recorder smoke whole, as
+  its native run was proven with, and without the variable, every ``NATIVE`` branch folded to its ROS arm and the
+  native-only statements dropped, equal to the script at ``5dc691c3``; the Daten smoke, which runs unchanged, equal
+  to its text at ``5dc691c3``.
 """
 
 from __future__ import annotations
@@ -36,6 +41,7 @@ sys.path.insert(0, str(REPO / "native" / "protocol"))
 import reference_paths  # noqa: E402
 
 SMOKE = Path(reference_paths.abspath(reference_paths.RECORD_FSM_SMOKE))
+DATEN_SCRIPT = Path(reference_paths.abspath(reference_paths.DATEN_SMOKE))
 VARIABLE = "EDUBOTICS_SMOKE_RUNTIME"
 
 # main()'s scenarios at 5dc691c3, in order.
@@ -80,6 +86,14 @@ PINNED = {
 }
 # The shutdown scenarios' on-disk assertions at 5dc691c3, which the control scenarios share (acceptance 3).
 ON_DISK = "731429c3dfe65363e717445b6c7b9a5ba3a1680e2b0baa737b20255fe56b636b"
+# sha256 of ast.unparse of whole modules: the recorder smoke as its native run was proven with (667eccc2), the same
+# script without the variable and without its docstring at 5dc691c3, and the Daten smoke at 5dc691c3.
+WHOLE_SCRIPT = "b61016550dd188169a020f75ecacd9c306a78554f326ad29e8cebab9d424b716"
+ROS_VIEW = "17a3c3981139521fba62a4b2675d5005c9ef41dceb525cc3a4e87905b5a7a4c6"
+DATEN_UNCHANGED = "421fb4ce63000c8e7c04b9d1c987910a6bdd196a88a48a0b7b6966e524262f6d"
+# The recorder smoke's top-level statements that exist for the native mode alone, by ``_label``.
+NATIVE_ONLY = ("SMOKE_RUNTIME", "if SMOKE_RUNTIME not in ('', 'native')", "NATIVE", "CONTROL_FLAG",
+               "_start_like_the_robot_tier")
 # Where the mode may be read: the module's preamble and entry, and these functions.
 MODE_FUNCTIONS = {"main", "_shutdown_scenario"}
 ROS_NAMES = ("physical_ai_interfaces", "physical_ai_server", "rclpy")
@@ -129,22 +143,57 @@ def _runs(tree: ast.Module, native: bool) -> list[tuple[str, ast.expr]]:
     return found
 
 
+def _false_without_the_variable(statement: ast.AST) -> bool:
+    """An ``if NATIVE:``, or an ``if NATIVE and …:``: a branch only the native mode takes."""
+    if not isinstance(statement, ast.If):
+        return False
+    test = statement.test
+    return _is_mode(test) or (isinstance(test, ast.BoolOp) and isinstance(test.op, ast.And)
+                              and any(map(_is_mode, test.values)))
+
+
 class _FoldTheMode(ast.NodeTransformer):
-    """Every ``if NATIVE: … else: …`` replaced by its ``else`` statements: the code without the variable."""
+    """Every ``if NATIVE …: … else: …`` replaced by its ``else`` statements: the code without the variable."""
 
     def generic_visit(self, node):
         super().generic_visit(node)
         for field, value in ast.iter_fields(node):
-            if isinstance(value, list) and any(isinstance(item, ast.If) and _is_mode(item.test) for item in value):
+            if isinstance(value, list) and any(map(_false_without_the_variable, value)):
                 folded = []
                 for item in value:
-                    folded.extend(item.orelse if isinstance(item, ast.If) and _is_mode(item.test) else [item])
+                    folded.extend(item.orelse if _false_without_the_variable(item) else [item])
                 setattr(node, field, folded)
         return node
 
 
-def _without_the_variable(function: ast.FunctionDef) -> ast.FunctionDef:
-    return _FoldTheMode().visit(copy.deepcopy(function))
+def _without_the_variable(node: ast.AST) -> ast.AST:
+    return _FoldTheMode().visit(copy.deepcopy(node))
+
+
+def _label(statement: ast.stmt) -> str:
+    """A top-level statement's name: a definition's, an assignment's target, an ``if``'s test, else its text."""
+    if isinstance(statement, (ast.FunctionDef, ast.ClassDef)):
+        return statement.name
+    if isinstance(statement, ast.Assign):
+        return ", ".join(map(ast.unparse, statement.targets))
+    if isinstance(statement, ast.If):
+        return f"if {ast.unparse(statement.test)}"
+    return ast.unparse(statement).splitlines()[0]
+
+
+def _without_docstring(tree: ast.Module) -> ast.Module:
+    body = tree.body[1:] if ast.get_docstring(tree, clean=False) is not None else tree.body
+    return ast.Module(body=body, type_ignores=[])
+
+
+def _ros_view(tree: ast.Module) -> ast.Module:
+    """The script as the ROS images run it: no docstring, the native-only statements dropped (each exactly once at
+    the top level), every native branch folded away."""
+    labels = [_label(statement) for statement in tree.body]
+    assert all(labels.count(label) == 1 for label in NATIVE_ONLY), \
+        {label: labels.count(label) for label in NATIVE_ONLY}
+    kept = [statement for statement in _without_docstring(tree).body if _label(statement) not in NATIVE_ONLY]
+    return _without_the_variable(ast.Module(body=kept, type_ignores=[]))
 
 
 def _shutdown_body(tree: ast.Module) -> ast.FunctionDef:
@@ -195,6 +244,36 @@ def test_no_kept_scenario_and_neither_shutdown_child_nor_its_assertions_changed(
     passed = [statement for statement in _shutdown_body(tree).body if isinstance(statement, ast.Assign)
               and [getattr(target, "id", None) for target in statement.targets] == ["passed"]]
     assert len(passed) == 1 and _digest(passed[0]) == ON_DISK, [ast.unparse(p) for p in passed]
+
+
+@pytest.mark.depsfree
+def test_every_statement_of_the_recorder_smoke_is_the_one_its_native_run_was_proven_with():
+    """Both modes, every statement: the verdict code (``check``, ``scenario``, ``Session``, the constants), the native
+    start (``_start_like_the_robot_tier``) and the entry. The run test believes the script's own verdicts, so a
+    weakened harness passes it with a broken runtime (the verifier's MA4: a ``check`` printing ``[OK]`` for every
+    verdict passed it while the end of the control channel no longer stopped the child)."""
+    actual = _digest(_tree())
+    assert actual == WHOLE_SCRIPT, (f"{SMOKE.name} is not the script its native run was proven with: run it on the "
+                                    f"native stack, then re-pin WHOLE_SCRIPT on purpose with the reason ({actual})")
+
+
+@pytest.mark.depsfree
+def test_without_the_variable_the_recorder_smoke_is_the_script_at_5dc691c3():
+    """What the ROS images run: every ``if NATIVE …`` folded to its ``else``, the native-only statements dropped. Every
+    shared statement is therefore today's, the verdict code included, and the ROS arms of the two modes' branches
+    too."""
+    actual = _digest(_ros_view(_tree()))
+    assert actual == ROS_VIEW, (f"without the variable {SMOKE.name} is no longer the script at 5dc691c3, which "
+                                f"release/2.41's images run: re-pin ROS_VIEW only on purpose with the reason ({actual})")
+
+
+@pytest.mark.depsfree
+def test_the_daten_smoke_is_unchanged():
+    """It runs unchanged on the native stack (C4-05b), and its run test believes its JSON line: every statement is
+    held to its text at 5dc691c3, so a weakened ``check`` cannot pass a broken engine. C5-08 may change it only for a
+    Windows primitive its run proves necessary, and re-pins it then."""
+    actual = _digest(ast.parse(DATEN_SCRIPT.read_text(encoding="utf-8")))
+    assert actual == DATEN_UNCHANGED, f"{DATEN_SCRIPT.name} is no longer its text at 5dc691c3 ({actual})"
 
 
 @pytest.mark.depsfree

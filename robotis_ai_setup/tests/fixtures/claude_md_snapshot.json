@@ -1634,7 +1634,7 @@
     "8ae9c0fe74bdb906",
     "d25690bac12fe9bf",
     "48aa124e08efef75",
-    "6c406a11a79c7fe3",
+    "9e6c2a2e9bf77221",
     "6dd2619882b385e0",
     "e2e9edcc1556d565",
     "7786c20b410cca7e",
@@ -3036,6 +3036,13 @@
     ".claude/rules/rule-5-lerobot-pins.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
     ".claude/rules/rule-6-ci-cd-pipeline.md: mentions added ['native/engine/edubotics_robot/bootstrap.py', 'native/engine/edubotics_proc/spawn.py']",
     ".claude/rules/rule-6-ci-cd-pipeline.md: 0 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "spec C C4-05b fix round (verifier A-1): rule-6 names the whole-script pins of both smokes (WHOLE_SCRIPT, ROS_VIEW, DATEN_UNCHANGED)",
+   "changes": [
+    ".claude/rules/rule-6-ci-cd-pipeline.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
    ]
   }
  ]

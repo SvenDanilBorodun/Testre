@@ -19,6 +19,9 @@ code and the scenarios it reports:
   directory in its own code (a ``-c`` launcher that runs the script with ``runpy`` as ``python <script>`` does),
   never through PYTHONPATH, which the staged Windows interpreter ignores.
 
+Both take a smoke's own verdicts, which are only as good as its verdict code: ``test_smoke_modes.py`` pins every
+statement of both scripts.
+
 ``stack``: without the native stack (LeRobot 0.5.1, PyAV, pyarrow) the scripts fail and so does the test; it never
 skips for a missing package. On Windows it is skipped until C5-08, which runs both smokes on that leg as a standard
 user once C5-05's portability layer exists (the Daten engine's ``hub_sync`` imports POSIX's ``fcntl``,

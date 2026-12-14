@@ -8,7 +8,7 @@
     "bf15c79d2dacdadb",
     "2988ab1de7e7951b",
     "c47e3131376f2e05",
-    "99df4e6420a335d6",
+    "5afb9b61c72cc963",
     "eb4985ded0ce1cb0",
     "37ac2d0c95c70354",
     "5d95e3ab13bf4522",
@@ -2504,6 +2504,34 @@
    "reason": "react-app-core: the topic factory refuses an option it does not forward (TOPIC_OPTION_KEYS), and the topic table covers every Topic and its option keys until the typed wire manifest",
    "changes": [
     ".claude/rules/react-app-core.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "CLAUDE.md: the copy of the memory that loads is the checkout's, never a worktree's (measured 2026-12-14 in a session and a subagent)",
+   "changes": [
+    "CLAUDE.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "CLAUDE.md: the checkout-copy rule scoped to a session started in the checkout and its agents; a session started in a worktree loads the worktree's (verifier P2-1, Claude Code worktree docs)",
+   "changes": [
+    "CLAUDE.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "CLAUDE.md: a session started in a worktree also loads the checkout's CLAUDE.md above it, by the documented parent-directory rule (verifier re-check on #148)",
+   "changes": [
+    "CLAUDE.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "merge of main (#148, #149) into the 2.41.12 port: both accept logs united",
+   "changes": [
+    "CLAUDE.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
    ]
   }
  ]

@@ -408,14 +408,17 @@ class OperatorLines:
     is typed and keeps it with the run time it arrived at, so a run never waits for the keyboard.
     ``drain()`` takes what was typed during a run (a meter reading, a plug event); ``ask(prompt)`` prints a
     question and waits for the next line typed after it (a line typed before the question is left for
-    ``drain``, never taken as its answer). Never mix it with ``input()``: two readers of one stdin race for
-    every line. A test hands ``ScriptedLines`` instead."""
+    ``drain``, never taken as its answer). Before and after are the ORDER in which the reader received the
+    lines, never their times: a run time is rounded to the millisecond and a clock can be coarser still, so a
+    line read just before the question can carry the question's own time. Never mix it with ``input()``: two
+    readers of one stdin race for every line. A test hands ``ScriptedLines`` instead."""
 
     def __init__(self, stream=None, clock=_real_time.monotonic, out=None):
         self._clock = clock
         self._t0 = clock()
         self._out = out
-        self._lines = []
+        self._lines = []      # (arrival number, run time, text)
+        self._arrived = 0     # lines the reader has received so far
         self._eof = False
         self._changed = threading.Condition()
         thread = threading.Thread(target=self._read, args=(stream or sys.stdin,), name="bench-operator",
@@ -428,29 +431,31 @@ class OperatorLines:
     def _read(self, stream):
         for line in iter(stream.readline, ""):
             with self._changed:
-                self._lines.append((self._now(), line.strip()))
+                self._lines.append((self._arrived, self._now(), line.strip()))
+                self._arrived += 1
                 self._changed.notify_all()
         with self._changed:
             self._eof = True
             self._changed.notify_all()
 
     def drain(self):
+        """Every line not yet taken, as ``(run time, text)`` in the order typed."""
         with self._changed:
             out, self._lines = self._lines, []
-        return out
+        return [(t, text) for _number, t, text in out]
 
     def ask(self, prompt):
         """``prompt`` printed, then the first line typed after it. Waits in short slices, so Ctrl+C (and the
         SIGTERM ``protect`` turns into it) still ends the wait on Windows; EOF on stdin is ``EOFError``."""
         out = self._out or sys.stdout
         with self._changed:
-            asked = self._now()
+            asked = self._arrived   # every line received so far was typed before the question
         out.write(prompt)
         out.flush()
         with self._changed:
             while True:
-                for i, (t, text) in enumerate(self._lines):
-                    if t >= asked:
+                for i, (number, _t, text) in enumerate(self._lines):
+                    if number >= asked:
                         del self._lines[i]
                         return text
                 if self._eof:

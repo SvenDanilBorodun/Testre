@@ -35,15 +35,14 @@ function VideoTile({
   const [status, setStatus] = useState('loading'); // loading | ok | unplayable | failed
   const [attempt, setAttempt] = useState(0);
   const retriedRef = useRef(false);
-  const remintedRef = useRef(false);
+  const remintedRef = useRef(false); // one automatic re-mint per episode: Stage keys the tile by it
   const timerRef = useRef(null);
   const src = token ? clipUrl(token, episode, cam.index) : null;
 
-  // A new clip (episode, token): start over.
+  // A new token for this episode's clip: start over, the re-mint stays used.
   useEffect(() => {
     setStatus('loading');
     retriedRef.current = false;
-    remintedRef.current = false;
     engine.setFailed(cam.index, false);
   }, [src, engine, cam.index]);
   useEffect(() => () => clearTimeout(timerRef.current), []);
@@ -53,18 +52,28 @@ function VideoTile({
     engine.setFailed(cam.index, true);
   };
 
-  const onError = async () => {
+  // The robot's answer belongs to the load it was asked for: the <video> that
+  // failed. React replaces that element whenever the clip or the attempt
+  // changes and removes it with the tile, so once it has left the document the
+  // student has moved on (another episode, back here with a new load, a retry)
+  // and the answer is dropped with all it would start: the note, a token
+  // re-mint, the overload retry. The retry itself checks the same.
+  const onError = async (e) => {
     if (!src) return;
+    const video = e.currentTarget;
     const { code } = await classifyMedia(src);
+    if (!video.isConnected) return;
     if (code === 'unplayable') { fail('unplayable'); return; }
     if (isTokenError(code) && !remintedRef.current) {
       remintedRef.current = true;
-      onTokenError();
+      // A re-mint that brings no new token (the mint failed, or repeated the
+      // token within the same second) cannot reload the clip: the button.
+      if (!(await onTokenError(token)) && video.isConnected) fail('failed');
       return;
     }
     if ((code === 'overloaded' || code === 'sidecar_down') && !retriedRef.current) {
       retriedRef.current = true;
-      timerRef.current = setTimeout(() => setAttempt((a) => a + 1), CLIP_RETRY_DELAY_MS);
+      timerRef.current = setTimeout(() => { if (video.isConnected) setAttempt((a) => a + 1); }, CLIP_RETRY_DELAY_MS);
       return;
     }
     fail('failed');
@@ -135,7 +144,7 @@ function Stage({
       <div className={`dat-tiles dat-v-${view}${cameras.length === 1 ? ' dat-one-cam' : ''}`}>
         {showCams ? cameras.map((cam) => (
           <VideoTile
-            key={cam.index}
+            key={`${cam.index}:${episode}`}
             cam={cam}
             isDriver={cam.index === driverIndex}
             token={token}

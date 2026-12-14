@@ -23,6 +23,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import DatenPage from '../DatenPage';
 import { nextPlayerShown } from '../PlayerView';
 import COPY from '../../../features/editDataset/datenCopy';
+import { CLIP_RETRY_DELAY_MS } from '../../../features/editDataset/api/datenHttp';
 import { fill, fmtDate } from '../../../features/editDataset/model/format';
 import { openPlayer } from '../../../features/editDataset/editDatasetSlice';
 import { setRenderProbeForTests } from '../../../features/editDataset/renderProbe';
@@ -61,6 +62,27 @@ vi.mock('react-hot-toast', () => {
   fn.error = vi.fn();
   fn.dismiss = vi.fn();
   return { __esModule: true, default: fn, useToasterStore: () => ({ toasts: [] }) };
+});
+// React's Scheduler posts each of its slices with the setImmediate it finds
+// when it loads (in this file nothing else calls it; act() uses the `timers`
+// module's own). This hoisted wrapper is in place before any import: it passes
+// every call through, and holds them while `slices.holdWhen()` is true, so a
+// test can make React's next slice late at will (openPlayerView's fence).
+const slices = vi.hoisted(() => {
+  const realSetImmediate = globalThis.setImmediate;
+  const s = { holdWhen: null, held: [] };
+  globalThis.setImmediate = (fn, ...args) => {
+    if (s.holdWhen && s.holdWhen()) {
+      s.held.push(() => fn(...args));
+      return undefined;
+    }
+    return realSetImmediate(fn, ...args);
+  };
+  s.release = () => {
+    s.holdWhen = null;
+    s.held.splice(0).forEach((run) => realSetImmediate(run));
+  };
+  return s;
 });
 
 const W = `${OWN}/omx_f_w`;
@@ -102,14 +124,24 @@ afterEach(() => {
   delete HTMLVideoElement.prototype.requestVideoFrameCallback;
   delete HTMLVideoElement.prototype.cancelVideoFrameCallback;
   setRenderProbeForTests(false);
+  slices.release();
 });
 
 async function openPlayerView(storeOpts = {}) {
   const store = makeStore(storeOpts);
   store.dispatch(openPlayer(W));
-  const utils = render(wrap(store, <DatenPage />));
+  const ui = wrap(store, <DatenPage />);
+  const utils = render(ui);
   await screen.findByText(COPY.player.eyebrow);
   await waitFor(() => expect(document.querySelectorAll('.dat-ep-row').length).toBe(3));
+  // The commit that showed the rows still owes its passive effects (each
+  // tile's reset, the frame readout) until React's Scheduler runs its next
+  // slice, and on a loaded runner the 0 ms timer that ends Testing Library's
+  // waitFor fires first: a test then fired its clip error before the tile's
+  // reset, which put the failed clip back to loading for good (CI on PR #154).
+  // React flushes the effects a previous render owes before it starts a new
+  // one, and act() runs its own, so rendering again leaves nothing owed.
+  utils.rerender(ui);
   return { store, ...utils };
 }
 const frameText = () => document.querySelector('[data-frame]').textContent;
@@ -190,15 +222,20 @@ describe('the player (§F)', () => {
     document.querySelectorAll('video').forEach((v) => expect(v.playbackRate).toBe(0.5));
   });
 
+  // The two clip tests wait up to 3 s for the tile's sentence. Error to
+  // sentence is microtasks and one render, no timer, so only a starved CPU
+  // makes it slow: on an 18-core Mac with two test files per core it reached
+  // p99 893 ms, max 1.2 s in the verifier's run (p99 245 ms, max 312 ms in 360
+  // runs of the coder's). CI's runner (Node 22, 4 vCPUs, slower cores) is
+  // unmeasured, so the bound is 2.5 times the worst seen. It guards a hang,
+  // what this test once had: that still fails, after 3 s.
+  const CLIP_SENTENCE_WAIT = { timeout: 3000 };
   it('a clip the cutter refuses shows the unplayable sentence in its tile; the other camera stays', async () => {
     world.clip = (rest) => (rest.endsWith('/video/0.mp4') ? { status: 409, code: 'unplayable' } : null);
     await openPlayerView();
     const grip = document.querySelector('[data-camera="gripper"] video');
     fireEvent.error(grip);
-    // The tile learns the status from a fetch (classifyMedia); under a loaded CI runner that once took 1.1 s,
-    // past waitFor's 1 s default (CI at d212c6ff, and #66). The assertion is unchanged.
-    await waitFor(() => expect(document.querySelector('[data-camera="gripper"]').textContent).toContain(COPY.player.unplayable),
-      { timeout: 5000 });
+    await waitFor(() => expect(document.querySelector('[data-camera="gripper"]').textContent).toContain(COPY.player.unplayable), CLIP_SENTENCE_WAIT);
     expect(document.querySelector('[data-camera="scene"] video')).not.toBeNull();
   });
 
@@ -206,10 +243,24 @@ describe('the player (§F)', () => {
     world.clip = () => ({ status: 500, code: 'internal' });
     await openPlayerView();
     fireEvent.error(document.querySelector('[data-camera="scene"] video'));
-    await waitFor(() => expect(document.querySelector('[data-camera="scene"]').textContent).toContain(COPY.player.loadFailed),
-      { timeout: 5000 });
+    await waitFor(() => expect(document.querySelector('[data-camera="scene"]').textContent).toContain(COPY.player.loadFailed), CLIP_SENTENCE_WAIT);
     fireEvent.click(within(document.querySelector('[data-camera="scene"]')).getByText(COPY.player.retry));
     expect(document.querySelector('[data-camera="scene"] video')).not.toBeNull();
+  });
+
+  // CI's order, every time: React's slice that runs the effects of the commit
+  // that showed the rows is held until the clip's failure has been classified.
+  it('openPlayerView leaves no effect owed, even when React\'s next slice comes late', async () => {
+    world.clip = () => ({ status: 500, code: 'internal' });
+    slices.holdWhen = () => document.querySelectorAll('.dat-ep-row').length === 3;
+    await openPlayerView();
+    expect(slices.held.length).toBeGreaterThan(0); // the slice was really held: no vacuous pass
+    expect(frameText()).toBe('Bild 1 / 60');
+    fireEvent.error(sceneVideo());
+    // classifyMedia answers from the mocked fetch in microtasks; one timer turn lands it.
+    await new Promise((r) => { setTimeout(r, 0); });
+    slices.release();
+    await waitFor(() => expect(document.querySelector('[data-camera="scene"]').textContent).toContain(COPY.player.loadFailed));
   });
 
   it('the 3D twin is posed from the recording: follower state as the arm, leader action as a violet ghost', async () => {
@@ -316,6 +367,252 @@ describe('the player (§F)', () => {
     render(wrap(store, <DatenPage />));
     await screen.findByText(COPY.lib.offline);
     expect(mockTwinProps.length).toBe(0);
+  });
+});
+
+// A clip's answer chain is microtasks; one timer turn inside act() lands it and its render.
+const landed = () => act(async () => { await new Promise((r) => { setTimeout(r, 0); }); });
+const sceneText = () => document.querySelector('[data-camera="scene"]').textContent;
+const sceneRetry = () => within(document.querySelector('[data-camera="scene"]')).queryByText(COPY.player.retry);
+async function moveTo(episode) {
+  key(episode > Number(currentRow()) ? 'ArrowDown' : 'ArrowUp');
+  await waitFor(() => expect(currentRow()).toBe(String(episode)));
+}
+
+// The robot's answer to a clip's check (classifyMedia's ranged GET) can come
+// after the student moved on; it belongs to the load it was asked for.
+describe('a late answer about a clip belongs to the load it was asked for', () => {
+  // Holds the check of one episode's camera clip until `answer(status, code)`.
+  function holdClipCheck(episode, cam) {
+    let release;
+    const held = new Promise((r) => { release = r; });
+    const sidecar = global.fetch;
+    global.fetch = vi.fn((url, init) => {
+      if (init && init.headers && init.headers.Range && String(url).endsWith(`/episode/${episode}/video/${cam}.mp4`)) {
+        return held.then(({ status, code }) => ({
+          ok: false, status, headers: { get: () => null }, json: () => Promise.resolve({ error: code }),
+        }));
+      }
+      return sidecar(url, init);
+    });
+    return (status, code) => release({ status, code });
+  }
+  it('a failure of episode 0\'s clip, answered after the move to episode 1, marks nothing there', async () => {
+    await openPlayerView();
+    const answer = holdClipCheck(0, 1);
+    fireEvent.error(sceneVideo());
+    await moveTo(1);
+    const next = sceneVideo();
+    expect(next.getAttribute('src')).toMatch(/\/episode\/1\/video\/1\.mp4$/);
+    answer(500, 'internal');
+    await landed();
+    expect(sceneText()).not.toContain(COPY.player.loadFailed);
+    expect(sceneVideo()).toBe(next);
+    key('Space');
+    expect(HTMLMediaElement.prototype.play.mock.contexts).toContain(next);
+  });
+
+  it('back on episode 0, the late answer about its earlier load leaves the new load alone', async () => {
+    await openPlayerView();
+    const answer = holdClipCheck(0, 1);
+    const first = sceneVideo();
+    fireEvent.error(first);
+    await moveTo(1);
+    await moveTo(0);
+    const again = sceneVideo();
+    expect(again).not.toBe(first);
+    answer(500, 'internal');
+    await landed();
+    expect(sceneText()).not.toContain(COPY.player.loadFailed);
+    expect(sceneVideo()).toBe(again);
+    fireEvent.error(again);
+    await waitFor(() => expect(sceneText()).toContain(COPY.player.loadFailed));
+  });
+
+  it('a late overload answer about episode 0 neither reloads episode 1\'s clip nor spends its retry', async () => {
+    await openPlayerView();
+    const answer = holdClipCheck(0, 1);
+    fireEvent.error(sceneVideo());
+    await moveTo(1);
+    const next = sceneVideo();
+    // The 2 s of a retry pass when the test runs the scheduled callback.
+    const timers = vi.spyOn(globalThis, 'setTimeout');
+    const retries = () => timers.mock.calls.filter(([, ms]) => ms === CLIP_RETRY_DELAY_MS).map(([run]) => run);
+    try {
+      answer(503, 'overloaded');
+      await landed();
+      retries().forEach((run) => act(() => run()));
+      expect(sceneVideo()).toBe(next);
+      const before = retries().length;
+      world.clip = (rest) => (rest === 'episode/1/video/1.mp4' ? { status: 503, code: 'overloaded' } : null);
+      fireEvent.error(next);
+      await landed();
+      expect(sceneText()).not.toContain(COPY.player.loadFailed);
+      retries().slice(before).forEach((run) => act(() => run()));
+      expect(sceneVideo()).not.toBe(next);
+    } finally {
+      timers.mockRestore();
+    }
+  });
+
+  it('a retry still waiting when the student moves on does not reload the next episode\'s clip', async () => {
+    world.clip = (rest) => (rest === 'episode/0/video/1.mp4' ? { status: 503, code: 'overloaded' } : null);
+    await openPlayerView();
+    // A spied setTimeout reads as fake timers to waitFor, so the spy ends before the move.
+    const timers = vi.spyOn(globalThis, 'setTimeout');
+    let retries;
+    try {
+      fireEvent.error(sceneVideo());
+      await landed();
+      retries = timers.mock.calls.filter(([, ms]) => ms === CLIP_RETRY_DELAY_MS);
+    } finally {
+      timers.mockRestore();
+    }
+    expect(retries).toHaveLength(1);
+    await moveTo(1);
+    const next = sceneVideo();
+    act(() => retries[0][0]());
+    expect(sceneVideo()).toBe(next);
+  });
+
+  it('a late token refusal about episode 0 neither re-mints nor touches episode 1\'s clip', async () => {
+    await openPlayerView();
+    const answer = holdClipCheck(0, 1);
+    fireEvent.error(sceneVideo());
+    await moveTo(1);
+    const next = sceneVideo();
+    const mints = commandCalls('link').length;
+    answer(403, 'token_expired');
+    await landed();
+    expect(commandCalls('link').length).toBe(mints);
+    expect(sceneVideo()).toBe(next);
+  });
+});
+
+// A refused link token (403) is re-minted once per episode of a tile; a
+// re-mint that brings no new token, or a new token the robot refuses as well,
+// ends in „Erneut versuchen", which allows one more.
+describe('a refused token is re-minted once per episode, then „Erneut versuchen"', () => {
+  // Every successful mint hands out a NEW token (`ds-<id>~<n>`), as the robot does a second later.
+  function freshTokens() {
+    let n = 0;
+    const robot = mockCommand;
+    mockCommand = vi.fn(async (action, args) => {
+      const r = await robot(action, args);
+      if (action === 'link' && r.ok) {
+        n += 1;
+        r.result.tokens = Object.fromEntries(Object.entries(r.result.tokens).map(([id, t]) => [id, `${t}~${n}`]));
+      }
+      return r;
+    });
+  }
+  async function refuseEveryLoad(loads) {
+    for (let load = 0; load < loads && sceneVideo(); load += 1) {
+      fireEvent.error(sceneVideo());
+      await landed(); // the check, the re-mint, the new load
+    }
+  }
+
+  it('a re-mint that gives back the same token ends in „Erneut versuchen", not an endless loading', async () => {
+    world.clip = () => ({ status: 403, code: 'token_expired' });
+    await openPlayerView();
+    const mints = commandCalls('link').length;
+    fireEvent.error(sceneVideo());
+    await landed();
+    expect(commandCalls('link').length).toBe(mints + 1);
+    expect(sceneText()).toContain(COPY.player.loadFailed);
+    expect(sceneRetry()).not.toBeNull();
+  });
+
+  it('a re-mint that fails keeps the old token and ends in „Erneut versuchen"', async () => {
+    world.clip = () => ({ status: 403, code: 'token_invalid' });
+    const robot = mockCommand;
+    let refuse = false;
+    mockCommand = vi.fn((action, args) => (action === 'link' && refuse
+      ? Promise.resolve({ ok: false, code: 'unavailable', message: '', result: {}, oldImage: false, unreachable: true })
+      : robot(action, args)));
+    await openPlayerView();
+    refuse = true;
+    const mints = commandCalls('link').length;
+    fireEvent.error(sceneVideo());
+    await landed();
+    expect(commandCalls('link').length).toBe(mints + 1);
+    expect(sceneText()).toContain(COPY.player.loadFailed);
+    expect(sceneRetry()).not.toBeNull();
+  });
+
+  it('eight refused loads: one re-mint, then „Erneut versuchen"; the button allows one more', async () => {
+    world.clip = () => ({ status: 403, code: 'token_invalid' });
+    freshTokens();
+    await openPlayerView();
+    const mints = commandCalls('link').length;
+    await refuseEveryLoad(8);
+    expect(commandCalls('link').length).toBe(mints + 1);
+    expect(sceneText()).toContain(COPY.player.loadFailed);
+    fireEvent.click(sceneRetry());
+    await refuseEveryLoad(8);
+    expect(commandCalls('link').length).toBe(mints + 2);
+    expect(sceneText()).toContain(COPY.player.loadFailed);
+  });
+
+  it('a re-mint that ends after the move to episode 1 marks nothing there', async () => {
+    world.clip = (rest) => (rest === 'episode/0/video/1.mp4' ? { status: 403, code: 'token_expired' } : null);
+    const robot = mockCommand;
+    let holdMint = false;
+    let release = null;
+    mockCommand = vi.fn((action, args) => {
+      if (action !== 'link' || !holdMint) return robot(action, args);
+      holdMint = false;
+      return new Promise((r) => { release = () => r(robot(action, args)); });
+    });
+    await openPlayerView();
+    holdMint = true;
+    fireEvent.error(sceneVideo());
+    await landed();
+    expect(release).not.toBeNull(); // the re-mint is under way
+    await moveTo(1);
+    const next = sceneVideo();
+    release();
+    await landed();
+    expect(sceneText()).not.toContain(COPY.player.loadFailed);
+    key('Space');
+    expect(HTMLMediaElement.prototype.play.mock.contexts).toContain(next);
+  });
+
+  it('a token renewed by the other camera\'s re-mint: the scene\'s retry still waiting does not reload it again', async () => {
+    world.clip = (rest) => (rest === 'episode/0/video/1.mp4' ? { status: 503, code: 'overloaded' } : { status: 403, code: 'token_invalid' });
+    freshTokens();
+    await openPlayerView();
+    // A spied setTimeout reads as fake timers to waitFor; nothing here waits.
+    const timers = vi.spyOn(globalThis, 'setTimeout');
+    let retries;
+    try {
+      fireEvent.error(sceneVideo());
+      await landed();
+      retries = timers.mock.calls.filter(([, ms]) => ms === CLIP_RETRY_DELAY_MS);
+    } finally {
+      timers.mockRestore();
+    }
+    expect(retries).toHaveLength(1);
+    const before = sceneVideo();
+    fireEvent.error(document.querySelector('[data-camera="gripper"] video'));
+    await landed();
+    const renewed = sceneVideo();
+    expect(renewed).not.toBe(before);
+    act(() => retries[0][0]());
+    expect(sceneVideo()).toBe(renewed);
+  });
+
+  it('a new episode gets its own re-mint', async () => {
+    world.clip = () => ({ status: 403, code: 'token_expired' });
+    await openPlayerView();
+    const mints = commandCalls('link').length;
+    fireEvent.error(sceneVideo());
+    await landed();
+    await moveTo(1);
+    fireEvent.error(sceneVideo());
+    await landed();
+    expect(commandCalls('link').length).toBe(mints + 2);
   });
 });
 

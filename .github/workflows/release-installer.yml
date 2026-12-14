@@ -4,10 +4,10 @@ name: release-installer
 # Triggered when a maintainer pushes a tag matching v*.*.* (e.g., v2.3.0).
 #
 # Two-job flow:
-#   1. build-rootfs (ubuntu-latest)   — runs wsl_rootfs/build_rootfs.sh,
+#   1. build-rootfs (ubuntu-26.04)    — runs wsl_rootfs/build_rootfs.sh,
 #      which uses Docker to produce installer/assets/edubotics-rootfs.tar.gz
 #      + .sha256 sidecar (~192 MB). Artifact uploaded to next job.
-#   2. build-installer (windows-latest) — pulls Python deps, runs
+#   2. build-installer (windows-2025) — pulls Python deps, runs
 #      PyInstaller against gui/build.spec, installs Inno Setup via Chocolatey,
 #      runs iscc against installer/robotis_ai_setup.iss, uploads the resulting
 #      installer/output/EduBotics_Setup.exe to the tagged GitHub Release.
@@ -62,7 +62,7 @@ permissions: {}
 jobs:
   build-rootfs:
     name: Build WSL2 rootfs (Ubuntu host)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 30
     permissions:
       contents: read
@@ -90,7 +90,7 @@ jobs:
   build-installer:
     name: Build EduBotics_Setup.exe (Windows host)
     needs: build-rootfs
-    runs-on: windows-latest
+    runs-on: windows-2025
     # 90-min budget: Windows runner is slow, PyInstaller + Inno Setup
     # together are typically ~25 min; pad for `choco install innosetup`
     # network jitter and pip wheel-building when pythonnet 3.1.0rc lacks
@@ -211,7 +211,7 @@ jobs:
           # Pascal [Code] section has no other compile check in CI).
           # v2.6.1 shipped built with 6.7.0 — bump deliberately, with a
           # workflow_dispatch test build against the PREVIOUS release tag.
-          # --allow-downgrade --force: the windows-latest image started
+          # --allow-downgrade --force: the Windows runner image started
           # pre-installing a NEWER Inno Setup (6.7.1, 2026-06-07) and bare
           # choco refuses to downgrade (exit 1) — the flags make the pin
           # win over whatever the runner image ships.

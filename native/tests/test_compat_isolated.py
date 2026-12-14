@@ -16,6 +16,7 @@ so the shim never reaches a ROS image (both files are only READ here).
 from __future__ import annotations
 
 import ast
+import json
 import os
 from pathlib import Path
 import re
@@ -53,16 +54,22 @@ def _files(suffixes: tuple) -> list[Path]:
 
 @pytest.mark.depsfree
 def test_a_fresh_interpreter_with_the_server_package_cannot_import_rclpy():
+    """Never ``rclpy`` or a message package; the engine's own packages exactly when the interpreter's own path
+    files carry the import roots (``import_roots.ROOTS``: the staged base's ``python313._pth``, a
+    ``make_dev_venv.sh`` venv's ``.pth``), as they do on the Windows leg and do not in the Linux leg's venv."""
     server = reference_paths.abspath(reference_paths.SERVER_PACKAGE_PARENT)
-    child = ("import importlib.util, json, sys\n"
+    child = ("import importlib.util, json, os, sys\n"
+             "roots = any(os.path.normcase(os.path.abspath(p)) == os.path.normcase(sys.argv[2]) for p in sys.path)\n"
              "sys.path.insert(0, sys.argv[1])\n"
-             "print(json.dumps({name: importlib.util.find_spec(name) is not None for name in sys.argv[2:]}))\n")
+             "found = {name: importlib.util.find_spec(name) is not None for name in sys.argv[3:]}\n"
+             "print(json.dumps({'roots': roots, 'found': found}))\n")
     names = ["rclpy", "std_msgs", "edubotics_runtime", "physical_ai_server"]
-    result = subprocess.run([sys.executable, "-I", "-c", child, server, *names], capture_output=True, text=True,
-                            timeout=CHILD_TIMEOUT_S)
+    result = subprocess.run([sys.executable, "-I", "-c", child, server, str(ENGINE), *names], capture_output=True,
+                            text=True, timeout=CHILD_TIMEOUT_S)
     assert result.returncode == 0, result.stderr
-    assert result.stdout.strip() == '{"rclpy": false, "std_msgs": false, "edubotics_runtime": false, ' \
-                                    '"physical_ai_server": true}'
+    report = json.loads(result.stdout)
+    assert report["found"] == {"rclpy": False, "std_msgs": False, "edubotics_runtime": report["roots"],
+                               "physical_ai_server": True}, report
 
 
 @pytest.mark.depsfree

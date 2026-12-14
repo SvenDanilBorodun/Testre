@@ -82,14 +82,33 @@ def test_the_dev_venv_writer_refuses_outside_a_venv_and_writes_nothing(tmp_path)
     assert list(tmp_path.iterdir()) == []
 
 
+def runs_on_a_pth_file() -> bool:
+    """This interpreter's path comes from a ``._pth`` beside it (the staged base, ``stage_base.ps1``)."""
+    return any(Path(sys.executable).parent.glob("*._pth"))
+
+
 @pytest.mark.depsfree
 def test_the_dev_venv_gets_one_pth_and_python_i_finds_the_engine_and_no_rclpy(tmp_path):
-    """RUN: a fresh venv, the writer as make_dev_venv.sh calls it, then ``python -I`` in that venv."""
+    """RUN: a fresh venv, the writer as make_dev_venv.sh calls it, then ``python -I`` in that venv. A venv made
+    from a base that runs on a ``._pth`` is no venv at all (CPython 3.13's ``getpath.py``: the ``._pth`` beside the
+    base's library, or beside the executable the venv's points at, makes the base ``home`` - ``sys.prefix`` and
+    ``sys.base_prefix`` - and turns ``site``, which activates a venv and reads its ``.pth`` files, off), so there
+    the writer refuses it, the base's ``._pth`` carrying the roots itself (the Windows leg; simulated on POSIX with
+    ``bin/python3.13._pth``)."""
     venv = tmp_path / "venv"
     subprocess.run([sys.executable, "-m", "venv", "--without-pip", str(venv)], check=True, timeout=CHILD_TIMEOUT_S)
     python = _venv_python(venv)
     written = subprocess.run([str(python), "-I", str(WRITER), "--write-pth"], capture_output=True, text=True,
                              timeout=CHILD_TIMEOUT_S)
+    if runs_on_a_pth_file():
+        inert = subprocess.run([str(python), "-I", "-c", "import sys; print(sys.flags.no_site, "
+                                "sys.prefix == sys.base_prefix)"], capture_output=True, text=True,
+                               timeout=CHILD_TIMEOUT_S)
+        assert inert.stdout.split() == ["1", "True"], inert.stdout + inert.stderr
+        assert written.returncode == 1 and written.stderr.startswith("import_roots: refused: not a venv"), \
+            written.stderr
+        assert not list(venv.rglob("*.pth"))
+        return
     assert written.returncode == 0, written.stderr
     probe = ("import importlib.util, json, sys, sysconfig\n"
              "print(json.dumps([sys.flags.isolated, sysconfig.get_path('purelib'),\n"

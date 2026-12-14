@@ -105,6 +105,8 @@ def test_the_entry_point_checks_the_environment_then_applies_win_timing_then_boo
 
 ORDER_CHILD = """
 import json, os, sys
+for _stream in (sys.stdout, sys.stderr):    # Windows' line ends on every platform (CPython's create_stdio)
+    _stream.reconfigure(newline="\\r\\n")
 engine = sys.argv.pop(1)
 sys.path.insert(0, engine)
 from edubotics_robot import __main__ as tier, bootstrap

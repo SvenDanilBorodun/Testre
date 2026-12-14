@@ -856,8 +856,9 @@
     "316e3f27c57a68a7",
     "3478a839e7340127",
     "08a2f0de0104c431",
-    "ea1f063735516ee0",
+    "aa1fda51d5cc80f6",
     "8564a6ac10f71712",
+    "85061a36aae99aee",
     "ca3cc4cbaa946222",
     "97027acb4cc2396d",
     "2d6a23def3ce9c83"
@@ -2901,6 +2902,13 @@
    "reason": "C4-05 re-check: the sink race's measured rates instead of 'nearly every run'",
    "changes": [
     ".claude/rules/native-engine.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "C4-05 Windows leg: the line-end rule; a venv from a ._pth base is inert",
+   "changes": [
+    ".claude/rules/native-engine.md: 1 line(s) removed or changed, 2 added or changed (see git diff)"
    ]
   }
  ]

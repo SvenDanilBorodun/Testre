@@ -48,6 +48,8 @@ CANARY = b"edubotics-canary-not-for-the-child"
 # The child: reports what it got on its control channel, prints one line, ends at the channel's end.
 CHILD = """
 import json, os, sys
+for _stream in (sys.stdout, sys.stderr):    # Windows' line ends on every platform (CPython's create_stdio)
+    _stream.reconfigure(newline="\\r\\n")
 sys.path.insert(0, sys.argv[1])
 control, canary = int(sys.argv[2]), int(sys.argv[3])
 secret = sys.stdin.readline().rstrip("\\n")
@@ -168,7 +170,7 @@ def test_a_child_gets_its_own_streams_the_secret_on_stdin_and_only_its_control_e
         assert report["console_window"] is False
     else:
         assert report["open_fds"] == [out["control"]]
-    assert out["stdout"] == "bye\n" and out["exit"] == 0, out["stderr"]
+    assert out["stdout"].splitlines() == ["bye"] and out["exit"] == 0, out["stderr"]
 
 
 NO_HANDLE_CHILD = """

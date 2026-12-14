@@ -63,6 +63,8 @@ IMPORT_ROOTS = REPO / "native" / "packaging" / "import_roots.py"
 # The tier's ``main()`` with an observer on its bus (see the module docstring); options as JSON in argv.
 DRIVER = """
 import json, os, sys, threading, time
+for _stream in (sys.stdout, sys.stderr):    # Windows' line ends on every platform (CPython's create_stdio)
+    _stream.reconfigure(newline="\\r\\n")
 engine = sys.argv.pop(1)
 options = json.loads(sys.argv.pop(1))
 sys.path.insert(0, engine)
@@ -191,11 +193,12 @@ def tier_environment(tmp_path: Path, **changes) -> dict:
 @pytest.fixture(scope="module")
 def product_python(tmp_path_factory) -> Path:
     """The interpreter the tier's real command line runs on, its import path made exactly as the product makes it.
-    On the Windows leg: the staged base itself, whose ``python313._pth`` lists the import roots
-    (``stage_base.ps1``). Elsewhere: a fresh venv whose ``.pth`` ``make_dev_venv.sh``'s own call writes
-    (``import_roots.py --write-pth``); the stack's packages, which ``make_dev_venv.sh`` installs into the venv
-    itself, come from this interpreter's site directory through a ``.pth`` that ``site`` reads first."""
-    if (Path(sys.executable).parent / "python313._pth").is_file():
+    On the Windows leg, and on any base that runs on a ``._pth``: that base itself, whose ``._pth`` lists the
+    import roots (``stage_base.ps1``'s ``python313._pth``). Elsewhere: a fresh venv whose ``.pth``
+    ``make_dev_venv.sh``'s own call writes (``import_roots.py --write-pth``); the stack's packages, which
+    ``make_dev_venv.sh`` installs into the venv itself, come from this interpreter's site directory through a
+    ``.pth`` that ``site`` reads first."""
+    if any(Path(sys.executable).parent.glob("*._pth")):     # a venv made from it would be inert (test_import_roots)
         return Path(sys.executable)
     venv = tmp_path_factory.mktemp("product") / "venv"
     subprocess.run([sys.executable, "-m", "venv", "--without-pip", str(venv)], check=True, timeout=CHILD_TIMEOUT_S)
@@ -234,8 +237,9 @@ class Tier:
 
     @staticmethod
     def _pump(stream, lines) -> None:
+        """Each line without its end: ``\\n``, or the ``\\r\\n`` of a Windows text-mode stream."""
         for raw in iter(stream.readline, b""):
-            lines.append(raw.decode("utf-8", "replace").rstrip("\n"))
+            lines.append(raw.decode("utf-8", "replace").removesuffix("\n").removesuffix("\r"))
 
     def wait_ready(self) -> float:
         """Seconds from the start to the ``ready`` event (which must be the first event)."""
@@ -360,7 +364,9 @@ def test_the_production_command_line_boots_and_writes_every_line_before_it_exits
     """``python -X utf8 -I -m edubotics_robot --control <n>`` on an interpreter whose path the product made
     (``product_python``): ``ready``, then ``shutdown``; the node's ``finally`` lines and the tier's last line reach
     the parent although the runtime's log sink writes from a daemon thread (``__main__`` drains it), and the tier
-    exits 0 within 5 s."""
+    exits 0 within 5 s. On Windows the Daten service does not start until C5-05 (``hub_sync`` imports POSIX's
+    ``fcntl``, ``platform_skips.json``'s ``closes_by: C5-05``): exactly that one named line, and the node lives on;
+    on macOS and Linux its cause depends on ``/run``'s permissions, so it is not pinned there."""
     tier = Tier(tmp_path, python=product_python)
     record_property("start_s", round(tier.wait_ready(), 3))
     stop_s = tier.stop("shutdown")
@@ -369,6 +375,9 @@ def test_the_production_command_line_boots_and_writes_every_line_before_it_exits
     assert stop_s <= STOP_BUDGET_S, stop_s
     assert tier.stderr[-1] == "[INFO] [edubotics_robot]: the node's main() returned", tier.tail()
     assert "[INFO] [physical_ai_server]: HF API Worker cleaned up successfully" in tier.stderr
+    if sys.platform == "win32":     # until C5-05's portability layer: hub_sync locks a dataset's stage with fcntl
+        assert [line for line in tier.stderr if "Daten service not started" in line] == [
+            "[ERROR] [physical_ai_server]: Daten service not started: ModuleNotFoundError: No module named 'fcntl'"]
 
 
 @pytest.mark.stack
@@ -490,6 +499,74 @@ def test_left_main_before_its_teardown_reads_where_the_exception_left_main(tmp_p
         "before": True, "add_node": True, "spin": False, "finally": False}
     assert judged(load("no_teardown", NO_TEARDOWN_FILE), "before") is False
     assert judged(load("no_finally", NO_FINALLY_FILE), "before") is False
+
+
+# A child's lines as Windows' text-mode streams write them (``\\n`` becomes ``\\r\\n``), on every platform.
+WINDOWS_LINE_ENDS = ('for _stream in (sys.stdout, sys.stderr):    # Windows\' line ends on every platform '
+                     '(CPython\'s create_stdio)\n    _stream.reconfigure(newline="\\r\\n")\n')
+CRLF_CHILD = """
+import sys
+%s
+print("first line")
+sys.stderr.write("[INFO] [edubotics_robot]: a log line\\n")
+print("Grüße, ohne Zeilenende-Rest")
+""" % WINDOWS_LINE_ENDS
+
+
+@pytest.mark.depsfree
+def test_every_reader_of_a_child_takes_a_windows_line_end():
+    """The line-end rule (native-engine.md): a writer writes ``\\n``, and on Windows CPython's text-mode stdout and
+    stderr turn it into ``\\r\\n`` (``create_stdio``), so every reader of a child's output takes both ends. The
+    child here writes Windows' ends on every platform; each kind of reader the tests use - the harness's pump,
+    ``str.splitlines()`` of the bytes, ``text=True`` - gives the same lines, none with a ``\\r``."""
+    raw = subprocess.run([sys.executable, "-X", "utf8", "-I", "-c", CRLF_CHILD], capture_output=True,
+                         timeout=CHILD_TIMEOUT_S, stdin=subprocess.DEVNULL)
+    assert raw.returncode == 0, raw.stderr
+    assert raw.stdout.endswith(b"\r\n") and raw.stderr.endswith(b"\r\n"), "the child wrote no Windows line ends"
+    child = spawn.spawn_child(spawn.python_argv("-c", CRLF_CHILD))
+    pumped = {"stdout": [], "stderr": []}
+    readers = [threading.Thread(target=Tier._pump, args=(getattr(child, name), lines), daemon=True)
+               for name, lines in pumped.items()]
+    for reader in readers:
+        reader.start()
+    child.wait(CHILD_TIMEOUT_S)
+    for reader in readers:
+        reader.join(CHILD_TIMEOUT_S)
+    child.stdout.close()
+    child.stderr.close()
+    text = subprocess.run([sys.executable, "-X", "utf8", "-I", "-c", CRLF_CHILD], capture_output=True, text=True,
+                          encoding="utf-8", timeout=CHILD_TIMEOUT_S, stdin=subprocess.DEVNULL)
+    expected = {"stdout": ["first line", "Grüße, ohne Zeilenende-Rest"],
+                "stderr": ["[INFO] [edubotics_robot]: a log line"]}
+    assert pumped == expected
+    assert {"stdout": raw.stdout.decode("utf-8").splitlines(), "stderr": raw.stderr.decode("utf-8").splitlines()} \
+        == expected
+    assert {"stdout": text.stdout.splitlines(), "stderr": text.stderr.splitlines()} == expected
+
+
+@pytest.mark.depsfree
+def test_the_test_children_write_windows_line_ends_and_no_engine_module_writes_a_cr():
+    """The two halves of the line-end rule, held on every platform. The children whose output the harness reads
+    write Windows' ends wherever the suite runs, so a reader that keeps a ``\\r`` fails everywhere, not only on the
+    Windows leg (its first run failed 8 tests that way). And no module of ``native/engine`` writes a ``\\r``
+    itself: on Windows its ``\\r\\n`` would become ``\\r\\r\\n``."""
+    here = Path(__file__).resolve().parent
+    for path, name in ((here / "test_robot_tier_boot.py", "DRIVER"), (here / "test_spawn_child.py", "CHILD"),
+                       (here / "test_bootstrap_order.py", "ORDER_CHILD")):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        (value,) = [node.value for node in tree.body if isinstance(node, ast.Assign)
+                    and [getattr(t, "id", None) for t in node.targets] == [name]]
+        script = value.left.value if isinstance(value, ast.BinOp) else value.value
+        assert WINDOWS_LINE_ENDS in script, f"{path.name}::{name} does not write Windows' line ends"
+    for path in sorted(ENGINE.rglob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        docstrings = {id(n.body[0].value) for n in ast.walk(tree)
+                      if isinstance(n, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)) and n.body
+                      and isinstance(n.body[0], ast.Expr)}
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Constant) and isinstance(node.value, (str, bytes)) and id(node) not in docstrings:
+                assert ("\r" if isinstance(node.value, str) else b"\r") not in node.value, \
+                    f"{path.relative_to(REPO)}:{node.lineno} writes a carriage return"
 
 
 DEGRADED_PARAMS = "physical_ai_server:\n  ros__parameters:\n    v1_studio:\n      camera_topic_list: 5\n"

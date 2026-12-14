@@ -35,7 +35,7 @@ import { subscribeRosConnectionGeneration } from '../utils/rosConnectionGenerati
 // The roslib Topic options the factory forwards. Any other key is refused at the
 // call, in every build, never dropped: a dropped option (`compression`, `latch`)
 // would subscribe differently than its caller wrote, and nothing would say so.
-// src/hooks/__tests__/rosTopicTypes.test.js holds every call's keys to this list.
+// src/__tests__/wireInventory.test.js holds every call's keys to this list.
 export const TOPIC_OPTION_KEYS = Object.freeze(['throttle_rate', 'queue_length']);
 
 /**
@@ -45,9 +45,9 @@ export const TOPIC_OPTION_KEYS = Object.freeze(['throttle_rate', 'queue_length']
  * `throttle_rate` and `queue_length` (TOPIC_OPTION_KEYS; any other key throws
  * a TypeError before anything is subscribed); the Topic is built from named keys,
  * never a spread, so the wire inventory (src/__tests__/wireInventory.test.js)
- * reads the one name it gets. `onMessage(msg)` hears only the connection the
- * subscription is on; `onSubscribed()`, when given, is called each time the
- * topic is made on a connection.
+ * reads the one name and the one type it gets. `onMessage(msg)` hears only the
+ * connection the subscription is on; `onSubscribed()`, when given, is called
+ * each time the topic is made on a connection.
  *
  * @returns {{stop: () => void, ready: Promise<void>}} `ready` settles once the
  *   first attempt subscribed or found no connection (then the next one the

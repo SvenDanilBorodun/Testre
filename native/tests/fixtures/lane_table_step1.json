@@ -1,0 +1,764 @@
+{
+ "schema": "edubotics-lane-table/1",
+ "package": "physical_ai_tools/physical_ai_server/physical_ai_server",
+ "entries": [
+  {
+   "file": "communication/communicator.py",
+   "scope": "Communicator.init_services",
+   "kind": "service",
+   "node": "self.node",
+   "target": "'/image/get_available_list'",
+   "value": "/image/get_available_list",
+   "callback": "self.get_image_topic_list_callback",
+   "group": {
+    "group": "default"
+   }
+  },
+  {
+   "file": "communication/multi_subscriber.py",
+   "scope": "MultiSubscriber.add_subscriber",
+   "kind": "subscription",
+   "node": "self._node",
+   "target": "topic",
+   "value": null,
+   "callback": "callback",
+   "group": {
+    "group": "default"
+   }
+  },
+  {
+   "file": "daten/node_service.py",
+   "scope": "DatenService._wire_ros",
+   "kind": "service",
+   "node": "self.node",
+   "target": "C.COMMAND_SERVICE",
+   "value": null,
+   "callback": "self._command_callback",
+   "group": {
+    "group": "self._service_group",
+    "kind": "MutuallyExclusiveCallbackGroup"
+   }
+  },
+  {
+   "file": "daten/node_service.py",
+   "scope": "DatenService._wire_ros",
+   "kind": "timer",
+   "node": "self.node",
+   "target": "1.0",
+   "value": 1.0,
+   "callback": "self._tick",
+   "group": {
+    "group": "self._timer_group",
+    "kind": "MutuallyExclusiveCallbackGroup"
+   }
+  },
+  {
+   "file": "physical_ai_server.py",
+   "scope": "PhysicalAIServer.__init__",
+   "kind": "timer",
+   "node": "self",
+   "target": "_MANUAL_IDLE_WATCHDOG_PERIOD_S",
+   "value": 5.0,
+   "callback": "self._manual_idle_watchdog_cb",
+   "group": {
+    "group": "own",
+    "kind": "MutuallyExclusiveCallbackGroup"
+   }
+  },
+  {
+   "file": "physical_ai_server.py",
+   "scope": "PhysicalAIServer._ensure_sim_publisher",
+   "kind": "timer",
+   "node": "self",
+   "target": "0.5",
+   "value": 0.5,
+   "callback": "self._sim_idle_republish",
+   "group": {
+    "group": "default"
+   }
+  },
+  {
+   "file": "physical_ai_server.py",
+   "scope": "PhysicalAIServer._init_calibration_state",
+   "kind": "timer",
+   "node": "self",
+   "target": "1.0",
+   "value": 1.0,
+   "callback": "self._publish_calibration_state",
+   "group": {
+    "group": "own",
+    "kind": "MutuallyExclusiveCallbackGroup"
+   }
+  },
+  {
+   "file": "physical_ai_server.py",
+   "scope": "PhysicalAIServer._init_cloud_inference_state",
+   "kind": "timer",
+   "node": "self",
+   "target": "cloud_contract.PUBLISH_PERIOD_S",
+   "value": 1.0,
+   "callback": "self._publish_cloud_state",
+   "group": {
+    "group": "self._cloud_state_group",
+    "kind": "MutuallyExclusiveCallbackGroup"
+   }
+  },
+  {
+   "file": "physical_ai_server.py",
+   "scope": "PhysicalAIServer._init_hf_api_worker",
+   "kind": "timer_manager",
+   "node": "self.hf_status_timer",
+   "target": "'hf_status'",
+   "value": "hf_status",
+   "callback": "self._hf_status_timer_callback",
+   "group": {
+    "group": "default"
+   },
+   "period": "2.0"
+  },
+  {
+   "file": "physical_ai_server.py",
+   "scope": "PhysicalAIServer._init_hf_token_state",
+   "kind": "timer",
+   "node": "self",
+   "target": "hf_token_store.PUBLISH_PERIOD_S",
+   "value": 1.0,
+   "callback": "self._hf_token_state_tick",
+   "group": {
+    "group": "self._hf_state_group",
+    "kind": "MutuallyExclusiveCallbackGroup"
+   }
+  },
+  {
+   "file": "physical_ai_server.py",
+   "scope": "PhysicalAIServer._init_home_glide_state",
+   "kind": "timer",
+   "node": "self",
+   "target": "_HOME_GLIDE_STATE_PERIOD_S",
+   "value": 0.5,
+   "callback": "self._home_glide_state_tick",
+   "group": {
+    "group": "own",
+    "kind": "MutuallyExclusiveCallbackGroup"
+   }
+  },
+  {
+   "file": "physical_ai_server.py",
+   "scope": "PhysicalAIServer._init_ros_publisher",
+   "kind": "timer",
+   "node": "self",
+   "target": "0.2",
+   "value": 0.2,
+   "callback": "self._sensor_snapshot_timer_callback",
+   "group": {
+    "group": "default"
+   }
+  },
+  {
+   "file": "physical_ai_server.py",
+   "scope": "PhysicalAIServer._init_ros_publisher",
+   "kind": "timer",
+   "node": "self",
+   "target": "1.0",
+   "value": 1.0,
+   "callback": "self._heartbeat_timer_callback",
+   "group": {
+    "group": "self._heartbeat_cb_group",
+    "kind": "MutuallyExclusiveCallbackGroup"
+   }
+  },
+  {
+   "file": "physical_ai_server.py",
+   "scope": "PhysicalAIServer._init_ros_publisher",
+   "kind": "timer",
+   "node": "self",
+   "target": "2.0",
+   "value": 2.0,
+   "callback": "self._idle_status_tick",
+   "group": {
+    "group": "own",
+    "kind": "MutuallyExclusiveCallbackGroup"
+   }
+  },
+  {
+   "file": "physical_ai_server.py",
+   "scope": "PhysicalAIServer._init_ros_publisher",
+   "kind": "timer",
+   "node": "self",
+   "target": "signal_status.PUBLISH_PERIOD_S",
+   "value": 1.0,
+   "callback": "self._signal_status_tick",
+   "group": {
+    "group": "own",
+    "kind": "MutuallyExclusiveCallbackGroup"
+   }
+  },
+  {
+   "file": "physical_ai_server.py",
+   "scope": "PhysicalAIServer._init_ros_service",
+   "kind": "service",
+   "node": "self",
+   "target": "'/calibration/cancel'",
+   "value": "/calibration/cancel",
+   "callback": "self.calibration_cancel_callback",
+   "group": {
+    "group": "self._preempt_cb_group",
+    "kind": "ReentrantCallbackGroup"
+   }
+  },
+  {
+   "file": "physical_ai_server.py",
+   "scope": "PhysicalAIServer._init_ros_service",
+   "kind": "service",
+   "node": "self",
+   "target": "'/calibration/start'",
+   "value": "/calibration/start",
+   "callback": "self.calibration_start_callback",
+   "group": {
+    "group": "default"
+   }
+  },
+  {
+   "file": "physical_ai_server.py",
+   "scope": "PhysicalAIServer._init_ros_service",
+   "kind": "service",
+   "node": "self",
+   "target": "'/calibration/status'",
+   "value": "/calibration/status",
+   "callback": "self.calibration_status_callback",
+   "group": {
+    "group": "self._preempt_cb_group",
+    "kind": "ReentrantCallbackGroup"
+   }
+  },
+  {
+   "file": "physical_ai_server.py",
+   "scope": "PhysicalAIServer._init_ros_service",
+   "kind": "service",
+   "node": "self",
+   "target": "'/get_registered_hf_user'",
+   "value": "/get_registered_hf_user",
+   "callback": "self.get_hf_user_callback",
+   "group": {
+    "group": "self._hf_cb_group",
+    "kind": "ReentrantCallbackGroup"
+   }
+  },
+  {
+   "file": "physical_ai_server.py",
+   "scope": "PhysicalAIServer._init_ros_service",
+   "kind": "service",
+   "node": "self",
+   "target": "'/huggingface/control'",
+   "value": "/huggingface/control",
+   "callback": "self.control_hf_server_callback",
+   "group": {
+    "group": "default"
+   }
+  },
+  {
+   "file": "physical_ai_server.py",
+   "scope": "PhysicalAIServer._init_ros_service",
+   "kind": "service",
+   "node": "self",
+   "target": "'/register_hf_user'",
+   "value": "/register_hf_user",
+   "callback": "self.set_hf_user_callback",
+   "group": {
+    "group": "self._hf_cb_group",
+    "kind": "ReentrantCallbackGroup"
+   }
+  },
+  {
+   "file": "physical_ai_server.py",
+   "scope": "PhysicalAIServer._init_ros_service",
+   "kind": "service",
+   "node": "self",
+   "target": "'/task/command'",
+   "value": "/task/command",
+   "callback": "self.user_interaction_callback",
+   "group": {
+    "group": "default"
+   }
+  },
+  {
+   "file": "physical_ai_server.py",
+   "scope": "PhysicalAIServer._init_ros_service",
+   "kind": "service",
+   "node": "self",
+   "target": "'/training/get_available_policy'",
+   "value": "/training/get_available_policy",
+   "callback": "self.get_available_list_callback",
+   "group": {
+    "group": "default"
+   }
+  },
+  {
+   "file": "physical_ai_server.py",
+   "scope": "PhysicalAIServer._init_ros_service",
+   "kind": "service",
+   "node": "self",
+   "target": "'/training/get_dataset_list'",
+   "value": "/training/get_dataset_list",
+   "callback": "self.get_dataset_list_callback",
+   "group": {
+    "group": "default"
+   }
+  },
+  {
+   "file": "physical_ai_server.py",
+   "scope": "PhysicalAIServer._init_ros_service",
+   "kind": "service",
+   "node": "self",
+   "target": "'/training/get_model_weight_list'",
+   "value": "/training/get_model_weight_list",
+   "callback": "self.get_model_weight_list_callback",
+   "group": {
+    "group": "default"
+   }
+  },
+  {
+   "file": "physical_ai_server.py",
+   "scope": "PhysicalAIServer._init_ros_service",
+   "kind": "service",
+   "node": "self",
+   "target": "'/training/get_user_list'",
+   "value": "/training/get_user_list",
+   "callback": "self.get_user_list_callback",
+   "group": {
+    "group": "default"
+   }
+  },
+  {
+   "file": "physical_ai_server.py",
+   "scope": "PhysicalAIServer._init_ros_service",
+   "kind": "service",
+   "node": "self",
+   "target": "'/workflow/continue'",
+   "value": "/workflow/continue",
+   "callback": "self.workflow_continue_callback",
+   "group": {
+    "group": "self._preempt_cb_group",
+    "kind": "ReentrantCallbackGroup"
+   }
+  },
+  {
+   "file": "physical_ai_server.py",
+   "scope": "PhysicalAIServer._init_ros_service",
+   "kind": "service",
+   "node": "self",
+   "target": "'/workflow/pause'",
+   "value": "/workflow/pause",
+   "callback": "self.workflow_pause_callback",
+   "group": {
+    "group": "self._preempt_cb_group",
+    "kind": "ReentrantCallbackGroup"
+   }
+  },
+  {
+   "file": "physical_ai_server.py",
+   "scope": "PhysicalAIServer._init_ros_service",
+   "kind": "service",
+   "node": "self",
+   "target": "'/workflow/set_breakpoints'",
+   "value": "/workflow/set_breakpoints",
+   "callback": "self.workflow_set_breakpoints_callback",
+   "group": {
+    "group": "self._preempt_cb_group",
+    "kind": "ReentrantCallbackGroup"
+   }
+  },
+  {
+   "file": "physical_ai_server.py",
+   "scope": "PhysicalAIServer._init_ros_service",
+   "kind": "service",
+   "node": "self",
+   "target": "'/workflow/start'",
+   "value": "/workflow/start",
+   "callback": "self.workflow_start_callback",
+   "group": {
+    "group": "default"
+   }
+  },
+  {
+   "file": "physical_ai_server.py",
+   "scope": "PhysicalAIServer._init_ros_service",
+   "kind": "service",
+   "node": "self",
+   "target": "'/workflow/step'",
+   "value": "/workflow/step",
+   "callback": "self.workflow_step_callback",
+   "group": {
+    "group": "self._preempt_cb_group",
+    "kind": "ReentrantCallbackGroup"
+   }
+  },
+  {
+   "file": "physical_ai_server.py",
+   "scope": "PhysicalAIServer._init_ros_service",
+   "kind": "service",
+   "node": "self",
+   "target": "'/workflow/stop'",
+   "value": "/workflow/stop",
+   "callback": "self.workflow_stop_callback",
+   "group": {
+    "group": "default"
+   }
+  },
+  {
+   "file": "physical_ai_server.py",
+   "scope": "PhysicalAIServer._init_ros_service",
+   "kind": "service",
+   "node": "self",
+   "target": "'/workshop/capture_pose'",
+   "value": "/workshop/capture_pose",
+   "callback": "self.capture_pose_callback",
+   "group": {
+    "group": "self._preempt_cb_group",
+    "kind": "ReentrantCallbackGroup"
+   }
+  },
+  {
+   "file": "physical_ai_server.py",
+   "scope": "PhysicalAIServer._init_ros_service",
+   "kind": "service",
+   "node": "self",
+   "target": "'/workshop/get_object_catalog'",
+   "value": "/workshop/get_object_catalog",
+   "callback": "self.get_object_catalog_callback",
+   "group": {
+    "group": "default"
+   }
+  },
+  {
+   "file": "physical_ai_server.py",
+   "scope": "PhysicalAIServer._init_ros_service",
+   "kind": "service",
+   "node": "self",
+   "target": "'/workshop/hand_guide'",
+   "value": "/workshop/hand_guide",
+   "callback": "self.workshop_hand_guide_callback",
+   "group": {
+    "group": "self._preempt_cb_group",
+    "kind": "ReentrantCallbackGroup"
+   }
+  },
+  {
+   "file": "physical_ai_server.py",
+   "scope": "PhysicalAIServer._init_ros_service",
+   "kind": "service",
+   "node": "self",
+   "target": "'/workshop/jog'",
+   "value": "/workshop/jog",
+   "callback": "self.workshop_jog_callback",
+   "group": {
+    "group": "self._preempt_cb_group",
+    "kind": "ReentrantCallbackGroup"
+   }
+  },
+  {
+   "file": "physical_ai_server.py",
+   "scope": "PhysicalAIServer._init_ros_service",
+   "kind": "service",
+   "node": "self",
+   "target": "'/workshop/mark_destination'",
+   "value": "/workshop/mark_destination",
+   "callback": "self.mark_destination_callback",
+   "group": {
+    "group": "default"
+   }
+  },
+  {
+   "file": "physical_ai_server.py",
+   "scope": "PhysicalAIServer._init_ros_service",
+   "kind": "service",
+   "node": "self",
+   "target": "'/workshop/record'",
+   "value": "/workshop/record",
+   "callback": "self.workshop_record_callback",
+   "group": {
+    "group": "self._preempt_cb_group",
+    "kind": "ReentrantCallbackGroup"
+   }
+  },
+  {
+   "file": "physical_ai_server.py",
+   "scope": "PhysicalAIServer._init_ros_service",
+   "kind": "service",
+   "node": "self",
+   "target": "'/workshop/replay'",
+   "value": "/workshop/replay",
+   "callback": "self.workshop_replay_callback",
+   "group": {
+    "group": "self._preempt_cb_group",
+    "kind": "ReentrantCallbackGroup"
+   }
+  },
+  {
+   "file": "physical_ai_server.py",
+   "scope": "PhysicalAIServer._init_ros_service",
+   "kind": "service",
+   "node": "self",
+   "target": "cloud_contract.START_SERVICE",
+   "value": "/edubotics/cloud_inference/start",
+   "callback": "self.start_cloud_inference_callback",
+   "group": {
+    "group": "default"
+   }
+  },
+  {
+   "file": "physical_ai_server.py",
+   "scope": "PhysicalAIServer._init_ros_service",
+   "kind": "service",
+   "node": "self",
+   "target": "cloud_contract.STOP_SERVICE",
+   "value": "/edubotics/cloud_inference/stop",
+   "callback": "self.cloud_inference_stop_callback",
+   "group": {
+    "group": "default"
+   }
+  },
+  {
+   "file": "physical_ai_server.py",
+   "scope": "PhysicalAIServer._schedule_leader_teach_reap",
+   "kind": "timer",
+   "node": "self",
+   "target": "0.1",
+   "value": 0.1,
+   "callback": "self._reap_leader_teach_timer",
+   "group": {
+    "group": "default"
+   }
+  },
+  {
+   "file": "physical_ai_server.py",
+   "scope": "PhysicalAIServer._schedule_manual_record_cap_finish",
+   "kind": "timer",
+   "node": "self",
+   "target": "0.1",
+   "value": 0.1,
+   "callback": "self._finish_manual_record_on_cap",
+   "group": {
+    "group": "default"
+   }
+  },
+  {
+   "file": "physical_ai_server.py",
+   "scope": "PhysicalAIServer._schedule_reinit_retry",
+   "kind": "timer",
+   "node": "self",
+   "target": "_REINIT_RETRY_PERIOD_S",
+   "value": 30.0,
+   "callback": "self._reinit_retry_cb",
+   "group": {
+    "group": "own",
+    "kind": "MutuallyExclusiveCallbackGroup"
+   }
+  },
+  {
+   "file": "physical_ai_server.py",
+   "scope": "PhysicalAIServer.init_robot_control_parameters_from_user_task",
+   "kind": "timer_manager",
+   "node": "self.timer_manager",
+   "target": "self.operation_mode",
+   "value": null,
+   "callback": "timer_callback or self.timer_callback_dict[self.operation_mode]",
+   "group": {
+    "if": "self.operation_mode == 'collection'",
+    "then": {
+     "group": "self._record_cb_group",
+     "kind": "MutuallyExclusiveCallbackGroup"
+    },
+    "else": {
+     "group": "default"
+    }
+   },
+   "period": "task_info.fps"
+  },
+  {
+   "file": "physical_ai_server.py",
+   "scope": "PhysicalAIServer.init_ros_params",
+   "kind": "timer",
+   "node": "self",
+   "target": "5.0",
+   "value": 5.0,
+   "callback": "self._stale_session_poll",
+   "group": {
+    "group": "default"
+   }
+  },
+  {
+   "file": "physical_ai_server.py",
+   "scope": "PhysicalAIServer.workshop_record_callback",
+   "kind": "timer",
+   "node": "self",
+   "target": "1.0 / _MANUAL_RECORD_FPS",
+   "value": null,
+   "callback": "self._leader_teach_sample",
+   "group": {
+    "group": "default"
+   }
+  },
+  {
+   "file": "physical_ai_server.py",
+   "scope": "PhysicalAIServer.workshop_record_callback",
+   "kind": "timer",
+   "node": "self",
+   "target": "1.0 / _MANUAL_RECORD_FPS",
+   "value": null,
+   "callback": "self._manual_record_sample",
+   "group": {
+    "group": "default"
+   }
+  },
+  {
+   "file": "safety/collision_monitor.py",
+   "scope": "CollisionMonitorMixin._init_collision_monitor",
+   "kind": "guard_condition",
+   "node": "self",
+   "target": null,
+   "value": null,
+   "callback": "self._on_trip_gc",
+   "group": {
+    "group": "self._collision_cb_group",
+    "kind": "MutuallyExclusiveCallbackGroup",
+    "via": "self._collision_group_kwargs()"
+   }
+  },
+  {
+   "file": "safety/collision_monitor.py",
+   "scope": "CollisionMonitorMixin._init_collision_monitor",
+   "kind": "subscription",
+   "node": "sensor_node",
+   "target": "JOINT_STATES_TOPIC",
+   "value": "/joint_states",
+   "callback": "self._collision_follower_state_cb",
+   "group": {
+    "group": "default"
+   }
+  },
+  {
+   "file": "safety/collision_monitor.py",
+   "scope": "CollisionMonitorMixin._init_collision_monitor",
+   "kind": "subscription",
+   "node": "sensor_node",
+   "target": "LEADER_JOINT_STATES_TOPIC",
+   "value": "/leader/joint_states",
+   "callback": "self._collision_leader_state_cb",
+   "group": {
+    "group": "default"
+   }
+  },
+  {
+   "file": "safety/collision_monitor.py",
+   "scope": "CollisionMonitorMixin._init_collision_monitor",
+   "kind": "subscription",
+   "node": "sensor_node",
+   "target": "gpio_topic",
+   "value": null,
+   "callback": "self._gpio_states_cb",
+   "group": {
+    "group": "default"
+   }
+  },
+  {
+   "file": "safety/collision_monitor.py",
+   "scope": "CollisionMonitorMixin._init_collision_monitor",
+   "kind": "timer",
+   "node": "self",
+   "target": "WATCHDOG_PERIOD_S",
+   "value": 0.2,
+   "callback": "self._collision_watchdog_cb",
+   "group": {
+    "group": "self._collision_cb_group",
+    "kind": "MutuallyExclusiveCallbackGroup",
+    "via": "self._collision_group_kwargs()"
+   }
+  },
+  {
+   "file": "safety/collision_monitor.py",
+   "scope": "CollisionMonitorMixin._schedule_glide",
+   "kind": "timer",
+   "node": "self",
+   "target": "delay",
+   "value": null,
+   "callback": "self._on_glide_timer",
+   "group": {
+    "group": "default"
+   }
+  },
+  {
+   "file": "safety/collision_monitor.py",
+   "scope": "CollisionMonitorMixin._schedule_relax",
+   "kind": "timer",
+   "node": "self",
+   "target": "delay",
+   "value": null,
+   "callback": "self._on_relax_timer",
+   "group": {
+    "group": "default"
+   }
+  },
+  {
+   "file": "safety/collision_monitor.py",
+   "scope": "CollisionMonitorMixin._schedule_resync_completion",
+   "kind": "timer",
+   "node": "self",
+   "target": "delay",
+   "value": null,
+   "callback": "self._on_resync_complete",
+   "group": {
+    "group": "default"
+   }
+  },
+  {
+   "file": "timer/timer_manager.py",
+   "scope": "TimerManager.start",
+   "kind": "timer",
+   "node": "self._node",
+   "target": "1.0 / self._timer_frequency[timer_name]",
+   "value": null,
+   "callback": "self._timer_callback[timer_name]",
+   "group": {
+    "group": "self._timer_group.get(timer_name)",
+    "kind": null
+   }
+  },
+  {
+   "file": "workflow/studio_camera.py",
+   "scope": "StudioCamera._ensure_subscribed_locked",
+   "kind": "subscription",
+   "node": "self._node",
+   "target": "STUDIO_TOPIC",
+   "value": "/studio/tower/compressed",
+   "callback": "functools.partial(self._on_image, self._image_gen)",
+   "group": {
+    "group": "default"
+   }
+  },
+  {
+   "file": "workflow/studio_camera.py",
+   "scope": "StudioCamera.start",
+   "kind": "subscription",
+   "node": "node",
+   "target": "STATE_TOPIC",
+   "value": "/edubotics/scene_camera_state",
+   "callback": "self._on_state",
+   "group": {
+    "group": "default"
+   }
+  },
+  {
+   "file": "workflow/studio_camera.py",
+   "scope": "StudioCamera.start",
+   "kind": "subscription",
+   "node": "node",
+   "target": "scene_provenance.PROFILE_TOPIC",
+   "value": "/edubotics/scene_camera_profile",
+   "callback": "self._on_statement",
+   "group": {
+    "group": "default"
+   }
+  }
+ ]
+}

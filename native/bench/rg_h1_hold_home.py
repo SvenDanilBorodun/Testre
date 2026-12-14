@@ -13,9 +13,11 @@ start, at 15 minutes and at the end); every line is stored with its run time.
 
 Then the limp-fall record (owner R5): from HOME, from the observation pose and from a far reach at the zone's
 edge, the torque switched off with the operator's hand near (not on) the arm and a 60 fps video running. The
-fall is read at 50 Hz, the final pose read back, and the driver's ``limp_fall_direction`` at the start pose is
-recorded beside what happened and whether the arm touched the tower kit. Between two falls the arm is laid
-forward by hand and glided back by the driver's own HOME glide.
+fall is read at 50 Hz, the final pose read back, and the driver's joint-2 gravity torque and
+``limp_fall_direction`` at the start pose are recorded beside what happened and whether the arm touched the
+tower kit. A start within ``RECORD_BAND_NM`` of the limp-fall threshold, or below it, carries no expected
+direction (owner decision 2026-12-14, „Record, don't judge": those falls set the real threshold). Between two
+falls the arm is laid forward by hand and glided back by the driver's own HOME glide.
 
 Proposed bars (the owner approves or changes them, D49): servo 3 ≤ 1.5 A (about 75 % of its trip); servos
 2–4 ≤ 60 °C, no overload or over-current flag and no unexpected Torque_Enable 0 over the whole hold. The fall
@@ -45,6 +47,9 @@ FIRST_PART_S = 900.0
 SAMPLE_EVERY_TICKS = 50            # 1 Hz at the driver's 50 Hz
 MOVE_DURATION_S = 2.5              # a program move's requested duration (motion.DEFAULT_MOVE_DURATION_S)
 FALL_RECORD_S = 4.0
+# A fall start is judged against the driver's direction only when its joint-2 gravity torque is at least
+# LIMP_FALL_THRESHOLD_NM + RECORD_BAND_NM from zero; nearer, the fall is recorded with no expectation.
+RECORD_BAND_NM = 0.05
 GLIDE_ATTEMPTS = 3
 # The fall's start poses, the claw open (lib/bench_arm.py names their sources).
 FALL_STARTS = (("home", None),
@@ -176,6 +181,19 @@ def _to_start(arm, name, pose, ask, say):
     return f"{name}: no HOME glide after {GLIDE_ATTEMPTS} attempts"
 
 
+def fall_expectation(arm, start):
+    """At the reading ``start``: joint 2's gravity torque (N·m), the direction the driver publishes, whether the
+    fall is judged, and the expected direction (``None``: recorded only, see ``RECORD_BAND_NM``)."""
+    tau2, published = None, "unknown"
+    if start is not None:
+        torques = arm.geometry.limp_gravity_torques(list(start)[:arm.driver["N_ARM_JOINTS"]])
+        tau2 = None if torques is None else torques[0]
+        published = arm.driver["tower_fall"](start)
+    judged = tau2 is not None and abs(tau2) >= arm.geometry.LIMP_FALL_THRESHOLD_NM + RECORD_BAND_NM
+    return {"tau2_nm": None if tau2 is None else round(tau2, 4), "published_fall": published, "judged": judged,
+            "expected_fall": published if judged else None}
+
+
 def falls(arm, ask, say, fall_tables):
     out = {}
     for name, pose in FALL_STARTS:
@@ -184,9 +202,16 @@ def falls(arm, ask, say, fall_tables):
             out[name] = {"refused": refused}
             continue
         start = arm.read_positions()
-        direction = arm.driver["tower_fall"](start) if start is not None else "unknown"
-        ask(f"{name}: the driver expects the limp arm to fall {direction}. A hand near, NOT on, the arm; "
-            "nobody beside its fall direction; the 60 fps video running. Press Enter to switch the torque off ")
+        expectation = fall_expectation(arm, start)
+        torque = "no reading" if expectation["tau2_nm"] is None else f"{expectation['tau2_nm']:+.3f} N·m"
+        if expectation["judged"]:
+            ask(f"{name}: joint 2's gravity torque {torque}; the driver expects the limp arm to fall "
+                f"{expectation['expected_fall']}. A hand near, NOT on, the arm; nobody beside its fall direction; "
+                "the 60 fps video running. Press Enter to switch the torque off ")
+        else:
+            ask(f"{name}: joint 2's gravity torque {torque}, within {RECORD_BAND_NM} N·m of the threshold or below "
+                "it: no expected direction, the fall is recorded. A hand near, NOT on, the arm; nobody beside it on "
+                "either side; the 60 fps video running. Press Enter to switch the torque off ")
         rows = []
         arm.node.on_joint_state = lambda msg, rows=rows: rows.extend(
             _joint_rows(arm, round(arm.time.monotonic(), 3), msg.position))
@@ -199,7 +224,7 @@ def falls(arm, ask, say, fall_tables):
         touched = ask("Did the arm touch the tower kit? (y/n) ").strip().lower()[:1]
         fall_tables[f"fall_{name}"] = (["t_s", "sid", "tick", "rad"], rows)
         out[name] = {"start_rad": None if start is None else [round(q, 4) for q in start],
-                     "expected_fall": direction, "torque_off_ok": torque_off_ok,
+                     **expectation, "torque_off_ok": torque_off_ok,
                      "final_rad": None if final is None else [round(q, 4) for q in final],
                      "touched_tower_kit": {"y": True, "n": False}.get(touched)}
         ask("Lay the arm forward on the table, clear of the tower, then press Enter ")
@@ -209,7 +234,7 @@ def falls(arm, ask, say, fall_tables):
 def _parameters(arm, args):
     return {"hold_s": args.hold_s, "first_part_s": FIRST_PART_S, "part": args.part, "tower_kit": arm.tower_kit,
             "health_servos": list(HEALTH_SERVOS), "sample_hz": 1, "fall_record_s": FALL_RECORD_S,
-            "port": args.port}
+            "fall_record_band_nm": RECORD_BAND_NM, "port": args.port}
 
 
 def run(arm, args, started_at, ask=input, lines=None, say=print, script=__file__):

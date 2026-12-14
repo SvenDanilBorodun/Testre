@@ -103,7 +103,9 @@ table (owner decisions D46, D49; the upright `(0, 0.64, 1.48, 0.90, 0)` is gone)
 the level forearm at about 0.81 N m, ~51 % of its rated torque, built without a bench test (D49 (4);
 from the CAD weight calculation, pending the C0 scale reading — the export's masses said ~141 %):
 watch its load and temperature over a lesson (RG-H1). From this HOME a limp arm tips FORWARD
-(+0.244 N m on joint 2, 1.6 times the 0.15 N m threshold, same source).
+(+0.244 N m on joint 2, 1.6 times the 0.15 N m threshold, same source). RG-FALL judges only such
+clear starts (|τ₂| ≥ 0.20 N m); a start below that — standing, the folded zero pose, the former
+upright HOME — is recorded, not judged (owner decision 2026-12-14, „Record, don't judge").
 
 - The glide is REFUSED (arm stays torqued where it is, German `[FEHLER]`) when the straight
   joint-space line would drive a link under the table; about 29 of 1200 sampled limp-collapse

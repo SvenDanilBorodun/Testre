@@ -127,6 +127,53 @@ class PosesAreTheirSources(unittest.TestCase):
         self.assertEqual(SF.ARM_V1["zone_outer_m"], 0.34, "the far reach stands on the zone's outer edge")
 
 
+class TheFallNearTheThresholdIsRecorded(_Session):
+    """Owner decision 2026-12-14, „Record, don't judge": a fall start whose joint-2 gravity torque lies within
+    RECORD_BAND_NM of the limp-fall threshold, or below it (|τ_2| < 0.20 N·m), carries no expected direction;
+    only a clear start keeps the driver's. The torques are the CAD masses', pending the C0 scale reading."""
+
+    POSES = {   # (arm joints, τ_2 N·m, judged)
+        "D49's HOME": ((0.0, 0.64, 0.64, 0.0, 0.0), 0.244, True),
+        "the observation pose": ((0.0, 0.10, 2.20, -1.61, 0.0), -0.982, True),
+        "the bench's far reach": (bench_arm.FAR_REACH_ARM_RAD, 1.264, True),
+        "lying forward": ((0.0, 2.6, 0.3, 0.0, 0.0), 0.227, True),
+        "the former upright HOME": ((0.0, 0.64, 1.48, 0.90, 0.0), -0.165, False),
+        "standing": ((0.0, 1.5708, 0.0, 0.0, 0.0), 0.146, False),
+        "the folded zero": ((0.0, 0.0, 0.0, 0.0, 0.0), 0.006, False),
+    }
+
+    def test_the_band_is_the_owners(self):
+        self.assertEqual(rg.RECORD_BAND_NM, 0.05)
+        self.assertEqual(driver_ast.load_geometry().LIMP_FALL_THRESHOLD_NM, 0.15)
+
+    def test_every_documented_pose(self):
+        arm = self.arm(self.sim_arm())
+        for name, (joints, tau2, judged) in self.POSES.items():
+            with self.subTest(pose=name):
+                got = rg.fall_expectation(arm, list(joints) + [bench_arm.CLAW_OPEN_RAD])
+                self.assertAlmostEqual(got["tau2_nm"], tau2, delta=0.001)
+                self.assertIs(got["judged"], judged)
+                self.assertEqual(got["expected_fall"], got["published_fall"] if judged else None)
+        self.assertEqual(rg.fall_expectation(arm, None),
+                         {"tau2_nm": None, "published_fall": "unknown", "judged": False, "expected_fall": None})
+
+    def test_a_start_inside_the_band_is_recorded_and_asked_without_a_direction(self):
+        arm = self.arm(self.sim_arm())
+        prompts = []
+        upright = self.POSES["the former upright HOME"][0] + (bench_arm.CLAW_OPEN_RAD,)
+        with mock.patch.object(rg, "FALL_STARTS", (("upright", upright),)), self.quiet():
+            out = rg.falls(arm, lambda q: prompts.append(q) or "n", lambda _t: None, {})
+        fall = out["upright"]
+        self.assertNotIn("refused", fall, fall)
+        self.assertIs(fall["judged"], False)
+        self.assertIsNone(fall["expected_fall"])
+        self.assertEqual(fall["published_fall"], "back", "the driver still publishes its direction")
+        asked = [q for q in prompts if q.startswith("upright:")]
+        self.assertEqual(len(asked), 1, prompts)
+        self.assertIn("no expected direction", asked[0])
+        self.assertNotIn("expects", asked[0])
+
+
 class RgH1(_Session):
     def test_hold_and_falls_on_the_simulated_v1(self):
         sim = self.sim_arm(present=(2048, 2465, 3011, 2635, 2048, 2635))   # the old upright HOME: a healthy start
@@ -150,9 +197,12 @@ class RgH1(_Session):
                 self.assertNotIn("refused", fall, fall)
                 self.assertTrue(fall["torque_off_ok"])
                 self.assertIs(fall["touched_tower_kit"], False)
-                self.assertIn(fall["expected_fall"], ("forward", "back", "unknown"))
+                self.assertIn(fall["published_fall"], ("forward", "back", "unknown"))
+                self.assertIs(fall["judged"], abs(fall["tau2_nm"]) >= 0.20)
+                self.assertEqual(fall["expected_fall"], fall["published_fall"] if fall["judged"] else None)
         self.assertEqual(summary["fall"]["home"]["expected_fall"], "forward", "a limp V1 at D49's HOME tips forward")
         self.assertEqual(summary["fall"]["observation"]["expected_fall"], "back")
+        self.assertEqual(doc["parameters"]["fall_record_band_nm"], 0.05)
         raw = {f["path"] for f in doc["raw_files"]}
         self.assertTrue({"raw/hold.csv.gz", "raw/hold_joints.csv.gz", "raw/meter.csv.gz", "raw/fall_home.csv.gz",
                          "raw/fall_observation.csv.gz", "raw/fall_far_reach.csv.gz"} <= raw)

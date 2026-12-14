@@ -2339,7 +2339,8 @@
    ],
    "mentions": [
     "physical_ai_tools/physical_ai_server/physical_ai_server/workflow/arm_cells.py",
-    "tools/export_arm_cells.py"
+    "tools/export_arm_cells.py",
+    "native/bench/rg_h1_hold_home.py"
    ],
    "lines": [
     "8e119e5385efa159",
@@ -2372,7 +2373,7 @@
     "121fd27bfbee3e10",
     "02d30ac7353f6007",
     "3993859b22f285cf",
-    "32a0acedfc8d416d",
+    "7dafc5a5f7ca4c32",
     "e8f8b64e664c7906",
     "443168272215ebc7",
     "59bbc042087d3833",
@@ -2814,6 +2815,21 @@
    "changes": [
     ".claude/rules/v1-studio-feetech.md: mentions added ['physical_ai_tools/physical_ai_server/physical_ai_server/workflow/arm_cells.py', 'tools/export_arm_cells.py']",
     ".claude/rules/v1-studio-feetech.md: 4 line(s) removed or changed, 4 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "RG-FALL: record, don't judge (owner decision 2026-12-14): a limp-fall start below the 0.15 N m threshold plus 0.05 N m is recorded on the rig and the bench, never judged",
+   "changes": [
+    ".claude/rules/v1-studio-feetech.md: mentions added ['native/bench/rg_h1_hold_home.py']",
+    ".claude/rules/v1-studio-feetech.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "Owner decision B (2026-12-14): the tower guards keep the contract's hand-estimated V1 masses and droop constants for now, so the code keeps two V1 mass sets on purpose",
+   "changes": [
+    ".claude/rules/v1-studio-feetech.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
    ]
   }
  ]

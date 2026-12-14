@@ -6,6 +6,12 @@ For future sessions: do not stack new dated release narratives into `CLAUDE.md` 
 
 ## Dated stories (post-rewrite, newest-first)
 
+### 2026-12-14: the Daten player acts on an answer only for the clip it asked about
+
+- **The bug (shipped since 2026-11-05, in 2.41.9 and 2.41.12, byte-identical on `release/2.41`).** When a clip fails to load, its tile asks the robot why (`classifyMedia`, a ranged GET of the clip) and acts on the answer. The answer can come after the student pressed ↓: episode N's clip fails, the student moves to N+1, and the late 500 put „Diese Episode konnte nicht geladen werden." with „Erneut versuchen" on N+1's tile and removed its video, although N+1 was never tried. A late 503 spent N+1's one retry and reloaded its clip 2 s later, a retry still waiting when the student moved on reloaded N+1's clip, and a late token refusal re-minted the link token.
+- **The fix.** `Stage.jsx::VideoTile` keeps the `<video>` that failed and acts on the answer, and runs its retry, only while that element is still in the document; React replaces it on every new episode, attempt and visit. Two alternatives were measured against the five new tests in `DatenPlayer.test.jsx` („a late answer about a clip …"): comparing URLs fails „back on episode 0 …" (same URL, new load), and a `key` per clip without the check fails two (a tile no longer on the screen still marked the camera failed in the clock and still re-minted the token).
+- **Red, green.** All five tests red on the old code (the note on N+1, the note on N's new load, N+1 reloaded twice, an extra `link`), green with the fix; four mutants of the check (none, URLs, the retry unchecked, only the note checked) each fail at least one of them.
+
 ### 2026-12-14: the Daten player's clip and key tests no longer flake
 
 - **What failed.** `DatenPlayer.test.jsx` „a clip that cannot load (not unplayable, not overloaded) offers „Erneut versuchen"" timed out at 5 s on PR #154's CI, which changes no React code; „a clip the cutter refuses …" (CI at d212c6ff), „every key …" and „keys are ignored …" (`''` where `Bild 1 / 60` was expected) failed now and then. a64a240e had raised both clip waits to 5 s on the reading that the classification fetch took 1.1 s; the 1.1 s was the 1 s `waitFor` plus the open, and the wait could not have ended.

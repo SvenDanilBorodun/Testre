@@ -53,9 +53,17 @@ function VideoTile({
     engine.setFailed(cam.index, true);
   };
 
-  const onError = async () => {
+  // The robot's answer belongs to the load it was asked for: the <video> that
+  // failed. React replaces that element whenever the clip or the attempt
+  // changes and removes it with the tile, so once it has left the document the
+  // student has moved on (another episode, back here with a new load, a retry)
+  // and the answer is dropped with all it would start: the note, a token
+  // re-mint, the overload retry. The retry itself checks the same.
+  const onError = async (e) => {
     if (!src) return;
+    const video = e.currentTarget;
     const { code } = await classifyMedia(src);
+    if (!video.isConnected) return;
     if (code === 'unplayable') { fail('unplayable'); return; }
     if (isTokenError(code) && !remintedRef.current) {
       remintedRef.current = true;
@@ -64,7 +72,7 @@ function VideoTile({
     }
     if ((code === 'overloaded' || code === 'sidecar_down') && !retriedRef.current) {
       retriedRef.current = true;
-      timerRef.current = setTimeout(() => setAttempt((a) => a + 1), CLIP_RETRY_DELAY_MS);
+      timerRef.current = setTimeout(() => { if (video.isConnected) setAttempt((a) => a + 1); }, CLIP_RETRY_DELAY_MS);
       return;
     }
     fail('failed');

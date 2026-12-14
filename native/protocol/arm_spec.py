@@ -317,8 +317,9 @@ COLLISION_RELAX_SENDS = 3
 # own missed reply pauses its count, and more than COLLISION_STALE_CYCLES in a row restart it; a joint whose
 # gravity torque needs an older position pauses. At the gate a position that old is at most one tick behind.
 COLLISION_STALE_CYCLES = 3
-# A path's end (owner decision 2026-12-14): in a scope that judges motion (SETPOINT, PROGRAM once added) the stop
-# keeps judging HOLD after the path's last point until every torqued arm joint has read |vel| within the gate for
+# A motion's end (owner decision 2026-12-14; TELEOP's by the coordinator's, the same day): after every scope that
+# judges motion (TELEOP; SETPOINT and PROGRAM once added) the stop keeps judging HOLD after the last point (the
+# servos lag their last goal) until every torqued arm joint has read |vel| within the gate for
 # COLLISION_TAIL_REST_S (twice the debounce, so a contact whose candidates start as the arm stops completes its
 # count), at most COLLISION_TAIL_MAX_S after the last point (at least twice the slowest stop the simulator shows,
 # 0.61 s: joint 2 commanded across its window at the goal-speed cap; ASSUMPTION until X1 measures the servos).

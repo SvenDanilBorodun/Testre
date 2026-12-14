@@ -15,7 +15,7 @@
 #include "guards.h"
 
 /* Mutants exist only in the host mutant tests (-DBP_MUTANT=<n> with -DBP_HOST_BUILD); a firmware build that
- * defines BP_MUTANT does not compile. Here 185–189 (test_native_collision.py::PathEnd and Detector). */
+ * defines BP_MUTANT does not compile. Here 185–189 and 191 (test_native_collision.py::PathEnd and Detector). */
 #if defined(BP_MUTANT) && !defined(BP_HOST_BUILD)
 #error "BP_MUTANT is for the host mutant tests only"
 #endif
@@ -926,15 +926,15 @@ static int at_rest(const bp_kernel_t *k)
 
 /* The collision stop (B16; appendix protocol §7.4), before the cycle's commands (§5.2 step 4). Armed in its scope
  * — TELEOP always, SETPOINT and PROGRAM (MOVING/STOPPING) when compiled in or added by CONFIG key 1 — once the
- * settle window has passed, and in the tail of SETPOINT or PROGRAM (owner decision 2026-12-14): in HOLD after
- * either, until every torqued arm joint has read |vel| within the gate for BP_COLLISION_TAIL_REST_US, at most
- * BP_COLLISION_TAIL_MAX_US after the last cycle judged there. A trip freezes the source (the path dropped, TELEOP
- * or SETPOINT left: mode HOLD, no second latch, FX-C6), relaxes in place (goal := the reading of every torqued
- * joint, written once, exempt from the command clamp: HOLD_MEASURED), latches COLLISION and raises collision:
- * joint_mask = the tripped joints, data = the residuals of joints 1–5 as signed 16-bit halves (r1 | r2 << 16,
- * r3 | r4 << 16, r5) and the joints the overload bit tripped. The reading is held again at +0.35 s and +0.70 s
- * while COLLISION stays latched (nothing moves then: TRAJ and MODE are refused; CLEAR_LATCH ends the re-captures,
- * a torque-off leaves nothing to write). */
+ * settle window has passed, and in the tail of each of them (owner decision 2026-12-14, TELEOP's by the
+ * coordinator's): in HOLD after it, until every torqued arm joint has read |vel| within the gate for
+ * BP_COLLISION_TAIL_REST_US, at most BP_COLLISION_TAIL_MAX_US after the last cycle judged there. A trip freezes
+ * the source (the path dropped, TELEOP or SETPOINT left: mode HOLD, no second latch, FX-C6), relaxes in place
+ * (goal := the reading of every torqued joint, written once, exempt from the command clamp: HOLD_MEASURED),
+ * latches COLLISION and raises collision: joint_mask = the tripped joints, data = the residuals of joints 1–5 as
+ * signed 16-bit halves (r1 | r2 << 16, r3 | r4 << 16, r5) and the joints the overload bit tripped. The reading is
+ * held again at +0.35 s and +0.70 s while COLLISION stays latched (nothing moves then: TRAJ and MODE are refused;
+ * CLEAR_LATCH ends the re-captures, a torque-off leaves nothing to write). */
 static void collision(bp_kernel_t *k)
 {
     const uint8_t scope = (uint8_t)(BP_COLLISION_SCOPE_COMPILED_ADD | k->collision_scope);
@@ -952,7 +952,11 @@ static void collision(bp_kernel_t *k)
         }
     }
 #if !BP_MUTANT_IS(185)
-    if (scoped && (k->state == S_SETPOINT || moving_state(k->state))) {
+#if BP_MUTANT_IS(191)
+    if (scoped && k->state != S_TELEOP) {
+#else
+    if (scoped) { /* every state in scope judges motion: TELEOP, SETPOINT, MOVING, STOPPING */
+#endif
         k->tail = 1;
         k->tail_until_us = k->board_us + BP_COLLISION_TAIL_MAX_US;
         k->rest_since_us = -1;

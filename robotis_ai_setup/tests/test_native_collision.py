@@ -12,13 +12,13 @@ the firmware's float32 port (``core/gravity.c``) within 1·10⁻⁴ N·m over 5 
 range plus HOME and the observation pose. The detector (``core/collision.c``) gives the reference's decisions
 exactly and its residuals within the runner's tolerance (``vectors/collision``, also with ``-funsigned-char``);
 each listed mutant fails at least one vector. A missed reply (``Dropout``; owner decision 2026-12-14): a position
-three cycles old moves the prediction by at most 2.1 load units at the gate, one of a faster joint is not used, and
-the trip times under per-servo loss are pinned. The kernel's stop on the soft board (``Detector``, ``Relax``, ``Teleop``, ``Names``): a contact
-trips at cycle 15 ± 1 in TELEOP and, only when CONFIG adds them, in SETPOINT and PROGRAM, also while replies go
-missing (each trial equal to the reference's) and after a path's end until the arm rests (``PathEnd``, owner
-decision 2026-12-14); the trip freezes the source, relaxes in place, re-captures at +0.35 s and +0.70 s, latches
-``COLLISION`` and raises ``collision`` with the joints and residuals; the settle window follows ENERGISE, a mode entry
-and CLEAR_LATCH.
+three cycles old moves the prediction by at most 2.1 load units at the gate, one of a faster joint is not used,
+and the trip times under per-servo loss are pinned. The kernel's stop on the soft board (``Detector``, ``Relax``,
+``Teleop``, ``Names``): a contact trips at cycle 15 ± 1 in TELEOP and, only when CONFIG adds them, in SETPOINT and
+PROGRAM, also while replies go missing (each trial equal to the reference's) and after a mode's or a path's end until
+the arm rests (``PathEnd``, owner decision 2026-12-14); the trip freezes the source, relaxes in place, re-captures at
++0.35 s and +0.70 s, latches ``COLLISION`` and raises ``collision`` with the joints and residuals; the settle window
+follows ENERGISE, a mode entry and CLEAR_LATCH.
 """
 
 from __future__ import annotations
@@ -701,10 +701,10 @@ def contact_cycles(case, r, since, sid=2):
 
 
 class CollisionCase(KernelCase):
-    def held(self, mode, scope=0, settle=True):
+    def held(self, mode, scope=0, settle=True, defines=()):
         """An energised rig in TELEOP (1) or SETPOINT (2) at HOME, CONFIG key 1 = ``scope`` first, streaming at 30 Hz
         until the settle window has passed."""
-        r = self.energised(fs.v1_arm(present=HOME))
+        r = self.energised(fs.v1_arm(present=HOME), defines=defines)
         if scope:
             self.assertEqual(r.do("CONFIG", key=1, reserved=0, value=scope), "ok")
         self.assertEqual(r.do("MODE", mode=mode, reserved=0), "ok")
@@ -801,10 +801,11 @@ class Detector(CollisionCase):
         self.assertEqual(armed["cycle"] - entry["cycle"], SETTLE_US // 10_000, "0.5 s: 50 cycles, not 51")
 
     def test_the_stop_judges_before_the_cycles_commands(self):
-        # §5.2: the guards run before the cycle's commands. A MODE HOLD that arrives for the cycle of the 15th
-        # candidate comes after the trip there; one cycle earlier it ends TELEOP before any trip.
+        # §5.2: the guards run before the cycle's commands. A TORQUE_OFF of joint 2 that arrives for the cycle of the
+        # 15th candidate comes after the trip there; one cycle earlier it leaves joint 2 limp, never judged, before
+        # any trip (a MODE HOLD would not: TELEOP's tail keeps judging).
         for after, trips in ((DEBOUNCE - 1, True), (DEBOUNCE - 2, False)):
-            with self.subTest(mode_hold_after_candidates=after):
+            with self.subTest(torque_off_after_candidates=after):
                 r = self.held(1)
                 since = len(r.states())
                 rest = r.states()[-1]["load"][1]
@@ -812,7 +813,7 @@ class Detector(CollisionCase):
                 while sum(1 for st in r.states()[since:] if abs(st["load"][1] - rest) > 300) < after:
                     r.setpoint(HOME)
                     r.cycles(1)
-                r.send("MODE", mode=0, reserved=0)
+                r.send("TORQUE_OFF", mask=0x02, reserved=0)
                 r.cycles(3)
                 self.assertEqual(bool(r.latch & COLLISION), trips)
 
@@ -1241,9 +1242,10 @@ class Relax(CollisionCase):
 
 
 class PathEnd(CollisionCase):
-    """A path's end stays judged until the arm is at rest (owner decision 2026-12-14): in a scope that judges motion
-    (SETPOINT or PROGRAM, once added) the stop keeps judging HOLD after the path's last point until every torqued arm
-    joint has stayed within the gate for COLLISION_TAIL_REST_S, at most COLLISION_TAIL_MAX_S."""
+    """A path's end stays judged until the arm is at rest (owner decision 2026-12-14; TELEOP's too, coordinator
+    2026-12-14): after every scope that judges motion (TELEOP; SETPOINT and PROGRAM once added) the stop keeps
+    judging HOLD until every torqued arm joint has stayed within the gate for COLLISION_TAIL_REST_S, at most
+    COLLISION_TAIL_MAX_S after the last cycle judged there."""
 
     SPAN_US = 1_500_000
 
@@ -1328,20 +1330,43 @@ class PathEnd(CollisionCase):
         self.assertLessEqual(armed["board_us"] - last["board_us"], TAIL_MAX_US)
         self.assertGreater(armed["board_us"] - last["board_us"], TAIL_MAX_US - 20_000, "and not before it")
 
-    def test_setpoint_is_judged_to_rest_and_teleop_is_not(self):
-        # Leaving SETPOINT (its bit added) for HOLD keeps the stop judging; leaving TELEOP does not (the owner's
-        # decision names SETPOINT and PROGRAM).
-        for mode, scope, trips in ((2, SCOPE["setpoint"], True), (1, 0, False)):
-            with self.subTest(mode="setpoint" if mode == 2 else "teleop"):
+    def press_before_mode_ends(self, mode, scope, before_us, defines=()):
+        """TELEOP (1) or SETPOINT (2) streaming HOME, a press ``before_us`` before MODE HOLD ends the mode; (the rig,
+        the STATE index the press shows first, the board time the mode ended)."""
+        r = self.held(mode, scope, defines=defines)
+        since = len(r.states())
+        r.bus.set_external_load(2, CONTACT)
+        stream(r, HOME, before_us)
+        self.assertEqual(r.do("MODE", mode=0, reserved=0), "ok")
+        ended = r.now
+        r.run_us(1_000_000)
+        return r, since, ended
+
+    def test_a_press_just_before_a_mode_ends_trips(self):
+        # TELEOP and SETPOINT (its bit added) have the same tail as PROGRAM (coordinator's decision 2026-12-14: the
+        # servos lag their last goal, so the end of the stream is not the end of the motion).
+        for mode, scope in ((1, 0), (2, SCOPE["setpoint"])):
+            for before in (100_000, 0):
+                with self.subTest(mode="teleop" if mode == 1 else "setpoint", press_before_end_ms=before // 1000):
+                    r, since, ended = self.press_before_mode_ends(mode, scope, before)
+                    contact, trip = contact_cycles(self, r, since)
+                    self.assertIsNotNone(trip, "judged after the mode's end")
+                    self.assertGreaterEqual(trip["board_us"], ended, "the trip comes in the tail")
+                    self.assertIn(trip["cycle"] - contact["cycle"] + 1, (DEBOUNCE - 1, DEBOUNCE, DEBOUNCE + 1))
+                    self.assertEqual(r.events("collision")[0]["joint_mask"], 0x02)
+
+    def test_a_mode_end_without_contact_is_judged_until_the_arm_rests(self):
+        for mode, scope in ((1, 0), (2, SCOPE["setpoint"])):
+            with self.subTest(mode="teleop" if mode == 1 else "setpoint"):
                 r = self.held(mode, scope)
                 self.assertEqual(r.do("MODE", mode=0, reserved=0), "ok")
-                since = len(r.states())
-                r.bus.set_external_load(2, CONTACT)
-                r.run_us(1_000_000)
-                self.assertEqual(bool(r.latch & COLLISION), trips)
-                if trips:
-                    contact, trip = contact_cycles(self, r, since)
-                    self.assertIn(trip["cycle"] - contact["cycle"] + 1, (DEBOUNCE - 1, DEBOUNCE, DEBOUNCE + 1))
+                ended = r.now
+                r.run_us(2_000_000)
+                self.assertEqual((r.latch, r.events("collision")), (0, []))
+                armed = [st for st in r.states() if st["board_us"] > ended and st["flags"] & ARMED]
+                self.assertTrue(armed, "the tail")
+                self.assertGreaterEqual(armed[-1]["board_us"] - ended, TAIL_REST_US - 20_000, "judged the rest time")
+                self.assertLessEqual(armed[-1]["board_us"] - ended, TAIL_REST_US + 20_000, "and no longer")
 
     def energise_in_the_tail(self, defines=()):
         """A stationary path's tail, ENERGISE 50 ms after its end: (armed before it, armed in any cycle after it)."""
@@ -1362,7 +1387,7 @@ class PathEnd(CollisionCase):
 
     def test_each_tail_mutant_fails(self):
         # Kernel mutants (host builds only): 185 no tail, 186 the tail ends at the first cycle at rest, 187 no hard
-        # maximum. Each changes what one of the tests above observes.
+        # maximum, 191 no tail after TELEOP. Each changes what one of the tests above observes.
         for mutant in (185, 186):
             with self.subTest(mutant=mutant):
                 r, _end, _since = self.press_before_end(0, defines=(f"BP_MUTANT={mutant}",))
@@ -1375,6 +1400,9 @@ class PathEnd(CollisionCase):
                 r.cycles(2)
             last, armed = self.armed_after_end(r)
             self.assertGreater(armed["board_us"] - last["board_us"], TAIL_MAX_US + 300_000, "judged on and on")
+        with self.subTest(mutant=191):
+            r, _since, _ended = self.press_before_mode_ends(1, 0, 0, defines=("BP_MUTANT=191",))
+            self.assertEqual(r.latch & COLLISION, 0, "the press at TELEOP's end goes unjudged")
 
 
 class Teleop(CollisionCase):

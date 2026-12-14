@@ -614,7 +614,7 @@
     "b10bcf99c9d4d852",
     "bf984afe67e53608",
     "4e465c7cb6c9041a",
-    "0d7c9b483f7ca8c7",
+    "72730204d72401c5",
     "d21dc0c1efce5392",
     "2986b7d549e2423a",
     "bb3f7353b6fb15a8",
@@ -2932,6 +2932,13 @@
    "reason": "C4-05c: the Daten sidecar under the native robot tier; a start that raises is retried like a failed one",
    "changes": [
     ".claude/rules/native-engine.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "C4-05c fix round: without the internal header every method and malformed request line gets a 404, a doubled header is refused (Sidecar.admits); the secret refusal wording",
+   "changes": [
+    ".claude/rules/daten-datasets.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
    ]
   }
  ]

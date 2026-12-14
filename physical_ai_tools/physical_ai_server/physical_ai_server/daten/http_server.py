@@ -212,11 +212,21 @@ class Sidecar:
         self.media = media or Pool(C.MEDIA_WORKERS, C.MEDIA_QUEUE_MAX, C.MEDIA_WAIT_S)
         self.hub_pool = hub_pool or Pool(C.HUB_WORKERS, C.HUB_QUEUE_MAX, C.HUB_WAIT_S)
 
+    def admits(self, headers):
+        """Whether a request may be answered as itself (C4-05c): always without an internal secret; with one, only
+        when ``headers`` (the parsed request's) carry ``INTERNAL_HEADER`` exactly once, so the order of two copies
+        never decides, and equal to the secret, compared constant-time as bytes (the parser decoded the header as
+        ISO-8859-1, and ``compare_digest`` raises on a non-ASCII ``str``). A request without parsed headers - None
+        before they were read, the plain ``dict`` CPython 3.13 gives an HTTP/0.9 request - carries none."""
+        if self.internal_secret is None:
+            return True
+        get_all = getattr(headers, 'get_all', None)
+        values = get_all(INTERNAL_HEADER) if get_all is not None else None
+        return bool(values) and len(values) == 1 and hmac.compare_digest(
+            self.internal_secret, str(values[0]).encode('latin-1', 'replace'))
+
     def handle(self, raw_path, headers):
-        # The internal header before anything reads the request (C4-05c), compared as bytes: the parser decoded
-        # the header as ISO-8859-1, and ``compare_digest`` raises on a non-ASCII ``str``.
-        if self.internal_secret is not None and not hmac.compare_digest(
-                self.internal_secret, (headers.get(INTERNAL_HEADER) or '').encode('latin-1', 'replace')):
+        if not self.admits(headers):                    # before anything reads the request
             return error_reply('not_found')
         try:
             return self._handle(raw_path, headers)
@@ -361,6 +371,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def _not_allowed(self):
         self.close_connection = True
+        if not self.server.sidecar.admits(self.headers):      # without the internal header: an unknown route
+            self._send(error_reply('not_found'))
+            return
         reply = json_reply({'error': 'invalid'}, 405)
         reply.headers['Allow'] = 'GET, HEAD'
         self._send(reply)
@@ -371,12 +384,17 @@ class Handler(BaseHTTPRequestHandler):
         """The library's own error page is HTML; ours is JSON (§B6). An unknown
         method (501 there) is 405 here like every other non-GET/HEAD. A request
         line that failed to parse leaves the version at HTTP/0.9, which would
-        drop the status line and headers; the refusal always carries them."""
+        drop the status line and headers; the refusal always carries them.
+        Without the internal header, when the sidecar has one, every refusal is
+        an unknown route's 404 (a request refused before its headers were read
+        carries none)."""
         self.close_connection = True
         if getattr(self, 'request_version', 'HTTP/0.9') == 'HTTP/0.9':
             self.request_version = 'HTTP/1.1'
         try:
-            if code == 501:
+            if not self.server.sidecar.admits(getattr(self, 'headers', None)):
+                self._send(error_reply('not_found'))
+            elif code == 501:
                 self._not_allowed()
             else:
                 self._send(json_reply({'error': 'not_found' if code == 404 else 'invalid'}, code))

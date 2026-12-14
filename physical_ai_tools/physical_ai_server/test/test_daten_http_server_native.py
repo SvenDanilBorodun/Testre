@@ -324,10 +324,9 @@ def test_the_real_sidecar_says_ready_first_and_serves_loopback_behind_the_header
 
 # ── (3) the internal header is checked first, constant-time, and refuses as an unknown route does ───────────
 
-def _request(port, method, path, header_lines=()):
-    """One raw HTTP/1.1 request (so a header can carry bytes no client library sends); answers status, headers
-    and body."""
-    head = f'{method} {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n'.encode('ascii')
+def _request(port, method, path, header_lines=(), version='HTTP/1.1'):
+    """One raw request (so a header can carry bytes no client library sends); answers status, headers and body."""
+    head = f'{method} {path} {version}\r\nHost: 127.0.0.1\r\nConnection: close\r\n'.encode('ascii')
     head += b''.join(line + b'\r\n' for line in header_lines) + b'\r\n'
     with socket.create_connection(('127.0.0.1', port), timeout=30) as conn:
         conn.sendall(head)
@@ -408,17 +407,107 @@ def test_no_header_is_refused_before_any_token_is_parsed(monkeypatch, capfd):
         served.close()
 
 
+# What a client may send that the sidecar does not serve, each ``(method, path, version)``: every other method and
+# an unknown one (their headers are read), and two request lines the parser refuses before it reads any header.
+OTHER_METHODS = [('POST', '/daten-api/v1/health', 'HTTP/1.1'), ('PUT', '/daten-api/v1/health', 'HTTP/1.1'),
+                 ('PATCH', '/daten-api/v1/health', 'HTTP/1.1'), ('DELETE', '/daten-api/v1/health', 'HTTP/1.1'),
+                 ('OPTIONS', '*', 'HTTP/1.1'), ('TRACE', '/daten-api/v1/health', 'HTTP/1.1'),
+                 ('CONNECT', '127.0.0.1:443', 'HTTP/1.1'), ('FROBNICATE', '/daten-api/v1/health', 'HTTP/1.1')]
+MALFORMED = [('GET', '/daten-api/v1/health', 'HTTP/9.9'), ('GET', '/daten-api/v1/health HTTP/1.1 x', 'HTTP/1.1')]
+REFUSAL = (404, 'application/json; charset=utf-8', '21', b'{"error":"not_found"}')
+
+
+def test_every_method_and_every_malformed_request_without_the_header_gets_the_same_404(monkeypatch, capfd):
+    """Fix round, finding 1: without the internal header nothing the sidecar answers says what it is - not a 405
+    with its ``Allow``, not a 400 or a 505: every method (POST, OPTIONS, an unknown one ...) and every request line
+    the parser refuses is answered with the bytes of an unknown route's 404. With the header a method's answer is
+    today's (405 with ``Allow: GET, HEAD``), as without a secret; a request line refused before any header was read
+    stays a 404, since its header was never seen (without a secret it is today's 400 or 505)."""
+    calls = []
+    real_read_scope = HS.LT.read_scope
+    monkeypatch.setattr(HS.LT, 'read_scope', lambda *a, **k: calls.append(a) or real_read_scope(*a, **k))
+    right = (b'X-EduBotics-Internal: ' + INTERNAL.encode(),)
+    guarded, open_ = _Serving(INTERNAL.encode('ascii')), _Serving(None)
+    try:
+        for method, path, version in OTHER_METHODS + MALFORMED:
+            for header_lines in ((), (b'X-EduBotics-Internal: ' + b'y' * 43,)):
+                status, headers, body = _request(guarded.port, method, path, header_lines, version)
+                assert (status, headers['content-type'], headers['content-length'], body) == REFUSAL, \
+                    (method, version, header_lines)
+                assert 'allow' not in headers
+            today = _request(open_.port, method, path, (), version)
+            guarded_right = _request(guarded.port, method, path, right, version)
+            if (method, path, version) in MALFORMED:
+                assert today[0] in (400, 505) and guarded_right[::2] == REFUSAL[::3], (method, version, today[0])
+            else:
+                assert today[0] == 405 and guarded_right[::2] == today[::2], (method, today[0])
+                assert guarded_right[1]['allow'] == today[1]['allow'] == 'GET, HEAD'
+        assert calls == [] and guarded.library.touched == [] and guarded.hub.touched == []
+    finally:
+        guarded.close()
+        open_.close()
+    assert capfd.readouterr().err == ''
+
+
+def test_an_http_0_9_request_carries_no_header_and_is_refused_quietly(capfd):
+    """``GET <path>`` without a version is HTTP/0.9: it has no headers (CPython 3.13's parser hands the handler a
+    plain ``dict`` for them), so it can never carry the internal header. It is refused like any request without it -
+    the 404 body alone, since HTTP/0.9 has no status line - and nothing raises into the server's log."""
+    served = _Serving(INTERNAL.encode('ascii'))
+    try:
+        with socket.create_connection(('127.0.0.1', served.port), timeout=30) as conn:
+            # the empty line ends the headers CPython 3.12 still reads for it; 3.13 reads none
+            conn.sendall(f'GET {C.API_PREFIX}/health\r\n\r\n'.encode('ascii'))
+            data = b''
+            while True:
+                chunk = conn.recv(65536)
+                if not chunk:
+                    break
+                data += chunk
+        assert data == b'{"error":"not_found"}'
+    finally:
+        served.close()
+    assert capfd.readouterr().err == ''
+
+
+@pytest.mark.parametrize('header_lines', [
+    (b'X-EduBotics-Internal: ' + INTERNAL.encode(), b'X-EduBotics-Internal: ' + b'y' * 43),
+    (b'X-EduBotics-Internal: ' + b'y' * 43, b'X-EduBotics-Internal: ' + INTERNAL.encode()),
+    (b'X-EduBotics-Internal: ' + INTERNAL.encode(), b'x-edubotics-internal: ' + INTERNAL.encode())],
+    ids=['right_then_wrong', 'wrong_then_right', 'right_twice'])
+def test_a_request_carrying_the_header_more_than_once_is_refused(header_lines):
+    """Fix round, the coordinator's decision: the internal header counts only when it occurs exactly once, so the
+    order of two copies (a proxy that appended its own to a client's, say) never decides: right then wrong, wrong
+    then right and right twice are all 404; once, the same request is served."""
+    served = _Serving(INTERNAL.encode('ascii'))
+    try:
+        assert _request(served.port, 'GET', f'{C.API_PREFIX}/health', header_lines)[::2] == REFUSAL[::3]
+        once = (b'X-EduBotics-Internal: ' + INTERNAL.encode(),)
+        assert _request(served.port, 'GET', f'{C.API_PREFIX}/health', once)[::2] == (200, b'{"v":1}')
+    finally:
+        served.close()
+
+
 def test_the_header_is_the_first_statement_and_compared_in_constant_time():
-    """``Sidecar.handle`` checks the header as its FIRST statement (nothing before it reads the request) with
-    ``hmac.compare_digest`` on bytes (on ``str`` it raises for a non-ASCII value), and only when a secret is set."""
+    """``Sidecar.handle`` checks the header as its FIRST statement (nothing before it reads the request) through
+    ``Sidecar.admits``, which compares it with ``hmac.compare_digest`` on bytes (on ``str`` it raises for a
+    non-ASCII value), takes every copy of it (``get_all``) and passes everything when no secret is set."""
     tree = ast.parse(Path(HS.__file__).read_text(encoding='utf-8'))
     sidecar = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == 'Sidecar')
-    handle = next(n for n in sidecar.body if isinstance(n, ast.FunctionDef) and n.name == 'handle')
-    first = handle.body[0]
+    methods = {n.name: n for n in sidecar.body if isinstance(n, ast.FunctionDef)}
+    first = methods['handle'].body[0]
     assert isinstance(first, ast.If), ast.unparse(first)
-    assert 'self.internal_secret is not None' in ast.unparse(first.test)
-    assert 'hmac.compare_digest(' in ast.unparse(first.test)
+    assert ast.unparse(first.test) == 'not self.admits(headers)'
     assert [ast.unparse(statement) for statement in first.body] == ["return error_reply('not_found')"]
+    admits = methods['admits']
+    assert 'if self.internal_secret is None:\n        return True' in ast.unparse(admits)
+    text = ast.unparse(admits)
+    assert "getattr(headers, 'get_all', None)" in text and 'get_all(INTERNAL_HEADER)' in text
+    digests = [n for n in ast.walk(admits) if isinstance(n, ast.Call) and ast.unparse(n.func) == 'hmac.compare_digest']
+    assert len(digests) == 1 and ast.unparse(digests[0].args[0]) == 'self.internal_secret'
+    for node in ast.walk(admits):                        # the secret is never compared any other way
+        if isinstance(node, ast.Compare) and 'self.internal_secret' in ast.unparse(node):
+            assert ast.unparse(node) == 'self.internal_secret is None', ast.unparse(node)
 
 
 def test_without_an_internal_secret_the_sidecar_answers_as_today():

@@ -57,6 +57,11 @@ TRUE = model.Model(a=(340.0, 230.0, -190.0, 310.0, 340.0), b=(9.0, -14.0, 22.0, 
                    c=(3.0, -5.0, 8.0, 1.5, -2.5), d=(-4.0, 18.0, -12.0, 6.5, 2.0), theta=(300.0,) * 5,
                    omega0_steps=(19,) * 5)                          # ω0 = 0.03 rad/s (⌊0.03 / RAD_PER_TICK⌋ = 19)
 GATE = model.GATE_STEPS
+# Poses 167 and 168 (joints 1–5, rad) of the default 200 map poses as they come without the self-collision rule (the
+# verifier's re-check): within the load ceiling and 43.7 mm above the table, but at pose 168 the product's box model
+# has the arm meet itself (−3.1 mm).
+SELF_COLLIDING_GLIDE = ((-0.010451, 1.662447, 2.421908, -1.675898, -1.007847),
+                        (-0.620821, 0.257867, 0.917351, -1.696601, 1.323489))
 
 
 def need_numpy(test):
@@ -252,6 +257,17 @@ class MapPoses(unittest.TestCase):
                     for j in range(5):
                         load = abs(model.predicted_load(model.COMPILED, j, tau[j], 0))
                         self.assertLessEqual(load, b6.MAPS_LOAD_FRACTION * spec.MAX_TORQUE_EXPECTED[j])
+
+    def test_a_glide_through_the_arm_itself_is_refused(self):
+        # Only the self-collision rule refuses this glide (it passes the load ceiling and the table): removing the rule
+        # fails here, the default pose list's own glides above never meet it.
+        a, b = SELF_COLLIDING_GLIDE
+        fg = b6.driver_ast.load_geometry()
+        arm = b6.self_collision_model()
+        self.assertLessEqual(b6.glide_load_fraction(a, b), b6.MAPS_LOAD_FRACTION)
+        self.assertGreaterEqual(fg.swept_lowest_z(list(a), list(b), fg.V1), b6.FLOOR_CLEARANCE_M)
+        self.assertLess(arm.swept_self_clearance(list(a), list(b)), -0.003, "the arm meets itself, 3.1 mm deep")
+        self.assertFalse(b6.glide_ok(a, b, fg, arm))
 
     def test_the_ceiling_is_below_the_servos_overload(self):
         # The servo's protection acts above Overload_Torque % of Max_Torque_Limit (80 of 800 here); the ceiling keeps

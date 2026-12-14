@@ -303,6 +303,31 @@ def _plate_moved(ids, own, k, motion, step_px=0.5):
 # starting the arm check
 # ══════════════════════════════════════════════════════════════════════════
 
+class _ListeningCamera(_Camera):
+    """A camera that tells its listeners when what its state reads changes (StudioCamera.add_state_listener)."""
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.listeners = []
+
+    def add_state_listener(self, listener):
+        self.listeners.append(listener)
+
+
+def test_a_change_of_the_camera_state_publishes_the_calibration_state_at_once(tmp_path):
+    """Release 2.41.12: the page reacts to the camera's own state in the calibration state (a camera that was
+    missing at a mat check and streams again is asked about once more); a change reaches it at once, not with
+    the next 1 Hz re-send."""
+    camera = _ListeningCamera()
+    env = _Env('v1', calib_dir=tmp_path, camera=camera)
+    assert len(camera.listeners) == 1
+    sent = len(env.states)
+    camera.state['state'] = 'closed'
+    camera.listeners[0]()
+    assert len(env.states) == sent + 1
+    assert env.states[-1]['camera']['state'] == 'closed'
+
+
 @pytest.mark.parametrize('kind', KINDS)
 def test_the_arm_check_starts_with_no_tag_visible(kind, tmp_path):
     """FAILS FIRST: at the Grundstellung the target faces away (review B4) — the start needs no tag, only a

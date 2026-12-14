@@ -30,6 +30,7 @@ import { useSelector } from 'react-redux';
 import ROSLIB from 'roslib';
 
 import rosConnectionManager from '../utils/rosConnectionManager';
+import useRosTopic from './useRosTopic';
 
 export const ACTIVATION_TOPIC = '/edubotics/activation_state';
 export const ACTIVATION_SERVICE = '/edubotics/activate';
@@ -103,46 +104,16 @@ export default function useRobotActivation({ enabled = true } = {}) {
     return () => { mountedRef.current = false; };
   }, []);
 
-  useEffect(() => {
-    if (!enabled || !rosbridgeUrl) {
-      setStatus(null);
-      return undefined;
-    }
-    let cancelled = false;
-    let subscription = null;
-    setStatus(null);
-
-    (async () => {
-      let ros;
-      try {
-        ros = await rosConnectionManager.getConnection(rosbridgeUrl);
-      } catch {
-        // Unreachable is the heartbeat's story, not this hook's.
-        return;
-      }
-      if (cancelled) return;
-      subscription = new ROSLIB.Topic({
-        ros,
-        name: ACTIVATION_TOPIC,
-        messageType: 'std_msgs/msg/String',
-        throttle_rate: THROTTLE_MS,
-        queue_length: 1,
-      });
-      subscription.subscribe((msg) => {
-        if (cancelled) return;
-        const parsed = parseActivationState(msg?.data);
-        if (parsed) setStatus(parsed);
-      });
-    })();
-
-    return () => {
-      cancelled = true;
-      if (subscription) {
-        try { subscription.unsubscribe(); } catch { /* swallow */ }
-        subscription = null;
-      }
-    };
-  }, [enabled, rosbridgeUrl]);
+  // hooks/useRosTopic subscribes it again on every new robot link; the last
+  // state stands until the new link's first message.
+  const on = enabled && !!rosbridgeUrl;
+  useRosTopic(ACTIVATION_TOPIC, 'std_msgs/msg/String',
+    { enabled: on, url: rosbridgeUrl, throttle_rate: THROTTLE_MS, queue_length: 1 },
+    (msg) => {
+      const parsed = parseActivationState(msg?.data);
+      if (parsed) setStatus(parsed);
+    });
+  useEffect(() => { setStatus(null); }, [on, rosbridgeUrl]);
 
   const activate = useCallback(async () => {
     if (!rosbridgeUrl) return false;

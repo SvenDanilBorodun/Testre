@@ -4,8 +4,7 @@
 // Licence Agreement; see LICENSE at the repository root.
 
 import { useEffect, useRef, useState } from 'react';
-import ROSLIB from 'roslib';
-import rosConnectionManager from '../utils/rosConnectionManager';
+import { subscribeRosTopic } from './useRosTopic';
 
 // True liveness for camera topics. The `/image/get_available_list` ROS
 // service reports CONFIGURED cameras (from omx_f_config.yaml) regardless
@@ -35,71 +34,39 @@ const SUBSCRIBE_THROTTLE_MS = 4000;
  */
 export function useCameraLiveness({ topics, rosbridgeUrl, enabled }) {
   const lastMsgRef = useRef(new Map()); // topic -> ms
-  const subsRef = useRef([]);           // active ROSLIB.Topic handles
+  const subsRef = useRef([]);           // the stop() of each active subscription
   const [liveTopics, setLiveTopics] = useState([]);
 
-  // (Re)bind subscriptions when topic list, URL, or enable flag changes.
+  // (Re)bind subscriptions when topic list, URL, or enable flag changes;
+  // hooks/useRosTopic makes each again on every new robot link.
   useEffect(() => {
     if (!enabled || !rosbridgeUrl || !topics || topics.length === 0) {
       // Tear down any leftover subscriptions and reset state.
-      subsRef.current.forEach((t) => {
-        try { t.unsubscribe(); } catch (_) { /* swallow */ }
-      });
+      subsRef.current.forEach((stop) => stop());
       subsRef.current = [];
       lastMsgRef.current = new Map();
       setLiveTopics([]);
       return undefined;
     }
 
-    let cancelled = false;
-
-    (async () => {
-      let ros;
-      try {
-        ros = await rosConnectionManager.getConnection(rosbridgeUrl);
-      } catch (err) {
-        console.warn('useCameraLiveness: rosbridge not connectable yet:', err.message);
-        return;
-      }
-      if (cancelled) return;
-
-      // Fresh subscription set — drop any previous handles before re-binding.
-      subsRef.current.forEach((t) => {
-        try { t.unsubscribe(); } catch (_) { /* swallow */ }
-      });
-      subsRef.current = [];
-      lastMsgRef.current = new Map();
-
-      topics.forEach((bareTopic) => {
-        // Service strips trailing `/compressed`; add it back so we subscribe
-        // to the actual transport that usb_cam advertises.
-        const fullTopic = bareTopic.endsWith('/compressed')
-          ? bareTopic
-          : `${bareTopic}/compressed`;
-        try {
-          const sub = new ROSLIB.Topic({
-            ros,
-            name: fullTopic,
-            messageType: 'sensor_msgs/msg/CompressedImage',
-            throttle_rate: SUBSCRIBE_THROTTLE_MS,
-            queue_length: 1,
-          });
-          sub.subscribe(() => {
-            // We don't care about the payload — only that it arrived.
-            lastMsgRef.current.set(bareTopic, Date.now());
-          });
-          subsRef.current.push(sub);
-        } catch (err) {
-          console.warn(`useCameraLiveness: failed to subscribe to ${fullTopic}:`, err);
-        }
-      });
-    })();
+    lastMsgRef.current = new Map();
+    subsRef.current = topics.map((bareTopic) => {
+      // Service strips trailing `/compressed`; add it back so we subscribe
+      // to the actual transport that usb_cam advertises.
+      const fullTopic = bareTopic.endsWith('/compressed')
+        ? bareTopic
+        : `${bareTopic}/compressed`;
+      const { stop } = subscribeRosTopic(rosbridgeUrl, fullTopic, 'sensor_msgs/msg/CompressedImage',
+        { throttle_rate: SUBSCRIBE_THROTTLE_MS, queue_length: 1 },
+        () => {
+          // We don't care about the payload — only that it arrived.
+          lastMsgRef.current.set(bareTopic, Date.now());
+        });
+      return stop;
+    });
 
     return () => {
-      cancelled = true;
-      subsRef.current.forEach((t) => {
-        try { t.unsubscribe(); } catch (_) { /* swallow */ }
-      });
+      subsRef.current.forEach((stop) => stop());
       subsRef.current = [];
       lastMsgRef.current = new Map();
     };

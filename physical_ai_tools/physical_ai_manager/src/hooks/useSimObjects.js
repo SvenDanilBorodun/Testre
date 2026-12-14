@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import ROSLIB from 'roslib';
-import rosConnectionManager from '../utils/rosConnectionManager';
+import { subscribeRosTopic } from './useRosTopic';
 
 // Subscribe to the simulation runtime's scene topic.
 //
@@ -83,7 +82,6 @@ export default function useSimObjects(rosbridgeUrl, enabled = true, { delayMs = 
     }
 
     let cancelled = false;
-    let subscription = null;
     // Scenes still waiting out `delayMs`. Cleared on teardown, so a scene from a
     // stream being left can never land after it.
     const pending = new Set();
@@ -96,26 +94,10 @@ export default function useSimObjects(rosbridgeUrl, enabled = true, { delayMs = 
       setScene(next);
     };
 
-    const run = async () => {
-      let ros;
-      try {
-        ros = await rosConnectionManager.getConnection(rosbridgeUrl);
-      } catch (err) {
-        if (!cancelled) {
-          console.warn('useSimObjects: rosbridge not connectable:', err.message);
-        }
-        return;
-      }
-      if (cancelled) return;
-
-      subscription = new ROSLIB.Topic({
-        ros,
-        name: SIM_OBJECTS_TOPIC,
-        messageType: 'std_msgs/msg/String',
-        throttle_rate: SIM_OBJECTS_THROTTLE_MS,
-        queue_length: SIM_OBJECTS_QUEUE_LENGTH,
-      });
-      subscription.subscribe((msg) => {
+    // hooks/useRosTopic subscribes it again on every new robot link.
+    const { stop } = subscribeRosTopic(rosbridgeUrl, SIM_OBJECTS_TOPIC, 'std_msgs/msg/String',
+      { throttle_rate: SIM_OBJECTS_THROTTLE_MS, queue_length: SIM_OBJECTS_QUEUE_LENGTH },
+      (msg) => {
         if (cancelled) return;
         let parsed;
         try {
@@ -151,20 +133,12 @@ export default function useSimObjects(rosbridgeUrl, enabled = true, { delayMs = 
           deliver(next);
         }
       });
-    };
-
-    run().catch((err) => {
-      console.error('useSimObjects: error subscribing:', err);
-    });
 
     return () => {
       cancelled = true;
       pending.forEach((id) => clearTimeout(id));
       pending.clear();
-      if (subscription) {
-        try { subscription.unsubscribe(); } catch (_) { /* swallow */ }
-        subscription = null;
-      }
+      stop();
     };
   }, [rosbridgeUrl, enabled, delayMs]);
 

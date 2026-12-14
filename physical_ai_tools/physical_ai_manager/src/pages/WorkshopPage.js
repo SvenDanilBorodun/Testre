@@ -102,6 +102,7 @@ import {
 import useRefetchOnFocus from '../hooks/useRefetchOnFocus';
 import { useRosTopicSubscription } from '../hooks/useRosTopicSubscription';
 import { useRosServiceCaller } from '../hooks/useRosServiceCaller';
+import useRosConnectionGeneration from '../hooks/useRosConnectionGeneration';
 import useRsBridgeStatus from '../hooks/useRsBridgeStatus';
 import useSimPreview from '../hooks/useSimPreview';
 import {
@@ -586,6 +587,9 @@ function WorkshopPage({ isActive }) {
   // Batch 2b: rosbridge liveness gates the real-arm jog panel and Vormachen (the same
   // signal the rest of the app uses for „Roboter verbunden").
   const heartbeatStatus = useSelector((s) => s.tasks?.heartbeatStatus);
+  // Which robot link the page holds (utils/rosConnectionGeneration): on a new
+  // one the entry mat check may be asked again (below).
+  const rosGeneration = useRosConnectionGeneration();
   const caps = useSelector((s) => (s.tasks && s.tasks.taskStatus ? s.tasks.taskStatus.capabilities : null) || null);
   // Vormachen (teach/TeachHost) owns the arm while open: JogPanel, the
   // LeaderToggle, the „fahre dorthin" drive-to and the sim entry are locked, since
@@ -804,18 +808,56 @@ function WorkshopPage({ isActive }) {
   // ONCE (spec 40 S8; no motion, three frames): its result arrives as the
   // calibration state. It waits for a live robot link, and never runs over a
   // program (whose own start gate checks the mat); leaving the page re-arms it.
-  const entryMatCheckDoneRef = useRef(false);
+  // A new robot link asks once more only when the robot says it has checked
+  // nothing (`unknown`: a new server after an environment restart; release
+  // 2.41.12): a Wi-Fi blip keeps the running server's verdict and the editor.
+  const calibrationStateName = useSelector((s) => (s.workshop.calibration ? s.workshop.calibration.state : null));
+  const entryMatCheckLinkRef = useRef(null); // the robot link the last such check was asked on
+  const missingCameraWasDownRef = useRef(false); // under `camera_missing`, the camera was seen not streaming
   useEffect(() => {
     if (!isActive) {
-      entryMatCheckDoneRef.current = false;
+      entryMatCheckLinkRef.current = null;
       return;
     }
-    if (entryMatCheckDoneRef.current || simMode || heartbeatStatus !== 'connected' || workflowRunning) return;
-    entryMatCheckDoneRef.current = true;
+    if (simMode || heartbeatStatus !== 'connected' || workflowRunning) return;
+    const asked = entryMatCheckLinkRef.current;
+    if (asked !== null && (asked === rosGeneration || calibrationStateName !== 'unknown')) return;
+    entryMatCheckLinkRef.current = rosGeneration;
+    missingCameraWasDownRef.current = false; // a fresh check answers an earlier absence too
     startCalibration('scene', CALIBRATION_STEPS.MAT_CHECK).catch(() => {
       // Unanswered: the panel offers „Erneut prüfen" and says why.
     });
-  }, [isActive, simMode, heartbeatStatus, workflowRunning, startCalibration]);
+  }, [isActive, simMode, heartbeatStatus, workflowRunning, startCalibration, rosGeneration, calibrationStateName]);
+
+  // A mat check that found no camera picture is a snapshot: the camera may
+  // still have been starting or re-opening (release 2.41.12, field report
+  // 2026-12-13: „Die Turm-Kamera liefert kein Bild." stood over a camera that
+  // worked until a tab switch entered the page again). The robot's state carries
+  // the camera's own state at every re-send, so the check is asked once more
+  // when that turns to `streaming` (as soon as nothing holds the entry check
+  // back). Only an observed change asks: a camera that said `streaming` at the
+  // check and still delivered nothing keeps the verdict, and nothing loops.
+  const calibrationCode = useSelector((s) => (s.workshop.calibration ? s.workshop.calibration.code : ''));
+  const calibrationCameraState = useSelector((s) => {
+    const camera = s.workshop.calibration ? s.workshop.calibration.camera : null;
+    return camera && typeof camera.state === 'string' ? camera.state : null;
+  });
+  useEffect(() => {
+    if (!isActive || calibrationCode !== 'camera_missing') {
+      missingCameraWasDownRef.current = false;
+      return;
+    }
+    if (calibrationCameraState !== 'streaming') {
+      missingCameraWasDownRef.current = true;
+      return;
+    }
+    if (!missingCameraWasDownRef.current || simMode || heartbeatStatus !== 'connected' || workflowRunning) return;
+    missingCameraWasDownRef.current = false;
+    startCalibration('scene', CALIBRATION_STEPS.MAT_CHECK).catch(() => {
+      // Unanswered: the panel offers „Erneut prüfen" and says why.
+    });
+  }, [isActive, calibrationCode, calibrationCameraState, simMode, heartbeatStatus, workflowRunning,
+    startCalibration]);
 
   // A real program that started under `ok` keeps its editor — and RunControls
   // with its Stopp — until it ends, even when a mat check meanwhile leaves
@@ -836,11 +878,24 @@ function WorkshopPage({ isActive }) {
   // VIRTUAL arm — plan §WS-D), so simMode opens the editor regardless.
   const showEditor = simMode || (!calibPanelOpen && (calibrated || editorHeldForRun));
 
-  // Re-subscribe to /workflow/status whenever this page is active OR
-  // the rosbridge connection state flips back to connected. The v1
-  // ship subscribed once on mount and lost the feed after any
-  // rosbridge reconnect (audit §3.8). The hook's subscribe call is
-  // re-entrant: it tears down a stale topic before binding a new one.
+  // The Blockly canvas unmounts while the calibration panel or the gallery is
+  // shown (or the robot's state leaves `ok`) and mounts again from
+  // `initialJsonForEditor`: while it is away, that follows the document's
+  // LATEST content — its last edit, else the store's copy, else what it opened
+  // with, the save's own order (release 2.41.12, verification B1: it mounted
+  // the JSON the document OPENED with, and the next edit saved over the
+  // student's work).
+  const blocklyShown = showEditor && view !== 'gallery' && !hydrating && !isCodeWorkflow;
+  useEffect(() => {
+    if (blocklyShown) return;
+    const latest = editorJsonRef.current || unsavedJsonRef.current || initialJsonRef.current;
+    if (latest !== initialJsonRef.current) setInitialJsonForEditor(latest);
+  }, [blocklyShown, setInitialJsonForEditor]);
+
+  // Subscribe to /workflow/status and /workflow/sensors whenever this page is
+  // active or the rosbridge connection state flips back to connected; the
+  // subscription follows every new robot link by itself (hooks/useRosTopic,
+  // release 2.41.12), and a second call while it stands changes nothing.
   useEffect(() => {
     if (!isActive) return undefined;
     if (subscriptions && typeof subscriptions.subscribeToWorkflowStatus === 'function') {

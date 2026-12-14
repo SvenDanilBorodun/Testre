@@ -8,12 +8,11 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
 import { useSelector } from 'react-redux';
 import toast from 'react-hot-toast';
-import ROSLIB from 'roslib';
 import { useRosServiceCaller } from '../../hooks/useRosServiceCaller';
 import { isCloudOnlyMode } from '../../utils/cloudMode';
-import rosConnectionManager from '../../utils/rosConnectionManager';
 import { STREAM_QUALITY, STREAM_RECONNECTING_DE } from '../../constants/streamConfig';
 import useMjpegStream from '../../hooks/useMjpegStream';
+import useRosTopic from '../../hooks/useRosTopic';
 import { videoStreamUrl } from '../../utils/mjpegStream';
 import { usePiMode, videoStreamBase } from '../../utils/piMode';
 import { destinationNameErrorDe } from './blocks/destinations';
@@ -71,6 +70,8 @@ function CameraFeedOverlay({
   const imgRef = useRef(null);
   const detections = useSelector((s) => s.workshop.detections);
   const { callService } = useRosServiceCaller();
+  const rosbridgeUrl = useSelector((s) => s.ros.rosbridgeUrl);
+  const linkUp = useSelector((s) => s.tasks?.heartbeatStatus) === 'connected';
   const [naturalSize, setNaturalSize] = useState({ w: 0, h: 0 });
   const naturalSizeRef = useRef(naturalSize);
   const [isFrozen, setIsFrozen] = useState(false);
@@ -115,40 +116,30 @@ function CameraFeedOverlay({
 
   // Audit F24: ROS-side liveness ping. Subscribe to the same compressed
   // image topic at 1 Hz throttle so a quiet topic doesn't fool us. If
-  // no message arrives for FROZEN_THRESHOLD_MS, flip the badge.
-  useEffect(() => {
-    if (cloudOnly) return undefined;
-    if (!topic) return undefined;
-    const ros = rosConnectionManager?.ros;
-    if (!ros || !ros.isConnected) return undefined;
-    let lastSeenMs = Date.now();
-    const subscription = new ROSLIB.Topic({
-      ros,
-      name: topic,
-      messageType: 'sensor_msgs/CompressedImage',
-      throttle_rate: 1000,
-      queue_size: 1,
-    });
-    const onMsg = () => {
-      lastSeenMs = Date.now();
+  // no message arrives for FROZEN_THRESHOLD_MS while the robot link is up,
+  // flip the badge (with the link down the ping can judge nothing).
+  // hooks/useRosTopic makes it again on every new robot link: a ping bound to
+  // the old connection put „Kamera eingefroren" over a live picture (2.41.12).
+  const pingOn = !cloudOnly && !!topic && !!rosbridgeUrl;
+  const lastSeenRef = useRef(0);
+  useRosTopic(topic, 'sensor_msgs/CompressedImage', { enabled: pingOn, url: rosbridgeUrl, throttle_rate: 1000 },
+    () => {
+      lastSeenRef.current = Date.now();
       setIsFrozen(false);
       setTopicSeen(true);
-    };
-    subscription.subscribe(onMsg);
+    });
+  useEffect(() => {
+    if (!pingOn || !linkUp) {
+      setIsFrozen(false);
+      return undefined;
+    }
+    lastSeenRef.current = Date.now();
     const intervalId = setInterval(() => {
-      const ageMs = Date.now() - lastSeenMs;
-      setIsFrozen(ageMs > FROZEN_THRESHOLD_MS);
+      setIsFrozen(Date.now() - lastSeenRef.current > FROZEN_THRESHOLD_MS);
     }, 1000);
-    return () => {
-      clearInterval(intervalId);
-      setTopicSeen(false);
-      try {
-        subscription.unsubscribe();
-      } catch (e) {
-        /* roslib throws if already torn down */
-      }
-    };
-  }, [topic, cloudOnly]);
+    return () => clearInterval(intervalId);
+  }, [pingOn, linkUp, topic, rosbridgeUrl]);
+  useEffect(() => () => setTopicSeen(false), [pingOn, topic, rosbridgeUrl]);
 
   // Audit F25: when a sustained freeze is detected on the ROS side, ask the
   // reader for a fresh connection (it knows only the stream, which a quiet

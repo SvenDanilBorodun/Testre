@@ -74,6 +74,20 @@ def no_data_de(source):       # R-13: source = f'Kamera „{name}“' or 'Der Fo
     return f'Vom Roboter kamen keine vollständigen Daten: {source} liefert nichts. Bitte prüfen und erneut starten.'
 
 
+_SOURCE_STOPPED_REMEDY_DE = {
+    'camera': 'Prüfe das Kabel der Kamera und starte die Inferenz neu.',
+    'follower': 'Prüfe Kabel und Stromversorgung des Follower-Arms und starte die Inferenz neu.',
+}
+
+
+def source_stopped_de(kind, subject):
+    """A camera the model uses or the follower sent nothing new for 2 s (owner decision 2026-12-13),
+    worded like recording's „Aufnahme beendet: …“; ``subject`` is record_texts_de.source_subject_de's
+    („Die Greifer-Kamera“, „Der Follower-Arm“), so both paths name a source alike."""
+    what = 'sendet keine Bilder mehr' if kind == 'camera' else 'sendet keine Daten mehr'
+    return f'Cloud-Inferenz beendet: {subject} {what}. {_SOURCE_STOPPED_REMEDY_DE[kind]}'
+
+
 def image_too_big_de(name):
     return f'Das Bild der Kamera „{name}“ ist zu groß für die Cloud.'
 

@@ -8,7 +8,9 @@
 # C4-01): `.venv-native` at the repository root, CPython 3.13, LeRobot 0.5.1 and exactly the
 # packages and versions of the Linux locks (requirements-engine.linux.lock and
 # requirements-test.linux.lock), installed with --no-deps like every install of the curated set,
-# on the CPython patch native/packaging/python.pin names.
+# on the CPython patch native/packaging/python.pin names, and ONE .pth naming the native app's import
+# roots (native/packaging/import_roots.py), so `python -I -m edubotics_robot` resolves in it as on the
+# staged base (C4-05).
 # This is what every "a venv with LeRobot 0.5.1" of spec C means.
 #
 #   bash native/packaging/make_dev_venv.sh           build (or rebuild) .venv-native
@@ -55,5 +57,6 @@ fi
 py="$venv/bin/python"
 if [ ! -x "$py" ]; then py="$venv/Scripts/python.exe"; fi   # a Windows workstation (Git Bash)
 "$UV" pip install --python "$py" --no-deps --only-binary :all: -r "$pins"
+"$py" -I native/packaging/import_roots.py --write-pth
 "$py" -c 'import lerobot, sys; print(f"{sys.argv[1]}: Python {sys.version.split()[0]}, LeRobot {lerobot.__version__}")' \
   "$venv"

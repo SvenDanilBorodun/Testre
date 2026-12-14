@@ -173,6 +173,8 @@ SYNC_UNCHECKED = 'unchecked'
 # How often a Start that waits for this dataset's upload (or for its sync
 # download) looks again (= daten.contract.START_UPLOAD_POLL_S, lockstep-tested).
 START_UPLOAD_POLL_S = 0.5
+# The largest value of TaskInfo's uint16 fields (num_episodes, episode_time_s).
+UINT16_MAX = 65535
 _HEAD_SHA = re.compile(r'^[0-9a-f]{40}$')
 # upload_huggingface_repo's „no expectation given“: the guarded upload then
 # decides at upload time (§E2 step 3). Never passed on to hub_sync.
@@ -1671,9 +1673,8 @@ class DataManager:
                 # v2.5.0: always decode to RGB ndarray. streaming_encoding=True
                 # bounds in-RAM growth at the encoder boundary, so the v2.4
                 # JpegFrame compressed-bytes optimization is no longer needed.
-                # cv_bridge handles the BGR→RGB swap in-decoder when we ask
-                # for rgb8, saving one full-frame allocation + memcpy per
-                # camera per tick.
+                # The converter answers RGB when asked for rgb8 (one BGR→RGB
+                # swap after the decode, spec C C4-05).
                 camera_data[key] = self.data_converter.compressed_image2cvmat(
                     value, desired_encoding='rgb8')
             stale = self._check_stale_cameras(camera_data)
@@ -2529,9 +2530,14 @@ class DataManager:
         return self._task_info
 
     def _init_task_limits(self):
+        # A task without exactly one instruction (every Cloud-Inferenz start
+        # without one: the page drops a blank instruction) gets no episode
+        # limit: the largest value of the two uint16 fields of TaskInfo. Its
+        # 1_000_000 was cut to 16960 on the wire, and the native runtime
+        # refuses it, which ended such a start (spec C, C4-05).
         if not self._single_task:
-            self._task_info.num_episodes = 1_000_000
-            self._task_info.episode_time_s = 1_000_000
+            self._task_info.num_episodes = UINT16_MAX
+            self._task_info.episode_time_s = UINT16_MAX
 
     # Namespaces the rig's own HF token may write to (its account; R-10: no orgs).
     # Cached at CLASS level because it is a property of the RIG's token, not of

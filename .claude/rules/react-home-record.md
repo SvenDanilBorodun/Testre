@@ -48,7 +48,6 @@ paths:
   - "robotis_ai_setup/gui/app/gui_app.py"
   - "robotis_ai_setup/gui/app/wsl_bridge.py"
   - "robotis_ai_setup/pi_agent/constants.py"
-  - "robotis_ai_setup/pi_agent/docker_manager.py"
   - "robotis_ai_setup/tests/test_record_r5_lockstep.py"
 ---
 

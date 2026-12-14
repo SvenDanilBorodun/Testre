@@ -157,9 +157,9 @@ drives the arm there, tells you joint 2's gravity torque and, for a clear start 
 the 0.15 N·m threshold plus `RECORD_BAND_NM` 0.05), which way the driver expects it to fall, and waits. A start
 nearer zero has no expected direction: its fall is only recorded, and those records set the real threshold
 (owner decision 2026-12-14, „Record, don't judge"; with the CAD masses all three starts are clear: +0.244,
-−0.982 and +1.264 N·m). Start the 60 fps video, put a hand **near, not on** the arm, nobody beside its fall
-direction (for a recorded start, nobody beside it on either side), press Enter: the torque goes off and
-the fall is recorded. Answer whether it touched the tower kit, lay the arm forward on the table, press Enter
+−0.982 and +1.264 N·m, re-derived after the C0 scale reading). Start the 60 fps video, put a hand
+**near, not on** the arm, nobody beside its fall direction (for a recorded start, nobody beside it on either
+side), press Enter: the torque goes off and the fall is recorded. Answer whether it touched the tower kit, lay the arm forward on the table, press Enter
 for the next one. `--part hold` or `--part fall` runs only one half. Proposed bars: servo 3 ≤ 1.5 A,
 servos 2–4 ≤ 60 °C, no overload or over-current flag, no unexpected Torque_Enable 0 over the 2 hours; the
 fall has no bar (you read it before signing off the idle torque-off). Keep the video with the record's id.

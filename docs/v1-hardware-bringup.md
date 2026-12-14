@@ -105,7 +105,9 @@ from the CAD weight calculation, pending the C0 scale reading — the export's m
 watch its load and temperature over a lesson (RG-H1). From this HOME a limp arm tips FORWARD
 (+0.244 N m on joint 2, 1.6 times the 0.15 N m threshold, same source). RG-FALL judges only such
 clear starts (|τ₂| ≥ 0.20 N m); a start below that — standing, the folded zero pose, the former
-upright HOME — is recorded, not judged (owner decision 2026-12-14, „Record, don't judge").
+upright HOME — is recorded, not judged (owner decision 2026-12-14, „Record, don't judge"). After
+the C0 scale reading the torques and both lists are re-derived from the corrected masses; a HOME
+below 0.20 N m is the owner's decision (`docs/KNOWN-ISSUES.md`).
 
 - The glide is REFUSED (arm stays torqued where it is, German `[FEHLER]`) when the straight
   joint-space line would drive a link under the table; about 29 of 1200 sampled limp-collapse

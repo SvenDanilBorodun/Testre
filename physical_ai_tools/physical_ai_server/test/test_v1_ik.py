@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import ast
 import hashlib
+import json
 import math
 import random
 import struct
@@ -152,16 +153,48 @@ def _cad_inertials():
     return ast.literal_eval(tables[0])
 
 
-def test_the_cad_table_weighs_what_the_calculation_weighs():
-    """The table's totals are the CAD weight calculation's own, the numbers the
-    owner's scale reading (C0) checks: links 1–5 693.3 g and the whole arm
-    850.3 g (705.3 g and 862.3 g as modelled, less the 12.0 g of the 20 × 20
-    profile at 126 mm), to the table's rounding. A row that moves no gravity
-    torque (the base, link1) is held here."""
-    table = _cad_inertials()
-    moving = sum(table[name][0] for name in table if name != 'base_link')
-    assert moving == pytest.approx(0.6933, abs=0.0005)
-    assert moving + table['base_link'][0] == pytest.approx(0.8503, abs=0.0005)
+def test_the_cad_table_is_its_parts_summed():
+    """``CAD_INERTIALS`` is ``tools/data/v1_cad_parts.json`` summed per URDF
+    link: the mass the sum of the link's parts rounded to 0.1 g, the centre of
+    mass their mass-weighted mean rounded to 0.01 mm. A per-part reading (a
+    weighed part, the profile's length, a steel horn) is an edit of that table
+    and of CAD_INERTIALS; a mismatch prints the whole table to paste."""
+    parts = json.loads((_ASSET.parents[3] / 'tools' / 'data' / 'v1_cad_parts.json')
+                       .read_text(encoding='utf-8'))['parts']
+    sums = {}
+    for part in parts:
+        mass, moment = sums.get(part['link'], (0.0, (0.0, 0.0, 0.0)))
+        sums[part['link']] = (mass + part['mass_kg'],
+                              tuple(s + part['mass_kg'] * c for s, c in zip(moment, part['com_m'])))
+    derived = {link: (round(mass, 4), tuple(round(s / mass, 5) + 0.0 for s in moment))
+               for link, (mass, moment) in sums.items()}
+    table = {link: (mass, tuple(com)) for link, (mass, com) in _cad_inertials().items()}
+    assert derived == table, 'CAD_INERTIALS is not its parts summed; the parts say:\n' + '\n'.join(
+        f'    {link!r}: {row!r},' for link, row in derived.items())
+
+
+def test_every_shipped_inertia_tensor_is_physical():
+    """Each link's inertia tensor (the export's, scaled by the CAD mass over
+    the export's: an approximation nothing reads today) is positive definite,
+    its principal moments satisfy the triangle inequality, and its radius of
+    gyration about the centre of mass, sqrt(trace / 2m), is no larger than the
+    link mesh's farthest vertex from that centre: no mass lies farther out than
+    the part."""
+    for link in ET.parse(_URDF).getroot().findall('link'):
+        inertial = link.find('inertial')
+        mass = float(inertial.find('mass').get('value'))
+        com = np.array([float(v) for v in inertial.find('origin').get('xyz').split()])
+        a = {k: float(v) for k, v in inertial.find('inertia').attrib.items()}
+        tensor = np.array([[a['ixx'], a['ixy'], a['ixz']], [a['ixy'], a['iyy'], a['iyz']],
+                           [a['ixz'], a['iyz'], a['izz']]])
+        moments = np.linalg.eigvalsh(tensor)
+        assert moments[0] > 0.0, link.get('name')
+        assert moments[0] + moments[1] >= moments[2], link.get('name')
+        visual = link.find('visual')
+        assert visual.find('origin').get('xyz') == '0 0 0' and visual.find('origin').get('rpy') == '0 0 0'
+        mesh = _load_stl(_ASSET / visual.find('geometry/mesh').get('filename').removeprefix('./'))
+        reach = float(np.linalg.norm(mesh - com, axis=1).max())
+        assert math.sqrt(np.trace(tensor) / (2.0 * mass)) <= reach, link.get('name')
 
 
 def test_every_shipped_inertial_is_the_generators_cad_table():

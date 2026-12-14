@@ -451,6 +451,14 @@ class WhereALimpArmFalls(unittest.TestCase):
                 self.assertAlmostEqual(torques(q)[0], tau2, delta=0.001)
                 self.assertEqual(fall(q), direction)
 
+    def test_home_tips_forward_clear_of_the_record_band(self):
+        """D49's forward-tipping HOME and RG-FALL's HOME blocker rest on HOME being a JUDGED start: τ_2 at least the
+        threshold plus the owner's 0.05 N·m record band (the bench's RECORD_BAND_NM). A corrected mass reading that
+        takes it below is the owner's decision, not a test to re-pin."""
+        tau2 = _api('limp_gravity_torques')(HOME)[0]
+        self.assertGreaterEqual(tau2, _api('LIMP_FALL_THRESHOLD_NM') + 0.05,
+                                f"HOME's τ_2 is {tau2:+.4f} N·m: below 0.20 N·m the owner decides HOME (D49) and RG-FALL")
+
     def test_the_threshold_is_0_15_n_m_either_way(self):
         torques = _api('limp_gravity_torques')
         fall = _api('limp_fall_direction')
@@ -472,14 +480,16 @@ class WhereALimpArmFalls(unittest.TestCase):
             self.assertEqual(fall(bad), 'unknown')
 
     def test_the_masses_are_the_urdfs(self):
+        """Every row equals the URDF's lump to 1e-12. A corrected reading moves several rows at once, so a mismatch
+        names every differing row and prints the whole table to paste."""
         table = _api('V1_LINK_MASSES')
         expected = _urdf_link_masses()
         self.assertEqual([row[0] for row in table], [1, 2, 3, 4, 5])
-        for (f, m, c), (ef, em, ec) in zip(table, expected):
-            self.assertEqual(f, ef)
-            self.assertAlmostEqual(m, em, delta=1e-12, msg=f'the URDF says ({ef}, {em!r}, {ec!r})')
-            for a, b in zip(c, ec):
-                self.assertAlmostEqual(a, b, delta=1e-12, msg=f'the URDF says ({ef}, {em!r}, {ec!r})')
+        self.assertEqual([row[0] for row in expected], [1, 2, 3, 4, 5])
+        differ = [f for (f, m, c), (_f, em, ec) in zip(table, expected)
+                  if abs(m - em) > 1e-12 or any(abs(a - b) > 1e-12 for a, b in zip(c, ec))]
+        self.assertEqual(differ, [], 'V1_LINK_MASSES differs from the URDF in rows %s; the URDF says:\n%s'
+                         % (differ, '\n'.join(f'    {row!r},' for row in expected)))
 
 
 class _Clock:

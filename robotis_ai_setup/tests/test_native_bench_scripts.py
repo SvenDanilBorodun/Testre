@@ -130,45 +130,65 @@ class PosesAreTheirSources(unittest.TestCase):
 class TheFallNearTheThresholdIsRecorded(_Session):
     """Owner decision 2026-12-14, „Record, don't judge": a fall start whose joint-2 gravity torque lies within
     RECORD_BAND_NM of the limp-fall threshold, or below it (|τ_2| < 0.20 N·m), carries no expected direction;
-    only a clear start keeps the driver's. The torques are the CAD masses', pending the C0 scale reading."""
+    only a clear start keeps the driver's. Every expectation here is derived from the driver's own τ_2 and the
+    owner's band, never pinned per pose, so a corrected mass reading (C0) re-derives them by itself; the torques
+    the documents quote are pinned in test_feetech_tower_check.py."""
 
-    POSES = {   # (arm joints, τ_2 N·m, judged)
-        "D49's HOME": ((0.0, 0.64, 0.64, 0.0, 0.0), 0.244, True),
-        "the observation pose": ((0.0, 0.10, 2.20, -1.61, 0.0), -0.982, True),
-        "the bench's far reach": (bench_arm.FAR_REACH_ARM_RAD, 1.264, True),
-        "lying forward": ((0.0, 2.6, 0.3, 0.0, 0.0), 0.227, True),
-        "the former upright HOME": ((0.0, 0.64, 1.48, 0.90, 0.0), -0.165, False),
-        "standing": ((0.0, 1.5708, 0.0, 0.0, 0.0), 0.146, False),
-        "the folded zero": ((0.0, 0.0, 0.0, 0.0, 0.0), 0.006, False),
+    POSES = {   # the documented fall starts (arm joints)
+        "D49's HOME": (0.0, 0.64, 0.64, 0.0, 0.0),
+        "the observation pose": (0.0, 0.10, 2.20, -1.61, 0.0),
+        "the bench's far reach": bench_arm.FAR_REACH_ARM_RAD,
+        "lying forward": (0.0, 2.6, 0.3, 0.0, 0.0),
+        "the former upright HOME": (0.0, 0.64, 1.48, 0.90, 0.0),
+        "standing": (0.0, 1.5708, 0.0, 0.0, 0.0),
+        "the folded zero": (0.0, 0.0, 0.0, 0.0, 0.0),
     }
+    # joint 2 at HOME's 0.64, joint 3 from HOME's 0.64 to 1.80 rad: τ_2 falls continuously through the band, so
+    # a recorded start exists whatever the masses; the far reach and the observation pose stay clearly judged
+    SWEEP = tuple((0.0, 0.64, i / 100, 0.0, 0.0) for i in range(64, 181))
+    BAND_EDGE_NM = 0.20   # the owner's: the 0.15 N·m threshold plus 0.05
+
+    @staticmethod
+    def _driver_says(joints):
+        geometry = driver_ast.load_geometry()
+        return geometry.limp_gravity_torques(list(joints))[0], geometry.limp_fall_direction(list(joints))
 
     def test_the_band_is_the_owners(self):
         self.assertEqual(rg.RECORD_BAND_NM, 0.05)
         self.assertEqual(driver_ast.load_geometry().LIMP_FALL_THRESHOLD_NM, 0.15)
 
-    def test_every_documented_pose(self):
+    def test_every_documented_pose_and_the_sweep(self):
         arm = self.arm(self.sim_arm())
-        for name, (joints, tau2, judged) in self.POSES.items():
+        seen = set()
+        starts = list(self.POSES.items()) + [(f"sweep joint 3 = {q[2]}", q) for q in self.SWEEP]
+        for name, joints in starts:
             with self.subTest(pose=name):
+                tau2, fall = self._driver_says(joints)
+                judged = abs(tau2) >= self.BAND_EDGE_NM
                 got = rg.fall_expectation(arm, list(joints) + [bench_arm.CLAW_OPEN_RAD])
-                self.assertAlmostEqual(got["tau2_nm"], tau2, delta=0.001)
+                self.assertAlmostEqual(got["tau2_nm"], tau2, delta=1e-4)
+                self.assertEqual(got["published_fall"], fall)
                 self.assertIs(got["judged"], judged)
-                self.assertEqual(got["expected_fall"], got["published_fall"] if judged else None)
+                self.assertEqual(got["expected_fall"], fall if judged else None)
+                seen.add((got["judged"], got["expected_fall"]))
+        self.assertLessEqual({(True, "forward"), (True, "back"), (False, None)}, seen)
         self.assertEqual(rg.fall_expectation(arm, None),
                          {"tau2_nm": None, "published_fall": "unknown", "judged": False, "expected_fall": None})
 
     def test_a_start_inside_the_band_is_recorded_and_asked_without_a_direction(self):
         arm = self.arm(self.sim_arm())
         prompts = []
-        upright = self.POSES["the former upright HOME"][0] + (bench_arm.CLAW_OPEN_RAD,)
-        with mock.patch.object(rg, "FALL_STARTS", (("upright", upright),)), self.quiet():
+        inside = min(self.SWEEP, key=lambda q: abs(self._driver_says(q)[0]))
+        self.assertLess(abs(self._driver_says(inside)[0]), self.BAND_EDGE_NM)
+        with mock.patch.object(rg, "FALL_STARTS", (("inside", inside + (bench_arm.CLAW_OPEN_RAD,)),)), self.quiet():
             out = rg.falls(arm, lambda q: prompts.append(q) or "n", lambda _t: None, {})
-        fall = out["upright"]
+        fall = out["inside"]
         self.assertNotIn("refused", fall, fall)
         self.assertIs(fall["judged"], False)
         self.assertIsNone(fall["expected_fall"])
-        self.assertEqual(fall["published_fall"], "back", "the driver still publishes its direction")
-        asked = [q for q in prompts if q.startswith("upright:")]
+        self.assertEqual(fall["published_fall"], self._driver_says(fall["start_rad"][:5])[1],
+                         "the driver still publishes its direction")
+        asked = [q for q in prompts if q.startswith("inside:")]
         self.assertEqual(len(asked), 1, prompts)
         self.assertIn("no expected direction", asked[0])
         self.assertNotIn("expects", asked[0])
@@ -200,7 +220,9 @@ class RgH1(_Session):
                 self.assertIn(fall["published_fall"], ("forward", "back", "unknown"))
                 self.assertIs(fall["judged"], abs(fall["tau2_nm"]) >= 0.20)
                 self.assertEqual(fall["expected_fall"], fall["published_fall"] if fall["judged"] else None)
-        self.assertEqual(summary["fall"]["home"]["expected_fall"], "forward", "a limp V1 at D49's HOME tips forward")
+        self.assertEqual(summary["fall"]["home"]["expected_fall"], "forward",
+                         "a limp V1 at D49's HOME tips forward, a judged start: if a corrected mass reading took "
+                         "HOME's τ_2 below 0.20 N·m, the owner decides HOME and RG-FALL")
         self.assertEqual(summary["fall"]["observation"]["expected_fall"], "back")
         self.assertEqual(doc["parameters"]["fall_record_band_nm"], 0.05)
         raw = {f["path"] for f in doc["raw_files"]}

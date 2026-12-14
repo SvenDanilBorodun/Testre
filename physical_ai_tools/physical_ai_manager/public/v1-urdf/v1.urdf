@@ -13,8 +13,9 @@
      exported joint-1 servo + top cover; the old Base_part-1 body and the adapter PCB are dropped. RL_joint/LF_joint are kept as
      exported (0 = closed, + = open) - no axis flip; LF <mimic> multiplier -1 -> -0.947368 (-18/19: the
      18T/19T claw gears, pivots 18.501 mm apart); (6) every link's mass and inertial origin = the CAD
-     weight calculation of 2026-12-14 (pending the owner's scale reading), the inertia tensors the
-     export's. Non-semantic: CRLF -> LF,
+     weight calculation of 2026-12-14 (pending the owner's scale reading), each inertia tensor the
+     export's scaled by the mass ratio: an approximation, not taken about the CAD centre of mass, that
+     nothing reads today. Non-semantic: CRLF -> LF,
      this comment, meshes decimated by vertex clustering (mean representative: bounding boxes
      can only shrink). -->
 <robot
@@ -28,12 +29,12 @@
       <mass
         value="0.1571" />
       <inertia
-        ixx="0.00045421"
-        ixy="-1.0237E-08"
-        ixz="-8.3366E-06"
-        iyy="0.0002586"
-        iyz="1.1427E-08"
-        izz="0.0006507" />
+        ixx="0.00016030821126887128"
+        ixy="-3.613031766714593e-09"
+        ixz="-2.9423073777857655e-06"
+        iyy="9.12699047447879e-05"
+        iyz="4.033028621495327e-09"
+        izz="0.00022965710370237237" />
     </inertial>
     <visual>
       <origin
@@ -68,12 +69,12 @@
       <mass
         value="0.097" />
       <inertia
-        ixx="5.37596457006806E-05"
-        ixy="1.15634872323792E-08"
-        ixz="8.89636429935959E-07"
-        iyy="6.15364398895233E-05"
-        iyz="1.01571588802073E-08"
-        izz="3.40897973490248E-05" />
+        ixx="2.0603450617638983e-05"
+        ixy="4.431720764800493e-09"
+        ixz="3.40954260634313e-07"
+        iyy="2.3583916596255616e-05"
+        iyz="3.892743686761593e-09"
+        izz="1.3064956941058503e-05" />
     </inertial>
     <visual>
       <origin
@@ -126,12 +127,12 @@
       <mass
         value="0.2203" />
       <inertia
-        ixx="9.43575020400644E-05"
-        ixy="-1.07729891303799E-06"
-        ixz="3.54457447179401E-07"
-        iyy="0.000144660602674154"
-        iyz="7.91513884091311E-07"
-        izz="0.000154046503149029" />
+        ixx="5.353307930998218e-05"
+        ixy="-6.111981231522326e-07"
+        ixz="2.010989928899536e-07"
+        iyy="8.207219721328712e-05"
+        iyz="4.4905995406725454e-07"
+        izz="8.739722324358345e-05" />
     </inertial>
     <visual>
       <origin
@@ -179,17 +180,17 @@
     name="link3">
     <inertial>
       <origin
-        xyz="0.0 0.1226 -0.0046"
+        xyz="0.0 0.12255 -0.00457"
         rpy="0 0 0" />
       <mass
         value="0.1714" />
       <inertia
-        ixx="0.000124959367220273"
-        ixy="1.01572860248352E-08"
-        ixz="1.1563498380464E-08"
-        iyy="4.52351362861378E-05"
-        iyz="9.63176684011021E-07"
-        izz="0.000113659157179064" />
+        ixx="6.746984815047192e-05"
+        ixy="5.484267093866645e-09"
+        ixz="6.243529374175311e-09"
+        iyy="2.4424001530927022e-05"
+        iyz="5.200521262063149e-07"
+        izz="6.13684771807803e-05" />
     </inertial>
     <visual>
       <origin
@@ -242,12 +243,12 @@
       <mass
         value="0.0792" />
       <inertia
-        ixx="3.5759321999787E-05"
-        ixy="-1.14920461583235E-06"
-        ixz="-3.33702370282827E-08"
-        iyy="5.70428775455445E-05"
-        iyz="-1.74242800392937E-07"
-        izz="6.20268173564167E-05" />
+        ixx="1.106020364359623e-05"
+        ixy="-3.554440176282501e-07"
+        ixz="-1.0321269994159301e-08"
+        iyy="1.764311532736003e-05"
+        iyz="-5.3892544601037214e-08"
+        izz="1.9184626356456205e-05" />
     </inertial>
     <visual>
       <origin
@@ -295,17 +296,17 @@
     name="link5">
     <inertial>
       <origin
-        xyz="0.0 0.0 -0.00191"
+        xyz="0.0 0.0 -0.0019"
         rpy="0 0 0" />
       <mass
         value="0.002" />
       <inertia
-        ixx="4.67240251871523E-08"
-        ixy="2.88093762370086E-19"
-        ixz="5.96587412804267E-18"
-        iyy="4.67240251853872E-08"
-        iyz="-3.73158292699469E-19"
-        izz="8.85697744469519E-08" />
+        ixx="4.56945951668613e-08"
+        ixy="2.8174644176886573e-19"
+        ixz="5.8344331851854345e-18"
+        iyy="4.5694595165135095e-08"
+        iyz="-3.649368189012099e-19"
+        izz="8.661839323908529e-08" />
     </inertial>
     <visual>
       <origin
@@ -358,12 +359,12 @@
       <mass
         value="0.0868" />
       <inertia
-        ixx="5.65396011394828E-05"
-        ixy="-6.51264509757904E-07"
-        ixz="-4.50895635522001E-08"
-        iyy="3.64554165046407E-05"
-        iyz="-4.69621026189821E-07"
-        izz="6.6498166814012E-05" />
+        ixx="1.863515687716743e-05"
+        ixy="-2.1465337680627822e-07"
+        ixz="-1.4861284363244196e-08"
+        iyy="1.2015514646283063e-05"
+        iyz="-1.5478463447723789e-07"
+        izz="2.1917448047892228e-05" />
     </inertial>
     <visual>
       <origin
@@ -411,12 +412,12 @@
       <mass
         value="0.0205" />
       <inertia
-        ixx="4.63473069895793E-06"
-        ixy="-3.6168580053677E-07"
-        ixz="-3.40974021838075E-09"
-        iyy="1.26845954631297E-06"
-        iyz="3.7735520663409E-08"
-        izz="4.83830755124944E-06" />
+        ixx="4.1539287028050916e-06"
+        ixy="-3.241649031700005e-07"
+        ixz="-3.0560174219885704e-09"
+        iyy="1.1368709122541402e-06"
+        iyz="3.3820878187005125e-08"
+        izz="4.3363867105919405e-06" />
     </inertial>
     <visual>
       <origin
@@ -469,12 +470,12 @@
       <mass
         value="0.016" />
       <inertia
-        ixx="4.49456158750242E-06"
-        ixy="3.68689376245847E-07"
-        ixz="-9.90289171157234E-10"
-        iyy="1.19679714492156E-06"
-        iyz="7.51779506423962E-09"
-        izz="4.57772515419987E-06" />
+        ixx="3.837188672530017e-06"
+        ixy="3.147650044770824e-07"
+        ixz="-8.454498433528546e-10"
+        iyy="1.0217540372744536e-06"
+        iyz="6.418245139440269e-09"
+        izz="3.908188766729634e-06" />
     </inertial>
     <visual>
       <origin

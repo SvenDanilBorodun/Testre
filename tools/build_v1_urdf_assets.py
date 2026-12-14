@@ -22,18 +22,20 @@ KEEP_BOUNDS_M = (  # joint-1 STS3215, top cover (export base frame, m)
 # Every link's mass (kg) and centre of mass (m, in the link's own frame at q = 0, which is the CAD pose;
 # base_link in the re-origined frame) from the CAD weight calculation of 2026-12-14: Fusion 360 volumes,
 # the printed parts re-sliced with the owner's profile, datasheet servo and profile masses, cable and
-# fastener allowances. PENDING the owner's scale reading (session C0): a corrected reading is an edit of
-# this table and a re-run. The export's own masses counted each servo at about 235 g (steel density).
-# link3 carries the 20 x 20 profile at 126 mm: the CAD's 150 mm runs into the elbow servo (171.4 g
-# instead of 183.4 g). The claw group is split as the URDF splits it (link5 = horn 5, end_effector, one
-# row per blade in its own frame). The inertia tensors stay the export's: the calculation has none.
+# fastener allowances. It is tools/data/v1_cad_parts.json summed per link (test_v1_ik.py holds the two
+# equal). PENDING the owner's scale reading (session C0): a corrected reading is an edit of the parts
+# table and of this one, and a re-run. The export's own masses counted each servo at about 235 g (steel
+# density). link3 carries the 20 x 20 profile at 126 mm: the CAD's 150 mm runs into the elbow servo
+# (171.4 g instead of 183.4 g). The claw group is split as the URDF splits it (link5 = horn 5,
+# end_effector, one row per blade in its own frame). The calculation has no inertia tensors: each link
+# keeps the export's, scaled by the mass ratio (set_inertials).
 CAD_INERTIALS = {
     'base_link': (0.1571, (0.00497, -0.00002, 0.01951)),
     'link1': (0.097, (0.00119, 0.0, 0.02441)),
     'link2': (0.2203, (0.10486, -0.00717, -0.00018)),
-    'link3': (0.1714, (0.0, 0.1226, -0.0046)),
+    'link3': (0.1714, (0.0, 0.12255, -0.00457)),
     'link4': (0.0792, (0.00948, 0.04356, 0.00018)),
-    'link5': (0.002, (0.0, 0.0, -0.00191)),
+    'link5': (0.002, (0.0, 0.0, -0.0019)),
     'end_effector': (0.0868, (0.00626, 0.00312, 0.02059)),
     'right_finger': (0.0205, (0.00041, -0.0257, -0.02025)),
     'left_finger': (0.016, (-0.00042, -0.03151, -0.01985)),
@@ -144,14 +146,19 @@ HEADER = '''<!-- EduBotics in-repo copy of the V1 (5dof_assembly_urdf2, SolidWor
      exported joint-1 servo + top cover; the old Base_part-1 body and the adapter PCB are dropped. RL_joint/LF_joint are kept as
      exported (0 = closed, + = open) - no axis flip; LF <mimic> multiplier -1 -> -0.947368 (-18/19: the
      18T/19T claw gears, pivots 18.501 mm apart); (6) every link's mass and inertial origin = the CAD
-     weight calculation of 2026-12-14 (pending the owner's scale reading), the inertia tensors the
-     export's. Non-semantic: CRLF -> LF,
+     weight calculation of 2026-12-14 (pending the owner's scale reading), each inertia tensor the
+     export's scaled by the mass ratio: an approximation, not taken about the CAD centre of mass, that
+     nothing reads today. Non-semantic: CRLF -> LF,
      this comment, meshes decimated by vertex clustering (mean representative: bounding boxes
      can only shrink). -->
 '''
 
+TENSOR = ('ixx', 'ixy', 'ixz', 'iyy', 'iyz', 'izz')
+
 def set_inertials(t):
-    """Each link's inertial origin xyz and mass -> CAD_INERTIALS (assert-once per link; the tensor is kept)."""
+    """Each link's inertial origin xyz and mass -> CAD_INERTIALS, and its inertia tensor scaled by the CAD mass
+    over the export's: an approximation (the export's mass distribution, not taken about the CAD centre of mass)
+    that nothing reads today. Assert-once per link."""
     for link, (mass, com) in CAD_INERTIALS.items():
         head = f'<link\n    name="{link}">\n    <inertial>\n      <origin\n        xyz="'
         mid = '"\n        rpy="0 0 0" />\n      <mass\n        value="'
@@ -160,7 +167,16 @@ def set_inertials(t):
         stop = t.index('"', start)
         assert t.startswith(mid, stop), link
         end = t.index('"', stop + len(mid))
-        t = t[:start] + ' '.join(repr(v) for v in com) + mid + repr(mass) + t[end:]
+        ratio = mass / float(t[stop + len(mid):end])
+        out = [t[:start], ' '.join(repr(v) for v in com), mid, repr(mass)]
+        for key in TENSOR:
+            sep = '" />\n      <inertia\n        ixx="' if key == 'ixx' else f'"\n        {key}="'
+            assert t.startswith(sep, end), (link, key)
+            value = end + len(sep)
+            end = t.index('"', value)
+            out += [sep, repr(float(t[value:end]) * ratio)]
+        assert t.startswith('" />\n    </inertial>', end), link
+        t = ''.join(out) + t[end:]
     assert t.count('<inertial>') == len(CAD_INERTIALS), t.count('<inertial>')
     return t
 

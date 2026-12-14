@@ -8,9 +8,11 @@ Spec C keeps that logic where it is: a native package imports these files from t
 moves them with ``git mv``, and then only this table changes. C4-02 lists the arm-container files whose ROS
 names the wire inventory (``native/tests/test_wire_inventory.py``) derives, the names React uses that the arm
 and camera side serve; C4-04's surface scan reads the same table, and C4-04, C4-05 and C4-10 extend it. C4-03
-adds the interface definitions the engine builds its message classes from (``INTERFACES``). The V1 driver node
-is spec B's reference file: it comes from ``native/protocol/reference_paths.py``, the one module that may name
-it. Every path is repo-relative with forward slashes; ``abspath`` resolves it against this checkout.
+adds the interface definitions the engine builds its message classes from (``INTERFACES``). C4-05 adds the server
+package the robot tier runs (``ROBOT_TIER_PATHS``, the directories ``edubotics_robot.bootstrap.install()`` puts on
+``sys.path``) and the launch's parameter files (``SERVER_CONFIG``). The V1 driver node and the server package are
+named by spec B's ``native/protocol/reference_paths.py``, the one module that may name today's files. Every path
+is repo-relative with forward slashes; ``abspath`` resolves it against this checkout.
 """
 
 from __future__ import annotations
@@ -49,6 +51,14 @@ ARM_CONTAINER_FILES = {
 
 # The directory holding the interface package's msg/ and srv/ definitions (edubotics_idl builds from it).
 INTERFACES = "physical_ai_tools/physical_ai_interfaces"
+
+# The server package's parent: ``import physical_ai_server`` resolves there. Its config/*.yaml, sorted, are the
+# parameter files the launch hands the node (``physical_ai_server.launch.py``).
+SERVER_PACKAGE_PARENT = _REFERENCE.SERVER_PACKAGE_PARENT
+SERVER_CONFIG = SERVER_PACKAGE_PARENT + "/config"
+
+# The directories the robot tier imports from, in import order (C4-09 and C4-10 add theirs).
+ROBOT_TIER_PATHS = (SERVER_PACKAGE_PARENT,)
 
 
 def abspath(rel: str) -> str:

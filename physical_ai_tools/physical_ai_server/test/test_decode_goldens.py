@@ -14,15 +14,17 @@ new fixture gets its golden the same way.
 
 The goldens are a TRIPWIRE, not a quality metric. They fail on any change of a single decoded pixel:
 a swapped colour order, other ``IMREAD`` flags (a reduced decode, or an EXIF orientation applied: the
-robot's ``cv_bridge`` decodes with ``IMREAD_UNCHANGED``, which ignores it, so the EXIF fixture's golden
-is the unturned picture), libjpeg's fast integer IDCT (IFAST) instead of the accurate one, or an OpenCV /
+fleet's robots decode with ``cv_bridge``'s ``IMREAD_UNCHANGED``, which ignores it, so the EXIF fixture's
+golden is the unturned picture), libjpeg's fast integer IDCT (IFAST) instead of the accurate one, or an OpenCV /
 libjpeg-turbo bump that moves pixels. They say nothing about how far the pixels moved, and the training
 video moves them much further than any decoder difference.
 
 The same goldens are checked in three places: here, ``chunk_engine.decode_jpeg_rgb`` on the OpenCV
 that runs this suite (ci.yml::python-tests pins the build the Modal image installs) and, where
 ``cv_bridge`` exists (a robot server image: DEPLOY.md §2b's pre-deploy run, a 2.41 image smoke), the
-robot's own rgb8 decode; and ``modal_inference/inference_app.py::smoke_test`` on Modal's image.
+fleet robot's own rgb8 decode; and ``modal_inference/inference_app.py::smoke_test`` on Modal's image.
+On ``main`` the recorder decodes without ``cv_bridge`` (spec C, C4-05: the cloud's flags), and
+``native/tests/test_decode_parity.py`` holds that decode to the same goldens.
 """
 
 from __future__ import annotations
@@ -150,9 +152,10 @@ def test_the_cloud_decode_makes_the_golden_pixels(name):
 
 @pytest.mark.parametrize('orientation', range(1, 9))
 def test_an_exif_orientation_never_turns_the_cloud_picture(orientation):
-    """The robot records a camera JPEG without applying its EXIF orientation (cv_bridge decodes with
-    IMREAD_UNCHANGED), so the cloud must not apply it either: every orientation decodes to the plain,
-    unturned picture. Applied, 2 to 4 would mirror or turn it and 5 to 8 would make it 480 wide (refused)."""
+    """No robot applies a camera JPEG's EXIF orientation (the fleet's cv_bridge decodes with
+    IMREAD_UNCHANGED, main's recorder with IMREAD_IGNORE_ORIENTATION), so the cloud must not apply it
+    either: every orientation decodes to the plain, unturned picture. Applied, 2 to 4 would mirror or
+    turn it and 5 to 8 would make it 480 wide (refused)."""
     want = GOLDENS['fixtures'][EXIF]
     decoded = CE.decode_jpeg_rgb(_with_orientation(orientation), 640, 480)
     assert decoded is not None and list(decoded.shape) == want['shape']

@@ -40,9 +40,11 @@ to the code:
 A span with whitespace (a command, a snippet, prose) is read only for its callee, its
 route and its path-shaped words. „The code" is every tracked text file outside
 `docs/`, `.claude/`, Markdown and this fence's own files, read without its comments
-(strip_comments), so neither the memory, its exemptions nor a comment that still echoes
-a renamed name proves a citation. A stated limit: a docstring is a string, not a comment,
-so a name spelled only in a Python docstring still counts.
+(strip_comments; Python: every comment; other languages: whole-line comments), so neither
+the memory, its exemptions nor a comment that still echoes a renamed name proves a
+citation. Stated limits: a docstring is a string, not a comment, so a name spelled only in
+a Python docstring still counts, and so does one in a comment that follows code on its line
+outside Python.
 
 A citation that legitimately resolves to nothing (a deleted file the memory names AS
 deleted, a dependency's function, a run-time file, a module-shaped SQL column) is an
@@ -335,10 +337,12 @@ class Index:
 
     @functools.cached_property
     def served(self):
-        """Every (METHOD, route) a server in the code declares: a FastAPI decorator under its
-        file's `APIRouter(prefix=…)` (a path constant read by its name), a `path == '/x'` in an
-        http.server `do_METHOD`, and a `("METHOD", "/x"` pair (the rate limiter's pinned rules).
-        Tests and fakes serve nothing."""
+        """Every (METHOD, route, behind nginx) a server in the code declares: a FastAPI decorator
+        under its file's `APIRouter(prefix=…)` (a path constant read by its name), a `path == '/x'`
+        in an http.server `do_METHOD`, and a `("METHOD", "/x"` pair (the rate limiter's pinned
+        rules). Only an http.server route is behind nginx: the configs' `location`s proxy to the
+        robot side (the Pi agent at `/api/system/`), never to the cloud API. Tests and fakes serve
+        nothing."""
         texts = {f: t for f, t in self.texts.items() if _ext(f) == 'py'
                  and not re.search(r'(?:^|/)(?:tests?/|test_|fake_)', f)}
         consts = dict(m for t in texts.values()
@@ -348,12 +352,14 @@ class Index:
             prefix = re.search(r'APIRouter\([^)]*prefix\s*=\s*[\'"]([^\'"]*)[\'"]', t)
             for method, path, const in re.findall(
                     r'@\w+\.(get|post|put|patch|delete|head|options)\(\s*(?:[\'"]([^\'"]*)[\'"]|(?:\w+\.)*(\w+))', t):
-                out.add((method.upper(), (prefix.group(1) if prefix else '') + (consts.get(const, '?') if const else path)))
-            out.update(re.findall(r'\(\s*[\'"](GET|POST|PUT|PATCH|DELETE)[\'"]\s*,\s*[\'"](/[^\'"]*)[\'"]', t))
+                route = (prefix.group(1) if prefix else '') + (consts.get(const, '?') if const else path)
+                out.add((method.upper(), route, False))
+            out.update((m, r, False) for m, r in
+                       re.findall(r'\(\s*[\'"](GET|POST|PUT|PATCH|DELETE)[\'"]\s*,\s*[\'"](/[^\'"]*)[\'"]', t))
             for handler in re.split(r'\n[ \t]*def (?=do_[A-Z]+\b)', t)[1:]:
                 method = handler[3:handler.index('(')]
                 for eq, group in re.findall(r'path\s*(?:==\s*[\'"](/[^\'"]*)[\'"]|in\s*\(([^)]*)\))', handler):
-                    out.update((method, r) for r in ([eq] if eq else re.findall(r'[\'"](/[^\'"]*)[\'"]', group)))
+                    out.update((method, r, True) for r in ([eq] if eq else re.findall(r'[\'"](/[^\'"]*)[\'"]', group)))
         return out
 
     @functools.cached_property
@@ -365,24 +371,27 @@ class Index:
     def serves(self, method, route):
         """Whether a server declares `METHOD route`, segment by segment. A route the servers spell
         literally (`/trainings/worker`) answers only its own methods; only where none does may a
-        server's `{param}` take the memory's segment (one of the memory's needs a `{param}`). A
-        leading `…` or `<x>` names the route by its tail; an nginx `location /x/` written in front
-        is the proxy's (`/api/system/…` reaches the Pi agent)."""
+        server's `{param}` take the memory's segment, a `{param}` or a value the code spells as a
+        string literal (`ACTIONS`' "ckpt-done"). A leading `…` or `<x>` names the route by its tail;
+        an nginx `location /x/` written in front is the proxy's, and reaches only a route behind
+        nginx (`/api/system/…` the Pi agent)."""
         tail = route.startswith(('…', '<x>'))
         want = [x for x in re.sub(r'^(?:…|<x>)+', '', route).split('/') if x]
         exact, loose = set(), set()
-        for m, served in self.served:
+        for m, served, behind_nginx in self.served:
             have = [x for x in served.split('/') if x]
             mine = want
             if tail:
                 have = have[len(have) - len(want):]
-            elif len(want) > len(have) and '/%s/' % '/'.join(want[:len(want) - len(have)]) in self.locations:
+            elif behind_nginx and len(want) > len(have) and \
+                    '/%s/' % '/'.join(want[:len(want) - len(have)]) in self.locations:
                 mine = want[len(want) - len(have):]
             if not mine or len(mine) != len(have):
                 continue
             if all(a == b or a.startswith('{') and b.startswith('{') for a, b in zip(mine, have)):
                 exact.add(m)
-            elif all(a == b or b.startswith('{') for a, b in zip(mine, have)):
+            elif all(a == b or b.startswith('{') and (a.startswith('{') or self.named('"%s"' % a)
+                                                       or self.named("'%s'" % a)) for a, b in zip(mine, have)):
                 loose.add(m)
         return method in (exact or loose)
 
@@ -794,7 +803,9 @@ class TheFenceCatchesAStaleCitation(unittest.TestCase):
                      'calibration/no_such_record.json', 'nosuchdir/nosuchfile.json', 'meta/<name>/no_such_record.json',
                      'physical_ai_tools/**/gui_app.py', 'POST /trainings', 'GET /trainings/worker',
                      'GET /me/no-such-route', 'POST /trainings/{id}', 'GET /nosuchproxy/me', '/api/system/cameras',
-                     '<NoSuchTag>', '<NoSuchTag prop="x">', 'datasetEditorX/hooks/useEpisodePlayer'):
+                     '<NoSuchTag>', '<NoSuchTag prop="x">', 'datasetEditorX/hooks/useEpisodePlayer',
+                     'POST …/no-such-action', 'GET /trainings/no-such-literal', 'POST /api/system/trainings/start',
+                     'GET /trainings/gui_app'):
             with self.subTest(span=span):
                 self.assertNotEqual(self.problems(span), [])
 

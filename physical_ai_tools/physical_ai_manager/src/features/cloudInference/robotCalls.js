@@ -33,6 +33,7 @@
 import ROSLIB from 'roslib';
 
 import rosConnectionManager, { isLocalRosbridgeUrl } from '../../utils/rosConnectionManager';
+import { subscribeRosTopic } from '../../hooks/useRosTopic';
 import { robotIsRemote } from '../../utils/robotLocality';
 import { cloudCopy } from '../../components/CloudInference/cloudCopy';
 import { readAgentRobotKey } from '../hfToken/robotChannel';
@@ -214,29 +215,21 @@ export function stopCloudInference() {
 
 /**
  * Subscribe to the robot's cloud state (latched + 1 Hz). Resolves to an
- * unsubscribe function; rejects when the connection cannot be made.
+ * unsubscribe function once the first attempt settled; never rejects for the
+ * link (a link that is down subscribes when it comes up).
  *
  * @param {string} rosbridgeUrl
  * @param {(state: object) => void} onState called with every VALID payload
  * @returns {Promise<() => void>}
  */
 export async function subscribeCloudState(rosbridgeUrl, onState) {
-  const ros = await rosConnectionManager.getConnection(rosbridgeUrl);
-  let live = true;
-  const topic = new ROSLIB.Topic({
-    ros,
-    name: STATE_TOPIC,
-    messageType: 'std_msgs/msg/String',
-    throttle_rate: THROTTLE_MS,
-    queue_length: 1,
-  });
-  topic.subscribe((msg) => {
-    if (!live) return;
-    const parsed = parseCloudState(msg?.data);
-    if (parsed) onState(parsed);
-  });
-  return () => {
-    live = false;
-    try { topic.unsubscribe(); } catch { /* swallow */ }
-  };
+  // hooks/useRosTopic subscribes it on the link open now and on every later one.
+  const { stop, ready } = subscribeRosTopic(rosbridgeUrl, STATE_TOPIC, 'std_msgs/msg/String',
+    { throttle_rate: THROTTLE_MS, queue_length: 1 },
+    (msg) => {
+      const parsed = parseCloudState(msg?.data);
+      if (parsed) onState(parsed);
+    });
+  await ready;
+  return stop;
 }

@@ -445,9 +445,9 @@ def profile_read_field(node):
 # What robot_profiles.py imports, none of it reading the environment or a file while the module is imported.
 PROFILE_IMPORTS = frozenset({"__future__", "json", "logging", "math", "dataclasses", "typing",
                              "physical_ai_server.workflow.ik_solver", "physical_ai_server.workflow.v1_ik"})
-# Calls that could make a profile's value depend on something other than the module's own text.
-PROFILE_UNSAFE_CALLS = frozenset({"open", "eval", "exec", "compile", "__import__", "globals", "vars", "getattr",
-                                  "setattr", "delattr", "input"})
+# Names that could make a profile's value depend on something other than the module's own text (exec, eval,
+# compile, globals and vars are refused by untouched_modules, which holds this module too).
+PROFILE_UNSAFE_NAMES = frozenset({"open", "__import__", "__builtins__", "getattr", "setattr", "delattr", "input"})
 # Ways of changing a dict in place.
 MUTATORS = frozenset({"update", "setdefault", "pop", "popitem", "clear", "__setitem__", "__delitem__"})
 # The two attributes that hold the node's robot profile.
@@ -455,8 +455,18 @@ HOLDERS = ("_arm_profile", "_resolved_profile_stash")
 _LOADED_PROFILES = []
 
 
+def _registry_read(module, node):
+    """Whether ``node`` reads ROBOT_PROFILES through its module: ``<module>.ROBOT_PROFILES`` followed by ``.get``,
+    ``.values``, ``.items``, ``.keys`` or an item read."""
+    use = module.parent.get(node)
+    return isinstance(node, ast.Attribute) and isinstance(node.ctx, ast.Load) and (
+        (isinstance(use, ast.Attribute) and use.attr in ("get", "values", "items", "keys")
+         and isinstance(module.parent.get(use), ast.Call) and module.parent[use].func is use)
+        or (isinstance(use, ast.Subscript) and use.value is node and isinstance(use.ctx, ast.Load)))
+
+
 def _registry_written(module, node):
-    """Whether ``node`` (a reference to ROBOT_PROFILES) writes it: an item set or deleted, a mutating method."""
+    """Whether ``node`` (ROBOT_PROFILES in its own module) writes it: an item set or deleted, a mutating method."""
     use = module.parent.get(node)
     return (isinstance(use, ast.Subscript) and use.value is node and not isinstance(use.ctx, ast.Load)) or (
         isinstance(use, ast.Attribute) and use.value is node and use.attr in MUTATORS)
@@ -466,7 +476,7 @@ def profile_values(module, field):
     """Every value ``field`` can carry on a robot profile of ``module`` (robot_profiles.py): ``ArmProfile``'s default
     and the field of every profile ROBOT_PROFILES holds, read by importing the module (it imports no ROS), each a
     string. Held so that the import shows every value: the module imports only PROFILE_IMPORTS, unpacks nothing into
-    a call and calls none of PROFILE_UNSAFE_CALLS; ROBOT_PROFILES is bound once and written nowhere; ``resolve``
+    a call and names none of PROFILE_UNSAFE_NAMES; ROBOT_PROFILES is bound once and written nowhere; ``resolve``
     hands out only its entries."""
     tree = module.tree
     imported = {a.name for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names} | {
@@ -476,8 +486,7 @@ def profile_values(module, field):
         if isinstance(n, ast.Call):
             assert not any(isinstance(a, ast.Starred) for a in n.args) and all(k.arg for k in n.keywords), \
                 f"robot_profiles unpacks into a call: {ast.unparse(n)[:80]}"
-            assert not (isinstance(n.func, ast.Name) and n.func.id in PROFILE_UNSAFE_CALLS), \
-                f"robot_profiles calls {ast.unparse(n.func)}"
+        assert not (isinstance(n, ast.Name) and n.id in PROFILE_UNSAFE_NAMES), f"robot_profiles names {n.id}"
     registry = [n for n in ast.walk(tree) if isinstance(n, ast.Name) and n.id == "ROBOT_PROFILES"]
     stores = [n for n in registry if not isinstance(n.ctx, ast.Load)]
     assert len(stores) == 1 and module.parent[stores[0]] in tree.body, "ROBOT_PROFILES is bound other than once"
@@ -524,7 +533,8 @@ def profile_holders_pinned(field, paths):
     subclasses and the bases the package defines for them, every assignment to ``self._arm_profile`` and its stash is
     ``robot_profiles.resolve(...)``, the stash, or a local bound only to one of those. Refused anywhere in ``paths``:
     the field written (an attribute write, its name as a string outside a profile read), a holder named as a string
-    outside a ``getattr(self, '<holder>', ...)`` read, ROBOT_PROFILES written through a module."""
+    outside a ``getattr(self, '<holder>', ...)`` read, ROBOT_PROFILES named outside robot_profiles.py other than read
+    through the module (which untouched_modules holds against every write from elsewhere)."""
     modules = [PyModule.of(path) for path in paths]
     classes = {c.name: (m, c) for m in modules for c in ast.walk(m.tree) if isinstance(c, ast.ClassDef)}
     family = {name for name, (_, c) in classes.items()
@@ -548,6 +558,7 @@ def profile_holders_pinned(field, paths):
                         _profile_source(module, func, node.value), \
                         f"{module.path.name}:{node.lineno}: {ast.unparse(node)[:90]} is not the registry's profile"
     for module in modules:
+        elsewhere = module.path != PROFILES_PY.resolve()
         for node in ast.walk(module.tree):
             parent = module.parent.get(node)
             if isinstance(node, ast.Attribute) and node.attr == field and not isinstance(node.ctx, ast.Load):
@@ -559,14 +570,18 @@ def profile_holders_pinned(field, paths):
                     isinstance(parent, ast.Call) and ast.unparse(parent.func) == "getattr" and len(parent.args) >= 2
                     and ast.unparse(parent.args[0]) == "self" and parent.args[1] is node):
                 raise AssertionError(f"{module.path.name}:{node.lineno}: {node.value} named other than read")
-            if isinstance(node, ast.Attribute) and node.attr == "ROBOT_PROFILES" and _registry_written(module, node):
-                raise AssertionError(f"{module.path.name}:{node.lineno}: ROBOT_PROFILES written")
+            if elsewhere and "ROBOT_PROFILES" in (
+                    getattr(node, "id", None), getattr(node, "attr", None), getattr(node, "name", None),
+                    getattr(node, "value", None)) and not _registry_read(module, node):
+                raise AssertionError(f"{module.path.name}:{getattr(node, 'lineno', parent.lineno)}: ROBOT_PROFILES "
+                                     f"named outside its module other than read through it")
 
 
 def profile_field_values(field):
     """Every value the robot profile's ``field`` can carry on the node: the registry's, read at run time, its holders
     in the package pinned to the registry."""
     profile_holders_pinned(field, sorted(PKG.rglob("*.py")))
+    READ_FROM.add(PROFILES_PY.resolve())   # untouched_modules holds the module against every write from elsewhere
     return profile_values(PyModule.of(PROFILES_PY), field)
 
 
@@ -586,11 +601,11 @@ def type_skeleton(statements):
     """The statements that decide a topic or a type, as source: every ``if`` that holds one (its test kept), each
     assignment to a name of DECIDING, each ``create_publisher`` as ``create_publisher(<type>, <topic>)``, control
     flow (``continue``, ``break``, ``return``, ``raise``) and any other compound or binding statement whole. Left
-    out: a call (a log line), an assignment to anything else (a callback, a counter), ``pass``."""
+    out: a call (a log line), an assignment to anything else (a callback, a counter), ``pass``; a statement that
+    publishes is kept as every ``create_publisher`` it holds."""
     def published(st):
-        calls = [n for n in ast.walk(st) if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
-                 and n.func.attr == "create_publisher"]
-        return ast.Expr(ast.Call(ast.Name("create_publisher", ast.Load()), calls[0].args[:2], [])) if calls else None
+        return [ast.Expr(ast.Call(ast.Name("create_publisher", ast.Load()), n.args[:2], [])) for n in ast.walk(st)
+                if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "create_publisher"]
 
     def kept(statements):
         out = []
@@ -603,8 +618,8 @@ def type_skeleton(statements):
                 bound = {n.id for n in ast.walk(st) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)}
                 if bound & DECIDING:
                     out.append(st)
-                elif published(st):
-                    out.append(published(st))
+                else:
+                    out += published(st)
             elif not isinstance(st, ast.Pass):
                 out.append(st)
         return out
@@ -1548,8 +1563,15 @@ def test_a_config_publisher_takes_the_type_its_branch_names(tmp_path):
     assert config_entry_types([("leader", "/leader/joint_trajectory"), ("mobile_leader", "/cmd_vel"),
                                ("follower", "/joint_states")], config_publisher_types(module)) == {
         "/leader/joint_trajectory": "trajectory_msgs/msg/JointTrajectory", "/cmd_vel": "geometry_msgs/msg/Twist"}
+    second = ("self.joint_publishers[name] = self.node.create_publisher(JointTrajectory, topic_name, "
+              "self.PUB_QOS_SIZE)\n")
     for changed in (loop.replace("'mobile' in", "'mobile' not in"), loop.replace("(Twist,", "(JointTrajectory,"),
-                    loop.replace("'leader' in", "'leader' not in"), loop + loop[loop.index("        for"):]):
+                    loop.replace("'leader' in", "'leader' not in"), loop + loop[loop.index("        for"):],
+                    loop.replace(second, "self.joint_publishers[name], self.shadow = ("
+                                 "self.node.create_publisher(JointTrajectory, topic_name, 1), "
+                                 "self.node.create_publisher(Twist, topic_name, 1))\n"),
+                    loop.replace(second, "self.joint_publishers[name] = [self.node.create_publisher(JointTrajectory, "
+                                 "topic_name, 1), self.node.create_publisher(Twist, topic_name, 1)][0]\n")):
         PyModule._cache.clear()
         with pytest.raises(AssertionError, match="init_publishers"):
             config_publisher_types(_py(tmp_path, "changed.py", changed))
@@ -1702,6 +1724,7 @@ def test_a_profile_field_is_every_value_the_registry_holds_at_run_time(tmp_path)
                                      "_C = _Make(*_ARGS)\n# Registry"),
             "import os\n" + PROFILES_FIXTURE,
             PROFILES_FIXTURE.replace("'/b/torque'", "open('/etc/torque').read()"),
+            PROFILES_FIXTURE.replace("'/b/torque'", "__builtins__['__import__']('os').environ.get('X', '/b')"),
             PROFILES_FIXTURE + "ROBOT_PROFILES['c'] = ArmProfile(profile_id='c', torque_service='/c')\n",
             PROFILES_FIXTURE + "ROBOT_PROFILES.update(c=ArmProfile(profile_id='c'))\n",
             PROFILES_FIXTURE + "ROBOT_PROFILES = dict(ROBOT_PROFILES)\n",
@@ -1748,6 +1771,12 @@ NODE_FIXTURE = (
     ("class Elsewhere:\n", "class Sub(Server):\n    def f(self, x):\n        self._arm_profile = x\n"
                             "class Elsewhere:\n"),
     ("from physical_ai_server import robot_profiles\n", "import other as robot_profiles\n"),
+    ("class Elsewhere:\n", "from physical_ai_server.robot_profiles import ROBOT_PROFILES\n"
+                            "ROBOT_PROFILES['v1_studio'] = None\nclass Elsewhere:\n"),
+    ("class Elsewhere:\n", "_registry = robot_profiles.ROBOT_PROFILES\nclass Elsewhere:\n"),
+    ("class Elsewhere:\n", "robot_profiles.ROBOT_PROFILES.update(v1_studio=None)\nclass Elsewhere:\n"),
+    ("class Elsewhere:\n", "robot_profiles.ROBOT_PROFILES['v1_studio'] = None\nclass Elsewhere:\n"),
+    ("class Elsewhere:\n", "_registry = getattr(robot_profiles, 'ROBOT_PROFILES')\nclass Elsewhere:\n"),
 ])
 def test_every_holder_of_the_robot_profile_is_pinned(tmp_path, change):
     text = NODE_FIXTURE if change is None else NODE_FIXTURE.replace(*change)
@@ -1880,3 +1909,16 @@ def test_a_namespace_member_written_after_it_is_built_is_refused(tmp_path, write
     written = _py(tmp_path, "written.py", text.format(write=write))
     with pytest.raises(Unresolvable):
         written.type_of(next(written.calls("create_subscription"))[0].args[0], "msg")
+
+
+@pytest.mark.stack
+def test_the_profile_module_is_written_nowhere(tmp_path):
+    """robot_profiles.py joins the modules untouched_modules holds: its resolve() replaced through the module fails."""
+    profile_field_values("torque_service")
+    assert PROFILES_PY.resolve() in READ_FROM
+    PyModule._cache.clear()
+    user = tmp_path / "overrides.py"
+    user.write_text("from physical_ai_server import robot_profiles\n"
+                    "robot_profiles.resolve = lambda profile_id: None\n", encoding="utf-8")
+    with pytest.raises(AssertionError, match="writes a module the inventory reads"):
+        untouched_modules([user], READ_FROM, set())

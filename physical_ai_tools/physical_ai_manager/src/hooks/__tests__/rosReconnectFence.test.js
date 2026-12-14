@@ -72,6 +72,20 @@ function walk(node, parent, visit) {
   });
 }
 
+// The relative imports of `source` (the module `rel` under src) that resolve outside src, data (`.json`) aside:
+// Vite builds such a module too, and this fence would not read it.
+function importsFromOutside(rel, source) {
+  const found = [];
+  walk(espree.parse(source, OPTIONS), null, (node) => {
+    const spec = node.source && node.source.type === 'Literal' ? node.source.value : null;
+    if (typeof spec === 'string' && spec.startsWith('.') && !spec.endsWith('.json')
+        && /^\.\.(\/|$)/.test(path.posix.normalize(path.posix.join(path.posix.dirname(rel), spec)))) {
+      found.push(`${rel}: ${spec}`);
+    }
+  });
+  return found;
+}
+
 // The package and any module inside it (`roslib/src/core/Topic`).
 const isRoslib = (node) => node && node.type === 'Literal' && typeof node.value === 'string'
   && /^roslib(\/|$)/.test(node.value);
@@ -223,6 +237,22 @@ describe('the fence reads every code file under src', () => {
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe('the fence reads every module the app builds', () => {
+  it.each([
+    ["import { probe } from '../../shared/probe';\n"],
+    ["export const z = () => import('../../shared/probe');\n"],
+    ["export { probe } from '../../shared/probe';\n"],
+  ])('a module imported from outside src fails the scan: %s', (source) => {
+    expect(importsFromOutside('hooks/x.js', source)).not.toEqual([]);
+  });
+
+  it('data from outside src is no module, and no file of the app imports code from there', () => {
+    expect(importsFromOutside('components/x.js', "import pkg from '../../package.json';\n")).toEqual([]);
+    expect(importsFromOutside('hooks/x.js', "import { probe } from '../shared/probe';\n")).toEqual([]);
+    expect(FILES.flatMap((f) => importsFromOutside(f.rel, f.source))).toEqual([]);
   });
 });
 

@@ -39,7 +39,8 @@
 //     roslib operation the inventory does not read (ROS_OPERATIONS: a raw `callOnConnection`, the rosapi
 //     helpers, `ros.Topic(…)`, a `.constructor`, the `.socket`), on whatever object;
 //   * outside utils/rosConnectionManager.js, a `WebSocket` and an object literal whose `op` is one of rosbridge's;
-//   * a code file under src this reader does not parse (.mjs, .cjs, .ts, .tsx, .mts, .cts): Vite builds them too.
+//   * a code file under src this reader does not parse (.mjs, .cjs, .ts, .tsx, .mts, .cts), or a module imported
+//     from outside src (data, `.json`, aside): Vite builds them too.
 // Six positions carry a value the robot answers at run time; each is named in RUNTIME_SITES, resolved to what
 // it can carry (the robot's camera list, the manifest's `camera_topics`, which the Python half derives from the
 // server's config; or the calibration preview's constant), and met exactly once. Each hop from the robot's
@@ -789,6 +790,13 @@ function analyse(files, { runtimeSites = [], cameraTopics = [] } = {}) {
     mod.sm.globalScope.through.forEach((r) => {
       if (r.identifier.name === 'ROSLIB') refuse(mod, r.identifier, 'ROSLIB used without importing roslib');
     });
+    mod.nodes.forEach((n) => {
+      const spec = n.source && n.source.type === 'Literal' ? n.source.value : null;
+      if (typeof spec === 'string' && spec.startsWith('.') && !spec.endsWith('.json')
+          && /^\.\.(\/|$)/.test(path.posix.normalize(path.posix.join(path.posix.dirname(mod.rel), spec)))) {
+        refuse(mod, n, 'a module imported from outside src, which this reader does not parse');
+      }
+    });
     const roslib = new Set(mod.ast.body.filter((n) => n.type === 'ImportDeclaration' && n.source.value === 'roslib')
       .flatMap((imp) => imp.specifiers.flatMap((sp) => mod.sm.getDeclaredVariables(sp))));
     mod.nodes.forEach((n) => {
@@ -802,7 +810,9 @@ function analyse(files, { runtimeSites = [], cameraTopics = [] } = {}) {
     });
     if (mod.rel !== CONNECTION_MANAGER) {
       mod.nodes.forEach((n) => {
-        if ((n.type === 'Identifier' && n.name === 'WebSocket') || (n.type === 'Literal' && n.value === 'WebSocket')) {
+        const named = n.type === 'Literal' ? n.value
+          : (n.type === 'TemplateLiteral' && !n.expressions.length ? n.quasis[0].value.cooked : null);
+        if ((n.type === 'Identifier' && n.name === 'WebSocket') || named === 'WebSocket') {
           refuse(mod, n, 'a WebSocket outside the connection manager');
         }
         const op = n.type === 'Property' && propName(n) === 'op' ? n.value : null;
@@ -1588,6 +1598,12 @@ describe('nothing reaches rosbridge unread', () => {
     ['a WebSocket made', "export const z = (url) => new WebSocket(url);\n", /WebSocket/],
     ['a WebSocket reached through the window', "export const z = (url) => new window.WebSocket(url);\n", /WebSocket/],
     ['a WebSocket handed on', 'export const W = WebSocket;\n', /WebSocket/],
+    ['a WebSocket by a template key', 'export const z = (url) => new window[`WebSocket`](url);\n', /WebSocket/],
+    ['a module imported from outside src', "import { probe } from '../shared/probe';\nexport const z = probe;\n",
+      /outside src/],
+    ['a module imported from outside src at run time', "export const z = () => import('../shared/probe');\n",
+      /outside src/],
+    ['a module re-exported from outside src', "export * from '../shared/probe';\n", /outside src/],
     ['a rosbridge op written out', "export const m = { op: 'subscribe', topic: '/heartbeat', type: 'x/msg/Y' };\n",
       /rosbridge op/],
     ['a rosbridge op by a template', 'export const m = { op: `call_service`, service: \'/x\' };\n', /rosbridge op/],
@@ -1600,5 +1616,6 @@ describe('nothing reaches rosbridge unread', () => {
     expect(() => run({ 'utils/rosConnectionManager.js': "export const z = (url) => new WebSocket(url);\n"
       + "export const m = { op: 'subscribe' };\n" })).not.toThrow();
     expect(() => run({ 'Z.js': "export const m = { op: 'delete', dataset: 'd' };\n" })).not.toThrow();
+    expect(() => run({ 'Z.js': "import pkg from '../package.json';\nexport const v = pkg.version;\n" })).not.toThrow();
   });
 });

@@ -72,8 +72,9 @@ FLOOR_CLEARANCE_M = 0.030
 # friction and acceleration the gravity model leaves out.
 MAPS_LOAD_FRACTION = 0.60
 # A held pose keeps 5 % below that ceiling (the coordinator's decision of 2026-12-14): the observation pose asks 479
-# of the 480 the ceiling allows at the design gain with the URDF masses B16 renders, which the V1 mass update
-# (feat/v1-cad-masses) cuts by about 40 %; until that render the maps run leaves it out.
+# of the 480 the ceiling allows at the design gain with the URDF masses B16 renders, 2.196 times the V1 mass update's
+# (feat/v1-cad-masses), which takes that load to about 42 % (joint 2: 479 to 200); until that render the maps run
+# leaves it out.
 MAPS_POSE_FRACTION = 0.95 * MAPS_LOAD_FRACTION
 START_REFUSAL = ("The arm cannot glide from where it stands to HOME within the map's rules (the servos' load, the "
                  "table, the arm itself): bring the arm near HOME by hand, then start again.")

@@ -223,6 +223,11 @@ def scenario_sequences():
     new().add(extra=c2, count=6).add(extra=c2, missed=0x08, count=C.STALE + 2).add(extra=c2, count=10)
     new().add(extra={**_contact(0), **_contact(4)}, missed=0x04, count=20)
     new().add(extra=c2, missed=0x08, count=2).add(extra=c2, count=16)
+    # a stale position feeds the model only when its joint was last read within the gate (coordinator 2026-12-14):
+    # joint 4 last read at 32 steps/s feeds it, at 33 joint 2 pauses while joint 4 is stale
+    for v in (32, 33):
+        new().add(vel=(0, 0, 0, v, 0, 0), extra=c2, count=6).add(extra=c2, missed=0x08, count=2) \
+            .add(extra=c2, count=10)
     return seqs
 
 

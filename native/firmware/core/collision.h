@@ -14,9 +14,10 @@
  * low-speed gate, 0.05 rad/s); BP_COLLISION_DEBOUNCE_CYCLES consecutive candidates trip the joint, and the
  * overload status bit (0x20) of a joint that answered trips it at once. A limp joint is not judged and its count
  * restarts. A missed reply (owner decision 2026-12-14): the gravity model reads each joint's last answered
- * position, at most BP_COLLISION_STALE_CYCLES old; a joint's own missed reply pauses its count (held, not judged)
- * and more than BP_COLLISION_STALE_CYCLES missed in a row restart it; a joint with a gravity torque
- * (BP_GRAVITY_JOINT_MASK) pauses while any position is older; a joint not seen since the reset is older than any.
+ * position, at most BP_COLLISION_STALE_CYCLES old and only from a joint last read within the gate (coordinator
+ * 2026-12-14); a joint's own missed reply pauses its count (held, not judged) and more than
+ * BP_COLLISION_STALE_CYCLES missed in a row restart it; a joint with a gravity torque (BP_GRAVITY_JOINT_MASK)
+ * pauses while a position fails that; a joint not seen since the reset fails it.
  * A pause never counts, so a trip's candidates still span the whole debounce. The Python reference is
  * edubotics_boardproto/reference/collision.py.
  */
@@ -43,6 +44,7 @@ typedef struct {
     uint8_t count[BP_COLLISION_N];    /* consecutive candidate cycles per joint (held at the debounce) */
     uint8_t age[BP_COLLISION_N];      /* cycles since the joint last answered (0: this one), saturating */
     int32_t last_pos[BP_COLLISION_N]; /* its reading then (ticks) */
+    int32_t last_vel[BP_COLLISION_N]; /* and its speed then (steps/s) */
 } bp_collision_t;
 
 typedef struct {

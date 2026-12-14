@@ -14,10 +14,11 @@ joint sign turns the joint-frame torque into it): ``pred = a·τ + b·sign(ω)·
 ``r = load − pred``; a candidate is ``|r| ≥ θ`` at ``|vel| ≤ GATE_STEPS`` (0.05 rad/s); ``DEBOUNCE``
 consecutive candidates trip; the overload status bit of a joint that answered trips at once. A limp joint is not
 judged and its count restarts. A missed reply (owner decision 2026-12-14): the gravity model reads each joint's
-last answered position, at most ``STALE`` cycles old; a joint's own missed reply pauses its count (held, not
-judged), and more than ``STALE`` missed in a row restart it; a joint with a gravity torque (``GRAVITY_JOINTS``,
-2–4, each read from every joint's angle) pauses while any position is older (joints 1 and 5 carry none and stay
-judged); a joint never seen since the last reset is older than any. A pause never counts, so the 15 candidates
+last answered position, at most ``STALE`` cycles old and only from a joint last read within the gate (a faster one
+is too far from it: coordinator 2026-12-14); a joint's own missed reply pauses its count (held, not judged), and more
+than ``STALE`` missed in a row restart it; a joint with a gravity torque (``GRAVITY_JOINTS``, 2–4, each read from
+every joint's angle) pauses while a position fails that (joints 1 and 5 carry none and stay judged); a joint never
+seen since the last reset fails it. A pause never counts, so the 15 candidates
 of a trip still span at least 150 ms. Both speed comparisons are integer: |ω| ≤ g ⇔ |vel| ≤ ⌊g / RAD_PER_TICK⌋
 for an integer vel.
 
@@ -141,6 +142,7 @@ class Detector:
         self.count = [0] * N
         self.age = [AGE_UNKNOWN] * N
         self.last_pos = [0] * N
+        self.last_vel = [0] * N
 
     def step(self, pos, vel, load, status, torqued, missed) -> Step:
         """One armed cycle over this cycle's reading (six entries each; the claw's are ignored, and so are those of
@@ -150,8 +152,8 @@ class Detector:
             if missed >> j & 1:
                 self.age[j] = min(self.age[j] + 1, AGE_UNKNOWN)
             else:
-                self.age[j], self.last_pos[j] = 0, pos[j]
-        fed = all(age <= STALE for age in self.age)
+                self.age[j], self.last_pos[j], self.last_vel[j] = 0, pos[j], vel[j]
+        fed = all(age == 0 or (age <= STALE and abs(v) <= GATE_STEPS) for age, v in zip(self.age, self.last_vel))
         tau = gravity_tau(joint_angles(self.last_pos)) if fed else (0.0,) * N
         for j in range(N):
             bit = 1 << j

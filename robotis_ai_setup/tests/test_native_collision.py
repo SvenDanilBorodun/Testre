@@ -12,8 +12,8 @@ the firmware's float32 port (``core/gravity.c``) within 1·10⁻⁴ N·m over 5 
 range plus HOME and the observation pose. The detector (``core/collision.c``) gives the reference's decisions
 exactly and its residuals within the runner's tolerance (``vectors/collision``, also with ``-funsigned-char``);
 each listed mutant fails at least one vector. A missed reply (``Dropout``; owner decision 2026-12-14): a position
-three cycles old moves the prediction by at most 2.1 load units at the gate, and the trip times under per-servo
-loss are pinned. The kernel's stop on the soft board (``Detector``, ``Relax``, ``Teleop``, ``Names``): a contact
+three cycles old moves the prediction by at most 2.1 load units at the gate, one of a faster joint is not used, and
+the trip times under per-servo loss are pinned. The kernel's stop on the soft board (``Detector``, ``Relax``, ``Teleop``, ``Names``): a contact
 trips at cycle 15 ± 1 in TELEOP and, only when CONFIG adds them, in SETPOINT and PROGRAM, also while replies go
 missing (each trial equal to the reference's) and after a path's end until the arm rests (``PathEnd``, owner
 decision 2026-12-14); the trip freezes the source, relaxes in place, re-captures at +0.35 s and +0.70 s, latches
@@ -385,6 +385,8 @@ class DetectorVectors(unittest.TestCase):
         self.assertEqual(trips[37], (16, 2, 0), "older: joint 2 pauses those cycles and keeps its count")
         self.assertEqual(trips[38], (14, 0x11, 0), "joints 1 and 5 carry no gravity torque: never paused")
         self.assertEqual(trips[39], (16, 2, 0), "after a reset a joint not yet seen is older than any")
+        self.assertEqual(trips[40], (14, 2, 0), "joint 4 last read at the gate (32 steps/s): its position feeds")
+        self.assertEqual(trips[41], (16, 2, 0), "last read beyond the gate (33): joint 2 pauses while it is stale")
 
 
 class TheBoardsComparison(unittest.TestCase):
@@ -504,6 +506,30 @@ class Dropout(unittest.TestCase):
         print(f"\nDropout: a {spec.COLLISION_STALE_CYCLES}-cycle-old position moves a·τ by ≤ {at_gate:.2f} at the "
               "gate, " + ", ".join(f"≤ {v:.1f} at {w} rad/s" for w, v in fast.items()), file=sys.stderr)
 
+    def test_a_stale_joint_faster_than_the_gate_pauses_the_model(self):
+        # The cases the bound above does not cover (a joint 3 cycles stale at 1 rad/s: up to 41 load units, at the
+        # goal-speed cap: up to 178) never reach a judgement: a stale position feeds the model only when its joint's
+        # last known speed was within the gate (coordinator's decision 2026-12-14). Joints 2–4 pause (no count),
+        # joints 1 and 5 carry no gravity torque and stay judged.
+        tau = ref.gravity_tau(ref.joint_angles(gcv.HOME_TICKS))
+        rest = [round(ref.predicted_load(ref.COMPILED, j, tau[j], 0)) for j in range(5)] + [0]
+        pressed = list(rest)
+        pressed[1] += 400
+        fast = (round(1.0 / spec.RAD_PER_TICK), spec.GOAL_SPEED_CAP_STEPS)
+        for speed, used in ((0, True), (ref.GATE_STEPS, True), (-ref.GATE_STEPS, True), (ref.GATE_STEPS + 1, False),
+                            (fast[0], False), (-fast[1], False)):
+            with self.subTest(last_speed_steps=speed):
+                det = ref.Detector()
+                vel = [0] * 6
+                vel[2] = speed
+                for _ in range(5):                          # five candidates on joint 2, joint 3 read at `speed`
+                    det.step(gcv.HOME_TICKS, vel, pressed, (0,) * 6, 0x3F, 0)
+                out = det.step(gcv.HOME_TICKS, (0,) * 6, pressed, (0,) * 6, 0x3F, 0x04)   # joint 3 missed
+                self.assertEqual(bool(out.judged & 0x02), used)
+                self.assertEqual(out.judged & 0x11, 0x11, "joints 1 and 5 are judged either way")
+                self.assertEqual(det.count[1], 6 if used else 5, "a pause holds the count")
+        self.assertEqual(fast, (652, 2840), "1 rad/s and the goal-speed cap, in steps/s")
+
     def test_the_monte_carlo(self):
         # Seeded, so exact: (median, 99th percentile) of the trip cycles of 2 000 trials per loss rate. The debounce is
         # never shortened (≥ 15 cycles = 150 ms in every trial).
@@ -545,6 +571,7 @@ class Mutants(unittest.TestCase):
         182: ("joints 1 and 5 pause with the joints that have a gravity torque", "collision"),
         183: ("a reset leaves every joint's position fresh", "collision"),
         184: ("a pause on an old position restarts the count", "collision"),
+        190: ("a stale position of a joint read beyond the gate still feeds the model", "collision"),
     }
 
     def test_the_unmutated_core_passes(self):

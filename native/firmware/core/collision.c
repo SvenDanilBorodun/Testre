@@ -13,7 +13,7 @@
 #include "gravity.h"
 
 /* Mutants exist only in the host mutant tests (-DBP_MUTANT=<n> with -DBP_HOST_BUILD); a firmware build that
- * defines BP_MUTANT does not compile. Here 160–173 and 176–184 (test_native_collision.py::Mutants). */
+ * defines BP_MUTANT does not compile. Here 160–173, 176–184 and 190 (test_native_collision.py::Mutants). */
 #if defined(BP_MUTANT) && !defined(BP_HOST_BUILD)
 #error "BP_MUTANT is for the host mutant tests only"
 #endif
@@ -56,6 +56,7 @@ void bp_collision_reset(bp_collision_t *c)
         c->age[j] = BP_COLLISION_AGE_UNKNOWN;
 #endif
         c->last_pos[j] = 0;
+        c->last_vel[j] = 0;
     }
 }
 
@@ -93,9 +94,14 @@ void bp_collision_step(bp_collision_t *c, const bp_collision_model_t *m, const i
         } else {
             c->age[j] = 0;
             c->last_pos[j] = pos[j];
+            c->last_vel[j] = vel[j];
         }
-#if !BP_MUTANT_IS(167)
+#if BP_MUTANT_IS(190)
         if (c->age[j] > BP_COLLISION_STALE_CYCLES) fed = 0;
+#elif !BP_MUTANT_IS(167)
+        if (c->age[j] > 0 && (c->age[j] > BP_COLLISION_STALE_CYCLES || c->last_vel[j] > BP_COLLISION_GATE_STEPS ||
+                              -c->last_vel[j] > BP_COLLISION_GATE_STEPS))
+            fed = 0;
 #endif
     }
 #if BP_MUTANT_IS(168)

@@ -8,7 +8,9 @@ The station talks to the robot tier over one inherited duplex pipe (``edubotics_
 ways. The runtime's ``ControlChannel`` (``edubotics_runtime.shutdown``) is the pipe's ONE reader: ``attach`` hands
 it the stream before ``main()`` runs, so the node's ``rclpy.init()`` starts reading it; ``shutdown``, and the end
 of the stream (the station is gone), shut the context down there, and every other event comes to ``_on_event``
-here. This module only writes: ``send`` from any thread.
+here. The lines reach the runtime through ``_watched``, which sets ``stopped`` before the runtime acts on such a
+stop, so the tier can tell a boot the station ended from one that failed (``__main__``). Otherwise this module
+only writes: ``send`` from any thread.
 
 ``ready {internal_port, ingest_port}`` goes out once, when the node is up - constructed and added to its executor.
 The node file's ``main()`` is not edited and the runtime announces no node, so a watcher reads the context's node
@@ -22,6 +24,7 @@ each is logged and changes nothing.
 
 from __future__ import annotations
 
+import json
 import threading
 import time
 
@@ -38,6 +41,7 @@ class Control:
     def __init__(self, channel: Channel) -> None:
         self._channel = channel
         self.ready_fields = {"internal_port": None, "ingest_port": None}
+        self.stopped = threading.Event()      # the station asked for the stop: ``shutdown``, or its end is gone
 
     @classmethod
     def from_handle(cls, number: int) -> "Control":
@@ -49,7 +53,7 @@ class Control:
         out once the node called ``node_name`` is up."""
         from edubotics_runtime import shutdown
 
-        shutdown.configure(self._channel.lines(), self._on_event)
+        shutdown.configure(self._watched(self._channel.lines()), self._on_event)
         threading.Thread(target=self._announce_ready, args=(node_name,), daemon=True, name="edubotics-ready").start()
 
     def send(self, event: str, **fields) -> None:
@@ -75,5 +79,21 @@ class Control:
                 return                               # the context went down before the node was up
             time.sleep(READY_POLL_S)
 
+    def _watched(self, lines):
+        """``lines`` as the runtime reads them; ``stopped`` is set before it receives ``shutdown`` or the end."""
+        for raw in lines:
+            if _names_shutdown(raw):
+                self.stopped.set()
+            yield raw
+        self.stopped.set()
+
     def _on_event(self, event: dict) -> None:
         _LOGGER.warning(f"control channel: the event {event.get('event')!r} is not handled by this robot tier")
+
+
+def _names_shutdown(raw: bytes) -> bool:
+    try:
+        event = json.loads(raw)
+    except ValueError:
+        return False
+    return isinstance(event, dict) and event.get("event") == "shutdown"

@@ -8,14 +8,18 @@ the standard library only (ctypes).
 Each parent holds ONE job for all its children (``job()``, created at first use and never closed: Windows closes
 it when the process ends, however it ends, and then ends every process in it - a crash or „Task beenden" of the
 station or the robot tier ends their children at once, as a SIGKILL does today). The host holds none for the
-station (C4-12), which must outlive a killed host long enough to finalize a recording.
+station (C4-12), which must outlive a killed host long enough to finalize a recording. The job also sets
+``JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION``, as libuv's does: a child that crashes ends at once instead of
+waiting, invisible and holding its pipes, on Windows Error Reporting's dialog.
 
 A child joins the job before it runs one instruction, so nothing it starts can escape: ``spawn_child`` creates it
-suspended, ``adopt_suspended(pid)`` assigns it to the job and then resumes it - the order libuv's ``uv_spawn``
-uses (``src/win/process.c``: ``CREATE_SUSPENDED``, ``AssignProcessToJobObject``, ``ResumeThread``). ``subprocess``
-closes the new thread's handle, so the process's threads are found again through the documented Tool Help snapshot
-and each is resumed (a thread something else started in it runs already: resuming it changes nothing). If either
-step fails the child is terminated, never left suspended.
+suspended, ``adopt_suspended(process, pid)`` assigns it to the job through the process handle ``CreateProcess``
+returned (``Popen._handle``, libuv's ``hProcess``: never a handle opened again by the id) and then resumes it - the
+order libuv's ``uv_spawn`` uses (``src/win/process.c``: ``CREATE_SUSPENDED``, ``AssignProcessToJobObject``,
+``ResumeThread``). ``subprocess`` closes the new thread's handle, so the process's threads are found again through
+the documented Tool Help snapshot and each is resumed (a thread something else started in it runs already:
+resuming it changes nothing). Any failure raises; ``spawn_child`` then kills the child through the same handle,
+waits for it and closes its pipes, so none is left suspended.
 """
 
 from __future__ import annotations
@@ -24,8 +28,7 @@ import threading
 
 JOB_OBJECT_EXTENDED_LIMIT_INFORMATION = 9        # JOBOBJECTINFOCLASS::JobObjectExtendedLimitInformation
 JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x2000
-PROCESS_SET_QUOTA = 0x0100
-PROCESS_TERMINATE = 0x0001
+JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION = 0x0400
 THREAD_SUSPEND_RESUME = 0x0002
 TH32CS_SNAPTHREAD = 0x00000004
 INVALID_HANDLE_VALUE = -1
@@ -72,10 +75,8 @@ def _kernel32():
             ("CreateJobObjectW", (ctypes.c_void_p, ctypes.c_wchar_p), handle),
             ("SetInformationJobObject", (handle, ctypes.c_int, ctypes.c_void_p, ctypes.c_uint32), ctypes.c_int),
             ("AssignProcessToJobObject", (handle, handle), ctypes.c_int),
-            ("OpenProcess", (ctypes.c_uint32, ctypes.c_int, ctypes.c_uint32), handle),
             ("OpenThread", (ctypes.c_uint32, ctypes.c_int, ctypes.c_uint32), handle),
             ("ResumeThread", (handle,), ctypes.c_uint32),
-            ("TerminateProcess", (handle, ctypes.c_uint32), ctypes.c_int),
             ("CloseHandle", (handle,), ctypes.c_int),
             ("CreateToolhelp32Snapshot", (ctypes.c_uint32, ctypes.c_uint32), handle),
             ("Thread32First", (handle, ctypes.c_void_p), ctypes.c_int),
@@ -103,7 +104,8 @@ def job() -> int:
             kernel32 = _kernel32()
             handle = _check(kernel32.CreateJobObjectW(None, None), "CreateJobObjectW")
             limits = _types()[0]()
-            limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+            limits.BasicLimitInformation.LimitFlags = (JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+                                                       | JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION)
             if not kernel32.SetInformationJobObject(handle, JOB_OBJECT_EXTENDED_LIMIT_INFORMATION,
                                                     ctypes.byref(limits), ctypes.sizeof(limits)):
                 error = ctypes.WinError(ctypes.get_last_error(), "SetInformationJobObject failed")
@@ -143,15 +145,9 @@ def _resume_threads(kernel32, pid: int) -> None:
             kernel32.CloseHandle(thread)
 
 
-def adopt_suspended(pid: int) -> None:
-    """Put the suspended process ``pid`` into this process's job, then let it run; terminate it on any failure."""
+def adopt_suspended(process: int, pid: int) -> None:
+    """Put the suspended process (``process``: the handle ``CreateProcess`` returned for it, ``pid``: its id) into
+    this process's job, then let it run. Any failure raises, and the caller ends the child (``spawn_child``)."""
     kernel32 = _kernel32()
-    process = _check(kernel32.OpenProcess(PROCESS_SET_QUOTA | PROCESS_TERMINATE, 0, pid), "OpenProcess")
-    try:
-        _check(kernel32.AssignProcessToJobObject(job(), process), "AssignProcessToJobObject")
-        _resume_threads(kernel32, pid)
-    except BaseException:
-        kernel32.TerminateProcess(process, 1)
-        raise
-    finally:
-        kernel32.CloseHandle(process)
+    _check(kernel32.AssignProcessToJobObject(job(), process), "AssignProcessToJobObject")
+    _resume_threads(kernel32, pid)

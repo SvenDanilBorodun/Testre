@@ -21,6 +21,7 @@ import os
 from pathlib import Path
 import sys
 import threading
+import time
 
 import pytest
 
@@ -111,21 +112,24 @@ from edubotics_runtime import shutdown
 events = []
 real_apply = tier.win_timing.apply
 def apply():
-    events.append({"step": "win_timing"})
+    say({"step": "win_timing"})
     return real_apply()
 tier.win_timing.apply = apply
 seen = set()
+def say(event):                       # each event the moment it happens: a wrong order fails the test at once
+    events.append(event)
+    sys.stdout.write("@@order@@ " + json.dumps(event) + "\\n")
+    sys.stdout.flush()
 def hook(event, args):
     if event != "import" or args[0] in seen or args[0] not in ("rclpy", %(node)r):
         return
     seen.add(args[0])
-    events.append({"step": "import " + args[0], "shim_first": sys.path[0] == bootstrap.COMPAT_ROS,
-                   "control_attached": shutdown._configured is not None, "argv": sys.argv[1:]})
+    say({"step": "import " + args[0], "shim_first": sys.path[0] == bootstrap.COMPAT_ROS,
+         "control_attached": shutdown._configured is not None, "argv": sys.argv[1:]})
 sys.addaudithook(hook)
 code = tier.main(sys.argv[1:])
 import rclpy
-events.append({"step": "end", "rclpy": os.path.dirname(os.path.dirname(rclpy.__file__)) == bootstrap.COMPAT_ROS})
-sys.stdout.write("@@order@@ " + json.dumps(events) + "\\n")
+say({"step": "end", "rclpy": os.path.dirname(os.path.dirname(rclpy.__file__)) == bootstrap.COMPAT_ROS})
 sys.exit(code)
 """ % {"node": NODE_MODULE}
 
@@ -139,26 +143,34 @@ def test_the_real_boot_imports_the_node_after_the_shim_the_channel_and_the_param
     child = spawn.spawn_child(spawn.python_argv("-c", ORDER_CHILD, str(ENGINE), "--control", str(child_end.number)),
                               inherit_handles=[child_end.number], env=env)
     child_end.close()
-    stderr = []
-    reader = threading.Thread(target=lambda: stderr.extend(child.stderr.read().decode("utf-8", "replace")
-                                                           .splitlines()), daemon=True)
-    reader.start()
+    stderr, events = [], []
+    readers = [threading.Thread(target=lambda: stderr.extend(child.stderr.read().decode("utf-8", "replace")
+                                                             .splitlines()), daemon=True),
+               threading.Thread(target=lambda: events.extend(
+                   json.loads(line[len(b"@@order@@ "):]) for line in iter(child.stdout.readline, b"")
+                   if line.startswith(b"@@order@@ ")), daemon=True)]
+    for reader in readers:
+        reader.start()
     try:
-        ready = parent.receive(CHILD_TIMEOUT_S)
+        end, ready = time.monotonic() + CHILD_TIMEOUT_S, None
+        while ready is None and time.monotonic() < end and child.poll() is None:
+            wrong = [e for e in events if e["step"].startswith("import ")
+                     and not (e["shim_first"] and e["control_attached"])]
+            assert not wrong, f"the node was imported before its bootstrap was done: {wrong}"
+            ready = parent.receive(0.2)
         assert ready is not None and ready["event"] == "ready", "\n".join(stderr[-40:])
         parent.send("shutdown")
-        out, _ = child.stdout.read(), child.wait(CHILD_TIMEOUT_S)
+        child.wait(CHILD_TIMEOUT_S)
     finally:
         if child.poll() is None:
             child.kill()
         child.wait(CHILD_TIMEOUT_S)
-        reader.join(CHILD_TIMEOUT_S)
+        for reader in readers:
+            reader.join(CHILD_TIMEOUT_S)
         child.stdout.close()
         child.stderr.close()
         parent.close()
     assert child.returncode == 0, "\n".join(stderr[-40:])
-    line = next(line for line in out.decode("utf-8").splitlines() if line.startswith("@@order@@ "))
-    events = json.loads(line[len("@@order@@ "):])
     config = Path(reference_paths.abspath(reference_paths.V1_SERVER_CONFIG)).parent
     expected_argv = ["--ros-args"]
     for path in sorted(config.glob("*.yaml")):                       # the launch's list: every config file, sorted

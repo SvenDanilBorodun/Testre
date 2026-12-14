@@ -10,10 +10,18 @@ The logger has rclpy's methods and nothing else: ``debug``, ``info``, ``warn``, 
 is dropped (rclpy's default level); a method answers ``True`` when it emitted, as rclpy's do.
 
 The sink writes one line per record, ``[LEVEL] [<node name>]: <text>``, to ``sys.stderr`` from its own thread:
-a record never raises into its caller and never blocks it. It queues at most ``QUEUE_LINES`` lines; what does
-not fit while ``stderr`` is not read is dropped, counted and reported as ONE line once the writer has drained
-the queue (a flood that goes on while it drains adds to that one count). Where a line goes after that (the
-rotating log, the German Protokoll) is the parent's business (Appendix 4 B1.3).
+a record never raises into its caller and never blocks it beyond the sink's lock, which no write holds. It
+queues at most ``QUEUE_LINES`` lines; what does not fit while ``stderr`` is not read is dropped, counted and
+reported in an overflow line once the writer has drained the queue (a flood that goes on while it drains adds to
+that count). ``emit`` queues a line or counts its drop, and the writer reads the queue's emptiness and takes the
+count, each in ONE critical section of the lock; every put happens under it, so the emptiness the writer reads
+there is exact. Hence every record is written, in emission order, or counted in exactly one overflow line; an
+overflow line follows every record emitted before it was decided and precedes every record emitted after; and,
+since a drop needs a full queue after the queue was last seen empty, ``n`` records produce at most
+``n // (QUEUE_LINES + 1)`` overflow lines (``native/tests/tools/sink_report.py`` judges a sink's output by these
+rules). Reading the emptiness outside the lock once let the writer report a flood's drops before the records
+emitted ahead of them, and a second line later. Where a line goes after that (the rotating log, the German
+Protokoll) is the parent's business (Appendix 4 B1.3).
 
 The writer is a daemon thread, so what it has not written when the interpreter ends is lost (measured: of 10
 lines logged just before a normal exit, 1 reached ``stderr``). ``pending()`` counts the lines emitted and not yet
@@ -48,14 +56,13 @@ class _Sink:
             return self._pending
 
     def emit(self, line: str) -> None:
-        with self._lock:
-            self._pending += 1
-        try:
-            self._lines.put_nowait(line)
-        except queue.Full:
-            with self._lock:
-                self._pending -= 1
+        with self._lock:                 # queued, or counted as dropped, at one instant the writer's check sees
+            try:
+                self._lines.put_nowait(line)
+            except queue.Full:
                 self._dropped += 1
+            else:
+                self._pending += 1
         if self._writer is None:
             with self._lock:
                 if self._writer is None:
@@ -66,12 +73,13 @@ class _Sink:
         while True:
             line = self._lines.get()
             self._put(line)
-            if self._lines.empty():      # report what was dropped once, when the queue has drained
-                with self._lock:
+            with self._lock:             # the queue's emptiness and the drops counted until now, at ONE instant
+                dropped = 0
+                if self._lines.empty():
                     dropped, self._dropped = self._dropped, 0
-                if dropped:
-                    self._put(f"[WARN] [{OVERFLOW_LOGGER}]: {dropped} log lines were dropped while stderr was not read")
-            with self._lock:
+            if dropped:
+                self._put(f"[WARN] [{OVERFLOW_LOGGER}]: {dropped} log lines were dropped while stderr was not read")
+            with self._lock:             # only now: pending() counts a line until it and its report are written
                 self._pending -= 1
 
     @staticmethod

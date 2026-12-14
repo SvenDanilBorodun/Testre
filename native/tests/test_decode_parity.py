@@ -123,10 +123,14 @@ def test_the_engine_decode_makes_q19s_golden_pixels_and_ignores_exif_orientation
 @pytest.mark.stack
 def test_a_frame_that_is_no_picture_is_refused_with_the_recorders_error():
     """An undecodable frame raises the converter's ``RuntimeError`` (``Failed to convert compressed image``), as a
-    ``cv_bridge`` failure did: the recorder's error path is unchanged."""
+    ``cv_bridge`` failure did: the recorder's error path is unchanged. So does an incomplete JPEG, cut short or
+    without its EOI, under the engine's OpenCV 4.13 - where the fleet's 4.10 decodes part of it (the verifier's
+    measurement): bit-equality with ``cv_bridge`` holds for complete JPEGs, the only kind a native producer sends
+    (``data_converter.DataConverter.compressed_image2cvmat``'s comment cites the producers)."""
     good = _jpeg("windows_bridge_q80")
-    decoded = decode_in_engine({"empty": b"", "garbage": b"\x00" * 64, "cut": good[:200]})
-    for name in ("empty", "garbage", "cut"):
+    decoded = decode_in_engine({"empty": b"", "garbage": b"\x00" * 64, "cut": good[:200],
+                                "cut_at_90_percent": good[:len(good) * 9 // 10], "no_eoi": good[:-2]})
+    for name in ("empty", "garbage", "cut", "cut_at_90_percent", "no_eoi"):
         assert decoded[name].get("raised", "").startswith("RuntimeError: Failed to convert compressed image"), \
             (name, decoded[name])
 
@@ -166,7 +170,8 @@ FORMS_CHILD = """
 def test_the_decode_names_its_colour_order_and_is_the_clouds_for_every_jpeg():
     """``bgr8`` is ``rgb8`` in the other order, any other encoding is refused (``cv_bridge`` would hand back what
     it decoded), and a JPEG no camera of the product sends - a grayscale one - decodes to exactly what the cloud's
-    ``decode_jpeg_rgb`` makes of it: three channels (``cv_bridge``'s rgb8 refuses one)."""
+    ``decode_jpeg_rgb`` makes of it: three channels, as ``cv_bridge``'s rgb8 makes too (measured in the A6
+    reference image, OpenCV 4.10.0: its (480, 640, 3) array equals this decode bit for bit)."""
     import base64
 
     result = subprocess.run([sys.executable, "-X", "utf8", "-I", "-c", textwrap.dedent(FORMS_CHILD), str(ENGINE)],

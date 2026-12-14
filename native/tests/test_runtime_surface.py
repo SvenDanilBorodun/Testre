@@ -44,6 +44,9 @@ sys.path.insert(0, str(ENGINE))
 import edubotics_sources  # noqa: E402
 import reference_paths  # noqa: E402
 
+sys.path.insert(0, str(HERE / "tools"))
+import sink_report  # noqa: E402
+
 CHILD_TIMEOUT_S = 120   # every child here finished within 4 s on a workstation
 
 # Appendix 1 A1 rule 2: the import lines the shim serves; (module, None) is ``import module``.
@@ -538,14 +541,11 @@ def test_3000_records_while_stderr_is_not_read_block_nobody_and_overflow_is_one_
     assert child.returncode == 0, err.decode()[-2000:]
     # 3 000 non-blocking calls measured 0.06 s on a workstation; a blocked call would wait for the reader.
     assert seconds < 1.0, seconds
-    overflow = [line for line in lines if "log lines were dropped" in line]
-    assert len(overflow) == 1, overflow
-    dropped = int(overflow[0].split("]: ")[1].split()[0])
-    kept = [line for line in lines if line.startswith("[INFO] [flood]: ")]
-    assert dropped > 0 and len(kept) + dropped == 3000
-    numbers = [int(line.split(": ", 1)[1][:4]) for line in kept]
-    assert numbers == sorted(numbers)
-    assert all(line.startswith(("[INFO] [flood]: ", "[WARN] [edubotics_runtime]: ")) for line in lines)
+    # Exactly one, by the sink's accounting (sink_report.py): a pipe holds at most 64 KiB, about 290 of these lines,
+    # so nobody reading stderr until the flood is over drops at least 3000 - 2001 - 290 of them, and 3000 records
+    # are fewer than the 2 x (QUEUE_LINES + 1) a second overflow line needs.
+    assert sink_report.violations(lines, 3000, "flood") == []
+    assert sum(1 for line in lines if sink_report.NOTICE.match(line)) == 1, lines[-3:]
 
 
 PENDING_CHILD = """
@@ -575,13 +575,7 @@ def test_pending_counts_every_line_the_sink_has_not_written(lines):
     assert result.returncode == 0, result.stderr.decode()[-2000:]
     counts = json.loads(result.stdout)
     assert counts["drained"] == 0 and 0 < counts["emitted"] <= lines, counts
-    err = result.stderr.decode("utf-8").splitlines()
-    kept = [line for line in err if line.startswith("[INFO] [pending]: ")]
-    overflow = [line for line in err if "log lines were dropped" in line]
-    dropped = int(overflow[0].split("]: ")[1].split()[0]) if overflow else 0
-    assert len(overflow) <= 1 and len(kept) + dropped == lines, (len(kept), overflow)
-    assert [int(line.split(": ", 1)[1][:4]) for line in kept] == sorted(int(line.split(": ", 1)[1][:4])
-                                                                      for line in kept)
+    assert sink_report.violations(result.stderr.decode("utf-8").splitlines(), lines, "pending") == []
 
 
 CONTROL_CHILD = """
@@ -934,6 +928,191 @@ def test_lines_dropped_while_the_sink_drains_are_reported_once_it_has_drained(mo
     assert overflow == written[-1:], "reported only once the queue had drained"
     dropped = int(overflow[0].split("]: ")[1].split()[0])
     assert dropped + len(written) - 1 == sent
+
+
+def _records(*indices) -> list[str]:
+    return [f"[INFO] [flood]: {index:04d} x" for index in indices]
+
+
+def _notice(count: int) -> str:
+    return f"[WARN] [edubotics_runtime]: {count} log lines were dropped while stderr was not read"
+
+
+@pytest.mark.depsfree
+def test_the_sink_judge_names_each_way_the_guarantee_breaks():
+    """``sink_report.violations``, on outputs written by hand: what the sink may write passes, and each break of
+    its guarantee is named (the tests above rely on the judge, so the judge is held too)."""
+    judge = sink_report.violations
+    assert judge(_records(*range(2002)) + [_notice(998)] + _records(*range(3000, 3005)), 3005, "flood") == []
+    assert judge(_records(0, 1, 2), 3, "flood") == []
+    cases = [   # (output, records emitted, what the judge must say)
+        (_records(0) + [_notice(998)] + _records(*range(1, 2001)), 2999, "reported drops counted after the queue"),
+        (_records(0, 1, 2, 5) + [_notice(1)] + _records(6), 7, "it was decided before the queue had drained"),
+        (_records(1, 0, 2), 3, "not in emission order"),
+        (_records(0, 2), 3, "2 records written + 0 reported dropped != 3 emitted"),
+        (_records(0) + [_notice(1)] + _records(2), 3, "1 overflow lines for 3 records: at most 0"),
+        (_records(0, 1) + ["[INFO] [other]: 0002 x"], 3, "neither a record of 'flood'"),
+        (_records(0, 1, 2) + [_notice(0)], 3, "reports 0 lines"),
+        (_records(0, 1, 3), 3, "outside 0..2"),
+    ]
+    for lines, emitted, expected in cases:
+        found = judge(lines, emitted, "flood")
+        assert any(expected in text for text in found), (expected, found)
+
+
+class _UnreadPipe:
+    """``sys.stderr`` as a pipe nobody reads while ``closed`` is set: a write blocks until it opens."""
+
+    def __init__(self) -> None:
+        self.open = threading.Event()
+        self.open.set()
+        self.blocked = threading.Event()
+        self.lines: list[str] = []
+
+    def write(self, text: str) -> None:
+        if not self.open.is_set():
+            self.blocked.set()
+        self.open.wait()
+        self.lines.extend(text.splitlines())
+
+    def flush(self) -> None:
+        pass
+
+
+SCHEDULE_BOUND_S = 10   # every wait below took milliseconds; a schedule that cannot happen fails at this bound
+
+
+def _drained(sink) -> None:
+    end = time.monotonic() + SCHEDULE_BOUND_S
+    while sink.pending() and time.monotonic() < end:
+        time.sleep(0.01)
+    assert sink.pending() == 0, "the sink did not drain"
+
+
+@pytest.mark.depsfree
+def test_the_overflow_line_is_decided_at_the_instant_the_queue_is_empty(monkeypatch):
+    """The forced schedule of the race the fix closed: the writer has written the first record and seen the queue
+    empty, and is held there while a flood fills the queue and counts drops behind it, with stderr a pipe nobody
+    reads. Reading the emptiness and taking the count are ONE critical section, so the flood waits for it, the
+    writer takes no count, and ONE overflow line follows the records, reporting every drop. When the writer read
+    the emptiness outside the lock, it took the flood's drops as if they came before its record and reported them
+    at once, and a second overflow line followed the drained queue."""
+    sys.path.insert(0, str(ENGINE))
+    from edubotics_runtime import logger
+    pipe = _UnreadPipe()
+    monkeypatch.setattr(sys, "stderr", pipe)
+    sink = logger._Sink()
+    held, release = threading.Event(), threading.Event()
+    real_empty, armed = sink._lines.empty, [True]
+
+    def empty():
+        result = real_empty()
+        if result and armed[0] and threading.current_thread().name == "edubotics-log-sink":
+            armed[0] = False
+            held.set()
+            release.wait(SCHEDULE_BOUND_S)
+        return result
+    monkeypatch.setattr(sink._lines, "empty", empty)
+    sink.emit("[INFO] [flood]: 0000 first")
+    assert held.wait(SCHEDULE_BOUND_S), "the writer never saw the queue empty"
+    pipe.open.clear()
+    flood = threading.Thread(target=lambda: [sink.emit(f"[INFO] [flood]: {n:04d} x") for n in range(1, 2500)],
+                             daemon=True)
+    flood.start()
+    flood.join(0.5)
+    release.set()
+    flood.join(SCHEDULE_BOUND_S)
+    assert not flood.is_alive(), "an emit blocked"
+    assert pipe.blocked.wait(SCHEDULE_BOUND_S), "the writer never reached the unread pipe"
+    for n in range(2500, 3000):
+        sink.emit(f"[INFO] [flood]: {n:04d} x")
+    pipe.open.set()
+    _drained(sink)
+    assert sink_report.violations(pipe.lines, 3000, "flood") == []
+    assert sum(1 for line in pipe.lines if sink_report.NOTICE.match(line)) == 1, pipe.lines[-3:]
+
+
+@pytest.mark.depsfree
+def test_a_drop_is_counted_at_the_instant_its_line_found_the_queue_full(monkeypatch):
+    """The other half of the one instant: an emitter whose line found the queue full is held right there, before
+    it counts the drop. Putting and counting are ONE critical section, so the writer cannot judge the queue
+    meanwhile, and the drop is in the overflow line. Counted outside the lock, the writer drained the queue and
+    judged it without the drop, which was then never reported."""
+    import queue
+
+    sys.path.insert(0, str(ENGINE))
+    from edubotics_runtime import logger
+    pipe = _UnreadPipe()
+    monkeypatch.setattr(sys, "stderr", pipe)
+    sink = logger._Sink()
+    pipe.open.clear()
+    sink.emit("[INFO] [flood]: 0000 x")
+    assert pipe.blocked.wait(SCHEDULE_BOUND_S), "the writer never reached the unread pipe"
+    for n in range(1, logger.QUEUE_LINES + 1):    # the writer holds record 0: the queue is now exactly full
+        sink.emit(f"[INFO] [flood]: {n:04d} x")
+    held, release = threading.Event(), threading.Event()
+    real_put = sink._lines.put_nowait
+
+    def put_nowait(item):
+        try:
+            real_put(item)
+        except queue.Full:
+            held.set()
+            release.wait(SCHEDULE_BOUND_S)
+            raise
+    monkeypatch.setattr(sink._lines, "put_nowait", put_nowait)
+    emitter = threading.Thread(target=sink.emit, args=(f"[INFO] [flood]: {logger.QUEUE_LINES + 1:04d} x",),
+                               daemon=True)
+    emitter.start()
+    assert held.wait(SCHEDULE_BOUND_S), "the last record found room"
+    pipe.open.set()
+    # Long enough to drain the 2 001 records (milliseconds); watched on the pipe, since ``pending()`` takes the
+    # lock the held emitter owns. The fixed sink writes record 0 and then waits for that lock.
+    end = time.monotonic() + 1.0
+    while len(pipe.lines) <= logger.QUEUE_LINES and time.monotonic() < end:
+        time.sleep(0.01)
+    release.set()
+    emitter.join(SCHEDULE_BOUND_S)
+    assert not emitter.is_alive()
+    _drained(sink)
+    assert sink_report.violations(pipe.lines, logger.QUEUE_LINES + 2, "flood") == []
+    assert pipe.lines[-1] == "[WARN] [edubotics_runtime]: 1 log lines were dropped while stderr was not read"
+
+
+@pytest.mark.depsfree
+def test_pending_counts_a_line_until_it_and_its_overflow_line_are_written(monkeypatch):
+    """``pending()`` reaches 0 only after the last line AND the overflow line its drain decided are on
+    ``stderr``: held inside each of those writes by a pipe nobody reads, the count stays 1."""
+    sys.path.insert(0, str(ENGINE))
+    from edubotics_runtime import logger
+    pipe = _UnreadPipe()
+    monkeypatch.setattr(sys, "stderr", pipe)
+    sink = logger._Sink()
+    pipe.open.clear()
+    sink.emit("[INFO] [one]: 0000 alone")
+    assert pipe.blocked.wait(SCHEDULE_BOUND_S), "the writer never reached the unread pipe"
+    assert sink.pending() == 1, "a line in the middle of its write is not pending"
+    pipe.open.set()
+    _drained(sink)
+    assert pipe.lines == ["[INFO] [one]: 0000 alone"]
+
+    pipe = _UnreadPipe()
+    monkeypatch.setattr(sys, "stderr", pipe)
+    pipe.open.clear()
+    for n in range(logger.QUEUE_LINES + 2):      # one in the writer's hand, QUEUE_LINES queued, one dropped
+        sink.emit(f"[INFO] [two]: {n:04d} x")
+    assert pipe.blocked.wait(SCHEDULE_BOUND_S)
+    held = []
+
+    def hold_the_notice(text):
+        if sink_report.NOTICE.match(text.rstrip("\n")):
+            held.append(sink.pending())
+        pipe.lines.extend(text.splitlines())
+    monkeypatch.setattr(pipe, "write", hold_the_notice)
+    pipe.open.set()
+    _drained(sink)
+    assert held == [1], "the overflow line was not counted while it was written"
+    assert sink_report.violations(pipe.lines, logger.QUEUE_LINES + 2, "two") == []
 
 
 @pytest.mark.stack

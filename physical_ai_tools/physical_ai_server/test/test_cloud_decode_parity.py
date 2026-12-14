@@ -1,10 +1,11 @@
-"""The cloud decodes a camera JPEG to the same pixels the robot's local path does (spec §9.2).
+"""The cloud decodes a camera JPEG to the same pixels the fleet's robots record (spec §9.2).
 
 Image only: needs ``cv_bridge`` (ROS) next to the pip OpenCV that ``chunk_engine`` uses.
-The local path is ``DataConverter.compressed_image2cvmat(msg, 'rgb8')`` =
-``CvBridge.compressed_imgmsg_to_cv2(msg, 'rgb8')``; the cloud path is
-``chunk_engine.decode_jpeg_rgb``. Equal by sha256 for deterministic q80, q95 and
-progressive JPEGs (the shapes a robot camera, the bridge and a browser produce).
+The fleet's robots (``release/2.41``) record through ``CvBridge.compressed_imgmsg_to_cv2(msg,
+'rgb8')``; the cloud path is ``chunk_engine.decode_jpeg_rgb``. Equal by sha256 for deterministic q80,
+q95 and progressive JPEGs (the shapes a robot camera, the bridge and a browser produce). On ``main``
+the recorder's ``DataConverter.compressed_image2cvmat`` decodes the cloud's way (spec C, C4-05;
+``native/tests/test_decode_parity.py`` holds it to question 19's goldens).
 """
 
 from __future__ import annotations

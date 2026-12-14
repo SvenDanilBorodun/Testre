@@ -22,6 +22,7 @@ import ast
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import textwrap
@@ -35,6 +36,9 @@ ENGINE = REPO / "native" / "engine"
 sys.path.insert(0, str(ENGINE))
 from edubotics_proc import channel, jobs, spawn  # noqa: E402
 
+sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
+import ast_fence  # noqa: E402
+
 # A parent and its child took 0.3 s on a workstation; a 2-vCPU Windows runner as a standard user is far slower.
 CHILD_TIMEOUT_S = 120
 # An in-process channel round took milliseconds; a regression that blocks fails at this bound instead of hanging.
@@ -47,7 +51,12 @@ import json, os, sys
 sys.path.insert(0, sys.argv[1])
 control, canary = int(sys.argv[2]), int(sys.argv[3])
 secret = sys.stdin.readline().rstrip("\\n")
-report = {"stdout": sys.stdout is not None, "stderr": sys.stderr is not None, "stdin_then_eof": sys.stdin.read() == "",
+import threading
+rest = []
+reader = threading.Thread(target=lambda: rest.append(sys.stdin.read()), daemon=True)
+reader.start()
+reader.join(10)                                           # a closed pipe reads at once: a stdin left open fails here
+report = {"stdout": sys.stdout is not None, "stderr": sys.stderr is not None, "stdin_then_eof": rest == [""],
           "interpreter": os.path.basename(sys.executable).lower(), "utf8_mode": sys.flags.utf8_mode,
           "isolated": sys.flags.isolated, "secret": secret, "secret_in_argv": any(secret in a for a in sys.argv),
           "secret_in_environment": any(secret in k or secret in v for k, v in os.environ.items())}
@@ -185,8 +194,8 @@ else:
 
 @pytest.mark.depsfree
 def test_a_child_given_no_handle_inherits_none():
-    """Without ``inherit_handles`` a child gets the three standard handles and nothing else, also when the parent holds an
-    inheritable one (on POSIX ``pass_fds`` makes ``close_fds`` true only when a descriptor is passed)."""
+    """Without ``inherit_handles`` a child gets the three standard handles and nothing else, also when the parent
+    holds an inheritable one (on POSIX ``pass_fds`` makes ``close_fds`` true only when a descriptor is passed)."""
     read, write = os.pipe()
     try:
         os.write(write, CANARY)
@@ -220,17 +229,28 @@ def test_a_python_child_runs_utf8_and_isolated_with_the_console_interpreter(monk
     assert spawn.python_argv()[0] == os.path.join("C:", "app", "python", "python.exe")
 
 
+def _within(bound_s: float, function):
+    """``function()``'s answer, or a failure after ``bound_s`` (a read that blocks fails here, never hangs)."""
+    answer = {}
+    worker = threading.Thread(target=lambda: answer.setdefault("value", function()), daemon=True)
+    worker.start()
+    worker.join(bound_s)
+    assert not worker.is_alive(), f"{function} still blocks after {bound_s} s"
+    return answer["value"]
+
+
 @pytest.mark.depsfree
 def test_the_channel_carries_json_lines_both_ways_and_ends_at_the_other_ends_close():
     parent, child_end = channel.pair()
     child = channel.Channel(child_end._connection)
     parent.send("shutdown", reason="window_closed")
     child.send("ready", internal_port=None, ingest_port=None, note="Grüße")
-    assert next(child.lines()) == b'{"event": "shutdown", "reason": "window_closed"}\n'
+    first = _within(CHANNEL_BOUND_S, lambda: next(child.lines()))
+    assert first == b'{"event": "shutdown", "reason": "window_closed"}\n'
     assert parent.receive(5.0) == {"event": "ready", "internal_port": None, "ingest_port": None, "note": "Grüße"}
     assert parent.receive(0.05) is None
     parent.close()
-    assert list(child.lines()) == []                                  # the end of the stream: the parent is gone
+    assert _within(CHANNEL_BOUND_S, lambda: list(child.lines())) == []   # the end of the stream: the parent is gone
     with pytest.raises(OSError):
         child.send("ready")
     child.close()
@@ -332,23 +352,261 @@ def test_a_handle_that_is_no_channel_end_is_refused(tmp_path):
                     channel.Channel.from_handle(unconnected.fileno())
 
 
+# winnt.h / tlhelp32.h on 64-bit Windows (MS Learn): LARGE_INTEGER 8, DWORD 4, SIZE_T and ULONG_PTR 8, LONG 4.
+BASIC_LIMIT_LAYOUT = [("PerProcessUserTimeLimit", 0, 8), ("PerJobUserTimeLimit", 8, 8), ("LimitFlags", 16, 4),
+                      ("MinimumWorkingSetSize", 24, 8), ("MaximumWorkingSetSize", 32, 8), ("ActiveProcessLimit", 40, 4),
+                      ("Affinity", 48, 8), ("PriorityClass", 56, 4), ("SchedulingClass", 60, 4)]
+THREAD_ENTRY_LAYOUT = [("dwSize", 0, 4), ("cntUsage", 4, 4), ("th32ThreadID", 8, 4), ("th32OwnerProcessID", 12, 4),
+                       ("tpBasePri", 16, 4), ("tpDeltaPri", 20, 4), ("dwFlags", 24, 4)]
+
+
+def _layout(structure) -> list:
+    return [(name, getattr(structure, name).offset, getattr(structure, name).size) for name, _ in structure._fields_]
+
+
 @pytest.mark.depsfree
 def test_the_job_structures_have_windows_layout():
-    """``JOBOBJECT_EXTENDED_LIMIT_INFORMATION`` is 144 bytes with ``LimitFlags`` at 16 and ``IoInfo`` at 64, and
-    ``THREADENTRY32`` 28 bytes, on 64-bit Windows; the structures use Windows' widths, so every platform checks them."""
+    """``JOBOBJECT_EXTENDED_LIMIT_INFORMATION`` is 144 bytes, ``IoInfo`` at 64, and its basic part and
+    ``THREADENTRY32`` have each member at Windows' offset AND width (a 64-bit ``LimitFlags`` would sit at the same
+    offset in the same 144 bytes); the structures use Windows' widths, so every platform checks them."""
     import ctypes
 
     assert ctypes.sizeof(ctypes.c_void_p) == 8
     extended, thread_entry = jobs._types()
     basic = dict(extended._fields_)["BasicLimitInformation"]
     assert ctypes.sizeof(extended) == 144 and ctypes.sizeof(thread_entry) == 28
-    assert extended.IoInfo.offset == 64 and basic.LimitFlags.offset == 16
+    assert extended.IoInfo.offset == 64
+    assert _layout(basic) == BASIC_LIMIT_LAYOUT and ctypes.sizeof(basic) == 64
+    assert _layout(thread_entry) == THREAD_ENTRY_LAYOUT
+
+
+class _FakeStream:
+    def __init__(self) -> None:
+        self.closed = False
+        self.written = b""
+
+    def write(self, data: bytes) -> int:
+        self.written += data
+        return len(data)
+
+    def close(self) -> None:
+        self.closed = True
+
+
+class _FakePopen:
+    """A child created ``CREATE_SUSPENDED``: it never ends by itself, so a ``wait`` that nobody's kill ends is
+    the hang (reported after ``CHANNEL_BOUND_S``, never waited out)."""
+
+    def __init__(self, argv, **options) -> None:
+        self.options = options
+        self.pid, self._handle = 4242, 0x7A0
+        self.killed = threading.Event()
+        self.events = []
+        self.stdin = _FakeStream() if options["stdin"] == subprocess.PIPE else None
+        self.stdout, self.stderr = _FakeStream(), _FakeStream()
+        self.streams = (self.stdin, self.stdout, self.stderr)
+
+    def kill(self) -> None:
+        self.events.append("kill")
+        self.killed.set()
+
+    def wait(self, timeout=None):
+        self.events.append("wait")
+        if not self.killed.wait(CHANNEL_BOUND_S if timeout is None else min(timeout, CHANNEL_BOUND_S)):
+            raise AssertionError("waited on a suspended child that nobody ended: this wait never returns")
+        return 1
+
+
+class _FakeKernel32:
+    """``kernel32`` as ``jobs.py`` calls it, recording each call; ``fail`` names the ONE call that fails. It has no
+    ``OpenProcess``: the child is reached through its own process handle (``Popen._handle``), never by its id."""
+
+    def __init__(self, fail=None, threads=((4242, 11), (4242, 12), (999, 13))) -> None:
+        self.fail, self.threads, self.calls = fail, threads, []
+
+    def CreateJobObjectW(self, attributes, name):
+        self.calls.append(("CreateJobObjectW",))
+        return None if self.fail == "create_job" else 0x50
+
+    def SetInformationJobObject(self, job, info_class, limits, size):
+        self.calls.append(("SetInformationJobObject", info_class, limits._obj.BasicLimitInformation.LimitFlags, size))
+        return 0 if self.fail == "set_information" else 1
+
+    def AssignProcessToJobObject(self, job, process):
+        self.calls.append(("AssignProcessToJobObject", job, process))
+        return 0 if self.fail == "assign" else 1
+
+    def CreateToolhelp32Snapshot(self, flags, pid):
+        self._entries = iter(self.threads)
+        return 0x60
+
+    def _next(self, entry) -> int:
+        try:
+            owner, thread = next(self._entries)
+        except StopIteration:
+            return 0
+        entry._obj.th32OwnerProcessID, entry._obj.th32ThreadID = owner, thread
+        return 1
+
+    def Thread32First(self, snapshot, entry):
+        return self._next(entry)
+
+    def Thread32Next(self, snapshot, entry):
+        return self._next(entry)
+
+    def OpenThread(self, access, inherit, thread_id):
+        self.calls.append(("OpenThread", thread_id))
+        return 0x100 + thread_id
+
+    def ResumeThread(self, thread):
+        self.calls.append(("ResumeThread", thread))
+        return 0xFFFFFFFF if self.fail == "resume" else 1
+
+    def CloseHandle(self, handle):
+        self.calls.append(("CloseHandle", handle))
+        return 1
+
+
+def _windows_spawn(monkeypatch, kernel32):
+    """``spawn_child``'s Windows branch on any platform: its ``subprocess`` and ``kernel32`` are fakes, ``jobs``
+    is the real module with a fresh job; ``kernel32`` an exception raises from ``jobs._kernel32`` itself."""
+    import ctypes
+    import types
+
+    children = []
+
+    def popen(argv, **options):
+        children.append(_FakePopen(argv, **options))
+        return children[-1]
+
+    def load():
+        if isinstance(kernel32, BaseException):
+            raise kernel32
+        return kernel32
+    monkeypatch.setattr(spawn, "sys", types.SimpleNamespace(platform="win32", executable=sys.executable))
+    monkeypatch.setattr(spawn, "subprocess", types.SimpleNamespace(
+        PIPE=subprocess.PIPE, DEVNULL=subprocess.DEVNULL, Popen=popen, STARTUPINFO=lambda **kwargs: kwargs,
+        TimeoutExpired=subprocess.TimeoutExpired))
+    monkeypatch.setattr(spawn, "os", types.SimpleNamespace(set_handle_inheritable=lambda handle, value: None,
+                                                           path=os.path))
+    monkeypatch.setattr(jobs, "_kernel32", load)
+    monkeypatch.setattr(jobs, "_job", None)
+    monkeypatch.setattr(ctypes, "get_last_error", lambda: 5, raising=False)
+    monkeypatch.setattr(ctypes, "WinError", lambda code, text: OSError(code, text), raising=False)
+    return children
+
+
+@pytest.mark.depsfree
+def test_the_child_joins_the_job_through_its_own_handle_and_runs():
+    """The success path, simulated: the job kills on close and dies on an unhandled exception (no error dialog
+    holds a child of a closed app), the child is assigned through ``Popen._handle``, each of ITS threads resumed."""
+    kernel32 = _FakeKernel32()
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        children = _windows_spawn(monkeypatch, kernel32)
+        child = spawn.spawn_child(["child.exe"], inherit_handles=[7], stdin_lines=["secret"])
+    assert children == [child]
+    assert child.options["creationflags"] == spawn.CREATE_NO_WINDOW | spawn.CREATE_SUSPENDED
+    assert ("SetInformationJobObject", jobs.JOB_OBJECT_EXTENDED_LIMIT_INFORMATION,
+            jobs.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | jobs.JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION, 144) \
+        in kernel32.calls
+    assert ("AssignProcessToJobObject", 0x50, 0x7A0) in kernel32.calls
+    assert [c for c in kernel32.calls if c[0] == "ResumeThread"] == [("ResumeThread", 0x10B), ("ResumeThread", 0x10C)]
+    (stdin,) = child.streams[:1]
+    assert child.events == [] and stdin.written == b"secret\n" and stdin.closed and child.stdin is None
+    assert not child.stdout.closed and not child.stderr.closed
+
+
+@pytest.mark.depsfree
+@pytest.mark.parametrize("fail", ["kernel32", "create_job", "set_information", "assign", "no_thread", "resume"])
+def test_a_child_the_job_cannot_take_is_killed_waited_for_and_released(fail):
+    """Every failure point of the adoption, simulated: ``spawn_child`` raises the failure, after killing the
+    suspended child through its own handle, waiting for it (bounded) and closing its three pipes - never a
+    ``wait`` on a child nothing ended (that hung forever), never a pipe left open."""
+    kernel32 = OSError(126, "kernel32 could not be loaded") if fail == "kernel32" else _FakeKernel32(
+        fail=fail, threads=((999, 13),) if fail == "no_thread" else ((4242, 11),))
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        children = _windows_spawn(monkeypatch, kernel32)
+        with pytest.raises(OSError) as raised:
+            spawn.spawn_child(["child.exe"], inherit_handles=[7], stdin_lines=["secret"])
+    (child,) = children
+    assert type(raised.value) is OSError, raised.value
+    assert child.events[:2] == ["kill", "wait"], child.events
+    assert child.stdin.closed and child.stdout.closed and child.stderr.closed
+    assert child.stdin.written == b"", "a child the job did not take never got the secret"
+
+
+@pytest.mark.depsfree
+def test_a_secret_over_the_bound_is_refused_before_any_start():
+    """The secrets are written before ``spawn_child`` returns, while nobody reads the child's stderr yet: more than
+    an empty pipe holds deadlocked a child that writes stderr first (70 kB hung). They are a few short tokens
+    (Appendix 4 B1: the internal secret, the one-time key, the capture preamble; a 256-bit token is 43-64
+    characters), so the bound is ``STDIN_MAX_BYTES``: 512, POSIX's least ``PIPE_BUF``, which an empty pipe takes
+    in one write on every platform (the next test runs it with a child that writes first)."""
+    assert spawn.STDIN_MAX_BYTES == 512
+    if hasattr(os, "fpathconf"):
+        read, write = os.pipe()
+        try:
+            assert spawn.STDIN_MAX_BYTES <= os.fpathconf(write, "PC_PIPE_BUF")
+        finally:
+            os.close(read)
+            os.close(write)
+    outcome = {}
+
+    def start():
+        try:
+            spawn.spawn_child(spawn.python_argv("-c", WRITES_FIRST), stdin_lines=["s" * 70000])
+        except ValueError as error:
+            outcome["refused"] = str(error)
+    starter = threading.Thread(target=start, daemon=True)
+    starter.start()
+    starter.join(CHANNEL_BOUND_S)
+    assert not starter.is_alive(), "spawn_child wrote 70 kB into a pipe nobody read and never returned"
+    assert outcome == {"refused": "the stdin lines take 70001 bytes, more than STDIN_MAX_BYTES (512)"}
+    with pytest.raises(ValueError, match="more than STDIN_MAX_BYTES"):
+        spawn.spawn_child(["no-such-program-is-started"], stdin_lines=["a" * 300, "b" * 211])
+
+
+# A child that writes 300 kB to stderr (more than any pipe holds) before it reads its stdin.
+WRITES_FIRST = "import sys; sys.stderr.write('w' * 300000); sys.stderr.flush(); print(len(sys.stdin.readline()))"
+
+
+@pytest.mark.depsfree
+def test_spawn_child_closes_the_secret_pipe_itself():
+    """The secret pipe is closed by ``spawn_child`` (the child sees its end at once) and released, never left to
+    the collector: an unclosed pipe dropped by ``child.stdin = None`` would close too, but only in its finalizer,
+    with an "unclosed file" ``ResourceWarning`` and on CPython's reference counting alone."""
+    import gc
+    import warnings
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always", ResourceWarning)
+        child = spawn.spawn_child(spawn.python_argv("-c", "import sys; print(len(sys.stdin.read()))"),
+                                  stdin_lines=["secret"])
+        gc.collect()
+        out, _ = child.communicate(timeout=CHILD_TIMEOUT_S)
+    assert child.stdin is None and out.split() == [b"7"]
+    assert [str(w.message) for w in caught if issubclass(w.category, ResourceWarning)] == []
+
+
+@pytest.mark.depsfree
+def test_secrets_at_the_bound_never_wait_for_a_child_that_writes_first():
+    child = {}
+    lines = ["a" * 200, "b" * 200, "c" * (spawn.STDIN_MAX_BYTES - 403)]          # 512 bytes with the newlines
+    assert sum(len(line) + 1 for line in lines) == spawn.STDIN_MAX_BYTES
+    starter = threading.Thread(target=lambda: child.setdefault("process", spawn.spawn_child(
+        spawn.python_argv("-c", WRITES_FIRST), stdin_lines=lines)), daemon=True)
+    starter.start()
+    starter.join(CHANNEL_BOUND_S)
+    assert not starter.is_alive(), "spawn_child blocked writing the secrets"
+    out, err = child["process"].communicate(timeout=CHILD_TIMEOUT_S)
+    assert child["process"].returncode == 0 and len(err) == 300000 and out.split() == [b"201"]
 
 
 # The Windows leg's cases, by name: a depsfree test fails everywhere when one is dropped.
 WINDOWS_CASES = ("test_no_console_window_belongs_to_the_child",
                  "test_a_child_is_in_the_parents_job_only_with_kill_on_close",
-                 "test_killing_the_parent_ends_the_child_only_with_kill_on_close")
+                 "test_killing_the_parent_ends_the_child_only_with_kill_on_close",
+                 "test_the_job_kills_on_close_and_never_waits_on_an_error_dialog")
 
 
 @pytest.mark.depsfree
@@ -414,6 +672,25 @@ def _terminate(pid: int) -> None:
     if handle:
         kernel32.TerminateProcess(handle, 1)
         kernel32.CloseHandle(handle)
+
+
+@pytest.mark.windows
+def test_the_job_kills_on_close_and_never_waits_on_an_error_dialog():
+    """The real job (``QueryInformationJobObject``): kill-on-close, and die-on-unhandled-exception, so a crashing
+    child ends instead of waiting on Windows Error Reporting's dialog (libuv sets both, ``src/win/process.c``)."""
+    import ctypes
+
+    child = spawn.spawn_child(spawn.python_argv("-c", "pass"))
+    child.communicate(timeout=CHILD_TIMEOUT_S)
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.QueryInformationJobObject.argtypes = (ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, ctypes.c_uint32,
+                                                   ctypes.c_void_p)
+    limits = jobs._types()[0]()
+    assert kernel32.QueryInformationJobObject(jobs.job(), jobs.JOB_OBJECT_EXTENDED_LIMIT_INFORMATION,
+                                              ctypes.byref(limits), ctypes.sizeof(limits), None), \
+        ctypes.get_last_error()
+    assert limits.BasicLimitInformation.LimitFlags == (jobs.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+                                                       | jobs.JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION)
 
 
 @pytest.mark.windows
@@ -490,77 +767,133 @@ def test_killing_the_parent_ends_the_child_only_with_kill_on_close(tmp_path, kil
 FENCED_ROOTS = ("native/engine", "native/capture", "native/host", "native/sandbox")
 SPAWN_MODULE = "native/engine/edubotics_proc/spawn.py"
 # Every way the standard library starts a process (a call of one of these, through any import or alias).
-PROCESS_STARTS = frozenset({
+# What starts a process (A4 B1.3's fence, fail closed): the names, the families of os, multiprocessing's
+# process-making names (never its thread-backed ``dummy``), and the method names any receiver may carry.
+START_NAMES = frozenset({
     *(f"subprocess.{name}" for name in ("Popen", "run", "call", "check_call", "check_output", "getoutput",
                                         "getstatusoutput")),
-    *(f"os.{name}" for name in ("system", "popen", "fork", "forkpty", "startfile", "posix_spawn", "posix_spawnp",
-                                "spawnl", "spawnle", "spawnlp", "spawnlpe", "spawnv", "spawnve", "spawnvp", "spawnvpe",
-                                "execl", "execle", "execlp", "execlpe", "execv", "execve", "execvp", "execvpe")),
-    "multiprocessing.Process", "multiprocessing.Pool", "multiprocessing.get_context", "multiprocessing.pool.Pool",
-    "multiprocessing.context.Process", "concurrent.futures.ProcessPoolExecutor",
-    "concurrent.futures.process.ProcessPoolExecutor", "asyncio.create_subprocess_exec",
-    "asyncio.create_subprocess_shell", "pty.spawn", "_winapi.CreateProcess",
+    "os.system", "os.popen", "os.startfile", "pty.fork", "pty.spawn", "_winapi.CreateProcess",
+    "_posixsubprocess.fork_exec", "asyncio.create_subprocess_exec", "asyncio.create_subprocess_shell",
+    "asyncio.subprocess.create_subprocess_exec", "asyncio.subprocess.create_subprocess_shell",
+    "concurrent.futures.ProcessPoolExecutor", "concurrent.futures.process.ProcessPoolExecutor",
+    "webbrowser.open", "webbrowser.open_new", "webbrowser.open_new_tab",
 })
-# Win32 process starts reached through ctypes (``kernel32.CreateProcessW(...)``).
-WIN32_STARTS = ("CreateProcess", "ShellExecute", "WinExec")
+START_PREFIXES = ("os.exec", "os.spawn", "os.fork", "os.posix_spawn")
+MULTIPROCESSING_STARTS = re.compile(r"^multiprocessing\.(?!dummy\b)(?:\w+\.)*(?:Process|SpawnProcess|ForkProcess|"
+                                    r"ForkServerProcess|Pool|Manager|SyncManager|BaseManager|get_context)$")
+# Win32 starts reached through ctypes (``kernel32.CreateProcessW``) and an event loop's own process starts.
+START_ATTRIBUTES = ("CreateProcess", "ShellExecute", "WinExec", "subprocess_exec", "subprocess_shell")
+PROCESS_MODULES = ("subprocess", "os", "multiprocessing", "pty", "asyncio", "_winapi", "_posixsubprocess",
+                   "concurrent", "webbrowser")
+
+
+def _is_start(origin: str) -> bool:
+    return (origin in START_NAMES or origin.startswith(START_PREFIXES)
+            or MULTIPROCESSING_STARTS.match(origin) is not None)
+
+
+def _annotation_nodes(tree: ast.AST) -> set:
+    found = set()
+    for node in ast.walk(tree):
+        roots = []
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            arguments = node.args
+            roots = [node.returns, *(a.annotation for a in (*arguments.posonlyargs, *arguments.args,
+                                                            *arguments.kwonlyargs, arguments.vararg,
+                                                            arguments.kwarg) if a is not None)]
+        elif isinstance(node, ast.AnnAssign):
+            roots = [node.annotation]
+        for root in roots:
+            if root is not None:
+                found |= {id(n) for n in ast.walk(root)}
+    return found
 
 
 def process_starts(source: str) -> list[str]:
-    """``line: name`` of every call in ``source`` that starts a process, in source order."""
+    """``line: name`` of every reference in ``source`` to something that starts a process - called, handed on or
+    subclassed, through any alias ``ast_fence.Names`` resolves - and of every form it cannot resolve
+    (``ast_fence.unresolvable`` over ``PROCESS_MODULES``), in source order. Annotations name types, never start
+    anything, and are skipped."""
     tree = ast.parse(source)
-    aliases = {}
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            for alias in node.names:
-                aliases[alias.asname or alias.name.split(".")[0]] = alias.name if alias.asname else alias.name.split(
-                    ".")[0]
-        elif isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
-            for alias in node.names:
-                aliases[alias.asname or alias.name] = f"{node.module}.{alias.name}"
-
-    def dotted(node):
-        if isinstance(node, ast.Name):
-            return aliases.get(node.id, node.id)
-        if isinstance(node, ast.Attribute):
-            base = dotted(node.value)
-            return None if base is None else f"{base}.{node.attr}"
-        return None
+    names = ast_fence.Names(tree)
+    skipped = _annotation_nodes(tree)
     found = []
     for node in ast.walk(tree):
-        if not isinstance(node, ast.Call):
+        if id(node) in skipped:
             continue
-        name = dotted(node.func)
-        attribute = node.func.attr if isinstance(node.func, ast.Attribute) else getattr(node.func, "id", "")
-        if name in PROCESS_STARTS or attribute.startswith(WIN32_STARTS):
-            found.append((node.lineno, node.col_offset, f"{node.lineno}: {name or attribute}"))
-    return [text for _, _, text in sorted(found)]
+        if isinstance(node, (ast.Name, ast.Attribute, ast.Call)):
+            hits = sorted(origin for origin in names.origins(node) if _is_start(origin))
+            attribute = node.attr if isinstance(node, ast.Attribute) else ""
+            if isinstance(node, ast.Call) and "getattr" in names.origins(node.func) and len(node.args) > 1 \
+                    and isinstance(node.args[1], ast.Constant) and isinstance(node.args[1].value, str):
+                attribute = node.args[1].value
+            if attribute.startswith(START_ATTRIBUTES):
+                hits.append(attribute)
+            if hits:
+                found.append((node.lineno, node.col_offset, f"{node.lineno}: {hits[0]}"))
+        elif isinstance(node, ast.ClassDef):
+            bases = sorted(origin for base in node.bases for origin in names.origins(base) if _is_start(origin))
+            if bases:
+                found.append((node.lineno, node.col_offset, f"{node.lineno}: class {node.name}({bases[0]})"))
+    for node, form in ast_fence.unresolvable(tree, names, PROCESS_MODULES):
+        found.append((node.lineno, node.col_offset, f"{node.lineno}: {form}"))
+    return [text for _, _, text in sorted(set(found))]
+
+
+# Each way of starting a process, one per line; the starts are line 8 (an alias bound to one is already a
+# reference) and every line from 10 on but the last three.
+START_FORMS = """\
+import subprocess, os, multiprocessing as mp, asyncio, importlib, pty, sys, threading, webbrowser
+import concurrent.futures
+from subprocess import Popen as Starter
+from multiprocessing import Process, get_context
+from multiprocessing.context import SpawnProcess
+import ctypes
+kernel32 = ctypes.WinDLL("kernel32")
+runner = subprocess.run
+module = importlib.import_module("subprocess")
+subprocess.run(["x"])
+Starter(["x"])
+os.system("x")
+os.posix_spawn("x", [], {})
+os.execv("x", ["x"])
+os.forkpty()
+mp.Process(target=print)
+Process(target=print)
+get_context("spawn")
+concurrent.futures.ProcessPoolExecutor()
+asyncio.create_subprocess_exec("x")
+kernel32.CreateProcessW(None)
+getattr(kernel32, "CreateProcessW")(None)
+runner(["x"])
+module.Popen(["x"])
+getattr(subprocess, "Popen")(["x"])
+__import__("subprocess").check_output(["x"])
+sys.modules["subprocess"].call(["x"])
+threading.Thread(target=os.system, args=("x",))
+class Child(Process): pass
+class Spawned(SpawnProcess): pass
+class Piped(subprocess.Popen): pass
+pty.fork()
+mp.Manager()
+asyncio.get_event_loop().subprocess_exec(None, "x")
+webbrowser.open("https://example.invalid")
+getattr(subprocess, name)(["x"])
+importlib.import_module(name).run(["x"])
+eval("subprocess.run(['x'])")
+subprocess.PIPE
+os.path.join("a", "b")
+mp.dummy.Pool()
+"""
+START_FORM_LINES = [8, *range(10, 39)]
 
 
 @pytest.mark.depsfree
 def test_the_fence_sees_every_way_to_start_a_process():
-    source = textwrap.dedent("""
-        import subprocess, os, multiprocessing as mp, asyncio
-        import concurrent.futures
-        from subprocess import Popen as Starter
-        from multiprocessing import Process, get_context
-        import ctypes
-        subprocess.run(["x"])
-        Starter(["x"])
-        os.system("x")
-        os.posix_spawn("x", [], {})
-        mp.Process(target=print)
-        Process(target=print)
-        get_context("spawn").Process(target=print)
-        concurrent.futures.ProcessPoolExecutor()
-        asyncio.create_subprocess_exec("x")
-        ctypes.WinDLL("kernel32").CreateProcessW(None)
-        subprocess.PIPE
-        os.path.join("a", "b")
-    """)
-    assert [line.split(": ")[1] for line in process_starts(source)] == [
-        "subprocess.run", "subprocess.Popen", "os.system", "os.posix_spawn", "multiprocessing.Process",
-        "multiprocessing.Process", "multiprocessing.get_context", "concurrent.futures.ProcessPoolExecutor",
-        "asyncio.create_subprocess_exec", "CreateProcessW"]
+    found = process_starts(START_FORMS)
+    assert sorted({int(line.split(": ")[0]) for line in found}) == START_FORM_LINES, found
+    annotated = "import subprocess\ndef f(child: subprocess.Popen) -> subprocess.Popen:\n    x: subprocess.Popen\n"
+    assert process_starts(annotated) == []
 
 
 @pytest.mark.depsfree

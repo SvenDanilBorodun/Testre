@@ -14,7 +14,11 @@ Every child gets:
   internal secret, a one-time key, the capture preamble), never in ``argv`` or the environment - and is closed
   after them, or NUL without them; stdout and stderr pipes, which the PARENT must read (C4-08a pumps them into the
   rotating log and the Protokoll). So a child of a ``pythonw`` parent, whose own ``sys.stdout`` is ``None``, still
-  has its streams;
+  has its streams. The secrets are written before ``spawn_child`` returns, while nobody reads the child's output
+  yet, so together they take at most ``STDIN_MAX_BYTES``: 512, POSIX's least ``PIPE_BUF``, which an empty pipe
+  takes in one write on every platform (Linux and macOS hold 64 KiB; ``subprocess`` creates the Windows pipe
+  with ``CreatePipe(None, 0)``, the system's default buffer). They are a few tokens of 43-64 characters; more
+  is refused before anything starts, since a child that writes its stderr first would deadlock both;
 * the handles in ``inherit_handles`` and no other beyond the three standard ones (``close_fds``; on Windows the explicit
   handle list ``STARTUPINFO.lpAttributeList['handle_list']``, each made inheritable for the start only; on POSIX
   ``pass_fds``, which keeps each number);
@@ -39,6 +43,8 @@ from edubotics_proc import jobs
 
 CREATE_SUSPENDED = 0x00000004
 CREATE_NO_WINDOW = 0x08000000
+STDIN_MAX_BYTES = 512
+ABANDON_WAIT_S = 10.0      # a killed child that never ran: unmeasured until the Windows leg runs this path
 
 
 def python_argv(*args: str) -> list[str]:
@@ -56,6 +62,9 @@ def spawn_child(argv, *, inherit_handles=(), stdin_lines=(), env=None,
     lines = [line.encode("utf-8") + b"\n" for line in stdin_lines]
     if any(line.count(b"\n") != 1 for line in lines):
         raise ValueError("a stdin line must not contain a newline")
+    if sum(map(len, lines)) > STDIN_MAX_BYTES:
+        raise ValueError(f"the stdin lines take {sum(map(len, lines))} bytes, more than STDIN_MAX_BYTES "
+                         f"({STDIN_MAX_BYTES})")
     options = {"stdin": subprocess.PIPE if lines else subprocess.DEVNULL, "stdout": subprocess.PIPE,
                "stderr": subprocess.PIPE, "close_fds": True, "env": env}
     inherit = [int(number) for number in inherit_handles]
@@ -72,9 +81,9 @@ def spawn_child(argv, *, inherit_handles=(), stdin_lines=(), env=None,
                 os.set_handle_inheritable(handle, False)
         if kill_on_close:
             try:
-                jobs.adopt_suspended(child.pid)
+                jobs.adopt_suspended(child._handle, child.pid)
             except BaseException:
-                child.wait()
+                _abandon(child)
                 raise
     else:
         child = subprocess.Popen(list(argv), pass_fds=tuple(inherit), **options)
@@ -87,4 +96,21 @@ def spawn_child(argv, *, inherit_handles=(), stdin_lines=(), env=None,
             child.stdin.close()
         except OSError:
             pass
+        child.stdin = None       # nothing more goes to the child (Python 3.12's communicate() flushed it and raised)
     return child
+
+
+def _abandon(child: subprocess.Popen) -> None:
+    """End a child the job did not take, which never ran (it is suspended): kill it through its own handle
+    (``TerminateProcess`` ends a suspended process too), wait for it, bounded, and close its three pipes."""
+    try:
+        child.kill()
+    except OSError:
+        pass
+    try:
+        child.wait(ABANDON_WAIT_S)
+    except subprocess.TimeoutExpired:
+        pass
+    for stream in (child.stdin, child.stdout, child.stderr):
+        if stream is not None:
+            stream.close()

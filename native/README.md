@@ -17,7 +17,7 @@ the runner has none (review CI-20).
 | `bench/` | The owner's bench scripts and their records ([README](bench/README.md)) | never |
 | `spikes/` | What Windows must do, measured as a standard user ([README](spikes/README.md)) | never |
 | `engine/` | Spec C's robot-tier engine: `edubotics_idl` (messages built from the IDL text, C4-03), `compat_ros` (the ROS import names: the message packages and `rclpy`, whose scheduler is rclpy 7.1.4's own four files), `edubotics_runtime` (the thin layer beneath them, C4-04), `edubotics_robot` (the robot tier: `python -X utf8 -I -m edubotics_robot --control <n>`, today's node on the runtime, C4-05), `edubotics_proc` (process helpers: `spawn_child`, the control channel, the kill-on-close Job, `win_timing`), `edubotics_sources.py` (today's files the engine imports); the invariants are `.claude/rules/native-engine.md` | in the app |
-| `packaging/` | Spec C's Python stack (C4-01): `python.pin` (the python-build-standalone base), the hash locks, `stage_base.ps1`, `make_dev_venv.sh` | the base and the locked sites |
+| `packaging/` | Spec C's Python stack (C4-01): `python.pin` (the python-build-standalone base), the hash locks, `stage_base.ps1`, `make_dev_venv.sh`, `import_roots.py` (C4-05) | the base, the locked sites and the import roots |
 | `ci/` | Spec C's proof workflow `.github/workflows/native-proof.yml`: the Windows leg's scripts ([README](ci/README.md)) | never |
 | `tests/` | Fixtures and their tools (spec B's tests are under `robotis_ai_setup/tests/`), and spec C's pytest root on the native stack | never |
 | `KEYS.md` | The custody runbook of every signing key | — |
@@ -78,6 +78,8 @@ records (`results/`) and the decided fixes (`DECISIONS.md`); the school-PC kit i
 the arm link's rail is held to; `tools/make_rail_fixture.py --write | --check` writes and checks them
 (CI requires an exact match, `EDUBOTICS_REQUIRE_EXACT_RAIL_FIXTURE`). `tools/dump_lane_table.py --write | --check` dumps
 the server node's callback groups into `fixtures/lane_table_step1.json`, the snapshot engine step 2's lane table is held to.
+`tools/sink_report.py <stderr file> <lines> <logger>` judges what the runtime's log sink wrote against its guarantee,
+and `tools/ast_fence.py` resolves the names the process-start and `sys.path` fences follow (C4-05).
 
 Spec C's tests are a pytest root of their own (C4-01): `native/tests/test_*.py`, each marked
 `depsfree` (any interpreter; `robotis_ai_setup/tests/test_depsfree_native_suite.py` runs them in
@@ -99,7 +101,9 @@ library carries a security fix). The `requirements-*.in` inputs are resolved by
 `*.linux.lock` the proof's Linux leg; the engine's `#! exclude` lines leave packages out on purpose).
 `stage_base.ps1` builds a stage from the pin and the Windows locks (hash-checked, isolated by its
 `._pth`, every site reset to inherit the stage's ACL after pip moved it in); `make_dev_venv.sh`
-builds `.venv-native` from the Linux locks for a workstation.
+builds `.venv-native` from the Linux locks for a workstation. Both put the native app's import roots
+(`import_roots.py`, `native/engine` today) on the interpreter's path, `stage_base.ps1` in its `._pth` and
+`make_dev_venv.sh` in ONE `.pth`, so `python -X utf8 -I -m edubotics_robot` runs on either (C4-05).
 
 ## Commands (from the repository root)
 

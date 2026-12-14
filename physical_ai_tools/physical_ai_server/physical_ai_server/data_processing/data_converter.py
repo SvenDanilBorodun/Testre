@@ -85,6 +85,15 @@ class DataConverter:
         # IMREAD_UNCHANGED, which ignores an EXIF orientation, so a tag never
         # turns or mirrors a recorded picture (question 19's goldens, held
         # bit for bit by native/tests/test_decode_parity.py).
+        #
+        # Bit-equal to cv_bridge for a COMPLETE JPEG. One cut short or
+        # without its EOI is refused here (OpenCV 4.13) where the fleet's
+        # OpenCV 4.10 decodes part of it. No producer hands the recorder such
+        # a frame: every recorded camera frame is a fresh cv2.imencode output
+        # (camera_bridge._SenderWorker), sent with its length (the >BIQ
+        # header), and the ingest publishes a frame only once it has read
+        # all of it (camera_ingest_node._recv_exact); the phone camera, which
+        # forwarded an upload verbatim, is retired in the native app.
         try:
             if desired_encoding not in ('bgr8', 'rgb8'):
                 raise ValueError(f'unsupported encoding {desired_encoding!r}')
@@ -95,6 +104,8 @@ class DataConverter:
                 raise RuntimeError('the image could not be decoded')
             if desired_encoding == 'rgb8':
                 cv_image = cv2.cvtColor(cv_image, cv2.COLOR_BGR2RGB)
+            # Kept as it was: IMREAD_COLOR always yields 8-bit, so no frame a
+            # producer sends reaches this branch.
             if cv_image.dtype == np.uint16:
                 cv_image = cv2.normalize(
                         cv_image,

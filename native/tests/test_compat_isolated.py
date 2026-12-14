@@ -28,6 +28,9 @@ REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "native" / "protocol"))
 import reference_paths  # noqa: E402
 
+sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
+import ast_fence  # noqa: E402
+
 ENGINE = REPO / "native" / "engine"
 BOOTSTRAP = ENGINE / "edubotics_robot" / "bootstrap.py"
 BUILD_IMAGES = REPO / "robotis_ai_setup" / "docker" / "build-images.sh"
@@ -92,35 +95,120 @@ def test_nothing_but_the_bootstrap_puts_the_shim_on_the_path():
                 f"{path.relative_to(REPO)}:{writes[0].lineno} changes sys.path (only bootstrap.install may)"
 
 
-SYS_PATH_MUTATORS = ("insert", "append", "extend", "remove", "pop", "clear", "reverse", "sort", "__setitem__",
-                     "__delitem__", "__iadd__")
+# What decides where an import is looked for, and the calls that write it (A1 rule 1's fence, fail closed).
+PATH_STATE = frozenset({"sys.path", "sys.meta_path", "sys.path_hooks", "sys.path_importer_cache"})
+PATH_MUTATORS = ("insert", "append", "extend", "remove", "pop", "clear", "reverse", "sort", "__setitem__",
+                 "__delitem__", "__iadd__", "update", "setdefault", "popitem")
+SITE_WRITERS = frozenset({"site.addsitedir", "site.addpackage", "site.addsitepackages", "site.addusersitepackages",
+                          "site.main", "site.venv"})
+PATH_MODULES = ("sys", "site")
 
 
 def sys_path_writes(tree: ast.AST) -> list:
-    """Every node that changes ``sys.path``: a mutating method call on it, an assignment to it, to an item or a
-    slice of it, an augmented assignment, a ``del`` of an item."""
-    def is_sys_path(node) -> bool:
-        node = node.value if isinstance(node, ast.Subscript) else node
-        return ast.unparse(node) == "sys.path"
+    """Every node that changes where imports are looked for, through any alias ``ast_fence.Names`` resolves: a
+    mutating method call on ``sys.path``, ``sys.meta_path``, ``sys.path_hooks`` or ``sys.path_importer_cache``,
+    an assignment, augmented assignment or ``del`` of one of them or of an item or slice of one, ``site``'s
+    writers, ``setattr``/``delattr`` on ``sys``, and every form the fence cannot resolve
+    (``ast_fence.unresolvable``). Binding a name to ``sys.path`` writes nothing; what is done through it does."""
+    names = ast_fence.Names(tree)
+
+    def state(node) -> bool:
+        if names.origins(node) & PATH_STATE:
+            return True
+        return isinstance(node, ast.Subscript) and bool(names.origins(node.value) & PATH_STATE)
+
+    def written(target) -> bool:            # a plain name is rebound, never written through
+        return not isinstance(target, ast.Name) and state(target)
     found = []
     for node in ast.walk(tree):
-        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in SYS_PATH_MUTATORS \
-                and ast.unparse(node.func.value) == "sys.path":
+        if isinstance(node, ast.Call):
+            function = names.origins(node.func)
+            if (isinstance(node.func, ast.Attribute) and node.func.attr in PATH_MUTATORS and state(node.func.value)) \
+                    or function & SITE_WRITERS \
+                    or (function & {"setattr", "delattr"} and node.args and "sys" in names.origins(node.args[0])):
+                found.append(node)
+        elif isinstance(node, ast.Assign) and any(written(target) for target in node.targets):
             found.append(node)
-        elif isinstance(node, ast.Assign) and any(is_sys_path(target) for target in node.targets):
+        elif isinstance(node, ast.AnnAssign) and written(node.target):
             found.append(node)
-        elif isinstance(node, (ast.AugAssign, ast.AnnAssign)) and is_sys_path(node.target):
+        elif isinstance(node, ast.AugAssign) and state(node.target):
             found.append(node)
-        elif isinstance(node, ast.Delete) and any(is_sys_path(target) for target in node.targets):
+        elif isinstance(node, ast.Delete) and any(written(target) for target in node.targets):
             found.append(node)
-    return found
+    return found + [node for node, _ in ast_fence.unresolvable(tree, names, PATH_MODULES)]
+
+
+# Each way of changing the import path, one per line, after the setup lines; the expected line numbers.
+PATH_FORMS = """\
+import sys, site, importlib
+import sys as s
+from sys import path, meta_path as finders
+from sys import path_hooks
+alias = sys.path
+module = importlib.import_module("sys")
+sys.path.insert(0, 'a')
+sys.path[:0] = ['b']
+sys.path = []
+sys.path += ['c']
+del sys.path[0]
+s.path.append('d')
+path.insert(0, 'e')
+alias.extend(['f'])
+alias += ['g']
+module.path.insert(0, 'h')
+getattr(sys, "path").append('i')
+vars(sys)["path"].insert(0, 'j')
+sys.__dict__["path"].append('k')
+importlib.import_module("sys").path.append('l')
+__import__("sys").path.append('m')
+sys.modules["sys"].path.append('n')
+finders.insert(0, object())
+path_hooks.append(len)
+sys.path_importer_cache.clear()
+sys.path_importer_cache['x'] = None
+site.addsitedir('o')
+setattr(sys, "path", [])
+setattr(sys, attribute_name, [])
+exec("sys.path.append('p')")
+getattr(sys, attribute_name).append('q')
+sys.modules[module_name].path.append('r')
+importlib.import_module(module_name).path.append('s')
+sys.path.index('a')
+x = sys.path[:]
+path = ['not', 'the', 'path']
+sys.modules[module_name] = object()
+x = sys.modules[module_name]
+"""
+PATH_WRITE_LINES = [*range(7, 34), 38]
 
 
 @pytest.mark.depsfree
 def test_the_sys_path_scan_sees_every_way_to_change_it():
-    tree = ast.parse("import sys\nsys.path.insert(0, 'a')\nsys.path[:0] = ['b']\nsys.path = []\nsys.path += ['c']\n"
-                     "del sys.path[0]\nsys.path.append('d')\nsys.path.index('a')\nx = sys.path[:]\n")
-    assert sorted(node.lineno for node in sys_path_writes(tree)) == [2, 3, 4, 5, 6, 7]
+    writes = sorted({node.lineno for node in sys_path_writes(ast.parse(PATH_FORMS))})
+    assert writes == PATH_WRITE_LINES, writes
+
+
+@pytest.mark.depsfree
+def test_no_engine_module_holds_a_form_the_path_scan_cannot_resolve():
+    for path in sorted(ENGINE.rglob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        found = ast_fence.unresolvable(tree, ast_fence.Names(tree), PATH_MODULES)
+        assert not found, f"{path.relative_to(REPO)}: {found}"
+
+
+@pytest.mark.depsfree
+def test_this_interpreters_path_files_never_name_the_shim():
+    """The path files the interpreter running this suite read at its start - every ``.pth`` of its site
+    directories (``make_dev_venv.sh``'s ``import_roots.PTH_NAME`` among them) and a ``._pth`` beside it (the
+    staged base's ``python313._pth``) - name no ``compat_ros`` (A1 rule 1)."""
+    import site
+    import sysconfig
+
+    directories = {*site.getsitepackages(), sysconfig.get_path("purelib"), sysconfig.get_path("platlib")}
+    files = [p for d in directories if os.path.isdir(d) for p in Path(d).glob("*.pth")]
+    files += list(Path(sys.executable).parent.glob("*._pth"))
+    for path in files:
+        assert "compat_ros" not in path.read_text(encoding="utf-8", errors="replace"), path
 
 
 @pytest.mark.depsfree

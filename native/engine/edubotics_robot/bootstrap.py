@@ -40,11 +40,12 @@ REQUIRED_VALUES = {"HF_HUB_DISABLE_TELEMETRY": "1"}
 
 def missing_environment(environ) -> list[str]:
     """The names of ``REQUIRED_ENVIRONMENT`` that ``environ`` lacks, holds blank or holds with another value than
-    ``REQUIRED_VALUES`` names."""
+    ``REQUIRED_VALUES`` names, compared exactly: huggingface_hub 1.23.0 keeps its telemetry on for ``" 1"``
+    (``constants._is_true`` upper-cases the value and strips nothing)."""
     missing = []
     for name in REQUIRED_ENVIRONMENT:
-        value = environ.get(name, "").strip()
-        if not value or REQUIRED_VALUES.get(name, value) != value:
+        value = environ.get(name, "")
+        if not value.strip() or (name in REQUIRED_VALUES and value != REQUIRED_VALUES[name]):
             missing.append(name)
     return missing
 

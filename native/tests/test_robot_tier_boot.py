@@ -29,6 +29,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import sysconfig
 import textwrap
 import threading
 import time
@@ -38,7 +39,9 @@ import pytest
 REPO = Path(__file__).resolve().parents[2]
 ENGINE = REPO / "native" / "engine"
 sys.path.insert(0, str(ENGINE))
+sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
 from edubotics_proc import channel, spawn  # noqa: E402
+import sink_report  # noqa: E402
 
 CHILD_TIMEOUT_S = 300   # a child that imports the server package took 2.0 s on a workstation
 # The tier's start to its ``ready``: 2.0-2.6 s on a workstation (macOS arm64). PROVISIONAL until the Windows leg has
@@ -55,9 +58,7 @@ MARK = "@@tier@@ "
 V1 = "v1_studio"
 R12_NAMES = ["physical_ai_server", "physical_ai_server_sensors", "physical_ai_server_studio"]
 
-# ``-m edubotics_robot`` with the import path set in the child's own code.
-PRODUCTION = ("import runpy, sys; sys.path.insert(0, sys.argv.pop(1)); "
-              "runpy.run_module('edubotics_robot', run_name='__main__', alter_sys=True)")
+IMPORT_ROOTS = REPO / "native" / "packaging" / "import_roots.py"
 
 # The tier's ``main()`` with an observer on its bus (see the module docstring); options as JSON in argv.
 DRIVER = """
@@ -82,6 +83,27 @@ def counting_finalize(self, *args, **kwargs):
     calls["finalize"] += 1
     return real_finalize(self, *args, **kwargs)
 node_file.PhysicalAIServer._finalize_recording_on_shutdown = counting_finalize
+
+def held_until_the_stop(point):              # say where the boot stands, then wait for the station's stop
+    from edubotics_runtime.context import get_default_context
+    say(building=point)
+    end = time.monotonic() + 60
+    while get_default_context().ok() and time.monotonic() < end:
+        time.sleep(0.01)
+
+if options.get("stop_at") == "node":         # before the node's own Node.__init__: the context is down there
+    real_init = node_file.PhysicalAIServer.__init__
+    def held_init(self, *args, **kwargs):
+        held_until_the_stop("node")
+        real_init(self, *args, **kwargs)
+    node_file.PhysicalAIServer.__init__ = held_init
+elif options.get("stop_at") == "timer":      # the sensor snapshot timer, after the HF worker's process started
+    real_create_timer = node_file.PhysicalAIServer.create_timer
+    def held_create_timer(self, period, callback, *args, **kwargs):
+        if getattr(callback, "__name__", "") == "_sensor_snapshot_timer_callback":
+            held_until_the_stop("timer")
+        return real_create_timer(self, period, callback, *args, **kwargs)
+    node_file.PhysicalAIServer.create_timer = held_create_timer
 
 def observe():
     import rclpy
@@ -133,7 +155,8 @@ def observe():
 if options.get("observe_s"):
     threading.Thread(target=observe, daemon=True, name="test-observer").start()
 code = tier.main(sys.argv[1:])
-say(exit=code, finalize_calls=calls["finalize"], deaths=deaths)
+import multiprocessing
+say(exit=code, finalize_calls=calls["finalize"], deaths=deaths, children=len(multiprocessing.active_children()))
 sys.exit(code)
 """ % {"mark": MARK, "v1": V1}
 
@@ -158,15 +181,38 @@ def tier_environment(tmp_path: Path, **changes) -> dict:
     return env
 
 
-class Tier:
-    """A started robot tier: its process, the station's end of its channel, its output as it arrives."""
+@pytest.fixture(scope="module")
+def product_python(tmp_path_factory) -> Path:
+    """The interpreter the tier's real command line runs on, its import path made exactly as the product makes it.
+    On the Windows leg: the staged base itself, whose ``python313._pth`` lists the import roots
+    (``stage_base.ps1``). Elsewhere: a fresh venv whose ``.pth`` ``make_dev_venv.sh``'s own call writes
+    (``import_roots.py --write-pth``); the stack's packages, which ``make_dev_venv.sh`` installs into the venv
+    itself, come from this interpreter's site directory through a ``.pth`` that ``site`` reads first."""
+    if (Path(sys.executable).parent / "python313._pth").is_file():
+        return Path(sys.executable)
+    venv = tmp_path_factory.mktemp("product") / "venv"
+    subprocess.run([sys.executable, "-m", "venv", "--without-pip", str(venv)], check=True, timeout=CHILD_TIMEOUT_S)
+    python = venv / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
+    subprocess.run([str(python), "-I", str(IMPORT_ROOTS), "--write-pth"], check=True, timeout=CHILD_TIMEOUT_S)
+    purelib = subprocess.run([str(python), "-I", "-c", "import sysconfig; print(sysconfig.get_path('purelib'))"],
+                             check=True, capture_output=True, text=True, timeout=CHILD_TIMEOUT_S).stdout.strip()
+    stack = sorted({sysconfig.get_path("purelib"), sysconfig.get_path("platlib")})
+    (Path(purelib) / "0_test_stack.pth").write_text(
+        "".join(f"import site; site.addsitedir({path!r})\n" for path in stack), encoding="utf-8")
+    return python
 
-    def __init__(self, tmp_path: Path, *, driver_options=None, env=None, control=None) -> None:
+
+class Tier:
+    """A started robot tier: its process, the station's end of its channel, its output as it arrives. Without
+    ``driver_options`` it is the real command line, ``<python> -X utf8 -I -m edubotics_robot --control <n>``."""
+
+    def __init__(self, tmp_path: Path, *, driver_options=None, env=None, control=None, python=None) -> None:
         self.events = []
         self.parent, child_end = channel.pair()
         number = child_end.number if control is None else control
         if driver_options is None:
-            argv = spawn.python_argv("-c", PRODUCTION, str(ENGINE), "--control", str(number))
+            argv = spawn.python_argv("-m", "edubotics_robot", "--control", str(number))
+            argv[0] = str(python)
         else:
             argv = spawn.python_argv("-c", DRIVER, str(ENGINE), json.dumps(driver_options), "--control", str(number))
         self.started = time.monotonic()
@@ -296,17 +342,19 @@ def test_the_stop_ends_spin_runs_the_finally_once_and_exits_0(tmp_path, idle_boo
         final = tier.marked("exit")
     record_property("stop_s", round(stop_s, 3))
     assert tier.process.returncode == 0, tier.tail()
-    assert final == {"exit": 0, "finalize_calls": 1, "deaths": []}
+    assert final == {"exit": 0, "finalize_calls": 1, "deaths": [], "children": 0}
     assert stop_s <= STOP_BUDGET_S, stop_s
     assert not any("Traceback" in line for line in tier.stderr), tier.tail()
 
 
 @pytest.mark.stack
-def test_the_production_command_line_boots_and_writes_every_line_before_it_exits(tmp_path, record_property):
-    """``python -X utf8 -I -m edubotics_robot --control <n>``: ``ready``, then ``shutdown``; the node's ``finally``
-    lines and the tier's last line reach the parent although the runtime's log sink writes from a daemon thread
-    (``__main__`` drains it), and the tier exits 0 within 5 s."""
-    tier = Tier(tmp_path)
+def test_the_production_command_line_boots_and_writes_every_line_before_it_exits(tmp_path, product_python,
+                                                                                 record_property):
+    """``python -X utf8 -I -m edubotics_robot --control <n>`` on an interpreter whose path the product made
+    (``product_python``): ``ready``, then ``shutdown``; the node's ``finally`` lines and the tier's last line reach
+    the parent although the runtime's log sink writes from a daemon thread (``__main__`` drains it), and the tier
+    exits 0 within 5 s."""
+    tier = Tier(tmp_path, python=product_python)
     record_property("start_s", round(tier.wait_ready(), 3))
     stop_s = tier.stop("shutdown")
     record_property("stop_s", round(stop_s, 3))
@@ -314,6 +362,31 @@ def test_the_production_command_line_boots_and_writes_every_line_before_it_exits
     assert stop_s <= STOP_BUDGET_S, stop_s
     assert tier.stderr[-1] == "[INFO] [edubotics_robot]: the node's main() returned", tier.tail()
     assert "[INFO] [physical_ai_server]: HF API Worker cleaned up successfully" in tier.stderr
+
+
+@pytest.mark.stack
+@pytest.mark.parametrize("point, how", [("node", "shutdown"), ("node", "parent_gone"), ("timer", "shutdown"),
+                                        ("timer", "parent_gone")])
+def test_a_stop_while_the_node_is_built_ends_the_tier_with_exit_0(tmp_path, point, how, record_property):
+    """The station's stop can land before the node's ``spin()`` (measured with the real command line: a close
+    0.2-1.3 s after the start). The node's ``main()`` judges a stop during ``spin()`` itself; here the
+    constructor raises instead - rclpy's ``NotInitializedException`` for a node built on a context that is down,
+    ``RCLError`` for a timer - and the tier maps exactly that, the station having asked for it, to exit 0 without
+    a traceback. The HF worker the half-built node started is ended (its spawned child once printed a
+    ``FileNotFoundError`` traceback: the dying parent had unlinked the semaphore it was unpickling). Forced: the
+    driver holds the boot at that point until the stop has shut the context down."""
+    tier = Tier(tmp_path, driver_options={"stop_at": point})
+    assert tier.marked("building", START_BUDGET_S)["building"] == point
+    stop_s = tier.stop(how)
+    record_property("stop_s", round(stop_s, 3))
+    final = tier.marked("exit")
+    assert tier.process.returncode == 0, tier.tail()
+    assert final == {"exit": 0, "finalize_calls": 0, "deaths": [], "children": 0}, final
+    raised = "NotInitializedException" if point == "node" else "RCLError"
+    assert ("[INFO] [edubotics_robot]: the station stopped the tier while the node was being built "
+            f"({raised})") in tier.stderr, tier.tail()
+    assert not any("Traceback" in line for line in tier.stderr), tier.tail()
+    assert stop_s <= STOP_BUDGET_S, stop_s
 
 
 DEGRADED_PARAMS = "physical_ai_server:\n  ros__parameters:\n    v1_studio:\n      camera_topic_list: 5\n"
@@ -361,10 +434,10 @@ def test_a_parameter_file_rcl_refuses_ends_the_start_at_rclpy_init(tmp_path):
 
 
 @pytest.mark.stack
-def test_a_missing_environment_name_is_refused_in_english(tmp_path):
+def test_a_missing_environment_name_is_refused_in_english(tmp_path, product_python):
     """The tier sets none of the names its parent must hand it, and refuses to start without them (exit 2)."""
     env = tier_environment(tmp_path, HF_HOME=None, HF_HUB_DISABLE_TELEMETRY="0")
-    tier = Tier(tmp_path, env=env)
+    tier = Tier(tmp_path, env=env, python=product_python)
     try:
         assert tier.process.wait(QUICK_BOUND_S) == 2
     except subprocess.TimeoutExpired:
@@ -378,14 +451,14 @@ def test_a_missing_environment_name_is_refused_in_english(tmp_path):
 
 
 @pytest.mark.stack
-def test_a_control_number_that_is_no_channel_end_is_refused(tmp_path):
+def test_a_control_number_that_is_no_channel_end_is_refused(tmp_path, product_python):
     read, write = os.pipe()
     try:
         number = read
         if sys.platform == "win32":
             import msvcrt
             number = msvcrt.get_osfhandle(read)
-        tier = Tier(tmp_path, control=number)
+        tier = Tier(tmp_path, control=number, python=product_python)
         assert tier.process.wait(CHILD_TIMEOUT_S) == 3
         tier.kill()
     finally:
@@ -405,6 +478,11 @@ def test_the_environment_check_names_every_absent_blank_or_wrong_value():
     assert bootstrap.missing_environment({**complete, "HF_HOME": "  ", "HF_HUB_DISABLE_TELEMETRY": "true"}) == [
         "HF_HOME", "HF_HUB_DISABLE_TELEMETRY"]
     assert bootstrap.missing_environment({}) == list(bootstrap.REQUIRED_ENVIRONMENT)
+    # huggingface_hub 1.23.0 switches telemetry off only for ``value.upper() in {"1", "ON", "YES", "TRUE"}``
+    # (``constants._is_true``, no strip): " 1" keeps it on. A required value is held exactly.
+    for padded in (" 1", "1 ", "\t1", "1\n", "01"):
+        assert bootstrap.missing_environment({**complete, "HF_HUB_DISABLE_TELEMETRY": padded}) == [
+            "HF_HUB_DISABLE_TELEMETRY"], repr(padded)
 
 
 INSTALL_CHILD = """
@@ -517,15 +595,13 @@ tier._drain_log()
 @pytest.mark.depsfree
 def test_the_tier_writes_every_log_line_before_its_exit():
     """``__main__`` drains the runtime's log sink before the interpreter ends: 3 000 lines logged just before a
-    normal exit all reach ``stderr`` (or are counted in the one overflow line), and the exit is 0. Without the drain
-    the daemon writer lost them and, caught inside ``stderr``'s lock, aborted the process (exit 134)."""
+    normal exit reach ``stderr`` in order or are counted in an overflow line at its place (``sink_report.py``), and
+    the exit is 0. Without the drain the daemon writer lost them and, caught inside ``stderr``'s lock, aborted the
+    process (exit 134)."""
     result = subprocess.run([sys.executable, "-X", "utf8", "-I", "-c", DRAIN_CHILD, str(ENGINE)], capture_output=True,
                             text=True, timeout=CHILD_TIMEOUT_S, stdin=subprocess.DEVNULL)
     assert result.returncode == 0, result.stderr[-2000:]
-    kept = [line for line in result.stderr.splitlines() if line.startswith("[INFO] [drain]: ")]
-    overflow = [line for line in result.stderr.splitlines() if "log lines were dropped" in line]
-    dropped = int(overflow[0].split("]: ")[1].split()[0]) if overflow else 0
-    assert len(overflow) <= 1 and len(kept) + dropped == 3000, (len(kept), overflow)
+    assert sink_report.violations(result.stderr.splitlines(), 3000, "drain") == []
 
 
 @pytest.mark.depsfree

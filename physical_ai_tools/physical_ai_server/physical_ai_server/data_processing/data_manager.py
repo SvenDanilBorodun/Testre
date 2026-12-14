@@ -1673,9 +1673,8 @@ class DataManager:
                 # v2.5.0: always decode to RGB ndarray. streaming_encoding=True
                 # bounds in-RAM growth at the encoder boundary, so the v2.4
                 # JpegFrame compressed-bytes optimization is no longer needed.
-                # cv_bridge handles the BGR→RGB swap in-decoder when we ask
-                # for rgb8, saving one full-frame allocation + memcpy per
-                # camera per tick.
+                # The converter answers RGB when asked for rgb8 (one BGR→RGB
+                # swap after the decode, spec C C4-05).
                 camera_data[key] = self.data_converter.compressed_image2cvmat(
                     value, desired_encoding='rgb8')
             stale = self._check_stale_cameras(camera_data)

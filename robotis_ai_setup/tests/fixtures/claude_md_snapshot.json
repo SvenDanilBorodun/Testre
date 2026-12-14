@@ -797,7 +797,7 @@
     "50adcdfd3b993370",
     "7d36739f680df9de",
     "e998b6e941fd12be",
-    "0341a0357d7cb7c6",
+    "2b620a785c56aef3",
     "8352024073508633"
    ]
   },
@@ -2552,6 +2552,13 @@
   {
    "date": "2026-12-14",
    "reason": "native-engine.md: each overflow entry bound to its scenario input (verifier re-check minor on #146)",
+   "changes": [
+    ".claude/rules/native-engine.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "native-engine.md: the scenario-input binding names the first item CPython rejects (verifier re-check 2 on #146)",
    "changes": [
     ".claude/rules/native-engine.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
    ]

@@ -5,10 +5,14 @@
  * Licence Agreement; see LICENSE at the repository root.
  */
 
-// The wire inventory, React's half (spec C, C4-02, acceptance 1): every ROS name this app hands rosbridge,
-// derived from the source and held equal to `used` in native/tests/fixtures/wire_manifest.json. The Python half
-// (native/tests/test_wire_inventory.py) derives what the robot serves and holds it to `served` in the same file,
-// and asserts that served equals used up to the manifest's named exceptions: ONE truth, checked from both sides.
+// The wire inventory, React's half (spec C, C4-02, acceptance 1; C4-02b): every ROS name this app hands
+// rosbridge, with the type it names, derived from the source and held equal to `used` in
+// native/tests/fixtures/wire_manifest.json. The Python half (native/tests/test_wire_inventory.py) derives what the
+// robot serves, with its types, and holds it to `served` in the same file, and asserts that served equals used up to
+// the manifest's named exceptions, name for name and type for type: ONE truth, checked from both sides. A
+// subscription whose type differs from the one the robot serves its topic with is refused by rosbridge
+// (TypeConflictException, logged on the robot, never sent to the page) when it is the topic's first rosbridge
+// subscription, and the page hears nothing; after another subscription with the served type it is only logged.
 //
 // Read with a real parser and scope analyser, never a scanner: eslint's own Linter parses every non-test module
 // with espree and analyses it with eslint-scope (eslint is a direct devDependency, so nothing new is installed).
@@ -33,18 +37,38 @@
 //     `lazy(() => import(…))`;
 //   * ROSLIB reached other than as the default import of 'roslib' constructed as `new ROSLIB.X(…)`, and any
 //     roslib operation the inventory does not read (ROS_OPERATIONS: a raw `callOnConnection`, the rosapi
-//     helpers, `ros.Topic(…)`, a `.constructor`), on whatever object.
+//     helpers, `ros.Topic(…)`, a `.constructor`, the `.socket`), on whatever object;
+//   * outside utils/rosConnectionManager.js, a `WebSocket` and an object literal whose `op` is one of rosbridge's;
+//   * a code file under src this reader does not parse (.mjs, .cjs, .ts, .tsx, .mts, .cts), or a module imported
+//     from outside src (data, `.json`, aside): Vite builds them too.
 // Six positions carry a value the robot answers at run time; each is named in RUNTIME_SITES, resolved to what
 // it can carry (the robot's camera list, the manifest's `camera_topics`, which the Python half derives from the
 // server's config; or the calibration preview's constant), and met exactly once. Each hop from the robot's
 // answer to the position is pinned (pinProvenance), and no function on that chain (CHAIN) writes a ROS name of
 // its own. Any other unresolvable position fails.
+//
+// The type: a Topic's `messageType` and a Service's `serviceType` (exactly one each), resolved by the same rules,
+// JOINTLY with the name: where the name and the type pass through the parameters of one function, each call site
+// (and the defaults) is one context, so a caller's name is paired with that caller's type, never with another's.
+// A name that reaches rosbridge without a type fails. A type is normalised the way rosbridge's ros_loader reads
+// it: `pkg/Name` takes the endpoint's kind (`msg` for a Topic, `srv` for a Service), `pkg/msg/Name` or
+// `pkg/srv/Name` must name that kind; any other spelling fails. A stream topic is consumed as
+// sensor_msgs/msg/CompressedImage, the type web_video_server's ros_compressed streamer subscribes with. rosbridge
+// 2.4.2 compares a subscription's type with the served one and ignores a service call's type (it converts the
+// request with the served type); a Service's type is held to the served one anyway: the declared type is a
+// declaration that must be true, and the check already holds when a later rosbridge compares service types.
+// Every call of the topic factory (hooks/useRosTopic.js, reached by any name its import gives it) passes its
+// Topic options as an object literal (or a const bound once to one) of plain keys among TOPIC_OPTION_KEYS (and
+// the hook's own `enabled` and `url`); a raw Topic or Service carries only the keys ENDPOINT_KEYS allows.
 
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import * as espree from 'espree';
 import { Linter } from 'eslint';
 import { describe, expect, test } from 'vitest';
+
+import { TOPIC_OPTION_KEYS } from '../hooks/useRosTopic';
 
 const SRC = path.resolve(__dirname, '..');
 const MANIFEST_PATH = path.resolve(SRC, '../../../native/tests/fixtures/wire_manifest.json');
@@ -53,6 +77,18 @@ const MANIFEST = JSON.parse(fs.readFileSync(MANIFEST_PATH, 'utf8'));
 const PARSER_OPTIONS = { ecmaVersion: 'latest', sourceType: 'module', ecmaFeatures: { jsx: true } };
 const ROSLIB_CLASSES = new Set(['Topic', 'Service', 'Ros', 'ServiceRequest', 'Message']);
 const ENDPOINTS = new Set(['Topic', 'Service']);
+// Each endpoint's type key and kind, and the keys its options may carry.
+const TYPE_KEY = { Topic: 'messageType', Service: 'serviceType' };
+const KIND = { Topic: 'msg', Service: 'srv' };
+const ENDPOINT_KEYS = {
+  Topic: ['ros', 'name', 'messageType', ...TOPIC_OPTION_KEYS],
+  Service: ['ros', 'name', 'serviceType'],
+};
+// The topic factory's two exports and the index of each one's Topic options; the hook also takes these two.
+const FACTORY = { rel: 'hooks/useRosTopic.js', options: { subscribeRosTopic: 3, default: 2 } };
+const HOOK_KEYS = ['enabled', 'url'];
+// web_video_server 2.1.1's ros_compressed streamer: rclcpp::Subscription<sensor_msgs::msg::CompressedImage>.
+const STREAM_TYPE = 'sensor_msgs/msg/CompressedImage';
 const HOOKS_WITH_DEPS = new Set(['useCallback', 'useMemo', 'useEffect', 'useLayoutEffect', 'useImperativeHandle']);
 const WRAPPERS = new Set(['useCallback', 'memo', 'forwardRef']);
 const STREAM_BUILDER = { rel: 'utils/mjpegStream.js', name: 'videoStreamUrl' };
@@ -67,7 +103,15 @@ const ROS_OPERATIONS = new Set(['authenticate', 'sendEncodedMessage', 'callOnCon
   'getActionServers', 'getTopics', 'getTopicsForType', 'getServices', 'getServicesForType', 'getServiceRequestDetails',
   'getServiceResponseDetails', 'getNodes', 'getNodeDetails', 'getParams', 'getTopicType', 'getServiceType',
   'getMessageDetails', 'decodeTypeDefs', 'getTopicsAndRawTypes', 'Param', 'Service', 'Topic', 'ActionClient',
-  'SimpleActionServer', 'TFClient', 'constructor']);
+  'SimpleActionServer', 'TFClient', 'constructor', 'socket']);
+// The one module that may hold a socket and write a rosbridge op itself.
+const CONNECTION_MANAGER = 'utils/rosConnectionManager.js';
+// Every op rosbridge 2.4.2 registers (rosbridge_library/capabilities) and the two roslib 1.4.1 sends on its own.
+const ROSBRIDGE_OPS = new Set(['subscribe', 'unsubscribe', 'publish', 'advertise', 'unadvertise', 'call_service',
+  'service_response', 'advertise_service', 'unadvertise_service', 'send_action_goal', 'cancel_action_goal',
+  'action_feedback', 'action_result', 'advertise_action', 'unadvertise_action', 'fragment', 'auth', 'set_level']);
+// Code files Vite builds that this reader does not parse: each fails, never goes unread.
+const UNREAD_CODE = /\.(mjs|cjs|ts|tsx|mts|cts)$/;
 const MEMBER_BY_MEMBER = 'a ref holding a function with a ROS-name parameter read other than member by member';
 
 const bare = (t) => (t.endsWith('/compressed') ? t.slice(0, -'/compressed'.length) : t);
@@ -83,6 +127,16 @@ const RUNTIME_SITES = [
 ];
 
 class Refusal extends Error {}
+
+// Thrown while a name and a type are resolved jointly and a parameter of a function not yet bound to one call
+// context is reached: the caller resolves once per context of that function.
+class Unbound {
+  constructor(fnKey, contexts) {
+    this.fnKey = fnKey;
+    this.contexts = contexts;
+  }
+}
+const DEFAULTS = { kind: 'defaults' };   // the context in which a function's parameters take their defaults
 
 const linter = new Linter();
 let captured = null;
@@ -118,10 +172,12 @@ function sourceFiles(dir, root = dir) {
     if (entry.isDirectory()) {
       return entry.name === '__tests__' || entry.name === '__mocks__' ? [] : sourceFiles(full, root);
     }
+    const rel = path.relative(root, full).split(path.sep).join('/');
+    if (UNREAD_CODE.test(entry.name)) throw new Refusal(`${rel}: a code file this inventory does not parse`);
     if (!/\.(js|jsx)$/.test(entry.name) || /\.(test|spec)\.jsx?$/.test(entry.name) || entry.name === 'setupTests.js') {
       return [];
     }
-    return [[path.relative(root, full).split(path.sep).join('/'), fs.readFileSync(full, 'utf8')]];
+    return [[rel, fs.readFileSync(full, 'utf8')]];
   });
 }
 
@@ -155,18 +211,21 @@ function analyse(files, { runtimeSites = [], cameraTopics = [] } = {}) {
   }
   const variableOf = (mod, id) => (mod.refs.get(id) || {}).resolved || null;
 
-  // A runtime position named in RUNTIME_SITES, matched by its module and its expression's tokens.
-  function runtimeSite(mod, node) {
+  // A runtime position named in RUNTIME_SITES, matched by its module and its expression's tokens; met once by the
+  // names' own resolution (env-less), never by the joint one.
+  function runtimeSite(mod, node, env) {
     const site = runtimeSites.find((s) => s.rel === mod.rel && tokens(s.expr) === text(mod, node));
     if (!site) return null;
-    met.push(`${site.rel} ${site.expr}`);
+    if (!env) met.push(`${site.rel} ${site.expr}`);
     if (site.carries === 'cameras') return new Set(cameraTopics);
     if (site.carries === 'camera list') return new Set(cameraTopics.map(bare));
     return exportValues(mods.get(PREVIEW_CONSTANT.rel), PREVIEW_CONSTANT.name, []);
   }
 
-  function values(mod, node, trail) {
-    const site = runtimeSite(mod, node);
+  // The strings `node` can carry. With `env` (resolving jointly), a parameter of a function `env` binds to one
+  // context takes that context's values, and one of a function it does not bind throws Unbound.
+  function values(mod, node, trail, env = null) {
+    const site = runtimeSite(mod, node, env);
     if (site) return site;
     switch (node.type) {
       case 'Literal':
@@ -175,20 +234,23 @@ function analyse(files, { runtimeSites = [], cameraTopics = [] } = {}) {
       case 'TemplateLiteral':
         return node.quasis.reduce((acc, q, i) => {
           const withText = product(acc, new Set([q.value.cooked]));
-          return i < node.expressions.length ? product(withText, values(mod, node.expressions[i], trail)) : withText;
+          return i < node.expressions.length
+            ? product(withText, values(mod, node.expressions[i], trail, env)) : withText;
         }, new Set(['']));
       case 'BinaryExpression':
-        if (node.operator === '+') return product(values(mod, node.left, trail), values(mod, node.right, trail));
+        if (node.operator === '+') {
+          return product(values(mod, node.left, trail, env), values(mod, node.right, trail, env));
+        }
         break;
       case 'ConditionalExpression':
-        return union([values(mod, node.consequent, trail), values(mod, node.alternate, trail)]);
+        return union([values(mod, node.consequent, trail, env), values(mod, node.alternate, trail, env)]);
       case 'Identifier': {
         const variable = variableOf(mod, node);
         if (!variable) refuse(mod, node, 'bound nowhere in this module');
-        return bindingValues(mod, variable, trail);
+        return bindingValues(mod, variable, trail, env);
       }
       case 'MemberExpression':
-        return memberValues(mod, node, trail);
+        return memberValues(mod, node, trail, env);
       default:
     }
     return refuse(mod, node, 'neither a literal, a constant nor a parameter every caller fills');
@@ -198,7 +260,7 @@ function analyse(files, { runtimeSites = [], cameraTopics = [] } = {}) {
     return variable.references.filter((r) => r.isWrite() && !r.init);
   }
 
-  function bindingValues(mod, variable, trail) {
+  function bindingValues(mod, variable, trail, env = null) {
     if (variable.defs.length !== 1) refuse(mod, variable.identifiers[0], 'declared more than once');
     const def = variable.defs[0];
     if (def.type === 'Variable') {
@@ -206,41 +268,43 @@ function analyse(files, { runtimeSites = [], cameraTopics = [] } = {}) {
       if (decl.id.type !== 'Identifier') refuse(mod, decl, 'a destructured binding');
       if (!decl.init) refuse(mod, decl, 'declared without a value');
       if (writesBeyondInit(variable).length) refuse(mod, writesBeyondInit(variable)[0].identifier, 'written again');
-      return values(mod, decl.init, trail);
+      return values(mod, decl.init, trail, env);
     }
     if (def.type === 'ImportBinding') {
       if (def.node.type === 'ImportNamespaceSpecifier') refuse(mod, def.node, 'a namespace used as a value');
       const target = resolveModule(mod.rel, def.parent.source.value);
       if (!target) refuse(mod, def.parent, 'a value from a package or a missing module');
       const name = def.node.type === 'ImportDefaultSpecifier' ? 'default' : def.node.imported.name;
-      return exportValues(mods.get(target), name, trail);
+      return exportValues(mods.get(target), name, trail, env);
     }
-    if (def.type === 'Parameter') return parameterValues(mod, variable, def, trail);
+    if (def.type === 'Parameter') return parameterValues(mod, variable, def, trail, env);
     return refuse(mod, def.name, `a ${def.type} binding`);
   }
 
-  function exportValues(mod, name, trail) {
+  function exportValues(mod, name, trail, env = null) {
     for (const node of mod.ast.body) {
       if (node.type === 'ExportNamedDeclaration' && !node.source) {
         if (node.declaration && node.declaration.type === 'VariableDeclaration') {
           const decl = node.declaration.declarations.find((d) => d.id.type === 'Identifier' && d.id.name === name);
-          if (decl) return bindingValues(mod, mod.sm.getDeclaredVariables(decl)[0], trail);
+          if (decl) return bindingValues(mod, mod.sm.getDeclaredVariables(decl)[0], trail, env);
         }
         const spec = node.specifiers.find((s) => s.exported.name === name);
-        if (spec) return bindingValues(mod, lookup(moduleScope(mod), spec.local.name), trail);
+        if (spec) return bindingValues(mod, lookup(moduleScope(mod), spec.local.name), trail, env);
       }
       if (node.type === 'ExportNamedDeclaration' && node.source) {
         const spec = node.specifiers.find((s) => s.exported.name === name);
         if (spec) {
           if (spec.local.name !== name) refuse(mod, node, 're-exported under another name');
           return exportValues(mods.get(resolveModule(mod.rel, node.source.value)) || refuse(mod, node, 'no module'),
-            name, trail);
+            name, trail, env);
         }
       }
       if (node.type === 'ExportDefaultDeclaration' && name === 'default') {
         const d = node.declaration;
-        if (d.type === 'Identifier') return bindingValues(mod, variableOf(mod, d) || refuse(mod, d, 'unbound'), trail);
-        return values(mod, d, trail);
+        if (d.type === 'Identifier') {
+          return bindingValues(mod, variableOf(mod, d) || refuse(mod, d, 'unbound'), trail, env);
+        }
+        return values(mod, d, trail, env);
       }
     }
     return refuse(mod, mod.ast, `exports no constant ${name}`);
@@ -330,26 +394,28 @@ function analyse(files, { runtimeSites = [], cameraTopics = [] } = {}) {
     return refuse(mod, mod.ast, `exports no binding ${name}`);
   }
 
-  function memberValues(mod, node, trail) {
+  function memberValues(mod, node, trail, env) {
     if (node.object.type !== 'Identifier') refuse(mod, node, 'a member of something that is not a name');
     const variable = variableOf(mod, node.object) || refuse(mod, node.object, 'bound nowhere in this module');
     const def = variable.defs[0];
     if (variable.defs.length === 1 && def.type === 'ImportBinding' && def.node.type === 'ImportNamespaceSpecifier') {
       const target = mods.get(resolveModule(mod.rel, def.parent.source.value) || '');
       if (!target || (node.computed && node.property.type !== 'Literal')) refuse(mod, node, 'a namespace member');
-      return exportValues(target, node.computed ? String(node.property.value) : node.property.name, trail);
+      return exportValues(target, node.computed ? String(node.property.value) : node.property.name, trail, env);
     }
     const { mod: tmod, table } = tableOf(mod, variable);
     if (!node.computed || node.property.type === 'Literal') {
       const key = node.computed ? String(node.property.value) : node.property.name;
       if (!table.has(key)) refuse(mod, node, 'no such table entry');
-      return values(tmod, table.get(key), trail);
+      return values(tmod, table.get(key), trail, env);
     }
-    return union([...table.values()].map((v) => values(tmod, v, trail)));
+    return union([...table.values()].map((v) => values(tmod, v, trail, env)));
   }
 
   // ── parameters: their default and what every caller hands them ──
-  function parameterValues(mod, variable, def, trail) {
+  // Each context of a function hands its parameters values: its defaults (DEFAULTS) and each call site. Alone,
+  // a parameter carries the union over every context; resolved jointly (`env`), one context's.
+  function parameterValues(mod, variable, def, trail, env) {
     const fn = def.node;
     let position = null;
     let whole = null;
@@ -381,52 +447,82 @@ function analyse(files, { runtimeSites = [], cameraTopics = [] } = {}) {
     if (writesBeyondInit(variable).some((r) => r.identifier !== def.name)) {
       refuse(mod, def.name, 'a parameter written again');
     }
+    // `({ topic = d } = { topic: w })`: a call without the argument takes w.
+    if (whole && (whole.type !== 'ObjectExpression'
+        || whole.properties.some((p) => p.type !== 'Property' || propName(p) === null))) {
+      refuse(mod, whole, 'a whole-object default that is not a plain object literal');
+    }
     const key = `${mod.rel}:${fn.range[0]}:${position.index}:${position.key}`;
     if (trail.includes(key)) refuse(mod, fn, 'a parameter that reaches itself');
     const next = [...trail, key];
-    const out = position.fallback ? [values(mod, position.fallback, next)] : [];
-    if (whole) {
-      // `({ topic = d } = { topic: w })`: a call without the argument takes w.
-      if (whole.type !== 'ObjectExpression'
-          || whole.properties.some((p) => p.type !== 'Property' || propName(p) === null)) {
-        refuse(mod, whole, 'a whole-object default that is not a plain object literal');
-      }
-      whole.properties.filter((p) => propName(p) === position.key).forEach((p) => out.push(values(mod, p.value, next)));
+    const contexts = () => [DEFAULTS, ...callSites(mod, fn)];
+    const inContext = (context) => contextValues(mod, context, position, whole, next, env);
+    if (env) {
+      const fnKey = `${mod.rel}:${fn.range[0]}`;
+      if (!env.has(fnKey)) throw new Unbound(fnKey, contexts);
+      return inContext(env.get(fnKey));
     }
-    callSites(mod, fn).forEach((site) => {
-      if (site.kind === 'jsx') {
-        if (position.index !== 0 || position.key === null) {
-          refuse(site.mod, site.node, 'a component whose positional parameter is a ROS name');
+    const out = union(contexts().map(inContext));
+    if (!out.size) refuse(mod, def.name, 'no value reaches this parameter');
+    return out;
+  }
+
+  // What one context hands the parameter at `position`: one call site's argument, or the default where the call
+  // leaves it out (the whole-object default where it leaves the object out); DEFAULTS, a call without arguments.
+  function contextValues(mod, context, position, whole, next, env) {
+    const fallback = () => (position.fallback ? values(mod, position.fallback, next, env) : new Set());
+    const wholeDefault = () => {
+      const given = whole ? whole.properties.filter((p) => propName(p) === position.key) : [];
+      return given.length ? union(given.map((p) => values(mod, p.value, next, env))) : fallback();
+    };
+    if (context === DEFAULTS) return position.key === null ? fallback() : union([fallback(), wholeDefault()]);
+    const out = [];
+    if (context.kind === 'jsx') {
+      if (position.index !== 0 || position.key === null) {
+        refuse(context.mod, context.node, 'a component whose positional parameter is a ROS name');
+      }
+      context.node.attributes.forEach((a) => {
+        if (a.type === 'JSXSpreadAttribute') {
+          refuse(context.mod, a, 'spread props into a component that forwards a ROS name');
         }
-        site.node.attributes.forEach((a) => {
-          if (a.type === 'JSXSpreadAttribute') {
-            refuse(site.mod, a, 'spread props into a component that forwards a ROS name');
-          }
-          if (a.name.name !== position.key) return;
-          if (!a.value) refuse(site.mod, a, 'a ROS-name prop without a value');
-          out.push(a.value.type === 'Literal' ? new Set([a.value.value]) : values(site.mod, a.value.expression, next));
-        });
-        return;
-      }
-      const args = site.node.arguments;
-      if (args.slice(0, position.index + 1).some((a) => a.type === 'SpreadElement')) {
-        refuse(site.mod, site.node, 'spread arguments');
-      }
-      const arg = args[position.index];
-      if (!arg) return;
-      if (position.key === null) {
-        out.push(values(site.mod, arg, next));
-        return;
-      }
-      if (arg.type !== 'ObjectExpression') refuse(site.mod, arg, 'a ROS-name option not handed as an object literal');
-      arg.properties.forEach((p) => {
-        if (p.type === 'SpreadElement') refuse(site.mod, p, 'a spread among ROS-name options');
-        if (propName(p) === null) refuse(site.mod, p, 'a computed option key');
-        if (propName(p) === position.key) out.push(values(site.mod, p.value, next));
+        if (a.name.name !== position.key) return;
+        if (!a.value) refuse(context.mod, a, 'a ROS-name prop without a value');
+        out.push(a.value.type === 'Literal' ? new Set([a.value.value])
+          : values(context.mod, a.value.expression, next, env));
       });
+      return out.length ? union(out) : fallback();
+    }
+    const args = context.node.arguments;
+    if (args.slice(0, position.index + 1).some((a) => a.type === 'SpreadElement')) {
+      refuse(context.mod, context.node, 'spread arguments');
+    }
+    const arg = args[position.index];
+    if (!arg) return position.key === null ? fallback() : wholeDefault();
+    if (position.key === null) return values(context.mod, arg, next, env);
+    if (arg.type !== 'ObjectExpression') refuse(context.mod, arg, 'a ROS-name option not handed as an object literal');
+    arg.properties.forEach((p) => {
+      if (p.type === 'SpreadElement') refuse(context.mod, p, 'a spread among ROS-name options');
+      if (propName(p) === null) refuse(context.mod, p, 'a computed option key');
+      if (propName(p) === position.key) out.push(values(context.mod, p.value, next, env));
     });
-    if (!out.length) refuse(mod, def.name, 'no value reaches this parameter');
-    return union(out);
+    return out.length ? union(out) : fallback();
+  }
+
+  // The (name, type) pairs a Topic or Service can carry, resolved JOINTLY: a function whose parameters either
+  // reaches is resolved once per context, so a call site's name is paired only with that call site's type.
+  function jointValues(mod, nameNode, typeNode, env = new Map()) {
+    let names;
+    let types;
+    try {
+      names = values(mod, nameNode, [], env);
+      types = values(mod, typeNode, [], env);
+    } catch (e) {
+      if (!(e instanceof Unbound)) throw e;
+      const bound = (context) => new Map(env).set(e.fnKey, context);
+      return union(e.contexts().map((context) => jointValues(mod, nameNode, typeNode, bound(context))));
+    }
+    if (names.size && !types.size) refuse(mod, typeNode, `a name that reaches rosbridge without a type: ${[...names]}`);
+    return new Set([...names].flatMap((n) => [...types].map((t) => JSON.stringify([n, t]))));
   }
 
   // The bindings a function is reached through: its name, or the const it is assigned to (through one
@@ -694,6 +790,13 @@ function analyse(files, { runtimeSites = [], cameraTopics = [] } = {}) {
     mod.sm.globalScope.through.forEach((r) => {
       if (r.identifier.name === 'ROSLIB') refuse(mod, r.identifier, 'ROSLIB used without importing roslib');
     });
+    mod.nodes.forEach((n) => {
+      const spec = n.source && n.source.type === 'Literal' ? n.source.value : null;
+      if (typeof spec === 'string' && spec.startsWith('.') && !spec.endsWith('.json')
+          && /^\.\.(\/|$)/.test(path.posix.normalize(path.posix.join(path.posix.dirname(mod.rel), spec)))) {
+        refuse(mod, n, 'a module imported from outside src, which this reader does not parse');
+      }
+    });
     const roslib = new Set(mod.ast.body.filter((n) => n.type === 'ImportDeclaration' && n.source.value === 'roslib')
       .flatMap((imp) => imp.specifiers.flatMap((sp) => mod.sm.getDeclaredVariables(sp))));
     mod.nodes.forEach((n) => {
@@ -705,6 +808,19 @@ function analyse(files, { runtimeSites = [], cameraTopics = [] } = {}) {
       if (!n.computed && n.object.type === 'Identifier' && roslib.has(variableOf(mod, n.object))) return;
       refuse(mod, n, 'a roslib operation the inventory does not read');
     });
+    if (mod.rel !== CONNECTION_MANAGER) {
+      mod.nodes.forEach((n) => {
+        const named = n.type === 'Literal' ? n.value
+          : (n.type === 'TemplateLiteral' && !n.expressions.length ? n.quasis[0].value.cooked : null);
+        if ((n.type === 'Identifier' && n.name === 'WebSocket') || named === 'WebSocket') {
+          refuse(mod, n, 'a WebSocket outside the connection manager');
+        }
+        const op = n.type === 'Property' && propName(n) === 'op' ? n.value : null;
+        const opText = op && (op.type === 'Literal' ? op.value
+          : (op.type === 'TemplateLiteral' && !op.expressions.length ? op.quasis[0].value.cooked : null));
+        if (ROSBRIDGE_OPS.has(opText)) refuse(mod, n, 'a rosbridge op written outside the connection manager');
+      });
+    }
     mod.ast.body.filter((n) => n.type === 'ImportDeclaration' && n.source.value === 'roslib').forEach((imp) => {
       if (imp.specifiers.length !== 1 || imp.specifiers[0].type !== 'ImportDefaultSpecifier') {
         refuse(mod, imp, 'roslib imported other than as its default');
@@ -717,7 +833,8 @@ function analyse(files, { runtimeSites = [], cameraTopics = [] } = {}) {
             || construct.callee !== member) {
           refuse(mod, r.identifier, 'ROSLIB used other than as new ROSLIB.X(…)');
         }
-        if (!ENDPOINTS.has(member.property.name)) return;
+        const endpoint = member.property.name;
+        if (!ENDPOINTS.has(endpoint)) return;
         const [options] = construct.arguments;
         if (!options || options.type !== 'ObjectExpression') {
           refuse(mod, construct, 'a Topic or Service without an object literal');
@@ -730,16 +847,38 @@ function analyse(files, { runtimeSites = [], cameraTopics = [] } = {}) {
         }
         const names = options.properties.filter((p) => propName(p) === 'name');
         if (names.length !== 1) refuse(mod, options, 'a Topic or Service without exactly one name');
-        sites.push(names[0].value);
+        const types = options.properties.filter((p) => propName(p) === TYPE_KEY[endpoint]);
+        if (types.length !== 1) refuse(mod, options, `a ${endpoint} without exactly one ${TYPE_KEY[endpoint]}`);
+        const stray = options.properties.find((p) => !ENDPOINT_KEYS[endpoint].includes(propName(p)));
+        if (stray) refuse(mod, stray, `a ${endpoint} option this inventory does not allow`);
+        sites.push({ name: names[0].value, type: types[0].value, kind: KIND[endpoint] });
       });
     });
     return sites;
   }
 
   const absolute = (name) => (name.startsWith('/') ? name : `/${name}`);
+  // A type as rosbridge's ros_loader reads it: `pkg/Name` takes the endpoint's kind; `pkg/<kind>/Name` must name
+  // it (ros_loader would fall back from another middle part; this inventory refuses the spelling instead).
+  function normalise(mod, node, type, kind) {
+    const parts = type.split('/');
+    const ok = /^[a-z][a-z0-9_]*$/.test(parts[0]) && /^[A-Z][A-Za-z0-9]*$/.test(parts[parts.length - 1])
+      && (parts.length === 2 || (parts.length === 3 && parts[1] === kind));
+    if (!ok) refuse(mod, node, `not a ${kind} type as rosbridge reads it: ${type}`);
+    return parts.length === 2 ? `${parts[0]}/${kind}/${parts[1]}` : type;
+  }
+  const typed = new Map();
+  const note = (name, type) => typed.set(name, new Set([...(typed.get(name) || []), type]));
 
-  mods.forEach((mod) => roslibSites(mod).forEach((node) => {
-    values(mod, node, []).forEach((n) => used.add(absolute(n)));
+  mods.forEach((mod) => roslibSites(mod).forEach((site) => {
+    const names = new Set([...values(mod, site.name, [])].map(absolute));
+    names.forEach((n) => used.add(n));
+    const pairs = [...jointValues(mod, site.name, site.type)].map((pair) => JSON.parse(pair));
+    const paired = new Set(pairs.map(([n]) => absolute(n)));
+    if ([...names].sort().join() !== [...paired].sort().join()) {
+      refuse(mod, site.name, `names resolved alone and with their type differ: ${[...names]} / ${[...paired]}`);
+    }
+    pairs.forEach(([n, t]) => note(absolute(n), normalise(mod, site.type, t, site.kind)));
   }));
   const builder = mods.get(STREAM_BUILDER.rel);
   if (builder) {
@@ -750,11 +889,72 @@ function analyse(files, { runtimeSites = [], cameraTopics = [] } = {}) {
       .find((v) => v.defs[0].type === 'Parameter' && v.defs[0].name === fn.params[0])
       : null;
     if (!topic) throw new Refusal(`${STREAM_BUILDER.rel}: no ${STREAM_BUILDER.name}(topic, …)`);
+    if (!builder.source.slice(fn.range[0], fn.range[1]).includes('type=ros_compressed&')) {
+      refuse(builder, fn, `a stream not of type ros_compressed, the streamer that consumes ${STREAM_TYPE}`);
+    }
     bindingValues(builder, topic, []).forEach((t) => {
-      if (t) used.add(`${absolute(bare(t))}/compressed`);   // '' streams nothing
+      if (!t) return;   // '' streams nothing
+      used.add(`${absolute(bare(t))}/compressed`);
+      note(`${absolute(bare(t))}/compressed`, STREAM_TYPE);
     });
   }
-  return { used, met, mods, text };
+  const factoryCalls = mods.has(FACTORY.rel) ? factoryOptions(mods.get(FACTORY.rel)) : 0;
+  const shown = Object.fromEntries([...typed].sort().map(([n, ts]) => [n, [...ts].sort().join(' | ')]));
+  return { used, typed: shown, factoryCalls, met, mods, text };
+
+  // Every call of the topic factory's two exports, reached by any name its import gives them, hands its Topic
+  // options as an object literal (or a const bound once to one) of plain keys the factory forwards. The hook's
+  // own forward inside the factory is held by subscribeRosTopic's TypeError at run time. Answers the calls seen.
+  function factoryOptions(factory) {
+    const calls = Object.entries(FACTORY.options).flatMap(([exported, index]) => {
+      const kind = exported === 'default' ? 'ExportDefaultDeclaration' : 'ExportNamedDeclaration';
+      const fn = factory.ast.body.filter((n) => n.type === kind).map((n) => n.declaration)
+        .find((d) => d && d.type === 'FunctionDeclaration' && (exported === 'default' || d.id.name === exported));
+      if (!fn) throw new Refusal(`${FACTORY.rel}: no export ${exported}`);
+      const allowed = exported === 'default' ? [...TOPIC_OPTION_KEYS, ...HOOK_KEYS] : TOPIC_OPTION_KEYS;
+      return callSites(factory, fn).map((site) => {
+        if (site.kind !== 'call') refuse(site.mod, site.node, 'the topic factory used as a component');
+        return { site, arg: site.node.arguments[index], allowed };
+      }).filter(({ site }) => site.mod !== factory);
+    });
+    const handed = new Set(calls.map(({ arg }) => arg));
+    calls.forEach(({ site, arg, allowed }) => {
+      const stray = optionKeys(site.mod, arg, handed).filter((k) => !allowed.includes(k));
+      if (stray.length) refuse(site.mod, site.node, `a Topic option the factory does not forward: ${stray}`);
+    });
+    return calls.length;
+  }
+
+  // The keys of Topic options: an object literal, or a const bound once to one that is only read or handed to the
+  // factory (`handed`, the factory calls' option arguments).
+  function optionKeys(mod, arg, handed) {
+    if (!arg) return [];
+    let options = arg;
+    if (arg.type === 'Identifier') {
+      const v = variableOf(mod, arg);
+      const def = v && v.defs.length === 1 ? v.defs[0] : null;
+      if (!def || def.type !== 'Variable' || def.parent.kind !== 'const' || def.node.id.type !== 'Identifier') {
+        refuse(mod, arg, 'Topic options not bound once by const');
+      }
+      v.references.forEach((r) => {
+        const use = r.identifier.parent;
+        const read = use.type === 'MemberExpression' && use.object === r.identifier && !assignedTo(use)
+          && use.parent.type !== 'UpdateExpression' && !(use.parent.type === 'UnaryExpression'
+          && use.parent.operator === 'delete');
+        if (!r.init && !handed.has(r.identifier) && !read) {
+          refuse(mod, r.identifier, 'Topic options written or handed on');
+        }
+      });
+      options = def.node.init;
+    }
+    if (!options || options.type !== 'ObjectExpression') {
+      refuse(mod, arg, 'Topic options that are not an object literal');
+    }
+    return options.properties.map((p) => {
+      if (p.type !== 'Property' || p.computed) refuse(mod, p, 'a spread or computed key in Topic options');
+      return propName(p);
+    });
+  }
 }
 
 // Every string literal or template inside `fn` that is or can become a ROS name: a literal starting with `/`,
@@ -1017,8 +1217,12 @@ function pinProvenance({ mods, text }) {
 const REAL = analyse(new Map(sourceFiles(SRC)), { runtimeSites: RUNTIME_SITES, cameraTopics: MANIFEST.camera_topics });
 
 describe('the wire inventory, React half', () => {
-  test('React uses exactly the names the manifest lists', () => {
-    expect([...REAL.used].sort()).toEqual([...MANIFEST.used].sort());
+  test('React uses exactly the names and the types the manifest lists', () => {
+    expect(REAL.typed).toEqual(MANIFEST.used);
+  });
+
+  test('every call of the topic factory is read for its options', () => {
+    expect(REAL.factoryCalls).toBeGreaterThan(10);
   });
 
   test('every run-time position is met exactly once', () => {
@@ -1032,18 +1236,20 @@ describe('the wire inventory, React half', () => {
 
 const run = (files, options = {}) => analyse(new Map(Object.entries(files)), options).used;
 const ROS = "import ROSLIB from 'roslib';\n";
+const STRING = "messageType: 'std_msgs/msg/String'";
 const CALLER = `${ROS}export function useCaller() {
-  const callService = useCallback(async (serviceName) => new ROSLIB.Service({ ros, name: serviceName }), []);
-  const ping = useCallback(() => callService('/a/ping'), [callService]);
+  const callService = useCallback(async (serviceName, serviceType) => new ROSLIB.Service({
+    ros, name: serviceName, serviceType }), []);
+  const ping = useCallback(() => callService('/a/ping', 'std_srvs/srv/Trigger'), [callService]);
   return { callService, ping };
 }
 `;
 const TWIN = `${ROS}export default function Twin({ jointTopic = '/joint_states' }) {
-  return new ROSLIB.Topic({ ros, name: jointTopic });
+  return new ROSLIB.Topic({ ros, name: jointTopic, messageType: 'sensor_msgs/msg/JointState' });
 }
 `;
 const LIVE = `${ROS}export default function useLive({ topic = '/joint_states' } = {}) {
-  return new ROSLIB.Topic({ ros, name: topic });
+  return new ROSLIB.Topic({ ros, name: topic, messageType: 'sensor_msgs/msg/JointState' });
 }
 `;
 
@@ -1064,10 +1270,10 @@ import Twin from './Twin';
 import useLive from './useLive';
 const SIM = '/sim/joint_states';
 const LazyTwin = React.lazy(() => import('./Twin'));
-function listen(name) { return new ROSLIB.Topic({ ros, name }); }
+function listen(name) { return new ROSLIB.Topic({ ros, name, messageType: 'std_msgs/String' }); }
 export default function Page({ camera, ok }) {
   const { callService } = useCaller();
-  callService(ok ? '/a/b' : \`\${SIM}/x\`);
+  callService(ok ? '/a/b' : \`\${SIM}/x\`, 'std_srvs/Trigger');
   listen(STATE);
   listen(N.OTHER);
   listen(CAMS[camera]);
@@ -1083,7 +1289,8 @@ export default function Page({ camera, ok }) {
 
   test('a stream topic is used as <topic>/compressed, whatever reaches the builder', () => {
     const used = run({
-      'utils/mjpegStream.js': "export function videoStreamUrl(topic, { base = '/video' } = {}) { return base + topic; }\n",
+      'utils/mjpegStream.js': "export function videoStreamUrl(topic, { base = '/video' } = {}) {\n"
+        + "  return base + '/stream?type=ros_compressed&topic=' + topic;\n}\n",
       'Feed.jsx': "import { videoStreamUrl } from './utils/mjpegStream';\n"
         + "export const url = () => videoStreamUrl('/scene/image_raw/compressed');\n"
         + "export const none = () => videoStreamUrl('');\n",
@@ -1106,7 +1313,7 @@ export default function Page({ camera, ok }) {
 
 describe('the reader refuses what it cannot follow', () => {
   const refused = (files, match) => expect(() => run(files)).toThrow(match);
-  const topicOf = (name) => `export const z = (ros) => new ROSLIB.Topic({ ros, name: ${name} });\n`;
+  const topicOf = (name) => `export const z = (ros) => new ROSLIB.Topic({ ros, name: ${name}, ${STRING} });\n`;
 
   test.each([
     ['callService destructured under another name', `${ROS}import { useCaller } from './caller';
@@ -1147,10 +1354,10 @@ export function Z() { const api = useCaller(); api.callService('/not/x'); }
 
   test.each([
     ['a reassigned let',
-      `${ROS}export const z = (ros) => { let t = '/a'; t = '/b'; return new ROSLIB.Topic({ ros, name: t }); };\n`,
+      `${ROS}export const z = (ros) => { let t = '/a'; t = '/b'; return new ROSLIB.Topic({ ros, name: t, ${STRING} }); };\n`,
       /written again/],
     ['a let built up',
-      `${ROS}export const z = (ros) => { let t = '/a'; t += 'x'; return new ROSLIB.Topic({ ros, name: t }); };\n`,
+      `${ROS}export const z = (ros) => { let t = '/a'; t += 'x'; return new ROSLIB.Topic({ ros, name: t, ${STRING} }); };\n`,
       /written again/],
     ['a table member written', `${ROS}const T = { a: '/a' };\nT.a = '/not/x';\n${topicOf('T.a')}`,
       /members are written/],
@@ -1188,7 +1395,7 @@ export function Z() { const api = useCaller(); api.callService('/not/x'); }
     ['a constructor read back', `${ROS}export const z = (ros) => { const t = new ROSLIB.Topic({ ros, name: '/a' });
   return new t.constructor({ ros, name: '/x' }); };\n`, /roslib operation/],
     ['a parameter of an unnamed function',
-      `${ROS}export const z = (ros, list) => list.forEach((t) => new ROSLIB.Topic({ ros, name: t }));\n`,
+      `${ROS}export const z = (ros, list) => list.forEach((t) => new ROSLIB.Topic({ ros, name: t, ${STRING} }));\n`,
       /nothing names/],
   ])('%s', (_, text, match) => refused({ 'Z.js': text }, match));
 
@@ -1235,7 +1442,7 @@ export function ok(list, a) { return \`\${a}-x\`; }
     const live = `${ROS}export function useLive({ topics }) {
   topics.forEach((bareTopic) => {
     const fullTopic = \`\${bareTopic}/compressed\`;
-    new ROSLIB.Topic({ ros, name: fullTopic });
+    new ROSLIB.Topic({ ros, name: fullTopic, messageType: 'sensor_msgs/msg/CompressedImage' });
   });
 }
 `;
@@ -1245,7 +1452,170 @@ export function ok(list, a) { return \`\${a}-x\`; }
     const { used, met } = analyse(new Map([['Live.js', live]]), options);
     expect([...used]).toEqual(['/c/image_raw/compressed']);
     expect(met).toEqual(['Live.js fullTopic']);
-    const twice = `${live}export const z = (ros, fullTopic) => new ROSLIB.Topic({ ros, name: fullTopic });\n`;
+    const twice = `${live}export const z = (ros, fullTopic) => new ROSLIB.Topic({ ros, name: fullTopic, ${STRING} });\n`;
     expect(analyse(new Map([['Live.js', twice]]), options).met).toHaveLength(2);
+  });
+});
+
+const typedOf = (files) => analyse(new Map(Object.entries(files))).typed;
+const FACTORY_SRC = `${ROS}export function subscribeRosTopic(url, name, messageType, options) {
+  const { throttle_rate: throttleRate, queue_length: queueLength } = options || {};
+  return new ROSLIB.Topic({ ros, name, messageType, throttle_rate: throttleRate, queue_length: queueLength });
+}
+export default function useTopicHook(name, messageType, { enabled = true, url = '', ...options } = {}) {
+  return enabled && subscribeRosTopic(url, name, messageType, JSON.parse(JSON.stringify(options)));
+}
+`;
+const withFactory = (use) => ({ 'hooks/useRosTopic.js': FACTORY_SRC, 'hooks/use.js': use });
+
+describe('the reader pairs every name with its type', () => {
+  test("a caller's name is paired with that caller's type, never with another caller's", () => {
+    const use = "import useRosTopic, { subscribeRosTopic } from './useRosTopic';\n"
+      + "export const a = () => useRosTopic('/a', 'std_msgs/msg/String', { throttle_rate: 1 });\n"
+      + "export const b = () => useRosTopic('/b', 'sensor_msgs/msg/JointState', { enabled: true, url: 'u' });\n"
+      + "export const c = () => subscribeRosTopic('u', '/c', 'std_msgs/msg/Empty', { queue_length: 1 });\n";
+    expect(typedOf(withFactory(use))).toEqual({ '/a': 'std_msgs/msg/String', '/b': 'sensor_msgs/msg/JointState',
+      '/c': 'std_msgs/msg/Empty' });
+  });
+
+  test('a pair passed through the parameters of several functions stays a pair', () => {
+    const use = `${ROS}function make(n, t) { return new ROSLIB.Service({ ros, name: n, serviceType: t }); }
+function call(service, type) { return make(service, type); }
+export const x = () => [call('/x', 'std_srvs/srv/Trigger'), call('/y', 'std_srvs/srv/SetBool'), make('/z', 'std_srvs/Empty')];
+`;
+    expect(typedOf({ 'Z.js': use })).toEqual({ '/x': 'std_srvs/srv/Trigger', '/y': 'std_srvs/srv/SetBool',
+      '/z': 'std_srvs/srv/Empty' });
+  });
+
+  test('a type is read through a constant, a table, an import and a default', () => {
+    const contract = "export const TYPE = 'std_msgs/msg/String';\nexport const T = { joints: 'sensor_msgs/JointState' };\n";
+    const use = `${ROS}import { TYPE, T } from './contract';
+const LOCAL = TYPE;
+function listen(name, messageType = 'std_msgs/msg/Empty') { return new ROSLIB.Topic({ ros, name, messageType }); }
+export const z = () => [listen('/a', LOCAL), listen('/b', T.joints), listen('/c')];
+`;
+    expect(typedOf({ 'contract.js': contract, 'Z.js': use })).toEqual({ '/a': 'std_msgs/msg/String',
+      '/b': 'sensor_msgs/msg/JointState', '/c': 'std_msgs/msg/Empty' });
+  });
+
+  test("pkg/Name takes the endpoint's kind, as rosbridge's ros_loader reads it", () => {
+    const use = `${ROS}export const z = () => [new ROSLIB.Topic({ ros, name: '/t', messageType: 'std_msgs/Bool' }),
+  new ROSLIB.Service({ ros, name: '/s', serviceType: 'std_srvs/Trigger' })];
+`;
+    expect(typedOf({ 'Z.js': use })).toEqual({ '/s': 'std_srvs/srv/Trigger', '/t': 'std_msgs/msg/Bool' });
+  });
+
+  test('a stream topic is a sensor_msgs/msg/CompressedImage, the type the ros_compressed streamer takes', () => {
+    const typed = typedOf({
+      'utils/mjpegStream.js': 'export function videoStreamUrl(topic) {\n'
+        + "  return '/video/stream?type=ros_compressed&topic=' + topic;\n}\n",
+      'Feed.jsx': "import { videoStreamUrl } from './utils/mjpegStream';\n"
+        + "export const url = () => videoStreamUrl('/scene/image_raw');\n",
+    });
+    expect(typed).toEqual({ '/scene/image_raw/compressed': 'sensor_msgs/msg/CompressedImage' });
+    expect(() => typedOf({ 'utils/mjpegStream.js': 'export function videoStreamUrl(topic) {\n'
+      + "  return '/video/stream?type=mjpeg&topic=' + topic;\n}\n" })).toThrow(/ros_compressed/);
+  });
+
+  test('two types for one name are both shown, so the manifest cannot match', () => {
+    const use = `${ROS}export const z = () => [new ROSLIB.Topic({ ros, name: '/t', messageType: 'std_msgs/msg/Bool' }),
+  new ROSLIB.Topic({ ros, name: '/t', messageType: 'std_msgs/msg/String' })];
+`;
+    expect(typedOf({ 'Z.js': use })).toEqual({ '/t': 'std_msgs/msg/Bool | std_msgs/msg/String' });
+  });
+});
+
+describe('the reader refuses a type it cannot read', () => {
+  const topic = (options) => `${ROS}export const z = (ros) => new ROSLIB.Topic({ ros, name: '/t', ${options} });\n`;
+  const service = (options) => `${ROS}export const z = (ros) => new ROSLIB.Service({ ros, name: '/s', ${options} });\n`;
+  test.each([
+    ['a Topic without a type', `${ROS}export const z = (ros) => new ROSLIB.Topic({ ros, name: '/t' });\n`,
+      /without exactly one messageType/],
+    ['a Service without a type', `${ROS}export const z = (ros) => new ROSLIB.Service({ ros, name: '/s' });\n`,
+      /without exactly one serviceType/],
+    ['a Topic given a service type', topic("messageType: 'std_srvs/srv/Trigger'"), /not a msg type/],
+    ['a Service given a message type', service("serviceType: 'std_msgs/msg/String'"), /not a srv type/],
+    ['a type with an empty part', topic("messageType: 'std_msgs//String'"), /not a msg type/],
+    ['a type of four parts', topic("messageType: 'std_msgs/msg/sub/String'"), /not a msg type/],
+    ['a type without its package', topic("messageType: 'String'"), /not a msg type/],
+    ['a type computed at run time', topic("messageType: ['std_msgs', 'String'].join('/')"), /neither a literal/],
+    ['a type from a package', `import { T } from 'somewhere';\n${topic('messageType: T')}`, /package/],
+    ['a Topic option not allowed', topic("messageType: 'std_msgs/msg/Bool', latch: true"), /option this inventory/],
+    ['a Service option not allowed', service("serviceType: 'std_srvs/srv/Trigger', timeout: 5"), /option this inventory/],
+    ['a name reaching rosbridge without a type',
+      `${ROS}function listen(name, messageType) { return new ROSLIB.Topic({ ros, name, messageType }); }
+export const z = () => [listen('/a', 'std_msgs/msg/Bool'), listen('/b')];
+`, /without a type/],
+  ])('%s', (_, source, why) => {
+    expect(() => run({ 'Z.js': source })).toThrow(why);
+  });
+
+  test.each([
+    ['an option the factory does not forward', "useRosTopic('/a', 'std_msgs/msg/Bool', { compression: 'png' });",
+      /does not forward: compression/],
+    ['an option the hook takes, at the primitive', "subscribeRosTopic('u', '/a', 'std_msgs/msg/Bool', { url: 'u' });",
+      /does not forward: url/],
+    ['spread options', "const O = {};\nuseRosTopic('/a', 'std_msgs/msg/Bool', { ...O });", /spread or computed key/],
+    ['a computed option key', "useRosTopic('/a', 'std_msgs/msg/Bool', { ['throttle_rate']: 1 });",
+      /spread or computed key/],
+    ['options from a call', "subscribeRosTopic('u', '/a', 'std_msgs/msg/Bool', opts());", /not an object literal/],
+    ['options bound by let', "let O = {};\nuseRosTopic('/a', 'std_msgs/msg/Bool', O);", /bound once by const/],
+    ['const options written after', "const O = {};\nO.compression = 'png';\nuseRosTopic('/a', 'std_msgs/msg/Bool', O);",
+      /written or handed on/],
+    ['const options handed on', "const O = {};\nfill(O);\nuseRosTopic('/a', 'std_msgs/msg/Bool', O);",
+      /written or handed on/],
+  ])('the topic factory refuses %s', (_, call, why) => {
+    const use = "import useRosTopic, { subscribeRosTopic } from './useRosTopic';\n"
+      + `export const ok = () => useRosTopic('/ok', 'std_msgs/msg/Bool');\nexport const z = () => {\n${call}\n};\n`;
+    expect(() => run(withFactory(use))).toThrow(why);
+  });
+
+  test('options bound once by const are read, also when two calls share them', () => {
+    const use = "import watch from './useRosTopic';\nconst O = { enabled: true, queue_length: 1 };\n"
+      + "export const z = () => [watch('/a', 'std_msgs/msg/Bool', O), watch('/b', 'std_msgs/msg/Empty', O)];\n";
+    expect(analyse(new Map(Object.entries(withFactory(use))))).toMatchObject({
+      typed: { '/a': 'std_msgs/msg/Bool', '/b': 'std_msgs/msg/Empty' }, factoryCalls: 2 });
+  });
+});
+
+describe('nothing reaches rosbridge unread', () => {
+  test.each(['mjs', 'cjs', 'ts', 'tsx', 'mts', 'cts'])('a .%s file under src fails the reader, never goes unread', (ext) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wire-inventory-'));
+    try {
+      fs.mkdirSync(path.join(dir, 'utils'));
+      fs.writeFileSync(path.join(dir, 'utils', 'ok.js'), 'export const a = 1;\n');
+      expect(sourceFiles(dir).map(([rel]) => rel)).toEqual(['utils/ok.js']);
+      fs.writeFileSync(path.join(dir, 'utils', `probe.${ext}`), 'export const b = 2;\n');
+      expect(() => sourceFiles(dir)).toThrow(`utils/probe.${ext}`);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test.each([
+    ['a socket of the connection', "export const z = (ros) => ros.socket.send('{}');\n", /roslib operation/],
+    ['a socket by a string key', "export const z = (ros) => ros['socket'].send('{}');\n", /roslib operation/],
+    ['a WebSocket made', "export const z = (url) => new WebSocket(url);\n", /WebSocket/],
+    ['a WebSocket reached through the window', "export const z = (url) => new window.WebSocket(url);\n", /WebSocket/],
+    ['a WebSocket handed on', 'export const W = WebSocket;\n', /WebSocket/],
+    ['a WebSocket by a template key', 'export const z = (url) => new window[`WebSocket`](url);\n', /WebSocket/],
+    ['a module imported from outside src', "import { probe } from '../shared/probe';\nexport const z = probe;\n",
+      /outside src/],
+    ['a module imported from outside src at run time', "export const z = () => import('../shared/probe');\n",
+      /outside src/],
+    ['a module re-exported from outside src', "export * from '../shared/probe';\n", /outside src/],
+    ['a rosbridge op written out', "export const m = { op: 'subscribe', topic: '/heartbeat', type: 'x/msg/Y' };\n",
+      /rosbridge op/],
+    ['a rosbridge op by a template', 'export const m = { op: `call_service`, service: \'/x\' };\n', /rosbridge op/],
+    ['a rosbridge op by a computed key', "export const m = { ['op']: 'publish', topic: '/x' };\n", /rosbridge op/],
+  ])('%s is refused', (_, source, why) => {
+    expect(() => run({ 'Z.js': source })).toThrow(why);
+  });
+
+  test('the connection manager may hold a socket; an op of another protocol is no rosbridge op', () => {
+    expect(() => run({ 'utils/rosConnectionManager.js': "export const z = (url) => new WebSocket(url);\n"
+      + "export const m = { op: 'subscribe' };\n" })).not.toThrow();
+    expect(() => run({ 'Z.js': "export const m = { op: 'delete', dataset: 'd' };\n" })).not.toThrow();
+    expect(() => run({ 'Z.js': "import pkg from '../package.json';\nexport const v = pkg.version;\n" })).not.toThrow();
   });
 });

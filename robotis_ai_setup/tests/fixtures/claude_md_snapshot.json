@@ -16,7 +16,7 @@
     "ea4fececf8b658d8",
     "87918d1602823da3",
     "b8abaf62bec68f17",
-    "ab5391e63c24607c",
+    "6f970fb893b71dc7",
     "5fc2f0a86b659645",
     "b4bdc62f88deb89d",
     "228353e8abf25894",
@@ -33,7 +33,7 @@
     "fcc59a7cf4da944f",
     "b8534ffe1f14dafb",
     "a4262198a78865dc",
-    "133445d0f05150c7",
+    "1e77c43a0b18fb7b",
     "31ad12eadd5c1734",
     "8fcfc7396d0585d2",
     "ce58adfe96fe7566",
@@ -83,7 +83,7 @@
     "150ffd768e2c685a",
     "53aaf39c3df913cb",
     "92046fcb69f8478d",
-    "1b0b575d8d981980",
+    "9f2c4c059723d74d",
     "bffe531637dd33ee",
     "23dd7aaa417ed0a7",
     "d4b5cd7366b6538b",
@@ -215,7 +215,8 @@
     "afd24f439ac8616a",
     "c12bc365680bb0d5",
     "5953967e6a8323c1",
-    "77735c213882e95e"
+    "772fcfbfa633e516",
+    "0e61d0592e2c4989"
    ]
   },
   ".claude/rules/cameras.md": {
@@ -329,7 +330,7 @@
     "64dee103ffa16158",
     "3407c89d9aa55ad4",
     "a3d802c1504cb10b",
-    "9ed94bb02d9ad842",
+    "1273a87485f1e391",
     "ac421326d270d7b5",
     "14b3ac597ac2472a",
     "72d1ece433920d6a",
@@ -350,12 +351,14 @@
     "76c29ee1582debb4",
     "803248a1e662279d",
     "df0f2051da897aa9",
-    "5f9ed7c82081a380",
+    "ee5f9aa840a5ba86",
     "ae7910ea760ed54a",
     "25b754a5dd50bdd3",
     "d6eda760099ec272",
     "59c5c868c1f7949e",
     "9b6638313ccea587",
+    "0ee34ac40df68ee4",
+    "62e49964a995659b",
     "3a20e0a998b8fe4c",
     "c0dfe8a5122e893b"
    ]
@@ -484,8 +487,8 @@
     "23dec0f0bfe3edba",
     "2bfe9b8925e0b6d4",
     "fd8adbc17b23868c",
-    "ec7ecf8f9148deb4",
-    "0e3519872bba574b",
+    "494f8535ea3b9fb7",
+    "70d0fec379cb04da",
     "9670ec04030a04fa",
     "1f54e476fa04b77c",
     "16a6afaaa8fca3e3",
@@ -624,7 +627,8 @@
     "1b948e2806c7a89b",
     "d082183e5769675b",
     "c0a5d41f13b78f09",
-    "26007d139ed2f1e8",
+    "7dd327a1f89ffbce",
+    "2c8744599c59e289",
     "595f0a3d1967dc4a",
     "6d2f41986d6e104d",
     "cd893015062a9a97",
@@ -801,6 +805,17 @@
     "native/tests/test_node_file_is_where_tests_expect.py",
     "native/tests/test_reference_drift.py",
     "native/tests/test_win_timing.py",
+    "native/tests/test_spawn_child.py",
+    "native/tests/test_robot_tier_boot.py",
+    "native/tests/test_bootstrap_order.py",
+    "native/tests/test_decode_parity.py",
+    "native/tests/test_lane_snapshot.py",
+    "native/tests/test_import_roots.py",
+    "native/tests/tools/dump_lane_table.py",
+    "native/tests/tools/sink_report.py",
+    "native/tests/tools/ast_fence.py",
+    "native/tests/fixtures/lane_table_step1.json",
+    "native/tests/fixtures/decode/**",
     "native/tests/fixtures/shim_callers.json",
     "native/tests/differential/**",
     "native/tests/fixtures/rclpy_reference/**",
@@ -809,11 +824,20 @@
    "mentions": [
     "physical_ai_tools/physical_ai_manager/src/features/cloudInference/taskInfoWire.js",
     "physical_ai_tools/physical_ai_server/physical_ai_server/data_processing/data_manager.py",
-    "physical_ai_tools/physical_ai_server/physical_ai_server/ros_shutdown.py"
+    "physical_ai_tools/physical_ai_server/physical_ai_server/data_processing/data_converter.py",
+    "physical_ai_tools/physical_ai_server/physical_ai_server/ros_shutdown.py",
+    "physical_ai_tools/physical_ai_server/physical_ai_server/workflow/studio_camera.py",
+    "native/tests/platform_skips.json",
+    "native/packaging/import_roots.py",
+    "native/protocol/reference_paths.py",
+    "native/packaging/make_dev_venv.sh",
+    "native/packaging/stage_base.ps1",
+    "robotis_ai_setup/gui/app/camera_bridge.py",
+    "robotis_ai_setup/docker/open_manipulator/camera_ingest_node.py"
    ],
    "lines": [
     "7ef463d70baa9b08",
-    "f4bbc6266d730650",
+    "b30658d148f832cc",
     "3b238e7082067da6",
     "886696d0b5ad853b",
     "2dda0787206680c3",
@@ -826,15 +850,68 @@
     "cbf79b1f5ef5f0d4",
     "d9bbdb56dc7157bf",
     "cedf05705877eed6",
-    "b3a8fbc767a8aacb",
+    "0af2dfc40359c8b0",
     "8ce8f84938a10cb6",
-    "c18d1e252d425edb",
-    "55f3093f8cee2058",
+    "4a43b83ec413c6cd",
+    "69446306c4941e3e",
     "cd8699569a231cad",
     "381f1ef5b1b32a2e",
     "376bf0a42bcd44a1",
-    "242b9ec9949dee75",
-    "3478a839e7340127"
+    "316e3f27c57a68a7",
+    "3478a839e7340127",
+    "08a2f0de0104c431",
+    "aa1fda51d5cc80f6",
+    "8564a6ac10f71712",
+    "85061a36aae99aee",
+    "ca3cc4cbaa946222",
+    "97027acb4cc2396d",
+    "2d6a23def3ce9c83"
+   ]
+  },
+  ".claude/rules/native-wire-inventory.md": {
+   "paths": [
+    "native/tests/test_wire_inventory.py",
+    "native/tests/fixtures/wire_manifest.json",
+    "physical_ai_tools/physical_ai_manager/src/__tests__/wireInventory.test.js"
+   ],
+   "mentions": [
+    "native/engine/edubotics_sources.py",
+    "physical_ai_tools/physical_ai_manager/src/hooks/useRosTopic.js",
+    "physical_ai_tools/physical_ai_manager/src/hooks/__tests__/rosReconnectFence.test.js",
+    "physical_ai_tools/physical_ai_server/physical_ai_server/communication/communicator.py",
+    "physical_ai_tools/physical_ai_server/physical_ai_server/robot_profiles.py"
+   ],
+   "lines": [
+    "8b7629ea162fcb2f",
+    "43e1c8e9cc3aae67",
+    "3b3c432e2c039bcb",
+    "f1f4ae34c7db59ae",
+    "1fd4380016a1830b",
+    "ab4994fb43f930ab",
+    "c2ca21559be01750",
+    "02db474176ca58c6",
+    "9a9aa832f336f98e",
+    "4e376f93efb36d53",
+    "d607632743fda066",
+    "055a9bc0b0c43168",
+    "378a888d488de157",
+    "cbde79396d9f46ea",
+    "ca6324bd650a1add",
+    "d1defcd0a3803afd",
+    "f43871f21978b2a1",
+    "1dccdd70684d09ee",
+    "319d2e6e8b1a5564",
+    "6efa23896cf99f0f",
+    "db3e223c14d5a095",
+    "c2a769ed7fdf092d",
+    "8052b2a8425c47ed",
+    "932c9121ce343377",
+    "ac27c7748dfeb0ac",
+    "1ffce1f7148fd52d",
+    "1c83f06fd58b5fcb",
+    "ce4f5f5e0bf9691a",
+    "9d1716fb38556e87",
+    "fe31aca904572e2a"
    ]
   },
   ".claude/rules/orange-pi-agent.md": {
@@ -903,7 +980,7 @@
     "74349a86023b92a0",
     "199c9fb00e4d2b2d",
     "2a94e32352801e9a",
-    "dfc5a831473687a6",
+    "55f85dd0aa14bf89",
     "eaca53fc1f479b15",
     "73eb82a7b33ff749",
     "c84c60cbca413dbe",
@@ -1524,7 +1601,6 @@
     "native/ci/**",
     "native/packaging/**",
     "native/tests/**",
-    "physical_ai_tools/physical_ai_manager/src/__tests__/wireInventory.test.js",
     ".gitattributes",
     "physical_ai_tools/physical_ai_manager/scripts/railway-deploy.sh",
     "physical_ai_tools/physical_ai_server/test/child_path.py",
@@ -1553,7 +1629,6 @@
     "robotis_ai_setup/tests/test_python_hash_locks.py"
    ],
    "mentions": [
-    "native/engine/edubotics_sources.py",
     "physical_ai_tools/physical_ai_server/test/test_chunk_engine_parity.py"
    ],
    "lines": [
@@ -1561,10 +1636,11 @@
     "175ac9742fcc1e9c",
     "105d9c144102be7b",
     "bffe531637dd33ee",
-    "2e2a4da9e7c6fd06",
+    "8be5ba0e52a38331",
     "8ae9c0fe74bdb906",
-    "a3f166b5ae87459e",
-    "5c6928ab091796e1",
+    "d25690bac12fe9bf",
+    "48aa124e08efef75",
+    "21e2a9b6fa9f4226",
     "6dd2619882b385e0",
     "e2e9edcc1556d565",
     "7786c20b410cca7e",
@@ -1630,7 +1706,7 @@
     "9c114dfbbc4eb805",
     "b3661ac1581ee4aa",
     "ba91136c3060bb82",
-    "90eb61fb5e834675",
+    "185b597465f000bf",
     "bc8b9d0088989e0c",
     "45e7a5cf7887c32d",
     "26b51f34ddaaf4e5",
@@ -1977,7 +2053,7 @@
     "97950a847d6f2b79",
     "d12b132fcc27db0b",
     "fa175535cab3f39a",
-    "5a95e27fd2a71a7a",
+    "3d42793289492ffe",
     "9a874f2e4973c57d",
     "7f105e75b02ee379",
     "793b1911e2fe99a1",
@@ -2223,7 +2299,9 @@
     "robotis_ai_setup/docker/open_manipulator/feetech_geometry.py",
     "robotis_ai_setup/tests/test_native_bench_scripts.py"
    ],
-   "mentions": [],
+   "mentions": [
+    "physical_ai_tools/physical_ai_interfaces/srv/StartWorkflow.srv"
+   ],
    "lines": [
     "3205894eff8af6f6",
     "797df39d40bdf557",
@@ -2244,7 +2322,7 @@
     "5067bc4973a56d0d",
     "006abb0ce94d3499",
     "50850af306ec97ba",
-    "020cdb1f892aa51f"
+    "0307c5f432b94008"
    ]
   },
   ".claude/rules/studio-vormachen.md": {
@@ -2386,7 +2464,7 @@
     "e8f8b64e664c7906",
     "443168272215ebc7",
     "59bbc042087d3833",
-    "d263116ee871f79d",
+    "5adcee7467c56054",
     "5c2bc2bed92143d2",
     "795c36011081bc66"
    ]
@@ -2430,7 +2508,7 @@
     "56a766eb87c55dc3",
     "455178fcd96164ff",
     "6acc5b3cfa771d22",
-    "55d5bb0f5d3fde0f",
+    "d8e5afae7f709b20",
     "1badc44f8a3f5d14",
     "e1b78fecebd0717b",
     "b826b500b33b3821",
@@ -2868,6 +2946,379 @@
    "reason": "B16: native-tests budget is re-measured on the branch's first CI run (verifier re-check MINOR 6)",
    "changes": [
     ".claude/rules/ci-guardrails.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "cloud-inference: test_chunk_engine_parity.py runs each test on one intra-op thread (a forward's bits depend on the thread split; CI run 49278965641 saw two forwards differ in the 7th digit); where the test runs on main corrected",
+   "changes": [
+    ".claude/rules/cloud-inference.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "native-proof runs the chunk-engine parity test and the LeRobot-only server tests on main's native stack since C4-01; the deploy rule and the CI guardrails said no CI job did",
+   "changes": [
+    ".claude/rules/ci-guardrails.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+    ".claude/rules/rule-6-manual-deploys.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "merge of main (C4-04, #152) into the parity-flake branch: both memory changes kept",
+   "changes": [
+    ".claude/rules/cameras.md: mentions added ['native/engine/compat_ros/rclpy/executors.py']",
+    ".claude/rules/native-engine.md: paths added ['native/tests/test_differential.py', 'native/tests/test_runtime_surface.py', 'native/tests/test_vendored_scheduler.py', 'native/tests/test_compat_isolated.py', 'native/tests/test_node_file_is_where_tests_expect.py', 'native/tests/test_reference_drift.py', 'native/tests/test_win_timing.py', 'native/tests/fixtures/shim_callers.json']",
+    ".claude/rules/native-engine.md: mentions added ['physical_ai_tools/physical_ai_manager/src/features/cloudInference/taskInfoWire.js', 'physical_ai_tools/physical_ai_server/physical_ai_server/data_processing/data_manager.py', 'physical_ai_tools/physical_ai_server/physical_ai_server/ros_shutdown.py']",
+    ".claude/rules/native-engine.md: 2 line(s) removed or changed, 15 added or changed (see git diff)",
+    ".claude/rules/recording-capture.md: mentions added ['native/engine/compat_ros/rclpy/callback_groups.py']",
+    ".claude/rules/recording-session.md: mentions added ['native/engine/compat_ros/rclpy/executors.py', 'native/engine/edubotics_runtime/context.py']",
+    ".claude/rules/rule-6-ci-cd-pipeline.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+    ".claude/rules/studio-mode-arbiter.md: mentions added ['native/engine/compat_ros/rclpy/executors.py']",
+    "CLAUDE.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "2026-12-14: every runner label pinned (owner): ci-guardrails names ubuntu-26.04 for native-tests and docker-publish's amd64 leg, and gains the pinned-runner rule with its fence tests/test_ci_runner_labels.py",
+   "changes": [
+    ".claude/rules/ci-guardrails.md: 2 line(s) removed or changed, 3 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "2026-12-14: the weekly canary on the newest runner images (owner): ci-guardrails gains its rule and the handling of a red run, rule-6 counts eleven workflows and names it, the root's .github row names it",
+   "changes": [
+    ".claude/rules/ci-guardrails.md: 1 line(s) removed or changed, 2 added or changed (see git diff)",
+    ".claude/rules/rule-6-ci-cd-pipeline.md: 1 line(s) removed or changed, 2 added or changed (see git diff)",
+    "CLAUDE.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "2026-12-14: verifier MINOR-2: the pinned-runner rule says a pin fixes the OS release, not the image (windows-2025 moved from Visual Studio 2022 to 2026 in place, June 2026)",
+   "changes": [
+    ".claude/rules/ci-guardrails.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "2026-12-14: verifier MINOR-1: the canary rule names the fence's new refusal of needs./inputs. references",
+   "changes": [
+    ".claude/rules/ci-guardrails.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "C4-05: native-engine.md gains the robot tier, its boot order, the control channel, spawn_child and the Job, the decode, the lane snapshot; the runtime's count_publishers, log-sink drain and the stronger compat fence; the _init_task_limits clamp in the present tense; cloud-inference.md's decode sentence names the native engine's flags; CLAUDE.md's index row",
+   "changes": [
+    ".claude/rules/cloud-inference.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+    ".claude/rules/native-engine.md: paths added ['native/tests/test_spawn_child.py', 'native/tests/test_robot_tier_boot.py', 'native/tests/test_bootstrap_order.py', 'native/tests/test_decode_parity.py', 'native/tests/test_lane_snapshot.py', 'native/tests/tools/dump_lane_table.py', 'native/tests/fixtures/lane_table_step1.json', 'native/tests/fixtures/decode/**']",
+    ".claude/rules/native-engine.md: mentions added ['physical_ai_tools/physical_ai_server/physical_ai_server/data_processing/data_converter.py', 'physical_ai_tools/physical_ai_server/physical_ai_server/workflow/studio_camera.py', 'native/tests/platform_skips.json']",
+    ".claude/rules/native-engine.md: 5 line(s) removed or changed, 11 added or changed (see git diff)",
+    "CLAUDE.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "C4-05: spawn_child's parameter is inherit_handles, the spec's name (M21)",
+   "changes": [
+    ".claude/rules/native-engine.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "C4-05 fix round: the sink's atomic accounting, the import roots, the boot-window stop, spawn's bound and release, the fences, the decode's scope",
+   "changes": [
+    ".claude/rules/native-engine.md: paths added ['native/tests/test_import_roots.py', 'native/tests/tools/sink_report.py', 'native/tests/tools/ast_fence.py']",
+    ".claude/rules/native-engine.md: mentions added ['native/packaging/import_roots.py', 'native/packaging/make_dev_venv.sh', 'native/packaging/stage_base.ps1', 'robotis_ai_setup/gui/app/camera_bridge.py', 'robotis_ai_setup/docker/open_manipulator/camera_ingest_node.py']",
+    ".claude/rules/native-engine.md: 6 line(s) removed or changed, 6 added or changed (see git diff)",
+    ".claude/rules/rule-6-ci-cd-pipeline.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "C4-05 fix round: the sink's atomic accounting, the import roots, the boot-window stop, spawn's bound and release, the fences, the decode's scope",
+   "changes": [
+    ".claude/rules/native-engine.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "merge of main (#151, #153: the chunk-parity determinism, the 2.41.12 legacy recording) into C4-05: both memory changes kept",
+   "changes": [
+    ".claude/rules/ci-guardrails.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+    ".claude/rules/cloud-inference.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+    ".claude/rules/rule-6-manual-deploys.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "C4-05 re-check MINOR-A: the exit-0 mapping holds only for an exception that left main() before its teardown",
+   "changes": [
+    ".claude/rules/native-engine.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "C4-05 re-check MINOR-5 residual: both fences fail closed; the unseen forms named exactly",
+   "changes": [
+    ".claude/rules/native-engine.md: 2 line(s) removed or changed, 2 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "C4-05 re-check MINOR-5 residual: both fences fail closed; the unseen forms named exactly",
+   "changes": [
+    ".claude/rules/native-engine.md: mentions added ['native/protocol/reference_paths.py']"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "C4-05 re-check: the sink race's measured rates instead of 'nearly every run'",
+   "changes": [
+    ".claude/rules/native-engine.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "C4-05 Windows leg: the line-end rule; a venv from a ._pth base is inert",
+   "changes": [
+    ".claude/rules/native-engine.md: 1 line(s) removed or changed, 2 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "merge of main (C4-05, #154) into the runner pin: both memory changes kept",
+   "changes": [
+    ".claude/rules/cloud-inference.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+    ".claude/rules/native-engine.md: paths added ['native/tests/test_spawn_child.py', 'native/tests/test_robot_tier_boot.py', 'native/tests/test_bootstrap_order.py', 'native/tests/test_decode_parity.py', 'native/tests/test_lane_snapshot.py', 'native/tests/test_import_roots.py', 'native/tests/tools/dump_lane_table.py', 'native/tests/tools/sink_report.py', 'native/tests/tools/ast_fence.py', 'native/tests/fixtures/lane_table_step1.json', 'native/tests/fixtures/decode/**']",
+    ".claude/rules/native-engine.md: mentions added ['physical_ai_tools/physical_ai_server/physical_ai_server/data_processing/data_converter.py', 'physical_ai_tools/physical_ai_server/physical_ai_server/workflow/studio_camera.py', 'native/tests/platform_skips.json', 'native/packaging/import_roots.py', 'native/protocol/reference_paths.py', 'native/packaging/make_dev_venv.sh', 'native/packaging/stage_base.ps1', 'robotis_ai_setup/gui/app/camera_bridge.py', 'robotis_ai_setup/docker/open_manipulator/camera_ingest_node.py']",
+    ".claude/rules/native-engine.md: 5 line(s) removed or changed, 12 added or changed (see git diff)",
+    ".claude/rules/rule-6-ci-cd-pipeline.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+    "CLAUDE.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "ci-guardrails cites the canary's constants by module: a bare CANARY also names C4-05's test_spawn_child.py",
+   "changes": [
+    ".claude/rules/ci-guardrails.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "C4-02b: the wire manifest carries types; rule-6's wire inventory bullet and react-app-core's factory bullet say what both halves check, the stopgap rosTopicTypes.test.js is gone",
+   "changes": [
+    ".claude/rules/react-app-core.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+    ".claude/rules/rule-6-ci-cd-pipeline.md: mentions added ['physical_ai_tools/physical_ai_manager/src/hooks/useRosTopic.js']",
+    ".claude/rules/rule-6-ci-cd-pipeline.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "C4-02b round 2: rule-6's wire inventory bullet states why a Service's type is checked and how the config-made subscriptions and the torque clients are typed",
+   "changes": [
+    ".claude/rules/rule-6-ci-cd-pipeline.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "C4-02b round 2: rule-6 mentions communicator.py, whose init_subscribers it names",
+   "changes": [
+    ".claude/rules/rule-6-ci-cd-pipeline.md: mentions added ['physical_ai_tools/physical_ai_server/physical_ai_server/communication/communicator.py']"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "merge of main (863355e0: #151 the v2.41.12 legacy-contract recording, #153 the chunk-parity determinism) into C4-02b: both accepted logs united by entry, C4-02b's first",
+   "changes": [
+    ".claude/rules/ci-guardrails.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+    ".claude/rules/cloud-inference.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+    ".claude/rules/rule-6-manual-deploys.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "C4-02b fix round: rule-6 states when rosbridge refuses a wrong type, the run-time profile values, the fenced comparisons and the raw-socket refusals; react-app-core: both React fences fail on an unparsed code file",
+   "changes": [
+    ".claude/rules/react-app-core.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+    ".claude/rules/rule-6-ci-cd-pipeline.md: mentions added ['physical_ai_tools/physical_ai_server/physical_ai_server/robot_profiles.py']",
+    ".claude/rules/rule-6-ci-cd-pipeline.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "C4-02b re-check: the wire inventory bullet moves out of rule-6 into its own rule file, native-wire-inventory.md (rule-6 keeps a pointer), corrected to the fixes of the re-check",
+   "changes": [
+    ".claude/rules/native-wire-inventory.md: new file",
+    ".claude/rules/react-app-core.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+    ".claude/rules/rule-6-ci-cd-pipeline.md: paths removed ['physical_ai_tools/physical_ai_manager/src/__tests__/wireInventory.test.js']",
+    ".claude/rules/rule-6-ci-cd-pipeline.md: mentions removed ['native/engine/edubotics_sources.py', 'physical_ai_tools/physical_ai_manager/src/hooks/useRosTopic.js', 'physical_ai_tools/physical_ai_server/physical_ai_server/communication/communicator.py', 'physical_ai_tools/physical_ai_server/physical_ai_server/robot_profiles.py']",
+    ".claude/rules/rule-6-ci-cd-pipeline.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+    "CLAUDE.md: 0 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "merge of main (fbdce65e: #154, C4-05) into C4-02b: both accepted logs united by entry, C4-02b's first; rule-6 keeps C4-05's native-proof edits and the pointer to native-wire-inventory.md, CLAUDE.md both index rows",
+   "changes": [
+    ".claude/rules/cloud-inference.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+    ".claude/rules/native-engine.md: paths added ['native/tests/test_spawn_child.py', 'native/tests/test_robot_tier_boot.py', 'native/tests/test_bootstrap_order.py', 'native/tests/test_decode_parity.py', 'native/tests/test_lane_snapshot.py', 'native/tests/test_import_roots.py', 'native/tests/tools/dump_lane_table.py', 'native/tests/tools/sink_report.py', 'native/tests/tools/ast_fence.py', 'native/tests/fixtures/lane_table_step1.json', 'native/tests/fixtures/decode/**']",
+    ".claude/rules/native-engine.md: mentions added ['physical_ai_tools/physical_ai_server/physical_ai_server/data_processing/data_converter.py', 'physical_ai_tools/physical_ai_server/physical_ai_server/workflow/studio_camera.py', 'native/tests/platform_skips.json', 'native/packaging/import_roots.py', 'native/protocol/reference_paths.py', 'native/packaging/make_dev_venv.sh', 'native/packaging/stage_base.ps1', 'robotis_ai_setup/gui/app/camera_bridge.py', 'robotis_ai_setup/docker/open_manipulator/camera_ingest_node.py']",
+    ".claude/rules/native-engine.md: 5 line(s) removed or changed, 12 added or changed (see git diff)",
+    ".claude/rules/rule-6-ci-cd-pipeline.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+    "CLAUDE.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "merge of main (C4-02b, #157) into the runner pin: wire bullet moved by main, canary bullet kept",
+   "changes": [
+    ".claude/rules/native-wire-inventory.md: new file",
+    ".claude/rules/react-app-core.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+    ".claude/rules/rule-6-ci-cd-pipeline.md: paths removed ['physical_ai_tools/physical_ai_manager/src/__tests__/wireInventory.test.js']",
+    ".claude/rules/rule-6-ci-cd-pipeline.md: mentions removed ['native/engine/edubotics_sources.py']",
+    ".claude/rules/rule-6-ci-cd-pipeline.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+    "CLAUDE.md: 0 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "memory-truth fence: CLAUDE.md's maintenance bullet names test_claude_md_citations.py and its exemptions; three stale citations fixed (windows-gui-installer.md: the GUI twin wsl_bridge.lxss_disk_path is parked, never on main or release/2.41; studio-editor-state.md: WorkflowTemplatesPage::handlePublish, not publishClassroomTemplate, which services/workflowApi.js defines; v1-studio-feetech.md: RunControls.jsx refuses the cross-profile replay, normalizeTrajectory lives in utils/trajectoryIdentity.js)",
+   "changes": [
+    ".claude/rules/studio-editor-state.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+    ".claude/rules/v1-studio-feetech.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+    ".claude/rules/windows-gui-installer.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+    "CLAUDE.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "memory-truth fence, verifier round: studio-simulation.md's stale unreachable_blocks (only a workflow_manager.py comment) now states _ik_precheck's {block_id, message} warnings and StartWorkflow.srv's unreachable_block_ids / unreachable_messages (mentions StartWorkflow.srv); CLAUDE.md spells the scipy pin as the images carry it (scipy>=1.14.0,<1.18) and its maintenance bullet says the code is read without comments and a METHOD /route must be served",
+   "changes": [
+    ".claude/rules/studio-simulation.md: mentions added ['physical_ai_tools/physical_ai_interfaces/srv/StartWorkflow.srv']",
+    ".claude/rules/studio-simulation.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+    "CLAUDE.md: 2 line(s) removed or changed, 2 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "memory-truth fence: CLAUDE.md's fence bullet states the accepted limit, a name spelled only in a Python docstring still counts (coordinator decision 2026-12-14)",
+   "changes": [
+    "CLAUDE.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "merge of main (fbdce65e, #154 C4-05) into the memory-truth fence: accepted logs united (this branch's first, then main's ten); C4-05's native-engine.md, cloud-inference.md, rule-6 and CLAUDE.md index lines kept as main has them",
+   "changes": [
+    ".claude/rules/cloud-inference.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+    ".claude/rules/native-engine.md: paths added ['native/tests/test_spawn_child.py', 'native/tests/test_robot_tier_boot.py', 'native/tests/test_bootstrap_order.py', 'native/tests/test_decode_parity.py', 'native/tests/test_lane_snapshot.py', 'native/tests/test_import_roots.py', 'native/tests/tools/dump_lane_table.py', 'native/tests/tools/sink_report.py', 'native/tests/tools/ast_fence.py', 'native/tests/fixtures/lane_table_step1.json', 'native/tests/fixtures/decode/**']",
+    ".claude/rules/native-engine.md: mentions added ['physical_ai_tools/physical_ai_server/physical_ai_server/data_processing/data_converter.py', 'physical_ai_tools/physical_ai_server/physical_ai_server/workflow/studio_camera.py', 'native/tests/platform_skips.json', 'native/packaging/import_roots.py', 'native/protocol/reference_paths.py', 'native/packaging/make_dev_venv.sh', 'native/packaging/stage_base.ps1', 'robotis_ai_setup/gui/app/camera_bridge.py', 'robotis_ai_setup/docker/open_manipulator/camera_ingest_node.py']",
+    ".claude/rules/native-engine.md: 5 line(s) removed or changed, 12 added or changed (see git diff)",
+    ".claude/rules/rule-6-ci-cd-pipeline.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+    "CLAUDE.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "memory-truth fence, re-check MINOR 2: CLAUDE.md's fence bullet says exactly which comments the fence removes (Python: every comment; other languages: whole-line comments)",
+   "changes": [
+    "CLAUDE.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "merge of main (C4-02b, #157) into the memory-truth fence: both memory changes kept",
+   "changes": [
+    ".claude/rules/native-wire-inventory.md: new file",
+    ".claude/rules/react-app-core.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+    ".claude/rules/rule-6-ci-cd-pipeline.md: paths removed ['physical_ai_tools/physical_ai_manager/src/__tests__/wireInventory.test.js']",
+    ".claude/rules/rule-6-ci-cd-pipeline.md: mentions removed ['native/engine/edubotics_sources.py']",
+    ".claude/rules/rule-6-ci-cd-pipeline.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+    "CLAUDE.md: 0 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "merge of main (memory-truth fence, #159) into the CI pin: both memory changes kept",
+   "changes": [
+    ".claude/rules/ci-guardrails.md: 2 line(s) removed or changed, 4 added or changed (see git diff)",
+    ".claude/rules/rule-6-ci-cd-pipeline.md: 1 line(s) removed or changed, 2 added or changed (see git diff)",
+    "CLAUDE.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "daten-datasets: the Daten player acts on the robot's answer about a failed clip only while the <video> that failed is still in the document (Stage.jsx::VideoTile)",
+   "changes": [
+    ".claude/rules/daten-datasets.md: 0 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "daten-datasets: play from the last frame starts once its seek lands only if no pause came in between (useEpisodePlayer::createEpisodeEngine)",
+   "changes": [
+    ".claude/rules/daten-datasets.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "daten-datasets: a refused link token is re-minted once per episode of a player tile; a re-mint without a new token ends in Erneut versuchen (Stage keys tiles by camera and episode, PlayerView onTokenError resolves whether the token changed)",
+   "changes": [
+    ".claude/rules/daten-datasets.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "merge of main (C4-05, #154) into the Daten player fix: both memory changes kept",
+   "changes": [
+    ".claude/rules/cloud-inference.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+    ".claude/rules/native-engine.md: paths added ['native/tests/test_spawn_child.py', 'native/tests/test_robot_tier_boot.py', 'native/tests/test_bootstrap_order.py', 'native/tests/test_decode_parity.py', 'native/tests/test_lane_snapshot.py', 'native/tests/test_import_roots.py', 'native/tests/tools/dump_lane_table.py', 'native/tests/tools/sink_report.py', 'native/tests/tools/ast_fence.py', 'native/tests/fixtures/lane_table_step1.json', 'native/tests/fixtures/decode/**']",
+    ".claude/rules/native-engine.md: mentions added ['physical_ai_tools/physical_ai_server/physical_ai_server/data_processing/data_converter.py', 'physical_ai_tools/physical_ai_server/physical_ai_server/workflow/studio_camera.py', 'native/tests/platform_skips.json', 'native/packaging/import_roots.py', 'native/protocol/reference_paths.py', 'native/packaging/make_dev_venv.sh', 'native/packaging/stage_base.ps1', 'robotis_ai_setup/gui/app/camera_bridge.py', 'robotis_ai_setup/docker/open_manipulator/camera_ingest_node.py']",
+    ".claude/rules/native-engine.md: 5 line(s) removed or changed, 12 added or changed (see git diff)",
+    ".claude/rules/rule-6-ci-cd-pipeline.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+    "CLAUDE.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "merge of main (C4-02b, #157) into the Daten player fixes: both memory changes kept",
+   "changes": [
+    ".claude/rules/native-wire-inventory.md: new file",
+    ".claude/rules/react-app-core.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+    ".claude/rules/rule-6-ci-cd-pipeline.md: paths removed ['physical_ai_tools/physical_ai_manager/src/__tests__/wireInventory.test.js']",
+    ".claude/rules/rule-6-ci-cd-pipeline.md: mentions removed ['native/engine/edubotics_sources.py']",
+    ".claude/rules/rule-6-ci-cd-pipeline.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+    "CLAUDE.md: 0 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "merge of main (memory-truth fence, #159) into the Daten player fixes: both memory changes kept",
+   "changes": [
+    ".claude/rules/daten-datasets.md: 1 line(s) removed or changed, 2 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "merge of main (Daten player fixes, #158) into the CI pin: both memory changes kept",
+   "changes": [
+    ".claude/rules/ci-guardrails.md: 2 line(s) removed or changed, 4 added or changed (see git diff)",
+    ".claude/rules/rule-6-ci-cd-pipeline.md: 1 line(s) removed or changed, 2 added or changed (see git diff)",
+    "CLAUDE.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "merge of main (b75ac74a) into B16: both memory changes kept; native-tests keeps 60 min on ubuntu-26.04",
+   "changes": [
+    ".claude/rules/ci-guardrails.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+    ".claude/rules/robot-activation-collision.md: mentions added ['native/firmware/core/collision.c', 'native/protocol/edubotics_boardproto/arm_spec_gen.py', 'native/protocol/arm_spec.py', 'robotis_ai_setup/tests/test_native_collision.py']",
+    ".claude/rules/robot-activation-collision.md: 0 line(s) removed or changed, 1 added or changed (see git diff)",
+    ".claude/rules/v1-studio-feetech.md: mentions added ['native/firmware/core/generated/bp_arm_spec.h', 'native/firmware/core/gravity.c', 'native/protocol/edubotics_boardproto/arm_spec_gen.py', 'native/protocol/render.py', 'robotis_ai_setup/tests/test_native_collision.py']",
+    ".claude/rules/v1-studio-feetech.md: 0 line(s) removed or changed, 1 added or changed (see git diff)"
    ]
   }
  ]

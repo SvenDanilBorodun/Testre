@@ -9,8 +9,9 @@
 
 `--accept` rewrites robotis_ai_setup/tests/fixtures/claude_md_snapshot.json from the
 memory as it is now and appends the reason, so the change shows in review next to
-the text diff. Run the fence (tests/test_claude_md_system.py) first: accepting
-never fixes a budget, a dead glob or a rule that misses the code it names.
+the text diff. Run the fences (tests/test_claude_md_system.py and
+tests/test_claude_md_citations.py) first: accepting never fixes a budget, a dead
+glob, a rule that misses the code it names or a citation that names nothing.
 """
 import datetime
 import importlib.util

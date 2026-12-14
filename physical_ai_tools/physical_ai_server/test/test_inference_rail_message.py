@@ -14,7 +14,7 @@ action at time 0 and, when the caller has it, the plan's next row one frame peri
 controller interpolates between them at its own 100 Hz. ``EDUBOTICS_INFERENCE_NEXT_ROW=0`` is the
 one-variable rollback to the message before.
 
-``data_converter.py`` imports cv_bridge, torch and the ROS messages at its top, so its class is
+``data_converter.py`` imports torch and the ROS messages at its top, so its class is
 executed from the AST with stand-ins for the messages, the way native/tests/tools/make_rail_fixture.py
 loads it.
 """

@@ -858,7 +858,7 @@
     "74349a86023b92a0",
     "199c9fb00e4d2b2d",
     "2a94e32352801e9a",
-    "a80ce98d0915f8fa",
+    "39c609c649662736",
     "eaca53fc1f479b15",
     "73eb82a7b33ff749",
     "c84c60cbca413dbe",
@@ -2490,6 +2490,13 @@
     ".claude/rules/studio-calibration.md: 2 line(s) removed or changed, 2 added or changed (see git diff)",
     ".claude/rules/studio-editor-state.md: paths added ['physical_ai_tools/physical_ai_manager/src/pages/__tests__/WorkshopPage.editorRemount.test.jsx']",
     ".claude/rules/studio-editor-state.md: 0 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "react-app-core names rosTopicTypes.test.js, the pin of every topic factory call's message type (the wire inventory reads names only)",
+   "changes": [
+    ".claude/rules/react-app-core.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
    ]
   }
  ]

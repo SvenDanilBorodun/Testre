@@ -2373,7 +2373,7 @@
     "121fd27bfbee3e10",
     "02d30ac7353f6007",
     "3993859b22f285cf",
-    "7dafc5a5f7ca4c32",
+    "077b6552d90acfcd",
     "e8f8b64e664c7906",
     "443168272215ebc7",
     "59bbc042087d3833",
@@ -2828,6 +2828,13 @@
   {
    "date": "2026-12-14",
    "reason": "Owner decision B (2026-12-14): the tower guards keep the contract's hand-estimated V1 masses and droop constants for now, so the code keeps two V1 mass sets on purpose",
+   "changes": [
+    ".claude/rules/v1-studio-feetech.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "v1-studio-feetech: the tower masses' decision follows the owner's C0 weighing (2026-12-14)",
    "changes": [
     ".claude/rules/v1-studio-feetech.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
    ]

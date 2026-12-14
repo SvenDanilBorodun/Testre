@@ -56,6 +56,7 @@ export function createEpisodeEngine({
   let pendingSeek = null; // frame to seek to once the media can
   let rafId = null;
   let virtual = null; // {startIdx, startAt} while the time-based clock runs
+  let pauses = 0; // every pause (a seek, a step, a new episode, the key) counts
   let disposed = false;
   const videos = new Map(); // cam → entry
   const subscribers = new Set();
@@ -158,6 +159,7 @@ export function createEpisodeEngine({
 
   // ---- control ---------------------------------------------------------------
   function pauseAll() {
+    pauses += 1;
     videos.forEach((e) => { try { e.el.pause(); } catch { /* ignore */ } });
     virtual = null;
     setPlayingState(false);
@@ -197,7 +199,11 @@ export function createEpisodeEngine({
   function play() {
     if (playing) return;
     if (idx >= lastFrame(length)) {
-      seekFrame(0).then(() => startPlaying());
+      // The restart belongs to this play: a pause before it landed (a step,
+      // another seek, a new episode, the key) wins, and nothing starts.
+      const restart = seekFrame(0);
+      const mine = pauses;
+      restart.then(() => { if (mine === pauses) startPlaying(); });
       return;
     }
     startPlaying();

@@ -581,6 +581,7 @@
     "physical_ai_tools/physical_ai_server/physical_ai_server/data_processing/v3_surgery.py",
     "physical_ai_tools/physical_ai_server/physical_ai_server/data_processing/data_editor_v3.py",
     "physical_ai_tools/physical_ai_server/physical_ai_server/data_processing/edit_worker.py",
+    "physical_ai_tools/physical_ai_server/test/test_daten_http_server_native.py",
     "physical_ai_tools/physical_ai_manager/src/features/editDataset/**",
     "physical_ai_tools/physical_ai_manager/src/components/Daten/**",
     "physical_ai_tools/physical_ai_manager/src/pages/EditDatasetPage.js",
@@ -613,7 +614,7 @@
     "b10bcf99c9d4d852",
     "bf984afe67e53608",
     "4e465c7cb6c9041a",
-    "829fb6b2b9a9b795",
+    "0d7c9b483f7ca8c7",
     "d21dc0c1efce5392",
     "2986b7d549e2423a",
     "bb3f7353b6fb15a8",
@@ -807,6 +808,7 @@
     "native/tests/test_decode_parity.py",
     "native/tests/test_lane_snapshot.py",
     "native/tests/test_import_roots.py",
+    "native/tests/test_sidecar_lifecycle.py",
     "native/tests/tools/dump_lane_table.py",
     "native/tests/tools/sink_report.py",
     "native/tests/tools/ast_fence.py",
@@ -824,6 +826,8 @@
     "physical_ai_tools/physical_ai_server/physical_ai_server/ros_shutdown.py",
     "physical_ai_tools/physical_ai_server/physical_ai_server/workflow/studio_camera.py",
     "native/tests/platform_skips.json",
+    "physical_ai_tools/physical_ai_server/physical_ai_server/daten/http_server.py",
+    "physical_ai_tools/physical_ai_server/physical_ai_server/daten/texts_de.py",
     "native/packaging/import_roots.py",
     "native/protocol/reference_paths.py",
     "native/packaging/make_dev_venv.sh",
@@ -859,6 +863,7 @@
     "aa1fda51d5cc80f6",
     "8564a6ac10f71712",
     "85061a36aae99aee",
+    "d1a7eb6d3e7b986f",
     "ca3cc4cbaa946222",
     "97027acb4cc2396d",
     "2d6a23def3ce9c83"
@@ -2909,6 +2914,24 @@
    "reason": "C4-05 Windows leg: the line-end rule; a venv from a ._pth base is inert",
    "changes": [
     ".claude/rules/native-engine.md: 1 line(s) removed or changed, 2 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "C4-05c: the Daten sidecar under the native robot tier (its supervisor, the native mode of http_server, the internal header, the exclusive listener on Windows) in native-engine.md and daten-datasets.md",
+   "changes": [
+    ".claude/rules/daten-datasets.md: paths added ['physical_ai_tools/physical_ai_server/test/test_daten_http_server_native.py']",
+    ".claude/rules/daten-datasets.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+    ".claude/rules/native-engine.md: paths added ['native/tests/test_sidecar_lifecycle.py']",
+    ".claude/rules/native-engine.md: mentions added ['physical_ai_tools/physical_ai_server/physical_ai_server/daten/http_server.py', 'physical_ai_tools/physical_ai_server/physical_ai_server/daten/texts_de.py']",
+    ".claude/rules/native-engine.md: 0 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "C4-05c: the Daten sidecar under the native robot tier; a start that raises is retried like a failed one",
+   "changes": [
+    ".claude/rules/native-engine.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
    ]
   }
  ]

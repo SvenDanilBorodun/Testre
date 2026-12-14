@@ -126,7 +126,7 @@ jobs:
     # workflow_dispatch from a maintainer-side branch where someone
     # forgot to commit. Mirrors the "no *-dirty tags" promise.
     name: Refuse on dirty tree
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
@@ -146,7 +146,7 @@ jobs:
     # robotis/* tags we pin have been re-pushed. This job runs it and
     # opens a tracking issue if drift is detected. Does NOT block deploy.
     name: Base image digest drift check
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     continue-on-error: true
     steps:
@@ -173,7 +173,7 @@ jobs:
       always() &&
       needs.dirty-tree-guard.result == 'success'
     # Each platform builds on its own NATIVE runner — no QEMU emulation.
-    # amd64 → ubuntu-latest (x86_64, GH-managed)
+    # amd64 → ubuntu-26.04 (x86_64, GH-managed)
     # opi   → ubuntu-24.04-arm (aarch64-native, GA since 2025-01)
     # Native arm64 is ~3-4× faster than QEMU cross-build (~10 min vs ~30 min)
     # AND eliminates the class of subtle bugs where aarch64 binaries under
@@ -196,7 +196,7 @@ jobs:
       matrix:
         include:
           - platform: amd64
-            runner: ubuntu-latest
+            runner: ubuntu-26.04
           # opi (Orange Pi 5 Pro): arm64, a CPU-only base + a manager.
           # build-images.sh's PLATFORM=opi case handles the divergence.
           - platform: opi
@@ -221,7 +221,7 @@ jobs:
           persist-credentials: false
           fetch-depth: 0  # build-images.sh greps git log for BUILD_SHA
       - name: Free up runner disk
-        # ubuntu-latest ships with ~14 GB free on /, but physical-ai-server
+        # The x86 runner shipped with ~14 GB free on /, but physical-ai-server
         # builds to ~15.5 GB. The original config (android, dotnet,
         # haskell, large-packages, swap = ~30 GB) was borderline and
         # randomly hit "No space left on device" on 2026-05-22 — both
@@ -325,7 +325,7 @@ jobs:
     # set across 5 separate repos.
     name: Apply canonical tag set
     needs: [build]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     # 45 (was 15): the Hub-side retags are manifest-only (near-instant), but the
     # GHCR side is a CROSS-REGISTRY blob copy — `imagetools create` streams every
     # layer (~6 GB/repo, blobs deduped per repo so ~once each) from Docker Hub
@@ -638,7 +638,7 @@ jobs:
     # release-installer self-contained and removes a cross-workflow dep.
     name: Emit versions.env artifact
     needs: [retag]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 5
     steps:
       - name: Derive IMAGE_TAG from ref
@@ -702,7 +702,7 @@ jobs:
       matrix:
         include:
           - platform: amd64
-            runner: ubuntu-latest
+            runner: ubuntu-26.04
             server_repo: physical-ai-server
             arm_repo: open-manipulator
             manager_repo: physical-ai-manager
@@ -1180,7 +1180,7 @@ jobs:
     # workflow_call also passes inputs as JSON which fromJSON normalises.
     if: github.event_name == 'workflow_dispatch' && fromJSON(inputs.cleanup_dirty_tags || 'false')
     needs: [smoke-test]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 15
     env:
       DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}

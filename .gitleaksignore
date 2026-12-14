@@ -88,8 +88,15 @@ c4e72e2e8cc7df6559225f46e008b983687d8ec3:robotis_ai_setup/tests/test_servo_stati
 67359c75d449145e730c0614490c233e277de51b:robotis_ai_setup/tests/test_legacy_client_contract.py:generic-api-key:80
 #
 # 6. The memory-truth fence's first commit (2026-12-14): a test's list of
-#    citation spans, `'DOCKERHUB_USERNAME/TOKEN', 'EDUBOTICS_COLLISION_EFFORT_J1..J5'`,
-#    read as a token assignment. Both are names the memory cites (a GitHub
-#    secret's NAME and an env-var range), no value. Not a secret; the line
-#    moved in later commits of that branch.
+#    citation spans read as a token assignment. The span named the Docker Hub
+#    user-and-token secret pair by its secret NAMES, next to the collision
+#    effort env-var range J1 to J5: names the memory cites, no value. Not a
+#    secret; the line moved in later commits of that branch.
 e4d9d66e624d56029da215394a4539cb169a8aa4:robotis_ai_setup/tests/test_claude_md_citations.py:generic-api-key:650
+#
+# 7. The first wording of entry 6 (2026-12-14) quoted that span verbatim,
+#    so the comment itself matched the same rule in the two commits that
+#    added it to other branches. Reworded above so the text never matches;
+#    these two fingerprints are the quoted copies. Not a secret.
+360efeb12532f43effd7cd6b7527c2b3344dfe26:.gitleaksignore:generic-api-key:91
+a2f4f7ba2a50763f0bb7096338d6ab0ec7ca7dd2:.gitleaksignore:generic-api-key:91

@@ -1984,6 +1984,11 @@ def validate_collision_spec(a):
         raise ValueError("the collision gate and debounce")
     if not 0 <= a.COLLISION_STALE_CYCLES <= 254:
         raise ValueError("COLLISION_STALE_CYCLES: 0–254 (a joint's age saturates at 255, never seen)")
+    rest_us = _us(a.COLLISION_TAIL_REST_S, "COLLISION_TAIL_REST_S")
+    if rest_us <= a.COLLISION_DEBOUNCE_CYCLES * 1_000_000 // a.LOOP_HZ:
+        raise ValueError("COLLISION_TAIL_REST_S outlasts the debounce: a count that starts at rest must complete")
+    if _us(a.COLLISION_TAIL_MAX_S, "COLLISION_TAIL_MAX_S") < rest_us:
+        raise ValueError("COLLISION_TAIL_MAX_S is at least COLLISION_TAIL_REST_S")
     if a.COLLISION_RELAX_SENDS < 1 or a.COLLISION_RELAX_RESEND_EVERY_S <= 0.0:
         raise ValueError("the relax sends")
     if a.COLLISION_FIT_RECORD is not None and not isinstance(a.COLLISION_FIT_RECORD, str):
@@ -2138,6 +2143,10 @@ def render_arm_spec_h(a):
     define("BP_COLLISION_DEBOUNCE_CYCLES", a.COLLISION_DEBOUNCE_CYCLES)
     define("BP_COLLISION_STALE_CYCLES", a.COLLISION_STALE_CYCLES,
            "a position at most this many cycles old feeds the model; more missed in a row restart a count")
+    define("BP_COLLISION_TAIL_REST_US", _us(a.COLLISION_TAIL_REST_S, "COLLISION_TAIL_REST_S"),
+           "a path's end is judged until the arm has rested this long")
+    define("BP_COLLISION_TAIL_MAX_US", _us(a.COLLISION_TAIL_MAX_S, "COLLISION_TAIL_MAX_S"),
+           "and at most this long after its last point")
     define("BP_COLLISION_SETTLE_US", _us(a.COLLISION_SETTLE_WINDOW_S, "COLLISION_SETTLE_WINDOW_S"))
     define("BP_COLLISION_RELAX_EVERY_US", _us(a.COLLISION_RELAX_RESEND_EVERY_S, "COLLISION_RELAX_RESEND_EVERY_S"))
     define("BP_COLLISION_RELAX_SENDS", a.COLLISION_RELAX_SENDS)

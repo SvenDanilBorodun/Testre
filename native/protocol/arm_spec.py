@@ -317,6 +317,13 @@ COLLISION_RELAX_SENDS = 3
 # own missed reply pauses its count, and more than COLLISION_STALE_CYCLES in a row restart it; a joint whose
 # gravity torque needs an older position pauses. At the gate a position that old is at most one tick behind.
 COLLISION_STALE_CYCLES = 3
+# A path's end (owner decision 2026-12-14): in a scope that judges motion (SETPOINT, PROGRAM once added) the stop
+# keeps judging HOLD after the path's last point until every torqued arm joint has read |vel| within the gate for
+# COLLISION_TAIL_REST_S (twice the debounce, so a contact whose candidates start as the arm stops completes its
+# count), at most COLLISION_TAIL_MAX_S after the last point (at least twice the slowest stop the simulator shows,
+# 0.61 s: joint 2 commanded across its window at the goal-speed cap; ASSUMPTION until X1 measures the servos).
+COLLISION_TAIL_REST_S = 0.3
+COLLISION_TAIL_MAX_S = 1.25
 # The residual model per joint 1–5, in load units (±1000 = full PWM): pred = a·τ + b·sign(ω)·[|ω| > ω0] + c·ω + d
 # with τ the gravity torque (N·m) and ω the speed (rad/s), both in the servo's own direction; a trip candidate is
 # |load − pred| ≥ θ at |ω| ≤ the gate. COLLISION_FIT_RECORD names the B6 record b6_fit.py fitted them from; None:

@@ -112,6 +112,9 @@ typedef struct bp_kernel {
     uint8_t relax_left;          /* relax re-captures still due after a trip */
     int64_t relax_at_us;         /* the next one's time */
     int64_t settle_until_us;     /* disarmed until then: ENERGISE, a mode entry, CLEAR_LATCH */
+    uint8_t tail;                /* a path's end still judged: SETPOINT or PROGRAM (in scope) left, not yet at rest */
+    int64_t tail_until_us;       /* the tail's hard end */
+    int64_t rest_since_us;       /* every torqued arm joint within the gate since then (−1: not at rest) */
     int32_t pos[BP_ARM_N_SERVOS], vel[BP_ARM_N_SERVOS], load[BP_ARM_N_SERVOS];
     uint8_t status[BP_ARM_N_SERVOS];
     uint8_t missed;

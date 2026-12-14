@@ -15,9 +15,10 @@ each listed mutant fails at least one vector. A missed reply (``Dropout``; owner
 three cycles old moves the prediction by at most 2.1 load units at the gate, and the trip times under per-servo
 loss are pinned. The kernel's stop on the soft board (``Detector``, ``Relax``, ``Teleop``, ``Names``): a contact
 trips at cycle 15 ± 1 in TELEOP and, only when CONFIG adds them, in SETPOINT and PROGRAM, also while replies go
-missing (each trial equal to the reference's); the trip freezes the source, relaxes in place, re-captures at
-+0.35 s and +0.70 s, latches ``COLLISION`` and raises ``collision`` with the joints and residuals; the settle window
-follows ENERGISE, a mode entry and CLEAR_LATCH.
+missing (each trial equal to the reference's) and after a path's end until the arm rests (``PathEnd``, owner
+decision 2026-12-14); the trip freezes the source, relaxes in place, re-captures at +0.35 s and +0.70 s, latches
+``COLLISION`` and raises ``collision`` with the joints and residuals; the settle window follows ENERGISE, a mode entry
+and CLEAR_LATCH.
 """
 
 from __future__ import annotations
@@ -182,6 +183,8 @@ class ArmSpec(unittest.TestCase):
                         {"COLLISION_B": (0, 0, 0, 0, 0)}, {"COLLISION_OMEGA0_RAD_S": (-0.01,) * 5},
                         {"COLLISION_DEBOUNCE_CYCLES": 0}, {"COLLISION_DEBOUNCE_CYCLES": 256},
                         {"COLLISION_STALE_CYCLES": -1}, {"COLLISION_STALE_CYCLES": 255},
+                        {"COLLISION_TAIL_REST_S": 0.15}, {"COLLISION_TAIL_MAX_S": 0.29},
+                        {"COLLISION_TAIL_MAX_S": 1.2500005},
                         {"COLLISION_RELAX_SENDS": 0}, {"COLLISION_SETTLE_WINDOW_S": 0.5000005},
                         {"COLLISION_VELOCITY_GATE_RAD_S": 33 * arm_spec.RAD_PER_TICK},
                         {"COLLISION_FIT_RECORD": 7}, {"GRAVITY_LINK_MASSES": arm_spec.GRAVITY_LINK_MASSES[:4]}):
@@ -207,9 +210,9 @@ int main(void)
 {
     int i, j, k;
     const bp_collision_model_t *m = &bp_collision_compiled;
-    printf("ints %d %u %d %d %d %d %d %d\n", BP_COLLISION_JOINTS, (unsigned)BP_COLLISION_SCOPE_COMPILED_ADD,
+    printf("ints %d %u %d %d %d %d %d %d %d %d\n", BP_COLLISION_JOINTS, (unsigned)BP_COLLISION_SCOPE_COMPILED_ADD,
            BP_COLLISION_GATE_STEPS, BP_COLLISION_DEBOUNCE_CYCLES, BP_COLLISION_SETTLE_US, BP_COLLISION_RELAX_EVERY_US,
-           BP_COLLISION_RELAX_SENDS, BP_COLLISION_STALE_CYCLES);
+           BP_COLLISION_RELAX_SENDS, BP_COLLISION_STALE_CYCLES, BP_COLLISION_TAIL_REST_US, BP_COLLISION_TAIL_MAX_US);
     for (j = 0; j < 5; j++)
         printf("model %.9g %.9g %.9g %.9g %.9g %d\n", m->a[j], m->b[j], m->c[j], m->d[j], m->theta[j],
                (int)m->omega0_steps[j]);
@@ -241,7 +244,8 @@ int main(void)
         self.assertEqual([int(v) for v in ints], [
             5, 0, math.floor(a.COLLISION_VELOCITY_GATE_RAD_S / a.RAD_PER_TICK), a.COLLISION_DEBOUNCE_CYCLES,
             round(a.COLLISION_SETTLE_WINDOW_S * 1e6), round(a.COLLISION_RELAX_RESEND_EVERY_S * 1e6),
-            a.COLLISION_RELAX_SENDS, a.COLLISION_STALE_CYCLES])
+            a.COLLISION_RELAX_SENDS, a.COLLISION_STALE_CYCLES, round(a.COLLISION_TAIL_REST_S * 1e6),
+            round(a.COLLISION_TAIL_MAX_S * 1e6)])
         models = [r[1:] for r in rows if r[0] == "model"]
         for j in range(5):
             self.assertEqual([f32(v) for v in models[j][:5]],
@@ -526,6 +530,18 @@ class Mutants(unittest.TestCase):
                 self.assertGreaterEqual(got["mismatches"] or 0, 1, got["stdout"][-500:])
                 self.assertNotEqual(got["rc"], 0)
 
+    def test_a_mutant_cannot_reach_a_firmware_build(self):
+        # Without BP_HOST_BUILD a mutant does not compile (the #error guard of each file that carries B16's mutants).
+        hostbuild.need_compiler(self)
+        with tempfile.TemporaryDirectory() as tmp:
+            for source in ("collision.c", "gravity.c", "kernel.c"):
+                with self.subTest(source=source):
+                    done = subprocess.run([hostbuild.compiler(), "-std=c11", "-c", "-DBP_MUTANT=185", "-DBP_VARIANT=1",
+                                           "-DBP_TRACKER=0", "-I", CORE, os.path.join(CORE, source), "-o",
+                                           os.path.join(tmp, "x.o")], capture_output=True, text=True)
+                    self.assertNotEqual(done.returncode, 0)
+                    self.assertIn("BP_MUTANT is for the host mutant tests only", done.stderr)
+
     def test_the_joint_signs_have_teeth_under_a_flipped_sign(self):
         """Mutants 177 (the prediction without the joint sign) and 178 (the gravity model's angles without it) change
         nothing while every sign is +1 (today). An arm spec whose joint 2 turns the other way (a new arm spec and
@@ -569,6 +585,8 @@ COLLISION = LATCH["collision"]
 ARMED = 1 << 2                      # STATE flags bit 2 detector_armed
 SETTLE_US = round(spec.COLLISION_SETTLE_WINDOW_S * 1e6)
 RELAX_US = round(spec.COLLISION_RELAX_RESEND_EVERY_S * 1e6)
+TAIL_REST_US = round(spec.COLLISION_TAIL_REST_S * 1e6)
+TAIL_MAX_US = round(spec.COLLISION_TAIL_MAX_S * 1e6)
 DEBOUNCE = spec.COLLISION_DEBOUNCE_CYCLES
 # Per mille of full scale pressed on a joint (θ 300); at HOME joint 2 then reads 190 + 400, below the simulator's
 # overload threshold (80 % of Max_Torque_Limit 800), so only the residual trips.
@@ -1119,6 +1137,126 @@ class Relax(CollisionCase):
         self.assertEqual(list(trip["goal"]), list(trip["pos"]))
         self.assertEqual(r.events("traj_done") + r.events("stop_done"), [], "the path was dropped, not finished")
         self.assertEqual(r.traj([(0, HOME), (1_000_000, HOME)]), "collision_latched")
+
+
+class PathEnd(CollisionCase):
+    """A path's end stays judged until the arm is at rest (owner decision 2026-12-14): in a scope that judges motion
+    (SETPOINT or PROGRAM, once added) the stop keeps judging HOLD after the path's last point until every torqued arm
+    joint has stayed within the gate for COLLISION_TAIL_REST_S, at most COLLISION_TAIL_MAX_S."""
+
+    SPAN_US = 1_500_000
+
+    def path(self, scope=SCOPE["program"], q_end=HOME, span_us=SPAN_US, defines=()):
+        """A rig MOVING from HOME to ``q_end`` along a two-point TRAJ; the board time its last point is due."""
+        r = self.energised(fs.v1_arm(present=HOME), defines=defines)
+        if scope:
+            self.assertEqual(r.do("CONFIG", key=1, reserved=0, value=scope), "ok")
+        self.assertEqual(r.traj([(0, HOME), (span_us, q_end)]), "ok")
+        return r, r.now + span_us
+
+    @staticmethod
+    def last_moving(r):
+        return max(i for i, st in enumerate(r.states()) if st["kernel_state"] in (S.STATE["moving"],
+                                                                                  S.STATE["stopping"]))
+
+    def press_before_end(self, before_us, scope=SCOPE["program"], defines=()):
+        """(the rig, the STATE index of the path's last MOVING cycle, the index the press shows first)."""
+        r, end = self.path(scope, defines=defines)
+        r.run_until(end - before_us)
+        since = len(r.states())
+        r.bus.set_external_load(2, CONTACT)
+        r.run_us(1_000_000)
+        return r, self.last_moving(r), since
+
+    def armed_after_end(self, r):
+        """(the path's last MOVING STATE, the last armed STATE after it or None)."""
+        states = r.states()
+        end = self.last_moving(r)
+        armed = [st for st in states[end + 1:] if st["flags"] & ARMED]
+        return states[end], (armed[-1] if armed else None)
+
+    def test_a_press_just_before_a_paths_end_trips(self):
+        for before in (100_000, 0):
+            with self.subTest(press_before_end_ms=before // 1000):
+                r, end, since = self.press_before_end(before)
+                contact, trip = contact_cycles(self, r, since)
+                self.assertIsNotNone(trip, "judged after the path's last point")
+                self.assertGreater(trip["cycle"], r.states()[end]["cycle"], "the trip comes in the tail")
+                self.assertIn(trip["cycle"] - contact["cycle"] + 1, (DEBOUNCE - 1, DEBOUNCE, DEBOUNCE + 1))
+                self.assertEqual((trip["kernel_state"], r.events("collision")[0]["joint_mask"]),
+                                 (S.STATE["hold"], 0x02))
+                self.assertTrue(r.events("traj_done"), "the path had ended")
+        with self.subTest(scope="program not added"):
+            r, _end, _since = self.press_before_end(0, scope=0)
+            self.assertEqual((r.latch, r.events("collision")), (0, []), "no PROGRAM, no tail")
+
+    def test_a_paths_end_without_contact_is_judged_until_the_arm_rests(self):
+        # A stationary path rests from its end on: judged exactly the rest time. The slowest stop the simulator shows
+        # (joint 2 over 2.2 rad commanded at the goal-speed cap, at rest 610 ms after the end): judged until it has
+        # rested the rest time, well inside the hard maximum. Neither trips.
+        fast = list(HOME)
+        fast[1] += round(2.2 / spec.RAD_PER_TICK)
+        for label, q_end, span_us in (("stationary", HOME, self.SPAN_US),
+                                      ("joint 2 at the cap", fast, round(2.2 / 4.36 * 1e6))):
+            with self.subTest(path=label):
+                r, end = self.path(q_end=q_end, span_us=span_us)
+                r.run_until(end + 2_000_000)
+                self.assertEqual((r.latch, r.events("collision")), (0, []))
+                last, armed = self.armed_after_end(r)
+                states = r.states()
+                fast = max((i for i in range(len(states)) if any(abs(states[i]["vel"][j]) > ref.GATE_STEPS
+                                                                   for j in range(5))), default=0)
+                # the first cycle of the tail at rest for good: the path's first HOLD STATE was still judged in
+                # MOVING (the state changes after the stop has judged its cycle), the tail starts after it
+                rest = states[max(fast, self.last_moving(r) + 1) + 1]
+                self.assertIsNotNone(armed)
+                self.assertEqual(armed["board_us"] - rest["board_us"] + 10_000, TAIL_REST_US,
+                                 "judged until the arm has rested the rest time, not a cycle longer")
+                self.assertLess(armed["board_us"] - last["board_us"], TAIL_MAX_US)
+
+    def test_the_tail_ends_at_its_hard_maximum(self):
+        # Joint 5 loses every other reply after the path's end: a joint with no speed reading is not at rest, so the
+        # arm never rests and the tail ends at its maximum after the path's last point (no BUS_FAULT: never 1 s on end).
+        r, end = self.path()
+        r.run_until(end)
+        while r.now < end + TAIL_MAX_US + 400_000:
+            r.bus.drop_replies(5, count=2, addr=56)
+            r.cycles(2)
+        last, armed = self.armed_after_end(r)
+        self.assertEqual(r.latch, 0)
+        self.assertLessEqual(armed["board_us"] - last["board_us"], TAIL_MAX_US)
+        self.assertGreater(armed["board_us"] - last["board_us"], TAIL_MAX_US - 20_000, "and not before it")
+
+    def test_setpoint_is_judged_to_rest_and_teleop_is_not(self):
+        # Leaving SETPOINT (its bit added) for HOLD keeps the stop judging; leaving TELEOP does not (the owner's
+        # decision names SETPOINT and PROGRAM).
+        for mode, scope, trips in ((2, SCOPE["setpoint"], True), (1, 0, False)):
+            with self.subTest(mode="setpoint" if mode == 2 else "teleop"):
+                r = self.held(mode, scope)
+                self.assertEqual(r.do("MODE", mode=0, reserved=0), "ok")
+                since = len(r.states())
+                r.bus.set_external_load(2, CONTACT)
+                r.run_us(1_000_000)
+                self.assertEqual(bool(r.latch & COLLISION), trips)
+                if trips:
+                    contact, trip = contact_cycles(self, r, since)
+                    self.assertIn(trip["cycle"] - contact["cycle"] + 1, (DEBOUNCE - 1, DEBOUNCE, DEBOUNCE + 1))
+
+    def test_each_tail_mutant_fails(self):
+        # Kernel mutants (host builds only): 185 no tail, 186 the tail ends at the first cycle at rest, 187 no hard
+        # maximum. Each changes what one of the tests above observes.
+        for mutant in (185, 186):
+            with self.subTest(mutant=mutant):
+                r, _end, _since = self.press_before_end(0, defines=(f"BP_MUTANT={mutant}",))
+                self.assertEqual(r.latch & COLLISION, 0, "the press at the path's end goes unjudged")
+        with self.subTest(mutant=187):
+            r, end = self.path(defines=("BP_MUTANT=187",))
+            r.run_until(end)
+            while r.now < end + TAIL_MAX_US + 400_000:
+                r.bus.drop_replies(5, count=2, addr=56)
+                r.cycles(2)
+            last, armed = self.armed_after_end(r)
+            self.assertGreater(armed["board_us"] - last["board_us"], TAIL_MAX_US + 300_000, "judged on and on")
 
 
 class Teleop(CollisionCase):

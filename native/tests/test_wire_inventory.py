@@ -2,14 +2,18 @@
 #
 # Proprietary and confidential. Licensed under the EduBotics End-User
 # Licence Agreement; see LICENSE at the repository root.
-"""The wire inventory, the robot's half (spec C, C4-02, acceptance 1; F-17): the server package serves what
-React uses.
+"""The wire inventory, the robot's half (spec C, C4-02, acceptance 1; F-17; C4-02b): the server package serves
+what React uses, each name with the type React names it by.
 
 ONE truth, ``native/tests/fixtures/wire_manifest.json``, checked from both sides: this test derives what the package
-SERVES and holds it to the manifest's ``served``; ``physical_ai_manager/src/__tests__/wireInventory.test.js``
-(React's half, a real parser and scope analyser, run by ci.yml's react-tests) derives what React USES and holds
-it to ``used``; ``test_served_equals_used`` asserts that served equals used up to the manifest's named
-exceptions, and ``test_the_react_half_runs_in_react_tests`` that React's half cannot silently disappear.
+SERVES, each name with its type, and holds it to the manifest's ``served``;
+``physical_ai_manager/src/__tests__/wireInventory.test.js`` (React's half, a real parser and scope analyser, run by
+ci.yml's react-tests) derives what React USES, each name with the type it hands rosbridge, and holds it to
+``used``; ``test_served_equals_used`` asserts that served equals used up to the manifest's named exceptions, name
+for name and type for type, and ``test_the_react_half_runs_in_react_tests`` that React's half cannot silently
+disappear. A type is written ``pkg/msg/Name`` or ``pkg/srv/Name``, the form rosbridge compares a subscription's
+type with (``msg_class_type_repr``): a subscription whose type differs from the one its topic is established with
+is refused (``TypeConflictException``) and React hears nothing, without an error it is told of.
 
 The served side is read by AST: the services of ``PhysicalAIServer._init_ros_service`` (its
 ``service_definitions``), ``Communicator.init_services`` and ``DatenService._wire_ros`` (a ``create_service``
@@ -27,12 +31,25 @@ anywhere else fails here), and the topic of every ``create_publisher``, with the
 * ``camera_topics``, the camera list React reads at run time, is the config's ``camera_topic_list`` (the robot
   side's hops pinned here, React's in its half).
 
+A type is the class handed to ``create_publisher`` / ``create_subscription`` (``pkg/msg/…``) or
+``create_service`` / ``create_client`` (``pkg/srv/…``), resolved through the imports: a name bound once on its
+scope chain (the function's, every enclosing function's and the module's bindings) by
+``from <pkg>.<msg|srv> import <Name> [as <alias>]``, or ``<namespace>.<Name>`` read from the module's one
+``types.SimpleNamespace`` member of that name built from such an import; a table entry's type is its second
+element; a config publisher's is the class its pinned branch hands over. A name served twice carries one type, on
+the package, on the arm side and across both. The robot's own consumers, every ``create_subscription`` and
+``create_client`` of the package and the arm side, name the type a name is served with; the few whose name or type
+is decided at run time are ``RUN_TIME_CONSUMERS``, each with its reason and met exactly once. Every type on the
+wire is one the native engine builds (C4-03's ``edubotics_idl``), named as rosbridge names its class.
+
 Fail closed, never narrow: a name bound more than once or other than by one plain assignment (a parameter, a
 loop variable, ``+=``, a ``global`` rebinding), the service table mutated, handed on, skipped in its loop or
 beside a ROS name outside it, a config publisher's topic other than its loop variable, ``create_publisher`` /
-``create_service`` reached through ``getattr`` or an alias, an action server or a lifecycle publisher, and the
-ways ``untouched_modules`` names of writing a module a served name is read from: each fails the test instead of
-being read as nothing. Not refused: ``setattr`` with a computed name on an object reached through a variable.
+``create_service`` / ``create_subscription`` / ``create_client`` reached through ``getattr`` or an alias, an
+action server or a lifecycle publisher, a type bound other than by one import of an interface module, a message
+type at a service or the reverse, and the ways ``untouched_modules`` names of writing a module a served name or
+type is read from: each fails the test instead of being read as nothing. Not refused: ``setattr`` with a computed
+name on an object reached through a variable.
 React's half is pinned where it loads the manifest and asserts on the real tree, and refused when a vitest
 modifier, a block comment, the vitest config or a condition on ci.yml's react-tests could switch it off.
 
@@ -119,6 +136,9 @@ def _plain_value(module, binders):
 
 
 SERVING = frozenset({"create_publisher", "create_service"})
+CONSUMING = frozenset({"create_subscription", "create_client"})
+# The kind of interface each endpoint takes: a message for a topic, a service for a service.
+KINDS = {"create_publisher": "msg", "create_subscription": "msg", "create_service": "srv", "create_client": "srv"}
 # What serves a name the inventory does not read at all: actions and lifecycle publishers.
 UNREAD = frozenset({"ActionServer", "create_lifecycle_publisher", "LifecycleNode", "LifecyclePublisher"})
 UNREAD_MODULES = ("rclpy.action", "rclpy.lifecycle")
@@ -127,19 +147,20 @@ DYNAMIC = frozenset({"exec", "eval", "compile", "builtins", "__setattr__", "__de
 
 
 def plain_serving_calls(module):
-    """Refuse every way of serving a name the inventory cannot follow: ``create_publisher`` / ``create_service``
-    reached other than by calling it where it is named (``getattr``, an alias, a method of that name), an
-    action server and a lifecycle publisher."""
+    """Refuse every way of making an endpoint the inventory cannot follow: ``create_publisher`` /
+    ``create_service`` / ``create_subscription`` / ``create_client`` reached other than by calling it where it is
+    named (``getattr``, an alias, a method of that name), an action server and a lifecycle publisher."""
+    endpoints = SERVING | CONSUMING
     for node in ast.walk(module.tree):
         parent = module.parent.get(node)
-        if isinstance(node, ast.Attribute) and node.attr in SERVING:
+        if isinstance(node, ast.Attribute) and node.attr in endpoints:
             evasive = not (isinstance(parent, ast.Call) and parent.func is node)
         elif isinstance(node, ast.Constant) and isinstance(node.value, str):
-            evasive = node.value in SERVING | UNREAD
+            evasive = node.value in endpoints | UNREAD
         elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            evasive = node.name in SERVING | UNREAD
+            evasive = node.name in endpoints | UNREAD
         elif isinstance(node, ast.Name):
-            evasive = node.id in SERVING | UNREAD
+            evasive = node.id in endpoints | UNREAD
         elif isinstance(node, ast.Attribute):
             evasive = node.attr in UNREAD
         elif isinstance(node, ast.ImportFrom):
@@ -279,6 +300,50 @@ class PyModule:
             return self.names(self._only_assignment(binders, at))
         raise Unresolvable(f"{self.path.name}:{at.lineno}: {name}")
 
+    def type_of(self, node, kind):
+        """``pkg/<kind>/Name``: the interface class ``node`` names. A name must be bound ONCE on its scope chain
+        (inside the outermost function around it, or at module level), by ``from <pkg>.<msg|srv> import <Name>
+        [as <alias>]``; ``<namespace>.<Name>`` (the namespace not an import) is the module's one
+        ``types.SimpleNamespace`` member ``<Name>``, itself such a name. Anything else is Unresolvable; an interface
+        of the other kind fails."""
+        if isinstance(node, ast.Attribute) and isinstance(node.value, (ast.Name, ast.Attribute)) and not (
+                isinstance(node.value, ast.Name)
+                and any(isinstance(b, ast.alias) for b in self._scope_binders(node.value))):
+            members = [kw.value for call in ast.walk(self.tree) if isinstance(call, ast.Call)
+                       and ast.unparse(call.func) in ("types.SimpleNamespace", "SimpleNamespace")
+                       for kw in call.keywords if kw.arg == node.attr]
+            if len(members) == 1:
+                return self.type_of(members[0], kind)
+        if not isinstance(node, ast.Name):
+            raise Unresolvable(f"{self.path.name}:{node.lineno}: a type this inventory cannot read: "
+                               f"{ast.unparse(node)}")
+        binders = self._scope_binders(node)
+        binder = binders[0] if len(binders) == 1 else None
+        imported = self.parent.get(binder) if isinstance(binder, ast.alias) else None
+        parts = (imported.module.split(".") if isinstance(imported, ast.ImportFrom) and imported.level == 0
+                 and imported.module else [])
+        if len(parts) != 2 or parts[1] not in ("msg", "srv"):
+            raise Unresolvable(f"{self.path.name}:{node.lineno}: {node.id} is not bound once by an import of an "
+                               f"interface module")
+        ros_type = f"{parts[0]}/{parts[1]}/{binder.name}"
+        assert parts[1] == kind, f"{self.path.name}:{node.lineno}: {ros_type} is not a {kind} type"
+        return ros_type
+
+    def _scope_binders(self, name):
+        """Every binding of the Name ``name`` on its scope chain: inside the outermost function around it, and at
+        module level (marking this module as one a type is read from)."""
+        outer = None
+        node = name
+        while node in self.parent:
+            node = self.parent[node]
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+                outer = node
+        local = _binders(list(ast.walk(outer)), name.id) if outer is not None else []
+        module_level = [b for b in _binders(self.module_level, name.id) if b not in local]
+        if module_level:
+            READ_FROM.add(self.path)   # not READ_NAMES: a Java type table's 'String' is no write of this binding
+        return local + module_level
+
 
 def _name_argument(call):
     if len(call.args) >= 2:
@@ -286,19 +351,50 @@ def _name_argument(call):
     raise AssertionError(f"{ast.unparse(call)}: no name argument")
 
 
-def _config_topics(key, pick):
+def _type_argument(call):
+    if call.args:
+        return call.args[0]
+    raise AssertionError(f"{ast.unparse(call)}: no type argument")
+
+
+def _add(found, names, ros_type):
+    """Note that each of ``names`` (made absolute) is served or consumed as ``ros_type``."""
+    for name in names:
+        found.setdefault(_absolute(name), set()).add(ros_type)
+
+
+def one_type(found):
+    """``found`` (name -> its types) with each name's one type: a topic carries one type, and so does a service
+    (the native engine's bus refuses a second one; on ROS a subscriber hears only the publishers of its own type,
+    and rosbridge takes whichever type the graph lists first)."""
+    twice = {name: sorted(types) for name, types in found.items() if len(types) != 1}
+    assert twice == {}, f"served with more than one type: {twice}"
+    return {name: next(iter(types)) for name, types in found.items()}
+
+
+def rosbridge_type_repr(cls):
+    """rosbridge 2.4.2's name of an interface class (``message_conversion.msg_class_type_repr``):
+    ``<class 'pkg.kind._snake.Name'>`` is ``pkg/kind/Name``, what it compares a subscription's type with."""
+    parts = str(cls).split("'")[1].split(".")
+    return f"{parts[0]}/{parts[1]}/{parts[3]}"
+
+
+def _config_entries(key):
+    """Every ``name:topic`` entry of ``key`` in every config file, as (name, topic)."""
     import yaml
 
-    topics = set()
+    entries = []
     for path in sorted(CONFIG_DIR.glob("*.yaml")):
         robots = yaml.safe_load(path.read_text(encoding="utf-8"))["physical_ai_server"]["ros__parameters"]
         for params in robots.values():
-            for entry in params.get(key, []):
-                name, topic = entry.split(":", 1)
-                if pick(name):
-                    topics.add(topic)
+            entries += [tuple(entry.split(":", 1)) for entry in params.get(key, [])]
+    return entries
+
+
+def _config_topics(key, pick):
+    topics = frozenset(topic for name, topic in _config_entries(key) if pick(name))
     assert topics, f"no config names a {key} topic"
-    return frozenset(topics)
+    return topics
 
 
 def _one_assignment(module, target, value):
@@ -309,13 +405,45 @@ def _one_assignment(module, target, value):
     assert found == [value], f"{module.path.name}: {target} is assigned {found}, not only {value}"
 
 
+# init_publishers' loop over the config's joint topics: a leader entry is published, a mobile one as a Twist.
+CONFIG_LOOP_BODY = (
+    "if 'leader' in name.lower():\n"
+    "    if 'mobile' in name.lower():\n"
+    "        self.joint_publishers[name] = self.node.create_publisher(Twist, topic_name, self.PUB_QOS_SIZE)\n"
+    "    else:\n"
+    "        self.joint_publishers[name] = self.node.create_publisher(JointTrajectory, topic_name, self.PUB_QOS_SIZE)")
+
+
+def config_publisher_types(module):
+    """The types ``Communicator.init_publishers`` publishes a config's leader entries with: (a mobile entry's,
+    every other's), read from its one loop over the config's joint topics, pinned as CONFIG_LOOP_BODY."""
+    func = module.method("Communicator", "init_publishers")
+    loops = [n for n in ast.walk(func) if isinstance(n, ast.For) and ast.unparse(n.iter) == "self.joint_topics.items()"]
+    assert len(loops) == 1 and "\n".join(ast.unparse(s) for s in loops[0].body) == CONFIG_LOOP_BODY, \
+        "init_publishers' loop is not the one that publishes the leader entries"
+    calls = sorted((n for n in ast.walk(loops[0]) if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
+                    and n.func.attr == "create_publisher"), key=lambda n: (n.lineno, n.col_offset))
+    return tuple(module.type_of(_type_argument(call), "msg") for call in calls)
+
+
+def config_entry_types(entries, types):
+    """The topic of every ``leader`` entry among ``entries`` (name, topic) with the type ``init_publishers``
+    publishes it with (``types``: a mobile entry's, every other's)."""
+    made = {}
+    for name, topic in entries:
+        if "leader" in name.lower():
+            made.setdefault(topic, set()).add(types[0] if "mobile" in name.lower() else types[1])
+    return one_type(made)
+
+
 def config_made_topics():
-    """The ``leader`` entries of every config's ``joint_topic_list``: the topics ``init_publishers`` publishes."""
+    """The ``leader`` entries of every config's ``joint_topic_list``, the topics ``init_publishers`` publishes,
+    each with its type."""
     module = PyModule.of(COMMUNICATOR_PY)
-    rule = ast.unparse(module.method(*CONFIG_PUBLISHERS[1:]))
-    assert "'leader' in name.lower()" in rule, "init_publishers no longer picks the leader entries"
     _one_assignment(module, "self.joint_topics", "parse_topic_list_with_names(self.params['joint_topic_list'])")
-    return _config_topics("joint_topic_list", lambda name: "leader" in name.lower())
+    made = config_entry_types(_config_entries("joint_topic_list"), config_publisher_types(module))
+    assert made, "no config names a leader topic"
+    return made
 
 
 def config_publisher_ok(module, call, func):
@@ -342,10 +470,10 @@ TABLE_LOOP_BODY = (
     "    self.create_service(service_type, service_name, callback)")
 
 
-def service_table_names(module, func):
-    """The names of ``_init_ros_service``'s table: ONE list literal, only ever iterated by
-    ``for entry in service_definitions``, every entry unpacked into ``service_name`` (bound in no other way),
-    the name each ``create_service`` there is handed."""
+def service_table(module, func):
+    """The names of ``_init_ros_service``'s table, each with its types: ONE list literal, only ever iterated by
+    ``for entry in service_definitions``, every entry unpacked into ``service_name`` and ``service_type`` (bound
+    in no other way), the name and the type each ``create_service`` there is handed."""
     inside = [n for n in ast.walk(func) if n is not func]
     table = _plain_value(module, _binders(inside, "service_definitions"))
     assert isinstance(table, ast.List), "service_definitions is not bound once, to one list literal"
@@ -363,19 +491,22 @@ def service_table_names(module, func):
              and n.value.startswith("/") and id(n) not in names_at]
     assert not stray, f"a ROS name in the table's function outside the table: {stray}"
     assert len(_binders(inside, "entry")) == 1, "entry is bound more than once"
-    for b in _binders(inside, "service_name"):
-        unpack = module.parent.get(module.parent.get(b))
-        assert (isinstance(module.parent.get(b), ast.Tuple) and module.parent[b].elts[0] is b
-                and isinstance(unpack, ast.Assign) and ast.unparse(unpack.value) == "entry"), \
-            "service_name is bound other than from the table entry"
+    for index, unpacked in enumerate(("service_name", "service_type")):
+        for b in _binders(inside, unpacked):
+            unpack = module.parent.get(module.parent.get(b))
+            assert (isinstance(module.parent.get(b), ast.Tuple) and module.parent[b].elts[index] is b
+                    and isinstance(unpack, ast.Assign) and ast.unparse(unpack.value) == "entry"), \
+                f"{unpacked} is bound other than from the table entry"
     for call, _, f in module.calls("create_service"):
         if f is func:
             assert ast.unparse(_name_argument(call)) == "service_name", ast.unparse(call)
-    names = set()
+            assert ast.unparse(_type_argument(call)) == "service_type", ast.unparse(call)
+    found = {}
     for entry in table.elts:
-        assert isinstance(entry, ast.Tuple) and entry.elts, ast.unparse(entry)
-        names |= module.names(entry.elts[0], func)
-    return frozenset(names)
+        assert isinstance(entry, ast.Tuple) and len(entry.elts) >= 2, ast.unparse(entry)
+        for name in module.names(entry.elts[0], func):
+            found.setdefault(name, set()).add(module.type_of(entry.elts[1], "srv"))
+    return found
 
 
 def untouched_modules(paths, read_from, read_names):
@@ -417,9 +548,9 @@ def untouched_modules(paths, read_from, read_names):
                                          f"inventory reads")
 
 
-def served_names():
-    """Every service and published topic of the server package, absolute."""
-    names, sites = set(), set()
+def served_wire():
+    """Every service and published topic of the server package, absolute, with its type."""
+    found, sites = {}, set()
     for path in sorted(PKG.rglob("*.py")):
         module = PyModule.of(path)
         plain_serving_calls(module)
@@ -428,34 +559,72 @@ def served_names():
             assert site in SERVICE_SITES, f"{path.name}:{call.lineno}: a service outside the three scanned sites"
             sites.add(site)
             if func.name != "_init_ros_service":
-                names |= module.names(_name_argument(call), func)
+                _add(found, module.names(_name_argument(call), func), module.type_of(_type_argument(call), "srv"))
         for call, cls, func in module.calls("create_publisher"):
             site = (path, cls, func.name if func else None)
             if site == CONFIG_PUBLISHERS and config_publisher_ok(module, call, func):
-                names |= config_made_topics()
+                for topic, ros_type in config_made_topics().items():
+                    _add(found, {topic}, ros_type)
             else:
-                names |= module.names(_name_argument(call), func)
+                _add(found, module.names(_name_argument(call), func), module.type_of(_type_argument(call), "msg"))
     assert sites == SERVICE_SITES, sorted(f"{p.name}::{c}.{f}" for p, c, f in SERVICE_SITES - sites)
     node = PyModule.of(NODE_PY)
-    names |= service_table_names(node, node.method("PhysicalAIServer", "_init_ros_service"))
+    for name, types in service_table(node, node.method("PhysicalAIServer", "_init_ros_service")).items():
+        for ros_type in types:
+            _add(found, {name}, ros_type)
     untouched_modules(sorted(PKG.rglob("*.py")), READ_FROM, READ_NAMES)
-    served = {_absolute(n) for n in names}
-    assert not [n for n in served if WILDCARD in n], "the package serves a name only known at run time"
-    return frozenset(served)
+    assert not [n for n in found if WILDCARD in n], "the package serves a name only known at run time"
+    return one_type(found)
 
 
-def arm_side_names():
-    """What the files of ``edubotics_sources.py`` create, WILDCARD for an f-string's field."""
-    names = set()
-    for rel in edubotics_sources.ARM_CONTAINER_FILES.values():
-        module = PyModule.of(edubotics_sources.abspath(rel))
+def arm_side_wire():
+    """What the files of ``edubotics_sources.py`` serve, WILDCARD for an f-string's field, each with its type."""
+    found = {}
+    paths = [Path(edubotics_sources.abspath(rel)) for rel in edubotics_sources.ARM_CONTAINER_FILES.values()]
+    for path in paths:
+        module = PyModule.of(path)
         plain_serving_calls(module)
-        for attr in ("create_publisher", "create_service"):
+        for attr in sorted(SERVING):
             for call, _, func in module.calls(attr):
-                names |= {_absolute(n) for n in module.names(_name_argument(call), func)}
-    untouched_modules([edubotics_sources.abspath(rel) for rel in edubotics_sources.ARM_CONTAINER_FILES.values()],
-                      READ_FROM, READ_NAMES)
-    return frozenset(names)
+                _add(found, module.names(_name_argument(call), func), module.type_of(_type_argument(call), KINDS[attr]))
+    untouched_modules(paths, READ_FROM, READ_NAMES)
+    return one_type(found)
+
+
+# The robot's own consumers whose name or type is decided at run time, (file, type, name) as written -> why.
+RUN_TIME_CONSUMERS = {
+    (NODE_PY.name, "SetBool", "service_name"):
+        "the follower's torque service: the robot profile names it (robot_profiles.py torque_service)",
+    ("collision_monitor.py", "SetBool", "torque_service"):
+        "the follower's torque service: the robot profile names it (robot_profiles.py torque_service)",
+    ("collision_monitor.py", "GpioStateMsg", "gpio_topic"):
+        "the OMX's gpio state: the type is the one control_msgs offers at import, the topic the profile's",
+    ("multi_subscriber.py", "msg_type", "topic"):
+        "the config-made subscriptions: Communicator.init_subscribers hands in each configured topic and its type",
+}
+
+
+def consumed_wire(paths, run_time=RUN_TIME_CONSUMERS):
+    """Every ``create_subscription`` and ``create_client`` of ``paths`` as (name, type, where); a site whose name
+    or type does not resolve must be one of ``run_time``, each met exactly once."""
+    consumed, met = [], []
+    for path in paths:
+        module = PyModule.of(path)
+        plain_serving_calls(module)
+        for attr in sorted(CONSUMING):
+            for call, _, func in module.calls(attr):
+                key = (path.name, ast.unparse(_type_argument(call)), ast.unparse(_name_argument(call)))
+                try:
+                    names = module.names(_name_argument(call), func)
+                    ros_type = module.type_of(_type_argument(call), KINDS[attr])
+                except Unresolvable as e:
+                    assert key in run_time, f"{path.name}:{call.lineno}: a consumer this inventory cannot read: {e}"
+                    met.append(key)
+                    continue
+                assert key not in run_time, f"{key} resolves: it is not decided at run time"
+                consumed += [(_absolute(name), ros_type, f"{path.name}:{call.lineno}") for name in names]
+    assert sorted(met) == sorted(run_time), f"the run-time consumers met: {sorted(met)}"
+    return consumed
 
 
 # React's half, verbatim where it loads this manifest and runs on the real tree: a vitest modifier, a weaker
@@ -468,8 +637,12 @@ REACT_PINNED = (
     "{ runtimeSites: RUNTIME_SITES, cameraTopics: MANIFEST.camera_topics });\n"
     "\n"
     "describe('the wire inventory, React half', () => {\n"
-    "  test('React uses exactly the names the manifest lists', () => {\n"
-    "    expect([...REAL.used].sort()).toEqual([...MANIFEST.used].sort());\n"
+    "  test('React uses exactly the names and the types the manifest lists', () => {\n"
+    "    expect(REAL.typed).toEqual(MANIFEST.used);\n"
+    "  });\n"
+    "\n"
+    "  test('every call of the topic factory is read for its options', () => {\n"
+    "    expect(REAL.factoryCalls).toBeGreaterThan(10);\n"
     "  });\n"
     "\n"
     "  test('every run-time position is met exactly once', () => {\n"
@@ -555,22 +728,87 @@ def the_camera_list_is_the_config():
 
 # ── the tests ─────────────────────────────────────────────────────────────────────────────────────
 
+def arm_types(name, arm):
+    """The types the arm and camera side serve ``name`` with (``arm`` maps a created name to its type)."""
+    return {ros_type for created, ros_type in arm.items() if served_by(name, {created})}
+
+
 @pytest.mark.stack
 def test_served_equals_used():
-    served = served_names()
-    allowlist, arm_side = set(MANIFEST["allowlist"]), set(MANIFEST["arm_side"])
-    used = set(MANIFEST["used"])
-    created = arm_side_names()
+    served, arm = served_wire(), arm_side_wire()
+    listed, used, arm_side = MANIFEST["served"], MANIFEST["used"], MANIFEST["arm_side"]
+    allowlist = set(MANIFEST["allowlist"])
+    robot = {**listed, **arm_side}
     problems = {
-        "the package serves what the manifest does not list, or the reverse": sorted(served ^ set(MANIFEST["served"])),
-        "the arm and camera side's names React uses changed": sorted({n for n in used if served_by(n, created)} ^ arm_side),
-        "allowlisted, the package does not serve it": sorted(allowlist - served),
-        "allowlisted, React names it": sorted(allowlist & used),
-        "served, React names it nowhere": sorted(served - allowlist - used),
-        "React names it, nothing serves it": sorted(used - arm_side - served),
+        "the package serves what the manifest does not list, or with another type": sorted(
+            f"{n}: {served.get(n)} != {listed.get(n)}" for n in set(served) | set(listed)
+            if served.get(n) != listed.get(n)),
+        "the arm and camera side's names React uses changed": sorted(
+            {n for n in used if arm_types(n, arm)} ^ set(arm_side)),
+        "the arm and camera side serve it with another type than the manifest lists": sorted(
+            f"{n}: {sorted(arm_types(n, arm))} != {t}" for n, t in arm_side.items() if arm_types(n, arm) != {t}),
+        "the package and the arm side serve it with two types": sorted(
+            f"{n}: {t} and {sorted(arm_types(n, arm))}" for n, t in served.items() if arm_types(n, arm) - {t}),
+        "allowlisted, the package does not serve it": sorted(allowlist - set(served)),
+        "allowlisted, React names it": sorted(allowlist & set(used)),
+        "served, React names it nowhere": sorted(set(served) - allowlist - set(used)),
+        "React names it, nothing serves it": sorted(set(used) - set(arm_side) - set(served)),
+        "React names it with another type than the robot serves it with": sorted(
+            f"{n}: {t} != {robot[n]}" for n, t in used.items() if n in robot and robot[n] != t),
     }
     assert {what: names for what, names in problems.items() if names} == {}
     assert len(arm_side) == 7 and all(MANIFEST["allowlist"].values()), "SEVEN arm-side names, a reason per exception"
+
+
+@pytest.mark.stack
+def test_the_robots_consumers_name_the_type_a_name_is_served_with():
+    """Every subscription and client of the package and the arm side names the type its name is served with on
+    the robot: the native engine's bus refuses a second type on a topic, and on ROS a subscriber hears only the
+    publishers of its own type."""
+    served, arm = served_wire(), arm_side_wire()
+    paths = sorted(PKG.rglob("*.py")) + [Path(edubotics_sources.abspath(rel))
+                                         for rel in edubotics_sources.ARM_CONTAINER_FILES.values()]
+    consumed = consumed_wire(paths)
+    untouched_modules(paths, READ_FROM, READ_NAMES)
+    checked, wrong = set(), []
+    for name, ros_type, where in consumed:
+        robot = ({served[name]} if name in served else set()) | arm_types(name, arm)
+        if robot:
+            checked.add(name)
+        if robot - {ros_type}:
+            wrong.append(f"{where}: {name} as {ros_type}, served as {sorted(robot)}")
+    assert wrong == []
+    # The consumed names the robot serves, each checked above: a consumer that stops resolving to one fails here.
+    assert sorted(checked) == ["/edubotics/home_arm", "/edubotics/scene_camera_profile",
+                               "/edubotics/scene_camera_state", "/joint_states", "/leader/joint_trajectory",
+                               "/studio/tower/compressed"]
+
+
+def not_built_as_named(types):
+    """The types among ``types`` C4-03's registry does not build, or builds as a class rosbridge names otherwise."""
+    from edubotics_idl.build import REGISTRY
+    from edubotics_idl.parser import IdlError
+
+    wrong = []
+    for ros_type in sorted(types):
+        try:
+            if rosbridge_type_repr(REGISTRY.resolve(ros_type)) != ros_type:
+                wrong.append(ros_type)
+        except IdlError:
+            wrong.append(ros_type)
+    return wrong
+
+
+@pytest.mark.stack
+def test_every_type_on_the_wire_is_one_the_engine_builds_named_as_rosbridge_names_it():
+    """C4-03's registry builds every type the manifest names, and rosbridge's name of that class (the form it
+    compares a subscription with, ``msg_class_type_repr``) is the manifest's own spelling."""
+    types = {*MANIFEST["served"].values(), *MANIFEST["used"].values(), *MANIFEST["arm_side"].values()}
+    assert len(types) > 20 and all(re.fullmatch(r"[a-z][a-z0-9_]*/(msg|srv)/[A-Z][A-Za-z0-9]*", t) for t in types)
+    assert not_built_as_named(types) == []
+    assert not_built_as_named({"std_msgs/msg/String", "std_msgs/msg/ColorRGBA", "std_msgs/String",
+                               "std_srvs/msg/Trigger", "physical_ai_interfaces/srv/TaskStatus"}) == [
+        "physical_ai_interfaces/srv/TaskStatus", "std_msgs/String", "std_msgs/msg/ColorRGBA", "std_srvs/msg/Trigger"]
 
 
 @pytest.mark.stack
@@ -592,8 +830,8 @@ def test_the_react_half_cannot_be_switched_off(tmp_path):
     source = REACT_TEST.read_text(encoding="utf-8")
     ci = (REPO / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
     config = (REACT_TEST.parents[2] / "vite.config.js").read_text(encoding="utf-8")
-    first = "  test('React uses exactly the names the manifest lists', () => {"
-    assertion = "expect([...REAL.used].sort()).toEqual([...MANIFEST.used].sort());"
+    first = "  test('React uses exactly the names and the types the manifest lists', () => {"
+    assertion = "expect(REAL.typed).toEqual(MANIFEST.used);"
     include = "include: ['src/**/*.{test,spec}.{js,jsx}'],"
     step = "      - name: vitest (whole suite)\n"
     pinned, modifier, comment = "does not read, once", "a vitest modifier", "a block comment"
@@ -606,8 +844,10 @@ def test_the_react_half_cannot_be_switched_off(tmp_path):
         "describe.skip": ({"source": source.replace("describe('the wire inventory, React half'",
                                                     "describe.skip('the wire inventory, React half'")}, pinned),
         "a weakened assertion": ({"source": source.replace(assertion, assertion.replace(
-            ".toEqual([...MANIFEST.used].sort())", ".toEqual(expect.arrayContaining([...MANIFEST.used].sort()))"))},
-            pinned),
+            ".toEqual(MANIFEST.used)", ".toEqual(expect.objectContaining(MANIFEST.used))"))}, pinned),
+        "the types dropped": ({"source": source.replace(assertion, "expect(Object.keys(REAL.typed).sort())"
+                                                                    ".toEqual(Object.keys(MANIFEST.used).sort());")},
+                              pinned),
         "an only elsewhere": ({"source": source.replace("describe('the reader follows every form it accepts'",
                                                         "describe.only('the reader follows every form it accepts'")},
                               modifier),
@@ -716,9 +956,10 @@ def test_the_python_reader_refuses_what_it_cannot_follow(tmp_path):
 @pytest.mark.stack
 def test_the_service_table_is_one_literal_only_iterated(tmp_path):
     base = (
+        "from x_msgs.srv import T, U\n"
         "class P:\n"
         "    def _init_ros_service(self):\n"
-        "        service_definitions = [('/a', T, cb), ('/b', T, cb, g)]\n"
+        "        service_definitions = [('/a', T, cb), ('/b', U, cb, g)]\n"
         "{extra}"
         "        for entry in service_definitions:\n"
         "{inside}"
@@ -729,20 +970,22 @@ def test_the_service_table_is_one_literal_only_iterated(tmp_path):
         "                service_name, service_type, callback = entry\n"
         "                self.create_service(service_type, service_name, callback)\n")
     module = _py(tmp_path, "ok.py", base.format(extra="", inside=""))
-    assert service_table_names(module, module.method("P", "_init_ros_service")) == {"/a", "/b"}
+    assert service_table(module, module.method("P", "_init_ros_service")) == {"/a": {"x_msgs/srv/T"},
+                                                                               "/b": {"x_msgs/srv/U"}}
     for extra, inside in [(e, "") for e in ("        service_definitions.append(('/c', T, cb))\n",
                   "        service_definitions += [('/c', T, cb)]\n",
                   "        service_definitions[0] = ('/c', T, cb)\n",
                   "        service_definitions = service_definitions + [('/c', T, cb)]\n",
                   "        register(service_definitions)\n",
                   "        service_name = '/c'\n",
+                  "        service_type = U\n",
                   "        extra = {'/c': cb}\n")] + [
             ("", "            if entry[0] == '/a':\n                continue\n"),
             ("", "            if entry[0] == '/a':\n                break\n")]:
         PyModule._cache.clear()
         module = _py(tmp_path, "mutated.py", base.format(extra=extra, inside=inside))
-        with pytest.raises(AssertionError, match="service_definitions|service_name|table"):
-            service_table_names(module, module.method("P", "_init_ros_service"))
+        with pytest.raises(AssertionError, match="service_definitions|service_name|service_type|table"):
+            service_table(module, module.method("P", "_init_ros_service"))
 
 
 @pytest.mark.stack
@@ -796,3 +1039,164 @@ def test_a_config_publisher_takes_only_the_loop_topic(tmp_path):
         module = _py(tmp_path, "extra.py", base.format(extra=extra))
         calls = [(c, f) for c, _, f in module.calls("create_publisher")]
         assert not all(config_publisher_ok(module, *c) for c in calls)
+
+
+@pytest.mark.stack
+def test_the_python_reader_resolves_each_type_form(tmp_path):
+    module = _py(tmp_path, "typed.py", (
+        "import types\n"
+        "from std_msgs.msg import String\n"
+        "from std_srvs.srv import Trigger as T\n"
+        "def _ros():\n"
+        "    from sensor_msgs.msg import CompressedImage\n"
+        "    return types.SimpleNamespace(CompressedImage=CompressedImage, ok=True)\n"
+        "class N:\n"
+        "    def f(self, n):\n"
+        "        from trajectory_msgs.msg import JointTrajectory as _JT\n"
+        "        n.create_publisher(String, '/a', 1)\n"
+        "        n.create_service(T, '/b', cb)\n"
+        "        n.create_publisher(_JT, '/c', 1)\n"
+        "        ros = _ros()\n"
+        "        n.create_subscription(ros.CompressedImage, '/d', cb, 1)\n"
+        "        def inner():\n"
+        "            n.create_publisher(_JT, '/e', 1)\n"
+        "        n.create_client(T, '/f')\n"))
+    found = sorted((*module.names(_name_argument(call), func), module.type_of(call.args[0], KINDS[attr]))
+                   for attr in KINDS for call, _, func in module.calls(attr))
+    assert found == [("/a", "std_msgs/msg/String"), ("/b", "std_srvs/srv/Trigger"),
+                     ("/c", "trajectory_msgs/msg/JointTrajectory"), ("/d", "sensor_msgs/msg/CompressedImage"),
+                     ("/e", "trajectory_msgs/msg/JointTrajectory"), ("/f", "std_srvs/srv/Trigger")]
+    assert module.path.resolve() in READ_FROM   # untouched_modules refuses globals() or vars() in it
+
+
+@pytest.mark.stack
+def test_a_module_a_type_is_read_from_is_written_nowhere(tmp_path):
+    PyModule._cache.clear()
+    node = _py(tmp_path, "typed_node.py", (
+        "from std_msgs.msg import String\n"
+        "globals()['String'] = int\n"
+        "class N:\n    def f(self, n):\n        n.create_publisher(String, '/a', 1)\n"))
+    call = next(node.calls("create_publisher"))[0]
+    assert node.type_of(call.args[0], "msg") == "std_msgs/msg/String"
+    with pytest.raises(AssertionError, match="globals"):
+        untouched_modules([node.path], READ_FROM, set())
+
+
+@pytest.mark.stack
+@pytest.mark.parametrize("text", [
+    "from std_msgs.msg import String, Empty\nString = Empty\n",                       # rebound
+    "try:\n    from control_msgs.msg import A as String\nexcept ImportError:\n"
+    "    from control_msgs.msg import B as String\n",                                   # bound twice
+    "from std_msgs.msg import Empty\nString = Empty\n",                                 # an alias by assignment
+    "from physical_ai_server.messages import String\n",                                 # not an interface module
+    "from std_msgs.msg.sub import String\n",                                            # not <pkg>.<kind>
+    "from .msg import String\n",                                                         # relative
+    "from .std_msgs.msg import String\n",                                               # relative, two parts
+    "import std_msgs.msg\nString = std_msgs.msg.String\n",                              # a module attribute
+    "from std_msgs.msg import String\ndef f():\n    global String\n    String = 1\n",    # a global rebinding
+    "from std_msgs.msg import String\ndel String\n",                                    # deleted
+    "",                                                                                  # bound nowhere
+])
+def test_the_python_reader_refuses_a_type_it_cannot_follow(tmp_path, text):
+    PyModule._cache.clear()
+    module = _py(tmp_path, "bad.py",
+                 text + "class N:\n    def f(self, n):\n        n.create_publisher(String, '/a', 1)\n")
+    call = next(module.calls("create_publisher"))[0]
+    with pytest.raises(Unresolvable):
+        module.type_of(call.args[0], "msg")
+
+
+@pytest.mark.stack
+@pytest.mark.parametrize("body", [
+    "        String = Empty\n        n.create_publisher(String, '/a', 1)\n",            # shadowed in the function
+    "        n.create_publisher(msg_type, '/a', 1)\n",                                    # a parameter
+    "        n.create_publisher(getattr(m, 'String'), '/a', 1)\n",                       # computed
+    "        n.create_publisher(self.String, '/a', 1)\n",                                # no namespace builds it
+    "        n.create_publisher(ns.Twice, '/a', 1)\n",                                   # two namespace members
+    "        n.create_publisher(ns.Plain, '/a', 1)\n",                                   # a member not imported
+    "        n.create_publisher(m.String, '/a', 1)\n",                                   # a module's attribute
+    "        n.create_publisher(m.Single, '/a', 1)\n",                                   # ... named like a member
+])
+def test_the_python_reader_refuses_a_type_expression_it_cannot_follow(tmp_path, body):
+    PyModule._cache.clear()
+    module = _py(tmp_path, "bad.py", (
+        "import types\nimport std_msgs.msg as m\nfrom std_msgs.msg import String, Empty\n"
+        "def a():\n    from std_msgs.msg import Bool as Twice\n    return types.SimpleNamespace(Twice=Twice)\n"
+        "def b():\n    from std_msgs.msg import Empty as Twice\n"
+        "    return types.SimpleNamespace(Twice=Twice, Plain=str)\n"
+        "def c():\n    from std_msgs.msg import Bool as Single\n    return types.SimpleNamespace(Single=Single)\n"
+        "class N:\n    def f(self, n, msg_type):\n" + body))
+    call = next(module.calls("create_publisher"))[0]
+    with pytest.raises(Unresolvable):
+        module.type_of(call.args[0], "msg")
+
+
+@pytest.mark.stack
+def test_a_message_type_at_a_service_is_refused_and_the_reverse(tmp_path):
+    module = _py(tmp_path, "kinds.py", (
+        "from std_msgs.msg import String\nfrom std_srvs.srv import Trigger\n"
+        "class N:\n    def f(self, n):\n        n.create_publisher(Trigger, '/a', 1)\n"
+        "        n.create_service(String, '/b', cb)\n"))
+    for attr in ("create_publisher", "create_service"):
+        call = next(module.calls(attr))[0]
+        with pytest.raises(AssertionError, match="is not a"):
+            module.type_of(call.args[0], KINDS[attr])
+
+
+@pytest.mark.stack
+def test_a_name_served_twice_carries_one_type():
+    assert one_type({"/a": {"x/msg/A"}, "/b": {"x/msg/B"}}) == {"/a": "x/msg/A", "/b": "x/msg/B"}
+    with pytest.raises(AssertionError, match="/a"):
+        one_type({"/a": {"x/msg/A", "x/msg/B"}, "/b": {"x/msg/B"}})
+
+
+@pytest.mark.stack
+def test_a_type_is_rosbridges_form_of_the_class():
+    class Fake:
+        pass
+    Fake.__module__, Fake.__qualname__ = "sensor_msgs.msg._compressed_image", "CompressedImage"
+    assert rosbridge_type_repr(Fake) == "sensor_msgs/msg/CompressedImage"
+
+
+@pytest.mark.stack
+def test_a_config_publisher_takes_the_type_its_branch_names(tmp_path):
+    loop = (
+        "from geometry_msgs.msg import Twist\nfrom trajectory_msgs.msg import JointTrajectory\n"
+        "class Communicator:\n"
+        "    def init_publishers(self):\n"
+        "        for name, topic_name in self.joint_topics.items():\n"
+        "            if 'leader' in name.lower():\n"
+        "                if 'mobile' in name.lower():\n"
+        "                    self.joint_publishers[name] = self.node.create_publisher(Twist, topic_name, "
+        "self.PUB_QOS_SIZE)\n"
+        "                else:\n"
+        "                    self.joint_publishers[name] = self.node.create_publisher(JointTrajectory, topic_name, "
+        "self.PUB_QOS_SIZE)\n")
+    module = _py(tmp_path, "ok.py", loop)
+    assert config_publisher_types(module) == ("geometry_msgs/msg/Twist", "trajectory_msgs/msg/JointTrajectory")
+    assert config_entry_types([("leader", "/leader/joint_trajectory"), ("mobile_leader", "/cmd_vel"),
+                               ("follower", "/joint_states")], config_publisher_types(module)) == {
+        "/leader/joint_trajectory": "trajectory_msgs/msg/JointTrajectory", "/cmd_vel": "geometry_msgs/msg/Twist"}
+    for changed in (loop.replace("'mobile' in", "'mobile' not in"), loop.replace("(Twist,", "(JointTrajectory,"),
+                    loop.replace("'leader' in", "'leader' not in"), loop + loop[loop.index("        for"):]):
+        PyModule._cache.clear()
+        with pytest.raises(AssertionError, match="init_publishers"):
+            config_publisher_types(_py(tmp_path, "changed.py", changed))
+
+
+@pytest.mark.stack
+def test_a_consumer_is_read_or_named_as_decided_at_run_time(tmp_path):
+    PyModule._cache.clear()
+    path = tmp_path / "consumer.py"
+    path.write_text("from std_msgs.msg import String\nfrom std_srvs.srv import Trigger\n"
+                    "class N:\n    def f(self, n, topic):\n"
+                    "        n.create_subscription(String, '/a', cb, 1)\n"
+                    "        n.create_client(Trigger, 'b')\n"
+                    "        n.create_subscription(String, topic, cb, 1)\n", encoding="utf-8")
+    decided = {("consumer.py", "String", "topic"): "the topic is a parameter"}
+    assert sorted(consumed_wire([path], decided)) == [("/a", "std_msgs/msg/String", "consumer.py:5"),
+                                                      ("/b", "std_srvs/srv/Trigger", "consumer.py:6")]
+    for table, why in (({}, "cannot read"), ({**decided, ("consumer.py", "Gone", "x"): "stale"}, "consumers met"),
+                       ({**decided, ("consumer.py", "String", "'/a'"): "resolves"}, "not decided at run time")):
+        with pytest.raises(AssertionError, match=why):
+            consumed_wire([path], table)

@@ -903,7 +903,7 @@
     "74349a86023b92a0",
     "199c9fb00e4d2b2d",
     "2a94e32352801e9a",
-    "dfc5a831473687a6",
+    "c6ea05d95efcae98",
     "eaca53fc1f479b15",
     "73eb82a7b33ff749",
     "c84c60cbca413dbe",
@@ -1548,6 +1548,7 @@
    ],
    "mentions": [
     "native/engine/edubotics_sources.py",
+    "physical_ai_tools/physical_ai_manager/src/hooks/useRosTopic.js",
     "physical_ai_tools/physical_ai_server/test/test_chunk_engine_parity.py"
    ],
    "lines": [
@@ -1558,7 +1559,7 @@
     "2e2a4da9e7c6fd06",
     "8ae9c0fe74bdb906",
     "a3f166b5ae87459e",
-    "5c6928ab091796e1",
+    "2949592d62053136",
     "6dd2619882b385e0",
     "e2e9edcc1556d565",
     "7786c20b410cca7e",
@@ -2773,6 +2774,15 @@
     ".claude/rules/studio-calibration.md: 2 line(s) removed or changed, 2 added or changed (see git diff)",
     ".claude/rules/studio-editor-state.md: paths added ['physical_ai_tools/physical_ai_manager/src/pages/__tests__/WorkshopPage.editorRemount.test.jsx']",
     ".claude/rules/studio-editor-state.md: 0 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "C4-02b: the wire manifest carries types; rule-6's wire inventory bullet and react-app-core's factory bullet say what both halves check, the stopgap rosTopicTypes.test.js is gone",
+   "changes": [
+    ".claude/rules/react-app-core.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+    ".claude/rules/rule-6-ci-cd-pipeline.md: mentions added ['physical_ai_tools/physical_ai_manager/src/hooks/useRosTopic.js']",
+    ".claude/rules/rule-6-ci-cd-pipeline.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
    ]
   }
  ]

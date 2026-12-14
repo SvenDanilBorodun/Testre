@@ -10,7 +10,7 @@
  "observations": {
   "max_concurrency": 1,
   "period_s": 0.04,
-  "resume_after_s": 0.005003,
+  "resume_after_s": 0.006119,
   "samples_inside_service": 0
  },
  "provenance": {
@@ -33,5 +33,10 @@
   }
  },
  "recorded_by": "native/tests/differential/record_reference.sh",
+ "recorded_on": {
+  "amd64_emulated": true,
+  "machine": "arm64",
+  "system": "Darwin"
+ },
  "scenario": "r03_sampler_vs_service"
 }

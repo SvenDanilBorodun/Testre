@@ -23,36 +23,6 @@
     "case": [
      "physical_ai_interfaces",
      "TaskInfo",
-     "num_episodes",
-     "1_000_000"
-    ],
-    "delivered": "16960",
-    "type": "int"
-   },
-   {
-    "case": [
-     "physical_ai_interfaces",
-     "TaskInfo",
-     "episode_time_s",
-     "65_536 + 7"
-    ],
-    "delivered": "7",
-    "type": "int"
-   },
-   {
-    "case": [
-     "physical_ai_interfaces",
-     "Detection",
-     "cx",
-     "2 ** 31"
-    ],
-    "delivered": "-2147483648",
-    "type": "int"
-   },
-   {
-    "case": [
-     "physical_ai_interfaces",
-     "TaskInfo",
      "fps",
      "True"
     ],
@@ -138,6 +108,33 @@
     ]
    ],
    "is_the_published_object": false,
+   "mutated in place after publish": {
+    "JointState": {
+     "first": {
+      "position[0]": 1.0
+     },
+     "late latched reader": {
+      "position[0]": 1.0
+     },
+     "second": {
+      "position[0]": 1.0
+     }
+    },
+    "Odometry": {
+     "first": {
+      "pose.covariance[0]": 1.0,
+      "pose.pose.position.x": 1.0
+     },
+     "late latched reader": {
+      "pose.covariance[0]": 1.0,
+      "pose.pose.position.x": 1.0
+     },
+     "second": {
+      "pose.covariance[0]": 1.0,
+      "pose.pose.position.x": 1.0
+     }
+    }
+   },
    "tags": [
     "a"
    ],
@@ -304,6 +301,76 @@
     "exit": 0,
     "intended": "2",
     "raised": "SystemError"
+   },
+   {
+    "case": [
+     "physical_ai_interfaces",
+     "TaskInfo",
+     "num_episodes",
+     "1_000_000"
+    ],
+    "count": 1,
+    "delivered": "16960",
+    "exit": 0,
+    "intended": "1000000",
+    "type": "int"
+   },
+   {
+    "case": [
+     "physical_ai_interfaces",
+     "TaskInfo",
+     "episode_time_s",
+     "65_536 + 7"
+    ],
+    "count": 1,
+    "delivered": "7",
+    "exit": 0,
+    "intended": "65543",
+    "type": "int"
+   },
+   {
+    "case": [
+     "physical_ai_interfaces",
+     "TaskInfo",
+     "fps",
+     "300"
+    ],
+    "count": 1,
+    "delivered": "44",
+    "exit": 0,
+    "intended": "300",
+    "type": "int"
+   },
+   {
+    "case": [
+     "physical_ai_interfaces",
+     "Detection",
+     "cx",
+     "2 ** 31"
+    ],
+    "count": 1,
+    "delivered": "-2147483648",
+    "exit": 0,
+    "intended": "2147483648",
+    "type": "int"
+   },
+   {
+    "case": [
+     "builtin_interfaces",
+     "Time",
+     "sec",
+     "numpy.int32(1)"
+    ],
+    "exit": -6
+   },
+   {
+    "case": [
+     "sensor_msgs",
+     "JointState",
+     "header",
+     "__import__('std_msgs.msg', fromlist=['String']).String()"
+    ],
+    "exit": -6
    }
   ],
   "side": "reference"
@@ -328,5 +395,10 @@
   }
  },
  "recorded_by": "native/tests/differential/record_reference.sh",
+ "recorded_on": {
+  "amd64_emulated": true,
+  "machine": "arm64",
+  "system": "Darwin"
+ },
  "scenario": "publish_copy"
 }

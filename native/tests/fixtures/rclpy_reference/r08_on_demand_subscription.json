@@ -8,7 +8,7 @@
   ]
  },
  "observations": {
-  "first_phase": 15,
+  "first_phase": 16,
   "third_phase": 16,
   "while_gone": 0
  },
@@ -32,5 +32,10 @@
   }
  },
  "recorded_by": "native/tests/differential/record_reference.sh",
+ "recorded_on": {
+  "amd64_emulated": true,
+  "machine": "arm64",
+  "system": "Darwin"
+ },
  "scenario": "r08_on_demand_subscription"
 }

@@ -9,7 +9,7 @@
  },
  "observations": {
   "calls": {
-   "timer": 38
+   "timer": 39
   },
   "max_concurrency": 1,
   "service_calls_done": 0
@@ -34,5 +34,10 @@
   }
  },
  "recorded_by": "native/tests/differential/record_reference.sh",
+ "recorded_on": {
+  "amd64_emulated": true,
+  "machine": "arm64",
+  "system": "Darwin"
+ },
  "scenario": "r01_default_group"
 }

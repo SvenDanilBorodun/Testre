@@ -10,18 +10,18 @@
  "observations": {
   "frame_latency_ms": {
    "gripper": {
-    "max": 94.22,
+    "max": 38.77,
     "n": 121,
-    "p50": 0.14,
-    "p90": 24.26,
-    "p99": 82.58
+    "p50": 0.1,
+    "p90": 10.51,
+    "p99": 33.5
    },
    "scene": {
-    "max": 106.44,
+    "max": 64.52,
     "n": 121,
-    "p50": 0.14,
-    "p90": 19.31,
-    "p99": 82.55
+    "p50": 0.1,
+    "p90": 10.21,
+    "p99": 38.7
    }
   },
   "frames": {
@@ -30,17 +30,17 @@
   },
   "record_tick_lateness_ms": {
    "max": 33.0,
-   "n": 84,
-   "p50": 17.23,
-   "p90": 30.13,
+   "n": 76,
+   "p50": 17.44,
+   "p90": 29.07,
    "p99": 33.0
   },
   "status_gaps_ms": {
-   "max": 140.67,
-   "n": 40,
-   "p50": 98.95,
-   "p90": 130.27,
-   "p99": 140.67
+   "max": 182.96,
+   "n": 38,
+   "p50": 100.5,
+   "p90": 142.45,
+   "p99": 182.96
   }
  },
  "provenance": {
@@ -63,5 +63,10 @@
   }
  },
  "recorded_by": "native/tests/differential/record_reference.sh",
+ "recorded_on": {
+  "amd64_emulated": true,
+  "machine": "arm64",
+  "system": "Darwin"
+ },
  "scenario": "load_distributions"
 }

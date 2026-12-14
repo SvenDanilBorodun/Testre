@@ -9,13 +9,13 @@
  },
  "observations": {
   "one_default_block": {
-   "max_gap_s": 0.108981,
-   "min_gap_s": 0.090173,
-   "ticks": 19
+   "max_gap_s": 0.107645,
+   "min_gap_s": 0.09299,
+   "ticks": 20
   },
   "seven_workers_blocked": {
-   "max_gap_s": 0.108738,
-   "min_gap_s": 0.091025,
+   "max_gap_s": 0.107152,
+   "min_gap_s": 0.092471,
    "ticks": 20
   }
  },
@@ -39,5 +39,10 @@
   }
  },
  "recorded_by": "native/tests/differential/record_reference.sh",
+ "recorded_on": {
+  "amd64_emulated": true,
+  "machine": "arm64",
+  "system": "Darwin"
+ },
  "scenario": "r06_ticker_during_block"
 }

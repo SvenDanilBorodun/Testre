@@ -316,5 +316,10 @@
    "waitable.py": "10fc380ccbb63e3e3635bdb993e81027c46a50646316fe7bb003724f9a933613"
   }
  },
- "recorded_by": "native/tests/differential/record_reference.sh"
+ "recorded_by": "native/tests/differential/record_reference.sh",
+ "recorded_on": {
+  "amd64_emulated": true,
+  "machine": "arm64",
+  "system": "Darwin"
+ }
 }

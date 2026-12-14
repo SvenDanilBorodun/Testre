@@ -113,6 +113,12 @@
     "bool",
     "True"
    ],
+   "typed_bool_vs_int (default 1)": "InvalidParameterTypeException: Trying to set parameter 'typed_bool_vs_int' to 'True' of type 'BOOL', expecting type 'INTEGER': typed_bool_vs_int",
+   "typed_float_vs_int (default 3)": "InvalidParameterTypeException: Trying to set parameter 'typed_float_vs_int' to '1.5' of type 'DOUBLE', expecting type 'INTEGER': typed_float_vs_int",
+   "typed_int_vs_float (default 2.5)": "InvalidParameterTypeException: Trying to set parameter 'typed_int_vs_float' to '7' of type 'INTEGER', expecting type 'DOUBLE': typed_int_vs_float",
+   "typed_int_vs_int (default 3)": "returned 7",
+   "typed_int_vs_str (default 'text')": "InvalidParameterTypeException: Trying to set parameter 'typed_int_vs_str' to '7' of type 'INTEGER', expecting type 'STRING': typed_int_vs_str",
+   "typed_str_vs_bool (default False)": "InvalidParameterTypeException: Trying to set parameter 'typed_str_vs_bool' to 'abc' of type 'STRING', expecting type 'BOOL': typed_str_vs_bool",
    "underscore_value": [
     "str",
     "'1_000'"
@@ -126,6 +132,11 @@
    "omx_f_config.yaml",
    "v1_studio_config.yaml"
   ],
+  "mixed_lists": {
+   "bool_then_int": "RCLError: failed to initialize rcl: Couldn't parse params file: '--params-file <file>'. Error: Sequence should be of same type. Value type 'integer' do not belong at line_num 3",
+   "int_then_double": "RCLError: failed to initialize rcl: Couldn't parse params file: '--params-file <file>'. Error: Sequence should be of same type. Value type 'double' do not belong at line_num 5",
+   "int_then_string": "RCLError: failed to initialize rcl: Couldn't parse params file: '--params-file <file>'. Error: Sequence should be of same type. Value type 'string' do not belong at line_num 4"
+  },
   "robot_types": {
    "omx_f": {
     "joint_order": {
@@ -222,5 +233,10 @@
   }
  },
  "recorded_by": "native/tests/differential/record_reference.sh",
+ "recorded_on": {
+  "amd64_emulated": true,
+  "machine": "arm64",
+  "system": "Darwin"
+ },
  "scenario": "r16_parameters"
 }

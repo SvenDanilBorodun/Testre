@@ -2,7 +2,6 @@
 paths:
   - "physical_ai_tools/physical_ai_manager/**"
   - ".github/scripts/enum_parity.py"
-  - "native/firmware/hat_a/build.sh"
   - "physical_ai_tools/physical_ai_server/physical_ai_server/robot_profiles.py"
   - "robotis_ai_setup/pi_agent/constants.py"
   - "robotis_ai_setup/tests/test_breakpoint_log_prefix_lockstep.py"

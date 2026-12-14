@@ -40,7 +40,6 @@ paths:
   - "robotis_ai_setup/gui/app/scene_split.py"
   - "robotis_ai_setup/gui/main.py"
   - "robotis_ai_setup/modal_training/modal_app.py"
-  - "robotis_ai_setup/pi_agent/docker_manager.py"
   - "robotis_ai_setup/pi_agent/setup_code.py"
   - "robotis_ai_setup/tests/test_cloud_inference_lockstep.py"
   - "robotis_ai_setup/tests/test_scene_provenance_lockstep.py"

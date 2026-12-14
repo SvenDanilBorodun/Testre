@@ -10,7 +10,6 @@ paths:
   - "physical_ai_tools/physical_ai_manager/src/components/UrdfTwin.jsx"
   - "physical_ai_tools/physical_ai_manager/src/components/Workshop/BlocklyWorkspace.jsx"
   - "physical_ai_tools/physical_ai_manager/src/components/Workshop/RunControls.jsx"
-  - "physical_ai_tools/physical_ai_manager/src/components/Workshop/blocks/motion.js"
   - "physical_ai_tools/physical_ai_manager/src/components/Workshop/fixture/inZone.js"
   - "physical_ai_tools/physical_ai_manager/src/components/Workshop/studio.css"
   - "physical_ai_tools/physical_ai_manager/src/hooks/useRsBridgeStatus.js"

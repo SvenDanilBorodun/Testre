@@ -7,10 +7,10 @@
 Spec C keeps that logic where it is: a native package imports these files from the paths below until C7-06
 moves them with ``git mv``, and then only this table changes. C4-02 lists the arm-container files whose ROS
 names the wire inventory (``native/tests/test_wire_inventory.py``) derives, the names React uses that the arm
-and camera side serve; C4-04's surface scan reads the same table, and C4-04, C4-05 and C4-10 extend it. The V1
-driver node is spec B's reference file: it comes from ``native/protocol/reference_paths.py``, the one module
-that may name it. Every path is repo-relative with forward slashes; ``abspath`` resolves it against this
-checkout.
+and camera side serve; C4-04's surface scan reads the same table, and C4-04, C4-05 and C4-10 extend it. C4-03
+adds the interface definitions the engine builds its message classes from (``INTERFACES``). The V1 driver node
+is spec B's reference file: it comes from ``native/protocol/reference_paths.py``, the one module that may name
+it. Every path is repo-relative with forward slashes; ``abspath`` resolves it against this checkout.
 """
 
 from __future__ import annotations
@@ -46,6 +46,9 @@ ARM_CONTAINER_FILES = {
     "CAMERA_INGEST": CAMERA_INGEST,
     "SCENE_SPLIT": SCENE_SPLIT,
 }
+
+# The directory holding the interface package's msg/ and srv/ definitions (edubotics_idl builds from it).
+INTERFACES = "physical_ai_tools/physical_ai_interfaces"
 
 
 def abspath(rel: str) -> str:

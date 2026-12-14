@@ -7,7 +7,6 @@ paths:
   - "physical_ai_tools/physical_ai_server/physical_ai_server/workflow/handlers/trajectory.py"
   - "physical_ai_tools/physical_ai_server/physical_ai_server/workflow/trajectory_builder.py"
   - "native/armlink/edubotics_armlink/rail.py"
-  - "physical_ai_tools/physical_ai_manager/src/components/Workshop/blocks/motion.js"
   - "physical_ai_tools/physical_ai_manager/src/utils/trajectoryCompact.js"
   - "physical_ai_tools/physical_ai_server/physical_ai_server/physical_ai_server.py"
   - "physical_ai_tools/physical_ai_server/physical_ai_server/workflow/claims.py"

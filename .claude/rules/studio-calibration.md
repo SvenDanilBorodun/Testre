@@ -13,7 +13,6 @@ paths:
   - "physical_ai_tools/physical_ai_manager/src/features/workshop/workshopSlice.js"
   - "physical_ai_tools/physical_ai_manager/src/hooks/useMjpegStream.js"
   - "physical_ai_tools/physical_ai_manager/src/pages/WorkshopPage.js"
-  - "physical_ai_tools/physical_ai_manager/src/store/store.js"
   - "physical_ai_tools/physical_ai_server/physical_ai_server/physical_ai_server.py"
   - "physical_ai_tools/physical_ai_server/physical_ai_server/workflow/code_rpc.py"
   - "physical_ai_tools/physical_ai_server/physical_ai_server/workflow/handlers/perception_blocks.py"

@@ -30,7 +30,6 @@ mentions:
   - "physical_ai_tools/physical_ai_server/test/test_v3_surgery_salvage.py"
   - "robotis_ai_setup/cloud_training_api/app/routes/inference.py"
   - "robotis_ai_setup/cloud_training_api/app/routes/training.py"
-  - "robotis_ai_setup/cloud_training_api/app/routes/version.py"
   - "robotis_ai_setup/cloud_training_api/app/services/inference_edge.py"
   - "robotis_ai_setup/cloud_training_api/app/services/runpod_client.py"
   - "robotis_ai_setup/cloud_training_api/app/services/training_dispatch.py"

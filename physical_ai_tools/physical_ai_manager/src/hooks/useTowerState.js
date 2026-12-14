@@ -28,13 +28,12 @@
 // _HOME_GLIDE_STATE_TOPIC); hooks/__tests__/useTowerState.test.js reads both.
 
 import {
-  createContext, useContext, useEffect, useState, useSyncExternalStore,
+  createContext, useContext, useEffect, useRef, useState, useSyncExternalStore,
 } from 'react';
 import * as reactRedux from 'react-redux';
-import ROSLIB from 'roslib';
 
-import rosConnectionManager from '../utils/rosConnectionManager';
 import { parseSceneCameraStatement, SCENE_CAMERA_PROFILE_TOPIC } from './useSceneCameraProfile';
+import useRosTopic from './useRosTopic';
 
 export const TOWER_STATE_TOPIC = '/edubotics/tower_state';
 export const HOME_GLIDE_STATE_TOPIC = '/edubotics/home_glide_state';
@@ -141,51 +140,24 @@ function sameVerdict(prev, next) {
 function useVerdictTopic(topicName, parse, enabled, rosbridgeUrl) {
   const [state, setState] = useState(null);
   const active = !!enabled && !!rosbridgeUrl;
+  // What this subscription last handed to setState; the state starts null.
+  // Compared here, not in an updater: React may still render once for an
+  // updater that returns the state it had.
+  const lastRef = useRef(null);
+
+  // hooks/useRosTopic subscribes it again on every new robot link.
+  useRosTopic(topicName, 'std_msgs/msg/String',
+    { enabled: active, url: rosbridgeUrl, throttle_rate: THROTTLE_MS, queue_length: 1 },
+    (msg) => {
+      const next = parse(msg?.data);
+      if (sameVerdict(lastRef.current, next)) return;
+      lastRef.current = next;
+      setState(next);
+    });
 
   useEffect(() => {
-    if (!active) {
-      setState(null);
-      return undefined;
-    }
-    let cancelled = false;
-    let topic = null;
-    // What this subscription last handed to setState; the state starts null.
-    // Compared here, not in an updater: React may still render once for an
-    // updater that returns the state it had.
-    let last = null;
-
-    (async () => {
-      let ros;
-      try {
-        ros = await rosConnectionManager.getConnection(rosbridgeUrl);
-      } catch {
-        return; // unreachable is the heartbeat chip's story
-      }
-      if (cancelled || !ros) return;
-      topic = new ROSLIB.Topic({
-        ros,
-        name: topicName,
-        messageType: 'std_msgs/msg/String',
-        throttle_rate: THROTTLE_MS,
-        queue_length: 1,
-      });
-      topic.subscribe((msg) => {
-        if (cancelled) return;
-        const next = parse(msg?.data);
-        if (sameVerdict(last, next)) return;
-        last = next;
-        setState(next);
-      });
-    })();
-
-    return () => {
-      cancelled = true;
-      if (topic) {
-        try { topic.unsubscribe(); } catch { /* the socket may already be gone */ }
-        topic = null;
-      }
-      setState(null);
-    };
+    lastRef.current = null;
+    setState(null);
   }, [active, topicName, parse, rosbridgeUrl]);
 
   return active ? state : null;

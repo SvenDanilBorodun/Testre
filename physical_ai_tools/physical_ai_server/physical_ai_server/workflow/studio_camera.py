@@ -19,6 +19,17 @@ runs on fakes in the tests.
 
 * The statement on ``scene_provenance.PROFILE_TOPIC`` and the camera state on
   ``STATE_TOPIC`` are subscribed for the camera's whole life (latched).
+* THE CAMERA STATE FOLLOWS ITS OWNER (release 2.41.12): the state is latched,
+  so after the arm container stopped its last ``streaming`` stood with nobody
+  behind it. ``camera_state()`` reads ``closed`` while the studio picture has
+  no publisher, after a publisher (re)appears until its owner states the
+  camera again, and when no state came for ``STATE_STALE_S`` (a killed
+  container's DDS participant lingers until its lease expires, so its
+  publisher may still be counted); every change of what it reads is told at
+  once to the listeners (``add_state_listener``), which the calibration
+  service publishes. Both owners re-send their state at least every
+  ``OWNER_STATE_RESEND_S``, which bounds how long a returning owner reads
+  ``closed`` (pinned to both owners by test).
 * The picture is subscribed only while it is wanted: between ``hold()`` and
   ``release()`` (a real program run, an arm check), and after a frame request
   until ``IDLE_RELEASE_S`` after the last one. The first request after a
@@ -56,6 +67,13 @@ PROFILE_TOWER = 'tower_v1'
 STATEMENT_VERSION = 1
 
 IDLE_RELEASE_S = 10.0       # a requested picture is unsubscribed this long after the last request
+# The camera's owner re-sends its state at least this often (camera_bridge.STATE_RESEND_S on Windows,
+# scene_camera_node.STATE_RESEND_S on the Pi; test_studio_camera.py holds them equal).
+OWNER_STATE_RESEND_S = 1.0
+# No state for this long: its owner is gone and the state reads `closed`. By design the owners' gap is their
+# re-send plus the timer that keeps the state alive while a read blocks (1.5 s); measured at the server it was
+# 1.62 s under heavy load and 2.70 s at 0.25 CPU (2.41.12 verification); this is 2.2 times that worst case.
+STATE_STALE_S = 6.0
 FIRST_FRAME_WAIT_S = 2.0    # a request waits this long after a (re)subscription for its first frame
 WAIT_POLL_S = 0.02
 SPIN_TIMEOUT_S = 0.1
@@ -164,6 +182,18 @@ class StudioCamera:
         self._profile = None
         self._state = None
         self._tower = (None, None)          # (profile_id, platform) of the latest tower state
+        # Who stands behind the camera state (_watch_owner): the studio picture's
+        # publisher count at the spin loop's last look (None: not looked yet, or
+        # the node cannot count), the state messages so far and their number
+        # when a publisher (re)appeared; what camera_state() read when the
+        # listeners were last told.
+        self._publishers = None
+        self._state_seq = 0
+        self._state_seq_at_owner = 0
+        self._state_at = None
+        self._listeners = []
+        self._told = None
+        self._listener_logged = False
 
     # ── life cycle ───────────────────────────────────────────────────────────
 
@@ -231,6 +261,7 @@ class StudioCamera:
                 self._sleep(SPIN_TIMEOUT_S)
                 continue
             self._release_if_idle()
+            self._watch_owner()
 
     def _log_error(self, text):
         node = self._node
@@ -361,8 +392,60 @@ class StudioCamera:
             return
         with self._lock:
             self._state = state
+            self._state_seq += 1
+            self._state_at = self._clock()
             if state.get('profile') == PROFILE_TOWER:
                 self._tower = _tower_ids(state)
+
+    def _owned_locked(self):
+        """True when the latest state has its owner behind it: it came within
+        ``STATE_STALE_S``, and the picture has a publisher that stated the
+        camera since it (re)appeared (or the publishers were never counted).
+        A returning owner reads ``closed`` until its next state message, which
+        both owners send at least every ``OWNER_STATE_RESEND_S``: the latched
+        state can arrive before discovery shows the studio publisher, and the
+        bound holds only while that cadence does."""
+        if self._state_at is None or self._clock() - self._state_at > STATE_STALE_S:
+            return False
+        if self._publishers is None:
+            return True
+        return self._publishers > 0 and self._state_seq > self._state_seq_at_owner
+
+    def _watch_owner(self):
+        """Count the studio picture's publishers, then tell the listeners when
+        what ``camera_state()`` reads has changed (run by the spin thread
+        between spins; a listener never stops the loop)."""
+        count_publishers = getattr(self._node, 'count_publishers', None)
+        count = None
+        if callable(count_publishers):
+            try:
+                count = int(count_publishers(STUDIO_TOPIC))
+            except Exception:  # noqa: BLE001 — an unreadable graph changes nothing
+                count = None
+        with self._lock:
+            if count is not None:
+                if count > 0 and self._publishers == 0:
+                    # A new owner: the latched state it inherited is the old one's.
+                    self._state_seq_at_owner = self._state_seq
+                self._publishers = count
+            reads = None
+            if self._state is not None:
+                reads = self._state.get('state') if self._owned_locked() else 'closed'
+            listeners = list(self._listeners) if reads != self._told else []
+            self._told = reads
+        for listener in listeners:
+            try:
+                listener()
+            except Exception as e:  # noqa: BLE001 — logged once, never into the spin loop
+                if not self._listener_logged:
+                    self._listener_logged = True
+                    self._log_error(f'studio camera state listener failed: {e!r}')
+
+    def add_state_listener(self, listener):
+        """Call ``listener()`` (on the spin thread) whenever what
+        ``camera_state()`` reads changes."""
+        with self._lock:
+            self._listeners.append(listener)
 
     def profile(self):
         """``'tower_v1'`` or ``'legacy'`` as the arm container states it;
@@ -381,6 +464,12 @@ class StudioCamera:
         return {'profile': profile, 'profile_id': profile_id, 'platform': platform}
 
     def camera_state(self):
-        """A copy of the latest camera state, or None."""
+        """A copy of the latest camera state, or None; its ``state`` reads
+        ``closed`` while no owner stands behind it (``_owned_locked``)."""
         with self._lock:
-            return None if self._state is None else dict(self._state)
+            if self._state is None:
+                return None
+            state = dict(self._state)
+            if not self._owned_locked():
+                state['state'] = 'closed'
+            return state

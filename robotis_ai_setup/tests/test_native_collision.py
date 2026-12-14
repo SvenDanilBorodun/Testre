@@ -12,13 +12,14 @@ the firmware's float32 port (``core/gravity.c``) within 1·10⁻⁴ N·m over 5 
 range plus HOME and the observation pose. The detector (``core/collision.c``) gives the reference's decisions
 exactly and its residuals within the runner's tolerance (``vectors/collision``, also with ``-funsigned-char``);
 each listed mutant fails at least one vector. A missed reply (``Dropout``; owner decision 2026-12-14): a position
-three cycles old moves the prediction by at most 2.1 load units at the gate, one of a faster joint is not used,
-and the trip times under per-servo loss are pinned. The kernel's stop on the soft board (``Detector``, ``Relax``,
-``Teleop``, ``Names``): a contact trips at cycle 15 ± 1 in TELEOP and, only when CONFIG adds them, in SETPOINT and
-PROGRAM, also while replies go missing (each trial equal to the reference's) and after a mode's or a path's end until
-the arm rests (``PathEnd``, owner decision 2026-12-14); the trip freezes the source, relaxes in place, re-captures at
-+0.35 s and +0.70 s, latches ``COLLISION`` and raises ``collision`` with the joints and residuals; the settle window
-follows ENERGISE, a mode entry and CLEAR_LATCH.
+three cycles old moves the prediction by at most 2.1 load units at the gate speed (38.8 accelerating at the
+simulated motor's limit), one of a faster joint is not used, a pause is bounded, and the trip times under
+per-servo loss are pinned. The kernel's stop on the soft board (``Detector``, ``Relax``, ``Teleop``, ``Names``): a
+contact trips at cycle 15 ± 1 in TELEOP and, only when CONFIG adds them, in SETPOINT and PROGRAM, also while replies
+go missing (each trial equal to the reference's) and after a mode's or a path's end until the arm rests
+(``PathEnd``, owner decision 2026-12-14); the trip freezes the source, relaxes in place, re-captures at +0.35 s and
++0.70 s, latches ``COLLISION`` and raises ``collision`` with the joints and residuals; the settle window follows
+ENERGISE, a mode entry and CLEAR_LATCH.
 """
 
 from __future__ import annotations
@@ -479,10 +480,12 @@ class Dropout(unittest.TestCase):
     """The missed-reply rule (owner decision 2026-12-14) on the reference detector."""
 
     def test_a_position_stale_cycles_old_moves_the_prediction_little(self):
-        # At the gate (32 steps/s) a position STALE cycles old lags by at most 3 × 10 ms × 32 steps/s = 0.96 steps:
-        # one tick. Over HOME, the observation pose and 3 000 seeded poses, one tick on every joint at once moves
-        # a·τ of joints 2–4 by at most 2.1 load units (each joint's one-tick change summed: the first-order bound),
-        # against θ ≥ 100 (b6_fit's floor). A joint moving faster than the gate lags further: printed, the owner's.
+        # A joint last read within the gate (32 steps/s) is behind its position STALE cycles old by 3 × 10 ms × 32
+        # steps/s = 0.96 steps at constant speed (one tick), plus what it accelerated meanwhile, a·(30 ms)²/2. Over
+        # HOME, the observation pose and 3 000 seeded poses, that lag on every joint at once (each joint's change
+        # summed: the first-order bound) moves a·τ of joints 2–4 by at most 2.1 load units at constant speed, 6.7 at
+        # Acceleration 50 (today's register), 25.9 at 254 and 38.8 at the simulated motor's 60 rad/s², all far below
+        # θ ≥ 100 (b6_fit's floor). A joint last read faster is not used at all (the next test).
         self.assertLessEqual(math.ceil(spec.COLLISION_STALE_CYCLES * ref.GATE_STEPS / spec.LOOP_HZ), 1)
         poses = [HOME_Q, OBSERVATION_Q] + seeded_poses(0xB16_5A1E, 3000)
 
@@ -503,11 +506,20 @@ class Dropout(unittest.TestCase):
                 best = max(best, max(bound))
             return best
 
-        at_gate = worst(spec.RAD_PER_TICK)
-        self.assertLessEqual(at_gate, 2.1, "a position STALE cycles old at the gate: ≤ 2.1 load units")
-        fast = {w: worst(w * spec.COLLISION_STALE_CYCLES / spec.LOOP_HZ) for w in (1.0, 4.36)}
-        print(f"\nDropout: a {spec.COLLISION_STALE_CYCLES}-cycle-old position moves a·τ by ≤ {at_gate:.2f} at the "
-              "gate, " + ", ".join(f"≤ {v:.1f} at {w} rad/s" for w, v in fast.items()), file=sys.stderr)
+        t = spec.COLLISION_STALE_CYCLES / spec.LOOP_HZ
+        motor = fs.INNER_LOOPS["nominal"]["am_rad_s2"] / spec.RAD_PER_TICK       # steps/s²
+        got = {}
+        for name, ticks, bound in (("constant speed", 1.0, 2.1),
+                                   ("Acceleration 50", ref.GATE_STEPS * t + spec.ACCELERATION_TELEOP * 100 * t * t / 2,
+                                    6.8),
+                                   ("Acceleration 254", ref.GATE_STEPS * t + 254 * 100 * t * t / 2, 26.0),
+                                   ("the motor's 60 rad/s²", ref.GATE_STEPS * t + motor * t * t / 2, 38.9)):
+            with self.subTest(case=name):
+                got[name] = worst(ticks * spec.RAD_PER_TICK)
+                self.assertLessEqual(got[name], bound)
+                self.assertLess(got[name], 100.0, "far below the lowest θ a fit may propose")
+        print("\nDropout: a position STALE cycles old moves a·τ by ≤ "
+              + ", ".join(f"{v:.2f} ({k})" for k, v in got.items()), file=sys.stderr)
 
     def test_a_stale_joint_faster_than_the_gate_pauses_the_model(self):
         # The cases the bound above does not cover (a joint 3 cycles stale at 1 rad/s: up to 41 load units, at the

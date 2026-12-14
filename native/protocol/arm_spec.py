@@ -313,9 +313,13 @@ COLLISION_SETTLE_WINDOW_S = 0.5
 COLLISION_RELAX_RESEND_EVERY_S = 0.35
 COLLISION_RELAX_SENDS = 3
 # A missed reply (owner decision 2026-12-14, Rule §2 sign-off of the design): a joint that answered keeps its count
-# and is judged with the other joints' last positions while each is at most COLLISION_STALE_CYCLES cycles old; its
-# own missed reply pauses its count, and more than COLLISION_STALE_CYCLES in a row restart it; a joint whose
-# gravity torque needs an older position pauses. At the gate a position that old is at most one tick behind.
+# and is judged with the other joints' last positions while each is at most COLLISION_STALE_CYCLES cycles old and its
+# joint was last read within the gate (coordinator 2026-12-14); a joint not judged in a cycle (its own reply missed,
+# or a position its gravity torque needs failing that) holds its count, and more than COLLISION_STALE_CYCLES such
+# cycles in a row restart it. A position that old of a joint last read within the gate is 0.96 ticks behind at
+# constant speed plus what the joint accelerated meanwhile: 3.2 ticks at Acceleration 50, 12.4 at 254, 18.6 at the
+# simulated motor's 60 rad/s²; a·τ of joints 2–4 then moves by at most 2.1, 6.7, 25.9 and 38.8 load units with every
+# joint that old at once (test_native_collision.py::Dropout), far below θ ≥ 100.
 COLLISION_STALE_CYCLES = 3
 # A motion's end (owner decision 2026-12-14; TELEOP's by the coordinator's, the same day): after every scope that
 # judges motion (TELEOP; SETPOINT and PROGRAM once added) the stop keeps judging HOLD after the last point (the

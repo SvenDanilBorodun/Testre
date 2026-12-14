@@ -73,8 +73,11 @@ CPYTHON_TEXTS = {
 # Linux build (LP64) converts the int and then range-checks it, a Windows build (LLP64, a 32-bit long) already fails
 # inside PyLong_AsLong. The array is built by CPython, not by rosidl, so real rclpy on Windows words it the same way.
 # path -> (type code, value): where the long is 32 bits wide the engine's text there is this interpreter's own.
+# Every reference observation carrying the LP64 text is named here (test_the_c_long_texts_are_this_interpreters_own).
 C_LONG_TEXTS = {
     ("assignments", "SensorSnapshot.visible_apriltag_ids <- too_big", "init"): ("i", 2 ** 31),
+    ("assignments", "SensorSnapshot.visible_apriltag_ids <- too_big", "set"): ("i", 2 ** 31),
+    ("conversion", "populate", "int32 list too big"): ("i", 2 ** 31),
 }
 LP64_OVERFLOW_TEXT = "signed integer is greater than maximum"
 LLP64_OVERFLOW_TEXT = "Python int too large to convert to C long"
@@ -589,8 +592,18 @@ def _array_overflow_text(typecode: str, value: int) -> str:
 
 @pytest.mark.depsfree
 def test_the_c_long_texts_are_this_interpreters_own():
-    # The one platform split C_LONG_TEXTS names is CPython's, and the reference holds the LP64 side of it.
+    # The one platform split C_LONG_TEXTS names is CPython's, the reference holds the LP64 side of it, and every
+    # observation carrying that text is named, so a missing entry fails on Linux too, not only on Windows.
     reference = json.loads(FIXTURE.read_text(encoding="utf-8"))["observations"]
+
+    def raised(observation, path=()):
+        if isinstance(observation, dict):
+            if observation.get("text") == LP64_OVERFLOW_TEXT:
+                yield path
+            for key, value in observation.items():
+                yield from raised(value, (*path, key))
+
+    assert set(raised(reference)) == set(C_LONG_TEXTS)
     for path, (typecode, value) in C_LONG_TEXTS.items():
         observed = reference
         for key in path:

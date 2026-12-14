@@ -51,7 +51,8 @@
 // `pkg/srv/Name` must name that kind; any other spelling fails. A stream topic is consumed as
 // sensor_msgs/msg/CompressedImage, the type web_video_server's ros_compressed streamer subscribes with. rosbridge
 // 2.4.2 compares a subscription's type with the served one and ignores a service call's type (it converts the
-// request with the served type), so a Service's type is held to the served one as the declaration it is.
+// request with the served type); a Service's type is held to the served one anyway: the declared type is a
+// declaration that must be true, and the check already holds when a later rosbridge compares service types.
 // Every call of the topic factory (hooks/useRosTopic.js, reached by any name its import gives it) passes its
 // Topic options as an object literal (or a const bound once to one) of plain keys among TOPIC_OPTION_KEYS (and
 // the hook's own `enabled` and `url`); a raw Topic or Service carries only the keys ENDPOINT_KEYS allows.

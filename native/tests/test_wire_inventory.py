@@ -13,7 +13,10 @@ ci.yml's react-tests) derives what React USES, each name with the type it hands 
 for name and type for type, and ``test_the_react_half_runs_in_react_tests`` that React's half cannot silently
 disappear. A type is written ``pkg/msg/Name`` or ``pkg/srv/Name``, the form rosbridge compares a subscription's
 type with (``msg_class_type_repr``): a subscription whose type differs from the one its topic is established with
-is refused (``TypeConflictException``) and React hears nothing, without an error it is told of.
+is refused (``TypeConflictException``) and React hears nothing, without an error it is told of. A service's type is
+held to the served one too, although rosbridge 2.4.2 never reads it (it converts a call with the served type): the
+declared type is a declaration that must be true, and the check already holds when a later rosbridge compares
+service types.
 
 The served side is read by AST: the services of ``PhysicalAIServer._init_ros_service`` (its
 ``service_definitions``), ``Communicator.init_services`` and ``DatenService._wire_ros`` (a ``create_service``
@@ -38,9 +41,13 @@ scope chain (the function's, every enclosing function's and the module's binding
 ``types.SimpleNamespace`` member of that name built from such an import; a table entry's type is its second
 element; a config publisher's is the class its pinned branch hands over. A name served twice carries one type, on
 the package, on the arm side and across both. The robot's own consumers, every ``create_subscription`` and
-``create_client`` of the package and the arm side, name the type a name is served with; the few whose name or type
-is decided at run time are ``RUN_TIME_CONSUMERS``, each with its reason and met exactly once. Every type on the
-wire is one the native engine builds (C4-03's ``edubotics_idl``), named as rosbridge names its class.
+``create_client`` of the package and the arm side, name the type a name is served with: a config-made subscription
+(``MultiSubscriber.add_subscriber``) takes its topic and its type from ``Communicator.init_subscribers``' pinned
+loops and the config files, and a name read off the robot profile (``getattr(getattr(self, '_arm_profile', None),
+'<field>', None) or <fallback>``, the torque clients) is every value ``ArmProfile`` and its profiles give that field
+or the fallback. The one consumer decided at run time is in ``RUN_TIME_CONSUMERS`` with its reason, met exactly once;
+a consumed name only code this inventory does not read serves is in ``CONSUMED_ELSEWHERE``. Every type on the wire
+is one the native engine builds (C4-03's ``edubotics_idl``), named as rosbridge names its class.
 
 Fail closed, never narrow: a name bound more than once or other than by one plain assignment (a parameter, a
 loop variable, ``+=``, a ``global`` rebinding), the service table mutated, handed on, skipped in its loop or
@@ -78,6 +85,8 @@ PKG = Path(reference_paths.abspath(reference_paths.SERVER_PACKAGE))
 NODE_PY = Path(reference_paths.abspath(reference_paths.SERVER_NODE))
 COMMUNICATOR_PY = PKG / "communication" / "communicator.py"
 DATEN_SERVICE_PY = PKG / "daten" / "node_service.py"
+MULTI_SUBSCRIBER_PY = PKG / "communication" / "multi_subscriber.py"
+PROFILES_PY = PKG / "robot_profiles.py"
 CONFIG_DIR = SERVER_PARENT / "config"
 MANIFEST = json.loads((REPO / "native" / "tests" / "fixtures" / "wire_manifest.json").read_text(encoding="utf-8"))
 REACT_TEST = REPO / "physical_ai_tools" / "physical_ai_manager" / "src" / "__tests__" / "wireInventory.test.js"
@@ -90,6 +99,8 @@ SERVICE_SITES = frozenset({
 })
 # The one function whose publishers take their topics from the config files.
 CONFIG_PUBLISHERS = (COMMUNICATOR_PY, "Communicator", "init_publishers")
+# The one function whose subscriptions take their topics and types from init_subscribers and the config files.
+CONFIG_SUBSCRIBER = (MULTI_SUBSCRIBER_PY, "MultiSubscriber", "add_subscriber")
 
 WILDCARD = "\0"   # one ROS name segment an f-string fills at run time
 READ_FROM = set()  # every module whose constants a served name was read from
@@ -271,6 +282,11 @@ class PyModule:
             return frozenset({"".join(v.value if isinstance(v, ast.Constant) else WILDCARD for v in node.values)})
         if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
             return frozenset(a + b for a in self.names(node.left, func) for b in self.names(node.right, func))
+        if (isinstance(node, ast.BoolOp) and isinstance(node.op, ast.Or) and len(node.values) == 2
+                and profile_read_field(node.values[0])):
+            # The robot profile's field, or the fallback where the node has no profile (or the field is empty).
+            profile = frozenset(profile_field_values(profile_read_field(node.values[0])))
+            return profile | self.names(node.values[1], func)
         if isinstance(node, ast.Name):
             if func is not None:
                 binders = _binders([n for n in ast.walk(func) if n is not func], node.id)
@@ -397,6 +413,52 @@ def _config_topics(key, pick):
     return topics
 
 
+PROFILE_READ = re.compile(r"getattr\(getattr\(self, '_arm_profile', None\), '(\w+)', None\)")
+
+
+def profile_read_field(node):
+    """The field ``getattr(getattr(self, '_arm_profile', None), '<field>', None)`` reads off the robot profile."""
+    match = PROFILE_READ.fullmatch(ast.unparse(node))
+    return match.group(1) if match else None
+
+
+def profile_field_values(field, paths=None, profiles=PROFILES_PY):
+    """Every value the robot profile's ``field`` can carry: ``ArmProfile``'s default and every profile's own, each
+    resolved like a name. Refused anywhere in ``paths`` (the package): another class with that field, an
+    ``ArmProfile(...)`` outside ``profiles`` or with ``*``/``**`` or the field positional, and any other way of
+    setting it (a keyword elsewhere, ``dataclasses.replace``, an attribute write, the field's name as a string
+    other than in the profile read)."""
+    paths = sorted(PKG.rglob("*.py")) if paths is None else paths
+    defined = [(Path(path).name, node.name) for path in paths for node in ast.walk(PyModule.of(path).tree)
+               if isinstance(node, ast.ClassDef) and any(isinstance(s, ast.AnnAssign) and isinstance(s.target, ast.Name)
+                                                         and s.target.id == field for s in node.body)]
+    assert defined == [(Path(profiles).name, "ArmProfile")], f"the classes with a {field} field: {defined}"
+    module = PyModule.of(profiles)
+    cls = next(n for n in module.tree.body if isinstance(n, ast.ClassDef) and n.name == "ArmProfile")
+    fields = [s.target.id for s in cls.body if isinstance(s, ast.AnnAssign) and isinstance(s.target, ast.Name)]
+    default = next(s for s in cls.body if isinstance(s, ast.AnnAssign) and getattr(s.target, "id", None) == field)
+    assert default.value is not None, f"ArmProfile.{field} has no default"
+    values = set(module.names(default.value))
+    for path in paths:
+        user = PyModule.of(path)
+        for node in ast.walk(user.tree):
+            parent = user.parent.get(node)
+            if isinstance(node, ast.Call) and ast.unparse(node.func) == "ArmProfile":
+                assert Path(path).resolve() == Path(profiles).resolve(), f"{Path(path).name}: an ArmProfile elsewhere"
+                assert all(not isinstance(a, ast.Starred) for a in node.args) and all(k.arg for k in node.keywords) \
+                    and len(node.args) <= fields.index(field), f"{ast.unparse(node)[:80]}: {field} not as a keyword"
+                values |= {v for k in node.keywords if k.arg == field for v in module.names(k.value)}
+            elif isinstance(node, ast.keyword) and node.arg == field and not (
+                    isinstance(parent, ast.Call) and ast.unparse(parent.func) == "ArmProfile"):
+                raise AssertionError(f"{Path(path).name}:{parent.lineno}: {field} set outside an ArmProfile(...)")
+            elif isinstance(node, ast.Attribute) and node.attr == field and not isinstance(node.ctx, ast.Load):
+                raise AssertionError(f"{Path(path).name}:{node.lineno}: {field} written")
+            elif isinstance(node, ast.Constant) and node.value == field and not (
+                    isinstance(parent, ast.Call) and profile_read_field(parent) == field):
+                raise AssertionError(f"{Path(path).name}:{node.lineno}: {field} named other than read off the profile")
+    return values
+
+
 def _one_assignment(module, target, value):
     """``target = value`` is the module's only assignment to ``target`` (both as source text)."""
     found = [ast.unparse(n.value) if n.value else "" for n in ast.walk(module.tree)
@@ -444,6 +506,92 @@ def config_made_topics():
     made = config_entry_types(_config_entries("joint_topic_list"), config_publisher_types(module))
     assert made, "no config names a leader topic"
     return made
+
+
+# init_subscribers' two loops over the config's topics: every camera as a CompressedImage; a joint topic by its name.
+CAMERA_SUBSCRIBER = (
+    "self.multi_subscriber.add_subscriber(category=self.SOURCE_CAMERA, name=name, topic=topic, "
+    "msg_type=CompressedImage, callback=partial(self._camera_callback, name), qos_profile=camera_qos)")
+JOINT_TYPE_RULE = (
+    "if 'follower' in name.lower():\n"
+    "    if 'mobile' in name.lower():\n"
+    "        msg_type = Odometry\n"
+    "    else:\n"
+    "        msg_type = JointState\n"
+    "    category = self.SOURCE_FOLLOWER\n"
+    "    callback = partial(self._follower_callback, name)\n"
+    "    self.follower_topic_msgs[name] = None\n"
+    "elif 'leader' in name.lower():\n"
+    "    if 'mobile' in name.lower():\n"
+    "        msg_type = Twist\n"
+    "    else:\n"
+    "        msg_type = JointTrajectory\n"
+    "    category = self.SOURCE_LEADER\n"
+    "    callback = partial(self._leader_callback, name)\n"
+    "    self.leader_topic_msgs[name] = None\n"
+    "else:\n"
+    "    self.node.get_logger().error('[Error] Please include follower or leader in the topic name.')\n"
+    "    continue")
+JOINT_SUBSCRIBER = ("self.multi_subscriber.add_subscriber(category=category, name=name, topic=topic, "
+                    "msg_type=msg_type, callback=callback, qos_profile=joint_qos)")
+# MultiSubscriber.add_subscriber subscribes exactly the topic and the type it is handed.
+ADD_SUBSCRIPTION = "self._node.create_subscription(msg_type, topic, callback, qos_profile=qos_profile)"
+
+
+def config_subscription_types(comm, sub, paths=()):
+    """The types ``Communicator.init_subscribers`` subscribes the config's topics with: ``camera``, and per
+    (``follower``|``leader``, mobile) a joint topic's, read through the imports from its two pinned loops. Each
+    hands its loop's ``topic`` and the type to ``MultiSubscriber.add_subscriber``, which subscribes exactly those
+    (its parameters, bound in no other way); no other ``add_subscriber`` is reached in ``comm``, ``sub`` or
+    ``paths``."""
+    init = comm.method("Communicator", "init_subscribers")
+    loops = {ast.unparse(n.iter): n for n in ast.walk(init) if isinstance(n, ast.For)}
+    assert sorted(loops) == ["self.camera_topics.items()", "self.joint_topics.items()"] and all(
+        ast.unparse(loop.target) == "(name, topic)" for loop in loops.values()), "init_subscribers' loops"
+    camera, joint = loops["self.camera_topics.items()"], loops["self.joint_topics.items()"]
+    assert ast.unparse(camera.body[0]) == CAMERA_SUBSCRIBER, "init_subscribers' camera subscription"
+    assert [ast.unparse(st) for st in joint.body[:2]] == [JOINT_TYPE_RULE, JOINT_SUBSCRIBER], \
+        "init_subscribers' joint subscription"
+    handed = {id(camera.body[0].value.func), id(joint.body[1].value.func)}
+    modules = {id(module): module for module in (comm, sub, *map(PyModule.of, paths))}.values()
+    reached = [n for module in modules for n in ast.walk(module.tree)
+               if isinstance(n, ast.Attribute) and n.attr == "add_subscriber"]
+    assert sorted(id(n) for n in reached) == sorted(handed), "add_subscriber reached other than by init_subscribers"
+    add = sub.method(*CONFIG_SUBSCRIBER[1:])
+    creates = [n for n in ast.walk(add) if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
+               and n.func.attr == "create_subscription"]
+    assert [ast.unparse(n) for n in creates] == [ADD_SUBSCRIPTION], "add_subscriber's subscription"
+    assert all(len(_binders([n for n in ast.walk(add) if n is not add], p)) == 1 for p in ("msg_type", "topic")), \
+        "add_subscriber binds msg_type or topic again"
+    rule = [n.value for n in ast.walk(joint.body[0]) if isinstance(n, ast.Assign)
+            and [ast.unparse(t) for t in n.targets] == ["msg_type"]]
+    kinds = [("follower", True), ("follower", False), ("leader", True), ("leader", False)]
+    camera_type = next(k.value for k in camera.body[0].value.keywords if k.arg == "msg_type")
+    return {"camera": comm.type_of(camera_type, "msg"),
+            **{kind: comm.type_of(value, "msg") for kind, value in zip(kinds, rule, strict=True)}}
+
+
+def config_subscription_entries(cameras, joints, types):
+    """Each topic of the config's camera entries and joint entries (name, topic) with the type init_subscribers
+    subscribes it with; a joint entry naming neither ``follower`` nor ``leader`` is skipped, as the loop skips it."""
+    found = {}
+    for _, topic in cameras:
+        found.setdefault(topic, set()).add(types["camera"])
+    for name, topic in joints:
+        role = "follower" if "follower" in name.lower() else "leader" if "leader" in name.lower() else None
+        if role:
+            found.setdefault(topic, set()).add(types[(role, "mobile" in name.lower())])
+    return found
+
+
+def config_subscriptions():
+    """The config-made subscriptions of the package, each topic with its types."""
+    comm = PyModule.of(COMMUNICATOR_PY)
+    _one_assignment(comm, "self.camera_topics", "parse_topic_list_with_names(self.params['camera_topic_list'])")
+    _one_assignment(comm, "self.joint_topics", "parse_topic_list_with_names(self.params['joint_topic_list'])")
+    types = config_subscription_types(comm, PyModule.of(MULTI_SUBSCRIBER_PY), sorted(PKG.rglob("*.py")))
+    return config_subscription_entries(_config_entries("camera_topic_list"), _config_entries("joint_topic_list"),
+                                       types)
 
 
 def config_publisher_ok(module, call, func):
@@ -593,26 +741,32 @@ def arm_side_wire():
 
 # The robot's own consumers whose name or type is decided at run time, (file, type, name) as written -> why.
 RUN_TIME_CONSUMERS = {
-    (NODE_PY.name, "SetBool", "service_name"):
-        "the follower's torque service: the robot profile names it (robot_profiles.py torque_service)",
-    ("collision_monitor.py", "SetBool", "torque_service"):
-        "the follower's torque service: the robot profile names it (robot_profiles.py torque_service)",
     ("collision_monitor.py", "GpioStateMsg", "gpio_topic"):
-        "the OMX's gpio state: the type is the one control_msgs offers at import, the topic the profile's",
-    ("multi_subscriber.py", "msg_type", "topic"):
-        "the config-made subscriptions: Communicator.init_subscribers hands in each configured topic and its type",
+        "the OMX's gpio state (the teleop collision guard; the OMX leaves with C7-07): its type is whichever of "
+        "control_msgs' DynamicInterfaceGroupValues or DynamicJointState imports, its topic the one the collision "
+        "detector is configured with",
+}
+# Names the robot's own consumers use that only code this inventory does not read serves -> who serves it.
+CONSUMED_ELSEWHERE = {
+    "/dynamixel_hardware_interface/reboot_dxl": "the OMX's Dynamixel hardware interface (C++ ros2_control)",
+    "/leader/joint_states": "the OMX leader arm's ros2_control joint state broadcaster (C++ and its launch config)",
 }
 
 
 def consumed_wire(paths, run_time=RUN_TIME_CONSUMERS):
-    """Every ``create_subscription`` and ``create_client`` of ``paths`` as (name, type, where); a site whose name
-    or type does not resolve must be one of ``run_time``, each met exactly once."""
+    """Every ``create_subscription`` and ``create_client`` of ``paths`` as (name, type, where), the config-made
+    subscriptions of ``MultiSubscriber.add_subscriber`` through ``config_subscriptions``; a site whose name or type
+    does not resolve must be one of ``run_time``, each met exactly once."""
     consumed, met = [], []
     for path in paths:
         module = PyModule.of(path)
         plain_serving_calls(module)
         for attr in sorted(CONSUMING):
-            for call, _, func in module.calls(attr):
+            for call, cls, func in module.calls(attr):
+                if (path, cls, func.name if func else None) == CONFIG_SUBSCRIBER:
+                    consumed += [(name, ros_type, f"{path.name}:{call.lineno} (config)")
+                                 for name, types in config_subscriptions().items() for ros_type in types]
+                    continue
                 key = (path.name, ast.unparse(_type_argument(call)), ast.unparse(_name_argument(call)))
                 try:
                     names = module.names(_name_argument(call), func)
@@ -770,18 +924,19 @@ def test_the_robots_consumers_name_the_type_a_name_is_served_with():
                                          for rel in edubotics_sources.ARM_CONTAINER_FILES.values()]
     consumed = consumed_wire(paths)
     untouched_modules(paths, READ_FROM, READ_NAMES)
-    checked, wrong = set(), []
+    checked, elsewhere, wrong = set(), set(), []
     for name, ros_type, where in consumed:
         robot = ({served[name]} if name in served else set()) | arm_types(name, arm)
-        if robot:
-            checked.add(name)
+        (checked if robot else elsewhere).add(name)
         if robot - {ros_type}:
             wrong.append(f"{where}: {name} as {ros_type}, served as {sorted(robot)}")
     assert wrong == []
+    assert sorted(elsewhere) == sorted(CONSUMED_ELSEWHERE) and all(CONSUMED_ELSEWHERE.values()), sorted(elsewhere)
     # The consumed names the robot serves, each checked above: a consumer that stops resolving to one fails here.
-    assert sorted(checked) == ["/edubotics/home_arm", "/edubotics/scene_camera_profile",
-                               "/edubotics/scene_camera_state", "/joint_states", "/leader/joint_trajectory",
-                               "/studio/tower/compressed"]
+    assert sorted(checked) == ["/dynamixel_hardware_interface/set_dxl_torque", "/edubotics/home_arm",
+                               "/edubotics/scene_camera_profile", "/edubotics/scene_camera_state",
+                               "/gripper/image_raw/compressed", "/joint_states", "/leader/joint_trajectory",
+                               "/scene/image_raw/compressed", "/studio/tower/compressed", "/v1/set_torque"]
 
 
 def not_built_as_named(types):
@@ -1200,3 +1355,117 @@ def test_a_consumer_is_read_or_named_as_decided_at_run_time(tmp_path):
                        ({**decided, ("consumer.py", "String", "'/a'"): "resolves"}, "not decided at run time")):
         with pytest.raises(AssertionError, match=why):
             consumed_wire([path], table)
+
+
+SUBSCRIBERS_FIXTURE = (
+    "from functools import partial\n"
+    "from nav_msgs.msg import Odometry\n"
+    "from geometry_msgs.msg import Twist\n"
+    "from sensor_msgs.msg import CompressedImage, JointState\n"
+    "from trajectory_msgs.msg import JointTrajectory\n"
+    "class Communicator:\n"
+    "    def init_subscribers(self):\n"
+    "        for name, topic in self.camera_topics.items():\n"
+    "            self.multi_subscriber.add_subscriber(category=self.SOURCE_CAMERA, name=name, topic=topic, "
+    "msg_type=CompressedImage, callback=partial(self._camera_callback, name), qos_profile=camera_qos)\n"
+    "        for name, topic in self.joint_topics.items():\n"
+    "            if 'follower' in name.lower():\n"
+    "                if 'mobile' in name.lower():\n"
+    "                    msg_type = Odometry\n"
+    "                else:\n"
+    "                    msg_type = JointState\n"
+    "                category = self.SOURCE_FOLLOWER\n"
+    "                callback = partial(self._follower_callback, name)\n"
+    "                self.follower_topic_msgs[name] = None\n"
+    "            elif 'leader' in name.lower():\n"
+    "                if 'mobile' in name.lower():\n"
+    "                    msg_type = Twist\n"
+    "                else:\n"
+    "                    msg_type = JointTrajectory\n"
+    "                category = self.SOURCE_LEADER\n"
+    "                callback = partial(self._leader_callback, name)\n"
+    "                self.leader_topic_msgs[name] = None\n"
+    "            else:\n"
+    "                self.node.get_logger().error('[Error] Please include follower or leader in the topic name.')\n"
+    "                continue\n"
+    "            self.multi_subscriber.add_subscriber(category=category, name=name, topic=topic, msg_type=msg_type, "
+    "callback=callback, qos_profile=joint_qos)\n")
+ADD_SUBSCRIBER_FIXTURE = (
+    "class MultiSubscriber:\n"
+    "    def add_subscriber(self, category, name, topic, msg_type, callback=None, qos_profile=None):\n"
+    "        self._subscribers[category][name] = self._node.create_subscription(msg_type, topic, callback, "
+    "qos_profile=qos_profile)\n")
+
+
+@pytest.mark.stack
+def test_a_config_subscription_takes_the_type_its_branch_names(tmp_path):
+    def read(comm_text, sub_text=ADD_SUBSCRIBER_FIXTURE):
+        PyModule._cache.clear()
+        return config_subscription_types(_py(tmp_path, "communicator.py", comm_text),
+                                         _py(tmp_path, "multi_subscriber.py", sub_text))
+    types = read(SUBSCRIBERS_FIXTURE)
+    assert types == {"camera": "sensor_msgs/msg/CompressedImage", ("follower", True): "nav_msgs/msg/Odometry",
+                     ("follower", False): "sensor_msgs/msg/JointState", ("leader", True): "geometry_msgs/msg/Twist",
+                     ("leader", False): "trajectory_msgs/msg/JointTrajectory"}
+    assert config_subscription_entries(
+        [("scene", "/scene/c")], [("follower", "/j"), ("mobile_follower", "/o"), ("leader", "/l"), ("other", "/x")],
+        types) == {"/scene/c": {"sensor_msgs/msg/CompressedImage"}, "/j": {"sensor_msgs/msg/JointState"},
+                   "/o": {"nav_msgs/msg/Odometry"}, "/l": {"trajectory_msgs/msg/JointTrajectory"}}
+    for comm, sub in (
+            (SUBSCRIBERS_FIXTURE.replace("msg_type = Odometry", "msg_type = JointState"), ADD_SUBSCRIBER_FIXTURE),
+            (SUBSCRIBERS_FIXTURE.replace("'follower' in", "'leader' in", 1), ADD_SUBSCRIBER_FIXTURE),
+            (SUBSCRIBERS_FIXTURE.replace("msg_type=CompressedImage", "msg_type=JointState"), ADD_SUBSCRIBER_FIXTURE),
+            (SUBSCRIBERS_FIXTURE + "    def other(self):\n        self.multi_subscriber.add_subscriber(topic='/x', "
+                                   "msg_type=JointState)\n", ADD_SUBSCRIBER_FIXTURE),
+            (SUBSCRIBERS_FIXTURE, ADD_SUBSCRIBER_FIXTURE.replace("(msg_type, topic,", "(JointState, topic,")),
+            (SUBSCRIBERS_FIXTURE, ADD_SUBSCRIBER_FIXTURE.replace("        self._subscribers",
+                                                                 "        topic = '/x'\n        self._subscribers"))):
+        with pytest.raises(AssertionError, match="init_subscribers|add_subscriber"):
+            read(comm, sub)
+
+
+PROFILES_FIXTURE = (
+    "from dataclasses import dataclass\n"
+    "@dataclass(frozen=True)\n"
+    "class ArmProfile:\n"
+    "    profile_id: str\n"
+    "    torque_service: str = '/dxl/torque'\n"
+    "    camera_roles: tuple = ()\n"
+    "_A = ArmProfile(profile_id='a')\n"
+    "_B = ArmProfile(profile_id='b', torque_service='/b/torque')\n")
+
+
+@pytest.mark.stack
+def test_a_profile_field_is_every_value_a_profile_gives_it(tmp_path):
+    def values(profiles, user="X = 1\n"):
+        PyModule._cache.clear()
+        paths = [tmp_path / "robot_profiles.py", tmp_path / "user.py"]
+        paths[0].write_text(profiles, encoding="utf-8")
+        paths[1].write_text(user, encoding="utf-8")
+        return profile_field_values("torque_service", paths, paths[0])
+    assert values(PROFILES_FIXTURE) == {"/dxl/torque", "/b/torque"}
+    for profiles, user in (
+            (PROFILES_FIXTURE + "_C = ArmProfile(**{'profile_id': 'c'})\n", "X = 1\n"),
+            (PROFILES_FIXTURE + "_C = ArmProfile('c', '/c/torque')\n", "X = 1\n"),
+            (PROFILES_FIXTURE, "import dataclasses\nP = dataclasses.replace(_B, torque_service='/x')\n"),
+            (PROFILES_FIXTURE, "object.__setattr__(_B, 'torque_service', '/x')\n"),
+            (PROFILES_FIXTURE, "_B.torque_service = '/x'\n"),
+            (PROFILES_FIXTURE, "class Other:\n    torque_service: str = '/x'\n"),
+            (PROFILES_FIXTURE.replace("torque_service: str = '/dxl/torque'", "torque_service: str = SERVICE"),
+             "X = 1\n")):
+        with pytest.raises((AssertionError, Unresolvable)):
+            values(profiles, user)
+    read = ast.parse("getattr(getattr(self, '_arm_profile', None), 'torque_service', None)").body[0].value
+    assert profile_read_field(read) == "torque_service"
+    PyModule._cache.clear()
+    reader = _py(tmp_path, "reader.py", "class N:\n    def f(self, n):\n"
+                 "        a = getattr(getattr(self, '_arm_profile', None), 'torque_service', None) or '/fallback'\n"
+                 "        b = getattr(getattr(self, '_arm_profile', None), 'torque_service', None) or '/x' or '/y'\n")
+    func = reader.method("N", "f")
+    assert reader.names(func.body[0].value) == profile_field_values("torque_service") | {"/fallback"}
+    assert {"/dynamixel_hardware_interface/set_dxl_torque", "/v1/set_torque"} <= profile_field_values("torque_service")
+    with pytest.raises(Unresolvable):
+        reader.names(func.body[1].value)
+    for other in ("getattr(self, 'torque_service', None)", "getattr(getattr(self, '_profile', None), 'x', None)",
+                  "getattr(getattr(self, '_arm_profile', None), 'torque_service')"):
+        assert profile_read_field(ast.parse(other).body[0].value) is None

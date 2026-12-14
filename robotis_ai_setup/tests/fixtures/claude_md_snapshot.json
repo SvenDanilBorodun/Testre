@@ -1549,6 +1549,7 @@
    "mentions": [
     "native/engine/edubotics_sources.py",
     "physical_ai_tools/physical_ai_manager/src/hooks/useRosTopic.js",
+    "physical_ai_tools/physical_ai_server/physical_ai_server/communication/communicator.py",
     "physical_ai_tools/physical_ai_server/test/test_chunk_engine_parity.py"
    ],
    "lines": [
@@ -1559,7 +1560,7 @@
     "2e2a4da9e7c6fd06",
     "8ae9c0fe74bdb906",
     "a3f166b5ae87459e",
-    "2949592d62053136",
+    "2411477d3db89f1d",
     "6dd2619882b385e0",
     "e2e9edcc1556d565",
     "7786c20b410cca7e",
@@ -2783,6 +2784,20 @@
     ".claude/rules/react-app-core.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
     ".claude/rules/rule-6-ci-cd-pipeline.md: mentions added ['physical_ai_tools/physical_ai_manager/src/hooks/useRosTopic.js']",
     ".claude/rules/rule-6-ci-cd-pipeline.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "C4-02b round 2: rule-6's wire inventory bullet states why a Service's type is checked and how the config-made subscriptions and the torque clients are typed",
+   "changes": [
+    ".claude/rules/rule-6-ci-cd-pipeline.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "C4-02b round 2: rule-6 mentions communicator.py, whose init_subscribers it names",
+   "changes": [
+    ".claude/rules/rule-6-ci-cd-pipeline.md: mentions added ['physical_ai_tools/physical_ai_server/physical_ai_server/communication/communicator.py']"
    ]
   }
  ]

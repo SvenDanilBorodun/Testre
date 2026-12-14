@@ -4,7 +4,7 @@
 Usage (scratch venv: gmsh==4.15.2 numpy==2.4.6):
   python build_v1_urdf_assets.py <CAD export dir> <Base_part.2.step> <out dir> [--voxel-mm 0.5]
 Deterministic: same inputs + versions -> same bytes. Every CAD edit is an exact,
-assert-once string replacement; nothing is typed in by hand."""
+assert-once string replacement; nothing is typed in by hand but CAD_INERTIALS."""
 import argparse, os, struct, sys
 import numpy as np
 
@@ -19,6 +19,25 @@ KEEP_BOUNDS_M = (  # joint-1 STS3215, top cover (export base frame, m)
     np.array([[-0.010, -0.01225, 0.0044], [0.035, 0.01225, 0.0407]]),
     np.array([[-0.01599, -0.01825, 0.037], [0.03975, 0.01825, 0.046]]),
 )
+# Every link's mass (kg) and centre of mass (m, in the link's own frame at q = 0, which is the CAD pose;
+# base_link in the re-origined frame) from the CAD weight calculation of 2026-12-14: Fusion 360 volumes,
+# the printed parts re-sliced with the owner's profile, datasheet servo and profile masses, cable and
+# fastener allowances. PENDING the owner's scale reading (session C0): a corrected reading is an edit of
+# this table and a re-run. The export's own masses counted each servo at about 235 g (steel density).
+# link3 carries the 20 x 20 profile at 126 mm: the CAD's 150 mm runs into the elbow servo (171.4 g
+# instead of 183.4 g). The claw group is split as the URDF splits it (link5 = horn 5, end_effector, one
+# row per blade in its own frame). The inertia tensors stay the export's: the calculation has none.
+CAD_INERTIALS = {
+    'base_link': (0.1571, (0.00497, -0.00002, 0.01951)),
+    'link1': (0.097, (0.00119, 0.0, 0.02441)),
+    'link2': (0.2203, (0.10486, -0.00717, -0.00018)),
+    'link3': (0.1714, (0.0, 0.1226, -0.0046)),
+    'link4': (0.0792, (0.00948, 0.04356, 0.00018)),
+    'link5': (0.002, (0.0, 0.0, -0.00191)),
+    'end_effector': (0.0868, (0.00626, 0.00312, 0.02059)),
+    'right_finger': (0.0205, (0.00041, -0.0257, -0.02025)),
+    'left_finger': (0.016, (-0.00042, -0.03151, -0.01985)),
+}
 
 def read_stl(path):
     raw = open(path, 'rb').read()
@@ -95,7 +114,6 @@ def decimate(tri, voxel_m):
 
 URDF_EDITS = [  # (old, new) — each must occur EXACTLY once in the CRLF-normalised export
     ('<robot\n  name="5dof_assembly_urdf2">', '<robot\n  name="v1_studio">'),
-    ('xyz="0.006294 0.00047303 0.014636"', 'xyz="0.006294 0.00047303 0.020636"'),
     ('xyz="0 0 0.0442"', 'xyz="0 0 0.0502"'),
     # joint1
     ('rpy="0 0 -1.5708" />\n    <parent\n      link="base_link" />\n    <child\n      link="link1" />\n    <axis\n      xyz="0 0 -1" />\n    <limit\n      lower="-1.57"\n      upper="1.57"',
@@ -121,14 +139,30 @@ HEADER = '''<!-- EduBotics in-repo copy of the V1 (5dof_assembly_urdf2, SolidWor
      from the export: (1) robot name -> v1_studio; (2) mesh paths -> ./meshes/X;
      (3) right-angle limits 1.57 -> 1.5708, 3.14 -> 3.1416, joint4 1.92 -> 1.9198 (110 deg,
      rounded INWARD); (4) base_link frame RE-ORIGINED to the base bottom (the table plane):
-     joint1 z 0.0442 -> 0.0502, base_link inertial z +0.006, every base_link mesh vertex +6 mm;
+     joint1 z 0.0442 -> 0.0502, every base_link mesh vertex +6 mm;
      (5) base_link mesh = Base_part.2.step (placed by the proven feature transform) + the
      exported joint-1 servo + top cover; the old Base_part-1 body and the adapter PCB are dropped. RL_joint/LF_joint are kept as
      exported (0 = closed, + = open) - no axis flip; LF <mimic> multiplier -1 -> -0.947368 (-18/19: the
-     18T/19T claw gears, pivots 18.501 mm apart). Non-semantic: CRLF -> LF,
+     18T/19T claw gears, pivots 18.501 mm apart); (6) every link's mass and inertial origin = the CAD
+     weight calculation of 2026-12-14 (pending the owner's scale reading), the inertia tensors the
+     export's. Non-semantic: CRLF -> LF,
      this comment, meshes decimated by vertex clustering (mean representative: bounding boxes
      can only shrink). -->
 '''
+
+def set_inertials(t):
+    """Each link's inertial origin xyz and mass -> CAD_INERTIALS (assert-once per link; the tensor is kept)."""
+    for link, (mass, com) in CAD_INERTIALS.items():
+        head = f'<link\n    name="{link}">\n    <inertial>\n      <origin\n        xyz="'
+        mid = '"\n        rpy="0 0 0" />\n      <mass\n        value="'
+        assert t.count(head) == 1, (t.count(head), link)
+        start = t.index(head) + len(head)
+        stop = t.index('"', start)
+        assert t.startswith(mid, stop), link
+        end = t.index('"', stop + len(mid))
+        t = t[:start] + ' '.join(repr(v) for v in com) + mid + repr(mass) + t[end:]
+    assert t.count('<inertial>') == len(CAD_INERTIALS), t.count('<inertial>')
+    return t
 
 def build_urdf(src_text):
     t = src_text.replace('\r\n', '\n')
@@ -137,6 +171,7 @@ def build_urdf(src_text):
         t = t.replace(old, new)
     assert t.count(TWICE[0]) == 2, t.count(TWICE[0])
     t = t.replace(TWICE[0], TWICE[1])
+    t = set_inertials(t)
     assert t.count('package://5dof_assembly_urdf2/meshes/') == 18
     t = t.replace('package://5dof_assembly_urdf2/meshes/', './meshes/')
     head, rest = t.split('<robot', 1)

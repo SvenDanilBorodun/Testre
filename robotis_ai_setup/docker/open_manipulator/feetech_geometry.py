@@ -866,17 +866,19 @@ def _exact_glide(samples):
 # azimuth.
 #
 # These masses are the URDF's (public/v1-urdf/v1.urdf, held equal by
-# tests/test_feetech_tower_check.py); the tower check's droop above keeps the
-# contract's TOWER_DROOP_LINK_MASSES_V1, the masses its τ_AC and κ were measured
+# tests/test_feetech_tower_check.py), which are the CAD weight calculation's
+# (tools/build_v1_urdf_assets.py's CAD_INERTIALS), pending the owner's scale
+# reading (C0); the tower check's droop above keeps the contract's
+# TOWER_DROOP_LINK_MASSES_V1, the masses its τ_AC was computed and κ simulated
 # with. (guard frame 1..5, kg, CoM in that frame); frame 5 is link5 +
 # end_effector + both blades at the open claw (0.90), lumped — the claw moves
-# τ_2 by at most 0.005 N·m.
+# τ_2 by at most about 0.006 N·m.
 V1_LINK_MASSES = (
-    (1, 0.253097683962784, (0.0014217215445681, 3.24703152565498e-06, 0.0275743625548369)),
-    (2, 0.388301176905213, (0.12811481583066, -0.0115179757353191, -0.000207657247117798)),
-    (3, 0.317446031504148, (2.59027387794486e-06, 0.182679465418246, 0.00113446328979427)),
-    (4, 0.256065656080656, (0.0122049931515026, 0.0509912087404549, -2.39491178951612e-05)),
-    (5, 0.30701261006065406, (0.0015755841586445984, 0.002980658262625324, 0.022707471784525)),
+    (1, 0.097, (0.00119, 0.0, 0.02441)),
+    (2, 0.2203, (0.10486, -0.00717, -0.00018)),
+    (3, 0.1714, (0.0, 0.1226, -0.0046)),
+    (4, 0.0792, (0.00948, 0.04356, 0.00018)),
+    (5, 0.1253, (0.004347037145823276, 0.0015589367885822092, 0.02559146151983028)),
 )
 LIMP_FALL_THRESHOLD_NM = 0.15
 

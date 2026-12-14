@@ -12,6 +12,7 @@ pinned byte-for-byte to the generator's output (``v1_urdf_assets.sha256``).
 
 from __future__ import annotations
 
+import ast
 import hashlib
 import math
 import random
@@ -140,6 +141,45 @@ def test_shipped_v1_assets_match_the_generator_checksums():
     for digest, rel in lines:
         got = hashlib.sha256((_ASSET / rel).read_bytes()).hexdigest()
         assert got == digest, f'{rel} differs from the generator output'
+
+
+def _cad_inertials():
+    """``CAD_INERTIALS`` of ``tools/build_v1_urdf_assets.py``, read as a literal."""
+    source = (_ASSET.parents[3] / 'tools' / 'build_v1_urdf_assets.py').read_text(encoding='utf-8')
+    tables = [node.value for node in ast.parse(source).body if isinstance(node, ast.Assign)
+              and [getattr(t, 'id', None) for t in node.targets] == ['CAD_INERTIALS']]
+    assert len(tables) == 1
+    return ast.literal_eval(tables[0])
+
+
+def test_the_cad_table_weighs_what_the_calculation_weighs():
+    """The table's totals are the CAD weight calculation's own, the numbers the
+    owner's scale reading (C0) checks: links 1–5 693.3 g and the whole arm
+    850.3 g (705.3 g and 862.3 g as modelled, less the 12.0 g of the 20 × 20
+    profile at 126 mm), to the table's rounding. A row that moves no gravity
+    torque (the base, link1) is held here."""
+    table = _cad_inertials()
+    moving = sum(table[name][0] for name in table if name != 'base_link')
+    assert moving == pytest.approx(0.6933, abs=0.0005)
+    assert moving + table['base_link'][0] == pytest.approx(0.8503, abs=0.0005)
+
+
+def test_every_shipped_inertial_is_the_generators_cad_table():
+    """Every link's ``<mass>`` and inertial ``<origin>`` in the shipped URDF is
+    the generator's ``CAD_INERTIALS`` to the last digit, and that table names
+    every link: the CAD weight calculation, pending the owner's scale reading
+    (C0). A corrected reading is one edit of the table and a re-run of the
+    generator; an edit without the re-run fails here."""
+    table = _cad_inertials()
+    shipped = {}
+    for link in ET.parse(_URDF).getroot().findall('link'):
+        inertial = link.find('inertial')
+        assert inertial is not None, link.get('name')
+        shipped[link.get('name')] = (
+            float(inertial.find('mass').get('value')),
+            tuple(float(v) for v in inertial.find('origin').get('xyz').split()))
+        assert inertial.find('origin').get('rpy') == '0 0 0', link.get('name')
+    assert shipped == {name: (mass, tuple(com)) for name, (mass, com) in table.items()}
 
 
 def test_the_end_effector_is_fixed_to_link5_at_zero_offset():

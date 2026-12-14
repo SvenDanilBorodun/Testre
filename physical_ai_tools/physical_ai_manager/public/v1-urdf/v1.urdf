@@ -8,11 +8,13 @@
      from the export: (1) robot name -> v1_studio; (2) mesh paths -> ./meshes/X;
      (3) right-angle limits 1.57 -> 1.5708, 3.14 -> 3.1416, joint4 1.92 -> 1.9198 (110 deg,
      rounded INWARD); (4) base_link frame RE-ORIGINED to the base bottom (the table plane):
-     joint1 z 0.0442 -> 0.0502, base_link inertial z +0.006, every base_link mesh vertex +6 mm;
+     joint1 z 0.0442 -> 0.0502, every base_link mesh vertex +6 mm;
      (5) base_link mesh = Base_part.2.step (placed by the proven feature transform) + the
      exported joint-1 servo + top cover; the old Base_part-1 body and the adapter PCB are dropped. RL_joint/LF_joint are kept as
      exported (0 = closed, + = open) - no axis flip; LF <mimic> multiplier -1 -> -0.947368 (-18/19: the
-     18T/19T claw gears, pivots 18.501 mm apart). Non-semantic: CRLF -> LF,
+     18T/19T claw gears, pivots 18.501 mm apart); (6) every link's mass and inertial origin = the CAD
+     weight calculation of 2026-12-14 (pending the owner's scale reading), the inertia tensors the
+     export's. Non-semantic: CRLF -> LF,
      this comment, meshes decimated by vertex clustering (mean representative: bounding boxes
      can only shrink). -->
 <robot
@@ -21,10 +23,10 @@
     name="base_link">
     <inertial>
       <origin
-        xyz="0.006294 0.00047303 0.020636"
+        xyz="0.00497 -2e-05 0.01951"
         rpy="0 0 0" />
       <mass
-        value="0.44512" />
+        value="0.1571" />
       <inertia
         ixx="0.00045421"
         ixy="-1.0237E-08"
@@ -61,10 +63,10 @@
     name="link1">
     <inertial>
       <origin
-        xyz="0.0014217215445681 3.24703152565498E-06 0.0275743625548369"
+        xyz="0.00119 0.0 0.02441"
         rpy="0 0 0" />
       <mass
-        value="0.253097683962784" />
+        value="0.097" />
       <inertia
         ixx="5.37596457006806E-05"
         ixy="1.15634872323792E-08"
@@ -119,10 +121,10 @@
     name="link2">
     <inertial>
       <origin
-        xyz="0.12811481583066 -0.0115179757353191 -0.000207657247117798"
+        xyz="0.10486 -0.00717 -0.00018"
         rpy="0 0 0" />
       <mass
-        value="0.388301176905213" />
+        value="0.2203" />
       <inertia
         ixx="9.43575020400644E-05"
         ixy="-1.07729891303799E-06"
@@ -177,10 +179,10 @@
     name="link3">
     <inertial>
       <origin
-        xyz="2.59027387794486E-06 0.182679465418246 0.00113446328979427"
+        xyz="0.0 0.1226 -0.0046"
         rpy="0 0 0" />
       <mass
-        value="0.317446031504148" />
+        value="0.1714" />
       <inertia
         ixx="0.000124959367220273"
         ixy="1.01572860248352E-08"
@@ -235,10 +237,10 @@
     name="link4">
     <inertial>
       <origin
-        xyz="0.0122049931515026 0.0509912087404549 -2.39491178951612E-05"
+        xyz="0.00948 0.04356 0.00018"
         rpy="0 0 0" />
       <mass
-        value="0.256065656080656" />
+        value="0.0792" />
       <inertia
         ixx="3.5759321999787E-05"
         ixy="-1.14920461583235E-06"
@@ -293,10 +295,10 @@
     name="link5">
     <inertial>
       <origin
-        xyz="1.8846035843012E-12 -1.03583808197527E-13 -0.00160250004395546"
+        xyz="0.0 0.0 -0.00191"
         rpy="0 0 0" />
       <mass
-        value="0.00204505697080943" />
+        value="0.002" />
       <inertia
         ixx="4.67240251871523E-08"
         ixy="2.88093762370086E-19"
@@ -351,10 +353,10 @@
     name="end_effector">
     <inertial>
       <origin
-        xyz="0.00184860226621941 0.00368702821555023 0.0202927886121953"
+        xyz="0.00626 0.00312 0.02059"
         rpy="0 0 0" />
       <mass
-        value="0.263353692767682" />
+        value="0.0868" />
       <inertia
         ixx="5.65396011394828E-05"
         ixy="-6.51264509757904E-07"
@@ -404,10 +406,10 @@
     name="right_finger">
     <inertial>
       <origin
-        xyz="0.000838903337830432 -0.0264169117256445 -0.0204614636367219"
+        xyz="0.00041 -0.0257 -0.02025"
         rpy="0 0 0" />
       <mass
-        value="0.022872799734015" />
+        value="0.0205" />
       <inertia
         ixx="4.63473069895793E-06"
         ixy="-3.6168580053677E-07"
@@ -462,10 +464,10 @@
     name="left_finger">
     <inertial>
       <origin
-        xyz="-0.000918131929390387 -0.032329037642727 -0.0198434283313065"
+        xyz="-0.00042 -0.03151 -0.01985"
         rpy="0 0 0" />
       <mass
-        value="0.0187410605881476" />
+        value="0.016" />
       <inertia
         ixx="4.49456158750242E-06"
         ixy="3.68689376245847E-07"

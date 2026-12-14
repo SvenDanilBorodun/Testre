@@ -2337,20 +2337,23 @@
     "robotis_ai_setup/pi_agent/identify_arm.py",
     "robotis_ai_setup/tests/test_retired_robot_types.py"
    ],
-   "mentions": [],
+   "mentions": [
+    "physical_ai_tools/physical_ai_server/physical_ai_server/workflow/arm_cells.py",
+    "tools/export_arm_cells.py"
+   ],
    "lines": [
     "8e119e5385efa159",
     "0b2b79b59495237e",
     "b10bcf99c9d4d852",
     "d89f761cc97e4709",
     "ce421a972870e123",
-    "32d5b9a402314a87",
-    "e88ef650d5b2be9b",
+    "b9b03dcd92d94d66",
+    "4bce15b801c3aec9",
     "4f2b5ddfce9abc34",
     "67c66f80023534c8",
     "1f32a3207b8aa232",
     "26dd098bec4d4692",
-    "be3c6c25b724ebc2",
+    "57c2a75a34c0aab7",
     "fa973fac06b3e08e",
     "688550e0e8db8d39",
     "a0d02c502b4cdce1",
@@ -2369,7 +2372,7 @@
     "121fd27bfbee3e10",
     "02d30ac7353f6007",
     "3993859b22f285cf",
-    "2c12510a47d8852e",
+    "32a0acedfc8d416d",
     "e8f8b64e664c7906",
     "443168272215ebc7",
     "59bbc042087d3833",
@@ -2803,6 +2806,14 @@
     ".claude/rules/rule-6-ci-cd-pipeline.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
     ".claude/rules/studio-mode-arbiter.md: mentions added ['native/engine/compat_ros/rclpy/executors.py']",
     "CLAUDE.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "V1 masses from the CAD weight calculation (pending the C0 scale reading): HOME holding load and fall torques re-quoted, the CAD_INERTIALS table and its tests named, the contract droop constants' provenance corrected (computed/simulated, not measured)",
+   "changes": [
+    ".claude/rules/v1-studio-feetech.md: mentions added ['physical_ai_tools/physical_ai_server/physical_ai_server/workflow/arm_cells.py', 'tools/export_arm_cells.py']",
+    ".claude/rules/v1-studio-feetech.md: 4 line(s) removed or changed, 4 added or changed (see git diff)"
    ]
   }
  ]

@@ -6,6 +6,12 @@ For future sessions: do not stack new dated release narratives into `CLAUDE.md` 
 
 ## Dated stories (post-rewrite, newest-first)
 
+### 2026-12-14: the V1's masses from the CAD weight calculation (prepared, merged after the C0 scale reading)
+
+- **Why.** The shipped URDF's inertials were the SolidWorks export's: 1.52 kg of moving arm, every servo counted at about 235 g (a steel density; the STS3215 weighs 55 g, the STS3250 74.5 g). The driver's limp-fall direction read them, so D49's HOME read +0.934 N m on joint 2 and D49 (4) accepted a holding load of about 141 % of the elbow servo's rating. A read-only weight calculation on the Fusion 360 assembly (volumes, the printed parts re-sliced with the owner's profile, datasheet servo and profile masses, cable and fastener allowances; its document `V1-WEIGHT.md` in the native-app plan folder) put the moving arm at 0.705 kg, and 0.693 kg with the forearm's 20 × 20 profile at 126 mm, because the modelled 150 mm runs into the elbow servo.
+- **What.** `tools/build_v1_urdf_assets.py::CAD_INERTIALS` is now the one table of every link's mass and centre of mass; the generator writes it into the URDF (the inertia tensors stay the export's, the base's old z edit goes, the meshes are byte for byte as before), and `feetech_geometry.V1_LINK_MASSES` is the URDF's lump as before. HOME now reads +0.244 N m (still forward), standing `(0, π/2, 0, 0, 0)` +0.146 (forward → `unknown`), and joint 3 holds HOME with about 0.81 N m (about 51 % of rated). Prepared and verified on `feat/v1-cad-masses`; it merges only after the owner's scale reading (C0) confirms or corrects the numbers.
+- **What it deliberately leaves.** The contract's link masses and the droop constants of both tower guards: τ_AC is computed from those masses (reproduced), κ and the design envelope come from a Monte Carlo built on them, and a probe that moved only the masses and τ_AC moved pinned guard results both ways (two refused grasp legs passed). Moving them needs that Monte Carlo re-run, a contract-hash change and the owner (`docs/KNOWN-ISSUES.md`).
+
 ### 2026-12-13: CLAUDE.md split into a root file and path-scoped rules
 
 - **Why.** `CLAUDE.md` had grown to 741,896 bytes (about 300,000 tokens). Claude Code loads it into every session and every subagent (Explore, Plan and web-fetch excepted) and carries it through every step, which made it the largest single cost of the owner's weekly usage.

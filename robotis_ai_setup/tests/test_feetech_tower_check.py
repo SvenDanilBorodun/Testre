@@ -432,14 +432,15 @@ def _mul(a, b):
 
 class WhereALimpArmFalls(unittest.TestCase):
     """``limp_fall_direction``: τ_2 from the URDF's masses at the live pose; ``forward`` from +0.15 N·m, ``back``
-    from −0.15 N·m, else ``unknown`` (52 §6)."""
+    from −0.15 N·m, else ``unknown`` (52 §6). The torques are the CAD weight calculation's masses, pending the
+    owner's scale reading (C0); standing reads +0.146, inside the threshold band."""
 
     POSES = {
-        "D49's HOME": ((0.0, 0.64, 0.64, 0.0, 0.0), 0.934, 'forward'),
-        'the observation pose': ((0.0, 0.10, 2.20, -1.61, 0.0), -2.350, 'back'),
-        "today's former HOME": ((0.0, 0.64, 1.48, 0.90, 0.0), -0.182, 'back'),
-        'standing': ((0.0, 1.5708, 0.0, 0.0, 0.0), 0.356, 'forward'),
-        'lying forward': ((0.0, 2.6, 0.3, 0.0, 0.0), 0.287, 'forward'),
+        "D49's HOME": ((0.0, 0.64, 0.64, 0.0, 0.0), 0.244, 'forward'),
+        'the observation pose': ((0.0, 0.10, 2.20, -1.61, 0.0), -0.982, 'back'),
+        "today's former HOME": ((0.0, 0.64, 1.48, 0.90, 0.0), -0.165, 'back'),
+        'standing': ((0.0, 1.5708, 0.0, 0.0, 0.0), 0.146, 'unknown'),
+        'lying forward': ((0.0, 2.6, 0.3, 0.0, 0.0), 0.227, 'forward'),
     }
 
     def test_the_known_poses(self):
@@ -447,20 +448,23 @@ class WhereALimpArmFalls(unittest.TestCase):
         fall = _api('limp_fall_direction')
         for name, (q, tau2, direction) in self.POSES.items():
             with self.subTest(pose=name):
-                self.assertAlmostEqual(torques(q)[0], tau2, delta=0.01)
+                self.assertAlmostEqual(torques(q)[0], tau2, delta=0.001)
                 self.assertEqual(fall(q), direction)
 
     def test_the_threshold_is_0_15_n_m_either_way(self):
         torques = _api('limp_gravity_torques')
         fall = _api('limp_fall_direction')
         self.assertEqual(_api('LIMP_FALL_THRESHOLD_NM'), 0.15)
-        # joint 2 on its back stop, joint 3 swept: τ_2 crosses zero between 0.35 and 0.70 rad (52 §6.1)
-        for q3 in [i / 200 for i in range(70, 141)]:
-            q = (0.0, 0.0, q3, 0.0, 0.0)
+        # joint 2 at HOME's 0.64, joint 3 swept from HOME's 0.64 to 1.80 rad: τ_2 falls from +0.244 through both
+        # thresholds (+0.15 near 1.11 rad, −0.15 near 1.67 rad)
+        seen = set()
+        for q3 in [i / 100 for i in range(64, 181)]:
+            q = (0.0, 0.64, q3, 0.0, 0.0)
             tau2 = torques(q)[0]
             expected = 'forward' if tau2 >= 0.15 else 'back' if tau2 <= -0.15 else 'unknown'
             self.assertEqual(fall(q), expected, q3)
-        self.assertIn('unknown', [fall((0.0, 0.0, i / 200, 0.0, 0.0)) for i in range(70, 141)])
+            seen.add(expected)
+        self.assertEqual(seen, {'forward', 'unknown', 'back'})
 
     def test_an_unreadable_pose_is_unknown(self):
         fall = _api('limp_fall_direction')
@@ -473,9 +477,9 @@ class WhereALimpArmFalls(unittest.TestCase):
         self.assertEqual([row[0] for row in table], [1, 2, 3, 4, 5])
         for (f, m, c), (ef, em, ec) in zip(table, expected):
             self.assertEqual(f, ef)
-            self.assertAlmostEqual(m, em, delta=1e-12)
+            self.assertAlmostEqual(m, em, delta=1e-12, msg=f'the URDF says ({ef}, {em!r}, {ec!r})')
             for a, b in zip(c, ec):
-                self.assertAlmostEqual(a, b, delta=1e-12)
+                self.assertAlmostEqual(a, b, delta=1e-12, msg=f'the URDF says ({ef}, {em!r}, {ec!r})')
 
 
 class _Clock:

@@ -100,8 +100,10 @@ nothing moves (the activation gate). Press „Roboter aktivieren" on the Startse
 glide to HOME `(0, 0.64, 0.64, 0, 0)` with the claw open 0.90 — since 2.41.0 the OMX's shape:
 the upper arm leaning back, forearm and claw pointing forward, level, the TCP 0.21 m above the
 table (owner decisions D46, D49; the upright `(0, 0.64, 1.48, 0.90, 0)` is gone). Joint 3 holds
-the level forearm at an estimated ~141 % of its rated torque, built without a bench test (D49 (4)):
-watch its load and temperature over a lesson (RG-H1). From this HOME a limp arm tips FORWARD.
+the level forearm at about 0.81 N m, ~51 % of its rated torque, built without a bench test (D49 (4);
+from the CAD weight calculation, pending the C0 scale reading — the export's masses said ~141 %):
+watch its load and temperature over a lesson (RG-H1). From this HOME a limp arm tips FORWARD
+(+0.244 N m on joint 2, 1.6 times the 0.15 N m threshold, same source).
 
 - The glide is REFUSED (arm stays torqued where it is, German `[FEHLER]`) when the straight
   joint-space line would drive a link under the table; about 29 of 1200 sampled limp-collapse

@@ -62,7 +62,7 @@ _Editor UI 2/2: interpolated twins, server-pushed fields, variable names, SAVE/R
 
 ### Motion, IK, floors
 
-- **Every cloud writer of `workflows.blockly_json` goes through `utils/blocklyPayload.js`'s SAVE allowlist, enumerated by a source-level fence in `blocklyPayload.test.js`**: `WorkshopPage::runSave`'s create and update (behind `saveWorkflowNow`; its code branch builds only `{"edubotics-destinations": …}` or `{}` and passes the same slimming) plus `WorkflowTemplatesPage.publishClassroomTemplate`. The RUN allowlist is deliberately narrower (`workspaceComments` and `edubotics-destinations` are the two differences), so the two are separate exports and `RunControls.runPayload.test.jsx` pins the RUN payload's exact key set.
+- **Every cloud writer of `workflows.blockly_json` goes through `utils/blocklyPayload.js`'s SAVE allowlist, enumerated by a source-level fence in `blocklyPayload.test.js`**: `WorkshopPage::runSave`'s create and update (behind `saveWorkflowNow`; its code branch builds only `{"edubotics-destinations": …}` or `{}` and passes the same slimming) plus `WorkflowTemplatesPage::handlePublish`. The RUN allowlist is deliberately narrower (`workspaceComments` and `edubotics-destinations` are the two differences), so the two are separate exports and `RunControls.runPayload.test.jsx` pins the RUN payload's exact key set.
 
 ### Editor UI invariants (React)
 

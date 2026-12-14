@@ -1,0 +1,203 @@
+{
+ "schema": "edubotics-shim-callers/1",
+ "roots": {
+  "physical_ai_tools/physical_ai_server/physical_ai_server/communication/communicator.py": {
+   "calls": 38,
+   "names": {
+    "Logger.error": 3,
+    "Logger.info": 10,
+    "Logger.warning": 1,
+    "Node.create_publisher": 3,
+    "Node.create_service": 1,
+    "Node.destroy_publisher": 2,
+    "Node.destroy_service": 1,
+    "Node.get_logger": 14,
+    "Publisher.publish": 1,
+    "QoSProfile.__init__": 2
+   }
+  },
+  "physical_ai_tools/physical_ai_server/physical_ai_server/communication/multi_subscriber.py": {
+   "calls": 15,
+   "names": {
+    "Logger.debug": 2,
+    "Logger.info": 3,
+    "Logger.warn": 1,
+    "Node.create_subscription": 1,
+    "Node.destroy_subscription": 1,
+    "Node.get_logger": 6,
+    "QoSProfile.__init__": 1
+   }
+  },
+  "physical_ai_tools/physical_ai_server/physical_ai_server/daten/node_service.py": {
+   "calls": 9,
+   "names": {
+    "CallbackGroup.__init__": 2,
+    "Logger.info": 1,
+    "Node.create_publisher": 1,
+    "Node.create_service": 1,
+    "Node.create_timer": 1,
+    "Node.get_logger": 1,
+    "Publisher.publish": 1,
+    "QoSProfile.__init__": 1
+   }
+  },
+  "physical_ai_tools/physical_ai_server/physical_ai_server/physical_ai_server.py": {
+   "calls": 468,
+   "names": {
+    "CallbackGroup.__init__": 14,
+    "Client.call_async": 1,
+    "Client.wait_for_service": 1,
+    "Clock.now": 3,
+    "Duration.__init__": 1,
+    "Executor.__init__": 2,
+    "Executor.add_node": 2,
+    "Executor.shutdown": 1,
+    "Executor.spin": 1,
+    "Future.done": 2,
+    "Future.result": 1,
+    "Logger.error": 67,
+    "Logger.fatal": 1,
+    "Logger.info": 46,
+    "Logger.warning": 68,
+    "Node.__init__": 1,
+    "Node.create_client": 1,
+    "Node.create_publisher": 15,
+    "Node.create_service": 2,
+    "Node.create_timer": 16,
+    "Node.destroy_node": 2,
+    "Node.destroy_timer": 9,
+    "Node.get_clock": 3,
+    "Node.get_logger": 183,
+    "Node.get_parameter": 1,
+    "Node.has_parameter": 1,
+    "Publisher.publish": 10,
+    "QoSProfile.__init__": 7,
+    "Time.to_msg": 2,
+    "rclpy.create_node": 1,
+    "rclpy.init": 1,
+    "rclpy.ok": 1,
+    "rclpy.try_shutdown": 1
+   }
+  },
+  "physical_ai_tools/physical_ai_server/physical_ai_server/safety/collision_monitor.py": {
+   "calls": 94,
+   "names": {
+    "CallbackGroup.__init__": 1,
+    "Client.call_async": 2,
+    "Client.wait_for_service": 2,
+    "Future.result": 1,
+    "Logger.error": 14,
+    "Logger.info": 7,
+    "Logger.warning": 11,
+    "Node.create_client": 2,
+    "Node.create_publisher": 3,
+    "Node.create_subscription": 3,
+    "Node.create_timer": 4,
+    "Node.get_logger": 32,
+    "Publisher.publish": 7,
+    "QoSProfile.__init__": 1,
+    "Timer.cancel": 4
+   }
+  },
+  "physical_ai_tools/physical_ai_server/physical_ai_server/timer/timer_manager.py": {
+   "calls": 1,
+   "names": {
+    "Node.create_timer": 1
+   }
+  },
+  "physical_ai_tools/physical_ai_server/physical_ai_server/utils/parameter_utils.py": {
+   "calls": 11,
+   "names": {
+    "Logger.debug": 1,
+    "Logger.error": 1,
+    "Logger.info": 1,
+    "Logger.warn": 1,
+    "Node.declare_parameter": 1,
+    "Node.get_logger": 4,
+    "Node.get_parameter": 1,
+    "Node.has_parameter": 1
+   }
+  },
+  "physical_ai_tools/physical_ai_server/physical_ai_server/workflow/studio_camera.py": {
+   "calls": 10,
+   "names": {
+    "Logger.error": 1,
+    "Node.create_subscription": 3,
+    "Node.destroy_node": 2,
+    "Node.destroy_subscription": 1,
+    "Node.get_logger": 1,
+    "QoSProfile.__init__": 2
+   }
+  },
+  "robotis_ai_setup/docker/open_manipulator/activation_agent.py": {
+   "calls": 51,
+   "names": {
+    "CallbackGroup.__init__": 1,
+    "Executor.__init__": 1,
+    "Executor.add_node": 1,
+    "Executor.spin": 1,
+    "Future.done": 2,
+    "Future.result": 1,
+    "Logger.error": 4,
+    "Logger.info": 6,
+    "Logger.warning": 3,
+    "Node.__init__": 1,
+    "Node.create_client": 1,
+    "Node.create_publisher": 3,
+    "Node.create_service": 1,
+    "Node.create_subscription": 2,
+    "Node.create_timer": 1,
+    "Node.destroy_node": 1,
+    "Node.get_logger": 13,
+    "Publisher.publish": 3,
+    "QoSProfile.__init__": 3,
+    "rclpy.init": 1,
+    "rclpy.shutdown": 1
+   }
+  },
+  "robotis_ai_setup/docker/open_manipulator/camera_ingest_node.py": {
+   "calls": 35,
+   "names": {
+    "Clock.now": 1,
+    "Logger.info": 6,
+    "Logger.warn": 2,
+    "Node.__init__": 1,
+    "Node.create_publisher": 3,
+    "Node.create_timer": 1,
+    "Node.destroy_node": 2,
+    "Node.get_clock": 1,
+    "Node.get_logger": 8,
+    "Publisher.publish": 2,
+    "QoSProfile.__init__": 3,
+    "Time.to_msg": 1,
+    "rclpy.init": 1,
+    "rclpy.ok": 1,
+    "rclpy.shutdown": 1,
+    "rclpy.spin": 1
+   }
+  },
+  "robotis_ai_setup/docker/open_manipulator/feetech_arm_node.py": {
+   "calls": 81,
+   "names": {
+    "Clock.now": 1,
+    "Logger.error": 13,
+    "Logger.info": 6,
+    "Logger.warning": 12,
+    "Node.__init__": 1,
+    "Node.create_publisher": 2,
+    "Node.create_service": 4,
+    "Node.create_subscription": 1,
+    "Node.destroy_node": 1,
+    "Node.get_clock": 1,
+    "Node.get_logger": 31,
+    "Publisher.publish": 2,
+    "QoSProfile.__init__": 2,
+    "Time.to_msg": 1,
+    "rclpy.init": 1,
+    "rclpy.shutdown": 1,
+    "rclpy.spin": 1
+   }
+  }
+ },
+ "total": 813
+}

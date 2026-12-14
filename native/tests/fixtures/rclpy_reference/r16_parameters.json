@@ -1,0 +1,242 @@
+{
+ "image": {
+  "architecture": "amd64",
+  "id": "sha256:5efe0cc2caf63bf799ab0f12595098996cadfbc6a76bc463a65295a04c64308c",
+  "ref": "ghcr.io/svendanilborodun/physical-ai-server@sha256:5efe0cc2caf63bf799ab0f12595098996cadfbc6a76bc463a65295a04c64308c",
+  "repo_digests": [
+   "ghcr.io/svendanilborodun/physical-ai-server@sha256:5efe0cc2caf63bf799ab0f12595098996cadfbc6a76bc463a65295a04c64308c"
+  ]
+ },
+ "observations": {
+  "edges": {
+   "bool_list": [
+    "list",
+    "[True, False]"
+   ],
+   "exp_value": [
+    "float",
+    "1000.0"
+   ],
+   "float_value": [
+    "float",
+    "1.5"
+   ],
+   "hex_value": [
+    "int",
+    "16"
+   ],
+   "huge_value": [
+    "str",
+    "'1e400'"
+   ],
+   "inf_value": [
+    "float",
+    "inf"
+   ],
+   "int_list": [
+    "list",
+    "[1, 2]"
+   ],
+   "int_value": [
+    "int",
+    "7"
+   ],
+   "leading_zero_eight": [
+    "float",
+    "8.0"
+   ],
+   "nan_value": [
+    "float",
+    "nan"
+   ],
+   "nested.leaf": [
+    "int",
+    "3"
+   ],
+   "o_prefix": [
+    "str",
+    "'0o17'"
+   ],
+   "octal_value": [
+    "int",
+    "8"
+   ],
+   "overridden": [
+    "str",
+    "'second'"
+   ],
+   "plain_n": [
+    "bool",
+    "False"
+   ],
+   "plain_no": [
+    "bool",
+    "False"
+   ],
+   "plain_off": [
+    "bool",
+    "False"
+   ],
+   "plain_on": [
+    "bool",
+    "True"
+   ],
+   "plain_y": [
+    "bool",
+    "True"
+   ],
+   "plain_yes": [
+    "bool",
+    "True"
+   ],
+   "plus_value": [
+    "int",
+    "5"
+   ],
+   "quoted_yes": [
+    "str",
+    "'yes'"
+   ],
+   "single_quoted": [
+    "str",
+    "'on'"
+   ],
+   "str_list": [
+    "list",
+    "['a', 'b']"
+   ],
+   "tagged_str": [
+    "str",
+    "'5'"
+   ],
+   "title_true": [
+    "bool",
+    "True"
+   ],
+   "typed_bool_vs_int (default 1)": "InvalidParameterTypeException: Trying to set parameter 'typed_bool_vs_int' to 'True' of type 'BOOL', expecting type 'INTEGER': typed_bool_vs_int",
+   "typed_float_vs_int (default 3)": "InvalidParameterTypeException: Trying to set parameter 'typed_float_vs_int' to '1.5' of type 'DOUBLE', expecting type 'INTEGER': typed_float_vs_int",
+   "typed_int_vs_float (default 2.5)": "InvalidParameterTypeException: Trying to set parameter 'typed_int_vs_float' to '7' of type 'INTEGER', expecting type 'DOUBLE': typed_int_vs_float",
+   "typed_int_vs_int (default 3)": "returned 7",
+   "typed_int_vs_str (default 'text')": "InvalidParameterTypeException: Trying to set parameter 'typed_int_vs_str' to '7' of type 'INTEGER', expecting type 'STRING': typed_int_vs_str",
+   "typed_str_vs_bool (default False)": "InvalidParameterTypeException: Trying to set parameter 'typed_str_vs_bool' to 'abc' of type 'STRING', expecting type 'BOOL': typed_str_vs_bool",
+   "underscore_value": [
+    "str",
+    "'1_000'"
+   ],
+   "wildcard_only": [
+    "int",
+    "5"
+   ]
+  },
+  "files": [
+   "omx_f_config.yaml",
+   "v1_studio_config.yaml"
+  ],
+  "mixed_lists": {
+   "bool_then_int": "RCLError: failed to initialize rcl: Couldn't parse params file: '--params-file <file>'. Error: Sequence should be of same type. Value type 'integer' do not belong at line_num 3",
+   "int_then_double": "RCLError: failed to initialize rcl: Couldn't parse params file: '--params-file <file>'. Error: Sequence should be of same type. Value type 'double' do not belong at line_num 5",
+   "int_then_string": "RCLError: failed to initialize rcl: Couldn't parse params file: '--params-file <file>'. Error: Sequence should be of same type. Value type 'string' do not belong at line_num 4"
+  },
+  "robot_types": {
+   "omx_f": {
+    "joint_order": {
+     "joint_order.leader": [
+      "joint1",
+      "joint2",
+      "joint3",
+      "joint4",
+      "joint5",
+      "gripper_joint_1"
+     ]
+    },
+    "params": {
+     "camera_topic_list": [
+      "gripper:/gripper/image_raw/compressed",
+      "scene:/scene/image_raw/compressed"
+     ],
+     "joint_list": [
+      "leader"
+     ],
+     "joint_topic_list": [
+      "follower:/joint_states",
+      "leader:/leader/joint_trajectory"
+     ],
+     "observation_list": [
+      "gripper",
+      "scene",
+      "state"
+     ]
+    },
+    "types": {
+     "camera_topic_list": "list",
+     "joint_list": "list",
+     "joint_order.leader": "list",
+     "joint_topic_list": "list",
+     "observation_list": "list"
+    }
+   },
+   "v1_studio": {
+    "joint_order": {
+     "joint_order.leader": [
+      "joint1",
+      "joint2",
+      "joint3",
+      "joint4",
+      "joint5",
+      "RL_joint"
+     ]
+    },
+    "params": {
+     "camera_topic_list": [
+      "scene:/scene/image_raw/compressed"
+     ],
+     "joint_list": [
+      "leader"
+     ],
+     "joint_topic_list": [
+      "follower:/joint_states",
+      "leader:/leader/joint_trajectory"
+     ],
+     "observation_list": [
+      "scene",
+      "state"
+     ]
+    },
+    "types": {
+     "camera_topic_list": "list",
+     "joint_list": "list",
+     "joint_order.leader": "list",
+     "joint_topic_list": "list",
+     "observation_list": "list"
+    }
+   }
+  },
+  "undeclared_is_absent": true
+ },
+ "provenance": {
+  "dpkg_verify": {
+   "exit": 0,
+   "lines": []
+  },
+  "python": "3.12.3",
+  "ros_packages": [
+   "ros-jazzy-rcl 9.2.7-1noble.20250623.171853",
+   "ros-jazzy-rclpy 7.1.4-1noble.20250623.172252",
+   "ros-jazzy-rosbridge-server 2.4.2-1noble.20260126.202430",
+   "ros-jazzy-web-video-server 2.1.1-1noble.20260126.190945"
+  ],
+  "vendored_sha256": {
+   "callback_groups.py": "da1314ac295f427aa8191ae8a86425bbfe62e512fa3678d3d401375b369cf557",
+   "executors.py": "ea8ae986d2d3a76069f8085769ffd3feeab5f34d8ba7ed4f9de8af9cd045af7e",
+   "task.py": "7749870334f1ed148307b4c79558ca712fa60c89c433cb356342593f6442db12",
+   "waitable.py": "10fc380ccbb63e3e3635bdb993e81027c46a50646316fe7bb003724f9a933613"
+  }
+ },
+ "recorded_by": "native/tests/differential/record_reference.sh",
+ "recorded_on": {
+  "amd64_emulated": true,
+  "machine": "arm64",
+  "system": "Darwin"
+ },
+ "scenario": "r16_parameters"
+}

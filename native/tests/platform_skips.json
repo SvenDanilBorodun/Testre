@@ -20,7 +20,7 @@
         "test_a_keyboardinterrupt_in_the_waiting_thread_never_cuts_the_finalize"
       ],
       "reason": "sends its own process SIGINT with os.kill, which on Windows is TerminateProcess: the pytest worker dies with it and, under the emulation, the run then hangs; the native stop is the control channel's shutdown (compatibility-runtime rule R14), not a signal",
-      "closes_by": "C4-04"
+      "closes_by": "C5-08"
     },
     {
       "module": "test/test_daten_download_worker.py",

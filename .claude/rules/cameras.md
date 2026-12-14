@@ -40,6 +40,7 @@ paths:
   - "robotis_ai_setup/tests/test_scene_split_twin_lockstep.py"
 # Named in this rule but governed by another one: no load from these.
 mentions:
+  - "native/engine/compat_ros/rclpy/executors.py"
   - "physical_ai_tools/physical_ai_server/test/test_autocal_service.py"
 ---
 

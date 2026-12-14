@@ -95,7 +95,7 @@ jobs:
               files="$(git diff --name-only "$base" "$HEAD_SHA")"
               if grep -Eq '^(native/|physical_ai_tools/physical_ai_server/)' <<<"$files"; then windows=true; fi
               if grep -Eq '^(native/packaging/|\.github/scripts/python_locks\.sh$|\.github/scripts/uv-requirements\.)' <<<"$files"; then packaging=true; fi
-              if grep -Eq '^(native/engine/edubotics_runtime/|native/engine/compat_ros/|native/engine/edubotics_robot/rosbridge\.py$|native/tests/differential/)' <<<"$files"; then differential=true; fi
+              if grep -Eq '^(native/engine/edubotics_runtime/|native/engine/compat_ros/|native/engine/edubotics_robot/rosbridge\.py$|native/tests/differential/|native/tests/fixtures/rclpy_reference/|native/tests/test_differential\.py$|native/tests/test_reference_drift\.py$|native/engine/edubotics_idl/)' <<<"$files"; then differential=true; fi
               echo "$(grep -c . <<<"$files" || true) files changed since $base"
             fi
           fi

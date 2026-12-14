@@ -44,6 +44,10 @@ paths:
   - "robotis_ai_setup/tests/test_native_armlink_rail_stream.py"
   - "robotis_ai_setup/tests/test_record_r5_lockstep.py"
   - "robotis_ai_setup/tests/test_recording_stop_budget.py"
+# Named in this rule but governed by another one: no load from these.
+mentions:
+  - "native/engine/compat_ros/rclpy/executors.py"
+  - "native/engine/edubotics_runtime/context.py"
 ---
 
 # recording-session

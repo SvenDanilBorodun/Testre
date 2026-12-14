@@ -330,11 +330,21 @@ class TheChangesJobDecidesByTheMergeBase(unittest.TestCase):
     def test_packaging_and_differential(self):
         self.assertEqual(self._pr({".github/scripts/python_locks.sh": "1\n"})["packaging"], "true")
         self.assertEqual(self._pr({"native/packaging/python.pin": "1\n"})["packaging"], "true")
+        # Spec C Appendix 1 A6's paths, the fixtures among them, plus the re-check's own test, the differential
+        # judge and the engine's message build whose definitions r20 records (owner approved 2026-12-14, MAJOR-3).
         for path in ("native/engine/edubotics_runtime/x.py", "native/engine/compat_ros/x.py",
-                     "native/engine/edubotics_robot/rosbridge.py", "native/tests/differential/x.json"):
+                     "native/engine/edubotics_robot/rosbridge.py", "native/tests/differential/x.json",
+                     "native/tests/fixtures/rclpy_reference/r01_default_group.json",
+                     "native/tests/test_differential.py", "native/tests/test_reference_drift.py",
+                     "native/engine/edubotics_idl/build.py", "native/engine/edubotics_idl/std/std_msgs/msg/Bool.msg"):
             with self.subTest(path=path):
                 self.assertEqual(self._pr({path: "1\n"})["differential"], "true")
-        self.assertEqual(self._pr({"native/engine/edubotics_robot/other.py": "1\n"})["differential"], "false")
+        for path in ("native/engine/edubotics_robot/other.py", "native/tests/fixtures/shim_callers.json",
+                     "native/tests/fixtures/rclpy_reference_old/x.json", "native/tests/test_differential_more.py",
+                     "native/tests/test_reference_drift.pyc", "native/engine/edubotics_idl_extra/x.py",
+                     "native/engine/edubotics_idl.py", "native/tests/test_idl.py"):
+            with self.subTest(path=path):
+                self.assertEqual(self._pr({path: "1\n"})["differential"], "false")
 
     def test_a_push_diffs_against_its_before(self):
         head = self._commit({"docs/y.md": "1\n"}, parent=self.base)

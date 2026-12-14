@@ -91,10 +91,8 @@ OVERFLOW_ANY_WIDTH = {
 LONG_IS_32_BITS = ctypes.sizeof(ctypes.c_long) == 4
 # Definitions whose text moved on after the reference image was built: type key -> why (none today).
 CHANGED_SINCE_REFERENCE: dict[str, str] = {}
-# Appendix 1 A6's reference: the released 2.41.11 amd64 server image. Held here until C4-04's REFERENCE_IMAGE and
-# record_reference.sh take r20 over.
-CANONICAL_REFERENCE = ("ghcr.io/svendanilborodun/physical-ai-server"
-                       "@sha256:5efe0cc2caf63bf799ab0f12595098996cadfbc6a76bc463a65295a04c64308c")
+# Appendix 1 A6's reference image by digest, one line for every recording (C4-04's record_reference.sh records r20 too).
+CANONICAL_REFERENCE = (SCENARIOS.parent / "REFERENCE_IMAGE").read_text(encoding="utf-8").strip()
 CHILD_TIMEOUT_S = 120   # a child measured 0.1 s on a workstation: far above twice any runner's worst case
 BUILD_DELAY_S = 0.2     # far longer than eight threads take to leave a barrier, even on a loaded runner
 
@@ -456,7 +454,7 @@ def test_a_type_first_used_from_many_threads_is_one_class(monkeypatch):
 @pytest.mark.stack
 def test_every_shim_package_serves_its_definitions_and_nothing_else():
     shims = sorted(p.name for p in COMPAT.iterdir() if (p / "__init__.py").is_file())
-    assert shims == sorted(SHIM_PACKAGES)
+    assert shims == sorted([*SHIM_PACKAGES, "rclpy"])   # rclpy: C4-04's runtime under rclpy's name
     child = ("import json, sys\n"
              "sys.path[:0] = sys.argv[1:3]\n"
              "import importlib\n"

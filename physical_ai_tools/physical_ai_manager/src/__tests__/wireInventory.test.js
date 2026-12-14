@@ -11,7 +11,8 @@
 // robot serves, with its types, and holds it to `served` in the same file, and asserts that served equals used up to
 // the manifest's named exceptions, name for name and type for type: ONE truth, checked from both sides. A
 // subscription whose type differs from the one the robot serves its topic with is refused by rosbridge
-// (TypeConflictException, logged on the robot, never sent to the page) and the page hears nothing.
+// (TypeConflictException, logged on the robot, never sent to the page) when it is the topic's first rosbridge
+// subscription, and the page hears nothing; after another subscription with the served type it is only logged.
 //
 // Read with a real parser and scope analyser, never a scanner: eslint's own Linter parses every non-test module
 // with espree and analyses it with eslint-scope (eslint is a direct devDependency, so nothing new is installed).
@@ -36,7 +37,9 @@
 //     `lazy(() => import(…))`;
 //   * ROSLIB reached other than as the default import of 'roslib' constructed as `new ROSLIB.X(…)`, and any
 //     roslib operation the inventory does not read (ROS_OPERATIONS: a raw `callOnConnection`, the rosapi
-//     helpers, `ros.Topic(…)`, a `.constructor`), on whatever object.
+//     helpers, `ros.Topic(…)`, a `.constructor`, the `.socket`), on whatever object;
+//   * outside utils/rosConnectionManager.js, a `WebSocket` and an object literal whose `op` is one of rosbridge's;
+//   * a code file under src this reader does not parse (.mjs, .cjs, .ts, .tsx, .mts, .cts): Vite builds them too.
 // Six positions carry a value the robot answers at run time; each is named in RUNTIME_SITES, resolved to what
 // it can carry (the robot's camera list, the manifest's `camera_topics`, which the Python half derives from the
 // server's config; or the calibration preview's constant), and met exactly once. Each hop from the robot's
@@ -58,6 +61,7 @@
 // the hook's own `enabled` and `url`); a raw Topic or Service carries only the keys ENDPOINT_KEYS allows.
 
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import * as espree from 'espree';
 import { Linter } from 'eslint';
@@ -98,7 +102,15 @@ const ROS_OPERATIONS = new Set(['authenticate', 'sendEncodedMessage', 'callOnCon
   'getActionServers', 'getTopics', 'getTopicsForType', 'getServices', 'getServicesForType', 'getServiceRequestDetails',
   'getServiceResponseDetails', 'getNodes', 'getNodeDetails', 'getParams', 'getTopicType', 'getServiceType',
   'getMessageDetails', 'decodeTypeDefs', 'getTopicsAndRawTypes', 'Param', 'Service', 'Topic', 'ActionClient',
-  'SimpleActionServer', 'TFClient', 'constructor']);
+  'SimpleActionServer', 'TFClient', 'constructor', 'socket']);
+// The one module that may hold a socket and write a rosbridge op itself.
+const CONNECTION_MANAGER = 'utils/rosConnectionManager.js';
+// Every op rosbridge 2.4.2 registers (rosbridge_library/capabilities) and the two roslib 1.4.1 sends on its own.
+const ROSBRIDGE_OPS = new Set(['subscribe', 'unsubscribe', 'publish', 'advertise', 'unadvertise', 'call_service',
+  'service_response', 'advertise_service', 'unadvertise_service', 'send_action_goal', 'cancel_action_goal',
+  'action_feedback', 'action_result', 'advertise_action', 'unadvertise_action', 'fragment', 'auth', 'set_level']);
+// Code files Vite builds that this reader does not parse: each fails, never goes unread.
+const UNREAD_CODE = /\.(mjs|cjs|ts|tsx|mts|cts)$/;
 const MEMBER_BY_MEMBER = 'a ref holding a function with a ROS-name parameter read other than member by member';
 
 const bare = (t) => (t.endsWith('/compressed') ? t.slice(0, -'/compressed'.length) : t);
@@ -159,10 +171,12 @@ function sourceFiles(dir, root = dir) {
     if (entry.isDirectory()) {
       return entry.name === '__tests__' || entry.name === '__mocks__' ? [] : sourceFiles(full, root);
     }
+    const rel = path.relative(root, full).split(path.sep).join('/');
+    if (UNREAD_CODE.test(entry.name)) throw new Refusal(`${rel}: a code file this inventory does not parse`);
     if (!/\.(js|jsx)$/.test(entry.name) || /\.(test|spec)\.jsx?$/.test(entry.name) || entry.name === 'setupTests.js') {
       return [];
     }
-    return [[path.relative(root, full).split(path.sep).join('/'), fs.readFileSync(full, 'utf8')]];
+    return [[rel, fs.readFileSync(full, 'utf8')]];
   });
 }
 
@@ -786,6 +800,17 @@ function analyse(files, { runtimeSites = [], cameraTopics = [] } = {}) {
       if (!n.computed && n.object.type === 'Identifier' && roslib.has(variableOf(mod, n.object))) return;
       refuse(mod, n, 'a roslib operation the inventory does not read');
     });
+    if (mod.rel !== CONNECTION_MANAGER) {
+      mod.nodes.forEach((n) => {
+        if ((n.type === 'Identifier' && n.name === 'WebSocket') || (n.type === 'Literal' && n.value === 'WebSocket')) {
+          refuse(mod, n, 'a WebSocket outside the connection manager');
+        }
+        const op = n.type === 'Property' && propName(n) === 'op' ? n.value : null;
+        const opText = op && (op.type === 'Literal' ? op.value
+          : (op.type === 'TemplateLiteral' && !op.expressions.length ? op.quasis[0].value.cooked : null));
+        if (ROSBRIDGE_OPS.has(opText)) refuse(mod, n, 'a rosbridge op written outside the connection manager');
+      });
+    }
     mod.ast.body.filter((n) => n.type === 'ImportDeclaration' && n.source.value === 'roslib').forEach((imp) => {
       if (imp.specifiers.length !== 1 || imp.specifiers[0].type !== 'ImportDefaultSpecifier') {
         refuse(mod, imp, 'roslib imported other than as its default');
@@ -1540,5 +1565,40 @@ export const z = () => [listen('/a', 'std_msgs/msg/Bool'), listen('/b')];
       + "export const z = () => [watch('/a', 'std_msgs/msg/Bool', O), watch('/b', 'std_msgs/msg/Empty', O)];\n";
     expect(analyse(new Map(Object.entries(withFactory(use))))).toMatchObject({
       typed: { '/a': 'std_msgs/msg/Bool', '/b': 'std_msgs/msg/Empty' }, factoryCalls: 2 });
+  });
+});
+
+describe('nothing reaches rosbridge unread', () => {
+  test.each(['mjs', 'cjs', 'ts', 'tsx', 'mts', 'cts'])('a .%s file under src fails the reader, never goes unread', (ext) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wire-inventory-'));
+    try {
+      fs.mkdirSync(path.join(dir, 'utils'));
+      fs.writeFileSync(path.join(dir, 'utils', 'ok.js'), 'export const a = 1;\n');
+      expect(sourceFiles(dir).map(([rel]) => rel)).toEqual(['utils/ok.js']);
+      fs.writeFileSync(path.join(dir, 'utils', `probe.${ext}`), 'export const b = 2;\n');
+      expect(() => sourceFiles(dir)).toThrow(`utils/probe.${ext}`);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test.each([
+    ['a socket of the connection', "export const z = (ros) => ros.socket.send('{}');\n", /roslib operation/],
+    ['a socket by a string key', "export const z = (ros) => ros['socket'].send('{}');\n", /roslib operation/],
+    ['a WebSocket made', "export const z = (url) => new WebSocket(url);\n", /WebSocket/],
+    ['a WebSocket reached through the window', "export const z = (url) => new window.WebSocket(url);\n", /WebSocket/],
+    ['a WebSocket handed on', 'export const W = WebSocket;\n', /WebSocket/],
+    ['a rosbridge op written out', "export const m = { op: 'subscribe', topic: '/heartbeat', type: 'x/msg/Y' };\n",
+      /rosbridge op/],
+    ['a rosbridge op by a template', 'export const m = { op: `call_service`, service: \'/x\' };\n', /rosbridge op/],
+    ['a rosbridge op by a computed key', "export const m = { ['op']: 'publish', topic: '/x' };\n", /rosbridge op/],
+  ])('%s is refused', (_, source, why) => {
+    expect(() => run({ 'Z.js': source })).toThrow(why);
+  });
+
+  test('the connection manager may hold a socket; an op of another protocol is no rosbridge op', () => {
+    expect(() => run({ 'utils/rosConnectionManager.js': "export const z = (url) => new WebSocket(url);\n"
+      + "export const m = { op: 'subscribe' };\n" })).not.toThrow();
+    expect(() => run({ 'Z.js': "export const m = { op: 'delete', dataset: 'd' };\n" })).not.toThrow();
   });
 });

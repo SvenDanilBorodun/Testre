@@ -903,7 +903,7 @@
     "74349a86023b92a0",
     "199c9fb00e4d2b2d",
     "2a94e32352801e9a",
-    "c6ea05d95efcae98",
+    "42fc70ed1087c7c7",
     "eaca53fc1f479b15",
     "73eb82a7b33ff749",
     "c84c60cbca413dbe",
@@ -1550,6 +1550,7 @@
     "native/engine/edubotics_sources.py",
     "physical_ai_tools/physical_ai_manager/src/hooks/useRosTopic.js",
     "physical_ai_tools/physical_ai_server/physical_ai_server/communication/communicator.py",
+    "physical_ai_tools/physical_ai_server/physical_ai_server/robot_profiles.py",
     "physical_ai_tools/physical_ai_server/test/test_chunk_engine_parity.py"
    ],
    "lines": [
@@ -1560,7 +1561,7 @@
     "2e2a4da9e7c6fd06",
     "8ae9c0fe74bdb906",
     "a3f166b5ae87459e",
-    "2411477d3db89f1d",
+    "d9e97b7620c1be6d",
     "6dd2619882b385e0",
     "e2e9edcc1556d565",
     "7786c20b410cca7e",
@@ -2837,6 +2838,15 @@
     ".claude/rules/ci-guardrails.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
     ".claude/rules/cloud-inference.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
     ".claude/rules/rule-6-manual-deploys.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "C4-02b fix round: rule-6 states when rosbridge refuses a wrong type, the run-time profile values, the fenced comparisons and the raw-socket refusals; react-app-core: both React fences fail on an unparsed code file",
+   "changes": [
+    ".claude/rules/react-app-core.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+    ".claude/rules/rule-6-ci-cd-pipeline.md: mentions added ['physical_ai_tools/physical_ai_server/physical_ai_server/robot_profiles.py']",
+    ".claude/rules/rule-6-ci-cd-pipeline.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
    ]
   }
  ]

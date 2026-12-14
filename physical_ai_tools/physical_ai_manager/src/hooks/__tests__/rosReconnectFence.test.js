@@ -24,6 +24,7 @@
 // hooks/__tests__/rosReconnect.test.jsx proves the behaviour.
 
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import * as espree from 'espree';
 import { describe, expect, it } from 'vitest';
@@ -49,6 +50,8 @@ function sourceFiles(dir) {
   return fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
     const full = path.join(dir, entry.name);
     if (entry.isDirectory()) return entry.name === '__tests__' ? [] : sourceFiles(full);
+    // Vite builds these too; this scan does not parse them, so one fails it instead of going unread.
+    if (/\.(mjs|cjs|ts|tsx|mts|cts)$/.test(entry.name)) throw new Error(`${full}: a code file this fence does not parse`);
     return /\.(js|jsx)$/.test(entry.name) && !/\.(test|spec)\.jsx?$/.test(entry.name) ? [full] : [];
   });
 }
@@ -208,6 +211,20 @@ function linkChecksBeforeSubscribing(source) {
 function makesTopic(source) {
   return roslibViolations(source).some((v) => /\.Topic$/.test(v));
 }
+
+describe('the fence reads every code file under src', () => {
+  it.each(['mjs', 'cjs', 'ts', 'tsx', 'mts', 'cts'])('a .%s file fails the scan, never goes unread', (ext) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'reconnect-fence-'));
+    try {
+      fs.writeFileSync(path.join(dir, 'ok.js'), 'export const a = 1;\n');
+      expect(sourceFiles(dir)).toEqual([path.join(dir, 'ok.js')]);
+      fs.writeFileSync(path.join(dir, `probe.${ext}`), 'export const b = 2;\n');
+      expect(() => sourceFiles(dir)).toThrow(`probe.${ext}`);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
 
 describe('a ROSLIB.Topic is made only by hooks/useRosTopic.js', () => {
   it('finds the roslib users (the scan is not empty)', () => {

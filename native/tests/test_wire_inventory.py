@@ -13,7 +13,9 @@ ci.yml's react-tests) derives what React USES, each name with the type it hands 
 for name and type for type, and ``test_the_react_half_runs_in_react_tests`` that React's half cannot silently
 disappear. A type is written ``pkg/msg/Name`` or ``pkg/srv/Name``, the form rosbridge compares a subscription's
 type with (``msg_class_type_repr``): a subscription whose type differs from the one its topic is established with
-is refused (``TypeConflictException``) and React hears nothing, without an error it is told of. A service's type is
+is refused (``TypeConflictException``) when it is the topic's first rosbridge subscription, and React hears nothing,
+without an error it is told of; after another subscription with the served type it is only logged (measured in the
+reference image). A service's type is
 held to the served one too, although rosbridge 2.4.2 never reads it (it converts a call with the served type): the
 declared type is a declaration that must be true, and the check already holds when a later rosbridge compares
 service types.
@@ -34,20 +36,25 @@ anywhere else fails here), and the topic of every ``create_publisher``, with the
 * ``camera_topics``, the camera list React reads at run time, is the config's ``camera_topic_list`` (the robot
   side's hops pinned here, React's in its half).
 
-A type is the class handed to ``create_publisher`` / ``create_subscription`` (``pkg/msg/…``) or
-``create_service`` / ``create_client`` (``pkg/srv/…``), resolved through the imports: a name bound once on its
-scope chain (the function's, every enclosing function's and the module's bindings) by
-``from <pkg>.<msg|srv> import <Name> [as <alias>]``, or ``<namespace>.<Name>`` read from the module's one
-``types.SimpleNamespace`` member of that name built from such an import; a table entry's type is its second
-element; a config publisher's is the class its pinned branch hands over. A name served twice carries one type, on
-the package, on the arm side and across both. The robot's own consumers, every ``create_subscription`` and
-``create_client`` of the package and the arm side, name the type a name is served with: a config-made subscription
-(``MultiSubscriber.add_subscriber``) takes its topic and its type from ``Communicator.init_subscribers``' pinned
-loops and the config files, and a name read off the robot profile (``getattr(getattr(self, '_arm_profile', None),
-'<field>', None) or <fallback>``, the torque clients) is every value ``ArmProfile`` and its profiles give that field
-or the fallback. The one consumer decided at run time is in ``RUN_TIME_CONSUMERS`` with its reason, met exactly once;
-a consumed name only code this inventory does not read serves is in ``CONSUMED_ELSEWHERE``. Every type on the wire
-is one the native engine builds (C4-03's ``edubotics_idl``), named as rosbridge names its class.
+A type is the class handed to ``create_publisher`` / ``create_subscription`` (``pkg/msg/…``) or ``create_service`` /
+``create_client`` (``pkg/srv/…``), resolved through the imports: a name bound on its scope chain (the function's,
+every enclosing function's and the module's bindings) only by ``from <pkg>.<msg|srv> import <Name> [as <alias>]``,
+each binding importing the same class, or ``<namespace>.<Name>`` (its root a name no import binds) read from the
+module's one ``types.SimpleNamespace`` member of that name, built from such an import and never written by that
+name; a table entry's type is its second element; a config publisher's is the class its branch hands over, the
+loop's type skeleton pinned. A name served twice carries one type, on the package, on the arm side and across both.
+The robot's own consumers, every ``create_subscription`` and ``create_client`` of the package and the arm side, name
+the type a name is served with: a config-made subscription (``MultiSubscriber.add_subscriber``) takes its topic and
+its type from ``Communicator.init_subscribers``' loops, of which only what decides a topic or a type is pinned
+(``type_skeleton``), and the config files; a name read off the robot profile (``getattr(getattr(self,
+'_arm_profile', None), '<field>', None) or <fallback>``, the torque clients) is every value the registry's profiles
+carry when ``robot_profiles`` is imported (it imports no ROS) or the fallback, every holder of the node's profile
+pinned to ``robot_profiles.resolve``. The one consumer decided at run time is in ``RUN_TIME_CONSUMERS`` with its
+reason, met exactly once; a consumed name only code this inventory does not read serves is in
+``CONSUMED_ELSEWHERE``. Every type on the wire is one the native engine builds (C4-03's ``edubotics_idl``), named as
+rosbridge names its class. Each comparison is a function (``wire_problems``, ``consumer_mismatches``,
+``not_built_as_named``) with a unit test per kind of problem, and the real-tree tests that call them are pinned
+(``PYTHON_PINNED``), as ``REACT_PINNED`` pins React's.
 
 Fail closed, never narrow: a name bound more than once or other than by one plain assignment (a parameter, a
 loop variable, ``+=``, a ``global`` rebinding), the service table mutated, handed on, skipped in its loop or
@@ -66,6 +73,8 @@ A ``stack`` test: PyYAML reads the config files and ci.yml.
 from __future__ import annotations
 
 import ast
+import dataclasses
+import importlib.util
 import json
 from pathlib import Path
 import re
@@ -317,31 +326,42 @@ class PyModule:
         raise Unresolvable(f"{self.path.name}:{at.lineno}: {name}")
 
     def type_of(self, node, kind):
-        """``pkg/<kind>/Name``: the interface class ``node`` names. A name must be bound ONCE on its scope chain
-        (inside the outermost function around it, or at module level), by ``from <pkg>.<msg|srv> import <Name>
-        [as <alias>]``; ``<namespace>.<Name>`` (the namespace not an import) is the module's one
-        ``types.SimpleNamespace`` member ``<Name>``, itself such a name. Anything else is Unresolvable; an interface
-        of the other kind fails."""
-        if isinstance(node, ast.Attribute) and isinstance(node.value, (ast.Name, ast.Attribute)) and not (
-                isinstance(node.value, ast.Name)
-                and any(isinstance(b, ast.alias) for b in self._scope_binders(node.value))):
+        """``pkg/<kind>/Name``: the interface class ``node`` names. A name must be bound on its scope chain (inside
+        the outermost function around it, or at module level) only by ``from <pkg>.<msg|srv> import <Name> [as
+        <alias>]``, every binding importing the same class; ``<namespace>.<Name>`` (its root a name no import
+        binds) is the module's one ``types.SimpleNamespace`` member ``<Name>``, itself such a name, never written by
+        that name (an attribute write or delete, ``setattr``, ``vars(…)['<Name>']``). Anything else is
+        Unresolvable; an interface of the other kind fails."""
+        root = node.value if isinstance(node, ast.Attribute) else None
+        while isinstance(root, ast.Attribute):
+            root = root.value
+        if isinstance(root, ast.Name) and not any(isinstance(b, ast.alias) for b in self._scope_binders(root)):
             members = [kw.value for call in ast.walk(self.tree) if isinstance(call, ast.Call)
                        and ast.unparse(call.func) in ("types.SimpleNamespace", "SimpleNamespace")
                        for kw in call.keywords if kw.arg == node.attr]
+            written = [n for n in ast.walk(self.tree) if (isinstance(n, ast.Attribute) and n.attr == node.attr
+                                                         and not isinstance(n.ctx, ast.Load))
+                       or (isinstance(n, ast.Constant) and n.value == node.attr)]
+            if written:
+                raise Unresolvable(f"{self.path.name}:{written[0].lineno}: the namespace member {node.attr} is "
+                                   f"written by its name")
             if len(members) == 1:
                 return self.type_of(members[0], kind)
         if not isinstance(node, ast.Name):
             raise Unresolvable(f"{self.path.name}:{node.lineno}: a type this inventory cannot read: "
                                f"{ast.unparse(node)}")
-        binders = self._scope_binders(node)
-        binder = binders[0] if len(binders) == 1 else None
-        imported = self.parent.get(binder) if isinstance(binder, ast.alias) else None
-        parts = (imported.module.split(".") if isinstance(imported, ast.ImportFrom) and imported.level == 0
-                 and imported.module else [])
-        if len(parts) != 2 or parts[1] not in ("msg", "srv"):
-            raise Unresolvable(f"{self.path.name}:{node.lineno}: {node.id} is not bound once by an import of an "
-                               f"interface module")
-        ros_type = f"{parts[0]}/{parts[1]}/{binder.name}"
+        imported = set()
+        for binder in self._scope_binders(node):
+            source = self.parent.get(binder) if isinstance(binder, ast.alias) else None
+            parts = (source.module.split(".") if isinstance(source, ast.ImportFrom) and source.level == 0
+                     and source.module else [])
+            imported.add(f"{parts[0]}/{parts[1]}/{binder.name}" if len(parts) == 2 and parts[1] in ("msg", "srv")
+                         else None)
+        if len(imported) != 1 or None in imported:
+            raise Unresolvable(f"{self.path.name}:{node.lineno}: {node.id} is not bound only by imports of one "
+                               f"interface class")
+        ros_type = imported.pop()
+        parts = ros_type.split("/")
         assert parts[1] == kind, f"{self.path.name}:{node.lineno}: {ros_type} is not a {kind} type"
         return ros_type
 
@@ -422,41 +442,132 @@ def profile_read_field(node):
     return match.group(1) if match else None
 
 
-def profile_field_values(field, paths=None, profiles=PROFILES_PY):
-    """Every value the robot profile's ``field`` can carry: ``ArmProfile``'s default and every profile's own, each
-    resolved like a name. Refused anywhere in ``paths`` (the package): another class with that field, an
-    ``ArmProfile(...)`` outside ``profiles`` or with ``*``/``**`` or the field positional, and any other way of
-    setting it (a keyword elsewhere, ``dataclasses.replace``, an attribute write, the field's name as a string
-    other than in the profile read)."""
-    paths = sorted(PKG.rglob("*.py")) if paths is None else paths
-    defined = [(Path(path).name, node.name) for path in paths for node in ast.walk(PyModule.of(path).tree)
-               if isinstance(node, ast.ClassDef) and any(isinstance(s, ast.AnnAssign) and isinstance(s.target, ast.Name)
-                                                         and s.target.id == field for s in node.body)]
-    assert defined == [(Path(profiles).name, "ArmProfile")], f"the classes with a {field} field: {defined}"
-    module = PyModule.of(profiles)
-    cls = next(n for n in module.tree.body if isinstance(n, ast.ClassDef) and n.name == "ArmProfile")
-    fields = [s.target.id for s in cls.body if isinstance(s, ast.AnnAssign) and isinstance(s.target, ast.Name)]
-    default = next(s for s in cls.body if isinstance(s, ast.AnnAssign) and getattr(s.target, "id", None) == field)
-    assert default.value is not None, f"ArmProfile.{field} has no default"
-    values = set(module.names(default.value))
-    for path in paths:
-        user = PyModule.of(path)
-        for node in ast.walk(user.tree):
-            parent = user.parent.get(node)
-            if isinstance(node, ast.Call) and ast.unparse(node.func) == "ArmProfile":
-                assert Path(path).resolve() == Path(profiles).resolve(), f"{Path(path).name}: an ArmProfile elsewhere"
-                assert all(not isinstance(a, ast.Starred) for a in node.args) and all(k.arg for k in node.keywords) \
-                    and len(node.args) <= fields.index(field), f"{ast.unparse(node)[:80]}: {field} not as a keyword"
-                values |= {v for k in node.keywords if k.arg == field for v in module.names(k.value)}
-            elif isinstance(node, ast.keyword) and node.arg == field and not (
-                    isinstance(parent, ast.Call) and ast.unparse(parent.func) == "ArmProfile"):
-                raise AssertionError(f"{Path(path).name}:{parent.lineno}: {field} set outside an ArmProfile(...)")
-            elif isinstance(node, ast.Attribute) and node.attr == field and not isinstance(node.ctx, ast.Load):
-                raise AssertionError(f"{Path(path).name}:{node.lineno}: {field} written")
-            elif isinstance(node, ast.Constant) and node.value == field and not (
-                    isinstance(parent, ast.Call) and profile_read_field(parent) == field):
-                raise AssertionError(f"{Path(path).name}:{node.lineno}: {field} named other than read off the profile")
+# What robot_profiles.py imports, none of it reading the environment or a file while the module is imported.
+PROFILE_IMPORTS = frozenset({"__future__", "json", "logging", "math", "dataclasses", "typing",
+                             "physical_ai_server.workflow.ik_solver", "physical_ai_server.workflow.v1_ik"})
+# Calls that could make a profile's value depend on something other than the module's own text.
+PROFILE_UNSAFE_CALLS = frozenset({"open", "eval", "exec", "compile", "__import__", "globals", "vars", "getattr",
+                                  "setattr", "delattr", "input"})
+# Ways of changing a dict in place.
+MUTATORS = frozenset({"update", "setdefault", "pop", "popitem", "clear", "__setitem__", "__delitem__"})
+# The two attributes that hold the node's robot profile.
+HOLDERS = ("_arm_profile", "_resolved_profile_stash")
+_LOADED_PROFILES = []
+
+
+def _registry_written(module, node):
+    """Whether ``node`` (a reference to ROBOT_PROFILES) writes it: an item set or deleted, a mutating method."""
+    use = module.parent.get(node)
+    return (isinstance(use, ast.Subscript) and use.value is node and not isinstance(use.ctx, ast.Load)) or (
+        isinstance(use, ast.Attribute) and use.value is node and use.attr in MUTATORS)
+
+
+def profile_values(module, field):
+    """Every value ``field`` can carry on a robot profile of ``module`` (robot_profiles.py): ``ArmProfile``'s default
+    and the field of every profile ROBOT_PROFILES holds, read by importing the module (it imports no ROS), each a
+    string. Held so that the import shows every value: the module imports only PROFILE_IMPORTS, unpacks nothing into
+    a call and calls none of PROFILE_UNSAFE_CALLS; ROBOT_PROFILES is bound once and written nowhere; ``resolve``
+    hands out only its entries."""
+    tree = module.tree
+    imported = {a.name for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names} | {
+        "." * n.level + (n.module or "") for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)}
+    assert imported <= PROFILE_IMPORTS, f"robot_profiles imports {sorted(imported - PROFILE_IMPORTS)}"
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Call):
+            assert not any(isinstance(a, ast.Starred) for a in n.args) and all(k.arg for k in n.keywords), \
+                f"robot_profiles unpacks into a call: {ast.unparse(n)[:80]}"
+            assert not (isinstance(n.func, ast.Name) and n.func.id in PROFILE_UNSAFE_CALLS), \
+                f"robot_profiles calls {ast.unparse(n.func)}"
+    registry = [n for n in ast.walk(tree) if isinstance(n, ast.Name) and n.id == "ROBOT_PROFILES"]
+    stores = [n for n in registry if not isinstance(n.ctx, ast.Load)]
+    assert len(stores) == 1 and module.parent[stores[0]] in tree.body, "ROBOT_PROFILES is bound other than once"
+    assert not [n for n in registry if _registry_written(module, n)], "ROBOT_PROFILES is written after it is built"
+    resolve = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "resolve")
+    returned = sorted(ast.unparse(n.value) for n in ast.walk(resolve) if isinstance(n, ast.Return))
+    picked = _plain_value(module, _binders([n for n in ast.walk(resolve) if n is not resolve], "profile"))
+    assert returned == ["ROBOT_PROFILES[DEFAULT_PROFILE_ID]", "profile"] and picked is not None \
+        and ast.unparse(picked) == "ROBOT_PROFILES.get(key)", "resolve() hands out other than a registry entry"
+    name = f"_wire_inventory_robot_profiles_{len(_LOADED_PROFILES)}"
+    spec = importlib.util.spec_from_file_location(name, module.path)
+    loaded = importlib.util.module_from_spec(spec)
+    sys.modules[name] = loaded   # a dataclass looks its module up while it is built
+    try:
+        spec.loader.exec_module(loaded)
+    finally:
+        del sys.modules[name]
+    _LOADED_PROFILES.append(loaded)
+    values = {getattr(profile, field) for profile in loaded.ROBOT_PROFILES.values()} | {
+        f.default for f in dataclasses.fields(loaded.ArmProfile) if f.name == field
+        and f.default is not dataclasses.MISSING}
+    assert values and all(isinstance(v, str) for v in values), f"a profile's {field} that is not a string: {values}"
     return values
+
+
+def _profile_source(module, func, value, local=True):
+    """Whether ``value`` is the registry's profile: ``robot_profiles.resolve(...)`` (that module), the stash, or a
+    local name bound only to one of those."""
+    text = ast.unparse(value)
+    if text in ("self._resolved_profile_stash", "getattr(self, '_resolved_profile_stash', None)"):
+        return True
+    if isinstance(value, ast.Call) and ast.unparse(value.func) == "robot_profiles.resolve":
+        return Path(module.modules.get("robot_profiles", "")).resolve() == PROFILES_PY.resolve()
+    if isinstance(value, ast.Name) and local and func is not None:
+        binders = _binders([n for n in ast.walk(func) if n is not func], value.id)
+        return bool(binders) and all(
+            isinstance(module.parent.get(b), ast.Assign) and module.parent[b].targets == [b]
+            and _profile_source(module, func, module.parent[b].value, local=False) for b in binders)
+    return False
+
+
+def profile_holders_pinned(field, paths):
+    """The node's robot profile is the registry's. In the classes that read ``field`` off the profile, with their
+    subclasses and the bases the package defines for them, every assignment to ``self._arm_profile`` and its stash is
+    ``robot_profiles.resolve(...)``, the stash, or a local bound only to one of those. Refused anywhere in ``paths``:
+    the field written (an attribute write, its name as a string outside a profile read), a holder named as a string
+    outside a ``getattr(self, '<holder>', ...)`` read, ROBOT_PROFILES written through a module."""
+    modules = [PyModule.of(path) for path in paths]
+    classes = {c.name: (m, c) for m in modules for c in ast.walk(m.tree) if isinstance(c, ast.ClassDef)}
+    family = {name for name, (_, c) in classes.items()
+              if any(isinstance(n, ast.Call) and profile_read_field(n) == field for n in ast.walk(c))}
+    while True:
+        grown = family | {name for name, (_, c) in classes.items()
+                          if {getattr(b, "id", None) for b in c.bases} & family} | {
+            b.id for name in family for b in classes[name][1].bases if getattr(b, "id", None) in classes}
+        if grown == family:
+            break
+        family = grown
+    for name in family:
+        module, cls = classes[name]
+        for node in ast.walk(cls):
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target] if isinstance(
+                node, (ast.AugAssign, ast.AnnAssign)) else node.targets if isinstance(node, ast.Delete) else []
+            for target in targets:
+                if isinstance(target, ast.Attribute) and target.attr in HOLDERS:
+                    func = module.enclosing(node)[1]
+                    assert isinstance(node, ast.Assign) and ast.unparse(target.value) == "self" and \
+                        _profile_source(module, func, node.value), \
+                        f"{module.path.name}:{node.lineno}: {ast.unparse(node)[:90]} is not the registry's profile"
+    for module in modules:
+        for node in ast.walk(module.tree):
+            parent = module.parent.get(node)
+            if isinstance(node, ast.Attribute) and node.attr == field and not isinstance(node.ctx, ast.Load):
+                raise AssertionError(f"{module.path.name}:{node.lineno}: {field} written")
+            if isinstance(node, ast.Constant) and node.value == field and not (
+                    isinstance(parent, ast.Call) and profile_read_field(parent) == field):
+                raise AssertionError(f"{module.path.name}:{node.lineno}: {field} named other than read off the profile")
+            if isinstance(node, ast.Constant) and node.value in HOLDERS and not (
+                    isinstance(parent, ast.Call) and ast.unparse(parent.func) == "getattr" and len(parent.args) >= 2
+                    and ast.unparse(parent.args[0]) == "self" and parent.args[1] is node):
+                raise AssertionError(f"{module.path.name}:{node.lineno}: {node.value} named other than read")
+            if isinstance(node, ast.Attribute) and node.attr == "ROBOT_PROFILES" and _registry_written(module, node):
+                raise AssertionError(f"{module.path.name}:{node.lineno}: ROBOT_PROFILES written")
+
+
+def profile_field_values(field):
+    """Every value the robot profile's ``field`` can carry on the node: the registry's, read at run time, its holders
+    in the package pinned to the registry."""
+    profile_holders_pinned(field, sorted(PKG.rglob("*.py")))
+    return profile_values(PyModule.of(PROFILES_PY), field)
 
 
 def _one_assignment(module, target, value):
@@ -467,21 +578,54 @@ def _one_assignment(module, target, value):
     assert found == [value], f"{module.path.name}: {target} is assigned {found}, not only {value}"
 
 
+# The names a config loop decides a topic or a type with.
+DECIDING = frozenset({"name", "topic", "topic_name", "msg_type"})
+
+
+def type_skeleton(statements):
+    """The statements that decide a topic or a type, as source: every ``if`` that holds one (its test kept), each
+    assignment to a name of DECIDING, each ``create_publisher`` as ``create_publisher(<type>, <topic>)``, control
+    flow (``continue``, ``break``, ``return``, ``raise``) and any other compound or binding statement whole. Left
+    out: a call (a log line), an assignment to anything else (a callback, a counter), ``pass``."""
+    def published(st):
+        calls = [n for n in ast.walk(st) if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
+                 and n.func.attr == "create_publisher"]
+        return ast.Expr(ast.Call(ast.Name("create_publisher", ast.Load()), calls[0].args[:2], [])) if calls else None
+
+    def kept(statements):
+        out = []
+        for st in statements:
+            if isinstance(st, ast.If):
+                body, orelse = kept(st.body), kept(st.orelse)
+                if body or orelse:
+                    out.append(ast.If(st.test, body or [ast.Pass()], orelse))
+            elif isinstance(st, (ast.Assign, ast.AugAssign, ast.AnnAssign, ast.Expr)):
+                bound = {n.id for n in ast.walk(st) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)}
+                if bound & DECIDING:
+                    out.append(st)
+                elif published(st):
+                    out.append(published(st))
+            elif not isinstance(st, ast.Pass):
+                out.append(st)
+        return out
+    return ast.unparse(ast.Module(kept(statements), []))
+
+
 # init_publishers' loop over the config's joint topics: a leader entry is published, a mobile one as a Twist.
 CONFIG_LOOP_BODY = (
     "if 'leader' in name.lower():\n"
     "    if 'mobile' in name.lower():\n"
-    "        self.joint_publishers[name] = self.node.create_publisher(Twist, topic_name, self.PUB_QOS_SIZE)\n"
+    "        create_publisher(Twist, topic_name)\n"
     "    else:\n"
-    "        self.joint_publishers[name] = self.node.create_publisher(JointTrajectory, topic_name, self.PUB_QOS_SIZE)")
+    "        create_publisher(JointTrajectory, topic_name)")
 
 
 def config_publisher_types(module):
     """The types ``Communicator.init_publishers`` publishes a config's leader entries with: (a mobile entry's,
-    every other's), read from its one loop over the config's joint topics, pinned as CONFIG_LOOP_BODY."""
+    every other's), read from its one loop over the config's joint topics, whose type skeleton is CONFIG_LOOP_BODY."""
     func = module.method("Communicator", "init_publishers")
     loops = [n for n in ast.walk(func) if isinstance(n, ast.For) and ast.unparse(n.iter) == "self.joint_topics.items()"]
-    assert len(loops) == 1 and "\n".join(ast.unparse(s) for s in loops[0].body) == CONFIG_LOOP_BODY, \
+    assert len(loops) == 1 and type_skeleton(loops[0].body) == CONFIG_LOOP_BODY, \
         "init_publishers' loop is not the one that publishes the leader entries"
     calls = sorted((n for n in ast.walk(loops[0]) if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
                     and n.func.attr == "create_publisher"), key=lambda n: (n.lineno, n.col_offset))
@@ -508,51 +652,62 @@ def config_made_topics():
     return made
 
 
-# init_subscribers' two loops over the config's topics: every camera as a CompressedImage; a joint topic by its name.
-CAMERA_SUBSCRIBER = (
-    "self.multi_subscriber.add_subscriber(category=self.SOURCE_CAMERA, name=name, topic=topic, "
-    "msg_type=CompressedImage, callback=partial(self._camera_callback, name), qos_profile=camera_qos)")
+# init_subscribers' joint loop, its type skeleton: a joint topic's type by its name, an unknown name skipped.
 JOINT_TYPE_RULE = (
     "if 'follower' in name.lower():\n"
     "    if 'mobile' in name.lower():\n"
     "        msg_type = Odometry\n"
     "    else:\n"
     "        msg_type = JointState\n"
-    "    category = self.SOURCE_FOLLOWER\n"
-    "    callback = partial(self._follower_callback, name)\n"
-    "    self.follower_topic_msgs[name] = None\n"
     "elif 'leader' in name.lower():\n"
     "    if 'mobile' in name.lower():\n"
     "        msg_type = Twist\n"
     "    else:\n"
     "        msg_type = JointTrajectory\n"
-    "    category = self.SOURCE_LEADER\n"
-    "    callback = partial(self._leader_callback, name)\n"
-    "    self.leader_topic_msgs[name] = None\n"
     "else:\n"
-    "    self.node.get_logger().error('[Error] Please include follower or leader in the topic name.')\n"
     "    continue")
-JOINT_SUBSCRIBER = ("self.multi_subscriber.add_subscriber(category=category, name=name, topic=topic, "
-                    "msg_type=msg_type, callback=callback, qos_profile=joint_qos)")
-# MultiSubscriber.add_subscriber subscribes exactly the topic and the type it is handed.
-ADD_SUBSCRIPTION = "self._node.create_subscription(msg_type, topic, callback, qos_profile=qos_profile)"
+# What each loop hands add_subscriber: its topic, and its type (the camera loop's as written).
+HANDED = {"self.camera_topics.items()": ("topic", "CompressedImage"),
+          "self.joint_topics.items()": ("topic", "msg_type")}
+
+
+def _handed_subscription(loop, topic, msg_type):
+    """The loop's one ``add_subscriber`` call, a statement of the loop itself, handing ``topic=`` and ``msg_type=``
+    as written by keyword (nothing positional, nothing unpacked)."""
+    calls = [n for n in ast.walk(loop) if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
+             and n.func.attr == "add_subscriber"]
+    assert len(calls) == 1, "init_subscribers' loop does not make one subscription"
+    call = calls[0]
+    keywords = {k.arg: ast.unparse(k.value) for k in call.keywords}
+    assert isinstance(call.func.value, ast.Attribute) and ast.unparse(call.func.value) == "self.multi_subscriber" \
+        and not call.args and None not in keywords and keywords.get("topic") == topic \
+        and keywords.get("msg_type") == msg_type, f"init_subscribers' subscription: {ast.unparse(call)[:100]}"
+    statement = next(st for st in loop.body if call in ast.walk(st))
+    assert isinstance(statement, ast.Expr) and statement.value is call, "init_subscribers' subscription is nested"
+    return call
 
 
 def config_subscription_types(comm, sub, paths=()):
     """The types ``Communicator.init_subscribers`` subscribes the config's topics with: ``camera``, and per
-    (``follower``|``leader``, mobile) a joint topic's, read through the imports from its two pinned loops. Each
-    hands its loop's ``topic`` and the type to ``MultiSubscriber.add_subscriber``, which subscribes exactly those
-    (its parameters, bound in no other way); no other ``add_subscriber`` is reached in ``comm``, ``sub`` or
-    ``paths``."""
+    (``follower``|``leader``, mobile) a joint topic's, read through the imports. Its two loops each hand their
+    ``topic`` and a type to ``MultiSubscriber.add_subscriber`` (HANDED); the camera loop decides nothing else
+    (an empty type skeleton), the joint loop decides by its JOINT_TYPE_RULE before it subscribes, and neither binds
+    ``topic`` or ``msg_type`` otherwise. ``add_subscriber`` subscribes exactly its parameters ``msg_type`` and
+    ``topic``, bound in no other way; no other ``add_subscriber`` is reached in ``comm``, ``sub`` or ``paths``."""
     init = comm.method("Communicator", "init_subscribers")
     loops = {ast.unparse(n.iter): n for n in ast.walk(init) if isinstance(n, ast.For)}
-    assert sorted(loops) == ["self.camera_topics.items()", "self.joint_topics.items()"] and all(
+    assert sorted(loops) == sorted(HANDED) and all(
         ast.unparse(loop.target) == "(name, topic)" for loop in loops.values()), "init_subscribers' loops"
     camera, joint = loops["self.camera_topics.items()"], loops["self.joint_topics.items()"]
-    assert ast.unparse(camera.body[0]) == CAMERA_SUBSCRIBER, "init_subscribers' camera subscription"
-    assert [ast.unparse(st) for st in joint.body[:2]] == [JOINT_TYPE_RULE, JOINT_SUBSCRIBER], \
-        "init_subscribers' joint subscription"
-    handed = {id(camera.body[0].value.func), id(joint.body[1].value.func)}
+    handed = {id(_handed_subscription(loop, *HANDED[it]).func) for it, loop in loops.items()}
+    assert type_skeleton(camera.body) == "", "init_subscribers' camera loop decides a topic or a type"
+    rule = [i for i, st in enumerate(joint.body) if isinstance(st, ast.If)]
+    assert type_skeleton(joint.body) == JOINT_TYPE_RULE and rule and rule[0] < next(
+        i for i, st in enumerate(joint.body) if id(getattr(getattr(st, "value", None), "func", None)) in handed), \
+        "init_subscribers' joint type rule"
+    inside = [n for n in ast.walk(init) if n is not init]
+    assert len(_binders(inside, "topic")) == 2 and len(_binders(inside, "msg_type")) == 4, \
+        "init_subscribers binds topic or msg_type other than by its loops and its rule"
     modules = {id(module): module for module in (comm, sub, *map(PyModule.of, paths))}.values()
     reached = [n for module in modules for n in ast.walk(module.tree)
                if isinstance(n, ast.Attribute) and n.attr == "add_subscriber"]
@@ -560,15 +715,17 @@ def config_subscription_types(comm, sub, paths=()):
     add = sub.method(*CONFIG_SUBSCRIBER[1:])
     creates = [n for n in ast.walk(add) if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
                and n.func.attr == "create_subscription"]
-    assert [ast.unparse(n) for n in creates] == [ADD_SUBSCRIPTION], "add_subscriber's subscription"
+    assert len(creates) == 1 and [ast.unparse(a) for a in creates[0].args[:2]] == ["msg_type", "topic"] and not any(
+        isinstance(a, ast.Starred) for a in creates[0].args), "add_subscriber's subscription"
     assert all(len(_binders([n for n in ast.walk(add) if n is not add], p)) == 1 for p in ("msg_type", "topic")), \
         "add_subscriber binds msg_type or topic again"
-    rule = [n.value for n in ast.walk(joint.body[0]) if isinstance(n, ast.Assign)
-            and [ast.unparse(t) for t in n.targets] == ["msg_type"]]
+    assigned = [n.value for n in ast.walk(joint.body[rule[0]]) if isinstance(n, ast.Assign)
+                and [ast.unparse(t) for t in n.targets] == ["msg_type"]]
     kinds = [("follower", True), ("follower", False), ("leader", True), ("leader", False)]
-    camera_type = next(k.value for k in camera.body[0].value.keywords if k.arg == "msg_type")
+    camera_type = next(k.value for k in next(n for n in ast.walk(camera) if isinstance(n, ast.Call) and id(n.func)
+                                             in handed).keywords if k.arg == "msg_type")
     return {"camera": comm.type_of(camera_type, "msg"),
-            **{kind: comm.type_of(value, "msg") for kind, value in zip(kinds, rule, strict=True)}}
+            **{kind: comm.type_of(value, "msg") for kind, value in zip(kinds, assigned, strict=True)}}
 
 
 def config_subscription_entries(cameras, joints, types):
@@ -808,6 +965,46 @@ REACT_PINNED = (
     "  });\n"
     "});\n",
 )
+# This half's own checks on the real tree, verbatim: a weakened assertion or a call that no longer compares
+# changes one of these, and the comparisons themselves are fenced by their unit tests.
+PYTHON_PINNED = (
+    '@pytest.mark.stack\n'
+    'def test_served_equals_used():\n'
+    '    assert wire_problems(served_wire(), arm_side_wire(), MANIFEST) == {}\n'
+    '    assert len(MANIFEST["arm_side"]) == 7 and all(MANIFEST["allowlist"].values()), \\\n'
+    '        "SEVEN arm-side names, a reason per exception"\n',
+    '@pytest.mark.stack\n'
+    'def test_the_robots_consumers_name_the_type_a_name_is_served_with():\n'
+    '    """Every subscription and client of the package and the arm side names the type its name is served with on\n'
+    "    the robot: the native engine's bus refuses a second type on a topic, and on ROS a subscriber hears only the\n"
+    '    publishers of its own type."""\n'
+    '    served, arm = served_wire(), arm_side_wire()\n'
+    '    paths = sorted(PKG.rglob("*.py")) + [Path(edubotics_sources.abspath(rel))\n'
+    '                                         for rel in edubotics_sources.ARM_CONTAINER_FILES.values()]\n'
+    '    consumed = consumed_wire(paths)\n'
+    '    untouched_modules(paths, READ_FROM, READ_NAMES)\n'
+    '    checked, elsewhere, wrong = consumer_mismatches(consumed, served, arm)\n'
+    '    assert wrong == []\n'
+    '    assert sorted(elsewhere) == sorted(CONSUMED_ELSEWHERE) and all(CONSUMED_ELSEWHERE.values()), sorted(elsewhere)\n'
+    '    # The consumed names the robot serves, each checked above: a consumer that stops resolving to one fails here.\n'
+    '    assert sorted(checked) == ["/dynamixel_hardware_interface/set_dxl_torque", "/edubotics/home_arm",\n'
+    '                               "/edubotics/scene_camera_profile", "/edubotics/scene_camera_state",\n'
+    '                               "/gripper/image_raw/compressed", "/joint_states", "/leader/joint_trajectory",\n'
+    '                               "/scene/image_raw/compressed", "/studio/tower/compressed", "/v1/set_torque"]\n',
+    '@pytest.mark.stack\n'
+    'def test_every_type_on_the_wire_is_one_the_engine_builds_named_as_rosbridge_names_it():\n'
+    '    """C4-03\'s registry builds every type the manifest names, and rosbridge\'s name of that class (the form it\n'
+    '    compares a subscription with, ``msg_class_type_repr``) is the manifest\'s own spelling."""\n'
+    '    types = {*MANIFEST["served"].values(), *MANIFEST["used"].values(), *MANIFEST["arm_side"].values()}\n'
+    '    assert len(types) > 20 and all(re.fullmatch(r"[a-z][a-z0-9_]*/(msg|srv)/[A-Z][A-Za-z0-9]*", t) for t in types)\n'
+    '    assert not_built_as_named(types) == []\n'
+    '    assert not_built_as_named({"std_msgs/msg/String", "std_msgs/msg/ColorRGBA", "std_msgs/String",\n'
+    '                               "std_srvs/msg/Trigger", "physical_ai_interfaces/srv/TaskStatus"}) == [\n'
+    '        "physical_ai_interfaces/srv/TaskStatus", "std_msgs/String", "std_msgs/msg/ColorRGBA", "std_srvs/msg/Trigger"]\n',
+    '@pytest.mark.stack\n'
+    'def test_the_camera_list_is_the_configs():\n'
+    '    assert the_camera_list_is_the_config() == set(MANIFEST["camera_topics"])\n',
+)
 # Every vitest way of not running a test, or of running only some: none is used anywhere in React's half.
 VITEST_MODIFIER = re.compile(r"\b(?:describe|test|it|suite)\s*\.\s*(?:skip|todo|skipIf|runIf|fails|only|concurrent)\b"
                              r"|\b(?:xit|xtest|xdescribe|fit|fdescribe)\s*\(|\.skip\s*\(")
@@ -887,11 +1084,12 @@ def arm_types(name, arm):
     return {ros_type for created, ros_type in arm.items() if served_by(name, {created})}
 
 
-@pytest.mark.stack
-def test_served_equals_used():
-    served, arm = served_wire(), arm_side_wire()
-    listed, used, arm_side = MANIFEST["served"], MANIFEST["used"], MANIFEST["arm_side"]
-    allowlist = set(MANIFEST["allowlist"])
+def wire_problems(served, arm, manifest):
+    """Every way the derived wire differs from ``manifest``, or the manifest's halves from each other: ``served``
+    (the package's names and types), ``arm`` (what the arm side creates, WILDCARD for an f-string's field), each kind
+    of problem that occurs with its names."""
+    listed, used, arm_side = manifest["served"], manifest["used"], manifest["arm_side"]
+    allowlist = set(manifest["allowlist"])
     robot = {**listed, **arm_side}
     problems = {
         "the package serves what the manifest does not list, or with another type": sorted(
@@ -910,8 +1108,26 @@ def test_served_equals_used():
         "React names it with another type than the robot serves it with": sorted(
             f"{n}: {t} != {robot[n]}" for n, t in used.items() if n in robot and robot[n] != t),
     }
-    assert {what: names for what, names in problems.items() if names} == {}
-    assert len(arm_side) == 7 and all(MANIFEST["allowlist"].values()), "SEVEN arm-side names, a reason per exception"
+    return {what: names for what, names in problems.items() if names}
+
+
+def consumer_mismatches(consumed, served, arm):
+    """``consumed`` (name, type, where) against what the robot serves, the package (``served``) and the arm side
+    (``arm``): the names checked, the names nothing here serves, and every consumer naming another type."""
+    checked, elsewhere, wrong = set(), set(), []
+    for name, ros_type, where in consumed:
+        robot = ({served[name]} if name in served else set()) | arm_types(name, arm)
+        (checked if robot else elsewhere).add(name)
+        if robot - {ros_type}:
+            wrong.append(f"{where}: {name} as {ros_type}, served as {sorted(robot)}")
+    return checked, elsewhere, wrong
+
+
+@pytest.mark.stack
+def test_served_equals_used():
+    assert wire_problems(served_wire(), arm_side_wire(), MANIFEST) == {}
+    assert len(MANIFEST["arm_side"]) == 7 and all(MANIFEST["allowlist"].values()), \
+        "SEVEN arm-side names, a reason per exception"
 
 
 @pytest.mark.stack
@@ -924,12 +1140,7 @@ def test_the_robots_consumers_name_the_type_a_name_is_served_with():
                                          for rel in edubotics_sources.ARM_CONTAINER_FILES.values()]
     consumed = consumed_wire(paths)
     untouched_modules(paths, READ_FROM, READ_NAMES)
-    checked, elsewhere, wrong = set(), set(), []
-    for name, ros_type, where in consumed:
-        robot = ({served[name]} if name in served else set()) | arm_types(name, arm)
-        (checked if robot else elsewhere).add(name)
-        if robot - {ros_type}:
-            wrong.append(f"{where}: {name} as {ros_type}, served as {sorted(robot)}")
+    checked, elsewhere, wrong = consumer_mismatches(consumed, served, arm)
     assert wrong == []
     assert sorted(elsewhere) == sorted(CONSUMED_ELSEWHERE) and all(CONSUMED_ELSEWHERE.values()), sorted(elsewhere)
     # The consumed names the robot serves, each checked above: a consumer that stops resolving to one fails here.
@@ -1271,6 +1482,7 @@ def test_the_python_reader_refuses_a_type_it_cannot_follow(tmp_path, text):
     "        n.create_publisher(ns.Plain, '/a', 1)\n",                                   # a member not imported
     "        n.create_publisher(m.String, '/a', 1)\n",                                   # a module's attribute
     "        n.create_publisher(m.Single, '/a', 1)\n",                                   # ... named like a member
+    "        n.create_publisher(example_interfaces.msg.Single, '/a', 1)\n",             # a dotted module path
 ])
 def test_the_python_reader_refuses_a_type_expression_it_cannot_follow(tmp_path, body):
     PyModule._cache.clear()
@@ -1280,6 +1492,7 @@ def test_the_python_reader_refuses_a_type_expression_it_cannot_follow(tmp_path, 
         "def b():\n    from std_msgs.msg import Empty as Twice\n"
         "    return types.SimpleNamespace(Twice=Twice, Plain=str)\n"
         "def c():\n    from std_msgs.msg import Bool as Single\n    return types.SimpleNamespace(Single=Single)\n"
+        "import example_interfaces.msg\n"
         "class N:\n    def f(self, n, msg_type):\n" + body))
     call = next(module.calls("create_publisher"))[0]
     with pytest.raises(Unresolvable):
@@ -1329,6 +1542,9 @@ def test_a_config_publisher_takes_the_type_its_branch_names(tmp_path):
         "self.PUB_QOS_SIZE)\n")
     module = _py(tmp_path, "ok.py", loop)
     assert config_publisher_types(module) == ("geometry_msgs/msg/Twist", "trajectory_msgs/msg/JointTrajectory")
+    PyModule._cache.clear()
+    harmless = loop.replace("self.PUB_QOS_SIZE", "self.QOS").replace("joint_publishers", "publishers")
+    assert config_publisher_types(_py(tmp_path, "harmless.py", harmless)) == config_publisher_types(module)
     assert config_entry_types([("leader", "/leader/joint_trajectory"), ("mobile_leader", "/cmd_vel"),
                                ("follower", "/joint_states")], config_publisher_types(module)) == {
         "/leader/joint_trajectory": "trajectory_msgs/msg/JointTrajectory", "/cmd_vel": "geometry_msgs/msg/Twist"}
@@ -1407,6 +1623,15 @@ def test_a_config_subscription_takes_the_type_its_branch_names(tmp_path):
     assert types == {"camera": "sensor_msgs/msg/CompressedImage", ("follower", True): "nav_msgs/msg/Odometry",
                      ("follower", False): "sensor_msgs/msg/JointState", ("leader", True): "geometry_msgs/msg/Twist",
                      ("leader", False): "trajectory_msgs/msg/JointTrajectory"}
+    for harmless in (  # nothing that carries a topic or a type
+            SUBSCRIBERS_FIXTURE.replace("in the topic name.')", "in the topic name')"),
+            SUBSCRIBERS_FIXTURE.replace("qos_profile=camera_qos", "qos_profile=cam_qos"),
+            SUBSCRIBERS_FIXTURE.replace("name=name, topic=topic, msg_type=CompressedImage",
+                                        "msg_type=CompressedImage, name=name, topic=topic"),
+            SUBSCRIBERS_FIXTURE.replace("                category = self.SOURCE_LEADER\n",
+                                        "                category = self.SOURCE_LEADER\n"
+                                        "                self.count += 1\n")):
+        assert harmless != SUBSCRIBERS_FIXTURE and read(harmless) == types
     assert config_subscription_entries(
         [("scene", "/scene/c")], [("follower", "/j"), ("mobile_follower", "/o"), ("leader", "/l"), ("other", "/x")],
         types) == {"/scene/c": {"sensor_msgs/msg/CompressedImage"}, "/j": {"sensor_msgs/msg/JointState"},
@@ -1419,7 +1644,20 @@ def test_a_config_subscription_takes_the_type_its_branch_names(tmp_path):
                                    "msg_type=JointState)\n", ADD_SUBSCRIBER_FIXTURE),
             (SUBSCRIBERS_FIXTURE, ADD_SUBSCRIBER_FIXTURE.replace("(msg_type, topic,", "(JointState, topic,")),
             (SUBSCRIBERS_FIXTURE, ADD_SUBSCRIBER_FIXTURE.replace("        self._subscribers",
-                                                                 "        topic = '/x'\n        self._subscribers"))):
+                                                                 "        topic = '/x'\n        self._subscribers")),
+            (SUBSCRIBERS_FIXTURE.replace("                continue\n", "                pass\n"),
+             ADD_SUBSCRIBER_FIXTURE),
+            (SUBSCRIBERS_FIXTURE.replace("                category = self.SOURCE_LEADER\n",
+                                         "                topic = '/x'\n"), ADD_SUBSCRIBER_FIXTURE),
+            (SUBSCRIBERS_FIXTURE.replace("                category = self.SOURCE_LEADER\n",
+                                         "                msg_type = Odometry\n"), ADD_SUBSCRIBER_FIXTURE),
+            (SUBSCRIBERS_FIXTURE.replace("topic=topic, msg_type=msg_type", "topic=topic, msg_type=Twist"),
+             ADD_SUBSCRIBER_FIXTURE),
+            (SUBSCRIBERS_FIXTURE.replace("add_subscriber(category=category, name=name, topic=topic,",
+                                         "add_subscriber(category, name, topic,"), ADD_SUBSCRIBER_FIXTURE),
+            (SUBSCRIBERS_FIXTURE.replace("            self.multi_subscriber.add_subscriber(category=category",
+                                         "            if name:\n                self.multi_subscriber.add_subscriber("
+                                         "category=category"), ADD_SUBSCRIBER_FIXTURE)):
         with pytest.raises(AssertionError, match="init_subscribers|add_subscriber"):
             read(comm, sub)
 
@@ -1430,31 +1668,102 @@ PROFILES_FIXTURE = (
     "class ArmProfile:\n"
     "    profile_id: str\n"
     "    torque_service: str = '/dxl/torque'\n"
-    "    camera_roles: tuple = ()\n"
     "_A = ArmProfile(profile_id='a')\n"
-    "_B = ArmProfile(profile_id='b', torque_service='/b/torque')\n")
+    "_B = ArmProfile(profile_id='b', torque_service='/b/torque')\n"
+    "# Registry keyed by profile id.\n"
+    "ROBOT_PROFILES: dict = {_A.profile_id: _A, _B.profile_id: _B}\n"
+    "DEFAULT_PROFILE_ID = 'a'\n"
+    "def resolve(profile_id):\n"
+    "    key = (profile_id or '').strip()\n"
+    "    profile = ROBOT_PROFILES.get(key)\n"
+    "    if profile is None:\n"
+    "        return ROBOT_PROFILES[DEFAULT_PROFILE_ID]\n"
+    "    return profile\n")
+REGISTERED = "ROBOT_PROFILES: dict = {_A.profile_id: _A, _B.profile_id: _B}\n"
 
 
 @pytest.mark.stack
-def test_a_profile_field_is_every_value_a_profile_gives_it(tmp_path):
-    def values(profiles, user="X = 1\n"):
+def test_a_profile_field_is_every_value_the_registry_holds_at_run_time(tmp_path):
+    def values(text):
+        path = tmp_path / "robot_profiles.py"
+        path.write_text(text, encoding="utf-8")
         PyModule._cache.clear()
-        paths = [tmp_path / "robot_profiles.py", tmp_path / "user.py"]
-        paths[0].write_text(profiles, encoding="utf-8")
-        paths[1].write_text(user, encoding="utf-8")
-        return profile_field_values("torque_service", paths, paths[0])
+        return profile_values(PyModule.of(path), "torque_service")
     assert values(PROFILES_FIXTURE) == {"/dxl/torque", "/b/torque"}
-    for profiles, user in (
-            (PROFILES_FIXTURE + "_C = ArmProfile(**{'profile_id': 'c'})\n", "X = 1\n"),
-            (PROFILES_FIXTURE + "_C = ArmProfile('c', '/c/torque')\n", "X = 1\n"),
-            (PROFILES_FIXTURE, "import dataclasses\nP = dataclasses.replace(_B, torque_service='/x')\n"),
-            (PROFILES_FIXTURE, "object.__setattr__(_B, 'torque_service', '/x')\n"),
-            (PROFILES_FIXTURE, "_B.torque_service = '/x'\n"),
-            (PROFILES_FIXTURE, "class Other:\n    torque_service: str = '/x'\n"),
-            (PROFILES_FIXTURE.replace("torque_service: str = '/dxl/torque'", "torque_service: str = SERVICE"),
-             "X = 1\n")):
-        with pytest.raises((AssertionError, Unresolvable)):
-            values(profiles, user)
+    legacy = PROFILES_FIXTURE.replace("# Registry", "class _Legacy:\n    profile_id = 'legacy'\n"
+                                      "    torque_service = '/legacy/set_torque'\n# Registry").replace(
+        REGISTERED, "ROBOT_PROFILES: dict = {_A.profile_id: _A, _B.profile_id: _B, 'legacy': _Legacy()}\n")
+    assert values(legacy) == {"/dxl/torque", "/b/torque", "/legacy/set_torque"}   # read off the registry itself
+    for evasion in (
+            PROFILES_FIXTURE.replace("# Registry", "import dataclasses, json, os\n"
+                                     "_C = dataclasses.replace(_B, **json.loads(os.environ.get('X', '{}')))\n"
+                                     "# Registry"),
+            PROFILES_FIXTURE.replace("# Registry", "_Make = ArmProfile\n_ARGS = ['c', '/c/torque']\n"
+                                     "_C = _Make(*_ARGS)\n# Registry"),
+            "import os\n" + PROFILES_FIXTURE,
+            PROFILES_FIXTURE.replace("'/b/torque'", "open('/etc/torque').read()"),
+            PROFILES_FIXTURE + "ROBOT_PROFILES['c'] = ArmProfile(profile_id='c', torque_service='/c')\n",
+            PROFILES_FIXTURE + "ROBOT_PROFILES.update(c=ArmProfile(profile_id='c'))\n",
+            PROFILES_FIXTURE + "ROBOT_PROFILES = dict(ROBOT_PROFILES)\n",
+            PROFILES_FIXTURE.replace("        return ROBOT_PROFILES[DEFAULT_PROFILE_ID]\n",
+                                     "        return ArmProfile(profile_id='x', torque_service='/x')\n"),
+            PROFILES_FIXTURE.replace("torque_service='/b/torque'", "torque_service=None")):
+        with pytest.raises(AssertionError):
+            values(evasion)
+
+
+NODE_FIXTURE = (
+    "import os\n"
+    "from physical_ai_server import robot_profiles\n"
+    "class Mixin:\n"
+    "    def torque(self, n):\n"
+    "        name = getattr(getattr(self, '_arm_profile', None), 'torque_service', None) or '/fallback'\n"
+    "        n.create_client(SetBool, name)\n"
+    "class Server(Mixin, Node):\n"
+    "    def __init__(self):\n"
+    "        self._resolved_profile_stash = robot_profiles.resolve(os.environ.get('EDUBOTICS_ROBOT_TYPE'))\n"
+    "        self._arm_profile = self._resolved_profile_stash\n"
+    "    def again(self):\n"
+    "        profile = getattr(self, '_resolved_profile_stash', None)\n"
+    "        if profile is None:\n"
+    "            profile = robot_profiles.resolve(None)\n"
+    "        self._arm_profile = profile\n"
+    "class Elsewhere:\n"
+    "    def __init__(self, arm_profile):\n"
+    "        self._arm_profile = arm_profile\n")
+
+
+@pytest.mark.stack
+@pytest.mark.parametrize("change", [
+    None,
+    ("        self._arm_profile = profile\n",
+     "        self._arm_profile = __import__('dataclasses').replace(profile)\n"),
+    ("        self._arm_profile = profile\n", "        self._arm_profile = os.environ\n"),
+    ("        self._arm_profile = profile\n", "        setattr(self, '_arm_profile', profile)\n"),
+    ("robot_profiles.resolve(None)", "make_profile()"),
+    ("        self._arm_profile = profile\n", "        self._arm_profile = profile\n"
+                                              "        self._arm_profile.torque_service = '/x'\n"),
+    ("        self._arm_profile = profile\n", "        self._arm_profile = profile\n"
+                                              "        object.__setattr__(profile, 'torque_service', '/x')\n"),
+    ("class Elsewhere:\n", "class Sub(Server):\n    def f(self, x):\n        self._arm_profile = x\n"
+                            "class Elsewhere:\n"),
+    ("from physical_ai_server import robot_profiles\n", "import other as robot_profiles\n"),
+])
+def test_every_holder_of_the_robot_profile_is_pinned(tmp_path, change):
+    text = NODE_FIXTURE if change is None else NODE_FIXTURE.replace(*change)
+    assert change is None or text != NODE_FIXTURE
+    PyModule._cache.clear()
+    path = tmp_path / "node.py"
+    path.write_text(text, encoding="utf-8")
+    if change is None:
+        profile_holders_pinned("torque_service", [path])
+    else:
+        with pytest.raises(AssertionError):
+            profile_holders_pinned("torque_service", [path])
+
+
+@pytest.mark.stack
+def test_a_profile_read_reads_the_registry(tmp_path):
     read = ast.parse("getattr(getattr(self, '_arm_profile', None), 'torque_service', None)").body[0].value
     assert profile_read_field(read) == "torque_service"
     PyModule._cache.clear()
@@ -1463,9 +1772,111 @@ def test_a_profile_field_is_every_value_a_profile_gives_it(tmp_path):
                  "        b = getattr(getattr(self, '_arm_profile', None), 'torque_service', None) or '/x' or '/y'\n")
     func = reader.method("N", "f")
     assert reader.names(func.body[0].value) == profile_field_values("torque_service") | {"/fallback"}
-    assert {"/dynamixel_hardware_interface/set_dxl_torque", "/v1/set_torque"} <= profile_field_values("torque_service")
+    assert profile_field_values("torque_service") == {"/dynamixel_hardware_interface/set_dxl_torque", "/v1/set_torque"}
     with pytest.raises(Unresolvable):
         reader.names(func.body[1].value)
     for other in ("getattr(self, 'torque_service', None)", "getattr(getattr(self, '_profile', None), 'x', None)",
                   "getattr(getattr(self, '_arm_profile', None), 'torque_service')"):
         assert profile_read_field(ast.parse(other).body[0].value) is None
+
+
+SYNTHETIC_SERVED = {"/a": "p/msg/A", "/svc": "p/srv/S", "/only": "p/msg/O"}
+SYNTHETIC_ARM = {"/" + WILDCARD + "/x": "p/msg/X"}
+SYNTHETIC_MANIFEST = {"served": dict(SYNTHETIC_SERVED),
+                      "used": {"/a": "p/msg/A", "/svc": "p/srv/S", "/cam/x": "p/msg/X"},
+                      "allowlist": {"/only": "a reason"}, "arm_side": {"/cam/x": "p/msg/X"}}
+
+
+def _changed(served=None, arm=None, **manifest):
+    """The synthetic wire with ``served``, ``arm`` or a manifest section replaced."""
+    return (SYNTHETIC_SERVED if served is None else served, SYNTHETIC_ARM if arm is None else arm,
+            {**SYNTHETIC_MANIFEST, **manifest})
+
+
+@pytest.mark.stack
+@pytest.mark.parametrize("case, wire, expected", [
+    ("nothing differs", _changed(), {}),
+    ("a served type the manifest does not list", _changed(served={**SYNTHETIC_SERVED, "/a": "p/msg/B"}),
+     {"the package serves what the manifest does not list, or with another type": ["/a: p/msg/B != p/msg/A"]}),
+    ("a served name the manifest does not list", _changed(served={**SYNTHETIC_SERVED, "/new": "p/msg/N"}),
+     {"the package serves what the manifest does not list, or with another type": ["/new: p/msg/N != None"],
+      "served, React names it nowhere": ["/new"]}),
+    ("an arm-side name React uses, not listed as arm side", _changed(arm_side={}),
+     {"the arm and camera side's names React uses changed": ["/cam/x"],
+      "React names it, nothing serves it": ["/cam/x"]}),
+    ("the arm side serves another type than listed", _changed(arm={"/" + WILDCARD + "/x": "p/msg/Y"}),
+     {"the arm and camera side serve it with another type than the manifest lists":
+      ["/cam/x: ['p/msg/Y'] != p/msg/X"]}),
+    ("the package and the arm side, two types", _changed(arm={**SYNTHETIC_ARM, "/a": "p/msg/Z"}),
+     {"the arm and camera side's names React uses changed": ["/a"],
+      "the package and the arm side serve it with two types": ["/a: p/msg/A and ['p/msg/Z']"]}),
+    ("allowlisted, not served", _changed(allowlist={"/only": "a reason", "/gone": "a reason"}),
+     {"allowlisted, the package does not serve it": ["/gone"]}),
+    ("allowlisted, React names it", _changed(used={**SYNTHETIC_MANIFEST["used"], "/only": "p/msg/O"}),
+     {"allowlisted, React names it": ["/only"]}),
+    ("React names what nothing serves", _changed(used={**SYNTHETIC_MANIFEST["used"], "/ghost": "p/msg/G"}),
+     {"React names it, nothing serves it": ["/ghost"]}),
+    ("React names it with another type", _changed(used={**SYNTHETIC_MANIFEST["used"], "/a": "p/msg/B"}),
+     {"React names it with another type than the robot serves it with": ["/a: p/msg/B != p/msg/A"]}),
+    ("React names an arm-side name with another type",
+     _changed(used={**SYNTHETIC_MANIFEST["used"], "/cam/x": "p/msg/Y"}),
+     {"React names it with another type than the robot serves it with": ["/cam/x: p/msg/Y != p/msg/X"]}),
+])
+def test_each_kind_of_wire_problem_is_found(case, wire, expected):
+    assert wire_problems(*wire) == expected, case
+
+
+@pytest.mark.stack
+def test_a_consumer_is_held_to_the_package_and_to_the_arm_side():
+    consumed = [("/a", "p/msg/A", "x.py:1"), ("/a", "p/msg/B", "x.py:2"), ("/cam/x", "p/msg/X", "y.py:1"),
+                ("/cam/x", "p/msg/Y", "y.py:2"), ("/none", "p/msg/N", "z.py:1")]
+    checked, elsewhere, wrong = consumer_mismatches(consumed, {"/a": "p/msg/A"}, SYNTHETIC_ARM)
+    assert (sorted(checked), sorted(elsewhere)) == (["/a", "/cam/x"], ["/none"])
+    assert wrong == ["x.py:2: /a as p/msg/B, served as ['p/msg/A']", "y.py:2: /cam/x as p/msg/Y, served as ['p/msg/X']"]
+
+
+@pytest.mark.stack
+def test_this_halfs_real_tree_checks_are_as_pinned():
+    """The real-tree tests compare through wire_problems, consumer_mismatches and not_built_as_named, whose unit
+    tests fence each comparison; this fences the tests themselves, as REACT_PINNED fences React's."""
+    source = Path(__file__).read_text(encoding="utf-8")
+    for piece in PYTHON_PINNED:
+        assert ("\n" + source).count("\n" + piece) == 1, f"this half does not read, once: {piece[:90]}"
+
+
+@pytest.mark.stack
+def test_a_type_imported_again_as_the_same_class_is_one_type(tmp_path):
+    def read(text):
+        PyModule._cache.clear()
+        module = _py(tmp_path, "again.py", "from std_msgs.msg import String\n" + text)
+        call = next(module.calls("create_publisher"))[0]
+        return module.type_of(call.args[0], "msg")
+    assert read("class N:\n    def f(self, n):\n        from std_msgs.msg import String\n"
+                "        n.create_publisher(String, '/a', 1)\n") == "std_msgs/msg/String"
+    for other in ("from std_msgs.msg import Bool as String\n", "from example_msgs.msg import String\n",
+                  "from std_msgs.srv import String\n", "String = String\n"):
+        with pytest.raises(Unresolvable):
+            read("class N:\n    def f(self, n):\n        " + other + "        n.create_publisher(String, '/a', 1)\n")
+
+
+@pytest.mark.stack
+@pytest.mark.parametrize("write", [
+    "        self._ros.CompressedImage = Image\n",
+    "        setattr(self._ros, 'CompressedImage', Image)\n",
+    "        del self._ros.CompressedImage\n",
+    "        vars(self._ros)['CompressedImage'] = Image\n",
+])
+def test_a_namespace_member_written_after_it_is_built_is_refused(tmp_path, write):
+    text = ("import types\nfrom sensor_msgs.msg import Image\n"
+            "def _ros():\n    from sensor_msgs.msg import CompressedImage\n"
+            "    return types.SimpleNamespace(CompressedImage=CompressedImage)\n"
+            "class N:\n    def start(self):\n        self._ros = _ros()\n{write}"
+            "    def f(self, n):\n        n.create_subscription(self._ros.CompressedImage, '/a', cb, 1)\n")
+    PyModule._cache.clear()
+    clean = _py(tmp_path, "clean.py", text.format(write=""))
+    call = next(clean.calls("create_subscription"))[0]
+    assert clean.type_of(call.args[0], "msg") == "sensor_msgs/msg/CompressedImage"
+    PyModule._cache.clear()
+    written = _py(tmp_path, "written.py", text.format(write=write))
+    with pytest.raises(Unresolvable):
+        written.type_of(next(written.calls("create_subscription"))[0].args[0], "msg")

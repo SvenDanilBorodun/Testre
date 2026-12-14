@@ -1,0 +1,663 @@
+{
+ "how_to_read": "Citations of the project memory that resolve to nothing in the repository on purpose, read by tests/test_claude_md_citations.py. Per entry: the memory file, the exact backticked span, how many times that file cites it, a kind and why. An entry fails when its citation resolves (delete it; for an absent thing, the memory is wrong now), when the count changes (review the new use) or, for elsewhere, when its words leave the code. Kinds: absent = the memory says it does not exist; external = a dependency's, the platform's or a tool's; not-tracked = outside git by design; placeholder = a placeholder or an example spelling; elsewhere = real, but not where its shape points.",
+ "exemptions": [
+  {
+   "file": ".claude/rules/cameras.md",
+   "citation": "raw_mjpeg",
+   "count": 1,
+   "kind": "external",
+   "reason": "usb_cam's pixel format, named as unsupported."
+  },
+  {
+   "file": ".claude/rules/ci-guardrails.md",
+   "citation": "@modal.concurrent",
+   "count": 1,
+   "kind": "external",
+   "reason": "Modal's decorator, which Modal refuses on a server class."
+  },
+  {
+   "file": ".claude/rules/ci-guardrails.md",
+   "citation": "@modal.method",
+   "count": 1,
+   "kind": "external",
+   "reason": "Modal's decorator, which Modal refuses on a server class."
+  },
+  {
+   "file": ".claude/rules/ci-guardrails.md",
+   "citation": "startup_failure",
+   "count": 1,
+   "kind": "external",
+   "reason": "GitHub Actions' run conclusion."
+  },
+  {
+   "file": ".claude/rules/cloud-api.md",
+   "citation": "MFA_CHALLENGE_VERIFIED",
+   "count": 1,
+   "kind": "external",
+   "reason": "supabase-js's auth event; WebApp's listener stores every event's session."
+  },
+  {
+   "file": ".claude/rules/cloud-api.md",
+   "citation": "POST /reveal",
+   "count": 2,
+   "kind": "elsewhere",
+   "reason": "Relative to `/me/hf-token`, which the line names first: hf_token.py serves POST /me/hf-token/reveal."
+  },
+  {
+   "file": ".claude/rules/cloud-api.md",
+   "citation": "POST /verify",
+   "count": 2,
+   "kind": "elsewhere",
+   "reason": "Relative to `/me/hf-token`, which the line names first: hf_token.py serves POST /me/hf-token/verify."
+  },
+  {
+   "file": ".claude/rules/cloud-api.md",
+   "citation": "supabase.auth.updateUser",
+   "count": 1,
+   "kind": "absent",
+   "reason": "No UI lets a user change their own password: nothing in the code calls supabase-js updateUser, and the line says so."
+  },
+  {
+   "file": ".claude/rules/cloud-inference.md",
+   "citation": "ControlPanel",
+   "count": 1,
+   "kind": "absent",
+   "reason": "Deleted with the local-inference UI (34a5eb76); the line says so."
+  },
+  {
+   "file": ".claude/rules/cloud-inference.md",
+   "citation": "InferencePanel",
+   "count": 1,
+   "kind": "absent",
+   "reason": "Deleted with the local-inference UI (34a5eb76); the line says so."
+  },
+  {
+   "file": ".claude/rules/cloud-inference.md",
+   "citation": "PolicyDownloadModal",
+   "count": 1,
+   "kind": "absent",
+   "reason": "Deleted with the local-inference UI (34a5eb76); the line says so."
+  },
+  {
+   "file": ".claude/rules/cloud-inference.md",
+   "citation": "VIDIOC_DQBUF",
+   "count": 1,
+   "kind": "external",
+   "reason": "The V4L2 ioctl inside usb_cam."
+  },
+  {
+   "file": ".claude/rules/cloud-inference.md",
+   "citation": "logger.exception",
+   "count": 1,
+   "kind": "external",
+   "reason": "Python logging's method, named as forbidden for an aiohttp exception; not native's logger.py."
+  },
+  {
+   "file": ".claude/rules/config-env-registries.md",
+   "citation": "/opt/edubotics/pi_agent/docker/versions.env",
+   "count": 1,
+   "kind": "not-tracked",
+   "reason": "The provisioned Pi's file: setup.sh installs into /opt/edubotics and the code composes the path from that root."
+  },
+  {
+   "file": ".claude/rules/daten-datasets.md",
+   "citation": "node.daten = None",
+   "count": 1,
+   "kind": "elsewhere",
+   "reason": "The server node's self.daten (PhysicalAIServer.__init__), not native's node.py."
+  },
+  {
+   "file": ".claude/rules/hf-token.md",
+   "citation": "EDUBOTICS_HF_TOKEN_ANY_MACHINE",
+   "count": 1,
+   "kind": "absent",
+   "reason": "Deleted with the machine stamp by the per-student token (13566b8e); the line names it as deleted."
+  },
+  {
+   "file": ".claude/rules/hf-token.md",
+   "citation": "GET /api/whoami-v2",
+   "count": 1,
+   "kind": "external",
+   "reason": "The Hugging Face Hub's route, which the API calls."
+  },
+  {
+   "file": ".claude/rules/inference-hf-worker.md",
+   "citation": "/get_saved_policies",
+   "count": 1,
+   "kind": "absent",
+   "reason": "Removed with local inference (ccf9a839, C4-02); the line says no such service exists."
+  },
+  {
+   "file": ".claude/rules/inference-hf-worker.md",
+   "citation": "/proc/<pid>/io",
+   "count": 1,
+   "kind": "external",
+   "reason": "Linux's per-process I/O counters."
+  },
+  {
+   "file": ".claude/rules/inference-hf-worker.md",
+   "citation": "POST /api/validate-yaml",
+   "count": 1,
+   "kind": "external",
+   "reason": "The Hugging Face Hub's route, which huggingface_hub calls."
+  },
+  {
+   "file": ".claude/rules/inference-hf-worker.md",
+   "citation": "inference/inference_manager.py",
+   "count": 1,
+   "kind": "absent",
+   "reason": "Deleted with local inference (ccf9a839, C4-02); release/2.41 keeps it."
+  },
+  {
+   "file": ".claude/rules/managed-training.md",
+   "citation": "cudnn.benchmark",
+   "count": 1,
+   "kind": "external",
+   "reason": "PyTorch's cuDNN autotuner flag, which LeRobot sets; not this repository's."
+  },
+  {
+   "file": ".claude/rules/native-engine.md",
+   "citation": "EDUBOTICS_DATA_ROOT",
+   "count": 1,
+   "kind": "absent",
+   "reason": "Read by no code yet; the line says it joins REQUIRED_ENVIRONMENT when C5-05's package reads it."
+  },
+  {
+   "file": ".claude/rules/native-engine.md",
+   "citation": "PyFloat_Check",
+   "count": 1,
+   "kind": "external",
+   "reason": "CPython's C API, in the C conversion rosidl_generator_py generates."
+  },
+  {
+   "file": ".claude/rules/native-engine.md",
+   "citation": "_enter_buffered_busy … daemon threads",
+   "count": 1,
+   "kind": "external",
+   "reason": "CPython's fatal error at interpreter shutdown (a daemon thread inside a buffered stream's lock)."
+  },
+  {
+   "file": ".claude/rules/native-engine.md",
+   "citation": "_vector3_s.c",
+   "count": 1,
+   "kind": "external",
+   "reason": "rosidl_generator_py's generated C for geometry_msgs, in the ROS install."
+  },
+  {
+   "file": ".claude/rules/native-engine.md",
+   "citation": "executor.add_node(node)",
+   "count": 1,
+   "kind": "elsewhere",
+   "reason": "The node file's main() calls it on its MultiThreadedExecutor (physical_ai_server.py); not native/firmware's executor.c."
+  },
+  {
+   "file": ".claude/rules/native-engine.md",
+   "citation": "parse.c::get_value",
+   "count": 1,
+   "kind": "external",
+   "reason": "rcl_yaml_param_parser's C source, whose scalar rules the runtime reproduces."
+  },
+  {
+   "file": ".claude/rules/orange-pi-agent.md",
+   "citation": "POST /hf-token",
+   "count": 1,
+   "kind": "absent",
+   "reason": "The Pi agent's token route, deleted (13566b8e); the line says it is gone."
+  },
+  {
+   "file": ".claude/rules/orange-pi-agent.md",
+   "citation": "XXXX-XXXX",
+   "count": 1,
+   "kind": "placeholder",
+   "reason": "The setup code's display shape, not a name."
+  },
+  {
+   "file": ".claude/rules/react-app-core.md",
+   "citation": "20-envsubst-on-templates.sh",
+   "count": 1,
+   "kind": "external",
+   "reason": "The nginx image's own entrypoint script."
+  },
+  {
+   "file": ".claude/rules/react-app-core.md",
+   "citation": "<React.StrictMode>",
+   "count": 1,
+   "kind": "absent",
+   "reason": "The line says index.js has none."
+  },
+  {
+   "file": ".claude/rules/react-app-core.md",
+   "citation": "INITIAL_SESSION",
+   "count": 1,
+   "kind": "external",
+   "reason": "supabase-js's auth event."
+  },
+  {
+   "file": ".claude/rules/react-app-core.md",
+   "citation": "String.fromCodePoint",
+   "count": 1,
+   "kind": "external",
+   "reason": "JavaScript's built-in (the String class the resolver finds is a ROS test stub)."
+  },
+  {
+   "file": ".claude/rules/react-app-core.md",
+   "citation": "build.outDir='build'",
+   "count": 1,
+   "kind": "elsewhere",
+   "reason": "Vite's option, build: { outDir: 'build' } in vite.config.js; not native's build.py."
+  },
+  {
+   "file": ".claude/rules/react-app-core.md",
+   "citation": "cm-content",
+   "count": 1,
+   "kind": "external",
+   "reason": "CodeMirror's runtime CSS class, counted in the built chunks."
+  },
+  {
+   "file": ".claude/rules/react-app-core.md",
+   "citation": "grep -l codemirror build/static/js/*.js",
+   "count": 1,
+   "kind": "not-tracked",
+   "reason": "The build output under build/, which git never holds."
+  },
+  {
+   "file": ".claude/rules/react-app-core.md",
+   "citation": "jsx-runtime-*.js",
+   "count": 1,
+   "kind": "not-tracked",
+   "reason": "A chunk rolldown emits into the build."
+  },
+  {
+   "file": ".claude/rules/react-app-core.md",
+   "citation": "mask-image",
+   "count": 1,
+   "kind": "external",
+   "reason": "The CSS property; RobotGlyph.jsx sets it as maskImage."
+  },
+  {
+   "file": ".claude/rules/react-app-core.md",
+   "citation": "sideEffects: false",
+   "count": 1,
+   "kind": "external",
+   "reason": "react-icons' package.json field."
+  },
+  {
+   "file": ".claude/rules/react-app-core.md",
+   "citation": "tools/frontend-harness/render-robot-pictures.sh",
+   "count": 1,
+   "kind": "not-tracked",
+   "reason": "An untracked harness; the line says so."
+  },
+  {
+   "file": ".claude/rules/react-home-record.md",
+   "citation": "isDarkPage",
+   "count": 1,
+   "kind": "absent",
+   "reason": "Removed from StudentApp.js with the dark shell (719f2d6b); the line says it is gone."
+  },
+  {
+   "file": ".claude/rules/react-session-pi.md",
+   "citation": "/DATEN-API/",
+   "count": 1,
+   "kind": "placeholder",
+   "reason": "An example spelling of a request that falls through to the SPA."
+  },
+  {
+   "file": ".claude/rules/react-session-pi.md",
+   "citation": "@supabase/auth-js::_signOut",
+   "count": 1,
+   "kind": "external",
+   "reason": "supabase-js's internal sign-out, whose failure path the code works around."
+  },
+  {
+   "file": ".claude/rules/react-session-pi.md",
+   "citation": "_removeSession()",
+   "count": 1,
+   "kind": "external",
+   "reason": "supabase-js's internal (auth-js), whose skip the sign-out works around."
+  },
+  {
+   "file": ".claude/rules/react-session-pi.md",
+   "citation": "edubotics_workshop_code_open_file",
+   "count": 1,
+   "kind": "absent",
+   "reason": "The line names the key deliberately NOT used."
+  },
+  {
+   "file": ".claude/rules/recording-capture.md",
+   "citation": "record_loop",
+   "count": 1,
+   "kind": "external",
+   "reason": "LeRobot's recording loop, whose convention the slot rule follows."
+  },
+  {
+   "file": ".claude/rules/recording-session.md",
+   "citation": "load_episodes",
+   "count": 1,
+   "kind": "external",
+   "reason": "LeRobot's metadata loader."
+  },
+  {
+   "file": ".claude/rules/recording-session.md",
+   "citation": "metadata_buffer_size",
+   "count": 1,
+   "kind": "external",
+   "reason": "LeRobot's dataset parameter, left at its default."
+  },
+  {
+   "file": ".claude/rules/recording-session.md",
+   "citation": "paths.js",
+   "count": 1,
+   "kind": "absent",
+   "reason": "React's paths.js, deleted with the local-inference UI (34a5eb76); the line says it went."
+  },
+  {
+   "file": ".claude/rules/recording-session.md",
+   "citation": "recordingAgainAfterMs 1014",
+   "count": 1,
+   "kind": "not-tracked",
+   "reason": "A measurement's field and value, from a probe that is not in the repository."
+  },
+  {
+   "file": ".claude/rules/recording-session.md",
+   "citation": "scripts/lerobot_record.py",
+   "count": 1,
+   "kind": "external",
+   "reason": "LeRobot's own recording script."
+  },
+  {
+   "file": ".claude/rules/robot-activation-collision.md",
+   "citation": "controller_manager_msgs",
+   "count": 1,
+   "kind": "external",
+   "reason": "The ROS package the server image must not carry."
+  },
+  {
+   "file": ".claude/rules/robot-profiles-wizard.md",
+   "citation": "GetRobotTypeList.srv",
+   "count": 1,
+   "kind": "absent",
+   "reason": "Deleted with the React robot-type picker (7b2e33a4); the line says re-adding it is a regression."
+  },
+  {
+   "file": ".claude/rules/robot-profiles-wizard.md",
+   "citation": "SetRobotType.srv",
+   "count": 1,
+   "kind": "absent",
+   "reason": "Deleted with the React robot-type picker (7b2e33a4); the line says re-adding it is a regression."
+  },
+  {
+   "file": ".claude/rules/rule-3-image-reflects-repo.md",
+   "citation": "_daten_command.py",
+   "count": 1,
+   "kind": "not-tracked",
+   "reason": "Generated by rosidl at image build; the server Dockerfile asserts it."
+  },
+  {
+   "file": ".claude/rules/rule-3-image-reflects-repo.md",
+   "citation": "_start_cloud_inference.py",
+   "count": 1,
+   "kind": "not-tracked",
+   "reason": "Generated by rosidl at image build; the server Dockerfile asserts it."
+  },
+  {
+   "file": ".claude/rules/rule-3-image-reflects-repo.md",
+   "citation": "safety_envelope.py",
+   "count": 2,
+   "kind": "absent",
+   "reason": "The stripped guard (Rule 2): the Dockerfile and build-images.sh assert it never re-enters."
+  },
+  {
+   "file": ".claude/rules/rule-4-authz-database.md",
+   "citation": "auth.users.raw_app_meta_data",
+   "count": 1,
+   "kind": "elsewhere",
+   "reason": "A column of Supabase's auth.users, read by migration 058; not the cloud API's auth.py."
+  },
+  {
+   "file": ".claude/rules/rule-6-ci-cd-pipeline.md",
+   "citation": "proxy_tools",
+   "count": 1,
+   "kind": "external",
+   "reason": "pywebview's dependency (pip name proxy-tools)."
+  },
+  {
+   "file": ".claude/rules/rule-6-manual-deploys.md",
+   "citation": "apply_migration",
+   "count": 1,
+   "kind": "external",
+   "reason": "The Supabase MCP server's tool."
+  },
+  {
+   "file": ".claude/rules/studio-blockly-contract.md",
+   "citation": "sys.setrecursionlimit",
+   "count": 1,
+   "kind": "external",
+   "reason": "Python's function, named as not used."
+  },
+  {
+   "file": ".claude/rules/studio-calibration.md",
+   "citation": "AutoPoseSuggest",
+   "count": 1,
+   "kind": "absent",
+   "reason": "Its .srv was deleted with C4-02 (ccf9a839); the line says so."
+  },
+  {
+   "file": ".claude/rules/studio-calibration.md",
+   "citation": "CalibrationWizard.jsx",
+   "count": 1,
+   "kind": "absent",
+   "reason": "Deleted when the calibration panel replaced the wizard (ed048ed9, D29); the line lists what was removed."
+  },
+  {
+   "file": ".claude/rules/studio-calibration.md",
+   "citation": "ExecuteCalibrationPose",
+   "count": 1,
+   "kind": "absent",
+   "reason": "Its .srv was deleted with C4-02 (ccf9a839); the line says so."
+  },
+  {
+   "file": ".claude/rules/studio-calibration.md",
+   "citation": "workflow/calibration_manager.py",
+   "count": 1,
+   "kind": "absent",
+   "reason": "Deleted with the legacy calibration (321a1d8f, D29); the line lists what was removed."
+  },
+  {
+   "file": ".claude/rules/studio-code-runtime.md",
+   "citation": "C_RECURSION_LIMIT",
+   "count": 1,
+   "kind": "external",
+   "reason": "CPython 3.12's C recursion limit."
+  },
+  {
+   "file": ".claude/rules/studio-code-runtime.md",
+   "citation": "Main.java",
+   "count": 1,
+   "kind": "not-tracked",
+   "reason": "The student's own Java file, which the runner compiles."
+  },
+  {
+   "file": ".claude/rules/studio-code-runtime.md",
+   "citation": "Py_C_RECURSION_LIMIT",
+   "count": 1,
+   "kind": "external",
+   "reason": "CPython 3.13's C recursion limit."
+  },
+  {
+   "file": ".claude/rules/studio-editor-canvas.md",
+   "citation": "<tab.render/>",
+   "count": 1,
+   "kind": "absent",
+   "reason": "The form RightDock.jsx must never use; it calls tab.render()."
+  },
+  {
+   "file": ".claude/rules/studio-editor-canvas.md",
+   "citation": "FileLoader",
+   "count": 1,
+   "kind": "external",
+   "reason": "three.js's loader."
+  },
+  {
+   "file": ".claude/rules/studio-editor-canvas.md",
+   "citation": "robot.clone(true)",
+   "count": 1,
+   "kind": "elsewhere",
+   "reason": "three.js's clone of the loaded URDF robot in UrdfTwin.jsx; not the code runner's robot.py."
+  },
+  {
+   "file": ".claude/rules/studio-editor-state.md",
+   "citation": "Field.loadState",
+   "count": 1,
+   "kind": "external",
+   "reason": "Blockly's Field method, which blocks/fieldLoad.js wraps."
+  },
+  {
+   "file": ".claude/rules/studio-editor-state.md",
+   "citation": "TOKEN_REFRESHED",
+   "count": 1,
+   "kind": "external",
+   "reason": "supabase-js's auth event."
+  },
+  {
+   "file": ".claude/rules/studio-editor-state.md",
+   "citation": "genUid",
+   "count": 1,
+   "kind": "external",
+   "reason": "Blockly's id generator."
+  },
+  {
+   "file": ".claude/rules/studio-mode-arbiter.md",
+   "citation": "EventsExecutor",
+   "count": 1,
+   "kind": "external",
+   "reason": "rclpy.experimental's executor, named as a not-taken option."
+  },
+  {
+   "file": ".claude/rules/studio-mode-arbiter.md",
+   "citation": "controller_manager_msgs",
+   "count": 1,
+   "kind": "external",
+   "reason": "The ROS package the server image must not carry."
+  },
+  {
+   "file": ".claude/rules/studio-perception-replay.md",
+   "citation": "ArmProfile.grasp_held_max_rad",
+   "count": 1,
+   "kind": "absent",
+   "reason": "Deleted as a field nothing read (9701d515); the line says there is none."
+  },
+  {
+   "file": ".claude/rules/studio-perception-replay.md",
+   "citation": "CalibrationCaptureColor.srv",
+   "count": 1,
+   "kind": "absent",
+   "reason": "Deleted with the colour and YOLOX detection (089841a0); the line says so."
+  },
+  {
+   "file": ".claude/rules/studio-perception-replay.md",
+   "citation": "allow_nonzero_velocity_at_trajectory_end",
+   "count": 1,
+   "kind": "external",
+   "reason": "ros2_controllers' JTC parameter."
+  },
+  {
+   "file": ".claude/rules/studio-perception-replay.md",
+   "citation": "coco_classes.py",
+   "count": 1,
+   "kind": "absent",
+   "reason": "Deleted with the colour and YOLOX detection (089841a0); the line says so."
+  },
+  {
+   "file": ".claude/rules/studio-perception-replay.md",
+   "citation": "color_profile.py",
+   "count": 1,
+   "kind": "absent",
+   "reason": "Deleted with the colour and YOLOX detection (089841a0); the line says so."
+  },
+  {
+   "file": ".claude/rules/studio-perception-replay.md",
+   "citation": "onnxruntime",
+   "count": 1,
+   "kind": "absent",
+   "reason": "Dropped with the colour and YOLOX detection (089841a0); the line says so."
+  },
+  {
+   "file": ".claude/rules/v1-studio-feetech.md",
+   "citation": "EDUBOTICS_EDU6_*",
+   "count": 1,
+   "kind": "absent",
+   "reason": "Retired keys a fielded .env may still hold; nothing in the code reads them, as the line says."
+  },
+  {
+   "file": ".claude/rules/windows-gui-installer.md",
+   "citation": "FINALIZE_EXIT_FAILED",
+   "count": 1,
+   "kind": "absent",
+   "reason": "The line says there is no such GUI mirror."
+  },
+  {
+   "file": ".claude/rules/windows-gui-installer.md",
+   "citation": "vmIdleTimeout",
+   "count": 1,
+   "kind": "external",
+   "reason": "WSL's setting."
+  },
+  {
+   "file": "CLAUDE.md",
+   "citation": "--no-verify",
+   "count": 2,
+   "kind": "external",
+   "reason": "git's flag, named as forbidden."
+  },
+  {
+   "file": "CLAUDE.md",
+   "citation": ".claude/worktrees/",
+   "count": 1,
+   "kind": "not-tracked",
+   "reason": "Agent worktrees, gitignored by .claude/*."
+  },
+  {
+   "file": "CLAUDE.md",
+   "citation": ".claude/worktrees/<name>/",
+   "count": 1,
+   "kind": "not-tracked",
+   "reason": "Agent worktrees, gitignored by .claude/*."
+  },
+  {
+   "file": "CLAUDE.md",
+   "citation": "@pytest.skip",
+   "count": 1,
+   "kind": "external",
+   "reason": "pytest's decorator, named as forbidden."
+  },
+  {
+   "file": "CLAUDE.md",
+   "citation": "Auth/Postgres/Realtime",
+   "count": 1,
+   "kind": "external",
+   "reason": "Supabase's services, not a path."
+  },
+  {
+   "file": "CLAUDE.md",
+   "citation": "Dynamixel/Feetech",
+   "count": 1,
+   "kind": "external",
+   "reason": "The two servo makers, not a path."
+  },
+  {
+   "file": "CLAUDE.md",
+   "citation": "PUT/GET",
+   "count": 1,
+   "kind": "external",
+   "reason": "The two HTTP methods of the presigned URLs, not a path."
+  },
+  {
+   "file": "CLAUDE.md",
+   "citation": "fastapi/supabase",
+   "count": 1,
+   "kind": "external",
+   "reason": "The two packages the tests stub, not a path."
+  }
+ ]
+}

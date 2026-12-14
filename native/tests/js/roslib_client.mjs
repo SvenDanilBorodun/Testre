@@ -17,7 +17,7 @@ import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import net from 'node:net';
 import path from 'node:path';
-import { REPO, appRequire } from './app.mjs';
+import { REPO, appRequire } from './app_source.mjs';
 
 const HEADER = 'X-EduBotics-Internal';
 const STEP_MS = 20000;

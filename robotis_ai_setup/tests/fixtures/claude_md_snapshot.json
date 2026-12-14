@@ -898,7 +898,7 @@
     "4822b7188f4fc9a8",
     "4a42163522a168b2",
     "549921a643ec1338",
-    "aa044bd0f53aea0f",
+    "1ecefcbd750e8c9f",
     "b01388ba1ff1475c",
     "1809d36734c52cb0",
     "843fde70ef61d56b",
@@ -921,6 +921,7 @@
    ],
    "mentions": [
     "native/engine/edubotics_sources.py",
+    "native/engine/edubotics_robot/rosbridge.py",
     "physical_ai_tools/physical_ai_manager/src/hooks/useRosTopic.js",
     "physical_ai_tools/physical_ai_manager/src/hooks/__tests__/rosReconnectFence.test.js",
     "physical_ai_tools/physical_ai_server/physical_ai_server/communication/communicator.py",
@@ -3276,6 +3277,14 @@
     ".claude/rules/native-engine.md: 4 line(s) removed or changed, 4 added or changed (see git diff)",
     ".claude/rules/native-rosbridge-mjpeg.md: new file",
     "CLAUDE.md: 0 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "C4-06 fix round, MAJOR-1: after the merge of C4-02b and the citation fence, native-wire-inventory.md mentions the rosbridge subset it names (TypeConflictException), native-rosbridge-mjpeg.md cites SimpleXMLRPCServer (a word of the code) instead of xmlrpc",
+   "changes": [
+    ".claude/rules/native-rosbridge-mjpeg.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+    ".claude/rules/native-wire-inventory.md: mentions added ['native/engine/edubotics_robot/rosbridge.py']"
    ]
   }
  ]

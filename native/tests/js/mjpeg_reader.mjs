@@ -12,7 +12,7 @@
 // Content-Type, writes `OPEN` once the response's head arrived, and stops after <frames> frames or <seconds>. One
 // JSON object on stdout: the status, the Content-Type, every frame (base64, in order) and the parser's resyncs.
 
-import { importApp } from './app.mjs';
+import { importApp } from './app_source.mjs';
 
 const [url, headerName, headerValue, wanted, seconds] = process.argv.slice(2);
 const { createMjpegParser, boundaryFromContentType } = await importApp('src/utils/mjpegStream.js');

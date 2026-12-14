@@ -8,7 +8,7 @@
 // (withStreamToken, attempt 1 at t = 1 ms): the scene camera with quality 70, the same topic given with its
 // `/compressed` suffix, and the calibration preview (no quality, usePreviewStream.js). One JSON list on stdout.
 
-import { importApp } from './app.mjs';
+import { importApp } from './app_source.mjs';
 
 const { videoStreamUrl, withStreamToken } = await importApp('src/utils/mjpegStream.js');
 const urls = [

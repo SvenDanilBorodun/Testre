@@ -6,6 +6,7 @@ paths:
 # Named in this rule but governed by another one: no load from these.
 mentions:
   - "native/engine/edubotics_sources.py"
+  - "native/engine/edubotics_robot/rosbridge.py"
   - "physical_ai_tools/physical_ai_manager/src/hooks/useRosTopic.js"
   - "physical_ai_tools/physical_ai_manager/src/hooks/__tests__/rosReconnectFence.test.js"
   - "physical_ai_tools/physical_ai_server/physical_ai_server/communication/communicator.py"

@@ -439,13 +439,32 @@ NO_TEARDOWN_FILE = """
 def main(where):
     raise RuntimeError(where)
 """
+NO_FINALLY_FILE = """
+class Executor:
+    def __init__(self, where):
+        self.where = where
+
+    def spin(self):
+        pass
+
+
+def main(where):
+    executor = Executor(where)
+    if where == "before":
+        raise RuntimeError("before")
+    try:
+        executor.spin()
+    except KeyboardInterrupt:
+        pass
+"""
 
 
 @pytest.mark.depsfree
 def test_left_main_before_its_teardown_reads_where_the_exception_left_main(tmp_path, monkeypatch):
     """``__main__._left_main_before_its_teardown``, on node files written here: True only for an exception that
     left ``main()`` before the ``try`` around ``spin()`` (raised there or in ``add_node``), False from ``spin()``
-    and from the ``finally``, and False for a ``main()`` without such a ``try`` (the failure stands)."""
+    and from the ``finally``, and False for a ``main()`` without such a ``try`` or whose ``try`` around ``spin()``
+    tears nothing down (no ``finally``): the failure stands."""
     import importlib.util
     import types
     from edubotics_robot import __main__ as tier
@@ -470,6 +489,7 @@ def test_left_main_before_its_teardown_reads_where_the_exception_left_main(tmp_p
     assert {where: judged(node_file, where) for where in ("before", "add_node", "spin", "finally")} == {
         "before": True, "add_node": True, "spin": False, "finally": False}
     assert judged(load("no_teardown", NO_TEARDOWN_FILE), "before") is False
+    assert judged(load("no_finally", NO_FINALLY_FILE), "before") is False
 
 
 DEGRADED_PARAMS = "physical_ai_server:\n  ros__parameters:\n    v1_studio:\n      camera_topic_list: 5\n"

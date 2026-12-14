@@ -133,7 +133,8 @@ def path_state_uses(tree: ast.AST) -> list:
 
 
 # Each way of using the import path, one per line; the uses are line 5 (binding an alias reads ``sys.path``) and
-# lines 7-49; obtaining ``sys`` (line 6) is no use, nor are the last four.
+# lines 7-50 (line 50: a ``__path__`` whose package the source does not name); obtaining ``sys`` (line 6) is no
+# use, nor are the last four.
 PATH_FORMS = """\
 import sys, site, importlib, functools, operator
 import sys as s
@@ -184,12 +185,13 @@ handed = sys
 rclpy.__path__.append('aa')
 d = vars(sys)
 x = len(sys.path)
+package().__path__.append('bb')
 path = ['not', 'the', 'path']
 sys.modules[module_name] = object()
 x = sys.argv
 sys.stderr.write('x')
 """
-PATH_USE_LINES = [5, *range(7, 50)]
+PATH_USE_LINES = [5, *range(7, 51)]
 
 
 @pytest.mark.depsfree

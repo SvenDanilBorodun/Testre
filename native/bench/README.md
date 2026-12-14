@@ -160,6 +160,30 @@ for the next one. `--part hold` or `--part fall` runs only one half. Proposed ba
 servos 2–4 ≤ 60 °C, no overload or over-current flag, no unexpected Torque_Enable 0 over the 2 hours; the
 fall has no bar (you read it before signing off the idle torque-off). Keep the video with the record's id.
 
+**C1b — a payload at the fingertip, at HOME and at the stretched pose.** `--pose` sets the hold's pose and
+`--payload-g` the grams taped at the claw's fingertip; both go into the record (`--part fall` refuses them). For each
+load (0, 20, 50, 100 g) at each pose:
+
+```
+python native/bench/rg_h1_hold_home.py --bench --port COM7 --arm-serial V1-0001 --part hold --hold-s 120 --pose home --payload-g 50
+python native/bench/rg_h1_hold_home.py --bench --port COM7 --arm-serial V1-0001 --part hold --hold-s 120 --pose stretched --payload-g 50
+```
+
+- `home` (the default) is HOME. `stretched` is `(0, 1.5708, 2.82, −1.2492, 0)` with the claw at 0.90: the upper arm
+  upright, the elbow nearly straight, the claw level, its tip 0.28 m in front of joint 1 and 0.46 m above the table.
+  It loads the shoulder (servo 2) where HOME loads the elbow (servo 3): with 100 g the CAD weight calculation puts
+  joint 2 at 50 % of its rated torque, joint 3 at 39 % and joint 4 at 34 % (at HOME: 34 %, 77 % and 34 %); the
+  script's `STRETCHED_BUDGET` lists 0, 20, 50 and 100 g. Before the arm moves, the script prints this estimate for
+  the pose and payload you gave.
+- Five numbers instead of a name hold any pose: joints 1–5 in radians, `--pose 0 1.3 2.3 -1.0 0`.
+- Every pose is judged before anything is sent to the arm; a refused one stops the script with the reason. Each joint
+  lies inside the driver's limits and clear of its goal edge margin, every link box stays at least 20 mm above the
+  table on the way from HOME (the driver's box model), and with `--tower-kit` the driver's tower check passes the move.
+- The script glides to HOME as always, then to the pose along a program move's path (2.5 s), and holds it with the
+  reads and the record above. When the torque goes off at the end, the arm falls limp from the pose: from the
+  stretched pose forward, as from HOME, but from higher up. Support the forearm before you press Enter, and when you
+  switch the 12 V off.
+
 ## 8. B2 — power (`b2_power.py`)
 
 ```

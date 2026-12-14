@@ -14,6 +14,7 @@ import argparse
 import ast
 import contextlib
 import io
+import itertools
 import json
 import math
 import os
@@ -48,7 +49,8 @@ STARTED = "2026-12-11T09:00:00Z"
 
 def _args(tmp, **extra):
     base = dict(port="sim", arm_serial="V1-SIM", supply="sim", pc_model="sim", os_build="sim", cpu="sim",
-                ram_gb=0, power="unknown", notes="", records_dir=tmp)
+                ram_gb=0, power="unknown", notes="", records_dir=tmp, pose=("home", bench_arm.HOME_ARM_RAD),
+                payload_g=0.0)
     base.update(extra)
     return argparse.Namespace(**base)
 
@@ -219,6 +221,242 @@ class RgH1(_Session):
                         float("inf"))
         failures = rg.judge(hot, 7200.0, 7200.0)
         self.assertEqual(len(failures), 4, failures)     # temperature, flags, torque off, current
+
+
+# Poses the hold must refuse before anything is sent to the arm (an explicit --pose), each for its own reason.
+BELOW_JOINT2_LIMIT = (0.0, -0.1, 1.0, -1.1, 0.0)
+IN_GOAL_EDGE_MARGIN = (0.0, 1.5708, 3.0, -1.4292, 0.0)       # joint 3 would be commanded 2.944 rad, not 3.0
+NEAR_THE_TABLE = (0.0, 1.22, 0.9, -0.7, 0.0)                # a link box 9.7 mm above the table on the way
+INTO_THE_TABLE = (0.0, 1.6, 0.9, -0.7, 0.0)                 # 80 mm into it
+TOWARD_THE_TOWER = (0.9, 0.0, 1.4155, 0.5674, 0.0)          # the driver's tower check: 80 mm into the column
+CLAW_TOWARD_THE_TOWER = (0.21, 0.26, 1.69, -0.43, -0.56)     # refused with the claw open, clear with it closed
+SAFE_EXPLICIT = (0.2, 1.3, 2.3, -1.0, 0.3)                  # every check passes it, the tower kit's too
+
+
+class HoldPose(_Session):
+    """C1b (owner 2026-12-14): ``--pose`` holds HOME (the default), the stretched preset or five joint values;
+    ``--payload-g`` names the grams taped at the fingertip. The preset is recomputed from its rule and the CAD
+    weight calculation, every pose is judged before anything is sent to the arm, and the record carries both."""
+
+    BASE = ["--bench", "--port", "COM7"]
+
+    def test_the_arguments(self):
+        args = rg.parse_args(self.BASE)
+        self.assertEqual((args.pose, args.payload_g), (("home", bench_arm.HOME_ARM_RAD), 0.0))
+        args = rg.parse_args(self.BASE + ["--part", "hold", "--pose", "stretched", "--payload-g", "50"])
+        self.assertEqual((args.pose, args.payload_g), (("stretched", rg.STRETCHED_ARM_RAD), 50.0))
+        self.assertEqual(rg.parse_args(self.BASE + ["--part", "fall"]).pose[0], "home")
+        for words in (["0", "1.2", "2.0", "-0.8", "0"], ["0,1.2,2.0,-0.8,0"]):
+            with self.subTest(words=words):
+                self.assertEqual(rg.parse_args(self.BASE + ["--pose", *words]).pose,
+                                 ("explicit", (0.0, 1.2, 2.0, -0.8, 0.0)))
+        for bad in (["--pose", "upright"], ["--pose", "0", "1", "2", "3"], ["--pose", "0", "1", "2", "3", "4", "5"],
+                    ["--pose", "0", "1", "nan", "3", "4"], ["--pose", "home", "stretched"], ["--payload-g", "-5"],
+                    ["--payload-g", "inf"], ["--part", "fall", "--pose", "stretched"],
+                    ["--part", "fall", "--payload-g", "20"]):
+            with self.subTest(bad=bad), self.assertRaises(SystemExit) as ctx, \
+                    contextlib.redirect_stderr(io.StringIO()):
+                rg.parse_args(self.BASE + bad)
+            self.assertEqual(ctx.exception.code, 2)
+
+    def test_the_torque_model_is_the_drivers_on_the_cad_masses(self):
+        fg = driver_ast.load_geometry()
+        for pose in (bench_arm.HOME_ARM_RAD, rg.STRETCHED_ARM_RAD, bench_arm.OBSERVATION_ARM_RAD,
+                     bench_arm.FAR_REACH_ARM_RAD, SAFE_EXPLICIT):
+            with self.subTest(pose=pose):
+                self.assertEqual(rg.holding_torques(fg, pose, 0.0, fg.V1_LINK_MASSES), fg.limp_gravity_torques(pose))
+        # The weight calculation's own figures at D49's HOME (its report, computed apart from this code).
+        self.assertEqual(tuple(round(t, 3) for t in rg.holding_torques(fg, bench_arm.HOME_ARM_RAD)),
+                         (0.236, -0.81, -0.158))
+        # The payload hangs from the closed fingertip: 100 g there adds m·g·(its lever) to each joint.
+        frames = fg.link_frames(rg.STRETCHED_ARM_RAD)
+        rot, pos = frames[5]
+        tip = [pos[i] + sum(rot[i][k] * rg.FINGERTIP_IN_FRAME5_M[k] for k in range(3)) for i in range(3)]
+        bare, loaded = (rg.holding_torques(fg, rg.STRETCHED_ARM_RAD, g) for g in (0.0, 100.0))
+        for j, extra in zip((2, 3, 4), (b - a for a, b in zip(bare, loaded))):
+            lever = abs(tip[0] - frames[j][1][0])         # every joint axis lies across the arm (world y)
+            self.assertAlmostEqual(abs(extra), 0.1 * rg.GRAVITY_M_S2 * lever, places=6)
+        self.assertEqual(rg.FINGERTIP_IN_FRAME5_M, (0.0, 0.0, 0.1086))
+        # The servos and their rated torque: the bus simulator's V1 has the same models on the same ids.
+        self.assertEqual([(j, m) for j, m, _kgf_cm in rg.HOLD_SERVOS], [(2, "STS3250"), (3, "STS3250"), (4, "STS3215")])
+        names = {fs.spec.STS3250_MODEL_NUMBER: "STS3250", fs.spec.STS3215_MODEL_NUMBER: "STS3215"}
+        for joint, model, _kgf_cm in rg.HOLD_SERVOS:
+            self.assertEqual(names[fs.V1_MODELS[joint - 1]], model)
+        self.assertEqual({m: kgf_cm for _j, m, kgf_cm in rg.HOLD_SERVOS}, {"STS3250": 16.0, "STS3215": 10.0})
+
+    def test_the_stretched_preset_is_its_rule(self):
+        """The upper arm upright, the claw level as at HOME, and the elbow bent as far as 100 g allows at half the
+        shoulder's rated torque by the central CAD masses (0.01 rad steps)."""
+        fg = driver_ast.load_geometry()
+        q1, q2, q3, q4, q5 = rg.STRETCHED_ARM_RAD
+        self.assertEqual((q1, q2, q5), (0.0, 1.5708, 0.0))
+        self.assertEqual(q3, round(q3, 2))
+        self.assertAlmostEqual(q4, q2 - q3, places=12)
+        for pose in (rg.STRETCHED_ARM_RAD, bench_arm.HOME_ARM_RAD):
+            rot, _pos = fg.link_frames(pose)[5]
+            self.assertAlmostEqual(rot[2][2], 0.0, places=4, msg="the claw's axis lies level")
+
+        def shoulder(elbow):
+            return rg.torque_budget(fg, (0.0, 1.5708, elbow, 1.5708 - elbow, 0.0), 100.0)[0][4]
+
+        self.assertLessEqual(shoulder(q3), 50.0)
+        self.assertGreater(shoulder(round(q3 - 0.01, 2)), 50.0)
+
+    def test_the_stretched_budget(self):
+        """Every number of ``STRETCHED_BUDGET`` recomputed; C1b's bound (60 % of each servo's rated torque, joints
+        2–4) holds at every payload with the central masses and with every link at its outer-high mass."""
+        fg = driver_ast.load_geometry()
+        self.assertEqual([row[0] for row in rg.STRETCHED_BUDGET], [0, 20, 50, 100])
+        for payload_g, *documented in rg.STRETCHED_BUDGET:
+            got = rg.torque_budget(fg, rg.STRETCHED_ARM_RAD, payload_g)
+            with self.subTest(payload_g=payload_g):
+                self.assertEqual([tuple(row) for row in documented],
+                                 [(round(tau, 3), round(pct, 1)) for _j, _m, _rated, tau, pct in got])
+        for masses in (rg.CAD_MASSES, rg.CAD_MASSES_HIGH):
+            for payload_g in (0, 20, 50, 100):
+                for joint, _m, _rated, _tau, pct in rg.torque_budget(fg, rg.STRETCHED_ARM_RAD, payload_g, masses):
+                    self.assertLess(pct, 60.0, (joint, payload_g))
+        self.assertEqual(rg.CAD_MASSES, tuple((f, kg, com) for f, kg, _hi, com in rg.CAD_LINKS))
+        self.assertEqual(rg.CAD_MASSES_HIGH, tuple((f, hi, com) for f, _kg, hi, com in rg.CAD_LINKS))
+        self.assertAlmostEqual(sum(kg for _f, kg, _hi, _c in rg.CAD_LINKS), 0.7053, places=4, msg="moving arm")
+        self.assertAlmostEqual(sum(hi for _f, _kg, hi, _c in rg.CAD_LINKS), 0.8584, places=4)
+
+    def test_the_way_to_the_stretched_pose(self):
+        """The repository's own models judge the move HOME → stretched: the driver's box model (every link box
+        above the table with margin, the fingertips' box 5 included) and its tower check, both ways."""
+        fg = driver_ast.load_geometry()
+        home, stretched, claw = list(bench_arm.HOME_ARM_RAD), list(rg.STRETCHED_ARM_RAD), bench_arm.CLAW_OPEN_RAD
+        self.assertAlmostEqual(fg.swept_lowest_z(home, stretched), fg.lowest_z(home), places=9,
+                               msg="link 1's fixed box stays the lowest, as at HOME")
+        self.assertGreaterEqual(fg.swept_lowest_z(home, stretched), rg.POSE_FLOOR_MARGIN_M)
+
+        def claw_box_lowest(q):
+            rot, pos = fg.link_frames(q)[5]
+            lo, hi = fg.V1_LINK_BOXES[5]
+            return min(sum(rot[2][k] * (hi[k] if bit else lo[k]) for k, bit in enumerate(bits)) + pos[2]
+                       for bits in fg._CORNER_BITS)
+
+        steps = 200
+        lowest = min(claw_box_lowest([a + (b - a) * i / steps for a, b in zip(home, stretched)])
+                     for i in range(steps + 1))
+        self.assertGreater(lowest, 0.15, "the claw and its fingertips stay well above the table")
+        self.assertGreater(claw_box_lowest(stretched), 0.40)
+        driver = driver_ast.load_driver(driver_ast.load_bus())
+        for a, b in ((home, stretched), (stretched, home)):
+            verdict, margin, _part = fg.tower_glide_decision(a + [claw], b + [claw], driver["ARM_PROFILE"],
+                                                             driver["TOWER_WINDOW_RAD"], exact=True)
+            self.assertEqual(verdict, fg.TOWER_CLEAR)
+            self.assertGreater(margin, 0.05)
+        for tower_kit in (False, True):
+            arm = self.arm(self.sim_arm(), tower_kit=tower_kit)
+            for name, pose in sorted(rg.HOLD_POSES.items()):
+                with self.subTest(tower_kit=tower_kit, pose=name):
+                    self.assertIsNone(rg.pose_refusal(arm, pose))
+
+    def test_the_stretched_pose_in_the_servers_model(self):
+        """The server's independent model: the fingertip the payload hangs from is the solver's TCP, and no two
+        links come closer than at HOME on the way."""
+        parent = reference_paths.abspath(reference_paths.SERVER_PACKAGE_PARENT)
+        if parent not in sys.path:
+            sys.path.insert(0, parent)
+        try:
+            from physical_ai_server.workflow import arm_geometry, v1_ik  # noqa: PLC0415
+        except ImportError as exc:      # numpy: CI's native-tests installs it
+            if os.environ.get("GITHUB_ACTIONS"):
+                self.fail(f"the server package does not import: {exc}")
+            self.skipTest(str(exc))
+        fg = driver_ast.load_geometry()
+        solver = v1_ik.V1IKSolver()
+        rot, pos = fg.link_frames(rg.STRETCHED_ARM_RAD)[5]
+        tip = [pos[i] + sum(rot[i][k] * rg.FINGERTIP_IN_FRAME5_M[k] for k in range(3)) for i in range(3)]
+        _orientation, tcp = solver.fk(list(rg.STRETCHED_ARM_RAD))
+        for got, want in zip(tip, tcp):
+            self.assertAlmostEqual(got, float(want), places=9)
+        geometry = arm_geometry.ArmGeometry(solver)
+        home = list(bench_arm.HOME_ARM_RAD)
+        self.assertAlmostEqual(geometry.swept_self_clearance(home, list(rg.STRETCHED_ARM_RAD)),
+                               geometry.self_clearance(home), places=9)
+        self.assertGreater(geometry.self_clearance(list(rg.STRETCHED_ARM_RAD)), geometry.self_clearance(home))
+
+    def test_an_unsafe_pose_is_refused_before_anything_is_sent(self):
+        fg = driver_ast.load_geometry()
+        home = list(bench_arm.HOME_ARM_RAD)
+        tol = driver_ast.load_driver(driver_ast.load_bus())["BOOT_HOME_FLOOR_TOL_M"]
+        near = fg.swept_lowest_z(home, NEAR_THE_TABLE)
+        self.assertTrue(-tol <= 0.0 <= near < rg.POSE_FLOOR_MARGIN_M, "the driver's own glide would drive it")
+        self.assertLess(fg.swept_lowest_z(home, INTO_THE_TABLE), -tol)
+        cases = (("joint 2 below its limit", BELOW_JOINT2_LIMIT, False, "joint 2 at -0.1 rad lies outside"),
+                 ("joint 3 in the goal edge margin", IN_GOAL_EDGE_MARGIN, False, "joint 3 at 3.0 rad lies within"),
+                 ("a link near the table", NEAR_THE_TABLE, False, "9.7 mm above the table"),
+                 ("a link into the table", INTO_THE_TABLE, False, "80.2 mm into the table"),
+                 ("toward the tower", TOWARD_THE_TOWER, True, "tower check answers refused"),
+                 ("the open claw toward the tower", CLAW_TOWARD_THE_TOWER, True, "tower check answers refused"))
+        for (name, pose, tower_kit, why), part in itertools.product(cases, ("hold", "both")):
+            with self.subTest(name, part=part):
+                records = tempfile.mkdtemp(prefix="bench_pose_refused_")
+                self.addCleanup(shutil.rmtree, records, True)
+                sim = self.sim_arm()
+                arm = self.arm(sim, tower_kit=tower_kit)
+                with self.assertRaises(SystemExit) as ctx, self.quiet():
+                    rg.run(arm, _args(records, part=part, hold_s=2.0, pose=("explicit", pose), payload_g=20.0),
+                           STARTED, ask=lambda q: "", lines=bench_arm.ScriptedLines())
+                self.assertIn(why, str(ctx.exception.code))
+                self.assertEqual(sim.packets, [], "nothing on the bus")
+                self.assertEqual(os.listdir(records), [], "no record")
+        # the tower's refusals are the tower check's: without the kit the same poses are held; and the claw is judged
+        # at the opening the hold drives (with it closed, the driver's check clears the second move by 10 mm)
+        for pose in (TOWARD_THE_TOWER, CLAW_TOWARD_THE_TOWER):
+            self.assertIsNone(rg.pose_refusal(self.arm(self.sim_arm()), pose))
+        driver = driver_ast.load_driver(driver_ast.load_bus())
+        closed = fg.tower_glide_decision(home + [0.0], list(CLAW_TOWARD_THE_TOWER) + [0.0], driver["ARM_PROFILE"],
+                                         driver["TOWER_WINDOW_RAD"])
+        self.assertEqual(closed[0], fg.TOWER_CLEAR)
+
+    def _hold(self, pose, payload_g):
+        """A hold of two seconds at ``pose`` with the tower kit; ``(record, the targets glide_to drove, stdout,
+        the simulated arm)``. Its own records folder and clock."""
+        self.tmp = tempfile.mkdtemp(prefix="bench_pose_")
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.clock = fs.SimClock()
+        sim = self.sim_arm(present=(2048, 2465, 3011, 2635, 2048, 2635))   # the old upright HOME
+        arm = self.arm(sim, tower_kit=True)
+        glides = []
+        real = arm.glide_to
+
+        def glide_to(target, duration_s, on_tick=None):
+            glides.append(tuple(target))
+            return real(target, duration_s, on_tick)
+
+        arm.glide_to = glide_to
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            verdict = rg.run(arm, _args(self.tmp, part="hold", hold_s=2.0, pose=pose, payload_g=payload_g), STARTED,
+                             ask=lambda q: "", lines=bench_arm.ScriptedLines())
+        doc, _folder = self.record("RG-H1")
+        self.assertEqual(doc["verdict_by_script"], verdict)
+        return doc, glides, out.getvalue(), sim
+
+    def test_the_hold_at_each_pose_and_its_record(self):
+        claw = bench_arm.CLAW_OPEN_RAD
+        fg = driver_ast.load_geometry()
+        for pose, payload_g in ((("stretched", rg.STRETCHED_ARM_RAD), 50.0), (("explicit", SAFE_EXPLICIT), 20.0),
+                                (("home", bench_arm.HOME_ARM_RAD), 0.0)):
+            with self.subTest(pose=pose[0]):
+                doc, glides, out, sim = self._hold(pose, payload_g)
+                name, arm_rad = pose
+                self.assertEqual(doc["parameters"]["pose"], {"name": name, "arm_rad": list(arm_rad), "claw_rad": claw})
+                self.assertEqual(doc["parameters"]["payload_g"], payload_g)
+                self.assertEqual(glides, [] if name == "home" else [tuple(arm_rad) + (claw,)],
+                                 "HOME is today's glide alone; any other pose one program leg from HOME")
+                self.assertGreaterEqual(doc["summary"]["held_s"], 2.0)
+                for sid, q in zip(SIX, tuple(arm_rad) + (claw,)):
+                    self.assertAlmostEqual((sim.present(sid) - 2048) * fs.TICK_RAD, q, delta=0.03)
+                where = "HOME" if name == "home" else f"the {name} pose"
+                self.assertIn(f"Holding {where}.", out)
+                budget = rg.torque_budget(fg, arm_rad, payload_g)
+                self.assertIn(f"{payload_g:g} g at the fingertip", out)
+                for joint, _model, _rated, tau, pct in budget:
+                    self.assertIn(f"joint {joint} {abs(tau):.2f} N·m ({pct:.0f} %", out)
 
 
 class B2Power(_Session):

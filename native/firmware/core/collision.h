@@ -1,0 +1,66 @@
+/*
+ * Copyright 2026 Sven Danil Borodun (EduBotics). All rights reserved.
+ *
+ * Proprietary and confidential. Licensed under the EduBotics End-User
+ * Licence Agreement; see LICENSE at the repository root.
+ */
+/*
+ * The collision stop's detector (spec B, B16; appendix protocol §7.4; owner O10, N7, M5 = (a)). Pure: no bus, no
+ * clock, no allocation; the kernel calls it once per armed cycle and acts on a trip.
+ *
+ * Per joint 1–5 (the claw is never judged), in the servo's own direction: τ = the joint sign × the gravity torque
+ * (gravity.h), ω = vel × RAD_PER_TICK, pred = a·τ + b·sign(ω)·[|vel| > ω0 steps] + c·ω + d (load units, ±1000 =
+ * full PWM), r = load − pred. A cycle is a candidate when |r| ≥ θ and |vel| ≤ BP_COLLISION_GATE_STEPS (the
+ * low-speed gate, 0.05 rad/s); BP_COLLISION_DEBOUNCE_CYCLES consecutive candidates trip the joint, and the
+ * overload status bit (0x20) of a joint that answered trips it at once. A limp joint or one that did not answer
+ * this cycle is not judged and its count restarts; when any of joints 1–5 did not answer, no residual is judged
+ * at all (the model would read a stale position) and every count restarts: a dropout never trips the stop, as
+ * in today's OMX detector. The Python reference is edubotics_boardproto/reference/collision.py.
+ */
+#ifndef BP_COLLISION_H
+#define BP_COLLISION_H
+
+#include <stdint.h>
+
+#include "generated/bp_arm_spec.h"
+
+#define BP_COLLISION_N BP_COLLISION_JOINTS
+#define BP_COLLISION_ARM_MASK ((uint8_t)((1u << BP_COLLISION_N) - 1u))
+
+/* The per-joint residual model (load units, N·m, rad/s; ω0 as ⌊ω0 / RAD_PER_TICK⌋ steps/s). */
+typedef struct {
+    float a[BP_COLLISION_N], b[BP_COLLISION_N], c[BP_COLLISION_N], d[BP_COLLISION_N], theta[BP_COLLISION_N];
+    int32_t omega0_steps[BP_COLLISION_N];
+} bp_collision_model_t;
+
+/* The arm spec's model (bp_arm_spec.h), the one the kernel judges with. */
+extern const bp_collision_model_t bp_collision_compiled;
+
+typedef struct {
+    uint8_t count[BP_COLLISION_N]; /* consecutive candidate cycles per joint (held at the debounce) */
+} bp_collision_t;
+
+typedef struct {
+    uint8_t candidate; /* joints whose reading was a candidate this cycle (bit j = joint j + 1) */
+    uint8_t trip;      /* joints that trip this cycle */
+    uint8_t overload;  /* of them, those the overload bit tripped */
+    float residual[BP_COLLISION_N]; /* r of each judged joint (0 for one not judged) */
+} bp_collision_out_t;
+
+void bp_collision_reset(bp_collision_t *c);
+
+/* One armed cycle over this cycle's reading of the six servos (ticks, steps/s, load ±1000, status byte), the
+ * torqued joints (the kernel's belief) and the joints that did not answer. */
+void bp_collision_step(bp_collision_t *c, const bp_collision_model_t *m, const int32_t pos[BP_ARM_N_SERVOS],
+                       const int32_t vel[BP_ARM_N_SERVOS], const int32_t load[BP_ARM_N_SERVOS],
+                       const uint8_t status[BP_ARM_N_SERVOS], uint8_t torqued, uint8_t missed,
+                       bp_collision_out_t *out);
+
+/* 1 when the detector is armed in kernel_state with the scope bits (CONFIG key 1's bits, the compiled ones
+ * included): TELEOP always, SETPOINT with its bit, MOVING and STOPPING (PROGRAM) with theirs. */
+int bp_collision_in_scope(uint8_t kernel_state, uint8_t scope_bits);
+
+/* A residual as EVENT collision carries it: rounded half away from zero, held in the signed 16-bit range. */
+int32_t bp_collision_residual_word(float r);
+
+#endif /* BP_COLLISION_H */

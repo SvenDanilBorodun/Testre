@@ -15,12 +15,39 @@ differences are listed there: ``LOOP_HZ`` (100 Hz on the board, 50 Hz in the dri
 the env knobs of the driver, which are compiled constants here (spec B D-B9, D-B10: no
 per-rig override and no wire switch disables a guard).
 
-Stdlib only; plain literals wherever the value is a literal in the reference.
+Stdlib only; plain literals wherever the value is a literal in the reference. The one exception is the
+collision stop's gravity model (B16): its chain and link masses are read from the driver geometry's
+source (``_reference_literals``), so the firmware's port and the driver compute from one set of numbers.
 """
 
 from __future__ import annotations
 
+import ast
+import importlib.util
 import math
+import os
+
+
+def _reference_literals(rel_path, names):
+    """The module-level literals ``names`` of a reference file (``reference_paths``), read from its source with
+    ``ast.literal_eval``: the file is never imported or run."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    found_spec = importlib.util.spec_from_file_location("_arm_spec_reference_paths",
+                                                        os.path.join(here, "reference_paths.py"))
+    paths = importlib.util.module_from_spec(found_spec)
+    found_spec.loader.exec_module(paths)
+    with open(paths.abspath(getattr(paths, rel_path)), encoding="utf-8") as fh:
+        tree = ast.parse(fh.read())
+    found = {}
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+            if node.targets[0].id in names:
+                found[node.targets[0].id] = ast.literal_eval(node.value)
+    missing = sorted(set(names) - set(found))
+    if missing:
+        raise LookupError(f"{rel_path} no longer states {missing}")
+    return found
+
 
 ARM_PROFILE = "v1_studio"
 
@@ -254,6 +281,51 @@ TRACKER_Q = 256                  # Q8 fixed point
 # CONFIG key 4 TRACKER_SCALE_PCT (the teachers' tighten-only limit): 20…100, default 100.
 TRACKER_SCALE_PCT_RANGE = (20, 100)
 
+# ── the collision stop (B16; appendix protocol §7.4; owner O10, N7, M5 = (a)) ────
+# The gravity model is today's driver geometry's ``limp_gravity_torques``: its chain (``_V1_J*``, the joint axes,
+# the axis it takes each joint's torque about), its link masses and g, read from its source (never copied), so the
+# firmware's float32 port (core/gravity.c) and the driver compute from one set of numbers and a change there moves
+# ARM_SPEC_HASH. Joint origins (m) and fixed rpy (rad) per joint 1–5; masses as (frame 1–5, kg, CoM in that frame).
+_geometry = _reference_literals("DRIVER_GEOMETRY", (
+    "_V1_J1_XYZ", "_V1_J2_XYZ", "_V1_J3_XYZ", "_V1_J4_XYZ", "_V1_J5_XYZ",
+    "_V1_J1_RPY", "_V1_J2_RPY", "_V1_J3_RPY", "_V1_J4_RPY", "_V1_J5_RPY",
+    "_V1_AXES", "_TOWER_DROOP_AXIS_LOCAL", "V1_LINK_MASSES", "TOWER_GRAVITY_M_S2"))
+GRAVITY_JOINT_XYZ = tuple(_geometry[f"_V1_J{j}_XYZ"] for j in range(1, 6))
+GRAVITY_JOINT_RPY = tuple(_geometry[f"_V1_J{j}_RPY"] for j in range(1, 6))
+GRAVITY_JOINT_AXES = _geometry["_V1_AXES"]
+GRAVITY_TORQUE_AXIS = _geometry["_TOWER_DROOP_AXIS_LOCAL"]
+GRAVITY_LINK_MASSES = _geometry["V1_LINK_MASSES"]
+GRAVITY_M_S2 = _geometry["TOWER_GRAVITY_M_S2"]
+del _geometry
+# The detector judges joints 1–5 (the claw, the last servo, is excluded). The compiled scope is the modes it is
+# armed in; CONFIG key 1 may add 'setpoint' and 'program' (MOVING/STOPPING), never remove (§3.2). Owner N7: it
+# becomes ('teleop', 'program') in the first build after X11 shows 0 false trips on all 180 legs and the owner
+# signed the stop; SETPOINT stays off.
+COLLISION_JOINTS = 5
+COLLISION_SCOPE_COMPILED = ("teleop",)
+# Equal to today's OMX teleop e-stop (spec B §7.4): the low-speed gate (collision_detector.DEFAULT_VELOCITY_GATE,
+# kept until B6 says otherwise), the debounce (its DEFAULT_DEBOUNCE_MS 150 at LOOP_HZ), the settle window after
+# ENERGISE, a mode entry and CLEAR_LATCH (collision_monitor.COLLISION_SETTLE_WINDOW_S) and the relax re-captures
+# (its RELAX_RESEND_EVERY_S and RELAX_SENDS, without its ROS-only RELAX_DELAY_S).
+COLLISION_VELOCITY_GATE_RAD_S = 0.05
+COLLISION_DEBOUNCE_CYCLES = 15
+COLLISION_SETTLE_WINDOW_S = 0.5
+COLLISION_RELAX_RESEND_EVERY_S = 0.35
+COLLISION_RELAX_SENDS = 3
+# The residual model per joint 1–5, in load units (±1000 = full PWM): pred = a·τ + b·sign(ω)·[|ω| > ω0] + c·ω + d
+# with τ the gravity torque (N·m) and ω the speed (rad/s), both in the servo's own direction; a trip candidate is
+# |load − pred| ≥ θ at |ω| ≤ the gate. COLLISION_FIT_RECORD names the B6 record b6_fit.py fitted them from; None:
+# no bench has run, and these are design values (ASSUMPTION): a = the simulator's load per N·m (≈ 1000 / the
+# vendor's stall torque, STS3215 on joints 1, 4, 5 and STS3250 on 2, 3), b = c = d = 0, θ = 300 (the OMX's
+# calibration floor, 0.30 of full scale), ω0 = the gate. B6 replaces them before the stop is signed off.
+COLLISION_FIT_RECORD = None
+COLLISION_A = (340.0, 204.0, 204.0, 340.0, 340.0)
+COLLISION_B = (0.0, 0.0, 0.0, 0.0, 0.0)
+COLLISION_C = (0.0, 0.0, 0.0, 0.0, 0.0)
+COLLISION_D = (0.0, 0.0, 0.0, 0.0, 0.0)
+COLLISION_THETA = (300.0, 300.0, 300.0, 300.0, 300.0)
+COLLISION_OMEGA0_RAD_S = (0.05, 0.05, 0.05, 0.05, 0.05)
+
 
 # ── derived values ──────────────────────────────────────────────────────────
 def position_limit_window(lo_rad, hi_rad, sign):
@@ -264,6 +336,19 @@ def position_limit_window(lo_rad, hi_rad, sign):
     b = CENTER_TICK + int(round(hi_rad * sign / RAD_PER_TICK))
     lo, hi = (a, b) if a <= b else (b, a)
     return max(0, lo), min(TICKS_PER_REV - 1, hi)
+
+
+def rpy_matrix(r, p, y):
+    """Rz·Ry·Rx of a fixed joint rotation: the driver geometry's ``_rpy_matrix``, operation for operation, so
+    ``GRAVITY_FIXED_ROT`` equals its ``_V1_FIXED`` rotations bit for bit (the lockstep test)."""
+    cr, sr = math.cos(r), math.sin(r)
+    cp, sp = math.cos(p), math.sin(p)
+    cy, sy = math.cos(y), math.sin(y)
+    return (
+        (cy * cp, cy * sp * sr - sy * cr, cy * sp * cr + sy * sr),
+        (sy * cp, sy * sp * sr + cy * cr, sy * sp * cr - cy * sr),
+        (-sp, cp * sr, cp * cr),
+    )
 
 
 def max_torque_expected(index):
@@ -281,3 +366,5 @@ MAX_TORQUE_EXPECTED = tuple(max_torque_expected(i) for i in range(len(SERVO_IDS)
 # generator (and the tracker) writes stays inside it.
 SETPOINT_WINDOWS = tuple((max(lo, GOAL_EDGE_MARGIN_TICKS), min(hi, TICKS_PER_REV - 1 - GOAL_EDGE_MARGIN_TICKS))
                          for lo, hi in WINDOWS)
+# The gravity model's fixed joint rotations (float64; the firmware takes them as float32 literals).
+GRAVITY_FIXED_ROT = tuple(rpy_matrix(*rpy) for rpy in GRAVITY_JOINT_RPY)

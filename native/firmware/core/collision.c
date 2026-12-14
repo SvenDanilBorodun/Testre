@@ -1,0 +1,173 @@
+/*
+ * Copyright 2026 Sven Danil Borodun (EduBotics). All rights reserved.
+ *
+ * Proprietary and confidential. Licensed under the EduBotics End-User
+ * Licence Agreement; see LICENSE at the repository root.
+ */
+/* The collision stop's detector; see collision.h. */
+#include "collision.h"
+
+#include <math.h>
+
+#include "generated/bp_msgs.h"
+#include "gravity.h"
+
+/* Mutants exist only in the host mutant tests (-DBP_MUTANT=<n> with -DBP_HOST_BUILD); a firmware build that
+ * defines BP_MUTANT does not compile. Here 160–173 and 176–178 (test_native_collision.py::Mutants). */
+#if defined(BP_MUTANT) && !defined(BP_HOST_BUILD)
+#error "BP_MUTANT is for the host mutant tests only"
+#endif
+#if defined(BP_MUTANT)
+#define BP_MUTANT_IS(n) (BP_MUTANT == (n))
+#else
+#define BP_MUTANT_IS(n) 0
+#endif
+
+#define N BP_COLLISION_N
+
+#if BP_MUTANT_IS(162)
+#define DEBOUNCE (BP_COLLISION_DEBOUNCE_CYCLES - 1)
+#elif BP_MUTANT_IS(163)
+#define DEBOUNCE (BP_COLLISION_DEBOUNCE_CYCLES + 1)
+#else
+#define DEBOUNCE BP_COLLISION_DEBOUNCE_CYCLES
+#endif
+
+const bp_collision_model_t bp_collision_compiled = {
+    BP_COLLISION_A_INIT, BP_COLLISION_B_INIT, BP_COLLISION_C_INIT, BP_COLLISION_D_INIT, BP_COLLISION_THETA_INIT,
+    BP_COLLISION_OMEGA0_STEPS_INIT,
+};
+
+static const int32_t k_sign[BP_ARM_N_SERVOS] = BP_ARM_JOINT_SIGNS_INIT;
+
+void bp_collision_reset(bp_collision_t *c)
+{
+    int j;
+    for (j = 0; j < N; j++) c->count[j] = 0;
+}
+
+static float predicted(const bp_collision_model_t *m, int j, float tau, int32_t vel)
+{
+    const float omega = (float)vel * BP_RAD_PER_TICK_F;
+    float friction = 0.0f;
+#if BP_MUTANT_IS(169)
+    if (vel >= m->omega0_steps[j] || -vel >= m->omega0_steps[j]) friction = vel > 0 ? 1.0f : -1.0f;
+#elif BP_MUTANT_IS(170)
+    if (vel > m->omega0_steps[j] || -vel > m->omega0_steps[j]) friction = vel > 0 ? -1.0f : 1.0f;
+#else
+    if (vel > m->omega0_steps[j] || -vel > m->omega0_steps[j]) friction = vel > 0 ? 1.0f : -1.0f;
+#endif
+#if BP_MUTANT_IS(177)
+    return m->a[j] * tau + m->b[j] * friction + m->c[j] * omega + m->d[j];
+#else
+    return m->a[j] * ((float)k_sign[j] * tau) + m->b[j] * friction + m->c[j] * omega + m->d[j];
+#endif
+}
+
+void bp_collision_step(bp_collision_t *c, const bp_collision_model_t *m, const int32_t pos[BP_ARM_N_SERVOS],
+                       const int32_t vel[BP_ARM_N_SERVOS], const int32_t load[BP_ARM_N_SERVOS],
+                       const uint8_t status[BP_ARM_N_SERVOS], uint8_t torqued, uint8_t missed,
+                       bp_collision_out_t *out)
+{
+#if BP_MUTANT_IS(167)
+    const int stale = 0;
+#elif BP_MUTANT_IS(168)
+    const int stale = missed != 0u;
+#else
+    const int stale = (missed & BP_COLLISION_ARM_MASK) != 0u;
+#endif
+    float q[N], tau[N];
+    int j;
+    out->candidate = out->trip = out->overload = 0;
+    for (j = 0; j < N; j++) {
+        out->residual[j] = 0.0f;
+#if BP_MUTANT_IS(178)
+        q[j] = (float)(pos[j] - BP_CENTER_TICK) * BP_RAD_PER_TICK_F;
+#else
+        q[j] = (float)(pos[j] - BP_CENTER_TICK) * BP_RAD_PER_TICK_F * (float)k_sign[j];
+#endif
+    }
+    if (!stale) bp_gravity_tau(q, tau);
+    for (j = 0; j < N; j++) {
+        const uint8_t bit = (uint8_t)(1u << j);
+        float r;
+        int candidate;
+#if BP_MUTANT_IS(171)
+        (void)torqued;
+        if (missed & bit) {
+#else
+        if (!(torqued & bit) || (missed & bit)) {
+#endif
+            c->count[j] = 0;
+            continue;
+        }
+#if BP_MUTANT_IS(164)
+        (void)status;
+#else
+        if (status[j] & BP_STATUS_BIT_OVERLOAD) {
+            out->trip = (uint8_t)(out->trip | bit);
+            out->overload = (uint8_t)(out->overload | bit);
+        }
+#endif
+        if (stale) {
+            c->count[j] = 0;
+            continue;
+        }
+        r = (float)load[j] - predicted(m, j, tau[j], vel[j]);
+        out->residual[j] = r;
+#if BP_MUTANT_IS(160)
+        candidate = fabsf(r) > m->theta[j];
+#else
+        candidate = fabsf(r) >= m->theta[j];
+#endif
+#if BP_MUTANT_IS(161)
+        candidate = candidate && vel[j] < BP_COLLISION_GATE_STEPS && -vel[j] < BP_COLLISION_GATE_STEPS;
+#else
+        candidate = candidate && vel[j] <= BP_COLLISION_GATE_STEPS && -vel[j] <= BP_COLLISION_GATE_STEPS;
+#endif
+        if (candidate) {
+            out->candidate = (uint8_t)(out->candidate | bit);
+            if (c->count[j] < DEBOUNCE) c->count[j]++;
+        } else {
+            c->count[j] = 0;
+        }
+        if (c->count[j] >= DEBOUNCE) out->trip = (uint8_t)(out->trip | bit);
+    }
+#if BP_MUTANT_IS(165)
+    if (status[N] & BP_STATUS_BIT_OVERLOAD) out->trip = (uint8_t)(out->trip | (1u << N));
+#elif BP_MUTANT_IS(166)
+    if (load[N] >= 1000 || load[N] <= -1000) out->trip = (uint8_t)(out->trip | (1u << N));
+#endif
+}
+
+int bp_collision_in_scope(uint8_t kernel_state, uint8_t scope_bits)
+{
+    switch (kernel_state) {
+    case BP_KERNEL_STATE_TELEOP:
+#if BP_MUTANT_IS(176)
+        return (scope_bits >> BP_COLLISION_SCOPE_BIT_PROGRAM) & 1u;
+#else
+        return 1;
+#endif
+    case BP_KERNEL_STATE_SETPOINT:
+#if BP_MUTANT_IS(172)
+        return 1;
+#else
+        return (scope_bits >> BP_COLLISION_SCOPE_BIT_SETPOINT) & 1u;
+#endif
+    case BP_KERNEL_STATE_MOVING:
+#if !BP_MUTANT_IS(173)
+    case BP_KERNEL_STATE_STOPPING:
+#endif
+        return (scope_bits >> BP_COLLISION_SCOPE_BIT_PROGRAM) & 1u;
+    default:
+        return 0;
+    }
+}
+
+int32_t bp_collision_residual_word(float r)
+{
+    if (r > 32767.0f) r = 32767.0f;
+    if (r < -32768.0f) r = -32768.0f;
+    return r >= 0.0f ? (int32_t)(r + 0.5f) : -(int32_t)(-r + 0.5f);
+}

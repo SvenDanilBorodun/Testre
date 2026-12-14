@@ -7,7 +7,8 @@
 /*
  * The kernel (spec B, B08; appendix protocol §5): the state machine of §5.1 with every cell of its
  * command acceptance table, the 100 Hz cycle of §5.2, the torque choke point of §5.3, the executor
- * and the target generator of §5.4, the watchdogs, latches and brown-out of §5.5. Portable C11,
+ * and the target generator of §5.4, the watchdogs, latches and brown-out of §5.5, the collision stop of
+ * §7.4 (B16). Portable C11,
  * <stdint.h> fixed-width types only, no allocation, no ESP-IDF include; the platform comes in
  * through bp_hal.h and bp_kernel_io_t.
  *
@@ -28,6 +29,7 @@
 #include <stdint.h>
 
 #include "board.h"
+#include "collision.h"
 #include "executor.h"
 #include "generator.h"
 #include "health.h"
@@ -104,7 +106,12 @@ typedef struct bp_kernel {
     int64_t sp_event_us;         /* the last setpoint_refused event (-1: never) */
     uint32_t last_cmd_id;
     uint8_t scale_pct;           /* CONFIG key 4, applied at the next MODE entry */
-    uint8_t collision_scope;     /* CONFIG key 1 (B16 arms the stop) */
+    uint8_t collision_scope;     /* CONFIG key 1: the modes added to the collision stop's scope */
+    bp_collision_t det;          /* the collision stop (B16) */
+    uint8_t armed;               /* it judged this cycle's reading (STATE flags bit 2) */
+    uint8_t relax_left;          /* relax re-captures still due after a trip */
+    int64_t relax_at_us;         /* the next one's time */
+    int64_t settle_until_us;     /* disarmed until then: ENERGISE, a mode entry, CLEAR_LATCH */
     int32_t pos[BP_ARM_N_SERVOS], vel[BP_ARM_N_SERVOS], load[BP_ARM_N_SERVOS];
     uint8_t status[BP_ARM_N_SERVOS];
     uint8_t missed;

@@ -234,6 +234,12 @@ static void latch_set(bp_kernel_t *k, uint16_t bit, int kind)
     if (mode_state(k->state)) hold(k, kind);
 }
 
+/* The collision stop is disarmed for its settle window after ENERGISE, a mode entry and CLEAR_LATCH (§7.4). */
+static void settle(bp_kernel_t *k)
+{
+    k->settle_until_us = k->board_us + BP_COLLISION_SETTLE_US;
+}
+
 /* ── boot: the probe's verdict ───────────────────────────────────────────── */
 static void adopt(bp_kernel_t *k, int64_t t)
 {
@@ -495,6 +501,7 @@ static uint16_t do_energise(bp_kernel_t *k, uint16_t *detail, uint8_t bus_fault_
     k->mode_accel = BP_WRITE_ACCELERATION;
     k->latch = (uint16_t)(k->latch & ~(L_RUNAWAY | L_SERVO_TORQUE_LOST | L_IDLE_TORQUE_OFF));
     k->state = S_HOLD;
+    settle(k);
     lock(k);
     bp_watch_energised(&k->watch, k->board_us); /* the idle torque-off counts from here (R5, D1) */
     unlock(k);
@@ -561,6 +568,7 @@ static uint16_t cmd_traj(bp_kernel_t *k, const bp_traj_t *t, uint16_t *detail)
     result = bp_exec_apply(&k->exec, t, k->board_us, k->held);
     if (result != BP_RESULT_OK) return result;
     k->one_shot = 0;
+    if (k->state == S_HOLD) settle(k); /* entering PROGRAM */
     if (k->state == S_HOLD || (k->state == S_STOPPING && !k->exec.stopping)) k->state = S_MOVING;
     return BP_RESULT_OK;
 }
@@ -604,6 +612,7 @@ static uint16_t cmd_mode(bp_kernel_t *k, const bp_mode_t *c, uint16_t *detail)
     k->one_shot = 0;
     k->state = c->mode == BP_MODE_TELEOP ? S_TELEOP : S_SETPOINT;
     k->mode_accel = c->mode == BP_MODE_TELEOP ? BP_ACCELERATION_TELEOP : BP_ACCELERATION_SETPOINT;
+    settle(k);
     return BP_RESULT_OK;
 }
 
@@ -637,6 +646,7 @@ static uint16_t cmd_clear_latch(bp_kernel_t *k, const bp_clear_latch_t *c)
     uint16_t mask = (uint16_t)(c->mask & L_DEFINED & ~L_BUS_FAULT);
     if ((mask & L_STOP_KEY) && (k->latch & L_STOP_KEY) && k->key_down) return BP_CODE_STOP_KEY_HELD;
     k->latch = (uint16_t)(k->latch & ~mask);
+    settle(k);
     return BP_RESULT_OK;
 }
 
@@ -877,6 +887,54 @@ static void watchdogs(bp_kernel_t *k)
     }
 }
 
+/* Two signed 16-bit values in one word (EVENT collision's data), without an implementation-defined conversion. */
+static int32_t pack16(int32_t lo, int32_t hi)
+{
+    uint32_t u = ((uint32_t)lo & 0xFFFFu) | (((uint32_t)hi & 0xFFFFu) << 16);
+    return u <= 0x7FFFFFFFu ? (int32_t)u : -(int32_t)(~u) - 1;
+}
+
+/* The collision stop (B16; appendix protocol §7.4), before the cycle's commands (§5.2 step 4). Armed in its scope
+ * — TELEOP always, SETPOINT and PROGRAM (MOVING/STOPPING) when compiled in or added by CONFIG key 1 — once the
+ * settle window has passed. A trip freezes the source (the path dropped, TELEOP or SETPOINT left: mode HOLD, no
+ * second latch, FX-C6), relaxes in place (goal := the reading of every torqued joint, written once, exempt from
+ * the command clamp: HOLD_MEASURED), latches COLLISION and raises collision: joint_mask = the tripped joints,
+ * data = the residuals of joints 1–5 as signed 16-bit halves (r1 | r2 << 16, r3 | r4 << 16, r5) and the joints
+ * the overload bit tripped. The reading is held again at +0.35 s and +0.70 s while COLLISION stays latched
+ * (nothing moves then: TRAJ and MODE are refused; CLEAR_LATCH ends the re-captures, a torque-off leaves nothing
+ * to write). */
+static void collision(bp_kernel_t *k)
+{
+    const uint8_t scope = (uint8_t)(BP_COLLISION_SCOPE_COMPILED_ADD | k->collision_scope);
+    bp_collision_out_t out;
+    int32_t r[BP_COLLISION_N];
+    size_t j;
+    if (k->relax_left) {
+        if (!(k->latch & L_COLLISION)) {
+            k->relax_left = 0;
+        } else if (k->board_us >= k->relax_at_us) {
+            hold(k, HOLD_MEASURED);
+            k->relax_left--;
+            k->relax_at_us += BP_COLLISION_RELAX_EVERY_US;
+        }
+    }
+    k->armed = (uint8_t)(bp_collision_in_scope(k->state, scope) && k->board_us >= k->settle_until_us);
+    if (!k->armed) {
+        bp_collision_reset(&k->det);
+        return;
+    }
+    bp_collision_step(&k->det, &bp_collision_compiled, k->pos, k->vel, k->load, k->status, k->torque_mask,
+                      k->missed, &out);
+    if (!out.trip) return;
+    k->latch = (uint16_t)(k->latch | L_COLLISION);
+    hold(k, HOLD_MEASURED);
+    k->armed = 0;
+    k->relax_left = BP_COLLISION_RELAX_SENDS - 1;
+    k->relax_at_us = k->board_us + BP_COLLISION_RELAX_EVERY_US; /* HOLD from here: the next cycle resets the counts */
+    for (j = 0; j < BP_COLLISION_N; j++) r[j] = bp_collision_residual_word(out.residual[j]);
+    event(k, BP_CODE_COLLISION, 0, out.trip, pack16(r[0], r[1]), pack16(r[2], r[3]), pack16(r[4], 0), out.overload);
+}
+
 static void read_fail(bp_kernel_t *k)
 {
     uint8_t v = bp_read_fail_update(&k->rf, k->board_us, k->missed, (k->latch & L_BUS_FAULT) != 0u);
@@ -953,6 +1011,7 @@ static void publish(bp_kernel_t *k, int64_t start)
     unlock(k);
     if (k->latch & L_BUS_FAULT) flags |= 1u << BP_STATE_FLAGS_BIT_BUS_FAULT;
     if (moving_state(k->state)) flags |= 1u << BP_STATE_FLAGS_BIT_EXECUTING;
+    if (k->armed) flags |= 1u << BP_STATE_FLAGS_BIT_DETECTOR_ARMED;
     if (link_ok) flags |= 1u << BP_STATE_FLAGS_BIT_LINK_OK;
     if (probe_ok) flags |= 1u << BP_STATE_FLAGS_BIT_PROBE_OK;
     if (k->key_down) flags |= 1u << BP_STATE_FLAGS_BIT_STOP_KEY_DOWN;
@@ -1096,6 +1155,7 @@ static void cycle(void *ctx)
     stop_key(k);
     if (operational(k->state)) read_fail(k);
     watchdogs(k);
+    collision(k);
     apply_commands(k, bus_fault_at_start);
     compute_goal(k);
     publish(k, start);

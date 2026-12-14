@@ -56,18 +56,24 @@ CORE_SOURCES = [
 KERNEL_CORE_SOURCES = [
     os.path.join(CORE, name) for name in (
         "bp_frame.c", "generated/bp_msgs.c", "fbus.c", "guards.c", "busio.c", "probe.c", "diag.c", "board.c",
-        "executor.c", "generator.c", "tracker.c", "watchdog.c", "health.c", "monitor.c", "kernel.c")
+        "executor.c", "generator.c", "tracker.c", "watchdog.c", "health.c", "monitor.c", "gravity.c", "collision.c",
+        "kernel.c")
 ]
 GLUE_SOURCES = [os.path.join(HERE, "softboard_glue.c")]
-# The kernel's integer families (stop, generator, setpoint_validate, tracker, read_fail).
+# The kernel's integer families (stop, generator, setpoint_validate, tracker, read_fail) and the collision stop's
+# float families (gravity, collision; B16).
 KERNEL_VECTOR_SOURCES = [
     os.path.join(CORE, name) for name in (
-        "generated/bp_msgs.c", "fbus.c", "busio.c", "executor.c", "generator.c", "tracker.c", "watchdog.c")
+        "generated/bp_msgs.c", "fbus.c", "busio.c", "executor.c", "generator.c", "tracker.c", "watchdog.c",
+        "gravity.c", "collision.c")
 ] + [os.path.join(HERE, "kernel_vectors.c")]
 # The plain build of the shared library the soft board loads with ctypes (an ASan library cannot be
 # loaded into a Python without the sanitizer runtime): spec B, B08 "plain -O1 -g".
 LIB_CFLAGS = ["-std=c11", "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-fPIC", "-shared"]
 RUN_ENV = {"UBSAN_OPTIONS": "halt_on_error=1:print_stacktrace=1", "ASAN_OPTIONS": "abort_on_error=0"}
+# The libraries a build with the kernel links: the gravity model's sinf/cosf (B16) are libm's, which glibc keeps
+# apart from libc (macOS links it with libSystem).
+LDLIBS = ["-lm"]
 
 _BUILT: dict = {}
 
@@ -157,7 +163,7 @@ def _compile(key, prefix, out_name, cmd_tail):
     outdir = tempfile.mkdtemp(prefix=prefix)
     atexit.register(shutil.rmtree, outdir, True)
     binary = os.path.join(outdir, out_name)
-    cmd = [cc, *cmd_tail, "-o", binary]
+    cmd = [cc, *cmd_tail, "-o", binary, *LDLIBS]
     result = subprocess.run(cmd, capture_output=True, text=True)
     if result.returncode != 0:
         raise RuntimeError(f"build failed: {' '.join(cmd)}\n{result.stdout}{result.stderr}")

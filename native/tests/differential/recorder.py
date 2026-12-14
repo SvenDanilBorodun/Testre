@@ -11,10 +11,11 @@ the recorder never pulls. Every scenario runs in its own process inside ONE cont
 the repository mounted read-only), and each writes ``fixtures/rclpy_reference/<id>.json``: the image's id and
 digests, the reference's provenance (``rclpy``/``rcl``/rosbridge/web_video_server versions, ``dpkg --verify``
 of rclpy and rcl, the sha256 of rclpy's ``executors.py``, ``callback_groups.py``, ``task.py`` and
-``waitable.py``, the Python version) and the observations; and ``rclpy_api.json``, the public names of rclpy's
-module, of ``rclpy.qos`` and of each class the runtime stands in for (``test_runtime_surface.py`` reads it). Into
-the checked-in fixtures it records only from committed code: the tree may differ from its commit in the fixtures
-alone. ``--out`` (the drift test's temp directory) skips that check.
+``waitable.py``, the Python version), the host it ran on (``recorded_on``: whether the amd64 code ran emulated,
+which is then what the reported timings measured) and the observations; and ``rclpy_api.json``, the public names
+of rclpy's module, of ``rclpy.qos`` and of each class the runtime stands in for (``test_runtime_surface.py`` reads
+it). Into the checked-in fixtures it records only from committed code: the tree may differ from its commit in the
+fixtures alone. ``--out`` (the drift test's temp directory) skips that check.
 """
 
 from __future__ import annotations
@@ -23,6 +24,7 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
+import platform
 import subprocess
 import sys
 
@@ -36,6 +38,14 @@ ROS_PACKAGES = ("ros-jazzy-rclpy", "ros-jazzy-rcl", "ros-jazzy-rosbridge-server"
 # Every scenario together took 54 to 67 s on a workstation with the image's amd64 code emulated; each scenario
 # gets 600 s, far above twice the whole recording, so a slow runner never decides.
 SCENARIO_TIMEOUT_S = 600
+
+
+def recorded_on() -> dict:
+    """The host a recording ran on: on any other machine than x86-64 the image's amd64 code ran emulated, so the
+    timings it reports (r11's jitter, ``load_distributions``) are an emulator's, not a runner's."""
+    machine = platform.machine()
+    return {"machine": machine, "system": platform.system(),
+            "amd64_emulated": machine.lower() not in ("x86_64", "amd64")}
 
 
 def reference_image() -> str:
@@ -107,7 +117,6 @@ def _inside(scenarios: list[str]) -> None:
             raise SystemExit(f"{scenario} failed in the reference (exit {child.returncode}):\n{error}\n"
                              f"{child.stderr[-4000:]}")
     verify = run("dpkg", "--verify", "ros-jazzy-rclpy", "ros-jazzy-rcl")
-    import platform
     provenance = {
         "ros_packages": run("dpkg-query", "-W", "-f", "${Package} ${Version}\\n", *ROS_PACKAGES).stdout.splitlines(),
         "dpkg_verify": {"exit": verify.returncode, "lines": verify.stdout.splitlines()},
@@ -139,7 +148,8 @@ def record(image: str, scenarios: list[str], out: Path, require_clean: bool = Tr
     out.mkdir(parents=True, exist_ok=True)
     head = {"image": {"ref": image, "id": meta["Id"], "repo_digests": meta.get("RepoDigests", []),
                       "architecture": meta.get("Architecture")},
-            "recorded_by": "native/tests/differential/record_reference.sh", "provenance": recorded["provenance"]}
+            "recorded_by": "native/tests/differential/record_reference.sh", "provenance": recorded["provenance"],
+            "recorded_on": recorded_on()}
     files = {f"{scenario}.json": {"scenario": scenario, **head, "observations": recorded["observations"][scenario]}
              for scenario in scenarios}
     files["rclpy_api.json"] = {**head, "api": recorded["rclpy_api"]}

@@ -798,6 +798,7 @@
     "physical_ai_tools/physical_ai_interfaces/**"
    ],
    "mentions": [
+    "physical_ai_tools/physical_ai_server/physical_ai_server/data_processing/data_manager.py",
     "physical_ai_tools/physical_ai_server/physical_ai_server/ros_shutdown.py"
    ],
    "lines": [
@@ -813,15 +814,15 @@
     "8352024073508633",
     "f5030375f4bb256f",
     "cbf79b1f5ef5f0d4",
-    "983d95fe2a42d68a",
+    "d9bbdb56dc7157bf",
     "cedf05705877eed6",
-    "700916fba9356004",
+    "765215ca91b93ecc",
     "8ce8f84938a10cb6",
-    "2e7eef58e3d8502d",
-    "ca7963c8aa08f87a",
-    "9be3588727901d4d",
+    "c18d1e252d425edb",
+    "55f3093f8cee2058",
+    "cd8699569a231cad",
     "381f1ef5b1b32a2e",
-    "d4e99473d3d5d3d0",
+    "6490a173c1bf7a00",
     "242b9ec9949dee75",
     "3478a839e7340127"
    ]
@@ -1545,7 +1546,7 @@
     "bffe531637dd33ee",
     "2e2a4da9e7c6fd06",
     "8ae9c0fe74bdb906",
-    "ef851fb882dba5c5",
+    "a3f166b5ae87459e",
     "5c6928ab091796e1",
     "6dd2619882b385e0",
     "e2e9edcc1556d565",
@@ -2648,6 +2649,21 @@
     ".claude/rules/recording-session.md: mentions added ['native/engine/compat_ros/rclpy/executors.py', 'native/engine/edubotics_runtime/context.py']",
     ".claude/rules/studio-mode-arbiter.md: mentions added ['native/engine/compat_ros/rclpy/executors.py']",
     "CLAUDE.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "C4-04 fix round: native-engine.md states the out-of-width refusal (INTENTIONAL), the alias fence, the logger's drained report, the stop's on_shutdown callbacks and unique node names (INTENTIONAL), mixed YAML lists at init, the recording host, a git-free re-check; rule-6 names the differential filter's paths (owner approved 2026-12-14, MAJOR-3)",
+   "changes": [
+    ".claude/rules/native-engine.md: 6 line(s) removed or changed, 6 added or changed (see git diff)",
+    ".claude/rules/rule-6-ci-cd-pipeline.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "C4-04 fix round: native-engine.md states the out-of-width refusal (INTENTIONAL), the alias fence, the logger's drained report, the stop's on_shutdown callbacks and unique node names (INTENTIONAL), mixed YAML lists at init, the recording host, a git-free re-check, and mentions data_manager.py; rule-6 names the differential filter's paths (owner approved 2026-12-14, MAJOR-3)",
+   "changes": [
+    ".claude/rules/native-engine.md: mentions added ['physical_ai_tools/physical_ai_server/physical_ai_server/data_processing/data_manager.py']"
    ]
   }
  ]

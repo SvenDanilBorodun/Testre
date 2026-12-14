@@ -244,8 +244,8 @@ def surface():
                   "Context": public(context.Context), **vendored}
         print(json.dumps({"served": served, "vendored": vendored}))
     """)
-    result = subprocess.run([sys.executable, "-c", child, str(COMPAT), str(ENGINE)], capture_output=True, text=True,
-                            timeout=CHILD_TIMEOUT_S, check=False)
+    result = subprocess.run([sys.executable, "-X", "utf8", "-I", "-c", child, str(COMPAT), str(ENGINE)],
+                            capture_output=True, text=True, timeout=CHILD_TIMEOUT_S, check=False)
     assert result.returncode == 0, result.stderr
     runtime = json.loads(result.stdout)
     api = {kind: set(names) for kind, names in json.loads(API_FIXTURE.read_text(encoding="utf-8"))["api"].items()}
@@ -302,7 +302,8 @@ def test_the_shim_serves_exactly_the_import_lines_of_the_roots():
                 pass
         print(json.dumps(failed))
     """)
-    result = subprocess.run([sys.executable, "-c", child, str(COMPAT), str(ENGINE), json.dumps(sorted(lines, key=str)),
+    result = subprocess.run([sys.executable, "-X", "utf8", "-I", "-c", child, str(COMPAT), str(ENGINE),
+                             json.dumps(sorted(lines, key=str)),
                              json.dumps(list(NOT_SERVED))], capture_output=True, text=True, timeout=CHILD_TIMEOUT_S)
     assert result.returncode == 0, result.stderr
     assert json.loads(result.stdout) == {}
@@ -812,3 +813,53 @@ def test_a_cancelled_deadline_never_wakes(context):
     service.add(at + 50_000_000, lambda: fired.append("cancelled beside it")).cancel()   # due in the same pop
     time.sleep(0.4)
     assert fired == ["kept"]
+
+
+@pytest.mark.stack
+def test_node_names_are_unique_per_context(context):
+    """INTENTIONAL, stricter than rclpy (Appendix 1 R12): real rclpy 7.1.4 lets two live nodes share a name (measured
+    in the reference image: the second ``create_node("dup_name")`` returns a node), the runtime refuses the second,
+    which ``Context.find_node`` and ``cospin.register`` rely on; a destroyed node's name is free again."""
+    import rclpy
+    first = rclpy.create_node("unique_name", context=context)
+    with pytest.raises(RuntimeError, match="already exists in this context"):
+        rclpy.create_node("unique_name", context=context)
+    first.destroy_node()
+    rclpy.create_node("unique_name", context=context).destroy_node()
+
+
+@pytest.mark.stack
+def test_lines_dropped_while_the_sink_drains_are_reported_once_it_has_drained(monkeypatch):
+    """A1 rule 5 under load: a second flood that overflows the queue again while the writer is still draining the
+    first one adds to the count, and ONE overflow line reports both, once the queue has drained."""
+    for path in (str(COMPAT), str(ENGINE)):
+        if path not in sys.path:
+            sys.path.insert(0, path)
+    from edubotics_runtime import logger
+    gate, written = threading.Event(), []
+
+    class SlowStderr:
+        def write(self, text):
+            gate.wait()
+            time.sleep(0.0005)           # a reader slower than the flood
+            written.append(text.rstrip("\n"))
+
+        def flush(self):
+            pass
+    monkeypatch.setattr(sys, "stderr", SlowStderr())
+    sink = logger._Sink()
+    sent = 2 * (logger.QUEUE_LINES + 100)
+    for number in range(sent // 2):
+        sink.emit(f"first {number}")
+    gate.set()
+    for number in range(sent // 2):
+        sink.emit(f"second {number}")
+    deadline = time.monotonic() + 30
+    while not any("were dropped" in line for line in written) and time.monotonic() < deadline:
+        time.sleep(0.05)
+    time.sleep(0.2)
+    overflow = [line for line in written if "were dropped" in line]
+    assert len(overflow) == 1, overflow
+    assert overflow == written[-1:], "reported only once the queue had drained"
+    dropped = int(overflow[0].split("]: ")[1].split()[0])
+    assert dropped + len(written) - 1 == sent

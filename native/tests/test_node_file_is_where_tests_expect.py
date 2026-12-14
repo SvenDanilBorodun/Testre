@@ -163,5 +163,7 @@ def test_every_name_the_tests_load_resolves(scanned):
 def test_the_names_the_tests_loaded_are_still_defined(scanned):
     node = definitions(ast.parse(NODE_FILE.read_text(encoding="utf-8")))
     every = set().union(*scanned.values())
-    assert LOADED <= every & node, f"the node file lost names its tests load: {sorted(LOADED - node)}"
+    assert LOADED <= node, f"the node file lost names its tests load: {sorted(LOADED - node)}"
+    assert LOADED <= every, (f"no server test loads these names any more: {sorted(LOADED - every)}; take them out of "
+                             "LOADED in the same change")
     assert len(every & node) >= len(LOADED)

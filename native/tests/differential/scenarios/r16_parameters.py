@@ -9,8 +9,10 @@ sorted (the launch's list), a node named ``physical_ai_server``, and the package
 ``parameter_utils.declare_parameters`` / ``load_parameters`` in ``init_ros_params``'s two passes (the four names,
 then ``joint_order.<entry of joint_list>``), for ``v1_studio`` and ``omx_f``. And how rcl reads a YAML scalar a
 configuration may hold one day (YAML 1.1's ``yes``/``on``/``y``, a quoted ``"yes"``, numbers in several
-spellings, lists, a nested key) and which of two files wins, in a context of their own. Compared: the dicts and
-the Python type of every value.
+spellings, lists, a nested key) and which of two files wins, in a context of their own; what ``declare_parameter``
+raises when the override's type is not the declared default's; and what ``rclpy.init`` raises for a file holding a
+list of mixed kinds (rcl's parser refuses it). Compared: the dicts, the Python type of every value and the errors'
+type and text (the temporary file's path and rcl's source location left out).
 """
 
 import tempfile
@@ -23,7 +25,17 @@ EDGE_FILES = [
     "    leading_zero_eight: 08\n    underscore_value: 1_000\n    inf_value: .inf\n    nan_value: nan\n"
     "    huge_value: 1e400\n    plus_value: +5\n    o_prefix: 0o17\n    tagged_str: !!str 5\n    single_quoted: 'on'\n",
     "/**:\n  ros__parameters:\n    overridden: second\n    wildcard_only: 5\n",
+    "r16_edges:\n  ros__parameters:\n    typed_int_vs_str: 7\n    typed_int_vs_float: 7\n    typed_float_vs_int: 1.5\n"
+    "    typed_str_vs_bool: abc\n    typed_bool_vs_int: true\n    typed_int_vs_int: 7\n",
 ]
+# name -> the default declared for it (each override above is of another type, but the last)
+TYPED_DEFAULTS = {"typed_int_vs_str": "text", "typed_int_vs_float": 2.5, "typed_float_vs_int": 3,
+                  "typed_str_vs_bool": False, "typed_bool_vs_int": 1, "typed_int_vs_int": 3}
+MIXED_FILES = {
+    "int_then_string": "r16_mixed:\n  ros__parameters:\n    ok: 1\n    mixed: [1, 'a']\n",
+    "int_then_double": "r16_mixed:\n  ros__parameters:\n    mixed:\n      - 1\n      - 1.5\n",
+    "bool_then_int": "r16_mixed:\n  ros__parameters:\n    mixed: [true, 2]\n",
+}
 EDGE_NAMES = ["plain_yes", "plain_on", "plain_y", "plain_no", "title_true", "quoted_yes", "int_value", "float_value",
               "exp_value", "hex_value", "int_list", "bool_list", "str_list", "overridden", "nested.leaf",
               "wildcard_only", "plain_off", "plain_n", "octal_value", "leading_zero_eight", "underscore_value",
@@ -64,8 +76,36 @@ def _edges():
         for name in EDGE_NAMES:
             value = node.declare_parameter(name).value
             found[name] = [type(value).__name__, repr(list(value) if type(value).__name__ == "array" else value)]
+        for name, default in TYPED_DEFAULTS.items():
+            found[f"{name} (default {default!r})"] = _attempt(lambda: node.declare_parameter(name, default).value)
         node.destroy_node()
         context.try_shutdown()
+    return found
+
+
+def _attempt(call) -> str:
+    try:
+        return "returned " + repr(call())
+    except Exception as error:  # noqa: BLE001 - the outcome under test
+        return f"{type(error).__name__}: {str(error).split(', at ')[0]}"
+
+
+def _mixed():
+    """``rclpy.init`` with one file holding a list of mixed kinds, each in a context of its own."""
+    import os
+    import rclpy
+    from rclpy.context import Context
+
+    found = {}
+    with tempfile.TemporaryDirectory() as directory:
+        for label, text in MIXED_FILES.items():
+            path = os.path.join(directory, f"{label}.yaml")
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write(text)
+            context = Context()
+            found[label] = _attempt(lambda: rclpy.init(args=["r16_mixed", "--ros-args", "--params-file", path],
+                                                       context=context)).replace(path, "<file>")
+            context.try_shutdown()
     return found
 
 
@@ -84,4 +124,4 @@ def run(side):
     node.destroy_node()
     rclpy.try_shutdown()
     return {"robot_types": observed, "files": [path.replace("\\", "/").rsplit("/", 1)[-1] for path in files],
-            "undeclared_is_absent": not undeclared, "edges": _edges()}
+            "undeclared_is_absent": not undeclared, "edges": _edges(), "mixed_lists": _mixed()}

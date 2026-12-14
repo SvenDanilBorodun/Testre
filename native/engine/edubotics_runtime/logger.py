@@ -11,9 +11,9 @@ is dropped (rclpy's default level); a method answers ``True`` when it emitted, a
 
 The sink writes one line per record, ``[LEVEL] [<node name>]: <text>``, to ``sys.stderr`` from its own thread:
 a record never raises into its caller and never blocks it. It queues at most ``QUEUE_LINES`` lines; what does
-not fit while ``stderr`` is not read is dropped, counted and reported as ONE line once the writer gets through
-again. Where a line goes after that (the rotating log, the German Protokoll) is the parent's business
-(Appendix 4 B1.3).
+not fit while ``stderr`` is not read is dropped, counted and reported as ONE line once the writer has drained
+the queue (a flood that goes on while it drains adds to that one count). Where a line goes after that (the
+rotating log, the German Protokoll) is the parent's business (Appendix 4 B1.3).
 """
 
 from __future__ import annotations
@@ -51,6 +51,8 @@ class _Sink:
         while True:
             line = self._lines.get()
             self._put(line)
+            if not self._lines.empty():
+                continue                 # report what was dropped once, when the queue has drained
             with self._lock:
                 dropped, self._dropped = self._dropped, 0
             if dropped:

@@ -103,19 +103,55 @@ def test_the_comparison_sees_every_kind_of_drift():
     assert drift(fresh, recorded)[0].startswith("fixtures: ")
 
 
-@pytest.mark.stack
-@pytest.mark.skipif(os.environ.get("EDUBOTICS_REFERENCE_CHECK") != "1",
-                    reason="the reference re-check runs only with EDUBOTICS_REFERENCE_CHECK=1 (Appendix 1 A6)")
-def test_the_reference_image_still_answers_the_fixtures(tmp_path):
+def recheck(out: Path) -> list[str]:
+    """Re-record everything from the reference image into ``out`` and answer the drift. Never asks git: the
+    Windows leg's standard user cannot read the checkout's repository, and a re-check judges recordings, not
+    the tree (``test_the_recheck_never_calls_git``)."""
     image = recorder.reference_image()
     if subprocess.run(["docker", "image", "inspect", image], capture_output=True, check=False).returncode != 0:
         subprocess.run(["docker", "pull", "--platform", "linux/amd64", image], check=True, timeout=PULL_TIMEOUT_S)
     digests = json.loads(subprocess.run(["docker", "image", "inspect", image], capture_output=True, text=True,
                                         check=True).stdout)[0]["RepoDigests"]
     assert image in digests
-    recorder.record(image, recorder.scenario_ids(), tmp_path, require_clean=False)
+    recorder.record(image, recorder.scenario_ids(), out, require_clean=False)
     import r20_message_field_types as r20
-    r20.record(image, tmp_path / f"{R20}.json")
-    fresh, recorded = _load(tmp_path), _load(FIXTURES)
-    found = drift(fresh, recorded) + vendored_drift(fresh)
+    r20.record(image, out / f"{R20}.json", require_clean=False)
+    fresh, recorded = _load(out), _load(FIXTURES)
+    return drift(fresh, recorded) + vendored_drift(fresh)
+
+
+@pytest.mark.depsfree
+def test_the_recheck_never_calls_git(tmp_path, monkeypatch):
+    """The re-check's every command, with Docker answered from the checked-in fixtures: none is git, and the
+    fixtures answer themselves without drift."""
+    recorded = _load(FIXTURES)
+    any_fixture = recorded["r01_default_group.json"]
+    commands = []
+
+    def fake_run(command, *args, **kwargs):
+        commands.append(list(command))
+        if command[0] != "docker":
+            raise AssertionError(f"the re-check ran {command[0]}: {command}")
+        if command[1:3] == ["image", "inspect"]:
+            meta = [{"Id": any_fixture["image"]["id"], "RepoDigests": any_fixture["image"]["repo_digests"],
+                     "Architecture": "amd64", "Created": recorded[f"{R20}.json"]["image"].get("created")}]
+            return subprocess.CompletedProcess(command, 0, json.dumps(meta), "")
+        script = command[-1]
+        if "--inside" in script:
+            answer = {"provenance": any_fixture["provenance"], "rclpy_api": recorded["rclpy_api.json"]["api"],
+                      "observations": {name[:-len(".json")]: fixture["observations"]
+                                       for name, fixture in recorded.items() if "observations" in fixture}}
+        else:
+            answer = {key: recorded[f"{R20}.json"][key] for key in ("provenance", "observations")}
+        return subprocess.CompletedProcess(command, 0, json.dumps(answer) + "\n", "")
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    assert recheck(tmp_path) == []
+    assert [command[:3] for command in commands if command[1] == "run"] == [["docker", "run", "--rm"]] * 2
+
+
+@pytest.mark.stack
+@pytest.mark.skipif(os.environ.get("EDUBOTICS_REFERENCE_CHECK") != "1",
+                    reason="the reference re-check runs only with EDUBOTICS_REFERENCE_CHECK=1 (Appendix 1 A6)")
+def test_the_reference_image_still_answers_the_fixtures(tmp_path):
+    found = recheck(tmp_path)
     assert not found, "\n".join(found)

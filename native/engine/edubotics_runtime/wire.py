@@ -11,10 +11,9 @@ round trip in Python, field by field, so an in-process subscriber sees what a RO
 publisher's live object (``/task/status``'s ``_task_info``, the rail's ``joint_names``):
 
 * a ``float`` field holds a ``float`` (a ``numpy.float64`` is one) and arrives as a plain ``float``, rounded to
-  32 bits for ``float32``; an ``int`` field holds an ``int`` (``bool`` is one) and arrives as an ``int`` cut to
-  its width as the C conversion cuts it (``PyLong_AsLong`` / ``AsUnsignedLong`` of a 64-bit ``long``, then a
-  cast: uint16 ``1_000_000`` arrives as ``16960``, today's observable behaviour); a ``bool`` field holds a
-  ``bool``; a ``string`` arrives up to its first NUL (``rosidl_runtime_c__String__assign`` copies a C string);
+  32 bits for ``float32``; an ``int`` field holds an ``int`` (``bool`` is one) within its width and arrives as an
+  ``int``; a ``bool`` field holds a ``bool``; a ``string`` arrives up to its first NUL
+  (``rosidl_runtime_c__String__assign`` copies a C string);
 * a numeric sequence arrives as a new ``array.array``, a fixed array as a new numpy array, a string sequence
   (any sequence, as ``PySequence_Fast`` takes it) as a ``list`` of ``str``, a message sequence as a ``list`` of
   copies.
@@ -23,8 +22,11 @@ What real ROS aborts on (an asserting apt-built type), corrupts (a colcon-built 
 type reads a float out of an ``int`` object, or a bool that is not ``True`` as ``False``) or fails on later
 (``SystemError``) is REFUSED here with a ``TypeError`` or ``OverflowError`` naming the field: a non-``float`` in
 a float field (``int``, ``bool``, ``numpy.float32``), a non-``bool`` in a bool field, a non-``int`` in an
-integer field, an integer outside the C conversion's range, a non-``str`` or unencodable string, an item of
-another type in a message sequence. One value of another type real ROS does deliver, and so does this: a signed
+integer field, an integer outside its field's width, a non-``str`` or unencodable string, an item of another type
+in a message sequence. INTENTIONAL difference (the owner's copy-and-refuse contract, the conductor's ruling of
+2026-12-14): an ``int`` of the right type but outside its field's width is refused, where real ROS cuts it as the
+C cast does and delivers the corruption (uint16 ``1_000_000`` as ``16960``, uint8 ``300`` as ``44``, int32
+``2 ** 31`` as ``-2 ** 31``). One value of another type real ROS does deliver, and so does this: a signed
 integer field of a type built WITHOUT assertions (``COLCON_BUILT``) takes any object with ``__index__`` (a numpy
 integer), because ``PyLong_AsLong`` / ``AsLongLong`` call it (measured: ``Detection.cx`` holding
 ``numpy.int64(5)`` arrives as ``5``); an asserting standard type aborts on it, and an unsigned field raises
@@ -40,15 +42,9 @@ import operator
 import re
 import threading
 
-_SIGNED_LONG = (-2 ** 63, 2 ** 63 - 1)        # PyLong_AsLong on the fleet's Linux (LP64)
-_UNSIGNED_LONG = (0, 2 ** 64 - 1)             # PyLong_AsUnsignedLong / AsUnsignedLongLong
-# type -> (bits, signed, the C conversion's accepted range)
-INTEGERS = {
-    "int8": (8, True, _SIGNED_LONG), "int16": (16, True, _SIGNED_LONG), "int32": (32, True, _SIGNED_LONG),
-    "int64": (64, True, _SIGNED_LONG),
-    "uint8": (8, False, _UNSIGNED_LONG), "uint16": (16, False, _UNSIGNED_LONG), "uint32": (32, False, _UNSIGNED_LONG),
-    "uint64": (64, False, _UNSIGNED_LONG),
-}
+# type -> (bits, signed)
+INTEGERS = {"int8": (8, True), "int16": (16, True), "int32": (32, True), "int64": (64, True),
+            "uint8": (8, False), "uint16": (16, False), "uint32": (32, False), "uint64": (64, False)}
 # Packages built by colcon without assertions in their C conversion (every other one is an apt package of ROS,
 # built with them): the reference image's builds, measured in scenario publish_copy.
 COLCON_BUILT = frozenset({"physical_ai_interfaces"})
@@ -59,7 +55,8 @@ _plans_lock = threading.Lock()
 
 
 def _refuse(where: str, kind: str, value, error=TypeError):
-    return error(f"{where} is a {kind} field and cannot carry {value!r} ({type(value).__name__}): real ROS "
+    article = "an" if kind[0] in "aeio" else "a"
+    return error(f"{where} is {article} {kind} field and cannot carry {value!r} ({type(value).__name__}): real ROS "
                  "would abort, corrupt it or fail later (spec C, C4-04)")
 
 
@@ -70,15 +67,16 @@ def _float(value, where: str, kind: str):
 
 
 def _integer(value, where: str, kind: str, indexable: bool = False):
-    bits, signed, (low, high) = INTEGERS[kind]
+    bits, signed = INTEGERS[kind]
     if not isinstance(value, int):
         if not (indexable and signed and hasattr(type(value), "__index__")):
             raise _refuse(where, kind, value)
         value = operator.index(value)
+    low, high = (-(1 << (bits - 1)), (1 << (bits - 1)) - 1) if signed else (0, (1 << bits) - 1)
     if not low <= value <= high:
-        raise _refuse(where, kind, value, OverflowError)
-    cut = int(value) & ((1 << bits) - 1)
-    return cut - (1 << bits) if signed and cut >= 1 << (bits - 1) else cut
+        raise OverflowError(f"{where} ({kind}: {low} to {high}) cannot carry {value!r}: real ROS would corrupt it "
+                            "or fail later (spec C, C4-04)")
+    return int(value)
 
 
 def _string(value, where: str, kind: str = "string"):

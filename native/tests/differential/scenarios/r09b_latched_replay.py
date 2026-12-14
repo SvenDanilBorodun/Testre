@@ -7,7 +7,8 @@
 A TRANSIENT_LOCAL writer replays the newest min(writer depth, reader depth) messages to a late TRANSIENT_LOCAL
 reader (writer 5 -> reader 10 gets 5, reader 2 the newest 2) and nothing to a late VOLATILE reader; a VOLATILE
 writer gives a late reader nothing; a TRANSIENT_LOCAL reader never matches a VOLATILE writer, not even for a
-message published after it exists (QoS-incompatible), nor a RELIABLE reader a BEST_EFFORT writer; R9c: a latched
+message published after it exists (QoS-incompatible), nor a RELIABLE reader a BEST_EFFORT writer, while a writer
+made with a depth alone (rclpy's default QoS, RELIABLE) does meet an explicit RELIABLE reader; R9c: a latched
 ``Bool`` ``False`` reaches a late reader as ``False``. Compared: what each reader received.
 """
 
@@ -33,6 +34,7 @@ def run(side):
         "latched5": node.create_publisher(String, "/r09b/latched5", qos(5, True)),
         "volatile": node.create_publisher(String, "/r09b/volatile", qos(10, False)),
         "best_effort": node.create_publisher(String, "/r09b/best_effort", qos(10, False, reliable=False)),
+        "default_qos": node.create_publisher(String, "/r09b/default_qos", 10),
     }
     flag = node.create_publisher(Bool, "/r09b/collision_flag", qos(1, True))
     for name, writer in writers.items():
@@ -59,10 +61,11 @@ def run(side):
     reader("collision_flag", Bool, "/r09b/collision_flag", 1, True)
     reader("best_effort_to_reliable_reader", String, "/r09b/best_effort", 10, False)
     reader("best_effort_to_best_effort_reader", String, "/r09b/best_effort", 10, False, reliable=False)
+    reader("default_qos_to_reliable_reader", String, "/r09b/default_qos", 10, False)
     executor = SingleThreadedExecutor()
     executor.add_node(node)
     spin_for(executor, 0.8)
-    for name in ("volatile", "best_effort"):
+    for name in ("volatile", "best_effort", "default_qos"):
         live = String()
         live.data = f"{name}:live"
         writers[name].publish(live)

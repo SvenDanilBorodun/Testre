@@ -222,6 +222,10 @@ def service_routing(o):
     return dict(o)
 
 
+def untimed_wakes(o):
+    return dict(o)
+
+
 def load_distributions(o):
     """Only that everything ran: the distributions themselves are REPORTED (IDEA-C1 condition e)."""
     return {"the record tick ran": o["record_tick_lateness_ms"]["n"] > 0,
@@ -240,7 +244,7 @@ SCENARIOS = (
     "r12_node_names", "r13_exception_propagates", "r14_spin_ends_on_shutdown", "r16_parameters",
     "r17_clock_is_wall", "r18_subscribe_before_publish", "r19_subscription_count", "r22_name_resolution",
     "rcl_timer_rules", "ready_order", "publish_copy", "after_shutdown", "topic_type_mismatch", "service_routing",
-    "load_distributions",
+    "untimed_wakes", "load_distributions",
 )
 PROPERTIES = {name: globals()[name] for name in SCENARIOS}
 
@@ -261,7 +265,8 @@ EXPECTED = {
         "latched5_to_reader_depth10": [f"latched5:{n}" for n in range(2, 7)],
         "latched5_to_reader_depth2": ["latched5:5", "latched5:6"],
         "volatile_to_volatile_reader": ["volatile:live"], "volatile_to_latched_reader": [], "collision_flag": [False],
-        "best_effort_to_reliable_reader": [], "best_effort_to_best_effort_reader": ["best_effort:live"]},
+        "best_effort_to_reliable_reader": [], "best_effort_to_best_effort_reader": ["best_effort:live"],
+        "default_qos_to_reliable_reader": ["default_qos:live"]},
     "r09e_reliable_keep_last": {"all 200 in order": True},
     "r10_guard_from_foreign_thread": {"single": True, "multi": True},
     "r11_timer_grid": {name: True for name in (
@@ -282,28 +287,46 @@ EXPECTED = {
     "r16_parameters": {"undeclared_is_absent": True},
     "r17_clock_is_wall": {"within_50_ms": True, "to_msg": "builtin_interfaces/Time", "to_msg_is_the_instant": True},
     "r18_subscribe_before_publish": {"matched": True, "received": ["after"]},
-    "r19_subscription_count": {"counts": [0, 1, 0]},
+    "r19_subscription_count": {"counts": [0, 1, 0], "best_effort_writer_counts": [0, 1]},
     "r22_name_resolution": {"received": {"relative_to_absolute": ["tick"], "absolute_to_relative": ["tick"]},
                             "topic_names": {"relative": "/r22_heartbeat", "absolute": "/r22_beat"}},
     "ready_order": {"order": ["tmr1", "tmr2", "sub1", "sub2", "gc1", "srv1", "srv2"]},
     "publish_copy": {"identity": {"is_the_published_object": False, "task_name": "before", "tags": ["a"],
                                   "two subscribers share one object": False,
-                                  "a late latched reader gets": ["before", ["a"]]}},
+                                  "a late latched reader gets": ["before", ["a"]],
+                                  "mutated in place after publish": {
+                                      "JointState": {reader: {"position[0]": 1.0} for reader in
+                                                     ("first", "second", "late latched reader")},
+                                      "Odometry": {reader: {"pose.covariance[0]": 1.0, "pose.pose.position.x": 1.0}
+                                                   for reader in ("first", "second", "late latched reader")}}}},
     "after_shutdown": {"ok": "returned False", "publish": "RCLError: Failed to publish: publisher's context is invalid",
                        "create_timer": "RCLError: failed to create timer: the given context is not valid, either "
                                        "rcl_init() was not called or rcl_shutdown() was called."},
     "topic_type_mismatch": {"received": {"bool": [], "string": ["'text'"]}},
-    "service_routing": {"answers": {"0": ["no", "no", "no"], "1": ["yes", "yes", "yes"]}},
+    "service_routing": {"answers": {"0": ["no", "no", "no"], "1": ["yes", "yes", "yes"]},
+                        "served": {"first": 6, "second": 6}},
+    "untimed_wakes": {"a waiting executor saw the timer fire": False, "reset of a cancelled timer ends the wait": True,
+                      "the reset timer fired": True, "a subscription created while waiting ends the wait": True,
+                      "it received": ["late subscription"]},
     "load_distributions": {"the record tick ran": True, "the status ticker ran": True, "both cameras delivered": True},
 }
 
 # How real ROS ended each mistyped publish of publish_copy (measured in the reference image, C4-03 and C4-04): the
 # runtime refuses every one that does not deliver, and delivers the one that does.
-MISTYPED_OUTCOMES = ["aborts"] * 6 + ["corrupts"] * 2 + ["raises"] * 3 + ["delivers"] + ["raises"] * 3
-# The values the wire delivers for publish_copy's well-typed cases (measured there too): float32 rounding, the
-# C cast's wrap, NUL truncation, a str in a string sequence as its characters.
-DELIVERED_REPRS = ["0.10000000149011612", "16960", "7", "-2147483648", "1", "0.5", "'a'", "['a', 'b']", "['a', 'b']",
-                   "array('d', [1.0, 2.5])", "array('B', [255, 216])"]
+MISTYPED_OUTCOMES = (["aborts"] * 6 + ["corrupts"] * 2 + ["raises"] * 3 + ["delivers"] + ["raises"] * 3
+                     + ["corrupts"] * 4 + ["aborts"] * 2)
+# INTENTIONAL difference (owner's copy-and-refuse contract, conductor's ruling 2026-12-14): an int outside its
+# field's width, which real ROS cuts and delivers corrupted, is refused by the runtime with an OverflowError.
+REFUSED_WHERE_ROS_CORRUPTS = [
+    ["physical_ai_interfaces", "TaskInfo", "num_episodes", "1_000_000"],
+    ["physical_ai_interfaces", "TaskInfo", "episode_time_s", "65_536 + 7"],
+    ["physical_ai_interfaces", "TaskInfo", "fps", "300"],
+    ["physical_ai_interfaces", "Detection", "cx", "2 ** 31"],
+]
+# The values the wire delivers for publish_copy's well-typed cases (measured there too): float32 rounding, True as
+# 1, NUL truncation, a str in a string sequence as its characters.
+DELIVERED_REPRS = ["0.10000000149011612", "1", "0.5", "'a'", "['a', 'b']", "['a', 'b']", "array('d', [1.0, 2.5])",
+                   "array('B', [255, 216])"]
 
 REPORTED = {
     "r01_default_group": lambda o: {"service_calls_done": o["service_calls_done"], "calls": o["calls"]},

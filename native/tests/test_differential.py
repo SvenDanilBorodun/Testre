@@ -10,8 +10,10 @@ interpreter (``-X utf8 -I``, its import path set in its own code) and holds the 
 ``fixtures/rclpy_reference/<id>.json``, which ``differential/record_reference.sh`` recorded from real rclpy 7.1.4
 in the reference image; the fixture itself must show what Appendix 1 A2/A3 measured (``properties.EXPECTED``).
 Values that are reported, never compared (the default group's ``service_calls_done``, the timer jitter, which
-error ended a stopped ``spin``, ``load_distributions``' distributions), go into the JUnit file as properties; on the Windows leg the timer-grid jitter is
-also printed as a workflow notice, so the run's page shows it (its pass bar is spec B's S11, not a number here).
+error ended a stopped ``spin``, ``load_distributions``' distributions), go into the JUnit file as properties, with
+the host the reference was recorded on (an emulated amd64 says its timings are an emulator's); on the Windows leg
+the timer-grid jitter is also printed as a workflow notice, so the run's page shows it (its pass bar is spec B's
+S11, not a number here).
 """
 
 from __future__ import annotations
@@ -61,6 +63,7 @@ def judge(scenario: str, record_property) -> dict:
     if scenario in properties.REPORTED:
         for side, observations in (("reference", recorded["observations"]), ("runtime", observed)):
             record_property(f"{scenario}.{side}", json.dumps(properties.REPORTED[scenario](observations)))
+        record_property(f"{scenario}.reference_recorded_on", json.dumps(recorded["recorded_on"]))
     assert properties.PROPERTIES[scenario](observed) == expected
     return observed
 
@@ -78,8 +81,8 @@ def test_every_scenario_is_judged_and_recorded():
 
 @pytest.mark.depsfree
 def test_every_fixture_comes_from_the_reference_image():
-    """Appendix 1 A6: the digest, the rclpy/rcl/rosbridge/web_video_server versions, a clean ``dpkg --verify`` and
-    the sha256 of the four scheduler files, in every fixture."""
+    """Appendix 1 A6: the digest, the rclpy/rcl/rosbridge/web_video_server versions, a clean ``dpkg --verify``,
+    the sha256 of the four scheduler files and the host it was recorded on (emulated or not), in every fixture."""
     image = recorder.reference_image()
     assert image.startswith("ghcr.io/svendanilborodun/physical-ai-server@sha256:")
     for scenario in properties.SCENARIOS:
@@ -93,6 +96,7 @@ def test_every_fixture_comes_from_the_reference_image():
             assert versions[package].split("-")[0] == version, (scenario, package, versions[package])
         assert provenance["dpkg_verify"] == {"exit": 0, "lines": []}
         assert sorted(provenance["vendored_sha256"]) == sorted(recorder.VENDORED)
+        assert set(fixture["recorded_on"]) == {"machine", "system", "amd64_emulated"}, scenario
 
 
 def _test(scenario):
@@ -131,3 +135,13 @@ def test_publish_copy(record_property):
     refused = [case for case in observed["mistyped"] if "raised" in case]
     assert {case["raised"] for case in refused} <= {"TypeError", "OverflowError"}
     assert all(case["exit"] == 0 for case in observed["mistyped"])
+    # The INTENTIONAL difference: what real ROS delivers corrupted, the runtime refuses with an OverflowError.
+    for name, cases in (("reference", recorded["mistyped"]), ("runtime", observed["mistyped"])):
+        present = [case["case"] for case in cases]
+        assert all(case in present for case in properties.REFUSED_WHERE_ROS_CORRUPTS), name
+    for case in recorded["mistyped"]:
+        if case["case"] in properties.REFUSED_WHERE_ROS_CORRUPTS:
+            assert properties.outcome(case) == "corrupts", case
+    for case in observed["mistyped"]:
+        if case["case"] in properties.REFUSED_WHERE_ROS_CORRUPTS:
+            assert case.get("raised") == "OverflowError", case

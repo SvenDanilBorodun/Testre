@@ -29,6 +29,7 @@ from weakref import WeakMethod
 
 from edubotics_runtime.deadline import DeadlineService
 from edubotics_runtime.handle import Handle
+from edubotics_runtime.parameters import check_files
 
 _CONTEXTS = itertools.count(1)
 
@@ -59,6 +60,7 @@ class ContextHandle(Handle):
         self._state_lock = threading.Lock()
         self._ok = True
         self.parameter_files = parse_ros_arguments(args)
+        check_files(self.parameter_files)
         self.deadlines = DeadlineService(str(next(_CONTEXTS)))
         self._nodes: dict[str, weakref.ref] = {}
         self._cospin: dict[str, list] = {}

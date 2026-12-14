@@ -33,7 +33,9 @@ must never block a merge or a release and never write anything, so this also hol
 * ``permissions`` exactly ``contents: read`` and no job permission, no environment, no
   credential, repository variable or release channel named anywhere, no action but a
   checkout and a Python, no reusable call, no ``continue-on-error`` and no job ``if`` or
-  ``needs`` (a red leg stays red and no leg is skipped);
+  ``needs`` (a red leg stays red and no leg is skipped), and no ``needs.`` or ``inputs.``
+  reference anywhere (it has no job output and no input, so GitHub would read an empty
+  string and a step gated on it would skip without a sound);
 * each of its jobs is the job it watches (``MIRRORS``), step for step, up to exactly what
   is left out (what uploads, publishes or decides legs), ``STAND_IN`` for the rootfs
   artifact and the values a dispatch gives (``DISPATCHED``), so it cannot drift from what
@@ -74,6 +76,9 @@ CANARY_ACTIONS = ("actions/checkout", "actions/setup-python")
 _WEEKLY_CRON = re.compile(r"^\d{1,2} \d{1,2} \* \* [0-6]$")
 # A credential, a repository variable or the release channel, named anywhere but in a comment.
 _CREDENTIAL = re.compile(r"\bsecrets\b|\bvars\.|github\.token|RELEASES_REPO", re.IGNORECASE)
+# A job output or an input: the canary has no `changes` job and no input, so GitHub reads either
+# as an empty string and whatever it gates skips every week without a sound.
+_ABSENT_CONTEXT = re.compile(r"\bneeds\.|\binputs\.")
 # Job keys the canary never has: what writes or deploys, what calls another workflow (and hands
 # it secrets), what hides a red leg, what skips one.
 _CANARY_JOB_FORBIDDEN = ("permissions", "environment", "uses", "continue-on-error", "if", "needs")
@@ -255,6 +260,8 @@ def canary_problems(text: str) -> list[str]:
             if "continue-on-error" in step:
                 problems.append(f"job {job_id}: a step with continue-on-error")
     problems += [f"names {s!r}" for s in _scalars(doc) if _CREDENTIAL.search(s)]
+    problems += [f"reads {s!r}, a context the canary has no value for" for s in _scalars(doc)
+                 if _ABSENT_CONTEXT.search(s)]
     return problems
 
 
@@ -536,6 +543,13 @@ class TheCanaryIsHarmless(unittest.TestCase):
                                            "a step with continue-on-error"),
             "a skipped leg": (first_job, "  native-linux:\n    if: false\n    name:", "job native-linux: if"),
             "a chained leg": ("  rootfs:\n    name:", "  rootfs:\n    needs: native-linux\n    name:", "job rootfs: needs"),
+            # A copied `needs.`/`inputs.` reference reads an empty string here (no `changes` job, no
+            # input), so the step it gates would skip every week without a sound.
+            "a step gated on a changes output": (
+                "        if: ${{ !cancelled() && steps.install.outcome == 'success' }}\n",
+                "        if: ${{ !cancelled() && steps.install.outcome == 'success'"
+                " && needs.changes.outputs.packaging == 'true' }}\n", "the canary has no"),
+            "an input": (first_job_env, first_job_env + '      TAG: ${{ inputs.version_tag }}\n', "the canary has no"),
         }
         for label, (old, new, needle) in planted.items():
             with self.subTest(label):

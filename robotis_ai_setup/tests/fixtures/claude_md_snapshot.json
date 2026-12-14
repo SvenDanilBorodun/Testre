@@ -356,8 +356,8 @@
     "d6eda760099ec272",
     "59c5c868c1f7949e",
     "9b6638313ccea587",
-    "5b6411a1b934a2ea",
-    "93ba99087f95a090",
+    "7b1813c8291f2a87",
+    "62e49964a995659b",
     "3a20e0a998b8fe4c",
     "c0dfe8a5122e893b"
    ]
@@ -2822,6 +2822,20 @@
     ".claude/rules/ci-guardrails.md: 1 line(s) removed or changed, 2 added or changed (see git diff)",
     ".claude/rules/rule-6-ci-cd-pipeline.md: 1 line(s) removed or changed, 2 added or changed (see git diff)",
     "CLAUDE.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "2026-12-14: verifier MINOR-2: the pinned-runner rule says a pin fixes the OS release, not the image (windows-2025 moved from Visual Studio 2022 to 2026 in place, June 2026)",
+   "changes": [
+    ".claude/rules/ci-guardrails.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "2026-12-14: verifier MINOR-1: the canary rule names the fence's new refusal of needs./inputs. references",
+   "changes": [
+    ".claude/rules/ci-guardrails.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
    ]
   }
  ]

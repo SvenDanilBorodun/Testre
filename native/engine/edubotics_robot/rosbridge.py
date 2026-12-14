@@ -10,12 +10,16 @@ The reference is the Windows product's ``rosbridge_websocket`` (rosbridge_suite 
 rosbridge_transcript.py`` holds this module to it). A WebSocket client sends one JSON object per message:
 
 * ``subscribe`` (``topic``; optional ``type``, ``throttle_rate``, ``queue_length``, ``fragment_size`` - integers -,
-  ``compression``): one bus subscription per topic for every client (``_MultiSubscriber``, rosbridge's), made with
-  rosbridge's QoS (depth 10, VOLATILE and BEST_EFFORT; TRANSIENT_LOCAL and RELIABLE when every publisher of the
-  topic latches; BEST_EFFORT when one is best-effort). A topic's type comes from the graph; a given ``type`` is
-  loaded in either spelling (``pkg/Name``, ``pkg/msg/Name``) and must be the graph's: a wrong FIRST subscription of
-  a topic is refused (``TypeConflictException``, logged, nothing sent), a wrong one after a right one is logged and
-  receives the topic like the right one, as in 2.4.2. Every later ``subscribe`` op, also of a client that holds
+  ``compression``): the client's string keys the subscription and names its frames, the bus reads the name rclpy
+  expands it to (``transcript/x`` is ``/transcript/x``; one client holding both spellings gets each message twice),
+  and a name rcl refuses - or a ``~`` name - holds nothing (one log line); one bus subscription per topic for every
+  client (``_MultiSubscriber``, rosbridge's), made with rosbridge's QoS (depth 10, VOLATILE and BEST_EFFORT;
+  TRANSIENT_LOCAL and RELIABLE when every publisher of the topic latches; BEST_EFFORT when one is best-effort). A
+  topic's type comes from the graph, asked by the string as sent, as 2.4.2's lookup is (a relative name has no type
+  there: an untyped one nobody holds is not established); a given ``type`` is loaded in either spelling
+  (``pkg/Name``, ``pkg/msg/Name``) and must be the graph's: a wrong FIRST subscription of a topic is refused
+  (``TypeConflictException``, logged, nothing sent), a wrong one after a right one is logged and receives the topic
+  like the right one, as in 2.4.2. Every later ``subscribe`` op, also of a client that holds
   the topic under another id, gets a second, short-lived subscription whose first message - a latched topic's
   replay - goes to the new subscribers only. Per client and topic the ids merge to ONE stream at the minimum
   ``throttle_rate`` and the minimum ``queue_length`` (``_Throttle``: pass, a leading-edge throttle, or a FIFO of the
@@ -41,7 +45,8 @@ bare ``NaN`` there, which ``JSON.parse`` refuses). The conversion is ``edubotics
 The subset is another participant of the bus (``bus.py``): its handles never make the node's own entities of a
 topic's other type fail, as rosbridge's process never does in ROS. Every message is converted and every frame is
 written on this module's event loop (the internal HTTP server's thread); a publisher only queues for it. A client
-that does not read its frames is closed once ``SEND_BACKLOG_BYTES`` wait for it (``roslib`` reconnects).
+that does not read its frames is closed once ``SEND_BACKLOG_BYTES`` wait for it (``roslib`` reconnects): its topics
+go at once, its close frame waits at most ``CLOSE_S`` for the client's answer and then the connection is aborted.
 """
 
 from __future__ import annotations
@@ -72,6 +77,8 @@ SEND_BACKLOG_BYTES = 64 * 1024 * 1024
 CLOSE_MALFORMED = 1008                  # policy violation
 CLOSE_BACKLOG = 1013                    # try again later
 CLOSE_GOING_AWAY = 1001
+CLOSE_S = 5.0                           # a close's wait for the client's answer: ms on loopback; one that reads
+                                        # nothing never answers and is then aborted
 OPERATIONS = ("subscribe", "unsubscribe", "call_service")
 REFUSED = frozenset({"advertise", "unadvertise", "publish", "advertise_service", "unadvertise_service",
                      "service_response", "fragment", "png", "send_action_goal", "cancel_action_goal",
@@ -200,7 +207,7 @@ class _MultiSubscriber:
     """rosbridge's ``MultiSubscriber``: one topic's bus subscription for every client (module docstring)."""
 
     def __init__(self, bus, loop, topic: str, client_id: str, callback, type_string) -> None:
-        types = sorted(bus.topic_types(topic), key=canonical)
+        types = sorted(bus.topic_types(topic), key=canonical)        # by the string as sent (module docstring)
         if type_string is None and not types:
             raise TopicNotEstablishedException(topic)
         if len(types) > 1:
@@ -212,10 +219,11 @@ class _MultiSubscriber:
         self._bus = bus
         self._loop = loop
         self.topic = topic
+        self.bus_topic = names.resolve(topic)
         self.msg_class = msg_class
         self.durability = _qos.DurabilityPolicy.VOLATILE
         self.reliability = _qos.ReliabilityPolicy.BEST_EFFORT
-        profiles = bus.publisher_profiles(topic)
+        profiles = bus.publisher_profiles(self.bus_topic)
         if profiles and all(p.durability == _qos.DurabilityPolicy.TRANSIENT_LOCAL for p in profiles):
             self.durability = _qos.DurabilityPolicy.TRANSIENT_LOCAL
             self.reliability = _qos.ReliabilityPolicy.RELIABLE
@@ -224,7 +232,7 @@ class _MultiSubscriber:
         self.subscriptions = {client_id: callback}
         self.new_subscriptions: dict = {}
         self.new_reader = None
-        self.reader = _Reader(bus, loop, msg_class, topic, _profile(self.durability, self.reliability),
+        self.reader = _Reader(bus, loop, msg_class, self.bus_topic, _profile(self.durability, self.reliability),
                               self._on_message)
 
     def verify_type(self, type_string: str) -> None:
@@ -233,13 +241,13 @@ class _MultiSubscriber:
 
     def subscribe(self, client_id: str, callback) -> None:
         self.new_subscriptions[client_id] = callback
-        profiles = self._bus.publisher_profiles(self.topic)
+        profiles = self._bus.publisher_profiles(self.bus_topic)
         if profiles and all(p.durability == _qos.DurabilityPolicy.TRANSIENT_LOCAL for p in profiles):
             self.durability = _qos.DurabilityPolicy.TRANSIENT_LOCAL
         if any(p.reliability == _qos.ReliabilityPolicy.BEST_EFFORT for p in profiles):
             self.reliability = _qos.ReliabilityPolicy.BEST_EFFORT
         if self.new_reader is None:
-            self.new_reader = _Reader(self._bus, self._loop, self.msg_class, self.topic,
+            self.new_reader = _Reader(self._bus, self._loop, self.msg_class, self.bus_topic,
                                       _profile(self.durability, self.reliability), self._on_new_message)
 
     def unsubscribe(self, client_id: str) -> None:
@@ -418,11 +426,12 @@ class _Caller(ClientHandle):
 class _Client:
     """One WebSocket connection: rosbridge's ``Protocol`` with the subset's operations."""
 
-    def __init__(self, subset: "RosbridgeSubset", bus, ws: web.WebSocketResponse) -> None:
+    def __init__(self, subset: "RosbridgeSubset", bus, ws: web.WebSocketResponse, transport) -> None:
         self._subset = subset
         self._bus = bus
         self._loop = asyncio.get_running_loop()
         self.ws = ws
+        self._transport = transport
         self.client_id = str(uuid.uuid4())
         self.topics: dict[str, _ClientTopic] = {}
         self._calls: set = set()
@@ -432,7 +441,7 @@ class _Client:
         self._backlog = 0
         self._wake = asyncio.Event()
         self._closing = False
-        self._close_code = CLOSE_GOING_AWAY
+        self._closed = None
 
     def log(self, level: str, text: str, lid=None) -> None:
         prefix = f"[Client {self.client_id}] [id: {lid}] " if lid is not None else f"[Client {self.client_id}] "
@@ -451,15 +460,15 @@ class _Client:
                         self.malformed()
                 if self._closing:
                     break
-            if self._closing:
-                await self.ws.close(code=self._close_code)
+            if self._closed is not None:
+                await self._closed
         finally:
             writer.cancel()
 
     def incoming(self, text: str) -> None:
         try:
             message = json.loads(text)
-        except ValueError:
+        except (ValueError, RecursionError):     # a value nested deeper than the decoder recurses is no message
             message = None
         if not isinstance(message, dict):
             self.malformed()
@@ -497,6 +506,7 @@ class _Client:
     def op_subscribe(self, message: dict) -> None:
         check_fields(message, SUBSCRIBE_FIELDS)
         topic = message["topic"]
+        names.resolve(topic)                    # a name rcl refuses holds nothing (``incoming`` logs it)
         compression = message.get("compression", "none")
         if compression != "none" and "compression" not in self._warned:
             self._warned.add("compression")
@@ -594,18 +604,35 @@ class _Client:
             while self._outbox:
                 text = self._outbox.popleft()
                 self._backlog -= len(text)
-                await self.ws.send_str(text)
+                try:
+                    await self.ws.send_str(text)
+                except ConnectionError:         # the connection went (or was aborted): the read loop ends it
+                    return
             self._wake.clear()
             await self._wake.wait()
 
-    def close(self, code: int) -> None:
-        """Close with ``code``: at once from the read loop, else (a client that reads nothing) by a task of its own,
-        which also ends the read loop."""
+    def close(self, code: int) -> asyncio.Task:
+        """Close with ``code``: the client's topics go at once (no frame is made for it any more), its close frame
+        waits at most ``CLOSE_S`` for the client's answer, then the connection is aborted, which also ends the read
+        loop of a client that reads nothing. Answers the closing task."""
+        if self._closing:
+            return self._closed
         self._closing = True
-        self._close_code = code
         self._outbox.clear()
         self._backlog = 0
-        self._loop.create_task(self.ws.close(code=code))
+        for topic in list(self.topics):
+            self._unregister(topic)
+        self._closed = self._loop.create_task(self._close(code))
+        return self._closed
+
+    async def _close(self, code: int) -> None:
+        try:
+            await asyncio.wait_for(self.ws.close(code=code, drain=False), CLOSE_S)
+        except (TimeoutError, ConnectionError):
+            pass
+        finally:
+            if self._transport is not None:
+                self._transport.abort()
 
     def finish(self) -> None:
         """The connection ended: every topic and pending call of this client goes (rosbridge's ``finish``)."""
@@ -630,7 +657,7 @@ class RosbridgeSubset:
             raise web.HTTPServiceUnavailable()
         ws = web.WebSocketResponse(compress=False, max_msg_size=MAX_FRAME_BYTES)
         await ws.prepare(request)
-        client = _Client(self, bus, ws)
+        client = _Client(self, bus, ws, request.transport)
         self.clients.add(client)
         _LOGGER.info(f"Client connected. {len(self.clients)} clients total.")
         try:
@@ -642,5 +669,4 @@ class RosbridgeSubset:
         return ws
 
     async def close_all(self) -> None:
-        for client in list(self.clients):
-            await client.ws.close(code=CLOSE_GOING_AWAY)
+        await asyncio.gather(*(client.close(CLOSE_GOING_AWAY) for client in list(self.clients)))

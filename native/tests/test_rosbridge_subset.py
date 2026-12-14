@@ -43,6 +43,8 @@ import transcripts as characterisation  # noqa: E402
 
 NINTH_CALL_S = 0.1          # acceptance 2: answered within 100 ms; measured 2-6 ms on a workstation
 CLOSED_WITHIN_S = 1.0       # a connection's end frees what it held; measured within 0.05 s on a workstation
+DROPPED_WITHIN_S = 10.0     # a client past the send backlog is gone: 2 x rosbridge.CLOSE_S; measured 0.012 s
+SOCKET_END_S = 30.0         # the dropped socket ends once its buffered bytes are read: measured at once
 PULL_TIMEOUT_S = 1800       # the 7.2 GB image, as test_reference_drift.py
 NODE_TIMEOUT_S = 120        # the roslib check took 2.5 s on a workstation, the subset host's start included
 
@@ -66,6 +68,8 @@ SUBSET_EXPECTED = {
     "mjpeg_waits_for_first_frame": {"status": 200, "ended_within_2s": False, "parts": 0},
     "mjpeg_only_ros_compressed": {"statuses": {"mjpeg": 404, "png": 404, "vp8": 404, "h264": 404}},
     "mjpeg_max_fps": {"status": 200, "parts_50_to_60": False, "parts_25_to_32": True},
+    "mjpeg_response_headers": {"status": 200, "version": "1.1", "transfer_encoding": "chunked", "connection": None,
+                               "access_control_allow_origin": None, "pragma": "no-cache"},
 }
 
 
@@ -210,7 +214,8 @@ def test_the_transcript_differs_from_the_reference_only_by_intentional_entries(o
 @pytest.mark.depsfree
 def test_every_intentional_entry_is_used_and_every_case_names_one_that_exists():
     """``INTENTIONAL.py`` holds exactly the entries the two transcripts' cases name (rosbridge's and t01/t02)."""
-    used = set(transcript.INTENTIONAL_CASES.values()) | set(characterisation.INTENTIONAL_CASES.values())
+    used = (set(transcript.INTENTIONAL_CASES.values()) | set(characterisation.INTENTIONAL_CASES.values())
+            | {entry for _, entry in characterisation.INTENTIONAL_PROPERTIES.values()})
     assert used <= set(INTENTIONAL), sorted(used - set(INTENTIONAL))
     assert set(INTENTIONAL) - used == set(), f"unused INTENTIONAL entries: {sorted(set(INTENTIONAL) - used)}"
 
@@ -281,7 +286,7 @@ def test_a_client_publish_reaches_no_subscriber_and_logs_one_warning(observed, h
     assert len(clients) == 1, refused
     ops = [re.search(r"the op '(\w+)' is refused", line).group(1) for line in refused]
     assert sorted(ops) == sorted({"advertise", "publish", "unadvertise", "advertise_service", "unadvertise_service",
-                                  "service_response", "fragment", "send_action_goal", "cancel_action_goal",
+                                  "service_response", "fragment", "png", "send_action_goal", "cancel_action_goal",
                                   "advertise_action", "unadvertise_action", "action_feedback", "action_result"})
     assert all(line.startswith("[WARN] [rosbridge_websocket]: ") for line in refused), refused
 
@@ -335,16 +340,27 @@ def _upgrade(path: str, header: str = "") -> bytes:
 
 @pytest.mark.stack
 def test_a_request_without_the_internal_secret_is_closed_before_the_upgrade(host):
-    """Acceptance 5: without ``X-EduBotics-Internal``, or with another value, the connection is closed with no byte
-    answered - no 101, no status line - on the WebSocket and on the stream; with it, the upgrade happens. The log
-    line names no path."""
+    """Acceptance 5: a request the HTTP parser reads but that does not carry ``X-EduBotics-Internal`` exactly once
+    with the secret - none, another value, the secret with a suffix or cut short, the header twice - is closed with
+    no byte answered: no 101, no status line, no ``100 Continue`` for an ``Expect`` and no 417 for an unknown one,
+    on every path and method. With the secret the upgrade happens. Each refusal logs one line that names no path."""
     from edubotics_robot import internal_http
     port = int(host.target.bridge_url.split(":")[2].split("/")[0])
     before = len(host.lines)
-    wrong = f"{internal_http.HEADER}: {'x' * 43}\r\n"
-    for head in (_upgrade(internal_http.ROSBRIDGE_PATH), _upgrade(internal_http.ROSBRIDGE_PATH, wrong),
-                 b"GET /video/stream?type=ros_compressed&topic=/x HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n",
-                 _upgrade("/elsewhere")):
+    secret, header, bridge = host.secret, internal_http.HEADER, internal_http.ROSBRIDGE_PATH
+    wrong = f"{header}: {'x' * 43}\r\n"
+    refused = (_upgrade(bridge), _upgrade(bridge, wrong), _upgrade(bridge, f"{header}: {secret}x\r\n"),
+               _upgrade(bridge, f"{header}: {secret[:-1]}\r\n"), _upgrade(bridge, f"{wrong}{header}: {secret}\r\n"),
+               _upgrade(bridge, f"{header}: {secret}\r\n{wrong}"), _upgrade(f"{bridge}?{header}={secret}"),
+               b"GET /video/stream?type=ros_compressed&topic=/x HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n",
+               _upgrade("/elsewhere"),
+               b"GET /rosbridge HTTP/1.1\r\nHost: 127.0.0.1\r\nExpect: 100-continue\r\n\r\n",
+               b"GET /video/stream HTTP/1.1\r\nHost: 127.0.0.1\r\nExpect: 100-continue\r\n\r\n",
+               b"POST /rosbridge HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 5\r\nExpect: 100-continue\r\n\r\n",
+               b"GET /rosbridge HTTP/1.1\r\nHost: 127.0.0.1\r\nExpect: foo\r\n\r\n",
+               b"GET /nothing HTTP/1.1\r\nHost: 127.0.0.1\r\nExpect: foo\r\n\r\n",
+               b"OPTIONS * HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
+    for head in refused:
         assert asyncio.run(_raw(port, head)) == b"", head
     right = f"{internal_http.HEADER}: {host.secret}\r\nSec-WebSocket-Extensions: permessage-deflate\r\n"
     upgraded = asyncio.run(_raw(port, _upgrade(internal_http.ROSBRIDGE_PATH, right), True))
@@ -352,12 +368,57 @@ def test_a_request_without_the_internal_secret_is_closed_before_the_upgrade(host
     assert b"sec-websocket-extensions" not in upgraded.lower()      # no deflate: rosbridge's use_compression off
     time.sleep(0.2)
     closed = [line for line in host.lines[before:] if "without the internal secret" in line]
-    assert len(closed) == 4 and not any("/" in line.split("]: ", 1)[1] for line in closed), closed
+    assert len(closed) == len(refused) and not any("/" in line.split("]: ", 1)[1] for line in closed), closed
+
+
+@pytest.mark.stack
+def test_a_request_the_parser_refuses_leaves_no_request_text_in_the_log(host):
+    """aiohttp's parser answers a malformed or overlong head 400 before any route or check runs (the one answer a
+    request without the secret can get); the tier logs one line naming the refusal's kind and never a byte of the
+    request - neither the secret of a broken secret line nor a session cookie of an overlong line - and no
+    traceback."""
+    port = int(host.target.bridge_url.split(":")[2].split("/")[0])
+    secret = host.secret
+    heads = (f"GET /rosbridge HTTP/1.1\r\nHost: x\r\nX-EduBotics-Internal: {secret}\x01\r\n\r\n".encode(),
+             (f"GET /rosbridge HTTP/1.1\r\nHost: x\r\nX-EduBotics-Internal: {secret}" + "b" * 9000
+              + "\r\n\r\n").encode(),
+             ("GET /rosbridge HTTP/1.1\r\nHost: x\r\nCookie: edubotics_host_session=SESSIONVALUE" + "a" * 9000
+              + "\r\n\r\n").encode(),
+             b"GARBAGE\r\n\r\n", b"GET /rosbridge HTTP/9.9\r\nHost: x\r\n\r\n", b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n")
+    before = len(host.lines)
+    for head in heads:
+        answer = asyncio.run(_raw(port, head))
+        assert answer == b"" or answer.startswith((b"HTTP/1.0 400 ", b"HTTP/1.1 400 ")), (head[:40], answer[:80])
+    time.sleep(0.3)
+    logged = host.lines[before:]
+    assert not any(secret in line or "SESSIONVALUE" in line or "Traceback" in line
+                   or "Error handling request" in line for line in logged), logged
+    assert len([line for line in logged if "the HTTP parser refused" in line]) == len(heads), logged
+
+
+@pytest.mark.stack
+def test_a_topic_name_rcl_refuses_subscribes_nothing_and_logs_one_line(observed, host):
+    """MINOR-5: ``""``, ``" "``, ``"/a b"``, a trailing ``/``, ``//`` and a ``~`` name (``topic_names``) deliver
+    nothing, as from the reference, and each logs one line; the client holds no topic for one."""
+    from edubotics_robot import rosbridge
+    assert observed["topic_names"]["invalid"] == [] and observed["topic_names"]["alive"]
+    refused = [line for line in host.lines
+               if line.startswith("[ERROR] [rosbridge_websocket]: ") and "subscribe: " in line
+               and ("name is invalid" in line or "is not served by the EduBotics runtime" in line)]
+    assert len(refused) == 6, refused
+
+    async def run():
+        client = rosbridge._Client(rosbridge.RosbridgeSubset(lambda: None), None, None, None)
+        for name in ("", " ", "/a b", "/t/", "//t", "~/x"):
+            client.incoming(json.dumps({"op": "subscribe", "topic": name, "type": "std_msgs/msg/String"}))
+        return dict(client.topics)
+    assert asyncio.run(run()) == {}
 
 
 @pytest.mark.stack
 def test_a_closed_connection_leaves_no_topic_and_no_pending_call(host):
-    """A client that goes frees what it held: its topics (the bus subscriptions with them) and its pending calls."""
+    """A client that goes frees what it held within 1 s: its topics (the bus subscriptions with them) and its
+    pending calls (``internals`` counts every live call task of the subset; the reading itself is one)."""
     async def run():
         import aiohttp
         async with aiohttp.ClientSession() as session:
@@ -376,7 +437,8 @@ def test_a_closed_connection_leaves_no_topic_and_no_pending_call(host):
             return held, after, probe
     held, after, probe = asyncio.run(run())
     assert held["topics"] == [transcript.FAST, transcript.LATCHED] and held["clients"] == 2
-    assert after == {"clients": 1, "streams": 0, "topics": []}
+    assert held["calls"] == 2                     # the six-second call and the reading's own /transcript/do
+    assert after == {"clients": 1, "streams": 0, "topics": [], "calls": 1}      # only the reading's own call
     assert probe["fast_subscriptions"] == 0 and probe["latched_subscriptions"] == 0
 
 
@@ -463,13 +525,44 @@ def test_both_type_spellings_load_one_class():
             rosbridge.message_class(wrong)
 
 
+def roslib_missing():
+    """Why the roslib check cannot run here, or ``None``."""
+    if shutil.which("node") is None:
+        return "node is not on the PATH"
+    if not (APP_ROSLIB / "package.json").is_file():
+        return ("the app's node_modules is not installed (cd physical_ai_tools/physical_ai_manager && npm ci "
+                "--ignore-scripts)")
+    return None
+
+
+def absent(why: str):
+    """Skip the roslib check, or fail it where ``EDUBOTICS_REQUIRE_ROSLIB=1`` says it must run (the proof's Linux
+    leg)."""
+    if os.environ.get("EDUBOTICS_REQUIRE_ROSLIB") == "1":
+        pytest.fail(f"the roslib check must run (EDUBOTICS_REQUIRE_ROSLIB=1), but {why}")
+    pytest.skip(f"{why}: the roslib check runs where the app's roslib is installed")
+
+
+@pytest.mark.depsfree
+def test_a_required_roslib_check_fails_instead_of_skipping(monkeypatch):
+    for value, outcome in (("1", pytest.fail.Exception), ("", pytest.skip.Exception), ("0", pytest.skip.Exception),
+                           ("true", pytest.skip.Exception)):
+        monkeypatch.setenv("EDUBOTICS_REQUIRE_ROSLIB", value)
+        try:                                        # a skip that escaped would skip this test, never fail it
+            absent("node is not on the PATH")
+            raised = None
+        except BaseException as error:              # noqa: BLE001 - pytest's outcomes are BaseExceptions
+            raised = error
+        assert type(raised) is outcome and "node is not on the PATH" in str(raised), (value, raised)
+
+
 @pytest.mark.stack
 def test_roslib_1_4_1_subscribes_calls_and_unsubscribes(host, record_property):
     """The roslib check: ``node native/tests/js/roslib_client.mjs`` - the app's own roslib 1.4.1 from its
     ``node_modules``, through a relay that adds the internal header as the station does."""
-    if shutil.which("node") is None or not (APP_ROSLIB / "package.json").is_file():
-        pytest.skip("the app's node_modules is not installed (cd physical_ai_tools/physical_ai_manager && npm ci): "
-                    "the roslib check runs where it is")
+    missing = roslib_missing()
+    if missing:
+        absent(missing)
     port = int(host.target.bridge_url.split(":")[2].split("/")[0])
     started = time.monotonic()
     result = subprocess.run(["node", str(ROSLIB_CHECK), str(port), host.secret], capture_output=True, text=True,
@@ -504,22 +597,24 @@ def test_the_reference_still_answers_the_transcript(tmp_path):
 @pytest.mark.stack
 def test_a_client_that_reads_nothing_is_closed_once_its_backlog_passes_the_bound(monkeypatch):
     """A client that stops reading: what waits for it is counted, and past ``SEND_BACKLOG_BYTES`` the connection is
-    closed with 1013 and its frames dropped, so the robot tier's memory never holds an unbounded queue (rosbridge's
-    tornado buffers without a bound)."""
+    closed with 1013 without waiting for a drain, its frames dropped and its connection aborted after the close, so
+    the robot tier's memory never holds an unbounded queue (rosbridge's tornado buffers without a bound)."""
     from edubotics_robot import rosbridge
 
     monkeypatch.setattr(rosbridge, "SEND_BACKLOG_BYTES", 1000)
+    events = []
 
     class StuckSocket:
-        def __init__(self):
-            self.closed_with = []
+        async def close(self, code, drain=True):
+            events.append(("close", code, drain))
 
-        async def close(self, code):
-            self.closed_with.append(code)
+    class Transport:
+        def abort(self):
+            events.append(("abort",))
 
     async def run():
-        ws = StuckSocket()
-        client = rosbridge._Client(rosbridge.RosbridgeSubset(lambda: None), None, ws)
+        client = rosbridge._Client(rosbridge.RosbridgeSubset(lambda: None), None, StuckSocket(), Transport())
+        client.topics["/t"] = rosbridge._ClientTopic(client, "/t")
         frame = {"op": "publish", "topic": "/t", "msg": {"data": "x" * 100}}
         sent = 0
         for _ in range(1000):                       # far past the bound: a client never closed fails, never hangs
@@ -527,12 +622,42 @@ def test_a_client_that_reads_nothing_is_closed_once_its_backlog_passes_the_bound
                 break
             client.send(frame)
             sent += 1
-        await asyncio.sleep(0)
-        return ws.closed_with, sent, client._backlog, len(client._outbox)
-    closed_with, sent, backlog, waiting = asyncio.run(run())
+        held = dict(client.topics)                  # before the close task ran: the topic went at once
+        await client._closed
+        return sent, client._backlog, len(client._outbox), held
+    sent, backlog, waiting, held = asyncio.run(run())
+    assert held == {}
     frame_bytes = len(rosbridge.dumps({"op": "publish", "topic": "/t", "msg": {"data": "x" * 100}}))
-    assert closed_with == [rosbridge.CLOSE_BACKLOG]
+    assert events == [("close", rosbridge.CLOSE_BACKLOG, False), ("abort",)]
     assert sent == 1000 // frame_bytes + 1 and backlog == 0 and waiting == 0
+
+
+@pytest.mark.stack
+def test_a_close_that_hangs_is_bounded_and_aborted_also_at_the_stop(monkeypatch):
+    """A close frame can wait for a drain that never comes (the writer paused by a client that reads nothing, the
+    frame crossing aiohttp's output limit), outside aiohttp's own close timeout: a client's close and the server's
+    ``close_all`` end after ``CLOSE_S`` and abort the connection."""
+    from edubotics_robot import rosbridge
+
+    monkeypatch.setattr(rosbridge, "CLOSE_S", 0.2)
+    aborted = []
+
+    class HangingSocket:
+        async def close(self, code, drain=True):
+            await asyncio.Event().wait()
+
+    class Transport:
+        def abort(self):
+            aborted.append(True)
+
+    async def run():
+        subset = rosbridge.RosbridgeSubset(lambda: None)
+        alone = rosbridge._Client(subset, None, HangingSocket(), Transport())
+        await asyncio.wait_for(alone.close(rosbridge.CLOSE_BACKLOG), 5)
+        subset.clients.add(rosbridge._Client(subset, None, HangingSocket(), Transport()))
+        await asyncio.wait_for(subset.close_all(), 5)
+    asyncio.run(run())
+    assert aborted == [True, True]
 
 
 def _masked_text_frame(text: str) -> bytes:
@@ -587,3 +712,115 @@ def test_a_client_that_vanishes_while_frames_flow_leaves_no_trace(host):
              if any(mark in line for mark in ("Traceback", "Error handling request", "never retrieved", "Exception"))]
     assert not noise, "\n".join(host.lines[before:])
     assert held["streams"] == 0 and held["clients"] == 1 and transcript.FAST not in held["topics"]
+
+
+class _Frames:
+    """Stands in for a client: what ``_ClientTopic`` publishes, in order."""
+
+    def __init__(self):
+        self.sent = []
+
+    def subscribe_on_bus(self, topic, callback, type_string):
+        pass
+
+    def send(self, frame):
+        self.sent.append(frame["msg"]["n"])
+
+
+class _Message:
+    def __init__(self, n):
+        self.n = n
+
+    def values(self):
+        return {"n": self.n}
+
+
+@pytest.mark.stack
+def test_the_ids_of_one_topic_merge_at_the_minimum_throttle_and_the_minimum_queue():
+    """Rows 7-9 and 23: one client's ids on a topic are ONE stream at the smallest ``throttle_rate`` and the smallest
+    ``queue_length``. Queues of 5 and 2 keep the newest 2 of a burst (the first of them at once, the next after the
+    throttle); throttles of 1000 and 100 ms pass a second message 150 ms after the first."""
+    from edubotics_robot import rosbridge
+
+    async def run():
+        queued, throttled = _Frames(), _Frames()
+        topic = rosbridge._ClientTopic(queued, "/q")
+        topic.subscribe("a", None, 1000, 5, "none")
+        topic.subscribe("b", None, 1000, 2, "none")
+        for n in range(10):
+            topic.on_message(_Message(n))
+        await asyncio.sleep(0.05)
+        topic.finish()
+        other = rosbridge._ClientTopic(throttled, "/t")
+        other.subscribe("a", None, 1000, 0, "none")
+        other.subscribe("b", None, 100, 0, "none")
+        other.on_message(_Message(1))
+        await asyncio.sleep(0.15)
+        other.on_message(_Message(2))
+        other.finish()
+        return queued.sent, throttled.sent
+    assert asyncio.run(run()) == ([8], [1, 2])
+
+
+@pytest.mark.stack
+def test_a_client_that_never_reads_is_dropped_and_frees_its_topic_at_once(host, record_property):
+    """A real client that subscribes the latched 1.2 MB topic and then reads nothing: once more than
+    ``SEND_BACKLOG_BYTES`` wait for it, its topic is freed at once, the close is bounded and its connection
+    aborted, so it is gone from the subset within ``DROPPED_WITHIN_S`` and its socket reaches its end."""
+    from edubotics_robot import internal_http, rosbridge
+    port = int(host.target.bridge_url.split(":")[2].split("/")[0])
+    sock = socket.create_connection(("127.0.0.1", port))
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+    sock.sendall(_upgrade(internal_http.ROSBRIDGE_PATH, f"{internal_http.HEADER}: {host.secret}\r\n"))
+    head = b""
+    while b"\r\n\r\n" not in head:
+        head += sock.recv(1)
+    sock.sendall(_masked_text_frame(json.dumps({"op": "subscribe", "topic": transcript.LARGE,
+                                                "type": "std_msgs/msg/String"})))
+    publishes = rosbridge.SEND_BACKLOG_BYTES // transcript.LARGE_CHARS + 10
+
+    async def run():
+        import aiohttp
+        async with aiohttp.ClientSession() as session:
+            case = transcript.Case(session, host.target)
+            for _ in range(publishes):
+                await case.do("large")
+            started = time.monotonic()
+            while True:
+                held = await case.do("internals")
+                if held["clients"] == 1 and transcript.LARGE not in held["topics"]:
+                    break
+                if time.monotonic() - started > DROPPED_WITHIN_S:
+                    break
+                await asyncio.sleep(0.05)
+            took = time.monotonic() - started
+            await case.close()
+            return held, took
+    try:
+        held, took = asyncio.run(run())
+        record_property("dropped_after_s", round(took, 3))
+        assert held["clients"] == 1 and transcript.LARGE not in held["topics"], held
+        sock.settimeout(SOCKET_END_S)
+        ended = False
+        try:
+            while sock.recv(1 << 20):
+                pass
+            ended = True
+        except ConnectionResetError:
+            ended = True
+        except socket.timeout:
+            pass
+        assert ended, "the dropped client's socket never reached its end"
+    finally:
+        sock.close()
+    assert any("bytes wait for this client" in line for line in host.lines)
+
+
+@pytest.mark.stack
+def test_the_subset_host_wrote_no_traceback(observed, host):
+    """Every case and test against the subset host before this one (it runs last) - a message nested 100 000 deep
+    (``malformed_frame``: counted as malformed, as 2.4.2 drops it without a word), the parser's refusals, a client
+    dropped past its backlog - left no traceback and no aiohttp error in the tier's log."""
+    noise = [line for line in host.lines
+             if any(mark in line for mark in ("Traceback", "RecursionError", "Error handling request"))]
+    assert not noise, noise

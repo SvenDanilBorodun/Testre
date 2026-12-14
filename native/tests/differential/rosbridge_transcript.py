@@ -290,12 +290,15 @@ def serve_subset() -> None:
     server = internal_http.InternalServer(secret)
 
     def internals(args: dict) -> dict:
-        """What the subset holds now, read on its own event loop."""
+        """What the subset holds now, read on its own event loop: its clients, streams and bus topics, and its
+        pending service calls (every live ``_Client._call`` task, whoever's client it was)."""
         import asyncio
 
         async def read():
+            calls = [task for task in asyncio.all_tasks()
+                     if getattr(task.get_coro(), "__qualname__", "") == "_Client._call"]
             return {"clients": len(server.rosbridge.clients), "streams": len(server.mjpeg.streams),
-                    "topics": sorted(server.rosbridge.manager.topics)}
+                    "topics": sorted(server.rosbridge.manager.topics), "calls": len(calls)}
         return asyncio.run_coroutine_threadsafe(read(), server.loop).result(10)
     fixture.extra["internals"] = internals
     port = server.start()
@@ -605,7 +608,7 @@ async def case_client_publish_refused(case: Case) -> dict:
     await link.send({"op": "publish", "topic": LEADER, "msg": {"joint_names": ["forged"]}})
     frames = await link.quiet(1.0)
     after = await case.do("probe")
-    for op in ("unadvertise", "advertise_service", "unadvertise_service", "service_response", "fragment",
+    for op in ("unadvertise", "advertise_service", "unadvertise_service", "service_response", "fragment", "png",
                "send_action_goal", "cancel_action_goal", "advertise_action", "unadvertise_action",
                "action_feedback", "action_result"):
         await link.send({"op": op, "topic": LEADER, "service": "/x", "action": "/x", "id": op})
@@ -643,6 +646,7 @@ async def case_malformed_frame(case: Case) -> dict:
     link = await case.link()
     await link.send("not json")
     await link.send("[1, 2]")
+    await link.send("[" * 100000)                 # deeper than any JSON decoder recurses
     frames = await link.quiet()
     return {"frames": frames, "alive": (await link.call("/transcript/set_bool", {})) is not None}
 
@@ -804,6 +808,42 @@ async def case_late_latched_publisher(case: Case) -> dict:
             "second_client": [e["frame"]["msg"]["data"] for e in second_client]}
 
 
+async def case_topic_names(case: Case) -> dict:
+    """A relative topic is the absolute one on the bus (rclpy expands it), while the client's own string keys its
+    stream and names its frames, so one client holding both spellings gets every message twice; an untyped relative
+    one joins a subscription another client holds under that string, and one nobody holds asks the graph by the
+    string as sent; a name rcl refuses subscribes nothing."""
+    await case.do("latched", data="names-1")
+    link = await case.link()
+    await link.send({"op": "subscribe", "topic": "transcript/latched", "type": "std_msgs/msg/String", "id": "r"})
+    relative = await link.quiet(1.5)
+    await link.send({"op": "subscribe", "topic": LATCHED, "type": "std_msgs/msg/String", "id": "a"})
+    absolute = await link.quiet(1.5)
+    mark = link.mark()
+    await case.do("latched", data="names-2")
+    live = await link.quiet(1.0, since=mark)
+    untyped = await case.link()
+    await untyped.send({"op": "subscribe", "topic": "transcript/latched", "id": "u"})
+    untyped_frames = await untyped.quiet(1.0)
+    unheld = await case.link()
+    await unheld.send({"op": "subscribe", "topic": "transcript/fast", "id": "h"})
+    await unheld.quiet(QUIET_S)
+    mark = unheld.mark()
+    await case.do("burst", count=3)
+    unheld_frames = await unheld.quiet(1.0, since=mark)
+    invalid = await case.link()
+    for name in ("", " ", "/a b", LATCHED + "/", "//transcript/latched", "~/x"):
+        await invalid.send({"op": "subscribe", "topic": name, "type": "std_msgs/msg/String", "id": f"n{name}"})
+    invalid_frames = await invalid.quiet(1.0)
+
+    def pairs(entries):
+        return [[e["frame"]["topic"], e["frame"]["msg"]["data"]] for e in entries
+                if e.get("frame", {}).get("op") == "publish"]
+    return {"relative": pairs(relative), "absolute": pairs(absolute), "live": sorted(pairs(live)),
+            "untyped": pairs(untyped_frames), "unheld": pairs(unheld_frames), "invalid": pairs(invalid_frames),
+            "alive": (await invalid.call("/transcript/set_bool", {})) is not None}
+
+
 async def case_task_status_is_not_replayed(case: Case) -> dict:
     await case.do("status")
     await asyncio_sleep(1.0)
@@ -886,6 +926,20 @@ async def case_mjpeg_best_effort_publisher(case: Case) -> dict:
     return await _stream(case, f"type=ros_compressed&topic={BEST_EFFORT_CAMERA}", 2.5, publish)
 
 
+async def case_mjpeg_response_headers(case: Case) -> dict:
+    """How the stream's response is framed: the HTTP version, the transfer coding, ``Connection`` and CORS."""
+    import asyncio
+    request = case.session.get(f"{case.target.stream_url}?type=ros_compressed&topic={CAMERA}",
+                               headers=case.target.headers)
+    response = await asyncio.wait_for(request.__aenter__(), HEADERS_S)
+    async with response:
+        return {"status": response.status, "version": f"{response.version.major}.{response.version.minor}",
+                "transfer_encoding": response.headers.get("Transfer-Encoding"),
+                "connection": response.headers.get("Connection"),
+                "access_control_allow_origin": response.headers.get("Access-Control-Allow-Origin"),
+                "pragma": response.headers.get("Pragma")}
+
+
 async def case_mjpeg_waits_for_first_frame(case: Case) -> dict:
     return await _stream(case, "type=ros_compressed&topic=/transcript/nocam", 2.5)
 
@@ -944,6 +998,7 @@ INTENTIONAL_CASES = {
     "mjpeg_waits_for_first_frame": "mjpeg_waits_for_first_frame",
     "mjpeg_only_ros_compressed": "mjpeg_only_ros_compressed",
     "mjpeg_max_fps": "mjpeg_max_fps",
+    "mjpeg_response_headers": "mjpeg_response_framing",
 }
 
 
@@ -1032,7 +1087,7 @@ def properties(name: str, observation: dict) -> dict:
                 "burst_at_most_4": len(burst) <= 4,
                 "burst_gaps_at_least_200ms": all(b[0] - a[0] >= 0.2 for a, b in zip(burst, burst[1:]))}
     if name in ("type_conflict_first", "type_conflict_later", "task_status_is_not_replayed", "subscription_count",
-                "late_latched_publisher"):
+                "late_latched_publisher", "topic_names", "mjpeg_response_headers"):
         return o
     if name == "mjpeg_stream":
         body = base64.b64decode(o.get("body_b64", ""))

@@ -45,7 +45,19 @@ INTENTIONAL = {
         "a compressed-only topic; the MJPEG source answers every type but ros_compressed, and a topic that is no ROS "
         "name, with 404. React sends only ros_compressed."),
     "mjpeg_max_fps": (
-        "Owner OD-CAM-5 (revision 9): web_video_server sends every frame of the topic; the MJPEG source sends at most "
-        "max_fps parts a second per stream (default 15, a URL max_fps of 1-30), the newest frame by the arrival rule "
-        "of mjpeg.RateRule - 15.0 parts a second from a 30 fps camera, every frame of a 15 fps one."),
+        "Owner OD-CAM-5 (revision 9): web_video_server sends every frame of the topic; the MJPEG source thins a "
+        "stream by the arrival rule of mjpeg.RateRule (max_fps default 15, a URL max_fps of 1-30), the newest frame: "
+        "15.0 parts a second from a 30 fps camera, every frame of a 15 fps one and of a topic up to 1.5 x max_fps "
+        "(20 fps at 15 keeps 20, the owner's table), at most about 1.5 x max_fps parts a second."),
+    "mjpeg_response_framing": (
+        "web_video_server 2.1.1 answers a stream as HTTP/1.0 with 'Connection: close' and "
+        "'Access-Control-Allow-Origin: *'; the MJPEG source answers HTTP/1.1 with 'Transfer-Encoding: chunked' "
+        "(aiohttp's form of a body of unknown length) and neither header. Its one client is the station's relay "
+        "(C4-07), which answers the browser on its own origin with its own headers; the framing is that hop's only, "
+        "and the app's reader reads the chunked stream (test_mjpeg_source.py's React reader)."),
+    "daten_state_until_c5_05": (
+        "t01: the reference's Daten node service publishes /edubotics/daten_state (latched) at once; the robot tier "
+        "starts no Daten node service until C5-05's portability layer (its state directory is /run/edubotics, "
+        "read-only or root-owned outside the container; on Windows hub_sync imports fcntl), so no state and no keys "
+        "reach the page. C5-05 removes this entry."),
 }

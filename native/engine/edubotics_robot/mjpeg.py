@@ -21,14 +21,16 @@ web_video_server's), of another bus participant: frames published before the str
 stream opened before its topic has a publisher waits for the first frame (INTENTIONAL: web_video_server ends such
 a stream after about 0.2 s); React's reader gives up after 8 s and reconnects.
 
-The rate (INTENTIONAL, owner OD-CAM-5): a stream sends at most ``max_fps`` parts a second - ``DEFAULT_MAX_FPS`` 15,
-a URL ``max_fps`` of 1 to 30 overrides it, any other value is 15. ``RateRule``: a frame becomes a part when its
-arrival is at least ``1/max_fps - T/2`` after the arrival of the stream's last part, ``T`` the median of the
-stream's last ``INTERVALS`` inter-arrival times (``1/max_fps`` while fewer than ``INTERVALS_KNOWN`` are known); the
-first frame at once. So a 30 fps camera streams 15.0 parts a second and a 15 fps one every frame, where the literal
-„one part per 66 ms" gives 11.6 and 9.4 (simulated). A part is always the newest frame: one that waits while the
-client is slow is replaced by a newer one, never queued. Each stream ends with its client (the server cancels a
-handler whose connection is lost), its subscription with it.
+The rate (INTENTIONAL, owner OD-CAM-5): ``max_fps`` is ``DEFAULT_MAX_FPS`` 15, a URL ``max_fps`` of 1 to 30
+overrides it, any other value is 15. ``RateRule``: a frame becomes a part when its arrival is at least
+``1/max_fps - T/2`` after the arrival of the stream's last part, ``T`` the median of the stream's last ``INTERVALS``
+inter-arrival times (``1/max_fps`` while fewer than ``INTERVALS_KNOWN`` are known); the first frame at once. So a
+30 fps camera streams 15.0 parts a second, a 15 fps one every frame, where the literal „one part per 66 ms" gives
+11.6 and 9.4 (simulated); and a topic up to 1.5 x ``max_fps`` keeps every frame (20 fps at 15 keeps 20, the owner's
+table): the rule thins, it does not cap at ``max_fps``; a stream sends at most about 1.5 x ``max_fps`` parts a
+second. A part is always the newest frame: one that waits while the client is slow is replaced by a newer one, never
+queued. Each stream ends with its client (the server cancels a handler whose connection is lost), its subscription
+with it.
 """
 
 from __future__ import annotations

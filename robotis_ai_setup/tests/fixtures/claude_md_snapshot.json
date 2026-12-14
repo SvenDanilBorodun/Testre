@@ -899,18 +899,18 @@
     "4a42163522a168b2",
     "549921a643ec1338",
     "1ecefcbd750e8c9f",
-    "b01388ba1ff1475c",
+    "42c8f05770ccfd89",
     "1809d36734c52cb0",
-    "843fde70ef61d56b",
+    "efda9d0ba7d395bb",
     "1e5d68df58f498e6",
-    "f379308594378d26",
+    "ab893b6914e3210a",
     "613e36361d3e75e4",
     "a93f751b9a99c3d7",
-    "414273d12333070b",
+    "fa6a55decd5e1127",
     "83a60a60545571c2",
-    "7c85f58dfebd6489",
-    "5ac5f2c574f8a435",
-    "e893d3d9990b21b9"
+    "f1aa180535389fa2",
+    "4ef14c9c649516fb",
+    "c0a5fc1aa9dae53e"
    ]
   },
   ".claude/rules/native-wire-inventory.md": {
@@ -3285,6 +3285,13 @@
    "changes": [
     ".claude/rules/native-rosbridge-mjpeg.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
     ".claude/rules/native-wire-inventory.md: mentions added ['native/engine/edubotics_robot/rosbridge.py']"
+   ]
+  },
+  {
+   "date": "2026-12-15",
+   "reason": "C4-06 fix round: native-rosbridge-mjpeg.md states the low-level server (secret before Expect, exactly once), the parser's 400 and its log without request text, relative and refused topic names, the bounded close of a client past its backlog, the rate rule without a cap at max_fps, the response framing entry, the characterisation's INTENTIONAL_PROPERTIES and the roslib requirement switch",
+   "changes": [
+    ".claude/rules/native-rosbridge-mjpeg.md: 7 line(s) removed or changed, 7 added or changed (see git diff)"
    ]
   }
  ]

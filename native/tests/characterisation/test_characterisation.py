@@ -6,9 +6,10 @@
 Appendix 1 A7).
 
 The robot tier boots as the station starts it (``transcripts.RobotTier``); every property of each case equals the
-recorded reference's (``fixtures/``), but a difference ``INTENTIONAL_CASES`` names (an entry of ``INTENTIONAL.py``)
-and a gap ``PENDING`` names with the package that closes it - whose difference must still occur. With
-``EDUBOTICS_REFERENCE_CHECK=1`` the reference is recorded again and must still answer the fixtures.
+recorded reference's (``fixtures/``), but a difference ``INTENTIONAL_CASES`` names for a whole case or
+``INTENTIONAL_PROPERTIES`` for one property (each an entry of ``INTENTIONAL.py``), whose difference must still occur
+with the value it names. With ``EDUBOTICS_REFERENCE_CHECK=1`` the reference is recorded again and must still answer
+the fixtures.
 """
 
 from __future__ import annotations
@@ -56,23 +57,34 @@ def _differences(mine: dict, theirs: dict) -> list:
 
 
 @pytest.mark.stack
-def test_t01_and_t02_differ_from_the_reference_only_by_intentional_entries_and_pending_gaps(observed):
+def test_t01_and_t02_differ_from_the_reference_only_by_intentional_entries(observed):
     reference = _reference()
     assert set(reference) == set(transcripts.CASES), "record t01 and t02 (transcripts.py --record)"
-    unexplained, pending_seen = [], set()
+    unexplained, seen = [], set()
     for case in sorted(transcripts.CASES):
         mine = transcripts.properties(case, observed[case])
         theirs = transcripts.properties(case, reference[case]["observation"])
         for name, key in _differences(mine, theirs):
-            pending = transcripts.PENDING.get((case, name, key))
-            if pending is not None and (mine[name] if key is None else mine[name][key]) == pending[0]:
-                pending_seen.add((case, name, key))
+            intended = transcripts.INTENTIONAL_PROPERTIES.get((case, name, key))
+            if intended is not None and (mine[name] if key is None else mine[name][key]) == intended[0]:
+                seen.add((case, name, key))
             elif case not in transcripts.INTENTIONAL_CASES:
                 unexplained.append(f"{case}.{name}[{key}]: tier {mine.get(name)} != reference {theirs.get(name)}")
     assert not unexplained, "differences without an INTENTIONAL entry:\n" + "\n".join(unexplained)
-    closed = set(transcripts.PENDING) - pending_seen
-    assert not closed, f"pending gaps that no longer occur (remove them from PENDING): {sorted(closed)}"
-    assert set(transcripts.INTENTIONAL_CASES.values()) <= set(INTENTIONAL)
+    gone = set(transcripts.INTENTIONAL_PROPERTIES) - seen
+    assert not gone, f"intentional differences that no longer occur (remove them): {sorted(gone)}"
+
+
+@pytest.mark.depsfree
+def test_every_intentional_difference_names_an_entry_and_the_daten_gap_names_c5_05():
+    """Acceptance 8: a difference is an INTENTIONAL.py entry, never an inline reason; the Daten state's entry names
+    the package that ends it."""
+    names = set(transcripts.INTENTIONAL_CASES.values()) | {entry for _, entry in
+                                                           transcripts.INTENTIONAL_PROPERTIES.values()}
+    assert names <= set(INTENTIONAL), names - set(INTENTIONAL)
+    daten = {entry for (case, _, key), (_, entry) in transcripts.INTENTIONAL_PROPERTIES.items()
+             if key == "/edubotics/daten_state"}
+    assert daten == {"daten_state_until_c5_05"} and "C5-05" in INTENTIONAL["daten_state_until_c5_05"]
 
 
 @pytest.mark.stack

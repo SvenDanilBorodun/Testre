@@ -222,15 +222,11 @@ async def t02_sim_program(case: transcript.Case) -> dict:
 CASES = {"t01_idle_connect": t01_idle_connect, "t02_sim_program": t02_sim_program}
 # A case whose properties differ from the reference names its INTENTIONAL.py entry here.
 INTENTIONAL_CASES: dict = {}
-# A difference that is no intention but a gap a later package closes: (case, property, key) -> the robot tier's
-# value while the gap stands, and the reason with the package. It must still occur (else the entry fails: remove it).
-PENDING = {
-    ("t01_idle_connect", "latched_replayed_at_once", "/edubotics/daten_state"): (
-        False, "the Daten node service does not start on the robot tier until C5-05's portability layer (its state "
-               "directory is /run/edubotics, read-only or root-owned outside the container; on Windows hub_sync "
-               "imports fcntl): no publisher, so no state reaches the page"),
-    ("t01_idle_connect", "latched_keys", "/edubotics/daten_state"): (
-        None, "the same gap (C5-05): no /edubotics/daten_state message, so no keys"),
+# One property of a case that differs on purpose: (case, property, key) -> (the robot tier's value, its INTENTIONAL.py
+# entry). It must still occur with that value (else the entry fails: remove it).
+INTENTIONAL_PROPERTIES = {
+    ("t01_idle_connect", "latched_replayed_at_once", "/edubotics/daten_state"): (False, "daten_state_until_c5_05"),
+    ("t01_idle_connect", "latched_keys", "/edubotics/daten_state"): (None, "daten_state_until_c5_05"),
 }
 
 

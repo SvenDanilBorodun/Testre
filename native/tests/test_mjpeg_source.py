@@ -309,3 +309,21 @@ def test_a_frame_is_typed_by_its_format_as_web_video_server_does():
                             ("png", "image/png"), ("rgb8; png compressed bgr8", "image/png"), ("rgb8", None),
                             ("", None), ("JPEG", None)):
         assert mjpeg.part_type(given) == expected, given
+
+
+@pytest.mark.stack
+def test_the_rate_rule_keeps_a_topic_up_to_one_and_a_half_times_max_fps_whole():
+    """What the rule does, not what its name suggests: a topic up to 1.5 x ``max_fps`` keeps every frame (16, 18, 20 fps
+    at 15: the owner's table in DECISIONS question 12 says 20 -> 20.0), a faster one is thinned (25 -> 12.5, 30 ->
+    15.0, 35 -> 17.5, 60 -> 15.0); from 1 to 120 fps a stream sends at most 1.5 x ``max_fps`` (+0.1) parts a second.
+    Cameras with +-2 ms of jitter; with +-5 ms a 20 fps camera loses the occasional frame to the half-period bar."""
+    for rate, expected in ((16.0, 16.0), (18.0, 18.0), (20.0, 20.0), (25.0, 12.5), (30.0, 15.0), (35.0, 17.5),
+                           (60.0, 15.0)):
+        _, parts = _simulate(rate, 15, 60.0, jitter_s=0.002)
+        steady = [t for t in parts if t >= 1.0]
+        assert abs((len(steady) - 1) / (steady[-1] - steady[0]) - expected) <= 0.1, (rate, len(steady))
+    for rate in range(1, 121):
+        _, parts = _simulate(float(rate), 15, 20.0, jitter_s=0.002)
+        steady = [t for t in parts if t >= 1.0]
+        if len(steady) > 1:
+            assert (len(steady) - 1) / (steady[-1] - steady[0]) <= 1.5 * 15 + 0.1, rate

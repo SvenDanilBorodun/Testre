@@ -331,18 +331,26 @@ class TheChangesJobDecidesByTheMergeBase(unittest.TestCase):
         self.assertEqual(self._pr({".github/scripts/python_locks.sh": "1\n"})["packaging"], "true")
         self.assertEqual(self._pr({"native/packaging/python.pin": "1\n"})["packaging"], "true")
         # Spec C Appendix 1 A6's paths, the fixtures among them, plus the re-check's own test, the differential
-        # judge and the engine's message build whose definitions r20 records (owner approved 2026-12-14, MAJOR-3).
+        # judge and the engine's message build whose definitions r20 records (owner approved 2026-12-14, MAJOR-3);
+        # C4-06's rosbridge and MJPEG recordings, the characterisation, the subset's re-check and the two modules
+        # the transcript holds beside rosbridge.py (the C4-06 verifier's MAJOR-3).
         for path in ("native/engine/edubotics_runtime/x.py", "native/engine/compat_ros/x.py",
                      "native/engine/edubotics_robot/rosbridge.py", "native/tests/differential/x.json",
                      "native/tests/fixtures/rclpy_reference/r01_default_group.json",
                      "native/tests/test_differential.py", "native/tests/test_reference_drift.py",
-                     "native/engine/edubotics_idl/build.py", "native/engine/edubotics_idl/std/std_msgs/msg/Bool.msg"):
+                     "native/engine/edubotics_idl/build.py", "native/engine/edubotics_idl/std/std_msgs/msg/Bool.msg",
+                     "native/tests/fixtures/rosbridge_reference/topic_names.json",
+                     "native/tests/characterisation/transcripts.py", "native/tests/test_rosbridge_subset.py",
+                     "native/engine/edubotics_robot/mjpeg.py", "native/engine/edubotics_robot/internal_http.py"):
             with self.subTest(path=path):
                 self.assertEqual(self._pr({path: "1\n"})["differential"], "true")
         for path in ("native/engine/edubotics_robot/other.py", "native/tests/fixtures/shim_callers.json",
                      "native/tests/fixtures/rclpy_reference_old/x.json", "native/tests/test_differential_more.py",
                      "native/tests/test_reference_drift.pyc", "native/engine/edubotics_idl_extra/x.py",
-                     "native/engine/edubotics_idl.py", "native/tests/test_idl.py"):
+                     "native/engine/edubotics_idl.py", "native/tests/test_idl.py",
+                     "native/tests/fixtures/rosbridge_reference_old/x.json", "native/tests/characterisation_old/x.py",
+                     "native/tests/test_rosbridge_subset_more.py", "native/engine/edubotics_robot/mjpeg.pyc",
+                     "native/engine/edubotics_robot/internal_http_extra.py"):
             with self.subTest(path=path):
                 self.assertEqual(self._pr({path: "1\n"})["differential"], "false")
 

@@ -1404,6 +1404,41 @@ class PathEnd(CollisionCase):
                 self.assertGreaterEqual(armed[-1]["board_us"] - ended, TAIL_REST_US - 20_000, "judged the rest time")
                 self.assertLessEqual(armed[-1]["board_us"] - ended, TAIL_REST_US + 20_000, "and no longer")
 
+    def latch_then_contact(self, cause, defines=()):
+        """TELEOP at HOME pressed on joint 2 while ``cause`` ends it: the stop key pressed with the contact, or the
+        contact beginning 50 ms before the silent stream times out (TELEOP_LOST). The rig."""
+        r = self.held(1, defines=defines)
+        if cause == "stop_key":
+            r.bus.set_external_load(2, CONTACT)
+            r.sb.io0_low = True
+            stream(r, HOME, 600_000)
+            r.sb.io0_low = False
+            r.cycles(5)
+        else:
+            r.setpoint(HOME)                                # the stream's last frame
+            r.run_us(spec.T_STREAM_US - 50_000)
+            r.bus.set_external_load(2, CONTACT)
+            r.run_us(1_000_000)                             # TELEOP_LOST 50 ms in, the rest of the count in the tail
+        return r
+
+    def test_a_latch_that_ends_teleop_is_followed_by_collision(self):
+        # The tail judges after TELEOP ended for any reason, a latch included: a contact that persists trips there and
+        # COLLISION joins the first latch (safe: the trip's measured hold releases what the commanded hold keeps
+        # pushing into). Spec C's C5-03 must expect `collision` after teleop LOST with that latch and clear both.
+        for cause in ("stop_key", "teleop_lost"):
+            with self.subTest(cause=cause):
+                r = self.latch_then_contact(cause)
+                self.assertEqual(r.latch, LATCH[cause] | COLLISION)
+                first, trip = r.events(cause)[0], r.events("collision")[0]
+                self.assertLessEqual(first["board_us"], trip["board_us"], "collision comes after the first latch")
+                tripped = first_state_with(r, 0, lambda st: st["latch_mask"] & COLLISION)
+                self.assertEqual(list(tripped["goal"]), list(tripped["pos"]), "relaxed in place")
+                self.assertEqual(r.do("CLEAR_LATCH", mask=LATCH[cause] | COLLISION), "ok")
+                self.assertEqual(r.latch, 0, "one CLEAR_LATCH of both keys")
+        with self.subTest(mutant=191):
+            r = self.latch_then_contact("stop_key", defines=("BP_MUTANT=191",))
+            self.assertEqual(r.latch, LATCH["stop_key"], "without TELEOP's tail no second latch")
+
     def energise_in_the_tail(self, defines=()):
         """A stationary path's tail, ENERGISE 50 ms after its end: (armed before it, armed in any cycle after it)."""
         r, end = self.path(defines=defines)

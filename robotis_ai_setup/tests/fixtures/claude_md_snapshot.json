@@ -1208,7 +1208,7 @@
     "f867df770c2df063",
     "7c08c32fee9b10d1",
     "0cecaa8cecbebf92",
-    "d88ece94e78cea9e",
+    "cc293e26e728b75c",
     "2abdd4563603452d",
     "46196133c725de3c"
    ]
@@ -2852,6 +2852,13 @@
   {
    "date": "2026-12-14",
    "reason": "B16: a pause is bounded like a missed reply (coordinator 2026-12-14, verifier re-check MINOR 1)",
+   "changes": [
+    ".claude/rules/robot-activation-collision.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "B16: a latch that ends a mode starts the tail too (verifier re-check MINOR 5)",
    "changes": [
     ".claude/rules/robot-activation-collision.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
    ]

@@ -81,7 +81,7 @@ void bp_gravity_tau(const float q[N], float tau[N])
         mat_mul(fixed, turn, rot[i + 1]);
     }
     for (j = 0; j < N; j++) tau[j] = 0.0f;
-    for (j = 2; j <= 4; j++) { /* the driver's joints 2–4 */
+    for (j = 2; j <= 4; j++) { /* the driver's joints 2–4 (BP_GRAVITY_JOINT_MASK) */
         float u[3], t = 0.0f;
         apply(rot[j], k_torque_axis, u);
         for (m = 0; m < N; m++) {

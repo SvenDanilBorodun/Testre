@@ -13,7 +13,7 @@
 #include "gravity.h"
 
 /* Mutants exist only in the host mutant tests (-DBP_MUTANT=<n> with -DBP_HOST_BUILD); a firmware build that
- * defines BP_MUTANT does not compile. Here 160–173 and 176–178 (test_native_collision.py::Mutants). */
+ * defines BP_MUTANT does not compile. Here 160–173 and 176–184 (test_native_collision.py::Mutants). */
 #if defined(BP_MUTANT) && !defined(BP_HOST_BUILD)
 #error "BP_MUTANT is for the host mutant tests only"
 #endif
@@ -43,7 +43,15 @@ static const int32_t k_sign[BP_ARM_N_SERVOS] = BP_ARM_JOINT_SIGNS_INIT;
 void bp_collision_reset(bp_collision_t *c)
 {
     int j;
-    for (j = 0; j < N; j++) c->count[j] = 0;
+    for (j = 0; j < N; j++) {
+        c->count[j] = 0;
+#if BP_MUTANT_IS(183)
+        c->age[j] = 0;
+#else
+        c->age[j] = BP_COLLISION_AGE_UNKNOWN;
+#endif
+        c->last_pos[j] = 0;
+    }
 }
 
 static float predicted(const bp_collision_model_t *m, int j, float tau, int32_t vel)
@@ -69,36 +77,60 @@ void bp_collision_step(bp_collision_t *c, const bp_collision_model_t *m, const i
                        const uint8_t status[BP_ARM_N_SERVOS], uint8_t torqued, uint8_t missed,
                        bp_collision_out_t *out)
 {
-#if BP_MUTANT_IS(167)
-    const int stale = 0;
-#elif BP_MUTANT_IS(168)
-    const int stale = missed != 0u;
-#else
-    const int stale = (missed & BP_COLLISION_ARM_MASK) != 0u;
-#endif
     float q[N], tau[N];
-    int j;
+    int j, fed = 1;
     out->candidate = out->trip = out->overload = 0;
     for (j = 0; j < N; j++) {
         out->residual[j] = 0.0f;
-#if BP_MUTANT_IS(178)
-        q[j] = (float)(pos[j] - BP_CENTER_TICK) * BP_RAD_PER_TICK_F;
-#else
-        q[j] = (float)(pos[j] - BP_CENTER_TICK) * BP_RAD_PER_TICK_F * (float)k_sign[j];
+        tau[j] = 0.0f;
+        if (missed & (1u << j)) {
+            if (c->age[j] < BP_COLLISION_AGE_UNKNOWN) c->age[j]++;
+        } else {
+            c->age[j] = 0;
+            c->last_pos[j] = pos[j];
+        }
+#if !BP_MUTANT_IS(167)
+        if (c->age[j] > BP_COLLISION_STALE_CYCLES) fed = 0;
 #endif
     }
-    if (!stale) bp_gravity_tau(q, tau);
+#if BP_MUTANT_IS(168)
+    if (missed & (1u << N)) fed = 0;
+#endif
+    if (fed) {
+        for (j = 0; j < N; j++) {
+#if BP_MUTANT_IS(181)
+            const int32_t at = pos[j];
+#else
+            const int32_t at = c->last_pos[j];
+#endif
+#if BP_MUTANT_IS(178)
+            q[j] = (float)(at - BP_CENTER_TICK) * BP_RAD_PER_TICK_F;
+#else
+            q[j] = (float)(at - BP_CENTER_TICK) * BP_RAD_PER_TICK_F * (float)k_sign[j];
+#endif
+        }
+        bp_gravity_tau(q, tau);
+    }
     for (j = 0; j < N; j++) {
         const uint8_t bit = (uint8_t)(1u << j);
         float r;
         int candidate;
 #if BP_MUTANT_IS(171)
         (void)torqued;
-        if (missed & bit) {
 #else
-        if (!(torqued & bit) || (missed & bit)) {
-#endif
+        if (!(torqued & bit)) {
             c->count[j] = 0;
+            continue;
+        }
+#endif
+        if (missed & bit) {
+#if BP_MUTANT_IS(179)
+            c->count[j] = 0;
+#elif BP_MUTANT_IS(180)
+            if (c->age[j] >= BP_COLLISION_STALE_CYCLES) c->count[j] = 0;
+#else
+            if (c->age[j] > BP_COLLISION_STALE_CYCLES) c->count[j] = 0;
+#endif
             continue;
         }
 #if BP_MUTANT_IS(164)
@@ -109,10 +141,16 @@ void bp_collision_step(bp_collision_t *c, const bp_collision_model_t *m, const i
             out->overload = (uint8_t)(out->overload | bit);
         }
 #endif
-        if (stale) {
+#if BP_MUTANT_IS(182)
+        if (!fed) continue;
+#elif BP_MUTANT_IS(184)
+        if ((BP_GRAVITY_JOINT_MASK & bit) && !fed) {
             c->count[j] = 0;
             continue;
         }
+#else
+        if ((BP_GRAVITY_JOINT_MASK & bit) && !fed) continue; /* paused: the count is held */
+#endif
         r = (float)load[j] - predicted(m, j, tau[j], vel[j]);
         out->residual[j] = r;
 #if BP_MUTANT_IS(160)

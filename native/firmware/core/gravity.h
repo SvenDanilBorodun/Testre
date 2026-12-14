@@ -17,6 +17,8 @@
 #include "generated/bp_arm_spec.h"
 
 #define BP_GRAVITY_N BP_COLLISION_JOINTS
+/* The joints with a gravity torque (bit j = joint j + 1: joints 2–4), each read from every joint's angle. */
+#define BP_GRAVITY_JOINT_MASK 0x0Eu
 
 /* tau[j] (N·m, positive toward a larger joint value) of joints 1–5 at the joint angles q (rad, joint frame):
  * gravity's torque on joints 2–4 of the arm held at q (the torque its servos hold against), tau[0] = tau[4] = 0

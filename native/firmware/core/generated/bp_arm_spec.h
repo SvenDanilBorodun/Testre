@@ -14,7 +14,7 @@
  * firmware's integer constants (spec B, B07a). Arrays are initialisers (..._INIT) in joint order. */
 
 #define BP_ARM_PROFILE "v1_studio"
-#define BP_ARM_SPEC_HASH_INIT {0xd2u, 0x55u, 0xc7u, 0x2du, 0x6du, 0x8au, 0xa5u, 0x25u} /* every constant of this arm spec (D6): sent in ARM_SPEC after every HELLO_ACK */
+#define BP_ARM_SPEC_HASH_INIT {0xc7u, 0xa7u, 0x1eu, 0x67u, 0x52u, 0x2bu, 0x98u, 0x4bu} /* every constant of this arm spec (D6): sent in ARM_SPEC after every HELLO_ACK */
 #define BP_ARM_N_SERVOS 6
 #define BP_ARM_SERVO_IDS_INIT {1, 2, 3, 4, 5, 6}
 #define BP_ARM_JOINT_SIGNS_INIT {1, 1, 1, 1, 1, 1}
@@ -225,6 +225,7 @@
 #define BP_COLLISION_SCOPE_COMPILED_ADD 0x0u /* COLLISION_SCOPE_COMPILED teleop */
 #define BP_COLLISION_GATE_STEPS 32 /* 0.05 rad/s */
 #define BP_COLLISION_DEBOUNCE_CYCLES 15
+#define BP_COLLISION_STALE_CYCLES 3 /* a position at most this many cycles old feeds the model; more missed in a row restart a count */
 #define BP_COLLISION_SETTLE_US 500000
 #define BP_COLLISION_RELAX_EVERY_US 350000
 #define BP_COLLISION_RELAX_SENDS 3

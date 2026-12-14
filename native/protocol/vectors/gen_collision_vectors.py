@@ -9,11 +9,12 @@
   the whole joint range → τ1..τ5, the driver's ``limp_gravity_torques`` (which the reference equals bit for bit).
   q in µrad, τ in nN·m. The C core (float32) must match within 1·10⁻⁴ N·m: compared by value, never by hash.
 - ``detector``: models (a, b, c, d, θ ×10⁶, ω0 in steps/s), sequences of cycles (the readings of all six servos,
-  the torque and missed masks) → each cycle's candidate, trip and overload masks (exact; the file's ``hash`` is
-  FNV-1a over them) and residuals of joints 1–5 (in 10⁻³ load units, compared within the runner's tolerance), and
-  the scope table (kernel state, scope bits → armed). Every judged residual whose joint has a gravity torque lies
-  at least ``MARGIN`` from its θ, so float32 can never turn a decision; the boundary itself (|r| = θ exactly) is
-  probed on joints 1 and 5, whose torque is exactly 0.
+  the torque and missed masks; a servo that did not answer carries ``UNREAD`` values, which the detector must never
+  read) → each cycle's candidate, trip and overload masks (exact; the file's ``hash`` is FNV-1a over them) and
+  residuals of joints 1–5 (in 10⁻³ load units, compared within the runner's tolerance), and the scope table (kernel
+  state, scope bits → armed). Every judged residual whose joint has a gravity torque lies at least ``MARGIN`` from
+  its θ, so float32 can never turn a decision; the boundary itself (|r| = θ exactly) is probed on joints 1 and 5,
+  whose torque is exactly 0.
 
 The C runner (``native/firmware/host/kernel_vectors.c``, families ``gravity`` and ``collision``) replays both
 files; B09's QEMU run compares the same within the same tolerance.
@@ -46,6 +47,7 @@ HOME_TICKS = (2048, 2465, 2465, 2048, 2048, 2635)
 SEED_POSES = 0xB16_6A71
 SEED_FUZZ = 0xB16_D37C
 MARGIN = 1.0                                       # load units between a judged residual and its θ
+UNREAD = {"pos": 1531, "vel": 3001, "load": -977}  # added to / standing in for a missed servo's reading
 SCALE = 1_000_000                                  # model parameters in the file
 OVERLOAD = C.OVERLOAD_BIT
 ALL = 0x3F
@@ -133,16 +135,21 @@ class Seq:
     def add(self, pos=HOME_TICKS, vel=(0,) * 6, load=None, status=(0,) * 6, torqued=ALL, missed=0, extra=None,
             count=1):
         """``extra`` {joint index: load units added to the model's prediction} (rounded); joints without one read
-        their prediction (rounded), the claw 0 unless ``load`` names it."""
+        their prediction (rounded), the claw 0 unless ``load`` names it. A servo in ``missed`` carries the
+        ``UNREAD`` values instead (its status as given)."""
         model = MODELS[self.model_index]
         for _ in range(count):
-            row_load = [0] * 6
+            row_pos, row_vel, row_load = list(pos), list(vel), [0] * 6
             for j in range(C.N):
                 row_load[j] = round(pred(model, pos, vel, j) + (extra or {}).get(j, 0.0))
             if load is not None:
                 for j, v in load.items():
                     row_load[j] = v
-            self.cycles.append({"pos": list(pos), "vel": list(vel), "load": row_load, "status": list(status),
+            for j in range(6):
+                if missed >> j & 1:
+                    row_pos[j] = (row_pos[j] + UNREAD["pos"]) % spec.TICKS_PER_REV
+                    row_vel[j], row_load[j] = UNREAD["vel"], UNREAD["load"]
+            self.cycles.append({"pos": row_pos, "vel": row_vel, "load": row_load, "status": list(status),
                                 "torqued": torqued, "missed": missed})
         return self
 
@@ -191,7 +198,7 @@ def scenario_sequences():
     s = new()
     for i in range(16):
         s.add(extra=_contact(1), missed=0x20 if i % 2 else 0)
-    # an arm joint that did not answer: no residual this cycle, every count restarts
+    # another arm joint that did not answer: joint 2 is judged on its last position and keeps counting
     new().add(extra=_contact(1), count=10).add(extra=_contact(1), missed=0x08).add(extra=_contact(1), count=16)
     # a limp joint is not judged; another limp joint does not disturb the rest
     new().add(extra=_contact(1), torqued=ALL & ~0x02, count=16)
@@ -200,28 +207,46 @@ def scenario_sequences():
     new().add(extra={1: -(300.0 + 100.0)}, count=16)                          # a negative residual trips too
     new(1).add(vel=(0, 32, -32, 0, 0, 0), extra={1: 220.25 + 5.0, 2: -(180.75 + 5.0)}, count=16)
     new(1).add(count=20)                                                      # model 1 at rest: nothing
+    # a missed reply (owner decision 2026-12-14), a contact on joint 2 throughout: its own reply missed STALE
+    # cycles pauses the count, one more restarts it; joint 4's position STALE cycles old still feeds the model,
+    # older pauses joint 2 (held); joints 1 and 5 have no gravity torque and stay judged; after a reset a joint
+    # not yet seen is older than any
+    c2 = _contact(1)
+    new().add(extra=c2, count=10).add(extra=c2, missed=0x02, count=C.STALE).add(extra=c2, count=8)
+    new().add(extra=c2, count=10).add(extra=c2, missed=0x02, count=C.STALE + 1).add(extra=c2, count=16)
+    new().add(extra=c2, count=6).add(extra=c2, missed=0x08, count=C.STALE).add(extra=c2, count=8)
+    new().add(extra=c2, count=6).add(extra=c2, missed=0x08, count=C.STALE + 2).add(extra=c2, count=10)
+    new().add(extra={**_contact(0), **_contact(4)}, missed=0x04, count=20)
+    new().add(extra=c2, missed=0x08, count=2).add(extra=c2, count=16)
     return seqs
 
 
 def fuzz_sequences(seed, sequences, cycles):
     """Seeded sequences over the whole joint range: random speeds about the gate, contacts that come and go,
-    status bits, dropouts and limp joints; every judged residual of a joint with torque ≥ MARGIN from θ."""
+    status bits, dropouts (single and bursts up to STALE + 3 cycles of one servo) and limp joints; every judged
+    residual of a joint with torque ≥ MARGIN from θ."""
     r = SplitMix64(seed)
     out = []
     for _ in range(sequences):
         s = Seq(r.below(len(MODELS)))
         model = MODELS[s.model_index]
         pos = [r.between(lo, hi) for lo, hi in spec.WINDOWS]
-        contact = 0
+        contact, burst, burst_left = 0, 0, 0
         for _c in range(cycles):
+            if not burst_left and r.below(8) == 0:
+                burst, burst_left = r.below(6), 1 + r.below(C.STALE + 3)
+            missed = (1 << burst) if burst_left else 0
+            burst_left = max(0, burst_left - 1)
+            if r.below(15) == 0:
+                missed |= 1 << r.below(6)
             for j in range(5):
-                pos[j] = max(spec.WINDOWS[j][0], min(spec.WINDOWS[j][1], pos[j] + r.between(-6, 6)))
+                if not missed >> j & 1:           # a missed joint holds still: its last answer is its position
+                    pos[j] = max(spec.WINDOWS[j][0], min(spec.WINDOWS[j][1], pos[j] + r.between(-6, 6)))
             vel = [r.between(-45, 45) for _ in range(6)]
             if r.below(6) == 0:
                 contact ^= 1 << r.below(5)
             status = [OVERLOAD if r.below(80) == 0 else (0x04 if r.below(60) == 0 else 0) for _ in range(6)]
             torqued = ALL if r.below(10) else ALL & ~(1 << r.below(6))
-            missed = 0 if r.below(15) else 1 << r.below(6)
             extra = {}
             for j in range(5):
                 theta = model.theta[j]
@@ -242,7 +267,7 @@ def detector_rows(seqs):
         det = C.Detector(_file_model(model_row(s.model_index, MODELS[s.model_index])))
         for cy in s.cycles:
             out = det.step(cy["pos"], cy["vel"], cy["load"], cy["status"], cy["torqued"], cy["missed"])
-            _check_margin(det.model, cy, out)
+            _check_margin(det.model, out)
             for word in (out.candidate, out.trip, out.overload):
                 h.mix(word)
             rows.append([index, s.model_index, cy["torqued"], cy["missed"]] + cy["pos"] + cy["vel"] + cy["load"]
@@ -251,13 +276,11 @@ def detector_rows(seqs):
     return rows, h.hex()
 
 
-def _check_margin(model, cy, out):
+def _check_margin(model, out):
     """A judged residual of a joint with a gravity torque lies at least MARGIN from θ (else float32 could turn it)."""
-    if cy["missed"] & C.ARM_MASK:
-        return
-    tau = C.gravity_tau(C.joint_angles(cy["pos"]))
     for j in range(C.N):
-        if cy["torqued"] >> j & 1 and tau[j] != 0.0 and abs(abs(out.residual[j]) - model.theta[j]) < MARGIN:
+        judged = out.judged >> j & 1 and C.GRAVITY_JOINTS >> j & 1
+        if judged and abs(abs(out.residual[j]) - model.theta[j]) < MARGIN:
             raise ValueError(f"a residual {out.residual[j]} within {MARGIN} of θ {model.theta[j]} (joint {j + 1})")
 
 

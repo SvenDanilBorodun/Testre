@@ -11,16 +11,19 @@ core cannot do. The gravity model: the Python reference equals the driver's ``li
 the firmware's float32 port (``core/gravity.c``) within 1·10⁻⁴ N·m over 5 000 seeded poses of the whole joint
 range plus HOME and the observation pose. The detector (``core/collision.c``) gives the reference's decisions
 exactly and its residuals within the runner's tolerance (``vectors/collision``, also with ``-funsigned-char``);
-each listed mutant fails at least one vector. The kernel's stop on the soft board (``Detector``, ``Relax``,
-``Teleop``, ``Names``): a contact trips at cycle 15 ± 1 in TELEOP and, only when CONFIG adds them, in SETPOINT and
-PROGRAM; the trip freezes the source, relaxes in place, re-captures at +0.35 s and +0.70 s, latches ``COLLISION``
-and raises ``collision`` with the joints and residuals; the settle window follows ENERGISE, a mode entry and
-CLEAR_LATCH.
+each listed mutant fails at least one vector. A missed reply (``Dropout``; owner decision 2026-12-14): a position
+three cycles old moves the prediction by at most 2.1 load units at the gate, and the trip times under per-servo
+loss are pinned. The kernel's stop on the soft board (``Detector``, ``Relax``, ``Teleop``, ``Names``): a contact
+trips at cycle 15 ± 1 in TELEOP and, only when CONFIG adds them, in SETPOINT and PROGRAM, also while replies go
+missing (each trial equal to the reference's); the trip freezes the source, relaxes in place, re-captures at
++0.35 s and +0.70 s, latches ``COLLISION`` and raises ``collision`` with the joints and residuals; the settle window
+follows ENERGISE, a mode entry and CLEAR_LATCH.
 """
 
 from __future__ import annotations
 
 import ast
+import functools
 import importlib.util
 import json
 import math
@@ -32,6 +35,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 _REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 for _p in (os.path.join(_REPO, "native", "devboard"), os.path.join(_REPO, "native", "protocol"),
@@ -177,6 +181,7 @@ class ArmSpec(unittest.TestCase):
                         {"COLLISION_A": (340.0, 204.0, math.inf, 340.0, 340.0)},
                         {"COLLISION_B": (0, 0, 0, 0, 0)}, {"COLLISION_OMEGA0_RAD_S": (-0.01,) * 5},
                         {"COLLISION_DEBOUNCE_CYCLES": 0}, {"COLLISION_DEBOUNCE_CYCLES": 256},
+                        {"COLLISION_STALE_CYCLES": -1}, {"COLLISION_STALE_CYCLES": 255},
                         {"COLLISION_RELAX_SENDS": 0}, {"COLLISION_SETTLE_WINDOW_S": 0.5000005},
                         {"COLLISION_VELOCITY_GATE_RAD_S": 33 * arm_spec.RAD_PER_TICK},
                         {"COLLISION_FIT_RECORD": 7}, {"GRAVITY_LINK_MASSES": arm_spec.GRAVITY_LINK_MASSES[:4]}):
@@ -202,9 +207,9 @@ int main(void)
 {
     int i, j, k;
     const bp_collision_model_t *m = &bp_collision_compiled;
-    printf("ints %d %u %d %d %d %d %d\n", BP_COLLISION_JOINTS, (unsigned)BP_COLLISION_SCOPE_COMPILED_ADD,
+    printf("ints %d %u %d %d %d %d %d %d\n", BP_COLLISION_JOINTS, (unsigned)BP_COLLISION_SCOPE_COMPILED_ADD,
            BP_COLLISION_GATE_STEPS, BP_COLLISION_DEBOUNCE_CYCLES, BP_COLLISION_SETTLE_US, BP_COLLISION_RELAX_EVERY_US,
-           BP_COLLISION_RELAX_SENDS);
+           BP_COLLISION_RELAX_SENDS, BP_COLLISION_STALE_CYCLES);
     for (j = 0; j < 5; j++)
         printf("model %.9g %.9g %.9g %.9g %.9g %d\n", m->a[j], m->b[j], m->c[j], m->d[j], m->theta[j],
                (int)m->omega0_steps[j]);
@@ -236,7 +241,7 @@ int main(void)
         self.assertEqual([int(v) for v in ints], [
             5, 0, math.floor(a.COLLISION_VELOCITY_GATE_RAD_S / a.RAD_PER_TICK), a.COLLISION_DEBOUNCE_CYCLES,
             round(a.COLLISION_SETTLE_WINDOW_S * 1e6), round(a.COLLISION_RELAX_RESEND_EVERY_S * 1e6),
-            a.COLLISION_RELAX_SENDS])
+            a.COLLISION_RELAX_SENDS, a.COLLISION_STALE_CYCLES])
         models = [r[1:] for r in rows if r[0] == "model"]
         for j in range(5):
             self.assertEqual([f32(v) for v in models[j][:5]],
@@ -358,8 +363,14 @@ class DetectorVectors(unittest.TestCase):
         self.assertEqual(trips[15:20], [(14, 1, 0), (14, 1, 0), None, (14, 16, 0), None], "|r| = θ is a candidate")
         self.assertEqual(trips[20:25], [(2, 8, 8), None, None, None, (0, 8, 8)], "the overload bit")
         self.assertEqual(trips[25:27], [None, (14, 2, 0)], "the claw is never judged; its dropouts change nothing")
-        self.assertEqual(trips[27], (25, 2, 0), "an arm joint that did not answer restarts every count")
+        self.assertEqual(trips[27], (14, 2, 0), "another joint's missed reply: judged on its last position")
         self.assertEqual(trips[28:30], [None, (14, 2, 0)], "a limp joint is not judged")
+        self.assertEqual(trips[34], (17, 2, 0), "its own reply missed STALE cycles: the count paused, held")
+        self.assertEqual(trips[35], (28, 2, 0), "missed STALE + 1 cycles: restarted at the last of them")
+        self.assertEqual(trips[36], (14, 2, 0), "joint 4's position STALE cycles old still feeds the model")
+        self.assertEqual(trips[37], (16, 2, 0), "older: joint 2 pauses those cycles and keeps its count")
+        self.assertEqual(trips[38], (14, 0x11, 0), "joints 1 and 5 carry no gravity torque: never paused")
+        self.assertEqual(trips[39], (16, 2, 0), "after a reset a joint not yet seen is older than any")
 
 
 class EventWords(unittest.TestCase):
@@ -395,6 +406,81 @@ class EventWords(unittest.TestCase):
         self.assertEqual([int(x) for x in out.stdout.split()], [ref.residual_word(f32(v)) for v in values])
 
 
+def reference_trips(p_pct, trials, rng):
+    """Trip cycles of joint 2 pressed θ + 100 at HOME from cycle 1 (15: no loss) while each servo misses each cycle
+    with probability ``p_pct`` %, ``trials`` times, on the reference detector."""
+    model = ref.COMPILED
+    tau = ref.gravity_tau(ref.joint_angles(gcv.HOME_TICKS))
+    rest = [round(ref.predicted_load(model, j, tau[j], 0)) for j in range(5)] + [0]
+    pressed = list(rest)
+    pressed[1] += round(model.theta[1] + 100.0)
+    out = []
+    with mock.patch.object(ref, "gravity_tau", functools.lru_cache(maxsize=None)(ref.gravity_tau)):
+        for _ in range(trials):
+            det = ref.Detector()
+            det.step(gcv.HOME_TICKS, (0,) * 6, rest, (0,) * 6, 0x3F, 0)        # a whole reading before the press
+            cycles = 0
+            while True:
+                cycles += 1
+                missed = sum(1 << s for s in range(6) if rng.below(100) < p_pct)
+                if det.step(gcv.HOME_TICKS, (0,) * 6, pressed, (0,) * 6, 0x3F, missed).trip:
+                    out.append(cycles)
+                    break
+    return out
+
+
+def percentile(values, q):
+    ordered = sorted(values)
+    return ordered[min(len(ordered) - 1, math.ceil(q * len(ordered)) - 1)]
+
+
+class Dropout(unittest.TestCase):
+    """The missed-reply rule (owner decision 2026-12-14) on the reference detector."""
+
+    def test_a_position_stale_cycles_old_moves_the_prediction_little(self):
+        # At the gate (32 steps/s) a position STALE cycles old lags by at most 3 × 10 ms × 32 steps/s = 0.96 steps:
+        # one tick. Over HOME, the observation pose and 3 000 seeded poses, one tick on every joint at once moves
+        # a·τ of joints 2–4 by at most 2.1 load units (each joint's one-tick change summed: the first-order bound),
+        # against θ ≥ 100 (b6_fit's floor). A joint moving faster than the gate lags further: printed, the owner's.
+        self.assertLessEqual(math.ceil(spec.COLLISION_STALE_CYCLES * ref.GATE_STEPS / spec.LOOP_HZ), 1)
+        poses = [HOME_Q, OBSERVATION_Q] + seeded_poses(0xB16_5A1E, 3000)
+
+        def worst(delta_rad):
+            best = 0.0
+            for q in poses:
+                t0 = ref.gravity_tau(q)
+                bound = [0.0] * 5
+                for k in range(5):
+                    steps = []
+                    for sign in (-1.0, 1.0):
+                        moved = list(q)
+                        moved[k] += sign * delta_rad
+                        t1 = ref.gravity_tau(moved)
+                        steps.append([abs(spec.COLLISION_A[j] * (t1[j] - t0[j])) for j in range(5)])
+                    for j in (1, 2, 3):
+                        bound[j] += max(steps[0][j], steps[1][j])
+                best = max(best, max(bound))
+            return best
+
+        at_gate = worst(spec.RAD_PER_TICK)
+        self.assertLessEqual(at_gate, 2.1, "a position STALE cycles old at the gate: ≤ 2.1 load units")
+        fast = {w: worst(w * spec.COLLISION_STALE_CYCLES / spec.LOOP_HZ) for w in (1.0, 4.36)}
+        print(f"\nDropout: a {spec.COLLISION_STALE_CYCLES}-cycle-old position moves a·τ by ≤ {at_gate:.2f} at the "
+              "gate, " + ", ".join(f"≤ {v:.1f} at {w} rad/s" for w, v in fast.items()), file=sys.stderr)
+
+    def test_the_monte_carlo(self):
+        # Seeded, so exact: (median, 99th percentile) of the trip cycles of 2 000 trials per loss rate. The debounce is
+        # never shortened (≥ 15 cycles = 150 ms in every trial).
+        rng = SplitMix64(0xB16_D20C)
+        got = {}
+        for p_pct in DROPOUT_LOSS_PCT:
+            trips = reference_trips(p_pct, 2000, rng)
+            self.assertGreaterEqual(min(trips), DEBOUNCE)
+            got[p_pct] = (percentile(trips, 0.5), percentile(trips, 0.99))
+        print(f"\nDropout Monte Carlo (trip cycles, median / 99 %): {got}", file=sys.stderr)
+        self.assertEqual(got, DROPOUT_MONTE_CARLO)
+
+
 class Mutants(unittest.TestCase):
     """Each listed mutant of core/collision.c and core/gravity.c fails at least one vector (D-B15)."""
 
@@ -407,8 +493,8 @@ class Mutants(unittest.TestCase):
         164: ("the overload bit ignored", "collision"),
         165: ("the claw's overload bit trips", "collision"),
         166: ("the claw's load is judged", "collision"),
-        167: ("a missing arm joint leaves the rest judged on stale positions", "collision"),
-        168: ("a missing claw restarts every count", "collision"),
+        167: ("a position older than STALE cycles still feeds the model", "collision"),
+        168: ("a missing claw pauses the joints with a gravity torque", "collision"),
         169: ("friction from |vel| ≥ ω0", "collision"),
         170: ("the friction sign flipped", "collision"),
         171: ("a limp joint judged", "collision"),
@@ -417,6 +503,12 @@ class Mutants(unittest.TestCase):
         174: ("a link's own mass left out of its joint's torque", "gravity"),
         175: ("the torque's sign flipped", "gravity"),
         176: ("TELEOP armed only with a bit", "collision"),
+        179: ("a joint's own missed reply restarts its count at once", "collision"),
+        180: ("the restart one missed cycle early", "collision"),
+        181: ("the model reads a missed joint's reply instead of its last answer", "collision"),
+        182: ("joints 1 and 5 pause with the joints that have a gravity torque", "collision"),
+        183: ("a reset leaves every joint's position fresh", "collision"),
+        184: ("a pause on an old position restarts the count", "collision"),
     }
 
     def test_the_unmutated_core_passes(self):
@@ -483,6 +575,21 @@ DEBOUNCE = spec.COLLISION_DEBOUNCE_CYCLES
 CONTACT = 400.0
 SCOPE = {"setpoint": 1, "program": 2}
 PURPOSES = ("program", "sync_glide", "recovery", "jog", "replay", "home", "rest")
+
+
+DROPOUT_LOSS_PCT = (1, 5, 10, 20)   # per servo and cycle, after the in-cycle retry (the verifier's Monte Carlo)
+DROPOUT_SOFTBOARD_TRIALS = 50
+# p % → (median, 99th percentile) of the trip cycles (10 ms each): Dropout.test_the_monte_carlo's seeded result
+DROPOUT_MONTE_CARLO = {1: (15, 16), 5: (16, 19), 10: (17, 20), 20: (19, 34)}
+
+
+def replayed_trip(states):
+    """The index of the first STATE whose reading trips the reference detector (fed the STATEs in order)."""
+    det = ref.Detector()
+    for i, st in enumerate(states):
+        if det.step(st["pos"], st["vel"], st["load"], st["status"], st["torque_mask"], st["missed_mask"]).trip:
+            return i
+    return None
 
 
 def contact_cycles(case, r, since, sid=2):
@@ -718,18 +825,75 @@ class Detector(CollisionCase):
         event = r.events("collision")[0]
         self.assertEqual((event["joint_mask"], ref.event_residuals(event["data"])[1]), (0x02, 0x02))
 
-    def test_a_dropout_restarts_the_count_and_never_trips(self):
+    def test_another_joints_dropout_keeps_the_count(self):
+        # The verifier's 5-s case: joint 2 pressed to 590 (190 + 400) while joint 4 loses every 10th reply. Joint 2 is
+        # judged on joint 4's last position (one cycle old) and trips at its 15th candidate.
         r = self.held(1)
         since = len(r.states())
         r.bus.set_external_load(2, CONTACT)
-        for _ in range(4):                                  # a reply of joint 4 lost every 10th cycle: never 15
+        for _ in range(50):
             stream(r, HOME, 90_000)
-            r.bus.drop_replies(4, count=2, addr=56)
+            r.bus.drop_replies(4, count=2, addr=56)         # the cycle's read and its in-cycle retry
             stream(r, HOME, 10_000)
-        self.assertEqual(r.latch & COLLISION, 0, "no 15 consecutive judged cycles")
-        stream(r, HOME, 400_000)
         contact, trip = contact_cycles(self, r, since)
-        self.assertIsNotNone(trip, "the contact trips once the readings are whole again")
+        self.assertIsNotNone(trip, "a pressed joint trips while another joint's replies come and go")
+        self.assertIn(trip["cycle"] - contact["cycle"] + 1, (DEBOUNCE - 1, DEBOUNCE, DEBOUNCE + 1))
+        self.assertTrue(any(st["missed_mask"] & 0x08 for st in r.states()[since:]), "joint 4 did miss")
+        self.assertEqual(r.events("collision")[0]["joint_mask"], 0x02)
+
+    def test_an_own_dropout_pauses_the_count_and_a_long_one_restarts_it(self):
+        for missed, trip_at in ((1, DEBOUNCE + 1), (spec.COLLISION_STALE_CYCLES, DEBOUNCE + 3),
+                                (spec.COLLISION_STALE_CYCLES + 1, 10 + spec.COLLISION_STALE_CYCLES + 1 + DEBOUNCE)):
+            with self.subTest(missed_in_a_row=missed):
+                r = self.held(1)
+                since = len(r.states())
+                r.bus.set_external_load(2, CONTACT)
+                for k in range(60):
+                    if k == 10:                             # after 10 candidates: joint 2's own replies lost
+                        r.bus.drop_replies(2, count=2 * missed, addr=56)
+                    if k % 3 == 0:
+                        r.setpoint(HOME)
+                    r.cycles(1)
+                states = r.states()[since:]
+                trip = next((i for i, st in enumerate(states) if st["latch_mask"] & COLLISION), None)
+                self.assertIsNotNone(trip, "the pressed joint trips")
+                self.assertEqual(sum(1 for st in states[:trip + 1] if st["missed_mask"] & 0x02), missed)
+                self.assertEqual(trip + 1, trip_at, "paused cycles never count; more than STALE restart")
+
+    def test_dropout_trip_times_equal_the_reference(self):
+        # The Monte Carlo on the soft board: each servo loses each cycle's reply (and its retry) with probability p;
+        # every trial's trip is the reference detector's on the same STATEs, cycle for cycle, and never earlier than
+        # the debounce (150 ms). The trip-time statistics of the rule are Dropout.test_the_monte_carlo's.
+        rng = SplitMix64(0xB16_D20B)
+        r = self.held(1)
+        for p_pct in DROPOUT_LOSS_PCT:
+            trips = []
+            for _trial in range(DROPOUT_SOFTBOARD_TRIALS):
+                start = len(r.states()) - 8                 # a whole reading: every age 0, every count 0 there
+                since = len(r.states())
+                r.bus.set_external_load(2, CONTACT)
+                for k in range(400):
+                    for sid in range(1, 7):
+                        if rng.below(100) < p_pct:
+                            r.bus.drop_replies(sid, count=2, addr=56)
+                    if k % 3 == 0:
+                        r.setpoint(HOME)
+                    r.cycles(1)
+                    if r.latch & COLLISION:
+                        break
+                states = r.states()
+                trip = next((i for i in range(since, len(states)) if states[i]["latch_mask"] & COLLISION), None)
+                self.assertIsNotNone(trip, f"the pressed joint trips at p = {p_pct} %")
+                self.assertEqual(replayed_trip(states[start:trip + 1]) + start, trip, f"p = {p_pct} %")
+                trips.append(trip - since + 1)
+                r.bus.set_external_load(2, 0.0)
+                r.cycles(4)                                 # the trip's drops are spent
+                self.assertEqual(r.do("CLEAR_LATCH", mask=COLLISION), "ok")
+                self.assertEqual(r.do("MODE", mode=1, reserved=0), "ok")
+                stream(r, HOME, SETTLE_US + 100_000)
+            self.assertGreaterEqual(min(trips), DEBOUNCE, f"never shorter than the debounce at p = {p_pct} %")
+            print(f"\nDropout on the soft board, p = {p_pct} %: trip after median {sorted(trips)[len(trips) // 2]}, "
+                  f"max {max(trips)} cycles ({len(trips)} trials)", file=sys.stderr)
 
     def test_program_scope_follows_the_compiled_constant(self):
         hostbuild.need_compiler(self, "the scratch build of the compiled scope")

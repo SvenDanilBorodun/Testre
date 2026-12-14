@@ -182,14 +182,13 @@ def torqued_through(masks):
 
 
 def residuals(states, mdl=model.COMPILED):
-    """Per STATE (tags, fields): (tags, fields, the residual of each judged joint 1–5 or None, the step) with the
-    reference of the board's detector, one step per STATE."""
+    """Per STATE (tags, fields): (tags, fields, the residual of each joint 1–5 the detector judged or None, the step)
+    with the reference of the board's detector, one step per STATE."""
     det = model.Detector(mdl)
     out = []
     for (tags, f), torqued in zip(states, torqued_through([f["torque_mask"] for _t, f in states])):
         step = det.step(f["pos"], f["vel"], f["load"], f["status"], torqued, f["missed_mask"])
-        judged = [(torqued >> j & 1) and not (f["missed_mask"] & model.ARM_MASK) for j in range(model.N)]
-        out.append((tags, f, [step.residual[j] if judged[j] else None for j in range(model.N)], step))
+        out.append((tags, f, [step.residual[j] if step.judged >> j & 1 else None for j in range(model.N)], step))
     return out
 
 

@@ -122,6 +122,17 @@ class Fit(unittest.TestCase):
             self.assertTrue(all(isinstance(v, float) and math.isfinite(v) for v in names[key]))
 
 
+class BoardResiduals(unittest.TestCase):
+    def test_the_residual_table_is_what_the_board_judges(self):
+        # Joint 4's reply missed: the board still judges joints 1, 2, 3 and 5 (joint 4's position one cycle old) and
+        # pauses joint 4, so the table carries their residuals and None for joint 4 alone.
+        f = {"pos": [2048, 2465, 2465, 2048, 2048, 2635], "vel": [0] * 6, "load": [0, 190, -451, -140, 0, 0],
+             "status": [0] * 6, "torque_mask": 0x3F, "missed_mask": 0}
+        rows = b6.residuals([((0, 0, 0), f), ((0, 0, 0), f), ((0, 0, 0), dict(f, missed_mask=0x08))])
+        self.assertEqual([r is None for r in rows[2][2]], [False, False, False, True, False])
+        self.assertAlmostEqual(rows[2][2][1], rows[1][2][1], delta=1e-9)
+
+
 # ── the capture runs on the soft board ──────────────────────────────────────
 def _args(tmp, **extra):
     base = dict(arm_serial="V1-TEST", supply="test", pc_model="test", os_build="test", cpu="test", ram_gb=0,

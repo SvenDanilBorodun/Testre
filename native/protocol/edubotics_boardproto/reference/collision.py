@@ -12,11 +12,14 @@ which ``arm_spec.py`` reads from the driver. The firmware computes the same in f
 The detector, per joint 1–5 (the claw is excluded), in the servo's own direction (ticks, steps/s; the
 joint sign turns the joint-frame torque into it): ``pred = a·τ + b·sign(ω)·[|ω| > ω0] + c·ω + d``,
 ``r = load − pred``; a candidate is ``|r| ≥ θ`` at ``|vel| ≤ GATE_STEPS`` (0.05 rad/s); ``DEBOUNCE``
-consecutive candidates trip; the overload status bit of a joint that answered trips at once. A joint that is
-limp or did not answer is not judged and its count restarts; when any of joints 1–5 did not answer, no
-residual is judged (the gravity model would read a stale position) and every count restarts — a dropout never
-trips the stop (today's OMX detector resets a joint whose effort is missing). Both speed comparisons are
-integer: |ω| ≤ g ⇔ |vel| ≤ ⌊g / RAD_PER_TICK⌋ for an integer vel.
+consecutive candidates trip; the overload status bit of a joint that answered trips at once. A limp joint is not
+judged and its count restarts. A missed reply (owner decision 2026-12-14): the gravity model reads each joint's
+last answered position, at most ``STALE`` cycles old; a joint's own missed reply pauses its count (held, not
+judged), and more than ``STALE`` missed in a row restart it; a joint with a gravity torque (``GRAVITY_JOINTS``,
+2–4, each read from every joint's angle) pauses while any position is older (joints 1 and 5 carry none and stay
+judged); a joint never seen since the last reset is older than any. A pause never counts, so the 15 candidates
+of a trip still span at least 150 ms. Both speed comparisons are integer: |ω| ≤ g ⇔ |vel| ≤ ⌊g / RAD_PER_TICK⌋
+for an integer vel.
 
 ``in_scope`` is the scope rule: TELEOP always (compiled), SETPOINT and PROGRAM (MOVING/STOPPING) when the
 compiled scope or CONFIG key 1 has their bit; ``event_data`` packs a trip into EVENT ``collision``'s four
@@ -33,6 +36,9 @@ from .. import arm_spec_gen as spec
 N = spec.COLLISION_JOINTS
 ARM_MASK = (1 << N) - 1
 DEBOUNCE = spec.COLLISION_DEBOUNCE_CYCLES
+STALE = spec.COLLISION_STALE_CYCLES
+AGE_UNKNOWN = 255                                   # never answered since the last reset
+GRAVITY_JOINTS = 0x0E                               # gravity_tau's joints 2–4 (gravity.h's BP_GRAVITY_JOINT_MASK)
 GATE_STEPS = math.floor(spec.COLLISION_VELOCITY_GATE_RAD_S / spec.RAD_PER_TICK)
 OVERLOAD_BIT = {name: mask for mask, name in spec.STATUS_BITS}["overload"]
 SCOPE_BIT = G.BITS["collision_scope"]
@@ -117,37 +123,51 @@ def predicted_load(model, j, tau, vel):
 
 
 class Step:
-    __slots__ = ("candidate", "trip", "overload", "residual")
+    """One cycle's decisions; ``judged`` (the joints whose residual was computed) is the reference's alone."""
+
+    __slots__ = ("candidate", "trip", "overload", "residual", "judged")
 
     def __init__(self):
-        self.candidate = self.trip = self.overload = 0
+        self.candidate = self.trip = self.overload = self.judged = 0
         self.residual = [0.0] * N
 
 
 class Detector:
     def __init__(self, model=COMPILED):
         self.model = model
-        self.count = [0] * N
+        self.reset()
 
     def reset(self):
         self.count = [0] * N
+        self.age = [AGE_UNKNOWN] * N
+        self.last_pos = [0] * N
 
     def step(self, pos, vel, load, status, torqued, missed) -> Step:
-        """One armed cycle over this cycle's reading (six entries each; the claw's are ignored)."""
+        """One armed cycle over this cycle's reading (six entries each; the claw's are ignored, and so are those of
+        a joint that did not answer)."""
         out = Step()
-        stale = bool(missed & ARM_MASK)
-        tau = None if stale else gravity_tau(joint_angles(pos))
+        for j in range(N):
+            if missed >> j & 1:
+                self.age[j] = min(self.age[j] + 1, AGE_UNKNOWN)
+            else:
+                self.age[j], self.last_pos[j] = 0, pos[j]
+        fed = all(age <= STALE for age in self.age)
+        tau = gravity_tau(joint_angles(self.last_pos)) if fed else (0.0,) * N
         for j in range(N):
             bit = 1 << j
-            if not (torqued & bit) or (missed & bit):
+            if not (torqued & bit):
                 self.count[j] = 0
+                continue
+            if missed & bit:
+                if self.age[j] > STALE:
+                    self.count[j] = 0
                 continue
             if status[j] & OVERLOAD_BIT:
                 out.trip |= bit
                 out.overload |= bit
-            if stale:
-                self.count[j] = 0
+            if (GRAVITY_JOINTS & bit) and not fed:
                 continue
+            out.judged |= bit
             r = load[j] - predicted_load(self.model, j, tau[j], vel[j])
             out.residual[j] = r
             if abs(r) >= self.model.theta[j] and abs(vel[j]) <= GATE_STEPS:

@@ -312,6 +312,11 @@ COLLISION_DEBOUNCE_CYCLES = 15
 COLLISION_SETTLE_WINDOW_S = 0.5
 COLLISION_RELAX_RESEND_EVERY_S = 0.35
 COLLISION_RELAX_SENDS = 3
+# A missed reply (owner decision 2026-12-14, Rule §2 sign-off of the design): a joint that answered keeps its count
+# and is judged with the other joints' last positions while each is at most COLLISION_STALE_CYCLES cycles old; its
+# own missed reply pauses its count, and more than COLLISION_STALE_CYCLES in a row restart it; a joint whose
+# gravity torque needs an older position pauses. At the gate a position that old is at most one tick behind.
+COLLISION_STALE_CYCLES = 3
 # The residual model per joint 1–5, in load units (±1000 = full PWM): pred = a·τ + b·sign(ω)·[|ω| > ω0] + c·ω + d
 # with τ the gravity torque (N·m) and ω the speed (rad/s), both in the servo's own direction; a trip candidate is
 # |load − pred| ≥ θ at |ω| ≤ the gate. COLLISION_FIT_RECORD names the B6 record b6_fit.py fitted them from; None:

@@ -12,10 +12,13 @@
  * (gravity.h), ω = vel × RAD_PER_TICK, pred = a·τ + b·sign(ω)·[|vel| > ω0 steps] + c·ω + d (load units, ±1000 =
  * full PWM), r = load − pred. A cycle is a candidate when |r| ≥ θ and |vel| ≤ BP_COLLISION_GATE_STEPS (the
  * low-speed gate, 0.05 rad/s); BP_COLLISION_DEBOUNCE_CYCLES consecutive candidates trip the joint, and the
- * overload status bit (0x20) of a joint that answered trips it at once. A limp joint or one that did not answer
- * this cycle is not judged and its count restarts; when any of joints 1–5 did not answer, no residual is judged
- * at all (the model would read a stale position) and every count restarts: a dropout never trips the stop, as
- * in today's OMX detector. The Python reference is edubotics_boardproto/reference/collision.py.
+ * overload status bit (0x20) of a joint that answered trips it at once. A limp joint is not judged and its count
+ * restarts. A missed reply (owner decision 2026-12-14): the gravity model reads each joint's last answered
+ * position, at most BP_COLLISION_STALE_CYCLES old; a joint's own missed reply pauses its count (held, not judged)
+ * and more than BP_COLLISION_STALE_CYCLES missed in a row restart it; a joint with a gravity torque
+ * (BP_GRAVITY_JOINT_MASK) pauses while any position is older; a joint not seen since the reset is older than any.
+ * A pause never counts, so a trip's candidates still span the whole debounce. The Python reference is
+ * edubotics_boardproto/reference/collision.py.
  */
 #ifndef BP_COLLISION_H
 #define BP_COLLISION_H
@@ -25,7 +28,7 @@
 #include "generated/bp_arm_spec.h"
 
 #define BP_COLLISION_N BP_COLLISION_JOINTS
-#define BP_COLLISION_ARM_MASK ((uint8_t)((1u << BP_COLLISION_N) - 1u))
+#define BP_COLLISION_AGE_UNKNOWN 255u /* no answer since the last reset */
 
 /* The per-joint residual model (load units, N·m, rad/s; ω0 as ⌊ω0 / RAD_PER_TICK⌋ steps/s). */
 typedef struct {
@@ -37,7 +40,9 @@ typedef struct {
 extern const bp_collision_model_t bp_collision_compiled;
 
 typedef struct {
-    uint8_t count[BP_COLLISION_N]; /* consecutive candidate cycles per joint (held at the debounce) */
+    uint8_t count[BP_COLLISION_N];    /* consecutive candidate cycles per joint (held at the debounce) */
+    uint8_t age[BP_COLLISION_N];      /* cycles since the joint last answered (0: this one), saturating */
+    int32_t last_pos[BP_COLLISION_N]; /* its reading then (ticks) */
 } bp_collision_t;
 
 typedef struct {
@@ -50,7 +55,7 @@ typedef struct {
 void bp_collision_reset(bp_collision_t *c);
 
 /* One armed cycle over this cycle's reading of the six servos (ticks, steps/s, load ±1000, status byte), the
- * torqued joints (the kernel's belief) and the joints that did not answer. */
+ * torqued joints (the kernel's belief) and the joints that did not answer (their entries are not read). */
 void bp_collision_step(bp_collision_t *c, const bp_collision_model_t *m, const int32_t pos[BP_ARM_N_SERVOS],
                        const int32_t vel[BP_ARM_N_SERVOS], const int32_t load[BP_ARM_N_SERVOS],
                        const uint8_t status[BP_ARM_N_SERVOS], uint8_t torqued, uint8_t missed,

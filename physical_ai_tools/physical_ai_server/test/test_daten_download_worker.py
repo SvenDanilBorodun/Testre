@@ -52,6 +52,10 @@ pytest.importorskip('pyarrow')
 from child_path import with_path  # noqa: E402
 from daten_timeout import per_test_time_limit  # noqa: E402,F401 — V1-3: a hang fails within the limit
 
+# The end-to-end cleaner test waits for three real cleaners: 65 s at worst, measured in a
+# --cpus=1 container beside 48 CPU burners (2026-12-14); the default 120 s is not 2x that.
+TEST_TIMEOUT_S = 150.0
+
 from physical_ai_server.daten import node_service as NS  # noqa: E402
 from physical_ai_server.daten import download_worker as W  # noqa: E402
 from physical_ai_server.data_processing import dataset_sync as S  # noqa: E402
@@ -479,10 +483,40 @@ def _fill(tmp, marker):
     (tmp / 'data' / marker).write_bytes(b'x' * 1024)
 
 
-def _cleaner(pid, tmp, lock_wait_s=W.CLEANUP_LOCK_WAIT_S):
+# How long a test waits for a cleaner to look at the tmp or to end (its start, then its
+# 1 s lock wait): >= 2x the worst measured, 23.4 s, in a --cpus=1 container beside 48
+# CPU burners (80 cleaners, 2026-12-14).
+CLEANER_BOUND_S = 60.0
+
+
+def _told_when_looked(flag):
+    """Code put before the cleaner's: an audit hook that creates ``flag`` at the
+    cleaner's first ``os.open`` of the lock (argv[4]). The cleaner opens the lock
+    only after it has noted which directory the tmp is (``left = identity()``), so
+    the flag says the cleaner has looked — no sleep has to guess when."""
+    return ('import sys\n'
+            f'def _looked(event, args, lock=sys.argv[4], flag={str(flag)!r}, told=[]):\n'
+            '    if event == "open" and args[0] == lock and not told:\n'
+            '        told.append(True)\n'
+            '        open(flag, "w").close()\n'
+            'sys.addaudithook(_looked)\n')
+
+
+def _cleaner(pid, tmp, lock_wait_s=W.CLEANUP_LOCK_WAIT_S, looked=None):
     lock = S.lock_path(Path(str(tmp)[:-len('.tmp_sync')]))
-    return subprocess.Popen([sys.executable, '-I', '-S', '-c', W._CLEANER, str(pid), str(tmp), '30',
+    code = W._CLEANER if looked is None else _told_when_looked(looked) + W._CLEANER
+    return subprocess.Popen([sys.executable, '-I', '-S', '-c', code, str(pid), str(tmp), '30',
                              str(lock), str(lock_wait_s)])
+
+
+def _soon(done):
+    """True once ``done()`` is, within ``CLEANER_BOUND_S``."""
+    deadline = time.monotonic() + CLEANER_BOUND_S
+    while not done():
+        if time.monotonic() > deadline:
+            return False
+        time.sleep(0.01)
+    return True
 
 
 def test_the_cleaner_waits_for_the_stage_lock_and_leaves_a_download_that_holds_it(tmp_path):
@@ -509,10 +543,11 @@ def test_the_cleaner_leaves_a_tmp_that_was_made_anew_while_it_waited(tmp_path):
     target.parent.mkdir(parents=True)
     tmp = HS.tmp_path_of(target, 'sync')
     _fill(tmp, 'a-left-this')
+    looked = tmp_path / 'cleaner-looked'
     fd = HS.stage_lock(target, wait_s=0)
     try:
-        proc = _cleaner(_dead_pid(), tmp, lock_wait_s=10)
-        time.sleep(0.5)                                     # the cleaner has seen A's tmp, waits for the lock
+        proc = _cleaner(_dead_pid(), tmp, lock_wait_s=10, looked=looked)
+        assert _soon(looked.exists), 'the cleaner never reached the stage lock'   # it has seen A's tmp
         _fill(tmp, 'b-made-this')                           # B removes A's leftover and writes its own
     finally:
         HS.release_lock(fd)                                 # B's stage ends, its tmp stays (keep/base)
@@ -530,10 +565,18 @@ def test_the_cleaner_removes_the_leftover_when_the_lock_is_free(tmp_path):
 
 
 A_THEN_EXIT = textwrap.dedent('''
-    """TEST-ONLY: download A's exit path exactly as the watch calls it."""
-    import os, sys
+    """TEST-ONLY: download A's exit path exactly as the watch calls it; each
+    process it starts is named on stdout, so the test can wait for its cleaner."""
+    import os, subprocess, sys
     from pathlib import Path
     from physical_ai_server.daten import download_worker as W
+
+    class Named(subprocess.Popen):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            print(f'SPAWNED::{self.pid}', flush=True)
+
+    subprocess.Popen = Named
     W._remove_after_exit(Path(sys.argv[1]))
     os._exit(3)
 ''')
@@ -542,7 +585,10 @@ A_THEN_EXIT = textwrap.dedent('''
 def test_a_cleaner_from_download_a_never_removes_download_bs_tmp(tmp_path):
     """End to end through _remove_after_exit: A ends, B already holds the
     dataset's stage lock and writes into the same deterministic tmp. Before
-    VA-06 the cleaner removed B's tmp the moment A had ended."""
+    VA-06 the cleaner removed B's tmp the moment A had ended. B lets the lock go
+    only once A's cleaner has ENDED: released after a fixed sleep instead, a
+    cleaner that started 0.95 s late took the lock and removed B's tmp before
+    the check, and one that started 3 s late removed it right after a green."""
     for mode in ('new', 'keep', 'base'):
         target = tmp_path / mode / 'lena-schmidt' / 'omx_f_a'
         target.parent.mkdir(parents=True)
@@ -554,10 +600,11 @@ def test_a_cleaner_from_download_a_never_removes_download_bs_tmp(tmp_path):
             r = subprocess.run([sys.executable, '-c', with_path(A_THEN_EXIT, PKG_PARENT), str(tmp)],
                                capture_output=True, text=True, timeout=60)
             assert r.returncode == 3, r.stderr[-2000:]
-            time.sleep(W.CLEANUP_LOCK_WAIT_S + 1.0)         # the cleaner gave up on the lock
+            spawned = [int(ln[len('SPAWNED::'):]) for ln in r.stdout.splitlines() if ln.startswith('SPAWNED::')]
+            assert len(spawned) == 1, (mode, r.stdout[-2000:])      # the cleaner, not the in-process fallback
+            assert _soon(lambda: not _running(spawned[0])), (mode, 'the cleaner never gave up on the lock B holds')
         finally:
             HS.release_lock(fd)
-        time.sleep(0.5)
         assert (tmp / 'data' / 'b-is-writing').exists(), mode
 
 

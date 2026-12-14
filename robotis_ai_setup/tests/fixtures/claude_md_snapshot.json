@@ -615,7 +615,7 @@
     "4e465c7cb6c9041a",
     "829fb6b2b9a9b795",
     "d21dc0c1efce5392",
-    "2986b7d549e2423a",
+    "00d137bcff8cad3c",
     "bb3f7353b6fb15a8",
     "e9f6d08911eae0d9",
     "b40f09367f1b9dce",
@@ -2803,6 +2803,13 @@
     ".claude/rules/rule-6-ci-cd-pipeline.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
     ".claude/rules/studio-mode-arbiter.md: mentions added ['native/engine/compat_ros/rclpy/executors.py']",
     "CLAUDE.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "daten-datasets: the download cleaner's identity is its own look after the worker ended, not the worker's; a stalled cleaner can remove the next download's tmp (open in KNOWN-ISSUES); its tests wait for the cleaner itself, never a sleep",
+   "changes": [
+    ".claude/rules/daten-datasets.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
    ]
   }
  ]

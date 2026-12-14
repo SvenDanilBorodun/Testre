@@ -16,7 +16,7 @@
     "ea4fececf8b658d8",
     "87918d1602823da3",
     "b8abaf62bec68f17",
-    "ab5391e63c24607c",
+    "53a80bda374332d5",
     "5fc2f0a86b659645",
     "b4bdc62f88deb89d",
     "228353e8abf25894",
@@ -1971,7 +1971,7 @@
     "97950a847d6f2b79",
     "d12b132fcc27db0b",
     "fa175535cab3f39a",
-    "5a95e27fd2a71a7a",
+    "3d42793289492ffe",
     "9a874f2e4973c57d",
     "7f105e75b02ee379",
     "793b1911e2fe99a1",
@@ -2373,7 +2373,7 @@
     "e8f8b64e664c7906",
     "443168272215ebc7",
     "59bbc042087d3833",
-    "d263116ee871f79d",
+    "5adcee7467c56054",
     "5c2bc2bed92143d2",
     "795c36011081bc66"
    ]
@@ -2417,7 +2417,7 @@
     "56a766eb87c55dc3",
     "455178fcd96164ff",
     "6acc5b3cfa771d22",
-    "55d5bb0f5d3fde0f",
+    "d8e5afae7f709b20",
     "1badc44f8a3f5d14",
     "e1b78fecebd0717b",
     "b826b500b33b3821",
@@ -2802,6 +2802,16 @@
     ".claude/rules/recording-session.md: mentions added ['native/engine/compat_ros/rclpy/executors.py', 'native/engine/edubotics_runtime/context.py']",
     ".claude/rules/rule-6-ci-cd-pipeline.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
     ".claude/rules/studio-mode-arbiter.md: mentions added ['native/engine/compat_ros/rclpy/executors.py']",
+    "CLAUDE.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "memory-truth fence: CLAUDE.md's maintenance bullet names test_claude_md_citations.py and its exemptions; three stale citations fixed (windows-gui-installer.md: the GUI twin wsl_bridge.lxss_disk_path is parked, never on main or release/2.41; studio-editor-state.md: WorkflowTemplatesPage::handlePublish, not publishClassroomTemplate, which services/workflowApi.js defines; v1-studio-feetech.md: RunControls.jsx refuses the cross-profile replay, normalizeTrajectory lives in utils/trajectoryIdentity.js)",
+   "changes": [
+    ".claude/rules/studio-editor-state.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+    ".claude/rules/v1-studio-feetech.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+    ".claude/rules/windows-gui-installer.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
     "CLAUDE.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
    ]
   }

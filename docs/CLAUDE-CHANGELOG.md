@@ -6,6 +6,13 @@ For future sessions: do not stack new dated release narratives into `CLAUDE.md` 
 
 ## Dated stories (post-rewrite, newest-first)
 
+### 2026-12-14: the memory-truth fence — every citation resolves to the code
+
+- **Why.** The split's fence held every repository file a rule names to its `paths:`, but it dropped a citation that named nothing, so a stale path, a renamed symbol or a deleted env var passed silently (owner decision 2026-12-14, „Both measures": a test, and a truth check by every verifier). `robotis_ai_setup/tests/test_claude_md_citations.py` reads every backticked span of `CLAUDE.md` and the rule files (9,961 checked citations in 13 forms when it landed) and fails on one that names nothing: a path must be tracked; a symbol cited at a file, module or class DEFINED there (Python by `ast`, an import being no definition; JS/JSX, Java, shell, PowerShell, Inno Setup, C, SQL, workflow YAML and ROS interfaces by their declarations); a name, topic, route, flag or pin present in the code (outside `docs/`, `.claude/`, Markdown and the fence's own files).
+- **Negative citations** are entries of `fixtures/claude_md_citation_exemptions.json` (48 when it landed: 18 absent, 17 external, 9 not tracked, 4 elsewhere), each failing once it is no longer needed: the lesson of Rust's `#[expect]` and mypy's `warn_unused_ignores` against Sphinx's `nitpick_ignore`, which never reports a dead entry.
+- **What it found.** Three stale citations: the GUI twin `wsl_bridge.lxss_disk_path` (only on `park/phase0-per-user-import`, never on `main` or `release/2.41`), `WorkflowTemplatesPage.publishClassroomTemplate` (the writer is `WorkflowTemplatesPage::handlePublish`) and `RunControls.normalizeTrajectory` (in `utils/trajectoryIdentity.js` since dedf7ddf).
+- **Not held:** `docs/KNOWN-ISSUES.md` (166 of its 3,750 citations name removed or external things, which is its purpose) and this file. **Cost:** about 4 s in the deps-free suite.
+
 ### 2026-12-13: CLAUDE.md split into a root file and path-scoped rules
 
 - **Why.** `CLAUDE.md` had grown to 741,896 bytes (about 300,000 tokens). Claude Code loads it into every session and every subagent (Explore, Plan and web-fetch excepted) and carries it through every step, which made it the largest single cost of the owner's weekly usage.

@@ -1021,6 +1021,7 @@
     "physical_ai_tools/physical_ai_manager/src/hooks/useMeProfile.js",
     "physical_ai_tools/physical_ai_manager/src/hooks/useRobotActivation.js",
     "physical_ai_tools/physical_ai_manager/src/hooks/useRobotImageTopics.js",
+    "physical_ai_tools/physical_ai_manager/src/hooks/useRosTopicSubscription.js",
     "physical_ai_tools/physical_ai_manager/src/hooks/useSignalStatus.js",
     "physical_ai_tools/physical_ai_manager/src/hooks/useSmoothPhaseClock.js",
     "physical_ai_tools/physical_ai_manager/src/hooks/useStudentWork.js",
@@ -1056,6 +1057,7 @@
     "7b2b7cd1192515e9",
     "26e2a4b712f864b3",
     "40ffd2ce432b53ac",
+    "292bc670862b0a1f",
     "70d3fd6f65017161",
     "931153f39f786464"
    ]
@@ -3213,6 +3215,14 @@
     ".claude/rules/ci-guardrails.md: 2 line(s) removed or changed, 4 added or changed (see git diff)",
     ".claude/rules/rule-6-ci-cd-pipeline.md: 1 line(s) removed or changed, 2 added or changed (see git diff)",
     "CLAUDE.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-15",
+   "reason": "react-home-record: Hochladen is never adopted from a running task; the save name of a running recording reads push_to_hub from the status (useRosTopicSubscription.js joins the paths)",
+   "changes": [
+    ".claude/rules/react-home-record.md: paths added ['physical_ai_tools/physical_ai_manager/src/hooks/useRosTopicSubscription.js']",
+    ".claude/rules/react-home-record.md: 0 line(s) removed or changed, 1 added or changed (see git diff)"
    ]
   }
  ]

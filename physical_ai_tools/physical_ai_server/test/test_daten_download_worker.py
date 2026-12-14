@@ -539,6 +539,17 @@ def _moved_aside_at_the_first_removal():
             'sys.addaudithook(_swap)\n')
 
 
+def _counted_lock_opens(count):
+    """Code put before the cleaner's: one character into ``count`` per attempt on the
+    lock (each attempt opens the lock file anew)."""
+    return ('import sys\n'
+            f'def _count(event, args, lock=sys.argv[4], count={str(count)!r}):\n'
+            '    if event == "open" and args[0] == lock:\n'
+            '        with open(count, "a") as f:\n'
+            '            f.write("x")\n'
+            'sys.addaudithook(_count)\n')
+
+
 def _cleaner(pid, tmp, own, lock_wait_s=W.CLEANUP_LOCK_WAIT_S, before=''):
     """The cleaner as ``_remove_after_exit`` starts it, handed ``own`` (``_claim``); the
     test's copy of the handle is closed once it runs, as the worker's goes with its exit."""
@@ -619,6 +630,25 @@ def test_the_cleaner_removes_only_through_its_handle(tmp_path):
     assert proc.wait(timeout=CLEANER_BOUND_S) == 0
     assert (tmp / 'made-at-that-moment').exists()
     assert list(Path(f'{tmp}.moved').iterdir()) == []
+
+
+def test_the_cleaner_waits_for_the_lock_exactly_as_long_as_it_is_told(tmp_path):
+    """The lock wait is the cleaner's argument (``CLEANUP_LOCK_WAIT_S``, pinned below),
+    never a number in its text: told 0 s while the lock is held, it tries once and leaves."""
+    target = tmp_path / 'lena-schmidt' / 'omx_f_a'
+    target.parent.mkdir(parents=True)
+    tmp = HS.tmp_path_of(target, 'sync')
+    _fill(tmp, 'a-left-this')
+    count = tmp_path / 'lock-attempts'
+    own = _claim(tmp)
+    fd = HS.stage_lock(target, wait_s=0)
+    try:
+        proc = _cleaner(_dead_pid(), tmp, own, lock_wait_s=0, before=_counted_lock_opens(count))
+        assert proc.wait(timeout=CLEANER_BOUND_S) == 0
+    finally:
+        HS.release_lock(fd)
+    assert count.read_text() == 'x'
+    assert (tmp / 'data' / 'a-left-this').exists()
 
 
 def _never_left_stopped(pid):

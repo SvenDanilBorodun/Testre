@@ -825,6 +825,7 @@
     "physical_ai_tools/physical_ai_server/physical_ai_server/workflow/studio_camera.py",
     "native/tests/platform_skips.json",
     "native/packaging/import_roots.py",
+    "native/protocol/reference_paths.py",
     "native/packaging/make_dev_venv.sh",
     "native/packaging/stage_base.ps1",
     "robotis_ai_setup/gui/app/camera_bridge.py",
@@ -852,12 +853,12 @@
     "cd8699569a231cad",
     "381f1ef5b1b32a2e",
     "376bf0a42bcd44a1",
-    "d2ba27abe61c23d7",
+    "316e3f27c57a68a7",
     "3478a839e7340127",
     "08a2f0de0104c431",
     "ea1f063735516ee0",
     "8564a6ac10f71712",
-    "680b72ab917772b5",
+    "ca3cc4cbaa946222",
     "97027acb4cc2396d",
     "2d6a23def3ce9c83"
    ]
@@ -2879,6 +2880,20 @@
    "reason": "C4-05 re-check MINOR-A: the exit-0 mapping holds only for an exception that left main() before its teardown",
    "changes": [
     ".claude/rules/native-engine.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "C4-05 re-check MINOR-5 residual: both fences fail closed; the unseen forms named exactly",
+   "changes": [
+    ".claude/rules/native-engine.md: 2 line(s) removed or changed, 2 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "C4-05 re-check MINOR-5 residual: both fences fail closed; the unseen forms named exactly",
+   "changes": [
+    ".claude/rules/native-engine.md: mentions added ['native/protocol/reference_paths.py']"
    ]
   }
  ]

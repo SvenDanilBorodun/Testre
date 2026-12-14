@@ -84,63 +84,58 @@ def test_nothing_but_the_bootstrap_puts_the_shim_on_the_path():
                               and isinstance(n.body[0], ast.Expr)}
                 assert id(node) in docstrings or path == BOOTSTRAP, \
                     f"{path.relative_to(REPO)}:{node.lineno} names compat_ros in code"
-        writes = sys_path_writes(tree)
+        uses = path_state_uses(tree)
         if path == BOOTSTRAP:
             install = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "install"]
             inside = {id(n) for n in ast.walk(install[0])} if install else set()
-            assert writes and all(id(node) in inside for node in writes), \
-                "bootstrap.py changes sys.path outside install(), or not at all"
+            assert uses and all(id(node) in inside for node in uses), \
+                "bootstrap.py uses the import path outside install(), or not at all"
         else:
-            assert not writes, \
-                f"{path.relative_to(REPO)}:{writes[0].lineno} changes sys.path (only bootstrap.install may)"
+            assert not uses, \
+                f"{path.relative_to(REPO)}:{uses[0].lineno} uses the import path (only bootstrap.install may)"
 
 
-# What decides where an import is looked for, and the calls that write it (A1 rule 1's fence, fail closed).
-PATH_STATE = frozenset({"sys.path", "sys.meta_path", "sys.path_hooks", "sys.path_importer_cache"})
-PATH_MUTATORS = ("insert", "append", "extend", "remove", "pop", "clear", "reverse", "sort", "__setitem__",
-                 "__delitem__", "__iadd__", "update", "setdefault", "popitem")
-SITE_WRITERS = frozenset({"site.addsitedir", "site.addpackage", "site.addsitepackages", "site.addusersitepackages",
-                          "site.main", "site.venv"})
+# Where an import is looked for (A1 rule 1's fence, fail closed): ANY use of these outside bootstrap.install, read
+# or written, an item, a method or the object handed on. No module of native/engine reads them anywhere else, so no
+# read-only use is allowed; one that a later package needs joins here with its reason.
+PATH_STATE = ("sys.path", "sys.meta_path", "sys.path_hooks", "sys.path_importer_cache", "sys.__dict__", "site")
 PATH_MODULES = ("sys", "site")
 
 
-def sys_path_writes(tree: ast.AST) -> list:
-    """Every node that changes where imports are looked for, through any alias ``ast_fence.Names`` resolves: a
-    mutating method call on ``sys.path``, ``sys.meta_path``, ``sys.path_hooks`` or ``sys.path_importer_cache``,
-    an assignment, augmented assignment or ``del`` of one of them or of an item or slice of one, ``site``'s
-    writers, ``setattr``/``delattr`` on ``sys``, and every form the fence cannot resolve
-    (``ast_fence.unresolvable``). Binding a name to ``sys.path`` writes nothing; what is done through it does."""
+def _path_state(origin: str) -> bool:
+    return any(origin == state or origin.startswith(state + ".") for state in PATH_STATE) or ".__path__" in origin
+
+
+def path_state_uses(tree: ast.AST) -> list:
+    """Every node that uses where imports are looked for, through any alias ``ast_fence.Names`` resolves: a load,
+    store or ``del`` of ``PATH_STATE`` (also through ``getattr``, ``vars(sys)``, ``sys.__dict__``, an
+    ``import_module``), a package's ``__path__``, ``sys`` itself handed on, ``vars``/``setattr``/``delattr`` on
+    ``sys``, an augmented assignment through an alias, and every form the fence cannot resolve
+    (``ast_fence.unresolvable``). Binding or unbinding a plain name is no use; the outermost part of a dotted
+    name is judged, so ``sys.path.insert`` counts once."""
     names = ast_fence.Names(tree)
-
-    def state(node) -> bool:
-        if names.origins(node) & PATH_STATE:
-            return True
-        return isinstance(node, ast.Subscript) and bool(names.origins(node.value) & PATH_STATE)
-
-    def written(target) -> bool:            # a plain name is rebound, never written through
-        return not isinstance(target, ast.Name) and state(target)
+    parts = {id(node.value) for node in ast.walk(tree) if isinstance(node, ast.Attribute)}
     found = []
     for node in ast.walk(tree):
-        if isinstance(node, ast.Call):
-            function = names.origins(node.func)
-            if (isinstance(node.func, ast.Attribute) and node.func.attr in PATH_MUTATORS and state(node.func.value)) \
-                    or function & SITE_WRITERS \
-                    or (function & {"setattr", "delattr"} and node.args and "sys" in names.origins(node.args[0])):
+        if isinstance(node, ast.AugAssign) and any(map(_path_state, names.origins(node.target))):
+            found.append(node)
+        elif isinstance(node, ast.Attribute) and node.attr == "__path__":
+            found.append(node)
+        elif isinstance(node, (ast.Name, ast.Attribute, ast.Subscript, ast.Call)) and id(node) not in parts \
+                and not (isinstance(node, ast.Name) and not isinstance(node.ctx, ast.Load)):
+            origins = names.origins(node)
+            function = names.origins(node.func) if isinstance(node, ast.Call) else set()
+            if any(map(_path_state, origins)) or "sys" in origins and isinstance(node, ast.Name) \
+                    or function & {"vars", "setattr", "delattr"} and node.args \
+                    and "sys" in names.origins(node.args[0]):
                 found.append(node)
-        elif isinstance(node, ast.Assign) and any(written(target) for target in node.targets):
-            found.append(node)
-        elif isinstance(node, ast.AnnAssign) and written(node.target):
-            found.append(node)
-        elif isinstance(node, ast.AugAssign) and state(node.target):
-            found.append(node)
-        elif isinstance(node, ast.Delete) and any(written(target) for target in node.targets):
-            found.append(node)
     return found + [node for node, _ in ast_fence.unresolvable(tree, names, PATH_MODULES)]
 
 
-# Each way of changing the import path, one per line, after the setup lines; the expected line numbers.
+# Each way of using the import path, one per line; the uses are line 5 (binding an alias reads ``sys.path``) and
+# lines 7-49; obtaining ``sys`` (line 6) is no use, nor are the last four.
 PATH_FORMS = """\
-import sys, site, importlib
+import sys, site, importlib, functools, operator
 import sys as s
 from sys import path, meta_path as finders
 from sys import path_hooks
@@ -175,17 +170,32 @@ sys.modules[module_name].path.append('r')
 importlib.import_module(module_name).path.append('s')
 sys.path.index('a')
 x = sys.path[:]
+insert = sys.path.insert
+pair, number = sys.path, 1
+for one in [sys.path]: one.append('t')
+(found := sys.path).append('u')
+def defaulted(target=sys.path): target.append('v')
+list.insert(sys.path, 0, 'w')
+operator.setitem(sys.path, slice(0, 0), ['x'])
+list(map(sys.path.append, ['y']))
+functools.partial(sys.path.insert, 0)('z')
+importlib.reload(site)
+handed = sys
+rclpy.__path__.append('aa')
+d = vars(sys)
+x = len(sys.path)
 path = ['not', 'the', 'path']
 sys.modules[module_name] = object()
-x = sys.modules[module_name]
+x = sys.argv
+sys.stderr.write('x')
 """
-PATH_WRITE_LINES = [*range(7, 34), 38]
+PATH_USE_LINES = [5, *range(7, 50)]
 
 
 @pytest.mark.depsfree
-def test_the_sys_path_scan_sees_every_way_to_change_it():
-    writes = sorted({node.lineno for node in sys_path_writes(ast.parse(PATH_FORMS))})
-    assert writes == PATH_WRITE_LINES, writes
+def test_the_path_scan_sees_every_use_of_the_import_path():
+    uses = sorted({node.lineno for node in path_state_uses(ast.parse(PATH_FORMS))})
+    assert uses == PATH_USE_LINES, uses
 
 
 @pytest.mark.depsfree

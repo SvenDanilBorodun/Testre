@@ -767,29 +767,43 @@ def test_killing_the_parent_ends_the_child_only_with_kill_on_close(tmp_path, kil
 FENCED_ROOTS = ("native/engine", "native/capture", "native/host", "native/sandbox")
 SPAWN_MODULE = "native/engine/edubotics_proc/spawn.py"
 # Every way the standard library starts a process (a call of one of these, through any import or alias).
-# What starts a process (A4 B1.3's fence, fail closed): the names, the families of os, multiprocessing's
-# process-making names (never its thread-backed ``dummy``), and the method names any receiver may carry.
+# What starts a process (A4 B1.3's fence, fail closed). The modules whose purpose is a process: every name of
+# them is a start, and the module itself handed on is one, but for the few that only name a constant, a type, a
+# pipe end or the children already running (each with its reason).
+START_MODULES = ("subprocess", "multiprocessing", "_winapi", "_posixsubprocess", "pty", "webbrowser",
+                 "concurrent.futures.process")
+NOT_STARTS = frozenset({
+    "subprocess.PIPE", "subprocess.DEVNULL", "subprocess.STDOUT",      # constants of a Popen call
+    "subprocess.STARTUPINFO",                                          # a structure handed to Popen
+    "subprocess.TimeoutExpired", "subprocess.CalledProcessError", "subprocess.SubprocessError",   # exceptions
+    "multiprocessing.Pipe",                     # two connected pipe ends (the control channel), no process
+    "multiprocessing.connection",               # the module of those pipe ends (its names: the prefix below)
+    "multiprocessing.active_children",          # the children already running (the robot tier ends them)
+    "_winapi.PeekNamedPipe",                    # peeks into a pipe end (the channel's Windows probe)
+})
+NOT_START_PREFIXES = ("multiprocessing.connection.",)
+# In modules with many harmless names, the starts by name: os's, asyncio's and concurrent.futures' process pool.
 START_NAMES = frozenset({
-    *(f"subprocess.{name}" for name in ("Popen", "run", "call", "check_call", "check_output", "getoutput",
-                                        "getstatusoutput")),
-    "os.system", "os.popen", "os.startfile", "pty.fork", "pty.spawn", "_winapi.CreateProcess",
-    "_posixsubprocess.fork_exec", "asyncio.create_subprocess_exec", "asyncio.create_subprocess_shell",
+    "os.system", "os.popen", "os.startfile", "asyncio.create_subprocess_exec", "asyncio.create_subprocess_shell",
     "asyncio.subprocess.create_subprocess_exec", "asyncio.subprocess.create_subprocess_shell",
-    "concurrent.futures.ProcessPoolExecutor", "concurrent.futures.process.ProcessPoolExecutor",
-    "webbrowser.open", "webbrowser.open_new", "webbrowser.open_new_tab",
+    "concurrent.futures.ProcessPoolExecutor",
 })
 START_PREFIXES = ("os.exec", "os.spawn", "os.fork", "os.posix_spawn")
-MULTIPROCESSING_STARTS = re.compile(r"^multiprocessing\.(?!dummy\b)(?:\w+\.)*(?:Process|SpawnProcess|ForkProcess|"
-                                    r"ForkServerProcess|Pool|Manager|SyncManager|BaseManager|get_context)$")
-# Win32 starts reached through ctypes (``kernel32.CreateProcessW``) and an event loop's own process starts.
-START_ATTRIBUTES = ("CreateProcess", "ShellExecute", "WinExec", "subprocess_exec", "subprocess_shell")
+# By name on any receiver: Win32's and ntdll's starts reached through ctypes (``kernel32.CreateProcessW``) and an
+# event loop's own. libc's (``fork``, ``system``, ``posix_spawn``) share their names with harmless functions
+# (``platform.system``) and stay unseen.
+START_ATTRIBUTES = ("CreateProcess", "ShellExecute", "WinExec", "NtCreateProcess", "NtCreateUserProcess",
+                    "ZwCreateProcess", "ZwCreateUserProcess", "RtlCreateUserProcess", "subprocess_exec",
+                    "subprocess_shell", "_make_subprocess_transport")
 PROCESS_MODULES = ("subprocess", "os", "multiprocessing", "pty", "asyncio", "_winapi", "_posixsubprocess",
                    "concurrent", "webbrowser")
 
 
 def _is_start(origin: str) -> bool:
-    return (origin in START_NAMES or origin.startswith(START_PREFIXES)
-            or MULTIPROCESSING_STARTS.match(origin) is not None)
+    if origin in NOT_STARTS or origin.startswith(NOT_START_PREFIXES):
+        return False
+    return (any(origin == module or origin.startswith(module + ".") for module in START_MODULES)
+            or origin in START_NAMES or origin.startswith(START_PREFIXES))
 
 
 def _annotation_nodes(tree: ast.AST) -> set:
@@ -811,37 +825,34 @@ def _annotation_nodes(tree: ast.AST) -> set:
 
 def process_starts(source: str) -> list[str]:
     """``line: name`` of every reference in ``source`` to something that starts a process - called, handed on or
-    subclassed, through any alias ``ast_fence.Names`` resolves - and of every form it cannot resolve
-    (``ast_fence.unresolvable`` over ``PROCESS_MODULES``), in source order. Annotations name types, never start
-    anything, and are skipped."""
+    subclassed (a base class is a reference too), through any alias ``ast_fence.Names`` resolves - and of every
+    form it cannot resolve (``ast_fence.unresolvable`` over ``PROCESS_MODULES``), in source order. Annotations name
+    types, never start anything, and are skipped."""
     tree = ast.parse(source)
     names = ast_fence.Names(tree)
-    skipped = _annotation_nodes(tree)
+    skipped = _annotation_nodes(tree) | {id(node.value) for node in ast.walk(tree) if isinstance(node, ast.Attribute)}
     found = []
     for node in ast.walk(tree):
-        if id(node) in skipped:
-            continue
-        if isinstance(node, (ast.Name, ast.Attribute, ast.Call)):
-            hits = sorted(origin for origin in names.origins(node) if _is_start(origin))
-            attribute = node.attr if isinstance(node, ast.Attribute) else ""
-            if isinstance(node, ast.Call) and "getattr" in names.origins(node.func) and len(node.args) > 1 \
-                    and isinstance(node.args[1], ast.Constant) and isinstance(node.args[1].value, str):
-                attribute = node.args[1].value
-            if attribute.startswith(START_ATTRIBUTES):
-                hits.append(attribute)
-            if hits:
-                found.append((node.lineno, node.col_offset, f"{node.lineno}: {hits[0]}"))
-        elif isinstance(node, ast.ClassDef):
-            bases = sorted(origin for base in node.bases for origin in names.origins(base) if _is_start(origin))
-            if bases:
-                found.append((node.lineno, node.col_offset, f"{node.lineno}: class {node.name}({bases[0]})"))
+        if id(node) in skipped or not isinstance(node, (ast.Name, ast.Attribute, ast.Subscript, ast.Call)):
+            continue                                    # the outermost part of a dotted name is judged
+        hits = sorted(origin for origin in names.origins(node) if _is_start(origin))
+        attribute = node.attr if isinstance(node, ast.Attribute) else ""
+        if isinstance(node, ast.Call) and "getattr" in names.origins(node.func) and len(node.args) > 1 \
+                and isinstance(node.args[1], ast.Constant) and isinstance(node.args[1].value, str):
+            attribute = node.args[1].value
+        if attribute.startswith(START_ATTRIBUTES):
+            hits.append(attribute)
+        if hits:
+            found.append((node.lineno, node.col_offset, f"{node.lineno}: {hits[0]}"))
     for node, form in ast_fence.unresolvable(tree, names, PROCESS_MODULES):
         found.append((node.lineno, node.col_offset, f"{node.lineno}: {form}"))
     return [text for _, _, text in sorted(set(found))]
 
 
-# Each way of starting a process, one per line; the starts are line 8 (an alias bound to one is already a
-# reference) and every line from 10 on but the last three.
+# Each way of starting a process, one per line; the starts are lines 8 and 9 (an alias bound to a start, the
+# module obtained by name: each already a reference), 10-38, 41 (multiprocessing's thread-backed dummy: no engine
+# module needs it, so it is not allowed), 43-48 (multiprocessing's and subprocess' internals, the module handed
+# on, a Queue, whose semaphores start the resource tracker), 50 and 51; lines 39, 40 and 49 name no start.
 START_FORMS = """\
 import subprocess, os, multiprocessing as mp, asyncio, importlib, pty, sys, threading, webbrowser
 import concurrent.futures
@@ -884,8 +895,18 @@ eval("subprocess.run(['x'])")
 subprocess.PIPE
 os.path.join("a", "b")
 mp.dummy.Pool()
+from multiprocessing.popen_spawn_posix import Popen as Internal
+Internal(None)
+mp.util.spawnv_passfds("x", ["x"], ())
+mp.forkserver.ensure_running()
+subprocess._fork_exec
+handed_on = subprocess
+mp.Queue()
+subprocess.PIPE, subprocess.TimeoutExpired, mp.Pipe(), mp.connection.wait([]), mp.active_children()
+asyncio.get_event_loop()._make_subprocess_transport(None, None, False, None, None, None, 0)
+ctypes.WinDLL("ntdll").NtCreateUserProcess(None)
 """
-START_FORM_LINES = [8, *range(10, 39)]
+START_FORM_LINES = [*range(8, 39), 41, *range(43, 49), 50, 51]
 
 
 @pytest.mark.depsfree

@@ -20,7 +20,9 @@ registry and the plain classes are ``depsfree``.
 
 from __future__ import annotations
 
+import array
 import ast
+import ctypes
 import hashlib
 import importlib.util
 import json
@@ -67,6 +69,16 @@ CPYTHON_TEXTS = {
     ("attributes", "set_misspelt"):
         "'JointState' object has no attribute 'positon' and no __dict__ for setting new attributes",
 }
+# An overflow CPython's array module words by the width of C long (Python/getargs.c, format "i"): the reference's
+# Linux build (LP64) converts the int and then range-checks it, a Windows build (LLP64, a 32-bit long) already fails
+# inside PyLong_AsLong. The array is built by CPython, not by rosidl, so real rclpy on Windows words it the same way.
+# path -> (type code, value): where the long is 32 bits wide the engine's text there is this interpreter's own.
+C_LONG_TEXTS = {
+    ("assignments", "SensorSnapshot.visible_apriltag_ids <- too_big", "init"): ("i", 2 ** 31),
+}
+LP64_OVERFLOW_TEXT = "signed integer is greater than maximum"
+LLP64_OVERFLOW_TEXT = "Python int too large to convert to C long"
+LONG_IS_32_BITS = ctypes.sizeof(ctypes.c_long) == 4
 # Definitions whose text moved on after the reference image was built: type key -> why (none today).
 CHANGED_SINCE_REFERENCE: dict[str, str] = {}
 # Appendix 1 A6's reference: the released 2.41.11 amd64 server image. Held here until C4-04's REFERENCE_IMAGE and
@@ -560,7 +572,32 @@ def _allowed(path, reference, engine, used) -> bool:
     if path[-1] == "text" and CPYTHON_TEXTS.get(path[:-1]) == engine:
         used.add(path[:-1])
         return True
+    if (path[-1] == "text" and path[:-1] in C_LONG_TEXTS and LONG_IS_32_BITS and reference == LP64_OVERFLOW_TEXT
+            and engine == _array_overflow_text(*C_LONG_TEXTS[path[:-1]])):
+        used.add(path[:-1])
+        return True
     return False
+
+
+def _array_overflow_text(typecode: str, value: int) -> str:
+    try:
+        array.array(typecode, [value])
+    except OverflowError as error:
+        return str(error)
+    raise AssertionError(f"array.array({typecode!r}, [{value}]) did not overflow")
+
+
+@pytest.mark.depsfree
+def test_the_c_long_texts_are_this_interpreters_own():
+    # The one platform split C_LONG_TEXTS names is CPython's, and the reference holds the LP64 side of it.
+    reference = json.loads(FIXTURE.read_text(encoding="utf-8"))["observations"]
+    for path, (typecode, value) in C_LONG_TEXTS.items():
+        observed = reference
+        for key in path:
+            observed = observed[key]
+        assert observed == {"raises": "OverflowError", "text": LP64_OVERFLOW_TEXT}, path
+        expected = LLP64_OVERFLOW_TEXT if LONG_IS_32_BITS else LP64_OVERFLOW_TEXT
+        assert _array_overflow_text(typecode, value) == expected, path
 
 
 @pytest.mark.stack
@@ -577,5 +614,7 @@ def test_r20_message_field_types_matches_the_reference():
     differences = [(path, ref, eng) for path, ref, eng in _differences(reference, engine)
                    if not _allowed(path, ref, eng, used)]
     assert not differences, "\n".join(f"{'/'.join(map(str, p))}: {r!r} != {e!r}"[:400] for p, r, e in differences[:20])
-    assert used == set(REFERENCE_ONLY_PUBLIC) | set(CPYTHON_TEXTS), "a named difference is no longer needed"
+    platform_texts = set(C_LONG_TEXTS) if LONG_IS_32_BITS else set()
+    assert used == set(REFERENCE_ONLY_PUBLIC) | set(CPYTHON_TEXTS) | platform_texts, \
+        "a named difference is no longer needed"
     assert len(engine["types"]) == len(_definition_keys())

@@ -1,0 +1,35 @@
+{
+ "case": "missing_service_client_only",
+ "image": {
+  "ref": "ghcr.io/svendanilborodun/physical-ai-server@sha256:5efe0cc2caf63bf799ab0f12595098996cadfbc6a76bc463a65295a04c64308c",
+  "id": "sha256:5efe0cc2caf63bf799ab0f12595098996cadfbc6a76bc463a65295a04c64308c",
+  "repo_digests": [
+   "ghcr.io/svendanilborodun/physical-ai-server@sha256:5efe0cc2caf63bf799ab0f12595098996cadfbc6a76bc463a65295a04c64308c"
+  ]
+ },
+ "recorded_by": "native/tests/differential/rosbridge_transcript.py --record",
+ "ros_packages": [
+  "ros-jazzy-rcl 9.2.7-1noble.20250623.171853",
+  "ros-jazzy-rclpy 7.1.4-1noble.20250623.172252",
+  "ros-jazzy-rosbridge-library 2.4.2-1noble.20260126.182733",
+  "ros-jazzy-rosbridge-server 2.4.2-1noble.20260126.202430",
+  "ros-jazzy-web-video-server 2.1.1-1noble.20260126.190945"
+ ],
+ "recorded_on": {
+  "machine": "arm64",
+  "system": "Darwin",
+  "amd64_emulated": true
+ },
+ "observation": {
+  "client_only": {
+   "after": 1.032,
+   "frame": {
+    "op": "service_response",
+    "service": "/transcript/client_only",
+    "values": "Service /transcript/client_only does not exist",
+    "result": false,
+    "id": "call-1"
+   }
+  }
+ }
+}

@@ -285,3 +285,4 @@ Every file under `.claude/rules/` loads by itself when a session reads, writes o
 | `.claude/rules/react-session-pi.md` | Tab gating, the login gate, legal links, Pi mode, port-80 nginx rules, browser storage, handover, sign-out |
 | `.claude/rules/ci-guardrails.md` | The ci.yml jobs and the deploy-workflow hardening |
 | `.claude/rules/native-engine.md` | Spec C's native engine: messages built from the IDL text, the `compat_ros` shim packages, rosbridge's JSON conversion, the compatibility runtime under rclpy's vendored scheduler, the differential proof, the robot tier and how every process is spawned |
+| `.claude/rules/native-rosbridge-mjpeg.md` | Spec C's robot-tier HTTP: the internal secret and the exclusive listener, the rosbridge 2.4.2 subset, the MJPEG source, their transcripts against the reference image |

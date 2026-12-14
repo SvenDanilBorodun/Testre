@@ -215,7 +215,8 @@
     "afd24f439ac8616a",
     "c12bc365680bb0d5",
     "5953967e6a8323c1",
-    "0e61d0592e2c4989"
+    "0e61d0592e2c4989",
+    "88acc4b3f2eb69f5"
    ]
   },
   ".claude/rules/cameras.md": {
@@ -847,7 +848,7 @@
     "d9bbdb56dc7157bf",
     "cedf05705877eed6",
     "0af2dfc40359c8b0",
-    "8ce8f84938a10cb6",
+    "063598a9581b673d",
     "4a43b83ec413c6cd",
     "69446306c4941e3e",
     "cd8699569a231cad",
@@ -856,12 +857,56 @@
     "316e3f27c57a68a7",
     "3478a839e7340127",
     "08a2f0de0104c431",
-    "aa1fda51d5cc80f6",
-    "8564a6ac10f71712",
-    "85061a36aae99aee",
+    "972bd6c39eeae9b5",
+    "ad102a32fec73347",
+    "9fe734b4e266d2a2",
     "ca3cc4cbaa946222",
     "97027acb4cc2396d",
     "2d6a23def3ce9c83"
+   ]
+  },
+  ".claude/rules/native-rosbridge-mjpeg.md": {
+   "paths": [
+    "native/engine/edubotics_robot/rosbridge.py",
+    "native/engine/edubotics_robot/mjpeg.py",
+    "native/engine/edubotics_robot/internal_http.py",
+    "native/engine/edubotics_proc/net.py",
+    "native/tests/test_rosbridge_subset.py",
+    "native/tests/test_mjpeg_source.py",
+    "native/tests/test_exclusive_listener.py",
+    "native/tests/differential/rosbridge_transcript.py",
+    "native/tests/fixtures/rosbridge_reference/**",
+    "native/tests/characterisation/**",
+    "native/tests/js/**"
+   ],
+   "mentions": [
+    "native/engine/edubotics_runtime/bus.py",
+    "native/engine/edubotics_robot/bootstrap.py",
+    "native/tests/test_bootstrap_order.py",
+    "native/tests/test_robot_tier_boot.py",
+    "native/engine/edubotics_runtime/qos.py",
+    "native/engine/edubotics_idl/convert.py",
+    "native/tests/differential/scenarios/r09b_latched_replay.py",
+    "physical_ai_tools/physical_ai_manager/src/utils/mjpegStream.js",
+    "physical_ai_tools/physical_ai_manager/src/hooks/useMjpegStream.js"
+   ],
+   "lines": [
+    "4822b7188f4fc9a8",
+    "4a42163522a168b2",
+    "549921a643ec1338",
+    "aa044bd0f53aea0f",
+    "b01388ba1ff1475c",
+    "1809d36734c52cb0",
+    "843fde70ef61d56b",
+    "1e5d68df58f498e6",
+    "f379308594378d26",
+    "613e36361d3e75e4",
+    "a93f751b9a99c3d7",
+    "414273d12333070b",
+    "83a60a60545571c2",
+    "7c85f58dfebd6489",
+    "5ac5f2c574f8a435",
+    "e893d3d9990b21b9"
    ]
   },
   ".claude/rules/orange-pi-agent.md": {
@@ -2909,6 +2954,15 @@
    "reason": "C4-05 Windows leg: the line-end rule; a venv from a ._pth base is inert",
    "changes": [
     ".claude/rules/native-engine.md: 1 line(s) removed or changed, 2 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "C4-06: the robot tier's internal HTTP server, the rosbridge 2.4.2 subset and the MJPEG source get their own rule (native-rosbridge-mjpeg.md, indexed); native-engine.md states the bus's participants and receives_history rule, the ready event's internal_port, the secret refusal and the multipart CRLF exception",
+   "changes": [
+    ".claude/rules/native-engine.md: 4 line(s) removed or changed, 4 added or changed (see git diff)",
+    ".claude/rules/native-rosbridge-mjpeg.md: new file",
+    "CLAUDE.md: 0 line(s) removed or changed, 1 added or changed (see git diff)"
    ]
   }
  ]

@@ -1,0 +1,166 @@
+{
+ "case": "t01_idle_connect",
+ "image": {
+  "ref": "ghcr.io/svendanilborodun/physical-ai-server@sha256:5efe0cc2caf63bf799ab0f12595098996cadfbc6a76bc463a65295a04c64308c",
+  "id": "sha256:5efe0cc2caf63bf799ab0f12595098996cadfbc6a76bc463a65295a04c64308c",
+  "repo_digests": [
+   "ghcr.io/svendanilborodun/physical-ai-server@sha256:5efe0cc2caf63bf799ab0f12595098996cadfbc6a76bc463a65295a04c64308c"
+  ]
+ },
+ "recorded_by": "native/tests/characterisation/transcripts.py --record",
+ "ros_packages": [
+  "ros-jazzy-rcl 9.2.7-1noble.20250623.171853",
+  "ros-jazzy-rclpy 7.1.4-1noble.20250623.172252",
+  "ros-jazzy-rosbridge-library 2.4.2-1noble.20260126.182733",
+  "ros-jazzy-rosbridge-server 2.4.2-1noble.20260126.202430",
+  "ros-jazzy-web-video-server 2.1.1-1noble.20260126.190945"
+ ],
+ "recorded_on": {
+  "machine": "arm64",
+  "system": "Darwin",
+  "amd64_emulated": true
+ },
+ "observation": {
+  "beats": [
+   0.973,
+   1.972,
+   2.972,
+   3.972,
+   4.972,
+   5.971,
+   6.974,
+   7.971,
+   8.975
+  ],
+  "ticks": [
+   {
+    "t": 3.975,
+    "robot_type": "v1_studio",
+    "robot_profile": "v1_studio",
+    "phase": 0,
+    "capabilities": [
+     "arm_joints",
+     "camera_roles",
+     "cloud_inference",
+     "code_languages",
+     "display_de",
+     "editable",
+     "gripper_closed_rad",
+     "gripper_open_rad",
+     "has_leader",
+     "help_de",
+     "inferable",
+     "joint_names",
+     "reach_inner_m",
+     "reach_outer_m",
+     "reach_sector_deg",
+     "recordable",
+     "roboter_studio",
+     "sim_close_threshold_rad",
+     "tool_tip_tracks_gripper",
+     "trainable",
+     "urdf_asset_id"
+    ]
+   },
+   {
+    "t": 7.973,
+    "robot_type": "v1_studio",
+    "robot_profile": "v1_studio",
+    "phase": 0,
+    "capabilities": [
+     "arm_joints",
+     "camera_roles",
+     "cloud_inference",
+     "code_languages",
+     "display_de",
+     "editable",
+     "gripper_closed_rad",
+     "gripper_open_rad",
+     "has_leader",
+     "help_de",
+     "inferable",
+     "joint_names",
+     "reach_inner_m",
+     "reach_outer_m",
+     "reach_sector_deg",
+     "recordable",
+     "roboter_studio",
+     "sim_close_threshold_rad",
+     "tool_tip_tracks_gripper",
+     "trainable",
+     "urdf_asset_id"
+    ]
+   }
+  ],
+  "latched": {
+   "/edubotics/signal_status": {
+    "after": 0.017,
+    "keys": [
+     "disk",
+     "ingest",
+     "recording",
+     "seq",
+     "sources",
+     "uptime_s",
+     "v"
+    ]
+   },
+   "/edubotics/hf_token_state": {
+    "after": 0.017,
+    "keys": [
+     "accepts",
+     "busy",
+     "fp",
+     "present",
+     "seq",
+     "v"
+    ]
+   },
+   "/edubotics/cloud_inference_state": {
+    "after": 0.015,
+    "keys": [
+     "active",
+     "end_text_de",
+     "ends_in_s",
+     "gpu_ms_p50",
+     "hold_s",
+     "phase",
+     "plan_age_ms",
+     "rtt_ms_p50",
+     "seq",
+     "stale_camera",
+     "v"
+    ]
+   },
+   "/edubotics/calibration_state": {
+    "after": 0.015,
+    "keys": [
+     "arm_check",
+     "camera",
+     "code",
+     "droop_warning",
+     "fixture",
+     "handheld",
+     "mat_check",
+     "message_de",
+     "notes",
+     "quality",
+     "skip",
+     "state",
+     "v"
+    ]
+   },
+   "/edubotics/daten_state": {
+    "after": 0.027,
+    "keys": [
+     "busy",
+     "jobs",
+     "seq",
+     "transfer",
+     "v"
+    ]
+   }
+  },
+  "late_task_status_within_0_5s": 0
+ }
+}

@@ -357,6 +357,29 @@ def test_not_recording_answer():
     assert (r.success, r.message) == (False, 'Not currently recording')
 
 
+def test_start_inference_starts_nothing():
+    # Spec C, C4-02: local inference is gone, the command claims no arm and only meets the
+    # not-recording answer (the cloud run starts through /edubotics/cloud_inference/start).
+    node = _Node(dm=_DM())
+    r = _call(node, _request(_Req.START_INFERENCE, task_type='inference'))
+    assert (r.success, r.message) == (False, 'Not currently recording')
+    assert node._mode_lock.entered == 0 and node.on_inference is False and node.init_calls == []
+
+
+@pytest.mark.parametrize('recording,inferring', [(True, False), (False, True)])
+def test_start_inference_during_a_run_answers_nothing_and_changes_nothing(recording, inferring):
+    # During a recording or a cloud run the command passes the not-recording check, takes the
+    # recorder lock and matches no branch: the response keeps its defaults (a ROS response's
+    # are success=False and ''), and nothing is claimed, started or recorded.
+    dm = _DM()
+    node = _Node(recording=recording, inferring=inferring, dm=dm)
+    response = types.SimpleNamespace(success=None, message=None)
+    r = types.MethodType(_CALLBACK, node)(_request(_Req.START_INFERENCE, task_type='inference'), response)
+    assert (r.success, r.message) == (None, None)
+    assert (node.on_recording, node.on_inference) == (recording, inferring)
+    assert node._mode_lock.entered == 0 and node.init_calls == [] and dm.calls == []
+
+
 def test_outer_except_is_german_without_the_exception_text():
     node = _Node(recording=True, dm=_DM(raise_on='record_finish'))
     r = _call(node, _request(_Req.FINISH))

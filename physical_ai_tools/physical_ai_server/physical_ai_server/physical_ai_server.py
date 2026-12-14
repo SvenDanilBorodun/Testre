@@ -24,13 +24,11 @@ import json
 import logging
 import math
 import os
-from pathlib import Path
 import re
 import secrets
 import signal
 import threading
 import time
-import traceback
 from typing import Optional
 
 
@@ -87,7 +85,6 @@ from physical_ai_interfaces.msg import (
     HFOperationStatus,
     SensorSnapshot,
     TaskStatus,
-    TrainingStatus,
     WorkflowStatus,
 )
 from physical_ai_interfaces.srv import (
@@ -99,12 +96,9 @@ from physical_ai_interfaces.srv import (
     GetModelWeightList,
     GetObjectCatalog,
     GetPolicyList,
-    GetSavedPolicyList,
-    GetTrainingInfo,
     GetUserList,
     MarkDestination,
     SendCommand,
-    SendTrainingCommand,
     SetHFUser,
     StartCalibration,
     StartCloudInference,
@@ -134,7 +128,6 @@ from physical_ai_server.data_processing import recording_shutdown
 from physical_ai_server.data_processing.data_manager import DataManager, SYNC_UNCHECKED
 from physical_ai_server.data_processing.hf_api_worker import HfApiWorker
 from physical_ai_server.inference import cloud_client, cloud_contract, cloud_protocol, cloud_schedule, cloud_texts_de
-from physical_ai_server.inference.inference_manager import InferenceManager
 from physical_ai_server.safety.collision_monitor import CollisionMonitorMixin
 from physical_ai_server.timer.timer_manager import TimerManager
 from physical_ai_server.training.training_manager import TrainingManager
@@ -293,9 +286,8 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
     PUB_QOS_SIZE = 10
 
     # Audit fix 6 — cap the one-shot stale-session notice poll so its 5 s timer
-    # can't run forever on a node that no browser ever attaches to (mirrors the
-    # Communicator rosbag-probe bounded-attempts pattern). 60 × 5 s = 5 min is
-    # ample for a student to open the browser after a crashed recording.
+    # can't run forever on a node that no browser ever attaches to. 60 × 5 s =
+    # 5 min is ample for a student to open the browser after a crashed recording.
     _STALE_NOTICE_POLL_MAX_ATTEMPTS = 60
 
     # Wire int for the policy-loading phase. getattr fallback mirrors the
@@ -314,11 +306,6 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
     SENSOR_FAIL_LIMIT = 3
     SENSOR_FAIL_WINDOW_S = 10.0
     SENSOR_EXIT_CODE = 70
-
-    class RosbagNotReadyException(Exception):
-        """Exception raised when rosbag recording cannot start yet."""
-
-        pass
 
     def __init__(self):
         super().__init__('physical_ai_server')
@@ -339,10 +326,6 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
         # / record(start) / (transiently) jog+replay; closed by hand_guide(false)
         # / record(cancel).
         self.on_manual = False
-        # True while the eager background policy load (START_INFERENCE ->
-        # _eager_load_policy thread) is in flight; the inference FPS timer
-        # skips its tick and re-publishes INFERENCE_LOADING instead.
-        self._inference_policy_loading = False
         # Audit O1: last detection list emitted by the workflow runtime,
         # consumed by _sensor_snapshot_timer_callback to populate the
         # React Sensoren tab. The list is whatever the most recent
@@ -610,8 +593,6 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
         except Exception as e:  # noqa: BLE001
             self.get_logger().error(f'home glide state not started: {e!r}')
 
-        self.previous_data_manager_status = None
-
         self.goal_repo_id = None
 
         # Roboter Studio simulator: bring the sim-only /sim/joint_states publisher
@@ -767,7 +748,7 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
             self.get_logger().error(
                 f'[FEHLER] Roboterprofil-Initialisierung fehlgeschlagen: {e}')
             # init_ros_params assigns self.communicator MID-function; a raise
-            # AFTER that (stale-session block, InferenceManager()) would leave a
+            # AFTER that (the stale-session block) would leave a
             # half-initialized non-None communicator that every
             # `if self.communicator is None` guard wrongly reads as "ready".
             # Tear it down so the degraded state is unambiguous, then arm the
@@ -840,7 +821,7 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
         """Cancel + destroy the stale-session notice poll timer (audit fix 6).
 
         Idempotent; never raises. cancel() alone leaves the timer registered on
-        the executor — pair it with destroy_timer (the rosbag-probe pattern).
+        the executor — pair it with destroy_timer.
         Called from the poll itself (publish success / attempts exhausted) and
         from the degraded-boot teardown.
         """
@@ -919,8 +900,8 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
 
     def _cancel_reinit_timer(self):
         """Cancel + destroy the re-init retry timer (audit fix 1). Idempotent;
-        never raises. Mirrors the Communicator rosbag-probe teardown — cancel()
-        alone leaves the timer registered on the executor."""
+        never raises. cancel() alone leaves the timer registered on the
+        executor."""
         timer = getattr(self, '_reinit_timer', None)
         if timer is None:
             return
@@ -1119,11 +1100,10 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
         # Liveness heartbeat is node-owned now (see _init_ros_publisher),
         # independent of the boot-time data-pipeline bring-up.
         self.training_timer: Optional[TimerManager] = None
-        self.inference_manager: Optional[InferenceManager] = None
         # EduBotics v2.5.0: on-device training removed; Modal Cloud handles training.
         # The TrainingManager class is kept only as a holder for two static helpers
-        # (get_weight_save_root_path, get_available_list) used by inference-side
-        # callbacks. There is no instance.
+        # (get_weight_save_root_path, get_available_list) used by the Training
+        # page's list callbacks. There is no instance.
         self.training_manager = None
         # Workflow runtime is lazily constructed.
         self.workflow_manager = None
@@ -1163,12 +1143,6 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
 
     def _init_ros_publisher(self):
         self.get_logger().info('Initializing ROS publishers...')
-        pub_qos_size = 100
-        self.training_status_publisher = self.create_publisher(
-            TrainingStatus,
-            '/training/status',
-            pub_qos_size
-        )
         # Roboter Studio publishes per-block phase + log strip on this
         # topic. Depth 50 is a generous buffer for the log messages a
         # student workflow produces while still bounded.
@@ -1322,8 +1296,8 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
         FOUR ways so it can never fight a live task, the INFERENCE_LOADING window,
         or the collision watchdog:
           1. communicator must be wired (degraded boot -> no tick);
-          2. no active mode (on_inference is claimed BEFORE the ~10-30 s eager
-             policy load, so this covers the silent INFERENCE_LOADING window);
+          2. no active mode (on_inference is claimed BEFORE a cloud run connects
+             and its model loads, so this covers the silent INFERENCE_LOADING window);
           3. no active collision (else READY would flicker against the 5 Hz
              COLLISION watchdog re-assert);
           4. >= 3 s since the last /task/status publish (covers the one-shot
@@ -1370,9 +1344,6 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
             ('/task/command', SendCommand, self.user_interaction_callback),
             ('/register_hf_user', SetHFUser, self.set_hf_user_callback, self._hf_cb_group),
             ('/get_registered_hf_user', GetHFUser, self.get_hf_user_callback, self._hf_cb_group),
-            ('/get_policy_list', GetPolicyList, self.get_policy_list_callback),
-            ('/get_saved_policies', GetSavedPolicyList, self.get_saved_policies_callback),
-            ('/training/command', SendTrainingCommand, self.user_training_interaction_callback),
             ('/training/get_available_policy', GetPolicyList, self.get_available_list_callback),
             ('/training/get_user_list', GetUserList, self.get_user_list_callback),
             ('/training/get_dataset_list', GetDatasetList, self.get_dataset_list_callback),
@@ -1382,7 +1353,6 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
                 self.get_model_weight_list_callback
             ),
             ('/huggingface/control', ControlHfServer, self.control_hf_server_callback),
-            ('/training/get_training_info', GetTrainingInfo, self.get_training_info_callback),
             ('/calibration/start', StartCalibration, self.calibration_start_callback),
             (
                 '/calibration/cancel',
@@ -1495,7 +1465,6 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
     def _setup_timer_callbacks(self):
         self.timer_callback_dict = {
             'collection': self._data_collection_timer_callback,
-            'inference': self._inference_timer_callback
         }
 
     def init_ros_params(self, robot_type):
@@ -1505,7 +1474,6 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
             'joint_topic_list',
             'observation_list',
             'joint_list',
-            'rosbag_extra_topic_list',
         ]
 
         # Declare parameters
@@ -1578,9 +1546,9 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
         # So POLL every 5 s and publish ONCE the instant a React client subscribes
         # (rosbridge creates the ROS-side subscription on connect; the publisher's
         # subscription count goes > 0), then cancel. Audit fix 6: the poll is
-        # BOUNDED (_STALE_NOTICE_POLL_MAX_ATTEMPTS, mirroring the Communicator
-        # rosbag-probe pattern) and the timer is cancel()ed AND destroy_timer()ed
-        # — cancel() alone leaves it registered on the executor forever.
+        # BOUNDED (_STALE_NOTICE_POLL_MAX_ATTEMPTS) and the timer is cancel()ed
+        # AND destroy_timer()ed — cancel() alone leaves it registered on the
+        # executor forever.
         if not getattr(self, '_stale_session_notice_done', False):
             self._stale_session_notice_done = True
             names = self._interrupted_session_names()
@@ -1591,20 +1559,8 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
                 self._stale_notice_timer = self.create_timer(
                     5.0, self._stale_session_poll)
 
-        self.inference_manager = InferenceManager()
         self.get_logger().info(
             f'ROS parameters initialized successfully for robot type: {robot_type}')
-
-    def get_training_status(self):
-        """Stub — on-device training is gone (v2.5.0). Status is reported via
-        the Web UI for cloud trainings; this ROS topic publishes an empty
-        status so legacy listeners don't crash on missing field."""
-        msg = TrainingStatus()
-        msg.current_step = 0
-        msg.current_loss = float('nan')
-        msg.is_training = False
-        msg.error = ''
-        return msg
 
     def init_robot_control_parameters_from_user_task(
             self,
@@ -1975,81 +1931,6 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
             response.message = 'Hugging-Face-Benutzer konnte nicht gelesen werden.'
 
         return response
-
-    def handle_rosbag_recording(self):
-        try:
-            current = self.data_manager.get_status()
-            previous = self.previous_data_manager_status
-
-            # Early return if no status change
-            if current == previous:
-                return
-
-            handlers = {
-                ('*', 'warmup'): self._handle_warmup_transition,
-                ('*', 'run'): self._handle_run_transition,
-                ('run', 'save'): self._handle_save_transition,
-                ('run', 'stop'): self._handle_stop_transition,
-                ('*', 'finish'): self._handle_finish_transition,
-                ('run', 'reset'): self._handle_reset_transition,
-            }
-
-            # Try exact match first, then wildcard match
-            handler = handlers.get((previous, current)) or handlers.get(('*', current))
-
-            if handler:
-                handler(previous)
-
-            self.previous_data_manager_status = current
-
-        except PhysicalAIServer.RosbagNotReadyException as e:
-            # Expected condition: rosbag not ready yet
-            self.get_logger().warn(str(e))
-        except Exception as e:
-            error_msg = f'Error in rosbag recording: {str(e)}'
-            self.get_logger().error(traceback.format_exc())
-            self.get_logger().error(error_msg)
-
-    def _handle_warmup_transition(self, previous_status: str):
-        self.get_logger().info('Preparing rosbag recording, '
-                               f'previous status: {previous_status}')
-
-        rosbag_topics = self.communicator.get_all_topics()
-        self.communicator.prepare_rosbag(topics=rosbag_topics)
-
-    def _handle_run_transition(self, previous_status: str):
-        self.get_logger().info('Starting rosbag recording, '
-                               f'previous status: {previous_status}')
-
-        rosbag_path = self.data_manager.get_save_rosbag_path()
-
-        if rosbag_path is None:
-            raise PhysicalAIServer.RosbagNotReadyException(
-                'Episode buffer not initialized yet, '
-                'rosbag recording will start shortly')
-
-        self.communicator.start_rosbag(rosbag_uri=rosbag_path)
-
-    def _handle_save_transition(self, previous_status: str):
-        self.get_logger().info('Stopping rosbag recording(save), '
-                               f'previous status: {previous_status}')
-        self.communicator.stop_rosbag()
-
-    def _handle_stop_transition(self, previous_status: str):
-        self.get_logger().info('Stopping rosbag recording(stop), '
-                               f'previous status: {previous_status}')
-        self.communicator.stop_rosbag()
-
-    def _handle_finish_transition(self, previous_status: str):
-        self.get_logger().info('Finishing rosbag recording, '
-                               f'previous status: {previous_status}')
-        self.communicator.finish_rosbag()
-
-    def _handle_reset_transition(self, previous_status: str):
-        self.get_logger().info(
-                'Stopping rosbag recording and delete recorded bag, '
-                f'previous status: {previous_status}')
-        self.communicator.stop_and_delete_rosbag()
 
     # ── The record tick (Aufnahme 2.0; round 5 below) ─────────────────────────
 
@@ -2444,11 +2325,6 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
                     self.get_logger().warning(
                         f'Recording ended: {kind} {name!r} sent nothing since the resume')
             elif not finishing:
-                if self.communicator.joystick_state['updated']:
-                    self.handle_joystick_trigger(
-                        joystick_mode=self.communicator.joystick_state['mode'])
-                    self.communicator.joystick_state['updated'] = False
-
                 # Aufnahme 2.0 — end the session before the disk fills (1 Hz).
                 self._check_recording_disk_floor()
 
@@ -2504,9 +2380,6 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
         if not self._publish_record_status(current_status, gen):
             return
 
-        if data_manager.should_record_rosbag2():
-            self.handle_rosbag_recording()
-
         if record_completed:
             self.get_logger().info('Recording completed')
             current_status.phase = TaskStatus.READY
@@ -2553,140 +2426,6 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
         except Exception as e:  # noqa: BLE001 — a disk probe must never stop a tick
             self.get_logger().warning(f'disk floor check failed: {e}')
 
-    def _eager_load_policy(self):
-        """Background policy load kicked by START_INFERENCE.
-
-        Plain daemon thread on purpose: load_policy() is pure torch/file
-        I/O (no rclpy calls inside), so it needs no executor thread — and
-        must not occupy one for 10-30 s. The FPS timer skips its tick while
-        ``_inference_policy_loading`` is set; because the flag clears only
-        AFTER the failure teardown below, the timer's lazy-load fallback and
-        predict() can never race a failed/half-loaded policy.
-        """
-        try:
-            ok = self.inference_manager.load_policy()
-        except Exception as e:  # defensive — load_policy logs its own errors
-            self.get_logger().error(f'Eager policy load crashed: {e}')
-            ok = False
-        # Teardown-before-flag-clear: while the flag is set the timer keeps
-        # skipping ticks, so this teardown cannot race the lazy-load fallback
-        # or a predict() against a half-loaded policy (load_policy may set
-        # self.policy and then fail building the processors). The finally
-        # guarantees the flag ALWAYS clears — a teardown exception must not
-        # freeze the loading UI forever.
-        try:
-            if not ok and self.on_inference:
-                self.get_logger().error('Eager policy load failed')
-                current_status = self.data_manager.get_current_record_status()
-                current_status.phase = TaskStatus.READY
-                # A refusal with its own German reason (S17: the processor allowlist) is shown
-                # as is; every other failure keeps the generic sentence.
-                current_status.error = self.inference_manager.last_load_error or (
-                    'Das Modell konnte nicht geladen werden. Bitte Modellpfad '
-                    'prüfen und erneut versuchen.'
-                )
-                self.on_inference = False
-                self.on_recording = False
-                self.communicator.publish_status(status=current_status)
-                self.inference_manager.clear_policy()
-                self.timer_manager.stop(timer_name=self.operation_mode)
-        finally:
-            self._inference_policy_loading = False
-
-    def _inference_timer_callback(self):
-        if self._inference_policy_loading:
-            # Eager load still in flight — keep the React side on the
-            # German "Modell wird geladen…" state instead of silently
-            # waiting on the lazy load with a stale phase.
-            current_status = self.data_manager.get_current_record_status()
-            current_status.phase = self.PHASE_INFERENCE_LOADING
-            self.communicator.publish_status(status=current_status)
-            return
-
-        # D19: FINISH/STOP cleared on_inference — tear down BEFORE waiting for robot data.
-        # This check used to sit after the camera/follower gates, so a FINISH with silent
-        # cameras returned at 'Waiting for camera data...' on every tick and never ended.
-        if not self.on_inference:
-            self.get_logger().info('Inference mode is not active')
-            current_status = self.data_manager.get_current_record_status()
-            current_status.phase = TaskStatus.READY
-            self.communicator.publish_status(status=current_status)
-            self.inference_manager.clear_policy()
-            self.timer_manager.stop(timer_name=self.operation_mode)
-            return
-
-        error_msg = ''
-        current_status = TaskStatus()
-        camera_msgs, follower_msgs, _ = self.communicator.get_latest_data()
-        if (camera_msgs is None or
-                len(camera_msgs) != len(self.params['camera_topic_list'])):
-            self.get_logger().info('Waiting for camera data...')
-            return
-        elif follower_msgs is None:
-            self.get_logger().info('Waiting for follower data...')
-            return
-
-        try:
-            camera_data, follower_data, _ = self.data_manager.convert_msgs_to_raw_datas(
-                camera_msgs,
-                follower_msgs,
-                self.total_joint_order)
-        except Exception as e:
-            error_msg = (
-                f'Failed to convert messages ({str(e)}). '
-                f'Please check the robot type again!'
-            )
-            self.on_inference = False
-            current_status.phase = TaskStatus.READY
-            current_status.error = error_msg
-            self.communicator.publish_status(status=current_status)
-            self.inference_manager.clear_policy()
-            self.timer_manager.stop(timer_name=self.operation_mode)
-            return
-
-        if self.inference_manager.policy is None:
-            if not self.inference_manager.load_policy():
-                self.get_logger().error('Failed to load policy')
-                return
-
-        try:
-            action = self.inference_manager.predict(
-                images=camera_data,
-                state=follower_data,
-                task_instruction=self.task_instruction[0]
-            )
-
-            self.get_logger().info(
-                f'Action data: {action}')
-
-            # predict() answers one action and no next row, so it goes alone at
-            # time 0 (F9; the cloud tick sends the plan's next row with it).
-            action_pub_msgs = self.data_manager.data_converter.tensor_array2joint_msgs(
-                action,
-                self.joint_topic_types,
-                self.joint_order
-            )
-
-            self.communicator.publish_action(
-                joint_msg_datas=action_pub_msgs
-            )
-            current_status = self.data_manager.get_current_record_status()
-            current_status.phase = TaskStatus.INFERENCING
-            self.communicator.publish_status(status=current_status)
-
-        except Exception as e:
-            self.get_logger().error(f'Inference failed, please check : {str(e)}')
-            error_msg = f'Inference failed, please check : {str(e)}'
-            self.on_recording = False
-            self.on_inference = False
-            current_status = self.data_manager.get_current_record_status()
-            current_status.phase = TaskStatus.READY
-            current_status.error = error_msg
-            self.communicator.publish_status(status=current_status)
-            self.inference_manager.clear_policy()
-            self.timer_manager.stop(timer_name=self.operation_mode)
-            return
-
     def _available_camera_names(self):
         """The configured camera names (``name`` of every ``name:/topic`` entry): the keys the
         inference pipeline keys its image dict on (communicator.camera_topics)."""
@@ -2695,10 +2434,11 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
     def _preflight_contract(self, summary, task_info, available_cams):
         """(sentence_de, log_line) of the first refused check, or None.
 
-        Shared by START_INFERENCE and the Cloud-Inferenz start (spec §5.4); the sentences are
-        HEAD's, byte for byte. ``summary`` is ``InferenceManager.read_policy_summary``'s dict
-        (or the cloud's ready.policy in that shape); None runs only the two summary-free
-        checks (fps <= 0, record_inference_mode) — the cloud start, before ``ready`` exists.
+        The Cloud-Inferenz pre-flight (spec §5.4); the sentences are those of the local start
+        that spec C's C4-02 removed, byte for byte. ``summary`` is the cloud's ready.policy
+        (``expected_cameras``, ``requires_task``, ``trained_fps``); None runs only the two
+        summary-free checks (fps <= 0, record_inference_mode) — the cloud start, before
+        ``ready`` exists.
         """
         if summary is not None:
             expected_cams = set(summary['expected_cameras'])
@@ -2712,9 +2452,9 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
                         '„Aufgabenanweisung" ausfüllen und erneut starten.',
                         'Pre-flight: language-conditioned policy started '
                         'without a task instruction')
-            # The camera contract: predict() would tear the run down
-            # mid-flight with a RuntimeError when one is missing. Reject
-            # HERE, before any timer starts, naming both sides.
+            # The camera contract: a camera the model was trained on that
+            # this robot lacks would end the run mid-flight. Reject it here,
+            # naming both sides.
             missing_cams = expected_cams - available_cams
             if missing_cams:
                 return (f'Dieses Modell erwartet die Kamera(s) '
@@ -2768,10 +2508,11 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
     # The robot runs a trained model on a cloud GPU: it sends one observation per HTTPS request
     # (cloud_client, its own thread) and executes the returned action chunks through the pure
     # schedule (cloud_schedule) on the 'inference' timer, publishing every action through the SAME
-    # tensor_array2joint_msgs + publish_action as local inference (Rule §2: same rail, nothing
-    # added). on_inference stays True for the run, so the teleop collision e-stop stays OFF exactly
-    # as for local inference. The owner-decided differences: hold (publish nothing) on an empty
-    # queue, end after 15 s without a plan, end on a non-finite or malformed chunk (never clamped),
+    # tensor_array2joint_msgs + publish_action local inference used until spec C's C4-02 (Rule §2:
+    # same rail, nothing added). on_inference stays True for the run, so the teleop collision
+    # e-stop stays OFF as for every inference run. The owner-decided differences: hold (publish
+    # nothing) on an empty queue, end after 15 s without a plan, end on a non-finite or malformed
+    # chunk (never clamped),
     # the blind cap of 50, ceilings a server value cannot widen — and a live leader refuses the
     # start and ends the run (D23, the HIGH-6 rule Roboter Studio follows). Neither token is ever
     # stored outside the client, logged, or copied into TaskInfo/TaskStatus.
@@ -2827,8 +2568,8 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
                 'fps': float(task_info.fps)}
 
     def start_cloud_inference_callback(self, request, response):
-        """/edubotics/cloud_inference/start (StartCloudInference). Claims the arm like
-        START_INFERENCE, refuses a live leader, runs the summary-free pre-flight, then starts the
+        """/edubotics/cloud_inference/start (StartCloudInference). Claims the arm as mode
+        'inference', refuses a live leader, runs the summary-free pre-flight, then starts the
         cloud client and drives the 'inference' timer with the cloud tick."""
         if self.communicator is None:
             response.success = False
@@ -2852,7 +2593,7 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
             response.success = False
             response.message = cloud_texts_de.BAD_SESSION_DE                # neither value echoed
             return response
-        # F1 — the atomic claim, exactly like START_INFERENCE.
+        # F1 — the atomic claim: the check and the flag under _mode_lock.
         with self._mode_lock:
             ok, msg = self._assert_no_other_active('inference')
             if not ok:
@@ -3019,7 +2760,7 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
                 self._end_inference(refusal, end_reason='robot_error')
                 return
             run.client.offer(frame, r.ticket.seq, r.ticket.obs_e)
-        if r.action is not None:  # the SAME publish path as local inference (Rule §2)
+        if r.action is not None:  # the publish path every inference run took (Rule §2)
             # F9: with the plan's row for the next timestep, one frame later (None at the end
             # of the queue: the row goes alone). A hold publishes nothing, as before.
             msgs = self.data_manager.data_converter.tensor_array2joint_msgs(
@@ -3046,7 +2787,7 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
 
     def _cloud_preflight(self, run, ready):
         """The ready.policy against this robot -> a German sentence, or None. The camera, task
-        and fps checks are START_INFERENCE's own (_preflight_contract), byte for byte."""
+        and fps checks are _preflight_contract's."""
         policy, limits = ready
         if policy.get('type') != 'act':
             return cloud_texts_de.MODEL_TYPE_DE
@@ -3075,7 +2816,7 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
         if not run.extra_cameras_warned:
             extra = [n for n in camera_msgs if n not in expected]
             if extra:
-                run.extra_cameras_warned = True      # once per run, InferenceManager's wording
+                run.extra_cameras_warned = True      # once per run
                 print(f'[WARNUNG] Zusätzliche Kameras werden ignoriert: '
                       f'{extra}, Modell erwartet nur {expected}.', flush=True)
         now = time.monotonic()
@@ -3094,7 +2835,7 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
             if len(data) > cloud_protocol.MAX_JPEG_BYTES:
                 return None, cloud_texts_de.image_too_big_de(name)
             cams[name] = data
-            # Stale camera: warn only (local inference's rule), from the header stamp alone.
+            # Stale camera: warn only (the removed local inference's rule), from the stamp alone.
             # Every frozen camera is named in the log, each at most every 5 s on its own
             # throttle, so a second frozen camera is never swallowed by the first one's.
             stamp = getattr(getattr(msg, 'header', None), 'stamp', None)
@@ -3134,7 +2875,7 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
     def _end_inference(self, reason_de='', end_reason='robot_stop', publish=True) -> bool:
         """The ONE cloud teardown, idempotent; True when it ended a run. ``end_reason`` is the bye
         reason (robot_stop | robot_error | stall); None = the server ended it (no bye). Every step
-        is guarded on its own: a teardown always finishes. Not used by local inference."""
+        is guarded on its own: a teardown always finishes."""
         with self._cloud_end_lock:
             run = self._cloud_run
             self._cloud_run = None
@@ -3243,24 +2984,6 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
         except Exception:  # noqa: BLE001 — shutdown must go on
             pass
 
-    def user_training_interaction_callback(self, request, response):
-        """Cloud-only stub (EduBotics v2.5.0).
-
-        On-device training was removed because all classroom training runs on
-        Modal cloud workers. Returns success=False with a German operator-
-        facing message so the React UI surfaces a clear error if a legacy
-        client still calls this service.
-
-        SendTrainingCommand.Request.START and .FINISH both reject with the
-        same message — the React UI's "Training starten" / "Training stoppen"
-        buttons should be disabled / re-pointed at the Cloud Web UI.
-        """
-        response.success = False
-        response.message = (
-            'Training läuft nur in der Cloud — bitte Web-UI nutzen.'
-        )
-        return response
-
     def _record_command_lock(self):
         """The recorder lock for one /task/command record transition (O6): the
         DataManager's bounded try_locked(COMMAND_LOCK_TIMEOUT_S), yielding False
@@ -3288,10 +3011,9 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
     def user_interaction_callback(self, request, response):
         # Audit fix 2 — degraded-boot guard (same pattern as the jog/capture-pose
         # guards): with communicator=None, START_RECORD would reach
-        # communicator.clear_latest_data and START_INFERENCE
-        # get_publisher_msg_types, and the outer catch would return an ENGLISH
-        # 'Error in user interaction: NoneType…' to the student. Refuse in
-        # German up front instead.
+        # communicator.clear_latest_data, and the outer catch would return an
+        # ENGLISH 'Error in user interaction: NoneType…' to the student. Refuse
+        # in German up front instead.
         if self.communicator is None:
             response.success = False
             response.message = (
@@ -3374,91 +3096,6 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
                 self.data_manager._session_marker_enabled = True
                 response.success = True
                 response.message = 'Aufnahme gestartet.' if rec else 'Recording started'
-
-            elif request.command == SendCommand.Request.START_INFERENCE:
-                # F1 — atomic claim under _mode_lock (see START_RECORD). on_inference
-                # is set here, BEFORE the pre-flight + eager-load driver; every
-                # pre-flight refusal below releases it inline, and the driver-start
-                # section resets both flags on any exception. _mode_lock is RELEASED
-                # before the pre-flight so it never nests other locks.
-                with self._mode_lock:
-                    ok, msg = self._assert_no_other_active('inference')
-                    if not ok:
-                        response.success = False
-                        response.message = msg
-                        return response
-                    self.on_inference = True
-
-                # Everything after the claim runs under ONE guard: a pre-flight
-                # refusal returns normally (each releases the claim inline), while
-                # ANY exception (a checkpoint read / policy validate / init raising)
-                # releases both mode claims + the loading flag before re-raising
-                # into the outer handler — so a failed start never leaks on_inference
-                # and wedges the arm / UI.
-                try:
-                    self.joint_topic_types = self.communicator.get_publisher_msg_types()
-                    self.operation_mode = 'inference'
-                    task_info = request.task_info
-                    self.task_instruction = task_info.task_instruction
-
-                    valid_result, result_message = self.inference_manager.validate_policy(
-                        policy_path=task_info.policy_path)
-
-                    if not valid_result:
-                        self.on_inference = False  # F1 — release the claim on refusal
-                        response.success = False
-                        response.message = result_message
-                        self.get_logger().error(response.message)
-                        return response
-
-                    # Pre-flight (leLab-comparison PR-3 and its successors): the
-                    # checkpoint's config.json names the cameras it was trained on,
-                    # a language-conditioned policy needs an Aufgabenanweisung, the
-                    # tick rate must match the training fps, and the record toggle
-                    # has no path. Every check and its German sentence lives in ONE
-                    # place, _preflight_contract, which the Cloud-Inferenz start runs
-                    # too (against ready.policy), so both targets refuse alike.
-                    summary = InferenceManager.read_policy_summary(
-                        task_info.policy_path)
-                    refusal = self._preflight_contract(summary, task_info, self._available_camera_names())
-                    if refusal is not None:
-                        self.on_inference = False  # F1 — release the claim on refusal
-                        response.success = False
-                        response.message = refusal[0]
-                        self.get_logger().error(refusal[1])
-                        return response
-
-                    self.init_robot_control_parameters_from_user_task(
-                        task_info
-                    )
-                    self.inference_manager.reset_policy()
-                    self.start_recording_time = time.perf_counter()
-
-                    # Eager policy load (leLab-comparison PR-2): the first load
-                    # takes 10-30 s (HF cache read + make_pre_post_processors).
-                    # The lazy load inside the FPS timer left the student staring
-                    # at a frozen arm with a stale phase the whole time; loading
-                    # HERE would be worse — /task/command runs on the default
-                    # MutuallyExclusiveCallbackGroup, and a 10-30 s block there
-                    # starves the 1 Hz heartbeat + /task/status timers (the
-                    # documented "disconnected"-flicker class, see _hf_cb_group).
-                    # So: publish INFERENCE_LOADING immediately, load on a daemon
-                    # thread, and let the timer skip ticks until the load ends.
-                    self._inference_policy_loading = True
-                    loading_status = self.data_manager.get_current_record_status()
-                    loading_status.phase = self.PHASE_INFERENCE_LOADING
-                    self.communicator.publish_status(status=loading_status)
-                    threading.Thread(
-                        target=self._eager_load_policy, daemon=True
-                    ).start()
-                except Exception:
-                    self.on_inference = False
-                    self.on_recording = False
-                    self._inference_policy_loading = False
-                    raise
-
-                response.success = True
-                response.message = 'Inference started'
 
             elif request.command == getattr(SendCommand.Request, 'HOME_FOLLOWER', 9):
                 # EduBotics teleop collision e-stop STEP 1: after the student removed the
@@ -3610,19 +3247,6 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
             return response
         return response
 
-    def get_policy_list_callback(self, request, response):
-        policy_list = InferenceManager.get_available_policies()
-        if not policy_list:
-            self.get_logger().warning('No policies available')
-            response.success = False
-            response.message = 'No policies available'
-        else:
-            self.get_logger().info(f'Available policies: {policy_list}')
-            response.success = True
-            response.message = 'Policy list retrieved successfully'
-        response.policy_list = policy_list
-        return response
-
     def get_available_list_callback(self, request, response):
         response.success = True
         response.message = 'Policy and device lists retrieved successfully'
@@ -3717,133 +3341,6 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
             response.success = False
             response.message = f'Error: {str(e)}'
             response.model_weight_list = []
-
-        return response
-
-    def get_saved_policies_callback(self, request, response):
-        saved_policy_path, saved_policy_type = InferenceManager.get_saved_policies()
-        if not saved_policy_path and not saved_policy_type:
-            self.get_logger().warning('No saved policies found')
-            response.saved_policy_path = []
-            response.saved_policy_type = []
-            response.success = False
-            response.message = 'No saved policies found'
-        else:
-            self.get_logger().info(f'Saved policies path: {saved_policy_path}')
-            response.saved_policy_path = saved_policy_path
-            response.saved_policy_type = saved_policy_type
-            response.success = True
-            response.message = 'Saved policies retrieved successfully'
-        return response
-
-    def get_training_info_callback(self, request, response):
-        """
-        Retrieve training configuration from a saved model.
-
-        Loads configuration from train_config.json and populates TrainingInfo message.
-        """
-        try:
-            # `train_config_path` is CLIENT-SUPPLIED and this service is
-            # reachable from the unauthenticated rosbridge, so the naive
-            # `weight_save_root_path / train_config_path` that used to be here
-            # was an unconfined read of any file the container can open:
-            # pathlib DISCARDS the root when the right-hand side is ABSOLUTE
-            # (`root / '/etc/passwd'` is `/etc/passwd`), and `..` walks out.
-            # safe_under refuses both. It is the MULTI-component sibling of
-            # safe_child — this argument is legitimately
-            # `<model>/pretrained_model/train_config.json`, so the
-            # single-component form would refuse every real request.
-            weight_save_root_path = TrainingManager.get_weight_save_root_path()
-            try:
-                config_path = dataset_paths.safe_under(
-                    weight_save_root_path, request.train_config_path)
-            except dataset_paths.DatasetPathError as e:
-                self.get_logger().error(
-                    'get_training_info REFUSED (path outside the model root): '
-                    f'{request.train_config_path!r}')
-                response.success = False
-                response.message = str(e)
-                return response
-
-            # Check if config file exists.
-            #
-            # The message is a CONSTANT. `config_path` is the confined,
-            # ABSOLUTE path built from the caller's own `train_config_path`,
-            # and this branch is reached for a path that does NOT exist — so
-            # echoing it back both leaks the container's model root and turns
-            # the not-found branch into an existence oracle over everything
-            # under it. The refusal branch above was already constant-message
-            # (it forwards dataset_paths' own German text); this one was the
-            # remaining echo.
-            if not config_path.exists():
-                response.success = False
-                response.message = (
-                    'Die Trainingskonfiguration wurde nicht gefunden. Bitte '
-                    'das Modell erneut auswählen.'
-                )
-                return response
-
-            # Load and parse configuration
-            try:
-                with open(config_path, 'r', encoding='utf-8') as f:
-                    config_data = json.load(f)
-
-                self.get_logger().info(f'Successfully loaded config from: {config_path}')
-
-                # Populate TrainingInfo message from config
-                training_info = response.training_info
-
-                # Dataset configuration
-                dataset_config = config_data.get('dataset', {})
-                training_info.dataset = dataset_config.get('repo_id', '')
-
-                # Policy configuration
-                policy_config = config_data.get('policy', {})
-                training_info.policy_type = policy_config.get('type', '')
-                training_info.policy_device = policy_config.get('device', 'cuda')
-
-                # Output directory (extract folder name)
-                output_dir = config_data.get('output_dir', '')
-                if output_dir:
-                    training_info.output_folder_name = Path(output_dir).name
-                else:
-                    training_info.output_folder_name = ''
-
-                # Training parameters with defaults
-                training_info.seed = config_data.get('seed', 1000)
-                training_info.num_workers = config_data.get('num_workers', 4)
-                training_info.batch_size = config_data.get('batch_size', 8)
-                training_info.steps = config_data.get('steps', 100000)
-                training_info.eval_freq = config_data.get('eval_freq', 20000)
-                training_info.log_freq = config_data.get('log_freq', 200)
-                training_info.save_freq = config_data.get('save_freq', 1000)
-
-                response.success = True
-                # `request.train_config_path`, not a bare `train_config_path`:
-                # the bare name is NEVER bound in this function (only
-                # `request.train_config_path` is, at the confine above), so
-                # this line raised NameError immediately after setting
-                # success=True. The outer handler at the bottom swallowed it
-                # and flipped the response to success=False — meaning this
-                # service could never report success at all. Invisible only
-                # because it has no UI call site.
-                response.message = (
-                    'Training configuration loaded successfully from '
-                    f'{request.train_config_path}')
-
-            except json.JSONDecodeError as e:
-                response.success = False
-                response.message = f'Invalid JSON in config file: {str(e)}'
-                return response
-            except KeyError as e:
-                response.success = False
-                response.message = f'Missing required field in config: {str(e)}'
-                return response
-
-        except Exception as e:
-            self.get_logger().error(f'Error in get_training_info_callback: {str(e)}')
-            response.success = False
-            response.message = f'Failed to retrieve training info: {str(e)}'
 
         return response
 
@@ -4043,11 +3540,8 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
             #
             # Refusing outright (rather than building a namespace-ownership
             # check) costs nothing: `ControlHfServer` mode='delete' has ZERO
-            # callers anywhere in the repo — the only `controlHfServer` call
-            # sites are DatasetHuggingfaceSection (upload/download/cancel),
-            # MyModels (download) and PolicyDownloadModal (download/cancel).
-            # `hf_api_worker`'s delete branch is left in place deliberately;
-            # it is simply unreachable from here now.
+            # callers anywhere in the repo. `hf_api_worker`'s delete branch is
+            # left in place deliberately; it is simply unreachable from here now.
             #
             # NOT the same 'delete' as `edit_worker.MODE_DELETE`, which is
             # EPISODE deletion in the Daten tab and a live student feature.
@@ -4065,6 +3559,22 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
                     'Das Löschen von HuggingFace-Repositories ist in der App '
                     'nicht verfügbar. Bitte im HuggingFace-Konto im Browser '
                     'löschen.'
+                )
+                return response
+
+            # A DOWNLOAD is refused the same way, unconditionally (spec C, C4-02):
+            # its one caller, „Meine Modelle"'s download onto the robot, went with
+            # local inference, and the Daten tab fetches a dataset through
+            # /daten/command. `hf_api_worker`'s download branch stays, unreachable
+            # from here like the delete branch.
+            if mode == 'download':
+                self.get_logger().error(
+                    'ControlHfServer REFUSED: downloads are not reachable from the app')
+                response.success = False
+                response.message = (
+                    'Herunterladen auf den Roboter gibt es hier nicht mehr. '
+                    'Datensätze lädst du im Tab „Daten“; Modelle laufen in der '
+                    'Cloud (Inferenz-Seite).'
                 )
                 return response
 
@@ -4124,17 +3634,17 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
             # datasets AND the huggingface-cli token, while the student saw only
             # an unrelated German tag-sync error.
             #
-            # confine_any (not safe_under): React sends an ABSOLUTE path the file
-            # browser produced, and both browsable roots are legitimate upload
-            # sources. allow_root stays False — a repo is ONE dataset, never the
-            # whole root.
+            # confine_any (not safe_under): a caller sends an ABSOLUTE path (the
+            # old file browser produced one), and both browsable roots are
+            # legitimate upload sources. allow_root stays False — a repo is ONE
+            # dataset, never the whole root.
             #
             # SCOPED TO 'upload', deliberately. It is the ONLY mode that reads
-            # local_dir (hf_api_worker passes just repo_id/repo_type to download,
-            # delete and both list modes), so those callers send it EMPTY and an
-            # unconditional confine would refuse every download — the same
-            # self-inflicted availability regression that broke
-            # „Modellpfad auswählen" twice on this branch.
+            # local_dir (hf_api_worker passes just repo_id/repo_type to both
+            # list modes; delete and download are refused above), so those
+            # callers send it EMPTY and an unconditional confine would refuse
+            # every list query — the same self-inflicted availability regression
+            # that broke „Modellpfad auswählen" twice on this branch.
             if mode == 'upload':
                 try:
                     local_dir = str(dataset_paths.confine_any(
@@ -8406,42 +7916,6 @@ class PhysicalAIServer(CollisionMonitorMixin, Node):
         except Exception:
             # Snapshot publish must never crash the timer thread.
             pass
-
-    def handle_joystick_trigger(self, joystick_mode: str):
-        self.get_logger().info(
-            f'Joystick mode updated: {joystick_mode}')
-        if self.data_manager is None:
-            self.get_logger().warning(
-                'Data manager is not initialized')
-            return
-
-        if not self.on_recording:
-            self.get_logger().warning(
-                'Not currently recording')
-            return
-
-        if joystick_mode == 'right':
-            self.get_logger().info(
-                'Right tact triggered - Moving to next episode')
-            if len(self.data_manager.get_task_info().task_instruction) > 1:
-                self.data_manager.record_next_episode()
-            else:
-                self.data_manager.record_early_save()
-        elif joystick_mode == 'left':
-            self.get_logger().info(
-                'Left tact triggered - Re-record current episode')
-            self.data_manager.re_record()
-        elif joystick_mode == 'right_long_time':
-            self.get_logger().info(
-                'Right long tact triggered - Custom')
-            # If you want, you can add custom functionality.
-        elif joystick_mode == 'left_long_time':
-            self.get_logger().info(
-                'Left long tact triggered - Custom')
-            # If you want, you can add custom functionality.
-        else:
-            self.get_logger().info(
-                f'Received joystick trigger: {joystick_mode}')
 
     def _cleanup_hf_api_worker_with_threading(self):
         """

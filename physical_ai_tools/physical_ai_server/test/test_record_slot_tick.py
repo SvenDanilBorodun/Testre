@@ -244,9 +244,6 @@ class _DM:
             self._last_warning_message = ''
         return st
 
-    def should_record_rosbag2(self):
-        return False
-
 
 class _Comm:
     def __init__(self):
@@ -254,7 +251,6 @@ class _Comm:
         self.camera_topic_msgs = {'scene': 'latest-scene'}
         self.follower_topic_msgs = {'follower': 'latest-fol'}
         self.leader_topic_msgs = {'leader': 'latest-lea'}
-        self.joystick_state = {'updated': False, 'mode': None}
         self.counters = []
         self.latest = ('latest-cams', 'latest-fol', 'latest-lea')
 
@@ -312,12 +308,6 @@ class _Node:
 
     def get_logger(self):
         return self.logger
-
-    def handle_joystick_trigger(self, joystick_mode):
-        pass
-
-    def handle_rosbag_recording(self):
-        pass
 
     def tick(self, dt=1 / 30):
         _Clock.t += dt

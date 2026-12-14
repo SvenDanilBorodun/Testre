@@ -4,7 +4,9 @@ The Daten tab reaches the robot over an UNAUTHENTICATED rosbridge, so every path
 below arrives from an untrusted caller. (The SPA's student login gate,
 physical_ai_manager/src/utils/authGate.js, now asks for a Supabase session
 before that tab renders — a BROWSER-side gate on one client, which leaves the
-wire exactly as open as it was.) Three surfaces used one verbatim:
+wire exactly as open as it was.) Three surfaces used one verbatim (the
+third, ``FileBrowseUtils``, went with the ``/browse_file`` service in spec C's
+C4-02):
 
   * ``edit_worker.run_edit`` — ``delete_dataset_path`` drove the DESTRUCTIVE
     episode delete, so any student could destroy any other's episodes;
@@ -12,7 +14,6 @@ wire exactly as open as it was.) Three surfaces used one verbatim:
     output is WRITTEN to.
   * ``PhysicalAIServer.get_dataset_list_callback`` — ``root / user_id`` with a
     client-supplied ``user_id``, a directory-listing traversal.
-  * ``FileBrowseUtils`` — no confinement at all; it walked to ``/``.
 
 These tests are adversarial on purpose. The interesting cases are the ones a
 `'..' in path` check would miss: an ABSOLUTE segment (pathlib DISCARDS the root
@@ -26,18 +27,15 @@ function-local, so this rides the existing robotis_ai_setup suite.
 import importlib.util
 from pathlib import Path
 import os
-import pathlib
 import shutil
 import sys
 import tempfile
 import types
 import unittest
-from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 PKG_ROOT = REPO_ROOT / 'physical_ai_tools' / 'physical_ai_server' / 'physical_ai_server'
 PATHS_PATH = PKG_ROOT / 'data_processing' / 'dataset_paths.py'
-BROWSE_PATH = PKG_ROOT / 'utils' / 'file_browse_utils.py'
 
 
 def _stub_pkg(name):
@@ -64,7 +62,7 @@ def _load(canonical, path):
 def _load_dataset_paths():
     """Load dataset_paths under its CANONICAL name and attach it.
 
-    Canonical, because ``edit_worker`` and ``file_browse_utils`` both do
+    Canonical, because ``edit_worker`` does
     ``from physical_ai_server.data_processing import dataset_paths`` — and the
     stub package these tests install has no ``__path__``, so that import can
     only resolve via the ATTRIBUTE. Re-attached unconditionally: another test
@@ -75,16 +73,6 @@ def _load_dataset_paths():
     mod = _load('physical_ai_server.data_processing.dataset_paths', PATHS_PATH)
     sys.modules['physical_ai_server.data_processing'].dataset_paths = mod
     return mod
-
-
-# file_browse_utils is loaded under a PRIVATE name, never its canonical one.
-# test_data_editor_v3_gate.py stubs
-# `physical_ai_server.utils.file_browse_utils` with a placeholder class, and
-# `sys.modules` is process-global across a `discover` run — so under discover
-# (the authoritative runner) the canonical name yields THAT placeholder and
-# these tests would silently exercise a stub instead of the real confinement.
-# Standalone they passed; that divergence is precisely the trap.
-_BROWSE_PRIVATE_NAME = 'p0_confinement_private_file_browse_utils'
 
 
 class _Rig(unittest.TestCase):
@@ -316,11 +304,7 @@ class WindowsDeviceNamesAreOutsideTheRoot(_Rig):
 
 
 class EditWorkerRefusesPathsOutsideTheRoot(_Rig):
-    """run_edit is the single choke point shared by BOTH edit paths.
-
-    Confining here rather than in the ROS callback is what makes the
-    EDUBOTICS_DATASET_EDIT_SUBPROCESS=0 in-process rollback covered too.
-    """
+    """run_edit is the single choke point every edit passes, whoever asked for it."""
 
     def setUp(self):
         super().setUp()
@@ -432,171 +416,8 @@ class EditWorkerRefusesPathsOutsideTheRoot(_Rig):
             Path.home() / self.dp.DATASET_ROOT_RELATIVE)
 
 
-class FileBrowserIsConfined(_Rig):
-
-    def setUp(self):
-        super().setUp()
-        browse = _load(_BROWSE_PRIVATE_NAME, BROWSE_PATH)
-        # Guard against silently testing a stub (see _BROWSE_PRIVATE_NAME).
-        self.assertTrue(
-            hasattr(browse.FileBrowseUtils, '_confine'),
-            'loaded a stubbed FileBrowseUtils instead of the real module')
-        self.fb = browse.FileBrowseUtils(root=self.root)
-
-    def test_browsing_the_root_lists_the_student_folders(self):
-        res = self.fb.handle_browse_action(str(self.root))
-        self.assertTrue(res['success'], res)
-        names = sorted(i['name'] for i in res['items'])
-        self.assertEqual(names, ['alice', 'bob'])
-
-    def test_an_empty_path_starts_at_the_root_not_at_HOME(self):
-        res = self.fb.handle_get_path_action('')
-        self.assertTrue(res['success'])
-        self.assertEqual(Path(res['current_path']), self.root)
-
-    def test_browsing_an_absolute_path_outside_the_root_is_refused(self):
-        res = self.fb.handle_browse_action('/etc')
-        self.assertFalse(res['success'])
-        self.assertEqual(res['items'], [])
-
-    def test_go_parent_CLAMPS_at_the_root_instead_of_walking_to_slash(self):
-        """One call at a time was how the whole filesystem got enumerated."""
-        cur = str(self.root)
-        for _ in range(6):
-            res = self.fb.handle_go_parent_action(cur)
-            cur = res['current_path'] or cur
-            self.assertEqual(Path(cur), self.root)
-
-    def test_the_reported_parent_never_points_above_the_root(self):
-        res = self.fb.handle_browse_action(str(self.root))
-        self.assertEqual(Path(res['parent_path']), self.root)
-
-    def test_an_absolute_target_name_cannot_discard_the_current_path(self):
-        """os.path.join(cur, '/etc') == '/etc' — the same footgun."""
-        res = self.fb.handle_browse_action(str(self.root), '/etc')
-        self.assertFalse(res['success'])
-
-    def test_a_dotdot_target_name_is_refused(self):
-        res = self.fb.handle_browse_action(str(self.root / 'alice'), '..')
-        self.assertFalse(res['success'])
-
-    def test_following_a_symlink_out_of_the_root_is_refused(self):
-        res = self.fb.handle_browse_action(str(self.escape_link))
-        self.assertFalse(res['success'])
-
-    def test_hidden_entries_are_not_listed_any_more(self):
-        """The old `except .cache` exception exposed the HF token directory."""
-        (self.root / '.hidden').mkdir()
-        (self.root / '.cache').mkdir()
-        res = self.fb.handle_browse_action(str(self.root))
-        names = {i['name'] for i in res['items']}
-        self.assertNotIn('.hidden', names)
-        self.assertNotIn('.cache', names)
-        self.assertEqual(names, {'alice', 'bob'})
-
-    def test_go_parent_with_target_check_is_confined_too(self):
-        res = self.fb.handle_go_parent_with_target_check('/etc', None, None)
-        self.assertFalse(res['success'])
-
-    def test_browse_with_target_check_confines_its_CURRENT_PATH(self):
-        res = self.fb.handle_browse_with_target_check('/etc', None, None, None)
-        self.assertFalse(res['success'])
-
-    # ── the target-check twin's own join (found by adversarial review) ──────
-    #
-    # The first pass confined `_handle_target_selection` but MISSED the
-    # near-identical join inside `handle_browse_with_target_check`. That twin is
-    # the MORE exposed one: useRosServiceCaller.js always sends
-    # target_files/target_folders, so browse_file_callback routes
-    # `action='browse'` here rather than to the sibling.
-    #
-    # The original test passed target_name=None, so it never entered the
-    # vulnerable branch — it asserted the current_path confinement and was
-    # NAMED as though it covered both. These cases pass a real target_name.
-
-    def test_an_ABSOLUTE_target_name_in_the_target_check_twin_is_refused(self):
-        res = self.fb.handle_browse_with_target_check(
-            str(self.root), '/etc', {'hosts'}, None)
-        self.assertFalse(
-            res['success'],
-            'absolute target_name escaped the target-check twin — this is the '
-            'wire-reachable path the React client actually uses')
-        self.assertEqual(res['items'], [])
-
-    def test_a_dotdot_target_name_in_the_target_check_twin_is_refused(self):
-        res = self.fb.handle_browse_with_target_check(
-            str(self.root / 'alice'), '../..', {'x'}, None)
-        self.assertFalse(res['success'])
-
-    def test_an_absolute_target_name_cannot_reach_the_HF_TOKEN_directory(self):
-        """The concrete harm: `.cache/huggingface` holds the login token."""
-        token_dir = self.outside / 'huggingface'
-        token_dir.mkdir()
-        (token_dir / 'token').write_text('hf_secret')
-        res = self.fb.handle_browse_with_target_check(
-            str(self.root), str(token_dir), {'token'}, None)
-        self.assertFalse(res['success'])
-        listed = {i['name'] for i in res['items']}
-        self.assertNotIn('token', listed)
-
-    def test_a_legitimate_target_name_still_navigates(self):
-        res = self.fb.handle_browse_with_target_check(
-            str(self.root), 'alice', None, None)
-        self.assertTrue(res['success'], res)
-        self.assertEqual(pathlib.Path(res['current_path']), self.root / 'alice')
-
-    def test_no_handler_reports_a_parent_above_the_root(self):
-        """A raw os.path.dirname leaked one level above the root as a string."""
-        for res in (
-            self.fb.handle_get_path_action(str(self.root)),
-            self.fb.handle_browse_action(str(self.root)),
-            self.fb.handle_go_parent_action(str(self.root)),
-            self.fb.handle_browse_with_target_check(str(self.root), None, {'x'}, None),
-            self.fb.handle_go_parent_with_target_check(str(self.root), {'x'}, None),
-        ):
-            parent = res.get('parent_path') or str(self.root)
-            self.assertTrue(
-                pathlib.Path(parent) == self.root
-                or self.root in pathlib.Path(parent).parents,
-                f'a handler reported {parent!r}, above the root')
-
-
-class TheBrowserAlsoServesTheModelCheckpointRoot(_Rig):
-    """Availability: confining to the DATASET root alone broke „Modellpfad".
-
-    React opens this browser from two entry points with two different seeds —
-    `DEFAULT_PATHS.DATASET_PATH` and `DEFAULT_PATHS.POLICY_MODEL_PATH`, the
-    latter being lerobot's `outputs/train`, which is NOT under the dataset
-    root. Found by an adversarial review of the first pass.
-    """
-
-    def setUp(self):
-        super().setUp()
-        browse = _load(_BROWSE_PRIVATE_NAME, BROWSE_PATH)
-        self.models = pathlib.Path(tempfile.mkdtemp(prefix='models_')).resolve()
-        self.addCleanup(shutil.rmtree, self.models, ignore_errors=True)
-        (self.models / 'act_run1').mkdir()
-        self.fb = browse.FileBrowseUtils(roots=[self.root, self.models])
-
-    def test_the_dataset_root_is_still_browsable(self):
-        res = self.fb.handle_browse_action(str(self.root))
-        self.assertTrue(res['success'], res)
-
-    def test_the_model_root_is_browsable_too(self):
-        res = self.fb.handle_browse_action(str(self.models))
-        self.assertTrue(res['success'], res)
-        self.assertIn('act_run1', {i['name'] for i in res['items']})
-
-    def test_a_path_under_NEITHER_root_is_still_refused(self):
-        res = self.fb.handle_browse_action(str(self.outside))
-        self.assertFalse(res['success'])
-
-    def test_go_parent_clamps_to_the_root_that_contains_the_path(self):
-        """Not back to the dataset tree — that would be a confusing jump."""
-        res = self.fb.handle_go_parent_action(str(self.models / 'act_run1'))
-        self.assertEqual(pathlib.Path(res['current_path']), self.models)
-        again = self.fb.handle_go_parent_action(str(self.models))
-        self.assertEqual(pathlib.Path(again['current_path']), self.models)
+class ConfineAnyPrimitive(_Rig):
+    """Several roots: a path lands under one of them or is refused."""
 
     def test_an_EMPTY_root_list_refuses_everything_rather_than_allowing_all(self):
         with self.assertRaises(self.dp.DatasetPathError):
@@ -698,89 +519,10 @@ class SafeUnderPrimitive(_Rig):
             self.dp.safe_under(self.root, f'../{sibling.name}/x.json')
 
 
-class TheTrainingInfoCallbackRoutesItsPathThroughDatasetPaths(unittest.TestCase):
-    """The CALL SITE, asserted structurally.
-
-    ``get_training_info_callback`` lives on ``PhysicalAIServer``, which needs
-    rclpy and the compiled interfaces — neither is available in this deps-free
-    suite, and neither is available to CI's python-tests job either. So the
-    primitive is tested behaviourally above and the WIRING is read off the AST:
-    the value handed to ``open()`` must come from ``dataset_paths``, and the
-    naive join must not survive anywhere in the function.
-    """
-
-    @classmethod
-    def setUpClass(cls):
-        import ast
-        cls.ast = ast
-        src = (PKG_ROOT / 'physical_ai_server.py').read_text(encoding='utf-8')
-        tree = ast.parse(src)
-        cls.fn = None
-        for node in ast.walk(tree):
-            if (isinstance(node, ast.FunctionDef)
-                    and node.name == 'get_training_info_callback'):
-                cls.fn = node
-        if cls.fn is None:
-            raise AssertionError(
-                'get_training_info_callback not found — either it was renamed '
-                'or this test is stale, and both mean nothing is checked')
-
-    def _body(self):
-        # Docstring dropped: ast.unparse keeps it, and this function's comments
-        # and docstring describe the very expression the assertions ban.
-        body = list(self.fn.body)
-        if (body and isinstance(body[0], self.ast.Expr)
-                and isinstance(body[0].value, self.ast.Constant)):
-            body = body[1:]
-        return '\n'.join(self.ast.unparse(s) for s in body)
-
-    def test_the_opened_path_is_produced_by_dataset_paths(self):
-        body = self._body()
-        self.assertIn('dataset_paths.safe_under(', body)
-        self.assertIn('DatasetPathError', body)
-
-    def test_the_naive_join_is_gone(self):
-        body = self._body()
-        for naive in (
-            'weight_save_root_path / train_config_path',
-            'weight_save_root_path / request.train_config_path',
-        ):
-            self.assertNotIn(
-                naive, body,
-                'the client path is joined onto the model root without '
-                'confinement — pathlib DISCARDS the root when the right-hand '
-                'side is absolute, so open() reads any file in the container')
-
-    def test_open_is_called_on_the_confined_variable(self):
-        """Not on `request.…` directly, and not on a re-derived join."""
-        opened = []
-        for node in self.ast.walk(self.fn):
-            if (isinstance(node, self.ast.Call)
-                    and isinstance(node.func, self.ast.Name)
-                    and node.func.id == 'open'):
-                opened.append(self.ast.unparse(node.args[0]))
-        self.assertTrue(opened, 'nothing is opened any more — test is stale')
-        for arg in opened:
-            self.assertNotIn('request.', arg)
-        # And the variable it opens is the one assigned from safe_under.
-        assigned = set()
-        for node in self.ast.walk(self.fn):
-            if isinstance(node, self.ast.Assign) and 'safe_under' in self.ast.unparse(node.value):
-                assigned.update(
-                    t.id for t in node.targets if isinstance(t, self.ast.Name))
-        self.assertTrue(
-            assigned, 'nothing is assigned from dataset_paths.safe_under')
-        self.assertTrue(
-            set(opened) & assigned,
-            f'open() is called on {opened}, none of which is the confined '
-            f'{sorted(assigned)}')
-
-
 def _fn_body_src(path, name):
     """AST body of a function, docstring stripped.
 
-    Same technique as the training-info fence above and for the same reason:
-    these callbacks live on classes needing rclpy + the compiled interfaces,
+    These callbacks live on classes needing rclpy + the compiled interfaces,
     which neither this deps-free suite nor CI's python-tests job can import. The
     docstring is dropped because ``ast.unparse`` keeps it and several of these
     comments name the very expressions the assertions ban.
@@ -819,7 +561,9 @@ class TheThreeRemainingClientPathsAreConfined(unittest.TestCase):
       * ``TaskInfo.policy_path`` — arbitrary ``<dir>/config.json`` read, with
         an attacker-planted field echoed into a student toast.
 
-    THESE FENCES COVER ``local_dir`` ONLY, and the same callback carried a
+    The second and third went with their readers in spec C's C4-02 (the
+    ``/dataset/get_info`` service and local inference). THESE FENCES COVER
+    ``local_dir`` ONLY, and the same callback carried a
     FOURTH unvalidated client value: ``ControlHfServer.repo_id``, read verbatim
     on every mode and reaching ``HfApi().delete_repo`` on ``mode='delete'``.
     That one is not a path and no confine applies to it — it is refused by MODE
@@ -874,110 +618,6 @@ class TheThreeRemainingClientPathsAreConfined(unittest.TestCase):
                 for k, v in zip(node.keys, node.values):
                     if isinstance(k, ast.Constant) and k.value == 'local_dir':
                         self.assertNotIn('request.', ast.unparse(v))
-
-    def test_the_dataset_info_path_is_confined(self):
-        body = _fn_body_src(PKG_ROOT / 'communication' / 'communicator.py',
-                            'get_dataset_info_callback')
-        self.assertIn('dataset_paths.confine(', body)
-        self.assertIn('DatasetPathError', body)
-
-    def test_the_dataset_info_path_never_reaches_the_editor_raw(self):
-        import ast
-        src = (PKG_ROOT / 'communication' / 'communicator.py').read_text(
-            encoding='utf-8')
-        tree = ast.parse(src)
-        fn = next(n for n in ast.walk(tree)
-                  if isinstance(n, ast.FunctionDef)
-                  and n.name == 'get_dataset_info_callback')
-        for node in ast.walk(fn):
-            if (isinstance(node, ast.Call)
-                    and 'get_dataset_info' in ast.unparse(node.func)):
-                for arg in node.args:
-                    self.assertNotIn('request.', ast.unparse(arg))
-
-    def test_the_policy_path_is_confined_to_the_policy_roots(self):
-        body = _fn_body_src(PKG_ROOT / 'inference' / 'inference_manager.py',
-                            'validate_policy')
-        self.assertIn('dataset_paths.confine_any(', body)
-        self.assertIn('dataset_paths.policy_roots()', body)
-        self.assertNotIn('browsable_roots', body)
-
-    def test_the_policy_confine_runs_before_any_filesystem_call(self):
-        """Order is the property: a later confine still leaks the oracle."""
-        body = _fn_body_src(PKG_ROOT / 'inference' / 'inference_manager.py',
-                            'validate_policy')
-        confine_at = body.index('confine_any(')
-        first_fs = min(
-            (body.index(tok) for tok in ('os.path.exists', 'os.path.isdir')
-             if tok in body),
-            default=-1)
-        self.assertGreater(first_fs, -1, 'no filesystem call left — test stale')
-        self.assertLess(confine_at, first_fs)
-
-    def test_the_policy_refusals_no_longer_echo_the_caller_path(self):
-        body = _fn_body_src(PKG_ROOT / 'inference' / 'inference_manager.py',
-                            'validate_policy')
-        for echo in ('{policy_path}', '{self.policy_path}'):
-            self.assertNotIn(
-                echo, body,
-                'a refusal interpolates the caller-supplied path back into a '
-                'student-facing German toast')
-
-
-class ThePolicyRootsAreTheOnesPoliciesActuallyLiveIn(unittest.TestCase):
-    """`policy_roots` is not `browsable_roots`, and that is load-bearing.
-
-    `inference_manager.get_saved_policies` enumerates
-    ``~/.cache/huggingface/hub/models--*/snapshots/*/pretrained_model`` and
-    feeds those exact strings to the React dropdown. Confining `policy_path` to
-    the browsable pair would refuse every policy a student has — a security fix
-    that bricks inference is not a fix.
-    """
-
-    def setUp(self):
-        self.dp = _load_dataset_paths()
-
-    def test_the_hub_cache_is_a_policy_root(self):
-        roots = [str(r) for r in self.dp.policy_roots()]
-        self.assertTrue(any(r.endswith('.cache/huggingface/hub') for r in roots),
-                        roots)
-
-    def test_the_model_root_is_a_policy_root(self):
-        roots = [str(r) for r in self.dp.policy_roots()]
-        self.assertIn(str(self.dp.model_root()), roots)
-
-    def test_a_real_saved_policy_shape_is_accepted(self):
-        # The exact shape get_saved_policies hands back.
-        with tempfile.TemporaryDirectory() as td:
-            home = pathlib.Path(td).resolve()
-            with mock.patch.object(pathlib.Path, 'home', staticmethod(lambda: home)):
-                good = (home / self.dp.HF_HUB_CACHE_RELATIVE
-                        / 'models--acme--act' / 'snapshots' / 'abc123'
-                        / 'pretrained_model')
-                good.mkdir(parents=True)
-                self.assertEqual(
-                    self.dp.confine_any(str(good), self.dp.policy_roots()),
-                    good.resolve())
-
-    def test_a_path_outside_every_policy_root_is_refused(self):
-        with tempfile.TemporaryDirectory() as td:
-            home = pathlib.Path(td).resolve()
-            with mock.patch.object(pathlib.Path, 'home', staticmethod(lambda: home)):
-                with self.assertRaises(self.dp.DatasetPathError):
-                    self.dp.confine_any('/etc/ssh', self.dp.policy_roots())
-
-    def test_the_dataset_root_is_NOT_a_policy_root(self):
-        # A policy is never a recorded dataset; a wider allowlist buys nothing.
-        roots = [str(r) for r in self.dp.policy_roots()]
-        self.assertNotIn(str(self.dp.dataset_root()), roots)
-
-    def test_the_hub_cache_and_dataset_root_are_siblings_not_nested(self):
-        # If one contained the other, confining to one would silently grant the
-        # other — the two constants must stay independent.
-        hub = str(self.dp.hf_hub_cache_root())
-        data = str(self.dp.dataset_root())
-        self.assertFalse(hub.startswith(data + os.sep))
-        self.assertFalse(data.startswith(hub + os.sep))
 
 
 if __name__ == '__main__':

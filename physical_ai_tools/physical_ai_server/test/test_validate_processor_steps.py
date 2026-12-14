@@ -6,8 +6,9 @@ key is ``importlib.import_module`` + ``step_class(**config)`` before any type ch
 (``lerobot/processor/pipeline.py``), ``action_tokenizer_processor`` loads whatever repo its JSON
 names with ``trust_remote_code=True`` by default, ``pi0_fast``'s model loads ``config.json``'s
 tokenizer names with ``trust_remote_code=True``, and a ``state_file`` that is not on disk falls
-back to a hub download. ``InferenceManager.load_policy`` therefore runs this check FIRST, before
-``from_pretrained`` and ``make_pre_post_processors``, and refuses in German (S17).
+back to a hub download. The check refuses such a model in German (S17) before LeRobot could
+see it. The robot's local load that ran it went with local inference (spec C, C4-02);
+``chunk_engine`` keeps the check.
 
 No torch, no LeRobot: the validator reads JSON and stats files only, so this file runs in the
 deps-free suite. The measured ACT files are LeRobot 0.5.1's own (spec Appendix A.1).
@@ -17,20 +18,14 @@ from __future__ import annotations
 
 import ast
 import copy
-import importlib.util
 import json
 import os
 from pathlib import Path
-import sys
-import types
 
 import pytest
 
 from physical_ai_server.inference import chunk_engine as CE
 
-PKG = Path(CE.__file__).resolve().parents[1]
-INFERENCE_MANAGER_PY = PKG / 'inference' / 'inference_manager.py'
-NODE_PY = PKG / 'physical_ai_server.py'
 
 PRE_STATE = 'policy_preprocessor_step_3_normalizer_processor.safetensors'
 POST_STATE = 'policy_postprocessor_step_0_unnormalizer_processor.safetensors'
@@ -255,7 +250,7 @@ def test_pi0_fast_config_tokenizer_names_are_pinned(tmp_path):
             else:
                 cfg[k] = v
         _refused(_write_model(tmp_path / name, config=cfg))
-    # The legacy `model_type` key names the policy too (InferenceManager reads type or model_type).
+    # The legacy `model_type` key names the policy too.
     legacy = {k: v for k, v in good.items() if k != 'type'}
     legacy.update(model_type='pi0_fast', action_tokenizer_name='evil/fast')
     _refused(_write_model(tmp_path / 'model_type', config=legacy))
@@ -336,121 +331,3 @@ def test_module_top_still_imports_only_json_os_time_numpy():
         elif isinstance(node, ast.ImportFrom):
             top.add((node.module or '').split('.')[0])
     assert top <= {'json', 'os', 'time', 'numpy'}, top
-
-
-# ---------------------------------------------------------------- the robot calls it first
-
-def _function(path, name, cls=None):
-    tree = ast.parse(path.read_text(encoding='utf-8'))
-    for node in ast.walk(tree):
-        if cls is not None and isinstance(node, ast.ClassDef) and node.name == cls:
-            for item in node.body:
-                if isinstance(item, ast.FunctionDef) and item.name == name:
-                    return item
-        if cls is None and isinstance(node, ast.FunctionDef) and node.name == name:
-            return node
-    raise AssertionError(f'{path.name}: no function {name}')
-
-
-def _first_line_of_call(fn, attr):
-    lines = [n.lineno for n in ast.walk(fn) if isinstance(n, ast.Call)
-             and ((isinstance(n.func, ast.Attribute) and n.func.attr == attr)
-                  or (isinstance(n.func, ast.Name) and n.func.id == attr))]
-    assert lines, f'{fn.name} calls no {attr}'
-    return min(lines)
-
-
-def test_load_policy_validates_before_from_pretrained_and_the_processors():
-    fn = _function(INFERENCE_MANAGER_PY, 'load_policy', cls='InferenceManager')
-    tries = [n for n in fn.body if isinstance(n, ast.Try)]
-    assert len(tries) == 1, 'load_policy has exactly one try'
-    first = tries[0].body[0]
-    assert (isinstance(first, ast.Expr) and isinstance(first.value, ast.Call)
-            and ast.unparse(first.value) == 'validate_processor_steps(self.policy_path)'), \
-        'the first statement inside load_policy\'s try is validate_processor_steps(self.policy_path)'
-    check = _first_line_of_call(fn, 'validate_processor_steps')
-    assert check < _first_line_of_call(fn, 'from_pretrained')
-    assert check < _first_line_of_call(fn, 'make_pre_post_processors')
-    # last_load_error is reset at the start of load_policy (before the CUDA check).
-    assert ast.unparse(fn.body[0]) == 'self.last_load_error = None' or (
-        isinstance(fn.body[0], ast.Expr) and isinstance(fn.body[0].value, ast.Constant)
-        and ast.unparse(fn.body[1]) == 'self.last_load_error = None'), \
-        'load_policy starts with self.last_load_error = None'
-    init = _function(INFERENCE_MANAGER_PY, '__init__', cls='InferenceManager')
-    assert 'self.last_load_error = None' in [ast.unparse(s) for s in init.body]
-
-
-def test_the_eager_load_reports_the_managers_reason():
-    fn = _function(NODE_PY, '_eager_load_policy')
-    src = ast.unparse(fn)
-    assert 'current_status.error = self.inference_manager.last_load_error or ' in src
-    assert 'Das Modell konnte nicht geladen werden.' in src   # today's sentence stays the fallback
-
-
-# ------------------------------------------- the behaviour, with LeRobot and torch stubbed
-
-class _Spy:
-    calls = []
-
-    @classmethod
-    def from_pretrained(cls, path):
-        _Spy.calls.append(('from_pretrained', path))
-        raise AssertionError('from_pretrained must not run for a refused model')
-
-
-def _load_inference_manager(monkeypatch):
-    """inference_manager.py under a PRIVATE module name with lerobot and torch stubbed, so the
-    package's real ``physical_ai_server.inference.inference_manager`` (the image's parity test)
-    never sees the stubs."""
-    torch = types.ModuleType('torch')
-    torch.cuda = types.SimpleNamespace(is_available=lambda: False, empty_cache=lambda: None)
-    torch.Tensor = type('Tensor', (), {})        # only read by annotations at def time
-    stubs = {'torch': torch}
-    for name in ('lerobot', 'lerobot.policies', 'lerobot.utils'):
-        stubs[name] = types.ModuleType(name)
-        stubs[name].__path__ = []
-
-    def make_pre_post_processors(**kwargs):
-        _Spy.calls.append(('make_pre_post_processors', kwargs))
-        raise AssertionError('make_pre_post_processors must not run for a refused model')
-
-    factory = types.ModuleType('lerobot.policies.factory')
-    factory.make_pre_post_processors = make_pre_post_processors
-    pretrained = types.ModuleType('lerobot.policies.pretrained')
-    pretrained.PreTrainedPolicy = object
-    control = types.ModuleType('lerobot.utils.control_utils')
-    control.predict_action = lambda **kw: None
-    stubs.update({'lerobot.policies.factory': factory, 'lerobot.policies.pretrained': pretrained,
-                  'lerobot.utils.control_utils': control})
-    for name, module in stubs.items():
-        monkeypatch.setitem(sys.modules, name, module)
-    spec = importlib.util.spec_from_file_location('_ipm_under_test', INFERENCE_MANAGER_PY)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-def test_load_policy_refuses_in_german_and_never_loads(monkeypatch, tmp_path):
-    im_mod = _load_inference_manager(monkeypatch)
-    im = im_mod.InferenceManager(device='cpu')
-    assert im.last_load_error is None
-    im._get_policy_class = lambda name: _Spy
-    im.policy_type = 'act'
-    _Spy.calls = []
-
-    im.policy_path = _write_model(tmp_path / 'bad', pre=_with_step(ACT_PRE, 0, {'class': 'os.system'}))
-    assert im.load_policy() is False
-    assert im.last_load_error == S17
-    assert _Spy.calls == []
-
-    # The reason is per load: a later load that fails for another reason does not keep S17.
-    im.policy_path = _write_model(tmp_path / 'good')
-    assert im.load_policy() is False            # the stubbed from_pretrained raises
-    assert im.last_load_error is None
-    assert [c[0] for c in _Spy.calls] == ['from_pretrained']
-
-    # The CUDA refusal (device='cuda', no GPU) resets it too.
-    im.last_load_error = 'stale'
-    im.device = 'cuda'
-    assert im.load_policy() is False
-    assert im.last_load_error is None

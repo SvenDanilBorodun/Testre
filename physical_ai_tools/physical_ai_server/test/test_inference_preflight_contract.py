@@ -1,10 +1,10 @@
-"""``_preflight_contract``: START_INFERENCE's pre-flight checks, shared with the cloud start (spec §5.4).
+"""``_preflight_contract``: the Cloud-Inferenz pre-flight checks (spec §5.4).
 
-The checks moved VERBATIM out of the START_INFERENCE branch into one method that the local
-start and the cloud path (``_cloud_preflight`` against ``ready.policy``) both call, so a
-student reads the same German sentence whichever target refuses. The five sentences below are
-literals copied from ``main`` @ a135bdde BEFORE the refactor (concatenation boundaries included);
-a drift in either copy fails here.
+The checks moved VERBATIM out of the local START_INFERENCE branch (removed with local inference,
+spec C, C4-02) into one method the cloud path calls twice: the summary-free checks at the start,
+the policy's own (``_cloud_preflight`` against ``ready.policy``) once the server is ready. The five
+sentences below are literals copied from ``main`` @ a135bdde BEFORE the refactor (concatenation
+boundaries included); a drift fails here.
 
 physical_ai_server.py imports rclpy, so the methods are exec'd from the AST onto stubs
 (the test_record_command_dispatch.py idiom).
@@ -13,16 +13,9 @@ physical_ai_server.py imports rclpy, so the methods are exec'd from the AST onto
 from __future__ import annotations
 
 import ast
-import contextlib
 import textwrap
-import threading
-import time
 import types
 from pathlib import Path
-
-import pytest
-
-from physical_ai_server.data_processing import record_texts_de
 
 _ROOT = Path(__file__).resolve().parents[1] / 'physical_ai_server'
 _SERVER_PY = _ROOT / 'physical_ai_server.py'
@@ -55,40 +48,12 @@ def _exec_functions(path, names, ns):
     return ns
 
 
-def _module_constant(name):
-    for node in ast.parse(_SERVER_PY.read_text(encoding='utf-8')).body:
-        if (isinstance(node, ast.Assign) and len(node.targets) == 1
-                and isinstance(node.targets[0], ast.Name) and node.targets[0].id == name):
-            return ast.literal_eval(node.value)
-    raise AssertionError(name)
-
-
 _UTILS = _exec_functions(_PARAM_UTILS, ('parse_topic_list_with_names',), {})
 
 
-class _Req:
-    IDLE, START_RECORD, START_INFERENCE, STOP, MOVE_TO_NEXT = 0, 1, 2, 3, 4
-    RERECORD, FINISH, SKIP_TASK = 5, 6, 7
-
-
-class _InferenceManager:
-    summary = None
-
-    @staticmethod
-    def read_policy_summary(path):
-        return dict(_InferenceManager.summary)
-
-
-_NS = _exec_functions(_SERVER_PY, (
-    '_preflight_contract', '_available_camera_names', 'user_interaction_callback',
-    '_record_command_lock', '_request_record_end'), {
-        'parse_topic_list_with_names': _UTILS['parse_topic_list_with_names'],
-        'SendCommand': types.SimpleNamespace(Request=_Req),
-        'InferenceManager': _InferenceManager,
-        'time': time, 'threading': threading, 'contextlib': contextlib,
-        'record_texts_de': record_texts_de,
-        'COMMAND_LOCK_TIMEOUT_S': _module_constant('COMMAND_LOCK_TIMEOUT_S'),
-    })
+_NS = _exec_functions(_SERVER_PY, ('_preflight_contract', '_available_camera_names'), {
+    'parse_topic_list_with_names': _UTILS['parse_topic_list_with_names'],
+})
 PREFLIGHT = _NS['_preflight_contract']
 
 
@@ -100,20 +65,6 @@ def _task(instr=('',), fps=30, record=False):
 def _summary(cams=('gripper', 'scene'), requires_task=False, trained_fps=None):
     return {'policy_type': 'act', 'expected_cameras': list(cams), 'requires_task': requires_task,
             'trained_fps': trained_fps}
-
-
-class _Log:
-    def __init__(self):
-        self.lines = []
-
-    def info(self, m, *a, **k):
-        self.lines.append(('info', str(m)))
-
-    def warning(self, m, *a, **k):
-        self.lines.append(('warning', str(m)))
-
-    def error(self, m, *a, **k):
-        self.lines.append(('error', str(m)))
 
 
 AVAIL = {'gripper', 'scene'}
@@ -173,7 +124,7 @@ def test_available_camera_names():
     assert names(types.SimpleNamespace(params=None)) == set()
 
 
-def test_start_inference_calls_it_and_holds_no_copy():
+def test_the_sentences_live_only_in_preflight_contract_and_the_cloud_calls_it():
     source = _SERVER_PY.read_text(encoding='utf-8')
     for fragment in ('Dieses Modell benötigt eine Aufgabenanweisung',
                      'Dieses Modell erwartet die Kamera(s) ',
@@ -185,52 +136,7 @@ def test_start_inference_calls_it_and_holds_no_copy():
     fn = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == '_preflight_contract')
     seg = ast.get_source_segment(source, fn)
     assert 'Dieses Modell benötigt eine Aufgabenanweisung' in seg
-    cb = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)
-              and n.name == 'user_interaction_callback')
-    calls = [ast.unparse(n) for n in ast.walk(cb) if isinstance(n, ast.Call)
-             and isinstance(n.func, ast.Attribute) and n.func.attr == '_preflight_contract']
-    assert calls == ['self._preflight_contract(summary, task_info, self._available_camera_names())']
-    assert 'parse_topic_list_with_names' not in ast.unparse(cb)
-
-
-class _Node:
-    def __init__(self):
-        self.communicator = types.SimpleNamespace(get_publisher_msg_types=lambda: {'x': 'JointTrajectory'})
-        self.on_recording = False
-        self.on_inference = False
-        self._mode_lock = threading.Lock()
-        self.log = _Log()
-        self.params = {'camera_topic_list': ['gripper:/g', 'scene:/s']}
-        self.inference_manager = types.SimpleNamespace(validate_policy=lambda policy_path: (True, ''))
-        self.init_calls = 0
-        self._available_camera_names = types.MethodType(_NS['_available_camera_names'], self)
-        self._preflight_contract = types.MethodType(PREFLIGHT, self)
-
-    def get_logger(self):
-        return self.log
-
-    def _assert_no_other_active(self, mode):
-        return True, ''
-
-    def init_robot_control_parameters_from_user_task(self, task_info):
-        self.init_calls += 1
-
-
-@pytest.mark.parametrize('summary,task,sentence', [
-    (_summary(requires_task=True), _task(instr=('',)), TASK_DE),
-    (_summary(cams=('gripper', 'scene', 'wrist')), _task(), CAMS_SIND_DE),
-    (_summary(), _task(fps=0), FPS0_DE),
-    (_summary(trained_fps=30), _task(fps=15), FPS_MISMATCH_DE),
-    (_summary(), _task(record=True), RECORD_MODE_DE),
-])
-def test_start_inference_refusal_releases_the_claim_and_answers_the_sentence(summary, task, sentence):
-    _InferenceManager.summary = summary
-    node = _Node()
-    req = types.SimpleNamespace(command=_Req.START_INFERENCE, task_info=task)
-    resp = types.SimpleNamespace(success=None, message=None)
-    out = _NS['user_interaction_callback'](node, req, resp)
-    assert out.success is False and out.message == sentence
-    assert node.on_inference is False
-    assert node.init_calls == 0
-    assert node.log.lines and node.log.lines[-1][0] == 'error'
-    assert sentence not in node.log.lines[-1][1]          # the log line is the English one
+    callers = sorted(f.name for f in ast.walk(tree) if isinstance(f, ast.FunctionDef)
+                     for n in ast.walk(f) if isinstance(n, ast.Call)
+                     and isinstance(n.func, ast.Attribute) and n.func.attr == '_preflight_contract')
+    assert callers == ['_cloud_preflight', 'start_cloud_inference_callback']

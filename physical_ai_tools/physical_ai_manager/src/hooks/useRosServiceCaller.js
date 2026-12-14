@@ -20,13 +20,11 @@ import { useSelector } from 'react-redux';
 import ROSLIB from 'roslib';
 import PageType from '../constants/pageType';
 import TaskCommand from '../constants/taskCommand';
-import TrainingCommand from '../constants/trainingCommand';
 import rosConnectionManager from '../utils/rosConnectionManager';
 import { forceRecordTaskInfo } from '../utils/recordTaskInfo';
 
 export function useRosServiceCaller() {
   const taskInfo = useSelector((state) => state.tasks.taskInfo);
-  const trainingInfo = useSelector((state) => state.training.trainingInfo);
   const page = useSelector((state) => state.ui.currentPage);
   const rosbridgeUrl = useSelector((state) => state.ros.rosbridgeUrl);
 
@@ -90,9 +88,6 @@ export function useRosServiceCaller() {
             break;
           case 'start_record':
             command_enum = TaskCommand.START_RECORD;
-            break;
-          case 'start_inference':
-            command_enum = TaskCommand.START_INFERENCE;
             break;
           case 'stop':
             command_enum = TaskCommand.STOP;
@@ -333,58 +328,6 @@ export function useRosServiceCaller() {
     }
   }, [callService]);
 
-  const sendTrainingCommand = useCallback(
-    async (command) => {
-      try {
-        let command_enum;
-        switch (command) {
-          case 'start':
-            command_enum = TrainingCommand.START;
-            break;
-          case 'finish':
-            command_enum = TrainingCommand.FINISH;
-            break;
-          default:
-            throw new Error(`Unknown command: ${command}`);
-        }
-
-        const request = {
-          command: command_enum,
-          training_info: {
-            dataset: trainingInfo.datasetRepoId,
-            policy_type: trainingInfo.policyType,
-            policy_device: 'cuda',
-            output_folder_name: trainingInfo.outputFolderName,
-            seed: trainingInfo.seed,
-            num_workers: trainingInfo.numWorkers,
-            batch_size: trainingInfo.batchSize,
-            steps: trainingInfo.steps,
-            eval_freq: trainingInfo.evalFreq,
-            log_freq: trainingInfo.logFreq,
-            save_freq: trainingInfo.saveFreq,
-          },
-          resume: false,
-          resume_model_path: '',
-        };
-
-        console.log('Calling service /training/send_training_command with request:', request);
-
-        const result = await callService(
-          '/training/command',
-          'physical_ai_interfaces/srv/SendTrainingCommand',
-          request
-        );
-
-        console.log('sendTrainingCommand service response:', result);
-        return result;
-      } catch (error) {
-        console.error('Failed to send training command:', error);
-        throw new Error(`${error.message || error}`);
-      }
-    },
-    [callService, trainingInfo]
-  );
-
   // Daten 2.0 (spec §H1, §J.3): the ONE command surface of the Daten tab —
   // `/daten/command` with a string action and a JSON object of arguments; the
   // answer is `{success, code, message (German), result_json}`. Every action
@@ -400,65 +343,6 @@ export function useRosServiceCaller() {
         { action: String(action), args_json: JSON.stringify(args || {}) }
       );
       return result;
-    },
-    [callService]
-  );
-
-  const controlHfServer = useCallback(
-    async (mode, repoId = '', repoType = '', localDir = '') => {
-      try {
-        console.log('Calling service /huggingface/control with request:', {
-          mode: mode,
-          repo_id: repoId,
-          repo_type: repoType,
-          local_dir: localDir,
-        });
-
-        const request = {
-          mode: mode,
-          repo_id: repoId,
-          repo_type: repoType,
-        };
-
-        // Only add local_dir if it's provided and not empty
-        if (localDir && localDir.trim() !== '') {
-          request.local_dir = localDir;
-        }
-
-        const result = await callService(
-          '/huggingface/control',
-          'physical_ai_interfaces/srv/ControlHfServer',
-          request
-        );
-
-        console.log('controlHfServer service response:', result);
-        return result;
-      } catch (error) {
-        console.error('Failed to control HF server:', error);
-        throw new Error(`${error.message || error}`);
-      }
-    },
-    [callService]
-  );
-
-  const getTrainingInfo = useCallback(
-    async (trainConfigPath) => {
-      try {
-        console.log('Calling service /training/get_training_info with request:', {
-          train_config_path: trainConfigPath,
-        });
-
-        const result = await callService(
-          '/training/get_training_info',
-          'physical_ai_interfaces/srv/GetTrainingInfo',
-          { train_config_path: trainConfigPath }
-        );
-        console.log('getTrainingInfo service response:', result);
-        return result;
-      } catch (error) {
-        console.error('Failed to get training info:', error);
-        throw new Error(`${error.message || error}`);
-      }
     },
     [callService]
   );
@@ -717,10 +601,7 @@ export function useRosServiceCaller() {
     getDatasetList,
     getPolicyList,
     getModelWeightList,
-    sendTrainingCommand,
     datenCommand,
-    controlHfServer,
-    getTrainingInfo,
     startCalibration,
     stopWorkflow,
     markDestination,

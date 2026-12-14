@@ -88,15 +88,6 @@ class TheServerHasOneModelRootAndEveryReaderUsesIt(unittest.TestCase):
         self.assertIn(str(self.dataset_paths.model_root()), roots)
         self.assertIn(str(self.dataset_paths.dataset_root()), roots)
 
-    def test_the_model_root_itself_is_browsable(self):
-        # The browser OPENS at exactly this path (allow_root=True in
-        # FileBrowseUtils._confine), so the root must not be refused.
-        self.assertTrue(
-            self.dataset_paths.is_inside(
-                self.dataset_paths.model_root(),
-                self.dataset_paths.model_root(),
-                allow_root=True))
-
     def test_the_downloader_writes_to_that_same_root(self):
         """`download_huggingface_repo`'s map must CALL it, not respell it.
 

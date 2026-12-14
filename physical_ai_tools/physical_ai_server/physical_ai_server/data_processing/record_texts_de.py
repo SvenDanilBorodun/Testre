@@ -450,10 +450,6 @@ AUTO_UPLOAD_REFUSED_DE = ('Automatisches Hochladen fehlgeschlagen: Der Hugging-F
                           'hoch.')
 AUTO_UPLOAD_FAILED_DE = 'Automatisches Hochladen fehlgeschlagen. Lade den Datensatz später im Tab Daten hoch.'
 
-# The old page's read services (communicator.py, R-27).
-DATASET_INFO_FAILED_DE = 'Datensatz-Informationen konnten nicht gelesen werden.'
-BROWSE_FAILED_DE = 'Der Ordner konnte nicht gelesen werden.'
-
 
 def _format_gb_de(n) -> str:
     """The same rule as signal_status.format_gb_de (this module imports no

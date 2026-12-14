@@ -22,7 +22,8 @@ used it verbatim:
     output is WRITTEN to.
   * ``PhysicalAIServer.get_dataset_list_callback`` — joined a client-supplied
     ``user_id`` onto the save root, a directory-listing traversal.
-  * ``FileBrowseUtils`` — no confinement at all; it walks to ``/``.
+  * ``FileBrowseUtils`` — no confinement at all; it walked to ``/`` (it went
+    with the ``/browse_file`` service in spec C's C4-02).
 
 So this module is the ONE place that decides "is this path inside the dataset
 area", and it is deliberately paranoid:
@@ -83,12 +84,6 @@ DATASET_ROOT_RELATIVE = '.cache/huggingface/lerobot'
 # ``physical_ai_server/test/test_model_root_agreement.py`` fences the
 # cross-language half.
 MODEL_ROOT_RELATIVE = 'ros2_ws/outputs/train'
-
-# huggingface_hub's own download cache — where ``from_pretrained`` puts a model
-# and therefore where ``inference_manager.get_saved_policies`` finds every
-# policy it offers the student. A SIBLING of DATASET_ROOT_RELATIVE under
-# ``~/.cache/huggingface``, never a parent or child of it.
-HF_HUB_CACHE_RELATIVE = '.cache/huggingface/hub'
 
 # Student-facing German (Rule §1). Deliberately does NOT echo the offending
 # path back: the message is surfaced in the browser, and reflecting an
@@ -155,46 +150,18 @@ def model_root() -> Path:
 
 
 def browsable_roots():
-    """Roots the FILE BROWSER may show: datasets, plus model checkpoints.
+    """Roots an upload's ``ControlHfServer.local_dir`` may lie under: datasets,
+    plus model checkpoints.
 
     Deliberately WIDER than the edit/delete confinement, which stays
-    dataset-only: browsing is read-only, and React opens this browser with
-    BOTH ``DEFAULT_PATHS.DATASET_PATH`` and ``DEFAULT_PATHS.POLICY_MODEL_PATH``
-    („Modellpfad auswählen"). Confining it to the dataset root alone refused
-    every path that second entry point was ever opened with.
+    dataset-only: an upload only reads. The pair was the file browser's, which
+    React opened at both roots; the browser went with spec C's C4-02.
 
     The falsy filter is kept although :func:`model_root` can no longer return
     None: an empty allowlist must never reach ``confine_any``, which is the one
     place that would then have to decide what "no roots" means.
     """
     return [r for r in (dataset_root(), model_root()) if r]
-
-
-def hf_hub_cache_root() -> Path:
-    """Where ``from_pretrained`` caches downloaded models.
-
-    A THIRD legitimate location, and the reason :func:`policy_roots` is not
-    just :func:`browsable_roots`: ``inference_manager.get_saved_policies``
-    enumerates ``~/.cache/huggingface/hub/models--*/snapshots/*/pretrained_model``
-    and hands those exact paths to the React dropdown, so confining
-    ``TaskInfo.policy_path`` to the browsable pair would refuse every policy a
-    student actually has. It is a sibling of :func:`dataset_root` under
-    ``~/.cache/huggingface`` but NOT inside it — ``lerobot`` and ``hub`` are two
-    directories, so neither root implies the other.
-    """
-    return Path.home() / HF_HUB_CACHE_RELATIVE
-
-
-def policy_roots():
-    """Roots a client-supplied INFERENCE policy path may live under.
-
-    Two entries, both real: ``model_root()`` is where
-    ``download_huggingface_repo(repo_type='model')`` writes, and
-    :func:`hf_hub_cache_root` is where ``from_pretrained`` caches. The dataset
-    root is deliberately NOT here — a policy is never a recorded dataset, and a
-    wider allowlist buys nothing.
-    """
-    return [r for r in (model_root(), hf_hub_cache_root()) if r]
 
 
 def confine(
@@ -263,12 +230,11 @@ def confine_any(
 ) -> Path:
     """Like :func:`confine`, but accept the path if it is under ANY root.
 
-    The file BROWSER legitimately serves two areas — recorded datasets under
-    ``~/.cache/huggingface/lerobot`` and downloaded model checkpoints under
-    lerobot's ``outputs/train`` (React seeds it with both:
-    ``DEFAULT_PATHS.DATASET_PATH`` and ``DEFAULT_PATHS.POLICY_MODEL_PATH``).
-    Confining it to the dataset root alone made „Modellpfad auswählen" refuse
-    every path it was ever opened with.
+    An upload's ``local_dir`` legitimately lies in two areas — recorded datasets
+    under ``~/.cache/huggingface/lerobot`` and model checkpoints under
+    ``outputs/train`` (:func:`browsable_roots`). The file browser, removed in
+    spec C's C4-02, served the same two, and confining it to the dataset root
+    alone made „Modellpfad auswählen" refuse every path it was ever opened with.
 
     Refuses when ``roots`` is empty rather than accepting everything — an empty
     allowlist must never mean "allow all".
@@ -307,9 +273,9 @@ def safe_under(
 ) -> Path:
     """Resolve a client-supplied MULTI-component path against ``root``.
 
-    The ``get_training_info_callback`` shape: a trusted root plus something like
-    ``<model>/pretrained_model/train_config.json``, which is then ``open()``ed.
-    The naive ``root / candidate`` is the bug — pathlib DISCARDS ``root`` when
+    The shape of a trusted root plus something like ``<namespace>/<name>`` or
+    ``<model>/pretrained_model/train_config.json`` (the removed
+    ``get_training_info_callback``'s, which ``open()``ed it). The naive ``root / candidate`` is the bug — pathlib DISCARDS ``root`` when
     the right-hand side is ABSOLUTE, so ``root / '/etc/passwd'`` is
     ``/etc/passwd``.
 
@@ -319,7 +285,7 @@ def safe_under(
 
     An ABSOLUTE argument that lands inside ``root`` is deliberately ACCEPTED
     rather than refused for being absolute. Both spellings name the same file,
-    the confinement is what makes either safe, and the file BROWSER hands back
+    the confinement is what makes either safe, and the file browser handed back
     absolute paths — refusing them would be the same self-inflicted refusal
     that made „Modellpfad auswählen" unusable when the browsable set and
     React's seed disagreed. What is refused is where a path LANDS, never how it

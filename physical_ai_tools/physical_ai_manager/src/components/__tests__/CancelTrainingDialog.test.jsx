@@ -33,9 +33,6 @@ vi.mock('../../services/teacherApi', () => ({
   getStudentStopPreview: vi.fn(),
   stopStudentTraining: vi.fn(),
 }));
-vi.mock('../../hooks/useRosServiceCaller', () => ({
-  useRosServiceCaller: () => ({ controlHfServer: vi.fn() }),
-}));
 
 const NOT_TRAINED = 'Das Training hat noch nicht begonnen. Es wird nichts berechnet – reserviert waren 3 Stunden, alles geht zurück an dein Guthaben.';
 const NOT_TRAINED_1 = 'Das Training hat noch nicht begonnen. Es wird nichts berechnet – reserviert waren 1 Stunde, alles geht zurück an dein Guthaben.';

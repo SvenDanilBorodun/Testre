@@ -19,6 +19,9 @@ paths:
   - "robotis_ai_setup/tests/test_dataset_preflight_twin.py"
   - "robotis_ai_setup/tests/test_record_r5_lockstep.py"
   - "robotis_ai_setup/tests/test_upload_namespace_guard.py"
+# Named in this rule but governed by another one: no load from these.
+mentions:
+  - "physical_ai_tools/physical_ai_server/test/test_record_command_dispatch.py"
 ---
 
 # recording-capture

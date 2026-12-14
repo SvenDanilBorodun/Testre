@@ -8,8 +8,8 @@ For a random-init ACT of the trained shape (2 cameras 3x480x640, state 6, action
 chunk 100, n_action_steps 15), saved with its processors and loaded both ways:
 
 * ``ChunkEngine.chunk`` (the whole chunk, ONE postprocessor call) ==
-  ``InferenceManager.predict`` called 15 times (the local path: ``select_action``'s queue,
-  one postprocessor call per row) on the first 15 rows;
+  LeRobot's ``predict_action`` called 15 times (the robot's local path until spec C's C4-02
+  removed it: ``select_action``'s queue, one postprocessor call per row) on the first 15 rows;
 * == the same chunk postprocessed row by row, for MEAN_STD, MIN_MAX and IDENTITY.
 """
 
@@ -28,8 +28,7 @@ from lerobot.configs.types import FeatureType, NormalizationMode, PolicyFeature 
 from lerobot.policies.act.configuration_act import ACTConfig  # noqa: E402
 from lerobot.policies.act.modeling_act import ACTPolicy  # noqa: E402
 from lerobot.policies.factory import make_pre_post_processors  # noqa: E402
-
-from physical_ai_server.inference.inference_manager import InferenceManager  # noqa: E402
+from lerobot.utils.control_utils import predict_action  # noqa: E402
 
 try:   # the shipped package; an image older than the cloud files gets them on PYTHONPATH (spec §9.2)
     from physical_ai_server.inference import chunk_engine as CE
@@ -74,11 +73,24 @@ def _observation(seed=1):
 
 
 def _local_rows(path, images, state, rows=15):
-    im = InferenceManager(device='cpu')
-    im.policy_path = path
-    im.policy_type = 'act'
-    assert im.load_policy()
-    return np.stack([im.predict(images, state, task_instruction=None) for _ in range(rows)])
+    """What the robot's local inference did per step: the policy and its saved processors loaded
+    from ``path``, then ``predict_action`` on the raw observation."""
+    policy = ACTPolicy.from_pretrained(path)
+    policy.to('cpu')
+    policy.eval()
+    pre, post = make_pre_post_processors(policy_cfg=policy.config, pretrained_path=path)
+    policy.reset()
+
+    def row():
+        observation = {f'observation.images.{k}': v for k, v in images.items()}
+        observation['observation.state'] = state.astype(np.float32)
+        action = predict_action(observation=observation, policy=policy, device=torch.device('cpu'),
+                                preprocessor=pre, postprocessor=post,
+                                use_amp=getattr(policy.config, 'use_amp', False), task=None,
+                                robot_type=None)
+        return action.squeeze(0).cpu().numpy()
+
+    return np.stack([row() for _ in range(rows)])
 
 
 @pytest.fixture(scope='module')

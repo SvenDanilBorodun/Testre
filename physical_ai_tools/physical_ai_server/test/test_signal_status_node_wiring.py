@@ -86,7 +86,7 @@ def _load(name):
                 'signal_status': _signal_status_ns(),
                 'MutuallyExclusiveCallbackGroup': _Group,
                 'QoSProfile': _qos,
-                'TrainingStatus': object, 'WorkflowStatus': object,
+                'WorkflowStatus': object,
                 'SensorSnapshot': object,
                 **_ENUMS,
             }

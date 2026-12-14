@@ -86,8 +86,6 @@ EXPECTED_R = {
     'AUTO_UPLOAD_NO_WORKER_DE': 'Automatisches Hochladen fehlgeschlagen: Der Hugging-Face-Dienst des Roboters konnte nicht starten. Lade den Datensatz später im Tab Daten hoch.',
     'AUTO_UPLOAD_BUSY_DE': 'Automatisches Hochladen übersprungen: Gerade läuft ein anderer Hugging-Face-Vorgang. Wenn er beendet ist, lade den Datensatz im Tab Daten hoch.',
     'AUTO_UPLOAD_REFUSED_DE': 'Automatisches Hochladen fehlgeschlagen: Der Hugging-Face-Dienst des Roboters hat die Anfrage abgelehnt. Lade den Datensatz später im Tab Daten hoch.',
-    'DATASET_INFO_FAILED_DE': 'Datensatz-Informationen konnten nicht gelesen werden.',
-    'BROWSE_FAILED_DE': 'Der Ordner konnte nicht gelesen werden.',
     'AUTO_UPLOAD_FAILED_DE': 'Automatisches Hochladen fehlgeschlagen. Lade den Datensatz später im Tab Daten hoch.',
 }
 

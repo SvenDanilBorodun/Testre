@@ -450,28 +450,20 @@ def _load_communicator():
     _stub('nav_msgs')
     _stub('nav_msgs.msg', Odometry=ph)
     _stub('physical_ai_interfaces')
-    _stub('physical_ai_interfaces.msg', BrowserItem=ph, DatasetInfo=ph, TaskStatus=ph)
-    _stub('physical_ai_interfaces.srv',
-          BrowseFile=ph, EditDataset=ph, GetDatasetInfo=ph, GetImageTopicList=ph)
+    _stub('physical_ai_interfaces.msg', TaskStatus=ph)
+    _stub('physical_ai_interfaces.srv', GetImageTopicList=ph)
     _stub('rclpy')
     _stub('rclpy.node', Node=ph)
     _stub('rclpy.qos',
           HistoryPolicy=types.SimpleNamespace(KEEP_LAST=1),
           QoSProfile=lambda **kw: kw,
           ReliabilityPolicy=types.SimpleNamespace(RELIABLE=1, BEST_EFFORT=2))
-    _stub('rclpy.callback_groups', MutuallyExclusiveCallbackGroup=ph)
-    _stub('rosbag_recorder')
-    _stub('rosbag_recorder.srv', SendCommand=ph)
     _stub('sensor_msgs')
     _stub('sensor_msgs.msg', CompressedImage=ph, JointState=ph)
-    _stub('std_msgs')
-    _stub('std_msgs.msg', String=ph)
     _stub('trajectory_msgs')
     _stub('trajectory_msgs.msg', JointTrajectory=ph)
     _stub('physical_ai_server.communication.multi_subscriber', MultiSubscriber=ph)
-    _stub('physical_ai_server.data_processing.data_editor', DataEditor=ph)
     _stub('physical_ai_server.utils.parameter_utils',
-          parse_topic_list=lambda *_a, **_k: [],
           parse_topic_list_with_names=lambda *_a, **_k: {})
     spec = importlib.util.spec_from_file_location(
         '_edubotics_communicator_sensor_test', _COMM_PY)
@@ -497,12 +489,6 @@ class _CommNode:
         return object()
 
     def create_service(self, *a, **k):
-        return object()
-
-    def create_client(self, *a, **k):
-        return types.SimpleNamespace(wait_for_service=lambda timeout_sec=None: True)
-
-    def create_timer(self, *a, **k):
         return object()
 
 
@@ -535,10 +521,7 @@ def _parse_with_names(topic_list):
 def comm_module():
     module = _load_communicator()
     module.MultiSubscriber = _RecordingMultiSubscriber
-    module.DataEditor = lambda *a, **k: object()
-    module.FileBrowseUtils = lambda *a, **k: object()
     module.parse_topic_list_with_names = _parse_with_names
-    module.parse_topic_list = lambda topic_list: list(topic_list or [])
     return module
 
 
@@ -546,7 +529,6 @@ _PARAMS = {
     'camera_topic_list': ['gripper:/gripper/image_raw/compressed',
                           'scene:/scene/image_raw/compressed'],
     'joint_topic_list': ['follower:/joint_states', 'leader:/leader/joint_trajectory'],
-    'rosbag_extra_topic_list': [],
 }
 
 

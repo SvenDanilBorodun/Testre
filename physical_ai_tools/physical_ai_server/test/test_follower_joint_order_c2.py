@@ -42,22 +42,16 @@ def _install_stubs():
     _stub('nav_msgs')
     _stub('nav_msgs.msg', Odometry=_ph)
     _stub('physical_ai_interfaces')
-    _stub('physical_ai_interfaces.msg', BrowserItem=_ph, DatasetInfo=_ph, TaskStatus=_ph)
-    _stub('physical_ai_interfaces.srv',
-          BrowseFile=_ph, EditDataset=_ph, GetDatasetInfo=_ph, GetImageTopicList=_ph)
+    _stub('physical_ai_interfaces.msg', TaskStatus=_ph)
+    _stub('physical_ai_interfaces.srv', GetImageTopicList=_ph)
     _stub('rclpy')
     _stub('rclpy.node', Node=_ph)
     _stub('rclpy.qos',
           HistoryPolicy=types.SimpleNamespace(KEEP_LAST=1),
           QoSProfile=lambda **kw: kw,
           ReliabilityPolicy=types.SimpleNamespace(RELIABLE=1, BEST_EFFORT=2))
-    _stub('rclpy.callback_groups', MutuallyExclusiveCallbackGroup=_ph)
-    _stub('rosbag_recorder')
-    _stub('rosbag_recorder.srv', SendCommand=_ph)
     _stub('sensor_msgs')
     _stub('sensor_msgs.msg', CompressedImage=_ph, JointState=_ph)
-    _stub('std_msgs')
-    _stub('std_msgs.msg', String=_ph)
     _stub('trajectory_msgs')
     _stub('trajectory_msgs.msg', JointTrajectory=_ph)
 
@@ -67,9 +61,7 @@ def _install_stubs():
     # or its real subpackages, so other tests in the same pytest session keep
     # importing physical_ai_server.workflow.* against the real package.
     _stub('physical_ai_server.communication.multi_subscriber', MultiSubscriber=_ph)
-    _stub('physical_ai_server.data_processing.data_editor', DataEditor=_ph)
     _stub('physical_ai_server.utils.parameter_utils',
-          parse_topic_list=lambda *_a, **_k: {},
           parse_topic_list_with_names=lambda *_a, **_k: {})
 
 

@@ -632,6 +632,63 @@ def test_every_recorded_overflow_is_classified_by_width():
             assert _array_overflow_text(typecode, value) == recorded[path], path
 
 
+# Run in a child like r20 itself, so the shim packages the scenario imports never enter this process.
+_OVERFLOW_SOURCE_CHILD = r'''
+import json, re, sys
+sys.path[:0] = sys.argv[1:4]
+import r20_message_field_types as r20
+from edubotics_idl import build
+
+def ints(value):
+    if isinstance(value, bool):
+        return
+    if isinstance(value, int):
+        yield value
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            yield from ints(item)
+    elif isinstance(value, dict):
+        for item in value.values():
+            yield from ints(item)
+    elif hasattr(value, "tolist"):
+        yield from ints(value.tolist())
+
+def code(key, field):
+    ros_type = r20._message_type(key).get_fields_and_field_types()[field]
+    match = re.fullmatch(r"sequence<(\w+)>|(\w+)\[\d+\]", ros_type)
+    return build.TYPE_CODES[match.group(1) or match.group(2)] if match else None
+
+sources = {}
+for path in json.loads(sys.argv[4]):
+    if path[0] == "assignments":
+        label, name = path[1].split(" <- ")
+        (key, field, inputs), = [(k, f, i) for l, k, f, i in r20.ASSIGNMENTS if l == label]
+        sources[json.dumps(path)] = [code(key, field), sorted(set(ints(inputs[name]())))]
+    elif path[:2] == ["conversion", "populate"]:
+        (key, text), = [(k, x) for l, k, x in r20.POPULATE if l == path[2]]
+        (field, sent), = json.loads(text).items()
+        sources[json.dumps(path)] = [code(key, field), sorted(set(ints(sent)))]
+print(json.dumps(sources))
+'''
+
+
+@pytest.mark.stack
+def test_every_classified_overflow_is_its_scenario_input():
+    # A (type code, value) copied from a neighbouring entry can word the same text on Linux and still be wrong on
+    # Windows; so each named entry must be the scenario's own input for that path: the field's type code and one of
+    # the ints the scenario sends there (one field per populate entry, else no source is found).
+    named = {**C_LONG_TEXTS, **OVERFLOW_ANY_WIDTH}
+    result = subprocess.run([sys.executable, "-c", _OVERFLOW_SOURCE_CHILD, str(COMPAT), str(ENGINE), str(SCENARIOS),
+                             json.dumps([list(path) for path in named])],
+                            capture_output=True, text=True, timeout=CHILD_TIMEOUT_S, check=False)
+    assert result.returncode == 0, result.stderr
+    sources = {tuple(json.loads(path)): source for path, source in json.loads(result.stdout).items()}
+    assert set(sources) == set(named), sorted(set(named) - set(sources))
+    for path, (typecode, value) in named.items():
+        field_code, values = sources[path]
+        assert (field_code, value in values) == (typecode, True), (path, field_code, values)
+
+
 @pytest.mark.stack
 def test_r20_message_field_types_matches_the_reference():
     reference = json.loads(FIXTURE.read_text(encoding="utf-8"))["observations"]

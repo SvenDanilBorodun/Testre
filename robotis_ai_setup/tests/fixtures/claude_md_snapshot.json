@@ -356,7 +356,7 @@
     "d6eda760099ec272",
     "59c5c868c1f7949e",
     "9b6638313ccea587",
-    "7b1813c8291f2a87",
+    "0ee34ac40df68ee4",
     "62e49964a995659b",
     "3a20e0a998b8fe4c",
     "c0dfe8a5122e893b"
@@ -2954,6 +2954,13 @@
     ".claude/rules/native-engine.md: 5 line(s) removed or changed, 12 added or changed (see git diff)",
     ".claude/rules/rule-6-ci-cd-pipeline.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
     "CLAUDE.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "ci-guardrails cites the canary's constants by module: a bare CANARY also names C4-05's test_spawn_child.py",
+   "changes": [
+    ".claude/rules/ci-guardrails.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
    ]
   }
  ]

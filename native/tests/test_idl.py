@@ -69,18 +69,25 @@ CPYTHON_TEXTS = {
     ("attributes", "set_misspelt"):
         "'JointState' object has no attribute 'positon' and no __dict__ for setting new attributes",
 }
-# An overflow CPython's array module words by the width of C long (Python/getargs.c, format "i"): the reference's
-# Linux build (LP64) converts the int and then range-checks it, a Windows build (LLP64, a 32-bit long) already fails
-# inside PyLong_AsLong. The array is built by CPython, not by rosidl, so real rclpy on Windows words it the same way.
-# path -> (type code, value): where the long is 32 bits wide the engine's text there is this interpreter's own.
-# Every reference observation carrying the LP64 text is named here (test_the_c_long_texts_are_this_interpreters_own).
+# An overflow CPython's array module words by the width of C long (Modules/arraymodule.c, Python/getargs.c,
+# Objects/longobject.c): a b, B, h, H or i item is converted through C long and an I item through C unsigned long
+# before the type's own range check. A value that fits a 64-bit long but not a 32-bit one therefore reads the type's
+# own text on the reference's Linux build (LP64) and "Python int too large to convert to C long" (or "... C unsigned
+# long") on Windows (LLP64); every other value reads the same on both. The array is built by CPython, not by rosidl,
+# so real rclpy on Windows words it the same way. EVERY OverflowError the reference records is classified here by its
+# type code and value (test_every_recorded_overflow_is_classified_by_width): C_LONG_TEXTS holds the width-dependent
+# ones, whose engine text where the long is 32 bits wide is this interpreter's own for that value; OVERFLOW_ANY_WIDTH
+# the rest, which match word for word everywhere.
 C_LONG_TEXTS = {
     ("assignments", "SensorSnapshot.visible_apriltag_ids <- too_big", "init"): ("i", 2 ** 31),
     ("assignments", "SensorSnapshot.visible_apriltag_ids <- too_big", "set"): ("i", 2 ** 31),
     ("conversion", "populate", "int32 list too big"): ("i", 2 ** 31),
 }
-LP64_OVERFLOW_TEXT = "signed integer is greater than maximum"
-LLP64_OVERFLOW_TEXT = "Python int too large to convert to C long"
+OVERFLOW_ANY_WIDTH = {
+    ("assignments", "CompressedImage.data <- out_of_range", "init"): ("B", 256),
+    ("assignments", "CompressedImage.data <- out_of_range", "set"): ("B", 256),
+    ("conversion", "populate", "byte out of range"): ("B", 256),
+}
 LONG_IS_32_BITS = ctypes.sizeof(ctypes.c_long) == 4
 # Definitions whose text moved on after the reference image was built: type key -> why (none today).
 CHANGED_SINCE_REFERENCE: dict[str, str] = {}
@@ -575,7 +582,7 @@ def _allowed(path, reference, engine, used) -> bool:
     if path[-1] == "text" and CPYTHON_TEXTS.get(path[:-1]) == engine:
         used.add(path[:-1])
         return True
-    if (path[-1] == "text" and path[:-1] in C_LONG_TEXTS and LONG_IS_32_BITS and reference == LP64_OVERFLOW_TEXT
+    if (path[-1] == "text" and path[:-1] in C_LONG_TEXTS and LONG_IS_32_BITS
             and engine == _array_overflow_text(*C_LONG_TEXTS[path[:-1]])):
         used.add(path[:-1])
         return True
@@ -590,27 +597,39 @@ def _array_overflow_text(typecode: str, value: int) -> str:
     raise AssertionError(f"array.array({typecode!r}, [{value}]) did not overflow")
 
 
+def _width_dependent(typecode: str, value: int) -> bool:
+    # True where a 32-bit C long fails the conversion and a 64-bit one passes it on to the type's own range check.
+    if typecode in "bBhHi":
+        return not -2 ** 31 <= value < 2 ** 31 and -2 ** 63 <= value < 2 ** 63
+    if typecode == "I":   # a negative value fails the unsigned conversion the same way on both widths
+        return 2 ** 32 <= value < 2 ** 64
+    raise AssertionError(f"type code {typecode!r}: classify its overflow by width from CPython's source first")
+
+
+def _recorded_overflows(observation, path=()):
+    if isinstance(observation, dict):
+        if observation.get("raises") == "OverflowError":
+            yield path, observation["text"]
+        for key, value in observation.items():
+            yield from _recorded_overflows(value, (*path, key))
+    elif isinstance(observation, list):
+        for index, value in enumerate(observation):
+            yield from _recorded_overflows(value, (*path, index))
+
+
 @pytest.mark.depsfree
-def test_the_c_long_texts_are_this_interpreters_own():
-    # The one platform split C_LONG_TEXTS names is CPython's, the reference holds the LP64 side of it, and every
-    # observation carrying that text is named, so a missing entry fails on Linux too, not only on Windows.
-    reference = json.loads(FIXTURE.read_text(encoding="utf-8"))["observations"]
-
-    def raised(observation, path=()):
-        if isinstance(observation, dict):
-            if observation.get("text") == LP64_OVERFLOW_TEXT:
-                yield path
-            for key, value in observation.items():
-                yield from raised(value, (*path, key))
-
-    assert set(raised(reference)) == set(C_LONG_TEXTS)
-    for path, (typecode, value) in C_LONG_TEXTS.items():
-        observed = reference
-        for key in path:
-            observed = observed[key]
-        assert observed == {"raises": "OverflowError", "text": LP64_OVERFLOW_TEXT}, path
-        expected = LLP64_OVERFLOW_TEXT if LONG_IS_32_BITS else LP64_OVERFLOW_TEXT
-        assert _array_overflow_text(typecode, value) == expected, path
+def test_every_recorded_overflow_is_classified_by_width():
+    # Every OverflowError the reference records is named in exactly one table, so a scenario edit that adds one
+    # fails on Linux too, not only after a Windows run. The split follows the value, and on the reference's width
+    # (LP64, like this host on Linux and macOS) every named (type code, value) words the recorded text itself.
+    recorded = dict(_recorded_overflows(json.loads(FIXTURE.read_text(encoding="utf-8"))["observations"]))
+    assert not set(C_LONG_TEXTS) & set(OVERFLOW_ANY_WIDTH)
+    named = {**C_LONG_TEXTS, **OVERFLOW_ANY_WIDTH}
+    assert set(recorded) == set(named), (sorted(set(recorded) - set(named)), sorted(set(named) - set(recorded)))
+    for path, (typecode, value) in named.items():
+        assert (path in C_LONG_TEXTS) == _width_dependent(typecode, value), path
+        if not LONG_IS_32_BITS or path in OVERFLOW_ANY_WIDTH:
+            assert _array_overflow_text(typecode, value) == recorded[path], path
 
 
 @pytest.mark.stack
@@ -626,7 +645,8 @@ def test_r20_message_field_types_matches_the_reference():
     used = set()
     differences = [(path, ref, eng) for path, ref, eng in _differences(reference, engine)
                    if not _allowed(path, ref, eng, used)]
-    assert not differences, "\n".join(f"{'/'.join(map(str, p))}: {r!r} != {e!r}"[:400] for p, r, e in differences[:20])
+    assert not differences, f"{len(differences)} unnamed difference(s), all listed:\n" + "\n".join(
+        f"{'/'.join(map(str, p))}: {r!r} != {e!r}"[:400] for p, r, e in differences)
     platform_texts = set(C_LONG_TEXTS) if LONG_IS_32_BITS else set()
     assert used == set(REFERENCE_ONLY_PUBLIC) | set(CPYTHON_TEXTS) | platform_texts, \
         "a named difference is no longer needed"

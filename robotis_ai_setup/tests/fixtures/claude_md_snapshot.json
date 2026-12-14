@@ -625,7 +625,7 @@
     "d082183e5769675b",
     "c0a5d41f13b78f09",
     "7dd327a1f89ffbce",
-    "67dc1765a9e0812c",
+    "2c8744599c59e289",
     "595f0a3d1967dc4a",
     "6d2f41986d6e104d",
     "cd893015062a9a97",
@@ -2816,6 +2816,13 @@
   {
    "date": "2026-12-14",
    "reason": "daten-datasets: play from the last frame starts once its seek lands only if no pause came in between (useEpisodePlayer::createEpisodeEngine)",
+   "changes": [
+    ".claude/rules/daten-datasets.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "daten-datasets: a refused link token is re-minted once per episode of a player tile; a re-mint without a new token ends in Erneut versuchen (Stage keys tiles by camera and episode, PlayerView onTokenError resolves whether the token changed)",
    "changes": [
     ".claude/rules/daten-datasets.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
    ]

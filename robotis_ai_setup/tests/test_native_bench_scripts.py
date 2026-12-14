@@ -526,11 +526,21 @@ class TheOperatorLines(unittest.TestCase):
             time.sleep(0.01)
 
     def test_ask_and_drain(self):
+        self.type_ahead_then_ask()
+
+    def test_a_line_read_in_the_millisecond_of_the_question_is_no_answer(self):
+        # The race native-tests met on #146: the type-ahead line was read 0.5 ms before the question, and both
+        # rounded to one millisecond. The ORDER of arrival decides, never the clock: here every reading the
+        # clock gives falls into the same millisecond.
+        times = iter([0.0, 1.0000, 1.0004, 1.0008])
+        self.type_ahead_then_ask(clock=lambda: next(times, 1.0012))
+
+    def type_ahead_then_ask(self, **options):
         read_fd, write_fd = os.pipe()
         stream = os.fdopen(read_fd, "r", encoding="utf-8")
         writer = os.fdopen(write_fd, "w", encoding="utf-8")
         printed = io.StringIO()
-        lines = bench_arm.OperatorLines(stream=stream, out=printed)
+        lines = bench_arm.OperatorLines(stream=stream, out=printed, **options)
         try:
             writer.write("plug\n")
             writer.flush()
@@ -538,8 +548,8 @@ class TheOperatorLines(unittest.TestCase):
             answers = []
             asking = threading.Thread(target=lambda: answers.append(lines.ask("Ready? ")))
             asking.start()
-            # The prompt is printed after the question's time is taken, so a line written once the prompt is
-            # visible arrives after it — whatever the load.
+            # The prompt is printed after the question has taken its place in the order of arrival, so a line
+            # written once the prompt is visible arrives after it — whatever the load.
             self.wait_until(lambda: printed.getvalue(), "the question to be printed")
             writer.write("yes\n")
             writer.flush()

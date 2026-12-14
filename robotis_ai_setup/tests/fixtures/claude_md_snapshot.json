@@ -350,7 +350,7 @@
     "76c29ee1582debb4",
     "803248a1e662279d",
     "df0f2051da897aa9",
-    "5f9ed7c82081a380",
+    "cafd0fc283ce2e54",
     "ae7910ea760ed54a",
     "25b754a5dd50bdd3",
     "d6eda760099ec272",
@@ -485,7 +485,7 @@
     "2bfe9b8925e0b6d4",
     "fd8adbc17b23868c",
     "494f8535ea3b9fb7",
-    "0e3519872bba574b",
+    "70d0fec379cb04da",
     "9670ec04030a04fa",
     "1f54e476fa04b77c",
     "16a6afaaa8fca3e3",
@@ -1649,7 +1649,7 @@
     "9c114dfbbc4eb805",
     "b3661ac1581ee4aa",
     "ba91136c3060bb82",
-    "90eb61fb5e834675",
+    "185b597465f000bf",
     "bc8b9d0088989e0c",
     "45e7a5cf7887c32d",
     "26b51f34ddaaf4e5",
@@ -2833,6 +2833,45 @@
    "reason": "C4-05 fix round: the sink's atomic accounting, the import roots, the boot-window stop, spawn's bound and release, the fences, the decode's scope",
    "changes": [
     ".claude/rules/native-engine.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "cloud-inference: test_chunk_engine_parity.py runs each test on one intra-op thread (a forward's bits depend on the thread split; CI run 49278965641 saw two forwards differ in the 7th digit); where the test runs on main corrected",
+   "changes": [
+    ".claude/rules/cloud-inference.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "native-proof runs the chunk-engine parity test and the LeRobot-only server tests on main's native stack since C4-01; the deploy rule and the CI guardrails said no CI job did",
+   "changes": [
+    ".claude/rules/ci-guardrails.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+    ".claude/rules/rule-6-manual-deploys.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "merge of main (C4-04, #152) into the parity-flake branch: both memory changes kept",
+   "changes": [
+    ".claude/rules/cameras.md: mentions added ['native/engine/compat_ros/rclpy/executors.py']",
+    ".claude/rules/native-engine.md: paths added ['native/tests/test_differential.py', 'native/tests/test_runtime_surface.py', 'native/tests/test_vendored_scheduler.py', 'native/tests/test_compat_isolated.py', 'native/tests/test_node_file_is_where_tests_expect.py', 'native/tests/test_reference_drift.py', 'native/tests/test_win_timing.py', 'native/tests/fixtures/shim_callers.json']",
+    ".claude/rules/native-engine.md: mentions added ['physical_ai_tools/physical_ai_manager/src/features/cloudInference/taskInfoWire.js', 'physical_ai_tools/physical_ai_server/physical_ai_server/data_processing/data_manager.py', 'physical_ai_tools/physical_ai_server/physical_ai_server/ros_shutdown.py']",
+    ".claude/rules/native-engine.md: 2 line(s) removed or changed, 15 added or changed (see git diff)",
+    ".claude/rules/recording-capture.md: mentions added ['native/engine/compat_ros/rclpy/callback_groups.py']",
+    ".claude/rules/recording-session.md: mentions added ['native/engine/compat_ros/rclpy/executors.py', 'native/engine/edubotics_runtime/context.py']",
+    ".claude/rules/rule-6-ci-cd-pipeline.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+    ".claude/rules/studio-mode-arbiter.md: mentions added ['native/engine/compat_ros/rclpy/executors.py']",
+    "CLAUDE.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "merge of main (#151, #153: the chunk-parity determinism, the 2.41.12 legacy recording) into C4-05: both memory changes kept",
+   "changes": [
+    ".claude/rules/ci-guardrails.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+    ".claude/rules/cloud-inference.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+    ".claude/rules/rule-6-manual-deploys.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
    ]
   }
  ]

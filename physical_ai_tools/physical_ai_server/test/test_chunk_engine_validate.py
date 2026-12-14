@@ -2,7 +2,8 @@
 
 No torch, no LeRobot: ``validate_model_dir`` reads JSON only and ``decode_jpeg_rgb``
 needs only cv2, so this file runs in the deps-free CI suite. The LeRobot half
-(``ChunkEngine.load``/``chunk``) is ``test_chunk_engine_parity.py``, image only.
+(``ChunkEngine.load``/``chunk``) is ``test_chunk_engine_parity.py``, which needs torch and
+LeRobot: both native-proof legs run it, and so does the Modal deploy gate in the 2.41.9 image.
 
 The "real" files below are a real EduBotics ACT's config.json (the public
 ``EduBotics-Solutions/vfbdfveg-act-omx_f_kjkkj-bfs6egcrlv`` @ 6477f6ca) and a real

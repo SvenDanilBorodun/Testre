@@ -873,26 +873,45 @@ CLOUD_START_CHILD = """
     received = []
     node.create_subscription(TaskStatus, "/task/status", received.append, 10)
     publisher = node.create_publisher(TaskStatus, "/task/status", 10)
-    info = TaskInfo()
-    info.task_type = "inference"
-    info.task_instruction = []          # features/cloudInference/taskInfoWire.js drops a blank instruction
-    info.policy_path = "user/act_model"
-    info.fps = 30
-    manager = DataManager(save_root_path=Path(tempfile.mkdtemp()), robot_type="v1_studio", task_info=info,
-                          upload_callback=lambda *a, **k: None)
-    status = manager.get_current_record_status()
-    out = {"single_task": manager._single_task}
-    try:
-        publisher.publish(status)
-    except Exception as error:
-        out["publish"] = f"{type(error).__name__}: {error}"
-    else:
-        executor = SingleThreadedExecutor()
-        executor.add_node(node)
-        executor.spin_once(timeout_sec=5.0)
-        out["publish"] = "delivered"
-        out["received"] = [{"num_episodes": m.task_info.num_episodes, "episode_time_s": m.task_info.episode_time_s}
-                           for m in received]
+    executor = SingleThreadedExecutor()
+    executor.add_node(node)
+
+    def page_start(episodes, episode_s):
+        # What features/cloudInference/taskInfoWire.js sends for a start whose instruction is blank.
+        info = TaskInfo()
+        info.task_name = "Würfel"
+        info.task_type = "inference"
+        info.user_id = "schule-A"
+        info.task_instruction = []          # a blank instruction is dropped
+        info.policy_path = "user/act_model"
+        info.fps = 30
+        info.tags = ["v1_studio"]
+        info.warmup_time_s, info.reset_time_s = 5, 5
+        info.num_episodes, info.episode_time_s = episodes, episode_s
+        return info
+
+    def fields(message):
+        return {name: (value if isinstance(value, (str, int, float, bool)) else list(value))
+                for name, value in ((name, getattr(message, name)) for name in message.get_fields_and_field_types())}
+
+    out = {"starts": []}
+    for episodes, episode_s in ((5, 20), (0, 0)):     # the form's defaults; what the page sends for an empty field
+        request = page_start(episodes, episode_s)
+        manager = DataManager(save_root_path=Path(tempfile.mkdtemp()), robot_type="v1_studio", task_info=request,
+                              upload_callback=lambda *a, **k: None)
+        status = manager.get_current_record_status()
+        start = {"single_task": manager._single_task, "sent": fields(page_start(episodes, episode_s)),
+                 "request_after": fields(request), "status_is_request": status.task_info is request}
+        received.clear()
+        try:
+            publisher.publish(status)
+        except Exception as error:
+            start["publish"] = f"{type(error).__name__}: {error}"
+        else:
+            executor.spin_once(timeout_sec=5.0)
+            start["publish"] = "delivered"
+            start["received"] = [fields(m.task_info) for m in received]
+        out["starts"].append(start)
     one = TaskInfo()
     one.task_instruction = ["Greife den Würfel"]
     one.num_episodes, one.episode_time_s, one.fps = 7, 40, 30
@@ -905,19 +924,25 @@ CLOUD_START_CHILD = """
 
 @pytest.mark.stack
 def test_a_cloud_start_without_an_instruction_publishes_its_status():
-    """Decided before the node boots on the runtime (C4-04's verifier, MAJOR-A): a Cloud-Inferenz start whose
-    instruction is blank sends ``task_instruction: []``, so ``DataManager._single_task`` is False and
-    ``_init_task_limits`` sets ``num_episodes`` and ``episode_time_s``; both are uint16 on the wire. The fleet's
-    rclpy cut ``1_000_000`` to 16960; the runtime refuses an out-of-width integer (the copy-and-refuse contract), so
-    the start's ``/task/status`` raised ``OverflowError`` and the start ended with ``robot_error``. Both are clamped
-    to 65535, the field's largest value: the start's status is delivered, and carries 65535. A task with exactly one
-    instruction keeps the limits it sent."""
+    """Decided before the node boots on the runtime (C4-04's verifier, MAJOR-A; C4-05d): a Cloud-Inferenz start
+    whose instruction is blank sends ``task_instruction: []``, so ``DataManager._single_task`` is False and the
+    recorder runs such a task without a limit. That limit is the recorder's own (``_init_task_limits``): it once
+    wrote ``1_000_000`` into the uint16 ``num_episodes`` and ``episode_time_s`` of the page's TaskInfo, which the
+    fleet's rclpy cut to 16960 and the runtime refused (an ``OverflowError`` that ended the start with
+    ``robot_error``), and C4-05's 65535 the page adopted into the student's Aufnahme form. The start's
+    ``/task/status`` is delivered and carries exactly the TaskInfo the page sent, in a copy: the request object,
+    which the cloud run keeps, is never written. A task with exactly one instruction keeps the limits it sent."""
     result = subprocess.run([sys.executable, "-X", "utf8", "-I", "-c", textwrap.dedent(CLOUD_START_CHILD),
                              str(ENGINE)], capture_output=True, text=True, timeout=CHILD_TIMEOUT_S,
                             stdin=subprocess.DEVNULL)
     assert result.returncode == 0, result.stderr[-4000:]
     out = json.loads(result.stdout.strip().splitlines()[-1])
-    assert out["single_task"] is False
-    assert out["publish"] == "delivered", out["publish"]
-    assert out["received"] == [{"num_episodes": 65535, "episode_time_s": 65535}]
+    assert len(out["starts"]) == 2
+    for start in out["starts"]:
+        assert start["single_task"] is False
+        assert start["publish"] == "delivered", start["publish"]
+        assert start["received"] == [start["sent"]]
+        assert start["request_after"] == start["sent"]
+        assert start["status_is_request"] is False
+    assert [s["sent"]["num_episodes"] for s in out["starts"]] == [5, 0]
     assert out["one_instruction"] == {"num_episodes": 7, "episode_time_s": 40}

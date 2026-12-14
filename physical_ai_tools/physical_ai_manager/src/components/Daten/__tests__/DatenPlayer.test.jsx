@@ -222,18 +222,20 @@ describe('the player (§F)', () => {
     document.querySelectorAll('video').forEach((v) => expect(v.playbackRate).toBe(0.5));
   });
 
-  // Both clip tests wait with waitFor's 1 s default. With openPlayerView
-  // settled, the error-to-sentence time measured p99 210 ms, max 314 ms over
-  // 480 runs, 24 at a time on 18 cores (1.33 per core). That is a heavier load
-  // than CI's react-tests: GitHub's runner for a public repository has 4 vCPUs
-  // and vitest run starts one worker fewer than the cores. 1 s is still more
-  // than three times the worst case.
+  // The two clip tests wait up to 3 s for the tile's sentence. Error to
+  // sentence is microtasks and one render, no timer, so only a starved CPU
+  // makes it slow: on an 18-core Mac with two test files per core it reached
+  // p99 893 ms, max 1.2 s in the verifier's run (p99 245 ms, max 312 ms in 360
+  // runs of the coder's). CI's runner (Node 22, 4 vCPUs, slower cores) is
+  // unmeasured, so the bound is 2.5 times the worst seen. It guards a hang,
+  // what this test once had: that still fails, after 3 s.
+  const CLIP_SENTENCE_WAIT = { timeout: 3000 };
   it('a clip the cutter refuses shows the unplayable sentence in its tile; the other camera stays', async () => {
     world.clip = (rest) => (rest.endsWith('/video/0.mp4') ? { status: 409, code: 'unplayable' } : null);
     await openPlayerView();
     const grip = document.querySelector('[data-camera="gripper"] video');
     fireEvent.error(grip);
-    await waitFor(() => expect(document.querySelector('[data-camera="gripper"]').textContent).toContain(COPY.player.unplayable));
+    await waitFor(() => expect(document.querySelector('[data-camera="gripper"]').textContent).toContain(COPY.player.unplayable), CLIP_SENTENCE_WAIT);
     expect(document.querySelector('[data-camera="scene"] video')).not.toBeNull();
   });
 
@@ -241,7 +243,7 @@ describe('the player (§F)', () => {
     world.clip = () => ({ status: 500, code: 'internal' });
     await openPlayerView();
     fireEvent.error(document.querySelector('[data-camera="scene"] video'));
-    await waitFor(() => expect(document.querySelector('[data-camera="scene"]').textContent).toContain(COPY.player.loadFailed));
+    await waitFor(() => expect(document.querySelector('[data-camera="scene"]').textContent).toContain(COPY.player.loadFailed), CLIP_SENTENCE_WAIT);
     fireEvent.click(within(document.querySelector('[data-camera="scene"]')).getByText(COPY.player.retry));
     expect(document.querySelector('[data-camera="scene"] video')).not.toBeNull();
   });

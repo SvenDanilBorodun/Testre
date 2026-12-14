@@ -419,6 +419,12 @@ class BothLegsRunTheLocksAndTheTwoRoots(unittest.TestCase):
         native = self.linux["Run the native tests on the native stack"]["run"]
         self.assertEqual(_pytest_calls(native),
                          [["native/tests", *NATIVE_OPTIONS, "--junitxml=$RUNNER_TEMP/native-proof/native.xml"]])
+        # C4-06's roslib check reads the app's own roslib: the step installs the app's LOCKED
+        # node_modules (npm ci, no install scripts) and nothing else before the native tests.
+        lines = [line.strip() for line in native.strip().splitlines()]
+        self.assertEqual(lines[0], "(cd physical_ai_tools/physical_ai_manager && npm ci --ignore-scripts --no-audit --no-fund)")
+        self.assertEqual(len(lines), 2)
+        self.assertTrue((REPO / "physical_ai_tools" / "physical_ai_manager" / "package-lock.json").is_file())
 
     def test_the_windows_leg_runs_exactly_the_same_selection(self):
         """The same tests as the Linux leg, nothing chosen away: no -m, -k or other --deselect."""
@@ -451,6 +457,8 @@ class BothLegsRunTheLocksAndTheTwoRoots(unittest.TestCase):
             # The server suite's conftest applies native/tests/platform_skips.json only with this.
             "EDUBOTICS_NATIVE_STACK": "1",
             "EDUBOTICS_REFERENCE_CHECK": "${{ needs.changes.outputs.differential == 'true' && '1' || '0' }}",
+            # C4-06: the subset's check with the app's own roslib fails, never skips, on this leg.
+            "EDUBOTICS_REQUIRE_ROSLIB": "1",
         })
         calls = {name: _runner_call(self.windows[name]["run"]) for name in WINDOWS_RUNS}
         self.assertEqual(calls["Run the server suite as a standard user"]["Environment"],

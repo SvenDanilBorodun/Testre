@@ -72,7 +72,7 @@ lock() {
 lock robotis_ai_setup/cloud_training_api/requirements.lock 3.12 x86_64-manylinux_2_28 "" \
   robotis_ai_setup/cloud_training_api/requirements.txt
 
-# The EduBotics.exe build (release-installer.yml: windows-latest, Python 3.11).
+# The EduBotics.exe build (release-installer.yml: windows-2025, Python 3.11).
 # setuptools is left out: PyInstaller needs one, and the build uses the runner's
 # own (bundled with Python 3.11, as every installer up to v2.37.0 did); an
 # upgraded setuptools would change what PyInstaller bundles into the .exe.
@@ -83,7 +83,7 @@ lock robotis_ai_setup/gui/requirements.lock 3.11 x86_64-pc-windows-msvc "--no-em
 lock robotis_ai_setup/gui/requirements-build-backend.lock 3.11 x86_64-pc-windows-msvc "" \
   robotis_ai_setup/gui/requirements-build-backend.txt
 
-# uv itself, for ci.yml::python-locks (ubuntu-latest, Python 3.12).
+# uv itself, for ci.yml::python-locks (ubuntu-26.04, Python 3.12).
 lock .github/scripts/uv-requirements.lock 3.12 x86_64-manylinux_2_28 "" \
   .github/scripts/uv-requirements.txt
 

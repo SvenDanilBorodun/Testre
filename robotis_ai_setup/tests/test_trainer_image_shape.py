@@ -212,7 +212,7 @@ class TrainerImageWorkflow(unittest.TestCase):
     def test_permissions_runner_timeout(self):
         self.assertEqual(self.doc["permissions"], {})
         self.assertEqual(self.job["permissions"], {"contents": "read", "packages": "write"})
-        self.assertEqual(self.job["runs-on"], "ubuntu-latest")
+        self.assertEqual(self.job["runs-on"], "ubuntu-26.04")
         # 90 since 2026-11-09: private-repository runners have half the cores.
         self.assertEqual(self.job["timeout-minutes"], 90)
 

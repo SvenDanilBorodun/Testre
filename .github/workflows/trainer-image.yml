@@ -38,7 +38,7 @@ permissions: {}
 jobs:
   build:
     name: Build, smoke-test and push the trainer image
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     # 90: measured p50 12.0 / p90 12.8 / max 19.2 min on 4-vCPU public runners
     # (Sept–Nov 2026); a private repository's runners have 2 vCPU / 8 GB, so the
     # CUDA wheel install and the 12 GB layer push take up to about twice as long.

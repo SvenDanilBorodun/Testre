@@ -93,9 +93,11 @@ const defaultTaskInfo = {
   // Sent on the wire as TaskInfo.private_mode and threaded through the
   // server-side data_manager overlay → HfApiWorker → create_repo(private=…).
   //
-  // Starts on „Öffentlich“ (owner decision N7, 2026-10-05, Daten 2.0). The
-  // cloud training reads a dataset with the platform token, which cannot read
-  // a student's PRIVATE repo, so a recording made with the defaults must be
+  // Starts on „Öffentlich“ (owner decision N7, 2026-10-05, Daten 2.0;
+  // docs/decisions/D-20261005-aufnahme-public-default.md, reaffirmed
+  // 2026-12-15). The cloud training reads a dataset ANONYMOUSLY (token=False,
+  // and the training pod holds no Hugging Face credential), so it cannot read
+  // a student's PRIVATE repo, and a recording made with the defaults must be
   // trainable. The owner made this call knowing what it costs: a student who
   // presses record and touches nothing else publishes the classroom video to
   // a world-readable Hugging Face repo. „Privat“ stays one click away

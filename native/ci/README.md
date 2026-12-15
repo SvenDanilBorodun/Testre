@@ -95,3 +95,15 @@ emulated): `native/tests/test_differential.py` (30 scenarios under the runtime) 
 `test_reference_drift.py` with `EDUBOTICS_REFERENCE_CHECK=1`, which records the same into a temporary directory,
 65 s. The pull of the 7.2 GB image before it, the bulk of the re-check on a runner, is not measured yet: the
 first proof run with `EDUBOTICS_REFERENCE_CHECK=1` measures it and replaces this sentence.
+
+C4-05b, the recorder and Daten smokes (`native/tests/smokes/test_recorder_and_daten_smokes.py`, each test's
+`seconds` property; 2026-12-14). On the workstation (Apple M5 Pro, the dev venv): the recorder smoke 125 s (17
+scenarios, native mode) and the Daten smoke 15.5 s alone, 152 s and 22.5 s inside the whole of `native/tests`,
+which took 458 s with them and 194 s before. In Docker `python:3.13.18-slim-bookworm` with the hash-checked
+Linux locks installed as the Linux leg installs them, linux/amd64 emulated on that workstation with 7 GB: 388 s and
+26 s under a 2-CPU quota (the slowest runs, which the tests' bounds of 900 s and 300 s double and more), 258 s and
+20 s pinned to two cores; linux/arm64 on eight cores, the whole of `native/tests` with them: 134 s and 13 s. So the
+smokes add about 3–7 minutes to the Linux leg, which took 24.9–34.6 minutes on `main` before them (runs
+49287394891, 49324538120, 49367904649: the server suite 20–28 minutes, `native/tests` 2.0–5.7). The first proof run
+measures them on a runner and replaces this estimate; a leg past 45 minutes is the owner's finding (R13). The
+Windows leg skips the test until C5-08.

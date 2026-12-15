@@ -1022,6 +1022,7 @@
     "physical_ai_tools/physical_ai_manager/src/hooks/useMeProfile.js",
     "physical_ai_tools/physical_ai_manager/src/hooks/useRobotActivation.js",
     "physical_ai_tools/physical_ai_manager/src/hooks/useRobotImageTopics.js",
+    "physical_ai_tools/physical_ai_manager/src/hooks/useRosTopicSubscription.js",
     "physical_ai_tools/physical_ai_manager/src/hooks/useSignalStatus.js",
     "physical_ai_tools/physical_ai_manager/src/hooks/useSmoothPhaseClock.js",
     "physical_ai_tools/physical_ai_manager/src/hooks/useStudentWork.js",
@@ -1057,6 +1058,7 @@
     "7b2b7cd1192515e9",
     "26e2a4b712f864b3",
     "40ffd2ce432b53ac",
+    "292bc670862b0a1f",
     "70d3fd6f65017161",
     "931153f39f786464"
    ]
@@ -3408,6 +3410,41 @@
   {
    "date": "2026-12-15",
    "reason": "merge of main (917a52c0: #162, C4-05b) into B16: both memory changes kept",
+   "changes": [
+    ".claude/rules/ci-guardrails.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+    ".claude/rules/robot-activation-collision.md: mentions added ['native/firmware/core/collision.c', 'native/protocol/edubotics_boardproto/arm_spec_gen.py', 'native/protocol/arm_spec.py', 'robotis_ai_setup/tests/test_native_collision.py']",
+    ".claude/rules/robot-activation-collision.md: 0 line(s) removed or changed, 1 added or changed (see git diff)",
+    ".claude/rules/v1-studio-feetech.md: mentions added ['native/firmware/core/generated/bp_arm_spec.h', 'native/firmware/core/gravity.c', 'native/protocol/edubotics_boardproto/arm_spec_gen.py', 'native/protocol/render.py', 'robotis_ai_setup/tests/test_native_collision.py']",
+    ".claude/rules/v1-studio-feetech.md: 0 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-15",
+   "reason": "react-home-record: Hochladen is never adopted from a running task; the save name of a running recording reads push_to_hub from the status (useRosTopicSubscription.js joins the paths)",
+   "changes": [
+    ".claude/rules/react-home-record.md: paths added ['physical_ai_tools/physical_ai_manager/src/hooks/useRosTopicSubscription.js']",
+    ".claude/rules/react-home-record.md: 0 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-15",
+   "reason": "merge of main (dc2d22ff) into the Hochladen fix: both memory changes kept; #160's OPEN item folded into the FIXED entry",
+   "changes": [
+    ".claude/rules/react-home-record.md: paths added ['physical_ai_tools/physical_ai_manager/src/hooks/useRosTopicSubscription.js']",
+    ".claude/rules/react-home-record.md: 0 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-15",
+   "reason": "merge of main (917a52c0: #162, C4-05b) into the Hochladen fix: both memory changes kept",
+   "changes": [
+    ".claude/rules/react-home-record.md: paths added ['physical_ai_tools/physical_ai_manager/src/hooks/useRosTopicSubscription.js']",
+    ".claude/rules/react-home-record.md: 0 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-15",
+   "reason": "merge of main (57b49cf8: #163) into B16: both memory changes kept",
    "changes": [
     ".claude/rules/ci-guardrails.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
     ".claude/rules/robot-activation-collision.md: mentions added ['native/firmware/core/collision.c', 'native/protocol/edubotics_boardproto/arm_spec_gen.py', 'native/protocol/arm_spec.py', 'robotis_ai_setup/tests/test_native_collision.py']",

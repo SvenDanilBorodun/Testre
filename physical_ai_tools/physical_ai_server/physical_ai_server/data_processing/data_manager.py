@@ -18,6 +18,7 @@
 # Author: Dongyun Kim, Seongwoo Kim
 
 from contextlib import contextmanager
+import copy
 import functools
 import importlib
 import importlib.util
@@ -173,6 +174,11 @@ SYNC_UNCHECKED = 'unchecked'
 # How often a Start that waits for this dataset's upload (or for its sync
 # download) looks again (= daten.contract.START_UPLOAD_POLL_S, lockstep-tested).
 START_UPLOAD_POLL_S = 0.5
+# The episode count and the take length (s) of a task without exactly one
+# instruction: the recorder's own, never written into its TaskInfo
+# (_init_task_limits). The largest uint16, since the 'run' phase publishes the
+# take length as TaskStatus.total_time.
+UINT16_MAX = 65535
 _HEAD_SHA = re.compile(r'^[0-9a-f]{40}$')
 # upload_huggingface_repo's „no expectation given“: the guarded upload then
 # decides at upload time (§E2 step 3). Never passed on to hub_sync.
@@ -551,7 +557,7 @@ class DataManager:
             if images is None:
                 return self.RECORDING
             fps = self._record_fps()
-            n_target = max(1, int(round(float(self._task_info.episode_time_s) * fps)))
+            n_target = max(1, int(round(float(self._episode_time_limit_s()) * fps)))
             if not self._buffer_has_frames():
                 # The take's first frame: re-arm the frame-drop watch (LeRobot's
                 # public "Encoder queue full" warning), so save() judges this
@@ -601,8 +607,7 @@ class DataManager:
                     self._on_saving = False
 
                     # Check if we've reached the target episode count
-                    if (self._record_episode_count <
-                            self._task_info.num_episodes):
+                    if self._record_episode_count < self._num_episodes_limit():
                         # Not finished yet, go to reset for next episode
                         self._status = 'reset'
                         self._start_time_s = 0
@@ -731,7 +736,7 @@ class DataManager:
                     # continued the session instead).
                     self._finish_after_discard()
 
-        if self._record_episode_count >= self._task_info.num_episodes:
+        if self._record_episode_count >= self._num_episodes_limit():
             if self._lerobot_dataset.check_video_encoding_completed():
                 # v0.5.1: flush writers to disk BEFORE upload (see
                 # _finalize_dataset) — this is the auto-complete path that fires
@@ -1509,7 +1514,7 @@ class DataManager:
             self._write_session_marker()
             self._get_current_scenario_number()
             self._current_task += 1
-            if self._record_episode_count >= self._task_info.num_episodes:
+            if self._record_episode_count >= self._num_episodes_limit():
                 self._stop_save_completed = False
                 self._on_saving = False
                 self._episode_reset()
@@ -1545,14 +1550,17 @@ class DataManager:
     def get_current_record_status(self):
         current_status = TaskStatus()
         current_status.robot_type = self._robot_type
-        current_status.task_info = self._task_info
+        # A copy of the TaskInfo the page sent, as this session runs it (upload
+        # off after _upload_off): never the recorder's own object, which a
+        # status kept or published later would otherwise share.
+        current_status.task_info = copy.deepcopy(self._task_info)
 
         if self._status == 'warmup':
             current_status.phase = TaskStatus.WARMING_UP
             current_status.total_time = int(self._task_info.warmup_time_s)
         elif self._status == 'run':
             current_status.phase = TaskStatus.RECORDING
-            current_status.total_time = int(self._task_info.episode_time_s)
+            current_status.total_time = int(self._episode_time_limit_s())
         elif self._status == 'reset':
             current_status.phase = TaskStatus.RESETTING
             current_status.total_time = int(self._task_info.reset_time_s)
@@ -1671,9 +1679,8 @@ class DataManager:
                 # v2.5.0: always decode to RGB ndarray. streaming_encoding=True
                 # bounds in-RAM growth at the encoder boundary, so the v2.4
                 # JpegFrame compressed-bytes optimization is no longer needed.
-                # cv_bridge handles the BGR→RGB swap in-decoder when we ask
-                # for rgb8, saving one full-frame allocation + memcpy per
-                # camera per tick.
+                # The converter answers RGB when asked for rgb8 (one BGR→RGB
+                # swap after the decode, spec C C4-05).
                 camera_data[key] = self.data_converter.compressed_image2cvmat(
                     value, desired_encoding='rgb8')
             stale = self._check_stale_cameras(camera_data)
@@ -2529,9 +2536,25 @@ class DataManager:
         return self._task_info
 
     def _init_task_limits(self):
-        if not self._single_task:
-            self._task_info.num_episodes = 1_000_000
-            self._task_info.episode_time_s = 1_000_000
+        # A task without exactly one instruction (every Cloud-Inferenz start
+        # without one: the page drops a blank instruction) records without a
+        # limit: UINT16_MAX episodes of UINT16_MAX s. The limit is the
+        # recorder's own, never written into the TaskInfo: /task/status carries
+        # that TaskInfo, and the page adopts it into the Aufnahme form.
+        self._unlimited_task = not self._single_task
+
+    def _num_episodes_limit(self):
+        """The episodes this session records. A DataManager built with __new__
+        (the contract tests) records its TaskInfo's own."""
+        if getattr(self, '_unlimited_task', False):
+            return UINT16_MAX
+        return self._task_info.num_episodes
+
+    def _episode_time_limit_s(self):
+        """The length of a take in seconds (see _num_episodes_limit)."""
+        if getattr(self, '_unlimited_task', False):
+            return UINT16_MAX
+        return self._task_info.episode_time_s
 
     # Namespaces the rig's own HF token may write to (its account; R-10: no orgs).
     # Cached at CLASS level because it is a property of the RIG's token, not of

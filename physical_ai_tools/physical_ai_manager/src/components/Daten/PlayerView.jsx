@@ -187,9 +187,13 @@ function PlayerView({
     api.dsToken(id).then((t) => { if (!cancelled && t) setToken((cur) => cur || t); });
     return () => { cancelled = true; };
   }, [api, id]);
-  const onTokenError = useCallback(() => {
-    api.dsToken(id, true).then((t) => { if (t) setToken(t); });
-  }, [api, id]);
+  // A refused token is re-minted; resolves whether that gave a new one (a
+  // failed mint keeps the old, and a mint in the same second repeats it).
+  const onTokenError = useCallback((used) => api.dsToken(id, true).then((t) => {
+    if (!t || t === used) return false;
+    setToken(t);
+    return true;
+  }), [api, id]);
 
   // ---- the episode's state/action (charts and the 3D twin) ----------------
   const [epData, setEpData] = useState(null);

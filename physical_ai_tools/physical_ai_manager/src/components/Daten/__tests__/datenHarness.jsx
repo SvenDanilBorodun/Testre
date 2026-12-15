@@ -114,7 +114,7 @@ export function installSidecar(world) {
     const ds = /\/ds\/([^/]+)\/(.+)$/.exec(p);
     if (ds) {
       const token = decodeURIComponent(ds[1]);
-      const id = token.replace(/^ds-/, '');
+      const id = token.replace(/^ds-/, '').replace(/~\d+$/, ''); // a re-minted token may carry ~<n>
       const rest = ds[2];
       if (rest === 'summary') {
         const sm = typeof world.summaries[id] === 'function' ? world.summaries[id]() : world.summaries[id];

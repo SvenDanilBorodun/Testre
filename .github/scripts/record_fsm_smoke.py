@@ -38,6 +38,17 @@ its finally: LeRobot loads exactly the 2 episodes, the crash marker is gone, no
 streaming temp file is left, and the next session resumes the dataset.
 Exit code 0 = all scenarios passed.
 
+Spec C, C4-05b: with EDUBOTICS_SMOKE_RUNTIME=native the same scenarios run on
+the native app's compatibility runtime (native/tests/smokes runs it on the
+native stack). Only the two shutdown scenarios change, since the native robot
+tier gets no signal: shutdown_control_after_two_episodes (the parent sends
+`shutdown` on the child's control channel) and
+shutdown_parent_gone_after_two_episodes (the parent closes the channel, as
+when the station is gone) start the child as the station starts the robot
+tier, run today's child with the channel attached before rclpy.init(), and
+check the same on disk. Without the variable nothing changes (the ROS images
+of release/2.41 keep SIGINT and SIGTERM).
+
 Robust on a slow or noisy runner by construction:
   * ticks are paced by DEADLINE on a monotonic 30 Hz schedule (a slow record()
     call eats into the next wait instead of stretching every period; a runner
@@ -65,6 +76,19 @@ from pathlib import Path
 # LeRobot's must be the same directory (production: ~/.cache/huggingface/lerobot).
 ROOT = Path(os.environ.get('EDUBOTICS_SMOKE_ROOT') or tempfile.mkdtemp(prefix='edubotics_smoke_'))
 os.environ['HF_LEROBOT_HOME'] = str(ROOT)
+
+# The runtime: unset, the ROS image's rclpy; `native`, the native app's
+# compatibility runtime. Its shim must serve the ROS names before the first
+# import of one below, and a child gets its import path in its own code (the
+# staged Windows interpreter ignores PYTHONPATH).
+SMOKE_RUNTIME = os.environ.get('EDUBOTICS_SMOKE_RUNTIME', '')
+if SMOKE_RUNTIME not in ('', 'native'):
+    sys.exit(f'EDUBOTICS_SMOKE_RUNTIME={SMOKE_RUNTIME!r}: leave it unset (ROS) or set it to native')
+NATIVE = SMOKE_RUNTIME == 'native'
+if NATIVE:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'native' / 'engine'))
+    from edubotics_robot import bootstrap
+    bootstrap.install()
 
 import numpy as np  # noqa: E402
 
@@ -889,6 +913,7 @@ SHUTDOWN_RESULT = 'SHUTDOWN_CHILD_RESULT '
 SHUTDOWN_EPISODE_S = 1          # TaskInfo.episode_time_s is a uint16
 SHUTDOWN_READY_LIMIT_S = 90.0      # imports + 2 episodes + 10 frames, on a slow runner
 SHUTDOWN_EXIT_LIMIT_S = 60.0
+CONTROL_FLAG = '--control'         # the robot tier's: the child's end of its control channel
 
 
 def shutdown_child(name):
@@ -954,6 +979,33 @@ def shutdown_child(name):
     os._exit(0)
 
 
+def _start_like_the_robot_tier(name, env):
+    """The native shutdown child, started as the station starts the robot tier
+    (spec C, C4-05): spawn_child with the child's end of a control channel
+    inherited and named by --control. Its stdout is read as text like the ROS
+    child's, its stderr passed on to ours with either line end taken."""
+    import io
+    import threading
+
+    from edubotics_proc import channel, spawn
+
+    control, child_end = channel.pair()
+    proc = spawn.spawn_child(
+        spawn.python_argv(os.path.abspath(__file__), SHUTDOWN_CHILD_FLAG, name,
+                          CONTROL_FLAG, str(child_end.number)),
+        inherit_handles=[child_end.number], env=env)
+    child_end.close()
+    proc.stdout = io.TextIOWrapper(proc.stdout, encoding='utf-8')
+
+    def _pass_on_stderr():
+        for raw in proc.stderr:
+            print(raw.decode('utf-8', 'replace').rstrip('\r\n'), file=sys.stderr, flush=True)
+    threading.Thread(target=_pass_on_stderr, daemon=True).start()
+    return proc, control
+
+
+# sig_name: the launch's signal (ROS), or on the native runtime the station's
+# stop over the child's control channel: 'shutdown' or 'parent_gone'.
 def _shutdown_scenario(sig_name):
     def body(attempt):
         import queue
@@ -963,9 +1015,12 @@ def _shutdown_scenario(sig_name):
 
         name = f'smoke shutdown {sig_name.lower()} {attempt}'
         env = dict(os.environ, EDUBOTICS_SMOKE_ROOT=str(ROOT))
-        proc = subprocess.Popen(
-            [sys.executable, os.path.abspath(__file__), SHUTDOWN_CHILD_FLAG, name],
-            stdout=subprocess.PIPE, text=True, env=env)
+        if NATIVE:
+            proc, control = _start_like_the_robot_tier(name, env)
+        else:
+            proc = subprocess.Popen(
+                [sys.executable, os.path.abspath(__file__), SHUTDOWN_CHILD_FLAG, name],
+                stdout=subprocess.PIPE, text=True, env=env)
         lines = queue.Queue()
 
         def _read_stdout():
@@ -991,7 +1046,13 @@ def _shutdown_scenario(sig_name):
             proc.wait(10)
             return False, False, f'the child never got 2 episodes saved (exit {proc.returncode})'
         signalled = time.monotonic()
-        proc.send_signal(getattr(signal, sig_name))
+        if NATIVE:
+            if sig_name == 'shutdown':
+                control.send('shutdown')
+            else:
+                control.close()             # 'parent_gone': the channel ends with the station
+        else:
+            proc.send_signal(getattr(signal, sig_name))
         try:
             proc.wait(SHUTDOWN_EXIT_LIMIT_S)
         except subprocess.TimeoutExpired:
@@ -1172,8 +1233,12 @@ def main():
     scenario('official_discard_timing', official_discard_timing)
     scenario('queued_finish_during_discard', queued_finish_during_discard)
     scenario('frame_drop_rerecord', frame_drop_rerecord)
-    scenario('shutdown_sigint_after_two_episodes', _shutdown_scenario('SIGINT'))
-    scenario('shutdown_sigterm_after_two_episodes', _shutdown_scenario('SIGTERM'))
+    if NATIVE:
+        scenario('shutdown_control_after_two_episodes', _shutdown_scenario('shutdown'))
+        scenario('shutdown_parent_gone_after_two_episodes', _shutdown_scenario('parent_gone'))
+    else:
+        scenario('shutdown_sigint_after_two_episodes', _shutdown_scenario('SIGINT'))
+        scenario('shutdown_sigterm_after_two_episodes', _shutdown_scenario('SIGTERM'))
     scenario('hard_kill_after_resume', hard_kill_after_resume)
     print('SMOKE RESULT:', 'PASS' if not FAILURES else f'FAIL {FAILURES}', flush=True)
     return 0 if not FAILURES else 1
@@ -1181,6 +1246,13 @@ def main():
 
 if __name__ == '__main__':
     if len(sys.argv) == 3 and sys.argv[1] == SHUTDOWN_CHILD_FLAG:
+        sys.exit(shutdown_child(sys.argv[2]))
+    if NATIVE and len(sys.argv) == 5 and sys.argv[1] == SHUTDOWN_CHILD_FLAG and sys.argv[3] == CONTROL_FLAG:
+        # The robot tier's end of its control channel, which the runtime reads
+        # from rclpy.init() on: attached as bootstrap.boot attaches it before the
+        # node's unchanged main(), for the node shutdown_child creates.
+        from edubotics_robot.control import Control
+        Control.from_handle(int(sys.argv[4])).attach('record_fsm_smoke_shutdown')
         sys.exit(shutdown_child(sys.argv[2]))
     if len(sys.argv) == 3 and sys.argv[1] == HARD_KILL_CHILD_FLAG:
         sys.exit(hard_kill_child(sys.argv[2]))

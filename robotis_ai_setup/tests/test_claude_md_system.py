@@ -21,7 +21,7 @@
   that resolves to one file or a twin pair) is inside that rule's own `paths:` or
   listed under its `mentions:` (a key Claude Code ignores): a rule reaches the code
   it governs;
-- no line twice across the set;
+- no line twice across the set (that every citation resolves is test_claude_md_citations.py's);
 - the memory equals fixtures/claude_md_snapshot.json (per file: paths, mentions,
   ordered line hashes), so every change is accepted deliberately with a reason
   (tests/tools/claude_md_snapshot.py --accept);

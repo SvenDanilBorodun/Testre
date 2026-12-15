@@ -368,7 +368,11 @@
     ".github/**",
     "robotis_ai_setup/tests/test_ci_*.py",
     "robotis_ai_setup/tests/test_deploy_approval_gate.py",
-    "robotis_ai_setup/tests/test_native_proof_workflow.py"
+    "robotis_ai_setup/tests/test_native_proof_workflow.py",
+    "robotis_ai_setup/tests/test_secret_scan_config.py",
+    ".githooks/**",
+    ".gitleaks.toml",
+    ".gitleaksignore"
    ],
    "mentions": [
     "native/firmware/host/hostbuild.py",
@@ -438,7 +442,7 @@
     "bb8b8b36a0f3b7ce",
     "ba0d0362a1e778eb",
     "f3772ff38435da8a",
-    "17bbe4f177d84a46",
+    "a9e9ccee59416ce2",
     "e3b0c44298fc1c14",
     "76c29ee1582debb4",
     "e3b0c44298fc1c14",

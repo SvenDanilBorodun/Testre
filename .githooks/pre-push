@@ -1,0 +1,102 @@
+#!/bin/sh
+# Copyright 2026 Sven Danil Borodun (EduBotics). All rights reserved.
+#
+# Proprietary and confidential. Licensed under the EduBotics End-User
+# Licence Agreement; see LICENSE at the repository root.
+#
+# pre-push: scan the commits a push sends with the pinned gitleaks, and refuse
+# the push on a finding. Once a secret is pushed the only remedy is rotating
+# it, so this runs before anything leaves the machine. Opt-in per clone:
+#     git config core.hooksPath .githooks
+# (docs/deploy/SECRET-SCAN.md). The version and the sha256 of every release
+# asset come from .github/gitleaks.pin, the file ci.yml's secret-scan pins
+# too; the binary is a gitleaks on PATH that reports exactly that version, or
+# the pinned release asset, downloaded once into the repository's git
+# directory and checked against its sha256 before it ever runs.
+set -eu
+
+remote=${1:-origin}
+zero=0000000000000000000000000000000000000000
+root=$(git rev-parse --show-toplevel)
+pin="$root/.github/gitleaks.pin"
+
+refuse() {
+    echo "pre-push: $*" >&2
+    echo "pre-push: the push is refused." >&2
+    exit 1
+}
+
+[ -f "$pin" ] || refuse "no $pin to pin gitleaks with"
+version=$(sed -n 's/^VERSION=//p' "$pin")
+[ -n "$version" ] || refuse "$pin names no VERSION"
+
+case "$(uname -s)-$(uname -m)" in
+    Linux-x86_64) asset=linux_x64 ;;
+    Linux-aarch64 | Linux-arm64) asset=linux_arm64 ;;
+    Darwin-x86_64) asset=darwin_x64 ;;
+    Darwin-arm64) asset=darwin_arm64 ;;
+    MINGW*-x86_64 | MSYS*-x86_64 | CYGWIN*-x86_64) asset=windows_x64 ;;
+    *) refuse "no pinned gitleaks asset for $(uname -s) $(uname -m)" ;;
+esac
+
+sha256_of() {
+    if command -v sha256sum >/dev/null 2>&1; then
+        sha256sum "$1" | cut -d ' ' -f 1
+    else
+        shasum -a 256 "$1" | cut -d ' ' -f 1
+    fi
+}
+
+binary() {
+    if command -v gitleaks >/dev/null 2>&1 && [ "$(gitleaks version 2>/dev/null)" = "$version" ]; then
+        command -v gitleaks
+        return
+    fi
+    cache="$(git rev-parse --git-common-dir)/gitleaks/$version-$asset"
+    exe="$cache/gitleaks"
+    [ "$asset" = windows_x64 ] && exe="$cache/gitleaks.exe"
+    if [ ! -x "$exe" ]; then
+        want=$(sed -n "s/^SHA256_${asset}=//p" "$pin")
+        [ -n "$want" ] || refuse "$pin has no sha256 for $asset"
+        ext=tar.gz
+        [ "$asset" = windows_x64 ] && ext=zip
+        mkdir -p "$cache"
+        archive="$cache/download.$ext"
+        url="https://github.com/gitleaks/gitleaks/releases/download/v$version/gitleaks_${version}_$asset.$ext"
+        curl -sSfL -o "$archive" "$url" || refuse "could not download gitleaks $version ($url)"
+        got=$(sha256_of "$archive")
+        if [ "$got" != "$want" ]; then
+            rm -f "$archive"
+            refuse "the downloaded gitleaks has sha256 $got, not the pinned $want"
+        fi
+        if [ "$ext" = zip ]; then
+            unzip -o -q "$archive" gitleaks.exe -d "$cache"
+        else
+            tar -C "$cache" -xzf "$archive" gitleaks
+        fi
+        rm -f "$archive"
+    fi
+    printf '%s\n' "$exe"
+}
+
+gitleaks_bin=
+# git hands the hook one line per pushed ref: <local ref> <local sha> <remote ref> <remote sha>.
+while read -r _local_ref local_sha _remote_ref remote_sha; do
+    [ "$local_sha" = "$zero" ] && continue        # a deleted ref sends no commit
+    if [ "$remote_sha" != "$zero" ] && git cat-file -e "$remote_sha^{commit}" 2>/dev/null; then
+        range="$remote_sha..$local_sha"
+    else
+        # A new ref, or a remote tip this clone never fetched: every commit the
+        # remote's known refs do not already hold.
+        range="$local_sha --not --remotes=$remote"
+    fi
+    if [ -z "$gitleaks_bin" ]; then
+        gitleaks_bin=$(binary) || exit 1
+    fi
+    if ! "$gitleaks_bin" git --no-banner --redact --log-level warn \
+            --config "$root/.gitleaks.toml" --gitleaks-ignore-path "$root" \
+            --log-opts "$range" "$root"; then
+        refuse "gitleaks found a secret in the commits this push sends ($range). Take it out of those commits, and rotate it if it ever left this machine"
+    fi
+done
+exit 0

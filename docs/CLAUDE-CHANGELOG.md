@@ -6,6 +6,11 @@ For future sessions: do not stack new dated release narratives into `CLAUDE.md` 
 
 ## Dated stories (post-rewrite, newest-first)
 
+### 2026-12-15, release 2.41.13 (maintenance, `release/2.41`): the download cleaner removes only its worker's own tmp (port of `main`'s #166)
+
+- **What.** A stalled download cleaner could remove the NEXT download's tmp at the same deterministic path (a „Beide behalten" keep copy, or a sync stage's records, which `hub_sync.recover` then promoted onto the old copy). `hub_sync.download` now makes the tmp with a bare `mkdir` under the stage lock and hands it to the worker's `_claim_tmp`; the cleaner inherits that directory handle (`pass_fds`) and empties it through the handle (`dir_fd`) only while it is still at the path; a stage refuses an old tmp it could not clear (`tmp_stuck`, the student's download failure). The cleaner tests wait for the cleaner itself, never a fixed sleep.
+- **Port.** `main`'s net code diff of #166 applies to this branch; one test docstring conflicted (`test_a_cleaner_from_download_a_never_removes_download_bs_tmp`), resolved to `main`'s text with this branch's child environment (`PYTHONPATH`, no `child_path.with_path` here). Red, green: `test/test_daten_download_worker.py` with this branch's old `hub_sync.py` and `download_worker.py`: 6 of 32 red; with the port 32 of 32. `.gitleaksignore` carries `main`'s C4-06 fingerprint (entry 8).
+
 ### 2026-12-15, release 2.41.13 (maintenance, `release/2.41`): the Daten player fixes (port of `main`'s #158)
 
 - **What.** The three player bugs fixed on `main` on 2026-12-14 (in every release since v2.27.0): a late answer about a clip the student left marked the next episode's clip failed (`Stage.jsx::VideoTile` now acts only while the `<video>` that failed is still in the document); a restart from the last frame started although the student had stepped, paused or changed episode (`useEpisodePlayer::createEpisodeEngine` starts it only if no pause came in between); a refused link token re-minted without end or waited forever on an unchanged token (one re-mint per episode of a tile, then „Erneut versuchen"). Plus the test fix for the two clip and two key tests that flaked for one reason (`openPlayerView` flushes the commit's owed effects inside `act()`).

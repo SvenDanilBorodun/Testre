@@ -31,9 +31,9 @@ node's ``main()``:
   re-parented within ``PARENT_POLL_S`` and stops the server, or ends the process after ``ORPHAN_EXIT_S``.
 
 The child's other lines go into the tier's log under ``daten_sidecar``, read as text with universal newlines, so
-without their end (``\\n`` or Windows' ``\\r\\n``). Without a well-formed internal secret on the tier's stdin
-(``bootstrap.read_internal_secret``) nothing starts: the sidecar never serves without one. No log line holds the
-secret: a failed start logs the error's type alone.
+without their end (``\\n`` or Windows' ``\\r\\n``). The supervisor takes the internal secret the tier's entry point
+read (``__main__``, which exits 2 before the boot without one) and is never built without one: the sidecar never
+serves without it. No log line holds the secret: a failed start logs the error's type alone.
 """
 
 from __future__ import annotations
@@ -141,6 +141,8 @@ class SidecarSupervisor:
     def __init__(self, control, internal_secret, argv=None) -> None:
         from physical_ai_server.daten import texts_de      # after bootstrap.install(): the server package's path
 
+        if not isinstance(internal_secret, str) or not internal_secret:
+            raise ValueError("the Daten sidecar needs the internal secret")
         self._control = control
         self._secret = internal_secret
         self._argv = list(child_argv() if argv is None else argv)
@@ -154,9 +156,6 @@ class SidecarSupervisor:
 
     def start(self) -> None:
         """Start the first child now (before the node file is imported) and watch it from a thread of its own."""
-        if not self._secret:
-            _LOGGER.error("no usable internal secret on the tier's stdin: the Daten sidecar is not started")
-            return
         child = self._launch()
         self._thread = threading.Thread(target=self._supervise, args=(child,), daemon=True, name="daten-sidecar")
         self._thread.start()

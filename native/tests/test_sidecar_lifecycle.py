@@ -381,15 +381,19 @@ def test_a_stop_during_the_pause_returns_at_once(monkeypatch):
 
 
 @pytest.mark.depsfree
-def test_without_an_internal_secret_nothing_starts(monkeypatch):
-    """The sidecar never serves without the internal secret: no child, one English error line, no event."""
+@pytest.mark.parametrize("secret", [None, ""], ids=["none", "empty"])
+def test_the_supervisor_is_never_built_without_a_secret(monkeypatch, secret):
+    """The tier is fail-closed (the conductor's decision of 2026-12-14, built with C4-06): ``__main__`` exits 2
+    before the boot without a well-formed secret, so the supervisor only ever gets one; built without one it refuses
+    at once - no child, no log line, no event - rather than run a Daten tab that never comes up."""
     def refused(*args, **kwargs):
         raise AssertionError("a child was started")
     monkeypatch.setattr(spawn, "spawn_child", refused)
-    with supervised(monkeypatch, "serve", secret=None) as (_, station, log, _child_log):
-        time.sleep(0.2)
-    assert station.events == []
-    assert log.texts() == ["no usable internal secret on the tier's stdin: the Daten sidecar is not started"]
+    log, station = _Log(), _Station()
+    monkeypatch.setattr(sidecar, "_LOGGER", log)
+    with pytest.raises(ValueError, match="needs the internal secret"):
+        sidecar.SidecarSupervisor(station, secret)
+    assert station.events == [] and log.texts() == []
 
 
 @pytest.mark.depsfree
@@ -443,34 +447,77 @@ def test_the_child_is_the_sidecar_on_loopback_in_the_tiers_environment_and_job()
 
 # ── the C4-05c review: the secret, the race guards, one [FEHLER] per crash loop, the parent watch ────────────
 
-def _tier_stdin(raw: bytes):
-    """The tier's ``sys.stdin`` over ``raw``: UTF-8 mode reads undecodable bytes as surrogates."""
-    return io.TextIOWrapper(io.BytesIO(raw), encoding="utf-8", errors="surrogateescape")
-
-
-@pytest.mark.depsfree
+@pytest.mark.stack
 @pytest.mark.parametrize("raw, expected", [
-    (INTERNAL.encode() + b"\n", INTERNAL), (INTERNAL.encode(), INTERNAL), (b"", None), (b"\n", None),
-    (b"short\n", None), (b"aB3_" + b"x" * 38 + b"\xff-Z9\n", None), (INTERNAL.encode() + b" \n", None),
-    (INTERNAL.encode() + b"=\n", None), (b"x" * 129 + b"\n", None), (b"x" * 128 + b"\n", "x" * 128)],
-    ids=["line", "eof", "empty", "blank", "short", "not_utf8", "space", "padding", "too_long", "longest"])
-def test_the_tier_takes_only_a_well_formed_secret(raw, expected):
-    """C4-05c review, finding 3: the tier holds its stdin line to the sidecar's own rule and treats any other line as
-    none, so a malformed one never reaches ``spawn_child`` (a surrogate in it raised ``UnicodeEncodeError``, whose
-    repr carried the whole line into the log every 30 s)."""
-    assert bootstrap.read_internal_secret(_tier_stdin(raw)) == expected
+    (INTERNAL.encode() + b"\n", INTERNAL), (INTERNAL.encode(), INTERNAL), (INTERNAL.encode() + b"\r\n", INTERNAL),
+    (b"x" * 128 + b"\n", "x" * 128), (b"", None), (b"\n", None), (b"short\n", None),
+    (b"aB3_" + b"x" * 38 + b"\xff-Z9\n", None), (INTERNAL.encode() + b" \n", None), (INTERNAL.encode() + b"=\n", None),
+    (b"x" * 129 + b"\n", None), (INTERNAL.encode() + b"\rjunk\n", None), (b"\r" + INTERNAL.encode() + b"\n", None)],
+    ids=["line", "eof", "crlf", "longest", "empty", "blank", "short", "not_ascii", "space", "padding", "too_long",
+         "cr_inside", "cr_before"])
+def test_the_tier_reads_one_well_formed_line(raw, expected):
+    """The tier's one read of its stdin (``internal_http.read_secret``, ``__main__`` before the boot): the first
+    line, ended by ``\\n`` or Windows' ``\\r\\n``, is the secret only when it is exactly one well-formed line; any
+    other is none (``ValueError``, a fixed text that never quotes the line). A ``\\r`` inside the line is no line
+    end: the first part of ``<secret>\\rjunk`` is no secret the station sent."""
+    from edubotics_robot import internal_http
+
+    if expected is None:
+        with pytest.raises(ValueError) as refused:
+            internal_http.read_secret(io.BytesIO(raw))
+        assert str(refused.value) == ("no internal secret (43 to 128 characters of base64url) as the first line of "
+                                      "stdin")
+    else:
+        assert internal_http.read_secret(io.BytesIO(raw)) == expected
+
+
+def _secret_rule(path: Path, name: str) -> str:
+    """``<name> = re.compile(...)`` of a module, read without importing it (``internal_http`` needs aiohttp)."""
+    (value,) = [node.value for node in ast.parse(path.read_text(encoding="utf-8")).body
+                if isinstance(node, ast.Assign) and [ast.unparse(t) for t in node.targets] == [name]]
+    return ast.unparse(value)
 
 
 @pytest.mark.depsfree
 def test_the_tier_and_the_sidecar_hold_the_secret_to_one_rule():
-    assert bootstrap.INTERNAL_SECRET_RE.pattern == http_server.INTERNAL_SECRET_RE.pattern == r"[A-Za-z0-9_-]{43,128}"
+    """One rule: the tier's read and its internal HTTP server (``internal_http.SECRET_PATTERN``) and the sidecar
+    child's own read (``http_server.INTERNAL_SECRET_RE``), each the same ``re.compile`` without flags."""
+    rule = "re.compile('[A-Za-z0-9_-]{43,128}')"
+    assert _secret_rule(ENGINE / "edubotics_robot" / "internal_http.py", "SECRET_PATTERN") == rule
+    assert _secret_rule(SERVER_PARENT / "physical_ai_server" / "daten" / "http_server.py",
+                        "INTERNAL_SECRET_RE") == rule
+    assert http_server.INTERNAL_SECRET_RE.pattern == "[A-Za-z0-9_-]{43,128}"
+
+
+@pytest.mark.depsfree
+def test_the_secret_is_read_once_and_handed_to_the_sidecar():
+    """ONE read of the tier's stdin in the whole engine: ``__main__.main``'s ``internal_http.read_secret`` before the
+    boot, whose secret ``bootstrap.boot`` takes as a required keyword and hands to ``SidecarSupervisor`` - a second
+    read would find stdin consumed and start no sidecar."""
+    reads = []
+    for path in sorted(ENGINE.rglob("*.py")):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.Attribute) and ast.unparse(node) == "sys.stdin":
+                reads.append(path.relative_to(ENGINE).as_posix())
+    assert reads == ["edubotics_robot/__main__.py"]
+    main = [node for node in ast.walk(ast.parse((ENGINE / "edubotics_robot" / "__main__.py").read_text("utf-8")))
+            if isinstance(node, ast.FunctionDef) and node.name == "main"][0]
+    calls = {ast.unparse(node) for node in ast.walk(main) if isinstance(node, ast.Call)}
+    assert "internal_http.read_secret(sys.stdin.buffer)" in calls
+    assert "bootstrap.boot(control, internal_secret=secret)" in calls
+    boot = [node for node in ast.parse((ENGINE / "edubotics_robot" / "bootstrap.py").read_text("utf-8")).body
+            if isinstance(node, ast.FunctionDef) and node.name == "boot"][0]
+    assert [a.arg for a in boot.args.kwonlyargs] == ["internal_secret"] and boot.args.kw_defaults == [None]
+    made = [ast.unparse(node) for node in ast.walk(boot) if isinstance(node, ast.Call)
+            and ast.unparse(node.func) == "sidecar.SidecarSupervisor"]
+    assert made == ["sidecar.SidecarSupervisor(control, internal_secret)"]
 
 
 @pytest.mark.depsfree
 def test_no_log_line_ever_holds_the_secret(monkeypatch):
     """A start that fails logs the error's type and nothing of it (its message may quote the secret: a
-    ``UnicodeEncodeError`` holds the whole line), a served and respawned sidecar logs no secret either, and a
-    malformed line is refused without being echoed."""
+    ``UnicodeEncodeError`` holds the whole line), and a served and respawned sidecar logs no secret either (the
+    tier's refusal of a malformed line: ``test_a_missing_or_malformed_secret_starts_no_sidecar``)."""
     def leaking(argv, **kwargs):
         raise UnicodeEncodeError("utf-8", kwargs["stdin_lines"][0], 0, 1, "surrogates not allowed")
     with monkeypatch.context() as patched:
@@ -485,10 +532,6 @@ def test_no_log_line_ever_holds_the_secret(monkeypatch):
         _kill(_fake_reports(child_log)[0]["pid"])
         station.wait_ports(3, FAKE_START_BOUND_S)
     assert not [t for t in log.texts() + child_log.texts() if INTERNAL in t]
-    with supervised(monkeypatch, "serve", secret=bootstrap.read_internal_secret(
-            _tier_stdin(b"aB3_" + b"x" * 38 + b"\xff-Z9\n"))) as (_, station, log, _child_log):
-        time.sleep(0.2)
-    assert log.texts() == ["no usable internal secret on the tier's stdin: the Daten sidecar is not started"]
 
 
 SEQUENCE_CHILD = """
@@ -830,14 +873,14 @@ class LiveTier:
     """The real robot tier with the real sidecar, started as the station will: its events, its output and the pid
     of every sidecar it started, as they arrive."""
 
-    def __init__(self, tmp_path: Path, sigint: str = "keep_sigint") -> None:
+    def __init__(self, tmp_path: Path, sigint: str = "keep_sigint", secret=INTERNAL) -> None:
         self.parent, child_end = channel.pair()
         argv = spawn.python_argv("-c", LIFECYCLE_DRIVER, str(ENGINE), str(tmp_path / "daten-secret"), sigint,
                                  "--control", str(child_end.number))
         self.started = time.monotonic()
         self.env = tier_environment(tmp_path)
         self.process = spawn.spawn_child(argv, inherit_handles=[child_end.number], env=self.env,
-                                         stdin_lines=[INTERNAL])
+                                         stdin_lines=() if secret is None else [secret])
         child_end.close()
         self.events, self.stdout, self.stderr = [], [], []
         self._changed = threading.Condition()
@@ -929,7 +972,8 @@ def respawned(tmp_path_factory):
     try:
         assert tier.wait(lambda: any(e["event"] == "ready" for _, e in tier.events) and tier.ports(), START_BUDGET_S), \
             tier.tail()
-        record = {"first": tier.ports()[0][1], "hf_home": tier.env["HF_HOME"]}
+        record = {"first": tier.ports()[0][1], "hf_home": tier.env["HF_HOME"],
+                  "internal_port": [e for _, e in tier.events if e["event"] == "ready"][0]["internal_port"]}
         if sys.platform == "win32":
             tier.wait(lambda: False, 10.0)                                # the next try is 30 s away, never 2 s
             record["spawned_in_10_s"] = len(tier.spawned())
@@ -945,11 +989,12 @@ def respawned(tmp_path_factory):
                 for address in addresses:
                     if address.family in (socket.AF_INET, socket.AF_INET6) and address.address.split("%")[0] \
                             not in ("127.0.0.1", "::1") and not address.address.startswith("fe80"):
-                        try:
-                            socket.create_connection((address.address.split("%")[0], port), timeout=5).close()
-                            record["lan"].append((address.address, "connected"))
-                        except OSError:
-                            record["lan"].append((address.address, "refused"))
+                        for listener in (port, record["internal_port"]):
+                            try:
+                                socket.create_connection((address.address.split("%")[0], listener), timeout=5).close()
+                                record["lan"].append((address.address, listener, "connected"))
+                            except OSError:
+                                record["lan"].append((address.address, listener, "refused"))
             assert tier.wait(lambda: len(tier.spawned()) == 1, CHILD_TIMEOUT_S), tier.tail()
             killed_pid = tier.spawned()[-1]
             killed = time.monotonic()
@@ -1031,14 +1076,15 @@ def test_the_sidecar_inherits_the_hf_variables(respawned):
 
 @pytest.mark.stack
 def test_no_listener_is_bound_beyond_loopback(respawned):
-    """Acceptance (7): every listening socket of the tier and of the sidecar is on 127.0.0.1 (before C4-06 the tier
-    has none), and the sidecar's port is refused at every other address of this machine."""
+    """Acceptance (7): the tier listens exactly on its internal HTTP server's port (C4-06) and the sidecar on its
+    own, both on 127.0.0.1, and both ports are refused at every other address of this machine."""
     if sys.platform == "win32":
         assert respawned["first"]["port"] is None
         return
-    port = respawned["first"]["port"]
-    assert respawned["listening"] == [f"127.0.0.1:{port}"]
-    assert all(outcome == "refused" for _, outcome in respawned["lan"]), respawned["lan"]
+    ports = {respawned["first"]["port"], respawned["internal_port"]}
+    assert len(ports) == 2 and None not in ports
+    assert respawned["listening"] == sorted(f"127.0.0.1:{port}" for port in ports)
+    assert all(outcome == "refused" for *_, outcome in respawned["lan"]), respawned["lan"]
 
 
 @pytest.fixture(scope="module")
@@ -1144,6 +1190,27 @@ def test_the_secret_appears_in_no_line_of_the_tier(respawned, paused):
     """Finding 3 on the real tier: neither the tier's lines nor the sidecar's (forwarded into them) hold the
     internal secret, through a respawn and a crash loop."""
     assert not [line for line in respawned["stderr"] + paused["stderr"] if INTERNAL in line]
+
+
+REFUSAL = ("edubotics_robot: refusing to start: the parent did not hand over the internal secret on stdin (no internal "
+           "secret (43 to 128 characters of base64url) as the first line of stdin)")
+
+
+@pytest.mark.stack
+@pytest.mark.parametrize("secret", [None, INTERNAL + "!", INTERNAL + "\rjunk", "\u00e9" + INTERNAL[1:]],
+                         ids=["none", "one_more_character", "cr_inside", "not_ascii"])
+def test_a_missing_or_malformed_secret_starts_no_sidecar(tmp_path, secret):
+    """The tier is fail-closed (the conductor's decision of 2026-12-14, built with C4-06): without one well-formed
+    line of secret on its stdin it exits 2 before its boot - no sidecar started, no port reported - and its one line
+    of refusal quotes nothing of what it read."""
+    tier = LiveTier(tmp_path, secret=secret)
+    try:
+        assert tier.process.wait(START_BUDGET_S) == 2, tier.tail()
+    finally:
+        tier.kill()
+    assert tier.spawned() == [] and tier.ports() == []
+    assert tier.stderr == [REFUSAL], tier.tail()
+    assert not [line for line in tier.stdout + tier.stderr if INTERNAL[4:] in line]
 
 
 @pytest.mark.depsfree

@@ -618,7 +618,7 @@
     "b10bcf99c9d4d852",
     "bf984afe67e53608",
     "4e465c7cb6c9041a",
-    "32bc94944cfe24c2",
+    "559a37eb24cab820",
     "d21dc0c1efce5392",
     "2986b7d549e2423a",
     "bb3f7353b6fb15a8",
@@ -866,10 +866,10 @@
     "316e3f27c57a68a7",
     "3478a839e7340127",
     "08a2f0de0104c431",
-    "972bd6c39eeae9b5",
+    "fced411c7f0440f0",
     "a44b06c439618f48",
     "9fe734b4e266d2a2",
-    "ac7db5d84585fe7a",
+    "72c15f632bd85e52",
     "ca3cc4cbaa946222",
     "97027acb4cc2396d",
     "2d6a23def3ce9c83"
@@ -905,7 +905,7 @@
     "4a42163522a168b2",
     "549921a643ec1338",
     "1ecefcbd750e8c9f",
-    "42c8f05770ccfd89",
+    "0df6884f256f4bd0",
     "1809d36734c52cb0",
     "efda9d0ba7d395bb",
     "1e5d68df58f498e6",
@@ -3454,6 +3454,15 @@
     ".claude/rules/native-engine.md: paths added ['native/tests/test_sidecar_lifecycle.py']",
     ".claude/rules/native-engine.md: mentions added ['physical_ai_tools/physical_ai_server/physical_ai_server/daten/http_server.py', 'physical_ai_tools/physical_ai_server/physical_ai_server/daten/texts_de.py']",
     ".claude/rules/native-engine.md: 0 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-15",
+   "reason": "C4-05c with C4-06: one read of the internal secret in __main__, handed to the boot and the Daten sidecar; one rule; the tier fail-closed; the sidecar's port may precede ready",
+   "changes": [
+    ".claude/rules/daten-datasets.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+    ".claude/rules/native-engine.md: 2 line(s) removed or changed, 2 added or changed (see git diff)",
+    ".claude/rules/native-rosbridge-mjpeg.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
    ]
   }
  ]

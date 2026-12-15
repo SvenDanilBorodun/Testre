@@ -19,14 +19,14 @@ the node's imports: the arm link waits 120 s for its first hello) → the Daten 
 holds that order, and each later package adds its step at its place. ``main()`` calls ``rclpy.init(args=None)``,
 which reads ``sys.argv``: the launch's parameter files go there first (``ros_arguments``). The sidecar starts before
 the node file is imported and is stopped in the ``finally`` around everything after it, so no way out of ``boot``
-leaves it running; it takes the station's internal secret, the first line of the tier's stdin
-(``read_internal_secret``, Appendix 4 B2).
+leaves it running; it takes the station's internal secret (Appendix 4 B2), which ``boot`` requires: ``__main__`` read
+it from the tier's stdin before the boot, the one read (``internal_http.read_secret``), and refused to start without
+it.
 """
 
 from __future__ import annotations
 
 import os
-import re
 import sys
 
 import edubotics_sources
@@ -42,9 +42,6 @@ REQUIRED_ENVIRONMENT = {
     "HF_HUB_DISABLE_TELEMETRY": "must be 1, set before any import (huggingface_hub reads it once, at its import)",
 }
 REQUIRED_VALUES = {"HF_HUB_DISABLE_TELEMETRY": "1"}
-# The station's internal secret: 256 bits, one line of the URL-safe alphabet - the sidecar's own rule
-# (``daten/http_server.py::INTERNAL_SECRET_RE``; a test holds the two equal).
-INTERNAL_SECRET_RE = re.compile(r"[A-Za-z0-9_-]{43,128}")
 
 
 def missing_environment(environ) -> list[str]:
@@ -89,22 +86,13 @@ def ros_arguments(files) -> list[str]:
     return arguments
 
 
-def read_internal_secret(stream):
-    """The station's internal secret: the first line of the tier's stdin (``spawn_child`` writes it, ended by a
-    newline, and closes the pipe), or ``None`` when there is none or it breaks ``INTERNAL_SECRET_RE`` - a malformed
-    line is never handed on, so nothing can echo it."""
-    line = stream.readline() if stream is not None else ""
-    secret = line.removesuffix("\n")
-    return secret if INTERNAL_SECRET_RE.fullmatch(secret) else None
-
-
-def boot(control, files=None) -> None:
-    """The one bootstrap order (module docstring); returns when the node's ``main()`` returned and the Daten
-    sidecar is stopped."""
+def boot(control, files=None, *, internal_secret) -> None:
+    """The one bootstrap order (module docstring), the Daten sidecar with ``internal_secret``; returns when the
+    node's ``main()`` returned and the sidecar is stopped."""
     install()
     sys.argv = [sys.argv[0], *ros_arguments(parameter_files() if files is None else files)]
     control.attach(NODE_NAME)
-    daten = sidecar.SidecarSupervisor(control, read_internal_secret(sys.stdin))
+    daten = sidecar.SidecarSupervisor(control, internal_secret)
     try:
         daten.start()
         from physical_ai_server import physical_ai_server as node_file

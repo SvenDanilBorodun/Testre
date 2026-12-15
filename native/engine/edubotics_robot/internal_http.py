@@ -75,10 +75,12 @@ _SERVER_LOG.addHandler(_ServerLog())
 
 
 def read_secret(stream) -> str:
-    """The internal secret: the first line of ``stream`` (binary), without its end; ``ValueError`` when there is
-    none or it is not ``SECRET_PATTERN``."""
-    line = stream.readline(SECRET_LINE_BYTES)
-    secret = (line.splitlines() or [b""])[0].decode("ascii", "replace")
+    """The internal secret: the first line of ``stream`` (binary), without its end (``\\n`` or ``\\r\\n``);
+    ``ValueError`` when there is none or it is not exactly one line of ``SECRET_PATTERN`` (a ``\\r`` inside it is
+    no line end: the part before it is no secret the station sent). The tier's one read of its stdin (``__main__``,
+    before the boot, which hands the secret to the Daten sidecar)."""
+    lines = stream.readline(SECRET_LINE_BYTES).splitlines()
+    secret = lines[0].decode("ascii", "replace") if len(lines) == 1 else ""
     if not SECRET_PATTERN.fullmatch(secret):
         raise ValueError("no internal secret (43 to 128 characters of base64url) as the first line of stdin")
     return secret

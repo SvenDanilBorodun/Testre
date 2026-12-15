@@ -1,0 +1,200 @@
+# Copyright 2026 Sven Danil Borodun (EduBotics). All rights reserved.
+#
+# Proprietary and confidential. Licensed under the EduBotics End-User
+# Licence Agreement; see LICENSE at the repository root.
+"""ci.yml builds the HAT (A) firmware for real when the firmware or the protocol changes (owner Q8, 2026-12-15).
+
+Until then nobody but one Mac had run the ESP-IDF compile, the resolved-config check and the QEMU vectors; a
+Kconfig dependency that drops an option, a toolchain-only error or a non-reproducible image would first show at the
+owner's flash (E2E-11). The job ``firmware-build`` runs ``native/firmware/hat_a/build.sh`` for the ``bench`` variant
+with a throwaway key and the reproducibility, key and QEMU checks, gated on a change under ``native/firmware/`` or
+``native/protocol/``. This holds:
+
+- the job exists, names a pinned runner and a timeout, checks out without credentials and with the history, asks
+  for no permission of its own and carries no ``continue-on-error`` anywhere;
+- its ``decide`` step, run with bash against a real git history (``TheDecision``, as native-proof's ``changes``
+  job is run), builds exactly when a pull request's merge base or a push's ``before`` shows a change under those
+  two folders, and builds whenever it has no base to diff against; the disk step, the build and the manifest are
+  gated on its answer, exactly;
+- the build is the bench variant with ``--scratch-key``, ``--check-repro``, ``--check-key`` and ``--qemu-vectors``,
+  never ``--bench-key`` or a release key, and nothing in the job names a secret, a token or the signing script
+  (owner Q-B3: the keys stay offline);
+- ``build.sh`` builds in an image pinned by digest, and no longer says it never runs in CI.
+"""
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+import yaml
+
+REPO = Path(__file__).resolve().parents[2]
+CI = REPO / '.github' / 'workflows' / 'ci.yml'
+BUILD_SH = REPO / 'native' / 'firmware' / 'hat_a' / 'build.sh'
+JOB = 'firmware-build'
+CHECKS = ('--check-repro', '--check-key', '--qemu-vectors')
+
+
+def _job():
+    return yaml.safe_load(CI.read_text(encoding='utf-8'))['jobs'][JOB]
+
+
+def _job_text():
+    text = CI.read_text(encoding='utf-8')
+    start = text.index('\n  %s:\n' % JOB)
+    nxt = re.search(r'^  [a-z][a-z0-9-]*:\n', text[start + 2:], re.M)
+    return text[start:start + 2 + nxt.start()]
+
+
+class TheFirmwareBuildJob(unittest.TestCase):
+    def test_it_exists_on_a_pinned_runner_with_a_timeout_and_no_credentials(self):
+        job = _job()
+        self.assertEqual(job['runs-on'], 'ubuntu-26.04')
+        self.assertGreaterEqual(job['timeout-minutes'], 60)
+        checkout = job['steps'][0]
+        self.assertTrue(checkout['uses'].startswith('actions/checkout@'))
+        self.assertIs(checkout['with']['persist-credentials'], False)
+        self.assertEqual(checkout['with']['fetch-depth'], 0)
+
+    def test_it_never_fails_open(self):
+        job = _job()
+        self.assertNotIn('permissions', job, "the workflow's read-only token, nothing more")
+        self.assertNotIn('continue-on-error', job)
+        for step in job['steps']:
+            with self.subTest(step=step.get('name')):
+                self.assertNotIn('continue-on-error', step)
+
+    def test_every_step_after_the_decision_is_gated_on_it_exactly(self):
+        steps = _job()['steps']
+        self.assertEqual([s.get('id') for s in steps[:2]], [None, 'decide'])
+        want = ["steps.decide.outputs.build == 'true'", "steps.decide.outputs.build == 'true'",
+                "always() && steps.decide.outputs.build == 'true'"]
+        self.assertEqual([s.get('if') for s in steps[2:]], want)
+        self.assertIn('free-disk-space', steps[2]['uses'])
+        self.assertIn('build.sh', steps[3]['run'])
+        self.assertIn('BUILD-MANIFEST.json', steps[4]['run'])
+
+    def test_the_build_is_the_bench_variant_with_a_throwaway_key_and_every_check(self):
+        (build,) = [s['run'] for s in _job()['steps'] if 'build.sh' in s.get('run', '')]
+        words = build.split()
+        self.assertEqual(words[:2], ['bash', 'native/firmware/hat_a/build.sh'])
+        self.assertEqual(words[words.index('--variant') + 1], 'bench')
+        self.assertIn('--scratch-key', words)
+        for check in CHECKS:
+            self.assertIn(check, words)
+        self.assertNotIn('--bench-key', words)
+
+    def test_no_secret_no_token_no_signing(self):
+        text = _job_text()
+        for forbidden in ('secrets.', 'GITHUB_TOKEN', 'sign_release', 'release_pub.pem', 'PRIVATE', 'password'):
+            with self.subTest(forbidden=forbidden):
+                self.assertNotIn(forbidden, text)
+
+
+class TheDecision(unittest.TestCase):
+    """The ``decide`` step's own script, run with bash against a real git history."""
+
+    @classmethod
+    def setUpClass(cls):
+        if shutil.which('bash') is None or shutil.which('git') is None:
+            raise unittest.SkipTest('bash and git are needed')
+        cls.tmp = tempfile.mkdtemp(prefix='firmware-build-decide-')
+        cls.script = Path(cls.tmp) / 'decide.sh'
+        (step,) = [s for s in _job()['steps'] if s.get('id') == 'decide']
+        cls.script.write_text(step['run'], encoding='utf-8')
+        cls.env = step['env']
+        cls.repo = Path(cls.tmp) / 'repo'
+        cls.repo.mkdir()
+        cls._git('init', '-q', '-b', 'main')
+        cls._git('config', 'user.email', 'ci@example.invalid')
+        cls._git('config', 'user.name', 'ci')
+        cls.base = cls._commit({'README.md': 'base\n', 'native/firmware/hat_a/main.c': 'int x;\n'})
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    @classmethod
+    def _git(cls, *args):
+        return subprocess.run(['git', '-C', str(cls.repo), *args], check=True, capture_output=True,
+                              text=True).stdout.strip()
+
+    @classmethod
+    def _commit(cls, files, parent=None):
+        if parent is not None:
+            cls._git('checkout', '-q', '--detach', parent)
+        for rel, text in files.items():
+            path = cls.repo / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding='utf-8')
+        cls._git('add', '-A')
+        cls._git('commit', '-q', '-m', 'x')
+        return cls._git('rev-parse', 'HEAD')
+
+    def _decide(self, event, head, base_sha='', before=''):
+        self.assertEqual(sorted(self.env), ['BASE_SHA', 'BEFORE_SHA', 'EVENT_NAME', 'HEAD_SHA'])
+        out = Path(self.tmp) / 'out.txt'
+        out.write_text('', encoding='utf-8')
+        env = {'PATH': os.environ['PATH'], 'GITHUB_OUTPUT': str(out), 'EVENT_NAME': event, 'HEAD_SHA': head,
+               'BASE_SHA': base_sha, 'BEFORE_SHA': before}
+        # GitHub's default shell for a run step on Linux.
+        result = subprocess.run(['bash', '--noprofile', '--norc', '-eo', 'pipefail', str(self.script)],
+                                cwd=self.repo, env=env, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        lines = out.read_text(encoding='utf-8').split()
+        self.assertEqual(len(lines), 1, lines)
+        return lines[0]
+
+    def _pr(self, files):
+        return self._decide('pull_request', self._commit(files, parent=self.base), base_sha=self.base)
+
+    def test_a_pull_request_touching_the_firmware_or_the_protocol_builds(self):
+        for path in ('native/firmware/hat_a/main.c', 'native/firmware/core/x.h', 'native/protocol/vectors/x.json'):
+            with self.subTest(path=path):
+                self.assertEqual(self._pr({path: 'changed\n'}), 'build=true')
+
+    def test_a_pull_request_touching_anything_else_does_not(self):
+        for path in ('docs/x.md', 'native/armlink/x.py', 'native/firmwarex/x.c', 'nativex/firmware/x.c',
+                     '.github/workflows/ci.yml', 'x/native/firmware/y.c'):
+            with self.subTest(path=path):
+                self.assertEqual(self._pr({path: 'changed\n'}), 'build=false')
+
+    def test_a_pull_request_is_judged_by_its_merge_base_not_by_main_moving_on(self):
+        branch = self._commit({'docs/x.md': 'doc\n'}, parent=self.base)
+        main_later = self._commit({'native/protocol/y.json': '1\n'}, parent=self.base)
+        self.assertEqual(self._decide('pull_request', branch, base_sha=main_later), 'build=false')
+
+    def test_a_pull_request_whose_base_cannot_be_resolved_builds(self):
+        head = self._commit({'docs/x.md': 'doc\n'}, parent=self.base)
+        self.assertEqual(self._decide('pull_request', head, base_sha='1' * 40), 'build=true')
+        self.assertEqual(self._decide('pull_request', head, base_sha=''), 'build=true')
+
+    def test_a_push_is_judged_against_before(self):
+        docs = self._commit({'docs/x.md': 'doc\n'}, parent=self.base)
+        self.assertEqual(self._decide('push', docs, before=self.base), 'build=false')
+        firmware = self._commit({'native/firmware/hat_a/main.c': 'int y;\n'}, parent=docs)
+        self.assertEqual(self._decide('push', firmware, before=docs), 'build=true')
+
+    def test_a_push_with_no_usable_before_builds(self):
+        head = self._commit({'docs/x.md': 'doc\n'}, parent=self.base)
+        for before in ('0' * 40, '', '2' * 40):
+            with self.subTest(before=before):
+                self.assertEqual(self._decide('push', head, before=before), 'build=true')
+
+
+class TheBuildScript(unittest.TestCase):
+    def test_it_builds_in_an_image_pinned_by_digest(self):
+        self.assertRegex(BUILD_SH.read_text(encoding='utf-8'),
+                         r'(?m)^IMAGE_REF="espressif/idf@sha256:[0-9a-f]{64}"$')
+
+    def test_it_no_longer_says_it_never_runs_in_ci(self):
+        head = BUILD_SH.read_text(encoding='utf-8').split('set -euo pipefail', 1)[0]
+        self.assertNotIn('never in CI', head)
+        self.assertIn('ci.yml', head)
+
+
+if __name__ == '__main__':
+    unittest.main()

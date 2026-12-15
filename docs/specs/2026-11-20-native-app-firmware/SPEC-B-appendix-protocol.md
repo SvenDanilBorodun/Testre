@@ -39,7 +39,8 @@ priority lane, fence and motion epoch (main file §8.12). §3.8: `n_pos` no long
 two new sentences and `traj_too_large` as the code has it. §5.2: one progress counter. §5.3 and §5.5: owner D1's idle
 torque-off with the 1 s retry and the unknown read-back (decision Q1, review FW-R5). §5.4: HOLD_MEASURED keeps the
 commanded goal of a missing servo. §6.2: register 7 is not read until B9. §8: the verification key is compiled as the
-raw X‖Y (B03's spec correction); `bench` needs B12 to add the `bt` component. No other owner decision changed.
+raw X‖Y (B03's spec correction); `bench` needs B12 to add the `bt` component (B12 deferred, owner Q7 2026-12-15:
+`bench` stays radio-free until then). No other owner decision changed.
 
 **Revision 10 (2026-12-11, the data-pipeline review and the owner's decisions of that day; main file revision 10).**
 §3.8: `I_REPLY`'s teleop_prepare payload gains `leader_speed f64[6]` (B14's C2, owner N2). §5.2: no cell of the
@@ -1105,7 +1106,8 @@ Forbidden everywhere (B03 test): `CONFIG_SECURE_BOOT=y`, `CONFIG_SECURE_BOOT_V2_
 `CONFIG_SECURE_FLASH_ENC_ENABLED=y`, `CONFIG_BOOTLOADER_APP_ANTI_ROLLBACK=y`, any `CONFIG_SECURE_UART_ROM_DL_MODE_*=y`,
 `CONFIG_SECURE_SIGNED_ON_BOOT_NO_SECURE_BOOT=y`.
 `prod`: `CONFIG_BT_ENABLED` unset; `BP_VARIANT=1`. `bench`: `CONFIG_BT_ENABLED=y`, `CONFIG_BT_NIMBLE_ENABLED=y` (B12; revision 9: B03 builds `bench` without BT —
-`MINIMAL_BUILD` has no `bt` component, so B12 must add it),
+`MINIMAL_BUILD` has no `bt` component, so B12 must add it; B12 deferred, owner Q7 2026-12-15: `bench` stays radio-free
+until then),
 `BP_VARIANT=2`, diag commands. `diag`: BT unset, `BP_VARIANT=3`, bootstrap + diag only. Register 40 takes only {0, 1}
 in all three (§7.3).
 **QEMU vectors (FX-B4).** `build.sh --qemu-vectors` builds the guard-vector runner as an esp32 app with the pinned

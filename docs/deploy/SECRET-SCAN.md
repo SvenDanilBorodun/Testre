@@ -7,15 +7,25 @@ flags something.
 
 | Where | What | When |
 |---|---|---|
-| CI (`.github/workflows/ci.yml`, job `secret-scan`) | the pinned gitleaks over the full history of every fetched ref | every push and pull request |
+| CI, pull request (`.github/workflows/ci.yml`, job `secret-scan`) | the pinned gitleaks over the pull request's own commits, `--no-merges <base>..<head>`: every commit it brings (one brought in through a merge too), none of the base branch's; refused when the base or head is not a commit of the checkout | every pull request |
+| CI, push (the same job) | the pinned gitleaks over the full history of every fetched ref | every push to `main` and `release/**` |
+| CI, nightly (`.github/workflows/secret-scan-nightly.yml`) | the same full-history scan, read-only | every night at 02:41 UTC, and by hand ("Run workflow") |
 | This machine, opt-in (`.githooks/pre-push`) | the same pinned gitleaks over exactly the commits a push sends | before every push |
 | GitHub push protection | GitHub's own provider-token patterns, server side | every push to GitHub; on for this repository (its security settings, read 2026-12-20) |
 
 The gitleaks scans read the same rules: the gitleaks defaults plus `.gitleaks.toml` and
-`.gitleaksignore` at the repository root. GitHub push protection reads neither: it matches
+`.gitleaksignore` at the repository root. Both CI jobs first prove the allowlist with the
+installed binary (`test_secret_scan_config.py::TheRealBinary`: the two benign values pass, a
+random key of the same shape and a fake provider token are found), so a pin move that changes
+what the allowlist means fails there. GitHub push protection reads neither file: it matches
 GitHub's own list of provider patterns, and a push it blocks is unblocked on GitHub, not here.
 The gitleaks version and the sha256 of every release asset live in one file,
-`.github/gitleaks.pin`; `robotis_ai_setup/tests/test_secret_scan_config.py` holds ci.yml to it.
+`.github/gitleaks.pin`; `robotis_ai_setup/tests/test_secret_scan_config.py` holds both
+workflows and the hook to it.
+
+A pull request's scan no longer reads other branches, so a false positive pushed elsewhere
+does not fail it; the push and nightly scans still read everything, so such a finding shows
+there within a day and is handled as below.
 
 ## Enable the pre-push hook (once per clone)
 

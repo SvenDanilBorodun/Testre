@@ -121,14 +121,17 @@ def test_the_sidecar_is_stopped_on_every_way_out_of_boot():
 
 @pytest.mark.depsfree
 def test_the_entry_point_checks_the_environment_then_applies_win_timing_then_boots():
+    """The refusals first (the environment, the control channel, the internal secret), then ``win_timing``, then
+    the internal HTTP server (C4-06: its port goes out in ``ready``) before the boot, and its stop after it."""
     calls = []
+    wanted = ("bootstrap.missing_environment", "Control.from_handle", "internal_http.read_secret", "win_timing.apply",
+              "internal_http.InternalServer", "server.start", "bootstrap.boot", "server.stop")
     for node in ast.walk(_function(ROBOT / "__main__.py", "main")):
         if isinstance(node, ast.Call):
             text = ast.unparse(node.func)
-            if text in ("bootstrap.missing_environment", "Control.from_handle", "win_timing.apply", "bootstrap.boot"):
+            if text in wanted:
                 calls.append((node.lineno, text))
-    assert [text for _, text in sorted(calls)] == ["bootstrap.missing_environment", "Control.from_handle",
-                                                   "win_timing.apply", "bootstrap.boot"]
+    assert [text for _, text in sorted(calls)] == list(wanted)
 
 
 ORDER_CHILD = """

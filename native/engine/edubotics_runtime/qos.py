@@ -8,7 +8,9 @@
 VOLATILE); history, depth, reliability and durability decide delivery, every other policy is accepted and has
 no effect (the package sets none). ``compatible`` is the DDS request/offer rule both rmw implementations apply:
 a RELIABLE reader never matches a BEST_EFFORT writer, a TRANSIENT_LOCAL reader never matches a VOLATILE writer
-(rclpy, measured: 0 messages, even live).
+(rclpy, measured: 0 messages, even live). ``receives_history``: a latched writer's history goes to a late reader
+only when it is TRANSIENT_LOCAL and RELIABLE; a TRANSIENT_LOCAL BEST_EFFORT one gets live messages only (Fast DDS
+in the reference image, scenario ``r09b_latched_replay``).
 """
 
 from __future__ import annotations
@@ -149,3 +151,8 @@ def keeps(qos: QoSProfile):
 
 def latches(qos: QoSProfile) -> bool:
     return _transient_local(qos)
+
+
+def receives_history(reader: QoSProfile) -> bool:
+    """Whether a late reader requesting ``reader`` receives a matching latched writer's history."""
+    return _transient_local(reader) and _reliable(reader)

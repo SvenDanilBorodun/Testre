@@ -1,0 +1,149 @@
+{
+ "case": "wrong_primitive",
+ "image": {
+  "ref": "ghcr.io/svendanilborodun/physical-ai-server@sha256:5efe0cc2caf63bf799ab0f12595098996cadfbc6a76bc463a65295a04c64308c",
+  "id": "sha256:5efe0cc2caf63bf799ab0f12595098996cadfbc6a76bc463a65295a04c64308c",
+  "repo_digests": [
+   "ghcr.io/svendanilborodun/physical-ai-server@sha256:5efe0cc2caf63bf799ab0f12595098996cadfbc6a76bc463a65295a04c64308c"
+  ]
+ },
+ "recorded_by": "native/tests/differential/rosbridge_transcript.py --record",
+ "ros_packages": [
+  "ros-jazzy-rcl 9.2.7-1noble.20250623.171853",
+  "ros-jazzy-rclpy 7.1.4-1noble.20250623.172252",
+  "ros-jazzy-rosbridge-library 2.4.2-1noble.20260126.182733",
+  "ros-jazzy-rosbridge-server 2.4.2-1noble.20260126.202430",
+  "ros-jazzy-web-video-server 2.1.1-1noble.20260126.190945"
+ ],
+ "recorded_on": {
+  "machine": "arm64",
+  "system": "Darwin",
+  "amd64_emulated": true
+ },
+ "observation": {
+  "string_for_bool": {
+   "after": 0.018,
+   "frame": {
+    "op": "service_response",
+    "service": "/transcript/set_bool",
+    "values": "std_srvs/SetBool_Request message requires a boolean for field data, but got a <class 'str'>",
+    "result": false,
+    "id": "call-1"
+   }
+  },
+  "null_for_bool": {
+   "after": 0.005,
+   "frame": {
+    "op": "service_response",
+    "service": "/transcript/set_bool",
+    "values": "msg is not a primitive type, but a <class 'NoneType'>",
+    "result": false,
+    "id": "call-2"
+   }
+  },
+  "list_for_bool": {
+   "after": 0.027,
+   "frame": {
+    "op": "service_response",
+    "service": "/transcript/set_bool",
+    "values": "msg is not a primitive type, but a <class 'list'>",
+    "result": false,
+    "id": "call-3"
+   }
+  },
+  "int_for_bool": {
+   "after": 0.027,
+   "frame": {
+    "op": "service_response",
+    "service": "/transcript/set_bool",
+    "values": "std_srvs/SetBool_Request message requires a boolean for field data, but got a <class 'int'>",
+    "result": false,
+    "id": "call-4"
+   }
+  },
+  "float_for_int": {
+   "after": 0.016,
+   "frame": {
+    "op": "service_response",
+    "service": "/transcript/jog",
+    "values": "physical_ai_interfaces/WorkshopJog_Request message requires a int32 for field index, but got a <class 'float'>",
+    "result": false,
+    "id": "call-5"
+   }
+  },
+  "bool_for_int": {
+   "after": 0.006,
+   "frame": {
+    "op": "service_response",
+    "service": "/transcript/jog",
+    "values": "physical_ai_interfaces/WorkshopJog_Request message requires a int32 for field index, but got a <class 'bool'>",
+    "result": false,
+    "id": "call-6"
+   }
+  },
+  "int_for_float": {
+   "after": 0.011,
+   "frame": {
+    "op": "service_response",
+    "service": "/transcript/jog",
+    "values": {
+     "success": true,
+     "joints": [],
+     "world_x": 0.0,
+     "world_y": 0.0,
+     "world_z": 0.0,
+     "message": "{\"mode\": \"\", \"index\": 0, \"delta\": 2.0, \"type_of_delta\": \"float\"}"
+    },
+    "result": true,
+    "id": "call-7"
+   }
+  },
+  "bool_for_float": {
+   "after": 0.113,
+   "frame": {
+    "op": "service_response",
+    "service": "/transcript/jog",
+    "values": {
+     "success": true,
+     "joints": [],
+     "world_x": 0.0,
+     "world_y": 0.0,
+     "world_z": 0.0,
+     "message": "{\"mode\": \"\", \"index\": 0, \"delta\": 1.0, \"type_of_delta\": \"float\"}"
+    },
+    "result": true,
+    "id": "call-8"
+   }
+  },
+  "string_for_float": {
+   "after": 0.006,
+   "frame": {
+    "op": "service_response",
+    "service": "/transcript/jog",
+    "values": "physical_ai_interfaces/WorkshopJog_Request message requires a float for field delta, but got a <class 'str'>",
+    "result": false,
+    "id": "call-9"
+   }
+  },
+  "nested_wrong": {
+   "after": 0.029,
+   "frame": {
+    "op": "service_response",
+    "service": "/transcript/command",
+    "values": "physical_ai_interfaces/SendCommand_Request message requires a uint8 for field task_info.fps, but got a <class 'str'>",
+    "result": false,
+    "id": "call-10"
+   }
+  },
+  "message_for_primitive": {
+   "after": 0.008,
+   "frame": {
+    "op": "service_response",
+    "service": "/transcript/jog",
+    "values": "msg is not a primitive type, but a <class 'dict'>",
+    "result": false,
+    "id": "call-11"
+   }
+  }
+ }
+}

@@ -216,7 +216,8 @@
     "c12bc365680bb0d5",
     "5953967e6a8323c1",
     "772fcfbfa633e516",
-    "0e61d0592e2c4989"
+    "0e61d0592e2c4989",
+    "88acc4b3f2eb69f5"
    ]
   },
   ".claude/rules/cameras.md": {
@@ -856,7 +857,7 @@
     "d9bbdb56dc7157bf",
     "cedf05705877eed6",
     "65cc0fa1ca5c2740",
-    "8ce8f84938a10cb6",
+    "063598a9581b673d",
     "4a43b83ec413c6cd",
     "69446306c4941e3e",
     "cd8699569a231cad",
@@ -865,13 +866,57 @@
     "316e3f27c57a68a7",
     "3478a839e7340127",
     "08a2f0de0104c431",
-    "aa1fda51d5cc80f6",
-    "d9ca14546b290e93",
-    "85061a36aae99aee",
+    "972bd6c39eeae9b5",
+    "a44b06c439618f48",
+    "9fe734b4e266d2a2",
     "ac7db5d84585fe7a",
     "ca3cc4cbaa946222",
     "97027acb4cc2396d",
     "2d6a23def3ce9c83"
+   ]
+  },
+  ".claude/rules/native-rosbridge-mjpeg.md": {
+   "paths": [
+    "native/engine/edubotics_robot/rosbridge.py",
+    "native/engine/edubotics_robot/mjpeg.py",
+    "native/engine/edubotics_robot/internal_http.py",
+    "native/engine/edubotics_proc/net.py",
+    "native/tests/test_rosbridge_subset.py",
+    "native/tests/test_mjpeg_source.py",
+    "native/tests/test_exclusive_listener.py",
+    "native/tests/differential/rosbridge_transcript.py",
+    "native/tests/fixtures/rosbridge_reference/**",
+    "native/tests/characterisation/**",
+    "native/tests/js/**"
+   ],
+   "mentions": [
+    "native/engine/edubotics_runtime/bus.py",
+    "native/engine/edubotics_robot/bootstrap.py",
+    "native/tests/test_bootstrap_order.py",
+    "native/tests/test_robot_tier_boot.py",
+    "native/engine/edubotics_runtime/qos.py",
+    "native/engine/edubotics_idl/convert.py",
+    "native/tests/differential/scenarios/r09b_latched_replay.py",
+    "physical_ai_tools/physical_ai_manager/src/utils/mjpegStream.js",
+    "physical_ai_tools/physical_ai_manager/src/hooks/useMjpegStream.js"
+   ],
+   "lines": [
+    "4822b7188f4fc9a8",
+    "4a42163522a168b2",
+    "549921a643ec1338",
+    "1ecefcbd750e8c9f",
+    "42c8f05770ccfd89",
+    "1809d36734c52cb0",
+    "efda9d0ba7d395bb",
+    "1e5d68df58f498e6",
+    "ab893b6914e3210a",
+    "613e36361d3e75e4",
+    "a93f751b9a99c3d7",
+    "fa6a55decd5e1127",
+    "83a60a60545571c2",
+    "f1aa180535389fa2",
+    "4ef14c9c649516fb",
+    "c0a5fc1aa9dae53e"
    ]
   },
   ".claude/rules/native-wire-inventory.md": {
@@ -882,6 +927,7 @@
    ],
    "mentions": [
     "native/engine/edubotics_sources.py",
+    "native/engine/edubotics_robot/rosbridge.py",
     "physical_ai_tools/physical_ai_manager/src/hooks/useRosTopic.js",
     "physical_ai_tools/physical_ai_manager/src/hooks/__tests__/rosReconnectFence.test.js",
     "physical_ai_tools/physical_ai_server/physical_ai_server/communication/communicator.py",
@@ -1643,7 +1689,7 @@
     "bffe531637dd33ee",
     "8be5ba0e52a38331",
     "8ae9c0fe74bdb906",
-    "d25690bac12fe9bf",
+    "71dd9d4d40fa742f",
     "48aa124e08efef75",
     "9e6c2a2e9bf77221",
     "21e2a9b6fa9f4226",
@@ -2867,6 +2913,89 @@
   },
   {
    "date": "2026-12-14",
+   "reason": "C4-02b: the wire manifest carries types; rule-6's wire inventory bullet and react-app-core's factory bullet say what both halves check, the stopgap rosTopicTypes.test.js is gone",
+   "changes": [
+    ".claude/rules/react-app-core.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+    ".claude/rules/rule-6-ci-cd-pipeline.md: mentions added ['physical_ai_tools/physical_ai_manager/src/hooks/useRosTopic.js']",
+    ".claude/rules/rule-6-ci-cd-pipeline.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "C4-02b round 2: rule-6's wire inventory bullet states why a Service's type is checked and how the config-made subscriptions and the torque clients are typed",
+   "changes": [
+    ".claude/rules/rule-6-ci-cd-pipeline.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "C4-02b round 2: rule-6 mentions communicator.py, whose init_subscribers it names",
+   "changes": [
+    ".claude/rules/rule-6-ci-cd-pipeline.md: mentions added ['physical_ai_tools/physical_ai_server/physical_ai_server/communication/communicator.py']"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "cloud-inference: test_chunk_engine_parity.py runs each test on one intra-op thread (a forward's bits depend on the thread split; CI run 49278965641 saw two forwards differ in the 7th digit); where the test runs on main corrected",
+   "changes": [
+    ".claude/rules/cloud-inference.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "native-proof runs the chunk-engine parity test and the LeRobot-only server tests on main's native stack since C4-01; the deploy rule and the CI guardrails said no CI job did",
+   "changes": [
+    ".claude/rules/ci-guardrails.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+    ".claude/rules/rule-6-manual-deploys.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "merge of main (C4-04, #152) into the parity-flake branch: both memory changes kept",
+   "changes": [
+    ".claude/rules/cameras.md: mentions added ['native/engine/compat_ros/rclpy/executors.py']",
+    ".claude/rules/native-engine.md: paths added ['native/tests/test_differential.py', 'native/tests/test_runtime_surface.py', 'native/tests/test_vendored_scheduler.py', 'native/tests/test_compat_isolated.py', 'native/tests/test_node_file_is_where_tests_expect.py', 'native/tests/test_reference_drift.py', 'native/tests/test_win_timing.py', 'native/tests/fixtures/shim_callers.json']",
+    ".claude/rules/native-engine.md: mentions added ['physical_ai_tools/physical_ai_manager/src/features/cloudInference/taskInfoWire.js', 'physical_ai_tools/physical_ai_server/physical_ai_server/data_processing/data_manager.py', 'physical_ai_tools/physical_ai_server/physical_ai_server/ros_shutdown.py']",
+    ".claude/rules/native-engine.md: 2 line(s) removed or changed, 15 added or changed (see git diff)",
+    ".claude/rules/recording-capture.md: mentions added ['native/engine/compat_ros/rclpy/callback_groups.py']",
+    ".claude/rules/recording-session.md: mentions added ['native/engine/compat_ros/rclpy/executors.py', 'native/engine/edubotics_runtime/context.py']",
+    ".claude/rules/rule-6-ci-cd-pipeline.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+    ".claude/rules/studio-mode-arbiter.md: mentions added ['native/engine/compat_ros/rclpy/executors.py']",
+    "CLAUDE.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "merge of main (863355e0: #151 the v2.41.12 legacy-contract recording, #153 the chunk-parity determinism) into C4-02b: both accepted logs united by entry, C4-02b's first",
+   "changes": [
+    ".claude/rules/ci-guardrails.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+    ".claude/rules/cloud-inference.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+    ".claude/rules/rule-6-manual-deploys.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "C4-02b fix round: rule-6 states when rosbridge refuses a wrong type, the run-time profile values, the fenced comparisons and the raw-socket refusals; react-app-core: both React fences fail on an unparsed code file",
+   "changes": [
+    ".claude/rules/react-app-core.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+    ".claude/rules/rule-6-ci-cd-pipeline.md: mentions added ['physical_ai_tools/physical_ai_server/physical_ai_server/robot_profiles.py']",
+    ".claude/rules/rule-6-ci-cd-pipeline.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "C4-02b re-check: the wire inventory bullet moves out of rule-6 into its own rule file, native-wire-inventory.md (rule-6 keeps a pointer), corrected to the fixes of the re-check",
+   "changes": [
+    ".claude/rules/native-wire-inventory.md: new file",
+    ".claude/rules/react-app-core.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+    ".claude/rules/rule-6-ci-cd-pipeline.md: paths removed ['physical_ai_tools/physical_ai_manager/src/__tests__/wireInventory.test.js']",
+    ".claude/rules/rule-6-ci-cd-pipeline.md: mentions removed ['native/engine/edubotics_sources.py', 'physical_ai_tools/physical_ai_manager/src/hooks/useRosTopic.js', 'physical_ai_tools/physical_ai_server/physical_ai_server/communication/communicator.py', 'physical_ai_tools/physical_ai_server/physical_ai_server/robot_profiles.py']",
+    ".claude/rules/rule-6-ci-cd-pipeline.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+    "CLAUDE.md: 0 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
    "reason": "C4-05: native-engine.md gains the robot tier, its boot order, the control channel, spawn_child and the Job, the decode, the lane snapshot; the runtime's count_publishers, log-sink drain and the stronger compat fence; the _init_task_limits clamp in the present tense; cloud-inference.md's decode sentence names the native engine's flags; CLAUDE.md's index row",
    "changes": [
     ".claude/rules/cloud-inference.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
@@ -2898,36 +3027,6 @@
    "reason": "C4-05 fix round: the sink's atomic accounting, the import roots, the boot-window stop, spawn's bound and release, the fences, the decode's scope",
    "changes": [
     ".claude/rules/native-engine.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
-   ]
-  },
-  {
-   "date": "2026-12-14",
-   "reason": "cloud-inference: test_chunk_engine_parity.py runs each test on one intra-op thread (a forward's bits depend on the thread split; CI run 49278965641 saw two forwards differ in the 7th digit); where the test runs on main corrected",
-   "changes": [
-    ".claude/rules/cloud-inference.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
-   ]
-  },
-  {
-   "date": "2026-12-14",
-   "reason": "native-proof runs the chunk-engine parity test and the LeRobot-only server tests on main's native stack since C4-01; the deploy rule and the CI guardrails said no CI job did",
-   "changes": [
-    ".claude/rules/ci-guardrails.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
-    ".claude/rules/rule-6-manual-deploys.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
-   ]
-  },
-  {
-   "date": "2026-12-14",
-   "reason": "merge of main (C4-04, #152) into the parity-flake branch: both memory changes kept",
-   "changes": [
-    ".claude/rules/cameras.md: mentions added ['native/engine/compat_ros/rclpy/executors.py']",
-    ".claude/rules/native-engine.md: paths added ['native/tests/test_differential.py', 'native/tests/test_runtime_surface.py', 'native/tests/test_vendored_scheduler.py', 'native/tests/test_compat_isolated.py', 'native/tests/test_node_file_is_where_tests_expect.py', 'native/tests/test_reference_drift.py', 'native/tests/test_win_timing.py', 'native/tests/fixtures/shim_callers.json']",
-    ".claude/rules/native-engine.md: mentions added ['physical_ai_tools/physical_ai_manager/src/features/cloudInference/taskInfoWire.js', 'physical_ai_tools/physical_ai_server/physical_ai_server/data_processing/data_manager.py', 'physical_ai_tools/physical_ai_server/physical_ai_server/ros_shutdown.py']",
-    ".claude/rules/native-engine.md: 2 line(s) removed or changed, 15 added or changed (see git diff)",
-    ".claude/rules/recording-capture.md: mentions added ['native/engine/compat_ros/rclpy/callback_groups.py']",
-    ".claude/rules/recording-session.md: mentions added ['native/engine/compat_ros/rclpy/executors.py', 'native/engine/edubotics_runtime/context.py']",
-    ".claude/rules/rule-6-ci-cd-pipeline.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
-    ".claude/rules/studio-mode-arbiter.md: mentions added ['native/engine/compat_ros/rclpy/executors.py']",
-    "CLAUDE.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
    ]
   },
   {
@@ -2972,92 +3071,6 @@
    "reason": "C4-05 Windows leg: the line-end rule; a venv from a ._pth base is inert",
    "changes": [
     ".claude/rules/native-engine.md: 1 line(s) removed or changed, 2 added or changed (see git diff)"
-   ]
-  },
-  {
-   "date": "2026-12-14",
-   "reason": "C4-05c: the Daten sidecar under the native robot tier (its supervisor, the native mode of http_server, the internal header, the exclusive listener on Windows) in native-engine.md and daten-datasets.md",
-   "changes": [
-    ".claude/rules/daten-datasets.md: paths added ['physical_ai_tools/physical_ai_server/test/test_daten_http_server_native.py']",
-    ".claude/rules/daten-datasets.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
-    ".claude/rules/native-engine.md: paths added ['native/tests/test_sidecar_lifecycle.py']",
-    ".claude/rules/native-engine.md: mentions added ['physical_ai_tools/physical_ai_server/physical_ai_server/daten/http_server.py', 'physical_ai_tools/physical_ai_server/physical_ai_server/daten/texts_de.py']",
-    ".claude/rules/native-engine.md: 0 line(s) removed or changed, 1 added or changed (see git diff)"
-   ]
-  },
-  {
-   "date": "2026-12-14",
-   "reason": "C4-05c: the Daten sidecar under the native robot tier; a start that raises is retried like a failed one",
-   "changes": [
-    ".claude/rules/native-engine.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
-   ]
-  },
-  {
-   "date": "2026-12-14",
-   "reason": "C4-05c fix round: without the internal header every method and malformed request line gets a 404, a doubled header is refused (Sidecar.admits); the secret refusal wording",
-   "changes": [
-    ".claude/rules/daten-datasets.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
-   ]
-  },
-  {
-   "date": "2026-12-15",
-   "reason": "C4-05c fix round: the tier takes only a well-formed secret and never logs it; the sidecar's parent watch (with Python's own SIGINT handler); one [FEHLER] per crash loop; the race guards",
-   "changes": [
-    ".claude/rules/daten-datasets.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
-    ".claude/rules/native-engine.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
-   ]
-  },
-  {
-   "date": "2026-12-14",
-   "reason": "C4-02b: the wire manifest carries types; rule-6's wire inventory bullet and react-app-core's factory bullet say what both halves check, the stopgap rosTopicTypes.test.js is gone",
-   "changes": [
-    ".claude/rules/react-app-core.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
-    ".claude/rules/rule-6-ci-cd-pipeline.md: mentions added ['physical_ai_tools/physical_ai_manager/src/hooks/useRosTopic.js']",
-    ".claude/rules/rule-6-ci-cd-pipeline.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
-   ]
-  },
-  {
-   "date": "2026-12-14",
-   "reason": "C4-02b round 2: rule-6's wire inventory bullet states why a Service's type is checked and how the config-made subscriptions and the torque clients are typed",
-   "changes": [
-    ".claude/rules/rule-6-ci-cd-pipeline.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
-   ]
-  },
-  {
-   "date": "2026-12-14",
-   "reason": "C4-02b round 2: rule-6 mentions communicator.py, whose init_subscribers it names",
-   "changes": [
-    ".claude/rules/rule-6-ci-cd-pipeline.md: mentions added ['physical_ai_tools/physical_ai_server/physical_ai_server/communication/communicator.py']"
-   ]
-  },
-  {
-   "date": "2026-12-14",
-   "reason": "merge of main (863355e0: #151 the v2.41.12 legacy-contract recording, #153 the chunk-parity determinism) into C4-02b: both accepted logs united by entry, C4-02b's first",
-   "changes": [
-    ".claude/rules/ci-guardrails.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
-    ".claude/rules/cloud-inference.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
-    ".claude/rules/rule-6-manual-deploys.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
-   ]
-  },
-  {
-   "date": "2026-12-14",
-   "reason": "C4-02b fix round: rule-6 states when rosbridge refuses a wrong type, the run-time profile values, the fenced comparisons and the raw-socket refusals; react-app-core: both React fences fail on an unparsed code file",
-   "changes": [
-    ".claude/rules/react-app-core.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
-    ".claude/rules/rule-6-ci-cd-pipeline.md: mentions added ['physical_ai_tools/physical_ai_server/physical_ai_server/robot_profiles.py']",
-    ".claude/rules/rule-6-ci-cd-pipeline.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
-   ]
-  },
-  {
-   "date": "2026-12-14",
-   "reason": "C4-02b re-check: the wire inventory bullet moves out of rule-6 into its own rule file, native-wire-inventory.md (rule-6 keeps a pointer), corrected to the fixes of the re-check",
-   "changes": [
-    ".claude/rules/native-wire-inventory.md: new file",
-    ".claude/rules/react-app-core.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
-    ".claude/rules/rule-6-ci-cd-pipeline.md: paths removed ['physical_ai_tools/physical_ai_manager/src/__tests__/wireInventory.test.js']",
-    ".claude/rules/rule-6-ci-cd-pipeline.md: mentions removed ['native/engine/edubotics_sources.py', 'physical_ai_tools/physical_ai_manager/src/hooks/useRosTopic.js', 'physical_ai_tools/physical_ai_server/physical_ai_server/communication/communicator.py', 'physical_ai_tools/physical_ai_server/physical_ai_server/robot_profiles.py']",
-    ".claude/rules/rule-6-ci-cd-pipeline.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
-    "CLAUDE.md: 0 line(s) removed or changed, 1 added or changed (see git diff)"
    ]
   },
   {
@@ -3327,8 +3340,114 @@
    ]
   },
   {
+   "date": "2026-12-14",
+   "reason": "C4-05c: the Daten sidecar under the native robot tier (its supervisor, the native mode of http_server, the internal header, the exclusive listener on Windows) in native-engine.md and daten-datasets.md",
+   "changes": [
+    ".claude/rules/daten-datasets.md: paths added ['physical_ai_tools/physical_ai_server/test/test_daten_http_server_native.py']",
+    ".claude/rules/daten-datasets.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+    ".claude/rules/native-engine.md: paths added ['native/tests/test_sidecar_lifecycle.py']",
+    ".claude/rules/native-engine.md: mentions added ['physical_ai_tools/physical_ai_server/physical_ai_server/daten/http_server.py', 'physical_ai_tools/physical_ai_server/physical_ai_server/daten/texts_de.py']",
+    ".claude/rules/native-engine.md: 0 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "C4-05c: the Daten sidecar under the native robot tier; a start that raises is retried like a failed one",
+   "changes": [
+    ".claude/rules/native-engine.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "C4-05c fix round: without the internal header every method and malformed request line gets a 404, a doubled header is refused (Sidecar.admits); the secret refusal wording",
+   "changes": [
+    ".claude/rules/daten-datasets.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-15",
+   "reason": "C4-05c fix round: the tier takes only a well-formed secret and never logs it; the sidecar's parent watch (with Python's own SIGINT handler); one [FEHLER] per crash loop; the race guards",
+   "changes": [
+    ".claude/rules/daten-datasets.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+    ".claude/rules/native-engine.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
    "date": "2026-12-15",
    "reason": "merge of main (917a52c0) into C4-05c: both memory changes kept",
+   "changes": [
+    ".claude/rules/daten-datasets.md: paths added ['physical_ai_tools/physical_ai_server/test/test_daten_http_server_native.py']",
+    ".claude/rules/daten-datasets.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+    ".claude/rules/native-engine.md: paths added ['native/tests/test_sidecar_lifecycle.py']",
+    ".claude/rules/native-engine.md: mentions added ['physical_ai_tools/physical_ai_server/physical_ai_server/daten/http_server.py', 'physical_ai_tools/physical_ai_server/physical_ai_server/daten/texts_de.py']",
+    ".claude/rules/native-engine.md: 0 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "C4-06: the robot tier's internal HTTP server, the rosbridge 2.4.2 subset and the MJPEG source get their own rule (native-rosbridge-mjpeg.md, indexed); native-engine.md states the bus's participants and receives_history rule, the ready event's internal_port, the secret refusal and the multipart CRLF exception",
+   "changes": [
+    ".claude/rules/native-engine.md: 4 line(s) removed or changed, 4 added or changed (see git diff)",
+    ".claude/rules/native-rosbridge-mjpeg.md: new file",
+    "CLAUDE.md: 0 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "merge of main (28c2ec27) into C4-06: both memory changes kept",
+   "changes": [
+    ".claude/rules/native-engine.md: 4 line(s) removed or changed, 4 added or changed (see git diff)",
+    ".claude/rules/native-rosbridge-mjpeg.md: new file",
+    "CLAUDE.md: 0 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "C4-06 fix round, MAJOR-1: after the merge of C4-02b and the citation fence, native-wire-inventory.md mentions the rosbridge subset it names (TypeConflictException), native-rosbridge-mjpeg.md cites SimpleXMLRPCServer (a word of the code) instead of xmlrpc",
+   "changes": [
+    ".claude/rules/native-rosbridge-mjpeg.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+    ".claude/rules/native-wire-inventory.md: mentions added ['native/engine/edubotics_robot/rosbridge.py']"
+   ]
+  },
+  {
+   "date": "2026-12-15",
+   "reason": "C4-06 fix round: native-rosbridge-mjpeg.md states the low-level server (secret before Expect, exactly once), the parser's 400 and its log without request text, relative and refused topic names, the bounded close of a client past its backlog, the rate rule without a cap at max_fps, the response framing entry, the characterisation's INTENTIONAL_PROPERTIES and the roslib requirement switch",
+   "changes": [
+    ".claude/rules/native-rosbridge-mjpeg.md: 7 line(s) removed or changed, 7 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-15",
+   "reason": "C4-06: native-proof's differential filter and the Linux leg's roslib check (conductor's gap-closing CI edit)",
+   "changes": [
+    ".claude/rules/rule-6-ci-cd-pipeline.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-15",
+   "reason": "merge of main (dc2d22ff: C4-05d, CI pin, canary) into C4-06: both memory changes kept",
+   "changes": [
+    ".claude/rules/native-engine.md: 4 line(s) removed or changed, 4 added or changed (see git diff)",
+    ".claude/rules/native-rosbridge-mjpeg.md: new file",
+    ".claude/rules/native-wire-inventory.md: mentions added ['native/engine/edubotics_robot/rosbridge.py']",
+    ".claude/rules/rule-6-ci-cd-pipeline.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+    "CLAUDE.md: 0 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-15",
+   "reason": "merge of main (917a52c0: #162, C4-05b) into C4-06: both memory changes kept",
+   "changes": [
+    ".claude/rules/native-engine.md: 4 line(s) removed or changed, 4 added or changed (see git diff)",
+    ".claude/rules/native-rosbridge-mjpeg.md: new file",
+    ".claude/rules/native-wire-inventory.md: mentions added ['native/engine/edubotics_robot/rosbridge.py']",
+    ".claude/rules/rule-6-ci-cd-pipeline.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+    "CLAUDE.md: 0 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-15",
+   "reason": "merge of C4-06 (c33c181c) into C4-05c: C4-06's tier bullets and rule file kept beside C4-05c's sidecar bullet",
    "changes": [
     ".claude/rules/daten-datasets.md: paths added ['physical_ai_tools/physical_ai_server/test/test_daten_http_server_native.py']",
     ".claude/rules/daten-datasets.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",

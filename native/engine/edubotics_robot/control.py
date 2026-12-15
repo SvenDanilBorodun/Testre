@@ -16,7 +16,8 @@ only writes: ``send`` from any thread.
 The node file's ``main()`` is not edited and the runtime announces no node, so a watcher reads the context's node
 table (``Context.find_node``, runtime-only, Appendix 1 A1 rule 4) every ``READY_POLL_S`` until the node has its
 executor (the vendored ``add_node`` sets it after the constructor returned); it sends nothing when the context went
-down first. Both ports are ``None`` until C4-06 (the internal HTTP port) and C4-10 (the camera ingest) fill them.
+down first. Both ports are ``None`` until filled: ``__main__`` sets ``internal_port`` (the internal HTTP server,
+C4-06) before the boot; ``ingest_port`` waits for C4-10 (the camera ingest).
 
 The station's other events to the tier, ``orderly_end`` (C5-04) and ``session_end`` (C4-12), are not handled yet:
 each is logged and changes nothing.

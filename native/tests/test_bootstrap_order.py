@@ -19,6 +19,7 @@ import ast
 import json
 import os
 from pathlib import Path
+import secrets
 import sys
 import threading
 import time
@@ -93,14 +94,17 @@ def test_the_node_is_imported_only_by_boot_and_its_main_is_the_imported_one():
 
 @pytest.mark.depsfree
 def test_the_entry_point_checks_the_environment_then_applies_win_timing_then_boots():
+    """The refusals first (the environment, the control channel, the internal secret), then ``win_timing``, then
+    the internal HTTP server (C4-06: its port goes out in ``ready``) before the boot, and its stop after it."""
     calls = []
+    wanted = ("bootstrap.missing_environment", "Control.from_handle", "internal_http.read_secret", "win_timing.apply",
+              "internal_http.InternalServer", "server.start", "bootstrap.boot", "server.stop")
     for node in ast.walk(_function(ROBOT / "__main__.py", "main")):
         if isinstance(node, ast.Call):
             text = ast.unparse(node.func)
-            if text in ("bootstrap.missing_environment", "Control.from_handle", "win_timing.apply", "bootstrap.boot"):
+            if text in wanted:
                 calls.append((node.lineno, text))
-    assert [text for _, text in sorted(calls)] == ["bootstrap.missing_environment", "Control.from_handle",
-                                                   "win_timing.apply", "bootstrap.boot"]
+    assert [text for _, text in sorted(calls)] == list(wanted)
 
 
 ORDER_CHILD = """
@@ -143,7 +147,7 @@ def test_the_real_boot_imports_the_node_after_the_shim_the_channel_and_the_param
                USERPROFILE=str(tmp_path))
     parent, child_end = channel.pair()
     child = spawn.spawn_child(spawn.python_argv("-c", ORDER_CHILD, str(ENGINE), "--control", str(child_end.number)),
-                              inherit_handles=[child_end.number], env=env)
+                              inherit_handles=[child_end.number], stdin_lines=[secrets.token_urlsafe(32)], env=env)
     child_end.close()
     stderr, events = [], []
     readers = [threading.Thread(target=lambda: stderr.extend(child.stderr.read().decode("utf-8", "replace")

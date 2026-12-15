@@ -8,8 +8,11 @@ A TRANSIENT_LOCAL writer replays the newest min(writer depth, reader depth) mess
 reader (writer 5 -> reader 10 gets 5, reader 2 the newest 2) and nothing to a late VOLATILE reader; a VOLATILE
 writer gives a late reader nothing; a TRANSIENT_LOCAL reader never matches a VOLATILE writer, not even for a
 message published after it exists (QoS-incompatible), nor a RELIABLE reader a BEST_EFFORT writer, while a writer
-made with a depth alone (rclpy's default QoS, RELIABLE) does meet an explicit RELIABLE reader; R9c: a latched
-``Bool`` ``False`` reaches a late reader as ``False``. Compared: what each reader received.
+made with a depth alone (rclpy's default QoS, RELIABLE) does meet an explicit RELIABLE reader; a late
+TRANSIENT_LOCAL reader that is BEST_EFFORT gets no history from a latched writer, only what is published after it
+exists (Fast DDS sends the history to a reliable reader only; C4-06: rosbridge 2.4.2 makes such a reader for a
+latched topic whose publisher came after the page subscribed); R9c: a latched ``Bool`` ``False`` reaches a late
+reader as ``False``. Compared: what each reader received.
 """
 
 import time
@@ -35,6 +38,7 @@ def run(side):
         "volatile": node.create_publisher(String, "/r09b/volatile", qos(10, False)),
         "best_effort": node.create_publisher(String, "/r09b/best_effort", qos(10, False, reliable=False)),
         "default_qos": node.create_publisher(String, "/r09b/default_qos", 10),
+        "latched_be": node.create_publisher(String, "/r09b/latched_be", qos(1, True)),
     }
     flag = node.create_publisher(Bool, "/r09b/collision_flag", qos(1, True))
     for name, writer in writers.items():
@@ -62,10 +66,11 @@ def run(side):
     reader("best_effort_to_reliable_reader", String, "/r09b/best_effort", 10, False)
     reader("best_effort_to_best_effort_reader", String, "/r09b/best_effort", 10, False, reliable=False)
     reader("default_qos_to_reliable_reader", String, "/r09b/default_qos", 10, False)
+    reader("latched_to_best_effort_latched_reader", String, "/r09b/latched_be", 1, True, reliable=False)
     executor = SingleThreadedExecutor()
     executor.add_node(node)
     spin_for(executor, 0.8)
-    for name in ("volatile", "best_effort", "default_qos"):
+    for name in ("volatile", "best_effort", "default_qos", "latched_be"):
         live = String()
         live.data = f"{name}:live"
         writers[name].publish(live)

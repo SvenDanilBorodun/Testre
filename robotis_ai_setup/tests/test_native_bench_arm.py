@@ -566,6 +566,24 @@ class LeavingSwitchesTheTorqueOff(unittest.TestCase):
         self.assertTrue(arm.closed)
         self.assertEqual([sim.torque(sid) for sid in SIX], [0] * 6)
 
+    def test_left_energised_for_the_operators_12v_switch(self):
+        """After ``leave_energised`` (a held pose the script could not glide back from) every way out closes the
+        port and sends no torque-off — the operator supports the arm and switches the 12 V off — and says so."""
+        arm, sim = self._energised()
+        arm.leave_energised()
+        err = io.StringIO()
+        with self.assertRaises(KeyboardInterrupt), contextlib.redirect_stderr(err):
+            with arm:
+                raise KeyboardInterrupt
+        self.assertEqual([w for w in _torque_writes(sim) if w[1] == 0], [])
+        self.assertEqual([sim.torque(sid) for sid in SIX], [1] * 6)
+        self.assertTrue(arm.closed)
+        self.assertIn(bench_arm.LEFT_ENERGISED, err.getvalue())
+        with contextlib.redirect_stderr(err):
+            arm.close()                            # atexit's call: nothing more
+        self.assertEqual(err.getvalue().count(bench_arm.LEFT_ENERGISED), 1)
+        self.assertEqual([sim.torque(sid) for sid in SIX], [1] * 6)
+
     def test_sigterm_becomes_keyboard_interrupt(self):
         arm, _sim = self._energised()
         before = {name: signal.getsignal(getattr(signal, name)) for name in ("SIGTERM",)}

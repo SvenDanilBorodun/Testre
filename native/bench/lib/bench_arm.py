@@ -29,7 +29,9 @@ the driver's own deps-free unit test), so the bench behaves like the product:
 
 A ``BenchArm`` is a context manager: leaving it any way — normally, by an exception, by Ctrl+C, by SIGTERM
 (``protect``) — switches the torque off; a torque-off that fails or is interrupted is tried once more, and one
-that still fails says, in the terminal, to switch off the 12 V supply. Closing the console window is not
+that still fails says, in the terminal, to switch off the 12 V supply. The one exception is an arm a script hands
+to the operator's 12 V switch (``leave_energised``: a held pose where a torque-off would drop it): leaving then
+closes the port, sends no torque-off and says so. Closing the console window is not
 covered: Windows ends the process within moments, before a torque-off can be relied on. Nothing here moves the
 arm except ``glide_home``/``glide_to``, and nothing writes the EEPROM. ``OperatorLines`` is a bench process's
 one reader of the keyboard.
@@ -68,6 +70,8 @@ LIMP_AT_END = ("The torque goes off next and the arm falls limp where it stands 
                "or clear its way, then press Enter ")
 TORQUE_OFF_FAILED = ("TORQUE-OFF FAILED: the arm may still be energised and can move. "
                      "Switch off the arm's 12 V supply now, before touching it.")
+LEFT_ENERGISED = ("THE ARM IS STILL ENERGISED: the script left the torque on, where the arm would drop. "
+                  "Put a hand under the forearm and switch the arm's 12 V supply off.")
 
 
 @dataclass(frozen=True)
@@ -206,6 +210,7 @@ class BenchArm:
         self.node = node_type(bus, self.time, say)
         self.period_s = 1.0 / d["LOOP_HZ"]
         self.closed = False
+        self.keep_torque = False
 
     # ── the driver's steps ──────────────────────────────────────────────────
     def probe(self) -> Probe:
@@ -344,12 +349,24 @@ class BenchArm:
         self.run(seconds, on_tick=on_tick)
 
     # ── leaving ─────────────────────────────────────────────────────────────
+    def leave_energised(self):
+        """Every way out from now on closes the port and sends no torque-off: the operator supports the arm and
+        switches the 12 V off himself (a held pose a script could not glide back from, where a torque-off would
+        drop the arm). The servos hold their last goal until then."""
+        self.keep_torque = True
+
     def close(self):
         """Torque off (the driver's order), then the port. ``closed`` only once a torque-off is confirmed: a
         torque-off that fails or is interrupted (a second Ctrl+C) is tried once more, a failure is said
         loudly, the port stays open and a later call (``atexit``'s) tries again; an interrupt that arrived
-        meanwhile is raised again once the torque-off is done."""
+        meanwhile is raised again once the torque-off is done. After ``leave_energised``: the port only, and
+        ``LEFT_ENERGISED`` said loudly."""
         if self.closed:
+            return
+        if self.keep_torque:
+            self.closed = True
+            self.bus.close()
+            print(LEFT_ENERGISED, file=sys.stderr, flush=True)
             return
         interrupt = None
         ok = False

@@ -30,11 +30,11 @@ outlive it with the previous student's token), prints its result and exits
 (``token_changed`` / ``orphaned``); its tmp is removed by a small cleaner process
 once this one has ended (``_remove_after_exit``: the download's own threads write
 into the tmp until the exit, so an rmtree from inside raced them), under the
-dataset's stage lock and only while the tmp is still the one this worker left
-(VA-06: the next download of the same dataset writes into the same path). The watch
-never cuts a swap in half: the swap holds the exit guard, and a watch that fires
-then waits for it and exits without a result of its own once the swap's result
-is out.
+dataset's stage lock and only through a handle on the directory this worker's
+stage made, taken under that stage's lock (VA-06: the next download of the same
+dataset writes into the same path). The watch never cuts a swap in half: the
+swap holds the exit guard, and a watch that fires then waits for it and exits
+without a result of its own once the swap's result is out.
 """
 
 from __future__ import annotations
@@ -54,28 +54,30 @@ RESULT_PREFIX = 'DL_RESULT::'
 PROGRESS_PREFIX = 'DL_PROGRESS::'
 _exit_guard = threading.Lock()          # held by the swap, by the result line and by a firing watch
 _finished = threading.Event()
-_held = {'swap': False}
+_held = {'swap': False, 'tmp': None}    # 'tmp': the handle on the tmp this worker's stage made
 CLEANUP_WAIT_S = 30.0                   # the cleaner's bound on waiting for this process to end
 CLEANUP_LOCK_WAIT_S = 1.0               # = hub_sync.STAGE_LOCK_WAIT_S (lockstep-tested)
 _TMP_SUFFIXES = ('.tmp_sync', '.tmp_keep', '.tmp_base')   # = hub_sync.tmp_path_of's suffixes
 
 # The cleaner (_remove_after_exit), run as
-# `python -I -S -c _CLEANER <pid> <tmp> <wait> <lock> <lock_wait>`: it waits until
-# process <pid> has ended (gone, or a zombie: no thread of it runs any more), notes
-# which directory <tmp> is (device, inode, ctime), then takes the dataset's stage
-# lock <lock> the way hub_sync.stage_lock does (flock, bounded wait, the file still
-# at the path) and removes <tmp> under it — only if <tmp> is still that directory
-# (VA-06, 2026-11-12). The worker's own lock went with its exit; a NEXT download of
-# the same dataset may start right then and writes into the same deterministic
-# path: while it holds the lock the cleaner waits and then leaves, and a tmp it
-# re-created (a „Beide behalten" copy outlives its stage lock-free) is another
-# directory, which the cleaner leaves alone. What it leaves, the next download of
-# the dataset and boot recovery (hub_sync.recover) remove. Stdlib only; it never
-# reads the token.
+# `python -I -S -c _CLEANER <pid> <tmp> <wait> <lock> <lock_wait> <handle>`: it waits
+# until process <pid> has ended (gone, or a zombie: no thread of it runs any more),
+# then takes the dataset's stage lock <lock> the way hub_sync.stage_lock does
+# (flock, bounded wait, the file still at the path) and, while the directory its
+# inherited <handle> names is still at <tmp>, empties that directory THROUGH the
+# handle and removes the empty name (VA-06). The handle names the directory this
+# worker's stage made, taken under the stage's lock (_claim_tmp); while it is open
+# no other directory can get its inode number. The worker's lock went with its
+# exit; a NEXT download of the same dataset may start right then and makes its tmp
+# anew at the same deterministic path: that directory is never the handle's,
+# however late the cleaner runs (a stalled cleaner that noted the directory at the
+# path only once it ran removed a „Beide behalten" copy, or a killed stage's tmp
+# before recovery, 2026-12-14). What it leaves, the next download of the dataset
+# and boot recovery (hub_sync.recover) remove. Stdlib only; it never reads the token.
 _CLEANER = r"""
 import fcntl, os, shutil, sys, time
 pid, tmp, wait_s = int(sys.argv[1]), sys.argv[2], float(sys.argv[3])
-lock_path, lock_wait_s = sys.argv[4], float(sys.argv[5])
+lock_path, lock_wait_s, handle = sys.argv[4], float(sys.argv[5]), int(sys.argv[6])
 
 def running():
     try:
@@ -94,12 +96,11 @@ def running():
         pass
     return True
 
-def identity():
+def at_path():
     try:
-        st = os.lstat(tmp)
+        return os.path.samestat(os.fstat(handle), os.lstat(tmp))
     except OSError:
-        return None
-    return (st.st_dev, st.st_ino, st.st_ctime_ns)
+        return False
 
 def stage_lock():
     deadline = time.monotonic() + lock_wait_s
@@ -127,13 +128,25 @@ def stage_lock():
 deadline = time.monotonic() + wait_s
 while running() and time.monotonic() < deadline:
     time.sleep(0.005)
-left = identity()
-if left is not None:
+if at_path():
     fd = stage_lock()
     if fd is not None:
         try:
-            if identity() == left:
-                shutil.rmtree(tmp, ignore_errors=True)
+            if at_path():
+                with os.scandir(handle) as entries:
+                    names = [(e.name, e.is_dir(follow_symlinks=False)) for e in entries]
+                for name, is_dir in names:
+                    try:
+                        if is_dir:
+                            shutil.rmtree(name, dir_fd=handle)
+                        else:
+                            os.unlink(name, dir_fd=handle)
+                    except OSError:
+                        pass
+                if at_path():
+                    os.rmdir(tmp)
+        except OSError:
+            pass
         finally:
             os.close(fd)
 """
@@ -220,26 +233,46 @@ def _lock_path_of_tmp(tmp):
     return _sibling('data_processing', 'dataset_sync').lock_path(tmp.parent / name)
 
 
+def _claim_tmp(tmp):
+    """``hub_sync.download``'s ``on_tmp``: this worker's stage made its tmp, under
+    the dataset's lock. Keep a handle on that directory; only the directory it names
+    is ever removed for this worker (VA-06). A claim that cannot be made leaves the
+    tmp to the next download of the dataset and boot recovery."""
+    try:
+        _held['tmp'] = os.open(tmp, os.O_RDONLY | os.O_DIRECTORY)
+    except OSError:
+        _held['tmp'] = None
+
+
 def _remove_after_exit(tmp):
-    """Have the tmp removed once nothing can write into it any more. Until this
-    process exits, the download's own threads keep writing into the tmp
+    """Have this worker's tmp removed once nothing can write into it any more. Until
+    this process exits, the download's own threads keep writing into the tmp
     (snapshot_download downloads from a thread pool), and nothing stops a thread
     from outside: an rmtree from here raced them and left a partial tmp behind
     (the dead-parent test, 1 of 30 runs beside four CPU burners; with eight
     writers in a loop, 200 of 200 rmtrees, and still 182 of 200 when repeated
     until the tmp was gone). So a cleaner process of its own session waits until
-    this one has ended, then removes the tmp under the dataset's stage lock, and
-    only while it is still the directory this worker left (VA-06). If it cannot
-    be started, the in-process rmtree is the fallback; the next download of the
+    this one has ended, then removes, under the dataset's stage lock, the directory
+    this worker's stage made, through the handle it inherits (``_claim_tmp``,
+    VA-06). A worker whose stage made no tmp (its watch fired first) starts none:
+    what is at the path then is not its own. If the cleaner cannot be started, the
+    in-process rmtree of that directory is the fallback; the next download of the
     dataset and boot recovery (hub_sync.recover) remove whatever is left."""
+    own = _held['tmp']
+    if own is None:
+        return
     try:
         lock = _lock_path_of_tmp(tmp)
         subprocess.Popen([sys.executable, '-I', '-S', '-c', _CLEANER, str(os.getpid()), str(tmp),
-                          str(CLEANUP_WAIT_S), str(lock), str(CLEANUP_LOCK_WAIT_S)],
+                          str(CLEANUP_WAIT_S), str(lock), str(CLEANUP_LOCK_WAIT_S), str(own)],
                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                         start_new_session=True, close_fds=True)
+                         start_new_session=True, close_fds=True, pass_fds=(own,))
     except Exception:  # noqa: BLE001 — the fallback, never a reason not to exit
-        shutil.rmtree(tmp, ignore_errors=True)
+        try:
+            if os.path.samestat(os.fstat(own), os.lstat(tmp)):
+                shutil.rmtree(tmp, ignore_errors=True)
+        except OSError:
+            pass
 
 
 def run(req, store=None, api_factory=None, watch=True):
@@ -270,7 +303,7 @@ def run(req, store=None, api_factory=None, watch=True):
             meta_digest=req.get('meta_digest') or None, token=token,
             progress=lambda done: _say(PROGRESS_PREFIX, {'stage': 'verify', 'done': int(done)}),
             on_total=lambda total: _say(PROGRESS_PREFIX, {'stage': 'download', 'total': int(total)}),
-            before_swap=_before_swap)
+            before_swap=_before_swap, on_tmp=_claim_tmp)
     except hub_sync.Refused as e:
         out = {'ok': False, 'code': e.code}
         out.update({k: v for k, v in (e.extra or {}).items() if k in ('free', 'need')})

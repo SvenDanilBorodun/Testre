@@ -52,6 +52,10 @@ pytest.importorskip('pyarrow')
 from child_path import with_path  # noqa: E402
 from daten_timeout import per_test_time_limit  # noqa: E402,F401 — V1-3: a hang fails within the limit
 
+# The slowest test here took 90.6 s at worst, in a --cpus=1 container beside 48 CPU
+# burners (2026-12-14); the default 120 s is not 2x that.
+TEST_TIMEOUT_S = 240.0
+
 from physical_ai_server.daten import node_service as NS  # noqa: E402
 from physical_ai_server.daten import download_worker as W  # noqa: E402
 from physical_ai_server.data_processing import dataset_sync as S  # noqa: E402
@@ -67,7 +71,9 @@ TOKENS = {LENA: {'name': 'lena-schmidt', 'orgs': []},
 
 WRAPPER = textwrap.dedent('''
     """TEST-ONLY: the download worker with LeRobot's final load check stubbed
-    (LeRobot is image-only) and two optional narrowings; the worker is unchanged."""
+    (LeRobot is image-only), two optional narrowings and, for the cleaner's tests, a
+    stage held before its check, an old tmp its cleanup cannot remove and the processes
+    it starts started stopped; the worker is unchanged."""
     import os, pathlib, sys, types
     def _load(repo_id, root=None, **kw):
         if (pathlib.Path(root) / 'meta' / 'NOLOAD').exists():
@@ -86,6 +92,26 @@ WRAPPER = textwrap.dedent('''
             b = bytearray(f.read_bytes()); b[len(b) // 2] ^= 0xFF; f.write_bytes(bytes(b))
             return _real(tmp, listing, progress)
         H._verify_against_listing = _flip
+    if os.environ.get('D2_HOLD_CHECK'):              # held with its tmp written, until its watch ends it
+        import time
+        H._verify_against_listing = lambda *a, **k: time.sleep(3600)
+    if os.environ.get('D2_TMP_STAYS'):               # the cleanup cannot remove an old tmp (EACCES, a held handle)
+        import shutil
+        _stays = types.ModuleType('shutil')
+        _stays.__dict__.update(vars(shutil))
+        def _rmtree(path, *a, **k):
+            if not str(path).endswith(H.TMP_SUFFIXES):
+                shutil.rmtree(path, *a, **k)
+        _stays.rmtree = _rmtree
+        H.shutil = _stays
+    if os.environ.get('D2_STOP_CLEANER'):
+        import json, signal, subprocess
+        class _Stopped(subprocess.Popen):
+            def __init__(self, *a, **k):
+                super().__init__(*a, **k)
+                os.kill(self.pid, signal.SIGSTOP)
+                print('SPAWNED::' + json.dumps([self.pid, list(self.args)]), flush=True)
+        subprocess.Popen = _Stopped
     sys.exit(W.main())
 ''')
 
@@ -416,12 +442,15 @@ def test_a_dead_parent_ends_the_worker(hub, tmp_path):
 
 
 RACE = textwrap.dedent('''
-    """TEST-ONLY: eight threads keep writing into the tmp (what snapshot_download's
-    pool does) while the watch's exit path runs, exactly as the watch calls it."""
+    """TEST-ONLY: eight threads keep writing into the tmp the stage made and the
+    worker claimed (what snapshot_download's pool does) while the watch's exit path
+    runs, exactly as the watch calls it."""
     import os, sys, threading, time
     from pathlib import Path
     from physical_ai_server.daten import download_worker as W
     tmp = Path(sys.argv[1])
+    tmp.mkdir()
+    W._claim_tmp(tmp)                               # as hub_sync.download's on_tmp
 
     def write(k):
         i = 0
@@ -464,7 +493,10 @@ def test_the_tmp_goes_although_the_writers_run_until_the_exit(tmp_path):
 
 
 
-# ── VA-06 (2026-11-12): the cleaner never removes the NEXT download's tmp ─────
+# ── VA-06: the cleaner never removes the NEXT download's tmp ─────────────────
+# 2026-11-12: the cleaner takes the dataset's stage lock. 2026-12-14: it removes only
+# the directory the worker's stage made, through a handle the worker took under its
+# lock and handed on; before, it noted which directory the tmp was only once it ran.
 
 def _dead_pid():
     """The pid of a process that has ended and been reaped."""
@@ -479,10 +511,73 @@ def _fill(tmp, marker):
     (tmp / 'data' / marker).write_bytes(b'x' * 1024)
 
 
-def _cleaner(pid, tmp, lock_wait_s=W.CLEANUP_LOCK_WAIT_S):
+# How long a test waits for a cleaner to look at the tmp or to end (its start, then its
+# 1 s lock wait): >= 2x the worst measured, 23.4 s, in a --cpus=1 container beside 48
+# CPU burners (80 cleaners, 2026-12-14).
+CLEANER_BOUND_S = 60.0
+
+
+def _claim(tmp):
+    """A handle on the directory now at ``tmp``, as the worker keeps one (``_claim_tmp``)."""
+    return os.open(tmp, os.O_RDONLY | os.O_DIRECTORY)
+
+
+def _told_when_looked(flag):
+    """Code put before the cleaner's: an audit hook that creates ``flag`` at the
+    cleaner's first ``os.open`` of the lock (argv[4]). The cleaner opens the lock
+    only after it has seen its directory still at the tmp's path, so the flag says
+    the cleaner has looked — no sleep has to guess when."""
+    return ('import sys\n'
+            f'def _looked(event, args, lock=sys.argv[4], flag={str(flag)!r}, told=[]):\n'
+            '    if event == "open" and args[0] == lock and not told:\n'
+            '        told.append(True)\n'
+            '        open(flag, "w").close()\n'
+            'sys.addaudithook(_looked)\n')
+
+
+def _moved_aside_at_the_first_removal():
+    """Code put before the cleaner's: at its first removal step the directory at the
+    tmp's path is moved aside and a new one, holding a file, is made at the path."""
+    return ('import os, sys\n'
+            'def _swap(event, args, tmp=sys.argv[2], done=[]):\n'
+            '    if event in ("os.scandir", "os.remove", "os.rmdir", "shutil.rmtree") and not done:\n'
+            '        done.append(True)\n'
+            '        os.rename(tmp, tmp + ".moved")\n'
+            '        os.mkdir(tmp)\n'
+            '        open(os.path.join(tmp, "made-at-that-moment"), "w").close()\n'
+            'sys.addaudithook(_swap)\n')
+
+
+def _counted_lock_opens(count):
+    """Code put before the cleaner's: one character into ``count`` per attempt on the
+    lock (each attempt opens the lock file anew)."""
+    return ('import sys\n'
+            f'def _count(event, args, lock=sys.argv[4], count={str(count)!r}):\n'
+            '    if event == "open" and args[0] == lock:\n'
+            '        with open(count, "a") as f:\n'
+            '            f.write("x")\n'
+            'sys.addaudithook(_count)\n')
+
+
+def _cleaner(pid, tmp, own, lock_wait_s=W.CLEANUP_LOCK_WAIT_S, before=''):
+    """The cleaner as ``_remove_after_exit`` starts it, handed ``own`` (``_claim``); the
+    test's copy of the handle is closed once it runs, as the worker's goes with its exit."""
     lock = S.lock_path(Path(str(tmp)[:-len('.tmp_sync')]))
-    return subprocess.Popen([sys.executable, '-I', '-S', '-c', W._CLEANER, str(pid), str(tmp), '30',
-                             str(lock), str(lock_wait_s)])
+    try:
+        return subprocess.Popen([sys.executable, '-I', '-S', '-c', before + W._CLEANER, str(pid), str(tmp), '30',
+                                 str(lock), str(lock_wait_s), str(own)], pass_fds=(own,))
+    finally:
+        os.close(own)
+
+
+def _soon(done, bound=CLEANER_BOUND_S):
+    """True once ``done()`` is, within ``bound`` seconds."""
+    deadline = time.monotonic() + bound
+    while not done():
+        if time.monotonic() > deadline:
+            return False
+        time.sleep(0.01)
+    return True
 
 
 def test_the_cleaner_waits_for_the_stage_lock_and_leaves_a_download_that_holds_it(tmp_path):
@@ -490,15 +585,15 @@ def test_the_cleaner_waits_for_the_stage_lock_and_leaves_a_download_that_holds_i
     target.parent.mkdir(parents=True)
     tmp = HS.tmp_path_of(target, 'sync')
     _fill(tmp, 'a-left-this')
-    fd = HS.stage_lock(target, wait_s=0)                    # download B started right after A ended ...
+    own = _claim(tmp)
+    fd = HS.stage_lock(target, wait_s=0)                    # download B started right after A ended
     try:
-        _fill(tmp, 'b-is-writing')                          # ... and writes into the same path
         t0 = time.monotonic()
-        assert _cleaner(_dead_pid(), tmp).wait(timeout=30) == 0
+        assert _cleaner(_dead_pid(), tmp, own).wait(timeout=CLEANER_BOUND_S) == 0
         assert time.monotonic() - t0 >= W.CLEANUP_LOCK_WAIT_S * 0.9   # it waited, then left
     finally:
         HS.release_lock(fd)
-    assert (tmp / 'data' / 'b-is-writing').exists()
+    assert (tmp / 'data' / 'a-left-this').exists()          # B's stage removes it itself
 
 
 def test_the_cleaner_leaves_a_tmp_that_was_made_anew_while_it_waited(tmp_path):
@@ -509,14 +604,16 @@ def test_the_cleaner_leaves_a_tmp_that_was_made_anew_while_it_waited(tmp_path):
     target.parent.mkdir(parents=True)
     tmp = HS.tmp_path_of(target, 'sync')
     _fill(tmp, 'a-left-this')
+    looked = tmp_path / 'cleaner-looked'
+    own = _claim(tmp)
     fd = HS.stage_lock(target, wait_s=0)
     try:
-        proc = _cleaner(_dead_pid(), tmp, lock_wait_s=10)
-        time.sleep(0.5)                                     # the cleaner has seen A's tmp, waits for the lock
+        proc = _cleaner(_dead_pid(), tmp, own, lock_wait_s=10, before=_told_when_looked(looked))
+        assert _soon(looked.exists), 'the cleaner never reached the stage lock'   # it has seen A's tmp
         _fill(tmp, 'b-made-this')                           # B removes A's leftover and writes its own
     finally:
         HS.release_lock(fd)                                 # B's stage ends, its tmp stays (keep/base)
-    assert proc.wait(timeout=30) == 0
+    assert proc.wait(timeout=CLEANER_BOUND_S) == 0
     assert (tmp / 'data' / 'b-made-this').exists()
 
 
@@ -525,40 +622,217 @@ def test_the_cleaner_removes_the_leftover_when_the_lock_is_free(tmp_path):
     target.parent.mkdir(parents=True)
     tmp = HS.tmp_path_of(target, 'sync')
     _fill(tmp, 'a-left-this')
-    assert _cleaner(_dead_pid(), tmp).wait(timeout=30) == 0
+    assert _cleaner(_dead_pid(), tmp, _claim(tmp)).wait(timeout=CLEANER_BOUND_S) == 0
     assert not tmp.exists()
 
 
+def test_the_cleaner_removes_only_through_its_handle(tmp_path):
+    """The worker's directory goes through the handle the cleaner inherited, never by
+    the tmp's name: a directory made at the path at the cleaner's first removal step
+    survives, and the worker's own, moved aside, is emptied all the same."""
+    target = tmp_path / 'lena-schmidt' / 'omx_f_a'
+    target.parent.mkdir(parents=True)
+    tmp = HS.tmp_path_of(target, 'sync')
+    _fill(tmp, 'a-left-this')
+    (tmp / 'info.json').write_text('a')
+    proc = _cleaner(_dead_pid(), tmp, _claim(tmp), before=_moved_aside_at_the_first_removal())
+    assert proc.wait(timeout=CLEANER_BOUND_S) == 0
+    assert (tmp / 'made-at-that-moment').exists()
+    assert list(Path(f'{tmp}.moved').iterdir()) == []
+
+
+def test_the_cleaner_leaves_its_directory_once_it_is_the_dataset(tmp_path):
+    """The emptying happens only while the handle's directory is still at the tmp's
+    path: a directory renamed onto the dataset while the cleaner waited for the lock,
+    as a swap renames it, stays whole."""
+    target = tmp_path / 'lena-schmidt' / 'omx_f_a'
+    target.parent.mkdir(parents=True)
+    tmp = HS.tmp_path_of(target, 'sync')
+    _fill(tmp, 'the-dataset')
+    looked = tmp_path / 'cleaner-looked'
+    own = _claim(tmp)
+    fd = HS.stage_lock(target, wait_s=0)
+    try:
+        proc = _cleaner(_dead_pid(), tmp, own, lock_wait_s=10, before=_told_when_looked(looked))
+        assert _soon(looked.exists), 'the cleaner never reached the stage lock'   # it has seen its directory
+        os.rename(tmp, target)                              # promoted while the cleaner waits
+    finally:
+        HS.release_lock(fd)
+    assert proc.wait(timeout=CLEANER_BOUND_S) == 0
+    assert (target / 'data' / 'the-dataset').exists()
+
+
+def test_the_cleaner_waits_for_the_lock_exactly_as_long_as_it_is_told(tmp_path):
+    """The lock wait is the cleaner's argument (``CLEANUP_LOCK_WAIT_S``, pinned below),
+    never a number in its text: told 0 s while the lock is held, it tries once and leaves."""
+    target = tmp_path / 'lena-schmidt' / 'omx_f_a'
+    target.parent.mkdir(parents=True)
+    tmp = HS.tmp_path_of(target, 'sync')
+    _fill(tmp, 'a-left-this')
+    count = tmp_path / 'lock-attempts'
+    own = _claim(tmp)
+    fd = HS.stage_lock(target, wait_s=0)
+    try:
+        proc = _cleaner(_dead_pid(), tmp, own, lock_wait_s=0, before=_counted_lock_opens(count))
+        assert proc.wait(timeout=CLEANER_BOUND_S) == 0
+    finally:
+        HS.release_lock(fd)
+    assert count.read_text() == 'x'
+    assert (tmp / 'data' / 'a-left-this').exists()
+
+
+def _never_left_stopped(pid):
+    """A cleaner a failed test never let go is killed, never left stopped."""
+    if _running(pid):
+        os.kill(pid, signal.SIGKILL)
+
+
+# How long a test waits for a real worker to reach its tmp or to end: >= 2x the whole
+# slowest test that runs one (90.6 s beside 48 CPU burners, 2026-12-14).
+WORKER_BOUND_S = 190.0
+
+
+def _holds_entries(directory):
+    try:
+        return any(Path(directory).iterdir())
+    except OSError:
+        return False
+
+
+def _a_ends_by_its_watch(hub, req):
+    """Download A — the real worker, its stage held with its tmp written (the wrapper's
+    D2_HOLD_CHECK) — is ended by its own watch (the slot changes) and starts its
+    cleaner, which the wrapper starts STOPPED: the scheduler may stall it that long.
+    Returns its pid and argv. The stage claims its tmp before it writes into it, so a
+    tmp with entries is a claimed one; a bare tmp may not be yet."""
+    p = subprocess.Popen([sys.executable, '-m', 'd2_dl_wrapper'], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                         stderr=subprocess.STDOUT, text=True,
+                         env=child_env(hub, D2_HOLD_CHECK=1, D2_STOP_CLEANER=1), start_new_session=True)
+    p.stdin.write(json.dumps(req) + '\n')
+    p.stdin.close()
+    tmp = HS.tmp_path_of(req['target_dir'], req['mode'])
+    assert _soon(lambda: _holds_entries(tmp), WORKER_BOUND_S)
+    hub.token_file.write_text('hf_harnessotherAAAAAAAAAAAAAAAAA')
+    out = p.stdout.read()
+    p.wait(timeout=WORKER_BOUND_S)
+    hub.token_file.write_text(LENA)
+    assert 'DL_RESULT::{"ok": false, "code": "token_changed"}' in out, out[-2000:]
+    spawned = [json.loads(ln[len('SPAWNED::'):]) for ln in out.splitlines() if ln.startswith('SPAWNED::')]
+    assert len(spawned) == 1, out[-2000:]
+    return spawned[0]
+
+
+def _remake(tmp, number):
+    """Download B removes A's tmp and makes its own anew at the path, as
+    ``hub_sync.download`` does. A file system that hands a freed inode number to the
+    next directory of the same parent (ext4 and overlayfs do at once, APFS never) gives
+    B's tmp A's old ``number`` whenever it is free, and this B takes it when it can: a
+    cleaner that knew A's directory by its number would take B's for it."""
+    shutil.rmtree(tmp)
+    made = []
+    for i in range(64):
+        made.append(Path(f'{tmp}.{i}'))
+        made[-1].mkdir()
+        st = made[-1].stat()
+        if (st.st_dev, st.st_ino) == number:
+            break
+    made.pop().rename(tmp)
+    for d in made:
+        d.rmdir()
+    (tmp / 'data').mkdir()
+    (tmp / 'data' / 'b-made-this').write_bytes(b'x' * 1024)
+
+
+def test_a_stalled_cleaner_never_removes_the_next_downloads_keep_copy(hub, tmp_path):
+    """Download A's cleaner, stalled from its start until the next download B of the
+    dataset has made and finished its „Beide behalten" copy, leaves that copy. Before
+    2026-12-14 the cleaner noted which directory the tmp was only once it ran: it took
+    B's copy for A's and removed it, B's stage having let the lock go (with a real keep
+    worker as B: its verified copy, 6 of 6)."""
+    head, src = seed(hub, 'omx_f_a', tmp_path)
+    target = hub.root / 'lena-schmidt/omx_f_a'
+    shutil.copytree(src, target)
+    S.write_record(target, {'v': 1, 'repo_id': 'lena-schmidt/omx_f_a', 'display_name': 'X'})
+    req = request(hub, 'lena-schmidt/omx_f_a', target, 'keep', head)
+    cleaner, argv = _a_ends_by_its_watch(hub, req)
+    tmp = HS.tmp_path_of(target, 'keep')
+    a = tmp.stat()
+    try:
+        fd = HS.stage_lock(target, wait_s=0)                # B: the next keep download's stage
+        try:
+            _remake(tmp, (a.st_dev, a.st_ino))
+        finally:
+            HS.release_lock(fd)                             # B's stage ends, its copy stays
+        os.kill(cleaner, signal.SIGCONT)                    # the scheduler runs A's cleaner at last
+        assert _soon(lambda: not _running(cleaner))
+        assert (tmp / 'data' / 'b-made-this').exists()
+        assert argv[7:10] == ['30.0', str(S.lock_path(target)), '1.0']   # its waits and the dataset's lock
+    finally:
+        _never_left_stopped(cleaner)
+
+
 A_THEN_EXIT = textwrap.dedent('''
-    """TEST-ONLY: download A's exit path exactly as the watch calls it."""
-    import os, sys
+    """TEST-ONLY: the watch's exit path, exactly as the watch calls it, of a download A
+    whose stage never made its tmp (A still waited for the lock B holds). A process it
+    starts is started stopped and named on stdout: the scheduler may stall it."""
+    import json, os, signal, subprocess, sys
     from pathlib import Path
     from physical_ai_server.daten import download_worker as W
+
+    class Stopped(subprocess.Popen):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            os.kill(self.pid, signal.SIGSTOP)
+            print('SPAWNED::' + json.dumps([self.pid, list(self.args)]), flush=True)
+
+    subprocess.Popen = Stopped
     W._remove_after_exit(Path(sys.argv[1]))
     os._exit(3)
 ''')
 
 
 def test_a_cleaner_from_download_a_never_removes_download_bs_tmp(tmp_path):
-    """End to end through _remove_after_exit: A ends, B already holds the
-    dataset's stage lock and writes into the same deterministic tmp. Before
-    VA-06 the cleaner removed B's tmp the moment A had ended."""
+    """End to end through _remove_after_exit: download B holds the dataset's stage lock
+    and writes into the same deterministic tmp while download A ends by its watch before
+    its own stage made a tmp. Nothing at the path is A's, so nothing is removed, however
+    late a cleaner would run: here B's stage ends (its „Beide behalten" copy stays,
+    lock-free) before one could look. Before VA-06 the cleaner removed B's tmp the moment
+    A had ended; until 2026-12-14 a cleaner that looked after B's stage removed it."""
     for mode in ('new', 'keep', 'base'):
         target = tmp_path / mode / 'lena-schmidt' / 'omx_f_a'
         target.parent.mkdir(parents=True)
         tmp = HS.tmp_path_of(target, mode)
-        _fill(tmp, 'a-left-this')
         fd = HS.stage_lock(target, wait_s=0)
         try:
             _fill(tmp, 'b-is-writing')
             r = subprocess.run([sys.executable, '-c', with_path(A_THEN_EXIT, PKG_PARENT), str(tmp)],
                                capture_output=True, text=True, timeout=60)
             assert r.returncode == 3, r.stderr[-2000:]
-            time.sleep(W.CLEANUP_LOCK_WAIT_S + 1.0)         # the cleaner gave up on the lock
         finally:
-            HS.release_lock(fd)
-        time.sleep(0.5)
+            HS.release_lock(fd)                             # B's stage ends, its tmp stays
+        spawned = [json.loads(ln[len('SPAWNED::'):]) for ln in r.stdout.splitlines() if ln.startswith('SPAWNED::')]
+        for pid, _argv in spawned:                          # the scheduler runs them at last
+            os.kill(pid, signal.SIGCONT)
+            assert _soon(lambda: not _running(pid)), mode
         assert (tmp / 'data' / 'b-is-writing').exists(), mode
+        assert spawned == [], mode                          # no tmp of its own, no cleaner
+
+
+def test_a_stage_never_takes_over_a_tmp_it_could_not_clear(hub, tmp_path):
+    """A stage claims only a directory it made itself. An old tmp its cleanup could not
+    remove (a parent it may not write; on Windows a handle open without
+    FILE_SHARE_DELETE) refuses the stage, the student reading the download failure,
+    and nothing lands in it: taken over, it could be the directory a stalled earlier
+    cleaner holds, which would then empty this stage's copy."""
+    head, _ = seed(hub, 'omx_f_a', tmp_path)
+    target = hub.root / 'lena-schmidt/omx_f_a'
+    tmp = HS.tmp_path_of(target, 'new')
+    _fill(tmp, 'a-left-this')
+    r = run_worker(hub, request(hub, 'lena-schmidt/omx_f_a', target, 'new', head), D2_TMP_STAYS=1)
+    assert sorted(p.relative_to(tmp).as_posix() for p in tmp.rglob('*')) == ['data', 'data/a-left-this']
+    assert r == {'ok': False, 'code': 'tmp_stuck'}
+    assert NS.DatenService._download_failure(r) == ('internal', NS.T.DOWNLOAD_FAILED_DE)
+    assert not target.exists()
 
 
 def test_the_cleaners_lock_is_the_stage_lock():
@@ -641,10 +915,20 @@ STUB = textwrap.dedent('''
         S.write_json_atomic(S.record_next_path(target), {'record': {'v': 1, 'repo_id': 'x/y', 'hub_sha': 'new'},
                                                          'tmp': '.tmp_sync', 'bak': '.bak_sync'})
         time.sleep(60)
+    elif mode == 'stage_before_first_rename':       # as hub_sync.download: its lock, a tmp made anew
+        import shutil
+        from physical_ai_server.data_processing import hub_sync as HS
+        lock = HS.stage_lock(target)
+        tmp = pathlib.Path(f'{target}.tmp_sync'); shutil.rmtree(tmp, ignore_errors=True)
+        (tmp / 'meta').mkdir(parents=True)
+        (tmp / 'meta' / 'info.json').write_text('new')
+        S.write_json_atomic(S.record_next_path(target), {'record': {'v': 1, 'repo_id': 'x/y', 'hub_sha': 'new'},
+                                                         'tmp': '.tmp_sync', 'bak': '.bak_sync'})
+        time.sleep(60)
 ''')
 
 
-def _stub_process(hub, monkeypatch, mode, target, stall_s=60.0):
+def _stub_process(hub, monkeypatch, mode, target, stall_s=60.0, nice=True):
     (hub.env.wrap / 'd2_stub_worker.py').write_text(STUB)
     monkeypatch.setattr(NS, 'DOWNLOAD_WORKER_MODULE', 'd2_stub_worker')
     monkeypatch.setenv('PYTHONPATH', str(hub.env.wrap))
@@ -652,6 +936,8 @@ def _stub_process(hub, monkeypatch, mode, target, stall_s=60.0):
     monkeypatch.setenv('D2_PKG', str(PKG_PARENT))
     svc = _service(hub)
     svc.download_stall_s = stall_s
+    if not nice:                                    # the supervisor's command without its `nice -n 10`
+        svc._popen = lambda cmd, **kwargs: subprocess.Popen(cmd[cmd.index(sys.executable):], **kwargs)
     req = request(hub, 'x/y', target, 'sync', 'r')
     return svc, NS.DownloadProcess(svc, req)
 
@@ -719,3 +1005,35 @@ def test_a_kill_before_the_first_rename_keeps_the_old_copy_its_record_and_its_ma
     assert not S.record_next_path(target).exists()
     assert sorted(p.name for p in target.parent.iterdir()) == sorted(
         ['omx_f_a', 'omx_f_a.sync.json', 'omx_f_a.session.json', '.omx_f_a.lock'])
+
+
+def test_a_stalled_cleaner_never_spoils_the_recovery_of_a_killed_download(hub, tmp_path, monkeypatch):
+    """U-1 with download A's cleaner stalled until the next sync download B of the
+    dataset has made its tmp and written its next record, and B killed before its first
+    rename: recovery keeps the old copy, its record and its crash marker. Before
+    2026-12-14 the cleaner took B's tmp for A's and removed it once the kill freed the
+    lock, and recovery read the missing tmp as a finished swap: it promoted B's record
+    onto the old copy and dropped the marker."""
+    seed(hub, 'omx_f_a', tmp_path)
+    target = hub.root / 'lena-schmidt/omx_f_a'
+    _old_copy(target)
+    cleaner, _argv = _a_ends_by_its_watch(hub, request(hub, 'lena-schmidt/omx_f_a', target, 'sync', None))
+    try:
+        # B's priority is not what this test is about: beside 48 CPU busy loops a nice-10
+        # start took up to 6 minutes (2026-12-14), so B starts without the supervisor's nice.
+        svc, proc = _stub_process(hub, monkeypatch, 'stage_before_first_rename', target, nice=False)
+        assert _soon(S.record_next_path(target).exists, WORKER_BOUND_S)
+        real = HS.stage_lock
+
+        def after_the_cleaner(*args, **kwargs):             # the scheduler runs A's cleaner first
+            assert _soon(lambda: not _running(cleaner))
+            return real(*args, **kwargs)
+        monkeypatch.setattr(HS, 'stage_lock', after_the_cleaner)
+        os.kill(cleaner, signal.SIGCONT)
+        assert _kill_when(proc, lambda: True) == {'ok': False, 'code': 'cancelled'}
+        assert (target / 'meta/info.json').read_text() == 'old'
+        assert S.read_record(target)['hub_sha'] == 'old'
+        assert S.session_marker_path(target).exists()
+        assert not S.record_next_path(target).exists()
+    finally:
+        _never_left_stopped(cleaner)

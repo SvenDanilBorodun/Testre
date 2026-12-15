@@ -121,14 +121,11 @@ def _decrypt_own(uid: str, row: dict) -> str:
     fingerprint was computed from (a mismatch is an inconsistent row, never a
     token to hand out)."""
     try:
-        token = hf_credentials.decrypt(uid, row["token_ciphertext"])
+        return hf_credentials.decrypt_row(uid, row)
     except hf_credentials.HfCredentialError as exc:
         if exc.code == "key_missing":
             raise _key_missing() from None
         raise _undecryptable() from None
-    if hf_credentials.fingerprint(token) != row["token_fp"]:
-        raise _undecryptable()
-    return token
 
 
 # An upstream example account, the platform's organisation or the platform

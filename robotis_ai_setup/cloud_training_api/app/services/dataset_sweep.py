@@ -26,6 +26,10 @@ author anchor so real uploads 403'd. The rewrite removes all author guessing:
      (discovered_via_sweep = TRUE), attributed to that student + their current
      workgroup. The platform token is never used on a student namespace.
   3. We never DELETE registry rows.
+  4. A student with an open deletion request (users.deletion_requested_at) is
+     skipped: the erasure deletes only what was registered before the request
+     (routes/teacher.py::_own_namespace_plan, owner OQ-1, 2026-12-20), and the
+     sweep must not keep registering the student's account meanwhile.
 
 Kill-switch: DATASET_SWEEP_ENABLED=0 makes every tick a no-op (an operational
 lever — e.g. during a data cleanup — without redeploying different code).
@@ -71,15 +75,16 @@ def _parse_author(repo_id: str | None) -> str | None:
 def _students_with_hf_username(supabase) -> list[dict[str, Any]]:
     """Every user that has linked an HF username (migration 030).
 
-    Returns [{id, hf_username, workgroup_id}, ...]. The hf_username is the only
-    anchor we trust — no author guessing from trainings/datasets rows. A missing
-    column (pre-030 deploy) is caught and treated as "no students" so the sweep
-    goes dormant rather than erroring.
+    Returns [{id, hf_username, workgroup_id}, ...] of the students without an
+    open deletion request. The hf_username is the only anchor we trust — no
+    author guessing from trainings/datasets rows. A missing column (pre-030
+    deploy) is caught and treated as "no students" so the sweep goes dormant
+    rather than erroring.
     """
     try:
         rows = (
             supabase.table("users")
-            .select("id, hf_username, workgroup_id")
+            .select("id, hf_username, workgroup_id, deletion_requested_at")
             .not_.is_("hf_username", "null")
             .limit(5000)
             .execute()
@@ -87,7 +92,7 @@ def _students_with_hf_username(supabase) -> list[dict[str, Any]]:
     except Exception as exc:
         logger.warning("dataset_sweep: users hf_username scan failed: %s", exc)
         return []
-    return [r for r in rows if r.get("id") and r.get("hf_username")]
+    return [r for r in rows if r.get("id") and r.get("hf_username") and not r.get("deletion_requested_at")]
 
 
 def _proven_name(supabase, user_id: str) -> str | None:

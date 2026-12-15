@@ -1695,6 +1695,77 @@ jobs:
       - name: Scan full history
         run: /tmp/gitleaks detect --no-banner --redact --source .
 
+  firmware-build:
+    # The HAT (A) firmware's real ESP-IDF build (spec B, B03; owner Q8 2026-12-15: OWNER-FW-CI = yes). When a
+    # change touches native/firmware/** or native/protocol/**, native/firmware/hat_a/build.sh builds the bench
+    # variant in its digest-pinned ESP-IDF image with a throwaway verification key (--scratch-key: only the
+    # public half is ever written, the private half lives in a pipe; no signing key in CI, owner Q-B3) and
+    # fwbuild.py's checks: the resolved sdkconfig (every build), a second build at another path compared byte
+    # for byte (--check-repro: app, bootloader, partition table), the compiled key's places (--check-key) and
+    # the guard vectors under QEMU (--qemu-vectors). Any other change: the job says so and ends green.
+    # robotis_ai_setup/tests/test_ci_firmware_build.py holds this job.
+    runs-on: ubuntu-26.04
+    # PROVISIONAL, to be measured on the first CI run: no CI run has timed this job yet. It frees disk space, pulls
+    # the pinned image's amd64 layers (4.2 GB compressed by the registry's manifest), builds twice and runs the QEMU
+    # vectors; once runs have timed it, the bound is at least twice their worst case (the owner's rule).
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0   # the merge base needs the history
+      - name: Did the firmware or the protocol change?
+        id: decide
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          HEAD_SHA: ${{ github.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          base=""
+          case "$EVENT_NAME" in
+            pull_request)
+              base="$(git merge-base "$BASE_SHA" "$HEAD_SHA" 2>/dev/null || true)" ;;
+            push)
+              if [[ -n "$BEFORE_SHA" && ! "$BEFORE_SHA" =~ ^0+$ ]] && git cat-file -e "$BEFORE_SHA^{commit}" 2>/dev/null; then
+                base="$BEFORE_SHA"
+              fi ;;
+          esac
+          if [[ -z "$base" ]]; then
+            # No base to diff against (a new branch, a force push): build.
+            build=true
+          elif git diff --name-only "$base" "$HEAD_SHA" | grep -Eq '^native/(firmware|protocol)/'; then
+            build=true
+          else
+            build=false
+          fi
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+          echo "build=$build (base: ${base:-none})"
+      - name: Free disk space for the ESP-IDF image
+        if: steps.decide.outputs.build == 'true'
+        uses: jlumbroso/free-disk-space@ceedf095f4ec1a097402bc6bd80831f2e1a6fde6  # v2.0.0
+        with:
+          tool-cache: true
+          android: true
+          dotnet: true
+          haskell: true
+          large-packages: true
+          docker-images: true
+          swap-storage: true
+      - name: Build the bench firmware twice with a throwaway key
+        if: steps.decide.outputs.build == 'true'
+        run: bash native/firmware/hat_a/build.sh --variant bench --scratch-key --check-repro --check-key --qemu-vectors
+      - name: Write the build manifest into the run summary
+        if: always() && steps.decide.outputs.build == 'true'
+        run: |
+          {
+            echo '### HAT (A) firmware, bench variant'
+            echo '```json'
+            cat native/firmware/hat_a/build/bench/BUILD-MANIFEST.json 2>/dev/null || echo '{"manifest": "missing"}'
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
   react-lint:
     # ESLint gate for the React SPA. CRA's build-time lint is WARNING-ONLY
     # (eslint-webpack-plugin never fails the build), so until this job the

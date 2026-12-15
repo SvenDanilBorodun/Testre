@@ -26,6 +26,39 @@ Roboter-Studio-Modul vorzubereiten. Aufbauzeit: ~15 Minuten.
 > - Objekte werden **über AprilTags erkannt** (fester Objekt-Katalog) — es gibt
 >   **kein Farbprofil** mehr; farbige Würfel ohne Tag werden nicht erkannt.
 
+## Sicherheit im Unterricht
+
+Der Roboterarm bewegt sich mit Kraft: Seine Motoren können einen Finger
+einklemmen. Diese Regeln gelten an jeder Station, bevor Schülerinnen und
+Schüler mit dem Arm arbeiten. Sprich sie in der ersten Stunde mit der Klasse
+durch.
+
+- **Hände und Gesicht aus dem Bewegungsbereich**, solange sich der Arm bewegen
+  kann: während ein Programm in Roboter Studio läuft, während eine Bewegung
+  abgespielt wird, während einer Aufnahme und während „In der Cloud“ – dann
+  steuert ein KI-Modell den Arm. Beim Aufnehmen wird nur der Leader-Arm in die
+  Hand genommen, nie der Follower-Arm. Nicht in den Greifer fassen, solange der
+  Arm aktiviert ist.
+- **Das Netzteil in Reichweite der Lehrkraft.** Das 12-V-Netzteil des Arms
+  (oder die Steckdosenleiste mit Schalter, an der es hängt) steht so, dass die
+  Lehrkraft es jederzeit erreicht. Im Notfall den Stecker ziehen bzw.
+  ausschalten: Die Motoren werden sofort kraftlos.
+- **Niemand unter dem Arm, wenn er kraftlos wird.** „Umgebung stoppen“, das
+  Schließen des EduBotics-Fensters und das Ausschalten des Netzteils nehmen den
+  Motoren die Kraft: Der Arm fällt dann in sich zusammen. Vorher den Arm in die
+  Grundstellung fahren oder ihn festhalten, und keine Hand darunter.
+- **Lange Haare zusammenbinden**; Schals, Bänder und weite Ärmel vom Arm
+  fernhalten.
+- **Bei den ersten Durchläufen steht an jeder Station eine erwachsene Person**,
+  bis die Klasse die Regeln sicher beherrscht.
+
+**Einen Datensatz nachträglich privat machen.** Aufnahmen werden standardmäßig
+öffentlich auf Hugging Face hochgeladen (die Sichtbarkeit lässt sich vor dem
+Start unter „Erweitert“ ändern). Einen schon hochgeladenen Datensatz macht die
+Schülerin oder der Schüler so privat: auf huggingface.co anmelden, den
+Datensatz öffnen, „Settings“ → „Change dataset visibility“ → „Make private“.
+Ein privater Datensatz kann in EduBotics noch nicht trainiert werden.
+
 ## Aufbau
 
 ### 1. Turm-Kit aufbauen und kalibrieren

@@ -6,6 +6,10 @@ For future sessions: do not stack new dated release narratives into `CLAUDE.md` 
 
 ## Dated stories (post-rewrite, newest-first)
 
+### 2026-12-15, release 2.41.13 (maintenance, `release/2.41`): the classroom safety rules in the kit guide (E2E-13, port of `main`'s P14a)
+
+- **What.** `tools/classroom_kit_README.md` gains „Sicherheit im Unterricht“ before the build steps (hands and faces out of the arm's reach while a program, a replay, a recording or „In der Cloud“ runs; the 12-V supply within the teacher's reach; nobody under the arm when a stop takes the torque away; long hair tied back; an adult at each station at the first runs; how a student makes an uploaded dataset private), and `docs/TURM-KIT-AUFBAU.md` links it. The owner decided on 2026-12-15 to ship kits with this page and measure the pinch force later. `robotis_ai_setup/tests/test_classroom_kit_safety_page.py` (4) holds it; red before (no section), green after.
+
 ### 2026-12-15, release 2.41.13 (maintenance, `release/2.41`): the Aufnahme form is the student's (port of `main`'s E2E-08 fix)
 
 - **Why.** The node keeps `task_info` for the life of a task, so a `/task/status` tick still carries a task another student started (a Pi shared by a class, a PC handed over); `useRosTopicSubscription` copied its name, plan, fps and episodes into THIS student's form, while only the Benutzer-ID and the visibility were gated on the identity.

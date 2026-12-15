@@ -585,9 +585,88 @@ def test_a_failed_start_is_an_exit_of_the_burst(monkeypatch, tmp_path):
     assert fehler == [f"[FEHLER] {texts_de.SIDECAR_PAUSED_DE}"]
 
 
+@pytest.mark.depsfree
+def test_the_first_start_happens_inside_start_on_the_callers_thread(monkeypatch):
+    """``start`` spawns the first child itself, on the thread that calls it, before it returns: ``bootstrap.boot``
+    calls it before the node file's import, so the sidecar's start precedes that import on every platform, never by
+    the luck of a thread (the order test's audit sees it there)."""
+    starts = []
+    real_spawn_child = spawn.spawn_child
+    monkeypatch.setattr(spawn, "spawn_child",
+                        lambda *a, **k: starts.append(threading.get_ident()) or real_spawn_child(*a, **k))
+    with supervised(monkeypatch, "serve") as (_, station, _log, _child_log):
+        assert starts == [threading.get_ident()]
+        station.wait_ports(1, FAKE_START_BOUND_S)
+
+
+class _EarlyWait(threading.Event):
+    """Windows' timed waits, simulated: each returns a clock tick (15.6 ms) before its timeout by the monotonic
+    clock (``Event.wait`` measured 0.4995 s for 0.5 s there)."""
+
+    TICK_S = 0.0156
+
+    def wait(self, timeout=None):
+        return super().wait(None if timeout is None else max(0.0, timeout - self.TICK_S))
+
+
+@pytest.mark.depsfree
+def test_the_delay_before_the_next_start_is_never_shorter_than_promised(monkeypatch):
+    """The supervisor waits until the monotonic deadline, so a timed wait that returns a tick early (Windows) never
+    shortens the delay before the next start."""
+    tries = []
+
+    def failing(*args, **kwargs):
+        tries.append(time.monotonic())
+        raise RuntimeError("the kill-on-close Job could not take the child")
+    monkeypatch.setattr(spawn, "spawn_child", failing)
+    monkeypatch.setattr(sidecar, "UNAVAILABLE_RETRY_S", 0.2)
+    monkeypatch.setattr(sidecar, "_LOGGER", _Log())
+    station = _Station()
+    supervisor = sidecar.SidecarSupervisor(station, INTERNAL, argv=spawn.python_argv("-c", FAKE_CHILD, "serve"))
+    supervisor._stopping.__class__ = _EarlyWait
+    try:
+        supervisor.start()
+        station.wait_ports(3, 3 * (0.2 + FAKE_START_BOUND_S))
+    finally:
+        supervisor.stop()
+    assert min(later - earlier for earlier, later in zip(tries, tries[1:3])) >= 0.2, tries
+
+
+MISSING_MODULE_CHILD = """
+import importlib.abc, sys
+for _stream in (sys.stdout, sys.stderr):    # Windows' line ends on every platform (CPython's create_stdio)
+    _stream.reconfigure(newline="\\r\\n")
+class NoFcntl(importlib.abc.MetaPathFinder):  # Windows before C5-05: no ``fcntl``
+    def find_spec(self, name, path=None, target=None):
+        if name == "fcntl":
+            raise ModuleNotFoundError("No module named 'fcntl'", name="fcntl")
+        return None
+sys.modules.pop("fcntl", None)
+sys.meta_path.insert(0, NoFcntl())
+sys.path.insert(0, sys.argv.pop(1))
+from edubotics_robot import sidecar
+sys.exit(sidecar.child_main(sys.argv[1:]))
+"""
+
+
+@pytest.mark.stack
+def test_a_sidecar_that_cannot_load_its_modules_says_so_in_one_line():
+    """The conductor's decision (2026-12-15): a sidecar whose modules cannot be loaded (Windows until C5-05:
+    ``hub_sync`` imports ``fcntl``) writes ONE plain English line and exits ``EXIT_UNLOADABLE``, no traceback - its
+    supervisor retries every 30 s, and each try's traceback went into the tier's log. Simulated by a finder that
+    refuses ``fcntl`` (stack: the server package's own imports run first)."""
+    result = subprocess.run([sys.executable, "-X", "utf8", "-I", "-c", MISSING_MODULE_CHILD, str(ENGINE),
+                             *sidecar.CHILD_ARGS], input=INTERNAL + "\n", capture_output=True, text=True,
+                            timeout=CHILD_TIMEOUT_S)
+    assert (result.returncode, result.stdout) == (sidecar.EXIT_UNLOADABLE, ""), result.stderr
+    assert result.stderr.splitlines() == [
+        "[daten-sidecar] refusing to start: a module it needs cannot be loaded (ModuleNotFoundError: No module "
+        "named 'fcntl')"]
+
+
 class _StopInTheDelay(threading.Event):
     """The supervisor's stop flag, scheduled: the first timed wait (the delay after an exit) starts ``stop`` in
-    another thread, waits until the stop has set the flag, and then answers as if the delay had just run out."""
+    another thread, waits until the stop has set the flag and the delay has run out, then answers that it did."""
 
     supervisor = None
     stopper = None
@@ -597,7 +676,8 @@ class _StopInTheDelay(threading.Event):
             stopper = threading.Thread(target=type(self).supervisor.stop)
             stopper.start()
             type(self).stopper = stopper        # published once started: the test joins it
-            while not self.is_set():
+            end = time.monotonic() + timeout
+            while not self.is_set() or time.monotonic() < end:
                 time.sleep(0.001)
             return False
         return super().wait(timeout)
@@ -1089,14 +1169,17 @@ def test_no_listener_is_bound_beyond_loopback(respawned):
 
 @pytest.fixture(scope="module")
 def paused(tmp_path_factory):
-    """POSIX: three kills inside a minute, the pause, ``shutdown`` during it."""
+    """POSIX: three kills inside a minute, the pause, ``shutdown`` during it. Windows (until C5-05): the tier's
+    ``ready`` and its sidecar's first ``port`` (unavailable), then ``shutdown`` during the supervisor's 30 s wait -
+    a stop sent before ``ready`` lands only at the node's ``rclpy.init()`` and so measured the boot (5.5 s there)."""
     import psutil
 
     tier = LiveTier(tmp_path_factory.mktemp("paused"))
     try:
         record = {"spawned": [], "ports": []}
+        assert tier.wait(lambda: any(e["event"] == "ready" for _, e in tier.events) and tier.ports(), START_BUDGET_S), \
+            tier.tail()
         if sys.platform != "win32":
-            tier.wait_ports(1, START_BUDGET_S)
             for kill in range(3):
                 ports = tier.wait_ports(1 + 2 * kill, CHILD_TIMEOUT_S)
                 assert ports[-1][1]["port"] is not None, tier.tail()
@@ -1123,7 +1206,7 @@ def test_three_kills_inside_a_minute_pause_with_one_fehler_line(paused):
     """Acceptance (5): three kills inside 60 s give the pause - no new port while it lasts (watched for three
     respawns' worth of time) - and exactly one ``[FEHLER]`` line, the German sentence; ``shutdown`` during the pause
     ends the tier at once and leaves no sidecar. Windows until C5-05: the sidecar never ran, so this is the
-    shutdown alone."""
+    shutdown during the wait for its next try."""
     assert paused["returncode"] == 0, "\n".join(paused["stderr"][-60:])
     assert paused["stop_s"] <= STOP_BUDGET_S
     assert paused["alive_after"] == []
@@ -1219,5 +1302,6 @@ def test_the_test_children_write_windows_line_ends():
     ``WINDOWS_LINE_ENDS``)."""
     from test_robot_tier_boot import WINDOWS_LINE_ENDS
 
-    for script in (FAKE_CHILD, SIDECAR_CHILD, LIFECYCLE_DRIVER, SEQUENCE_CHILD, LATE_READY_CHILD, ORPHAN_CHILD):
+    for script in (FAKE_CHILD, SIDECAR_CHILD, LIFECYCLE_DRIVER, SEQUENCE_CHILD, LATE_READY_CHILD, ORPHAN_CHILD,
+                   MISSING_MODULE_CHILD):
         assert WINDOWS_LINE_ENDS in script

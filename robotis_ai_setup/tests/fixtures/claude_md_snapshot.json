@@ -869,7 +869,7 @@
     "fced411c7f0440f0",
     "a44b06c439618f48",
     "9fe734b4e266d2a2",
-    "72c15f632bd85e52",
+    "aec7761920a482e3",
     "ca3cc4cbaa946222",
     "97027acb4cc2396d",
     "2d6a23def3ce9c83"
@@ -3566,6 +3566,13 @@
     ".claude/rules/native-engine.md: mentions added ['physical_ai_tools/physical_ai_server/physical_ai_server/daten/http_server.py', 'physical_ai_tools/physical_ai_server/physical_ai_server/daten/texts_de.py']",
     ".claude/rules/native-engine.md: 1 line(s) removed or changed, 2 added or changed (see git diff)",
     ".claude/rules/native-rosbridge-mjpeg.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-15",
+   "reason": "C4-05c, the Windows proof leg: the sidecar's one-line refusal of a module it cannot load, its synchronous first start and its deadline wait",
+   "changes": [
+    ".claude/rules/native-engine.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
    ]
   }
  ]

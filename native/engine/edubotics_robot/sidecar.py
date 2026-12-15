@@ -15,16 +15,18 @@ node's ``main()``:
   stdin line, in the tier's own environment (the ``HF_*`` names the station handed down, F-20) and in the tier's
   kill-on-close Job. ``child_main`` is that process: on POSIX a parent watch (``_watch_parent``), then
   ``bootstrap.install(with_shim=False)`` puts the server package on its import path and no ROS name (the product
-  interpreter's own path names only the engine), then today's ``http_server.main`` runs.
+  interpreter's own path names only the engine), then today's ``http_server.main`` runs; a module it cannot load
+  (on Windows until C5-05 ``hub_sync``'s ``fcntl``) is one English line on stderr and ``EXIT_UNLOADABLE``, never a
+  traceback.
 * ready: its first stdout line is ``READY <port>``, and the station hears ``port {name: "daten", port, code: null}``.
   A child whose first line is anything else, or that says nothing within ``READY_TIMEOUT_S``, is ended.
 * respawn: after an exit the station hears ``port {name: "daten", port: null, code}``, and the next child starts
   ``RESPAWN_DELAY_S`` (the launch's ``respawn_delay``) after it - ``UNAVAILABLE_RETRY_S`` after a child that never
   said ``READY`` (``code: "sidecar_unavailable"``; on Windows the sidecar cannot import until C5-05, ``hub_sync`` needs
-  ``fcntl``). The ``BURST_EXITS``-th exit inside ``BURST_WINDOW_S`` (a failed start is an exit too) waits ``PAUSE_S``
-  instead, and the count starts again after the pause. One German ``[FEHLER]`` line (``texts_de.SIDECAR_PAUSED_DE``)
-  per crash loop: written at its first pause, again only after a child that said ``READY`` stayed up ``STABLE_S``;
-  every exit has its English line.
+  ``fcntl``), each delay waited out by the monotonic clock (``_wait_for_stop``). The ``BURST_EXITS``-th exit inside
+  ``BURST_WINDOW_S`` (a failed start is an exit too) waits ``PAUSE_S`` instead, and the count starts again after the
+  pause. One German ``[FEHLER]`` line (``texts_de.SIDECAR_PAUSED_DE``) per crash loop: written at its first pause,
+  again only after a child that said ``READY`` stayed up ``STABLE_S``; every exit has its English line.
 * stop: terminate, ``STOP_GRACE_S`` (the launch's ``sigterm_timeout``), then kill; nothing starts afterwards and the
   station hears nothing more (the tier's own end ends every port it reported). A tier that dies without its stop
   takes the child along through its kill-on-close Job on Windows; on POSIX the child's parent watch sees it
@@ -74,6 +76,7 @@ LINE_MAX = 64 * 1024           # a longer line arrives in pieces
 PARENT_POLL_S = 0.5            # how often the child looks for its tier (download_worker's POLL_S)
 ORPHAN_EXIT_S = 10.0           # the interrupted server's own stop: within its 0.5 s poll; then the child ends itself
 EXIT_ORPHANED = 3              # download_worker's exit for the same reason
+EXIT_UNLOADABLE = 4            # a module the sidecar needs cannot be loaded (Windows until C5-05: fcntl)
 _READY = re.compile(r"READY ([1-9][0-9]{0,4})")
 _LOGGER = Logger("edubotics_robot")
 _CHILD_LOGGER = Logger("daten_sidecar")
@@ -103,9 +106,16 @@ def child_main(argv) -> int:
     from edubotics_robot import bootstrap
 
     bootstrap.install(with_shim=False)
-    from physical_ai_server.daten import http_server
+    try:
+        from physical_ai_server.daten import http_server
 
-    return http_server.main(argv)
+        return http_server.main(argv)
+    except ImportError as error:
+        # One line, no traceback: the supervisor tries again every UNAVAILABLE_RETRY_S, and each try's traceback
+        # went into the tier's log (on Windows until C5-05 every 30 s).
+        print(f"[daten-sidecar] refusing to start: a module it needs cannot be loaded ({type(error).__name__}: "
+              f"{error})", file=sys.stderr, flush=True)
+        return EXIT_UNLOADABLE
 
 
 def _watch_parent(parent, poll_s=PARENT_POLL_S) -> None:
@@ -196,11 +206,20 @@ class SidecarSupervisor:
                 self._watch(child)
             if self._stopping.is_set():
                 return
-            if self._stopping.wait(self._after_exit(child)):
+            if self._wait_for_stop(self._after_exit(child)):
                 return
             child = self._launch()
             if child is None and self._stopping.is_set():
                 return
+
+    def _wait_for_stop(self, delay) -> bool:
+        """Wait ``delay`` seconds by the monotonic clock, never fewer (a timed wait returns up to a clock tick early
+        on Windows: 0.4995 s for 0.5 s); True as soon as the stop began."""
+        deadline = time.monotonic() + delay
+        while (remaining := deadline - time.monotonic()) > 0:
+            if self._stopping.wait(remaining):
+                return True
+        return False
 
     def _watch(self, child) -> None:
         """Until the child has exited: its READY reported; a child that says anything else first, nothing in time,

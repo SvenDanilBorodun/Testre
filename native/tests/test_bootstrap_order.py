@@ -134,6 +134,28 @@ def test_the_entry_point_checks_the_environment_then_applies_win_timing_then_boo
     assert [text for _, text in sorted(calls)] == list(wanted)
 
 
+# The audit hook's test for the sidecar's start. ``subprocess.Popen``'s audit event carries the command line as the
+# start received it on POSIX (a list) but as ONE string on Windows, where ``_execute_child`` turns the list into its
+# ``list2cmdline`` text before ``sys.audit`` (CPython's ``subprocess.py``): a test for the list item alone never saw
+# the sidecar's start there.
+SIDECAR_SPAWN = ('lambda command: any("edubotics_robot.sidecar" in str(part) '
+                 'for part in ([command] if isinstance(command, (str, bytes)) else command))')
+
+
+@pytest.mark.depsfree
+@pytest.mark.parametrize("platform_form", ["posix_list", "windows_command_line"])
+def test_the_audit_sees_the_sidecar_start_in_either_form_of_the_command(platform_form):
+    """The order test's hook recognises the sidecar's start in the form each platform audits, and nothing else."""
+    import subprocess
+
+    argv = spawn.python_argv("-m", "edubotics_robot.sidecar", "--parent-pid", "1", "--host", "127.0.0.1")
+    other = spawn.python_argv("-m", "edubotics_robot", "--control", "3")
+    if platform_form == "windows_command_line":
+        argv, other = subprocess.list2cmdline(argv), subprocess.list2cmdline(other)
+    spawned = eval(SIDECAR_SPAWN)              # the hook's own source, as ORDER_CHILD embeds it
+    assert spawned(argv) is True and spawned(other) is False
+
+
 ORDER_CHILD = """
 import json, os, sys
 for _stream in (sys.stdout, sys.stderr):    # Windows' line ends on every platform (CPython's create_stdio)
@@ -153,8 +175,9 @@ def say(event):                       # each event the moment it happens: a wron
     events.append(event)
     sys.stdout.write("@@order@@ " + json.dumps(event) + "\\n")
     sys.stdout.flush()
+sidecar_spawn = %(spawn)s
 def hook(event, args):
-    if event == "subprocess.Popen" and "edubotics_robot.sidecar" in list(args[1]):
+    if event == "subprocess.Popen" and sidecar_spawn(args[1]):
         say({"step": "spawn sidecar", "shim_first": sys.path[0] == bootstrap.COMPAT_ROS,
              "control_attached": shutdown._configured is not None, "node_imported": %(node)r in sys.modules})
         return
@@ -168,7 +191,7 @@ code = tier.main(sys.argv[1:])
 import rclpy
 say({"step": "end", "rclpy": os.path.dirname(os.path.dirname(rclpy.__file__)) == bootstrap.COMPAT_ROS})
 sys.exit(code)
-""" % {"node": NODE_MODULE}
+""" % {"node": NODE_MODULE, "spawn": SIDECAR_SPAWN}
 
 
 @pytest.mark.stack

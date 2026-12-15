@@ -8,11 +8,12 @@ Every case starts the tier as the station will, through ``spawn_child`` with a c
 ``tier_environment`` hands it. The production command line (``python -X utf8 -I -m edubotics_robot --control <n>``)
 runs through ``runpy`` exactly as ``-m`` does, because the test interpreter's path does not name ``native/engine``
 (a child gets its import path in its own code); the other cases run the same ``edubotics_robot.__main__.main`` under
-a test driver that adds an observer node to the tier's in-process bus (nothing outside the process can see that bus
-before C4-06's rosbridge subset), records any thread that dies, and counts the calls of the node's
-``_finalize_recording_on_shutdown`` - the second step of ``main()``'s ``finally``.
+a test driver that adds an observer node to the tier's in-process bus, records any thread that dies, and counts the
+calls of the node's ``_finalize_recording_on_shutdown`` - the second step of ``main()``'s ``finally``. Each tier gets
+the internal secret on its stdin, as the station hands it (C4-06).
 
-Acceptance (1) ``ready`` within the start budget with both ports ``null``, and the three node names of R12;
+Acceptance (1) ``ready`` within the start budget with the internal port (C4-06) and the ingest port ``null``, and
+the three node names of R12;
 (2) ``/heartbeat`` at 1 Hz +- 0.15 s for 10 s, an idle ``/task/status`` tick with the V1's identity, a latched
 ``/edubotics/signal_status``; (3) a parameter file ``init_ros_params`` cannot use leaves the node alive and degraded
 as today; (4) ``shutdown`` and the channel's end both end ``spin()``, run the ``finally`` block once and exit 0
@@ -27,6 +28,7 @@ import ast
 import json
 import os
 from pathlib import Path
+import secrets
 import subprocess
 import sys
 import sysconfig
@@ -57,6 +59,7 @@ HEARTBEAT_TOLERANCE_S = 0.15
 MARK = "@@tier@@ "
 V1 = "v1_studio"
 R12_NAMES = ["physical_ai_server", "physical_ai_server_sensors", "physical_ai_server_studio"]
+SECRET = secrets.token_urlsafe(32)      # the internal secret the station mints per start (C4-06)
 
 IMPORT_ROOTS = REPO / "native" / "packaging" / "import_roots.py"
 
@@ -214,9 +217,11 @@ def product_python(tmp_path_factory) -> Path:
 
 class Tier:
     """A started robot tier: its process, the station's end of its channel, its output as it arrives. Without
-    ``driver_options`` it is the real command line, ``<python> -X utf8 -I -m edubotics_robot --control <n>``."""
+    ``driver_options`` it is the real command line, ``<python> -X utf8 -I -m edubotics_robot --control <n>``. Its
+    stdin carries ``secret`` (C4-06: the internal secret, as the station hands it; ``None`` hands none)."""
 
-    def __init__(self, tmp_path: Path, *, driver_options=None, env=None, control=None, python=None) -> None:
+    def __init__(self, tmp_path: Path, *, driver_options=None, env=None, control=None, python=None,
+                 secret=SECRET) -> None:
         self.events = []
         self.parent, child_end = channel.pair()
         number = child_end.number if control is None else control
@@ -227,6 +232,7 @@ class Tier:
             argv = spawn.python_argv("-c", DRIVER, str(ENGINE), json.dumps(driver_options), "--control", str(number))
         self.started = time.monotonic()
         self.process = spawn.spawn_child(argv, inherit_handles=[child_end.number],
+                                         stdin_lines=() if secret is None else (secret,),
                                          env=tier_environment(tmp_path) if env is None else env)
         child_end.close()
         self.stdout, self.stderr = [], []
@@ -312,12 +318,15 @@ def idle_boot(tmp_path_factory):
 
 @pytest.mark.stack
 def test_heartbeat_and_identity(idle_boot, record_property):
-    """(1) ``ready`` within the start budget, both ports ``null``; (2) ``/heartbeat`` at 1 Hz +- 0.15 s for 10 s,
-    an idle ``/task/status`` tick carrying ``robot_type 'v1_studio'``, ``robot_profile`` and ``capabilities_json``,
-    and ``/edubotics/signal_status`` latched (TRANSIENT_LOCAL, a late latched reader holds its value at once)."""
+    """(1) ``ready`` within the start budget, with the internal HTTP server's port (C4-06) and the ingest port
+    ``null`` (C4-10); (2) ``/heartbeat`` at 1 Hz +- 0.15 s for 10 s, an idle ``/task/status`` tick carrying
+    ``robot_type 'v1_studio'``, ``robot_profile`` and ``capabilities_json``, and ``/edubotics/signal_status``
+    latched (TRANSIENT_LOCAL, a late latched reader holds its value at once)."""
     record_property("start_s", round(idle_boot["start_s"], 3))
     tier, observed = idle_boot["tier"], idle_boot["observed"]
-    assert tier.events[0] == {"event": "ready", "internal_port": None, "ingest_port": None}
+    ready = tier.events[0]
+    assert sorted(ready) == ["event", "ingest_port", "internal_port"] and ready["event"] == "ready"
+    assert type(ready["internal_port"]) is int and 0 < ready["internal_port"] < 65536 and ready["ingest_port"] is None
     assert idle_boot["start_s"] <= START_BUDGET_S
     beats = observed["beats"]
     gaps = [round(b - a, 3) for a, b in zip(beats, beats[1:])]
@@ -549,7 +558,9 @@ def test_the_test_children_write_windows_line_ends_and_no_engine_module_writes_a
     """The two halves of the line-end rule, held on every platform. The children whose output the harness reads
     write Windows' ends wherever the suite runs, so a reader that keeps a ``\\r`` fails everywhere, not only on the
     Windows leg (its first run failed 8 tests that way). And no module of ``native/engine`` writes a ``\\r``
-    itself: on Windows its ``\\r\\n`` would become ``\\r\\r\\n``."""
+    itself: on Windows its ``\\r\\n`` would become ``\\r\\r\\n``. The one exception is a network wire whose protocol
+    requires CRLF (``SOCKET_CRLF``), written to a socket: such a module may not touch ``print``, ``sys.stdout`` or
+    ``sys.stderr``, and an entry it no longer needs fails."""
     here = Path(__file__).resolve().parent
     for path, name in ((here / "test_robot_tier_boot.py", "DRIVER"), (here / "test_spawn_child.py", "CHILD"),
                        (here / "test_bootstrap_order.py", "ORDER_CHILD")):
@@ -558,15 +569,30 @@ def test_the_test_children_write_windows_line_ends_and_no_engine_module_writes_a
                     and [getattr(t, "id", None) for t in node.targets] == [name]]
         script = value.left.value if isinstance(value, ast.BinOp) else value.value
         assert WINDOWS_LINE_ENDS in script, f"{path.name}::{name} does not write Windows' line ends"
+    used = set()
     for path in sorted(ENGINE.rglob("*.py")):
+        relative = path.relative_to(ENGINE).as_posix()
         tree = ast.parse(path.read_text(encoding="utf-8"))
         docstrings = {id(n.body[0].value) for n in ast.walk(tree)
                       if isinstance(n, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)) and n.body
                       and isinstance(n.body[0], ast.Expr)}
         for node in ast.walk(tree):
-            if isinstance(node, ast.Constant) and isinstance(node.value, (str, bytes)) and id(node) not in docstrings:
-                assert ("\r" if isinstance(node.value, str) else b"\r") not in node.value, \
-                    f"{path.relative_to(REPO)}:{node.lineno} writes a carriage return"
+            if isinstance(node, ast.Constant) and isinstance(node.value, (str, bytes)) and id(node) not in docstrings \
+                    and ("\r" if isinstance(node.value, str) else b"\r") in node.value:
+                assert relative in SOCKET_CRLF, f"{path.relative_to(REPO)}:{node.lineno} writes a carriage return"
+                used.add(relative)
+        if relative in SOCKET_CRLF:
+            streams = [ast.unparse(n) for n in ast.walk(tree) if (isinstance(n, ast.Name) and n.id == "print")
+                       or (isinstance(n, ast.Attribute) and n.attr in ("stdout", "stderr"))]
+            assert not streams, f"{relative} writes CRLF and touches a text stream: {streams}"
+    assert used == set(SOCKET_CRLF), f"unused SOCKET_CRLF entries: {sorted(set(SOCKET_CRLF) - used)}"
+
+
+# The modules of native/engine that write CRLF on a network wire (never to a text stream), with the protocol's rule.
+SOCKET_CRLF = {
+    "edubotics_robot/mjpeg.py": "the multipart MJPEG response: CRLF ends each part header and the boundary "
+                                "(RFC 2046 section 5.1.1; web_video_server 2.1.1's bytes, C4-06)",
+}
 
 
 DEGRADED_PARAMS = "physical_ai_server:\n  ros__parameters:\n    v1_studio:\n      camera_topic_list: 5\n"
@@ -646,6 +672,23 @@ def test_a_control_number_that_is_no_channel_end_is_refused(tmp_path, product_py
         os.close(write)
     assert len(tier.stderr) == 1
     assert tier.stderr[0].startswith(f"edubotics_robot: refusing to start: --control {number}:")
+
+
+@pytest.mark.stack
+@pytest.mark.parametrize("secret", [None, "", "short", "x" * 42, "x" * 43 + "!", "x" * 129])
+def test_a_missing_or_malformed_internal_secret_is_refused(tmp_path, product_python, secret):
+    """C4-06: the tier serves its internal HTTP server only with the station's internal secret, the first line of
+    its stdin (43 to 128 characters of base64url); without one, or with another line, it refuses (exit 2)."""
+    tier = Tier(tmp_path, python=product_python, secret=secret)
+    try:
+        assert tier.process.wait(QUICK_BOUND_S) == 2
+    except subprocess.TimeoutExpired:
+        tier.kill()
+        pytest.fail(f"the tier did not refuse the secret {secret!r}: it started")
+    tier.kill()
+    assert tier.stderr == ["edubotics_robot: refusing to start: the parent did not hand over the internal secret on "
+                           "stdin (no internal secret (43 to 128 characters of base64url) as the first line of "
+                           "stdin)"], tier.stderr
 
 
 @pytest.mark.depsfree

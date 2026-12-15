@@ -274,7 +274,8 @@ EXPECTED = {
         "latched5_to_reader_depth2": ["latched5:5", "latched5:6"],
         "volatile_to_volatile_reader": ["volatile:live"], "volatile_to_latched_reader": [], "collision_flag": [False],
         "best_effort_to_reliable_reader": [], "best_effort_to_best_effort_reader": ["best_effort:live"],
-        "default_qos_to_reliable_reader": ["default_qos:live"]},
+        "default_qos_to_reliable_reader": ["default_qos:live"],
+        "latched_to_best_effort_latched_reader": ["latched_be:live"]},
     "r09e_reliable_keep_last": {"all 200 in order": True},
     "r10_guard_from_foreign_thread": {"single": True, "multi": True},
     "r11_timer_grid": {name: True for name in (

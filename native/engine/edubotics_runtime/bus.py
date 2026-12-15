@@ -5,21 +5,28 @@
 """The in-process bus of one context: topics with rmw's queue and latching rules, services and clients (spec C,
 C4-04; Appendix 1 R9a, R9b, R9e, R18, R19).
 
-A topic carries one type: a publisher or a subscription of another type than the topic's live entities is refused
-with rmw's ``RCLError``, as Fast-DDS refuses it within one participant (scenario ``topic_type_mismatch``). A
-publisher matches every subscription of its topic and compatible QoS (``qos.compatible``); its
+A topic carries one type within one participant: a publisher or a subscription of another type than the topic's
+live entities of its participant is refused with rmw's ``RCLError``, as Fast-DDS refuses it within one participant
+(scenario ``topic_type_mismatch``). Every entity the context's nodes create is of ONE participant (``participant``
+``None``); the robot tier's rosbridge subset and MJPEG source stand for processes of their own in ROS, so their
+handles name another participant (C4-06), where a topic may carry another type, as it may across DDS participants.
+A publisher matches every subscription of its topic, its type and compatible QoS (``qos.compatible``); its
 ``publish`` hands each matched subscription its own typed copy (``wire.copy``: the message as the wire would
 deliver it, or a refusal naming the field), returns without waiting for any subscriber (Appendix 1 A1 rule 4: the
 arm link's reader thread and the calibration threads publish from outside the executor) and wakes the wait
 sets blocked on those subscriptions. A subscription queue keeps the newest ``depth`` messages (KEEP_LAST drops
 the oldest). A TRANSIENT_LOCAL writer keeps its newest ``depth`` messages and replays the newest min(writer
-depth, reader depth) to a TRANSIENT_LOCAL reader when it matches; a VOLATILE reader gets nothing from before
-it existed (R18: there is no discovery, a subscription exists from its creation). ``get_subscription_count``
-counts the matched subscriptions.
+depth, reader depth) to a TRANSIENT_LOCAL RELIABLE reader when it matches (``qos.receives_history``); a VOLATILE
+or BEST_EFFORT reader gets nothing from before it existed (R18: there is no discovery, a subscription exists from
+its creation). ``get_subscription_count`` counts the matched subscriptions.
 
 A service request goes to every live server of the name (as a DDS request topic does) and a response to the
 client that sent it; the client keeps the first response per sequence number. The request and the response are
 typed copies too.
+
+Runtime-only graph reads (Appendix 1 A1 rule 4; the subset's ``get_topic_names_and_types``,
+``get_publishers_info_by_topic`` and ``get_service_names_and_types``): ``topic_types``, ``publisher_profiles`` and
+``service_type`` answer every participant's live entities.
 """
 
 from __future__ import annotations
@@ -59,6 +66,8 @@ class _Queue:
 
 class PublisherHandle(Handle):
     """``_rclpy.Publisher``."""
+
+    participant = None
 
     def __init__(self, bus: "Bus", node_handle, msg_type, topic: str, profile) -> None:
         super().__init__()
@@ -101,6 +110,8 @@ class PublisherHandle(Handle):
 
 class SubscriptionHandle(WaitableHandle):
     """``_rclpy.Subscription``."""
+
+    participant = None
 
     def __init__(self, bus: "Bus", node_handle, msg_type, topic: str, profile) -> None:
         super().__init__()
@@ -238,16 +249,18 @@ class Bus:
 
     @staticmethod
     def _match(publisher, subscription) -> bool:
-        """A topic's entities share one type (``_other_type``), so only the QoS decides."""
-        return _qos.compatible(publisher.qos, subscription.qos)
+        """The same type (across participants a topic may carry two, which DDS never matches) and compatible QoS."""
+        return publisher.msg_type is subscription.msg_type and _qos.compatible(publisher.qos, subscription.qos)
 
-    def _other_type(self, topic: str, msg_type) -> bool:
-        """Whether a live entity of ``topic`` carries another type (DDS has one type per topic and participant)."""
-        return any(entity.msg_type is not msg_type for entity in self._publishers[topic] + self._subscriptions[topic])
+    def _other_type(self, topic: str, msg_type, participant) -> bool:
+        """Whether a live entity of ``topic`` in ``participant`` carries another type (DDS has one type per topic and
+        participant)."""
+        return any(entity.msg_type is not msg_type and entity.participant == participant
+                   for entity in self._publishers[topic] + self._subscriptions[topic])
 
     def add_publisher(self, publisher) -> None:
         with self._lock:
-            if self._other_type(publisher.topic, publisher.msg_type):
+            if self._other_type(publisher.topic, publisher.msg_type, publisher.participant):
                 package, name = publisher.msg_type.__module__.split(".")[0], publisher.msg_type.__name__
                 raise RCLError(f"Failed to create publisher: create_publisher() called for existing topic name "
                                f"rt{publisher.topic} with incompatible type {package}::msg::dds_::{name}_")
@@ -259,11 +272,11 @@ class Bus:
 
     def add_subscription(self, subscription) -> None:
         with self._lock:
-            if self._other_type(subscription.topic, subscription.msg_type):
+            if self._other_type(subscription.topic, subscription.msg_type, subscription.participant):
                 raise RCLError("Failed to create subscription: invalid allocator")
             self._subscriptions[subscription.topic].append(subscription)
             writers = [p for p in self._publishers[subscription.topic] if self._match(p, subscription)]
-        if _qos.latches(subscription.qos):
+        if _qos.receives_history(subscription.qos):
             for writer in writers:
                 for message, info in writer.latched(_qos.keeps(subscription.qos)):
                     subscription.deliver(message, info)
@@ -284,6 +297,24 @@ class Bus:
         """Every live publisher of ``topic``, whatever its QoS (rcl's ``rcl_count_publishers`` over the graph)."""
         with self._lock:
             return len(self._publishers.get(topic, ()))
+
+    def topic_types(self, topic: str) -> list:
+        """The types of ``topic``'s live publishers and subscriptions, every participant's, each once, in their
+        order of creation."""
+        with self._lock:
+            entities = list(self._publishers.get(topic, ())) + list(self._subscriptions.get(topic, ()))
+        return list(dict.fromkeys(entity.msg_type for entity in entities))
+
+    def publisher_profiles(self, topic: str) -> list:
+        """The QoS profile of each live publisher of ``topic``, in their order of creation."""
+        with self._lock:
+            return [publisher.qos for publisher in self._publishers.get(topic, ())]
+
+    def service_type(self, name: str):
+        """The service type of the oldest live server of ``name``, or ``None`` when none serves it."""
+        with self._lock:
+            servers = self._services.get(name, ())
+            return servers[0].srv_type if servers else None
 
     def add_service(self, service) -> None:
         with self._lock:

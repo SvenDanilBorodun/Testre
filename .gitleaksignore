@@ -100,3 +100,9 @@ e4d9d66e624d56029da215394a4539cb169a8aa4:robotis_ai_setup/tests/test_claude_md_c
 #    these two fingerprints are the quoted copies. Not a secret.
 360efeb12532f43effd7cd6b7527c2b3344dfe26:.gitleaksignore:generic-api-key:91
 a2f4f7ba2a50763f0bb7096338d6ab0ec7ca7dd2:.gitleaksignore:generic-api-key:91
+#
+# 8. C4-06's rosbridge subset test (2026-12-15) opens a WebSocket with a
+#    hand-written opening handshake whose nonce is the published sample of
+#    RFC 6455 section 1.3 (it decodes to the words "the sample nonce"): a
+#    protocol example, not a secret. Described here, never quoted.
+fb44702e3a1e1985cb77f9175a9a61ca45335102:native/tests/test_rosbridge_subset.py:generic-api-key:333

@@ -33,6 +33,9 @@
    "latched5:5",
    "latched5:6"
   ],
+  "latched_to_best_effort_latched_reader": [
+   "latched_be:live"
+  ],
   "volatile_to_latched_reader": [],
   "volatile_to_volatile_reader": [
    "volatile:live"

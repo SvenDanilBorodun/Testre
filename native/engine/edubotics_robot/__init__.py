@@ -6,6 +6,7 @@
 
 ``python -X utf8 -I -m edubotics_robot --control <n>`` (``__main__``): ``bootstrap`` (the import path, the
 environment it requires, the one boot order), ``control`` (its end of the control channel: ``ready`` out,
-``shutdown`` or the channel's end in, read by the runtime). Later packages add the Daten sidecar (C4-05c), the
-rosbridge subset and the MJPEG source (C4-06), the arm bridge (C4-09) and the camera ingest (C4-10).
+``shutdown`` or the channel's end in, read by the runtime), ``internal_http`` (C4-06: the station's hop, serving
+``rosbridge``, the rosbridge 2.4.2 subset, and ``mjpeg``, the MJPEG source). Later packages add the Daten sidecar
+(C4-05c), the arm bridge (C4-09) and the camera ingest (C4-10).
 """

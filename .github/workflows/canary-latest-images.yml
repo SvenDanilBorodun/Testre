@@ -58,6 +58,9 @@ jobs:
       EDUBOTICS_NATIVE_STACK: "1"
       # C4-04's reference re-check, as on a dispatch of native-proof.yml.
       EDUBOTICS_REFERENCE_CHECK: "1"
+      # C4-06: the rosbridge subset's check with the app's own roslib must run here, never skip
+      # (the native tests' step installs the app's locked node_modules first).
+      EDUBOTICS_REQUIRE_ROSLIB: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -94,6 +97,7 @@ jobs:
       - name: Run the native tests on the native stack
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: |
+          (cd physical_ai_tools/physical_ai_manager && npm ci --ignore-scripts --no-audit --no-fund)
           "$RUNNER_TEMP/native-stack/bin/python" -m pytest native/tests -q -rfEs -p no:cacheprovider --junitxml="$RUNNER_TEMP/native-proof/native.xml"
 
       - name: Write the run summary

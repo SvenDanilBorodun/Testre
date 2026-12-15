@@ -1,0 +1,115 @@
+{
+ "case": "latched_replay",
+ "image": {
+  "ref": "ghcr.io/svendanilborodun/physical-ai-server@sha256:5efe0cc2caf63bf799ab0f12595098996cadfbc6a76bc463a65295a04c64308c",
+  "id": "sha256:5efe0cc2caf63bf799ab0f12595098996cadfbc6a76bc463a65295a04c64308c",
+  "repo_digests": [
+   "ghcr.io/svendanilborodun/physical-ai-server@sha256:5efe0cc2caf63bf799ab0f12595098996cadfbc6a76bc463a65295a04c64308c"
+  ]
+ },
+ "recorded_by": "native/tests/differential/rosbridge_transcript.py --record",
+ "ros_packages": [
+  "ros-jazzy-rcl 9.2.7-1noble.20250623.171853",
+  "ros-jazzy-rclpy 7.1.4-1noble.20250623.172252",
+  "ros-jazzy-rosbridge-library 2.4.2-1noble.20260126.182733",
+  "ros-jazzy-rosbridge-server 2.4.2-1noble.20260126.202430",
+  "ros-jazzy-web-video-server 2.1.1-1noble.20260126.190945"
+ ],
+ "recorded_on": {
+  "machine": "arm64",
+  "system": "Darwin",
+  "amd64_emulated": true
+ },
+ "observation": {
+  "first_subscribe": [
+   {
+    "t": 0.015,
+    "frame": {
+     "op": "publish",
+     "topic": "/transcript/latched",
+     "msg": {
+      "data": "latched-1"
+     }
+    }
+   }
+  ],
+  "second_id_same_client": [
+   {
+    "t": 1.557,
+    "frame": {
+     "op": "publish",
+     "topic": "/transcript/latched",
+     "msg": {
+      "data": "latched-1"
+     }
+    }
+   }
+  ],
+  "second_client": [
+   {
+    "t": 0.035,
+    "frame": {
+     "op": "publish",
+     "topic": "/transcript/latched",
+     "msg": {
+      "data": "latched-1"
+     }
+    }
+   }
+  ],
+  "live_first": [
+   {
+    "t": 0.015,
+    "frame": {
+     "op": "publish",
+     "topic": "/transcript/latched",
+     "msg": {
+      "data": "latched-1"
+     }
+    }
+   },
+   {
+    "t": 1.557,
+    "frame": {
+     "op": "publish",
+     "topic": "/transcript/latched",
+     "msg": {
+      "data": "latched-1"
+     }
+    }
+   },
+   {
+    "t": 4.648,
+    "frame": {
+     "op": "publish",
+     "topic": "/transcript/latched",
+     "msg": {
+      "data": "latched-2"
+     }
+    }
+   }
+  ],
+  "live_second": [
+   {
+    "t": 0.035,
+    "frame": {
+     "op": "publish",
+     "topic": "/transcript/latched",
+     "msg": {
+      "data": "latched-1"
+     }
+    }
+   },
+   {
+    "t": 1.62,
+    "frame": {
+     "op": "publish",
+     "topic": "/transcript/latched",
+     "msg": {
+      "data": "latched-2"
+     }
+    }
+   }
+  ]
+ }
+}

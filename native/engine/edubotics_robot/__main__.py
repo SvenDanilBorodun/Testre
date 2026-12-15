@@ -5,9 +5,12 @@
 """``python -X utf8 -I -m edubotics_robot --control <n>``: the robot tier (spec C, C4-05; Appendix 4 B1).
 
 It runs in the environment its parent handed it and refuses to start, in English, when that lacks a name of
-``bootstrap.REQUIRED_ENVIRONMENT`` (exit 2, also for a bad command line) or ``--control`` names no end of a control
-channel (exit 3). Then ``win_timing.apply()`` and ``bootstrap.boot``: today's node runs unchanged on the
-compatibility runtime until its control channel says ``shutdown`` or ends. The runtime's log sink writes from a
+``bootstrap.REQUIRED_ENVIRONMENT`` (exit 2, also for a bad command line), when ``--control`` names no end of a
+control channel (exit 3), or when the first line of its stdin is no internal secret (exit 2; C4-06). Then
+``win_timing.apply()``, the internal HTTP server (``internal_http``: the rosbridge subset and the MJPEG source,
+whose port the ``ready`` event carries as ``internal_port``; it answers 503 until the node's ``rclpy.init()``) and
+``bootstrap.boot``: today's node runs unchanged on the compatibility runtime until its control channel says
+``shutdown`` or ends; the server stops after it (every client is closed). The runtime's log sink writes from a
 thread of its own, so before the exit the tier waits until it has written every line (``LOG_DRAIN_S`` at most:
 longer only when nobody reads its stderr) - the node's last lines, its ``finally`` block's, reach the parent.
 Exit 0 when the node's ``main()`` returned, and when the station's stop landed while the node was being built:
@@ -37,7 +40,7 @@ import time
 
 from edubotics_proc import win_timing
 from edubotics_proc.channel import ChannelError
-from edubotics_robot import bootstrap
+from edubotics_robot import bootstrap, internal_http
 from edubotics_robot.control import Control
 from edubotics_runtime.logger import SINK, Logger
 
@@ -131,7 +134,13 @@ def main(argv=None) -> int:
         control = Control.from_handle(args.control)
     except ChannelError as error:
         return _refuse(EXIT_BAD_CONTROL, f"--control {args.control}: {error}")
+    try:
+        secret = internal_http.read_secret(sys.stdin.buffer)
+    except (AttributeError, ValueError) as error:          # AttributeError: no stdin at all
+        return _refuse(EXIT_REFUSED, f"the parent did not hand over the internal secret on stdin ({error})")
     win_timing.apply()
+    server = internal_http.InternalServer(secret)
+    control.ready_fields["internal_port"] = server.start()
     try:
         bootstrap.boot(control)
     except Exception as error:
@@ -142,6 +151,7 @@ def main(argv=None) -> int:
     else:
         _LOGGER.info("the node's main() returned")
     finally:
+        server.stop()
         _drain_log()
     return 0
 

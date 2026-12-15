@@ -1,0 +1,9 @@
+{
+ "date": "2026-12-20",
+ "reason": "P18b (E2E-07, VC-1, VC-3, VC-7): a pull request's secret scan reads its own commits (no first-parent), after both ends resolve; both jobs prove the allowlist first; the nightly full scan",
+ "changes": [
+  ".claude/rules/ci-guardrails.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+  ".claude/rules/rule-6-ci-cd-pipeline.md: 1 line(s) removed or changed, 2 added or changed (see git diff)",
+  "CLAUDE.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

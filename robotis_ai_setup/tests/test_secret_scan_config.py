@@ -11,8 +11,18 @@
   ignores a global `[[allowlists]]` entry's `targetRules` for an extended default rule.
 - Each allowlist regex matches its benign value and none of a realistic fake of the same
   rule class (random base64 and hex of the same shapes), so it cannot swallow a real key.
-- `.github/gitleaks.pin` is the one version and the sha256 of each release asset;
-  ci.yml's secret-scan runs the same version and linux_x64 digest.
+- `.github/gitleaks.pin` is the one version and the sha256 of each release asset; ci.yml's secret-scan and
+  secret-scan-nightly.yml install from it (`.github/scripts/install_gitleaks.sh`) and name no version of their own.
+- ci.yml scans a pull request over its own commits, `--no-merges <base>..<head>`: every commit the pull request
+  brings, also one brought in through a merge's second parent (never `--first-parent`, which skipped those:
+  verifier V-CI, VC-1; run here on a real git history), none of the base branch's; both ends must resolve to
+  commits first, because gitleaks scans nothing and passes on a revision git cannot resolve (VC-3; the step is run
+  here with a stand-in gitleaks). A push scans the full history; the nightly workflow scans the full history on a
+  schedule and by hand, read-only (owner Q8, 2026-12-15). Neither job nor any of its steps may continue on an
+  error, and the installer checks the sha256 before it unpacks, with nothing that swallows a failure (VC-6).
+- Both scan jobs run `TheRealBinary` with the installed binary right after the install, on every event, with
+  `EDUBOTICS_REQUIRE_GITLEAKS=1`, so a missing or wrong binary fails instead of skipping (VC-7): the allowlist is
+  proven with the pinned version in CI, and a pin move that changes its meaning fails there.
 - `.githooks/pre-push` reads that pin and refuses a push whose commits gitleaks flags:
   driven here with a stand-in gitleaks on PATH (it reports the pinned version and
   records the range it was asked to scan), so the range rules hold on every platform;
@@ -23,8 +33,10 @@
   uniquely, in order.
 
 With the pinned binary available (`EDUBOTICS_GITLEAKS`, or a `gitleaks` on PATH that
-reports the pinned version) `TheRealBinary` scans temp files; without it the class skips
-(it is never a CI gate: no CI job installs it beside these tests).
+reports the pinned version) `TheRealBinary` scans temp files; without it the class skips,
+unless `EDUBOTICS_REQUIRE_GITLEAKS=1` (the CI scan jobs) makes that a failure. The module
+imports PyYAML only where a test reads a workflow, so the class also runs on a runner's
+bare python3.
 """
 import base64
 import hashlib
@@ -46,6 +58,11 @@ PIN = REPO / '.github' / 'gitleaks.pin'
 HOOK = REPO / '.githooks' / 'pre-push'
 IGNORE = REPO / '.gitleaksignore'
 CI = REPO / '.github' / 'workflows' / 'ci.yml'
+NIGHTLY = REPO / '.github' / 'workflows' / 'secret-scan-nightly.yml'
+INSTALL = REPO / '.github' / 'scripts' / 'install_gitleaks.sh'
+PR_RANGE = '--log-opts="--no-merges ${BASE_SHA}..${HEAD_SHA}"'
+SELF_TEST = ('EDUBOTICS_GITLEAKS=/tmp/gitleaks EDUBOTICS_REQUIRE_GITLEAKS=1 python3 -I -m unittest discover '
+             '-s robotis_ai_setup/tests -p test_secret_scan_config.py -k TheRealBinary -v')
 
 # The benign values, built at run time so this file never carries them as a literal.
 RFC6455_SAMPLE = base64.b64encode(b'the sample nonce').decode('ascii')
@@ -63,6 +80,11 @@ def _fakes():
         out.append(base64.b64encode(secrets.token_bytes(30)).decode('ascii'))   # 40 chars
         out.append(secrets.token_hex(16))                                        # 32 hex
     return out
+
+
+def _yaml():
+    import yaml  # noqa: PLC0415 - only the workflow tests need it; TheRealBinary runs on a bare python3 in CI
+    return yaml
 
 
 def _pin():
@@ -127,13 +149,165 @@ class ThePin(unittest.TestCase):
                 self.assertRegex(pin['SHA256_' + asset], r'^[0-9a-f]{64}$')
         self.assertEqual(set(pin), {'VERSION'} | {'SHA256_' + a for a in ASSETS})
 
-    def test_ci_runs_the_pinned_version_and_linux_digest(self):
-        text = CI.read_text(encoding='utf-8')
-        job = text[text.index('\n  secret-scan:'):]
-        job = job[:job.index('\n  react-lint:')]
-        pin = _pin()
-        self.assertEqual(re.findall(r'^\s+VERSION=(\S+)$', job, re.M), [pin['VERSION']])
-        self.assertEqual(re.findall(r'^\s+SHA256=(\S+)$', job, re.M), [pin['SHA256_linux_x64']])
+    def test_both_workflows_install_from_the_pin_and_name_no_version_of_their_own(self):
+        script = INSTALL.read_text(encoding='utf-8')
+        self.assertIn("VERSION=\"$(sed -n 's/^VERSION=//p' \"$pin\")\"", script)
+        self.assertIn("SHA256=\"$(sed -n 's/^SHA256_linux_x64=//p' \"$pin\")\"", script)
+        self.assertIn('sha256sum -c -', script)
+        self.assertLess(script.index('sha256sum -c -'), script.index('tar -C /tmp'))
+        for workflow in (CI, NIGHTLY):
+            with self.subTest(workflow=workflow.name):
+                steps = _scan_job(workflow)['steps']
+                self.assertIn('bash .github/scripts/install_gitleaks.sh', [s.get('run') for s in steps])
+                self.assertNotRegex(_yaml().safe_dump(steps), r'\b8\.\d+\.\d+\b|[0-9a-f]{64}')
+
+    def test_the_installer_checks_the_sha256_before_it_unpacks_and_swallows_nothing(self):
+        script = INSTALL.read_text(encoding='utf-8')
+        self.assertIn('\nset -euo pipefail\n', script)
+        self.assertIn('\necho "${SHA256}  /tmp/gitleaks.tar.gz" | sha256sum -c -\n', script)
+        for swallow in ('|| true', '|| :', 'set +e', 'set +o pipefail'):
+            with self.subTest(swallow=swallow):
+                self.assertNotIn(swallow, script)
+
+
+def _scan_job(path):
+    return _yaml().safe_load(path.read_text(encoding='utf-8'))['jobs']['secret-scan']
+
+
+def _pr_step():
+    (pr,) = [s for s in _scan_job(CI)['steps'] if s.get('if') == "github.event_name == 'pull_request'"]
+    return pr
+
+
+class TheScans(unittest.TestCase):
+    def test_a_pull_request_is_scanned_over_its_own_commits_only(self):
+        pr = _pr_step()
+        self.assertEqual(pr['env'], {'BASE_SHA': '${{ github.event.pull_request.base.sha }}',
+                                     'HEAD_SHA': '${{ github.event.pull_request.head.sha }}'})
+        self.assertEqual(pr['run'].strip().splitlines()[-1], '/tmp/gitleaks git --no-banner --redact %s .' % PR_RANGE)
+
+    def test_neither_scan_job_continues_on_an_error(self):
+        for workflow in (CI, NIGHTLY):
+            job = _scan_job(workflow)
+            with self.subTest(workflow=workflow.name):
+                self.assertNotIn('continue-on-error', job)
+                for step in job['steps']:
+                    self.assertNotIn('continue-on-error', step, step.get('name'))
+
+    def test_both_jobs_prove_the_allowlist_with_the_installed_binary_before_scanning(self):
+        for workflow in (CI, NIGHTLY):
+            steps = _scan_job(workflow)['steps']
+            with self.subTest(workflow=workflow.name):
+                runs = [s.get('run', '').strip() for s in steps]
+                install = runs.index('bash .github/scripts/install_gitleaks.sh')
+                self_test = [s for s in steps if s.get('run', '').strip() == SELF_TEST]
+                self.assertEqual(len(self_test), 1)
+                self.assertNotIn('if', self_test[0], 'on every event')
+                self.assertEqual(steps.index(self_test[0]), install + 1, 'right after the install')
+                scans = [i for i, r in enumerate(runs) if r.startswith('/tmp/gitleaks') or '\n/tmp/gitleaks' in r]
+                self.assertTrue(scans)
+                self.assertGreater(min(scans), install + 1)
+
+    def test_a_push_scans_the_full_history(self):
+        steps = _scan_job(CI)['steps']
+        (full,) = [s for s in steps if s.get('if') == "github.event_name != 'pull_request'"]
+        self.assertEqual(full['run'], '/tmp/gitleaks detect --no-banner --redact --source .')
+        triggers = _yaml().safe_load(CI.read_text(encoding='utf-8'))[True]
+        self.assertEqual(triggers['push']['branches'], ['main', 'release/**'])
+        self.assertEqual(steps[0]['with']['fetch-depth'], 0)
+
+    def test_the_nightly_scan_reads_the_full_history_read_only(self):
+        doc = _yaml().safe_load(NIGHTLY.read_text(encoding='utf-8'))
+        self.assertEqual(set(doc[True]), {'schedule', 'workflow_dispatch'})
+        self.assertEqual(len(doc[True]['schedule']), 1)
+        self.assertEqual(doc['permissions'], {'contents': 'read'})
+        self.assertEqual(list(doc['jobs']), ['secret-scan'])
+        job = doc['jobs']['secret-scan']
+        self.assertEqual(job['runs-on'], 'ubuntu-26.04')
+        self.assertIs(job['steps'][0]['with']['persist-credentials'], False)
+        self.assertEqual(job['steps'][0]['with']['fetch-depth'], 0)
+        self.assertEqual(job['steps'][-1]['run'], '/tmp/gitleaks detect --no-banner --redact --source .')
+        self.assertNotIn('secrets.', NIGHTLY.read_text(encoding='utf-8'))
+
+
+@unittest.skipIf(os.name == 'nt' or shutil.which('git') is None or shutil.which('bash') is None,
+                 'the step is a bash script run against a git history')
+class ThePullRequestScan(unittest.TestCase):
+    """ci.yml's pull-request step on a real git history: what its range selects (``git log``, which gitleaks
+    runs with the same options) and what the step does with a base or head git cannot resolve."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(shutil.rmtree, self.tmp)
+        self.repo = self.tmp / 'repo'
+        self.repo.mkdir()
+        self.git('init', '-q', '-b', 'main')
+        self.git('config', 'user.email', 'test@example.invalid')
+        self.git('config', 'user.name', 'test')
+        self.commit('root')
+        self.base = self.commit('base')
+
+    def git(self, *args):
+        return subprocess.run(['git', *args], cwd=self.repo, check=True, capture_output=True,
+                              text=True).stdout.strip()
+
+    def commit(self, name, parent=None):
+        if parent is not None:
+            self.git('checkout', '-q', '--detach', parent)
+        (self.repo / name).write_text(name, encoding='utf-8')
+        self.git('add', '-A')
+        self.git('commit', '-q', '-m', name)
+        return self.git('rev-parse', 'HEAD')
+
+    def merge(self, ours, theirs):
+        self.git('checkout', '-q', '--detach', ours)
+        self.git('merge', '-q', '--no-ff', '-m', 'merge', theirs)
+        return self.git('rev-parse', 'HEAD')
+
+    def scanned(self, base, head):
+        """The commits the step's --log-opts hand to git log for this base and head."""
+        opts = re.search(r'--log-opts="([^"]*)"', _pr_step()['run']).group(1)
+        opts = opts.replace('${BASE_SHA}', base).replace('${HEAD_SHA}', head)
+        return set(self.git('log', '--format=%H', *opts.split()).split())
+
+    def test_a_commit_brought_in_through_a_merge_is_scanned(self):
+        own = self.commit('own', parent=self.base)
+        other = self.commit('other-branch', parent=self.base)
+        head = self.merge(own, other)
+        self.assertEqual(self.scanned(self.base, head), {own, other})
+
+    def test_the_base_branchs_commits_merged_into_the_pull_request_are_not(self):
+        own = self.commit('own', parent=self.base)
+        main_later = self.commit('main-later', parent=self.base)
+        head = self.merge(own, main_later)
+        self.assertEqual(self.scanned(main_later, head), {own})
+
+    def _run_step(self, base, head):
+        calls = self.tmp / 'calls'
+        stand_in = self.tmp / 'gitleaks'
+        stand_in.write_text('#!/bin/sh\nprintf "%%s\\n" "$*" >> "%s"\n' % calls, encoding='utf-8')
+        stand_in.chmod(0o755)
+        script = self.tmp / 'step.sh'
+        script.write_text(_pr_step()['run'].replace('/tmp/gitleaks', str(stand_in)), encoding='utf-8')
+        env = dict(os.environ, BASE_SHA=base, HEAD_SHA=head)
+        r = subprocess.run(['bash', '--noprofile', '--norc', '-eo', 'pipefail', str(script)], cwd=self.repo,
+                           env=env, capture_output=True, text=True, timeout=60)
+        return r, (calls.read_text(encoding='utf-8').splitlines() if calls.exists() else [])
+
+    def test_the_step_scans_when_both_ends_resolve(self):
+        head = self.commit('own', parent=self.base)
+        r, calls = self._run_step(self.base, head)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(calls, ['git --no-banner --redact --log-opts=--no-merges %s..%s .' % (self.base, head)])
+
+    def test_the_step_fails_when_an_end_does_not_resolve(self):
+        head = self.commit('own', parent=self.base)
+        for base_sha, head_sha in (('1' * 40, head), (self.base, '2' * 40), ('', head), (self.base, '')):
+            with self.subTest(base=base_sha[:6], head=head_sha[:6]):
+                r, calls = self._run_step(base_sha, head_sha)
+                self.assertNotEqual(r.returncode, 0)
+                self.assertIn('::error::', r.stdout + r.stderr)
+                self.assertEqual(calls, [], 'gitleaks must not run: it passes on what git cannot resolve')
 
 
 @unittest.skipIf(os.name == 'nt' or shutil.which('git') is None or shutil.which('sh') is None,
@@ -396,7 +570,9 @@ class TheRealBinary(unittest.TestCase):
     def setUp(self):
         self.gitleaks = _real_gitleaks()
         if not self.gitleaks:
-            self.skipTest('the pinned gitleaks is not here (EDUBOTICS_GITLEAKS); never a CI gate')
+            if os.environ.get('EDUBOTICS_REQUIRE_GITLEAKS') == '1':
+                self.fail('EDUBOTICS_REQUIRE_GITLEAKS=1 and no gitleaks of the pinned version here')
+            self.skipTest('the pinned gitleaks is not here (EDUBOTICS_GITLEAKS)')
         self.tmp = Path(tempfile.mkdtemp()).resolve()
         self.addCleanup(shutil.rmtree, self.tmp)
 

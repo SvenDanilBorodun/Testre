@@ -619,7 +619,7 @@
     "4e465c7cb6c9041a",
     "829fb6b2b9a9b795",
     "d21dc0c1efce5392",
-    "2986b7d549e2423a",
+    "f77ab6af6650a740",
     "bb3f7353b6fb15a8",
     "e9f6d08911eae0d9",
     "b40f09367f1b9dce",
@@ -3575,6 +3575,59 @@
   {
    "date": "2026-12-15",
    "reason": "merge of main (29052b46: #164, #165) into B16: both memory changes kept",
+   "changes": [
+    ".claude/rules/ci-guardrails.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+    ".claude/rules/robot-activation-collision.md: mentions added ['native/firmware/core/collision.c', 'native/protocol/edubotics_boardproto/arm_spec_gen.py', 'native/protocol/arm_spec.py', 'robotis_ai_setup/tests/test_native_collision.py']",
+    ".claude/rules/robot-activation-collision.md: 0 line(s) removed or changed, 1 added or changed (see git diff)",
+    ".claude/rules/v1-studio-feetech.md: mentions added ['native/firmware/core/generated/bp_arm_spec.h', 'native/firmware/core/gravity.c', 'native/protocol/edubotics_boardproto/arm_spec_gen.py', 'native/protocol/render.py', 'robotis_ai_setup/tests/test_native_collision.py']",
+    ".claude/rules/v1-studio-feetech.md: 0 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "daten-datasets: the download cleaner's identity is its own look after the worker ended, not the worker's; a stalled cleaner can remove the next download's tmp (open in KNOWN-ISSUES); its tests wait for the cleaner itself, never a sleep",
+   "changes": [
+    ".claude/rules/daten-datasets.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "daten-datasets: the download cleaner removes only the directory the worker's stage made, through the handle the worker took under its lock (on_tmp/_claim_tmp, pass_fds, dir_fd); never by the path or a recorded dev/ino",
+   "changes": [
+    ".claude/rules/daten-datasets.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-15",
+   "reason": "daten-datasets: a download stage never takes over a tmp it could not clear (bare mkdir, tmp_stuck refused as the download failure); the verifier's round",
+   "changes": [
+    ".claude/rules/daten-datasets.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-15",
+   "reason": "merge of main (917a52c0) into the Daten cleaner fix: both memory changes kept",
+   "changes": [
+    ".claude/rules/daten-datasets.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-15",
+   "reason": "merge of main (57b49cf8: #163) into the Daten cleaner fix: both memory changes kept",
+   "changes": [
+    ".claude/rules/daten-datasets.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-15",
+   "reason": "merge of main (29052b46: #164, #165) into the Daten cleaner fix: both memory changes kept",
+   "changes": [
+    ".claude/rules/daten-datasets.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-15",
+   "reason": "merge of main (fef8671f: #166) into B16: both memory changes kept",
    "changes": [
     ".claude/rules/ci-guardrails.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
     ".claude/rules/robot-activation-collision.md: mentions added ['native/firmware/core/collision.c', 'native/protocol/edubotics_boardproto/arm_spec_gen.py', 'native/protocol/arm_spec.py', 'robotis_ai_setup/tests/test_native_collision.py']",

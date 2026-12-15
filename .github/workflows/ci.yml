@@ -1791,10 +1791,14 @@ jobs:
     # with a notice (release/2.41's own ci.yml has no such job). At the end of the file:
     # tests/test_pi_firewall_netns.py reads python-tests as the text up to shell-lint.
     runs-on: ubuntu-26.04
-    # 40: these modules took ~16 min on the 4-vCPU public runner (PR #106's 26.6-min step
-    # minus main's ~10.5) and 292 s on an Apple M-series; 2.5x. One process runs them, so a
-    # 2-vCPU private runner costs little more.
-    timeout-minutes: 40
+    # 60: the job took 11.7–21.0 min on the 4-vCPU public runner over the 23 runs that
+    # finished on 2026-12-14, before spec B's collision stop (B16), whose two modules add
+    # 143–174 s on an Apple M-series under load (131–145 s CPU). At the ratio this comment
+    # used before (~16 min on the runner for 292 s there, 3.3x) that is 8–9.5 min, about
+    # twice the slowest run with it; a later local re-check put the runner at 1.03–1.8x.
+    # The budget is measured again on this branch's first CI run and with the next native
+    # package. One process runs them, so a 2-vCPU private runner costs little more.
+    timeout-minutes: 60
     env:
       # test_native_rail_fixture.py: every float of the rail fixture bit-equal (C4-0R
       # acceptance 1); exactly 1 makes one that is not fail.

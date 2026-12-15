@@ -331,7 +331,7 @@
     "64dee103ffa16158",
     "3407c89d9aa55ad4",
     "a3d802c1504cb10b",
-    "aa7afb586678daa7",
+    "1273a87485f1e391",
     "ac421326d270d7b5",
     "14b3ac597ac2472a",
     "72d1ece433920d6a",
@@ -1319,7 +1319,12 @@
     "robotis_ai_setup/tests/test_collision_monitor_contract.py",
     "robotis_ai_setup/tests/test_feetech_tower_check.py"
    ],
-   "mentions": [],
+   "mentions": [
+    "native/firmware/core/collision.c",
+    "native/protocol/edubotics_boardproto/arm_spec_gen.py",
+    "native/protocol/arm_spec.py",
+    "robotis_ai_setup/tests/test_native_collision.py"
+   ],
    "lines": [
     "c9cae71c47045806",
     "62ece598ea9af5ac",
@@ -1337,6 +1342,7 @@
     "f867df770c2df063",
     "7c08c32fee9b10d1",
     "0cecaa8cecbebf92",
+    "cc293e26e728b75c",
     "2abdd4563603452d",
     "46196133c725de3c"
    ]
@@ -2475,7 +2481,13 @@
     "robotis_ai_setup/pi_agent/identify_arm.py",
     "robotis_ai_setup/tests/test_retired_robot_types.py"
    ],
-   "mentions": [],
+   "mentions": [
+    "native/firmware/core/generated/bp_arm_spec.h",
+    "native/firmware/core/gravity.c",
+    "native/protocol/edubotics_boardproto/arm_spec_gen.py",
+    "native/protocol/render.py",
+    "robotis_ai_setup/tests/test_native_collision.py"
+   ],
    "lines": [
     "8e119e5385efa159",
     "0b2b79b59495237e",
@@ -2508,6 +2520,7 @@
     "02d30ac7353f6007",
     "3993859b22f285cf",
     "2c12510a47d8852e",
+    "18ac47b55d4a9a07",
     "e8f8b64e664c7906",
     "443168272215ebc7",
     "59bbc042087d3833",
@@ -2915,25 +2928,84 @@
   },
   {
    "date": "2026-12-14",
-   "reason": "C4-02b: the wire manifest carries types; rule-6's wire inventory bullet and react-app-core's factory bullet say what both halves check, the stopgap rosTopicTypes.test.js is gone",
+   "reason": "B16: the driver geometry's gravity model feeds the native firmware's collision stop (v1-studio-feetech); the board's stop equals the OMX e-stop's gate, debounce, settle and relax constants (robot-activation-collision)",
    "changes": [
-    ".claude/rules/react-app-core.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
-    ".claude/rules/rule-6-ci-cd-pipeline.md: mentions added ['physical_ai_tools/physical_ai_manager/src/hooks/useRosTopic.js']",
-    ".claude/rules/rule-6-ci-cd-pipeline.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+    ".claude/rules/robot-activation-collision.md: mentions added ['native/firmware/core/collision.c', 'native/protocol/edubotics_boardproto/arm_spec_gen.py', 'native/protocol/arm_spec.py', 'robotis_ai_setup/tests/test_native_collision.py']",
+    ".claude/rules/robot-activation-collision.md: 0 line(s) removed or changed, 1 added or changed (see git diff)",
+    ".claude/rules/v1-studio-feetech.md: mentions added ['native/firmware/core/gravity.c', 'native/protocol/edubotics_boardproto/arm_spec_gen.py', 'native/protocol/render.py', 'robotis_ai_setup/tests/test_native_collision.py']",
+    ".claude/rules/v1-studio-feetech.md: 0 line(s) removed or changed, 1 added or changed (see git diff)"
    ]
   },
   {
    "date": "2026-12-14",
-   "reason": "C4-02b round 2: rule-6's wire inventory bullet states why a Service's type is checked and how the config-made subscriptions and the torque clients are typed",
+   "reason": "B16 fix round: the board's missed-reply rule (owner decision 2026-12-14) differs from the OMX e-stop",
    "changes": [
-    ".claude/rules/rule-6-ci-cd-pipeline.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+    ".claude/rules/robot-activation-collision.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
    ]
   },
   {
    "date": "2026-12-14",
-   "reason": "C4-02b round 2: rule-6 mentions communicator.py, whose init_subscribers it names",
+   "reason": "B16 fix round: the board's tail after SETPOINT or PROGRAM (owner decision 2026-12-14)",
    "changes": [
-    ".claude/rules/rule-6-ci-cd-pipeline.md: mentions added ['physical_ai_tools/physical_ai_server/physical_ai_server/communication/communicator.py']"
+    ".claude/rules/robot-activation-collision.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "B16 fix round: verifier MINOR 9 wording (render.py renders bp_arm_spec.h; the overload bit is a STATUS_BITS entry)",
+   "changes": [
+    ".claude/rules/robot-activation-collision.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+    ".claude/rules/v1-studio-feetech.md: mentions added ['native/firmware/core/generated/bp_arm_spec.h']",
+    ".claude/rules/v1-studio-feetech.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "B16 fix round: native-tests timeout 50 min (owner-pre-approved CI validation edit, verifier MAJOR 3)",
+   "changes": [
+    ".claude/rules/ci-guardrails.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "B16: a stale position feeds the model only from a joint last read within the gate (coordinator 2026-12-14)",
+   "changes": [
+    ".claude/rules/robot-activation-collision.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "B16: TELEOP's end gets the same tail (coordinator 2026-12-14)",
+   "changes": [
+    ".claude/rules/robot-activation-collision.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "B16: native-tests timeout 60 min (coordinator 2026-12-14, owner-pre-approved CI validation edit)",
+   "changes": [
+    ".claude/rules/ci-guardrails.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "B16: a pause is bounded like a missed reply (coordinator 2026-12-14, verifier re-check MINOR 1)",
+   "changes": [
+    ".claude/rules/robot-activation-collision.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "B16: a latch that ends a mode starts the tail too (verifier re-check MINOR 5)",
+   "changes": [
+    ".claude/rules/robot-activation-collision.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "B16: native-tests budget is re-measured on the branch's first CI run (verifier re-check MINOR 6)",
+   "changes": [
+    ".claude/rules/ci-guardrails.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
    ]
   },
   {
@@ -2968,32 +3040,32 @@
   },
   {
    "date": "2026-12-14",
-   "reason": "merge of main (863355e0: #151 the v2.41.12 legacy-contract recording, #153 the chunk-parity determinism) into C4-02b: both accepted logs united by entry, C4-02b's first",
+   "reason": "2026-12-14: every runner label pinned (owner): ci-guardrails names ubuntu-26.04 for native-tests and docker-publish's amd64 leg, and gains the pinned-runner rule with its fence tests/test_ci_runner_labels.py",
    "changes": [
-    ".claude/rules/ci-guardrails.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
-    ".claude/rules/cloud-inference.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
-    ".claude/rules/rule-6-manual-deploys.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+    ".claude/rules/ci-guardrails.md: 2 line(s) removed or changed, 3 added or changed (see git diff)"
    ]
   },
   {
    "date": "2026-12-14",
-   "reason": "C4-02b fix round: rule-6 states when rosbridge refuses a wrong type, the run-time profile values, the fenced comparisons and the raw-socket refusals; react-app-core: both React fences fail on an unparsed code file",
+   "reason": "2026-12-14: the weekly canary on the newest runner images (owner): ci-guardrails gains its rule and the handling of a red run, rule-6 counts eleven workflows and names it, the root's .github row names it",
    "changes": [
-    ".claude/rules/react-app-core.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
-    ".claude/rules/rule-6-ci-cd-pipeline.md: mentions added ['physical_ai_tools/physical_ai_server/physical_ai_server/robot_profiles.py']",
-    ".claude/rules/rule-6-ci-cd-pipeline.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+    ".claude/rules/ci-guardrails.md: 1 line(s) removed or changed, 2 added or changed (see git diff)",
+    ".claude/rules/rule-6-ci-cd-pipeline.md: 1 line(s) removed or changed, 2 added or changed (see git diff)",
+    "CLAUDE.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
    ]
   },
   {
    "date": "2026-12-14",
-   "reason": "C4-02b re-check: the wire inventory bullet moves out of rule-6 into its own rule file, native-wire-inventory.md (rule-6 keeps a pointer), corrected to the fixes of the re-check",
+   "reason": "2026-12-14: verifier MINOR-2: the pinned-runner rule says a pin fixes the OS release, not the image (windows-2025 moved from Visual Studio 2022 to 2026 in place, June 2026)",
    "changes": [
-    ".claude/rules/native-wire-inventory.md: new file",
-    ".claude/rules/react-app-core.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
-    ".claude/rules/rule-6-ci-cd-pipeline.md: paths removed ['physical_ai_tools/physical_ai_manager/src/__tests__/wireInventory.test.js']",
-    ".claude/rules/rule-6-ci-cd-pipeline.md: mentions removed ['native/engine/edubotics_sources.py', 'physical_ai_tools/physical_ai_manager/src/hooks/useRosTopic.js', 'physical_ai_tools/physical_ai_server/physical_ai_server/communication/communicator.py', 'physical_ai_tools/physical_ai_server/physical_ai_server/robot_profiles.py']",
-    ".claude/rules/rule-6-ci-cd-pipeline.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
-    "CLAUDE.md: 0 line(s) removed or changed, 1 added or changed (see git diff)"
+    ".claude/rules/ci-guardrails.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "2026-12-14: verifier MINOR-1: the canary rule names the fence's new refusal of needs./inputs. references",
+   "changes": [
+    ".claude/rules/ci-guardrails.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
    ]
   },
   {
@@ -3077,68 +3149,6 @@
   },
   {
    "date": "2026-12-14",
-   "reason": "merge of main (fbdce65e: #154, C4-05) into C4-02b: both accepted logs united by entry, C4-02b's first; rule-6 keeps C4-05's native-proof edits and the pointer to native-wire-inventory.md, CLAUDE.md both index rows",
-   "changes": [
-    ".claude/rules/cloud-inference.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
-    ".claude/rules/native-engine.md: paths added ['native/tests/test_spawn_child.py', 'native/tests/test_robot_tier_boot.py', 'native/tests/test_bootstrap_order.py', 'native/tests/test_decode_parity.py', 'native/tests/test_lane_snapshot.py', 'native/tests/test_import_roots.py', 'native/tests/tools/dump_lane_table.py', 'native/tests/tools/sink_report.py', 'native/tests/tools/ast_fence.py', 'native/tests/fixtures/lane_table_step1.json', 'native/tests/fixtures/decode/**']",
-    ".claude/rules/native-engine.md: mentions added ['physical_ai_tools/physical_ai_server/physical_ai_server/data_processing/data_converter.py', 'physical_ai_tools/physical_ai_server/physical_ai_server/workflow/studio_camera.py', 'native/tests/platform_skips.json', 'native/packaging/import_roots.py', 'native/protocol/reference_paths.py', 'native/packaging/make_dev_venv.sh', 'native/packaging/stage_base.ps1', 'robotis_ai_setup/gui/app/camera_bridge.py', 'robotis_ai_setup/docker/open_manipulator/camera_ingest_node.py']",
-    ".claude/rules/native-engine.md: 5 line(s) removed or changed, 12 added or changed (see git diff)",
-    ".claude/rules/rule-6-ci-cd-pipeline.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
-    "CLAUDE.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
-   ]
-  },
-  {
-   "date": "2026-12-14",
-   "reason": "spec C C4-05b: the recorder and Daten smokes run on the native stack (rule-6 native-proof sub-bullet; ci-guardrails, recording-session, native-engine and rule-5 name the native mode; mentions for bootstrap.py, spawn.py and the recorder smoke)",
-   "changes": [
-    ".claude/rules/ci-guardrails.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
-    ".claude/rules/native-engine.md: mentions added ['.github/scripts/record_fsm_smoke.py']",
-    ".claude/rules/native-engine.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
-    ".claude/rules/recording-session.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
-    ".claude/rules/rule-5-lerobot-pins.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
-    ".claude/rules/rule-6-ci-cd-pipeline.md: mentions added ['native/engine/edubotics_robot/bootstrap.py', 'native/engine/edubotics_proc/spawn.py']",
-    ".claude/rules/rule-6-ci-cd-pipeline.md: 0 line(s) removed or changed, 1 added or changed (see git diff)"
-   ]
-  },
-  {
-   "date": "2026-12-14",
-   "reason": "spec C C4-05b fix round (verifier A-1): rule-6 names the whole-script pins of both smokes (WHOLE_SCRIPT, ROS_VIEW, DATEN_UNCHANGED)",
-   "changes": [
-    ".claude/rules/rule-6-ci-cd-pipeline.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
-   ]
-  },
-  {
-   "date": "2026-12-14",
-   "reason": "2026-12-14: every runner label pinned (owner): ci-guardrails names ubuntu-26.04 for native-tests and docker-publish's amd64 leg, and gains the pinned-runner rule with its fence tests/test_ci_runner_labels.py",
-   "changes": [
-    ".claude/rules/ci-guardrails.md: 2 line(s) removed or changed, 3 added or changed (see git diff)"
-   ]
-  },
-  {
-   "date": "2026-12-14",
-   "reason": "2026-12-14: the weekly canary on the newest runner images (owner): ci-guardrails gains its rule and the handling of a red run, rule-6 counts eleven workflows and names it, the root's .github row names it",
-   "changes": [
-    ".claude/rules/ci-guardrails.md: 1 line(s) removed or changed, 2 added or changed (see git diff)",
-    ".claude/rules/rule-6-ci-cd-pipeline.md: 1 line(s) removed or changed, 2 added or changed (see git diff)",
-    "CLAUDE.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
-   ]
-  },
-  {
-   "date": "2026-12-14",
-   "reason": "2026-12-14: verifier MINOR-2: the pinned-runner rule says a pin fixes the OS release, not the image (windows-2025 moved from Visual Studio 2022 to 2026 in place, June 2026)",
-   "changes": [
-    ".claude/rules/ci-guardrails.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
-   ]
-  },
-  {
-   "date": "2026-12-14",
-   "reason": "2026-12-14: verifier MINOR-1: the canary rule names the fence's new refusal of needs./inputs. references",
-   "changes": [
-    ".claude/rules/ci-guardrails.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
-   ]
-  },
-  {
-   "date": "2026-12-14",
    "reason": "merge of main (C4-05, #154) into the runner pin: both memory changes kept",
    "changes": [
     ".claude/rules/cloud-inference.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
@@ -3154,6 +3164,71 @@
    "reason": "ci-guardrails cites the canary's constants by module: a bare CANARY also names C4-05's test_spawn_child.py",
    "changes": [
     ".claude/rules/ci-guardrails.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "C4-02b: the wire manifest carries types; rule-6's wire inventory bullet and react-app-core's factory bullet say what both halves check, the stopgap rosTopicTypes.test.js is gone",
+   "changes": [
+    ".claude/rules/react-app-core.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+    ".claude/rules/rule-6-ci-cd-pipeline.md: mentions added ['physical_ai_tools/physical_ai_manager/src/hooks/useRosTopic.js']",
+    ".claude/rules/rule-6-ci-cd-pipeline.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "C4-02b round 2: rule-6's wire inventory bullet states why a Service's type is checked and how the config-made subscriptions and the torque clients are typed",
+   "changes": [
+    ".claude/rules/rule-6-ci-cd-pipeline.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "C4-02b round 2: rule-6 mentions communicator.py, whose init_subscribers it names",
+   "changes": [
+    ".claude/rules/rule-6-ci-cd-pipeline.md: mentions added ['physical_ai_tools/physical_ai_server/physical_ai_server/communication/communicator.py']"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "merge of main (863355e0: #151 the v2.41.12 legacy-contract recording, #153 the chunk-parity determinism) into C4-02b: both accepted logs united by entry, C4-02b's first",
+   "changes": [
+    ".claude/rules/ci-guardrails.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+    ".claude/rules/cloud-inference.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+    ".claude/rules/rule-6-manual-deploys.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "C4-02b fix round: rule-6 states when rosbridge refuses a wrong type, the run-time profile values, the fenced comparisons and the raw-socket refusals; react-app-core: both React fences fail on an unparsed code file",
+   "changes": [
+    ".claude/rules/react-app-core.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+    ".claude/rules/rule-6-ci-cd-pipeline.md: mentions added ['physical_ai_tools/physical_ai_server/physical_ai_server/robot_profiles.py']",
+    ".claude/rules/rule-6-ci-cd-pipeline.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "C4-02b re-check: the wire inventory bullet moves out of rule-6 into its own rule file, native-wire-inventory.md (rule-6 keeps a pointer), corrected to the fixes of the re-check",
+   "changes": [
+    ".claude/rules/native-wire-inventory.md: new file",
+    ".claude/rules/react-app-core.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+    ".claude/rules/rule-6-ci-cd-pipeline.md: paths removed ['physical_ai_tools/physical_ai_manager/src/__tests__/wireInventory.test.js']",
+    ".claude/rules/rule-6-ci-cd-pipeline.md: mentions removed ['native/engine/edubotics_sources.py', 'physical_ai_tools/physical_ai_manager/src/hooks/useRosTopic.js', 'physical_ai_tools/physical_ai_server/physical_ai_server/communication/communicator.py', 'physical_ai_tools/physical_ai_server/physical_ai_server/robot_profiles.py']",
+    ".claude/rules/rule-6-ci-cd-pipeline.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+    "CLAUDE.md: 0 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "merge of main (fbdce65e: #154, C4-05) into C4-02b: both accepted logs united by entry, C4-02b's first; rule-6 keeps C4-05's native-proof edits and the pointer to native-wire-inventory.md, CLAUDE.md both index rows",
+   "changes": [
+    ".claude/rules/cloud-inference.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+    ".claude/rules/native-engine.md: paths added ['native/tests/test_spawn_child.py', 'native/tests/test_robot_tier_boot.py', 'native/tests/test_bootstrap_order.py', 'native/tests/test_decode_parity.py', 'native/tests/test_lane_snapshot.py', 'native/tests/test_import_roots.py', 'native/tests/tools/dump_lane_table.py', 'native/tests/tools/sink_report.py', 'native/tests/tools/ast_fence.py', 'native/tests/fixtures/lane_table_step1.json', 'native/tests/fixtures/decode/**']",
+    ".claude/rules/native-engine.md: mentions added ['physical_ai_tools/physical_ai_server/physical_ai_server/data_processing/data_converter.py', 'physical_ai_tools/physical_ai_server/physical_ai_server/workflow/studio_camera.py', 'native/tests/platform_skips.json', 'native/packaging/import_roots.py', 'native/protocol/reference_paths.py', 'native/packaging/make_dev_venv.sh', 'native/packaging/stage_base.ps1', 'robotis_ai_setup/gui/app/camera_bridge.py', 'robotis_ai_setup/docker/open_manipulator/camera_ingest_node.py']",
+    ".claude/rules/native-engine.md: 5 line(s) removed or changed, 12 added or changed (see git diff)",
+    ".claude/rules/rule-6-ci-cd-pipeline.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+    "CLAUDE.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
    ]
   },
   {
@@ -3297,15 +3372,13 @@
   },
   {
    "date": "2026-12-14",
-   "reason": "merge of main (b75ac74a) into C4-05b: both memory changes kept",
+   "reason": "merge of main (b75ac74a) into B16: both memory changes kept; native-tests keeps 60 min on ubuntu-26.04",
    "changes": [
     ".claude/rules/ci-guardrails.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
-    ".claude/rules/native-engine.md: mentions added ['.github/scripts/record_fsm_smoke.py']",
-    ".claude/rules/native-engine.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
-    ".claude/rules/recording-session.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
-    ".claude/rules/rule-5-lerobot-pins.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
-    ".claude/rules/rule-6-ci-cd-pipeline.md: mentions added ['native/engine/edubotics_robot/bootstrap.py', 'native/engine/edubotics_proc/spawn.py']",
-    ".claude/rules/rule-6-ci-cd-pipeline.md: 0 line(s) removed or changed, 1 added or changed (see git diff)"
+    ".claude/rules/robot-activation-collision.md: mentions added ['native/firmware/core/collision.c', 'native/protocol/edubotics_boardproto/arm_spec_gen.py', 'native/protocol/arm_spec.py', 'robotis_ai_setup/tests/test_native_collision.py']",
+    ".claude/rules/robot-activation-collision.md: 0 line(s) removed or changed, 1 added or changed (see git diff)",
+    ".claude/rules/v1-studio-feetech.md: mentions added ['native/firmware/core/generated/bp_arm_spec.h', 'native/firmware/core/gravity.c', 'native/protocol/edubotics_boardproto/arm_spec_gen.py', 'native/protocol/render.py', 'robotis_ai_setup/tests/test_native_collision.py']",
+    ".claude/rules/v1-studio-feetech.md: 0 line(s) removed or changed, 1 added or changed (see git diff)"
    ]
   },
   {
@@ -3330,7 +3403,18 @@
   },
   {
    "date": "2026-12-15",
-   "reason": "merge of main (C4-05d, #160) into C4-05b: both memory changes kept",
+   "reason": "merge of main (C4-05d, #160) into B16: both memory changes kept",
+   "changes": [
+    ".claude/rules/ci-guardrails.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+    ".claude/rules/robot-activation-collision.md: mentions added ['native/firmware/core/collision.c', 'native/protocol/edubotics_boardproto/arm_spec_gen.py', 'native/protocol/arm_spec.py', 'robotis_ai_setup/tests/test_native_collision.py']",
+    ".claude/rules/robot-activation-collision.md: 0 line(s) removed or changed, 1 added or changed (see git diff)",
+    ".claude/rules/v1-studio-feetech.md: mentions added ['native/firmware/core/generated/bp_arm_spec.h', 'native/firmware/core/gravity.c', 'native/protocol/edubotics_boardproto/arm_spec_gen.py', 'native/protocol/render.py', 'robotis_ai_setup/tests/test_native_collision.py']",
+    ".claude/rules/v1-studio-feetech.md: 0 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "spec C C4-05b: the recorder and Daten smokes run on the native stack (rule-6 native-proof sub-bullet; ci-guardrails, recording-session, native-engine and rule-5 name the native mode; mentions for bootstrap.py, spawn.py and the recorder smoke)",
    "changes": [
     ".claude/rules/ci-guardrails.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
     ".claude/rules/native-engine.md: mentions added ['.github/scripts/record_fsm_smoke.py']",
@@ -3343,46 +3427,81 @@
   },
   {
    "date": "2026-12-14",
-   "reason": "C4-05c: the Daten sidecar under the native robot tier (its supervisor, the native mode of http_server, the internal header, the exclusive listener on Windows) in native-engine.md and daten-datasets.md",
+   "reason": "spec C C4-05b fix round (verifier A-1): rule-6 names the whole-script pins of both smokes (WHOLE_SCRIPT, ROS_VIEW, DATEN_UNCHANGED)",
    "changes": [
-    ".claude/rules/daten-datasets.md: paths added ['physical_ai_tools/physical_ai_server/test/test_daten_http_server_native.py']",
-    ".claude/rules/daten-datasets.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
-    ".claude/rules/native-engine.md: paths added ['native/tests/test_sidecar_lifecycle.py']",
-    ".claude/rules/native-engine.md: mentions added ['physical_ai_tools/physical_ai_server/physical_ai_server/daten/http_server.py', 'physical_ai_tools/physical_ai_server/physical_ai_server/daten/texts_de.py']",
-    ".claude/rules/native-engine.md: 0 line(s) removed or changed, 1 added or changed (see git diff)"
+    ".claude/rules/rule-6-ci-cd-pipeline.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
    ]
   },
   {
    "date": "2026-12-14",
-   "reason": "C4-05c: the Daten sidecar under the native robot tier; a start that raises is retried like a failed one",
+   "reason": "merge of main (b75ac74a) into C4-05b: both memory changes kept",
    "changes": [
-    ".claude/rules/native-engine.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
-   ]
-  },
-  {
-   "date": "2026-12-14",
-   "reason": "C4-05c fix round: without the internal header every method and malformed request line gets a 404, a doubled header is refused (Sidecar.admits); the secret refusal wording",
-   "changes": [
-    ".claude/rules/daten-datasets.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
-   ]
-  },
-  {
-   "date": "2026-12-15",
-   "reason": "C4-05c fix round: the tier takes only a well-formed secret and never logs it; the sidecar's parent watch (with Python's own SIGINT handler); one [FEHLER] per crash loop; the race guards",
-   "changes": [
-    ".claude/rules/daten-datasets.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
-    ".claude/rules/native-engine.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+    ".claude/rules/ci-guardrails.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+    ".claude/rules/native-engine.md: mentions added ['.github/scripts/record_fsm_smoke.py']",
+    ".claude/rules/native-engine.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+    ".claude/rules/recording-session.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+    ".claude/rules/rule-5-lerobot-pins.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+    ".claude/rules/rule-6-ci-cd-pipeline.md: mentions added ['native/engine/edubotics_robot/bootstrap.py', 'native/engine/edubotics_proc/spawn.py']",
+    ".claude/rules/rule-6-ci-cd-pipeline.md: 0 line(s) removed or changed, 1 added or changed (see git diff)"
    ]
   },
   {
    "date": "2026-12-15",
-   "reason": "merge of main (917a52c0) into C4-05c: both memory changes kept",
+   "reason": "merge of main (C4-05d, #160) into C4-05b: both memory changes kept",
    "changes": [
-    ".claude/rules/daten-datasets.md: paths added ['physical_ai_tools/physical_ai_server/test/test_daten_http_server_native.py']",
-    ".claude/rules/daten-datasets.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
-    ".claude/rules/native-engine.md: paths added ['native/tests/test_sidecar_lifecycle.py']",
-    ".claude/rules/native-engine.md: mentions added ['physical_ai_tools/physical_ai_server/physical_ai_server/daten/http_server.py', 'physical_ai_tools/physical_ai_server/physical_ai_server/daten/texts_de.py']",
-    ".claude/rules/native-engine.md: 0 line(s) removed or changed, 1 added or changed (see git diff)"
+    ".claude/rules/ci-guardrails.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+    ".claude/rules/native-engine.md: mentions added ['.github/scripts/record_fsm_smoke.py']",
+    ".claude/rules/native-engine.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+    ".claude/rules/recording-session.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+    ".claude/rules/rule-5-lerobot-pins.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+    ".claude/rules/rule-6-ci-cd-pipeline.md: mentions added ['native/engine/edubotics_robot/bootstrap.py', 'native/engine/edubotics_proc/spawn.py']",
+    ".claude/rules/rule-6-ci-cd-pipeline.md: 0 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-15",
+   "reason": "merge of main (917a52c0: #162, C4-05b) into B16: both memory changes kept",
+   "changes": [
+    ".claude/rules/ci-guardrails.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+    ".claude/rules/robot-activation-collision.md: mentions added ['native/firmware/core/collision.c', 'native/protocol/edubotics_boardproto/arm_spec_gen.py', 'native/protocol/arm_spec.py', 'robotis_ai_setup/tests/test_native_collision.py']",
+    ".claude/rules/robot-activation-collision.md: 0 line(s) removed or changed, 1 added or changed (see git diff)",
+    ".claude/rules/v1-studio-feetech.md: mentions added ['native/firmware/core/generated/bp_arm_spec.h', 'native/firmware/core/gravity.c', 'native/protocol/edubotics_boardproto/arm_spec_gen.py', 'native/protocol/render.py', 'robotis_ai_setup/tests/test_native_collision.py']",
+    ".claude/rules/v1-studio-feetech.md: 0 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-15",
+   "reason": "react-home-record: Hochladen is never adopted from a running task; the save name of a running recording reads push_to_hub from the status (useRosTopicSubscription.js joins the paths)",
+   "changes": [
+    ".claude/rules/react-home-record.md: paths added ['physical_ai_tools/physical_ai_manager/src/hooks/useRosTopicSubscription.js']",
+    ".claude/rules/react-home-record.md: 0 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-15",
+   "reason": "merge of main (dc2d22ff) into the Hochladen fix: both memory changes kept; #160's OPEN item folded into the FIXED entry",
+   "changes": [
+    ".claude/rules/react-home-record.md: paths added ['physical_ai_tools/physical_ai_manager/src/hooks/useRosTopicSubscription.js']",
+    ".claude/rules/react-home-record.md: 0 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-15",
+   "reason": "merge of main (917a52c0: #162, C4-05b) into the Hochladen fix: both memory changes kept",
+   "changes": [
+    ".claude/rules/react-home-record.md: paths added ['physical_ai_tools/physical_ai_manager/src/hooks/useRosTopicSubscription.js']",
+    ".claude/rules/react-home-record.md: 0 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-15",
+   "reason": "merge of main (57b49cf8: #163) into B16: both memory changes kept",
+   "changes": [
+    ".claude/rules/ci-guardrails.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+    ".claude/rules/robot-activation-collision.md: mentions added ['native/firmware/core/collision.c', 'native/protocol/edubotics_boardproto/arm_spec_gen.py', 'native/protocol/arm_spec.py', 'robotis_ai_setup/tests/test_native_collision.py']",
+    ".claude/rules/robot-activation-collision.md: 0 line(s) removed or changed, 1 added or changed (see git diff)",
+    ".claude/rules/v1-studio-feetech.md: mentions added ['native/firmware/core/generated/bp_arm_spec.h', 'native/firmware/core/gravity.c', 'native/protocol/edubotics_boardproto/arm_spec_gen.py', 'native/protocol/render.py', 'robotis_ai_setup/tests/test_native_collision.py']",
+    ".claude/rules/v1-studio-feetech.md: 0 line(s) removed or changed, 1 added or changed (see git diff)"
    ]
   },
   {
@@ -3449,50 +3568,6 @@
   },
   {
    "date": "2026-12-15",
-   "reason": "merge of C4-06 (c33c181c) into C4-05c: C4-06's tier bullets and rule file kept beside C4-05c's sidecar bullet",
-   "changes": [
-    ".claude/rules/daten-datasets.md: paths added ['physical_ai_tools/physical_ai_server/test/test_daten_http_server_native.py']",
-    ".claude/rules/daten-datasets.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
-    ".claude/rules/native-engine.md: paths added ['native/tests/test_sidecar_lifecycle.py']",
-    ".claude/rules/native-engine.md: mentions added ['physical_ai_tools/physical_ai_server/physical_ai_server/daten/http_server.py', 'physical_ai_tools/physical_ai_server/physical_ai_server/daten/texts_de.py']",
-    ".claude/rules/native-engine.md: 0 line(s) removed or changed, 1 added or changed (see git diff)"
-   ]
-  },
-  {
-   "date": "2026-12-15",
-   "reason": "C4-05c with C4-06: one read of the internal secret in __main__, handed to the boot and the Daten sidecar; one rule; the tier fail-closed; the sidecar's port may precede ready",
-   "changes": [
-    ".claude/rules/daten-datasets.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
-    ".claude/rules/native-engine.md: 2 line(s) removed or changed, 2 added or changed (see git diff)",
-    ".claude/rules/native-rosbridge-mjpeg.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
-   ]
-  },
-  {
-   "date": "2026-12-15",
-   "reason": "react-home-record: Hochladen is never adopted from a running task; the save name of a running recording reads push_to_hub from the status (useRosTopicSubscription.js joins the paths)",
-   "changes": [
-    ".claude/rules/react-home-record.md: paths added ['physical_ai_tools/physical_ai_manager/src/hooks/useRosTopicSubscription.js']",
-    ".claude/rules/react-home-record.md: 0 line(s) removed or changed, 1 added or changed (see git diff)"
-   ]
-  },
-  {
-   "date": "2026-12-15",
-   "reason": "merge of main (dc2d22ff) into the Hochladen fix: both memory changes kept; #160's OPEN item folded into the FIXED entry",
-   "changes": [
-    ".claude/rules/react-home-record.md: paths added ['physical_ai_tools/physical_ai_manager/src/hooks/useRosTopicSubscription.js']",
-    ".claude/rules/react-home-record.md: 0 line(s) removed or changed, 1 added or changed (see git diff)"
-   ]
-  },
-  {
-   "date": "2026-12-15",
-   "reason": "merge of main (917a52c0: #162, C4-05b) into the Hochladen fix: both memory changes kept",
-   "changes": [
-    ".claude/rules/react-home-record.md: paths added ['physical_ai_tools/physical_ai_manager/src/hooks/useRosTopicSubscription.js']",
-    ".claude/rules/react-home-record.md: 0 line(s) removed or changed, 1 added or changed (see git diff)"
-   ]
-  },
-  {
-   "date": "2026-12-15",
    "reason": "merge of main (57b49cf8: #163) into C4-06: both memory changes kept",
    "changes": [
     ".claude/rules/native-engine.md: 4 line(s) removed or changed, 4 added or changed (see git diff)",
@@ -3504,14 +3579,13 @@
   },
   {
    "date": "2026-12-15",
-   "reason": "merge of main (29052b46: #163, #164, #165) into C4-05c: both memory changes kept",
+   "reason": "merge of main (29052b46: #164, #165) into B16: both memory changes kept",
    "changes": [
-    ".claude/rules/daten-datasets.md: paths added ['physical_ai_tools/physical_ai_server/test/test_daten_http_server_native.py']",
-    ".claude/rules/daten-datasets.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
-    ".claude/rules/native-engine.md: paths added ['native/tests/test_sidecar_lifecycle.py']",
-    ".claude/rules/native-engine.md: mentions added ['physical_ai_tools/physical_ai_server/physical_ai_server/daten/http_server.py', 'physical_ai_tools/physical_ai_server/physical_ai_server/daten/texts_de.py']",
-    ".claude/rules/native-engine.md: 1 line(s) removed or changed, 2 added or changed (see git diff)",
-    ".claude/rules/native-rosbridge-mjpeg.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+    ".claude/rules/ci-guardrails.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+    ".claude/rules/robot-activation-collision.md: mentions added ['native/firmware/core/collision.c', 'native/protocol/edubotics_boardproto/arm_spec_gen.py', 'native/protocol/arm_spec.py', 'robotis_ai_setup/tests/test_native_collision.py']",
+    ".claude/rules/robot-activation-collision.md: 0 line(s) removed or changed, 1 added or changed (see git diff)",
+    ".claude/rules/v1-studio-feetech.md: mentions added ['native/firmware/core/generated/bp_arm_spec.h', 'native/firmware/core/gravity.c', 'native/protocol/edubotics_boardproto/arm_spec_gen.py', 'native/protocol/render.py', 'robotis_ai_setup/tests/test_native_collision.py']",
+    ".claude/rules/v1-studio-feetech.md: 0 line(s) removed or changed, 1 added or changed (see git diff)"
    ]
   },
   {
@@ -3558,6 +3632,93 @@
   },
   {
    "date": "2026-12-15",
+   "reason": "merge of main (fef8671f: #166) into B16: both memory changes kept",
+   "changes": [
+    ".claude/rules/ci-guardrails.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+    ".claude/rules/robot-activation-collision.md: mentions added ['native/firmware/core/collision.c', 'native/protocol/edubotics_boardproto/arm_spec_gen.py', 'native/protocol/arm_spec.py', 'robotis_ai_setup/tests/test_native_collision.py']",
+    ".claude/rules/robot-activation-collision.md: 0 line(s) removed or changed, 1 added or changed (see git diff)",
+    ".claude/rules/v1-studio-feetech.md: mentions added ['native/firmware/core/generated/bp_arm_spec.h', 'native/firmware/core/gravity.c', 'native/protocol/edubotics_boardproto/arm_spec_gen.py', 'native/protocol/render.py', 'robotis_ai_setup/tests/test_native_collision.py']",
+    ".claude/rules/v1-studio-feetech.md: 0 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "C4-05c: the Daten sidecar under the native robot tier (its supervisor, the native mode of http_server, the internal header, the exclusive listener on Windows) in native-engine.md and daten-datasets.md",
+   "changes": [
+    ".claude/rules/daten-datasets.md: paths added ['physical_ai_tools/physical_ai_server/test/test_daten_http_server_native.py']",
+    ".claude/rules/daten-datasets.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+    ".claude/rules/native-engine.md: paths added ['native/tests/test_sidecar_lifecycle.py']",
+    ".claude/rules/native-engine.md: mentions added ['physical_ai_tools/physical_ai_server/physical_ai_server/daten/http_server.py', 'physical_ai_tools/physical_ai_server/physical_ai_server/daten/texts_de.py']",
+    ".claude/rules/native-engine.md: 0 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "C4-05c: the Daten sidecar under the native robot tier; a start that raises is retried like a failed one",
+   "changes": [
+    ".claude/rules/native-engine.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "C4-05c fix round: without the internal header every method and malformed request line gets a 404, a doubled header is refused (Sidecar.admits); the secret refusal wording",
+   "changes": [
+    ".claude/rules/daten-datasets.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-15",
+   "reason": "C4-05c fix round: the tier takes only a well-formed secret and never logs it; the sidecar's parent watch (with Python's own SIGINT handler); one [FEHLER] per crash loop; the race guards",
+   "changes": [
+    ".claude/rules/daten-datasets.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+    ".claude/rules/native-engine.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-15",
+   "reason": "merge of main (917a52c0) into C4-05c: both memory changes kept",
+   "changes": [
+    ".claude/rules/daten-datasets.md: paths added ['physical_ai_tools/physical_ai_server/test/test_daten_http_server_native.py']",
+    ".claude/rules/daten-datasets.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+    ".claude/rules/native-engine.md: paths added ['native/tests/test_sidecar_lifecycle.py']",
+    ".claude/rules/native-engine.md: mentions added ['physical_ai_tools/physical_ai_server/physical_ai_server/daten/http_server.py', 'physical_ai_tools/physical_ai_server/physical_ai_server/daten/texts_de.py']",
+    ".claude/rules/native-engine.md: 0 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-15",
+   "reason": "merge of C4-06 (c33c181c) into C4-05c: C4-06's tier bullets and rule file kept beside C4-05c's sidecar bullet",
+   "changes": [
+    ".claude/rules/daten-datasets.md: paths added ['physical_ai_tools/physical_ai_server/test/test_daten_http_server_native.py']",
+    ".claude/rules/daten-datasets.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+    ".claude/rules/native-engine.md: paths added ['native/tests/test_sidecar_lifecycle.py']",
+    ".claude/rules/native-engine.md: mentions added ['physical_ai_tools/physical_ai_server/physical_ai_server/daten/http_server.py', 'physical_ai_tools/physical_ai_server/physical_ai_server/daten/texts_de.py']",
+    ".claude/rules/native-engine.md: 0 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-15",
+   "reason": "C4-05c with C4-06: one read of the internal secret in __main__, handed to the boot and the Daten sidecar; one rule; the tier fail-closed; the sidecar's port may precede ready",
+   "changes": [
+    ".claude/rules/daten-datasets.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+    ".claude/rules/native-engine.md: 2 line(s) removed or changed, 2 added or changed (see git diff)",
+    ".claude/rules/native-rosbridge-mjpeg.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-15",
+   "reason": "merge of main (29052b46: #163, #164, #165) into C4-05c: both memory changes kept",
+   "changes": [
+    ".claude/rules/daten-datasets.md: paths added ['physical_ai_tools/physical_ai_server/test/test_daten_http_server_native.py']",
+    ".claude/rules/daten-datasets.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+    ".claude/rules/native-engine.md: paths added ['native/tests/test_sidecar_lifecycle.py']",
+    ".claude/rules/native-engine.md: mentions added ['physical_ai_tools/physical_ai_server/physical_ai_server/daten/http_server.py', 'physical_ai_tools/physical_ai_server/physical_ai_server/daten/texts_de.py']",
+    ".claude/rules/native-engine.md: 1 line(s) removed or changed, 2 added or changed (see git diff)",
+    ".claude/rules/native-rosbridge-mjpeg.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-15",
    "reason": "merge of main (fef8671f: #166) into C4-05c: both memory changes kept",
    "changes": [
     ".claude/rules/daten-datasets.md: paths added ['physical_ai_tools/physical_ai_server/test/test_daten_http_server_native.py']",
@@ -3573,6 +3734,17 @@
    "reason": "C4-05c, the Windows proof leg: the sidecar's one-line refusal of a module it cannot load, its synchronous first start and its deadline wait",
    "changes": [
     ".claude/rules/native-engine.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-15",
+   "reason": "merge of main (c89a14b5: #167, C4-05c) into B16: both memory changes kept",
+   "changes": [
+    ".claude/rules/ci-guardrails.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+    ".claude/rules/robot-activation-collision.md: mentions added ['native/firmware/core/collision.c', 'native/protocol/edubotics_boardproto/arm_spec_gen.py', 'native/protocol/arm_spec.py', 'robotis_ai_setup/tests/test_native_collision.py']",
+    ".claude/rules/robot-activation-collision.md: 0 line(s) removed or changed, 1 added or changed (see git diff)",
+    ".claude/rules/v1-studio-feetech.md: mentions added ['native/firmware/core/generated/bp_arm_spec.h', 'native/firmware/core/gravity.c', 'native/protocol/edubotics_boardproto/arm_spec_gen.py', 'native/protocol/render.py', 'robotis_ai_setup/tests/test_native_collision.py']",
+    ".claude/rules/v1-studio-feetech.md: 0 line(s) removed or changed, 1 added or changed (see git diff)"
    ]
   }
  ]

@@ -10,9 +10,10 @@ the start (the rig arguments, the parameters) before anything is sent to the arm
 at once; a record that is still refused at the end is not written, its data is kept under
 `records/phase1/_refused/` (ignored by git — not a record; tell the build session) and the script says where.
 
-Two kinds of session: **the HAT** (sections 1–5: the `diag` firmware, B1, B3, S13c; spec B's B03) and
-**today's V1 on its plain adapter** (sections 6–14: RG-H1, B2, B7, B9, the VR checks, PULL-IN; and on today's
-WSL product X7 and the OMX's teleop lag; spec B's B02). The V1 scripts run today's driver code — its probe,
+Two kinds of session: **the HAT** (sections 1–5: the `diag` firmware, B1, B3, S13c; spec B's B03; and in phase 3
+section 15, B6 and X11 on the `bench` firmware, spec B's B16) and **today's V1 on its plain adapter** (sections
+6–14: RG-H1, B2, B7, B9, the VR checks, PULL-IN; and on today's WSL product X7 and the OMX's teleop lag; spec B's
+B02). The V1 scripts run today's driver code — its probe,
 its torque-on guards, its floor and tower checks, its read tick and its goal writes — extracted from the driver
 file and reused (`lib/driver_ast.py`, `lib/bench_arm.py`), so the bench behaves like the product; the one
 re-typed piece, one iteration of the driver's write loop, is held byte-equal to that loop by a test.
@@ -343,7 +344,74 @@ joint's tick and how many ticks it lies outside its window **before** the torque
 pull-in: an entry more than 4 ticks outside is the product risk, measured. No bar — tell the build session the result; changing
 the driver is your decision.
 
+## 15. B6 and X11 — the collision stop on the follower board (`b6_collision.py`, `b6_fit.py`)
+
+Phase 3 (spec B, B16): HAT (A) with the `bench` firmware built with the kernel and the collision stop (B09), the V1
+follower, for the soak the built leader on its own adapter; the wrist camera mounted if it exists (`--camera-mounted
+wrist:<model>`; B6 is repeated once it is). The camera tower is not mounted: the load-map poses are judged against the
+table, the arm itself and the servos' load only. Each run first checks that the board's ARM_SPEC is this checkout's.
+`--gate X11` records these runs as X11's re-run of B6 under the executor configuration that ships, re-run whenever that
+configuration changes; X11 itself is more (appendix proofs X11): 180 legs of every moving arm motion in seven classes
+(program contact and transit legs, jog moves, replays of recorded takes, manual home glides, activation home glides,
+sync glides) and a spring-gauge fingertip and pinch force at `Max_Torque_Limit` 800 for joints 2–3, which these tools do
+not drive. Records go to `native/bench/records/phase3/`.
+
+```
+python native/bench/b6_collision.py maps --bench --port COM5 --arm-serial V1-0001
+python native/bench/b6_fit.py native/bench/records/phase3/B6-<date>-1
+python native/bench/b6_collision.py contact --bench --port COM5 --arm-serial V1-0001
+python native/bench/b6_collision.py soak --bench --port COM5 --leader-port COM7 --arm-serial V1-0001
+python native/bench/b6_fit.py native/bench/records/phase3/B6-<maps> native/bench/records/phase3/B6-<soak> \
+    --contact native/bench/records/phase3/B6-<contact>
+```
+
+The order matters: until a fit exists the firmware judges with design values whose load sign and scale are guesses
+(`COLLISION_FIT_RECORD` None in `arm_spec.py`), so a wrong guess would trip the soak at rest. Maps first (the stop is
+not armed there), then the fit, then — with the fitted values in a new `bench` build — contact and soak.
+
+1. **maps** (about 25 minutes at `--poses 200`; picking the poses takes a minute or two): the arm glides between
+   seeded poses at three speeds and holds each pose for a second; nothing touches it. Every glide, the last one back
+   to HOME included, stays at least 30 mm above the table (the driver's box model), clear of the arm itself (the
+   product's box model, `workflow/arm_geometry.py`) and asks no joint for more than 60 % of its `Max_Torque_Limit` in
+   the board's model (the servo's overload protection acts above 80 %), and every held pose no more than 95 % of
+   that (the observation pose, at 479 of 480, is left out until the V1 mass update). The first glide, from where the
+   arm stands, must pass the same rules: otherwise the run refuses to start; bring the arm near HOME by hand. The
+   stop is not armed here (HOLD and MOVING without PROGRAM). The record holds every STATE (position, speed,
+   `Present_Load`, status) and every HEALTH (`Present_Current` beside it) and the residual of the board's current
+   model per joint, at rest and moving. A collision event here is a failure; a servo's protection bit (overload,
+   overcurrent, overheat) stops the run at once and torques the arm off (hold it: it falls), a failure too. Ctrl+C
+   or an error ends the run with a partial record.
+2. **The fit**: `b6_fit.py` reads the maps record (and later soak records too; a contact record is refused there) and,
+   leaving out every cycle with a missed reply or a status bit, fits each joint's a and d on the cycles at rest
+   (a only for joints 2–4, the ones with a gravity torque), then b and c on the moving ones, with ω0 the arm spec's,
+   `--omega0`, or `--scan-omega0`; every fifth block of 500 cycles is held out and judged on its own. It proposes
+   θ = max(k·σ at rest, floor) (defaults k 6, floor 100: 10 % of full scale) and fails a θ that does not clear, by
+   10 %, the largest run of 15 cycles at rest whose |residual| stays above it (what trips), on the fitted and on the
+   held-out cycles; it reports the two signs apart and the rest residual by the direction the joint last moved in
+   (stiction). It replays the proposal on the board's detector: never a trip on the maps and soak records, a trip in
+   every pressed trial of each `--contact` record. It prints the `arm_spec.py` block (with `COLLISION_FIT_RECORD`
+   naming the records) and writes its own record. Tell the build session; it moves the block
+   into `arm_spec.py` for a new `bench` build (the stop counts as signed only with your sign-off, after 3 and 4).
+3. **contact** (on the fitted build): the arm holds HOME in SETPOINT (the script adds SETPOINT to the stop's scope for
+   this run). At each of three points (the claw's tip, the forearm just before the wrist, the upper arm at its
+   middle), three times: press a spring gauge at right angles, slowly, until the arm stops; then type the gauge's
+   peak reading in newtons. The script records the force, the latency (from the first cycle of the run of candidates
+   that tripped to the trip, recomputed from the STATEs with the board's model) and the event's joints and residuals,
+   clears the latch and energises again. Proposed bars: at most 15 N at the claw's tip (the OMX baseline instead,
+   where it was measured the same way), a latency of at most 150 ms after the debounce. For the owner's decision on a
+   compliant reaction (lowering the tripped joint's `Torque_Limit` instead of holding it), the run must also measure
+   how long the arm takes to release the gauge after the trip and the gravity load the tripped joint holds then.
+4. **soak** (on the fitted build, `--minutes 30`): the script runs the arm link's own core with this script as the
+   engine and switches teleop on (PREPARE, the sync glide, TELEOP_ON). Teleoperate freely; let the arm touch nothing.
+   Every collision event is a false trip: counted, its joints and residuals recorded, teleop activated again (hold
+   the leader still then). Proposed bar: 0 false trips in 30 minutes. `--program-scope` adds PROGRAM to the scope
+   (X11's legs). A soak record can join the fit's input (its moving σ). Ctrl+C or an error ends the soak with a
+   partial record.
+5. **The fit again**, on the maps and soak records with the contact record as `--contact`: the proposal the owner
+   signs replays without a trip on everything collision-free and trips in every pressed trial.
+
 ## After the session
 
-Commit the records under `native/bench/records/phase1/`. Tell the build session which proposed bars
+Commit the records under `native/bench/records/phase1/` (phase 3's under `phase3/`). Tell the build session which
+proposed bars
 you approve, change or reject; it writes the sign-off files from your message, quoted verbatim.

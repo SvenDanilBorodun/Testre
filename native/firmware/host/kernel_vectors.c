@@ -16,6 +16,8 @@
  *   kernel_vectors generator         <vectors/executor/generator.json>   (a build without BP_TRACKER)
  *   kernel_vectors tracker           <vectors/executor/tracker.json>     (a BP_TRACKER build)
  *   kernel_vectors sync_read_live    <vectors/guards/fbus.json>          busio's live SYNC_READ vs the driver
+ *   kernel_vectors gravity           <vectors/collision/gravity.json>    the float32 gravity port (B16)
+ *   kernel_vectors collision         <vectors/collision/detector.json>   the collision detector (B16)
  *   kernel_vectors closed_loop <seed> <sequences> <frames>   the closed-loop fuzz at full size (2 000)
  *   kernel_vectors info                                       char signedness, sizeof(long), tracker, mutant
  *
@@ -26,6 +28,10 @@
  * regenerated here from the same splitmix64 stream the reference draws (gen_kernel_vectors.py), every
  * draw in the same order. Everything is static (kv_ prefix), so the ESP32 runner can include this file
  * beside guard_vectors.c with `#define main kernel_vectors_host_main`, as it does that one.
+ * The collision stop's two families (B16) are float32 models: gravity's torques (nN·m) and the detector's
+ * residuals (10⁻³ load units) are compared within a tolerance and their worst deviation printed as
+ * "<family> max_err=<n>"; the hash covers only what is exact — each pose's verdict (the gravity file's hash), and
+ * the detector's candidate, trip and overload masks (the detector file's hash), the scope rows checked one by one.
  */
 #include <inttypes.h>
 #include <limits.h>
@@ -34,11 +40,13 @@
 #include <string.h>
 
 #include "busio.h"
+#include "collision.h"
 #include "executor.h"
 #include "generated/bp_arm_spec.h"
 #include "generated/bp_codes.h"
 #include "generated/bp_msgs.h"
 #include "generator.h"
+#include "gravity.h"
 #include "tracker.h"
 #include "watchdog.h"
 
@@ -959,6 +967,150 @@ static int kv_run_sync_read_live(const char *text)
     return kv_end("sync_read_live");
 }
 
+/* ── the collision stop (B16): the gravity model within its tolerance, the detector's decisions exactly ── */
+#define KV_TAU_TOL_NNM 100000    /* 1·10⁻⁴ N·m: appendix protocol §7.4's tolerance of the float32 port */
+/* What that tolerance allows joint j's residual, in 10⁻³ load units: |a_j| × 1·10⁻⁴ N·m, plus 1 for float32's
+ * rounding of a prediction below 2 000 load units (0.12) and the file's own rounding (0.5). */
+#define KV_RESIDUAL_TOL_MILLI(a) (((a) < 0 ? -(double)(a) : (double)(a)) * (double)KV_TAU_TOL_NNM * 1e-6 + 1.0)
+#define KV_MODELS 8
+static int64_t kv_worst;
+
+static int kv_gravity_row(const int64_t *r, int n, unsigned long index, void *ctx)
+{
+    float q[BP_GRAVITY_N], tau[BP_GRAVITY_N];
+    int j, bad = 0;
+    (void)ctx;
+    if (n != 2 * BP_GRAVITY_N) return 1;
+    for (j = 0; j < BP_GRAVITY_N; j++) q[j] = (float)((double)r[j] / 1e6);
+    bp_gravity_tau(q, tau);
+    for (j = 0; j < BP_GRAVITY_N; j++) {
+        double diff = (double)tau[j] * 1e9 - (double)r[BP_GRAVITY_N + j];
+        int64_t err = (int64_t)(diff < 0 ? -diff : diff);
+        if (err > kv_worst) kv_worst = err;
+        if (err > KV_TAU_TOL_NNM) bad = 1;
+    }
+    kv_cases++;
+    kv_mix((uint32_t)bad);
+    if (bad) kv_report("gravity", index, "a torque more than 1e-4 N m from the driver's");
+    return 0;
+}
+
+static int kv_run_gravity(const char *text)
+{
+    uint32_t want;
+    kv_begin();
+    kv_worst = 0;
+    if (kv_rows(text, "poses", kv_gravity_row, NULL) < 0) {
+        fprintf(stderr, "gravity: unreadable vector file\n");
+        return 2;
+    }
+    if (!kv_get_hex(text, "hash", &want)) {
+        fprintf(stderr, "gravity: no hash in the file\n");
+        return 2;
+    }
+    if (want != kv_hash) kv_report("gravity", 0, "the verdicts' hash differs from the file's");
+    printf("gravity max_err=%" PRId64 "\n", kv_worst);
+    return kv_end("gravity");
+}
+
+typedef struct {
+    bp_collision_model_t models[KV_MODELS];
+    int n_models;
+    bp_collision_t det;
+    int64_t seq;
+} kv_collision_t;
+
+static int kv_model_row(const int64_t *r, int n, unsigned long index, void *vctx)
+{
+    kv_collision_t *x = vctx;
+    bp_collision_model_t *m;
+    int j;
+    if (n != 1 + 6 * BP_COLLISION_N || r[0] != (int64_t)index || x->n_models >= KV_MODELS) return 1;
+    m = &x->models[x->n_models++];
+    for (j = 0; j < BP_COLLISION_N; j++) {
+        m->a[j] = (float)((double)r[1 + j] / 1e6);
+        m->b[j] = (float)((double)r[1 + BP_COLLISION_N + j] / 1e6);
+        m->c[j] = (float)((double)r[1 + 2 * BP_COLLISION_N + j] / 1e6);
+        m->d[j] = (float)((double)r[1 + 3 * BP_COLLISION_N + j] / 1e6);
+        m->theta[j] = (float)((double)r[1 + 4 * BP_COLLISION_N + j] / 1e6);
+        m->omega0_steps[j] = (int32_t)r[1 + 5 * BP_COLLISION_N + j];
+    }
+    return 0;
+}
+
+static int kv_cycle_row(const int64_t *r, int n, unsigned long index, void *vctx)
+{
+    kv_collision_t *x = vctx;
+    int32_t pos[KV_N], vel[KV_N], load[KV_N];
+    uint8_t status[KV_N];
+    bp_collision_out_t out;
+    int j, bad = 0;
+    if (n != 4 + 4 * KV_N + 3 + BP_COLLISION_N || r[1] < 0 || r[1] >= x->n_models) return 1;
+    if (index == 0 || r[0] != x->seq) bp_collision_reset(&x->det);
+    x->seq = r[0];
+    for (j = 0; j < KV_N; j++) {
+        pos[j] = (int32_t)r[4 + j];
+        vel[j] = (int32_t)r[4 + KV_N + j];
+        load[j] = (int32_t)r[4 + 2 * KV_N + j];
+        status[j] = (uint8_t)r[4 + 3 * KV_N + j];
+    }
+    bp_collision_step(&x->det, &x->models[r[1]], pos, vel, load, status, (uint8_t)r[2], (uint8_t)r[3], &out);
+    kv_cases++;
+    kv_mix(out.candidate);
+    kv_mix(out.trip);
+    kv_mix(out.overload);
+    if (out.candidate != r[4 + 4 * KV_N] || out.trip != r[5 + 4 * KV_N] || out.overload != r[6 + 4 * KV_N]) bad = 1;
+    for (j = 0; j < BP_COLLISION_N; j++) {
+        double diff = (double)out.residual[j] * 1000.0 - (double)r[7 + 4 * KV_N + j];
+        double err = diff < 0 ? -diff : diff;
+        if ((int64_t)err > kv_worst) kv_worst = (int64_t)err;
+        if (err > KV_RESIDUAL_TOL_MILLI(x->models[r[1]].a[j])) bad = 1;
+    }
+    if (bad) kv_report("collision", index, "a decision or a residual differs from the reference");
+    return 0;
+}
+
+static int kv_scope_row(const int64_t *r, int n, unsigned long index, void *ctx)
+{
+    int got;
+    (void)ctx;
+    if (n != 3) return 1;
+    got = bp_collision_in_scope((uint8_t)r[0], (uint8_t)r[1]);
+    kv_cases++;
+    kv_mix((uint32_t)got);
+    if (got != r[2]) kv_report("collision", index, "the scope differs from the reference");
+    return 0;
+}
+
+static int kv_run_collision(const char *text)
+{
+    static kv_collision_t x;
+    uint32_t decisions;
+    memset(&x, 0, sizeof x);
+    kv_begin();
+    kv_worst = 0;
+    if (kv_rows(text, "models", kv_model_row, &x) < 0 || kv_rows(text, "cycles", kv_cycle_row, &x) < 0) {
+        fprintf(stderr, "collision: unreadable vector file\n");
+        return 2;
+    }
+    decisions = kv_hash; /* the file's hash covers the cycles' decisions */
+    if (kv_rows(text, "scope", kv_scope_row, NULL) < 0) {
+        fprintf(stderr, "collision: unreadable scope table\n");
+        return 2;
+    }
+    {
+        uint32_t want;
+        if (!kv_get_hex(text, "hash", &want)) {
+            fprintf(stderr, "collision: no hash in the file\n");
+            return 2;
+        }
+        if (want != decisions) kv_report("collision", 0, "the decisions' hash differs from the file's");
+    }
+    printf("collision max_err=%" PRId64 "\n", kv_worst);
+    kv_hash = decisions;
+    return kv_end("collision");
+}
+
 static int kv_run_info(void)
 {
 #ifdef BP_MUTANT
@@ -984,6 +1136,8 @@ static int run_kernel_family(const char *family, const char *text)
     if (strcmp(family, "read_fail") == 0) return kv_run_read_fail(text);
     if (strcmp(family, "sync_read_live") == 0) return kv_run_sync_read_live(text);
     if (strcmp(family, "setpoint_validate") == 0) return kv_run_setpoint_validate(text);
+    if (strcmp(family, "gravity") == 0) return kv_run_gravity(text);
+    if (strcmp(family, "collision") == 0) return kv_run_collision(text);
 #if KV_TRACKER
     if (strcmp(family, "tracker") == 0) return kv_run_tracker(text);
 #else

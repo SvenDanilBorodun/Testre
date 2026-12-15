@@ -18,6 +18,7 @@ Outputs (each with a "GENERATED — do not edit" notice):
   native/protocol/edubotics_boardproto/arm_spec_gen.py              the arm spec for the app (B07a)
   native/protocol/vectors/guards/*.json                             the guard vectors (gen_guard_vectors.py)
   native/protocol/vectors/executor/*.json                           the kernel vectors (gen_kernel_vectors.py, B08)
+  native/protocol/vectors/collision/*.json                          the collision stop's (gen_collision_vectors.py, B16)
 
 The arm spec comes from ``arm_spec.py`` and the guard vectors from today's driver through
 ``vectors/gen_guard_vectors.py``; ``render_all`` keeps returning the protocol's own artefacts and
@@ -35,6 +36,7 @@ import copy
 import hashlib
 import importlib.util
 import json
+import math
 import os
 import struct
 import subprocess
@@ -1947,6 +1949,60 @@ def validate_kernel_spec(a):
     if not ok:
         raise ValueError(f"isqrt32_ok: the tracker's largest radicand {worst} is not below 2^31 "
                          "(the firmware's 32-bit square root would be wrong for these limits)")
+    validate_collision_spec(a)
+
+
+COLLISION_SCOPE_NAMES = ("teleop", "setpoint", "program")
+
+
+def speed_steps(rad_s, a, name):
+    """``⌊rad_s / RAD_PER_TICK⌋``: for an integer speed v (steps/s), |v|·RAD_PER_TICK ≤ rad_s ⇔ |v| ≤ it and
+    |v|·RAD_PER_TICK > rad_s ⇔ |v| > it. Refused where the quotient lies too close to an integer to floor it
+    safely in float64."""
+    x = rad_s / a.RAD_PER_TICK
+    if abs(x - round(x)) < 1e-6 and round(x) != 0:
+        raise ValueError(f"{name} = {rad_s} rad/s lies on a whole number of steps/s; choose another value")
+    return math.floor(x)
+
+
+def validate_collision_spec(a):
+    """The collision stop's constants (B16; appendix protocol §7.4) the C core relies on."""
+    n = a.COLLISION_JOINTS
+    if n != len(a.SERVO_IDS) - 1:
+        raise ValueError("the collision stop judges every joint but the claw, the last servo")
+    for name in ("COLLISION_A", "COLLISION_B", "COLLISION_C", "COLLISION_D", "COLLISION_THETA",
+                 "COLLISION_OMEGA0_RAD_S"):
+        values = getattr(a, name)
+        if len(values) != n or not all(isinstance(v, float) and math.isfinite(v) for v in values):
+            raise ValueError(f"arm_spec.{name}: one finite float per joint 1–{n}")
+    if any(t <= 0.0 for t in a.COLLISION_THETA) or any(w < 0.0 for w in a.COLLISION_OMEGA0_RAD_S):
+        raise ValueError("θ is positive and ω0 is not negative")
+    scope = tuple(a.COLLISION_SCOPE_COMPILED)
+    if "teleop" not in scope or len(set(scope)) != len(scope) or set(scope) - set(COLLISION_SCOPE_NAMES):
+        raise ValueError("the compiled collision scope holds 'teleop' and may add 'setpoint', 'program' (§7.4)")
+    if not 0.0 < a.COLLISION_VELOCITY_GATE_RAD_S or not 1 <= a.COLLISION_DEBOUNCE_CYCLES <= 255:
+        raise ValueError("the collision gate and debounce")
+    if not 0 <= a.COLLISION_STALE_CYCLES <= 254:
+        raise ValueError("COLLISION_STALE_CYCLES: 0–254 (a joint's age saturates at 255, never seen)")
+    rest_us = _us(a.COLLISION_TAIL_REST_S, "COLLISION_TAIL_REST_S")
+    if rest_us <= a.COLLISION_DEBOUNCE_CYCLES * 1_000_000 // a.LOOP_HZ:
+        raise ValueError("COLLISION_TAIL_REST_S outlasts the debounce: a count that starts at rest must complete")
+    if _us(a.COLLISION_TAIL_MAX_S, "COLLISION_TAIL_MAX_S") < rest_us:
+        raise ValueError("COLLISION_TAIL_MAX_S is at least COLLISION_TAIL_REST_S")
+    if a.COLLISION_RELAX_SENDS < 1 or a.COLLISION_RELAX_RESEND_EVERY_S <= 0.0:
+        raise ValueError("the relax sends")
+    if a.COLLISION_FIT_RECORD is not None and not isinstance(a.COLLISION_FIT_RECORD, str):
+        raise ValueError("COLLISION_FIT_RECORD names a bench record id or is None")
+    for name in ("GRAVITY_JOINT_XYZ", "GRAVITY_JOINT_RPY", "GRAVITY_JOINT_AXES", "GRAVITY_FIXED_ROT"):
+        if len(getattr(a, name)) != n:
+            raise ValueError(f"arm_spec.{name}: one entry per joint 1–{n}")
+    if sorted(f for f, _m, _c in a.GRAVITY_LINK_MASSES) != list(range(1, n + 1)):
+        raise ValueError("arm_spec.GRAVITY_LINK_MASSES: one mass per frame 1–5")
+    speed_steps(a.COLLISION_VELOCITY_GATE_RAD_S, a, "COLLISION_VELOCITY_GATE_RAD_S")
+    for w in a.COLLISION_OMEGA0_RAD_S:
+        speed_steps(w, a, "COLLISION_OMEGA0_RAD_S")
+    _us(a.COLLISION_SETTLE_WINDOW_S, "COLLISION_SETTLE_WINDOW_S")
+    _us(a.COLLISION_RELAX_RESEND_EVERY_S, "COLLISION_RELAX_RESEND_EVERY_S")
 
 
 def _for_arm_spec(header):
@@ -2072,8 +2128,66 @@ def render_arm_spec_h(a):
         define(f"BP_{name}", getattr(a, name))
     define("BP_TRACKER_SCALE_PCT_MIN", a.TRACKER_SCALE_PCT_RANGE[0])
     define("BP_TRACKER_SCALE_PCT_MAX", a.TRACKER_SCALE_PCT_RANGE[1])
+    out.append("\n/* the collision stop (B16; appendix protocol §7.4). The detector's constants and the per-joint\n"
+               " * model of joints 1–5 (float32 literals; its B6 record: "
+               f"{a.COLLISION_FIT_RECORD or 'none, design values'}). Scope: TELEOP always, plus CONFIG key 1's\n"
+               " * bits compiled in.\n"
+               " * Speeds compare as integers: |ω| ≤ g ⇔ |vel| ≤ ⌊g / RAD_PER_TICK⌋. */\n")
+    scope_bits = load()["bits"]["collision_scope"]
+    compiled_add = sum(1 << scope_bits[name] for name in a.COLLISION_SCOPE_COMPILED if name != "teleop")
+    define("BP_COLLISION_JOINTS", a.COLLISION_JOINTS)
+    define("BP_COLLISION_FITTED", 0 if a.COLLISION_FIT_RECORD is None else 1,
+           "a production build refuses 0 (collision.c): the model must be a B6 record's")
+    define("BP_COLLISION_SCOPE_COMPILED_ADD", f"0x{compiled_add:X}u",
+           "COLLISION_SCOPE_COMPILED " + " ".join(a.COLLISION_SCOPE_COMPILED))
+    define("BP_COLLISION_GATE_STEPS", speed_steps(a.COLLISION_VELOCITY_GATE_RAD_S, a, "gate"),
+           f"{a.COLLISION_VELOCITY_GATE_RAD_S} rad/s")
+    define("BP_COLLISION_DEBOUNCE_CYCLES", a.COLLISION_DEBOUNCE_CYCLES)
+    define("BP_COLLISION_STALE_CYCLES", a.COLLISION_STALE_CYCLES,
+           "a position at most this many cycles old feeds the model; more missed in a row restart a count")
+    define("BP_COLLISION_TAIL_REST_US", _us(a.COLLISION_TAIL_REST_S, "COLLISION_TAIL_REST_S"),
+           "a path's end is judged until the arm has rested this long")
+    define("BP_COLLISION_TAIL_MAX_US", _us(a.COLLISION_TAIL_MAX_S, "COLLISION_TAIL_MAX_S"),
+           "and at most this long after its last point")
+    define("BP_COLLISION_SETTLE_US", _us(a.COLLISION_SETTLE_WINDOW_S, "COLLISION_SETTLE_WINDOW_S"))
+    define("BP_COLLISION_RELAX_EVERY_US", _us(a.COLLISION_RELAX_RESEND_EVERY_S, "COLLISION_RELAX_RESEND_EVERY_S"))
+    define("BP_COLLISION_RELAX_SENDS", a.COLLISION_RELAX_SENDS)
+    for name in ("A", "B", "C", "D", "THETA"):
+        define(f"BP_COLLISION_{name}_INIT", _c_floats(getattr(a, f"COLLISION_{name}")))
+    define("BP_COLLISION_OMEGA0_STEPS_INIT", _c_init(speed_steps(w, a, "omega0") for w in a.COLLISION_OMEGA0_RAD_S))
+    define("BP_RAD_PER_TICK_F", _c_float(a.RAD_PER_TICK))
+    out.append("\n/* the gravity model: the driver geometry's chain and link masses (arm_spec.py reads them from its\n"
+               " * source), the fixed rotations as arm_spec computes them, the joint axes normalised */\n")
+    define("BP_GRAVITY_M_S2", _c_float(a.GRAVITY_M_S2))
+    define("BP_GRAVITY_JOINT_XYZ_INIT", "{" + ", ".join(_c_floats(v) for v in a.GRAVITY_JOINT_XYZ) + "}")
+    define("BP_GRAVITY_FIXED_ROT_INIT",
+           "{" + ", ".join("{" + ", ".join(_c_floats(row) for row in m) + "}" for m in a.GRAVITY_FIXED_ROT) + "}")
+    define("BP_GRAVITY_JOINT_AXES_INIT", "{" + ", ".join(_c_floats(_unit(v)) for v in a.GRAVITY_JOINT_AXES) + "}")
+    define("BP_GRAVITY_TORQUE_AXIS_INIT", _c_floats(_unit(a.GRAVITY_TORQUE_AXIS)))
+    masses = sorted(a.GRAVITY_LINK_MASSES)
+    define("BP_GRAVITY_MASS_FRAME_INIT", _c_init(f for f, _m, _c in masses))
+    define("BP_GRAVITY_MASS_KG_INIT", _c_floats(m for _f, m, _c in masses))
+    define("BP_GRAVITY_MASS_COM_INIT", "{" + ", ".join(_c_floats(c) for _f, _m, c in masses) + "}")
     out.append("\n#endif /* BP_ARM_SPEC_H */\n")
     return "".join(out)
+
+
+def _c_float(value):
+    """A float32 C literal of a float64 value: its shortest round-trip decimal, rounded to float by the compiler."""
+    value = float(value)
+    if not math.isfinite(value):
+        raise ValueError(f"{value} is not a finite float")
+    return repr(value) + "f"
+
+
+def _c_floats(values):
+    return "{" + ", ".join(_c_float(v) for v in values) + "}"
+
+
+def _unit(axis):
+    """An axis normalised the way the driver's ``_axis_rot`` does it (float64)."""
+    norm = math.sqrt(sum(float(v) ** 2 for v in axis))
+    return tuple(float(v) / norm for v in axis)
 
 
 def _arm_literal(value):
@@ -2143,8 +2257,15 @@ def _kernel_vectors():
     return gen_kernel_vectors
 
 
-# A child interpreter that renders the kernel vectors from a fresh ``arm_spec_gen.py`` text (stdin), put
-# in place of the package's module before any reference imports it (FW-8).
+def _collision_vectors():
+    """The collision stop's vector generator (``vectors/gen_collision_vectors.py``, B16), imported on first use."""
+    _kernel_vectors()
+    import gen_collision_vectors  # noqa: PLC0415
+    return gen_collision_vectors
+
+
+# A child interpreter that renders the kernel and collision vectors from a fresh ``arm_spec_gen.py`` text
+# (stdin), put in place of the package's module before any reference imports it (FW-8).
 _KERNEL_VECTORS_CHILD = r"""
 import json, sys, types
 protocol, vectors, fast = sys.argv[1], sys.argv[2], sys.argv[3] == "1"
@@ -2155,8 +2276,8 @@ module.__file__ = "<arm_spec_gen.py as render.py renders it>"
 exec(compile(sys.stdin.read(), module.__file__, "exec"), module.__dict__)
 sys.modules[module.__name__] = module
 edubotics_boardproto.arm_spec_gen = module
-import gen_kernel_vectors
-json.dump(gen_kernel_vectors.render_all(fast=fast), sys.stdout)
+import gen_collision_vectors, gen_kernel_vectors
+json.dump({**gen_kernel_vectors.render_all(fast=fast), **gen_collision_vectors.render_all()}, sys.stdout)
 """
 
 
@@ -2171,8 +2292,8 @@ def _kernel_vectors_from(arm_spec_gen_text, fast):
 
 
 def generated_files(fast=True):
-    """Every generated file beside the protocol codec: the arm spec, the guard vectors and the kernel
-    vectors, in ONE pass (FW-8): the kernel vectors are computed by the references from the
+    """Every generated file beside the protocol codec: the arm spec, the guard vectors and the kernel and
+    collision vectors, in ONE pass (FW-8): the kernel vectors are computed by the references from the
     ``arm_spec_gen.py`` this run renders — in process while the file on disk already holds it, else in a
     child interpreter that is handed the new text. ``fast`` reuses a fuzz block's stored hash while its
     parameters and the arm spec's values are unchanged (``gen_kernel_vectors.render_all``)."""
@@ -2180,6 +2301,7 @@ def generated_files(fast=True):
     out.update(_guard_vectors().render_all())
     if _read(OUT_ARM_SPEC_PY) == out[OUT_ARM_SPEC_PY]:
         out.update(_kernel_vectors().render_all(fast=fast))
+        out.update(_collision_vectors().render_all())
     else:
         out.update(_kernel_vectors_from(out[OUT_ARM_SPEC_PY], fast))
     return out

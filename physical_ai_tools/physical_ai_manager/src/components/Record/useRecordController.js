@@ -551,30 +551,36 @@ export default function useRecordController({ isActive = true } = {}) {
     return { ...e, text: RECORD_COPY.estimate(e.totalS, Number(formRaw.numEpisodes) || 0) };
   }, [formRaw]);
 
+  // While a recording runs, the save name is THAT session's, from the status on
+  // every tick (a session started in another tab, by another student or before a
+  // reload included): its task name, its visibility, whether it uploads
+  // (`task_info.push_to_hub`: the starter's switch, off once the recorder found
+  // no usable token) and its account only when it is the signed-in student's own
+  // (`taskStatus.userId`, '' otherwise, shown as „…"). Otherwise it is the form,
+  // the student's next Start, which only the student's own task ever writes.
+  const recordRunning = !!status.running && status.taskType === 'record';
+  const named = recordRunning
+    ? { taskName: status.taskName, userId: status.userId, privateMode: status.privateMode }
+    : formRaw;
   const repoPreview = useMemo(() => {
-    const safe = safeTaskName(formRaw.taskName);
-    return safe
-      ? datasetRepoId(formRaw.userId, status.robotType, formRaw.taskName)
-      : `${safeUserId(formRaw.userId)}/${status.robotType}_…`;
-  }, [formRaw.taskName, formRaw.userId, status.robotType]);
+    const repo = safeTaskName(named.taskName)
+      ? datasetRepoId(named.userId, status.robotType, named.taskName)
+      : `${safeUserId(named.userId)}/${status.robotType}_…`;
+    return recordRunning && !named.userId ? `…${repo.slice(repo.indexOf('/'))}` : repo;
+  }, [recordRunning, named.taskName, named.userId, status.robotType]);
   // Round 6 (F4): the robot said this session runs WITHOUT upload (no usable
   // token); the save name says so, and why, for the rest of the session.
   const sessionUploadOff = !!(session?.active && session.uploadOff);
-  // While a recording runs, whether it uploads is the robot's decision for THAT
-  // session, on every tick (`task_info.push_to_hub`: the starter's switch, off
-  // once the recorder found no usable token) — a session started in another
-  // tab or before a reload included. Otherwise it is the form's switch, the
-  // student's choice for the next Start, which no tick writes.
-  const recordRunning = !!status.running && status.taskType === 'record';
   const uploads = recordRunning ? status.pushToHub === true : !!formRaw.pushToHub;
+  const namedPrivate = named.privateMode;
   const saveName = useMemo(() => {
     const local = !uploads || sessionUploadOff;
-    const isPublic = !local && formRaw.privateMode === false;
+    const isPublic = !local && namedPrivate === false;
     let text = isPublic ? RECORD_COPY.save.public : RECORD_COPY.save.private;
     if (sessionUploadOff) text = RECORD_COPY.save.uploadOff;
     else if (local) text = RECORD_COPY.save.local;
     return { text, repoId: repoPreview, public: isPublic, local };
-  }, [uploads, formRaw.privateMode, repoPreview, sessionUploadOff]);
+  }, [uploads, namedPrivate, repoPreview, sessionUploadOff]);
 
   // --- navigation / finish actions ---------------------------------------------------
   const dismissFinish = useCallback(() => {

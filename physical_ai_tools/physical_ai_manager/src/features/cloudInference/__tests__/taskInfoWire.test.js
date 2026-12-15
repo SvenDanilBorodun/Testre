@@ -6,7 +6,8 @@
 // taskInfoWire (D28, R-5): the cloud start's TaskInfo is the page's own form,
 // mapped EXACTLY like useRosServiceCaller.sendRecordCommand maps it, with four
 // overrides. The robot echoes it on /task/status while the run lasts and
-// useRosTopicSubscription adopts the echo into `tasks.taskInfo`: the Aufnahme
+// useRosTopicSubscription adopts the echo into `tasks.taskInfo` (the student's
+// own start: its user_id is the signed-in account, E2E-08's gate): the Aufnahme
 // form then differs only in what the overrides changed (policyPath, fps,
 // recordInferenceMode) — never in the student's own fields.
 //
@@ -24,6 +25,7 @@ import tasksReducer, { setTaskInfo } from '../../tasks/taskSlice';
 import { selectRecordForm } from '../../tasks/recordSelectors';
 import realStore from '../../../store/store';
 import { moveToPage } from '../../ui/uiSlice';
+import { setHfUsername } from '../../auth/authSlice';
 import { signedOut } from '../../session/sessionActions';
 
 let mockState;
@@ -149,6 +151,9 @@ describe('R-5: the status echo changes only the overridden fields of the form', 
     const before = selectRecordForm({ tasks: state });
 
     realStore.dispatch(signedOut());
+    // The student's own run: the start carries the form's Benutzer-ID, the
+    // signed-in account (only such a task is adopted into the form).
+    realStore.dispatch(setHfUsername(form.userId));
     realStore.dispatch(moveToPage(PageType.INFERENCE));
     mockState = { ros: { rosbridgeUrl: 'ws://localhost/rosbridge' } };
     const { result } = renderHook(() => useRosTopicSubscription());
@@ -174,5 +179,6 @@ describe('R-5: the status echo changes only the overridden fields of the form', 
     expect(state.taskInfo.policyPath).toBe('EduBotics-Solutions/m');
     expect(state.taskInfo.recordInferenceMode).toBe(false);
     expect(after.fps).toBe(30);
+    realStore.dispatch(signedOut());
   });
 });

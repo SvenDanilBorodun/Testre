@@ -53,6 +53,11 @@ export const selectRecordStatus = stable((state) => {
     resetTime: st.resetTime,
     fps: st.fps,
     pushToHub: st.pushToHub,
+    // The running session's name, its owner (only the signed-in student's own,
+    // else '') and visibility: the save name while a recording runs.
+    taskName: st.taskName,
+    userId: st.userId,
+    privateMode: st.privateMode,
     topicReceived: st.topicReceived,
     capabilities: st.capabilities,
     robotProfile: st.robotProfile,

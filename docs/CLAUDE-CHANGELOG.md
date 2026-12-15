@@ -6,6 +6,12 @@ For future sessions: do not stack new dated release narratives into `CLAUDE.md` 
 
 ## Dated stories (post-rewrite, newest-first)
 
+### 2026-12-15, release 2.41.13 (maintenance, `release/2.41`): the Aufnahme form is the student's (port of `main`'s E2E-08 fix)
+
+- **Why.** The node keeps `task_info` for the life of a task, so a `/task/status` tick still carries a task another student started (a Pi shared by a class, a PC handed over); `useRosTopicSubscription` copied its name, plan, fps and episodes into THIS student's form, while only the Benutzer-ID and the visibility were gated on the identity.
+- **What.** One gate: the whole adopt runs only when the task names the signed-in student (`robotNamesMe`) and is a real task (D8). Another student's running recording is shown from the status (`taskStatus.privateMode` new; `selectRecordStatus` carries `taskName`, `userId`, `privateMode`; the save name „…/<robot>_<task>" for another student's session). StudentApp's first-load rejoin reads `taskStatus.taskType`. `pushToHub` stays adopted for nobody (the Hochladen port above).
+- **Port.** `main`'s diff applies unchanged. Red, green: `taskAdoptGate.test.jsx` + `rejoinRunningTask.test.jsx` with this branch's old hook, controller, selectors, slice and StudentApp: 6 of 10 red; with the port 10 of 10. The whole suite: 368 files, 6275 passed + 2 expected fail; eslint clean. Residual: two students sharing one Hugging Face account still adopt each other's task (`robotNamesMe` compares that account).
+
 ### 2026-12-15, release 2.41.13 (maintenance, `release/2.41`): a task's limit is the recorder's own (port of `main`'s C4-05d, #160)
 
 - **Why.** A Cloud-Inferenz start without an instruction sends `task_instruction: []` (`taskInfoWire.js` drops a blank one), so `DataManager._single_task` is False and `_init_task_limits` gave the task "no limit" by writing `1_000_000` into the uint16 `num_episodes` and `episode_time_s` of the page's own TaskInfo; `get_current_record_status` published that live object, the wire cut it to 16960, and the page adopted it into the Aufnahme form. The owner decided on 2026-12-14 (on `main`: `docs/decisions/D-20261214-c4-05d-clamp-now.md`): keep "no limit" inside `DataManager` and publish the TaskInfo the page sent. The end-to-end review (E2E-19, 2026-12-15) confirmed the port is needed on the fleet: even a gate that adopts only the student's own task would adopt the 16960, because the start carries the student's own `user_id`.

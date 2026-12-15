@@ -6,6 +6,10 @@ For future sessions: do not stack new dated release narratives into `CLAUDE.md` 
 
 ## Dated stories (post-rewrite, newest-first)
 
+### 2026-12-15, release 2.41.13 (maintenance, `release/2.41`): what it is
+
+**What 2.41.13 is** (owner, 2026-12-15: the end-to-end review fixes released; the public Aufnahme default stays): 2.41.12 plus five ports from `main`, each its own commit with its tests and red/green on this branch (the stories below): the „Hochladen" fix (b2693c5d), the Daten player fixes (#158), the Daten cleaner fix (#166), C4-05d (a task's limit is the recorder's own), and the one identity gate for adopting a running task (E2E-08); plus the classroom safety page in the kit guide. The four version sites read 2.41.13 (`release.yml::version-preflight`'s tag and literal check passes for `v2.41.13`, simulated with the step's own script). Not in it: the private default (owner decision 2026-12-15, kept public), F3 (after BC-1). The tag and W6 are the owner's.
+
 ### 2026-12-15, release 2.41.13 (maintenance, `release/2.41`): the classroom safety rules in the kit guide (E2E-13, port of `main`'s P14a)
 
 - **What.** `tools/classroom_kit_README.md` gains „Sicherheit im Unterricht“ before the build steps (hands and faces out of the arm's reach while a program, a replay, a recording or „In der Cloud“ runs; the 12-V supply within the teacher's reach; nobody under the arm when a stop takes the torque away; long hair tied back; an adult at each station at the first runs; how a student makes an uploaded dataset private), and `docs/TURM-KIT-AUFBAU.md` links it. The owner decided on 2026-12-15 to ship kits with this page and measure the pinch force later. `robotis_ai_setup/tests/test_classroom_kit_safety_page.py` (4) holds it; red before (no section), green after.

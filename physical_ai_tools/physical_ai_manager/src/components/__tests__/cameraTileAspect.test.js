@@ -6,7 +6,7 @@
 // Release 2.41.6 (SPEC-2.41.6 WP-6): a camera tile on the Aufnahme page and a cell
 // on the Inferenz page is the largest 4:3 box its grid area allows and shows the
 // WHOLE recorded picture (object-fit: contain), CSS only. The layout itself is
-// measured in headless Chrome by docs/plans/…/wp6/tile_harness.py; this fences the
+// measured in headless Chrome by docs/specs/2026-11-30-dataset-fidelity/wp6/tile_harness.py; this fences the
 // rules' text, their place inside `@supports (width: 1cqh)` (an old browser keeps
 // today's tiles) and that the width formula's 12px is the tile grid's own gap.
 

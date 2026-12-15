@@ -362,10 +362,20 @@ def sync_datasets(user=Depends(get_current_user)) -> DatasetSyncResult:
     Hugging Face reported for the student's own stored token
     (``user_hf_credentials.hf_username``, written by PUT /me/hf-token). Without
     a stored token there is nothing to sync (400), and the listing is anonymous,
-    so only public datasets are found. Returns the discovery tallies so the UI
-    can say "N neue Datensätze synchronisiert".
+    so only public datasets are found. A student with an open deletion request
+    is refused (409): the erasure deletes only what was registered before the
+    request (routes/teacher.py::_own_namespace_plan). Returns the discovery
+    tallies so the UI can say "N neue Datensätze synchronisiert".
     """
     profile = get_user_profile(str(user.id))
+    if profile.get("deletion_requested_at"):
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "Solange deine Löschanfrage offen ist, werden keine Datensätze synchronisiert. "
+                "Ziehst du sie zurück, geht es wieder."
+            ),
+        )
     supabase = get_supabase()
     # SA-08: only the PROVEN name — the account Hugging Face reported for the
     # student's own stored token — drives discovery. users.hf_username alone may

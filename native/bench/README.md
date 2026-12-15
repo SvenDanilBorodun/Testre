@@ -128,7 +128,9 @@ p99 < 5 ms.
   falls limp where it stands (from HOME it tips forward). At a normal end the script asks first, so you can
   support it; on an error it does not wait. A second Ctrl+C during that torque-off is caught and the torque-off
   is tried once more. If a torque-off fails the script says so in capitals: switch off the 12 V supply then,
-  before touching the arm.
+  before touching the arm. One exception, RG-H1 away from HOME (section 7): when it cannot glide back to HOME, or
+  on Ctrl+C there, it leaves the arm energised and says so in capitals — put a hand under the forearm and switch the
+  12 V off.
 - **Never end a session by closing the terminal window**: Windows then ends the process within moments, and
   the torque-off cannot be relied on — the arm may stay energised. End it with Ctrl+C; if the window was closed anyway, switch off
   the 12 V supply.
@@ -149,6 +151,20 @@ Have the meter on the 12 V input: type its current in amperes and Enter when the
 15 minutes, end) — any line you type during the hold is kept with its time. Ctrl+C ends the hold early;
 the record is still written (and fails the 2-hour bar).
 
+Every second of a hold the script prints one line: the time held, then for servos 2, 3 and 4 the current (A), the
+temperature (°C) and the overload or over-current flag (`-` for none):
+
+```
+   12 s | s2 0.42 A 34 °C - | s3 1.17 A 36 °C - | s4 0.20 A 33 °C -
+```
+
+When a reading crosses one of C1b's stop rules — a servo's current above 90 % of its own over-current trip (1.81 A
+for each of servos 2–4: provisioning writes the same 2.0 A trip to every servo), above 60 °C, an overload or
+over-current flag — the terminal beeps and prints `!!! STOP RULE CROSSED: … SWITCH THE 12 V OFF NOW …` with the
+servo and the reading: put a hand under the forearm and switch the 12 V off. The script does not switch off or move
+by itself; it keeps recording, and the record fails the bars. Clicking into the window (which pauses a Windows
+console's output) only delays the lines, never the record.
+
 If the HOME glide is refused, the script switches the torque off and says what to do: lift the arm a little
 for the floor or the tower, or — when a joint reads outside its window after the torque-on (section 14) — which
 joint to move and which way (the claw: open it a little).
@@ -157,9 +173,39 @@ Then the limp fall, three times (HOME, the observation pose, a far reach at the 
 drives the arm there, tells you which way the driver expects it to fall, and waits. Start the 60 fps video,
 put a hand **near, not on** the arm, nobody beside its fall direction, press Enter: the torque goes off and
 the fall is recorded. Answer whether it touched the tower kit, lay the arm forward on the table, press Enter
-for the next one. `--part hold` or `--part fall` runs only one half. Proposed bars: servo 3 ≤ 1.5 A,
-servos 2–4 ≤ 60 °C, no overload or over-current flag, no unexpected Torque_Enable 0 over the 2 hours; the
+for the next one. `--part hold` or `--part fall` runs only one half. Proposed bars, for each of servos 2–4:
+≤ 1.5 A, ≤ 60 °C, no overload or over-current flag, no unexpected Torque_Enable 0 over the 2 hours; the
 fall has no bar (you read it before signing off the idle torque-off). Keep the video with the record's id.
+
+**C1b — a payload at the fingertip, at HOME and at the stretched pose.** `--pose` sets the hold's pose and
+`--payload-g` the grams taped at the claw's fingertip; both go into the record (`--part fall` refuses them). For each
+load (0, 20, 50, 100 g) at each pose:
+
+```
+python native/bench/rg_h1_hold_home.py --bench --port COM7 --arm-serial V1-0001 --part hold --hold-s 120 --pose home --payload-g 50
+python native/bench/rg_h1_hold_home.py --bench --port COM7 --arm-serial V1-0001 --part hold --hold-s 120 --pose stretched --payload-g 50
+```
+
+- `home` (the default) is HOME. `stretched` is `(0, 1.5708, 2.85, −1.2792, 0)` with the claw at 0.90: the upper arm
+  upright, the elbow nearly straight, the claw level, its tip 0.28 m in front of joint 1 and 0.46 m above the table.
+  It loads the shoulder (servo 2) where HOME loads the elbow (servo 3): with 100 g the CAD weight calculation puts
+  joint 2 at 48 % of its rated torque, joint 3 at 37 % and joint 4 at 34 % (at HOME: 34 %, 77 % and 34 %), and
+  below 60 % even with every link at its heaviest CAD mass and the arm sagged by the V1's design droop; the
+  script's `STRETCHED_BUDGET` lists 0, 20, 50 and 100 g.
+- Before anything is sent to the arm the script prints, between two lines of `=`, the pose, the payload and each
+  joint's estimated holding torque with its share of the servo's rated torque, and a `WARNING` naming every joint
+  above 60 % (HOME with 100 g names joint 3). The warning refuses nothing: the stop rules watch the real currents.
+- Five numbers instead of a name hold any pose: joints 1–5 in radians, `--pose 0 1.3 2.3 -1.0 0`. Such a pose is
+  asked about after its estimate: Enter goes on, Ctrl+C stops before anything is sent.
+- Every pose is judged before anything is sent to the arm; a refused one stops the script with the reason. Each joint
+  lies inside the driver's limits and clear of its goal edge margin, every link box stays at least 20 mm above the
+  table on the way from HOME (the driver's box model), and with `--tower-kit` the driver's tower check passes the move.
+- The script glides to HOME as always, then to the pose along a program move's path (2.5 s), and holds it with the
+  reads, the live lines and the record above. After `Hold done` it glides back to HOME (the driver's own glide and
+  checks) and ends as at HOME: it asks, then the torque goes off and the arm tips forward from HOME.
+- If that glide back is refused, or you press Ctrl+C while the arm is away from HOME, the script does **not** switch
+  the torque off there (the arm would drop from there): it says so in capitals, writes the record and leaves the
+  arm holding. Put a hand under the forearm and switch the 12 V off, then lay the arm down as the script says.
 
 ## 8. B2 — power (`b2_power.py`)
 

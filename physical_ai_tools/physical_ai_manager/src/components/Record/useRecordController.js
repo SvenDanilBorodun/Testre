@@ -560,14 +560,21 @@ export default function useRecordController({ isActive = true } = {}) {
   // Round 6 (F4): the robot said this session runs WITHOUT upload (no usable
   // token); the save name says so, and why, for the rest of the session.
   const sessionUploadOff = !!(session?.active && session.uploadOff);
+  // While a recording runs, whether it uploads is the robot's decision for THAT
+  // session, on every tick (`task_info.push_to_hub`: the starter's switch, off
+  // once the recorder found no usable token) — a session started in another
+  // tab or before a reload included. Otherwise it is the form's switch, the
+  // student's choice for the next Start, which no tick writes.
+  const recordRunning = !!status.running && status.taskType === 'record';
+  const uploads = recordRunning ? status.pushToHub === true : !!formRaw.pushToHub;
   const saveName = useMemo(() => {
-    const local = !formRaw.pushToHub || sessionUploadOff;
+    const local = !uploads || sessionUploadOff;
     const isPublic = !local && formRaw.privateMode === false;
     let text = isPublic ? RECORD_COPY.save.public : RECORD_COPY.save.private;
     if (sessionUploadOff) text = RECORD_COPY.save.uploadOff;
     else if (local) text = RECORD_COPY.save.local;
     return { text, repoId: repoPreview, public: isPublic, local };
-  }, [formRaw.pushToHub, formRaw.privateMode, repoPreview, sessionUploadOff]);
+  }, [uploads, formRaw.privateMode, repoPreview, sessionUploadOff]);
 
   // --- navigation / finish actions ---------------------------------------------------
   const dismissFinish = useCallback(() => {

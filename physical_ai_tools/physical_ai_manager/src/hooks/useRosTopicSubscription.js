@@ -548,7 +548,13 @@ export function useRosTopicSubscription() {
             episodeTime: msg.task_info.episode_time_s || 0,
             resetTime: msg.task_info.reset_time_s || 0,
             numEpisodes: msg.task_info.num_episodes || 0,
-            pushToHub: msg.task_info.push_to_hub || false,
+            // pushToHub intentionally NOT set here, for anybody: the wire's
+            // push_to_hub is the RECORDER's decision (the starter's switch,
+            // turned off when the robot's token is missing or refused), not a
+            // choice of this student. Adopted, a session without upload left
+            // „Hochladen“ off for the next Start, and another student's
+            // uploading session switched it on. The Aufnahme page reads the
+            // running session's decision from taskStatus.pushToHub instead.
             // privateMode intentionally NOT set here — see the robotNamesMe
             // gate below. Adopting it unconditionally let a task left behind
             // by the PREVIOUS student silently set the next student's

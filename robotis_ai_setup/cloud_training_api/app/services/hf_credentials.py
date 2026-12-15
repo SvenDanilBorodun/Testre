@@ -211,6 +211,17 @@ def decrypt(user_id: str, envelope: str) -> str:
         raise HfCredentialError("undecryptable") from None
 
 
+def decrypt_row(user_id: str, row: dict) -> str:
+    """The plaintext of a `user_hf_credentials` row, proven to be the token its
+    stored fingerprint was computed from; `HfCredentialError` ("key_missing",
+    "undecryptable") otherwise. A mismatch is an inconsistent row, never a token
+    to act with."""
+    token = decrypt(user_id, row.get("token_ciphertext"))
+    if fingerprint(token) != row.get("token_fp"):
+        raise HfCredentialError("undecryptable")
+    return token
+
+
 # ------------------------------------------------------------- the Hub's answer
 
 # The Hub's identity endpoint (what `huggingface_hub.HfApi.whoami` calls), read

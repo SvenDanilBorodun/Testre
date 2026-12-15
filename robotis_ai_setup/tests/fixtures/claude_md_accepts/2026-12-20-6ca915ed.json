@@ -1,0 +1,10 @@
+{
+ "date": "2026-12-20",
+ "reason": "P21 (G.2, OQ-1/OQ-2, VP-1..VP-5): the deletion keeps the token and, while the student's request is open, deletes in the student's own account only what EduBotics recorded for that student, before the account, bounded and retried",
+ "changes": [
+  ".claude/rules/cloud-api.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+  ".claude/rules/hf-token.md: paths added ['robotis_ai_setup/cloud_training_api/app/tests/test_erasure_own_namespace.py']",
+  ".claude/rules/hf-token.md: mentions added ['robotis_ai_setup/cloud_training_api/app/routes/teacher.py', 'robotis_ai_setup/cloud_training_api/app/tests/test_platform_token_scope.py', 'robotis_ai_setup/cloud_training_api/app/services/hf_identity.py', 'physical_ai_tools/physical_ai_server/physical_ai_server/robot_profiles.py']",
+  ".claude/rules/hf-token.md: 0 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

@@ -675,9 +675,10 @@ class TestPatchMe(unittest.TestCase):
         self.assertEqual(self.sb.updated, [])
 
 
-class TestDeleteMyAccountRemovesTheToken(unittest.TestCase):
-    """Owner decision (M9): POST /me/delete also deletes the stored token, best
-    effort, and never blocks the request."""
+class TestDeleteMyAccountKeepsTheToken(unittest.TestCase):
+    """POST /me/delete keeps the stored token (G.2, owner Q9, 2026-12-15,
+    superseding M9's removal at request time): the confirmed deletion deletes the
+    datasets of the student's own account with it, and it goes with the account."""
 
     def setUp(self):
         self.sb = FakeSupabase()
@@ -691,31 +692,27 @@ class TestDeleteMyAccountRemovesTheToken(unittest.TestCase):
         profile = {"id": UID, "role": "student", "workgroup_id": None}
         return asyncio.run(meroute.delete_my_account(profile=profile))
 
-    def test_the_credential_row_is_deleted_and_the_message_says_so(self) -> None:
+    def test_the_credential_row_stays_and_the_message_says_what_it_is_for(self) -> None:
         self.sb.credentials[UID] = {"user_id": UID}
         out = self._call()
-        self.assertEqual(self.sb.credentials, {})
-        self.assertTrue(out["hf_token_removed"])
+        self.assertIn(UID, self.sb.credentials)
+        self.assertIs(out["hf_token_removed"], False)
         self.assertIs(out["deletion_performed"], False)
-        self.assertIn("Hugging-Face-Token vom Server entfernt", out["message"])
+        self.assertNotIn("vom Server entfernt", out["message"])
+        self.assertIn("mit deinem gespeicherten Hugging-Face-Token", out["message"])
         self.assertIn("KEINE Daten gelöscht", out["message"])
 
-    def test_with_no_credential_the_message_claims_nothing(self) -> None:
+    def test_with_no_credential_nothing_is_removed_either(self) -> None:
         out = self._call()
         self.assertFalse(out["hf_token_removed"])
-        self.assertNotIn("Hugging-Face-Token", out["message"])
+        self.assertNotIn("vom Server entfernt", out["message"])
 
-    def test_a_failing_delete_never_blocks_the_request_and_logs_only_the_class(self) -> None:
+    def test_the_request_never_deletes_a_credential_row(self) -> None:
         self.sb.credentials[UID] = {"user_id": UID}
-        self.sb.fail_delete = True
-        with self.assertLogs(level="DEBUG") as logs:
-            out = self._call()
+        self.sb.fail_delete = True                      # a delete would raise here: none is made
+        out = self._call()
         self.assertEqual(out["status"], "requested")
-        self.assertFalse(out["hf_token_removed"])
-        self.assertNotIn("Hugging-Face-Token", out["message"])
-        text = "\n".join(logs.output)
-        self.assertIn("RuntimeError", text)
-        self.assertNotIn("detail-that-must-not-be-logged", text)
+        self.assertIn(UID, self.sb.credentials)
 
     def test_other_users_credentials_are_untouched(self) -> None:
         self.sb.credentials[OTHER_UID] = {"user_id": OTHER_UID}

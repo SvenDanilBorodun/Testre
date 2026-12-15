@@ -712,7 +712,7 @@ C4-10c and C6-01b.
   dependency since the independent check of revision 4: it creates `docs/NATIVE-SCHOOL-PC.md`, the
   per-PC sheet this package writes owner R10's pre-install record into. The V1 pictures
   (C5-09) are a named release condition, not a dependency.
-- **dependsOn** C4-12, C4-13, C5-03, C5-04, C5-07, C5-08, C6-04, C4-10c, C6-01b (revision 10)
+- **dependsOn** C4-12, C4-13, C5-03, C5-04, C5-07, C5-08, C6-04, C6-01b (revision 10; C4-10c conditional since owner Q7, 2026-12-15)
   · **externalGates** `OWNER-INNO-LICENCE` (owner R11), `B-PROTOCOL-FREEZE` (spec B's B18), `B-S7`,
   `B-S8`, `B-SJ`, `B-FIRMWARE-ARTIFACT` (the first `--channel pilot` image and its
   `SIGNED-MANIFEST.json` — in spec B's final plan that is its release gate `PILOT-FW-1`, after B18
@@ -827,6 +827,11 @@ C4-10c and C6-01b.
 
 ## C7-02 — The update channel (a manifest signed whole, two keys), N and N−1, firmware updates
 - **Summary.**
+  **Rings (E2E-04, 2026-12-15).** `channel` is a per-PC setting (machine policy, default `stable`; `pilot` for the
+  pilot's PCs), the cloud serves one manifest pair per channel (additive `/version` keys beside the stable pair),
+  and a client reads only its own channel's pair, refusing a manifest of another channel (below); a pilot PC with no
+  pilot manifest served keeps what it runs. `publish-native-version.yml` takes the channel as an input. A release
+  reaches the pilot's PCs first and `stable` only after the pilot ran it.
   **The manifest is defined, and everything the client acts on is inside its signature (F-28, owner
   R11).** Canonical form: UTF-8 JSON, keys sorted, no whitespace, exactly these keys —
   `schema` (`"edubotics-native-manifest/1"`), `product` (`"edubotics-station"`), `channel`
@@ -954,6 +959,8 @@ C4-10c and C6-01b.
 - **risk** high · **lenses** correctness, delivery, regression
 
 ## C7-03 — iPad as the station's screen: the lan zone (pairing, the PC keeps the upkeep)
+**Conditional (owner Q7, 2026-12-15):** after the pilot, only if a school asks for iPad screens; the WSL removal
+(C7-06) no longer waits for it.
 - **Summary.** Bind the lan listener only under the policy, as our own exclusive socket
   (`listen_exclusive`); port `pi_agent/pi_auth.py`'s sessions, ticket redeem and rate limits into
   `native/engine/edubotics_station/robot_login.py` WITHOUT claim and setup code; apply Appendix 4 B2's
@@ -1051,6 +1058,7 @@ C4-10c and C6-01b.
 - **risk** high · **lenses** correctness, delivery, regression
 
 ## C7-04 — The cloud-host build for iPad Safari (RC-12)
+**Conditional (owner Q7, 2026-12-15):** with C7-03, after the pilot, only if a school asks for iPad screens.
 - **Summary.** A third build mode `REACT_APP_MODE=cloud`: the student app with the cloud pages only,
   no Pi detection, no rosbridge. `MGR/Dockerfile.cloud`, `nginx.cloud.conf.template` (the teacher
   web's headers and CSP generator), the CI job `cloud-host-build-validate`, and
@@ -1212,7 +1220,7 @@ C4-10c and C6-01b.
   guide have shipped, so schools were told before anything is removed (C7-05); the trial protocol the
   gate `TRIAL-PASSED` is judged by exists (C5-10). The cloud-host build (C7-04) is independent of
   this package in both directions.
-- **dependsOn** C5-10, C7-02, C7-03, C7-05 · **externalGates** `TRIAL-PASSED`
+- **dependsOn** C5-10, C7-02, C7-05 (C7-03 conditional since owner Q7, 2026-12-15) · **externalGates** `TRIAL-PASSED`
   (the owner's judgement, C5-10), `OWNER-GO-REMOVAL` (the owner's go; it carries Q-C12 — delete
   `pi_agent/` from `main` or keep it; recommendation: delete, the Pi lives on `release/2.41`),
   `A-RELEASE-241-GREEN` (a 2.41.x tag on `release/2.41` builds without `main`), `OWNER-CI-EDIT`

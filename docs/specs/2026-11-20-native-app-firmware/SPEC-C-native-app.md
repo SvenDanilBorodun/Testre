@@ -450,7 +450,7 @@ nothing is open).
 | `OWNER-SIGNOFF-*` | a Rule §2 sign-off the owner gave in principle, conditional on its bench (PLAN §2.4): `BOOT`, `TELEOP-GATES`, `COLLISION`, `REST-POSE`, `SANDBOX` |
 | `OWNER-CI-EDIT`, `OWNER-MERGE-CLOUD`, `OWNER-UPDATE-KEY`, `OWNER-INNO-LICENCE`, `OWNER-POLICY`, `OWNER-RAILWAY-SERVICE`, `OWNER-RENDER-TOOL`, `OWNER-GO-REMOVAL` | owner decisions or actions of §7 and §12.3. `OWNER-CI-EDIT` now stands only on C5-00 (revision 10: the fence's one step), C7-01, C7-02, C7-04 and C7-06: the proof workflow of C4-01 and the Dependabot file are pre-approved (R13, R15) — and it is needed again for ANY later edit of `native-proof.yml` (a new job, a wider path filter, a split into shards): no package makes one except C5-00's one fence step (revision 10, approved in substance by the owner's N3). `OWNER-POLICY`: the owner agrees, before C7-03 is built, to what the per-machine installer's optional task writes on a school PC — the `LanMode` policy value and the scoped firewall rule (R12 decided the rule's shape; the gate is his go for shipping an installer that can open a port). `OWNER-UPDATE-KEY`: he generates the main AND the backup Ed25519 pair offline and hands over both public keys (Q-C4, R11). `OWNER-INNO-LICENCE`: Inno Setup's licence terms are read and the result recorded before the first installer is handed out (R11). `OWNER-RAILWAY-SERVICE`: he creates the new service (Q-C9). `OWNER-GO-REMOVAL` carries Q-C12 (`pi_agent/` on `main`). Gone: `OWNER-CI-REASK` (answered by R13), and since revision 1 `OWNER-INSTALLER-TECH` (Q-C2 decided), `OWNER-IMPORT-SCOPE` (Q-C3 decided), `OWNER-LICENCE-REVIEW` (Q-C10: a condition of non-pilot distribution, not of a package) |
 | `PROOF-RUN` (revision 3: `SPIKE-RUN`) | a T-WIN run of the package head: its pull request's run, a spike-branch push or a dispatch |
-| `RIG-V1-HAT`, `SCHOOL-PC`, `SCHOOL-LAN`, `IPAD` | needs the converted V1 with the HAT and the tower kit; a locked-down school PC with a standard account — its ONE record sheet is `docs/NATIVE-SCHOOL-PC.md` (C4-13): per PC the Windows edition, the Smart App Control and application-control state recorded BEFORE the install (owner R10), WebView2, the self-test on a clean image without the VC++ redistributable, the tower camera on the capture site's OpenCV, the tick jitter minimised and on battery, a dataset swap under the school's scanner, the sandbox self-test, and the heartbeat soak against a bar the owner writes down first; a school network (incl. a check from another VLAN, C7-03); an iPad 9 and a USB-C iPad |
+| `RIG-V1-HAT`, `SCHOOL-PC`, `SCHOOL-LAN`, `IPAD` | needs the converted V1 with the HAT and the tower kit; a locked-down school PC with a standard account — its ONE record sheet is `docs/NATIVE-SCHOOL-PC.md` (C4-13): per PC the Windows edition, the Smart App Control and application-control state recorded BEFORE the install (owner R10), WebView2, the self-test on a clean image without the VC++ redistributable, the tower camera on the capture site's OpenCV, the school network's HTTPS reach of the cloud API, Supabase, `huggingface.co` and the Modal edge through the school's proxy and filters with any TLS-inspection certificate noted (E2E-09, KNOWN-ISSUES CI-2), the tick jitter minimised and on battery, a dataset swap under the school's scanner, the sandbox self-test, and the heartbeat soak against a bar the owner writes down first; a school network (incl. a check from another VLAN, C7-03); an iPad 9 and a USB-C iPad |
 | `TRIAL-PASSED` | record → train → Cloud-Inferenz on the V1, judged by the owner at the gate. There is NO measured OMX train-and-run baseline (owner, spec B's Q-B4: skipped); this amends PLAN §5's "Pass bars" for this gate. The protocol and what is recorded: `docs/NATIVE-TRIAL.md` (C5-10) |
 
 ### 4.2 Index (full text in Appendices 5 and 6)
@@ -471,19 +471,19 @@ sign-off or action.
 | C4-05b | The recorder and Daten smokes on the native stack (Linux leg) | C4-05 | `PROOF-RUN` | medium | M (a venv with LeRobot 0.5.1), L |
 | C4-05c | The Daten sidecar under the robot tier (new, F-1) | C4-05 | `PROOF-RUN` | high | M, L, W |
 | C4-06 | The rosbridge subset (contract: rosbridge 2.4.2; no call time limit, R14) and the MJPEG source | C4-05 | `PROOF-RUN` | high | M (Docker), L, W |
-| C4-07 | The station front: zones, sessions, the reported port, static files, proxies | C4-05c, C4-06 | `B-S12`, `PROOF-RUN` | high | M, L, W |
+| C4-07 | The station front: zones, sessions, the reported port, static files, proxies; the engine's network trust (the Windows certificate store and the school's proxy, built as P17 right after it: E2E-09) | C4-05c, C4-06 | `B-S12`, `PROOF-RUN` | high | M, L, W |
 | C4-08a | The station's `/api/system`, kit and user state, policy, ownership of every child; one calibration folder per Windows account (R17) | C4-07 | `PROOF-RUN`, `SCHOOL-PC` (the two-account ACL probe) | high | M, L, W, S |
 | C4-08b | React: station mode (RC-1 … RC-6) | C4-08a | — | high | M |
 | C4-09 | The arm bridge (heartbeat, rail, stamps, thread budget, the boot energise; a kit without a leader; a lost link ends a cloud run; the station's short-lived client) | C4-0R, C4-05, C4-08a | `B-ARMLINK-API`, `B-SOFTBOARD`, `OWNER-SIGNOFF-BOOT`, `RIG-V1-HAT`, `B-S13` | high | M (fake + soft board), R, O |
 | C4-10 | The capture process (whole app session, its own OpenCV) and its ingest | C4-08a | `B-S16`, `PROOF-RUN`, `O5`, `SCHOOL-PC` | high | M (fakes), W, S |
 | C4-10b | Capture fidelity on OpenCV: cameras by device link, a 3 s reopen, the camera's own JPEG with a frame check, read split from derivation, the ingest fixes, „zu dunkel", the quality parameter (revision 10, N1) | C4-10 | `PROOF-RUN`, `SCHOOL-PC`, `O5` | high | M (fakes), W, S |
-| C4-10c | The raw Media Foundation reader behind the same interface; constant frame rate and 50 Hz; OpenCV the default until the camera spikes pass (revision 10, OD-CAM-3/4) | C4-10b | `PROOF-RUN`, `SCHOOL-PC` | high | M (fakes), W, S |
+| C4-10c | **Conditional** (owner Q7, 2026-12-15): built only if a camera row of session B or the pilot fails under OpenCV-MSMF. The raw Media Foundation reader behind the same interface; constant frame rate and 50 Hz; OpenCV the default until the camera spikes pass (revision 10, OD-CAM-3/4) | C4-10b | `PROOF-RUN`, `SCHOOL-PC` | high | M (fakes), W, S |
 | C4-11 | The tower kit is whole: inventory gate; the newest admitted arm check or camera-only record of any account chosen at start (R17; OQ-C4: a skip acts kit-wide) | C4-09, C4-10, C4-10b | `RIG-V1-HAT` | high | M, R |
 | C4-12 | The host (its channel, its failure modes, the host lock); the Phase 4 end-to-end run | C4-08b, C4-11 | `PROOF-RUN`, `SCHOOL-PC`, `RIG-V1-HAT` | high | W, M (logic + Playwright), S, R |
 | C4-13 | Phase 4 documentation | C4-12 | — | low | M |
-| C5-00 | The native recorder on LeRobot 0.6.1 (CRF 21 `tune=psnr` `veryfast`); a resume keeps its dataset's profile; the cross-version fence; Rule §5 as amended (revision 10, N3/N6) | C4-05b | `B-S7-061`, `OWNER-CI-EDIT`, `PROOF-RUN` | high | M, L, W |
+| C5-00 | The native recorder on LeRobot 0.6.1 (CRF 21 `tune=psnr` `veryfast`); a resume keeps its dataset's profile; the cross-version fence; Rule §5 as amended, with its convergence trigger (revision 10, N3/N6; E2E-21) | C4-05b | `B-S7-061`, `OWNER-CI-EDIT`, `PROOF-RUN` | high | M, L, W |
 | C5-01 | The V1 records: flags, wrist camera, recorded action, source-stamped arm data; the timing column and the per-episode checkpoint (revision 10) | C4-11, C5-00 | `F1-MAIN`, `B-BENCH-TELEOPLAG`, `B-S11-XPROC`, `B-S11`, `O4`, `O5-geometry`, `B-S13` | high | M (sim), R |
-| C5-02 | Teleop is a state: `home → sync → teleop`, gates, link loss, a kit without a leader (R6), the leader's limp check shown; RC-13, RC-15 | C5-01 | `B-BENCH-LINKLOSS`, `OWNER-SIGNOFF-TELEOP-GATES`, `RIG-V1-HAT` | high | M (sim), R, O |
+| C5-02 | Teleop is a state: `home → sync → teleop`, gates, link loss, a kit without a leader (R6), the leader's limp check shown, the read-only „Leader prüfen“ (O4 Q3, E2E-20); RC-13, RC-15 | C5-01 | `B-BENCH-LINKLOSS`, `OWNER-SIGNOFF-TELEOP-GATES`, `RIG-V1-HAT` | high | M (sim), R, O |
 | C5-03 | The collision stop's engine half (and its refused recovery glide); a trip outside TELEOP is an arm fault (revision 10, N7) | C5-02 | `B-BENCH-COLLISION`, `O10` (decided), `OWNER-SIGNOFF-COLLISION` | high | M (sim), R, O |
 | C5-04 | The orderly end: rest pose (below the contract block, outside the hash: R9, OQ-C6), then torque off; the end with a dead robot tier (R7) | C5-02 | `O7/RG-H1`, `OWNER-SIGNOFF-REST-POSE`, `RIG-V1-HAT` | high | M (planner proof), R, O |
 | C5-05 | Daten and the recorder on Windows: portability layer, generation directories | C4-11 | `B-S10`, `B-S9`, `PROOF-RUN`, `SCHOOL-PC` | high | M (POSIX unchanged), W, S |
@@ -498,12 +498,12 @@ sign-off or action.
 | C6-03 | The Windows sandbox: broker, AppContainer, Job, JDK; its self-test and the per-PC fallback | C6-02 | `B-S1`, `B-S2`, `B-S3`, `B-S5`, `B-SJ`, `O11`, `OWNER-SIGNOFF-SANDBOX`, `PROOF-RUN`, `SCHOOL-PC` | high | W, S, O |
 | C6-04 | Rule §2's four conditions re-proven; code smoke on Windows | C6-03 | `B-STDUSER-HARNESS`, `OWNER-SIGNOFF-SANDBOX`, `PROOF-RUN` | high | W, O |
 | C6-05 | Phase 6 documentation | C6-04 | — | low | M |
-| C7-01 | Packaging: one build, versioned directories, two installers, the VC++ runtime, signing hook and the pilot's preconditions (R10), parity gate, the embedded pilot firmware | C4-12, C4-13, C5-03, C5-04, C5-07, C5-08, C6-04, C4-10c, C6-01b | `OWNER-INNO-LICENCE`, `B-PROTOCOL-FREEZE`, `B-S7`, `B-S8`, `B-SJ`, `B-FIRMWARE-ARTIFACT`, `OWNER-FW-CI`, `OWNER-CI-EDIT`, `SCHOOL-PC` | high | W, S, O |
-| C7-02 | Update channel (a manifest signed whole, two keys, R11), N / N−1, firmware updates and their screen (RC-14) | C7-01 | `OWNER-MERGE-CLOUD`, `OWNER-CI-EDIT`, `OWNER-UPDATE-KEY`, `B-FIRMWARE-UPDATE`, `B-FIRMWARE-ARTIFACT`, `OWNER-FW-CI`, `SCHOOL-PC` | high | M (cloud, logic), W, S, O |
-| C7-03 | iPad as the station's screen: the lan zone (pairing; the PC keeps the upkeep, R12) | C7-01 | `IPAD`, `SCHOOL-LAN`, `OWNER-POLICY` | high | M (logic), I, O |
-| C7-04 | The cloud-host build (RC-12) | C4-08b | `OWNER-CI-EDIT`, `OWNER-RAILWAY-SERVICE`, `IPAD` | medium | M, I, O |
+| C7-01 | Packaging: one build, versioned directories, two installers, the VC++ runtime, signing hook and the pilot's preconditions (R10), parity gate, the embedded pilot firmware | C4-12, C4-13, C5-03, C5-04, C5-07, C5-08, C6-04, C6-01b | `OWNER-INNO-LICENCE`, `B-PROTOCOL-FREEZE`, `B-S7`, `B-S8`, `B-SJ`, `B-FIRMWARE-ARTIFACT`, `OWNER-FW-CI`, `OWNER-CI-EDIT`, `SCHOOL-PC` | high | W, S, O |
+| C7-02 | Update channel (a manifest signed whole, two keys, R11), N / N−1, firmware updates and their screen (RC-14); the `stable` / `pilot` rings: a channel per PC (E2E-04) | C7-01 | `OWNER-MERGE-CLOUD`, `OWNER-CI-EDIT`, `OWNER-UPDATE-KEY`, `B-FIRMWARE-UPDATE`, `B-FIRMWARE-ARTIFACT`, `OWNER-FW-CI`, `SCHOOL-PC` | high | M (cloud, logic), W, S, O |
+| C7-03 | **Conditional** (owner Q7, 2026-12-15): after the pilot, only if a school asks for iPad screens. iPad as the station's screen: the lan zone (pairing; the PC keeps the upkeep, R12) | C7-01 | `IPAD`, `SCHOOL-LAN`, `OWNER-POLICY` | high | M (logic), I, O |
+| C7-04 | **Conditional** (owner Q7, 2026-12-15): after the pilot, only if a school asks for iPad screens. The cloud-host build (RC-12) | C4-08b | `OWNER-CI-EDIT`, `OWNER-RAILWAY-SERVICE`, `IPAD` | medium | M, I, O |
 | C7-05 | The old product is still on this PC: the upload-first notice (no data import) | C7-01 | `SCHOOL-PC` | high | M, S |
-| C7-06 | Remove the WSL stack from `main` (whole-file moves; spec B's path readers carried) | C5-10, C7-02, C7-03, C7-05 | `TRIAL-PASSED`, `OWNER-GO-REMOVAL` (with Q-C12), `A-RELEASE-241-GREEN`, `OWNER-CI-EDIT` | high | M, L, W, O |
+| C7-06 | Remove the WSL stack from `main` (whole-file moves; spec B's path readers carried) | C5-10, C7-02, C7-05 | `TRIAL-PASSED`, `OWNER-GO-REMOVAL` (with Q-C12), `A-RELEASE-241-GREEN`, `OWNER-CI-EDIT` | high | M, L, W, O |
 | C7-07 | Remove the OMX from the engine and the student build | C7-06 | `TRIAL-PASSED`, `OWNER-GO-REMOVAL` | high | M, L |
 | C7-08 | Engine step 2a: honest imports | C7-07 | — | high | M, L, W |
 | C7-09 | Engine step 2b: the lane table | C7-08 | — | high | M, L, W |
@@ -518,13 +518,13 @@ appendix entry names; `low` gets `combined`.
 depend on the window host (C4-12, and through it C4-08b), the collision recovery (C5-03) and the
 orderly end (C5-04), and on the package that creates the per-PC sheet it writes into (C4-13). The
 rule, checked at SPEC time by a script over this table and the two work-package appendices
-(`scratch/fold-C/probes/p02_index_closure.py`; §11 P46 — a check of this document, not a test in the
-repository: the build pipeline's own dependency order is what enforces it afterwards): every package
+(`scratch/fold-C/probes/p02_index_closure.py`; §11 P46) and held since 2026-12-15 by
+`robotis_ai_setup/tests/test_spec_c_index.py` (all four parts, 2026-12-20): every package
 is an ancestor of C7-01, or is
 on the list below; no `dependsOn` names an unknown id; there is no cycle; each appendix states the
 same `dependsOn` as the index.
 
-**Not ancestors of C7-01, by rule:** C5-10 and C6-05 (phase documentation; C5-10 is a
+**Not ancestors of C7-01, by rule:** C4-10c (conditional, owner Q7, 2026-12-15: a camera row of session B or the pilot fails under OpenCV-MSMF; `robotis_ai_setup/tests/test_spec_c_index.py` holds the index's closure and these cuts); C5-10 and C6-05 (phase documentation; C5-10 is a
 dependency of C7-06 instead, because it holds the trial protocol); C5-09 (the V1 pictures: a named
 release condition in `docs/deploy/NATIVE-RELEASE.md`, gated on the owner's render tool); C7-02, C7-03,
 C7-04, C7-05, C7-06, C7-07, C7-08, C7-09, C7-10 and C7-11 (they build on the first installer or come
@@ -534,7 +534,7 @@ after it).
 **Phase exit gates (PLAN §6), mapped.** Phase 4: C4-12's Playwright run (CI half) + the same sequence
 on the rig (`RIG-V1-HAT`), with a kit that has no leader (every V1 today, owner R6). Phase 5: C5-08 (smokes) + `TRIAL-PASSED` (the owner's judgement, no OMX
 number). Phase 6: C6-04 + `OWNER-SIGNOFF-SANDBOX`. Phase 7: C7-01's install as a standard user on a
-clean Windows 11 (`SCHOOL-PC`) + C7-03's checklist (`IPAD`).
+clean Windows 11 (`SCHOOL-PC`); C7-03's checklist (`IPAD`) only if C7-03 is built (conditional, owner Q7, 2026-12-15).
 
 **The removal order (hard requirement).** C7-06 and C7-07 run only after `TRIAL-PASSED` and
 `OWNER-GO-REMOVAL`, after the upload-first notice and the switch guide have shipped (C7-05), the

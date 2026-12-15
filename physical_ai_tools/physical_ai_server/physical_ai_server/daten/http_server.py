@@ -40,10 +40,20 @@ This module imports only the stdlib, ``contract`` and ``link_tokens`` at module
 level; ``library`` and ``hub_reads`` (pyarrow, PyAV, numpy) are loaded by
 ``load_modules`` when the server is built, so the Range parser and the pools
 are testable without them.
+
+The native app (spec C, C4-05c; Appendix 4 B1.1, B2) has no launch file: its
+robot tier starts the sidecar with ``--host 127.0.0.1 --port 0 --native``.
+``--native`` reads the tier's internal secret as the first line of stdin and
+prints ``READY <port>`` as the first stdout line; every request must then carry
+it in ``X-EduBotics-Internal`` (compared before any link token is read). On
+Windows the listener is exclusive (``Server.server_bind``). Without arguments
+every byte of the behaviour above stays.
 """
 
 from __future__ import annotations
 
+import argparse
+import hmac
 import importlib
 import importlib.util
 import json
@@ -79,6 +89,10 @@ STATUS_OF = {'invalid': 400, 'token_invalid': 403, 'token_expired': 403, 'scope'
              'overloaded': 503, 'internal': 500}
 JSON_TYPE = 'application/json; charset=utf-8'
 MEDIA_CACHE = 'private, max-age=300'
+INTERNAL_HEADER = 'X-EduBotics-Internal'
+# The internal secret: 256 bits the station mints per robot-tier start, one line of the URL-safe alphabet
+# (``secrets.token_urlsafe(32)`` is 43 characters, the hex of 32 bytes 64).
+INTERNAL_SECRET_RE = re.compile(r'[A-Za-z0-9_-]{43,128}')
 _RANGE = re.compile(r'bytes=(\d*)-(\d*)')
 _ROUTES = [
     ('health', re.compile(r'/health')),
@@ -188,14 +202,32 @@ def load_modules():
 class Sidecar:
     """Routing + the two pools; the transport-free core of the server."""
 
-    def __init__(self, secret, library, hub, media=None, hub_pool=None):
+    def __init__(self, secret, library, hub, media=None, hub_pool=None, internal_secret=None):
+        if internal_secret is not None and not (isinstance(internal_secret, bytes) and internal_secret):
+            raise ValueError('the internal secret is non-empty bytes')      # an empty one admits an empty header
         self.secret = secret
+        self.internal_secret = internal_secret
         self.library = library
         self.hub = hub
         self.media = media or Pool(C.MEDIA_WORKERS, C.MEDIA_QUEUE_MAX, C.MEDIA_WAIT_S)
         self.hub_pool = hub_pool or Pool(C.HUB_WORKERS, C.HUB_QUEUE_MAX, C.HUB_WAIT_S)
 
+    def admits(self, headers):
+        """Whether a request may be answered as itself (C4-05c): always without an internal secret; with one, only
+        when ``headers`` (the parsed request's) carry ``INTERNAL_HEADER`` exactly once, so the order of two copies
+        never decides, and equal to the secret, compared constant-time as bytes (the parser decoded the header as
+        ISO-8859-1, and ``compare_digest`` raises on a non-ASCII ``str``). A request without parsed headers - None
+        before they were read, the plain ``dict`` CPython 3.13 gives an HTTP/0.9 request - carries none."""
+        if self.internal_secret is None:
+            return True
+        get_all = getattr(headers, 'get_all', None)
+        values = get_all(INTERNAL_HEADER) if get_all is not None else None
+        return bool(values) and len(values) == 1 and hmac.compare_digest(
+            self.internal_secret, str(values[0]).encode('latin-1', 'replace'))
+
     def handle(self, raw_path, headers):
+        if not self.admits(headers):                    # before anything reads the request
+            return error_reply('not_found')
         try:
             return self._handle(raw_path, headers)
         except Overloaded:
@@ -339,6 +371,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def _not_allowed(self):
         self.close_connection = True
+        if not self.server.sidecar.admits(self.headers):      # without the internal header: an unknown route
+            self._send(error_reply('not_found'))
+            return
         reply = json_reply({'error': 'invalid'}, 405)
         reply.headers['Allow'] = 'GET, HEAD'
         self._send(reply)
@@ -349,12 +384,17 @@ class Handler(BaseHTTPRequestHandler):
         """The library's own error page is HTML; ours is JSON (§B6). An unknown
         method (501 there) is 405 here like every other non-GET/HEAD. A request
         line that failed to parse leaves the version at HTTP/0.9, which would
-        drop the status line and headers; the refusal always carries them."""
+        drop the status line and headers; the refusal always carries them.
+        Without the internal header, when the sidecar has one, every refusal is
+        an unknown route's 404 (a request refused before its headers were read
+        carries none)."""
         self.close_connection = True
         if getattr(self, 'request_version', 'HTTP/0.9') == 'HTTP/0.9':
             self.request_version = 'HTTP/1.1'
         try:
-            if code == 501:
+            if not self.server.sidecar.admits(getattr(self, 'headers', None)):
+                self._send(error_reply('not_found'))
+            elif code == 501:
                 self._not_allowed()
             else:
                 self._send(json_reply({'error': 'not_found' if code == 404 else 'invalid'}, code))
@@ -414,6 +454,14 @@ class Server(ThreadingHTTPServer):
         self.request_queue_size = listen_backlog(max_connections)     # read by server_activate's listen()
         super().__init__(address, Handler)
 
+    def server_bind(self):
+        """On Windows ``SO_REUSEADDR`` lets another process bind the same address and port (N11): there the
+        listener is exclusive instead, ``SO_EXCLUSIVEADDRUSE`` set before ``bind``. POSIX keeps today's option."""
+        if sys.platform == 'win32':
+            self.allow_reuse_address = False
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
     def process_request(self, request, client_address):
         if not self._connections.acquire(blocking=False):
             if self._refusers.acquire(blocking=False):
@@ -435,15 +483,16 @@ class Server(ThreadingHTTPServer):
 
 
 def make_server(host='0.0.0.0', port=C.HTTP_PORT, *, library=None, hub=None, secret=None,
-                max_connections=C.MAX_CONNECTIONS, media=None, hub_pool=None):
-    """The server with the rig's library and hub reads (each injectable)."""
+                max_connections=C.MAX_CONNECTIONS, media=None, hub_pool=None, internal_secret=None):
+    """The server with the rig's library and hub reads (each injectable). ``secret`` is the link-token HMAC
+    secret; ``internal_secret`` (bytes, the native app's) makes every request carry it in ``INTERNAL_HEADER``."""
     library_mod, hub_mod = load_modules()
     if library is None:
         library = library_mod.Library(robot_type=_rig_robot_type())
     if hub is None:
         hub = hub_mod.HubReads(robot_type=library.robot_type)
     secret = secret if secret is not None else LT.load_or_create_secret()
-    sidecar = Sidecar(secret, library, hub, media=media, hub_pool=hub_pool)
+    sidecar = Sidecar(secret, library, hub, media=media, hub_pool=hub_pool, internal_secret=internal_secret)
     return Server((host, port), sidecar, max_connections=max_connections)
 
 
@@ -456,13 +505,33 @@ def _rig_robot_type():
         return 'omx_f'
 
 
-def main():
+def main(argv=()):
+    """Without arguments today's sidecar (``0.0.0.0:8095``, today's line); ``python -m`` hands it ``sys.argv[1:]``,
+    and nothing else reads the command line. ``--native`` (the native app's robot tier, C4-05c): the internal secret
+    is the first line of stdin, and ``READY <port>`` the first line of stdout."""
+    parser = argparse.ArgumentParser(prog='physical_ai_server.daten.http_server', description='The Daten sidecar.')
+    parser.add_argument('--host', default='0.0.0.0')
+    parser.add_argument('--port', type=int, default=C.HTTP_PORT)
+    parser.add_argument('--native', action='store_true',
+                        help='read the internal secret from stdin and print READY <port> first')
+    args = parser.parse_args(list(argv))
+    internal_secret = None
+    if args.native:
+        line = (sys.stdin.readline() if sys.stdin is not None else '').rstrip('\r\n')
+        if not INTERNAL_SECRET_RE.fullmatch(line):
+            print('[daten-sidecar] refusing to start: --native needs the internal secret as the first line of stdin '
+                  '(43 to 128 characters of A-Z, a-z, 0-9, - and _)', file=sys.stderr, flush=True)
+            return 2
+        internal_secret = line.encode('ascii')
     _, hub_mod = load_modules()
     hub_mod.install_client_factory(C.HUB_CALL_TIMEOUT_S)          # G-6: every hub request bounded
-    server = make_server()
+    server = make_server(args.host, args.port, internal_secret=internal_secret)
     server.sidecar.library.start_hint_worker()
     server.sidecar.library.start_remember_worker()          # T2-1
-    print(f'[daten-sidecar] listening on 0.0.0.0:{C.HTTP_PORT}', flush=True)
+    if args.native:
+        print(f'READY {server.server_address[1]}', flush=True)      # the robot tier reads this line first
+    else:
+        print(f'[daten-sidecar] listening on {args.host}:{args.port}', flush=True)
     try:
         server.serve_forever(poll_interval=0.5)
     except KeyboardInterrupt:
@@ -473,4 +542,4 @@ def main():
 
 
 if __name__ == '__main__':
-    sys.exit(main())
+    sys.exit(main(sys.argv[1:]))

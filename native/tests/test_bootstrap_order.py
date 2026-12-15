@@ -10,7 +10,9 @@ unchanged ``main()``; each later package adds its step at its place, under the n
 holds the order in the source; the runtime half boots the real tier with an audit hook on every import and holds
 what the order is for: the first ``rclpy`` comes from the shim, and when the node file is imported the shim is first on
 ``sys.path``, the control channel is attached (the node's ``rclpy.init()`` reads it) and ``sys.argv`` carries the
-launch's parameter files - after ``win_timing.apply()`` and the environment check of ``__main__``.
+launch's parameter files - after ``win_timing.apply()`` and the environment check of ``__main__``; and the Daten
+sidecar (C4-05c) is started before the node file is imported, and stopped in the ``finally`` of the ``try`` that holds
+every step after it.
 """
 
 from __future__ import annotations
@@ -19,7 +21,6 @@ import ast
 import json
 import os
 from pathlib import Path
-import secrets
 import sys
 import threading
 import time
@@ -38,7 +39,8 @@ CHILD_TIMEOUT_S = 300   # the boot took 2.5 s on a workstation
 NODE_MODULE = "physical_ai_server.physical_ai_server"
 # The steps of ``boot`` in their order, each recognised by the call or import that is it.
 STEPS = ("install", "connect", "sidecar", "admit_arm_check", "import_node", "main")
-REQUIRED_NOW = ("install", "import_node", "main")
+REQUIRED_NOW = ("install", "sidecar", "import_node", "main")
+INTERNAL = "aB3_" + "x" * 39 + "-Z9"        # an internal secret of the station's shape, on the tier's stdin
 
 
 def _function(path: Path, name: str) -> ast.FunctionDef:
@@ -61,9 +63,17 @@ def _step(statement: ast.stmt):
     return None
 
 
+def _statements(body: list) -> list:
+    """``body``'s statements in order, a ``try`` replaced by the statements it holds (its ``finally`` is no step)."""
+    flat = []
+    for statement in body:
+        flat += _statements(statement.body) if isinstance(statement, ast.Try) else [statement]
+    return flat
+
+
 def boot_steps() -> list[tuple[str, int]]:
     """(step, statement index) of ``bootstrap.boot``, in source order."""
-    body = _function(ROBOT / "bootstrap.py", "boot").body
+    body = _statements(_function(ROBOT / "bootstrap.py", "boot").body)
     return [(step, index) for index, statement in enumerate(body) if (step := _step(statement)) is not None]
 
 
@@ -80,7 +90,7 @@ def test_boot_runs_its_steps_in_the_one_order():
 def test_the_node_is_imported_only_by_boot_and_its_main_is_the_imported_one():
     """No module of the tier imports the server package at its top (an import before ``install()`` would bind
     another ``rclpy``); ``boot`` imports the node file once and calls that module's ``main``."""
-    body = _function(ROBOT / "bootstrap.py", "boot").body
+    body = _statements(_function(ROBOT / "bootstrap.py", "boot").body)
     imports = [s for s in body if _step(s) == "import_node"]
     alias = imports[0].names[0].asname or imports[0].names[0].name
     main = [s for s in body if _step(s) == "main"]
@@ -90,6 +100,23 @@ def test_the_node_is_imported_only_by_boot_and_its_main_is_the_imported_one():
             names = [a.name for a in node.names] if isinstance(node, ast.Import) else \
                 [node.module or ""] if isinstance(node, ast.ImportFrom) else []
             assert not any(n.split(".")[0] in ("physical_ai_server", "rclpy") for n in names), (path.name, names)
+
+
+@pytest.mark.depsfree
+def test_the_sidecar_is_stopped_on_every_way_out_of_boot():
+    """C4-05c: the statement after the sidecar's is ONE ``try`` that holds every later step and whose ``finally`` is
+    exactly the stop of the supervisor that statement made, so neither a failed import nor a failed ``main()`` (nor
+    the station's stop while the node is built) leaves the sidecar running."""
+    body = _function(ROBOT / "bootstrap.py", "boot").body
+    (index,) = [i for i, statement in enumerate(body) if _step(statement) == "sidecar"]
+    made, guard = body[index], body[index + 1:]
+    assert isinstance(made, ast.Assign) and len(made.targets) == 1, ast.unparse(made)
+    name = made.targets[0].id
+    assert len(guard) == 1 and isinstance(guard[0], ast.Try) and not guard[0].handlers, ast.unparse(body[-1])
+    assert [ast.unparse(s) for s in guard[0].finalbody] == [f"{name}.stop()"]
+    assert ast.unparse(guard[0].body[0]) == f"{name}.start()"
+    assert [_step(s) for s in guard[0].body[1:]] == [step for step in STEPS[STEPS.index("sidecar") + 1:]
+                                                      if step in [_step(s) for s in guard[0].body]]
 
 
 @pytest.mark.depsfree
@@ -105,6 +132,28 @@ def test_the_entry_point_checks_the_environment_then_applies_win_timing_then_boo
             if text in wanted:
                 calls.append((node.lineno, text))
     assert [text for _, text in sorted(calls)] == list(wanted)
+
+
+# The audit hook's test for the sidecar's start. ``subprocess.Popen``'s audit event carries the command line as the
+# start received it on POSIX (a list) but as ONE string on Windows, where ``_execute_child`` turns the list into its
+# ``list2cmdline`` text before ``sys.audit`` (CPython's ``subprocess.py``): a test for the list item alone never saw
+# the sidecar's start there.
+SIDECAR_SPAWN = ('lambda command: any("edubotics_robot.sidecar" in str(part) '
+                 'for part in ([command] if isinstance(command, (str, bytes)) else command))')
+
+
+@pytest.mark.depsfree
+@pytest.mark.parametrize("platform_form", ["posix_list", "windows_command_line"])
+def test_the_audit_sees_the_sidecar_start_in_either_form_of_the_command(platform_form):
+    """The order test's hook recognises the sidecar's start in the form each platform audits, and nothing else."""
+    import subprocess
+
+    argv = spawn.python_argv("-m", "edubotics_robot.sidecar", "--parent-pid", "1", "--host", "127.0.0.1")
+    other = spawn.python_argv("-m", "edubotics_robot", "--control", "3")
+    if platform_form == "windows_command_line":
+        argv, other = subprocess.list2cmdline(argv), subprocess.list2cmdline(other)
+    spawned = eval(SIDECAR_SPAWN)              # the hook's own source, as ORDER_CHILD embeds it
+    assert spawned(argv) is True and spawned(other) is False
 
 
 ORDER_CHILD = """
@@ -126,7 +175,12 @@ def say(event):                       # each event the moment it happens: a wron
     events.append(event)
     sys.stdout.write("@@order@@ " + json.dumps(event) + "\\n")
     sys.stdout.flush()
+sidecar_spawn = %(spawn)s
 def hook(event, args):
+    if event == "subprocess.Popen" and sidecar_spawn(args[1]):
+        say({"step": "spawn sidecar", "shim_first": sys.path[0] == bootstrap.COMPAT_ROS,
+             "control_attached": shutdown._configured is not None, "node_imported": %(node)r in sys.modules})
+        return
     if event != "import" or args[0] in seen or args[0] not in ("rclpy", %(node)r):
         return
     seen.add(args[0])
@@ -137,7 +191,7 @@ code = tier.main(sys.argv[1:])
 import rclpy
 say({"step": "end", "rclpy": os.path.dirname(os.path.dirname(rclpy.__file__)) == bootstrap.COMPAT_ROS})
 sys.exit(code)
-""" % {"node": NODE_MODULE}
+""" % {"node": NODE_MODULE, "spawn": SIDECAR_SPAWN}
 
 
 @pytest.mark.stack
@@ -147,7 +201,7 @@ def test_the_real_boot_imports_the_node_after_the_shim_the_channel_and_the_param
                USERPROFILE=str(tmp_path))
     parent, child_end = channel.pair()
     child = spawn.spawn_child(spawn.python_argv("-c", ORDER_CHILD, str(ENGINE), "--control", str(child_end.number)),
-                              inherit_handles=[child_end.number], stdin_lines=[secrets.token_urlsafe(32)], env=env)
+                              inherit_handles=[child_end.number], env=env, stdin_lines=[INTERNAL])
     child_end.close()
     stderr, events = [], []
     readers = [threading.Thread(target=lambda: stderr.extend(child.stderr.read().decode("utf-8", "replace")
@@ -163,8 +217,10 @@ def test_the_real_boot_imports_the_node_after_the_shim_the_channel_and_the_param
             wrong = [e for e in events if e["step"].startswith("import ")
                      and not (e["shim_first"] and e["control_attached"])]
             assert not wrong, f"the node was imported before its bootstrap was done: {wrong}"
-            ready = parent.receive(0.2)
-        assert ready is not None and ready["event"] == "ready", "\n".join(stderr[-40:])
+            event = parent.receive(0.2)
+            if event is not None and event["event"] == "ready":
+                ready = event                       # the sidecar's port events may come before or after it
+        assert ready is not None, "\n".join(stderr[-40:])
         parent.send("shutdown")
         child.wait(CHILD_TIMEOUT_S)
     finally:
@@ -183,8 +239,11 @@ def test_the_real_boot_imports_the_node_after_the_shim_the_channel_and_the_param
         expected_argv += ["--params-file", os.path.realpath(path)]
     assert len(expected_argv) >= 5
     # The node file's import starts first; its own ``import rclpy`` (the tier's first) runs inside it.
-    assert [event["step"] for event in events] == ["win_timing", f"import {NODE_MODULE}", "import rclpy", "end"]
-    for event in events[1:3]:
+    assert [event["step"] for event in events] == ["win_timing", "spawn sidecar", f"import {NODE_MODULE}",
+                                                   "import rclpy", "end"]
+    assert events[1] == {"step": "spawn sidecar", "shim_first": True, "control_attached": True,
+                         "node_imported": False}
+    for event in events[2:4]:
         assert event["shim_first"] is True and event["control_attached"] is True, event
         assert [os.path.realpath(a) if a.endswith(".yaml") else a for a in event["argv"]] == expected_argv, event
-    assert events[3]["rclpy"] is True
+    assert events[4]["rclpy"] is True

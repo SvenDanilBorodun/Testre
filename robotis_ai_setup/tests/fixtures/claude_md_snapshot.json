@@ -585,6 +585,7 @@
     "physical_ai_tools/physical_ai_server/physical_ai_server/data_processing/v3_surgery.py",
     "physical_ai_tools/physical_ai_server/physical_ai_server/data_processing/data_editor_v3.py",
     "physical_ai_tools/physical_ai_server/physical_ai_server/data_processing/edit_worker.py",
+    "physical_ai_tools/physical_ai_server/test/test_daten_http_server_native.py",
     "physical_ai_tools/physical_ai_manager/src/features/editDataset/**",
     "physical_ai_tools/physical_ai_manager/src/components/Daten/**",
     "physical_ai_tools/physical_ai_manager/src/pages/EditDatasetPage.js",
@@ -617,7 +618,7 @@
     "b10bcf99c9d4d852",
     "bf984afe67e53608",
     "4e465c7cb6c9041a",
-    "829fb6b2b9a9b795",
+    "559a37eb24cab820",
     "d21dc0c1efce5392",
     "f77ab6af6650a740",
     "bb3f7353b6fb15a8",
@@ -812,6 +813,7 @@
     "native/tests/test_decode_parity.py",
     "native/tests/test_lane_snapshot.py",
     "native/tests/test_import_roots.py",
+    "native/tests/test_sidecar_lifecycle.py",
     "native/tests/tools/dump_lane_table.py",
     "native/tests/tools/sink_report.py",
     "native/tests/tools/ast_fence.py",
@@ -829,6 +831,8 @@
     "physical_ai_tools/physical_ai_server/physical_ai_server/ros_shutdown.py",
     "physical_ai_tools/physical_ai_server/physical_ai_server/workflow/studio_camera.py",
     "native/tests/platform_skips.json",
+    "physical_ai_tools/physical_ai_server/physical_ai_server/daten/http_server.py",
+    "physical_ai_tools/physical_ai_server/physical_ai_server/daten/texts_de.py",
     ".github/scripts/record_fsm_smoke.py",
     "native/packaging/import_roots.py",
     "native/protocol/reference_paths.py",
@@ -862,9 +866,10 @@
     "316e3f27c57a68a7",
     "3478a839e7340127",
     "08a2f0de0104c431",
-    "972bd6c39eeae9b5",
+    "fced411c7f0440f0",
     "a44b06c439618f48",
     "9fe734b4e266d2a2",
+    "aec7761920a482e3",
     "ca3cc4cbaa946222",
     "97027acb4cc2396d",
     "2d6a23def3ce9c83"
@@ -900,7 +905,7 @@
     "4a42163522a168b2",
     "549921a643ec1338",
     "1ecefcbd750e8c9f",
-    "42c8f05770ccfd89",
+    "0df6884f256f4bd0",
     "1809d36734c52cb0",
     "efda9d0ba7d395bb",
     "1e5d68df58f498e6",
@@ -3628,6 +3633,112 @@
   {
    "date": "2026-12-15",
    "reason": "merge of main (fef8671f: #166) into B16: both memory changes kept",
+   "changes": [
+    ".claude/rules/ci-guardrails.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+    ".claude/rules/robot-activation-collision.md: mentions added ['native/firmware/core/collision.c', 'native/protocol/edubotics_boardproto/arm_spec_gen.py', 'native/protocol/arm_spec.py', 'robotis_ai_setup/tests/test_native_collision.py']",
+    ".claude/rules/robot-activation-collision.md: 0 line(s) removed or changed, 1 added or changed (see git diff)",
+    ".claude/rules/v1-studio-feetech.md: mentions added ['native/firmware/core/generated/bp_arm_spec.h', 'native/firmware/core/gravity.c', 'native/protocol/edubotics_boardproto/arm_spec_gen.py', 'native/protocol/render.py', 'robotis_ai_setup/tests/test_native_collision.py']",
+    ".claude/rules/v1-studio-feetech.md: 0 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "C4-05c: the Daten sidecar under the native robot tier (its supervisor, the native mode of http_server, the internal header, the exclusive listener on Windows) in native-engine.md and daten-datasets.md",
+   "changes": [
+    ".claude/rules/daten-datasets.md: paths added ['physical_ai_tools/physical_ai_server/test/test_daten_http_server_native.py']",
+    ".claude/rules/daten-datasets.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+    ".claude/rules/native-engine.md: paths added ['native/tests/test_sidecar_lifecycle.py']",
+    ".claude/rules/native-engine.md: mentions added ['physical_ai_tools/physical_ai_server/physical_ai_server/daten/http_server.py', 'physical_ai_tools/physical_ai_server/physical_ai_server/daten/texts_de.py']",
+    ".claude/rules/native-engine.md: 0 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "C4-05c: the Daten sidecar under the native robot tier; a start that raises is retried like a failed one",
+   "changes": [
+    ".claude/rules/native-engine.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "reason": "C4-05c fix round: without the internal header every method and malformed request line gets a 404, a doubled header is refused (Sidecar.admits); the secret refusal wording",
+   "changes": [
+    ".claude/rules/daten-datasets.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-15",
+   "reason": "C4-05c fix round: the tier takes only a well-formed secret and never logs it; the sidecar's parent watch (with Python's own SIGINT handler); one [FEHLER] per crash loop; the race guards",
+   "changes": [
+    ".claude/rules/daten-datasets.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+    ".claude/rules/native-engine.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-15",
+   "reason": "merge of main (917a52c0) into C4-05c: both memory changes kept",
+   "changes": [
+    ".claude/rules/daten-datasets.md: paths added ['physical_ai_tools/physical_ai_server/test/test_daten_http_server_native.py']",
+    ".claude/rules/daten-datasets.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+    ".claude/rules/native-engine.md: paths added ['native/tests/test_sidecar_lifecycle.py']",
+    ".claude/rules/native-engine.md: mentions added ['physical_ai_tools/physical_ai_server/physical_ai_server/daten/http_server.py', 'physical_ai_tools/physical_ai_server/physical_ai_server/daten/texts_de.py']",
+    ".claude/rules/native-engine.md: 0 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-15",
+   "reason": "merge of C4-06 (c33c181c) into C4-05c: C4-06's tier bullets and rule file kept beside C4-05c's sidecar bullet",
+   "changes": [
+    ".claude/rules/daten-datasets.md: paths added ['physical_ai_tools/physical_ai_server/test/test_daten_http_server_native.py']",
+    ".claude/rules/daten-datasets.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+    ".claude/rules/native-engine.md: paths added ['native/tests/test_sidecar_lifecycle.py']",
+    ".claude/rules/native-engine.md: mentions added ['physical_ai_tools/physical_ai_server/physical_ai_server/daten/http_server.py', 'physical_ai_tools/physical_ai_server/physical_ai_server/daten/texts_de.py']",
+    ".claude/rules/native-engine.md: 0 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-15",
+   "reason": "C4-05c with C4-06: one read of the internal secret in __main__, handed to the boot and the Daten sidecar; one rule; the tier fail-closed; the sidecar's port may precede ready",
+   "changes": [
+    ".claude/rules/daten-datasets.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+    ".claude/rules/native-engine.md: 2 line(s) removed or changed, 2 added or changed (see git diff)",
+    ".claude/rules/native-rosbridge-mjpeg.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-15",
+   "reason": "merge of main (29052b46: #163, #164, #165) into C4-05c: both memory changes kept",
+   "changes": [
+    ".claude/rules/daten-datasets.md: paths added ['physical_ai_tools/physical_ai_server/test/test_daten_http_server_native.py']",
+    ".claude/rules/daten-datasets.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+    ".claude/rules/native-engine.md: paths added ['native/tests/test_sidecar_lifecycle.py']",
+    ".claude/rules/native-engine.md: mentions added ['physical_ai_tools/physical_ai_server/physical_ai_server/daten/http_server.py', 'physical_ai_tools/physical_ai_server/physical_ai_server/daten/texts_de.py']",
+    ".claude/rules/native-engine.md: 1 line(s) removed or changed, 2 added or changed (see git diff)",
+    ".claude/rules/native-rosbridge-mjpeg.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-15",
+   "reason": "merge of main (fef8671f: #166) into C4-05c: both memory changes kept",
+   "changes": [
+    ".claude/rules/daten-datasets.md: paths added ['physical_ai_tools/physical_ai_server/test/test_daten_http_server_native.py']",
+    ".claude/rules/daten-datasets.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+    ".claude/rules/native-engine.md: paths added ['native/tests/test_sidecar_lifecycle.py']",
+    ".claude/rules/native-engine.md: mentions added ['physical_ai_tools/physical_ai_server/physical_ai_server/daten/http_server.py', 'physical_ai_tools/physical_ai_server/physical_ai_server/daten/texts_de.py']",
+    ".claude/rules/native-engine.md: 1 line(s) removed or changed, 2 added or changed (see git diff)",
+    ".claude/rules/native-rosbridge-mjpeg.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-15",
+   "reason": "C4-05c, the Windows proof leg: the sidecar's one-line refusal of a module it cannot load, its synchronous first start and its deadline wait",
+   "changes": [
+    ".claude/rules/native-engine.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-15",
+   "reason": "merge of main (c89a14b5: #167, C4-05c) into B16: both memory changes kept",
    "changes": [
     ".claude/rules/ci-guardrails.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
     ".claude/rules/robot-activation-collision.md: mentions added ['native/firmware/core/collision.c', 'native/protocol/edubotics_boardproto/arm_spec_gen.py', 'native/protocol/arm_spec.py', 'robotis_ai_setup/tests/test_native_collision.py']",

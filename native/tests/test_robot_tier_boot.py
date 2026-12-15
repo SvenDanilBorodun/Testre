@@ -173,6 +173,11 @@ sys.exit(code)
 """ % {"mark": MARK, "v1": V1}
 
 
+def is_daten_port(event: dict) -> bool:
+    """The Daten sidecar's ``port`` event (C4-05c): its supervisor reports every start and every end of it."""
+    return event["event"] == "port" and event.get("name") == "daten"
+
+
 def tier_environment(tmp_path: Path, **changes) -> dict:
     """What the station hands the tier (C4-08a computes it): this environment with the V1 and the account's
     folders, the home itself under ``tmp_path`` (the dataset root lies in it). A ``None`` value drops a name."""
@@ -248,7 +253,10 @@ class Tier:
             lines.append(raw.decode("utf-8", "replace").removesuffix("\n").removesuffix("\r"))
 
     def wait_ready(self) -> float:
-        """Seconds from the start to the ``ready`` event (which must be the first event)."""
+        """Seconds from the start to the ``ready`` event. Only the Daten sidecar's ``port`` events may come before
+        it: the sidecar starts before the node file's import (C4-05c), so its first ``port`` can arrive first
+        (measured 0.33 s against ``ready``'s 2.31 s; C4-08a accepts that order, the conductor's decision of
+        2026-12-14). Any other event before ``ready`` fails."""
         end = self.started + START_BUDGET_S
         while time.monotonic() < end:
             try:
@@ -257,7 +265,11 @@ class Tier:
                 break
             if event is not None:
                 self.events.append(event)
-                return time.monotonic() - self.started
+                if event["event"] == "ready":
+                    return time.monotonic() - self.started
+                if not is_daten_port(event):
+                    self.kill()
+                    pytest.fail(f"{event} came before ready; stderr:\n" + self.tail())
             if self.process.poll() is not None:
                 break
         self.kill()
@@ -324,7 +336,7 @@ def test_heartbeat_and_identity(idle_boot, record_property):
     latched (TRANSIENT_LOCAL, a late latched reader holds its value at once)."""
     record_property("start_s", round(idle_boot["start_s"], 3))
     tier, observed = idle_boot["tier"], idle_boot["observed"]
-    ready = tier.events[0]
+    (ready,) = [event for event in tier.events if event["event"] == "ready"]
     assert sorted(ready) == ["event", "ingest_port", "internal_port"] and ready["event"] == "ready"
     assert type(ready["internal_port"]) is int and 0 < ready["internal_port"] < 65536 and ready["ingest_port"] is None
     assert idle_boot["start_s"] <= START_BUDGET_S
@@ -633,9 +645,14 @@ def test_a_parameter_file_rcl_refuses_ends_the_start_at_rclpy_init(tmp_path):
     params.write_text("physical_ai_server:\n  ros__parameters:\n    mixed: [1, 'a']\n", encoding="utf-8")
     tier = Tier(tmp_path, driver_options={"params": str(params)})
     assert tier.process.wait(CHILD_TIMEOUT_S) != 0
-    with pytest.raises(EOFError):            # the channel ended with no event in it: no ``ready`` was ever sent
-        tier.parent.receive(CHILD_TIMEOUT_S)
+    events = []
+    with pytest.raises(EOFError):            # the channel ended with no ``ready`` in it: none was ever sent
+        while True:
+            event = tier.parent.receive(CHILD_TIMEOUT_S)
+            assert event is not None, "the channel of an ended tier did not end"
+            events.append(event)
     tier.kill()
+    assert [event for event in events if not is_daten_port(event)] == [], events      # a Daten ``port`` may come
     assert any("RCLError" in line and "Couldn't parse params file" in line for line in tier.stderr), tier.tail()
 
 

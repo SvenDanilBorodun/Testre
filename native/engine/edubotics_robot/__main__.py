@@ -9,10 +9,11 @@ It runs in the environment its parent handed it and refuses to start, in English
 control channel (exit 3), or when the first line of its stdin is no internal secret (exit 2; C4-06). Then
 ``win_timing.apply()``, the internal HTTP server (``internal_http``: the rosbridge subset and the MJPEG source,
 whose port the ``ready`` event carries as ``internal_port``; it answers 503 until the node's ``rclpy.init()``) and
-``bootstrap.boot``: today's node runs unchanged on the compatibility runtime until its control channel says
-``shutdown`` or ends; the server stops after it (every client is closed). The runtime's log sink writes from a
-thread of its own, so before the exit the tier waits until it has written every line (``LOG_DRAIN_S`` at most:
-longer only when nobody reads its stderr) - the node's last lines, its ``finally`` block's, reach the parent.
+``bootstrap.boot``, which hands the same secret to the Daten sidecar (C4-05c; the stdin is read once, here):
+today's node runs unchanged on the compatibility runtime until its control channel says ``shutdown`` or ends; the
+server stops after it (every client is closed). The runtime's log sink writes from a thread of its own, so before
+the exit the tier waits until it has written every line (``LOG_DRAIN_S`` at most: longer only when nobody reads
+its stderr) - the node's last lines, its ``finally`` block's, reach the parent.
 Exit 0 when the node's ``main()`` returned, and when the station's stop landed while the node was being built:
 the exception left ``main()`` before the ``try`` whose ``finally`` tears the node down, the statement after
 ``executor.add_node(node)`` (``_stopped_while_building``; ``main()`` judges a stop during ``spin()`` itself); then
@@ -142,7 +143,7 @@ def main(argv=None) -> int:
     server = internal_http.InternalServer(secret)
     control.ready_fields["internal_port"] = server.start()
     try:
-        bootstrap.boot(control)
+        bootstrap.boot(control, internal_secret=secret)
     except Exception as error:
         if not _stopped_while_building(error, control):
             raise

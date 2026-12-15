@@ -117,6 +117,8 @@ class RobotTier:
         for stream in (self.process.stdout, self.process.stderr):
             threading.Thread(target=self._pump, args=(stream,), daemon=True).start()
         ready = self.parent.receive(TIER_START_S)
+        while ready and ready.get("event") == "port" and ready.get("name") == "daten":
+            ready = self.parent.receive(TIER_START_S)      # the Daten sidecar's port may come first (C4-05c)
         if not ready or ready.get("event") != "ready":
             self.__exit__()
             raise RuntimeError(f"the robot tier sent no ready ({ready}):\n" + "\n".join(self.lines[-40:]))

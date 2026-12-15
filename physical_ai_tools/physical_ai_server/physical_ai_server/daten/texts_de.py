@@ -110,6 +110,15 @@ DOWNLOAD_TOKEN_CHANGED_DE = ('Das Laden wurde abgebrochen, weil sich ein anderes
 DOWNLOAD_FAILED_DE = ('Beim Laden ist ein unerwarteter Fehler aufgetreten. Auf dem Roboter wurde '
                       'nichts verändert.')
 
+# ── the sidecar under the native robot tier (spec C, C4-05c) ──────────────────
+
+# Its third exit inside a minute: the robot tier waits 30 s before the next start
+# (edubotics_robot/sidecar.py: BURST_EXITS, BURST_WINDOW_S, PAUSE_S); one
+# [FEHLER] line in the Protokoll.
+SIDECAR_PAUSED_DE = ('Der Hintergrunddienst für den Tab Daten ist dreimal innerhalb einer Minute '
+                     'abgestürzt und startet in 30 Sekunden neu. Bis dahin kann der Tab Daten keine '
+                     'Datensätze anzeigen. Das Aufnehmen läuft normal weiter.')
+
 
 def format_gb_de(n) -> str:
     """Decimal gigabytes, one decimal, German comma — the same rule as

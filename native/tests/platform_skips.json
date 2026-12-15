@@ -43,6 +43,19 @@
       "closes_by": "C5-05"
     },
     {
+      "module": "test/test_daten_http_server_native.py",
+      "platforms": [
+        "win32"
+      ],
+      "kind": "xfail",
+      "tests": [
+        "test_every_existing_sidecar_route_test_passes_with_the_header",
+        "test_the_real_sidecar_says_ready_first_and_serves_loopback_behind_the_header"
+      ],
+      "reason": "the sidecar's heavy half cannot be imported: daten/library.py imports data_processing/hub_sync.py, which locks a dataset's stage with fcntl, a POSIX-only module; so on Windows the robot tier's sidecar never says READY, and its supervisor reports port daten null with the code sidecar_unavailable and retries every 30 s (C4-05c acceptance 8). The other tests of the module, the exclusive listener and the header check among them, run there",
+      "closes_by": "C5-05"
+    },
+    {
       "module": "test/test_daten_hub_cache.py",
       "platforms": [
         "win32"

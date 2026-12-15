@@ -614,7 +614,7 @@
     "b10bcf99c9d4d852",
     "bf984afe67e53608",
     "4e465c7cb6c9041a",
-    "72730204d72401c5",
+    "32bc94944cfe24c2",
     "d21dc0c1efce5392",
     "2986b7d549e2423a",
     "bb3f7353b6fb15a8",
@@ -863,7 +863,7 @@
     "aa1fda51d5cc80f6",
     "8564a6ac10f71712",
     "85061a36aae99aee",
-    "d1a7eb6d3e7b986f",
+    "ac7db5d84585fe7a",
     "ca3cc4cbaa946222",
     "97027acb4cc2396d",
     "2d6a23def3ce9c83"
@@ -2939,6 +2939,14 @@
    "reason": "C4-05c fix round: without the internal header every method and malformed request line gets a 404, a doubled header is refused (Sidecar.admits); the secret refusal wording",
    "changes": [
     ".claude/rules/daten-datasets.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-15",
+   "reason": "C4-05c fix round: the tier takes only a well-formed secret and never logs it; the sidecar's parent watch (with Python's own SIGINT handler); one [FEHLER] per crash loop; the race guards",
+   "changes": [
+    ".claude/rules/daten-datasets.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+    ".claude/rules/native-engine.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
    ]
   }
  ]

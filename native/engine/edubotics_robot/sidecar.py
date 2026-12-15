@@ -9,33 +9,41 @@ exit and stopped it; the native app has no launch file, so the robot tier owns i
 ``SidecarSupervisor`` and starts it before the node file is imported, and stops it in the ``finally`` around the
 node's ``main()``:
 
-* start: ``child_argv()`` - this module as the child, ``--host 127.0.0.1 --port 0 --native``, at low priority (on
-  POSIX the launch's own ``nice -n 10`` prefix; the Windows priority class comes with C5-05, before which the sidecar
-  cannot run there) - through ``spawn_child``, the internal secret its one stdin line, in the tier's own environment
-  (the ``HF_*`` names the station handed down, F-20) and in the tier's kill-on-close Job. ``child_main`` is that
-  process: ``bootstrap.install(with_shim=False)`` puts the server package on its import path and no ROS name (the
-  product interpreter's own path names only the engine), then today's ``http_server.main`` runs.
+* start: ``child_argv()`` - this module as the child, the tier's pid (``--parent-pid``) and ``--host 127.0.0.1
+  --port 0 --native``, at low priority (on POSIX the launch's own ``nice -n 10`` prefix; the Windows priority class
+  comes with C5-05, before which the sidecar cannot run there) - through ``spawn_child``, the internal secret its one
+  stdin line, in the tier's own environment (the ``HF_*`` names the station handed down, F-20) and in the tier's
+  kill-on-close Job. ``child_main`` is that process: on POSIX a parent watch (``_watch_parent``), then
+  ``bootstrap.install(with_shim=False)`` puts the server package on its import path and no ROS name (the product
+  interpreter's own path names only the engine), then today's ``http_server.main`` runs.
 * ready: its first stdout line is ``READY <port>``, and the station hears ``port {name: "daten", port, code: null}``.
   A child whose first line is anything else, or that says nothing within ``READY_TIMEOUT_S``, is ended.
 * respawn: after an exit the station hears ``port {name: "daten", port: null, code}``, and the next child starts
   ``RESPAWN_DELAY_S`` (the launch's ``respawn_delay``) after it - ``UNAVAILABLE_RETRY_S`` after a child that never
   said ``READY`` (``code: "sidecar_unavailable"``; on Windows the sidecar cannot import until C5-05, ``hub_sync`` needs
-  ``fcntl``). The ``BURST_EXITS``-th exit inside ``BURST_WINDOW_S`` waits ``PAUSE_S`` instead and writes one German
-  ``[FEHLER]`` line (``texts_de.SIDECAR_PAUSED_DE``); the count starts again after the pause.
+  ``fcntl``). The ``BURST_EXITS``-th exit inside ``BURST_WINDOW_S`` (a failed start is an exit too) waits ``PAUSE_S``
+  instead, and the count starts again after the pause. One German ``[FEHLER]`` line (``texts_de.SIDECAR_PAUSED_DE``)
+  per crash loop: written at its first pause, again only after a child that said ``READY`` stayed up ``STABLE_S``;
+  every exit has its English line.
 * stop: terminate, ``STOP_GRACE_S`` (the launch's ``sigterm_timeout``), then kill; nothing starts afterwards and the
   station hears nothing more (the tier's own end ends every port it reported). A tier that dies without its stop
-  takes the child along through its kill-on-close Job on Windows; on POSIX (development only) that child runs on.
+  takes the child along through its kill-on-close Job on Windows; on POSIX the child's parent watch sees it
+  re-parented within ``PARENT_POLL_S`` and stops the server, or ends the process after ``ORPHAN_EXIT_S``.
 
 The child's other lines go into the tier's log under ``daten_sidecar``, read as text with universal newlines, so
-without their end (``\\n`` or Windows' ``\\r\\n``). Without an internal secret on the tier's stdin nothing starts:
-the sidecar never serves without one.
+without their end (``\\n`` or Windows' ``\\r\\n``). Without a well-formed internal secret on the tier's stdin
+(``bootstrap.read_internal_secret``) nothing starts: the sidecar never serves without one. No log line holds the
+secret: a failed start logs the error's type alone.
 """
 
 from __future__ import annotations
 
+import _thread
 import collections
 import io
+import os
 import re
+import signal
 import subprocess
 import sys
 import threading
@@ -53,7 +61,8 @@ RESPAWN_DELAY_S = 2.0          # the launch's respawn_delay
 UNAVAILABLE_RETRY_S = 30.0     # after a child that never said READY (Appendix 4 B1.1)
 BURST_EXITS = 3                # this many exits inside BURST_WINDOW_S ...
 BURST_WINDOW_S = 60.0
-PAUSE_S = 30.0                 # ... wait this long, with one [FEHLER] line
+PAUSE_S = 30.0                 # ... wait this long
+STABLE_S = 60.0                # a child up this long after its READY ends a crash loop: the next one has its [FEHLER]
 STOP_GRACE_S = 3.0             # the launch's sigterm_timeout: terminate, then kill
 # READY came 0.20-0.24 s after the start on a workstation, 0.38-0.55 s with its CPUs oversubscribed twice. The slowest
 # runner is unmeasured (Windows cannot import the sidecar before C5-05): the bound is the one the robot tier's own
@@ -62,27 +71,55 @@ READY_TIMEOUT_S = 120.0
 KILL_WAIT_S = 10.0             # a killed child's exit was seen 3 ms later; bounded, so no stop holds the tier's exit
 PUMP_JOIN_S = 10.0             # a pump reaches the end of its pipe when the child exits
 LINE_MAX = 64 * 1024           # a longer line arrives in pieces
+PARENT_POLL_S = 0.5            # how often the child looks for its tier (download_worker's POLL_S)
+ORPHAN_EXIT_S = 10.0           # the interrupted server's own stop: within its 0.5 s poll; then the child ends itself
+EXIT_ORPHANED = 3              # download_worker's exit for the same reason
 _READY = re.compile(r"READY ([1-9][0-9]{0,4})")
 _LOGGER = Logger("edubotics_robot")
 _CHILD_LOGGER = Logger("daten_sidecar")
 
 
 def child_argv() -> list[str]:
-    """The sidecar's command line: this module as the child, on loopback, a port the system chooses, native mode,
-    at low priority (POSIX)."""
+    """The sidecar's command line: this module as the child, this tier's pid, on loopback, a port the system
+    chooses, native mode, at low priority (POSIX)."""
     prefix = [] if sys.platform == "win32" else list(LOW_PRIORITY)
-    return prefix + spawn.python_argv("-m", CHILD_MODULE, *CHILD_ARGS)
+    return prefix + spawn.python_argv("-m", CHILD_MODULE, "--parent-pid", str(os.getpid()), *CHILD_ARGS)
 
 
 def child_main(argv) -> int:
-    """The sidecar process: the server package on its import path and no ROS name (``bootstrap.install``, the one
-    function that sets the path), then today's ``http_server.main`` with ``argv``."""
+    """The sidecar process: a watch on POSIX holds it to ``--parent-pid <tier>`` (without the option, to its parent at
+    its start), the server package on its import path and no ROS name (``bootstrap.install``, the one function that
+    sets the path), then today's ``http_server.main`` with the rest of ``argv``."""
+    argv = list(argv)
+    parent = os.getppid()
+    if argv[:1] == ["--parent-pid"]:
+        parent = int(argv[1])
+        del argv[:2]
+    if os.name == "posix":            # Windows re-parents no orphan; the tier's kill-on-close Job ends the child
+        # Python keeps a SIGINT the tier ignored (a job a non-interactive shell put in the background), and the
+        # watch's interrupt_main would then do nothing: Python's own handler again, the one the launch's SIGINT took.
+        signal.signal(signal.SIGINT, signal.default_int_handler)
+        threading.Thread(target=_watch_parent, args=(parent,), daemon=True, name="daten-parent").start()
     from edubotics_robot import bootstrap
 
     bootstrap.install(with_shim=False)
     from physical_ai_server.daten import http_server
 
     return http_server.main(argv)
+
+
+def _watch_parent(parent, poll_s=PARENT_POLL_S) -> None:
+    """End the sidecar once ``parent``, its tier, is gone without the stop: POSIX re-parents an orphan, so
+    ``os.getppid()`` changes (``download_worker``'s watch). Interrupt the main thread - the KeyboardInterrupt path of
+    ``http_server.main`` that the launch's SIGINT took: ``serve_forever`` ends, the socket closes - and end the
+    process with ``EXIT_ORPHANED`` should that not have ended it within ``ORPHAN_EXIT_S``."""
+    while True:
+        time.sleep(poll_s)
+        if os.getppid() != parent:
+            break
+    _thread.interrupt_main()
+    time.sleep(ORPHAN_EXIT_S)
+    os._exit(EXIT_ORPHANED)
 
 
 class _Child:
@@ -92,6 +129,7 @@ class _Child:
         self.process = process
         self.first = None                   # the first stdout line, None until one arrived
         self.port = None                    # the port its READY named
+        self.ready_at = None                # when that READY was read
         self.decided = threading.Event()    # the first line arrived, or stdout ended without one
         self.pumps = []
 
@@ -112,11 +150,12 @@ class SidecarSupervisor:
         self._child = None
         self._thread = None
         self._exits = collections.deque()
+        self._loop_reported = False                       # this crash loop's [FEHLER] line is written
 
     def start(self) -> None:
         """Start the first child now (before the node file is imported) and watch it from a thread of its own."""
         if not self._secret:
-            _LOGGER.error("no internal secret on the tier's stdin: the Daten sidecar is not started")
+            _LOGGER.error("no usable internal secret on the tier's stdin: the Daten sidecar is not started")
             return
         child = self._launch()
         self._thread = threading.Thread(target=self._supervise, args=(child,), daemon=True, name="daten-sidecar")
@@ -141,7 +180,8 @@ class SidecarSupervisor:
             try:
                 process = spawn.spawn_child(self._argv, stdin_lines=[self._secret])
             except Exception as error:  # noqa: BLE001 - however a start fails, Daten never takes the tier down
-                _LOGGER.error(f"the Daten sidecar could not be started: {error!r}")
+                # the type alone: a message may quote the secret (a UnicodeEncodeError holds the whole line)
+                _LOGGER.error(f"the Daten sidecar could not be started: {type(error).__name__}")
                 return None
             child = _Child(process)
             child.pumps = [threading.Thread(target=self._read_stdout, args=(child,), daemon=True),
@@ -189,13 +229,17 @@ class SidecarSupervisor:
         """Tell the station the port is gone and answer how long to wait before the next start."""
         ready = child is not None and child.port is not None
         now = time.monotonic()
+        if ready and child.ready_at is not None and now - child.ready_at >= STABLE_S:
+            self._loop_reported = False                   # it stayed up: a crash loop after it is a new one
         self._exits.append(now)
         while now - self._exits[0] > BURST_WINDOW_S:
             self._exits.popleft()
         if len(self._exits) >= BURST_EXITS:
             self._exits.clear()
             delay = PAUSE_S
-            _LOGGER.error(f"[FEHLER] {self._paused_de}")
+            if not self._loop_reported:
+                self._loop_reported = True
+                _LOGGER.error(f"[FEHLER] {self._paused_de}")
         else:
             delay = RESPAWN_DELAY_S if ready else UNAVAILABLE_RETRY_S
         code = None if child is None else child.process.returncode
@@ -209,6 +253,7 @@ class SidecarSupervisor:
             match = _READY.fullmatch(line)
             child.first = line
             child.port = int(match.group(1)) if match and int(match.group(1)) <= 65535 else None
+            child.ready_at = time.monotonic() if child.port is not None else None
             break
         child.decided.set()
         for line in lines:

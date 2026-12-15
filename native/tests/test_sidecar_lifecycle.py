@@ -24,6 +24,7 @@ import ast
 import contextlib
 import ctypes
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -42,8 +43,8 @@ SERVER_PARENT = REPO / "physical_ai_tools" / "physical_ai_server"
 sys.path.insert(0, str(ENGINE))
 sys.path.insert(0, str(SERVER_PARENT))      # the supervisor reads its German sentence from the server package
 from edubotics_proc import channel, spawn  # noqa: E402
-from edubotics_robot import sidecar  # noqa: E402
-from physical_ai_server.daten import texts_de  # noqa: E402
+from edubotics_robot import bootstrap, sidecar  # noqa: E402
+from physical_ai_server.daten import http_server, texts_de  # noqa: E402
 from test_robot_tier_boot import product_python, tier_environment  # noqa: E402,F401  (a fixture and a helper)
 
 INTERNAL = "aB3_" + "x" * 39 + "-Z9"        # an internal secret of the station's shape (46 URL-safe characters)
@@ -57,6 +58,9 @@ EVENT_BOUND_S = 10.0                        # an exit reached the station within
 # start it before C5-05.
 SIDECAR_START_BOUND_S = 10.0
 SPAWN_SLACK_S = 2.0                         # an exit to the next spawn, beyond the delay: measured below 0.05 s
+# A tier's hard end to its sidecar's: 0.24-0.70 s measured (the watch's 0.5 s and the server's own stop); the stand-in
+# child of the watch's own tests, with its ORPHAN_EXIT_S at 0.5 s, ended within 1.1 s.
+ORPHAN_BOUND_S = 10.0
 MARK = "@@lifecycle@@ "
 
 
@@ -338,8 +342,7 @@ def test_a_start_that_raises_never_reaches_the_tier(monkeypatch):
     assert [e for _, e in ports[:2]] == [{"event": "port", "name": "daten", "port": None,
                                           "code": "sidecar_unavailable"}] * 2
     assert tries[1] - tries[0] >= 0.5
-    assert ("the Daten sidecar could not be started: RuntimeError('the kill-on-close Job could not take the child')"
-            in log.texts("ERROR"))
+    assert "the Daten sidecar could not be started: RuntimeError" in log.texts("ERROR")         # its type alone
 
 
 @pytest.mark.depsfree
@@ -386,7 +389,7 @@ def test_without_an_internal_secret_nothing_starts(monkeypatch):
     with supervised(monkeypatch, "serve", secret=None) as (_, station, log, _child_log):
         time.sleep(0.2)
     assert station.events == []
-    assert log.texts() == ["no internal secret on the tier's stdin: the Daten sidecar is not started"]
+    assert log.texts() == ["no usable internal secret on the tier's stdin: the Daten sidecar is not started"]
 
 
 @pytest.mark.depsfree
@@ -423,17 +426,286 @@ def test_the_rules_are_the_specs_and_the_sentence_says_them():
 
 @pytest.mark.depsfree
 def test_the_child_is_the_sidecar_on_loopback_in_the_tiers_environment_and_job():
-    """The command line is this module as the child, ``--host 127.0.0.1 --port 0 --native``; the start passes no
-    ``env`` (the child inherits the tier's: the ``HF_*`` names the station handed down, F-20) and keeps
-    ``spawn_child``'s ``kill_on_close`` (the tier's kill-on-close Job ends it with the tier on Windows)."""
+    """The command line is this module as the child, the tier's own pid (``--parent-pid``, its parent watch) and
+    ``--host 127.0.0.1 --port 0 --native``; the start passes no ``env`` (the child inherits the tier's: the ``HF_*``
+    names the station handed down, F-20) and keeps ``spawn_child``'s ``kill_on_close`` (the tier's kill-on-close
+    Job ends it with the tier on Windows)."""
     prefix = [] if sys.platform == "win32" else ["nice", "-n", "10"]
-    assert sidecar.child_argv() == prefix + spawn.python_argv("-m", "edubotics_robot.sidecar", "--host", "127.0.0.1",
-                                                              "--port", "0", "--native")
+    assert sidecar.child_argv() == prefix + spawn.python_argv(
+        "-m", "edubotics_robot.sidecar", "--parent-pid", str(os.getpid()), "--host", "127.0.0.1", "--port", "0",
+        "--native")
     tree = ast.parse((ENGINE / "edubotics_robot" / "sidecar.py").read_text(encoding="utf-8"))
     starts = [node for node in ast.walk(tree) if isinstance(node, ast.Call)
               and ast.unparse(node.func) == "spawn.spawn_child"]
     assert len(starts) == 1
     assert [k.arg for k in starts[0].keywords] == ["stdin_lines"]
+
+
+# ── the C4-05c review: the secret, the race guards, one [FEHLER] per crash loop, the parent watch ────────────
+
+def _tier_stdin(raw: bytes):
+    """The tier's ``sys.stdin`` over ``raw``: UTF-8 mode reads undecodable bytes as surrogates."""
+    return io.TextIOWrapper(io.BytesIO(raw), encoding="utf-8", errors="surrogateescape")
+
+
+@pytest.mark.depsfree
+@pytest.mark.parametrize("raw, expected", [
+    (INTERNAL.encode() + b"\n", INTERNAL), (INTERNAL.encode(), INTERNAL), (b"", None), (b"\n", None),
+    (b"short\n", None), (b"aB3_" + b"x" * 38 + b"\xff-Z9\n", None), (INTERNAL.encode() + b" \n", None),
+    (INTERNAL.encode() + b"=\n", None), (b"x" * 129 + b"\n", None), (b"x" * 128 + b"\n", "x" * 128)],
+    ids=["line", "eof", "empty", "blank", "short", "not_utf8", "space", "padding", "too_long", "longest"])
+def test_the_tier_takes_only_a_well_formed_secret(raw, expected):
+    """C4-05c review, finding 3: the tier holds its stdin line to the sidecar's own rule and treats any other line as
+    none, so a malformed one never reaches ``spawn_child`` (a surrogate in it raised ``UnicodeEncodeError``, whose
+    repr carried the whole line into the log every 30 s)."""
+    assert bootstrap.read_internal_secret(_tier_stdin(raw)) == expected
+
+
+@pytest.mark.depsfree
+def test_the_tier_and_the_sidecar_hold_the_secret_to_one_rule():
+    assert bootstrap.INTERNAL_SECRET_RE.pattern == http_server.INTERNAL_SECRET_RE.pattern == r"[A-Za-z0-9_-]{43,128}"
+
+
+@pytest.mark.depsfree
+def test_no_log_line_ever_holds_the_secret(monkeypatch):
+    """A start that fails logs the error's type and nothing of it (its message may quote the secret: a
+    ``UnicodeEncodeError`` holds the whole line), a served and respawned sidecar logs no secret either, and a
+    malformed line is refused without being echoed."""
+    def leaking(argv, **kwargs):
+        raise UnicodeEncodeError("utf-8", kwargs["stdin_lines"][0], 0, 1, "surrogates not allowed")
+    with monkeypatch.context() as patched:
+        patched.setattr(spawn, "spawn_child", leaking)
+        with supervised(monkeypatch, "serve", UNAVAILABLE_RETRY_S=60.0) as (_, station, log, _child_log):
+            station.wait_ports(1, FAKE_START_BOUND_S)
+    assert "the Daten sidecar could not be started: UnicodeEncodeError" in log.texts("ERROR")
+    assert not [t for t in log.texts() if INTERNAL in t]
+    with supervised(monkeypatch, "serve", RESPAWN_DELAY_S=0.05) as (_, station, log, child_log):
+        station.wait_ports(1, FAKE_START_BOUND_S)
+        assert _wait(lambda: _fake_reports(child_log), EVENT_BOUND_S)
+        _kill(_fake_reports(child_log)[0]["pid"])
+        station.wait_ports(3, FAKE_START_BOUND_S)
+    assert not [t for t in log.texts() + child_log.texts() if INTERNAL in t]
+    with supervised(monkeypatch, "serve", secret=bootstrap.read_internal_secret(
+            _tier_stdin(b"aB3_" + b"x" * 38 + b"\xff-Z9\n"))) as (_, station, log, _child_log):
+        time.sleep(0.2)
+    assert log.texts() == ["no usable internal secret on the tier's stdin: the Daten sidecar is not started"]
+
+
+SEQUENCE_CHILD = """
+import os, sys, time
+for _stream in (sys.stdout, sys.stderr):    # Windows' line ends on every platform (CPython's create_stdio)
+    _stream.reconfigure(newline="\\r\\n")
+counter, plan = sys.argv[1], sys.argv[2].split(",")
+started = int(open(counter).read()) if os.path.exists(counter) else 0
+open(counter, "w").write(str(started + 1))
+sys.stdin.readline()
+step = plan[min(started, len(plan) - 1)]
+if step == "fail":
+    sys.exit(1)                             # ends before READY
+print("READY 4242", flush=True)
+if step.startswith("live"):
+    time.sleep(float(step[len("live"):]))   # stays up that long after READY
+sys.exit(3)
+"""
+
+
+@contextlib.contextmanager
+def sequenced(monkeypatch, tmp_path, plan: str, **constants):
+    """``supervised`` with ``SEQUENCE_CHILD``: start number k does ``plan``'s k-th step (the last one repeats)."""
+    for name, value in constants.items():
+        monkeypatch.setattr(sidecar, name, value)
+    log, child_log = _Log(), _Log()
+    monkeypatch.setattr(sidecar, "_LOGGER", log)
+    monkeypatch.setattr(sidecar, "_CHILD_LOGGER", child_log)
+    station = _Station()
+    supervisor = sidecar.SidecarSupervisor(station, INTERNAL, argv=spawn.python_argv(
+        "-c", SEQUENCE_CHILD, str(tmp_path / "started"), plan))
+    try:
+        supervisor.start()
+        yield station, log
+    finally:
+        supervisor.stop()
+
+
+@pytest.mark.depsfree
+def test_a_failed_start_is_an_exit_of_the_burst(monkeypatch, tmp_path):
+    """C4-05c review, finding 2 (the verifier's mutant M6b): an exit before READY counts toward the three exits inside
+    the window like any other, so two crashes and a failed start pause with the [FEHLER] line, not with the
+    failed start's ``UNAVAILABLE_RETRY_S``."""
+    with sequenced(monkeypatch, tmp_path, "crash,crash,fail,crash", RESPAWN_DELAY_S=0.05, PAUSE_S=0.5,
+                   UNAVAILABLE_RETRY_S=60.0) as (station, log):
+        ports = station.wait_ports(6, 4 * FAKE_START_BOUND_S + 0.5)
+        fehler = [t for t in log.texts() if "[FEHLER]" in t]
+    assert [e["port"] for _, e in ports[:6]] == [4242, None, 4242, None, None, 4242]
+    assert ports[4][1]["code"] == "sidecar_unavailable"
+    assert 0.5 <= ports[5][0] - ports[4][0] < 60.0                         # the pause, not the failed start's wait
+    assert fehler == [f"[FEHLER] {texts_de.SIDECAR_PAUSED_DE}"]
+
+
+class _StopInTheDelay(threading.Event):
+    """The supervisor's stop flag, scheduled: the first timed wait (the delay after an exit) starts ``stop`` in
+    another thread, waits until the stop has set the flag, and then answers as if the delay had just run out."""
+
+    supervisor = None
+    stopper = None
+
+    def wait(self, timeout=None):
+        if timeout and timeout > 0 and type(self).stopper is None:
+            stopper = threading.Thread(target=type(self).supervisor.stop)
+            stopper.start()
+            type(self).stopper = stopper        # published once started: the test joins it
+            while not self.is_set():
+                time.sleep(0.001)
+            return False
+        return super().wait(timeout)
+
+
+@pytest.mark.depsfree
+def test_a_stop_between_the_delay_and_the_next_start_starts_nothing(monkeypatch):
+    """C4-05c review, finding 2 (mutant M11): the next start checks the stop under the lock the stop takes, so a stop
+    that lands the instant the respawn delay ran out never leaves a child behind."""
+    starts = []
+    real_spawn_child = spawn.spawn_child
+    monkeypatch.setattr(spawn, "spawn_child",
+                        lambda *a, **k: starts.append(time.monotonic()) or real_spawn_child(*a, **k))
+    monkeypatch.setattr(sidecar, "RESPAWN_DELAY_S", 0.2)
+    monkeypatch.setattr(sidecar, "_LOGGER", _Log())
+    monkeypatch.setattr(sidecar, "_CHILD_LOGGER", _Log())
+    supervisor = sidecar.SidecarSupervisor(_Station(), INTERNAL, argv=spawn.python_argv("-c", FAKE_CHILD, "crash"))
+    monkeypatch.setattr(_StopInTheDelay, "supervisor", supervisor)
+    monkeypatch.setattr(_StopInTheDelay, "stopper", None)
+    supervisor._stopping.__class__ = _StopInTheDelay
+    try:
+        supervisor.start()
+        assert _wait(lambda: _StopInTheDelay.stopper is not None, 3 * FAKE_START_BOUND_S)
+        _StopInTheDelay.stopper.join(3 * FAKE_START_BOUND_S)
+        time.sleep(0.5)
+        assert len(starts) == 1, f"{len(starts)} starts: a child was started after the stop"
+    finally:
+        supervisor.stop()
+
+
+LATE_READY_CHILD = """
+import os, sys, time
+for _stream in (sys.stdout, sys.stderr):    # Windows' line ends on every platform (CPython's create_stdio)
+    _stream.reconfigure(newline="\\r\\n")
+trigger = sys.argv[1]
+sys.stdin.readline()
+while not os.path.exists(trigger):
+    time.sleep(0.01)
+print("READY 4242", flush=True)
+print("after READY", flush=True)
+time.sleep(600)
+"""
+
+
+@pytest.mark.depsfree
+def test_a_ready_that_arrives_after_the_stop_began_is_not_reported(monkeypatch, tmp_path):
+    """C4-05c review, finding 2 (mutant M16): a READY read once the stop has begun reaches no station. Scheduled on
+    every platform: the stop's end of the child first lets it say READY and waits until that line was read (the
+    line after it reached the log), then ends it."""
+    trigger = tmp_path / "say-ready"
+    child_log = _Log()
+    monkeypatch.setattr(sidecar, "_LOGGER", _Log())
+    monkeypatch.setattr(sidecar, "_CHILD_LOGGER", child_log)
+    real_end = sidecar._end
+
+    def end_after_a_late_ready(process):
+        trigger.write_text("")
+        try:
+            said = _wait(lambda: "after READY" in child_log.texts(), EVENT_BOUND_S)
+        finally:
+            real_end(process)
+        assert said
+    monkeypatch.setattr(sidecar, "_end", end_after_a_late_ready)
+    station = _Station()
+    supervisor = sidecar.SidecarSupervisor(station, INTERNAL,
+                                           argv=spawn.python_argv("-c", LATE_READY_CHILD, str(trigger)))
+    supervisor.start()
+    time.sleep(0.5)
+    supervisor.stop()
+    time.sleep(0.3)
+    assert "after READY" in child_log.texts() and station.events == []
+
+
+@pytest.mark.depsfree
+def test_a_crash_loop_writes_one_fehler_line(monkeypatch, tmp_path):
+    """The conductor's decision (2026-12-14): one German [FEHLER] line per crash-loop episode, however many pauses
+    it takes, and one English line per exit."""
+    with sequenced(monkeypatch, tmp_path, "crash", RESPAWN_DELAY_S=0.05, PAUSE_S=0.3) as (station, log):
+        ports = station.wait_ports(24, 12 * FAKE_START_BOUND_S + 4 * 0.3)
+    # counted once the stop has returned: an exit between two reads would count in one and not the other
+    fehler = [t for t in log.texts() if "[FEHLER]" in t]
+    exits = [t for t in log.texts("WARN") if t.startswith("the Daten sidecar ended")]
+    nulls = len([1 for _, e in station.ports() if e["port"] is None])
+    assert [e["port"] for _, e in ports[:24]] == [4242, None] * 12               # four pauses
+    assert fehler == [f"[FEHLER] {texts_de.SIDECAR_PAUSED_DE}"]
+    assert len(exits) == nulls
+
+
+@pytest.mark.depsfree
+def test_a_stable_child_ends_the_episode_so_the_next_loop_writes_one_more_line(monkeypatch, tmp_path):
+    """The episode ends when a child said READY and stayed up ``STABLE_S``: three crashes (one line), a child that
+    stays up, then a crash loop again (one more line, and no third however long it runs)."""
+    # the fourth child lives 2 s after its READY against a STABLE_S of 1 s: a READY read late (a loaded runner)
+    # shortens what the supervisor measures, by far less than that margin
+    with sequenced(monkeypatch, tmp_path, "crash,crash,crash,live2,crash", RESPAWN_DELAY_S=0.05, PAUSE_S=0.3,
+                   STABLE_S=1.0) as (station, log):
+        ports = station.wait_ports(18, 9 * FAKE_START_BOUND_S + 3 * 0.3 + 2)
+        fehler = [t for t in log.texts() if "[FEHLER]" in t]
+    assert [e["port"] for _, e in ports[:18]] == [4242, None] * 9                # pauses after exits 3, 6 and 9
+    assert ports[7][0] - ports[6][0] >= 1.0                                       # the fourth child stayed up
+    assert fehler == [f"[FEHLER] {texts_de.SIDECAR_PAUSED_DE}"] * 2
+
+
+ORPHAN_CHILD = """
+import os, sys, threading, time
+for _stream in (sys.stdout, sys.stderr):    # Windows' line ends on every platform (CPython's create_stdio)
+    _stream.reconfigure(newline="\\r\\n")
+sys.path.insert(0, sys.argv[1])
+from edubotics_robot import sidecar
+mode = sys.argv[2]
+sidecar.ORPHAN_EXIT_S = 0.5
+parent = os.getppid() if mode == "parent_alive" else os.getppid() + 1      # another pid: the tier is gone
+watch = threading.Thread(target=sidecar._watch_parent, args=(parent,), daemon=True)
+while True:
+    try:
+        if watch.ident is None:                 # started inside the try: the interrupt always lands in it
+            watch.start()
+        while True:
+            time.sleep(0.05)
+    except KeyboardInterrupt:
+        if mode == "stuck":                 # a main thread that swallows the interrupt
+            continue
+        print("interrupted", flush=True)
+        sys.exit(0)
+"""
+
+
+@pytest.mark.depsfree
+@pytest.mark.parametrize("mode, expected", [("graceful", (0, "interrupted")), ("stuck", (3, ""))])
+def test_the_sidecar_ends_itself_when_its_tier_is_gone(mode, expected):
+    """The conductor's decision (2026-12-14), the parent watch (``download_worker``'s pattern): once the process's
+    parent is no longer the tier, the watch interrupts the main thread - ``http_server.main``'s own stop:
+    ``serve_forever`` ends, the socket closes - and a main thread that does not end within ``ORPHAN_EXIT_S`` is ended
+    with exit 3."""
+    result = subprocess.run([sys.executable, "-X", "utf8", "-I", "-c", ORPHAN_CHILD, str(ENGINE), mode],
+                            capture_output=True, text=True, timeout=ORPHAN_BOUND_S, stdin=subprocess.DEVNULL)
+    assert (result.returncode, result.stdout.strip()) == expected, result.stderr
+
+
+@pytest.mark.depsfree
+def test_the_sidecar_lives_while_its_tier_does():
+    child = subprocess.Popen([sys.executable, "-X", "utf8", "-I", "-c", ORPHAN_CHILD, str(ENGINE), "parent_alive"],
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL)
+    try:
+        time.sleep(3 * sidecar.PARENT_POLL_S)
+        assert child.poll() is None
+    finally:
+        child.kill()
+        child.wait(CHILD_TIMEOUT_S)
+        child.stdout.close()
+        child.stderr.close()
 
 
 CHILD_PATH = """
@@ -457,6 +729,32 @@ def test_the_child_gets_the_server_package_and_no_ros_name():
     report = json.loads(result.stdout)
     assert report["shim"] is False and report["rclpy"] is False
     assert Path(report["server"]) == SERVER_PARENT / "physical_ai_server" / "daten" / "http_server.py"
+
+
+@pytest.mark.depsfree
+def test_the_child_watches_the_tier_it_was_given(monkeypatch):
+    """``child_main`` takes ``--parent-pid <n>`` off its command line, watches that pid on POSIX (a child that read its
+    parent only once it ran would take the re-parented one for its tier, had the tier died in the meantime) and hands
+    the rest to ``http_server.main``; on Windows it starts no watch (the Job ends the child there). On POSIX it
+    restores Python's own SIGINT handler first: a SIGINT the tier ignored (a job a non-interactive shell put in the
+    background) is ignored in the child too, and the watch's interrupt would then do nothing."""
+    watched, served = [], []
+    monkeypatch.setattr(sidecar, "_watch_parent", watched.append)
+    monkeypatch.setattr(bootstrap, "install", lambda with_shim=True: None)
+    monkeypatch.setattr(http_server, "main", lambda argv: served.append(argv) or 0)
+    inherited = signal.signal(signal.SIGINT, signal.SIG_IGN)
+    try:
+        assert sidecar.child_main(["--parent-pid", "424242", *sidecar.CHILD_ARGS]) == 0
+        handler = signal.getsignal(signal.SIGINT)
+    finally:
+        signal.signal(signal.SIGINT, inherited)
+    assert served == [list(sidecar.CHILD_ARGS)]
+    if os.name == "posix":
+        assert _wait(lambda: watched == [424242], EVENT_BOUND_S), watched
+        assert handler is signal.default_int_handler
+    else:
+        time.sleep(0.2)
+        assert watched == [] and handler is signal.SIG_IGN
 
 
 @pytest.mark.stack
@@ -503,12 +801,19 @@ for _stream in (sys.stdout, sys.stderr):    # Windows' line ends on every platfo
     _stream.reconfigure(newline="\\r\\n")
 engine = sys.argv.pop(1)
 secret_dir = sys.argv.pop(1)
+if sys.argv.pop(1) == "ignore_sigint":    # as a non-interactive shell starts a job in the background
+    import signal
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
 sys.path.insert(0, engine)
 from edubotics_proc import spawn
 from edubotics_robot import __main__ as tier, sidecar
 SIDECAR_CHILD = %(child)r
-prefix = sidecar.child_argv()[:sidecar.child_argv().index(spawn.python_argv()[0])]
-sidecar.child_argv = lambda: [*prefix, *spawn.python_argv("-c", SIDECAR_CHILD, engine, secret_dir, *sidecar.CHILD_ARGS)]
+real_child_argv = sidecar.child_argv
+def child_argv():                         # the real command line, the test child in place of ``-m <module>``
+    argv = real_child_argv()
+    at = argv.index("-m")
+    return argv[:at] + ["-c", SIDECAR_CHILD, engine, secret_dir] + argv[at + 2:]
+sidecar.child_argv = child_argv
 real_spawn_child = spawn.spawn_child
 def reporting_spawn_child(argv, **kwargs):
     child = real_spawn_child(argv, **kwargs)
@@ -525,10 +830,10 @@ class LiveTier:
     """The real robot tier with the real sidecar, started as the station will: its events, its output and the pid
     of every sidecar it started, as they arrive."""
 
-    def __init__(self, tmp_path: Path) -> None:
+    def __init__(self, tmp_path: Path, sigint: str = "keep_sigint") -> None:
         self.parent, child_end = channel.pair()
-        argv = spawn.python_argv("-c", LIFECYCLE_DRIVER, str(ENGINE), str(tmp_path / "daten-secret"), "--control",
-                                 str(child_end.number))
+        argv = spawn.python_argv("-c", LIFECYCLE_DRIVER, str(ENGINE), str(tmp_path / "daten-secret"), sigint,
+                                 "--control", str(child_end.number))
         self.started = time.monotonic()
         self.env = tier_environment(tmp_path)
         self.process = spawn.spawn_child(argv, inherit_handles=[child_end.number], env=self.env,
@@ -785,11 +1090,67 @@ def test_three_kills_inside_a_minute_pause_with_one_fehler_line(paused):
     assert fehler == [f"[ERROR] [edubotics_robot]: [FEHLER] {texts_de.SIDECAR_PAUSED_DE}"]
 
 
+@pytest.fixture(scope="module")
+def orphaned(tmp_path_factory):
+    """The tier killed hard (SIGKILL; ``TerminateProcess`` on Windows) while its sidecar serves: how long the
+    sidecar outlives it. The tier ignores SIGINT, as a job a non-interactive shell put in the background does, and
+    its sidecar inherits that: the harder case for the watch. The tier's other children - the node's HF worker (and
+    on POSIX its resource tracker), outside ``spawn_child`` and its Job until C5-05 - outlive it and hold its output
+    pipes open: they are ended by pid afterwards, and how many outlived it is recorded."""
+    import psutil
+
+    def running(pid):
+        try:
+            return psutil.Process(pid).status() != psutil.STATUS_ZOMBIE
+        except psutil.NoSuchProcess:
+            return False
+
+    tier = LiveTier(tmp_path_factory.mktemp("orphaned"), sigint="ignore_sigint")
+    others = []
+    try:
+        assert tier.wait(lambda: any(e["event"] == "ready" for _, e in tier.events) and tier.ports(), START_BUDGET_S), \
+            tier.tail()
+        assert tier.wait(lambda: tier.spawned(), CHILD_TIMEOUT_S), tier.tail()
+        pids = tier.spawned()
+        others = [c.pid for c in psutil.Process(tier.process.pid).children(recursive=True) if c.pid not in pids]
+        killed = time.monotonic()
+        psutil.Process(tier.process.pid).kill()
+        tier.process.wait(CHILD_TIMEOUT_S)
+        assert _wait(lambda: not [pid for pid in pids if running(pid)], ORPHAN_BOUND_S, poll_s=0.05), \
+            [(pid, running(pid)) for pid in pids]
+        return {"gone_s": time.monotonic() - killed, "first": tier.ports()[0][1],
+                "others_alive": len([pid for pid in others if running(pid)])}
+    finally:
+        for pid in tier.spawned() + others:
+            if running(pid):
+                psutil.Process(pid).kill()
+        tier.kill()
+
+
+@pytest.mark.stack
+def test_a_tier_killed_hard_takes_its_sidecar_along(orphaned, record_property):
+    """The conductor's decision (2026-12-14): on POSIX the sidecar's parent watch ends it once its tier is gone (no
+    stop ran); on Windows the tier's kill-on-close Job does. Before the bound ``ORPHAN_BOUND_S`` (the fixture fails
+    past it)."""
+    record_property("gone_s", round(orphaned["gone_s"], 3))
+    record_property("others_alive", orphaned["others_alive"])
+    assert orphaned["gone_s"] <= ORPHAN_BOUND_S
+    if sys.platform != "win32":
+        assert orphaned["first"]["port"] is not None                     # it really served when the tier died
+
+
+@pytest.mark.stack
+def test_the_secret_appears_in_no_line_of_the_tier(respawned, paused):
+    """Finding 3 on the real tier: neither the tier's lines nor the sidecar's (forwarded into them) hold the
+    internal secret, through a respawn and a crash loop."""
+    assert not [line for line in respawned["stderr"] + paused["stderr"] if INTERNAL in line]
+
+
 @pytest.mark.depsfree
 def test_the_test_children_write_windows_line_ends():
     """The line-end rule for this file's children whose output a reader takes (``test_robot_tier_boot.py``'s
     ``WINDOWS_LINE_ENDS``)."""
     from test_robot_tier_boot import WINDOWS_LINE_ENDS
 
-    for script in (FAKE_CHILD, SIDECAR_CHILD, LIFECYCLE_DRIVER):
+    for script in (FAKE_CHILD, SIDECAR_CHILD, LIFECYCLE_DRIVER, SEQUENCE_CHILD, LATE_READY_CHILD, ORPHAN_CHILD):
         assert WINDOWS_LINE_ENDS in script

@@ -26,6 +26,7 @@ leaves it running; it takes the station's internal secret, the first line of the
 from __future__ import annotations
 
 import os
+import re
 import sys
 
 import edubotics_sources
@@ -41,6 +42,9 @@ REQUIRED_ENVIRONMENT = {
     "HF_HUB_DISABLE_TELEMETRY": "must be 1, set before any import (huggingface_hub reads it once, at its import)",
 }
 REQUIRED_VALUES = {"HF_HUB_DISABLE_TELEMETRY": "1"}
+# The station's internal secret: 256 bits, one line of the URL-safe alphabet - the sidecar's own rule
+# (``daten/http_server.py::INTERNAL_SECRET_RE``; a test holds the two equal).
+INTERNAL_SECRET_RE = re.compile(r"[A-Za-z0-9_-]{43,128}")
 
 
 def missing_environment(environ) -> list[str]:
@@ -86,10 +90,12 @@ def ros_arguments(files) -> list[str]:
 
 
 def read_internal_secret(stream):
-    """The station's internal secret: the first line of the tier's stdin (``spawn_child`` writes it and closes the
-    pipe) without its end, or ``None`` when there is none (stdin is NUL, or the line is empty)."""
+    """The station's internal secret: the first line of the tier's stdin (``spawn_child`` writes it, ended by a
+    newline, and closes the pipe), or ``None`` when there is none or it breaks ``INTERNAL_SECRET_RE`` - a malformed
+    line is never handed on, so nothing can echo it."""
     line = stream.readline() if stream is not None else ""
-    return line.rstrip() or None
+    secret = line.removesuffix("\n")
+    return secret if INTERNAL_SECRET_RE.fullmatch(secret) else None
 
 
 def boot(control, files=None) -> None:

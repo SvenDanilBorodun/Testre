@@ -1135,14 +1135,14 @@ def _nominal_calibration(kind, offsets=(0.0,) * 5):
 @pytest.mark.parametrize('kind', KINDS)
 def test_guard_margin_passes_the_nominal_arms_with_the_real_guard(kind):
     """On the nominal arm (the design envelope, the calibrated residual, the contract place) the real guard
-    passes (a), (b) and (c); the V1's 6 refused direct hovers pass via HOME (p16, WP-02 (3)); so do two kits
-    with joint zero offsets of about 1 deg."""
+    passes (a), (b) and (c); the V1's 8 refused direct hovers pass via HOME (p16, WP-02 (3): 6 before 2.41.13's
+    residuals); so do two kits with joint zero offsets of about 1 deg."""
     pid = PROFILE[kind]
     parts = _node_guard_parts(pid)
     ok, detail = SV.guard_margin(_nominal_calibration(kind), RP.ROBOT_PROFILES[pid], parts)
     assert ok, detail
     assert detail['hovers'] == 78
-    assert detail['via_home'] == (6 if kind == 'v1' else 0)
+    assert detail['via_home'] == (8 if kind == 'v1' else 0)
     for d in ((0.0, 0.017, -0.015, 0.012, 0.0), (0.0, -0.02, 0.018, -0.01, 0.0)):
         ok, detail = SV.guard_margin(_nominal_calibration(kind, d), RP.ROBOT_PROFILES[pid], parts)
         assert ok, (d, detail)
@@ -1150,7 +1150,10 @@ def test_guard_margin_passes_the_nominal_arms_with_the_real_guard(kind):
     assert guard.calibrated and guard.residual_m == SF.TOWER_RESIDUAL_SERVER_M[kind]
     assert model.tool_tip_below_ee_m == SF.FINGERTIP_BELOW_EE_M[kind]
     # the nominal arm's smallest margins (exact, dense) are at least p16's smallest over 240 kits at the design
-    # envelope: V1 HOME <-> OBS 9.4 mm, route 28.2 mm, hover ladder 3.0 mm; OMX 38.3 / 36.7 / 21.0 mm
+    # envelope: V1 HOME <-> OBS 9.4 mm, route 28.2 mm, hover ladder 3.0 mm; OMX 38.3 / 36.7 / 21.0 mm under
+    # 2.41.12's guard constants. 2.41.13's (K2: residuals +1.5 mm, the OMX's kappa 1.8 -> 2.0) move every margin
+    # by the allowance's growth at its binding, which the nominal arm measures: V1 11.20 / 30.47 / 3.85 ->
+    # 9.66 / 28.93 / 2.30 mm, OMX 38.98 / 36.66 / 21.03 -> 36.73 / 35.16 / 14.69 mm; the floors move with it.
     prof = RP.ROBOT_PROFILES[pid]
     home, obs = list(prof.home_joints_rad), list(prof.observe_pose_joints)
     g_open, g_closed = prof.gripper_open_rad, prof.gripper_closed_rad
@@ -1161,7 +1164,8 @@ def test_guard_margin_passes_the_nominal_arms_with_the_real_guard(kind):
     got = (min(margin(home, obs, g) for g in (g_open, g_closed)),
            min(margin(a, b, g_closed) for a, b in zip(route[:-1], route[1:])),
            min(max(margin(obs, h, g_open), margin(h, home, g_open)) for h in SV.guard_margin_hovers(model, pid)))
-    floors = {'v1': (0.0094, 0.0282, 0.0030), 'omx': (0.0383, 0.0367, 0.0210)}[kind]
+    floors = {'v1': (0.0094 - 0.00154, 0.0282 - 0.00154, 0.0030 - 0.00155),
+              'omx': (0.0383 - 0.00225, 0.0367 - 0.00150, 0.0210 - 0.00634)}[kind]
     assert all(m >= f - 0.0005 for m, f in zip(got, floors)), (got, floors)
 
 

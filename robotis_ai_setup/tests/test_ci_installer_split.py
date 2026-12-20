@@ -22,7 +22,12 @@ called workflow asks for. The owner decided the split (``docs/decisions/D-202612
 * every caller grants what its callee asks for (GitHub refuses the run at startup otherwise), and no
   workflow but the build builds the rootfs or the installer, so no copy of it is left.
 
-The hand-off steps run here under bash with real files (the Windows runner runs them in Git Bash).
+Every key of both files and jobs is held, the four hand-off steps verbatim and every other step by the
+SHA-256 of its parsed content (``STEP_PINS``), so an edit of the build or of ``publish`` is made twice, on
+purpose, as the canary's copies forced before the split; the build's own invariants (Inno Setup 6.7.0,
+Python 3.11, the 100 MB floors, versions.env) are held apart, so a re-pin cannot drop them unseen.
+The hand-off steps and the versions.env step run here under bash with real files (the Windows runner runs
+them in Git Bash).
 ``test_deploy_approval_gate.py`` simulates W5's job graph for a tag; ``test_ci_runner_labels.py`` holds the
 canary's call.
 """
@@ -31,6 +36,7 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import json
 import os
 import re
 import shutil
@@ -104,6 +110,131 @@ BUILD_COMMANDS = re.compile(r"\bbash\s+(?:\S*/)?build_rootfs\.sh\b|\bpyinstaller
                             r"|\bchoco\s+install\s+innosetup\b|\$env:ISCC\b|\bISCC(?:\.exe)?\s+\S*\.iss\b",
                             re.IGNORECASE)
 
+# The four hand-off steps whole, their scripts verbatim (RVB-1): a script that believes a digest shipped
+# inside the artifact, or prints instead of refusing, cannot pass for a check. A change re-pins it here.
+HANDOFF_STEPS = [
+    (BUILD, "build-rootfs", {
+        "name": "Record the rootfs's SHA-256",
+        "id": "rootfs",
+        "shell": "bash",
+        "run": """\
+set -euo pipefail
+tgz=robotis_ai_setup/installer/assets/edubotics-rootfs.tar.gz
+sha="$(sha256sum -b "$tgz" | cut -d' ' -f1)"
+sidecar="$(cut -d' ' -f1 "$tgz.sha256")"
+if ! [[ "$sha" =~ ^[0-9a-f]{64}$ ]] || [ "$sidecar" != "$sha" ]; then
+  echo "::error::the rootfs tarball is '${sha}', its sidecar says '${sidecar}'"
+  exit 1
+fi
+echo "sha256=${sha}" >> "$GITHUB_OUTPUT"
+echo "rootfs SHA-256: ${sha}"
+""",
+    }),
+    (BUILD, "build-installer", {
+        "name": "Check the rootfs against the SHA-256 its job recorded",
+        "shell": "bash",
+        "env": {"EXPECTED_SHA256": "${{ needs.build-rootfs.outputs.rootfs-sha256 }}"},
+        "run": """\
+set -euo pipefail
+tgz=robotis_ai_setup/installer/assets/edubotics-rootfs.tar.gz
+if ! [[ "${EXPECTED_SHA256}" =~ ^[0-9a-f]{64}$ ]]; then
+  echo "::error::the rootfs job handed over no SHA-256 ('${EXPECTED_SHA256}')"
+  exit 1
+fi
+sha="$(sha256sum -b "$tgz" | cut -d' ' -f1)"
+sidecar="$(cut -d' ' -f1 "$tgz.sha256")"
+if [ "$sha" != "$EXPECTED_SHA256" ] || [ "$sidecar" != "$EXPECTED_SHA256" ]; then
+  echo "::error::the downloaded rootfs is '${sha}' (sidecar '${sidecar}'), the rootfs job built ${EXPECTED_SHA256}"
+  exit 1
+fi
+echo "rootfs SHA-256 ${sha}: the bytes the rootfs job built"
+""",
+    }),
+    (BUILD, "build-installer", {
+        "name": "Record the installer's SHA-256",
+        "id": "installer",
+        "shell": "bash",
+        "run": """\
+set -euo pipefail
+exe=robotis_ai_setup/installer/output/EduBotics_Setup.exe
+sha="$(sha256sum -b "$exe" | cut -d' ' -f1)"
+if ! [[ "$sha" =~ ^[0-9a-f]{64}$ ]]; then
+  echo "::error::no SHA-256 for ${exe}: '${sha}'"
+  exit 1
+fi
+echo "sha256=${sha}" >> "$GITHUB_OUTPUT"
+echo "EduBotics_Setup.exe SHA-256: ${sha}"
+""",
+    }),
+    (RELEASE, "publish", {
+        "name": "Check the installer against the SHA-256 the build recorded",
+        "shell": "bash",
+        "env": {"EXPECTED_SHA256": "${{ needs.build.outputs.installer-sha256 }}",
+                "ROOTFS_SHA256": "${{ needs.build.outputs.rootfs-sha256 }}"},
+        "run": """\
+set -euo pipefail
+exe=robotis_ai_setup/installer/output/EduBotics_Setup.exe
+if ! [[ "${EXPECTED_SHA256}" =~ ^[0-9a-f]{64}$ ]]; then
+  echo "::error::the build handed over no SHA-256 for EduBotics_Setup.exe ('${EXPECTED_SHA256}'): nothing is attached"
+  exit 1
+fi
+sha="$(sha256sum -b "$exe" | cut -d' ' -f1)"
+if [ "$sha" != "$EXPECTED_SHA256" ]; then
+  echo "::error::the downloaded EduBotics_Setup.exe is '${sha}', the build built ${EXPECTED_SHA256}: nothing is attached"
+  exit 1
+fi
+echo "EduBotics_Setup.exe SHA-256 ${sha}: the bytes the build built (its rootfs: ${ROOTFS_SHA256})"
+""",
+    }),
+]
+# Every other step of the build and of `publish`, pinned by the SHA-256 of its parsed content (a YAML comment
+# is not in it; a comment inside a `run` script is): the tripwire the canary's copies were (RVB-2). A change
+# to a step fails here until it is re-pinned with its new value in the same pull request, deliberately; the
+# invariants a re-pin must keep (Inno Setup 6.7.0, Python 3.11, the size floors, versions.env) are held on
+# their own in `TheBuildKeepsItsInvariants`.
+STEP_PINS = {
+    ("installer-build.yml", "build-rootfs", "actions/checkout"):
+        "69983d424f70d56e16aca2c5bc441464578ac832b548ce342069dd3e5a1ca9e1",
+    ("installer-build.yml", "build-rootfs", "Build rootfs tarball via Docker"):
+        "d45599b879d215b84c8e5e2c530fa6bacaf195f63e769ffaafffba615f6e0267",
+    ("installer-build.yml", "build-rootfs", "Upload rootfs artifact"):
+        "da7aa050c7931e8b4d323fbe35d2880f1924ff4998d78abbdfd0e1b9937e6a39",
+    ("installer-build.yml", "build-installer", "actions/checkout"):
+        "69983d424f70d56e16aca2c5bc441464578ac832b548ce342069dd3e5a1ca9e1",
+    ("installer-build.yml", "build-installer", "Set up Python 3.11"):
+        "2a124d462b42c864758154378881709c9b36066ae6af8b553cd9dfac075e8769",
+    ("installer-build.yml", "build-installer", "Download rootfs artifact from previous job"):
+        "9c271fb3f7a01231355b8e11cdafb3392d350a5b25077cf229c7a77deedf80d2",
+    ("installer-build.yml", "build-installer", "Emit docker/versions.env for the installer payload"):
+        "9c5301f9bb6d0ec73b545a2b653a6a90d193e116d1b1706434f9836ec403a18e",
+    ("installer-build.yml", "build-installer", "Verify rootfs artifact"):
+        "8fbe0f0e798f18953c7729ee74522d45b919dea8357c980ef85e60a89a0d5ab9",
+    ("installer-build.yml", "build-installer", "Install GUI build deps"):
+        "c83d5a74b5b82c8b266bd133063b7489512b7ab0f4e346c30029e51ba4db275d",
+    ("installer-build.yml", "build-installer", "Build GUI with PyInstaller"):
+        "5d9abc446f36274e6a4b5acf4f730de3ae004baa264cc7ebd07dd169d4112e9a",
+    ("installer-build.yml", "build-installer", "Install Inno Setup"):
+        "daa567c84e3a0f7f905e2939542f1c3c3e20041795b9afd986bf511036161285",
+    ("installer-build.yml", "build-installer", "Build installer"):
+        "40df50941b7351311d014ad045e33b15d2df87b6aa46d0874cbfc8e9647255b1",
+    ("installer-build.yml", "build-installer", "Upload installer as CI artifact"):
+        "592394165110eeaf5de3deee0e9cc7707d0c1cbaf2c96c2f06617855477a2433",
+    ("release-installer.yml", "publish", "Download the installer the build uploaded"):
+        "4cc7753675ad62d254391a1351754a879b6f02572dcca942a6cbb4241e9c80f3",
+    ("release-installer.yml", "publish", "Check the public release channel (tag pushes only)"):
+        "d137d40af85e92b2420d819b0c7d9e9d4babbad146c075b54fc3c3196a30ab8f",
+    ("release-installer.yml", "publish", "Attach installer to GitHub Release (tag pushes only)"):
+        "bdffa5fc2785c619ad167db1b3219f5adf1c55923baebeea8fe646e0642468ae",
+}
+# The keys of each file and job, whole (RVB-1): no `env` (a BASH_ENV, a token), `defaults`, `container`,
+# `services`, `strategy` or `concurrency` can join one unseen. PyYAML reads `on` as true.
+TOP_KEYS = {BUILD: {"name", True, "permissions", "jobs"},
+            RELEASE: {"name", True, "concurrency", "permissions", "jobs"}}
+JOB_KEYS = {(BUILD, "build-rootfs"): {"name", "runs-on", "timeout-minutes", "outputs", "steps"},
+            (BUILD, "build-installer"): {"name", "needs", "runs-on", "timeout-minutes", "outputs", "steps"},
+            (RELEASE, "build"): {"name", "permissions", "uses", "with"},
+            (RELEASE, "publish"): {"name", "needs", "runs-on", "timeout-minutes", "permissions", "steps"}}
+
 _LEVELS = {"none": 0, "read": 1, "write": 2}
 
 
@@ -173,6 +304,18 @@ def caller_problems(root: Path = WF) -> list[str]:
                 if given.get(scope, 0) < level:
                     problems.append(f"{where} grants {scope}: {given.get(scope, 0)}, {callee} asks for {level}")
     return problems
+
+
+def build_commands(root: Path = WF) -> dict[tuple[str, str, str], list[str]]:
+    """(file, job, step) -> the build commands its `run` holds, over every workflow of the directory."""
+    found = {}
+    for path in sorted(p for p in root.iterdir() if p.suffix in (".yml", ".yaml")):
+        for job_id, job in (yaml.safe_load(path.read_text(encoding="utf-8")).get("jobs") or {}).items():
+            for step in job.get("steps") or []:
+                commands = sorted({m.group(0).lower() for m in BUILD_COMMANDS.finditer(step.get("run", ""))})
+                if commands:
+                    found[(path.name, job_id, _key(step))] = commands
+    return found
 
 
 def calls(root: Path = WF) -> dict[str, set[tuple[str, str]]]:
@@ -373,6 +516,18 @@ class TheHandOffIsWired(unittest.TestCase):
             self.assertNotIn("overwrite", upload["with"])
 
 
+def run_step(script: str, tmp: Path, cwd: Path, **env) -> tuple[int, str, str]:
+    """(exit code, log, what it wrote to GITHUB_OUTPUT): a `shell: bash` step as GitHub runs it
+    (`bash --noprofile --norc -eo pipefail {0}`), in `cwd`, its script and output file in `tmp`."""
+    (tmp / "step.sh").write_text(script, encoding="utf-8")
+    output = tmp / "github_output"
+    output.write_text("", encoding="utf-8")
+    full = {"PATH": os.environ.get("PATH", ""), "GITHUB_OUTPUT": str(output), **env}
+    r = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", str(tmp / "step.sh")],
+                       cwd=cwd, env=full, capture_output=True, text=True, timeout=60)
+    return r.returncode, r.stdout + r.stderr, output.read_text(encoding="utf-8")
+
+
 @unittest.skipUnless(shutil.which("bash") and shutil.which("sha256sum") and shutil.which("cut"),
                      "bash, sha256sum or cut is not installed")
 class TheHandOffFailsClosed(unittest.TestCase):
@@ -402,14 +557,7 @@ class TheHandOffFailsClosed(unittest.TestCase):
         (self.work / (ROOTFS + ".sha256")).write_text(f"{digest}  {Path(ROOTFS).name}\n", encoding="utf-8")
 
     def _run(self, script: str, **env) -> tuple[int, str, str]:
-        """(exit code, log, what it wrote to GITHUB_OUTPUT), as GitHub runs `shell: bash`."""
-        (self.tmp / "step.sh").write_text(script, encoding="utf-8")
-        output = self.tmp / "github_output"
-        output.write_text("", encoding="utf-8")
-        full = {"PATH": os.environ.get("PATH", ""), "GITHUB_OUTPUT": str(output), **env}
-        r = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", str(self.tmp / "step.sh")],
-                           cwd=self.work, env=full, capture_output=True, text=True, timeout=60)
-        return r.returncode, r.stdout + r.stderr, output.read_text(encoding="utf-8")
+        return run_step(script, self.tmp, self.work, **env)
 
     def test_the_rootfs_is_recorded_only_when_its_sidecar_names_the_same_bytes(self):
         digest = self._file(ROOTFS, os.urandom(4096))
@@ -433,7 +581,8 @@ class TheHandOffFailsClosed(unittest.TestCase):
         # The log tells an output that never crossed from bytes that differ.
         for label, expected, says in (("another digest", hashlib.sha256(b"x").hexdigest(), "the rootfs job built"),
                                       ("none", "", NO_DIGEST), ("upper case", digest.upper(), NO_DIGEST),
-                                      ("one short", digest[:-1], NO_DIGEST), ("with a newline", digest + "\n", NO_DIGEST)):
+                                      ("one short", digest[:-1], NO_DIGEST),
+                                      ("with a newline", digest + "\n", NO_DIGEST)):
             with self.subTest(expected=label):
                 code, log, _ = self._run(self.check_rootfs, EXPECTED_SHA256=expected)
                 self.assertNotEqual(code, 0, log)
@@ -466,7 +615,8 @@ class TheHandOffFailsClosed(unittest.TestCase):
         self.assertIn(digest, log)
         for label, expected, says in (("another digest", hashlib.sha256(b"x").hexdigest(), "the build built"),
                                       ("none", "", NO_DIGEST), ("upper case", digest.upper(), NO_DIGEST),
-                                      ("one short", digest[:-1], NO_DIGEST), ("two digests", f"{digest} {digest}", NO_DIGEST)):
+                                      ("one short", digest[:-1], NO_DIGEST),
+                                      ("two digests", f"{digest} {digest}", NO_DIGEST)):
             with self.subTest(expected=label):
                 code, log, _ = self._run(self.check_exe, EXPECTED_SHA256=expected, ROOTFS_SHA256=rootfs)
                 self.assertNotEqual(code, 0, log)
@@ -475,6 +625,19 @@ class TheHandOffFailsClosed(unittest.TestCase):
         with self.subTest("no installer"):
             (self.work / EXE).unlink()
             self.assertNotEqual(self._run(self.check_exe, EXPECTED_SHA256=digest, ROOTFS_SHA256=rootfs)[0], 0)
+
+    def test_a_digest_shipped_inside_the_artifact_is_never_believed(self):
+        # Whoever replaces an artifact can ship bytes of their own and a `.sha256` naming the digest the
+        # build logged (RVB-1); only the bytes themselves count.
+        built = os.urandom(4096)
+        digest = hashlib.sha256(built).hexdigest()
+        for label, check, rel in (("rootfs", self.check_rootfs, ROOTFS), ("installer", self.check_exe, EXE)):
+            with self.subTest(hop=label):
+                self._file(rel, built[::-1])
+                (self.work / (rel + ".sha256")).write_text(f"{digest}  {Path(rel).name}\n", encoding="utf-8")
+                code, log, _ = self._run(check, EXPECTED_SHA256=digest, ROOTFS_SHA256=digest)
+                self.assertNotEqual(code, 0, log)
+                self.assertIn("::error::", log)
 
     def test_a_byte_changed_between_the_jobs_stops_the_hand_off(self):
         # Each hop end to end: the producer's record step writes the output the consumer's check reads.
@@ -494,6 +657,96 @@ class TheHandOffFailsClosed(unittest.TestCase):
                 self.assertNotEqual(self._run(check, **env)[0], 0, "a changed byte must stop it")
 
 
+def _pin(step: dict) -> str:
+    return hashlib.sha256(json.dumps(step, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+                          .encode("utf-8")).hexdigest()
+
+
+class TheWorkflowsAreHeldWhole(unittest.TestCase):
+    """Every key of both files is the one expected, the hand-off steps are verbatim and every other step is
+    pinned: an edit to the build or to `publish` fails here until it is made twice, on purpose (the tripwire
+    the canary's copies were before the split)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.docs = {BUILD: _load(BUILD), RELEASE: _load(RELEASE)}
+
+    def test_each_file_and_job_has_exactly_its_keys(self):
+        for name, keys in TOP_KEYS.items():
+            with self.subTest(workflow=name):
+                self.assertEqual(set(self.docs[name]), keys)
+        for (name, job_id), keys in JOB_KEYS.items():
+            with self.subTest(job=f"{name}::{job_id}"):
+                self.assertEqual(set(self.docs[name]["jobs"][job_id]), keys)
+
+    def test_the_hand_off_steps_are_verbatim(self):
+        for name, job_id, expected in HANDOFF_STEPS:
+            with self.subTest(step=expected["name"]):
+                self.assertEqual(_step(self.docs[name]["jobs"][job_id], expected["name"]), expected)
+
+    def test_every_other_step_is_pinned(self):
+        handoff = {(name, job_id, step["name"]) for name, job_id, step in HANDOFF_STEPS}
+        jobs = [(BUILD, "build-rootfs"), (BUILD, "build-installer"), (RELEASE, "publish")]
+        found = {(name, job_id, _key(step)): _pin(step) for name, job_id in jobs
+                 for step in self.docs[name]["jobs"][job_id]["steps"] if (name, job_id, _key(step)) not in handoff}
+        changed = {key: value for key, value in found.items() if STEP_PINS.get(key) != value}
+        self.assertEqual(changed, {}, "a step changed: if on purpose, re-pin it in STEP_PINS with this value")
+        self.assertEqual(set(found), set(STEP_PINS), "a pinned step is gone")
+
+    def test_a_planted_edit_trips_it(self):
+        build = copy.deepcopy(self.docs[BUILD])
+        _step(build["jobs"]["build-installer"], "Install Inno Setup")["run"] += "echo extra\n"
+        step = _step(build["jobs"]["build-installer"], "Install Inno Setup")
+        self.assertNotEqual(_pin(step), STEP_PINS[(BUILD, "build-installer", "Install Inno Setup")])
+        # A YAML comment is not in the parsed step, so rewording one re-pins nothing (a comment inside a
+        # `run` script is part of the script, and does).
+        emit = "Emit docker/versions.env for the installer payload"
+        text = (WF / BUILD).read_text(encoding="utf-8")
+        self.assertEqual(text.count("        # Pins the IMAGE_TAG that"), 1)
+        text = text.replace("        # Pins the IMAGE_TAG that", "        # It pins the IMAGE_TAG that")
+        step = _step(yaml.safe_load(text)["jobs"]["build-installer"], emit)
+        self.assertEqual(_pin(step), STEP_PINS[(BUILD, "build-installer", emit)])
+
+
+class TheBuildKeepsItsInvariants(unittest.TestCase):
+    """What a re-pin must keep (RVB-2): the Inno Setup and Python pins, the 100 MB floors and the
+    versions.env every installed PC pulls its images by."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.job = _load(BUILD)["jobs"]["build-installer"]
+
+    def test_inno_setup_6_7_0_wins_over_the_image(self):
+        self.assertIn("choco install innosetup --version=6.7.0 -y --no-progress --allow-downgrade --force\n",
+                      _step(self.job, "Install Inno Setup")["run"])
+
+    def test_python_3_11(self):
+        self.assertEqual(_step(self.job, "Set up Python 3.11")["with"], {"python-version": "3.11"})
+
+    def test_both_size_floors_are_100_mb(self):
+        for name in ("Verify rootfs artifact", "Build installer"):
+            with self.subTest(step=name):
+                self.assertEqual(re.findall(r"\$size -lt (\d+)\)", _step(self.job, name)["run"]), ["100000000"])
+
+    @unittest.skipUnless(shutil.which("bash"), "bash is not installed")
+    def test_versions_env_pins_the_release_and_both_registries(self):
+        emit = _step(self.job, "Emit docker/versions.env for the installer payload")["run"]
+        for label, input_tag, ref, tag in (("release.yml's call on a tag", "", "refs/tags/v2.41.13", "2.41.13"),
+                                           ("a dispatch with a version", "v2.41.13", "refs/heads/release/2.41",
+                                            "2.41.13"),
+                                           ("the canary, no version", "", "refs/heads/main", "latest")):
+            with self.subTest(label):
+                with tempfile.TemporaryDirectory() as tmp:
+                    work = Path(tmp) / "workspace"
+                    work.mkdir()
+                    code, log, _ = run_step(emit, Path(tmp), work, INPUT_TAG=input_tag, GITHUB_REF=ref)
+                    self.assertEqual(code, 0, log)
+                    lines = (work / "robotis_ai_setup" / "docker" / "versions.env").read_text(encoding="utf-8")
+                    self.assertEqual([line for line in lines.splitlines() if not line.startswith("#")],
+                                     [f"IMAGE_TAG={tag}", "REGISTRY=ghcr.io/svendanilborodun",
+                                      "REGISTRY_FALLBACK=nettername"])
+
+
 class TheCallGraph(unittest.TestCase):
     def test_who_calls_the_build_and_the_release_workflow(self):
         graph = calls()
@@ -501,19 +754,22 @@ class TheCallGraph(unittest.TestCase):
         self.assertEqual(graph.get(RELEASE), {("release.yml", "installer")})
 
     def test_no_workflow_but_the_build_builds_a_product(self):
-        found = {}
-        for path in sorted(WF.glob("*.yml")):
-            for job_id, job in (yaml.safe_load(path.read_text(encoding="utf-8")).get("jobs") or {}).items():
-                for step in job.get("steps") or []:
-                    commands = sorted({m.group(0).lower() for m in BUILD_COMMANDS.finditer(step.get("run", ""))})
-                    if commands:
-                        found[(path.name, job_id, _key(step))] = commands
-        self.assertEqual(found, {
+        self.assertEqual(build_commands(), {
             (BUILD, "build-rootfs", "Build rootfs tarball via Docker"): ["bash build_rootfs.sh"],
             (BUILD, "build-installer", "Build GUI with PyInstaller"): ["pyinstaller build.spec"],
             (BUILD, "build-installer", "Install Inno Setup"): ["choco install innosetup"],
             (BUILD, "build-installer", "Build installer"): ["$env:iscc"],
         }, "a copy of the build")
+
+    def test_a_copy_in_either_suffix_is_found(self):
+        # GitHub runs .yml and .yaml alike (RVB-3).
+        copy_job = ("jobs:\n  installer:\n    runs-on: windows-2025\n    steps:\n      - name: Build\n"
+                    "        run: pyinstaller build.spec --clean\n")
+        for suffix in (".yml", ".yaml"):
+            with self.subTest(suffix=suffix), tempfile.TemporaryDirectory() as tmp:
+                (Path(tmp) / f"installer-copy{suffix}").write_text(copy_job, encoding="utf-8")
+                self.assertEqual(build_commands(Path(tmp)),
+                                 {(f"installer-copy{suffix}", "installer", "Build"): ["pyinstaller build.spec"]})
 
     def test_every_caller_grants_what_its_callee_asks_for(self):
         self.assertEqual(caller_problems(), [])

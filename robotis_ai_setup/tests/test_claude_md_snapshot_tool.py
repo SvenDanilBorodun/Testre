@@ -2,7 +2,8 @@
 #
 # Proprietary and confidential. Licensed under the EduBotics End-User
 # Licence Agreement; see LICENSE at the repository root.
-"""Two branches that each accept a memory change merge without a conflict.
+"""Two branches that each accept a memory change merge without a conflict on their reasons; a
+structural change can conflict once and is regenerated.
 
 `tests/tools/claude_md_snapshot.py --accept "<why>"` keeps the snapshot's per-file line
 hashes (every line, blank lines included, so a line edit merges like the text it fences:
@@ -230,6 +231,10 @@ class TheLineHashes(unittest.TestCase):
 
     def test_an_indentation_change_changes_the_hashes(self):
         self.assertNotEqual(fence._rule_lines('a\n  - b\n'), fence._rule_lines('a\n- b\n'))
+        # Two nesting depths, not only indented against flush: a hash of the indentation's mere
+        # presence would let a 2-space list become a 4-space one unaccepted (RV2M survivor).
+        self.assertNotEqual(fence._rule_lines('a\n  - b\n'), fence._rule_lines('a\n    - b\n'))
+        self.assertNotEqual(fence._rule_lines('a\n\t- b\n'), fence._rule_lines('a\n  - b\n'))
         self.assertNotEqual(fence._rule_lines('a \n'), fence._rule_lines('a\n'))
 
 
@@ -314,6 +319,23 @@ class AConflictedMergeIsRegenerated(unittest.TestCase):
         text = path.read_text(encoding='utf-8')
         path.write_text(text + '<<<<<<< HEAD\nours\n=======\ntheirs\n>>>>>>> branch\n', encoding='utf-8')
         self._assert_refused(root, str(self.rule), 'conflict')
+
+    def test_each_conflict_marker_alone_is_refused(self):
+        # A half-resolved file keeps only some of git's markers; each one alone, labelled or bare,
+        # is a conflict (RV2M survivors: a pattern of one marker kind, or one that needs a label).
+        for i, marker in enumerate(('<<<<<<< HEAD', '||||||| base', '>>>>>>> branch', '>>>>>>>', '<<<<<<<')):
+            with self.subTest(marker=marker):
+                root = self._copy('marker-%d' % i)
+                path = root / self.rule
+                path.write_text(path.read_text(encoding='utf-8') + 'ours\n%s\n' % marker, encoding='utf-8')
+                self._assert_refused(root, str(self.rule), 'conflict')
+
+    def test_markdown_rules_and_longer_runs_are_no_conflict_marker(self):
+        # `=======` alone is a Markdown heading underline and git's separator, never refused by itself;
+        # a run of eight is no marker git writes.
+        for text in ('=======\n', 'Title\n=======\n', '<<<<<<<< x\n', '>>>>>>>>\n', 'a <<<<<<< b\n'):
+            with self.subTest(text=text):
+                self.assertIsNone(tool.CONFLICT_MARKER.search(text))
 
     def test_a_snapshot_that_does_not_parse_is_refused(self):
         root = self._copy('broken')

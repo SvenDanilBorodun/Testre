@@ -1001,6 +1001,28 @@ class ScanningArmsAsksOnlyOnTheV1UnderTheTower(unittest.TestCase):
                 statuses = [c for c in rec.calls if isinstance(c, tuple) and c[0] == "status"]
                 self.assertEqual(statuses[-1], ("status", _CloseScanRig.STATUS))
 
+    def test_trotzdem_scans_without_saying_the_fall_a_second_time(self):
+        """RV2P-9: the tower dialog said the arm falls; the scan's own question does not repeat it."""
+        rig = _CloseScanRig(sentinel="back", answer=True)
+        rig.owner._scan_arms = lambda **kw: rig.rec.calls.append(("scan", kw))
+        rec = rig.press("_scan_arms_after_tower_check")
+        self.assertEqual(rec.names().count("ask"), 1, rec.calls)
+        self.assertEqual([c for c in rec.calls if isinstance(c, tuple) and c[0] == "scan"],
+                         [("scan", {"fall_warned": True})])
+
+    def test_a_dialog_that_cannot_be_shown_lets_the_scan_say_the_fall(self):
+        rig = _CloseScanRig(sentinel="back", ask_raises=RuntimeError("kein Tk"))
+        rig.owner._scan_arms = lambda **kw: rig.rec.calls.append(("scan", kw))
+        rec = rig.press("_scan_arms_after_tower_check")
+        self.assertEqual([c for c in rec.calls if isinstance(c, tuple) and c[0] == "scan"], [("scan", {})])
+
+    def test_a_forward_fall_scans_and_lets_the_scan_say_the_fall(self):
+        rig = _CloseScanRig(sentinel="forward", answer=False)
+        rig.owner._scan_arms = lambda **kw: rig.rec.calls.append(("scan", kw))
+        rec = rig.press("_scan_arms_after_tower_check")
+        self.assertNotIn("ask", rec.names())
+        self.assertEqual([c for c in rec.calls if isinstance(c, tuple) and c[0] == "scan"], [("scan", {})])
+
     def test_a_probe_that_raises_asks_and_the_next_scan_scans(self):
         """FAILS FIRST (X-GUICHECK): the scan entry's probe, as the close button's."""
         rig = _CloseScanRig(running=False, sentinel="forward", answer=False,
@@ -1317,6 +1339,31 @@ class TheDialog(unittest.TestCase):
         picture = [w for w in widgets if type(w).__name__ == "Label" and "image" in w.kw][0]
         self.assertEqual(os.path.basename(picture.kw["image"].file), "fall-23.png")
         self.assertEqual(win.afters, [])
+
+    def test_without_its_picture_it_asks_any_question_and_esc_is_abbrechen(self):
+        """The scan question is this dialog without the limp-fall picture (RV2P-5: Escape cancels)."""
+        _Widget.created = []
+        tk, ttk = _fake_tkinter()
+        acts = {"Esc": lambda win: win.bindings["<Escape>"](None),
+                "Trotzdem scannen": lambda win: self._button(_Widget.created, "Trotzdem scannen").kw["command"]()}
+        for name, act in acts.items():
+            with self.subTest(name):
+                _Widget.created = []
+
+                class Root(_Widget):
+                    def wait_window(self, win):
+                        act(win)
+
+                root = Root()
+                with mock.patch.dict(sys.modules, {"tkinter": tk, "tkinter.ttk": ttk}):
+                    answer = tower_stop_dialog.ask(root, title="T", text="X", confirm="Trotzdem scannen",
+                                                   picture=False)
+                widgets = [w for w in _Widget.created if w is not root]
+                self.assertIs(answer, name != "Esc")
+                self.assertEqual([w for w in widgets if "image" in w.kw], [])
+                labels = [w.kw.get("text") for w in widgets if type(w).__name__ == "Label"]
+                self.assertEqual(labels, ["T", "X"])
+                self.assertIn("focus_set", self._button(widgets, tower_stop_dialog.CANCEL_DE).calls)
 
     def test_a_frame_that_cannot_be_read_leaves_the_text_and_the_buttons(self):
         answer, win, widgets = self._ask(

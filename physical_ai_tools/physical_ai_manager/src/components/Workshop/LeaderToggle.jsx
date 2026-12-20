@@ -187,6 +187,13 @@ export default function LeaderToggle({ isActive, lockedReason = null }) {
   // topics and corrupts the episode (review M2).
   const taskPhase = useSelector((s) => s.tasks?.taskStatus?.phase);
   const taskBusy = TASK_BUSY_PHASES.has(taskPhase);
+  // The same block holds for the warning before „Leader abschalten": a run or
+  // Vormachen that starts while it is open (another device on a shared Pi)
+  // closes it, and its confirm re-checks (RV2P-1).
+  const toggleBlocked = busy || taskBusy || !!lockedReason;
+  useEffect(() => {
+    if (toggleBlocked) setShowLeaderOff(false);
+  }, [toggleBlocked]);
 
   // Type-aware hide: an omx_follower rig has NO leader, so the toggle is
   // meaningless there. `has_leader === false` hides it; omx_full / undefined
@@ -447,7 +454,8 @@ export default function LeaderToggle({ isActive, lockedReason = null }) {
         text={LEADER_OFF_DE}
         confirmLabel={LEADER_OFF_ANYWAY_DE}
         onCancel={() => setShowLeaderOff(false)}
-        onConfirm={() => { setShowLeaderOff(false); doToggle(true); }}
+        onConfirm={() => { setShowLeaderOff(false); if (!toggleBlocked) doToggle(true); }}
+        confirmDisabled={toggleBlocked}
       />
 
       {showReconnect && (

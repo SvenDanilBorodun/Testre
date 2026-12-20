@@ -1366,7 +1366,7 @@ class ScanRefusalAndSetupContextTest(unittest.TestCase):
         scan = _load_method("_scan_arms", ns)
         for name, value in dict(
                 _scanning=False, _scan_confirm_open=False,
-                _confirm_arm_scan_closes_window=lambda: True,
+                _confirm_arm_scan_closes_window=lambda *_a: True,
                 btn_scan_leader=types.SimpleNamespace(config=lambda **kw: rec.buttons.append(kw)),
                 btn_scan_arm=types.SimpleNamespace(config=lambda **kw: rec.buttons.append(kw)),
                 btn_stop=types.SimpleNamespace(config=lambda **kw: None),

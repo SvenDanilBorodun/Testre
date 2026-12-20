@@ -16,7 +16,9 @@ printed and laminated by the print shop, one per station (OQ-A), rendered from t
 
 - the guide carries every rule (RULES) and lists the poster with the print-shop files;
 - every label the poster quotes („…“) sits at the control the poster means (LABEL_ANCHORS: the file
-  and the construct; a rename of the control, or a label without an anchor, fails; RVP-5);
+  and the construct; a rename of the control, or a label without an anchor, fails; RVP-5), and so
+  does every control the camera tower's texts name, quoted or as a menu path (TOWER_TEXTS: their
+  „Stoppen“ dialog sent students to a „Steuern → Grundstellung“ that never existed, RV2P-4);
 - every code path that stops, removes or recreates the arm container is named on the poster: the
   docker commands of every module of the window (`gui/app`) and the Orange Pi agent (`pi_agent`),
   judged by an allowlist of verbs that never stop a container (CONTAINER_FUNCTIONS), every function
@@ -134,6 +136,8 @@ LABEL_ANCHORS = {
                             r"onClick=\{\(\) => setResetStep\(1\)\}>\s*<Icon name=\"trash\" size=\{16\} />\s*"
                             r"Daten zurücksetzen\s*</Btn>")],
 }
+# The camera tower's texts, on the page and in the window: every control they name is held to it.
+TOWER_TEXTS = (APP / 'components/TowerHint/towerHintCopy.js', GUI / 'tower_stop_dialog.py')
 # The modules whose docker commands are scanned: every module of the window and of the Orange Pi
 # agent, so a new module (a tray icon, a kiosk) is read too (RV2P-6).
 SCANNED = (GUI, PI)
@@ -308,6 +312,25 @@ def _pdf_objects(path):
                 stream = zlib.decompress(stream)
         out[int(m.group(1))] = (re.sub(rb'/Length \d+', b'', dictionary), stream)
     return out
+
+
+def _string_literals(path):
+    """The texts a module defines (comments and docstrings left out): a Python module's string
+    constants (``NAME = "…"``), a JS module's ``export const NAME = '…'`` / ``"…"`` values."""
+    text = path.read_text(encoding='utf-8')
+    if path.suffix == '.py':
+        return [n.value.value for n in ast.parse(text).body if isinstance(n, ast.Assign)
+                and isinstance(n.value, ast.Constant) and isinstance(n.value.value, str)]
+    return [m.group(2) for m in re.finditer(r"export const \w+ =\s*(['\"])(.*?)\1;", text, re.S)]
+
+
+def _named_controls(text):
+    """The controls a sentence names: each „…“ label (closed by “ or by a straight quote) and each part
+    of a menu path (``A → B → C``)."""
+    names = re.findall(r'„([^“"]+)[“"]', text)
+    for path in re.findall(r'[\wÄÖÜäöüß-]+(?: [\wÄÖÜäöüß-]+)*(?: → [\wÄÖÜäöüß-]+(?: [\wÄÖÜäöüß-]+)*)+', text):
+        names += path.split(' → ')
+    return names
 
 
 def _modules():
@@ -506,6 +529,16 @@ class TheSafetyPage(unittest.TestCase):
                 for path, pattern in anchors:
                     self.assertIsNotNone(re.search(pattern, path.read_text(encoding='utf-8')),
                                          '„%s“ is no longer at its control in %s: %s' % (label, path.name, pattern))
+
+    def test_every_control_the_tower_texts_name_sits_at_its_control(self):
+        for path in TOWER_TEXTS:
+            for text in _string_literals(path):
+                for name in _named_controls(text):
+                    with self.subTest(file=path.name, control=name):
+                        self.assertTrue(LABEL_ANCHORS.get(name), '„%s“ names no control the fence knows' % name)
+                        for anchor, pattern in LABEL_ANCHORS[name]:
+                            self.assertRegex(anchor.read_text(encoding='utf-8'), pattern,
+                                             '„%s“ is no longer at its control in %s' % (name, anchor.name))
 
     def test_the_guide_points_to_the_poster_and_lists_it_with_the_print_shop_files(self):
         text = KIT.read_text(encoding='utf-8')

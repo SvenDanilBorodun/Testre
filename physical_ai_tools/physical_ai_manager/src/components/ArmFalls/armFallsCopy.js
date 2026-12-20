@@ -36,4 +36,11 @@ export const UPDATE_ANYWAY_DE = 'Trotzdem aktualisieren';
 // „Daten zurücksetzen" on the Orange Pi while the robot environment runs: said
 // in its own confirmation.
 export const RESET_DE =
-  'Dabei wird die Roboter-Umgebung gestoppt: Die Motoren werden abgeschaltet und der Arm fällt. Halte ihn vorher fest oder lege ihn ab.';
+  'Dabei wird die Roboter-Umgebung gestoppt: Die Motoren werden abgeschaltet und der Arm fällt. Halte ihn vorher fest oder lege ihn ab, keine Hand darunter.';
+
+// „Umgebung starten" on the Orange Pi while the arm container still runs and the
+// rest of the environment does not (a crashed server): the start recreates it.
+export const START_TITLE_DE = 'Achtung: Beim Starten wird der Arm weich';
+export const START_DE =
+  'Der Roboterarm läuft noch und startet dafür neu: Die Motoren werden abgeschaltet und der Arm fällt. Halte ihn fest oder lege ihn vorher ab, keine Hand darunter.';
+export const START_ANYWAY_DE = 'Trotzdem starten';

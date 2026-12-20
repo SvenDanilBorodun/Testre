@@ -1021,6 +1021,7 @@ class TestEnvironmentStartNeedsProof(unittest.TestCase):
     def test_a_proven_gate_starts_as_before(self):
         with patch.object(agent.AgentApp, "_manager_login_state", return_value="enforced"), \
                 patch.object(agent.config_generator, "generate_env_file"), \
+                patch.object(agent.docker_manager, "get_container_status", return_value={}), \
                 patch.object(agent.docker_manager, "start_robot_tier", return_value=True) as start:
             code, _ = self.app.handle_environment_start({})
         self.assertEqual(code, 200)

@@ -16,8 +16,8 @@ import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import SystemPage from '../SystemPage';
 import {
-  ARM_FALLS_CANCEL_DE, RESET_DE, SCAN_ANYWAY_DE, SCAN_DE, SCAN_TITLE_DE, UPDATE_ANYWAY_DE, UPDATE_DE,
-  UPDATE_TITLE_DE,
+  ARM_FALLS_CANCEL_DE, RESET_DE, SCAN_ANYWAY_DE, SCAN_DE, SCAN_TITLE_DE, START_ANYWAY_DE, START_DE, START_TITLE_DE,
+  UPDATE_ANYWAY_DE, UPDATE_DE, UPDATE_TITLE_DE,
 } from '../../components/ArmFalls/armFallsCopy';
 
 let mockPi;
@@ -41,7 +41,15 @@ function jsonRes(body, status = 200) {
   return Promise.resolve({ ok: status < 400, status, json: () => Promise.resolve(body) });
 }
 
-function renderWith(robotTierUp) {
+const TIER = { open_manipulator: 'running', physical_ai_server: 'running', code_runner: 'running',
+  physical_ai_manager: 'running' };
+// The arm container runs while the server has exited (a crash): the tier is not
+// up, but a scan, an update, a reset or a start still takes the arm down (RV2P-2).
+const ARM_ONLY = { ...TIER, physical_ai_server: 'exited' };
+const NONE = { open_manipulator: 'not found', physical_ai_server: 'not found', code_runner: 'not found',
+  physical_ai_manager: 'running' };
+
+function renderWith(robotTierUp, containerStatus = robotTierUp ? TIER : NONE, startAnswers = []) {
   mockPi = {
     piMode: true,
     piModeResolved: true,
@@ -49,7 +57,8 @@ function renderWith(robotTierUp) {
     refreshAgentStatus: vi.fn(() => Promise.resolve(null)),
     agentStatus: {
       lan_ip: '192.168.1.7', hostname: 'edubotics-07', agent_ready: true, manager_up: true,
-      robot_tier_up: robotTierUp, arms_identified: { leader: null, follower: null, both: false },
+      robot_tier_up: robotTierUp, container_status: containerStatus, hardware_ready: true,
+      arms_identified: { leader: null, follower: null, both: false },
       cameras: [], images: { age_days: null, is_stale: true },
     },
   };
@@ -58,6 +67,10 @@ function renderWith(robotTierUp) {
     if (u.includes('/scan-arms')) return jsonRes({ ok: true, message: 'Beide Arme erkannt.' });
     if (u.includes('/update') && opts.method === 'POST') return jsonRes({ ok: true, job_id: 'j1' }, 202);
     if (u.includes('/update/status/')) return jsonRes({ status: 'running', message: 'läuft' });
+    if (u.includes('/environment/start')) {
+      const [body, status] = startAnswers.shift() || [{ ok: true, message: 'Roboter-Umgebung gestartet.' }, 200];
+      return jsonRes(body, status);
+    }
     return jsonRes({});
   });
   return render(<SystemPage />);
@@ -126,5 +139,58 @@ describe('the System tab says the arm falls before it stops the robot tier', () 
     renderWith(false);
     await userEvent.click(screen.getByRole('button', { name: 'Daten zurücksetzen' }));
     expect(screen.queryByTestId('reset-arm-falls')).toBeNull();
+  });
+});
+
+// The arm container is the question, not the whole tier (RV2P-2): with the
+// server crashed and the arm container still up, every press that stops or
+// recreates it says so first, „Umgebung starten" included (it recreates the
+// running arm container, RV2P-3), and the start says so with a flag the agent
+// needs before it recreates a running arm container.
+describe('the arm container running alone still asks', () => {
+  it('scan, update and reset ask while only the arm container runs', async () => {
+    renderWith(false, ARM_ONLY);
+    await userEvent.click(screen.getByRole('button', { name: 'Arme scannen' }));
+    expect(screen.getByRole('alertdialog')).toHaveAccessibleName(SCAN_TITLE_DE);
+    await userEvent.click(screen.getByRole('button', { name: ARM_FALLS_CANCEL_DE }));
+    await userEvent.click(screen.getByRole('button', { name: 'Jetzt aktualisieren' }));
+    expect(screen.getByRole('alertdialog')).toHaveAccessibleName(UPDATE_TITLE_DE);
+    await userEvent.click(screen.getByRole('button', { name: ARM_FALLS_CANCEL_DE }));
+    await userEvent.click(screen.getByRole('button', { name: 'Daten zurücksetzen' }));
+    expect(screen.getByTestId('reset-arm-falls')).toHaveTextContent(RESET_DE);
+    expect(posted('/scan-arms')).toEqual([]);
+    expect(posted('/update')).toEqual([]);
+  });
+
+  it('„Umgebung starten" over the running arm container: the warning first, then the start with its flag', async () => {
+    renderWith(false, ARM_ONLY);
+    await userEvent.click(screen.getByRole('button', { name: 'Umgebung starten' }));
+    const dialog = screen.getByRole('alertdialog');
+    expect(dialog).toHaveAccessibleName(START_TITLE_DE);
+    expect(dialog).toHaveAccessibleDescription(START_DE);
+    await userEvent.click(screen.getByRole('button', { name: ARM_FALLS_CANCEL_DE }));
+    expect(posted('/environment/start')).toEqual([]);
+    await userEvent.click(screen.getByRole('button', { name: 'Umgebung starten' }));
+    await userEvent.click(screen.getByRole('button', { name: START_ANYWAY_DE }));
+    await waitFor(() => expect(posted('/environment/start')).toHaveLength(1));
+    expect(JSON.parse(posted('/environment/start')[0][1].body)).toEqual({ cloud_only: false, arm_falls_confirmed: true });
+  });
+
+  it('„Umgebung starten" with no arm container: no question, no flag', async () => {
+    renderWith(false, NONE);
+    await userEvent.click(screen.getByRole('button', { name: 'Umgebung starten' }));
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    await waitFor(() => expect(posted('/environment/start')).toHaveLength(1));
+    expect(JSON.parse(posted('/environment/start')[0][1].body)).toEqual({ cloud_only: false });
+  });
+
+  it('a page whose status is stale learns it from the agent: the warning, then the start with its flag', async () => {
+    renderWith(false, NONE, [[{ ok: false, code: 'arm_running', message: 'Der Roboterarm läuft noch.' }, 409]]);
+    await userEvent.click(screen.getByRole('button', { name: 'Umgebung starten' }));
+    expect(await screen.findByRole('alertdialog')).toHaveAccessibleName(START_TITLE_DE);
+    expect(mockToast.error).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole('button', { name: START_ANYWAY_DE }));
+    await waitFor(() => expect(posted('/environment/start')).toHaveLength(2));
+    expect(JSON.parse(posted('/environment/start')[1][1].body)).toEqual({ cloud_only: false, arm_falls_confirmed: true });
   });
 });

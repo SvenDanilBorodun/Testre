@@ -232,6 +232,15 @@ describe('PiUpdateGate — the arm falls', () => {
     await waitFor(() => expect(posts()).toHaveLength(1));
   });
 
+  it('with only the arm container running (the server crashed): the warning first', async () => {
+    mockPi = { piMode: true, piModeResolved: true,
+      agentStatus: { robot_tier_up: false, container_status: { open_manipulator: 'running', physical_ai_server: 'exited' } } };
+    render(<PiUpdateGate />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Jetzt aktualisieren' }));
+    expect(screen.getByRole('alertdialog')).toHaveAccessibleName(UPDATE_TITLE_DE);
+    expect(posts()).toEqual([]);
+  });
+
   it('with the robot tier stopped: no question', async () => {
     mockPi = { piMode: true, piModeResolved: true, agentStatus: { robot_tier_up: false } };
     render(<PiUpdateGate />);

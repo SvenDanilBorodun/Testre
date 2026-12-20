@@ -62,7 +62,7 @@ import textwrap
 import types
 import unittest
 
-from gui.app import webview_window
+from gui.app import tower_stop_dialog, webview_window
 from gui.app.constants import ROBOT_PROFILES
 
 _TRIPLE_QUOTED = re.compile(r'("""|\'\'\')(?:.|\n)*?\1')
@@ -1123,22 +1123,25 @@ class TheScanAsksFirstWhenThereIsASessionToLose(unittest.TestCase):
             has_live_window=lambda: live_window,
             destroy_all=lambda: _bump('destroyed'))
 
-        def _askyesno(title, message, **kw):
-            rec.asked.append((title, message, kw))
+        def _ask(parent, title, text, confirm, picture):
+            rec.asked.append((title, text, {'confirm': confirm, 'picture': picture}))
             if reenter:
-                # EXACTLY the shipped re-entry vector: `askyesno` pumps the Tk
-                # event loop, and `_prompt_bind_arms` leaves a pending
-                # `root.after(200, self._scan_arms)` behind after an elevated
-                # bind. At this instant `_scanning` is still False and the
-                # button is still enabled.
+                # EXACTLY the shipped re-entry vector: the modal dialog pumps
+                # the Tk event loop (`wait_window`), and `_prompt_bind_arms`
+                # leaves a pending `root.after(200, self._scan_arms)` behind
+                # after an elevated bind. At this instant `_scanning` is still
+                # False and the button is still enabled.
                 scan(owner)
             return answer
 
-        fake_messagebox = types.SimpleNamespace(askyesno=_askyesno, NO='no')
+        fake_dialog = types.SimpleNamespace(
+            ask=_ask, SCAN_FALLS_DE=tower_stop_dialog.SCAN_FALLS_DE,
+            SCAN_TITLE_DE=tower_stop_dialog.SCAN_TITLE_DE, SCAN_ANYWAY_DE=tower_stop_dialog.SCAN_ANYWAY_DE)
 
         confirm = _load_method('_confirm_arm_scan_closes_window', {
             'webview_window': fake_webview,
-            'messagebox': fake_messagebox,
+            'tower_stop_dialog': fake_dialog,
+            'docker_manager': types.SimpleNamespace(any_container_running=lambda: False),
         })
         scan = _load_method('_scan_arms', {
             'threading': types.SimpleNamespace(Thread=_SyncThread),
@@ -1197,8 +1200,9 @@ class TheScanAsksFirstWhenThereIsASessionToLose(unittest.TestCase):
             _update_start_button=lambda: None,
             _show_arm_repair=lambda *a: None,
             running=False,
+            cloud_only=types.SimpleNamespace(get=lambda: False),
         )
-        owner._confirm_arm_scan_closes_window = lambda: confirm(owner)
+        owner._confirm_arm_scan_closes_window = lambda fall_warned=False: confirm(owner, fall_warned)
 
         for _ in range(clicks):
             scan(owner)
@@ -1353,13 +1357,13 @@ class TheScanAsksFirstWhenThereIsASessionToLose(unittest.TestCase):
 
     def test_the_message_names_both_things_that_are_lost(self):
         _owner, rec = self._drive(live_window=True, answer=True)
-        title, message, _kw = rec.asked[0]
+        title, message, kw = rec.asked[0]
         self.assertEqual(title, 'Arme scannen')
         for phrase in ('geschlossen', 'abgemeldet',
-                       'Nicht gespeicherte Änderungen gehen verloren',
-                       'Trotzdem scannen?'):
+                       'Nicht gespeicherte Änderungen gehen verloren'):
             self.assertIn(phrase, message,
                           f'the confirmation no longer says „{phrase}"')
+        self.assertEqual(kw['confirm'], 'Trotzdem scannen')
 
     def test_the_message_uses_literal_umlauts(self):
         """Rule §1: ae/oe/ue/ss is not German, it is a broken encoding."""
@@ -1372,13 +1376,16 @@ class TheScanAsksFirstWhenThereIsASessionToLose(unittest.TestCase):
     def test_the_dialog_defaults_to_NOT_scanning(self):
         """Same choice `_prompt_finalize_install`'s data-loss dialog makes.
 
-        A stray Enter must not be the thing that ends the lesson.
+        A stray Enter must not be the thing that ends the lesson: the question
+        is `tower_stop_dialog.ask`, whose focus sits on „Abbrechen" and whose
+        Escape and close button decline (test_gui_tower_stop.TheDialog).
         """
         _owner, rec = self._drive(live_window=True, answer=True)
-        _title, _message, kw = rec.asked[0]
-        self.assertEqual(kw.get('default'), 'no',
-                         'the confirmation defaults to scanning — one stray '
-                         'keypress then destroys the session it warns about')
+        self.assertEqual(len(rec.asked), 1, 'the scan question is not the arm-falls dialog')
+        confirm_src = _func(ast.parse(_GUI_APP_SRC.read_text(encoding='utf-8')),
+                            '_confirm_arm_scan_closes_window')
+        self.assertNotIn('messagebox', ast.unparse(confirm_src),
+                         'the scan question went back to a message box, whose Yes/No ignores Escape on Windows')
 
 
 class TheDialogIsOnlyOnThePathThatEndsASession(unittest.TestCase):

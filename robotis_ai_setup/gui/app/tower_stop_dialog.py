@@ -40,8 +40,8 @@ FALLS_THAT_ASK = ("back", "unknown")
 TITLE_DE = "Achtung: Beim Stoppen wird der Arm weich"
 TEXT_DE = (
     "Beim Stoppen wird der Arm weich. Aus dieser Lage würde er nach hinten zum "
-    "Kameraturm fallen. Fahre ihn zuerst in die Grundstellung (Roboter Studio → "
-    "Steuern → Grundstellung) oder halte ihn beim Stoppen fest."
+    "Kameraturm fallen. Fahre ihn zuerst auf der Startseite mit „Grundstellung "
+    "erneut anfahren“ in die Grundstellung oder halte ihn beim Stoppen fest."
 )
 CANCEL_DE = "Abbrechen"
 STOP_ANYWAY_DE = "Trotzdem stoppen"
@@ -56,8 +56,11 @@ CLOSE_CANCELLED_DE = "Beenden abgebrochen — die Umgebung läuft weiter."
 SCAN_CANCELLED_DE = "Scannen abgebrochen — die Umgebung läuft weiter."
 # „Arme scannen" while an environment with the arm runs, on every robot type
 # (gui_app._confirm_arm_scan_closes_window; owner REL-Q1, warning only): the
-# Pi's sentence word for word (ArmFalls/armFallsCopy.js SCAN_DE,
-# tests/test_gui_arm_falls_warning.py).
+# Pi's title, sentence and button word for word (ArmFalls/armFallsCopy.js
+# SCAN_TITLE_DE, SCAN_DE, SCAN_ANYWAY_DE; tests/test_gui_arm_falls_warning.py),
+# asked in this module's dialog without the picture.
+SCAN_TITLE_DE = "Achtung: Beim Scannen wird der Arm weich"
+SCAN_ANYWAY_DE = "Trotzdem scannen"
 SCAN_FALLS_DE = (
     "Zum Scannen wird die Roboter-Umgebung gestoppt: Die Motoren werden "
     "abgeschaltet und der Arm fällt. Halte ihn fest oder lege ihn vorher ab, "
@@ -134,17 +137,19 @@ def _load_frames(tk):
         return []
 
 
-def ask(parent) -> bool:
-    """Ask over ``parent`` and wait for the answer: True for „Trotzdem
-    stoppen", False for „Abbrechen", the window's close button or Esc. Modal
-    (a local grab), on the Tk main thread; „Abbrechen" has the focus."""
+def ask(parent, title=TITLE_DE, text=TEXT_DE, confirm=STOP_ANYWAY_DE, picture=True) -> bool:
+    """Ask over ``parent`` and wait for the answer: True for ``confirm`` („Trotzdem
+    stoppen"), False for „Abbrechen", the window's close button or Esc. Modal
+    (a local grab), on the Tk main thread; „Abbrechen" has the focus. Without
+    ``picture`` it is the question before any press that takes the arm's torque
+    off (the scan's)."""
     import tkinter as tk
     from tkinter import ttk
 
     answer = []
     timer = []
     win = tk.Toplevel(parent)
-    win.title(TITLE_DE)
+    win.title(title)
     win.transient(parent)
     win.resizable(False, False)
 
@@ -157,7 +162,7 @@ def ask(parent) -> bool:
 
     body = ttk.Frame(win, padding=16)
     body.pack(fill=tk.BOTH, expand=True)
-    frames = _load_frames(tk)
+    frames = _load_frames(tk) if picture else []
     if frames:
         animate = animations_enabled()
         picture = ttk.Label(body, image=frames[0 if animate else SAFE_FRAME])
@@ -172,13 +177,13 @@ def ask(parent) -> bool:
                 timer.append(win.after(FRAME_DELAYS_MS[shown[0]], step))
 
             timer.append(win.after(FRAME_DELAYS_MS[0], step))
-    ttk.Label(body, text=TITLE_DE, font=_TITLE_FONT, wraplength=_WRAP_PX).pack(pady=(0, 6))
-    ttk.Label(body, text=TEXT_DE, wraplength=_WRAP_PX, justify=tk.LEFT).pack(pady=(0, 12))
+    ttk.Label(body, text=title, font=_TITLE_FONT, wraplength=_WRAP_PX).pack(pady=(0, 6))
+    ttk.Label(body, text=text, wraplength=_WRAP_PX, justify=tk.LEFT).pack(pady=(0, 12))
     buttons = ttk.Frame(body)
     buttons.pack()
     cancel = ttk.Button(buttons, text=CANCEL_DE, command=lambda: close(False))
     cancel.pack(side=tk.LEFT, padx=5)
-    ttk.Button(buttons, text=STOP_ANYWAY_DE, style="Danger.TButton",
+    ttk.Button(buttons, text=confirm, style="Danger.TButton",
                command=lambda: close(True)).pack(side=tk.LEFT, padx=5)
     win.protocol("WM_DELETE_WINDOW", lambda: close(False))
     win.bind("<Escape>", lambda _event: close(False))

@@ -1,4 +1,5 @@
 import { apiRequest } from './apiClient';
+import { withoutHubQuery } from './teacherApi';
 
 export const listTeachers = (token) => apiRequest('/admin/teachers', 'GET', token);
 
@@ -57,7 +58,7 @@ export const deleteTeacher = (token, teacherId) =>
 export const listAllDeletionRequests = (token) =>
   apiRequest('/admin/deletion-requests', 'GET', token);
 
-// A student's: the teacher's full deletion (five outcomes); a teacher's:
-// DELETE /admin/teachers' rule (409 while classrooms exist).
-export const confirmAnyDeletionRequest = (token, userId) =>
-  apiRequest(`/admin/deletion-requests/${encodeURIComponent(userId)}/confirm`, 'POST', token);
+// A student's: the teacher's full deletion; a teacher's: DELETE
+// /admin/teachers' rule (409 while classrooms exist).
+export const confirmAnyDeletionRequest = (token, userId, opts) =>
+  apiRequest(`/admin/deletion-requests/${encodeURIComponent(userId)}/confirm${withoutHubQuery(opts)}`, 'POST', token);

@@ -31,6 +31,7 @@ import userEvent from '@testing-library/user-event';
 import { Provider } from 'react-redux';
 import { configureStore } from '@reduxjs/toolkit';
 import StudentRow from '../StudentRow';
+import StudentDeletionDialog from '../StudentDeletionDialog';
 import teacherReducer from '../../../features/teacher/teacherSlice';
 import authReducer from '../../../features/auth/authSlice';
 
@@ -84,7 +85,7 @@ const BASE_STUDENT = {
   hours_spent: 4,
 };
 
-function renderRow() {
+function renderRow({ withDialog = false } = {}) {
   const store = configureStore({
     reducer: { teacher: teacherReducer, auth: authReducer },
     preloadedState: {
@@ -106,6 +107,8 @@ function renderRow() {
               and `token` comes from Redux, not from a prop. */}
           <StudentRow student={student} classrooms={[]} />
         </tbody></table>
+        {/* The dashboard's dialog (TeacherDashboard mounts it beside the roster). */}
+        {withDialog && <StudentDeletionDialog />}
       </Provider>
     ),
   };
@@ -265,6 +268,39 @@ describe('deleting a student reports what actually happened', () => {
     await waitFor(() => expect(toastCalls.error.length).toBe(1));
     expect(toastCalls.error[0][0]).toBe('Konto konnte nicht gelöscht werden');
     expect(toastCalls.success).toEqual([]);
+  });
+
+  it('lists the student’s own datasets in the dashboard’s dialog, which outlives the row (OQ-RV3)', async () => {
+    deleteResponse = {
+      ok: true,
+      hf_erasure_complete: false,
+      hf_failures: [{ repo_id: 'anna/omx_f_turm', repo_type: 'dataset', reason: 'Nicht gelöscht: …' }],
+      hf_repos: [{ repo_id: 'anna/omx_f_turm', outcome: 'kept', reason: 'Nicht gelöscht: …' }],
+      detail: 'Das Konto wurde gelöscht. …',
+    };
+    const { store } = renderRow({ withDialog: true });
+    await clickDelete();
+    expect(await screen.findByTestId('deletion-repo-id')).toHaveProperty('textContent', 'anna/omx_f_turm');
+    await waitFor(() => expect(store.getState().teacher.selectedClassroom.students).toEqual([]));
+    expect(toastCalls.error).toEqual([]);
+  });
+
+  it('a Hugging Face that kept failing keeps the student until „Ohne Hugging Face fortfahren“ (OQ-RV2)', async () => {
+    const stuck = new Error('Hugging Face hat … nicht rechtzeitig geantwortet. …');
+    stuck.status = 503;
+    stuck.code = 'hub_unreachable';
+    deleteResponse = stuck;
+    const { store } = renderRow({ withDialog: true });
+    await clickDelete();
+    const go = await screen.findByRole('button', { name: /Ohne Hugging Face fortfahren/ });
+    expect(store.getState().teacher.selectedClassroom.students).toHaveLength(1);
+    expect(toastCalls.error).toEqual([]);
+    deleteResponse = { ok: true, hf_erasure_complete: false, hf_failures: [],
+      hf_repos: [{ repo_id: 'anna/omx_f_turm', outcome: 'left', reason: 'Nicht gelöscht: …' }], detail: '…' };
+    await userEvent.click(go);
+    await waitFor(() => expect(deleteCalls).toEqual([
+      ['jwt', 'stu1', { withoutHub: false }], ['jwt', 'stu1', { withoutHub: true }]]));
+    await waitFor(() => expect(store.getState().teacher.selectedClassroom.students).toEqual([]));
   });
 
   it('does nothing at all when the confirm is declined', async () => {

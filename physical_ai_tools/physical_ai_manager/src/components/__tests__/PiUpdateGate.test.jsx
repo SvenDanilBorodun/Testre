@@ -12,6 +12,9 @@ import React from 'react';
 import { render, screen, waitFor, act } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import PiUpdateGate from '../PiUpdateGate';
+import {
+  ARM_FALLS_CANCEL_DE, UPDATE_ANYWAY_DE, UPDATE_DE, UPDATE_TITLE_DE,
+} from '../ArmFalls/armFallsCopy';
 
 // usePiMode — controllable snapshot.
 let mockPi;
@@ -202,5 +205,38 @@ describe('PiUpdateGate', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+// The update stops the robot tier first, which takes the arm's torque off: the
+// arm falls (owner REL-Q1, 2026-12-20; warning only). While the tier runs the
+// gate's „Jetzt aktualisieren" asks first; with it stopped it updates at once
+// (the tests above: no agentStatus, nothing to lose).
+describe('PiUpdateGate — the arm falls', () => {
+  const posts = () => global.fetch.mock.calls.filter(
+    (c) => String(c[0]).includes('/api/system/update') && (c[1]?.method) === 'POST');
+
+  it('while the robot tier runs: the warning first, „Abbrechen" updates nothing, the other button updates', async () => {
+    mockPi = { piMode: true, piModeResolved: true, agentStatus: { robot_tier_up: true } };
+    render(<PiUpdateGate />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Jetzt aktualisieren' }));
+    const dialog = screen.getByRole('alertdialog');
+    expect(dialog).toHaveAccessibleName(UPDATE_TITLE_DE);
+    expect(dialog).toHaveAccessibleDescription(UPDATE_DE);
+    expect(posts()).toEqual([]);
+    await userEvent.click(screen.getByRole('button', { name: ARM_FALLS_CANCEL_DE }));
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(posts()).toEqual([]);
+    await userEvent.click(screen.getByRole('button', { name: 'Jetzt aktualisieren' }));
+    await userEvent.click(screen.getByRole('button', { name: UPDATE_ANYWAY_DE }));
+    await waitFor(() => expect(posts()).toHaveLength(1));
+  });
+
+  it('with the robot tier stopped: no question', async () => {
+    mockPi = { piMode: true, piModeResolved: true, agentStatus: { robot_tier_up: false } };
+    render(<PiUpdateGate />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Jetzt aktualisieren' }));
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    await waitFor(() => expect(posts()).toHaveLength(1));
   });
 });

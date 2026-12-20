@@ -23,6 +23,8 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { usePiMode } from '../utils/piMode';
 import { useAgentUpdate } from '../hooks/useAgentUpdate';
 import { PI_AUTH_PHASE, usePiAuth } from '../features/piAuth/piAuth';
+import ArmFallsDialog from './ArmFalls/ArmFallsDialog';
+import { UPDATE_ANYWAY_DE, UPDATE_DE, UPDATE_TITLE_DE } from './ArmFalls/armFallsCopy';
 
 // Read-only availability probe (cached agent-side with a short TTL). Same-origin
 // through the opi manager's /api/system reverse proxy. A non-2xx / non-JSON body
@@ -49,7 +51,7 @@ async function fetchUpdateCheck() {
 const UPDATE_CHECK_BACKOFF_MS = [1000, 2000, 4000, 8000, 15000];
 
 export default function PiUpdateGate() {
-  const { piMode, piModeResolved } = usePiMode();
+  const { piMode, piModeResolved, agentStatus } = usePiMode();
   // Robot login (2026-11-10): the update is a session-only route, so the gate
   // arms only once this browser holds a robot session — or where the robot
   // asks for none (an agent from before the login, whose /update is open and is
@@ -115,6 +117,13 @@ export default function PiUpdateGate() {
 
   const handleSkip = useCallback(() => setSkipped(true), []);
 
+  // The update stops the robot tier first, which takes the arm's torque off:
+  // while it runs, „Jetzt aktualisieren" asks first (owner REL-Q1; warning only).
+  const robotTierUp = !!agentStatus?.robot_tier_up;
+  const [fallsOpen, setFallsOpen] = useState(false);
+  const askUpdate = useCallback(() => (robotTierUp ? setFallsOpen(true) : startUpdate()),
+    [robotTierUp, startUpdate]);
+
   // Nothing to show: not a Pi, no update advertised, or the student already
   // skipped / finished. Hooks above always run first (rules-of-hooks).
   if (!piMode || !piModeResolved || !loginReady || !available || skipped || done) return null;
@@ -162,7 +171,7 @@ export default function PiUpdateGate() {
         <div className="mt-5 flex flex-wrap items-center gap-3">
           <button
             type="button"
-            onClick={startUpdate}
+            onClick={askUpdate}
             disabled={updating}
             className="su-key su-key--signal"
           >
@@ -191,6 +200,15 @@ export default function PiUpdateGate() {
           </p>
         )}
       </div>
+      <ArmFallsDialog
+        open={fallsOpen}
+        idPrefix="update-gate-falls"
+        title={UPDATE_TITLE_DE}
+        text={UPDATE_DE}
+        confirmLabel={UPDATE_ANYWAY_DE}
+        onCancel={() => setFallsOpen(false)}
+        onConfirm={() => { setFallsOpen(false); startUpdate(); }}
+      />
     </div>
   );
 }

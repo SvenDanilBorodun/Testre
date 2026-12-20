@@ -23,6 +23,10 @@ import {
 } from '../features/piAuth/piAuth';
 import LegalLinks from '../components/LegalLinks';
 import { TowerStopDialog } from '../components/TowerHint/TowerHint';
+import ArmFallsDialog from '../components/ArmFalls/ArmFallsDialog';
+import {
+  RESET_DE, SCAN_ANYWAY_DE, SCAN_DE, SCAN_TITLE_DE, UPDATE_ANYWAY_DE, UPDATE_DE, UPDATE_TITLE_DE,
+} from '../components/ArmFalls/armFallsCopy';
 import useTowerState, {
   stopNeedsTowerWarning, TOWER_ARM_PROFILE, towerTierRunning, useOptionalRosbridgeUrl,
   useRunningSceneProfile,
@@ -273,6 +277,10 @@ export default function SystemPage() {
     towerState, statement: runningSceneProfile, stored: sceneCameraProfile,
   });
   const [towerStopOpen, setTowerStopOpen] = useState(false);
+  // A scan (its `force` while asked) or an update that waits for the answer to
+  // „the arm falls" (owner REL-Q1): both stop the robot tier first.
+  const [scanFalls, setScanFalls] = useState(null);
+  const [updateFallsOpen, setUpdateFallsOpen] = useState(false);
 
   useEffect(() => {
     previewRef.current = previewDevice;
@@ -572,6 +580,12 @@ export default function SystemPage() {
   const armsBoth = !!arms.both;
   const robotTierUp = !!agentStatus?.robot_tier_up;
   const managerUp = !!agentStatus?.manager_up;
+  // „Arm(e) scannen" and „Jetzt aktualisieren" stop the robot tier, which takes
+  // the arm's torque off: while it runs they ask first (ArmFallsDialog; warning
+  // only, Rule §2). With the tier stopped there is no torque to lose, so no
+  // question.
+  const askScanArms = (force) => (robotTierUp ? setScanFalls({ force }) : handleScanArms(force));
+  const askUpdate = () => (robotTierUp ? setUpdateFallsOpen(true) : handleUpdate());
   // PROFILE-AWARE readiness, computed by the agent against the selected
   // ArmProfile (`agent.py::_hardware_ready`). `arms_identified.both` answers a
   // DIFFERENT question — are two arms present — and a follower-only rig is
@@ -878,12 +892,12 @@ export default function SystemPage() {
                 </div>
               </div>
               <div className="flex flex-wrap items-center gap-2">
-                <Btn variant="primary" onClick={() => handleScanArms(false)} disabled={scanning}>
+                <Btn variant="primary" onClick={() => askScanArms(false)} disabled={scanning}>
                   {scanning
                     ? 'Wird gescannt …'
                     : (scanRequiresLeader ? 'Arme scannen' : 'Arm scannen')}
                 </Btn>
-                <Btn variant="secondary" onClick={() => handleScanArms(true)} disabled={scanning}>
+                <Btn variant="secondary" onClick={() => askScanArms(true)} disabled={scanning}>
                   Vollständig neu scannen
                 </Btn>
               </div>
@@ -1100,6 +1114,24 @@ export default function SystemPage() {
             onCancel={cancelTowerStop}
             onConfirm={confirmTowerStop}
           />
+          <ArmFallsDialog
+            open={!!scanFalls}
+            idPrefix="scan-falls"
+            title={SCAN_TITLE_DE}
+            text={SCAN_DE}
+            confirmLabel={SCAN_ANYWAY_DE}
+            onCancel={() => setScanFalls(null)}
+            onConfirm={() => { const { force } = scanFalls; setScanFalls(null); handleScanArms(force); }}
+          />
+          <ArmFallsDialog
+            open={updateFallsOpen}
+            idPrefix="update-falls"
+            title={UPDATE_TITLE_DE}
+            text={UPDATE_DE}
+            confirmLabel={UPDATE_ANYWAY_DE}
+            onCancel={() => setUpdateFallsOpen(false)}
+            onConfirm={() => { setUpdateFallsOpen(false); handleUpdate(); }}
+          />
           {!cloudOnly && !canStart && (
             <p className="mt-2 text-[13px] text-[var(--ink-2)]">
               {scanRequiresLeader
@@ -1122,7 +1154,7 @@ export default function SystemPage() {
             Lädt die neuesten Container-Images. Die Weboberfläche wird zuletzt neu
             gestartet — die Seite lädt sich danach kurz selbst neu.
           </p>
-          <Btn variant="secondary" onClick={handleUpdate} disabled={updating}>
+          <Btn variant="secondary" onClick={askUpdate} disabled={updating}>
             {updating ? 'Aktualisierung läuft …' : 'Jetzt aktualisieren'}
           </Btn>
           {updateJob && (
@@ -1238,6 +1270,11 @@ export default function SystemPage() {
               <p className="text-sm text-[color:var(--danger)] mb-2">
                 Wirklich alle Daten löschen? Datensätze und Kalibrierung gehen verloren.
               </p>
+              {robotTierUp && (
+                <p className="text-sm font-semibold text-[color:var(--danger)] mb-2" data-testid="reset-arm-falls">
+                  {RESET_DE}
+                </p>
+              )}
               <div className="flex items-center gap-2">
                 <Btn variant="secondary" onClick={() => setResetStep(0)}>Abbrechen</Btn>
                 <Btn variant="danger" onClick={() => setResetStep(2)}>Fortfahren</Btn>

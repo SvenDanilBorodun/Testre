@@ -54,6 +54,15 @@ UNKNOWN_DE = (
 CANCELLED_DE = "Stoppen abgebrochen — die Umgebung läuft weiter."
 CLOSE_CANCELLED_DE = "Beenden abgebrochen — die Umgebung läuft weiter."
 SCAN_CANCELLED_DE = "Scannen abgebrochen — die Umgebung läuft weiter."
+# „Arme scannen" while an environment with the arm runs, on every robot type
+# (gui_app._confirm_arm_scan_closes_window; owner REL-Q1, warning only): the
+# Pi's sentence word for word (ArmFalls/armFallsCopy.js SCAN_DE,
+# tests/test_gui_arm_falls_warning.py).
+SCAN_FALLS_DE = (
+    "Zum Scannen wird die Roboter-Umgebung gestoppt: Die Motoren werden "
+    "abgeschaltet und der Arm fällt. Halte ihn fest oder lege ihn vorher ab, "
+    "keine Hand darunter."
+)
 DIALOG_FAILED_DE = (
     "[WARNUNG] Die Rückfrage vor dem Stoppen konnte nicht angezeigt werden — "
     "die Umgebung wird trotzdem gestoppt."

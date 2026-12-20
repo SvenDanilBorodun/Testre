@@ -98,7 +98,7 @@ LABEL_ANCHORS = {
                 (APP / 'pages/SystemPage.js', r"\{stoppingEnv \? 'Wird gestoppt …' : 'Stoppen'\}")],
     'System': [(APP / 'StudentApp.js', r"\{ key: PageType\.SYSTEM, label: 'System',")],
     'Leader abschalten (Roboter Studio)': [(APP / 'components/Workshop/LeaderToggle.jsx',
-                                            r"onClick=\{\(\) => doToggle\(true\)\}[^<]*>\s*"
+                                            r"onClick=\{\(\) => setShowLeaderOff\(true\)\}[^<]*>\s*"
                                             r"Leader abschalten \(Roboter Studio\)\s*</button>")],
     'Leader verbinden': [(APP / 'components/Workshop/LeaderToggle.jsx',
                           r"onClick=\{\(\) => setShowReconnect\(true\)\}[^<]*>\s*Leader verbinden\s*</button>")],
@@ -109,7 +109,7 @@ LABEL_ANCHORS = {
                      r'follower_row, text="Arm scannen", command=self\._scan_arms_after_tower_check'),
                     (APP / 'pages/SystemPage.js', r"\(scanRequiresLeader \? 'Arme scannen' : 'Arm scannen'\)")],
     'Jetzt aktualisieren': [(APP / 'pages/SystemPage.js',
-                             r"onClick=\{handleUpdate\}[^>]*>\s*\{updating \? 'Aktualisierung läuft …' : "
+                             r"onClick=\{askUpdate\}[^>]*>\s*\{updating \? 'Aktualisierung läuft …' : "
                              r"'Jetzt aktualisieren'\}"),
                             (APP / 'components/PiUpdateGate.jsx', r"\? 'Erneut versuchen'\s*: 'Jetzt aktualisieren';")],
     'Daten zurücksetzen': [(APP / 'pages/SystemPage.js',
@@ -335,8 +335,8 @@ class TheSafetyPage(unittest.TestCase):
                 if not anchors:
                     self.assertNotIn(label, labels, '„%s“ is quoted: give it an anchor' % label)
                 for path, pattern in anchors:
-                    self.assertRegex(path.read_text(encoding='utf-8'), pattern,
-                                     '„%s“ is no longer at its control in %s' % (label, path.name))
+                    self.assertIsNotNone(re.search(pattern, path.read_text(encoding='utf-8')),
+                                         '„%s“ is no longer at its control in %s: %s' % (label, path.name, pattern))
 
     def test_the_guide_points_to_the_poster_and_lists_it_with_the_print_shop_files(self):
         text = KIT.read_text(encoding='utf-8')

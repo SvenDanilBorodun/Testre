@@ -6,6 +6,11 @@ For future sessions: do not stack new dated release narratives into `CLAUDE.md` 
 
 ## Dated stories (post-rewrite, newest-first)
 
+### 2026-12-20, release 2.41.13 (maintenance, `release/2.41`): the poster names the self-moving glides and the half-running start; the control-path fence reads every module, verb and call site (port of `main`'s P14a fix round 3)
+
+- **What.** RV2P-8: the poster names the Startseite's „Grundstellung erneut anfahren“, the collision dialog's „Follower in Grundstellung fahren“ and the tower hint's „Arm lockern“, and „Umgebung starten“ and „Daten zurücksetzen“ while part of the environment still runs. RV2P-6: `tests/test_classroom_kit_safety_page.py` reads every module of `gui/app` and `pi_agent`, judges docker commands by an allowlist of verbs that never stop a container (a killing shell line too: `_reset_dockerd`), follows module aliases and imported names, reads the agent's router in any test form and holds every file of the page that sends a torque-off route (`ROUTE_CALL_SITES`).
+- **Port.** The guide, the test and the PDF are byte-identical to `main`'s (the test at `main`'s P14a fix round 3 with its P22 round-2 anchors; the PDF regenerates to the same bytes here, sha256 72772442…). The scans find on 2.41 exactly what they find on `main`. Red first here: 13 failures on the round-2 guide; green after.
+
 ### 2026-12-20, release 2.41.13 (maintenance, `release/2.41`): W5 split into a read-only build and one job that writes (port of `main`'s P19b and its fix round)
 
 - **Why.** W5 built the rootfs and `EduBotics_Setup.exe` and attached the `.exe` in one job with `contents: write`, so pip, PyInstaller, Chocolatey and Inno Setup all ran with a token that could rewrite the release every PC and Pi updates from (and, with `RELEASES_REPO` set, the job held the channel's token). `main` split it (P19b, owner decision 2026-12-15); the owner chose to port it before the 2.41.13 tag („B“, 2026-12-20), because only this branch's tags build the installers the schools run.

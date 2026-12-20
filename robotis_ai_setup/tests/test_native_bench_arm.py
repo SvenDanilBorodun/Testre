@@ -16,12 +16,14 @@ from __future__ import annotations
 import ast
 import contextlib
 import io
+import math
 import os
 import shutil
 import signal
 import sys
 import tempfile
 import threading
+import time
 import types
 import unittest
 from unittest import mock
@@ -338,6 +340,166 @@ class AGlideNeedsEveryServoPowered(unittest.TestCase):
                 if not runs:
                     self.assertIn("no Torque_Enable reading of servo(s) [5, 6]", glide.message)
                     self.assertEqual(_goal_ticks(sim, 5), [])
+
+    def test_a_servo_in_another_torque_mode_is_no_powered_servo(self):
+        """``Torque_Enable`` 2 (the damping mode some firmware has) or 128 holds no goal: only 1 is powered (verifier
+        finding RVQ-11, mutant V12)."""
+        for value in (2, 128):
+            with self.subTest(value=value):
+                clock, sim = _sim_arm(UPRIGHT_RAD)
+                arm = _bench_on(sim, clock)
+                self.assertTrue(arm.energise().ok)
+                sim.servo(4).reg[40] = value
+                glide = arm.glide_home()
+                self.assertFalse(glide.ok)
+                self.assertIn(f"servo 4 reads Torque_Enable {value}", glide.message)
+
+
+class TheBenchClockIsFine(unittest.TestCase):
+    """The bench PC runs Python 3.12 on Windows, where ``time.monotonic`` is GetTickCount64 and steps every 15.6 ms
+    (gh-88494; 3.13 moved it to QueryPerformanceCounter). The bench's clock is the performance counter
+    (QueryPerformanceCounter there, system-wide since 3.10 and monotonic) for the arm and the driver's bus module
+    alike (verifier finding RVQ-2)."""
+
+    def test_the_default_clock(self):
+        self.assertTrue(time.get_clock_info("perf_counter").monotonic)
+        self.assertIs(driver_ast.fine_time().monotonic, time.perf_counter)
+        self.assertIs(driver_ast.fine_time().sleep, time.sleep)
+        fb = driver_ast.load_bus()
+        self.assertIs(fb.time.monotonic, time.perf_counter, "the bus module's reply deadlines")
+        _clock, sim = _sim_arm()
+        arm = bench_arm.BenchArm(bench_bus.open_bus("sim", serial_factory=sim.serial_factory()),
+                                 say=lambda _text: None)
+        self.assertIs(arm.time.monotonic, time.perf_counter, "the loops' periods, the glides, the samples")
+        self.assertIs(arm.driver["time"].monotonic, time.perf_counter, "the driver's own methods")
+
+
+class _Quantised:
+    """The simulator's clock read through a 15.625 ms floor (Python 3.12's ``time.monotonic`` on Windows); its
+    ``sleep`` exact (3.11+ sleeps on a high-resolution timer)."""
+
+    STEP_S = 0.015625
+
+    def __init__(self, clock):
+        self._time = clock.time_module()
+
+    def monotonic(self):
+        return math.floor(self._time.monotonic() / self.STEP_S) * self.STEP_S
+
+    def sleep(self, seconds):
+        self._time.sleep(seconds)
+
+
+class ACoarseClockNeverSlowsAGlide(unittest.TestCase):
+    """On a clock that steps every 15.6 ms a period measures 15.6 or 31.25 ms: the stall rule must not take that for a
+    stall. Measured on the old rule, the glide to the stretched pose ended its goals at 3.18 s against its planned
+    2.5 s, and returned with its leg still on the rail (verifier finding RVQ-2)."""
+
+    def _leg(self, coarse):
+        clock, sim = _sim_arm()
+        tm = _Quantised(clock) if coarse else clock.time_module()
+        bus = bench_bus.open_bus("sim", fb=driver_ast.load_bus(clock.time_module()),
+                                 serial_factory=sim.serial_factory())
+        arm = bench_arm.BenchArm(bus, time_module=tm, say=lambda _text: None)
+        self.assertTrue(arm.energise().ok)
+        mark = len(sim.write_log)
+        planned = bench_arm.quintic_leg(arm.read_positions(), STRETCHED_RAD, 2.5)[-1][1]
+        glide = arm.glide_to(STRETCHED_RAD, 2.5)
+        self.assertTrue(glide.ok, glide.message)
+        self.assertEqual(arm.node._traj_points, [], "the glide returns with its leg off the rail")
+        goals = [(w.t_us / 1e6, w.data[1] | w.data[2] << 8) for w in sim.write_log[mark:]
+                 if w.sid == 3 and w.addr == 41 and len(w.data) == 7 and bytes(w.data[5:7]) == GOAL_SPEED_CAP]
+        final = goals[-1][1]
+        return next(t for t, g in goals if g == final) - goals[0][0], planned, arm.period_s
+
+    def test_the_glide_keeps_its_planned_time(self):
+        """Both clocks end the leg's goals within its planned time and two periods, and the coarse clock's differs
+        from the fine clock's by no more than its own resolution: a 15.6 ms step at the leg's install and one at each
+        reading, and the write after them (measured: 2.488 s against 2.44 s, planned 2.5 s; the old rule: 3.06 s)."""
+        fine, planned, period = self._leg(False)
+        coarse, _planned, _period = self._leg(True)
+        self.assertLessEqual(fine, planned + 2 * period)
+        self.assertLessEqual(coarse, planned + 2 * period)
+        self.assertLessEqual(abs(coarse - fine), 2 * _Quantised.STEP_S + period)
+
+
+class AGlideTheDriverStopsIsNotDone(unittest.TestCase):
+    """A servo silent for a second mid-glide makes the driver latch its bus fault and empty the rail: the arm halts
+    where it is. The glide then reports itself stopped, never done (verifier finding RVQ-4)."""
+
+    def test_both_glides(self):
+        for kind in ("home", "to"):
+            with self.subTest(glide=kind):
+                clock, sim = _sim_arm(UPRIGHT_RAD if kind == "home" else None)
+                arm = _bench_on(sim, clock)
+                self.assertTrue(arm.energise().ok)
+
+                def on_tick(_arm, k, _t):
+                    if k == 40:
+                        sim.set_silent(5)
+
+                glide = (arm.glide_home(on_tick=on_tick) if kind == "home"
+                         else arm.glide_to(STRETCHED_RAD, 2.5, on_tick=on_tick))
+                self.assertFalse(glide.ok)
+                self.assertTrue(glide.stopped)
+                self.assertIn("stopped", glide.message)
+                self.assertTrue(arm.node._bus_fault)
+
+    def test_a_refusal_before_motion_is_not_stopped(self):
+        clock, sim = _sim_arm()
+        arm = _bench_on(sim, clock)
+        self.assertTrue(arm.energise().ok)
+        glide = arm.glide_to(FLOOR_WITNESS_RAD, 2.5)
+        self.assertFalse(glide.ok)
+        self.assertFalse(glide.stopped)
+
+
+class ThePeriodsCheckComesBeforeItsWrite(unittest.TestCase):
+    """``on_tick`` runs after the period's read and before its goal write: a check there (RG-H1's reset watch)
+    decides whether that goal is written at all (verifier finding RVQ-5)."""
+
+    def test_an_on_tick_that_raises_leaves_its_period_unwritten(self):
+        clock, sim = _sim_arm()
+        arm = _bench_on(sim, clock)
+        self.assertTrue(arm.energise().ok)
+
+        def on_tick(_arm, k, _t):
+            if k == 30:
+                raise RuntimeError("a check stops the glide")
+
+        with self.assertRaises(RuntimeError):
+            arm.glide_to(STRETCHED_RAD, 2.5, on_tick=on_tick)
+        self.assertEqual(len(_goal_ticks(sim, 3)), 30, "periods 0 to 29 wrote their goals, period 30 none")
+
+
+class AGlideStartsFromTwoReadingsThatAgree(unittest.TestCase):
+    """A reply whose one-byte checksum passed a corrupted value must not become a leg's start: the leg's first goal
+    would step the servo by the corruption. A start is two consecutive readings that agree within
+    ``START_AGREE_TICKS`` (verifier finding RVQ-8)."""
+
+    def test_a_corrupted_start_reading(self):
+        for kind in ("home", "to"):
+            with self.subTest(glide=kind):
+                clock, sim = _sim_arm(UPRIGHT_RAD)
+                arm = _bench_on(sim, clock)
+                self.assertTrue(arm.energise().ok)
+                real, corrupted = arm.bus.sync_read, []
+
+                def sync_read(addr, length, ids):
+                    out = real(addr, length, ids)
+                    if not corrupted and addr == 56 and length == 6 and 3 in out:
+                        error, data = out[3]
+                        tick = (data[0] | data[1] << 8) + 300
+                        out[3] = (error, bytes([tick & 0xFF, tick >> 8]) + bytes(data[2:]))
+                        corrupted.append(tick)
+                    return out
+
+                arm.bus.sync_read = sync_read
+                before = sim.present(3)
+                glide = arm.glide_home() if kind == "home" else arm.glide_to(STRETCHED_RAD, 2.5)
+                self.assertTrue(glide.ok, glide.message)
+                self.assertEqual(len(corrupted), 1)
+                self.assertLessEqual(abs(_goal_ticks(sim, 3)[0] - before), bench_arm.START_AGREE_TICKS)
 
 
 class AGlideReadsItsStartAgain(unittest.TestCase):
@@ -715,13 +877,16 @@ class LeavingSwitchesTheTorqueOff(unittest.TestCase):
         self.assertEqual(err.getvalue(), "")
         self.assertTrue(arm.closed)
 
-    def test_left_energised_says_so_only_while_a_servo_may_hold(self):
-        """The capitals at the way out are read from the servos, not from the driver's flag (a reset does not clear
-        ``_torque_on``): after a brown-out of all six nothing is claimed energised; after one of them, the other
-        five still hold; a servo that does not answer may hold."""
-        for case, reset, silent, said in (("all reset", None, (), False), ("one reset", [3], (), True),
-                                          ("one silent", [], (5,), True),
-                                          ("only a silent one may hold", [1, 2, 3, 4, 5], (6,), True)):
+    def test_left_energised_says_what_the_servos_answer(self):
+        """The way out's sentence is read from the servos, not from the driver's flag (a reset does not clear
+        ``_torque_on``): the capitals only while a servo reads Torque_Enable 1; a servo that does not answer (the 12 V
+        the operator switched off, a loose plug) the plain line; all six limp, nothing (verifier finding RVQ-3: the
+        capitals after the operator had switched the 12 V off taught him to ignore them)."""
+        cases = (("all reset", None, (), None), ("one reset", [3], (), bench_arm.LEFT_ENERGISED),
+                 ("one silent", [], (5,), bench_arm.LEFT_ENERGISED),
+                 ("only a silent one may hold", [1, 2, 3, 4, 5], (6,), "No answer from servo(s) [6]"),
+                 ("the 12 V off", [], SIX, "No answer from servo(s) [1, 2, 3, 4, 5, 6]"))
+        for case, reset, silent, said in cases:
             with self.subTest(case=case):
                 arm, sim = self._energised()
                 arm.leave_energised()
@@ -732,8 +897,24 @@ class LeavingSwitchesTheTorqueOff(unittest.TestCase):
                 err = io.StringIO()
                 with contextlib.redirect_stderr(err):
                     arm.close()
-                self.assertEqual(bench_arm.LEFT_ENERGISED in err.getvalue(), said, err.getvalue())
+                if said is None:
+                    self.assertEqual(err.getvalue(), "")
+                else:
+                    self.assertIn(said, err.getvalue())
+                if said != bench_arm.LEFT_ENERGISED:
+                    self.assertNotIn("STILL ENERGISED", err.getvalue())
                 self.assertEqual([w for w in _torque_writes(sim) if w[1] == 0], [], "and nothing switched off")
+
+    def test_an_arm_built_keeping_its_torque(self):
+        """A script that keeps every torque-off to itself says so when it builds the arm (``keep_torque``), before
+        anything can end it: a way out before its first line sends nothing (verifier finding RVQ-10)."""
+        clock, sim = _sim_arm(torque=True)
+        arm = _bench_on(sim, clock, keep_torque=True)
+        with self.assertRaises(KeyboardInterrupt), contextlib.redirect_stderr(io.StringIO()):
+            with arm:
+                raise KeyboardInterrupt
+        self.assertEqual(sim.write_log, [])
+        self.assertEqual([sim.torque(sid) for sid in SIX], [1] * 6)
 
     def test_only_an_answer_to_the_question_releases_the_torque_off(self):
         """After ``leave_energised`` the record's ``write_then_release`` asks ``LIMP_AT_END``: an answer releases the

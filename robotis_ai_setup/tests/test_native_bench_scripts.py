@@ -1515,6 +1515,31 @@ class B2Power(_Session):
             self.assertGreater(summary["servos"][str(sid)]["samples"], 50)
         self.assertEqual(asker.limp_prompts(), [True], "asked once, while the arm still held, before the end")
 
+    def test_a_coarse_clock_keeps_the_stress_as_fast(self):
+        """RVQ-2: on Python 3.12's Windows clock (15.6 ms steps) the stress legs keep the product's pace: as many
+        legs in the stress's time and the same largest goal step as on a fine clock — B2b's supply current and B2c's
+        fuse are measured on the motion the product drives."""
+        from test_native_bench_arm import _Quantised  # noqa: PLC0415 - the one model of that clock
+
+        def stress(coarse):
+            clock = fs.SimClock()
+            sim = fs.v1_arm(state="provisioned", present=arm_cases.HOME_TICKS, clock=clock)
+            bus = bench_bus.open_bus("sim", fb=driver_ast.load_bus(clock.time_module()),
+                                     serial_factory=sim.serial_factory())
+            arm = bench_arm.BenchArm(bus, time_module=_Quantised(clock) if coarse else clock.time_module(),
+                                     say=lambda _t: None)
+            self.assertTrue(arm.energise().ok and arm.glide_home().ok)
+            summary, _failures, _bar, _tables = b2_power.stress(arm, _args(self.tmp, duration_s=12.0), lambda q: "",
+                                                                lambda _t: None)
+            goals = [w.data[1] | w.data[2] << 8 for w in sim.write_log if w.sid == 3 and w.addr == 41
+                     and len(w.data) == 7 and bytes(w.data[5:7]) == (2840).to_bytes(2, "little")]
+            return summary["legs"], max(abs(b - a) for a, b in zip(goals, goals[1:]))
+
+        fine_legs, fine_step = stress(False)
+        coarse_legs, coarse_step = stress(True)
+        self.assertEqual(coarse_legs, fine_legs)
+        self.assertGreaterEqual(coarse_step, fine_step - 2)
+
     def test_the_supply_rating_is_judged(self):
         for rating, ok in (("11.9", False), ("", False), ("15", True)):
             with self.subTest(rating=rating):
@@ -1771,6 +1796,41 @@ class TheOperatorLines(unittest.TestCase):
         # clock gives falls into the same millisecond.
         times = iter([0.0, 1.0000, 1.0004, 1.0008])
         self.type_ahead_then_ask(clock=lambda: next(times, 1.0012))
+
+    def test_a_question_asked_while_the_loop_runs(self):
+        """``ask_while``: the prompt, then ``poll()`` — one loop period of the caller's work — again and again until a
+        line typed after the prompt arrives; a line typed before it stays with ``drain`` (verifier finding RVQ-9: the
+        hold's reads go on while ``Hold done`` waits). End of input is ``EOFError`` here too."""
+        read_fd, write_fd = os.pipe()
+        stream = os.fdopen(read_fd, "r", encoding="utf-8")
+        writer = os.fdopen(write_fd, "w", encoding="utf-8")
+        printed = io.StringIO()
+        lines = bench_arm.OperatorLines(stream=stream, out=printed)
+        try:
+            writer.write("plug\n")
+            writer.flush()
+            self.wait_until(lambda: lines._lines, "the reader thread to queue the first line")
+            polls = []
+            deadline = time.monotonic() + WAIT_S
+
+            def poll():
+                polls.append(printed.getvalue())
+                if len(polls) == 3:
+                    writer.write("1.4\n")
+                    writer.flush()
+                self.assertLess(time.monotonic(), deadline, "the answer never arrived")
+                time.sleep(0.005)
+
+            self.assertEqual(lines.ask_while("Hold done? ", poll), "1.4")
+            self.assertGreaterEqual(len(polls), 3)
+            self.assertEqual(polls[0], "Hold done? ", "polled only once the prompt was out")
+            self.assertEqual([text for _t, text in lines.drain()], ["plug"])
+            writer.close()
+            with self.assertRaises(EOFError):
+                lines.ask_while("Still there? ", lambda: time.sleep(0.005))
+        finally:
+            if not writer.closed:
+                writer.close()
 
     def type_ahead_then_ask(self, **options):
         read_fd, write_fd = os.pipe()

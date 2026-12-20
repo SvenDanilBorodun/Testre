@@ -38,7 +38,8 @@ import reference_paths  # noqa: E402
 # Module-level constants of the driver node the bench reads (in the driver's own source order).
 CONSTANTS = (
     "SERVO_IDS", "JOINT_NAMES", "HOME_JOINTS_RAD", "GRIPPER_OPEN_RAD", "TICKS_PER_REV", "CENTER_TICK",
-    "RAD_PER_TICK", "JOINT_LIMITS_RAD", "LOOP_HZ", "BOOT_HOME_DURATION_S", "BOOT_TORQUE_ON_ATTEMPTS",
+    "RAD_PER_TICK", "JOINT_LIMITS_RAD", "LOOP_HZ", "BOOT_HOME_DURATION_S", "BOOT_HOME_VERIFY_TOL_RAD",
+    "BOOT_TORQUE_ON_ATTEMPTS",
     "BOOT_TORQUE_ON_RETRY_S", "READ_FAIL_STOP_S", "WRITE_ACCELERATION", "GOAL_SPEED_CAP_STEPS",
     "SEED_SPEED_STEPS", "PRESENT_LOAD_FULLSCALE", "_DEFAULT_SIGNS", "GEOMETRY_SPEC", "N_ARM_JOINTS",
     "JOINT_SIGNS", "_DEFAULT_BOOT_POSITION_TOLERANCE_TICKS", "BOOT_POSITION_TOLERANCE_TICKS",
@@ -82,11 +83,21 @@ def _load(path: str, module_name: str):
     return module
 
 
+def fine_time():
+    """The ``time`` module with ``monotonic`` the performance counter: the bench's clock (verifier finding RVQ-2). The
+    bench PC runs Python 3.12 on Windows, where ``time.monotonic`` is GetTickCount64 and steps every 15.6 ms
+    (gh-88494; 3.13 moved it to QueryPerformanceCounter); ``time.perf_counter`` is QueryPerformanceCounter there,
+    monotonic and system-wide since 3.10, and CLOCK_MONOTONIC on Linux, the clock the product's driver has."""
+    module = types.ModuleType("bench_fine_time")
+    module.__dict__.update(vars(_real_time))
+    module.monotonic, module.monotonic_ns = _real_time.perf_counter, _real_time.perf_counter_ns
+    return module
+
+
 def load_bus(time_module=None):
-    """A fresh instance of the driver's bus module; its ``time`` is ``time_module`` when given."""
+    """A fresh instance of the driver's bus module; its ``time`` is ``time_module``, by default ``fine_time()``."""
     module = _load(_path("DRIVER_BUS"), "_bench_feetech_bus")
-    if time_module is not None:
-        module.time = time_module
+    module.time = fine_time() if time_module is None else time_module
     return module
 
 
@@ -134,15 +145,15 @@ class JointState:
 
 def load_driver(fb, time_module=None, extra_methods=()) -> dict:
     """The driver node's ``CONSTANTS``, ``FUNCTIONS`` and ``METHODS`` (plus ``extra_methods``), executed in
-    source order in a namespace of their own: ``fb`` = the bus module, ``time`` = ``time_module`` (the wall
-    clock by default), an empty environment."""
+    source order in a namespace of their own: ``fb`` = the bus module, ``time`` = ``time_module``
+    (``fine_time()`` by default), an empty environment."""
     path = _path("DRIVER_NODE")
     with open(path, encoding="utf-8") as fh:
         source = fh.read()
     tree = ast.parse(source, filename=path)
     offline_os = types.SimpleNamespace(environ={}, path=os.path, getenv=lambda key, default=None: default)
     ns = {"math": math, "os": offline_os, "fb": fb, "fg": load_geometry(), "scene_split": load_scene_split(),
-          "time": _real_time if time_module is None else time_module, "threading": threading,
+          "time": fine_time() if time_module is None else time_module, "threading": threading,
           "JointState": JointState, "__name__": "_bench_driver"}
     consts, functions, methods = set(CONSTANTS), set(FUNCTIONS), set(METHODS) | set(extra_methods)
     seen = set()

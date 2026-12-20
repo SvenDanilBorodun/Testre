@@ -87,7 +87,7 @@ class MainBuildsNoWslProduct(unittest.TestCase):
                 for step in job.get("steps") or []:
                     if str(step.get("uses", "")).startswith(SOFTPROPS):
                         uploads.add((path.name, job_id))
-        self.assertEqual(uploads, {("release-installer.yml", "build-installer"),
+        self.assertEqual(uploads, {("release-installer.yml", "publish"),
                                    ("release.yml", "pi-agent-tarball")})
         jobs = _load(WF / "release.yml")["jobs"]
         self.assertEqual(jobs["installer"].get("uses"), "./.github/workflows/release-installer.yml")

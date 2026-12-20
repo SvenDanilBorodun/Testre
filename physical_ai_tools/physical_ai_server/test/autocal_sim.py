@@ -173,6 +173,9 @@ class Kit:
     mat: dict
     fixture_w: np.ndarray  # (8, 3) true fixture corners
     extra_sag: dict = field(default_factory=dict)   # pose index -> radians added to the shaft (5)
+    # the tower's true planar placement on the plate: (pivot c0 (2,), shift tT (2,), turn psiT) about the
+    # fixture-tag centroid; a nominal tower point p goes to R(psiT)·(p − c0) + c0 + tT (the residual proofs)
+    tower_true: tuple = None
 
     def inl_of(self, a) -> np.ndarray:
         """The encoder's non-linearity at the shaft angles ``a`` (5)."""
@@ -284,6 +287,7 @@ def sample_kit(kind, rng, opt: Options = None, *, dzero=None, tilts=None) -> Kit
            for _ in range(5)]
     # the tower on its plate (41 H3) and each tag in its pocket
     F = np.asarray(sf.fixture_corners_w(ax), dtype=np.float64)
+    tower_true = (F.mean(axis=0), np.zeros(2), 0.0)
     if opt.tower_place:
         rt = np.random.default_rng(rng.integers(0, 2**63))
         tT = np.clip(rt.normal(0, 0.0005, 2), -0.001, 0.001)
@@ -292,10 +296,11 @@ def sample_kit(kind, rng, opt: Options = None, *, dzero=None, tilts=None) -> Kit
         RT = np.array([[math.cos(psiT), -math.sin(psiT)], [math.sin(psiT), math.cos(psiT)]])
         pocket = np.repeat(np.clip(rt.normal(0, 0.00007, (2, 2)), -0.0002, 0.0002), 4, axis=0)
         F = (F - c0) @ RT.T + c0 + tT + pocket
+        tower_true = (c0, np.asarray(tT, dtype=np.float64), psiT)
     fixture_w = np.hstack([F, np.full((8, 1), sf.FIXTURE_TAG_Z_M)])
     return Kit(kind=kind, spec=spec, ax=ax, geometry=geometry, tilts=tl, dzero=dz, stiff=stiff, masses=masses,
                masses_nom=masses_nom, backlash=backlash, inl=inl, cam=cam, mount=mount, mat=mat,
-               fixture_w=fixture_w)
+               fixture_w=fixture_w, tower_true=tower_true)
 
 
 def _T(R, t):

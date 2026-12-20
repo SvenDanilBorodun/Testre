@@ -27,7 +27,10 @@ p01_residual.py`` and ``p04_uncalibrated.py``, local and gitignored), restated o
   back-projected with the solved camera, ``scene_fixture.tower_pose_fit``);
 * at every probe pose q (revision 4's p51 poses near the tower, groups upper / column / base, 400 each, with the
   claw closed and open; plus, as a fourth group ``route``, the guard_margin gate's own legs — HOME ↔ OBS, the pinned
-  route HOME → AC01 … AC20 → HOME, OBS → every hover of the 78-pose grid — sampled every ``TOWER_COARSE_M``), for
+  route HOME → AC01 … AC20 → HOME, OBS → every hover of the 78-pose grid — sampled every ``TOWER_COARSE_M``; on the
+  route only the (sample, box) pairs whose nominal box comes within ``NEAR_M`` (100 mm) of a tower box at its contract
+  place count, :func:`route_near_mask` — the arm's base link always sits that near the pad, so a per-pose filter keeps
+  every pose, and a box far from the tower cannot meet it whatever its error), for
   every level-1 guard box (``fixture_guard.arm_boxes``) and every corner:
 
       residual = | T_true⁻¹(true corner) − T_est⁻¹(model corner) |
@@ -80,6 +83,7 @@ from physical_ai_server import robot_profiles  # noqa: E402
 S = L.S
 PROFILE = {'v1': 'v1_studio', 'omx': 'omx_full'}
 CLAWS = {'v1': (0.0, 0.90), 'omx': (-0.5, 0.80)}
+NEAR_M = 0.100                     # p51's selection: boxes within 100 mm of the tower
 REMOUNT_DISC_M = 0.000313
 REMOUNT_YAW_RAD = math.radians(0.235)
 LABEL_SIGMA_M, LABEL_CLIP_M = 0.0003, 0.0010
@@ -104,14 +108,50 @@ def route_poses(kind) -> np.ndarray:
 
 
 _PROBES = {}
+ROUTE_COUNTS = {}
+
+
+ROUTE_MASK = {}
+
+
+def route_near_mask(kind, Q):
+    """``{claw: (N, nb) bool}``: the route's (sample, level-1 box) pairs whose nominal box comes within ``NEAR_M`` of a
+    tower box at its contract place (the guard's own separating-axis gap, ``fixture_guard.gap_dir`` without droop: a
+    lower bound of the distance, so a pair in doubt counts)."""
+    nominal = CalibratedIK(S.solver(kind))
+    guard = FG.make_guard(PROFILE[kind], nominal.guard_frames, base_axis_x=chain.BASE_AXIS_X[kind])
+    F = nominal.guard_frames(Q)
+    out = {}
+    for g in CLAWS[kind]:
+        boxes = FG.arm_boxes(kind, g, g, level=1)
+        ca, ra = FG.world_boxes(F, boxes)                      # (N, nb, 8, 3), (N, nb, 3, 3)
+        n, nb = ca.shape[:2]
+        ca, ra = ca.reshape(-1, 8, 3), ra.reshape(-1, 3, 3)
+        best = np.full(n * nb, np.inf)
+        for part in guard.parts:
+            cb = np.broadcast_to(part.corners, ca.shape)
+            rb = np.broadcast_to(part.axes, ra.shape)
+            gap = FG.gap_dir(ca, ra, cb, rb, np.zeros(len(ca)), np.tile([0.0, 0.0, 1.0], (len(ca), 1)))
+            best = np.minimum(best, gap)
+        out[g] = best.reshape(n, nb) < NEAR_M
+    return out
 
 
 def probes(kind):
     if kind not in _PROBES:
         groups = dict(L.probe_poses()[kind])
         groups['route'] = route_poses(kind)
+        ROUTE_MASK[kind] = route_near_mask(kind, groups['route'])
+        ROUTE_COUNTS[kind] = {str(g): [int(m.sum()), int(m.size)] for g, m in ROUTE_MASK[kind].items()}
         _PROBES[kind] = groups
     return _PROBES[kind]
+
+
+def _near_only(kind, grp, g, d):
+    """``d`` (N, nb, 8) with the route's far (sample, box) pairs set to 0; every other group unchanged."""
+    if grp != 'route':
+        return d
+    return np.where(ROUTE_MASK[kind][g][:, :, None], d, 0.0)
 
 
 # ── geometry helpers ─────────────────────────────────────────────────────────
@@ -223,8 +263,9 @@ def calibrated_kit(kind, cell, seed, trial, contract_mode, population, do_remoun
             ctd, _ = FG.world_boxes(Ftd, boxes)
             ct_room = remount(ct, kit, seed, trial) if do_remount else ct
             T_true = to_tower_frame_true(ct_room, kit.tower_true)
-            dA = np.linalg.norm(T_true - to_tower_frame_est(undo_tilt(cm, slopes, kit.ax), pose), axis=-1)
-            dW = np.linalg.norm(T_true - to_tower_frame_est(cm, pose), axis=-1)
+            dA = _near_only(kind, grp, g, np.linalg.norm(T_true - to_tower_frame_est(undo_tilt(cm, slopes, kit.ax),
+                                                                                    pose), axis=-1))
+            dW = _near_only(kind, grp, g, np.linalg.norm(T_true - to_tower_frame_est(cm, pose), axis=-1))
             mA, mW = max(mA, float(dA.max())), max(mW, float(dW.max()))
             # per level-1 box (links 1-4, housing, the two blades: r6 p01's per_box_nd_max_mm order)
             box_max = dA.max(axis=(0, 2))
@@ -289,7 +330,7 @@ def uncalibrated_kit(kind, cell, seed, trial, population):
             boxes = FG.arm_boxes(kind, g, g, level=1)
             cm, _ = FG.world_boxes(Fm, boxes)
             ct, _ = FG.world_boxes(Ft, boxes)
-            d = np.linalg.norm(to_tower_frame_true(ct, kit.tower_true) - cm, axis=-1)
+            d = _near_only(kind, grp, g, np.linalg.norm(to_tower_frame_true(ct, kit.tower_true) - cm, axis=-1))
             m = max(m, float(d.max()))
         out[grp] = m * 1000
     return dict(trial=trial, res_mm=out)
@@ -434,6 +475,7 @@ def main(argv=None):
                population=args.population, remount=args.remount, labels=args.labels, kits=args.kits,
                seeds=seeds, uncal_kits=args.uncal_kits, uncal_seeds=useeds, cells=args.cells,
                probe_sha256=L.P51_SHA256, seconds=round(time.time() - t0, 1),
+               route_near_pairs={k: (probes(k), ROUTE_COUNTS[k])[1] for k in args.kinds},
                summary=summarise(results, args))
     kits = [dict(what=job[0], kind=job[1], cell=job[2], seed=job[3], records=rs) for job, rs in results]
     L.OUT.mkdir(exist_ok=True)

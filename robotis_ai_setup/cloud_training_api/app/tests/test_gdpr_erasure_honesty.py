@@ -877,7 +877,10 @@ class TheRouteIsWiredEndToEnd(unittest.TestCase):
         self.assertEqual(api.deleted, [(OWN_MODEL, 'model')])
         self.assertEqual(sb.deleted_user, 'stu1')
         self.assertIs(res['hf_erasure_complete'], True)
-        self.assertNotIn('hf_failures', res)
+        # Since the re-verification (OQ-RV3) a complete answer carries the (empty) failure list, the student's own
+        # datasets (none here) and the German summary too.
+        self.assertEqual((res['hf_failures'], res['hf_repos']), ([], []))
+        self.assertIn('Modelle der EduBotics-Organisation: 1 gelöscht', res['detail'])
 
     def test_a_403_still_reports_the_partial_outcome(self):
         store = {'trainings': [_t(OWN_MODEL)], 'datasets': []}

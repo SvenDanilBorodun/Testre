@@ -21,8 +21,13 @@ export const createStudent = (token, classroomId, body) =>
 export const patchStudent = (token, studentId, body) =>
   apiRequest(`/teacher/students/${studentId}`, 'PATCH', token, body);
 
-export const deleteStudent = (token, studentId) =>
-  apiRequest(`/teacher/students/${studentId}`, 'DELETE', token);
+// `withoutHub`: the teacher's or the admin's explicit „Ohne Hugging Face
+// fortfahren" after a 503 `hub_unreachable` (utils/deletionRequest.js::
+// runStudentDeletion); adminApi.js sends it the same way.
+export const withoutHubQuery = ({ withoutHub = false } = {}) => (withoutHub ? '?proceed_without_hub=true' : '');
+
+export const deleteStudent = (token, studentId, opts) =>
+  apiRequest(`/teacher/students/${studentId}${withoutHubQuery(opts)}`, 'DELETE', token);
 
 export const resetStudentPassword = (token, studentId, newPassword) =>
   apiRequest(`/teacher/students/${studentId}/password`, 'POST', token, {
@@ -140,11 +145,11 @@ export const deleteProgressEntry = (token, entryId) =>
 export const listDeletionRequests = (token) =>
   apiRequest('/teacher/deletion-requests', 'GET', token);
 
-// Carries out an OPEN request: the same answer as deleteStudent (the five
-// outcomes); 409 when the student withdrew it meanwhile.
-export const confirmDeletionRequest = (token, studentId) =>
+// Carries out an OPEN request: the same answer as deleteStudent; 409 when the
+// student withdrew it meanwhile (also while the deletion runs).
+export const confirmDeletionRequest = (token, studentId, opts) =>
   apiRequest(
-    `/teacher/deletion-requests/${encodeURIComponent(studentId)}/confirm`,
+    `/teacher/deletion-requests/${encodeURIComponent(studentId)}/confirm${withoutHubQuery(opts)}`,
     'POST',
     token
   );

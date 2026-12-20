@@ -13,9 +13,9 @@ allowance (``feetech_geometry.tower_glide_decision``). Held here:
 
 * the acceptance set: over the 807 physically possible limp starts of
   ``fixtures/v1_limp_starts_b.json`` the check refuses exactly the fixture's
-  605 (every one fallen back) and none of the 93 placed starts; its exact
-  margins are the server guard's (``workflow/fixture_guard.py``), the
-  smallest placed one 30.1 mm;
+  608 (every one fallen back; 605 before 2.41.13's driver residual) and none
+  of the 93 placed starts; its exact margins are the server guard's
+  (``workflow/fixture_guard.py``), the smallest placed one 27.0 mm (30.1);
 * the dense count (no box corner moves more than 3 mm between two samples);
 * where a limp arm falls (``limp_fall_direction``, from the URDF's masses);
 * what cannot be judged is refused;
@@ -98,21 +98,25 @@ def _rad(joint, tick):
 class TheFixtureIsTheAcceptanceSet(unittest.TestCase):
     """the data itself (spec 40, the revision-4 amendment of WP-T1)."""
 
-    def test_605_of_807_refused_every_one_fallen_back(self):
+    def test_608_of_807_refused_every_one_fallen_back(self):
+        # 2.41.13 (K2: TOWER_RESIDUAL_DRIVER_M 26.0 -> 29.0 mm, re-judged by run_limp_starts_margins.py): three more
+        # fallen-back starts are refused (605 -> 608); no placed start is
         self.assertEqual(len(GLIDES), 807)
-        self.assertEqual(len(REFUSED), 605)
+        self.assertEqual(len(REFUSED), 608)
         self.assertTrue(all(g['start'][1] <= 0.30 for g in REFUSED))
         counts = {}
         for g in REFUSED:
             counts[g['part']] = counts.get(g['part'], 0) + 1
-        # 2.41.13 (P3's grown block, re-judged by test/proofs_2_41_13/run_limp_starts_margins.py): the block is now the
-        # nearest part of two more refused glides (column 80 -> 79, block 115 -> 117, head 398 -> 397); none changed verdict
-        self.assertEqual(counts, {'column': 79, 'block': 117, 'head': 397, 'lens': 12})
+        # 2.41.13 (test/proofs_2_41_13/run_limp_starts_margins.py): P3's grown block (column 80 -> 79, block 115 -> 117,
+        # head 398 -> 397, no verdict changed) and the driver's residual 29.0 mm (608 refused: block 118, column 80,
+        # head 399, lens 11)
+        self.assertEqual(counts, {'column': 80, 'block': 118, 'head': 399, 'lens': 11})
 
-    def test_none_of_the_93_placed_starts_the_smallest_margin_30_1_mm(self):
+    def test_none_of_the_93_placed_starts_the_smallest_margin_27_0_mm(self):
+        # 30.1 mm before 2.41.13's driver residual (26.0 -> 29.0 mm)
         self.assertEqual(len(PLACED), 93)
         self.assertFalse(any(g['refused'] for g in PLACED))
-        self.assertEqual(round(1000 * min(g['margin_m'] for g in PLACED), 1), 30.1)
+        self.assertEqual(round(1000 * min(g['margin_m'] for g in PLACED), 1), 27.0)
 
     def test_a_verdict_is_the_sign_of_its_margin(self):
         for g in GLIDES:
@@ -148,8 +152,8 @@ class TheExactMarginsAreTheServersRule(unittest.TestCase):
             margins.append(margin)
         return margins
 
-    def test_every_placed_start_and_the_smallest_is_30_1_mm(self):
-        self.assertEqual(round(1000 * min(self._check(PLACED)), 1), 30.1)
+    def test_every_placed_start_and_the_smallest_is_27_0_mm(self):
+        self.assertEqual(round(1000 * min(self._check(PLACED)), 1), 27.0)
 
     def test_a_stride_of_the_refused_starts(self):
         self.assertTrue(all(m < 0.0 for m in self._check(REFUSED[::20])))

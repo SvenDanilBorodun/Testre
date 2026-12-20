@@ -36,12 +36,13 @@ _FIXTURE_DIR = (_REPO / 'physical_ai_tools' / 'physical_ai_manager' / 'src' / 'c
 
 # Revision 7 (BUILD-SPEC-2.41.13 WP-K, release 2.41.13): D2's fixture tags in plate 13b's pockets, the measured lens
 # (LENS_NOMINAL / the per-axis LENS_BAND, P1/P4), D4's 1440x1080 window at x0 300, P3's grown block (-y face at
-# 119.0 mm) and P9's far V1 mat tags 404-406 at r 0.371 / 0.367 / 0.365 m: sha256 of the block between the fences
-# plus its final line break (the convention of scratch/r8/probes/contract_check.py). K1 alone (without P3/P9) read
-# 3cf5266bc5aab32f00242208c6e503e4e3f59761397e2c007d0478ac52b4c63e. Revision 4 (= 6, D77)
+# 119.0 mm), P9's far V1 mat tags 404-406 at r 0.371 / 0.367 / 0.365 m and the re-derived guard constants (P-2/P-3):
+# sha256 of the block between the fences plus its final line break (the convention of
+# scratch/r8/probes/contract_check.py). K1 alone read 3cf5266bc5aab32f00242208c6e503e4e3f59761397e2c007d0478ac52b4c63e,
+# K2 part 1 (P3, P9) 331d5b30eb69b867bd24d35cea12840d3c59761ab8825553ad82793acda6513a. Revision 4 (= 6, D77)
 # with D84's AC12 read 9ea025fa8b05f202ce6763dcc64bdaded264f0b0464d1422384d1d19821d5105; revision 4's block itself
 # bc29fce3dc3c341980501b915f3e7b63e422b9912f6b838eea6be7dd4666a46a.
-CONTRACT_BLOCK_SHA256 = '331d5b30eb69b867bd24d35cea12840d3c59761ab8825553ad82793acda6513a'
+CONTRACT_BLOCK_SHA256 = 'ebae5ebd70fcadcd71ebd1466fc8e09b684b1be50319dbd45a6ee44558960ca4'
 BEGIN = '# ---- BEGIN CONTRACT BLOCK (40 §3; byte for byte, never edit by hand) ----\n'
 END = '# ---- END CONTRACT BLOCK ----\n'
 
@@ -91,11 +92,14 @@ def test_contract_names_are_every_assignment_of_the_block_in_order():
 
 
 def test_revision_4_values_that_revision_6_restored():
+    """Revision 4's values that revision 6 restored, and since revision 7 (2.41.13, BUILD-SPEC P-2/P-3) the guard's
+    re-derived constants: test/proofs_2_41_13/out/p2_constants.json (r7 p2 calibrated 14.00 / 10.98 mm, uncalibrated
+    28.29 / 22.57 mm, kappa 2.47 / 1.92; revision 6: 13.0 / 10.0, 26.0 / 19.5, 2.6 / 1.8)."""
     sf = _sf()
-    assert sf.TOWER_RESIDUAL_SERVER_M == {'v1': 0.0130, 'omx': 0.0100}
-    assert sf.TOWER_RESIDUAL_UNCALIBRATED_M == {'v1': 0.0260, 'omx': 0.0195}
+    assert sf.TOWER_RESIDUAL_SERVER_M == {'v1': 0.0145, 'omx': 0.0115}
+    assert sf.TOWER_RESIDUAL_UNCALIBRATED_M == {'v1': 0.0290, 'omx': 0.0235}
     assert sf.TOWER_RESIDUAL_DRIVER_M == sf.TOWER_RESIDUAL_UNCALIBRATED_M['v1']
-    assert sf.TOWER_DROOP_KAPPA == {'v1': 2.6, 'omx': 1.8}
+    assert sf.TOWER_DROOP_KAPPA == {'v1': 2.6, 'omx': 2.0}
     assert sf.ARM_V1['observe_joints_rad'] == (0.0, 0.1, 2.2, -1.61, 0.0)
     assert sf.ARM_V1['zone_cut_knots'] == ((0.11, 52.0), (0.265, 74.0), (0.297, 83.0), (0.298, 85.0))
     assert sf.ARM_OMX['zone_cut_knots'] == ((0.12, 66.0), (0.1225, 66.0), (0.245, 73.0), (0.25, 74.0))
@@ -106,7 +110,7 @@ def test_revision_4_values_that_revision_6_restored():
 SCALARS = (
     ('LIFT_M', 0.0072), ('MAT_THICKNESS_M', 0.00045), ('LENS_FOLLOW_MAX_M', 0.010), ('TOWER_LEAN_AT_LENS_M', 0.0175),
     ('TOWER_AXIS_M', 0.0012), ('TOWER_BUILD_M', 0.0005), ('TOWER_TOP_ROTATION_M', 0.0026),
-    ('TOWER_SAMPLE_M', 0.0015), ('TOWER_RESIDUAL_DRIVER_M', 0.0260), ('TOWER_FIT_MAX_M', 0.0010),
+    ('TOWER_SAMPLE_M', 0.0015), ('TOWER_RESIDUAL_DRIVER_M', 0.0290), ('TOWER_FIT_MAX_M', 0.0010),
     ('FIXTURE_TAG_SIZE_M', 0.025), ('FIXTURE_TAG_Z_M', 0.0072), ('MAT_TAG_SIZE_M', 0.03), ('MAT_CARD_M', 0.04),
 )
 
@@ -159,7 +163,7 @@ def test_the_module_imports_the_standard_library_only():
 # contract_hash
 # ══════════════════════════════════════════════════════════════════════════
 
-CONTRACT_HASH = 'dd74acee2868abbf2d5c2a55b1d94d561056138712620f138df3faad7bb42d24'   # revision 7 (2.41.13; K1 alone 44e69f5a…); D84: 0087eb45…, before 120402f0…
+CONTRACT_HASH = '533f01adf98e22d6b179a2a3a0e25b4cc2b5bf8392d08a69dfde2c9349dc8918'   # revision 7 (2.41.13; K1 alone 44e69f5a…, K2 part 1 dd74acee…); D84: 0087eb45…, before 120402f0…
 
 
 def test_contract_hash_is_stable_and_pinned():

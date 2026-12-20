@@ -106,6 +106,21 @@ dass die Kamera nicht mehr an ihrem Platz sitzt, zuerst den Turm wieder richtig
 hinstellen: Solange er verschoben ist, bewegt Roboter Studio den echten Arm
 nicht.
 
+**Ab Version 2.41.14: Wurde der Roboter von der Grundplatte genommen** (zum
+Aufräumen, Transport oder Umbau), bitte einen neuen Arm-Check fahren. Die
+Matten-Prüfung misst bei jedem Start die Kamera und die Marker, aber nicht den
+Arm: Sitzt der Roboter nach dem Wiederaufsetzen ein paar Zehntelmillimeter
+anders, rechnet der Schutzabstand zum Turm das zwar mit ein, der Arm-Check
+misst es aber genau.
+
+**Hinweis nach dem Arm-Check** (ab Version 2.41.14): Meldet die Kalibrierung
+„Ein Teil des Arbeitsbereichs liegt außerhalb des Bildausschnitts, den eine
+Aufnahme speichert. …", sitzt die Kamera so, dass der äußerste Rand des
+Arbeitsbereichs in Aufnahmen abgeschnitten ist. Roboter Studio arbeitet normal
+weiter; nur Würfel ganz am äußeren Rand sind in Aufnahmen teilweise zu sehen.
+Abhilfe: Turm und Kamera prüfen (gerade, ganz zusammengesteckt) und den
+Arm-Check wiederholen.
+
 ## Ohne Arm-Check fortfahren (Notlösung, ab Version 2.41.3)
 
 Lässt sich der Arm-Check gerade nicht fahren, bietet die Kalibrierung
@@ -281,6 +296,63 @@ kein direktes Sonnen- oder Spotlicht auf Matte und Markern.
 „Turm-Kamera (Turm-Kit)" entfernt (Windows: Einrichtung; Orange Pi:
 System-Fenster). Dasselbe gilt, wenn der Roboter auf die Version vor 2.41.0
 zurückgesetzt wird.
+
+## Herstellung des Kits (für die Kit-Herstellung, ab Version 2.41.14)
+
+Diese Regeln gelten für alle, die Grundplatte, Roboter-Sockel und Marker für
+ein Turm-Kit herstellen. Sie sind Teil der Kalibrierung: Wer davon abweicht,
+macht die Schutzabstände zum Turm ungültig.
+
+**Grundplatte und Roboter-Sockel drucken**
+
+- **Nur PLA.** Das Druckbett muss mindestens **279 mm** lang sein (die
+  Grundplatte ist 278,67 mm lang).
+- **Grundplatte und Sockel eines Kits kommen vom selben Drucker**, mit
+  demselben Filament und in derselben Lage auf dem Druckbett. Zwischen zwei
+  verschiedenen Druckern passen die Stifte in etwa 2 von 100 Fällen nicht.
+- **Muttern einlegen:** Der Druck der Grundplatte hält **vor Schicht 25
+  (Z 5,0 mm)** an. Dann die vier M5-Sechskantmuttern (3 mm hoch) einlegen und
+  **bündig eindrücken**, danach weiterdrucken.
+- **Prüfen:** die vier Stifte der Grundplatte messen (etwa **Ø 5,60 mm**); die
+  vier Löcher des Sockels mit Prüfstiften prüfen: **Ø 5,75 mm geht hinein,
+  Ø 5,90 mm nicht**. Danach Grundplatte und Sockel einmal zusammenstecken
+  (Paarprobe): Der Sockel sitzt ohne Kraft und ohne Wackeln.
+- **Schrauben:** M5 × 16 mit Unterlegscheibe, mit **0,5 N·m** anziehen – nie
+  fester (sonst reißt die eingedruckte Mutter aus).
+
+**Den Roboter-Sockel aufsetzen und abnehmen**
+
+- **Gerade abheben und gerade aufsetzen.** Wird der Sockel an einem Ende
+  angehoben oder zuerst mit einem Ende aufgesetzt, verkantet er ab etwa 5°
+  Neigung (bei engen Kits schon ab etwa 2°). Dann den Sockel **gerade
+  ausrichten**, bis er von selbst rutscht – **nie mit Kraft** drücken: Das
+  verbiegt einen Stift.
+
+**Die Marker 480 und 481**
+
+- Die beiden Marker-Etiketten kommen **aus der Druckerei**
+  (`classroom_kit/fixture_tags.pdf`): Das schwarze Quadrat sitzt auf dem
+  Etikett **auf 0,5 mm genau mittig**. Ein selbst gedrucktes Etikett mit
+  verschobenem Quadrat versetzt den Turm in der Kalibrierung um mehrere
+  Millimeter, ohne dass der Roboter es merkt.
+- Die Etiketten in die beiden **35,00-mm-Mulden** der Grundplatte drücken
+  (Nummer 481 näher am Roboter), flach und bis zum Grund.
+
+**Jede Turm-Kamera einmal vermessen**
+
+- Jede Kamera wird vor der Auslieferung scharf gestellt, das Objektiv
+  gesichert (Markierung) und **einmal mit einer Kamera-Tafel aus der
+  Druckerei vermessen**.
+- Sie wird nur ausgeliefert, wenn (a) ihre Linse im Bereich der Kalibrierung
+  liegt (`LENS_BAND`: Brennweite 1150–1300 Bildpunkte, optische Mitte
+  cx 919,5–1039,5 und cy 499,5–579,5, Seitenverhältnis 0,985–1,015,
+  k1 −0,20 … −0,05, k2 −0,05 … 0,05), (b) beide Marker am Turm mindestens 60 Bildpunkte vom Bildrand
+  entfernt sind und (c) der Arbeitsbereich beider Arme (bis Würfelhöhe) oben
+  und an den Seiten mindestens 30 Bildpunkte innerhalb des gespeicherten
+  Bildausschnitts liegt.
+- Ins **Kit-Protokoll** kommen: Seriennummer oder Bestellnummer der Kamera,
+  die Kit-Nummer, die sechs Linsenwerte, der Messfehler (RMS) und die
+  Versionsangaben, die das Messwerkzeug ausgibt.
 
 ## Bei Problemen
 

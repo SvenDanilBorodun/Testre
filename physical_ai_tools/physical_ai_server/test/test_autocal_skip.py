@@ -109,6 +109,33 @@ def test_the_skip_writes_the_record_and_real_starts_pass_with_the_warning(kind, 
 
 
 @pytest.mark.parametrize('kind', KINDS)
+def test_a_skip_whose_zone_leaves_the_recorded_window_notes_it_once(kind, tmp_path, monkeypatch):
+    """2.41.13 (WP-R3): a passed skip whose camera leaves part of the zone (at a cube's top) out of the recorded
+    window: the state after the skip carries the note zone_outside_window and the Protokoll ONE [WARNUNG] beside the
+    skip's own; still a pass (data quality, never a refusal). The camera-only record keeps no notes, so the next mat
+    check's state carries none. Without that the skip is unchanged (the test above)."""
+    from physical_ai_server.workflow.autocal import service as SV
+    seen = []
+
+    def margin(R, t, kb, kind_):
+        seen.append(kind_)
+        return -3.0
+    monkeypatch.setattr(SV._ac, 'zone_in_window', margin)
+    env = _ready(kind, tmp_path)
+    _handheld(env)
+    env.svc.start('mat_check')
+    env.logs.clear()
+    assert env.svc.start('skip_arm_check') == (True, T.SKIP_DONE_DE)
+    assert seen == [kind]
+    assert env.logs == ['[WARNUNG] ' + T.ZONE_OUTSIDE_WINDOW_DE, '[WARNUNG] ' + T.ARM_CHECK_SKIPPED_DE]
+    state = env.svc.state()
+    assert (state['state'], state['code']) == ('ok', 'ok') and 'zone_outside_window' in state['notes']
+    assert 'notes' not in _camera_only(env).data
+    env.svc.start('mat_check')
+    assert 'zone_outside_window' not in env.svc.state()['notes']
+
+
+@pytest.mark.parametrize('kind', KINDS)
 def test_a_skip_retires_a_stored_arm_check_and_moves_the_version(kind, tmp_path):
     """A stored arm check the mat check no longer accepts: the skip moves it aside, never deletes it, and bumps the
     store's version, so the arm model re-reads and finds nothing calibrated."""

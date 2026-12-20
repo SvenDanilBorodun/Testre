@@ -1056,15 +1056,6 @@ def test_a_zone_inside_the_recorded_window_gets_nothing(kind, tmp_path):
     assert not any(T.ZONE_OUTSIDE_WINDOW_DE in line for line in env.logs)
 
 
-def test_the_skip_judges_the_zone_of_its_record_too():
-    """The skip's success path judges its camera-only record with the same rule (the warning only: a camera-only
-    record keeps no notes)."""
-    src = Path(SV.__file__).read_text(encoding='utf-8')
-    tree = ast.parse(src)
-    skip = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == 'skip_arm_check')
-    calls = [c for c in ast.walk(skip) if isinstance(c, ast.Call) and isinstance(c.func, ast.Attribute)
-             and c.func.attr == '_zone_outside_window']
-    assert len(calls) == 1
 
 
 @pytest.mark.parametrize('kind', KINDS)

@@ -162,8 +162,8 @@ class ThePrePushHook(unittest.TestCase):
             '#!/bin/sh\n'
             'if [ "$1" = version ]; then echo "%s"; exit 0; fi\n'
             'printf "%%s\\n" "$*" >> "%s"\n'
-            '[ -f "%s" ] && exit 1\n'
-            'exit 0\n' % (_pin()['VERSION'], self.calls, self.tmp / 'leak'), encoding='utf-8')
+            'if [ -f "%s" ]; then case "$*" in *"$(cat "%s")"*) exit 1 ;; esac; fi\n'
+            'exit 0\n' % (_pin()['VERSION'], self.calls, self.tmp / 'leak', self.tmp / 'leak'), encoding='utf-8')
         stand_in.chmod(0o755)
 
     def git(self, *args):
@@ -177,8 +177,9 @@ class ThePrePushHook(unittest.TestCase):
         return self.git('rev-parse', 'HEAD')
 
     def push(self, lines, leak=False):
+        """`leak`: True for a finding in every scan, or a sha whose scan alone finds one."""
         if leak:
-            (self.tmp / 'leak').write_text('', encoding='utf-8')
+            (self.tmp / 'leak').write_text('' if leak is True else leak, encoding='utf-8')
         env = dict(os.environ, PATH='%s%s%s' % (self.bin, os.pathsep, os.environ['PATH']))
         r = subprocess.run(['sh', str(self.repo / '.githooks' / 'pre-push'), 'origin', 'url'], cwd=self.repo,
                            input=''.join('%s\n' % ln for ln in lines), env=env, capture_output=True, text=True)
@@ -212,6 +213,17 @@ class ThePrePushHook(unittest.TestCase):
         r, _ = self.push(['refs/heads/main %s refs/heads/main %s' % (new, old)], leak=True)
         self.assertEqual(r.returncode, 1)
         self.assertIn('the push is refused', r.stderr)
+
+    def test_every_ref_of_a_push_is_scanned_a_finding_in_the_last_refuses(self):
+        clean = self.git('rev-parse', 'HEAD')
+        leaking = self.commit('second')
+        r, calls = self.push(['refs/heads/a %s refs/heads/a %s' % (clean, ZERO),
+                              'refs/heads/b %s refs/heads/b %s' % (leaking, ZERO)], leak=leaking)
+        self.assertEqual(r.returncode, 1, 'a finding in the second ref of a push was let through')
+        self.assertIn('the push is refused', r.stderr)
+        self.assertEqual(len(calls), 2)
+        self.assertIn(' %s --not ' % clean, ' ' + calls[0])
+        self.assertIn(' %s --not ' % leaking, ' ' + calls[1])
 
     def test_a_deleted_ref_scans_nothing(self):
         head = self.git('rev-parse', 'HEAD')
@@ -268,18 +280,20 @@ class TheHookRunsOnlyAVerifiedDownload(unittest.TestCase):
         self.bin.mkdir()
 
     def _curl(self, exit_code=0):
+        self.downloads = self.tmp / 'downloads'
         curl = self.bin / 'curl'
         curl.write_text('#!/bin/sh\n'
+                        'echo "$*" >> "%s"\n'
                         '[ %d -eq 0 ] || exit %d\n'
                         'while [ $# -gt 0 ]; do\n'
                         '  if [ "$1" = -o ]; then cp "%s" "$2"; fi\n'
                         '  shift\n'
-                        'done\n' % (exit_code, exit_code, self.archive), encoding='utf-8')
+                        'done\n' % (self.downloads, exit_code, exit_code, self.archive), encoding='utf-8')
         curl.chmod(0o755)
 
-    def _pin_the_archive(self):
+    def _pin_the_archive(self, version=None):
         digest = hashlib.sha256(self.archive.read_bytes()).hexdigest()
-        lines = ['VERSION=%s' % _pin()['VERSION']] + ['SHA256_%s=%s' % (a, digest) for a in ASSETS]
+        lines = ['VERSION=%s' % (version or _pin()['VERSION'])] + ['SHA256_%s=%s' % (a, digest) for a in ASSETS]
         (self.repo / '.github' / 'gitleaks.pin').write_text('\n'.join(lines) + '\n', encoding='utf-8')
 
     def _push(self):
@@ -291,6 +305,9 @@ class TheHookRunsOnlyAVerifiedDownload(unittest.TestCase):
 
     def _cached_binaries(self):
         return sorted(p.name for p in (self.repo / '.git' / 'gitleaks').glob('*/gitleaks*'))
+
+    def _downloads(self):
+        return self.downloads.read_text(encoding='utf-8').splitlines() if self.downloads.exists() else []
 
     def test_a_download_whose_sha256_is_not_pinned_is_never_unpacked_or_run(self):
         self._curl()
@@ -317,6 +334,32 @@ class TheHookRunsOnlyAVerifiedDownload(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(self.ran.read_text(encoding='utf-8'), 'ran\n')
         self.assertEqual(self._cached_binaries(), ['gitleaks'])
+
+    def test_a_gitleaks_on_path_of_another_version_is_never_run(self):
+        """Only asked for its version; the pinned download runs instead."""
+        asked = self.tmp / 'asked'
+        other = self.bin / 'gitleaks'
+        other.write_text('#!/bin/sh\necho "$*" >> "%s"\n[ "$1" = version ] && echo 8.27.0\nexit 0\n' % asked,
+                         encoding='utf-8')
+        other.chmod(0o755)
+        self._curl()
+        self._pin_the_archive()
+        r = self._push()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(asked.read_text(encoding='utf-8').splitlines(), ['version'])
+        self.assertEqual(self.ran.read_text(encoding='utf-8'), 'ran\n')
+        self.assertEqual(len(self._downloads()), 1)
+
+    def test_a_moved_pin_downloads_its_own_version_into_its_own_cache(self):
+        self._curl()
+        for version in ('8.28.0', '8.29.9'):
+            self._pin_the_archive(version)
+            r = self._push()
+            self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(len(self._downloads()), 2, 'the second pin reused the first version\'s binary')
+        self.assertIn('/v8.29.9/gitleaks_8.29.9_', self._downloads()[1])
+        caches = sorted(p.parent.name for p in (self.repo / '.git' / 'gitleaks').glob('*/gitleaks*'))
+        self.assertEqual([c.split('-', 1)[0] for c in caches], ['8.28.0', '8.29.9'])
 
 
 class TheIgnoreFile(unittest.TestCase):

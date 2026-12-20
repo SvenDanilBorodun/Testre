@@ -19,7 +19,7 @@ The coordinator's check of the E1 edit (`cad/VERIFY-COORDINATOR.md`, 2026-12-14)
 Conductor (a residual the coordinator accepted, not an owner answer): accepted; the tower work (WP-R) also adds the arm to `FIXTURE_HIDDEN_DE` (lockstep with the page), for example „… Bitte nichts darauf abstellen und den Arm in die Grundstellung fahren.“
 
 ## Consequences
-Lands with the tower work: 2.41.14 on `release/2.41`, then its `main` PR. Not in `main`'s code yet: `autocal/texts_de.py::FIXTURE_HIDDEN_DE` does not name the arm.
+Lands with the tower release on `release/2.41`, planned 2.41.14 after the review fixes' 2.41.13, then its `main` PR. Not in `main`'s code yet: `autocal/texts_de.py::FIXTURE_HIDDEN_DE` does not name the arm.
 
 ## Source
 `docs/plans/2026-12-13-tower-two-tags/SPEC.md` (untracked, the main checkout's plan folder), „D11 (mine, residual)“, and `cad/VERIFY-COORDINATOR.md` beside it.

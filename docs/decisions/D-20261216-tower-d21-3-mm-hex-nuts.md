@@ -21,7 +21,7 @@ The owner's hex nuts are 3 mm high (AF 8), not ISO 4032.
 Owner: „the nut is actually 3 millimeters“, then „Yes“: round 12c, the floor raised from 0.6 to 2.4, the pocket 3.0 high: the nut stands on the floor and is flush with the rim.
 
 ## Consequences
-Lands with the tower work: 2.41.14 on `release/2.41`, then its `main` PR. The CAD itself lives outside the repository (the owner's Fusion documents and STEP files); the repository's part (the kit guide's and `docs/TURM-KIT-AUFBAU.md`'s production rules) is not in `main` yet. D22 changed the floor to leave 0.2 mm play.
+Lands with the tower release on `release/2.41`, planned 2.41.14 after the review fixes' 2.41.13, then its `main` PR. The CAD itself lives outside the repository (the owner's Fusion documents and STEP files); the repository's part (the kit guide's and `docs/TURM-KIT-AUFBAU.md`'s production rules) is not in `main` yet. D22 changed the floor to leave 0.2 mm play.
 
 ## Source
 `docs/plans/2026-12-13-tower-two-tags/SPEC.md` (untracked, the main checkout's plan folder), D21.

@@ -16,7 +16,7 @@ two decisions from sharing a name (KNOWN-ISSUES' privacy „N7" and SPEC-DECISIO
 - every reference (``supersedes``, ``superseded-by``, ``amends``, ``amended-by``) names an
   existing decision, both ends agree, and a ``superseded`` decision names its successor;
 - the body carries the four sections a reader needs (BODY_SECTIONS);
-- the tower work's owner decisions D1-D29 and D3b, kept until 2026-12-20 only in the untracked
+- the tower work's owner decisions D1-D30 and D3b, kept until 2026-12-20 only in the untracked
   ``docs/plans/2026-12-13-tower-two-tags/SPEC.md``, are one record each, titled ``Tower <name>: ...``
   (TOWER_DECISIONS): a later session that reads the record finds every one of them;
 - ``git ls-files docs/plans`` is empty: the folder is gitignored throwaway, and a spec that must
@@ -49,7 +49,7 @@ INVERSE = {'supersedes': 'superseded-by', 'superseded-by': 'supersedes',
 SCRATCH_DIRS = re.compile(r'(^|/)(scratch|sim/out)/')
 # The tower work's decisions by the short names its spec gave them; each is one record whose title
 # starts with ``Tower <name>: ``.
-TOWER_DECISIONS = {'D%d' % n for n in range(1, 30)} | {'D3b'}
+TOWER_DECISIONS = {'D%d' % n for n in range(1, 31)} | {'D3b'}
 TOWER_TITLE = re.compile(r'^Tower (D\d+b?): ')
 
 

@@ -21,7 +21,7 @@ The hex pocket had a smaller roof hole and a larger floor hole.
 Owner: „the hole made on the bottom make it the upper hole, and the hole on the upper side make it the bottom hole“: round 12e, roof hole Ø6.00 plain, floor hole Ø5.20 with a 0.3 × 45° chamfer at the bed face.
 
 ## Consequences
-Lands with the tower work: 2.41.14 on `release/2.41`, then its `main` PR. The CAD itself lives outside the repository (the owner's Fusion documents and STEP files); the repository's part (the kit guide's and `docs/TURM-KIT-AUFBAU.md`'s production rules) is not in `main` yet. D25 later made the roof hole Ø5.6.
+Lands with the tower release on `release/2.41`, planned 2.41.14 after the review fixes' 2.41.13, then its `main` PR. The CAD itself lives outside the repository (the owner's Fusion documents and STEP files); the repository's part (the kit guide's and `docs/TURM-KIT-AUFBAU.md`'s production rules) is not in `main` yet. D25 later made the roof hole Ø5.6.
 
 ## Source
 `docs/plans/2026-12-13-tower-two-tags/SPEC.md` (untracked, the main checkout's plan folder), D23.

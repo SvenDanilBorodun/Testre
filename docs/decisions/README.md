@@ -6,7 +6,7 @@ older one a later decision amends (`D-20261005-aufnahme-public-default`);
 `docs/specs/2026-11-20-native-app-firmware/SPEC-DECISIONS.md` stays the historic table of the
 native plan's decisions up to 2026-12-12. The 2026-12-13 to 2026-12-20 decisions that were
 recorded only in untracked plan files were backfilled here on 2026-12-15 and 2026-12-20, among
-them the tower work's D1–D29 and D3b, each titled `Tower <name>: …` with its spec's short
+them the tower work's D1–D30 and D3b, each titled `Tower <name>: …` with its spec's short
 name; a decision is recorded as soon as it is taken, and a later answer that changes one is its
 own file that amends or supersedes it.
 
@@ -22,7 +22,9 @@ decision has one place a later session finds by `git log` and `grep`.
 - Older documents give decisions short names (`N7`, `Q-B3`, `D49`). Such a name is never a
   decision id here. Two of them collided: KNOWN-ISSUES' „Owner decision N7" is the public
   Aufnahme default (`D-20261005-aufnahme-public-default`), while SPEC-DECISIONS' row
-  „N7 = O10" is the V1 collision stop's scope. The two are unrelated.
+  „N7 = O10" is the V1 collision stop's scope. The two are unrelated. Likewise „D26": the tower-kit
+  spec's D26 (spec 40 WP-03: the kit's print files are made by a print shop and shipped with each
+  kit) is not the tower work's „Tower D26" (the final part's four pins).
 
 ## The template
 

@@ -19,7 +19,7 @@ The rig's mat is A4 tiles taped together; its mat residual is 1.0–1.2 px.
 Owner: the rig's mat is A4 tiles taped together: its 1.0–1.2 px mat residual is not evidence about the product's limits.
 
 ## Consequences
-Lands with the tower work: 2.41.14 on `release/2.41`, then its `main` PR. No product limit changes because of the rig mat; the hardware gate (WP-H) uses a print-shop mat. A4-tiled mats as a product option stay a non-goal (trigger: the owner wants to ship them, then the mat gates must model tile errors).
+Lands with the tower release on `release/2.41`, planned 2.41.14 after the review fixes' 2.41.13, then its `main` PR. No product limit changes because of the rig mat; the hardware gate (WP-H) uses a print-shop mat. A4-tiled mats as a product option stay a non-goal (trigger: the owner wants to ship them, then the mat gates must model tile errors).
 
 ## Source
 `docs/plans/2026-12-13-tower-two-tags/SPEC.md` (untracked, the main checkout's plan folder), „Owner decisions (2026-12-13)“.

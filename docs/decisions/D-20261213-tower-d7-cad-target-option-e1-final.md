@@ -19,7 +19,7 @@ title: Tower D7: the CAD target is only the Fusion document Option_E1_Final
 Owner: the CAD target is ONLY the Fusion document `Option_E1_Final` (V1 arm, `E1_Plate` = plate + merged foot with a rear hold-down extension x −224.5 … −172.2, 35.0 mm pockets, engraved ids next to them).
 
 ## Consequences
-Lands with the tower work: 2.41.14 on `release/2.41`, then its `main` PR. The CAD itself lives outside the repository (the owner's Fusion documents and STEP files); the repository's part (the kit guide's and `docs/TURM-KIT-AUFBAU.md`'s production rules) is not in `main` yet. The parametric `Option_E1_Final` was later lost in a restart (D18); the final mount is STEP files (D28).
+Lands with the tower release on `release/2.41`, planned 2.41.14 after the review fixes' 2.41.13, then its `main` PR. The CAD itself lives outside the repository (the owner's Fusion documents and STEP files); the repository's part (the kit guide's and `docs/TURM-KIT-AUFBAU.md`'s production rules) is not in `main` yet. The parametric `Option_E1_Final` was later lost in a restart (D18); the final mount is STEP files (D28).
 
 ## Source
 `docs/plans/2026-12-13-tower-two-tags/SPEC.md` (untracked, the main checkout's plan folder), „Owner decisions (2026-12-13)“.

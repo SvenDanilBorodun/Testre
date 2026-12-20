@@ -20,7 +20,7 @@ With the real lens (D1) the fixture tag 481 sits at the picture's bottom edge. T
 Owner (revised 2026-12-13): two fixture tags, 25 mm black (35 mm labels), ids 480/481 kept: 481 → (−46.5, 121.0) mm, 480 → (−75.0, 157.5) mm in F. Worst real-like margin 162.2 / 71.2 px, Monte Carlo loss 0 % / 0.01–0.14 %. No third tag.
 
 ## Consequences
-Lands with the tower work: 2.41.14 on `release/2.41`, then its `main` PR. Not in `main`'s code yet: `scene_fixture.FIXTURE_TAGS_F` is still {480: (−0.09, 0.165), 481: (−0.14, 0.11)}. It changes `contract_hash()` (every calibration is refused once, intended) and every `classroom_kit/` print. The D29 gate re-checked these places against the rig's lens: 480 ≥ 97 px. A failing gate reopens D2.
+Lands with the tower release on `release/2.41`, planned 2.41.14 after the review fixes' 2.41.13, then its `main` PR. Not in `main`'s code yet: `scene_fixture.FIXTURE_TAGS_F` is still {480: (−0.09, 0.165), 481: (−0.14, 0.11)}. It changes `contract_hash()` (every calibration is refused once, intended) and every `classroom_kit/` print. The D29 gate re-checked these places against the rig's lens: 480 ≥ 97 px. A failing gate reopens D2.
 
 ## Source
 `docs/plans/2026-12-13-tower-two-tags/SPEC.md` (untracked, the main checkout's plan folder), „Owner decisions (2026-12-13)“.

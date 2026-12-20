@@ -5,12 +5,14 @@ status: accepted
 decided-by: owner
 title: Split the installer workflow so the read-only canary can call its build
 amends: D-20261215-ci-changes-approved
+amended-by: D-20261220-p19b-port-before-2-41-13
 ---
 
 # Split the installer workflow so the read-only canary can call its build
 
 ## Context
-Q8 approved that the weekly canary calls the workflows it watches. `release-installer.yml`'s
+Q8's option (3), approved: „The weekly canary calls the installer workflow instead of copying it“.
+`release-installer.yml`'s
 installer job asks for `contents: write`, and GitHub refuses at start-up a call whose caller grants
 less, so the read-only canary cannot call it as it is (P19's installer half was not built).
 

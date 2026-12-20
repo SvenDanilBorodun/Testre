@@ -5,8 +5,9 @@
 """Two branches that each accept a memory change merge without a conflict.
 
 `tests/tools/claude_md_snapshot.py --accept "<why>"` keeps the snapshot's per-file line
-hashes (every line, blank lines included, so they merge like the text they fence:
-`TheHashesMergeLikeTheText`) and writes the reason as ONE new file under
+hashes (every line, blank lines included, so a line edit merges like the text it fences:
+`TheHashesMergeLikeTheText`; a structural change can conflict once and is regenerated:
+`AConflictedMergeIsRegenerated`) and writes the reason as ONE new file under
 `fixtures/claude_md_accepts/`. Until 2026-12-15 it appended the reason to one shared
 `accepted` array, and every two branches that touched ANY memory file conflicted exactly
 there (E2E-06, measured with `git merge-file`). This drives the real tool on a copy of the
@@ -212,6 +213,112 @@ class TheHashesMergeLikeTheText(unittest.TestCase):
     def test_an_append_and_an_edit_of_the_second_to_last_line_merge(self):
         self._assert_merges('Shape: the second-to-last line.\nShape: the end.\n',
                             self._append, self._edit('Shape: the second-to-last line.'))
+
+
+class TheLineHashes(unittest.TestCase):
+    """`_rule_lines` itself: one hash per line, the first line and the indentation included (RVM-6:
+    a stripped line let an indentation change, which changes a list's nesting, pass unaccepted, and
+    an unhashed first line let its edit pass; only the fixture comparison caught either)."""
+
+    def test_every_line_is_hashed_the_first_and_the_blank_ones_included(self):
+        for text in ('a\nb\n', 'a\n\nb\n', '\n', 'a', 'first line\n- item\n\n```\ncode\n```\n'):
+            with self.subTest(text=text):
+                lines = fence._rule_lines(text)
+                self.assertEqual(len(lines), text.count('\n') + 1)
+                self.assertEqual(lines[0], fence._sha(text.split('\n')[0]))
+        self.assertNotEqual(fence._rule_lines('a\nb\n'), fence._rule_lines('c\nb\n'))
+
+    def test_an_indentation_change_changes_the_hashes(self):
+        self.assertNotEqual(fence._rule_lines('a\n  - b\n'), fence._rule_lines('a\n- b\n'))
+        self.assertNotEqual(fence._rule_lines('a \n'), fence._rule_lines('a\n'))
+
+
+class AConflictedMergeIsRegenerated(unittest.TestCase):
+    """The line hashes merge like the text; the snapshot's JSON STRUCTURE does not always (RVM-1,
+    measured with `git merge-file`): an append after a frontmatter list's last glob against an edit
+    of the glob before it (JSON's last element carries no comma, so the append rewrites it), or two
+    new rule files adjacent in sort order. The snapshot is derived data, like a package lock: the
+    tool refuses a conflicted snapshot or memory file with exit 2 and the instruction, and either
+    side of the snapshot followed by `--accept` regenerates it from the merged memory."""
+
+    def setUp(self):
+        if shutil.which('git') is None:
+            self.skipTest('git merge-file needs git')
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp)
+        self.rule = Path('.claude') / 'rules' / sorted(p.name for p in (REPO / '.claude' / 'rules').glob('*.md'))[0]
+
+    def _run(self, argv, root):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = tool.main(argv, repo=root, snapshot=root / 'snapshot.json', accepts=root / 'accepts')
+        return code, out.getvalue() + err.getvalue()
+
+    def _copy(self, name, src=None, text=None):
+        root = self.tmp / name
+        if src is None:
+            _copy_memory(root)
+            shutil.copy(fence.SNAPSHOT, root / 'snapshot.json')
+        else:
+            shutil.copytree(src, root, ignore=shutil.ignore_patterns('accepts'))
+        if text is not None:
+            (root / self.rule).write_text(text, encoding='utf-8')
+            self.assertEqual(self._run(['--accept', name], root)[0], 0)
+        return root
+
+    def _assert_refused(self, root, *words):
+        before = (root / 'snapshot.json').read_bytes()
+        for argv in (['--accept', 'after the merge'], []):
+            with self.subTest(argv=argv):
+                code, said = self._run(argv, root)
+                self.assertEqual(code, 2, said)
+                self.assertNotIn('Traceback', said)
+                for word in words:
+                    self.assertIn(word, said)
+                self.assertEqual((root / 'snapshot.json').read_bytes(), before)
+                self.assertFalse((root / 'accepts').exists())
+
+    def test_a_frontmatter_list_conflict_is_refused_then_regenerated_from_either_side(self):
+        body = (REPO / self.rule).read_text(encoding='utf-8')
+        paths_block = body.split('---\n', 2)[1].split('mentions:')[0]
+        items = [line for line in paths_block.split('\n') if line.startswith('  - "')]
+        self.assertGreaterEqual(len(items), 2)
+        second_last, last = items[-2], items[-1]
+        base = self._copy('base', text=body)
+        a = self._copy('a', base, body.replace(second_last + '\n', second_last[:-1] + '-a"\n', 1))
+        b = self._copy('b', base, body.replace(last + '\n', last + '\n  - "appended/by/b.md"\n', 1))
+        text = subprocess.run(['git', 'merge-file', '-p', str(a / self.rule), str(base / self.rule),
+                               str(b / self.rule)], capture_output=True, text=True)
+        self.assertEqual(text.returncode, 0, 'the scenario is wrong: its text conflicts')
+        snap = subprocess.run(['git', 'merge-file', '-p', str(a / 'snapshot.json'), str(base / 'snapshot.json'),
+                               str(b / 'snapshot.json')], capture_output=True, text=True)
+        self.assertEqual(snap.returncode, 1, 'the shape no longer conflicts: the docs that say it can and '
+                         'this test change together')
+        merged = self._copy('merged', base)
+        (merged / self.rule).write_text(text.stdout, encoding='utf-8')
+        (merged / 'snapshot.json').write_text(snap.stdout, encoding='utf-8')
+        self._assert_refused(merged, 'snapshot.json', 'conflict', '--accept')
+
+        root_text, rules = fence.load_memory(merged)
+        expected = {'files': fence.current_snapshot(root_text, rules)}
+        for side in (a, b):
+            with self.subTest(side=side.name):
+                shutil.copy(side / 'snapshot.json', merged / 'snapshot.json')
+                self.assertEqual(self._run(['--accept', 'merged'], merged)[0], 0)
+                self.assertEqual(json.loads((merged / 'snapshot.json').read_text(encoding='utf-8')), expected)
+                shutil.rmtree(merged / 'accepts')
+
+    def test_a_memory_file_with_conflict_markers_is_refused(self):
+        root = self._copy('marked')
+        path = root / self.rule
+        text = path.read_text(encoding='utf-8')
+        path.write_text(text + '<<<<<<< HEAD\nours\n=======\ntheirs\n>>>>>>> branch\n', encoding='utf-8')
+        self._assert_refused(root, str(self.rule), 'conflict')
+
+    def test_a_snapshot_that_does_not_parse_is_refused(self):
+        root = self._copy('broken')
+        (root / 'snapshot.json').write_text('{"files": {', encoding='utf-8')
+        self._assert_refused(root, 'snapshot.json', '--accept')
 
 
 class TheChangelogIsFragments(unittest.TestCase):

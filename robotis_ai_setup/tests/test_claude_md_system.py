@@ -255,12 +255,14 @@ def _named_files(body, indexes):
 
 
 def _rule_lines(body):
-    """The hash of EVERY line, blank lines and fences included, one JSON line each, so the
-    snapshot merges exactly like the text it fences: a text line and its hash change together,
-    and the file's last element is the hash of the empty string after its final newline, which an
-    append never rewrites (JSON's comma-less last element mirrors the text's last line). A list of
-    the non-trivial lines alone made two edits one blank line apart adjacent, and ended on the
-    file's last real line, so both conflicted where the text merged cleanly (VM-3)."""
+    """The hash of EVERY line, blank lines and fences included, one JSON line each, so a line
+    edit merges like the text it fences: a text line and its hash change together, and the file's
+    last element is the hash of the empty string after its final newline, which an append never
+    rewrites (JSON's comma-less last element mirrors the text's last line). A list of the
+    non-trivial lines alone made two edits one blank line apart adjacent, and ended on the file's
+    last real line, so both conflicted where the text merged cleanly (VM-3). The snapshot's JSON
+    structure around the lines can still conflict once where the text merges (a frontmatter list's
+    last glob, two adjacent new rule files: RVM-1); the tool's `--accept` then regenerates it."""
     return [_sha(line) for line in body.split('\n')]
 
 

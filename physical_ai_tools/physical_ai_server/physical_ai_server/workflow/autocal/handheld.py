@@ -102,7 +102,7 @@ from physical_ai_server.workflow.autocal.camera_model import KB, LENS_FIELD_MIN_
 # ── what a look shows ────────────────────────────────────────────────────────
 BOARD_MIN_TAGS = 8
 PLATE_MIN_TAGS = _ac.CAPTURE_MIN_TARGET_TAGS
-EDGE_MARGIN_PX = 8.0
+EDGE_MARGIN_PX = _tags.EDGE_MARGIN_PX         # the calibration's one border rule (tags.near_border, 2.41.13)
 
 # ── the photo ────────────────────────────────────────────────────────────────
 TAG_DROP_PX = 1.0
@@ -994,6 +994,17 @@ def _gates(kb: dict, rms_px: float, bow_m: float) -> dict:
         **_ac.lens_band_gates(kb['f'], kb['aspect'], kb['cx'], kb['cy'], kb['k1'], kb['k2']),
         'lens_field': valid_theta(kb['k1'], kb['k2']) >= LENS_FIELD_MIN_RAD,
     }
+
+
+def gate_readings(result) -> list:
+    """``[(name, value, lo, hi)]`` of what :func:`_gates` judged for a solve's ``result``: the RMS, the bow, the six
+    ``LENS_BAND`` values and the valid field (``arm_check.failed_readings`` / ``readings_text`` log the failing
+    ones, 2.41.13 WP-R1)."""
+    kb = result.kb
+    out = [('rms', float(result.rms_px), 0.0, RMS_MAX_PX), ('bow', float(result.bow_m), 0.0, BOW_MAX_M)]
+    out += _ac.lens_band_readings(kb['f'], kb['aspect'], kb['cx'], kb['cy'], kb['k1'], kb['k2'])
+    out.append(('lens_field', float(valid_theta(kb['k1'], kb['k2'])), LENS_FIELD_MIN_RAD, math.inf))
+    return out
 
 
 def quality_of(rms_px: float) -> str:

@@ -59,6 +59,7 @@ from physical_ai_server.workflow.autocal.mat_check import (
     field_model_corners,
     lens_against_tower,
     project,
+    w_from_m,
 )
 
 # ── the capture rule (S4): its static half and the stillness of two looks (the three looks are the service's) ──
@@ -542,6 +543,108 @@ def first_failure(j: dict) -> str | None:
     if not g['lens_along']:
         return 'lens'
     return None
+
+
+# ── what a refusal measured (2.41.13, WP-R1: the log names the failing gate and its number) ───────────────────
+def lens_band_readings(f, a, cx, cy, k1, k2) -> list:
+    """``[(gate, value, lo, hi)]`` of the six :data:`LENS_BAND_GATES` (what :func:`lens_band_gates` judges)."""
+    value = {'f_px': f, 'cx_px': cx, 'cy_px': cy, 'aspect': a, 'k1': k1, 'k2': k2}
+    return [(gate, float(value[key]), float(_sf.LENS_BAND[key][0]), float(_sf.LENS_BAND[key][1]))
+            for gate, key in LENS_BAND_GATES]
+
+
+def gate_readings(details) -> list:
+    """``[(name, value, lo, hi)]``: every reading :func:`judge`'s gates compare, from a refusal's ``details`` (the
+    judged dict with the solution ``p``); a gate passes exactly when each of its readings lies in ``[lo, hi]`` (a
+    ``None`` reading never does). Covers the RMS and the hold-out, the six lens values and the valid field, the
+    joint offsets and tilts, the mount, the mat's pose, scale and slope, the fixture fit, the lens across and along
+    the axis, and the axis. Pure; the service logs the ones outside their limits."""
+    p = np.asarray(details['p'], dtype=np.float64)
+    pose = details.get('tower_pose')
+    fit = None if pose is None or not math.isfinite(pose[3]) else float(pose[3])
+    out = [('rms', float(details['rms_px']), 0.0, RMS_MAX_PX),
+           ('holdout', details.get('holdout_rms_px'), 0.0, HOLDOUT_MAX_PX)]
+    out += lens_band_readings(*(float(v) for v in p[:6]))
+    out += [('lens_field', float(details['valid_theta']), LENS_FIELD_MIN_RAD, math.inf),
+            ('offsets', float(np.max(np.abs(p[S_D]))), 0.0, OFFSET_MAX_RAD),
+            ('tilts', float(np.max(np.abs(p[S_TILT]))), 0.0, TILT_MAX_RAD),
+            ('mount_t', float(np.linalg.norm(p[S_MOUNT_T])), 0.0, MOUNT_MAX_M),
+            ('mount_r', float(np.linalg.norm(p[S_MOUNT_R])), 0.0, MOUNT_MAX_RAD),
+            ('mat_dx', float(p[I_DX]), -MAT_SHIFT_MAX_M, MAT_SHIFT_MAX_M),
+            ('mat_dy', float(p[I_DY]), -MAT_SHIFT_MAX_M, MAT_SHIFT_MAX_M),
+            ('mat_dpsi', float(p[I_DPSI]), -MAT_YAW_MAX_RAD, MAT_YAW_MAX_RAD),
+            ('scale', float(p[I_SCALE]), 1.0 - SCALE_TOL, 1.0 + SCALE_TOL),
+            ('slope_a', float(p[I_TA]), -SLOPE_MAX, SLOPE_MAX),
+            ('slope_b', float(p[I_TB]), -SLOPE_MAX, SLOPE_MAX),
+            ('fixture_fit', fit, 0.0, _sf.TOWER_FIT_MAX_M),
+            ('lens_across', float(details['lens_across_m']), 0.0, _sf.LENS_FOLLOW_MAX_M),
+            ('lens_along', float(details['lens_along_m']), 0.0, LENS_AXIAL_MAX_M),
+            ('axis', float(details['axis_rad']), 0.0, AXIS_MAX_RAD)]
+    return out
+
+
+def failed_readings(readings) -> list:
+    """The readings of :func:`gate_readings` (or a handheld step's) that lie outside their limits."""
+    return [r for r in readings if r[1] is None or not (math.isfinite(r[1]) and r[2] <= r[1] <= r[3])]
+
+
+def readings_text(readings) -> str:
+    """``'name=value (limit lo..hi), …'`` (English, for the log)."""
+    def num(v):
+        return 'none' if v is None else f'{v:.6g}'
+    return ', '.join(f'{n}={num(v)} (limit {num(lo)}..{num(hi)})' for n, v, lo, hi in readings)
+
+
+# ── the zone in the recorded window (2.41.13, WP-R3: a note, never a refusal) ──────────────────────────────────
+ZONE_TOP_ABOVE_MAT_M = 0.030          # a 30 mm cube's top: the catalog's cube (object_catalog: wuerfel)
+
+
+def zone_outline_f(spec, step_deg=1.0, step_m=0.002) -> np.ndarray:
+    """``(N, 2)``: the printed zone's outline in F (``scene_fixture.zone_az_hi`` / ``in_zone``'s shape: the lower
+    radial edge, the outer arc, the cut, the inner arc), sampled every ``step_deg`` along the arcs and
+    ``step_m`` along the radial edge and the cut."""
+    rin, rout = spec['zone_inner_m'], spec['zone_outer_m']
+    lo = spec['zone_sector_deg'][0]
+    n_r = max(2, int(math.ceil((rout - rin) / step_m)) + 1)
+    pts = [(r, lo) for r in np.linspace(rin, rout, n_r)]
+    hi_out = _sf.zone_az_hi(spec, rout)
+    pts += [(rout, a) for a in np.linspace(lo, hi_out, max(2, int(math.ceil((hi_out - lo) / step_deg)) + 1))]
+    pts += [(r, _sf.zone_az_hi(spec, r)) for r in np.linspace(rout, rin, 4 * n_r)]
+    hi_in = _sf.zone_az_hi(spec, rin)
+    pts += [(rin, a) for a in np.linspace(hi_in, lo, max(2, int(math.ceil((hi_in - lo) / step_deg)) + 1))]
+    return np.array([(r * math.cos(math.radians(a)), r * math.sin(math.radians(a))) for r, a in pts])
+
+
+def camera_of_record(record, kind):
+    """``(R, t, kb)`` of a stored calibration's camera in W (``X_c = R·X_W + t``), from its ``camera_pose_mat``
+    (against the mat frame M), ``mat_pose`` and ``kb``."""
+    T_wm = w_from_m(chain.BASE_AXIS_X[kind], record['mat_pose'])
+    R_cm = chain.rodrigues(np.asarray(record['camera_pose_mat']['rvec'], dtype=np.float64))
+    t_cm = np.asarray(record['camera_pose_mat']['t'], dtype=np.float64)
+    R = R_cm @ T_wm[:3, :3].T
+    kb = record['kb']
+    return R, t_cm - R @ T_wm[:3, 3], (kb['f'], kb['aspect'], kb['cx'], kb['cy'], kb['k1'], kb['k2'])
+
+
+def zone_in_window(R, t, kb, kind) -> float:
+    """The smallest signed margin (outside-frame pixels, pixel centres 0 … width − 1) of the arm's printed zone at
+    a cube's top (``MAT_THICKNESS_M`` + :data:`ZONE_TOP_ABOVE_MAT_M`), projected by the camera ``(R, t, kb)`` (W)
+    and mapped into the recorded 640 x 480 frame by ``service.outside_pixel``: negative when part of the zone lies
+    outside the window a recording keeps, ``-inf`` when a point lies beyond the lens model's valid field."""
+    from physical_ai_server.workflow.autocal import service as _service   # noqa: PLC0415 — service imports this module
+    spec = _sf.ARMS[kind]
+    xy = zone_outline_f(spec)
+    P = np.column_stack([xy[:, 0] + chain.BASE_AXIS_X[kind], xy[:, 1],
+                         np.full(len(xy), _sf.MAT_THICKNESS_M + ZONE_TOP_ABOVE_MAT_M)])
+    uv = project(P, np.asarray(R, dtype=np.float64), np.asarray(t, dtype=np.float64), tuple(kb))
+    if not np.all(np.isfinite(uv)):
+        return -math.inf
+    w, h = _sf.OUTSIDE['width'], _sf.OUTSIDE['height']
+    worst = math.inf
+    for u_full, v_full in uv:
+        u, v = _service.outside_pixel(u_full, v_full)
+        worst = min(worst, u, w - 1.0 - u, v, h - 1.0 - v)
+    return float(worst)
 
 
 def _droop(prep: Prepared):

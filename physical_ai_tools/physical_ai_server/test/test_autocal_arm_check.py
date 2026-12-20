@@ -498,6 +498,32 @@ def test_an_arm_check_lens_outside_the_band_is_refused_with_the_lens_sentence(ki
     assert r.details['p'][ac.I_CX] > sf.LENS_BAND['cx_px'][1]
 
 
+@pytest.mark.parametrize('kind,margin', (('v1', 31.37), ('omx', 85.98)))
+def test_the_zone_in_the_window_of_the_contract_camera(kind, margin):
+    """2.41.13 (WP-R3): the smallest margin (outside-frame px) of the printed zone at a cube's top, seen by the
+    contract camera with the nominal lens through the 1440x1080 window at (300, 0): V1 31.4 px (its far edge at the
+    top of the picture), OMX 86.0 px."""
+    R, t = mc.contract_camera(chain.BASE_AXIS_X[kind])
+    nom = sf.LENS_NOMINAL
+    kb = (nom['f_px'], nom['aspect'], nom['cx'], nom['cy'], nom['k1'], nom['k2'])
+    assert ac.zone_in_window(R, t, kb, kind) == pytest.approx(margin, abs=0.01)
+
+
+def test_a_camera_turned_up_at_the_band_corner_loses_the_v1_zone_edge():
+    """A lens at the band's long, low corner (f 1295, cy 505, k1 -0.06) with the camera turned 1 deg up leaves the
+    V1's far zone edge outside the window (-2.8 px); turned 1 deg down it keeps 11.5 px. A record's camera
+    (``camera_of_record``) judges as the camera it was made from."""
+    kit = S.sample_kit('v1', np.random.default_rng([3, 0]), QUIET)
+    kit.cam.f, kit.cam.cy, kit.cam.k1 = 1295.0, 505.0, -0.06
+    margins = {}
+    for deg in (1.0, -1.0):
+        cam = kit.cam.moved(dR=chain.rodrigues(np.array([1.0, 0.0, 0.0]) * math.radians(deg)))
+        margins[deg] = ac.zone_in_window(cam.R, cam.t, (cam.f, cam.a, cam.cx, cam.cy, cam.k1, cam.k2), 'v1')
+        rec = S.ideal_calibration(kit, cam)
+        assert ac.zone_in_window(*ac.camera_of_record(rec, 'v1'), 'v1') == pytest.approx(margins[deg], abs=0.02)
+    assert margins[1.0] == pytest.approx(-2.83, abs=0.05) and margins[-1.0] == pytest.approx(11.52, abs=0.05)
+
+
 @pytest.mark.parametrize('population', S.LENS_POPULATIONS)
 def test_the_simulator_draws_only_lenses_of_the_band(population):
     """BUILD-SPEC-2.41.13 WP-L acceptance: autocal_sim's populations never draw a lens outside LENS_BAND (10 000

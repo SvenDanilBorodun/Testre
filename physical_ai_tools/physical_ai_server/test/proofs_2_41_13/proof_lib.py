@@ -74,13 +74,14 @@ _PERMISSIVE_BAND = {'f_px': (-math.inf, math.inf), 'cx_px': (-math.inf, math.inf
 
 
 @contextlib.contextmanager
-def contract(mode: str):
+def contract(mode: str, open_lens_band: bool = True):
     """``'repo'``: the module as it is. ``'r6'``: every contract name set to revision 6's block, the result checked
     against revision 6's ``contract_hash()``; when the product's lens gate reads the per-axis ``LENS_BAND`` keys
     (2.41.13's ``arm_check.lens_band_gates``), those keys are then ADDED wide open, so the product's judge never
     refuses on them and the caller applies revision 6's own lens gates (:func:`r6_lens_gates`); and the simulator
     sees a tag 6 px inside the picture, as it did before 2.41.13's border rule (``autocal_sim.VISIBLE_BORDER_PX``).
-    Restored on exit."""
+    ``open_lens_band=False`` leaves the band revision 6's (a caller that never judges a lens but needs
+    ``contract_hash()``, which cannot serialise the open band's infinities). Restored on exit."""
     if mode == 'repo':
         yield sf.contract_hash()
         return
@@ -103,7 +104,7 @@ def contract(mode: str):
         h = sf.contract_hash()
         if h != R6_CONTRACT_HASH:
             raise RuntimeError(f'the patched contract hashes to {h}, not revision 6\'s {R6_CONTRACT_HASH}')
-        if hasattr(arm_check, 'lens_band_gates'):
+        if open_lens_band and hasattr(arm_check, 'lens_band_gates'):
             sf.LENS_BAND = dict(vals['LENS_BAND'], **_PERMISSIVE_BAND)
         yield h
     finally:

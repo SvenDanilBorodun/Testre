@@ -379,8 +379,8 @@ describe('useRosTopicSubscription — a recording\'s visibility is the signed-in
   // Two halves of one property:
   //
   //   1. the form STARTS public (taskSlice.defaultTaskInfo.privateMode, owner
-  //      decision N7: the cloud training's platform token must be able to read
-  //      a dataset recorded with the defaults);
+  //      decision N7: the cloud training reads every dataset anonymously, so it
+  //      must be able to read one recorded with the defaults);
   //   2. no /task/status tick may quietly replace the student's choice with
   //      another student's.
   //

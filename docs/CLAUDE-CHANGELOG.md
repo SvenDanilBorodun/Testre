@@ -6,6 +6,10 @@ For future sessions: do not stack new dated release narratives into `CLAUDE.md` 
 
 ## Dated stories (post-rewrite, newest-first)
 
+### 2026-12-20, release 2.41.13 (maintenance, `release/2.41`): the memory and three comments say what the code does (RVR-5, RVR-6)
+
+- **What.** RVR-6: the three code comments that said the cloud training reads a dataset with the platform token (`taskSlice.js`, `useRosTopicSubscription.js`'s private-Daten branch, the caps test) are `main`'s P20 hunks (the training reads every dataset anonymously, `token=False`, and its pod holds no Hugging Face credential), the one decision-file path `main` cites left out (this branch has no `docs/decisions`); the same correction in CLAUDE.md's two lines and KNOWN-ISSUES' N7 and private-dataset entries. RVR-5: VR4 names the A3 poster and says the rules are a page, not a guard; the download cleaner's exposure ends when each PC and Pi installs 2.41.13 (a PC at its next GUI start, a Pi only on „Jetzt aktualisieren"), not when W6 advertises it. The „Release 2.41.13" entry lists the fix round's ports and what each still owes on hardware. Comments and memory only: no behaviour changes (`redGreen` none possible).
+
 ### 2026-12-20, release 2.41.13 (maintenance, `release/2.41`): every press that stops the robot environment says first that the arm falls (port of `main`'s P22)
 
 - **Why.** The owner decided (REL-Q1, 2026-12-20) that the on-screen warning that the arm falls goes into 2.41.13 and `main` now: the leader toggle, „Arme scannen" / „Arm scannen" and the Pi's „Jetzt aktualisieren", like the tower dialog already warns for „Stoppen". Warning only (Rule §2): a question, never a guard.

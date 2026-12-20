@@ -907,8 +907,9 @@ export function useRosTopicSubscription() {
           // a German warning toast pointing at the manual sync button —
           // so a dropped registration is visible, not silently lost.
           // A MODEL upload is never a dataset (spec §E5), and a PRIVATE
-          // Daten upload is not registered: the platform token cannot read
-          // it, so the registration would always fail with „nicht gefunden".
+          // Daten upload is not registered: the registry's reads are
+          // anonymous and cannot see it, so the registration would always
+          // fail with „nicht gefunden".
           const info = parseInfoJson(msg.info_json);
           const privateDaten = !!datenTransfer && !!info && info.private === true;
           if (operation === 'upload' && repoId && repoId.includes('/')

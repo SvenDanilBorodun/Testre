@@ -475,6 +475,10 @@ export function useRosTopicSubscription() {
           currentEpisodeNumber: msg.current_episode_number || 0,
           currentScenarioNumber: msg.current_scenario_number || 0,
           currentTaskInstruction: msg.current_task_instruction || '',
+          // The running task's own instruction list: `current_task_instruction`
+          // is '' until the recorder's first frame (a fresh DataManager per
+          // start), so the warm-up of every session would show none.
+          taskInstruction: msg.task_info?.task_instruction || [],
           userId: robotNamesMe ? robotUserId : '',
           usedStorageSize: msg.used_storage_size || 0,
           totalStorageSize: msg.total_storage_size || 0,
@@ -548,8 +552,12 @@ export function useRosTopicSubscription() {
 
         // The form is the student's own (E2E-08): a task the robot holds is
         // adopted into it ONLY when it names the signed-in student
-        // (`robotNamesMe`, above), and only a real task (D8 companion #1: the
-        // idle identity tick and the collision monitor's bare ticks carry a
+        // (`robotNamesMe`, above), only a recording (the form is the Aufnahme
+        // form: a „In der Cloud" run is started from it with the model's task
+        // type, policy and trained fps over it, and its echo wrote the model's
+        // fps into the student's next recording, which D4's resume check then
+        // refuses for the same dataset), and only a real task (D8 companion #1:
+        // the idle identity tick and the collision monitor's bare ticks carry a
         // default-constructed task_info with no task_name, which would wipe
         // the form every ~3 s while the student types). The node keeps
         // `task_info` for the life of a task, so a tick still carries a task
@@ -564,7 +572,8 @@ export function useRosTopicSubscription() {
         // switch, turned off when the robot's token is missing or refused),
         // not a choice; the Aufnahme page reads the running session's from
         // taskStatus.pushToHub.
-        if (msg.task_info && robotNamesMe && (isRunning || msg.task_info.task_name)) {
+        if (msg.task_info && robotNamesMe && msg.task_info.task_type === 'record'
+          && (isRunning || msg.task_info.task_name)) {
           const infoUpdate = {
             taskName: msg.task_info.task_name || '',
             taskType: msg.task_info.task_type || '',

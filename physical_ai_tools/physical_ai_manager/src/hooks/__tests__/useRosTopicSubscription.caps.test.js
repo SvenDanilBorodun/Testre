@@ -261,7 +261,10 @@ describe('useRosTopicSubscription — idle-tick taskInfo gate (D8 companion #1)'
     mockDispatch.mockClear();
     act(() => cb(status({
       phase: TaskPhase.WARMING_UP,
-      task_info: { ...status().task_info, task_name: 'Wuerfel greifen', task_instruction: ['x'], user_id: 'schule-A' },
+      task_info: {
+        ...status().task_info, task_name: 'Wuerfel greifen', task_type: 'record', task_instruction: ['x'],
+        user_id: 'schule-A',
+      },
     })));
     expect(dispatchedByType('tasks/setTaskInfo').length).toBe(1);
     realStore.dispatch(signedOut());
@@ -287,6 +290,7 @@ describe('useRosTopicSubscription — the robot may only name the student it bel
     task_info: {
       ...status().task_info,
       task_name: 'Wuerfel greifen',
+      task_type: 'record',
       task_instruction: ['x'],
       user_id: userId,
     },
@@ -390,6 +394,7 @@ describe('useRosTopicSubscription — a recording\'s visibility is the signed-in
     task_info: {
       ...status().task_info,
       task_name: 'Wuerfel greifen',
+      task_type: 'record',
       task_instruction: ['x'],
       user_id: userId,
       ...taskInfo,

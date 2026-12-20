@@ -458,15 +458,18 @@ export default function useRecordController({ isActive = true } = {}) {
   // --- the form ------------------------------------------------------------------
   // While a recording runs, the card shows THAT session, locked, from the status
   // on every tick (E2E-08): a session another student started on this robot, one
-  // of another tab or one from before a reload. Its account only when it is the
-  // signed-in student's own (`taskStatus.userId`, '' otherwise, the save name's
-  // „…"). The form in the store stays the student's next Start, which only the
-  // student's own task ever writes; it shows again once the session ends.
+  // of another tab or one from before a reload. Its instruction from the task's
+  // own list (the recorder's current one is '' until the first frame). Its
+  // account only when it is the signed-in student's own (`taskStatus.userId`,
+  // '' otherwise: `accountHidden`, the card's and the save name's „…"). The
+  // form in the store stays the student's next Start, which only the student's
+  // own recording ever writes; it shows again once the session ends.
   const recordRunning = !!status.running && status.taskType === 'record';
   const form = useMemo(() => (recordRunning ? {
     taskName: status.taskName,
-    taskInstruction: status.currentTaskInstruction,
+    taskInstruction: instructionText(status.taskInstruction),
     userId: status.userId,
+    accountHidden: !status.userId,
     fps: status.fps,
     tags: status.tags,
     warmupTime: status.warmupTime,
@@ -578,8 +581,8 @@ export default function useRecordController({ isActive = true } = {}) {
     const repo = safeTaskName(form.taskName)
       ? datasetRepoId(form.userId, status.robotType, form.taskName)
       : `${safeUserId(form.userId)}/${status.robotType}_…`;
-    return recordRunning && !form.userId ? `…${repo.slice(repo.indexOf('/'))}` : repo;
-  }, [recordRunning, form.taskName, form.userId, status.robotType]);
+    return form.accountHidden ? `…${repo.slice(repo.indexOf('/'))}` : repo;
+  }, [form.accountHidden, form.taskName, form.userId, status.robotType]);
   // Round 6 (F4): the robot said this session runs WITHOUT upload (no usable
   // token); the save name says so, and why, for the rest of the session.
   const sessionUploadOff = !!(session?.active && session.uploadOff);

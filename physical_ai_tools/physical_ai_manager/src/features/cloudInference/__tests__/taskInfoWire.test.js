@@ -5,11 +5,11 @@
 
 // taskInfoWire (D28, R-5): the cloud start's TaskInfo is the page's own form,
 // mapped EXACTLY like useRosServiceCaller.sendRecordCommand maps it, with four
-// overrides. The robot echoes it on /task/status while the run lasts and
-// useRosTopicSubscription adopts the echo into `tasks.taskInfo` (the student's
-// own start: its user_id is the signed-in account, E2E-08's gate): the Aufnahme
-// form then differs only in what the overrides changed (policyPath, fps,
-// recordInferenceMode) — never in the student's own fields.
+// overrides. The robot echoes it on /task/status while the run lasts; the echo
+// names the signed-in student (its user_id is the form's) but is an inference
+// task, and useRosTopicSubscription adopts only a recording into
+// `tasks.taskInfo`: the Aufnahme form stays exactly as the student left it (the
+// model's trained fps never becomes the next recording's, RVP-2).
 //
 // Both halves run for real: the hook that builds sendRecordCommand's request
 // (its roslib call captured) and the hook that adopts the echo (its dispatch
@@ -141,8 +141,8 @@ describe('taskInfoWire', () => {
   });
 });
 
-describe('R-5: the status echo changes only the overridden fields of the form', () => {
-  it('after start → echo → adopt, selectRecordForm differs only in fps', async () => {
+describe('R-5: the status echo of the student\'s own cloud run leaves the form', () => {
+  it('after start → echo, selectRecordForm is unchanged (the model\'s fps is not adopted)', async () => {
     // The Aufnahme form as a student left it (no blank instruction: the form
     // never holds one after the page's own validation).
     const form = { ...FORM, taskInstruction: ['Greife den Würfel.'] };
@@ -170,15 +170,15 @@ describe('R-5: the status echo changes only the overridden fields of the form', 
       total_ram_size: 0, joint_dist_to_home: [], task_info: echo,
     }));
     const adopted = mockDispatch.mock.calls.map(([a]) => a).filter((a) => a && a.type === setTaskInfo.type);
-    expect(adopted.length).toBeGreaterThan(0);
+    expect(adopted).toEqual([]);
     for (const action of adopted) state = tasksReducer(state, action);
     const after = selectRecordForm({ tasks: state });
 
     const changed = Object.keys(before).filter((k) => JSON.stringify(before[k]) !== JSON.stringify(after[k]));
-    expect(changed).toEqual(['fps']);
-    expect(state.taskInfo.policyPath).toBe('EduBotics-Solutions/m');
-    expect(state.taskInfo.recordInferenceMode).toBe(false);
-    expect(after.fps).toBe(30);
+    expect(changed).toEqual([]);
+    expect(state.taskInfo.policyPath).toBe('');
+    expect(after.fps).toBe(form.fps);
+    expect(form.fps).not.toBe(OVERRIDES.fps);
     realStore.dispatch(signedOut());
   });
 });

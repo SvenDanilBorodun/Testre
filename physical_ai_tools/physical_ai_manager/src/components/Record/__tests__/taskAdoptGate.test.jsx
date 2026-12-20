@@ -157,6 +157,7 @@ async function loadPage({ hfUsername, typed = FORM_B } = {}) {
   const { default: useRecordController } = await import('../useRecordController');
   const { default: TaskCard } = await import('../TaskCard');
   const { default: RECORD_COPY } = await import('../model/recordCopy');
+  const { taskInfoWire } = await import('../../../features/cloudInference/taskInfoWire');
   const PageType = (await import('../../../constants/pageType')).default;
 
   store.dispatch(setRosHost('localhost'));
@@ -188,8 +189,20 @@ async function loadPage({ hfUsername, typed = FORM_B } = {}) {
   const form = () => store.getState().tasks.taskInfo;
   const pick = (info) => Object.fromEntries(ADOPTED.map((k) => [k, info[k]]));
   const saveNameText = () => within(container).getByTestId('rec-savename').textContent;
-  return { store, page, tick, form, pick, saveNameText, RECORD_COPY };
+  const openAdvanced = () => act(() => { screen.getByRole('button', { name: RECORD_COPY.task.advanced }).click(); });
+  return { store, page, tick, form, pick, saveNameText, openAdvanced, RECORD_COPY, taskInfoWire };
 }
+
+// „Erweitert" opens with a click, which the status hook takes as the user gesture that unlocks its
+// beeps; jsdom has no AudioContext.
+beforeEach(() => {
+  vi.stubGlobal('AudioContext', function AudioContextStub() {
+    this.state = 'running';
+    this.resume = () => Promise.resolve();
+    this.close = () => Promise.resolve();
+  });
+});
+afterEach(() => { vi.unstubAllGlobals(); });
 
 beforeAll(async () => {
   await import('../useRecordController');
@@ -243,6 +256,25 @@ describe('a task the robot holds is adopted into the form only when it is the st
     expect(p.form()).toMatchObject({ taskName: 'eigen', fps: 15, numEpisodes: 7, userId: 'schule-A' });
   });
 
+  it('the student\'s own „In der Cloud" run leaves the Aufnahme form as the student left it (fps 15, model 30)', async () => {
+    const own = { ...FORM_B, fps: 15, taskType: 'record' };
+    const p = await loadPage({ hfUsername: 'schule-B', typed: own });
+    const before = p.pick(p.form());
+    // The cloud start's TaskInfo exactly as features/cloudInference/controller.js builds it: the
+    // form, with the model's task type, policy and trained fps over it.
+    const echo = p.taskInfoWire(p.form(), {
+      task_type: 'inference', policy_path: 'EduBotics-Solutions/m', fps: 30, record_inference_mode: false,
+    });
+    expect(echo.user_id).toBe('schule-B');
+    p.tick(wire({ phase: TaskPhase.INFERENCE_LOADING, task: echo, instruction: '' }));
+    p.tick(wire({ phase: TaskPhase.INFERENCING, task: echo, instruction: '' }));
+    p.tick(wire({ phase: TaskPhase.READY, task: echo, instruction: '' }));
+    expect(p.pick(p.form())).toEqual(before);
+    expect(p.form()).toMatchObject({ fps: 15, taskType: 'record', policyPath: '' });
+    expect(p.page.c.editable).toBe(true);
+    expect(p.page.c.form.fps).toBe(15);
+  });
+
   it('a bare idle tick changes nothing, also for the student\'s own account (D8)', async () => {
     const p = await loadPage({ hfUsername: 'schule-B' });
     const before = p.pick(p.form());
@@ -268,6 +300,13 @@ describe('while another student\'s recording runs, the page shows that session f
     expect(p.page.c.saveName).toMatchObject({ repoId: 'schule-B/omx_f_Turm-bauen', public: true });
   });
 
+  it('only a running session withholds an account: with no Benutzer-ID yet the idle save name is the recorder\'s own fallback', async () => {
+    const p = await loadPage({ hfUsername: 'schule-B', typed: { ...FORM_B, userId: '' } });
+    p.tick(wire({ task: IDLE_TASK }));
+    expect(p.page.c.editable).toBe(true);
+    expect(p.page.c.saveName.repoId).toBe('unknown-user/omx_f_Turm-bauen');
+  });
+
   it('a running session whose tick carries no visibility flag is shown as private, never public', async () => {
     const p = await loadPage({ hfUsername: 'schule-B' });
     const { private_mode: _absent, ...noFlag } = FOREIGN;
@@ -290,6 +329,14 @@ describe('while another student\'s recording runs, the page shows that session f
     const nameField = () => screen.getByLabelText(p.RECORD_COPY.task.name);
     expect(nameField()).toHaveValue('fremd');
     expect(screen.getByLabelText(p.RECORD_COPY.task.instruction)).toHaveValue('Greife den Würfel.');
+    // The estimate under the card is the session's plan: 9 s warm-up once, 7 × 44 s, 6 × 7 s resets.
+    expect(p.page.c.estimate.totalS).toBe(9 + 7 * 44 + 6 * 7);
+    expect(p.page.c.estimate.text).toBe(p.RECORD_COPY.estimate(9 + 7 * 44 + 6 * 7, 7));
+    // „Erweitert" withholds the account like the save name („…"); it never says none was found.
+    p.openAdvanced();
+    expect(screen.queryByText(p.RECORD_COPY.task.noUserId)).toBeNull();
+    expect(screen.getByTestId('rec-adv-user-hidden')).toHaveTextContent('…');
+    expect(screen.queryByRole('combobox', { name: p.RECORD_COPY.task.userId })).toBeNull();
     expect(p.pick(p.form())).toEqual(before);
     // The session ends (the node still holds the task): the card is the student's own form again.
     p.tick(wire({ phase: TaskPhase.READY, episode: 7 }));
@@ -297,9 +344,30 @@ describe('while another student\'s recording runs, the page shows that session f
     expect(nameField()).toHaveValue('Turm bauen');
   });
 
+  it('during the warm-up the card shows the session\'s instruction, for another student\'s session', async () => {
+    const p = await loadPage({ hfUsername: 'schule-B' });
+    p.tick(wire({ phase: TaskPhase.WARMING_UP, instruction: '' }));
+    expect(p.page.c.form.taskInstruction).toBe('Greife den Würfel.');
+    expect(screen.getByLabelText(p.RECORD_COPY.task.instruction)).toHaveValue('Greife den Würfel.');
+  });
+
+  it('during the warm-up of the student\'s OWN recording the card keeps the instruction', async () => {
+    const own = { ...FORM_B, userId: 'schule-B', taskType: 'record' };
+    const p = await loadPage({ hfUsername: 'schule-B', typed: own });
+    const task = { ...FOREIGN, user_id: 'schule-B', task_name: 'Turm bauen', task_instruction: ['Staple die Würfel.'] };
+    p.tick(wire({ phase: TaskPhase.WARMING_UP, task, instruction: '' }));
+    expect(p.page.c.editable).toBe(false);
+    expect(p.page.c.form.taskInstruction).toBe('Staple die Würfel.');
+    expect(screen.getByLabelText(p.RECORD_COPY.task.instruction)).toHaveValue('Staple die Würfel.');
+    p.tick(wire({ phase: TaskPhase.RECORDING, task, instruction: 'Staple die Würfel.' }));
+    expect(p.page.c.form.taskInstruction).toBe('Staple die Würfel.');
+  });
+
   it('the student\'s own running recording names its own account', async () => {
     const p = await loadPage({ hfUsername: 'schule-A', typed: { ...FORM_B, userId: 'schule-A' } });
     p.tick(wire({ phase: TaskPhase.RECORDING, task: { ...FOREIGN, private_mode: false } }));
     expect(p.page.c.saveName).toMatchObject({ repoId: 'schule-A/omx_f_fremd', public: true });
+    p.openAdvanced();
+    expect(screen.queryByTestId('rec-adv-user-hidden')).toBeNull();
   });
 });

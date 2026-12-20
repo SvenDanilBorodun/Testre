@@ -57,7 +57,7 @@ export const selectRecordStatus = stable((state) => {
     // signed-in student's own, else '') and visibility: the locked task card and
     // the save name while a recording runs.
     taskName: st.taskName,
-    currentTaskInstruction: st.currentTaskInstruction,
+    taskInstruction: st.taskInstruction,
     tags: st.tags,
     userId: st.userId,
     privateMode: st.privateMode,

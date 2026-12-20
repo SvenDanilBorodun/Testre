@@ -1,0 +1,11 @@
+{
+ "date": "2026-12-20",
+ "reason": "RVP-1, RVP-2, RVR-4 (E2E fix round 2, P8): the Aufnahme form adopts only a recording, so the student's own cloud run's echo leaves it; the locked card's instruction is the task's own list, its withheld account reads „…“ under „Erweitert“, an adopted session's finish card names its visibility",
+ "changes": [
+  ".claude/rules/cloud-inference.md: mentions added ['physical_ai_tools/physical_ai_manager/src/hooks/useRosTopicSubscription.js']",
+  ".claude/rules/cloud-inference.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+  ".claude/rules/react-app-core.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+  ".claude/rules/react-home-record.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+  ".claude/rules/react-session-pi.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

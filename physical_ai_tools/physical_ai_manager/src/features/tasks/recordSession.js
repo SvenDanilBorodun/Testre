@@ -133,7 +133,9 @@ function snapshotFromWire(next) {
     userId: next.userId || '',
     robotType: next.robotType || '',
     pushToHub: next.pushToHub === true,
-    privateMode: null, // not on the wire for an adopted session
+    // The session's visibility as the status reads it off the wire
+    // (`task_info.private_mode`; absent reads private, like the recorder).
+    privateMode: next.privateMode !== false,
     numEpisodes: num(next.numEpisodes),
     episodeTime: num(next.episodeTime),
     warmupTime: num(next.warmupTime),

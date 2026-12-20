@@ -661,14 +661,19 @@ def _box_in_zone(spec, box, clear):
 
 
 def layout_conflicts(layout):
-    """Every way a text or a ruler of the mat sits where it must not: off the sheet,
-    on a tag's card, in the zone, on the notch, on another text or ruler. ``[]`` = none."""
+    """Every way a text, a ruler or a tag's card of the mat sits where it must not: a
+    text or ruler off the sheet, on a tag's card, in the zone, on the notch, on another
+    text or ruler; a card within ``_CLEAR_MM`` of the zone (2.41.13: the printed zone
+    never reaches into a tag's white card). ``[]`` = none."""
     out = []
     sx0, sy0, sx1, sy1 = layout.sheet
     notch_x, notch_y = layout.notch
     notch = (sx0, -notch_y, notch_x, notch_y)
     half = layout.card_mm / 2.0
     cards = {tid: (x - half, y - half, x + half, y + half) for tid, (x, y) in layout.tags.items()}
+    for tid, card in sorted(cards.items()):
+        if _box_in_zone(layout.spec, card, _CLEAR_MM):
+            out.append(f'the card of tag {tid} touches the zone')
     items = [(f'text „{t.text}“', layout.frame.frame_box(*t.box())) for t in layout.texts]
     items += [(f'ruler {r.axis}', r.box()) for r in layout.rulers]
     for name, box in items:

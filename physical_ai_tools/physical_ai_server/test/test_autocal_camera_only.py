@@ -64,6 +64,15 @@ class _Baseline:
 # ordinary kits
 # ══════════════════════════════════════════════════════════════════════════
 
+# 2.41.13 (BUILD-SPEC §6, decided by P-5 / WP-R4 / P9, never by re-seeding): the V1's trial 2 is not an ordinary kit
+# under the real lens. Its draw hides 8 of the 14 field tags (each hidden with p 0.25: about 1 kit in 97 hides 8 or
+# more), and the camera sits high, so 404 and 405 lie at the picture's top even after P9 moved them nearer (margins
+# 6.5 and 5.0 px): 4 field tags are left, below MIN_FIELD_TAGS (6), at either border rule (6 or 8 px). P-5
+# (test/proofs_2_41_13/out/p5_field_tags_p9.json) measures such kits at 0.245 % of V1 kits (0.214 % before 2.41.13,
+# the Wilson intervals overlap); the spec accepts <= 0.25 %.
+_NOT_ORDINARY = {('v1', 2): 'tags_hidden'}
+
+
 @pytest.mark.parametrize('kind', KINDS)
 def test_a_measured_lens_passes_every_gate_and_the_later_mat_checks_hold(kind, tmp_path):
     """FAILS FIRST: 12 ordinary kits per arm (the WP-10 truth: the camera off its place by 1.5 mm and 0.7 deg per
@@ -74,6 +83,10 @@ def test_a_measured_lens_passes_every_gate_and_the_later_mat_checks_hold(kind, t
     for trial in range(12):
         kit, opt = _kit(kind, trial)
         result = _skip(kind, kit, opt, trial)
+        if (kind, trial) in _NOT_ORDINARY:
+            # the measured rare kit (P-5's 0.245 %), refused as the mat check refuses it; never re-seeded away
+            assert not result.ok and result.code == _NOT_ORDINARY[(kind, trial)], (trial, result.code)
+            continue
         assert result.ok, (trial, result.code, result.readings)
         assert result.message_de == T.SKIP_DONE_DE
         rec = result.record

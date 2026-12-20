@@ -32,9 +32,10 @@ must never block a merge or a release and never write anything, so this also hol
 
 * its triggers are exactly one weekly ``schedule`` and ``workflow_dispatch`` (no pull
   request, push or call: it is never a check anything waits for);
-* ``permissions`` exactly ``contents: read``, no credential, repository variable or release
-  channel named anywhere, and no ``needs.`` or ``inputs.`` reference anywhere (it has no job
-  output and no input, so GitHub would read an empty string);
+* one run at a time and never cancelled (its ``concurrency``), ``permissions`` exactly
+  ``contents: read``, no credential, repository variable or release channel named anywhere,
+  and no ``needs.`` or ``inputs.`` reference anywhere (it has no job output and no input, so
+  GitHub would read an empty string);
 * its jobs are exactly ``CANARY_CALLS``, each a call of the workflow it watches and nothing else
   (no permission, environment, secret, condition, ``needs`` or step of its own), so no copy of
   what it watches can drift: ``native-proof.yml`` itself (owner Q8, 2026-12-15, E2E-22) and
@@ -250,6 +251,8 @@ def canary_problems(text: str) -> list[str]:
             problems.append("workflow_dispatch takes inputs")
     if doc.get("permissions") != {"contents": "read"}:
         problems.append(f"permissions {doc.get('permissions')!r}, not exactly contents: read")
+    if doc.get("concurrency") != {"group": "canary-latest-images", "cancel-in-progress": False}:
+        problems.append(f"concurrency {doc.get('concurrency')!r}, not one canary at a time, never cancelled")
     jobs = doc.get("jobs")
     if not isinstance(jobs, dict) or not jobs:
         return problems + ["no jobs"]
@@ -480,6 +483,11 @@ class TheCanaryIsHarmless(unittest.TestCase):
             "write-all": ("permissions:\n  contents: read\n", "permissions: write-all\n", "permissions"),
             "a second permission": ("permissions:\n  contents: read\n",
                                     "permissions:\n  contents: read\n  packages: write\n", "permissions"),
+            # One canary at a time, never cancelled: a dispatch waits for the weekly run.
+            "a cancelling canary": ("  cancel-in-progress: false\n", "  cancel-in-progress: true\n", "concurrency"),
+            "a group per run": ("  group: canary-latest-images\n", "  group: canary-${{ github.run_id }}\n",
+                                "concurrency"),
+            "no concurrency group": ("concurrency:\n", "x-concurrency:\n", "concurrency"),
             # Each call is CANARY_CALLS whole: no permission, environment, secret, condition or chain of its own.
             "a call's permission": (build_uses, build_uses + "    permissions:\n      contents: write\n", not_the_build),
             "an environment": (build_uses, build_uses + "    environment: production\n", not_the_build),

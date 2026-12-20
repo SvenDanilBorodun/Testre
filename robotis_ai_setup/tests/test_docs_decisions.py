@@ -16,6 +16,9 @@ two decisions from sharing a name (KNOWN-ISSUES' privacy „N7" and SPEC-DECISIO
 - every reference (``supersedes``, ``superseded-by``, ``amends``, ``amended-by``) names an
   existing decision, both ends agree, and a ``superseded`` decision names its successor;
 - the body carries the four sections a reader needs (BODY_SECTIONS);
+- the tower work's owner decisions D1-D29 and D3b, kept until 2026-12-20 only in the untracked
+  ``docs/plans/2026-12-13-tower-two-tags/SPEC.md``, are one record each, titled ``Tower <name>: ...``
+  (TOWER_DECISIONS): a later session that reads the record finds every one of them;
 - ``git ls-files docs/plans`` is empty: the folder is gitignored throwaway, and a spec that must
   outlive its feature lives in the tracked ``docs/specs/`` (owner, 2026-12-20,
   ``D-20261220-durable-specs-in-docs-specs``). A force-add into ``docs/plans/`` would also track
@@ -44,6 +47,10 @@ ID_RE = re.compile(r'^D-(\d{8})-[a-z0-9]+(?:-[a-z0-9]+)*$')
 INVERSE = {'supersedes': 'superseded-by', 'superseded-by': 'supersedes',
            'amends': 'amended-by', 'amended-by': 'amends'}
 SCRATCH_DIRS = re.compile(r'(^|/)(scratch|sim/out)/')
+# The tower work's decisions by the short names its spec gave them; each is one record whose title
+# starts with ``Tower <name>: ``.
+TOWER_DECISIONS = {'D%d' % n for n in range(1, 30)} | {'D3b'}
+TOWER_TITLE = re.compile(r'^Tower (D\d+b?): ')
 
 
 def read_front(path):
@@ -122,6 +129,16 @@ class TheDecisionRecord(unittest.TestCase):
                                       '%s must carry %s: %s back' % (target, INVERSE[key], name))
             with self.subTest(decision=name, check='superseded names its successor'):
                 self.assertEqual(front['status'] == 'superseded', bool(references(front, 'superseded-by')))
+
+    def test_every_tower_decision_is_one_record(self):
+        records = {}
+        for path in self._files():
+            m = TOWER_TITLE.match(read_front(path)[0]['title'])
+            if m:
+                records.setdefault(m.group(1), []).append(path.name)
+        self.assertEqual(sorted(TOWER_DECISIONS - set(records)), [], 'tower decisions without a record')
+        self.assertEqual(sorted(set(records) - TOWER_DECISIONS), [], 'a tower title names no tower decision')
+        self.assertEqual({k: v for k, v in records.items() if len(v) > 1}, {}, 'a tower decision in two records')
 
 
 class TheDocsFoldersTrackOnlyWhatTheyShould(unittest.TestCase):

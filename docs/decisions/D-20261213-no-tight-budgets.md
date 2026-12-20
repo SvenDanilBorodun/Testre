@@ -22,4 +22,4 @@ Owner: "In the future dont set any budget too tight." CI timeouts, wall and CPU 
 Owner-decided product performance bars (for example the tower guard's p99 75 ms) are not infrastructure bounds and stay as decided.
 
 ## Source
-The owner's instruction of 2026-12-13, recorded in `docs/plans/2026-11-20-native-app-firmware/AGENT-WORKFLOW.md` („Budgets").
+The owner's instruction of 2026-12-13, recorded in `docs/plans/2026-11-20-native-app-firmware/AGENT-WORKFLOW.md` (untracked, the main checkout's plan folder; „Budgets“).

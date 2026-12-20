@@ -22,4 +22,4 @@ Owner: "The problem happened before can never happen again. Always work extreme 
 Every builder and verifier brief carries rule W.
 
 ## Source
-`docs/plans/2026-11-20-native-app-firmware/AGENT-WORKFLOW.md`, rule W.
+`docs/plans/2026-11-20-native-app-firmware/AGENT-WORKFLOW.md` (untracked, the main checkout's plan folder), rule W.

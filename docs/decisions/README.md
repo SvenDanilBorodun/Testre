@@ -4,10 +4,11 @@ One file per owner decision, tracked, written when the decision is taken (MADR-s
 <https://adr.github.io/madr/>). This folder holds every owner decision from 2026-12-13 on, and an
 older one a later decision amends (`D-20261005-aufnahme-public-default`);
 `docs/specs/2026-11-20-native-app-firmware/SPEC-DECISIONS.md` stays the historic table of the
-native plan's decisions up to 2026-12-12. The 2026-12-13 to 2026-12-15 decisions that were
-recorded only in untracked plan files were backfilled here on 2026-12-15 and 2026-12-20; a
-decision is recorded as soon as it is taken, and a later answer that changes one is its own file
-that amends or supersedes it.
+native plan's decisions up to 2026-12-12. The 2026-12-13 to 2026-12-20 decisions that were
+recorded only in untracked plan files were backfilled here on 2026-12-15 and 2026-12-20, among
+them the tower work's D1–D29 and D3b, each titled `Tower <name>: …` with its spec's short
+name; a decision is recorded as soon as it is taken, and a later answer that changes one is its
+own file that amends or supersedes it.
 
 Why one file per decision: two branches that each record a decision never conflict, and a
 decision has one place a later session finds by `git log` and `grep`.

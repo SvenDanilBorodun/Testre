@@ -1366,6 +1366,7 @@
     "physical_ai_tools/physical_ai_manager/src/components/LoginForm.js",
     "physical_ai_tools/physical_ai_manager/src/components/PiClaimScreen.jsx",
     "physical_ai_tools/physical_ai_manager/src/components/PiUpdateGate.jsx",
+    "physical_ai_tools/physical_ai_manager/src/components/ArmFalls/**",
     "physical_ai_tools/physical_ai_manager/src/components/StartupGate.js",
     "physical_ai_tools/physical_ai_manager/src/components/Workshop/__tests__/useAutosave.scope.test.js",
     "physical_ai_tools/physical_ai_manager/src/components/Workshop/layout/layoutPrefs.js",
@@ -1403,7 +1404,9 @@
     "robotis_ai_setup/tests/test_shutdown_teardown.py",
     "robotis_ai_setup/tests/test_student_nginx_rebinding.py"
    ],
-   "mentions": [],
+   "mentions": [
+    "physical_ai_tools/physical_ai_manager/src/components/TowerHint/TowerHint.jsx"
+   ],
    "lines": [
     "e3b0c44298fc1c14",
     "7e19625de677e000",
@@ -1416,6 +1419,7 @@
     "9f8212e4512bfc25",
     "1e8f47e896b1b6a6",
     "7514d30fbefb70f9",
+    "7f97a14c124167da",
     "32ed5bfb172ea3ab",
     "10410d8f2adbbdf4",
     "e9e80c5e5df44383",
@@ -2597,7 +2601,9 @@
     "robotis_ai_setup/tests/test_roboter_studio_control.py"
    ],
    "mentions": [
-    "native/engine/compat_ros/rclpy/executors.py"
+    "native/engine/compat_ros/rclpy/executors.py",
+    "physical_ai_tools/physical_ai_manager/src/components/ArmFalls/ArmFallsDialog.jsx",
+    "physical_ai_tools/physical_ai_manager/src/components/ArmFalls/armFallsCopy.js"
    ],
    "lines": [
     "e3b0c44298fc1c14",
@@ -2609,7 +2615,7 @@
     "e3b0c44298fc1c14",
     "296ba55581a392c1",
     "e3b0c44298fc1c14",
-    "a05878bc4f15d3f3",
+    "fff3e597ef4a5aa8",
     "001d0c30f71ba760",
     "77f93f0332cee446",
     "4f9416b76f0f7a00",
@@ -3023,7 +3029,9 @@
     "robotis_ai_setup/pi_agent/update_checker.py",
     "robotis_ai_setup/tests/test_hub_sync_upload.py"
    ],
-   "mentions": [],
+   "mentions": [
+    "physical_ai_tools/physical_ai_manager/src/components/ArmFalls/armFallsCopy.js"
+   ],
    "lines": [
     "e3b0c44298fc1c14",
     "b0ac4e3de1f28ab4",
@@ -3036,7 +3044,7 @@
     "e3b0c44298fc1c14",
     "0469bc0d3adc7a00",
     "e3b0c44298fc1c14",
-    "8fad4979e834a599",
+    "1e4e3ca7192fbbf6",
     "e3b0c44298fc1c14",
     "279a057b7a14f990",
     "e3b0c44298fc1c14",

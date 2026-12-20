@@ -3046,7 +3046,13 @@ class EduBoticsApp:
         Returns True when the scan may proceed — including, silently, in the
         case where there is nothing to warn about.
 
-        ONLY ASKS WHEN THERE IS SOMETHING TO LOSE. `_scan_arms._do_scan`
+        ONLY ASKS WHEN THERE IS SOMETHING TO LOSE, and says what. A running
+        environment with the arm (``self.running``, not cloud-only): the scan
+        stops it, which takes the arm's torque off, and the arm falls
+        (``tower_stop_dialog.SCAN_FALLS_DE``, the Pi's sentence; owner REL-Q1,
+        warning only, on every robot type — the V1 under the tower also gets
+        its tower check first, ``_scan_arms_after_tower_check``). A live
+        window: `_scan_arms._do_scan`
         closes the student's EduBotics window unconditionally, and that stays:
         a stale window outlives a stopped environment, and leaving it alive
         hands the next student the previous one's window with their live,
@@ -3081,17 +3087,23 @@ class EduBoticsApp:
         nothing at all. Both outcomes are already correct, so there is nothing
         to synchronise.
         """
-        if not webview_window.has_live_window():
+        arm = self.running and not self.cloud_only.get()
+        window = webview_window.has_live_window()
+        if not (arm or window):
             return True
+        losses = []
+        if arm:
+            losses.append(tower_stop_dialog.SCAN_FALLS_DE)
+        if window:
+            losses.append("Beim Scannen wird das EduBotics-Fenster geschlossen und du "
+                          "wirst abgemeldet. Nicht gespeicherte Änderungen gehen "
+                          "verloren.")
 
         self._scan_confirm_open = True
         try:
             return bool(messagebox.askyesno(
                 "Arme scannen",
-                "Beim Scannen wird das EduBotics-Fenster geschlossen und du "
-                "wirst abgemeldet. Nicht gespeicherte Änderungen gehen "
-                "verloren.\n\n"
-                "Trotzdem scannen?",
+                "\n\n".join(losses) + "\n\nTrotzdem scannen?",
                 default=messagebox.NO,
             ))
         finally:

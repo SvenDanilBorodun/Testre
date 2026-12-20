@@ -121,7 +121,7 @@ LABEL_ANCHORS = {
     'Umgebung starten': [(GUI / 'gui_app.py', r'self\.btn_start = ttk\.Button\(\s*btn_frame, text="Umgebung starten",'),
                          (APP / 'pages/SystemPage.js', r"\{startingEnv \? 'Wird gestartet …' : 'Umgebung starten'\}")],
     'Leader abschalten (Roboter Studio)': [(APP / 'components/Workshop/LeaderToggle.jsx',
-                                            r"onClick=\{\(\) => doToggle\(true\)\}[^<]*>\s*"
+                                            r"onClick=\{\(\) => setShowLeaderOff\(true\)\}[^<]*>\s*"
                                             r"Leader abschalten \(Roboter Studio\)\s*</button>")],
     'Leader verbinden': [(APP / 'components/Workshop/LeaderToggle.jsx',
                           r"onClick=\{\(\) => setShowReconnect\(true\)\}[^<]*>\s*Leader verbinden\s*</button>")],
@@ -140,7 +140,7 @@ LABEL_ANCHORS = {
                                         r'text=f"Arme freigeben \(Administrator\) \(\{n\}\)",\s*'
                                         r'command=lambda u=unbound: self\._prompt_bind_arms\(u\),')],
     'Jetzt aktualisieren': [(APP / 'pages/SystemPage.js',
-                             r"onClick=\{handleUpdate\}[^>]*>\s*\{updating \? 'Aktualisierung läuft …' : "
+                             r"onClick=\{askUpdate\}[^>]*>\s*\{updating \? 'Aktualisierung läuft …' : "
                              r"'Jetzt aktualisieren'\}"),
                             (APP / 'components/PiUpdateGate.jsx', r"\? 'Erneut versuchen'\s*: 'Jetzt aktualisieren';")],
     'Daten zurücksetzen': [(GUI / 'gui_app.py',
@@ -252,14 +252,15 @@ ROUTE_CALL_SITES = {
     '/environment/stop': {'pages/SystemPage.js': (
         {'stopEnvironment': 4, 'handleStopEnv': 1, 'confirmTowerStop': 1}, 'Stoppen')},
     '/environment/start': {'pages/SystemPage.js': ({'handleStartEnv': 1}, 'Umgebung starten')},
-    '/scan-arms': {'pages/SystemPage.js': ({'handleScanArms': 2}, 'Arm scannen')},
+    '/scan-arms': {'pages/SystemPage.js': ({'askScanArms': 2, 'handleScanArms': 2}, 'Arm scannen')},
     '/roboter-studio/leader-disable': {'components/Workshop/LeaderToggle.jsx': (
         {'doToggle': 2}, 'Leader abschalten (Roboter Studio)')},
     '/roboter-studio/leader-enable': {'components/Workshop/LeaderToggle.jsx': ({'doToggle': 2}, 'Leader verbinden')},
     '/update': {'hooks/useAgentUpdate.js': ({'useAgentUpdate': 1, 'startUpdate': 1}, 'Jetzt aktualisieren'),
                 'pages/SystemPage.js': (
-                    {'useAgentUpdate': 2, 'startUpdate': 2, 'handleUpdate': 1}, 'Jetzt aktualisieren'),
-                'components/PiUpdateGate.jsx': ({'useAgentUpdate': 2, 'startUpdate': 1}, 'Jetzt aktualisieren')},
+                    {'useAgentUpdate': 2, 'startUpdate': 2, 'handleUpdate': 2, 'askUpdate': 1}, 'Jetzt aktualisieren'),
+                'components/PiUpdateGate.jsx': (
+                    {'useAgentUpdate': 2, 'startUpdate': 3, 'askUpdate': 1}, 'Jetzt aktualisieren')},
     '/factory-reset': {'pages/SystemPage.js': ({'handleReset': 1}, 'Daten zurücksetzen')},
 }
 # Every control of the window whose action reaches a way the arm container stops (a TORQUE_OFF_CALLERS
@@ -733,8 +734,8 @@ class TheSafetyPage(unittest.TestCase):
                 if not anchors:
                     self.assertNotIn(label, labels, '„%s“ is quoted: give it an anchor' % label)
                 for path, pattern in anchors:
-                    self.assertRegex(path.read_text(encoding='utf-8'), pattern,
-                                     '„%s“ is no longer at its control in %s' % (label, path.name))
+                    self.assertIsNotNone(re.search(pattern, path.read_text(encoding='utf-8')),
+                                         '„%s“ is no longer at its control in %s: %s' % (label, path.name, pattern))
 
     def test_the_guide_points_to_the_poster_and_lists_it_with_the_print_shop_files(self):
         text = KIT.read_text(encoding='utf-8')

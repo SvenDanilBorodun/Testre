@@ -720,7 +720,8 @@ class LeavingSwitchesTheTorqueOff(unittest.TestCase):
         ``_torque_on``): after a brown-out of all six nothing is claimed energised; after one of them, the other
         five still hold; a servo that does not answer may hold."""
         for case, reset, silent, said in (("all reset", None, (), False), ("one reset", [3], (), True),
-                                          ("one silent", [], (5,), True)):
+                                          ("one silent", [], (5,), True),
+                                          ("only a silent one may hold", [1, 2, 3, 4, 5], (6,), True)):
             with self.subTest(case=case):
                 arm, sim = self._energised()
                 arm.leave_energised()

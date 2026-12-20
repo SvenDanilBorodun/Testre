@@ -7,12 +7,15 @@
 // the student's notice show, and the ONE reading of a deletion's answer that the
 // roster's delete and the queue's confirmation share.
 
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   DELETION_DE,
+  HUB_UNREACHABLE_CODE,
   announceStudentDeletion,
   deadlineState,
   formatDateDe,
+  onStudentDeletionDialog,
+  runStudentDeletion,
 } from '../deletionRequest';
 
 describe('formatDateDe', () => {
@@ -66,6 +69,97 @@ describe('announceStudentDeletion', () => {
     const t = toastApi();
     announceStudentDeletion({ ok: true }, t);
     expect(t.success).toHaveBeenCalledWith('Schüler gelöscht');
+  });
+});
+
+describe('runStudentDeletion', () => {
+  // The cloud's answer since the re-verification (OQ-RV2, OQ-RV3): a list of the student's own datasets with their
+  // reasons, and a 503 with code `hub_unreachable` when Hugging Face kept failing (the account still exists).
+  const toastApi = () => ({ success: vi.fn(), error: vi.fn() });
+  const LISTED = {
+    ok: true,
+    hf_erasure_complete: false,
+    hf_failures: [{ repo_id: 'alice/omx_f_b', repo_type: 'dataset', reason: 'Nicht gelöscht: …' }],
+    hf_repos: [
+      { repo_id: 'alice/omx_f_a', outcome: 'deleted', reason: 'Gelöscht.' },
+      { repo_id: 'alice/omx_f_b', outcome: 'kept', reason: 'Nicht gelöscht: …' },
+    ],
+    detail: 'Das Konto wurde gelöscht. Im eigenen Hugging-Face-Konto …',
+  };
+  const stuck = () => {
+    const err = new Error('Hugging Face hat … nicht rechtzeitig geantwortet (0 von 1 gelöscht). …');
+    err.status = 503;
+    err.code = HUB_UNREACHABLE_CODE;
+    return err;
+  };
+  let dialogs;
+  let stop;
+  beforeEach(() => {
+    dialogs = [];
+    stop = onStudentDeletionDialog((d) => dialogs.push(d));
+  });
+  afterEach(() => stop());
+
+  it('shows the list of the student’s own datasets instead of a toast once the account is gone', async () => {
+    const t = toastApi();
+    const onDone = vi.fn();
+    await runStudentDeletion(() => Promise.resolve(LISTED), { onDone, onError: vi.fn(), toastApi: t });
+    expect(onDone).toHaveBeenCalledWith(LISTED);
+    expect(dialogs).toEqual([{ kind: 'outcome', res: LISTED }]);
+    expect(t.error).not.toHaveBeenCalled();
+    expect(t.success).not.toHaveBeenCalled();
+  });
+
+  it('keeps the toast for an answer without a list', async () => {
+    const t = toastApi();
+    await runStudentDeletion(() => Promise.resolve({ ok: true, hf_erasure_complete: true }),
+      { onDone: vi.fn(), onError: vi.fn(), toastApi: t });
+    expect(dialogs).toEqual([]);
+    expect(t.success).toHaveBeenCalledWith('Schüler gelöscht');
+  });
+
+  it('offers „Ohne Hugging Face fortfahren“ when Hugging Face kept failing, and goes on only when asked', async () => {
+    const calls = [];
+    const call = (opts) => {
+      calls.push(opts);
+      return opts.withoutHub ? Promise.resolve(LISTED) : Promise.reject(stuck());
+    };
+    const onDone = vi.fn();
+    const onError = vi.fn();
+    await runStudentDeletion(call, { onDone, onError, toastApi: toastApi() });
+    expect(calls).toEqual([{ withoutHub: false }]);
+    expect(onDone).not.toHaveBeenCalled();
+    expect(onError).not.toHaveBeenCalled();
+    expect(dialogs).toHaveLength(1);
+    expect(dialogs[0].kind).toBe('hub');
+    expect(dialogs[0].detail).toBe(stuck().message);
+    await dialogs[0].proceed();
+    expect(calls).toEqual([{ withoutHub: false }, { withoutHub: true }]);
+    expect(onDone).toHaveBeenCalledWith(LISTED);
+    expect(dialogs[1]).toEqual({ kind: 'outcome', res: LISTED });
+  });
+
+  it('hands every other failure to the caller', async () => {
+    for (const make of [() => Object.assign(new Error('weg'), { status: 409 }),
+      () => Object.assign(new Error('Hub'), { status: 503 }),
+      () => Object.assign(new Error('Code'), { status: 500, code: HUB_UNREACHABLE_CODE })]) {
+      const err = make();
+      const onError = vi.fn();
+      await runStudentDeletion(() => Promise.reject(err), { onDone: vi.fn(), onError, toastApi: toastApi() });
+      expect(onError).toHaveBeenCalledWith(err);
+    }
+    expect(dialogs).toEqual([]);
+  });
+
+  it('falls back to the toast and the caller when no dialog is mounted', async () => {
+    stop();
+    const t = toastApi();
+    await runStudentDeletion(() => Promise.resolve(LISTED), { onDone: vi.fn(), onError: vi.fn(), toastApi: t });
+    expect(t.error).toHaveBeenCalledWith(LISTED.detail, { duration: 15000 });
+    const onError = vi.fn();
+    const err = stuck();
+    await runStudentDeletion(() => Promise.reject(err), { onDone: vi.fn(), onError, toastApi: t });
+    expect(onError).toHaveBeenCalledWith(err);
   });
 });
 

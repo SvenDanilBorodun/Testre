@@ -5,6 +5,7 @@ status: accepted
 decided-by: owner
 title: The erasure in a student's own Hugging Face account deletes only what EduBotics recorded for that student
 amends: D-20261215-erasure-reaches-hf-datasets
+amended-by: D-20261220-own-hf-erasure-reverification
 ---
 
 # The erasure in a student's own Hugging Face account deletes only what EduBotics recorded for that student

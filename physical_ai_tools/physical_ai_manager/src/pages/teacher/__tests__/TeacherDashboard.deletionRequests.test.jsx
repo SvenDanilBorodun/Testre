@@ -113,7 +113,7 @@ describe('TeacherDashboard deletion requests', () => {
     expect(within(row).getByText(/7a/)).toBeTruthy();
     await userEvent.click(within(row).getByRole('button', { name: /Löschung ausführen/ }));
     await userEvent.click(screen.getByRole('button', { name: /Endgültig löschen/ }));
-    await waitFor(() => expect(calls.confirm).toEqual([['jwt', 'stu-anna']]));
+    await waitFor(() => expect(calls.confirm).toEqual([['jwt', 'stu-anna', { withoutHub: false }]]));
     await waitFor(() => expect(toastCalls.success).toEqual([['Schüler gelöscht', undefined]]));
     expect(store.getState().teacher.selectedClassroom.students.map((s) => s.id)).toEqual(['stu-cara']);
     expect(await screen.findByText('Keine offenen Löschanfragen.')).toBeTruthy();
@@ -136,6 +136,36 @@ describe('TeacherDashboard deletion requests', () => {
     expect(toastCalls.error[0][0]).toBe(err.message);
     expect(store.getState().teacher.selectedClassroom.students.map((s) => s.id)).toEqual(['stu-anna', 'stu-cara']);
     await waitFor(() => expect(calls.list).toBeGreaterThanOrEqual(2));
+  });
+
+  it('a Hugging Face that kept failing offers „Ohne Hugging Face fortfahren“ and lists what stays (OQ-RV2/3)', async () => {
+    const stuck = new Error('Hugging Face hat … nicht rechtzeitig geantwortet (0 von 1 gelöscht). …');
+    stuck.status = 503;
+    stuck.code = 'hub_unreachable';
+    confirmResult = stuck;
+    const store = mountDashboard();
+    const button = await screen.findByTestId('deletion-requests-button');
+    await waitFor(() => expect(button.textContent).toContain('1 offene Löschanfrage'));
+    await userEvent.click(button);
+    const row = await screen.findByTestId('deletion-request-stu-anna');
+    await userEvent.click(within(row).getByRole('button', { name: /Löschung ausführen/ }));
+    await userEvent.click(screen.getByRole('button', { name: /Endgültig löschen/ }));
+    const go = await screen.findByRole('button', { name: /Ohne Hugging Face fortfahren/ });
+    expect(toastCalls.error).toEqual([]);
+    expect(store.getState().teacher.selectedClassroom.students.map((s) => s.id)).toEqual(['stu-anna', 'stu-cara']);
+    confirmResult = {
+      ok: true,
+      hf_erasure_complete: false,
+      hf_failures: [{ repo_id: 'anna/omx_f_turm', repo_type: 'dataset', reason: 'Nicht gelöscht: …' }],
+      hf_repos: [{ repo_id: 'anna/omx_f_turm', outcome: 'left', reason: 'Nicht gelöscht: …' }],
+      detail: 'Das Konto wurde gelöscht. …',
+    };
+    requests = [];
+    await userEvent.click(go);
+    await waitFor(() => expect(calls.confirm).toEqual([
+      ['jwt', 'stu-anna', { withoutHub: false }], ['jwt', 'stu-anna', { withoutHub: true }]]));
+    expect(await screen.findByTestId('deletion-repo-id')).toHaveProperty('textContent', 'anna/omx_f_turm');
+    expect(store.getState().teacher.selectedClassroom.students.map((s) => s.id)).toEqual(['stu-cara']);
   });
 
   it('an older Cloud API without the route shows no queue error', async () => {

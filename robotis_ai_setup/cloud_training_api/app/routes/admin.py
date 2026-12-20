@@ -519,10 +519,12 @@ def list_deletion_requests(admin=Depends(get_current_admin)):
 
 
 @router.post("/deletion-requests/{user_id}/confirm")
-def confirm_deletion_request(user_id: str, admin=Depends(get_current_admin)):
+def confirm_deletion_request(user_id: str, proceed_without_hub: bool = Query(default=False),
+                             admin=Depends(get_current_admin)):
     """The admin carries out an OPEN deletion request: a student's through the
     teacher's own full deletion (``routes/teacher.py::erase_student_account``,
-    same five outcomes), a teacher's through ``DELETE /admin/teachers/{id}``'s
+    same outcomes; ``proceed_without_hub`` is the admin's explicit „Ohne Hugging
+    Face fortfahren“), a teacher's through ``DELETE /admin/teachers/{id}``'s
     rule (409 while classrooms exist). A user without an open request is refused
     (409), so this route deletes nobody who did not ask."""
     rows = (
@@ -535,4 +537,4 @@ def confirm_deletion_request(user_id: str, admin=Depends(get_current_admin)):
     logger.info("deletion request of user=%s (%s) confirmed by admin=%s", user_id, rows[0]["role"], admin["id"])
     if rows[0]["role"] == "teacher":
         return erase_teacher_account(user_id)
-    return erase_student_account(user_id)
+    return erase_student_account(user_id, requires_request=True, proceed_without_hub=proceed_without_hub)

@@ -15,7 +15,8 @@ import {
 import CreateTeacherModal from '../../components/admin/CreateTeacherModal';
 import TeacherRow from '../../components/admin/TeacherRow';
 import DeletionRequestList from '../../components/teacher/DeletionRequestList';
-import { DELETION_DE, announceStudentDeletion } from '../../utils/deletionRequest';
+import StudentDeletionDialog from '../../components/teacher/StudentDeletionDialog';
+import { DELETION_DE, runStudentDeletion } from '../../utils/deletionRequest';
 import useRefetchOnFocus from '../../hooks/useRefetchOnFocus';
 import {
   Btn,
@@ -90,15 +91,28 @@ export default function AdminDashboard({ onLogout }) {
   useRefetchOnFocus(fetchDeletionRequests);
 
   const handleConfirmDeletion = async (req) => {
-    try {
-      const res = await confirmAnyDeletionRequest(token, req.id);
+    const onDone = () => {
       setDeletionRequests((list) => list.filter((r) => r.user_id !== req.id));
-      if (req.role === 'teacher') toast.success(DELETION_DE.teacherDeleted);
-      else announceStudentDeletion(res, toast);
       fetchTeachers();
-    } catch (err) {
+    };
+    const onError = (err) => {
       toast.error(err?.message || 'Fehler');
       if (err?.status === 409 || err?.status === 404) fetchDeletionRequests();
+    };
+    if (req.role !== 'teacher') {
+      await runStudentDeletion((opts) => confirmAnyDeletionRequest(token, req.id, opts), {
+        toastApi: toast,
+        onDone,
+        onError,
+      });
+      return;
+    }
+    try {
+      await confirmAnyDeletionRequest(token, req.id);
+      toast.success(DELETION_DE.teacherDeleted);
+      onDone();
+    } catch (err) {
+      onError(err);
     }
   };
 
@@ -282,6 +296,8 @@ export default function AdminDashboard({ onLogout }) {
           onSubmit={handleCreate}
         />
       )}
+      {/* A confirmed student request answers here (utils/deletionRequest.js). */}
+      <StudentDeletionDialog />
     </div>
   );
 }

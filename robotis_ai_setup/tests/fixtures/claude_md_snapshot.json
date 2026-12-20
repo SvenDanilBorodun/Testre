@@ -478,6 +478,7 @@
     "physical_ai_tools/physical_ai_manager/src/components/LoginForm.js",
     "physical_ai_tools/physical_ai_manager/src/components/PolicySelector.js",
     "physical_ai_tools/physical_ai_manager/src/components/teacher/DeletionRequestList.js",
+    "physical_ai_tools/physical_ai_manager/src/components/teacher/StudentDeletionDialog.js",
     "physical_ai_tools/physical_ai_manager/src/components/teacher/StudentProgramsDrawer.js",
     "physical_ai_tools/physical_ai_manager/src/components/teacher/StudentRow.js",
     "physical_ai_tools/physical_ai_manager/src/components/teacher/StudentTrainingHistoryDrawer.js",
@@ -515,7 +516,7 @@
     "09c3c96125ad4884",
     "b8b30b5125d17545",
     "e3b0c44298fc1c14",
-    "6d92f89aa1d91430",
+    "1d807b241cfdccd8",
     "e3b0c44298fc1c14",
     "accf8d82931720d3",
     "e3b0c44298fc1c14",
@@ -832,7 +833,7 @@
     "f1293d32ff5ef71a",
     "e3b0c44298fc1c14",
     "ac26f60c4166a2d5",
-    "0ef871de097b0dbd",
+    "86bf8b53299633ed",
     "e3b0c44298fc1c14"
    ]
   },

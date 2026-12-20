@@ -95,7 +95,7 @@ describe('AdminDashboard deletion requests', () => {
     const emil = await screen.findByTestId('deletion-request-emil');
     await userEvent.click(within(emil).getByRole('button', { name: /Löschung ausführen/ }));
     await userEvent.click(screen.getByRole('button', { name: /Endgültig löschen/ }));
-    await waitFor(() => expect(confirmCalls).toEqual([['jwt', 'emil']]));
+    await waitFor(() => expect(confirmCalls).toEqual([['jwt', 'emil', { withoutHub: false }]]));
     await waitFor(() => expect(toastCalls.error).toEqual([['Das Konto wurde gelöscht. …', { duration: 15000 }]]));
   });
 });

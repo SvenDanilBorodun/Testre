@@ -16,6 +16,7 @@ from __future__ import annotations
 import ast
 import contextlib
 import io
+import itertools
 import math
 import os
 import shutil
@@ -442,8 +443,25 @@ class AGlideTheDriverStopsIsNotDone(unittest.TestCase):
                          else arm.glide_to(STRETCHED_RAD, 2.5, on_tick=on_tick))
                 self.assertFalse(glide.ok)
                 self.assertTrue(glide.stopped)
-                self.assertIn("stopped", glide.message)
+                self.assertIn("the driver's bus fault", glide.message)
                 self.assertTrue(arm.node._bus_fault)
+
+    def test_a_leg_taken_off_the_rail_is_no_arrival(self):
+        """A leg replaced on the rail mid-way (here an ``on_tick`` that halts the arm) did not run to its end either,
+        bus fault or not: the glide reports itself stopped."""
+        clock, sim = _sim_arm()
+        arm = _bench_on(sim, clock)
+        self.assertTrue(arm.energise().ok)
+
+        def on_tick(a, k, _t):
+            if k == 40:
+                a.halt()
+
+        glide = arm.glide_to(STRETCHED_RAD, 2.5, on_tick=on_tick)
+        self.assertFalse(glide.ok)
+        self.assertTrue(glide.stopped)
+        self.assertIn("taken off the rail", glide.message)
+        self.assertFalse(arm.node._bus_fault)
 
     def test_a_refusal_before_motion_is_not_stopped(self):
         clock, sim = _sim_arm()
@@ -478,20 +496,25 @@ class AGlideStartsFromTwoReadingsThatAgree(unittest.TestCase):
     ``START_AGREE_TICKS`` (verifier finding RVQ-8)."""
 
     def test_a_corrupted_start_reading(self):
-        for kind in ("home", "to"):
-            with self.subTest(glide=kind):
+        """The first or the second read corrupted by 300 ticks: the leg starts within a few ticks of where the arm
+        stands (a bound of the test's own: one read from the constant would move with it)."""
+        self.assertEqual(bench_arm.START_AGREE_TICKS, 4)
+        for kind, nth in itertools.product(("home", "to"), (1, 2)):
+            with self.subTest(glide=kind, corrupted_read=nth):
                 clock, sim = _sim_arm(UPRIGHT_RAD)
                 arm = _bench_on(sim, clock)
                 self.assertTrue(arm.energise().ok)
-                real, corrupted = arm.bus.sync_read, []
+                real, corrupted, reads = arm.bus.sync_read, [], []
 
-                def sync_read(addr, length, ids):
+                def sync_read(addr, length, ids, nth=nth):
                     out = real(addr, length, ids)
-                    if not corrupted and addr == 56 and length == 6 and 3 in out:
-                        error, data = out[3]
-                        tick = (data[0] | data[1] << 8) + 300
-                        out[3] = (error, bytes([tick & 0xFF, tick >> 8]) + bytes(data[2:]))
-                        corrupted.append(tick)
+                    if addr == 56 and length == 6:
+                        reads.append(1)
+                        if len(reads) == nth and 3 in out:
+                            error, data = out[3]
+                            tick = (data[0] | data[1] << 8) + 300
+                            out[3] = (error, bytes([tick & 0xFF, tick >> 8]) + bytes(data[2:]))
+                            corrupted.append(tick)
                     return out
 
                 arm.bus.sync_read = sync_read
@@ -499,7 +522,7 @@ class AGlideStartsFromTwoReadingsThatAgree(unittest.TestCase):
                 glide = arm.glide_home() if kind == "home" else arm.glide_to(STRETCHED_RAD, 2.5)
                 self.assertTrue(glide.ok, glide.message)
                 self.assertEqual(len(corrupted), 1)
-                self.assertLessEqual(abs(_goal_ticks(sim, 3)[0] - before), bench_arm.START_AGREE_TICKS)
+                self.assertLessEqual(abs(_goal_ticks(sim, 3)[0] - before), 4)
 
 
 class AGlideReadsItsStartAgain(unittest.TestCase):
@@ -521,6 +544,30 @@ class AGlideReadsItsStartAgain(unittest.TestCase):
                     glide = arm.glide_home() if kind == "home" else arm.glide_to(STRETCHED_RAD, 2.5)
                     self.assertEqual(glide.ok, drops < attempts, glide.message)
                     self.assertEqual(bool(_goal_ticks(sim, 3)), drops < attempts)
+
+    def test_a_fresh_reading_is_read_again(self):
+        """``read_positions`` (a glide's arrival, B2's and PULL-IN's readings) reads again while a reply is missing:
+        ``GLIDE_READ_ATTEMPTS`` dropped in a row are no reading, one fewer is; a port error is a dropped reply."""
+        attempts = bench_arm.GLIDE_READ_ATTEMPTS
+        for drops in (attempts - 1, attempts):
+            with self.subTest(drops=drops):
+                clock, sim = _sim_arm(UPRIGHT_RAD)
+                arm = _bench_on(sim, clock)
+                sim.drop_replies(3, count=drops, addr=56)
+                self.assertEqual(arm.read_positions() is not None, drops < attempts)
+        clock, sim = _sim_arm(UPRIGHT_RAD)
+        arm = _bench_on(sim, clock)
+        real, raised = arm.node._read_positions_once, []
+
+        def once_wedged():
+            if not raised:
+                raised.append(True)
+                raise OSError("Write timeout")
+            return real()
+
+        arm.node._read_positions_once = once_wedged
+        self.assertIsNotNone(arm.read_positions())
+        self.assertEqual(raised, [True])
 
     def test_a_port_error_at_the_start_read_is_a_dropped_reply(self):
         """pyserial's write timeout (an ``OSError``) on the start reading is read again like a missing reply."""
@@ -559,6 +606,7 @@ class AStallNeverMakesAJump(unittest.TestCase):
 
         glide = arm.glide_to(STRETCHED_RAD, 2.5, on_tick=on_tick)
         self.assertTrue(glide.ok, glide.message)
+        self.assertEqual(arm.node._traj_points, [], "the glide returns with its leg off the rail after any stall")
         goals = _goal_ticks(sim, 3)
         self.assertAlmostEqual((goals[-1] - 2048) * TICK_RAD, STRETCHED_RAD[2], delta=0.002, msg="it got there")
         return max(abs(b - a) for a, b in zip(goals, goals[1:]))
@@ -566,7 +614,7 @@ class AStallNeverMakesAJump(unittest.TestCase):
     def test_a_stall_mid_glide(self):
         calm = self._largest_step(0.0)
         self.assertLess(calm, 40)
-        for stall_s in (1.0, 2.0):
+        for stall_s in (0.1, 1.0, 2.0):     # five periods (past the two a coarse clock may show), 1 s, 2 s
             with self.subTest(stall_s=stall_s):
                 self.assertLessEqual(self._largest_step(stall_s), calm + 1)
 

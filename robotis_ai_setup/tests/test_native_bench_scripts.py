@@ -581,16 +581,18 @@ class HoldSession:
     that drain hands out (lines typed meanwhile); ``end_refused`` refuses the glide back
     to HOME after a hold away from it. An answer (in order, or ``by_prompt``: the first prompt starting with a key
     takes its value instead) that is an exception class is raised, a function is called with the simulator and
-    returns the line. ``sim_kw`` goes to the simulated V1 (``goal_write_auto_torque``, ``torque``). A question asked
-    while the loop runs (``ask_while``) is answered after ``wait_polls`` loop periods (the operator reading the meter),
-    ``poll_events`` mapping a period's number to ``f(sim)``. The session is not left: ``leave()`` is ``main``'s
-    ``with`` block ending. Each has its own clock and records folder."""
+    returns the line. ``sim_kw`` goes to the simulated V1 (``goal_write_auto_torque``, ``torque``), ``present`` is
+    where it lies (ticks; the upright HOME by default). A question asked while the loop runs (``ask_while``) is
+    answered after ``wait_polls`` loop periods (the operator reading the meter), ``poll_events`` mapping a period's
+    number to ``f(sim)``. The session is not left: ``leave()`` is ``main``'s ``with`` block ending. Each has its own
+    clock and records folder."""
 
     def __init__(self, case, pose, payload_g, *, hold_s=2.0, part="hold", events=None, end_refused=False,
-                 answers=(), out=None, by_prompt=None, sim_kw=None, wait_polls=0, poll_events=None):
+                 answers=(), out=None, by_prompt=None, sim_kw=None, wait_polls=0, poll_events=None,
+                 present=(2048, 2465, 3011, 2635, 2048, 2635)):                    # the upright HOME
         self.case = case
         case.clock = fs.SimClock()
-        self.sim = case.sim_arm(present=(2048, 2465, 3011, 2635, 2048, 2635), **(sim_kw or {}))   # the upright HOME
+        self.sim = case.sim_arm(present=present, **(sim_kw or {}))
         self.arm = case.arm(self.sim, tower_kit=True)
         self.records = tempfile.mkdtemp(prefix="bench_hold_")
         case.addCleanup(shutil.rmtree, self.records, True)
@@ -1045,24 +1047,27 @@ class HoldEndsWhereTheArmIs(_Session):
 
     def test_ctrl_c_during_the_glide_to_the_pose(self):
         """A glide under way is away from HOME (owner Q3): Ctrl+C there leaves the arm energised where the glide
-        stopped, and the rail is emptied, so nothing ever resumes the leg."""
-        session = self._away()
-        real = session.arm.glide_to
+        stopped, and the rail is emptied, so nothing ever resumes the leg. Also in its first periods, while the arm
+        still reads within the driver's arrival tolerance of HOME: a glide that started is no HOME (mutant V8)."""
+        for at in (2, 40):
+            with self.subTest(period=at):
+                session = self._away()
+                real = session.arm.glide_to
 
-        def glide_to(target, duration_s, on_tick=None):
-            def tick(a, k, t_s):
-                if on_tick is not None:
-                    on_tick(a, k, t_s)
-                if k == 40:
-                    raise KeyboardInterrupt
-            return real(target, duration_s, tick)
+                def glide_to(target, duration_s, on_tick=None, at=at):
+                    def tick(a, k, t_s):
+                        if on_tick is not None:
+                            on_tick(a, k, t_s)
+                        if k == at:
+                            raise KeyboardInterrupt
+                    return real(target, duration_s, tick)
 
-        session.arm.glide_to = glide_to
-        with self.assertRaises(KeyboardInterrupt):
-            session.run()
-        self.assertEqual(session.arm.node._traj_points, [], "the leg is off the rail")
-        _left_energised(self, session, "Ctrl+C away from HOME")
-        self.assertEqual([session.sim.torque(sid) for sid in SIX], [1] * 6)
+                session.arm.glide_to = glide_to
+                with self.assertRaises(KeyboardInterrupt):
+                    session.run()
+                self.assertEqual(session.arm.node._traj_points, [], "the leg is off the rail")
+                _left_energised(self, session, "Ctrl+C away from HOME")
+                self.assertEqual([session.sim.torque(sid) for sid in SIX], [1] * 6)
 
     def test_a_torque_off_that_fails_after_a_refused_start_never_says_limp(self):
         """The HOME glide refused and the torque-off after it failing: the operator is never told the arm is limp; the
@@ -1142,6 +1147,17 @@ class HoldEndsWhereTheArmIs(_Session):
         self.assertEqual(len(asks), 3)
         self.assertTrue(all(kinds[i - 1] == "flush" for i in asks[1:]), kinds)
         self.assertNotEqual(kinds[asks[0] - 1] if asks[0] else None, "flush", "the first: no lines yet")
+
+    def test_an_arm_an_earlier_run_left_energised_and_refused_its_home_glide(self):
+        """The 12 V stayed on after an earlier run left the arm energised where the driver's floor check refuses the
+        HOME glide: this run's torque-on and its refusal end without a torque-off (the arm did not lie limp, so a
+        torque-off would drop it), left to the 12 V switch (mutant R4)."""
+        floor = tuple(2048 + int(round(v / fs.TICK_RAD)) for v in (0.039, 3.023, 0.019, -1.356, 0.554, 0.90))
+        session = HoldSession(self, ("home", bench_arm.HOME_ARM_RAD), 0.0, sim_kw={"torque": True}, present=floor)
+        self.assertEqual(session.run(), "fail")
+        doc = _left_energised(self, session, "refused away from HOME")
+        self.assertTrue(doc["summary"]["energised_at_start"])
+        self.assertEqual([session.sim.torque(sid) for sid in SIX], [1] * 6)
 
     def test_an_arm_an_earlier_run_left_energised_is_never_dropped(self):
         """The 12 V stayed on after an earlier run left the arm energised: a pose refused before anything is sent,
@@ -1258,6 +1274,23 @@ class ServoResetSeenLive(_Session):
         doc = _left_energised(self, session, "servo reset", said="A SERVO RESET (")
         self.assertIn("servo 2 reads Torque_Enable 0", doc["summary"]["end_glide"]["message"])
         self.assertIn("servo 2 reads Torque_Enable 0", doc["summary"]["reset"])
+
+    def test_nothing_glides_after_a_reset_even_once_the_servo_reads_powered(self):
+        """A reset latched in the hold stays the end of motion: when the servo reads Torque_Enable 1 again before
+        ``Hold done`` is answered (energised by something else), nothing glides back all the same; a new run
+        energises it through the driver's torque-on."""
+        mark = {}
+
+        def powered_again(sim):
+            sim.servo(3).reg[40] = 1
+            mark["packets"] = len(sim.packets)
+            return ""
+
+        session = HoldSession(self, ("stretched", rg.STRETCHED_ARM_RAD), 50.0, hold_s=4.0,
+                              events={100: lambda sim: sim.brown_out([3])}, by_prompt={"Hold done": powered_again})
+        self.assertEqual(session.run(), "fail")
+        self.assertEqual(_writes_after(session.sim, mark["packets"]), [])
+        _left_energised(self, session, "servo reset", said="A SERVO RESET (")
 
     def test_a_reset_during_the_glide_to_the_pose_stops_it(self):
         mark = {}
@@ -1581,6 +1614,70 @@ class RoundTwo(_Session):
         doc = _left_energised(self, session, "refused away from HOME")
         self.assertIn("stopped", doc["summary"]["refused"])
 
+    def test_a_driver_stop_in_the_glide_to_the_pose_is_no_arrival(self):
+        """RVQ-4 from HOME: the glide to the pose stops part-way. The arm is away (it left HOME), whatever a reading
+        can or cannot say at the end (mutant S5)."""
+        session = HoldSession(self, ("stretched", rg.STRETCHED_ARM_RAD), 100.0)
+        real = session.arm.glide_to
+
+        def glide_to(target, duration_s, on_tick=None):
+            def tick(a, k, t_s):
+                if k == 40:
+                    session.sim.set_silent(5)
+                if on_tick is not None:
+                    on_tick(a, k, t_s)
+            return real(target, duration_s, tick)
+
+        session.arm.glide_to = glide_to
+        self.assertEqual(session.run(), "fail")
+        doc = _left_energised(self, session, "refused away from HOME")
+        self.assertIn("stopped", doc["summary"]["refused"])
+
+    def test_a_glide_whose_arm_does_not_read_at_its_goal_is_no_arrival(self):
+        """RVQ-4: the glide to the pose wrote its leg to the end, but the arm does not read there (a joint that did
+        not follow: here joint 2 stands 0.5 rad short). That glide did not arrive: no hold, the arm left to the 12 V
+        switch (mutant S6)."""
+        session = HoldSession(self, ("stretched", rg.STRETCHED_ARM_RAD), 100.0)
+        real = session.arm.glide_to
+
+        def glide_to(target, duration_s, on_tick=None):
+            glide = real(target, duration_s, on_tick)
+            session.sim.place(2, session.sim.present(2) - int(round(0.5 / fs.TICK_RAD)))
+            return glide
+
+        session.arm.glide_to = glide_to
+        self.assertEqual(session.run(), "fail")
+        self.assertEqual(session.of("held"), [])
+        doc = _left_energised(self, session, "refused away from HOME")
+        self.assertIn("does not read at its goal", doc["summary"]["refused"])
+
+    def test_a_stop_in_the_falls_ends_them(self):
+        """A fall's glide to its start stops part-way (the driver's bus fault): the arm is energised away from HOME,
+        so the falls end there; no later fall glides or asks (mutant R5)."""
+        session = HoldSession(self, ("home", bench_arm.HOME_ARM_RAD), 0.0, part="fall")
+        real, mark = session.arm.glide_to, {}
+
+        def glide_to(target, duration_s, on_tick=None):
+            def tick(a, k, t_s):
+                if k == 40:
+                    session.sim.set_silent(5)
+                if on_tick is not None:
+                    on_tick(a, k, t_s)
+            glide = real(target, duration_s, tick)
+            mark["packets"] = len(session.sim.packets)
+            return glide
+
+        session.arm.glide_to = glide_to
+        self.assertEqual(session.run(), "no_bar")
+        session.leave()
+        self.assertEqual(_writes_after(session.sim, mark["packets"]), [], "nothing written once the glide stopped")
+        self.assertIn(rg.LEFT_AWAY_FROM_HOME, session.out)
+        self.assertEqual(len([e for e in session.of("ask") if e[0].startswith("far_reach")]), 0)
+        doc = session.record()
+        self.assertEqual(doc["summary"]["left_energised"], "energised away from HOME at the end")
+        self.assertEqual(sorted(doc["summary"]["fall"]), ["home", "observation"])
+        self.assertIn("stopped", doc["summary"]["fall"]["observation"]["refused"])
+
     def test_a_hold_that_sags_away_from_home_never_ends_as_at_home(self):
         """RVQ-4: at the end, "at HOME" is a fresh reading within the driver's own arrival tolerance, never the
         belief that a glide once got there: joint 3 slips 0.5 rad during a HOME hold, so the end leaves the arm to
@@ -1646,8 +1743,9 @@ class RoundTwo(_Session):
                                       events={100: cut, 120: _interrupt})
                 with self.assertRaises(KeyboardInterrupt):
                     session.run()
+                self.assertIn(said, session.out, "the end's own line")
                 session.leave()
-                self.assertIn(said, session.out + session.err)
+                self.assertIn(said if silent == SIX else bench_arm.LEFT_ENERGISED, session.err, "the way out's")
                 if silent == SIX:
                     self.assertNotIn("ENERGISED", session.out + session.err)
                 self.assertEqual([w for w in _torque_writes(session.sim) if w[1] == 0], [])
@@ -2119,31 +2217,42 @@ class TheOperatorLines(unittest.TestCase):
         writer = os.fdopen(write_fd, "w", encoding="utf-8")
         printed = io.StringIO()
         lines = bench_arm.OperatorLines(stream=stream, out=printed)
+        written = threading.Lock()
+
+        def write(text):
+            with written:
+                if not writer.closed:
+                    writer.write(text)
+                    writer.flush()
+
+        # Never polled, the answer would never come: a line of its own ends the question after WAIT_S instead.
+        fallback = threading.Timer(WAIT_S, write, ("never polled\n",))
         try:
-            writer.write("plug\n")
-            writer.flush()
+            write("plug\n")
             self.wait_until(lambda: lines._lines, "the reader thread to queue the first line")
             polls = []
-            deadline = time.monotonic() + WAIT_S
 
             def poll():
                 polls.append(printed.getvalue())
                 if len(polls) == 3:
-                    writer.write("1.4\n")
-                    writer.flush()
-                self.assertLess(time.monotonic(), deadline, "the answer never arrived")
+                    write("1.4\n")
                 time.sleep(0.005)
 
+            fallback.start()
             self.assertEqual(lines.ask_while("Hold done? ", poll), "1.4")
+            fallback.cancel()
             self.assertGreaterEqual(len(polls), 3)
             self.assertEqual(polls[0], "Hold done? ", "polled only once the prompt was out")
             self.assertEqual([text for _t, text in lines.drain()], ["plug"])
-            writer.close()
+            with written:
+                writer.close()
             with self.assertRaises(EOFError):
                 lines.ask_while("Still there? ", lambda: time.sleep(0.005))
         finally:
-            if not writer.closed:
-                writer.close()
+            fallback.cancel()
+            with written:
+                if not writer.closed:
+                    writer.close()
 
     def type_ahead_then_ask(self, **options):
         read_fd, write_fd = os.pipe()

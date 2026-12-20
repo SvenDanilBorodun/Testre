@@ -213,13 +213,18 @@ liegen in `classroom_kit/`:
 | `scene_mat_omx.pdf` | Szenen-Matte OMX, Seite = Blatt 380 × 660 mm | `python3 tools/generate_scene_mat.py --arm omx` |
 | `calibration_target_v1.pdf` | Etikett des Kalibrier-Ziels V1 (80 × 80 mm, Tags 500–508), A4 | `python3 tools/generate_calibration_target.py --arm v1` |
 | `calibration_target_omx.pdf` | Etikett des Kalibrier-Ziels OMX (80 × 80 mm, Tags 520–528), A4 | `python3 tools/generate_calibration_target.py --arm omx` |
-| `fixture_tags.pdf` | Turm-Marker 480 und 481 (je 35 × 35 mm, Maß der Taschen im Turm-Fuß), A4 | `python3 tools/generate_calibration_target.py --fixture-tags` |
+| `fixture_tags.pdf` | Turm-Marker 480 und 481 (je 35 × 35 mm, Maß der 35,00-mm-Taschen in der Grundplatte), A4 | `python3 tools/generate_calibration_target.py --fixture-tags` |
 | `sicherheit_im_unterricht.pdf` | Aushang „Sicherheit an der Roboterstation“, A3 hoch, Schriften eingebettet | `python3 tools/generate_safety_page.py` |
 
 Jedes Blatt außer dem Aushang nennt die Kit-Kennung `tower_v1` und die ersten
 8 Zeichen der Prüfsumme des Vertrags. Ändert sich der Vertrag (zum Beispiel,
 wenn der gemessene OMX-Fingerspitzen-Versatz eingetragen wird), diese fünf
-Dateien neu erzeugen; den Aushang, wenn sich die Regeln ändern.
+Dateien neu erzeugen; den Aushang, wenn sich die Regeln ändern. **Ab Version
+2.41.14** (Turm auf der echten Linse: die Marker 480/481 an ihren neuen Plätzen,
+die echte Linse, der größere Bildausschnitt, die näheren Marker 404–406 der
+V1-Matte) gelten nur noch Blätter mit der Prüfsumme von 2.41.14; ältere Blätter
+nicht mehr verwenden. Die Druckerei bekommt die Dateien erst mit der
+freigegebenen Version (die Prüfsumme auf Papier ist dann endgültig).
 
 Nicht für die Druckerei: die **Kamera-Tafel** `kamera_tafel.pdf` (A4 quer,
 6 × 4 Marker 540–563 zu 30 mm, eine Tafel für beide Arme; erzeugt mit
@@ -251,10 +256,12 @@ bis dahin nur noch wachsen.
 passenden Arms und ein Satz Turm-Marker):
 
 > Druck der beiliegenden PDF-Dateien im Maßstab 100 % auf mattes
-> Etikettenmaterial (nicht glänzend), etwa 0,3 mm dick (die Taschen im
-> Turm-Fuß sind 0,3 mm tief). Entlang der gedruckten Schnittlinien
+> Etikettenmaterial (nicht glänzend), etwa 0,3 mm dick (die Taschen in der
+> Grundplatte sind 0,3 mm tief). Entlang der gedruckten Schnittlinien
 > ausschneiden. Die beiden 100-mm-Marken je Blatt mit dem Lineal nachmessen:
-> je 100 mm ± 0,3 mm.
+> je 100 mm ± 0,3 mm. Bei den Turm-Markern 480 und 481 sitzt das schwarze
+> Quadrat auf 0,5 mm genau in der Mitte des Etiketts (nachmessen: der weiße
+> Rand ist auf allen vier Seiten gleich breit, ± 0,5 mm).
 
 **Bestelltext für die Druckerei – Aushang** (je Kit einer pro Station):
 
@@ -265,4 +272,16 @@ passenden Arms und ein Satz Turm-Marker):
 Beim Zusammenbau: das Ziel-Etikett so auf die Platte kleben, dass die Kante mit
 dem kurzen Balken zur Klammer zeigt; die Turm-Marker so in ihre Taschen kleben,
 dass der kurze Balken nach vorn zeigt (in die Blickrichtung des Roboters, zur
-Matte) – Marker 481 in die Tasche näher am Turm-Profil.
+Matte) – ab Version 2.41.14 Marker 481 in die Tasche näher am Roboter, 480 in
+die Tasche näher am Turm-Profil (vor 2.41.14 war es umgekehrt).
+
+**Jede Turm-Kamera vor der Auslieferung vermessen** (ab Version 2.41.14): scharf
+stellen, das Objektiv sichern (Markierung) und mit einer Kamera-Tafel aus der
+Druckerei vermessen. Ausgeliefert wird eine Kamera nur, wenn ihre Linse im
+Bereich `LENS_BAND` des Vertrags liegt, beide Turm-Marker mindestens 60
+Bildpunkte vom Bildrand entfernt sind und der Arbeitsbereich beider Arme (bis
+Würfelhöhe) mindestens 30 Bildpunkte innerhalb des gespeicherten
+Bildausschnitts liegt. Kamera, Kit-Nummer, die sechs Linsenwerte und der
+Messfehler kommen ins Kit-Protokoll. Die Regeln für Grundplatte, Sockel,
+Muttern und Schrauben stehen in `docs/TURM-KIT-AUFBAU.md` („Herstellung des
+Kits“).

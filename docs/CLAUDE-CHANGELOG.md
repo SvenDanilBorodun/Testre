@@ -6,6 +6,10 @@ For future sessions: do not stack new dated release narratives into `CLAUDE.md` 
 
 ## Dated stories (post-rewrite, newest-first)
 
+### 2026-12-20, release 2.41.13 (maintenance, `release/2.41`): the runbook's dispatch ref is a branch; the 2.41.13 entry, the W5 entry and the two loose host limits say what is true (VERIFY-RV2-REL, the limits audit)
+
+- **What.** RV2-REL-1: „Before every tag: prove the installer builds" says the dispatch's ref is a branch, never a tag (a tag ref overwrites that release's live installer). RV2-REL-2: the 2.41.13 entry's W6 note (each Pi updates from the 2.41.12 page, which has no warning, and the update drops the arm: outside lessons, rest the arm first). RV2-REL-3: the OPEN W5 entry states the owner's „B" (three green runs, else the old one-job W5 and the split in the next 2.41.x). The 2.41.13 entry lists fix round 3 and what it owes on hardware. The limits audit's two loose limits (the recording disk floors reading the virtual disk, no host-RAM floor) are named with their triggers (the owner decided not to add checks now). Docs only.
+
 ### 2026-12-20, release 2.41.13 (maintenance, `release/2.41`): W5's step pins hold a step's content, the action commits agree with the other workflows (port of `main`'s P19b fix round 3)
 
 - **What.** RV2C-3: `test_ci_installer_split.py::STEP_PINS` hashed each step with its action's commit, so a repository-wide action bump turned the pin red although no step changed; `_pin` now reduces `uses` to the action's name and the commit is held by agreement with every other workflow of this branch (its own pins: checkout v6.0.2, setup-python v6.2.0, upload-artifact v7.0.1, download-artifact v8.0.1, softprops v3.0.0). Red first: 8 failures; green after the re-pin of those 8 steps. RV2-REL-4: `installer-build.yml`'s header no longer cites a `docs/decisions` file this branch lacks. RV2-REL-5: CLAUDE.md's `.github/` row counts 9 deploy/build workflows beside `ci.yml` (10 files in all). `main`'s „;.“ (RV2M-6) is not on this branch.

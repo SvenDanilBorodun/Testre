@@ -44,8 +44,8 @@
     "8143e507d1012fde",
     "2343984e519edc7e",
     "edc588744f817afd",
-    "3386d2ee6957669a",
-    "8fe10c26f3b1743b",
+    "26c3391bf00849f9",
+    "559218d92406e162",
     "a4262198a78865dc",
     "1e77c43a0b18fb7b",
     "e3b0c44298fc1c14",
@@ -876,11 +876,14 @@
     "physical_ai_tools/physical_ai_manager/scripts/write-third-party-licenses.mjs",
     ".github/scripts/third_party_python_notices.py",
     "physical_ai_tools/physical_ai_manager/public/fonts/**",
+    "tools/fonts/**",
     "native/protocol/vectors/gen_guard_vectors.py",
     "native/protocol/vectors/gen_kernel_vectors.py",
     "robotis_ai_setup/tests/test_third_party_notices.py"
    ],
-   "mentions": [],
+   "mentions": [
+    "robotis_ai_setup/tests/test_licence_headers.py"
+   ],
    "lines": [
     "e3b0c44298fc1c14",
     "021e8cc1e26174c3",
@@ -903,7 +906,7 @@
     "4c61088a62387761",
     "e3b0c44298fc1c14",
     "5fe3937967cafd66",
-    "455d270fc2c7fc15",
+    "a06c74b4c5872ff9",
     "e3b0c44298fc1c14"
    ]
   },

@@ -5,6 +5,7 @@ status: accepted
 decided-by: owner
 title: The classroom safety rules are a printable one-page poster at every robot station
 amends: D-20261215-kits-ship-measure-later
+amended-by: D-20261220-safety-poster-print-shop-a3
 ---
 
 # The classroom safety rules are a printable one-page poster at every robot station

@@ -22,8 +22,9 @@ Opt-in evidence, never collected by CI. It reads only outputs::
 * **The lean** (P-3): (``LENS_FOLLOW_MAX_M`` + the mat check's worst lens error across the axis) / cos 18.8°, rounded
   up to 0.5 mm.
 
-A constant whose proven value is BELOW today's is kept (a safety allowance only grows without the owner; the smaller
-value is reported for the sign-off).
+"Old" is release 2.41.12's contract (``proof_lib.contract('r6')``, whatever this tree holds). A constant whose proven
+value is BELOW the old one keeps the old one (a safety allowance only grows without the owner; the smaller value is
+reported for the sign-off).
 """
 
 from __future__ import annotations
@@ -78,8 +79,11 @@ def main(argv=None):
     cal, unc = per_arm(_load(args.sample))
     hcal, hunc = per_arm(_load(args.holdout)) if args.holdout else ({}, {})
     scal, sunc = per_arm(_load(args.stress)) if args.stress else ({}, {})
-    old_srv, old_unc = dict(sf.TOWER_RESIDUAL_SERVER_M), dict(sf.TOWER_RESIDUAL_UNCALIBRATED_M)
-    old_kappa = dict(sf.TOWER_DROOP_KAPPA)
+    with L.contract('r6', open_lens_band=False):
+        old_srv, old_unc = dict(sf.TOWER_RESIDUAL_SERVER_M), dict(sf.TOWER_RESIDUAL_UNCALIBRATED_M)
+        old_kappa, old_lean = dict(sf.TOWER_DROOP_KAPPA), float(sf.TOWER_LEAN_AT_LENS_M)
+    tree = dict(server=dict(sf.TOWER_RESIDUAL_SERVER_M), uncalibrated=dict(sf.TOWER_RESIDUAL_UNCALIBRATED_M),
+                kappa=dict(sf.TOWER_DROOP_KAPPA), lean=sf.TOWER_LEAN_AT_LENS_M, driver=sf.TOWER_RESIDUAL_DRIVER_M)
     res = {}
     for kind in ('v1', 'omx'):
         cmax = max(max(r['res_a_mm'][g] for g in GROUPS) for r in cal[kind])
@@ -120,9 +124,9 @@ def main(argv=None):
                            holdout=[os.path.basename(p) for p in args.holdout],
                            stress=[os.path.basename(p) for p in args.stress], lean=os.path.basename(args.lean)),
                residuals_kappa=res,
-               lean=dict(mat_check_err_across_worst_mm=worst, old_mm=sf.TOWER_LEAN_AT_LENS_M * 1000,
-                         proven_mm=proven_lean, new_mm=max(proven_lean, sf.TOWER_LEAN_AT_LENS_M * 1000)),
-               driver_twin_mm=res['v1']['uncalibrated']['new_mm'])
+               lean=dict(mat_check_err_across_worst_mm=worst, old_mm=old_lean * 1000,
+                         proven_mm=proven_lean, new_mm=max(proven_lean, old_lean * 1000)),
+               driver_twin_mm=res['v1']['uncalibrated']['new_mm'], this_tree_holds=tree)
     L.OUT.mkdir(exist_ok=True)
     path = L.OUT / f'{args.tag}.json'
     path.write_text(json.dumps(out, indent=1) + '\n', encoding='utf-8')

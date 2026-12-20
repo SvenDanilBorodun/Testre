@@ -800,7 +800,7 @@
    ]
   },
   "TOWER_DROOP_KAPPA": {
-   "omx": 1.8,
+   "omx": 2.0,
    "v1": 2.6
   },
   "TOWER_DROOP_TAU_AC_NM": {
@@ -1089,14 +1089,14 @@
     ]
    ]
   ],
-  "TOWER_RESIDUAL_DRIVER_M": 0.026,
+  "TOWER_RESIDUAL_DRIVER_M": 0.029,
   "TOWER_RESIDUAL_SERVER_M": {
-   "omx": 0.01,
-   "v1": 0.013
+   "omx": 0.0115,
+   "v1": 0.0145
   },
   "TOWER_RESIDUAL_UNCALIBRATED_M": {
-   "omx": 0.0195,
-   "v1": 0.026
+   "omx": 0.0235,
+   "v1": 0.029
   },
   "TOWER_SAMPLE_M": 0.0015,
   "TOWER_T1_PARTS": [
@@ -1115,6 +1115,6 @@
   ],
   "TOWER_TOP_ROTATION_M": 0.0026
  },
- "contract_hash": "dd74acee2868abbf2d5c2a55b1d94d561056138712620f138df3faad7bb42d24",
+ "contract_hash": "533f01adf98e22d6b179a2a3a0e25b4cc2b5bf8392d08a69dfde2c9349dc8918",
  "source": "physical_ai_tools/physical_ai_server/physical_ai_server/workflow/scene_fixture.py (rendered by tools/export_scene_fixture.py; never edit by hand)"
 }

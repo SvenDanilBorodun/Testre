@@ -11,8 +11,8 @@ WHAT IT IS. The block between the two marker lines below is the spec's
 contract block BYTE FOR BYTE (its sha256 is pinned by
 ``test/test_scene_fixture.py``; revision 6 of the spec restored revision 4's
 block, decision D77; decision D84 then moved the V1's arm-check pose AC12;
-revision 7: D2's tags, the measured lens, D4's window, P3's block and P9's
-far V1 mat tags (2.41.13)).
+revision 7: D2's tags, the measured lens, D4's window, P3's block, P9's
+far V1 mat tags and the re-derived guard constants (2.41.13)).
 It places the tower, the lens, the mats, the fixture tags and the clip-on
 target in the fixture frame F (origin on the joint-1 axis at the table
 surface, x forward, y left, z up), and carries the tower guard's allowance
@@ -74,16 +74,16 @@ TOWER_OBB_F = (
     ("lens", (-0.10030, 0.10012, 0.57595), ((-0.361047, -0.882677, 0.300877), (-0.932548, 0.341738, -0.116488), (0.000000, -0.322639, -0.946522)), (0.00850, 0.00850, 0.00550)),   # revision 4: a Ø16 barrel + 0.5 mm (CAD v3 F7: its Ø16 dummy, which the focus collar clamps, poked 0.504 mm out of revision 3's Ø14 + 0.5 box)
     ("bridge", (-0.11845, 0.11845, 0.59500), ((0.707107, 0.707107, 0.000000), (-0.707107, 0.707107, 0.000000), (0.000000, 0.000000, 1.000000)), (0.01609, 0.01500, 0.01500)),
 )
-TOWER_LEAN_AT_LENS_M = 0.0175     # undetected rigid lean at the lens (LENS_FOLLOW_MAX_M + the 6.6 mm solve error, / cos 18.8 deg)
+TOWER_LEAN_AT_LENS_M = 0.0175     # undetected rigid lean at the lens (LENS_FOLLOW_MAX_M + the mat check's lens solve error across the axis, / cos 18.8 deg; r7 p3: 6.24 mm over 7 200 kits -> 17.15, kept 17.5; revision 2: 6.6 mm)
 TOWER_AXIS_M = 0.0012             # column axis +-1.0 mm (41 H3) + the screws' 0.2 mm pull
 TOWER_BUILD_M = 0.0005            # printed-part tolerance
 TOWER_TOP_ROTATION_M = 0.0026     # block, head, lens, bridge turned within the 3 deg orientation gate
 TOWER_SAMPLE_M = 0.0015           # half of the <= 3 mm travel per sample (the dense count)
-TOWER_RESIDUAL_SERVER_M = {"v1": 0.0130, "omx": 0.0100}   # calibrated arm vs the tower placed by its tags 480/481 (D65): max over every guard-box corner and every accepted kit of every Monte Carlo cell (r6 p01: 12.25 / 9.35 mm)
-TOWER_RESIDUAL_UNCALIBRATED_M = {"v1": 0.0260, "omx": 0.0195}   # nominal kinematics vs the tower at its contract place: before a kit's first arm check, and the V1 driver (r6 p04: 25.4 / 19.1 mm over the design cells); re-sized only by RG-T1R (42)
-TOWER_RESIDUAL_DRIVER_M = 0.0260  # = TOWER_RESIDUAL_UNCALIBRATED_M["v1"]: WP-T1's literal twin (equal by test)
+TOWER_RESIDUAL_SERVER_M = {"v1": 0.0145, "omx": 0.0115}   # calibrated arm vs the tower placed by its tags 480/481 (D65): max over every guard-box corner and every accepted kit of every Monte Carlo cell, rounded up to 0.5 mm above it (r7 p2: 14.00 / 10.98 mm with the real lens, the base re-mounted (P2) and the labels' registration (R33); r6 p01: 12.25 / 9.35 mm)
+TOWER_RESIDUAL_UNCALIBRATED_M = {"v1": 0.0290, "omx": 0.0235}   # nominal kinematics vs the tower at its contract place: before a kit's first arm check, and the V1 driver (r7 p2: 28.29 / 22.57 mm over the design cells, 1 500 kits per arm; r6 p04: 25.4 / 19.1 mm over 750); re-sized only by RG-T1R (42)
+TOWER_RESIDUAL_DRIVER_M = 0.0290  # = TOWER_RESIDUAL_UNCALIBRATED_M["v1"]: WP-T1's literal twin (equal by test)
 TOWER_DROOP_DESIGN_ENV_RAD = {"v1": (0.027, 0.025, 0.010), "omx": (0.061, 0.045, 0.017)}   # joints 2..4: the envelope the arm check measures on the worst kit of the design prior; used until the kit's own (r6 p01)
-TOWER_DROOP_KAPPA = {"v1": 2.6, "omx": 1.8}   # the droop bound's factor: max over every accepted kit of every cell of true sag displacement / bound (r6 p01: 2.49 / 1.71)
+TOWER_DROOP_KAPPA = {"v1": 2.6, "omx": 2.0}   # the droop bound's factor: max over every accepted kit of every cell of true sag displacement / bound, + 0.05 rounded up to 0.1 (r7 p2: 2.47 / 1.92; r6 p01: 2.49 / 1.71)
 TOWER_DROOP_TAU_AC_NM = {"v1": (1.2732, 0.9747, 0.1169), "omx": (0.5241, 0.3509, 0.0518)}   # joints 2..4: largest |gravity torque| over the pinned arm-check poses, 45 g target at target_mount_ee, nominal link masses (r6 p06)
 TOWER_FIT_MAX_M = 0.0010          # RMS of the fixture-tag fit (8 corners) above which the tags are not where the tower carries them
 TOWER_TOP_PARTS = ("block", "head", "lens", "bridge")

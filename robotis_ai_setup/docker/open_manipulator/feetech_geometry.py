@@ -288,7 +288,7 @@ TOWER_AXIS_M = 0.0012              # column axis
 TOWER_BUILD_M = 0.0005             # printed-part tolerance
 TOWER_TOP_ROTATION_M = 0.0026      # block, head, lens, bridge turned within the orientation gate
 TOWER_SAMPLE_M = 0.0015            # half of the <= 3 mm travel per sample (the dense count)
-TOWER_RESIDUAL_DRIVER_M = 0.0260   # nominal kinematics vs the tower at its contract place (the uncalibrated V1)
+TOWER_RESIDUAL_DRIVER_M = 0.0290   # nominal kinematics vs the tower at its contract place (the uncalibrated V1)
 TOWER_TOP_PARTS = ("block", "head", "lens", "bridge")
 TOWER_T1_PARTS = ("block", "head", "lens", "bridge", "column", "socket")
 # the V1's entries of the contract's per-arm droop tables (joints 2..4) and its link masses

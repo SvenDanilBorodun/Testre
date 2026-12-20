@@ -1,0 +1,139 @@
+{
+ "commit": "01b1eaa0e7a424b7caacc164360cb650b53ce93b",
+ "dirty_tree": true,
+ "python": "3.12.16",
+ "numpy": "1.26.4",
+ "tool": "run_p2_constants.py",
+ "contract_hash": "533f01adf98e22d6b179a2a3a0e25b4cc2b5bf8392d08a69dfde2c9349dc8918",
+ "inputs": {
+  "sample": [
+   "p2_pp_s01_kits.json"
+  ],
+  "holdout": [
+   "p2_pp_s23_kits.json"
+  ],
+  "stress": [
+   "p2_bu_s01_kits.json"
+  ],
+  "lean": "p3_lean_pp.json"
+ },
+ "residuals_kappa": {
+  "v1": {
+   "calibrated": {
+    "sample_kits": 2928,
+    "sample_max_mm": 13.997,
+    "old_mm": 13.0,
+    "proven_mm": 14.5,
+    "new_mm": 14.5,
+    "res_w_sample_max_mm": 23.751,
+    "holdout_vs_old": {
+     "arms": 2908,
+     "exceed": 21,
+     "one_in": 138
+    },
+    "holdout_vs_new": {
+     "arms": 2908,
+     "exceed": 2,
+     "one_in": 1454
+    },
+    "stress_max_mm": 17.91
+   },
+   "uncalibrated": {
+    "sample_kits": 1500,
+    "sample_max_mm": 28.292,
+    "old_mm": 26.0,
+    "proven_mm": 29.0,
+    "new_mm": 29.0,
+    "holdout_vs_old": {
+     "arms": 1500,
+     "exceed": 6,
+     "one_in": 250
+    },
+    "holdout_vs_new": {
+     "arms": 1500,
+     "exceed": 0,
+     "one_in": null
+    },
+    "stress_max_mm": 28.292
+   },
+   "kappa": {
+    "gabs_ratio_max": 2.471,
+    "old": 2.6,
+    "proven": 2.6,
+    "new": 2.6,
+    "product_ratio_max": 3.379,
+    "excess_over_delta_kappa_mm": 0.13
+   }
+  },
+  "omx": {
+   "calibrated": {
+    "sample_kits": 2717,
+    "sample_max_mm": 10.983,
+    "old_mm": 10.0,
+    "proven_mm": 11.5,
+    "new_mm": 11.5,
+    "res_w_sample_max_mm": 16.981,
+    "holdout_vs_old": {
+     "arms": 2764,
+     "exceed": 4,
+     "one_in": 691
+    },
+    "holdout_vs_new": {
+     "arms": 2764,
+     "exceed": 0,
+     "one_in": null
+    },
+    "stress_max_mm": 9.812
+   },
+   "uncalibrated": {
+    "sample_kits": 1500,
+    "sample_max_mm": 22.573,
+    "old_mm": 19.5,
+    "proven_mm": 23.5,
+    "new_mm": 23.5,
+    "holdout_vs_old": {
+     "arms": 1500,
+     "exceed": 7,
+     "one_in": 214
+    },
+    "holdout_vs_new": {
+     "arms": 1500,
+     "exceed": 0,
+     "one_in": null
+    },
+    "stress_max_mm": 22.573
+   },
+   "kappa": {
+    "gabs_ratio_max": 1.923,
+    "old": 1.8,
+    "proven": 2.0,
+    "new": 2.0,
+    "product_ratio_max": 2.233,
+    "excess_over_delta_kappa_mm": 0.079
+   }
+  }
+ },
+ "lean": {
+  "mat_check_err_across_worst_mm": 6.239,
+  "old_mm": 17.5,
+  "proven_mm": 17.5,
+  "new_mm": 17.5
+ },
+ "driver_twin_mm": 29.0,
+ "this_tree_holds": {
+  "server": {
+   "v1": 0.0145,
+   "omx": 0.0115
+  },
+  "uncalibrated": {
+   "v1": 0.029,
+   "omx": 0.0235
+  },
+  "kappa": {
+   "v1": 2.6,
+   "omx": 2.0
+  },
+  "lean": 0.0175,
+  "driver": 0.029
+ }
+}

@@ -17,10 +17,12 @@ This holds every workflow file in the repository root's ``.github/workflows/`` t
   text, comments and scripts included, so neither a job, a matrix value, an expression
   nor a reusable workflow's input can bring one back;
 * every job either calls a workflow of this directory or names its runner in a form
-  read here (a label, a list of labels, or ``${{ matrix.<key> }}`` over a literal
-  matrix), and every label it can run on is one of ``RUNNER_LABELS``. Any other form
-  (another expression, a runner group, a matrix built by an expression, a remote
-  reusable workflow) fails: a runner this cannot read never passes;
+  read here (a label, a list of labels, ``${{ matrix.<key> }}`` over a literal matrix, or
+  ``${{ inputs.<name> || '<label>' }}``, a called workflow's runner input with its pinned
+  fallback), and every label it can run on is one of ``RUNNER_LABELS``: the fallback, and
+  every literal label a caller passes for such an input. Any other form (another
+  expression, a runner group, a matrix built by an expression, a remote reusable
+  workflow) fails: a runner this cannot read never passes;
 * every label of ``RUNNER_LABELS`` is used, so the set stays exactly the decision.
 
 The one exception is ``CANARY``, the weekly canary on GitHub's NEWEST images (owner,
@@ -32,14 +34,20 @@ must never block a merge or a release and never write anything, so this also hol
   request, push or call: it is never a check anything waits for);
 * ``permissions`` exactly ``contents: read`` and no job permission, no environment, no
   credential, repository variable or release channel named anywhere, no action but a
-  checkout and a Python, no reusable call, no ``continue-on-error`` and no job ``if`` or
-  ``needs`` (a red leg stays red and no leg is skipped), and no ``needs.`` or ``inputs.``
-  reference anywhere (it has no job output and no input, so GitHub would read an empty
-  string and a step gated on it would skip without a sound);
-* each of its jobs is the job it watches (``MIRRORS``), step for step, up to exactly what
-  is left out (what uploads, publishes or decides legs), ``STAND_IN`` for the rootfs
-  artifact and the values a dispatch gives (``DISPATCHED``), so it cannot drift from what
-  it watches nor grow a step of its own.
+  checkout and a Python, no ``continue-on-error`` and no job ``if`` or ``needs`` (a red leg
+  stays red and no leg is skipped), and no ``needs.`` or ``inputs.`` reference anywhere (it
+  has no job output and no input, so GitHub would read an empty string and a step gated on
+  it would skip without a sound);
+* its one reusable call is exactly ``CANARY_CALL`` (owner Q8, 2026-12-15, E2E-22):
+  ``native-proof.yml`` itself on the moving counterparts of the labels its legs pin, with
+  its summaries left in the job log (``skip-upload``), and no secret. A called workflow
+  sees the canary's event, and native-proof's ``changes`` job runs every leg on a schedule
+  and on a dispatch, so no leg skips;
+* each of its other jobs is the job it watches (``MIRRORS``, ``release-installer.yml``'s two,
+  which no read-only caller may call: its installer job asks for ``contents: write``), step
+  for step, up to exactly what is left out (what uploads or publishes), ``STAND_IN`` for
+  the rootfs artifact and the values a dispatch gives (``DISPATCHED``), so it cannot drift
+  from what it watches nor grow a step of its own.
 
 GitHub runs only the workflows in the repository root's ``.github/workflows/``.
 ``open_manipulator/.github/workflows/`` and ``physical_ai_tools/.github/workflows/``
@@ -65,6 +73,8 @@ RUNNER_LABELS = frozenset({"ubuntu-26.04", "ubuntu-24.04-arm", "windows-2025"})
 # A label GitHub points at a newer image by itself.
 MOVING_LABEL = re.compile(r"\b(?:ubuntu|windows|macos)-latest\b", re.IGNORECASE)
 _MATRIX_VALUE = re.compile(r"^\$\{\{\s*matrix\.([A-Za-z_][\w-]*)\s*\}\}$")
+# A called workflow's runner input with its pinned fallback (a push or a dispatch gives no input).
+_INPUT_VALUE = re.compile(r"^\$\{\{\s*inputs\.([A-Za-z_][\w-]*)\s*\|\|\s*'([^'$]+)'\s*\}\}$")
 _LOCAL_WORKFLOW = re.compile(r"^\./\.github/workflows/[^/]+\.ya?ml$")
 
 # The weekly canary (owner, 2026-12-14): the one file that may name a moving label, and only these.
@@ -80,13 +90,18 @@ _CREDENTIAL = re.compile(r"\bsecrets\b|\bvars\.|github\.token|RELEASES_REPO", re
 # as an empty string and whatever it gates skips every week without a sound.
 _ABSENT_CONTEXT = re.compile(r"\bneeds\.|\binputs\.")
 # Job keys the canary never has: what writes or deploys, what calls another workflow (and hands
-# it secrets), what hides a red leg, what skips one.
+# it secrets), what hides a red leg, what skips one. Its one call is CANARY_CALL, held whole.
 _CANARY_JOB_FORBIDDEN = ("permissions", "environment", "uses", "continue-on-error", "if", "needs")
+# The canary's one reusable call (owner Q8, 2026-12-15, E2E-22): native-proof.yml itself on the moving
+# labels, its summaries in the job log only. Nothing else: no secret, no permission, no condition.
+CANARY_CALL_JOB = "native-proof"
+CANARY_CALL = {
+    "uses": "./.github/workflows/native-proof.yml",
+    "with": {"runner-linux": "ubuntu-latest", "runner-windows": "windows-latest", "skip-upload": True},
+}
 
 # Each canary job, the job it watches and the steps of that job it leaves out (what uploads or publishes).
 MIRRORS = {
-    "native-linux": ("native-proof.yml", "native-linux", ("Upload the run summary",)),
-    "native-windows": ("native-proof.yml", "native-windows", ("Upload the run summary",)),
     "rootfs": ("release-installer.yml", "build-rootfs", ("Upload rootfs artifact",)),
     "installer": ("release-installer.yml", "build-installer", (
         "Upload installer as CI artifact (always)",
@@ -98,13 +113,8 @@ MOVING_COUNTERPART = {"ubuntu-26.04": "ubuntu-latest", "windows-2025": "windows-
 # A watched job's keys the canary job does not copy: who decides it runs (needs, if), what it may
 # write (permissions), its name and its runner.
 NOT_COPIED = ("name", "runs-on", "needs", "if", "permissions", "steps")
-# Each value a watched job's env reads from a `changes` output or an input, and what it is on a
-# dispatch of native-proof.yml (every leg runs), or with no version input.
+# Each value a watched job's env reads from an input, and what it is with no version input.
 DISPATCHED = {
-    "${{ needs.changes.outputs.windows }}": "true",
-    "${{ needs.changes.outputs.packaging }}": "true",
-    "${{ needs.changes.outputs.differential }}": "true",
-    "${{ needs.changes.outputs.differential == 'true' && '1' || '0' }}": "1",
     "${{ inputs.version_tag }}": "",
 }
 # The canary's one step no watched job has: it replaces the rootfs artifact download (no artifact
@@ -150,14 +160,41 @@ def _matrix_labels(key: str, strategy: object) -> list[object]:
     return labels
 
 
-def runner_labels(job: object) -> list[str]:
-    """Every label a job can run on; ValueError for a form this does not read."""
+def runner_inputs(path: Path) -> set[str]:
+    """The inputs a workflow of this directory reads in a ``runs-on`` (``${{ inputs.<name> || '<label>' }}``);
+    empty for a file that is not there."""
+    if not path.is_file():
+        return set()
+    doc = yaml.safe_load(path.read_text(encoding="utf-8"))
+    jobs = doc.get("jobs") if isinstance(doc, dict) else None
+    found = set()
+    for job in (jobs or {}).values():
+        runs_on = job.get("runs-on") if isinstance(job, dict) else None
+        for value in (runs_on if isinstance(runs_on, list) else [runs_on]):
+            matched = _INPUT_VALUE.match(value.strip()) if isinstance(value, str) else None
+            if matched:
+                found.add(matched.group(1))
+    return found
+
+
+def runner_labels(job: object, root: Path = WORKFLOWS) -> list[str]:
+    """Every label a job can run on; ValueError for a form this does not read. A call runs on the labels it
+    passes for the called workflow's runner inputs (its jobs' own fallbacks are checked in that file)."""
     if not isinstance(job, dict):
         raise ValueError("the job is not a mapping")
     if "uses" in job:
         if "runs-on" in job or not _LOCAL_WORKFLOW.match(str(job["uses"])):
             raise ValueError(f"calls {job['uses']!r}, not a workflow of this directory")
-        return []
+        passed = job.get("with") or {}
+        labels = []
+        for name in sorted(runner_inputs(root / Path(str(job["uses"])).name)):
+            if name not in passed:
+                continue
+            value = passed[name]
+            if not isinstance(value, str) or "${{" in value:
+                raise ValueError(f"passes {name} {value!r}, not a literal label")
+            labels.append(value)
+        return labels
     if "runs-on" not in job:
         raise ValueError("names no runs-on")
     runs_on = job["runs-on"]
@@ -175,6 +212,8 @@ def runner_labels(job: object) -> list[str]:
                     if not isinstance(one, str) or "${{" in one:
                         raise ValueError(f"the matrix gives runs-on {one!r}, not a literal label")
                     labels.append(one)
+        elif _INPUT_VALUE.match(value.strip()):
+            labels.append(_INPUT_VALUE.match(value.strip()).group(2))
         elif "${{" in value:
             raise ValueError(f"runs-on {value!r} is an expression this does not read")
         else:
@@ -245,9 +284,16 @@ def canary_problems(text: str) -> list[str]:
     jobs = doc.get("jobs")
     if not isinstance(jobs, dict) or not jobs:
         return problems + ["no jobs"]
+    calls = [job_id for job_id, job in jobs.items() if isinstance(job, dict) and "uses" in job]
+    if calls != [CANARY_CALL_JOB]:
+        problems.append(f"calls {calls}, not exactly the one job {CANARY_CALL_JOB!r}")
     for job_id, job in jobs.items():
         if not isinstance(job, dict):
             problems.append(f"job {job_id} is not a mapping")
+            continue
+        if "uses" in job:
+            if {key: value for key, value in job.items() if key != "name"} != CANARY_CALL:
+                problems.append(f"job {job_id}: a call other than {CANARY_CALL!r}")
             continue
         problems += [f"job {job_id}: {key}" for key in _CANARY_JOB_FORBIDDEN if key in job]
         for step in job.get("steps") or []:
@@ -280,8 +326,8 @@ def mirror_problems(canary: dict, sources: dict) -> list[str]:
     ``sources``: the parsed watched workflows by file name."""
     problems = []
     jobs = canary.get("jobs") or {}
-    if set(jobs) != set(MIRRORS):
-        problems.append(f"jobs {sorted(jobs)}, not {sorted(MIRRORS)}")
+    if set(jobs) != set(MIRRORS) | {CANARY_CALL_JOB}:
+        problems.append(f"jobs {sorted(jobs)}, not {sorted(set(MIRRORS) | {CANARY_CALL_JOB})}")
     read = set()
     for job_id, (workflow, source_id, left_out) in MIRRORS.items():
         job, source = jobs.get(job_id), (sources[workflow].get("jobs") or {}).get(source_id)
@@ -421,9 +467,14 @@ class TheFenceRefusesWhatItMust(unittest.TestCase):
                 ("${{ inputs.os || 'ubuntu-latest' }}", "a moving runner label"),
                 ("${{ fromJSON('[\"ubuntu-latest\"]') }}", "a moving runner label"),
                 ("${{ vars.RUNNER }}", "an expression this does not read"),
-                ("${{ format('ubuntu-{0}', 'latest') }}", "an expression this does not read")):
+                ("${{ format('ubuntu-{0}', 'latest') }}", "an expression this does not read"),
+                # A runner input must carry its pinned fallback, and the fallback is a label like any other.
+                ("${{ inputs.os }}", "an expression this does not read"),
+                ("${{ inputs.os || vars.RUNNER }}", "an expression this does not read"),
+                ("${{ inputs.os || 'ubuntu-22.04' }}", "runs on 'ubuntu-22.04'")):
             with self.subTest(runs_on=value):
                 self.assertRefused(_runs_on(value), needle)
+        self.assertEqual(check(_runs_on("${{ inputs.os || 'windows-2025' }}")), ([], set(RUNNER_LABELS)))
 
     def test_a_matrix_this_cannot_read(self):
         for strategy, needle in (
@@ -459,6 +510,15 @@ class TheFenceRefusesWhatItMust(unittest.TestCase):
         self.assertRefused(_with_job(
             "uses: octo/elsewhere/.github/workflows/build.yml@0123456789abcdef0123456789abcdef01234567\n"),
             "not a workflow of this directory")
+        # What a caller passes for a called workflow's runner input is a label like any other.
+        for passed, needle in (("ubuntu-22.04", "runs on 'ubuntu-22.04'"),
+                               ("${{ vars.RUNNER }}", "not a literal label")):
+            with self.subTest(passed=passed):
+                self.assertRefused(_with_job(f"uses: ./.github/workflows/native-proof.yml\n"
+                                             f"with:\n  runner-windows: {passed!r}\n"), needle)
+        problems, used = check(_with_job("uses: ./.github/workflows/native-proof.yml\n"
+                                         "with:\n  runner-linux: ubuntu-24.04-arm\n  skip-upload: true\n"))
+        self.assertEqual((problems, used), ([], set(RUNNER_LABELS)))
 
     def test_a_comment_and_an_alias(self):
         self.assertRefused(_CLEAN.replace("  linux:", "  # was ubuntu-latest\n  linux:"),
@@ -499,8 +559,10 @@ class TheCanaryIsHarmless(unittest.TestCase):
                 self.assertTrue(any(f"runs on {label!r}" in p for p in problems), problems)
 
     def test_the_planted_ways_to_block_or_to_write_are_caught(self):
-        first_job = "  native-linux:\n    name:"
-        first_job_env = '      EDUBOTICS_REQUIRE_PUPIL: "1"\n'
+        first_job = "  rootfs:\n    name:"
+        first_job_env = '          INPUT_TAG: ""\n'
+        a_step = "      - name: Build rootfs tarball via Docker\n"
+        the_call = "    uses: ./.github/workflows/native-proof.yml\n"
         planted = {
             "a pull_request trigger": ("on:\n", "on:\n  pull_request:\n", "triggers"),
             "a pull_request_target trigger": ("on:\n", "on:\n  pull_request_target:\n", "triggers"),
@@ -515,41 +577,50 @@ class TheCanaryIsHarmless(unittest.TestCase):
             "write-all": ("permissions:\n  contents: read\n", "permissions: write-all\n", "permissions"),
             "a second permission": ("permissions:\n  contents: read\n",
                                     "permissions:\n  contents: read\n  packages: write\n", "permissions"),
-            "a job permission": (first_job, "  native-linux:\n    permissions:\n      id-token: write\n    name:",
-                                 "job native-linux: permissions"),
-            "an environment": (first_job, "  native-linux:\n    environment: production\n    name:",
-                               "job native-linux: environment"),
-            "a secret": (first_job_env, '      EDUBOTICS_REQUIRE_PUPIL: ${{ secrets.HF_TOKEN }}\n', "names"),
-            "the job token": (first_job_env, first_job_env + '      GH_TOKEN: ${{ github.token }}\n', "names"),
-            "the GITHUB_TOKEN": (first_job_env, first_job_env + '      T: ${{ secrets.GITHUB_TOKEN }}\n', "names"),
-            "a secret in a step": ("          JOB_STATUS: ${{ job.status }}\n",
-                                   "          JOB_STATUS: ${{ secrets.HF_TOKEN }}\n", "names"),
-            "a repository variable": (first_job_env, first_job_env + '      R: ${{ vars.RUNNER }}\n', "names"),
-            "the release channel": (first_job_env, first_job_env + '      RELEASES_REPO: owner/binaries\n', "names"),
-            "a reusable call with secrets": ("jobs:\n", "jobs:\n  call:\n    uses: ./.github/workflows/native-proof.yml\n"
-                                             "    secrets: inherit\n", "job call: uses"),
-            "an upload": ("      - name: Start the clock\n",
+            "a job permission": (first_job, "  rootfs:\n    permissions:\n      id-token: write\n    name:",
+                                 "job rootfs: permissions"),
+            "an environment": (first_job, "  rootfs:\n    environment: production\n    name:",
+                               "job rootfs: environment"),
+            "a secret": (first_job_env, '          INPUT_TAG: ${{ secrets.HF_TOKEN }}\n', "names"),
+            "the job token": (first_job_env, first_job_env + '          GH_TOKEN: ${{ github.token }}\n', "names"),
+            "the GITHUB_TOKEN": (first_job_env, first_job_env + '          T: ${{ secrets.GITHUB_TOKEN }}\n', "names"),
+            "a secret in a job env": (first_job, "  rootfs:\n    env:\n      T: ${{ secrets.HF_TOKEN }}\n    name:",
+                                      "names"),
+            "a repository variable": (first_job_env, first_job_env + '          R: ${{ vars.RUNNER }}\n', "names"),
+            "the release channel": (first_job_env, first_job_env + '          RELEASES_REPO: owner/binaries\n', "names"),
+            "a second call with secrets": ("\njobs:\n", "\njobs:\n  call:\n    uses: ./.github/workflows/native-proof.yml\n"
+                                           "    secrets: inherit\n", "job call: a call other than"),
+            "an upload": (a_step,
                           "      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2\n"
-                          "        with:\n          name: x\n          path: .\n      - name: Start the clock\n",
+                          "        with:\n          name: x\n          path: .\n" + a_step,
                           "uses actions/upload-artifact"),
-            "a cache": ("      - name: Start the clock\n",
+            "a cache": (a_step,
                         "      - uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809  # v4.2.4\n"
-                        "        with:\n          key: x\n          path: .\n      - name: Start the clock\n",
+                        "        with:\n          key: x\n          path: .\n" + a_step,
                         "uses actions/cache"),
-            "a job that may fail green": (first_job, "  native-linux:\n    continue-on-error: true\n    name:",
-                                          "job native-linux: continue-on-error"),
-            "a step that may fail green": ("      - name: Start the clock\n",
-                                           "      - name: Start the clock\n        continue-on-error: true\n",
+            "a job that may fail green": (first_job, "  rootfs:\n    continue-on-error: true\n    name:",
+                                          "job rootfs: continue-on-error"),
+            "a step that may fail green": (a_step, a_step + "        continue-on-error: true\n",
                                            "a step with continue-on-error"),
-            "a skipped leg": (first_job, "  native-linux:\n    if: false\n    name:", "job native-linux: if"),
-            "a chained leg": ("  rootfs:\n    name:", "  rootfs:\n    needs: native-linux\n    name:", "job rootfs: needs"),
-            # A copied `needs.`/`inputs.` reference reads an empty string here (no `changes` job, no
-            # input), so the step it gates would skip every week without a sound.
+            "a skipped leg": (first_job, "  rootfs:\n    if: false\n    name:", "job rootfs: if"),
+            "a chained leg": ("  rootfs:\n    name:", "  rootfs:\n    needs: installer\n    name:", "job rootfs: needs"),
+            # A `needs.`/`inputs.` reference reads an empty string here (no `changes` job, no input),
+            # so the step it gates would skip every week without a sound.
             "a step gated on a changes output": (
-                "        if: ${{ !cancelled() && steps.install.outcome == 'success' }}\n",
-                "        if: ${{ !cancelled() && steps.install.outcome == 'success'"
-                " && needs.changes.outputs.packaging == 'true' }}\n", "the canary has no"),
-            "an input": (first_job_env, first_job_env + '      TAG: ${{ inputs.version_tag }}\n', "the canary has no"),
+                a_step, a_step + "        if: ${{ needs.changes.outputs.packaging == 'true' }}\n", "the canary has no"),
+            "an input": (first_job_env, first_job_env + '          TAG: ${{ inputs.version_tag }}\n', "the canary has no"),
+            # The call is CANARY_CALL whole: the moving labels, no upload, native-proof.yml, no secret, no condition.
+            "the call on a pinned label": ("runner-linux: ubuntu-latest", "runner-linux: ubuntu-26.04",
+                                           "job native-proof: a call other than"),
+            "the call uploading": ("skip-upload: true", "skip-upload: false", "job native-proof: a call other than"),
+            "the call without its upload switch": ("      skip-upload: true\n", "", "job native-proof: a call other than"),
+            "the call handing over secrets": (the_call, the_call + "    secrets: inherit\n",
+                                              "job native-proof: a call other than"),
+            "the call skipped": (the_call, the_call + "    if: false\n", "job native-proof: a call other than"),
+            "another workflow called": (the_call, "    uses: ./.github/workflows/release-installer.yml\n",
+                                        "job native-proof: a call other than"),
+            "the call gone": ("  native-proof:\n", "  native-proof-gone:\n    runs-on: ubuntu-latest\n"
+                              "    steps:\n      - run: echo\n  unused:\n", "not exactly the one job"),
         }
         for label, (old, new, needle) in planted.items():
             with self.subTest(label):
@@ -557,6 +628,35 @@ class TheCanaryIsHarmless(unittest.TestCase):
                 text = self.text.replace(old, new, 1)
                 problems = canary_problems(text)
                 self.assertTrue(any(needle in p for p in problems), (label, problems))
+
+
+class TheCanaryCallsTheProofItWatches(unittest.TestCase):
+    """native-proof.yml is called, not copied (owner Q8, 2026-12-15, E2E-22): its runner inputs are exactly
+    the two the call passes, each leg falls back to its pin, the call passes each pin's moving counterpart."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.proof = yaml.safe_load(_read("native-proof.yml"))
+        cls.canary = yaml.safe_load(_read(CANARY))
+
+    def test_the_call_is_the_canary_call(self):
+        self.assertEqual({k: v for k, v in self.canary["jobs"][CANARY_CALL_JOB].items() if k != "name"}, CANARY_CALL)
+
+    def test_the_call_passes_every_input_the_proof_takes_and_nothing_else(self):
+        on = self.proof.get("on", self.proof.get(True))
+        self.assertEqual(set(on["workflow_call"]["inputs"]), set(CANARY_CALL["with"]))
+        self.assertNotIn("secrets", on["workflow_call"])
+
+    def test_each_leg_falls_back_to_its_pin_and_the_call_passes_its_moving_counterpart(self):
+        self.assertEqual(runner_inputs(WORKFLOWS / "native-proof.yml"), {"runner-linux", "runner-windows"})
+        for job_id, name in (("native-linux", "runner-linux"), ("native-windows", "runner-windows")):
+            with self.subTest(job=job_id):
+                found = _INPUT_VALUE.match(self.proof["jobs"][job_id]["runs-on"])
+                self.assertEqual(found.group(1), name)
+                self.assertIn(found.group(2), RUNNER_LABELS)
+                self.assertEqual(CANARY_CALL["with"][name], MOVING_COUNTERPART[found.group(2)])
+        # The job that decides the legs stays on its pin wherever it is called from.
+        self.assertEqual(self.proof["jobs"]["changes"]["runs-on"], "ubuntu-26.04")
 
 
 def _sources() -> dict:
@@ -579,21 +679,24 @@ class TheCanaryMirrorsTheJobsItWatches(unittest.TestCase):
             return next(s for s in doc["jobs"][job]["steps"] if s.get("name") == name)
 
         def changed_command(doc):
-            s = step(doc, "native-linux", "Run the native tests on the native stack")
-            s["run"] = s["run"].replace(" -rfEs", "", 1)
+            s = step(doc, "installer", "Build installer")
+            s["run"] = s["run"].replace("robotis_ai_setup.iss", "other.iss", 1)
 
         def extra_step(doc):
             doc["jobs"]["installer"]["steps"].append({"name": "Publish", "run": "curl -T x https://example.invalid"})
 
         def missing_step(doc):
-            doc["jobs"]["native-windows"]["steps"] = [s for s in doc["jobs"]["native-windows"]["steps"]
-                                                       if s.get("name") != "Run the native tests as a standard user"]
+            doc["jobs"]["installer"]["steps"] = [s for s in doc["jobs"]["installer"]["steps"]
+                                                 if s.get("name") != "Install Inno Setup"]
 
         def stand_in_changed(doc):
             step(doc, "installer", STAND_IN["name"])["run"] += "curl -T x https://example.invalid\n"
 
         def env_changed(doc):
-            doc["jobs"]["native-linux"]["env"]["EDUBOTICS_REFERENCE_CHECK"] = "0"
+            doc["jobs"]["rootfs"]["env"] = {"EDUBOTICS_REFERENCE_CHECK": "0"}
+
+        def step_env_changed(doc):
+            step(doc, "installer", "Emit docker/versions.env for the installer payload")["env"]["INPUT_TAG"] = "v9.9.9"
 
         def timeout_changed(doc):
             doc["jobs"]["installer"]["timeout-minutes"] = 30
@@ -605,11 +708,12 @@ class TheCanaryMirrorsTheJobsItWatches(unittest.TestCase):
             doc["jobs"]["extra"] = copy.deepcopy(doc["jobs"]["rootfs"])
 
         for label, mutate, needle in (
-                ("a changed command", changed_command, "native-linux: its steps"),
+                ("a changed command", changed_command, "installer: its steps"),
                 ("an extra step", extra_step, "installer: its steps"),
-                ("a missing step", missing_step, "native-windows: its steps"),
+                ("a missing step", missing_step, "installer: its steps"),
                 ("a changed stand-in", stand_in_changed, "installer: its steps"),
-                ("a changed env", env_changed, "native-linux: its settings"),
+                ("a changed env", env_changed, "rootfs: its settings"),
+                ("a changed step env", step_env_changed, "installer: its steps"),
                 ("a changed timeout", timeout_changed, "installer: its settings"),
                 ("a pinned label", pinned_label, "rootfs: runs on 'ubuntu-26.04'"),
                 ("an extra job", extra_job, "jobs [")):
@@ -620,26 +724,27 @@ class TheCanaryMirrorsTheJobsItWatches(unittest.TestCase):
                 self.assertTrue(any(needle in p for p in problems), (label, problems))
 
     def test_a_watched_job_that_moves_on_is_caught(self):
-        # The other direction: native-proof.yml or release-installer.yml changes and the canary does not.
+        # The other direction: release-installer.yml changes and the canary does not.
         def new_step(sources):
-            sources["native-proof.yml"]["jobs"]["native-linux"]["steps"].insert(3, {"name": "New", "run": "true"})
+            sources["release-installer.yml"]["jobs"]["build-rootfs"]["steps"].insert(1, {"name": "New", "run": "true"})
 
         def renamed_left_out(sources):
             step = sources["release-installer.yml"]["jobs"]["build-rootfs"]["steps"][-1]
             step["name"] = "Upload the rootfs"
 
         def changed_timeout(sources):
-            sources["native-proof.yml"]["jobs"]["native-windows"]["timeout-minutes"] = 150
+            sources["release-installer.yml"]["jobs"]["build-rootfs"]["timeout-minutes"] = 150
 
         def new_dispatch_value(sources):
-            env = sources["native-proof.yml"]["jobs"]["native-linux"]["env"]
-            env["EDUBOTICS_REFERENCE_CHECK"] = "${{ needs.changes.outputs.differential && '1' }}"
+            emit = next(s for s in sources["release-installer.yml"]["jobs"]["build-installer"]["steps"]
+                        if s.get("name") == "Emit docker/versions.env for the installer payload")
+            emit["env"]["INPUT_TAG"] = "${{ inputs.version_tag || github.ref_name }}"
 
         for label, mutate, needle in (
-                ("a new step", new_step, "native-linux: its steps"),
+                ("a new step", new_step, "rootfs: its steps"),
                 ("a left-out step renamed", renamed_left_out, "has no step 'Upload rootfs artifact'"),
-                ("a changed timeout", changed_timeout, "native-windows: its settings"),
-                ("an env value DISPATCHED does not know", new_dispatch_value, "native-linux: its settings")):
+                ("a changed timeout", changed_timeout, "rootfs: its settings"),
+                ("an env value DISPATCHED does not know", new_dispatch_value, "installer: its steps")):
             with self.subTest(label):
                 sources = copy.deepcopy(self.sources)
                 mutate(sources)

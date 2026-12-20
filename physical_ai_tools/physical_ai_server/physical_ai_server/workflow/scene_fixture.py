@@ -10,7 +10,8 @@ literals plus pure rules, the single source every other layer reads.
 WHAT IT IS. The block between the two marker lines below is the spec's
 contract block BYTE FOR BYTE (its sha256 is pinned by
 ``test/test_scene_fixture.py``; revision 6 of the spec restored revision 4's
-block, decision D77; decision D84 then moved the V1's arm-check pose AC12).
+block, decision D77; decision D84 then moved the V1's arm-check pose AC12;
+revision 7: D2's tags, the measured lens, D4's window (2.41.13)).
 It places the tower, the lens, the mats, the fixture tags and the clip-on
 target in the fixture frame F (origin on the joint-1 axis at the table
 surface, x forward, y left, z up), and carries the tower guard's allowance
@@ -57,9 +58,9 @@ AIM_F = (0.08278, 0.02924, 0.0)    # the optical axis hits the table here (re-op
 CAMERA_ROLL = "none"                      # image x = normalise(axis x (0,0,1)), image y (down) = axis x image_x; image top = far side of the table
 LENS_FOLLOW_MAX_M = 0.010                 # a solved lens position farther than this from LENS_F refuses real motion (decision C7)
 CAPTURE = {"width": 1920, "height": 1080, "fps": 30, "fourcc": "MJPG"}
-OUTSIDE = {"window_x0": 320, "window_y0": 60, "window_w": 1280, "window_h": 960, "width": 640, "height": 480}
-LENS_NOMINAL = {"model": "kb2", "f_px": 1037.8, "aspect": 1.0, "cx": 959.5, "cy": 539.5, "k1": 0.0, "k2": 0.0}
-LENS_BAND = {"f_px": (965.0, 1120.0), "c_px": 40.0, "k": 0.15}
+OUTSIDE = {"window_x0": 300, "window_y0": 0, "window_w": 1440, "window_h": 1080, "width": 640, "height": 480}   # D4: the largest 4:3 window, full height, 2.25:1 (BUILD-SPEC-2.41.13 P1: x0 300)
+LENS_NOMINAL = {"model": "kb2", "f_px": 1251.0, "aspect": 1.0, "cx": 979.5, "cy": 539.5, "k1": -0.135, "k2": -0.005}   # the rig's U20CAM R1/R4/R5 2026-12-12/13 (D29); cx between the image centre and the rig's 1003-1006
+LENS_BAND = {"f_px": (1150.0, 1300.0), "cx_px": (919.5, 1039.5), "cy_px": (499.5, 579.5), "aspect": (0.985, 1.015), "k1": (-0.20, -0.05), "k2": (-0.05, 0.05)}   # the ONE lens gate, per axis (P4): the proven domain of every proof in BUILD-SPEC-2.41.13 §4 WP-P
 # physical tower solids at B: ORIENTED boxes (name, centre, R row by row — its COLUMNS are the box axes in F —, half extents)
 TOWER_OBB_F = (
     ("pad", (-0.09980, 0.13325, 0.00360), ((1.000000, 0.000000, 0.000000), (0.000000, 1.000000, 0.000000), (0.000000, 0.000000, 1.000000)), (0.07290, 0.05435, 0.00360)),
@@ -87,7 +88,7 @@ TOWER_FIT_MAX_M = 0.0010          # RMS of the fixture-tag fit (8 corners) above
 TOWER_TOP_PARTS = ("block", "head", "lens", "bridge")
 TOWER_T1_PARTS = ("block", "head", "lens", "bridge", "column", "socket")   # what WP-T1 judges (C11)
 PLATE_OUTLINE_F = ((-0.0596, -0.0886), (0.0544, 0.0886))   # base plate, outer rectangle (CAD)
-FIXTURE_TAGS_F = {480: (-0.09, 0.165), 481: (-0.14, 0.11)}   # tag centres on the fixture pad (481 as built)
+FIXTURE_TAGS_F = {480: (-0.075, 0.1575), 481: (-0.0465, 0.121)}   # tag centres in the plate's 35.00 mm pockets (D2, plate 13b)
 FIXTURE_TAG_SIZE_M = 0.025; FIXTURE_TAG_Z_M = 0.0072     # black-square edge; tag plane above the table
 MAT_TAG_SIZE_M = 0.03; MAT_CARD_M = 0.04
 MAT_NOTCH_F = {"x_max": 0.0549, "y_abs": 0.0891}   # cut-out around the plate, open to the rear edge

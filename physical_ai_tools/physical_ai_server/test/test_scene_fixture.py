@@ -34,10 +34,12 @@ _EXPORT = _REPO / 'tools' / 'export_scene_fixture.py'
 _FIXTURE_DIR = (_REPO / 'physical_ai_tools' / 'physical_ai_manager' / 'src' / 'components'
                 / 'Workshop' / 'fixture')
 
-# 40 §3 revision 4 (= revision 6, D77) with D84's V1 pose AC12 (joint 3 1.5396 -> 1.4523): sha256 of the block
-# between the fences plus its final line break (the convention of scratch/r8/probes/contract_check.py). Revision 4's
-# block itself read bc29fce3dc3c341980501b915f3e7b63e422b9912f6b838eea6be7dd4666a46a.
-CONTRACT_BLOCK_SHA256 = '9ea025fa8b05f202ce6763dcc64bdaded264f0b0464d1422384d1d19821d5105'
+# Revision 7 (BUILD-SPEC-2.41.13 WP-K, release 2.41.13): D2's fixture tags in plate 13b's pockets, the measured lens
+# (LENS_NOMINAL / the per-axis LENS_BAND, P1/P4) and D4's 1440x1080 window at x0 300: sha256 of the block between the
+# fences plus its final line break (the convention of scratch/r8/probes/contract_check.py). Revision 4 (= 6, D77)
+# with D84's AC12 read 9ea025fa8b05f202ce6763dcc64bdaded264f0b0464d1422384d1d19821d5105; revision 4's block itself
+# bc29fce3dc3c341980501b915f3e7b63e422b9912f6b838eea6be7dd4666a46a.
+CONTRACT_BLOCK_SHA256 = '3cf5266bc5aab32f00242208c6e503e4e3f59761397e2c007d0478ac52b4c63e'
 BEGIN = '# ---- BEGIN CONTRACT BLOCK (40 §3; byte for byte, never edit by hand) ----\n'
 END = '# ---- END CONTRACT BLOCK ----\n'
 
@@ -113,6 +115,25 @@ def test_the_scalar_constants_are_the_specs():
         assert getattr(sf, name) == value, name
 
 
+def test_revision_7_values():
+    """BUILD-SPEC-2.41.13 P1 (D30): D2's tags, the measured lens and its per-axis band, D4's window at x0 300."""
+    sf = _sf()
+    assert sf.FIXTURE_TAGS_F == {480: (-0.075, 0.1575), 481: (-0.0465, 0.121)}
+    assert sf.LENS_NOMINAL == {'model': 'kb2', 'f_px': 1251.0, 'aspect': 1.0, 'cx': 979.5, 'cy': 539.5,
+                               'k1': -0.135, 'k2': -0.005}
+    assert sf.LENS_BAND == {'f_px': (1150.0, 1300.0), 'cx_px': (919.5, 1039.5), 'cy_px': (499.5, 579.5),
+                            'aspect': (0.985, 1.015), 'k1': (-0.20, -0.05), 'k2': (-0.05, 0.05)}
+    assert sf.OUTSIDE == {'window_x0': 300, 'window_y0': 0, 'window_w': 1440, 'window_h': 1080,
+                          'width': 640, 'height': 480}
+    lo, hi = sf.LENS_BAND['cx_px']
+    assert (lo + hi) / 2 == sf.LENS_NOMINAL['cx']            # the box is co-centred on the nominal (P1)
+    assert sf.LENS_BAND['cy_px'] == (sf.LENS_NOMINAL['cy'] - 40.0, sf.LENS_NOMINAL['cy'] + 40.0)
+    for key, value in (('f_px', 'f_px'), ('aspect', 'aspect'), ('k1', 'k1'), ('k2', 'k2'), ('cx_px', 'cx'),
+                       ('cy_px', 'cy')):
+        lo, hi = sf.LENS_BAND[key]
+        assert lo < sf.LENS_NOMINAL[value] < hi, key           # the nominal lens lies inside its own band
+
+
 def test_the_fingertip_offset_is_the_value_the_build_ships():
     """WP-11 enters WP-M1's number here. Decision D86: the release ships the
     provisional mesh value 0.0026 for the OMX (the owner's RG-0 measurement
@@ -136,7 +157,7 @@ def test_the_module_imports_the_standard_library_only():
 # contract_hash
 # ══════════════════════════════════════════════════════════════════════════
 
-CONTRACT_HASH = '0087eb45f8e74b0c831d11123ea3c48ed5e9c2a6a39c30ac6d8ff0fa0c8ce79c'   # D84 (AC12); was 120402f0…
+CONTRACT_HASH = '44e69f5a7e8290031fa27fff389c2160fabf2265afe29237da10db6b3c669ffa'   # revision 7 (2.41.13); D84: 0087eb45…, before 120402f0…
 
 
 def test_contract_hash_is_stable_and_pinned():
@@ -194,8 +215,8 @@ def test_fixture_corners_follow_the_base_axis():
     sf = _sf()
     c0 = sf.fixture_corners_w(0.0)
     assert len(c0) == 8
-    assert c0[:4] == sf.tag_corners_xy(-0.09, 0.165, 0.025)
-    assert c0[4:] == sf.tag_corners_xy(-0.14, 0.11, 0.025)
+    assert c0[:4] == sf.tag_corners_xy(-0.075, 0.1575, 0.025)      # D2: 480 then 481
+    assert c0[4:] == sf.tag_corners_xy(-0.0465, 0.121, 0.025)
     c1 = sf.fixture_corners_w(-0.01125)
     for (x0, y0), (x1, y1) in zip(c0, c1):
         assert x1 == pytest.approx(x0 - 0.01125, abs=1e-15) and y1 == y0
@@ -408,4 +429,4 @@ def test_the_rendered_json_carries_every_constant_and_the_hash():
     assert set(data['constants']) == set(sf.CONTRACT_NAMES)
     assert data['constants']['RESERVED_TAG_IDS'] == [400, 586]
     assert [b[0] for b in data['constants']['TOWER_OBB_F']] == [p[0] for p in sf.TOWER_OBB_F]
-    assert data['constants']['FIXTURE_TAGS_F'] == {'480': [-0.09, 0.165], '481': [-0.14, 0.11]}
+    assert data['constants']['FIXTURE_TAGS_F'] == {'480': [-0.075, 0.1575], '481': [-0.0465, 0.121]}

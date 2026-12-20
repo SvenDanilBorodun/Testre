@@ -1267,9 +1267,11 @@ def test_the_state_carries_s4_s_keys(tmp_path):
 
 
 def test_the_click_maps_the_outside_pixel_to_the_studio_pixel():
-    """A17: u_full = 2u + 320.5, v_full = 2v + 60.5 (from the contract's OUTSIDE window), and back."""
-    assert SV.studio_pixel(100, 200) == (520.5, 460.5)
-    assert SV.outside_pixel(520.5, 460.5) == (100.0, 200.0)
+    """A17: u_full = 2.25u + 300.625, v_full = 2.25v + 0.625 (from the contract's OUTSIDE window, 2.41.13's
+    1440x1080 at (300, 0)), and back."""
+    assert SV.studio_pixel(100, 200) == (525.625, 450.625)
+    assert SV.outside_pixel(525.625, 450.625) == (100.0, 200.0)
+    assert SV.outside_size(45, 33.75) == (20.0, 15.0)
 
 
 class _FakePerception:
@@ -1585,7 +1587,7 @@ def _click_node(svc, wfm):
 
 
 def test_a_click_on_the_scene_stream_is_projected_from_the_studio_pixel(tmp_path, monkeypatch):
-    """FAILS FIRST (A17): a click at (100, 200) on camera='scene' is projected from studio pixel (520.5, 460.5)
+    """FAILS FIRST (A17): a click at (100, 200) on camera='scene' is projected from studio pixel (525.625, 450.625)
     with the tower calibration onto the mat; its height is the fixture's grasp height; the Ziel is stored."""
     from physical_ai_server.workflow import projection
     cal = _tower_calibration()
@@ -1604,8 +1606,8 @@ def test_a_click_on_the_scene_stream_is_projected_from_the_studio_pixel(tmp_path
     req = types.SimpleNamespace(camera='scene', pixel_x=100, pixel_y=200, label='Ablage')
     res = node.mark_destination_callback(req, types.SimpleNamespace())
     assert res.success, res.message
-    assert calls == [(520.5, 460.5, SF.MAT_THICKNESS_M)]
-    want = real(520.5, 460.5, cal['intrinsics']['K'], cal['intrinsics']['dist'], cal['T_cam_to_w'],
+    assert calls == [(525.625, 450.625, SF.MAT_THICKNESS_M)]
+    want = real(525.625, 450.625, cal['intrinsics']['K'], cal['intrinsics']['dist'], cal['T_cam_to_w'],
                 SF.MAT_THICKNESS_M)
     assert (res.world_x, res.world_y) == pytest.approx((want[0], want[1]), abs=1e-12)
     assert res.world_z == SF.MAT_THICKNESS_M + SF.FINGERTIP_BELOW_EE_M['v1']
@@ -1712,7 +1714,7 @@ def test_the_overlay_gets_outside_pixels_from_a_tower_run():
     node.workflow_status_publisher = types.SimpleNamespace(publish=published.append)
     seen = []
     node.scene_calibration = types.SimpleNamespace(on_workflow_status=seen.append)
-    det = Detection(centroid_px=(520.5, 460.5), bbox_px=(500, 440, 40, 30), confidence=0.8, label='tag20',
+    det = Detection(centroid_px=(525.625, 450.625), bbox_px=(500, 440, 45, 33.75), confidence=0.8, label='tag20',
                     aruco_id=20)
     node._workflow_scene_camera = _STUDIO
     node._emit_workflow_status({'detections': [det]})
@@ -1721,7 +1723,7 @@ def test_the_overlay_gets_outside_pixels_from_a_tower_run():
     node._workflow_scene_camera = 'scene'
     node._emit_workflow_status({'detections': [det]})
     d = published[-1].active_detections[0]
-    assert (d.cx, d.cy, d.w, d.h) == (520, 460, 40, 30)
+    assert (d.cx, d.cy, d.w, d.h) == (525, 450, 45, 33)
     assert len(seen) == 2
 
 

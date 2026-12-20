@@ -269,9 +269,12 @@ def _window():
 
 
 def studio_pixel(u, v):
-    """The studio (capture) pixel of a pixel of the outside stream: its window
-    reduced 2:1, pixel centres on the integers on both sides (A17, guard G5):
-    ``u_full = 2·u + 320.5``, ``v_full = 2·v + 60.5``."""
+    """The studio (capture) pixel of a pixel of the outside stream: the
+    contract's ``OUTSIDE`` window reduced by ``sx = window_w / width``, pixel
+    centres on the integers on both sides (A17, guard G5), ``u_full = sx·u + x0
+    + (sx − 1)/2`` — OpenCV's area and linear centre convention through both of
+    ``scene_split``'s stages. Since 2.41.13 (the 1440x1080 window at (300, 0),
+    2.25:1): ``u_full = 2.25·u + 300.625``, ``v_full = 2.25·v + 0.625``."""
     sx, sy, x0, y0 = _window()
     return (sx * float(u) + x0 + (sx - 1.0) / 2.0, sy * float(v) + y0 + (sy - 1.0) / 2.0)
 

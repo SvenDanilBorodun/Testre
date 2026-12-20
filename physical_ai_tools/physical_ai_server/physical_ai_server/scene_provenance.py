@@ -19,8 +19,9 @@ The judge is the profile, never the ``profile_id`` itself (it also encodes the
 JPEG quality, which differs between Windows and the Pi for one tower view).
 Beside the profile, a resume and a merge judge the FRAMING (2.41.13): the
 recorded window of the tower camera, read off the ``profile_id`` through
-:data:`FRAMING_TEMPLATES` (the derivation strings ``scene_split.PROFILE_STRING``
-has had, the quality left open), so Windows' q 80 and the Pi's q 95 of one
+:data:`FRAMING_TEMPLATES` (the derivation strings the tower camera's split
+module has named in its ``PROFILE_STRING``, the quality left open; the
+recorder never imports that module, guard G2), so Windows' q 80 and the Pi's q 95 of one
 framing stay one framing while the 1280x960 window of 2.41.12 and the
 1440x1080 window of 2.41.13 never mix. Refuse on proof: an id no template
 produces, or none at all, is never refused.
@@ -63,7 +64,7 @@ _PROFILE_ID = re.compile(r'[0-9a-f]{12}')
 _TMP_NAME = '.edubotics_scene_camera.json.tmp'
 
 # Every framing the tower camera has recorded with, oldest first: (name, the
-# derivation string scene_split.PROFILE_STRING had, its JPEG quality open). The
+# derivation string the split module's PROFILE_STRING had, its JPEG quality open). The
 # LAST entry is today's PROFILE_STRING (tests/test_scene_provenance_lockstep.py
 # holds it equal; a new window or reduction appends a template, never edits one:
 # W-G1's switch of stage 2 to 'half_crop_linear' would append its string under
@@ -74,7 +75,7 @@ FRAMING_TEMPLATES = (
     ('w1440x1080+300+0',     # 2.41.13 (decision D4)
      'tower_v1|1920x1080@30|MJPG|window=300,0,1440,1080|out=640x480|reduce=half_crop_area|q={q}'),
 )
-# The JPEG qualities a profile id may encode (scene_split.profile_id's range).
+# The JPEG qualities a profile id may encode (the split module's profile_id range).
 _QUALITIES = range(1, 101)
 
 

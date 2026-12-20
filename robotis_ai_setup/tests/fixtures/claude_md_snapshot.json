@@ -516,7 +516,7 @@
     "09c3c96125ad4884",
     "b8b30b5125d17545",
     "e3b0c44298fc1c14",
-    "1d807b241cfdccd8",
+    "30a2530265c51bf3",
     "e3b0c44298fc1c14",
     "accf8d82931720d3",
     "e3b0c44298fc1c14",
@@ -820,7 +820,8 @@
     "robotis_ai_setup/cloud_training_api/app/routes/teacher.py",
     "robotis_ai_setup/cloud_training_api/app/tests/test_platform_token_scope.py",
     "robotis_ai_setup/cloud_training_api/app/services/hf_identity.py",
-    "physical_ai_tools/physical_ai_server/physical_ai_server/robot_profiles.py"
+    "physical_ai_tools/physical_ai_server/physical_ai_server/robot_profiles.py",
+    "robotis_ai_setup/cloud_training_api/app/main.py"
    ],
    "lines": [
     "e3b0c44298fc1c14",
@@ -833,7 +834,7 @@
     "f1293d32ff5ef71a",
     "e3b0c44298fc1c14",
     "ac26f60c4166a2d5",
-    "86bf8b53299633ed",
+    "83c63485dc32691c",
     "e3b0c44298fc1c14"
    ]
   },

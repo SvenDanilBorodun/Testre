@@ -22,7 +22,13 @@ teacher's direct deletion acts there too. This holds:
 - the comparisons are case-insensitive, an already-gone dataset is settled, and a student whose only repos are own
   datasets is told the erasure is complete (VP-4);
 - the plaintext token reaches no log record, no answer and no failure reason;
-- the request (`/me/delete`) keeps the token, and names it only when one is stored (VP-2).
+- the request (`/me/delete`) keeps the token, and names it only when one is stored (VP-2);
+- round 3 (VERIFY-RV2-P21): a workgroup recording in the own account is listed as kept, never left out (RV2D-1);
+  only an observed end state is „gelöscht": every delete is followed by a read, a redirect is no delete (RV2D-3),
+  and one whoami per erasure says whether a „not found" can be believed (RV2D-4); „Ohne Hugging Face fortfahren"
+  tries the Hub first and goes on only when this very call failed there, with what it deleted reported deleted
+  (RV2D-5, RV2D-6); no logger names a dataset (RV2D-7); the deadline is a hard total (RV2D-8); and the smaller
+  findings RV2D-9 to RV2D-15.
 """
 
 from __future__ import annotations
@@ -63,6 +69,15 @@ def _d(repo, owner="stu1", workgroup=None, created=BEFORE, robot_type="omx_f"):
 
 
 GONE = (404, {"X-Error-Code": "RepoNotFound"})   # the Hub's own „no such repository"
+# whoami-v2 of the student's token: a classic write token sees every repository of its account.
+WRITE_TOKEN = (200, {}, {"name": "alice", "auth": {"accessToken": {"role": "write"}}})
+
+
+def _fine_grained(name="alice", permissions=("repo.write",), entity_type="user"):
+    """whoami-v2 of a fine-grained token scoped to ``entity_type`` ``name`` with ``permissions``."""
+    return (200, {}, {"name": "alice", "id": "u-alice", "auth": {"accessToken": {"role": "fineGrained", "fineGrained": {
+        "scoped": [{"entity": {"type": entity_type, "name": name, "_id": "u-" + name},
+                    "permissions": list(permissions)}], "global": []}}}})
 
 
 class _LikeTable(_Table):
@@ -92,18 +107,36 @@ class _LikeSupabase(_Supabase):
 class _Hub:
     """The Hub as the own-account erasure sees it: a REAL httpx client over a mock transport, so huggingface_hub's
     own ``hf_raise_for_status`` classifies every answer. ``answers`` maps ``(method, repo)`` to the answers its
-    successive calls get (the last repeats): a status, ``(status, headers)`` or an exception to raise. Unlisted, a
-    DELETE deletes (200) and a GET finds nothing (``GONE``). ``on_call(method, repo)`` runs first."""
+    successive calls get (the last repeats): a status, ``(status, headers)``, ``(status, headers, json)`` or an
+    exception to raise. Unlisted, a DELETE deletes (200) and a GET finds nothing (``GONE``). The erasure's one
+    whoami (``("WHOAMI", None)``, recorded in ``whoami``, not in ``calls``) answers ``WRITE_TOKEN``.
+    ``on_call(method, repo)`` runs first for a dataset call."""
 
     def __init__(self, answers=None, on_call=None):
         self.calls = []
+        self.whoami = []
         self.deleted = []
         self.clients = []
         self._answers = {k: list(v) for k, v in (answers or {}).items()}
         self._on_call = on_call
 
+    def _answer(self, key, default):
+        queue = self._answers.get(key)
+        answer = (queue.pop(0) if len(queue) > 1 else queue[0]) if queue else None
+        return default if answer is None else answer
+
+    @staticmethod
+    def _response(answer):
+        if isinstance(answer, Exception):
+            raise answer
+        status, headers, body = (answer + (None,) * 2)[:3] if isinstance(answer, tuple) else (answer, {}, None)
+        return httpx.Response(status, headers=headers or {}, json=body if body is not None else {"error": "x"})
+
     def _handle(self, request):
         token = request.headers.get("authorization", "").removeprefix("Bearer ")
+        if request.url.path == "/api/whoami-v2":
+            self.whoami.append(token)
+            return self._response(self._answer(("WHOAMI", None), WRITE_TOKEN))
         if request.method == "DELETE":
             body = json.loads(request.content)
             repo = "%s/%s" % (body["organization"], body["name"])
@@ -113,16 +146,11 @@ class _Hub:
         self.calls.append((request.method, repo, token))
         if self._on_call is not None:
             self._on_call(request.method, repo)
-        queue = self._answers.get((request.method, repo))
-        answer = (queue.pop(0) if len(queue) > 1 else queue[0]) if queue else None
-        if answer is None:
-            answer = 200 if request.method == "DELETE" else GONE
-        if isinstance(answer, Exception):
-            raise answer
-        status, headers = answer if isinstance(answer, tuple) else (answer, {})
-        if request.method == "DELETE" and status == 200:
+        answer = self._answer((request.method, repo), 200 if request.method == "DELETE" else GONE)
+        response = self._response(answer)
+        if request.method == "DELETE" and response.status_code == 200:
             self.deleted.append((token, repo))
-        return httpx.Response(status, headers=headers, json={"error": "x"})
+        return response
 
     def client(self):
         client = httpx.Client(transport=httpx.MockTransport(self._handle))
@@ -267,9 +295,11 @@ class OwnNamespaceErasure(unittest.TestCase):
         self.assertEqual([(tok, r) for tok, r, _ in self.rec.deleted], [(PLATFORM, f"{ORG}/act-stu1")])
         reasons = self._reasons(out)
         self.assertNotIn("alice/omx_f_a", reasons)
-        self.assertNotIn("alice/shared", reasons)                       # workgroup-shared: skipped, as before
-        self.assertEqual(reasons["bob/x"], self.teacher._KEEP_NOT_PROVEN_DE)        # another namespace: untouched
-        self.assertEqual(reasons["bob/omx_f_x"], self.teacher._KEEP_NOT_PROVEN_DE)  # even of the recorder's shape
+        self.assertEqual(reasons["alice/shared"], self.teacher._OWN_WORKGROUP_DE)   # workgroup-shared: kept, listed
+        # Another namespace: untouched (even of the recorder's shape), counted but never named (RV2D-14).
+        self.assertEqual([f["reason"] for f in out["hf_failures"] if f["repo_id"] is None],
+                         [self.teacher._KEEP_NOT_PROVEN_DE] * 2)
+        self.assertNotIn("bob", json.dumps(out))
         self.assertEqual(reasons["alice/only_trained"], self.teacher._OWN_ONLY_TRAINED_DE)  # not a registry row
 
     def test_the_own_datasets_go_before_the_account(self):
@@ -289,7 +319,8 @@ class OwnNamespaceErasure(unittest.TestCase):
         with patch.object(self.teacher, "get_supabase", lambda: sb), patch.object(self.teacher, "HfApi", _Ordered), \
                 patch.object(self.teacher, "_own_hub_client", hub.client), self.assertLogs(level="INFO"):
             self.teacher.erase_student_account("stu1")
-        self.assertEqual(order, [("DELETE", "alice/omx_f_a"), "account", f"{ORG}/act-stu1"])
+        self.assertEqual(order, [("DELETE", "alice/omx_f_a"), ("GET", "alice/omx_f_a"), "account",
+                                 f"{ORG}/act-stu1"])
 
     def test_a_direct_deletion_without_a_request_never_acts_in_the_students_account(self):
         out, hub, _ = self._erase(self._store(requested=False), route=self._direct)
@@ -449,7 +480,7 @@ class OwnNamespaceErasure(unittest.TestCase):
                 out, hub, _ = self._erase(self._store(datasets=[_d("alice/omx_f_a")], trainings=[]),
                                           answers={("DELETE", "alice/omx_f_a"): [first, 200]})
                 self.assertIs(out["hf_erasure_complete"], True)
-                self.assertEqual(len(hub.calls), 2)
+                self.assertEqual([m for m, _r, _t in hub.calls], ["DELETE", "DELETE", "GET"])
 
     def test_a_hub_that_never_answers_leaves_the_account_and_the_token_for_the_retry(self):
         store = self._store(datasets=[_d("alice/omx_f_a"), _d("alice/omx_f_b")], trainings=[])
@@ -560,7 +591,8 @@ class OwnNamespaceErasure(unittest.TestCase):
         self.assertTrue(hub.clients[0].is_closed)
 
     def test_the_deadline_ends_the_erasure_retryably(self):
-        """RVD-5: past the deadline no further dataset is started; the answer is the retryable 503."""
+        """RVD-5: past the deadline no further dataset is started; the answer is the retryable 503 (the first
+        dataset's delete and its read take the clock past it)."""
         clock = [1000.0]
         with patch.object(self.teacher.time, "monotonic", lambda: clock[0]), \
                 patch.object(self.teacher, "_OWN_ERASURE_DEADLINE_S", 60.0):
@@ -569,16 +601,17 @@ class OwnNamespaceErasure(unittest.TestCase):
                                 trainings=[])
             out, hub, _ = self._erase(store, hub=hub)
         self.assertEqual(getattr(out, "status_code", None), 503)
-        self.assertEqual(len(hub.calls), 2, "a third dataset is never started after the deadline")
+        self.assertEqual([(m, r) for m, r, _t in hub.calls], [("DELETE", "alice/omx_f_a"), ("GET", "alice/omx_f_a")],
+                         "no further dataset is started after the deadline")
         self.assertIsNone(self.sb.deleted_user)
 
     def test_each_hub_call_logs_its_duration_and_no_name(self):
         out, hub, logs = self._erase(self._store(datasets=[_d("alice/omx_f_a")], trainings=[]),
                                      answers={("DELETE", "alice/omx_f_a"): [GONE]})
         lines = [ln for ln in logs.splitlines() if "own-dataset erasure:" in ln]
-        self.assertEqual(len(lines), 2)
+        self.assertEqual(len(lines), 3)
         for line in lines:
-            self.assertRegex(line, r"(delete|check) 1/1 answered \w+ in \d+ ms$")
+            self.assertRegex(line, r"(whoami|(delete|check) 1/1) answered \w+ in \d+ ms$")
             self.assertNotIn("alice", line)
             self.assertNotIn("omx_f", line)
 
@@ -613,19 +646,38 @@ class OwnNamespaceErasure(unittest.TestCase):
         self.assertEqual(self._own(hub), ["alice/omx_f_a"])
         self.assertEqual(self._repos(out)["alice/omx_f_b"], ("kept", self.teacher._OWN_WITHDRAWN_DE))
 
-    def test_proceed_without_hugging_face_deletes_the_account_and_names_what_stays(self):
-        """OQ-RV2: the teacher's or the admin's explicit „Ohne Hugging Face fortfahren“."""
-        store = self._store(datasets=[_d("alice/omx_f_a"), _d("alice/omx_f_b")], trainings=[])
+    def test_proceed_without_hugging_face_goes_on_only_after_this_call_failed_there(self):
+        """OQ-RV2, RV2D-5, RV2D-6: the teacher's or the admin's explicit „Ohne Hugging Face fortfahren“ tries the
+        Hub as every deletion does, and only when the Hub fails in THIS call is the account deleted without it:
+        what this call deleted is reported deleted, the dataset whose delete was already sent as not confirmed
+        (it may be gone), the rest as left there."""
+        store = self._store(datasets=[_d("alice/omx_f_a"), _d("alice/omx_f_b"), _d("alice/omx_f_c")], trainings=[])
         for route in (self._confirm, self._direct):
             with self.subTest(route=route.__name__):
                 out, hub, _ = self._erase(dict(store, users=[dict(store["users"][0])]), route=route,
-                                          proceed_without_hub=True)
-                self.assertEqual(hub.calls, [], "nothing is sent to the Hub")
+                                          answers={("DELETE", "alice/omx_f_b"): [503]}, proceed_without_hub=True)
+                self.assertEqual(self._own(hub), ["alice/omx_f_a"], "the Hub is tried first")
                 self.assertEqual(self.sb.deleted_user, "stu1")
                 self.assertIs(out["hf_erasure_complete"], False)
                 self.assertEqual(self._repos(out), {
-                    "alice/omx_f_a": ("left", self.teacher._OWN_LEFT_WITHOUT_HUB_DE),
-                    "alice/omx_f_b": ("left", self.teacher._OWN_LEFT_WITHOUT_HUB_DE)})
+                    "alice/omx_f_a": ("deleted", self.teacher._OWN_DELETED_DE),
+                    "alice/omx_f_b": ("left", self.teacher._OWN_UNCHECKED_DE),
+                    "alice/omx_f_c": ("left", self.teacher._OWN_LEFT_WITHOUT_HUB_DE)})
+
+    def test_proceed_without_hugging_face_never_skips_a_hub_that_answers(self):
+        """RV2D-6: a hand-made first request with the flag deletes as every deletion does."""
+        store = self._store(datasets=[_d("alice/omx_f_a"), _d("alice/omx_f_b")], trainings=[])
+        out, hub, _ = self._erase(store, route=self._direct, proceed_without_hub=True)
+        self.assertEqual(self._own(hub), ["alice/omx_f_a", "alice/omx_f_b"])
+        self.assertIs(out["hf_erasure_complete"], True)
+
+    def test_proceed_without_hugging_face_never_goes_on_after_a_database_failure(self):
+        """The flag is about the Hub: a request that cannot be read again stops the deletion all the same."""
+        store = self._store(datasets=[_d("alice/omx_f_a")], trainings=[])
+        with patch.object(self.teacher, "open_deletion_request", side_effect=RuntimeError("PostgREST down")):
+            out, hub, _ = self._erase(store, route=self._direct, proceed_without_hub=True)
+        self.assertEqual(getattr(out, "status_code", None), 503)
+        self.assertIsNone(self.sb.deleted_user)
 
     def test_a_rate_limit_waits_for_the_hubs_reset_inside_the_deadline(self):
         limited = (429, {"RateLimit": '"api";r=0;t=7', "RateLimit-Policy": '"fixed window";"api";q=500;w=300'})
@@ -699,6 +751,171 @@ class OwnNamespaceErasure(unittest.TestCase):
                 self.assertEqual(self._own(hub), [])
                 self.assertEqual(self._repos(out)[mine], ("kept", self.teacher._OWN_USED_BY_OTHERS_DE))
 
+    # -- re-verification RV2-P21 (2026-12-20, fix round 3) ------------------------------------------------------
+
+    def test_a_workgroup_recording_in_the_own_account_is_listed_as_kept_and_the_answer_is_not_complete(self):
+        """RV2D-1: the group still uses it, so it stays, but the teacher is told so; the answer never says
+        complete while it stays."""
+        datasets = [_d("alice/omx_f_a"), _d("alice/omx_f_group", workgroup="wg1")]
+        for requested, route in ((True, None), (False, self._direct)):
+            with self.subTest(requested=requested):
+                out, hub, _ = self._erase(self._store(requested=requested, datasets=datasets, trainings=[]),
+                                          route=route)
+                self.assertEqual(self._repos(out)["alice/omx_f_group"], ("kept", self.teacher._OWN_WORKGROUP_DE))
+                self.assertIs(out["hf_erasure_complete"], False)
+                self.assertNotIn(("DELETE", "alice/omx_f_group"), [(m, r) for m, r, _t in hub.calls])
+        out, hub, _ = self._erase(self._store(datasets=datasets, trainings=[],
+                                              others=[{"user_id": "stu2", "hf_username": "alice"}]))
+        self.assertEqual(self._repos(out)["alice/omx_f_group"], ("kept", self.teacher._OWN_SHARED_ACCOUNT_DE))
+
+    def test_a_delete_the_hub_answers_with_a_redirect_is_never_deleted(self):
+        """RV2D-3: ``hf_raise_for_status`` passes every 3xx; only the observed end state counts."""
+        for status in (302, 307, 308):
+            with self.subTest(status=status):
+                out, hub, _ = self._erase(
+                    self._store(datasets=[_d("alice/omx_f_a")], trainings=[]),
+                    answers={("DELETE", "alice/omx_f_a"): [(status, {"Location": "https://huggingface.co/x"})],
+                             ("GET", "alice/omx_f_a"): [200]})
+                self.assertIs(out["hf_erasure_complete"], False)
+                self.assertEqual(self._repos(out)["alice/omx_f_a"], ("kept", self.teacher._OWN_DELETE_FAILED_DE))
+
+    def test_every_delete_is_followed_by_a_read_and_a_dataset_still_there_stays(self):
+        out, hub, _ = self._erase(self._store(datasets=[_d("alice/omx_f_a")], trainings=[]),
+                                  answers={("GET", "alice/omx_f_a"): [200]})
+        self.assertEqual([m for m, _r, _t in hub.calls], ["DELETE", "GET"])
+        self.assertEqual(self._repos(out)["alice/omx_f_a"], ("kept", self.teacher._OWN_DELETE_FAILED_DE))
+
+    def test_a_not_found_the_token_cannot_see_past_is_not_confirmed(self):
+        """RV2D-4: one whoami per erasure: a token whose role does not cover every repository of its account (a
+        fine-grained token scoped to some repositories, or without write on its user) may simply not see a private
+        dataset, so its „not found" is never „gelöscht"."""
+        for whoami in (_fine_grained(permissions=("repo.content.read",)),
+                       _fine_grained(entity_type="repo", name="alice/omx_f_a"),
+                       (200, {}, {"name": "alice", "auth": {"accessToken": {"role": "read"}}}),
+                       (200, {}, {"name": "alice"}), 401, 404):
+            with self.subTest(whoami=whoami):
+                out, hub, _ = self._erase(self._store(datasets=[_d("alice/omx_f_a"), _d("alice/omx_f_b")],
+                                                      trainings=[]),
+                                          answers={("WHOAMI", None): [whoami],
+                                                   ("DELETE", "alice/omx_f_a"): [GONE]})
+                self.assertEqual(len(hub.whoami), 1, "one whoami per erasure")
+                self.assertEqual(self._repos(out)["alice/omx_f_a"], ("kept", self.teacher._OWN_UNCONFIRMED_DE))
+                self.assertIs(out["hf_erasure_complete"], False)
+        for whoami in (WRITE_TOKEN, _fine_grained()):
+            with self.subTest(whoami=whoami):
+                out, hub, _ = self._erase(self._store(datasets=[_d("alice/omx_f_a")], trainings=[]),
+                                          answers={("WHOAMI", None): [whoami]})
+                self.assertEqual(self._repos(out)["alice/omx_f_a"], ("deleted", self.teacher._OWN_DELETED_DE))
+                self.assertEqual(hub.whoami, [STUDENT_TOKEN])
+
+    def test_a_whoami_the_hub_does_not_answer_stops_retryably(self):
+        out, hub, _ = self._erase(self._store(datasets=[_d("alice/omx_f_a")], trainings=[]),
+                                  answers={("WHOAMI", None): [503]})
+        self.assertEqual(getattr(out, "code", None), "hub_unreachable")
+        self.assertEqual(hub.calls, [], "no dataset is touched before the token is understood")
+        self.assertIsNone(self.sb.deleted_user)
+
+    def test_a_confirming_read_that_is_refused_or_unreachable_is_never_deleted(self):
+        """RV2D-11 (G3, G4)."""
+        out, hub, _ = self._erase(self._store(datasets=[_d("alice/omx_f_a")], trainings=[]),
+                                  answers={("DELETE", "alice/omx_f_a"): [GONE], ("GET", "alice/omx_f_a"): [403]})
+        self.assertEqual(self._repos(out)["alice/omx_f_a"], ("kept", self.teacher._OWN_DELETE_REFUSED_DE))
+        out, hub, _ = self._erase(self._store(datasets=[_d("alice/omx_f_a")], trainings=[]),
+                                  answers={("DELETE", "alice/omx_f_a"): [GONE], ("GET", "alice/omx_f_a"): [503]})
+        self.assertEqual(getattr(out, "code", None), "hub_unreachable")
+        self.assertIsNone(self.sb.deleted_user)
+
+    def test_left_datasets_keep_the_answer_from_being_complete(self):
+        """RV2D-11 (B10): with every other repo erased, a dataset left in the account still says incomplete."""
+        out, hub, _ = self._erase(self._store(datasets=[_d("alice/omx_f_a")], trainings=[_t(f"{ORG}/act-stu1")]),
+                                  answers={("DELETE", "alice/omx_f_a"): [503]}, proceed_without_hub=True)
+        self.assertEqual([(t, r) for t, r, _ in self.rec.deleted], [(PLATFORM, f"{ORG}/act-stu1")])
+        self.assertIs(out["hf_erasure_complete"], False)
+        self.assertEqual([f["repo_id"] for f in out["hf_failures"]], ["alice/omx_f_a"])
+
+    def test_the_admins_confirmation_carries_the_flag(self):
+        """RV2D-11 (P2): the admin's „Ohne Hugging Face fortfahren“ reaches the erasure."""
+        from app.routes import admin
+        seen = {}
+        store = self._store()
+        store["users"][0]["role"] = "student"
+        sb = _LikeSupabase(store)
+        with patch.object(admin, "get_supabase", lambda: sb), \
+                patch.object(admin, "erase_student_account", lambda uid, **kw: seen.update(kw) or {"ok": True}):
+            admin.confirm_deletion_request("stu1", proceed_without_hub=True, admin={"id": "a1"})
+        self.assertEqual(seen, {"requires_request": True, "proceed_without_hub": True})
+
+    def test_no_logger_names_a_dataset_or_an_account(self):
+        """RV2D-7: httpx's own INFO line named the account and the dataset; main.py quiets it (and httpcore), and
+        the erasure's own lines name neither."""
+        import ast
+        main = ast.parse((Path(__file__).resolve().parents[1] / "main.py").read_text(encoding="utf-8"))
+        quiet = [n for n in main.body if isinstance(n, ast.Assign)
+                 and any(isinstance(t, ast.Name) and t.id == "QUIET_LOGGERS" for t in n.targets)]
+        self.assertEqual(len(quiet), 1)
+        names = ast.literal_eval(quiet[0].value)
+        self.assertIn("httpx", names)
+        self.assertIn("httpcore", names)
+        calls = [n for n in ast.walk(main) if isinstance(n, ast.Call) and getattr(n.func, "attr", "") == "setLevel"]
+        self.assertTrue(calls, "main.py sets the level of QUIET_LOGGERS")
+        import logging
+        saved = {n: logging.getLogger(n).level for n in names}
+        for n in names:
+            logging.getLogger(n).setLevel(logging.WARNING)
+        self.addCleanup(lambda: [logging.getLogger(n).setLevel(v) for n, v in saved.items()])
+        out, hub, logs = self._erase(self._store(datasets=[_d("alice/omx_f_a"), _d("alice/omx_f_b")], trainings=[]),
+                                     answers={("DELETE", "alice/omx_f_b"): [GONE]})
+        self.assertTrue(hub.calls)
+        for name in ("omx_f_a", "omx_f_b", "alice/"):
+            self.assertNotIn(name, logs)
+
+    def test_a_shared_account_with_nothing_registered_still_says_shared_first(self):
+        """RV2D-9: no „nachsehen" in a class account; the shared sentence leads every 200."""
+        out, hub, _ = self._erase(self._store(datasets=[], trainings=[],
+                                              others=[{"user_id": "stu2", "hf_username": "alice"}]))
+        self.assertTrue(out["detail"].startswith(self.teacher._OWN_SHARED_SUMMARY_DE), out["detail"])
+        self.assertNotIn("nachsehen", out["detail"])
+
+    def test_a_request_that_cannot_be_read_again_stops_in_german(self):
+        """RV2D-10: a failed re-read is a German 503 naming what was already deleted, never a bare 500."""
+        store = self._store(datasets=[_d("alice/omx_f_a"), _d("alice/omx_f_b")], trainings=[])
+        reads = []
+
+        def flaky(uid):
+            reads.append(uid)
+            if len(reads) > 2:          # the route's own read, then the one before the first dataset
+                raise RuntimeError("PostgREST down")
+            return REQUESTED
+        with patch.object(self.teacher, "open_deletion_request", flaky):
+            out, hub, _ = self._erase(store, route=self._confirm)
+        self.assertEqual(getattr(out, "status_code", None), 503)
+        self.assertIn("NICHT gelöscht", out.detail)
+        self.assertIn("1 von 2", out.detail)
+        self.assertIsNone(self.sb.deleted_user)
+
+    def test_a_falsy_token_never_reaches_the_hub(self):
+        """RV2D-12: ``build_hf_headers`` would send the machine's token (the platform's) for a falsy one."""
+        hub = _Hub()
+        with hub.client() as client:
+            self.assertEqual(self.teacher._own_hub_call(client, "DELETE", "alice/omx_f_a", "", 1e12, "x")[0],
+                             "refused")
+        self.assertEqual(hub.calls, [])
+
+    def test_a_training_naming_the_dataset_in_another_case_lists_it_once(self):
+        """RV2D-13."""
+        out, hub, _ = self._erase(self._store(datasets=[_d("alice/omx_f_a")],
+                                              trainings=[_t(dataset="ALICE/OMX_F_A", user="stu1")]))
+        self.assertEqual([r["repo_id"].lower() for r in out["hf_repos"]], ["alice/omx_f_a"])
+        self.assertIs(out["hf_erasure_complete"], True)
+
+    def test_a_rate_limit_without_a_wait_is_not_asked_without_end(self):
+        """RV2D-15: a 429 whose reset is 0 is asked again at most as often as any transient answer."""
+        limited = (429, {"RateLimit": '"api";r=0;t=0'})
+        out, hub, _ = self._erase(self._store(datasets=[_d("alice/omx_f_a")], trainings=[]),
+                                  answers={("DELETE", "alice/omx_f_a"): [limited]})
+        self.assertEqual(getattr(out, "code", None), "hub_unreachable")
+        self.assertEqual(len(hub.calls), 1 + len(self.teacher._OWN_DELETE_RETRY_S))
+
     def test_the_plaintext_token_is_in_no_log_answer_or_reason(self):
         for answers in ({}, {("DELETE", "alice/omx_f_a"): [403]}, {("DELETE", "alice/omx_f_a"): [503]}):
             with self.subTest(answers=answers):
@@ -707,6 +924,62 @@ class OwnNamespaceErasure(unittest.TestCase):
                 self.assertNotIn(STUDENT_TOKEN, logs)
                 self.assertNotIn(STUDENT_TOKEN, answer)
                 self.assertNotIn(STUDENT_TOKEN[:12], logs + answer)
+
+
+class TheDeadlineIsAHardTotal(unittest.TestCase):
+    """RV2D-8: httpx's read timeout counts per chunk, so a peer that sends a byte now and then held a call past the
+    deadline (9.7 s against a 2 s deadline, measured by the verifier). The erasure's Hub call ends by the deadline
+    whatever the peer does, and the deadline itself stays well inside the edge's 5-minute cut."""
+
+    def setUp(self):
+        _ensure_stubs()
+        _use_the_real_hub(self)
+        from app.routes import teacher
+        self.teacher = teacher
+
+    def test_a_trickling_peer_cannot_hold_a_call_past_the_deadline(self):
+        import socket
+        import time
+        stop = threading.Event()
+        server = socket.socket()
+        server.bind(("127.0.0.1", 0))
+        server.listen(1)
+        self.addCleanup(server.close)
+
+        def trickle():
+            conn, _ = server.accept()
+            with conn:
+                conn.settimeout(5)
+                seen = b""
+                while b"\r\n\r\n" not in seen:
+                    seen += conn.recv(4096)
+                conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 1000\r\n\r\n")
+                for _ in range(1000):
+                    if stop.wait(0.2):
+                        return
+                    try:
+                        conn.sendall(b" ")
+                    except OSError:
+                        return
+        worker = threading.Thread(target=trickle, daemon=True)
+        worker.start()
+        self.addCleanup(stop.set)
+        from huggingface_hub import constants
+        with patch.object(constants, "ENDPOINT", "http://127.0.0.1:%d" % server.getsockname()[1]), \
+                patch.object(self.teacher, "_OWN_HUB_READ_S", 1.0), patch.object(self.teacher, "_OWN_HUB_CONNECT_S", 1.0), \
+                patch.object(self.teacher, "_OWN_DELETE_RETRY_S", ()), self.assertLogs(level="INFO"):
+            started = time.monotonic()
+            with self.teacher._own_hub_client() as client:
+                answer, _wait, _info = self.teacher._own_hub_call(client, "DELETE", "alice/omx_f_a", STUDENT_TOKEN,
+                                                                  started + 2.0, "delete 1/1")
+            elapsed = time.monotonic() - started
+        self.assertEqual(answer, "unreachable")
+        # 2 s deadline; the bound allows 2x for a loaded runner, the old per-chunk read ran for ~200 s here.
+        self.assertLess(elapsed, 4.0)
+
+    def test_the_deadline_leaves_the_edge_room(self):
+        """Railway closes a request that sends nothing for 5 minutes; the erasure's hard total is at most half."""
+        self.assertLessEqual(2 * self.teacher._OWN_ERASURE_DEADLINE_S, 300.0)
 
 
 class TheRecorderNameRule(unittest.TestCase):

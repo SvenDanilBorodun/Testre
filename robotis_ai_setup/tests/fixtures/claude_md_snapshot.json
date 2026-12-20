@@ -2473,7 +2473,9 @@
     "robotis_ai_setup/gui/app/scene_split.py",
     "robotis_ai_setup/pi_agent/constants.py",
     "robotis_ai_setup/pi_agent/identify_arm.py",
-    "robotis_ai_setup/tests/test_retired_robot_types.py"
+    "robotis_ai_setup/tests/test_retired_robot_types.py",
+    "native/bench/rg_h1_hold_home.py",
+    "native/bench/lib/bench_arm.py"
    ],
    "mentions": [],
    "lines": [
@@ -2506,6 +2508,7 @@
     "05d98ae88dd09e56",
     "121fd27bfbee3e10",
     "02d30ac7353f6007",
+    "72d1222f03c5826e",
     "3993859b22f285cf",
     "2c12510a47d8852e",
     "e8f8b64e664c7906",
@@ -3573,6 +3576,14 @@
    "reason": "C4-05c, the Windows proof leg: the sidecar's one-line refusal of a module it cannot load, its synchronous first start and its deadline wait",
    "changes": [
     ".claude/rules/native-engine.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-20",
+   "reason": "verifier round P15 (2026-12-20): the RG-H1 bench tool ends by where the arm is; its two bench files join v1-studio-feetech's paths",
+   "changes": [
+    ".claude/rules/v1-studio-feetech.md: paths added ['native/bench/rg_h1_hold_home.py', 'native/bench/lib/bench_arm.py']",
+    ".claude/rules/v1-studio-feetech.md: 0 line(s) removed or changed, 1 added or changed (see git diff)"
    ]
   }
  ]

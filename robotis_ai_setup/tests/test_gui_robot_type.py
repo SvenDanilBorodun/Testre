@@ -170,7 +170,7 @@ class ScanArmsTypeAwareTest(unittest.TestCase):
             # lives in test_shutdown_teardown.py.
             _scan_confirm_open=False,
             _scan_blocked_reason=lambda: None,
-            _confirm_arm_scan_closes_window=lambda: True,
+            _confirm_arm_scan_closes_window=lambda *_a: True,
             btn_scan_leader=types.SimpleNamespace(config=lambda **kw: None),
             # The SECOND scan button: on a leader-less robot type Schritt A is
             # hidden and this is the one the student presses. `_scan_arms`

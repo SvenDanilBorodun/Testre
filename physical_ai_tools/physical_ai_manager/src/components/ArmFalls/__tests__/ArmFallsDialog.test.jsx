@@ -8,7 +8,7 @@
 
 import React from 'react';
 import { fireEvent, render, screen } from '@testing-library/react';
-import ArmFallsDialog from '../ArmFallsDialog';
+import ArmFallsDialog, { armContainerRunning } from '../ArmFallsDialog';
 import * as copy from '../armFallsCopy';
 
 describe('ArmFallsDialog', () => {
@@ -33,10 +33,72 @@ describe('ArmFallsDialog', () => {
     expect(onConfirm).toHaveBeenCalledTimes(1);
   });
 
-  it('every sentence says that the motors switch off and the arm falls', () => {
-    for (const text of [copy.LEADER_OFF_DE, copy.LEADER_ON_DE, copy.SCAN_DE, copy.UPDATE_DE, copy.RESET_DE]) {
+  // The WAI-ARIA modal dialog pattern, as the Daten dialogs have it (RV2P-5):
+  // Escape is „Abbrechen", Tab and Shift+Tab stay inside, focus returns to the
+  // button that opened it.
+  it('Escape is „Abbrechen"', () => {
+    const onCancel = vi.fn();
+    const onConfirm = vi.fn();
+    render(<ArmFallsDialog open title="T" text="X" confirmLabel="Los" onCancel={onCancel} onConfirm={onConfirm} />);
+    fireEvent.keyDown(screen.getByRole('button', { name: copy.ARM_FALLS_CANCEL_DE }), { key: 'Escape' });
+    expect(onCancel).toHaveBeenCalledTimes(1);
+    expect(onConfirm).not.toHaveBeenCalled();
+  });
+
+  it('Tab and Shift+Tab stay on its two buttons', () => {
+    render(<ArmFallsDialog open title="T" text="X" confirmLabel="Los" onCancel={() => {}} onConfirm={() => {}} />);
+    const cancel = screen.getByRole('button', { name: copy.ARM_FALLS_CANCEL_DE });
+    const go = screen.getByRole('button', { name: 'Los' });
+    go.focus();
+    fireEvent.keyDown(go, { key: 'Tab' });
+    expect(cancel).toHaveFocus();
+    fireEvent.keyDown(cancel, { key: 'Tab', shiftKey: true });
+    expect(go).toHaveFocus();
+  });
+
+  it('focus returns to the opener when it closes', () => {
+    function Opener() {
+      const [open, setOpen] = React.useState(false);
+      return (
+        <>
+          <button type="button" onClick={() => setOpen(true)}>Öffnen</button>
+          <ArmFallsDialog open={open} title="T" text="X" confirmLabel="Los"
+            onCancel={() => setOpen(false)} onConfirm={() => setOpen(false)} />
+        </>
+      );
+    }
+    render(<Opener />);
+    const opener = screen.getByRole('button', { name: 'Öffnen' });
+    opener.focus();
+    fireEvent.click(opener);
+    expect(screen.getByRole('button', { name: copy.ARM_FALLS_CANCEL_DE })).toHaveFocus();
+    fireEvent.keyDown(screen.getByRole('button', { name: copy.ARM_FALLS_CANCEL_DE }), { key: 'Escape' });
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(opener).toHaveFocus();
+  });
+
+  it('a disabled confirm runs nothing', () => {
+    const onConfirm = vi.fn();
+    render(<ArmFallsDialog open confirmDisabled title="T" text="X" confirmLabel="Los"
+      onCancel={() => {}} onConfirm={onConfirm} />);
+    expect(screen.getByRole('button', { name: 'Los' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Los' }));
+    expect(onConfirm).not.toHaveBeenCalled();
+  });
+
+  it('every sentence says that the motors switch off and the arm falls, and where the hand is not', () => {
+    for (const text of [copy.LEADER_OFF_DE, copy.LEADER_ON_DE, copy.SCAN_DE, copy.UPDATE_DE, copy.RESET_DE,
+      copy.START_DE]) {
       expect(text).toMatch(/Motoren werden abgeschaltet/);
       expect(text).toMatch(/fällt/);
+      expect(text).toMatch(/keine Hand darunter/);
     }
+  });
+
+  it('the arm container decides, not the whole tier', () => {
+    expect(armContainerRunning({ robot_tier_up: false, container_status: { open_manipulator: 'running' } })).toBe(true);
+    expect(armContainerRunning({ robot_tier_up: true, container_status: {} })).toBe(true);
+    expect(armContainerRunning({ robot_tier_up: false, container_status: { open_manipulator: 'exited' } })).toBe(false);
+    expect(armContainerRunning(null)).toBe(false);
   });
 });

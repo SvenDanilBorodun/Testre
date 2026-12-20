@@ -3040,19 +3040,24 @@ class EduBoticsApp:
 
     # ── Arm Scanning ─────────────────────────────────────────────────
 
-    def _confirm_arm_scan_closes_window(self) -> bool:
+    def _confirm_arm_scan_closes_window(self, fall_warned=False) -> bool:
         """Ask before „Arme scannen" ends a session that is still running.
 
         Returns True when the scan may proceed — including, silently, in the
         case where there is nothing to warn about.
 
         ONLY ASKS WHEN THERE IS SOMETHING TO LOSE, and says what. A running
-        environment with the arm (``self.running``, not cloud-only): the scan
+        environment with the arm (not cloud-only; ``self.running``, or — as
+        `_on_close` asks, since the flag reads False over a stack a failed
+        start left up — `docker_manager.any_container_running`): the scan
         stops it, which takes the arm's torque off, and the arm falls
         (``tower_stop_dialog.SCAN_FALLS_DE``, the Pi's sentence; owner REL-Q1,
-        warning only, on every robot type — the V1 under the tower also gets
-        its tower check first, ``_scan_arms_after_tower_check``). A live
-        window: `_scan_arms._do_scan`
+        warning only, on every robot type). On the V1 under the tower the
+        tower check runs first (``_scan_arms_after_tower_check``); when its
+        dialog already said the arm falls, ``fall_warned`` keeps this one from
+        saying it twice. The question is ``tower_stop_dialog.ask`` without the
+        picture: „Abbrechen" has the focus, Escape and the close button
+        decline. A live window: `_scan_arms._do_scan`
         closes the student's EduBotics window unconditionally, and that stays:
         a stale window outlives a stopped environment, and leaving it alive
         hands the next student the previous one's window with their live,
@@ -3068,8 +3073,9 @@ class EduBoticsApp:
         — it already reads tk StringVars for precisely that reason — while
         `_do_scan` runs on the worker `_scan_arms` spawns.
 
-        RE-ENTRANCY, and it is not hypothetical. `askyesno` pumps the Tk event
-        loop (the same hazard `_prompt_finalize_install` records), so a
+        RE-ENTRANCY, and it is not hypothetical. The modal dialog pumps the Tk
+        event loop (`wait_window`; the same hazard `_prompt_finalize_install`
+        records for `askyesno`), so a
         `root.after` callback scheduled elsewhere fires while this dialog is up —
         `_prompt_bind_arms` schedules `root.after(200, self._scan_arms)` after
         an elevated bind, and „Erneut scannen" is wired to the same method. At
@@ -3087,7 +3093,8 @@ class EduBoticsApp:
         nothing at all. Both outcomes are already correct, so there is nothing
         to synchronise.
         """
-        arm = self.running and not self.cloud_only.get()
+        arm = (not fall_warned and not self.cloud_only.get()
+               and (self.running or docker_manager.any_container_running()))
         window = webview_window.has_live_window()
         if not (arm or window):
             return True
@@ -3101,10 +3108,12 @@ class EduBoticsApp:
 
         self._scan_confirm_open = True
         try:
-            return bool(messagebox.askyesno(
-                "Arme scannen",
-                "\n\n".join(losses) + "\n\nTrotzdem scannen?",
-                default=messagebox.NO,
+            return bool(tower_stop_dialog.ask(
+                self.root,
+                title=tower_stop_dialog.SCAN_TITLE_DE if arm else "Arme scannen",
+                text="\n\n".join(losses),
+                confirm=tower_stop_dialog.SCAN_ANYWAY_DE,
+                picture=False,
             ))
         finally:
             self._scan_confirm_open = False
@@ -3155,8 +3164,9 @@ class EduBoticsApp:
             return self._setup_unfinished_de()
         return None
 
-    def _scan_arms(self):
-        """Nach Roboterarmen scannen — läuft im Hintergrund."""
+    def _scan_arms(self, fall_warned=False):
+        """Nach Roboterarmen scannen — läuft im Hintergrund. ``fall_warned``: the
+        tower dialog before it already said that the arm falls."""
         if self._scanning or self._scan_confirm_open:
             return
         # A SEPARATE statement from the re-entrancy guard above on purpose: that
@@ -3171,7 +3181,7 @@ class EduBoticsApp:
         # as it found it — button live, `_scanning` false, no status, no log,
         # no teardown. Everything below this line is the scan the student
         # confirmed (or never needed to confirm).
-        if not self._confirm_arm_scan_closes_window():
+        if not self._confirm_arm_scan_closes_window(fall_warned):
             return
         self._scanning = True
         self.btn_scan_leader.config(state=tk.DISABLED)
@@ -5079,10 +5089,11 @@ class EduBoticsApp:
             self._scan_arms()
             return
         self._ask_tower_fall_first(
-            self._scan_arms, tower_stop_dialog.SCAN_CANCELLED_DE, probe_stack=True)
+            self._scan_arms, tower_stop_dialog.SCAN_CANCELLED_DE, probe_stack=True,
+            proceed_warned=lambda: self._scan_arms(fall_warned=True))
 
     def _ask_tower_fall_first(self, proceed, cancelled_de, *, probe_stack=False,
-                              on_start=None, on_cancel=None):
+                              on_start=None, on_cancel=None, proceed_warned=None):
         """Run ``proceed`` on the Tk thread once the V1's limp fall allows it.
 
         The one check before „Stoppen", the window's close button and „Arme
@@ -5097,8 +5108,10 @@ class EduBoticsApp:
         ``tower_stop_dialog``; „Abbrechen" calls ``on_cancel``, gives the
         status back and logs ``cancelled_de``, and nothing else runs;
         "forward", "none", „Trotzdem stoppen" and a dialog that cannot be
-        shown give the status back and run ``proceed``. One check at a time:
-        a press while one runs (its dialogs included) is ignored.
+        shown give the status back and run ``proceed`` (``proceed_warned``,
+        when given, after „Trotzdem stoppen": the dialog has said the arm
+        falls). One check at a time: a press while one runs (its dialogs
+        included) is ignored.
         """
         if self._tower_check_running:
             return
@@ -5109,12 +5122,15 @@ class EduBoticsApp:
         self._set_status(tower_stop_dialog.CHECKING_DE)
 
         def _decide(fall):
+            run = proceed
             try:
                 if tower_stop_dialog.asks_first(fall):
                     if fall == docker_manager.TOWER_FALL_UNKNOWN:
                         self._log(tower_stop_dialog.UNKNOWN_DE)
                     try:
                         go_on = tower_stop_dialog.ask(self.root)
+                        if go_on and proceed_warned is not None:
+                            run = proceed_warned
                     except Exception:  # noqa: BLE001 — a hint never blocks the stop
                         self._log(tower_stop_dialog.DIALOG_FAILED_DE)
                         go_on = True
@@ -5125,7 +5141,7 @@ class EduBoticsApp:
                         self._log(cancelled_de)
                         return
                 self._set_status(status)
-                proceed()
+                run()
             finally:
                 self._tower_check_running = False
 

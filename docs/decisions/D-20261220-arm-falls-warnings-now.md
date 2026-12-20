@@ -4,6 +4,7 @@ date: 2026-12-20
 status: accepted
 decided-by: owner
 title: The presses that make the arm fall warn on screen, in 2.41.13 and on main
+amended-by: D-20261220-stop-stays-unwarned, D-20261220-pi-start-and-tower-text-in-2-41-13
 ---
 
 # The presses that make the arm fall warn on screen, in 2.41.13 and on main

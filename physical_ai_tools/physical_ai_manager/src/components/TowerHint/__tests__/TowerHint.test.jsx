@@ -102,15 +102,15 @@ describe('TowerHint — the animation', () => {
 describe('the copy', () => {
   const strings = Object.entries(copy).filter(([, v]) => typeof v === 'string');
 
-  it('the three hint sentences are the spec\'s, word for word (D88: forward only)', () => {
+  it('the three hint sentences are the spec\'s, word for word, the stop sentence names a control that exists (D88: forward only)', () => {
     expect(copy.TOWER_HINT_ACTIVATE_DE).toBe('Der Arm liegt so, dass er beim Aktivieren dem Kameraturm zu '
       + "nahe käme. Lockere ihn, lege ihn nach vorne und setze ihn wieder fest – dann geht's los.");
     expect(copy.TOWER_HINT_HOLD_DE).toBe('Halte den Arm mit einer Hand – gleich wird er weich.');
     expect(copy.TOWER_HINT_HOME_DE).toBe('Von hier würde die Fahrt in die Grundstellung dem Kameraturm zu '
       + 'nahe kommen. Bring den Arm erst mit „Steuern" nach vorne – dann geht die Grundstellung.');
     expect(copy.TOWER_HINT_STOP_DE).toBe('Beim Stoppen wird der Arm weich. Aus dieser Lage würde er nach '
-      + 'hinten zum Kameraturm fallen. Fahre ihn zuerst in die Grundstellung (Roboter Studio → Steuern → '
-      + 'Grundstellung) oder halte ihn beim Stoppen fest.');
+      + 'hinten zum Kameraturm fallen. Fahre ihn zuerst auf der Startseite mit „Grundstellung erneut anfahren“ '
+      + 'in die Grundstellung oder halte ihn beim Stoppen fest.');
   });
 
   it('no string tells the student to stand the arm up (D88)', () => {

@@ -7,22 +7,72 @@
 // 2026-12-20; the tower's „Stoppen" dialog is this one with the limp-fall
 // picture, TowerHint::TowerStopDialog). Warning only (Rule §2): „Abbrechen"
 // does nothing, the other button runs the press exactly as before; no guard,
-// no new path to the robot. Focus starts on „Abbrechen", the choice that takes
-// no torque off. Portalled to <body>: a `fixed` overlay inside a transformed
-// ancestor would be clipped.
+// no new path to the robot. A modal dialog as the Daten dialogs are
+// (Daten/dialogs/Dialog.jsx, the WAI-ARIA pattern): focus starts on
+// „Abbrechen", the choice that takes no torque off; Escape is „Abbrechen"; Tab
+// stays inside; focus returns to the opener when it closes. `confirmDisabled`
+// greys the other button while its press is not allowed. Portalled to <body>:
+// a `fixed` overlay inside a transformed ancestor would be clipped.
 
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
 import ReactDOM from 'react-dom';
 
 import Icon from '../icons/Icon';
 import { ARM_FALLS_CANCEL_DE } from './armFallsCopy';
 
+// Whether the arm container runs, from the agent's /status: the question is
+// whether a stop or a recreate takes the arm's torque off, and that is the arm
+// container, also while the rest of the robot tier is down (a crashed server).
+export function armContainerRunning(status) {
+  return status?.container_status?.open_manipulator === 'running' || !!status?.robot_tier_up;
+}
+
 export default function ArmFallsDialog({
   open, title, text, confirmLabel, onCancel, onConfirm, picture = null, idPrefix = 'arm-falls',
+  confirmDisabled = false,
 }) {
+  const boxRef = useRef(null);
+  const cancelRef = useRef(null);
+  const onCancelRef = useRef(onCancel);
+  onCancelRef.current = onCancel;
+
+  // On open, „Abbrechen" takes the focus; on close, it returns to the element
+  // that had it.
+  useEffect(() => {
+    if (!open || typeof document === 'undefined') return undefined;
+    const opener = document.activeElement;
+    if (cancelRef.current) cancelRef.current.focus();
+    return () => {
+      if (opener && typeof opener.focus === 'function' && document.contains(opener)) opener.focus();
+    };
+  }, [open]);
+
   if (!open) return null;
   const titleId = `${idPrefix}-title`;
   const textId = `${idPrefix}-text`;
+
+  const onKeyDown = (e) => {
+    if (e.key === 'Escape') {
+      e.stopPropagation();
+      e.preventDefault();
+      onCancelRef.current();
+      return;
+    }
+    if (e.key === 'Tab' && boxRef.current) {
+      const items = Array.from(boxRef.current.querySelectorAll('button:not([disabled])'));
+      if (items.length === 0) return;
+      const first = items[0];
+      const last = items[items.length - 1];
+      if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first.focus();
+      }
+    }
+  };
+
   const overlay = (
     <div
       className="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 backdrop-blur-sm"
@@ -30,6 +80,8 @@ export default function ArmFallsDialog({
       aria-modal="true"
       aria-labelledby={titleId}
       aria-describedby={textId}
+      ref={boxRef}
+      onKeyDown={onKeyDown}
     >
       <div className="mx-4 max-w-md rounded-2xl border-2 border-amber-500 bg-white p-6 shadow-2xl">
         <div className="flex flex-col items-center gap-3 text-center">
@@ -40,9 +92,8 @@ export default function ArmFallsDialog({
           <div className="mt-1 flex flex-wrap items-center justify-center gap-2">
             <button
               type="button"
+              ref={cancelRef}
               onClick={onCancel}
-              // eslint-disable-next-line jsx-a11y/no-autofocus
-              autoFocus
               className="rounded-xl border border-gray-300 bg-white px-5 py-2.5 text-sm font-medium text-gray-700 hover:bg-gray-50"
             >
               {ARM_FALLS_CANCEL_DE}
@@ -50,7 +101,8 @@ export default function ArmFallsDialog({
             <button
               type="button"
               onClick={onConfirm}
-              className="rounded-xl bg-red-600 px-5 py-2.5 text-sm font-semibold text-white shadow hover:bg-red-700"
+              disabled={confirmDisabled}
+              className="rounded-xl bg-red-600 px-5 py-2.5 text-sm font-semibold text-white shadow hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-50"
             >
               {confirmLabel}
             </button>

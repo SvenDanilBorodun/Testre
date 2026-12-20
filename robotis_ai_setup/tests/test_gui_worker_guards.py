@@ -206,7 +206,7 @@ class ARaisingScanDoesNotStrandTheButton(unittest.TestCase):
             _scanning=False,
             _scan_confirm_open=False,
             _scan_blocked_reason=lambda: None,
-            _confirm_arm_scan_closes_window=lambda: True,
+            _confirm_arm_scan_closes_window=lambda *_a: True,
             btn_scan_leader=types.SimpleNamespace(
                 config=lambda **kw: rec.button.append(kw.get("state"))),
             btn_scan_arm=types.SimpleNamespace(

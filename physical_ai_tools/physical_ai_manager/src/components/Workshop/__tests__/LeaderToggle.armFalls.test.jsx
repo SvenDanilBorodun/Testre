@@ -14,13 +14,15 @@
 import React from 'react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import LeaderToggle from '../LeaderToggle';
+import TaskPhase from '../../../constants/taskPhases';
 import {
   ARM_FALLS_CANCEL_DE, LEADER_OFF_ANYWAY_DE, LEADER_OFF_DE, LEADER_OFF_TITLE_DE, LEADER_ON_DE,
 } from '../../ArmFalls/armFallsCopy';
 
+const mockTask = vi.hoisted(() => ({ phase: 0 }));
 vi.mock('react-redux', () => ({
   __esModule: true,
-  useSelector: (sel) => sel({ tasks: { taskStatus: { phase: 0, capabilities: { has_leader: true } } } }),
+  useSelector: (sel) => sel({ tasks: { taskStatus: { phase: mockTask.phase, capabilities: { has_leader: true } } } }),
 }));
 vi.mock('react-hot-toast', () => {
   const t = vi.fn();
@@ -75,6 +77,37 @@ describe('„Leader abschalten (Roboter Studio)" says first that the arm falls',
     fireEvent.click(screen.getByRole('button', { name: LEADER_OFF_ANYWAY_DE }));
     await waitFor(() => expect(posts()).toHaveLength(1));
     expect(posts()[0]).toContain('/roboter-studio/leader-disable');
+  });
+});
+
+// The toggle is disabled during a recording or an inference run and while
+// Vormachen owns the arm (review M2): the warning must not become a way around
+// that. It closes when the toggle becomes blocked, and its confirm re-checks
+// (RV2P-1: a shared Pi, another student starts a recording while it is open).
+describe('the warning closes when the toggle becomes blocked', () => {
+  afterEach(() => { mockTask.phase = 0; });
+
+  it('a recording that starts while it is open closes it, and nothing is sent', async () => {
+    bridge(false);
+    const view = render(<LeaderToggle isActive />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Leader abschalten (Roboter Studio)' }));
+    expect(screen.getByRole('alertdialog')).toBeInTheDocument();
+    mockTask.phase = TaskPhase.RECORDING;
+    view.rerender(<LeaderToggle isActive />);
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(screen.queryByRole('button', { name: LEADER_OFF_ANYWAY_DE })).toBeNull();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(posts()).toEqual([]);
+  });
+
+  it('Vormachen taking the arm while it is open closes it, and nothing is sent', async () => {
+    bridge(false);
+    const view = render(<LeaderToggle isActive />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Leader abschalten (Roboter Studio)' }));
+    view.rerender(<LeaderToggle isActive lockedReason="Vormachen ist offen." />);
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(posts()).toEqual([]);
   });
 });
 

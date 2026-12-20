@@ -365,6 +365,18 @@ _MANAGER_LOGIN_UNKNOWN_DE = (
     "Roboter-Umgebung wird deshalb nicht gestartet. Bitte kurz warten und "
     "erneut versuchen."
 )
+# „Umgebung starten" is idempotent (RV2P-3): its answers when the robot tier
+# already runs, when its state cannot be read, and when the arm container runs
+# while the rest does not (the start recreates it: the page asks first).
+_TIER_ALREADY_RUNNING_DE = "Die Roboter-Umgebung läuft bereits."
+_TIER_STATUS_UNKNOWN_DE = (
+    "Der Zustand der Roboter-Umgebung konnte nicht gelesen werden — es wurde "
+    "nichts gestartet. Bitte kurz warten und erneut versuchen."
+)
+_ARM_RUNNING_DE = (
+    "Der Roboterarm läuft noch und würde beim Start neu gestartet: Die Motoren "
+    "werden abgeschaltet und der Arm fällt. Bitte bestätige das zuerst."
+)
 
 
 # ── Secret redaction (ported from gui_app._redact_secret_env_line) ───────────
@@ -1978,7 +1990,16 @@ class AgentApp:
         regenerates the .env for the SELECTED robot profile — both-arms on
         ``omx_full`` (where the Roboter-Studio leader toggle is the only path
         that flips to follower-only), follower-only on a profile that has no
-        leader at all. Cloud-only start is a no-op — the manager is already up."""
+        leader at all. Cloud-only start is a no-op — the manager is already up.
+
+        IDEMPOTENT, decided under the lifecycle lock from the containers' own
+        state (RV2P-3; Docker's ``start`` answers 304 for a started
+        container): the whole tier running is a success that changes nothing —
+        no .env rewrite (it would undo „Leader abschalten"), no recreate (it
+        takes the arm's torque off). A state that cannot be read starts
+        nothing (503). A partial tier is recreated, but over a running arm
+        container only with ``arm_falls_confirmed: true``, which the page sends
+        after its warning that the arm falls (409 ``arm_running`` otherwise)."""
         if self._update_in_flight():
             return self._busy_updating()
         if bool(body.get("cloud_only")):
@@ -2020,6 +2041,17 @@ class AgentApp:
             if login_state != "enforced":
                 return 503, {"ok": False, "code": "manager_login_unknown",
                              "message": _MANAGER_LOGIN_UNKNOWN_DE}
+            status = docker_manager.get_container_status()
+            tier = [status.get(name, "not found") for name in docker_manager._ROBOT_TIER]
+            if "error" in tier:
+                return 503, {"ok": False, "code": "status_unknown",
+                             "message": _TIER_STATUS_UNKNOWN_DE}
+            if all(state == "running" for state in tier):
+                return 200, {"ok": True, "already_running": True,
+                             "message": _TIER_ALREADY_RUNNING_DE}
+            if (status.get("open_manipulator") == "running"
+                    and body.get("arm_falls_confirmed") is not True):
+                return 409, {"ok": False, "code": "arm_running", "message": _ARM_RUNNING_DE}
             self.stop_active_previews()  # free /dev/video* before usb_cam claims it
             refusal = self._scene_camera_preflight()
             if refusal is not None:

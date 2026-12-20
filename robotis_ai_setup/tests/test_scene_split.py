@@ -7,14 +7,17 @@
 its start-up self-test and its capture verifier.
 
 The tower camera captures 1920x1080; the recorded scene picture is the
-1280x960 window at (320, 60) reduced exactly 2:1 to 640x480. Two derivations
-exist and both are fenced here: ``outside_from_jpeg`` (the camera's own JPEG
-decoded at half size, then cropped; no full decode) and ``outside_from_bgr``
-(a decoded frame's window, ``INTER_AREA`` 2:1, which is the rounded 2x2 block
-mean). Their outputs are pinned bit for bit on CI's OpenCV (the goldens; a
-golden that differs is reported, never edited), and the module's own
-``selftest()`` re-proves the derivation with tolerances on whatever OpenCV it
-runs on (the GUI ships another one).
+1440x1080 window at (300, 0) reduced 2.25:1 to 640x480 (2.41.13). Two
+derivations exist and both are fenced here: ``outside_from_jpeg`` (the
+camera's own JPEG decoded at half size, no full decode) and
+``outside_from_bgr`` (a decoded frame reduced 2:1 by ``INTER_AREA``, the
+rounded 2x2 block mean); both then share ONE stage 2, the window's crop of
+the half-size image reduced to 640x480 with ``STAGE2_INTERP``. Their outputs
+are pinned bit for bit on CI's OpenCV (the goldens; a golden that differs is
+reported, never edited), and the module's own ``selftest()`` re-proves the
+derivation with tolerances on whatever OpenCV it runs on (the GUI ships
+another one). The stage-2 switch to ``INTER_LINEAR`` (W-G1's fallback) is
+proven here too, on a copy of the module with that one constant flipped.
 
 ``CaptureVerifier`` is the pure state machine both capture owners run
 (closed -> opening -> verifying -> streaming -> fault, time injected): only in
@@ -52,9 +55,14 @@ except ImportError:  # pragma: no cover - environment dependent
 _FIXTURE = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                         'fixtures', 'scene_split_1080p.jpg')
 _FIXTURE_SHA256 = '8fe7cf36784e7dd092ade1e66bd7f156907fa532ddc973fb9c57454862cb97df'
-# The goldens (spec 40 S1 / A2, G5): sha256 of the 480x640x3 uint8 output's bytes.
-_GOLDEN_FROM_JPEG = '41e96521634bbf3f82760c7f63ae06e37669f2051709efbf663dad40ffd1bd62'
-_GOLDEN_FROM_BGR = '3ffa7b87e1751649e2d3efc781a538b5410db735d720cad6d8dcc648df6b275a'
+# The goldens (spec 40 S1 / A2, G5): sha256 of the 480x640x3 uint8 output's bytes, the two-stage derivation of
+# 2.41.13 computed on CI's OpenCV 4.10.0.84 (the same bytes on 4.6.0, 4.13.0 and 5.0.0; the 1280x960 window's were
+# 41e96521… / 3ffa7b87…).
+_GOLDEN_FROM_JPEG = '32f2bfd8a44e4702f6d4e8774277343e3eeb595335b9b656a4e2cb8487ac1552'
+_GOLDEN_FROM_BGR = 'd11f91b66e831e67cd4b75e19369a839146063405f1f0f2b2252062fc344a44b'
+# 2.41.13's profile ids, both stage-2 choices (W-G1 decides which ships): {(interp, quality): id}
+_IDS = {('area', 80): '1c54ab754981', ('area', 95): '6fd28036e598',
+        ('linear', 80): '9ea91e4e21e0', ('linear', 95): '2596ef50c5e3'}
 
 with open(_FIXTURE, 'rb') as _fh:
     GOOD = _fh.read()
@@ -148,14 +156,20 @@ class Constants(unittest.TestCase):
 
     def test_the_geometry(self):
         self.assertEqual((ss.CAPTURE_W, ss.CAPTURE_H, ss.CAPTURE_FPS), (1920, 1080, 30))
-        self.assertEqual((ss.WINDOW_X0, ss.WINDOW_Y0, ss.WINDOW_W, ss.WINDOW_H), (320, 60, 1280, 960))
+        self.assertEqual((ss.WINDOW_X0, ss.WINDOW_Y0, ss.WINDOW_W, ss.WINDOW_H), (300, 0, 1440, 1080))
         self.assertEqual((ss.OUT_W, ss.OUT_H), (640, 480))
-        # The window lies inside the capture, reduces exactly 2:1, and starts on
-        # an even pixel, so the half-size decode's crop is the same window.
+        self.assertEqual((ss.HALF_W, ss.HALF_H), (960, 540))
+        self.assertEqual((ss.CROP_X0, ss.CROP_W, ss.CROP_H), (150, 720, 540))
+        self.assertEqual(ss.STAGE2_INTERP, 'area')
+        # The window lies inside the capture, fills its height, is 4:3 like the
+        # outside frame and starts on an even pixel, so the half-size image's
+        # crop is exactly the window.
         self.assertLessEqual(ss.WINDOW_X0 + ss.WINDOW_W, ss.CAPTURE_W)
-        self.assertLessEqual(ss.WINDOW_Y0 + ss.WINDOW_H, ss.CAPTURE_H)
-        self.assertEqual((ss.WINDOW_W, ss.WINDOW_H), (2 * ss.OUT_W, 2 * ss.OUT_H))
-        self.assertEqual((ss.WINDOW_X0 % 2, ss.WINDOW_Y0 % 2), (0, 0))
+        self.assertEqual((ss.WINDOW_Y0, ss.WINDOW_H), (0, ss.CAPTURE_H))
+        self.assertEqual(ss.WINDOW_W * ss.OUT_H, ss.WINDOW_H * ss.OUT_W)
+        self.assertEqual(ss.WINDOW_X0 % 2, 0)
+        self.assertEqual((2 * ss.CROP_X0, 2 * ss.CROP_W, 2 * ss.CROP_H),
+                         (ss.WINDOW_X0, ss.WINDOW_W, ss.WINDOW_H))
 
     def test_the_wire(self):
         self.assertEqual((ss.SCENE_CAM_ID, ss.STUDIO_CAM_ID, ss.STATE_CAM_ID, ss.HELLO_CAM_ID),
@@ -181,20 +195,25 @@ class Constants(unittest.TestCase):
 class ProfileIds(unittest.TestCase):
 
     def test_the_two_profile_ids(self):
-        """G6: the id hashes the window and the sizes; changing one changes it."""
-        self.assertEqual(ss.profile_id(80), '3efca10f3a05')
-        self.assertEqual(ss.profile_id(95), '8b7f72cb250c')
+        """G6: the id hashes the window, the sizes and the reduction; changing one changes it."""
+        self.assertEqual(ss.profile_id(80), _IDS[('area', 80)])
+        self.assertEqual(ss.profile_id(95), _IDS[('area', 95)])
 
     def test_the_profile_string(self):
         self.assertEqual(
             ss.PROFILE_STRING,
-            'tower_v1|1920x1080@30|MJPG|window=320,60,1280,960|out=640x480|reduce=half_decode_crop|q={q}')
+            'tower_v1|1920x1080@30|MJPG|window=300,0,1440,1080|out=640x480|reduce=half_crop_area|q={q}')
         self.assertEqual(ss.profile_id(80),
                          hashlib.sha256(ss.PROFILE_STRING.format(q=80).encode()).hexdigest()[:12])
 
     def test_a_changed_window_changes_the_id(self):
-        with mock.patch.object(ss, 'PROFILE_STRING', ss.PROFILE_STRING.replace('320,60', '321,60')):
-            self.assertNotEqual(ss.profile_id(80), '3efca10f3a05')
+        with mock.patch.object(ss, 'PROFILE_STRING', ss.PROFILE_STRING.replace('300,0', '302,0')):
+            self.assertNotEqual(ss.profile_id(80), _IDS[('area', 80)])
+
+    def test_the_old_framings_ids_are_gone(self):
+        """2.41.12's 1280x960 window ('3efca10f3a05' / '8b7f72cb250c') is another framing (WP-F)."""
+        for q in (80, 95):
+            self.assertNotIn(ss.profile_id(q), ('3efca10f3a05', '8b7f72cb250c'))
 
     def test_only_a_jpeg_quality_is_accepted(self):
         for bad in (0, 101, -5, 80.0, '80', True, None):
@@ -387,19 +406,70 @@ class Derivations(unittest.TestCase):
         self.assertLess(same, 1.0)
         for dx, dy in SHIFTS:
             with self.subTest(shift=(dx, dy)):
-                moved = cv2.resize(self.full[60 + dy:1020 + dy, 320 + dx:1600 + dx], (640, 480),
-                                   interpolation=cv2.INTER_AREA)
+                moved = _moved_bgr(dx, dy)(self.full).astype(np.float64)
                 self.assertGreater(np.abs(moved - from_jpeg).mean(), same)
 
-    def test_from_bgr_is_the_rounded_2x2_block_mean(self):
-        """G5: the exact 2:1 reduction, (a + b + c + d + 2) // 4 of the window."""
+    def test_stage_1_is_the_rounded_2x2_block_mean(self):
+        """G5: the decoded path's stage 1 is the exact 2:1 reduction of the
+        WHOLE frame, (a + b + c + d + 2) // 4, and stage 2 gets it unchanged."""
         rng = np.random.default_rng(20261120)
         noise = rng.integers(0, 256, (1080, 1920, 3), dtype=np.uint8)
         for name, frame in (('fixture', self.full), ('noise', noise)):
             with self.subTest(name):
-                w = frame[60:1020, 320:1600].astype(np.uint16)
+                w = frame.astype(np.uint16)
                 s = w[0::2, 0::2] + w[0::2, 1::2] + w[1::2, 0::2] + w[1::2, 1::2]
-                np.testing.assert_array_equal(ss.outside_from_bgr(frame), ((s + 2) // 4).astype(np.uint8))
+                with mock.patch.object(ss, '_stage2', lambda _np, _cv2, half: half):
+                    stage1 = ss.outside_from_bgr(frame)
+                np.testing.assert_array_equal(stage1, ((s + 2) // 4).astype(np.uint8))
+
+    def test_both_paths_end_in_the_same_stage_2(self):
+        """The two derivations differ only in stage 1: each hands its half-size
+        image to ``_stage2``, which crops the window and reduces it."""
+        seen = []
+
+        def spy(np_, cv2_, half):
+            seen.append(half.shape)
+            return np_.zeros((480, 640, 3), np_.uint8)
+        with mock.patch.object(ss, '_stage2', spy):
+            ss.outside_from_jpeg(GOOD)
+            ss.outside_from_bgr(self.full)
+        self.assertEqual(seen, [(540, 960, 3), (540, 960, 3)])
+        half = cv2.resize(self.full, (960, 540), interpolation=cv2.INTER_AREA)
+        np.testing.assert_array_equal(
+            ss._stage2(np, cv2, half),
+            cv2.resize(np.ascontiguousarray(half[0:540, 150:870]), (640, 480), interpolation=cv2.INTER_AREA))
+
+    def test_the_two_paths_agree_on_a_tag_frame(self):
+        """The JPEG path against the decoded path on a hard-edged tag frame:
+        at most twice what CI's OpenCV 4.10 measured (q 90: max 2, mean 0.138;
+        q 80: max 1, mean 0.090; m_w1_selftest_limits_out.txt). The 1280x960
+        pair of 2.41.12 read max 2, mean 0.144; a reduction of the whole window
+        by 2.25 straight from the decoded frame read max 39 (the draft's)."""
+        frame = _tag_frame()
+        for q, worst, mean in ((90, 2.0, 0.1378), (80, 1.0, 0.0899)):
+            with self.subTest(quality=q):
+                enc = cv2.imencode('.jpg', frame, [cv2.IMWRITE_JPEG_QUALITY, q])[1].tobytes()
+                full = cv2.imdecode(np.frombuffer(enc, np.uint8), cv2.IMREAD_COLOR)
+                d = np.abs(ss.outside_from_jpeg(enc).astype(np.float64)
+                           - ss.outside_from_bgr(full).astype(np.float64))
+                self.assertLessEqual(float(d.max()), 2 * worst)
+                self.assertLessEqual(float(d.mean()), 2 * mean)
+
+    def test_the_mapping_puts_a_dot_where_the_formula_says(self):
+        """A bright dot at the capture pixel (2.25u + 300.625, 2.25v + 0.625)
+        has its centroid at the outside pixel (u, v) within 0.1 px through both
+        paths (measured at most 0.022), the formula of
+        autocal/service.py::outside_pixel / studio_pixel."""
+        ys, xs = np.mgrid[0:480, 0:640]
+        for u, v in ((100.0, 200.0), (320.3, 240.7), (17.25, 33.5), (600.8, 460.1), (5.0, 5.0)):
+            frame = _dot(2.25 * u + 300.625, 2.25 * v + 0.625)
+            enc = cv2.imencode('.jpg', frame, [cv2.IMWRITE_JPEG_QUALITY, 95])[1].tobytes()
+            for name, out in (('bgr', ss.outside_from_bgr(frame)), ('jpeg', ss.outside_from_jpeg(enc))):
+                with self.subTest(path=name, u=u, v=v):
+                    o = np.maximum(out[..., 0].astype(np.float64) - 20.0, 0.0)
+                    w = o * (np.hypot(xs - u, ys - v) < 8)
+                    self.assertLess(abs((w * xs).sum() / w.sum() - u), 0.1)
+                    self.assertLess(abs((w * ys).sum() / w.sum() - v), 0.1)
 
     def test_from_bgr_refuses_every_other_frame(self):
         for shape in ((1080, 1920), (1080, 1920, 4), (1080, 1920, 1), (720, 1280, 3),
@@ -435,11 +505,11 @@ class Derivations(unittest.TestCase):
         self.assertEqual(_sha256(ss.outside_from_jpeg(sample)), _GOLDEN_FROM_JPEG)
         self.assertEqual(_sha256(ss.outside_from_jpeg(bytearray(GOOD))), _GOLDEN_FROM_JPEG)
 
-    def test_a_chessboard_maps_by_two_u_plus_the_half_pixel(self):
+    def test_a_chessboard_maps_by_two_and_a_quarter_u_plus_the_centre_offset(self):
         """G5 (P-T7): corners found in the outside frame map to the corners
-        found in the full frame by u_full = 2u + 320.5, v_full = 2v + 60.5
-        (median < 0.3 capture pixels; the probe 0.113); without the half-pixel
-        terms the median is > 0.5 (the probe 0.710)."""
+        found in the full frame by u_full = 2.25u + 300.625, v_full = 2.25v +
+        0.625 (median < 0.3 capture pixels; measured 0.137 on OpenCV 4.10);
+        without the centre offsets the median is > 0.5 (measured 0.913)."""
         mapped, unmapped = [], []
         for origin, square, rot in (((520.3, 260.7), 62.0, 3.0), ((700.9, 330.2), 54.5, -7.0),
                                     ((460.6, 180.4), 70.3, 11.0)):
@@ -447,8 +517,8 @@ class Derivations(unittest.TestCase):
             out = cv2.cvtColor(ss.outside_from_bgr(cv2.cvtColor(gray, cv2.COLOR_GRAY2BGR)),
                                cv2.COLOR_BGR2GRAY)
             full_corners, out_corners = _corners(gray), _corners(out)
-            for err, (ox, oy) in ((mapped, (320.5, 60.5)), (unmapped, (320.0, 60.0))):
-                m = np.stack([2 * out_corners[:, 0] + ox, 2 * out_corners[:, 1] + oy], axis=1)
+            for err, (ox, oy) in ((mapped, (300.625, 0.625)), (unmapped, (300.0, 0.0))):
+                m = np.stack([2.25 * out_corners[:, 0] + ox, 2.25 * out_corners[:, 1] + oy], axis=1)
                 err.append(np.linalg.norm(m[:, None, :] - full_corners[None, :, :], axis=2).min(axis=1))
         self.assertLess(float(np.median(np.concatenate(mapped))), 0.3)
         self.assertGreater(float(np.median(np.concatenate(unmapped))), 0.5)
@@ -476,6 +546,30 @@ def _chessboard(origin, square, rot_deg, cols=10, rows=7, ss_factor=4):
     return np.clip(np.rint(img), 0, 255).astype(np.uint8)
 
 
+def _tag_frame():
+    """A hard-edged frame of 120 AprilTag-like 8 x 8 patterns of 30–80 px,
+    a 0.8 px blur and 2 levels of noise (spec_2_41_13/probes/p_w1_derivations.py)."""
+    rng = np.random.default_rng(3)
+    f = np.full((1080, 1920, 3), 200, np.uint8)
+    for _ in range(120):
+        s = int(rng.integers(30, 80))
+        x = int(rng.integers(0, 1920 - s))
+        y = int(rng.integers(0, 1080 - s))
+        bits = rng.integers(0, 2, (8, 8)) * 215 + 20
+        bits[0, :] = bits[-1, :] = bits[:, 0] = bits[:, -1] = 20
+        f[y:y + s, x:x + s] = cv2.resize(bits.astype(np.uint8), (s, s), interpolation=cv2.INTER_NEAREST)[..., None]
+    f = cv2.GaussianBlur(f, (0, 0), 0.8)
+    return np.clip(f.astype(np.int16) + rng.normal(0, 2, f.shape).astype(np.int16), 0, 255).astype(np.uint8)
+
+
+def _dot(xc, yc, sigma=3.0):
+    """A grey 1080x1920 frame (level 20) with one Gaussian dot (peak 220) at (xc, yc)."""
+    x = np.arange(1920)[None, :]
+    y = np.arange(1080)[:, None]
+    g = 20 + 200 * np.exp(-((x - xc) ** 2 + (y - yc) ** 2) / (2 * sigma ** 2))
+    return np.repeat(np.clip(np.rint(g), 0, 255).astype(np.uint8)[..., None], 3, axis=2)
+
+
 def _corners(gray):
     ok, cs = cv2.findChessboardCorners(gray, (9, 6))
     assert ok, 'chessboard not found'
@@ -489,16 +583,18 @@ def _corners(gray):
 # --------------------------------------------------------------------------
 
 def _moved_bgr(dx, dy):
+    """The decoded derivation of the window moved by (dx, dy) capture pixels."""
     def outside_from_bgr(frame):
-        return cv2.resize(frame[60 + dy:1020 + dy, 320 + dx:1600 + dx], (640, 480),
-                          interpolation=cv2.INTER_AREA)
+        half = cv2.resize(np.roll(frame, (-dy, -dx), axis=(0, 1)), (960, 540), interpolation=cv2.INTER_AREA)
+        return ss._stage2(np, cv2, half)
     return outside_from_bgr
 
 
 def _moved_jpeg(dx, dy):
+    """The JPEG derivation of the window moved by (dx, dy) half-size pixels."""
     def outside_from_jpeg(data):
         half = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_REDUCED_COLOR_2)
-        return np.ascontiguousarray(half[30 + dy:510 + dy, 160 + dx:800 + dx])
+        return ss._stage2(np, cv2, np.roll(half, (-dy, -dx), axis=(0, 1)))
     return outside_from_jpeg
 
 
@@ -538,6 +634,65 @@ class SelfTest(unittest.TestCase):
                 self.assertNotEqual(reason, '')
         with mock.patch.object(ss, 'outside_from_bgr', lambda f: np.zeros((480, 640), np.uint8)):
             self.assertNotEqual(ss.selftest(), '')
+
+
+def _module_with_stage2(interp):
+    """A fresh copy of scene_split with its ONE stage-2 constant set to ``interp``
+    (the W-G1 switch), loaded from the module's own source."""
+    import importlib.util
+    path = ss.__file__
+    with open(path, encoding='utf-8') as fh:
+        src = fh.read()
+    line = "STAGE2_INTERP = 'area'\n"
+    assert src.count(line) == 1, 'the stage-2 switch is one line'
+    spec = importlib.util.spec_from_loader(f'scene_split_{interp}', loader=None)
+    mod = importlib.util.module_from_spec(spec)
+    mod.__file__ = path
+    exec(compile(src.replace(line, f"STAGE2_INTERP = '{interp}'\n"), path, 'exec'), mod.__dict__)  # noqa: S102
+    return mod
+
+
+@unittest.skipUnless(_HAVE_CV2, 'needs OpenCV and numpy')
+class Stage2Switch(unittest.TestCase):
+    """W-G1: if the Orange Pi's CPU measurement asks for it, stage 2 becomes
+    INTER_LINEAR by flipping ONE constant. That variant is proven here before
+    it is needed: its profile string and ids, its self-test, its paths'
+    agreement, its shared stage 2, and that it really is another reduction."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.lin = _module_with_stage2('linear')
+        cls.full = cv2.imdecode(np.frombuffer(GOOD, np.uint8), cv2.IMREAD_COLOR)
+
+    def test_a_switch_names_a_new_derivation(self):
+        self.assertEqual(
+            self.lin.PROFILE_STRING,
+            'tower_v1|1920x1080@30|MJPG|window=300,0,1440,1080|out=640x480|reduce=half_crop_linear|q={q}')
+        self.assertEqual(self.lin.profile_id(80), _IDS[('linear', 80)])
+        self.assertEqual(self.lin.profile_id(95), _IDS[('linear', 95)])
+
+    def test_its_self_test_passes(self):
+        self.assertEqual(self.lin.selftest(), '')
+
+    def test_its_paths_agree_on_a_tag_frame(self):
+        """At most twice what OpenCV 4.10 measured with INTER_LINEAR (q 90: max 2,
+        mean 0.140; q 80: max 2, mean 0.087)."""
+        frame = _tag_frame()
+        for q, worst, mean in ((90, 2.0, 0.1395), (80, 2.0, 0.0870)):
+            with self.subTest(quality=q):
+                enc = cv2.imencode('.jpg', frame, [cv2.IMWRITE_JPEG_QUALITY, q])[1].tobytes()
+                full = cv2.imdecode(np.frombuffer(enc, np.uint8), cv2.IMREAD_COLOR)
+                d = np.abs(self.lin.outside_from_jpeg(enc).astype(np.float64)
+                           - self.lin.outside_from_bgr(full).astype(np.float64))
+                self.assertLessEqual(float(d.max()), 2 * worst)
+                self.assertLessEqual(float(d.mean()), 2 * mean)
+
+    def test_its_stage_2_is_inter_linear_and_differs_from_area(self):
+        half = cv2.resize(self.full, (960, 540), interpolation=cv2.INTER_AREA)
+        crop = np.ascontiguousarray(half[0:540, 150:870])
+        np.testing.assert_array_equal(self.lin.outside_from_bgr(self.full),
+                                      cv2.resize(crop, (640, 480), interpolation=cv2.INTER_LINEAR))
+        self.assertFalse(np.array_equal(self.lin.outside_from_bgr(self.full), ss.outside_from_bgr(self.full)))
 
 
 # --------------------------------------------------------------------------
@@ -943,7 +1098,7 @@ class StateMessage(_Verifier, unittest.TestCase):
         self.assertEqual(parsed, {
             'v': 1, 'profile': 'tower_v1', 'state': 'streaming', 'width': 1920, 'height': 1080,
             'fps': 30.0, 'fps_low': False, 'passthrough': True, 'outside': '640x480',
-            'profile_id': '3efca10f3a05', 'platform': 'windows', 'fault': '', 'dropped': 0})
+            'profile_id': _IDS[('area', 80)], 'platform': 'windows', 'fault': '', 'dropped': 0})
         self.assertNotIn(b' ', msg)
         self.assertLessEqual(len(msg), ss.STATE_MAX_BYTES)
         self.assertEqual(ss.STATE_MAX_BYTES, 4096)
@@ -952,7 +1107,7 @@ class StateMessage(_Verifier, unittest.TestCase):
         v = ss.CaptureVerifier('pi', 95)
         parsed = json.loads(ss.state_message(**v.state_fields()))
         self.assertEqual((parsed['state'], parsed['profile_id'], parsed['platform']),
-                         ('closed', '8b7f72cb250c', 'pi'))
+                         ('closed', _IDS[('area', 95)], 'pi'))
         self.assertEqual((parsed['width'], parsed['fps'], parsed['passthrough']), (None, None, None))
 
     def test_a_fault_keeps_what_was_seen(self):

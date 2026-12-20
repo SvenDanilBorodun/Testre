@@ -262,7 +262,7 @@ class TheMessages(_NodeCase):
         self.assertEqual(state['v'], 1)
         self.assertEqual(state['profile'], 'tower_v1')
         self.assertEqual(state['platform'], 'pi')
-        self.assertEqual(state['profile_id'], '8b7f72cb250c')
+        self.assertEqual(state['profile_id'], '6fd28036e598')   # 2.41.13's Pi id (2.41.12: '8b7f72cb250c')
         self.assertEqual(state['profile_id'], _SPLIT.profile_id(95))
         self.assertEqual((state['width'], state['height']), (1920, 1080))
         self.assertIs(state['passthrough'], True)

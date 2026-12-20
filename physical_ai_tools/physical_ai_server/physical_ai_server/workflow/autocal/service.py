@@ -718,9 +718,10 @@ class SceneCalibration:
             frames.append(self._detect(frame, None))
         return frames
 
-    def run_mat_check(self):
+    def run_mat_check(self, extra_notes=()):
         """The mat check now (three looks, no motion); its result, kept. A
-        check that raised is the refusal ``check_failed``."""
+        check that raised is the refusal ``check_failed``. ``extra_notes``
+        join the state's notes (the skip's ``zone_outside_window``)."""
         profile = self._camera.profile()
         streaming = self._streaming()
         try:
@@ -744,10 +745,10 @@ class SceneCalibration:
             if result.ok:
                 self._last_ok = result
         if not self._busy():
-            self._state_from_mat(result)
+            self._state_from_mat(result, extra_notes)
         return result
 
-    def _state_from_mat(self, result):
+    def _state_from_mat(self, result, extra_notes=()):
         if result.ok:
             state = 'ok'
         elif result.code.startswith('needs_arm_check'):
@@ -764,8 +765,8 @@ class SceneCalibration:
                 droop = self._droop_state(got.data.get('droop_warning'))
         mat = {k: _finite_or_none(v) for k, v in result.to_json().items()
                if k not in ('T_cam_to_w', 'message_de', 'code', 'ok')}
-        self._set_state(state, result.code, result.message_de, notes=result.notes, quality=quality, droop=droop,
-                        mat=mat)
+        self._set_state(state, result.code, result.message_de, notes=tuple(result.notes) + tuple(extra_notes),
+                        quality=quality, droop=droop, mat=mat)
 
     @staticmethod
     def _droop_state(warning):
@@ -1037,7 +1038,7 @@ class SceneCalibration:
             self._log_internal(f'arm check skip refused: {result.code} {readings}')
             return False, result.message_de
         self._store.write_camera_only(result.record)
-        self._zone_outside_window(result.record)
+        zone_note = ('zone_outside_window',) if self._zone_outside_window(result.record) else ()
         retired = self._store.retire_arm_check()
         if source == 'handheld':
             self._use_up_handheld()
@@ -1046,7 +1047,7 @@ class SceneCalibration:
         self._log_internal(f'arm check skipped: camera-only record written (lens {source}, an arm check retired: '
                            f'{retired}) {readings}')
         self._log('[WARNUNG] ' + _t.ARM_CHECK_SKIPPED_DE)
-        mat = self.run_mat_check()
+        mat = self.run_mat_check(extra_notes=zone_note)
         return (True, _t.SKIP_DONE_DE) if mat.ok else (False, mat.message_de)
 
     def cancel(self):

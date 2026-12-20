@@ -5,6 +5,7 @@ status: accepted
 decided-by: owner
 title: The own-account erasure needs the upload registration, may go on without Hugging Face and lists every dataset
 amends: D-20261220-own-hf-erasure-scope
+amended-by: D-20261220-register-only-own-uploads
 ---
 
 # The own-account erasure needs the upload registration, may go on without Hugging Face and lists every dataset

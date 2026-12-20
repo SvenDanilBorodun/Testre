@@ -22,7 +22,9 @@ with a throwaway key and the reproducibility, key and QEMU checks, gated on a ch
 - the build is the bench variant with ``--scratch-key``, ``--check-repro``, ``--check-key`` and ``--qemu-vectors``,
   never ``--bench-key`` or a release key, and nothing in the job names a secret, a token or the signing script
   (owner Q-B3: the keys stay offline);
-- ``build.sh`` builds in an image pinned by digest, and no longer says it never runs in CI.
+- ``build.sh`` builds in an image pinned by digest, and no longer says it never runs in CI;
+- ci.yml's concurrency group cancels an older run of the same pull request only: two pushes to a branch never
+  share a group, so no push goes unjudged (``TheConcurrency``, RV2C-4).
 """
 import os
 import re
@@ -233,11 +235,52 @@ class TheDecision(unittest.TestCase):
         firmware = self._commit({'native/firmware/hat_a/main.c': 'int y;\n'}, parent=docs)
         self.assertEqual(self._decide('push', firmware, before=docs), 'build=true')
 
+    def test_a_push_of_several_commits_is_judged_from_before_not_from_its_last_commit(self):
+        """A push carries every commit since ``before``: the firmware in an earlier one builds even when the
+        last one touches only the docs (RV2C-2: judged against ``HEAD^`` it would read as no change)."""
+        firmware = self._commit({'native/firmware/hat_a/main.c': 'int z;\n'}, parent=self.base)
+        docs = self._commit({'docs/x.md': 'later\n'}, parent=firmware)
+        self.assertEqual(self._decide('push', docs, before=self.base), 'build=true')
+
     def test_a_push_with_no_usable_before_builds(self):
         head = self._commit({'docs/x.md': 'doc\n'}, parent=self.base)
         for before in ('0' * 40, '', '2' * 40):
             with self.subTest(before=before):
                 self.assertEqual(self._decide('push', head, before=before), 'build=true')
+
+
+class TheConcurrency(unittest.TestCase):
+    """ci.yml's group cancels an older run of the same pull request only. Every other run (a push to
+    ``main`` or a ``release/**`` branch, a dispatch) has a group of its own (``github.run_id``): a newer
+    push never cancels the running one, so every push is judged and a firmware change in a cancelled
+    push is not skipped for good (the next push's ``before`` is the cancelled one's head; RV2C-4)."""
+
+    @staticmethod
+    def _group(context):
+        expr = yaml.safe_load(CI.read_text(encoding='utf-8'))['concurrency']['group']
+        names = {'workflow': 'CI', 'event.pull_request.number': None, 'ref': 'refs/heads/main', 'run_id': 1}
+        names.update(context)
+
+        def value(m):
+            options = [o.strip() for o in m.group(1).split('||')]
+            for option in options:
+                got = names[option[len('github.'):]]
+                if got:
+                    return str(got)
+            return ''
+        return re.sub(r'\$\{\{\s*(.*?)\s*\}\}', value, expr)
+
+    def test_two_pushes_to_a_branch_never_share_a_group(self):
+        for ref in ('refs/heads/main', 'refs/heads/release/2.41'):
+            with self.subTest(ref=ref):
+                self.assertNotEqual(self._group({'ref': ref, 'run_id': 101}), self._group({'ref': ref, 'run_id': 102}))
+
+    def test_two_runs_of_one_pull_request_share_a_group_and_the_newer_cancels(self):
+        pr = {'event.pull_request.number': 167, 'ref': 'refs/pull/167/merge'}
+        self.assertEqual(self._group({**pr, 'run_id': 101}), self._group({**pr, 'run_id': 102}))
+        self.assertNotEqual(self._group({**pr, 'run_id': 101}),
+                            self._group({'event.pull_request.number': 168, 'ref': 'refs/pull/168/merge'}))
+        self.assertIs(yaml.safe_load(CI.read_text(encoding='utf-8'))['concurrency']['cancel-in-progress'], True)
 
 
 class TheBuildScript(unittest.TestCase):

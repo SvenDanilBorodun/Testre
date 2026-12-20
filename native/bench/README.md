@@ -131,8 +131,9 @@ p99 < 5 ms.
   support it; on an error it does not wait. A second Ctrl+C during that torque-off is caught and the torque-off
   is tried once more. If a torque-off fails the script says so in capitals: switch off the 12 V supply then,
   before touching the arm. RG-H1 (section 7) is different: it switches the torque off only where it knows the arm
-  safe. At HOME it always asks first, on Ctrl+C too, and only Enter lets the torque go off. Anywhere else — a pose,
-  a glide under way — every way out (the end, Ctrl+C, an error) leaves the arm energised and says so in capitals:
+  safe. At HOME — a fresh reading of the arm says so — it always asks first, on Ctrl+C too, and only Enter lets the
+  torque go off. Anywhere else — a pose, a glide under way or stopped part-way, an arm it cannot read — every way out
+  (the end, Ctrl+C, an error) leaves the arm energised and says so, in capitals while a servo answers that it holds:
   put a hand under the forearm and switch the 12 V off.
 - **Never end a session by closing the terminal window**: Windows then ends the process within moments, and
   the torque-off cannot be relied on — the arm may stay energised. End it with Ctrl+C; if the window was closed anyway, switch off
@@ -155,9 +156,12 @@ its tower check too: mount the kit for the fall), then holds for 2 hours. Have t
 current in amperes and Enter when the script asks (start, 15 minutes, end) — any line you type during the hold is
 kept with its time. Ctrl+C ends the hold early; the record is still written (and fails the 2-hour bar).
 
-Twice a second the script reads all six servos afresh, by the clock, and once a second it prints one line: the time
-held, then for each servo its current (A), temperature (°C), load (% of the motor's duty) and flags (`-` for none;
-`torque_off` for a servo that reset), then how far joints 2–4 are off their pose (rad):
+Twice a second the script reads all six servos afresh, by the clock (the PC's performance counter: Python 3.12's
+`time.monotonic` steps every 15.6 ms on Windows), and once a second it prints one line: the time held, then for each
+servo its current (A), temperature (°C), load (% of the motor's duty) and flags (`-` for none; `torque_off` for a servo
+that reset), then how far joints 2–4 are off their pose (rad). The first reading of that is the sag the arm settles to
+under its load, C1b's measurement: it is recorded (`sag_rad.settled`), never judged. The reads go on while `Hold done`
+waits for your answer.
 
 ```
    12 s | s1 0.02 A 30 °C 1 % - | s2 0.42 A 34 °C 25 % - | s3 1.17 A 36 °C 41 % - | s4 0.20 A 33 °C 12 % - | s5 0.01 A 30 °C 0 % - | s6 0.03 A 30 °C 2 % - | sag j2 +0.004 j3 -0.012 j4 +0.001 rad
@@ -177,14 +181,16 @@ for every servo:
 - an overload, over-current or voltage flag, or its voltage below 10.8 V;
 - `Torque_Enable` 0: the servo reset (a brown-out) and holds nothing;
 - no reading for a second, or the driver's bus-fault latch;
-- joint 2, 3 or 4 further off its pose than the V1's design droop (0.027, 0.025, 0.010 rad) — the arm sags.
+- joint 2, 3 or 4 moving more than 0.02 rad from where it settled (owner Q-RV1) — the hold gives way.
 
 The script does not switch off or move by itself; it keeps recording, and every crossing fails the record. Clicking
 into the window (which pauses a Windows console's output) only delays the lines, never a glide or the record.
 
-If the HOME glide is refused, the script switches the torque off and then says what to do: lift the arm a little
-for the floor or the tower, or — when a joint reads outside its window after the torque-on (section 14) — which
-joint to move and which way (the claw: open it a little). After three refusals it ends, limp, with its record.
+If the HOME glide is refused before the arm moved, from where it lay limp, the script switches the torque off and
+then says what to do: lift the arm a little for the floor or the tower, or — when a joint reads outside its window
+after the torque-on (section 14) — which joint to move and which way (the claw: open it a little). After three
+refusals it ends, limp, with its record. A glide refused anywhere else, or stopped part-way (the driver halts the arm
+when a servo stays silent for a second), ends the run as below, by where the arm is.
 
 Then the limp fall, three times (HOME, the observation pose, a far reach at the zone's edge): the script
 drives the arm there, tells you which way the driver expects it to fall, and waits. Start the 60 fps video,
@@ -196,22 +202,22 @@ least 95 % of its readings fresh, no stop rule crossed (`docs/KNOWN-ISSUES.md` n
 60 °C leave open); the fall has no bar (you read it before signing off the idle torque-off). Keep the video with the
 record's id.
 
-**How it ends.** At HOME, the record is written, then the script asks before the torque goes off (`The torque goes
-off next and the arm falls limp where it stands…`) — also after Ctrl+C or an error there; only Enter lets the torque go
-off, so support the arm or take the payload off first. Anywhere else (a pose other than HOME, a glide under way), every
-way out — Ctrl+C, an error, a glide back to HOME it refuses — leaves the arm energised and prints
-`THE ARM STAYS ENERGISED AWAY FROM HOME …`: a hand under the forearm, switch the 12 V off, lay the arm down. After a
-servo reset (`A SERVO RESET (…)`) nothing glides any more and nothing is energised: support the arm, switch the 12 V
-off; a new run energises it again through the driver's own torque-on.
+**How it ends.** At HOME — read afresh at the end, within the driver's own 0.30 rad, never assumed because a glide
+once got there — the record is written, then the script asks before the torque goes off (`The torque goes off next and
+the arm falls limp where it stands…`), also after Ctrl+C or an error there; only Enter lets the torque go off, so
+support the arm or take the payload off first. Anywhere else (a pose other than HOME, a glide under way or stopped
+part-way), every way out — Ctrl+C, an error, a glide back to HOME it refuses — leaves the arm energised and prints
+`THE ARM STAYS ENERGISED AWAY FROM HOME …` (`THE ARM STAYS ENERGISED: no reading of the arm …` when it cannot read the
+arm): a hand under the forearm, switch the 12 V off, lay the arm down. After a servo reset (`A SERVO RESET (…)`) nothing
+glides any more and nothing is energised: support the arm, switch the 12 V off; a new run energises it again through
+the driver's own torque-on. What it says there is read from the servos: the capitals while one answers that it holds,
+`No answer from servo(s) […]` when none does (the 12 V you switched off), `the arm is limp` when all six read their
+torque off.
 
 **C1b — a payload at the fingertip, at HOME and at the stretched pose.** `--pose` sets the hold's pose and
-`--payload-g` the grams taped at the claw's fingertip; both go into the record (`--part fall` refuses them). For each
-load (0, 20, 50, 100 g) at each pose:
-
-```
-python native/bench/rg_h1_hold_home.py --bench --port COM7 --arm-serial V1-0001 --part hold --hold-s 120 --pose home --payload-g 50
-python native/bench/rg_h1_hold_home.py --bench --port COM7 --arm-serial V1-0001 --part hold --hold-s 120 --pose stretched --payload-g 50
-```
+`--payload-g` the grams taped at the claw's fingertip; both go into the record. `--part fall` refuses them, and
+`--part both` (the default) refuses a payload unless `--falls-with-payload` says the bag stays on for the falls (their
+estimate is then printed too): a C1b run is `--part hold`.
 
 - `home` (the default) is HOME. `stretched` is `(0, 1.5708, 2.85, −1.2792, 0)` with the claw at 0.90: the upper arm
   upright, the elbow nearly straight, the claw level, its tip 0.28 m in front of joint 1 and 0.46 m above the table.
@@ -238,6 +244,30 @@ python native/bench/rg_h1_hold_home.py --bench --port COM7 --arm-serial V1-0001 
   the arm holding. Put a hand under the forearm and switch the 12 V off, then lay the arm down as the script says.
 - If the glide to the pose is refused, the arm is still at HOME: the script ends there as after a hold (the record,
   the question, then the torque off), and the record names the refusal.
+
+Run C1b so (the verifier's instructions, VERIFY-RV-P15 §7, as its fixes leave them):
+
+1. Close EduBotics, run `wsl --shutdown`, and check that Device Manager shows the CH343 under „Anschlüsse (COM &
+   LPT)". A hand stays at the 12 V switch for the whole session.
+2. For 0, 20, 50 and 100 g in that order (the arm cool again after RG-H1), run
+   `python native/bench/rg_h1_hold_home.py --bench --port COMx --arm-serial V1-0001 --part hold --hold-s 120 --pose home --payload-g <g>`,
+   with `--tower-kit` when the kit is mounted; then the same four with `--pose stretched`.
+3. Read the estimate block. At `Press Enter to go on…`, a hand at the 12 V switch, then Enter.
+4. On `STOP RULE CROSSED`: a hand under the forearm, switch the 12 V off, then Ctrl+C to end the script (it cannot see
+   the switch). It then says `No answer from servo(s) […]`: expected. Do not run the next weight, and after a stop at
+   HOME do not run the stretched pose (the owner's C1b sheet).
+5. At `Hold done`, type the meter's current and Enter (the reads and the stop rules go on while it waits). At the
+   stretched pose this Enter starts the glide back to HOME: hands clear, and watch it arrive.
+6. At `The torque goes off next…` (asked only when a fresh reading puts the arm at HOME), first look: the arm stands at
+   HOME and no `[FEHLER]` line appeared since `Hold done` → support the forearm and the claw, then Enter. Otherwise do
+   not press Enter yet: a hand under the forearm, switch the 12 V off, then Enter, and write in the notes what you saw.
+7. On `THE ARM STAYS ENERGISED…` or `A SERVO RESET…`: a hand under the forearm, switch the 12 V off, lay the arm down
+   forward on the table, then press Enter. A `No answer from servo(s) […]` after that is expected.
+8. A run is failed, whatever `verdict by script` says, if it printed a `[FEHLER]` line, a `no reply` in a live line or
+   `STOP RULE CROSSED`. Do not go on to the next weight then.
+
+Session C1 (the 2-hour hold and the falls, no payload) is one run, `--part both`, the default; instructions 1 and 3–8
+apply to its hold.
 
 ## 8. B2 — power (`b2_power.py`)
 

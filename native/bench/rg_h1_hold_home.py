@@ -28,10 +28,11 @@ second with each servo's current, temperature, load and flags and the sag of joi
 terminal bell whenever a reading crosses a stop rule — a servo's current above 90 % of its own trip
 (``stop_currents_ma``), its load above 90 % of its own overload threshold (``overload_permille``), above 60 °C, an
 overload, over-current or voltage flag, its voltage below 10.8 V, its torque off (a reset), no reading for a second,
-the driver's bus-fault latch, a joint further off its pose than ``SAG_BOUND_RAD``. The script never switches off or
-moves on a crossing (the operator's 12 V switch is the stop); it keeps recording, and every crossing fails the
-record. Every line the session prints, the driver's own included, goes through a thread of its own
-(``LivePrinter``), so a terminal that takes no output never holds up a glide's goal writes or the hold's samples.
+the driver's bus-fault latch, a joint of 2–4 moving further than ``SAG_GROWTH_BOUND_RAD`` from where it settled (the
+settled sag itself is C1b's measurement, recorded, judged by nothing). The script never switches off or moves on a
+crossing (the operator's 12 V switch is the stop); it keeps recording, and every crossing fails the record. Every
+line the session prints, the driver's own included, goes through a thread of its own (``LivePrinter``), so a terminal
+that takes no output never holds up a glide's goal writes or the hold's samples.
 
 C1b (owner 2026-12-14): ``--pose`` sets the hold's pose — ``home`` (the default), ``stretched``
 (``STRETCHED_ARM_RAD``: the upper arm upright, the claw level; it loads the shoulder where HOME loads the elbow) or
@@ -154,16 +155,18 @@ def judge(whole, held_s, wanted_s, crossings):
 # ── C1b's stop rules, live ─────────────────────────────────────────────────────
 # A servo's current above this share of ITS over-current trip, and its load above this share of ITS overload
 # threshold, are stop rules (beside BAR_TEMPERATURE_C, FLAGS, STOP_VOLTAGE_DV, its torque off, a servo that does not
-# answer, the driver's bus-fault latch and SAG_BOUND_RAD): the operator switches the 12 V off. For servos 2 and 3 the
-# current line is the bench sheet's 1.8 A.
+# answer, the driver's bus-fault latch and SAG_GROWTH_BOUND_RAD): the operator switches the 12 V off. For servos 2
+# and 3 the current line is the bench sheet's 1.8 A.
 STOP_CURRENT_FRACTION = 0.9
 STOP_LOAD_FRACTION = 0.9
 STOP_VOLTAGE_DV = 108               # 10.8 V: B2's supply bar (b2_power.BAR_MIN_VOLTAGE_DV)
-# A joint of 2–4 further than this off the pose the hold was commanded to (owner Q2, 2026-12-20: the V1's design droop
-# envelope, (0.027, 0.025, 0.010) rad, the droop the tower guards allow for, until the bench measures the sag at
-# 0/20/50/100 g). The servos hold with a P loop alone, so a load shows as a steady error; one that grows (heat, an
-# overload protection limiting the output) is the hold failing.
-SAG_BOUND_RAD = driver_ast.load_geometry().TOWER_DROOP_DESIGN_ENV_V1_RAD
+# The sag rule (owner Q-RV1, 2026-12-20, replacing Q2's absolute envelope): a joint of 2–4 moving more than this away
+# from where it settled. The servos hold with a P loop alone, so a load shows as a steady error between goal and
+# reading, the settled sag the hold's first reading records (C1b's measurement, judged by nothing); a sag that grows
+# (heat, an overload protection limiting the output) is the hold giving way. 0.02 rad (13 ticks) until C1b's records
+# show how far a settled sag drifts: far above a resting joint's tick or two of encoder noise and dead zone, far below
+# a hold giving way (the first round's slip, 0.3 rad).
+SAG_GROWTH_BOUND_RAD = 0.02
 STOP_WARNING = ("\a!!! STOP RULE CROSSED: {}. SWITCH THE 12 V OFF NOW, a hand under the forearm. The script does "
                 "not switch off or move by itself; it keeps recording. !!!")
 RESET_LEFT = ("A SERVO RESET ({}): the script sends nothing more to the arm. Support it and switch its 12 V supply "
@@ -334,23 +337,38 @@ class Watch:
 
     def __init__(self, state, live, protection, commanded):
         self.state, self.arm, self.live, self.commanded = state, state.arm, live, list(commanded)
+        self.t0 = None                   # the hold's start (``start``)
         self.stop_ma = stop_currents_ma()
         self.overload = {sid: overload_permille(protection[sid]) for sid in HEALTH_SERVOS}
         self.health_rows, self.joint_rows, self.stop_rows = [], [], []
         self.due = 0                     # the sample slots the hold's time has reached
         self.held_s = 0.0
+        self.hold_due = self.hold_rows = 0   # ``due`` and the health rows at the hold's end (``hold``): the summary's;
+        #                                      the samples read while ``Hold done`` waits come after them
         self.last_fresh = {sid: 0.0 for sid in HEALTH_SERVOS}
         self.crossed = set()             # (servo, rule) crossed at the last sample
         self.last_line = -1              # the second of the last live line
-        self.sag = {}                    # joint: its largest deviation from the pose (signed)
+        self.settled = {}                # joint: its sag (reading less pose) at the hold's first reading of it, a
+        #                                  second or more after the glide's last goal (the write loop keeps a
+        #                                  finished leg on the rail a second)
+        self.growth = {}                 # joint: the largest change of its sag since then (signed)
 
-    def tick(self, t_s):
+    def start(self):
+        self.t0 = self.arm.time.monotonic()
+
+    def tick(self, until_s=None, quiet=False):
+        """A sample if the hold's time (since ``start``) reached the next slot, and the slot begins before
+        ``until_s`` (the hold's length; a last loop period that ends past it samples nothing). ``quiet``: no routine
+        line a second, only the stop rules' warnings (a question waits on the screen)."""
+        t_s = self.arm.time.monotonic() - self.t0
+        if until_s is not None and t_s >= until_s:
+            return
         slot = int(round(t_s, 6) // SAMPLE_PERIOD_S)
         if slot >= self.due:
             self.due = slot + 1
-            self._sample(t_s)
+            self._sample(t_s, quiet)
 
-    def _sample(self, t_s):
+    def _sample(self, t_s, quiet):
         d = self.arm.driver
         t = round(t_s, 3)
         readings = [self.arm.feedback(sid) for sid in HEALTH_SERVOS]
@@ -370,17 +388,19 @@ class Watch:
                 crossings.append((h.sid, "no_reading", round(silent, 3),
                                   f"servo {h.sid} no reading for {silent:.1f} s (a bus read failure)"))
         sag = []
-        for joint, bound in zip((2, 3, 4), SAG_BOUND_RAD):
+        for joint in (2, 3, 4):
             sid = d["SERVO_IDS"][joint - 1]
             dev = None if sid not in positions else positions[sid] - self.commanded[joint - 1]
             sag.append((joint, dev))
             if dev is None:
                 continue
-            if abs(dev) > abs(self.sag.get(joint, 0.0)):
-                self.sag[joint] = dev
-            if abs(dev) > bound:
-                crossings.append((sid, "sag", round(dev, 4),
-                                  f"joint {joint} {abs(dev):.2f} rad off its pose (the sag bound {bound} rad)"))
+            growth = dev - self.settled.setdefault(joint, dev)
+            if abs(growth) > abs(self.growth.setdefault(joint, 0.0)):
+                self.growth[joint] = growth
+            if abs(growth) > SAG_GROWTH_BOUND_RAD:
+                crossings.append((sid, "sag", round(growth, 4),
+                                  f"joint {joint} {abs(growth):.2f} rad off where it settled (it may move "
+                                  f"{SAG_GROWTH_BOUND_RAD} rad)"))
         if self.arm.node._bus_fault:
             crossings.append((0, "bus_fault", 1, "the driver's bus-fault latch is up (its reads failed for a second)"))
         for _sid, rule, _value, text in crossings:
@@ -390,7 +410,8 @@ class Watch:
         line_due = second > self.last_line
         if line_due:
             self.last_line = second
-            self.live.put(live_line(t_s, readings, sag))
+            if not quiet:
+                self.live.put(live_line(t_s, readings, sag))
         keys = {(sid, rule) for sid, rule, _value, _text in crossings}
         if crossings and (line_due or keys - self.crossed):
             self.stop_rows += [[t, sid, rule, value] for sid, rule, value, _text in crossings]
@@ -407,13 +428,13 @@ def hold(arm, args, lines, watch, meter_rows):
     def on_tick(_arm, _k, t_s):
         for t_line, text in lines.drain():
             meter_rows.append([t_line, text])
-        if t_s < args.hold_s:
-            watch.tick(t_s)
+        watch.tick(until_s=args.hold_s)
         if not told["first"] and t_s >= FIRST_PART_S:
             told["first"] = True
             watch.live.put("15 minutes held: type the meter's 12 V input current (A) and Enter.")
 
     t0 = arm.time.monotonic()
+    watch.start()
     interrupted = False
     try:
         arm.hold(args.hold_s, on_tick=on_tick)
@@ -421,6 +442,7 @@ def hold(arm, args, lines, watch, meter_rows):
         interrupted = True
     finally:
         watch.held_s = arm.time.monotonic() - t0
+        watch.hold_due, watch.hold_rows = watch.due, len(watch.health_rows)
     for t_line, text in lines.drain():
         meter_rows.append([t_line, text])
     return interrupted
@@ -442,10 +464,10 @@ def _reset_watch(arm, _k, _t_s):
 
 class ArmState:
     """Where the arm is, which decides how a session ends, whatever ends it (verifier finding P15-1; owner Q3):
-    ``limp`` (its torque off), ``home`` (energised at HOME, where the driver's glide put it), ``away`` (energised
-    anywhere else: at a pose, on a glide, where it lay when energised) or ``unknown`` (a step that did not finish),
-    which the end reads from the servos (``measure``). ``reset`` names a servo reset seen (P15-3): nothing glides
-    after it."""
+    ``limp`` (its torque off), ``home`` (energised at HOME, a fresh reading said so), ``away`` (energised anywhere
+    else: at a pose, on a glide or halted part-way, where it lay when energised), ``unread`` (energised, no reading of
+    it) or ``unknown`` (a step that did not finish), which the end reads from the servos (``measure``). ``reset``
+    names a servo reset seen (P15-3): nothing glides after it."""
 
     def __init__(self, arm):
         self.arm = arm
@@ -467,14 +489,28 @@ class ArmState:
             self.measure()
         return energised
 
+    def arrived(self, goal):
+        """Whether a fresh reading has every arm joint within the driver's own arrival tolerance of ``goal`` (its
+        boot-home check's ``BOOT_HOME_VERIFY_TOL_RAD``, 0.30 rad); None when no reading answers."""
+        reading = self.arm.read_positions()
+        if reading is None:
+            return None
+        d = self.arm.driver
+        n = d["N_ARM_JOINTS"]
+        return all(abs(a - b) <= d["BOOT_HOME_VERIFY_TOL_RAD"] for a, b in zip(reading[:n], list(goal)[:n]))
+
     def glide(self, home, target=None):
-        """The driver's HOME glide (``home``) or a program leg to ``target``, every loop period of it watched for a
-        reset (``_reset_watch``); not tried after one. The arm is ``away`` while it moves; a refused glide moved
-        nothing. A reset, or anything else that ends a glide, empties the rail: nothing resumes the leg."""
+        """The driver's HOME glide (``home``) or a program leg to ``target``, its start and every loop period of it
+        watched for a reset (``_reset_watch``: a reset at the start is latched like one during it, verifier finding
+        RVQ-1); not tried after one. The arm is ``away`` while it moves; a glide refused before moving left it where
+        it was; one the driver stopped part-way, or after which a fresh reading does not put the arm at its goal,
+        leaves it ``away`` and is no glide (verifier finding RVQ-4). A reset, or anything else that ends a glide,
+        empties the rail: nothing resumes the leg."""
         if self.reset is not None:
             return bench_arm.Glide(False, f"not tried: {self.reset}", None, None, None)
         before, self.where = self.where, "away"
         try:
+            _reset_watch(self.arm, -1, 0.0)
             glide = (self.arm.glide_home(on_tick=_reset_watch) if home
                      else self.arm.glide_to(target, MOVE_DURATION_S, on_tick=_reset_watch))
         except ServoReset as reset:
@@ -484,7 +520,15 @@ class ArmState:
         except BaseException:
             self.arm.halt()
             raise
-        self.where = ("home" if home else "away") if glide.ok else before
+        if not glide.ok:
+            self.where = "away" if glide.stopped else before
+            return glide
+        arrived = self.arrived(list(self.arm.driver["HOME_JOINTS_RAD"]) if home else target)
+        if not arrived:
+            return bench_arm.Glide(False, "stopped before its end: no reading of the arm after it" if arrived is None
+                                   else "stopped before its end: the arm does not read at its goal",
+                                   glide.start, glide.floor_depth_m, glide.tower, True)
+        self.where = "home" if home else "away"
         return glide
 
     def torque_off(self):
@@ -497,6 +541,9 @@ LIFT_PROMPT = "The arm is limp now: lift it a little (lay it forward, clear of t
 # The arm left energised (verifier finding P15-9): the 12 V goes off first, never a hand against a servo.
 LEFT_PROMPT = ("The arm is still energised: a hand under the forearm, switch its 12 V supply off, then lay it down "
                "forward on the table, clear of the tower, and press Enter ")
+# What the end says, and asks last, when no servo reads Torque_Enable 1 (verifier finding RVQ-3).
+ALL_LIMP = "Every servo reads its torque off: the arm is limp."
+LAY_DOWN = " Then lay the arm down forward on the table, clear of the tower, and press Enter "
 
 
 def reposition_prompt(arm, glide, limp=True):
@@ -523,13 +570,38 @@ def reposition_prompt(arm, glide, limp=True):
     return head + "; ".join(parts) + ". Then press Enter "
 
 
+def left_line(arm, capitals):
+    """How the end tells the operator the arm is his, read from the servos, never assumed (verifier finding RVQ-3):
+    ``capitals`` while one reads Torque_Enable 1; none does, some do not answer (the 12 V he switched off, a loose
+    plug) — ``bench_arm.NOT_ANSWERING``; all six read 0 — ``ALL_LIMP``. A servo that does not answer also hides
+    those after it (one SYNC_READ's chain): the sentence then tells him to switch the 12 V off, never that the arm
+    is limp."""
+    torques = arm.torque_readings()
+    if any(value == 1 for value in torques.values()):
+        return capitals
+    silent = [sid for sid in arm.driver["SERVO_IDS"] if sid not in torques]
+    return bench_arm.NOT_ANSWERING.format(silent) if silent else ALL_LIMP
+
+
+def closing_prompt(arm, glide):
+    """The last question after the arm was left to the operator: while a servo holds, ``reposition_prompt`` (the
+    12 V off first, with the refused ``glide``'s window hints); otherwise ``left_line``'s sentence, then the arm laid
+    down."""
+    line = left_line(arm, None)
+    return reposition_prompt(arm, glide, limp=False) if line is None else line + LAY_DOWN
+
+
 def _to_start(state, name, pose, ask, say):
-    """The arm, energised, at ``pose`` (HOME when None): the driver's HOME glide from where it lies, the
-    operator moving it (``reposition_prompt``, the torque off before he is asked) when it is refused. None, or the
-    reason it could not get there."""
+    """The arm, energised, at ``pose`` (HOME when None): the driver's HOME glide from where it lies. A refused
+    glide of an arm this attempt energised where it lay limp, before anything moved, switches the torque off (it
+    settles where it lay) and the operator moves it (``reposition_prompt``, asked once it is limp); any other refused
+    or stopped glide is returned with the arm energised where it is, and the end decides by where that is (at HOME:
+    the question first; verifier finding RVQ-1). None, or the reason it could not get there."""
     arm = state.arm
     for _attempt in range(GLIDE_ATTEMPTS):
+        resting = False
         if not arm.node._torque_on:
+            resting = state.where == "limp"
             energised = state.energise()
             if not energised.ok:
                 say(energised.message)
@@ -540,6 +612,8 @@ def _to_start(state, name, pose, ask, say):
             return f"{name}: {state.reset}"
         if not glide.ok:
             say(glide.message)
+            if not resting or glide.stopped:
+                return f"{name}: {glide.message}"
             if not state.torque_off():
                 return f"{name}: the torque-off after a refused HOME glide failed"
             ask(reposition_prompt(arm, glide))
@@ -558,8 +632,8 @@ def falls(state, ask, say, fall_tables):
         refused = _to_start(state, name, pose, ask, say)
         if refused is not None:
             out[name] = {"refused": refused}
-            if state.reset is not None:
-                break
+            if state.reset is not None or state.where not in ("limp", "home"):
+                break                # energised somewhere else: the end decides by where
             continue
         start = arm.read_positions()
         direction = arm.driver["tower_fall"](start) if start is not None else "unknown"
@@ -771,6 +845,8 @@ HOLD_DONE_AWAY = "Hold done: the meter's 12 V input current (A), or Enter; the a
 HOLD_DONE_RESET = "Hold done (a servo reset: nothing glides back): the meter's 12 V input current (A), or Enter "
 LEFT_AWAY_FROM_HOME = ("THE ARM STAYS ENERGISED AWAY FROM HOME: this script does not switch the torque off here, "
                        "where the arm would drop. Put a hand under the forearm and switch the arm's 12 V supply off.")
+LEFT_UNREAD = ("THE ARM STAYS ENERGISED: no reading of the arm tells this script it stands at HOME, so it does not "
+               "switch the torque off. Put a hand under the forearm and switch the arm's 12 V supply off.")
 
 
 def confirm_prompt(name, part):
@@ -782,9 +858,10 @@ def confirm_prompt(name, part):
     return CONFIRM.format("HOME" if name == "home" else f"HOME, then to the {name} pose")
 
 
-def _pose_block(arm, name, arm_rad, payload_g):
+def _pose_block(arm, name, arm_rad, payload_g, falls=False):
     """What the operator reads before the hold: the pose, the payload and the holding torque the central CAD masses
-    give, and a WARNING naming every joint above ``ESTIMATE_WARN_PCT`` of its rated torque."""
+    give, and a WARNING naming every joint above ``ESTIMATE_WARN_PCT`` of its rated torque; with ``falls`` (the bag
+    stays on for them, ``--falls-with-payload``) the same for the falls' start poses (verifier finding RVQ-7)."""
     budget = torque_budget(arm.geometry, arm_rad, payload_g)
     over = [f"joint {joint} ({pct:.0f} %)" for joint, _model, _rated, _tau, pct in budget if pct > ESTIMATE_WARN_PCT]
     rule = "=" * 100
@@ -794,12 +871,18 @@ def _pose_block(arm, name, arm_rad, payload_g):
              "at 12 V:"]
     lines += [f"  joint {joint}: {abs(tau):.2f} N·m, {pct:.0f} % of the {model}'s rated {rated:.2f} N·m"
               for joint, model, rated, tau, pct in budget]
+    for fall, pose in FALL_STARTS if falls else ():
+        if pose is None:
+            continue
+        fall_budget = torque_budget(arm.geometry, pose[:len(bench_arm.HOME_ARM_RAD)], payload_g)
+        lines.append(f"  the fall from {fall}: " + ", ".join(f"joint {joint} {pct:.0f} %"
+                                                             for joint, _m, _r, _t, pct in fall_budget))
+        over += [f"joint {joint} ({pct:.0f} %) at {fall}" for joint, _m, _r, _t, pct in fall_budget
+                 if pct > ESTIMATE_WARN_PCT]
     if over:
         lines.append(f"WARNING: above {ESTIMATE_WARN_PCT:.0f} % of the rated torque: {', '.join(over)}. Not refused: "
                      "watch the live line, the stop rules apply.")
     return "\n".join(lines + [rule])
-
-
 
 
 def _pose_record(pose):
@@ -811,7 +894,7 @@ def _stop_rules_record(arm):
     return {"current_ma": {str(sid): ma for sid, ma in stop_currents_ma().items()},
             "fraction_of_trip": STOP_CURRENT_FRACTION, "load_fraction_of_overload": STOP_LOAD_FRACTION,
             "temperature_c": BAR_TEMPERATURE_C, "voltage_dv_min": STOP_VOLTAGE_DV, "flags": list(FLAGS.values()),
-            "sag_bound_rad": {str(joint): bound for joint, bound in zip((2, 3, 4), SAG_BOUND_RAD)},
+            "sag_growth_bound_rad": SAG_GROWTH_BOUND_RAD,
             "no_reading_s": arm.driver["READ_FAIL_STOP_S"]}
 
 
@@ -845,7 +928,8 @@ def run(arm, args, started_at, ask=input, lines=None, script=__file__, out=None)
     record.preflight(GATE, script, started_at=started_at, rig=record.rig(args), parameters=_parameters(arm, args),
                      notes=args.notes)
     if args.part in ("hold", "both"):
-        print(_pose_block(arm, name, arm_rad, args.payload_g), flush=True)
+        print(_pose_block(arm, name, arm_rad, args.payload_g, falls=args.part == "both" and args.payload_g > 0),
+              flush=True)
     ask(confirm_prompt(name, args.part))
     probe = arm.probe()
     if not probe.ok:
@@ -866,10 +950,19 @@ def _session(arm, args, started_at, script, ask, lines, live, state, probe, prot
     """``run`` from the first torque-on to the end."""
     name, arm_rad = args.pose
     holds = args.part in ("hold", "both")
+    ask_while = getattr(lines, "ask_while", None)
 
     def asked(prompt):
         live.flush()                 # the lines printed so far come before the question
         return ask(prompt)
+
+    def watched(prompt):
+        """``Hold done``: the hold's reads, stop rules and reset latch go on until it is answered (verifier finding
+        RVQ-9), where the keyboard can be read without stopping the loop (``OperatorLines.ask_while``)."""
+        if ask_while is None:
+            return asked(prompt)
+        live.flush()
+        return ask_while(prompt, lambda: arm.run(arm.period_s, on_tick=lambda _a, _k, _t: watch.tick(quiet=True)))
 
     d = arm.driver
     target = None if name == "home" else tuple(arm_rad) + (bench_arm.CLAW_OPEN_RAD,)
@@ -892,7 +985,7 @@ def _session(arm, args, started_at, script, ask, lines, live, state, probe, prot
                 interrupted = hold(arm, args, lines, watch, meter_rows)
                 if not interrupted:
                     away = state.where == "away"
-                    reading = asked(HOLD_DONE_RESET if state.reset else HOLD_DONE_AWAY if away else HOLD_DONE).strip()
+                    reading = watched(HOLD_DONE_RESET if state.reset else HOLD_DONE_AWAY if away else HOLD_DONE).strip()
                     if reading:
                         meter_rows.append([round(watch.held_s, 3), reading])
                     if away:
@@ -909,51 +1002,67 @@ def _session(arm, args, started_at, script, ask, lines, live, state, probe, prot
     except BaseException as exc:  # noqa: BLE001 - every way out ends by where the arm is, then is raised again
         error = exc
 
-    # The end, by where the arm is (P15-1): the operator's 12 V switch is told first, before the record.
+    # The end, by where the arm is (P15-1): the operator's 12 V switch is told first, before the record. At HOME is
+    # a fresh reading's, never the belief that a glide once got there (verifier finding RVQ-4).
     if state.where == "unknown":
         state.measure()
+    if state.where == "home" and state.reset is None:
+        arrived = state.arrived(d["HOME_JOINTS_RAD"])
+        state.where = "home" if arrived else "away" if arrived is False else "unread"
     left = None
     if state.reset is not None:
         left = f"servo reset: {state.reset}"
         live.put(RESET_LEFT.format(state.reset))
+    elif state.where == "unread":
+        left = "no reading of the arm at the end"
+        live.put(left_line(arm, LEFT_UNREAD))
     elif state.where == "away":
         left = ("Ctrl+C away from HOME" if interrupted
                 else f"error away from HOME: {type(error).__name__}: {error}" if error is not None
                 else "the glide back to HOME was refused" if refused_end is not None
                 else f"refused away from HOME: {refused}" if refused is not None
                 else "energised away from HOME at the end")
-        live.put(LEFT_AWAY_FROM_HOME)
+        live.put(left_line(arm, LEFT_AWAY_FROM_HOME))
     summary.update(interrupted=interrupted, left_energised=left, reset=state.reset,
                    error=None if error is None else f"{type(error).__name__}: {error}")
     if refused is not None:
         summary["refused"] = refused
-    tables = {"meter": (["t_s", "text"], meter_rows), **fall_tables,
-              "hold": (HOLD_HEADER, watch.health_rows if watch else []),
-              "hold_joints": (["t_s", "sid", "tick", "rad"], watch.joint_rows if watch else []),
-              "stop_rules": (["t_s", "sid", "rule", "value"], watch.stop_rows if watch else [])}
-    if holds:
-        summary["held_s"] = round(watch.held_s, 1)
-        summary["first_15_min"] = _stats(watch.health_rows, FIRST_PART_S, watch.due)
-        summary["whole"] = _stats(watch.health_rows, float("inf"), watch.due)
-        summary["sag_rad"] = {str(joint): round(dev, 4) for joint, dev in watch.sag.items()}
-        summary["stop_rules"] = {"crossings": len(watch.stop_rows),
-                                 "first": watch.stop_rows[0] if watch.stop_rows else None}
-        failures = judge(summary["whole"], watch.held_s, args.hold_s, watch.stop_rows)
-        for why in (error is not None and f"ended by an error: {summary['error']}",
-                    state.reset is not None and f"servo reset: {state.reset}",
-                    refused is not None and f"the start was refused: {refused}",
-                    refused_end is not None and f"the glide back to HOME was refused: {refused_end.message}"):
-            if why:
-                failures.insert(0, why)
-        summary["failures"] = failures
-        verdict = "fail" if failures else "pass"
-    else:
+    # A defect from here to the record loses neither the record nor its raw tables (verifier finding RVQ-6).
+    tables, parameters, summary_error = {}, {}, None
+    try:
+        tables.update(meter=(["t_s", "text"], meter_rows), **fall_tables,
+                      hold=(HOLD_HEADER, watch.health_rows if watch else []),
+                      hold_joints=(["t_s", "sid", "tick", "rad"], watch.joint_rows if watch else []),
+                      stop_rules=(["t_s", "sid", "rule", "value"], watch.stop_rows if watch else []))
+        parameters = _parameters(arm, args)
         verdict = "no_bar"
+        if holds:
+            summary["held_s"] = round(watch.held_s, 1)
+            rows = watch.health_rows[:watch.hold_rows]
+            summary["first_15_min"] = _stats(rows, FIRST_PART_S, watch.hold_due)
+            summary["whole"] = _stats(rows, float("inf"), watch.hold_due)
+            summary["sag_rad"] = {"settled": {str(joint): round(dev, 4) for joint, dev in watch.settled.items()},
+                                  "growth": {str(joint): round(dev, 4) for joint, dev in watch.growth.items()}}
+            summary["stop_rules"] = {"crossings": len(watch.stop_rows),
+                                     "first": watch.stop_rows[0] if watch.stop_rows else None}
+            failures = judge(summary["whole"], watch.held_s, args.hold_s, watch.stop_rows)
+            for why in (error is not None and f"ended by an error: {summary['error']}",
+                        left is not None and f"left energised: {left}",
+                        refused is not None and f"the start was refused: {refused}",
+                        refused_end is not None and f"the glide back to HOME was refused: {refused_end.message}"):
+                if why:
+                    failures.insert(0, why)
+            summary["failures"] = failures
+            verdict = "fail" if failures else "pass"
+    except BaseException as exc:  # noqa: BLE001 - the record and its raw tables come first, the defect after
+        summary_error = exc
+        summary["summary_error"] = f"{type(exc).__name__}: {exc}"
+        verdict = "fail" if holds else "no_bar"
 
     def write():
         return record.write_record(
             GATE, script, started_at=started_at, rig=record.rig(args), firmware=None,
-            parameters=_parameters(arm, args), summary=summary,
+            parameters=parameters, summary=summary,
             proposed_bar={"servos": list(HEALTH_SERVOS), "current_ma_max": BAR_CURRENT_MA,
                           "temperature_c_max": BAR_TEMPERATURE_C, "flags": [], "unexpected_torque_off": 0,
                           "fresh_share_min": FRESH_SHARE_MIN, "stop_rule_crossings": 0, "hold_s": args.hold_s},
@@ -963,11 +1072,13 @@ def _session(arm, args, started_at, script, ask, lines, live, state, probe, prot
     folder = write() if left is not None or state.where != "home" else bench_arm.write_then_release(arm, asked, write)
     live.put(f"verdict by script: {verdict}\nrecord: {folder}")
     if left is not None and error is None and not interrupted:
-        asked(reposition_prompt(arm, refused_end, limp=False))
+        asked(closing_prompt(arm, refused_end))
     if error is not None:
         raise error
     if interrupted:
         raise KeyboardInterrupt
+    if summary_error is not None:
+        raise summary_error
     return verdict
 
 
@@ -981,6 +1092,8 @@ def parse_args(argv=None):
     ap.add_argument("--pose", nargs="+", default=["home"], metavar="POSE",
                     help=f"the hold's pose: {' or '.join(HOLD_POSES)} (default home), or five joint values in radians")
     ap.add_argument("--payload-g", type=float, default=0.0, help="grams taped at the claw's fingertip (recorded)")
+    ap.add_argument("--falls-with-payload", action="store_true",
+                    help="with --part both: keep the --payload-g bag on for the falls (refused otherwise)")
     record.add_rig_arguments(ap)
     args = ap.parse_args(argv)
     try:
@@ -991,6 +1104,9 @@ def parse_args(argv=None):
         ap.error("--payload-g takes the grams taped at the fingertip, 0 or more")
     if args.part == "fall" and (args.pose[0] != "home" or args.payload_g):
         ap.error("--pose and --payload-g set the hold; --part fall holds nothing")
+    if args.part == "both" and args.payload_g and not args.falls_with_payload:
+        ap.error("--payload-g with --part both (the default) runs the falls with the bag taped on: pass --part hold, "
+                 "or --falls-with-payload to say so")
     return args
 
 
@@ -998,7 +1114,8 @@ def main(argv=None):
     args = parse_args(argv)
     bench_bus.require_bench(args)
     started_at = record.utc_now()
-    arm = bench_arm.protect(bench_arm.BenchArm(bench_bus.open_bus(args.port), tower_kit=args.tower_kit))
+    arm = bench_arm.protect(bench_arm.BenchArm(bench_bus.open_bus(args.port), tower_kit=args.tower_kit,
+                                               keep_torque=True))
     lines = bench_arm.OperatorLines()   # the one reader of stdin: every question goes through it too
     try:
         with arm:

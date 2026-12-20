@@ -33,7 +33,7 @@ _The licence files, manifests, generated licence lists, fonts. Loaded automatica
 
 - **The manifests:** `physical_ai_server`'s and `physical_ai_interfaces`' `package.xml` declare both licences; the web app's `package.json` reads `SEE LICENSE IN ../../LICENSE`.
 - **The shipped licence lists are GENERATED, never written by hand:**
-  - `.github/scripts/third_party_python_notices.py`, run by `release-installer.yml` in the PyInstaller interpreter, writes `{app}\gui\THIRD_PARTY_PYTHON.txt`;
+  - `.github/scripts/third_party_python_notices.py`, run by `installer-build.yml` (W5's read-only build) in the PyInstaller interpreter, writes `{app}\gui\THIRD_PARTY_PYTHON.txt`;
   - `physical_ai_manager/scripts/write-third-party-licenses.mjs`, run by `npm run build`, writes the served `/third-party-licenses.txt`.
 
   Both fail the build on an empty result.

@@ -9,7 +9,7 @@
 # a lock written here, with `pip install --require-hashes`:
 #   robotis_ai_setup/cloud_training_api/Dockerfile        (the production image)
 #   .github/workflows/railway-deploy-cloud-api.yml        (W2's import probe)
-#   .github/workflows/release-installer.yml               (the EduBotics.exe build)
+#   .github/workflows/installer-build.yml                 (the EduBotics.exe build W5 calls)
 #   .github/workflows/ci.yml::python-locks                (uv itself)
 #   native/packaging/stage_base.ps1                       (the native app's site directories,
 #                                                          C7-01's build and the proof's Windows leg)
@@ -75,7 +75,7 @@ lock() {
 lock robotis_ai_setup/cloud_training_api/requirements.lock 3.12 x86_64-manylinux_2_28 "" \
   robotis_ai_setup/cloud_training_api/requirements.txt
 
-# The EduBotics.exe build (release-installer.yml: windows-2025, Python 3.11).
+# The EduBotics.exe build (installer-build.yml: windows-2025, Python 3.11).
 # setuptools is left out: PyInstaller needs one, and the build uses the runner's
 # own (bundled with Python 3.11, as every installer up to v2.37.0 did); an
 # upgraded setuptools would change what PyInstaller bundles into the .exe.

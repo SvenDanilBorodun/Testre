@@ -136,6 +136,25 @@ class TheBenchReads(unittest.TestCase):
         self.assertFalse(h.ok)
         self.assertIsNone(h.voltage_dv)
 
+    def test_a_port_error_is_a_failed_read(self):
+        """A pyserial ``SerialException`` (an ``OSError``: the driver's write timeout on a wedged CDC-ACM endpoint,
+        a port gone) is a failed read like a missing reply, never an exception out of the read (verifier finding
+        P15-1: one such error mid-hold used to end the session, and the torque-off then dropped the arm)."""
+        sim, bus, _clock = _arm(torque=True)
+        port = bus._ser
+
+        class Wedged:
+            def __getattr__(self, name):
+                return getattr(port, name)
+
+            def write(self, _data):
+                raise OSError("Write timeout")
+
+        bus._ser = Wedged()
+        self.assertEqual(bus.health(3), bench_bus.Health(3, False))
+        bus._ser = port
+        self.assertTrue(bus.health(3).ok, "the next read, the port back, is a reading again")
+
     def test_dump_is_the_register_file(self):
         sim, bus, _clock = _arm()
         got = bus.dump(2, 0, 87)

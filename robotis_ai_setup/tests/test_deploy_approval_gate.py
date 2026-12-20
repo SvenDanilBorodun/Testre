@@ -666,9 +666,15 @@ class MigrationsAreManual(unittest.TestCase):
 # checks out or switches to another ref; and no newer run cancels one halfway.
 
 _FILES = ('supabase-migrate.yml', 'release.yml', 'railway-deploy-cloud-api.yml',
-          'railway-deploy-teacher-web.yml', 'publish-gui-version.yml')
+          'railway-deploy-teacher-web.yml', 'publish-gui-version.yml', 'release-installer.yml',
+          'installer-build.yml')
 # Jobs of release.yml that change production through the workflow they call.
 _RELEASE_CALLERS = ('supabase', 'cloud-api', 'teacher-web', 'docker', 'installer', 'pi-agent-tarball')
+# W5 (P19b, owner decisions 2026-12-15 and 2026-12-20): `publish` writes the GitHub Release every PC
+# and Pi updates from, `build` calls the read-only build whose two jobs make what it attaches. On a
+# tag each runs, every step of it runs, none runs after a job it needs failed, none may fail green.
+_W5_JOBS = {('release-installer.yml', 'build'), ('release-installer.yml', 'publish'),
+            ('installer-build.yml', 'build-rootfs'), ('installer-build.yml', 'build-installer')}
 # release.yml's own `cancel-in-progress: true` is deliberate (a newer tag
 # wins; each surface keeps its own serialised group): the one exception.
 _CANCEL_EXEMPT = {'release.yml'}
@@ -798,6 +804,22 @@ def _arrivals(texts: dict) -> dict:
              {'publish-gui-version'}, set()),
         ],
     }
+    # W5 publishes on a tag: release.yml's call, or a hand dispatch run on a tag. Inside a call
+    # `github.*` is the caller's; the build gets release-installer.yml's `version_tag`.
+    w5, build = texts['release-installer.yml'], texts['installer-build.yml']
+    release_tag = {'github.event_name': 'push', 'github.ref': 'refs/tags/v2.41.13'}
+    dispatched_on_a_tag = {'github.event_name': 'workflow_dispatch', 'github.ref': 'refs/tags/v2.41.13'}
+    out['release-installer.yml'] = [
+        ('a release tag (release.yml calls it)', {**release_tag, **inputs_context(w5, {'version_tag': ''})},
+         {'build', 'publish'}, set()),
+        ('a dispatch run on a tag', {**dispatched_on_a_tag, **inputs_context(w5, {'version_tag': 'v2.41.13'})},
+         {'build', 'publish'}, set()),
+    ]
+    out['installer-build.yml'] = [
+        (label, {**github, **inputs_context(build, {'version_tag': tag})}, {'build-rootfs', 'build-installer'}, set())
+        for label, github, tag in (('a release tag (release-installer.yml calls it)', release_tag, ''),
+                                   ('a dispatch run on a tag', dispatched_on_a_tag, 'v2.41.13'))
+    ]
     for name in ('railway-deploy-cloud-api.yml', 'railway-deploy-teacher-web.yml'):
         text = texts[name]
         out[name] = [
@@ -834,7 +856,7 @@ def workflow_problems(overrides: dict | None = None) -> list:
     problems = list(release_call_problems(texts['release.yml'], texts['supabase-migrate.yml']))
     gated = {(f, j) for f, j in GATED if f in docs}
     protected = set(gated) | {('release.yml', j) for j in _RELEASE_CALLERS} | {
-        ('supabase-migrate.yml', 'refuse-unsupported-target')}
+        ('supabase-migrate.yml', 'refuse-unsupported-target')} | {(f, j) for f, j in _W5_JOBS if f in docs}
     for f, j in list(protected):
         protected |= {(f, u) for u in _upstream(docs[f]['jobs'], j)}
 
@@ -869,10 +891,10 @@ def workflow_problems(overrides: dict | None = None) -> list:
                             n: 'success' for n in _as_list(jobs[j].get('needs'))}):
                         problems.append(f'{f}, {label}: {j} would run if its needs ran — '
                                         'its own if: must refuse a maintenance release')
-                for g, j in sorted(gated | {('release.yml', c) for c in _RELEASE_CALLERS}):
+                for g, j in sorted(gated | {('release.yml', c) for c in _RELEASE_CALLERS} | _W5_JOBS):
                     if g != f or results.get(j) != 'success':
                         continue
-                    if (g, j) in gated:
+                    if (g, j) in gated | _W5_JOBS:
                         problems += [f'{f}, {label}: {p}' for p in _step_problems(j, jobs[j], context)]
                     # A job that did not run in this arrival cannot fail in it.
                     for upstream in sorted(u for u in _upstream(jobs, j) if results.get(u) == 'success'):
@@ -1013,6 +1035,50 @@ class ProductionJobsCannotBeSkippedSilently(unittest.TestCase):
             with self.subTest(label):
                 self.assertEqual(read[name].count(old), 1, f'{label}: the anchor must be unique')
                 mutated = read[name].replace(old, new, 1)
+                _load(mutated)  # still valid YAML
+                self.assertNotEqual(workflow_problems({name: mutated}), [], label)
+
+    def test_the_installer_mutations_turn_it_red(self):
+        """W5 (P19b): on a tag the build and the publish job run, every step of them runs, the publish job
+        never runs after a failed build and nothing in them may fail green."""
+        self.assertEqual({j for f, j in _W5_JOBS if f == 'release-installer.yml'},
+                         set(_load((_WF / 'release-installer.yml').read_text(encoding='utf-8'))['jobs']))
+        self.assertEqual({j for f, j in _W5_JOBS if f == 'installer-build.yml'},
+                         set(_load((_WF / 'installer-build.yml').read_text(encoding='utf-8'))['jobs']))
+        publish_needs = '    needs: build\n'
+        check = '      - name: Check the installer against the SHA-256 the build recorded\n'
+        rootfs_check = '      - name: Check the rootfs against the SHA-256 its job recorded\n'
+        upload = '      - name: Upload installer as CI artifact (always)\n'
+        mutations = {
+            'the publish job skipped': ('release-installer.yml', publish_needs, publish_needs + '    if: false\n'),
+            'the publish job only on a dispatch': ('release-installer.yml', publish_needs,
+                                                   publish_needs + "    if: github.event_name == 'workflow_dispatch'\n"),
+            'the publish job after a failed build': ('release-installer.yml', publish_needs,
+                                                     publish_needs + '    if: always()\n'),
+            'the publish job may fail green': ('release-installer.yml', publish_needs,
+                                               publish_needs + '    continue-on-error: true\n'),
+            'the check skipped': ('release-installer.yml', check, check + '        if: false\n'),
+            'the check may fail green': ('release-installer.yml', check, check + '        continue-on-error: true\n'),
+            'the attach only off a tag': ('release-installer.yml',
+                                          "        if: startsWith(github.ref, 'refs/tags/v')\n        uses: softprops",
+                                          "        if: startsWith(github.ref, 'refs/heads/')\n        uses: softprops"),
+            'the build skipped': ('release-installer.yml', '    uses: ./.github/workflows/installer-build.yml\n',
+                                  "    if: github.event_name == 'workflow_dispatch'\n"
+                                  '    uses: ./.github/workflows/installer-build.yml\n'),
+            'the rootfs job skipped on a tag': ('installer-build.yml', '  build-rootfs:\n',
+                                                "  build-rootfs:\n    if: github.event_name == 'schedule'\n"),
+            'the installer after a failed rootfs': ('installer-build.yml', '    needs: build-rootfs\n',
+                                                    '    needs: build-rootfs\n    if: always()\n'),
+            'the installer job may fail green': ('installer-build.yml', '    needs: build-rootfs\n',
+                                                 '    needs: build-rootfs\n    continue-on-error: true\n'),
+            'the rootfs check skipped': ('installer-build.yml', rootfs_check, rootfs_check + '        if: false\n'),
+            'the .exe never uploaded': ('installer-build.yml', upload, upload + '        if: false\n'),
+        }
+        for label, (name, old, new) in mutations.items():
+            with self.subTest(label):
+                text = (_WF / name).read_text(encoding='utf-8')
+                self.assertEqual(text.count(old), 1, f'{label}: the anchor must be unique')
+                mutated = text.replace(old, new, 1)
                 _load(mutated)  # still valid YAML
                 self.assertNotEqual(workflow_problems({name: mutated}), [], label)
 

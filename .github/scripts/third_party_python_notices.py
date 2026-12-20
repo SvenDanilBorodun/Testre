@@ -1,7 +1,11 @@
 #!/usr/bin/env python3
+# Copyright 2026 Sven Danil Borodun (EduBotics). All rights reserved.
+#
+# Proprietary and confidential. Licensed under the EduBotics End-User
+# Licence Agreement; see LICENSE at the repository root.
 """Write the licence notices of the Python environment the GUI was bundled from.
 
-``release-installer.yml`` runs this with the SAME interpreter that ran
+``installer-build.yml`` (W5's read-only build) runs this with the SAME interpreter that ran
 PyInstaller, right after the build, and writes the result into the PyInstaller
 dist folder (``robotis_ai_setup/gui/dist/EduBotics/THIRD_PARTY_PYTHON.txt``).
 The installer's ``[Files]`` entry for that folder then ships it as

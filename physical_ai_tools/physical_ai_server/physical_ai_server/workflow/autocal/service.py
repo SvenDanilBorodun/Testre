@@ -295,7 +295,10 @@ def outside_size(w_full, h_full):
 def detect_tags(perception, frame, roi=None) -> _tags.Frame:
     """Every AprilTag in ``frame`` (BGR, full resolution) or in its region
     ``roi = (x0, y0, x1, y1)``, as a ``tags.Frame`` in full-frame pixels; the
-    decision margin of ``perception.Detection.confidence`` (``margin / 100``)."""
+    decision margin of ``perception.Detection.confidence`` (``margin / 100``).
+    The ONE intake of the mat check, the arm check, the skip and the handheld
+    step: a tag with a corner within ``tags.EDGE_MARGIN_PX`` of the FRAME's
+    border (never the region's) is left out (``tags.near_border``, 2.41.13)."""
     h, w = frame.shape[:2]
     x0 = y0 = 0
     image = frame
@@ -311,6 +314,8 @@ def detect_tags(perception, frame, roi=None) -> _tags.Frame:
             if d.aruco_id is None or d.corners_px is None:
                 continue
             corners = np.asarray(d.corners_px, dtype=np.float64).reshape(4, 2) + (x0, y0)
+            if _tags.near_border(corners, w, h):
+                continue
             found[int(d.aruco_id)] = _tags.TagObs(corners, float(d.confidence) * 100.0)
     grey = float(np.mean(frame)) if roi is None else 0.0
     return _tags.Frame(int(w), int(h), grey, found)
@@ -1032,6 +1037,7 @@ class SceneCalibration:
             self._log_internal(f'arm check skip refused: {result.code} {readings}')
             return False, result.message_de
         self._store.write_camera_only(result.record)
+        self._zone_outside_window(result.record)
         retired = self._store.retire_arm_check()
         if source == 'handheld':
             self._use_up_handheld()
@@ -1336,6 +1342,12 @@ class SceneCalibration:
         result = _ac.run(records, looks, profile_id=self.profile.profile_id, image_size=_CAPTURE_SIZE,
                          camera_profile_id=run.camera_profile_id, lens_prior=lens_prior)
         refusal = None if result.ok else (result.code, result.message_de)
+        if not result.ok and isinstance(result.details, dict) and 'gates' in result.details:
+            try:                 # 2.41.13 (WP-R1): which gate refused and by how much, for the maintainer
+                failed = _ac.failed_readings(_ac.gate_readings(result.details))
+                self._log_internal(f'arm check refused: {result.code}; failed {_ac.readings_text(failed)}')
+            except Exception as e:  # noqa: BLE001 — a log line never changes a verdict
+                self._log_internal(f'arm check refused: {result.code}; readings unavailable ({type(e).__name__})')
         if refusal is None:
             ok, detail = guard_margin(result.calibration, self.profile, self._guard_parts)
             if not ok:
@@ -1373,6 +1385,10 @@ class SceneCalibration:
                 self._log(refusal[1])
                 self._set_state('needs_arm_check', refusal[0], refusal[1], notes=result.notes, droop=droop)
             else:
+                notes = tuple(result.notes)
+                if self._zone_outside_window(result.calibration):
+                    notes += ('zone_outside_window',)
+                    result.calibration['notes'] = list(notes)
                 self._store.write(result.calibration)
                 # A real arm check replaces a skip's camera-only record.
                 self._store.discard_camera_only()
@@ -1381,12 +1397,28 @@ class SceneCalibration:
                 with self._lock:
                     self._last_ok = None
                 self._set_state('confirm_target_removed', 'confirm_target_removed', _t.CONFIRM_TARGET_REMOVED_DE,
-                                notes=result.notes, quality=result.calibration['quality'], droop=droop)
+                                notes=notes, quality=result.calibration['quality'], droop=droop)
         except Exception as e:  # noqa: BLE001 — a solve that raised writes nothing
             self._log_internal(f'arm check solve failed: {type(e).__name__}: {e}')
             self._set_state('needs_arm_check', 'stopped', _t.STOPPED_DE)
         finally:
             self._close(run)
+
+    def _zone_outside_window(self, record) -> bool:
+        """2.41.13 (WP-R3, data quality, never a refusal): True — and ONE ``[WARNUNG]`` — when part of this arm's
+        printed zone at a cube's top lies outside the window a recording keeps, seen by the camera ``record``
+        stores (``arm_check.zone_in_window``)."""
+        try:
+            kind = _sf.arm_key(self.profile.profile_id)
+            margin = _ac.zone_in_window(*_ac.camera_of_record(record, kind), kind)
+        except Exception as e:  # noqa: BLE001 — a note never stops a calibration
+            self._log_internal(f'zone in the window not judged: {type(e).__name__}: {e}')
+            return False
+        if margin >= 0.0:
+            return False
+        self._log_internal(f'zone outside the recorded window: smallest margin {margin:.1f} px')
+        self._log('[WARNUNG] ' + _t.ZONE_OUTSIDE_WINDOW_DE)
+        return True
 
     def _use_up_handheld(self):
         """The written arm check holds the handheld lens now: the result is used
@@ -1654,6 +1686,10 @@ class SceneCalibration:
             if cancelled:
                 return
             kb = {k: round(v, 4) for k, v in result.kb.items()}
+            if not result.ok and result.gates:
+                # 2.41.13 (WP-R1): the gate that refused the solve and its number
+                self._log_internal(f'handheld solve refused: {result.code}; failed '
+                                   f'{_ac.readings_text(_ac.failed_readings(_hh.gate_readings(result)))}')
             self._log_internal(
                 f'handheld solve {result.code}: {len(photos)} photos '
                 f'({sum(1 for p in photos if p.target == "board")} board), {looks} looks in '

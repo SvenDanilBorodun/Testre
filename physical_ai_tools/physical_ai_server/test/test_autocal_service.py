@@ -43,6 +43,7 @@ from physical_ai_server import robot_profiles as RP
 from physical_ai_server.workflow import fixture_guard as FG
 from physical_ai_server.workflow import scene_fixture as SF
 from physical_ai_server.workflow.autocal import arm_check as AC
+from physical_ai_server.workflow.autocal import handheld as HH
 from physical_ai_server.workflow.autocal import service as SV
 from physical_ai_server.workflow.autocal import store as ST
 from physical_ai_server.workflow.autocal import tags as TG
@@ -1001,6 +1002,86 @@ def _pair(x, y, a, b):
 
 
 @pytest.mark.parametrize('kind', KINDS)
+def test_a_refused_arm_check_logs_the_gate_and_its_number(kind, tmp_path):
+    """2.41.13 (WP-R1): an arm check of a camera whose true focal length is 1350 px (beyond LENS_BAND's 1300) is
+    refused as 'lens', and ONE English line names the failing gate, its reading and its limit; the passing gates
+    are not listed."""
+    env = _Env(kind, calib_dir=tmp_path)
+    internal = []
+    env.svc._log_internal = internal.append
+    env.kit.cam.f = 1350.0
+    assert env.svc.start('arm_check')[0]
+    assert env.play() == 'finished'
+    assert env.svc.state()['code'] == 'lens'
+    lines = [x for x in internal if x.startswith('arm check refused: ')]
+    assert len(lines) == 1, internal
+    line = lines[0]
+    assert line.startswith('arm check refused: lens; failed lens_f=') and '(limit 1150..1300)' in line
+    f = float(line.split('lens_f=', 1)[1].split(' ', 1)[0])
+    assert abs(f - 1350.0) < 5.0, line
+    for passing in ('rms=', 'lens_cx=', 'offsets=', 'axis='):
+        assert passing not in line, line
+
+
+def test_a_zone_outside_the_recorded_window_is_a_note_and_one_warning(tmp_path, monkeypatch):
+    """2.41.13 (WP-R3): after a PASSED arm check whose camera leaves part of the zone (at a cube's top) out of the
+    640x480 window a recording keeps, the state carries the note zone_outside_window, the stored calibration keeps
+    it, and the Protokoll gets ONE [WARNUNG] — never a refusal (data quality, not safety). The margin is the
+    stored calibration's (the geometry itself: test_autocal_arm_check's zone tests; a real kit at the window's
+    edge also loses the pose-1 target over the top of the picture, so the margin is stubbed here)."""
+    env = _Env('v1', calib_dir=tmp_path)
+    seen = []
+
+    def margin(R, t, kb, kind):
+        seen.append(kind)
+        return -1.9
+    monkeypatch.setattr(SV._ac, 'zone_in_window', margin)
+    assert env.svc.start('arm_check')[0]
+    assert env.play() == 'finished'
+    state = env.svc.state()
+    assert state['code'] == 'confirm_target_removed', state['code']
+    assert 'zone_outside_window' in state['notes']
+    assert _stored(env).data['notes'].count('zone_outside_window') == 1
+    assert env.logs.count('[WARNUNG] ' + T.ZONE_OUTSIDE_WINDOW_DE) == 1
+    assert seen == ['v1']                     # judged once, on the passed arm check's stored camera
+
+
+@pytest.mark.parametrize('kind', KINDS)
+def test_a_zone_inside_the_recorded_window_gets_nothing(kind, tmp_path):
+    env = _Env(kind, calib_dir=tmp_path)
+    assert env.svc.start('arm_check')[0]
+    assert env.play() == 'finished'
+    assert env.svc.state()['code'] == 'confirm_target_removed'
+    assert 'zone_outside_window' not in env.svc.state()['notes']
+    assert not any(T.ZONE_OUTSIDE_WINDOW_DE in line for line in env.logs)
+
+
+def test_the_skip_judges_the_zone_of_its_record_too():
+    """The skip's success path judges its camera-only record with the same rule (the warning only: a camera-only
+    record keeps no notes)."""
+    src = Path(SV.__file__).read_text(encoding='utf-8')
+    tree = ast.parse(src)
+    skip = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == 'skip_arm_check')
+    calls = [c for c in ast.walk(skip) if isinstance(c, ast.Call) and isinstance(c.func, ast.Attribute)
+             and c.func.attr == '_zone_outside_window']
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize('kind', KINDS)
+def test_gate_readings_name_exactly_the_gates_that_failed(kind):
+    """Each of ``judge``'s gates passes exactly when every reading ``gate_readings`` gives for it lies in its
+    limits: a refusal's failed readings and its failed gates name the same things."""
+    kit, rng = S.sample_kit(kind, np.random.default_rng([3, 0]), QUIET), np.random.default_rng([3, 0])
+    kit.cam.f, kit.cam.cy = 1340.0, 590.0
+    inp = S.arm_check_inputs(kit, rng, QUIET)
+    r = AC.run(inp.records, inp.looks, profile_id=PROFILE[kind])
+    assert not r.ok and r.code == 'lens'
+    failed = {name for name, *_ in AC.failed_readings(AC.gate_readings(r.details))}
+    gates = {g for g, ok in r.details['gates'].items() if not ok}
+    assert failed == gates == {'lens_f', 'lens_cy'}, (failed, gates)
+
+
+@pytest.mark.parametrize('kind', KINDS)
 def test_guard_margin_refuses_home_to_the_observation_pose(kind, tmp_path):
     """FAILS FIRST (R4): with a guard stub that refuses HOME <-> OBS the arm check fails with guard_margin
     and writes nothing."""
@@ -1304,6 +1385,48 @@ def test_detect_tags_reports_a_region_s_tags_in_full_frame_pixels():
     np.testing.assert_array_equal(edge.tags[7].corners[0], [10, 1020])
     assert [s for s, _c, _m in p.images] == [(1080, 1920, 3), (101, 202, 3), (80, 1920, 3)]
     assert {(c, m) for _s, c, m in p.images} == {('scene', 'apriltag')}
+
+
+class _BorderPerception:
+    """Reports tags at fixed full-frame corners (shifted back by a region's origin, as a detector of the cut-out
+    would see them)."""
+
+    def __init__(self, tags, origin=(0, 0)):
+        self.tags, self.origin = tags, origin
+
+    def detect(self, image, camera, mode):
+        ox, oy = self.origin
+        return [types.SimpleNamespace(aruco_id=tid, corners_px=[[x - ox, y - oy] for x, y in c], confidence=0.5)
+                for tid, c in self.tags.items()]
+
+
+def _square(x0, y0, side=20.0):
+    return [[x0, y0], [x0 + side, y0], [x0 + side, y0 + side], [x0, y0 + side]]
+
+
+def test_detect_tags_leaves_out_a_tag_at_the_frame_border():
+    """2.41.13 (WP-R4): a tag with a corner within tags.EDGE_MARGIN_PX (8 px) of the frame's border is left out
+    of every look (a tag cut by the border decodes with wrong corners); one 12 px in is kept; on every side."""
+    frame = np.full((1080, 1920, 3), 200, dtype=np.uint8)
+    assert TG.EDGE_MARGIN_PX == 8.0 and HH.EDGE_MARGIN_PX is TG.EDGE_MARGIN_PX
+    tags = {1: _square(4.0, 500.0), 2: _square(12.0, 500.0),                 # left
+            3: _square(900.0, 4.0), 4: _square(900.0, 12.0),                 # top
+            5: _square(1919.0 - 4.0 - 20.0, 500.0), 6: _square(1919.0 - 12.0 - 20.0, 500.0),   # right
+            7: _square(900.0, 1079.0 - 4.0 - 20.0), 8: _square(900.0, 1079.0 - 12.0 - 20.0)}   # bottom
+    got = SV.detect_tags(_BorderPerception(tags), frame)
+    assert set(got.tags) == {2, 4, 6, 8}
+
+
+def test_detect_tags_judges_the_frame_border_not_the_regions():
+    """A tag at a REGION's edge but far from the frame's border is kept; one at the frame's border inside a region
+    that touches it is left out."""
+    frame = np.full((1080, 1920, 3), 200, dtype=np.uint8)
+    roi = (500.0, 300.0, 700.0, 400.0)
+    kept = SV.detect_tags(_BorderPerception({9: _square(500.5, 310.0)}, origin=(500, 300)), frame, roi=roi)
+    assert set(kept.tags) == {9}
+    roi = (0.0, 300.0, 200.0, 400.0)
+    dropped = SV.detect_tags(_BorderPerception({9: _square(3.0, 310.0)}, origin=(0, 300)), frame, roi=roi)
+    assert dropped.tags == {}
 
 
 def test_detect_tags_with_the_real_detector_finds_a_tag_at_the_same_pixels_in_a_region():

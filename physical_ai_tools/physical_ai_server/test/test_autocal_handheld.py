@@ -1726,6 +1726,27 @@ def test_cancel_stops_the_handheld_step_writes_nothing_and_releases_everything(k
     assert env.svc.state()['state'] == before['state'] and len(env.detects) == n
 
 
+def test_a_refused_handheld_solve_logs_the_gate_and_its_number(tmp_path):
+    """2.41.13 (WP-R1): a handheld solve refused by the lens gate logs ONE English line naming the failing gate, its
+    reading and its limit (f 1330 against LENS_BAND's 1150..1300); the existing summary line stays."""
+    env = _handheld_env('v1', tmp_path)
+    internal = []
+    env.svc._log_internal = internal.append
+    env.lens = HS.Lens(1330.0, 1.0, 979.5, 539.5, -0.135, -0.005)
+    assert env.svc.start('handheld')[0]
+    _complete(env, np.random.default_rng(24))
+    lines = [x for x in internal if x.startswith('handheld solve refused: ')]
+    assert len(lines) == 1, internal
+    assert lines[0].startswith('handheld solve refused: lens; failed lens_f=') and '(limit 1150..1300)' in lines[0]
+    assert abs(float(lines[0].split('lens_f=', 1)[1].split(' ', 1)[0]) - 1330.0) < 15.0, lines[0]
+    assert any(x.startswith('handheld solve lens: ') for x in internal)
+    readings = HH.gate_readings(HH.Result(False, 'lens', '', {'f': 1330.0, 'aspect': 1.0, 'cx': 979.5, 'cy': 539.5,
+                                                              'k1': -0.135, 'k2': -0.005}, 0.2, {}, bow_m=0.001))
+    assert [r[0] for r in readings] == ['rms', 'bow', 'lens_f', 'lens_cx', 'lens_cy', 'lens_aspect', 'lens_k1',
+                                        'lens_k2', 'lens_field']
+    assert [r[0] for r in AC.failed_readings(readings)] == ['lens_f']
+
+
 def test_after_a_failure_or_a_cancel_the_step_starts_again_from_nothing(tmp_path):
     """„noch einmal starten“: a failed run and a cancelled one leave nothing behind — the next start is a fresh
     capture (no photo, the plan from its first spot, the claim and the camera taken again) and completes to a

@@ -201,7 +201,7 @@ def calibrated_kit(kind, cell, seed, trial, contract_mode, population, do_remoun
                           arm_check={'tower_pose': pose, 'droop_envelope_rad': [float(v) for v in env[1:4]]})
     kappa = sf.TOWER_DROOP_KAPPA[kind]
     rp = np.random.default_rng([seed, trial, 13])
-    res_a, res_w, gabs, prod, excess = {}, {}, {}, {}, {}
+    res_a, res_w, gabs, prod, excess, res_a_box = {}, {}, {}, {}, {}, {}
     for grp, Q in probes(kind).items():
         b = kit.backlash
         lb = np.column_stack([rp.uniform(-b / 2, b / 2, len(Q)), rp.uniform(-b / 4, b / 4, len(Q)),
@@ -215,6 +215,7 @@ def calibrated_kit(kind, cell, seed, trial, contract_mode, population, do_remoun
         Fm = cik.guard_frames(Q)
         theta1 = guard.droop_angles(Fm) / kappa                       # θ(κ = 1)
         mA = mW = gmax = pmax = xmax = 0.0
+        per_box = None
         for g in CLAWS[kind]:
             boxes = FG.arm_boxes(kind, g, g, level=1)
             cm, _ = FG.world_boxes(Fm, boxes)
@@ -225,6 +226,9 @@ def calibrated_kit(kind, cell, seed, trial, contract_mode, population, do_remoun
             dA = np.linalg.norm(T_true - to_tower_frame_est(undo_tilt(cm, slopes, kit.ax), pose), axis=-1)
             dW = np.linalg.norm(T_true - to_tower_frame_est(cm, pose), axis=-1)
             mA, mW = max(mA, float(dA.max())), max(mW, float(dW.max()))
+            # per level-1 box (links 1-4, housing, the two blades: r6 p01's per_box_nd_max_mm order)
+            box_max = dA.max(axis=(0, 2))
+            per_box = box_max if per_box is None else np.maximum(per_box, box_max)
             if acc:
                 dd = np.linalg.norm(ctd - ct, axis=-1)                    # (N, nb, 8) true sag displacement
                 origin = Fm[:, 1:4, :3, 3]
@@ -244,6 +248,7 @@ def calibrated_kit(kind, cell, seed, trial, contract_mode, population, do_remoun
                 _depth, delta_k = guard.droop_terms(Fm, cm, boxes, theta1 * kappa)
                 xmax = max(xmax, float((dd.max(-1) - delta_k).max()))
         res_a[grp], res_w[grp] = mA * 1000, mW * 1000
+        res_a_box[grp] = [round(float(v) * 1000, 4) for v in per_box]
         if acc:
             gabs[grp], prod[grp], excess[grp] = gmax, pmax, xmax * 1000
     # the lens: the solved centre against the true one, both in the tower's frame (gauge free), across the axis
@@ -253,7 +258,7 @@ def calibrated_kit(kind, cell, seed, trial, contract_mode, population, do_remoun
     ax = mat_check.contract_axis()
     across = float(np.linalg.norm(e - (e @ ax) * ax)) * 1000
     along = abs(float(e @ ax)) * 1000
-    rec.update(res_a_mm=res_a, res_w_mm=res_w, gabs_ratio=gabs, product_ratio=prod, kappa_excess_mm=excess,
+    rec.update(res_a_mm=res_a, res_a_box_mm=res_a_box, res_w_mm=res_w, gabs_ratio=gabs, product_ratio=prod, kappa_excess_mm=excess,
                env_rad=[float(v) for v in env],
                lens_solve_across_mm=across, lens_solve_along_mm=along,
                lens_gate_across_mm=float(j['lens_across_m']) * 1000, fit_rms_mm=float(j['tower_pose'][3]) * 1000,
@@ -410,6 +415,7 @@ def main(argv=None):
                     for k in range(0, args.uncal_kits, args.chunk):
                         jobs.append(('uncal', kind, cell, seed, list(range(k, min(k + args.chunk, args.uncal_kits))),
                                      args.contract, args.population, False, False))
+    started = L.header()                          # the commit and tree the run STARTS from
     t0 = time.time()
     results = []
     if args.jobs <= 1:
@@ -423,14 +429,14 @@ def main(argv=None):
                     print(f'{n + 1}/{len(jobs)} jobs, {time.time() - t0:.0f} s', flush=True)
     with L.contract(args.contract) as h:
         contract_hash = h
-    out = dict(L.header(tool='run_tower_residual_mc.py', contract=args.contract, contract_hash=contract_hash,
-                        population=args.population, remount=args.remount, labels=args.labels, kits=args.kits,
-                        seeds=seeds, uncal_kits=args.uncal_kits, uncal_seeds=useeds, cells=args.cells,
-                        probe_sha256=L.P51_SHA256, seconds=round(time.time() - t0, 1)),
-               summary=summarise(results, args),
-               kits=[dict(what=job[0], kind=job[1], cell=job[2], seed=job[3], records=rs) for job, rs in results])
+    out = dict(started)
+    out.update(tool='run_tower_residual_mc.py', contract=args.contract, contract_hash=contract_hash,
+               population=args.population, remount=args.remount, labels=args.labels, kits=args.kits,
+               seeds=seeds, uncal_kits=args.uncal_kits, uncal_seeds=useeds, cells=args.cells,
+               probe_sha256=L.P51_SHA256, seconds=round(time.time() - t0, 1),
+               summary=summarise(results, args))
+    kits = [dict(what=job[0], kind=job[1], cell=job[2], seed=job[3], records=rs) for job, rs in results]
     L.OUT.mkdir(exist_ok=True)
-    kits = out.pop('kits')
     path = L.OUT / f'{args.tag}.json'
     path.write_text(json.dumps(out, indent=1, sort_keys=False) + '\n', encoding='utf-8')
     if args.kits_out:

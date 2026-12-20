@@ -15,8 +15,15 @@ file lives under ``meta/``: it is uploaded and downloaded with the dataset, part
 of the meta digest, and ignored by LeRobot's loader, writer and the cloud
 training (a key in ``info.json`` would be dropped by LeRobot >= 0.6).
 
-The judge is the profile, never the ``profile_id`` (it also encodes the JPEG
-quality, which differs between Windows and the Pi for one tower view).
+The judge is the profile, never the ``profile_id`` itself (it also encodes the
+JPEG quality, which differs between Windows and the Pi for one tower view).
+Beside the profile, a resume and a merge judge the FRAMING (2.41.13): the
+recorded window of the tower camera, read off the ``profile_id`` through
+:data:`FRAMING_TEMPLATES` (the derivation strings ``scene_split.PROFILE_STRING``
+has had, the quality left open), so Windows' q 80 and the Pi's q 95 of one
+framing stay one framing while the 1280x960 window of 2.41.12 and the
+1440x1080 window of 2.41.13 never mix. Refuse on proof: an id no template
+produces, or none at all, is never refused.
 
 The robot learns its live profile from ONE provider, a callable answering
 ``{"profile": "legacy" | "tower_v1" | None, "profile_id": <12 hex> | None,
@@ -32,6 +39,8 @@ edit worker and the sidecar load it, some of them by file path.
 
 from __future__ import annotations
 
+import functools
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -52,6 +61,21 @@ _PROFILE_ID = re.compile(r'[0-9a-f]{12}')
 # In the dataset ROOT, outside meta/: a crash between write and rename never
 # leaves a file the upload sends or the meta digest hashes.
 _TMP_NAME = '.edubotics_scene_camera.json.tmp'
+
+# Every framing the tower camera has recorded with, oldest first: (name, the
+# derivation string scene_split.PROFILE_STRING had, its JPEG quality open). The
+# LAST entry is today's PROFILE_STRING (tests/test_scene_provenance_lockstep.py
+# holds it equal; a new window or reduction appends a template, never edits one:
+# W-G1's switch of stage 2 to 'half_crop_linear' would append its string under
+# the same framing name, one window being one framing).
+FRAMING_TEMPLATES = (
+    ('w1280x960+320+60',     # releases 2.41.0 ... 2.41.12
+     'tower_v1|1920x1080@30|MJPG|window=320,60,1280,960|out=640x480|reduce=half_decode_crop|q={q}'),
+    ('w1440x1080+300+0',     # 2.41.13 (decision D4)
+     'tower_v1|1920x1080@30|MJPG|window=300,0,1440,1080|out=640x480|reduce=half_crop_area|q={q}'),
+)
+# The JPEG qualities a profile id may encode (scene_split.profile_id's range).
+_QUALITIES = range(1, 101)
 
 
 def LEGACY_PROVIDER():  # noqa: N802 — a constant of the provider kind
@@ -96,6 +120,32 @@ def live_profile(provider) -> dict:
 def resume_refused(dataset_profile, live) -> bool:
     """True only when both profiles are known and differ (refuse on proof)."""
     return dataset_profile in PROFILES and live in PROFILES and dataset_profile != live
+
+
+@functools.lru_cache(maxsize=1)
+def _framing_table() -> dict:
+    """``{profile_id: framing name}`` of every template at every JPEG quality."""
+    table = {}
+    for name, template in FRAMING_TEMPLATES:
+        for q in _QUALITIES:
+            table[hashlib.sha256(template.format(q=q).encode('utf-8')).hexdigest()[:12]] = name
+    return table
+
+
+def framing_of(profile_id):
+    """The framing a ``profile_id`` names (a :data:`FRAMING_TEMPLATES` name), or
+    None for None, a malformed id or an id no template produces."""
+    if not (type(profile_id) is str and _PROFILE_ID.fullmatch(profile_id)):
+        return None
+    return _framing_table().get(profile_id)
+
+
+def framing_refused(dataset_id, live_id) -> bool:
+    """True only when both profile ids name known framings and those differ
+    (refuse on proof: an unknown id on either side is never refused, and one
+    framing at two JPEG qualities, Windows and the Pi, is one framing)."""
+    then, now = framing_of(dataset_id), framing_of(live_id)
+    return then is not None and now is not None and then != now
 
 
 def _meta_dir(root) -> str:
@@ -170,6 +220,16 @@ def dataset_profile(root):
     return 'legacy' if stamp is None else stamp['scene_camera_profile']
 
 
+def dataset_profile_id(root):
+    """The stamp's ``profile_id`` (12 hex), read by :func:`dataset_profile`'s
+    rules, or None: no stamp, a stamp that cannot be read, or a null id."""
+    try:
+        stamp = read_stamp(root)
+    except (OSError, ValueError):
+        return None
+    return None if stamp is None else stamp['profile_id']
+
+
 def _write_into_meta(root, data: bytes) -> None:
     """``data`` as ``meta/<stamp>``: written to the temp file in the dataset
     root, fsynced, renamed into meta/, the directory fsynced."""
@@ -225,7 +285,8 @@ def copy_stamp(src_roots, dst_root) -> bool:
     (:func:`copy_stamp_bytes`); several (they passed the merge check
     ``scene_camera``) -> their common stamp, a field the sources do not share
     as null, or nothing when they are legacy. Raises ValueError when several
-    sources do not share one readable profile. True when a stamp was written."""
+    sources do not share one readable profile, or name two known framings
+    (2.41.13). True when a stamp was written."""
     roots = list(src_roots)
     if len(roots) == 1:
         return copy_stamp_bytes(roots[0], dst_root)
@@ -233,6 +294,8 @@ def copy_stamp(src_roots, dst_root) -> bool:
     profiles = {'legacy' if s is None else s['scene_camera_profile'] for s in stamps}
     if len(profiles) != 1:
         raise ValueError('the sources were recorded with different scene cameras')
+    if len({framing_of(s['profile_id']) for s in stamps if s is not None} - {None}) > 1:
+        raise ValueError('the sources were recorded with different framings of the tower camera')
     if profiles == {'legacy'}:
         return False
 

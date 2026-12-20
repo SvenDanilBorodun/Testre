@@ -14,7 +14,13 @@ the profile values, and the page calls the two cameras what the robot calls them
 
 R-C (WP-PROF, decision D63): the arm container's activation agent STATES the
 profile on that topic, and the key's one value table
-(``scene_split.PROFILE_VALUES``) selects exactly the robot's profiles. Both
+(``scene_split.PROFILE_VALUES``) selects exactly the robot's profiles.
+
+2.41.13 (P8): the framing table the robot judges a resume and a merge by
+(``scene_provenance.FRAMING_TEMPLATES``) ends in today's derivation string
+(``scene_split.PROFILE_STRING``, both twins) and keeps 2.41.12's verbatim, so
+the ids 2.41.12 stamped ('3efca10f3a05' Windows, '8b7f72cb250c' Pi) still name
+the old framing and today's ids the new one. Both
 arm-container files are read without importing ROS: the agent's topic as a
 literal, ``scene_split`` by file path (its module top is stdlib only).
 
@@ -185,6 +191,23 @@ class SceneProvenanceLockstep(BoundedTestCase):
     def test_the_profile_key_selects_the_robots_profiles(self):
         split = _load(SCENE_SPLIT, '_edubotics_lockstep_scene_split')
         self.assertEqual(set(split.PROFILE_VALUES.values()), set(self.P.PROFILES))
+
+    def test_the_last_framing_is_todays_derivation(self):
+        for path in (SCENE_SPLIT, REPO_ROOT / 'robotis_ai_setup' / 'gui' / 'app' / 'scene_split.py'):
+            with self.subTest(copy=path.relative_to(REPO_ROOT).as_posix()):
+                split = _load(path, f'_edubotics_lockstep_split_{path.parent.name}')
+                self.assertEqual(self.P.FRAMING_TEMPLATES[-1][1], split.PROFILE_STRING)
+                for q in (80, 95):
+                    self.assertEqual(self.P.framing_of(split.profile_id(q)), self.P.FRAMING_TEMPLATES[-1][0])
+
+    def test_2_41_12s_framing_is_kept_verbatim(self):
+        self.assertEqual(self.P.FRAMING_TEMPLATES[0], (
+            'w1280x960+320+60',
+            'tower_v1|1920x1080@30|MJPG|window=320,60,1280,960|out=640x480|reduce=half_decode_crop|q={q}'))
+        for old_id in ('3efca10f3a05', '8b7f72cb250c'):      # what 2.41.12 stamped (Windows q 80, Pi q 95)
+            self.assertEqual(self.P.framing_of(old_id), 'w1280x960+320+60')
+        self.assertTrue(self.P.framing_refused('3efca10f3a05', _load(
+            SCENE_SPLIT, '_edubotics_lockstep_split_now').profile_id(80)))
 
 
 if __name__ == '__main__':

@@ -1,5 +1,5 @@
 {
- "commit": "01b1eaa0e7a424b7caacc164360cb650b53ce93b",
+ "commit": "003c82eb28656f313f367a428505c63fa49e1d0b",
  "dirty_tree": true,
  "python": "3.12.16",
  "numpy": "1.26.4",
@@ -10,7 +10,8 @@
    "p2_pp_s01_kits.json"
   ],
   "holdout": [
-   "p2_pp_s23_kits.json"
+   "p2_pp_s23_kits.json",
+   "p2_pp_s45_kits.json"
   ],
   "stress": [
    "p2_bu_s01_kits.json"
@@ -27,14 +28,14 @@
     "new_mm": 14.5,
     "res_w_sample_max_mm": 23.751,
     "holdout_vs_old": {
-     "arms": 2908,
-     "exceed": 21,
-     "one_in": 138
+     "arms": 5854,
+     "exceed": 40,
+     "one_in": 146
     },
     "holdout_vs_new": {
-     "arms": 2908,
-     "exceed": 2,
-     "one_in": 1454
+     "arms": 5854,
+     "exceed": 4,
+     "one_in": 1464
     },
     "stress_max_mm": 17.91
    },
@@ -45,14 +46,14 @@
     "proven_mm": 29.0,
     "new_mm": 29.0,
     "holdout_vs_old": {
-     "arms": 1500,
-     "exceed": 6,
-     "one_in": 250
+     "arms": 3000,
+     "exceed": 13,
+     "one_in": 231
     },
     "holdout_vs_new": {
-     "arms": 1500,
-     "exceed": 0,
-     "one_in": null
+     "arms": 3000,
+     "exceed": 3,
+     "one_in": 1000
     },
     "stress_max_mm": 28.292
    },
@@ -74,12 +75,12 @@
     "new_mm": 11.5,
     "res_w_sample_max_mm": 16.981,
     "holdout_vs_old": {
-     "arms": 2764,
-     "exceed": 4,
-     "one_in": 691
+     "arms": 5551,
+     "exceed": 10,
+     "one_in": 555
     },
     "holdout_vs_new": {
-     "arms": 2764,
+     "arms": 5551,
      "exceed": 0,
      "one_in": null
     },
@@ -92,12 +93,12 @@
     "proven_mm": 23.5,
     "new_mm": 23.5,
     "holdout_vs_old": {
-     "arms": 1500,
+     "arms": 3000,
      "exceed": 7,
-     "one_in": 214
+     "one_in": 429
     },
     "holdout_vs_new": {
-     "arms": 1500,
+     "arms": 3000,
      "exceed": 0,
      "one_in": null
     },

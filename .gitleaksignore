@@ -112,3 +112,8 @@ a2f4f7ba2a50763f0bb7096338d6ab0ec7ca7dd2:.gitleaksignore:generic-api-key:91
 #    Since 2026-12-15 `.gitleaks.toml`'s value allowlist covers this value too; the
 #    fingerprint stays as the history record (an unused one never fails a scan).
 fb44702e3a1e1985cb77f9175a9a61ca45335102:native/tests/test_rosbridge_subset.py:generic-api-key:333
+#
+# 17. The merge cbc01f47 (2026-12-14, origin/main into the memory-truth fence) carries entry 15's
+#    quoted copy in its own conflict resolution. The scans read a merge's resolution since
+#    2026-12-20 (`--diff-merges=remerge`), which found it there. Not a secret.
+cbc01f47032a8e7b1364847ede469ce6df49aee5:.gitleaksignore:generic-api-key:91

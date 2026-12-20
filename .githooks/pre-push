@@ -6,7 +6,9 @@
 #
 # pre-push: scan the commits a push sends with the pinned gitleaks, and refuse
 # the push on a finding. Once a secret is pushed the only remedy is rotating
-# it, so this runs before anything leaves the machine. Opt-in per clone:
+# it, so this runs before anything leaves the machine. A merge commit is read
+# as what its own resolution adds (`--diff-merges=remerge`, git 2.36+; an
+# older git is refused, since gitleaks passes on git's error). Opt-in per clone:
 #     git config core.hooksPath .githooks
 # (docs/deploy/SECRET-SCAN.md). The version and the sha256 of every release
 # asset come from .github/gitleaks.pin, the file ci.yml's secret-scan pins
@@ -79,18 +81,27 @@ binary() {
     printf '%s\n' "$exe"
 }
 
+git_can_remerge() {
+    gv=$(git --version 2>/dev/null | sed -n 's/^git version \([0-9][0-9]*\)\.\([0-9][0-9]*\).*/\1 \2/p')
+    [ -n "$gv" ] || return 1
+    major=${gv% *}
+    minor=${gv#* }
+    [ "$major" -gt 2 ] || { [ "$major" -eq 2 ] && [ "$minor" -ge 36 ]; }
+}
+
 gitleaks_bin=
 # git hands the hook one line per pushed ref: <local ref> <local sha> <remote ref> <remote sha>.
 while read -r _local_ref local_sha _remote_ref remote_sha; do
     [ "$local_sha" = "$zero" ] && continue        # a deleted ref sends no commit
     if [ "$remote_sha" != "$zero" ] && git cat-file -e "$remote_sha^{commit}" 2>/dev/null; then
-        range="$remote_sha..$local_sha"
+        range="--diff-merges=remerge $remote_sha..$local_sha"
     else
         # A new ref, or a remote tip this clone never fetched: every commit the
         # remote's known refs do not already hold.
-        range="$local_sha --not --remotes=$remote"
+        range="--diff-merges=remerge $local_sha --not --remotes=$remote"
     fi
     if [ -z "$gitleaks_bin" ]; then
+        git_can_remerge || refuse "this git cannot read a merge commit's resolution (--diff-merges=remerge needs git 2.36 or newer: $(git --version 2>&1)); update git"
         gitleaks_bin=$(binary) || exit 1
     fi
     if ! "$gitleaks_bin" git --no-banner --redact --log-level warn \

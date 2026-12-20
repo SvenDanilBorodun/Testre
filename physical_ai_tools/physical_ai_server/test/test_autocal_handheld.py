@@ -48,7 +48,7 @@ from test_autocal_service import _NODE_SRC, CAMERA_STATE, KINDS, _Camera, _Env, 
 
 W, H = 1920, 1080
 CAM_ID = CAMERA_STATE['profile_id']       # the streaming camera's id, the one _result_file's lens was made under
-LENS = HS.Lens(1100.0, 1.0, 975.0, 528.0, 0.06, -0.08)        # f 6 % above nominal, k well away from 0
+LENS = HS.Lens(1215.0, 1.0, 1005.0, 528.0, -0.16, -0.02)     # in LENS_BAND and away from its nominal (f -2.9 %, cx +25.5 px, cy -11.5 px, k1 -0.16), with room for the plate solve's f error (<= 1.6 % over 100 draws) inside the band (2.41.13; 2.41.12: f 1100, k1 0.06, k2 -0.08)
 NOISE = HS.DETECTOR_PX
 BOARD_IDS = SF.handheld_board_ids()
 LOOK_S = 0.2                              # a capture rate of 5 Hz
@@ -1183,12 +1183,25 @@ def test_dropping_photos_that_leave_the_set_incomplete_asks_for_more():
     assert got.ok and set(got.dropped) == {1, 2}, (got.code, got.dropped)
 
 
-@pytest.mark.parametrize('name,lens', [('lens_f_29', HS.Lens(1180.0, 1.0, 959.5, 539.5, 0.03, -0.05)),   # f outside LENS_BAND
-                                       ('lens_pp_29', HS.Lens(1040.0, 1.0, 1040.0, 539.5, 0.03, -0.05))])  # pp 80 px off
-def test_a_lens_outside_the_lens_gates_is_refused(name, lens):
-    result = HH.solve(still_photos(frozen_poses(name), np.random.default_rng(29), lens=lens))
+# 2.41.13 (P4): one lens per LENS_BAND range, the nominal lens with ONE parameter beyond its range (2.41.12's two
+# cases, f 1180 and a principal point 80 px off with k1 0.03, now lie inside f's range and refuse only by k1);
+# photographed at the 2.41.4 call sites' frozen poses.
+_OUTSIDE_THE_BAND = (
+    ('lens_f', 'lens_f_29', HS.Lens(1120.0, 1.0, 979.5, 539.5, -0.135, -0.005)),       # f below 1150
+    ('lens_f', 'lens_f_29', HS.Lens(1330.0, 1.0, 979.5, 539.5, -0.135, -0.005)),       # f above 1300
+    ('lens_cx', 'lens_pp_29', HS.Lens(1251.0, 1.0, 1060.0, 539.5, -0.135, -0.005)),    # cx beyond 1039.5
+    ('lens_cy', 'lens_pp_29', HS.Lens(1251.0, 1.0, 979.5, 595.0, -0.135, -0.005)),     # cy beyond 579.5
+    ('lens_aspect', 'lens_f_29', HS.Lens(1251.0, 1.025, 979.5, 539.5, -0.135, -0.005)),  # aspect beyond 1.015
+    ('lens_k1', 'lens_f_29', HS.Lens(1251.0, 1.0, 979.5, 539.5, -0.02, -0.005)),       # k1 above -0.05
+)
+
+
+@pytest.mark.parametrize('gate,poses,lens', _OUTSIDE_THE_BAND)
+def test_a_lens_outside_the_lens_gates_is_refused(gate, poses, lens):
+    result = HH.solve(still_photos(frozen_poses(poses), np.random.default_rng(29), lens=lens))
     assert result.rms_px <= HH.RMS_MAX_PX
     assert not result.ok and result.code == 'lens' and result.message_de == T.HANDHELD_FAILED_BY_REASON_DE['lens']
+    assert [g for g, ok in result.gates.items() if not ok] == [gate], result.gates
 
 
 def test_the_solve_still_takes_photos_of_the_plate():
@@ -1421,7 +1434,9 @@ def test_result_dict_keeps_the_plate_era_keys_and_adds_the_board_s():
     assert data['v'] == 1 and data['image_size'] == [W, H] and data['kb'] == result.kb
     assert set(data['kb']) == {'f', 'aspect', 'cx', 'cy', 'k1', 'k2'}
     q = data['quality']
-    assert q['views'] == len(photos) and q['cells'] == 12 and q['rms_px'] == result.rms_px
+    # 11 of the 12 image areas: 2.41.13's in-band test lens (f 1215, the 2.41.12 one f 1100) puts the frozen
+    # guided set's board into 11 of them (every candidate in-band lens tried, f 1215 to 1290, gives 11)
+    assert q['views'] == len(photos) and q['cells'] == 11 and q['rms_px'] == result.rms_px
     assert q['board_views'] == len(photos) and q['plate_views'] == 0 and q['dropped'] == 0
     assert q['grade'] == result.quality and 'bow_mm' in q and 'anisotropy' in q
     assert q['spots'] == [''] * len(photos) and q['skipped'] == []            # the frozen set: photos without spots
@@ -1621,10 +1636,11 @@ def test_a_full_handheld_run_writes_the_lens_and_asks_for_the_arm_check(kind, tm
 
 @pytest.mark.parametrize('kind', KINDS)
 def test_a_handheld_run_that_fails_its_gates_writes_nothing_and_says_why(kind, tmp_path):
-    """A lens whose focal length lies outside the contract's band: the set completes, the solve refuses it,
-    nothing is written, the state and the Protokoll say why."""
+    """A lens whose focal length lies outside the contract's band (f 1330 > 1300; 2.41.12's f 1180 is inside
+    2.41.13's band): the set completes, the solve refuses it, nothing is written, the state and the Protokoll say
+    why."""
     env = _handheld_env(kind, tmp_path)
-    env.lens = HS.Lens(1180.0, 1.0, 959.5, 539.5, 0.03, -0.05)
+    env.lens = HS.Lens(1330.0, 1.0, 979.5, 539.5, -0.135, -0.005)
     assert env.svc.start('handheld')[0]
     _complete(env, np.random.default_rng(24))
     assert HH.read(str(tmp_path), (W, H), camera_profile_id=CAM_ID) is None
@@ -1716,7 +1732,7 @@ def test_after_a_failure_or_a_cancel_the_step_starts_again_from_nothing(tmp_path
     written lens."""
     env = _handheld_env('v1', tmp_path)
     good = env.lens
-    env.lens = HS.Lens(1180.0, 1.0, 959.5, 539.5, 0.03, -0.05)        # outside the band: the first run fails
+    env.lens = HS.Lens(1330.0, 1.0, 979.5, 539.5, -0.135, -0.005)     # f outside the band: the first run fails
     assert env.svc.start('handheld')[0]
     _complete(env, np.random.default_rng(24))
     assert env.svc.state()['code'] == 'handheld_failed'
@@ -2091,7 +2107,10 @@ def test_the_picture_is_green_only_in_place(tmp_path):
     assert env.svc.start('handheld')[0]
     capture = env.svc._handheld.capture
     p1 = capture.spot
-    sequence = [HS.facing(env.lens, 400, 300, 0.5)] * 2 + [_at_current_spot(env, HH.Spot('P1', 'flat', 0.18, -0.25))]
+    # 11 cm beside P1 (0.10, -0.25) is 'close' (6.9° on this kit, between 5° and 10°); 2.41.12 used 8 cm, which
+    # reads 4.9° here — in place — because this kit's true principal point lies 51 px beside the nominal lens the
+    # match assumes (2.41.13's production population, σ 20 px), where 2.41.12's lay nearer
+    sequence = [HS.facing(env.lens, 400, 300, 0.5)] * 2 + [_at_current_spot(env, HH.Spot('P1', 'flat', 0.21, -0.25))]
     sequence += [_at_current_spot(env, p1)] * 3 + [_at_current_spot(env, p1)]
     seen = []
     for pose in sequence:

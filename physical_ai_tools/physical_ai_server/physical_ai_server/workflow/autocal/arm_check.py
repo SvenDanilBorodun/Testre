@@ -71,9 +71,6 @@ MIN_FIELD_TAGS = 10
 MIN_TAG_FRAMES = 5
 RMS_MAX_PX = 0.6
 HOLDOUT_MAX_PX = 1.0
-PP_MAX_PX = 60.0
-ASPECT_TOL = 0.01
-K_MAX = 0.25
 OFFSET_MAX_RAD = math.radians(3.0)
 TILT_MAX_RAD = math.radians(1.5)
 MOUNT_MAX_M = 0.005
@@ -86,6 +83,12 @@ LENS_AXIAL_MAX_M = 0.025
 AXIS_MAX_RAD = math.radians(3.0)
 # The droop WARNING (D33, D42): a joint-2..4 envelope above this is warned, never refused.
 DROOP_ENVELOPE_MAX_RAD = 0.10
+
+# The lens gate (2.41.13, BUILD-SPEC P4): ONE source, the contract's per-axis ``LENS_BAND``, so the band the proofs
+# are made over and the gate cannot drift apart. Each gate reads its own range; the valid field is the model's own.
+LENS_BAND_GATES = (('lens_f', 'f_px'), ('lens_cx', 'cx_px'), ('lens_cy', 'cy_px'), ('lens_aspect', 'aspect'),
+                   ('lens_k1', 'k1'), ('lens_k2', 'k2'))
+LENS_GATE_KEYS = tuple(g for g, _ in LENS_BAND_GATES) + ('lens_field',)
 
 HOLDOUT_EVERY = 5
 PIXEL_SIGMA = 0.15
@@ -168,6 +171,20 @@ def target_model(arm_key: str):
     ids = tuple(tid for tid, _ in pairs)
     pts = np.array([(x, y, 0.0) for _, corners in pairs for x, y in corners], dtype=np.float64)
     return ids, pts
+
+
+def lens_band_gates(f, a, cx, cy, k1, k2) -> dict:
+    """``{gate: passes}`` of a Kannala–Brandt lens against the contract's ``LENS_BAND``: ``lens_f``, ``lens_cx``,
+    ``lens_cy``, ``lens_aspect`` (the aspect itself, not its distance from 1), ``lens_k1``, ``lens_k2``, each
+    ``lo <= value <= hi`` (a non-finite value fails). The arm check's and the handheld step's ONE lens gate,
+    beside the valid field (``LENS_FIELD_MIN_RAD``)."""
+    value = {'f_px': f, 'cx_px': cx, 'cy_px': cy, 'aspect': a, 'k1': k1, 'k2': k2}
+    out = {}
+    for gate, key in LENS_BAND_GATES:
+        lo, hi = _sf.LENS_BAND[key]
+        v = float(value[key])
+        out[gate] = bool(math.isfinite(v) and lo <= v <= hi)
+    return out
 
 
 # ── the model ────────────────────────────────────────────────────────────────
@@ -472,7 +489,6 @@ def judge(prep: Prepared, model: ArmCheckModel, sol: lm.Result) -> dict:
     rms = math.sqrt(sol.data_cost / max(model.n_px, 1)) * PIXEL_SIGMA
     ho_rms, ho_p95 = _holdout(model, p, prep)
     f, a, cx, cy, k1, k2 = (float(v) for v in p[:6])
-    band = _sf.LENS_BAND['f_px']
     vt = valid_theta(k1, k2)
     d = p[S_D]
     tl = p[S_TILT]
@@ -481,10 +497,7 @@ def judge(prep: Prepared, model: ArmCheckModel, sol: lm.Result) -> dict:
     lens_w, along, across, axis = lens_reading(model, p, None if pose is None else pose[:3])
     g = {
         'rms': rms <= RMS_MAX_PX and ho_rms is not None and ho_rms <= HOLDOUT_MAX_PX,
-        'lens_f': band[0] <= f <= band[1],
-        'lens_pp': math.hypot(cx - _sf.LENS_NOMINAL['cx'], cy - _sf.LENS_NOMINAL['cy']) <= PP_MAX_PX,
-        'lens_aspect': abs(a - 1.0) <= ASPECT_TOL,
-        'lens_k': max(abs(k1), abs(k2)) <= K_MAX,
+        **lens_band_gates(f, a, cx, cy, k1, k2),
         'lens_field': vt >= LENS_FIELD_MIN_RAD,
         'lens_along': along <= LENS_AXIAL_MAX_M,
         'offsets': float(np.max(np.abs(d))) <= OFFSET_MAX_RAD,
@@ -506,15 +519,15 @@ def judge(prep: Prepared, model: ArmCheckModel, sol: lm.Result) -> dict:
 
 def first_failure(j: dict) -> str | None:
     """The first failing gate after the solve, or ``None``: ``rms`` (solve and
-    hold-out), ``lens`` (focal length, principal point, aspect, ``k``, valid
-    field), ``joint`` (offsets, tilts), ``mount``, ``mat`` (pose, scale,
+    hold-out), ``lens`` (:data:`LENS_GATE_KEYS`: the six ``LENS_BAND`` ranges
+    and the valid field), ``joint`` (offsets, tilts), ``mount``, ``mat`` (pose, scale,
     slope), ``fixture_layout``, ``tower`` (across the axis, the axis), and the
     bound along the axis (``lens``). ``too_few_poses``, ``tags_hidden`` and
     ``fixture_hidden`` are judged before the solve (:func:`run`)."""
     g = j['gates']
     if not g['rms']:
         return 'rms'
-    if not (g['lens_f'] and g['lens_pp'] and g['lens_aspect'] and g['lens_k'] and g['lens_field']):
+    if not all(g[k] for k in LENS_GATE_KEYS):
         return 'lens'
     if not (g['offsets'] and g['tilts']):
         return 'joint'

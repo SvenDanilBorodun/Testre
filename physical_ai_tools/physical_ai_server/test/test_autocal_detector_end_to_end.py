@@ -174,7 +174,7 @@ def test_the_real_detector_reads_the_v1_mat_and_the_mat_check_finds_the_contract
     np.testing.assert_allclose(cam.R, R0, rtol=0, atol=1e-12)                 # the contract camera ...
     np.testing.assert_allclose(cam.lens, np.add(sf.LENS_F, (kit.ax, 0.0, 0.0)), rtol=0, atol=1e-12)
     assert S.in_lens_band(cam.f, cam.a, cam.cx, cam.cy, cam.k1, cam.k2)        # ... with a lens of the band
-    assert min(abs(cam.k1), abs(cam.k2)) > 0.01                               # (not the equidistant one)
+    assert max(abs(cam.k1), abs(cam.k2)) > 0.01                               # (not the equidistant one)
     assert cam.p1 == cam.p2 == 0.0                                            # _hit draws without decentering
 
     arm_check_cam = cam.moved(dR=chain.rodrigues(ARM_CHECK_TURN_RAD), dL=ARM_CHECK_MOVE_M)

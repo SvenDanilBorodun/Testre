@@ -986,15 +986,12 @@ class Result(NamedTuple):
 
 
 def _gates(kb: dict, rms_px: float, bow_m: float) -> dict:
-    """Every gate's verdict (``True`` = passes): the RMS, the bow and the arm check's lens gates."""
-    band = _sf.LENS_BAND['f_px']
+    """Every gate's verdict (``True`` = passes): the RMS, the bow and the arm check's lens gates (the ONE
+    ``arm_check.lens_band_gates`` over the contract's ``LENS_BAND``, and the valid field)."""
     return {
         'rms': rms_px <= RMS_MAX_PX,
         'bow': bow_m <= BOW_MAX_M,
-        'lens_f': band[0] <= kb['f'] <= band[1],
-        'lens_pp': math.hypot(kb['cx'] - _sf.LENS_NOMINAL['cx'], kb['cy'] - _sf.LENS_NOMINAL['cy']) <= _ac.PP_MAX_PX,
-        'lens_aspect': abs(kb['aspect'] - 1.0) <= _ac.ASPECT_TOL,
-        'lens_k': max(abs(kb['k1']), abs(kb['k2'])) <= _ac.K_MAX,
+        **_ac.lens_band_gates(kb['f'], kb['aspect'], kb['cx'], kb['cy'], kb['k1'], kb['k2']),
         'lens_field': valid_theta(kb['k1'], kb['k2']) >= LENS_FIELD_MIN_RAD,
     }
 

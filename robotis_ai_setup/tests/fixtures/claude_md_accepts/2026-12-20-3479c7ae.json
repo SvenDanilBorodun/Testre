@@ -1,0 +1,9 @@
+{
+ "date": "2026-12-20",
+ "reason": "Fix round 3 of the own-account erasure (P21, RV2D-1..15): only an observed end state is deleted (a read after every delete, one whoami), the deadline is a hard total, proceeding without Hugging Face needs this call's Hub failure, workgroup recordings are listed, other accounts are counted not named, httpx's lines are quiet; hf-token.md and cloud-api.md say so",
+ "changes": [
+  ".claude/rules/cloud-api.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+  ".claude/rules/hf-token.md: mentions added ['robotis_ai_setup/cloud_training_api/app/main.py']",
+  ".claude/rules/hf-token.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

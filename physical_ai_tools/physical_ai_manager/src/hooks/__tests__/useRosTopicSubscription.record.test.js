@@ -342,7 +342,81 @@ describe('/huggingface/status and the cloud registration', () => {
     expect(dispatched('tasks/recordUploadStatus')).toHaveLength(0);
   });
 
+  // A page registers only an upload it started (owner OQ-RV2-1 = (a), RV2D-2): its own record session's repo
+  // or its own Daten transfer. The registration is the erasure's mark of the student's own upload (OQ-RV1).
+  const ownUpload = () => realStore.dispatch(addTransfer({ repoId: 'schule-A/omx_f_Wuerfel', kind: 'upload' }));
+  afterEach(() => { realStore.dispatch(removeTransfer('schule-A/omx_f_Wuerfel')); });
+
+  it('an upload another device started is never registered, signed in or not', async () => {
+    realStore.dispatch(setSession({ access_token: 'jwt', user: { id: 'u1' } }));
+    const { hfCb } = await mount();
+    await act(async () => { hfCb(hf({ status: 'Success', message: 'Hochgeladen.' })); });
+    await act(async () => { await Promise.resolve(); });
+    expect(toast.success).toHaveBeenCalledWith('Hochgeladen.');
+    expect(registerDataset).not.toHaveBeenCalled();
+    expect(dispatched('tasks/recordRegisterStatus')).toHaveLength(0);
+  });
+
+  it('a download this page started does not make another device\'s upload of that repo its own', async () => {
+    realStore.dispatch(setSession({ access_token: 'jwt', user: { id: 'u1' } }));
+    realStore.dispatch(addTransfer({ repoId: 'schule-A/omx_f_Wuerfel', kind: 'download' }));
+    const { hfCb } = await mount();
+    await act(async () => { hfCb(hf({ status: 'Success' })); });
+    await act(async () => { await Promise.resolve(); });
+    expect(registerDataset).not.toHaveBeenCalled();
+  });
+
+  it('a record session this page did not start registers nothing either', async () => {
+    realStore.dispatch(setSession({ access_token: 'jwt', user: { id: 'u1' } }));
+    const base = {
+      taskType: 'record', taskName: 'Würfel', robotType: 'omx_f', numEpisodes: 5, episodeTime: 20,
+      pushToHub: true, topicReceived: true,
+    };
+    realStore.dispatch(setTaskStatus({
+      ...base, running: true, phase: TaskPhase.SAVING, currentEpisodeNumber: 1,
+      receivedAt: 1, receivedWallMs: Date.now() - 10,
+    }));
+    realStore.dispatch(setTaskStatus({
+      ...base, running: false, phase: TaskPhase.READY, currentEpisodeNumber: 1,
+      receivedAt: 2, receivedWallMs: Date.now() - 5,
+    }));
+    expect(realStore.getState().tasks.recordSession.finish?.expectedRepoId ?? null).toBeNull();
+    const { hfCb } = await mount();
+    await act(async () => { hfCb(hf({ status: 'Success' })); });
+    await act(async () => { await Promise.resolve(); });
+    expect(registerDataset).not.toHaveBeenCalled();
+  });
+
+  it('the own session\'s upload registers after another device\'s session replaced its finish card', async () => {
+    realStore.dispatch(setSession({ access_token: 'jwt', user: { id: 'u1' } }));
+    startSessionInRealStore();
+    const base = {
+      taskType: 'record', taskName: 'Würfel', robotType: 'omx_f', numEpisodes: 5, episodeTime: 20,
+      pushToHub: true, topicReceived: true,
+    };
+    realStore.dispatch(setTaskStatus({
+      ...base, running: true, phase: TaskPhase.SAVING, currentEpisodeNumber: 1,
+      receivedAt: 1, receivedWallMs: Date.now() - 10,
+    }));
+    realStore.dispatch(setTaskStatus({
+      ...base, running: false, phase: TaskPhase.READY, currentEpisodeNumber: 1,
+      receivedAt: 2, receivedWallMs: Date.now() - 5,
+    }));
+    const { hfCb } = await mount();
+    act(() => hfCb(hf()));                                   // the own upload runs …
+    realStore.dispatch(setTaskStatus({                       // … while another device records
+      ...base, taskName: 'Turm', running: true, phase: TaskPhase.RECORDING, currentEpisodeNumber: 0,
+      receivedAt: 3, receivedWallMs: Date.now(),
+    }));
+    expect(realStore.getState().tasks.recordSession.finish?.expectedRepoId ?? null).toBeNull();
+    await act(async () => { hfCb(hf({ status: 'Success' })); });
+    await act(async () => { await Promise.resolve(); });
+    expect(registerDataset).toHaveBeenCalledTimes(1);
+    expect(registerDataset.mock.calls[0][1].hf_repo_id).toBe('schule-A/omx_f_Wuerfel');
+  });
+
   it('a successful upload without a sign-in registers as skipped (and still toasts off the page)', async () => {
+    ownUpload();
     const { hfCb } = await mount();
     act(() => hfCb(hf({ status: 'Success', message: 'Hochgeladen.' })));
     expect(toast.success).toHaveBeenCalledWith('Hochgeladen.');
@@ -351,6 +425,7 @@ describe('/huggingface/status and the cloud registration', () => {
 
   it('signed in: pending → done', async () => {
     realStore.dispatch(setSession({ access_token: 'jwt', user: { id: 'u1' } }));
+    ownUpload();
     const { hfCb } = await mount();
     await act(async () => { hfCb(hf({ status: 'Success', message: 'Hochgeladen.' })); });
     await act(async () => { await Promise.resolve(); });
@@ -361,6 +436,7 @@ describe('/huggingface/status and the cloud registration', () => {
   it('a 409 counts as done; a final failure as failed', async () => {
     realStore.dispatch(setSession({ access_token: 'jwt', user: { id: 'u1' } }));
     registerDataset.mockImplementationOnce(() => Promise.reject(Object.assign(new Error('x'), { status: 409 })));
+    ownUpload();
     const { hfCb } = await mount();
     await act(async () => { hfCb(hf({ status: 'Success' })); });
     await act(async () => { await Promise.resolve(); await Promise.resolve(); });
@@ -368,6 +444,7 @@ describe('/huggingface/status and the cloud registration', () => {
 
     mockDispatch.mockClear();
     registerDataset.mockImplementationOnce(() => Promise.reject(Object.assign(new Error('x'), { status: 422 })));
+    ownUpload();
     await act(async () => { hfCb(hf({ status: 'Success' })); });
     await act(async () => { await Promise.resolve(); await Promise.resolve(); });
     expect(dispatched('tasks/recordRegisterStatus').map((a) => a.payload.state)).toEqual(['pending', 'failed']);
@@ -435,6 +512,7 @@ describe('/huggingface/status — Daten 2.0 registration and toasts (spec §E5)'
 
   it('without a display name the repo leaf names it', async () => {
     signedIn();
+    realStore.dispatch(addTransfer({ repoId: 'schule-A/omx_f_stapeln', kind: 'upload' }));
     const { hfCb } = await mount();
     await act(async () => {
       hfCb(hf({ info_json: JSON.stringify({ fps: 30, total_episodes: 2, total_frames: 600, robot_type: 'omx_f', display_name: null, private: false }) }));

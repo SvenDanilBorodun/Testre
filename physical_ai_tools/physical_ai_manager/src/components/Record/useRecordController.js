@@ -456,10 +456,29 @@ export default function useRecordController({ isActive = true } = {}) {
   }, [finishState, session?.id, showTransient]);
 
   // --- the form ------------------------------------------------------------------
-  const form = useMemo(() => ({
+  // While a recording runs, the card shows THAT session, locked, from the status
+  // on every tick (E2E-08): a session another student started on this robot, one
+  // of another tab or one from before a reload. Its account only when it is the
+  // signed-in student's own (`taskStatus.userId`, '' otherwise, the save name's
+  // „…"). The form in the store stays the student's next Start, which only the
+  // student's own task ever writes; it shows again once the session ends.
+  const recordRunning = !!status.running && status.taskType === 'record';
+  const form = useMemo(() => (recordRunning ? {
+    taskName: status.taskName,
+    taskInstruction: status.currentTaskInstruction,
+    userId: status.userId,
+    fps: status.fps,
+    tags: status.tags,
+    warmupTime: status.warmupTime,
+    episodeTime: status.episodeTime,
+    resetTime: status.resetTime,
+    numEpisodes: status.numEpisodes,
+    pushToHub: status.pushToHub,
+    privateMode: status.privateMode,
+  } : {
     ...formRaw,
     taskInstruction: instructionText(formRaw.taskInstruction),
-  }), [formRaw]);
+  }), [recordRunning, status, formRaw]);
 
   const { editable } = model;
   const setField = useCallback((field, value) => {
@@ -547,40 +566,32 @@ export default function useRecordController({ isActive = true } = {}) {
   );
 
   const estimate = useMemo(() => {
-    const e = estimateRecording(formRaw);
-    return { ...e, text: RECORD_COPY.estimate(e.totalS, Number(formRaw.numEpisodes) || 0) };
-  }, [formRaw]);
+    const e = estimateRecording(form);
+    return { ...e, text: RECORD_COPY.estimate(e.totalS, Number(form.numEpisodes) || 0) };
+  }, [form]);
 
-  // While a recording runs, the save name is THAT session's, from the status on
-  // every tick (a session started in another tab, by another student or before a
-  // reload included): its task name, its visibility, whether it uploads
-  // (`task_info.push_to_hub`: the starter's switch, off once the recorder found
-  // no usable token) and its account only when it is the signed-in student's own
-  // (`taskStatus.userId`, '' otherwise, shown as „…"). Otherwise it is the form,
-  // the student's next Start, which only the student's own task ever writes.
-  const recordRunning = !!status.running && status.taskType === 'record';
-  const named = recordRunning
-    ? { taskName: status.taskName, userId: status.userId, privateMode: status.privateMode }
-    : formRaw;
+  // The save name is the card's: while a recording runs THAT session's, with
+  // whether it uploads (`task_info.push_to_hub`: the starter's switch, off once
+  // the recorder found no usable token) and „…" for another student's account;
+  // otherwise the student's next Start.
   const repoPreview = useMemo(() => {
-    const repo = safeTaskName(named.taskName)
-      ? datasetRepoId(named.userId, status.robotType, named.taskName)
-      : `${safeUserId(named.userId)}/${status.robotType}_…`;
-    return recordRunning && !named.userId ? `…${repo.slice(repo.indexOf('/'))}` : repo;
-  }, [recordRunning, named.taskName, named.userId, status.robotType]);
+    const repo = safeTaskName(form.taskName)
+      ? datasetRepoId(form.userId, status.robotType, form.taskName)
+      : `${safeUserId(form.userId)}/${status.robotType}_…`;
+    return recordRunning && !form.userId ? `…${repo.slice(repo.indexOf('/'))}` : repo;
+  }, [recordRunning, form.taskName, form.userId, status.robotType]);
   // Round 6 (F4): the robot said this session runs WITHOUT upload (no usable
   // token); the save name says so, and why, for the rest of the session.
   const sessionUploadOff = !!(session?.active && session.uploadOff);
-  const uploads = recordRunning ? status.pushToHub === true : !!formRaw.pushToHub;
-  const namedPrivate = named.privateMode;
+  const uploads = !!form.pushToHub;
   const saveName = useMemo(() => {
     const local = !uploads || sessionUploadOff;
-    const isPublic = !local && namedPrivate === false;
+    const isPublic = !local && form.privateMode === false;
     let text = isPublic ? RECORD_COPY.save.public : RECORD_COPY.save.private;
     if (sessionUploadOff) text = RECORD_COPY.save.uploadOff;
     else if (local) text = RECORD_COPY.save.local;
     return { text, repoId: repoPreview, public: isPublic, local };
-  }, [uploads, namedPrivate, repoPreview, sessionUploadOff]);
+  }, [uploads, form.privateMode, repoPreview, sessionUploadOff]);
 
   // --- navigation / finish actions ---------------------------------------------------
   const dismissFinish = useCallback(() => {

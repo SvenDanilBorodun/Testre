@@ -457,8 +457,8 @@ export function useRosTopicSubscription() {
         // to reach these pages signed out — no longer inherits the id of a task
         // started elsewhere; they keep their own persisted Benutzer-ID in a
         // field that is read-only while a task runs anyway. `taskStatus.userId`
-        // is read only by the Aufnahme page's save name for a running session,
-        // which then names no account.
+        // is read only by the Aufnahme page for a running session (its locked
+        // task card and save name), which then names no account.
         const myHfUsername = store.getState().auth?.hfUsername || '';
         const robotUserId = msg.task_info?.user_id || '';
         const robotNamesMe = Boolean(myHfUsername) && robotUserId === myHfUsername;
@@ -494,7 +494,9 @@ export function useRosTopicSubscription() {
           warmupTime: msg.task_info?.warmup_time_s || 0,
           resetTime: msg.task_info?.reset_time_s || 0,
           pushToHub: msg.task_info?.push_to_hub === true,
-          // The running session's visibility (`!== false`: absent reads private).
+          // The running session's keywords and visibility (`!== false`: absent
+          // reads private).
+          tags: msg.task_info?.tags || [],
           privateMode: msg.task_info?.private_mode !== false,
           recordWarn,
           receivedAt: performance.now(),

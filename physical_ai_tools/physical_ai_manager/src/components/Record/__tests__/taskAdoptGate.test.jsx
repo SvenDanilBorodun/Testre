@@ -23,7 +23,7 @@
 // rig-fact hooks, the phase clock and the sounds are doubles.
 
 import React from 'react';
-import { act, render, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import { Provider } from 'react-redux';
 
 import TaskPhase from '../../../constants/taskPhases';
@@ -236,6 +236,13 @@ describe('a task the robot holds is adopted into the form only when it is the st
     expect(p.pick(p.form())).toEqual(before);
   });
 
+  it('the student\'s OWN finished task, still held by the node (a reload right after it), is adopted', async () => {
+    const p = await loadPage({ hfUsername: 'schule-A', typed: { ...FORM_B, userId: 'schule-A' } });
+    p.tick(wire({ phase: TaskPhase.READY, episode: 7, task: { ...FOREIGN, task_name: 'eigen', fps: 15 } }));
+    expect(p.store.getState().tasks.taskStatus.running).toBe(false);
+    expect(p.form()).toMatchObject({ taskName: 'eigen', fps: 15, numEpisodes: 7, userId: 'schule-A' });
+  });
+
   it('a bare idle tick changes nothing, also for the student\'s own account (D8)', async () => {
     const p = await loadPage({ hfUsername: 'schule-B' });
     const before = p.pick(p.form());
@@ -259,6 +266,35 @@ describe('while another student\'s recording runs, the page shows that session f
     // The session ends: the save name speaks of this student's next Start again.
     p.tick(wire({ phase: TaskPhase.READY, episode: 7 }));
     expect(p.page.c.saveName).toMatchObject({ repoId: 'schule-B/omx_f_Turm-bauen', public: true });
+  });
+
+  it('a running session whose tick carries no visibility flag is shown as private, never public', async () => {
+    const p = await loadPage({ hfUsername: 'schule-B' });
+    const { private_mode: _absent, ...noFlag } = FOREIGN;
+    p.tick(wire({ phase: TaskPhase.RECORDING, task: noFlag }));
+    expect(p.page.c.saveName).toMatchObject({ repoId: '…/omx_f_fremd', public: false,
+      text: p.RECORD_COPY.save.private });
+    expect(p.page.c.form.privateMode).toBe(true);
+  });
+
+  it('the locked task card shows the running session, and the student\'s own form stays untouched', async () => {
+    const p = await loadPage({ hfUsername: 'schule-B' });
+    p.tick(wire({ task: IDLE_TASK }));
+    const before = p.pick(p.form());
+    p.tick(wire({ phase: TaskPhase.RECORDING }));
+    expect(p.page.c.editable).toBe(false);
+    expect(p.page.c.form).toMatchObject({
+      taskName: 'fremd', taskInstruction: 'Greife den Würfel.', fps: 15, numEpisodes: 7, episodeTime: 44,
+      resetTime: 7, warmupTime: 9, tags: ['omx_f', 'fremd'], pushToHub: true, privateMode: true, userId: '',
+    });
+    const nameField = () => screen.getByLabelText(p.RECORD_COPY.task.name);
+    expect(nameField()).toHaveValue('fremd');
+    expect(screen.getByLabelText(p.RECORD_COPY.task.instruction)).toHaveValue('Greife den Würfel.');
+    expect(p.pick(p.form())).toEqual(before);
+    // The session ends (the node still holds the task): the card is the student's own form again.
+    p.tick(wire({ phase: TaskPhase.READY, episode: 7 }));
+    expect(p.page.c.form).toMatchObject({ taskName: 'Turm bauen', fps: 30, numEpisodes: 5, userId: 'schule-B' });
+    expect(nameField()).toHaveValue('Turm bauen');
   });
 
   it('the student\'s own running recording names its own account', async () => {

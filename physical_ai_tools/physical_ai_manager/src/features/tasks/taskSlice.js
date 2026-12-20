@@ -163,8 +163,10 @@ const initialState = {
     warmupTime: 0,
     resetTime: 0,
     pushToHub: false,
-    // The running session's visibility (`task_info.private_mode`; absent reads
-    // private): the Aufnahme page's save name for a session it did not start.
+    // The running session's keywords and visibility (`task_info.private_mode`;
+    // absent reads private): the Aufnahme page's locked task card and save name
+    // for a session it did not start.
+    tags: [],
     privateMode: true,
     recordWarn: '',
     receivedAt: null,

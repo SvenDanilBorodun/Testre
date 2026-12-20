@@ -34,7 +34,7 @@ LINT = REPO_ROOT / '.github' / 'scripts' / 'german_detail_lint.py'
 STAMP = 'meta/edubotics_scene_camera.json'
 TOWER = b'{"v":1,"scene_camera_profile":"tower_v1","profile_id":"3efca10f3a05","platform":"windows"}'
 TOWER_PI = b'{"v":1,"scene_camera_profile":"tower_v1","profile_id":"8b7f72cb250c","platform":"pi"}'
-# 2.41.13's window (scene_split.profile_id(80)): another framing than TOWER's 1280x960 one
+# 2.41.14's window (scene_split.profile_id(80)): another framing than TOWER's 1280x960 one
 TOWER_NEW = b'{"v":1,"scene_camera_profile":"tower_v1","profile_id":"1c54ab754981","platform":"windows"}'
 LATER = b'{"v": 2, "scene_camera_profile": "tower_v2", "lens": "wide"}\n'
 NINE = ('version', 'robot', 'fps', 'cameras', 'joints', 'video', 'stats', 'scene_camera', 'record_rule')
@@ -125,7 +125,7 @@ class SeveralSourcesCarryTheirCommonStamp(_Daten):
                          {'v': 1, 'scene_camera_profile': 'tower_v1', 'profile_id': None, 'platform': None})
 
     def test_two_framings_never_make_one_output(self):
-        """2.41.13 (P8): two tower datasets of two recorded windows; the real
+        """2.41.14 (P8): two tower datasets of two recorded windows; the real
         engine refuses them first (check_compatible's scene_camera), this fake
         engine does not, so the stamp copy itself fails closed."""
         a, b = self.tree('a', 2, TOWER), self.tree('b', 2, TOWER_NEW)

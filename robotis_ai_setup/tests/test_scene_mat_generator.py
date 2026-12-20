@@ -418,7 +418,7 @@ class TheMatsAsPrinted(unittest.TestCase):
                 self.assertEqual(self.mat.layout_conflicts(self.mat.mat_layout(arm)), [])
 
     def test_a_card_on_the_zone_is_a_conflict(self):
-        """2.41.13 (P9): a tag's card keeps _CLEAR_MM (2 mm) from the printed zone. The V1's 404 at r 0.365 m (the
+        """2.41.14 (P9): a tag's card keeps _CLEAR_MM (2 mm) from the printed zone. The V1's 404 at r 0.365 m (the
         spec's first proposal) reaches into the zone with its card's corner, so the contract put it at r 0.371."""
         import dataclasses
         layout = self.mat.mat_layout('v1')

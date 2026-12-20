@@ -6,7 +6,7 @@ library field.
 None for anything it cannot judge), the writer keeps the key order and writes
 its temp file in the dataset ROOT (never under ``meta/``), the resume rule
 refuses only two known, different profiles, and a provider's answer is checked.
-The FRAMING (2.41.13, P8): ``framing_of`` reads the recorded window off a
+The FRAMING (2.41.14, P8): ``framing_of`` reads the recorded window off a
 ``profile_id`` through ``FRAMING_TEMPLATES`` at every JPEG quality;
 ``framing_refused`` refuses only two known, different framings (Windows' q 80
 and the Pi's q 95 of one window are one framing), and ``dataset_profile_id``
@@ -32,7 +32,7 @@ from physical_ai_server import scene_provenance as P
 
 STAMP = 'meta/edubotics_scene_camera.json'
 TOWER = {'v': 1, 'scene_camera_profile': 'tower_v1', 'profile_id': '3efca10f3a05', 'platform': 'windows'}
-# The two framings' ids (scene_split.profile_id): 2.41.12's 1280x960 window and 2.41.13's 1440x1080 window.
+# The two framings' ids (scene_split.profile_id): 2.41.12's 1280x960 window and 2.41.14's 1440x1080 window.
 OLD_W, OLD_PI = '3efca10f3a05', '8b7f72cb250c'
 NEW_W, NEW_PI = '1c54ab754981', '6fd28036e598'
 NEW_TOWER = {**TOWER, 'profile_id': NEW_W}
@@ -69,7 +69,7 @@ def test_the_module_is_stdlib_only_and_imports_no_package():
         if isinstance(node, (ast.Import, ast.ImportFrom)):
             names = [a.name for a in node.names] if isinstance(node, ast.Import) else [node.module or '']
             for name in names:
-                # 2.41.13: hashlib (the framing table) and functools (its cache), both stdlib
+                # 2.41.14: hashlib (the framing table) and functools (its cache), both stdlib
                 assert name.split('.')[0] in ('__future__', 'functools', 'hashlib', 'json', 'os', 'pathlib',
                                               're', 'stat'), name
 
@@ -316,7 +316,7 @@ def test_several_sources_that_differ_are_refused(tmp_path, second):
     assert not (out / STAMP).exists()
 
 
-# ── the framing (2.41.13, P8) ─────────────────────────────────────────────────
+# ── the framing (2.41.14, P8) ─────────────────────────────────────────────────
 
 def test_the_framing_templates():
     assert P.FRAMING_TEMPLATES == (

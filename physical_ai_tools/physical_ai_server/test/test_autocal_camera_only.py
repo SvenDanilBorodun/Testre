@@ -64,11 +64,11 @@ class _Baseline:
 # ordinary kits
 # ══════════════════════════════════════════════════════════════════════════
 
-# 2.41.13 (BUILD-SPEC §6, decided by P-5 / WP-R4 / P9, never by re-seeding): the V1's trial 2 is not an ordinary kit
+# 2.41.14 (BUILD-SPEC §6, decided by P-5 / WP-R4 / P9, never by re-seeding): the V1's trial 2 is not an ordinary kit
 # under the real lens. Its draw hides 8 of the 14 field tags (each hidden with p 0.25: about 1 kit in 97 hides 8 or
 # more), and the camera sits high, so 404 and 405 lie at the picture's top even after P9 moved them nearer (margins
 # 6.5 and 5.0 px): 4 field tags are left, below MIN_FIELD_TAGS (6), at either border rule (6 or 8 px). P-5
-# (test/proofs_2_41_13/out/p5_field_tags_p9.json) measures such kits at 0.245 % of V1 kits (0.214 % before 2.41.13,
+# (test/proofs_2_41_13/out/p5_field_tags_p9.json) measures such kits at 0.245 % of V1 kits (0.214 % before 2.41.14,
 # the Wilson intervals overlap); the spec accepts <= 0.25 %.
 _NOT_ORDINARY = {('v1', 2): 'tags_hidden'}
 

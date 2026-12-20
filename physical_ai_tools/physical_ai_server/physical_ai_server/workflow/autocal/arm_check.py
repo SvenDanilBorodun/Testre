@@ -85,7 +85,7 @@ AXIS_MAX_RAD = math.radians(3.0)
 # The droop WARNING (D33, D42): a joint-2..4 envelope above this is warned, never refused.
 DROOP_ENVELOPE_MAX_RAD = 0.10
 
-# The lens gate (2.41.13, BUILD-SPEC P4): ONE source, the contract's per-axis ``LENS_BAND``, so the band the proofs
+# The lens gate (2.41.14, BUILD-SPEC P4): ONE source, the contract's per-axis ``LENS_BAND``, so the band the proofs
 # are made over and the gate cannot drift apart. Each gate reads its own range; the valid field is the model's own.
 LENS_BAND_GATES = (('lens_f', 'f_px'), ('lens_cx', 'cx_px'), ('lens_cy', 'cy_px'), ('lens_aspect', 'aspect'),
                    ('lens_k1', 'k1'), ('lens_k2', 'k2'))
@@ -545,7 +545,7 @@ def first_failure(j: dict) -> str | None:
     return None
 
 
-# ── what a refusal measured (2.41.13, WP-R1: the log names the failing gate and its number) ───────────────────
+# ── what a refusal measured (2.41.14, WP-R1: the log names the failing gate and its number) ───────────────────
 def lens_band_readings(f, a, cx, cy, k1, k2) -> list:
     """``[(gate, value, lo, hi)]`` of the six :data:`LENS_BAND_GATES` (what :func:`lens_band_gates` judges)."""
     value = {'f_px': f, 'cx_px': cx, 'cy_px': cy, 'aspect': a, 'k1': k1, 'k2': k2}
@@ -595,7 +595,7 @@ def readings_text(readings) -> str:
     return ', '.join(f'{n}={num(v)} (limit {num(lo)}..{num(hi)})' for n, v, lo, hi in readings)
 
 
-# ── the zone in the recorded window (2.41.13, WP-R3: a note, never a refusal) ──────────────────────────────────
+# ── the zone in the recorded window (2.41.14, WP-R3: a note, never a refusal) ──────────────────────────────────
 ZONE_TOP_ABOVE_MAT_M = 0.030          # a 30 mm cube's top: the catalog's cube (object_catalog: wuerfel)
 
 

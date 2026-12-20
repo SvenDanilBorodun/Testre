@@ -16,7 +16,7 @@ R-C (WP-PROF, decision D63): the arm container's activation agent STATES the
 profile on that topic, and the key's one value table
 (``scene_split.PROFILE_VALUES``) selects exactly the robot's profiles.
 
-2.41.13 (P8): the framing table the robot judges a resume and a merge by
+2.41.14 (P8): the framing table the robot judges a resume and a merge by
 (``scene_provenance.FRAMING_TEMPLATES``) ends in today's derivation string
 (``scene_split.PROFILE_STRING``, both twins) and keeps 2.41.12's verbatim, so
 the ids 2.41.12 stamped ('3efca10f3a05' Windows, '8b7f72cb250c' Pi) still name

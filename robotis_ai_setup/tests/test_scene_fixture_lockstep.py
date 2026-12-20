@@ -165,7 +165,7 @@ class TheV1DriversTwin(unittest.TestCase):
     def test_the_driver_residual_is_the_uncalibrated_v1s(self):
         contract = _contract()
         self.assertEqual(contract['TOWER_RESIDUAL_DRIVER_M'], contract['TOWER_RESIDUAL_UNCALIBRATED_M']['v1'])
-        self.assertEqual(contract['TOWER_RESIDUAL_DRIVER_M'], 0.0290)   # 2.41.13 (r7 p2; revision 6: 0.0260)
+        self.assertEqual(contract['TOWER_RESIDUAL_DRIVER_M'], 0.0290)   # 2.41.14 (r7 p2; revision 6: 0.0260)
 
     def test_the_judged_parts_are_tower_parts(self):
         names = [part[0] for part in _contract()['TOWER_OBB_F']]

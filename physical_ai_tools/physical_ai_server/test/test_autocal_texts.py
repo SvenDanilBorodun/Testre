@@ -51,7 +51,7 @@ SPEC_TABLE = {
     'too_dark': 'Das Kamerabild ist zu dunkel. Bitte das Licht einschalten.',
     'wrong_mat': 'Auf dem Tisch liegt die Matte des anderen Roboters. Bitte die Matte für diesen Roboter auflegen.',
     'target_attached': 'Am Greifer steckt noch das Kalibrier-Ziel. Bitte abnehmen.',
-    # 2.41.13 (WP-R2): the V1 arm can hide tag 481 in 31 of 1440 zone poses (D11), so the sentence names the arm
+    # 2.41.14 (WP-R2): the V1 arm can hide tag 481 in 31 of 1440 zone poses (D11), so the sentence names the arm
     'fixture_hidden': 'Die beiden Marker neben dem Turm sind nicht zu sehen. Bitte nichts darauf abstellen und den '
                       'Arm in die Grundstellung fahren.',
     'tags_hidden': 'Zu viele Marker der Matte sind verdeckt. Bitte die Matte frei räumen.',
@@ -88,7 +88,7 @@ SPEC_INLINE = {
     'target_not_seen': 'Das Kalibrier-Ziel ist nicht zu sehen. Bitte das Ziel auf den Greifer klipsen und den '
                        'Arm-Check neu starten.',
     'foreign_target': 'Am Greifer steckt das Kalibrier-Ziel des anderen Roboters.',
-    # 2.41.13 (WP-R3): a note after an arm check or a skip (data quality, never a refusal)
+    # 2.41.14 (WP-R3): a note after an arm check or a skip (data quality, never a refusal)
     'zone_outside_window': 'Ein Teil des Arbeitsbereichs liegt außerhalb des Bildausschnitts, den eine Aufnahme '
                            'speichert. Würfel ganz am äußeren Rand sind in Aufnahmen nur teilweise zu sehen.',
 }

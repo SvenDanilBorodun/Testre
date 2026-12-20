@@ -30,7 +30,7 @@ ALL_SEEN = np.zeros(14, dtype=bool)
 
 def _kit(kind, **kw):
     kit = S.clean_kit(kind, cam_lens_m=0.0, cam_rot_deg=0.0, **kw)
-    nom = sf.LENS_NOMINAL          # the contract's nominal lens (2.41.13: the real U20CAM's, k1 -0.135, k2 -0.005)
+    nom = sf.LENS_NOMINAL          # the contract's nominal lens (2.41.14: the real U20CAM's, k1 -0.135, k2 -0.005)
     kit.cam.f, kit.cam.a, kit.cam.cx, kit.cam.cy = nom['f_px'], nom['aspect'], nom['cx'], nom['cy']
     kit.cam.k1, kit.cam.k2 = nom['k1'], nom['k2']
     return kit
@@ -194,7 +194,7 @@ def test_the_stored_k1_off_by_0_15_is_refused_as_mat_not_flat_whose_sentence_off
     refit still leaves tags above ``TAG_DROP_PX``, so the answer is
     ``mat_not_flat`` — although the RMS is above ``RMS_MAX_PX`` too (the probe
     measured only the RMS and expected ``inconsistent``; placement B with the
-    real U20CAM lens of 2.41.13, k1 −0.135 → +0.015: 1.98 px V1, 1.38 px OMX;
+    real U20CAM lens of 2.41.14, k1 −0.135 → +0.015: 1.98 px V1, 1.38 px OMX;
     with 2.41.12's equidistant nominal 1.46 / 1.05). The sentence therefore ends
     in the way out: the Arm-Check."""
     kind, kit, cal = case
@@ -252,7 +252,7 @@ def test_the_head_turned_4_degrees_needs_an_arm_check(case):
 
 @pytest.mark.parametrize('kind', ('v1', 'omx'))
 def test_a_real_focal_length_1_5_percent_above_the_stored_one_is_tower_displaced(kind):
-    """D84: the drift is the lens distance times the change. With 2.41.13's real
+    """D84: the drift is the lens distance times the change. With 2.41.14's real
     U20CAM lens (f 1251, k1 −0.135) 1.5 % moves the solved lens 11.7 mm (V1) and
     10.4 mm (OMX), above ``LENS_FOLLOW_MAX_M``, on BOTH arms (2.41.12's
     equidistant f 1037.8 lens: 10.6 / 9.9 mm, the OMX followed). Over noise seeds
@@ -278,7 +278,7 @@ def test_a_real_focal_length_1_4_percent_above_the_stored_one_is_followed_on_the
 @pytest.mark.parametrize('kind,drift_mm', (('v1', 15.5), ('omx', 13.9)))
 def test_a_real_focal_length_2_percent_above_the_stored_one_is_tower_displaced(kind, drift_mm):
     """D84: 2.0 % is refused on both arms by the lens rule, not by the
-    residuals: the RMS stays far below ``RMS_MAX_PX``. Placement B with 2.41.13's
+    residuals: the RMS stays far below ``RMS_MAX_PX``. Placement B with 2.41.14's
     real lens, this noise seed: drift 15.51 / 13.88 mm, RMS 0.273 px (V1) and
     0.232 px (OMX); over seeds 1–20 the drift 15.43–15.72 / 13.82–14.04 mm and
     the RMS at most 0.33 px (2.41.12's equidistant lens: 14.1 / 13.1 mm, 0.214 /

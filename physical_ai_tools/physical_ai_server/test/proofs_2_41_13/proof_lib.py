@@ -4,7 +4,7 @@
 #
 # Proprietary and confidential. Licensed under the EduBotics End-User
 # Licence Agreement; see LICENSE at the repository root.
-"""Shared machinery of the 2.41.13 re-proofs (BUILD-SPEC-2.41.13 §3 WP-P). Evidence, never imported by the product.
+"""Shared machinery of the 2.41.14 re-proofs (BUILD-SPEC-2.41.13 §3 WP-P). Evidence, never imported by the product.
 
 Not a test module and never collected (no ``test_`` prefix): the proofs are ``run_*.py`` scripts that write their
 results to ``out/`` beside them, with the seed, the commit and the population.
@@ -77,9 +77,9 @@ _PERMISSIVE_BAND = {'f_px': (-math.inf, math.inf), 'cx_px': (-math.inf, math.inf
 def contract(mode: str, open_lens_band: bool = True):
     """``'repo'``: the module as it is. ``'r6'``: every contract name set to revision 6's block, the result checked
     against revision 6's ``contract_hash()``; when the product's lens gate reads the per-axis ``LENS_BAND`` keys
-    (2.41.13's ``arm_check.lens_band_gates``), those keys are then ADDED wide open, so the product's judge never
+    (2.41.14's ``arm_check.lens_band_gates``), those keys are then ADDED wide open, so the product's judge never
     refuses on them and the caller applies revision 6's own lens gates (:func:`r6_lens_gates`); and the simulator
-    sees a tag 6 px inside the picture, as it did before 2.41.13's border rule (``autocal_sim.VISIBLE_BORDER_PX``).
+    sees a tag 6 px inside the picture, as it did before 2.41.14's border rule (``autocal_sim.VISIBLE_BORDER_PX``).
     ``open_lens_band=False`` leaves the band revision 6's (a caller that never judges a lens but needs
     ``contract_hash()``, which cannot serialise the open band's infinities). Restored on exit."""
     if mode == 'repo':

@@ -112,7 +112,7 @@ def main(argv=None):
             g['refused'], g['margin_m'], g['part'] = bool(m < 0.0), m, p
         parts_text = ', '.join(f'{p} {n}' for p, n in sorted(by_part.items()))
         d['about'] = (f"WP-T1's acceptance set (spec 40, revision 6; the revision-4 amendment of WP-T1; verdicts "
-                      f"re-judged on contract {sf.contract_hash()[:8]}, release 2.41.13): the {len(glides)} physically "
+                      f"re-judged on contract {sf.contract_hash()[:8]}, release 2.41.14): the {len(glides)} physically "
                       f"possible limp starts of the V1 at placement B, each judged as its activation glide - the straight "
                       f"joint line to HOME with the claw blended from claw_start to claw_end - against TOWER_T1_PARTS "
                       f"with the driver's allowance. {len(refused)} are refused ({parts_text}), every one fallen back "

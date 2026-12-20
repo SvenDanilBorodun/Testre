@@ -17,7 +17,7 @@ THE DEFINITION is revision 6's p01 / p04 (``docs/plans/2026-11-16-scene-camera-t
 p01_residual.py`` and ``p04_uncalibrated.py``, local and gitignored), restated over the product:
 
 * a kit is ``autocal_sim.sample_kit`` (revision 6's ``mc8v`` truth model, ported) in one of revision 6's twelve
-  cells (:data:`proof_lib.CELLS`), with revision 6's lens population (``--population r6``) or 2.41.13's
+  cells (:data:`proof_lib.CELLS`), with revision 6's lens population (``--population r6``) or 2.41.14's
   (``production`` / ``band_uniform``, ``autocal_sim.Options.lens_population``);
 * the arm check is the product's: ``arm_check.prepare`` / ``build_model`` / ``solve`` / ``judge`` on the simulated
   captures (the 20 pinned poses with the 45 g target, the capture rule, every fifth captured pose held out), the

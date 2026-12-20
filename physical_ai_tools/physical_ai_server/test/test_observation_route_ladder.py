@@ -35,7 +35,7 @@ ROLLS = [0.0, math.pi / 4, math.pi / 2, -math.pi / 4]
 def test_every_v1_hover_reaches_and_leaves_the_observation_pose(cut, hovers, monkeypatch):
     """FAILS FIRST (R4): every one of the 1 216 V1 hovers of the uncut zone grid (1 080 of the cut grid; open and
     holding) reaches OBS (go_to_observation_pose) and leaves it (the next ordinary move), none refused; the 96
-    direct refusals take the via-HOME rung, in both directions, and only they do (88 before 2.41.13's guard
+    direct refusals take the via-HOME rung, in both directions, and only they do (88 before 2.41.14's guard
     constants, K2: the residual +1.5 mm)."""
     legs = []
     monkeypatch.setattr(M, '_publish_motion', lambda c, a, b, d, tempo=None: legs.append((list(a), list(b))))

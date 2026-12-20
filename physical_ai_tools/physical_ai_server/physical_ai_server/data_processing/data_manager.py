@@ -2251,7 +2251,7 @@ class DataManager:
                     if then is None or live['profile'] is None:
                         print(f'Scene camera of {self._save_repo_name} not judged (dataset: {then}, '
                               f'robot: {live["profile"]}); resuming', file=sys.stderr, flush=True)
-                    # 2.41.13 (P8): the same tower camera with another recorded
+                    # 2.41.14 (P8): the same tower camera with another recorded
                     # window (the framing its profile_id names) is never continued
                     # either. After D58, BEFORE the record rule and LeRobot.
                     then_id = scene_provenance.dataset_profile_id(self._save_path)

@@ -321,7 +321,7 @@ def check_compatible(sources) -> list:
     does (LeRobot's own metadata writer would crash, P21). ``scene_camera``
     (D58): two or more sources must all have a readable scene-camera profile,
     the same one; ONE source (a delete, a split) is never refused for its stamp,
-    whatever it says; since 2.41.13 two ``tower_v1`` sources whose stamps name
+    whatever it says; since 2.41.14 two ``tower_v1`` sources whose stamps name
     two known, different framings (``scene_provenance.framing_of`` of their
     ``profile_id``: another recorded window) fail it too, an unknown or null id
     never. ``record_rule`` (2.41.6, D3): the same for the record-rule stamp (no

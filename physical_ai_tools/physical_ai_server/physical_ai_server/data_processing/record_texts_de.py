@@ -331,7 +331,7 @@ def scene_stamp_failed_de(name) -> str:
     return SCENE_STAMP_FAILED_DE.format(name=name)
 
 
-# 2.41.13 (P8): the same tower camera, another recorded window (framing).
+# 2.41.14 (P8): the same tower camera, another recorded window (framing).
 RESUME_SCENE_FRAMING_DE = ('Der Datensatz „{name}“ wurde mit einem anderen Bildausschnitt der Turm-Kamera '
                            'aufgenommen und kann deshalb nicht fortgesetzt werden. Er bleibt erhalten – bitte '
                            'für neue Aufnahmen einen neuen Aufgabennamen wählen.')

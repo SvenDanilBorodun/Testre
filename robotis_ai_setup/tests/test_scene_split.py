@@ -7,7 +7,7 @@
 its start-up self-test and its capture verifier.
 
 The tower camera captures 1920x1080; the recorded scene picture is the
-1440x1080 window at (300, 0) reduced 2.25:1 to 640x480 (2.41.13). Two
+1440x1080 window at (300, 0) reduced 2.25:1 to 640x480 (2.41.14). Two
 derivations exist and both are fenced here: ``outside_from_jpeg`` (the
 camera's own JPEG decoded at half size, no full decode) and
 ``outside_from_bgr`` (a decoded frame reduced 2:1 by ``INTER_AREA``, the
@@ -56,11 +56,11 @@ _FIXTURE = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                         'fixtures', 'scene_split_1080p.jpg')
 _FIXTURE_SHA256 = '8fe7cf36784e7dd092ade1e66bd7f156907fa532ddc973fb9c57454862cb97df'
 # The goldens (spec 40 S1 / A2, G5): sha256 of the 480x640x3 uint8 output's bytes, the two-stage derivation of
-# 2.41.13 computed on CI's OpenCV 4.10.0.84 (the same bytes on 4.6.0, 4.13.0 and 5.0.0; the 1280x960 window's were
+# 2.41.14 computed on CI's OpenCV 4.10.0.84 (the same bytes on 4.6.0, 4.13.0 and 5.0.0; the 1280x960 window's were
 # 41e96521… / 3ffa7b87…).
 _GOLDEN_FROM_JPEG = '32f2bfd8a44e4702f6d4e8774277343e3eeb595335b9b656a4e2cb8487ac1552'
 _GOLDEN_FROM_BGR = 'd11f91b66e831e67cd4b75e19369a839146063405f1f0f2b2252062fc344a44b'
-# 2.41.13's profile ids, both stage-2 choices (W-G1 decides which ships): {(interp, quality): id}
+# 2.41.14's profile ids, both stage-2 choices (W-G1 decides which ships): {(interp, quality): id}
 _IDS = {('area', 80): '1c54ab754981', ('area', 95): '6fd28036e598',
         ('linear', 80): '9ea91e4e21e0', ('linear', 95): '2596ef50c5e3'}
 

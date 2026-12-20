@@ -110,7 +110,7 @@ def test_the_skip_writes_the_record_and_real_starts_pass_with_the_warning(kind, 
 
 @pytest.mark.parametrize('kind', KINDS)
 def test_a_skip_whose_zone_leaves_the_recorded_window_notes_it_once(kind, tmp_path, monkeypatch):
-    """2.41.13 (WP-R3): a passed skip whose camera leaves part of the zone (at a cube's top) out of the recorded
+    """2.41.14 (WP-R3): a passed skip whose camera leaves part of the zone (at a cube's top) out of the recorded
     window: the state after the skip carries the note zone_outside_window and the Protokoll ONE [WARNUNG] beside the
     skip's own; still a pass (data quality, never a refusal). The camera-only record keeps no notes, so the next mat
     check's state carries none. Without that the skip is unchanged (the test above)."""

@@ -34,15 +34,17 @@ _EXPORT = _REPO / 'tools' / 'export_scene_fixture.py'
 _FIXTURE_DIR = (_REPO / 'physical_ai_tools' / 'physical_ai_manager' / 'src' / 'components'
                 / 'Workshop' / 'fixture')
 
-# Revision 7 (BUILD-SPEC-2.41.13 WP-K, release 2.41.13): D2's fixture tags in plate 13b's pockets, the measured lens
+# Revision 7 (BUILD-SPEC-2.41.13 WP-K, release 2.41.14): D2's fixture tags in plate 13b's pockets, the measured lens
 # (LENS_NOMINAL / the per-axis LENS_BAND, P1/P4), D4's 1440x1080 window at x0 300, P3's grown block (-y face at
 # 119.0 mm), P9's far V1 mat tags 404-406 at r 0.371 / 0.367 / 0.365 m and the re-derived guard constants (P-2/P-3):
 # sha256 of the block between the fences plus its final line break (the convention of
 # scratch/r8/probes/contract_check.py). K1 alone read 3cf5266bc5aab32f00242208c6e503e4e3f59761397e2c007d0478ac52b4c63e,
-# K2 part 1 (P3, P9) 331d5b30eb69b867bd24d35cea12840d3c59761ab8825553ad82793acda6513a. Revision 4 (= 6, D77)
+# K2 part 1 (P3, P9) 331d5b30eb69b867bd24d35cea12840d3c59761ab8825553ad82793acda6513a, K2 part 2 before the release
+# was renumbered 2.41.13 -> 2.41.14 (block comments only; contract_hash unchanged)
+# ebae5ebd70fcadcd71ebd1466fc8e09b684b1be50319dbd45a6ee44558960ca4. Revision 4 (= 6, D77)
 # with D84's AC12 read 9ea025fa8b05f202ce6763dcc64bdaded264f0b0464d1422384d1d19821d5105; revision 4's block itself
 # bc29fce3dc3c341980501b915f3e7b63e422b9912f6b838eea6be7dd4666a46a.
-CONTRACT_BLOCK_SHA256 = 'ebae5ebd70fcadcd71ebd1466fc8e09b684b1be50319dbd45a6ee44558960ca4'
+CONTRACT_BLOCK_SHA256 = 'e6879821042fe36b175f2638dd5eeb0957a3b1d55e7be80fa808653587668dd3'
 BEGIN = '# ---- BEGIN CONTRACT BLOCK (40 §3; byte for byte, never edit by hand) ----\n'
 END = '# ---- END CONTRACT BLOCK ----\n'
 
@@ -92,7 +94,7 @@ def test_contract_names_are_every_assignment_of_the_block_in_order():
 
 
 def test_revision_4_values_that_revision_6_restored():
-    """Revision 4's values that revision 6 restored, and since revision 7 (2.41.13, BUILD-SPEC P-2/P-3) the guard's
+    """Revision 4's values that revision 6 restored, and since revision 7 (2.41.14, BUILD-SPEC P-2/P-3) the guard's
     re-derived constants: test/proofs_2_41_13/out/p2_constants.json (r7 p2 calibrated 14.00 / 10.98 mm, uncalibrated
     28.29 / 22.57 mm, kappa 2.47 / 1.92; revision 6: 13.0 / 10.0, 26.0 / 19.5, 2.6 / 1.8)."""
     sf = _sf()
@@ -163,7 +165,7 @@ def test_the_module_imports_the_standard_library_only():
 # contract_hash
 # ══════════════════════════════════════════════════════════════════════════
 
-CONTRACT_HASH = '533f01adf98e22d6b179a2a3a0e25b4cc2b5bf8392d08a69dfde2c9349dc8918'   # revision 7 (2.41.13; K1 alone 44e69f5a…, K2 part 1 dd74acee…); D84: 0087eb45…, before 120402f0…
+CONTRACT_HASH = '533f01adf98e22d6b179a2a3a0e25b4cc2b5bf8392d08a69dfde2c9349dc8918'   # revision 7 (2.41.14; K1 alone 44e69f5a…, K2 part 1 dd74acee…); D84: 0087eb45…, before 120402f0…
 
 
 def test_contract_hash_is_stable_and_pinned():

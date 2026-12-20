@@ -8,7 +8,7 @@
 ``scene_split.py`` (both twins) cuts the outside frame out of the tower camera's
 picture; the server maps every outside pixel back through the contract's
 ``OUTSIDE`` (``autocal/service.py::studio_pixel`` / ``outside_pixel``) and the
-lens and the arm check work on the contract's ``CAPTURE``. Until 2.41.13 no test
+lens and the arm check work on the contract's ``CAPTURE``. Until 2.41.14 no test
 held the two equal: a window changed in one place only would have put every
 Roboter-Studio click and overlay beside the object. Here
 ``(WINDOW_X0, WINDOW_Y0, WINDOW_W, WINDOW_H, OUT_W, OUT_H)`` equals ``OUTSIDE``

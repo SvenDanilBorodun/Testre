@@ -49,7 +49,7 @@ TOWER_DISPLACED_DE = ('Die Kamera sitzt nicht mehr an ihrem Platz am Turm oder i
 MAT_MOVED_DE = 'Matte verschoben – automatisch nachgeführt.'
 CAMERA_FOLLOWED_DE = 'Kamera leicht verschoben – automatisch nachgeführt.'
 TAG_DROPPED_DE = 'Ein Marker der Matte liegt nicht flach und wurde nicht verwendet.'
-# 2.41.13 (WP-R3): a note after an arm check or a skip, never a refusal (data quality, not safety).
+# 2.41.14 (WP-R3): a note after an arm check or a skip, never a refusal (data quality, not safety).
 ZONE_OUTSIDE_WINDOW_DE = ('Ein Teil des Arbeitsbereichs liegt außerhalb des Bildausschnitts, den eine Aufnahme '
                           'speichert. Würfel ganz am äußeren Rand sind in Aufnahmen nur teilweise zu sehen.')
 

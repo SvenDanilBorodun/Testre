@@ -86,7 +86,7 @@ def test_a_joint_1_zero_offset_of_1_5_degrees_turns_the_tower_against_the_arm(ki
     """The arm turned −1.5° against its encoders: the tower stands +1.5° in the
     calibrated arm's frame, and the column placed with it moves 2 · r · sin 0.75°
     (r the column's distance from the joint-1 axis: V1 0.2086 m → 5.46 mm, OMX
-    0.2167 m → 5.67 mm). 2.41.13's tags lie 46.3 mm apart (D2; 74.3 before), so
+    0.2167 m → 5.67 mm). 2.41.14's tags lie 46.3 mm apart (D2; 74.3 before), so
     the fitted yaw is noisier: over seeds 3–42 of this quiet kit it lies within
     0.113° of ±1.5° (V1; OMX 0.054°) and the column within 0.495 mm of its
     geometric move (OMX 0.435). The tolerances are twice those (BUILD-SPEC P-6
@@ -135,7 +135,7 @@ def _shift_481(v, mm):
 def test_one_fixture_tag_3_mm_off_along_or_diagonally_is_refused_and_nothing_is_stored(kind, exact, direction,
                                                                                        rms_mm):
     """``q21``: 3 mm along the line between the tags → RMS 1.50 mm, diagonally →
-    1.249 mm (2.41.13's D2 tags, 46.3 mm apart; 1.16 with 2.41.12's 74.3 mm), both
+    1.249 mm (2.41.14's D2 tags, 46.3 mm apart; 1.16 with 2.41.12's 74.3 mm), both
     above ``TOWER_FIT_MAX_M``. ``exact``: the geometry's RMS to 0.01 mm; through
     the full chain (encoder ticks, droop, slope) within 0.15 mm (measured 1.545 /
     1.286 V1, 1.581 / 1.319 OMX)."""
@@ -150,7 +150,7 @@ def test_one_fixture_tag_3_mm_off_along_or_diagonally_is_refused_and_nothing_is_
 def test_one_fixture_tag_3_mm_off_at_right_angles_is_not_refused_and_moves_the_column(kind, exact):
     """The gate's blind direction (``58`` M-3), pinned so that nobody believes
     the gate guards it — nothing else does since D79 (the owner accepts it, §6
-    revision 6 R33): with 2.41.13's D2 tags (46.3 mm apart) RMS 0.911 mm, passed
+    revision 6 R33): with 2.41.14's D2 tags (46.3 mm apart) RMS 0.911 mm, passed
     (2.41.12's 74.3 mm: 0.645); the placed column moves 3.58 mm (2.88). Tag 480
     off the same way moves it 4.74 mm (BUILD-SPEC P-6, R33)."""
     ref = _run(kind, exact=exact)

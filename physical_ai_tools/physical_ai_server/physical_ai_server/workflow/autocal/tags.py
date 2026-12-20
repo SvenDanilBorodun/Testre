@@ -14,7 +14,7 @@
   detector's order is not the model's for every view).
 * :func:`median_corners` is the per-tag, per-corner median over frames.
 * :func:`centre_from_corners` is where the quad's diagonals cross (A13).
-* :func:`near_border` is the intake's border rule (2.41.13, WP-R4): a tag with
+* :func:`near_border` is the intake's border rule (2.41.14, WP-R4): a tag with
   a corner within :data:`EDGE_MARGIN_PX` of the frame's border is not used.
 
 What a frame carries is :class:`TagObs` per id inside :class:`Frame`.

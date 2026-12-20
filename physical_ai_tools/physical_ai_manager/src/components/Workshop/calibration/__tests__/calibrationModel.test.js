@@ -293,7 +293,7 @@ describe('calibrationModel — every state and code of S4', () => {
     );
   });
 
-  it('the zone_outside_window note (2.41.13) reads that part of the work zone lies outside the recorded picture', () => {
+  it('the zone_outside_window note (2.41.14) reads that part of the work zone lies outside the recorded picture', () => {
     const v = calibrationView(state('confirm_target_removed', 'confirm_target_removed', {
       notes: ['zone_outside_window'],
     }));

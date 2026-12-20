@@ -12,7 +12,7 @@ contract block BYTE FOR BYTE (its sha256 is pinned by
 ``test/test_scene_fixture.py``; revision 6 of the spec restored revision 4's
 block, decision D77; decision D84 then moved the V1's arm-check pose AC12;
 revision 7: D2's tags, the measured lens, D4's window, P3's block, P9's
-far V1 mat tags and the re-derived guard constants (2.41.13)).
+far V1 mat tags and the re-derived guard constants (2.41.14)).
 It places the tower, the lens, the mats, the fixture tags and the clip-on
 target in the fixture frame F (origin on the joint-1 axis at the table
 surface, x forward, y left, z up), and carries the tower guard's allowance
@@ -69,7 +69,7 @@ TOWER_OBB_F = (
     ("rib_a", (-0.10660, 0.12350, 0.02250), ((0.862618, 0.505856, 0.000000), (-0.505856, 0.862618, 0.000000), (0.000000, 0.000000, 1.000000)), (0.01878, 0.00300, 0.02250)),
     ("rib_b", (-0.07420, 0.10450, 0.01425), ((0.862618, 0.505856, 0.000000), (-0.505856, 0.862618, 0.000000), (0.000000, 0.000000, 1.000000)), (0.01878, 0.00300, 0.01425)),
     ("column", (-0.14750, 0.14750, 0.28450), ((1.000000, 0.000000, 0.000000), (0.000000, 1.000000, 0.000000), (0.000000, 0.000000, 1.000000)), (0.01500, 0.01500, 0.28050)),
-    ("block", (-0.14550, 0.14585, 0.56500), ((1.000000, 0.000000, 0.000000), (0.000000, 1.000000, 0.000000), (0.000000, 0.000000, 1.000000)), (0.02320, 0.02685, 0.04500)),   # P3 (2.41.13): the -y face at y 119.0 mm, the printed top part's real extent (CAD-REPORT)
+    ("block", (-0.14550, 0.14585, 0.56500), ((1.000000, 0.000000, 0.000000), (0.000000, 1.000000, 0.000000), (0.000000, 0.000000, 1.000000)), (0.02320, 0.02685, 0.04500)),   # P3 (2.41.14): the -y face at y 119.0 mm, the printed top part's real extent (CAD-REPORT)
     ("head", (-0.10633, 0.10296, 0.59546), ((-0.361047, -0.882677, 0.300877), (-0.932548, 0.341738, -0.116488), (0.000000, -0.322639, -0.946522)), (0.01852, 0.01805, 0.02192)),
     ("lens", (-0.10030, 0.10012, 0.57595), ((-0.361047, -0.882677, 0.300877), (-0.932548, 0.341738, -0.116488), (0.000000, -0.322639, -0.946522)), (0.00850, 0.00850, 0.00550)),   # revision 4: a Ø16 barrel + 0.5 mm (CAD v3 F7: its Ø16 dummy, which the focus collar clamps, poked 0.504 mm out of revision 3's Ø14 + 0.5 box)
     ("bridge", (-0.11845, 0.11845, 0.59500), ((0.707107, 0.707107, 0.000000), (-0.707107, 0.707107, 0.000000), (0.000000, 0.000000, 1.000000)), (0.01609, 0.01500, 0.01500)),
@@ -146,7 +146,7 @@ ARM_V1 = {
     "joint1_window_deg": (-90.0, 90.0),
     "observe_joints_rad": (0.0, 0.1, 2.2, -1.61, 0.0),
     "link_masses": ((1, 0.060, (0.0014, 0.0, 0.0276)), (2, 0.190, (0.1281, -0.0115, -0.0002)), (3, 0.150, (0.0, 0.1827, 0.0011)), (4, 0.085, (0.0122, 0.0510, 0.0)), (5, 0.140, (0.0, 0.0, 0.045))),   # (guard frame 1..5, kg, CoM in that frame): v1.urdf inertials as WP-T1's V1_LINK_MASSES, claw lumped on frame 5
-    "mat_tags_f": {400: (0.0, -0.39), 401: (0.1009, -0.3767), 402: (0.195, -0.3377), 403: (0.2758, -0.2758), 404: (0.3213, -0.1855), 405: (0.3545, -0.0949), 406: (0.365, 0.0), 407: (0.3767, 0.1009), 408: (0.3377, 0.195), 409: (0.2758, 0.2758), 410: (0.195, 0.3377), 411: (0.1009, 0.3767), 412: (0.0, 0.39), 413: (0.076, 0.0)},   # P9 (2.41.13): 404-406 nearer on their azimuths (r 0.39 before), at r 0.365 or as near as keeps the card 2 mm off the printed zone (404 r 0.371, 405 r 0.367, 406 r 0.365): with the real lens they left the picture's top (BUILD-SPEC P-5)
+    "mat_tags_f": {400: (0.0, -0.39), 401: (0.1009, -0.3767), 402: (0.195, -0.3377), 403: (0.2758, -0.2758), 404: (0.3213, -0.1855), 405: (0.3545, -0.0949), 406: (0.365, 0.0), 407: (0.3767, 0.1009), 408: (0.3377, 0.195), 409: (0.2758, 0.2758), 410: (0.195, 0.3377), 411: (0.1009, 0.3767), 412: (0.0, 0.39), 413: (0.076, 0.0)},   # P9 (2.41.14): 404-406 nearer on their azimuths (r 0.39 before), at r 0.365 or as near as keeps the card 2 mm off the printed zone (404 r 0.371, 405 r 0.367, 406 r 0.365): with the real lens they left the picture's top (BUILD-SPEC P-5)
     "target_tag_ids": (500, 501, 502, 503, 504, 505, 506, 507, 508),   # row-major over (i, j)
     "target_mount_ee": (
         (0.939693, 0.0, -0.34202, 0.0),

@@ -13,17 +13,24 @@
   rule class (random base64 and hex of the same shapes), so it cannot swallow a real key.
 - `.github/gitleaks.pin` is the one version and the sha256 of each release asset; ci.yml's secret-scan and
   secret-scan-nightly.yml install from it (`.github/scripts/install_gitleaks.sh`) and name no version of their own.
-- ci.yml scans a pull request over its own commits, `--no-merges <base>..<head>`: every commit the pull request
-  brings, also one brought in through a merge's second parent (never `--first-parent`, which skipped those:
-  verifier V-CI, VC-1; run here on a real git history), none of the base branch's; both ends must resolve to
-  commits first, because gitleaks scans nothing and passes on a revision git cannot resolve (VC-3; the step is run
-  here with a stand-in gitleaks). A push scans the full history; the nightly workflow scans the full history on a
-  schedule and by hand, read-only (owner Q8, 2026-12-15). Neither job nor any of its steps may continue on an
-  error, and the installer checks the sha256 before it unpacks, with nothing that swallows a failure (VC-6).
+- ci.yml scans a pull request over its own commits, `--diff-merges=remerge <base>..<head>`: every commit the pull
+  request brings, also one brought in through a merge's second parent (never `--first-parent`, which skipped those:
+  verifier V-CI, VC-1), none of the base branch's, and of every merge commit what its own resolution adds beyond
+  git's automatic re-merge (`--diff-merges=remerge`, git 2.36+: without it no scan read a merge's resolution,
+  RVC-3); run here on a real git history. Both ends must resolve to commits first, because gitleaks scans nothing
+  and passes on a revision git cannot resolve (VC-3; the step is run here with a stand-in gitleaks). A push scans
+  the full history of every fetched ref the same way, and so does the nightly workflow, on a schedule and by hand,
+  read-only (owner Q8, 2026-12-15). Neither job, nor the nightly's steps, carries a condition that could skip a
+  scan (the two ci.yml scan steps split by event, exactly), the nightly's cron is the pinned one, nothing may
+  continue on an error, and the installer refuses a git older than 2.36 and checks the sha256 before it unpacks,
+  with nothing that swallows a failure (VC-6, RVC-3, RVC-4).
 - Both scan jobs run `TheRealBinary` with the installed binary right after the install, on every event, with
   `EDUBOTICS_REQUIRE_GITLEAKS=1`, so a missing or wrong binary fails instead of skipping (VC-7): the allowlist is
-  proven with the pinned version in CI, and a pin move that changes its meaning fails there.
-- `.githooks/pre-push` reads that pin and refuses a push whose commits gitleaks flags:
+  proven with the pinned version in CI, and a pin move that changes its meaning fails there. Its fakes are FIXED
+  values derived from a seed (`_self_test_fakes`), each proven flagged by the pinned 8.28.0: a random value was
+  missed in about 4 % of draws (RVC-2), and a self-test that flakes teaches people to re-run a gate.
+- `.githooks/pre-push` reads that pin and refuses a push whose commits gitleaks flags (merge resolutions
+  included, `--diff-merges=remerge`; a git older than 2.36 is refused, never scanned around):
   driven here with a stand-in gitleaks on PATH (it reports the pinned version and
   records the range it was asked to scan), so the range rules hold on every platform;
   and with no gitleaks on PATH, through its download path with a stand-in `curl`: a
@@ -44,7 +51,6 @@ import os
 import re
 import secrets
 import shutil
-import string
 import subprocess
 import tarfile
 import tempfile
@@ -60,7 +66,10 @@ IGNORE = REPO / '.gitleaksignore'
 CI = REPO / '.github' / 'workflows' / 'ci.yml'
 NIGHTLY = REPO / '.github' / 'workflows' / 'secret-scan-nightly.yml'
 INSTALL = REPO / '.github' / 'scripts' / 'install_gitleaks.sh'
-PR_RANGE = '--log-opts="--no-merges ${BASE_SHA}..${HEAD_SHA}"'
+PR_RANGE = '--log-opts="--diff-merges=remerge ${BASE_SHA}..${HEAD_SHA}"'
+FULL_SCAN = ('/tmp/gitleaks git --no-banner --redact '
+             '--log-opts="--full-history --all --diff-filter=tuxdb --diff-merges=remerge" .')
+NIGHTLY_CRON = '41 2 * * *'
 SELF_TEST = ('EDUBOTICS_GITLEAKS=/tmp/gitleaks EDUBOTICS_REQUIRE_GITLEAKS=1 python3 -I -m unittest discover '
              '-s robotis_ai_setup/tests -p test_secret_scan_config.py -k TheRealBinary -v')
 
@@ -80,6 +89,23 @@ def _fakes():
         out.append(base64.b64encode(secrets.token_bytes(30)).decode('ascii'))   # 40 chars
         out.append(secrets.token_hex(16))                                        # 32 hex
     return out
+
+
+def _self_test_fakes():
+    """``{label: (key, value)}``: the self-test's secrets, FIXED values derived from a seed at run time (this file
+    never holds one as a literal), each of a shape the pinned 8.28.0's default rules flag every time (checked:
+    `gitleaks dir` exit 9 for each). A random base64 value was missed in about 4 % of draws (RVC-2):
+    generic-api-key's secret group cannot start with `+` or `/`, and its stopwords drop a value holding a word
+    such as `side` or `meta`. The 24-character `==` and the 32-hex fakes are the benign values' own shapes, so
+    the allowlist is shown not to swallow its class."""
+    digest = hashlib.sha256(b'edubotics secret-scan self-test').digest()
+    return {
+        'generic, 40 base64': ('api_key', base64.b64encode(digest[:30]).decode('ascii')),
+        'generic, 24 base64 with ==': ('api_key', base64.b64encode(digest[:16]).decode('ascii')),
+        'generic, 32 hex': ('api_key', digest.hex()[:32]),
+        'GitHub token': ('GITHUB_TOKEN',
+                         'ghp_' + hashlib.sha256(b'edubotics secret-scan self-test: github').hexdigest()[:36]),
+    }
 
 
 def _yaml():
@@ -211,7 +237,7 @@ class TheScans(unittest.TestCase):
     def test_a_push_scans_the_full_history(self):
         steps = _scan_job(CI)['steps']
         (full,) = [s for s in steps if s.get('if') == "github.event_name != 'pull_request'"]
-        self.assertEqual(full['run'], '/tmp/gitleaks detect --no-banner --redact --source .')
+        self.assertEqual(full['run'].strip(), FULL_SCAN)
         triggers = _yaml().safe_load(CI.read_text(encoding='utf-8'))[True]
         self.assertEqual(triggers['push']['branches'], ['main', 'release/**'])
         self.assertEqual(steps[0]['with']['fetch-depth'], 0)
@@ -226,8 +252,27 @@ class TheScans(unittest.TestCase):
         self.assertEqual(job['runs-on'], 'ubuntu-26.04')
         self.assertIs(job['steps'][0]['with']['persist-credentials'], False)
         self.assertEqual(job['steps'][0]['with']['fetch-depth'], 0)
-        self.assertEqual(job['steps'][-1]['run'], '/tmp/gitleaks detect --no-banner --redact --source .')
+        self.assertEqual(job['steps'][-1]['run'].strip(), FULL_SCAN)
         self.assertNotIn('secrets.', NIGHTLY.read_text(encoding='utf-8'))
+
+    def test_no_condition_can_skip_a_scan(self):
+        """RVC-4: a job-level `if` on either scan job, an `if` on a nightly step, or a cron that never fires
+        would leave a scan unrun with every test green."""
+        ci_job = _scan_job(CI)
+        self.assertNotIn('if', ci_job)
+        conditions = {s.get('name'): s['if'] for s in ci_job['steps'] if 'if' in s}
+        self.assertEqual(conditions, {"Scan the pull request's own commits": "github.event_name == 'pull_request'",
+                                      'Scan full history': "github.event_name != 'pull_request'"})
+        nightly = _scan_job(NIGHTLY)
+        self.assertNotIn('if', nightly)
+        for step in nightly['steps']:
+            self.assertNotIn('if', step, step.get('name'))
+        doc = _yaml().safe_load(NIGHTLY.read_text(encoding='utf-8'))
+        self.assertEqual(doc[True]['schedule'], [{'cron': NIGHTLY_CRON}])
+
+    def test_the_installer_refuses_a_git_that_cannot_read_a_merge_resolution(self):
+        text = INSTALL.read_text(encoding='utf-8')
+        self.assertLess(text.index('--version'), text.index('curl '), 'the git check comes before the download')
 
 
 @unittest.skipIf(os.name == 'nt' or shutil.which('git') is None or shutil.which('bash') is None,
@@ -274,13 +319,45 @@ class ThePullRequestScan(unittest.TestCase):
         own = self.commit('own', parent=self.base)
         other = self.commit('other-branch', parent=self.base)
         head = self.merge(own, other)
-        self.assertEqual(self.scanned(self.base, head), {own, other})
+        self.assertEqual(self.scanned(self.base, head), {own, other, head})
 
     def test_the_base_branchs_commits_merged_into_the_pull_request_are_not(self):
         own = self.commit('own', parent=self.base)
         main_later = self.commit('main-later', parent=self.base)
         head = self.merge(own, main_later)
-        self.assertEqual(self.scanned(main_later, head), {own})
+        self.assertEqual(self.scanned(main_later, head), {own, head})
+
+    def _evil_merge(self):
+        """A merge whose conflict resolution adds a line neither parent has (RVC-3's shape)."""
+        (self.repo / 'f.txt').write_text('base\n', encoding='utf-8')
+        self.git('add', '-A')
+        self.git('commit', '-q', '-m', 'f')
+        fork = self.git('rev-parse', 'HEAD')
+        ours = self.commit_file('f.txt', 'ours\n', fork)
+        theirs = self.commit_file('f.txt', 'theirs\n', fork)
+        self.git('checkout', '-q', '--detach', ours)
+        subprocess.run(['git', 'merge', '-q', '--no-ff', '-m', 'merge', theirs], cwd=self.repo, capture_output=True)
+        (self.repo / 'f.txt').write_text('ours\nRESOLUTION-ONLY-LINE\n', encoding='utf-8')
+        self.git('add', 'f.txt')
+        self.git('commit', '-q', '--no-edit')
+        return fork, self.git('rev-parse', 'HEAD')
+
+    def commit_file(self, name, text, parent):
+        self.git('checkout', '-q', '--detach', parent)
+        (self.repo / name).write_text(text, encoding='utf-8')
+        self.git('add', '-A')
+        self.git('commit', '-q', '-m', text.strip())
+        return self.git('rev-parse', 'HEAD')
+
+    def test_what_only_a_merge_resolution_adds_is_read_by_the_pull_request_and_the_full_scans(self):
+        fork, head = self._evil_merge()
+        pr = re.search(r'--log-opts="([^"]*)"', _pr_step()['run']).group(1)
+        pr = pr.replace('${BASE_SHA}', fork).replace('${HEAD_SHA}', head)
+        full = re.search(r'--log-opts="([^"]*)"', FULL_SCAN).group(1)
+        for name, opts in (('pull request', pr), ('full history', full)):
+            with self.subTest(scan=name):
+                # gitleaks runs `git log -p -U0 <log-opts>` and scans its patch text.
+                self.assertIn('+RESOLUTION-ONLY-LINE', self.git('log', '-p', '-U0', *opts.split()))
 
     def _run_step(self, base, head):
         calls = self.tmp / 'calls'
@@ -298,7 +375,8 @@ class ThePullRequestScan(unittest.TestCase):
         head = self.commit('own', parent=self.base)
         r, calls = self._run_step(self.base, head)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertEqual(calls, ['git --no-banner --redact --log-opts=--no-merges %s..%s .' % (self.base, head)])
+        self.assertEqual(calls, ['git --no-banner --redact --log-opts=--diff-merges=remerge %s..%s .'
+                                 % (self.base, head)])
 
     def test_the_step_fails_when_an_end_does_not_resolve(self):
         head = self.commit('own', parent=self.base)
@@ -366,20 +444,20 @@ class ThePrePushHook(unittest.TestCase):
         r, calls = self.push(['refs/heads/main %s refs/heads/main %s' % (new, old)])
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(len(calls), 1)
-        self.assertIn('--log-opts %s..%s ' % (old, new), calls[0] + ' ')
+        self.assertIn('--log-opts --diff-merges=remerge %s..%s ' % (old, new), calls[0] + ' ')
         self.assertIn('--config %s ' % (self.repo / '.gitleaks.toml'), calls[0])
 
     def test_a_new_ref_scans_what_no_remote_ref_holds(self):
         head = self.git('rev-parse', 'HEAD')
         r, calls = self.push(['refs/heads/x %s refs/heads/x %s' % (head, ZERO)])
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn('--log-opts %s --not --remotes=origin ' % head, calls[0] + ' ')
+        self.assertIn('--log-opts --diff-merges=remerge %s --not --remotes=origin ' % head, calls[0] + ' ')
 
     def test_a_remote_tip_this_clone_never_saw_is_scanned_like_a_new_ref(self):
         head = self.git('rev-parse', 'HEAD')
         r, calls = self.push(['refs/heads/main %s refs/heads/main %s' % (head, '1' * 40)])
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn('--log-opts %s --not --remotes=origin ' % head, calls[0] + ' ')
+        self.assertIn('--log-opts --diff-merges=remerge %s --not --remotes=origin ' % head, calls[0] + ' ')
 
     def test_a_finding_refuses_the_push(self):
         old = self.git('rev-parse', 'HEAD')
@@ -398,6 +476,36 @@ class ThePrePushHook(unittest.TestCase):
         self.assertEqual(len(calls), 2)
         self.assertIn(' %s --not ' % clean, ' ' + calls[0])
         self.assertIn(' %s --not ' % leaking, ' ' + calls[1])
+
+    def _with_git_version(self, version):
+        real = shutil.which('git')
+        fake = self.bin / 'git'
+        fake.write_text('#!/bin/sh\nif [ "$1" = --version ]; then echo "%s"; exit 0; fi\nexec "%s" "$@"\n'
+                        % (version, real), encoding='utf-8')
+        fake.chmod(0o755)
+
+    def test_a_git_that_cannot_read_a_merge_resolution_is_refused(self):
+        head = self.git('rev-parse', 'HEAD')
+        for version in ('git version 2.35.8', 'git version 2.35.1.windows.2', 'git version 1.99.0', 'hub 2.14'):
+            with self.subTest(version=version):
+                self._with_git_version(version)
+                r, calls = self.push(['refs/heads/x %s refs/heads/x %s' % (head, ZERO)])
+                self.assertEqual(r.returncode, 1)
+                self.assertIn('2.36', r.stderr)
+                self.assertIn('the push is refused', r.stderr)
+                self.assertEqual(calls, [], 'never scanned around')
+
+    def test_a_git_from_2_36_on_scans(self):
+        head = self.git('rev-parse', 'HEAD')
+        for version in ('git version 2.36.0', 'git version 2.39.5 (Apple Git-154)', 'git version 2.47.1.windows.1',
+                        'git version 3.0.0'):
+            with self.subTest(version=version):
+                self._with_git_version(version)
+                if self.calls.exists():
+                    self.calls.unlink()
+                r, calls = self.push(['refs/heads/x %s refs/heads/x %s' % (head, ZERO)])
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertEqual(len(calls), 1)
 
     def test_a_deleted_ref_scans_nothing(self):
         head = self.git('rev-parse', 'HEAD')
@@ -536,6 +644,55 @@ class TheHookRunsOnlyAVerifiedDownload(unittest.TestCase):
         self.assertEqual([c.split('-', 1)[0] for c in caches], ['8.28.0', '8.29.9'])
 
 
+@unittest.skipIf(os.name == 'nt' or shutil.which('bash') is None, 'the installer is a bash script')
+class TheInstallerChecksGit(unittest.TestCase):
+    """`install_gitleaks.sh` refuses a git older than 2.36 before it downloads anything: the scans read merge
+    resolutions with `--diff-merges=remerge`, and gitleaks passes on git's error (RVC-3)."""
+
+    def _run(self, version):
+        tmp = Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(shutil.rmtree, tmp)
+        (tmp / '.github').mkdir()
+        shutil.copy(PIN, tmp / '.github' / 'gitleaks.pin')
+        bin_dir = tmp / 'bin'
+        bin_dir.mkdir()
+        (bin_dir / 'git').write_text('#!/bin/sh\necho "%s"\n' % version, encoding='utf-8')
+        (bin_dir / 'curl').write_text('#!/bin/sh\necho curl >> "%s"\nexit 22\n' % (tmp / 'curl.log'),
+                                      encoding='utf-8')
+        for tool in ('git', 'curl'):
+            (bin_dir / tool).chmod(0o755)
+        r = subprocess.run(['bash', str(INSTALL)], cwd=tmp, capture_output=True, text=True, timeout=60,
+                           env=dict(os.environ, PATH=os.pathsep.join((str(bin_dir), '/usr/bin', '/bin'))))
+        return r, (tmp / 'curl.log').exists()
+
+    def test_an_old_git_is_refused_before_the_download(self):
+        for version in ('git version 2.35.8', 'git version 2.34.1', 'nothing'):
+            with self.subTest(version=version):
+                r, downloaded = self._run(version)
+                self.assertNotEqual(r.returncode, 0)
+                self.assertIn('::error::', r.stdout + r.stderr)
+                self.assertIn('2.36', r.stdout + r.stderr)
+                self.assertFalse(downloaded)
+
+    def test_a_git_from_2_36_on_goes_on_to_the_download(self):
+        for version in ('git version 2.36.0', 'git version 2.43.0', 'git version 2.53.0'):
+            with self.subTest(version=version):
+                _r, downloaded = self._run(version)
+                self.assertTrue(downloaded)
+
+
+class TheSelfTestFakes(unittest.TestCase):
+    def test_they_are_fixed_and_each_starts_where_the_rule_can_match(self):
+        """Deterministic (no draw), and none starts with `+` or `/`, which generic-api-key cannot match."""
+        self.assertEqual(_self_test_fakes(), _self_test_fakes())
+        for label, (_key, value) in _self_test_fakes().items():
+            with self.subTest(fake=label):
+                self.assertRegex(value[0], r'[A-Za-z0-9]')
+        source = Path(__file__).read_text(encoding='utf-8')
+        real = source[source.index('\nclass TheRealBinary('):]
+        self.assertNotIn('secrets.', real, 'the self-test draws nothing at random')
+
+
 class TheIgnoreFile(unittest.TestCase):
     def test_every_fingerprint_sits_under_a_uniquely_numbered_comment(self):
         numbers, current, problems = [], None, []
@@ -590,10 +747,9 @@ class TheRealBinary(unittest.TestCase):
                 self.assertFalse(self.scan('websocket_key = "%s"\n' % value))
 
     def test_a_fake_of_the_same_class_and_a_provider_token_are_found(self):
-        fake = base64.b64encode(secrets.token_bytes(30)).decode('ascii')
-        self.assertTrue(self.scan('api_key = "%s"\n' % fake))
-        token = 'ghp_' + ''.join(secrets.choice(string.ascii_letters + string.digits) for _ in range(36))
-        self.assertTrue(self.scan('GITHUB_TOKEN = "%s"\n' % token))
+        for label, (key, value) in _self_test_fakes().items():
+            with self.subTest(fake=label):
+                self.assertTrue(self.scan('%s = "%s"\n' % (key, value)))
 
 
 if __name__ == '__main__':

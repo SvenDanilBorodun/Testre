@@ -9,6 +9,15 @@
 # and the archive is checked against that sha256 before it is unpacked. Run from the repository root.
 set -euo pipefail
 
+# The scans read a merge commit's own resolution with `--diff-merges=remerge` (git 2.36+). gitleaks passes on git's
+# error, so an older git would scan less and stay green: it is refused here, before anything is downloaded.
+git_version="$(git --version 2>&1)" || git_version="no git"
+if [[ ! "$git_version" =~ ^git\ version\ ([0-9]+)\.([0-9]+) ]] \
+    || (( BASH_REMATCH[1] < 2 || (BASH_REMATCH[1] == 2 && BASH_REMATCH[2] < 36) )); then
+  echo "::error::the secret scan needs git 2.36 or newer (--diff-merges=remerge); this runner has: $git_version"
+  exit 1
+fi
+
 pin=.github/gitleaks.pin
 VERSION="$(sed -n 's/^VERSION=//p' "$pin")"
 SHA256="$(sed -n 's/^SHA256_linux_x64=//p' "$pin")"

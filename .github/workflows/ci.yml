@@ -1673,11 +1673,13 @@ jobs:
     # BINARY (gitleaks-action requires an org licence key), installed by .github/scripts/install_gitleaks.sh from
     # .github/gitleaks.pin (version + sha256, the one pin the pre-push hook reads too), then proves the allowlist
     # with that binary (test_secret_scan_config.py::TheRealBinary, on every event). A pull request is scanned over
-    # ITS OWN commits, `--no-merges <base>..<head>`: every commit it brings, one brought in through a merge's second
-    # parent too, none of the base branch's. gitleaks-action adds `--first-parent` from the pull request's first
-    # commit, which skips a commit a merge brings in; TruffleHog's action takes base..head as here. So a false
-    # positive pushed on another branch no longer fails it (owner Q8, 2026-12-15); a push to main or release/**
-    # scans the full history of every fetched ref, and so does secret-scan-nightly.yml every night.
+    # ITS OWN commits, `<base>..<head>`: every commit it brings, one brought in through a merge's second parent too,
+    # none of the base branch's. gitleaks-action adds `--first-parent` from the pull request's first commit, which
+    # skips a commit a merge brings in; TruffleHog's action takes base..head as here. So a false positive pushed on
+    # another branch no longer fails it (owner Q8, 2026-12-15); a push to main or release/** scans the full history
+    # of every fetched ref, and so does secret-scan-nightly.yml every night. Every scan reads a merge commit as what
+    # its own resolution adds beyond git's automatic re-merge (`--diff-merges=remerge`, git 2.36+, which the
+    # installer checks): without it no scan read a merge's resolution at all (RVC-3).
     # .gitleaks.toml (benign VALUES only) and .gitleaksignore (the history's fingerprints) are read from the
     # checkout. robotis_ai_setup/tests/test_secret_scan_config.py holds both workflows to this.
     runs-on: ubuntu-26.04
@@ -1705,10 +1707,10 @@ jobs:
               exit 1
             fi
           done
-          /tmp/gitleaks git --no-banner --redact --log-opts="--no-merges ${BASE_SHA}..${HEAD_SHA}" .
+          /tmp/gitleaks git --no-banner --redact --log-opts="--diff-merges=remerge ${BASE_SHA}..${HEAD_SHA}" .
       - name: Scan full history
         if: github.event_name != 'pull_request'
-        run: /tmp/gitleaks detect --no-banner --redact --source .
+        run: /tmp/gitleaks git --no-banner --redact --log-opts="--full-history --all --diff-filter=tuxdb --diff-merges=remerge" .
 
   firmware-build:
     # The HAT (A) firmware's real ESP-IDF build (spec B, B03; owner Q8 2026-12-15: OWNER-FW-CI = yes). When a

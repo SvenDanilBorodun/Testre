@@ -6,6 +6,10 @@ For future sessions: do not stack new dated release narratives into `CLAUDE.md` 
 
 ## Dated stories (post-rewrite, newest-first)
 
+### 2026-12-20, release 2.41.13 (maintenance, `release/2.41`): W5's step pins hold a step's content, the action commits agree with the other workflows (port of `main`'s P19b fix round 3)
+
+- **What.** RV2C-3: `test_ci_installer_split.py::STEP_PINS` hashed each step with its action's commit, so a repository-wide action bump turned the pin red although no step changed; `_pin` now reduces `uses` to the action's name and the commit is held by agreement with every other workflow of this branch (its own pins: checkout v6.0.2, setup-python v6.2.0, upload-artifact v7.0.1, download-artifact v8.0.1, softprops v3.0.0). Red first: 8 failures; green after the re-pin of those 8 steps. RV2-REL-4: `installer-build.yml`'s header no longer cites a `docs/decisions` file this branch lacks. RV2-REL-5: CLAUDE.md's `.github/` row counts 9 deploy/build workflows beside `ci.yml` (10 files in all). `main`'s „;.“ (RV2M-6) is not on this branch.
+
 ### 2026-12-20, release 2.41.13 (maintenance, `release/2.41`): a page registers only the uploads it started itself (owner OQ-RV2-1 = (a), port of `main`'s P21 fix round 3, the client half)
 
 - **Why.** On `main`, a confirmed GDPR erasure deletes in the student's own Hugging Face account only datasets the student's own upload registration marked (owner OQ-RV1). Every signed-in page registered every upload it saw finish on `/huggingface/status`, so on a robot a group shares, with one class account, a classmate's recording could carry another student's mark (VERIFY-RV2-P21, RV2D-2). The owner chose (a) on 2026-12-20: from this release on a page registers only an upload it started itself, on `main` and in 2.41.13; older rows keep the ambiguity (`main`'s KNOWN-ISSUES).

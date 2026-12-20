@@ -4,7 +4,7 @@
 # Licence Agreement; see LICENSE at the repository root.
 #
 # The installer's build, read-only: what release-installer.yml (W5) builds, and nothing it
-# publishes (owner decision 2026-12-15, P19b: docs/decisions/D-20261215-p19b-installer-split.md).
+# publishes (owner decision 2026-12-15, P19b on `main`; ported 2026-12-20).
 # Only ever called, by release-installer.yml's `build` job, whose `publish` job alone may write the
 # release (on `main` the weekly canary calls the same build; this branch has no canary).
 # contents: read, no secret, no variable, no environment and no concurrency group of its own (the

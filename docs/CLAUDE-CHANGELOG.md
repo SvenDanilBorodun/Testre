@@ -6,6 +6,12 @@ For future sessions: do not stack new dated release narratives into `CLAUDE.md` 
 
 ## Dated stories (post-rewrite, newest-first)
 
+### 2026-12-20, release 2.41.13 (maintenance, `release/2.41`): the classroom safety rules as a poster for every robot station (port of `main`'s P14a fix round)
+
+- **Why.** Verifier V-PROD found the rules missed the moments the arm moves on its own or goes limp in normal use (VP-7: the activation glide, the arm check, the glide after „Arm festsetzen“, Vormachen's hand mode), named a button label nobody had checked (VP-10; the window's stop button is „Stoppen“, not „Umgebung stoppen“) and had no proven road to the teacher (VP-8). The owner decided (OQ-3, 2026-12-20): a printable one-page PDF, generated into `classroom_kit/`, posted at each robot station and kept in the kit guide.
+- **What.** `tools/classroom_kit_README.md`'s „Sicherheit im Unterricht“ names the poster and holds the printed subsection „Sicherheit an der Roboterstation“ (the new moments and the standard classroom rules: the area clear before a start, a damaged arm stays off, a powered arm never left alone); the kit's content table lists the poster, one per station. `tools/generate_safety_page.py` renders that subsection with the kit tools' PDF writer into `classroom_kit/sicherheit_im_unterricht.pdf` (A4, one page; byte-identical to `main`'s) and refuses what does not fit one page or print plainly. The same three files as `main`'s.
+- **Red, green.** `robotis_ai_setup/tests/test_classroom_kit_safety_page.py` 4 → 9: red on this branch's guide before the change (2 failures, 2 errors), green after; it holds the kit file to the generator's output for today's guide, every word of the subsection on the page, and every label the poster quotes to a whole string of this branch's app or window (all eight exist here).
+
 ### 2026-12-20, release 2.41.13 (maintenance, `release/2.41`): the locked task card shows the running session (port of `main`'s P8 fix round)
 
 - **Why.** Verifier V-PROD (VP-6) found that during another student's recording the Aufnahme page's locked task card still showed THIS student's own form (name, episodes, fps, all locked), while the robot recorded the other task and the save name under the card named it; before E2E-08 the card had shown the running task by adopting it. V-PROD (VP-9) and V-REL (VR-3) also found two gate branches no test held: the student's own FINISHED task the node still holds (a reload right after one's own recording) and a running tick without a visibility flag.

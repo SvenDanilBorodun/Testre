@@ -9,6 +9,7 @@ Roboter-Studio-Modul vorzubereiten. Aufbauzeit: ~15 Minuten.
 |---|---|---|
 | **Turm-Kit** (Kameraturm mit Turm-Kamera, Szenen-Matte, Kalibrier-Ziel, Turm-Marker) | fertig geliefert (Druckdateien: Abschnitt „Turm-Kit“ unten) | 1 |
 | AprilTag-Bogen (tag36h11, **exakt die Katalog-IDs**, 24 mm) | `tools/generate_apriltags.py` → PDF (liest den festen Objekt-Katalog) | 1 |
+| Aushang „Sicherheit an der Roboterstation“ (A4, Abschnitt „Sicherheit im Unterricht“ unten) | `classroom_kit/sicherheit_im_unterricht.pdf` selbst drucken und an jeder Station gut sichtbar aufhängen | 1 pro Station |
 | Kamera-Tafel (A4 quer, 24 Marker, für „Kamera mit der Tafel vermessen“, beide Roboter) | `classroom_kit/kamera_tafel.pdf` selbst drucken (auch in der Kalibrierung: „Kamera-Tafel drucken (PDF)“), beliebige Druckgröße, flach auf feste Pappe kleben (empfohlen: Schaumstoff-Pappe aus der Druckerei) | 1 pro Schule |
 | Katalog-Objekte (aktuell: Würfel ~30 mm, je 1 Tag oben aufgeklebt) | Bastelladen oder 3D-Druck | je Tag-ID 1 |
 | Eimer/Schüsseln zum Sortieren | Klassenraum | 2–3 |
@@ -28,36 +29,56 @@ Roboter-Studio-Modul vorzubereiten. Aufbauzeit: ~15 Minuten.
 
 ## Sicherheit im Unterricht
 
-Der Roboterarm bewegt sich mit Kraft: Seine Motoren können einen Finger
-einklemmen. Diese Regeln gelten an jeder Station, bevor Schülerinnen und
-Schüler mit dem Arm arbeiten. Sprich sie in der ersten Stunde mit der Klasse
-durch.
+Die Regeln unten hängen als Aushang an jeder Roboterstation:
+`classroom_kit/sicherheit_im_unterricht.pdf` (eine A4-Seite, auf jedem Drucker
+druckbar; erzeugt aus dem Abschnitt „Sicherheit an der Roboterstation“ mit
+`python3 tools/generate_safety_page.py`). Sprich sie in der ersten Stunde mit der
+Klasse durch, bevor Schülerinnen und Schüler mit dem Arm arbeiten.
 
+### Sicherheit an der Roboterstation
+
+Der Roboterarm bewegt sich mit Kraft: Seine Motoren können einen Finger
+einklemmen. Ohne Kraft fällt er in sich zusammen.
+
+- **Vor jedem Start den Bereich frei machen:** keine Hand, kein Gegenstand und
+  kein Kabel im Bewegungsbereich des Arms.
 - **Hände und Gesicht aus dem Bewegungsbereich**, solange sich der Arm bewegen
   kann: während ein Programm in Roboter Studio läuft, während eine Bewegung
   abgespielt wird, während einer Aufnahme und während „In der Cloud“ – dann
   steuert ein KI-Modell den Arm. Beim Aufnehmen wird nur der Leader-Arm in die
   Hand genommen, nie der Follower-Arm. Nicht in den Greifer fassen, solange der
   Arm aktiviert ist.
+- **Der Arm fährt auch von selbst:** nach „Roboter aktivieren“ in die
+  Grundstellung, beim Arm-Check durch mehrere Stellungen und nach „Arm
+  festsetzen“ zurück in die Grundstellung. Vorher die Hände wegnehmen.
+- **Mit der Hand führen nur den freigegebenen Arm** („Arm frei“, Taste F beim
+  Vormachen; „Arm freischalten“ unter „Steuern“). Freigegeben hat er keine
+  Kraft und fällt: Ihn vorher mit einer Hand festhalten, keine Hand darunter.
 - **Das Netzteil in Reichweite der Lehrkraft.** Das 12-V-Netzteil des Arms
   (oder die Steckdosenleiste mit Schalter, an der es hängt) steht so, dass die
   Lehrkraft es jederzeit erreicht. Im Notfall den Stecker ziehen bzw.
   ausschalten: Die Motoren werden sofort kraftlos.
-- **Niemand unter dem Arm, wenn er kraftlos wird.** „Umgebung stoppen“, das
-  Schließen des EduBotics-Fensters und das Ausschalten des Netzteils nehmen den
-  Motoren die Kraft: Der Arm fällt dann in sich zusammen. Vorher den Arm in die
-  Grundstellung fahren oder ihn festhalten, und keine Hand darunter.
+- **Niemand unter dem Arm, wenn er kraftlos wird.** „Stoppen“ (im
+  EduBotics-Fenster, auf dem Orange Pi unter „System“), das Schließen des
+  EduBotics-Fensters und das Ausschalten des Netzteils nehmen den Motoren die
+  Kraft: Der Arm fällt dann. Ihn vorher festhalten, keine Hand darunter.
+- **Ein beschädigter Arm bleibt aus:** bei losen Schrauben, gebrochenen Teilen
+  oder offenen Kabeln das Netzteil ausschalten und die Lehrkraft holen.
+- **Einen eingeschalteten Arm nie allein lassen.** Nach der Stunde „Stoppen“
+  und das Netzteil ausschalten.
 - **Lange Haare zusammenbinden**; Schals, Bänder und weite Ärmel vom Arm
   fernhalten.
 - **Bei den ersten Durchläufen steht an jeder Station eine erwachsene Person**,
   bis die Klasse die Regeln sicher beherrscht.
 
-**Einen Datensatz nachträglich privat machen.** Aufnahmen werden standardmäßig
-öffentlich auf Hugging Face hochgeladen (die Sichtbarkeit lässt sich vor dem
-Start unter „Erweitert“ ändern). Einen schon hochgeladenen Datensatz macht die
-Schülerin oder der Schüler so privat: auf huggingface.co anmelden, den
-Datensatz öffnen, „Settings“ → „Change dataset visibility“ → „Make private“.
-Ein privater Datensatz kann in EduBotics noch nicht trainiert werden.
+### Einen Datensatz nachträglich privat machen
+
+Aufnahmen werden standardmäßig öffentlich auf Hugging Face hochgeladen (die
+Sichtbarkeit lässt sich vor dem Start unter „Erweitert“ ändern). Einen schon
+hochgeladenen Datensatz macht die Schülerin oder der Schüler so privat: auf
+huggingface.co anmelden, den Datensatz öffnen und in seinen „Settings“ die
+Sichtbarkeit auf privat stellen. Ein privater Datensatz kann in EduBotics noch
+nicht trainiert werden.
 
 ## Aufbau
 

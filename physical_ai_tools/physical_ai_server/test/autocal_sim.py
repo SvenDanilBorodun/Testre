@@ -16,12 +16,16 @@ re-written over the production modules, with its final options:
   per-kit stiffness and 45 g of clip-on target at its mount during the arm
   check, backlash, encoder non-linearity (first and second harmonic), joint
   axis misalignment, a Kannala–Brandt camera with decentering at the contract
-  pose with ``41`` H3's tolerance as 1σ (1.5 mm and 0.7° per axis), a lens
-  inside ``41`` H1's band (``k1, k2`` drawn from [−0.15, 0.15]² until HFOV
-  lies in 102–106°, DFOV in 117–130° and the valid field reaches the farthest
-  image corner), a tilted, shifted, scaled mat, the tower placed on its
-  plate within its tolerance with each fixture tag ±0.2 mm in its pocket,
-  pixel noise 0.15 px;
+  pose with ``41`` H3's tolerance as 1σ (1.5 mm and 0.7° per axis), a lens of
+  the real U20CAM's population (2.41.13, ``Options.lens_population``):
+  ``'production'`` (default) f ~ N(``LENS_NOMINAL`` f, 1.5 %), cx ~
+  N(``LENS_NOMINAL`` cx, 20 px), cy ~ N(539.5, 15 px), aspect ~ N(1, 0.002),
+  k1 ~ N(−0.135, 0.012), k2 ~ N(−0.005, 0.006), or ``'band_uniform'`` (each
+  parameter uniform over its ``LENS_BAND`` range, the proofs' stress case),
+  either redrawn until it lies in the contract's ``LENS_BAND`` and the valid
+  field reaches the farthest image corner (:func:`in_lens_band`), a tilted,
+  shifted, scaled mat, the tower placed on its plate within its tolerance with
+  each fixture tag ±0.2 mm in its pocket, pixel noise 0.15 px;
 * the arm check through ``autocal.arm_check`` (the capture rule, the solve,
   every gate), the mat and camera moved, the mat check through
   ``autocal.mat_check``;
@@ -121,9 +125,37 @@ def lens_facts(f, a, cx, cy, k1, k2):
 
 
 def in_lens_band(f, a, cx, cy, k1, k2) -> bool:
-    vt, ct, H, D = lens_facts(f, a, cx, cy, k1, k2)
-    return (math.isfinite(ct) and math.isfinite(H) and math.isfinite(D) and vt >= ct
-            and 102.0 <= H <= 106.0 and 117.0 <= D <= 130.0)
+    """The lens lies in every range of the contract's ``LENS_BAND`` (the product's own lens gate,
+    ``arm_check.lens_band_gates``) and its valid field reaches the farthest image corner."""
+    if not all(arm_check.lens_band_gates(f, a, cx, cy, k1, k2).values()):
+        return False
+    vt, ct, _H, _D = lens_facts(f, a, cx, cy, k1, k2)
+    return math.isfinite(ct) and vt >= ct
+
+
+LENS_POPULATIONS = ('production', 'band_uniform')
+# The production population about the contract's nominal lens (BUILD-SPEC-2.41.13 §3 WP-L): the σ of f, cx, cy,
+# aspect, k1, k2 (f relative), centred on LENS_NOMINAL except cy (the image centre row).
+PRODUCTION_SIGMA = {'f': 0.015, 'cx': 20.0, 'cy': 15.0, 'aspect': 0.002, 'k1': 0.012, 'k2': 0.006}
+
+
+def draw_lens(population, rl):
+    """One lens ``(f, a, cx, cy, k1, k2)`` of ``population`` from the stream ``rl``, redrawn until
+    :func:`in_lens_band`."""
+    nom, band = sf.LENS_NOMINAL, sf.LENS_BAND
+    sg = PRODUCTION_SIGMA
+    for _ in range(100000):
+        if population == 'production':
+            lens = (nom['f_px'] * (1 + rl.normal(0, sg['f'])), 1 + rl.normal(0, sg['aspect']),
+                    nom['cx'] + rl.normal(0, sg['cx']), 539.5 + rl.normal(0, sg['cy']),
+                    nom['k1'] + rl.normal(0, sg['k1']), nom['k2'] + rl.normal(0, sg['k2']))
+        elif population == 'band_uniform':
+            lens = tuple(rl.uniform(*band[k]) for k in ('f_px', 'aspect', 'cx_px', 'cy_px', 'k1', 'k2'))
+        else:
+            raise ValueError(f'unknown lens population {population!r}')
+        if in_lens_band(*lens):
+            return lens
+    raise RuntimeError('no lens of the band found')
 
 
 def visible(uv, b=6.0) -> bool:
@@ -153,6 +185,7 @@ class Options:
     cam_move_deg: float = 0.3
     matcheck_hidden: float = 0.25
     noise: float = 1.0
+    lens_population: str = 'production'    # 'production' or 'band_uniform' (LENS_POPULATIONS)
 
 
 @dataclass
@@ -262,17 +295,14 @@ def sample_kit(kind, rng, opt: Options = None, *, dzero=None, tilts=None) -> Kit
     dR = chain.rodrigues(rng.normal(0, math.radians(opt.cam_rot_deg), 3))
     R = dR @ R0
     L = L0 + rng.normal(0, opt.cam_lens_m, 3)
-    cam = TrueCam(f=1037.8 * (1 + rng.normal(0, 0.02)), a=1 + rng.normal(0, 0.001),
-                  cx=959.5 + rng.normal(0, 15), cy=539.5 + rng.normal(0, 15), k1=0.0, k2=0.0, R=R, t=-R @ L,
-                  p1=rng.normal(0, opt.decenter), p2=rng.normal(0, opt.decenter))
+    # The kit's main stream draws exactly what it drew before 2.41.13 (four normals for the lens, the decentering,
+    # one sub-stream seed), so every kit keeps its mount, mat, tilts and tower whatever its lens population; the
+    # lens itself comes from the sub-stream.
+    rng.normal(0, 1, 4)
+    p1, p2 = rng.normal(0, opt.decenter), rng.normal(0, opt.decenter)
     rl = np.random.default_rng(rng.integers(0, 2**63))
-    for tries in range(20000):
-        k1, k2 = rl.uniform(-0.15, 0.15), rl.uniform(-0.15, 0.15)
-        if in_lens_band(cam.f, cam.a, cam.cx, cam.cy, k1, k2):
-            break
-        if tries % 2000 == 1999:          # a focal length far out of the band: draw it again
-            cam.f = 1037.8 * (1 + rl.normal(0, 0.01))
-    cam.k1, cam.k2 = k1, k2
+    f, a, cx, cy, k1, k2 = draw_lens(opt.lens_population, rl)
+    cam = TrueCam(f=f, a=a, cx=cx, cy=cy, k1=k1, k2=k2, R=R, t=-R @ L, p1=p1, p2=p2)
     mount = arm_check.mount_nominal(kind) @ _T(chain.rodrigues(rng.normal(0, math.radians(0.3), 3)),
                                                rng.normal(0, 0.0003, 3))
     ps = rng.normal(0, 0.002)

@@ -30,8 +30,9 @@ ALL_SEEN = np.zeros(14, dtype=bool)
 
 def _kit(kind, **kw):
     kit = S.clean_kit(kind, cam_lens_m=0.0, cam_rot_deg=0.0, **kw)
-    kit.cam.k1 = kit.cam.k2 = 0.0
-    kit.cam.f, kit.cam.a, kit.cam.cx, kit.cam.cy = 1037.8, 1.0, 959.5, 539.5
+    nom = sf.LENS_NOMINAL          # the contract's nominal lens (2.41.13: the real U20CAM's, k1 -0.135, k2 -0.005)
+    kit.cam.f, kit.cam.a, kit.cam.cx, kit.cam.cy = nom['f_px'], nom['aspect'], nom['cx'], nom['cy']
+    kit.cam.k1, kit.cam.k2 = nom['k1'], nom['k2']
     return kit
 
 
@@ -191,17 +192,18 @@ def test_the_stored_k1_off_by_0_15_is_refused_as_mat_not_flat_whose_sentence_off
     """D84: a stored lens that no longer fits lands in step 2's drop rule
     before the RMS gate: the worst tag is dropped (note ``tag_dropped``), the
     refit still leaves tags above ``TAG_DROP_PX``, so the answer is
-    ``mat_not_flat`` — although the RMS (placement B: 1.46 px V1, 1.05 px OMX)
-    is above ``RMS_MAX_PX`` too (the probe measured only the RMS and expected
-    ``inconsistent``). The sentence therefore ends in the way out: the
-    Arm-Check."""
+    ``mat_not_flat`` — although the RMS is above ``RMS_MAX_PX`` too (the probe
+    measured only the RMS and expected ``inconsistent``; placement B with the
+    real U20CAM lens of 2.41.13, k1 −0.135 → +0.015: 1.98 px V1, 1.38 px OMX;
+    with 2.41.12's equidistant nominal 1.46 / 1.05). The sentence therefore ends
+    in the way out: the Arm-Check."""
     kind, kit, cal = case
     cal['kb'] = dict(cal['kb'], k1=cal['kb']['k1'] + 0.15)
     r = _run(kind, _frames(kit), cal)
     assert not r.ok and r.code == 'mat_not_flat'
     assert 'tag_dropped' in r.notes
     assert sum(1 for v in r.details['per_tag_px'].values() if v > mc.TAG_DROP_PX) >= 2
-    assert mc.RMS_MAX_PX < r.rms_px < 1.6
+    assert mc.RMS_MAX_PX < r.rms_px < 2.5         # measured 1.98 (V1) / 1.38 (OMX): a misfit, not noise
     assert 'Arm-Check' in r.message_de
     assert r.message_de.endswith('Hilft das nicht, bitte den Arm-Check starten.')
 
@@ -248,37 +250,44 @@ def test_the_head_turned_4_degrees_needs_an_arm_check(case):
     assert r.message_de == 'Die Kamera wurde verdreht. Bitte den Arm-Check starten.'
 
 
-def test_a_real_focal_length_1_5_percent_above_the_stored_one_is_tower_displaced_v1():
-    kit = _kit('v1')
-    r = _run('v1', _frames(kit, cam=kit.cam.moved(f_scale=1.015)), S.ideal_calibration(kit))
-    assert r.code == 'tower_displaced' and r.rms_px < 0.2
+@pytest.mark.parametrize('kind', ('v1', 'omx'))
+def test_a_real_focal_length_1_5_percent_above_the_stored_one_is_tower_displaced(kind):
+    """D84: the drift is the lens distance times the change. With 2.41.13's real
+    U20CAM lens (f 1251, k1 −0.135) 1.5 % moves the solved lens 11.7 mm (V1) and
+    10.4 mm (OMX), above ``LENS_FOLLOW_MAX_M``, on BOTH arms (2.41.12's
+    equidistant f 1037.8 lens: 10.6 / 9.9 mm, the OMX followed). Over noise seeds
+    1–20: V1 11.58–11.86, OMX 10.39–10.59 mm; the RMS at most 0.289 px."""
+    kit = _kit(kind)
+    r = _run(kind, _frames(kit, cam=kit.cam.moved(f_scale=1.015)), S.ideal_calibration(kit))
+    assert r.code == 'tower_displaced'
+    assert r.lens_drift_mm > sf.LENS_FOLLOW_MAX_M * 1000.0
+    assert r.rms_px < 0.4
 
 
-def test_a_real_focal_length_1_5_percent_above_the_stored_one_is_followed_on_the_omx():
-    """D84 accepts it: the drift is the lens distance times the change. At
-    placement B (0.575 m) 1.5 % moves the OMX's solved lens 9.9 mm, under
-    ``LENS_FOLLOW_MAX_M``, so the mat check follows it with the note (the V1
-    reads 10.6 mm and is refused, above). The revision-1 probe (0.68 m) saw
-    12 mm. It sits on the bound: over noise seeds 1–20 the OMX reads
-    9.84–10.01 mm."""
+def test_a_real_focal_length_1_4_percent_above_the_stored_one_is_followed_on_the_omx():
+    """Where the follow ends on the OMX with the real lens: 1.4 % moves its solved
+    lens 9.8 mm (seeds 1–20: 9.70–9.90), under ``LENS_FOLLOW_MAX_M``, so the mat
+    check follows it with the note (the V1 is refused from about 1.3 %: 10.0–10.3 mm)."""
     kit = _kit('omx')
-    r = _run('omx', _frames(kit, cam=kit.cam.moved(f_scale=1.015)), S.ideal_calibration(kit))
+    r = _run('omx', _frames(kit, cam=kit.cam.moved(f_scale=1.014)), S.ideal_calibration(kit))
     assert r.ok and r.code == 'ok' and r.notes == ('camera_followed',)
-    assert 9.5 < r.lens_drift_mm < sf.LENS_FOLLOW_MAX_M * 1000.0      # placement B: 9.9 mm
-    assert r.rms_px < 0.2
+    assert 9.5 < r.lens_drift_mm < sf.LENS_FOLLOW_MAX_M * 1000.0
+    assert r.rms_px < 0.4
 
 
-@pytest.mark.parametrize('kind,drift_mm', (('v1', 14.1), ('omx', 13.1)))
+@pytest.mark.parametrize('kind,drift_mm', (('v1', 15.5), ('omx', 13.9)))
 def test_a_real_focal_length_2_percent_above_the_stored_one_is_tower_displaced(kind, drift_mm):
     """D84: 2.0 % is refused on both arms by the lens rule, not by the
-    residuals: the RMS stays far below ``RMS_MAX_PX``. Placement B, this noise
-    seed: 0.214 px (V1; 0.194 noise-free) and 0.187 px (OMX) — the spec's
-    "below 0.2 px on both arms" holds for the OMX only."""
+    residuals: the RMS stays far below ``RMS_MAX_PX``. Placement B with 2.41.13's
+    real lens, this noise seed: drift 15.51 / 13.88 mm, RMS 0.273 px (V1) and
+    0.232 px (OMX); over seeds 1–20 the drift 15.43–15.72 / 13.82–14.04 mm and
+    the RMS at most 0.33 px (2.41.12's equidistant lens: 14.1 / 13.1 mm, 0.214 /
+    0.187 px)."""
     kit = _kit(kind)
     r = _run(kind, _frames(kit, cam=kit.cam.moved(f_scale=1.02)), S.ideal_calibration(kit))
     assert r.code == 'tower_displaced'
     assert abs(r.lens_drift_mm - drift_mm) < 0.5
-    assert r.rms_px < 0.25
+    assert r.rms_px < 0.4
 
 
 def test_a_stored_lens_9_mm_along_the_axis_from_lens_f_and_nothing_moved_is_ok_without_a_note(case):

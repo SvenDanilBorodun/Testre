@@ -57,7 +57,7 @@ def _across(kind):
 _GATES = (   # (constant, S4's value, unit the literal is written in)
     ('CAPTURE_JOINT_TOL_RAD', 0.15, 'rad'), ('CAPTURE_MIN_TARGET_TAGS', 6, ''), ('MIN_POSES', 14, ''),
     ('MIN_FIELD_TAGS', 10, ''), ('MIN_TAG_FRAMES', 5, ''), ('RMS_MAX_PX', 0.6, 'px'), ('HOLDOUT_MAX_PX', 1.0, 'px'),
-    ('PP_MAX_PX', 60.0, 'px'), ('ASPECT_TOL', 0.01, ''), ('K_MAX', 0.25, ''), ('OFFSET_MAX_RAD', 3.0, 'deg'),
+    ('OFFSET_MAX_RAD', 3.0, 'deg'),
     ('TILT_MAX_RAD', 1.5, 'deg'), ('MOUNT_MAX_M', 0.005, 'm'), ('MOUNT_MAX_RAD', 5.0, 'deg'),
     ('MAT_SHIFT_MAX_M', 0.020, 'm'), ('MAT_YAW_MAX_RAD', 4.0, 'deg'), ('SCALE_TOL', 0.02, ''), ('SLOPE_MAX', 0.02, ''),
     ('LENS_AXIAL_MAX_M', 0.025, 'm'), ('AXIS_MAX_RAD', 3.0, 'deg'), ('DROOP_ENVELOPE_MAX_RAD', 0.10, 'rad'),
@@ -113,13 +113,15 @@ def test_thirteen_captured_poses_are_too_few_and_nothing_is_stored(kind):
     assert '(13 von 20)' in r.message_de
 
 
-# ── the lens gates (the amendment for D33) ───────────────────────────────────
+# ── the lens gates (the amendment for D33; since 2.41.13 the contract's per-axis LENS_BAND, P4) ──────────────
 @pytest.mark.parametrize('kind', KINDS)
-@pytest.mark.parametrize('k1,k2,ok', ((-0.24, -0.24, False), (-0.19, -0.10, True), (0.0, 0.26, False)))
+@pytest.mark.parametrize('k1,k2,ok', ((-0.24, -0.24, False), (-0.19, -0.045, True), (-0.19, -0.10, False),
+                                      (0.0, 0.26, False)))
 def test_the_lens_shape_gate(kind, k1, k2, ok):
-    """k1 = k2 = −0.24 (|k| inside 0.25, valid field 0.754 rad) is refused,
-    (−0.19, −0.10) (0.904 rad; revision 1's fixed 1.2 rad refused it) is not,
-    k2 = 0.26 is refused."""
+    """k1 = k2 = −0.24 is refused, (−0.19, −0.045) (inside the band's k1
+    −0.20 … −0.05 and k2 ±0.05) is not, (−0.19, −0.10) is refused by its k2
+    (2.41.12's |k| ≤ 0.25 and valid field 0.904 rad accepted it), k2 = 0.26 is
+    refused."""
     kit, rng = _kit(kind)
     kit.cam.k1, kit.cam.k2 = k1, k2
     r = _run(kind, kit, rng)
@@ -337,54 +339,52 @@ def test_d5_freed_is_held_only_by_the_clip_s_seating_prior(solved):
 
 
 # ── without a handheld lens the solve is the parent's; with one the lens is held (D89-1) ──
-# What ArmCheckModel without a handheld lens solved on the quiet kit's fixed-seed inputs at the parent 4277005e,
-# before a handheld lens was held fixed (scratch/build-WP-15F/noprior_digest.py): the sha256 of the solution and
-# its 1σ (float64, in order) and the values (12 significant digits). The bits are pinned on the stack they were
-# taken on; float64 last bits are not portable across BLAS, SIMD and NumPy builds (NumPy 2.4.6 on the same Mac
-# lands 1.4e-9 away), so on any stack the values must hold to 1e-7 (one ulp in the observations moves them by at
-# most 2e-9).
+# What ArmCheckModel without a handheld lens solves on the quiet kit's fixed-seed inputs. First pinned at the parent
+# 4277005e, before a handheld lens was held fixed (scratch/build-WP-15F/noprior_digest.py); RE-PINNED for 2.41.13
+# (BUILD-SPEC WP-T): the contract changed under the same solve — the start lens (LENS_NOMINAL f 1251, cx 979.5,
+# k1 -0.135), D2's fixture tags, and autocal_sim's lens population (the real U20CAM's, f ~ N(1251, 1.5 %)) — so the
+# quiet kit is another kit and its solution other numbers; the solve itself is unchanged (no line of ArmCheckModel or
+# lm moved). The sha256 of the solution and its 1σ (float64, in order) and the values (12 significant digits),
+# taken on the parent's stack (darwin arm64, NumPy 1.26.4; CI's Linux stack holds the values to rtol 1e-9). The bits
+# are pinned on the stack they were taken on; float64 last bits are not portable across BLAS, SIMD and NumPy builds
+# (NumPy 2.4.6 on the same Mac lands 1.4e-9 away), so on any stack the values must hold to 1e-7 (one ulp in the
+# observations moves them by at most 2e-9).
 _PARENT_STACK = ('darwin', 'arm64', '1.26.4')
 _PARENT_NO_LENS = {
     'v1': (
-        'ecc4489369b2bd4e7732215a8deebba4d2dbc924d83889c9fb1192d26c43928d',
+        '4165f05b61bb4aee5df7a1d4cf2445c5840fbe15740a247d8f6718778c470ef8',
         np.array([
-            977.831735795, 1.00192963125, 942.350056805, 520.077623268, -0.00434249604701,
-            0.0872875520663, 1.67071015183, -2.40261770765, 0.390584717645, 0.0583070495299,
-            0.0604611235287, 0.585867540272, 0, -0.000844152338066, 0.00411604824933, 0.0164289782718,
-            0, -0.00207561134347, 0, -0.00119623923912, -0.00429865953053, 0.000218051505083,
-            -0.000734336221398, -0.00400990175973, 0.00129766702711, 0.00422528264405,
-            -5.94056695941e-05, 0.000193915975489, 0.00051602898239, -0.0027336047074,
-            -0.00178821376362, -0.00075329763814, -6.7494794502e-05, 0.016479107226, 1.00512752228,
-            0.00045]),
+            1263.83571699, 0.997360719472, 1031.884966, 551.707842516, -0.149548784992, 0.0103689739192,
+            1.66948362898, -2.40364983606, 0.397738454895, 0.0560953759846, 0.0628336048127, 0.587017816975, 0,
+            -0.000335759894728, 0.00335806926807, 0.0162345054107, 0, -0.00199277791195, 0, -0.0014793663357,
+            -0.0039670333345, 0.000676829495799, -0.00082571215132, -0.00402504934445, 0.000319566539095,
+            0.00412496573643, -7.80857203103e-05, 0.00022412553707, 0.000446241699141, -0.00225282643026,
+            -0.00195486091088, -0.000882648931729, 0.000166120133839, 0.0160935183943, 1.00284341053, 0.00045]),
         np.array([
-            0.555941358205, 8.879184596e-05, 0.411230775321, 0.516943018085, 0.00105933338358,
-            0.00188749965018, 0.000271155649307, 0.000380557302328, 0.0007507544431, 0.000241461871609,
-            0.000300959553912, 0.000190159421054, 0.000224991037244, 0.000277085778956,
-            0.000341462232228, 0.000215785209623, 0.000121006521004, 0.000244070554332,
-            0.000307822320445, 0.000330677609024, 0.000425971335784, 0.000406179639231,
-            0.000298313975862, 2.64222286725e-05, 1.0855490512e-05, 2.26475289543e-05,
-            0.000223315376437, 0.000191290430432, 4.05152386768e-05, 4.91143279089e-05,
-            0.000175832487903, 0.000350649154531])),
+            0.436208987327, 6.91008229792e-05, 0.306699825255, 0.267828169685, 0.000787307828886,
+            0.00144786578708, 0.00019586624945, 0.000298184225543, 0.00050502595215, 0.000150494907199,
+            0.000136743466927, 0.000135233116191, 0.000165608022903, 0.000239793920992, 0.00028874183611,
+            0.000169850465211, 9.37756631398e-05, 0.000196985575833, 0.000244091469027, 0.000269509958853,
+            0.000355681923561, 0.000326175303871, 0.000247306673376, 2.12759167823e-05, 8.64500359979e-06,
+            1.87724467585e-05, 0.000195970061415, 0.000163059796032, 3.04704964273e-05, 3.4636612803e-05,
+            0.000135074328866, 0.000202357279691])),
     'omx': (
-        '292bd071cdd8c0fa5946a6ec8daf97d6f8e19c15ab25004fcb8b81cedd64a086',
+        'cf78e0007a7e293578ebf09ffdb355a12c856d7f64a3ebdb5b785b0b1593474a',
         np.array([
-            982.264797375, 1.00188533572, 943.757510627, 516.604371332, -0.00221145235762,
-            0.0843738980011, 1.64483388834, -2.42209049851, 0.399138996522, 0.0541373777049,
-            0.0517302471602, 0.591526296241, 0, -0.00119466333928, -0.000273059165817, 0.0152890433834,
-            0, 0.000771949488652, 0, -3.47022625531e-05, 0.00176475142408, -0.00117027261661,
-            -7.94400569428e-07, -0.00802551290319, -0.00030831542689, -0.00589105351078,
-            0.000990167354472, 0.000294942628255, 0.00022279988727, -0.00176415885549,
-            -0.00180832460211, -0.00133522765598, 0.00121991051654, -0.00536900358337, 1.0025546247,
-            0.00045]),
+            1265.17865768, 0.997411716364, 1032.19743605, 550.008762758, -0.144611415008, 0.00214759067066,
+            1.64455474769, -2.42338952506, 0.403495040232, 0.0526457611934, 0.0529679744714, 0.591607728016, 0,
+            -0.00113439612022, -7.8727046225e-05, 0.0152011661747, 0, 0.000600637765604, 0, -0.000216056280137,
+            0.00163183667359, -0.000923497292495, 0.000353826299953, -0.00776864124424, -0.00028823206906,
+            -0.00606661974121, 0.00100029281889, 0.000286881035886, 0.000242310431938, -0.00108728017751,
+            -0.00170181378374, -0.00138171741512, 0.00128189253262, -0.00553400523387, 1.00207230963, 0.00045]),
         np.array([
-            0.665625551479, 0.000113574340287, 0.685659571965, 0.712721573892, 0.00188893547066,
-            0.00559977215993, 0.000323264666627, 0.000543001342189, 0.00110792982933, 0.000403532234468,
-            0.000417720360439, 0.000256218238102, 0.000194617919956, 0.000331547645482,
-            0.000329318842815, 0.000198543413072, 9.93538528779e-05, 0.000269232202172,
-            0.000228408781666, 0.000295341886559, 0.000339903121702, 0.000343970856495,
-            0.000268088467472, 2.47988321744e-05, 1.01878993545e-05, 1.6496159226e-05,
-            0.000377015592403, 0.00028990572831, 4.16691558653e-05, 5.57578686033e-05,
-            0.000204773559057, 0.000340159509323])),
+            0.633202194794, 8.12542126306e-05, 0.445817935456, 0.405074187005, 0.00147801026827,
+            0.00428947647244, 0.000244571060663, 0.00040174905798, 0.000713130576026, 0.000214070260334,
+            0.000200060908929, 0.000205192274172, 0.000157935354028, 0.000279911385991, 0.000286127481177,
+            0.000153210845402, 7.64955928476e-05, 0.000209652250928, 0.000180187476656, 0.000237892350631,
+            0.000283641883012, 0.000283278494169, 0.000214744185495, 1.95212738652e-05, 9.15561076292e-06,
+            1.41322260949e-05, 0.000289109683646, 0.000245525205296, 3.24588948073e-05, 3.69566552621e-05,
+            0.000151666624467, 0.000203793442925])),
 }
 
 
@@ -417,6 +417,112 @@ def test_a_handheld_lens_is_held_fixed_and_stored_as_it_is(kind):
     assert r.calibration['kb'] == lens['kb']
     model = ac.build_model(ac.prepare(kind, inp.records, inp.looks), lens_prior=lens)
     assert not model.free[:6].any() and int(model.free.sum()) == 32 - 6
+
+
+# ── 2.41.13 (P4): LENS_BAND is the one lens gate ─────────────────────────────
+_AUTOCAL = Path(ac.__file__).resolve().parent
+_SERVER_PKG = _AUTOCAL.parents[1]
+# The rig's U20CAM lenses (BUILD-SPEC-2.41.13 §2.2 P1, the robot's own `handheld solve` lines; R5 is the stored
+# camera_only.json): f, aspect, cx, cy, k1, k2.
+RIG_LENSES = {
+    'R1': (1231.5472, 0.9929, 1002.9425, 538.4771, -0.1293, -0.0063),
+    'R4': (1267.2093, 0.9895, 1001.5356, 539.9119, -0.1468, 0.0001),
+    'R5': (1270.530387, 0.9922005814903693, 1006.2357346519419, 539.6470890256925, -0.1405944191363209,
+           -0.0030176035149509215),
+}
+
+
+def test_lens_band_is_the_only_lens_gate():
+    """No module of the server package keeps a lens-gate literal of its own (2.41.12's PP_MAX_PX, ASPECT_TOL,
+    K_MAX), and both gate functions, the arm check's and the handheld step's, call lens_band_gates."""
+    for path in sorted(_SERVER_PKG.rglob('*.py')):
+        tree = ast.parse(path.read_text(encoding='utf-8'))
+        names = {n.id for n in ast.walk(tree) if isinstance(n, ast.Name)} | \
+                {n.attr for n in ast.walk(tree) if isinstance(n, ast.Attribute)}
+        assert not names & {'PP_MAX_PX', 'ASPECT_TOL', 'K_MAX'}, path
+    for path, func in ((_AUTOCAL / 'arm_check.py', 'judge'), (_AUTOCAL / 'handheld.py', '_gates')):
+        tree = ast.parse(path.read_text(encoding='utf-8'))
+        fn = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == func)
+        called = {(c.func.attr if isinstance(c.func, ast.Attribute) else getattr(c.func, 'id', None))
+                  for c in ast.walk(fn) if isinstance(c, ast.Call)}
+        assert 'lens_band_gates' in called, (path.name, func)
+
+
+def test_every_lens_band_key_is_read():
+    assert {key for _gate, key in ac.LENS_BAND_GATES} == set(sf.LENS_BAND)
+    assert ac.LENS_GATE_KEYS == tuple(g for g, _ in ac.LENS_BAND_GATES) + ('lens_field',)
+    assert set(ac.lens_band_gates(*RIG_LENSES['R1'])) == {g for g, _ in ac.LENS_BAND_GATES}
+
+
+@pytest.mark.parametrize('name', sorted(RIG_LENSES))
+def test_the_rig_lenses_pass_the_lens_gates(name):
+    assert all(ac.lens_band_gates(*RIG_LENSES[name]).values()), (name, ac.lens_band_gates(*RIG_LENSES[name]))
+
+
+_EDGE_ORDER = ('f_px', 'aspect', 'cx_px', 'cy_px', 'k1', 'k2')      # lens_band_gates' argument order
+
+
+@pytest.mark.parametrize('key', _EDGE_ORDER)
+@pytest.mark.parametrize('side', ('lo', 'hi'))
+def test_each_band_edge_refuses_just_outside(key, side):
+    """The 12 edges: a lens at the nominal with ONE parameter just outside its range is refused by exactly that
+    parameter's gate; the same parameter ON the edge passes."""
+    nom = sf.LENS_NOMINAL
+    base = dict(zip(_EDGE_ORDER, (nom['f_px'], nom['aspect'], nom['cx'], nom['cy'], nom['k1'], nom['k2'])))
+    lo, hi = sf.LENS_BAND[key]
+    edge = lo if side == 'lo' else hi
+    step = 1e-6 * max(1.0, abs(edge))
+    gate = dict((k, g) for g, k in ac.LENS_BAND_GATES)[key]
+    on = ac.lens_band_gates(*(dict(base, **{key: edge})[k] for k in _EDGE_ORDER))
+    assert all(on.values()), (key, side, on)
+    out = ac.lens_band_gates(*(dict(base, **{key: edge - step if side == 'lo' else edge + step})[k]
+                               for k in _EDGE_ORDER))
+    assert [g for g, ok in out.items() if not ok] == [gate], (key, side, out)
+
+
+def test_a_non_finite_lens_value_fails_its_gate():
+    nom = sf.LENS_NOMINAL
+    for bad in (math.nan, math.inf, -math.inf):
+        g = ac.lens_band_gates(bad, nom['aspect'], nom['cx'], nom['cy'], nom['k1'], nom['k2'])
+        assert g['lens_f'] is False and all(v for k, v in g.items() if k != 'lens_f')
+
+
+@pytest.mark.parametrize('kind', KINDS)
+def test_an_arm_check_lens_outside_the_band_is_refused_with_the_lens_sentence(kind):
+    """The gate inside the arm check: a quiet kit whose TRUE lens sits 20 px beyond the band's cx is solved
+    there and refused as ``lens``."""
+    kit, rng = _kit(kind)
+    kit.cam.cx = sf.LENS_BAND['cx_px'][1] + 20.0
+    r = _run(kind, kit, rng)
+    assert not r.ok and r.code == 'lens' and r.message_de == t.GATE_LENS_DE
+    assert r.details['p'][ac.I_CX] > sf.LENS_BAND['cx_px'][1]
+
+
+@pytest.mark.parametrize('population', S.LENS_POPULATIONS)
+def test_the_simulator_draws_only_lenses_of_the_band(population):
+    """BUILD-SPEC-2.41.13 WP-L acceptance: autocal_sim's populations never draw a lens outside LENS_BAND (10 000
+    draws each), and the production one is centred on LENS_NOMINAL."""
+    rl = np.random.default_rng([2026, 12, 20])
+    lenses = np.array([S.draw_lens(population, rl) for _ in range(10000)])
+    for i, key in enumerate(_EDGE_ORDER):
+        lo, hi = sf.LENS_BAND[key]
+        assert lo <= lenses[:, i].min() and lenses[:, i].max() <= hi, key
+    assert all(S.in_lens_band(*row) for row in lenses[:500])
+    if population == 'production':
+        assert abs(np.median(lenses[:, 0]) - sf.LENS_NOMINAL['f_px']) < 5.0
+        assert abs(np.median(lenses[:, 2]) - sf.LENS_NOMINAL['cx']) < 2.0
+
+
+def test_the_simulators_kits_keep_their_draws_whatever_the_lens_population():
+    """2.41.13: the lens comes from the kit's sub-stream, so a kit is the same kit (mount, mat, tilts, tower) in
+    every population; only its lens differs."""
+    a = S.sample_kit('v1', np.random.default_rng([7, 3]), replace(S.Options(), lens_population='production'))
+    b = S.sample_kit('v1', np.random.default_rng([7, 3]), replace(S.Options(), lens_population='band_uniform'))
+    np.testing.assert_array_equal(a.mount, b.mount)
+    np.testing.assert_array_equal(a.tilts, b.tilts)
+    np.testing.assert_array_equal(a.fixture_w, b.fixture_w)
+    assert a.mat['dpsi'] == b.mat['dpsi'] and (a.cam.p1, a.cam.p2) == (b.cam.p1, b.cam.p2)
+    assert a.cam.f != b.cam.f
 
 
 # ── the field the software unprojects ────────────────────────────────────────

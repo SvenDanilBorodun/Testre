@@ -631,7 +631,8 @@ def zone_in_window(R, t, kb, kind) -> float:
     a cube's top (``MAT_THICKNESS_M`` + :data:`ZONE_TOP_ABOVE_MAT_M`), projected by the camera ``(R, t, kb)`` (W)
     and mapped into the recorded 640 x 480 frame by ``service.outside_pixel``: negative when part of the zone lies
     outside the window a recording keeps, ``-inf`` when a point lies beyond the lens model's valid field."""
-    from physical_ai_server.workflow.autocal import service as _service   # noqa: PLC0415 — service imports this module
+    # lazily: service imports this module
+    from physical_ai_server.workflow.autocal import service as _service  # noqa: PLC0415
     spec = _sf.ARMS[kind]
     xy = zone_outline_f(spec)
     P = np.column_stack([xy[:, 0] + chain.BASE_AXIS_X[kind], xy[:, 1],

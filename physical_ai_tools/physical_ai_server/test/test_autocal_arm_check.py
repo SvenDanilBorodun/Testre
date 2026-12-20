@@ -343,31 +343,33 @@ def test_d5_freed_is_held_only_by_the_clip_s_seating_prior(solved):
 # 4277005e, before a handheld lens was held fixed (scratch/build-WP-15F/noprior_digest.py); RE-PINNED for 2.41.13
 # (BUILD-SPEC WP-T): the contract changed under the same solve — the start lens (LENS_NOMINAL f 1251, cx 979.5,
 # k1 -0.135), D2's fixture tags, and autocal_sim's lens population (the real U20CAM's, f ~ N(1251, 1.5 %)) — so the
-# quiet kit is another kit and its solution other numbers; the solve itself is unchanged (no line of ArmCheckModel or
-# lm moved). The sha256 of the solution and its 1σ (float64, in order) and the values (12 significant digits),
-# taken on the parent's stack (darwin arm64, NumPy 1.26.4; CI's Linux stack holds the values to rtol 1e-9). The bits
+# quiet kit is another kit and its solution other numbers; and the V1's once more for WP-R4: the simulator sees a tag
+# only 8 px inside the picture (autocal_sim.VISIBLE_BORDER_PX = tags.EDGE_MARGIN_PX, the product's intake), which
+# drops target tag 506 at AC08 (OMX unchanged). The solve itself is unchanged (no line of ArmCheckModel or lm
+# moved). The sha256 of the solution and its 1σ (float64, in order) and the values (12 significant digits), taken on
+# the parent's stack (darwin arm64, NumPy 1.26.4; CI's Linux stack holds the values to rtol 1e-9). The bits
 # are pinned on the stack they were taken on; float64 last bits are not portable across BLAS, SIMD and NumPy builds
 # (NumPy 2.4.6 on the same Mac lands 1.4e-9 away), so on any stack the values must hold to 1e-7 (one ulp in the
 # observations moves them by at most 2e-9).
 _PARENT_STACK = ('darwin', 'arm64', '1.26.4')
 _PARENT_NO_LENS = {
     'v1': (
-        '4165f05b61bb4aee5df7a1d4cf2445c5840fbe15740a247d8f6718778c470ef8',
+        'bc665ce1ce453ecee3448970fe2907f51e5ed9b4040c1f781c0a5f8a49121feb',
         np.array([
-            1263.83571699, 0.997360719472, 1031.884966, 551.707842516, -0.149548784992, 0.0103689739192,
-            1.66948362898, -2.40364983606, 0.397738454895, 0.0560953759846, 0.0628336048127, 0.587017816975, 0,
-            -0.000335759894728, 0.00335806926807, 0.0162345054107, 0, -0.00199277791195, 0, -0.0014793663357,
-            -0.0039670333345, 0.000676829495799, -0.00082571215132, -0.00402504934445, 0.000319566539095,
-            0.00412496573643, -7.80857203103e-05, 0.00022412553707, 0.000446241699141, -0.00225282643026,
-            -0.00195486091088, -0.000882648931729, 0.000166120133839, 0.0160935183943, 1.00284341053, 0.00045]),
+            1263.85908321, 0.997367335364, 1031.85617198, 551.708237188, -0.149541661216, 0.0103264278168,
+            1.66947709082, -2.40362093568, 0.397717598894, 0.0561085907993, 0.0628322755046, 0.587024205075, 0,
+            -0.000338406479455, 0.00334080264635, 0.016228288341, 0, -0.00201180985214, 0, -0.0014856166292,
+            -0.00397008157311, 0.000656452799684, -0.000806250393259, -0.00407746158201, 0.000285692878015,
+            0.00416426128931, -8.01601703027e-05, 0.000223574473554, 0.000446154459057, -0.00226968631866,
+            -0.00194907057716, -0.000883409482268, 0.000166676559416, 0.0160950542741, 1.00283267146, 0.00045]),
         np.array([
-            0.436208987327, 6.91008229792e-05, 0.306699825255, 0.267828169685, 0.000787307828886,
-            0.00144786578708, 0.00019586624945, 0.000298184225543, 0.00050502595215, 0.000150494907199,
-            0.000136743466927, 0.000135233116191, 0.000165608022903, 0.000239793920992, 0.00028874183611,
-            0.000169850465211, 9.37756631398e-05, 0.000196985575833, 0.000244091469027, 0.000269509958853,
-            0.000355681923561, 0.000326175303871, 0.000247306673376, 2.12759167823e-05, 8.64500359979e-06,
-            1.87724467585e-05, 0.000195970061415, 0.000163059796032, 3.04704964273e-05, 3.4636612803e-05,
-            0.000135074328866, 0.000202357279691])),
+            0.437637941203, 6.92947211663e-05, 0.307281555628, 0.268289996852, 0.000787567747072, 0.00144836961651,
+            0.000195918801858, 0.000298786608591, 0.000505395444654, 0.000150741662307, 0.000136964676288,
+            0.000135622919445, 0.000165639810029, 0.000239974892154, 0.000288902778136, 0.000170784332858,
+            9.38873552777e-05, 0.000197327902901, 0.000244993241938, 0.000269863017747, 0.000357092614395,
+            0.000329345245928, 0.000248882216817, 2.13271401167e-05, 8.65429184211e-06, 1.87742852653e-05,
+            0.000196467883426, 0.000163136069463, 3.05289498439e-05, 3.46383590074e-05, 0.000135093504568,
+            0.000202886850631])),
     'omx': (
         'cf78e0007a7e293578ebf09ffdb355a12c856d7f64a3ebdb5b785b0b1593474a',
         np.array([

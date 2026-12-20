@@ -1735,10 +1735,14 @@ jobs:
           if [[ -z "$base" ]]; then
             # No base to diff against (a new branch, a force push): build.
             build=true
-          elif git diff --name-only "$base" "$HEAD_SHA" | grep -Eq '^native/(firmware|protocol)/'; then
-            build=true
           else
-            build=false
+            # git's own answer, no pipe: exit 0 = nothing changed under the two folders, 1 = a change, anything
+            # else (git failed) = build. A `grep -q` behind a pipe made git die of SIGPIPE on a large diff,
+            # which `pipefail` read as "no change" (RVC-1). --no-renames: a file moved out of a folder is a
+            # deletion there; the pathspecs match whole directory names (native/firmwarex/ is not one).
+            rc=0
+            git diff --quiet --no-renames "$base" "$HEAD_SHA" -- native/firmware/ native/protocol/ || rc=$?
+            if [[ "$rc" -eq 0 ]]; then build=false; else build=true; fi
           fi
           echo "build=$build" >> "$GITHUB_OUTPUT"
           echo "build=$build (base: ${base:-none})"

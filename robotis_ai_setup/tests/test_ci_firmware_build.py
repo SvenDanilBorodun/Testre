@@ -14,8 +14,11 @@ with a throwaway key and the reproducibility, key and QEMU checks, gated on a ch
   for no permission of its own and carries no ``continue-on-error`` anywhere;
 - its ``decide`` step, run with bash against a real git history (``TheDecision``, as native-proof's ``changes``
   job is run), builds exactly when a pull request's merge base or a push's ``before`` shows a change under those
-  two folders, and builds whenever it has no base to diff against; the disk step, the build and the manifest are
-  gated on its answer, exactly;
+  two folders — however large the diff (a ``grep -q`` behind a pipe SIGPIPEd ``git diff`` under ``pipefail``
+  and read a firmware change as none, RVC-1), a file moved out of a folder or deleted from it included — and
+  builds whenever it has no base to diff against or git fails; its inputs are exactly the event's own SHAs, and
+  neither the job nor the step carries an ``if``; the disk step, the build and the manifest are gated on its
+  answer, exactly, and the build step is the one command, nothing after it (RVC-4);
 - the build is the bench variant with ``--scratch-key``, ``--check-repro``, ``--check-key`` and ``--qemu-vectors``,
   never ``--bench-key`` or a release key, and nothing in the job names a secret, a token or the signing script
   (owner Q-B3: the keys stay offline);
@@ -66,6 +69,24 @@ class TheFirmwareBuildJob(unittest.TestCase):
         for step in job['steps']:
             with self.subTest(step=step.get('name')):
                 self.assertNotIn('continue-on-error', step)
+
+    def test_the_job_and_its_decision_run_on_every_event(self):
+        job = _job()
+        self.assertNotIn('if', job, 'a job-level condition skips the decision itself')
+        (decide,) = [s for s in job['steps'] if s.get('id') == 'decide']
+        self.assertNotIn('if', decide)
+        self.assertEqual(decide['env'], {
+            'EVENT_NAME': '${{ github.event_name }}',
+            'HEAD_SHA': '${{ github.sha }}',
+            'BASE_SHA': '${{ github.event.pull_request.base.sha }}',
+            'BEFORE_SHA': '${{ github.event.before }}',
+        })
+
+    def test_the_build_step_is_the_one_command(self):
+        (build,) = [s for s in _job()['steps'] if 'build.sh' in s.get('run', '')]
+        self.assertEqual(build['run'].strip(), 'bash native/firmware/hat_a/build.sh --variant bench --scratch-key '
+                         '--check-repro --check-key --qemu-vectors')
+        self.assertNotIn('shell', build)
 
     def test_every_step_after_the_decision_is_gated_on_it_exactly(self):
         steps = _job()['steps']
@@ -161,6 +182,40 @@ class TheDecision(unittest.TestCase):
                      '.github/workflows/ci.yml', 'x/native/firmware/y.c'):
             with self.subTest(path=path):
                 self.assertEqual(self._pr({path: 'changed\n'}), 'build=false')
+
+    def test_a_large_pull_request_touching_the_firmware_builds_wherever_the_path_sorts(self):
+        """6000 other paths: the diff's text is far beyond a pipe's buffer (RVC-1: from about 900 paths a
+        firmware change read as none), the firmware path first in sorted order, then last."""
+        many = {'zz/f%04d.txt' % i: '%d\n' % i for i in range(6000)}
+        self.assertEqual(self._pr({**many, 'native/firmware/hat_a/main.c': 'big\n'}), 'build=true')
+        early = {'aa/f%04d.txt' % i: '%d\n' % i for i in range(6000)}
+        self.assertEqual(self._pr({**early, 'native/protocol/vectors/z.json': 'big\n'}), 'build=true')
+        self.assertEqual(self._pr({**early, 'docs/x.md': 'big\n'}), 'build=false')
+
+    def test_a_file_moved_out_of_or_deleted_from_the_folders_builds(self):
+        moved = self._commit({'native/protocol/vectors/m.json': '{"vector": 1}\n' * 20}, parent=self.base)
+        (self.repo / 'native' / 'tests').mkdir(parents=True, exist_ok=True)
+        self._git('mv', 'native/protocol/vectors/m.json', 'native/tests/m.json')
+        self._git('commit', '-q', '-m', 'move')
+        self.assertEqual(self._decide('pull_request', self._git('rev-parse', 'HEAD'), base_sha=moved), 'build=true')
+        self._git('checkout', '-q', '--detach', self.base)
+        self._git('rm', '-q', 'native/firmware/hat_a/main.c')
+        self._git('commit', '-q', '-m', 'delete')
+        self.assertEqual(self._decide('pull_request', self._git('rev-parse', 'HEAD'), base_sha=self.base),
+                         'build=true')
+
+    def test_a_git_failure_builds(self):
+        """A diff git cannot answer (a corrupt object, a missing tree) must not read as no change."""
+        head = self._commit({'docs/x.md': 'doc\n'}, parent=self.base)
+        tree = self._git('rev-parse', head + '^{tree}')
+        obj = self.repo / '.git' / 'objects' / tree[:2] / tree[2:]
+        saved = obj.read_bytes()
+        obj.chmod(0o644)
+        obj.write_bytes(b'broken')
+        try:
+            self.assertEqual(self._decide('push', head, before=self.base), 'build=true')
+        finally:
+            obj.write_bytes(saved)
 
     def test_a_pull_request_is_judged_by_its_merge_base_not_by_main_moving_on(self):
         branch = self._commit({'docs/x.md': 'doc\n'}, parent=self.base)

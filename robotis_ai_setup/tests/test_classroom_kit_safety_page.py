@@ -5,19 +5,32 @@
 """The classroom safety rules: in the teacher's kit guide, linked from the tower guide, and printed as
 the poster at every robot station.
 
-The arm's motors can pinch a finger, the V1's servos hold their last goal energised, the arm moves on
-its own (activation, the arm check, the glide after „Arm festsetzen“), and freeing it or a stop takes
-the torque off so it falls (E2E-13, VP-7). Before a kit reaches students the teacher reads the rules in
-`tools/classroom_kit_README.md`, section „Sicherheit im Unterricht“, and `docs/TURM-KIT-AUFBAU.md`
-links there. The subsection „Sicherheit an der Roboterstation“ is the one-page poster
-`classroom_kit/sicherheit_im_unterricht.pdf` (owner, 2026-12-20), rendered from that text by
-`tools/generate_safety_page.py`: the committed PDF is the generator's output for today's guide, so an
-edit of the rules without a new print fails here. Every label the poster quotes („…“) is a string the
-app or the Windows window really shows (VP-10: never a button name nobody checked). The section is
-German with real umlauts (Rule §1): `german-strings-lint`'s transliteration stems, read from the lint
-itself, find nothing in it.
+The arm's motors can pinch a finger, the follower copies the leader from „Roboter aktivieren“ on, the
+arm moves on its own (the arm check, the glide after „Arm festsetzen“), and everything that stops or
+restarts the robot environment takes the torque off so the arm falls (E2E-13, VP-7, RVR-1, RVR-2,
+RVP-4). Before a kit reaches students the teacher reads the rules in `tools/classroom_kit_README.md`,
+section „Sicherheit im Unterricht“, and `docs/TURM-KIT-AUFBAU.md` links there. The subsection
+„Sicherheit an der Roboterstation“ is the poster `classroom_kit/sicherheit_im_unterricht.pdf`: A3,
+printed and laminated by the print shop, one per station (OQ-A), rendered from that text by
+`tools/generate_safety_page.py` with its fonts embedded. This holds:
+
+- the guide carries every rule (RULES) and lists the poster with the print-shop files;
+- every label the poster quotes („…“) sits at the control the poster means (LABEL_ANCHORS: the file
+  and the construct; a rename of the control, or a label without an anchor, fails; RVP-5);
+- every code path that stops, removes or recreates the arm container — the Windows window
+  (`gui_app.py`), the Orange Pi agent (`agent.py`) and the React routes to the agent — is named on
+  the poster (TORQUE_OFF_CALLERS, TORQUE_OFF_ROUTES; a new such path without a poster line fails);
+- the committed PDF is the generator's output for today's guide (everything but the zlib bytes),
+  one A3 page, both fonts embedded whole, the heads legible from 1.5 m and the text on an A4
+  replacement (RVP-6); the same input gives the same bytes;
+- the two embedded faces are the ones derived from the teacher web's own OFL font;
+- the section is German with real umlauts (Rule §1): `german-strings-lint`'s transliteration stems,
+  read from the lint itself, find nothing in it.
 """
+import ast
+import hashlib
 import importlib.util
+import math
 import re
 import tempfile
 import unittest
@@ -29,34 +42,161 @@ KIT = REPO / 'tools' / 'classroom_kit_README.md'
 TOWER = REPO / 'docs' / 'TURM-KIT-AUFBAU.md'
 POSTER = REPO / 'classroom_kit' / 'sicherheit_im_unterricht.pdf'
 GENERATOR = REPO / 'tools' / 'generate_safety_page.py'
+FONTS_DIR = REPO / 'tools' / 'fonts'
+APP = REPO / 'physical_ai_tools' / 'physical_ai_manager' / 'src'
+GUI = REPO / 'robotis_ai_setup' / 'gui' / 'app'
+PI = REPO / 'robotis_ai_setup' / 'pi_agent'
 HEADING = '## Sicherheit im Unterricht'
 POSTER_HEADING = '### Sicherheit an der Roboterstation'
 ANCHOR = 'classroom_kit_README.md#sicherheit-im-unterricht'
-# What each rule of the poster must name (E2E-13, the spec's P14a list, VP-7).
+# What the poster must say (E2E-13, the spec's P14a list, VP-7, RVR-1, RVR-2, RVP-4).
 RULES = (
-    'Bereich frei',              # nothing in the arm's reach before a start
-    'Hände und Gesicht',         # out of reach while the arm can move
-    'Programm',                  # Roboter Studio runs a program
-    'abgespielt',                # a replay
-    'In der Cloud',              # Cloud-Inferenz drives the arm
-    'Roboter aktivieren',        # the arm moves on its own: the activation glide ...
-    'Arm-Check',                 # ... the arm check ...
-    'Arm festsetzen',            # ... and the glide home after re-locking
-    'Vormachen',                 # hand-guided teaching frees the arm ...
-    'Arm frei',                  # ... („Arm frei", key F) ...
-    'keine Kraft und fällt',     # ... and a freed arm falls
-    'Netzteil',                  # the 12 V supply within the teacher's reach
-    'Stoppen',                   # the stop takes the torque off ...
-    'Der Arm fällt',             # ... and the arm falls
-    'beschädigter Arm',          # a damaged arm is not used
-    'nie allein',                # a powered arm is never left alone
-    'Haare',                     # long hair tied back
-    'erwachsene Person',         # one adult per station at the first runs
+    'Bereich frei',                          # nothing in the arm's reach before a start
+    'Hände und Gesicht',                     # out of reach while the arm can move:
+    'Programm',                              # Roboter Studio runs a program
+    'abgespielt',                            # a replay
+    'Tippbetrieb',                           # the jog buttons under „Steuern"
+    'In der Cloud',                          # Cloud-Inferenz drives the arm
+    'Roboter aktivieren',                    # the activation glide ...
+    'folgt ab dann jeder Bewegung des Leader-Arms, auch ohne Aufnahme',   # ... then teleop, on every page
+    'Arm-Check',                             # the arm moves on its own in the arm check ...
+    'Arm festsetzen',                        # ... and the glide home after re-locking
+    'Vormachen',                             # hand-guided teaching frees the arm ...
+    'Arm frei',                              # ... („Arm frei", key F) ...
+    'keine Kraft und fällt',                 # ... and a freed arm falls
+    'stoppt oder neu startet, schaltet die Motoren ab: Der Arm fällt',    # the principle (RVR-1)
+    'Leader abschalten (Roboter Studio)',    # the buttons it covers
+    'Leader verbinden',
+    'Arme scannen',
+    'Arm scannen',
+    'Jetzt aktualisieren',
+    'Daten zurücksetzen',
+    'Schließen oder erneute Öffnen des EduBotics-Fensters',
+    'von selbst stoppt',
+    'Netzteil',                              # the 12 V supply within everybody's reach
+    'Verletzung',                            # after an injury or an unexpected movement
+    'unerwarteter Bewegung',
+    'Erste Hilfe',
+    'beschädigter Arm',                      # a damaged arm is not used
+    'nie allein',                            # a powered arm is never left alone
+    'Haare',                                 # long hair tied back
+    'erwachsene Person',                     # one adult per station at the first runs
 )
-# Where a label the poster quotes must exist as a whole string: the app's sources (tests excluded)
-# and the Windows window.
-LABEL_SOURCES = (REPO / 'physical_ai_tools' / 'physical_ai_manager' / 'src',
-                 REPO / 'robotis_ai_setup' / 'gui' / 'app' / 'gui_app.py')
+# Each label the poster quotes and the control(s) it names: the file and a pattern of the construct
+# itself, so a rename of THAT control fails, not only a rename of every string with that text (RVP-5).
+LABEL_ANCHORS = {
+    'Steuern': [(APP / 'components/Workshop/blocks/messages_de.js', r"\bDOCK_TAB_CONTROL: 'Steuern',")],
+    'In der Cloud': [(APP / 'components/CloudInference/cloudCopy.js', r"target: \{ cloud: 'In der Cloud' \}")],
+    'Roboter aktivieren': [(APP / 'components/Home/ActivationCard.jsx', r"\bconst TITLE = 'Roboter aktivieren';")],
+    'Arm-Check': [],  # quoted nowhere: the calibration's own word, held by RULES only
+    'Arm festsetzen': [(APP / 'components/Workshop/blocks/messages_de.js', r"\bTEACH_KEY_LOCK: 'Arm festsetzen',"),
+                       (APP / 'components/Workshop/JogPanel.jsx',
+                        r"onClick=\{\(\) => toggleHandGuide\(false\)\}[^<]*>\s*Arm festsetzen\s*</button>")],
+    'Arm frei': [(APP / 'components/Workshop/blocks/messages_de.js', r"\bTEACH_KEY_FREE: 'Arm frei',")],
+    'Arm freischalten': [(APP / 'components/Workshop/JogPanel.jsx', r">\s*Arm freischalten\s*</button>")],
+    'Stoppen': [(GUI / 'gui_app.py', r'self\.btn_stop = ttk\.Button\(\s*btn_frame, text="Stoppen",'),
+                (APP / 'pages/SystemPage.js', r"\{stoppingEnv \? 'Wird gestoppt …' : 'Stoppen'\}")],
+    'System': [(APP / 'StudentApp.js', r"\{ key: PageType\.SYSTEM, label: 'System',")],
+    'Leader abschalten (Roboter Studio)': [(APP / 'components/Workshop/LeaderToggle.jsx',
+                                            r"onClick=\{\(\) => doToggle\(true\)\}[^<]*>\s*"
+                                            r"Leader abschalten \(Roboter Studio\)\s*</button>")],
+    'Leader verbinden': [(APP / 'components/Workshop/LeaderToggle.jsx',
+                          r"onClick=\{\(\) => setShowReconnect\(true\)\}[^<]*>\s*Leader verbinden\s*</button>")],
+    'Arme scannen': [(GUI / 'gui_app.py',
+                      r'leader_row, text="Arme scannen", command=self\._scan_arms_after_tower_check'),
+                     (APP / 'pages/SystemPage.js', r"\(scanRequiresLeader \? 'Arme scannen' : 'Arm scannen'\)")],
+    'Arm scannen': [(GUI / 'gui_app.py',
+                     r'follower_row, text="Arm scannen", command=self\._scan_arms_after_tower_check'),
+                    (APP / 'pages/SystemPage.js', r"\(scanRequiresLeader \? 'Arme scannen' : 'Arm scannen'\)")],
+    'Jetzt aktualisieren': [(APP / 'pages/SystemPage.js',
+                             r"onClick=\{handleUpdate\}[^>]*>\s*\{updating \? 'Aktualisierung läuft …' : "
+                             r"'Jetzt aktualisieren'\}"),
+                            (APP / 'components/PiUpdateGate.jsx', r"\? 'Erneut versuchen'\s*: 'Jetzt aktualisieren';")],
+    'Daten zurücksetzen': [(APP / 'pages/SystemPage.js',
+                            r"onClick=\{\(\) => setResetStep\(1\)\}>\s*<Icon name=\"trash\" size=\{16\} />\s*"
+                            r"Daten zurücksetzen\s*</Btn>")],
+}
+# Every docker_manager function that stops, removes or recreates containers (a compose `down`,
+# `stop`, `rm` or `up --force-recreate`, or a call of one of these), and whether it takes the ARM
+# container (`open_manipulator`, whose entrypoint turns the follower's torque off on SIGTERM) down.
+# The scan below finds them; a function it finds that is not classified here fails.
+CONTAINER_FUNCTIONS = {
+    GUI / 'docker_manager.py': {
+        'start_containers': 'arm',
+        'restart_open_manipulator': 'arm',
+        'stop_containers': 'arm',
+        'ensure_environment_stopped': 'arm',
+        'factory_reset': 'arm',
+        'start_cloud_only': 'the manager alone',
+        'stop_cloud_only': 'the manager alone',
+        '_pull_fallback_and_retag': 'an image tag, no container',
+        '_pull_image_with_fallback': 'an image tag, no container',
+        '_compose_pull': 'an image tag, no container',
+        'prune_superseded_tags': 'image tags, no container',
+        'check_for_updates': 'image tags, no container',
+        'pull_images': 'image tags, no container',
+    },
+    PI / 'docker_manager.py': {
+        '_compose_up': 'arm',
+        'start_robot_tier': 'arm',
+        'stop_robot_tier': 'arm',
+        'ensure_environment_stopped': 'arm',
+        'restart_open_manipulator': 'arm',
+        'set_leader_mode': 'arm',
+        'factory_reset': 'arm',
+        'start_cloud_only': 'the manager alone',
+        'start_manager': 'the manager alone',
+        'prune_superseded_tags': 'image tags, no container',
+        'check_for_updates': 'image tags, no container',
+        'pull_images': 'image tags, no container',
+    },
+}
+# Every function of the window and the agent that calls an 'arm' function above, and the poster's
+# words for it, or why it never meets an energised arm.
+NOT_WHILE_RUNNING = None
+TORQUE_OFF_CALLERS = {
+    GUI / 'gui_app.py': {
+        '_stop_environment._do_stop': '„Stoppen“ (im EduBotics-Fenster',
+        '_on_close': 'Schließen oder erneute Öffnen des EduBotics-Fensters',
+        # The start-up check stops an environment an earlier window left running (a crash).
+        '_run_prerequisite_checks_body': 'Schließen oder erneute Öffnen des EduBotics-Fensters',
+        '_scan_arms._do_scan': '„Arme scannen“ und „Arm scannen“',
+        '_rs_set_leader_mode': '„Leader abschalten (Roboter Studio)“ und „Leader verbinden“',
+        # „Umgebung starten" and „Daten zurücksetzen" are disabled while the environment runs
+        # (`_update_start_button`: `if not self._prerequisites_done or self.running`).
+        '_start_environment._do_start': NOT_WHILE_RUNNING,
+        '_factory_reset._do_reset': NOT_WHILE_RUNNING,
+    },
+    PI / 'agent.py': {
+        'handle_environment_stop': '„Stoppen“ (im EduBotics-Fenster, auf dem Orange Pi unter „System“)',
+        'handle_scan_arms': '„Arme scannen“ und „Arm scannen“',
+        'handle_rs_set_mode': '„Leader abschalten (Roboter Studio)“ und „Leader verbinden“',
+        '_run_update_job': '„Jetzt aktualisieren“',
+        'handle_factory_reset': '„Daten zurücksetzen“ auf dem Orange Pi',
+        # The login guard stops the robot tier by itself when the web page checks no login.
+        '_login_guard_tick': 'eine Umgebung, die von selbst stoppt',
+        # „Umgebung starten" is disabled on the System tab while the robot tier runs.
+        'handle_environment_start': NOT_WHILE_RUNNING,
+    },
+}
+# The agent's routes whose handler takes the arm down, as the page reaches them, and their label.
+TORQUE_OFF_ROUTES = {
+    '/environment/stop': 'Stoppen',
+    '/scan-arms': 'Arm scannen',
+    '/roboter-studio/leader-disable': 'Leader abschalten (Roboter Studio)',
+    '/roboter-studio/leader-enable': 'Leader verbinden',
+    '/update': 'Jetzt aktualisieren',
+    '/factory-reset': 'Daten zurücksetzen',
+    '/environment/start': NOT_WHILE_RUNNING,
+}
+# The poster's faces: derived by tools/fonts/derive_inter_tight.py from the teacher web's own OFL font.
+FONT_SOURCE = (REPO / 'physical_ai_tools' / 'physical_ai_manager' / 'public' / 'fonts'
+               / 'inter-tight-latin-wght-normal.woff2',
+               '98a96c159ff5f98901c47019fa8c5a1432896ed153b94c8257b884ae7a0e3507')
+FONT_FACES = {
+    'InterTight-Regular.ttf': '6f32bf7cd70bd34ac1e476707b3da6aaaca5c096db64dc0329da6e2e1c2a057b',
+    'InterTight-Bold.ttf': '4bc50e8d8274f9d5aca0f54e5fe8d0c24f69c07eaac94567072cbac2adcff6be',
+}
 
 try:  # the generator draws with generate_scene_mat's raster (numpy, and cv2 for the mats)
     import cv2  # noqa: F401
@@ -91,13 +231,8 @@ def _flat(text):
     return re.sub(r'\s+', ' ', text)
 
 
-def _label_texts():
-    out = []
-    for src in LABEL_SOURCES:
-        files = [src] if src.is_file() else [p for p in src.rglob('*') if p.suffix in ('.js', '.jsx')
-                                             and '__tests__' not in p.parts]
-        out.extend(p.read_text(encoding='utf-8') for p in files)
-    return out
+def _poster_text():
+    return _flat(_poster_section(KIT.read_text(encoding='utf-8'))).replace('**', '')
 
 
 def _generator():
@@ -107,16 +242,69 @@ def _generator():
     return module
 
 
-def _pdf_parts(path):
-    """The page box, the uncompressed content stream and the raster's pixels of a kit-tools PDF
-    (``generate_scene_mat.write_pdf``): what the page shows, independent of the zlib that packed it."""
+def _pdf_objects(path):
+    """Every object of a kit-tools PDF (``generate_scene_mat.write_pdf``) as ``{number: (dictionary,
+    stream)}``: a stream decompressed and its ``/Length`` left out, so two PDFs compare by what they
+    hold, independent of the zlib that packed them."""
     data = Path(path).read_bytes()
+    out = {}
+    for m in re.finditer(rb'(?m)^(\d+) 0 obj\n', data):
+        end = data.index(b'\nendobj\n', m.end())
+        body = data[m.end():end]
+        dictionary, stream = body, b''
+        s = body.find(b'\nstream\n')
+        if s >= 0:
+            dictionary = body[:s]
+            length = int(re.search(rb'/Length (\d+)', dictionary).group(1))
+            stream = body[s + len(b'\nstream\n'):s + len(b'\nstream\n') + length]
+            if b'/FlateDecode' in dictionary:
+                stream = zlib.decompress(stream)
+        out[int(m.group(1))] = (re.sub(rb'/Length \d+', b'', dictionary), stream)
+    return out
 
-    def stream(number):
-        m = re.search(rb'\n%d 0 obj\n<<.*?/Length (\d+) >>\nstream\n' % number, data, re.S)
-        return data[m.end():m.end() + int(m.group(1))]
-    media = re.search(rb'/MediaBox \[([^\]]+)\]', data).group(1)
-    return media, stream(4), zlib.decompress(stream(5))
+
+def _container_functions(path):
+    """The module's top-level functions that run a compose ``down``/``stop``/``rm``/``--force-recreate``
+    (a string constant of theirs), and every one that calls such a function, to a fixed point."""
+    tree = ast.parse(path.read_text(encoding='utf-8'))
+    funcs = {n.name: n for n in tree.body if isinstance(n, ast.FunctionDef)}
+    words = {'down', 'stop', 'rm', '--force-recreate'}
+    found = {name for name, fn in funcs.items()
+             if words & {c.value for c in ast.walk(fn) if isinstance(c, ast.Constant) and isinstance(c.value, str)}}
+    calls = {name: {c.func.id for c in ast.walk(fn) if isinstance(c, ast.Call) and isinstance(c.func, ast.Name)}
+             for name, fn in funcs.items()}
+    while True:
+        more = {name for name, called in calls.items() if name not in found and called & found}
+        if not more:
+            return found
+        found |= more
+
+
+def _callers(path, targets):
+    """The qualified names (``outer.inner``, classes left out) of the innermost functions that call
+    ``docker_manager.<t>(…)`` for a t in ``targets``."""
+    found = set()
+
+    class Visitor(ast.NodeVisitor):
+        def __init__(self):
+            self.stack = []
+
+        def visit_FunctionDef(self, node):
+            self.stack.append(node.name)
+            self.generic_visit(node)
+            self.stack.pop()
+
+        visit_AsyncFunctionDef = visit_FunctionDef
+
+        def visit_Call(self, node):
+            f = node.func
+            if (isinstance(f, ast.Attribute) and isinstance(f.value, ast.Name) and f.value.id == 'docker_manager'
+                    and f.attr in targets and self.stack):
+                found.add('.'.join(self.stack))
+            self.generic_visit(node)
+
+    Visitor().visit(ast.parse(path.read_text(encoding='utf-8')))
+    return found
 
 
 class TheSafetyPage(unittest.TestCase):
@@ -125,29 +313,42 @@ class TheSafetyPage(unittest.TestCase):
         self.assertIn('\n%s\n' % HEADING, text)
         section = _section(text)
         self.assertIn('\n%s\n' % POSTER_HEADING, section)
-        poster = _flat(_poster_section(text))
+        poster = _poster_text()
         for rule in RULES:
             with self.subTest(rule=rule):
                 self.assertIn(rule, poster)
         self.assertIn('privat', section, 'how a student makes an uploaded dataset private')
 
-    def test_every_label_the_poster_quotes_is_a_string_the_robot_ui_shows(self):
-        labels = re.findall(r'„([^“]+)“', _flat(_poster_section(KIT.read_text(encoding='utf-8'))))
-        self.assertGreaterEqual(len(labels), 6)
-        sources = _label_texts()
-        for label in sorted(set(labels)):
-            with self.subTest(label=label):
-                whole = re.compile(r'[\'"`>]\s*%s\s*[\'"`<]' % re.escape(label))
-                self.assertTrue(any(whole.search(s) for s in sources),
-                                'no app or window string is exactly „%s“' % label)
+    def test_every_rule_starts_with_its_head(self):
+        rules = [line for line in _poster_section(KIT.read_text(encoding='utf-8')).split('\n') if line.startswith('- ')]
+        self.assertGreaterEqual(len(rules), 12)
+        for rule in rules:
+            with self.subTest(rule=rule[:40]):
+                self.assertTrue(rule.startswith('- **'), 'a rule starts with its bold head')
 
-    def test_the_guide_points_to_the_poster_and_lists_it_in_the_kit(self):
+    def test_every_quoted_label_sits_at_the_control_it_names(self):
+        labels = set(re.findall(r'„([^“]+)“', _poster_text()))
+        self.assertEqual(sorted(labels - set(LABEL_ANCHORS)), [], 'a quoted label without an anchor')
+        for label, anchors in sorted(LABEL_ANCHORS.items()):
+            with self.subTest(label=label):
+                self.assertIn(label, _poster_text())
+                if not anchors:
+                    self.assertNotIn(label, labels, '„%s“ is quoted: give it an anchor' % label)
+                for path, pattern in anchors:
+                    self.assertRegex(path.read_text(encoding='utf-8'), pattern,
+                                     '„%s“ is no longer at its control in %s' % (label, path.name))
+
+    def test_the_guide_points_to_the_poster_and_lists_it_with_the_print_shop_files(self):
         text = KIT.read_text(encoding='utf-8')
         self.assertIn('`classroom_kit/sicherheit_im_unterricht.pdf`', _section(text))
         self.assertIn('`python3 tools/generate_safety_page.py`', _section(text))
         contents = text[text.index('## Inhalt des Kits'):text.index(HEADING)]
-        self.assertIn('`classroom_kit/sicherheit_im_unterricht.pdf`', contents)
-        self.assertIn('pro Station', contents)
+        row = [line for line in contents.split('\n') if 'sicherheit_im_unterricht.pdf' in line]
+        self.assertEqual(len(row), 1)
+        self.assertIn('fertig geliefert, laminiert, 1 pro Station', row[0])
+        shop = text[text.index('## Turm-Kit: Druckdateien'):]
+        self.assertIn('| `sicherheit_im_unterricht.pdf` |', shop)
+        self.assertIn('Bestelltext für die Druckerei – Aushang', shop)
 
     def test_it_comes_before_the_class_starts(self):
         text = KIT.read_text(encoding='utf-8')
@@ -163,6 +364,52 @@ class TheSafetyPage(unittest.TestCase):
         self.assertRegex(section, '[äöüß]')
 
 
+class EveryWayTheArmFallsIsOnThePoster(unittest.TestCase):
+    """RVR-1: a stop or a recreate of the arm container takes the follower's torque off
+    (`entrypoint_omx.sh`'s cleanup on SIGTERM) and the arm falls. Every path to one, in the window,
+    the agent and the page, is named on the poster; a new path fails until it is."""
+
+    def test_every_container_function_is_classified(self):
+        for path, table in CONTAINER_FUNCTIONS.items():
+            with self.subTest(module=str(path.relative_to(REPO))):
+                self.assertEqual(sorted(_container_functions(path)), sorted(table),
+                                 'classify each function that stops, removes or recreates containers')
+
+    def test_every_caller_that_takes_the_arm_down_is_on_the_poster(self):
+        poster = _poster_text()
+        for path, table in TORQUE_OFF_CALLERS.items():
+            dm = GUI / 'docker_manager.py' if path.parent == GUI else PI / 'docker_manager.py'
+            arm = {name for name, kind in CONTAINER_FUNCTIONS[dm].items() if kind == 'arm'}
+            with self.subTest(module=path.name):
+                self.assertEqual(sorted(_callers(path, arm)), sorted(table),
+                                 'a new way the arm container stops: name it on the poster and here')
+            for caller, words in table.items():
+                if words is NOT_WHILE_RUNNING:
+                    continue
+                with self.subTest(caller=caller):
+                    self.assertIn(words, poster)
+
+    def test_every_route_the_page_takes_to_such_a_caller_is_on_the_poster(self):
+        router = PI.joinpath('agent.py').read_text(encoding='utf-8')
+        routes = dict(re.findall(r'path == "(/[^"]+)":\n\s*self\._send_json\(\*app\.(\w+)\(', router))
+        callers = TORQUE_OFF_CALLERS[PI / 'agent.py']
+        methods = {n.name: n for n in ast.walk(ast.parse(router)) if isinstance(n, ast.FunctionDef)}
+
+        def reaches(handler):
+            """The handler is such a caller, or names one (a job it starts on a thread)."""
+            names = {n.attr for n in ast.walk(methods[handler]) if isinstance(n, ast.Attribute)}
+            return handler in callers or bool(names & set(callers))
+        arm_routes = {route for route, handler in routes.items() if reaches(handler)}
+        self.assertEqual(sorted(arm_routes), sorted(TORQUE_OFF_ROUTES))
+        app = [p.read_text(encoding='utf-8') for p in APP.rglob('*')
+               if p.suffix in ('.js', '.jsx') and '__tests__' not in p.parts]
+        for route, label in TORQUE_OFF_ROUTES.items():
+            with self.subTest(route=route):
+                self.assertTrue(any("'%s'" % route in text for text in app), 'no page reaches %s' % route)
+                if label is not NOT_WHILE_RUNNING:
+                    self.assertIn('„%s“' % label, _poster_text())
+
+
 @unittest.skipUnless(_HAVE_DRAWING, 'numpy / cv2 not available (the kit tools draw with them)')
 class ThePoster(unittest.TestCase):
     @classmethod
@@ -172,30 +419,89 @@ class ThePoster(unittest.TestCase):
     def test_the_kit_file_is_the_generators_output_for_todays_guide(self):
         with tempfile.TemporaryDirectory() as tmp:
             fresh = self.gen.write_poster(Path(tmp) / 'poster.pdf')
-            self.assertEqual(_pdf_parts(POSTER), _pdf_parts(fresh),
+            self.assertEqual(_pdf_objects(POSTER), _pdf_objects(fresh),
                              'the rules changed: run python3 tools/generate_safety_page.py')
 
-    def test_it_is_one_a4_page_carrying_every_word_of_the_rules(self):
-        media, content, _ = _pdf_parts(POSTER)
-        self.assertEqual([round(float(x) * 25.4 / 72.0, 2) for x in media.split()], [0.0, 0.0, 210.0, 297.0])
-        self.assertEqual(Path(POSTER).read_bytes().count(b'/Type /Page '), 1)
+    def test_the_same_guide_gives_the_same_bytes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            one = self.gen.write_poster(Path(tmp) / 'one.pdf').read_bytes()
+            two = self.gen.write_poster(Path(tmp) / 'two.pdf').read_bytes()
+        self.assertEqual(one, two)
+        self.assertNotIn(b'/CreationDate', one)
+
+    def test_it_is_one_a3_page_carrying_every_word_of_the_rules(self):
+        data = Path(POSTER).read_bytes()
+        media = re.search(rb'/MediaBox \[([^\]]+)\]', data).group(1)
+        self.assertEqual([round(float(x) * 25.4 / 72.0, 2) for x in media.split()], [0.0, 0.0, 297.0, 420.0])
+        self.assertEqual(data.count(b'/Type /Page '), 1)
         texts, _ = self.gen.layout(KIT.read_text(encoding='utf-8'))
         printed = ''.join(t.text for t in texts).replace(' ', '')
         body = _poster_section(KIT.read_text(encoding='utf-8'))[len('### '):].replace('**', '')
         want = re.sub(r'\s+', '', re.sub(r'^- ', '', body, flags=re.M))
         self.assertTrue(printed.startswith(want), 'the poster prints the subsection, word for word')
-        self.assertIn(b'BT /F2', content)
+
+    def test_both_fonts_are_embedded_whole(self):
+        objects = _pdf_objects(POSTER)
+        fonts = [d for d, _s in objects.values() if b'/Type /Font ' in d]
+        self.assertEqual(len(fonts), 2)
+        for d in fonts:
+            self.assertIn(b'/Subtype /TrueType', d)
+        self.assertNotIn(b'Helvetica', b''.join(d for d, _s in objects.values()))
+        files = [s for d, s in objects.values() if b'/Length1 ' in d]
+        self.assertEqual(sorted(hashlib.sha256(s).hexdigest() for s in files), sorted(FONT_FACES.values()))
+        content = objects[4][1]
+        self.assertIn(b'BT /F1 ', content)
+        self.assertIn(b'BT /F2 ', content)
+
+    def test_the_heads_read_from_1_5_m_and_the_text_on_an_a4_replacement(self):
+        """x-height ≥ 0.2° of visual angle (the critical print size of normal reading)."""
+        bold, regular = self.gen.FONTS[1], self.gen.FONTS[0]
+        head = bold.x_height * self.gen.HEAD_MM / bold.units
+        text_a4 = regular.x_height * self.gen.BODY_MM / regular.units * 210.0 / 297.0
+        self.assertGreaterEqual(head, 1500.0 * math.tan(math.radians(0.2)))
+        self.assertGreaterEqual(text_a4, 500.0 * math.tan(math.radians(0.2)))
+        texts, _ = self.gen.layout(KIT.read_text(encoding='utf-8'))
+        heads = [t for t in texts if t.size_mm == self.gen.HEAD_MM]
+        self.assertTrue(heads and all(t.bold for t in heads))
+        rules = [line for line in _poster_section(KIT.read_text(encoding='utf-8')).split('\n') if line.startswith('- ')]
+        self.assertGreaterEqual(len({t.v for t in heads}), len(rules), 'every rule has its head at head size')
+        self.assertEqual({t.size_mm for t in texts if not t.bold} - {self.gen.FOOTER_MM}, {self.gen.BODY_MM})
+
+    def test_a_size_below_its_legibility_bar_is_refused(self):
+        guide = KIT.read_text(encoding='utf-8')
+        for name, size in (('HEAD_MM', 9.5), ('BODY_MM', 4.4)):
+            with self.subTest(constant=name):
+                old = getattr(self.gen, name)
+                setattr(self.gen, name, size)
+                try:
+                    with self.assertRaisesRegex(ValueError, 'not legible'):
+                        self.gen.layout(guide)
+                finally:
+                    setattr(self.gen, name, old)
 
     def test_what_does_not_fit_one_page_or_print_plainly_is_refused(self):
         guide = KIT.read_text(encoding='utf-8')
         poster = _poster_section(guide)
-        bullets = poster[poster.index('\n- '):].rstrip('\n')
-        with self.assertRaisesRegex(ValueError, 'do not fit one A4 page'):
-            self.gen.layout(guide.replace(poster, poster.rstrip('\n') + '\n' + bullets + '\n'))
-        for bad in ('- Siehe [die Anleitung](x).', '- Starte `ros2`.', '- eins\n  - zwei'):
+        rules = poster[poster.index('\n- '):].rstrip('\n')
+        with self.assertRaisesRegex(ValueError, 'do not fit one A3 page'):
+            self.gen.layout(guide.replace(poster, poster.rstrip('\n') + '\n' + rules + '\n'))
+        for bad in ('- **Kopf:** Siehe [die Anleitung](x).', '- **Kopf:** Starte `ros2`.',
+                    '- **Kopf:** eins\n  - zwei', '- Eine Regel ohne Kopf.'):
             with self.subTest(bad=bad):
                 with self.assertRaises(ValueError):
                     self.gen.layout(guide.replace(poster, poster.rstrip('\n') + '\n' + bad + '\n'))
+
+
+class TheFonts(unittest.TestCase):
+    def test_the_faces_are_the_ones_derived_from_the_teacher_webs_font(self):
+        source, digest = FONT_SOURCE
+        self.assertEqual(hashlib.sha256(source.read_bytes()).hexdigest(), digest,
+                         'the source font changed: run tools/fonts/derive_inter_tight.py and re-pin')
+        for name, want in FONT_FACES.items():
+            with self.subTest(face=name):
+                self.assertEqual(hashlib.sha256((FONTS_DIR / name).read_bytes()).hexdigest(), want)
+        self.assertEqual(sorted(p.name for p in FONTS_DIR.glob('*.ttf')), sorted(FONT_FACES))
+        self.assertTrue((FONTS_DIR / 'OFL-InterTight.txt').is_file())
 
 
 if __name__ == '__main__':

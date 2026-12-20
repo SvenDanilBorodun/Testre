@@ -417,6 +417,16 @@ class TheMatsAsPrinted(unittest.TestCase):
             with self.subTest(arm=arm):
                 self.assertEqual(self.mat.layout_conflicts(self.mat.mat_layout(arm)), [])
 
+    def test_a_card_on_the_zone_is_a_conflict(self):
+        """2.41.13 (P9): a tag's card keeps _CLEAR_MM (2 mm) from the printed zone. The V1's 404 at r 0.365 m (the
+        spec's first proposal) reaches into the zone with its card's corner, so the contract put it at r 0.371."""
+        import dataclasses
+        layout = self.mat.mat_layout('v1')
+        moved = dict(layout.tags)
+        moved[404] = (316.1, -182.5)                     # r 0.365 m on 404's azimuth (-30 deg)
+        bad = dataclasses.replace(layout, tags=moved)
+        self.assertEqual(self.mat.layout_conflicts(bad), ['the card of tag 404 touches the zone'])
+
     def test_the_cut_on_the_pdf_raster(self):
         """The zone probes on the 100-dpi PDF itself (0.5 deg is at least 3.8 px there)."""
         for arm in ('omx', 'v1'):

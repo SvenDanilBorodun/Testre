@@ -35,11 +35,13 @@ _FIXTURE_DIR = (_REPO / 'physical_ai_tools' / 'physical_ai_manager' / 'src' / 'c
                 / 'Workshop' / 'fixture')
 
 # Revision 7 (BUILD-SPEC-2.41.13 WP-K, release 2.41.13): D2's fixture tags in plate 13b's pockets, the measured lens
-# (LENS_NOMINAL / the per-axis LENS_BAND, P1/P4) and D4's 1440x1080 window at x0 300: sha256 of the block between the
-# fences plus its final line break (the convention of scratch/r8/probes/contract_check.py). Revision 4 (= 6, D77)
+# (LENS_NOMINAL / the per-axis LENS_BAND, P1/P4), D4's 1440x1080 window at x0 300, P3's grown block (-y face at
+# 119.0 mm) and P9's far V1 mat tags 404-406 at r 0.371 / 0.367 / 0.365 m: sha256 of the block between the fences
+# plus its final line break (the convention of scratch/r8/probes/contract_check.py). K1 alone (without P3/P9) read
+# 3cf5266bc5aab32f00242208c6e503e4e3f59761397e2c007d0478ac52b4c63e. Revision 4 (= 6, D77)
 # with D84's AC12 read 9ea025fa8b05f202ce6763dcc64bdaded264f0b0464d1422384d1d19821d5105; revision 4's block itself
 # bc29fce3dc3c341980501b915f3e7b63e422b9912f6b838eea6be7dd4666a46a.
-CONTRACT_BLOCK_SHA256 = '3cf5266bc5aab32f00242208c6e503e4e3f59761397e2c007d0478ac52b4c63e'
+CONTRACT_BLOCK_SHA256 = '331d5b30eb69b867bd24d35cea12840d3c59761ab8825553ad82793acda6513a'
 BEGIN = '# ---- BEGIN CONTRACT BLOCK (40 §3; byte for byte, never edit by hand) ----\n'
 END = '# ---- END CONTRACT BLOCK ----\n'
 
@@ -157,7 +159,7 @@ def test_the_module_imports_the_standard_library_only():
 # contract_hash
 # ══════════════════════════════════════════════════════════════════════════
 
-CONTRACT_HASH = '44e69f5a7e8290031fa27fff389c2160fabf2265afe29237da10db6b3c669ffa'   # revision 7 (2.41.13); D84: 0087eb45…, before 120402f0…
+CONTRACT_HASH = 'dd74acee2868abbf2d5c2a55b1d94d561056138712620f138df3faad7bb42d24'   # revision 7 (2.41.13; K1 alone 44e69f5a…); D84: 0087eb45…, before 120402f0…
 
 
 def test_contract_hash_is_stable_and_pinned():

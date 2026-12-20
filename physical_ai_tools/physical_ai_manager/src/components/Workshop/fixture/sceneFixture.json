@@ -566,15 +566,15 @@
      -0.2758
     ],
     "404": [
-     0.3377,
-     -0.195
+     0.3213,
+     -0.1855
     ],
     "405": [
-     0.3767,
-     -0.1009
+     0.3545,
+     -0.0949
     ],
     "406": [
-     0.39,
+     0.365,
      0.0
     ],
     "407": [
@@ -972,7 +972,7 @@
     "block",
     [
      -0.1455,
-     0.1495,
+     0.14585,
      0.565
     ],
     [
@@ -994,7 +994,7 @@
     ],
     [
      0.0232,
-     0.0232,
+     0.02685,
      0.045
     ]
    ],
@@ -1115,6 +1115,6 @@
   ],
   "TOWER_TOP_ROTATION_M": 0.0026
  },
- "contract_hash": "44e69f5a7e8290031fa27fff389c2160fabf2265afe29237da10db6b3c669ffa",
+ "contract_hash": "dd74acee2868abbf2d5c2a55b1d94d561056138712620f138df3faad7bb42d24",
  "source": "physical_ai_tools/physical_ai_server/physical_ai_server/workflow/scene_fixture.py (rendered by tools/export_scene_fixture.py; never edit by hand)"
 }

@@ -105,7 +105,9 @@ class TheFixtureIsTheAcceptanceSet(unittest.TestCase):
         counts = {}
         for g in REFUSED:
             counts[g['part']] = counts.get(g['part'], 0) + 1
-        self.assertEqual(counts, {'column': 80, 'block': 115, 'head': 398, 'lens': 12})
+        # 2.41.13 (P3's grown block, re-judged by test/proofs_2_41_13/run_limp_starts_margins.py): the block is now the
+        # nearest part of two more refused glides (column 80 -> 79, block 115 -> 117, head 398 -> 397); none changed verdict
+        self.assertEqual(counts, {'column': 79, 'block': 117, 'head': 397, 'lens': 12})
 
     def test_none_of_the_93_placed_starts_the_smallest_margin_30_1_mm(self):
         self.assertEqual(len(PLACED), 93)

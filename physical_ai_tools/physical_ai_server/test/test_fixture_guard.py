@@ -320,8 +320,9 @@ def test_the_strict_vertical_grid_is_refused_only_outside_the_zone(arm, n_poses,
 # (5) the teeth
 # ══════════════════════════════════════════════════════════════════════════
 
+# The V1's first tooth sits on the block: P3's grown block (2.41.13, its -y face at 119.0 mm) pins -94.0 (-93.1 before).
 @pytest.mark.parametrize('arm,q,part,want', [
-    ('v1', (0.82, 0.64, 2.48, -0.14, 0.0), 'block', -93.1),
+    ('v1', (0.82, 0.64, 2.48, -0.14, 0.0), 'block', -94.0),
     ('v1', (1.08, 0.14, 2.79, -1.01, 0.0), 'column', -12.5),
     ('omx', (-1.08, -1.48, -1.41, -0.3, 0.0), 'column', -10.5),
 ])

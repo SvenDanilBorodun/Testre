@@ -663,7 +663,7 @@ def _box_in_zone(spec, box, clear):
 def layout_conflicts(layout):
     """Every way a text, a ruler or a tag's card of the mat sits where it must not: a
     text or ruler off the sheet, on a tag's card, in the zone, on the notch, on another
-    text or ruler; a card within ``_CLEAR_MM`` of the zone (2.41.13: the printed zone
+    text or ruler; a card within ``_CLEAR_MM`` of the zone (2.41.14: the printed zone
     never reaches into a tag's white card). ``[]`` = none."""
     out = []
     sx0, sy0, sx1, sy1 = layout.sheet

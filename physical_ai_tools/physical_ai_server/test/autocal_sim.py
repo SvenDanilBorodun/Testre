@@ -17,7 +17,7 @@ re-written over the production modules, with its final options:
   check, backlash, encoder non-linearity (first and second harmonic), joint
   axis misalignment, a Kannala–Brandt camera with decentering at the contract
   pose with ``41`` H3's tolerance as 1σ (1.5 mm and 0.7° per axis), a lens of
-  the real U20CAM's population (2.41.13, ``Options.lens_population``):
+  the real U20CAM's population (2.41.14, ``Options.lens_population``):
   ``'production'`` (default) f ~ N(``LENS_NOMINAL`` f, 1.5 %), cx ~
   N(``LENS_NOMINAL`` cx, 20 px), cy ~ N(539.5, 15 px), aspect ~ N(1, 0.002),
   k1 ~ N(−0.135, 0.012), k2 ~ N(−0.005, 0.006), or ``'band_uniform'`` (each
@@ -159,7 +159,7 @@ def draw_lens(population, rl):
 
 
 # A tag is seen only with every corner this far inside the picture: the product's intake leaves out a tag within
-# tags.EDGE_MARGIN_PX (8 px) of the border (service.detect_tags, 2.41.13 WP-R4; the simulator used 6 px before). The
+# tags.EDGE_MARGIN_PX (8 px) of the border (service.detect_tags, 2.41.14 WP-R4; the simulator used 6 px before). The
 # proofs set it per configuration (test/proofs_2_41_13/run_field_tags.py: 6 px for release 2.41.12's level).
 VISIBLE_BORDER_PX = tags.EDGE_MARGIN_PX
 
@@ -302,7 +302,7 @@ def sample_kit(kind, rng, opt: Options = None, *, dzero=None, tilts=None) -> Kit
     dR = chain.rodrigues(rng.normal(0, math.radians(opt.cam_rot_deg), 3))
     R = dR @ R0
     L = L0 + rng.normal(0, opt.cam_lens_m, 3)
-    # The kit's main stream draws exactly what it drew before 2.41.13 (four normals for the lens, the decentering,
+    # The kit's main stream draws exactly what it drew before 2.41.14 (four normals for the lens, the decentering,
     # one sub-stream seed), so every kit keeps its mount, mat, tilts and tower whatever its lens population; the
     # lens itself comes from the sub-stream.
     rng.normal(0, 1, 4)

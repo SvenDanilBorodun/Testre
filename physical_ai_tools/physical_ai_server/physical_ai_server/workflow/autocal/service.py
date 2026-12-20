@@ -273,7 +273,7 @@ def studio_pixel(u, v):
     contract's ``OUTSIDE`` window reduced by ``sx = window_w / width``, pixel
     centres on the integers on both sides (A17, guard G5), ``u_full = sx·u + x0
     + (sx − 1)/2`` — OpenCV's area and linear centre convention through both of
-    ``scene_split``'s stages. Since 2.41.13 (the 1440x1080 window at (300, 0),
+    ``scene_split``'s stages. Since 2.41.14 (the 1440x1080 window at (300, 0),
     2.25:1): ``u_full = 2.25·u + 300.625``, ``v_full = 2.25·v + 0.625``."""
     sx, sy, x0, y0 = _window()
     return (sx * float(u) + x0 + (sx - 1.0) / 2.0, sy * float(v) + y0 + (sy - 1.0) / 2.0)
@@ -298,7 +298,7 @@ def detect_tags(perception, frame, roi=None) -> _tags.Frame:
     decision margin of ``perception.Detection.confidence`` (``margin / 100``).
     The ONE intake of the mat check, the arm check, the skip and the handheld
     step: a tag with a corner within ``tags.EDGE_MARGIN_PX`` of the FRAME's
-    border (never the region's) is left out (``tags.near_border``, 2.41.13)."""
+    border (never the region's) is left out (``tags.near_border``, 2.41.14)."""
     h, w = frame.shape[:2]
     x0 = y0 = 0
     image = frame
@@ -1344,7 +1344,7 @@ class SceneCalibration:
                          camera_profile_id=run.camera_profile_id, lens_prior=lens_prior)
         refusal = None if result.ok else (result.code, result.message_de)
         if not result.ok and isinstance(result.details, dict) and 'gates' in result.details:
-            try:                 # 2.41.13 (WP-R1): which gate refused and by how much, for the maintainer
+            try:                 # 2.41.14 (WP-R1): which gate refused and by how much, for the maintainer
                 failed = _ac.failed_readings(_ac.gate_readings(result.details))
                 self._log_internal(f'arm check refused: {result.code}; failed {_ac.readings_text(failed)}')
             except Exception as e:  # noqa: BLE001 — a log line never changes a verdict
@@ -1406,7 +1406,7 @@ class SceneCalibration:
             self._close(run)
 
     def _zone_outside_window(self, record) -> bool:
-        """2.41.13 (WP-R3, data quality, never a refusal): True — and ONE ``[WARNUNG]`` — when part of this arm's
+        """2.41.14 (WP-R3, data quality, never a refusal): True — and ONE ``[WARNUNG]`` — when part of this arm's
         printed zone at a cube's top lies outside the window a recording keeps, seen by the camera ``record``
         stores (``arm_check.zone_in_window``)."""
         try:
@@ -1688,7 +1688,7 @@ class SceneCalibration:
                 return
             kb = {k: round(v, 4) for k, v in result.kb.items()}
             if not result.ok and result.gates:
-                # 2.41.13 (WP-R1): the gate that refused the solve and its number
+                # 2.41.14 (WP-R1): the gate that refused the solve and its number
                 self._log_internal(f'handheld solve refused: {result.code}; failed '
                                    f'{_ac.readings_text(_ac.failed_readings(_hh.gate_readings(result)))}')
             self._log_internal(

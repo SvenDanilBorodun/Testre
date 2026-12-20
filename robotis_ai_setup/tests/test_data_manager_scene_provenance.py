@@ -65,7 +65,7 @@ def legacy():
     return {'profile': 'legacy', 'profile_id': None, 'platform': None}
 
 
-# 2.41.13 (P8): the tower camera's two framings, by scene_split.profile_id (q 80 Windows, q 95 Pi).
+# 2.41.14 (P8): the tower camera's two framings, by scene_split.profile_id (q 80 Windows, q 95 Pi).
 OLD_W, OLD_PI, NEW_W, NEW_PI = '3efca10f3a05', '8b7f72cb250c', '1c54ab754981', '6fd28036e598'
 
 
@@ -296,7 +296,7 @@ class TheResumeRule(ProvenanceCase):
                 self.assert_resumed(provider)
 
 
-# ── the framing rule (2.41.13, P8) ───────────────────────────────────────────
+# ── the framing rule (2.41.14, P8) ───────────────────────────────────────────
 
 class TheFramingRule(ProvenanceCase):
     """A ``tower_v1`` dataset recorded with another window of the tower camera
@@ -333,8 +333,8 @@ class TheFramingRule(ProvenanceCase):
                     self.assert_refused(tower_at(live_id, live_platform))
 
     def test_a_new_framing_dataset_is_not_continued_with_the_old_window(self):
-        """A robot rolled back below 2.41.13 does not run this rule (§8), but a
-        2.41.13 robot meeting an old live id refuses as well."""
+        """A robot rolled back below 2.41.14 does not run this rule (§8), but a
+        2.41.14 robot meeting an old live id refuses as well."""
         write_complete(self.path)
         (self.path / STAMP).write_bytes(tower_stamp(NEW_W))
         self.assert_refused(tower_at(OLD_W))

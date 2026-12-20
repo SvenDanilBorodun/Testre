@@ -18,7 +18,7 @@ other value and for its absence, ``legacy`` (today's camera path, untouched).
 With ``tower_v1`` one camera on the tower captures MJPEG 1920x1080 at 30 fps.
 The recorded scene picture (the "outside" frame, camera id 1, wire unchanged)
 is the 1440x1080 window at (300, 0) — the largest 4:3 window, full height
-(2.41.13, decision D4: the real lens is narrower than the contract's first
+(2.41.14, decision D4: the real lens is narrower than the contract's first
 one, and the V1's zone left the 1280x960 window) — reduced 2.25:1 to
 640x480; Roboter Studio gets the camera's own frame on camera id 16 at most
 15 Hz; a JSON state message rides camera id 17. ``profile_id`` names this
@@ -144,7 +144,7 @@ FPS_WINDOW_FRAMES = 31           # the measured rate spans the last 30 frame int
 STATE_KEYS = ('v', 'profile', 'state', 'width', 'height', 'fps', 'fps_low', 'passthrough',
               'outside', 'profile_id', 'platform', 'fault', 'dropped')
 
-# selftest() limits (2.41.13, the two-stage derivation). The reference is numpy's 2x2 block mean of the window (float)
+# selftest() limits (2.41.14, the two-stage derivation). The reference is numpy's 2x2 block mean of the window (float)
 # reduced by the same stage 2. Measured with BOTH stage-2 choices on every OpenCV the product meets — 4.6.0 (the arm
 # image's apt build), 4.10.0.84 (CI and the server image), 4.13.0.92, 5.0.0.93 (the GUI's lock); INTER_AREA reads the
 # same on all four, INTER_LINEAR on 4.x the same and on 5.0 its own (docs/plans/2026-12-13-tower-two-tags/

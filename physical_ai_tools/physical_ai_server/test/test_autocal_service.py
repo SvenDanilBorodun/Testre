@@ -1003,7 +1003,7 @@ def _pair(x, y, a, b):
 
 @pytest.mark.parametrize('kind', KINDS)
 def test_a_refused_arm_check_logs_the_gate_and_its_number(kind, tmp_path):
-    """2.41.13 (WP-R1): an arm check of a camera whose true focal length is 1350 px (beyond LENS_BAND's 1300) is
+    """2.41.14 (WP-R1): an arm check of a camera whose true focal length is 1350 px (beyond LENS_BAND's 1300) is
     refused as 'lens', and ONE English line names the failing gate, its reading and its limit; the passing gates
     are not listed."""
     env = _Env(kind, calib_dir=tmp_path)
@@ -1024,7 +1024,7 @@ def test_a_refused_arm_check_logs_the_gate_and_its_number(kind, tmp_path):
 
 
 def test_a_zone_outside_the_recorded_window_is_a_note_and_one_warning(tmp_path, monkeypatch):
-    """2.41.13 (WP-R3): after a PASSED arm check whose camera leaves part of the zone (at a cube's top) out of the
+    """2.41.14 (WP-R3): after a PASSED arm check whose camera leaves part of the zone (at a cube's top) out of the
     640x480 window a recording keeps, the state carries the note zone_outside_window, the stored calibration keeps
     it, and the Protokoll gets ONE [WARNUNG] — never a refusal (data quality, not safety). The margin is the
     stored calibration's (the geometry itself: test_autocal_arm_check's zone tests; a real kit at the window's
@@ -1135,7 +1135,7 @@ def _nominal_calibration(kind, offsets=(0.0,) * 5):
 @pytest.mark.parametrize('kind', KINDS)
 def test_guard_margin_passes_the_nominal_arms_with_the_real_guard(kind):
     """On the nominal arm (the design envelope, the calibrated residual, the contract place) the real guard
-    passes (a), (b) and (c); the V1's 8 refused direct hovers pass via HOME (p16, WP-02 (3): 6 before 2.41.13's
+    passes (a), (b) and (c); the V1's 8 refused direct hovers pass via HOME (p16, WP-02 (3): 6 before 2.41.14's
     residuals); so do two kits with joint zero offsets of about 1 deg."""
     pid = PROFILE[kind]
     parts = _node_guard_parts(pid)
@@ -1151,7 +1151,7 @@ def test_guard_margin_passes_the_nominal_arms_with_the_real_guard(kind):
     assert model.tool_tip_below_ee_m == SF.FINGERTIP_BELOW_EE_M[kind]
     # the nominal arm's smallest margins (exact, dense) are at least p16's smallest over 240 kits at the design
     # envelope: V1 HOME <-> OBS 9.4 mm, route 28.2 mm, hover ladder 3.0 mm; OMX 38.3 / 36.7 / 21.0 mm under
-    # 2.41.12's guard constants. 2.41.13's (K2: residuals +1.5 mm, the OMX's kappa 1.8 -> 2.0) move every margin
+    # 2.41.12's guard constants. 2.41.14's (K2: residuals +1.5 mm, the OMX's kappa 1.8 -> 2.0) move every margin
     # by the allowance's growth at its binding, which the nominal arm measures: V1 11.20 / 30.47 / 3.85 ->
     # 9.66 / 28.93 / 2.30 mm, OMX 38.98 / 36.66 / 21.03 -> 36.73 / 35.16 / 14.69 mm; the floors move with it.
     prof = RP.ROBOT_PROFILES[pid]
@@ -1343,7 +1343,7 @@ def test_the_state_carries_s4_s_keys(tmp_path):
 
 
 def test_the_click_maps_the_outside_pixel_to_the_studio_pixel():
-    """A17: u_full = 2.25u + 300.625, v_full = 2.25v + 0.625 (from the contract's OUTSIDE window, 2.41.13's
+    """A17: u_full = 2.25u + 300.625, v_full = 2.25v + 0.625 (from the contract's OUTSIDE window, 2.41.14's
     1440x1080 at (300, 0)), and back."""
     assert SV.studio_pixel(100, 200) == (525.625, 450.625)
     assert SV.outside_pixel(525.625, 450.625) == (100.0, 200.0)
@@ -1400,7 +1400,7 @@ def _square(x0, y0, side=20.0):
 
 
 def test_detect_tags_leaves_out_a_tag_at_the_frame_border():
-    """2.41.13 (WP-R4): a tag with a corner within tags.EDGE_MARGIN_PX (8 px) of the frame's border is left out
+    """2.41.14 (WP-R4): a tag with a corner within tags.EDGE_MARGIN_PX (8 px) of the frame's border is left out
     of every look (a tag cut by the border decodes with wrong corners); one 12 px in is kept; on every side."""
     frame = np.full((1080, 1920, 3), 200, dtype=np.uint8)
     assert TG.EDGE_MARGIN_PX == 8.0 and HH.EDGE_MARGIN_PX is TG.EDGE_MARGIN_PX

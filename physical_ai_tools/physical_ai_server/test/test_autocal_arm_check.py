@@ -113,7 +113,7 @@ def test_thirteen_captured_poses_are_too_few_and_nothing_is_stored(kind):
     assert '(13 von 20)' in r.message_de
 
 
-# ── the lens gates (the amendment for D33; since 2.41.13 the contract's per-axis LENS_BAND, P4) ──────────────
+# ── the lens gates (the amendment for D33; since 2.41.14 the contract's per-axis LENS_BAND, P4) ──────────────
 @pytest.mark.parametrize('kind', KINDS)
 @pytest.mark.parametrize('k1,k2,ok', ((-0.24, -0.24, False), (-0.19, -0.045, True), (-0.19, -0.10, False),
                                       (0.0, 0.26, False)))
@@ -340,7 +340,7 @@ def test_d5_freed_is_held_only_by_the_clip_s_seating_prior(solved):
 
 # ── without a handheld lens the solve is the parent's; with one the lens is held (D89-1) ──
 # What ArmCheckModel without a handheld lens solves on the quiet kit's fixed-seed inputs. First pinned at the parent
-# 4277005e, before a handheld lens was held fixed (scratch/build-WP-15F/noprior_digest.py); RE-PINNED for 2.41.13
+# 4277005e, before a handheld lens was held fixed (scratch/build-WP-15F/noprior_digest.py); RE-PINNED for 2.41.14
 # (BUILD-SPEC WP-T): the contract changed under the same solve — the start lens (LENS_NOMINAL f 1251, cx 979.5,
 # k1 -0.135), D2's fixture tags, and autocal_sim's lens population (the real U20CAM's, f ~ N(1251, 1.5 %)) — so the
 # quiet kit is another kit and its solution other numbers; and the V1's once more for WP-R4: the simulator sees a tag
@@ -422,7 +422,7 @@ def test_a_handheld_lens_is_held_fixed_and_stored_as_it_is(kind):
     assert not model.free[:6].any() and int(model.free.sum()) == 32 - 6
 
 
-# ── 2.41.13 (P4): LENS_BAND is the one lens gate ─────────────────────────────
+# ── 2.41.14 (P4): LENS_BAND is the one lens gate ─────────────────────────────
 _AUTOCAL = Path(ac.__file__).resolve().parent
 _SERVER_PKG = _AUTOCAL.parents[1]
 # The rig's U20CAM lenses (BUILD-SPEC-2.41.13 §2.2 P1, the robot's own `handheld solve` lines; R5 is the stored
@@ -503,7 +503,7 @@ def test_an_arm_check_lens_outside_the_band_is_refused_with_the_lens_sentence(ki
 
 @pytest.mark.parametrize('kind,margin', (('v1', 31.37), ('omx', 85.98)))
 def test_the_zone_in_the_window_of_the_contract_camera(kind, margin):
-    """2.41.13 (WP-R3): the smallest margin (outside-frame px) of the printed zone at a cube's top, seen by the
+    """2.41.14 (WP-R3): the smallest margin (outside-frame px) of the printed zone at a cube's top, seen by the
     contract camera with the nominal lens through the 1440x1080 window at (300, 0): V1 31.4 px (its far edge at the
     top of the picture), OMX 86.0 px."""
     R, t = mc.contract_camera(chain.BASE_AXIS_X[kind])
@@ -543,7 +543,7 @@ def test_the_simulator_draws_only_lenses_of_the_band(population):
 
 
 def test_the_simulators_kits_keep_their_draws_whatever_the_lens_population():
-    """2.41.13: the lens comes from the kit's sub-stream, so a kit is the same kit (mount, mat, tilts, tower) in
+    """2.41.14: the lens comes from the kit's sub-stream, so a kit is the same kit (mount, mat, tilts, tower) in
     every population; only its lens differs."""
     a = S.sample_kit('v1', np.random.default_rng([7, 3]), replace(S.Options(), lens_population='production'))
     b = S.sample_kit('v1', np.random.default_rng([7, 3]), replace(S.Options(), lens_population='band_uniform'))

@@ -17,13 +17,13 @@ training (a key in ``info.json`` would be dropped by LeRobot >= 0.6).
 
 The judge is the profile, never the ``profile_id`` itself (it also encodes the
 JPEG quality, which differs between Windows and the Pi for one tower view).
-Beside the profile, a resume and a merge judge the FRAMING (2.41.13): the
+Beside the profile, a resume and a merge judge the FRAMING (2.41.14): the
 recorded window of the tower camera, read off the ``profile_id`` through
 :data:`FRAMING_TEMPLATES` (the derivation strings the tower camera's split
 module has named in its ``PROFILE_STRING``, the quality left open; the
 recorder never imports that module, guard G2), so Windows' q 80 and the Pi's q 95 of one
 framing stay one framing while the 1280x960 window of 2.41.12 and the
-1440x1080 window of 2.41.13 never mix. Refuse on proof: an id no template
+1440x1080 window of 2.41.14 never mix. Refuse on proof: an id no template
 produces, or none at all, is never refused.
 
 The robot learns its live profile from ONE provider, a callable answering
@@ -72,7 +72,7 @@ _TMP_NAME = '.edubotics_scene_camera.json.tmp'
 FRAMING_TEMPLATES = (
     ('w1280x960+320+60',     # releases 2.41.0 ... 2.41.12
      'tower_v1|1920x1080@30|MJPG|window=320,60,1280,960|out=640x480|reduce=half_decode_crop|q={q}'),
-    ('w1440x1080+300+0',     # 2.41.13 (decision D4)
+    ('w1440x1080+300+0',     # 2.41.14 (decision D4)
      'tower_v1|1920x1080@30|MJPG|window=300,0,1440,1080|out=640x480|reduce=half_crop_area|q={q}'),
 )
 # The JPEG qualities a profile id may encode (the split module's profile_id range).
@@ -287,7 +287,7 @@ def copy_stamp(src_roots, dst_root) -> bool:
     ``scene_camera``) -> their common stamp, a field the sources do not share
     as null, or nothing when they are legacy. Raises ValueError when several
     sources do not share one readable profile, or name two known framings
-    (2.41.13). True when a stamp was written."""
+    (2.41.14). True when a stamp was written."""
     roots = list(src_roots)
     if len(roots) == 1:
         return copy_stamp_bytes(roots[0], dst_root)

@@ -734,5 +734,5 @@ doc/
 *.ar
 
 
-# The 2.41.13 proofs keep their outputs in the repository (BUILD-SPEC-2.41.13 WP-P; opt-in, never collected by CI)
+# The 2.41.14 proofs keep their outputs in the repository (BUILD-SPEC-2.41.13 WP-P; opt-in, never collected by CI)
 !physical_ai_server/test/proofs_2_41_13/out/

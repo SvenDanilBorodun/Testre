@@ -12,7 +12,7 @@ of a 1920x1080 JPEG (the self-test frame at q 90, or a real camera JPEG given wi
 
 * ``old``         2.41.12's derivation: half-size decode + the 1280x960 window's crop (no resize);
 * ``stage1``      the half-size decode alone (960x540, ``IMREAD_REDUCED_COLOR_2``);
-* ``area``        2.41.13 with stage 2 INTER_AREA: half-size decode + crop 720x540 at (150, 0) + resize to 640x480;
+* ``area``        2.41.14 with stage 2 INTER_AREA: half-size decode + crop 720x540 at (150, 0) + resize to 640x480;
 * ``linear``      the same with stage 2 INTER_LINEAR (W-G1's fallback);
 * ``encode``      the outside frame's JPEG encode at --quality (95 on the Pi, 80 on Windows);
 
@@ -36,7 +36,7 @@ import numpy as np
 
 CAPTURE_W, CAPTURE_H = 1920, 1080
 OLD_WINDOW = (320, 60, 1280, 960)              # 2.41.12
-CROP_X0, CROP_W, CROP_H = 150, 720, 540       # 2.41.13: the 1440x1080 window at (300, 0) in the half-size image
+CROP_X0, CROP_W, CROP_H = 150, 720, 540       # 2.41.14: the 1440x1080 window at (300, 0) in the half-size image
 OUT_W, OUT_H = 640, 480
 
 

@@ -68,7 +68,7 @@ def test_the_observation_retreat_with_the_real_profiles_takes_the_ladder_and_pas
         pid, extra, monkeypatch):
     """FAILS FIRST (R4): from every hover of WP-02 (3)'s grids the retreat ends at the contract's observation
     pose, refused nowhere; it goes via HOME exactly for the hovers whose direct line the guard refuses (V1: the
-    8 + 3 of WP-02 (3) under 2.41.13's guard constants, 6 + 2 before; OMX: none), and leaving it again takes the
+    8 + 3 of WP-02 (3) under 2.41.14's guard constants, 6 + 2 before; OMX: none), and leaving it again takes the
     same rung."""
     arm = PROFILE_ARM[pid]
     legs = []
@@ -97,4 +97,4 @@ def test_the_observation_retreat_with_the_real_profiles_takes_the_ladder_and_pas
         if reach:
             via_home.add(key)
     assert via_home == set(H.OBS_REFUSED[(arm, extra)])
-    assert len(via_home) == {('v1', 0.0): 8, ('v1', 0.060): 3}.get((arm, extra), 0)   # 6 / 2 before 2.41.13's K2
+    assert len(via_home) == {('v1', 0.0): 8, ('v1', 0.060): 3}.get((arm, extra), 0)   # 6 / 2 before 2.41.14's K2

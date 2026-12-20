@@ -1,0 +1,93 @@
+{
+ "commit": "9c9a6c9c60e21dbfb483ed96fbc80c8c4cf0de3b",
+ "dirty_tree": true,
+ "python": "3.12.16",
+ "numpy": "1.26.4",
+ "tool": "run_guard_margins.py",
+ "result": {
+  "before_704f7fa3": {
+   "contract_hash": "0087eb45f8e74b0c831d11123ea3c48ed5e9c2a6a39c30ac6d8ff0fa0c8ce79c",
+   "residual_server_m": {
+    "v1": 0.013,
+    "omx": 0.01
+   },
+   "residual_uncalibrated_m": {
+    "v1": 0.026,
+    "omx": 0.0195
+   },
+   "kappa": {
+    "v1": 2.6,
+    "omx": 1.8
+   },
+   "lean_m": 0.0175,
+   "margins": {
+    "v1_cal": {
+     "home_obs_mm": 11.2,
+     "route_mm": 30.5,
+     "hovers_refused_via_home": 0,
+     "hovers_refused_direct_from_obs": 12
+    },
+    "v1_uncal": {
+     "home_obs_mm": 0.1,
+     "route_mm": 17.1,
+     "hovers_refused_via_home": 14,
+     "hovers_refused_direct_from_obs": 42
+    },
+    "omx_cal": {
+     "home_obs_mm": 39.0,
+     "route_mm": 36.7,
+     "hovers_refused_via_home": 0,
+     "hovers_refused_direct_from_obs": 0
+    },
+    "omx_uncal": {
+     "home_obs_mm": 29.5,
+     "route_mm": 27.2,
+     "hovers_refused_via_home": 0,
+     "hovers_refused_direct_from_obs": 0
+    }
+   }
+  },
+  "this_tree": {
+   "contract_hash": "dd74acee2868abbf2d5c2a55b1d94d561056138712620f138df3faad7bb42d24",
+   "residual_server_m": {
+    "v1": 0.013,
+    "omx": 0.01
+   },
+   "residual_uncalibrated_m": {
+    "v1": 0.026,
+    "omx": 0.0195
+   },
+   "kappa": {
+    "v1": 2.6,
+    "omx": 1.8
+   },
+   "lean_m": 0.0175,
+   "margins": {
+    "v1_cal": {
+     "home_obs_mm": 11.2,
+     "route_mm": 30.5,
+     "hovers_refused_via_home": 0,
+     "hovers_refused_direct_from_obs": 12
+    },
+    "v1_uncal": {
+     "home_obs_mm": 0.1,
+     "route_mm": 17.1,
+     "hovers_refused_via_home": 14,
+     "hovers_refused_direct_from_obs": 44
+    },
+    "omx_cal": {
+     "home_obs_mm": 39.0,
+     "route_mm": 36.7,
+     "hovers_refused_via_home": 0,
+     "hovers_refused_direct_from_obs": 0
+    },
+    "omx_uncal": {
+     "home_obs_mm": 29.5,
+     "route_mm": 27.2,
+     "hovers_refused_via_home": 0,
+     "hovers_refused_direct_from_obs": 0
+    }
+   }
+  }
+ }
+}

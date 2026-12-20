@@ -1,0 +1,67 @@
+{
+ "commit": "9c9a6c9c60e21dbfb483ed96fbc80c8c4cf0de3b",
+ "dirty_tree": true,
+ "python": "3.12.16",
+ "numpy": "1.26.4",
+ "tool": "run_lean_proof.py",
+ "contract_hash": "dd74acee2868abbf2d5c2a55b1d94d561056138712620f138df3faad7bb42d24",
+ "population": "band_uniform",
+ "kits": 3000,
+ "seed": 2413,
+ "seconds": 519.2,
+ "lens_follow_max_mm": 10.0,
+ "cos_18_8": 0.94665,
+ "lean_today_mm": 17.5,
+ "worst_err_across_mm": 6.126,
+ "lean_from_worst_mm": 17.03,
+ "summary": {
+  "omx": {
+   "kits": 3000,
+   "accepted": 1899,
+   "static": {
+    "n": 1893,
+    "refused": 6,
+    "err_across": {
+     "n": 1893,
+     "p50": 1.195,
+     "p95": 2.489,
+     "p99": 3.469,
+     "max": 5.424
+    },
+    "err_across_p999_mm": 4.831,
+    "err_along": {
+     "n": 1893,
+     "p50": 2.63,
+     "p95": 7.194,
+     "p99": 9.32,
+     "max": 11.897
+    }
+   },
+   "lean_at_lens_mm": 16.29
+  },
+  "v1": {
+   "kits": 3000,
+   "accepted": 2205,
+   "static": {
+    "n": 2196,
+    "refused": 9,
+    "err_across": {
+     "n": 2196,
+     "p50": 1.264,
+     "p95": 2.725,
+     "p99": 3.532,
+     "max": 6.126
+    },
+    "err_across_p999_mm": 4.269,
+    "err_along": {
+     "n": 2196,
+     "p50": 1.963,
+     "p95": 5.54,
+     "p99": 7.102,
+     "max": 9.426
+    }
+   },
+   "lean_at_lens_mm": 17.03
+  }
+ }
+}

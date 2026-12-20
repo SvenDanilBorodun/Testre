@@ -118,8 +118,10 @@ def main(argv=None):
     default_threads = cv2.getNumThreads()
     for threads in (default_threads, 1):
         cv2.setNumThreads(threads)
-        key = f'threads_{cv2.getNumThreads()}' + ('_default' if threads == default_threads else '')
-        run = {}
+        # named by the REQUEST: some builds (macOS's GCD backend) report and use their default whatever is set,
+        # so the count OpenCV reports afterwards is recorded beside the rows instead of naming them
+        key = 'threads_default' if threads == default_threads else f'threads_{threads}'
+        run = {'opencv_threads_reported': cv2.getNumThreads()}
         for name, fn, arg in (('old', old, data), ('stage1', stage1, data),
                               ('area', two_stage(cv2.INTER_AREA), data),
                               ('linear', two_stage(cv2.INTER_LINEAR), data),

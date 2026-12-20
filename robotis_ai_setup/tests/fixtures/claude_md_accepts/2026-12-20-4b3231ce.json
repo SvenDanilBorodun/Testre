@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-20",
+ "reason": "P19b fix round (RVB-1..6): ci-guardrails names the new fences of W5's split (exact keys, verbatim hand-off steps, step pins, the build's invariants), holds the canary's concurrency, and states the true reasons against artifact attestations",
+ "changes": [
+  ".claude/rules/ci-guardrails.md: 2 line(s) removed or changed, 2 added or changed (see git diff)"
+ ]
+}

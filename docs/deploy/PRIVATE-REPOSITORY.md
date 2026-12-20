@@ -20,7 +20,7 @@ Every step that touches GitHub settings, Railway or a repository's visibility is
 
 ## The release channel
 
-Both asset uploads (`release-installer.yml`, `release.yml::pi-agent-tarball`) and W6 (`publish-gui-version.yml`, started by hand) resolve the target repository from `${{ vars.RELEASES_REPO || github.repository }}`:
+Both asset uploads (`release-installer.yml::publish`, `release.yml::pi-agent-tarball`) and W6 (`publish-gui-version.yml`, started by hand) resolve the target repository from `${{ vars.RELEASES_REPO || github.repository }}`:
 - **Variable unset:** assets go to this repository (the behaviour before 2026-11-05).
 - **Variable set** (e.g. `SvenDanilBorodun/edubotics-releases`): assets go to that public repository, written with `secrets.RELEASES_REPO_TOKEN`. A check step before each upload fails when the variable is set but the token is missing.
 

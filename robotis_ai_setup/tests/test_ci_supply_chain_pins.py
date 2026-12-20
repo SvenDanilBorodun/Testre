@@ -220,7 +220,8 @@ class PyInstallerPin(unittest.TestCase):
         pins = _requirement_pins(REPO / "robotis_ai_setup" / "gui" / "requirements-build.txt")
         self.assertRegex(pins.get("pyinstaller", ""), r"^\d+\.\d+\.\d+$")
         self.assertRegex(pins.get("pyinstaller-hooks-contrib", ""), r"^[\d.]+$")
-        text = (WF / "release-installer.yml").read_text(encoding="utf-8")
+        # P19b: the build is installer-build.yml, which release-installer.yml and the canary call.
+        text = (WF / "installer-build.yml").read_text(encoding="utf-8")
         self.assertNotRegex(text, r"pip install[^\n]*\bpyinstaller\b", "only through the lock")
 
 
@@ -575,7 +576,7 @@ class ReleaseChannel(unittest.TestCase):
         uploads = self._uploads()
         self.assertEqual(
             sorted((n, j) for n, j, _, _ in uploads),
-            [("release-installer.yml", "build-installer"), ("release.yml", "pi-agent-tarball")],
+            [("release-installer.yml", "publish"), ("release.yml", "pi-agent-tarball")],
             "exactly two uploads: the installer and the Pi tarball",
         )
         for name, job_id, _, step in uploads:
@@ -692,7 +693,7 @@ esac
                 self.assertNotIn(TOKEN, out, "a check never prints the token")
 
     def test_the_per_upload_checks(self):
-        for path, job_id in ((WF / "release-installer.yml", "build-installer"), (WF / "release.yml", "pi-agent-tarball")):
+        for path, job_id in ((WF / "release-installer.yml", "publish"), (WF / "release.yml", "pi-agent-tarball")):
             steps = _load(path)["jobs"][job_id]["steps"]
             (step,) = [s for s in steps if (s.get("env") or {}).get("RELEASES_REPO") == "${{ vars.RELEASES_REPO }}"]
             with self.subTest(job=job_id):

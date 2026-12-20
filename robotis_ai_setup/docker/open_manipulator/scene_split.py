@@ -86,7 +86,9 @@ HALF_W, HALF_H = CAPTURE_W // 2, CAPTURE_H // 2
 CROP_X0, CROP_W, CROP_H = WINDOW_X0 // 2, WINDOW_W // 2, WINDOW_H // 2
 # Stage 2's interpolation, the ONE switch of the reduction (W-G1, BUILD-SPEC-2.41.13 §3 WP-W): 'area' (INTER_AREA,
 # the default) or 'linear' (INTER_LINEAR, the cheaper fallback when the Orange Pi's CPU measurement asks for it).
-# It is part of PROFILE_STRING, so a switch names a new derivation and a new profile_id.
+# It is part of PROFILE_STRING, so a switch names a new derivation and a new profile_id. PROVISIONAL, and so is every
+# profile_id it names, until W-G1 (the owner's measurement on an Orange Pi and the slowest school PC with
+# tools/bench_scene_split.py) confirms 'area' or switches to 'linear' before the release is tagged.
 STAGE2_INTERP = 'area'
 _STAGE2_CV2_FLAG = {'area': 'INTER_AREA', 'linear': 'INTER_LINEAR'}
 # The window must start on an even capture pixel (the half-size image's crop is then exactly the window), fill the

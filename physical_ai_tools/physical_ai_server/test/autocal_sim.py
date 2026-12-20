@@ -158,7 +158,14 @@ def draw_lens(population, rl):
     raise RuntimeError('no lens of the band found')
 
 
-def visible(uv, b=6.0) -> bool:
+# A tag is seen only with every corner this far inside the picture: the product's intake leaves out a tag within
+# tags.EDGE_MARGIN_PX (8 px) of the border (service.detect_tags, 2.41.13 WP-R4; the simulator used 6 px before). The
+# proofs set it per configuration (test/proofs_2_41_13/run_field_tags.py: 6 px for release 2.41.12's level).
+VISIBLE_BORDER_PX = tags.EDGE_MARGIN_PX
+
+
+def visible(uv, b=None) -> bool:
+    b = VISIBLE_BORDER_PX if b is None else b
     uv = np.asarray(uv).reshape(-1, 2)
     return bool(np.all((uv[:, 0] >= b) & (uv[:, 0] <= WIDTH - 1 - b) & (uv[:, 1] >= b) & (uv[:, 1] <= HEIGHT - 1 - b)))
 

@@ -78,7 +78,9 @@ def contract(mode: str):
     """``'repo'``: the module as it is. ``'r6'``: every contract name set to revision 6's block, the result checked
     against revision 6's ``contract_hash()``; when the product's lens gate reads the per-axis ``LENS_BAND`` keys
     (2.41.13's ``arm_check.lens_band_gates``), those keys are then ADDED wide open, so the product's judge never
-    refuses on them and the caller applies revision 6's own lens gates (:func:`r6_lens_gates`). Restored on exit."""
+    refuses on them and the caller applies revision 6's own lens gates (:func:`r6_lens_gates`); and the simulator
+    sees a tag 6 px inside the picture, as it did before 2.41.13's border rule (``autocal_sim.VISIBLE_BORDER_PX``).
+    Restored on exit."""
     if mode == 'repo':
         yield sf.contract_hash()
         return
@@ -90,7 +92,10 @@ def contract(mode: str):
                            f'{sorted(set(vals) ^ set(sf.CONTRACT_NAMES))}')
     saved = {name: getattr(sf, name) for name in sf.CONTRACT_NAMES}
     saved_arms = dict(sf.ARMS)
+    saved_border = getattr(S, 'VISIBLE_BORDER_PX', None)
     try:
+        if saved_border is not None:
+            S.VISIBLE_BORDER_PX = 6.0
         for name, value in vals.items():
             setattr(sf, name, value)
         sf.ARMS.clear()
@@ -106,6 +111,8 @@ def contract(mode: str):
             setattr(sf, name, value)
         sf.ARMS.clear()
         sf.ARMS.update(saved_arms)
+        if saved_border is not None:
+            S.VISIBLE_BORDER_PX = saved_border
 
 
 def git_commit() -> str:

@@ -277,21 +277,22 @@ def test_a_tag_at_the_image_border_is_left_out():
 # ══════════════════════════════════════════════════════════════════════════
 
 _PROFILE_OF = {'v1': 'v1_studio', 'omx': 'omx_full'}
-# Table 5.2 of the spec, in the student's order: (name, kind, x_m, y_m, turn_deg, lean_deg) in F.
+# Table 5.2 of the spec, in the student's order: (name, kind, x_m, y_m, turn_deg, lean_deg) in F; P4, R1 and R3 at
+# their 2.41.13 places (BUILD-SPEC P-8; before: P4 (0.15, -0.30), R1 (0.10, -0.20), R3 (0.05, 0.30)).
 _PINNED_SPOTS = (
     ('P1', 'flat', 0.10, -0.25, 0.0, 90.0),
     ('P2', 'stand', 0.05, -0.25, 0.0, 30.0),
     ('P3', 'stand', 0.05, -0.30, 40.0, 30.0),
-    ('P4', 'stand', 0.15, -0.30, -40.0, 50.0),
+    ('P4', 'stand', 0.11, -0.30, -40.0, 50.0),
     ('P5', 'flat', 0.10, 0.35, 0.0, 90.0),
     ('P6', 'stand', 0.05, 0.25, -40.0, 30.0),
     ('P7', 'stand', 0.05, 0.20, 40.0, 30.0),
     ('P8', 'stand', 0.20, 0.25, 0.0, 50.0),
 )
 _PINNED_RESERVES = (
-    ('R1', 'stand', 0.10, -0.20, 0.0, 50.0),
+    ('R1', 'stand', 0.06, -0.20, 0.0, 50.0),
     ('R2', 'stand', 0.05, 0.25, 0.0, 30.0),
-    ('R3', 'stand', 0.05, 0.30, 40.0, 50.0),
+    ('R3', 'stand', 0.08, 0.28, 40.0, 50.0),
     ('R4', 'stand', 0.20, 0.25, -40.0, 50.0),
 )
 def _all_spots():
@@ -372,8 +373,10 @@ def test_every_spot_shows_all_24_tags_at_home_for_both_arms(kind):
         assert HH.spot_seen_tags(s, kind, _home(kind), margin_px=30.0) == 24, s.name
 
 
-# The measured table (spec 5.3, the probes' exact rule, 30 px margin): 24 everywhere but P2 on the V1.
-_OBSERVE_SEEN = {('v1', 'P2'): 20}
+# The measured table (spec 5.3, the probes' exact rule, 30 px margin): 24 everywhere but P2 on the V1, and since
+# 2.41.13's moved spots (BUILD-SPEC P-8: P4 and R1 came 4 cm nearer the arm's side) P4 22 and R1 21 on the V1 at the
+# observation pose, every one above SPOT_MIN_TAGS (20).
+_OBSERVE_SEEN = {('v1', 'P2'): 20, ('v1', 'P4'): 22, ('v1', 'R1'): 21}
 
 
 @pytest.mark.parametrize('kind', KINDS)
@@ -409,8 +412,9 @@ def test_every_sheet_stays_within_50_cm_beside_the_robot():
         assert fp[:, 0].min() >= -0.30 and fp[:, 0].max() <= 0.50 and np.abs(fp[:, 1]).max() <= 0.50, s.name
 
 
-# f.x − d.x of every turned spot (spec 5.2, measured): its sign says „nach hinten" (< 0) or „zum Roboter" (> 0).
-_TURN_FX_MINUS_DX = {'P3': -0.52, 'P4': 0.67, 'P6': -0.29, 'P7': 0.55, 'R3': 0.65, 'R4': -0.08}
+# f.x − d.x of every turned spot (spec 5.2, measured; P4 and R3 at their 2.41.13 places, P-8): its sign says
+# „nach hinten" (< 0) or „zum Roboter" (> 0).
+_TURN_FX_MINUS_DX = {'P3': -0.52, 'P4': 0.68, 'P6': -0.29, 'P7': 0.55, 'R3': 0.62, 'R4': -0.08}
 
 
 def test_the_labels_say_what_the_spot_is():
@@ -735,16 +739,17 @@ def test_a_tag_far_off_the_photo_s_own_fit_is_dropped():
 
 # Every spot's clearance from the arm (m: the sheet's 7 × 9 samples to the arm's link segments minus the 35 mm
 # capsule), at HOME and at the observation pose, both arms. Computed by ``spot_arm_clearance_m`` (2026-12-06) and
-# equal, at its 1 mm rounding, to the probes' independent ``check_plan.py`` (``probes/final/check.log``).
+# equal, at its 1 mm rounding, to the probes' independent ``check_plan.py`` (``probes/final/check.log``); P4, R1 and
+# R3 at their 2.41.13 places (BUILD-SPEC P-8, ``test/proofs_2_41_13/out/p8_spots.json``).
 _CLEARANCES = {
-    ('v1', 'home'): {'P1': 0.0669, 'P2': 0.2151, 'P3': 0.1755, 'P4': 0.2445, 'P5': 0.1667, 'P6': 0.0818,
-                     'P7': 0.1713, 'P8': 0.1834, 'R1': 0.1872, 'R2': 0.1774, 'R3': 0.2620, 'R4': 0.0750},
-    ('v1', 'obs'): {'P1': 0.0669, 'P2': 0.2151, 'P3': 0.1755, 'P4': 0.2445, 'P5': 0.1667, 'P6': 0.0851,
-                    'P7': 0.1713, 'P8': 0.2561, 'R1': 0.1872, 'R2': 0.1774, 'R3': 0.2620, 'R4': 0.1614},
-    ('omx', 'home'): {'P1': 0.0680, 'P2': 0.2014, 'P3': 0.1676, 'P4': 0.2446, 'P5': 0.1673, 'P6': 0.0761,
-                      'P7': 0.1688, 'P8': 0.1618, 'R1': 0.1522, 'R2': 0.1565, 'R3': 0.2631, 'R4': 0.0815},
-    ('omx', 'obs'): {'P1': 0.0680, 'P2': 0.2104, 'P3': 0.1691, 'P4': 0.2446, 'P5': 0.1673, 'P6': 0.0796,
-                     'P7': 0.1688, 'P8': 0.2459, 'R1': 0.1808, 'R2': 0.1693, 'R3': 0.2631, 'R4': 0.1521},
+    ('v1', 'home'): {'P1': 0.0669, 'P2': 0.2151, 'P3': 0.1755, 'P4': 0.2357, 'P5': 0.1667, 'P6': 0.0818,
+                     'P7': 0.1713, 'P8': 0.1834, 'R1': 0.1699, 'R2': 0.1774, 'R3': 0.2516, 'R4': 0.0750},
+    ('v1', 'obs'): {'P1': 0.0669, 'P2': 0.2151, 'P3': 0.1755, 'P4': 0.2357, 'P5': 0.1667, 'P6': 0.0851,
+                    'P7': 0.1713, 'P8': 0.2561, 'R1': 0.1699, 'R2': 0.1774, 'R3': 0.2516, 'R4': 0.1614},
+    ('omx', 'home'): {'P1': 0.0680, 'P2': 0.2014, 'P3': 0.1676, 'P4': 0.2373, 'P5': 0.1673, 'P6': 0.0761,
+                      'P7': 0.1688, 'P8': 0.1618, 'R1': 0.1597, 'R2': 0.1565, 'R3': 0.2501, 'R4': 0.0815},
+    ('omx', 'obs'): {'P1': 0.0680, 'P2': 0.2104, 'P3': 0.1691, 'P4': 0.2373, 'P5': 0.1673, 'P6': 0.0796,
+                     'P7': 0.1688, 'P8': 0.2459, 'R1': 0.1650, 'R2': 0.1693, 'R3': 0.2501, 'R4': 0.1521},
 }
 
 

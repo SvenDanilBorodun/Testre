@@ -435,20 +435,23 @@ class Spot(NamedTuple):
 
 # The pinned plan in the student's order (one side, then the other; on each side the flat spot first, then three
 # standing ones at nearly the same place, turned three ways) and its reserves. Why these: the module docstring.
+# 2.41.13 (BUILD-SPEC P-8, test/proofs_2_41_13/run_spot_rescreen.py): with the real lens (LENS_NOMINAL f 1251) P4, R1
+# and R3 lost two tags over the picture's edge; each moved by the smallest step that passes the table plan's screen
+# again (P4 from (0.15, -0.30), R1 from (0.10, -0.20), R3 from (0.05, 0.30)).
 SPOTS = (
     Spot('P1', 'flat', 0.10, -0.25),
     Spot('P2', 'stand', 0.05, -0.25, 0.0, 30.0),
     Spot('P3', 'stand', 0.05, -0.30, 40.0, 30.0),
-    Spot('P4', 'stand', 0.15, -0.30, -40.0, 50.0),
+    Spot('P4', 'stand', 0.11, -0.30, -40.0, 50.0),
     Spot('P5', 'flat', 0.10, 0.35),
     Spot('P6', 'stand', 0.05, 0.25, -40.0, 30.0),
     Spot('P7', 'stand', 0.05, 0.20, 40.0, 30.0),
     Spot('P8', 'stand', 0.20, 0.25, 0.0, 50.0),
 )
 RESERVE_SPOTS = (
-    Spot('R1', 'stand', 0.10, -0.20, 0.0, 50.0),
+    Spot('R1', 'stand', 0.06, -0.20, 0.0, 50.0),
     Spot('R2', 'stand', 0.05, 0.25, 0.0, 30.0),
-    Spot('R3', 'stand', 0.05, 0.30, 40.0, 50.0),
+    Spot('R3', 'stand', 0.08, 0.28, 40.0, 50.0),
     Spot('R4', 'stand', 0.20, 0.25, -40.0, 50.0),
 )
 SPOTS_BY_NAME = {s.name: s for s in SPOTS + RESERVE_SPOTS}

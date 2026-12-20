@@ -321,8 +321,11 @@ def check_compatible(sources) -> list:
     does (LeRobot's own metadata writer would crash, P21). ``scene_camera``
     (D58): two or more sources must all have a readable scene-camera profile,
     the same one; ONE source (a delete, a split) is never refused for its stamp,
-    whatever it says. ``record_rule`` (2.41.6, D3): the same for the record-rule
-    stamp (no stamp = ``phase``)."""
+    whatever it says; since 2.41.13 two ``tower_v1`` sources whose stamps name
+    two known, different framings (``scene_provenance.framing_of`` of their
+    ``profile_id``: another recorded window) fail it too, an unknown or null id
+    never. ``record_rule`` (2.41.6, D3): the same for the record-rule stamp (no
+    stamp = ``phase``)."""
     a = sources[0]
     fa = _comparable_features(a.info)
 
@@ -334,6 +337,8 @@ def check_compatible(sources) -> list:
 
     fs = [_comparable_features(s.info) for s in sources]
     scenes = [scene_provenance.dataset_profile(s.root) for s in sources] if len(sources) > 1 else []
+    framings = ({scene_provenance.framing_of(scene_provenance.dataset_profile_id(s.root)) for s in sources} - {None}
+                if len(sources) > 1 else set())
     rules = [record_rule.dataset_rule(s.root) for s in sources] if len(sources) > 1 else []
     return [
         (all(str(s.info.get('codebase_version', '')).startswith('v3') for s in sources), 'version'),
@@ -343,7 +348,7 @@ def check_compatible(sources) -> list:
         (all(joints(f) == joints(fa) for f in fs), 'joints'),
         (all(vids(f) == vids(fa) for f in fs), 'video'),
         (all(stat_names(s) == stat_names(a) for s in sources), 'stats'),
-        (None not in scenes and len(set(scenes)) <= 1, 'scene_camera'),
+        (None not in scenes and len(set(scenes)) <= 1 and len(framings) <= 1, 'scene_camera'),
         (None not in rules and len(set(rules)) <= 1, 'record_rule'),
     ]
 

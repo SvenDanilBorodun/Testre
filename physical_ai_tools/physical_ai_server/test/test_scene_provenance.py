@@ -6,6 +6,11 @@ library field.
 None for anything it cannot judge), the writer keeps the key order and writes
 its temp file in the dataset ROOT (never under ``meta/``), the resume rule
 refuses only two known, different profiles, and a provider's answer is checked.
+The FRAMING (2.41.13, P8): ``framing_of`` reads the recorded window off a
+``profile_id`` through ``FRAMING_TEMPLATES`` at every JPEG quality;
+``framing_refused`` refuses only two known, different framings (Windows' q 80
+and the Pi's q 95 of one window are one framing), and ``dataset_profile_id``
+reads the stamp's id by ``dataset_profile``'s rules.
 
 With pyarrow/PyAV (CI's python-tests and the image): ``v3_surgery.check_compatible``
 judges ``scene_camera`` as its eighth check, only with two or more sources; two
@@ -27,6 +32,10 @@ from physical_ai_server import scene_provenance as P
 
 STAMP = 'meta/edubotics_scene_camera.json'
 TOWER = {'v': 1, 'scene_camera_profile': 'tower_v1', 'profile_id': '3efca10f3a05', 'platform': 'windows'}
+# The two framings' ids (scene_split.profile_id): 2.41.12's 1280x960 window and 2.41.13's 1440x1080 window.
+OLD_W, OLD_PI = '3efca10f3a05', '8b7f72cb250c'
+NEW_W, NEW_PI = '1c54ab754981', '6fd28036e598'
+NEW_TOWER = {**TOWER, 'profile_id': NEW_W}
 
 
 def _dataset(root):
@@ -60,7 +69,9 @@ def test_the_module_is_stdlib_only_and_imports_no_package():
         if isinstance(node, (ast.Import, ast.ImportFrom)):
             names = [a.name for a in node.names] if isinstance(node, ast.Import) else [node.module or '']
             for name in names:
-                assert name.split('.')[0] in ('__future__', 'json', 'os', 'pathlib', 're', 'stat'), name
+                # 2.41.13: hashlib (the framing table) and functools (its cache), both stdlib
+                assert name.split('.')[0] in ('__future__', 'functools', 'hashlib', 'json', 'os', 'pathlib',
+                                              're', 'stat'), name
 
 
 # ── the reader ────────────────────────────────────────────────────────────────
@@ -305,6 +316,85 @@ def test_several_sources_that_differ_are_refused(tmp_path, second):
     assert not (out / STAMP).exists()
 
 
+# ── the framing (2.41.13, P8) ─────────────────────────────────────────────────
+
+def test_the_framing_templates():
+    assert P.FRAMING_TEMPLATES == (
+        ('w1280x960+320+60',
+         'tower_v1|1920x1080@30|MJPG|window=320,60,1280,960|out=640x480|reduce=half_decode_crop|q={q}'),
+        ('w1440x1080+300+0',
+         'tower_v1|1920x1080@30|MJPG|window=300,0,1440,1080|out=640x480|reduce=half_crop_area|q={q}'),
+    )
+    names = [n for n, _ in P.FRAMING_TEMPLATES]
+    assert len(set(names)) == len(names)
+
+
+@pytest.mark.parametrize('profile_id,framing', [
+    (OLD_W, 'w1280x960+320+60'), (OLD_PI, 'w1280x960+320+60'),
+    (NEW_W, 'w1440x1080+300+0'), (NEW_PI, 'w1440x1080+300+0'),
+    (None, None), ('', None), ('3EFCA10F3A05', None), (OLD_W + '\n', None), (OLD_W[:-1], None),
+    (12, None), (b'3efca10f3a05', None),
+    ('000000000000', None),            # 12 hex no template produces
+    ('9ea91e4e21e0', None),            # stage 2 'linear' (W-G1's fallback): not a shipped template
+])
+def test_framing_of(profile_id, framing):
+    assert P.framing_of(profile_id) == framing
+
+
+def test_every_quality_of_every_template_is_known():
+    import hashlib
+    for name, template in P.FRAMING_TEMPLATES:
+        for q in range(1, 101):
+            pid = hashlib.sha256(template.format(q=q).encode('utf-8')).hexdigest()[:12]
+            assert P.framing_of(pid) == name, (name, q)
+
+
+@pytest.mark.parametrize('dataset_id,live_id,refused', [
+    (OLD_W, NEW_W, True), (OLD_PI, NEW_PI, True), (OLD_W, NEW_PI, True), (NEW_W, OLD_W, True),
+    (OLD_W, OLD_PI, False), (NEW_W, NEW_PI, False), (NEW_PI, NEW_W, False), (NEW_W, NEW_W, False),
+    (None, NEW_W, False), (OLD_W, None, False), (None, None, False),
+    ('000000000000', NEW_W, False), (OLD_W, '000000000000', False), ('bad', NEW_W, False),
+])
+def test_the_framing_is_refused_only_on_proof(dataset_id, live_id, refused):
+    assert P.framing_refused(dataset_id, live_id) is refused
+
+
+def test_the_dataset_profile_id_follows_the_readers_rules(tmp_path):
+    root = _dataset(tmp_path / 'ds')
+    assert P.dataset_profile_id(root) is None                         # no stamp
+    _stamp(root, NEW_TOWER)
+    assert P.dataset_profile_id(root) == NEW_W
+    _stamp(root, {**TOWER, 'profile_id': None})
+    assert P.dataset_profile_id(root) is None                         # a null id
+    _stamp(root, {**TOWER, 'v': 2})
+    assert P.dataset_profile_id(root) is None                         # unreadable
+    _stamp(root, b'{' + b' ' * P.STAMP_MAX_BYTES + b'}')
+    assert P.dataset_profile_id(root) is None                         # above the bound
+    (root / STAMP).unlink()
+    target = tmp_path / 'elsewhere.json'
+    target.write_text(json.dumps(NEW_TOWER), encoding='utf-8')
+    os.symlink(target, root / STAMP)
+    assert P.dataset_profile_id(root) is None                         # a symlink is never followed
+
+
+def test_several_sources_of_two_framings_are_refused(tmp_path):
+    a, b, out = _dataset(tmp_path / 'a'), _dataset(tmp_path / 'b'), _dataset(tmp_path / 'out')
+    _stamp(a, TOWER)
+    _stamp(b, NEW_TOWER)
+    with pytest.raises(ValueError):
+        P.copy_stamp([a, b], out)
+    assert not (out / STAMP).exists()
+
+
+def test_several_sources_of_one_framing_at_two_qualities_carry_their_common_stamp(tmp_path):
+    a, b, out = _dataset(tmp_path / 'a'), _dataset(tmp_path / 'b'), _dataset(tmp_path / 'out')
+    _stamp(a, NEW_TOWER)
+    _stamp(b, {**NEW_TOWER, 'profile_id': NEW_PI, 'platform': 'pi'})
+    assert P.copy_stamp([a, b], out) is True
+    assert json.loads((out / STAMP).read_bytes()) == {'v': 1, 'scene_camera_profile': 'tower_v1',
+                                                      'profile_id': None, 'platform': None}
+
+
 # ── the eighth merge check (needs pyarrow/PyAV) ──────────────────────────────
 
 @pytest.fixture()
@@ -359,6 +449,39 @@ def test_two_sources_must_share_one_readable_profile(engine, tmp_path, stamp_a, 
     checks = _checks(V, [a, b])
     assert checks['scene_camera'] is ok
     assert all(v for c, v in checks.items() if c != 'scene_camera'), 'only the eighth check judges the stamp'
+
+
+@pytest.mark.parametrize('id_a,id_b,ok', [
+    (OLD_W, NEW_W, False),             # two framings of the tower camera
+    (NEW_PI, OLD_PI, False),
+    (OLD_W, OLD_PI, True),             # one framing, Windows and Pi (C15)
+    (NEW_W, NEW_PI, True),
+    (NEW_W, '000000000000', True),     # an id no template produces is never refused
+    (NEW_W, None, True),               # nor a null one
+])
+def test_two_tower_sources_must_share_one_known_framing(engine, tmp_path, id_a, id_b, ok):
+    V, build = engine
+    a = build(tmp_path / 'lena' / 'omx_f_a', lengths=(20,))
+    b = build(tmp_path / 'lena' / 'omx_f_b', lengths=(20,))
+    _stamp(a, {**TOWER, 'profile_id': id_a})
+    _stamp(b, {**TOWER, 'profile_id': id_b})
+    checks = _checks(V, [a, b])
+    assert checks['scene_camera'] is ok
+    assert all(v for c, v in checks.items() if c != 'scene_camera'), 'only the eighth check judges the stamp'
+
+
+def test_assemble_refuses_two_framings_before_lerobot(engine, tmp_path, monkeypatch):
+    import sys
+    V, build = engine
+    a = build(tmp_path / 'lena' / 'omx_f_a', lengths=(20,))
+    b = build(tmp_path / 'lena' / 'omx_f_b', lengths=(20,))
+    _stamp(a, TOWER)
+    _stamp(b, NEW_TOWER)
+    monkeypatch.setitem(sys.modules, 'lerobot', None)
+    with pytest.raises(V.SurgeryError) as e:
+        V.assemble(tmp_path / 'out', [(V.Source(a), 0), (V.Source(b), 0)], 'lena/out')
+    assert (e.value.code, e.value.detail) == ('incompatible', 'scene_camera')
+    assert not (tmp_path / 'out').exists()
 
 
 def test_assemble_refuses_two_different_scene_cameras_before_lerobot(engine, tmp_path, monkeypatch):

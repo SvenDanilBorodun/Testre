@@ -448,17 +448,19 @@ def _count(g, arm, legs):
     return n
 
 
-# (zone grasps open/closing, grasp <-> hover open/holding, OBS <-> hover direct open/holding) on the UNCUT zone
-UNCUT = {'v1': (1216, 48, 50, 88), 'omx': (1216, 87, 83, 0)}
+# (zone grasps open/closing, grasp <-> hover open/holding, OBS <-> hover direct open/holding) on the UNCUT zone.
+# 2.41.13's guard constants (K2): V1 48 / 50 / 88 -> 52 / 54 / 96, OMX 87 / 83 / 0 -> 91 / 88 / 0; on the CUT zone still
+# no refusal in any zone family, and the V1's refused direct observation lines 110 -> 120, every one via HOME.
+UNCUT = {'v1': (1216, 52, 54, 96), 'omx': (1216, 91, 88, 0)}
 CUT_LEGS = {'v1': 1350, 'omx': 2112}
-CUT_OBS_DIRECT = {'v1': 110, 'omx': 0}
+CUT_OBS_DIRECT = {'v1': 120, 'omx': 0}
 
 
 @pytest.mark.parametrize('arm', ['v1', 'omx'])
 def test_ordinary_families_at_b(arm):
-    """p02_gabsdir's counts with the seeded populations on the UNCUT zone (V1 zone grasps 48, grasp <-> hover 50,
-    OBS direct 88; OMX 87 / 83 / 0), and on the CUT zone with the full roll sets no refusal in any zone family
-    (p02_gabscutfull; the V1's 110 refused direct observation lines all pass via HOME)."""
+    """p02_gabsdir's counts with the seeded populations on the UNCUT zone (since 2.41.13's guard constants V1 zone
+    grasps 52, grasp <-> hover 54, OBS direct 96; OMX 91 / 88 / 0), and on the CUT zone with the full roll sets no
+    refusal in any zone family (p02_gabscutfull; the V1's 120 refused direct observation lines all pass via HOME)."""
     g = H.guard(arm)
     gr, home, obs = H.GR[arm], H.HOME[arm], H.OBS[arm]
     rolls = ([0.0, math.pi / 4, math.pi / 2, -math.pi / 4] if arm == 'v1'
@@ -1456,12 +1458,15 @@ def test_wiring_a_replay_is_one_polyline_with_the_rules_own_verdict_within_the_b
 # 144 identical verdicts before and after that change too (still, sweep and wobble each). Since X-REPLAYCHECK a run
 # is judged in pieces of TOWER_CHECK_CHUNK_PAIRS pairs and a refusal's margin is the smallest found in the first
 # refusing piece: the two OMX 'fast' 1 margins of 'still' and 'wobble' moved from -0.04892226028209509 (found by the
-# run judged in one call) to the values below; every refusal, reason, part and pass is unchanged.
+# run judged in one call) to the values below; every refusal, reason, part and pass is unchanged. 2.41.13's guard
+# constants (K2: residuals +1.5 mm, the OMX's kappa 2.0) refuse exactly the same five takes on the same part; the
+# margins of four moved (V1 fast 1 sweep -0.0006868765388072014, OMX fast 1 still -0.03782695257401979, sweep
+# -0.0039066936497408715, wobble -0.00021781222900443993 before; the first refusing piece is another one now).
 _PATH_REFUSALS = {('v1', 'fast', 0, 'sweep'): ('pad', -0.0013501057218576543),
-                  ('v1', 'fast', 1, 'sweep'): ('pad', -0.0006868765388072014),
-                  ('omx', 'fast', 1, 'still'): ('pad', -0.03782695257401979),
-                  ('omx', 'fast', 1, 'sweep'): ('pad', -0.0039066936497408715),
-                  ('omx', 'fast', 1, 'wobble'): ('pad', -0.00021781222900443993)}
+                  ('v1', 'fast', 1, 'sweep'): ('pad', -0.0021868765388071993),
+                  ('omx', 'fast', 1, 'still'): ('pad', -0.0007698556311813588),
+                  ('omx', 'fast', 1, 'sweep'): ('pad', -0.008797088873488538),
+                  ('omx', 'fast', 1, 'wobble'): ('pad', -0.000977905922932518)}
 
 
 @pytest.mark.parametrize('arm', ['v1', 'omx'])

@@ -16,7 +16,7 @@ to a school, the app does not serve it, and the repository may become private. I
 embedded, which print shops commonly refuse.
 
 ## Options
-- (a) The print shop prints it with the kit's other print files (D26), laminated, one per station.
+- (a) The print shop prints it with the kit's other print files (the tower-kit spec's D26, kit-supplied prints), laminated, one per station.
 - (b) The school prints it, from a copy the app serves like the Kamera-Tafel.
 - (c) As built: the repository only.
 

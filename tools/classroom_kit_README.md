@@ -55,18 +55,21 @@ einklemmen. Ohne Kraft fällt er in sich zusammen.
   fährt er in die Grundstellung, dann in die Stellung des Leader-Arms und folgt
   ab dann jeder Bewegung des Leader-Arms, auch ohne Aufnahme. Nur den
   Leader-Arm in die Hand nehmen, nie den Follower-Arm.
-- **Der Arm fährt auch von selbst:** beim Arm-Check durch mehrere Stellungen und
-  nach „Arm festsetzen“ zurück in die Grundstellung. Vorher die Hände
-  wegnehmen.
+- **Der Arm fährt auch von selbst:** beim Arm-Check durch mehrere Stellungen,
+  in die Grundstellung nach „Arm festsetzen“, mit „Grundstellung erneut
+  anfahren“ und nach einem Zusammenstoß mit „Follower in Grundstellung
+  fahren“. Vorher die Hände wegnehmen.
 - **Mit der Hand führen nur den freigegebenen Arm:** „Arm frei“ (Taste F beim
-  Vormachen) oder „Arm freischalten“ unter „Steuern“. Freigegeben hat er keine
-  Kraft und fällt: Ihn vorher mit einer Hand festhalten, keine Hand darunter.
+  Vormachen), „Arm freischalten“ unter „Steuern“ oder „Arm lockern“ (Hinweis
+  zum Kameraturm). Freigegeben hat er keine Kraft und fällt: Ihn vorher mit
+  einer Hand festhalten, keine Hand darunter.
 - **Alles, was die Roboter-Umgebung stoppt oder neu startet, schaltet die
   Motoren ab: Der Arm fällt.** Das sind „Stoppen“ (im EduBotics-Fenster, auf
-  dem Orange Pi unter „System“), „Leader abschalten (Roboter Studio)“ und
-  „Leader verbinden“, „Arme scannen“ und „Arm scannen“, „Jetzt aktualisieren“
-  und „Daten zurücksetzen“ auf dem Orange Pi, das Schließen oder erneute Öffnen
-  des EduBotics-Fensters, das Ausschalten des PCs, des Orange Pi oder des
+  dem Orange Pi unter „System“), „Umgebung starten“ und „Daten zurücksetzen“,
+  solange noch ein Teil der Umgebung läuft, „Leader abschalten (Roboter
+  Studio)“ und „Leader verbinden“, „Arme scannen“ und „Arm scannen“, „Jetzt
+  aktualisieren“ auf dem Orange Pi, das Schließen oder erneute Öffnen des
+  EduBotics-Fensters, das Ausschalten des PCs, des Orange Pi oder des
   Netzteils und eine Umgebung, die von selbst stoppt. Den Arm vorher festhalten
   oder ablegen, keine Hand darunter.
 - **Das Netzteil in Reichweite:** Das 12-V-Netzteil des Arms (oder die

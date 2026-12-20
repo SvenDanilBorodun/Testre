@@ -4,7 +4,7 @@ date: 2026-12-15
 status: accepted
 decided-by: owner
 title: A confirmed deletion also deletes the student's own Hugging Face datasets
-amended-by: D-20261215-keep-token-until-confirmed
+amended-by: D-20261221-p21-merge-after-final-verification, D-20261215-keep-token-until-confirmed
 ---
 
 # A confirmed deletion also deletes the student's own Hugging Face datasets

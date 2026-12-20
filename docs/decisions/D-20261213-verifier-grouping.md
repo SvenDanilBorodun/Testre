@@ -4,6 +4,7 @@ date: 2026-12-13
 status: accepted
 decided-by: owner
 title: One verifier may check a group of small builds; big ones keep their own
+amended-by: D-20261221-reverify-only-major-minor, D-20261221-final-verification-fewer-agents
 ---
 
 # One verifier may check a group of small builds; big ones keep their own

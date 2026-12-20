@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-20",
+ "reason": "Fix round 3 of the W5 split (P19b, RV2-REL-1): the pre-tag installer proof's dispatch ref is a branch, never a tag (a tag ref overwrites the live release asset); rule-6 says so",
+ "changes": [
+  ".claude/rules/rule-6-ci-cd-pipeline.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

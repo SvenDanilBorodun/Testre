@@ -188,23 +188,24 @@ echo "EduBotics_Setup.exe SHA-256 ${sha}: the bytes the build built (its rootfs:
     }),
 ]
 # Every other step of the build and of `publish`, pinned by the SHA-256 of its parsed content (a YAML comment
-# is not in it; a comment inside a `run` script is): the tripwire the canary's copies were (RVB-2). A change
+# is not in it; a comment inside a `run` script is; an action's commit is not, `_pin`): the tripwire the canary's
+# copies were (RVB-2). A change
 # to a step fails here until it is re-pinned with its new value in the same pull request, deliberately; the
 # invariants a re-pin must keep (Inno Setup 6.7.0, Python 3.11, the size floors, versions.env) are held on
 # their own in `TheBuildKeepsItsInvariants`.
 STEP_PINS = {
     ("installer-build.yml", "build-rootfs", "actions/checkout"):
-        "69983d424f70d56e16aca2c5bc441464578ac832b548ce342069dd3e5a1ca9e1",
+        "53bd7d801347a571c367a57d256ae6544e523ecd9b3bf9f54ebbc0fd2aac6173",
     ("installer-build.yml", "build-rootfs", "Build rootfs tarball via Docker"):
         "d45599b879d215b84c8e5e2c530fa6bacaf195f63e769ffaafffba615f6e0267",
     ("installer-build.yml", "build-rootfs", "Upload rootfs artifact"):
-        "da7aa050c7931e8b4d323fbe35d2880f1924ff4998d78abbdfd0e1b9937e6a39",
+        "6ff4f1decebf7604eab029c0cec11a41d437a48766eddadf49662072022d098f",
     ("installer-build.yml", "build-installer", "actions/checkout"):
-        "69983d424f70d56e16aca2c5bc441464578ac832b548ce342069dd3e5a1ca9e1",
+        "53bd7d801347a571c367a57d256ae6544e523ecd9b3bf9f54ebbc0fd2aac6173",
     ("installer-build.yml", "build-installer", "Set up Python 3.11"):
-        "2a124d462b42c864758154378881709c9b36066ae6af8b553cd9dfac075e8769",
+        "6069c497863055e48c7414a3aa3420d677b253287a8ddbde542d080af083434a",
     ("installer-build.yml", "build-installer", "Download rootfs artifact from previous job"):
-        "9c271fb3f7a01231355b8e11cdafb3392d350a5b25077cf229c7a77deedf80d2",
+        "a9abec82d3d6009ddf114b211ee0e1a274db9c5f4abe3ad73ef6880e4fd00d9c",
     ("installer-build.yml", "build-installer", "Emit docker/versions.env for the installer payload"):
         "9c5301f9bb6d0ec73b545a2b653a6a90d193e116d1b1706434f9836ec403a18e",
     ("installer-build.yml", "build-installer", "Verify rootfs artifact"):
@@ -218,13 +219,13 @@ STEP_PINS = {
     ("installer-build.yml", "build-installer", "Build installer"):
         "40df50941b7351311d014ad045e33b15d2df87b6aa46d0874cbfc8e9647255b1",
     ("installer-build.yml", "build-installer", "Upload installer as CI artifact"):
-        "592394165110eeaf5de3deee0e9cc7707d0c1cbaf2c96c2f06617855477a2433",
+        "536ae135b61ba85645649f9b643d06762768cf9dfa6a986067eaabc2b50014ea",
     ("release-installer.yml", "publish", "Download the installer the build uploaded"):
-        "4cc7753675ad62d254391a1351754a879b6f02572dcca942a6cbb4241e9c80f3",
+        "5a85274f402ff63539046b5750a29f64e83bdeaaec3df47e508e5fcb804c8f2b",
     ("release-installer.yml", "publish", "Check the public release channel (tag pushes only)"):
         "d137d40af85e92b2420d819b0c7d9e9d4babbad146c075b54fc3c3196a30ab8f",
     ("release-installer.yml", "publish", "Attach installer to GitHub Release (tag pushes only)"):
-        "bdffa5fc2785c619ad167db1b3219f5adf1c55923baebeea8fe646e0642468ae",
+        "24f692c7a40ca7b9f30c878f76b46c326956c97daa38eddd2ebada733f4589c4",
 }
 # The keys of each file and job, whole (RVB-1): no `env` (a BASH_ENV, a token), `defaults`, `container`,
 # `services`, `strategy` or `concurrency` can join one unseen. PyYAML reads `on` as true.
@@ -658,6 +659,11 @@ class TheHandOffFailsClosed(unittest.TestCase):
 
 
 def _pin(step: dict) -> str:
+    """The step's parsed content, its ``uses`` reduced to the action's name: the commit an action is pinned to is
+    held by agreement with the other workflows instead, so an action bump made everywhere re-pins nothing
+    (RV2C-3)."""
+    if "uses" in step:
+        step = dict(step, uses=str(step["uses"]).split("@", 1)[0])
     return hashlib.sha256(json.dumps(step, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
                           .encode("utf-8")).hexdigest()
 
@@ -692,6 +698,41 @@ class TheWorkflowsAreHeldWhole(unittest.TestCase):
         changed = {key: value for key, value in found.items() if STEP_PINS.get(key) != value}
         self.assertEqual(changed, {}, "a step changed: if on purpose, re-pin it in STEP_PINS with this value")
         self.assertEqual(set(found), set(STEP_PINS), "a pinned step is gone")
+
+    def test_an_action_bump_across_the_workflows_needs_no_re_pin(self):
+        """RV2C-3: a step is pinned with its action's NAME; the commit an action is pinned to is held by agreement
+        with every other workflow (`test_every_action_is_pinned_to_the_commit_the_other_workflows_pin`), so a
+        repository-wide bump (Dependabot's shape) keeps this pin green."""
+        jobs = [(BUILD, "build-rootfs"), (BUILD, "build-installer"), (RELEASE, "publish")]
+        handoff = {(name, job_id, step["name"]) for name, job_id, step in HANDOFF_STEPS}
+        bumped = 0
+        for name, job_id in jobs:
+            for step in copy.deepcopy(self.docs[name]["jobs"][job_id]["steps"]):
+                key = (name, job_id, _key(step))
+                if key in handoff or "uses" not in step:
+                    continue
+                step["uses"] = step["uses"].split("@", 1)[0] + "@" + "f" * 40
+                bumped += 1
+                with self.subTest(step=key):
+                    self.assertEqual(_pin(step), STEP_PINS[key])
+        self.assertGreaterEqual(bumped, 7)
+
+    def test_every_action_is_pinned_to_the_commit_the_other_workflows_pin(self):
+        others = {}
+        for path in sorted(WF.glob("*.yml")):
+            if path.name in (BUILD, RELEASE):
+                continue
+            for action, ref in re.findall(r"uses: ([\w.-]+/[\w.-]+)@([0-9a-f]{40}  # v[\w.]+)",
+                                          path.read_text(encoding="utf-8")):
+                others.setdefault(action, set()).add(ref)
+        found = [m for name in (BUILD, RELEASE)
+                 for m in re.findall(r"uses: ([\w.-]+/[\w.-]+)@(\S+)(.*)", (WF / name).read_text(encoding="utf-8"))]
+        self.assertGreaterEqual(len(found), 8)
+        for action, ref, comment in found:
+            with self.subTest(action=action):
+                self.assertIn(action, others, "an action no other workflow pins")
+                self.assertEqual(len(others[action]), 1, "the repository pins it to one commit")
+                self.assertEqual(f"{ref}{comment}", next(iter(others[action])))
 
     def test_a_planted_edit_trips_it(self):
         build = copy.deepcopy(self.docs[BUILD])

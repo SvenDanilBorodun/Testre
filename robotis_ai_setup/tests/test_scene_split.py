@@ -41,6 +41,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import re
 import struct
 import time
 import unittest
@@ -64,15 +65,29 @@ _FIXTURE = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                         'fixtures', 'scene_split_1080p.jpg')
 _FIXTURE_SHA256 = '8fe7cf36784e7dd092ade1e66bd7f156907fa532ddc973fb9c57454862cb97df'
 # The goldens (spec 40 S1 / A2, G5): sha256 of the 480x640x3 uint8 output's bytes, the two-stage derivation of
-# 2.41.14 with stage 2 INTER_LINEAR, computed on CI's OpenCV 4.10.0.84 (the same bytes on 4.6.0 and 4.13.0). OpenCV
-# 5.0.0 (the GUI's lock) rounds INTER_LINEAR its own way, at most one level apart in about half the pixels, so it has
-# its own pair (plan folder probes/m_r4_goldens_out.txt). INTER_AREA's were 32f2bfd8… / d11f91b6… on all four; the
-# 1280x960 window's 41e96521… / 3ffa7b87….
-_GOLDENS = {'4': ('5f5b286d1952ab1f325a4c39dfeb4fd2a5571023f723de4462f19ed201a31b0e',
-                  'f43a95a253f6df067987c731ec16d8561e1112d7b2b44440cc73045786a6ef68'),
-            '5.0.0': ('87cbd0b56ad35c84b15584c1f91c181e39ef28de73ac9146a177afe5ddf509f0',
-                      '3eff7678d1d3f3203fd0fd1f335c3f932f7d504080e960a638aa97db26cc4ce5')}
-_GOLDEN_FROM_JPEG, _GOLDEN_FROM_BGR = _GOLDENS['5.0.0' if _HAVE_CV2 and cv2.__version__ == '5.0.0' else '4']
+# 2.41.14 with stage 2 INTER_LINEAR. Every build the product runs gives the 'reference' pair: CI's pin (x86_64
+# 4.10.0.84), the GUI's pin (opencv-python 5.0.0.93; x86_64 Linux measured, its Windows wheel carries no KleidiCV), the
+# Pi's arm image (apt 4.6.0, aarch64), and the aarch64 4.6, 4.10 and 4.13 wheels. Only an aarch64 wheel whose HAL is
+# ARM's KleidiCV 26.x (OpenCV 5.0's aarch64 wheels; macOS and Linux) rounds INTER_LINEAR its own way, at most one
+# level apart in about half the pixels: the 'kleidicv26' pair. 4.13's aarch64 wheel carries KleidiCV 0.7 and gives
+# the reference pair, so the pair is chosen by the KleidiCV VERSION in cv2.getBuildInformation(), never by the OpenCV
+# version (plan folder probes/m_r5_selector_out.txt, five builds). INTER_AREA's were 32f2bfd8… / d11f91b6… on every
+# build; the 1280x960 window's 41e96521… / 3ffa7b87….
+_GOLDENS = {'reference': ('5f5b286d1952ab1f325a4c39dfeb4fd2a5571023f723de4462f19ed201a31b0e',
+                          'f43a95a253f6df067987c731ec16d8561e1112d7b2b44440cc73045786a6ef68'),
+            'kleidicv26': ('87cbd0b56ad35c84b15584c1f91c181e39ef28de73ac9146a177afe5ddf509f0',
+                           '3eff7678d1d3f3203fd0fd1f335c3f932f7d504080e960a638aa97db26cc4ce5')}
+_KLEIDICV_VERSION = re.compile(r'KleidiCV \(ver (\d+)\.(\d+)')
+
+
+def golden_pair_name(build_information):
+    """'kleidicv26' for a build whose HAL is KleidiCV 26.x or newer, else 'reference' (CI's pin among them)."""
+    found = _KLEIDICV_VERSION.search(build_information)
+    return 'kleidicv26' if found and int(found.group(1)) >= 26 else 'reference'
+
+
+_GOLDEN_FROM_JPEG, _GOLDEN_FROM_BGR = _GOLDENS[golden_pair_name(cv2.getBuildInformation()) if _HAVE_CV2
+                                               else 'reference']
 # 2.41.14's profile ids, both stage-2 choices ('linear' ships, owner decision Q1): {(interp, quality): id}
 _IDS = {('area', 80): '1c54ab754981', ('area', 95): '6fd28036e598',
         ('linear', 80): '9ea91e4e21e0', ('linear', 95): '2596ef50c5e3'}
@@ -413,6 +428,27 @@ class Derivations(unittest.TestCase):
         self.assertEqual(_sha256(from_bgr), _GOLDEN_FROM_BGR,
                          f'outside_from_bgr golden differs on OpenCV {cv2.__version__}')
 
+    def test_the_golden_pair_is_chosen_by_the_kleidicv_version(self):
+        """The ``Custom HAL`` line of every build measured (m_r5_selector_out.txt) and the pair each one produces:
+        only KleidiCV 26.x rounds INTER_LINEAR its own way. CI's pin and the GUI's and the Pi's builds take the
+        reference pair, so CI keeps exactly 5f5b286d / f43a95a2."""
+        builds = {
+            'x86_64 Linux 4.10.0.84 (CI)': ('Custom HAL:                  NO', 'reference'),
+            'x86_64 Linux 5.0.0.93 (the GUI pin; the Windows wheel says the same)':
+                ('Custom HAL:                  YES (ipp (ver 0.0.1))', 'reference'),
+            'aarch64 apt 4.6.0 (the Pi arm image)': ('Custom HAL:                  NO', 'reference'),
+            'arm64 4.10.0': ('Custom HAL:                  YES (carotene (ver 0.0.1, Auto detected))', 'reference'),
+            'arm64 4.13.0': ('Custom HAL:                  YES (carotene (ver 0.0.1) KleidiCV (ver 0.7.0))',
+                             'reference'),
+            'arm64 5.0.0': ('Custom HAL:                  YES (carotene (ver 0.0.1) KleidiCV (ver 26.03))',
+                            'kleidicv26'),
+        }
+        for build, (line, pair) in builds.items():
+            with self.subTest(build=build):
+                self.assertEqual(golden_pair_name('General configuration\n  ' + line + '\n'), pair)
+        if os.environ.get('GITHUB_ACTIONS') and cv2.__version__ == '4.10.0':
+            self.assertEqual(_GOLDEN_FROM_JPEG[:8], '5f5b286d', 'CI pins the reference pair')
+
     def test_the_two_derivations_agree_and_a_moved_window_does_not(self):
         from_jpeg = ss.outside_from_jpeg(GOOD).astype(np.float64)
         same = np.abs(ss.outside_from_bgr(self.full) - from_jpeg).mean()
@@ -455,8 +491,8 @@ class Derivations(unittest.TestCase):
     def test_the_two_paths_agree_on_a_tag_frame(self):
         """The JPEG path against the decoded path on a hard-edged tag frame:
         at most twice what CI's OpenCV 4.10 measured with INTER_LINEAR (q 90:
-        max 2, mean 0.140; q 80: max 2, mean 0.087; 5.0 reads max 1, mean
-        0.143 / 0.095; m_r4_selftest_limits_out.txt). The 1280x960 pair of
+        max 2, mean 0.140; q 80: max 2, mean 0.087; the KleidiCV 26.x arm64
+        wheel reads max 1, mean 0.143 / 0.095; m_r4_selftest_limits_out.txt). The 1280x960 pair of
         2.41.12 read max 2, mean 0.144; a reduction of the whole window by 2.25
         straight from the decoded frame read max 39 (the draft's)."""
         frame = _tag_frame()

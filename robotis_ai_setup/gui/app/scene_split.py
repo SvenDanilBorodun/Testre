@@ -91,8 +91,10 @@ CROP_X0, CROP_W, CROP_H = WINDOW_X0 // 2, WINDOW_W // 2, WINDOW_H // 2
 # (the 2.41.14 window research: INTER_AREA cost about 9 times the stage-2 CPU for 0.14 dB before the codec, which
 # removes 4-6 dB; W-G1 no longer picks it). 'area' (INTER_AREA) stays the one alternative, proven by the tests. It is
 # part of PROFILE_STRING, so a switch names a new derivation and a new profile_id (one framing: the window is the
-# same, scene_provenance.FRAMING_TEMPLATES names both). INTER_LINEAR rounds differently on OpenCV 5.0 (the GUI's lock)
-# than on 4.x (the arm image, CI): at most one level in about half the pixels (probes/m_r4_linear_across_builds_out).
+# same, scene_provenance.FRAMING_TEMPLATES names both). INTER_LINEAR gives the same bytes on every build the product
+# runs (CI's 4.10.0.84, the GUI's 5.0.0.93, the Pi arm image's apt 4.6.0); only aarch64 wheels whose HAL is ARM's
+# KleidiCV 26.x (OpenCV 5.0's aarch64 wheels), which no product image ships, round it at most one level apart in about
+# half the pixels (plan folder probes/m_r5_selector_out.txt).
 STAGE2_INTERP = 'linear'
 _STAGE2_CV2_FLAG = {'area': 'INTER_AREA', 'linear': 'INTER_LINEAR'}
 # The window must start on an even capture pixel (the half-size image's crop is then exactly the window), fill the
@@ -149,14 +151,15 @@ STATE_KEYS = ('v', 'profile', 'state', 'width', 'height', 'fps', 'fps_low', 'pas
               'outside', 'profile_id', 'platform', 'fault', 'dropped')
 
 # selftest() limits (2.41.14, the two-stage derivation). The reference is numpy's 2x2 block mean of the window (float)
-# reduced by the same stage 2. Measured with BOTH stage-2 choices on every OpenCV the product meets — 4.6.0 (the arm
-# image's apt build), 4.10.0.84 (CI and the server image), 4.13.0.92, 5.0.0.93 (the GUI's lock); INTER_AREA reads the
-# same on all four, INTER_LINEAR on 4.x the same and on 5.0 its own (docs/plans/2026-12-13-tower-two-tags/
-# impl_2_41_13/probes/m_w1_selftest_limits_out.txt). Each limit keeps at least twice the worst measured value inside
+# reduced by the same stage 2. Measured with BOTH stage-2 choices on the arm64 wheels 4.6.0, 4.10.0.84, 4.13.0.92 and
+# 5.0.0.93 (docs/plans/2026-12-13-tower-two-tags/impl_2_41_13/probes/m_w1_selftest_limits_out.txt) and, for 'linear', in
+# the Pi arm image (apt 4.6.0, aarch64) and on x86_64 5.0.0.93 (m_r5_selftest_limits_linux_out.txt): INTER_AREA reads
+# the same on all, INTER_LINEAR the same everywhere except the arm64 5.0 wheel, whose HAL is KleidiCV 26.x and which no
+# product build ships ("linear KleidiCV" below). Each limit keeps at least twice the worst measured value inside
 # (a maximum is >= 2x the largest reading, a minimum <= half the smallest), so one level of rounding never switches
 # the camera off while a moved window does. Re-measured with the EXIF flag and 'linear' shipping (round 4,
-# probes/m_r4_selftest_limits_out.txt: the same readings); 'linear' binds, 5.0's bgr maximum 1.481 against 3.0:
-#                              area (all four)   linear 4.x   linear 5.0
+# probes/m_r4_selftest_limits_out.txt: the same readings); 'linear' binds, KleidiCV's bgr maximum 1.481 against 3.0:
+#                              area (all)        linear       linear KleidiCV
 #   bgr vs reference, max       0.994             0.998        1.481
 #   bgr vs moved 1 px, mean     3.932             3.938        3.943   (smallest of the four moves)
 #   jpeg vs reference, mean     0.915             0.950        0.964

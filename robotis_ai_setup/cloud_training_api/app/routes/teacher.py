@@ -1355,9 +1355,12 @@ def _own_hub_request(client, method: str, url: str, token: str, body, deadline: 
 
     httpx bounds each phase and each read, never the whole: a peer that sends a byte now and then holds a call as
     long as it likes (RV2D-8). So the exchange runs on a worker that the caller waits for only until the deadline.
-    The worker uses the erasure's own client with phase timeouts no longer than the time left, so it never touches
-    the shared Hub client and ends at its next read once the erasure closes its client; a call past the deadline
-    stops the erasure, so the client is never used by two calls at once."""
+    The worker uses the erasure's own client, never the shared Hub client, with phase timeouts no longer than the
+    time left when the call starts. Closing that client does not wake a read the worker is blocked in: an abandoned
+    worker ends at that read's own timeout, min(``_OWN_HUB_READ_S``, the time left at the start) after the last byte
+    it received (measured, a peer trickling a byte every 0.2 s: 3.9 s for a 2 s deadline, 39.9 s for 20 s; a silent
+    peer: at the deadline). It is one daemon thread on a closed socket and delays no answer. A call past the
+    deadline stops the erasure, so the client is never used by two calls at once."""
     from huggingface_hub.utils import build_hf_headers  # noqa: PLC0415 - imported where used, as the services do
 
     remaining = deadline - time.monotonic()

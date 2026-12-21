@@ -23,6 +23,11 @@ import {
 } from '../features/piAuth/piAuth';
 import LegalLinks from '../components/LegalLinks';
 import { TowerStopDialog } from '../components/TowerHint/TowerHint';
+import ArmFallsDialog, { armContainerRunning } from '../components/ArmFalls/ArmFallsDialog';
+import {
+  RESET_DE, SCAN_ANYWAY_DE, SCAN_DE, SCAN_TITLE_DE, START_ANYWAY_DE, START_DE, START_TITLE_DE, UPDATE_ANYWAY_DE,
+  UPDATE_DE, UPDATE_TITLE_DE,
+} from '../components/ArmFalls/armFallsCopy';
 import useTowerState, {
   stopNeedsTowerWarning, TOWER_ARM_PROFILE, towerTierRunning, useOptionalRosbridgeUrl,
   useRunningSceneProfile,
@@ -273,6 +278,12 @@ export default function SystemPage() {
     towerState, statement: runningSceneProfile, stored: sceneCameraProfile,
   });
   const [towerStopOpen, setTowerStopOpen] = useState(false);
+  // A scan (its `force` while asked), an update or a start that waits for the
+  // answer to „the arm falls" (owner REL-Q1): each stops or recreates the arm
+  // container.
+  const [scanFalls, setScanFalls] = useState(null);
+  const [updateFallsOpen, setUpdateFallsOpen] = useState(false);
+  const [startFallsOpen, setStartFallsOpen] = useState(false);
 
   useEffect(() => {
     previewRef.current = previewDevice;
@@ -449,15 +460,19 @@ export default function SystemPage() {
   }, [roles, allowedCameraRoles, stopPreview, refreshAgentStatus]);
 
   // ── Umgebung starten / stoppen ─────────────────────────────────────────────
-  const handleStartEnv = useCallback(async () => {
+  // `armFallsConfirmed`: the student confirmed that the start recreates the
+  // running arm container, which the agent needs before it does (RV2P-3); a
+  // page whose status did not know the arm runs learns it from the agent's 409.
+  const handleStartEnv = useCallback(async (armFallsConfirmed = false) => {
     setStartingEnv(true);
     await stopPreview();
     try {
       const { ok, data } = await sysFetch('/environment/start', {
         method: 'POST',
-        body: { cloud_only: cloudOnly },
+        body: armFallsConfirmed ? { cloud_only: cloudOnly, arm_falls_confirmed: true } : { cloud_only: cloudOnly },
       });
       if (ok) toast.success(data.message || 'Roboter-Umgebung gestartet.');
+      else if (data.code === 'arm_running' && !armFallsConfirmed) setStartFallsOpen(true);
       else toast.error(data.message || 'Start fehlgeschlagen.');
     } catch {
       toast.error('Der Agent ist nicht erreichbar.');
@@ -572,6 +587,16 @@ export default function SystemPage() {
   const armsBoth = !!arms.both;
   const robotTierUp = !!agentStatus?.robot_tier_up;
   const managerUp = !!agentStatus?.manager_up;
+  // „Arm(e) scannen", „Jetzt aktualisieren" and „Daten zurücksetzen" stop the
+  // robot tier and „Umgebung starten" recreates what of it runs, which takes
+  // the arm's torque off: while the ARM container runs they ask first
+  // (ArmFallsDialog; warning only, Rule §2), also when the rest of the tier is
+  // down (RV2P-2). With no arm container there is no torque to lose, so no
+  // question.
+  const armRunning = armContainerRunning(agentStatus);
+  const askScanArms = (force) => (armRunning ? setScanFalls({ force }) : handleScanArms(force));
+  const askUpdate = () => (armRunning ? setUpdateFallsOpen(true) : handleUpdate());
+  const askStartEnv = () => (!cloudOnly && armRunning ? setStartFallsOpen(true) : handleStartEnv());
   // PROFILE-AWARE readiness, computed by the agent against the selected
   // ArmProfile (`agent.py::_hardware_ready`). `arms_identified.both` answers a
   // DIFFERENT question — are two arms present — and a follower-only rig is
@@ -878,12 +903,12 @@ export default function SystemPage() {
                 </div>
               </div>
               <div className="flex flex-wrap items-center gap-2">
-                <Btn variant="primary" onClick={() => handleScanArms(false)} disabled={scanning}>
+                <Btn variant="primary" onClick={() => askScanArms(false)} disabled={scanning}>
                   {scanning
                     ? 'Wird gescannt …'
                     : (scanRequiresLeader ? 'Arme scannen' : 'Arm scannen')}
                 </Btn>
-                <Btn variant="secondary" onClick={() => handleScanArms(true)} disabled={scanning}>
+                <Btn variant="secondary" onClick={() => askScanArms(true)} disabled={scanning}>
                   Vollständig neu scannen
                 </Btn>
               </div>
@@ -1074,7 +1099,7 @@ export default function SystemPage() {
           <div className="flex flex-wrap items-center gap-2">
             <Btn
               variant="primary"
-              onClick={handleStartEnv}
+              onClick={askStartEnv}
               disabled={startingEnv || (!cloudOnly && robotTierUp) || !canStart}
               title={
                 !canStart
@@ -1100,6 +1125,33 @@ export default function SystemPage() {
             onCancel={cancelTowerStop}
             onConfirm={confirmTowerStop}
           />
+          <ArmFallsDialog
+            open={!!scanFalls}
+            idPrefix="scan-falls"
+            title={SCAN_TITLE_DE}
+            text={SCAN_DE}
+            confirmLabel={SCAN_ANYWAY_DE}
+            onCancel={() => setScanFalls(null)}
+            onConfirm={() => { const { force } = scanFalls; setScanFalls(null); handleScanArms(force); }}
+          />
+          <ArmFallsDialog
+            open={updateFallsOpen}
+            idPrefix="update-falls"
+            title={UPDATE_TITLE_DE}
+            text={UPDATE_DE}
+            confirmLabel={UPDATE_ANYWAY_DE}
+            onCancel={() => setUpdateFallsOpen(false)}
+            onConfirm={() => { setUpdateFallsOpen(false); handleUpdate(); }}
+          />
+          <ArmFallsDialog
+            open={startFallsOpen}
+            idPrefix="start-falls"
+            title={START_TITLE_DE}
+            text={START_DE}
+            confirmLabel={START_ANYWAY_DE}
+            onCancel={() => setStartFallsOpen(false)}
+            onConfirm={() => { setStartFallsOpen(false); handleStartEnv(true); }}
+          />
           {!cloudOnly && !canStart && (
             <p className="mt-2 text-[13px] text-[var(--ink-2)]">
               {scanRequiresLeader
@@ -1122,7 +1174,7 @@ export default function SystemPage() {
             Lädt die neuesten Container-Images. Die Weboberfläche wird zuletzt neu
             gestartet — die Seite lädt sich danach kurz selbst neu.
           </p>
-          <Btn variant="secondary" onClick={handleUpdate} disabled={updating}>
+          <Btn variant="secondary" onClick={askUpdate} disabled={updating}>
             {updating ? 'Aktualisierung läuft …' : 'Jetzt aktualisieren'}
           </Btn>
           {updateJob && (
@@ -1238,6 +1290,11 @@ export default function SystemPage() {
               <p className="text-sm text-[color:var(--danger)] mb-2">
                 Wirklich alle Daten löschen? Datensätze und Kalibrierung gehen verloren.
               </p>
+              {armRunning && (
+                <p className="text-sm font-semibold text-[color:var(--danger)] mb-2" data-testid="reset-arm-falls">
+                  {RESET_DE}
+                </p>
+              )}
               <div className="flex items-center gap-2">
                 <Btn variant="secondary" onClick={() => setResetStep(0)}>Abbrechen</Btn>
                 <Btn variant="danger" onClick={() => setResetStep(2)}>Fortfahren</Btn>

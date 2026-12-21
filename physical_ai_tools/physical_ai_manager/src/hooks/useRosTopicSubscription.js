@@ -456,8 +456,9 @@ export function useRosTopicSubscription() {
         // escape — since the student login gate (utils/authGate) the only way
         // to reach these pages signed out — no longer inherits the id of a task
         // started elsewhere; they keep their own persisted Benutzer-ID in a
-        // field that is read-only while a task runs anyway. Nothing else reads
-        // `taskStatus.userId`, so blanking that half is free.
+        // field that is read-only while a task runs anyway. `taskStatus.userId`
+        // is read only by the Aufnahme page for a running session (its locked
+        // task card and save name), which then names no account.
         const myHfUsername = store.getState().auth?.hfUsername || '';
         const robotUserId = msg.task_info?.user_id || '';
         const robotNamesMe = Boolean(myHfUsername) && robotUserId === myHfUsername;
@@ -474,6 +475,10 @@ export function useRosTopicSubscription() {
           currentEpisodeNumber: msg.current_episode_number || 0,
           currentScenarioNumber: msg.current_scenario_number || 0,
           currentTaskInstruction: msg.current_task_instruction || '',
+          // The running task's own instruction list: `current_task_instruction`
+          // is '' until the recorder's first frame (a fresh DataManager per
+          // start), so the warm-up of every session would show none.
+          taskInstruction: msg.task_info?.task_instruction || [],
           userId: robotNamesMe ? robotUserId : '',
           usedStorageSize: msg.used_storage_size || 0,
           totalStorageSize: msg.total_storage_size || 0,
@@ -493,6 +498,10 @@ export function useRosTopicSubscription() {
           warmupTime: msg.task_info?.warmup_time_s || 0,
           resetTime: msg.task_info?.reset_time_s || 0,
           pushToHub: msg.task_info?.push_to_hub === true,
+          // The running session's keywords and visibility (`!== false`: absent
+          // reads private).
+          tags: msg.task_info?.tags || [],
+          privateMode: msg.task_info?.private_mode !== false,
           recordWarn,
           receivedAt: performance.now(),
           receivedWallMs: Date.now(),
@@ -541,33 +550,47 @@ export function useRosTopicSubscription() {
 
         dispatch(setTaskStatus(statusPayload));
 
-        // Extract TaskInfo from TaskStatus message. GATED on a real task
-        // (D8 companion #1): the idle identity tick + collision-monitor bare
-        // ticks carry a default-constructed (all-empty) task_info, and
-        // dispatching it would wipe the student's Record/Inference FORM
-        // (taskName, fps, episodeTime, …) every ~3 s while they type. A real
-        // task always has a non-empty task_name; a bare tick never does.
-        if (msg.task_info && (isRunning || msg.task_info.task_name)) {
+        // The form is the student's own (E2E-08): a task the robot holds is
+        // adopted into it ONLY when it names the signed-in student
+        // (`robotNamesMe`, above), only a recording (the form is the Aufnahme
+        // form: a „In der Cloud" run is started from it with the model's task
+        // type, policy and trained fps over it, and its echo wrote the model's
+        // fps into the student's next recording, which D4's resume check then
+        // refuses for the same dataset), and only a real task (D8 companion #1:
+        // the idle identity tick and the collision monitor's bare ticks carry a
+        // default-constructed task_info with no task_name, which would wipe
+        // the form every ~3 s while the student types). The node keeps
+        // `task_info` for the life of a task, so a tick still carries a task
+        // another student started (a shared robot, a PC handed over); copied
+        // field by field, its name, fps and episode plan became this
+        // student's next Start, and its Benutzer-ID and visibility had to be
+        // gated one by one. One gate now, for every field; a not-mine running
+        // task is shown from `taskStatus` instead (statusPayload above). The
+        // student's own task, after a reload, is adopted as before.
+        // `pushToHub` is adopted for nobody, the own task included: the
+        // wire's push_to_hub is the RECORDER's decision (the starter's
+        // switch, turned off when the robot's token is missing or refused),
+        // not a choice; the Aufnahme page reads the running session's from
+        // taskStatus.pushToHub.
+        if (msg.task_info && robotNamesMe && msg.task_info.task_type === 'record'
+          && (isRunning || msg.task_info.task_name)) {
           const infoUpdate = {
             taskName: msg.task_info.task_name || '',
             taskType: msg.task_info.task_type || '',
             taskInstruction: msg.task_info.task_instruction || [],
             policyPath: msg.task_info.policy_path || '',
             recordInferenceMode: msg.task_info.record_inference_mode || false,
-            // userId intentionally NOT defaulted to '' here — that would wipe
-            // the student's saved Benutzer-ID on every idle status tick. It is
-            // adopted from the server only when non-empty, below.
             fps: msg.task_info.fps || 0,
             episodeTime: msg.task_info.episode_time_s || 0,
             resetTime: msg.task_info.reset_time_s || 0,
             numEpisodes: msg.task_info.num_episodes || 0,
-            pushToHub: msg.task_info.push_to_hub || false,
-            // privateMode intentionally NOT set here — see the robotNamesMe
-            // gate below. Adopting it unconditionally let a task left behind
-            // by the PREVIOUS student silently set the next student's
-            // „Sichtbarkeit“ to that student's choice.
             useOptimizedSave: msg.task_info.use_optimized_save_mode || false,
             recordRosBag2: msg.task_info.record_rosbag2 || false,
+            userId: robotUserId,
+            // `!== false`, not `|| false`: an absent or garbled flag reads as
+            // private instead of failing open to public, like TaskInfo.msg's
+            // own `bool private_mode true`.
+            privateMode: msg.task_info.private_mode !== false,
           };
 
           // Only overwrite user-editable fields (tags, warmupTime) when a task is actively running,
@@ -575,30 +598,6 @@ export function useRosTopicSubscription() {
           if (isRunning) {
             infoUpdate.tags = msg.task_info.tags || [];
             infoUpdate.warmupTime = msg.task_info.warmup_time_s || 0;
-          }
-
-          // Adopt the server's user_id only when non-empty (e.g. resuming a
-          // task started elsewhere); never overwrite a saved selection with ''.
-          // And only when it NAMES the signed-in student — see robotNamesMe.
-          if (robotNamesMe) {
-            infoUpdate.userId = robotUserId;
-            // `private_mode` is gated on the SAME identity comparison, and for
-            // a stronger reason than user_id: the visibility of a recording is
-            // a data-protection decision about OTHER people (classmates' faces
-            // and voices), taken once, irreversibly, at upload time.
-            //
-            // The ROS node keeps `task_info` for the life of a task, so it
-            // survives a handover exactly like user_id does (see the block
-            // above). With this ungated, one tick carrying the previous
-            // student's finished task overwrote the new student's choice
-            // (public by default since owner decision N7) — in a form field
-            // that is read-only while a task runs, so they could not even see
-            // it change before pressing record.
-            //
-            // `!== false`, not `|| false`: an absent or garbled flag on the
-            // student's OWN task reads as private instead of failing open to
-            // public. That matches TaskInfo.msg's own `bool private_mode true`.
-            infoUpdate.privateMode = msg.task_info.private_mode !== false;
           }
 
           dispatch(setTaskInfo(infoUpdate));
@@ -757,6 +756,11 @@ export function useRosTopicSubscription() {
   // only for the repo the record session itself expects — a Daten upload is
   // named by its own `display_name` (else the repo leaf), never by whatever the
   // Aufnahme form holds.
+  // The repos this page's own record sessions upload, remembered past the
+  // finish card (a new session replaces it while the previous upload may still
+  // run): only an upload this page started is registered (RV2D-2, below).
+  const ownUploadsRef = useRef(new Set());
+
   const registerUploadedDataset = useCallback((repoId, msg = {}) => {
     // The Aufnahme finish card's third step follows this registration
     // (recordSession R15): pending → done | failed | skipped.
@@ -872,6 +876,8 @@ export function useRosTopicSubscription() {
         // session's repo is skipped. Every other upload/download still toasts.
         let finishShowsIt = false;
         if (operation === 'upload') {
+          const expected = store.getState().tasks?.recordSession?.finish?.expectedRepoId;
+          if (expected && repoId === expected) ownUploadsRef.current.add(repoId);
           dispatch(recordUploadStatus({
             repoId,
             status,
@@ -896,6 +902,12 @@ export function useRosTopicSubscription() {
           else dispatch(removeTransfer(repoId));
         }
 
+        // Only an upload THIS page started is registered (below): its own
+        // record session's repo (`expectedRepoId` is set only for a session
+        // started here, `ownUploadsRef`) or its own Daten transfer.
+        const startedHere = ownUploadsRef.current.has(repoId)
+          || (!!datenTransfer && datenTransfer.kind === 'upload');
+        if (terminal) ownUploadsRef.current.delete(repoId);
         if (status === 'Failed') {
           if (!quiet) toast.error(message);
         } else if (status === 'Success') {
@@ -908,12 +920,18 @@ export function useRosTopicSubscription() {
           // a German warning toast pointing at the manual sync button —
           // so a dropped registration is visible, not silently lost.
           // A MODEL upload is never a dataset (spec §E5), and a PRIVATE
-          // Daten upload is not registered: the platform token cannot read
-          // it, so the registration would always fail with „nicht gefunden".
+          // Daten upload is not registered: the registry's reads are
+          // anonymous and cannot see it, so the registration would always
+          // fail with „nicht gefunden".
+          // Only an upload THIS page started is registered (`startedHere`):
+          // the registration marks a dataset as the student's own upload for a
+          // confirmed erasure (owner OQ-RV1), so a page that merely sees
+          // another device's upload finish on a shared robot registers nothing
+          // (owner OQ-RV2-1 = (a), RV2D-2).
           const info = parseInfoJson(msg.info_json);
           const privateDaten = !!datenTransfer && !!info && info.private === true;
           if (operation === 'upload' && repoId && repoId.includes('/')
-              && repoType !== 'model' && !privateDaten) {
+              && repoType !== 'model' && !privateDaten && startedHere) {
             registerUploadedDataset(repoId, msg);
           }
         }

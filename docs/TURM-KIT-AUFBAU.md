@@ -6,6 +6,10 @@
 > ein **Kalibrier-Ziel** zum Aufklipsen. Damit kalibriert sich Roboter Studio
 > selbst: Es gibt kein „Tisch vermessen" und keine ChArUco-Tafel mehr.
 > Zeitbedarf pro Station: etwa 20 Minuten beim ersten Mal.
+>
+> **Vor der ersten Stunde:** die Regeln unter
+> [„Sicherheit im Unterricht“](../tools/classroom_kit_README.md#sicherheit-im-unterricht)
+> mit der Klasse durchsprechen.
 
 ## Inhalt des Kits
 

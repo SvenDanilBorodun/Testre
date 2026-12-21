@@ -9,6 +9,7 @@ Roboter-Studio-Modul vorzubereiten. Aufbauzeit: ~15 Minuten.
 |---|---|---|
 | **Turm-Kit** (Kameraturm mit Turm-Kamera, Szenen-Matte, Kalibrier-Ziel, Turm-Marker) | fertig geliefert (Druckdateien: Abschnitt „Turm-Kit“ unten) | 1 |
 | AprilTag-Bogen (tag36h11, **exakt die Katalog-IDs**, 24 mm) | `tools/generate_apriltags.py` → PDF (liest den festen Objekt-Katalog) | 1 |
+| Aushang „Sicherheit an der Roboterstation“ (A3, Abschnitt „Sicherheit im Unterricht“ unten) | fertig geliefert, laminiert, 1 pro Station (Druckdatei `classroom_kit/sicherheit_im_unterricht.pdf`, Abschnitt „Turm-Kit“ unten); an jeder Station gut sichtbar aufhängen | 1 pro Station |
 | Kamera-Tafel (A4 quer, 24 Marker, für „Kamera mit der Tafel vermessen“, beide Roboter) | `classroom_kit/kamera_tafel.pdf` selbst drucken (auch in der Kalibrierung: „Kamera-Tafel drucken (PDF)“), beliebige Druckgröße, flach auf feste Pappe kleben (empfohlen: Schaumstoff-Pappe aus der Druckerei) | 1 pro Schule |
 | Katalog-Objekte (aktuell: Würfel ~30 mm, je 1 Tag oben aufgeklebt) | Bastelladen oder 3D-Druck | je Tag-ID 1 |
 | Eimer/Schüsseln zum Sortieren | Klassenraum | 2–3 |
@@ -25,6 +26,77 @@ Roboter-Studio-Modul vorzubereiten. Aufbauzeit: ~15 Minuten.
 > - Es wird **nur die Szenen-Kamera** verwendet (die Turm-Kamera).
 > - Objekte werden **über AprilTags erkannt** (fester Objekt-Katalog) — es gibt
 >   **kein Farbprofil** mehr; farbige Würfel ohne Tag werden nicht erkannt.
+
+## Sicherheit im Unterricht
+
+Die Regeln unten hängen als Aushang an jeder Roboterstation:
+`classroom_kit/sicherheit_im_unterricht.pdf` (eine A3-Seite, von der Druckerei
+gedruckt und laminiert, mit dem Kit geliefert; erzeugt aus dem Abschnitt
+„Sicherheit an der Roboterstation“ mit `python3 tools/generate_safety_page.py`).
+Die Überschriften der Regeln sind auf 1,5 m lesbar, die Erklärungen an der
+Station. Geht ein Aushang verloren, druckt die Schule dieselbe Datei auf A4
+nach (an die Seite angepasst, auch dann lesbar). Sprich die Regeln in der ersten
+Stunde mit der Klasse durch, bevor Schülerinnen und Schüler mit dem Arm
+arbeiten.
+
+### Sicherheit an der Roboterstation
+
+Der Roboterarm bewegt sich mit Kraft: Seine Motoren können einen Finger
+einklemmen. Ohne Kraft fällt er in sich zusammen.
+
+- **Vor jedem Start den Bereich frei machen:** keine Hand, kein Gegenstand und
+  kein Kabel im Bewegungsbereich des Arms.
+- **Abstand, solange sich der Arm bewegen kann:** Hände und Gesicht aus dem
+  Bewegungsbereich, während ein Programm in Roboter Studio läuft, eine Bewegung
+  abgespielt wird, jemand den Arm unter „Steuern“ im Tippbetrieb bewegt und
+  während „In der Cloud“ ein KI-Modell den Arm steuert. Nicht in den Greifer
+  fassen, solange der Arm aktiviert ist.
+- **Der Follower-Arm macht den Leader-Arm nach:** Nach „Roboter aktivieren“
+  fährt er in die Grundstellung, dann in die Stellung des Leader-Arms und folgt
+  ab dann jeder Bewegung des Leader-Arms, auch ohne Aufnahme. Nur den
+  Leader-Arm in die Hand nehmen, nie den Follower-Arm.
+- **Der Arm fährt auch von selbst:** beim Arm-Check durch mehrere Stellungen,
+  in die Grundstellung nach „Arm festsetzen“, mit „Grundstellung erneut
+  anfahren“ und nach einem Zusammenstoß mit „Follower in Grundstellung
+  fahren“. Vorher die Hände wegnehmen.
+- **Mit der Hand führen nur den freigegebenen Arm:** „Arm frei“ (Taste F beim
+  Vormachen), „Arm freischalten“ unter „Steuern“ oder „Arm lockern“ (Hinweis
+  zum Kameraturm). Freigegeben hat er keine Kraft und fällt: Ihn vorher mit
+  einer Hand festhalten, keine Hand darunter.
+- **Alles, was die Roboter-Umgebung stoppt oder neu startet, schaltet die
+  Motoren ab: Der Arm fällt.** Das sind „Stoppen“ (im EduBotics-Fenster, auf
+  dem Orange Pi unter „System“), „Umgebung starten“ und „Daten zurücksetzen“,
+  solange noch ein Teil der Umgebung läuft, „Leader abschalten (Roboter
+  Studio)“ und „Leader verbinden“, „Arme scannen“, „Arm scannen“,
+  „Vollständig neu scannen“, „Erneut scannen“ und „Arme freigeben
+  (Administrator)“, „Jetzt aktualisieren“ auf dem Orange Pi, das Schließen
+  oder erneute Öffnen des EduBotics-Fensters, das Ausschalten des PCs, des
+  Orange Pi oder des Netzteils und eine Umgebung, die von selbst stoppt. Den
+  Arm vorher festhalten oder ablegen, keine Hand darunter.
+- **Das Netzteil in Reichweite:** Das 12-V-Netzteil des Arms (oder die
+  Steckdosenleiste mit Schalter, an der es hängt) steht so, dass die Lehrkraft
+  und alle an der Station es jederzeit erreichen. Ausgeschaltet sind die
+  Motoren sofort kraftlos.
+- **Bei Verletzung oder unerwarteter Bewegung:** sofort das Netzteil
+  ausschalten und die Lehrkraft holen. Sie leistet Erste Hilfe und meldet den
+  Unfall; der Arm bleibt aus, bis sie die Ursache kennt.
+- **Ein beschädigter Arm bleibt aus:** bei losen Schrauben, gebrochenen Teilen
+  oder offenen Kabeln das Netzteil ausschalten und die Lehrkraft holen.
+- **Einen eingeschalteten Arm nie allein lassen:** nach der Stunde „Stoppen“ und
+  das Netzteil ausschalten.
+- **Lange Haare zusammenbinden:** Schals, Bänder und weite Ärmel vom Arm
+  fernhalten.
+- **Eine erwachsene Person an jeder Station:** bei den ersten Durchläufen, bis
+  die Klasse die Regeln sicher beherrscht.
+
+### Einen Datensatz nachträglich privat machen
+
+Aufnahmen werden standardmäßig öffentlich auf Hugging Face hochgeladen (die
+Sichtbarkeit lässt sich vor dem Start unter „Erweitert“ ändern). Einen schon
+hochgeladenen Datensatz macht die Schülerin oder der Schüler so privat: auf
+huggingface.co anmelden, den Datensatz öffnen und in seinen „Settings“ die
+Sichtbarkeit auf privat stellen. Ein privater Datensatz kann in EduBotics noch
+nicht trainiert werden.
 
 ## Aufbau
 
@@ -142,11 +214,12 @@ liegen in `classroom_kit/`:
 | `calibration_target_v1.pdf` | Etikett des Kalibrier-Ziels V1 (80 × 80 mm, Tags 500–508), A4 | `python3 tools/generate_calibration_target.py --arm v1` |
 | `calibration_target_omx.pdf` | Etikett des Kalibrier-Ziels OMX (80 × 80 mm, Tags 520–528), A4 | `python3 tools/generate_calibration_target.py --arm omx` |
 | `fixture_tags.pdf` | Turm-Marker 480 und 481 (je 35 × 35 mm, Maß der Taschen im Turm-Fuß), A4 | `python3 tools/generate_calibration_target.py --fixture-tags` |
+| `sicherheit_im_unterricht.pdf` | Aushang „Sicherheit an der Roboterstation“, A3 hoch, Schriften eingebettet | `python3 tools/generate_safety_page.py` |
 
-Jedes Blatt nennt die Kit-Kennung `tower_v1` und die ersten 8 Zeichen der
-Prüfsumme des Vertrags. Ändert sich der Vertrag (zum Beispiel, wenn der
-gemessene OMX-Fingerspitzen-Versatz eingetragen wird), alle fünf Dateien neu
-erzeugen.
+Jedes Blatt außer dem Aushang nennt die Kit-Kennung `tower_v1` und die ersten
+8 Zeichen der Prüfsumme des Vertrags. Ändert sich der Vertrag (zum Beispiel,
+wenn der gemessene OMX-Fingerspitzen-Versatz eingetragen wird), diese fünf
+Dateien neu erzeugen; den Aushang, wenn sich die Regeln ändern.
 
 Nicht für die Druckerei: die **Kamera-Tafel** `kamera_tafel.pdf` (A4 quer,
 6 × 4 Marker 540–563 zu 30 mm, eine Tafel für beide Arme; erzeugt mit
@@ -182,6 +255,12 @@ passenden Arms und ein Satz Turm-Marker):
 > Turm-Fuß sind 0,3 mm tief). Entlang der gedruckten Schnittlinien
 > ausschneiden. Die beiden 100-mm-Marken je Blatt mit dem Lineal nachmessen:
 > je 100 mm ± 0,3 mm.
+
+**Bestelltext für die Druckerei – Aushang** (je Kit einer pro Station):
+
+> Druck der beiliegenden PDF-Datei im Maßstab 100 % auf DIN A3 hoch (die
+> Schriften sind eingebettet), Papier 160–200 g/m², beidseitig matt laminiert.
+> Nicht skalieren.
 
 Beim Zusammenbau: das Ziel-Etikett so auf die Platte kleben, dass die Kante mit
 dem kurzen Balken zur Klammer zeigt; die Turm-Marker so in ihre Taschen kleben,

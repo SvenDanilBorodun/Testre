@@ -142,6 +142,7 @@ class TheRootWorkflowsPinTheirRunners(unittest.TestCase):
         self.assertIn("ci.yml", self.results)
         self.assertIn("release.yml", self.results)
         self.assertIn("release-installer.yml", self.results)
+        self.assertIn("installer-build.yml", self.results)
 
     def test_every_job_runs_on_a_pinned_label(self):
         for name, (problems, _) in self.results.items():

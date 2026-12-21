@@ -14,11 +14,13 @@ on:
     branches: [main, "release/**"]
 
 concurrency:
-  # PR force-pushes should cancel the in-flight run for that PR; main
-  # pushes can't be cancelled because there's no PR number in the key
-  # (each main push gets its own unique group via github.ref), and we
-  # need every main push's CI result for the merge ledger.
-  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  # PR force-pushes cancel the in-flight run for that PR. Every other run
+  # (a push to main or release/**, a dispatch) gets its own group through
+  # github.run_id: github.ref is shared by every push to a branch, so a
+  # newer push cancelled the running one, and the release's merge commit
+  # could lose the run the pre-tag procedure waits for (RV2C-4, FVR-2).
+  # Every push is judged.
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
 
 permissions:

@@ -86,7 +86,9 @@ function StudentApp() {
     }),
     shallowEqual,
   );
-  const taskType = useSelector((state) => state.tasks.taskInfo.taskType);
+  // The robot's task, from the wire: the form adopts a task only when it is
+  // the signed-in student's own, and the identity may arrive after this tick.
+  const taskType = useSelector((state) => state.tasks.taskStatus.taskType);
   const trainingTopicReceived = useSelector((state) => state.training.topicReceived);
   const session = useSelector((state) => state.auth.session);
   const role = useSelector((state) => state.auth.role);

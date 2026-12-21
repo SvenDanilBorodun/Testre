@@ -15,6 +15,7 @@
 import React from 'react';
 import { render, screen, act, fireEvent } from '@testing-library/react';
 import LeaderToggle from '../LeaderToggle';
+import { LEADER_OFF_ANYWAY_DE } from '../../ArmFalls/armFallsCopy';
 
 let mockState;
 vi.mock('react-redux', () => ({
@@ -100,6 +101,8 @@ test('a slow re-home tail streamed at the twin\'s 30 ms rate does NOT clear the 
   vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
   vi.setSystemTime(T0);
   fireEvent.click(button);
+  // The press asks first that the arm falls (owner REL-Q1); the toggle runs on „Trotzdem abschalten".
+  fireEvent.click(screen.getByRole('button', { name: LEADER_OFF_ANYWAY_DE }));
   await flush();
   expect(screen.getByText(PREPARING)).toBeInTheDocument();
   expect(mockTopics['/joint_states'].opts.throttle_rate).toBe(150);
@@ -122,6 +125,8 @@ test('an arm that is already still settles on the same 600 ms, however fast samp
   vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
   vi.setSystemTime(T0);
   fireEvent.click(button);
+  // The press asks first that the arm falls (owner REL-Q1); the toggle runs on „Trotzdem abschalten".
+  fireEvent.click(screen.getByRole('button', { name: LEADER_OFF_ANYWAY_DE }));
   await flush();
   // Seen moving once (the re-home), then still.
   const j1 = stream(1, 0.6, 0.0);

@@ -23,8 +23,8 @@ import SystemPage from '../SystemPage';
 import { resetPiAuthForTests } from '../../features/piAuth/piAuth';
 
 const TOWER_HINT_STOP_DE = 'Beim Stoppen wird der Arm weich. Aus dieser Lage würde er nach hinten '
-  + 'zum Kameraturm fallen. Fahre ihn zuerst in die Grundstellung (Roboter Studio → Steuern → '
-  + 'Grundstellung) oder halte ihn beim Stoppen fest.';
+  + 'zum Kameraturm fallen. Fahre ihn zuerst auf der Startseite mit „Grundstellung erneut anfahren“ '
+  + 'in die Grundstellung oder halte ihn beim Stoppen fest.';
 const TOWER_STATE_TOPIC = '/edubotics/tower_state';
 const SCENE_CAMERA_PROFILE_TOPIC = '/edubotics/scene_camera_profile';
 

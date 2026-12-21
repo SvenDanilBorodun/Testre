@@ -1,0 +1,288 @@
+# Copyright 2026 Sven Danil Borodun (EduBotics). All rights reserved.
+#
+# Proprietary and confidential. Licensed under the EduBotics End-User
+# Licence Agreement; see LICENSE at the repository root.
+#
+# The installer's build, read-only: what release-installer.yml (W5) builds, and nothing it
+# publishes (owner decision 2026-12-15, P19b on `main`; ported 2026-12-20).
+# Only ever called, by release-installer.yml's `build` job, whose `publish` job alone may write the
+# release (on `main` the weekly canary calls the same build; this branch has no canary).
+# contents: read, no secret, no variable, no environment and no concurrency group of its own (the
+# caller keeps its own).
+#
+#   build-rootfs     wsl_rootfs/build_rootfs.sh on Linux: the rootfs tarball + its .sha256 sidecar
+#                    (~192 MB), its SHA-256 recorded as the job output `rootfs-sha256`, then
+#                    uploaded as the artifact `edubotics-rootfs`
+#   build-installer  on Windows: the rootfs downloaded and refused unless it is the bytes that job
+#                    recorded, then PyInstaller (gui/build.spec) and Inno Setup
+#                    (installer/robotis_ai_setup.iss); EduBotics_Setup.exe's SHA-256 recorded as
+#                    `installer-sha256` and the .exe uploaded as the artifact `EduBotics_Setup`
+#
+# A product crosses to the next job as an artifact and its SHA-256 as a job output, which no other
+# job of the run can write: whoever consumes an artifact first checks it against that output, so
+# an artifact replaced in between (another job of the run may upload over it) is never used.
+# robotis_ai_setup/tests/test_ci_installer_split.py holds this file to its trigger, inputs,
+# outputs, permissions, jobs and steps, and runs the hand-off steps.
+
+name: installer-build
+
+on:
+  workflow_call:
+    inputs:
+      version_tag:
+        description: "Tag-style version (e.g., v2.3.0) — defaults to the calling ref"
+        required: false
+        default: ""
+        type: string
+    outputs:
+      rootfs-sha256:
+        description: SHA-256 of edubotics-rootfs.tar.gz, as the rootfs job built it
+        value: ${{ jobs.build-rootfs.outputs.rootfs-sha256 }}
+      installer-sha256:
+        description: SHA-256 of EduBotics_Setup.exe, as the installer job built it
+        value: ${{ jobs.build-installer.outputs.installer-sha256 }}
+
+permissions:
+  contents: read
+
+jobs:
+  build-rootfs:
+    name: Build WSL2 rootfs (Ubuntu host)
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    outputs:
+      rootfs-sha256: ${{ steps.rootfs.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Build rootfs tarball via Docker
+        run: |
+          cd robotis_ai_setup/wsl_rootfs
+          bash build_rootfs.sh
+          ls -la ../../robotis_ai_setup/installer/assets/edubotics-rootfs.tar.gz*
+
+      - name: Record the rootfs's SHA-256
+        # The job output the installer job checks the downloaded tarball against. The sidecar the
+        # installer ships beside the tarball must name the same bytes.
+        id: rootfs
+        shell: bash
+        run: |
+          set -euo pipefail
+          tgz=robotis_ai_setup/installer/assets/edubotics-rootfs.tar.gz
+          sha="$(sha256sum -b "$tgz" | cut -d' ' -f1)"
+          sidecar="$(cut -d' ' -f1 "$tgz.sha256")"
+          if ! [[ "$sha" =~ ^[0-9a-f]{64}$ ]] || [ "$sidecar" != "$sha" ]; then
+            echo "::error::the rootfs tarball is '${sha}', its sidecar says '${sidecar}'"
+            exit 1
+          fi
+          echo "sha256=${sha}" >> "$GITHUB_OUTPUT"
+          echo "rootfs SHA-256: ${sha}"
+
+      - name: Upload rootfs artifact
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
+        with:
+          name: edubotics-rootfs
+          path: |
+            robotis_ai_setup/installer/assets/edubotics-rootfs.tar.gz
+            robotis_ai_setup/installer/assets/edubotics-rootfs.tar.gz.sha256
+          retention-days: 1
+          if-no-files-found: error
+
+  build-installer:
+    name: Build EduBotics_Setup.exe (Windows host)
+    needs: build-rootfs
+    runs-on: windows-2025
+    # 90-min budget: Windows runner is slow, PyInstaller + Inno Setup
+    # together are typically ~25 min; pad for `choco install innosetup`
+    # network jitter and pip wheel-building when pythonnet 3.1.0rc lacks
+    # a wheel for the runner's Python patch level.
+    timeout-minutes: 90
+    outputs:
+      installer-sha256: ${{ steps.installer.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405  # v6.2.0
+        with:
+          python-version: "3.11"
+
+      - name: Download rootfs artifact from previous job
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c  # v8.0.1
+        with:
+          name: edubotics-rootfs
+          path: robotis_ai_setup/installer/assets/
+
+      - name: Check the rootfs against the SHA-256 its job recorded
+        # download-artifact checks the archive against the digest the artifact service recorded at
+        # upload, which is the digest of whatever was uploaded last under this name; only the job
+        # output proves these are the bytes build-rootfs built.
+        shell: bash
+        env:
+          EXPECTED_SHA256: ${{ needs.build-rootfs.outputs.rootfs-sha256 }}
+        run: |
+          set -euo pipefail
+          tgz=robotis_ai_setup/installer/assets/edubotics-rootfs.tar.gz
+          if ! [[ "${EXPECTED_SHA256}" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "::error::the rootfs job handed over no SHA-256 ('${EXPECTED_SHA256}')"
+            exit 1
+          fi
+          sha="$(sha256sum -b "$tgz" | cut -d' ' -f1)"
+          sidecar="$(cut -d' ' -f1 "$tgz.sha256")"
+          if [ "$sha" != "$EXPECTED_SHA256" ] || [ "$sidecar" != "$EXPECTED_SHA256" ]; then
+            echo "::error::the downloaded rootfs is '${sha}' (sidecar '${sidecar}'), the rootfs job built ${EXPECTED_SHA256}"
+            exit 1
+          fi
+          echo "rootfs SHA-256 ${sha}: the bytes the rootfs job built"
+
+      - name: Emit docker/versions.env for the installer payload
+        # Pins the IMAGE_TAG that pull_images.ps1, verify_system.ps1, and
+        # gui/app/constants.py will resolve at install time. Without this,
+        # they fall back to ":latest" — which is fine immediately after a
+        # release but drifts past the .exe as new versions ship to Docker
+        # Hub. Mirrors the content of the artifact emitted by
+        # docker-publish.yml::versions-env (intentional duplication —
+        # cross-workflow artifact download requires a token-scoped lookup
+        # and we prefer self-contained workflows).
+        shell: bash
+        env:
+          # Env indirection instead of inline ${{ }} expansion inside the
+          # run block (zizmor template-injection): a crafted version_tag
+          # could otherwise expand into executable bash. The input is
+          # maintainer-supplied, but the env hop costs nothing.
+          INPUT_TAG: ${{ inputs.version_tag }}
+        run: |
+          set -e
+          if [ -n "$INPUT_TAG" ]; then
+            REF="${INPUT_TAG#refs/tags/}"
+          else
+            REF="${GITHUB_REF#refs/tags/}"
+          fi
+          case "$REF" in
+            v*.*.*) IMAGE_TAG="${REF#v}" ;;
+            *)      IMAGE_TAG="latest" ;;
+          esac
+          mkdir -p robotis_ai_setup/docker
+          cat > robotis_ai_setup/docker/versions.env <<EOF
+          # Generated by .github/workflows/release-installer.yml — DO NOT EDIT BY HAND.
+          # Pins the Docker image tag + registry this installer build targets so
+          # first-boot pulls match the .exe even months after a release ships.
+          # Readers: pull_images.ps1, verify_system.ps1, gui/app/constants.py.
+          # REGISTRY is the student-facing primary (GHCR); REGISTRY_FALLBACK is
+          # the digest-identical Docker Hub twin used when GHCR is degraded.
+          IMAGE_TAG=${IMAGE_TAG}
+          REGISTRY=ghcr.io/svendanilborodun
+          REGISTRY_FALLBACK=nettername
+          EOF
+          echo "Wrote versions.env:"
+          cat robotis_ai_setup/docker/versions.env
+
+      - name: Verify rootfs artifact
+        shell: pwsh
+        run: |
+          $tgz = "robotis_ai_setup/installer/assets/edubotics-rootfs.tar.gz"
+          $sha = "robotis_ai_setup/installer/assets/edubotics-rootfs.tar.gz.sha256"
+          if (-not (Test-Path $tgz)) { throw "rootfs missing: $tgz" }
+          if (-not (Test-Path $sha)) { throw "sha sidecar missing: $sha" }
+          $size = (Get-Item $tgz).Length
+          Write-Host "rootfs: $size bytes"
+          if ($size -lt 100000000) { throw "rootfs too small ($size bytes) — build_rootfs.sh probably failed" }
+
+      - name: Install GUI build deps
+        shell: pwsh
+        run: |
+          cd robotis_ai_setup/gui
+          # E1 (2026-11-11): every package hash-checked, nothing unpinned
+          # (the old unpinned `pip install --upgrade pip` is gone; the
+          # runner's pip installs hash-locked files). requirements.lock is
+          # requirements.txt + requirements-build.txt (PyInstaller and its
+          # hooks) locked for this interpreter by .github/scripts/python_locks.sh,
+          # exactly the versions that built v2.37.0 (release run 41416948649).
+          # Its one source-only package (proxy_tools) is built WITHOUT build
+          # isolation, which would fetch setuptools/wheel unchecked: with the
+          # runner's own setuptools (left out of the lock: it is what
+          # PyInstaller bundles, as before) and the hash-locked wheel below.
+          python -m pip install --no-cache-dir --require-hashes --only-binary :all: -r requirements-build-backend.lock
+          if ($LASTEXITCODE -ne 0) { throw "pip install requirements-build-backend.lock failed ($LASTEXITCODE)" }
+          python -m pip install --no-cache-dir --require-hashes --no-build-isolation --only-binary :all: --no-binary proxy-tools -r requirements.lock
+          if ($LASTEXITCODE -ne 0) { throw "pip install requirements.lock failed ($LASTEXITCODE)" }
+
+      - name: Build GUI with PyInstaller
+        shell: pwsh
+        run: |
+          cd robotis_ai_setup/gui
+          pyinstaller build.spec --clean --noconfirm
+          if (-not (Test-Path "dist/EduBotics/EduBotics.exe")) {
+            throw "PyInstaller did not produce dist/EduBotics/EduBotics.exe"
+          }
+          # The licence notices of every Python package in the environment
+          # PyInstaller bundled from (the same interpreter), plus Python's own
+          # LICENSE.txt. The .iss copies dist/EduBotics/* to {app}\gui, so this
+          # ships as {app}\gui\THIRD_PARTY_PYTHON.txt (THIRD_PARTY_NOTICES.txt
+          # section 1.1 points there). The script exits non-zero on an empty
+          # environment.
+          python ../../.github/scripts/third_party_python_notices.py --out dist/EduBotics/THIRD_PARTY_PYTHON.txt
+          if ($LASTEXITCODE -ne 0) { throw "third_party_python_notices.py failed ($LASTEXITCODE)" }
+
+      - name: Install Inno Setup
+        shell: pwsh
+        run: |
+          # Pinned like the action SHAs above: an unpinned ISCC major bump
+          # could silently change compiled-installer behavior (the .iss
+          # Pascal [Code] section has no other compile check in CI).
+          # v2.6.1 shipped built with 6.7.0 — bump deliberately, with a
+          # workflow_dispatch test build against the PREVIOUS release tag.
+          # --allow-downgrade --force: the Windows runner image started
+          # pre-installing a NEWER Inno Setup (6.7.1, 2026-06-07) and bare
+          # choco refuses to downgrade (exit 1) — the flags make the pin
+          # win over whatever the runner image ships.
+          choco install innosetup --version=6.7.0 -y --no-progress --allow-downgrade --force
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { throw "Inno Setup ISCC.exe not at expected path" }
+          echo "ISCC=$iscc" >> $env:GITHUB_ENV
+
+      - name: Build installer
+        shell: pwsh
+        run: |
+          cd robotis_ai_setup/installer
+          & $env:ISCC robotis_ai_setup.iss
+          if (-not (Test-Path "output/EduBotics_Setup.exe")) {
+            throw "Inno Setup did not produce output/EduBotics_Setup.exe"
+          }
+          $size = (Get-Item "output/EduBotics_Setup.exe").Length
+          Write-Host "installer: $size bytes"
+          if ($size -lt 100000000) { throw "installer suspiciously small ($size bytes)" }
+
+      - name: Record the installer's SHA-256
+        # The job output release-installer.yml's publish job checks the downloaded .exe against
+        # before it attaches anything.
+        id: installer
+        shell: bash
+        run: |
+          set -euo pipefail
+          exe=robotis_ai_setup/installer/output/EduBotics_Setup.exe
+          sha="$(sha256sum -b "$exe" | cut -d' ' -f1)"
+          if ! [[ "$sha" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "::error::no SHA-256 for ${exe}: '${sha}'"
+            exit 1
+          fi
+          echo "sha256=${sha}" >> "$GITHUB_OUTPUT"
+          echo "EduBotics_Setup.exe SHA-256: ${sha}"
+
+      - name: Upload installer as CI artifact (always)
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
+        with:
+          name: EduBotics_Setup
+          path: robotis_ai_setup/installer/output/EduBotics_Setup.exe
+          # ~255 MB per run. A private repository shares 500 MB (Free), 1 GB (Pro)
+          # or 2 GB (Team) of storage across ALL artifacts, so a 14-day copy of
+          # every build filled it within two releases (2026-11-09: 1.78 GB
+          # live). On a tag release-installer.yml's publish job attaches it to
+          # the release; on a workflow_dispatch proof build, download it the
+          # same day.
+          retention-days: 1
+          if-no-files-found: error

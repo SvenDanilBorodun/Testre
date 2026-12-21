@@ -127,8 +127,17 @@ describe('R1 start', () => {
     const r = sim();
     r.rec({ phase: RECORDING, proceedTime: 4, totalTime: 10, currentEpisodeNumber: 2, userId: '' });
     expect(r.s).toMatchObject({ active: true, startedHere: false, adopted: true, savedCount: 2, adoptedSavedCount: 2 });
-    expect(r.s.snapshot).toMatchObject({ taskName: 'Würfel', userId: '', pushToHub: true, privateMode: null });
+    expect(r.s.snapshot).toMatchObject({ taskName: 'Würfel', userId: '', pushToHub: true, privateMode: true });
     expect(r.s.run).toMatchObject({ episode: 3, resolved: false });
+  });
+
+  it('an adopted session keeps the visibility the status reads off the wire', () => {
+    const r = sim();
+    r.rec({ phase: RECORDING, proceedTime: 4, totalTime: 10, currentEpisodeNumber: 2, privateMode: false });
+    expect(r.s.snapshot.privateMode).toBe(false);
+    const q = sim();
+    q.rec({ phase: RECORDING, proceedTime: 4, totalTime: 10, currentEpisodeNumber: 2, privateMode: true });
+    expect(q.s.snapshot.privateMode).toBe(true);
   });
 
   it('inference ticks never open a record session', () => {

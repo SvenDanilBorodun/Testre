@@ -17,7 +17,8 @@
 |---|---|
 | Grundplatte mit Kameraturm, fertig montiert (gedruckte Grundplatte mit Turm-Fuß, Aluminium-Profil, Kopf mit Turm-Kamera) | Die Grundplatte trägt den Turm und den Roboter. In zwei Mulden (35 × 35 mm) neben dem Turm liegen die Marker 480 und 481 – nicht abziehen, nicht überkleben. In die Platte sind vier Stifte gedruckt und vier M5-Muttern eingedruckt. Am Turm nichts lösen. |
 | Sockel B für den V1 (gedruckt) | Der Sockel des V1 für diese Grundplatte: Seine vier runden Löcher passen auf die vier Stifte. Die Befestigung des OMX folgt später. |
-| Vier Zylinderschrauben M5 × 16 (Innensechskant 4 mm) mit vier Unterlegscheiben | Halten den Sockel auf der Grundplatte. Mit 0,5 N·m anziehen – nie fester. |
+| Vier Zylinderschrauben M5 × 16 (ISO 4762, Innensechskant 4 mm) mit vier Unterlegscheiben | Halten den Sockel auf der Grundplatte. Mit 0,5 N·m anziehen – nie fester. |
+| Innensechskantschlüssel 4 mm | Für die vier Schrauben. |
 | Turm-Kamera (Innomaker U20CAM-1080P-S1) mit USB-Verlängerung | Die Verlängerung gehört nur an die Turm-Kamera. |
 | Szenen-Matte (laminiert, passend zum Arm: V1 oder OMX) | Flach lagern, nicht rollen. |
 | Vier ablösbare Klebepunkte | Für die Ecken der Matte. |
@@ -56,10 +57,18 @@ Druckgröße) für den Schritt „Kamera mit der Tafel vermessen" – siehe unte
    flach aufliegt – nicht mit einem Ende zuerst. Verkantet er (ab etwa 5°
    Neigung, bei engen Kits schon ab etwa 2°), den Sockel gerade ausrichten, bis
    er von selbst rutscht – **nie mit Kraft** drücken: Das verbiegt einen Stift.
-   Dann die vier Schrauben M5 × 16 mit Unterlegscheibe durch den Sockel in die
-   Muttern der Grundplatte drehen und mit **0,5 N·m** anziehen – **nie fester**,
-   sonst reißt eine eingedruckte Mutter aus. Die Lage bestimmen allein die
-   Stifte; die Schrauben halten nur. Die Grundplatte liegt flach auf dem Tisch
+   Den Roboter nicht auf die Stifte fallen lassen und nicht drücken oder
+   schlagen, solange er nicht verschraubt ist: Die Stifte sind aus gedrucktem
+   Kunststoff. Gleich nach dem Aufsetzen auf jede der vier Schrauben M5 × 16
+   eine Unterlegscheibe stecken, die Schrauben von Hand durch die vier
+   Eckbohrungen des Sockels in die Muttern der Grundplatte drehen, bis sie
+   greifen, und dann **über Kreuz** mit dem 4-mm-Schlüssel anziehen: handfest
+   und dann noch **eine Vierteldrehung** – das sind etwa **0,5 N·m**, mit zwei
+   Fingern am kurzen Schenkel des Schlüssels; den langen Schenkel nie als Hebel
+   nehmen. Wer einen Drehmoment-Schraubendreher hat, stellt ihn auf 0,5 N·m.
+   **Nie fester**, sonst reißt eine eingedruckte Mutter aus. Nie eine
+   Schraube anziehen, ohne dass der Roboter auf der Grundplatte sitzt. Die
+   Lage bestimmen allein die Stifte; die Schrauben halten nur. Die Grundplatte liegt flach auf dem Tisch
    und wackelt nicht; den Turm danach nicht mehr verschieben. Zum Abnehmen den
    Sockel ebenso **gerade** abheben. (Die Befestigung des OMX folgt später;
    dieser Schritt gilt für den V1.)

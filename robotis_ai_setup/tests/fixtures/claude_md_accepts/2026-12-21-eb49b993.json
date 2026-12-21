@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-21",
+ "reason": "P18a merge precondition met: the firmware-build timeout measured on CI (363 s and 375 s), 60 minutes stays at 9.6x the worst",
+ "changes": [
+  ".claude/rules/ci-guardrails.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

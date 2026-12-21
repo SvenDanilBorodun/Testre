@@ -14,11 +14,12 @@ on:
     branches: [main, "release/**"]
 
 concurrency:
-  # PR force-pushes should cancel the in-flight run for that PR; main
-  # pushes can't be cancelled because there's no PR number in the key
-  # (each main push gets its own unique group via github.ref), and we
-  # need every main push's CI result for the merge ledger.
-  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  # PR force-pushes cancel the in-flight run for that PR. Every other run
+  # (a push to main or release/**, a dispatch) gets its own group through
+  # github.run_id: github.ref is shared by every push to a branch, so a
+  # newer push cancelled the running one, and a firmware change in the
+  # cancelled push was never push-built (RV2C-4). Every push is judged.
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
 
 permissions:
@@ -1694,6 +1695,81 @@ jobs:
           /tmp/gitleaks version
       - name: Scan full history
         run: /tmp/gitleaks detect --no-banner --redact --source .
+
+  firmware-build:
+    # The HAT (A) firmware's real ESP-IDF build (spec B, B03; owner Q8 2026-12-15: OWNER-FW-CI = yes). When a
+    # change touches native/firmware/** or native/protocol/**, native/firmware/hat_a/build.sh builds the bench
+    # variant in its digest-pinned ESP-IDF image with a throwaway verification key (--scratch-key: only the
+    # public half is ever written, the private half lives in a pipe; no signing key in CI, owner Q-B3) and
+    # fwbuild.py's checks: the resolved sdkconfig (every build), a second build at another path compared byte
+    # for byte (--check-repro: app, bootloader, partition table), the compiled key's places (--check-key) and
+    # the guard vectors under QEMU (--qemu-vectors). Any other change: the job says so and ends green.
+    # robotis_ai_setup/tests/test_ci_firmware_build.py holds this job.
+    runs-on: ubuntu-26.04
+    # Measured on ubuntu-26.04 (PR #179, run 50759929329, 2026-12-21, two runs): 363 s and 375 s from start to end
+    # (free disk 210 / 222 s; pull, both builds and the QEMU vectors 143 / 140 s). 60 minutes is 9.6 times the worst
+    # (the owner's rule: at least twice) and still twice the verifier's reasoned 2-vCPU estimate of 21 minutes.
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0   # the merge base needs the history
+      - name: Did the firmware or the protocol change?
+        id: decide
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          HEAD_SHA: ${{ github.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          base=""
+          case "$EVENT_NAME" in
+            pull_request)
+              base="$(git merge-base "$BASE_SHA" "$HEAD_SHA" 2>/dev/null || true)" ;;
+            push)
+              if [[ -n "$BEFORE_SHA" && ! "$BEFORE_SHA" =~ ^0+$ ]] && git cat-file -e "$BEFORE_SHA^{commit}" 2>/dev/null; then
+                base="$BEFORE_SHA"
+              fi ;;
+          esac
+          if [[ -z "$base" ]]; then
+            # No base to diff against (a new branch, a force push): build.
+            build=true
+          else
+            # git's own answer, no pipe: exit 0 = nothing changed under the two folders, 1 = a change, anything
+            # else (git failed) = build. A `grep -q` behind a pipe made git die of SIGPIPE on a large diff,
+            # which `pipefail` read as "no change" (RVC-1). --no-renames: a file moved out of a folder is a
+            # deletion there; the pathspecs match whole directory names (native/firmwarex/ is not one).
+            rc=0
+            git diff --quiet --no-renames "$base" "$HEAD_SHA" -- native/firmware/ native/protocol/ || rc=$?
+            if [[ "$rc" -eq 0 ]]; then build=false; else build=true; fi
+          fi
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+          echo "build=$build (base: ${base:-none})"
+      - name: Free disk space for the ESP-IDF image
+        if: steps.decide.outputs.build == 'true'
+        uses: jlumbroso/free-disk-space@ceedf095f4ec1a097402bc6bd80831f2e1a6fde6  # v2.0.0
+        with:
+          tool-cache: true
+          android: true
+          dotnet: true
+          haskell: true
+          large-packages: true
+          docker-images: true
+          swap-storage: true
+      - name: Build the bench firmware twice with a throwaway key
+        if: steps.decide.outputs.build == 'true'
+        run: bash native/firmware/hat_a/build.sh --variant bench --scratch-key --check-repro --check-key --qemu-vectors
+      - name: Write the build manifest into the run summary
+        if: always() && steps.decide.outputs.build == 'true'
+        run: |
+          {
+            echo '### HAT (A) firmware, bench variant'
+            echo '```json'
+            cat native/firmware/hat_a/build/bench/BUILD-MANIFEST.json 2>/dev/null || echo '{"manifest": "missing"}'
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
 
   react-lint:
     # ESLint gate for the React SPA. CRA's build-time lint is WARNING-ONLY

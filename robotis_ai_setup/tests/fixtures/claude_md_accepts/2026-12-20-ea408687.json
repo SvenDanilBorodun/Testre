@@ -1,0 +1,11 @@
+{
+ "date": "2026-12-20",
+ "reason": "P19b (owner decision 2026-12-15): W5 split into the read-only installer-build.yml and a publish job, the only writer, that checks the build's SHA-256 before it attaches; the canary calls the build instead of copying it; every caller's grant is fenced",
+ "changes": [
+  ".claude/rules/ci-guardrails.md: 2 line(s) removed or changed, 3 added or changed (see git diff)",
+  ".claude/rules/config-env-registries.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+  ".claude/rules/licensing.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+  ".claude/rules/rule-6-ci-cd-pipeline.md: 4 line(s) removed or changed, 4 added or changed (see git diff)",
+  "CLAUDE.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

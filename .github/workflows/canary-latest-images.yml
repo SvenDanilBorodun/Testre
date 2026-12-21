@@ -10,23 +10,20 @@
 #
 # It never blocks anything and writes nothing. It runs on its schedule and by hand only (never on a
 # pull request or a push, so it is never a check a merge or a release waits for, and no workflow
-# calls it); contents: read, no credential of any kind, no environment, no upload (each job's summary
-# goes to its log only; what it downloads is what the jobs it watches download). A red run is
-# handled by a pull request that makes the newest image pass and moves the pins to it; never
-# ignored (ci-guardrails.md).
+# calls it); contents: read, no credential of any kind, no environment. A red run is handled by a
+# pull request that makes the newest image pass and moves the pins to it; never ignored
+# (ci-guardrails.md).
 #
-# Its three jobs:
-#   native-proof  CALLS native-proof.yml (owner Q8, 2026-12-15): its own legs on the moving labels,
-#                 every leg (this run's event), skip-upload; its `changes` job stays on its pin
-#   rootfs        release-installer.yml's build-rootfs, step for step, no artifact upload
-#   installer     release-installer.yml's build-installer up to the compiled .exe, step for step:
-#                 no artifact download (random bytes of the rootfs's size class stand in), no
-#                 artifact upload, no release channel, no release
-# The two copies stay copies: release-installer.yml's installer job asks for contents: write, which
-# a read-only caller cannot grant (GitHub refuses such a call at startup, even for a skipped job).
-# robotis_ai_setup/tests/test_ci_runner_labels.py holds the call to exactly its inputs, each copy
-# equal to its source up to exactly these differences, and this file to its triggers, its
-# permissions and its two labels.
+# Its two jobs CALL the workflows they watch, so no copy of them can drift:
+#   native-proof     native-proof.yml (owner Q8, 2026-12-15): its own legs on the moving labels,
+#                    every leg (this run's event), skip-upload; its `changes` job stays on its pin
+#   installer-build  installer-build.yml, the read-only build release-installer.yml calls (owner,
+#                    P19b, 2026-12-15): the real rootfs on the moving Linux label, handed to the
+#                    installer build on the moving Windows label as the build's own artifact (kept
+#                    one day) and checked by its SHA-256 there; skip-upload: the .exe is not uploaded.
+#                    No version input, so the payload pins `latest`; it is never shipped.
+# robotis_ai_setup/tests/test_ci_runner_labels.py holds the two calls to exactly their inputs, and
+# this file to its triggers, its permissions and its two labels.
 
 name: canary-latest-images
 
@@ -57,165 +54,12 @@ jobs:
       runner-windows: windows-latest
       skip-upload: true
 
-  rootfs:
-    name: Newest Linux image - release-installer.yml's rootfs build
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Build rootfs tarball via Docker
-        run: |
-          cd robotis_ai_setup/wsl_rootfs
-          bash build_rootfs.sh
-          ls -la ../../robotis_ai_setup/installer/assets/edubotics-rootfs.tar.gz*
-
-
-  installer:
-    name: Newest Windows image - release-installer.yml's installer build
-    runs-on: windows-latest
-    # 90-min budget: Windows runner is slow, PyInstaller + Inno Setup
-    # together are typically ~25 min; pad for `choco install innosetup`
-    # network jitter and pip wheel-building when pythonnet 3.1.0rc lacks
-    # a wheel for the runner's Python patch level.
-    timeout-minutes: 90
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Set up Python 3.11
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
-        with:
-          python-version: "3.11"
-
-      - name: Stand in for the rootfs artifact (random bytes of its size class)
-        # No artifact carries the job rootfs's tarball over here (this workflow uploads nothing),
-        # so 200 MiB of random bytes take its place: as incompressible as the ~192 MB tarball,
-        # so the size gates below and Inno Setup's lzma2 meet the payload a release gives them.
-        # The sidecar is written the way wsl_rootfs/build_rootfs.sh writes it.
-        shell: bash
-        run: |
-          set -euo pipefail
-          out=robotis_ai_setup/installer/assets/edubotics-rootfs.tar.gz
-          head -c 209715200 /dev/urandom > "$out"
-          printf '%s  %s\n' "$(sha256sum "$out" | awk '{print $1}')" "$(basename "$out")" > "$out.sha256"
-          ls -l "$out" "$out.sha256"
-
-      - name: Emit docker/versions.env for the installer payload
-        # Pins the IMAGE_TAG that pull_images.ps1, verify_system.ps1, and
-        # gui/app/constants.py will resolve at install time. Without this,
-        # they fall back to ":latest" — which is fine immediately after a
-        # release but drifts past the .exe as new versions ship to Docker
-        # Hub. Mirrors the content of the artifact emitted by
-        # docker-publish.yml::versions-env (intentional duplication —
-        # cross-workflow artifact download requires a token-scoped lookup
-        # and we prefer self-contained workflows).
-        shell: bash
-        env:
-          # No version input here: the script reads the branch ref instead and pins
-          # IMAGE_TAG to latest (this payload is never shipped).
-          INPUT_TAG: ""
-        run: |
-          set -e
-          if [ -n "$INPUT_TAG" ]; then
-            REF="${INPUT_TAG#refs/tags/}"
-          else
-            REF="${GITHUB_REF#refs/tags/}"
-          fi
-          case "$REF" in
-            v*.*.*) IMAGE_TAG="${REF#v}" ;;
-            *)      IMAGE_TAG="latest" ;;
-          esac
-          mkdir -p robotis_ai_setup/docker
-          cat > robotis_ai_setup/docker/versions.env <<EOF
-          # Generated by .github/workflows/release-installer.yml — DO NOT EDIT BY HAND.
-          # Pins the Docker image tag + registry this installer build targets so
-          # first-boot pulls match the .exe even months after a release ships.
-          # Readers: pull_images.ps1, verify_system.ps1, gui/app/constants.py.
-          # REGISTRY is the student-facing primary (GHCR); REGISTRY_FALLBACK is
-          # the digest-identical Docker Hub twin used when GHCR is degraded.
-          IMAGE_TAG=${IMAGE_TAG}
-          REGISTRY=ghcr.io/svendanilborodun
-          REGISTRY_FALLBACK=nettername
-          EOF
-          echo "Wrote versions.env:"
-          cat robotis_ai_setup/docker/versions.env
-
-      - name: Verify rootfs artifact
-        shell: pwsh
-        run: |
-          $tgz = "robotis_ai_setup/installer/assets/edubotics-rootfs.tar.gz"
-          $sha = "robotis_ai_setup/installer/assets/edubotics-rootfs.tar.gz.sha256"
-          if (-not (Test-Path $tgz)) { throw "rootfs missing: $tgz" }
-          if (-not (Test-Path $sha)) { throw "sha sidecar missing: $sha" }
-          $size = (Get-Item $tgz).Length
-          Write-Host "rootfs: $size bytes"
-          if ($size -lt 100000000) { throw "rootfs too small ($size bytes) — build_rootfs.sh probably failed" }
-
-      - name: Install GUI build deps
-        shell: pwsh
-        run: |
-          cd robotis_ai_setup/gui
-          # E1 (2026-11-11): every package hash-checked, nothing unpinned
-          # (the old unpinned `pip install --upgrade pip` is gone; the
-          # runner's pip installs hash-locked files). requirements.lock is
-          # requirements.txt + requirements-build.txt (PyInstaller and its
-          # hooks) locked for this interpreter by .github/scripts/python_locks.sh,
-          # exactly the versions that built v2.37.0 (release run 41416948649).
-          # Its one source-only package (proxy_tools) is built WITHOUT build
-          # isolation, which would fetch setuptools/wheel unchecked: with the
-          # runner's own setuptools (left out of the lock: it is what
-          # PyInstaller bundles, as before) and the hash-locked wheel below.
-          python -m pip install --no-cache-dir --require-hashes --only-binary :all: -r requirements-build-backend.lock
-          if ($LASTEXITCODE -ne 0) { throw "pip install requirements-build-backend.lock failed ($LASTEXITCODE)" }
-          python -m pip install --no-cache-dir --require-hashes --no-build-isolation --only-binary :all: --no-binary proxy-tools -r requirements.lock
-          if ($LASTEXITCODE -ne 0) { throw "pip install requirements.lock failed ($LASTEXITCODE)" }
-
-      - name: Build GUI with PyInstaller
-        shell: pwsh
-        run: |
-          cd robotis_ai_setup/gui
-          pyinstaller build.spec --clean --noconfirm
-          if (-not (Test-Path "dist/EduBotics/EduBotics.exe")) {
-            throw "PyInstaller did not produce dist/EduBotics/EduBotics.exe"
-          }
-          # The licence notices of every Python package in the environment
-          # PyInstaller bundled from (the same interpreter), plus Python's own
-          # LICENSE.txt. The .iss copies dist/EduBotics/* to {app}\gui, so this
-          # ships as {app}\gui\THIRD_PARTY_PYTHON.txt (THIRD_PARTY_NOTICES.txt
-          # section 1.1 points there). The script exits non-zero on an empty
-          # environment.
-          python ../../.github/scripts/third_party_python_notices.py --out dist/EduBotics/THIRD_PARTY_PYTHON.txt
-          if ($LASTEXITCODE -ne 0) { throw "third_party_python_notices.py failed ($LASTEXITCODE)" }
-
-      - name: Install Inno Setup
-        shell: pwsh
-        run: |
-          # Pinned like the action SHAs above: an unpinned ISCC major bump
-          # could silently change compiled-installer behavior (the .iss
-          # Pascal [Code] section has no other compile check in CI).
-          # v2.6.1 shipped built with 6.7.0 — bump deliberately, with a
-          # workflow_dispatch test build against the PREVIOUS release tag.
-          # --allow-downgrade --force: the Windows runner image started
-          # pre-installing a NEWER Inno Setup (6.7.1, 2026-06-07) and bare
-          # choco refuses to downgrade (exit 1) — the flags make the pin
-          # win over whatever the runner image ships.
-          choco install innosetup --version=6.7.0 -y --no-progress --allow-downgrade --force
-          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
-          if (-not (Test-Path $iscc)) { throw "Inno Setup ISCC.exe not at expected path" }
-          echo "ISCC=$iscc" >> $env:GITHUB_ENV
-
-      - name: Build installer
-        shell: pwsh
-        run: |
-          cd robotis_ai_setup/installer
-          & $env:ISCC robotis_ai_setup.iss
-          if (-not (Test-Path "output/EduBotics_Setup.exe")) {
-            throw "Inno Setup did not produce output/EduBotics_Setup.exe"
-          }
-          $size = (Get-Item "output/EduBotics_Setup.exe").Length
-          Write-Host "installer: $size bytes"
-          if ($size -lt 100000000) { throw "installer suspiciously small ($size bytes)" }
+  installer-build:
+    # installer-build.yml itself (owner, P19b, 2026-12-15): each job on the moving counterpart of its
+    # pin; the .exe built and its SHA-256 recorded, but not uploaded.
+    name: Newest images - installer-build.yml, the rootfs and the installer
+    uses: ./.github/workflows/installer-build.yml
+    with:
+      runner-linux: ubuntu-latest
+      runner-windows: windows-latest
+      skip-upload: true

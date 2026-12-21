@@ -1,7 +1,11 @@
+# Copyright 2026 Sven Danil Borodun (EduBotics). All rights reserved.
+#
+# Proprietary and confidential. Licensed under the EduBotics End-User
+# Licence Agreement; see LICENSE at the repository root.
 """The third-party notice generators and the installer's licence payload (2026-11-05).
 
 * ``.github/scripts/third_party_python_notices.py`` (the GUI's Python packages;
-  run by ``release-installer.yml`` into the PyInstaller dist folder) is driven
+  run by ``installer-build.yml``, W5's read-only build, into the PyInstaller dist folder) is driven
   against real ``*.dist-info`` directories written to a temp dir, read through
   ``importlib.metadata`` exactly as in CI.
 * ``physical_ai_manager/scripts/write-third-party-licenses.mjs`` (the web app's
@@ -308,7 +312,7 @@ class InstallerLicencePayload(unittest.TestCase):
         self.assertIn("for lic in LICENSE.txt THIRD_PARTY_NOTICES.txt; do", run)
 
     def test_the_installer_build_writes_the_python_notices_into_the_dist_folder(self):
-        text = (REPO / ".github" / "workflows" / "release-installer.yml").read_text(encoding="utf-8")
+        text = (REPO / ".github" / "workflows" / "installer-build.yml").read_text(encoding="utf-8")
         self.assertIn(
             "python ../../.github/scripts/third_party_python_notices.py --out dist/EduBotics/THIRD_PARTY_PYTHON.txt",
             text,

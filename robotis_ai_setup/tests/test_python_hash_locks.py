@@ -233,7 +233,7 @@ class EveryInstallSiteUsesALock(unittest.TestCase):
     SITES = {
         "cloud_training_api/Dockerfile": (API / "Dockerfile").read_text(encoding="utf-8"),
         "railway-deploy-cloud-api.yml": _workflow_runs(WF / "railway-deploy-cloud-api.yml"),
-        "release-installer.yml": _workflow_runs(WF / "release-installer.yml"),
+        "installer-build.yml": _workflow_runs(WF / "installer-build.yml"),
         "ci.yml::python-locks": _workflow_runs(WF / "ci.yml", "python-locks"),
     }
 
@@ -261,7 +261,7 @@ class EveryInstallSiteUsesALock(unittest.TestCase):
         # The GUI lock's one source-only package; built without isolation, so
         # its backend (wheel) comes from the hash-checked build-backend lock,
         # which must be installed first.
-        installs = _pip_installs(self.SITES["release-installer.yml"])
+        installs = _pip_installs(self.SITES["installer-build.yml"])
         self.assertEqual([_requirement_file(a) for a in installs],
                          ["requirements-build-backend.lock", "requirements.lock"])
         backend, gui = installs

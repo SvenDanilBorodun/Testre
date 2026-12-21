@@ -5,7 +5,7 @@
 """Writes X7's synthetic recordings from the smooth-motion research's simulation (spec B, B02 acceptance 7; a
 developer's tool, run by hand, never by a test).
 
-The research (``docs/plans/2026-12-02-smooth-motion/sim/program_path2.py``) executed every program leg next to
+The research (``docs/specs/2026-12-02-smooth-motion/sim/program_path2.py``) executed every program leg next to
 the camera tower through a servo model of today's driver (``executor 'today'``, planner ``vc``, the nominal
 servo) and measured ``d_min`` and ``sweep`` on the executed path. This tool chains the research's sixteen legs
 into one program — with the connecting legs a real program takes between them (back to the observation pose,
@@ -39,7 +39,7 @@ import sys
 
 _X7 = os.path.dirname(os.path.abspath(__file__))
 _REPO = os.path.abspath(os.path.join(_X7, "..", "..", ".."))
-RESEARCH = os.path.join(_REPO, "docs", "plans", "2026-12-02-smooth-motion", "sim")
+RESEARCH = os.path.join(_REPO, "docs", "specs", "2026-12-02-smooth-motion", "sim")
 FIXTURE = os.path.join(_X7, "fixtures", "research_today_vc")
 EPOCH_NS = 1_765_000_000_000_000_000
 GAP_S = 1.0

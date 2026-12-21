@@ -1,0 +1,8 @@
+{
+ "date": "2026-12-20",
+ "reason": "P1 (E2E-05, Q-VM1): docs/decisions/ is the decision record; the three durable spec folders live in the tracked docs/specs/; docs/plans/ is gitignored throwaway and tracks nothing",
+ "changes": [
+  ".claude/rules/react-home-record.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+  "CLAUDE.md: 4 line(s) removed or changed, 6 added or changed (see git diff)"
+ ]
+}

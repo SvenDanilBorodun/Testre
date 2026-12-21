@@ -1,0 +1,8 @@
+{
+ "date": "2026-12-20",
+ "reason": "verifier round RV-P15 (2026-12-20): RG-H1 decides at HOME by a fresh reading, a stopped glide is no glide, the reset read comes before the goal write, glides start from two agreeing readings, the bench runs on the performance counter (driver_ast.py joins the rule's paths)",
+ "changes": [
+  ".claude/rules/v1-studio-feetech.md: paths added ['native/bench/lib/driver_ast.py']",
+  ".claude/rules/v1-studio-feetech.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

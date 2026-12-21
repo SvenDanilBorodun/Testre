@@ -1,0 +1,8 @@
+{
+ "date": "2026-12-20",
+ "reason": "verifier round P15 (2026-12-20): the RG-H1 bench tool ends by where the arm is; its two bench files join v1-studio-feetech's paths",
+ "changes": [
+  ".claude/rules/v1-studio-feetech.md: paths added ['native/bench/rg_h1_hold_home.py', 'native/bench/lib/bench_arm.py']",
+  ".claude/rules/v1-studio-feetech.md: 0 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

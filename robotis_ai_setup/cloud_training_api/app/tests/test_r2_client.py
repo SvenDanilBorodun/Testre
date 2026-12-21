@@ -15,18 +15,35 @@ rule as the executed installer tests: a lost dependency must not go green).
 from __future__ import annotations
 
 import base64
+import datetime
 import hashlib
 import importlib.util
 import io
 import json
 import os
 import re
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlparse
 
 from app.services import r2_client
+
+
+# SigV4 signs with the instant it reads through botocore.compat.get_current_datetime, which
+# botocore.auth imports by name (botocore 1.43.127, the pin): patching botocore.auth.datetime froze
+# nothing, so two signings that should match differed whenever a slow runner crossed a second
+# between them (CI run 50736738562 on main, 2026-12-21). Every signature comparison runs under
+# this clock, and TheSigningClock proves it freezes the signer across a second boundary.
+SIGNING_INSTANT = datetime.datetime(2026, 10, 29, 12, 0, 0)
+
+
+def frozen_signing_clock(instant=SIGNING_INSTANT):
+    """Freeze the SigV4 signer's clock at ``instant`` (naive UTC, as botocore reads it)."""
+    def get_current_datetime(remove_tzinfo=True):
+        return instant if remove_tzinfo else instant.replace(tzinfo=datetime.timezone.utc)
+    return patch("botocore.auth.get_current_datetime", get_current_datetime)
 
 _HAVE_BOTO = importlib.util.find_spec("boto3") is not None and importlib.util.find_spec("botocore") is not None
 ENV = {"R2_ENDPOINT_URL": "https://0123456789abcdef.eu.r2.cloudflarestorage.com", "R2_ACCESS_KEY_ID": "test-access-key",
@@ -152,10 +169,7 @@ class RealBotocore(unittest.TestCase):
 
     def test_another_length_or_sha256_is_another_signature(self):
         sha_a, sha_b = hashlib.sha256(b"a").hexdigest(), hashlib.sha256(b"b").hexdigest()
-        with patch("botocore.auth.datetime") as fake_dt:
-            import datetime as _dt
-            fake_dt.datetime.now.return_value = _dt.datetime(2026, 10, 28, 12, 0, 0, tzinfo=_dt.timezone.utc)
-            fake_dt.datetime.utcnow.return_value = _dt.datetime(2026, 10, 28, 12, 0, 0)
+        with frozen_signing_clock(datetime.datetime(2026, 10, 28, 12, 0, 0)):
             a, _ = r2_client.presign_put("k", 10, sha_a)
             b, _ = r2_client.presign_put("k", 11, sha_a)
             c, _ = r2_client.presign_put("k", 10, sha_b)
@@ -164,6 +178,19 @@ class RealBotocore(unittest.TestCase):
         self.assertNotEqual(sig(a), sig(b))
         self.assertNotEqual(sig(a), sig(c))
         self.assertEqual(sig(a), sig(a2), "same inputs at the same instant sign alike")
+
+    def test_the_frozen_clock_freezes_the_signer(self):
+        # The one proof that every signature comparison here is deterministic: under the frozen clock
+        # a presign carries the frozen instant, and two signings a full second apart are identical.
+        # A botocore that reads its time elsewhere fails here, never again as a flake.
+        sha = hashlib.sha256(b"a").hexdigest()
+        with frozen_signing_clock():
+            a, _ = r2_client.presign_put("k", 1, sha)
+            time.sleep(1.05)
+            b, _ = r2_client.presign_put("k", 1, sha)
+        qa, qb = parse_qs(urlparse(a).query), parse_qs(urlparse(b).query)
+        self.assertEqual(qa["X-Amz-Date"], [SIGNING_INSTANT.strftime("%Y%m%dT%H%M%SZ")])
+        self.assertEqual(qa["X-Amz-Signature"], qb["X-Amz-Signature"])
 
     def test_presign_put_refuses_a_malformed_sha256(self):
         for bad in ("", "zz", "ab" * 31, "ab" * 33):
@@ -707,10 +734,7 @@ class ChecksumGateVariants(unittest.TestCase):
     def test_the_query_checksum_is_covered_by_the_signature(self):
         store = _StoreR2(self)
         md5 = base64.b64encode(hashlib.md5(b"a").digest()).decode()
-        with patch("botocore.auth.datetime") as fake_dt:
-            import datetime as _dt
-            fake_dt.datetime.now.return_value = _dt.datetime(2026, 10, 29, 12, 0, 0, tzinfo=_dt.timezone.utc)
-            fake_dt.datetime.utcnow.return_value = _dt.datetime(2026, 10, 29, 12, 0, 0)
+        with frozen_signing_clock():
             sig = [parse_qs(urlparse(self.gate.presign_variant(store, "k", 1, md5, hashlib.sha256(x).hexdigest(),
                                                               self.gate.VARIANTS["V6"])[0]).query)["X-Amz-Signature"]
                    for x in (b"a", b"b", b"a")]

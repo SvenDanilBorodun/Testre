@@ -6,6 +6,11 @@ For future sessions: do not stack new dated release narratives into `CLAUDE.md` 
 
 ## Dated stories (post-rewrite, newest-first)
 
+### 2026-12-21, release 2.41.13 (maintenance, `release/2.41`): the poster fence walks every function at any depth, reads every docker spelling and counts the page's references to every stop sender (port of `main`'s P14a fix round 4, FVM-4)
+
+- **What.** The fence read only module-level functions and counted only the page's route strings, so an agent method restarting the arm container behind a new route, a second button reusing `handleStopEnv`, a shell-line `docker stop` and a literal `["docker", "kill", …]` in a window method passed. It now walks every function at any depth (`Class.method`), reads a docker command built through the builders, as a list or as a shell line (never a docstring), judges a management command by its pair, asks poster words for a window or agent function classified as taking the arm, and counts, per file of the page, the references of every function that sends a held route (`ROUTE_CALL_SITES`).
+- **Port.** The test is byte-identical to `main`'s after P22 (the page files are the same here, so the counts are). Red first here: the verifier's mutants PM1b, PM1, PM4, PM5 and PM6 survive the old fence; all six fail the new one. Not counted: the window's own Tk controls; not on the poster: three buttons that run the same scan (`KNOWN-ISSUES.md`).
+
 ### 2026-12-20, release 2.41.13 (maintenance, `release/2.41`): the runbook's dispatch ref is a branch; the 2.41.13 entry, the W5 entry and the two loose host limits say what is true (VERIFY-RV2-REL, the limits audit)
 
 - **What.** RV2-REL-1: „Before every tag: prove the installer builds" says the dispatch's ref is a branch, never a tag (a tag ref overwrites that release's live installer). RV2-REL-2: the 2.41.13 entry's W6 note (each Pi updates from the 2.41.12 page, which has no warning, and the update drops the arm: outside lessons, rest the arm first). RV2-REL-3: the OPEN W5 entry states the owner's „B" (three green runs, else the old one-job W5 and the split in the next 2.41.x). The 2.41.13 entry lists fix round 3 and what it owes on hardware. The limits audit's two loose limits (the recording disk floors reading the virtual disk, no host-RAM floor) are named with their triggers (the owner decided not to add checks now). Docs only.

@@ -261,7 +261,9 @@ def test_a_real_focal_length_1_5_percent_above_the_stored_one_is_tower_displaced
     r = _run(kind, _frames(kit, cam=kit.cam.moved(f_scale=1.015)), S.ideal_calibration(kit))
     assert r.code == 'tower_displaced'
     assert r.lens_drift_mm > sf.LENS_FOLLOW_MAX_M * 1000.0
-    assert r.rms_px < 0.4
+    # the product's own limit (0.6 px, 1.8 x the 0.33 px measured over seeds 1-20): an RMS above it would make the
+    # code 'inconsistent' first, so no larger bound can say anything (verify 2.41.14 n5; 0.4 was 1.2 x)
+    assert r.rms_px <= mc.RMS_MAX_PX
 
 
 def test_a_real_focal_length_1_4_percent_above_the_stored_one_is_followed_on_the_omx():
@@ -272,7 +274,9 @@ def test_a_real_focal_length_1_4_percent_above_the_stored_one_is_followed_on_the
     r = _run('omx', _frames(kit, cam=kit.cam.moved(f_scale=1.014)), S.ideal_calibration(kit))
     assert r.ok and r.code == 'ok' and r.notes == ('camera_followed',)
     assert 9.5 < r.lens_drift_mm < sf.LENS_FOLLOW_MAX_M * 1000.0
-    assert r.rms_px < 0.4
+    # the product's own limit (0.6 px, 1.8 x the 0.33 px measured over seeds 1-20): an RMS above it would make the
+    # code 'inconsistent' first, so no larger bound can say anything (verify 2.41.14 n5; 0.4 was 1.2 x)
+    assert r.rms_px <= mc.RMS_MAX_PX
 
 
 @pytest.mark.parametrize('kind,drift_mm', (('v1', 15.5), ('omx', 13.9)))
@@ -287,7 +291,9 @@ def test_a_real_focal_length_2_percent_above_the_stored_one_is_tower_displaced(k
     r = _run(kind, _frames(kit, cam=kit.cam.moved(f_scale=1.02)), S.ideal_calibration(kit))
     assert r.code == 'tower_displaced'
     assert abs(r.lens_drift_mm - drift_mm) < 0.5
-    assert r.rms_px < 0.4
+    # the product's own limit (0.6 px, 1.8 x the 0.33 px measured over seeds 1-20): an RMS above it would make the
+    # code 'inconsistent' first, so no larger bound can say anything (verify 2.41.14 n5; 0.4 was 1.2 x)
+    assert r.rms_px <= mc.RMS_MAX_PX
 
 
 def test_a_stored_lens_9_mm_along_the_axis_from_lens_f_and_nothing_moved_is_ok_without_a_note(case):

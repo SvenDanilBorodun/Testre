@@ -424,7 +424,7 @@ def test_a_handheld_lens_is_held_fixed_and_stored_as_it_is(kind):
 # ── 2.41.14 (P4): LENS_BAND is the one lens gate ─────────────────────────────
 _AUTOCAL = Path(ac.__file__).resolve().parent
 _SERVER_PKG = _AUTOCAL.parents[1]
-# The rig's U20CAM lenses (BUILD-SPEC-2.41.13 §2.2 P1, the robot's own `handheld solve` lines; R5 is the stored
+# The rig's ONE U20CAM, calibrated three times (BUILD-SPEC-2.41.13 §2.2 P1, the robot's own `handheld solve` lines; R5 is the stored
 # camera_only.json): f, aspect, cx, cy, k1, k2.
 RIG_LENSES = {
     'R1': (1231.5472, 0.9929, 1002.9425, 538.4771, -0.1293, -0.0063),

@@ -17,7 +17,7 @@ tilts, tower, camera pose) are judged with the lens drawn from each population, 
 - ``production``: the simulator's box-centred population (``autocal_sim.PRODUCTION_SIGMA`` about ``LENS_NOMINAL``:
   f 1251 σ 1.5 %, cx 979.5 σ 20 px, cy 539.5 σ 15 px, aspect σ 0.002, k1 −0.135 σ 0.012, k2 −0.005 σ 0.006);
 - ``rig_centred``: the build spec's evidence population (b1) (``spec_2_41_13/INDEPENDENT-GATE-AND-RESEARCH.md``):
-  centred on the mean of the rig's R1/R4/R5 (f 1256.4, cx 1003.6, cy 539.3, k1 −0.139, k2 −0.003, aspect 1), σ f 2 %,
+  centred on the mean of the rig camera's three calibrations R1/R4/R5 (f 1256.4, cx 1003.6, cy 539.3, k1 −0.139, k2 −0.003, aspect 1), σ f 2 %,
   aspect 0.005, cx and cy 20 px, k1 0.012, k2 0.006.
 
 Both are redrawn until the lens lies in ``LENS_BAND`` with a valid field to the image corner (``in_lens_band``, the

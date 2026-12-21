@@ -15,7 +15,7 @@ product's own functions (``handheld.spot_pose``, ``spot_seen_tags`` with its len
 ``spot_footprint_f``):
 
 * ``home24`` — all 24 tags with 30 px to spare and none hidden by the arm at HOME, both arms, for the contract's nominal
-  lens and the rig's measured lenses R1, R4, R5;
+  lens and the rig's one camera in its three calibrations R1, R4, R5;
 * ``obs20`` — at least ``SPOT_MIN_TAGS`` (20) at the observation pose for the same lenses;
 * ``band`` (reported, never a rule) — the fewest tags at HOME and at the observation pose over the 64 corners of
   ``LENS_BAND``: under the owner's band (P1) no plan meets 20 there (P2 14, P3 19 at their unchanged places), so a move

@@ -14,7 +14,7 @@ Criteria (BUILD-SPEC §3 WP-P, P-4), each on the repository's contract (``scene_
 (``mat_check.project``'s Kannala–Brandt, plus the kit's decentering as ``autocal_sim.TrueCam`` draws it):
 
 1. both fixture tags' quiet zones (the 31.25 mm square around each 25 mm black square) at least 60 px inside the
-   1920x1080 picture for every MEASURED lens (the rig's R1, R4, R5) at the contract pose;
+   1920x1080 picture for every calibration of the rig's one camera (R1, R4, R5) at the contract pose;
 2. a fixture tag lost (its quiet zone closer than 6 px to the border, the spec's criterion) in at most 0.1 % of
    accepted kits; stricter than the intake's rule (``tags.EDGE_MARGIN_PX``, 8 px on the black square's corners),
    since the quiet zone lies 3.125 mm (about 7 px at the tower foot) outside those corners;

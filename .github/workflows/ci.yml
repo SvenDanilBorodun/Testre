@@ -1668,33 +1668,49 @@ jobs:
         run: python3 .github/scripts/enum_parity.py
 
   secret-scan:
-    # gitleaks over the FULL git history on every push/PR. This repo's
-    # workflows carry 12 GHA secrets, service-role keys, HF tokens and
-    # Supabase DB URLs — a hardcoded credential in a future commit would
-    # otherwise ship silently. Runs the pinned BINARY (sha256-verified),
-    # not gitleaks-action (the action requires an org license key).
-    # Known-benign historical hits are fingerprinted in .gitleaksignore
-    # (an expired GitHub presigned URL in the old vendored lerobot README
-    # + one generic-api-key false positive in a deleted doc).
+    # gitleaks over the git history. This repo's workflows carry 12 GHA secrets, service-role keys, HF tokens and
+    # Supabase DB URLs: a hardcoded credential in a future commit would otherwise ship silently. Runs the pinned
+    # BINARY (gitleaks-action requires an org licence key), installed by .github/scripts/install_gitleaks.sh from
+    # .github/gitleaks.pin (version + sha256, the one pin the pre-push hook reads too), then proves the allowlist
+    # with that binary (test_secret_scan_config.py::TheRealBinary, on every event). A pull request is scanned over
+    # ITS OWN commits, `<base>..<head>`: every commit it brings, one brought in through a merge's second parent too,
+    # none of the base branch's. gitleaks-action adds `--first-parent` from the pull request's first commit, which
+    # skips a commit a merge brings in; TruffleHog's action takes base..head as here. So a false positive pushed on
+    # another branch no longer fails it (owner Q8, 2026-12-15); a push to main or release/** scans the full history
+    # of every fetched ref, and so does secret-scan-nightly.yml every night. Every scan reads a merge commit as what
+    # its own resolution adds beyond git's automatic re-merge (`--diff-merges=remerge`, git 2.36+, which the
+    # installer checks): without it no scan read a merge's resolution at all (RVC-3).
+    # .gitleaks.toml (benign VALUES only) and .gitleaksignore (the history's fingerprints) are read from the
+    # checkout. robotis_ai_setup/tests/test_secret_scan_config.py holds both workflows to this.
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 0  # full history — leaks usually live in old commits
+          fetch-depth: 0  # full history: the push scan reads it, the pull request's range needs its base
       - name: Install gitleaks (pinned + sha256-verified)
+        run: bash .github/scripts/install_gitleaks.sh
+      - name: Prove the allowlist with the installed gitleaks
+        run: EDUBOTICS_GITLEAKS=/tmp/gitleaks EDUBOTICS_REQUIRE_GITLEAKS=1 python3 -I -m unittest discover -s robotis_ai_setup/tests -p test_secret_scan_config.py -k TheRealBinary -v
+      - name: Scan the pull request's own commits
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
-          set -euo pipefail
-          VERSION=8.28.0
-          SHA256=a65b5253807a68ac0cafa4414031fd740aeb55f54fb7e55f386acb52e6a840eb
-          curl -sSfL -o /tmp/gitleaks.tar.gz \
-            "https://github.com/gitleaks/gitleaks/releases/download/v${VERSION}/gitleaks_${VERSION}_linux_x64.tar.gz"
-          echo "${SHA256}  /tmp/gitleaks.tar.gz" | sha256sum -c -
-          tar -C /tmp -xzf /tmp/gitleaks.tar.gz gitleaks
-          /tmp/gitleaks version
+          # The pinned gitleaks scans nothing and passes on a revision git cannot resolve (it drops git's exit
+          # status), so both ends must resolve to commits first.
+          for sha in "$BASE_SHA" "$HEAD_SHA"; do
+            if ! git rev-parse --verify --quiet "${sha}^{commit}" >/dev/null; then
+              echo "::error::the pull request's base or head ('${sha}') is not a commit of this checkout"
+              exit 1
+            fi
+          done
+          /tmp/gitleaks git --no-banner --redact --log-opts="--diff-merges=remerge ${BASE_SHA}..${HEAD_SHA}" .
       - name: Scan full history
-        run: /tmp/gitleaks detect --no-banner --redact --source .
+        if: github.event_name != 'pull_request'
+        run: /tmp/gitleaks git --no-banner --redact --log-opts="--full-history --all --diff-filter=tuxdb --diff-merges=remerge" .
 
   firmware-build:
     # The HAT (A) firmware's real ESP-IDF build (spec B, B03; owner Q8 2026-12-15: OWNER-FW-CI = yes). When a

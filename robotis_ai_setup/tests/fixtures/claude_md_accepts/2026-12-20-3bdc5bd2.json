@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-20",
+ "reason": "RVC-2, RVC-3, RVC-4 (E2E fix round 2, P18b): fixed self-test fakes; every scan and the hook read merge resolutions with --diff-merges=remerge behind a git 2.36 check; no condition can skip a scan",
+ "changes": [
+  ".claude/rules/ci-guardrails.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

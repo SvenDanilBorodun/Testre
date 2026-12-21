@@ -18,11 +18,13 @@ printed and laminated by the print shop, one per station (OQ-A), rendered from t
 - every label the poster quotes („…“) sits at the control the poster means (LABEL_ANCHORS: the file
   and the construct; a rename of the control, or a label without an anchor, fails; RVP-5);
 - every code path that stops, removes or recreates the arm container is named on the poster: the
-  docker commands of every module of the window (`gui/app`) and the Orange Pi agent (`pi_agent`),
-  judged by an allowlist of verbs that never stop a container (CONTAINER_FUNCTIONS), every function
-  of those modules that calls one that takes the arm down (TORQUE_OFF_CALLERS), every agent route
-  whose branch reaches such a caller, in any form of the router's test, and every file of the page
-  that sends such a route (ROUTE_CALL_SITES); a new path without a poster line fails (RV2P-6);
+  docker commands of every function, at any depth (``Class.method``), of every module of the window
+  (`gui/app`) and the Orange Pi agent (`pi_agent`), built through the modules' builders, as a list or
+  as a shell line, judged by an allowlist of verbs that never stop a container (CONTAINER_FUNCTIONS),
+  every function of those modules that calls one that takes the arm down (TORQUE_OFF_CALLERS), every
+  agent route whose branch reaches such a caller, in any form of the router's test, and, per file of
+  the page, every reference of every function that sends such a route (ROUTE_CALL_SITES); a new path,
+  a new button reusing a stop handler included, fails until the poster names it (RV2P-6, FVM-4);
 - the committed PDF is the generator's output for today's guide (everything but the zlib bytes),
   one A3 page, both fonts embedded whole, the heads legible from 1.5 m and the text on an A4
   replacement (RVP-6); the same input gives the same bytes;
@@ -141,8 +143,15 @@ SCANNED = (GUI, PI)
 # as a stop (a compose `down`, `stop`, `rm`, `restart`, `kill` or `up`; a `docker kill`, `rm` or `run`),
 # so a new verb stops until it is listed here, and so does a shell line that kills or restarts a
 # process or the daemon (`_reset_dockerd`'s `pkill dockerd` ends every container: RV2P-6).
-SAFE_DOCKER_VERBS = frozenset({'buildx', 'exec', 'image', 'images', 'info', 'inspect', 'logs', 'manifest', 'ps',
-                               'pull', 'tag', 'version'})
+SAFE_DOCKER_VERBS = frozenset({'exec', 'images', 'info', 'inspect', 'logs', 'ps', 'pull', 'tag', 'version',
+                               'buildx imagetools', 'image inspect', 'image prune', 'image rm', 'manifest inspect',
+                               'network inspect', 'network ls', 'volume ls'})
+# A management command's verb is its pair (`network ls`): `network disconnect` or `volume rm` is no
+# safe verb, and neither is a management command of no pair here (`container stop`).
+MANAGEMENT_COMMANDS = frozenset(verb.split()[0] for verb in SAFE_DOCKER_VERBS if ' ' in verb)
+# A docker command spelled in a string (a shell line), and its verb: a function's docstring is no command.
+DOCKER_LINE = re.compile(r'(?:^|[\s;&|(`"\'])docker\s+(compose\s+)?(?:-{1,2}[\w-]+(?:[ =]\S+)?\s+)*'
+                         r'([a-z][a-z-]*)(?:\s+([a-z][a-z-]*))?')
 SAFE_COMPOSE_VERBS = frozenset({'config', 'images', 'logs', 'ps', 'pull', 'version'})
 KILLS = re.compile(r'\b(?:pkill|killall|kill)\b|\b(?:systemctl|service)\b[^;\n]*\b(?:stop|restart)\b')
 # Every function those modules hold that stops, removes or recreates containers (by its own docker
@@ -195,46 +204,50 @@ CONTAINER_FUNCTIONS = {
 }
 TAKES_THE_ARM = {ARM, EVERY}
 # Every function of those modules that calls an ARM or EVERY function of its package's
-# docker_manager, and the poster's words for it.
+# docker_manager, or is one itself, qualified with its class, and the poster's words for it.
 TORQUE_OFF_CALLERS = {
     GUI / 'gui_app.py': {
-        '_stop_environment._do_stop': '„Stoppen“ (im EduBotics-Fenster',
-        '_on_close': 'Schließen oder erneute Öffnen des EduBotics-Fensters',
+        'EduBoticsApp._stop_environment._do_stop': '„Stoppen“ (im EduBotics-Fenster',
+        'EduBoticsApp._on_close': 'Schließen oder erneute Öffnen des EduBotics-Fensters',
         # The start-up check stops an environment an earlier window left running (a crash), and
         # its image refresh may restart dockerd.
-        '_run_prerequisite_checks_body': 'Schließen oder erneute Öffnen des EduBotics-Fensters',
-        '_scan_arms._do_scan': '„Arme scannen“ und „Arm scannen“',
-        '_rs_set_leader_mode': '„Leader abschalten (Roboter Studio)“ und „Leader verbinden“',
+        'EduBoticsApp._run_prerequisite_checks_body': 'Schließen oder erneute Öffnen des EduBotics-Fensters',
+        'EduBoticsApp._scan_arms._do_scan': '„Arme scannen“ und „Arm scannen“',
+        'EduBoticsApp._rs_set_leader_mode': '„Leader abschalten (Roboter Studio)“ und „Leader verbinden“',
         # Both buttons are disabled while the window runs the environment, but containers a failed
         # start left running are recreated or stopped by them.
-        '_start_environment._do_start': '„Umgebung starten“ und „Daten zurücksetzen“, solange noch ein Teil',
-        '_factory_reset._do_reset': '„Umgebung starten“ und „Daten zurücksetzen“, solange noch ein Teil',
+        'EduBoticsApp._start_environment._do_start': '„Umgebung starten“ und „Daten zurücksetzen“, solange noch ein Teil',
+        'EduBoticsApp._factory_reset._do_reset': '„Umgebung starten“ und „Daten zurücksetzen“, solange noch ein Teil',
     },
     PI / 'agent.py': {
-        'handle_environment_stop': '„Stoppen“ (im EduBotics-Fenster, auf dem Orange Pi unter „System“)',
-        'handle_environment_start': '„Umgebung starten“ und „Daten zurücksetzen“, solange noch ein Teil',
-        'handle_scan_arms': '„Arme scannen“ und „Arm scannen“',
-        'handle_rs_set_mode': '„Leader abschalten (Roboter Studio)“ und „Leader verbinden“',
-        '_run_update_job': '„Jetzt aktualisieren“',
-        'handle_factory_reset': '„Umgebung starten“ und „Daten zurücksetzen“, solange noch ein Teil',
+        'AgentApp.handle_environment_stop': '„Stoppen“ (im EduBotics-Fenster, auf dem Orange Pi unter „System“)',
+        'AgentApp.handle_environment_start': '„Umgebung starten“ und „Daten zurücksetzen“, solange noch ein Teil',
+        'AgentApp.handle_scan_arms': '„Arme scannen“ und „Arm scannen“',
+        'AgentApp.handle_rs_set_mode': '„Leader abschalten (Roboter Studio)“ und „Leader verbinden“',
+        'AgentApp._run_update_job': '„Jetzt aktualisieren“',
+        'AgentApp.handle_factory_reset': '„Umgebung starten“ und „Daten zurücksetzen“, solange noch ein Teil',
         # The login guard stops the robot tier by itself when the web page checks no login.
-        '_login_guard_tick': 'eine Umgebung, die von selbst stoppt',
+        'AgentApp._login_guard_tick': 'eine Umgebung, die von selbst stoppt',
     },
 }
-# Every agent route whose branch reaches such a caller, and every file of the page that sends it
-# (the file that carries the route, and each file that calls a function imported from it), with the
-# number of places and the poster's label; a new page, button or hook that sends one fails until it
-# is named here (RV2P-6).
+# Every agent route whose branch reaches such a caller, and every file of the page that sends it, with
+# the number of references of each of its functions that send it (`_route_senders`: the function that
+# carries the route, every named function that reaches one, and in a file that imports a carrier the
+# functions it takes from it) and the poster's label: a new page, hook, button or handler that sends
+# one changes a count and fails until it is named here (RV2P-6, FVM-4).
 ROUTE_CALL_SITES = {
-    '/environment/stop': {'pages/SystemPage.js': (1, 'Stoppen')},
-    '/environment/start': {'pages/SystemPage.js': (1, 'Umgebung starten')},
-    '/scan-arms': {'pages/SystemPage.js': (1, 'Arm scannen')},
-    '/roboter-studio/leader-disable': {'components/Workshop/LeaderToggle.jsx': (1, 'Leader abschalten (Roboter Studio)')},
-    '/roboter-studio/leader-enable': {'components/Workshop/LeaderToggle.jsx': (1, 'Leader verbinden')},
-    '/update': {'hooks/useAgentUpdate.js': (1, 'Jetzt aktualisieren'),
-                'pages/SystemPage.js': (1, 'Jetzt aktualisieren'),
-                'components/PiUpdateGate.jsx': (1, 'Jetzt aktualisieren')},
-    '/factory-reset': {'pages/SystemPage.js': (1, 'Daten zurücksetzen')},
+    '/environment/stop': {'pages/SystemPage.js': (
+        {'stopEnvironment': 4, 'handleStopEnv': 1, 'confirmTowerStop': 1}, 'Stoppen')},
+    '/environment/start': {'pages/SystemPage.js': ({'handleStartEnv': 1}, 'Umgebung starten')},
+    '/scan-arms': {'pages/SystemPage.js': ({'handleScanArms': 2}, 'Arm scannen')},
+    '/roboter-studio/leader-disable': {'components/Workshop/LeaderToggle.jsx': (
+        {'doToggle': 2}, 'Leader abschalten (Roboter Studio)')},
+    '/roboter-studio/leader-enable': {'components/Workshop/LeaderToggle.jsx': ({'doToggle': 2}, 'Leader verbinden')},
+    '/update': {'hooks/useAgentUpdate.js': ({'useAgentUpdate': 1, 'startUpdate': 1}, 'Jetzt aktualisieren'),
+                'pages/SystemPage.js': (
+                    {'useAgentUpdate': 2, 'startUpdate': 2, 'handleUpdate': 1}, 'Jetzt aktualisieren'),
+                'components/PiUpdateGate.jsx': ({'useAgentUpdate': 2, 'startUpdate': 1}, 'Jetzt aktualisieren')},
+    '/factory-reset': {'pages/SystemPage.js': ({'handleReset': 1}, 'Daten zurücksetzen')},
 }
 # The poster's faces: derived by tools/fonts/derive_inter_tight.py from the teacher web's own OFL font.
 FONT_SOURCE = (REPO / 'physical_ai_tools' / 'physical_ai_manager' / 'public' / 'fonts'
@@ -319,13 +332,51 @@ def _call_name(call):
     return f.id if isinstance(f, ast.Name) else f.attr if isinstance(f, ast.Attribute) else None
 
 
+def _functions(tree):
+    """``{qualified name: (node, class name)}`` for every function at any depth: ``f``, ``outer.inner``,
+    ``Class.method``, ``Class.method.inner``."""
+    found = {}
+
+    def walk(node, stack, cls):
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                name = '.'.join(stack + [child.name])
+                found[name] = (child, cls)
+                walk(child, stack + [child.name], cls)
+            elif isinstance(child, ast.ClassDef):
+                walk(child, stack + [child.name], child.name)
+            else:
+                walk(child, stack, cls)
+    walk(tree, [], None)
+    return found
+
+
+def _verb(args):
+    """The verb of a docker command's arguments: a string, the pair for a management command, None when a
+    part the call does not spell as a string decides it."""
+    first = args[0] if args else None
+    if not (isinstance(first, ast.Constant) and isinstance(first.value, str)):
+        return None
+    if first.value not in MANAGEMENT_COMMANDS:
+        return first.value
+    second = args[1] if len(args) > 1 else None
+    if isinstance(second, ast.Constant) and isinstance(second.value, str):
+        return '%s %s' % (first.value, second.value)
+    return None
+
+
 def _docker_verbs(fn):
     """``(kind, verbs)`` for each docker command the function builds: through the modules' builders
-    (``_docker``, ``_docker_cmd``, ``_compose``, ``_docker_cmd(*_compose_args(…), …)``) or a literal
-    ``["docker", …]`` list. A verb the call does not spell as a string (``*action``) is every bare
-    word the function spells: it fails closed onto the words the function could pass."""
+    (``_docker``, ``_docker_cmd``, ``_compose``, ``_docker_cmd(*_compose_args(…), …)``), as a literal
+    ``["docker", …]`` list or as a shell line in a string (`DOCKER_LINE`; never a docstring). A verb the
+    call does not spell as a string (``*action``) is every bare word the function spells: it fails closed
+    onto the words the function could pass."""
     words = {c.value for c in ast.walk(fn) if isinstance(c, ast.Constant) and isinstance(c.value, str)
              and re.fullmatch(r'[a-z][a-z-]*', c.value)}
+    docstrings = {id(n.body[0].value) for n in ast.walk(fn)
+                  if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and n.body
+                  and isinstance(n.body[0], ast.Expr) and isinstance(n.body[0].value, ast.Constant)
+                  and isinstance(n.body[0].value.value, str)}
     found = []
     for node in ast.walk(fn):
         args, kind = None, 'docker'
@@ -346,10 +397,14 @@ def _docker_verbs(fn):
                 if verbs:
                     found.append(('compose', {verbs[0]}))
                 continue
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in docstrings:
+            for m in DOCKER_LINE.finditer(node.value):
+                verb = m.group(2) if m.group(2) not in MANAGEMENT_COMMANDS else '%s %s' % (m.group(2), m.group(3))
+                found.append(('compose' if m.group(1) else 'docker', {verb}))
+            continue
         if args is None:
             continue
-        first = args[0] if args else None
-        verb = first.value if isinstance(first, ast.Constant) and isinstance(first.value, str) else None
+        verb = _verb(args)
         found.append((kind, {verb} if verb is not None else (words or {None})))
     return found
 
@@ -374,21 +429,33 @@ def _reach(calls, seeds):
 
 
 def _container_functions(path):
-    """``{name: kills}`` for the module's top-level functions that build a docker command whose verb
-    is not on the allowlists or a shell line that kills, and every one that calls such a function;
-    ``kills`` is whether the function reaches a killing shell line."""
-    tree = ast.parse(path.read_text(encoding='utf-8'))
-    funcs = {n.name: n for n in tree.body if isinstance(n, ast.FunctionDef)}
-    calls = {name: {_call_name(c) for c in ast.walk(fn) if isinstance(c, ast.Call) and isinstance(c.func, ast.Name)}
-             for name, fn in funcs.items()}
-    kills = _reach(calls, {name for name, fn in funcs.items() if _kills(fn)})
-    return {name: name in kills for name in _reach(calls, {name for name, fn in funcs.items() if _stops(fn)})}
+    """``{qualified name: kills}`` for every function of the module, at any depth, that builds a docker
+    command whose verb is not on the allowlists or a shell line that kills, and every one that calls
+    such a function (by its name, or as ``self.<method>`` of its class); ``kills`` is whether the
+    function reaches a killing shell line."""
+    funcs = _functions(ast.parse(path.read_text(encoding='utf-8')))
+
+    def target(call, name, cls):
+        f = call.func
+        if isinstance(f, ast.Name):         # a function of an enclosing scope, else of the module
+            parts = name.split('.')
+            for i in range(len(parts), -1, -1):
+                candidate = '.'.join(parts[:i] + [f.id])
+                if candidate in funcs:
+                    return candidate
+        if isinstance(f, ast.Attribute) and isinstance(f.value, ast.Name) and f.value.id in ('self', 'cls') and cls:
+            return '%s.%s' % (cls, f.attr) if '%s.%s' % (cls, f.attr) in funcs else None
+        return None
+    calls = {name: {t for c in ast.walk(fn) if isinstance(c, ast.Call) for t in [target(c, name, cls)] if t}
+             for name, (fn, cls) in funcs.items()}
+    kills = _reach(calls, {name for name, (fn, _cls) in funcs.items() if _kills(fn)})
+    return {name: name in kills for name in _reach(calls, {name for name, (fn, _cls) in funcs.items() if _stops(fn)})}
 
 
 def _callers(path, targets):
-    """The qualified names (``outer.inner``, classes left out) of the innermost functions that call
-    one of ``targets`` of the package's docker_manager: ``docker_manager.<t>(…)``, through an alias
-    of the module (``import … docker_manager as dm``) or a name imported from it."""
+    """The qualified names (``Class.outer.inner``) of the innermost functions that call one of
+    ``targets`` of the package's docker_manager: ``docker_manager.<t>(…)``, through an alias of the
+    module (``import … docker_manager as dm``) or a name imported from it."""
     tree = ast.parse(path.read_text(encoding='utf-8'))
     modules, names = {'docker_manager'}, {}
     for node in ast.walk(tree):
@@ -407,19 +474,27 @@ def _callers(path, targets):
     class Visitor(ast.NodeVisitor):
         def __init__(self):
             self.stack = []
+            self.depth = 0          # functions on the stack
 
         def visit_FunctionDef(self, node):
             self.stack.append(node.name)
+            self.depth += 1
             self.generic_visit(node)
+            self.depth -= 1
             self.stack.pop()
 
         visit_AsyncFunctionDef = visit_FunctionDef
+
+        def visit_ClassDef(self, node):
+            self.stack.append(node.name)
+            self.generic_visit(node)
+            self.stack.pop()
 
         def visit_Call(self, node):
             f = node.func
             name = (f.attr if isinstance(f, ast.Attribute) and isinstance(f.value, ast.Name) and f.value.id in modules
                     else names.get(f.id) if isinstance(f, ast.Name) else None)
-            if name in targets and self.stack:
+            if name in targets and self.depth:
                 found.add('.'.join(self.stack))
             self.generic_visit(node)
 
@@ -457,22 +532,81 @@ def _app_files():
             if p.suffix in ('.js', '.jsx') and '__tests__' not in p.parts and '.test.' not in p.name}
 
 
+_JS_DEF = re.compile(r'^([ \t]*)(?:export\s+)?(?:(?:const|let)\s+([a-z_]\w*)\s*=\s*(?:useCallback\(\s*)?(?:async\s*)?'
+                     r'(?:\([^()]*\)|\w+)\s*=>|(?:default\s+)?(?:async\s+)?function\s+([a-z_]\w*)\s*\()', re.M)
+
+
+def _js_code(text):
+    """The file without its comments (``/* … */``, ``{/* … */}`` and ``//`` to the line end), each line
+    where it was."""
+    text = re.sub(r'/\*.*?\*/', lambda m: '\n' * m.group().count('\n'), text, flags=re.S)
+    return re.sub(r'(?m)(^|\s)//.*$', r'\1', text)
+
+
+def _js_functions(code):
+    """``{name: body}`` of the file's named lowercase functions (``const f = useCallback(() => …)``,
+    ``const f = () => …``, ``function f(…) {…}``), a body read as the lines below its first one that
+    are indented deeper, and the line at its own indent that closes it (the page is formatted by
+    prettier); a component (a capitalised name) is no sender."""
+    lines = code.split('\n')
+    starts = {code.count('\n', 0, m.start()): m for m in _JS_DEF.finditer(code)}
+    found = {}
+    for i, m in starts.items():
+        indent, j = len(m.group(1)), i + 1
+        while j < len(lines) and (not lines[j].strip() or len(lines[j]) - len(lines[j].lstrip()) > indent):
+            j += 1
+        if j < len(lines) and lines[j].strip()[:1] in ')]}':
+            j += 1
+        found[m.group(2) or m.group(3)] = '\n'.join(lines[i:j])
+    return found
+
+
+def _route_senders(route, code, imported=frozenset()):
+    """The file's functions that send ``route``: those whose body carries ``'<route>'``, the names it
+    imports that send it where they are defined (``imported``), what it takes from a call of one
+    (``const { startUpdate } = useAgentUpdate(…)``) that sends it there, and every named function that
+    reaches one of them, to a fixed point."""
+    funcs = _js_functions(code)
+    senders = {name for name, body in funcs.items() if "'%s'" % route in body}
+    for name, sends in imported:
+        if sends:
+            senders.add(name)
+        for m in re.finditer(r'const\s*\{([^}]*)\}\s*=\s*%s\(' % re.escape(name), code):
+            for part in m.group(1).split(','):
+                key, _, bound = part.partition(':')
+                if key.strip() in sends:
+                    senders.add((bound or key).strip())
+    while True:
+        more = {name for name, body in funcs.items() if name not in senders
+                and any(re.search(r'\b%s\b' % re.escape(s), body) for s in senders)}
+        if not more:
+            return senders
+        senders |= more
+
+
 def _route_call_sites(route, files):
-    """``{file: places}``: the files carrying ``'<route>'`` (places = its occurrences), and every file
-    that calls a function it imports from one of them (places = those calls)."""
-    sites = {name: text.count("'%s'" % route) for name, text in files.items() if "'%s'" % route in text}
-    for carrier in list(sites):
-        stem = re.escape(Path(carrier).with_suffix('').name)
-        for name, text in files.items():
-            if name == carrier:
-                continue
-            for m in re.finditer(r"import\s*(?:(\w+)\s*,?\s*)?(?:\{([^}]*)\})?\s*from\s*'[\w./]*/%s'" % stem, text):
+    """``{file: {function: references}}``: for every file of the page that sends ``route`` (it carries
+    ``'<route>'`` or imports a function of a file that does), each of its sending functions and how
+    often the file names it outside comments (an import path included), its definition, import or
+    destructuring left out. A new button, call or effect that reuses a sending function changes a
+    count."""
+    codes = {name: _js_code(text) for name, text in files.items()}
+    carriers = {name: _route_senders(route, code) for name, code in codes.items() if "'%s'" % route in code}
+    sites = {}
+    for name, code in codes.items():
+        imported = set()
+        for carrier, sends in carriers.items():
+            stem = re.escape(Path(carrier).with_suffix('').name)
+            for m in re.finditer(r"import\s*(?:(\w+)\s*,?\s*)?(?:\{([^}]*)\})?\s*from\s*'[\w./]*/%s'" % stem, code):
                 bound = [m.group(1)] if m.group(1) else []
                 bound += [b.split(' as ')[-1].strip() for b in (m.group(2) or '').split(',') if b.strip()]
-                body = text[:m.start()] + text[m.end():]
-                places = sum(len(re.findall(r'\b%s\(' % re.escape(b), body)) for b in bound)
-                if places:
-                    sites[name] = sites.get(name, 0) + places
+                imported |= {(b, frozenset(sends) if b in sends else frozenset()) for b in bound}
+        if name not in carriers and not any(sends for _b, sends in imported):
+            continue
+        senders = _route_senders(route, code, imported)
+        counts = {s: len(re.findall(r'\b%s\b' % re.escape(s), code)) - 1 for s in sorted(senders)}
+        if counts:
+            sites[name] = counts
     return sites
 
 
@@ -557,8 +691,9 @@ class EveryWayTheArmFallsIsOnThePoster(unittest.TestCase):
             for path in _modules():
                 if not path.is_relative_to(root) or path.name == 'docker_manager.py':
                     continue
+                own = {name for name, kind in CONTAINER_FUNCTIONS.get(path, {}).items() if kind in TAKES_THE_ARM}
                 with self.subTest(module=str(path.relative_to(REPO))):
-                    self.assertEqual(sorted(_callers(path, arm)), sorted(TORQUE_OFF_CALLERS.get(path, {})),
+                    self.assertEqual(sorted(_callers(path, arm) | own), sorted(TORQUE_OFF_CALLERS.get(path, {})),
                                      'a new way the arm container stops: name it on the poster and here')
         for table in TORQUE_OFF_CALLERS.values():
             for caller, words in table.items():
@@ -567,13 +702,13 @@ class EveryWayTheArmFallsIsOnThePoster(unittest.TestCase):
 
     def test_every_route_the_page_takes_to_such_a_caller_is_on_the_poster(self):
         tree = ast.parse(PI.joinpath('agent.py').read_text(encoding='utf-8'))
-        callers = TORQUE_OFF_CALLERS[PI / 'agent.py']
+        callers = {name.split('.')[-1] for name in TORQUE_OFF_CALLERS[PI / 'agent.py']}
         methods = {n.name: n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)}
 
         def reaches(handler):
             """The handler is such a caller, or names one (a job it starts on a thread)."""
             names = {n.attr for n in ast.walk(methods[handler]) if isinstance(n, ast.Attribute)}
-            return handler in callers or bool(names & set(callers))
+            return handler in callers or bool(names & callers)
         arm_routes = {route for route, handlers in _agent_routes(tree).items()
                       if any(reaches(h) for h in handlers if h in methods)}
         self.assertEqual(sorted(arm_routes), sorted(ROUTE_CALL_SITES))

@@ -553,6 +553,14 @@ class OwnNamespaceErasure(unittest.TestCase):
         for name in ("bob", "Eve", ORG):
             self.assertNotIn(name, out["detail"])
 
+    def test_another_accounts_workgroup_dataset_is_counted_but_never_named(self):
+        """FVM-3 (RV2D-14): a workgroup dataset in another account keeps its reason but not its id."""
+        out, hub, _ = self._erase(self._store(datasets=[_d("alice/omx_f_a"), _d("bob/omx_f_grp", workgroup="wg1")],
+                                              trainings=[]))
+        self.assertEqual([(f["repo_id"], f["reason"]) for f in out["hf_failures"]],
+                         [(None, self.teacher._KEEP_WORKGROUP_DE)])
+        self.assertNotIn("bob", json.dumps(out))
+
     def test_a_shared_account_is_said_first_and_never_sent_to_be_deleted_by_hand(self):
         store = self._store(others=[{"user_id": "stu2", "hf_username": "alice"}])
         out, hub, _ = self._erase(store)
@@ -808,6 +816,19 @@ class OwnNamespaceErasure(unittest.TestCase):
                 self.assertEqual(self._repos(out)["alice/omx_f_a"], ("deleted", self.teacher._OWN_DELETED_DE))
                 self.assertEqual(hub.whoami, [STUDENT_TOKEN])
 
+    def test_a_fine_grained_token_of_an_unknown_shape_proves_nothing(self):
+        """FVM-2: ``fine_grained_repo_write`` answers None for a fine-grained block it does not recognise (it fails
+        open for the token save); the erasure reads None as „cannot tell“, so a „not found“ is never „gelöscht“
+        when Hugging Face reshapes that block."""
+        for info in ({"name": "alice", "auth": {"accessToken": {"role": "fineGrained"}}},
+                     {"name": "alice", "auth": {"accessToken": {"role": "fineGrained", "fineGrained": {
+                         "scoped": [{"entity": {"type": "user"}, "permissions": ["repo.write"]}]}}}}):
+            with self.subTest(info=info):
+                out, hub, _ = self._erase(self._store(datasets=[_d("alice/omx_f_a")], trainings=[]),
+                                          answers={("WHOAMI", None): [(200, {}, info)]})
+                self.assertEqual(self._repos(out)["alice/omx_f_a"], ("kept", self.teacher._OWN_UNCONFIRMED_DE))
+                self.assertIs(out["hf_erasure_complete"], False)
+
     def test_a_whoami_the_hub_does_not_answer_stops_retryably(self):
         out, hub, _ = self._erase(self._store(datasets=[_d("alice/omx_f_a")], trainings=[]),
                                   answers={("WHOAMI", None): [503]})
@@ -824,6 +845,17 @@ class OwnNamespaceErasure(unittest.TestCase):
                                   answers={("DELETE", "alice/omx_f_a"): [GONE], ("GET", "alice/omx_f_a"): [503]})
         self.assertEqual(getattr(out, "code", None), "hub_unreachable")
         self.assertIsNone(self.sb.deleted_user)
+
+    def test_a_bare_404_on_the_confirming_read_is_no_proof(self):
+        """FVM-1: after a 2xx DELETE, a confirming GET answered 404, 410 or 400 WITHOUT the Hub's RepoNotFound code
+        (a proxy, a moved endpoint: RVD-4's rule, on the read that decides) is no proof that the dataset is gone."""
+        for answer in (404, 410, 400):
+            with self.subTest(answer=answer):
+                out, hub, _ = self._erase(self._store(datasets=[_d("alice/omx_f_a")], trainings=[]),
+                                          answers={("GET", "alice/omx_f_a"): [answer]})
+                self.assertEqual([m for m, _r, _t in hub.calls], ["DELETE", "GET"])
+                self.assertEqual(self._repos(out)["alice/omx_f_a"], ("kept", self.teacher._OWN_DELETE_FAILED_DE))
+                self.assertIs(out["hf_erasure_complete"], False)
 
     def test_left_datasets_keep_the_answer_from_being_complete(self):
         """RV2D-11 (B10): with every other repo erased, a dataset left in the account still says incomplete."""
@@ -976,6 +1008,21 @@ class TheDeadlineIsAHardTotal(unittest.TestCase):
         self.assertEqual(answer, "unreachable")
         # 2 s deadline; the bound allows 2x for a loaded runner, the old per-chunk read ran for ~200 s here.
         self.assertLess(elapsed, 4.0)
+
+    def test_an_abandoned_worker_reads_no_longer_than_the_time_left(self):
+        """FVM-10: closing the erasure's client does not wake a read its abandoned worker is blocked in, so that
+        worker ends at its read's own timeout; each phase timeout is therefore capped by the time left when the call
+        starts, never httpx's full 30 s (measured with a trickling peer: alive 3.9 s for a 2 s deadline)."""
+        import time
+        seen = {}
+
+        class _Client:
+            def request(self, method, url, **kwargs):
+                seen.update(kwargs["timeout"].as_dict())
+                return "answered"
+        self.assertEqual(self.teacher._own_hub_request(_Client(), "GET", "http://hub.test/x", STUDENT_TOKEN, None,
+                                                       time.monotonic() + 2.0), "answered")
+        self.assertLessEqual(max(seen["read"], seen["connect"], seen["write"], seen["pool"]), 2.0, seen)
 
     def test_the_deadline_leaves_the_edge_room(self):
         """Railway closes a request that sends nothing for 5 minutes; the erasure's hard total is at most half."""

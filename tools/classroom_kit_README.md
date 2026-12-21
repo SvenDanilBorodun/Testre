@@ -67,11 +67,12 @@ einklemmen. Ohne Kraft fällt er in sich zusammen.
   Motoren ab: Der Arm fällt.** Das sind „Stoppen“ (im EduBotics-Fenster, auf
   dem Orange Pi unter „System“), „Umgebung starten“ und „Daten zurücksetzen“,
   solange noch ein Teil der Umgebung läuft, „Leader abschalten (Roboter
-  Studio)“ und „Leader verbinden“, „Arme scannen“ und „Arm scannen“, „Jetzt
-  aktualisieren“ auf dem Orange Pi, das Schließen oder erneute Öffnen des
-  EduBotics-Fensters, das Ausschalten des PCs, des Orange Pi oder des
-  Netzteils und eine Umgebung, die von selbst stoppt. Den Arm vorher festhalten
-  oder ablegen, keine Hand darunter.
+  Studio)“ und „Leader verbinden“, „Arme scannen“, „Arm scannen“,
+  „Vollständig neu scannen“, „Erneut scannen“ und „Arme freigeben
+  (Administrator)“, „Jetzt aktualisieren“ auf dem Orange Pi, das Schließen
+  oder erneute Öffnen des EduBotics-Fensters, das Ausschalten des PCs, des
+  Orange Pi oder des Netzteils und eine Umgebung, die von selbst stoppt. Den
+  Arm vorher festhalten oder ablegen, keine Hand darunter.
 - **Das Netzteil in Reichweite:** Das 12-V-Netzteil des Arms (oder die
   Steckdosenleiste mit Schalter, an der es hängt) steht so, dass die Lehrkraft
   und alle an der Station es jederzeit erreichen. Ausgeschaltet sind die

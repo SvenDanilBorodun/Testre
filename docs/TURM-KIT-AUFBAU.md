@@ -15,8 +15,9 @@
 
 | Teil | Hinweis |
 |---|---|
-| Kameraturm, fertig montiert (Fuß, Aluminium-Profil, Kopf mit Turm-Kamera) | Der Fuß wird an die vorhandene Grundplatte des Roboters geschraubt; am Turm selbst ist nichts zu schrauben. Im Fuß stecken zwei Marker (Nummer 480 und 481) – nicht abziehen, nicht überkleben. |
-| Zwei Schrauben M3 × 10 und ein Innensechskantschlüssel 2,5 mm | Für die beiden Laschen des Turm-Fußes. |
+| Grundplatte mit Kameraturm, fertig montiert (gedruckte Grundplatte mit Turm-Fuß, Aluminium-Profil, Kopf mit Turm-Kamera) | Die Grundplatte ersetzt die bisherige Grundplatte des Roboters und trägt den Turm und den Roboter. In zwei Mulden (35 × 35 mm) neben dem Turm liegen die Marker 480 und 481 – nicht abziehen, nicht überkleben. In die Platte sind vier Stifte gedruckt und vier M5-Muttern eingedruckt. Am Turm nichts lösen. |
+| Sockel B für den V1 (gedruckt) | Der Sockel des V1 für diese Grundplatte: Seine vier runden Löcher passen auf die vier Stifte. Für den OMX folgt ein eigener Sockel nach dem Muster des V1-Sockels. |
+| Vier Zylinderschrauben M5 × 16 (Innensechskant 4 mm) mit vier Unterlegscheiben | Halten den Sockel auf der Grundplatte. Mit 0,5 N·m anziehen – nie fester. |
 | Turm-Kamera (Innomaker U20CAM-1080P-S1) mit USB-Verlängerung | Die Verlängerung gehört nur an die Turm-Kamera. |
 | Szenen-Matte (laminiert, passend zum Arm: V1 oder OMX) | Flach lagern, nicht rollen. |
 | Vier ablösbare Klebepunkte | Für die Ecken der Matte. |
@@ -45,15 +46,24 @@ Druckgröße) für den Schritt „Kamera mit der Tafel vermessen" – siehe unte
 ## Umbau
 
 1. **Umgebung stoppen.**
-2. **Die alte Szenen-Kamera und ihren Fuß abbauen.** Der Fuß des Kameraturms
-   sitzt an derselben Stelle.
-3. **Den Turm an die Grundplatte schrauben:** Der Turm kommt fertig montiert.
-   Seinen Fuß mit den beiden Laschen in die Zähne am Rand der Grundplatte
-   setzen und die beiden Schrauben M3 × 10 durch die Platte in die Laschen
-   **fest anziehen**. Der Fuß liegt flach auf dem Tisch und wackelt nicht. Den
-   Turm danach nicht mehr verschieben, an den Schrauben des Turms nichts lösen
-   und **das Objektiv der Kamera nicht verdrehen** – es ist scharf gestellt und
-   mit einer Markierung gesichert.
+2. **Die alte Szenen-Kamera und ihren Fuß abbauen und den Roboter von seiner
+   bisherigen Grundplatte nehmen.** Die Grundplatte des Kits ersetzt sie: Sie
+   trägt den Kameraturm und den Roboter.
+3. **Den Roboter auf die Grundplatte setzen:** Die Grundplatte kommt mit dem
+   Turm fertig montiert. Am Turm und an seinen Schrauben nichts lösen und
+   **das Objektiv der Kamera nicht verdrehen** – es ist scharf gestellt und mit
+   einer Markierung gesichert. Den V1 auf seinem Sockel B **gerade** über die
+   vier Stifte der Grundplatte halten und **gerade** aufsetzen, bis der Sockel
+   flach aufliegt – nicht mit einem Ende zuerst. Verkantet er (ab etwa 5°
+   Neigung, bei engen Kits schon ab etwa 2°), den Sockel gerade ausrichten, bis
+   er von selbst rutscht – **nie mit Kraft** drücken: Das verbiegt einen Stift.
+   Dann die vier Schrauben M5 × 16 mit Unterlegscheibe durch den Sockel in die
+   Muttern der Grundplatte drehen und mit **0,5 N·m** anziehen – **nie fester**,
+   sonst reißt eine eingedruckte Mutter aus. Die Lage bestimmen allein die
+   Stifte; die Schrauben halten nur. Die Grundplatte liegt flach auf dem Tisch
+   und wackelt nicht; den Turm danach nicht mehr verschieben. Zum Abnehmen den
+   Sockel ebenso **gerade** abheben. (Für den OMX folgt ein eigener Sockel nach
+   demselben Muster; bis dahin gilt dieser Schritt für den V1.)
 4. **Die Turm-Kamera an einen eigenen USB-Anschluss stecken** (siehe
    „USB-Anschlüsse" unten), mit der mitgelieferten Verlängerung.
 5. **Die Szenen-Matte auflegen:** bis zum Anschlag an die Grundplatte
@@ -364,7 +374,7 @@ macht die Schutzabstände zum Turm ungültig.
 | „Der Arm-Check startet nur aus der Grundstellung. …" | Ein schon aufgeklipstes Ziel abnehmen, „Arm in die Grundstellung fahren" drücken, dann das Ziel aufklipsen und „Arm-Check starten". |
 | „Die Kamera wurde verdreht. Bitte den Arm-Check starten." | Kamera und Turm in Ruhe lassen und den Arm-Check neu fahren. |
 | „Die Kamera sitzt nicht mehr an ihrem Platz am Turm oder ihr Objektiv wurde verdreht …" | Turm und Kopf prüfen und zurechtrücken; hilft das nicht, den Arm-Check fahren. |
-| „Die beiden Marker neben dem Kameraturm liegen nicht wie vorgesehen …" | Prüfen, ob die Marker 480 und 481 sauber in ihren Taschen im Turm-Fuß kleben. |
+| „Die beiden Marker neben dem Kameraturm liegen nicht wie vorgesehen …" | Prüfen, ob die Marker 480 und 481 flach und bis zum Grund in ihren beiden Mulden auf der Grundplatte neben dem Turm liegen und nichts sie verdeckt. |
 | „Am Greifer steckt das Kalibrier-Ziel des anderen Roboters." | Das Ziel des richtigen Arms (V1 oder OMX) verwenden. |
 | „Die Fotos waren nicht scharf genug. …" (beim Vermessen mit der Tafel) | Mehr Licht, keine Spiegelung auf der Tafel, „Kamera mit der Tafel vermessen" neu starten. |
 | „Die Kamera-Tafel ist nicht flach genug. …" | Die Tafel flach auf festere Pappe kleben (nicht biegen), neu starten. |

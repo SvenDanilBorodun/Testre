@@ -1706,9 +1706,9 @@ jobs:
     # the guard vectors under QEMU (--qemu-vectors). Any other change: the job says so and ends green.
     # robotis_ai_setup/tests/test_ci_firmware_build.py holds this job.
     runs-on: ubuntu-26.04
-    # PROVISIONAL, to be measured on the first CI run: no CI run has timed this job yet. It frees disk space, pulls
-    # the pinned image's amd64 layers (4.2 GB compressed by the registry's manifest), builds twice and runs the QEMU
-    # vectors; once runs have timed it, the bound is at least twice their worst case (the owner's rule).
+    # Measured on ubuntu-26.04 (PR #179, run 50759929329, 2026-12-21, two runs): 363 s and 375 s from start to end
+    # (free disk 210 / 222 s; pull, both builds and the QEMU vectors 143 / 140 s). 60 minutes is 9.6 times the worst
+    # (the owner's rule: at least twice) and still twice the verifier's reasoned 2-vCPU estimate of 21 minutes.
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1

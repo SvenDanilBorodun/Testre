@@ -41,10 +41,12 @@ _FIXTURE_DIR = (_REPO / 'physical_ai_tools' / 'physical_ai_manager' / 'src' / 'c
 # scratch/r8/probes/contract_check.py). K1 alone read 3cf5266bc5aab32f00242208c6e503e4e3f59761397e2c007d0478ac52b4c63e,
 # K2 part 1 (P3, P9) 331d5b30eb69b867bd24d35cea12840d3c59761ab8825553ad82793acda6513a, K2 part 2 before the release
 # was renumbered 2.41.13 -> 2.41.14 (block comments only; contract_hash unchanged)
-# ebae5ebd70fcadcd71ebd1466fc8e09b684b1be50319dbd45a6ee44558960ca4. Revision 4 (= 6, D77)
+# ebae5ebd70fcadcd71ebd1466fc8e09b684b1be50319dbd45a6ee44558960ca4, after the renumbering
+# e6879821042fe36b175f2638dd5eeb0957a3b1d55e7be80fa808653587668dd3 (the verify round's comment corrections followed,
+# comments only, contract_hash unchanged). Revision 4 (= 6, D77)
 # with D84's AC12 read 9ea025fa8b05f202ce6763dcc64bdaded264f0b0464d1422384d1d19821d5105; revision 4's block itself
 # bc29fce3dc3c341980501b915f3e7b63e422b9912f6b838eea6be7dd4666a46a.
-CONTRACT_BLOCK_SHA256 = 'e6879821042fe36b175f2638dd5eeb0957a3b1d55e7be80fa808653587668dd3'
+CONTRACT_BLOCK_SHA256 = '6a026beaca867eca47ecac6c4d021412673600f6711a6be52236f4cbeed3bb7a'
 BEGIN = '# ---- BEGIN CONTRACT BLOCK (40 §3; byte for byte, never edit by hand) ----\n'
 END = '# ---- END CONTRACT BLOCK ----\n'
 

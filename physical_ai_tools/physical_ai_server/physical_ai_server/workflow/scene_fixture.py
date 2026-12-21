@@ -61,7 +61,7 @@ LENS_FOLLOW_MAX_M = 0.010                 # a solved lens position farther than 
 CAPTURE = {"width": 1920, "height": 1080, "fps": 30, "fourcc": "MJPG"}
 OUTSIDE = {"window_x0": 300, "window_y0": 0, "window_w": 1440, "window_h": 1080, "width": 640, "height": 480}   # D4: the largest 4:3 window, full height, 2.25:1 (BUILD-SPEC-2.41.13 P1: x0 300)
 LENS_NOMINAL = {"model": "kb2", "f_px": 1251.0, "aspect": 1.0, "cx": 979.5, "cy": 539.5, "k1": -0.135, "k2": -0.005}   # the rig's U20CAM R1/R4/R5 2026-12-12/13 (D29); cx between the image centre and the rig's 1003-1006
-LENS_BAND = {"f_px": (1150.0, 1300.0), "cx_px": (919.5, 1039.5), "cy_px": (499.5, 579.5), "aspect": (0.985, 1.015), "k1": (-0.20, -0.05), "k2": (-0.05, 0.05)}   # the ONE lens gate, per axis (P4): the proven domain of every proof in BUILD-SPEC-2.41.13 §4 WP-P
+LENS_BAND = {"f_px": (1150.0, 1300.0), "cx_px": (919.5, 1039.5), "cy_px": (499.5, 579.5), "aspect": (0.985, 1.015), "k1": (-0.20, -0.05), "k2": (-0.05, 0.05)}   # the ONE lens gate, per axis (P4): the view and field-tag proofs (P-4, P-5) hold over the whole band; the residual constants (P-2) are sized on the production population (band-uniform stress: V1 calibrated up to 17.91 mm)
 # physical tower solids at B: ORIENTED boxes (name, centre, R row by row — its COLUMNS are the box axes in F —, half extents)
 TOWER_OBB_F = (
     ("pad", (-0.09980, 0.13325, 0.00360), ((1.000000, 0.000000, 0.000000), (0.000000, 1.000000, 0.000000), (0.000000, 0.000000, 1.000000)), (0.07290, 0.05435, 0.00360)),
@@ -80,10 +80,10 @@ TOWER_BUILD_M = 0.0005            # printed-part tolerance
 TOWER_TOP_ROTATION_M = 0.0026     # block, head, lens, bridge turned within the 3 deg orientation gate
 TOWER_SAMPLE_M = 0.0015           # half of the <= 3 mm travel per sample (the dense count)
 TOWER_RESIDUAL_SERVER_M = {"v1": 0.0145, "omx": 0.0115}   # calibrated arm vs the tower placed by its tags 480/481 (D65): max over every guard-box corner and every accepted kit of every Monte Carlo cell, rounded up to 0.5 mm above it (r7 p2: 14.00 / 10.98 mm with the real lens, the base re-mounted (P2) and the labels' registration (R33); r6 p01: 12.25 / 9.35 mm)
-TOWER_RESIDUAL_UNCALIBRATED_M = {"v1": 0.0290, "omx": 0.0235}   # nominal kinematics vs the tower at its contract place: before a kit's first arm check, and the V1 driver (r7 p2: 28.29 / 22.57 mm over the design cells, 1 500 kits per arm; r6 p04: 25.4 / 19.1 mm over 750); re-sized only by RG-T1R (42)
+TOWER_RESIDUAL_UNCALIBRATED_M = {"v1": 0.0290, "omx": 0.0235}   # nominal kinematics vs the tower at its contract place: before a kit's first arm check, and the V1 driver (r7 p2: 28.29 / 22.57 mm over 300 arms × 5 design cells; r6 p04: 25.4 / 19.1 mm over 750); re-sized only by RG-T1R (42)
 TOWER_RESIDUAL_DRIVER_M = 0.0290  # = TOWER_RESIDUAL_UNCALIBRATED_M["v1"]: WP-T1's literal twin (equal by test)
 TOWER_DROOP_DESIGN_ENV_RAD = {"v1": (0.027, 0.025, 0.010), "omx": (0.061, 0.045, 0.017)}   # joints 2..4: the envelope the arm check measures on the worst kit of the design prior; used until the kit's own (r6 p01)
-TOWER_DROOP_KAPPA = {"v1": 2.6, "omx": 2.0}   # the droop bound's factor: max over every accepted kit of every cell of true sag displacement / bound, + 0.05 rounded up to 0.1 (r7 p2: 2.47 / 1.92; r6 p01: 2.49 / 1.71)
+TOWER_DROOP_KAPPA = {"v1": 2.6, "omx": 2.0}   # the droop bound's factor: max over every accepted kit of every cell of true sag displacement / bound, + 0.05 rounded up to 0.1 (r7 p2 sample: 2.47 / 1.92, held-out seeds up to 2.79 / 1.99, the sag left uncovered <= 0.28 / 0.08 mm; r6 p01: 2.49 / 1.71)
 TOWER_DROOP_TAU_AC_NM = {"v1": (1.2732, 0.9747, 0.1169), "omx": (0.5241, 0.3509, 0.0518)}   # joints 2..4: largest |gravity torque| over the pinned arm-check poses, 45 g target at target_mount_ee, nominal link masses (r6 p06)
 TOWER_FIT_MAX_M = 0.0010          # RMS of the fixture-tag fit (8 corners) above which the tags are not where the tower carries them
 TOWER_TOP_PARTS = ("block", "head", "lens", "bridge")

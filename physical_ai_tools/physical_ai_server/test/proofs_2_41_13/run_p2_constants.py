@@ -30,7 +30,9 @@ Opt-in evidence, never collected by CI. It reads only outputs::
 
 "Old" is release 2.41.12's contract (``proof_lib.contract('r6')``, whatever this tree holds). A constant whose proven
 value is BELOW the old one keeps the old one (a safety allowance only grows without the owner; the smaller value is
-reported for the sign-off).
+reported for the sign-off). ``new_mm`` is what the rule gives; ``tree_mm`` what this tree holds — the owner may keep a
+value below the rule (2.41.14: 14.5 / 11.5 after D-M3, "loose until the bench results") — and ``sample_vs_tree`` /
+``holdout_vs_tree`` count the arms over the tree's value.
 """
 
 from __future__ import annotations
@@ -134,6 +136,7 @@ def main(argv=None):
             return dict(design_cells=exceed(rows, key, limit_mm, CAL_DESIGN),
                         stress_cells=exceed(rows, key, limit_mm, CAL_STRESS), all_cells=exceed(rows, key, limit_mm))
         new_srv, new_unc = max(p_srv, old_srv[kind] * 1000), max(p_unc, old_unc[kind] * 1000)
+        tree_srv, tree_unc = tree['server'][kind] * 1000, tree['uncalibrated'][kind] * 1000
         hk = hcal.get(kind, [])
         row = dict(
             calibrated=dict(sample_kits=len(cal[kind]), sample_max_mm=round(cmax, 3), old_mm=old_srv[kind] * 1000,
@@ -142,6 +145,8 @@ def main(argv=None):
                             sample_arms=len({(r['seed'], r['trial']) for r in cal[kind]}),
                             holdout_vs_old=r32(hk, 'res_a_mm', old_srv[kind] * 1000, True),
                             holdout_vs_new=r32(hk, 'res_a_mm', new_srv, True),
+                            tree_mm=round(tree_srv, 3), sample_vs_tree=r32(cal[kind], 'res_a_mm', tree_srv, True),
+                            holdout_vs_tree=r32(hk, 'res_a_mm', tree_srv, True),
                             stress_max_mm=round(max(max(r['res_a_mm'][g] for g in GROUPS) for r in scal[kind]), 3)
                             if scal.get(kind) else None),
             uncalibrated=dict(sample_kits=len(unc[kind]), sample_max_mm=round(umax, 3), old_mm=old_unc[kind] * 1000,
@@ -149,6 +154,8 @@ def main(argv=None):
                               sample_arms=len({(r['seed'], r['trial']) for r in unc[kind]}),
                               holdout_vs_old=r32(hunc.get(kind, []), 'res_mm', old_unc[kind] * 1000, False),
                               holdout_vs_new=r32(hunc.get(kind, []), 'res_mm', new_unc, False),
+                              tree_mm=round(tree_unc, 3), sample_vs_tree=r32(unc[kind], 'res_mm', tree_unc, False),
+                              holdout_vs_tree=r32(hunc.get(kind, []), 'res_mm', tree_unc, False),
                               stress_max_mm=round(max(max(r['res_mm'][g] for g in GROUPS) for r in sunc[kind]), 3)
                               if sunc.get(kind) else None),
             kappa=dict(gabs_ratio_max=round(gabs, 3), old=old_kappa[kind], proven=p_kappa,

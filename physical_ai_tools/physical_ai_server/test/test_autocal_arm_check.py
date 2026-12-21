@@ -115,13 +115,12 @@ def test_thirteen_captured_poses_are_too_few_and_nothing_is_stored(kind):
 
 # ── the lens gates (the amendment for D33; since 2.41.14 the contract's per-axis LENS_BAND, P4) ──────────────
 @pytest.mark.parametrize('kind', KINDS)
-@pytest.mark.parametrize('k1,k2,ok', ((-0.24, -0.24, False), (-0.19, -0.045, True), (-0.19, -0.10, False),
+@pytest.mark.parametrize('k1,k2,ok', ((-0.24, -0.24, False), (-0.19, -0.045, True), (-0.19, -0.10, True),
                                       (0.0, 0.26, False)))
 def test_the_lens_shape_gate(kind, k1, k2, ok):
-    """k1 = k2 = −0.24 is refused, (−0.19, −0.045) (inside the band's k1
-    −0.20 … −0.05 and k2 ±0.05) is not, (−0.19, −0.10) is refused by its k2
-    (2.41.12's |k| ≤ 0.25 and valid field 0.904 rad accepted it), k2 = 0.26 is
-    refused."""
+    """k1 = k2 = −0.24 is refused (its valid field), (−0.19, −0.045) passes, (−0.19, −0.10) passes since 2.41.14's
+    fix round 2 (D-M3: the arm check has no k2 range, its valid field 0.904 rad covers LENS_FIELD_MIN_RAD; the strict
+    band's k2 ±0.05 refused it before), k1 = 0 with k2 = 0.26 is refused (k1 beyond the guarded −0.005)."""
     kit, rng = _kit(kind)
     kit.cam.k1, kit.cam.k2 = k1, k2
     r = _run(kind, kit, rng)
@@ -435,26 +434,57 @@ RIG_LENSES = {
 }
 
 
-def test_lens_band_is_the_only_lens_gate():
+def test_lens_band_is_the_only_lens_gate_source():
     """No module of the server package keeps a lens-gate literal of its own (2.41.12's PP_MAX_PX, ASPECT_TOL,
-    K_MAX), and both gate functions, the arm check's and the handheld step's, call lens_band_gates."""
+    K_MAX). The handheld step's gate calls the strict lens_band_gates; the arm check's judge calls
+    arm_check_lens_gates, whose band is LENS_BAND widened by the arm check's own ARM_CHECK_LENS_GUARD (2.41.14 fix
+    round 2, D-M3) — read from the contract, never a copy."""
     for path in sorted(_SERVER_PKG.rglob('*.py')):
         tree = ast.parse(path.read_text(encoding='utf-8'))
         names = {n.id for n in ast.walk(tree) if isinstance(n, ast.Name)} | \
                 {n.attr for n in ast.walk(tree) if isinstance(n, ast.Attribute)}
         assert not names & {'PP_MAX_PX', 'ASPECT_TOL', 'K_MAX'}, path
-    for path, func in ((_AUTOCAL / 'arm_check.py', 'judge'), (_AUTOCAL / 'handheld.py', '_gates')):
+    for path, func, gate in ((_AUTOCAL / 'arm_check.py', 'judge', 'arm_check_lens_gates'),
+                             (_AUTOCAL / 'handheld.py', '_gates', 'lens_band_gates')):
         tree = ast.parse(path.read_text(encoding='utf-8'))
         fn = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == func)
         called = {(c.func.attr if isinstance(c.func, ast.Attribute) else getattr(c.func, 'id', None))
                   for c in ast.walk(fn) if isinstance(c, ast.Call)}
-        assert 'lens_band_gates' in called, (path.name, func)
+        assert gate in called and not ({'lens_band_gates', 'arm_check_lens_gates'} - {gate}) & called, (path.name, func)
+    tree = ast.parse((_AUTOCAL / 'arm_check.py').read_text(encoding='utf-8'))
+    fn = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == 'arm_check_lens_band')
+    assert 'LENS_BAND' in {n.attr for n in ast.walk(fn) if isinstance(n, ast.Attribute)}
 
 
 def test_every_lens_band_key_is_read():
     assert {key for _gate, key in ac.LENS_BAND_GATES} == set(sf.LENS_BAND)
-    assert ac.LENS_GATE_KEYS == tuple(g for g, _ in ac.LENS_BAND_GATES) + ('lens_field',)
     assert set(ac.lens_band_gates(*RIG_LENSES['R1'])) == {g for g, _ in ac.LENS_BAND_GATES}
+    # the arm check: every key but k2 (no k2 range, D-M3), each widened by a positive guard of both arms
+    assert {key for _gate, key in ac.ARM_CHECK_LENS_GATES} == set(sf.LENS_BAND) - {'k2'}
+    assert ac.LENS_GATE_KEYS == tuple(g for g, _ in ac.ARM_CHECK_LENS_GATES) + ('lens_field',)
+    for kind in KINDS:
+        assert set(ac.ARM_CHECK_LENS_GUARD[kind]) == set(sf.LENS_BAND) - {'k2'}
+        assert all(v > 0 for v in ac.ARM_CHECK_LENS_GUARD[kind].values())
+        band = ac.arm_check_lens_band(kind)
+        for key, (lo, hi) in band.items():
+            g = ac.ARM_CHECK_LENS_GUARD[kind][key]
+            assert (lo, hi) == (sf.LENS_BAND[key][0] - g, sf.LENS_BAND[key][1] + g)
+
+
+def test_the_arm_check_guard_is_the_measured_estimation_error():
+    """D-M3's sizing rule: each guard is at least the larger of 2 x p99 and the maximum of the arm check's own
+    |solved - true| over default kits of both production populations (box- and rig-centred, seed 101), as measured in
+    test/proofs_2_41_13/out/m3_lens_errors_before_s101.json; and the held-out seed 103 stays inside it."""
+    import json
+    out = Path(__file__).resolve().parent / 'proofs_2_41_13' / 'out'
+    for tag in ('m3_lens_errors_before_s101', 'm3_lens_refusals_before_s103'):
+        summary = json.loads((out / f'{tag}.json').read_text(encoding='utf-8'))['summary']
+        for kind in KINDS:
+            for pop in ('production', 'rig_centred'):
+                err = summary[f'{kind}_{pop}']['estimation_error']
+                for key, g in ac.ARM_CHECK_LENS_GUARD[kind].items():
+                    need = max(2 * err[key]['p99'], err[key]['max']) if tag.endswith('s101') else err[key]['max']
+                    assert g >= need, (tag, kind, pop, key, g, need)
 
 
 @pytest.mark.parametrize('name', sorted(RIG_LENSES))
@@ -492,13 +522,28 @@ def test_a_non_finite_lens_value_fails_its_gate():
 
 @pytest.mark.parametrize('kind', KINDS)
 def test_an_arm_check_lens_outside_the_band_is_refused_with_the_lens_sentence(kind):
-    """The gate inside the arm check: a quiet kit whose TRUE lens sits 20 px beyond the band's cx is solved
-    there and refused as ``lens``."""
+    """The gate inside the arm check: a quiet kit whose TRUE lens sits 20 px beyond the arm check's guarded cx
+    (LENS_BAND + ARM_CHECK_LENS_GUARD) is solved there and refused as ``lens``."""
     kit, rng = _kit(kind)
-    kit.cam.cx = sf.LENS_BAND['cx_px'][1] + 20.0
+    hi = ac.arm_check_lens_band(kind)['cx_px'][1]
+    kit.cam.cx = hi + 20.0
     r = _run(kind, kit, rng)
     assert not r.ok and r.code == 'lens' and r.message_de == t.GATE_LENS_DE
-    assert r.details['p'][ac.I_CX] > sf.LENS_BAND['cx_px'][1]
+    assert r.details['p'][ac.I_CX] > hi
+
+
+@pytest.mark.parametrize('kind', KINDS)
+def test_an_arm_check_accepts_a_solve_inside_its_guard_band(kind):
+    """2.41.14 fix round 2 (D-M3): the arm check accepts a solved lens outside the strict LENS_BAND but inside its
+    guard band — what its own estimation error can do to an in-band camera. Here the TRUE cx sits 10 px beyond the
+    strict band (a camera the production check P6 would have kept out): the arm check passes it, its solved cx beyond
+    LENS_BAND, inside the guarded band."""
+    kit, rng = _kit(kind)
+    kit.cam.cx = sf.LENS_BAND['cx_px'][1] + 10.0
+    r = _run(kind, kit, rng)
+    assert r.ok, r.code
+    cx = r.details['p'][ac.I_CX]
+    assert sf.LENS_BAND['cx_px'][1] < cx <= ac.arm_check_lens_band(kind)['cx_px'][1]
 
 
 @pytest.mark.parametrize('kind,margin', (('v1', 31.37), ('omx', 85.98)))

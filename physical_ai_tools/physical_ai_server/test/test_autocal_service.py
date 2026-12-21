@@ -1003,22 +1003,23 @@ def _pair(x, y, a, b):
 
 @pytest.mark.parametrize('kind', KINDS)
 def test_a_refused_arm_check_logs_the_gate_and_its_number(kind, tmp_path):
-    """2.41.14 (WP-R1): an arm check of a camera whose true focal length is 1350 px (beyond LENS_BAND's 1300) is
-    refused as 'lens', and ONE English line names the failing gate, its reading and its limit; the passing gates
-    are not listed."""
+    """2.41.14 (WP-R1): an arm check of a camera whose true focal length lies 20 px beyond the arm check's guarded
+    band (LENS_BAND + ARM_CHECK_LENS_GUARD, fix round 2) is refused as 'lens', and ONE English line names the failing
+    gate, its reading and its limit; the passing gates are not listed."""
     env = _Env(kind, calib_dir=tmp_path)
     internal = []
     env.svc._log_internal = internal.append
-    env.kit.cam.f = 1350.0
+    lo, hi = AC.arm_check_lens_band(kind)['f_px']
+    env.kit.cam.f = hi + 20.0
     assert env.svc.start('arm_check')[0]
     assert env.play() == 'finished'
     assert env.svc.state()['code'] == 'lens'
     lines = [x for x in internal if x.startswith('arm check refused: ')]
     assert len(lines) == 1, internal
     line = lines[0]
-    assert line.startswith('arm check refused: lens; failed lens_f=') and '(limit 1150..1300)' in line
+    assert line.startswith('arm check refused: lens; failed lens_f=') and f'(limit {lo:g}..{hi:g})' in line
     f = float(line.split('lens_f=', 1)[1].split(' ', 1)[0])
-    assert abs(f - 1350.0) < 5.0, line
+    assert abs(f - (hi + 20.0)) < 10.0, line
     for passing in ('rms=', 'lens_cx=', 'offsets=', 'axis='):
         assert passing not in line, line
 
@@ -1063,7 +1064,8 @@ def test_gate_readings_name_exactly_the_gates_that_failed(kind):
     """Each of ``judge``'s gates passes exactly when every reading ``gate_readings`` gives for it lies in its
     limits: a refusal's failed readings and its failed gates name the same things."""
     kit, rng = S.sample_kit(kind, np.random.default_rng([3, 0]), QUIET), np.random.default_rng([3, 0])
-    kit.cam.f, kit.cam.cy = 1340.0, 590.0
+    band = AC.arm_check_lens_band(kind)                      # beyond the arm check's guarded band (fix round 2)
+    kit.cam.f, kit.cam.cy = band['f_px'][0] - 20.0, band['cy_px'][0] - 10.0   # the low side: every marker in view
     inp = S.arm_check_inputs(kit, rng, QUIET)
     r = AC.run(inp.records, inp.looks, profile_id=PROFILE[kind])
     assert not r.ok and r.code == 'lens'

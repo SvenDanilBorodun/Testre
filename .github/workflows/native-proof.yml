@@ -20,11 +20,30 @@
 # name, the path condition and the timeouts; changing them is an owner decision (OWNER-CI-EDIT).
 # No secret is used; contents: read is all it may do. Each job writes its summary (durations,
 # test counts) as an artifact, kept 7 days: native/ci/README.md says where they are copied.
+#
+# The weekly canary calls this file instead of copying its legs (owner Q8, 2026-12-15, E2E-22):
+# the call's three inputs choose each leg's runner (a leg falls back to its pin; the canary passes
+# GitHub's newest images) and keep the summaries in the job log (skip-upload). A called workflow
+# sees its caller's event, so `changes` runs every leg on the canary's schedule as on a dispatch.
 
 name: native-proof
 
 on:
   workflow_call:
+    inputs:
+      runner-linux:
+        description: The Linux leg's runner; empty is its pin
+        type: string
+        required: false
+      runner-windows:
+        description: The Windows leg's runner; empty is its pin
+        type: string
+        required: false
+      skip-upload:
+        description: Keep the run summaries in the job log, upload no artifact
+        type: boolean
+        required: false
+        default: false
   workflow_dispatch:
   push:
     branches: ["spike/c-**"]
@@ -71,7 +90,8 @@ jobs:
           # reference re-check (EDUBOTICS_REFERENCE_CHECK on the Linux leg).
           windows=false packaging=false differential=false base=""
           case "$EVENT_NAME" in
-            workflow_dispatch)
+            workflow_dispatch|schedule)
+              # schedule: only the weekly canary's call brings it here (this file has no schedule).
               windows=true packaging=true differential=true ;;
             pull_request)
               base="$(git merge-base "$BASE_SHA" "$HEAD_SHA" 2>/dev/null || true)" ;;
@@ -86,7 +106,7 @@ jobs:
               echo "::error::native-proof does not run on '$EVENT_NAME'"
               exit 1 ;;
           esac
-          if [[ "$EVENT_NAME" != workflow_dispatch ]]; then
+          if [[ "$EVENT_NAME" != workflow_dispatch && "$EVENT_NAME" != schedule ]]; then
             if [[ -z "$base" ]]; then
               # No base to diff against (a new branch, a force push): every leg runs.
               echo "::notice::no merge base for $EVENT_NAME on $REF_NAME: every leg runs"
@@ -133,7 +153,7 @@ jobs:
           PY
 
       - name: Upload the run summary
-        if: ${{ always() }}
+        if: ${{ always() && !inputs.skip-upload }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: native-proof-changes
@@ -144,7 +164,7 @@ jobs:
   native-linux:
     name: The native stack on Linux
     needs: changes
-    runs-on: ubuntu-26.04
+    runs-on: ${{ inputs.runner-linux || 'ubuntu-26.04' }}
     # Estimate (spec C, C4-01): about 30 minutes on a 2-vCPU runner; native/ci/README.md holds the
     # measured ones. Within 15 minutes of this bound is a finding for the owner.
     timeout-minutes: 60
@@ -245,7 +265,7 @@ jobs:
           PY
 
       - name: Upload the run summary
-        if: ${{ always() }}
+        if: ${{ always() && !inputs.skip-upload }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: native-proof-linux
@@ -257,7 +277,7 @@ jobs:
     name: The native stack on Windows as a standard user
     needs: changes
     if: ${{ needs.changes.outputs.windows == 'true' }}
-    runs-on: windows-2025
+    runs-on: ${{ inputs.runner-windows || 'windows-2025' }}
     # At least each step's own bound, so a step's bound always fires first and the summary is still
     # uploaded (owner rule 2026-12-13: every bound >= 2x its measured worst case): checkout to prepare
     # 16 s and the stage 127 s at 2x (the worst of runs 49098577330, 49104414649, 49115332483), the
@@ -368,7 +388,7 @@ jobs:
           Write-Host $json
 
       - name: Upload the run summary
-        if: ${{ always() }}
+        if: ${{ always() && !inputs.skip-upload }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: native-proof-windows

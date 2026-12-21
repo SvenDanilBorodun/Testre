@@ -11,14 +11,16 @@ the owner's, OWNER-CI-EDIT). This module pins (acceptance 6):
 
 * ci.yml gained exactly one job, ``native-proof``, and it only calls this file;
 * the triggers are exactly ``workflow_call``, ``workflow_dispatch`` and a push to ``spike/c-**``;
-  ``permissions: {contents: read}``; no secret; no ``${{`` inside a ``run:``;
+  ``permissions: {contents: read}``; no secret; no ``${{`` inside a ``run:``; the call takes exactly
+  the weekly canary's three inputs (owner Q8, 2026-12-15, E2E-22): each leg's runner, falling back to
+  its pin, and ``skip-upload``, which keeps the run summaries in the job log;
 * every ``uses:`` is pinned to the SHA the repository already pins; every checkout drops its
   credentials;
 * the three jobs ``changes``, ``native-linux`` and ``native-windows``, each with its pinned step
   names and timeout; the Linux leg has no condition, the Windows leg exactly R13's;
 * the ``changes`` job's script, RUN against a real git history: the Windows leg runs for
   ``native/**`` and ``physical_ai_tools/physical_ai_server/**`` and nothing else, always on a
-  dispatch and on a spike push; an unknown base runs every leg;
+  dispatch, on the canary's schedule and on a spike push; an unknown base runs every leg;
 * both legs install the two locks and nothing else and run the two test roots; the Windows leg
   runs them as a standard user through ``native/ci/run_proof_as_standard_user.ps1``, whose
   credentials never reach an output, a file or a command line;
@@ -167,7 +169,11 @@ class TheTriggersAndPermissions(unittest.TestCase):
     def test_the_triggers_are_exactly_call_dispatch_and_spike_pushes(self):
         on = _on(self.doc)
         self.assertEqual(set(on), {"workflow_call", "workflow_dispatch", "push"})
-        self.assertIsNone(on["workflow_call"], "no inputs, no secrets")
+        self.assertEqual(set(on["workflow_call"]), {"inputs"}, "the canary's inputs, no secrets")
+        self.assertEqual({name: (spec["type"], spec["required"], spec.get("default"))
+                          for name, spec in on["workflow_call"]["inputs"].items()},
+                         {"runner-linux": ("string", False, None), "runner-windows": ("string", False, None),
+                          "skip-upload": ("boolean", False, False)})
         self.assertIsNone(on["workflow_dispatch"], "no input: one base since OQ-C1")
         self.assertEqual(on["push"], {"branches": ["spike/c-**"]})
 
@@ -205,7 +211,9 @@ class EveryActionIsTheRepositorysPin(unittest.TestCase):
             upload = _steps(job)[UPLOAD]
             with self.subTest(job=job_id):
                 self.assertTrue(upload["uses"].startswith("actions/upload-artifact@"))
-                self.assertEqual(upload["if"], "${{ always() }}")
+                # Uploaded unless a caller asks for the job log only (the canary); a push or a dispatch
+                # has no input, and `!` of the missing value is true.
+                self.assertEqual(upload["if"], "${{ always() && !inputs.skip-upload }}")
                 self.assertEqual(upload["with"]["retention-days"], 7)
                 self.assertEqual(upload["with"]["name"], {"changes": "native-proof-changes",
                                                           "native-linux": "native-proof-linux",
@@ -231,9 +239,11 @@ class ExactlyThreeJobs(unittest.TestCase):
                 self.assertEqual(self.jobs[job_id]["timeout-minutes"], TIMEOUTS[job_id])
 
     def test_the_runners(self):
+        # Each leg on its pin unless a caller passes a runner (the canary: the moving counterpart);
+        # the job that decides the legs always on its pin.
         self.assertEqual({j: self.jobs[j]["runs-on"] for j in JOBS},
-                         {"changes": "ubuntu-26.04", "native-linux": "ubuntu-26.04",
-                          "native-windows": "windows-2025"})
+                         {"changes": "ubuntu-26.04", "native-linux": "${{ inputs.runner-linux || 'ubuntu-26.04' }}",
+                          "native-windows": "${{ inputs.runner-windows || 'windows-2025' }}"})
 
     def test_the_linux_leg_has_no_condition_and_the_windows_leg_r13s(self):
         self.assertNotIn("if", self.jobs["changes"])
@@ -360,10 +370,13 @@ class TheChangesJobDecidesByTheMergeBase(unittest.TestCase):
         head = self._commit({"native/z.py": "1\n"}, parent=self.base)
         self.assertEqual(self._decide("push", head, before=self.base)["windows"], "true")
 
-    def test_dispatch_and_spike_pushes_always_run_windows(self):
+    def test_dispatch_the_canarys_schedule_and_spike_pushes_always_run_windows(self):
         head = self._commit({"docs/z.md": "1\n"}, parent=self.base)
-        self.assertEqual(self._decide("workflow_dispatch", head),
-                         {"windows": "true", "packaging": "true", "differential": "true"})
+        # A called workflow sees its caller's event: the weekly canary's schedule runs every leg like a dispatch.
+        for event in ("workflow_dispatch", "schedule"):
+            with self.subTest(event=event):
+                self.assertEqual(self._decide(event, head),
+                                 {"windows": "true", "packaging": "true", "differential": "true"})
         spike = self._decide("push", head, before="0" * 40, ref="spike/c-c401-20261212-1")
         self.assertEqual(spike, {"windows": "true", "packaging": "false", "differential": "false"})
 

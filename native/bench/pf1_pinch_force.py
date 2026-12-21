@@ -12,8 +12,10 @@ program leg to the point's start pose, the gap open. There the pressing servo's 
 that agree) and the press levels follow (``press_levels``): ``--levels`` (3) values of its RAM ``Torque_Limit``
 (register 48, 0.1 % of the motor's duty, the vendor's „Torque limit": the servo outputs no more), spread over the
 room between twice the largest load the joint holds over the close and ``LEVEL_TOP_FRACTION`` of its overload
-threshold, which lies under RG-H1's stop line. The operator fixes a digital force gauge in the gap (``Point.setup``),
-types the lever and the head's area; then for every level, ``--repeats`` (1) times:
+threshold, which lies under RG-H1's stop line, and under the load that draws ``CURRENT_FRACTION`` of its trip. The
+operator fixes a digital force gauge in the gap (``Point.setup``), types the lever and the head's area; then for every
+level, the top one first, ``--repeats`` (1) times (the first close's free travel measures the load the joint needs to
+turn, and the other levels are spread again above twice it):
 
 - the level written into the pressing servo's ``Torque_Limit`` and read back;
 - the close: the gap closes slowly along the server's quintic (peak ``CLOSE_PEAK_RAD_S``) with the driver's own goal
@@ -25,17 +27,20 @@ types the lever and the head's area; then for every level, ``--repeats`` (1) tim
   current at ``CURRENT_FRACTION`` of the trip, the stall (its goal ``STALL_LEAD_RAD`` further ahead of it than when the
   close began: the wind-up bound), the limit, the time limit, or ``UNREAD_LIMIT`` readings of it missed in a row;
 - the hold: ``HOLD_S`` with no goal written, read every period;
-- the release: a program leg back to the start pose at the level; then the servo's ``Torque_Limit`` restored to its
-  ``Max_Torque_Limit`` and read back, and the gauge's peak typed in newtons.
+- the let-off (``let_off``): the pressing servo's goal set where it stands, read back, and the joint found still
+  resting there ``LET_OFF_S`` later; only then its ``Torque_Limit`` back to its ``Max_Torque_Limit``, read back (``restore_torque_limit``), so the
+  higher limit never presses harder;
+- the release: a program leg back to the start pose, begun at the goals the servos hold, the pressing joint found
+  resting at the start; then the gauge's peak typed in newtons.
 
 The stop rules are RG-H1's (``rg_h1_hold_home.stop_rule_crossings``) and any status bit, on every reading of the
 close and the hold: a current above 90 % of the trip, a load above 90 % of the servo's overload threshold, above
 60 °C, a voltage below 10.8 V, a flag, Torque_Enable other than 1, no reading of a servo for a second, the driver's
-bus-fault latch. On one the push stops where it is, the terminal beeps the warning in capitals, and nothing moves or
-is switched off any more: the operator's 12 V switch ends it (owner OQ-FV-1). The one write after it is the pressing
-servo's own, on the way out: its goal set where it stands (the driver's hold-still block: the press lets off) and its
-``Torque_Limit`` restored (``restore_torque_limit``) — on every way out, as after every release; a servo that cannot
-be written is left to the 12 V power cycle, which reloads ``Torque_Limit`` from the EEPROM.
+bus-fault latch. On one the push stops where it is, the terminal beeps the warning in capitals with the point's
+support, and nothing is written or switched off any more, the low ``Torque_Limit`` included, which the end names: the
+operator's 12 V switch ends it, and the power cycle reloads the limit from the EEPROM (owner OQ-FV-1). Every other way
+out lets the press off and restores the limit as the release does; a servo that cannot be written is left to the same
+power cycle, said in capitals.
 
 The session ends as RG-H1's does (``rg_h1_hold_home.ArmState``; owner Q3): by where the arm is, never by what ended
 it. It keeps every torque-off to itself; after the last close the operator takes the gauge out of the way and the
@@ -45,7 +50,8 @@ said in capitals with the point's own support. The record is written before any 
 
 No bar: the record carries per close the level, the press the servo measured, gravity's torque at contact, the peak,
 the lever, the area, the traces, the stall evidence and the thresholds, and a straight-line fit of the force against
-the press over the levels, extrapolated to ``Max_Torque_Limit``; the owner sets the reference (ISO/TS 15066 Annex A's
+the press over the levels, extrapolated to ``Max_Torque_Limit`` and to the trip current with its prediction error, and
+flagged when the presses span less than ``FIT_SPREAD_MIN``; the owner sets the reference (ISO/TS 15066 Annex A's
 quasi-static hand and finger limits are an adult's).
 
     python native/bench/pf1_pinch_force.py --bench --port COM7 --point claw --arm-serial V1-0001 --gauge "…"
@@ -91,12 +97,14 @@ LEVEL_FLOOR_FRACTION = 0.1
 STALL_TORQUE_NM = {2: 4.9, 3: 4.9, 4: 2.94}
 # Gravity at the start too small to take the servo's per mille per N·m from (its load there is mostly friction).
 CAD_FLOOR_NM = 0.05
-# The second layer under the level: the push stops at this share of the servo's over-current trip (the stop rule is at
-# 90 %), which keeps it under the trip's own protection whatever current a level draws. The levels themselves stay at
-# or under the load that draws it, by the current per per mille the servo shows holding its load at the start (where
-# that load is at least RATIO_FLOOR_FRACTION of its overload threshold): on the STS3250 the 2.0 A trip, not the
-# Max_Torque_Limit, can bound what a joint sustains.
-CURRENT_FRACTION = 0.6
+# The second layer under the level: the push stops at this share of the servo's over-current trip, the load's own
+# LEVEL_TOP_FRACTION (the stop rule is at 90 %), which keeps it under the trip's own protection whatever current a level
+# draws. The levels themselves stay at or under the load that draws it, by the current per per mille the servo shows
+# holding its load at the start (where that load is at least RATIO_FLOOR_FRACTION of its overload threshold): on the
+# STS3250 the 2.0 A trip, not the Max_Torque_Limit, bounds what a joint sustains (at its stall current's 4.2 mA per
+# mille, about 480 per mille). At 4.2 mA per mille the elbow's levels are 303/343/383 and the shoulder's 270/326/383
+# (test_native_bench_pf1.py); at the 60 % before them neither point had room for one.
+CURRENT_FRACTION = 0.8
 RATIO_FLOOR_FRACTION = 0.05
 # A contact that lasts beyond this is quasi-static, a clamping (ISO/TS 15066's split, as Kirschner et al. 2022 quote
 # it); the press is held, with no goal written, six times as long: at least twice it (the owner's rule for every
@@ -124,6 +132,19 @@ STALL_EVIDENCE_S = 0.5
 CONTACT_LEAD_RAD = bench_arm.START_AGREE_TICKS * 2.0 * math.pi / 4096
 # Two readings of a servo at rest agree when their loads lie within this share of its overload threshold.
 LOAD_AGREE_FRACTION = 0.05
+# A joint at rest lies within its readings' jitter (bench_arm.START_AGREE_TICKS) and the error its position loop needs
+# to hold the arm's weight, which it showed at the start pose (its steady reading against the goal the glide there
+# left); the let-off and the release find it within this many times both (the owner's rule for every bound).
+REST_TOLERANCE_FACTOR = 2
+# The let-off's wait before the joint is judged at rest at its hold-still goal: a position loop settles a few ticks in
+# tens of milliseconds, while a joint something pushes off its goal moves 100 ticks in this time at the hold-still
+# block's seed speed (200 steps/s), far past any rest tolerance (no bench measurement yet: B9).
+LET_OFF_S = 0.5
+# The servo's minimum starting torque (EEPROM, 0.1 %; the vendor's memory table), read and recorded.
+REG_MIN_STARTING_TORQUE = 24
+# A fit whose presses span less than this ratio multiplies the gauge's noise in its extrapolation to Max_Torque_Limit
+# (a 7 % span amplified it about 16 times): it is flagged, never refused.
+FIT_SPREAD_MIN = 1.3
 # Every status bit is a stop rule: those RG-H1 names (rg.FLAGS) and any other.
 _NAMED_FLAG_BITS = sum(rg.FLAGS)
 PRESS_HEADER = ["close", "phase", "t_s", "sid", "ok", "goal_tick", "position_tick", "load_permille", "current_ma",
@@ -155,7 +176,8 @@ _HANDS = (" Bring the stand in from the side and keep your fingers out from betw
 # - elbow: the upper arm upright, the forearm level, the claw tilted back (joint 4 1.0, which keeps it off the table);
 #   the forearm swings down in front of the upper arm to 0.8, 44° below level, every link box 43.7 mm above the table;
 # - shoulder: the upper arm upright, the forearm raised (2.6) and the claw tilted back (1.5, which keeps the tower
-#   check clear); it leans forward toward the base to 2.0, where the upper arm's box stays 13.6 mm off the base's.
+#   check clear); it leans forward toward the base to 1.8 (13° from upright), where the upper arm's box stays 20.9 mm
+#   off the base's and gravity, 0.66 N·m by the CAD masses, leaves room for levels under the STS3250's trip.
 # Gravity helps every close (test_native_bench_pf1.py holds them to it), so a press never has to lift the arm.
 POINTS = {point.name: point for point in (
     Point("claw", 6, -1, bench_arm.HOME_ARM_RAD + (bench_arm.CLAW_OPEN_RAD,), bench_arm.CLAW_CLOSED_RAD,
@@ -169,7 +191,7 @@ POINTS = {point.name: point for point in (
           "under the forearm, its flat head pointing up about 10 mm below the forearm's underside, as near the elbow "
           "as it fits, its axis vertical. The forearm swings down onto it." + _HANDS,
           "Hold the forearm from above near the wrist, never between the forearm and the gauge"),
-    Point("shoulder", 2, 1, (0.0, 1.5708, 2.6, 1.5, 0.0, bench_arm.CLAW_OPEN_RAD), 2.0,
+    Point("shoulder", 2, 1, (0.0, 1.5708, 2.6, 1.5, 0.0, bench_arm.CLAW_OPEN_RAD), 1.8,
           "Shoulder: the upper arm stands upright, the forearm raised. Fix the gauge " + _FIXED + ", in front of the "
           "upper arm, its flat head pointing back at the upper arm's front face about 10 mm from it, above the "
           "shoulder axis, its axis level. The upper arm leans forward onto it." + _HANDS,
@@ -187,6 +209,11 @@ STOPPED_PEAK_PROMPT = ("After the stop rule: {support}, and switch the 12 V off 
                        "newtons (Enter: no reading) ")
 HOME_PROMPT = ("Done: take the gauge and its holder out of the arm's way, hands clear, then press Enter: the arm "
                "glides back to HOME ")
+# RG-H1's warning says "a hand under the forearm" and that it keeps recording; at the elbow that hand is in the gap.
+STOP_WARNING = ("\a!!! STOP RULE CROSSED: {crossed}. SWITCH THE 12 V OFF NOW. {support}. The script writes, moves and "
+                "switches off nothing any more. !!!")
+ABOVE_LIMIT = ("SERVO {sid} READS A LOAD OF {load} PER MILLE, ABOVE ITS TORQUE LIMIT OF {limit}: the limit may not cap "
+               "its output. The record counts every such reading; the stop rules still watch it.")
 # The end's own words, with the point's support (RG-H1's say "a hand under the forearm", which at the elbow is the
 # gauge's gap).
 LEFT_AWAY = ("THE ARM STAYS ENERGISED AWAY FROM HOME: this script does not switch the torque off here, where the arm "
@@ -197,8 +224,10 @@ STOPPED_LEFT = ("THE ARM STAYS ENERGISED AFTER A STOP RULE: the script moves not
                 "torque off. {support}, and switch the arm's 12 V supply off.")
 RESET_LEFT = ("A SERVO RESET ({reset}): the script sends nothing more to the arm. {support}, and switch its 12 V "
               "supply off; it is energised again only by a new run, through the driver's torque-on.")
-LIMIT_LEFT = ("SERVO {sid}'S TORQUE LIMIT IS STILL {value} PER MILLE: it did not answer. Switching the 12 V off and on "
-              "restores it (the servo reloads it from its EEPROM at power-up).")
+LIMIT_LEFT = ("SERVO {sid}'S TORQUE LIMIT IS STILL {value} PER MILLE: nothing is written after a stop rule. The 12 V "
+              "power cycle restores it (the servo reloads it from its EEPROM at power-up).")
+LIMIT_UNKNOWN = ("SERVO {sid}'S TORQUE LIMIT MAY STILL BE {value} PER MILLE: {why}. Switching the 12 V off and on "
+                 "restores it (the servo reloads it from its EEPROM at power-up).")
 LEFT_PROMPT = ("The arm is still energised: {support}, switch its 12 V supply off, then lay it down forward on the "
                "table, clear of the tower and the gauge, and press Enter ")
 
@@ -324,26 +353,57 @@ def write_torque_limit(arm, sid, value):
     return fb.from_le16(data[0], data[1])
 
 
-def restore_torque_limit(arm, sid, max_torque, pressing):
-    """Servo ``sid``'s ``Torque_Limit`` back to its ``max_torque``, read back (the value read), or None — not written —
-    when it does not read ``Torque_Enable`` 1 (a servo that reset reloaded it at power-up; a silent one cannot be
-    written). ``pressing``: its goal may still lead into the gauge, so its goal is set first where it stands (the
-    driver's hold-still block, ``_seed_goal_from_present_locked``'s: Goal = Present at the seed speed), so the higher
-    limit never presses harder; nothing moves."""
-    fb, d = arm.fb, arm.driver
+def restore_torque_limit(arm, sid, max_torque):
+    """Servo ``sid``'s ``Torque_Limit`` back to its ``max_torque``, read back (``write_torque_limit``: the value read),
+    or None — not written — when it does not read ``Torque_Enable`` 1 (a servo that reset reloaded it at power-up; a
+    silent one cannot be written). Only after ``let_off`` while a goal may lead into the gauge."""
     h = arm.feedback(sid)
     if not h.ok or h.torque_enable != 1:
         return None
+    return write_torque_limit(arm, sid, max_torque)
+
+
+def rest_tolerance(sag_ticks):
+    """How far from its goal (ticks) a resting joint is found, for one whose loop held it ``sag_ticks`` off its goal at
+    the start pose (``REST_TOLERANCE_FACTOR``)."""
+    return REST_TOLERANCE_FACTOR * (bench_arm.START_AGREE_TICKS + sag_ticks)
+
+
+def let_off(arm, sid, overload, tolerance):
+    """The press let off where the pressing joint stands, so a higher ``Torque_Limit`` never presses harder: its goal
+    set to a steady reading (``steady_feedback``) by the driver's hold-still block
+    (``_seed_goal_from_present_locked``'s: Goal = Present at the seed speed), read back, and after ``LET_OFF_S`` of the
+    read loop the joint found resting within ``tolerance`` ticks of it (judged at once, it has not had the time to
+    move). The goal tick, or None: nothing more is written (no steady reading, a servo not reading ``Torque_Enable``
+    1, no answer, a goal that does not read back, a joint that does not rest there)."""
+    fb, d = arm.fb, arm.driver
+    h = steady_feedback(arm, sid, overload)
+    if h is None or h.torque_enable != 1:
+        return None
     try:
         with arm.node._bus_lock:
-            if pressing:
-                arm.bus.write(sid, fb.REG_ACCELERATION, bytes([d["WRITE_ACCELERATION"]]) + fb.le16(h.position_raw)
-                              + fb.le16(0) + fb.le16(d["SEED_SPEED_STEPS"]))
-            arm.bus.write(sid, fb.REG_TORQUE_LIMIT, fb.le16(max_torque))
-            _error, data = arm.bus.read(sid, fb.REG_TORQUE_LIMIT, 2)
+            arm.bus.write(sid, fb.REG_ACCELERATION, bytes([d["WRITE_ACCELERATION"]]) + fb.le16(h.position_raw)
+                          + fb.le16(0) + fb.le16(d["SEED_SPEED_STEPS"]))
     except (fb.FeetechBusError, OSError):
         return None
-    return fb.from_le16(data[0], data[1])
+    if held_goal_tick(arm, sid) != h.position_raw:
+        return None
+    arm.hold(LET_OFF_S)
+    rest = steady_feedback(arm, sid, overload)
+    if rest is None or abs(rest.position_raw - h.position_raw) > tolerance:
+        return None
+    return h.position_raw
+
+
+def min_starting_torque(arm, sid):
+    """Servo ``sid``'s minimum starting torque (register 24, per mille), or None when it does not answer."""
+    fb = arm.fb
+    try:
+        with arm.node._bus_lock:
+            _error, data = arm.bus.read(sid, REG_MIN_STARTING_TORQUE, 1)
+    except (fb.FeetechBusError, OSError):
+        return None
+    return data[0]
 
 
 def fit_line(points):
@@ -420,13 +480,15 @@ class _StopRule(Exception):
 
 
 class Press:
-    """One close at ``level`` on ``point``: the level written (``run``), the close, the hold, and their readings.
-    ``tick`` runs every loop period of the close and the hold, after the driver's read and before its goal write, so
-    whatever it decides holds that period's goal back."""
+    """One close at ``level`` on ``point``: the level written (``run``), the close, the hold, and their readings; then
+    the limit back (``release_limit``). ``tick`` runs every loop period of the close and the hold, after the driver's
+    read and before its goal write, so whatever it decides holds that period's goal back. ``tolerance``: the ticks a
+    resting joint is found within (``rest_tolerance``)."""
 
-    def __init__(self, arm, state, live, point, protection, close, level):
+    def __init__(self, arm, state, live, point, protection, close, level, tolerance):
         d = arm.driver
         self.arm, self.state, self.live, self.point, self.close, self.level = arm, state, live, point, close, level
+        self.tolerance = tolerance
         self.index = point.joint - 1
         self.sid, self.sign = d["SERVO_IDS"][self.index], d["JOINT_SIGNS"][self.index]
         self.others = [sid for sid in d["SERVO_IDS"] if sid != self.sid]
@@ -440,8 +502,9 @@ class Press:
         self.trace = []              # (t_s, position rad, goal rad) of each reading the push was judged by
         self.last_fresh = {sid: 0.0 for sid in rg.HEALTH_SERVOS}
         self.base = self.lead0 = self.last = self.contact = self.goal_held_tick = self.refused = None
-        self.limit_set = self.restored = self.gauge_text = None
-        self.missed, self.last_line = 0, -1
+        self.limit_set = self.restored = self.gauge_text = self.let_off_tick = None
+        self.limit_written = self.pressing = False      # a level write was sent; its goal may lead into the gauge
+        self.missed, self.last_line, self.above_limit = 0, -1, 0
         self.ended_by, self.released = None, False
 
     # ── the close and the hold ──────────────────────────────────────────────
@@ -459,6 +522,7 @@ class Press:
         if self.base is None:
             self.ended_by = "unsteady"
             return
+        self.limit_written = True
         self.limit_set = write_torque_limit(arm, self.sid, self.level)
         if self.limit_set != self.level:
             self.ended_by = "limit_not_set"
@@ -466,6 +530,7 @@ class Press:
         duration = close_duration(self.point)
         self.time_limit_s = CLOSE_TIME_FACTOR * (duration + 1.0)
         self.t0 = arm.time.monotonic()
+        self.pressing = True
         try:
             glide = arm.glide_to(close_target(self.point), duration, on_tick=self.tick, from_held=True)
         except _PushEnds as end:
@@ -528,6 +593,10 @@ class Press:
             crossings.append((0, "bus_fault", 1, "the driver's bus-fault latch is up (its reads failed for a second)"))
         if crossings:
             self._stop(t, crossings)
+        if mine.ok and abs(mine.load_raw) > self.limit_set:
+            self.above_limit += 1
+            if self.above_limit == 1:
+                self.live.put(ABOVE_LIMIT.format(sid=self.sid, load=abs(mine.load_raw), limit=self.limit_set))
         q = None if not mine.ok else d["tick_to_rad"](mine.position_raw, self.sign)
         lead = None if q is None or goal is None else self.point.direction * (d["tick_to_rad"](goal, self.sign) - q)
         second = int(round(t, 6) // rg.LIVE_LINE_PERIOD_S)
@@ -549,7 +618,8 @@ class Press:
             if rule == "torque_off" and self.state.reset is None:
                 self.state.reset = text
         self.stop_rows += [[self.close, round(t, 3), sid, rule, value] for sid, rule, value, _text in unique]
-        self.live.put(rg.STOP_WARNING.format("; ".join(text for *_rest, text in unique)))
+        self.live.put(STOP_WARNING.format(crossed="; ".join(text for *_rest, text in unique),
+                                          support=self.point.support))
         if self.phase == "close":
             self.ended_by = "stop_rule"
         raise _StopRule(unique[0][3])
@@ -579,6 +649,27 @@ class Press:
             raise _PushEnds("stall")
         if t >= self.time_limit_s:
             raise _PushEnds("time")
+
+    def release_limit(self):
+        """The limit back to Max_Torque_Limit (``restore_torque_limit``), the press let off first while it may still
+        be on (``let_off``): None, or why the limit may still be the level (nothing more is written then)."""
+        if self.pressing:
+            self.let_off_tick = let_off(self.arm, self.sid, self.overload[self.sid], self.tolerance)
+            if self.let_off_tick is None:
+                return (f"the press was not let off (no steady reading of servo {self.sid} with its torque on, a goal "
+                        f"that did not read back, or a joint not resting within {self.tolerance} ticks of it)")
+            self.pressing = False
+        self.restored = restore_torque_limit(self.arm, self.sid, self.max_torque)
+        if self.restored != self.max_torque:
+            return f"servo {self.sid} read back {self.restored}, not {self.max_torque} (or its torque was not on)"
+        return None
+
+    def free_close_permille(self):
+        """The load the joint needs to turn: the median size of its load over the close before contact (all of it
+        without one), or None."""
+        until = math.inf if self.contact is None else self.contact[0]
+        free = [abs(r[7]) for r in self.rows if r[3] == self.sid and r[4] and r[1] == "close" and r[2] < until]
+        return statistics.median(free) if free else None
 
     def _line(self, t, h, q, lead):
         ahead = "?" if lead is None else f"{1000 * lead:+.1f} mrad"
@@ -634,6 +725,7 @@ class Press:
                 "load_share_of_max_torque": None if press is None else round(press / self.max_torque, 3),
                 "gravity_closing_nm_cad": None if self.contact is None else self.gravity_closing_nm(self.contact[2]),
                 "torque_limit": {"set": self.level, "read_back": self.limit_set, "restored": self.restored},
+                "load_above_limit_samples": self.above_limit, "let_off_tick": self.let_off_tick,
                 "released": self.released, "gauge_text": self.gauge_text, "gauge_n": gauge,
                 "torque_nm": None if gauge is None or lever_mm is None else round(gauge * lever_mm / 1000.0, 4),
                 "pressure_n_per_cm2": None if gauge is None or not area_mm2 else round(gauge / (area_mm2 / 100.0), 2)}
@@ -654,21 +746,48 @@ class Press:
                 "goal_advance_rad": round(self.point.direction * (g_end - g_from), 4)}
 
 
-def _fit(closes, max_torque, lever_mm):
+def _fit(closes, max_torque, lever_mm, trip_ma, ma_per_permille):
     """The force typed against the press the servo measured, over every close with both (``fit_line``), extrapolated
-    to ``max_torque``; None with a note when fewer than two levels have a reading — never a scale from one point."""
+    to ``max_torque`` with its prediction's standard error (from three points on) and to the load that draws the
+    servo's ``trip_ma`` at ``ma_per_permille``; flagged when the presses span less than ``FIT_SPREAD_MIN``. None with a
+    note when fewer than two levels have a reading — never a scale from one point."""
     points = [(c["press_permille"], c["gauge_n"]) for c in closes
               if c["press_permille"] is not None and c["gauge_n"] is not None]
     line = fit_line(points)
     if line is None:
         return None, "a fit needs at least two levels with a press and a reading"
     slope, intercept, residuals = line
+    xs = [x for x, _y in points]
+    n, mean = len(xs), sum(xs) / len(xs)
     at_max = intercept + slope * max_torque
+    se = None
+    if n > 2:
+        spread_sq = sum((x - mean) ** 2 for x in xs)
+        se = math.sqrt(sum(r * r for r in residuals) / (n - 2) * (1 + 1 / n + (max_torque - mean) ** 2 / spread_sq))
+    spread = max(xs) / min(xs) if min(xs) > 0 else None
+    spread_ok = spread is not None and spread >= FIT_SPREAD_MIN
+    at_trip = None if not ma_per_permille else trip_ma / ma_per_permille
     return {"points": [[x, y] for x, y in points], "slope_n_per_permille": round(slope, 6),
             "intercept_n": round(intercept, 4), "residuals_n": [round(r, 4) for r in residuals],
             "at_max_torque_limit_n": round(at_max, 3), "max_torque_limit": max_torque,
+            "at_max_torque_limit_se_n": None if se is None else round(se, 3),
             "at_max_torque_limit_nm": None if lever_mm is None else round(at_max * lever_mm / 1000.0, 4),
-            "extrapolated_from_permille": [min(x for x, _y in points), max(x for x, _y in points)]}, None
+            "extrapolated_from_permille": [min(xs), max(xs)],
+            "spread": None if spread is None else round(spread, 3), "spread_ok": spread_ok,
+            "ma_per_permille": ma_per_permille, "trip_ma": round(trip_ma, 1),
+            "at_trip_current_permille": None if at_trip is None else round(at_trip, 1),
+            "at_trip_current_n": None if at_trip is None else round(intercept + slope * at_trip, 3),
+            "note": None if spread_ok else (
+                f"the presses span {'no' if spread is None else f'{spread:.2f} times'}, under {FIT_SPREAD_MIN:g} "
+                "times: the extrapolation multiplies the gauge's noise")}, None
+
+
+def hold_ma_per_permille(presses, sid, overload):
+    """The current per per mille of load servo ``sid`` showed over every hold (the median, of the readings whose load
+    is at least ``RATIO_FLOOR_FRACTION`` of its ``overload`` threshold), or None."""
+    ratios = [abs(r[8]) / abs(r[7]) for press in presses for r in press.rows
+              if r[3] == sid and r[4] and r[1] == "hold" and abs(r[7]) >= RATIO_FLOOR_FRACTION * overload]
+    return round(statistics.median(ratios), 4) if ratios else None
 
 
 def _stop_rules_record(arm):
@@ -682,8 +801,9 @@ def _parameters(arm, args, point):
     return {"point": point.name, "joint": point.joint, "direction": point.direction, "start_rad": list(point.start),
             "limit_rad": point.limit, "levels": args.levels, "repeats": args.repeats, "hold_s": HOLD_S,
             "level_top_fraction": LEVEL_TOP_FRACTION, "hold_load_factor": HOLD_LOAD_FACTOR,
-            "level_floor_fraction": LEVEL_FLOOR_FRACTION,
+            "level_floor_fraction": LEVEL_FLOOR_FRACTION, "current_fraction": CURRENT_FRACTION,
             "current_line_ma": {str(sid): current_line(ma) for sid, ma in rg.stop_currents_ma().items()},
+            "rest_tolerance_factor": REST_TOLERANCE_FACTOR, "let_off_s": LET_OFF_S, "fit_spread_min": FIT_SPREAD_MIN,
             "close_peak_rad_s": CLOSE_PEAK_RAD_S, "close_duration_s": round(close_duration(point), 3),
             "close_time_factor": CLOSE_TIME_FACTOR, "stall_lead_rad": STALL_LEAD_RAD, "unread_limit": UNREAD_LIMIT,
             "contact_lead_rad": round(CONTACT_LEAD_RAD, 6), "stop_rules": _stop_rules_record(arm), "gauge": args.gauge,
@@ -695,11 +815,11 @@ def _plan(arm, point, args):
     rule = "=" * 100
     lines = [rule, f"PF-1 at the {point.name}: joint {point.joint} closes the gap, from {point.start[point.joint - 1]} "
              f"rad toward {point.limit} rad at most (start pose {point.start}).",
-             f"{args.levels} levels of the servo's torque limit, each {args.repeats} time(s): from twice what the "
-             f"joint holds to {100 * LEVEL_TOP_FRACTION:.0f} % of its overload threshold and its current line (read at "
-             f"the start pose). Each close takes up to {close_duration(point):.0f} s (peak {CLOSE_PEAK_RAD_S} rad/s), "
-             f"presses until the servo gives all its limit lets it, holds {HOLD_S:g} s, backs off; the limit is then "
-             "restored."]
+             f"{args.levels} levels of the servo's torque limit, each {args.repeats} time(s), the top one first: "
+             f"from twice what the joint holds to {100 * LEVEL_TOP_FRACTION:.0f} % of its overload threshold and its "
+             f"current line (read at the start pose). Each close takes up to {close_duration(point):.0f} s (peak "
+             f"{CLOSE_PEAK_RAD_S} rad/s), presses until the servo gives all its limit lets it, holds {HOLD_S:g} s, "
+             "lets the press off where the joint stands, restores the limit, backs off."]
     if 2 <= point.joint <= 4:
         lines.append(f"Gravity on joint {point.joint} by the CAD weight calculation, at most "
                      f"{cad_peak_nm(arm, point):.2f} N·m over the close; it helps the close.")
@@ -716,6 +836,7 @@ def run(arm, args, started_at, ask=input, script=__file__, out=None):
     where the arm is (``rg_h1_hold_home.ArmState``). ``out``: the stream of the session's lines (default stdout)."""
     arm.leave_energised()
     point = POINTS[args.point]
+    arm.support = point.support
     refusal = point_refusal(arm, point)
     if refusal is not None:
         raise SystemExit(f"--point {point.name}: {refusal}. Nothing was sent to the arm.")
@@ -750,6 +871,8 @@ def _session(arm, args, started_at, script, ask, live, state, probe, protection,
     d = arm.driver
     sid = d["SERVO_IDS"][point.joint - 1]
     max_torque = protection[sid]["max_torque_limit"]
+    overload = rg.overload_permille(protection[sid])
+    start_tick = d["rad_to_command_tick"](point.start[point.joint - 1], d["JOINT_SIGNS"][point.joint - 1])
     support = point.support
 
     def asked(prompt):
@@ -773,19 +896,24 @@ def _session(arm, args, started_at, script, ask, live, state, probe, protection,
                 live.put(glide.message)
         levels = []
         if refused is None and state.reset is None:
-            base = steady_feedback(arm, sid, rg.overload_permille(protection[sid]))
+            base = steady_feedback(arm, sid, overload)
             if base is None:
                 refused = f"no steady reading of servo {sid} at the start pose"
             else:
                 holding = holding_permille(arm, point, base.load_raw)
-                ratio = current_per_permille(base, rg.overload_permille(protection[sid]))
+                ratio = current_per_permille(base, overload)
                 current_top = None if ratio is None else current_line(rg.stop_currents_ma()[sid]) / ratio
                 levels = press_levels(protection[sid], holding, args.levels, current_top)
+                sag = abs(base.position_raw - start_tick)
+                tolerance = rest_tolerance(sag)
                 summary["holding"] = {"load_at_start_permille": base.load_raw, "current_ma_at_start": base.current_ma,
                                       "ma_per_permille": None if ratio is None else round(ratio, 4),
                                       "cad_peak_nm": round(cad_peak_nm(arm, point), 4),
                                       "holding_permille": round(holding, 1),
-                                      "current_top_permille": None if current_top is None else round(current_top, 1)}
+                                      "current_top_permille": None if current_top is None else round(current_top, 1),
+                                      "start_tick": start_tick, "start_sag_ticks": sag,
+                                      "rest_tolerance_ticks": tolerance}
+                summary["min_starting_torque_permille"] = min_starting_torque(arm, sid)
                 summary["levels_permille"] = levels
                 if not levels:
                     refused = (f"no level fits between twice what joint {point.joint} holds ({holding:.0f} per mille) "
@@ -802,10 +930,14 @@ def _session(arm, args, started_at, script, ask, live, state, probe, protection,
             asked(point.setup + SETUP_END)
             lever_text = asked(LEVER_PROMPT).strip()
             area_text = asked(AREA_PROMPT).strip()
-            plan = [level for level in levels for _repeat in range(args.repeats)]
-            for k, level in enumerate(plan, 1):
+            # The top level first: its free travel measures the load the joint needs to turn, unsaturated, and the
+            # other levels are spread again above twice it (a level under it would stall in free air).
+            plan = [level for level in reversed(levels) for _repeat in range(args.repeats)]
+            k = 0
+            while k < len(plan):
+                level, k = plan[k], k + 1
                 asked(CLOSE_PROMPT.format(k=k, n=len(plan), level=level, share=100 * level / max_torque))
-                press = Press(arm, state, live, point, protection, k, level)
+                press = Press(arm, state, live, point, protection, k, level, tolerance)
                 presses.append(press)
                 try:
                     press.run()
@@ -816,14 +948,34 @@ def _session(arm, args, started_at, script, ask, live, state, probe, protection,
                 if press.ended_by in ("reset", "refused", "unsteady", "limit_not_set"):
                     refused = None if press.refused is None else f"close {k}: {press.refused}"
                     break
-                glide = state.glide(home=False, target=point.start)
+                why = press.release_limit()
+                if why is not None:
+                    refused = f"release {k}: {why}"
+                    live.put(refused)
+                    break
+                glide = state.glide(home=False, target=point.start, from_held=True)
+                rest = steady_feedback(arm, sid, overload) if glide.ok else None
+                if glide.ok and (rest is None or abs(rest.position_raw - start_tick) > tolerance):
+                    # The pressing joint, the claw too, found at the start (ArmState's 0.30 rad is the arm joints').
+                    glide = bench_arm.Glide(False, f"stopped before its end: joint {point.joint} reads "
+                                            f"{'unsteadily' if rest is None else rest.position_raw}, not within "
+                                            f"{tolerance} ticks of the start's {start_tick}", glide.start,
+                                            glide.floor_depth_m, glide.tower, True)
                 press.released = glide.ok
                 if not glide.ok:
                     refused = f"release {k}: {glide.message}"
                     live.put(glide.message)
                     break
-                press.restored = restore_torque_limit(arm, sid, max_torque, pressing=False)
                 press.gauge_text = asked(PEAK_PROMPT.format(k=k)).strip()
+                if k == 1:
+                    free = press.free_close_permille()
+                    summary["free_close_load_permille"] = free
+                    if free is not None and free > holding:
+                        levels = press_levels(protection[sid], free, args.levels, current_top)
+                        summary["levels_permille"] = levels
+                        plan = plan[:1] + [level for level in reversed(levels) for _repeat in range(args.repeats)][1:]
+                        live.put(f"Servo {sid} needs {free:g} per mille to turn: " + (
+                            f"the levels {levels} per mille" if levels else "no other level fits above twice that"))
             else:
                 asked(HOME_PROMPT)
                 glide = state.glide(home=True)
@@ -859,14 +1011,18 @@ def _session(arm, args, started_at, script, ask, live, state, probe, protection,
         late.clear()
 
     def restore_last():
-        """The last close's limit, if it was set and not restored yet: its goal set where it stands first unless it
-        was released (``restore_torque_limit``); said in capitals when the servo cannot be written."""
+        """The last close's limit, if a level was written and the limit not restored yet: after a stop rule left low
+        and named (nothing is written after one); otherwise back as the release does it (``Press.release_limit``),
+        said in capitals when it cannot be."""
         press = presses[-1] if presses else None
-        if press is None or press.limit_set is None or press.restored == max_torque:
+        if press is None or not press.limit_written or press.restored == max_torque:
             return
-        press.restored = restore_torque_limit(arm, sid, max_torque, pressing=not press.released)
-        if press.restored != max_torque:
-            live.put(LIMIT_LEFT.format(sid=sid, value=press.limit_set))
+        if stopped:
+            live.put(LIMIT_LEFT.format(sid=sid, value=press.level))
+            return
+        why = press.release_limit()
+        if why is not None:
+            live.put(LIMIT_UNKNOWN.format(sid=sid, value=press.level, why=why))
 
     left = "the end did not finish"     # until the end decides: no question before a torque-off
     tables, parameters, summary_error, folder = {}, {}, None, None
@@ -912,7 +1068,8 @@ def _session(arm, args, started_at, script, ask, live, state, probe, protection,
                 lever_mm = b2_power._number(lever_text or "")
                 area_mm2 = b2_power._number(area_text or "")
                 closes = [press.summary(lever_mm, area_mm2) for press in presses]
-                fit, note = _fit(closes, max_torque, lever_mm)
+                fit, note = _fit(closes, max_torque, lever_mm, rg.stop_currents_ma()[sid] / rg.STOP_CURRENT_FRACTION,
+                                 hold_ma_per_permille(presses, sid, overload))
                 stop_rows = tables["stop_rules"][1]
                 summary.update(lever_text=lever_text, lever_mm=lever_mm, area_text=area_text, area_mm2=area_mm2,
                                closes=closes, gauge_n=[c["gauge_n"] for c in closes], fit=fit, fit_note=note,

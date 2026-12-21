@@ -84,6 +84,10 @@ TORQUE_OFF_FAILED = ("TORQUE-OFF FAILED: the arm may still be energised and can 
                      "Switch off the arm's 12 V supply now, before touching it.")
 LEFT_ENERGISED = ("THE ARM IS STILL ENERGISED: the script left the torque on, where the arm would drop. "
                   "Put a hand under the forearm and switch the arm's 12 V supply off.")
+# The same with the support a tool names for its own pose (``BenchArm.support``): PF-1's gauge can sit under the
+# forearm.
+LEFT_ENERGISED_SUPPORTED = ("THE ARM IS STILL ENERGISED: the script left the torque on, where the arm would drop. "
+                            "{support}, and switch the arm's 12 V supply off.")
 NOT_ANSWERING = ("No answer from servo(s) {}: if the arm's 12 V supply is still on, switch it off before touching "
                  "the arm.")
 
@@ -226,6 +230,7 @@ class BenchArm:
         self.period_s = 1.0 / d["LOOP_HZ"]
         self.closed = False
         self.keep_torque = bool(keep_torque)   # as after leave_energised, from the start (verifier finding RVQ-10)
+        self.support = None                     # where a hand holds the arm left energised (None: LEFT_ENERGISED's)
 
     # ── the driver's steps ──────────────────────────────────────────────────
     def probe(self) -> Probe:
@@ -503,10 +508,11 @@ class BenchArm:
         loudly, the port stays open and a later call (``atexit``'s) tries again; an interrupt that arrived
         meanwhile is raised again once the torque-off is done. After ``leave_energised``: the port only, and, for an
         arm the session energised, a sentence read from the servos before the port closes, never from ``_torque_on``
-        (a reset does not clear it): ``LEFT_ENERGISED`` while one reads anything but Torque_Enable 0 (verifier finding
-        FVQ-4: 2, 128 or a corrupted byte is no proof it holds nothing), ``NOT_ANSWERING`` for those that do not answer
-        (a 12 V the operator switched off, a loose plug), nothing when all six read 0 (verifier finding RVQ-3: capitals
-        the operator had already obeyed taught him to ignore them)."""
+        (a reset does not clear it): ``LEFT_ENERGISED`` (with a ``support``, ``LEFT_ENERGISED_SUPPORTED``) while one
+        reads anything but Torque_Enable 0 (verifier finding FVQ-4: 2, 128 or a corrupted byte is no proof it holds
+        nothing), ``NOT_ANSWERING`` for those that do not answer (a 12 V the operator switched off, a loose plug),
+        nothing when all six read 0 (verifier finding RVQ-3: capitals the operator had already obeyed taught him to
+        ignore them)."""
         if self.closed:
             return
         if self.keep_torque:
@@ -516,7 +522,8 @@ class BenchArm:
             if torques is not None:
                 silent = [sid for sid in self.driver["SERVO_IDS"] if sid not in torques]
                 if any(value != 0 for value in torques.values()):
-                    print(LEFT_ENERGISED, file=sys.stderr, flush=True)
+                    print(LEFT_ENERGISED if self.support is None
+                          else LEFT_ENERGISED_SUPPORTED.format(support=self.support), file=sys.stderr, flush=True)
                 elif silent:
                     print(NOT_ANSWERING.format(silent), file=sys.stderr, flush=True)
             return

@@ -69,11 +69,13 @@ def _args(tmp, point, **extra):
 class Gauge:
     """A gauge fixed in the gap, in the simulator's 1 ms servo loop: the joint stops at ``contact`` (a tick) when it
     moves in ``direction``, and its output changes by ``per_tick`` per mille for each tick its goal leads past the
-    contact (its position loop pressing on a hard stop), from what gravity had it hold; the simulator caps the output
-    at the servo's ``Torque_Limit``. Taken off with ``remove``."""
+    contact (its position loop pressing on a hard stop), from what gravity had it hold, and by ``friction`` per mille
+    against the close all the way (the joint's gears); the simulator caps the output at the servo's ``Torque_Limit``.
+    Taken off with ``remove``."""
 
-    def __init__(self, sim, sid, direction, contact, per_tick):
+    def __init__(self, sim, sid, direction, contact, per_tick, friction=0.0):
         self.servo, self.direction, self.contact, self.per_tick = sim.servo(sid), direction, contact, per_tick
+        self.friction = friction
         self._real = self.servo.step
         self.servo.step = self._step
 
@@ -86,7 +88,7 @@ class Gauge:
             if direction * s.w > 0:
                 s.w = 0.0
         lead = direction * (s.target() - self.contact)
-        s.external = -direction * self.per_tick * max(0, lead)
+        s.external = -direction * (self.friction + self.per_tick * max(0, lead))
         return moved
 
     def remove(self):
@@ -133,8 +135,9 @@ class _Case(unittest.TestCase):
 
 class PF1Session:
     """One PF-1 session on a simulated V1 (gravity at the CAD masses) that lies at HOME, with the tower kit; every
-    step logged in order: ``("glide_home", ok)``, ``("glide_to", target, writes so far)``, ``("halt", packets so far,
-    writes so far)``, ``("ask", prompt, torqued, packets so far, records written)``, ``("torque_off",)``.
+    step logged in order: ``("glide_home", ok)``, ``("glide_to", target, writes so far, the pressing servo's
+    Torque_Limit then)``, ``("halt", packets so far, writes so far)``, ``("ask", prompt, torqued, packets so far,
+    records written)``, ``("torque_off",)``.
     ``gauge_at`` puts a ``Gauge`` that many ticks into the close from the start (None: no gauge) with ``per_tick``;
     the operator takes it out at ``HOME_PROMPT``. ``events`` maps the n-th read of a servo's feedback to
     ``f(session)``, which runs before that read; ``fail_left`` fails that many of the pressing servo's next feedback
@@ -142,8 +145,8 @@ class PF1Session:
     an exception class is raised, a function is called with the session. ``leave()`` is ``main``'s ``with`` block
     ending."""
 
-    def __init__(self, case, name, *, gauge_at=40, per_tick=50.0, levels=3, repeats=1, by_prompt=None, default="",
-                 events=None, end_refused=False, out=None):
+    def __init__(self, case, name, *, gauge_at=40, per_tick=50.0, friction=0.0, levels=3, repeats=1, by_prompt=None,
+                 default="", events=None, end_refused=False, out=None):
         self.case, self.point = case, pf1.POINTS[name]
         case.clock = fs.SimClock()
         self.sim = case.simulated_v1()
@@ -155,7 +158,7 @@ class PF1Session:
         self.gauge = None
         if gauge_at is not None:
             contact = start_ticks(self.point)[self.point.joint - 1] + self.point.direction * gauge_at
-            self.gauge = Gauge(self.sim, self.sid, self.point.direction, contact, per_tick)
+            self.gauge = Gauge(self.sim, self.sid, self.point.direction, contact, per_tick, friction)
         self.by_prompt, self.default = {"Done:": self.take_the_gauge_out, **(by_prompt or {})}, default
         self.events, self.feedbacks, self.fail_left = dict(events or {}), 0, 0
         self.log, self.out, self.err, self.verdict = [], "", "", None
@@ -174,7 +177,7 @@ class PF1Session:
             return glide
 
         def glide_to(target, duration_s, on_tick=None, **kw):
-            self.log.append(("glide_to", tuple(round(v, 4) for v in target), len(self.sim.write_log)))
+            self.log.append(("glide_to", tuple(round(v, 4) for v in target), len(self.sim.write_log), self.limit()))
             return real_to(target, duration_s, on_tick, **kw)
 
         def torque_off():
@@ -426,6 +429,30 @@ class TheLevels(_Case):
                     self.assertGreaterEqual(levels[0], pf1.HOLD_LOAD_FACTOR * holding)
         self.assertEqual((pf1.LEVEL_TOP_FRACTION, pf1.HOLD_LOAD_FACTOR, pf1.LEVEL_FLOOR_FRACTION), (0.8, 2.0, 0.1))
 
+    def test_the_levels_at_each_current_scale(self):
+        """MAJOR-A: at the STS3250's 4.2 A stall current (4.2 mA per mille) the elbow and the shoulder still get their
+        levels — the current ceiling at 80 % of the trip, like the load's, and the shoulder's close ending at 1.8 rad —
+        and at every scale each level lies under the load that draws the ceiling and under the stop line."""
+        arm = self.bench(self.simulated_v1())
+        trip = rg.stop_currents_ma()[2] / rg.STOP_CURRENT_FRACTION
+        expected = {4.2: {"elbow": [303, 343, 383], "shoulder": [270, 326, 383]}}
+        for ma_per_permille in (2.6, 4.2, 5.0):
+            for name in ("elbow", "shoulder"):
+                point = pf1.POINTS[name]
+                start_nm = abs(rg.holding_torques(arm.geometry, point.start[:5])[point.joint - 2])
+                holding = pf1.holding_permille(arm, point, start_nm * 1000.0 / pf1.STALL_TORQUE_NM[point.joint])
+                top = pf1.current_line(rg.stop_currents_ma()[point.joint]) / ma_per_permille
+                levels = pf1.press_levels(_protection(800), holding, 3, top)
+                with self.subTest(ma_per_permille=ma_per_permille, point=name):
+                    self.assertGreaterEqual(len(levels), 2)
+                    self.assertLessEqual(levels[-1] * ma_per_permille, pf1.CURRENT_FRACTION * trip + 1e-6)
+                    self.assertLess(levels[-1], rg.STOP_LOAD_FRACTION * 640)
+                    if ma_per_permille in expected:
+                        self.assertEqual(levels, expected[ma_per_permille][name])
+        self.assertEqual((pf1.CURRENT_FRACTION, pf1.POINTS["shoulder"].limit), (0.8, 1.8))
+        self.assertEqual(pf1.CURRENT_FRACTION, pf1.LEVEL_TOP_FRACTION)
+        self.assertLess(pf1.CURRENT_FRACTION, rg.STOP_CURRENT_FRACTION)
+
     def test_the_holding_load_over_the_close(self):
         """The CAD weight calculation's gravity on the pressing joint at its largest over the close, in per mille of
         the servo's output by the larger of what the servo measured at the start and the vendor's stall torque; the
@@ -446,11 +473,11 @@ class TheLevels(_Case):
 # ── the close, the hold, the release, and the record ────────────────────────────
 class ThePress(_Case):
     def test_a_press_at_each_point(self):
-        """Each point on a gauge 40 ticks into the close: three levels, each written into the pressing servo's RAM
-        Torque_Limit and read back; the push ends when the servo saturates at it (or at the current line), never
-        past the level or the stop line; the hold; the release; the limit restored to Max_Torque_Limit after each
-        release; the session ends at HOME with the question after the record, and only its answer lets the torque
-        go off."""
+        """Each point on a gauge 40 ticks into the close: three levels, the top one first, each written into the
+        pressing servo's RAM Torque_Limit and read back; the push ends when the servo saturates at it (or at the
+        current line), never past the level or the stop line; the hold; the press let off where the joint stands,
+        then the limit restored to Max_Torque_Limit, then the release; the session ends at HOME with the question
+        after the record, and only its answer lets the torque go off."""
         for name in ("claw", "elbow", "shoulder"):
             with self.subTest(point=name):
                 session = PF1Session(self, name, by_prompt={"The lever": "50", "The contact area": "78.5"})
@@ -469,7 +496,7 @@ class ThePress(_Case):
                                  (name, session.sid, 50.0, 78.5))
                 levels = summary["levels_permille"]
                 self.assertEqual(len(levels), 3)
-                self.assertEqual([c["level_permille"] for c in summary["closes"]], levels)
+                self.assertEqual([c["level_permille"] for c in summary["closes"]], levels[::-1])
                 stop = rg.STOP_LOAD_FRACTION * summary["overload_permille"][str(session.sid)]
                 for close in summary["closes"]:
                     level = close["level_permille"]
@@ -500,6 +527,14 @@ class ThePress(_Case):
                 self.assertEqual(kinds, ["glide_home"] + ["glide_to"] * 7 + ["glide_home", "torque_off"])
                 self.assertEqual(session.of("glide_to")[1][0][session.point.joint - 1], session.point.limit,
                                  "the close is a leg to the limit")
+                glides = session.of("glide_to")
+                for close, close_glide, release_glide in zip(summary["closes"], glides[1::2], glides[2::2]):
+                    self.assertEqual(close_glide[2], close["level_permille"], "the close runs at its level")
+                    self.assertEqual(release_glide[2], MAX_TORQUE[session.sid], "raised before the release")
+                    between = session.sim.write_log[close_glide[1]:release_glide[1]]
+                    self.assertEqual([(w.instr, w.addr) for w in between if w.sid == session.sid][-2:],
+                                     [("WRITE", 41), ("WRITE", TORQUE_LIMIT)],
+                                     "the hold-still goal, then the limit raised, then the release")
 
     def test_any_stiffness_stays_below_the_stop_line(self):
         """MAJOR-1: whatever the servo's stiffness, its output stops at the level written into its Torque_Limit; on
@@ -549,8 +584,51 @@ class ThePress(_Case):
         self.assertAlmostEqual(sum(fit["residuals_n"]), 0.0, places=6)
         self.assertAlmostEqual(fit["at_max_torque_limit_n"], intercept + slope * 800, places=3)
         self.assertAlmostEqual(fit["at_max_torque_limit_nm"], (intercept + slope * 800) * 0.1, places=3)
+        s_res = (sum(r * r for r in fit["residuals_n"]) / (n - 2)) ** 0.5
+        sxx = sum((x - mx) ** 2 for x in xs)
+        self.assertAlmostEqual(fit["at_max_torque_limit_se_n"], s_res * (1 + 1 / n + (800 - mx) ** 2 / sxx) ** 0.5,
+                               places=3)
+        self.assertAlmostEqual(fit["spread"], round(max(xs) / min(xs), 3))
+        self.assertTrue(fit["spread_ok"])
+        ratio = fit["ma_per_permille"]
+        self.assertGreater(ratio, 0)
+        trip_permille = 310 * 6.5 / ratio
+        self.assertAlmostEqual(fit["at_trip_current_permille"], round(trip_permille, 1))
+        self.assertAlmostEqual(fit["at_trip_current_n"], round(intercept + slope * trip_permille, 3), places=3)
         for close in summary["closes"]:
             self.assertAlmostEqual(close["load_share_of_max_torque"], round(close["press_permille"] / 800, 3))
+
+    def test_the_force_at_the_trip_takes_the_holds_current(self):
+        """The current per per mille the trip's force is read at is the holds': a joint that draws 39 mA (six reading steps) more
+        while it moves (its motor turning) does not change it."""
+        session = PF1Session(self, "shoulder", by_prompt={"Close 1: the gauge": "31", "Close 2: the gauge": "40",
+                                                          "Close 3: the gauge": "47"})
+        real = session.arm.feedback
+
+        def feedback(sid, real=real):
+            h = real(sid)
+            if sid == 2 and h.ok and session.arm.node._traj_points:
+                return dataclasses.replace(h, current_raw=h.current_raw + 6)
+            return h
+        session.arm.feedback = feedback
+        session.run()
+        session.leave()
+        self.assertAlmostEqual(session.record()["summary"]["fit"]["ma_per_permille"], 2.6, delta=0.05)
+
+    def test_a_fit_over_a_narrow_span_is_flagged(self):
+        """Levels whose presses span less than 1.3 times: the fit says the extrapolation multiplies the gauge's
+        noise. At 4.2 mA per mille the simulated elbow's room is 373 to 383 per mille."""
+        with mock.patch.object(fs, "CURRENT_PER_LOAD", 4.2 / 6.5):
+            session = PF1Session(self, "elbow", by_prompt={"Close 1: the gauge": "30", "Close 2: the gauge": "31",
+                                                           "Close 3: the gauge": "32,5"})
+            session.run()
+        session.leave()
+        summary = session.record()["summary"]
+        levels = summary["levels_permille"]
+        self.assertGreaterEqual(len(levels), 2)
+        self.assertLessEqual(levels[-1], pf1.CURRENT_FRACTION * 310 * 6.5 / 4.2 + 1, "under the current ceiling")
+        self.assertFalse(summary["fit"]["spread_ok"])
+        self.assertIn("1.3", summary["fit"]["note"])
 
     def test_one_level_with_a_reading_makes_no_fit(self):
         session = PF1Session(self, "claw", levels=2, by_prompt={"Close 1: the gauge": "12"})
@@ -567,7 +645,7 @@ class ThePress(_Case):
         session.leave()
         closes = session.record()["summary"]["closes"]
         levels = [c["level_permille"] for c in closes]
-        self.assertEqual(levels, sorted(levels))
+        self.assertEqual(levels, sorted(levels, reverse=True), "the top level first")
         self.assertEqual(len(levels), 4)
         self.assertEqual(levels[0], levels[1])
         self.assertEqual(levels[2], levels[3])
@@ -585,6 +663,7 @@ class ThePress(_Case):
         doc = session.record()
         for close in doc["summary"]["closes"]:
             self.assertEqual(close["ended_by"], "stall")
+            self.assertLess(close["press_permille"], close["level_permille"], "the press measured, not the level")
             evidence = close["stall_evidence"]
             self.assertGreaterEqual(evidence["lead_growth_rad"], pf1.STALL_LEAD_RAD)
             self.assertLess(abs(evidence["advance_rad"]), evidence["goal_advance_rad"])
@@ -598,11 +677,13 @@ class ThePress(_Case):
 
     def test_the_current_ends_the_push(self):
         """The current line (``CURRENT_FRACTION`` of the trip) as a second layer, read by its size: a servo that
-        reports its current with a sign ends the push the same way. The claw's stop current set to 30 mA here, so its
-        line (20 mA, about 8 per mille in the simulator) comes before either level saturates."""
-        stop = {**rg.stop_currents_ma(), 6: 30.0}
+        reports its current with a sign ends the push the same way. The claw's stop current set to 60 mA here (its
+        line, 53.3 mA, lies more than a reading's 6.5 mA step under it) and its current to 5 mA per per mille, so the
+        line (about 11 per mille) comes before either level saturates."""
+        stop = {**rg.stop_currents_ma(), 6: 60.0}
         for sign in (1, -1):
-            with self.subTest(sign=sign), mock.patch.object(rg, "stop_currents_ma", lambda: dict(stop)):
+            with (self.subTest(sign=sign), mock.patch.object(rg, "stop_currents_ma", lambda: dict(stop)),
+                  mock.patch.object(fs, "CURRENT_PER_LOAD", 5.0 / 6.5)):
                 session = PF1Session(self, "claw", per_tick=1.0, levels=2)
                 if sign < 0:
                     real = session.arm.feedback
@@ -691,11 +772,70 @@ class ThePress(_Case):
         session.run()
         session.leave()
         self.assertTrue(held["corrupted"])
-        _start, (_close, close_mark), (_release, release_mark) = session.of("glide_to")[:3]
+        (_close, close_mark, _l1), (_release, release_mark, _l2) = session.of("glide_to")[1:3]
         goals = [w.data[1] | w.data[2] << 8 for w in session.sim.write_log[close_mark:release_mark]
                  if w.sid == 2 and w.addr == 41 and len(w.data) == 7]
         self.assertTrue(goals)
         self.assertLessEqual(max(abs(g - held["goal"]) for g in goals), 2)
+
+    def test_the_claws_floor_is_twice_its_free_close_load(self):
+        """MINOR-5: the claw's gears take 30 per mille to turn: the first close, at the top level, measures that in its
+        free travel, and no later level lies under twice it (a level under the gears' friction would stall in free air
+        and call it contact). The gauge 2 ticks from the start and a soft press (2 per mille a tick): the press after
+        contact lasts longer than the free travel, and its rising load is not the gears'. Register 24, the servo's
+        minimum starting torque, is read and recorded."""
+        session = PF1Session(self, "claw", gauge_at=2, per_tick=2.0, friction=30.0)
+        session.sim.servo(6).poke(24, 12)
+        session.run()
+        session.leave()
+        summary = session.record()["summary"]
+        closes = summary["closes"]
+        self.assertEqual(closes[0]["level_permille"], max(c["level_permille"] for c in closes), "the top level first")
+        free = summary["free_close_load_permille"]
+        self.assertAlmostEqual(free, 30, delta=2)
+        self.assertTrue(all(c["level_permille"] >= 2 * free for c in closes))
+        self.assertEqual(summary["min_starting_torque_permille"], 12)
+
+    def test_the_release_begins_at_the_goals_the_other_joints_hold(self):
+        """MINOR-6: the release begins with every joint but the pressing one at the goal it holds, so a gravity-loaded
+        neighbour (here the shoulder at the elbow point, its loop giving 10 per mille a tick from the first close on)
+        does not dip toward the gauge in the release's first 0.3 s."""
+        session = PF1Session(self, "elbow", levels=2,
+                             by_prompt={"Close 1 of": lambda s: sag(s.sim, 2, 10.0) or ""})
+        real, calls, ticks = session.arm.glide_to, [], {}
+
+        def glide_to(target, duration_s, on_tick=None, **kw):
+            calls.append(1)
+            if len(calls) != 3:
+                return real(target, duration_s, on_tick, **kw)
+
+            def watch(a, k, t, on_tick=on_tick):
+                if k in (0, 15):
+                    ticks[k] = session.sim.present(2)
+                if on_tick is not None:
+                    on_tick(a, k, t)
+            return real(target, duration_s, watch, **kw)
+        session.arm.glide_to = glide_to
+        session.run()
+        session.leave()
+        self.assertLessEqual(abs(ticks[15] - ticks[0]), 2)
+
+    def test_a_load_above_its_limit_is_flagged_on_the_spot(self):
+        """A hold load above the limit the servo read back means 48 does not cap its output: said at once, counted
+        in the record."""
+        session = PF1Session(self, "claw", levels=2)
+        real = session.arm.feedback
+
+        def feedback(sid, real=real):
+            h = real(sid)
+            if sid == 6 and h.ok and abs(h.load_raw) >= 15 and session.arm.node._traj_points == []:
+                return dataclasses.replace(h, load_raw=h.load_raw + 5)     # under the claw's 108 stop line
+            return h
+        session.arm.feedback = feedback
+        session.run()
+        session.leave()
+        self.assertIn("ABOVE ITS TORQUE LIMIT", session.out)
+        self.assertGreater(session.record()["summary"]["closes"][0]["load_above_limit_samples"], 0)
 
     def test_the_baseline_is_two_readings_that_agree(self):
         """MINOR-4: the holding load the levels rest on comes from two readings at the start that agree; one stray
@@ -733,16 +873,39 @@ class TheLimitIsRestored(_Case):
         self.assertEqual(doc["summary"]["closes"][-1]["torque_limit"]["restored"], MAX_TORQUE[session.sid])
         return doc
 
-    def test_after_a_stop_rule_the_goal_is_set_where_the_joint_stands_then_the_limit_restored(self):
-        """After a stop rule the only writes are the pressing servo's: its goal set where it stands (the driver's
-        hold-still block, so the press lets off, nothing moves) and its Torque_Limit back to Max_Torque_Limit."""
+    def test_after_a_stop_rule_the_limit_stays_low_and_is_named(self):
+        """MINOR-4 (owner OQ-FV-1, literal): after a stop rule nothing is written at all, the limit included; the end
+        names it in capitals, and the 12 V cycle the operator is told to make reloads it."""
         session = PF1Session(self, "elbow", events={2 * 640 + 1: lambda s: s.sim.set_temperature(2, 61)})
-        self._restored(session)
+        session.run()
         halt_writes = session.of("halt")[-1][1]
-        after = session.sim.write_log[halt_writes:]
-        self.assertEqual([(w.sid, w.addr) for w in after], [(3, 41), (3, TORQUE_LIMIT)])
-        goal = after[0].data[1] | after[0].data[2] << 8
-        self.assertLessEqual(abs(goal - session.sim.present(3)), 2, "the goal where the joint stands")
+        self.assertEqual(session.sim.write_log[halt_writes:], [])
+        self.assertIn("TORQUE LIMIT IS STILL", session.out)
+        self.assertIn("12 V", session.out)
+        session.leave()
+        self.assertEqual(session.sim.write_log[halt_writes:], [])
+        close = session.record()["summary"]["closes"][-1]
+        self.assertEqual(session.limit(), close["level_permille"], "left at its level")
+        self.assertIsNone(close["torque_limit"]["restored"])
+
+    def test_ctrl_c_in_the_hold_lets_the_press_off_before_the_limit_goes_up(self):
+        """The press still on (Ctrl+C in the hold, its goal about 19 ticks past the gauge on a loop of 20 per mille a
+        tick): the way out sets the goal where the joint stands before it raises the limit."""
+        session = PF1Session(self, "elbow", per_tick=20.0, levels=2)
+        raises, real = self._raises(session), session.arm.hold
+
+        def hold(seconds, on_tick=None):
+            def interrupt(_session):
+                raise KeyboardInterrupt
+            if seconds == pf1.HOLD_S:
+                session.events[session.feedbacks + 40] = interrupt
+            return real(seconds, on_tick)
+        session.arm.hold = hold
+        doc = self._restored(session, KeyboardInterrupt)
+        tolerance = doc["summary"]["holding"]["rest_tolerance_ticks"]
+        raised = [(goal, present) for goal, present, limit in raises if limit == 800]
+        self.assertEqual(len(raised), 1)
+        self.assertLessEqual(abs(raised[0][0] - raised[0][1]), tolerance, raises)
 
     def test_after_ctrl_c_an_error_or_end_of_input(self):
         def interrupt(_session):
@@ -755,6 +918,146 @@ class TheLimitIsRestored(_Case):
             with self.subTest(raises=raises.__name__):
                 session = PF1Session(self, "shoulder", levels=2, events=events, by_prompt=by_prompt)
                 self._restored(session, raises)
+
+    def test_a_lost_read_back_still_restores(self):
+        """MINOR-2: the level's write lands but its read-back is lost: no press, and the end restores the limit all the
+        same — a write was attempted."""
+        session = PF1Session(self, "elbow", levels=2)
+        real = session.arm.bus.read
+        lost = {}
+
+        def read(sid, addr, length, real=real):
+            if sid == 3 and addr == TORQUE_LIMIT and "lost" not in lost and session.limit() != 800:
+                lost["lost"] = True
+                raise session.arm.fb.FeetechBusError("no reply")
+            return real(sid, addr, length)
+        session.arm.bus.read = read
+        session.run()
+        self.assertTrue(lost)
+        self.assertEqual(session.limit(), 800)
+        session.leave()
+        close = session.record()["summary"]["closes"][0]
+        self.assertEqual(close["ended_by"], "limit_not_set")
+        self.assertEqual(close["torque_limit"]["restored"], 800)
+
+    def test_a_level_the_servo_does_not_take_presses_nothing(self):
+        """R14, R15: the servo ignores the level's write, so 48 reads back its old value: the close is refused, never
+        pressed at an unknown limit."""
+        session = PF1Session(self, "elbow", levels=2)
+        session.sim.ignore_writes(3, TORQUE_LIMIT, count=1)
+        session.run()
+        session.leave()
+        close = session.record()["summary"]["closes"][0]
+        self.assertEqual((close["ended_by"], close["torque_limit"]["read_back"]), ("limit_not_set", 800))
+        self.assertEqual(len(session.of("glide_to")), 1, "no close")
+
+    def test_a_servo_not_reading_torque_on_is_never_written(self):
+        """R4: the pressing servo reads Torque_Enable 2 — after a Ctrl+C mid-close (the press still on), or after a
+        level it did not take (no press): the end writes nothing to it, and says in capitals that its limit may still
+        be low."""
+        def limp_then_interrupt(session):
+            session.sim.servo(3).poke(40, 2)
+            session.mark = len(session.sim.write_log)
+            raise KeyboardInterrupt
+        session = PF1Session(self, "elbow", events={300: limp_then_interrupt})
+        with self.assertRaises(KeyboardInterrupt):
+            session.run()
+        self.assertEqual([w for w in session.sim.write_log[session.mark:] if w.sid == 3], [])
+        self.assertIn("TORQUE LIMIT MAY STILL BE", session.out)
+        session.leave()
+
+        session = PF1Session(self, "elbow", levels=2)
+        session.sim.ignore_writes(3, TORQUE_LIMIT, count=1)
+        real = session.arm.bus.read
+
+        def read(sid, addr, length, real=real):
+            if sid == 3 and addr == TORQUE_LIMIT and not hasattr(session, "mark"):
+                session.sim.servo(3).poke(40, 2)
+                session.mark = len(session.sim.write_log)
+            return real(sid, addr, length)
+        session.arm.bus.read = read
+        session.run()
+        self.assertEqual([w for w in session.sim.write_log[session.mark:] if w.sid == 3], [])
+        self.assertIn("TORQUE LIMIT MAY STILL BE", session.out)
+        session.leave()
+
+    def test_a_release_that_does_not_reach_the_start(self):
+        """MINOR-1: something stops the forearm 100 ticks (0.15 rad) short of the start on the release. The limit was
+        raised before the release began, at the hold-still goal, never against the block; the release is no arrival
+        (the pressing joint, the claw's too, is checked against the start), and the arm is left energised."""
+        session = PF1Session(self, "elbow", levels=2)
+        start_tick = start_ticks(session.point)[2]
+        real, calls = session.arm.glide_to, []
+
+        def glide_to(target, duration_s, on_tick=None, **kw):
+            calls.append(1)
+            if len(calls) == 3:
+                session.blocker = Gauge(session.sim, 3, +1, start_tick - 100, 50.0)
+            return real(target, duration_s, on_tick, **kw)
+        session.arm.glide_to = glide_to
+        session.run()
+        release = session.of("glide_to")[2]
+        self.assertEqual(release[2], 800, "raised before the release")
+        self.assertEqual([w for w in session.sim.write_log[release[1]:] if w.addr == TORQUE_LIMIT], [])
+        session.leave()
+        doc = session.record()
+        self.assertFalse(doc["summary"]["closes"][0]["released"])
+        self.assertIn("release", doc["summary"]["refused"])
+        self.assertTrue(doc["summary"]["left_energised"])
+
+    def _raises(self, session):
+        """Every write of the pressing servo's Torque_Limit, as ``(goal, present, limit)`` once it is applied."""
+        raises, sid = [], session.sid
+        session.sim.on_write(TORQUE_LIMIT, None, lambda sim: raises.append(
+            (sim.servo(sid).goal(), sim.present(sid), sim.servo(sid).peek(TORQUE_LIMIT, 2))), once=False)
+        return raises
+
+    def test_a_hold_still_goal_the_servo_did_not_take_raises_nothing(self):
+        """The let-off's goal write is lost (the servo ignores it): its goal still leads into the gauge (about 19 ticks
+        on a loop of 20 per mille a tick), so the limit is not raised there and no release follows; the end lets the
+        press off again and only then raises it, with the goal where the joint stands."""
+        session = PF1Session(self, "elbow", per_tick=20.0, levels=2)
+        raises, real = self._raises(session), session.arm.hold
+
+        def hold(seconds, on_tick=None):
+            out = real(seconds, on_tick)
+            if seconds == pf1.HOLD_S and not hasattr(session, "lost"):
+                session.lost = session.sim.ignore_writes(3, 42, count=1)
+            return out
+        session.arm.hold = hold
+        session.run()
+        session.leave()
+        summary = session.record()["summary"]
+        self.assertFalse(summary["closes"][0]["released"])
+        self.assertIn("release 1", summary["refused"])
+        self.assertEqual(len(session.of("glide_to")), 2, "no release")
+        tolerance = summary["holding"]["rest_tolerance_ticks"]
+        raised = [(goal, present) for goal, present, limit in raises if limit == 800]
+        self.assertTrue(raised)
+        self.assertTrue(all(abs(goal - present) <= tolerance for goal, present in raised), raises)
+
+    def test_a_joint_that_does_not_rest_at_its_hold_still_goal_raises_nothing(self):
+        """The gauge slips away as the press lets off, and the forearm, on a loop that gives way under gravity (5 per
+        mille a tick), comes to rest about 30 ticks past its hold-still goal: the limit stays at the level, said in
+        capitals, and nothing is released."""
+        session = PF1Session(self, "elbow", levels=2)
+        raises, real = self._raises(session), session.arm.bus.write
+
+        def write(sid, addr, data, real=real):
+            out = real(sid, addr, data)
+            if sid == 3 and addr == 41 and len(data) == 7 and not hasattr(session, "slipped"):
+                session.slipped = True
+                session.gauge.remove()
+                sag(session.sim, 3, 5.0)
+            return out
+        session.arm.bus.write = write
+        session.run()
+        session.leave()
+        self.assertTrue(session.slipped)
+        level = session.record()["summary"]["closes"][0]["level_permille"]
+        self.assertEqual([limit for _goal, _present, limit in raises], [level], "only the level was ever written")
+        self.assertIn("TORQUE LIMIT MAY STILL BE", session.out)
+        self.assertEqual(len(session.of("glide_to")), 2, "no release")
 
     def test_a_pressing_servo_that_does_not_answer_is_left_to_the_power_cycle(self):
         """Its limit cannot be written: the end says, in capitals, that a 12 V power cycle restores it."""
@@ -789,6 +1092,11 @@ class StopRules(_Case):
         the point's support; the record names the rule."""
         session.run()
         self.assertIn("\a!!! STOP RULE CROSSED", session.out)
+        warnings = [line for line in session.out.splitlines() if "STOP RULE CROSSED" in line]
+        self.assertTrue(all(session.point.support in line for line in warnings), "the point's own support")
+        self.assertTrue(all("keeps recording" not in line for line in warnings))
+        halt_writes = session.of("halt")[-1][1]
+        self.assertEqual(session.sim.write_log[halt_writes:], [], "nothing at all written after the stop rule")
         mark = session.of("halt")[-1][0]
         self.assertEqual(session.goal_writes(mark), [], "no goal written after the stop rule")
         self.assertEqual(session.torque_off_writes(), [])
@@ -801,7 +1109,7 @@ class StopRules(_Case):
             self.assertIn(session.point.support, session.out)
         session.leave()
         self.assertEqual(session.torque_off_writes(), [], "and the way out switches nothing off")
-        self.assertEqual(session.goal_writes(mark), [])
+        self.assertEqual(session.sim.write_log[halt_writes:], [])
         doc = session.record()
         rows = doc["_raw"]["stop_rules"]
         self.assertTrue(any(r["rule"] == rule and r["sid"] == str(sid) for r in rows), rows)
@@ -894,7 +1202,10 @@ class TheEnd(_Case):
         self.assertEqual(session.of("torque_off"), [])
         self.assertIn(said or pf1.LEFT_AWAY.format(support=session.point.support), session.out)
         self.assertNotIn(bench_arm.LIMP_AT_END, session.prompts())
-        self.assertIn(bench_arm.LEFT_ENERGISED, session.err)
+        self.assertIn("THE ARM IS STILL ENERGISED", session.err)
+        self.assertIn(session.point.support, session.err, "the exit line with the point's support")
+        if session.point.name != "claw":
+            self.assertNotIn("under the forearm", session.err)
         return session.record()
 
     def test_ctrl_c_in_the_press_leaves_the_arm_energised(self):

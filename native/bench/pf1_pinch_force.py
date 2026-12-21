@@ -27,20 +27,21 @@ turn, and the other levels are spread again above twice it):
   current at ``CURRENT_FRACTION`` of the trip, the stall (its goal ``STALL_LEAD_RAD`` further ahead of it than when the
   close began: the wind-up bound), the limit, the time limit, or ``UNREAD_LIMIT`` readings of it missed in a row;
 - the hold: ``HOLD_S`` with no goal written, read every period;
-- the let-off (``let_off``): the pressing servo's goal set where it stands, read back, and the joint found still
-  resting there ``LET_OFF_S`` later; only then its ``Torque_Limit`` back to its ``Max_Torque_Limit``, read back (``restore_torque_limit``), so the
-  higher limit never presses harder;
-- the release: a program leg back to the start pose, begun at the goals the servos hold, the pressing joint found
-  resting at the start; then the gauge's peak typed in newtons.
+- the release, still at the level: a program leg back to the start pose, begun at the goals the servos hold (the
+  level is at least twice what the joint holds over the close, which the release retraces, so it lifts the arm back),
+  the pressing joint found resting at the start; only then its ``Torque_Limit`` back to its ``Max_Torque_Limit``, read
+  back (``restore_torque_limit``), and the gauge's peak typed in newtons. A release that something stops pushes on it
+  with no more than the level just measured, which stays set and is named for the 12 V power cycle to reload.
 
 The stop rules are RG-H1's (``rg_h1_hold_home.stop_rule_crossings``) and any status bit, on every reading of the
 close and the hold: a current above 90 % of the trip, a load above 90 % of the servo's overload threshold, above
 60 °C, a voltage below 10.8 V, a flag, Torque_Enable other than 1, no reading of a servo for a second, the driver's
 bus-fault latch. On one the push stops where it is, the terminal beeps the warning in capitals with the point's
 support, and nothing is written or switched off any more, the low ``Torque_Limit`` included, which the end names: the
-operator's 12 V switch ends it, and the power cycle reloads the limit from the EEPROM (owner OQ-FV-1). Every other way
-out lets the press off and restores the limit as the release does; a servo that cannot be written is left to the same
-power cycle, said in capitals.
+operator's 12 V switch ends it, and the power cycle reloads the limit from the EEPROM (owner OQ-FV-1); after a reset,
+or a release that did not reach the start, likewise. A Ctrl+C, an error or the end of input lets the press off first
+(``Press.let_off``) and then restores the limit; a servo that cannot be let off or written so is left to the same power
+cycle, said in capitals.
 
 The session ends as RG-H1's does (``rg_h1_hold_home.ArmState``; owner Q3): by where the arm is, never by what ended
 it. It keeps every torque-off to itself; after the last close the operator takes the gauge out of the way and the
@@ -134,12 +135,19 @@ CONTACT_LEAD_RAD = bench_arm.START_AGREE_TICKS * 2.0 * math.pi / 4096
 LOAD_AGREE_FRACTION = 0.05
 # A joint at rest lies within its readings' jitter (bench_arm.START_AGREE_TICKS) and the error its position loop needs
 # to hold the arm's weight, which it showed at the start pose (its steady reading against the goal the glide there
-# left); the let-off and the release find it within this many times both (the owner's rule for every bound).
+# left); the release's end and the let-off find it within this many times both (the owner's rule for every bound).
 REST_TOLERANCE_FACTOR = 2
-# The let-off's wait before the joint is judged at rest at its hold-still goal: a position loop settles a few ticks in
-# tens of milliseconds, while a joint something pushes off its goal moves 100 ticks in this time at the hold-still
-# block's seed speed (200 steps/s), far past any rest tolerance (no bench measurement yet: B9).
+# The let-off's wait before the joint is judged at its hold-still goal: a position loop settles a few ticks in tens of
+# milliseconds, while a joint something pushes off its goal moves 100 ticks in this time at the hold-still block's seed
+# speed (200 steps/s), far past any bound below (no bench measurement yet: B9).
 LET_OFF_S = 0.5
+# The let-off is judged by saturation and direction. Its load on two steady readings at most this share of the level:
+# a loop a fifth under its cap is not at it, so a higher cap leaves its output as it is (a free joint holding its
+# weight reads at most half its level, HOLD_LOAD_FACTOR's, a quarter more with links that heavy). Set where it stands,
+# a joint pressed on something that gives springs back away from it — a loop of stiffness P against a spring k, by
+# P / (P + k) of the lead its goal pressed with, always less than that lead —, so backing away is accepted up to the
+# lead at the press's last reading (and the jitter); moving further into the gauge than a resting joint does is not.
+LET_OFF_LOAD_FRACTION = 0.8
 # The servo's minimum starting torque (EEPROM, 0.1 %; the vendor's memory table), read and recorded.
 REG_MIN_STARTING_TORQUE = 24
 # A fit whose presses span less than this ratio multiplies the gauge's noise in its extrapolation to Max_Torque_Limit
@@ -178,23 +186,29 @@ _HANDS = (" Bring the stand in from the side and keep your fingers out from betw
 # - shoulder: the upper arm upright, the forearm raised (2.6) and the claw tilted back (1.5, which keeps the tower
 #   check clear); it leans forward toward the base to 1.8 (13° from upright), where the upper arm's box stays 20.9 mm
 #   off the base's and gravity, 0.66 N·m by the CAD masses, leaves room for levels under the STS3250's trip.
-# Gravity helps every close (test_native_bench_pf1.py holds them to it), so a press never has to lift the arm.
+# Gravity helps every close (test_native_bench_pf1.py holds them to it), so a press never has to lift the arm. Where
+# the gauge goes: with its head 10 mm off the face that closes, the face reaches it with at least twice the stall's
+# lead of the close left for the push, before any other link (the driver's box model; the claw by the arc) — the
+# shoulder 80–120 mm above its axis (under about 51 mm the close never presses, from about 140 mm the forearm meets the
+# gauge first), the elbow 20–200 mm along the forearm, the claw's blade 15 mm or more from its pivot.
 POINTS = {point.name: point for point in (
     Point("claw", 6, -1, bench_arm.HOME_ARM_RAD + (bench_arm.CLAW_OPEN_RAD,), bench_arm.CLAW_CLOSED_RAD,
           "Claw: the arm stands at HOME with the claw open. Fix the gauge " + _FIXED + ", its flat head between the "
-          "blades against the inner face of the blade the claw servo turns, about 10 mm from that blade's tip, its "
-          "axis at right angles to the blade. The other blade turns with it (they are geared) and must not touch "
-          "the gauge." + _HANDS,
+          "blades against the inner face of the blade the claw servo turns, about 10 mm from that blade's tip and at "
+          "least 15 mm from its pivot, its axis at right angles to the blade. The other blade turns with it (they are "
+          "geared) and must not touch the gauge." + _HANDS,
           "Put a hand under the forearm near the elbow, never between the claw and the gauge"),
     Point("elbow", 3, -1, (0.0, 1.5708, 1.5708, 1.0, 0.0, bench_arm.CLAW_OPEN_RAD), 0.8,
           "Elbow: the upper arm stands upright, the forearm points level forward. Fix the gauge " + _FIXED + ", "
-          "under the forearm, its flat head pointing up about 10 mm below the forearm's underside, as near the elbow "
-          "as it fits, its axis vertical. The forearm swings down onto it." + _HANDS,
+          "under the forearm, its flat head pointing up about 10 mm below the forearm's underside, 20 to 200 mm from "
+          "the elbow axis and as near the elbow as it fits, its axis vertical. The forearm swings down onto it."
+          + _HANDS,
           "Hold the forearm from above near the wrist, never between the forearm and the gauge"),
     Point("shoulder", 2, 1, (0.0, 1.5708, 2.6, 1.5, 0.0, bench_arm.CLAW_OPEN_RAD), 1.8,
           "Shoulder: the upper arm stands upright, the forearm raised. Fix the gauge " + _FIXED + ", in front of the "
-          "upper arm, its flat head pointing back at the upper arm's front face about 10 mm from it, above the "
-          "shoulder axis, its axis level. The upper arm leans forward onto it." + _HANDS,
+          "upper arm, its flat head pointing back at the upper arm's front face about 10 mm from it, 80 to 120 mm "
+          "above the shoulder axis (lower, the close ends before it presses; higher, the forearm meets the gauge), its "
+          "axis level. The upper arm leans forward onto it." + _HANDS,
           "Hold the upper arm from behind at the elbow, never between the arm and the gauge"),
 )}
 CONFIRM = "Press Enter to go on (the arm energises, glides to HOME, then to the {name} start pose), or Ctrl+C to stop "
@@ -224,8 +238,8 @@ STOPPED_LEFT = ("THE ARM STAYS ENERGISED AFTER A STOP RULE: the script moves not
                 "torque off. {support}, and switch the arm's 12 V supply off.")
 RESET_LEFT = ("A SERVO RESET ({reset}): the script sends nothing more to the arm. {support}, and switch its 12 V "
               "supply off; it is energised again only by a new run, through the driver's torque-on.")
-LIMIT_LEFT = ("SERVO {sid}'S TORQUE LIMIT IS STILL {value} PER MILLE: nothing is written after a stop rule. The 12 V "
-              "power cycle restores it (the servo reloads it from its EEPROM at power-up).")
+LIMIT_LEFT = ("SERVO {sid}'S TORQUE LIMIT IS STILL {value} PER MILLE: {why}. The 12 V power cycle restores it (the "
+              "servo reloads it from its EEPROM at power-up).")
 LIMIT_UNKNOWN = ("SERVO {sid}'S TORQUE LIMIT MAY STILL BE {value} PER MILLE: {why}. Switching the 12 V off and on "
                  "restores it (the servo reloads it from its EEPROM at power-up).")
 LEFT_PROMPT = ("The arm is still energised: {support}, switch its 12 V supply off, then lay it down forward on the "
@@ -356,7 +370,7 @@ def write_torque_limit(arm, sid, value):
 def restore_torque_limit(arm, sid, max_torque):
     """Servo ``sid``'s ``Torque_Limit`` back to its ``max_torque``, read back (``write_torque_limit``: the value read),
     or None — not written — when it does not read ``Torque_Enable`` 1 (a servo that reset reloaded it at power-up; a
-    silent one cannot be written). Only after ``let_off`` while a goal may lead into the gauge."""
+    silent one cannot be written). Only after ``Press.let_off`` while a goal may lead into the gauge."""
     h = arm.feedback(sid)
     if not h.ok or h.torque_enable != 1:
         return None
@@ -367,32 +381,6 @@ def rest_tolerance(sag_ticks):
     """How far from its goal (ticks) a resting joint is found, for one whose loop held it ``sag_ticks`` off its goal at
     the start pose (``REST_TOLERANCE_FACTOR``)."""
     return REST_TOLERANCE_FACTOR * (bench_arm.START_AGREE_TICKS + sag_ticks)
-
-
-def let_off(arm, sid, overload, tolerance):
-    """The press let off where the pressing joint stands, so a higher ``Torque_Limit`` never presses harder: its goal
-    set to a steady reading (``steady_feedback``) by the driver's hold-still block
-    (``_seed_goal_from_present_locked``'s: Goal = Present at the seed speed), read back, and after ``LET_OFF_S`` of the
-    read loop the joint found resting within ``tolerance`` ticks of it (judged at once, it has not had the time to
-    move). The goal tick, or None: nothing more is written (no steady reading, a servo not reading ``Torque_Enable``
-    1, no answer, a goal that does not read back, a joint that does not rest there)."""
-    fb, d = arm.fb, arm.driver
-    h = steady_feedback(arm, sid, overload)
-    if h is None or h.torque_enable != 1:
-        return None
-    try:
-        with arm.node._bus_lock:
-            arm.bus.write(sid, fb.REG_ACCELERATION, bytes([d["WRITE_ACCELERATION"]]) + fb.le16(h.position_raw)
-                          + fb.le16(0) + fb.le16(d["SEED_SPEED_STEPS"]))
-    except (fb.FeetechBusError, OSError):
-        return None
-    if held_goal_tick(arm, sid) != h.position_raw:
-        return None
-    arm.hold(LET_OFF_S)
-    rest = steady_feedback(arm, sid, overload)
-    if rest is None or abs(rest.position_raw - h.position_raw) > tolerance:
-        return None
-    return h.position_raw
 
 
 def min_starting_torque(arm, sid):
@@ -505,7 +493,7 @@ class Press:
         self.limit_set = self.restored = self.gauge_text = self.let_off_tick = None
         self.limit_written = self.pressing = False      # a level write was sent; its goal may lead into the gauge
         self.missed, self.last_line, self.above_limit = 0, -1, 0
-        self.ended_by, self.released = None, False
+        self.ended_by = self.released = None             # released: None not tried, False short of the start
 
     # ── the close and the hold ──────────────────────────────────────────────
     def run(self):
@@ -650,14 +638,48 @@ class Press:
         if t >= self.time_limit_s:
             raise _PushEnds("time")
 
+    def let_off(self):
+        """The press let off where the pressing joint stands (a Ctrl+C, an error or the end of input in the close or
+        the hold), so a higher ``Torque_Limit`` never presses harder: its goal set to a steady reading by the driver's
+        hold-still block (``_seed_goal_from_present_locked``'s: Goal = Present at the seed speed) and read back; after
+        ``LET_OFF_S`` of the read loop, two steady readings with the load at most ``LET_OFF_LOAD_FRACTION`` of the
+        level, the joint no further into the close than ``tolerance`` ticks and backed away from it no more than the
+        lead at the press's last reading and the jitter. The goal tick, or None: nothing more is written (no steady
+        reading, a servo not reading ``Torque_Enable`` 1, no answer, a goal that does not read back, a judgement that
+        fails)."""
+        arm, fb, d = self.arm, self.arm.fb, self.arm.driver
+        overload = self.overload[self.sid]
+        h = steady_feedback(arm, self.sid, overload)
+        if h is None or h.torque_enable != 1:
+            return None
+        try:
+            with arm.node._bus_lock:
+                arm.bus.write(self.sid, fb.REG_ACCELERATION, bytes([d["WRITE_ACCELERATION"]]) + fb.le16(h.position_raw)
+                              + fb.le16(0) + fb.le16(d["SEED_SPEED_STEPS"]))
+        except (fb.FeetechBusError, OSError):
+            return None
+        if held_goal_tick(arm, self.sid) != h.position_raw:
+            return None
+        arm.hold(LET_OFF_S)
+        lead = 0.0 if self.last is None else max(0.0, self.last[3]) / d["RAD_PER_TICK"]
+        for _reading in range(2):
+            rest = steady_feedback(arm, self.sid, overload)
+            if rest is None or abs(rest.load_raw) > LET_OFF_LOAD_FRACTION * self.level:
+                return None
+            ahead = self.point.direction * self.sign * (rest.position_raw - h.position_raw)
+            if ahead > self.tolerance or -ahead > lead + bench_arm.START_AGREE_TICKS:
+                return None
+        return h.position_raw
+
     def release_limit(self):
         """The limit back to Max_Torque_Limit (``restore_torque_limit``), the press let off first while it may still
         be on (``let_off``): None, or why the limit may still be the level (nothing more is written then)."""
         if self.pressing:
-            self.let_off_tick = let_off(self.arm, self.sid, self.overload[self.sid], self.tolerance)
+            self.let_off_tick = self.let_off()
             if self.let_off_tick is None:
                 return (f"the press was not let off (no steady reading of servo {self.sid} with its torque on, a goal "
-                        f"that did not read back, or a joint not resting within {self.tolerance} ticks of it)")
+                        "that did not read back, a load still near its level, or a joint that went further into the "
+                        "close or backed away more than the press's lead)")
             self.pressing = False
         self.restored = restore_torque_limit(self.arm, self.sid, self.max_torque)
         if self.restored != self.max_torque:
@@ -948,11 +970,7 @@ def _session(arm, args, started_at, script, ask, live, state, probe, protection,
                 if press.ended_by in ("reset", "refused", "unsteady", "limit_not_set"):
                     refused = None if press.refused is None else f"close {k}: {press.refused}"
                     break
-                why = press.release_limit()
-                if why is not None:
-                    refused = f"release {k}: {why}"
-                    live.put(refused)
-                    break
+                # The release at the level: what stops it is pushed with no more than the press just measured.
                 glide = state.glide(home=False, target=point.start, from_held=True)
                 rest = steady_feedback(arm, sid, overload) if glide.ok else None
                 if glide.ok and (rest is None or abs(rest.position_raw - start_tick) > tolerance):
@@ -965,6 +983,12 @@ def _session(arm, args, started_at, script, ask, live, state, probe, protection,
                 if not glide.ok:
                     refused = f"release {k}: {glide.message}"
                     live.put(glide.message)
+                    break
+                press.pressing = False
+                why = press.release_limit()
+                if why is not None:
+                    refused = f"release {k}: {why}"
+                    live.put(refused)
                     break
                 press.gauge_text = asked(PEAK_PROMPT.format(k=k)).strip()
                 if k == 1:
@@ -1011,14 +1035,18 @@ def _session(arm, args, started_at, script, ask, live, state, probe, protection,
         late.clear()
 
     def restore_last():
-        """The last close's limit, if a level was written and the limit not restored yet: after a stop rule left low
-        and named (nothing is written after one); otherwise back as the release does it (``Press.release_limit``),
-        said in capitals when it cannot be."""
+        """The last close's limit, if a level was written and the limit not restored yet: after a stop rule, a reset
+        or a release that did not reach the start left low and named (nothing is written then); otherwise back as
+        ``Press.release_limit`` does it, said in capitals when it cannot be."""
         press = presses[-1] if presses else None
         if press is None or not press.limit_written or press.restored == max_torque:
             return
-        if stopped:
-            live.put(LIMIT_LEFT.format(sid=sid, value=press.level))
+        low = ("nothing is written after a stop rule" if stopped
+               else "nothing is sent after a servo reset" if state.reset is not None
+               else "the release did not reach the start, so it pushes on what stopped it with no more than that"
+               if press.released is False else None)
+        if low is not None:
+            live.put(LIMIT_LEFT.format(sid=sid, value=press.level, why=low))
             return
         why = press.release_limit()
         if why is not None:

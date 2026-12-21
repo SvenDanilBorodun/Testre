@@ -462,12 +462,13 @@ from the goals the servos hold, with the driver's own goal writes; contact is wh
 the push stops — the servo then holds its last goal, pressed on the gauge — when its load reaches the level, at 80 % of
 its trip, when its goal runs 0.05 rad ahead of the joint (no goal ever runs further: if the gauge slips, the farthest
 corner of the arm moves at most 30 mm), at the limit (no gauge in the gap), at twice the close's time, or after two
-readings missed in a row. Then 3 s held (a contact longer than 0.5 s counts as quasi-static, a clamping). Then, in this
-order: the press is let off where the joint stands (its goal set to a steady reading and read back, and half a second
-later the joint still found resting there); only then the servo's `Torque_Limit` goes back to its `Max_Torque_Limit`
-and is read back, so the higher limit never presses harder; then the arm backs off to the start, begun at the goals
-the servos hold, and the pressing joint (the claw too) must read at the start — within twice its readings' jitter and
-the sag it showed there — or the run ends with the arm energised; then the script asks for the gauge's peak. One line
+readings missed in a row. Then 3 s held (a contact longer than 0.5 s counts as quasi-static, a clamping). Then the arm
+backs off to the start still at the level, begun at the goals the servos hold — the level is at least twice what the
+joint holds over the close, which the way back retraces, so it lifts the arm (1.5 times what it needs with every link
+a quarter heavier) —, and the pressing joint (the claw too) must read at the start, within twice its readings' jitter
+and the sag it showed there; only then the servo's `Torque_Limit` goes back to its `Max_Torque_Limit` and is read
+back, and the script asks for the gauge's peak. A way back that something stops pushes on it with no more than the
+level just pressed: the run ends with the arm energised and the limit left at the level, said in capitals. One line
 a second shows the time, the joint, how far its goal leads it, its load against its limit, its current and
 temperature; a load read above the level the servo read back is said in capitals at once and counted.
 
@@ -478,9 +479,13 @@ load above 90 % of the servo's own overload threshold, above 60 °C, a voltage b
 moved or switched off any more: no release, no next close, no glide home, no question before a torque-off, and the
 pressing servo's `Torque_Limit` stays at the level, which the end says in capitals. The 12 V power cycle you make then
 restores it (the servo copies `Max_Torque_Limit` from its EEPROM into `Torque_Limit` at power-up — the vendor's memory
-table; unproven on a servo until B9). Every other way out (the end, Ctrl+C, an error, the end of the keyboard's input)
-lets the press off and restores the limit as the release does; a servo that cannot be written so (no answer, its torque
-not on, a joint that does not rest) is named in capitals and left to the same power cycle.
+table; unproven on a servo until B9). After a reset, or a way back that did not reach the start, the same. A Ctrl+C,
+an error or the end of the keyboard's input in the close or the hold lets the press off first — the goal set to a
+steady reading and read back; half a second later the load well under the level (at most 80 % of it, so the loop is
+not at its cap) and the joint no further into the close, while backing away from the gauge as it springs back is
+accepted up to the press's lead — and then restores the limit; a servo that cannot be let off or written so (no
+answer, its torque not on, a load still near its level, a joint pushed on or pulled back) is named in capitals and left
+to the same power cycle.
 
 The end is RG-H1's: at HOME, read afresh after the driver's HOME glide, the record is written, then the question before
 the torque goes off, and only Enter lets it go off; anywhere else (mid-press, at a start pose, a glide back that stops
@@ -498,7 +503,11 @@ Run it so:
    with `--tower-kit` when the kit is mounted. Read the block between the two lines of `=`. At `Press Enter to go on…`,
    a hand at the 12 V switch, then Enter.
 4. At the setup question (`Claw: …`, `Elbow: …`, `Shoulder: …`) fix the gauge where it says, in a vise or clamped to a
-   stand on the table — never in your hand. Bring the stand in from the side and set its height from beside the arm:
+   stand on the table — never in your hand. Where along the arm, with the head about 10 mm off the face: at the
+   shoulder 80 to 120 mm above the shoulder axis (below about 51 mm the close ends before it presses, and the forearm
+   meets a gauge from about 140 mm); at the elbow 20 to 200 mm from the elbow axis, as near the elbow as it fits (from
+   about 220 mm the wrist is next to it); at the claw on the driven blade at least 15 mm from its pivot. Every place
+   in these ranges leaves at least 0.1 rad of the close — twice what its push needs — after contact. Bring the stand in from the side and set its height from beside the arm:
    your fingers never go between the gauge head and the arm, and never under the energised arm where it would fall. The
    head about 10 mm from the face that closes, its axis along that face's motion; only the head may touch the arm (at
    the claw the other blade turns with the driven one — they are geared — and must not touch the gauge). Hands clear,
@@ -554,7 +563,8 @@ extrapolation to the cap is the line's, never one press scaled; it is a projecti
 the standard error says how much), and a program presses at the cap only until the servo's overload protection cuts in
 after its protection time (2 s in the vendor's table; each servo's own is in the record). Above 2 s the STS3250 is
 bounded by its 2.0 A over-current trip, about 480 per mille at its stall current's 4.2 mA per mille, under its cap:
-`at_trip_current_n` is the force there. At the claw the reading is the servo's whole torque through one
+`at_trip_current_n` is the force there. The elbow's levels at 4.2 mA per mille (303 to 383 per mille) span only about
+1.26 times, so its fit usually carries the narrow-span flag: its prediction error is reported, not refused. At the claw the reading is the servo's whole torque through one
 blade: the upper bound. A finger held between both blades feels about τ / (r1 + 0.947 r2) from each (r1, r2 the two
 blades' levers; the blades are geared 18:19), about half; a finger-sized load cell between both blades would measure it
 directly. The gauge is rigid (DGUV's „hard" configuration): at a given servo output the quasi-static force does not

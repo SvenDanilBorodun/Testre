@@ -22,7 +22,7 @@ the driver's own deps-free unit test), so the bench behaves like the product:
   the product sends it in ~1 s chunks, each replacing the last; judged first by the driver's own box model
   (``feetech_geometry.swept_lowest_z`` with the driver's floor tolerance) and, on the tower, its tower check
   (``feetech_geometry.tower_glide_decision`` with the driver's windows) — the checks ``run_home`` applies to
-  HOME, applied to the bench's target;
+  HOME, applied to the bench's target; asked (``from_held``), the leg begins at the goals the servos hold;
 - ``run()`` / ``hold()`` is the driver's read tick (``_read_tick``, unchanged) and one iteration of its write
   loop per period, on one thread, on the injected clock. That iteration (``write_step``) is the one re-typed
   piece: ``_write_loop`` cannot run one period at a time, so its body is mirrored and held byte-equal to the
@@ -296,6 +296,27 @@ class BenchArm:
             previous = reading
         return None
 
+    def held_goals(self):
+        """The goals the six servos hold now (register 42, read back as written; radians), from two SYNC_READs that
+        agree tick for tick — up to ``GLIDE_READ_ATTEMPTS + 1`` reads, so a dropped or corrupted reply is read again —
+        or None."""
+        d, fb = self.driver, self.fb
+        ids = list(d["SERVO_IDS"])
+        previous = None
+        for _attempt in range(GLIDE_READ_ATTEMPTS + 1):
+            try:
+                with self.node._bus_lock:
+                    replies = self.bus.sync_read(fb.REG_GOAL_POSITION, 2, ids)
+            except OSError:
+                replies = {}
+            if any(sid not in replies for sid in ids):
+                continue
+            ticks = [fb.decode_sign_magnitude(fb.from_le16(replies[sid][1][0], replies[sid][1][1]), 15) for sid in ids]
+            if ticks == previous:
+                return [d["tick_to_rad"](tick, sign) for tick, sign in zip(ticks, d["JOINT_SIGNS"])]
+            previous = ticks
+        return None
+
     def torque_readings(self):
         """``{sid: Torque_Enable}`` of every servo that answered one SYNC_READ of register 40 (a port error: none)."""
         try:
@@ -358,11 +379,14 @@ class BenchArm:
         stopped = self._execute(d["build_boot_home"](current), on_tick)
         return Glide(not stopped, stopped or "", tuple(current), depth, judged, bool(stopped))
 
-    def glide_to(self, target, duration_s, on_tick=None) -> Glide:
+    def glide_to(self, target, duration_s, on_tick=None, from_held=False) -> Glide:
         """A move to ``target`` (five arm joints and the claw) along the path of a program's leg — the server's
         ``build_segment`` quintic, installed whole (the product sends ~1 s chunks) — judged first by the
         driver's box model and, on the tower, its tower check, and before them by a servo without torque
-        (``unpowered``); refused, nothing moves. ``on_tick`` as in ``run``."""
+        (``unpowered``); refused, nothing moves. ``on_tick`` as in ``run``. ``from_held``: the leg begins at the goals
+        the servos hold (``held_goals``; the reading when they cannot be read), not at the reading: a gravity-loaded
+        joint rests short of its goal by its position loop's error, and a leg begun at the reading first lowers its
+        goal to it, so the joint drops by as much again. The checks then judge the leg from both."""
         d, node, fg = self.driver, self.node, self.geometry
         if not node._torque_on:
             return Glide(False, "energise first", None, None, None)
@@ -374,19 +398,23 @@ class BenchArm:
             return Glide(False, "no reading of the arm", None, None, None)
         n = d["N_ARM_JOINTS"]
         target = [float(v) for v in target]
-        depth = fg.swept_lowest_z(list(current)[:n], target[:n], fg.V1)
+        held = self.held_goals() if from_held else None
+        begins = [list(current)] + ([held] if held is not None else [])
+        depths = [fg.swept_lowest_z(begin[:n], target[:n], fg.V1) for begin in begins]
+        depth = min((v for v in depths if v is not None), default=None)
         tol = d["BOOT_HOME_FLOOR_TOL_M"]
         if tol > 0.0 and depth is not None and depth < -tol:
             return Glide(False, d["BOOT_HOME_FLOOR_REFUSAL_DE"], tuple(current), depth, None)
         judged = None
         if self.tower_kit:
-            judged = fg.tower_glide_decision(list(current)[:n + 1], target[:n + 1], d["ARM_PROFILE"],
-                                             d["TOWER_WINDOW_RAD"])
-            if judged[0] != fg.TOWER_CLEAR:
-                message = (d["TOWER_GLIDE_REFUSAL_DE"] if judged[0] == fg.TOWER_REFUSED
-                           else d["TOWER_GLIDE_UNJUDGEABLE_DE"])
-                return Glide(False, message, tuple(current), depth, judged)
-        stopped = self._execute(quintic_leg(list(current)[:n + 1], target[:n + 1], duration_s), on_tick)
+            for begin in begins:
+                judged = fg.tower_glide_decision(begin[:n + 1], target[:n + 1], d["ARM_PROFILE"],
+                                                 d["TOWER_WINDOW_RAD"])
+                if judged[0] != fg.TOWER_CLEAR:
+                    message = (d["TOWER_GLIDE_REFUSAL_DE"] if judged[0] == fg.TOWER_REFUSED
+                               else d["TOWER_GLIDE_UNJUDGEABLE_DE"])
+                    return Glide(False, message, tuple(current), depth, judged)
+        stopped = self._execute(quintic_leg(begins[-1][:n + 1], target[:n + 1], duration_s), on_tick)
         return Glide(not stopped, stopped or "", tuple(current), depth, judged, bool(stopped))
 
     def _execute(self, points, on_tick=None):

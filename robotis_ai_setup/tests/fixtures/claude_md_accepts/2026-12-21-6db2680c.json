@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-21",
+ "reason": "FVM-9: orange-pi-agent.md says exactly what yields 503 status_unknown at the Pi's start: a docker that is missing or does not answer within 10 s",
+ "changes": [
+  ".claude/rules/orange-pi-agent.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

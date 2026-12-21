@@ -16,8 +16,8 @@
 | Teil | Hinweis |
 |---|---|
 | Grundplatte mit Kameraturm, fertig montiert (gedruckte Grundplatte mit Turm-Fuß, Aluminium-Profil, Kopf mit Turm-Kamera) | Die Grundplatte trägt den Turm und den Roboter. In zwei Mulden (35 × 35 mm) neben dem Turm liegen die Marker 480 und 481 – nicht abziehen, nicht überkleben. In die Platte sind vier Stifte gedruckt und vier M5-Muttern eingedruckt. Am Turm nichts lösen. |
-| Sockel B für den V1 (gedruckt) | Der Sockel des V1 für diese Grundplatte: Seine vier runden Löcher passen auf die vier Stifte. Die Befestigung des OMX folgt später. |
-| Vier Zylinderschrauben M5 × 16 (ISO 4762, Innensechskant 4 mm) mit vier Unterlegscheiben | Halten den Sockel auf der Grundplatte. Mit 0,5 N·m anziehen – nie fester. |
+| Sockel B (gedruckt), der eigene Sockel des V1 | Der Arm wird vor der Auslieferung auf Sockel B aufgebaut; Roboter und Sockel bleiben ein Teil – nie voneinander trennen. Die vier runden Löcher des Sockels passen auf die vier Stifte der Grundplatte. Die Befestigung des OMX folgt später. |
+| Vier Zylinderschrauben M5 × 16 (ISO 4762, Innensechskant 4 mm) mit vier Unterlegscheiben | Halten den Sockel auf der Grundplatte. Nur handfest anziehen (siehe „Umbau“, Schritt 3). |
 | Innensechskantschlüssel 4 mm | Für die vier Schrauben. |
 | Turm-Kamera (Innomaker U20CAM-1080P-S1) mit USB-Verlängerung | Die Verlängerung gehört nur an die Turm-Kamera. |
 | Szenen-Matte (laminiert, passend zum Arm: V1 oder OMX) | Flach lagern, nicht rollen. |
@@ -52,7 +52,8 @@ Druckgröße) für den Schritt „Kamera mit der Tafel vermessen" – siehe unte
 3. **Den Roboter auf die Grundplatte setzen:** Die Grundplatte kommt mit dem
    Turm fertig montiert. Am Turm und an seinen Schrauben nichts lösen und
    **das Objektiv der Kamera nicht verdrehen** – es ist scharf gestellt und mit
-   einer Markierung gesichert. Den V1 auf seinem Sockel B **gerade** über die
+   einer Markierung gesichert. Der V1 sitzt fest auf seinem Sockel B (Roboter
+   und Sockel nie trennen). Den V1 mit dem Sockel **gerade** über die
    vier Stifte der Grundplatte halten und **gerade** aufsetzen, bis der Sockel
    flach aufliegt – nicht mit einem Ende zuerst. Verkantet er (ab etwa 5°
    Neigung, bei engen Kits schon ab etwa 2°), den Sockel gerade ausrichten, bis
@@ -62,18 +63,23 @@ Druckgröße) für den Schritt „Kamera mit der Tafel vermessen" – siehe unte
    Kunststoff. Gleich nach dem Aufsetzen auf jede der vier Schrauben M5 × 16
    eine Unterlegscheibe stecken, die Schrauben von Hand durch die vier
    Eckbohrungen des Sockels in die Muttern der Grundplatte drehen, bis sie
-   greifen, und dann **über Kreuz** mit dem 4-mm-Schlüssel anziehen: handfest
-   und dann noch **eine Vierteldrehung** – das sind etwa **0,5 N·m**, mit zwei
-   Fingern am kurzen Schenkel des Schlüssels; den langen Schenkel nie als Hebel
-   nehmen. Wer einen Drehmoment-Schraubendreher hat, stellt ihn auf 0,5 N·m.
-   **Nie fester**, sonst reißt eine eingedruckte Mutter aus. Nie eine
+   greifen, und dann **über Kreuz nur handfest** anziehen: mit zwei Fingern am
+   kurzen Schenkel des 4-mm-Schlüssels, und **aufhören, sobald die Schraube
+   fest sitzt** – nicht weiterdrehen; den langen Schenkel nie als Hebel nehmen.
+   Wer einen Drehmoment-Schraubendreher hat, stellt ihn auf 0,5 N·m, nie mehr.
+   Warum so wenig: Die eingedruckten Muttern reißen schon ab etwa 0,8 N·m aus
+   dem Kunststoff, und jede Schraube muss nur etwa 41 N halten. Nie eine
    Schraube anziehen, ohne dass der Roboter auf der Grundplatte sitzt. Die
-   Lage bestimmen allein die Stifte; die Schrauben halten nur. Die Grundplatte liegt flach auf dem Tisch
-   und wackelt nicht; den Turm danach nicht mehr verschieben. Zum Abnehmen den
+   Lage bestimmen allein die Stifte; die Schrauben halten nur. Die Grundplatte
+   liegt flach auf dem Tisch und wackelt nicht; den Turm danach nicht mehr
+   verschieben. Zum Abnehmen den
    Sockel ebenso **gerade** abheben. (Die Befestigung des OMX folgt später;
    dieser Schritt gilt für den V1.)
 4. **Die Turm-Kamera an einen eigenen USB-Anschluss stecken** (siehe
-   „USB-Anschlüsse" unten), mit der mitgelieferten Verlängerung.
+   „USB-Anschlüsse" unten), mit der mitgelieferten Verlängerung. Eine
+   Ersatz-Kamera gibt es nur von EduBotics, vermessen wie jede Kit-Kamera –
+   nie eine anderswo gekaufte Kamera einbauen: Der Arm-Check bemerkt eine
+   Linse außerhalb des Bereichs nicht.
 5. **Die Szenen-Matte auflegen:** bis zum Anschlag an die Grundplatte
    schieben (der Ausschnitt der Matte umschließt die Platte), glatt auflegen
    und die Ecken mit den vier Klebepunkten fixieren. Die Matte darf keine
@@ -335,8 +341,13 @@ macht die Schutzabstände zum Turm ungültig.
   vier Löcher des Sockels mit Prüfstiften prüfen: **Ø 5,75 mm geht hinein,
   Ø 5,90 mm nicht**. Danach Grundplatte und Sockel einmal zusammenstecken
   (Paarprobe): Der Sockel sitzt ohne Kraft und ohne Wackeln.
-- **Schrauben:** M5 × 16 mit Unterlegscheibe, mit **0,5 N·m** anziehen – nie
-  fester (sonst reißt die eingedruckte Mutter aus).
+- **Schrauben:** M5 × 16 mit Unterlegscheibe, nur handfest anziehen (zwei
+  Finger am kurzen Schenkel des 4-mm-Schlüssels, aufhören, sobald die Schraube
+  fest sitzt) oder mit dem Drehmoment-Schraubendreher auf **0,5 N·m** – nie
+  fester: Die eingedruckte Mutter reißt ab etwa 0,8 N·m aus, und jede Schraube
+  muss nur etwa 41 N halten.
+- **Den V1 auf seinem Sockel B aufbauen,** bevor das Kit ausgeliefert wird:
+  Sockel B ist der eigene Sockel des V1, Roboter und Sockel bleiben ein Teil.
 
 **Den Roboter-Sockel aufsetzen und abnehmen**
 
@@ -360,7 +371,9 @@ macht die Schutzabstände zum Turm ungültig.
 
 - Jede Kamera wird vor der Auslieferung scharf gestellt, das Objektiv
   gesichert (Markierung) und **einmal mit einer Kamera-Tafel aus der
-  Druckerei vermessen**.
+  Druckerei vermessen** – auch jede Ersatz-Kamera. Diese Prüfung und die
+  Kamera-Tafel sind die einzigen Stellen, die den Linsenbereich durchsetzen:
+  Der Arm-Check nimmt seit Version 2.41.14 auch Linsen etwas außerhalb an.
 - Sie wird nur ausgeliefert, wenn (a) ihre Linse im Bereich der Kalibrierung
   liegt (`LENS_BAND`: Brennweite 1150–1300 Bildpunkte, optische Mitte
   cx 919,5–1039,5 und cy 499,5–579,5, Seitenverhältnis 0,985–1,015,

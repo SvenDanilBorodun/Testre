@@ -6,6 +6,11 @@ For future sessions: do not stack new dated release narratives into `CLAUDE.md` 
 
 ## Dated stories (post-rewrite, newest-first)
 
+### 2026-12-21, release 2.41.13 (maintenance, `release/2.41`): the window's scan question asks docker on a worker, never on the Tk thread (port of `main`'s P22 fix round 4, FVM-6)
+
+- **What.** Since RV2P-2 the scan question ran `docker_manager.any_container_running` (one `wsl … docker ps`, bounded at 10 s) on the Tk thread whenever the window's flag reads False, the usual scan before a start: a wedged dockerd froze the window. `_scan_arms_after_stack_probe` asks it on a worker under the re-entrancy guard and hands the answer back through `root.after`; a probe that raises asks; `_confirm_arm_scan_closes_window` reads the answer and asks docker nothing.
+- **Port.** `gui_app.py` and the six test files are byte-identical to `main`'s. Red first here: the new tests against the old code failed 1 + 41 errors (the new signature and method missing), and the behaviour class without the helper failed „docker was asked on the Tk thread“ (1 != 0); green after (373 GUI tests).
+
 ### 2026-12-21, release 2.41.13 (maintenance, `release/2.41`): the poster fence walks every function at any depth, reads every docker spelling and counts the page's references to every stop sender (port of `main`'s P14a fix round 4, FVM-4)
 
 - **What.** The fence read only module-level functions and counted only the page's route strings, so an agent method restarting the arm container behind a new route, a second button reusing `handleStopEnv`, a shell-line `docker stop` and a literal `["docker", "kill", …]` in a window method passed. It now walks every function at any depth (`Class.method`), reads a docker command built through the builders, as a list or as a shell line (never a docstring), judges a management command by its pair, asks poster words for a window or agent function classified as taking the arm, and counts, per file of the page, the references of every function that sends a held route (`ROUTE_CALL_SITES`).

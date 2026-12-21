@@ -1384,7 +1384,9 @@ class ScanRefusalAndSetupContextTest(unittest.TestCase):
                 _reboot_required_pending=lambda: False).items():
             if not hasattr(owner, name):
                 setattr(owner, name, value)
-        scan(owner)
+        # The press after docker answered „no stack“; the probe on a worker is
+        # test_gui_arm_falls_warning.DockerIsAskedOnAWorker.
+        scan(owner, arm_up=False)
         return rec
 
     def test_a_refused_scan_touches_nothing_and_says_why(self):

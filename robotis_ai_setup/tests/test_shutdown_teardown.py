@@ -1141,7 +1141,6 @@ class TheScanAsksFirstWhenThereIsASessionToLose(unittest.TestCase):
         confirm = _load_method('_confirm_arm_scan_closes_window', {
             'webview_window': fake_webview,
             'tower_stop_dialog': fake_dialog,
-            'docker_manager': types.SimpleNamespace(any_container_running=lambda: False),
         })
         scan = _load_method('_scan_arms', {
             'threading': types.SimpleNamespace(Thread=_SyncThread),
@@ -1202,10 +1201,13 @@ class TheScanAsksFirstWhenThereIsASessionToLose(unittest.TestCase):
             running=False,
             cloud_only=types.SimpleNamespace(get=lambda: False),
         )
-        owner._confirm_arm_scan_closes_window = lambda fall_warned=False: confirm(owner, fall_warned)
+        owner._confirm_arm_scan_closes_window = (
+            lambda fall_warned=False, arm_up=False: confirm(owner, fall_warned, arm_up))
 
         for _ in range(clicks):
-            scan(owner)
+            # The press after docker answered „no stack“; the probe on a worker
+            # is test_gui_arm_falls_warning.DockerIsAskedOnAWorker.
+            scan(owner, arm_up=False)
         return owner, rec
 
     # ── no window: the handover case, and the common one ─────────────

@@ -231,7 +231,9 @@ class ARaisingScanDoesNotStrandTheButton(unittest.TestCase):
             _show_arm_repair=lambda *a, **k: None,
             running=False,
         )
-        method(owner)
+        # The press after docker answered „no stack“; the probe on a worker is
+        # test_gui_arm_falls_warning.DockerIsAskedOnAWorker.
+        method(owner, arm_up=False)
         return owner, rec
 
     def test_a_raising_scanner_leaves_the_button_usable(self):

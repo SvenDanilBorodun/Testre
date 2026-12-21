@@ -1,10 +1,10 @@
 {
- "commit": "a69c390625f5f2587e75d7eaac6f484d8ab7d9a3",
- "dirty_tree": true,
+ "commit": "a66afee4c060d940825bfc9d3bb2efa84162c8a3",
+ "dirty_tree": false,
  "python": "3.12.16",
  "numpy": "1.26.4",
  "tool": "run_tower_fit_proofs.py",
- "seconds": 44.6,
+ "seconds": 43.9,
  "result": {
   "before_704f7fa3": {
    "contract_hash": "0087eb45f8e74b0c831d11123ea3c48ed5e9c2a6a39c30ac6d8ff0fa0c8ce79c",
@@ -272,7 +272,7 @@
    }
   },
   "after": {
-   "contract_hash": "44e69f5a7e8290031fa27fff389c2160fabf2265afe29237da10db6b3c669ffa",
+   "contract_hash": "533f01adf98e22d6b179a2a3a0e25b4cc2b5bf8392d08a69dfde2c9349dc8918",
    "tags": {
     "480": [
      -0.075,
@@ -295,7 +295,7 @@
       "yaw_deg": -2.3436,
       "moves_mm": {
        "column": 4.739,
-       "block": 4.689,
+       "block": 4.64,
        "head": 2.83,
        "lens": 2.602,
        "socket": 4.698,
@@ -311,7 +311,7 @@
       "yaw_deg": 2.3436,
       "moves_mm": {
        "column": 4.706,
-       "block": 4.656,
+       "block": 4.606,
        "head": 2.778,
        "lens": 2.548,
        "socket": 4.666,
@@ -327,7 +327,7 @@
       "yaw_deg": 2.3436,
       "moves_mm": {
        "column": 2.787,
-       "block": 2.684,
+       "block": 2.731,
        "head": 2.854,
        "lens": 2.892,
        "socket": 2.676,
@@ -343,7 +343,7 @@
       "yaw_deg": -2.3436,
       "moves_mm": {
        "column": 2.729,
-       "block": 2.627,
+       "block": 2.673,
        "head": 2.802,
        "lens": 2.844,
        "socket": 2.619,
@@ -423,7 +423,7 @@
       "yaw_deg": -1.707,
       "moves_mm": {
        "column": 2.982,
-       "block": 2.969,
+       "block": 2.905,
        "head": 1.265,
        "lens": 1.068,
        "socket": 2.982,
@@ -439,7 +439,7 @@
       "yaw_deg": 1.6111,
       "moves_mm": {
        "column": 2.819,
-       "block": 2.81,
+       "block": 2.746,
        "head": 1.174,
        "lens": 0.986,
        "socket": 2.822,
@@ -455,7 +455,7 @@
       "yaw_deg": 1.6111,
       "moves_mm": {
        "column": 2.926,
-       "block": 2.851,
+       "block": 2.896,
        "head": 2.914,
        "lens": 2.902,
        "socket": 2.843,
@@ -471,7 +471,7 @@
       "yaw_deg": -1.707,
       "moves_mm": {
        "column": 3.015,
-       "block": 2.936,
+       "block": 2.982,
        "head": 2.987,
        "lens": 2.976,
        "socket": 2.928,
@@ -488,25 +488,25 @@
      "yaw_sd_mdeg": 22.24,
      "carried_lens_rms_mm": 0.027,
      "carried_lens_max_mm": 0.0905,
-     "top_parts_max_mm": 0.1432
+     "top_parts_max_mm": 0.1421
     },
     "0.1px": {
      "yaw_sd_mdeg": 32.01,
      "carried_lens_rms_mm": 0.0386,
      "carried_lens_max_mm": 0.1539,
-     "top_parts_max_mm": 0.2061
+     "top_parts_max_mm": 0.2054
     },
     "0.2px": {
      "yaw_sd_mdeg": 65.27,
      "carried_lens_rms_mm": 0.0783,
      "carried_lens_max_mm": 0.288,
-     "top_parts_max_mm": 0.3786
+     "top_parts_max_mm": 0.3793
     },
     "0.3px": {
      "yaw_sd_mdeg": 98.85,
      "carried_lens_rms_mm": 0.1182,
      "carried_lens_max_mm": 0.4053,
-     "top_parts_max_mm": 0.6535
+     "top_parts_max_mm": 0.6488
     }
    },
    "tolerances": {
@@ -527,7 +527,7 @@
      "yaw_worst_mdeg": 1380.88,
      "worst_box_move_mm": {
       "column": 2.198,
-      "block": 2.158,
+      "block": 2.144,
       "head": 1.54,
       "lens": 1.493,
       "socket": 2.162,

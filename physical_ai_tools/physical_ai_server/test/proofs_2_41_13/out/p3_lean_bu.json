@@ -1,14 +1,14 @@
 {
- "commit": "9c9a6c9c60e21dbfb483ed96fbc80c8c4cf0de3b",
- "dirty_tree": true,
+ "commit": "a66afee4c060d940825bfc9d3bb2efa84162c8a3",
+ "dirty_tree": false,
  "python": "3.12.16",
  "numpy": "1.26.4",
  "tool": "run_lean_proof.py",
- "contract_hash": "dd74acee2868abbf2d5c2a55b1d94d561056138712620f138df3faad7bb42d24",
+ "contract_hash": "533f01adf98e22d6b179a2a3a0e25b4cc2b5bf8392d08a69dfde2c9349dc8918",
  "population": "band_uniform",
  "kits": 3000,
  "seed": 2413,
- "seconds": 519.2,
+ "seconds": 1186.3,
  "lens_follow_max_mm": 10.0,
  "cos_18_8": 0.94665,
  "lean_today_mm": 17.5,
@@ -17,48 +17,48 @@
  "summary": {
   "omx": {
    "kits": 3000,
-   "accepted": 1899,
+   "accepted": 2977,
    "static": {
-    "n": 1893,
-    "refused": 6,
+    "n": 2967,
+    "refused": 10,
     "err_across": {
-     "n": 1893,
-     "p50": 1.195,
-     "p95": 2.489,
-     "p99": 3.469,
-     "max": 5.424
+     "n": 2967,
+     "p50": 1.213,
+     "p95": 2.593,
+     "p99": 3.51,
+     "max": 5.85
     },
-    "err_across_p999_mm": 4.831,
+    "err_across_p999_mm": 4.873,
     "err_along": {
-     "n": 1893,
-     "p50": 2.63,
-     "p95": 7.194,
-     "p99": 9.32,
+     "n": 2967,
+     "p50": 2.742,
+     "p95": 7.465,
+     "p99": 9.415,
      "max": 11.897
     }
    },
-   "lean_at_lens_mm": 16.29
+   "lean_at_lens_mm": 16.74
   },
   "v1": {
    "kits": 3000,
-   "accepted": 2205,
+   "accepted": 2976,
    "static": {
-    "n": 2196,
-    "refused": 9,
+    "n": 2959,
+    "refused": 17,
     "err_across": {
-     "n": 2196,
-     "p50": 1.264,
-     "p95": 2.725,
-     "p99": 3.532,
+     "n": 2959,
+     "p50": 1.289,
+     "p95": 2.773,
+     "p99": 3.428,
      "max": 6.126
     },
-    "err_across_p999_mm": 4.269,
+    "err_across_p999_mm": 4.252,
     "err_along": {
-     "n": 2196,
-     "p50": 1.963,
-     "p95": 5.54,
-     "p99": 7.102,
-     "max": 9.426
+     "n": 2959,
+     "p50": 2.135,
+     "p95": 5.744,
+     "p99": 7.493,
+     "max": 10.148
     }
    },
    "lean_at_lens_mm": 17.03

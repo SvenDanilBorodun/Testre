@@ -1,13 +1,13 @@
 {
- "commit": "ba78606a40c0749e073b51fec96c774054f34bc7",
- "dirty_tree": true,
+ "commit": "a66afee4c060d940825bfc9d3bb2efa84162c8a3",
+ "dirty_tree": false,
  "python": "3.12.16",
  "numpy": "1.26.4",
  "tool": "run_view_proofs.py",
  "contract_hash": "533f01adf98e22d6b179a2a3a0e25b4cc2b5bf8392d08a69dfde2c9349dc8918",
  "kits_per_population": 200000,
  "seed": 2413,
- "seconds": 562.6,
+ "seconds": 1113.5,
  "criteria": {
   "c1_measured_lenses_quiet_zone_ge_60px": true,
   "c2_tag_lost_le_0_1pct": true,

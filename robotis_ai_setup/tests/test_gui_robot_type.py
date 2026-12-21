@@ -170,7 +170,7 @@ class ScanArmsTypeAwareTest(unittest.TestCase):
             # lives in test_shutdown_teardown.py.
             _scan_confirm_open=False,
             _scan_blocked_reason=lambda: None,
-            _confirm_arm_scan_closes_window=lambda: True,
+            _confirm_arm_scan_closes_window=lambda *_a: True,
             btn_scan_leader=types.SimpleNamespace(config=lambda **kw: None),
             # The SECOND scan button: on a leader-less robot type Schritt A is
             # hidden and this is the one the student presses. `_scan_arms`
@@ -191,7 +191,9 @@ class ScanArmsTypeAwareTest(unittest.TestCase):
             _show_arm_repair=lambda *a, **k: None,
             running=False,
         )
-        method(owner)
+        # The press after docker answered „no stack“; the probe on a worker is
+        # test_gui_arm_falls_warning.DockerIsAskedOnAWorker.
+        method(owner, arm_up=False)
         self._logs = logs
         self._leader_status = leader_status
         self._follower_status = follower_status

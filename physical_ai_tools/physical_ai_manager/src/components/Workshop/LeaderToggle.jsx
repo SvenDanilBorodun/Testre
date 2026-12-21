@@ -31,6 +31,10 @@ import { rsControlBase, usePiMode } from '../../utils/piMode';
 import { noteUnauthorized } from '../../features/piAuth/piAuth';
 import Icon from '../icons/Icon';
 import { toastIcon } from '../icons/toast';
+import ArmFallsDialog from '../ArmFalls/ArmFallsDialog';
+import {
+  LEADER_OFF_ANYWAY_DE, LEADER_OFF_DE, LEADER_OFF_TITLE_DE, LEADER_ON_DE,
+} from '../ArmFalls/armFallsCopy';
 
 // Switching the leader on/off recreates the open_manipulator container, which
 // blips /joint_states + the camera topics. Doing that DURING an active
@@ -158,6 +162,10 @@ export default function LeaderToggle({ isActive, lockedReason = null }) {
   const [busy, setBusy] = useState(false);
   const [busyMsg, setBusyMsg] = useState('');
   const [showReconnect, setShowReconnect] = useState(false);
+  // Both presses recreate the arm container, which takes the follower's torque
+  // off: it falls. „Leader abschalten" asks first (ArmFallsDialog); „Leader
+  // verbinden" says it in its own confirmation (owner REL-Q1).
+  const [showLeaderOff, setShowLeaderOff] = useState(false);
   // Post-toggle readiness gate (Option A). `preparing` keeps the blocking overlay
   // up after the POST returns until the arm is really back; `prepTimedOut` offers
   // a manual continue once the hard cap is hit.
@@ -179,6 +187,13 @@ export default function LeaderToggle({ isActive, lockedReason = null }) {
   // topics and corrupts the episode (review M2).
   const taskPhase = useSelector((s) => s.tasks?.taskStatus?.phase);
   const taskBusy = TASK_BUSY_PHASES.has(taskPhase);
+  // The same block holds for the warning before „Leader abschalten": a run or
+  // Vormachen that starts while it is open (another device on a shared Pi)
+  // closes it, and its confirm re-checks (RV2P-1).
+  const toggleBlocked = busy || taskBusy || !!lockedReason;
+  useEffect(() => {
+    if (toggleBlocked) setShowLeaderOff(false);
+  }, [toggleBlocked]);
 
   // Type-aware hide: an omx_follower rig has NO leader, so the toggle is
   // meaningless there. `has_leader === false` hides it; omx_full / undefined
@@ -372,7 +387,7 @@ export default function LeaderToggle({ isActive, lockedReason = null }) {
           type="button"
           className={TOGGLE_BUTTON_CLASS}
           disabled={busy || taskBusy || !!lockedReason}
-          onClick={() => doToggle(true)}
+          onClick={() => setShowLeaderOff(true)}
           title={lockedReason || (taskBusy
             ? 'Während Aufnahme/Inferenz nicht verfügbar.'
             : 'Schaltet den Leader-Arm ab, damit Roboter Studio den Follower allein steuert.')}
@@ -432,6 +447,17 @@ export default function LeaderToggle({ isActive, lockedReason = null }) {
         </div>
       )}
 
+      <ArmFallsDialog
+        open={showLeaderOff}
+        idPrefix="leader-off"
+        title={LEADER_OFF_TITLE_DE}
+        text={LEADER_OFF_DE}
+        confirmLabel={LEADER_OFF_ANYWAY_DE}
+        onCancel={() => setShowLeaderOff(false)}
+        onConfirm={() => { setShowLeaderOff(false); if (!toggleBlocked) doToggle(true); }}
+        confirmDisabled={toggleBlocked}
+      />
+
       {showReconnect && (
         <div style={overlayStyle}>
           <div style={modalStyle}>
@@ -441,6 +467,9 @@ export default function LeaderToggle({ isActive, lockedReason = null }) {
               sichere, aufrechte Grundstellung (z.&nbsp;B. mit einem
               {' '}„Heimposition"-Block) und bewege den schlaffen Leader-Arm von
               Hand in dieselbe Stellung. Wenn beide Arme gleich stehen, klicke „Verbinden".
+            </p>
+            <p data-testid="leader-on-falls" style={{ fontWeight: 600, color: '#b45309' }}>
+              {LEADER_ON_DE}
             </p>
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 16 }}>
               <button type="button" onClick={() => setShowReconnect(false)}>Abbrechen</button>

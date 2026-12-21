@@ -16,7 +16,9 @@ printed and laminated by the print shop, one per station (OQ-A), rendered from t
 
 - the guide carries every rule (RULES) and lists the poster with the print-shop files;
 - every label the poster quotes („…“) sits at the control the poster means (LABEL_ANCHORS: the file
-  and the construct; a rename of the control, or a label without an anchor, fails; RVP-5);
+  and the construct; a rename of the control, or a label without an anchor, fails; RVP-5), and so
+  does every control the camera tower's texts name, quoted or as a menu path (TOWER_TEXTS: their
+  „Stoppen“ dialog sent students to a „Steuern → Grundstellung“ that never existed, RV2P-4);
 - every code path that stops, removes or recreates the arm container is named on the poster: the
   docker commands of every function, at any depth (``Class.method``), of every module of the window
   (`gui/app`) and the Orange Pi agent (`pi_agent`), built through the modules' builders, as a list or
@@ -121,7 +123,7 @@ LABEL_ANCHORS = {
     'Umgebung starten': [(GUI / 'gui_app.py', r'self\.btn_start = ttk\.Button\(\s*btn_frame, text="Umgebung starten",'),
                          (APP / 'pages/SystemPage.js', r"\{startingEnv \? 'Wird gestartet …' : 'Umgebung starten'\}")],
     'Leader abschalten (Roboter Studio)': [(APP / 'components/Workshop/LeaderToggle.jsx',
-                                            r"onClick=\{\(\) => doToggle\(true\)\}[^<]*>\s*"
+                                            r"onClick=\{\(\) => setShowLeaderOff\(true\)\}[^<]*>\s*"
                                             r"Leader abschalten \(Roboter Studio\)\s*</button>")],
     'Leader verbinden': [(APP / 'components/Workshop/LeaderToggle.jsx',
                           r"onClick=\{\(\) => setShowReconnect\(true\)\}[^<]*>\s*Leader verbinden\s*</button>")],
@@ -140,7 +142,7 @@ LABEL_ANCHORS = {
                                         r'text=f"Arme freigeben \(Administrator\) \(\{n\}\)",\s*'
                                         r'command=lambda u=unbound: self\._prompt_bind_arms\(u\),')],
     'Jetzt aktualisieren': [(APP / 'pages/SystemPage.js',
-                             r"onClick=\{handleUpdate\}[^>]*>\s*\{updating \? 'Aktualisierung läuft …' : "
+                             r"onClick=\{askUpdate\}[^>]*>\s*\{updating \? 'Aktualisierung läuft …' : "
                              r"'Jetzt aktualisieren'\}"),
                             (APP / 'components/PiUpdateGate.jsx', r"\? 'Erneut versuchen'\s*: 'Jetzt aktualisieren';")],
     'Daten zurücksetzen': [(GUI / 'gui_app.py',
@@ -149,6 +151,8 @@ LABEL_ANCHORS = {
                             r"onClick=\{\(\) => setResetStep\(1\)\}>\s*<Icon name=\"trash\" size=\{16\} />\s*"
                             r"Daten zurücksetzen\s*</Btn>")],
 }
+# The camera tower's texts, on the page and in the window: every control they name is held to it.
+TOWER_TEXTS = (APP / 'components/TowerHint/towerHintCopy.js', GUI / 'tower_stop_dialog.py')
 # The modules whose docker commands are scanned: every module of the window and of the Orange Pi
 # agent, so a new module (a tray icon, a kiosk) is read too (RV2P-6).
 SCANNED = (GUI, PI)
@@ -251,15 +255,16 @@ TORQUE_OFF_CALLERS = {
 ROUTE_CALL_SITES = {
     '/environment/stop': {'pages/SystemPage.js': (
         {'stopEnvironment': 4, 'handleStopEnv': 1, 'confirmTowerStop': 1}, 'Stoppen')},
-    '/environment/start': {'pages/SystemPage.js': ({'handleStartEnv': 1}, 'Umgebung starten')},
-    '/scan-arms': {'pages/SystemPage.js': ({'handleScanArms': 2}, 'Arm scannen')},
+    '/environment/start': {'pages/SystemPage.js': ({'askStartEnv': 1, 'handleStartEnv': 2}, 'Umgebung starten')},
+    '/scan-arms': {'pages/SystemPage.js': ({'askScanArms': 2, 'handleScanArms': 2}, 'Arm scannen')},
     '/roboter-studio/leader-disable': {'components/Workshop/LeaderToggle.jsx': (
         {'doToggle': 2}, 'Leader abschalten (Roboter Studio)')},
     '/roboter-studio/leader-enable': {'components/Workshop/LeaderToggle.jsx': ({'doToggle': 2}, 'Leader verbinden')},
     '/update': {'hooks/useAgentUpdate.js': ({'useAgentUpdate': 1, 'startUpdate': 1}, 'Jetzt aktualisieren'),
                 'pages/SystemPage.js': (
-                    {'useAgentUpdate': 2, 'startUpdate': 2, 'handleUpdate': 1}, 'Jetzt aktualisieren'),
-                'components/PiUpdateGate.jsx': ({'useAgentUpdate': 2, 'startUpdate': 1}, 'Jetzt aktualisieren')},
+                    {'useAgentUpdate': 2, 'startUpdate': 2, 'handleUpdate': 2, 'askUpdate': 1}, 'Jetzt aktualisieren'),
+                'components/PiUpdateGate.jsx': (
+                    {'useAgentUpdate': 2, 'startUpdate': 3, 'askUpdate': 1}, 'Jetzt aktualisieren')},
     '/factory-reset': {'pages/SystemPage.js': ({'handleReset': 1}, 'Daten zurücksetzen')},
 }
 # Every control of the window whose action reaches a way the arm container stops (a TORQUE_OFF_CALLERS
@@ -357,6 +362,25 @@ def _pdf_objects(path):
                 stream = zlib.decompress(stream)
         out[int(m.group(1))] = (re.sub(rb'/Length \d+', b'', dictionary), stream)
     return out
+
+
+def _string_literals(path):
+    """The texts a module defines (comments and docstrings left out): a Python module's string
+    constants (``NAME = "…"``), a JS module's ``export const NAME = '…'`` / ``"…"`` values."""
+    text = path.read_text(encoding='utf-8')
+    if path.suffix == '.py':
+        return [n.value.value for n in ast.parse(text).body if isinstance(n, ast.Assign)
+                and isinstance(n.value, ast.Constant) and isinstance(n.value.value, str)]
+    return [m.group(2) for m in re.finditer(r"export const \w+ =\s*(['\"])(.*?)\1;", text, re.S)]
+
+
+def _named_controls(text):
+    """The controls a sentence names: each „…“ label (closed by “ or by a straight quote) and each part
+    of a menu path (``A → B → C``)."""
+    names = re.findall(r'„([^“"]+)[“"]', text)
+    for path in re.findall(r'[\wÄÖÜäöüß-]+(?: [\wÄÖÜäöüß-]+)*(?: → [\wÄÖÜäöüß-]+(?: [\wÄÖÜäöüß-]+)*)+', text):
+        names += path.split(' → ')
+    return names
 
 
 def _modules():
@@ -733,8 +757,18 @@ class TheSafetyPage(unittest.TestCase):
                 if not anchors:
                     self.assertNotIn(label, labels, '„%s“ is quoted: give it an anchor' % label)
                 for path, pattern in anchors:
-                    self.assertRegex(path.read_text(encoding='utf-8'), pattern,
-                                     '„%s“ is no longer at its control in %s' % (label, path.name))
+                    self.assertIsNotNone(re.search(pattern, path.read_text(encoding='utf-8')),
+                                         '„%s“ is no longer at its control in %s: %s' % (label, path.name, pattern))
+
+    def test_every_control_the_tower_texts_name_sits_at_its_control(self):
+        for path in TOWER_TEXTS:
+            for text in _string_literals(path):
+                for name in _named_controls(text):
+                    with self.subTest(file=path.name, control=name):
+                        self.assertTrue(LABEL_ANCHORS.get(name), '„%s“ names no control the fence knows' % name)
+                        for anchor, pattern in LABEL_ANCHORS[name]:
+                            self.assertRegex(anchor.read_text(encoding='utf-8'), pattern,
+                                             '„%s“ is no longer at its control in %s' % (name, anchor.name))
 
     def test_the_guide_points_to_the_poster_and_lists_it_with_the_print_shop_files(self):
         text = KIT.read_text(encoding='utf-8')

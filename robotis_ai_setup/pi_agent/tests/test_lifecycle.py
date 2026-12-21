@@ -910,7 +910,9 @@ class TestEnvironmentLifecycle(_EnvTempBase):
             leader=ArmDevice(serial_path="/dev/l"),
             follower=ArmDevice(serial_path="/dev/f"),
             cameras=[CameraDevice(path="/dev/video0", role="gripper")])
-        with patch.object(agent.docker_manager, "start_robot_tier", return_value=True) as start:
+        # A fresh Pi: no robot-tier container yet (the start reads their state).
+        with patch.object(agent.docker_manager, "get_container_status", return_value={}), \
+             patch.object(agent.docker_manager, "start_robot_tier", return_value=True) as start:
             code, payload = self.app.handle_environment_start({})
         self.assertEqual(code, 200)
         start.assert_called_once()
@@ -930,6 +932,78 @@ class TestEnvironmentLifecycle(_EnvTempBase):
         self.assertEqual(code, 200)
         stop.assert_called_once()
 
+    # ── idempotent start (RV2P-3) ───────────────────────────────────────────
+    # A start over the running tier must neither rewrite the .env (that undid
+    # „Leader abschalten") nor recreate the arm container (that takes the
+    # arm's torque off): Docker's own start answers 304 for a started
+    # container. A partial tier is recreated, over a running arm container
+    # only with the flag the page sends after its warning; a status nobody can
+    # read recreates nothing.
+
+    _TIER = ("open_manipulator", "physical_ai_server", "code_runner")
+
+    def _ready_rig(self):
+        self.app._hardware = HardwareConfig(
+            leader=ArmDevice(serial_path="/dev/l"),
+            follower=ArmDevice(serial_path="/dev/f"))
+
+    def _start(self, statuses, body=None):
+        status = dict(zip(self._TIER, statuses), physical_ai_manager="running")
+        with patch.object(agent.docker_manager, "get_container_status", return_value=status), \
+             patch.object(agent.docker_manager, "start_robot_tier", return_value=True) as start:
+            code, payload = self.app.handle_environment_start(body or {})
+        return code, payload, start
+
+    def test_a_start_over_the_running_tier_changes_nothing(self):
+        self._ready_rig()
+        cg.generate_env_file(self.app._hardware, self.env_path, follower_only=True)
+        before = open(self.env_path, encoding="utf-8").read()
+        code, payload, start = self._start(("running", "running", "running"))
+        self.assertEqual(code, 200)
+        self.assertTrue(payload["ok"])
+        self.assertTrue(payload["already_running"])
+        start.assert_not_called()
+        self.assertEqual(open(self.env_path, encoding="utf-8").read(), before,
+                         "the .env was rewritten: „Leader abschalten“ undone")
+        self.assertEqual(cg.read_env_var("EDUBOTICS_FOLLOWER_ONLY", self.env_path), "1")
+
+    def test_a_status_nobody_can_read_recreates_nothing(self):
+        self._ready_rig()
+        for statuses in (("error", "running", "running"), ("running", "error", "not found")):
+            with self.subTest(statuses=statuses):
+                code, payload, start = self._start(statuses, {"arm_falls_confirmed": True})
+                self.assertEqual(code, 503)
+                self.assertEqual(payload["code"], "status_unknown")
+                start.assert_not_called()
+
+    def test_a_running_arm_container_is_recreated_only_after_the_warning(self):
+        self._ready_rig()
+        # The code sandbox down is a partial tier too: the start recreates it, the arm container with it.
+        for statuses in (("running", "exited", "running"), ("running", "not found", "not found"),
+                         ("running", "running", "exited")):
+            with self.subTest(statuses=statuses):
+                code, payload, start = self._start(statuses)
+                self.assertEqual(code, 409)
+                self.assertEqual(payload["code"], "arm_running")
+                self.assertIn("fällt", payload["message"])
+                start.assert_not_called()
+                for unconfirmed in ({"arm_falls_confirmed": "true"}, {"arm_falls_confirmed": 1}):
+                    code, _payload, start = self._start(statuses, unconfirmed)
+                    self.assertEqual(code, 409, unconfirmed)
+                    start.assert_not_called()
+                code, payload, start = self._start(statuses, {"arm_falls_confirmed": True})
+                self.assertEqual(code, 200)
+                start.assert_called_once()
+
+    def test_a_partial_tier_without_the_arm_container_starts_without_asking(self):
+        self._ready_rig()
+        for statuses in (("not found", "running", "running"), ("exited", "exited", "not found"),
+                         ("not found", "not found", "not found")):
+            with self.subTest(statuses=statuses):
+                code, _payload, start = self._start(statuses)
+                self.assertEqual(code, 200)
+                start.assert_called_once()
+
     def test_start_preserves_robot_type(self):
         # Env-start regenerates the .env — the managed EDUBOTICS_ROBOT_TYPE
         # must be carried through, not reset to the default.
@@ -941,7 +1015,9 @@ class TestEnvironmentLifecycle(_EnvTempBase):
         # follower-only, which an explicit follower_only=False now contradicts.
         cg.generate_env_file(self.app._hardware, self.env_path,
                              robot_type="omx_follower")
-        with patch.object(agent.docker_manager, "start_robot_tier", return_value=True):
+        # A fresh Pi: no robot-tier container yet (the start reads their state).
+        with patch.object(agent.docker_manager, "get_container_status", return_value={}), \
+             patch.object(agent.docker_manager, "start_robot_tier", return_value=True):
             code, _ = self.app.handle_environment_start({})
         self.assertEqual(code, 200)
         self.assertEqual(cg.read_env_var("EDUBOTICS_ROBOT_TYPE", self.env_path),
@@ -1113,7 +1189,9 @@ class TestCrossFamilyInvalidatesTheScan(_EnvTempBase):
     def test_an_ordinary_omx_rig_is_completely_unaffected(self):
         self._seed_omx_pair()
         self.assertTrue(self._status()["hardware_ready"])
-        with patch.object(agent.docker_manager, "start_robot_tier", return_value=True) as start:
+        # A fresh Pi: no robot-tier container yet (the start reads their state).
+        with patch.object(agent.docker_manager, "get_container_status", return_value={}), \
+             patch.object(agent.docker_manager, "start_robot_tier", return_value=True) as start:
             code, _ = self.app.handle_environment_start({})
         self.assertEqual(code, 200)
         start.assert_called_once()
@@ -1121,7 +1199,9 @@ class TestCrossFamilyInvalidatesTheScan(_EnvTempBase):
     def test_an_ordinary_v1_rig_is_completely_unaffected(self):
         self._seed_v1()
         self.assertTrue(self._status()["hardware_ready"])
-        with patch.object(agent.docker_manager, "start_robot_tier", return_value=True) as start:
+        # A fresh Pi: no robot-tier container yet (the start reads their state).
+        with patch.object(agent.docker_manager, "get_container_status", return_value={}), \
+             patch.object(agent.docker_manager, "start_robot_tier", return_value=True) as start:
             code, _ = self.app.handle_environment_start({})
         self.assertEqual(code, 200)
         start.assert_called_once()

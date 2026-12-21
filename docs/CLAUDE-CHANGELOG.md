@@ -6,6 +6,11 @@ For future sessions: do not stack new dated release narratives into `CLAUDE.md` 
 
 ## Dated stories (post-rewrite, newest-first)
 
+### 2026-12-21, release 2.41.13 (maintenance, `release/2.41`): tagged; the W5 split proven on GitHub
+
+- **What.** The owner's conditional go (2026-12-21, answer 4a) held: the final verification passed and the three installer proof runs were green (W5 on `main`'s P19b branch, run 50720533306; the canary, run 50725776555; W5 on the 2.41.13 branch with `version_tag=v2.41.12`, run 50720539096, the channel's v2.41.12 release identical before and after). PR #169 merged as 4dbafc47; the merge commit's tree equalled the verified head, it is no ancestor of `main`, VERSION read 2.41.13, and `release.yml`'s preflight steps run locally printed „OK: tag v2.41.13 …“ and „maintenance=true“. The annotated tag `v2.41.13` was pushed alone; `release.yml` run 50736681569 built the eight images, the installer and the Pi tarball, and the release asset `EduBotics_Setup.exe` carries exactly `publish`'s logged digest (d4cb9331…).
+- **Memory.** The 2.41.13 entry says tagged, not yet advertised; the OPEN W5 entry is closed with its runs. W6 waits for the owner's hardware test.
+
 ### 2026-12-21, release 2.41.13 (maintenance, `release/2.41`): the poster names the three buttons that run the same scan, and the fence counts every button of the window (port of `main`'s P14a round 4b)
 
 - **What.** The stop rule now names „Vollständig neu scannen“ (Pi) and, in the window's repair row after a failed scan, „Erneut scannen“ and „Arme freigeben (Administrator)“, each anchored at its control. One A3 page with the font sizes unchanged: the gap between two rules is 3.8 mm instead of 4.2 mm. The fence (`WINDOW_CONTROLS`) counts every control of the window whose action reaches a way the arm container stops, by its label: a new button on the scan or on stop, a relabelled one, a lambda, a nested function and a `config(command=…)` onto a safe button fail; a new button that stops nothing passes.

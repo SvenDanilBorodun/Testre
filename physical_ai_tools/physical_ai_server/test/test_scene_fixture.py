@@ -34,7 +34,7 @@ _EXPORT = _REPO / 'tools' / 'export_scene_fixture.py'
 _FIXTURE_DIR = (_REPO / 'physical_ai_tools' / 'physical_ai_manager' / 'src' / 'components'
                 / 'Workshop' / 'fixture')
 
-# Revision 7 (BUILD-SPEC-2.41.13 WP-K, release 2.41.14): D2's fixture tags in plate 13b's pockets, the measured lens
+# Revision 7 (BUILD-SPEC-2.41.13 WP-K, release 2.41.14): D2's fixture tags in plate 13b's pockets, the rig camera's lens
 # (LENS_NOMINAL / the per-axis LENS_BAND, P1/P4), D4's 1440x1080 window at x0 300, P3's grown block (-y face at
 # 119.0 mm), P9's far V1 mat tags 404-406 at r 0.371 / 0.367 / 0.365 m and the re-derived guard constants (P-2/P-3):
 # sha256 of the block between the fences plus its final line break (the convention of
@@ -128,7 +128,7 @@ def test_the_scalar_constants_are_the_specs():
 
 
 def test_revision_7_values():
-    """BUILD-SPEC-2.41.13 P1 (D30): D2's tags, the measured lens and its per-axis band, D4's window at x0 300."""
+    """BUILD-SPEC-2.41.13 P1 (D30): D2's tags, the rig camera's lens and its per-axis band, D4's window at x0 300."""
     sf = _sf()
     assert sf.FIXTURE_TAGS_F == {480: (-0.075, 0.1575), 481: (-0.0465, 0.121)}
     assert sf.LENS_NOMINAL == {'model': 'kb2', 'f_px': 1251.0, 'aspect': 1.0, 'cx': 979.5, 'cy': 539.5,

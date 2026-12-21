@@ -11,7 +11,8 @@ WHAT IT IS. The block between the two marker lines below is the spec's
 contract block BYTE FOR BYTE (its sha256 is pinned by
 ``test/test_scene_fixture.py``; revision 6 of the spec restored revision 4's
 block, decision D77; decision D84 then moved the V1's arm-check pose AC12;
-revision 7: D2's tags, the measured lens, D4's window, P3's block, P9's
+revision 7: D2's tags, the lens of the rig's one camera (f the midpoint of its R1 and
+R5 calibrations, cx placed by choice), D4's window, P3's block, P9's
 far V1 mat tags and the re-derived guard constants (2.41.14)).
 It places the tower, the lens, the mats, the fixture tags and the clip-on
 target in the fixture frame F (origin on the joint-1 axis at the table

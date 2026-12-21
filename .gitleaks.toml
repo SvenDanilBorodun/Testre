@@ -1,0 +1,36 @@
+# Copyright 2026 Sven Danil Borodun (EduBotics). All rights reserved.
+#
+# Proprietary and confidential. Licensed under the EduBotics End-User
+# Licence Agreement; see LICENSE at the repository root.
+#
+# gitleaks reads this file from the scanned directory's root (ci.yml's secret-scan,
+# the opt-in pre-push hook .githooks/pre-push). It keeps every default rule and
+# allows exactly the benign VALUES below, and only for the rule that matched them.
+# Never add a path here: a real secret pasted into a test must still fail.
+# A one-off false positive is a fingerprint in .gitleaksignore, or a
+# `gitleaks:allow` comment on its line; docs/deploy/SECRET-SCAN.md says which.
+
+title = "EduBotics: the default rules plus a value allowlist"
+
+[extend]
+useDefault = true
+
+# The allowlist sits on the default generic-api-key rule itself (a rule entry
+# with only its id extends the default rule and keeps its pattern). The pinned
+# 8.28.0 ignores a global [[allowlists]] entry's targetRules for an extended
+# default rule (measured 2026-12-15; 8.30.1 honours it), so that shape would
+# allow nothing here.
+[[rules]]
+id = "generic-api-key"
+
+[[rules.allowlists]]
+description = "Published protocol samples and a fixed test word, matched whole"
+regexTarget = "secret"
+regexes = [
+  # RFC 6455 section 1.3's sample nonce, base64 of the words "the sample nonce"
+  # (the Pi login test, the rosbridge subset test).
+  '''^dGhlIHNhbXBsZSBub25jZQ==$''',
+  # The code runner self-test's handshake word: a counting pattern, 32 hex
+  # (runner_limits.RUN_TOKEN_RE fixes the shape).
+  '''^0123456789abcdef0123456789abcdef$''',
+]

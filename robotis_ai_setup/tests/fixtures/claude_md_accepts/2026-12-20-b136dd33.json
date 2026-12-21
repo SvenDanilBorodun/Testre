@@ -1,0 +1,8 @@
+{
+ "date": "2026-12-20",
+ "reason": "P3 (E2E-07, VC-6): the secret scan's value allowlist on the extended generic-api-key rule, the shared pin, the opt-in pre-push hook that fails closed",
+ "changes": [
+  ".claude/rules/ci-guardrails.md: paths added ['robotis_ai_setup/tests/test_secret_scan_config.py', '.githooks/**', '.gitleaks.toml', '.gitleaksignore']",
+  ".claude/rules/ci-guardrails.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

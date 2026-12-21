@@ -1,0 +1,10 @@
+{
+ "date": "2026-12-20",
+ "reason": "P11 (E2E-14): the Daten link-token secret lives in memory under the robot tier; the sidecar takes it as its second stdin line",
+ "changes": [
+  ".claude/rules/daten-datasets.md: paths added ['physical_ai_tools/physical_ai_server/test/test_daten_link_secret.py']",
+  ".claude/rules/daten-datasets.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+  ".claude/rules/native-engine.md: mentions added ['physical_ai_tools/physical_ai_server/physical_ai_server/daten/link_tokens.py']",
+  ".claude/rules/native-engine.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

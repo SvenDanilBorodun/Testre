@@ -386,8 +386,9 @@ def test_the_production_command_line_boots_and_writes_every_line_before_it_exits
     (``product_python``): ``ready``, then ``shutdown``; the node's ``finally`` lines and the tier's last line reach
     the parent although the runtime's log sink writes from a daemon thread (``__main__`` drains it), and the tier
     exits 0 within 5 s. On Windows the Daten service does not start until C5-05 (``hub_sync`` imports POSIX's
-    ``fcntl``, ``platform_skips.json``'s ``closes_by: C5-05``): exactly that one named line, and the node lives on;
-    on macOS and Linux its cause depends on ``/run``'s permissions, so it is not pinned there."""
+    ``fcntl``, ``platform_skips.json``'s ``closes_by: C5-05``): exactly that one named line, and the node lives on.
+    On macOS and Linux it starts: its link-token secret is the one the tier made in memory (E2E-14), never a file
+    in ``/run``, which is absent on macOS and root's on Linux."""
     tier = Tier(tmp_path, python=product_python)
     record_property("start_s", round(tier.wait_ready(), 3))
     stop_s = tier.stop("shutdown")
@@ -396,9 +397,12 @@ def test_the_production_command_line_boots_and_writes_every_line_before_it_exits
     assert stop_s <= STOP_BUDGET_S, stop_s
     assert tier.stderr[-1] == "[INFO] [edubotics_robot]: the node's main() returned", tier.tail()
     assert "[INFO] [physical_ai_server]: HF API Worker cleaned up successfully" in tier.stderr
+    daten = [line for line in tier.stderr if "Daten service not started" in line]
     if sys.platform == "win32":     # until C5-05's portability layer: hub_sync locks a dataset's stage with fcntl
-        assert [line for line in tier.stderr if "Daten service not started" in line] == [
+        assert daten == [
             "[ERROR] [physical_ai_server]: Daten service not started: ModuleNotFoundError: No module named 'fcntl'"]
+    else:
+        assert daten == [], tier.tail()
 
 
 @pytest.mark.stack

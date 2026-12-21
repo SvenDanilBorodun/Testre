@@ -15,10 +15,14 @@ stays the only root of trust; the sidecar only verifies.
 
 Format: ``v1.<b64url(json{"s": scope, "e": exp_unix})>.<b64url(hmac)[:32]>``
 with scopes ``lib`` and ``ds:<ns>/<name>``. The MAC is HMAC-SHA256 over the
-payload segment (its ASCII bytes) with a 32-byte secret both processes share
-through ``/run/edubotics-daten/secret`` (dir 0700, file 0600), published
-atomically by ``load_or_create_secret``. Verification is constant-time
-(``hmac.compare_digest``), checks expiry and the route's scope.
+payload segment (its ASCII bytes) with a 32-byte secret both processes share.
+In the container that is ``/run/edubotics-daten/secret`` (dir 0700, file 0600,
+a tmpfs: it lives as long as the container), published atomically by
+``load_or_create_secret``. The native app's robot tier has no such directory:
+it makes the secret in memory at its boot and hands it to the node through
+``use_process_secret`` and to its sidecar as a stdin line (``secret_line``),
+so it lives as long as the tier and never reaches a disk. Verification is
+constant-time (``hmac.compare_digest``), checks expiry and the route's scope.
 
 Stdlib only; never imports ROS or LeRobot (the sidecar's import fence).
 """
@@ -30,6 +34,7 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import secrets
 import time
 from typing import Optional, Tuple
@@ -41,6 +46,8 @@ MAC_CHARS = 32
 SECRET_BYTES = 32
 LIB_SCOPE = 'lib'
 DS_SCOPE_PREFIX = 'ds:'
+# The secret as one stdin line: base64url of its 32 bytes, unpadded (43 characters).
+SECRET_LINE_RE = re.compile(r'[A-Za-z0-9_-]{43}')
 # A token is a few hundred characters at most; anything far longer is garbage
 # and is refused before it is decoded.
 _MAX_TOKEN_CHARS = 1024
@@ -51,14 +58,49 @@ TOKEN_EXPIRED = 'token_expired'
 SCOPE = 'scope'
 
 
-def load_or_create_secret(d=SECRET_DIR):
-    """The 32 secret bytes, created on first use (R-16, P22).
+# The process's own secret (the native robot tier's, ``use_process_secret``); None in the container.
+_process_secret = None
+
+
+def use_process_secret(secret):
+    """Make ``secret`` (exactly ``SECRET_BYTES`` bytes) this process's secret: ``load_or_create_secret`` answers
+    it from now on and touches no file. Set once: the same bytes again change nothing, other bytes raise, so
+    no token minted under the first one is silently orphaned."""
+    global _process_secret
+    if type(secret) is not bytes or len(secret) != SECRET_BYTES:
+        raise ValueError(f'the link-token secret is {SECRET_BYTES} bytes')
+    if _process_secret is not None and not hmac.compare_digest(_process_secret, secret):
+        raise ValueError('the link-token secret is already set')
+    _process_secret = secret
+
+
+def secret_line(secret: bytes) -> str:
+    """``secret`` as the one stdin line that hands it to a child (``SECRET_LINE_RE``, without its line end)."""
+    return _b64(secret)
+
+
+def secret_from_line(line: str) -> bytes:
+    """The secret ``secret_line`` wrote; ``ValueError`` for anything that is not exactly such a line."""
+    if not isinstance(line, str) or not SECRET_LINE_RE.fullmatch(line):
+        raise ValueError('not a link-token secret line')
+    raw = _unb64(line)
+    if len(raw) != SECRET_BYTES or _b64(raw) != line:
+        raise ValueError('not a link-token secret line')
+    return raw
+
+
+def load_or_create_secret(d=None):
+    """The 32 secret bytes: the process secret when one is set (``use_process_secret``), else the file in ``d``
+    (``SECRET_DIR`` as it is when this is called), created on first use (R-16, P22).
 
     Only COMPLETE files are ever published: a temp file is written and fsynced,
     then ``os.link``ed to the final name (atomic; ``FileExistsError`` when the
     other process won), so a racing reader never sees a short secret. Both the
     node and the sidecar call this; whichever links first wins and both read
     the same bytes."""
+    if _process_secret is not None:
+        return _process_secret
+    d = SECRET_DIR if d is None else d
     os.makedirs(d, mode=0o700, exist_ok=True)
     path = os.path.join(d, 'secret')
     for _ in range(5):

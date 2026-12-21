@@ -6,6 +6,11 @@ For future sessions: do not stack new dated release narratives into `CLAUDE.md` 
 
 ## Dated stories (post-rewrite, newest-first)
 
+### 2026-12-21, release 2.41.13 (maintenance, `release/2.41`): a newer push never cancels the running CI of a release branch (port of `main`'s RV2C-4, FVR-2)
+
+- **What.** `ci.yml`'s concurrency group fell back to `github.ref`, which every push to `release/2.41` shares, so a second push shortly after the release's merge commit cancelled that commit's run and the pre-tag procedure's „ci.yml green on the push of M“ read „cancelled“ (fail safe, but a re-run). The fallback is `github.run_id`, as on `main`; a newer push to the same pull request still cancels the older run. The memory's note that the old comment was wrong and kept is gone with it.
+- **Port.** `main`'s line and its `TheConcurrency` class, in `tests/test_ci_concurrency.py` (this branch has no `test_ci_firmware_build.py`). Conductor decision: now, not with 2.41.14. Red first here: two pushes to `main` and to `release/2.41` shared a group (2 failures); green after; actionlint's notes unchanged, zizmor clean.
+
 ### 2026-12-21, release 2.41.13 (maintenance, `release/2.41`): the window's unwarned start and reset over a leftover stack is an open entry; the Pi's idempotent start refuses only when docker is missing or silent (port of `main`'s P22 fix round 4, FVM-8, FVM-9)
 
 - **What.** FVM-8: round 3 accepted, but recorded only in the build log, that the window's „Umgebung starten“ and „Daten zurücksetzen“ over a stack a failed start left up take the torque off without the arm-falls question; `KNOWN-ISSUES.md` now names it beside the poster, with its trigger. FVM-9: the Pi's idempotent start was said to refuse a container whose state cannot be read; `get_container_status` answers `"error"` only for a docker that is missing or silent past 10 s, a failing `docker inspect` reads `"not found"`.

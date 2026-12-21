@@ -59,8 +59,16 @@ EVENT_BOUND_S = 10.0                        # an exit reached the station within
 # start it before C5-05.
 SIDECAR_START_BOUND_S = 10.0
 SPAWN_SLACK_S = 2.0                         # an exit to the next spawn, beyond the delay: measured below 0.05 s
-# A tier's hard end to its sidecar's: 0.24-0.70 s measured (the watch's 0.5 s and the server's own stop); the stand-in
-# child of the watch's own tests, with its ORPHAN_EXIT_S at 0.5 s, ended within 1.1 s.
+# A tier's hard end to its sidecar's: 0.24-0.70 s measured (the watch's 0.5 s and the server's own stop). The stand-in
+# child of the watch's own tests, measured 2026-12-20 on an 18-core workstation, idle, with 36 busy loops and beside a
+# native-suite run (up to 36 children at once): the graceful one ended 0.53-0.62 s after its start (1500 runs; from
+# the interrupt to its end at most 0.061 s, the main loop's 0.05 s sleep), the stuck one with ORPHAN_EXIT_S at 0.5 s
+# within 1.02-1.07 s (300 runs). Once, under a full native-suite run (-n 8), the graceful child answered (3, '')
+# instead of (0, "interrupted"). Reproduced exactly (VERIFY-RV2-CI, RV2C-1) by a child that inherits an ignored SIGINT,
+# as a `cmd &` job of a non-interactive shell does: the stand-in lacked the real child's reset to Python's own handler
+# (`sidecar.child_main`), so the watch's interrupt did nothing and only its forced exit ended the child. CPU stress
+# never reproduced it (3000 of 3000 runs with 54 and 216 busy loops, worst start to exit 0.811 s). The stand-in now
+# resets SIGINT as the real child does, and a child that ends by itself keeps the product's 10 s (the bound below).
 ORPHAN_BOUND_S = 10.0
 MARK = "@@lifecycle@@ "
 
@@ -813,7 +821,11 @@ for _stream in (sys.stdout, sys.stderr):    # Windows' line ends on every platfo
 sys.path.insert(0, sys.argv[1])
 from edubotics_robot import sidecar
 mode = sys.argv[2]
-sidecar.ORPHAN_EXIT_S = 0.5
+if os.name == "posix":                  # as sidecar.child_main: Python's own handler, also over an inherited SIG_IGN
+    import signal
+    signal.signal(signal.SIGINT, signal.default_int_handler)
+if mode == "stuck":                     # never ends by itself: the watch ends it, after a deadline short for a test
+    sidecar.ORPHAN_EXIT_S = 0.5
 parent = os.getppid() if mode == "parent_alive" else os.getppid() + 1      # another pid: the tier is gone
 watch = threading.Thread(target=sidecar._watch_parent, args=(parent,), daemon=True)
 while True:
@@ -825,21 +837,42 @@ while True:
     except KeyboardInterrupt:
         if mode == "stuck":                 # a main thread that swallows the interrupt
             continue
+        if mode == "slow":                  # a main thread the system does not run for a second
+            time.sleep(1.0)
         print("interrupted", flush=True)
         sys.exit(0)
 """
 
 
 @pytest.mark.depsfree
-@pytest.mark.parametrize("mode, expected", [("graceful", (0, "interrupted")), ("stuck", (3, ""))])
+@pytest.mark.parametrize("mode, expected", [("graceful", (0, "interrupted")), ("slow", (0, "interrupted")),
+                                            ("stuck", (3, ""))])
 def test_the_sidecar_ends_itself_when_its_tier_is_gone(mode, expected):
     """The conductor's decision (2026-12-14), the parent watch (``download_worker``'s pattern): once the process's
     parent is no longer the tier, the watch interrupts the main thread - ``http_server.main``'s own stop:
     ``serve_forever`` ends, the socket closes - and a main thread that does not end within ``ORPHAN_EXIT_S`` is ended
-    with exit 3."""
+    with exit 3. A main thread that ends by itself has the product's ``ORPHAN_EXIT_S`` for it, a slow one too (it
+    stands for a main thread the system did not run for a second); only the stuck one waits for the shortened
+    deadline."""
     result = subprocess.run([sys.executable, "-X", "utf8", "-I", "-c", ORPHAN_CHILD, str(ENGINE), mode],
                             capture_output=True, text=True, timeout=ORPHAN_BOUND_S, stdin=subprocess.DEVNULL)
     assert (result.returncode, result.stdout.strip()) == expected, result.stderr
+
+
+@pytest.mark.depsfree
+@pytest.mark.skipif(os.name != "posix", reason="a POSIX child inherits an ignored SIGINT; the watch is POSIX-only")
+@pytest.mark.parametrize("mode", ["graceful", "slow"])
+def test_a_child_that_inherits_an_ignored_sigint_still_ends_by_the_interrupt(mode):
+    """RV2C-1: a tier started as a background job of a non-interactive shell (``cmd &``) hands its children an
+    ignored SIGINT, under which ``interrupt_main`` does nothing. The sidecar child resets it to Python's own handler
+    (``sidecar.child_main``), and so does the stand-in: the main thread still ends by the interrupt, not by the
+    watch's forced exit."""
+    def ignore_sigint():
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
+    result = subprocess.run([sys.executable, "-X", "utf8", "-I", "-c", ORPHAN_CHILD, str(ENGINE), mode],
+                            capture_output=True, text=True, timeout=ORPHAN_BOUND_S, stdin=subprocess.DEVNULL,
+                            preexec_fn=ignore_sigint)
+    assert (result.returncode, result.stdout.strip()) == (0, "interrupted"), result.stderr
 
 
 @pytest.mark.depsfree

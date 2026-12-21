@@ -85,11 +85,29 @@ AXIS_MAX_RAD = math.radians(3.0)
 # The droop WARNING (D33, D42): a joint-2..4 envelope above this is warned, never refused.
 DROOP_ENVELOPE_MAX_RAD = 0.10
 
-# The lens gate (2.41.14, BUILD-SPEC P4): ONE source, the contract's per-axis ``LENS_BAND``, so the band the proofs
-# are made over and the gate cannot drift apart. Each gate reads its own range; the valid field is the model's own.
+# The STRICT lens gate (2.41.14, BUILD-SPEC P4): the contract's per-axis ``LENS_BAND``, the domain the proofs are
+# made over. It judges a TRUE lens as well as a measurement can: the per-camera production check (P6) and the
+# Kamera-Tafel's handheld solve (``handheld._gates``) read it as it is.
 LENS_BAND_GATES = (('lens_f', 'f_px'), ('lens_cx', 'cx_px'), ('lens_cy', 'cy_px'), ('lens_aspect', 'aspect'),
                    ('lens_k1', 'k1'), ('lens_k2', 'k2'))
-LENS_GATE_KEYS = tuple(g for g, _ in LENS_BAND_GATES) + ('lens_field',)
+
+# The ARM CHECK's own acceptance (2.41.14 fix round 2, owner decision D-M3; verify report §5.2 option (1), guarded
+# acceptance as in JCGM 106): its solve estimates the lens with an error 5–24 × its own Fisher bound (the arm's
+# unmodelled errors land on weakly observed, correlated lens parameters; pixel noise plays no part), so the strict
+# band refused genuine in-band cameras (1.4 / 5.6 % of box-centred, 4.8 / 9.0 % of rig-centred production kits,
+# V1 / OMX). It accepts ``LENS_BAND`` widened per key by its measured estimation error: per arm the larger of
+# 2 × p99 and the maximum of |solved − true| over 1 100 default kits of BOTH production populations (box- and
+# rig-centred, seed 101; ``test/proofs_2_41_13/out/m3_lens_errors_before_s101.json``), rounded up. No k2 range: the
+# arm check fixes k2 only by extrapolation beyond the field it observes (its radial map is right to ~1.4 px where it
+# looks); the valid field (``lens_field``, ``LENS_FIELD_MIN_RAD`` 0.80 rad, beyond the 0.74 / 0.64 rad it observes)
+# stays. A guard band, not a looser contract: the true lens is in the band because P6 keeps every other camera out.
+ARM_CHECK_LENS_GUARD = {
+    'v1': {'f_px': 52.0, 'cx_px': 21.0, 'cy_px': 17.0, 'aspect': 0.007, 'k1': 0.045},    # 2 × p99: 51.2 / 20.8 / 17.0 / 0.0065 / 0.045
+    'omx': {'f_px': 62.0, 'cx_px': 21.0, 'cy_px': 26.0, 'aspect': 0.009, 'k1': 0.050},   # 2 × p99: 61.7 / 20.1 / 25.3 / 0.0084 / 0.049
+}
+ARM_CHECK_LENS_GATES = (('lens_f', 'f_px'), ('lens_cx', 'cx_px'), ('lens_cy', 'cy_px'), ('lens_aspect', 'aspect'),
+                        ('lens_k1', 'k1'))
+LENS_GATE_KEYS = tuple(g for g, _ in ARM_CHECK_LENS_GATES) + ('lens_field',)
 
 HOLDOUT_EVERY = 5
 PIXEL_SIGMA = 0.15
@@ -177,12 +195,33 @@ def target_model(arm_key: str):
 def lens_band_gates(f, a, cx, cy, k1, k2) -> dict:
     """``{gate: passes}`` of a Kannala–Brandt lens against the contract's ``LENS_BAND``: ``lens_f``, ``lens_cx``,
     ``lens_cy``, ``lens_aspect`` (the aspect itself, not its distance from 1), ``lens_k1``, ``lens_k2``, each
-    ``lo <= value <= hi`` (a non-finite value fails). The arm check's and the handheld step's ONE lens gate,
-    beside the valid field (``LENS_FIELD_MIN_RAD``)."""
+    ``lo <= value <= hi`` (a non-finite value fails). The strict gate: the handheld step's and the production
+    check's, beside the valid field (``LENS_FIELD_MIN_RAD``); the arm check reads :func:`arm_check_lens_gates`."""
     value = {'f_px': f, 'cx_px': cx, 'cy_px': cy, 'aspect': a, 'k1': k1, 'k2': k2}
     out = {}
     for gate, key in LENS_BAND_GATES:
         lo, hi = _sf.LENS_BAND[key]
+        v = float(value[key])
+        out[gate] = bool(math.isfinite(v) and lo <= v <= hi)
+    return out
+
+
+def arm_check_lens_band(kind) -> dict:
+    """``{key: (lo, hi)}``: the arm check's acceptance band of arm ``kind`` (``'v1'`` / ``'omx'``), the contract's
+    ``LENS_BAND`` widened per key by :data:`ARM_CHECK_LENS_GUARD` (no ``k2``)."""
+    guard = ARM_CHECK_LENS_GUARD[kind]
+    return {key: (float(_sf.LENS_BAND[key][0]) - guard[key], float(_sf.LENS_BAND[key][1]) + guard[key])
+            for _gate, key in ARM_CHECK_LENS_GATES}
+
+
+def arm_check_lens_gates(kind, f, a, cx, cy, k1) -> dict:
+    """``{gate: passes}`` of a solved lens against :func:`arm_check_lens_band` (``lens_f``, ``lens_cx``,
+    ``lens_cy``, ``lens_aspect``, ``lens_k1``; ``lo <= value <= hi``, a non-finite value fails)."""
+    value = {'f_px': f, 'cx_px': cx, 'cy_px': cy, 'aspect': a, 'k1': k1}
+    band = arm_check_lens_band(kind)
+    out = {}
+    for gate, key in ARM_CHECK_LENS_GATES:
+        lo, hi = band[key]
         v = float(value[key])
         out[gate] = bool(math.isfinite(v) and lo <= v <= hi)
     return out
@@ -498,7 +537,7 @@ def judge(prep: Prepared, model: ArmCheckModel, sol: lm.Result) -> dict:
     lens_w, along, across, axis = lens_reading(model, p, None if pose is None else pose[:3])
     g = {
         'rms': rms <= RMS_MAX_PX and ho_rms is not None and ho_rms <= HOLDOUT_MAX_PX,
-        **lens_band_gates(f, a, cx, cy, k1, k2),
+        **arm_check_lens_gates(prep.arm_key, f, a, cx, cy, k1),
         'lens_field': vt >= LENS_FIELD_MIN_RAD,
         'lens_along': along <= LENS_AXIAL_MAX_M,
         'offsets': float(np.max(np.abs(d))) <= OFFSET_MAX_RAD,
@@ -513,15 +552,16 @@ def judge(prep: Prepared, model: ArmCheckModel, sol: lm.Result) -> dict:
         'lens_across': across <= _sf.LENS_FOLLOW_MAX_M,
         'axis': axis <= AXIS_MAX_RAD,
     }
-    return dict(gates=g, rms_px=rms, holdout_rms_px=ho_rms, holdout_p95_mm=ho_p95, valid_theta=vt,
+    return dict(gates=g, arm_key=prep.arm_key, rms_px=rms, holdout_rms_px=ho_rms, holdout_p95_mm=ho_p95,
+                valid_theta=vt,
                 lens_w=lens_w, lens_along_m=along, lens_across_m=across, axis_rad=axis,
                 fixture_xy_mat=xy_m, fixture_px=px, tower_pose=pose)
 
 
 def first_failure(j: dict) -> str | None:
     """The first failing gate after the solve, or ``None``: ``rms`` (solve and
-    hold-out), ``lens`` (:data:`LENS_GATE_KEYS`: the six ``LENS_BAND`` ranges
-    and the valid field), ``joint`` (offsets, tilts), ``mount``, ``mat`` (pose, scale,
+    hold-out), ``lens`` (:data:`LENS_GATE_KEYS`: the five guarded ranges of
+    :func:`arm_check_lens_band` and the valid field), ``joint`` (offsets, tilts), ``mount``, ``mat`` (pose, scale,
     slope), ``fixture_layout``, ``tower`` (across the axis, the axis), and the
     bound along the axis (``lens``). ``too_few_poses``, ``tags_hidden`` and
     ``fixture_hidden`` are judged before the solve (:func:`run`)."""
@@ -553,10 +593,17 @@ def lens_band_readings(f, a, cx, cy, k1, k2) -> list:
             for gate, key in LENS_BAND_GATES]
 
 
+def arm_check_lens_readings(kind, f, a, cx, cy, k1) -> list:
+    """``[(gate, value, lo, hi)]`` of the arm check's five lens gates (what :func:`arm_check_lens_gates` judges)."""
+    value = {'f_px': f, 'cx_px': cx, 'cy_px': cy, 'aspect': a, 'k1': k1}
+    band = arm_check_lens_band(kind)
+    return [(gate, float(value[key]), band[key][0], band[key][1]) for gate, key in ARM_CHECK_LENS_GATES]
+
+
 def gate_readings(details) -> list:
     """``[(name, value, lo, hi)]``: every reading :func:`judge`'s gates compare, from a refusal's ``details`` (the
     judged dict with the solution ``p``); a gate passes exactly when each of its readings lies in ``[lo, hi]`` (a
-    ``None`` reading never does). Covers the RMS and the hold-out, the six lens values and the valid field, the
+    ``None`` reading never does). Covers the RMS and the hold-out, the five guarded lens values and the valid field, the
     joint offsets and tilts, the mount, the mat's pose, scale and slope, the fixture fit, the lens across and along
     the axis, and the axis. Pure; the service logs the ones outside their limits."""
     p = np.asarray(details['p'], dtype=np.float64)
@@ -564,7 +611,8 @@ def gate_readings(details) -> list:
     fit = None if pose is None or not math.isfinite(pose[3]) else float(pose[3])
     out = [('rms', float(details['rms_px']), 0.0, RMS_MAX_PX),
            ('holdout', details.get('holdout_rms_px'), 0.0, HOLDOUT_MAX_PX)]
-    out += lens_band_readings(*(float(v) for v in p[:6]))
+    f, a, cx, cy, k1 = (float(v) for v in p[:5])
+    out += arm_check_lens_readings(details['arm_key'], f, a, cx, cy, k1)
     out += [('lens_field', float(details['valid_theta']), LENS_FIELD_MIN_RAD, math.inf),
             ('offsets', float(np.max(np.abs(p[S_D]))), 0.0, OFFSET_MAX_RAD),
             ('tilts', float(np.max(np.abs(p[S_TILT]))), 0.0, TILT_MAX_RAD),

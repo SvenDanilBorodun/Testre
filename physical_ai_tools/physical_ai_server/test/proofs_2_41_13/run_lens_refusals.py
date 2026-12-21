@@ -80,12 +80,29 @@ def one_kit(kind, seed, trial, population):
     out = dict(trial=trial, code=r.code,
                true_lens=[round(float(v), 6) for v in (kit.cam.f, kit.cam.a, kit.cam.cx, kit.cam.cy,
                                                        kit.cam.k1, kit.cam.k2)])
-    if r.code == 'lens' and 'p' in r.details:
+    if 'p' in r.details:                         # every solved kit (the pre-solve refusals carry no solve)
         p = r.details['p']
         solved = tuple(float(v) for v in p[:6])
         out['solved_lens'] = [round(v, 6) for v in solved]
+        out['rms_ok'] = bool(r.details['gates'].get('rms'))
         out['failed_band_gates'] = sorted(k for k, ok in arm_check.lens_band_gates(*solved).items() if not ok)
         out['failed_gates'] = sorted(k for k in arm_check.LENS_GATE_KEYS if not r.details['gates'].get(k, True))
+    return out
+
+
+LENS_KEYS = ('f_px', 'aspect', 'cx_px', 'cy_px', 'k1', 'k2')
+
+
+def estimation_errors(recs):
+    """Per lens key the arm check's |solved − true| over the kits whose solve passed its RMS gates (a sound solve;
+    a kit refused there is refused whatever its lens): n, sd, p99, max — what sizes the arm check's guard band."""
+    rows = [r for r in recs if r.get('rms_ok')]
+    out = dict(kits=len(rows))
+    for i, key in enumerate(LENS_KEYS):
+        e = np.array([r['solved_lens'][i] - r['true_lens'][i] for r in rows])
+        a = np.abs(e)
+        out[key] = dict(mean=round(float(e.mean()), 6), sd=round(float(e.std(ddof=1)), 6),
+                        p99=round(float(np.percentile(a, 99)), 6), max=round(float(a.max()), 6))
     return out
 
 
@@ -137,6 +154,7 @@ def main(argv=None):
                    lens_refused_wilson95_pct=_wilson_pct(len(lens), n),
                    failed_band_gates=dict(sorted(by_gate.items())),
                    first_failed_band_gate=dict(sorted(first_gate.items())))
+        row['estimation_error'] = estimation_errors(recs)
         d = draws.get((kind, pop))
         if d and d.get('drawn'):
             row['truncated_pct'] = round(100.0 * (1 - d['kept'] / d['drawn']), 2)

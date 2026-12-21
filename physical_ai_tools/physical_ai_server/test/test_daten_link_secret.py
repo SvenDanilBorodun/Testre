@@ -86,7 +86,12 @@ def test_without_one_the_directory_is_read_when_the_call_is_made(tmp_path, monke
     secret = LT.load_or_create_secret()
     assert len(secret) == LT.SECRET_BYTES
     assert (tmp_path / 'daten' / 'secret').read_bytes() == secret
-    assert oct(os.stat(tmp_path / 'daten').st_mode & 0o777) == '0o700'
+    # The directory's POSIX mode, where the OS keeps one. On Windows os.makedirs keeps only the read-only flag and
+    # os.stat reports 0o777 for a writable directory (the platform-skip registry's emulation note), and this path
+    # never runs there in the product: the native tier hands the secret over in memory (above), so only the
+    # container (Linux) creates SECRET_DIR. The canary's Windows leg ran it on 2026-12-21 and read 0o777.
+    if sys.platform != 'win32':
+        assert oct(os.stat(tmp_path / 'daten').st_mode & 0o777) == '0o700'
 
 
 def test_the_secret_is_256_bits_and_its_line_43_characters():

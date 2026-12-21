@@ -9,7 +9,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from app.auth import get_current_profile
-from app.services import deletion_requests
+from app.services import deletion_requests, hf_credentials
 from app.services.modal_client import cancel_training_job
 from app.services.supabase_client import get_supabase
 from app.services.workgroups import resolve_visible_workgroup_ids
@@ -559,9 +559,13 @@ async def delete_my_account(profile=Depends(get_current_profile)):
          time: asking again keeps it, so the Art. 12(3) deadline does not
          move). If that write fails the endpoint returns 500 — silently
          returning success used to mean nobody would ever see the request.
-      3. Deletes the caller's stored Hugging Face token (user_hf_credentials,
-         migration 042), best effort: a failure is logged by class and never
-         blocks the request.
+      3. Keeps the caller's stored Hugging Face token (user_hf_credentials,
+         migration 042): while the request is open, the deletion acts with it
+         in the student's own Hugging Face account, on what EduBotics recorded
+         for this student there (routes/teacher.py::_own_namespace_plan), and
+         its row goes with the account (G.2, owner Q9, 2026-12-15; the token
+         is kept until then, owner 2026-12-15). The student can still remove it
+         under „Hugging-Face-Token“ (then those datasets stay).
     """
     if profile["role"] == "admin":
         return JSONResponse(
@@ -656,23 +660,21 @@ async def delete_my_account(profile=Depends(get_current_profile)):
                 uid, exc,
             )
 
-    # 2b. Migration 042: take the student's own Hugging Face token out of the
-    #     cloud. Best-effort like the steps above: a failure here must never
-    #     block the deletion request (the FK ON DELETE CASCADE removes the row
-    #     for good when the account itself is erased), so only the exception
-    #     CLASS is logged. `removed` feeds the message below so it names only
-    #     what really took effect.
+    # 2b. The stored Hugging Face token stays (G.2, owner Q9, 2026-12-15): the
+    #     deletion deletes what EduBotics recorded for the student in the
+    #     student's own account with it (routes/teacher.py::_own_namespace_plan),
+    #     and its row is also the proven account name that erasure checks. It
+    #     goes with the account (ON DELETE CASCADE). `hf_token_removed` stays in
+    #     the answer, false. The message names the token only when one is
+    #     stored (only a student can store one, hf_token.py::_require_student);
+    #     a failed read says nothing about it.
     hf_token_removed = False
-    try:
-        removed_rows = await asyncio.to_thread(
-            supabase.table("user_hf_credentials").delete().eq("user_id", uid).execute
-        )
-        hf_token_removed = bool(getattr(removed_rows, "data", None))
-    except Exception as exc:
-        logger.warning(
-            "Stored HF token removal failed in /me/delete for %s: %s",
-            uid, type(exc).__name__,
-        )
+    has_token = False
+    if profile["role"] == "student":
+        try:
+            has_token = await asyncio.to_thread(hf_credentials.has_credential, supabase, uid)
+        except Exception as exc:
+            logger.warning("/me/delete could not read the stored HF token for %s: %s", uid, type(exc).__name__)
 
     # 3. Record the deletion request. Migration 007 guarantees the
     #    column exists; a failure here is a real DB / network error and
@@ -717,19 +719,21 @@ async def delete_my_account(profile=Depends(get_current_profile)):
         "Deletion request from user=%s role=%s (canceled %d active trainings)",
         uid, profile["role"], len(cancelled_ids),
     )
-    # Named only when it really happened (see step 2b): the same honesty rule
-    # as the rest of this message.
-    token_note = (
-        " Außerdem wurde dein gespeichertes Hugging-Face-Token vom Server entfernt."
-        if hf_token_removed
-        else ""
-    )
     due_by = deletion_requests.due_by(requested_at)
     due_date = deletion_requests.parse_timestamp(due_by)
     due_note = (
         f" Nach der DSGVO muss das spätestens bis zum {due_date:%d.%m.%Y} geschehen."
         if due_date is not None
         else ""
+    )
+    hf_note = (
+        " Wird die Anfrage ausgeführt, löschen wir mit deinem gespeicherten Hugging-Face-Token in deinem "
+        "Hugging-Face-Konto auch die Aufnahmen, die EduBotics für dich angelegt hat und die bis zu deiner Anfrage "
+        "registriert waren – außer denen, die auch ein anderes EduBotics-Konto nutzt. Ist dein Hugging-Face-Konto "
+        "auch bei einem anderen EduBotics-Konto hinterlegt, löschen wir dort nichts. Das Token wird danach mit "
+        "deinem Konto gelöscht. Alles andere in deinem Hugging-Face-Konto musst du dort selbst löschen."
+        if has_token
+        else " Aufnahmen im eigenen Hugging-Face-Konto musst du dort selbst löschen."
     )
     return {
         "status": "requested",
@@ -746,9 +750,9 @@ async def delete_my_account(profile=Depends(get_current_profile)):
         # student's classroom lists the open requests and confirms one
         # (routes/teacher.py::confirm_deletion_request, the admin as the
         # backstop), which runs the full `DELETE /teacher/students/{id}`
-        # deletion — and even that cannot reach repos in the student's own
-        # HuggingFace namespace (the platform token does not own them; see
-        # teacher.py::_delete_student_hf_artifacts). Telling a minor their data
+        # deletion; in the student's own HuggingFace namespace it reaches only
+        # what EduBotics recorded for the student, with the student's own
+        # stored token (G.2; teacher.py::_own_namespace_plan). Telling a minor their data
         # is scheduled for erasure when it is not is the worst version of this
         # defect, so the wording describes a REQUEST, names who carries it out
         # and names the actions that actually took effect.
@@ -760,10 +764,7 @@ async def delete_my_account(profile=Depends(get_current_profile)):
             f"{due_note} Sofort wirksam "
             f"sind: {len(cancelled_ids)} laufende Training(s) wurden "
             "abgebrochen und die Arbeitsgruppen-Zuordnung wurde aufgehoben."
-            f"{token_note} "
-            "Aufnahmen im eigenen HuggingFace-Konto müssen dort selbst "
-            "gelöscht werden. Solange die Anfrage offen ist, kannst du sie "
-            "zurückziehen."
+            f"{hf_note} Solange die Anfrage offen ist, kannst du sie zurückziehen."
         ),
     }
 

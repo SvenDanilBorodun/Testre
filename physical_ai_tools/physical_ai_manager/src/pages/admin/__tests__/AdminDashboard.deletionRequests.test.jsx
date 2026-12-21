@@ -47,7 +47,7 @@ vi.mock('../../../services/adminApi', () => ({
     ]),
   confirmAnyDeletionRequest: (...a) => {
     confirmCalls.push(a);
-    return Promise.resolve(confirmResult);
+    return confirmResult instanceof Error ? Promise.reject(confirmResult) : Promise.resolve(confirmResult);
   },
 }));
 
@@ -95,7 +95,32 @@ describe('AdminDashboard deletion requests', () => {
     const emil = await screen.findByTestId('deletion-request-emil');
     await userEvent.click(within(emil).getByRole('button', { name: /Löschung ausführen/ }));
     await userEvent.click(screen.getByRole('button', { name: /Endgültig löschen/ }));
-    await waitFor(() => expect(confirmCalls).toEqual([['jwt', 'emil']]));
+    await waitFor(() => expect(confirmCalls).toEqual([['jwt', 'emil', { withoutHub: false }]]));
     await waitFor(() => expect(toastCalls.error).toEqual([['Das Konto wurde gelöscht. …', { duration: 15000 }]]));
+  });
+
+  // RV2D-11 (J15): the admin's own „Ohne Hugging Face fortfahren“ after a 503 `hub_unreachable` (owner OQ-RV2),
+  // through the dialog the dashboard mounts, and the list of what stays (OQ-RV3).
+  it('a Hugging Face that kept failing offers the admin „Ohne Hugging Face fortfahren“', async () => {
+    const stuck = new Error('Hugging Face hat … nicht rechtzeitig geantwortet (0 von 1 gelöscht). …');
+    stuck.status = 503;
+    stuck.code = 'hub_unreachable';
+    confirmResult = stuck;
+    renderDashboard();
+    const emil = await screen.findByTestId('deletion-request-emil');
+    await userEvent.click(within(emil).getByRole('button', { name: /Löschung ausführen/ }));
+    await userEvent.click(screen.getByRole('button', { name: /Endgültig löschen/ }));
+    const go = await screen.findByRole('button', { name: /Ohne Hugging Face fortfahren/ });
+    confirmResult = {
+      ok: true,
+      hf_erasure_complete: false,
+      hf_failures: [{ repo_id: 'emil/omx_f_turm', repo_type: 'dataset', reason: 'Nicht gelöscht: …' }],
+      hf_repos: [{ repo_id: 'emil/omx_f_turm', outcome: 'left', reason: 'Nicht gelöscht: …' }],
+      detail: 'Das Konto wurde gelöscht. …',
+    };
+    await userEvent.click(go);
+    await waitFor(() => expect(confirmCalls).toEqual([
+      ['jwt', 'emil', { withoutHub: false }], ['jwt', 'emil', { withoutHub: true }]]));
+    expect(await screen.findByTestId('deletion-repo-id')).toHaveProperty('textContent', 'emil/omx_f_turm');
   });
 });

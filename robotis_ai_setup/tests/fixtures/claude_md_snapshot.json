@@ -478,6 +478,7 @@
     "physical_ai_tools/physical_ai_manager/src/components/LoginForm.js",
     "physical_ai_tools/physical_ai_manager/src/components/PolicySelector.js",
     "physical_ai_tools/physical_ai_manager/src/components/teacher/DeletionRequestList.js",
+    "physical_ai_tools/physical_ai_manager/src/components/teacher/StudentDeletionDialog.js",
     "physical_ai_tools/physical_ai_manager/src/components/teacher/StudentProgramsDrawer.js",
     "physical_ai_tools/physical_ai_manager/src/components/teacher/StudentRow.js",
     "physical_ai_tools/physical_ai_manager/src/components/teacher/StudentTrainingHistoryDrawer.js",
@@ -515,7 +516,7 @@
     "09c3c96125ad4884",
     "b8b30b5125d17545",
     "e3b0c44298fc1c14",
-    "0417e586f297caed",
+    "30a2530265c51bf3",
     "e3b0c44298fc1c14",
     "accf8d82931720d3",
     "e3b0c44298fc1c14",
@@ -794,6 +795,7 @@
     "physical_ai_tools/physical_ai_manager/src/features/hfToken/**",
     "robotis_ai_setup/pi_agent/robot_key.py",
     "robotis_ai_setup/cloud_training_api/app/routes/hf_token.py",
+    "robotis_ai_setup/cloud_training_api/app/tests/test_erasure_own_namespace.py",
     "robotis_ai_setup/cloud_training_api/app/services/hf_credentials.py",
     "robotis_ai_setup/docker/docker-compose*.yml",
     "robotis_ai_setup/pi_agent/docker/docker-compose.opi.yml",
@@ -814,7 +816,13 @@
     "robotis_ai_setup/tests/test_hf_token_compose.py",
     "robotis_ai_setup/tests/test_robot_key_file_lockstep.py"
    ],
-   "mentions": [],
+   "mentions": [
+    "robotis_ai_setup/cloud_training_api/app/routes/teacher.py",
+    "robotis_ai_setup/cloud_training_api/app/tests/test_platform_token_scope.py",
+    "robotis_ai_setup/cloud_training_api/app/services/hf_identity.py",
+    "physical_ai_tools/physical_ai_server/physical_ai_server/robot_profiles.py",
+    "robotis_ai_setup/cloud_training_api/app/main.py"
+   ],
    "lines": [
     "e3b0c44298fc1c14",
     "e6f7a9c39f014243",
@@ -826,6 +834,7 @@
     "f1293d32ff5ef71a",
     "e3b0c44298fc1c14",
     "ac26f60c4166a2d5",
+    "54313648e8cb702d",
     "e3b0c44298fc1c14"
    ]
   },

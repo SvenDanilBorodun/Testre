@@ -172,14 +172,16 @@ class ErasureEnumeratesRecordingsNotJustTrainings(unittest.TestCase):
                          {'alice/ds': self.teacher._KEEP_OWN_NAMESPACE_DE})
 
     def test_workgroup_shared_datasets_are_still_skipped(self):
-        """Siblings still depend on them — the migration-011 rule stands."""
+        """Siblings still depend on them — the migration-011 rule stands. Never deleted, and reported like every
+        kept repo: left out, they let the answer claim completeness (RV2D-1)."""
         store = {
             'trainings': [],
             'datasets': [_d('alice/shared', workgroup='wg1')],
         }
         api, failures = self._run(store)
         self.assertEqual(api.deleted, [])
-        self.assertEqual(failures, [])
+        self.assertEqual([(f['repo_id'], f['reason']) for f in failures],
+                         [('alice/shared', self.teacher._KEEP_WORKGROUP_DE)])
 
     def test_a_pooled_training_model_is_left_alone(self):
         store = {'trainings': [_t(OWN_MODEL, workgroup='wg1')], 'datasets': []}
@@ -877,7 +879,10 @@ class TheRouteIsWiredEndToEnd(unittest.TestCase):
         self.assertEqual(api.deleted, [(OWN_MODEL, 'model')])
         self.assertEqual(sb.deleted_user, 'stu1')
         self.assertIs(res['hf_erasure_complete'], True)
-        self.assertNotIn('hf_failures', res)
+        # Since the re-verification (OQ-RV3) a complete answer carries the (empty) failure list, the student's own
+        # datasets (none here) and the German summary too.
+        self.assertEqual((res['hf_failures'], res['hf_repos']), ([], []))
+        self.assertIn('Modelle der EduBotics-Organisation: 1 gelöscht', res['detail'])
 
     def test_a_403_still_reports_the_partial_outcome(self):
         store = {'trainings': [_t(OWN_MODEL)], 'datasets': []}

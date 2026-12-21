@@ -203,6 +203,12 @@ class TheBehaviouralHalf(unittest.TestCase):
 ALLOWED_TOKENED_HUB_CALLS = {
     ("routes/teacher.py", "_delete_student_hf_artifacts"):
         "deletes only an organisation MODEL (is_org_repo belt; test_gdpr_erasure_honesty)",
+    ("routes/teacher.py", "_own_hub_request"):
+        "the one exchange of _own_hub_call, which refuses a falsy token (build_hf_headers would send the machine's): "
+        "the STUDENT's own token (never the platform's), only while the student's deletion request is open, only on "
+        "what EduBotics recorded for that student from the student's own upload in the token's proven account and "
+        "no other EduBotics account shares or names (_own_namespace_plan, _erase_own_datasets; "
+        "test_erasure_own_namespace)",
     ("routes/teacher.py", "list_training_checkpoints"):
         "platform token only when is_org_repo(model_name), else token=False",
     ("services/hf_publish.py", "_hf"):
@@ -213,7 +219,8 @@ ALLOWED_TOKENED_HUB_CALLS = {
         "nested in _preflight_dataset: the same caller's token, always False",
 }
 
-_HUB_CALLEES = {"HfApi", "hf_hub_download", "snapshot_download"}
+# A Hub client, or the headers a raw Hub request is authenticated with (the own-account erasure's client, RVD-3).
+_HUB_CALLEES = {"HfApi", "hf_hub_download", "snapshot_download", "build_hf_headers"}
 
 
 def _callee_name(call: ast.Call) -> str | None:

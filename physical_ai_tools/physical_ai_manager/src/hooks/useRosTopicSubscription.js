@@ -684,6 +684,11 @@ export function useRosTopicSubscription() {
   // only for the repo the record session itself expects — a Daten upload is
   // named by its own `display_name` (else the repo leaf), never by whatever the
   // Aufnahme form holds.
+  // The repos this page's own record sessions upload, remembered past the
+  // finish card (a new session replaces it while the previous upload may still
+  // run): only an upload this page started is registered (RV2D-2, below).
+  const ownUploadsRef = useRef(new Set());
+
   const registerUploadedDataset = useCallback((repoId, msg = {}) => {
     // The Aufnahme finish card's third step follows this registration
     // (recordSession R15): pending → done | failed | skipped.
@@ -799,6 +804,8 @@ export function useRosTopicSubscription() {
         // session's repo is skipped. Every other upload/download still toasts.
         let finishShowsIt = false;
         if (operation === 'upload') {
+          const expected = store.getState().tasks?.recordSession?.finish?.expectedRepoId;
+          if (expected && repoId === expected) ownUploadsRef.current.add(repoId);
           dispatch(recordUploadStatus({
             repoId,
             status,
@@ -823,6 +830,12 @@ export function useRosTopicSubscription() {
           else dispatch(removeTransfer(repoId));
         }
 
+        // Only an upload THIS page started is registered (below): its own
+        // record session's repo (`expectedRepoId` is set only for a session
+        // started here, `ownUploadsRef`) or its own Daten transfer.
+        const startedHere = ownUploadsRef.current.has(repoId)
+          || (!!datenTransfer && datenTransfer.kind === 'upload');
+        if (terminal) ownUploadsRef.current.delete(repoId);
         if (status === 'Failed') {
           if (!quiet) toast.error(message);
         } else if (status === 'Success') {
@@ -837,10 +850,15 @@ export function useRosTopicSubscription() {
           // A MODEL upload is never a dataset (spec §E5), and a PRIVATE
           // Daten upload is not registered: the platform token cannot read
           // it, so the registration would always fail with „nicht gefunden".
+          // Only an upload THIS page started is registered (`startedHere`):
+          // the registration marks a dataset as the student's own upload for a
+          // confirmed erasure (owner OQ-RV1), so a page that merely sees
+          // another device's upload finish on a shared robot registers nothing
+          // (owner OQ-RV2-1 = (a), RV2D-2).
           const info = parseInfoJson(msg.info_json);
           const privateDaten = !!datenTransfer && !!info && info.private === true;
           if (operation === 'upload' && repoId && repoId.includes('/')
-              && repoType !== 'model' && !privateDaten) {
+              && repoType !== 'model' && !privateDaten && startedHere) {
             registerUploadedDataset(repoId, msg);
           }
         }

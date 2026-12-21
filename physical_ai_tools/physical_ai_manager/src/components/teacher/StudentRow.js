@@ -12,7 +12,7 @@ import {
 import { getMe } from '../../services/meApi';
 import { newRequestId } from '../../services/cloudTrainingApi';
 import { RECLAIM_FOOTNOTE_DE, hoursOf, numberDe, reclaimTitle, std } from '../../utils/hoursDe';
-import { DELETION_DE, announceStudentDeletion, formatDateDe } from '../../utils/deletionRequest';
+import { DELETION_DE, formatDateDe, runStudentDeletion } from '../../utils/deletionRequest';
 import {
   removeStudentFromSelected,
   upsertStudentInSelected,
@@ -248,19 +248,22 @@ export default function StudentRow({ student, classrooms, onShowHistory, onShowP
       // to be thrown away and an unconditional „Schüler gelöscht" shown, i.e.
       // a teacher discharging a GDPR Art. 17 request was told the data was
       // erased when it was still on the Hub.
-      const res = await apiDeleteStudent(token, student.id);
-      dispatch(removeStudentFromSelected(student.id));
-      await refreshTeacherPool();
-
-      // The account deletion SUCCEEDED — 200, and the row is already gone from
-      // the roster above. So a partial HuggingFace erasure is a warning about
-      // what remains, never a failed request, and the local state must not be
-      // rolled back. The reading of the answer (an explicit `false` only, so an
-      // older Cloud API's bare `{ok: true}` keeps the plain message) is shared
-      // with the deletion-request queue: utils/deletionRequest.js.
-      announceStudentDeletion(res, toast);
-    } catch (err) {
-      toast.error(err.message || 'Fehler');
+      //
+      // The account deletion SUCCEEDED once the answer is a 200, so a partial
+      // HuggingFace erasure is a warning about what remains, never a failed
+      // request, and the row leaves the roster. The reading of the answer (an
+      // explicit `false` only, so an older Cloud API's bare `{ok: true}` keeps
+      // the plain message; the list of the student's own datasets; „Ohne
+      // Hugging Face fortfahren" after a 503 `hub_unreachable`) is shared with
+      // the deletion-request queues: utils/deletionRequest.js.
+      await runStudentDeletion((opts) => apiDeleteStudent(token, student.id, opts), {
+        toastApi: toast,
+        onDone: async () => {
+          dispatch(removeStudentFromSelected(student.id));
+          await refreshTeacherPool();
+        },
+        onError: (err) => toast.error(err.message || 'Fehler'),
+      });
     } finally {
       setBusy(false);
     }

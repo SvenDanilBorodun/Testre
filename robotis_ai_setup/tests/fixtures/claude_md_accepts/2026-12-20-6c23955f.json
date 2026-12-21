@@ -1,0 +1,9 @@
+{
+ "date": "2026-12-20",
+ "reason": "P21 fix round 2 (RVD-8): cloud-api.md and hf-token.md describe the own-account erasure as built after the re-verification (upload-registration scope OQ-RV1, the own bounded client, the deadline, withdrawal re-checks, proceed_without_hub OQ-RV2, the per-dataset list OQ-RV3); cloud-api.md governs the teacher web's StudentDeletionDialog.js",
+ "changes": [
+  ".claude/rules/cloud-api.md: paths added ['physical_ai_tools/physical_ai_manager/src/components/teacher/StudentDeletionDialog.js']",
+  ".claude/rules/cloud-api.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+  ".claude/rules/hf-token.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

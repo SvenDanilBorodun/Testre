@@ -285,9 +285,13 @@ def copy_stamp(src_roots, dst_root) -> bool:
     """A Daten output carries its sources' stamp: ONE source -> its bytes
     (:func:`copy_stamp_bytes`); several (they passed the merge check
     ``scene_camera``) -> their common stamp, a field the sources do not share
-    as null, or nothing when they are legacy. Raises ValueError when several
-    sources do not share one readable profile, or name two known framings
-    (2.41.14). True when a stamp was written."""
+    as null, or nothing when they are legacy. The one exception is the
+    ``profile_id`` of sources that ALL name one known framing at different
+    JPEG qualities (a Windows q 80 and a Pi q 95 dataset): the first source's
+    id, so the merge keeps its framing for every later judgement (2.41.14,
+    verify m7); one source of an unknown framing leaves it null. Raises
+    ValueError when several sources do not share one readable profile, or
+    name two known framings (2.41.14). True when a stamp was written."""
     roots = list(src_roots)
     if len(roots) == 1:
         return copy_stamp_bytes(roots[0], dst_root)
@@ -303,5 +307,10 @@ def copy_stamp(src_roots, dst_root) -> bool:
     def common(key):
         values = {s[key] for s in stamps}
         return values.pop() if len(values) == 1 else None
-    write_stamp(dst_root, common('profile_id'), common('platform'))
+    profile_id = common('profile_id')
+    if profile_id is None:
+        framings = [framing_of(s['profile_id']) for s in stamps]
+        if None not in framings and len(set(framings)) == 1:
+            profile_id = stamps[0]['profile_id']
+    write_stamp(dst_root, profile_id, common('platform'))
     return True

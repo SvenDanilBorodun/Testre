@@ -56,6 +56,28 @@ describe('ArmFallsDialog', () => {
     expect(go).toHaveFocus();
   });
 
+  // A click on the panel's text moves the browser's focus to the nearest
+  // focusable ancestor: the box itself, which therefore holds focus
+  // (tabIndex -1, as the Daten dialog's box), so Escape still reaches it and
+  // Tab from it stays inside (FVM-7).
+  it('the box holds focus, and from it Escape is „Abbrechen" and Tab stays inside', () => {
+    const onCancel = vi.fn();
+    render(<ArmFallsDialog open title="T" text="X" confirmLabel="Los" onCancel={onCancel} onConfirm={() => {}} />);
+    const dialog = screen.getByRole('alertdialog');
+    const cancel = screen.getByRole('button', { name: copy.ARM_FALLS_CANCEL_DE });
+    const go = screen.getByRole('button', { name: 'Los' });
+    dialog.focus();
+    expect(dialog).toHaveFocus();
+    fireEvent.keyDown(dialog, { key: 'Tab' });
+    expect(cancel).toHaveFocus();
+    dialog.focus();
+    fireEvent.keyDown(dialog, { key: 'Tab', shiftKey: true });
+    expect(go).toHaveFocus();
+    dialog.focus();
+    fireEvent.keyDown(dialog, { key: 'Escape' });
+    expect(onCancel).toHaveBeenCalledTimes(1);
+  });
+
   it('focus returns to the opener when it closes', () => {
     function Opener() {
       const [open, setOpen] = React.useState(false);

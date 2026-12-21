@@ -10,9 +10,11 @@
 // no new path to the robot. A modal dialog as the Daten dialogs are
 // (Daten/dialogs/Dialog.jsx, the WAI-ARIA pattern): focus starts on
 // „Abbrechen", the choice that takes no torque off; Escape is „Abbrechen"; Tab
-// stays inside; focus returns to the opener when it closes. `confirmDisabled`
-// greys the other button while its press is not allowed. Portalled to <body>:
-// a `fixed` overlay inside a transformed ancestor would be clipped.
+// stays inside; the box holds focus (a click on its text lands there, so
+// Escape and Tab still work); focus returns to the opener when it closes.
+// `confirmDisabled` greys the other button while its press is not allowed.
+// Portalled to <body>: a `fixed` overlay inside a transformed ancestor would
+// be clipped.
 
 import React, { useEffect, useRef } from 'react';
 import ReactDOM from 'react-dom';
@@ -63,7 +65,11 @@ export default function ArmFallsDialog({
       if (items.length === 0) return;
       const first = items[0];
       const last = items[items.length - 1];
-      if (e.shiftKey && document.activeElement === first) {
+      if (!items.includes(document.activeElement)) {
+        // The box itself (a click on its text focused it): Tab enters it.
+        e.preventDefault();
+        (e.shiftKey ? last : first).focus();
+      } else if (e.shiftKey && document.activeElement === first) {
         e.preventDefault();
         last.focus();
       } else if (!e.shiftKey && document.activeElement === last) {
@@ -81,6 +87,7 @@ export default function ArmFallsDialog({
       aria-labelledby={titleId}
       aria-describedby={textId}
       ref={boxRef}
+      tabIndex={-1}
       onKeyDown={onKeyDown}
     >
       <div className="mx-4 max-w-md rounded-2xl border-2 border-amber-500 bg-white p-6 shadow-2xl">

@@ -35,7 +35,7 @@ import unittest
 from unittest import mock
 
 from gui.app import camera_bridge, constants, scene_split, win_camera
-from test_scene_split import _jpeg_header
+from test_scene_split import _jpeg_header, with_exif_orientation
 from timeout_guard import BoundedTestCase
 
 try:  # numpy/cv2 may be absent on a bare runner.
@@ -235,6 +235,25 @@ class ThePassthroughStream(_Patched):
         self.assertGreaterEqual(count, 15.0 * span_s - 1, f'{count} studio frames in {span_s:.2f} s')
         payloads = {item[0] for item, seq in studio if item is not None}
         self.assertEqual(payloads, {self.jpeg})
+
+    def test_an_exif_orientation_turns_nothing(self):
+        """A camera that tags its frames with an EXIF orientation (WP-1): the outside frame is the untagged frame's
+        for every orientation (5-8 would otherwise transpose it and the split would refuse every frame), and the
+        studio frame stays the camera's own bytes, tag included (the server's decode ignores it)."""
+        expected = scene_split.outside_from_jpeg(self.jpeg)
+        for orientation in (3, 6):
+            with self.subTest(orientation=orientation):
+                tagged = with_exif_orientation(self.jpeg, orientation)
+                frame = _passthrough(tagged)
+                worker = self._worker()
+                self.cam = _Cam(self.clock, lambda i: frame, lambda i: worker.stop() if i == 40 else None)
+                worker.run()
+                (outside, _ns), seq = worker.latest()
+                self.assertGreater(seq, 0)
+                np.testing.assert_array_equal(outside, expected)
+                (studio, _ns), _seq = worker.studio.latest()
+                self.assertEqual(studio, tagged)
+                self.assertEqual(_state(worker)['dropped'], 0)
 
     def test_a_truncated_frame_reaches_no_sender_and_the_state_counts_it(self):
         """D59: a JPEG cut short decodes to a full-size frame on OpenCV 4.10,

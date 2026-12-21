@@ -26,14 +26,21 @@ passthrough frame must be a COMPLETE JPEG, ``jpeg_complete``'s SOS-anchored
 end-of-image rule), a refused frame is dropped and counted, and a decoded
 stream must run at ``MIN_MODE_FPS`` (10).
 
+The camera's JPEG is decoded without its EXIF orientation (``ExifOrientation``): a tag in
+the camera's own JPEG never turns or mirrors the outside frame, on either twin, as
+the cloud decode (``chunk_engine.decode_jpeg_rgb``) and the recorder's cv_bridge
+never let it; ``selftest()`` re-proves that on the running OpenCV build too.
+
 The pixel tests need OpenCV and numpy and skip without them, like
 test_camera_preview_render.py; everything else (the JPEG header rules, the
 verifier, the profile table, the state message) runs without either.
 """
 
 import hashlib
+import importlib.util
 import json
 import os
+import struct
 import time
 import unittest
 from unittest import mock
@@ -596,6 +603,83 @@ def _moved_jpeg(dx, dy):
         half = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_REDUCED_COLOR_2)
         return ss._stage2(np, cv2, np.roll(half, (-dy, -dx), axis=(0, 1)))
     return outside_from_jpeg
+
+
+def with_exif_orientation(jpeg, orientation, after_app0=False):
+    """``jpeg`` with an APP1 Exif segment whose IFD0 holds Orientation (tag 0x0112, SHORT) = ``orientation``,
+    inserted right after SOI or after the fixture's APP0 (JFIF) segment: what a camera that tags its frames sends."""
+    tiff = (b'II*\x00' + struct.pack('<I', 8) + struct.pack('<H', 1)
+            + struct.pack('<HHIHH', 0x0112, 3, 1, orientation, 0) + struct.pack('<I', 0))
+    app1 = _segment(0xE1, b'Exif\x00\x00' + tiff)
+    at = 2
+    if after_app0:
+        assert jpeg[2:4] == b'\xff\xe0', 'the fixture starts with APP0'
+        at = 4 + ((jpeg[4] << 8) | jpeg[5])
+    return jpeg[:at] + app1 + jpeg[at:]
+
+
+def _docker_twin():
+    """The arm container's copy of the module (byte-equal to ``gui/app``'s, test_scene_split_twin_lockstep.py)."""
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'docker', 'open_manipulator',
+                        'scene_split.py')
+    spec = importlib.util.spec_from_file_location('scene_split_docker_twin_for_exif', path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+@unittest.skipUnless(_HAVE_CV2, 'needs OpenCV and numpy')
+class ExifOrientation(unittest.TestCase):
+    """The camera's JPEG is decoded without its EXIF orientation (WP-1 of the 2.41.14 window research): a tag never
+    turns or mirrors the outside frame. The cloud decode (``chunk_engine.decode_jpeg_rgb``) and the recorder's
+    cv_bridge (``IMREAD_UNCHANGED``) never follow a tag; a split that did would turn every frame of a tagging camera
+    by 180 deg (Orientation 3) or refuse it (5-8 transpose the half-size image, which the size check refuses)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.twins = (('gui/app', ss), ('docker/open_manipulator', _docker_twin()))
+        cls.plain = ss.outside_from_jpeg(GOOD)
+
+    def test_a_plain_decode_follows_the_tag_on_this_build(self):
+        """The precondition that keeps the tests below from passing vacuously: without the flag this OpenCV build
+        does turn a tagged JPEG (3: the same size, turned; 6: transposed)."""
+        plain = cv2.imdecode(np.frombuffer(GOOD, np.uint8), cv2.IMREAD_REDUCED_COLOR_2)
+        turned = cv2.imdecode(np.frombuffer(with_exif_orientation(GOOD, 3), np.uint8), cv2.IMREAD_REDUCED_COLOR_2)
+        np.testing.assert_array_equal(turned, plain[::-1, ::-1])
+        moved = cv2.imdecode(np.frombuffer(with_exif_orientation(GOOD, 6), np.uint8), cv2.IMREAD_REDUCED_COLOR_2)
+        self.assertEqual(moved.shape, (960, 540, 3))
+
+    def test_a_tagged_frame_is_still_a_whole_1920x1080_jpeg(self):
+        for orientation in range(1, 9):
+            for after_app0 in (False, True):
+                with self.subTest(orientation=orientation, after_app0=after_app0):
+                    tagged = with_exif_orientation(GOOD, orientation, after_app0)
+                    self.assertEqual(ss.jpeg_size(tagged), (1920, 1080))
+                    self.assertTrue(ss.jpeg_complete(tagged))
+
+    def test_every_orientation_gives_the_unturned_picture_on_both_twins(self):
+        self.assertEqual(_sha256(self.plain), _GOLDEN_FROM_JPEG)
+        for name, twin in self.twins:
+            for orientation in range(1, 9):
+                for after_app0 in (False, True):
+                    with self.subTest(twin=name, orientation=orientation, after_app0=after_app0):
+                        out = twin.outside_from_jpeg(with_exif_orientation(GOOD, orientation, after_app0))
+                        np.testing.assert_array_equal(out, self.plain)
+
+    def test_the_self_test_catches_a_decode_that_follows_the_tag(self):
+        """A build (or an edit) whose half-size decode follows the tag fails ``selftest()`` with a reason, so the
+        camera stays off instead of recording a turned picture."""
+        def following(data):
+            half = cv2.imdecode(np.frombuffer(bytes(data), np.uint8), cv2.IMREAD_REDUCED_COLOR_2)
+            if half is None or half.shape != (540, 960, 3):
+                raise ss.SplitError('the half-size decode is turned')
+            return ss._stage2(np, cv2, half)
+        with mock.patch.object(ss, 'outside_from_jpeg', following):
+            reason = ss.selftest()
+        self.assertIn('EXIF', reason)
+
+    def test_the_self_test_passes_on_this_build(self):
+        self.assertEqual(ss.selftest(), '')
 
 
 @unittest.skipUnless(_HAVE_CV2, 'needs OpenCV and numpy')

@@ -27,7 +27,9 @@ the dataset stamp.
 
 TWO DERIVATIONS, ONE STAGE 2. Stage 1 makes the half-size image (960x540):
 ``outside_from_jpeg`` decodes the camera's own JPEG at half size
-(``IMREAD_REDUCED_COLOR_2``, no full decode), ``outside_from_bgr`` reduces a
+(``IMREAD_REDUCED_COLOR_2``, no full decode; with ``IMREAD_IGNORE_ORIENTATION``,
+so an EXIF orientation tag never turns or mirrors the picture: the cloud decode
+and the recorder's cv_bridge never follow one either), ``outside_from_bgr`` reduces a
 decoded frame 2:1 with ``INTER_AREA`` (the exact 2x2 block mean, rounded).
 Stage 2 (``_stage2``) is SHARED: the crop 720x540 at (150, 0) of the
 half-size image, reduced to 640x480 with ``STAGE2_INTERP``. So the two paths
@@ -38,7 +40,7 @@ outside frame is the capture pixel (2.25u + 300.625, 2.25v + 0.625): OpenCV's
 area and linear centre convention through both stages,
 2·(1.125u + 0.0625 + 150) + 0.5. The output is pinned bit for bit on CI's
 OpenCV (the goldens in tests/test_scene_split.py); ``selftest()`` re-proves
-the derivation with tolerances on whatever OpenCV build runs it, so a
+the derivation with tolerances, and that a tag turns nothing, on whatever OpenCV build runs it, so a
 rounding difference of one level never switches the camera off while a wrong
 window does.
 
@@ -59,6 +61,7 @@ import hashlib
 import json
 import math
 import re
+import struct
 import time
 
 # ---------------------------------------------------------------------------
@@ -161,6 +164,9 @@ SELFTEST_BGR_MAX_DIFF = 3.0      # outside_from_bgr vs the reference, every pixe
 SELFTEST_BGR_MOVED_MIN = 1.9     # ... vs the window moved by one capture pixel, mean
 SELFTEST_JPEG_MEAN_DIFF = 2.5    # outside_from_jpeg vs the reference, mean
 SELFTEST_JPEG_MOVED_MIN = 3.9    # ... vs the window moved by one half-size pixel (two capture pixels), mean
+# Every EXIF orientation but 1 (the identity): the self-test's JPEG tagged with each must give exactly its untagged
+# outside frame (2.41.14, WP-1). One flag decides all seven on an OpenCV build; each is checked on the build that runs.
+SELFTEST_EXIF_ORIENTATIONS = (2, 3, 4, 5, 6, 7, 8)
 
 _SHIFTS = ((1, 0), (-1, 0), (0, 1), (0, -1))
 _PROFILE_ID_RE = re.compile(r'[0-9a-f]{12}')
@@ -316,7 +322,7 @@ def _numpy_cv2():
 
 def outside_from_jpeg(data):
     """The outside frame (480x640x3 uint8 BGR) from the camera's own JPEG:
-    stage 1 is the half-size decode (960x540), then :func:`_stage2`. Raises
+    stage 1 is the half-size decode (960x540, an EXIF orientation ignored), then :func:`_stage2`. Raises
     ``SplitError`` unless the data is a complete 1920x1080 JPEG whose
     half-size decode is 960x540x3 (the header size is read too: 1919x1080 and
     1920x1079 also half-decode to 960x540)."""
@@ -330,7 +336,9 @@ def outside_from_jpeg(data):
         raise SplitError('the JPEG is incomplete')
     np, cv2 = _numpy_cv2()
     try:
-        half = cv2.imdecode(np.frombuffer(raw, np.uint8), cv2.IMREAD_REDUCED_COLOR_2)
+        # Never the EXIF orientation: a tag must not turn or mirror the picture (5-8 would also transpose it).
+        half = cv2.imdecode(np.frombuffer(raw, np.uint8),
+                            cv2.IMREAD_REDUCED_COLOR_2 | cv2.IMREAD_IGNORE_ORIENTATION)
     except cv2.error as exc:
         raise SplitError(f'the half-size decode failed: {exc}') from None
     if half is None or half.shape != (HALF_H, HALF_W, 3):
@@ -403,6 +411,15 @@ def _reference(np, cv2, frame, dx, dy):
     return _stage2_crop(np, cv2, half)
 
 
+def _exif_tagged(jpeg, orientation):
+    """``jpeg`` with an APP1 Exif segment right after SOI whose IFD0 holds the
+    Orientation tag (0x0112, SHORT) = ``orientation``."""
+    tiff = (b'II*\x00' + struct.pack('<I', 8) + struct.pack('<H', 1)
+            + struct.pack('<HHIHH', 0x0112, 3, 1, orientation, 0) + struct.pack('<I', 0))
+    body = b'Exif\x00\x00' + tiff
+    return jpeg[:2] + b'\xff\xe1' + struct.pack('>H', len(body) + 2) + body + jpeg[2:]
+
+
 def _not_outside(np, out, name):
     if (not isinstance(out, np.ndarray) or out.shape != (OUT_H, OUT_W, 3)
             or out.dtype != np.uint8):
@@ -433,10 +450,18 @@ def _selftest():
     ok, encoded = cv2.imencode('.jpg', frame, [cv2.IMWRITE_JPEG_QUALITY, SELFTEST_JPEG_QUALITY])
     if not ok:
         return 'cv2.imencode refused the self-test frame'
-    out = outside_from_jpeg(encoded.tobytes())
+    encoded = encoded.tobytes()
+    out = outside_from_jpeg(encoded)
     reason = _not_outside(np, out, 'outside_from_jpeg')
     if reason:
         return reason
+    for orientation in SELFTEST_EXIF_ORIENTATIONS:
+        try:
+            tagged = outside_from_jpeg(_exif_tagged(encoded, orientation))
+        except SplitError as exc:
+            return f'outside_from_jpeg follows the EXIF orientation {orientation} on this OpenCV build: {exc}'
+        if _not_outside(np, tagged, 'outside_from_jpeg') or not np.array_equal(tagged, out):
+            return f'outside_from_jpeg follows the EXIF orientation {orientation} on this OpenCV build'
     out = out.astype(np.float64)
     mean = float(np.abs(out - reference).mean())
     if mean > SELFTEST_JPEG_MEAN_DIFF:

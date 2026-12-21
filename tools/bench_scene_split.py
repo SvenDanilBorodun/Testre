@@ -11,7 +11,7 @@ arm container of an Orange Pi that still carries 2.41.12, and with the Python of
 of a 1920x1080 JPEG (the self-test frame at q 90, or a real camera JPEG given with --jpeg):
 
 * ``old``         2.41.12's derivation: half-size decode + the 1280x960 window's crop (no resize);
-* ``stage1``      the half-size decode alone (960x540, ``IMREAD_REDUCED_COLOR_2``);
+* ``stage1``      the half-size decode alone (960x540, ``IMREAD_REDUCED_COLOR_2`` | ``IMREAD_IGNORE_ORIENTATION``);
 * ``area``        2.41.14 with stage 2 INTER_AREA: half-size decode + crop 720x540 at (150, 0) + resize to 640x480;
 * ``linear``      the same with stage 2 INTER_LINEAR (W-G1's fallback);
 * ``encode``      the outside frame's JPEG encode at --quality (95 on the Pi, 80 on Windows);
@@ -38,6 +38,8 @@ CAPTURE_W, CAPTURE_H = 1920, 1080
 OLD_WINDOW = (320, 60, 1280, 960)              # 2.41.12
 CROP_X0, CROP_W, CROP_H = 150, 720, 540       # 2.41.14: the 1440x1080 window at (300, 0) in the half-size image
 OUT_W, OUT_H = 640, 480
+# scene_split.outside_from_jpeg's stage-1 flags: the half-size decode, an EXIF orientation ignored (2.41.14).
+HALF_DECODE = cv2.IMREAD_REDUCED_COLOR_2 | cv2.IMREAD_IGNORE_ORIENTATION
 
 
 def selftest_frame():
@@ -54,18 +56,18 @@ def selftest_frame():
 
 
 def old(data):
-    half = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_REDUCED_COLOR_2)
+    half = cv2.imdecode(np.frombuffer(data, np.uint8), HALF_DECODE)
     x0, y0, w, h = (v // 2 for v in OLD_WINDOW)
     return np.ascontiguousarray(half[y0:y0 + h, x0:x0 + w])
 
 
 def stage1(data):
-    return cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_REDUCED_COLOR_2)
+    return cv2.imdecode(np.frombuffer(data, np.uint8), HALF_DECODE)
 
 
 def two_stage(interp):
     def run(data):
-        half = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_REDUCED_COLOR_2)
+        half = cv2.imdecode(np.frombuffer(data, np.uint8), HALF_DECODE)
         crop = np.ascontiguousarray(half[0:CROP_H, CROP_X0:CROP_X0 + CROP_W])
         return cv2.resize(crop, (OUT_W, OUT_H), interpolation=interp)
     return run

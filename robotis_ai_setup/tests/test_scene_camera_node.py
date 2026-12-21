@@ -37,6 +37,7 @@ from unittest import mock
 import numpy as np
 
 import ros_stubs
+from test_scene_split import with_exif_orientation
 from timeout_guard import BoundedTestCase
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
@@ -245,6 +246,23 @@ class TheMessages(_NodeCase):
         self.assertLess(diff, 2.0, 'the outside frame is the derivation, encoded at 95')
         self.assertEqual((msg.header.stamp.sec, msg.header.stamp.nanosec),
                          (_WALL_NS // 1_000_000_000, _WALL_NS % 1_000_000_000))
+
+    def test_an_exif_orientation_turns_nothing(self):
+        """A camera that tags its frames with an EXIF orientation (WP-1): every scene frame is the untagged frame's
+        (5-8 would otherwise transpose it and the split would refuse every frame), and the studio frame stays the
+        camera's own bytes, tag included (the server's decode ignores it)."""
+        self.stream()
+        plain = bytes(self.published(_SCENE_TOPIC)[-1].data)
+        for orientation in (3, 6):
+            with self.subTest(orientation=orientation):
+                tagged = with_exif_orientation(_JPEG, orientation)
+                before = len(self.published(_SCENE_TOPIC))
+                self.feed(*([_raw(tagged)] * 31))
+                scene = self.published(_SCENE_TOPIC)[before:]
+                self.assertEqual(len(scene), 31)
+                self.assertEqual({bytes(m.data) for m in scene}, {plain})
+                self.assertEqual(bytes(self.published(_SPLIT.STUDIO_TOPIC)[-1].data), tagged)
+        self.assertEqual(self.node.verifier.state, _SPLIT.STATE_STREAMING)
 
     def test_the_studio_frame_is_the_cameras_own_jpeg(self):
         self.stream()

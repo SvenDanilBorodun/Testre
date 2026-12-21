@@ -29,9 +29,10 @@ turn, and the other levels are spread again above twice it):
 - the hold: ``HOLD_S`` with no goal written, read every period;
 - the release, still at the level: a program leg back to the start pose, begun at the goals the servos hold (the
   level is at least twice what the joint holds over the close, which the release retraces, so it lifts the arm back),
-  the pressing joint found resting at the start; only then its ``Torque_Limit`` back to its ``Max_Torque_Limit``, read
-  back (``restore_torque_limit``), and the gauge's peak typed in newtons. A release that something stops pushes on it
-  with no more than the level just measured, which stays set and is named for the 12 V power cycle to reload.
+  the pressing joint found resting at the start and free there (``unloaded``); only then its ``Torque_Limit`` back to
+  its ``Max_Torque_Limit``, read back (``restore_torque_limit``), and the gauge's peak typed in newtons. A release
+  that something stops, short of the start or within its tolerance, pushes on it with no more than the level just
+  measured, which stays set and is named for the 12 V power cycle to reload.
 
 The stop rules are RG-H1's (``rg_h1_hold_home.stop_rule_crossings``) and any status bit, on every reading of the
 close and the hold: a current above 90 % of the trip, a load above 90 % of the servo's overload threshold, above
@@ -141,12 +142,13 @@ REST_TOLERANCE_FACTOR = 2
 # milliseconds, while a joint something pushes off its goal moves 100 ticks in this time at the hold-still block's seed
 # speed (200 steps/s), far past any bound below (no bench measurement yet: B9).
 LET_OFF_S = 0.5
-# The let-off is judged by saturation and direction. Its load on two steady readings at most this share of the level:
-# a loop a fifth under its cap is not at it, so a higher cap leaves its output as it is (a free joint holding its
-# weight reads at most half its level, HOLD_LOAD_FACTOR's, a quarter more with links that heavy). Set where it stands,
-# a joint pressed on something that gives springs back away from it — a loop of stiffness P against a spring k, by
-# P / (P + k) of the lead its goal pressed with, always less than that lead —, so backing away is accepted up to the
-# lead at the press's last reading (and the jitter); moving further into the gauge than a resting joint does is not.
+# The let-off and the release's end are judged by saturation (``unloaded``): the load on two steady readings at most
+# this share of the level. A loop a fifth under its cap is not at it, so a higher cap leaves its output as it is (a
+# free joint holding its weight reads at most half its level, HOLD_LOAD_FACTOR's, a quarter more with links that
+# heavy). The let-off also by direction: set where it stands, a joint pressed on something that gives springs back
+# away from it — a loop of stiffness P against a spring k, by P / (P + k) of the lead its goal pressed with, always
+# less than that lead —, so backing away is accepted up to the lead at the press's last reading (and the jitter);
+# moving further into the gauge than a resting joint does is not.
 LET_OFF_LOAD_FRACTION = 0.8
 # The servo's minimum starting torque (EEPROM, 0.1 %; the vendor's memory table), read and recorded.
 REG_MIN_STARTING_TORQUE = 24
@@ -352,6 +354,18 @@ def steady_feedback(arm, sid, overload):
             return h
         previous = h
     return None
+
+
+def unloaded(arm, sid, overload, level):
+    """Two steady readings of servo ``sid`` (``steady_feedback``), each with its load at most
+    ``LET_OFF_LOAD_FRACTION`` of ``level``: its loop is not at its cap, so a higher cap leaves its output as it is. The
+    later reading, or None."""
+    rest = None
+    for _reading in range(2):
+        rest = steady_feedback(arm, sid, overload)
+        if rest is None or abs(rest.load_raw) > LET_OFF_LOAD_FRACTION * level:
+            return None
+    return rest
 
 
 def write_torque_limit(arm, sid, value):
@@ -642,9 +656,9 @@ class Press:
         """The press let off where the pressing joint stands (a Ctrl+C, an error or the end of input in the close or
         the hold), so a higher ``Torque_Limit`` never presses harder: its goal set to a steady reading by the driver's
         hold-still block (``_seed_goal_from_present_locked``'s: Goal = Present at the seed speed) and read back; after
-        ``LET_OFF_S`` of the read loop, two steady readings with the load at most ``LET_OFF_LOAD_FRACTION`` of the
-        level, the joint no further into the close than ``tolerance`` ticks and backed away from it no more than the
-        lead at the press's last reading and the jitter. The goal tick, or None: nothing more is written (no steady
+        ``LET_OFF_S`` of the read loop, the joint ``unloaded`` at the level, no further into the close than
+        ``tolerance`` ticks and backed away from it no more than the lead at the press's last reading and the
+        jitter. The goal tick, or None: nothing more is written (no steady
         reading, a servo not reading ``Torque_Enable`` 1, no answer, a goal that does not read back, a judgement that
         fails)."""
         arm, fb, d = self.arm, self.arm.fb, self.arm.driver
@@ -662,13 +676,12 @@ class Press:
             return None
         arm.hold(LET_OFF_S)
         lead = 0.0 if self.last is None else max(0.0, self.last[3]) / d["RAD_PER_TICK"]
-        for _reading in range(2):
-            rest = steady_feedback(arm, self.sid, overload)
-            if rest is None or abs(rest.load_raw) > LET_OFF_LOAD_FRACTION * self.level:
-                return None
-            ahead = self.point.direction * self.sign * (rest.position_raw - h.position_raw)
-            if ahead > self.tolerance or -ahead > lead + bench_arm.START_AGREE_TICKS:
-                return None
+        rest = unloaded(arm, self.sid, overload, self.level)
+        if rest is None:
+            return None
+        ahead = self.point.direction * self.sign * (rest.position_raw - h.position_raw)
+        if ahead > self.tolerance or -ahead > lead + bench_arm.START_AGREE_TICKS:
+            return None
         return h.position_raw
 
     def release_limit(self):
@@ -972,13 +985,16 @@ def _session(arm, args, started_at, script, ask, live, state, probe, protection,
                     break
                 # The release at the level: what stops it is pushed with no more than the press just measured.
                 glide = state.glide(home=False, target=point.start, from_held=True)
-                rest = steady_feedback(arm, sid, overload) if glide.ok else None
+                rest = unloaded(arm, sid, overload, press.level) if glide.ok else None
                 if glide.ok and (rest is None or abs(rest.position_raw - start_tick) > tolerance):
-                    # The pressing joint, the claw too, found at the start (ArmState's 0.30 rad is the arm joints').
-                    glide = bench_arm.Glide(False, f"stopped before its end: joint {point.joint} reads "
-                                            f"{'unsteadily' if rest is None else rest.position_raw}, not within "
-                                            f"{tolerance} ticks of the start's {start_tick}", glide.start,
-                                            glide.floor_depth_m, glide.tower, True)
+                    # The pressing joint, the claw too, found at the start (ArmState's 0.30 rad is the arm joints'),
+                    # and free there: a block inside the tolerance would get the whole cap once it goes back up.
+                    glide = bench_arm.Glide(False, f"stopped before its end: joint {point.joint} "
+                                            + ("does not read steady with its load under "
+                                               f"{100 * LET_OFF_LOAD_FRACTION:.0f} % of the level" if rest is None
+                                               else f"reads {rest.position_raw}, not within {tolerance} ticks of the "
+                                               f"start's {start_tick}"), glide.start, glide.floor_depth_m, glide.tower,
+                                            True)
                 press.released = glide.ok
                 if not glide.ok:
                     refused = f"release {k}: {glide.message}"
@@ -1043,7 +1059,7 @@ def _session(arm, args, started_at, script, ask, live, state, probe, protection,
             return
         low = ("nothing is written after a stop rule" if stopped
                else "nothing is sent after a servo reset" if state.reset is not None
-               else "the release did not reach the start, so it pushes on what stopped it with no more than that"
+               else "the release did not end free at the start, so it pushes on what stopped it with no more than that"
                if press.released is False else None)
         if low is not None:
             live.put(LIMIT_LEFT.format(sid=sid, value=press.level, why=low))

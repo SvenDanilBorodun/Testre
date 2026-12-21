@@ -466,9 +466,11 @@ readings missed in a row. Then 3 s held (a contact longer than 0.5 s counts as q
 backs off to the start still at the level, begun at the goals the servos hold — the level is at least twice what the
 joint holds over the close, which the way back retraces, so it lifts the arm (1.5 times what it needs with every link
 a quarter heavier) —, and the pressing joint (the claw too) must read at the start, within twice its readings' jitter
-and the sag it showed there; only then the servo's `Torque_Limit` goes back to its `Max_Torque_Limit` and is read
-back, and the script asks for the gauge's peak. A way back that something stops pushes on it with no more than the
-level just pressed: the run ends with the arm energised and the limit left at the level, said in capitals. One line
+and the sag it showed there, and free there: its load at most 80 % of the level on two steady readings, since a block
+inside that tolerance would get the whole cap; only then the servo's `Torque_Limit` goes back to its
+`Max_Torque_Limit` and is read back, and the script asks for the gauge's peak. A way back that something stops pushes
+on it with no more than the level just pressed: the run ends with the arm energised and the limit left at the level,
+said in capitals. One line
 a second shows the time, the joint, how far its goal leads it, its load against its limit, its current and
 temperature; a load read above the level the servo read back is said in capitals at once and counted.
 

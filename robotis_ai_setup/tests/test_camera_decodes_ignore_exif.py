@@ -16,11 +16,16 @@ the receiver or alias (round 5, verify r4-2: ``import cv2 as cv``, ``self._cv2.`
   functions, whose positional flags move with the overload) as either ``IMREAD_UNCHANGED`` (which ignores the tag) or
   a ``|``-expression with ``IMREAD_IGNORE_ORIENTATION`` as one of its operands and nothing but names, attributes and
   integers below it: OR can only set the bit, while ``&``, ``^``, ``~``, a call or anything else could clear it;
-- a module-level constant holding such an expression may stand for it (``tools/bench_scene_split.py::HALF_DECODE``);
-  a flag in a local variable or a parameter cannot be proven and fails, as does a call without flags (``IMREAD_COLOR``
-  follows the tag);
+- the flags must be written in the call itself: a flag in a variable, a parameter or a module constant cannot be proven
+  and fails (round 6, verify r5-1: a module constant re-bound under an ``if``, in a ``try``, through ``global``, by
+  unpacking or by ``globals()`` passed a constant exception that counted only plain top-level assignments), as does a
+  call without flags (``IMREAD_COLOR`` follows the tag);
 - any other reference to those four names (``getattr(cv2, 'imdecode')``, ``decode = cv2.imdecode``) fails: the fence
   could not see the flags of the call that follows.
+
+Outside its reach (verify r5-b), so a review must catch them: a lookup it cannot read as a name, such as
+``cv2.__dict__['imdecode']``, ``vars(cv2)['imdecode']``, a computed ``getattr`` name, ``operator.methodcaller`` or
+``eval``. The opposite error fails loudly: another library's ``imread`` or ``imdecode`` is held to the same rule.
 
 The behaviour behind each flag is proven per call site in test_scene_split.py (``ExifOrientation``),
 test_scene_capture_worker.py, test_scene_camera_node.py and the server's test/test_decode_ignores_exif.py.
@@ -71,20 +76,6 @@ def _last_name(node):
     return None
 
 
-def _module_constants(tree):
-    """{name: value expression} of names assigned exactly once at module level."""
-    seen, values = {}, {}
-    for node in tree.body:
-        targets = node.targets if isinstance(node, ast.Assign) else (
-            [node.target] if isinstance(node, (ast.AnnAssign, ast.AugAssign)) else [])
-        for target in targets:
-            if isinstance(target, ast.Name):
-                seen[target.id] = seen.get(target.id, 0) + 1
-                if isinstance(node, ast.Assign):
-                    values[target.id] = node.value
-    return {name: value for name, value in values.items() if seen[name] == 1}
-
-
 def _or_leaves(node):
     """The leaves of a pure ``|``-tree, or None when any node in it is not ``|`` or a plain leaf."""
     if isinstance(node, ast.BinOp):
@@ -97,12 +88,10 @@ def _or_leaves(node):
     return None
 
 
-def flags_ignore_orientation(node, constants, _depth=0):
-    """True when the flags expression provably ignores the EXIF orientation."""
-    if node is None or _depth > 4:
+def flags_ignore_orientation(node):
+    """True when the flags expression, written in the call, provably ignores the EXIF orientation."""
+    if node is None:
         return False
-    if isinstance(node, ast.Name) and node.id in constants:
-        return flags_ignore_orientation(constants[node.id], constants, _depth + 1)
     if _last_name(node) == 'IMREAD_UNCHANGED':
         return True
     leaves = _or_leaves(node)
@@ -122,7 +111,6 @@ def _flags_of(call, name):
 def violations(source):
     """[(line, reason)] of every decode in ``source`` the rule cannot prove (see the module docstring)."""
     tree = ast.parse(source)
-    constants = _module_constants(tree)
     aliases = {}                                   # a local name bound to one of the decode functions
     for node in ast.walk(tree):
         if isinstance(node, ast.ImportFrom):
@@ -146,7 +134,7 @@ def violations(source):
             continue
         call_funcs.add(id(func))
         flags = _flags_of(node, name)
-        if not flags_ignore_orientation(flags, constants):
+        if not flags_ignore_orientation(flags):
             shown = 'no flags' if flags is None else ast.unparse(flags)
             found.append((node.lineno, f'{name}({shown}) may follow an EXIF orientation tag'))
     for node in ast.walk(tree):
@@ -182,7 +170,7 @@ class EveryCameraDecodeIgnoresExif(unittest.TestCase):
 
 
 class TheFenceSeesEveryKnownBypass(unittest.TestCase):
-    """Round 5 (verify r4-2): each of these slipped past the round-4 fence; each must be caught now."""
+    """Round 5 (verify r4-2) and round 6 (verify r5-1): each of these slipped past an earlier fence; each is caught now."""
 
     BYPASSES = {
         'an alias': 'import cv2 as cv\ndef f(b):\n    return cv.imdecode(b, cv.IMREAD_COLOR)\n',
@@ -211,6 +199,26 @@ class TheFenceSeesEveryKnownBypass(unittest.TestCase):
         'no flags': 'import cv2\ndef f(b):\n    return cv2.imdecode(b)\n',
         'a reassigned module constant': ('import cv2\nF = cv2.IMREAD_COLOR | cv2.IMREAD_IGNORE_ORIENTATION\n'
                                          'F = cv2.IMREAD_COLOR\ndef f(b):\n    return cv2.imdecode(b, F)\n'),
+        # round 6 (verify r5-1): each of these passed the module-constant exception of round 5
+        'a module constant re-bound under an if': ('import cv2\nF = cv2.IMREAD_COLOR | cv2.IMREAD_IGNORE_ORIENTATION\n'
+                                                   'if True:\n    F = cv2.IMREAD_COLOR\n'
+                                                   'def f(b):\n    return cv2.imdecode(b, F)\n'),
+        'a module constant re-bound in a try': ('import cv2\nF = cv2.IMREAD_COLOR | cv2.IMREAD_IGNORE_ORIENTATION\n'
+                                                'try:\n    F = cv2.IMREAD_COLOR\nexcept Exception:\n    pass\n'
+                                                'def f(b):\n    return cv2.imdecode(b, F)\n'),
+        'a module constant re-bound through global': ('import cv2\nF = cv2.IMREAD_COLOR | cv2.IMREAD_IGNORE_ORIENTATION\n'
+                                                      'def g():\n    global F\n    F = cv2.IMREAD_COLOR\n'
+                                                      'def f(b):\n    return cv2.imdecode(b, F)\n'),
+        'a parameter shadowing a module constant': ('import cv2\nF = cv2.IMREAD_COLOR | cv2.IMREAD_IGNORE_ORIENTATION\n'
+                                                    'def f(b, F=cv2.IMREAD_COLOR):\n    return cv2.imdecode(b, F)\n'),
+        'a module constant re-bound by unpacking': ('import cv2\nF = cv2.IMREAD_COLOR | cv2.IMREAD_IGNORE_ORIENTATION\n'
+                                                    'F, G = cv2.IMREAD_COLOR, 0\n'
+                                                    'def f(b):\n    return cv2.imdecode(b, F)\n'),
+        'a module constant re-bound through globals()': ('import cv2\nF = cv2.IMREAD_COLOR | cv2.IMREAD_IGNORE_ORIENTATION\n'
+                                                         'globals()["F"] = cv2.IMREAD_COLOR\n'
+                                                         'def f(b):\n    return cv2.imdecode(b, F)\n'),
+        'a module constant, never re-bound': ('import cv2\nHALF = cv2.IMREAD_REDUCED_COLOR_2 | cv2.IMREAD_IGNORE_ORIENTATION\n'
+                                              'def f(b):\n    return cv2.imdecode(b, HALF)\n'),
     }
     ACCEPTED = {
         'the split': ('import cv2\ndef f(b):\n'
@@ -219,8 +227,6 @@ class TheFenceSeesEveryKnownBypass(unittest.TestCase):
         'a self receiver, by keyword': ('class A:\n    def f(self, b):\n        return self._cv2.imdecode(\n'
                                         '            b, flags=self._cv2.IMREAD_COLOR | self._cv2.IMREAD_IGNORE_ORIENTATION)\n'),
         'IMREAD_UNCHANGED': 'from cv2 import imread, IMREAD_UNCHANGED\ndef f(p):\n    return imread(p, IMREAD_UNCHANGED)\n',
-        'a module constant': ('import cv2\nHALF = cv2.IMREAD_REDUCED_COLOR_2 | cv2.IMREAD_IGNORE_ORIENTATION\n'
-                              'def f(b):\n    return cv2.imdecode(b, HALF)\n'),
         'imreadmulti by keyword': ('import cv2\ndef f(p):\n'
                                    '    return cv2.imreadmulti(p, flags=cv2.IMREAD_COLOR | cv2.IMREAD_IGNORE_ORIENTATION)\n'),
         'not a decode': 'import cv2\ndef f(img):\n    return cv2.imencode(".jpg", img)\n',

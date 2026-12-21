@@ -42,8 +42,6 @@ CAPTURE_W, CAPTURE_H = 1920, 1080
 OLD_WINDOW = (320, 60, 1280, 960)              # 2.41.12
 CROP_X0, CROP_W, CROP_H = 150, 720, 540       # 2.41.14: the 1440x1080 window at (300, 0) in the half-size image
 OUT_W, OUT_H = 640, 480
-# scene_split.outside_from_jpeg's stage-1 flags: the half-size decode, an EXIF orientation ignored (2.41.14).
-HALF_DECODE = cv2.IMREAD_REDUCED_COLOR_2 | cv2.IMREAD_IGNORE_ORIENTATION
 
 
 def selftest_frame():
@@ -60,18 +58,18 @@ def selftest_frame():
 
 
 def old(data):
-    half = cv2.imdecode(np.frombuffer(data, np.uint8), HALF_DECODE)
+    half = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_REDUCED_COLOR_2 | cv2.IMREAD_IGNORE_ORIENTATION)
     x0, y0, w, h = (v // 2 for v in OLD_WINDOW)
     return np.ascontiguousarray(half[y0:y0 + h, x0:x0 + w])
 
 
 def stage1(data):
-    return cv2.imdecode(np.frombuffer(data, np.uint8), HALF_DECODE)
+    return cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_REDUCED_COLOR_2 | cv2.IMREAD_IGNORE_ORIENTATION)
 
 
 def two_stage(interp):
     def run(data):
-        half = cv2.imdecode(np.frombuffer(data, np.uint8), HALF_DECODE)
+        half = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_REDUCED_COLOR_2 | cv2.IMREAD_IGNORE_ORIENTATION)
         crop = np.ascontiguousarray(half[0:CROP_H, CROP_X0:CROP_X0 + CROP_W])
         return cv2.resize(crop, (OUT_W, OUT_H), interpolation=interp)
     return run

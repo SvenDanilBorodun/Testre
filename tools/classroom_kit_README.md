@@ -109,8 +109,9 @@ steht in [`docs/TURM-KIT-AUFBAU.md`](../docs/TURM-KIT-AUFBAU.md). Kurz:
   Roboter Version 2.41.0 hat, bleibt die alte Szenen-Kamera montiert und nimmt
   wie bisher auf.
 - Roboter, Kameraturm und Szenen-Matte aufbauen (die alte Szenen-Kamera samt Fuß
-  abbauen, der fertig montierte Turm kommt mit seinem Fuß an ihre Stelle an die
-  Grundplatte, die beiden Laschen-Schrauben fest anziehen): die Matte bis
+  abbauen; die Grundplatte des Kits mit dem fertig montierten Turm ersetzt die
+  bisherige Grundplatte; den V1 auf seinem Sockel B gerade auf die vier Stifte
+  setzen und die vier Schrauben M5 × 16 mit 0,5 N·m anziehen, nie fester): die Matte bis
   zum Anschlag an die Grundplatte schieben, glatt auflegen und die Ecken mit
   den vier Klebepunkten fixieren. Die Turm-Kamera an einen eigenen USB-Anschluss, nie gemeinsam mit
   der Greifer-Kamera an einen Hub.

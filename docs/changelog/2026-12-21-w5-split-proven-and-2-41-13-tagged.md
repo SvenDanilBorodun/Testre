@@ -1,0 +1,4 @@
+# 2026-12-21 — the W5 split proven on GitHub; the fleet ports shipped in 2.41.13
+
+- **Why.** The W5 split (P19b) was proven locally only, and five KNOWN-ISSUES entries still said the fleet ports sat on `fix/e2e-p9-release-2.41.13`, not merged into `release/2.41` (update at the merge).
+- **What.** The OPEN W5 entry is closed with the runs that proved it: Run A 50720533306 (W5 on P19b's branch), the canary 50725776555 (its first run red only in a P11 test asserting a POSIX mode on win32, fixed before the merge), Run C 50720539096 (W5 on the 2.41.13 branch; the channel's v2.41.12 release read identical before and after) and the tag's `release.yml` run 50736681569, whose release asset carries exactly the digest `publish` logged. Durations: rootfs ~2 min, installer ~3 min, `publish` under 1 min. The five fleet-port clauses now say the ports shipped in 2.41.13, tagged 2026-12-21 and not yet advertised by W6.

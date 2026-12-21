@@ -6,6 +6,11 @@ For future sessions: do not stack new dated release narratives into `CLAUDE.md` 
 
 ## Dated stories (post-rewrite, newest-first)
 
+### 2026-12-21, release 2.41.13 (maintenance, `release/2.41`): the poster names the three buttons that run the same scan, and the fence counts every button of the window (port of `main`'s P14a round 4b)
+
+- **What.** The stop rule now names „Vollständig neu scannen“ (Pi) and, in the window's repair row after a failed scan, „Erneut scannen“ and „Arme freigeben (Administrator)“, each anchored at its control. One A3 page with the font sizes unchanged: the gap between two rules is 3.8 mm instead of 4.2 mm. The fence (`WINDOW_CONTROLS`) counts every control of the window whose action reaches a way the arm container stops, by its label: a new button on the scan or on stop, a relabelled one, a lambda, a nested function and a `config(command=…)` onto a safe button fail; a new button that stops nothing passes.
+- **Port.** The guide, the generator, the test and the PDF are byte-identical to `main`'s (the PDF regenerates here to the same bytes, sha256 16cf5192…). Red first here: the new fence on the old poster failed 10 times; green after; the six window mutants pass the old fence and fail the new one.
+
 ### 2026-12-21, release 2.41.13 (maintenance, `release/2.41`): the W5 split's red-path fallback works at the final head; the 2.41.13 entry says what fix round 4 changed (FVR-1)
 
 - **What.** The OPEN W5 entry said „this commit is reverted": since round 3 later commits edit the same files, so a revert of the port stops with conflicts (modify/delete on the two files it added, content conflicts in `CLAUDE.md` and `KNOWN-ISSUES.md`) under time pressure before a tag. The entry now takes the split out by path: the nine files it changed take `origin/release/2.41`'s content, the two it added go, and named hand edits put `CLAUDE.md` and the two entries back. The 2.41.13 entry names round 4's ports and two more checks owed before W6.

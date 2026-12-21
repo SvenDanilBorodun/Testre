@@ -25,8 +25,10 @@ printed and laminated by the print shop, one per station (OQ-A), rendered from t
   as a shell line, judged by an allowlist of verbs that never stop a container (CONTAINER_FUNCTIONS),
   every function of those modules that calls one that takes the arm down (TORQUE_OFF_CALLERS), every
   agent route whose branch reaches such a caller, in any form of the router's test, and, per file of
-  the page, every reference of every function that sends such a route (ROUTE_CALL_SITES); a new path,
-  a new button reusing a stop handler included, fails until the poster names it (RV2P-6, FVM-4);
+  the page, every reference of every function that sends such a route (ROUTE_CALL_SITES), and every
+  control of the window whose action reaches such a function, by its label (WINDOW_CONTROLS); a new
+  path, a new button reusing a stop or scan handler on the page or in the window included, fails until
+  the poster names it (RV2P-6, FVM-4, round 4b);
 - the committed PDF is the generator's output for today's guide (everything but the zlib bytes),
   one A3 page, both fonts embedded whole, the heads legible from 1.5 m and the text on an A4
   replacement (RVP-6); the same input gives the same bytes;
@@ -80,6 +82,9 @@ RULES = (
     'Leader verbinden',
     'Arme scannen',
     'Arm scannen',
+    'Vollständig neu scannen',               # the Pi's full rescan
+    'Erneut scannen',                        # the window's repair row after a failed scan ...
+    'Arme freigeben (Administrator)',        # ... and its bind, which scans again
     'Jetzt aktualisieren',
     'Daten zurücksetzen',
     'Schließen oder erneute Öffnen des EduBotics-Fensters',
@@ -128,6 +133,14 @@ LABEL_ANCHORS = {
     'Arm scannen': [(GUI / 'gui_app.py',
                      r'follower_row, text="Arm scannen", command=self\._scan_arms_after_tower_check'),
                     (APP / 'pages/SystemPage.js', r"\(scanRequiresLeader \? 'Arme scannen' : 'Arm scannen'\)")],
+    'Vollständig neu scannen': [(APP / 'pages/SystemPage.js',
+                                 r"onClick=\{\(\) => \w+\(true\)\} disabled=\{scanning\}>\s*"
+                                 r"Vollständig neu scannen\s*</Btn>")],
+    'Erneut scannen': [(GUI / 'gui_app.py', r'ttk\.Button\(\s*self\.arm_repair_frame,\s*text="Erneut scannen",\s*'
+                                            r'command=self\._scan_arms_after_tower_check,')],
+    'Arme freigeben (Administrator)': [(GUI / 'gui_app.py',
+                                        r'text=f"Arme freigeben \(Administrator\) \(\{n\}\)",\s*'
+                                        r'command=lambda u=unbound: self\._prompt_bind_arms\(u\),')],
     'Jetzt aktualisieren': [(APP / 'pages/SystemPage.js',
                              r"onClick=\{askUpdate\}[^>]*>\s*\{updating \? 'Aktualisierung läuft …' : "
                              r"'Jetzt aktualisieren'\}"),
@@ -216,7 +229,7 @@ TORQUE_OFF_CALLERS = {
         # The start-up check stops an environment an earlier window left running (a crash), and
         # its image refresh may restart dockerd.
         'EduBoticsApp._run_prerequisite_checks_body': 'Schließen oder erneute Öffnen des EduBotics-Fensters',
-        'EduBoticsApp._scan_arms._do_scan': '„Arme scannen“ und „Arm scannen“',
+        'EduBoticsApp._scan_arms._do_scan': '„Arme scannen“, „Arm scannen“',
         'EduBoticsApp._rs_set_leader_mode': '„Leader abschalten (Roboter Studio)“ und „Leader verbinden“',
         # Both buttons are disabled while the window runs the environment, but containers a failed
         # start left running are recreated or stopped by them.
@@ -226,7 +239,7 @@ TORQUE_OFF_CALLERS = {
     PI / 'agent.py': {
         'AgentApp.handle_environment_stop': '„Stoppen“ (im EduBotics-Fenster, auf dem Orange Pi unter „System“)',
         'AgentApp.handle_environment_start': '„Umgebung starten“ und „Daten zurücksetzen“, solange noch ein Teil',
-        'AgentApp.handle_scan_arms': '„Arme scannen“ und „Arm scannen“',
+        'AgentApp.handle_scan_arms': '„Arm scannen“, „Vollständig neu scannen“',
         'AgentApp.handle_rs_set_mode': '„Leader abschalten (Roboter Studio)“ und „Leader verbinden“',
         'AgentApp._run_update_job': '„Jetzt aktualisieren“',
         'AgentApp.handle_factory_reset': '„Umgebung starten“ und „Daten zurücksetzen“, solange noch ein Teil',
@@ -253,6 +266,29 @@ ROUTE_CALL_SITES = {
                 'components/PiUpdateGate.jsx': (
                     {'useAgentUpdate': 2, 'startUpdate': 3, 'askUpdate': 1}, 'Jetzt aktualisieren')},
     '/factory-reset': {'pages/SystemPage.js': ({'handleReset': 1}, 'Daten zurücksetzen')},
+}
+# Every control of the window whose action reaches a way the arm container stops (a TORQUE_OFF_CALLERS
+# function of its module, through every function it names, at any depth, `_window_controls`), by its
+# label: how many there are and the poster's words. A new button on an existing scan or stop method, or
+# a relabelled one, fails until it is named here and on the poster (round 4b). The close button is the
+# window's protocol; „Ohne Update fortfahren“ and the two repair buttons run the window's start-up check
+# again, what opening the window does (the repair buttons show only while usbipd or the WSL distro is
+# missing, when no arm container holds an arm). „Jetzt aktualisieren“ in the window's update dialog
+# reaches none: the installer it starts stops the stack, at an opening of the window.
+WINDOW_CONTROLS = {
+    GUI / 'gui_app.py': {
+        'WM_DELETE_WINDOW': (1, 'das Schließen oder erneute Öffnen des EduBotics-Fensters'),
+        'Arme scannen': (1, '„Arme scannen“'),
+        'Arm scannen': (1, '„Arm scannen“'),
+        'Erneut scannen': (1, '„Erneut scannen“'),
+        'Arme freigeben (Administrator) ({n})': (1, '„Arme freigeben (Administrator)“'),
+        'Umgebung starten': (1, '„Umgebung starten“'),
+        'Stoppen': (1, '„Stoppen“'),
+        'Daten zurücksetzen': (1, '„Daten zurücksetzen“'),
+        'Ohne Update fortfahren': (1, 'erneute Öffnen des EduBotics-Fensters'),
+        'usbipd reparieren (Administrator)': (1, 'erneute Öffnen des EduBotics-Fensters'),
+        'Einrichtung abschließen (Administrator)': (1, 'erneute Öffnen des EduBotics-Fensters'),
+    },
 }
 # The poster's faces: derived by tools/fonts/derive_inter_tight.py from the teacher web's own OFL font.
 FONT_SOURCE = (REPO / 'physical_ai_tools' / 'physical_ai_manager' / 'public' / 'fonts'
@@ -375,6 +411,21 @@ def _functions(tree):
     return found
 
 
+def _resolve(node, name, cls, funcs):
+    """The function of the module that ``node`` names inside the function ``name`` of class ``cls``: a name of
+    an enclosing scope, else of the module, or ``self.<method>`` / ``cls.<method>`` of its class; else None."""
+    if isinstance(node, ast.Name):
+        parts = name.split('.') if name else []
+        for i in range(len(parts), -1, -1):
+            candidate = '.'.join(parts[:i] + [node.id])
+            if candidate in funcs:
+                return candidate
+    if (isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id in ('self', 'cls')
+            and cls):
+        return '%s.%s' % (cls, node.attr) if '%s.%s' % (cls, node.attr) in funcs else None
+    return None
+
+
 def _verb(args):
     """The verb of a docker command's arguments: a string, the pair for a management command, None when a
     part the call does not spell as a string decides it."""
@@ -458,22 +509,66 @@ def _container_functions(path):
     such a function (by its name, or as ``self.<method>`` of its class); ``kills`` is whether the
     function reaches a killing shell line."""
     funcs = _functions(ast.parse(path.read_text(encoding='utf-8')))
-
-    def target(call, name, cls):
-        f = call.func
-        if isinstance(f, ast.Name):         # a function of an enclosing scope, else of the module
-            parts = name.split('.')
-            for i in range(len(parts), -1, -1):
-                candidate = '.'.join(parts[:i] + [f.id])
-                if candidate in funcs:
-                    return candidate
-        if isinstance(f, ast.Attribute) and isinstance(f.value, ast.Name) and f.value.id in ('self', 'cls') and cls:
-            return '%s.%s' % (cls, f.attr) if '%s.%s' % (cls, f.attr) in funcs else None
-        return None
-    calls = {name: {t for c in ast.walk(fn) if isinstance(c, ast.Call) for t in [target(c, name, cls)] if t}
+    calls = {name: {t for c in ast.walk(fn) if isinstance(c, ast.Call)
+                    for t in [_resolve(c.func, name, cls, funcs)] if t}
              for name, (fn, cls) in funcs.items()}
     kills = _reach(calls, {name for name, (fn, _cls) in funcs.items() if _kills(fn)})
     return {name: name in kills for name in _reach(calls, {name for name, (fn, _cls) in funcs.items() if _stops(fn)})}
+
+
+def _label(call, assigned):
+    """A control's label: its ``text=`` (an f-string with each value as ``{expression}``), or for
+    ``widget.config(command=…)`` the ``text=`` the widget was made with (``assigned``); else None."""
+    made = assigned.get(ast.unparse(call.func.value)) if isinstance(call.func, ast.Attribute) else None
+    for source in (call, made):
+        for kw in source.keywords if source is not None else ():
+            if kw.arg == 'text' and isinstance(kw.value, ast.Constant):
+                return kw.value.value
+            if kw.arg == 'text' and isinstance(kw.value, ast.JoinedStr):
+                return ''.join(v.value if isinstance(v, ast.Constant) else '{%s}' % ast.unparse(v.value)
+                               for v in kw.value.values)
+    return None
+
+
+def _window_controls(path, arm):
+    """``{label: count}`` of the module's controls whose action reaches one of ``arm``: every call with a
+    ``command=`` and the window's ``protocol(event, handler)`` (its label the event), followed through
+    every function its action names, every function those name and every function defined inside them."""
+    tree = ast.parse(path.read_text(encoding='utf-8'))
+    funcs = _functions(tree)
+
+    def names(node, name, cls):
+        return {t for n in ast.walk(node) for t in [_resolve(n, name, cls, funcs)] if t}
+    edges = {name: names(fn, name, cls) | {o for o in funcs if o.rpartition('.')[0] == name}
+             for name, (fn, cls) in funcs.items()}
+
+    def reaches(start):
+        seen, todo = set(), list(start)
+        while todo:
+            name = todo.pop()
+            if name not in seen:
+                seen.add(name)
+                todo.extend(edges[name])
+        return bool(seen & arm)
+    found = {}
+    for name, (fn, cls) in [('', (tree, None))] + list(funcs.items()):
+        inner = {id(n) for f in ast.walk(fn) if f is not fn and isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef))
+                 for n in ast.walk(f)}
+        assigned = {ast.unparse(n.targets[0]): n.value for n in ast.walk(fn) if id(n) not in inner
+                    and isinstance(n, ast.Assign) and len(n.targets) == 1 and isinstance(n.value, ast.Call)}
+        for node in ast.walk(fn):
+            if id(node) in inner or not isinstance(node, ast.Call):
+                continue
+            if _call_name(node) == 'protocol' and len(node.args) == 2 and isinstance(node.args[0], ast.Constant):
+                label, action = node.args[0].value, node.args[1]
+            else:
+                action = next((kw.value for kw in node.keywords if kw.arg == 'command'), None)
+                if action is None:
+                    continue
+                label = _label(node, assigned)
+            if reaches(names(action, name, cls)):
+                found[label] = found.get(label, 0) + 1
+    return found
 
 
 def _callers(path, targets):
@@ -732,6 +827,22 @@ class EveryWayTheArmFallsIsOnThePoster(unittest.TestCase):
         for table in TORQUE_OFF_CALLERS.values():
             for caller, words in table.items():
                 with self.subTest(caller=caller):
+                    self.assertIn(words, poster)
+
+    def test_every_control_of_the_window_that_takes_the_arm_down_is_on_the_poster(self):
+        poster = _poster_text()
+        for path in _modules():
+            if not path.is_relative_to(GUI):
+                continue
+            arm = set(TORQUE_OFF_CALLERS.get(path, {}))
+            arm |= {name for name, kind in CONTAINER_FUNCTIONS.get(path, {}).items() if kind in TAKES_THE_ARM}
+            table = WINDOW_CONTROLS.get(path, {})
+            with self.subTest(module=str(path.relative_to(REPO))):
+                self.assertEqual(_window_controls(path, arm), {label: n for label, (n, _words) in table.items()},
+                                 'a new or relabelled control of the window stops the arm: '
+                                 'name it on the poster and here')
+            for label, (_n, words) in table.items():
+                with self.subTest(control=label):
                     self.assertIn(words, poster)
 
     def test_every_route_the_page_takes_to_such_a_caller_is_on_the_poster(self):

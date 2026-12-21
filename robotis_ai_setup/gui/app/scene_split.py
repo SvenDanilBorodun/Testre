@@ -92,7 +92,8 @@ CROP_X0, CROP_W, CROP_H = WINDOW_X0 // 2, WINDOW_W // 2, WINDOW_H // 2
 # removes 4-6 dB; W-G1 no longer picks it). 'area' (INTER_AREA) stays the one alternative, proven by the tests. It is
 # part of PROFILE_STRING, so a switch names a new derivation and a new profile_id (one framing: the window is the
 # same, scene_provenance.FRAMING_TEMPLATES names both). INTER_LINEAR gives the same bytes on every build the product
-# runs (CI's 4.10.0.84, the GUI's 5.0.0.93, the Pi arm image's apt 4.6.0); only aarch64 wheels whose HAL is ARM's
+# runs (measured: CI's 4.10.0.84, the GUI's pin 5.0.0.93 on Linux x86_64, the Pi arm image's apt 4.6.0; the GUI's
+# Windows wheel inspected, not run: an ipp HAL, no KleidiCV); only aarch64 wheels whose HAL is ARM's
 # KleidiCV 26.x (OpenCV 5.0's aarch64 wheels), which no product image ships, round it at most one level apart in about
 # half the pixels (plan folder probes/m_r5_selector_out.txt).
 STAGE2_INTERP = 'linear'

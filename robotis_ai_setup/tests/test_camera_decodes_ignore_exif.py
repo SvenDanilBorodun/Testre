@@ -24,8 +24,9 @@ the receiver or alias (round 5, verify r4-2: ``import cv2 as cv``, ``self._cv2.`
   could not see the flags of the call that follows.
 
 Outside its reach (verify r5-b), so a review must catch them: a lookup it cannot read as a name, such as
-``cv2.__dict__['imdecode']``, ``vars(cv2)['imdecode']``, a computed ``getattr`` name, ``operator.methodcaller`` or
-``eval``. The opposite error fails loudly: another library's ``imread`` or ``imdecode`` is held to the same rule.
+``cv2.__dict__['imdecode']``, ``vars(cv2)['imdecode']``, a computed ``getattr`` name, ``operator.methodcaller``,
+``eval``, and redefining or monkeypatching the names themselves (a local ``IMREAD_UNCHANGED``, ``setattr(cv2, ...)``,
+a patched ``cv2.imdecode``; verify r6-a). The opposite error fails loudly: another library's ``imread`` or ``imdecode`` is held to the same rule.
 
 The behaviour behind each flag is proven per call site in test_scene_split.py (``ExifOrientation``),
 test_scene_capture_worker.py, test_scene_camera_node.py and the server's test/test_decode_ignores_exif.py.

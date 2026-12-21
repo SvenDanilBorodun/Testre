@@ -1,13 +1,13 @@
 {
- "commit": "b3bcfab78db26d35106b0eb1b3a164295daa5cef",
- "dirty_tree": true,
+ "commit": "a8897a4e10432d02035bb0f4821151a49ad18478",
+ "dirty_tree": false,
  "python": "3.12.16",
  "numpy": "1.26.4",
  "tool": "run_field_tags.py",
  "before_tree": "/private/tmp/claude-501/s/263611776807/scratchpad/base_rel/physical_ai_tools/physical_ai_server",
  "kits": 100000,
  "v1_far_r": null,
- "seconds": 698.4,
+ "seconds": 2835.3,
  "criterion": {
   "v1": {
    "before_pct": 0.214,
@@ -26,7 +26,7 @@
  },
  "summary": {
   "after_omx": {
-   "contract_hash": "dd74acee2868abbf2d5c2a55b1d94d561056138712620f138df3faad7bb42d24",
+   "contract_hash": "533f01adf98e22d6b179a2a3a0e25b4cc2b5bf8392d08a69dfde2c9349dc8918",
    "lens_f_nominal": 1251.0,
    "border_px": 8.0,
    "v1_far_tags": {
@@ -56,7 +56,7 @@
    "out_of_picture_pct": {}
   },
   "after_v1": {
-   "contract_hash": "dd74acee2868abbf2d5c2a55b1d94d561056138712620f138df3faad7bb42d24",
+   "contract_hash": "533f01adf98e22d6b179a2a3a0e25b4cc2b5bf8392d08a69dfde2c9349dc8918",
    "lens_f_nominal": 1251.0,
    "border_px": 8.0,
    "v1_far_tags": {
@@ -91,7 +91,7 @@
    }
   },
   "after_6px_omx": {
-   "contract_hash": "dd74acee2868abbf2d5c2a55b1d94d561056138712620f138df3faad7bb42d24",
+   "contract_hash": "533f01adf98e22d6b179a2a3a0e25b4cc2b5bf8392d08a69dfde2c9349dc8918",
    "lens_f_nominal": 1251.0,
    "border_px": 6.0,
    "v1_far_tags": {
@@ -121,7 +121,7 @@
    "out_of_picture_pct": {}
   },
   "after_6px_v1": {
-   "contract_hash": "dd74acee2868abbf2d5c2a55b1d94d561056138712620f138df3faad7bb42d24",
+   "contract_hash": "533f01adf98e22d6b179a2a3a0e25b4cc2b5bf8392d08a69dfde2c9349dc8918",
    "lens_f_nominal": 1251.0,
    "border_px": 6.0,
    "v1_far_tags": {
@@ -156,7 +156,7 @@
    }
   },
   "after_band_uniform_omx": {
-   "contract_hash": "dd74acee2868abbf2d5c2a55b1d94d561056138712620f138df3faad7bb42d24",
+   "contract_hash": "533f01adf98e22d6b179a2a3a0e25b4cc2b5bf8392d08a69dfde2c9349dc8918",
    "lens_f_nominal": 1251.0,
    "border_px": 8.0,
    "v1_far_tags": {
@@ -186,7 +186,7 @@
    "out_of_picture_pct": {}
   },
   "after_band_uniform_v1": {
-   "contract_hash": "dd74acee2868abbf2d5c2a55b1d94d561056138712620f138df3faad7bb42d24",
+   "contract_hash": "533f01adf98e22d6b179a2a3a0e25b4cc2b5bf8392d08a69dfde2c9349dc8918",
    "lens_f_nominal": 1251.0,
    "border_px": 8.0,
    "v1_far_tags": {

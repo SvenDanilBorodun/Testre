@@ -1,10 +1,10 @@
 {
- "commit": "a69c390625f5f2587e75d7eaac6f484d8ab7d9a3",
- "dirty_tree": true,
+ "commit": "a66afee4c060d940825bfc9d3bb2efa84162c8a3",
+ "dirty_tree": false,
  "python": "3.12.16",
  "numpy": "1.26.4",
  "tool": "run_spot_rescreen.py",
- "contract_hash": "44e69f5a7e8290031fa27fff389c2160fabf2265afe29237da10db6b3c669ffa",
+ "contract_hash": "533f01adf98e22d6b179a2a3a0e25b4cc2b5bf8392d08a69dfde2c9349dc8918",
  "lens_nominal": [
   1251.0,
   1.0,
@@ -16,7 +16,7 @@
  "placements": 400,
  "confirm": 4000,
  "seed": 3,
- "seconds": 105.3,
+ "seconds": 26.5,
  "judged": {
   "P1": {
    "spot": [
@@ -187,55 +187,55 @@
    "spot": [
     "P4",
     "stand",
-    0.15,
+    0.11,
     -0.3,
     -40.0,
     50.0
    ],
-   "passes": false,
+   "passes": true,
    "rules": {
-    "home24": false,
+    "home24": true,
     "obs20": true,
     "clear": true,
-    "robust": false,
+    "robust": true,
     "footprint": true
    },
-   "home_min": 22,
+   "home_min": 24,
    "obs_min": 22,
    "home": {
-    "v1_R1": 22,
-    "v1_R4": 22,
-    "v1_R5": 22,
-    "v1_nominal": 22,
-    "omx_R1": 22,
-    "omx_R4": 22,
-    "omx_R5": 22,
-    "omx_nominal": 22
+    "v1_R1": 24,
+    "v1_R4": 24,
+    "v1_R5": 24,
+    "v1_nominal": 24,
+    "omx_R1": 24,
+    "omx_R4": 24,
+    "omx_R5": 24,
+    "omx_nominal": 24
    },
    "obs": {
     "v1_R1": 22,
     "v1_R4": 22,
     "v1_R5": 22,
     "v1_nominal": 22,
-    "omx_R1": 22,
-    "omx_R4": 22,
-    "omx_R5": 22,
-    "omx_nominal": 22
+    "omx_R1": 24,
+    "omx_R4": 24,
+    "omx_R5": 24,
+    "omx_nominal": 24
    },
-   "band_min": 14,
-   "clear": 0.2445,
-   "robust": 0.7275,
-   "fx_minus_dx": 0.669,
+   "band_min": 15,
+   "clear": 0.2357,
+   "robust": 0.97,
+   "fx_minus_dx": 0.678,
    "footprint_x": [
-    -0.019,
-    0.297
+    -0.069,
+    0.255
    ],
-   "footprint_abs_y": 0.48,
+   "footprint_abs_y": 0.489,
    "arm_clearance_m": {
-    "v1_home": 0.2445,
-    "v1_obs": 0.2445,
-    "omx_home": 0.2446,
-    "omx_obs": 0.2446
+    "v1_home": 0.2357,
+    "v1_obs": 0.2357,
+    "omx_home": 0.2373,
+    "omx_obs": 0.2373
    }
   },
   "P5": {
@@ -462,55 +462,55 @@
    "spot": [
     "R1",
     "stand",
-    0.1,
+    0.06,
     -0.2,
     0.0,
     50.0
    ],
-   "passes": false,
+   "passes": true,
    "rules": {
-    "home24": false,
+    "home24": true,
     "obs20": true,
     "clear": true,
-    "robust": false,
+    "robust": true,
     "footprint": true
    },
-   "home_min": 22,
-   "obs_min": 22,
+   "home_min": 24,
+   "obs_min": 21,
    "home": {
-    "v1_R1": 23,
-    "v1_R4": 22,
-    "v1_R5": 22,
-    "v1_nominal": 22,
-    "omx_R1": 23,
-    "omx_R4": 22,
-    "omx_R5": 22,
-    "omx_nominal": 22
+    "v1_R1": 24,
+    "v1_R4": 24,
+    "v1_R5": 24,
+    "v1_nominal": 24,
+    "omx_R1": 24,
+    "omx_R4": 24,
+    "omx_R5": 24,
+    "omx_nominal": 24
    },
    "obs": {
-    "v1_R1": 23,
-    "v1_R4": 22,
-    "v1_R5": 22,
-    "v1_nominal": 22,
-    "omx_R1": 23,
-    "omx_R4": 22,
-    "omx_R5": 22,
-    "omx_nominal": 22
+    "v1_R1": 21,
+    "v1_R4": 21,
+    "v1_R5": 21,
+    "v1_nominal": 21,
+    "omx_R1": 24,
+    "omx_R4": 24,
+    "omx_R5": 24,
+    "omx_nominal": 24
    },
    "band_min": 18,
-   "clear": 0.1522,
-   "robust": 0.8675,
+   "clear": 0.1597,
+   "robust": 0.9875,
    "fx_minus_dx": null,
    "footprint_x": [
-    -0.024,
-    0.313
+    -0.071,
+    0.267
    ],
-   "footprint_abs_y": 0.416,
+   "footprint_abs_y": 0.412,
    "arm_clearance_m": {
-    "v1_home": 0.1872,
-    "v1_obs": 0.1872,
-    "omx_home": 0.1522,
-    "omx_obs": 0.1808
+    "v1_home": 0.1699,
+    "v1_obs": 0.1699,
+    "omx_home": 0.1597,
+    "omx_obs": 0.165
    }
   },
   "R2": {
@@ -572,55 +572,55 @@
    "spot": [
     "R3",
     "stand",
-    0.05,
-    0.3,
+    0.08,
+    0.28,
     40.0,
     50.0
    ],
-   "passes": false,
+   "passes": true,
    "rules": {
-    "home24": false,
+    "home24": true,
     "obs20": true,
     "clear": true,
-    "robust": false,
+    "robust": true,
     "footprint": true
    },
-   "home_min": 22,
-   "obs_min": 22,
+   "home_min": 24,
+   "obs_min": 24,
    "home": {
-    "v1_R1": 23,
-    "v1_R4": 22,
-    "v1_R5": 22,
-    "v1_nominal": 22,
-    "omx_R1": 23,
-    "omx_R4": 22,
-    "omx_R5": 22,
-    "omx_nominal": 22
+    "v1_R1": 24,
+    "v1_R4": 24,
+    "v1_R5": 24,
+    "v1_nominal": 24,
+    "omx_R1": 24,
+    "omx_R4": 24,
+    "omx_R5": 24,
+    "omx_nominal": 24
    },
    "obs": {
-    "v1_R1": 23,
-    "v1_R4": 22,
-    "v1_R5": 22,
-    "v1_nominal": 22,
-    "omx_R1": 23,
-    "omx_R4": 22,
-    "omx_R5": 22,
-    "omx_nominal": 22
+    "v1_R1": 24,
+    "v1_R4": 24,
+    "v1_R5": 24,
+    "v1_nominal": 24,
+    "omx_R1": 24,
+    "omx_R4": 24,
+    "omx_R5": 24,
+    "omx_nominal": 24
    },
-   "band_min": 15,
-   "clear": 0.262,
-   "robust": 0.7575,
-   "fx_minus_dx": 0.655,
+   "band_min": 22,
+   "clear": 0.2501,
+   "robust": 0.96,
+   "fx_minus_dx": 0.62,
    "footprint_x": [
-    -0.107,
-    0.198
+    -0.068,
+    0.242
    ],
-   "footprint_abs_y": 0.469,
+   "footprint_abs_y": 0.453,
    "arm_clearance_m": {
-    "v1_home": 0.262,
-    "v1_obs": 0.262,
-    "omx_home": 0.2631,
-    "omx_obs": 0.2631
+    "v1_home": 0.2516,
+    "v1_obs": 0.2516,
+    "omx_home": 0.2501,
+    "omx_obs": 0.2501
    }
   },
   "R4": {
@@ -679,360 +679,5 @@
    }
   }
  },
- "moves": {
-  "P4": {
-   "move_cm": 4.0,
-   "judged": {
-    "spot": [
-     "P4",
-     "stand",
-     0.11,
-     -0.3,
-     -40.0,
-     50.0
-    ],
-    "passes": true,
-    "rules": {
-     "home24": true,
-     "obs20": true,
-     "clear": true,
-     "robust": true,
-     "footprint": true
-    },
-    "home_min": 24,
-    "obs_min": 22,
-    "home": {
-     "v1_R1": 24,
-     "v1_R4": 24,
-     "v1_R5": 24,
-     "v1_nominal": 24,
-     "omx_R1": 24,
-     "omx_R4": 24,
-     "omx_R5": 24,
-     "omx_nominal": 24
-    },
-    "obs": {
-     "v1_R1": 22,
-     "v1_R4": 22,
-     "v1_R5": 22,
-     "v1_nominal": 22,
-     "omx_R1": 24,
-     "omx_R4": 24,
-     "omx_R5": 24,
-     "omx_nominal": 24
-    },
-    "band_min": 15,
-    "clear": 0.2357,
-    "robust": 0.97,
-    "fx_minus_dx": 0.678,
-    "footprint_x": [
-     -0.069,
-     0.255
-    ],
-    "footprint_abs_y": 0.489,
-    "arm_clearance_m": {
-     "v1_home": 0.2357,
-     "v1_obs": 0.2357,
-     "omx_home": 0.2373,
-     "omx_obs": 0.2373
-    },
-    "robust_confirm": {
-     "placements": 4000,
-     "share": 0.9725,
-     "wilson_lower": 0.967
-    }
-   },
-   "candidate": {
-    "spot": [
-     "P4",
-     "stand",
-     0.1,
-     -0.29,
-     -40.0,
-     50.0
-    ],
-    "passes": true,
-    "rules": {
-     "home24": true,
-     "obs20": true,
-     "clear": true,
-     "robust": true,
-     "footprint": true
-    },
-    "home_min": 24,
-    "obs_min": 21,
-    "home": {
-     "v1_R1": 24,
-     "v1_R4": 24,
-     "v1_R5": 24,
-     "v1_nominal": 24,
-     "omx_R1": 24,
-     "omx_R4": 24,
-     "omx_R5": 24,
-     "omx_nominal": 24
-    },
-    "obs": {
-     "v1_R1": 21,
-     "v1_R4": 21,
-     "v1_R5": 21,
-     "v1_nominal": 21,
-     "omx_R1": 24,
-     "omx_R4": 24,
-     "omx_R5": 24,
-     "omx_nominal": 24
-    },
-    "band_min": 14,
-    "clear": 0.2259,
-    "robust": 0.9825,
-    "fx_minus_dx": 0.679,
-    "footprint_x": [
-     -0.081,
-     0.245
-    ],
-    "footprint_abs_y": 0.48,
-    "arm_clearance_m": {
-     "v1_home": 0.2259,
-     "v1_obs": 0.2259,
-     "omx_home": 0.2279,
-     "omx_obs": 0.2279
-    }
-   }
-  },
-  "R1": {
-   "move_cm": 4.0,
-   "judged": {
-    "spot": [
-     "R1",
-     "stand",
-     0.06,
-     -0.2,
-     0.0,
-     50.0
-    ],
-    "passes": true,
-    "rules": {
-     "home24": true,
-     "obs20": true,
-     "clear": true,
-     "robust": true,
-     "footprint": true
-    },
-    "home_min": 24,
-    "obs_min": 21,
-    "home": {
-     "v1_R1": 24,
-     "v1_R4": 24,
-     "v1_R5": 24,
-     "v1_nominal": 24,
-     "omx_R1": 24,
-     "omx_R4": 24,
-     "omx_R5": 24,
-     "omx_nominal": 24
-    },
-    "obs": {
-     "v1_R1": 21,
-     "v1_R4": 21,
-     "v1_R5": 21,
-     "v1_nominal": 21,
-     "omx_R1": 24,
-     "omx_R4": 24,
-     "omx_R5": 24,
-     "omx_nominal": 24
-    },
-    "band_min": 18,
-    "clear": 0.1597,
-    "robust": 0.9875,
-    "fx_minus_dx": null,
-    "footprint_x": [
-     -0.071,
-     0.267
-    ],
-    "footprint_abs_y": 0.412,
-    "arm_clearance_m": {
-     "v1_home": 0.1699,
-     "v1_obs": 0.1699,
-     "omx_home": 0.1597,
-     "omx_obs": 0.165
-    },
-    "robust_confirm": {
-     "placements": 4000,
-     "share": 0.991,
-     "wilson_lower": 0.9876
-    }
-   },
-   "candidate": {
-    "spot": [
-     "R1",
-     "stand",
-     0.06,
-     -0.2,
-     0.0,
-     50.0
-    ],
-    "passes": true,
-    "rules": {
-     "home24": true,
-     "obs20": true,
-     "clear": true,
-     "robust": true,
-     "footprint": true
-    },
-    "home_min": 24,
-    "obs_min": 21,
-    "home": {
-     "v1_R1": 24,
-     "v1_R4": 24,
-     "v1_R5": 24,
-     "v1_nominal": 24,
-     "omx_R1": 24,
-     "omx_R4": 24,
-     "omx_R5": 24,
-     "omx_nominal": 24
-    },
-    "obs": {
-     "v1_R1": 21,
-     "v1_R4": 21,
-     "v1_R5": 21,
-     "v1_nominal": 21,
-     "omx_R1": 24,
-     "omx_R4": 24,
-     "omx_R5": 24,
-     "omx_nominal": 24
-    },
-    "band_min": 18,
-    "clear": 0.1597,
-    "robust": 0.9875,
-    "fx_minus_dx": null,
-    "footprint_x": [
-     -0.071,
-     0.267
-    ],
-    "footprint_abs_y": 0.412,
-    "arm_clearance_m": {
-     "v1_home": 0.1699,
-     "v1_obs": 0.1699,
-     "omx_home": 0.1597,
-     "omx_obs": 0.165
-    }
-   }
-  },
-  "R3": {
-   "move_cm": 3.61,
-   "judged": {
-    "spot": [
-     "R3",
-     "stand",
-     0.08,
-     0.28,
-     40.0,
-     50.0
-    ],
-    "passes": true,
-    "rules": {
-     "home24": true,
-     "obs20": true,
-     "clear": true,
-     "robust": true,
-     "footprint": true
-    },
-    "home_min": 24,
-    "obs_min": 24,
-    "home": {
-     "v1_R1": 24,
-     "v1_R4": 24,
-     "v1_R5": 24,
-     "v1_nominal": 24,
-     "omx_R1": 24,
-     "omx_R4": 24,
-     "omx_R5": 24,
-     "omx_nominal": 24
-    },
-    "obs": {
-     "v1_R1": 24,
-     "v1_R4": 24,
-     "v1_R5": 24,
-     "v1_nominal": 24,
-     "omx_R1": 24,
-     "omx_R4": 24,
-     "omx_R5": 24,
-     "omx_nominal": 24
-    },
-    "band_min": 22,
-    "clear": 0.2501,
-    "robust": 0.96,
-    "fx_minus_dx": 0.62,
-    "footprint_x": [
-     -0.068,
-     0.242
-    ],
-    "footprint_abs_y": 0.453,
-    "arm_clearance_m": {
-     "v1_home": 0.2516,
-     "v1_obs": 0.2516,
-     "omx_home": 0.2501,
-     "omx_obs": 0.2501
-    },
-    "robust_confirm": {
-     "placements": 4000,
-     "share": 0.9625,
-     "wilson_lower": 0.9562
-    }
-   },
-   "candidate": {
-    "spot": [
-     "R3",
-     "stand",
-     0.05,
-     0.27,
-     40.0,
-     50.0
-    ],
-    "passes": false,
-    "rules": {
-     "home24": true,
-     "obs20": true,
-     "clear": true,
-     "robust": false,
-     "footprint": true
-    },
-    "home_min": 24,
-    "obs_min": 24,
-    "home": {
-     "v1_R1": 24,
-     "v1_R4": 24,
-     "v1_R5": 24,
-     "v1_nominal": 24,
-     "omx_R1": 24,
-     "omx_R4": 24,
-     "omx_R5": 24,
-     "omx_nominal": 24
-    },
-    "obs": {
-     "v1_R1": 24,
-     "v1_R4": 24,
-     "v1_R5": 24,
-     "v1_nominal": 24,
-     "omx_R1": 24,
-     "omx_R4": 24,
-     "omx_R5": 24,
-     "omx_nominal": 24
-    },
-    "band_min": 20,
-    "clear": 0.236,
-    "robust": 0.8325,
-    "fx_minus_dx": 0.637,
-    "footprint_x": [
-     -0.098,
-     0.202
-    ],
-    "footprint_abs_y": 0.435,
-    "arm_clearance_m": {
-     "v1_home": 0.2363,
-     "v1_obs": 0.2363,
-     "omx_home": 0.236,
-     "omx_obs": 0.236
-    }
-   }
-  }
- }
+ "moves": {}
 }

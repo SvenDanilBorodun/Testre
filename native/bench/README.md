@@ -11,8 +11,8 @@ at once; a record that is still refused at the end is not written, its data is k
 `records/phase1/_refused/` (ignored by git — not a record; tell the build session) and the script says where.
 
 Two kinds of session: **the HAT** (sections 1–5: the `diag` firmware, B1, B3, S13c; spec B's B03) and
-**today's V1 on its plain adapter** (sections 6–14: RG-H1, B2, B7, B9, the VR checks, PULL-IN; and on today's
-WSL product X7 and the OMX's teleop lag; spec B's B02). The V1 scripts run today's driver code — its probe,
+**today's V1 on its plain adapter** (sections 6–15: RG-H1, B2, B7, B9, the VR checks, PULL-IN, PF-1; and on
+today's WSL product X7 and the OMX's teleop lag; spec B's B02). The V1 scripts run today's driver code — its probe,
 its torque-on guards, its floor and tower checks, its read tick and its goal writes — extracted from the driver
 file and reused (`lib/driver_ast.py`, `lib/bench_arm.py`), so the bench behaves like the product; the one
 re-typed piece, one iteration of the driver's write loop, is held byte-equal to that loop by a test.
@@ -34,9 +34,10 @@ re-typed piece, one iteration of the driver's write loop, is held byte-equal to 
   the analysers (`teleop_lag.py`, `x7/x7_analyze.py`) and RG-H1's typed poses also `numpy==1.26.4`, the server
   image's.
 - HAT (A) #1, the V1 follower on its bus, the 12 V supply.
-- For sections 6–14: the pilot V1 on its plain adapter (the Waveshare Bus Servo Adapter (A)); for the fall
+- For sections 6–15: the pilot V1 on its plain adapter (the Waveshare Bus Servo Adapter (A)); for the fall
   record and X7 the tower kit; for B7 and B9 a loose STS3215 and a loose STS3250; for OMX-LAG today's OMX
-  rig.
+  rig; for PF-1 a digital force gauge with a peak hold, a vise or a stand with clamps for it, clamps for the arm's
+  base, and a ruler.
 
 ## 1. Build the diag firmware
 
@@ -130,11 +131,12 @@ p99 < 5 ms.
   falls limp where it stands (from HOME it tips forward). At a normal end the script asks first, so you can
   support it; on an error it does not wait. A second Ctrl+C during that torque-off is caught and the torque-off
   is tried once more. If a torque-off fails the script says so in capitals: switch off the 12 V supply then,
-  before touching the arm. RG-H1 (section 7) is different: it switches the torque off only where it knows the arm
-  safe. At HOME — a fresh reading of the arm says so — it always asks first, on Ctrl+C too, and only Enter lets the
-  torque go off. Anywhere else — a pose, a glide under way or stopped part-way, an arm it cannot read — and after a
-  servo reset or a stop rule, at HOME too, every way out (the end, Ctrl+C, an error) leaves the arm energised and says
-  so, in capitals while a servo answers that it holds: put a hand under the forearm and switch the 12 V off.
+  before touching the arm. RG-H1 (section 7) and PF-1 (section 15) are different: each switches the torque off only
+  where it knows the arm safe. At HOME — a fresh reading of the arm says so — it always asks first, on Ctrl+C too,
+  and only Enter lets the torque go off. Anywhere else — a pose, a glide under way or stopped part-way, an arm it
+  cannot read — and after a servo reset or a stop rule, at HOME too, every way out (the end, Ctrl+C, an error)
+  leaves the arm energised and says so, in capitals while a servo answers that it holds: put a hand under the
+  forearm and switch the 12 V off.
 - **Never end a session by closing the terminal window**: Windows then ends the process within moments, and
   the torque-off cannot be relied on — the arm may stay energised. End it with Ctrl+C; if the window was closed anyway, switch off
   the 12 V supply.
@@ -420,6 +422,99 @@ joint's tick and how many ticks it lies outside its window **before** the torque
 `unjudgeable`, `refused`, `floor_refused`). `outside_after_pull_in` lists every joint still outside after the
 pull-in: an entry more than 4 ticks outside is the product risk, measured. No bar — tell the build session the result; changing
 the driver is your decision.
+
+## 15. PF-1 — the V1's quasi-static pinch force (`pf1_pinch_force.py`)
+
+Why: the V1's servos may push with up to 80 % of their stall torque (`Max_Torque_Limit` 800, the claw's 150,
+written at provisioning), and a finger caught where the arm closes on itself takes that force. PF-1 measures it at
+three places — between the claw's blades, where the forearm folds onto the upper arm (joint 3), where the upper arm
+leans toward the base (joint 2) — with a digital force gauge, at today's EEPROM, beside the servo's own readings. It
+proposes no bar: you compare the forces with the reference you choose (ISO/TS 15066 Annex A's quasi-static values
+are an adult's; 140 N for a hand or a finger is the figure usually quoted) and decide whether provisioning writes a
+lower `Max_Torque` per joint (P14b).
+
+```
+python native/bench/pf1_pinch_force.py --bench --port COM7 --point claw --arm-serial V1-0001 --gauge "<model>, <range> N, <resolution> N"
+```
+
+One `--point` a run (`claw`, `elbow`, `shoulder`), three closes on the gauge (`--repeats`, 1 to 10). The script
+asks once before anything is sent, then probes, reads each servo's protection registers, energises and glides to HOME
+as the product's activation does (with `--tower-kit` the driver's tower check too), and drives a program move to the
+point's start pose, the gap open. Only the closing joint moves after that:
+
+- `claw`: the arm at HOME, the claw open; it closes toward 0.05 rad, the product's own close.
+- `elbow`: the upper arm upright, the forearm level forward, the claw tilted back; the forearm swings down in front
+  of the upper arm, at most to 44° below level.
+- `shoulder`: the upper arm upright, the forearm raised, the claw tilted back; the upper arm leans forward toward
+  the base, at most 25°.
+
+Each close is slow (at most 0.03 rad/s: a few millimetres a second at the gauge; up to about a minute) and uses the
+driver's own goal writes. The push stops — the servo then holds its last goal, pressed on the gauge — at the first
+of: its load changed by 60 % of its own overload threshold since the close began (38 % of the motor's duty on joints 2
+and 3, 7 % on the claw), its current at 60 % of its 2.0 A trip (1.21 A), its goal 0.05 rad further ahead of the joint
+than when the close began (a stall: the joint stopped while its goal went on; no goal ever leads it further), the
+limit (no gauge in the gap), twice the close's time, or two readings of the servo missed in a row. Then 3 s held (a
+contact longer than 0.5 s counts as quasi-static, a clamping), then back to the start, the gap open, and then the
+script asks for the gauge's peak. One line a second shows the time, the joint, how far its goal leads it, its load and
+how much it changed, where the push stops, its current and its temperature.
+
+The stop rules are RG-H1's (section 7), on every reading of the close and the hold: a current above 90 % of the trip, a
+load above 90 % of the servo's own overload threshold, above 60 °C, a voltage below 10.8 V, any status flag,
+`Torque_Enable` 0 (a reset), no reading for a second, the driver's bus-fault latch. On one the terminal beeps `!!! STOP
+RULE CROSSED …`, the push stops where it is, and nothing moves or is switched off any more: no release, no next close,
+no glide home, no question before a torque-off. The servo may still press on the gauge until you switch the 12 V off.
+
+The end is RG-H1's: at HOME, read afresh after the driver's HOME glide, the record is written, then the question before
+the torque goes off, and only Enter lets it go off; anywhere else (mid-press, at a start pose, a glide back that stops
+on something), after a reset or a stop rule, every way out leaves the arm energised and says so in capitals. A Ctrl+C
+while the end reads the arm or writes the record is held until the `record:` line.
+
+Run it so:
+
+1. Close EduBotics, run `wsl --shutdown`, and check that Device Manager shows the CH343 under „Anschlüsse (COM &
+   LPT)". A hand stays at the 12 V switch for the whole session; nobody else near the arm.
+2. Clamp the arm's base to the table: the press pushes the arm, and an arm that slides or tips reads wrong and can
+   fall. Set the gauge to newtons and its peak mode („P", „Peak"); its model, range and resolution go into `--gauge`.
+3. Run `python native/bench/pf1_pinch_force.py --bench --port COMx --arm-serial V1-0001 --point claw --gauge "…"`,
+   with `--tower-kit` when the kit is mounted. Read the block between the two lines of `=`. At `Press Enter to go on…`,
+   a hand at the 12 V switch, then Enter.
+4. At the setup question (`Claw: …`, `Elbow: …`, `Shoulder: …`) fix the gauge where it says, in a vise or clamped to a
+   stand on the table — never in your hand —, its flat head about 10 mm from the face that closes, its axis along that
+   face's motion. Only the head may touch the arm (at the claw the other blade closes past the gauge). Hands clear,
+   then Enter.
+5. At `The lever:` measure with a ruler from the closing joint's axis (at the claw: the pivot of the blade on the
+   head) to the centre of the gauge's head; type the millimetres and Enter.
+6. At `Repeat 1 of 3: …` zero the gauge, peak mode on, hands clear, a hand at the 12 V switch, then Enter. Watch the
+   close; after the 3 s press the arm backs off to the start.
+7. At `Repeat 1: the gauge's peak…` read the peak, type it in newtons (`41.5` or `41,5`), Enter. Steps 6 and 7 again
+   for the next closes.
+8. At `Done: take the gauge …` take the gauge and its holder out of the arm's way, hands clear, then Enter: the arm
+   glides back to HOME. Watch it arrive.
+9. At `The torque goes off next…` (asked only when a fresh reading puts the arm at HOME and no reset or stop rule
+   came): support the forearm and the claw, then Enter.
+10. On `STOP RULE CROSSED`: a hand under the forearm, switch the 12 V off; then type the gauge's peak at the question
+    (or just Enter) and wait for the `record:` line. Do not run the next point; tell the build session.
+11. On `THE ARM STAYS ENERGISED…` or `A SERVO RESET…`: a hand under the forearm, switch the 12 V off, lay the arm down
+    forward on the table, then Enter. A `No answer from servo(s) […]` after that is expected.
+12. The three points one after the other, the arm cool again in between (each line shows the servo's temperature):
+    `--point claw`, `--point elbow`, `--point shoulder`.
+
+What the record holds, per close: why the push stopped (`load`, `current`, `stall`, `limit`, `time`, `unread`,
+`stop_rule`, `reset`, `refused`); the servo then (its position, the goal it held, how far the goal led it, its load
+and the change since the close began, its current and temperature, the load's share of its `Max_Torque_Limit`); the
+stall evidence (the lead's growth, how far the joint and its goal moved over the push's last half second); the hold's
+load, current, temperature and position; gravity's torque on the joint there by the CAD weight calculation; the peak
+you typed and, with the lever, the torque it makes. Every reading of the closes and holds is in `raw/press.csv.gz`, the
+stop rules crossed in `raw/stop_rules.csv.gz`; the thresholds and each servo's protection registers beside them.
+
+Reading it: the force at another lever d′ is the peak × lever / d′ (larger nearer the joint). At the claw the gauge
+takes the servo's whole torque through one blade; a finger held between both blades feels about half of it from each
+(the blades share the torque through their 18:19 gears). The push stops at about half of `Max_Torque_Limit`
+(`load_share_of_max_torque`): a program pressing harder reaches the cap until the servo's overload protection cuts in
+(after its protection time, 2 s in the vendor's table; each servo's own is in the record), and at a stall the force
+grows about linearly with the load — whether to scale it is your call. The gauge is rigid (DGUV's
+„hard" configuration): the quasi-static force at a given servo output does not depend on the gauge's stiffness, the
+force of an impact would, and PF-1 does not measure impacts.
 
 ## After the session
 

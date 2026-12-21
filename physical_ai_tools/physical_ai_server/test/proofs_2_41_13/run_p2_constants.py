@@ -14,8 +14,14 @@ Opt-in evidence, never collected by CI. It reads only outputs::
 
 * **Residuals** (P-2): per arm the largest residual of the SAMPLE (calibrated: every accepted kit of every cell, every
   probe group with the guard's route; uncalibrated: every kit of the design cells), rounded up to 0.5 mm above it
-  (``ceil((max + 0.5 mm) / 0.5 mm) · 0.5 mm``, revision 6's rule: 12.25 → 13.0, 9.35 → 10.0, 25.4 → 26.0).
-  The HOLDOUT samples (other seeds) count "1 in N arms exceed" — R32's count — for the old and the proposed constants.
+  (``ceil((max + 0.5 mm) / 0.5 mm) · 0.5 mm``: revision 6's 12.25 → 13.0, 9.35 → 10.0 and 25.4 → 26.0 follow it; its
+  OMX uncalibrated 19.1 → 19.5 does not, the rule gives 20.0).
+* **R32 on the HOLDOUT samples** (other seeds): the cells of one seed share one arm draw per trial
+  (``default_rng([seed, trial])``, the same ``sample_kit`` stream scaled by the cell), so an ARM is a distinct
+  ``(seed, trial)`` and is counted once, however many of its cell rows exceed. Calibrated, the four design cells (truth
+  ``'nominal'``: base, inl02, skew02, skew04) and the eight stress cells are reported apart; uncalibrated, the design
+  cells. A maximum over n arms bounds the p-quantile only with confidence 1 − pⁿ (Wilks' non-parametric tolerance
+  limit; ``wilks``): over 300 arms "max + 0.5 mm" is a p99-class bound (95 %), not a one-in-a-thousand one.
 * **κ** (P-3): the largest true-sag / chain-bound ratio of the sample (revision 6's ``gabs`` convention, which r6 p01
   reported as 2.49 / 1.71), + 0.05 rounded up to 0.1 (2.49 → 2.6, 1.71 → 1.8); the guard's own δ-box ratio and the
   absolute excess of the sag over δ(κ) are reported beside it.
@@ -41,7 +47,9 @@ import proof_lib as L  # noqa: E402
 from physical_ai_server.workflow import scene_fixture as sf  # noqa: E402
 
 GROUPS = ('upper', 'column', 'base', 'route')
-DESIGN = ('base', 'inl02', 'skew02', 'skew04', 'backlash2x')
+DESIGN = L.UNCAL_DESIGN_CELLS                                               # the uncalibrated residual's design cells
+CAL_DESIGN = tuple(c for c, v in L.CELLS.items() if v[2] == 'nominal')      # base, inl02, skew02, skew04
+CAL_STRESS = tuple(c for c in L.CELLS if c not in CAL_DESIGN)
 
 
 def _ceil(v, step, margin):
@@ -56,15 +64,42 @@ def _load(paths):
 
 
 def per_arm(kits):
+    """``(calibrated, uncalibrated)`` rows per arm kind, each row carrying its ``cell`` and ``seed``."""
     cal, unc = {}, {}
     for rec in kits:
+        tag = dict(cell=rec['cell'], seed=rec['seed'])
         if rec['what'] == 'cal':
             for r in rec['records']:
                 if r.get('accepted'):
-                    cal.setdefault(rec['kind'], []).append(r)
+                    cal.setdefault(rec['kind'], []).append(dict(r, **tag))
         elif rec['cell'] in DESIGN:
-            unc.setdefault(rec['kind'], []).extend(rec['records'])
+            unc.setdefault(rec['kind'], []).extend(dict(r, **tag) for r in rec['records'])
     return cal, unc
+
+
+def _worst(r, key):
+    return max(r[key][g] for g in GROUPS)
+
+
+def wilks(n):
+    """The confidence with which a maximum over ``n`` independent arms bounds the p99 / p99.9 / p99.5 quantile."""
+    return dict(arms=n, p99=round(1 - 0.99 ** n, 3), p995=round(1 - 0.995 ** n, 3), p999=round(1 - 0.999 ** n, 3))
+
+
+def exceed(rows, key, limit_mm, cells=None):
+    """R32 over distinct arms ``(seed, trial)`` of ``rows`` (restricted to ``cells``): how many arms, how many of them
+    exceed ``limit_mm`` in at least one of their cell rows, in which cells, and the largest residual."""
+    rows = [r for r in rows if cells is None or r['cell'] in cells]
+    arms = {(r['seed'], r['trial']) for r in rows}
+    over = [r for r in rows if _worst(r, key) > limit_mm]
+    return dict(arms=len(arms), cell_rows=len(rows), exceed_arms=len({(r['seed'], r['trial']) for r in over}),
+                exceed_cell_rows=len(over), exceed_cells=sorted({r['cell'] for r in over}),
+                max_mm=round(max(_worst(r, key) for r in rows), 3) if rows else None, wilks=wilks(len(arms)))
+
+
+def _ratio_max(rows, key):
+    vals = [max(r[key].values()) for r in rows if r.get(key)]
+    return round(max(vals), 3) if vals else None
 
 
 def main(argv=None):
@@ -93,27 +128,34 @@ def main(argv=None):
         excess = max(max(r['kappa_excess_mm'].values()) for r in cal[kind] if r.get('kappa_excess_mm'))
         p_srv, p_unc, p_kappa = _ceil(cmax, 0.5, 0.5), _ceil(umax, 0.5, 0.5), _ceil(gabs, 0.1, 0.05)
 
-        def exceed(rows, key, limit_mm):
-            n = len(rows)
-            k = sum(1 for r in rows if max(r[key][g] for g in GROUPS) > limit_mm)
-            return dict(arms=n, exceed=k, one_in=None if k == 0 else round(n / k))
+        def r32(rows, key, limit_mm, split):
+            if not split:
+                return exceed(rows, key, limit_mm)
+            return dict(design_cells=exceed(rows, key, limit_mm, CAL_DESIGN),
+                        stress_cells=exceed(rows, key, limit_mm, CAL_STRESS), all_cells=exceed(rows, key, limit_mm))
+        new_srv, new_unc = max(p_srv, old_srv[kind] * 1000), max(p_unc, old_unc[kind] * 1000)
+        hk = hcal.get(kind, [])
         row = dict(
             calibrated=dict(sample_kits=len(cal[kind]), sample_max_mm=round(cmax, 3), old_mm=old_srv[kind] * 1000,
                             proven_mm=p_srv, new_mm=max(p_srv, old_srv[kind] * 1000),
                             res_w_sample_max_mm=round(max(max(r['res_w_mm'][g] for g in GROUPS) for r in cal[kind]), 3),
-                            holdout_vs_old=exceed(hcal.get(kind, []), 'res_a_mm', old_srv[kind] * 1000),
-                            holdout_vs_new=exceed(hcal.get(kind, []), 'res_a_mm', max(p_srv, old_srv[kind] * 1000)),
+                            sample_arms=len({(r['seed'], r['trial']) for r in cal[kind]}),
+                            holdout_vs_old=r32(hk, 'res_a_mm', old_srv[kind] * 1000, True),
+                            holdout_vs_new=r32(hk, 'res_a_mm', new_srv, True),
                             stress_max_mm=round(max(max(r['res_a_mm'][g] for g in GROUPS) for r in scal[kind]), 3)
                             if scal.get(kind) else None),
             uncalibrated=dict(sample_kits=len(unc[kind]), sample_max_mm=round(umax, 3), old_mm=old_unc[kind] * 1000,
                               proven_mm=p_unc, new_mm=max(p_unc, old_unc[kind] * 1000),
-                              holdout_vs_old=exceed(hunc.get(kind, []), 'res_mm', old_unc[kind] * 1000),
-                              holdout_vs_new=exceed(hunc.get(kind, []), 'res_mm', max(p_unc, old_unc[kind] * 1000)),
+                              sample_arms=len({(r['seed'], r['trial']) for r in unc[kind]}),
+                              holdout_vs_old=r32(hunc.get(kind, []), 'res_mm', old_unc[kind] * 1000, False),
+                              holdout_vs_new=r32(hunc.get(kind, []), 'res_mm', new_unc, False),
                               stress_max_mm=round(max(max(r['res_mm'][g] for g in GROUPS) for r in sunc[kind]), 3)
                               if sunc.get(kind) else None),
             kappa=dict(gabs_ratio_max=round(gabs, 3), old=old_kappa[kind], proven=p_kappa,
                        new=max(p_kappa, old_kappa[kind]), product_ratio_max=round(prod, 3),
-                       excess_over_delta_kappa_mm=round(excess, 3)))
+                       excess_over_delta_kappa_mm=round(excess, 3),
+                       holdout_gabs_ratio_max=_ratio_max(hk, 'gabs_ratio'),
+                       holdout_excess_over_delta_kappa_mm=_ratio_max(hk, 'kappa_excess_mm')))
         res[kind] = row
     lean = json.load(open(args.lean))
     worst = lean['worst_err_across_mm']

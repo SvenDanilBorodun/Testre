@@ -23,6 +23,7 @@ import math
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -1680,11 +1681,16 @@ class RoundTwo(_Session):
 
     def test_a_hold_that_sags_away_from_home_never_ends_as_at_home(self):
         """RVQ-4: at the end, "at HOME" is a fresh reading within the driver's own arrival tolerance, never the
-        belief that a glide once got there: joint 3 slips 0.5 rad during a HOME hold, so the end leaves the arm to
-        the 12 V switch instead of asking the question of an arm at HOME."""
-        session = HoldSession(self, ("home", bench_arm.HOME_ARM_RAD), 0.0,
-                              events={50: lambda sim: sim.place(3, sim.present(3) - int(round(0.5 / fs.TICK_RAD)))})
+        belief that a glide once got there: joint 3 slips 0.5 rad after the hold's last sample (before it, the slip is
+        a stop rule: FVQ-2), so the end leaves the arm to the 12 V switch instead of asking the question of an arm at
+        HOME."""
+        def slip_then_answer(sim):
+            sim.place(3, sim.present(3) - int(round(0.5 / fs.TICK_RAD)))
+            return ""
+
+        session = HoldSession(self, ("home", bench_arm.HOME_ARM_RAD), 0.0, by_prompt={"Hold done": slip_then_answer})
         session.run()
+        self.assertEqual(session.warnings(), [], "no sample saw the slip")
         _left_energised(self, session, "energised away from HOME at the end")
 
     def test_a_reset_between_two_periods_of_a_glide(self):
@@ -1732,8 +1738,9 @@ class RoundTwo(_Session):
     def test_the_12_v_off_then_ctrl_c_is_no_false_alarm(self):
         """RVQ-3 at the end itself (README §7, instruction 4): a stop rule fires at the stretched pose, the operator
         switches the 12 V off, then presses Ctrl+C. The end reads the servos: none answers, so it says that, never
-        THE ARM STAYS ENERGISED; with one still answering Torque_Enable 1 it says the capitals."""
-        for silent, said in ((SIX, "No answer from servo(s) [1, 2, 3, 4, 5, 6]"), ((5, 6), rg.LEFT_AWAY_FROM_HOME)):
+        THE ARM STAYS ENERGISED; with one still answering Torque_Enable 1 it says the capitals. The silent servos
+        are a stop rule themselves (no reading for a second), so the record names that (owner OQ-FV-1)."""
+        for silent, said in ((SIX, "No answer from servo(s) [1, 2, 3, 4, 5, 6]"), ((5, 6), rg.STOPPED_LEFT)):
             with self.subTest(silent=silent):
                 def cut(sim, silent=silent):
                     for sid in silent:
@@ -1749,7 +1756,9 @@ class RoundTwo(_Session):
                 if silent == SIX:
                     self.assertNotIn("ENERGISED", session.out + session.err)
                 self.assertEqual([w for w in _torque_writes(session.sim) if w[1] == 0], [])
-                self.assertEqual(session.record()["summary"]["left_energised"], "Ctrl+C away from HOME")
+                summary = session.record()["summary"]
+                self.assertTrue(summary["left_energised"].startswith("a stop rule crossed"), summary["left_energised"])
+                self.assertTrue(summary["interrupted"])
 
     def test_a_defect_in_the_summary_keeps_the_record(self):
         """RVQ-6: a defect while the summary is built (here ``_stats``) loses nothing: the record is written with its
@@ -1867,6 +1876,226 @@ class RoundTwo(_Session):
         far = {joint: pct for joint, _m, _r, _t, pct in
                rg.torque_budget(fg, bench_arm.FAR_REACH_ARM_RAD, 100.0)}
         self.assertIn(f"the fall from far_reach: joint 2 {far[2]:.0f} %", session.out)
+
+
+class RoundThree(_Session):
+    """The final verification's findings (VERIFY-FINAL-REL-P15, 2026-12-21), each on the bus simulator."""
+
+    def _twelve_v_off_then_ctrl_c_twice(self, pose, part, second):
+        """Instruction 4 as people do it (FVQ-1): the 12 V off and Ctrl+C mid-hold, then Ctrl+C again while the end
+        reads the silent servos, in ``second`` (the arm's read it lands in)."""
+        armed = {}
+
+        def off_and_ctrl_c(sim):
+            for sid in SIX:
+                sim.set_silent(sid)
+            armed["on"] = True
+            raise KeyboardInterrupt
+
+        session = HoldSession(self, pose, 0.0, part=part, hold_s=10.0, events={120: off_and_ctrl_c})
+        real = getattr(session.arm, second)
+
+        def again(*a, **kw):
+            if armed.pop("on", False):
+                raise KeyboardInterrupt
+            return real(*a, **kw)
+
+        setattr(session.arm, second, again)
+        with self.assertRaises(KeyboardInterrupt):
+            session.run()
+        self.assertEqual(armed, {}, "the second Ctrl+C came")
+        session.leave()
+        return session
+
+    def test_a_second_ctrl_c_while_the_end_reads_keeps_the_record(self):
+        """FVQ-1: the second Ctrl+C lands while the end reads six silent servos (0.16–0.60 s on the simulator, with
+        nothing on the screen). The record is written all the same, then the interrupt is raised; nothing is switched
+        off and nothing asks the question before a torque-off. At HOME, stretched and in C1 (``--part both``)."""
+        home, stretched = ("home", bench_arm.HOME_ARM_RAD), ("stretched", rg.STRETCHED_ARM_RAD)
+        for pose, part, second in ((home, "hold", "read_positions"), (home, "hold", "torque_readings"),
+                                   (stretched, "hold", "torque_readings"), (home, "both", "read_positions"),
+                                   (home, "both", "torque_readings")):
+            with self.subTest(pose=pose[0], part=part, second=second):
+                session = self._twelve_v_off_then_ctrl_c_twice(pose, part, second)
+                self.assertEqual([w for w in _torque_writes(session.sim) if w[1] == 0], [])
+                self.assertNotIn(bench_arm.LIMP_AT_END, [entry[0] for entry in session.of("ask")])
+                self.assertIn("record: ", session.out)
+                doc = session.record()
+                self.assertTrue(doc["summary"]["interrupted"])
+                self.assertEqual(doc["verdict_by_script"], "fail")
+
+    def test_a_ctrl_c_while_the_record_is_written_is_held_until_it_is(self):
+        """FVQ-1, the write itself (compressing a 2-hour hold's tables took 2.2 s on a loaded PC): a Ctrl+C there (a
+        real SIGINT) is held and raised once the record is written. At HOME the question still comes first, then the
+        interrupt (owner Q3: Ctrl+C at HOME asks)."""
+        self.addCleanup(signal.signal, signal.SIGINT, signal.getsignal(signal.SIGINT))
+        signal.signal(signal.SIGINT, signal.default_int_handler)
+        real = record.write_record
+
+        def interrupted_write(*a, **kw):
+            signal.raise_signal(signal.SIGINT)
+            return real(*a, **kw)
+
+        for pose, kw in ((("stretched", rg.STRETCHED_ARM_RAD), {"end_refused": True}),
+                         (("home", bench_arm.HOME_ARM_RAD), {})):
+            with self.subTest(pose=pose[0]):
+                session = HoldSession(self, pose, 0.0, **kw)
+                with mock.patch.object(record, "write_record", interrupted_write), \
+                        self.assertRaises(KeyboardInterrupt):
+                    session.run()
+                session.leave()
+                session.record()
+                asked = [entry[0] for entry in session.of("ask")]
+                self.assertEqual(bench_arm.LIMP_AT_END in asked, pose[0] == "home")
+
+    def test_a_ctrl_c_while_the_end_reads_at_home_is_held_until_the_record(self):
+        """FVQ-1, one Ctrl+C (a real SIGINT) during the end's arrival read at HOME: held, so the read finishes and the
+        arm is known to stand at HOME; the record says the run was interrupted, the question comes before any
+        torque-off (owner Q3), then the interrupt is raised."""
+        self.addCleanup(signal.signal, signal.SIGINT, signal.getsignal(signal.SIGINT))
+        signal.signal(signal.SIGINT, signal.default_int_handler)
+        armed, sent = [], []
+
+        def arm_it(_sim):
+            armed.append(True)
+            return ""
+
+        session = HoldSession(self, ("home", bench_arm.HOME_ARM_RAD), 0.0, by_prompt={"Hold done": arm_it})
+        real = session.arm.read_positions
+
+        def read_positions():
+            if armed and not sent:
+                sent.append(True)
+                signal.raise_signal(signal.SIGINT)
+            return real()
+
+        session.arm.read_positions = read_positions
+        with self.assertRaises(KeyboardInterrupt):
+            session.run()
+        self.assertEqual(sent, [True])
+        self.assertIn(bench_arm.LIMP_AT_END, [entry[0] for entry in session.of("ask")])
+        self.assertTrue(session.record()["summary"]["interrupted"])
+
+    def test_a_defect_in_the_ends_sentence_keeps_the_record(self):
+        """FVQ-1, the end's own steps: a defect while the end reads the servos for its sentence (the glide back
+        refused, the arm left at the stretched pose) still leaves the record, the capitals said and nothing switched
+        off; the defect is raised after the record."""
+        session = HoldSession(self, ("stretched", rg.STRETCHED_ARM_RAD), 0.0, end_refused=True)
+        with mock.patch.object(rg, "left_line", side_effect=RuntimeError("a defect in the end")), \
+                self.assertRaises(RuntimeError):
+            session.run()
+        doc = _left_energised(self, session, "the glide back to HOME was refused")
+        self.assertEqual(doc["summary"]["error"], "RuntimeError: a defect in the end")
+
+    def test_a_defect_in_the_ends_own_words_keeps_the_record(self):
+        """FVQ-1, a step of the end outside the servo reads (here the reset's sentence): the record is written all the
+        same, failed, with nothing switched off, and its `record:` line printed (instruction 4 waits for it); the
+        defect is raised after it (mutant L8)."""
+        class Broken(str):
+            def format(self, *_args, **_kwargs):
+                raise RuntimeError("a defect in the end")
+
+        session = HoldSession(self, ("stretched", rg.STRETCHED_ARM_RAD), 50.0, hold_s=4.0,
+                              events={60: lambda sim: sim.brown_out([3])})
+        with mock.patch.object(rg, "RESET_LEFT", Broken("unused")), self.assertRaises(RuntimeError):
+            session.run()
+        session.leave()
+        self.assertEqual([w for w in _torque_writes(session.sim) if w[1] == 0], [])
+        self.assertEqual(session.record()["verdict_by_script"], "fail")
+        self.assertIn("record: ", session.out)
+
+    def _slip(self, sim):
+        sim.place(3, sim.present(3) - int(round(0.1 / fs.TICK_RAD)))
+
+    def test_after_a_stop_rule_the_answer_to_hold_done_moves_nothing(self):
+        """FVQ-2, owner OQ-FV-1 (2026-12-21): joint 3 slips 0.1 rad while ``Hold done`` waits at the stretched pose,
+        so the warning prints while the operator types the meter reading. His Enter glides nothing back and switches
+        nothing off: the arm stays energised for the 12 V switch, as after a reset (instruction 4)."""
+        mark = {}
+
+        def answer(sim):
+            mark["packets"] = len(sim.packets)
+            return "1.2"
+
+        session = HoldSession(self, ("stretched", rg.STRETCHED_ARM_RAD), 50.0, wait_polls=100,
+                              poll_events={10: self._slip}, by_prompt={"Hold done": answer})
+        self.assertEqual(session.run(), "fail")
+        self.assertTrue(session.warnings())
+        self.assertEqual(_writes_after(session.sim, mark["packets"]), [], "no goal, no Torque_Enable after the answer")
+        _left_energised(self, session, "a stop rule crossed", said=rg.STOPPED_LEFT)
+        self.assertTrue(session.of("ask")[-1][0].startswith("The arm is still energised"), session.of("ask")[-1])
+
+    def test_a_stop_rule_in_the_hold_ends_it_where_the_arm_is(self):
+        """FVQ-2: a crossing in the hold itself. ``Hold done`` says nothing will move; at the stretched pose nothing
+        glides back, at HOME nothing asks the question before a torque-off, and C1's falls do not run."""
+        for pose, part in ((("stretched", rg.STRETCHED_ARM_RAD), "hold"), (("home", bench_arm.HOME_ARM_RAD), "both")):
+            with self.subTest(pose=pose[0], part=part):
+                mark = {}
+
+                def answer(sim):
+                    mark["packets"] = len(sim.packets)
+                    return ""
+
+                session = HoldSession(self, pose, 0.0, part=part, hold_s=4.0, events={40: self._slip},
+                                      by_prompt={"Hold done": answer})
+                self.assertEqual(session.run(), "fail")
+                self.assertIn(rg.HOLD_DONE_STOPPED, [entry[0] for entry in session.of("ask")])
+                self.assertEqual(_writes_after(session.sim, mark["packets"]), [])
+                doc = _left_energised(self, session, "a stop rule crossed", said=rg.STOPPED_LEFT)
+                self.assertNotIn("fall", doc["summary"])
+
+    def test_a_reset_after_the_last_sample_at_home_is_latched(self):
+        """FVQ-3: the claw resets between the wait's last sample and the answer at HOME. The end reads Torque_Enable
+        once more before deciding: the reset is latched and recorded, and nothing asks the question before a
+        torque-off of an arm that no longer holds as one."""
+        def reset_then_answer(sim):
+            sim.brown_out([6])
+            return ""
+
+        session = HoldSession(self, ("home", bench_arm.HOME_ARM_RAD), 100.0, by_prompt={"Hold done": reset_then_answer})
+        self.assertEqual(session.run(), "fail")
+        doc = _left_energised(self, session, "servo reset", said="A SERVO RESET (")
+        self.assertIn("servo 6 reads Torque_Enable 0 at the end", doc["summary"]["reset"])
+
+    def test_a_servo_neither_on_nor_off_is_no_limp_arm(self):
+        """FVQ-4: Torque_Enable 2 (a damping mode) or 128 on one servo, the rest 0: no proof the arm is limp, so the
+        end's sentence and the last question are the energised ones, never „the arm is limp"."""
+        for value in (2, 128):
+            with self.subTest(value=value):
+                sim = self.sim_arm()
+                arm = self.arm(sim)
+                for sid in SIX:
+                    sim.servo(sid).reg[40] = value if sid == 6 else 0
+                self.assertEqual(rg.left_line(arm, "CAPITALS"), "CAPITALS")
+                self.assertEqual(rg.closing_prompt(arm, None), rg.LEFT_PROMPT)
+
+    def test_a_partial_reset_ends_with_the_energised_prompt(self):
+        """FVQ-7 (mutant FV2): servo 3 resets mid-hold at the stretched pose, the other five hold. The last question is
+        the energised one (a hand under the forearm, the 12 V off), never „every servo reads its torque off"."""
+        session = HoldSession(self, ("stretched", rg.STRETCHED_ARM_RAD), 100.0, hold_s=4.0,
+                              events={60: lambda sim: sim.brown_out([3])})
+        self.assertEqual(session.run(), "fail")
+        last = session.of("ask")[-1][0]
+        self.assertTrue(last.startswith("The arm is still energised"), last)
+        self.assertNotIn(rg.ALL_LIMP, session.out + last)
+
+    def test_a_reset_found_at_the_start_of_the_glide_to_the_pose_is_latched(self):
+        """FVQ-7 (mutant FV7): servo 3 resets between the glide to HOME and the glide on to the stretched pose. The
+        second glide's own start read latches it as a reset (not a plain refusal): named in the record, nothing glides,
+        nothing asks the question before a torque-off."""
+        real = None
+
+        def glide_home(on_tick=None):
+            glide = real(on_tick)
+            session.sim.brown_out([3])
+            return glide
+
+        session = HoldSession(self, ("stretched", rg.STRETCHED_ARM_RAD), 100.0)
+        real, session.arm.glide_home = session.arm.glide_home, glide_home
+        self.assertEqual(session.run(), "fail")
+        doc = _left_energised(self, session, "servo reset", said="A SERVO RESET (")
+        self.assertIn("servo 3 reads Torque_Enable 0 during a glide", doc["summary"]["reset"])
+        self.assertEqual(session.of("held"), [])
 
 
 class B2Power(_Session):

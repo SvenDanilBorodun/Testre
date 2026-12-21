@@ -475,9 +475,10 @@ class BenchArm:
         loudly, the port stays open and a later call (``atexit``'s) tries again; an interrupt that arrived
         meanwhile is raised again once the torque-off is done. After ``leave_energised``: the port only, and, for an
         arm the session energised, a sentence read from the servos before the port closes, never from ``_torque_on``
-        (a reset does not clear it): ``LEFT_ENERGISED`` while one reads Torque_Enable 1, ``NOT_ANSWERING`` for those
-        that do not answer (a 12 V the operator switched off, a loose plug), nothing when all six read 0 (verifier
-        finding RVQ-3: capitals the operator had already obeyed taught him to ignore them)."""
+        (a reset does not clear it): ``LEFT_ENERGISED`` while one reads anything but Torque_Enable 0 (verifier finding
+        FVQ-4: 2, 128 or a corrupted byte is no proof it holds nothing), ``NOT_ANSWERING`` for those that do not answer
+        (a 12 V the operator switched off, a loose plug), nothing when all six read 0 (verifier finding RVQ-3: capitals
+        the operator had already obeyed taught him to ignore them)."""
         if self.closed:
             return
         if self.keep_torque:
@@ -486,7 +487,7 @@ class BenchArm:
             self.bus.close()
             if torques is not None:
                 silent = [sid for sid in self.driver["SERVO_IDS"] if sid not in torques]
-                if any(value == 1 for value in torques.values()):
+                if any(value != 0 for value in torques.values()):
                     print(LEFT_ENERGISED, file=sys.stderr, flush=True)
                 elif silent:
                     print(NOT_ANSWERING.format(silent), file=sys.stderr, flush=True)
@@ -527,9 +528,15 @@ def write_then_release(arm, ask, write):
     try:
         return write()
     finally:
-        if arm.node._torque_on:
-            ask(LIMP_AT_END)
-            arm.release_at_close()
+        ask_then_release(arm, ask)
+
+
+def ask_then_release(arm, ask):
+    """While the arm still holds, the operator asked before the torque goes off (``LIMP_AT_END``); only an answer
+    releases the torque-off at the way out (``release_at_close``)."""
+    if arm.node._torque_on:
+        ask(LIMP_AT_END)
+        arm.release_at_close()
 
 
 def protect(arm):

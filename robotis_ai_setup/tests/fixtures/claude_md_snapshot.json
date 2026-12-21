@@ -2509,7 +2509,7 @@
     "05d98ae88dd09e56",
     "121fd27bfbee3e10",
     "02d30ac7353f6007",
-    "428ce77a7a0f0c68",
+    "fc570c95a16cfd02",
     "3993859b22f285cf",
     "2c12510a47d8852e",
     "e8f8b64e664c7906",
@@ -3592,6 +3592,20 @@
    "reason": "verifier round RV-P15 (2026-12-20): RG-H1 decides at HOME by a fresh reading, a stopped glide is no glide, the reset read comes before the goal write, glides start from two agreeing readings, the bench runs on the performance counter (driver_ast.py joins the rule's paths)",
    "changes": [
     ".claude/rules/v1-studio-feetech.md: paths added ['native/bench/lib/driver_ast.py']",
+    ".claude/rules/v1-studio-feetech.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-21",
+   "reason": "P15 round 3 (2026-12-21, VERIFY-FINAL-REL-P15): RG-H1 moves and switches off nothing after a stop rule (owner OQ-FV-1); the record is written before any exception ends the session, a Ctrl+C held while the end reads the arm and writes the record",
+   "changes": [
+    ".claude/rules/v1-studio-feetech.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-21",
+   "reason": "P15 round 3 (2026-12-21, VERIFY-FINAL-REL-P15): RG-H1 moves and switches off nothing after a stop rule (owner OQ-FV-1); the record is written before any exception ends the session, a Ctrl+C held while the end reads the arm and writes the record; the HOME question after the record (ask_then_release)",
+   "changes": [
     ".claude/rules/v1-studio-feetech.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
    ]
   }

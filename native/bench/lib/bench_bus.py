@@ -228,8 +228,8 @@ def exclusive_serial(port, baudrate, timeout_s):
 
 
 def open_bus(port, *, fb=None, serial_factory=None, timeout_s=DRIVER_TIMEOUT_S, eeprom_ids=()):
-    """A ``BenchBus`` on ``port``: the driver's bus module (``fb``, the wall clock by default) over the arm
-    link's exclusive open, or over ``serial_factory``."""
+    """A ``BenchBus`` on ``port``: the driver's bus module (``fb``; by default on ``driver_ast.fine_time()``, the
+    performance counter) over the arm link's exclusive open, or over ``serial_factory``."""
     fb = driver_ast.load_bus() if fb is None else fb
     return bench_bus_type(fb)(port, timeout_s=timeout_s,
                               serial_factory=exclusive_serial if serial_factory is None else serial_factory,

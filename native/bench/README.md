@@ -132,9 +132,9 @@ p99 < 5 ms.
   is tried once more. If a torque-off fails the script says so in capitals: switch off the 12 V supply then,
   before touching the arm. RG-H1 (section 7) is different: it switches the torque off only where it knows the arm
   safe. At HOME — a fresh reading of the arm says so — it always asks first, on Ctrl+C too, and only Enter lets the
-  torque go off. Anywhere else — a pose, a glide under way or stopped part-way, an arm it cannot read — every way out
-  (the end, Ctrl+C, an error) leaves the arm energised and says so, in capitals while a servo answers that it holds:
-  put a hand under the forearm and switch the 12 V off.
+  torque go off. Anywhere else — a pose, a glide under way or stopped part-way, an arm it cannot read — and after a
+  servo reset or a stop rule, at HOME too, every way out (the end, Ctrl+C, an error) leaves the arm energised and says
+  so, in capitals while a servo answers that it holds: put a hand under the forearm and switch the 12 V off.
 - **Never end a session by closing the terminal window**: Windows then ends the process within moments, and
   the torque-off cannot be relied on — the arm may stay energised. End it with Ctrl+C; if the window was closed anyway, switch off
   the 12 V supply.
@@ -183,8 +183,11 @@ for every servo:
 - no reading for a second, or the driver's bus-fault latch;
 - joint 2, 3 or 4 moving more than 0.02 rad from where it settled (owner Q-RV1) — the hold gives way.
 
-The script does not switch off or move by itself; it keeps recording, and every crossing fails the record. Clicking
-into the window (which pauses a Windows console's output) only delays the lines, never a glide or the record.
+The script does not switch off or move by itself; it keeps recording, and every crossing fails the record. Once a
+stop rule has crossed — in the hold or while `Hold done` waits — the script moves nothing more and switches nothing off
+for the rest of the run (owner decision OQ-FV-1): no glide back to HOME, no question before a torque-off, no falls; it
+ends with `THE ARM STAYS ENERGISED AFTER A STOP RULE …` and leaves the arm to the 12 V switch. Clicking into the window (which
+pauses a Windows console's output) only delays the lines, never a glide or the record.
 
 If the HOME glide is refused before the arm moved, from where it lay limp, the script switches the torque off and
 then says what to do: lift the arm a little for the floor or the tower, or — when a joint reads outside its window
@@ -208,11 +211,14 @@ the arm falls limp where it stands…`), also after Ctrl+C or an error there; on
 support the arm or take the payload off first. Anywhere else (a pose other than HOME, a glide under way or stopped
 part-way), every way out — Ctrl+C, an error, a glide back to HOME it refuses — leaves the arm energised and prints
 `THE ARM STAYS ENERGISED AWAY FROM HOME …` (`THE ARM STAYS ENERGISED: no reading of the arm …` when it cannot read the
-arm): a hand under the forearm, switch the 12 V off, lay the arm down. After a servo reset (`A SERVO RESET (…)`) nothing
-glides any more and nothing is energised: support the arm, switch the 12 V off; a new run energises it again through
-the driver's own torque-on. What it says there is read from the servos: the capitals while one answers that it holds,
-`No answer from servo(s) […]` when none does (the 12 V you switched off), `the arm is limp` when all six read their
-torque off.
+arm): a hand under the forearm, switch the 12 V off, lay the arm down. After a servo reset (`A SERVO RESET (…)`; the
+end reads every servo once more before it asks, so a reset after the last sample is caught too) or a stop rule
+(`THE ARM STAYS ENERGISED AFTER A STOP RULE …`) nothing glides any more and nothing is energised or switched off: support the arm,
+switch the 12 V off; a new run energises it again through the driver's own torque-on. What it says there is read from
+the servos: the capitals while one answers anything but „torque off", `No answer from servo(s) […]` when none does
+(the 12 V you switched off), `the arm is limp` only when all six read their torque off. The record is always written
+before the script stops: a Ctrl+C while it reads the arm or writes the record (up to a few seconds after a 2-hour hold,
+with nothing new on the screen) is held until the `record:` line, then ends the script.
 
 **C1b — a payload at the fingertip, at HOME and at the stretched pose.** `--pose` sets the hold's pose and
 `--payload-g` the grams taped at the claw's fingertip; both go into the record. `--part fall` refuses them, and
@@ -238,14 +244,15 @@ estimate is then printed too): a C1b run is `--part hold`.
   a typed pose's way from HOME also keeps every two links of the arm apart (the server's self-collision model).
 - The script glides to HOME as always, then to the pose along a program move's path (2.5 s), and holds it with the
   reads, the live lines and the record above. After `Hold done` it glides back to HOME (the driver's own glide and
-  checks) and ends as at HOME: it asks, then the torque goes off and the arm tips forward from HOME.
+  checks) and ends as at HOME: it asks, then the torque goes off and the arm tips forward from HOME. After a stop rule
+  it does not glide back: the arm stays at the pose, energised, for the 12 V switch.
 - If that glide back is refused, or anything ends the script while the arm is away from HOME, the script does **not**
   switch the torque off there (the arm would drop from there): it says so in capitals, writes the record and leaves
   the arm holding. Put a hand under the forearm and switch the 12 V off, then lay the arm down as the script says.
 - If the glide to the pose is refused, the arm is still at HOME: the script ends there as after a hold (the record,
   the question, then the torque off), and the record names the refusal.
 
-Run C1b so (the verifier's instructions, VERIFY-RV-P15 §7, as its fixes leave them):
+Run C1b so (the verifier's instructions, VERIFY-RV-P15 §7, as that round's fixes and the final verification's leave them):
 
 1. Close EduBotics, run `wsl --shutdown`, and check that Device Manager shows the CH343 under „Anschlüsse (COM &
    LPT)". A hand stays at the 12 V switch for the whole session.
@@ -253,21 +260,27 @@ Run C1b so (the verifier's instructions, VERIFY-RV-P15 §7, as its fixes leave t
    `python native/bench/rg_h1_hold_home.py --bench --port COMx --arm-serial V1-0001 --part hold --hold-s 120 --pose home --payload-g <g>`,
    with `--tower-kit` when the kit is mounted; then the same four with `--pose stretched`.
 3. Read the estimate block. At `Press Enter to go on…`, a hand at the 12 V switch, then Enter.
-4. On `STOP RULE CROSSED`: a hand under the forearm, switch the 12 V off, then Ctrl+C to end the script (it cannot see
-   the switch). It then says `No answer from servo(s) […]`: expected. Do not run the next weight, and after a stop at
-   HOME do not run the stretched pose (the owner's C1b sheet).
+4. On `STOP RULE CROSSED`: a hand under the forearm, switch the 12 V off, then press Ctrl+C once to end the script (it
+   cannot see the switch) and wait for the `record:` line; a second Ctrl+C is held until the record is written. It
+   then says `No answer from servo(s) […]`: expected. Do not run the next weight, and after a stop at HOME do not run
+   the stretched pose (the owner's C1b sheet).
 5. At `Hold done`, type the meter's current and Enter (the reads and the stop rules go on while it waits). At the
-   stretched pose this Enter starts the glide back to HOME: hands clear, and watch it arrive.
-6. At `The torque goes off next…` (asked only when a fresh reading puts the arm at HOME), first look: the arm stands at
-   HOME and no `[FEHLER]` line appeared since `Hold done` → support the forearm and the claw, then Enter. Otherwise do
-   not press Enter yet: a hand under the forearm, switch the 12 V off, then Enter, and write in the notes what you saw.
-7. On `THE ARM STAYS ENERGISED…` or `A SERVO RESET…`: a hand under the forearm, switch the 12 V off, lay the arm down
-   forward on the table, then press Enter. A `No answer from servo(s) […]` after that is expected.
+   stretched pose this Enter starts the glide back to HOME: hands clear, and watch it arrive. If a `STOP RULE CROSSED`
+   line appeared, follow instruction 4 instead: after a stop rule the script glides nothing back and switches nothing
+   off, whatever you answer.
+6. At `The torque goes off next…` (asked only when a fresh reading puts the arm at HOME and no reset or stop rule came),
+   first look: the arm stands at HOME and no `[FEHLER]` line appeared since `Hold done` → support the forearm and the
+   claw, then Enter. Otherwise do not press Enter yet: a hand under the forearm, switch the 12 V off, then Enter, and
+   write in the notes what you saw.
+7. On `THE ARM STAYS ENERGISED…` (after a stop rule too) or `A SERVO RESET…`: a hand under the forearm, switch the
+   12 V off, lay the arm down forward on the table, then press Enter. A `No answer from servo(s) […]` after that is
+   expected.
 8. A run is failed, whatever `verdict by script` says, if it printed a `[FEHLER]` line, a `no reply` in a live line or
    `STOP RULE CROSSED`. Do not go on to the next weight then.
 
 Session C1 (the 2-hour hold and the falls, no payload) is one run, `--part both`, the default; instructions 1 and 3–8
-apply to its hold.
+apply to its hold. After a stop rule or a reset in the hold the falls do not run: the run ends there, energised, and
+instruction 7 applies.
 
 ## 8. B2 — power (`b2_power.py`)
 

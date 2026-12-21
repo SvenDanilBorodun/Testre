@@ -953,6 +953,20 @@ class LeavingSwitchesTheTorqueOff(unittest.TestCase):
                     self.assertNotIn("STILL ENERGISED", err.getvalue())
                 self.assertEqual([w for w in _torque_writes(sim) if w[1] == 0], [], "and nothing switched off")
 
+    def test_a_servo_neither_on_nor_off_is_said_energised(self):
+        """A servo that answers Torque_Enable 2 (a damping mode) or 128 while the rest read 0 is no proof the arm is
+        limp: the way out says the capitals (verifier finding FVQ-4)."""
+        for value in (2, 128):
+            with self.subTest(value=value):
+                arm, sim = self._energised()
+                arm.leave_energised()
+                for sid in SIX:
+                    sim.servo(sid).reg[40] = value if sid == 6 else 0
+                err = io.StringIO()
+                with contextlib.redirect_stderr(err):
+                    arm.close()
+                self.assertIn(bench_arm.LEFT_ENERGISED, err.getvalue())
+
     def test_an_arm_built_keeping_its_torque(self):
         """A script that keeps every torque-off to itself says so when it builds the arm (``keep_torque``), before
         anything can end it: a way out before its first line sends nothing (verifier finding RVQ-10)."""

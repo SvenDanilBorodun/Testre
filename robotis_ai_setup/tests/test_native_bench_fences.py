@@ -35,6 +35,7 @@ HARDWARE_SCRIPTS = {
     "b9_register_dump": ["--port", "COM99", "--servos", "arm"],
     "vr_checks": ["--port", "COM99", "--gate", "VR1"],
     "pull_in_check": ["--port", "COM99"],
+    "pf1_pinch_force": ["--port", "COM99", "--point", "claw"],
 }
 
 

@@ -4,7 +4,8 @@ contract in three places, the German words.
 ``data_editor_v3._build`` copies, after ``assemble`` and before
 ``verify_or_raise``, ONE source's stamp file byte for byte (a later ``v``
 survives a delete or a split) and several sources' common stamp (a merge of
-stampless datasets writes none); several sources that do not share one profile
+stampless datasets writes none; sources of one known framing at two JPEG
+qualities keep the first source's id); several sources that do not share one profile
 never produce an output (the engine refuses them first; the copy fails closed).
 Driven through the fake engine of ``test_data_editor_v3_gate.py`` (deps-free).
 
@@ -121,8 +122,27 @@ class SeveralSourcesCarryTheirCommonStamp(_Daten):
         self.assertEqual(self.stamp_of(out), TOWER)
         out2 = self.tmpdir / 'student' / 'ac'
         self.v3.merge_datasets_v3([str(a), str(c)], str(out2))
+        # one framing at Windows' q 80 and the Pi's q 95: the first source's id keeps the framing (verify m7)
         self.assertEqual(json.loads(self.stamp_of(out2)),
-                         {'v': 1, 'scene_camera_profile': 'tower_v1', 'profile_id': None, 'platform': None})
+                         {'v': 1, 'scene_camera_profile': 'tower_v1', 'profile_id': '3efca10f3a05', 'platform': None})
+        out3 = self.tmpdir / 'student' / 'ca'
+        self.v3.merge_datasets_v3([str(c), str(a)], str(out3))
+        self.assertEqual(json.loads(self.stamp_of(out3))['profile_id'], '8b7f72cb250c')
+
+    def test_a_windows_and_pi_merge_then_never_merges_with_the_new_framing(self):
+        """verify m7: the old-framing Windows + Pi merge keeps its framing, so a later merge with a 2.41.14-window
+        dataset fails closed (with the null id the stamp used to carry, it went through)."""
+        a, c, n = self.tree('a', 2, TOWER), self.tree('c', 2, TOWER_PI), self.tree('n', 2, TOWER_NEW)
+        ac = self.tmpdir / 'student' / 'ac'
+        self.assertEqual(self.v3.merge_datasets_v3([str(a), str(c)], str(ac)), 4)
+        out = self.tmpdir / 'student' / 'acn'
+        with self.assertRaises(self.v3.DataEditError) as ctx:
+            self.v3.merge_datasets_v3([str(ac), str(n)], str(out))
+        self.assertEqual(str(ctx.exception), G.T.RUN_EDIT_FAILED_DE)
+        self.assertFalse(out.exists())
+        self.assertFalse((self.tmpdir / 'student' / 'acn.tmp_edit').exists())
+        self.assertEqual(json.loads(self.stamp_of(ac))['profile_id'], '3efca10f3a05', 'the source is unchanged')
+        self.assert_no_temp_file()
 
     def test_two_framings_never_make_one_output(self):
         """2.41.14 (P8): two tower datasets of two recorded windows; the real

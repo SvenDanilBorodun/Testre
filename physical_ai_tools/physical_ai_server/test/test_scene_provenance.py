@@ -296,7 +296,9 @@ def test_several_sources_carry_their_common_stamp(tmp_path):
     assert P.read_stamp(out) == TOWER
     out2 = _dataset(tmp_path / 'out2')
     assert P.copy_stamp([a, b], out2) is True
-    assert P.read_stamp(out2) == {**TOWER, 'profile_id': None, 'platform': None}
+    # one known framing at two qualities (Windows q 80, the Pi q 95): the first source's id keeps the framing
+    # (2.41.14 fix round, verify m7); the platform they do not share stays null
+    assert P.read_stamp(out2) == {**TOWER, 'profile_id': OLD_W, 'platform': None}
 
 
 def test_several_legacy_sources_carry_no_stamp(tmp_path):
@@ -386,13 +388,68 @@ def test_several_sources_of_two_framings_are_refused(tmp_path):
     assert not (out / STAMP).exists()
 
 
-def test_several_sources_of_one_framing_at_two_qualities_carry_their_common_stamp(tmp_path):
+@pytest.mark.parametrize('first,second', [(NEW_W, NEW_PI), (NEW_PI, NEW_W), (OLD_W, OLD_PI), (OLD_PI, OLD_W)])
+def test_several_sources_of_one_framing_at_two_qualities_keep_the_framing(tmp_path, first, second):
+    """A Windows (q 80) and a Pi (q 95) dataset of one framing merge into a stamp that still names the framing: the
+    first source's id (verify 2.41.14 m7; before, a null id lost the framing for every later judgement)."""
     a, b, out = _dataset(tmp_path / 'a'), _dataset(tmp_path / 'b'), _dataset(tmp_path / 'out')
-    _stamp(a, NEW_TOWER)
-    _stamp(b, {**NEW_TOWER, 'profile_id': NEW_PI, 'platform': 'pi'})
+    _stamp(a, {**TOWER, 'profile_id': first, 'platform': 'windows'})
+    _stamp(b, {**TOWER, 'profile_id': second, 'platform': 'pi'})
     assert P.copy_stamp([a, b], out) is True
     assert json.loads((out / STAMP).read_bytes()) == {'v': 1, 'scene_camera_profile': 'tower_v1',
-                                                      'profile_id': None, 'platform': None}
+                                                      'profile_id': first, 'platform': None}
+    assert P.framing_of(P.dataset_profile_id(out)) == P.framing_of(first) == P.framing_of(second)
+
+
+@pytest.mark.parametrize('ids', [
+    (NEW_W, NEW_PI, NEW_W),                       # three sources, one framing
+    (NEW_PI, NEW_PI, NEW_W),
+])
+def test_three_sources_of_one_framing_keep_the_first_id(tmp_path, ids):
+    roots = [_dataset(tmp_path / f's{i}') for i in range(len(ids))]
+    for root, pid in zip(roots, ids):
+        _stamp(root, {**TOWER, 'profile_id': pid})
+    out = _dataset(tmp_path / 'out')
+    assert P.copy_stamp(roots, out) is True
+    assert P.read_stamp(out)['profile_id'] == ids[0]
+
+
+@pytest.mark.parametrize('ids', [
+    (NEW_W, None),                                # an unknown framing is never claimed for the merge
+    (None, NEW_W),
+    (NEW_W, '000000000000'),                      # an id no template produces
+    ('000000000000', NEW_PI),
+    (None, None),
+    ('000000000000', '0000000000ff'),
+])
+def test_a_merge_with_an_unknown_framing_keeps_a_null_id(tmp_path, ids):
+    """Refuse on proof, claim on proof: a source whose id names no known framing leaves the merged id null (the
+    framing of its episodes is not known), as before the fix round."""
+    a, b, out = _dataset(tmp_path / 'a'), _dataset(tmp_path / 'b'), _dataset(tmp_path / 'out')
+    _stamp(a, {**TOWER, 'profile_id': ids[0]})
+    _stamp(b, {**TOWER, 'profile_id': ids[1]})
+    assert P.copy_stamp([a, b], out) is True
+    assert P.read_stamp(out)['profile_id'] is None
+
+
+def test_a_merged_old_framing_dataset_is_then_refused_with_the_new_framing(tmp_path):
+    """The scenario of verify m7: an old-framing Windows + Pi merge used to carry a null id, so it could later merge
+    with a new-framing dataset ({None, new} passes) and a resume under the new window passed too. Now the merged stamp
+    names the old framing, and both are refused."""
+    a, b, merged = _dataset(tmp_path / 'a'), _dataset(tmp_path / 'b'), _dataset(tmp_path / 'merged')
+    _stamp(a, {**TOWER, 'profile_id': OLD_W, 'platform': 'windows'})
+    _stamp(b, {**TOWER, 'profile_id': OLD_PI, 'platform': 'pi'})
+    assert P.copy_stamp([a, b], merged) is True
+    assert P.framing_of(P.dataset_profile_id(merged)) == 'w1280x960+320+60'
+    new = _dataset(tmp_path / 'new')
+    _stamp(new, NEW_TOWER)
+    out = _dataset(tmp_path / 'out')
+    with pytest.raises(ValueError):
+        P.copy_stamp([merged, new], out)
+    assert not (out / STAMP).exists()
+    assert P.framing_refused(P.dataset_profile_id(merged), NEW_W) is True       # the resume under the new window
+    assert P.framing_refused(P.dataset_profile_id(merged), NEW_PI) is True
+    assert P.framing_refused(P.dataset_profile_id(merged), OLD_PI) is False     # the same framing at the Pi's q
 
 
 # ── the eighth merge check (needs pyarrow/PyAV) ──────────────────────────────
@@ -468,6 +525,25 @@ def test_two_tower_sources_must_share_one_known_framing(engine, tmp_path, id_a, 
     checks = _checks(V, [a, b])
     assert checks['scene_camera'] is ok
     assert all(v for c, v in checks.items() if c != 'scene_camera'), 'only the eighth check judges the stamp'
+
+
+def test_a_merged_old_framing_source_and_a_new_framing_source_fail_the_merge_check(engine, tmp_path):
+    """verify m7 at the merge check: the stamp copy_stamp writes for an old-framing Windows + Pi merge, beside a
+    new-framing source, fails 'scene_camera' (with the null id it used to write, it passed)."""
+    V, build = engine
+    a = build(tmp_path / 'lena' / 'omx_f_a', lengths=(20,))
+    b = build(tmp_path / 'lena' / 'omx_f_b', lengths=(20,))
+    merged = build(tmp_path / 'lena' / 'omx_f_merged', lengths=(20,))
+    new = build(tmp_path / 'lena' / 'omx_f_new', lengths=(20,))
+    _stamp(a, {**TOWER, 'profile_id': OLD_W, 'platform': 'windows'})
+    _stamp(b, {**TOWER, 'profile_id': OLD_PI, 'platform': 'pi'})
+    assert P.copy_stamp([a, b], merged) is True
+    _stamp(new, NEW_TOWER)
+    checks = _checks(V, [merged, new])
+    assert checks['scene_camera'] is False
+    assert all(v for c, v in checks.items() if c != 'scene_camera')
+    _stamp(merged, {**TOWER, 'profile_id': None, 'platform': None})              # the stamp before the fix round
+    assert _checks(V, [merged, new])['scene_camera'] is True
 
 
 def test_assemble_refuses_two_framings_before_lerobot(engine, tmp_path, monkeypatch):

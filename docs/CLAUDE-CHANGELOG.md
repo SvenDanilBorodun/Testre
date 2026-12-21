@@ -6,6 +6,11 @@ For future sessions: do not stack new dated release narratives into `CLAUDE.md` 
 
 ## Dated stories (post-rewrite, newest-first)
 
+### 2026-12-21, release 2.41.13 (maintenance, `release/2.41`): the W5 split's red-path fallback works at the final head; the 2.41.13 entry says what fix round 4 changed (FVR-1)
+
+- **What.** The OPEN W5 entry said „this commit is reverted": since round 3 later commits edit the same files, so a revert of the port stops with conflicts (modify/delete on the two files it added, content conflicts in `CLAUDE.md` and `KNOWN-ISSUES.md`) under time pressure before a tag. The entry now takes the split out by path: the nine files it changed take `origin/release/2.41`'s content, the two it added go, and named hand edits put `CLAUDE.md` and the two entries back. The 2.41.13 entry names round 4's ports and two more checks owed before W6.
+- **Proof.** On a `git archive` copy of this branch's head, the procedure leaves those paths blob-equal to 704f7fa3's, the two added files gone, and the deps-free CI checks green (the commands are in the plan folder's build log).
+
 ### 2026-12-21, release 2.41.13 (maintenance, `release/2.41`): a newer push never cancels the running CI of a release branch (port of `main`'s RV2C-4, FVR-2)
 
 - **What.** `ci.yml`'s concurrency group fell back to `github.ref`, which every push to `release/2.41` shares, so a second push shortly after the release's merge commit cancelled that commit's run and the pre-tag procedure's „ci.yml green on the push of M“ read „cancelled“ (fail safe, but a re-run). The fallback is `github.run_id`, as on `main`; a newer push to the same pull request still cancels the older run. The memory's note that the old comment was wrong and kept is gone with it.

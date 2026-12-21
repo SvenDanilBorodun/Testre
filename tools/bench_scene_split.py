@@ -4,7 +4,10 @@
 #
 # Proprietary and confidential. Licensed under the EduBotics End-User
 # Licence Agreement; see LICENSE at the repository root.
-"""W-G1 (BUILD-SPEC-2.41.13 §3 WP-W): what the tower camera's outside frame costs per frame on THIS machine.
+"""W-G1: what the tower camera's outside frame costs per frame on THIS machine (for RG-6's CPU budget of the node).
+
+Stage 2 is INTER_LINEAR since the owner's decision Q1 of 2026-12-21 (the 2.41.14 window research); W-G1 measures the
+derivation's cost for RG-6 and no longer picks stage 2. ``area`` is kept as the one alternative's row.
 
 Self-contained on purpose (the standard library, numpy and cv2; it does NOT import scene_split), so it runs in the
 arm container of an Orange Pi that still carries 2.41.12, and with the Python of a school PC. It measures, on N frames
@@ -12,8 +15,9 @@ of a 1920x1080 JPEG (the self-test frame at q 90, or a real camera JPEG given wi
 
 * ``old``         2.41.12's derivation: half-size decode + the 1280x960 window's crop (no resize);
 * ``stage1``      the half-size decode alone (960x540, ``IMREAD_REDUCED_COLOR_2`` | ``IMREAD_IGNORE_ORIENTATION``);
-* ``area``        2.41.14 with stage 2 INTER_AREA: half-size decode + crop 720x540 at (150, 0) + resize to 640x480;
-* ``linear``      the same with stage 2 INTER_LINEAR (W-G1's fallback);
+* ``linear``      2.41.14 as shipped, stage 2 INTER_LINEAR: half-size decode + crop 720x540 at (150, 0) + resize to
+                  640x480;
+* ``area``        the same with stage 2 INTER_AREA (the alternative, about 9 times the stage-2 CPU);
 * ``encode``      the outside frame's JPEG encode at --quality (95 on the Pi, 80 on Windows);
 
 with OpenCV's default thread count (what scene_camera_node.py runs with) and with one thread. Per-frame CPU is the
@@ -113,7 +117,7 @@ def main(argv=None):
     half = stage1(data)
     if half is None or half.shape != (CAPTURE_H // 2, CAPTURE_W // 2, 3):
         sys.exit(f'not a 1920x1080 JPEG: half-size decode {None if half is None else half.shape}')
-    outside = two_stage(cv2.INTER_AREA)(data)
+    outside = two_stage(cv2.INTER_LINEAR)(data)
     result = {'cv2': cv2.__version__, 'numpy': np.__version__, 'python': sys.version.split()[0],
               'machine': platform.machine(), 'platform': platform.platform(), 'frames': args.frames,
               'source': source, 'jpeg_bytes': len(data), 'quality': args.quality, 'runs': {}}

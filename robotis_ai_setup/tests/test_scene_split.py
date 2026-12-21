@@ -16,8 +16,9 @@ the half-size image reduced to 640x480 with ``STAGE2_INTERP``. Their outputs
 are pinned bit for bit on CI's OpenCV (the goldens; a golden that differs is
 reported, never edited), and the module's own ``selftest()`` re-proves the
 derivation with tolerances on whatever OpenCV it runs on (the GUI ships
-another one). The stage-2 switch to ``INTER_LINEAR`` (W-G1's fallback) is
-proven here too, on a copy of the module with that one constant flipped.
+another one). Stage 2 is ``INTER_LINEAR`` (owner decision Q1, 2026-12-21);
+its one alternative, ``INTER_AREA``, is proven here too, on a copy of the
+module with that one constant flipped.
 
 ``CaptureVerifier`` is the pure state machine both capture owners run
 (closed -> opening -> verifying -> streaming -> fault, time injected): only in
@@ -63,11 +64,16 @@ _FIXTURE = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                         'fixtures', 'scene_split_1080p.jpg')
 _FIXTURE_SHA256 = '8fe7cf36784e7dd092ade1e66bd7f156907fa532ddc973fb9c57454862cb97df'
 # The goldens (spec 40 S1 / A2, G5): sha256 of the 480x640x3 uint8 output's bytes, the two-stage derivation of
-# 2.41.14 computed on CI's OpenCV 4.10.0.84 (the same bytes on 4.6.0, 4.13.0 and 5.0.0; the 1280x960 window's were
-# 41e96521… / 3ffa7b87…).
-_GOLDEN_FROM_JPEG = '32f2bfd8a44e4702f6d4e8774277343e3eeb595335b9b656a4e2cb8487ac1552'
-_GOLDEN_FROM_BGR = 'd11f91b66e831e67cd4b75e19369a839146063405f1f0f2b2252062fc344a44b'
-# 2.41.14's profile ids, both stage-2 choices (W-G1 decides which ships): {(interp, quality): id}
+# 2.41.14 with stage 2 INTER_LINEAR, computed on CI's OpenCV 4.10.0.84 (the same bytes on 4.6.0 and 4.13.0). OpenCV
+# 5.0.0 (the GUI's lock) rounds INTER_LINEAR its own way, at most one level apart in about half the pixels, so it has
+# its own pair (plan folder probes/m_r4_goldens_out.txt). INTER_AREA's were 32f2bfd8… / d11f91b6… on all four; the
+# 1280x960 window's 41e96521… / 3ffa7b87….
+_GOLDENS = {'4': ('5f5b286d1952ab1f325a4c39dfeb4fd2a5571023f723de4462f19ed201a31b0e',
+                  'f43a95a253f6df067987c731ec16d8561e1112d7b2b44440cc73045786a6ef68'),
+            '5.0.0': ('87cbd0b56ad35c84b15584c1f91c181e39ef28de73ac9146a177afe5ddf509f0',
+                      '3eff7678d1d3f3203fd0fd1f335c3f932f7d504080e960a638aa97db26cc4ce5')}
+_GOLDEN_FROM_JPEG, _GOLDEN_FROM_BGR = _GOLDENS['5.0.0' if _HAVE_CV2 and cv2.__version__ == '5.0.0' else '4']
+# 2.41.14's profile ids, both stage-2 choices ('linear' ships, owner decision Q1): {(interp, quality): id}
 _IDS = {('area', 80): '1c54ab754981', ('area', 95): '6fd28036e598',
         ('linear', 80): '9ea91e4e21e0', ('linear', 95): '2596ef50c5e3'}
 
@@ -167,7 +173,7 @@ class Constants(unittest.TestCase):
         self.assertEqual((ss.OUT_W, ss.OUT_H), (640, 480))
         self.assertEqual((ss.HALF_W, ss.HALF_H), (960, 540))
         self.assertEqual((ss.CROP_X0, ss.CROP_W, ss.CROP_H), (150, 720, 540))
-        self.assertEqual(ss.STAGE2_INTERP, 'area')
+        self.assertEqual(ss.STAGE2_INTERP, 'linear')
         # The window lies inside the capture, fills its height, is 4:3 like the
         # outside frame and starts on an even pixel, so the half-size image's
         # crop is exactly the window.
@@ -203,19 +209,19 @@ class ProfileIds(unittest.TestCase):
 
     def test_the_two_profile_ids(self):
         """G6: the id hashes the window, the sizes and the reduction; changing one changes it."""
-        self.assertEqual(ss.profile_id(80), _IDS[('area', 80)])
-        self.assertEqual(ss.profile_id(95), _IDS[('area', 95)])
+        self.assertEqual(ss.profile_id(80), _IDS[('linear', 80)])
+        self.assertEqual(ss.profile_id(95), _IDS[('linear', 95)])
 
     def test_the_profile_string(self):
         self.assertEqual(
             ss.PROFILE_STRING,
-            'tower_v1|1920x1080@30|MJPG|window=300,0,1440,1080|out=640x480|reduce=half_crop_area|q={q}')
+            'tower_v1|1920x1080@30|MJPG|window=300,0,1440,1080|out=640x480|reduce=half_crop_linear|q={q}')
         self.assertEqual(ss.profile_id(80),
                          hashlib.sha256(ss.PROFILE_STRING.format(q=80).encode()).hexdigest()[:12])
 
     def test_a_changed_window_changes_the_id(self):
         with mock.patch.object(ss, 'PROFILE_STRING', ss.PROFILE_STRING.replace('300,0', '302,0')):
-            self.assertNotEqual(ss.profile_id(80), _IDS[('area', 80)])
+            self.assertNotEqual(ss.profile_id(80), _IDS[('linear', 80)])
 
     def test_the_old_framings_ids_are_gone(self):
         """2.41.12's 1280x960 window ('3efca10f3a05' / '8b7f72cb250c') is another framing (WP-F)."""
@@ -444,16 +450,17 @@ class Derivations(unittest.TestCase):
         half = cv2.resize(self.full, (960, 540), interpolation=cv2.INTER_AREA)
         np.testing.assert_array_equal(
             ss._stage2(np, cv2, half),
-            cv2.resize(np.ascontiguousarray(half[0:540, 150:870]), (640, 480), interpolation=cv2.INTER_AREA))
+            cv2.resize(np.ascontiguousarray(half[0:540, 150:870]), (640, 480), interpolation=cv2.INTER_LINEAR))
 
     def test_the_two_paths_agree_on_a_tag_frame(self):
         """The JPEG path against the decoded path on a hard-edged tag frame:
-        at most twice what CI's OpenCV 4.10 measured (q 90: max 2, mean 0.138;
-        q 80: max 1, mean 0.090; m_w1_selftest_limits_out.txt). The 1280x960
-        pair of 2.41.12 read max 2, mean 0.144; a reduction of the whole window
-        by 2.25 straight from the decoded frame read max 39 (the draft's)."""
+        at most twice what CI's OpenCV 4.10 measured with INTER_LINEAR (q 90:
+        max 2, mean 0.140; q 80: max 2, mean 0.087; 5.0 reads max 1, mean
+        0.143 / 0.095; m_r4_selftest_limits_out.txt). The 1280x960 pair of
+        2.41.12 read max 2, mean 0.144; a reduction of the whole window by 2.25
+        straight from the decoded frame read max 39 (the draft's)."""
         frame = _tag_frame()
-        for q, worst, mean in ((90, 2.0, 0.1378), (80, 1.0, 0.0899)):
+        for q, worst, mean in ((90, 2.0, 0.1395), (80, 2.0, 0.0870)):
             with self.subTest(quality=q):
                 enc = cv2.imencode('.jpg', frame, [cv2.IMWRITE_JPEG_QUALITY, q])[1].tobytes()
                 full = cv2.imdecode(np.frombuffer(enc, np.uint8), cv2.IMREAD_COLOR)
@@ -721,13 +728,13 @@ class SelfTest(unittest.TestCase):
 
 
 def _module_with_stage2(interp):
-    """A fresh copy of scene_split with its ONE stage-2 constant set to ``interp``
-    (the W-G1 switch), loaded from the module's own source."""
+    """A fresh copy of scene_split with its ONE stage-2 constant set to ``interp``,
+    loaded from the module's own source."""
     import importlib.util
     path = ss.__file__
     with open(path, encoding='utf-8') as fh:
         src = fh.read()
-    line = "STAGE2_INTERP = 'area'\n"
+    line = "STAGE2_INTERP = 'linear'\n"
     assert src.count(line) == 1, 'the stage-2 switch is one line'
     spec = importlib.util.spec_from_loader(f'scene_split_{interp}', loader=None)
     mod = importlib.util.module_from_spec(spec)
@@ -737,46 +744,55 @@ def _module_with_stage2(interp):
 
 
 @unittest.skipUnless(_HAVE_CV2, 'needs OpenCV and numpy')
-class Stage2Switch(unittest.TestCase):
-    """W-G1: if the Orange Pi's CPU measurement asks for it, stage 2 becomes
-    INTER_LINEAR by flipping ONE constant. That variant is proven here before
-    it is needed: its profile string and ids, its self-test, its paths'
-    agreement, its shared stage 2, and that it really is another reduction."""
+class TheAreaAlternative(unittest.TestCase):
+    """Stage 2 is INTER_LINEAR (owner decision Q1, 2026-12-21); INTER_AREA, the
+    derivation 2.41.14 was built with before that decision, stays the one
+    alternative a single constant selects. It is proven here: its profile
+    string and ids (the same framing, scene_provenance.FRAMING_TEMPLATES), its
+    self-test, its paths' agreement, its shared stage 2, and that it really is
+    another reduction."""
 
     @classmethod
     def setUpClass(cls):
-        cls.lin = _module_with_stage2('linear')
+        cls.area = _module_with_stage2('area')
         cls.full = cv2.imdecode(np.frombuffer(GOOD, np.uint8), cv2.IMREAD_COLOR)
 
     def test_a_switch_names_a_new_derivation(self):
         self.assertEqual(
-            self.lin.PROFILE_STRING,
-            'tower_v1|1920x1080@30|MJPG|window=300,0,1440,1080|out=640x480|reduce=half_crop_linear|q={q}')
-        self.assertEqual(self.lin.profile_id(80), _IDS[('linear', 80)])
-        self.assertEqual(self.lin.profile_id(95), _IDS[('linear', 95)])
+            self.area.PROFILE_STRING,
+            'tower_v1|1920x1080@30|MJPG|window=300,0,1440,1080|out=640x480|reduce=half_crop_area|q={q}')
+        self.assertEqual(self.area.profile_id(80), _IDS[('area', 80)])
+        self.assertEqual(self.area.profile_id(95), _IDS[('area', 95)])
 
     def test_its_self_test_passes(self):
-        self.assertEqual(self.lin.selftest(), '')
+        self.assertEqual(self.area.selftest(), '')
+
+    def test_its_goldens_are_the_same_on_every_build(self):
+        """INTER_AREA gave the same bytes on 4.6.0, 4.10.0, 4.13.0 and 5.0.0 (m_r4_goldens_out.txt)."""
+        self.assertEqual(_sha256(self.area.outside_from_jpeg(GOOD)),
+                         '32f2bfd8a44e4702f6d4e8774277343e3eeb595335b9b656a4e2cb8487ac1552')
+        self.assertEqual(_sha256(self.area.outside_from_bgr(self.full)),
+                         'd11f91b66e831e67cd4b75e19369a839146063405f1f0f2b2252062fc344a44b')
 
     def test_its_paths_agree_on_a_tag_frame(self):
-        """At most twice what OpenCV 4.10 measured with INTER_LINEAR (q 90: max 2,
-        mean 0.140; q 80: max 2, mean 0.087)."""
+        """At most twice what OpenCV 4.10 measured with INTER_AREA (q 90: max 2,
+        mean 0.138; q 80: max 1, mean 0.090)."""
         frame = _tag_frame()
-        for q, worst, mean in ((90, 2.0, 0.1395), (80, 2.0, 0.0870)):
+        for q, worst, mean in ((90, 2.0, 0.1378), (80, 1.0, 0.0899)):
             with self.subTest(quality=q):
                 enc = cv2.imencode('.jpg', frame, [cv2.IMWRITE_JPEG_QUALITY, q])[1].tobytes()
                 full = cv2.imdecode(np.frombuffer(enc, np.uint8), cv2.IMREAD_COLOR)
-                d = np.abs(self.lin.outside_from_jpeg(enc).astype(np.float64)
-                           - self.lin.outside_from_bgr(full).astype(np.float64))
+                d = np.abs(self.area.outside_from_jpeg(enc).astype(np.float64)
+                           - self.area.outside_from_bgr(full).astype(np.float64))
                 self.assertLessEqual(float(d.max()), 2 * worst)
                 self.assertLessEqual(float(d.mean()), 2 * mean)
 
-    def test_its_stage_2_is_inter_linear_and_differs_from_area(self):
+    def test_its_stage_2_is_inter_area_and_differs_from_linear(self):
         half = cv2.resize(self.full, (960, 540), interpolation=cv2.INTER_AREA)
         crop = np.ascontiguousarray(half[0:540, 150:870])
-        np.testing.assert_array_equal(self.lin.outside_from_bgr(self.full),
-                                      cv2.resize(crop, (640, 480), interpolation=cv2.INTER_LINEAR))
-        self.assertFalse(np.array_equal(self.lin.outside_from_bgr(self.full), ss.outside_from_bgr(self.full)))
+        np.testing.assert_array_equal(self.area.outside_from_bgr(self.full),
+                                      cv2.resize(crop, (640, 480), interpolation=cv2.INTER_AREA))
+        self.assertFalse(np.array_equal(self.area.outside_from_bgr(self.full), ss.outside_from_bgr(self.full)))
 
 
 # --------------------------------------------------------------------------
@@ -1182,7 +1198,7 @@ class StateMessage(_Verifier, unittest.TestCase):
         self.assertEqual(parsed, {
             'v': 1, 'profile': 'tower_v1', 'state': 'streaming', 'width': 1920, 'height': 1080,
             'fps': 30.0, 'fps_low': False, 'passthrough': True, 'outside': '640x480',
-            'profile_id': _IDS[('area', 80)], 'platform': 'windows', 'fault': '', 'dropped': 0})
+            'profile_id': _IDS[('linear', 80)], 'platform': 'windows', 'fault': '', 'dropped': 0})
         self.assertNotIn(b' ', msg)
         self.assertLessEqual(len(msg), ss.STATE_MAX_BYTES)
         self.assertEqual(ss.STATE_MAX_BYTES, 4096)
@@ -1191,7 +1207,7 @@ class StateMessage(_Verifier, unittest.TestCase):
         v = ss.CaptureVerifier('pi', 95)
         parsed = json.loads(ss.state_message(**v.state_fields()))
         self.assertEqual((parsed['state'], parsed['profile_id'], parsed['platform']),
-                         ('closed', _IDS[('area', 95)], 'pi'))
+                         ('closed', _IDS[('linear', 95)], 'pi'))
         self.assertEqual((parsed['width'], parsed['fps'], parsed['passthrough']), (None, None, None))
 
     def test_a_fault_keeps_what_was_seen(self):

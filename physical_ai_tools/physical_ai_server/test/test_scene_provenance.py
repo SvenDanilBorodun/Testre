@@ -32,9 +32,11 @@ from physical_ai_server import scene_provenance as P
 
 STAMP = 'meta/edubotics_scene_camera.json'
 TOWER = {'v': 1, 'scene_camera_profile': 'tower_v1', 'profile_id': '3efca10f3a05', 'platform': 'windows'}
-# The two framings' ids (scene_split.profile_id): 2.41.12's 1280x960 window and 2.41.14's 1440x1080 window.
+# The two framings' ids (scene_split.profile_id): 2.41.12's 1280x960 window and 2.41.14's 1440x1080 window, whose
+# stage 2 is INTER_LINEAR (owner decision Q1, 2026-12-21); its INTER_AREA ids (never shipped) are the same framing.
 OLD_W, OLD_PI = '3efca10f3a05', '8b7f72cb250c'
-NEW_W, NEW_PI = '1c54ab754981', '6fd28036e598'
+NEW_W, NEW_PI = '9ea91e4e21e0', '2596ef50c5e3'
+AREA_W, AREA_PI = '1c54ab754981', '6fd28036e598'
 NEW_TOWER = {**TOWER, 'profile_id': NEW_W}
 
 
@@ -326,18 +328,33 @@ def test_the_framing_templates():
          'tower_v1|1920x1080@30|MJPG|window=320,60,1280,960|out=640x480|reduce=half_decode_crop|q={q}'),
         ('w1440x1080+300+0',
          'tower_v1|1920x1080@30|MJPG|window=300,0,1440,1080|out=640x480|reduce=half_crop_area|q={q}'),
+        ('w1440x1080+300+0',
+         'tower_v1|1920x1080@30|MJPG|window=300,0,1440,1080|out=640x480|reduce=half_crop_linear|q={q}'),
     )
-    names = [n for n, _ in P.FRAMING_TEMPLATES]
-    assert len(set(names)) == len(names)
+    templates = [t for _, t in P.FRAMING_TEMPLATES]
+    assert len(set(templates)) == len(templates)
+    # one window is one framing: its two stage-2 reductions share the name
+    assert [n for n, _ in P.FRAMING_TEMPLATES] == ['w1280x960+320+60', 'w1440x1080+300+0', 'w1440x1080+300+0']
+
+
+def test_area_and_linear_of_one_window_are_one_framing():
+    """The research's WP-2 test (2026-12-21): the linear id names the 1440x1080 framing, its area id is the same
+    framing (never refused against it), and 2.41.12's window is another one."""
+    assert P.framing_of('9ea91e4e21e0') == 'w1440x1080+300+0'
+    assert P.framing_of('2596ef50c5e3') == 'w1440x1080+300+0'
+    assert P.framing_refused('1c54ab754981', '9ea91e4e21e0') is False
+    assert P.framing_refused('6fd28036e598', '2596ef50c5e3') is False
+    assert P.framing_refused('3efca10f3a05', '9ea91e4e21e0') is True
+    assert P.framing_refused('8b7f72cb250c', '2596ef50c5e3') is True
 
 
 @pytest.mark.parametrize('profile_id,framing', [
     (OLD_W, 'w1280x960+320+60'), (OLD_PI, 'w1280x960+320+60'),
     (NEW_W, 'w1440x1080+300+0'), (NEW_PI, 'w1440x1080+300+0'),
+    (AREA_W, 'w1440x1080+300+0'), (AREA_PI, 'w1440x1080+300+0'),
     (None, None), ('', None), ('3EFCA10F3A05', None), (OLD_W + '\n', None), (OLD_W[:-1], None),
     (12, None), (b'3efca10f3a05', None),
     ('000000000000', None),            # 12 hex no template produces
-    ('9ea91e4e21e0', None),            # stage 2 'linear' (W-G1's fallback): not a shipped template
 ])
 def test_framing_of(profile_id, framing):
     assert P.framing_of(profile_id) == framing
@@ -354,6 +371,7 @@ def test_every_quality_of_every_template_is_known():
 @pytest.mark.parametrize('dataset_id,live_id,refused', [
     (OLD_W, NEW_W, True), (OLD_PI, NEW_PI, True), (OLD_W, NEW_PI, True), (NEW_W, OLD_W, True),
     (OLD_W, OLD_PI, False), (NEW_W, NEW_PI, False), (NEW_PI, NEW_W, False), (NEW_W, NEW_W, False),
+    (AREA_W, NEW_W, False), (NEW_PI, AREA_W, False), (AREA_PI, NEW_PI, False), (OLD_W, AREA_W, True),
     (None, NEW_W, False), (OLD_W, None, False), (None, None, False),
     ('000000000000', NEW_W, False), (OLD_W, '000000000000', False), ('bad', NEW_W, False),
 ])

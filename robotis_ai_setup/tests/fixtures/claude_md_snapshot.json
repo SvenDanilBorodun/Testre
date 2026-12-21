@@ -2986,6 +2986,7 @@
     "robotis_ai_setup/pi_agent/identify_arm.py",
     "robotis_ai_setup/tests/test_retired_robot_types.py",
     "native/bench/rg_h1_hold_home.py",
+    "native/bench/pf1_pinch_force.py",
     "native/bench/lib/bench_arm.py",
     "native/bench/lib/driver_ast.py"
    ],
@@ -3033,7 +3034,7 @@
     "05d98ae88dd09e56",
     "121fd27bfbee3e10",
     "02d30ac7353f6007",
-    "fc570c95a16cfd02",
+    "6a9cd5e7caa0ac71",
     "3993859b22f285cf",
     "2c12510a47d8852e",
     "18ac47b55d4a9a07",

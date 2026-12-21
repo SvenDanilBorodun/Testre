@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-21",
+ "reason": "PF-1 release order and current ceiling (verifier round 2): v1-studio-feetech.md states the let-off before the Torque_Limit raise, the 80 % current line, the held-goal release and the low limit left after a stop rule",
+ "changes": [
+  ".claude/rules/v1-studio-feetech.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

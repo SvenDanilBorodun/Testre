@@ -1,0 +1,8 @@
+{
+ "date": "2026-12-21",
+ "reason": "PF-1 bench tool (native/bench/pf1_pinch_force.py): v1-studio-feetech.md loads for it and states its push and end rules beside RG-H1's",
+ "changes": [
+  ".claude/rules/v1-studio-feetech.md: paths added ['native/bench/pf1_pinch_force.py']",
+  ".claude/rules/v1-studio-feetech.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

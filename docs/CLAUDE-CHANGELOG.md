@@ -1,5 +1,7 @@
 # CLAUDE-CHANGELOG — historical release narratives
 
+**Frozen on 2026-12-15: entries after that date live in `docs/changelog/`, one file each.**
+
 This is the archived changelog that used to live at the top of `Testre/CLAUDE.md` (extracted 2026-07-02, at v2.12.1). It preserves the dated "Recent changes" narratives verbatim, newest-first. **Read it as history, not as current truth** — several sections are explicitly superseded by later ones (the GHCR section retires the offline-installer sections; P4 of 2026-06-28 retired the YOLOX/colour perception stack described in the redesign section), and every still-true invariant has been distilled into the rewritten `CLAUDE.md`. When this file and `CLAUDE.md` disagree, `CLAUDE.md` (and above it, the code) wins.
 
 For future sessions: do not stack new dated release narratives into `CLAUDE.md` — fold durable invariants into its sections and add the dated story here.

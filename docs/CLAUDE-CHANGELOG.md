@@ -6,6 +6,11 @@ For future sessions: do not stack new dated release narratives into `CLAUDE.md` 
 
 ## Dated stories (post-rewrite, newest-first)
 
+### 2026-12-21, release 2.41.13 (maintenance, `release/2.41`): the window's unwarned start and reset over a leftover stack is an open entry; the Pi's idempotent start refuses only when docker is missing or silent (port of `main`'s P22 fix round 4, FVM-8, FVM-9)
+
+- **What.** FVM-8: round 3 accepted, but recorded only in the build log, that the window's „Umgebung starten“ and „Daten zurücksetzen“ over a stack a failed start left up take the torque off without the arm-falls question; `KNOWN-ISSUES.md` now names it beside the poster, with its trigger. FVM-9: the Pi's idempotent start was said to refuse a container whose state cannot be read; `get_container_status` answers `"error"` only for a docker that is missing or silent past 10 s, a failing `docker inspect` reads `"not found"`.
+- **Port.** The KNOWN-ISSUES line and the rule sentence are `main`'s words. Documents only: no failing-first test is possible.
+
 ### 2026-12-21, release 2.41.13 (maintenance, `release/2.41`): the arm-falls dialog's box holds focus, so Escape and Tab still work after a click on its text (port of `main`'s P22 fix round 4, FVM-7)
 
 - **What.** `ArmFallsDialog`'s box takes `tabIndex={-1}` (as the Daten dialog's box): a click on its text moved the focus to `<body>`, after which Escape did nothing and Tab left the dialog. Tab and Shift+Tab from the box enter its first and last button.

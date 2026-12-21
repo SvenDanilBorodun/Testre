@@ -144,6 +144,24 @@ class SeveralSourcesCarryTheirCommonStamp(_Daten):
         self.assertEqual(json.loads(self.stamp_of(ac))['profile_id'], '3efca10f3a05', 'the source is unchanged')
         self.assert_no_temp_file()
 
+    def test_a_known_framing_beside_a_null_id_keeps_its_framing(self):
+        """verify m9: a tower dataset whose recording began before the camera state arrived carries a null id; merged
+        with a known-framing dataset the output keeps that framing (in either order), and a later merge with the
+        2.41.14 window fails closed."""
+        null = b'{"v":1,"scene_camera_profile":"tower_v1","profile_id":null,"platform":"pi"}'
+        a, u = self.tree('a', 2, TOWER), self.tree('u', 2, null)
+        for order, name in (([a, u], 'au'), ([u, a], 'ua')):
+            out = self.tmpdir / 'student' / name
+            self.assertEqual(self.v3.merge_datasets_v3([str(r) for r in order], str(out)), 4)
+            self.assertEqual(json.loads(self.stamp_of(out))['profile_id'], '3efca10f3a05')
+        n = self.tree('n', 2, TOWER_NEW)
+        bad = self.tmpdir / 'student' / 'aun'
+        with self.assertRaises(self.v3.DataEditError) as ctx:
+            self.v3.merge_datasets_v3([str(self.tmpdir / 'student' / 'au'), str(n)], str(bad))
+        self.assertEqual(str(ctx.exception), G.T.RUN_EDIT_FAILED_DE)
+        self.assertFalse(bad.exists())
+        self.assert_no_temp_file()
+
     def test_two_framings_never_make_one_output(self):
         """2.41.14 (P8): two tower datasets of two recorded windows; the real
         engine refuses them first (check_compatible's scene_camera), this fake

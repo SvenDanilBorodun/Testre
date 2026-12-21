@@ -159,10 +159,17 @@
       ],
       "kind": "xfail",
       "tests": [
+        "test_a_known_plus_unknown_merge_is_then_judged_by_its_known_framing",
+        "test_a_merge_of_only_unknown_ids_keeps_a_null_id",
+        "test_a_merge_with_an_unknown_id_keeps_the_one_known_framing",
+        "test_a_merged_old_framing_dataset_is_then_refused_with_the_new_framing",
+        "test_a_merged_old_framing_source_and_a_new_framing_source_fail_the_merge_check",
         "test_one_source_is_copied_byte_for_byte_whatever_it_says",
         "test_several_sources_carry_their_common_stamp",
+        "test_several_sources_of_one_framing_at_two_qualities_keep_the_framing",
         "test_the_temp_file_lives_in_the_root_and_is_fsynced",
-        "test_the_writer_keeps_the_key_order_compact"
+        "test_the_writer_keeps_the_key_order_compact",
+        "test_three_sources_of_one_framing_keep_the_first_id"
       ],
       "reason": "writes the stamp through _write_into_meta, whose directory fsync opens meta/ with os.open, which Windows refuses for a directory (PermissionError); C5-05 routes it through the portability helper (spec C, appendix T18)",
       "closes_by": "C5-05"

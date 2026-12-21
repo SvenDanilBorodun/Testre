@@ -9,11 +9,13 @@
     "2988ab1de7e7951b",
     "c47e3131376f2e05",
     "5afb9b61c72cc963",
-    "eb4985ded0ce1cb0",
+    "4314c957cf5c0b3a",
     "37ac2d0c95c70354",
     "5d95e3ab13bf4522",
     "07b3e064ae4e6366",
-    "ea4fececf8b658d8",
+    "c5208dcfb7117f4e",
+    "3daf1a1a6bceb6d7",
+    "be901c7ab4d127b3",
     "87918d1602823da3",
     "b8abaf62bec68f17",
     "6f970fb893b71dc7",
@@ -29,7 +31,7 @@
     "740a81fac764c892",
     "8143e507d1012fde",
     "2343984e519edc7e",
-    "f043e3456942ff9c",
+    "edc588744f817afd",
     "fcc59a7cf4da944f",
     "b8534ffe1f14dafb",
     "a4262198a78865dc",
@@ -168,7 +170,7 @@
     "3d98d95ed585560a",
     "f8f56a0ac1bad67e",
     "f04d2bce97be34e5",
-    "a16edd310719382d",
+    "de67ea6e6bd7298f",
     "200fea699e8c691d",
     "1dd83bcc72f2b31e",
     "4e9a72700145a934",
@@ -1111,7 +1113,7 @@
     "40ffd2ce432b53ac",
     "292bc670862b0a1f",
     "70d3fd6f65017161",
-    "931153f39f786464"
+    "dfec5b25858c3507"
    ]
   },
   ".claude/rules/react-session-pi.md": {
@@ -3573,6 +3575,14 @@
    "reason": "C4-05c, the Windows proof leg: the sidecar's one-line refusal of a module it cannot load, its synchronous first start and its deadline wait",
    "changes": [
     ".claude/rules/native-engine.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+   ]
+  },
+  {
+   "date": "2026-12-20",
+   "reason": "P1 (E2E-05, Q-VM1): docs/decisions/ is the decision record; the three durable spec folders live in the tracked docs/specs/; docs/plans/ is gitignored throwaway and tracks nothing",
+   "changes": [
+    ".claude/rules/react-home-record.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+    "CLAUDE.md: 4 line(s) removed or changed, 6 added or changed (see git diff)"
    ]
   }
  ]

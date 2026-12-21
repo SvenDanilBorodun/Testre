@@ -241,7 +241,7 @@ def research_table_holds():
 
 
 # The research's 48 representative vectors (sim/out/setpoint_validate.json, revision 2 of
-# docs/plans/2026-12-02-smooth-motion; five arm joints), copied verbatim so the family does not depend
+# docs/specs/2026-12-02-smooth-motion; five arm joints), copied verbatim so the family does not depend
 # on a planning file. Each is extended by the claw (tick 2635, v_ff 0) and keeps its verdict under
 # PINNED_TABLE.
 RESEARCH_48 = (

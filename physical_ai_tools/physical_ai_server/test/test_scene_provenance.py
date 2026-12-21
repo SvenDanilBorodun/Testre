@@ -414,22 +414,67 @@ def test_three_sources_of_one_framing_keep_the_first_id(tmp_path, ids):
     assert P.read_stamp(out)['profile_id'] == ids[0]
 
 
-@pytest.mark.parametrize('ids', [
-    (NEW_W, None),                                # an unknown framing is never claimed for the merge
-    (None, NEW_W),
-    (NEW_W, '000000000000'),                      # an id no template produces
-    ('000000000000', NEW_PI),
-    (None, None),
-    ('000000000000', '0000000000ff'),
+@pytest.mark.parametrize('ids,kept', [
+    ((NEW_W, None), NEW_W),                       # a known framing beside an unknown id keeps its framing
+    ((None, NEW_W), NEW_W),
+    ((NEW_W, '000000000000'), NEW_W),             # an id no template produces is an unknown one
+    (('000000000000', NEW_PI), NEW_PI),
+    ((None, NEW_PI, NEW_W), NEW_PI),              # three sources: the first known id
+    ((OLD_W, None, OLD_PI), OLD_W),
+    ((None, '000000000000', OLD_PI), OLD_PI),
 ])
-def test_a_merge_with_an_unknown_framing_keeps_a_null_id(tmp_path, ids):
-    """Refuse on proof, claim on proof: a source whose id names no known framing leaves the merged id null (the
-    framing of its episodes is not known), as before the fix round."""
-    a, b, out = _dataset(tmp_path / 'a'), _dataset(tmp_path / 'b'), _dataset(tmp_path / 'out')
-    _stamp(a, {**TOWER, 'profile_id': ids[0]})
-    _stamp(b, {**TOWER, 'profile_id': ids[1]})
-    assert P.copy_stamp([a, b], out) is True
+def test_a_merge_with_an_unknown_id_keeps_the_one_known_framing(tmp_path, ids, kept):
+    """verify 2.41.14 m9: a tower dataset gets a null id when recording starts before the camera state arrives, so a
+    known framing merged with an unknown id is reachable. The merge keeps the one known framing's (first) id: every
+    framing the merged dataset is later refused against under that id it is refused against under null too, and a
+    null id passes everything, so a known id is never less safe (the set it allows is a subset)."""
+    roots = [_dataset(tmp_path / f's{i}') for i in range(len(ids))]
+    for root, pid in zip(roots, ids):
+        _stamp(root, {**TOWER, 'profile_id': pid})
+    out = _dataset(tmp_path / 'out')
+    assert P.copy_stamp(roots, out) is True
+    assert P.read_stamp(out)['profile_id'] == kept
+
+
+@pytest.mark.parametrize('ids', [(None, None), ('000000000000', '0000000000ff'), (None, '000000000000', None)])
+def test_a_merge_of_only_unknown_ids_keeps_a_null_id(tmp_path, ids):
+    """Claim on proof: with no known framing among the sources the merged id stays null."""
+    roots = [_dataset(tmp_path / f's{i}') for i in range(len(ids))]
+    for root, pid in zip(roots, ids):
+        _stamp(root, {**TOWER, 'profile_id': pid})
+    out = _dataset(tmp_path / 'out')
+    assert P.copy_stamp(roots, out) is True
     assert P.read_stamp(out)['profile_id'] is None
+
+
+@pytest.mark.parametrize('known,other,same', [(NEW_W, OLD_W, NEW_PI), (OLD_PI, NEW_PI, OLD_W)])
+def test_a_known_plus_unknown_merge_is_then_judged_by_its_known_framing(tmp_path, known, other, same):
+    """After a merge of a known framing and an unknown id: a merge with the OTHER framing is refused, a resume under
+    the other framing is refused, a resume under the same framing (another quality) is not."""
+    a, b, merged = _dataset(tmp_path / 'a'), _dataset(tmp_path / 'b'), _dataset(tmp_path / 'merged')
+    _stamp(a, {**TOWER, 'profile_id': None})
+    _stamp(b, {**TOWER, 'profile_id': known})
+    assert P.copy_stamp([a, b], merged) is True
+    mid = P.dataset_profile_id(merged)
+    assert P.framing_of(mid) == P.framing_of(known)
+    c, out = _dataset(tmp_path / 'c'), _dataset(tmp_path / 'out')
+    _stamp(c, {**TOWER, 'profile_id': other})
+    with pytest.raises(ValueError):
+        P.copy_stamp([merged, c], out)
+    assert not (out / STAMP).exists()
+    assert P.framing_refused(mid, other) is True
+    assert P.framing_refused(mid, same) is False
+
+
+@pytest.mark.parametrize('ids', [(OLD_W, None, NEW_W), (None, NEW_PI, OLD_PI), (NEW_W, '000000000000', OLD_W)])
+def test_two_known_framings_beside_an_unknown_id_are_still_refused(tmp_path, ids):
+    roots = [_dataset(tmp_path / f's{i}') for i in range(len(ids))]
+    for root, pid in zip(roots, ids):
+        _stamp(root, {**TOWER, 'profile_id': pid})
+    out = _dataset(tmp_path / 'out')
+    with pytest.raises(ValueError):
+        P.copy_stamp(roots, out)
+    assert not (out / STAMP).exists()
 
 
 def test_a_merged_old_framing_dataset_is_then_refused_with_the_new_framing(tmp_path):

@@ -181,7 +181,10 @@ export default function TaskCard({
             <div className="rec-arow">
               <label htmlFor="rec-adv-user">{labels.userId}</label>
               <span style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-                {userOptions.length ? (
+                {form.accountHidden ? (
+                  // A running session of another student: its account is withheld (the save name's „…").
+                  <span className="rec-help" id="rec-adv-user" data-testid="rec-adv-user-hidden">…</span>
+                ) : userOptions.length ? (
                   <select
                     id="rec-adv-user"
                     className="rec-mini su-field"

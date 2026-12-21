@@ -254,14 +254,20 @@ describe('useRosTopicSubscription — idle-tick taskInfo gate (D8 companion #1)'
     expect(dispatchedByType('tasks/setTaskInfo').length).toBe(0);   // form is NOT touched
   });
 
-  it('a real task tick (non-empty task_name) DOES dispatch setTaskInfo', async () => {
+  it('a real task tick (non-empty task_name) of the student\'s OWN task DOES dispatch setTaskInfo', async () => {
     const cb = await mountAndGetCallback();
+    realStore.dispatch(setSession({ access_token: 'jwt-1' }));
+    realStore.dispatch(setProfile({ role: 'student', hf_username: 'schule-A' }));
     mockDispatch.mockClear();
     act(() => cb(status({
       phase: TaskPhase.WARMING_UP,
-      task_info: { ...status().task_info, task_name: 'Wuerfel greifen', task_instruction: ['x'] },
+      task_info: {
+        ...status().task_info, task_name: 'Wuerfel greifen', task_type: 'record', task_instruction: ['x'],
+        user_id: 'schule-A',
+      },
     })));
     expect(dispatchedByType('tasks/setTaskInfo').length).toBe(1);
+    realStore.dispatch(signedOut());
   });
 });
 
@@ -284,6 +290,7 @@ describe('useRosTopicSubscription — the robot may only name the student it bel
     task_info: {
       ...status().task_info,
       task_name: 'Wuerfel greifen',
+      task_type: 'record',
       task_instruction: ['x'],
       user_id: userId,
     },
@@ -315,9 +322,10 @@ describe('useRosTopicSubscription — the robot may only name the student it bel
     mockDispatch.mockClear();
     act(() => cb(running('schule-A')));
 
-    const info = dispatchedByType('tasks/setTaskInfo')[0];
-    expect(info.payload.taskName).toBe('Wuerfel greifen');
-    expect('userId' in info.payload).toBe(false);
+    // Since E2E-08 nothing of a task that is not the student's own reaches the
+    // form; the running task is shown from the status, without its owner.
+    expect(dispatchedByType('tasks/setTaskInfo')).toHaveLength(0);
+    expect(dispatchedByType('tasks/setTaskStatus')[0].payload.taskName).toBe('Wuerfel greifen');
     expect(dispatchedByType('tasks/setTaskStatus')[0].payload.userId).toBe('');
   });
 
@@ -328,12 +336,12 @@ describe('useRosTopicSubscription — the robot may only name the student it bel
     mockDispatch.mockClear();
     act(() => cb(running()));
 
-    const info = dispatchedByType('tasks/setTaskInfo')[0];
-    // The rest of the task still flows — the student must see the running task.
-    expect(info.payload.taskName).toBe('Wuerfel greifen');
-    // ... but NOT who it belongs to. `setTaskInfo` re-persists a truthy userId,
-    // so an adopted key here lands straight back in localStorage.
-    expect('userId' in info.payload).toBe(false);
+    // The student must see the running task: it flows through the status ...
+    expect(dispatchedByType('tasks/setTaskStatus')[0].payload.taskName).toBe('Wuerfel greifen');
+    // ... but NOT who it belongs to, and nothing of it reaches the form.
+    // `setTaskInfo` re-persists a truthy userId, so an adopted key here would
+    // land straight back in localStorage.
+    expect(dispatchedByType('tasks/setTaskInfo')).toHaveLength(0);
     expect(dispatchedByType('tasks/setTaskStatus')[0].payload.userId).toBe('');
   });
 
@@ -347,7 +355,7 @@ describe('useRosTopicSubscription — the robot may only name the student it bel
     realStore.dispatch(setSession({ access_token: 'jwt-1' }));
     mockDispatch.mockClear();
     act(() => cb(running()));
-    expect('userId' in dispatchedByType('tasks/setTaskInfo')[0].payload).toBe(false);
+    expect(dispatchedByType('tasks/setTaskInfo')).toHaveLength(0);
     expect(dispatchedByType('tasks/setTaskStatus')[0].payload.userId).toBe('');
   });
 
@@ -386,6 +394,7 @@ describe('useRosTopicSubscription — a recording\'s visibility is the signed-in
     task_info: {
       ...status().task_info,
       task_name: 'Wuerfel greifen',
+      task_type: 'record',
       task_instruction: ['x'],
       user_id: userId,
       ...taskInfo,
@@ -418,7 +427,7 @@ describe('useRosTopicSubscription — a recording\'s visibility is the signed-in
     signIn('schule-B');
     mockDispatch.mockClear();
     act(() => cb(runningWith('schule-A', { private_mode: true })));
-    expect('privateMode' in dispatchedByType('tasks/setTaskInfo')[0].payload).toBe(false);
+    expect(dispatchedByType('tasks/setTaskInfo')).toHaveLength(0);
   });
 
   it('a task the robot does NOT attribute to this student cannot un-tick it', async () => {
@@ -428,11 +437,11 @@ describe('useRosTopicSubscription — a recording\'s visibility is the signed-in
     mockDispatch.mockClear();
     act(() => cb(runningWith('schule-A', { private_mode: false })));
 
-    const info = dispatchedByType('tasks/setTaskInfo')[0];
-    // The task itself still reaches the UI — the student must see what runs.
-    expect(info.payload.taskName).toBe('Wuerfel greifen');
-    // ... but its visibility choice does not become B's.
-    expect('privateMode' in info.payload).toBe(false);
+    // The task itself still reaches the UI through the status — the student
+    // must see what runs ...
+    expect(dispatchedByType('tasks/setTaskStatus')[0].payload.taskName).toBe('Wuerfel greifen');
+    // ... but nothing of it, its visibility choice included, becomes B's.
+    expect(dispatchedByType('tasks/setTaskInfo')).toHaveLength(0);
   });
 
   it('a tick after a sign-out cannot un-tick it either', async () => {
@@ -441,8 +450,7 @@ describe('useRosTopicSubscription — a recording\'s visibility is the signed-in
     realStore.dispatch(signedOut());
     mockDispatch.mockClear();
     act(() => cb(runningWith('schule-A', { private_mode: false })));
-    expect('privateMode' in dispatchedByType('tasks/setTaskInfo')[0].payload)
-      .toBe(false);
+    expect(dispatchedByType('tasks/setTaskInfo')).toHaveLength(0);
   });
 
   it('nor can one while the identity is still UNKNOWN — fail-safe', async () => {
@@ -454,8 +462,7 @@ describe('useRosTopicSubscription — a recording\'s visibility is the signed-in
     realStore.dispatch(setSession({ access_token: 'jwt-1' }));
     mockDispatch.mockClear();
     act(() => cb(runningWith('schule-A', { private_mode: false })));
-    expect('privateMode' in dispatchedByType('tasks/setTaskInfo')[0].payload)
-      .toBe(false);
+    expect(dispatchedByType('tasks/setTaskInfo')).toHaveLength(0);
   });
 
   it('the student\'s OWN task still carries its visibility back', async () => {

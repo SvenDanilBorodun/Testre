@@ -115,8 +115,9 @@ const defaultTaskInfo = {
   // holds `task_info` for the life of a task, so it survives a handover — an
   // incoming /task/status tick from the PREVIOUS student's task would
   // otherwise silently set this switch to THAT student's choice before the
-  // next student ever presses record. Adoption of `private_mode` is therefore
-  // gated on `robotNamesMe`, exactly like `user_id`.
+  // next student ever presses record. A task is therefore adopted into the
+  // form only when it is a recording that names the signed-in student
+  // (`robotNamesMe`), every field of it at once.
   privateMode: false,
   useOptimizedSave: true,
   recordRosBag2: false,
@@ -142,6 +143,8 @@ const initialState = {
     currentEpisodeNumber: 0,
     currentScenarioNumber: 0,
     currentTaskInstruction: '',
+    // The running task's instruction list (`task_info.task_instruction`).
+    taskInstruction: [],
     userId: '',
     usedStorageSize: 0,
     totalStorageSize: 0,
@@ -162,6 +165,11 @@ const initialState = {
     warmupTime: 0,
     resetTime: 0,
     pushToHub: false,
+    // The running session's keywords and visibility (`task_info.private_mode`;
+    // absent reads private): the Aufnahme page's locked task card and save name
+    // for a session it did not start.
+    tags: [],
+    privateMode: true,
     recordWarn: '',
     receivedAt: null,
     receivedWallMs: null,

@@ -109,8 +109,8 @@ steht in [`docs/TURM-KIT-AUFBAU.md`](../docs/TURM-KIT-AUFBAU.md). Kurz:
   Roboter Version 2.41.0 hat, bleibt die alte Szenen-Kamera montiert und nimmt
   wie bisher auf.
 - Roboter, Kameraturm und Szenen-Matte aufbauen (die alte Szenen-Kamera samt Fuß
-  abbauen; die Grundplatte des Kits mit dem fertig montierten Turm ersetzt die
-  bisherige Grundplatte; den V1 auf seinem Sockel B gerade auf die vier Stifte
+  abbauen; die Grundplatte des Kits kommt mit dem fertig montierten Turm; den
+  V1 auf seinem Sockel B gerade auf die vier Stifte
   setzen und die vier Schrauben M5 × 16 mit 0,5 N·m anziehen, nie fester): die Matte bis
   zum Anschlag an die Grundplatte schieben, glatt auflegen und die Ecken mit
   den vier Klebepunkten fixieren. Die Turm-Kamera an einen eigenen USB-Anschluss, nie gemeinsam mit
@@ -279,10 +279,11 @@ die Tasche näher am Turm-Profil (vor 2.41.14 war es umgekehrt).
 **Jede Turm-Kamera vor der Auslieferung vermessen** (ab Version 2.41.14): scharf
 stellen, das Objektiv sichern (Markierung) und mit einer Kamera-Tafel aus der
 Druckerei vermessen. Ausgeliefert wird eine Kamera nur, wenn ihre Linse im
-Bereich `LENS_BAND` des Vertrags liegt, beide Turm-Marker mindestens 60
-Bildpunkte vom Bildrand entfernt sind und der Arbeitsbereich beider Arme (bis
-Würfelhöhe) mindestens 30 Bildpunkte innerhalb des gespeicherten
-Bildausschnitts liegt. Kamera, Kit-Nummer, die sechs Linsenwerte und der
-Messfehler kommen ins Kit-Protokoll. Die Regeln für Grundplatte, Sockel,
+Bereich `LENS_BAND` des Vertrags liegt, beide Turm-Marker samt weißem Rand
+mindestens 60 Bildpunkte vom Rand des vollen Kamerabilds (1920 × 1080) entfernt
+sind und der Arbeitsbereich beider Arme (bis Würfelhöhe) mindestens 30
+Bildpunkte des vollen Kamerabilds innerhalb des gespeicherten Bildausschnitts
+liegt. Kamera, Kit-Nummer, die sechs Linsenwerte, der Messfehler und die beiden
+Abstände kommen ins Kit-Protokoll. Die Regeln für Grundplatte, Sockel,
 Muttern und Schrauben stehen in `docs/TURM-KIT-AUFBAU.md` („Herstellung des
 Kits“).

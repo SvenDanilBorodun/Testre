@@ -15,8 +15,8 @@
 
 | Teil | Hinweis |
 |---|---|
-| Grundplatte mit Kameraturm, fertig montiert (gedruckte Grundplatte mit Turm-Fuß, Aluminium-Profil, Kopf mit Turm-Kamera) | Die Grundplatte ersetzt die bisherige Grundplatte des Roboters und trägt den Turm und den Roboter. In zwei Mulden (35 × 35 mm) neben dem Turm liegen die Marker 480 und 481 – nicht abziehen, nicht überkleben. In die Platte sind vier Stifte gedruckt und vier M5-Muttern eingedruckt. Am Turm nichts lösen. |
-| Sockel B für den V1 (gedruckt) | Der Sockel des V1 für diese Grundplatte: Seine vier runden Löcher passen auf die vier Stifte. Für den OMX folgt ein eigener Sockel nach dem Muster des V1-Sockels. |
+| Grundplatte mit Kameraturm, fertig montiert (gedruckte Grundplatte mit Turm-Fuß, Aluminium-Profil, Kopf mit Turm-Kamera) | Die Grundplatte trägt den Turm und den Roboter. In zwei Mulden (35 × 35 mm) neben dem Turm liegen die Marker 480 und 481 – nicht abziehen, nicht überkleben. In die Platte sind vier Stifte gedruckt und vier M5-Muttern eingedruckt. Am Turm nichts lösen. |
+| Sockel B für den V1 (gedruckt) | Der Sockel des V1 für diese Grundplatte: Seine vier runden Löcher passen auf die vier Stifte. Die Befestigung des OMX folgt später. |
 | Vier Zylinderschrauben M5 × 16 (Innensechskant 4 mm) mit vier Unterlegscheiben | Halten den Sockel auf der Grundplatte. Mit 0,5 N·m anziehen – nie fester. |
 | Turm-Kamera (Innomaker U20CAM-1080P-S1) mit USB-Verlängerung | Die Verlängerung gehört nur an die Turm-Kamera. |
 | Szenen-Matte (laminiert, passend zum Arm: V1 oder OMX) | Flach lagern, nicht rollen. |
@@ -46,8 +46,7 @@ Druckgröße) für den Schritt „Kamera mit der Tafel vermessen" – siehe unte
 ## Umbau
 
 1. **Umgebung stoppen.**
-2. **Die alte Szenen-Kamera und ihren Fuß abbauen und den Roboter von seiner
-   bisherigen Grundplatte nehmen.** Die Grundplatte des Kits ersetzt sie: Sie
+2. **Die alte Szenen-Kamera und ihren Fuß abbauen.** Die Grundplatte des Kits
    trägt den Kameraturm und den Roboter.
 3. **Den Roboter auf die Grundplatte setzen:** Die Grundplatte kommt mit dem
    Turm fertig montiert. Am Turm und an seinen Schrauben nichts lösen und
@@ -62,8 +61,8 @@ Druckgröße) für den Schritt „Kamera mit der Tafel vermessen" – siehe unte
    sonst reißt eine eingedruckte Mutter aus. Die Lage bestimmen allein die
    Stifte; die Schrauben halten nur. Die Grundplatte liegt flach auf dem Tisch
    und wackelt nicht; den Turm danach nicht mehr verschieben. Zum Abnehmen den
-   Sockel ebenso **gerade** abheben. (Für den OMX folgt ein eigener Sockel nach
-   demselben Muster; bis dahin gilt dieser Schritt für den V1.)
+   Sockel ebenso **gerade** abheben. (Die Befestigung des OMX folgt später;
+   dieser Schritt gilt für den V1.)
 4. **Die Turm-Kamera an einen eigenen USB-Anschluss stecken** (siehe
    „USB-Anschlüsse" unten), mit der mitgelieferten Verlängerung.
 5. **Die Szenen-Matte auflegen:** bis zum Anschlag an die Grundplatte
@@ -356,13 +355,17 @@ macht die Schutzabstände zum Turm ungültig.
 - Sie wird nur ausgeliefert, wenn (a) ihre Linse im Bereich der Kalibrierung
   liegt (`LENS_BAND`: Brennweite 1150–1300 Bildpunkte, optische Mitte
   cx 919,5–1039,5 und cy 499,5–579,5, Seitenverhältnis 0,985–1,015,
-  k1 −0,20 … −0,05, k2 −0,05 … 0,05), (b) beide Marker am Turm mindestens 60 Bildpunkte vom Bildrand
-  entfernt sind und (c) der Arbeitsbereich beider Arme (bis Würfelhöhe) oben
-  und an den Seiten mindestens 30 Bildpunkte innerhalb des gespeicherten
-  Bildausschnitts liegt.
+  k1 −0,20 … −0,05, k2 −0,05 … 0,05), (b) beide Marker am Turm samt ihrem
+  weißen Rand mindestens 60 Bildpunkte vom Rand des vollen Kamerabilds
+  (1920 × 1080 Bildpunkte) entfernt sind und (c) der Arbeitsbereich beider
+  Arme (bis Würfelhöhe) mindestens 30 Bildpunkte innerhalb des gespeicherten
+  Bildausschnitts (1440 × 1080 Bildpunkte des vollen Kamerabilds) liegt.
+  (b) und (c) gelten in der Sollhaltung der Kamera am Turm und zählen beide
+  in Bildpunkten des vollen Kamerabilds; das Messwerkzeug misst beide.
 - Ins **Kit-Protokoll** kommen: Seriennummer oder Bestellnummer der Kamera,
-  die Kit-Nummer, die sechs Linsenwerte, der Messfehler (RMS) und die
-  Versionsangaben, die das Messwerkzeug ausgibt.
+  die Kit-Nummer, die sechs Linsenwerte, der Messfehler (RMS), die beiden
+  Abstände (b) und (c) und die Versionsangaben, die das Messwerkzeug
+  ausgibt.
 
 ## Bei Problemen
 

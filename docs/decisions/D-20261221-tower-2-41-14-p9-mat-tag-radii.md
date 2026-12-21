@@ -10,7 +10,7 @@ amends: D-20261220-tower-d30-build-spec-accepted
 # Tower 2.41.14: the V1 mat tags 404–406 sit at 0.371 / 0.367 / 0.365 m, not all at 0.365 m
 
 ## Context
-D30 P9 moved the V1 mat's tags 404–406 nearer only if the field-tag proof failed; it did, and the build spec named one radius, 0.365 m. At 0.365 m each card lies 2 mm off the printed zone.
+D30 P9 moved the V1 mat's tags 404–406 nearer only if the field-tag proof failed; it did, and the build spec named one radius, 0.365 m. At 0.365 m tag 404's card reaches about 2 mm into the printed zone; the built radii keep each card 2 mm off it.
 
 ## Options
 - 0.365 m for all three (the spec's letter).

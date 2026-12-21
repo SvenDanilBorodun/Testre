@@ -79,7 +79,7 @@ Druckgröße) für den Schritt „Kamera mit der Tafel vermessen" – siehe unte
    „USB-Anschlüsse" unten), mit der mitgelieferten Verlängerung. Eine
    Ersatz-Kamera gibt es nur von EduBotics, vermessen wie jede Kit-Kamera –
    nie eine anderswo gekaufte Kamera einbauen: Der Arm-Check bemerkt eine
-   Linse außerhalb des Bereichs nicht.
+   Linse außerhalb des Bereichs nicht zuverlässig.
 5. **Die Szenen-Matte auflegen:** bis zum Anschlag an die Grundplatte
    schieben (der Ausschnitt der Matte umschließt die Platte), glatt auflegen
    und die Ecken mit den vier Klebepunkten fixieren. Die Matte darf keine

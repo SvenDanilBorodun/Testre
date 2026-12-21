@@ -1,0 +1,7 @@
+{
+ "date": "2026-12-14",
+ "reason": "B16: a pause is bounded like a missed reply (coordinator 2026-12-14, verifier re-check MINOR 1)",
+ "changes": [
+  ".claude/rules/robot-activation-collision.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

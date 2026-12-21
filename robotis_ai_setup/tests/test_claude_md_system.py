@@ -24,7 +24,9 @@
 - no line twice across the set (that every citation resolves is test_claude_md_citations.py's);
 - the memory equals fixtures/claude_md_snapshot.json (per file: paths, mentions,
   ordered line hashes), so every change is accepted deliberately with a reason
-  (tests/tools/claude_md_snapshot.py --accept);
+  (tests/tools/claude_md_snapshot.py --accept), which is a file of its own under
+  fixtures/claude_md_accepts/, never an array inside the snapshot (two branches'
+  appends to one array conflicted on every merge);
 - the recorded proof of the split: every line of the frozen pre-split CLAUDE.md
   (fixtures/claude_md_baseline.json) is in the first snapshot exactly once, unless
   fixtures/claude_md_changes.json records why it changed (with the corrected
@@ -48,6 +50,15 @@ FIXTURES = Path(__file__).resolve().parent / 'fixtures'
 BASELINE = FIXTURES / 'claude_md_baseline.json'
 CHANGES = FIXTURES / 'claude_md_changes.json'
 SNAPSHOT = FIXTURES / 'claude_md_snapshot.json'
+ACCEPTS = FIXTURES / 'claude_md_accepts'
+# The `accepted` array as it stood on 2026-12-15 (c89a14b5), moved verbatim: 109 reasons.
+ACCEPT_ARCHIVE = ACCEPTS / '0000-archive-to-2026-12-15.json'
+ACCEPT_ARCHIVE_ENTRIES = 109
+# The archive byte for byte, as the tool writes it (json.dumps(indent=1, ensure_ascii=False) + a
+# newline; LF line ends, as a Windows checkout's CRLF reads the same): a rewritten reason is caught
+# too, not only a dropped entry (VM-10).
+ACCEPT_ARCHIVE_SHA256 = '6ec3888aff9baac635b6d58f28c908ce9dabb811f6089a0e416d8d3e78a5c6b3'
+ACCEPT_NAME = re.compile(r'^(\d{4}-\d{2}-\d{2})-[0-9a-f]{8}\.json$')
 FIRST_SNAPSHOT = FIXTURES / 'claude_md_snapshot_2026-12-13.json'
 
 ROOT_MAX_CHARS = 40_000
@@ -244,12 +255,20 @@ def _named_files(body, indexes):
 
 
 def _rule_lines(body):
-    return [_sha(line) for line in body.split('\n') if not _trivial(line)]
+    """The hash of EVERY line, blank lines and fences included, one JSON line each, so a line
+    edit merges like the text it fences: a text line and its hash change together, and the file's
+    last element is the hash of the empty string after its final newline, which an append never
+    rewrites (JSON's comma-less last element mirrors the text's last line). A list of the
+    non-trivial lines alone made two edits one blank line apart adjacent, and ended on the file's
+    last real line, so both conflicted where the text merged cleanly (VM-3). The snapshot's JSON
+    structure around the lines can still conflict once where the text merges (a frontmatter list's
+    last glob, two adjacent new rule files: RVM-1); the tool's `--accept` then regenerates it."""
+    return [_sha(line) for line in body.split('\n')]
 
 
 def current_snapshot(root_text, rules):
     """What the snapshot fixture records: per file its paths, mentions and the ordered
-    hashes of its non-trivial lines."""
+    hashes of every line."""
     files = {'CLAUDE.md': {'lines': _rule_lines(root_text)}}
     for name, (_, keys, body) in sorted(rules.items()):
         files['.claude/rules/' + name] = {'paths': keys.get('paths', []), 'mentions': keys.get('mentions', []),
@@ -362,6 +381,41 @@ class TheMemorySet(unittest.TestCase):
         self.assertEqual(problems, [], 'the memory differs from fixtures/claude_md_snapshot.json:\n  '
                          + '\n  '.join(problems[:40]) + '\nIf the change is intended, run: python3 '
                          'robotis_ai_setup/tests/tools/claude_md_snapshot.py --accept "<why>"')
+
+
+class TheReasonsAreFiles(unittest.TestCase):
+    """Every accepted change keeps its reason in review, and no reason is a shared append point."""
+
+    @staticmethod
+    def _valid(entry):
+        return (isinstance(entry, dict) and set(entry) == {'date', 'reason', 'changes'}
+                and isinstance(entry['reason'], str) and entry['reason'].strip() != ''
+                and isinstance(entry['changes'], list) and all(isinstance(c, str) for c in entry['changes'])
+                and re.match(r'^\d{4}-\d{2}-\d{2}$', str(entry['date'])) is not None)
+
+    def test_the_snapshot_holds_the_hashes_and_nothing_else(self):
+        self.assertEqual(set(json.loads(SNAPSHOT.read_text(encoding='utf-8'))), {'files'},
+                         'a reason is a file under fixtures/claude_md_accepts/, never a key of the snapshot')
+
+    def test_the_archive_is_the_array_it_replaced(self):
+        archived = json.loads(ACCEPT_ARCHIVE.read_text(encoding='utf-8'))
+        self.assertEqual(len(archived), ACCEPT_ARCHIVE_ENTRIES)
+        self.assertEqual([e for e in archived if not self._valid(e)], [])
+        digest = hashlib.sha256(ACCEPT_ARCHIVE.read_bytes().replace(b'\r\n', b'\n')).hexdigest()
+        self.assertEqual(digest, ACCEPT_ARCHIVE_SHA256, 'the archive is frozen: a new reason is a file of its own')
+
+    def test_every_accept_file_records_a_reason(self):
+        names = sorted(p.name for p in ACCEPTS.iterdir())
+        self.assertIn(ACCEPT_ARCHIVE.name, names)
+        for name in names:
+            if name == ACCEPT_ARCHIVE.name:
+                continue
+            with self.subTest(accept=name):
+                m = ACCEPT_NAME.match(name)
+                self.assertIsNotNone(m, 'an accept is <YYYY-MM-DD>-<8 hex>.json')
+                entry = json.loads((ACCEPTS / name).read_text(encoding='utf-8'))
+                self.assertTrue(self._valid(entry), entry)
+                self.assertEqual(entry['date'], m.group(1))
 
 
 class TheSplitLostNothing(unittest.TestCase):

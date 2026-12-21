@@ -1,0 +1,9 @@
+{
+ "date": "2026-12-14",
+ "reason": "B16 fix round: verifier MINOR 9 wording (render.py renders bp_arm_spec.h; the overload bit is a STATUS_BITS entry)",
+ "changes": [
+  ".claude/rules/robot-activation-collision.md: 1 line(s) removed or changed, 1 added or changed (see git diff)",
+  ".claude/rules/v1-studio-feetech.md: mentions added ['native/firmware/core/generated/bp_arm_spec.h']",
+  ".claude/rules/v1-studio-feetech.md: 1 line(s) removed or changed, 1 added or changed (see git diff)"
+ ]
+}

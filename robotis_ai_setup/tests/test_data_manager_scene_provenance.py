@@ -65,8 +65,10 @@ def legacy():
     return {'profile': 'legacy', 'profile_id': None, 'platform': None}
 
 
-# 2.41.14 (P8): the tower camera's two framings, by scene_split.profile_id (q 80 Windows, q 95 Pi).
-OLD_W, OLD_PI, NEW_W, NEW_PI = '3efca10f3a05', '8b7f72cb250c', '1c54ab754981', '6fd28036e598'
+# 2.41.14 (P8): the tower camera's two framings, by scene_split.profile_id (q 80 Windows, q 95 Pi); the new window's
+# stage 2 is INTER_LINEAR (owner decision Q1), its INTER_AREA ids (never shipped) are the same framing.
+OLD_W, OLD_PI, NEW_W, NEW_PI = '3efca10f3a05', '8b7f72cb250c', '9ea91e4e21e0', '2596ef50c5e3'
+AREA_W, AREA_PI = '1c54ab754981', '6fd28036e598'
 
 
 def tower_stamp(profile_id, platform='windows'):
@@ -341,7 +343,8 @@ class TheFramingRule(ProvenanceCase):
 
     def test_one_framing_at_two_qualities_resumes(self):
         write_complete(self.path)
-        for stamp_id, live_id in ((NEW_W, NEW_PI), (NEW_PI, NEW_W), (OLD_W, OLD_PI), (NEW_W, NEW_W)):
+        for stamp_id, live_id in ((NEW_W, NEW_PI), (NEW_PI, NEW_W), (OLD_W, OLD_PI), (NEW_W, NEW_W),
+                                  (AREA_W, NEW_W), (AREA_PI, NEW_W), (NEW_PI, AREA_W)):
             with self.subTest(dataset=stamp_id, live=live_id):
                 Calls.reset()
                 (self.path / STAMP).write_bytes(tower_stamp(stamp_id))

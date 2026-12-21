@@ -35,8 +35,10 @@ LINT = REPO_ROOT / '.github' / 'scripts' / 'german_detail_lint.py'
 STAMP = 'meta/edubotics_scene_camera.json'
 TOWER = b'{"v":1,"scene_camera_profile":"tower_v1","profile_id":"3efca10f3a05","platform":"windows"}'
 TOWER_PI = b'{"v":1,"scene_camera_profile":"tower_v1","profile_id":"8b7f72cb250c","platform":"pi"}'
-# 2.41.14's window (scene_split.profile_id(80)): another framing than TOWER's 1280x960 one
-TOWER_NEW = b'{"v":1,"scene_camera_profile":"tower_v1","profile_id":"1c54ab754981","platform":"windows"}'
+# 2.41.14's window (scene_split.profile_id(80), stage 2 INTER_LINEAR): another framing than TOWER's 1280x960 one
+TOWER_NEW = b'{"v":1,"scene_camera_profile":"tower_v1","profile_id":"9ea91e4e21e0","platform":"windows"}'
+# the same window with stage 2 INTER_AREA (2.41.14 as built, never shipped): the same framing as TOWER_NEW
+TOWER_AREA = b'{"v":1,"scene_camera_profile":"tower_v1","profile_id":"6fd28036e598","platform":"pi"}'
 LATER = b'{"v": 2, "scene_camera_profile": "tower_v2", "lens": "wide"}\n'
 NINE = ('version', 'robot', 'fps', 'cameras', 'joints', 'video', 'stats', 'scene_camera', 'record_rule')
 
@@ -173,6 +175,15 @@ class SeveralSourcesCarryTheirCommonStamp(_Daten):
         self.assertEqual(str(ctx.exception), G.T.RUN_EDIT_FAILED_DE)
         self.assertFalse(out.exists())
         self.assertFalse((self.tmpdir / 'student' / 'ab.tmp_edit').exists())
+
+    def test_the_two_reductions_of_one_window_merge(self):
+        """Owner decision Q1 (2026-12-21): stage 2 became INTER_LINEAR; a dataset stamped with the same window's
+        INTER_AREA id is the same framing, so the merge goes through and keeps the first source's id."""
+        a, n = self.tree('a', 2, TOWER_AREA), self.tree('n', 2, TOWER_NEW)
+        out = self.tmpdir / 'student' / 'an'
+        self.assertEqual(self.v3.merge_datasets_v3([str(a), str(n)], str(out)), 4)
+        self.assertEqual(json.loads(self.stamp_of(out))['profile_id'], '6fd28036e598')
+        self.assert_no_temp_file()
 
     def test_two_scene_cameras_never_make_one_output(self):
         # the real engine refuses them first (check_compatible); this fake engine

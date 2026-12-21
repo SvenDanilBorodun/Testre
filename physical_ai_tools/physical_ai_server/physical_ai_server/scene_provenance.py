@@ -66,14 +66,17 @@ _TMP_NAME = '.edubotics_scene_camera.json.tmp'
 # Every framing the tower camera has recorded with, oldest first: (name, the
 # derivation string the split module's PROFILE_STRING had, its JPEG quality open). The
 # LAST entry is today's PROFILE_STRING (tests/test_scene_provenance_lockstep.py
-# holds it equal; a new window or reduction appends a template, never edits one:
-# W-G1's switch of stage 2 to 'half_crop_linear' would append its string under
-# the same framing name, one window being one framing).
+# holds it equal; a new window or reduction appends a template, never edits one).
+# One window is one framing, whatever its stage 2: the 1440x1080 window's INTER_AREA
+# string (2.41.14 as built, never shipped) and its INTER_LINEAR string (owner decision
+# Q1, 2026-12-21, what 2.41.14 ships) share the name, so they never refuse each other.
 FRAMING_TEMPLATES = (
     ('w1280x960+320+60',     # releases 2.41.0 ... 2.41.12
      'tower_v1|1920x1080@30|MJPG|window=320,60,1280,960|out=640x480|reduce=half_decode_crop|q={q}'),
-    ('w1440x1080+300+0',     # 2.41.14 (decision D4)
+    ('w1440x1080+300+0',     # 2.41.14 (decision D4), stage 2 INTER_AREA
      'tower_v1|1920x1080@30|MJPG|window=300,0,1440,1080|out=640x480|reduce=half_crop_area|q={q}'),
+    ('w1440x1080+300+0',     # 2.41.14, stage 2 INTER_LINEAR (owner decision Q1)
+     'tower_v1|1920x1080@30|MJPG|window=300,0,1440,1080|out=640x480|reduce=half_crop_linear|q={q}'),
 )
 # The JPEG qualities a profile id may encode (the split module's profile_id range).
 _QUALITIES = range(1, 101)

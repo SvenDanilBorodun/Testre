@@ -87,12 +87,13 @@ OUTSIDE = f'{OUT_W}x{OUT_H}'
 # Stage 1 makes the half-size image; stage 2 crops the window out of it and reduces it to the outside frame.
 HALF_W, HALF_H = CAPTURE_W // 2, CAPTURE_H // 2
 CROP_X0, CROP_W, CROP_H = WINDOW_X0 // 2, WINDOW_W // 2, WINDOW_H // 2
-# Stage 2's interpolation, the ONE switch of the reduction (W-G1, BUILD-SPEC-2.41.13 §3 WP-W): 'area' (INTER_AREA,
-# the default) or 'linear' (INTER_LINEAR, the cheaper fallback when the Orange Pi's CPU measurement asks for it).
-# It is part of PROFILE_STRING, so a switch names a new derivation and a new profile_id. PROVISIONAL, and so is every
-# profile_id it names, until W-G1 (the owner's measurement on an Orange Pi and the slowest school PC with
-# tools/bench_scene_split.py) confirms 'area' or switches to 'linear' before the release is tagged.
-STAGE2_INTERP = 'area'
+# Stage 2's interpolation, the ONE switch of the reduction: 'linear' (INTER_LINEAR), owner decision Q1 of 2026-12-21
+# (the 2.41.14 window research: INTER_AREA cost about 9 times the stage-2 CPU for 0.14 dB before the codec, which
+# removes 4-6 dB; W-G1 no longer picks it). 'area' (INTER_AREA) stays the one alternative, proven by the tests. It is
+# part of PROFILE_STRING, so a switch names a new derivation and a new profile_id (one framing: the window is the
+# same, scene_provenance.FRAMING_TEMPLATES names both). INTER_LINEAR rounds differently on OpenCV 5.0 (the GUI's lock)
+# than on 4.x (the arm image, CI): at most one level in about half the pixels (probes/m_r4_linear_across_builds_out).
+STAGE2_INTERP = 'linear'
 _STAGE2_CV2_FLAG = {'area': 'INTER_AREA', 'linear': 'INTER_LINEAR'}
 # The window must start on an even capture pixel (the half-size image's crop is then exactly the window), fill the
 # capture's height (the self-test's vertical shift rolls the frame) and be 4:3 like the outside frame.
@@ -153,7 +154,8 @@ STATE_KEYS = ('v', 'profile', 'state', 'width', 'height', 'fps', 'fps_low', 'pas
 # same on all four, INTER_LINEAR on 4.x the same and on 5.0 its own (docs/plans/2026-12-13-tower-two-tags/
 # impl_2_41_13/probes/m_w1_selftest_limits_out.txt). Each limit keeps at least twice the worst measured value inside
 # (a maximum is >= 2x the largest reading, a minimum <= half the smallest), so one level of rounding never switches
-# the camera off while a moved window does:
+# the camera off while a moved window does. Re-measured with the EXIF flag and 'linear' shipping (round 4,
+# probes/m_r4_selftest_limits_out.txt: the same readings); 'linear' binds, 5.0's bgr maximum 1.481 against 3.0:
 #                              area (all four)   linear 4.x   linear 5.0
 #   bgr vs reference, max       0.994             0.998        1.481
 #   bgr vs moved 1 px, mean     3.932             3.938        3.943   (smallest of the four moves)
@@ -195,11 +197,11 @@ def normalise_profile(value) -> str:
 
 def profile_id(jpeg_quality: int) -> str:
     """The first 12 hex digits of the sha256 of ``PROFILE_STRING`` with the
-    outside frame's JPEG quality: '1c54ab754981' at 80 (Windows),
-    '6fd28036e598' at 95 (Orange Pi) with stage 2 'area' ('9ea91e4e21e0' /
-    '2596ef50c5e3' with 'linear'). Until 2.41.12 the 1280x960 window's
-    derivation was '3efca10f3a05' / '8b7f72cb250c'
-    (``scene_provenance.FRAMING_TEMPLATES`` keeps both framings)."""
+    outside frame's JPEG quality: '9ea91e4e21e0' at 80 (Windows),
+    '2596ef50c5e3' at 95 (Orange Pi) with stage 2 'linear' ('1c54ab754981' /
+    '6fd28036e598' with 'area', never shipped). Until 2.41.12 the 1280x960
+    window's derivation was '3efca10f3a05' / '8b7f72cb250c'
+    (``scene_provenance.FRAMING_TEMPLATES`` names every one of them)."""
     if type(jpeg_quality) is not int or not 1 <= jpeg_quality <= 100:
         raise ValueError(f'a JPEG quality is an int in 1..100, not {jpeg_quality!r}')
     return hashlib.sha256(PROFILE_STRING.format(q=jpeg_quality).encode('utf-8')).hexdigest()[:12]
